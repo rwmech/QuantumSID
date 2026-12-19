@@ -64,6 +64,7 @@ bool route_reply() {
     const bool file_rejected = message->type == qsid::MSG_ACK && message->payload[0] == qsid::RES_FILE_REJECTED;
     const bool tune_failed = message->type == qsid::MSG_EVENT && message->payload[0] == qsid::EVT_TUNE_ERROR;
     if (file_rejected || tune_failed) status_led::show_error(kTuneErrorMs);
+    if (message->type == qsid::MSG_EVENT) console::show_event(message->payload[0]);
     audio_core::reply_done();
     return true;
 }
@@ -85,6 +86,9 @@ int main() {
 
     bool marked_healthy = false;
     while (true) {
+        // Core 1 has crashed. Its note must survive and the LED must stay red, so
+        // this core does nothing more, and no longer feeds the watchdog.
+        if (fault::stopping()) fault::wait_for_reset();
         watchdog_update();
         if (fault::safe_mode()) {
             status_led::show_error(1000);

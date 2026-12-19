@@ -33,8 +33,10 @@ set(FIRMWARE_SOURCES
     src/board_info.cpp
     src/console.cpp
     src/fault.cpp
+    src/fault_handlers.cpp
     src/host_link.cpp
     src/main.cpp
+    src/sound_names.cpp
     src/status_led.cpp
     src/test_tone.cpp
 )
@@ -42,21 +44,27 @@ set(FIRMWARE_SOURCES
 # Frame codec, protocol and instrument tables, shared with the host.
 file(GLOB SHARED_SOURCES CONFIGURE_DEPENDS ${QUANTUMSID_ROOT}/common/*.cpp)
 
-file(GLOB ENGINE_SOURCES CONFIGURE_DEPENDS ${QUANTUMSID_ROOT}/engine/*.cpp)
-if (NOT ENGINE_SOURCES)
-    message(WARNING "engine/ has no sources yet: building with the silent stub")
-    list(APPEND FIRMWARE_SOURCES src/engine_stub.cpp)
-endif()
+file(GLOB ENGINE_SOURCES CONFIGURE_DEPENDS
+    ${QUANTUMSID_ROOT}/engine/*.cpp
+    ${QUANTUMSID_ROOT}/third_party/resid16/*.cc)
 
 add_executable(quantumsid ${FIRMWARE_SOURCES} ${SHARED_SOURCES} ${ENGINE_SOURCES})
-target_include_directories(quantumsid PRIVATE ${QUANTUMSID_ROOT}/common ${QUANTUMSID_ROOT}/engine)
+target_include_directories(quantumsid PRIVATE
+    ${QUANTUMSID_ROOT}/common
+    ${QUANTUMSID_ROOT}/engine
+    ${QUANTUMSID_ROOT}/third_party/resid16)
 
 # Only for the files in firmware/: the SDK compiles its own sources into the same target.
 set_source_files_properties(${FIRMWARE_SOURCES} PROPERTIES COMPILE_OPTIONS
     "-Wall;-Wextra;-Wshadow;-Wconversion;-Wundef;-Wdouble-promotion;-Wold-style-cast")
 
-# Everything runs from RAM, so no flash access can ever hold up the audio core.
-pico_set_binary_type(quantumsid copy_to_ram)
+# ON copies the whole image, code and tables, to RAM at start. The render path then
+# never waits for flash, and a later write to flash cannot stall it. OFF leaves code
+# and tables in flash, behind the 16 KB XIP cache. firmware/README.md has the sizes.
+option(QUANTUMSID_RUN_FROM_RAM "Run all code and tables from RAM" ON)
+if (QUANTUMSID_RUN_FROM_RAM)
+    pico_set_binary_type(quantumsid copy_to_ram)
+endif()
 
 target_compile_definitions(quantumsid PRIVATE
     PICO_FLASH_SIZE_BYTES=${PICO_FLASH_SIZE_BYTES}

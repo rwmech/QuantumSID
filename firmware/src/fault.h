@@ -17,12 +17,13 @@ enum class Cause : uint8_t {
     panic = 2,      // the SDK or our code gave up, address is the caller
     audio_hang = 3, // core 1 stopped answering
     watchdog = 4,   // core 0 stopped feeding the watchdog
+    stack_overflow = 5,  // processor fault at the stack guard, no address
 };
 
 struct Report {
     Cause cause;
     uint8_t core;
-    uint32_t address;
+    uint32_t address;  // 0 if it is not known
     uint32_t count;  // resets in a row, cleared by healthy()
 };
 
@@ -39,7 +40,14 @@ bool safe_mode();
 // Call when the firmware has run well for a while.
 void healthy();
 
-// Silences the output, notes the cause and resets. Either core, any context.
+// Silences the output, notes the cause and resets. Either core, any context. Only
+// the first call counts: a core that comes second, because the first one's crash
+// looks like a hang to it, leaves the note alone and waits for the reset.
 [[noreturn]] void stop(Cause cause, uint32_t address);
+
+// True once either core is in stop(). Core 0 must then call wait_for_reset()
+// instead of feeding the watchdog or driving the LED.
+bool stopping();
+[[noreturn]] void wait_for_reset();
 
 }  // namespace fault

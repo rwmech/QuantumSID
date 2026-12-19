@@ -11,6 +11,7 @@
 #include <cstdint>
 
 #include "board_config.h"
+#include "board_info.h"
 #include "qsid_protocol.h"
 
 namespace audio_core {
@@ -37,7 +38,6 @@ void reply_done();
 
 void set_tone(bool on);
 bool tone_on();
-void mute();  // fades the output out for good, before a reset
 
 // 0 until the engine has started, then goes up with every block.
 uint32_t heartbeat();
@@ -57,7 +57,12 @@ Timing command_timing();             // engine::command(), per command
 uint8_t worst_command();             // the type that took the longest
 void clear_timing();
 uint32_t engine_start_ms();          // how long engine::init() took
-uint32_t load_permille();            // all work per block over the last second
-uint32_t stack_free_bytes();         // never used so far
+uint32_t load_permille();            // all work of core 1 over the last second
+uint32_t overload_stops();           // tunes stopped because rendering fell behind
+board_info::StackUse stack_use();    // deepest so far
+
+// Breaks core 1 on purpose, to see the fault path work.
+enum class Breakage : uint8_t { none, crash, hang, stack };
+void break_core(Breakage how);
 
 }  // namespace audio_core

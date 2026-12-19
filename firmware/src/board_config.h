@@ -35,9 +35,12 @@ static_assert(kPinI2sLrclk == kPinI2sBclk + 1, "the PIO program drives both cloc
 
 // The amp does not support 11.025, 12, 22.05 or 24 kHz.
 constexpr uint32_t kSampleRate = 44'100;
-// Output volume after power-up, 0 to 255. Low, because the amp can draw about
-// 0.7 A from 5 V at full output. The host or `vol` raises it.
-constexpr uint8_t kStartVolume = 64;
+// Output volume after power-up, 0 to 255. The first speaker on the module is an
+// unknown one behind 9 dB of amp gain. At 96 the demo tune peaks 14 dB below full
+// scale and averages 30 dB below it (measured on a PC), which is a few milliwatts:
+// easy to hear, and safe for a speaker of half a watt. 255 is 17 dB louder. The
+// host or `vol` sets it.
+constexpr uint8_t kStartVolume = 96;
 
 constexpr uint32_t kBlockFrames = 64;  // 1.45 ms
 constexpr uint32_t kBlockCount = 4;    // one playing, three waiting: 5.8 ms at most

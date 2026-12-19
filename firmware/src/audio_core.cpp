@@ -17,7 +17,9 @@
 #include "hardware/gpio.h"
 #include "hardware/sync.h"
 #include "hardware/timer.h"
+#include "overload_guard.h"
 #include "pico/multicore.h"
+#include "pico/platform.h"
 #include "spsc_queue.h"
 #include "test_tone.h"
 
@@ -37,21 +39,23 @@ int16_t engine_block[kBlockFrames];
 int32_t mix_block[kBlockFrames];
 
 std::atomic<bool> tone_wanted{false};
-std::atomic<bool> muted{false};
 std::atomic<bool> clear_wanted{false};
 std::atomic<uint32_t> beat{0};
 std::atomic<uint32_t> dropped_frames{0};
 std::atomic<uint32_t> load{0};
 std::atomic<uint32_t> start_ms{0};
 std::atomic<uint8_t> worst_command_type{0};
+std::atomic<uint32_t> overloads{0};
+std::atomic<Breakage> breakage{Breakage::none};
 
 constexpr uint32_t kStackPaint = 0xa5a5a5a5;
-alignas(32) uint32_t stack[2048];  // 8 KB
+// Overflow is caught: the SDK sets the stack limit register of each core to the
+// bottom of its stack (PICO_USE_STACK_GUARDS), and fault_handlers.cpp reports it.
+// tools/check_stack.py compares the size with the deepest chain of calls.
+alignas(8) uint32_t stack[2048];  // 8 KB
 
-// The output fader: opens at start and closes before a planned reset.
-constexpr int32_t kFaderOpen = 1 << 15;
-constexpr int32_t kFaderStep = kFaderOpen / 512;  // 12 ms from end to end
-int32_t fader;
+OverloadGuard overload_guard(kBlockUs, board::kBlockCount * kBlockUs);
+bool overload_event;  // EVENT 2 is still to be sent
 
 uint32_t true_rate() { return (audio_out::true_rate_x100() + 50) / 100; }
 
@@ -88,6 +92,8 @@ private:
 Stopwatch render_watch;
 Stopwatch command_watch;
 
+// There is no fade here. The engine fades every start, stop and change of volume,
+// and the test tone has its own.
 void render_block(uint32_t* out) {
     const uint32_t start = time_us_32();
     engine::render(engine_block, kBlockFrames);
@@ -95,20 +101,19 @@ void render_block(uint32_t* out) {
 
     std::copy(engine_block, engine_block + kBlockFrames, mix_block);
     tone.mix(mix_block, kBlockFrames);
-    const int32_t fader_target = muted.load(kRelaxed) ? 0 : kFaderOpen;
     for (uint32_t i = 0; i < kBlockFrames; ++i) {
-        fader += std::clamp(fader_target - fader, -kFaderStep, kFaderStep);
-        const int32_t faded = static_cast<int32_t>(int64_t{mix_block[i]} * fader >> 15);
-        const uint32_t sample = static_cast<uint16_t>(std::clamp<int32_t>(faded, INT16_MIN, INT16_MAX));
+        const uint32_t sample = static_cast<uint16_t>(std::clamp<int32_t>(mix_block[i], INT16_MIN, INT16_MAX));
         out[i] = sample << 16 | sample;  // the same on both channels
     }
 }
 
+// All work of this core since the last report, commands included.
+uint32_t work_us;
+
 // Once a second, tells the engine what only the firmware knows.
-void report_health(uint32_t block_work_us) {
+void report_health() {
     constexpr uint32_t kWindowBlocks = board::kSampleRate / kBlockFrames;
-    static uint32_t work_us, blocks;
-    work_us += block_work_us;
+    static uint32_t blocks;
     if (++blocks < kWindowBlocks) return;
     const uint32_t permille = work_us / (kWindowBlocks * kBlockUs / 1000);
     load.store(permille, kRelaxed);
@@ -122,7 +127,12 @@ void pass_on_events() {
     while (Message* message = replies.back()) {
         message->port = Port::uart;
         message->seq = 0;
-        if (engine::poll_event(&message->payload[0])) {
+        if (overload_event) {
+            overload_event = false;
+            message->type = qsid::MSG_EVENT;
+            message->length = 1;
+            message->payload[0] = qsid::EVT_TUNE_ERROR;
+        } else if (engine::poll_event(&message->payload[0])) {
             message->type = qsid::MSG_EVENT;
             message->length = 1;
         } else if (engine::poll_monitor(message->payload)) {
@@ -133,6 +143,28 @@ void pass_on_events() {
         }
         replies.push();
         __sev();
+    }
+}
+
+// A tune that keeps rendering behind real time is stopped. Until then the gaps are
+// silence, and commands still run between blocks.
+void stop_tune_if_overloaded(uint32_t block_work_us) {
+    if (!overload_guard.add(block_work_us) || !engine::busy()) return;
+    uint8_t reply_type;
+    uint8_t reply_payload[qsid::kMaxPayload];
+    size_t reply_length;
+    engine::command(qsid::CMD_STOP, nullptr, 0, &reply_type, reply_payload, &reply_length);
+    overloads.store(overloads.load(kRelaxed) + 1, kRelaxed);  // before the event that tells of it
+    overload_event = true;
+}
+
+// For the console's `break`: proves the fault path on the bench.
+void break_if_asked() {
+    switch (breakage.load(kRelaxed)) {
+        case Breakage::none: return;
+        case Breakage::crash: __asm volatile("udf #0"); return;
+        case Breakage::hang: while (true) tight_loop_contents();
+        case Breakage::stack: __asm volatile("1: push {r0-r3}\n b 1b");
     }
 }
 
@@ -147,7 +179,9 @@ bool run_one_command() {
     const uint32_t start = time_us_32();
     engine::command(command->type, command->payload, command->length, &answer->type, answer->payload,
                     &reply_length);
-    if (command_watch.add(time_us_32() - start)) worst_command_type.store(command->type, kRelaxed);
+    const uint32_t took_us = time_us_32() - start;
+    work_us += took_us;
+    if (command_watch.add(took_us)) worst_command_type.store(command->type, kRelaxed);
 
     const bool has_reply = answer->type != 0;
     if (has_reply) {
@@ -193,9 +227,12 @@ void run() {
             }
             render_block(block);
             audio_out::commit();
+            stop_tune_if_overloaded(time_us_32() - start);
             pass_on_events();
             beat.store(beat.load(kRelaxed) + 1, kRelaxed);
-            report_health(time_us_32() - start);
+            work_us += time_us_32() - start;
+            report_health();
+            break_if_asked();
             worked = true;
         }
         if (run_one_command()) worked = true;
@@ -229,7 +266,6 @@ void reply_done() {
 
 void set_tone(bool on) { tone_wanted.store(on, kRelaxed); }
 bool tone_on() { return tone_wanted.load(kRelaxed); }
-void mute() { muted.store(true, kRelaxed); }
 uint32_t heartbeat() { return beat.load(kRelaxed); }
 void set_dropped_frames(uint32_t count) { dropped_frames.store(count, kRelaxed); }
 
@@ -238,14 +274,14 @@ Timing command_timing() { return command_watch.read(); }
 uint8_t worst_command() { return worst_command_type.load(kRelaxed); }
 void clear_timing() { clear_wanted.store(true, kRelaxed); }
 uint32_t engine_start_ms() { return start_ms.load(kRelaxed); }
+uint32_t overload_stops() { return overloads.load(kRelaxed); }
+void break_core(Breakage how) { breakage.store(how, kRelaxed); }
 uint32_t load_permille() { return load.load(kRelaxed); }
 
-uint32_t stack_free_bytes() {
-    // The bottom 32 bytes belong to the SDK's stack guard.
-    const uint32_t* const first = stack + 8;
-    const uint32_t* used = std::find_if(first, std::cend(stack),
-                                        [](uint32_t word) { return word != kStackPaint; });
-    return static_cast<uint32_t>(used - first) * sizeof(uint32_t);
+board_info::StackUse stack_use() {
+    const uint32_t* const deepest = std::find_if(std::cbegin(stack), std::cend(stack),
+                                                 [](uint32_t word) { return word != kStackPaint; });
+    return {static_cast<uint32_t>(std::cend(stack) - deepest) * sizeof(uint32_t), sizeof stack};
 }
 
 }  // namespace audio_core

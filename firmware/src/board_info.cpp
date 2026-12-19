@@ -45,10 +45,11 @@ uint32_t flash_bytes() {
     return capacity >= 0x10 && capacity <= 0x18 ? 1u << capacity : 0;
 }
 
-uint32_t stack_free_bytes() {
+StackUse stack_use() {
     const uint32_t* p = &__StackBottom;
     while (p < &__StackTop && *p == kPaint) ++p;
-    return static_cast<uint32_t>(p - &__StackBottom) * sizeof(uint32_t);
+    return {static_cast<uint32_t>(&__StackTop - p) * sizeof(uint32_t),
+            static_cast<uint32_t>(&__StackTop - &__StackBottom) * sizeof(uint32_t)};
 }
 
 }  // namespace board_info

@@ -19,7 +19,10 @@ uint32_t flash_id();
 // Size from the capacity byte, or 0 if that byte makes no sense.
 uint32_t flash_bytes();
 
-// Core 0 stack never used so far.
-uint32_t stack_free_bytes();
+struct StackUse {
+    uint32_t used;  // bytes, the deepest so far
+    uint32_t size;
+};
+StackUse stack_use();  // of core 0
 
 }  // namespace board_info

@@ -1,6 +1,7 @@
 # build.py
 # Builds the RP2350 firmware with the tools PlatformIO has already installed.
-# Usage, from any folder: python firmware/build.py [--clean]
+# Usage, from any folder: python firmware/build.py [--clean] [--from-flash]
+# --from-flash leaves code and tables in flash instead of copying them to RAM.
 # Result: firmware/build/quantumsid.uf2 and a size report.
 # Status: complete
 # Required libraries: Python 3.7; ARM GCC, CMake and Ninja from PlatformIO; the
@@ -22,6 +23,7 @@ FLASH_SIZE = 2 * 1024 * 1024
 RAM_START, RAM_SIZE = 0x20000000, 512 * 1024
 
 sys.path.insert(0, os.path.join(HERE, "tools"))
+import check_stack  # noqa: E402
 import uf2  # noqa: E402
 
 
@@ -39,7 +41,7 @@ def run(*command):
         sys.exit(result.returncode)
 
 
-def size_report(size_tool, elf, image_size, image_def):
+def size_report(size_tool, elf, image_size, image_def, ram_note):
     listing = subprocess.run([size_tool, "-A", "-d", elf], stdout=subprocess.PIPE, check=True,
                              universal_newlines=True).stdout
     ram = 0
@@ -50,11 +52,15 @@ def size_report(size_tool, elf, image_size, image_def):
             if RAM_START <= address < RAM_START + RAM_SIZE and name != ".heap":
                 ram = max(ram, address + size - RAM_START)
     print("flash  %7d of %7d bytes (%.1f%%)" % (image_size, FLASH_SIZE, 100.0 * image_size / FLASH_SIZE))
-    print("RAM    %7d of %7d bytes (%.1f%%), code included" % (ram, RAM_SIZE, 100.0 * ram / RAM_SIZE))
+    print("RAM    %7d of %7d bytes (%.1f%%), %s" % (ram, RAM_SIZE, 100.0 * ram / RAM_SIZE, ram_note))
     print("boot   IMAGE_DEF at offset 0x%x, block loop closed" % image_def)
 
 
 def main():
+    unknown = set(sys.argv[1:]) - {"--clean", "--from-flash"}
+    if unknown:
+        sys.exit("build: unknown option %s" % ", ".join(sorted(unknown)))
+    from_flash = "--from-flash" in sys.argv[1:]
     if "--clean" in sys.argv[1:]:
         shutil.rmtree(BUILD, ignore_errors=True)
     if not os.path.isfile(os.path.join(ROOT, "third_party", "pico-sdk", "pico_sdk_init.cmake")):
@@ -68,7 +74,8 @@ def main():
     run(cmake, "-S", HERE, "-B", BUILD, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
         "-DCMAKE_MAKE_PROGRAM=" + ninja,
         "-DPICO_TOOLCHAIN_PATH=" + os.path.dirname(os.path.dirname(size_tool)),
-        "-DPython3_EXECUTABLE=" + sys.executable)
+        "-DPython3_EXECUTABLE=" + sys.executable,
+        "-DQUANTUMSID_RUN_FROM_RAM=" + ("OFF" if from_flash else "ON"))
     run(cmake, "--build", BUILD)
 
     image = os.path.join(BUILD, "quantumsid")
@@ -76,7 +83,8 @@ def main():
         image_size, image_def = uf2.convert(image + ".bin", image + ".uf2", FLASH_SIZE)
     except uf2.ImageError as error:
         sys.exit("build: %s" % error)
-    size_report(size_tool, image + ".elf", image_size, image_def)
+    check_stack.check(tool("toolchain-gccarmnoneeabi", "bin", "arm-none-eabi-objdump"), image + ".elf")
+    size_report(size_tool, image + ".elf", image_size, image_def, "apart from code" if from_flash else "code included")
     print("ready  " + os.path.relpath(image + ".uf2", ROOT))
 
 
