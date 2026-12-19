@@ -25,7 +25,7 @@ Build every `.cpp` here, every `.cpp` in `common/` and every `.cc` in `third_par
 
 Cortex-M33, GCC 14.2, `-O2`, with `common/` and reSID:
 
-- Flash: 184,134 bytes.
+- Flash: 184,401 bytes.
 - Static RAM: 170,715 bytes. No heap.
 
 - The big flash items are the 6581 filter curves (80 KB), the waveform tables (32 KB) and the 6502 (21 KB).
@@ -76,6 +76,8 @@ Voices:
 - Velocity makes a soft note quieter, darker or both, as the sound asks. The fastest key always gives the sound as it is.
 - At 100 percent, velocity 100 is 4 dB down, 64 is 11 dB and 1 is 30 dB. For the cutoff, the softest key is 3 octaves down. With a high pass a lower cutoff lets more through, so there a soft note is fuller.
 - The SID has no volume per voice, and its attack always goes to the top, so a lower sustain would do nothing for a piano. The emulator therefore has a gain for each voice that a real SID has not. Tunes and RAW do not use it.
+- A key that takes over a sounding voice changes its level over about the attack time of the sound, at least 5 ms and at most 46. A loud key is then not later than a note from silence, or by 3 ms at most. A faster change moves the DC of a 6581 voice, which is a thump.
+- With the fastest attacks it stays at 5 ms, to keep the attack. On the 6581 the peak can then be higher than without velocity: by up to 2.1 dB with Arp Sweep, 2.7 dB with String Machine on the two darkest filter curves, and 0.6 dB with the other presets. On the 8580 it is not.
 - There is one filter, so the latest note that goes through it decides about its brightness. A stack has one velocity, and goes back to that of the older key together with its pitch.
 
 Control rate:
@@ -101,10 +103,13 @@ MIDI controllers:
 
 What a tune may cost:
 
-- Each write to the SID, and each read of OSC3 or ENV3, stops the SID at that cycle. One stop costs about as much as a whole sample, so there is a limit: 32 in a row, and then one for every two samples, 22,050 a second at 44.1 kHz.
+- Each write to the SID, and each read of OSC3 or ENV3, stops the SID at that cycle. One stop costs about as much as a whole sample, so there is a limit: 32 in a row, and then 32 for every 64 samples, 22,050 a second at 44.1 kHz.
 - What a tune asks for above that is still done, in order, but at the edge of a sample instead of at its own cycle.
 - Exact to the cycle are: all 25 registers written 16 times a frame, samples at 15.6 kHz together with a play routine, and the demo. The tests check these.
-- Not exact any more: samples above about 22 kHz for longer than a moment, and loops that poll OSC3 or ENV3 without a pause. Such a tune still plays, with up to 23 microseconds of jitter.
+- Not exact any more: more than 22,050 writes a second for longer than a moment, and loops that poll OSC3 or ENV3 without a pause. Such a tune still plays, with up to 23 microseconds of jitter.
+- How fast samples may be depends on the writes each one takes. With one write, as in volume samples, they are exact up to 22 kHz. With three, as in pulse width samples, only up to 7.3 kHz. At 8 kHz 6 percent of their writes are moved, and the error is 28 to 32 dB below the signal. At 11 kHz it is 32 percent.
+- A longer burst does not help there, because the rate is what is too high: with 1024 in a row, 8 kHz still has 5.6 percent moved, and the worst 64 samples cost three times as much.
+- The limit is one number, `kExactPer64Samples` in `c64.h`. Once the load on a board is known it can go up: 35 makes pulse width samples exact at 8 kHz, and 48 at 11 kHz. The most a tune can cost then goes from 1.5 SID clocks a sample to 1.55 or 1.75.
 - Timers cost nothing unless they interrupt or call the play routine. Others are worked out when the tune reads them.
 - A play routine is started once per sample at most.
 

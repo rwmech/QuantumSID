@@ -60,6 +60,13 @@ class C64 : public Cpu6502<C64> {
   // Counts the CPU's writes to the SID.
   uint32_t sid_writes() const { return sid_writes_; }
 
+  // The limit on what a tune may cost. This many SID accesses for every 64 samples
+  // are done at their exact cycle, the others at the edge of a sample. The load
+  // grows by one SID clock for each. 32 is half as many as samples, 22,050 a second
+  // at 44.1 kHz. Raise this one number if the board has time to spare: 48 is enough
+  // for pulse width samples at 11 kHz, which need three accesses each.
+  static constexpr int kExactPer64Samples = 32;
+
   // What the tune has cost since reset(), apart from the CPU's instructions,
   // and what it had to give up. For the tests, all of these wrap.
   struct Work {
@@ -108,10 +115,11 @@ class C64 : public Cpu6502<C64> {
     uint8_t value;
   };
 
-  // How often the SID may be stopped in the middle of a sample, see
-  // take_credit(): this many times in a row, and then every second sample.
+  // How many exact accesses may come in a row, see take_credit(). This sets the
+  // cost of the worst block, and changes nothing about a rate that is too high.
   static constexpr int kSidBurst = 32;
-  static constexpr int kCreditCost = 2;
+  static constexpr int kCreditCost = 64;
+  static constexpr int kFullCredit = kSidBurst * kCreditCost;
 
   // Cycle counts wrap, so they are compared by their difference.
   static bool reached(uint32_t now, uint32_t when) {
@@ -158,7 +166,7 @@ class C64 : public Cpu6502<C64> {
   uint32_t next_event_ = 0;
   uint32_t sid_writes_ = 0;
   Work work_ = {};
-  int sid_credits_ = 0;  // in halves, see take_credit()
+  int sid_credits_ = 0;  // see take_credit()
   LateWrite late_[2] = {};  // one instruction writes twice at most
   uint8_t late_count_ = 0;
 
@@ -187,7 +195,8 @@ template <class OnIdle>
 void C64::run(int n, OnIdle on_idle) {
   target_ += static_cast<uint32_t>(n);
   if (late_count_ != 0) flush_sid_writes();
-  if (sid_credits_ < kSidBurst * kCreditCost) sid_credits_++;
+  sid_credits_ += kExactPer64Samples;
+  if (sid_credits_ > kFullCredit) sid_credits_ = kFullCredit;
   bool may_start = true;
   while (!reached(cycles, target_)) {
     if (reached(cycles, next_event_)) service();

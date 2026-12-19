@@ -130,6 +130,7 @@ class Synth {
   void control_step();
   void update_voice(uint8_t v, float seconds);
   void update_gain(uint8_t v);
+  int gain_step(const VoiceState &voice) const;
   void move_gains();
   void update_filter(uint8_t sid, float seconds);
   float modulated_pitch(VoiceState &voice, const Instrument &instrument,

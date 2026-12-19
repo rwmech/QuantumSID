@@ -913,6 +913,41 @@ TEST(synth_velocity_moves_in_small_steps) {
   }
 }
 
+TEST(synth_velocity_moves_with_the_attack) {
+  // A loud note takes over a soft voice. With a fast attack it is there at once.
+  // With a slow one its gain takes its time, since a jump of it is a thump on a
+  // 6581, but it does not come later than a note from silence.
+  const auto half_level = [](const Instrument &sound, bool take_over) {
+    start(sound, 1);
+    if (take_over) {
+      midi(0x90, 60, 1);
+      run(500);
+    }
+    midi(0x90, 62, 127);
+    int samples = 0;
+    int reached = -1;
+    run(100, [&] {
+      const int level = chips[0].voice_gain(0) * chips[0].envelope(0);
+      if (reached < 0 && level >= SidChip::kFullGain * 128) reached = samples;
+      samples++;
+    });
+    return reached * 1000.0 / kRate;
+  };
+  Instrument sound = plain();
+  sound.velocity_loudness = 100;
+  sound.osc[0].sustain = 15;
+  sound.osc[0].attack = 0;
+  CHECK(half_level(sound, true) < 3);
+  for (int attack : {1, 2, 3, 5, 7}) {
+    sound.osc[0].attack = static_cast<uint8_t>(attack);
+    const double fresh = half_level(sound, false);
+    const double taken = half_level(sound, true);
+    CHECK(fresh > 0);
+    CHECK(taken > 0 && taken < fresh + 0.5);
+    CHECK(taken > (fresh < 20 ? fresh : 20) * 0.8);
+  }
+}
+
 TEST(synth_velocity_brightness) {
   Instrument sound = plain();
   sound.filter_mode = FILTER_LOW;

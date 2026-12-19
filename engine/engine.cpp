@@ -185,7 +185,8 @@ void start_tune(const Tune &tune, uint8_t song) {
 Result tune_begin(const uint8_t *p) {
   const uint32_t size = get_u32(p);
   if (size == 0 || size > kMaxTuneSize) {
-    g.fault = FILE_BAD_SIZE;
+    // A refused file still has its answer to give, see tune_end().
+    if (g.upload != UPLOAD_REFUSED) g.fault = FILE_BAD_SIZE;
     return RES_BAD_VALUE;
   }
   stop_tune();

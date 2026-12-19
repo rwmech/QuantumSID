@@ -100,7 +100,7 @@ void C64::reset(SidChip *sid, const C64Setup &setup) {
   cycles = target_ = sid_time_ = 0;
   sid_writes_ = 0;
   work_ = Work{};
-  sid_credits_ = kSidBurst * kCreditCost;
+  sid_credits_ = kFullCredit;
   late_count_ = 0;
   irq_line_ = nmi_pending_ = nmi_level_ = play_due_ = false;
 
@@ -170,10 +170,11 @@ void C64::schedule_cia(const Cia &cia) {
   if (tb.counting && reached(next_event_, tb.next)) next_event_ = tb.next;
   if (tb.chained && ta.counting && (!ta.one_shot || tb.counter == 0)) {
     // The run of timer A that takes B past zero. The frame comes first if that
-    // is far off, and then this is worked out again.
-    const uint64_t wait = (ta.next - cycles) +
-                          uint64_t{tb.counter} * (static_cast<uint32_t>(ta.latch) + 1);
-    if (wait < frame_cycles_) {
+    // is far off, and then this is worked out again. A may have passed zero
+    // without being brought up to date yet, so the first part can be negative.
+    const int64_t wait = int64_t{static_cast<int32_t>(ta.next - cycles)} +
+                         int64_t{tb.counter} * (int64_t{ta.latch} + 1);
+    if (wait < int64_t{frame_cycles_}) {
       const uint32_t when = cycles + static_cast<uint32_t>(wait);
       if (reached(next_event_, when)) next_event_ = when;
     }
@@ -456,11 +457,11 @@ void C64::sid_sync(uint32_t when) {
 }
 
 // Every stop in the middle of a sample costs about as much as a whole sample.
-// A burst covers a play routine that writes every register, and one stop for
-// every two samples, 22,000 a second at 44.1 kHz, is more than sample players
-// and fast play routines need. A tune that goes on faster than that gets the
-// accesses it has no credit for at the start of the sample instead. They keep
-// their order.
+// A burst covers a play routine that writes every register, and the rate in
+// kExactPer64Samples covers fast play routines and sample players that write once
+// a sample. A tune that goes on faster than that, such as one that plays samples
+// with three writes each, gets the accesses it has no credit for at the start of
+// the sample instead. They keep their order.
 bool C64::take_credit() {
   if (sid_credits_ < kCreditCost) {
     work_.rounded++;
