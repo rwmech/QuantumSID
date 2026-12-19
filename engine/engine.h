@@ -103,6 +103,8 @@ bool tune_init_done();
 // Why the last file was refused, for a console. Ask after TUNE_END has answered
 // RES_FILE_REJECTED, or TUNE_BEGIN RES_BAD_VALUE. FILE_OK again from the next
 // TUNE_BEGIN that is accepted. file_fault_text() puts it into words.
+// A TUNE_BEGIN with a bad size right after a refused file leaves the reason for
+// that file, because TUNE_END once more still answers for it.
 FileFault file_fault();
 
 // How loud a voice is right now, 0 to 255, for the status LED. `voice` is 0 to

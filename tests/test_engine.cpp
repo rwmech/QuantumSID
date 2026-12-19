@@ -778,12 +778,18 @@ TEST(engine_says_why_a_file_is_refused) {
     CHECK_EQ(engine::file_fault(), bad.fault);
   }
   const TuneFile good = tone_tune();
+  CHECK_EQ(upload(good), RES_OK);
   CHECK_EQ(begin_upload(0), RES_BAD_VALUE);
   CHECK_EQ(engine::file_fault(), FILE_BAD_SIZE);
   CHECK_EQ(begin_upload(good.size), RES_OK);
   CHECK_EQ(engine::file_fault(), FILE_OK);
   CHECK_EQ(upload_piece(good.bytes, 0, good.size), RES_OK);
   const uint32_t crc = crc32(good.bytes, good.size);
+  CHECK_EQ(end_upload(crc ^ 1), RES_FILE_REJECTED);
+  CHECK_EQ(engine::file_fault(), FILE_DAMAGED);
+
+  // A bad size after that changes nothing: TUNE_END still answers for the file.
+  CHECK_EQ(begin_upload(kMaxTuneSize + 1), RES_BAD_VALUE);
   CHECK_EQ(end_upload(crc ^ 1), RES_FILE_REJECTED);
   CHECK_EQ(engine::file_fault(), FILE_DAMAGED);
 

@@ -256,6 +256,7 @@ BUGS = [
     ("why_a_file", "engine/engine.cpp", "crc != g.file_crc ? FILE_DAMAGED\n",
      "crc != g.file_crc ? FILE_NOT_SID\n"),
     ("why_a_file", "engine/engine.cpp", "  g.fault = FILE_OK;\n  g.upload", "  g.upload"),
+    ("why_a_file", "engine/engine.cpp", "if (g.upload != UPLOAD_REFUSED) g.fault", "g.fault"),
     ("why_a_file", "engine/psid.cpp", "return FILE_TOO_LONG;", "return FILE_BAD_HEADER;"),
     ("init_is_done", "engine/engine.cpp", "g.mode == MODE_KEYBOARD || player.init_done()",
      "player.init_done()"),
