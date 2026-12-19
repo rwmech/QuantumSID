@@ -21,6 +21,7 @@ idf_component_register(
         "usb_midi.cpp"
         "util.cpp"
         "web.cpp"
+        "text.cpp"
         "wifi.cpp"
         "generated/web_files.cpp"
         "${common}/qsid_crc.cpp"
