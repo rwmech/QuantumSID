@@ -27,16 +27,19 @@ PARTS = {
     "page": ("Web page", "player, sound editor, MIDI setup, settings", "host/esp32-web/web/", [
         "host/esp32-web/web/index.html", "host/esp32-web/web/app.js", "host/esp32-web/web/app.css"]),
     "wifi": ("Wi-Fi", "its own hotspot, or joins your network", ESP, [ESP + "wifi.cpp", ESP + "name_service.cpp"]),
-    "web": ("Web server", "serves the page and passes on what you click", ESP, ["?" + ESP + "web.cpp"]),
+    "web": ("Web server", "serves the page and passes on what you click", ESP, [ESP + "web.cpp"]),
     "library": ("Tune library", "keeps your .sid files in the ESP32's flash", ESP, [
         ESP + "library.cpp", ESP + "storage.cpp"]),
     "playlist": ("Playlist", "sends a tune to the module, next, shuffle, repeat", ESP, [ESP + "player.cpp"]),
     "bank": ("Sound bank", "ready-made sounds and your own, sent to the module", ESP, [ESP + "sound.cpp"]),
     "usb": ("USB keyboard driver", "finds the MIDI keyboard and reads it", ESP, [ESP + "usb_midi.cpp"]),
-    "midi": ("Keyboard rules", "channel, transpose, knobs you have assigned", ESP, [ESP + "midi.cpp"]),
+    "midi": ("Keyboard rules", "channel, transpose, what each knob does, learning", ESP, [
+        ESP + "midi.cpp", ESP + "mapping.cpp"]),
+    "profiles": ("Keyboard profiles", "keeps the knobs, sounds and split of each keyboard", ESP, [
+        ESP + "profile.cpp", ESP + "profiles.cpp"]),
     "settings": ("Settings", "volume, chip type and the rest, kept after power-off", ESP, [ESP + "settings.cpp"]),
     "link": ("Serial link", "packs messages, waits for answers, tries again", ESP, [ESP + "link.cpp"]),
-    "start": ("Start-up", "starts all of the above in order", ESP, ["?" + ESP + "main.cpp"]),
+    "start": ("Start-up", "starts all of the above in order", ESP, [ESP + "main.cpp"]),
     # RP2350, the sound module
     "reader": ("Message reader", "collects bytes from the serial wire, drops damaged messages", FW, [
         FW + "host_link.cpp", "common/qsid_frame.cpp"]),
@@ -63,7 +66,7 @@ PARTS = {
 }
 
 SILOS = [
-    ("On the ESP32-S3, the example host", "page wifi web library playlist bank usb midi settings link start"),
+    ("On the ESP32-S3, the example host", "page wifi web library playlist bank usb midi profiles settings link start"),
     ("On the RP2350, the sound module",
      "reader console led fault desk tune demo synth sid mixer output"),
     ("Shared by both", "messages frames tables presets"),
@@ -100,7 +103,6 @@ NUMBERS = {
     "view": (ESP + "link.cpp", r"kMonitorHz = (\d+)"),
     "tunes_size": ("host/esp32-web/partitions.csv", r"(?m)^tunes,.*, (0x\w+)\s*$"),
     "sound_size": ("common/qsid_instrument.h", r"kInstrumentSize = (\d+)"),
-    "knobs": (ESP + "midi.h", r"kMaxControls = (\d+)"),
 }
 
 

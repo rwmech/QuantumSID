@@ -100,10 +100,5 @@
 <text x="54" y="626" font-size="15" fill="#ffb27a">tests/</text>
 <path transform="translate(130 611) scale(2)" d="M1 1h4v1h-4zM1 2h1v1h-1zM5 2h5v1h-5zM1 3h1v1h-1zM10 3h1v1h-1zM1 4h1v1h-1zM10 4h1v1h-1zM1 5h1v1h-1zM10 5h1v1h-1zM1 6h1v1h-1zM10 6h1v1h-1zM1 7h10v1h-10z" fill="#a3988b" shape-rendering="crispEdges"/>
 <text x="158" y="626" font-size="15" fill="#ffb27a">host/esp32-web/tools/</text>
-<rect x="560" y="612" width="26" height="18" rx="3" fill="#2d2824" stroke="#564d45" stroke-width="1"/>
-<text x="594" y="626" font-size="15" fill="#dad1c6">in the repo</text>
-<rect x="690" y="612" width="26" height="18" rx="3" fill="#0a0908" stroke="#a3988b" stroke-width="1" stroke-dasharray="4 3"/>
-<path d="M8 0h2v1h1v2h-1v1h-1v1h-1v1h-1v1h-1v1h-3v-3h1v-1h1v-1h1v-1h1v-1h1v-1h1z" fill="#a3988b" stroke="none" stroke-width="1" stroke-linejoin="round" transform="translate(697 615) scale(1.2)"/>
-<text x="724" y="626" font-size="15" fill="#dad1c6">being written</text>
-<text x="840" y="626" font-size="15" fill="#ffb27a">Nothing has run on real hardware yet.</text>
+<text x="560" y="626" font-size="15" fill="#ffb27a">All of this code is in the repo. Nothing has run on real hardware yet.</text>
 </svg>

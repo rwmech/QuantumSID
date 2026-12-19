@@ -261,7 +261,13 @@ def render_png(svg_path, png_path, height, scratch, width=WIDTH, scale=2):
                "--timeout=4000", "--screenshot=" + png_path.replace("\\", "/"),
                "file:///" + page.replace("\\", "/")]
     environment = dict(os.environ, TEMP=temp, TMP=temp, TMPDIR=temp)
-    with open(os.path.join(scratch, "browser.log"), "w") as log:
-        subprocess.run(command, env=environment, stdin=subprocess.DEVNULL, stdout=log, stderr=log, timeout=60)
+    for _ in range(2):  # the first start with an empty profile can hang, the second one then works
+        with open(os.path.join(scratch, "browser.log"), "w") as log:
+            try:
+                subprocess.run(command, env=environment, stdin=subprocess.DEVNULL, stdout=log, stderr=log, timeout=30)
+            except subprocess.TimeoutExpired:
+                pass  # run() has stopped the browser
+        if os.path.exists(png_path):
+            break
     if not os.path.exists(png_path):
         raise SystemExit("the browser wrote no " + png_path)

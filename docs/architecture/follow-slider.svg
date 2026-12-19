@@ -55,15 +55,13 @@
 <path d="M1030 162h144" fill="none" stroke="#38322d" stroke-width="1" stroke-linejoin="round"/>
 <text x="1036" y="135" font-size="20" fill="#e2d8cb" font-weight="600">Speaker</text>
 <text x="1036" y="154" font-size="15" fill="#a3988b">through the amp</text>
-<rect x="296" y="178" width="286" height="82" rx="5" fill="#0a0908" stroke="#a3988b" stroke-width="1" stroke-dasharray="5 4"/>
-<path d="M8 0h2v1h1v2h-1v1h-1v1h-1v1h-1v1h-1v1h-3v-3h1v-1h1v-1h1v-1h1v-1h1v-1h1z" fill="#a3988b" stroke="none" stroke-width="1" stroke-linejoin="round" transform="translate(564 185) scale(1.2)"/>
+<rect x="296" y="178" width="286" height="82" rx="5" fill="#2d2824" stroke="#564d45" stroke-width="1"/>
 <circle cx="320" cy="219" r="14" fill="#ff8526"/>
 <text x="320" y="225" font-size="17" fill="#1a0b00" font-weight="600" text-anchor="middle">2</text>
 <text x="344" y="206.5" font-size="17" fill="#e2d8cb" font-weight="600">Change the sound</text>
 <text x="344" y="225.5" font-size="15" fill="#a3988b">the ESP32 keeps the copy you</text>
 <text x="344" y="244.5" font-size="15" fill="#a3988b">are working on</text>
-<rect x="296" y="374" width="286" height="82" rx="5" fill="#0a0908" stroke="#a3988b" stroke-width="1" stroke-dasharray="5 4"/>
-<path d="M8 0h2v1h1v2h-1v1h-1v1h-1v1h-1v1h-1v1h-3v-3h1v-1h1v-1h1v-1h1v-1h1v-1h1z" fill="#a3988b" stroke="none" stroke-width="1" stroke-linejoin="round" transform="translate(564 381) scale(1.2)"/>
+<rect x="296" y="374" width="286" height="82" rx="5" fill="#2d2824" stroke="#564d45" stroke-width="1"/>
 <circle cx="320" cy="415" r="14" fill="#ff8526"/>
 <text x="320" y="421" font-size="17" fill="#1a0b00" font-weight="600" text-anchor="middle">3</text>
 <text x="344" y="402.5" font-size="17" fill="#e2d8cb" font-weight="600">Send the whole sound</text>
@@ -113,10 +111,5 @@
 <text x="259" y="204" font-size="15" fill="#9fc6c9" text-anchor="middle">Wi-Fi</text>
 <text x="629" y="398" font-size="15" fill="#ffb27a" text-anchor="middle">serial</text>
 <text x="999" y="204" font-size="15" fill="#9fc6c9" text-anchor="middle">I2S</text>
-<rect x="26" y="516" width="26" height="18" rx="3" fill="#2d2824" stroke="#564d45" stroke-width="1"/>
-<text x="60" y="530" font-size="15" fill="#dad1c6">in the repo</text>
-<rect x="156" y="516" width="26" height="18" rx="3" fill="#0a0908" stroke="#a3988b" stroke-width="1" stroke-dasharray="4 3"/>
-<path d="M8 0h2v1h1v2h-1v1h-1v1h-1v1h-1v1h-1v1h-3v-3h1v-1h1v-1h1v-1h1v-1h1v-1h1z" fill="#a3988b" stroke="none" stroke-width="1" stroke-linejoin="round" transform="translate(163 519) scale(1.2)"/>
-<text x="190" y="530" font-size="15" fill="#dad1c6">being written</text>
-<text x="306" y="530" font-size="15" fill="#ffb27a">Nothing has run on real hardware yet.</text>
+<text x="26" y="530" font-size="15" fill="#ffb27a">All of this code is in the repo. Nothing has run on real hardware yet.</text>
 </svg>

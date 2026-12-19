@@ -65,34 +65,28 @@
 <path d="M542 370h26" fill="none" stroke="#38322d" stroke-width="2" stroke-linejoin="round"/>
 <text x="282" y="359" font-size="20" fill="#e2d8cb" font-weight="600">ESP32-S3</text>
 <text x="282" y="378" font-size="15" fill="#a3988b">runs the page, reads the keyboard</text>
-<rect x="282" y="398" width="286" height="60" rx="5" fill="#0a0908" stroke="#a3988b" stroke-width="1" stroke-dasharray="5 4"/>
-<path d="M8 0h2v1h1v2h-1v1h-1v1h-1v1h-1v1h-1v1h-3v-3h1v-1h1v-1h1v-1h1v-1h1v-1h1z" fill="#a3988b" stroke="none" stroke-width="1" stroke-linejoin="round" transform="translate(550 405) scale(1.2)"/>
-<path transform="translate(293 419) scale(2)" d="M1 0h1v1h-1zM10 0h1v1h-1zM0 1h1v3h-1zM3 1h1v1h-1zM8 1h1v1h-1zM11 1h1v3h-1zM2 2h1v1h-1zM5 2h2v5h-2zM9 2h1v1h-1zM3 3h1v1h-1zM8 3h1v1h-1zM1 4h1v1h-1zM10 4h1v1h-1zM4 7h4v1h-4z" fill="#a3988b" shape-rendering="crispEdges"/>
+<rect x="282" y="398" width="286" height="60" rx="5" fill="#2d2824" stroke="#564d45" stroke-width="1"/>
+<path transform="translate(293 419) scale(2)" d="M1 0h1v1h-1zM10 0h1v1h-1zM0 1h1v3h-1zM3 1h1v1h-1zM8 1h1v1h-1zM11 1h1v3h-1zM2 2h1v1h-1zM5 2h2v5h-2zM9 2h1v1h-1zM3 3h1v1h-1zM8 3h1v1h-1zM1 4h1v1h-1zM10 4h1v1h-1zM4 7h4v1h-4z" fill="#ff8526" shape-rendering="crispEdges"/>
 <text x="328" y="425" font-size="17" fill="#e2d8cb" font-weight="600">Web server</text>
 <text x="328" y="444" font-size="15" fill="#a3988b">sends the page, takes your clicks</text>
-<rect x="282" y="470" width="286" height="60" rx="5" fill="#0a0908" stroke="#a3988b" stroke-width="1" stroke-dasharray="5 4"/>
-<path d="M8 0h2v1h1v2h-1v1h-1v1h-1v1h-1v1h-1v1h-3v-3h1v-1h1v-1h1v-1h1v-1h1v-1h1z" fill="#a3988b" stroke="none" stroke-width="1" stroke-linejoin="round" transform="translate(550 477) scale(1.2)"/>
-<path transform="translate(293 491) scale(2)" d="M0 1h12v1h-12zM0 2h1v6h-1zM2 2h8v1h-8zM11 2h1v6h-1zM2 3h1v2h-1zM5 3h2v2h-2zM9 3h1v2h-1zM2 5h8v1h-8zM3 7h6v1h-6zM0 8h12v1h-12z" fill="#a3988b" shape-rendering="crispEdges"/>
+<rect x="282" y="470" width="286" height="60" rx="5" fill="#2d2824" stroke="#564d45" stroke-width="1"/>
+<path transform="translate(293 491) scale(2)" d="M0 1h12v1h-12zM0 2h1v6h-1zM2 2h8v1h-8zM11 2h1v6h-1zM2 3h1v2h-1zM5 3h2v2h-2zM9 3h1v2h-1zM2 5h8v1h-8zM3 7h6v1h-6zM0 8h12v1h-12z" fill="#ff8526" shape-rendering="crispEdges"/>
 <text x="328" y="497" font-size="17" fill="#e2d8cb" font-weight="600">Tune library</text>
 <text x="328" y="516" font-size="15" fill="#a3988b">your .sid files, in its flash</text>
-<rect x="282" y="542" width="286" height="60" rx="5" fill="#0a0908" stroke="#a3988b" stroke-width="1" stroke-dasharray="5 4"/>
-<path d="M8 0h2v1h1v2h-1v1h-1v1h-1v1h-1v1h-1v1h-3v-3h1v-1h1v-1h1v-1h1v-1h1v-1h1z" fill="#a3988b" stroke="none" stroke-width="1" stroke-linejoin="round" transform="translate(550 549) scale(1.2)"/>
-<path transform="translate(293 563) scale(2)" d="M0 0h2v1h-2zM3 0h8v1h-8zM0 2h2v1h-2zM3 2h8v1h-8zM0 4h2v1h-2zM3 4h6v1h-6zM0 6h2v1h-2zM3 6h8v1h-8zM0 8h2v1h-2zM3 8h4v1h-4z" fill="#a3988b" shape-rendering="crispEdges"/>
+<rect x="282" y="542" width="286" height="60" rx="5" fill="#2d2824" stroke="#564d45" stroke-width="1"/>
+<path transform="translate(293 563) scale(2)" d="M0 0h2v1h-2zM3 0h8v1h-8zM0 2h2v1h-2zM3 2h8v1h-8zM0 4h2v1h-2zM3 4h6v1h-6zM0 6h2v1h-2zM3 6h8v1h-8zM0 8h2v1h-2zM3 8h4v1h-4z" fill="#ff8526" shape-rendering="crispEdges"/>
 <text x="328" y="569" font-size="17" fill="#e2d8cb" font-weight="600">Playlist</text>
 <text x="328" y="588" font-size="15" fill="#a3988b">next, shuffle, repeat</text>
-<rect x="282" y="614" width="286" height="60" rx="5" fill="#0a0908" stroke="#a3988b" stroke-width="1" stroke-dasharray="5 4"/>
-<path d="M8 0h2v1h1v2h-1v1h-1v1h-1v1h-1v1h-1v1h-3v-3h1v-1h1v-1h1v-1h1v-1h1v-1h1z" fill="#a3988b" stroke="none" stroke-width="1" stroke-linejoin="round" transform="translate(550 621) scale(1.2)"/>
-<path transform="translate(293 635) scale(2)" d="M2 0h1v2h-1zM6 0h1v4h-1zM10 0h1v3h-1zM1 2h3v2h-3zM9 3h3v2h-3zM2 4h1v4h-1zM5 4h3v2h-3zM10 5h1v3h-1zM6 6h1v2h-1z" fill="#a3988b" shape-rendering="crispEdges"/>
+<rect x="282" y="614" width="286" height="60" rx="5" fill="#2d2824" stroke="#564d45" stroke-width="1"/>
+<path transform="translate(293 635) scale(2)" d="M2 0h1v2h-1zM6 0h1v4h-1zM10 0h1v3h-1zM1 2h3v2h-3zM9 3h3v2h-3zM2 4h1v4h-1zM5 4h3v2h-3zM10 5h1v3h-1zM6 6h1v2h-1z" fill="#ff8526" shape-rendering="crispEdges"/>
 <text x="328" y="641" font-size="17" fill="#e2d8cb" font-weight="600">Sound bank</text>
 <text x="328" y="660" font-size="15" fill="#a3988b">ready-made sounds and yours</text>
-<rect x="282" y="686" width="286" height="60" rx="5" fill="#0a0908" stroke="#a3988b" stroke-width="1" stroke-dasharray="5 4"/>
-<path d="M8 0h2v1h1v2h-1v1h-1v1h-1v1h-1v1h-1v1h-3v-3h1v-1h1v-1h1v-1h1v-1h1v-1h1z" fill="#a3988b" stroke="none" stroke-width="1" stroke-linejoin="round" transform="translate(550 693) scale(1.2)"/>
-<path transform="translate(293 707) scale(2)" d="M3 0h6v1h-6zM1 1h10v1h-10zM1 2h4v1h-4zM7 2h4v1h-4zM0 3h2v1h-2zM4 3h4v1h-4zM10 3h2v1h-2zM0 4h12v1h-12zM0 5h1v1h-1zM3 5h6v1h-6zM11 5h1v1h-1zM0 6h12v1h-12zM1 7h4v1h-4zM7 7h4v1h-4zM3 8h2v1h-2zM7 8h2v1h-2z" fill="#a3988b" shape-rendering="crispEdges"/>
+<rect x="282" y="686" width="286" height="60" rx="5" fill="#2d2824" stroke="#564d45" stroke-width="1"/>
+<path transform="translate(293 707) scale(2)" d="M3 0h6v1h-6zM1 1h10v1h-10zM1 2h4v1h-4zM7 2h4v1h-4zM0 3h2v1h-2zM4 3h4v1h-4zM10 3h2v1h-2zM0 4h12v1h-12zM0 5h1v1h-1zM3 5h6v1h-6zM11 5h1v1h-1zM0 6h12v1h-12zM1 7h4v1h-4zM7 7h4v1h-4zM3 8h2v1h-2zM7 8h2v1h-2z" fill="#ff8526" shape-rendering="crispEdges"/>
 <text x="328" y="713" font-size="17" fill="#e2d8cb" font-weight="600">Keyboard input</text>
 <text x="328" y="732" font-size="15" fill="#a3988b">notes, transpose, knobs</text>
-<rect x="282" y="758" width="286" height="60" rx="5" fill="#0a0908" stroke="#a3988b" stroke-width="1" stroke-dasharray="5 4"/>
-<path d="M8 0h2v1h1v2h-1v1h-1v1h-1v1h-1v1h-1v1h-3v-3h1v-1h1v-1h1v-1h1v-1h1v-1h1z" fill="#a3988b" stroke="none" stroke-width="1" stroke-linejoin="round" transform="translate(550 765) scale(1.2)"/>
-<path transform="translate(293 779) scale(2)" d="M3 0h2v1h-2zM7 0h2v1h-2zM3 1h2v1h-2zM7 1h2v1h-2zM3 2h2v1h-2zM7 2h2v1h-2zM1 3h10v1h-10zM1 4h10v1h-10zM2 5h8v1h-8zM3 6h6v1h-6zM5 7h2v1h-2zM5 8h2v1h-2z" fill="#a3988b" shape-rendering="crispEdges"/>
+<rect x="282" y="758" width="286" height="60" rx="5" fill="#2d2824" stroke="#564d45" stroke-width="1"/>
+<path transform="translate(293 779) scale(2)" d="M3 0h2v1h-2zM7 0h2v1h-2zM3 1h2v1h-2zM7 1h2v1h-2zM3 2h2v1h-2zM7 2h2v1h-2zM1 3h10v1h-10zM1 4h10v1h-10zM2 5h8v1h-8zM3 6h6v1h-6zM5 7h2v1h-2zM5 8h2v1h-2z" fill="#ff8526" shape-rendering="crispEdges"/>
 <text x="328" y="785" font-size="17" fill="#e2d8cb" font-weight="600">Serial link</text>
 <text x="328" y="804" font-size="15" fill="#a3988b">packs, checks, tries again</text>
 <rect x="660" y="336" width="320" height="496" rx="6" fill="#1e1b18" stroke="#c2631d" stroke-width="2"/>
@@ -250,10 +244,5 @@
 <text x="830" y="937" font-size="15" fill="#a3988b">Plug the module into a PC by USB, open</text>
 <text x="830" y="957" font-size="15" fill="#a3988b">a serial terminal and type demo to hear</text>
 <text x="830" y="977" font-size="15" fill="#a3988b">its built-in tune.</text>
-<rect x="26" y="1042" width="26" height="18" rx="3" fill="#2d2824" stroke="#564d45" stroke-width="1"/>
-<text x="60" y="1056" font-size="15" fill="#dad1c6">in the repo</text>
-<rect x="156" y="1042" width="26" height="18" rx="3" fill="#0a0908" stroke="#a3988b" stroke-width="1" stroke-dasharray="4 3"/>
-<path d="M8 0h2v1h1v2h-1v1h-1v1h-1v1h-1v1h-1v1h-3v-3h1v-1h1v-1h1v-1h1v-1h1v-1h1z" fill="#a3988b" stroke="none" stroke-width="1" stroke-linejoin="round" transform="translate(163 1045) scale(1.2)"/>
-<text x="190" y="1056" font-size="15" fill="#dad1c6">being written</text>
-<text x="306" y="1056" font-size="15" fill="#ffb27a">Nothing has run on real hardware yet.</text>
+<text x="26" y="1056" font-size="15" fill="#ffb27a">All of this code is in the repo. Nothing has run on real hardware yet.</text>
 </svg>

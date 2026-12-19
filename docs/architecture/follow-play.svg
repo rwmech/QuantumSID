@@ -46,21 +46,18 @@
 <path d="M1030 162h144" fill="none" stroke="#38322d" stroke-width="1" stroke-linejoin="round"/>
 <text x="1036" y="135" font-size="20" fill="#e2d8cb" font-weight="600">Speaker</text>
 <text x="1036" y="154" font-size="15" fill="#a3988b">through the amp</text>
-<rect x="296" y="178" width="286" height="82" rx="5" fill="#0a0908" stroke="#a3988b" stroke-width="1" stroke-dasharray="5 4"/>
-<path d="M8 0h2v1h1v2h-1v1h-1v1h-1v1h-1v1h-1v1h-3v-3h1v-1h1v-1h1v-1h1v-1h1v-1h1z" fill="#a3988b" stroke="none" stroke-width="1" stroke-linejoin="round" transform="translate(564 185) scale(1.2)"/>
+<rect x="296" y="178" width="286" height="82" rx="5" fill="#2d2824" stroke="#564d45" stroke-width="1"/>
 <circle cx="320" cy="219" r="14" fill="#ff8526"/>
 <text x="320" y="225" font-size="17" fill="#1a0b00" font-weight="600" text-anchor="middle">2</text>
 <text x="344" y="216" font-size="17" fill="#e2d8cb" font-weight="600">Read the file</text>
 <text x="344" y="235" font-size="15" fill="#a3988b">from flash, up to 64 KB</text>
-<rect x="296" y="276" width="286" height="82" rx="5" fill="#0a0908" stroke="#a3988b" stroke-width="1" stroke-dasharray="5 4"/>
-<path d="M8 0h2v1h1v2h-1v1h-1v1h-1v1h-1v1h-1v1h-3v-3h1v-1h1v-1h1v-1h1v-1h1v-1h1z" fill="#a3988b" stroke="none" stroke-width="1" stroke-linejoin="round" transform="translate(564 283) scale(1.2)"/>
+<rect x="296" y="276" width="286" height="82" rx="5" fill="#2d2824" stroke="#564d45" stroke-width="1"/>
 <circle cx="320" cy="317" r="14" fill="#ff8526"/>
 <text x="320" y="323" font-size="17" fill="#1a0b00" font-weight="600" text-anchor="middle">3</text>
 <text x="344" y="304.5" font-size="17" fill="#e2d8cb" font-weight="600">Send it over</text>
 <text x="344" y="323.5" font-size="15" fill="#a3988b">in pieces of 128 bytes,</text>
 <text x="344" y="342.5" font-size="15" fill="#a3988b">each one is answered</text>
-<rect x="296" y="374" width="286" height="82" rx="5" fill="#0a0908" stroke="#a3988b" stroke-width="1" stroke-dasharray="5 4"/>
-<path d="M8 0h2v1h1v2h-1v1h-1v1h-1v1h-1v1h-1v1h-3v-3h1v-1h1v-1h1v-1h1v-1h1v-1h1z" fill="#a3988b" stroke="none" stroke-width="1" stroke-linejoin="round" transform="translate(564 381) scale(1.2)"/>
+<rect x="296" y="374" width="286" height="82" rx="5" fill="#2d2824" stroke="#564d45" stroke-width="1"/>
 <circle cx="320" cy="415" r="14" fill="#ff8526"/>
 <text x="320" y="421" font-size="17" fill="#1a0b00" font-weight="600" text-anchor="middle">4</text>
 <text x="344" y="412" font-size="17" fill="#e2d8cb" font-weight="600">Say play</text>
@@ -125,10 +122,5 @@
 <path d="M127 474L135.308 487.4L118.692 487.4z" fill="#9fc6c9" stroke="none" stroke-width="1" stroke-linejoin="round"/>
 <text x="473" y="530" font-size="16" fill="#e2d8cb" text-anchor="middle">Live view of the three voices</text>
 <text x="473" y="550" font-size="15" fill="#a3988b" text-anchor="middle">through the ESP32, 25 times a second while a page is open</text>
-<rect x="26" y="572" width="26" height="18" rx="3" fill="#2d2824" stroke="#564d45" stroke-width="1"/>
-<text x="60" y="586" font-size="15" fill="#dad1c6">in the repo</text>
-<rect x="156" y="572" width="26" height="18" rx="3" fill="#0a0908" stroke="#a3988b" stroke-width="1" stroke-dasharray="4 3"/>
-<path d="M8 0h2v1h1v2h-1v1h-1v1h-1v1h-1v1h-1v1h-3v-3h1v-1h1v-1h1v-1h1v-1h1v-1h1z" fill="#a3988b" stroke="none" stroke-width="1" stroke-linejoin="round" transform="translate(163 575) scale(1.2)"/>
-<text x="190" y="586" font-size="15" fill="#dad1c6">being written</text>
-<text x="306" y="586" font-size="15" fill="#ffb27a">Nothing has run on real hardware yet.</text>
+<text x="26" y="586" font-size="15" fill="#ffb27a">All of this code is in the repo. Nothing has run on real hardware yet.</text>
 </svg>

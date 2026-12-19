@@ -13,7 +13,7 @@ A few words that come up:
 - I2S: three wires that carry finished sound, as numbers, to the amplifier.
 - Core: one of the two processors inside each chip. Both cores run at the same time.
 
-In the pictures a solid box is code that is in the repository. A dashed box with a pencil is still being written. Click a picture for the sharp version.
+In the pictures a solid box is code that is in the repository. A dashed box with a pencil would be a part that is still being written; right now there are none. Click a picture for the sharp version.
 
 ## What runs where
 
@@ -37,6 +37,7 @@ In the pictures a solid box is code that is in the repository. A dashed box with
 
 - Core 0 does the jobs that may take a moment: Wi-Fi, the web page, reading flash.
 - Core 1 carries keys from the USB port to the serial link, so a busy web page does not hold up a note.
+- What you teach a knob is kept in a profile for that keyboard, with its sounds and key split. It comes back when you plug the keyboard in.
 
 ## Follow the signal
 
@@ -73,16 +74,17 @@ On the ESP32-S3, the example host:
 | Part | What it does | Where to change it | State |
 |---|---|---|---|
 | Web page | player, sound editor, MIDI setup, settings | `host/esp32-web/web/` | in the repo |
-| Wi-Fi | its own hotspot, or joins your network | `host/esp32-web/main/` | being written |
-| Web server | serves the page and passes on what you click | `host/esp32-web/main/` | being written |
-| Tune library | keeps your .sid files in the ESP32's flash | `host/esp32-web/main/` | being written |
-| Playlist | sends a tune to the module, next, shuffle, repeat | `host/esp32-web/main/` | being written |
-| Sound bank | ready-made sounds and your own, sent to the module | `host/esp32-web/main/` | being written |
-| USB keyboard driver | finds the MIDI keyboard and reads it | `host/esp32-web/main/` | being written |
-| Keyboard rules | channel, transpose, knobs you have assigned | `host/esp32-web/main/` | being written |
-| Settings | volume, chip type and the rest, kept after power-off | `host/esp32-web/main/` | being written |
-| Serial link | packs messages, waits for answers, tries again | `host/esp32-web/main/` | being written |
-| Start-up | starts all of the above in order | `host/esp32-web/main/` | being written |
+| Wi-Fi | its own hotspot, or joins your network | `host/esp32-web/main/` | in the repo |
+| Web server | serves the page and passes on what you click | `host/esp32-web/main/` | in the repo |
+| Tune library | keeps your .sid files in the ESP32's flash | `host/esp32-web/main/` | in the repo |
+| Playlist | sends a tune to the module, next, shuffle, repeat | `host/esp32-web/main/` | in the repo |
+| Sound bank | ready-made sounds and your own, sent to the module | `host/esp32-web/main/` | in the repo |
+| USB keyboard driver | finds the MIDI keyboard and reads it | `host/esp32-web/main/` | in the repo |
+| Keyboard rules | channel, transpose, what each knob does, learning | `host/esp32-web/main/` | in the repo |
+| Keyboard profiles | keeps the knobs, sounds and split of each keyboard | `host/esp32-web/main/` | in the repo |
+| Settings | volume, chip type and the rest, kept after power-off | `host/esp32-web/main/` | in the repo |
+| Serial link | packs messages, waits for answers, tries again | `host/esp32-web/main/` | in the repo |
+| Start-up | starts all of the above in order | `host/esp32-web/main/` | in the repo |
 
 On the RP2350, the sound module:
 
@@ -115,6 +117,7 @@ Shared by both:
 
 These are ideas in the queue. None has been started, and [plan.md](plan.md) has the details:
 
+- sound effects over a playing tune
 - drum loops
 - tracker files
 - a second SID for six voices
@@ -125,7 +128,8 @@ These are ideas in the queue. None has been started, and [plan.md](plan.md) has 
 
 The pictures are drawn by a script. Do not edit the SVG or PNG files by hand.
 
-- Run `python docs/tools/gen_architecture.py`. It needs Python 3.7, git and an installed Brave, Chrome, Edge or Chromium. Nothing else to install.
+- Run `python docs/tools/gen_architecture.py`. It needs Python 3.7, git and an installed Brave, Chrome, Edge or Chromium. Nothing else to install, and no submodules.
+- The first run can take half a minute longer, because a browser can hang on its first start with an empty profile. The script then starts it again.
 - Add `--check` to compare without writing anything.
 - Solid or dashed comes from git: a part is solid once all its files are committed on any local branch.
 - Pins, speeds, sizes, tasks and file names are compared with the code. If one no longer agrees, the script says which and draws nothing.

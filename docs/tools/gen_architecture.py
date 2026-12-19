@@ -49,6 +49,9 @@ def title_bar(p, title, line):
 
 
 def legend(p, x, y):
+    if all(repo.built(part) for part in PARTS):  # nothing is dashed, so there is nothing to explain
+        p.text(x, y, "All of this code is in the repo. " + TESTED, 15, VALUE, GROUND)
+        return
     p.rect(x, y - 14, 26, 18, RAISED, EDGE, 3)
     p.text(x + 34, y, IN_REPO, 15, TEXT, GROUND)
     x += 130
@@ -358,8 +361,8 @@ def rp2350():
 
 def esp32():
     p = Picture("esp32", 936, "Inside the ESP32-S3", (
-        "Core 0 runs the web server, which passes clicks to the tune library, the playlist, the sound bank and the "
-        "settings. Core 1 is the short way for the keyboard: USB driver, keyboard rules, serial link. The serial link "
+        "Core 0 runs the web server, which passes clicks to the tune library, the playlist, the sound bank, the "
+        "keyboard profiles and the settings. Core 1 is the short way for the keyboard: USB driver, keyboard rules, serial link. The serial link "
         "to the sound module spans both cores."))
     title_bar(p, "Inside the ESP32-S3, the example host",
               "Core 0 looks after the web page. Core 1 is a fast lane that keys have to themselves.")
@@ -375,15 +378,16 @@ def esp32():
 
     silo(p, 186, 112, 828, 366, "Core 0", "the web page and everything that may take a moment")
     silo(p, 186, 506, 828, 146, "Core 1", "keys only", strong=True, vents=False)
-    p.rect(424, 166, 382, 278, "#171310", LINE, 6)
+    p.rect(424, 166, 382, 286, "#171310", LINE, 6)
     pad(p, "web", 200, 172, 190, 128, None, None, ("sends the page,", "takes your clicks,", "shows what plays"))
     pad(p, "wifi", 200, 312, 190, 126, None, None, ("its own hotspot,", "or joins your", "network"))
     for i, (part, icon, sub) in enumerate((
             ("library", "cassette", "your .sid files"),
             ("playlist", "list", "picks a tune and sends it over"),
             ("bank", "faders", "ready-made sounds and your own"),
+            ("profiles", "piano", "knobs, sounds and split of each one"),
             ("settings", "steps", "volume, chip type and the rest"))):
-        pad(p, part, 436, 172 + i * 69, 358, 59, icon, None, (sub,))
+        pad(p, part, 436, 172 + i * 56, 358, 50, icon, None, (sub,))
     folder(p, 206, 465, ESP_FOLDER)
     pad(p, "usb", 200, 566, 250, 70, "piano", None, ("finds it and reads it",))
     pad(p, "midi", 490, 566, 304, 70, "din", None, ("channel, transpose, knobs",))
@@ -415,15 +419,15 @@ def esp32():
     p.wire([(150, 601), (200, 601)], ACCENT, 6)
     p.wire([(450, 601), (490, 601)], ACCENT, 6)
     p.wire([(794, 601), (846, 601)], ACCENT, 6)
-    p.wire([(640, 566), (640, 444)], TRACE, 4)
+    p.wire([(640, 566), (640, 452)], TRACE, 4)
     p.text(656, 498, "knobs you assigned", 15, QUIET, GROUND)
 
     p.rect(20, 680, 400, 196, PANEL, LINE, 6)
     p.text(36, 710, "Kept after power-off", 18, HEAD, strong=True)
     p.icon("floppy", 37, 728, 2)
-    p.lines(72, 742, ("Tunes and your own sounds,", "%.1f MB of flash" % (N["tunes_size"] / 1048576.0)), 16, 21)
+    p.lines(72, 742, ("Tunes, your own sounds and the", "keyboard profiles: %.1f MB of flash" % (N["tunes_size"] / 1048576.0)), 16, 21)
     p.icon("steps", 37, 786, 2)
-    p.lines(72, 800, ("Settings, your Wi-Fi network,", "and the knobs you assigned"), 16, 21)
+    p.lines(72, 800, ("Settings and your Wi-Fi network,", "in a separate part of flash"), 16, 21)
 
     p.rect(440, 680, 740, 196, PANEL, LINE, 6)
     p.text(456, 710, "Why it is built like this", 18, HEAD, strong=True)

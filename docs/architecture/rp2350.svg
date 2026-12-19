@@ -166,10 +166,5 @@
 <rect x="37" y="815" width="8" height="8" rx="0" fill="#ff8526" stroke="none" stroke-width="1"/>
 <text x="56" y="824" font-size="16" fill="#dad1c6">engine/ knows nothing about the board, so a PC can run and</text>
 <text x="56" y="845" font-size="16" fill="#dad1c6">test the same files.</text>
-<rect x="26" y="908" width="26" height="18" rx="3" fill="#2d2824" stroke="#564d45" stroke-width="1"/>
-<text x="60" y="922" font-size="15" fill="#dad1c6">in the repo</text>
-<rect x="156" y="908" width="26" height="18" rx="3" fill="#0a0908" stroke="#a3988b" stroke-width="1" stroke-dasharray="4 3"/>
-<path d="M8 0h2v1h1v2h-1v1h-1v1h-1v1h-1v1h-1v1h-3v-3h1v-1h1v-1h1v-1h1v-1h1v-1h1z" fill="#a3988b" stroke="none" stroke-width="1" stroke-linejoin="round" transform="translate(163 911) scale(1.2)"/>
-<text x="190" y="922" font-size="15" fill="#dad1c6">being written</text>
-<text x="306" y="922" font-size="15" fill="#ffb27a">Nothing has run on real hardware yet.</text>
+<text x="26" y="922" font-size="15" fill="#ffb27a">All of this code is in the repo. Nothing has run on real hardware yet.</text>
 </svg>
