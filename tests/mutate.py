@@ -5,7 +5,7 @@ Description: Proves the tests can fail. Plants one bug at a time in a copy of
   the source, builds it, and checks that the named test goes red. Nothing in
   the source tree is changed. Work files go to build/mutants.
 Status: complete, add a line to BUGS with every new test
-Required libraries: none (Python 3.8 or newer, and a C++17 g++)
+Required libraries: none (Python 3.7 or newer, and a C++17 g++)
 Usage: python3 tests/mutate.py [--cxx g++] [name filter]
 
 Copyright (C) 2026 Robert Mech
@@ -409,7 +409,7 @@ def main():
         if header:
             for part in INCLUDES + ["tests"]:
                 if (ROOT / part).is_dir():
-                    shutil.copytree(ROOT / part, folder / part, dirs_exist_ok=True)
+                    shutil.copytree(str(ROOT / part), str(folder / part))
         mutant = folder / name
         mutant.parent.mkdir(parents=True, exist_ok=True)
         mutant.write_text(text.replace(original, bug, 1), encoding="utf-8")
