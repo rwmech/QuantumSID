@@ -1,49 +1,72 @@
 # QuantumSID
 
-A low-cost C64 SID sound module for maker projects. Plug it into an ESP32, Arduino, Raspberry Pi or anything with I2C or a serial port and get real Commodore 64 sound: full SID tunes, sound effects and filter sweeps, played by the module itself.
+A low-cost sound module with the sound of the Commodore 64. It emulates the C64's SID chip, plays .sid tunes by itself, and turns a MIDI keyboard into a SID synth. Any board with a serial port can drive it. An ESP32-S3 with a web page is included as a ready-made host.
 
-Status: early prototype. First firmware is being written, nothing has run on hardware yet.
+Status, 2026-12-19: the firmware for both boards builds and passes its tests on a PC. It has not run on real hardware yet. If you build one now, you are among the first, so expect to find faults.
 
-## First steps: the test module
+![The web page of the ESP32-S3: three voices on scopes, the filter curve, a list of tunes and the player keys](docs/web-player.png)
 
-Before any custom board, we prove the core on a breadboard with two off-the-shelf parts:
+The web page, running against a stand-in for the boards on a PC. All tunes, authors and groups in the picture are made up.
 
-- RP2350-Zero (Waveshare-style, RP2350A, 4 MB flash)
+## Start here
+
+You need:
+
+- RP2350-Zero (Waveshare or a clone)
 - MAX98357A I2S amp breakout and a 4 or 8 ohm speaker
+- ESP32-S3 N16R8 dev board with two USB-C ports
+- 9 female-to-female jumper wires and two USB-C cables. No breadboard, resistors or diodes.
+- For a MIDI keyboard: a USB-C OTG adapter. Many boards also need a solder bridge before they power the keyboard, see the wiring page.
 
-Wiring, five jumpers:
+Then, in this order:
 
-- Zero 5V to amp VIN
-- Zero GND to amp GND
-- Zero GP9 to amp BCLK
-- Zero GP10 to amp LRC (must be the pin right after BCLK)
-- Zero GP11 to amp DIN
-- Amp GAIN and SD left unconnected (9 dB, mono)
-- Speaker on the amp's screw terminal
+- Wire the boards: [test module wiring](hardware/test_module/README.md), with a diagram.
+- Flash the Zero and hear the first sound: [firmware](firmware/README.md). This works before the ESP32 has any firmware.
+- Flash the ESP32 and open its web page: [web player](host/esp32-web/README.md).
 
-To drive it from an ESP32-S3 (web player and USB MIDI keyboard), follow the full jumper diagram in `hardware/test_module/README.md`.
+There are no ready-made firmware files yet, you build both from source. Those pages say what you need for it.
 
-Goals for the test module, in order: a clean test tone over I2S, then the emulated SID making sound, then a .sid tune playing from flash, then commands from a host over I2C or UART.
+## What it does
 
-## The full device (not carved out yet)
+The module (RP2350-Zero and amp):
 
-The complete module design is still open. `hardware/` holds a v0.1 draft board (socketed Zero and amp, Qwiic, host header) as a starting point; it will change once the test module shows what the firmware and hardware actually need.
+- Emulates one SID, as a 6581 or an 8580, with three voices and the filter. There are 20 measured filter curves for the 6581.
+- Runs .sid files on a small C64 in software. PSID tunes are what it is made for. RSID tunes are tried, but many need a whole C64.
+- Works as a keyboard synth: 104 factory sounds in 128 slots, one sound across up to three voices, or three sounds at once.
+- Has a demo tune and a test console over USB, so it makes sound without any host.
+- Takes commands over a serial link (UART): play, pause, stop, volume, notes, sounds, and raw SID register writes like a C64 POKE. All of them are in [docs/protocol.md](docs/protocol.md).
 
-## How it works
+The web player (ESP32-S3):
 
-- An RP2350-Zero emulates the SID chip (6581 and 8580) and runs a 6502 player for .sid files.
-- A MAX98357A I2S class-D amp breakout drives a 4 or 8 ohm speaker directly.
-- Tunes and sound effects live in the module's flash; copy them over USB like a thumb drive.
-- The host sends short commands over I2C (Qwiic) or UART: play, pause, resume, stop, play a sound effect, set volume, or write raw SID registers just like a C64 POKE.
+- Keeps your .sid files, up to 2000 of them, and sends the one you play to the module over the serial link.
+- Has a player, a sound editor, MIDI setup and a live view of the three voices.
+- Reads a USB MIDI keyboard. A key stops a playing tune and plays the sound you picked.
+- Learns knobs, buttons, pads and aftertouch: choose a control on the page, then move the knob. Each keyboard has its own profile, which comes back when you plug it in.
 
-Pictures of what runs on which chip, and how a tune or a key press gets to the speaker: [docs/architecture.md](docs/architecture.md).
+Anyone on your network can open the web page and install new firmware through it. There is no login and no password. Do not forward it to the internet.
+
+Planned, not built: commands over I2C, tunes stored in the module itself and copied over USB, sound effects over a playing tune. The whole list is in [docs/plan.md](docs/plan.md).
+
+## How it fits together
+
+[![The host side on the left, the sound module on the right, and the serial link that joins them](docs/architecture/overview.png)](docs/architecture.md)
+
+More pictures, and how a tune or a key press gets to the speaker: [docs/architecture.md](docs/architecture.md).
+
+## The full device
+
+A board of its own comes after the test module works. `hardware/` holds a v0.1 draft (socketed Zero and amp, Qwiic, host header). It is not routed and will change, so do not order it.
 
 ## Repository layout
 
-- `hardware/` board design (schematic, PCB, library, BOM, generator scripts). Licensed CERN-OHL-S-2.0.
-- `firmware/` RP2350 firmware (not started).
-- `host/` host-side libraries for ESP32, Arduino and others (not started).
-- `docs/` protocol and design notes.
+- [firmware/](firmware/README.md) RP2350 firmware: sound output, serial link, console, status light.
+- [engine/](engine/README.md) the sound engine: SID, .sid player, keyboard synth. Also builds on a PC.
+- [common/](common/README.md) messages, sound tables and factory sounds, shared by both boards.
+- [host/](host/README.md) the ESP32-S3 web player. Libraries for other hosts are not started.
+- [tests/](tests/README.md) PC tests for `engine/` and `common/`.
+- [hardware/](hardware/README.md) wiring of the test module and the draft board. Licensed CERN-OHL-S-2.0.
+- [third_party/resid16/](third_party/resid16/README.md) the imported SID emulation.
+- `docs/` protocol, plan and architecture.
 
 ## Licensing
 
@@ -51,6 +74,8 @@ This project uses two licenses:
 
 - Firmware, host libraries, tools and everything outside `hardware/`: GNU GPL version 3 or (at your option) any later version, see `LICENSE`.
 - Everything in `hardware/`: CERN Open Hardware Licence version 2, strongly reciprocal (CERN-OHL-S-2.0), see `hardware/LICENSE`.
+
+The SID emulation in `third_party/resid16/` is reSID 0.16 by Dag Lem (GPL version 2 or later), as changed for [SIDKick-pico](https://github.com/frntc/SIDKick-pico) by Carsten Dachsbacher. Its 6581 filter curves (GPL version 3 or later) are derived from measurements by Antti S. Lankila.
 
 ### What you need to do, in plain words
 
