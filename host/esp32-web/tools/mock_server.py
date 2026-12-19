@@ -508,6 +508,10 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/__wait":  # holds back the page's load event for a screenshot
             time.sleep(20 if url.query == "20" else 2.5)
             return self.reply(200, b"<svg xmlns='http://www.w3.org/2000/svg'/>", "image/svg+xml")
+        if url.path == "/__chord":
+            notes = re.sub(r"[^\d,]", "", url.query)
+            return self.reply(200, ("setInterval(() => { for (const n of [%s]) keyOf.get(n)?.classList.add('down'); }, 50);"
+                                    % notes).encode(), TYPES[".js"])
         if url.path == "/__phone":  # the page in a phone's width, headless browsers stop at about 500
             page = re.sub(r"[^a-z]", "", url.query)
             return self.reply(200, ("<!DOCTYPE html><body style='margin:0'><iframe src='/?shot#%s' style='border:0;"
@@ -520,8 +524,9 @@ class Handler(BaseHTTPRequestHandler):
         with open(path, "rb") as f:
             data = f.read()
         query = parse_qs(url.query, keep_blank_values=True)
-        if "look" in query and name == "index.html":  # try a look: /?look=b
-            data = data.replace(b'data-look="a"', b'data-look="%s"' % query["look"][0][:1].encode())
+        if "chord" in query:  # piano keys shown as held, for a picture: /?chord=48,55
+            data = data.replace(b"</body>", b"<script src='/__chord?%s'></script></body>"
+                                % re.sub(r"[^\d,]", "", query["chord"][0]).encode())
         if "shot" in query:
             data = data.replace(b"</body>", b"<img src='/__wait' alt='' style='display:none'></body>")
         if "test" in query:

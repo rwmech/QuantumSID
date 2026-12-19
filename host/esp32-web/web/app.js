@@ -335,6 +335,7 @@ function showState() {
   text($('deck-title'), loaded ? title : 'Nothing is playing');
   const playing = p.state === 'playing' || p.state === 'loading';
   $('toggle-icon').setAttribute('href', playing ? '#i-pause' : '#i-play');
+  $('toggle').classList.toggle('lit', playing);
   $('toggle').setAttribute('aria-label', playing ? 'Pause' : 'Play');
   const song = $('song');
   const songs = loaded ? p.songs : 0;
@@ -399,8 +400,8 @@ function showTunes() {
     const title = t.title || t.name;
     return el('tr', { data: { id: t.id }, draggable: true },
       el('td', { className: 'c-pick' }, el('input', { type: 'checkbox', checked: picked.has(t.id), 'aria-label': 'Select ' + title })),
-      el('td', {}, el('button', { className: 'tune', title: t.name }, title)),
-      el('td', {}, t.author), el('td', {}, t.year), el('td', { className: 'num' }, String(t.songs)),
+      el('td', {}, el('button', { className: 'tune', title: title + ' (' + t.name + ')' }, title)),
+      el('td', { title: t.author }, t.author), el('td', { title: t.year }, t.year), el('td', { className: 'num' }, String(t.songs)),
       el('td', {}, CHIPS[t.chip] + (t.sids > 1 ? ', ' + t.sids + ' chips' : '')), el('td', {}, CLOCKS[t.clock]));
   });
   $('tunes').tBodies[0].replaceChildren(...rows);
@@ -575,11 +576,6 @@ function buildLibrary() {
 
 // Live view -------------------------------------------------------------
 
-// The look decides between coarse pixels and a fine line, see --cell in app.css
-const look = getComputedStyle(document.documentElement);
-const CELL = Number(look.getPropertyValue('--cell')) || 1;  // screen pixels per drawn pixel
-const FINE = CELL === 1;
-const GLOW = Number(look.getPropertyValue('--glow')) || 0;
 const MONITOR_STALE = 400;
 let registers = null;  // last monitor message: 2, sid, 25 registers, 3 envelopes
 let registersAt = 0;
@@ -625,10 +621,10 @@ function wavePoint(control, pulse, phase, seed) {
   return v;
 }
 
-// Sizes a canvas in drawn pixels. Returns null while it is not on the screen. dot is
-// the length of 3 screen pixels, the unit for gaps and meters.
+// Sizes a canvas to the screen's own pixels. Returns null while it is not on the screen.
+// dot is the length of 3 page pixels, the unit for lines, gaps and meters.
 function surface(canvas) {
-  const scale = FINE ? window.devicePixelRatio || 1 : 1 / CELL;
+  const scale = window.devicePixelRatio || 1;
   const w = Math.floor(canvas.clientWidth * scale);
   const h = Math.floor(canvas.clientHeight * scale);
   if (!w || !h) return null;
@@ -642,28 +638,17 @@ function surface(canvas) {
   return { g, w, h, dot: 3 * scale };
 }
 
-// Draws y(x) for x from `from` to `to` as a joined line. y runs from 0 to 1, up.
+// Draws y(x) for x from `from` to `to` as a glowing line. y runs from 0 to 1, up.
 function plot({ g, h, dot }, from, to, y) {
-  if (FINE) {
-    const thick = dot * 0.7;
-    g.lineWidth = thick;
-    g.lineJoin = 'round';
-    g.shadowColor = g.strokeStyle;
-    g.shadowBlur = GLOW * dot / 3;
-    g.beginPath();
-    for (let x = from; x < to; x++) g.lineTo(x, thick / 2 + (1 - clamp(y(x), 0, 1)) * (h - thick));
-    g.stroke();
-    g.shadowBlur = 0;
-    return;
-  }
-  let last = null;
-  for (let x = from; x < to; x++) {
-    const now = Math.round((1 - clamp(y(x), 0, 1)) * (h - 1));
-    const top = last === null ? now : Math.min(now, last + Math.sign(now - last));
-    const bottom = last === null ? now : Math.max(now, last + Math.sign(now - last));
-    g.fillRect(x, top, 1, bottom - top + 1);
-    last = now;
-  }
+  const thick = dot * 0.7;
+  g.lineWidth = thick;
+  g.lineJoin = 'round';
+  g.shadowColor = g.strokeStyle;
+  g.shadowBlur = dot * 2.3;
+  g.beginPath();
+  for (let x = from; x < to; x++) g.lineTo(x, thick / 2 + (1 - clamp(y(x), 0, 1)) * (h - thick));
+  g.stroke();
+  g.shadowBlur = 0;
 }
 
 function drawLane(lane, i, fresh, words) {
@@ -725,7 +710,7 @@ function drawFilter(canvas, mode, cutoff, resonance) {
     return floor + ((db + 36) / 54) * (1 - floor);
   });
   s.g.globalAlpha = 0.4;
-  const thin = FINE ? s.dot / 3 : 1;
+  const thin = s.dot / 3;
   const line = Math.round(cutoff * (s.w - thin));
   for (let y = 0; y < s.h; y += 3 * thin) s.g.fillRect(line, y, thin, thin);
   s.g.globalAlpha = 1;
