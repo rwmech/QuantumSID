@@ -1,0 +1,462 @@
+/*
+ * wifi.cpp
+ * Description: own hotspot on first start, joins a home network from the page, hotspot returns on failure
+ * Status: complete, not yet run on hardware
+ * Required: ESP-IDF 5.4 (esp_wifi, esp_netif, nvs_flash)
+ *
+ * A new network is only stored once it has given this board an address. Until then the
+ * last one that worked stays in NVS, so a typing mistake never locks anyone out.
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include "wifi.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include <algorithm>
+#include <atomic>
+#include <vector>
+
+#include "app.h"
+#include "bootloader_random.h"
+#include "esp_event.h"
+#include "esp_log.h"
+#include "esp_mac.h"
+#include "esp_netif.h"
+#include "esp_random.h"
+#include "esp_timer.h"
+#include "esp_wifi.h"
+#include "nvs.h"
+
+namespace wifi {
+namespace {
+
+const char *TAG = "wifi";
+constexpr int64_t kJoinTimeMs = 20000;  // how long a join may take
+constexpr int64_t kGraceMs = 60000;     // hotspot stays after a join, so the page can show the address
+constexpr int64_t kRetryMs = 60000;     // between tries while the hotspot is up and nobody uses it
+constexpr int kMaxNetworks = 24;
+
+struct Network {
+    std::string ssid;
+    int8_t rssi;
+    bool secure;
+};
+
+Lock g_lock;
+esp_netif_t *g_ap_if = nullptr;
+esp_netif_t *g_sta_if = nullptr;
+std::string g_ap_ssid, g_ap_password;
+std::string g_ssid, g_password;          // stored network
+std::string g_new_ssid, g_new_password;  // being tried
+std::string g_problem;
+std::vector<Network> g_networks;
+bool g_hotspot = false;
+bool g_trying_new = false;
+bool g_wants_join = false;
+bool g_scanning = false;
+bool g_start_join = false;  // set by the web task, acted on in tick()
+bool g_start_scan = false;
+bool g_start_forget = false;
+int64_t g_join_deadline = 0;
+int64_t g_next_try = 0;
+int64_t g_hotspot_off_at = 0;
+
+std::atomic<bool> g_joined{false};
+std::atomic<bool> g_got_address{false};
+std::atomic<int> g_drop_reason{0};
+std::atomic<bool> g_dropped{false};
+std::atomic<bool> g_scan_done{false};
+
+int64_t now_ms() { return esp_timer_get_time() / 1000; }
+
+bool nvs_text(const char *key, std::string &out)
+{
+    nvs_handle_t h;
+    if (nvs_open("wifi", NVS_READONLY, &h) != ESP_OK) {
+        return false;
+    }
+    char buf[80];
+    size_t len = sizeof buf;
+    const bool ok = nvs_get_str(h, key, buf, &len) == ESP_OK;
+    nvs_close(h);
+    if (ok) {
+        out = buf;
+    }
+    return ok;
+}
+
+void nvs_save(const char *key, const std::string &v)
+{
+    nvs_handle_t h;
+    if (nvs_open("wifi", NVS_READWRITE, &h) != ESP_OK) {
+        ESP_LOGE(TAG, "could not store %s", key);
+        return;
+    }
+    if (nvs_set_str(h, key, v.c_str()) != ESP_OK || nvs_commit(h) != ESP_OK) {
+        ESP_LOGE(TAG, "could not store %s", key);
+    }
+    nvs_close(h);
+}
+
+// Made once per board. The radio is still off here, so the hardware random source
+// needs the bootloader's entropy switch to be unpredictable.
+std::string make_password()
+{
+    static const char kSet[] = "abcdefghjkmnpqrstuvwxyz23456789";  // nothing that reads two ways
+    constexpr int kSize = sizeof kSet - 1;
+    std::string p;
+    bootloader_random_enable();
+    while (p.size() < 14) {
+        if (p.size() == 4 || p.size() == 9) {
+            p += '-';
+        }
+        uint8_t r;
+        esp_fill_random(&r, 1);
+        if (r < 256 / kSize * kSize) {  // keeps every character equally likely
+            p += kSet[r % kSize];
+        }
+    }
+    bootloader_random_disable();
+    return p;
+}
+
+const char *reason_text(int r)
+{
+    switch (r) {
+    case WIFI_REASON_AUTH_EXPIRE:
+    case WIFI_REASON_AUTH_FAIL:
+    case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_MIC_FAILURE:
+        return "The network refused the password";
+    case WIFI_REASON_NO_AP_FOUND:
+    case WIFI_REASON_NO_AP_FOUND_IN_RSSI_THRESHOLD:
+        return "The network was not found. This board only sees 2.4 GHz networks";
+    case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
+    case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:
+        return "The network uses a security type this board cannot join";
+    default:
+        return "The network did not answer";
+    }
+}
+
+void on_event(void *, esp_event_base_t base, int32_t id, void *data)
+{
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        g_drop_reason = static_cast<wifi_event_sta_disconnected_t *>(data)->reason;
+        g_joined = false;
+        g_dropped = true;
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_SCAN_DONE) {
+        g_scan_done = true;
+    } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        g_joined = true;
+        g_got_address = true;
+    }
+}
+
+void hotspot(bool on)
+{
+    if (on == g_hotspot) {
+        return;
+    }
+    g_hotspot = on;
+    if (!on) {
+        esp_wifi_set_mode(WIFI_MODE_STA);
+        ESP_LOGI(TAG, "hotspot off");
+        return;
+    }
+    esp_wifi_set_mode(WIFI_MODE_APSTA);
+    wifi_config_t c = {};
+    strlcpy(reinterpret_cast<char *>(c.ap.ssid), g_ap_ssid.c_str(), sizeof c.ap.ssid);
+    strlcpy(reinterpret_cast<char *>(c.ap.password), g_ap_password.c_str(), sizeof c.ap.password);
+    c.ap.ssid_len = g_ap_ssid.size();
+    c.ap.channel = 6;
+    c.ap.max_connection = 4;
+    c.ap.authmode = WIFI_AUTH_WPA2_PSK;
+    const esp_err_t err = esp_wifi_set_config(WIFI_IF_AP, &c);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "hotspot: %s", esp_err_to_name(err));
+    }
+    ESP_LOGI(TAG, "hotspot on: join \"%s\", then open http://192.168.4.1", g_ap_ssid.c_str());
+}
+
+void begin_join()
+{
+    const std::string &ssid = g_trying_new ? g_new_ssid : g_ssid;
+    const std::string &password = g_trying_new ? g_new_password : g_password;
+    wifi_config_t c = {};
+    // Both fields may use their full length without a terminator
+    memcpy(c.sta.ssid, ssid.data(), std::min(ssid.size(), sizeof c.sta.ssid));
+    memcpy(c.sta.password, password.data(), std::min(password.size(), sizeof c.sta.password));
+    c.sta.threshold.authmode = password.empty() ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA_PSK;
+    c.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    c.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+    esp_wifi_disconnect();
+    esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &c);
+    if (err == ESP_OK) {
+        err = esp_wifi_connect();
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "join: %s", esp_err_to_name(err));
+    }
+    g_wants_join = true;
+    g_join_deadline = now_ms() + kJoinTimeMs;
+    ESP_LOGI(TAG, "joining \"%s\"", ssid.c_str());
+}
+
+void collect_scan()
+{
+    uint16_t n = 40;
+    std::vector<wifi_ap_record_t> found(n);
+    std::vector<Network> list;
+    if (esp_wifi_scan_get_ap_records(&n, found.data()) == ESP_OK) {
+        for (int i = 0; i < n && list.size() < kMaxNetworks; i++) {
+            const wifi_ap_record_t &r = found[i];
+            char raw[33];
+            strlcpy(raw, reinterpret_cast<const char *>(r.ssid), sizeof raw);
+            // A name that is not clean UTF-8 could not be sent back unchanged
+            const std::string name = clean_utf8(raw, 32);
+            if (name.empty() || name != raw ||
+                std::any_of(list.begin(), list.end(), [&](const Network &k) { return k.ssid == name; })) {
+                continue;
+            }
+            // Company networks need more than a password, and WEP is not secure. Neither is
+            // supported, so they are not offered.
+            if (r.authmode == WIFI_AUTH_WPA2_ENTERPRISE || r.authmode == WIFI_AUTH_WPA3_ENTERPRISE ||
+                r.authmode == WIFI_AUTH_WPA2_WPA3_ENTERPRISE || r.authmode == WIFI_AUTH_WPA3_ENT_192 ||
+                r.authmode == WIFI_AUTH_WEP) {
+                continue;
+            }
+            list.push_back({name, r.rssi, r.authmode != WIFI_AUTH_OPEN});
+        }
+    }
+    esp_wifi_clear_ap_list();
+    g_networks = list;
+}
+
+void joined()
+{
+    esp_netif_ip_info_t ip = {};
+    esp_netif_get_ip_info(g_sta_if, &ip);
+    g_problem.clear();
+    g_wants_join = true;
+    if (g_trying_new) {
+        g_ssid = g_new_ssid;
+        g_password = g_new_password;
+        nvs_save("ssid", g_ssid);
+        nvs_save("password", g_password);
+        g_trying_new = false;
+        g_new_password.clear();
+    }
+    if (g_hotspot) {
+        g_hotspot_off_at = now_ms() + kGraceMs;
+    }
+    ESP_LOGI(TAG, "joined \"%s\". Open http://" IPSTR " or http://%s.local", g_ssid.c_str(),
+             IP2STR(&ip.ip), kHostName);
+}
+
+void join_failed()
+{
+    g_problem = reason_text(g_drop_reason);
+    ESP_LOGW(TAG, "could not join: %s (reason %d)", g_problem.c_str(), g_drop_reason.load());
+    g_wants_join = false;
+    g_trying_new = false;
+    g_new_password.clear();
+    esp_wifi_disconnect();
+    g_hotspot_off_at = 0;
+    hotspot(true);
+    g_next_try = now_ms() + kRetryMs;
+}
+
+void forget_network()
+{
+    g_ssid.clear();
+    g_password.clear();
+    nvs_save("ssid", "");
+    nvs_save("password", "");
+    g_wants_join = false;
+    g_trying_new = false;
+    g_start_join = false;
+    g_problem.clear();
+    g_hotspot_off_at = 0;
+    esp_wifi_disconnect();
+    hotspot(true);
+}
+
+Address address_of(esp_netif_t *netif)
+{
+    esp_netif_ip_info_t ip = {};
+    if (!netif || esp_netif_get_ip_info(netif, &ip) != ESP_OK) {
+        return {0, 0};
+    }
+    return {ip.ip.addr, ip.netmask.addr};
+}
+
+}  // namespace
+
+void start()
+{
+    uint8_t mac[6];
+    ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP));
+    char name[24];
+    snprintf(name, sizeof name, "QuantumSID-%02X%02X", mac[4], mac[5]);
+    g_ap_ssid = name;
+    if (!nvs_text("ap_password", g_ap_password) || g_ap_password.size() < 8) {
+        g_ap_password = make_password();
+        nvs_save("ap_password", g_ap_password);
+    }
+
+    ESP_ERROR_CHECK(esp_netif_init());
+    g_ap_if = esp_netif_create_default_wifi_ap();
+    g_sta_if = esp_netif_create_default_wifi_sta();
+    esp_netif_set_hostname(g_sta_if, kHostName);
+    const wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_wifi_init(&init));
+    ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, nullptr));
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, nullptr));
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+    ESP_ERROR_CHECK(esp_wifi_start());
+    esp_wifi_set_ps(WIFI_PS_NONE);  // the board has its own supply, and power saving adds key delay
+
+    printf("\n"
+           "  QuantumSID hotspot:  %s\n"
+           "  Password:            %s\n"
+           "  Page on the hotspot: http://192.168.4.1\n\n",
+           g_ap_ssid.c_str(), g_ap_password.c_str());
+
+    Guard g(g_lock);
+    if (nvs_text("ssid", g_ssid) && !g_ssid.empty()) {
+        nvs_text("password", g_password);
+        begin_join();
+    } else {
+        hotspot(true);
+    }
+}
+
+void tick()
+{
+    Guard g(g_lock);
+    const int64_t now = now_ms();
+
+    if (g_start_forget) {
+        g_start_forget = false;
+        forget_network();
+        app::changed();
+    }
+    if (g_start_join) {
+        g_start_join = false;
+        g_trying_new = true;
+        g_problem.clear();
+        g_got_address = false;
+        g_joined = false;
+        begin_join();
+        app::changed();
+    }
+    if (g_got_address.exchange(false)) {
+        joined();
+        app::changed();
+    }
+    if (g_dropped.exchange(false) && g_wants_join) {
+        app::changed();
+        if (now >= g_join_deadline && !g_trying_new) {
+            // A network that worked has gone: give it the same time to come back
+            g_join_deadline = now + kJoinTimeMs;
+            ESP_LOGW(TAG, "network lost, trying again");
+        }
+        if (now < g_join_deadline) {
+            esp_wifi_connect();
+        }
+    }
+    if (g_wants_join && !g_joined && now >= g_join_deadline) {
+        join_failed();
+        app::changed();
+    }
+    if (g_hotspot && g_joined && g_hotspot_off_at && now >= g_hotspot_off_at) {
+        g_hotspot_off_at = 0;
+        hotspot(false);
+        app::changed();
+    }
+    // Hotspot is up because the home network was away. Look for it now and then, but not
+    // while someone uses the hotspot: a try moves the radio to other channels.
+    if (g_hotspot && !g_wants_join && !g_ssid.empty() && now >= g_next_try) {
+        wifi_sta_list_t users = {};
+        esp_wifi_ap_get_sta_list(&users);
+        g_next_try = now + kRetryMs;
+        if (users.num == 0) {
+            begin_join();
+        }
+    }
+    if (g_start_scan && !g_scanning && !(g_wants_join && !g_joined)) {
+        g_start_scan = false;
+        g_scan_done = false;
+        g_scanning = esp_wifi_scan_start(nullptr, false) == ESP_OK;
+        app::changed();
+    }
+    if (g_scan_done.exchange(false) && g_scanning) {
+        collect_scan();
+        g_scanning = false;
+        app::changed();
+    }
+}
+
+void scan()
+{
+    Guard g(g_lock);
+    g_start_scan = true;
+}
+
+bool join(const std::string &ssid, const std::string &password)
+{
+    if (ssid.empty() || ssid.size() > 32 || password.size() > 64 ||
+        (!password.empty() && password.size() < 8)) {
+        return false;
+    }
+    Guard g(g_lock);
+    g_new_ssid = ssid;
+    g_new_password = password;
+    g_start_join = true;
+    return true;
+}
+
+void forget()
+{
+    Guard g(g_lock);
+    g_start_forget = true;
+}
+
+Address hotspot_address() { return g_hotspot ? address_of(g_ap_if) : Address{0, 0}; }
+Address home_address() { return g_joined ? address_of(g_sta_if) : Address{0, 0}; }
+
+void to_json(Json &j, const char *key, bool with_networks)
+{
+    wifi_ap_record_t ap = {};
+    const bool is_joined = g_joined;
+    const bool have_signal = is_joined && esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
+    char ip[16] = "";
+    const Address a = home_address();
+    if (a.ip) {
+        const uint8_t *b = reinterpret_cast<const uint8_t *>(&a.ip);
+        snprintf(ip, sizeof ip, "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
+    }
+    Guard g(g_lock);
+    j.obj(key);
+    j.flag("hotspot", g_hotspot).str("hotspotName", g_ap_ssid);
+    j.flag("joined", is_joined).flag("joining", g_start_join || (g_wants_join && !is_joined));
+    j.str("network", g_trying_new || g_start_join ? g_new_ssid : g_ssid);
+    j.str("address", ip).str("host", kHostName).num("signal", have_signal ? ap.rssi : 0);
+    j.str("problem", g_problem).flag("scanning", g_scanning || g_start_scan);
+    if (with_networks) {
+        j.arr("networks");
+        for (const Network &n : g_networks) {
+            j.obj().str("name", n.ssid).num("signal", n.rssi).flag("secure", n.secure).end_obj();
+        }
+        j.end_arr();
+    }
+    j.end_obj();
+}
+
+}  // namespace wifi

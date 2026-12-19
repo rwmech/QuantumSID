@@ -1,0 +1,1020 @@
+/*
+ * web.cpp
+ * Description: web server: the page, its requests, the live connection and firmware updates
+ * Status: complete, not yet run on hardware
+ * Required: ESP-IDF 5.4 (esp_http_server, app_update, esp_app_format, json)
+ *
+ * Everything in here runs in the one server task, so the list of open pages needs no
+ * lock. A long request such as an upload holds up the live view, never the keyboard:
+ * MIDI goes from the USB task to the UART without passing through this file.
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include "web.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#include <algorithm>
+#include <atomic>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "app.h"
+#include "board.h"
+#include "cJSON.h"
+#include "esp_app_desc.h"
+#include "esp_app_format.h"
+#include "esp_heap_caps.h"
+#include "esp_http_server.h"
+#include "esp_log.h"
+#include "esp_ota_ops.h"
+#include "esp_timer.h"
+#include "library.h"
+#include "link.h"
+#include "lwip/sockets.h"
+#include "midi.h"
+#include "player.h"
+#include "settings.h"
+#include "sound.h"
+#include "storage.h"
+#include "usb_midi.h"
+#include "util.h"
+#include "web_files.h"
+#include "wifi.h"
+
+namespace web {
+namespace {
+
+const char *TAG = "web";
+constexpr int kMaxPages = 6;
+constexpr size_t kMaxBody = 40 * 1024;  // the playlist order of 2000 tunes fits
+constexpr size_t kMaxMessage = 4096;
+constexpr int kMaxDepth = 8;
+constexpr int kPushMs = 40;
+constexpr int64_t kStateGapUs = 125000;
+constexpr int64_t kStateEveryUs = 1000000;
+constexpr int64_t kStalledUs = 10000000;
+
+const char *kCsp =
+    "default-src 'self'; connect-src 'self' ws:; img-src 'self' data:; "
+    "style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const char *kNonsense = "That request makes no sense";
+
+struct FreeDeleter {
+    void operator()(void *p) const { heap_caps_free(p); }
+};
+using Buffer = std::unique_ptr<uint8_t, FreeDeleter>;
+
+Buffer big_buffer(size_t size) { return Buffer(static_cast<uint8_t *>(heap_caps_malloc(size, MALLOC_CAP_SPIRAM))); }
+
+httpd_handle_t g_server = nullptr;
+std::atomic<int> g_pages{0};
+std::atomic<bool> g_push_waiting{false};
+std::atomic<int64_t> g_push_asked{0};
+std::atomic<int64_t> g_restart_at{0};
+
+
+// An open page. Only the server task touches these.
+struct Page {
+    int fd = -1;
+    bool needs_state = false;
+    bool needs_sound = false;
+    int64_t stalled_since = 0;
+};
+Page g_page[kMaxPages];
+
+// Answers ------------------------------------------------------------------
+
+esp_err_t send_json(httpd_req_t *req, const std::string &body)
+{
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
+    return httpd_resp_send(req, body.data(), body.size());
+}
+
+esp_err_t refuse(httpd_req_t *req, const char *status, const char *why)
+{
+    Json j;
+    j.obj().str("error", why).end_obj();
+    httpd_resp_set_status(req, status);
+    return send_json(req, j.text());
+}
+
+esp_err_t bad_request(httpd_req_t *req, const char *why) { return refuse(req, "400 Bad Request", why); }
+
+// Checks that apply to every request ----------------------------------------
+
+std::string header(httpd_req_t *req, const char *name)
+{
+    const size_t len = httpd_req_get_hdr_value_len(req, name);
+    if (len == 0 || len > 300) {
+        return "";
+    }
+    std::string v(len + 1, 0);
+    if (httpd_req_get_hdr_value_str(req, name, &v[0], v.size()) != ESP_OK) {
+        return "";
+    }
+    v.resize(len);
+    return v;
+}
+
+// A web site elsewhere can point its own name at this board's address and so get past
+// the browser's same-origin rule. Only names no outside site can own are answered.
+bool host_ok(const std::string &host)
+{
+    const std::string name = host.substr(0, host.find(':'));
+    static const char *const kEnds[] = {"",          ".local",     ".lan",       ".home",
+                                        ".internal", ".home.arpa", ".fritz.box", ".localdomain"};
+    for (const char *end : kEnds) {
+        if (strcasecmp(name.c_str(), (std::string(wifi::kHostName) + end).c_str()) == 0) {
+            return true;
+        }
+    }
+    in_addr address;
+    return !name.empty() && name.find_first_not_of("0123456789.") == std::string::npos &&
+           inet_aton(name.c_str(), &address) != 0;
+}
+
+// Reads the whole body. False if the sender stopped, the connection is then of no use.
+bool read_body(httpd_req_t *req, uint8_t *to, size_t len)
+{
+    size_t got = 0;
+    int waits = 0;
+    while (got < len) {
+        const int n = httpd_req_recv(req, reinterpret_cast<char *>(to + got), len - got);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT && ++waits < 3) {
+            continue;
+        }
+        if (n <= 0) {
+            return false;
+        }
+        waits = 0;
+        got += n;
+    }
+    return true;
+}
+
+// The parser calls itself for every level, so a body of opening brackets would use up
+// the stack of this task.
+bool shallow(const char *s, size_t len)
+{
+    int depth = 0;
+    bool text = false;
+    for (size_t i = 0; i < len; i++) {
+        if (text) {
+            if (s[i] == '\\') {
+                i++;
+            } else if (s[i] == '"') {
+                text = false;
+            }
+        } else if (s[i] == '"') {
+            text = true;
+        } else if (s[i] == '[' || s[i] == '{') {
+            if (++depth > kMaxDepth) {
+                return false;
+            }
+        } else if (s[i] == ']' || s[i] == '}') {
+            depth--;
+        }
+    }
+    return true;
+}
+
+struct JsonDeleter {
+    void operator()(cJSON *p) const { cJSON_Delete(p); }
+};
+using Parsed = std::unique_ptr<cJSON, JsonDeleter>;
+
+Parsed parse(const uint8_t *data, size_t len)
+{
+    const char *text = reinterpret_cast<const char *>(data);
+    Parsed p(shallow(text, len) ? cJSON_ParseWithLength(text, len) : nullptr);
+    return cJSON_IsObject(p.get()) ? std::move(p) : nullptr;
+}
+
+bool number(const cJSON *body, const char *key, int min, int max, int &out)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(body, key);
+    if (!cJSON_IsNumber(v) || v->valuedouble < min || v->valuedouble > max) {
+        return false;
+    }
+    out = v->valueint;
+    return true;
+}
+
+const char *text(const cJSON *body, const char *key)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(body, key);
+    return cJSON_IsString(v) ? v->valuestring : "";
+}
+
+bool ids(const cJSON *body, std::vector<uint32_t> &out)
+{
+    const cJSON *list = cJSON_GetObjectItemCaseSensitive(body, "ids");
+    if (!cJSON_IsArray(list)) {
+        return false;
+    }
+    const cJSON *v;
+    cJSON_ArrayForEach(v, list)
+    {
+        if (!cJSON_IsNumber(v) || v->valuedouble < 1 || v->valuedouble > UINT32_MAX ||
+            out.size() >= static_cast<size_t>(library::kMaxTunes)) {
+            return false;
+        }
+        out.push_back(static_cast<uint32_t>(v->valuedouble));
+    }
+    return true;
+}
+
+// What the page is told -------------------------------------------------------
+
+void usb_json(Json &j)
+{
+    static const char *const kNames[] = {"empty", "other", "ready", "retrying", "stuck", "failed"};
+    const usb_midi::Info u = usb_midi::info();
+    j.obj("usb").str("state", kNames[static_cast<int>(u.state)]);
+    j.str("name", clean_utf8(u.name, sizeof u.name));
+    j.flag("ever", u.ever).num("errors", u.errors).num("recoveries", u.recoveries).end_obj();
+}
+
+void module_json(Json &j)
+{
+    const modlink::Module m = modlink::module();
+    const modlink::Status s = modlink::status();
+    const modlink::Stats t = modlink::stats();
+    char version[16] = "";
+    if (m.connected) {
+        snprintf(version, sizeof version, "%u.%u.%u", m.major, m.minor, m.patch);
+    }
+    j.obj("module").flag("connected", m.connected).flag("matches", m.matches);
+    j.flag("soundOff", m.connected && m.sound_off);
+    j.str("version", version).num("protocol", m.protocol).num("sids", m.sids);
+    j.num("flash", m.flash).num("maxTune", m.max_tune);
+    j.num("state", s.state).num("cpu", s.cpu).num("underruns", s.underruns).num("dropped", s.dropped);
+    j.num("badFrames", t.bad_frames).num("timeouts", t.timeouts).num("restarts", t.restarts);
+    j.num("worstUs", t.worst_us).end_obj();
+}
+
+std::string state_json()
+{
+    size_t total = 0, used = 0;
+    storage::usage(&total, &used);
+    Json j;
+    j.obj().str("type", "state");
+    player::to_json(j, "player");
+    settings::to_json(j, "settings");
+    module_json(j);
+    usb_json(j);
+    midi::to_json(j, "midi");
+    wifi::to_json(j, "wifi", false);
+    j.obj("library").flag("ok", !storage::failed()).flag("ready", library::ready());
+    j.num("count", library::count()).num("serial", library::serial());
+    j.num("total", total).num("used", used).end_obj();
+    j.obj("sound").num("presets", sound::presets_serial()).end_obj();
+    j.obj("system").str("version", esp_app_get_description()->version);
+    j.num("uptime", esp_timer_get_time() / 1000000);
+    j.num("heap", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    j.num("heapLow", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)).end_obj();
+    j.end_obj();
+    return j.take();
+}
+
+std::string sound_json()
+{
+    Json j;
+    sound::to_json(j);
+    return j.take();
+}
+
+// Live connection --------------------------------------------------------------
+
+void forget_page(Page &p)
+{
+    p = Page();
+    g_pages--;
+    midi::release(midi::Source::Web);  // keys it still held would sound for ever
+    if (g_pages == 0) {
+        modlink::want_monitor(false);
+    }
+}
+
+bool writable(int fd)
+{
+    fd_set set;
+    FD_ZERO(&set);
+    FD_SET(fd, &set);
+    timeval none = {};
+    return select(fd + 1, nullptr, &set, nullptr, &none) > 0;
+}
+
+// Header and payload leave in one piece. The library's own call sends them apart and
+// does not notice when only a part went out, and after that nothing the page receives
+// makes sense.
+std::string frame(uint8_t opcode, const void *data, size_t len)
+{
+    std::string f;
+    f.reserve(len + 4);
+    f += static_cast<char>(0x80 | opcode);
+    if (len < 126) {
+        f += static_cast<char>(len);
+    } else {
+        f += static_cast<char>(126);
+        f += static_cast<char>(len >> 8);
+        f += static_cast<char>(len & 0xff);
+    }
+    f.append(static_cast<const char *>(data), len);
+    return f;
+}
+
+std::string text_frame(const std::string &s)
+{
+    if (s.size() > 0xffff) {
+        ESP_LOGE(TAG, "message of %u bytes left out", unsigned(s.size()));
+        return "";
+    }
+    return frame(1, s.data(), s.size());
+}
+
+void drop_page(Page &p)
+{
+    const int fd = p.fd;
+    forget_page(p);
+    httpd_sess_trigger_close(g_server, fd);
+}
+
+// False if the page did not take it. The page may be gone afterwards.
+bool send_frame(Page &p, const std::string &f)
+{
+    if (f.empty()) {
+        return true;
+    }
+    if (p.fd < 0) {
+        return false;
+    }
+    if (!writable(p.fd)) {
+        const int64_t now = esp_timer_get_time();
+        if (!p.stalled_since) {
+            p.stalled_since = now;
+        } else if (now - p.stalled_since > kStalledUs) {
+            drop_page(p);
+        }
+        return false;
+    }
+    p.stalled_since = 0;
+    size_t sent = 0;
+    while (sent < f.size()) {
+        const int n = httpd_socket_send(g_server, p.fd, f.data() + sent, f.size() - sent, 0);
+        if (n <= 0) {
+            drop_page(p);
+            return false;
+        }
+        sent += n;
+    }
+    return true;
+}
+
+// Runs in the server task, 25 times a second while a page is open
+void push(void *)
+{
+    g_push_waiting = false;
+    static int64_t state_at = 0;
+    static int64_t alive_at = 0;
+    static uint32_t state_count = 0;
+    static uint32_t sound_serial = 0;
+
+    uint8_t live[30];
+    live[0] = 2;
+    const std::string live_frame = modlink::take_monitor(live + 1) ? frame(2, live, sizeof live) : "";
+
+    midi::Event events[32];
+    const size_t n = midi::drain(events, 32);
+    std::string monitor_frame;
+    if (n) {
+        std::string data(1, static_cast<char>(3));
+        for (size_t i = 0; i < n; i++) {
+            data += static_cast<char>(events[i].source);
+            data += static_cast<char>(events[i].status);
+            data += static_cast<char>(events[i].data1);
+            data += static_cast<char>(events[i].data2);
+        }
+        monitor_frame = frame(2, data.data(), data.size());
+    }
+
+    // The number is read before the fields are taken. A sound loaded in between then goes
+    // out twice instead of not at all.
+    const uint32_t serial = sound::serial();
+    Json fields;
+    const std::string field_frame = sound::take_changes(fields) ? text_frame(fields.text()) : "";
+
+    const int64_t now = esp_timer_get_time();
+    const uint32_t count = app::change_count();
+    const bool state_due =
+        now - state_at >= kStateEveryUs || (count != state_count && now - state_at >= kStateGapUs);
+    if (state_due) {
+        state_at = now;
+        state_count = count;
+    }
+    for (Page &p : g_page) {
+        if (p.fd >= 0) {
+            p.needs_state |= state_due;
+            p.needs_sound |= serial != sound_serial;
+        }
+    }
+    sound_serial = serial;
+
+    // State and sound are kept until the page has taken them. The live view is worth
+    // nothing later, so what does not fit is left out.
+    std::string state_frame, sound_frame;
+    for (Page &p : g_page) {
+        if (p.fd >= 0 && p.needs_state) {
+            if (state_frame.empty()) {
+                state_frame = text_frame(state_json());
+            }
+            p.needs_state = !send_frame(p, state_frame);
+        }
+        if (p.fd >= 0 && !p.needs_sound) {
+            p.needs_sound = !send_frame(p, field_frame);
+        } else if (p.fd >= 0 && !p.needs_state) {
+            if (sound_frame.empty()) {
+                sound_frame = text_frame(sound_json());
+            }
+            p.needs_sound = !send_frame(p, sound_frame);
+        }
+        send_frame(p, live_frame);
+        send_frame(p, monitor_frame);
+    }
+
+    // When sockets run out the server closes the one that asked for nothing the longest.
+    // Without this that would be a page that only watches.
+    if (now - alive_at >= kStateEveryUs) {
+        alive_at = now;
+        for (const Page &p : g_page) {
+            if (p.fd >= 0) {
+                httpd_sess_update_lru_counter(g_server, p.fd);
+            }
+        }
+    }
+}
+
+void ask_for_push(void *)
+{
+    if (g_pages == 0) {
+        return;
+    }
+    const int64_t now = esp_timer_get_time();
+    // The request can get lost when the server is busy for long, so ask again after a while
+    if (g_push_waiting.exchange(true) && now - g_push_asked < 2000000) {
+        return;
+    }
+    g_push_asked = now;
+    if (httpd_queue_work(g_server, push, nullptr) != ESP_OK) {
+        g_push_waiting = false;
+    }
+}
+
+esp_err_t open_page(httpd_req_t *req)
+{
+    const std::string host = header(req, "Host");
+    if (strcasecmp(header(req, "Upgrade").c_str(), "websocket") != 0) {
+        return ESP_FAIL;  // a plain request, there was no handshake
+    }
+    if (!host_ok(host) || header(req, "Origin") != "http://" + host) {
+        ESP_LOGW(TAG, "refused a live connection from another site");
+        return ESP_FAIL;
+    }
+    const int fd = httpd_req_to_sockfd(req);
+    for (Page &p : g_page) {
+        if (p.fd < 0) {
+            const timeval limit = {1, 0};
+            setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
+            if (g_pages == 0) {  // keys pressed while nobody watched are not news
+                midi::Event old[32];
+                while (midi::drain(old, 32) == 32) {
+                }
+            }
+            p.fd = fd;
+            p.needs_state = p.needs_sound = true;
+            p.stalled_since = 0;
+            g_pages++;
+            modlink::want_monitor(true);
+            return ESP_OK;
+        }
+    }
+    ESP_LOGW(TAG, "more than %d pages open", kMaxPages);
+    return ESP_FAIL;
+}
+
+esp_err_t on_live(httpd_req_t *req)
+{
+    if (req->method == HTTP_GET) {
+        return open_page(req);  // called once, right after the handshake
+    }
+    const int64_t t0 = esp_timer_get_time();
+    httpd_ws_frame_t f = {};
+    if (httpd_ws_recv_frame(req, &f, 0) != ESP_OK || f.len > kMaxMessage) {
+        return ESP_FAIL;
+    }
+    if (f.len == 0) {
+        return ESP_OK;
+    }
+    static uint8_t data[kMaxMessage];
+    f.payload = data;
+    if (httpd_ws_recv_frame(req, &f, f.len) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    if (f.type == HTTPD_WS_TYPE_BINARY && data[0] == 1) {
+        for (size_t i = 1; i + 2 < f.len; i += 3) {
+            midi::input(midi::Source::Web, data + i, 3, t0);
+        }
+    } else if (f.type == HTTPD_WS_TYPE_TEXT) {
+        const Parsed body = parse(data, f.len);
+        int part, value;
+        if (body && number(body.get(), "part", 0, 2, part) && number(body.get(), "value", -32768, 32767, value)) {
+            sound::set_field(part, text(body.get(), "field"), value);
+        }
+    }
+    return ESP_OK;
+}
+
+esp_err_t on_open(httpd_handle_t, int fd)
+{
+    const int yes = 1;
+    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof yes);
+    return ESP_OK;
+}
+
+void on_close(httpd_handle_t, int fd)
+{
+    for (Page &p : g_page) {
+        if (p.fd == fd) {
+            forget_page(p);
+        }
+    }
+    close(fd);
+}
+
+// Requests ------------------------------------------------------------------------
+
+esp_err_t get_file(httpd_req_t *req)
+{
+    const std::string path(req->uri, strcspn(req->uri, "?#"));
+    for (size_t i = 0; i < kWebFileCount; i++) {
+        const WebFile &f = kWebFiles[i];
+        if (path != f.path) {
+            continue;
+        }
+        httpd_resp_set_hdr(req, "ETag", f.etag);
+        httpd_resp_set_hdr(req, "Cache-Control", "no-cache");  // ask each time, an update may have changed it
+        httpd_resp_set_hdr(req, "Content-Security-Policy", kCsp);
+        httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
+        httpd_resp_set_hdr(req, "Referrer-Policy", "no-referrer");
+        if (header(req, "If-None-Match") == f.etag) {
+            httpd_resp_set_status(req, "304 Not Modified");
+            return httpd_resp_send(req, nullptr, 0);
+        }
+        httpd_resp_set_type(req, f.type);
+        httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+        return httpd_resp_send(req, reinterpret_cast<const char *>(f.data), f.size);
+    }
+    return refuse(req, "404 Not Found", "No such page");
+}
+
+esp_err_t get_state(httpd_req_t *req) { return send_json(req, state_json()); }
+esp_err_t get_sound(httpd_req_t *req) { return send_json(req, sound_json()); }
+
+esp_err_t get_fields(httpd_req_t *req)
+{
+    Json j;
+    sound::fields_json(j);
+    return send_json(req, j.text());
+}
+
+esp_err_t get_presets(httpd_req_t *req)
+{
+    Json j;
+    sound::presets_json(j);
+    return send_json(req, j.text());
+}
+
+esp_err_t get_wifi(httpd_req_t *req)
+{
+    Json j;
+    wifi::to_json(j, nullptr, true);
+    return send_json(req, j.text());
+}
+
+// 2000 tunes are about 400 KB, so the list goes out in pieces
+esp_err_t get_tunes(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
+    std::string out = "[";
+    library::Tune t;
+    for (int i = 0; library::at(i, t); i++) {
+        Json j;
+        library::to_json(j, t);
+        if (i) {
+            out += ',';
+        }
+        out += j.text();
+        if (out.size() > 4000) {
+            if (httpd_resp_send_chunk(req, out.data(), out.size()) != ESP_OK) {
+                return ESP_FAIL;
+            }
+            out.clear();
+        }
+    }
+    out += ']';
+    if (httpd_resp_send_chunk(req, out.data(), out.size()) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    return httpd_resp_send_chunk(req, nullptr, 0);
+}
+
+esp_err_t post_tune(httpd_req_t *req)
+{
+    if (!library::ready()) {
+        return refuse(req, "503 Service Unavailable",
+                      storage::failed() ? "The tune storage does not open"
+                                        : "The board is still starting. Try again in a moment");
+    }
+    if (req->content_len == 0 || req->content_len > library::kMaxFile) {
+        return refuse(req, "413 Content Too Large", "This is not a SID tune, or it is too large");
+    }
+    std::string name;
+    const size_t len = httpd_req_get_url_query_len(req);
+    if (len) {
+        std::string query(len + 1, 0), value(len + 1, 0);
+        if (httpd_req_get_url_query_str(req, &query[0], query.size()) == ESP_OK &&
+            httpd_query_key_value(query.c_str(), "name", &value[0], value.size()) == ESP_OK) {
+            name = url_decode(value.c_str());
+        }
+    }
+    const Buffer data = big_buffer(req->content_len);
+    if (!data) {
+        return refuse(req, "503 Service Unavailable", "The board is out of memory. Try again");
+    }
+    if (!read_body(req, data.get(), req->content_len)) {
+        return ESP_FAIL;  // nothing was written yet
+    }
+    uint32_t id = 0;
+    if (const char *problem = library::add(name, data.get(), req->content_len, &id)) {
+        return bad_request(req, problem);
+    }
+    Json j;
+    j.obj().num("id", id).end_obj();
+    return send_json(req, j.text());
+}
+
+const char *edit_tunes(const cJSON *body)
+{
+    const std::string what = text(body, "do");
+    if (what == "erase") {
+        if (strcmp(text(body, "confirm"), "erase") != 0) {
+            return kNonsense;
+        }
+        if (!library::ready() && !storage::failed()) {
+            return "The board is still starting. Try again in a moment";
+        }
+        player::send(player::Cmd::Stop);
+        library::stop();
+        const bool done = storage::erase();
+        library::start();
+        sound::load_saved();
+        return done ? nullptr : "The storage could not be erased";
+    }
+    if (!library::ready()) {
+        return "The tune storage is not ready";
+    }
+    if (what == "rename") {
+        int id;
+        const std::string name = clean_utf8(text(body, "name"), library::kMaxName);
+        if (!number(body, "id", 1, INT32_MAX, id)) {
+            return kNonsense;
+        }
+        if (name.empty()) {
+            return "Give the file a name";
+        }
+        return library::rename(id, name) ? nullptr : "The file could not be renamed";
+    }
+    std::vector<uint32_t> list;
+    if (!ids(body, list)) {
+        return kNonsense;
+    }
+    if (what == "order") {
+        return library::reorder(list) ? nullptr : "The new order could not be saved";
+    }
+    if (what == "delete") {
+        bool all = true;
+        for (const uint32_t id : list) {
+            player::forget(id);
+            all = library::remove(id) && all;
+        }
+        return all ? nullptr : "Not every file could be deleted";
+    }
+    return kNonsense;
+}
+
+const char *control_player(const cJSON *body)
+{
+    using player::Cmd;
+    static const struct {
+        const char *name;
+        Cmd cmd;
+    } kPlain[] = {{"pause", Cmd::Pause}, {"resume", Cmd::Resume},     {"stop", Cmd::Stop},
+                  {"next", Cmd::Next},   {"previous", Cmd::Previous}, {"demo", Cmd::Demo}};
+    const char *what = text(body, "do");
+    for (const auto &p : kPlain) {
+        if (strcmp(what, p.name) == 0) {
+            player::send(p.cmd);
+            return nullptr;
+        }
+    }
+    int n;
+    if (strcmp(what, "play") == 0 && number(body, "id", 1, INT32_MAX, n)) {
+        player::send(Cmd::Play, n);
+        return nullptr;
+    }
+    if (strcmp(what, "song") == 0 && number(body, "song", 1, 256, n)) {
+        player::send(Cmd::Song, 0, n);
+        return nullptr;
+    }
+    return kNonsense;
+}
+
+const char *change_settings(const cJSON *body)
+{
+    const cJSON *v;
+    cJSON_ArrayForEach(v, body)
+    {
+        const int id = v->string ? settings::find(v->string) : -1;
+        if (id < 0 || !cJSON_IsNumber(v) || !settings::set(static_cast<Set>(id), v->valueint)) {
+            return "That setting does not take this value";
+        }
+    }
+    return nullptr;
+}
+
+const char *change_midi(const cJSON *body)
+{
+    const std::string what = text(body, "do");
+    if (what == "learn") {
+        midi::Control c = {};
+        int part = 0, preset = 0;
+        number(body, "part", 0, 2, part);
+        number(body, "preset", 0, INT16_MAX, preset);
+        if (!midi::action_from_name(text(body, "action"), c.action)) {
+            return kNonsense;
+        }
+        c.part = part;
+        c.preset = preset;
+        if (c.action == midi::Action::Field) {
+            strlcpy(c.field, text(body, "field"), sizeof c.field);
+            if (!sound::has_field(c.field)) {
+                return kNonsense;
+            }
+        }
+        midi::learn(c);
+        return nullptr;
+    }
+    if (what == "cancel") {
+        midi::stop_learning();
+        return nullptr;
+    }
+    if (what == "panic") {
+        midi::panic();
+        return nullptr;
+    }
+    int index;
+    if (what == "remove" && number(body, "index", 0, midi::kMaxControls - 1, index) && midi::remove(index)) {
+        return nullptr;
+    }
+    return kNonsense;
+}
+
+const char *change_wifi(const cJSON *body)
+{
+    const std::string what = text(body, "do");
+    if (what == "scan") {
+        wifi::scan();
+        return nullptr;
+    }
+    if (what == "forget") {
+        wifi::forget();
+        return nullptr;
+    }
+    if (what == "join") {
+        return wifi::join(text(body, "name"), text(body, "password"))
+                   ? nullptr
+                   : "A network has a name, and a password of 8 to 63 characters or none";
+    }
+    return kNonsense;
+}
+
+// Firmware -------------------------------------------------------------------------
+
+const char *check_image(const uint8_t *data, size_t len)
+{
+    constexpr size_t kDesc = sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t);
+    const char *const wrong = "This is not firmware for this board";
+    esp_image_header_t head;
+    esp_app_desc_t desc;
+    if (len < kDesc + sizeof desc) {
+        return wrong;
+    }
+    memcpy(&head, data, sizeof head);
+    memcpy(&desc, data + kDesc, sizeof desc);
+    if (head.magic != ESP_IMAGE_HEADER_MAGIC || head.chip_id != ESP_CHIP_ID_ESP32S3 ||
+        desc.magic_word != ESP_APP_DESC_MAGIC_WORD ||
+        strncmp(desc.project_name, esp_app_get_description()->project_name, sizeof desc.project_name) != 0) {
+        return wrong;
+    }
+    return nullptr;
+}
+
+esp_err_t post_update(httpd_req_t *req)
+{
+    constexpr size_t kBlock = 4096;
+    const esp_partition_t *slot = esp_ota_get_next_update_partition(nullptr);
+    if (!slot) {
+        return bad_request(req, "This board has no room for an update");
+    }
+    const std::unique_ptr<uint8_t[]> block(new uint8_t[kBlock]);
+    if (req->content_len < kBlock || req->content_len > slot->size) {
+        return bad_request(req, "This is not firmware for this board");
+    }
+    if (!read_body(req, block.get(), kBlock)) {
+        return ESP_FAIL;
+    }
+    if (const char *problem = check_image(block.get(), kBlock)) {
+        return bad_request(req, problem);
+    }
+    esp_ota_handle_t ota = 0;
+    esp_err_t err = esp_ota_begin(slot, OTA_WITH_SEQUENTIAL_WRITES, &ota);
+    if (err == ESP_ERR_OTA_ROLLBACK_INVALID_STATE) {
+        return bad_request(req, "The last update is still being checked. Try again in a minute");
+    }
+    const bool begun = err == ESP_OK;
+    size_t done = 0;
+    size_t n = kBlock;
+    while (err == ESP_OK && n > 0) {
+        err = esp_ota_write(ota, block.get(), n);
+        done += n;
+        n = std::min(kBlock, req->content_len - done);
+        if (err == ESP_OK && n > 0 && !read_body(req, block.get(), n)) {
+            esp_ota_abort(ota);
+            return ESP_FAIL;
+        }
+    }
+    if (err == ESP_OK) {
+        err = esp_ota_end(ota);  // checks the hash of the whole image
+    } else if (begun) {
+        esp_ota_abort(ota);
+    }
+    if (err == ESP_OK) {
+        err = esp_ota_set_boot_partition(slot);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "update: %s", esp_err_to_name(err));
+        return bad_request(req, err == ESP_ERR_OTA_VALIDATE_FAILED
+                                    ? "The file is damaged. The board keeps its present firmware"
+                                    : "The update could not be written. The board keeps its present firmware");
+    }
+    ESP_LOGI(TAG, "update of %u bytes installed", unsigned(done));
+    send_json(req, "{}");
+    g_restart_at = esp_timer_get_time() + 1000000;
+    return ESP_OK;
+}
+
+// Routes ----------------------------------------------------------------------------
+
+// Either answers the request itself or takes the parsed body and returns what is wrong
+struct Route {
+    const char *path;
+    httpd_method_t method;
+    esp_err_t (*answer)(httpd_req_t *);
+    const char *(*change)(const cJSON *body);
+};
+
+const Route kRoutes[] = {
+    {"/api/state", HTTP_GET, get_state, nullptr},
+    {"/api/sound", HTTP_GET, get_sound, nullptr},
+    {"/api/fields", HTTP_GET, get_fields, nullptr},
+    {"/api/presets", HTTP_GET, get_presets, nullptr},
+    {"/api/tunes", HTTP_GET, get_tunes, nullptr},
+    {"/api/wifi", HTTP_GET, get_wifi, nullptr},
+    {"/api/tunes", HTTP_POST, post_tune, nullptr},
+    {"/api/update", HTTP_POST, post_update, nullptr},
+    {"/api/tunes/edit", HTTP_POST, nullptr, edit_tunes},
+    {"/api/player", HTTP_POST, nullptr, control_player},
+    {"/api/settings", HTTP_POST, nullptr, change_settings},
+    {"/api/sound", HTTP_POST, nullptr, sound::action},
+    {"/api/midi", HTTP_POST, nullptr, change_midi},
+    {"/api/wifi", HTTP_POST, nullptr, change_wifi},
+    {"/*", HTTP_GET, get_file, nullptr},  // last, it matches everything
+};
+
+esp_err_t on_request(httpd_req_t *req)
+{
+    const Route &route = *static_cast<const Route *>(req->user_ctx);
+    if (!host_ok(header(req, "Host"))) {
+        return refuse(req, "403 Forbidden", "Open this board by its address or as quantumsid.local");
+    }
+    // A form on another web site can send a POST here but cannot add a header to it
+    if (route.method == HTTP_POST && httpd_req_get_hdr_value_len(req, "X-QuantumSID") == 0) {
+        return refuse(req, "403 Forbidden", "This request did not come from the page");
+    }
+    if (route.answer) {
+        return route.answer(req);
+    }
+    if (req->content_len == 0 || req->content_len > kMaxBody) {
+        return bad_request(req, kNonsense);
+    }
+    const Buffer data = big_buffer(req->content_len);
+    if (!data) {
+        return refuse(req, "503 Service Unavailable", "The board is out of memory. Try again");
+    }
+    if (!read_body(req, data.get(), req->content_len)) {
+        return ESP_FAIL;
+    }
+    const Parsed body = parse(data.get(), req->content_len);
+    const char *problem = body ? route.change(body.get()) : kNonsense;
+    return problem ? bad_request(req, problem) : send_json(req, "{}");
+}
+
+void *json_alloc(size_t size) { return heap_caps_malloc(size, MALLOC_CAP_SPIRAM); }
+
+}  // namespace
+
+bool start()
+{
+    cJSON_Hooks hooks = {json_alloc, heap_caps_free};
+    cJSON_InitHooks(&hooks);  // the order of 2000 tunes takes 100 KB once it is parsed
+
+    constexpr int kRouteCount = sizeof kRoutes / sizeof kRoutes[0];
+    httpd_config_t conf = HTTPD_DEFAULT_CONFIG();
+    conf.task_priority = kPrioWeb;
+    conf.core_id = kCoreWeb;
+    conf.stack_size = 10240;
+    conf.max_open_sockets = 14;
+    conf.max_uri_handlers = kRouteCount + 1;
+    conf.max_resp_headers = 8;
+    conf.lru_purge_enable = true;
+    conf.recv_wait_timeout = 5;
+    conf.send_wait_timeout = 3;
+    conf.keep_alive_enable = true;
+    conf.keep_alive_idle = 10;
+    conf.keep_alive_interval = 5;
+    conf.keep_alive_count = 3;
+    conf.open_fn = on_open;
+    conf.close_fn = on_close;
+    conf.uri_match_fn = httpd_uri_match_wildcard;
+    esp_err_t err = httpd_start(&g_server, &conf);
+
+    httpd_uri_t live = {};
+    live.uri = "/ws";
+    live.method = HTTP_GET;
+    live.handler = on_live;
+    live.is_websocket = true;
+    if (err == ESP_OK) {
+        err = httpd_register_uri_handler(g_server, &live);
+    }
+    for (const Route &r : kRoutes) {
+        httpd_uri_t uri = {};
+        uri.uri = r.path;
+        uri.method = r.method;
+        uri.handler = on_request;
+        uri.user_ctx = const_cast<Route *>(&r);
+        if (err == ESP_OK) {
+            err = httpd_register_uri_handler(g_server, &uri);
+        }
+    }
+    esp_timer_handle_t timer = nullptr;
+    esp_timer_create_args_t args = {};
+    args.callback = ask_for_push;
+    args.name = "push";
+    args.skip_unhandled_events = true;
+    if (err == ESP_OK) {
+        err = esp_timer_create(&args, &timer);
+    }
+    if (err == ESP_OK) {
+        err = esp_timer_start_periodic(timer, kPushMs * 1000);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "the web server did not start: %s", esp_err_to_name(err));
+    }
+    return err == ESP_OK;
+}
+
+bool restart_due()
+{
+    const int64_t at = g_restart_at;
+    return at && esp_timer_get_time() >= at;
+}
+
+}  // namespace web

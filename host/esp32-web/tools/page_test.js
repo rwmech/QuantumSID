@@ -41,6 +41,15 @@
     if (value !== undefined) $('ask-input').value = value;
     $('ask-yes').click();
   }
+  // Through both lists, the way a user does it
+  async function pick(id) {
+    const list = presets.filter((p) => p.group === presetOf(id).group);
+    if ($('preset-group').value !== list[0].group) {
+      set($('preset-group'), list[0].group);
+      await until(() => sound.parts[part].preset === list[0].id);
+    }
+    if (sound.parts[part].preset !== id) set($('preset'), id);
+  }
   const key = (type, code) => document.body.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true }));
 
   // The header of a tune file with nothing in it, which is all the mock looks at
@@ -53,7 +62,7 @@
   }
 
   async function run() {
-    await test('page fills', null, () => rows().length === 16 && $('preset').length === 41 && Object.keys(controls).length > 60 && registers);
+    await test('page fills', null, () => rows().length === 16 && presets.length > 40 && $('l-preset').length === presets.length && Object.keys(controls).length > 60 && registers);
     await test('play a tune', () => rows()[0].querySelector('.tune').click(), () => state.player.id === 1 && $('deck-title').textContent === 'Harbour Lights');
     await test('pause', () => $('toggle').click(), () => state.player.state === 'paused');
     await test('resume', () => $('toggle').click(), () => state.player.state === 'playing');
@@ -92,7 +101,15 @@
 
     location.hash = '#sounds';
     await test('sounds screen', null, () => !$('sounds-screen').hidden && !$('keys').hidden && keyOf.size > 10);
-    await test('choose a sound', () => set($('preset'), '0'), () => sound.parts[0].preset === 0 && $('f-osc1_pulse_width').value === '1200');
+    await test('choose a kind of sound', () => set($('preset-group'), 'Bass'), () => presetOf(sound.parts[0].preset).group === 'Bass'
+      && $('preset').length === presets.filter((p) => p.group === 'Bass').length && $('preset').value === String(sound.parts[0].preset));
+    await test('next sound goes on into the next kind', async () => {
+      const last = presets.filter((p) => p.group === 'Bass').pop();
+      await pick(last.id);
+      await until(() => sound.parts[0].preset === last.id);
+      $('preset-next').click();
+    }, () => $('preset-group').value !== 'Bass' && $('preset-group').value === presetOf(sound.parts[0].preset).group && $('preset').value === String(sound.parts[0].preset));
+    await test('choose a sound', () => pick(0), () => sound.parts[0].preset === 0 && $('f-osc1_pulse_width').value === '1200');
     await test('oscillators 2 and 3 marked as not heard', null, () => $$('.group.off').length === 2);
     await test('next sound', () => $('preset-next').click(), () => sound.parts[0].preset === 1);
     let seen = null;
@@ -101,10 +118,15 @@
       await wait(200);
       seen = await server('/api/sound');
     }, () => seen.parts[0].values.cutoff === 1500 && !$('p-save').disabled);
+    await test('another kind asks about unsaved changes', async () => {
+      set($('preset-group'), 'Lead');
+      await until(() => $('ask').open);
+      $('ask').querySelector('[value=no]').click();
+    }, () => !$('ask').open && $('preset-group').value === presetOf(sound.parts[0].preset).group && sound.parts[0].edited);
     await test('save as', async () => {
       $('p-saveas').click();
       await answer('My test sound');
-    }, () => presetOf(sound.parts[0].preset)?.name === 'My test sound' && $('preset').selectedOptions[0]?.textContent === 'My test sound');
+    }, () => presetOf(sound.parts[0].preset)?.name === 'My test sound' && $('preset-group').value === 'Your sounds' && $('preset').selectedOptions[0]?.textContent === 'My test sound');
     await test('rename the sound', async () => {
       $('p-rename').click();
       await answer('Other name');
@@ -130,7 +152,7 @@
     await test('octave higher', () => $('oct-up').click(), () => keyOf.has(60) && !keyOf.has(48));
     await test('three sounds split by key', () => set(document.querySelector('input[name="mode"][value="split"]'), true), () => $('part-tabs').children.length === 3 && !$('setup-split').hidden);
     await test('edit part 2', () => $('part-tabs').children[1].click(), () => part === 1 && $('part-tabs').children[1].getAttribute('aria-selected') === 'true');
-    await test('its own sound', () => set($('preset'), '21'), () => sound.parts[1].preset === 21 && sound.parts[0].preset !== 21);
+    await test('its own sound', () => pick(21), () => sound.parts[1].preset === 21 && sound.parts[0].preset !== 21);
     await test('split point', () => set($('split-2'), '50'), () => sound.setup.split[0] === 50);
     await test('three sounds by channel', () => set(document.querySelector('input[name="mode"][value="channels"]'), true), () => !$('setup-channel').hidden);
     await test('channel of part 2', () => set($('part-channel'), '9'), () => sound.setup.channels[1] === 9);

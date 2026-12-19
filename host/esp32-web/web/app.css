@@ -233,7 +233,8 @@ tbody tr.over { box-shadow: 0 -3px 0 var(--accent); }
 /* Sounds ------------------------------------------------------------ */
 .patch { display: flex; gap: 16px 32px; align-items: end; justify-content: space-between; flex-wrap: wrap; }
 .chooser { display: flex; gap: 6px; margin-top: 10px; align-items: stretch; }
-#preset { width: 300px; min-height: 42px; font-size: 19px; font-weight: 600; }
+#preset { width: 260px; min-height: 42px; font-size: 19px; font-weight: 600; }
+#preset-group { width: 190px; }
 #patch-state { min-height: 22px; margin-top: 4px; }
 .patch-do { display: flex; gap: 6px; flex-wrap: wrap; padding-bottom: 28px; }
 .setup { display: flex; gap: 14px 32px; align-items: end; flex-wrap: wrap; margin: 16px 0 20px; }
@@ -420,6 +421,8 @@ dialog .bar { justify-content: flex-end; margin-top: 8px; }
   td:nth-child(6) { font-size: 14px; }
   .tune { min-height: 30px; }
   .patch { align-items: stretch; flex-direction: column; gap: 8px; }
+  .chooser { flex-wrap: wrap; }
+  #preset-group { width: 100%; }
   #preset { width: auto; flex: 1; font-size: 18px; }
   .patch-do { padding-bottom: 12px; }
   .patch-do .key { flex: 1 1 auto; }

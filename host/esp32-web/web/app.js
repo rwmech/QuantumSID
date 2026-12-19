@@ -127,6 +127,7 @@ const soundAction = (what, more = {}) => act('/api/sound', { do: what, part, ...
 
 let socket = null;
 let retry = 500;
+let reload = true;  // the board may have restarted since, and its list numbers with it
 
 function connect() {
   const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
@@ -134,6 +135,7 @@ function connect() {
   ws.onopen = () => {
     socket = ws;
     retry = 500;
+    reload = true;
     $('offline').hidden = true;
   };
   ws.onmessage = (e) => {
@@ -152,10 +154,12 @@ function connect() {
 function onText(message) {
   if (message.type === 'state') {
     const before = state;
+    const all = reload;
     state = message;
+    reload = false;
     showState();
-    if (!before || before.library.serial !== state.library.serial) loadTunes();
-    if (!before || before.sound.presets !== state.sound.presets) loadPresets();
+    if (all || before.library.serial !== state.library.serial) loadTunes();
+    if (all || before.sound.presets !== state.sound.presets) loadPresets();
   } else if (message.type === 'sound') {
     sound = message;
     showSound();
@@ -193,8 +197,7 @@ async function loadPresets() {
   } catch (e) {
     return;
   }
-  fillPresets($('preset'));
-  fillPresets($('l-preset'));
+  fillPresets();
   showSound();
   showControls();
 }
@@ -331,7 +334,8 @@ function showState() {
   const title = p.title || p.name || 'Nothing is playing';
   text($('now-title'), loaded ? title : 'Nothing is playing');
   text($('now-by'), loaded ? [p.author, p.year].filter(Boolean).join(', ') : (state.library.count ? 'Choose a tune below' : 'Add a tune below') + ', or play the keyboard under Sounds.');
-  text($('now-notice'), state.module.connected ? p.notice : 'The sound module does not answer. Settings shows what to check.');
+  text($('now-notice'), !state.module.connected ? 'The sound module does not answer. Settings shows what to check.'
+    : state.module.soundOff ? 'Module connected, sound off. Unplug the module to start it again.' : p.notice);
   text($('deck-title'), loaded ? title : 'Nothing is playing');
   const playing = p.state === 'playing' || p.state === 'loading';
   $('toggle-icon').setAttribute('href', playing ? '#i-pause' : '#i-play');
@@ -380,10 +384,10 @@ function showTime() {
 }
 
 function showConnections() {
-  const module = state.module.connected && state.module.matches;
+  const module = state.module.connected && state.module.matches && !state.module.soundOff;
   const keyboard = state.usb.state === 'ready';
   for (const [id, on, yes, no] of [
-    ['lamp-module', module, 'Module', state.module.connected ? 'Module does not match' : 'No module'],
+    ['lamp-module', module, 'Module', !state.module.connected ? 'No module' : state.module.matches ? 'Module sound off' : 'Module does not match'],
     ['lamp-midi', keyboard, 'Keyboard', 'No keyboard'],
   ]) {
     const words = on ? yes + ' connected' : no;
@@ -941,21 +945,36 @@ function drawEditor() {
 
 const presetOf = (id) => presets.find((p) => p.id === id);
 
-function fillPresets(select) {
-  const groups = new Map();
-  for (const p of presets) {
-    if (!groups.has(p.group)) groups.set(p.group, el('optgroup', { label: p.group }));
-    groups.get(p.group).append(el('option', { value: p.id }, p.name));
+const presetOption = (p) => el('option', { value: p.id }, p.name);
+
+// The list for a learned button has everything under headings. The one on the Sounds
+// screen is worked all the time, so there the group is a choice of its own.
+function fillPresets() {
+  const groups = [...new Set(presets.map((p) => p.group))];
+  const learn = $('l-preset');
+  const keep = learn.value;
+  learn.replaceChildren(...groups.map((g) => el('optgroup', { label: g }, ...presets.filter((p) => p.group === g).map(presetOption))));
+  learn.value = keep;
+  $('preset-group').replaceChildren(...groups.map((g) => el('option', {}, g)));
+  $('preset').replaceChildren();
+}
+
+function showPreset(id) {
+  const preset = presetOf(id);
+  const group = preset ? preset.group : $('preset-group').value;
+  const list = presets.filter((p) => p.group === group);
+  const select = $('preset');
+  if (select.options.length !== list.length || list.some((p, i) => p.id !== Number(select.options[i].value))) {
+    select.replaceChildren(...list.map(presetOption));
   }
-  const keep = select.value;
-  select.replaceChildren(...groups.values());
-  select.value = keep;
+  $('preset-group').value = group;
+  select.value = id;
 }
 
 function showPatch() {
   const p = sound.parts[part];
   const preset = presetOf(p.preset);
-  $('preset').value = p.preset;
+  showPreset(p.preset);
   text($('patch-state'), p.edited ? 'Changed and not saved yet' : preset && !preset.saved ? 'Built-in sound' : 'Saved');
   $('p-save').disabled = !p.edited;
   $('p-rename').disabled = !preset || !preset.saved;
@@ -1012,10 +1031,10 @@ function stepPreset(step) {
 async function loadPreset(id) {
   const p = sound.parts[part];
   if (p.edited && !(await ask('Drop your changes?', { message: 'The changes to this sound are not saved.', yes: 'Drop them' }))) {
-    $('preset').value = p.preset;
+    showPatch();
     return;
   }
-  soundAction('load', { preset: id });
+  if (!await soundAction('load', { preset: id })) showPatch();
 }
 
 async function savePreset(asNew) {
@@ -1052,6 +1071,7 @@ async function importSound(file) {
 
 function buildSounds() {
   $('preset').addEventListener('change', () => loadPreset(Number($('preset').value)));
+  $('preset-group').addEventListener('change', () => loadPreset(presets.find((p) => p.group === $('preset-group').value).id));
   $('preset-prev').addEventListener('click', () => stepPreset(-1));
   $('preset-next').addEventListener('click', () => stepPreset(1));
   $('p-save').addEventListener('click', () => savePreset(false));
@@ -1361,6 +1381,7 @@ function showModule() {
   const facts = [];
   if (!m.connected) facts.push(['Connection', 'Not answering. Check the two data wires, the ground wire and the module\'s power.']);
   else if (!m.matches) facts.push(['Connection', 'Firmware ' + m.version + ' does not fit this page. Install matching versions on both boards.']);
+  else if (m.soundOff) facts.push(['Connection', 'Connected, sound off. The module failed to start its sound three times and stopped trying. Unplug it to start it again.'], ['Firmware', m.version]);
   else {
     facts.push(['Connection', 'Connected'], ['Firmware', m.version], ['Load', m.cpu + '%'], ['Missed audio blocks', String(m.underruns)],
       ['Dropped MIDI messages', String(m.dropped)], ['Slowest key', (m.worstUs / 1000).toFixed(1) + ' ms from keyboard to module']);

@@ -7,9 +7,11 @@
 #   python tools/mock_server.py            then open http://localhost:8080
 #   --port 8090         another port
 #   --no-module         as if the sound module did not answer
+#   --sound-off         as if the module had given up on starting its sound
 #   --no-keyboard       as if nothing was ever plugged into the USB port
 #   --empty             an empty tune library
 #   --setup split       start with three parts (single, split or channels)
+#   --sounds 100        a longer list of factory sounds
 #
 # http://localhost:8080/?test clicks through the page and lists what passed. Start the
 # server again before a second run, the test changes the made-up data.
@@ -42,9 +44,11 @@ COMMON = os.path.join(HERE, "..", "..", "..", "common")
 parser = argparse.ArgumentParser(description="Serves the QuantumSID page with made-up data")
 parser.add_argument("--port", type=int, default=8080)
 parser.add_argument("--no-module", action="store_true")
+parser.add_argument("--sound-off", action="store_true")
 parser.add_argument("--no-keyboard", action="store_true")
 parser.add_argument("--empty", action="store_true")
 parser.add_argument("--setup", choices=["single", "split", "channels"], default="single")
+parser.add_argument("--sounds", type=int, default=0, help="make up factory sounds until there are this many")
 args = parser.parse_args()
 
 
@@ -134,8 +138,21 @@ def read_presets():
             for i, (group, v) in enumerate(value(body, names))]
 
 
+def more_presets(presets, wanted):
+    """Copies under made-up names, to see how the page copes with a longer list."""
+    groups = list(dict.fromkeys(p["group"] for p in presets))
+    groups += ["Choir and voice", "Bells", "Sequences", "Game effects"]
+    out = list(presets)
+    for i in range(len(presets), wanted):
+        old = presets[i % len(presets)]
+        name = "%s %d" % (old["name"][:11], i)
+        out.append(dict(id=i, name=name, group=groups[i % len(groups)], saved=False,
+                        values=dict(old["values"], name=name)))
+    return out
+
+
 FIELDS = read_fields()
-PRESETS = read_presets()
+PRESETS = more_presets(read_presets(), args.sounds)
 
 
 # Made-up data --------------------------------------------------------------
@@ -181,7 +198,7 @@ class Board:
                  values=dict(PRESETS[2]["values"], name="Harbour Keys"))]
         self.next_preset = 1001
         self.presets_serial = 1
-        self.settings = dict(volume=200, chip=0, curve=0, digiboost=0, mute=0, songlength=180,
+        self.settings = dict(volume=96, chip=0, curve=0, digiboost=0, mute=0, songlength=180,
                              autonext=1, shuffle=0, repeat=1, midichannel=0, transpose=0)
         self.setup = dict(mode=args.setup, voices=3, split=[48, 72], channels=[1, 2, 3],
                           transpose=[0, 0, 0])
@@ -226,6 +243,9 @@ class Board:
         self.song = song or self.tune["first"]
         if args.no_module:
             self.state, self.notice = "stopped", "The sound module is not connected"
+            return
+        if args.sound_off:
+            self.state = "stopped"
             return
         self.state, self.started = "playing", time.time()
 
@@ -308,7 +328,7 @@ class Board:
                         ms=self.ms(), notice=self.notice,
                         chip=self.settings["chip"] or (2 if t.get("chip") == 2 else 1)),
             settings=self.settings,
-            module=dict(connected=module, matches=module, version="0.1.0", protocol=1, sids=1,
+            module=dict(connected=module, matches=module, soundOff=args.sound_off, version="0.1.0", protocol=1, sids=1,
                         flash=4194304, maxTune=65662, state=1 if self.state == "playing" else 0,
                         cpu=31, underruns=0, dropped=0, badFrames=0, timeouts=0, restarts=0,
                         worstUs=1240),
