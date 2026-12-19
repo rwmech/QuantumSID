@@ -65,8 +65,8 @@ void render(int16_t *mono, size_t frames);
 // *reply_type is 0 if the command gets no reply (MIDI and PANIC).
 //
 // PLAY and PLAY_DEMO answer at once, and busy() and STATUS show the tune from
-// then on. What you hear starts later: first about 12 ms of silence while the
-// C64 memory is built, then the tune's own init routine at C64 speed. That is
+// then on. What you hear starts later: first 256 samples (5 ms) of silence while
+// the C64 memory is built, then the tune's own init routine at C64 speed. That is
 // usually well under 100 ms, but a tune that unpacks itself can take several
 // seconds. Nothing limits it, so leave it to the user to press stop.
 // A note-on plays in the next block, also when it stops a tune.
