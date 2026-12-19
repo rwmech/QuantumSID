@@ -31,6 +31,9 @@ class Player {
   // Advances everything by `cycles`, about 22. False if the tune has crashed.
   bool run(int cycles);
 
+  // True once the tune's init routine has returned. Some never do, because
+  // their whole player runs inside it.
+  bool init_done() const { return phase_ == PLAYING; }
   const C64 &c64() const { return c64_; }
 
  private:

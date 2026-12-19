@@ -7,7 +7,7 @@ Build every `.cpp` here, every `.cpp` in `common/` and every `.cc` in `third_par
 - `engine.h`, `engine.cpp`: the API, the commands, volume, and who owns the SID.
 - `synth.h`, `synth.cpp`: parts, voices, modulation and the filter for keyboard playing.
 - `player.h`, `player.cpp`: loads a tune into the C64 and calls its routines.
-- `psid.h`, `psid.cpp`: checks a file and reads its header.
+- `psid.h`, `psid.cpp`: checks a file and reads its header. `file_fault.h` has the reasons for refusing one.
 - `c64.h`, `c64.cpp`: memory, timers, raster, interrupts, and the SID's place in the time line.
 - `cpu6502.h`: the 6502 with its undocumented opcodes.
 - `sid_chip.h`, `sid_chip.cpp`: one emulated SID with a register shadow, muting and a clean reset.
@@ -18,14 +18,15 @@ Build every `.cpp` here, every `.cpp` in `common/` and every `.cc` in `third_par
 - Call `init()` with the sample rate the I2S clock really gives. Everything is tuned from it.
 - All calls come from the core that renders, between two blocks. Only `busy()`, `state()` and `light()` may come from elsewhere.
 - After each block: `poll_event()` until it returns false, `poll_monitor()` once.
+- `tune_init_done()` tells if a tune is still unpacking, and `file_fault()` why a file was refused. Neither is on the link.
 - `set_health()` takes the numbers that only the firmware knows. Measure the time of `render()` against the length of the block for the CPU load.
 
 ## Size
 
 Cortex-M33, GCC 14.2, `-O2`, with `common/` and reSID:
 
-- Flash: 174,458 bytes.
-- Static RAM: 164,223 bytes. No heap.
+- Flash: 177,408 bytes.
+- Static RAM: 164,315 bytes. No heap.
 
 - The big flash items are the 6581 filter curves (80 KB), the waveform tables (32 KB) and the 6502 (21 KB).
 - The big RAM items are the C64's memory (64 KB), the tune file (64 KB), the filter tables (24 KB) and 64 instruments (6.4 KB).

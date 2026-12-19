@@ -747,6 +747,86 @@ TEST(engine_upload) {
   CHECK_EQ(send(CMD_PLAY, {0}), RES_OK);
 }
 
+TEST(engine_says_why_a_file_is_refused) {
+  boot();
+  CHECK_EQ(engine::file_fault(), FILE_OK);
+  const struct {
+    FileFault fault;
+    void (*spoil)(TuneFile &);
+    bool rsid;
+  } files[] = {
+      {FILE_NOT_SID, [](TuneFile &f) { f.bytes[0] = 'M'; }, false},
+      {FILE_NOT_SID, [](TuneFile &f) { f.size = 3; }, false},
+      {FILE_BAD_VERSION, [](TuneFile &f) { f.set16(4, 5); }, false},
+      {FILE_BAD_VERSION, [](TuneFile &f) { f.set16(4, 1); }, true},
+      {FILE_BAD_HEADER, [](TuneFile &f) { f.size = 0x75; }, false},
+      {FILE_BAD_HEADER, [](TuneFile &f) { f.set16(6, 0x70); }, false},
+      {FILE_BAD_HEADER, [](TuneFile &f) { f.set16(14, 0); }, false},
+      {FILE_BAD_HEADER, [](TuneFile &f) { f.set16(12, 0x1000); }, true},
+      {FILE_TOO_LONG, [](TuneFile &f) { f.set16(8, 0xFFFF); }, false},
+      {FILE_BAD_START, [](TuneFile &f) { f.set16(10, 0xD000); }, true},
+      {FILE_NEEDS_PLAYER, [](TuneFile &f) { f.set16(0x76, 1); }, false},
+      {FILE_NEEDS_BASIC, [](TuneFile &f) { f.set16(0x76, 2); }, true},
+  };
+  for (const auto &bad : files) {
+    TuneFile file(bad.rsid);
+    file.at(0x1000, {0x60}).at(0x1040, {0x60});
+    CHECK_EQ(upload(file), RES_OK);
+    CHECK_EQ(engine::file_fault(), FILE_OK);
+    bad.spoil(file);
+    CHECK_EQ(upload(file), RES_FILE_REJECTED);
+    CHECK_EQ(engine::file_fault(), bad.fault);
+  }
+  const TuneFile good = tone_tune();
+  CHECK_EQ(begin_upload(0), RES_BAD_VALUE);
+  CHECK_EQ(engine::file_fault(), FILE_BAD_SIZE);
+  CHECK_EQ(begin_upload(good.size), RES_OK);
+  CHECK_EQ(engine::file_fault(), FILE_OK);
+  CHECK_EQ(upload_piece(good.bytes, 0, good.size), RES_OK);
+  const uint32_t crc = crc32(good.bytes, good.size);
+  CHECK_EQ(end_upload(crc ^ 1), RES_FILE_REJECTED);
+  CHECK_EQ(engine::file_fault(), FILE_DAMAGED);
+
+  // Each has words of its own that fit one line.
+  for (int i = 0; i <= FILE_FAULT_COUNT; i++) {
+    const char *text = file_fault_text(static_cast<FileFault>(i));
+    CHECK(strlen(text) > 5 && strlen(text) < 60);
+    for (int k = 0; k < i; k++) {
+      CHECK(strcmp(text, file_fault_text(static_cast<FileFault>(k))) != 0);
+    }
+  }
+}
+
+TEST(engine_knows_when_init_is_done) {
+  boot();
+  CHECK(engine::tune_init_done());
+  // LDX #0, LDY #0, then count Y and X down to 0: an init of 0.33 s.
+  TuneFile file;
+  file.at(0x1000, {0xA2, 0x00, 0xA0, 0x00, 0x88, 0xD0, 0xFD, 0xCA, 0xD0, 0xF8, 0x60});
+  file.at(0x1040, {0x60});
+  CHECK_EQ(upload(file), RES_OK);
+  CHECK(engine::tune_init_done());
+  CHECK_EQ(send(CMD_PLAY, {0}), RES_OK);
+  CHECK(!engine::tune_init_done());
+  render(320);
+  CHECK(!engine::tune_init_done());
+  CHECK_EQ(send(CMD_PAUSE), RES_OK);
+  CHECK(!engine::tune_init_done());
+  render(100);
+  CHECK(!engine::tune_init_done());
+  CHECK_EQ(send(CMD_RESUME), RES_OK);
+  render(30);
+  CHECK(engine::tune_init_done());
+  CHECK_EQ(send(CMD_PAUSE), RES_OK);
+  CHECK(engine::tune_init_done());
+  // The next start counts again, and a stop in the middle of it ends it.
+  CHECK_EQ(send(CMD_PLAY, {0}), RES_OK);
+  CHECK(!engine::tune_init_done());
+  render(50);
+  CHECK_EQ(send(CMD_STOP), RES_OK);
+  CHECK(engine::tune_init_done());
+}
+
 TEST(engine_crashed_tune_ends) {
   boot();
   TuneFile file = tone_tune();

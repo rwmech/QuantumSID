@@ -15,8 +15,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "file_fault.h"
 #include "qsid_protocol.h"
-
 // Threads: call everything from the one core that renders audio, between
 // blocks, because there is no locking inside. Only busy(), light() and state()
 // may be called from anywhere; each reads a single byte.
@@ -90,6 +90,20 @@ bool busy();
 
 // A value from State.
 uint8_t state();
+
+// False from PLAY until the init routine of the tune has returned, while the
+// tune loads or unpacks itself at full CPU speed. True from then on, and true if
+// no tune plays. A pause changes nothing. Reads a few bytes, so ask as often as
+// you like, but only from the core that renders.
+//
+// A few tunes, mostly RSID, never return from init and play from inside it. It
+// stays false for those, so a guard that waits for it needs a limit of its own.
+bool tune_init_done();
+
+// Why the last file was refused, for a console. Ask after TUNE_END has answered
+// RES_FILE_REJECTED, or TUNE_BEGIN RES_BAD_VALUE. FILE_OK again from the next
+// TUNE_BEGIN that is accepted. file_fault_text() puts it into words.
+FileFault file_fault();
 
 // How loud a voice is right now, 0 to 255, for the status LED. `voice` is 0 to
 // 2 for the first SID.

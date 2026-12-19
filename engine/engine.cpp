@@ -72,6 +72,7 @@ struct State {
   uint32_t file_received = 0;
   uint32_t file_crc = 0;
   uint32_t refused_crc = 0;  // what TUNE_END said about the refused file
+  FileFault fault = FILE_OK;
   Tune uploaded = {};
 
   Tune tune = {};  // the one playing: the upload or the demo
@@ -183,8 +184,12 @@ void start_tune(const Tune &tune, uint8_t song) {
 
 Result tune_begin(const uint8_t *p) {
   const uint32_t size = get_u32(p);
-  if (size == 0 || size > kMaxTuneSize) return RES_BAD_VALUE;
+  if (size == 0 || size > kMaxTuneSize) {
+    g.fault = FILE_BAD_SIZE;
+    return RES_BAD_VALUE;
+  }
   stop_tune();
+  g.fault = FILE_OK;
   g.upload = UPLOAD_RUNNING;
   g.file_size = size;
   g.file_received = 0;
@@ -219,7 +224,9 @@ Result tune_end(const uint8_t *p) {
   if (g.upload != UPLOAD_RUNNING || g.file_received != g.file_size) {
     return RES_WRONG_STATE;
   }
-  if (crc != g.file_crc || !parse_tune(file, g.file_size, g.uploaded)) {
+  g.fault = crc != g.file_crc ? FILE_DAMAGED
+                              : check_tune(file, g.file_size, g.uploaded);
+  if (g.fault != FILE_OK) {
     g.upload = UPLOAD_REFUSED;
     g.refused_crc = crc;
     return RES_FILE_REJECTED;
@@ -562,6 +569,10 @@ void set_health(uint8_t cpu_load_percent, uint32_t underruns,
   g.underruns = underruns;
   g.dropped_frames = dropped_frames;
 }
+
+bool tune_init_done() { return g.mode == MODE_KEYBOARD || player.init_done(); }
+
+FileFault file_fault() { return g.fault; }
 
 void render(int16_t *mono, size_t frames) {
   for (size_t i = 0; i < frames; i++) mono[i] = finish_sample(next_sample());
