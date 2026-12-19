@@ -10,6 +10,7 @@
 #include "board_config.h"
 #include "board_info.h"
 #include "console.h"
+#include "engine.h"
 #include "fault.h"
 #include "hardware/clocks.h"
 #include "hardware/timer.h"
@@ -23,6 +24,7 @@ namespace {
 
 constexpr uint32_t kWatchdogMs = 1500;
 constexpr uint32_t kAudioHangUs = 1'000'000;
+constexpr uint32_t kEngineStartUs = 10'000'000;  // the engine builds its tables first
 constexpr uint32_t kHealthyUs = 10'000'000;
 constexpr uint32_t kIdleUs = 500;
 constexpr uint32_t kTuneErrorMs = 2000;
@@ -35,7 +37,8 @@ void set_clock() {
     set_sys_clock_hz(board::kSysClockHz, true);
 }
 
-// Resets if core 1 has stopped. Its heartbeat moves with every block of audio.
+// Resets if core 1 has stopped. Its heartbeat moves with every block of audio,
+// and stays at 0 while the engine starts.
 void watch_audio_core() {
     static uint32_t last_beat;
     static uint32_t last_change_us;
@@ -44,7 +47,7 @@ void watch_audio_core() {
     if (beat != last_beat) {
         last_beat = beat;
         last_change_us = now;
-    } else if (now - last_change_us > kAudioHangUs) {
+    } else if (now - last_change_us > (beat == 0 ? kEngineStartUs : kAudioHangUs)) {
         fault::stop(fault::Cause::audio_hang, 0);
     }
 }
@@ -87,7 +90,7 @@ int main() {
             status_led::show_error(1000);
         } else {
             watch_audio_core();
-            if (!marked_healthy && time_us_64() > kHealthyUs) {
+            if (!marked_healthy && audio_core::heartbeat() != 0 && time_us_64() > kHealthyUs) {
                 marked_healthy = true;
                 fault::healthy();
             }
@@ -95,8 +98,9 @@ int main() {
         host_link::poll();
         console::poll();
         const bool busy = route_reply();
-        const audio_core::Voices voices = audio_core::voices();
-        status_led::update(voices.active, voices.levels);
+        audio_core::set_dropped_frames(host_link::counters().dropped);
+        const uint8_t levels[3] = {qsid::engine::light(0), qsid::engine::light(1), qsid::engine::light(2)};
+        status_led::update(qsid::engine::state() != qsid::STATE_IDLE, levels);
         // Sleep until an interrupt or core 1 has something for us. A core that spins
         // here would compete with the audio core for RAM.
         if (!busy) best_effort_wfe_or_timeout(make_timeout_time_us(kIdleUs));

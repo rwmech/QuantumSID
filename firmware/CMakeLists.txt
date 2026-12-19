@@ -42,8 +42,14 @@ set(FIRMWARE_SOURCES
 # Frame codec, protocol and instrument tables, shared with the host.
 file(GLOB SHARED_SOURCES CONFIGURE_DEPENDS ${QUANTUMSID_ROOT}/common/*.cpp)
 
-add_executable(quantumsid ${FIRMWARE_SOURCES} ${SHARED_SOURCES})
-target_include_directories(quantumsid PRIVATE ${QUANTUMSID_ROOT}/common)
+file(GLOB ENGINE_SOURCES CONFIGURE_DEPENDS ${QUANTUMSID_ROOT}/engine/*.cpp)
+if (NOT ENGINE_SOURCES)
+    message(WARNING "engine/ has no sources yet: building with the silent stub")
+    list(APPEND FIRMWARE_SOURCES src/engine_stub.cpp)
+endif()
+
+add_executable(quantumsid ${FIRMWARE_SOURCES} ${SHARED_SOURCES} ${ENGINE_SOURCES})
+target_include_directories(quantumsid PRIVATE ${QUANTUMSID_ROOT}/common ${QUANTUMSID_ROOT}/engine)
 
 # Only for the files in firmware/: the SDK compiles its own sources into the same target.
 set_source_files_properties(${FIRMWARE_SOURCES} PROPERTIES COMPILE_OPTIONS

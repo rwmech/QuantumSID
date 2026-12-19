@@ -4,7 +4,7 @@ The RP2350 image: SID engine, .sid player, I2S output, UART link to the ESP32, U
 
 Copyright (C) 2026 Robert Mech. Licensed GPL-3.0-or-later, see `../LICENSE`.
 
-Status: builds. Not yet run on hardware.
+Status: builds. Not yet run on hardware. Until `engine/` has its sources, the build warns and links `src/engine_stub.cpp`, a silent stand-in: the chirp, `tone`, `led` and the UART link work, `demo` answers "Not possible right now" and notes are silent.
 
 ## Build
 
@@ -37,7 +37,17 @@ No ESP32 needed, but keep the ground wires as drawn in `hardware/test_module/REA
 - `led` shows red, green, blue. If green comes first, flip `kLedOrderIsRgb` in `src/board_config.h` and build again.
 - `demo` plays the built-in tune, through the whole SID engine.
 - `on 60` and `off 60` play middle C with the current sound, `preset 3` picks another.
-- Type `status` again while a tune plays and look at the load and the underruns.
+- Read off the timing, which nobody has measured yet: type `status reset`, let a tune play for a minute, then type `status`. Do the same with three notes held, and once more after the ESP32 has sent a tune.
+
+What `status` tells you:
+
+- `audio`: the true sample rate, the load over the last second, and the underruns. Underruns should stay at 0.
+- `render`: how long the engine took for each block of sound, average and worst, against the 1451 us that a block lasts. An average above that cannot work. A single slower block is covered by the three that wait ahead.
+- `command`: the same for commands between blocks, and which one was slowest. The design target is under 1000 us.
+- `link`: bytes and frames from the ESP32.
+- `board`: clock, flash size and ID read from the chip, and the stack that was never touched on core 0 and core 1.
+- `start`: why the board last started, with the code address if it crashed. `arm-none-eabi-addr2line -e firmware/build/quantumsid.elf ADDRESS` turns that into a file and line.
+- `sound`: what the engine is doing.
 
 ## Console commands
 
@@ -47,10 +57,11 @@ No ESP32 needed, but keep the ground wires as drawn in `hardware/test_module/REA
 | `tone` | 440 Hz test tone on or off |
 | `demo` | play the built-in tune |
 | `stop` | silence everything |
-| `vol 0-255` | output volume |
+| `vol 0-255` | output volume, 64 after power-up |
 | `on 0-127`, `off 0-127` | one note on or off |
 | `preset 0-127` | choose the keyboard sound |
-| `status` | state, load, counters, board facts, reason for the last start |
+| `status` | timing, load, counters, board facts, reason for the last start |
+| `status reset` | start the render and command timing again from zero |
 | `led` | colour test |
 | `boot` | restart as a USB drive |
 

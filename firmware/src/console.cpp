@@ -88,14 +88,48 @@ bool number(const char* argument, long minimum, long maximum, uint8_t& value) {
     return true;
 }
 
+const char* command_name(uint8_t type) {
+    switch (type) {
+        case qsid::CMD_HELLO: return "HELLO";
+        case qsid::CMD_STATUS: return "STATUS";
+        case qsid::CMD_TUNE_BEGIN: return "TUNE_BEGIN";
+        case qsid::CMD_TUNE_DATA: return "TUNE_DATA";
+        case qsid::CMD_TUNE_END: return "TUNE_END";
+        case qsid::CMD_PLAY: return "PLAY";
+        case qsid::CMD_PAUSE: return "PAUSE";
+        case qsid::CMD_RESUME: return "RESUME";
+        case qsid::CMD_STOP: return "STOP";
+        case qsid::CMD_PLAY_DEMO: return "PLAY_DEMO";
+        case qsid::CMD_MIDI: return "MIDI";
+        case qsid::CMD_PANIC: return "PANIC";
+        case qsid::CMD_INSTR_WRITE: return "INSTR_WRITE";
+        case qsid::CMD_INSTR_READ: return "INSTR_READ";
+        case qsid::CMD_PART_WRITE: return "PART_WRITE";
+        case qsid::CMD_CONFIG: return "CONFIG";
+        case qsid::CMD_RAW: return "RAW";
+        case qsid::CMD_MONITOR: return "MONITOR";
+        default: return "an unknown command";
+    }
+}
+
 void show_board_status() {
     const uint32_t rate = audio_out::true_rate_x100();
-    const audio_core::Load load = audio_core::load();
-    print("audio   %lu.%02lu Hz, underruns %lu, lost events %lu\n", rate / 100, rate % 100,
-          audio_out::underruns(), audio_core::lost_events());
-    print("load    %lu.%lu%% average, %lu.%lu%% worst, %lu.%lu%% worst since start, longest command %lu us\n",
-          load.average / 10, load.average % 10, load.worst / 10, load.worst % 10, load.worst_ever / 10,
-          load.worst_ever % 10, load.longest_command);
+    const uint32_t load = audio_core::load_permille();
+    print("audio   %lu.%02lu Hz, load %lu.%lu%% over the last second, underruns %lu\n", rate / 100,
+          rate % 100, load / 10, load % 10, audio_out::underruns());
+    const audio_core::Timing render = audio_core::render_timing();
+    print("render  each block of sound took %lu.%lu us on average and %lu us at worst. "
+          "There are %lu us for each. %lu blocks\n",
+          render.average_x10 / 10, render.average_x10 % 10, render.worst, audio_core::kBlockUs, render.count);
+    const audio_core::Timing command = audio_core::command_timing();
+    if (command.count == 0) {
+        print("command none run yet\n");
+    } else {
+        print("command each took %lu.%lu us on average and %lu us at worst, by %s. "
+              "It should stay under 1000 us. %lu commands\n",
+              command.average_x10 / 10, command.average_x10 % 10, command.worst,
+              command_name(audio_core::worst_command()), command.count);
+    }
     const host_link::Counters link = host_link::counters();
     print("link    %lu baud, %lu frames, %lu dropped, %lu line errors, %lu lost bytes\n", link.baud,
           link.frames, link.dropped, link.line_errors, link.lost_bytes);
@@ -107,7 +141,7 @@ void show_board_status() {
     if (reset.cause == fault::Cause::crash || reset.cause == fault::Cause::panic) {
         print(" on core %u at %08lX", reset.core, reset.address);
     }
-    print(", up %lu s%s\n", static_cast<uint32_t>(time_us_64() / 1'000'000),
+    print(", engine ready in %lu ms, up %lu s%s\n", audio_core::engine_start_ms(), static_cast<uint32_t>(time_us_64() / 1'000'000),
           fault::safe_mode() ? ", sound is off after repeated failures" : "");
 }
 
@@ -139,7 +173,8 @@ void show_help() {
           "on 0-127      note on (60 is middle C)\n"
           "off 0-127     note off\n");
     print("preset 0-127  choose the keyboard sound\n"
-          "status        counters, load and board\n"
+          "status        timing, load, counters and board\n"
+          "status reset  start the timing again from zero\n"
           "led           show red, green, blue for one second each\n"
           "boot          restart as a USB drive for a new UF2\n");
 }
@@ -168,6 +203,9 @@ void run_line() {
         if (number(argument, 0, 127, value)) send(qsid::CMD_MIDI, {0, 0x80, value, 0});
     } else if (is("preset")) {
         if (number(argument, 0, 127, value)) send(qsid::CMD_MIDI, {0, 0xc0, value, 0});
+    } else if (is("status") && argument != nullptr && strcmp(argument, "reset") == 0) {
+        audio_core::clear_timing();
+        print("render and command times start again from zero\n");
     } else if (is("status")) {
         show_board_status();
         if (!fault::safe_mode()) send(qsid::CMD_STATUS, {});
@@ -189,7 +227,8 @@ void poll() {
     const bool connected = stdio_usb_connected();
     if (connected && !was_connected) {
         line_length = 0;
-        print("\nQuantumSID. Type help.\n> ");
+        print("\nQuantumSID %u.%u.%u. Type help.\n> ", board::kVersionMajor, board::kVersionMinor,
+              board::kVersionPatch);
     }
     was_connected = connected;
     if (!connected) {  // nobody is reading

@@ -1,7 +1,7 @@
 // audio_core.cpp
 // The audio core's loop, see audio_core.h.
 // Status: complete, not yet run on hardware
-// Required libraries: pico-sdk 2.1.1 (pico_multicore, hardware_timer)
+// Required libraries: pico-sdk 2.1.1 (pico_multicore, hardware_timer), common/, engine/
 // Copyright (C) 2026 Robert Mech
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -12,8 +12,8 @@
 #include <iterator>
 
 #include "audio_out.h"
-#include "board_config.h"
-#include "engine_stub.h"
+#include "board_info.h"
+#include "engine.h"
 #include "hardware/gpio.h"
 #include "hardware/sync.h"
 #include "hardware/timer.h"
@@ -25,6 +25,9 @@ namespace audio_core {
 namespace {
 
 using board::kBlockFrames;
+namespace engine = qsid::engine;
+
+constexpr auto kRelaxed = std::memory_order_relaxed;
 
 SpscQueue<Message, 16> commands;
 SpscQueue<Message, 16> replies;
@@ -35,13 +38,12 @@ int32_t mix_block[kBlockFrames];
 
 std::atomic<bool> tone_wanted{false};
 std::atomic<bool> muted{false};
+std::atomic<bool> clear_wanted{false};
 std::atomic<uint32_t> beat{0};
-std::atomic<uint32_t> voice_word{0};  // active flag in the top byte, then levels
-std::atomic<uint32_t> load_average{0};
-std::atomic<uint32_t> load_worst{0};
-std::atomic<uint32_t> load_worst_ever{0};
-std::atomic<uint32_t> longest_command_us{0};
-std::atomic<uint32_t> events_lost{0};
+std::atomic<uint32_t> dropped_frames{0};
+std::atomic<uint32_t> load{0};
+std::atomic<uint32_t> start_ms{0};
+std::atomic<uint8_t> worst_command_type{0};
 
 constexpr uint32_t kStackPaint = 0xa5a5a5a5;
 alignas(32) uint32_t stack[2048];  // 8 KB
@@ -51,50 +53,87 @@ constexpr int32_t kFaderOpen = 1 << 15;
 constexpr int32_t kFaderStep = kFaderOpen / 512;  // 12 ms from end to end
 int32_t fader;
 
-// Share of each block's time spent rendering it.
-class LoadMeter {
+uint32_t true_rate() { return (audio_out::true_rate_x100() + 50) / 100; }
+
+// Kept by core 1 and read by core 0. A reader may catch the three numbers one
+// call apart, which does not matter on a display.
+class Stopwatch {
 public:
-    void add(uint32_t render_us) {
-        sum_us_ += render_us;
-        longest_us_ = std::max(longest_us_, render_us);
-        if (++blocks_ < kWindowBlocks) return;
-        const uint32_t worst = permille(longest_us_);
-        load_average.store(permille(sum_us_ / kWindowBlocks), std::memory_order_relaxed);
-        load_worst.store(worst, std::memory_order_relaxed);
-        if (worst > load_worst_ever.load(std::memory_order_relaxed)) {
-            load_worst_ever.store(worst, std::memory_order_relaxed);
-        }
-        sum_us_ = longest_us_ = blocks_ = 0;
+    // Returns true if this call was the longest so far.
+    bool add(uint32_t us) {
+        total_ += us;
+        const uint32_t count = count_.load(kRelaxed) + 1;
+        count_.store(count, kRelaxed);
+        average_x10_.store(static_cast<uint32_t>(total_ * 10 / count), kRelaxed);
+        if (count > 1 && us <= worst_.load(kRelaxed)) return false;
+        worst_.store(us, kRelaxed);
+        return true;
+    }
+    void clear() {
+        total_ = 0;
+        count_.store(0, kRelaxed);
+        average_x10_.store(0, kRelaxed);
+        worst_.store(0, kRelaxed);
+    }
+    Timing read() const {
+        return {average_x10_.load(kRelaxed), worst_.load(kRelaxed), count_.load(kRelaxed)};
     }
 
 private:
-    static constexpr uint32_t kWindowBlocks = board::kSampleRate / kBlockFrames;
-    static constexpr uint32_t permille(uint32_t us) {
-        return static_cast<uint32_t>(uint64_t{us} * board::kSampleRate / (kBlockFrames * 1000));
-    }
-    uint32_t sum_us_ = 0;
-    uint32_t longest_us_ = 0;
-    uint32_t blocks_ = 0;
+    uint64_t total_ = 0;
+    std::atomic<uint32_t> average_x10_{0};
+    std::atomic<uint32_t> worst_{0};
+    std::atomic<uint32_t> count_{0};
 };
-LoadMeter meter;
+Stopwatch render_watch;
+Stopwatch command_watch;
 
 void render_block(uint32_t* out) {
     const uint32_t start = time_us_32();
-    engine_stub::render(engine_block, kBlockFrames);
+    engine::render(engine_block, kBlockFrames);
+    render_watch.add(time_us_32() - start);
+
     std::copy(engine_block, engine_block + kBlockFrames, mix_block);
     tone.mix(mix_block, kBlockFrames);
-    const int32_t fader_target = muted.load(std::memory_order_relaxed) ? 0 : kFaderOpen;
+    const int32_t fader_target = muted.load(kRelaxed) ? 0 : kFaderOpen;
     for (uint32_t i = 0; i < kBlockFrames; ++i) {
         fader += std::clamp(fader_target - fader, -kFaderStep, kFaderStep);
         const int32_t faded = static_cast<int32_t>(int64_t{mix_block[i]} * fader >> 15);
         const uint32_t sample = static_cast<uint16_t>(std::clamp<int32_t>(faded, INT16_MIN, INT16_MAX));
         out[i] = sample << 16 | sample;  // the same on both channels
     }
-    meter.add(time_us_32() - start);
 }
 
-void publish_state() {
-    beat.store(beat.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+// Once a second, tells the engine what only the firmware knows.
+void report_health(uint32_t block_work_us) {
+    constexpr uint32_t kWindowBlocks = board::kSampleRate / kBlockFrames;
+    static uint32_t work_us, blocks;
+    work_us += block_work_us;
+    if (++blocks < kWindowBlocks) return;
+    const uint32_t permille = work_us / (kWindowBlocks * kBlockUs / 1000);
+    load.store(permille, kRelaxed);
+    engine::set_health(static_cast<uint8_t>(std::min<uint32_t>((permille + 5) / 10, 255)),
+                       audio_out::underruns(), dropped_frames.load(kRelaxed));
+    work_us = blocks = 0;
+}
+
+// Events wait in the engine while the queue is full, so none is lost.
+void pass_on_events() {
+    while (Message* message = replies.back()) {
+        message->port = Port::uart;
+        message->seq = 0;
+        if (engine::poll_event(&message->payload[0])) {
+            message->type = qsid::MSG_EVENT;
+            message->length = 1;
+        } else if (engine::poll_monitor(message->payload)) {
+            message->type = qsid::MSG_MONITOR;
+            message->length = qsid::kMonitorSize;
+        } else {
+            return;
+        }
+        replies.push();
+        __sev();
+    }
 }
 
 bool run_one_command() {
@@ -102,34 +141,65 @@ bool run_one_command() {
     Message* answer = replies.back();
     const Message* command = commands.front();
     if (answer == nullptr || command == nullptr) return false;
+
+    size_t reply_length = 0;
+    answer->type = 0;
     const uint32_t start = time_us_32();
-    commands.pop();
-    const uint32_t took = time_us_32() - start;
-    if (took > longest_command_us.load(std::memory_order_relaxed)) {
-        longest_command_us.store(took, std::memory_order_relaxed);
+    engine::command(command->type, command->payload, command->length, &answer->type, answer->payload,
+                    &reply_length);
+    if (command_watch.add(time_us_32() - start)) worst_command_type.store(command->type, kRelaxed);
+
+    const bool has_reply = answer->type != 0;
+    if (has_reply) {
+        answer->port = command->port;
+        answer->seq = command->seq;
+        answer->length = static_cast<uint8_t>(reply_length);
+        replies.push();
     }
+    commands.pop();
+    __sev();
     return true;
 }
 
+void start_engine() {
+    const uint32_t start = time_us_32();
+    engine::init(true_rate());
+    start_ms.store((time_us_32() - start) / 1000, kRelaxed);
+    engine::set_identity({board::kVersionMajor, board::kVersionMinor, board::kVersionPatch,
+                          board_info::flash_bytes()});
+    const uint8_t volume[3] = {qsid::CFG_VOLUME, board::kStartVolume, 0};
+    uint8_t reply_type;
+    uint8_t reply_payload[qsid::kMaxPayload];
+    size_t reply_length;
+    engine::command(qsid::CMD_CONFIG, volume, sizeof volume, &reply_type, reply_payload, &reply_length);
+}
+
 void run() {
-    const uint32_t rate = (audio_out::true_rate_x100() + 50) / 100;
-    engine_stub::init(rate);
+    start_engine();  // may take a while, so before the DMA starts asking for audio
     audio_out::init();
     bool tone_playing = false;
     while (true) {
         bool worked = false;
         if (uint32_t* block = audio_out::acquire()) {
-            const bool tone_now = tone_wanted.load(std::memory_order_relaxed);
+            const uint32_t start = time_us_32();
+            if (clear_wanted.exchange(false, kRelaxed)) {
+                render_watch.clear();
+                command_watch.clear();
+            }
+            const bool tone_now = tone_wanted.load(kRelaxed);
             if (tone_now != tone_playing) {
                 tone_playing = tone_now;
                 tone.set_steady(tone_now);
             }
             render_block(block);
             audio_out::commit();
-            publish_state();
+            pass_on_events();
+            beat.store(beat.load(kRelaxed) + 1, kRelaxed);
+            report_health(time_us_32() - start);
             worked = true;
         }
         if (run_one_command()) worked = true;
+        gpio_put(board::kPinBusy, engine::busy());
         if (!worked) __wfe();  // until the next DMA interrupt or a command arrives
     }
 }
@@ -137,7 +207,10 @@ void run() {
 }  // namespace
 
 void launch(bool chirp) {
-    tone.init((audio_out::true_rate_x100() + 50) / 100);
+    gpio_init(board::kPinBusy);  // low
+    gpio_set_dir(board::kPinBusy, GPIO_OUT);
+    gpio_set_drive_strength(board::kPinBusy, GPIO_DRIVE_STRENGTH_2MA);
+    tone.init(true_rate());
     if (chirp) tone.start_chirp();
     std::fill(std::begin(stack), std::end(stack), kStackPaint);
     multicore_launch_core1_with_stack(run, stack, sizeof stack);
@@ -154,27 +227,21 @@ void reply_done() {
     __sev();
 }
 
-void set_tone(bool on) { tone_wanted.store(on, std::memory_order_relaxed); }
-bool tone_on() { return tone_wanted.load(std::memory_order_relaxed); }
-void mute() { muted.store(true, std::memory_order_relaxed); }
-uint32_t heartbeat() { return beat.load(std::memory_order_relaxed); }
+void set_tone(bool on) { tone_wanted.store(on, kRelaxed); }
+bool tone_on() { return tone_wanted.load(kRelaxed); }
+void mute() { muted.store(true, kRelaxed); }
+uint32_t heartbeat() { return beat.load(kRelaxed); }
+void set_dropped_frames(uint32_t count) { dropped_frames.store(count, kRelaxed); }
 
-Load load() {
-    return {load_average.load(std::memory_order_relaxed), load_worst.load(std::memory_order_relaxed),
-            load_worst_ever.load(std::memory_order_relaxed),
-            longest_command_us.load(std::memory_order_relaxed)};
-}
-
-Voices voices() {
-    const uint32_t word = voice_word.load(std::memory_order_relaxed);
-    return {(word >> 24) != 0,
-            {static_cast<uint8_t>(word), static_cast<uint8_t>(word >> 8), static_cast<uint8_t>(word >> 16)}};
-}
-
-uint32_t lost_events() { return events_lost.load(std::memory_order_relaxed); }
+Timing render_timing() { return render_watch.read(); }
+Timing command_timing() { return command_watch.read(); }
+uint8_t worst_command() { return worst_command_type.load(kRelaxed); }
+void clear_timing() { clear_wanted.store(true, kRelaxed); }
+uint32_t engine_start_ms() { return start_ms.load(kRelaxed); }
+uint32_t load_permille() { return load.load(kRelaxed); }
 
 uint32_t stack_free_bytes() {
-    // The SDK puts a guard at the bottom, which reads as unpainted; skip it.
+    // The bottom 32 bytes belong to the SDK's stack guard.
     const uint32_t* const first = stack + 8;
     const uint32_t* used = std::find_if(first, std::cend(stack),
                                         [](uint32_t word) { return word != kStackPaint; });
