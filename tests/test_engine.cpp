@@ -84,6 +84,13 @@ void midi(int state, int a, int b) {
 }
 void down(int key) { midi(0x90, key, 100); }
 void up(int key) { midi(0x80, key, 0); }
+// By name, because the numbers move when sounds are added.
+void choose(const char *name) {
+  size_t i = 0;
+  while (i < preset_count() && strcmp(preset(i).instrument.name, name) != 0) i++;
+  CHECK(i < preset_count());
+  midi(0xC0, static_cast<int>(i), 0);
+}
 
 int write_instrument(int slot, const Instrument &instrument) {
   uint8_t payload[1 + kInstrumentSize];
@@ -159,6 +166,21 @@ double rms(const Sound &sound) {
   double sum = 0;
   for (int16_t s : sound) sum += (s - mean) * (s - mean);
   return sqrt(sum / double(sound.size()));
+}
+// What is heard of a note after its first 50 ms: each 10 ms without its mean.
+// The offset of a 6581 voice moves with its envelope, and rms() takes that for
+// sound even if the waveform is silent.
+double heard(const Sound &sound) {
+  constexpr size_t kPiece = 480;
+  double sum = 0;
+  size_t pieces = 0;
+  for (size_t at = 5 * kPiece; at + kPiece <= sound.size(); at += kPiece) {
+    const double level = rms(Sound(sound.begin() + long(at),
+                                   sound.begin() + long(at + kPiece)));
+    sum += level * level;
+    pieces++;
+  }
+  return pieces == 0 ? 0 : sqrt(sum / double(pieces));
 }
 double db(double ratio) { return 20 * log10(ratio); }
 int peak(const Sound &sound) {
@@ -350,16 +372,19 @@ TEST(engine_filter_changes_the_spectrum) {
 }
 
 TEST(engine_presets_are_heard) {
-  boot();
-  for (size_t i = 0; i < preset_count(); i++) {
-    midi(0xC0, static_cast<int>(i), 0);
-    for (int key : {48, 55, 64}) down(key);
-    const Sound sound = render(400);
-    CHECK(rms(sound) > 300);
-    CHECK(peak(sound) < 32767);
-    midi(0xB0, 120, 0);
-    render(60);
-    CHECK_EQ(engine::state(), STATE_IDLE);
+  for (uint8_t chip : {CHIP_8580, CHIP_6581}) {
+    boot();
+    config(CFG_CHIP_MODEL, chip);
+    for (size_t i = 0; i < preset_count(); i++) {
+      midi(0xC0, static_cast<int>(i), 0);
+      for (int key : {48, 55, 64}) down(key);
+      const Sound sound = render(400);
+      CHECK(heard(sound) > 150);  // 350 and up, and 35 for a silent waveform
+      CHECK(peak(sound) < 32767);
+      midi(0xB0, 120, 0);
+      render(60);
+      CHECK_EQ(engine::state(), STATE_IDLE);
+    }
   }
 }
 
@@ -567,13 +592,13 @@ TEST(engine_blocks_and_restarts_do_not_matter) {
       const Sound part = render(ms, block);
       all.insert(all.end(), part.begin(), part.end());
     };
-    midi(0xC0, 5, 0);
+    choose("Organ");
     for (int key : {40, 47, 56, 61}) {
       down(key);
       add(50);
     }
     up(56);
-    midi(0xC0, 21, 0);
+    choose("Square Lead");  // its pulse width moves
     down(70);
     add(100);
     send(CMD_PLAY_DEMO);

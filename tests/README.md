@@ -21,7 +21,7 @@ What is where:
 - `test_player.cpp`: files that must be refused, call rates, interrupts, broken tunes.
 - `test_sid.cpp`: the changed filter, and the helpers added to reSID.
 - `test_synth.cpp`: the keyboard synth, read from the SID registers.
-- `test_presets.cpp`: level, pitch, release and clipping of every factory sound, on both chips where it matters.
+- `test_presets.cpp`: level, soft keys, pitch, release and clipping of every factory sound, on both chips where it matters.
 - `test_engine.cpp`: the commands, and pitch, filter and clicks measured in the audio.
 - `test_demo.cpp`: the demo tune, through its loop.
 

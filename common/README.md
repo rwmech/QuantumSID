@@ -34,6 +34,8 @@ Learned while building the presets, all measured on the emulated chips:
 - On the 8580 the cutoff is about 6 Hz per step. On the 6581 (curve 0) it stays near 220 Hz up to a value of about 400, so a low pass takes 15 dB off a note at key 72 and 27 dB off one at key 84, whatever the cutoff says. Sounds for high keys need a voice that does not go through the filter, or one of the next two.
 - Low, band and high pass together (`kPeak` in `qsid_presets.cpp`) let everything through and lift what is near the cutoff, by 4.6 dB at resonance 15. That is a formant, and it works at every key on both chips. At resonance 5 it does nothing.
 - Low and band pass together lift more, up to 7 dB, and fall by 6 dB per octave above.
+- Key speed: `touch()` in `qsid_presets.cpp` sets it. Around 60 to 70 percent loudness suits what is struck or plucked, 35 to 45 what is blown or bowed. Keep brightness at 0 for sounds with a high pass, where a lower cutoff makes a soft note fuller, and for formants, which have to stay put.
+- Key tracking does not help high notes on a 6581 while the cutoff is below about 400: the curve is flat there.
 - There is no level setting for an oscillator. Sustain sets the level of a held note, but every attack reaches full level. The loudness of a plucked sound depends on its waveform, its filter and its decay only.
 - A triangle has no second harmonic. Give it a second voice or a formant filter, or it sounds like every other triangle.
 - A voice an octave below the key with a triangle has nothing at the key's own pitch.

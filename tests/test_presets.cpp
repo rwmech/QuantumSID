@@ -1,7 +1,7 @@
 /*
  * File: test_presets.cpp
  * Description: The factory sounds, played through the engine on both chips:
- *   level, pitch, release, clipping, and that no two are alike.
+ *   level, soft keys, pitch, release, clipping, and that no two are alike.
  * Status: complete
  * Required libraries: common/, engine/ and third_party/resid16 of this repo
  *
@@ -87,6 +87,15 @@ const Style *style_of(const Preset &preset) {
     if (strcmp(style.name, preset.category) == 0) return &style;
   }
   return nullptr;
+}
+
+// Pipes, quills, switches and the C64 itself do not know how hard a key was.
+bool ignores_speed(const Preset &preset) {
+  const char *name = preset.instrument.name;
+  const char *category = preset.category;
+  return strcmp(name, "Harpsichord") == 0 || strcmp(category, "Arpeggios") == 0 ||
+         strcmp(category, "SID classics") == 0 ||
+         (strcmp(category, "Organs") == 0 && strcmp(name, "Harmonica") != 0);
 }
 
 void send(uint8_t type, std::initializer_list<int> bytes) {
@@ -249,6 +258,40 @@ TEST(preset_levels_are_even) {
         printf("    %s on chip %d: %.1f LUFS\n", preset(i).instrument.name, chip, level);
       }
       hush();
+    }
+  }
+}
+
+TEST(preset_velocity_suits_the_sound) {
+  for (uint8_t chip : {CHIP_8580, CHIP_6581}) {
+    boot(chip);
+    for (size_t i = 0; i < preset_count(); i++) {
+      const Style *style = style_of(preset(i));
+      if (style == nullptr) continue;
+      const unsigned before = test::failures;
+      midi(0xC0, int(i), 0);
+      const int ms = style->kind == STRUCK || style->kind == DRUM ? 600 : 1500;
+      double level[2];
+      for (int soft : {0, 1}) {
+        midi(0x90, style->key, soft ? 40 : 127);
+        level[soft] = loudness(render(ms));
+        hush();
+      }
+      const double drop = level[0] - level[1];
+      CHECK(level[1] >= (chip == CHIP_6581 ? -45.0 : -42.0));
+      CHECK(drop <= 18);
+      const Instrument &p = preset(i).instrument;
+      if (ignores_speed(preset(i))) {
+        CHECK(fabs(drop) < 1);
+      } else if (style->kind == STRUCK || style->kind == DRUM) {
+        CHECK(drop >= 6);  // what is hit or plucked answers to the hand
+      }
+      // With a high pass a lower cutoff makes a soft note fuller, not darker.
+      if (p.velocity_brightness != 0) CHECK((p.filter_mode & FILTER_HIGH) == 0);
+      if (test::failures != before) {
+        printf("    %s on chip %d: %.1f LUFS, soft %.1f\n", preset(i).instrument.name,
+               chip, level[0], level[1]);
+      }
     }
   }
 }
