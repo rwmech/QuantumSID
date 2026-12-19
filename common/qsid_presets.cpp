@@ -374,12 +374,12 @@ constexpr Preset kPresets[] = {
                              {kPeak, 300, 5, 0, {0, 9, 0, 5}, 10, 0, 10}, kStill,
                              {1, 9, {{WAVE_TRIANGLE, 19}}})},
     // Keys 58 to 91. Formants near 1400 and 3000 Hz.
-    {"Reeds and pipes", poly("Oboe", osc(WAVE_PULSE, {2, 8, 12, 3}, kFilt, 0, 0, 420),
-                             {FILTER_BAND | FILTER_HIGH, 180, 8, 0, {0, 9, 0, 6}, 0, 0, 10},
+    {"Reeds and pipes", poly("Oboe", osc(WAVE_PULSE, {2, 8, 12, 3}, kFilt, 0, 0, 350),
+                             {FILTER_BAND | FILTER_HIGH, 225, 11, 0, {0, 9, 0, 6}, 0, 0, 10},
                              {11, 56, 35, 0, ARP_OFF, 25}, {1, 10, {{STEP_SAME, 12}}})},
     // Keys 34 to 72. Formant near 480 Hz, whatever the note.
-    {"Reeds and pipes", poly("Bassoon", osc(WAVE_PULSE, {2, 8, 11, 4}, kFilt, 0, 0, 560),
-                             {FILTER_LOW | FILTER_BAND, 80, 8, 0, {0, 9, 0, 6}, 20, 0, 10},
+    {"Reeds and pipes", poly("Bassoon", osc(WAVE_PULSE, {2, 8, 10, 4}, kFilt, 0, 0, 480),
+                             {FILTER_LOW | FILTER_BAND, 85, 13, 0, {0, 9, 0, 6}, 10, 0, 10},
                              {7, 50, 45, 0, ARP_OFF, 25}, {1, 12, {{WAVE_NOISE, 12}}})},
     // Keys 49 to 80. Scoops up from below, with breath at the start.
     {"Reeds and pipes", stack("Saxophone", MODE_STACK2, osc(WAVE_PULSE, {3, 8, 12, 4}, kFilt, 0, 0, 1000, 5, 9),

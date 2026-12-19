@@ -199,8 +199,8 @@ BUGS += [
      'poly("Flute", osc(WAVE_TRIANGLE, {5, 8, 15, 5})',
      'poly("Flute", osc(WAVE_TRIANGLE, {5, 8, 7, 5})'),
     # Only the 6581 loses this one.
-    ("preset_levels", "common/qsid_presets.cpp", "{FILTER_BAND | FILTER_HIGH, 180, 8",
-     "{FILTER_LOW, 180, 8"),
+    ("preset_levels", "common/qsid_presets.cpp", "{FILTER_BAND | FILTER_HIGH, 225, 11",
+     "{FILTER_LOW, 225, 11"),
     ("preset_chords", "engine/engine.cpp", "kTopGain = 3 << 15", "kTopGain = 3 << 16"),
     ("preset_pitch", "common/qsid_presets.cpp",
      'poly("Glockenspiel", osc(WAVE_TRIANGLE, {0, 11, 0, 10}, kDry, 12)',
