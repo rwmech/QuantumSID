@@ -15,14 +15,18 @@ You need:
 - RP2350-Zero (Waveshare or a clone)
 - MAX98357A I2S amp breakout and a 4 or 8 ohm speaker
 - ESP32-S3 N16R8 dev board with two USB-C ports
-- 9 female-to-female jumper wires and two USB-C cables. No breadboard, resistors or diodes.
+- 9 female-to-female jumper wires and two USB-C cables that carry data. No breadboard, resistors or diodes.
+- Pin headers on all three boards, because the jumpers plug onto them. Many boards come with the headers loose, then you need a soldering iron.
 - For a MIDI keyboard: a USB-C OTG adapter. Many boards also need a solder bridge before they power the keyboard, see the wiring page.
+
+On the PC you need Python 3.7 or later, git and PlatformIO. The firmware page says how to get PlatformIO and the one command that installs the compiler for the Zero.
 
 Then, in this order:
 
-- Wire the boards: [test module wiring](hardware/test_module/README.md), with a diagram.
-- Flash the Zero and hear the first sound: [firmware](firmware/README.md). This works before the ESP32 has any firmware.
-- Flash the ESP32 and open its web page: [web player](host/esp32-web/README.md).
+- Get the code with `git clone https://github.com/rwmech/QuantumSID.git`. GitHub's ZIP file will not do: it leaves out the submodules, two outside projects that the builds need. The pages below give the commands that fetch them.
+- Wire the boards: [test module wiring](hardware/test_module/README.md), with a diagram. Leave wires 7, 8 and 9 off until the Zero has made its first sound.
+- Flash the Zero and hear the first sound: [firmware](firmware/README.md). The ESP32 stays unplugged for this.
+- Unplug the Zero, add wires 7, 8 and 9, and power both boards at about the same time. Flash the ESP32 and open its web page: [web player](host/esp32-web/README.md).
 
 There are no ready-made firmware files yet, you build both from source. Those pages say what you need for it.
 
@@ -76,6 +80,8 @@ This project uses two licenses:
 - Everything in `hardware/`: CERN Open Hardware Licence version 2, strongly reciprocal (CERN-OHL-S-2.0), see `hardware/LICENSE`.
 
 The SID emulation in `third_party/resid16/` is reSID 0.16 by Dag Lem (GPL version 2 or later), as changed for [SIDKick-pico](https://github.com/frntc/SIDKick-pico) by Carsten Dachsbacher. Its 6581 filter curves (GPL version 3 or later) are derived from measurements by Antti S. Lankila.
+
+The finished firmware also contains code that is not ours. On the Zero: pico-sdk (BSD-3-Clause) and TinyUSB (MIT). On the ESP32: ESP-IDF (Apache-2.0, some parts under other licences) and esp_littlefs (MIT) with littlefs (BSD-3-Clause).
 
 ### What you need to do, in plain words
 

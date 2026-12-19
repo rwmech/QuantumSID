@@ -5,6 +5,7 @@ reSID 0.16 by Dag Lem, as changed for SIDKick-pico by Carsten Dachsbacher, with 
 - Origin: https://github.com/frntc/SIDKick-pico, folder `Source/reSID16`, and `filterLUTs.h` from `Source`
 - Commit: 252e91dc97bfb539f042ac0609f3f93936d8d2ac
 - reSID files are GPL-2.0-or-later, `filterLUTs.h` is GPL-3.0-or-later. The notices in the files are unchanged. A file that was changed here says so below its notice, with a date.
+- `model_dac.h` and `model_wave.h` carry no notice, here or upstream. They are taken to be under the licence of SIDKick-pico's software, GPL version 3.
 - `LICENSE.SIDKick-pico` is that project's license file. Its hardware part covers the SIDKick-pico board, and nothing from the board is in here. `COPYING.reSID` and `AUTHORS.reSID` come with reSID.
 
 Compile every `.cc` here. Only `engine/sid_chip.h` includes these headers, because they define short global names such as `Filter` and `Voice`. `engine/engine.h` does not pull them in.

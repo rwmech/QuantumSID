@@ -12,9 +12,25 @@ Status: builds with the real sound engine from `engine/`. Not yet run on hardwar
 python firmware/build.py
 ```
 
+- The first time, go through the rest of this list before you run it. On macOS and Linux Python may be called `python3`.
 - Works from any folder. The result is `firmware/build/quantumsid.uf2`, followed by a size report. Add `--clean` to start over.
-- It uses the ARM GCC, CMake and Ninja that PlatformIO has installed (`~/.platformio/packages`; set `PLATFORMIO_PACKAGES_DIR` if yours are elsewhere) and Python 3.7 or later. It downloads nothing.
-- It needs the pico-sdk submodule: `git submodule update --init third_party/pico-sdk`, then `git submodule update --init lib/tinyusb` in that folder.
+- It needs Python 3.7 or later, git, and PlatformIO: the PlatformIO IDE extension for VS Code, or `pip install platformio`, which also answers to `python -m platformio`. If the extension is installed but `pio` is not found, it is `.platformio\penv\Scripts\pio.exe` in your user folder on Windows and `~/.platformio/penv/bin/pio` on macOS and Linux.
+- It uses ARM GCC, CMake and Ninja from PlatformIO's packages. A new PlatformIO has none of them, and building for the ESP32 does not bring the right ones. Install them once, about 1.2 GB on disk:
+
+```
+pio pkg install -g -t platformio/toolchain-gccarmnoneeabi@1.140201.0 -t platformio/tool-cmake@3.30.2 -t platformio/tool-ninja
+```
+
+- Ninja has no version there on purpose: no single one exists for Windows, macOS and Linux. The build has been run on Windows only.
+- It looks for them in `~/.platformio/packages`. Set `PLATFORMIO_PACKAGES_DIR` if yours are elsewhere. The build itself downloads nothing.
+- It needs two submodules, pico-sdk and the TinyUSB inside it. Once, from the top folder of the repository:
+
+```
+git submodule update --init third_party/pico-sdk
+git -C third_party/pico-sdk submodule update --init lib/tinyusb
+```
+
+- Do not add `--recursive`, it fetches several large libraries that are not used here.
 
 The build does not count on a compiler for the PC itself, so the SDK's pioasm and picotool cannot be built. Two small scripts in `tools/` stand in for them:
 
@@ -42,7 +58,7 @@ Everything runs from RAM by default: code, waveform tables and filter curves are
 
 ## Flash and first sound
 
-At the bench you need the board, the amp, a speaker and a USB cable. The ESP32 can stay off, but keep both ground wires as drawn in `hardware/test_module/README.md`. Start with a speaker you can afford to lose, and not at your ear.
+At the bench you need the board, the amp, a speaker and a USB cable. The ESP32 stays unplugged, with wires 7, 8 and 9 off and both ground wires on, as numbered in [the wiring page](../hardware/test_module/README.md). Once 7 to 9 are on, always power both boards at about the same time. Start with a speaker you can afford to lose, and not at your ear.
 
 Put the image on the board:
 - Unplug the board, hold BOOT, plug in USB, let go. A drive named RP2350 appears.

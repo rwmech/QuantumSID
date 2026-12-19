@@ -33,10 +33,13 @@ Then in this folder:
 
 ```
 pio run
-pio run -t upload
-pio device monitor
+pio device list
+pio run -t upload --upload-port PORT
+pio device monitor --port PORT
 ```
 
+- With wires 7 to 9 fitted, power the Zero and this board at about the same time, so both are plugged in while you flash.
+- Put the ESP32's port in place of PORT, such as COM5 or /dev/ttyUSB0. `pio device list` shows all ports: the one with `VID:PID=2E8A:0009` is the Zero, do not use that one. Without a port PlatformIO picks one itself and may get the Zero.
 - Needs PlatformIO with platform espressif32 6.10.0 (ESP-IDF 5.4.0). The first build on a new PC lets PlatformIO fetch that platform. The build script itself downloads nothing: ESP-IDF's component manager and pip's index are switched off, so a missing part is an error and not a surprise.
 - On Windows set `PYTHONUTF8=1` and `PYTHONIOENCODING=utf-8` first, or ESP-IDF's scripts can stop on a character the console does not know.
 - `pio run -v` fails while it prints its last command. That is PlatformIO's SCons, the plain build is fine.

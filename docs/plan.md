@@ -6,11 +6,11 @@ Applies to versions: before the first release. Updated 2026-12-19.
 
 Written, builds and passes its PC tests. Not yet run on hardware.
 
-- `common/` protocol framing, instrument and part tables, shared by both ends. Lane: core.
-- `engine/` portable engine: 6502, PSID player, SID register handling, instrument player, built-in demo tune. 104 factory sounds in `common/`. Lane: core.
-- `third_party/resid16` SID emulation imported from SIDKick-pico. Lane: core.
-- `firmware/` RP2350 image: I2S out, UART link, USB serial console, status LED. Lane: firmware.
-- `host/esp32-web/` ESP32-S3 image: Wi-Fi, web page, tune library, USB MIDI host, UART link. Lane: host.
+- `common/` protocol framing, instrument and part tables, shared by both ends.
+- `engine/` portable engine: 6502, PSID player, SID register handling, instrument player, built-in demo tune. 104 factory sounds in `common/`.
+- `third_party/resid16` SID emulation imported from SIDKick-pico.
+- `firmware/` RP2350 image: I2S out, UART link, USB serial console, status LED.
+- `host/esp32-web/` ESP32-S3 image: Wi-Fi, web page, tune library, USB MIDI host, UART link.
 - `tests/` PC tests for `common/` and `engine/`. They need g++ on the PATH.
 
 ## Done: MIDI mapping (asked for by the owner 2026-12-19)
@@ -35,15 +35,16 @@ In this order: test tone, then demo tune, then a tune from the web page, then th
 - Drum loops started from a keyboard button, playing along with live notes. Needs a sequencer in the engine and a rule for sharing three voices.
 - Tracker support. Check FOSS trackers and their formats and licenses first (GoatTracker, SID-Wizard, CheeseCutter).
 - Per-key touch: polyphonic aftertouch and MPE moving one voice and not the whole sound. Needs engine work. Whole-keyboard aftertouch is in the MIDI mapping job above.
-- Engine additions that would help the imitated instruments most: volume wobble (vibraphone, tremolo strings), oscillators that keep a fixed pitch (bagpipe drones), a level for each oscillator, attack steps on oscillators 2 and 3, vibrato that fades in. From the presets lane, 2026-12-19.
+- Engine additions that would help the imitated instruments most: volume wobble (vibraphone, tremolo strings), oscillators that keep a fixed pitch (bagpipe drones), a level for each oscillator, attack steps on oscillators 2 and 3, vibrato that fades in. Noted 2026-12-19.
 - Sound effects over a playing tune. A stated goal, not in protocol 1. The plan is that an effect takes voice 3.
 - Second emulated SID for 6 voices. Measure CPU load with one first.
 - Chained modules for more voices. The protocol already carries a SID index.
 - Tunes in the module's own flash over USB mass storage.
 - I2C slave with the same messages.
 - Keys borrowing voices from a running tune instead of stopping it. Offered 2026-12-19; the owner chose stopping.
+- Ready-made firmware files. Before any are offered: add a list of the third-party code in them with the licence texts, and settle how ESP-IDF's Wi-Fi libraries, which come as binaries without source, fit with the GPL.
 
 ## For the final PCB
 
-- Series resistors on the UART and BUSY lines. Without them a powered board feeds current into an unpowered one through the signal pins (firmware lane, 2026-12-19, inferred). On the test module, power both boards at about the same time.
+- Series resistors on the UART and BUSY lines. Without them a powered board feeds current into an unpowered one through the signal pins (2026-12-19, inferred). On the test module, power both boards at about the same time once wires 7 to 9 are on.
 - Keep tune storage out of the last 4 KB of flash. The errata RP2350-E10 block in the UF2 may overwrite it on A2 chips (inferred).

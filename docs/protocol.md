@@ -84,7 +84,7 @@ A command with a wrong length gets result 2, also HELLO, STATUS and INSTR_READ. 
 - STATUS gives 0 for subtune and subtune count when no tune is active.
 - After three bad starts in a row the module keeps the sound engine off. It then answers HELLO with INFO as usual and every other command that gets a reply with ACK 7. The host should say that the module is there but its sound is off, and that unplugging it starts it again.
 - The host should send HELLO until it gets INFO, then send all its instruments and parts. It repeats this after EVENT 3.
-- Host timeout: 200 ms per command, then up to 3 tries. Never retry RAW.
+- Host timeout: 200 ms per try, 3 tries in all. Never retry RAW.
 
 ## Instruments and parts
 

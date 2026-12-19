@@ -33,7 +33,7 @@ This is a plain summary, not legal advice. The license text in `LICENSE` is what
 - `quantumsid_v0_1_jlc_bom.csv` JLCPCB assembly BOM (SMD parts only)
 - `quantumsid_v0_1_schematic.png` and `quantumsid_v0_1_preview.png` rendered previews
 - `test_module/` jumper wiring for the test module, drawn by `tools/gen_test_wiring.py`
-- `tools/gen_quantumsid.py` generator for all of the above, the editable source of the design
+- `tools/gen_quantumsid.py` generator for the schematic, board, library and BOM above, the editable source of the design
 - `tools/sch_preview.py` and `tools/preview.py` render the previews
 
 Regenerate after any change:
@@ -48,7 +48,7 @@ The generator checks pad clearances, board edges, mounting holes and that every 
 
 ## Board v0.1 (draft)
 
-This is a draft starting point for the full device, which is not carved out yet. The first step is the breadboard test module described in the root README; this board will change once that works.
+This is a draft starting point for the full device, which is not carved out yet. The first step is the test module, three boards joined by jumper wires, see [its wiring page](test_module/README.md). This board will change once that works.
 
 - 42 x 30 mm, 2 layers, ground pour both sides, two M2.5 holes.
 - U1: RP2350-Zero in female header sockets (9 left, 9 right, 5 bottom).

@@ -35,6 +35,8 @@ Speaker goes on the amp's own screw terminal.
 
 - The Zero and the ESP32 each run from their own USB-C cable. The ESP32 uses the port marked COM or UART.
 - Do not add a 5V or 3V3 wire between the two boards. The final PCB has a diode for that; this build does not.
+- For the first sound from the Zero alone, leave wires 7, 8 and 9 off and the ESP32 unplugged. Keep both ground wires, 5 and 6: the amp gets its ground through the ESP32 board.
+- Once wires 7 to 9 are on, power both boards at about the same time, also when you flash only one of them. Otherwise the board that is on feeds current into the other one through these wires. Unplug both before you add or remove a wire.
 - The amp takes 5V from the Zero, whose 5V pin connects directly to USB power (Waveshare RP2350-Zero schematic).
 
 ## MIDI keyboard
@@ -49,6 +51,6 @@ The keyboard plugs into the ESP32 port marked USB, through a USB-C to USB-A OTG 
 
 ## Why UART
 
-The final board's host header carries both UART and I2C on these same Zero pins. I2C needs pull-up resistors, UART does not, so this build uses UART plus BUSY.
+The final board's host header carries both: UART on GP0 and GP1, as here, and I2C on GP4 and GP5. I2C needs pull-up resistors, UART does not, so this build uses UART plus BUSY.
 
 The drawing is generated: edit `../tools/gen_test_wiring.py` and run it.
