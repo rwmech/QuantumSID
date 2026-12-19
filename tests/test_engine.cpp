@@ -469,8 +469,10 @@ TEST(engine_velocity_is_heard) {
   }
 
   // A soft note on the voice of a loud one, and the other way round: no step
-  // is bigger than those of the loud note.
+  // is bigger than those of the loud note. The fastest attack has the fastest
+  // change of level.
   Instrument held = steady(WAVE_TRIANGLE);
+  held.osc[0].attack = 0;
   held.mode = MODE_STACK2;
   held.osc[1].wave = WAVE_SILENT;
   held.velocity_loudness = 100;

@@ -31,8 +31,8 @@ constexpr int kCutoffTop = 2047;
 constexpr float kSoftestLevel = 5.0f;   // halvings of the level, 30 dB
 constexpr float kSoftestCutoff = 3.0f;  // octaves
 constexpr uint8_t kTopVelocity = 127;
-// Added to the gain of a voice per sample, so that a note that takes over a
-// sounding voice does not click. From one end to the other takes 5 ms.
+// Most that is added to the gain of a voice per sample, so that a note that takes
+// over a sounding voice does not click. From one end to the other takes 5 ms.
 constexpr int kGainStep = 10;
 
 // $D418 without the filter mode: full volume.
@@ -563,6 +563,17 @@ void Synth::update_gain(uint8_t v) {
   if (chip.voice_gain(index) != voice.gain) gains_move_ = true;
 }
 
+// How much the gain of a voice may change per sample. A fast change makes the DC
+// of a 6581 voice jump, which is a thump on top of the note. So a sound with a
+// slow attack takes about as long as its attack does, where that cannot be heard
+// as a late note.
+int Synth::gain_step(const VoiceState &voice) const {
+  const uint8_t attack = slots_[voice.slot].osc[voice.osc].attack;
+  const uint32_t samples = attack_time_ms(attack) * step_samples_ * kControlRate / 1000;
+  const int step = static_cast<int>((SidChip::kFullGain + samples / 2) / samples);
+  return step < 1 ? 1 : step > kGainStep ? kGainStep : step;
+}
+
 void Synth::move_gains() {
   gains_move_ = false;
   for (uint8_t v = 0; v < kVoices; v++) {
@@ -572,8 +583,9 @@ void Synth::move_gains() {
     const int now = chip.voice_gain(index);
     int left = voices_[v].gain - now;
     if (left == 0) continue;
-    if (left > kGainStep) left = kGainStep;
-    if (left < -kGainStep) left = -kGainStep;
+    const int step = gain_step(voices_[v]);
+    if (left > step) left = step;
+    if (left < -step) left = -step;
     chip.set_voice_gain(index, now + left);
     gains_move_ = true;
   }

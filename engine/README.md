@@ -25,7 +25,7 @@ Build every `.cpp` here, every `.cpp` in `common/` and every `.cc` in `third_par
 
 Cortex-M33, GCC 14.2, `-O2`, with `common/` and reSID:
 
-- Flash: 177,408 bytes.
+- Flash: 177,616 bytes.
 - Static RAM: 164,315 bytes. No heap.
 
 - The big flash items are the 6581 filter curves (80 KB), the waveform tables (32 KB) and the 6502 (21 KB).
@@ -76,6 +76,8 @@ Voices:
 - Velocity makes a soft note quieter, darker or both, as the sound asks. The fastest key always gives the sound as it is.
 - At 100 percent, velocity 100 is 4 dB down, 64 is 11 dB and 1 is 30 dB. For the cutoff, the softest key is 3 octaves down. With a high pass a lower cutoff lets more through, so there a soft note is fuller.
 - The SID has no volume per voice, and its attack always goes to the top, so a lower sustain would do nothing for a piano. The emulator therefore has a gain for each voice that a real SID has not. Tunes and RAW do not use it.
+- A key that takes over a sounding voice changes its level over about the attack time of the sound, at least 5 ms and at most 46. A loud key is then not later than a note from silence, or by 3 ms at most. A faster change moves the DC of a 6581 voice, which is a thump.
+- With the fastest attacks it stays at 5 ms, to keep the attack. On the 6581 the peak can then be higher than without velocity: by up to 2.1 dB with Arp Sweep, 2.7 dB with String Machine on the two darkest filter curves, and 0.6 dB with the other presets. On the 8580 it is not.
 - There is one filter, so the latest note that goes through it decides about its brightness. A stack has one velocity, and goes back to that of the older key together with its pitch.
 
 Control rate:
