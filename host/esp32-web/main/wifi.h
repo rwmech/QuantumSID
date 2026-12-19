@@ -19,6 +19,7 @@ constexpr const char *kHostName = "quantumsid";
 
 void start();
 void tick();  // housekeeping task, a few times a second
+bool reachable();  // the hotspot is up, or the home network has given an address
 
 void scan();  // starts a scan, results appear in to_json()
 bool join(const std::string &ssid, const std::string &password);

@@ -46,6 +46,7 @@ struct Network {
 };
 
 Lock g_lock;
+std::atomic<bool> g_hotspot_up{false};
 esp_netif_t *g_ap_if = nullptr;
 esp_netif_t *g_sta_if = nullptr;
 std::string g_ap_ssid, g_ap_password;
@@ -145,7 +146,9 @@ const char *reason_text(int r)
 
 void on_event(void *, esp_event_base_t base, int32_t id, void *data)
 {
-    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+    if (base == WIFI_EVENT && (id == WIFI_EVENT_AP_START || id == WIFI_EVENT_AP_STOP)) {
+        g_hotspot_up = id == WIFI_EVENT_AP_START;
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         g_drop_reason = static_cast<wifi_event_sta_disconnected_t *>(data)->reason;
         g_joined = false;
         g_dropped = true;
@@ -155,6 +158,18 @@ void on_event(void *, esp_event_base_t base, int32_t id, void *data)
         g_joined = true;
         g_got_address = true;
     }
+}
+
+esp_err_t set_up_hotspot()
+{
+    wifi_config_t c = {};
+    strlcpy(reinterpret_cast<char *>(c.ap.ssid), g_ap_ssid.c_str(), sizeof c.ap.ssid);
+    strlcpy(reinterpret_cast<char *>(c.ap.password), g_ap_password.c_str(), sizeof c.ap.password);
+    c.ap.ssid_len = g_ap_ssid.size();
+    c.ap.channel = 6;
+    c.ap.max_connection = 4;
+    c.ap.authmode = WIFI_AUTH_WPA2_PSK;
+    return esp_wifi_set_config(WIFI_IF_AP, &c);
 }
 
 void hotspot(bool on)
@@ -169,14 +184,7 @@ void hotspot(bool on)
         return;
     }
     esp_wifi_set_mode(WIFI_MODE_APSTA);
-    wifi_config_t c = {};
-    strlcpy(reinterpret_cast<char *>(c.ap.ssid), g_ap_ssid.c_str(), sizeof c.ap.ssid);
-    strlcpy(reinterpret_cast<char *>(c.ap.password), g_ap_password.c_str(), sizeof c.ap.password);
-    c.ap.ssid_len = g_ap_ssid.size();
-    c.ap.channel = 6;
-    c.ap.max_connection = 4;
-    c.ap.authmode = WIFI_AUTH_WPA2_PSK;
-    const esp_err_t err = esp_wifi_set_config(WIFI_IF_AP, &c);
+    const esp_err_t err = set_up_hotspot();  // it has this since start(), so this only makes sure
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "hotspot: %s", esp_err_to_name(err));
     }
@@ -318,6 +326,10 @@ void start()
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, nullptr));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, nullptr));
+    // The hotspot gets its name and password while the radio is still off. Its settings only
+    // go in while its mode is on, and without them it would be open for a moment.
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
+    ESP_ERROR_CHECK(set_up_hotspot());
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_start());
     esp_wifi_set_ps(WIFI_PS_NONE);  // the board has its own supply, and power saving adds key delay
@@ -402,6 +414,8 @@ void tick()
         app::changed();
     }
 }
+
+bool reachable() { return g_hotspot_up || g_joined; }
 
 void scan()
 {

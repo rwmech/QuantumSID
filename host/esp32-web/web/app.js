@@ -1406,8 +1406,9 @@ async function installUpdate(file) {
   text($('update-text'), 'Installing. Keep the power on.');
   try {
     await request('/api/update', { method: 'POST', headers: { 'X-QuantumSID': '1', 'Content-Type': 'application/octet-stream' }, body: file });
-    text($('update-text'), 'Installed. The board is restarting, this page will reload.');
-    setTimeout(() => location.reload(), 9000);
+    text($('update-text'), 'Installed. The board restarts now and this page reloads. Leave the power on for a minute: the board keeps the new '
+      + 'firmware once it has run for 30 seconds and can be reached. Until then a restart brings the old one back, and the version above shows it.');
+    reloading = setTimeout(() => location.reload(), 9000);
   } catch (e) {
     text($('update-text'), e.message);
   }

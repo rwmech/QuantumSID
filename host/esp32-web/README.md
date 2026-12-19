@@ -41,7 +41,9 @@ pio device monitor
 - On Windows set `PYTHONUTF8=1` and `PYTHONIOENCODING=utf-8` first, or ESP-IDF's scripts can stop on a character the console does not know.
 - `pio run -v` fails while it prints its last command. That is PlatformIO's SCons, the plain build is fine.
 
-Later updates do not need the cable. In the page open Settings, Install an update, and choose `.pio/build/esp32s3/firmware.bin`. The board checks that the file is meant for it, installs it beside the running one and restarts. If the new one does not stay up for 30 seconds, the old one comes back at the next restart.
+Later updates do not need the cable. In the page open Settings, Install an update, and choose `.pio/build/esp32s3/firmware.bin`. The board checks that the file is meant for it, installs it beside the running one and restarts. The new one is kept once it has run for 30 seconds and its page can be reached over Wi-Fi. Until then every restart brings the old one back.
+
+Anyone on the same network can install firmware. There is no password.
 
 Flashing over the cable always starts the first of the two slots. After an update from the page the newest firmware may be in the second one, so flash again if the version under Settings is not what you expect.
 

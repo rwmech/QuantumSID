@@ -50,7 +50,9 @@ void wake_sound() { sound::wake(); }
 namespace {
 
 const char *TAG = "main";
-constexpr int64_t kProvenUs = 30000000;  // a new firmware that runs this long is kept
+// A new firmware that runs this long and can be reached is kept. One that nobody can reach
+// any more could not be replaced from the page either.
+constexpr int64_t kProvenUs = 30000000;
 
 void start_nvs()
 {
@@ -96,7 +98,7 @@ extern "C" void app_main()
         midi::save_if_needed();
         usb_midi::save_if_needed();
         storage::count_after_change(library::serial() + sound::presets_serial());
-        if (!proven && web_up && esp_timer_get_time() > kProvenUs) {
+        if (!proven && web_up && wifi::reachable() && esp_timer_get_time() > kProvenUs) {
             proven = true;
             esp_ota_mark_app_valid_cancel_rollback();
         }
