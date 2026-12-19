@@ -25,7 +25,7 @@ Build every `.cpp` here, every `.cpp` in `common/` and every `.cc` in `third_par
 
 Cortex-M33, GCC 14.2, `-O2`, with `common/` and reSID:
 
-- Flash: 184,401 bytes.
+- Flash: 184,341 bytes.
 - Static RAM: 170,715 bytes. No heap.
 
 - The big flash items are the 6581 filter curves (80 KB), the waveform tables (32 KB) and the 6502 (21 KB).
@@ -76,8 +76,9 @@ Voices:
 - Velocity makes a soft note quieter, darker or both, as the sound asks. The fastest key always gives the sound as it is.
 - At 100 percent, velocity 100 is 4 dB down, 64 is 11 dB and 1 is 30 dB. For the cutoff, the softest key is 3 octaves down. With a high pass a lower cutoff lets more through, so there a soft note is fuller.
 - The SID has no volume per voice, and its attack always goes to the top, so a lower sustain would do nothing for a piano. The emulator therefore has a gain for each voice that a real SID has not. Tunes and RAW do not use it.
-- A key that takes over a sounding voice changes its level over about the attack time of the sound, at least 5 ms and at most 46. A loud key is then not later than a note from silence, or by 3 ms at most. A faster change moves the DC of a 6581 voice, which is a thump.
-- With the fastest attacks it stays at 5 ms, to keep the attack. On the 6581 the peak can then be higher than without velocity: by up to 2.1 dB with Arp Sweep, 2.7 dB with String Machine on the two darkest filter curves, and 0.6 dB with the other presets. On the 8580 it is not.
+- A loud key that takes over a softer voice brings the level up over about the attack time of the sound, at least 5 ms and at most 46. It is then not later than a note from silence, or by 3 ms at most. A faster change moves the DC of a 6581 voice, which is a thump.
+- A soft key that takes over a louder voice brings the level down in 5 ms on the 8580. That adds up to 2.8 dB below 60 Hz with Strings, Violin, Solo Voice, Synth Horn and Cello, where it stays under that of the loudest sounds. On the 6581 it takes as long as the way up, for the same reason, so a soft note of a slow sound starts too loud there. A fall of 23 ms instead of 46 would take 1.5 dB off the start of the slowest sounds, and add up to 3.3 dB to what is below 60 Hz.
+- On the 6581 the peak can be higher than with the same sound without velocity. Measured with the factory sounds as they are, on all 20 filter curves: by up to 4.3 dB with Tremolo Strings, 2.9 dB with Brass, 2.5 dB with Violin and 2.2 dB with the others. These are all from a loud key after a soft one. On the 8580 it is 0.1 dB.
 - There is one filter, so the latest note that goes through it decides about its brightness. A stack has one velocity, and goes back to that of the older key together with its pitch.
 
 Control rate:

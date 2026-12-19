@@ -29,8 +29,8 @@ Everything runs from RAM by default: code, waveform tables and filter curves are
 
 | Build | Flash | RAM |
 |---|---|---|
-| default | 244,812 bytes | 460,064 of 524,288 bytes, code included |
-| `--from-flash` | 244,968 bytes | 223,456 of 524,288 bytes, apart from code |
+| default | 244,876 bytes | 460,128 of 524,288 bytes, code included |
+| `--from-flash` | 245,032 bytes | 223,456 of 524,288 bytes, apart from code |
 
 - RAM is the default because the sound has to be right first. The engine reads a waveform table for every voice and sample, and the 32 KB of tables plus the code do not fit the 16 KB flash cache. A cache miss costs a varying amount of time, and writing to flash later on would stop the sound.
 - 62 KB of RAM is left. If that gets tight, move the 80 KB of 6581 filter curves back to flash first: they are read only when the curve changes.

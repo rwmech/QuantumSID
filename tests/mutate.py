@@ -210,6 +210,9 @@ BUGS = [
      "return step < 1 ? 1 : step > kGainStep ? kGainStep : step;", "return kGainStep;"),
     ("moves_with_the_attack", "engine/synth.cpp",
      "return step < 1 ? 1 : step > kGainStep ? kGainStep : step;", "return 1;"),
+    ("soft_after_loud", "engine/synth.cpp",
+     "  if (quieter && model != CHIP_6581) return kGainStep;\n", ""),
+    ("soft_after_loud", "engine/synth.cpp", "quieter && model != CHIP_6581", "quieter"),
     ("velocity_brightness", "engine/synth.cpp", "  filter.velocity = velocity;\n", ""),
     ("velocity_brightness", "engine/synth.cpp", "kSoftestCutoff = 3.0f", "kSoftestCutoff = 2.0f"),
     ("belongs_to_the_key", "engine/synth.cpp",
@@ -324,6 +327,8 @@ BUGS += [
      "i.attack_steps = t.count; i.velocity_loudness = 50;"),
     ("preset_velocity", "common/qsid_presets.cpp", 'touch(60, 0,\n     poly("Banjo"',
      'touch(60, 30,\n     poly("Banjo"'),
+    ("preset_velocity", "common/qsid_presets.cpp", 'touch(45, 0,\n     poly("Trumpet"',
+     'touch(0, 0,\n     poly("Trumpet"'),
     ("preset_velocity", "engine/synth.cpp", "kSoftestLevel = 5.0f", "kSoftestLevel = 15.0f"),
     # These waveforms together are loud on an 8580 and silent on a 6581.
     ("presets_are_heard", "common/qsid_presets.cpp",
