@@ -223,9 +223,22 @@ public:
     // channel work on any, because pads often have their own. True if the message is used up.
     bool feed(uint8_t status, uint8_t data1, uint8_t data2, bool heard, Out &out);
     void key_up(uint8_t channel, uint8_t note, bool last, bool heard, Out &out);
-    // The keyboard is gone: every wheel, pedal and addition back to rest. The volume stays.
-    // silenced: the module has just had a PANIC, which puts all of its controllers to rest.
-    void rest(Out &out, bool silenced = false);
+    // The keyboard is silent for a moment: every wheel, pedal and addition back to rest. The
+    // volume stays.
+    void rest(Out &out);
+    // It is gone, and its notes have ended. The same, but the volume goes back to normal. If it
+    // was turned down, this cuts off what still fades, and the module gets the normal volume
+    // with the next note. See owes().
+    void unplugged(Out &out);
+    // The module has just had a PANIC, which puts all of its controllers to rest. The volume goes
+    // back to normal. But if a control for it that the player has moved still has a map, then to
+    // the value of that control, of the newest if there are several.
+    // only: the one channel the player listens to, 1 to 16, or 0 for all.
+    void silenced(int only, Out &out);
+
+    // Safe without a lock: whether pay() has to come before the next note. It sends the volume.
+    bool owes() const { return owed_; }
+    void pay(Out &out);
 
     // The channels the parts play on, a bit for each, or 0 if they hear all of them, and those
     // of them with a part that is on. A pad often has a channel of its own that no part plays
@@ -263,6 +276,13 @@ private:
         bool fresh;
     };
 
+    // Where the player left a control for the volume, whatever happens to its map
+    struct Left {
+        Source source;
+        uint8_t number, channel, value;
+    };
+
+    static constexpr int kMaxLeft = 8;
     static constexpr int kDirects = 6;
     static constexpr int kVolume = static_cast<int>(Target::KeyVolume) - static_cast<int>(Target::Vibrato);
     static constexpr int kLoudest = 127;
@@ -283,7 +303,10 @@ private:
     Was now() const;
     Added place(const Map &m, bool learned, const Was &was, int &at);
     void keep_volume(const Was &was);
-    void tell(const Was &was, Out &out) const;
+    void tell(const Was &was, Out &out);
+    void end_additions();
+    void normal_volume();
+    void remember(const Map &m, uint8_t channel, int value);
     int added(int part) const;
     bool plays(uint8_t channel) const { return !parts_ || parts_ >> channel & 1; }
     bool heard(uint8_t channel) const { return !parts_ || on_ >> channel & 1; }
@@ -293,7 +316,7 @@ private:
     void run(int i, uint8_t channel, int pos, Out &out);
     bool strays(Target t, uint8_t channel) const;
     int value(Target t, uint8_t channel) const;
-    static void message(Target t, uint8_t channel, int value, Out &out);
+    void message(Target t, uint8_t channel, int value, Out &out);
     void emit(Target t, uint8_t channel, Out &out);
     int total(Target t) const;
     bool hear(Source s, uint8_t number, uint8_t channel, int pos, Out &out);
@@ -309,13 +332,17 @@ private:
     uint16_t on_ = 0;
     bool quiet_ = false;  // run() sends nothing, because tell() follows
 
-    // The volume is loudest at rest, so nothing may simply put it there. Only keep_volume()
-    // sets these, and only the player moving a control for the volume lifts them.
+    // The volume is loudest at rest, so nothing may simply put it there. keep_volume() lowers
+    // these. The player moving a control for the volume lifts them, and normal_volume() does
+    // once nothing sounds any more. silenced() may then hold it where a control was left.
     int hold_ = kLoudest;  // where it rests without additions, at most
     int top_ = kLoudest;   // and with them
     int most_added_ = INT16_MAX;  // to the output volume, which has its own slider on the page
     int slider_ = -1;      // where the player left the volume of a part, -1 for nowhere yet
     uint8_t slider_channel_ = 0;
+    Left left_[kMaxLeft] = {};  // the newest first
+    int left_count_ = 0;
+    std::atomic<bool> owed_{false};  // the module has a lower volume than it should
     Touch touch_;
 
     std::atomic<uint32_t> keys_[4];

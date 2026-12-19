@@ -38,14 +38,17 @@ void tick();   // housekeeping task
 void input(int who, const uint8_t *msg, int len, int64_t t0);
 
 // Ends every note `who` still holds, for an unplugged keyboard or a closed page. For the
-// keyboard also every wheel, pedal and the pressure. Learning ends too when the keyboard
-// goes, or the page that asked for it.
+// keyboard also every wheel, pedal and the pressure, and the volume goes back to normal. If it
+// was turned down, notes from a page are cut off too, or they would get louder. Learning ends
+// too when the keyboard goes, or the page that asked for it.
 void release(int who);
 // The keyboard is still plugged in but its messages stopped for a moment. The same for what it
-// holds, and learning goes on.
+// holds, but the volume stays, and learning goes on.
 void stalled();
 
-void panic();  // silence, and forget every held key
+// Silence, and forget every held key. The volume is back to normal, or where the player left a
+// control that is still tied to it.
+void panic();
 bool quiet();  // no key of the keyboard is down and nothing has moved for a second
 
 size_t drain(Event *out, size_t max);  // monitor, called by the web task only

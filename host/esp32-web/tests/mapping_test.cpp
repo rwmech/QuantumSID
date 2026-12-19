@@ -749,6 +749,24 @@ TEST(the_volume_stays_when_its_map_goes)
     CHECK_EQ(mute.out.sent.back().d2, 127);
 }
 
+TEST(less_taken_off_the_output_volume_is_not_more_added)
+{
+    Rig r;
+    Map down = make(Source::Bend, 0, Target::Volume);
+    down.flags = kReversed;
+    r.m.add(make(Source::Pressure, 0, Target::Volume), false, r.out);
+    r.m.add(down, false, r.out);
+    r.send(0xd0, 127, 0);
+    const int most = r.out.raised[3];
+    CHECK(most > 0);
+    r.send(0xe0, 127, 127);
+    CHECK(r.out.raised[3] < most);
+    r.m.remove(r.m.count() - 1, r.out);  // the wheel
+    CHECK(r.out.raised[3] < most);
+    r.send(0xd0, 126, 0);
+    CHECK(r.out.raised[3] > most / 2);  // the player presses on
+}
+
 TEST(a_part_gets_everything_again)
 {
     Rig r;
@@ -867,7 +885,12 @@ TEST(survives_any_stream)
                 r.m.replace(rnd.below(70) - 2, m, r.out);
                 break;
             case 3:
-                r.m.rest(r.out);
+                switch (rnd.below(4)) {
+                case 0: r.m.unplugged(r.out); break;
+                case 1: r.m.silenced(rnd.below(17), r.out); break;
+                case 2: r.m.pay(r.out); break;
+                default: r.m.rest(r.out); break;
+                }
                 break;
             default:
                 r.m.add(m, rnd.below(2), r.out);

@@ -20,6 +20,12 @@
 // it says there is room when there is none.
 class Wire {
 public:
+    // How many bytes may be in front of a message
+    static constexpr size_t kCanWait = 64;
+    static constexpr size_t kKey = 600;    // 6 ms. A note of 10 bytes takes 40 in the driver's buffer
+    static constexpr size_t kKeyUp = 800;  // a lost note is better than one that stays. PANIC too
+    static constexpr size_t kMust = kKeyUp + 40;  // a PANIC, and then the volume for three parts
+
     explicit constexpr Wire(int64_t byte_us) : byte_us_(byte_us) {}
 
     size_t waiting(int64_t now) const

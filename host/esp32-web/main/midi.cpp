@@ -105,7 +105,8 @@ struct : mapping::Out {
                : t == Target::Curve ? Set::Curve
                                     : Set::Transpose;
     }
-    void module(uint8_t status, uint8_t d1, uint8_t d2) override { modlink::midi(status, d1, d2, 0); }
+    Hurry hurry = Hurry::Key;  // only changed while g_lock is held
+    void module(uint8_t status, uint8_t d1, uint8_t d2) override { modlink::midi(status, d1, d2, 0, hurry); }
     int get(Target t) override { return settings::get(setting(t)); }
     void set(Target t, int value) override { settings::set(setting(t), value); }
     void lifted(Target t, int part, int total) override
@@ -137,6 +138,25 @@ struct : mapping::Out {
     }
 } g_out;
 
+// What must not be lost: the module would stay silent, or at full volume
+template <typename Change>
+void surely(Change change)
+{
+    g_out.hurry = Hurry::Must;
+    change();
+    g_out.hurry = Hurry::Key;
+}
+
+// After a keyboard was unplugged the volume goes back to normal with the next note. Else this
+// is one atomic read.
+void before_note()
+{
+    if (g_mapper.owes()) {
+        Guard g(g_lock);
+        surely([] { g_mapper.pay(g_out); });
+    }
+}
+
 void maps_changed()
 {
     g_dirty = true;
@@ -144,7 +164,7 @@ void maps_changed()
 }
 
 // Ends every note `who` holds, and for the keyboard whatever it has raised
-void let_go(int who)
+void let_go(int who, bool unplugged = false)
 {
     const int64_t t0 = 0;  // not a key, so it does not count for the latency figure
     for (uint8_t channel = 0; channel < 16; channel++) {
@@ -162,7 +182,11 @@ void let_go(int who)
     }
     if (who == kKeyboard) {
         Guard g(g_lock);
-        g_mapper.rest(g_out);
+        if (unplugged) {
+            surely([] { g_mapper.unplugged(g_out); });
+        } else {
+            g_mapper.rest(g_out);
+        }
     }
 }
 
@@ -228,6 +252,7 @@ void from_keyboard(uint8_t status, uint8_t d1, uint8_t d2, int64_t t0)
             begin(channel, note);
             held = note;
         }
+        before_note();
         modlink::midi(status, note, d2, t0);
     } else if (kind == 0xb0 && (d1 == 120 || d1 == 123)) {  // sound off, notes off
         forget_channel(channel);
@@ -249,6 +274,7 @@ void from_page(int page, uint8_t status, uint8_t note, uint8_t velocity, int64_t
             bits |= bit;
             begin(channel, note);
         }
+        before_note();
         modlink::midi(status, note, velocity, t0, Hurry::CanWait);
     } else if ((kind == 0x80 || kind == 0x90) && (bits & bit)) {
         bits &= ~bit;
@@ -348,7 +374,7 @@ void input(int who, const uint8_t *msg, int len, int64_t t0)
 
 void release(int who)
 {
-    let_go(who);
+    let_go(who, true);
     // Nobody sees any more what the next key would be tied to
     Guard g(g_lock);
     if (g_mapper.learning() && (who == kKeyboard || who == g_learner || g_learner == kNobody)) {
@@ -367,7 +393,7 @@ void panic()
     // It puts the module's volume to full, so the right one follows at once
     Guard g(g_lock);
     modlink::panic();
-    g_mapper.rest(g_out, true);
+    surely([] { g_mapper.silenced(settings::get(Set::MidiChannel), g_out); });
 }
 
 bool quiet()
@@ -549,7 +575,7 @@ void lift(int part, bool single, qsid::Instrument &instrument)
 void parts(uint16_t channels, uint16_t on, uint16_t came)
 {
     Guard g(g_lock);
-    g_mapper.parts(channels, on, came, g_out);
+    surely([&] { g_mapper.parts(channels, on, came, g_out); });  // a module that starts again had a PANIC
 }
 
 }  // namespace midi

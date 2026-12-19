@@ -11,6 +11,7 @@
 
 #include <stdlib.h>
 
+#include <algorithm>
 #include <memory>
 #include <new>
 #include <string>
@@ -51,6 +52,7 @@ int g_setting[kSettingCount];
 int g_lifted_volume = 0;
 int g_panics = 0;
 int g_locks_at_note = -1;
+bool g_all_must = true;  // each message since fresh() that was no note goes out even if the line is busy
 
 using List = std::vector<Sent>;
 
@@ -63,8 +65,9 @@ void changed() {}
 }  // namespace app
 
 namespace modlink {
-void midi(uint8_t status, uint8_t d1, uint8_t d2, int64_t, Hurry)
+void midi(uint8_t status, uint8_t d1, uint8_t d2, int64_t, Hurry hurry)
 {
+    g_all_must = g_all_must && (status < 0xb0 || hurry == Hurry::Must);
     g_sent.push_back({status, d1, d2});
     g_locks_at_note = fake_locks;
 }
@@ -116,6 +119,7 @@ void fresh()
     }
     midi::start();
     key(0x80, 0, 0);  // the channel of the test before may have been another one
+    midi::release(midi::kKeyboard);  // forgets where its controls were
     midi::panic();
     g_sent.clear();
     g_commands.clear();
@@ -325,6 +329,89 @@ TEST(panic_from_a_button)
     key(0xb0, 30, 0);
     key(0xb0, 30, 127);
     CHECK(g_sent == (List{{0xb0, 7, 20}}));  // but its volume to full
+}
+
+TEST(unplugged_at_zero_is_not_silent_for_ever)
+{
+    const List none, back = {{0xb0, 7, 127}, {0x90, 62, 100}};
+    for (const int who : {1, midi::kKeyboard}) {  // a page, or another keyboard
+        fresh();
+        key(0x90, 60, 100);
+        key(0x90, 64, 100, 1);
+        key(0xb0, 7, 0);
+        g_sent.clear();
+        midi::stalled();
+        CHECK(g_sent == (List{{0x80, 60, 0}}));  // a moment without messages changes nothing
+        g_sent.clear();
+        g_all_must = true;
+        midi::release(midi::kKeyboard);
+        CHECK(g_sent == (List{{0xb0, 120, 0}}));  // whatever rings ends first
+        midi::release(midi::kKeyboard);
+        key(0x80, 64, 0, 1);
+        g_sent.clear();
+        key(0x90, 62, 100, who);
+        CHECK(g_sent == back);
+        CHECK(g_all_must);
+        g_sent.clear();
+        fake_locks = 0;
+        key(0x90, 65, 100, who);
+        CHECK(g_sent == (List{{0x90, 65, 100}}));
+        CHECK_EQ(fake_locks, 0);
+    }
+    // At normal volume nothing is cut off
+    fresh();
+    key(0x90, 64, 100, 1);
+    g_sent.clear();
+    midi::release(midi::kKeyboard);
+    CHECK(g_sent == none);
+}
+
+TEST(stop_all_sound_brings_the_volume_back)
+{
+    const auto stop = [](const List &want) {
+        g_sent.clear();
+        g_all_must = true;
+        CHECK(ok("{\"do\":\"panic\"}"));
+        if (!CHECK(g_sent == want && g_all_must)) {
+            for (const Sent &s : g_sent) printf("    %02x %d %d\n", s.status, s.d1, s.d2);
+        }
+    };
+    const List full;  // the module goes there by itself
+    fresh();
+    key(0xb0, 7, 0);
+    stop({{0xb0, 7, 0}});  // the knob still stands at 0
+    settings::set(Set::MidiChannel, 2);
+    stop(full);  // and here nobody listens to it
+    settings::set(Set::MidiChannel, 0);
+    stop({{0xb0, 7, 0}});
+    midi::release(midi::kKeyboard);
+    stop(full);
+    g_sent.clear();
+    key(0x90, 60, 100);
+    CHECK(g_sent == (List{{0x90, 60, 100}}));  // it is back already
+
+    // Two knobs: the newest that still has its map
+    const int at_knob = count();
+    CHECK(ok("{\"do\":\"add\",\"map\":{\"source\":\"controller\",\"number\":30,\"target\":\"keyvolume\"}}"));
+    key(0xb0, 7, 40);
+    key(0xb0, 30, 0);
+    stop({{0xb0, 7, 0}});
+    CHECK(ok("{\"do\":\"remove\"," + at(at_knob)));
+    stop({{0xb0, 7, 40}});
+    key(0xb0, 7, 30);
+    stop({{0xb0, 7, 30}});
+    mapping::Map maps[mapping::kMaxMaps];
+    const int n = midi::snapshot(maps);
+    const int slider = static_cast<int>(std::find_if(maps, maps + n, [](const mapping::Map &m) { return m.target == mapping::Target::KeyVolume; }) - maps);
+    CHECK(ok("{\"do\":\"remove\"," + at(slider)));
+    stop(full);
+
+    // It only counts where it reaches a part
+    fresh();
+    midi::parts(3, 1, 0);  // two parts, the one on channel 2 is off
+    key(0xb1, 7, 0);
+    stop(full);
+    midi::parts(0, 0, 0);
 }
 
 TEST(learning_ends_by_itself)

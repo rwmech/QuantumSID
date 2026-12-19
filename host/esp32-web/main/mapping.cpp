@@ -18,6 +18,7 @@ namespace mapping {
 namespace {
 
 constexpr uint8_t kWheel = 1;
+constexpr uint8_t kSoundOff = 120;  // ends all notes and cuts off what still fades
 constexpr int kTouchToLearn = 24;   // a key pressed to play is often a little heavy already
 constexpr int kBendToLearn = 1500;  // a loose wheel sends a little on its own
 
@@ -496,7 +497,7 @@ void Mapper::keep_volume(const Was &was)
 }
 
 // Sends what is another value now
-void Mapper::tell(const Was &was, Out &out) const
+void Mapper::tell(const Was &was, Out &out)
 {
     const Was is = now();
     for (int d = 0; d < kDirects; d++) {
@@ -524,21 +525,99 @@ int Mapper::added(int part) const
                             });
 }
 
-void Mapper::rest(Out &out, bool silenced)
+void Mapper::end_additions()
 {
-    Was was = now();
     touch_.clear();
     for (int i = 0; i < count_; i++) {
         slot_[i].amount = 0;
         slot_[i].down = false;
     }
+}
+
+// Only when nothing sounds, because it may be louder than before
+void Mapper::normal_volume()
+{
+    std::fill_n(base_[kVolume], 16, info(Target::KeyVolume).rest);
+    hold_ = top_ = kLoudest;
+    slider_ = -1;
+}
+
+void Mapper::rest(Out &out)
+{
+    const Was was = now();
+    end_additions();
     reset_direct();
     hold_ = was.level;
     keep_volume(was);
-    for (int d = 0; d < kDirects && silenced; d++) {
+    tell(was, out);
+}
+
+// The module takes up to 80 ms to fade what a sound off cuts, and only about 1 ms to become
+// louder. So the cut goes out now and the volume waits for a note.
+void Mapper::unplugged(Out &out)
+{
+    Was was = now();
+    end_additions();
+    reset_direct();
+    normal_volume();
+    left_count_ = 0;
+    memcpy(was.has[kVolume], now().has[kVolume], sizeof was.has[kVolume]);
+    tell(was, out);
+    if (was.volume < kLoudest) {
+        for (uint8_t c = 0; c < 16; c++) {
+            if (parts_ ? plays(c) : c == 0) {
+                out.module(0xb0 | c, kSoundOff, 0);
+            }
+        }
+        owed_ = true;
+    }
+}
+
+void Mapper::silenced(int only, Out &out)
+{
+    Was was = now();
+    end_additions();
+    reset_direct();
+    normal_volume();
+    for (int i = left_count_ - 1; i >= 0; i--) {  // the newest last, so that one counts
+        const Left &l = left_[i];
+        const bool reaches = heard(l.channel) || strays(Target::KeyVolume, l.channel);
+        const bool works = reaches && std::any_of(slot_, slot_ + count_, [&](const Slot &s) {
+            return is_slider(s.map, l.channel) && s.map.source == l.source && s.map.number == l.number &&
+                   (s.map.channel || !only || only == l.channel + 1);
+        });
+        if (works) {
+            hold_ = l.value;
+            slider_ = plays(l.channel) ? l.value : slider_;
+            slider_channel_ = plays(l.channel) ? l.channel : slider_channel_;
+        }
+    }
+    owed_ = false;
+    for (int d = 0; d < kDirects; d++) {
         std::fill_n(was.has[d], 16, info(direct_target(d)).rest);
     }
     tell(was, out);
+}
+
+void Mapper::pay(Out &out)
+{
+    for (uint8_t c = 0; c < 16 && owed_; c++) {
+        if (parts_ ? heard(c) : c == 0) {
+            message(Target::KeyVolume, parts_ ? c : last_[kVolume], volume(), out);
+        }
+    }
+}
+
+void Mapper::remember(const Map &m, uint8_t channel, int value)
+{
+    int at = 0;
+    while (at < left_count_ && !(left_[at].source == m.source && left_[at].number == m.number && left_[at].channel == channel)) {
+        at++;
+    }
+    left_count_ = std::min(std::max(left_count_, at + 1), kMaxLeft);
+    at = std::min(at, kMaxLeft - 1);
+    std::copy_backward(left_, left_ + at, left_ + at + 1);
+    left_[0] = {m.source, m.number, channel, static_cast<uint8_t>(value)};
 }
 
 void Mapper::parts(uint16_t channels, uint16_t on, uint16_t came, Out &out)
@@ -768,6 +847,9 @@ void Mapper::message(Target t, uint8_t channel, int v, Out &out)
     } else {
         out.module(0xb0 | channel, d.controller, v - d.low);
     }
+    if (t == Target::KeyVolume && heard(channel)) {
+        owed_ = false;
+    }
 }
 
 void Mapper::emit(Target t, uint8_t channel, Out &out)
@@ -833,9 +915,10 @@ void Mapper::run(int i, uint8_t channel, int pos, Out &out)
             if (moves_volume) {
                 hold_ = top_ = kLoudest;
             }
-            if (m.target == Target::KeyVolume && plays(channel)) {
-                slider_ = value;
-                slider_channel_ = channel;
+            if (m.target == Target::KeyVolume) {
+                remember(m, channel, value);
+                slider_ = plays(channel) ? value : slider_;
+                slider_channel_ = plays(channel) ? channel : slider_channel_;
             }
             emit(m.target, channel, out);
         }
