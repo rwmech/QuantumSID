@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "player.h"
+#include "synth.h"
 #include "test.h"
 #include "tune_builder.h"
 
@@ -232,6 +233,19 @@ TEST(psid_header_fuzz) {
     memcpy(f.bytes, saved, sizeof(saved));
   }
   CHECK(accepted > 10000);
+}
+
+TEST(player_takes_no_flash) {
+  // A static object that is all zero costs RAM only. One default value that is
+  // not zero puts its 64 KB into flash too.
+  static Player fresh;
+  static Synth fresh_synth;
+  const uint8_t *bytes = reinterpret_cast<const uint8_t *>(&fresh);
+  size_t other = 0;
+  for (size_t i = 0; i < sizeof(fresh); i++) other += bytes[i] != 0;
+  bytes = reinterpret_cast<const uint8_t *>(&fresh_synth);
+  for (size_t i = 0; i < sizeof(fresh_synth); i++) other += bytes[i] != 0;
+  CHECK_EQ(other, 0);
 }
 
 TEST(player_environment) {

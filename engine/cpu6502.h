@@ -54,8 +54,8 @@ class Cpu6502 {
   uint8_t a = 0;
   uint8_t x = 0;
   uint8_t y = 0;
-  uint8_t s = 0xFF;
-  uint8_t p = U | I;
+  uint8_t s = 0;  // the owner sets s and p before the first step
+  uint8_t p = 0;
   bool jammed = false;  // hit an opcode that stops the chip
 
   // Runs forever upwards and wraps. It is moved to the end of an instruction

@@ -40,8 +40,10 @@ class Player {
   void begin_init();
   void on_idle();
 
+  // All zero until start(). One other value here, or in C64, would put the whole
+  // object with its 64 KB into flash as well.
   Tune tune_ = {};
-  unsigned song_ = 1;
+  unsigned song_ = 0;
   bool ntsc_ = false;
   Phase phase_ = LOADING;
   uint32_t load_at_ = 0;

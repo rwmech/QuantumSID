@@ -128,6 +128,7 @@ class C64 : public Cpu6502<C64> {
   uint8_t read_sid(uint8_t reg);
   void write_sid(uint8_t reg, uint8_t value);
 
+  // All zero until reset(), see player.h.
   SidChip *sid_ = nullptr;
   C64Setup setup_;
   uint32_t target_ = 0;      // where the current run() ends
@@ -138,8 +139,8 @@ class C64 : public Cpu6502<C64> {
   LateWrite late_[2] = {};  // one instruction writes twice at most
   uint8_t late_count_ = 0;
 
-  bool io_visible_ = true;
-  bool kernal_visible_ = true;
+  bool io_visible_ = false;
+  bool kernal_visible_ = false;
   bool irq_line_ = false;
   bool nmi_pending_ = false;
   bool nmi_level_ = false;
@@ -147,7 +148,7 @@ class C64 : public Cpu6502<C64> {
 
   uint32_t frame_start_ = 0;
   uint32_t frame_cycles_ = 0;
-  uint32_t line_cycles_ = 1;
+  uint32_t line_cycles_ = 0;
   uint32_t raster_next_ = 0;
   bool raster_possible_ = false;
   uint8_t vic_flags_ = 0;
