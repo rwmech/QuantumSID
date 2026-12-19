@@ -2,20 +2,20 @@
 
 Applies to versions: before the first release. Updated 2026-12-19.
 
-## First build
+## Done: first build
+
+Written, builds and passes its PC tests. Not yet run on hardware.
 
 - `common/` protocol framing, instrument and part tables, shared by both ends. Lane: core.
-- `engine/` portable engine: 6502, PSID player, SID register handling, instrument player, built-in demo tune and presets. Lane: core.
+- `engine/` portable engine: 6502, PSID player, SID register handling, instrument player, built-in demo tune. 104 factory sounds in `common/`. Lane: core.
 - `third_party/resid16` SID emulation imported from SIDKick-pico. Lane: core.
 - `firmware/` RP2350 image: I2S out, UART link, USB serial console, status LED. Lane: firmware.
 - `host/esp32-web/` ESP32-S3 image: Wi-Fi, web page, tune library, USB MIDI host, UART link. Lane: host.
 - `tests/` PC tests for `common/` and `engine/`. They need g++ on the PATH.
 
-Bring-up order on hardware: test tone, then demo tune, then a tune from the web page, then the keyboard.
+## Done: MIDI mapping (asked for by the owner 2026-12-19)
 
-## Next: MIDI mapping (asked for by the owner 2026-12-19)
-
-Follows the first ESP32 build. Learn for knobs, buttons and pads to a sound setting, volume, preset change and panic is in that build already. This job makes it cover nearly everything and keeps it per keyboard.
+Part of `host/esp32-web/`. Passes its PC tests, not yet tried with a real keyboard. What it does, as it was asked for:
 
 - Sources: controllers, keys and pads, aftertouch, pitch bend, mod wheel.
 - Targets: every sound setting of each part, output volume, chip model, 6581 filter curve, transpose, octave up and down, preset next, previous or a fixed one, part on and off, and the player: play, pause, stop, next, previous, next song.
@@ -25,6 +25,10 @@ Follows the first ESP32 build. Learn for knobs, buttons and pads to a sound sett
 - The goal in the owner's words: any MIDI keyboard becomes a SID synth. Plug it in and play, with no page open. The profile also keeps the sounds and the key split last used with that keyboard.
 - Standard profile: mod wheel and aftertouch give vibrato, pitch bend bends, pedal sustains, controllers 7, 71 and 74 as in the protocol.
 - Per-key aftertouch counts as whole-keyboard aftertouch for now: the hardest pressed key sets the value.
+
+## Next: bring-up on hardware
+
+In this order: test tone, then demo tune, then a tune from the web page, then the keyboard. The steps for the first two are in [firmware/README.md](../firmware/README.md), under "Flash and first sound".
 
 ## Queued, ask before starting
 

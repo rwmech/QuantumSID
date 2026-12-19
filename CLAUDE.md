@@ -4,7 +4,7 @@ Instructions and state for Claude Code sessions working in this repo. Read this 
 
 ## What this is
 
-QuantumSID is a low-cost C64 SID "soundcard" module for maker projects. Any host (ESP32, Arduino, Pi, PC over USB-serial) gets authentic C64 sound by sending simple commands over I2C or UART. The module stores tunes and sound effects in its own flash and plays them standalone, or takes raw C64-style SID register writes.
+QuantumSID is a low-cost C64 SID "soundcard" module for maker projects. Any host (ESP32, Arduino, Pi, PC over USB-serial) gets authentic C64 sound by sending simple commands over UART. The module plays .sid tunes and keyboard notes by itself, or takes raw C64-style SID register writes. Planned, not built: I2C, sound effects, and tunes stored in the module's own flash. Today the host keeps the tunes and sends one at a time.
 
 Goals, in priority order:
 - C64 SID sound, including filter sweeps (the owner's favorite part; they must sound right, 6581 character included)
@@ -14,17 +14,20 @@ Goals, in priority order:
 
 ## Status (2026-12-19)
 
-- First step is the test module: RP2350-Zero plus MAX98357A breakout on a breadboard (wiring below). All firmware work starts here.
+- First step is the test module: RP2350-Zero, MAX98357A breakout and an ESP32-S3 as host, joined by jumper wires without a breadboard (hardware/test_module/README.md).
 - The full device is not carved out yet. The v0.1 board in `hardware/` is a draft starting point, generated and checked but not routed or fabricated; expect it to change after the test module.
-- Code: lanes briefed 2026-12-19 (core, firmware, host). Nothing has run on hardware yet.
-- Protocol spec for both sides: docs/protocol.md. Build plan and queue: docs/plan.md.
+- Code for the first build is written: engine, RP2350 firmware, ESP32-S3 web player with USB MIDI, learned mappings and a profile per keyboard. It builds and passes its PC tests. Nothing has run on hardware yet, so speed, sound and wiring are unproven.
+- Next: bring-up on the boards. The steps for the bench are in firmware/README.md under "Flash and first sound".
+- Protocol 1, the spec for both sides: docs/protocol.md. Done and queued work: docs/plan.md. How the parts fit: docs/architecture.md.
 
 ## First steps: test module milestones
 
+The code for all four is written. Each counts only once it has been heard on the hardware.
+
 - Bring-up: clean I2S test tone from the Zero through the amp.
 - SID engine making sound (single emulated SID, 6581 and 8580 modes, filter sweeps audible and right).
-- 6502 PSID player: a .sid tune from flash plays start to finish.
-- Host control: a command over I2C or UART starts and stops a tune.
+- 6502 PSID player: a .sid tune sent by the host plays start to finish.
+- Host control: a command over UART starts and stops a tune.
 Only after these does the full device design get carved out.
 
 ## Decisions log
@@ -57,6 +60,7 @@ Only after these does the full device design get carved out.
 - 2026-12-19: About 90 to 100 factory sounds, mostly imitating real instruments, in 128 instrument slots.
 - 2026-12-19: Firmware updates from the web page stay open to anyone on the network, no password and no button press. The README says so.
 - 2026-12-19: ESP32 builds with PlatformIO are approved as routine. Its lock file in the user's .platformio folder is the one accepted write outside the development folder.
+- 2026-12-19: The look of the test module wiring diagram is the default style for diagrams.
 
 ## Hardware v0.1 draft board (see hardware/README.md)
 
@@ -65,7 +69,7 @@ Draft only, not the final device. The pin map below is what the test module uses
 Pin map, RP2350-Zero GPIO:
 - GP0 UART TX (module transmit), GP1 UART RX
 - GP2 BUSY/IRQ to host
-- GP4 I2C0 SDA, GP5 I2C0 SCL (4.7k pull-ups to 3V3 on the board)
+- GP4 I2C0 SDA, GP5 I2C0 SCL (4.7k pull-ups to 3V3 on the board). Not used by the firmware yet.
 - GP9 I2S BCLK, GP10 I2S LRCLK, GP11 I2S DIN to the amp. LRCLK must be BCLK + 1 for the PIO I2S program.
 - GP16 onboard WS2812 status LED
 - Free: GP3, GP6 to GP8, GP12 to GP15, GP26 to GP29 (GP26 to GP29 are ADC capable; a volume pot was discussed, not decided)
@@ -75,25 +79,27 @@ Power:
 - The amp breakout runs from 5V. A 4 ohm speaker at full output pulls roughly 0.7 A from 5V.
 - Qwiic 3V3 goes through solder jumper SJ1, open by default, so the host's 3V3 is not tied to the Zero's regulator.
 
-Breadboard wiring (first bring-up): Zero 5V to amp VIN, GND to GND, GP9 to BCLK, GP10 to LRC, GP11 to DIN. GAIN and SD open (9 dB, mono). Speaker on the breakout terminal.
+Test module wiring, jumpers straight between the boards: Zero 5V to amp VIN, GP9 to BCLK, GP10 to LRC, GP11 to DIN. The Zero has one GND pin, so Zero GND and amp GND each go to a ground pin of the ESP32. GAIN and SD open (9 dB, mono). Speaker on the breakout terminal. The wires to the ESP32 are in hardware/test_module/README.md.
 
 The board files are generated: edit `hardware/tools/gen_quantumsid.py`, run it, then run `preview.py` and `sch_preview.py` and look at both PNGs before committing. Never hand-edit the .sch/.brd/.lbr.
 
 ## Firmware plan
 
-- Toolchain: Raspberry Pi pico-sdk (BSD-3), pico-extras pico_audio_i2s (BSD-3), TinyUSB (MIT) for USB mass storage.
+- Toolchain: pico-sdk 2.1.1 (BSD-3), built by firmware/build.py with the ARM GCC, CMake and Ninja that PlatformIO installs. TinyUSB (MIT) serves the USB serial console. USB mass storage is planned, not built.
+- I2S out is our own PIO and DMA code, modelled on pico_audio_i2s in pico-extras (BSD-3). pico-extras itself is not used.
+- Clock: 150 MHz, the stock speed. Raise it only if `status` on a real board shows the need (`kSysClockHz` in firmware/src/board_config.h).
 - SID engine: either fork the SIDKick-pico engine (GPLv3, extended reSID 0.16 plus parts of reSID 1.0, measured 6581 filter curves) or build on reSID / reSIDfp (GPL-2+). Decided 2026-12-19: SIDKick's reSID 0.16, because of the 6581 filter work. Imported files keep their headers and live in third_party/resid16.
-- Player: 6502 emulation plus a PSID loader running each tune's init and play routines on the correct timer. RSID tunes that need full C64 timing are out of scope for v1.
-- Audio: I2S at 44.1 or 48 kHz. The MAX98357A does not support 11.025, 12, 22.05 or 24 kHz.
-- Music plus effects: single emulated SID by default, effects steal voice 3 the way C64 games did; a second emulated SID dedicated to effects is an option if CPU allows.
-- Pause/resume restores shadowed registers; a tiny envelope glitch on resume is accepted (same limitation as real hardware).
-- Volume in firmware (sample scaling) plus the SID's own $D418 master volume.
-- Host commands over I2C slave and UART, same command set on both. Draft in docs/protocol.md.
+- Player: 6502 emulation plus a PSID loader running each tune's init and play routines on the correct timer. RSID tunes are accepted and tried, but those that need full C64 timing are out of scope for v1. Tunes come over the serial link into RAM, one at a time.
+- Audio: I2S at 44.1 kHz, 16 bits, the same sample on both channels. The MAX98357A does not support 11.025, 12, 22.05 or 24 kHz.
+- Music plus effects, planned and not in protocol 1: single emulated SID by default, effects steal voice 3 the way C64 games did; a second emulated SID dedicated to effects is an option if CPU allows.
+- Pause stops the emulated C64 and SID where they are, and resume goes on from there. Nothing has to be restored.
+- Volume in the engine (sample scaling, 96 of 255 after power-up) plus the SID's own $D418 master volume.
+- Host commands over UART, protocol 1 in docs/protocol.md. An I2C slave with the same commands is planned.
 
 ## Open items and unverified facts
 
 - RP2350-Zero 5V pin is USB VBUS: confirmed from Waveshare's schematic 2026-12-19 (genuine board; clones not checked).
-- Flash size: Waveshare's schematic shows a W25Q16 (2 MB), this file says 4 MB. Read the real chip before sizing the tune storage; assume 2 MB until then.
+- Flash size: Waveshare's schematic shows a W25Q16 (2 MB), the decision of 2026-12-09 above says 4 MB. The firmware is linked for 2 MB, and `status` on its console shows the size of the real chip. Read it before sizing the tune storage.
 - Check the clone amp breakout pin order (assumed LRC, BCLK, DIN, GAIN, SD, GND, VIN from the top) and its outline (drawn at Adafruit's 17.8 x 19.4 mm).
 - Check the RP2350-Zero clone pinout against Waveshare's before ordering boards.
 - Board is not routed yet: autoroute or hand-route in Fusion, then DRC against JLCPCB 2-layer rules.
@@ -163,3 +169,4 @@ Style:
 - No em dashes anywhere (code, comments, docs, commits, reports). No bold in docs. Bullets over numbered lists. Metric units first.
 - Code listings and files get a header: filename, description, complete/partial status, required libraries, copyright and SPDX line.
 - Schematics must be human-readable: every connection a visible wire, junction dots at joins, standard GND/+5V/+3V3 supply symbols, symbol pins ordered so wires run straight, short notes for non-obvious choices, never label-only wiring. Render the preview and look at it before delivering.
+- Diagrams follow the look of hardware/test_module/wiring.png by default: white background, large title with one plain line under it, boards drawn as seen from above in their own dark colour with the pin names as printed, pins in use lit yellow and unused ones grey, one colour per wire with right-angle runs, a white gap where wires cross and a number in a circle on each wire, and below it a numbered list with the colour names and a red "Do not connect" list. New ones reuse hardware/tools/gen_test_wiring.py as the starting point.
