@@ -40,6 +40,7 @@
 #include "settings.h"
 #include "sound.h"
 #include "storage.h"
+#include "timing.h"
 #include "usb_midi.h"
 #include "util.h"
 #include "web_files.h"
@@ -57,6 +58,8 @@ constexpr int kPushMs = 40;
 constexpr int64_t kStateGapUs = 125000;
 constexpr int64_t kStateEveryUs = 1000000;
 constexpr int64_t kStalledUs = 10000000;
+constexpr int kMaxSockets = 64;  // lwIP numbers its sockets below this
+constexpr size_t kMaxLeftover = 3 * 1024 * 1024;
 
 const char *kCsp =
     "default-src 'self'; connect-src 'self' ws:; img-src 'self' data:; "
@@ -85,6 +88,33 @@ struct Page {
     int64_t stalled_since = 0;
 };
 Page g_page[kMaxPages];
+
+// One task answers every request, so a sender that takes too long would hold up the page
+// for everybody. Each connection has its time, from the first byte of a request on.
+Patience g_patience[kMaxSockets];
+
+Patience &patience(int fd)
+{
+    static Patience other;
+    return fd >= 0 && fd < kMaxSockets ? g_patience[fd] : other;
+}
+
+int timed_recv(httpd_handle_t, int fd, char *buf, size_t len, int flags)
+{
+    if (!buf) {
+        return HTTPD_SOCK_ERR_INVALID;
+    }
+    if (!patience(fd).wait(esp_timer_get_time())) {
+        ESP_LOGW(TAG, "a request took too long");
+        return HTTPD_SOCK_ERR_FAIL;
+    }
+    const int n = recv(fd, buf, len, flags);
+    patience(fd).arrived(esp_timer_get_time());
+    if (n >= 0) {
+        return n;
+    }
+    return errno == EAGAIN || errno == EINTR ? HTTPD_SOCK_ERR_TIMEOUT : HTTPD_SOCK_ERR_FAIL;
+}
 
 // Answers ------------------------------------------------------------------
 
@@ -139,23 +169,41 @@ bool host_ok(const std::string &host)
            inet_aton(name.c_str(), &address) != 0;
 }
 
-// Reads the whole body. False if the sender stopped, the connection is then of no use.
+// Reads the whole body. False if the sender stopped or took too long, the connection is then
+// of no use.
 bool read_body(httpd_req_t *req, uint8_t *to, size_t len)
 {
     size_t got = 0;
-    int waits = 0;
     while (got < len) {
         const int n = httpd_req_recv(req, reinterpret_cast<char *>(to + got), len - got);
-        if (n == HTTPD_SOCK_ERR_TIMEOUT && ++waits < 3) {
-            continue;
+        if (n == HTTPD_SOCK_ERR_TIMEOUT) {
+            continue;  // timed_recv() ends it
         }
         if (n <= 0) {
             return false;
         }
-        waits = 0;
         got += n;
     }
     return true;
+}
+
+// Takes in what a refused request still sends, because a browser that is cut off while it
+// sends never shows the answer. False if it is too much or takes too long.
+bool read_leftover(httpd_req_t *req)
+{
+    if (req->content_len > kMaxLeftover) {
+        return false;
+    }
+    char dummy[256];
+    for (;;) {
+        const int n = httpd_req_recv(req, dummy, sizeof dummy);
+        if (n == 0) {
+            return true;
+        }
+        if (n < 0 && n != HTTPD_SOCK_ERR_TIMEOUT) {
+            return false;
+        }
+    }
 }
 
 // The parser calls itself for every level, so a body of opening brackets would use up
@@ -514,6 +562,8 @@ esp_err_t on_live(httpd_req_t *req)
         return open_page(req);  // called once, right after the handshake
     }
     const int64_t t0 = esp_timer_get_time();
+    Patience &time = patience(httpd_req_to_sockfd(req));
+    time.expect(t0, 0);
     httpd_ws_frame_t f = {};
     if (httpd_ws_recv_frame(req, &f, 0) != ESP_OK || f.len > kMaxMessage) {
         return ESP_FAIL;
@@ -526,6 +576,7 @@ esp_err_t on_live(httpd_req_t *req)
     if (httpd_ws_recv_frame(req, &f, f.len) != ESP_OK) {
         return ESP_FAIL;
     }
+    time.done();
     if (f.type == HTTPD_WS_TYPE_BINARY && data[0] == 1) {
         for (size_t i = 1; i + 2 < f.len; i += 3) {
             midi::input(midi::Source::Web, data + i, 3, t0);
@@ -540,11 +591,12 @@ esp_err_t on_live(httpd_req_t *req)
     return ESP_OK;
 }
 
-esp_err_t on_open(httpd_handle_t, int fd)
+esp_err_t on_open(httpd_handle_t server, int fd)
 {
     const int yes = 1;
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof yes);
-    return ESP_OK;
+    patience(fd).done();
+    return httpd_sess_set_recv_override(server, fd, timed_recv);
 }
 
 void on_close(httpd_handle_t, int fd)
@@ -919,16 +971,16 @@ const Route kRoutes[] = {
     {"/*", HTTP_GET, get_file, nullptr},  // last, it matches everything
 };
 
-esp_err_t on_request(httpd_req_t *req)
+// An answer to somebody who has no business here. What they still send is not read: the
+// connection is closed.
+esp_err_t turn_away(httpd_req_t *req, const char *why)
 {
-    const Route &route = *static_cast<const Route *>(req->user_ctx);
-    if (!host_ok(header(req, "Host"))) {
-        return refuse(req, "403 Forbidden", "Open this board by its address or as quantumsid.local");
-    }
-    // A form on another web site can send a POST here but cannot add a header to it
-    if (route.method == HTTP_POST && httpd_req_get_hdr_value_len(req, "X-QuantumSID") == 0) {
-        return refuse(req, "403 Forbidden", "This request did not come from the page");
-    }
+    const esp_err_t err = refuse(req, "403 Forbidden", why);
+    return req->content_len ? ESP_FAIL : err;
+}
+
+esp_err_t answer(httpd_req_t *req, const Route &route)
+{
     if (route.answer) {
         return route.answer(req);
     }
@@ -945,6 +997,26 @@ esp_err_t on_request(httpd_req_t *req)
     const Parsed body = parse(data.get(), req->content_len);
     const char *problem = body ? route.change(body.get()) : kNonsense;
     return problem ? bad_request(req, problem) : send_json(req, "{}");
+}
+
+esp_err_t on_request(httpd_req_t *req)
+{
+    const Route &route = *static_cast<const Route *>(req->user_ctx);
+    if (!host_ok(header(req, "Host"))) {
+        return turn_away(req, "Open this board by its address or as quantumsid.local");
+    }
+    // A form on another web site can send a POST here but cannot add a header to it
+    if (route.method == HTTP_POST && httpd_req_get_hdr_value_len(req, "X-QuantumSID") == 0) {
+        return turn_away(req, "This request did not come from the page");
+    }
+    Patience &time = patience(httpd_req_to_sockfd(req));
+    time.expect(esp_timer_get_time(), req->content_len);
+    const esp_err_t err = answer(req, route);
+    if (err != ESP_OK || !read_leftover(req)) {
+        return ESP_FAIL;
+    }
+    time.done();
+    return ESP_OK;
 }
 
 void *json_alloc(size_t size) { return heap_caps_malloc(size, MALLOC_CAP_SPIRAM); }
