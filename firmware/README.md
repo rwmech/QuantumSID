@@ -21,7 +21,7 @@ The build does not count on a compiler for the PC itself, so the SDK's pioasm an
 - `check_pio.py` assembles the source beside each PIO instruction again, compares it with the word in `src/pio_programs.h`, and runs both programs in a model that reads the pins the way the amp and the LED do. Entry point, wrap, side-set and shift settings come from the calls in `audio_out.cpp` and `status_led.cpp`. The build stops if anything differs, or if one of 17 planted mistakes goes unnoticed. `--self-test` lists them.
 - `uf2.py` refuses an image without a valid boot block (the board would not start) and writes the UF2 as picotool does. `python firmware/tools/uf2.py --self-test firmware/build/quantumsid.bin` shows each check failing on the fault it is for.
 
-A third script checks the result: `check_stack.py` works out the deepest stack of the audio core from the finished image, see "Stacks" below.
+A third script checks the result: `check_stack.py` works out the deepest stack of both cores from the finished image, see "Stacks" below.
 
 ### RAM or flash
 
@@ -29,8 +29,8 @@ Everything runs from RAM by default: code, waveform tables and filter curves are
 
 | Build | Flash | RAM |
 |---|---|---|
-| default | 233,972 bytes | 442,708 of 524,288 bytes, code included |
-| `--from-flash` | 234,140 bytes | 216,932 of 524,288 bytes, apart from code |
+| default | 232,444 bytes | 441,180 of 524,288 bytes, code included |
+| `--from-flash` | 232,596 bytes | 216,932 of 524,288 bytes, apart from code |
 
 - RAM is the default because the sound has to be right first. The engine reads a waveform table for every voice and sample, and the 32 KB of tables plus the code do not fit the 16 KB flash cache. A cache miss costs a varying amount of time, and writing to flash later on would stop the sound.
 - 81 KB of RAM is left. If that gets tight, move the 80 KB of 6581 filter curves back to flash first: they are read only when the curve changes.
@@ -38,7 +38,7 @@ Everything runs from RAM by default: code, waveform tables and filter curves are
 
 ### Tests
 
-`python firmware/tests/run.py` runs the fault path, the overload guard and the console's names on the PC, then plants a bug for each test and checks that it goes red. It needs a g++, see `--cxx`.
+`python firmware/tests/run.py` runs the firmware on the PC: both cores' loops with the real engine, the UART link and the console, and stand-ins for the SDK. It then plants bugs and checks that the test for each goes red. It needs a g++, see `--cxx`, and takes about a minute. Nothing in it says how fast the board is.
 
 ## Flash and first sound
 
@@ -65,14 +65,14 @@ Then go down this list. Stop at the first line that does not match.
 | `vol 128`, `vol 64` while it plays | moving | louder, quieter, without a click | a harsh sound only when loud: the USB supply is too weak |
 | `status` after a minute of `demo` | moving | no gaps | see the numbers below |
 
-Then test the crash handling. The sound stops at once, the LED turns red for about a second, and the board restarts with a red LED for 5 seconds and without the two notes. USB drops out, so open the port again. Wait ten seconds between two tests: after three bad starts in a row the sound stays off until you unplug the board.
+Then test the crash handling. Start `demo` before each line of the table: the board is silent after a restart, and without a tune the test would not show that the sound stops. The sound stops at once, the LED turns red for about a second, and the board restarts with a red LED for 5 seconds and without the two notes. USB drops out, so open the port again. Wait ten seconds between two tests: after three bad starts in a row the sound stays off until you unplug the board.
 
 | Type | `status` must then say after `start` |
 |---|---|
-| `break core1` | crash on core 1 at an address |
-| `break core0` | crash on core 0 at an address |
-| `break stack` | stack overflow on core 1 |
-| `break hang` | audio core hung. The sound stops first, the red LED follows a second later |
+| `demo`, `break core1` | crash on core 1 at an address |
+| `demo`, `break core0` | crash on core 0 at an address |
+| `demo`, `break stack` | stack overflow on core 1 |
+| `demo`, `break hang` | audio core hung. The sound stops first, the red LED follows a second later |
 
 A buzz that goes on during any of these is a fault. Please note which one it was.
 
@@ -92,7 +92,7 @@ Last, read off the timing, which nobody has measured yet: type `status reset`, l
 - `command`: the same for commands between blocks, and which one was slowest. The design target is under 1000 us.
 - `link`: bytes and frames from the ESP32.
 - `board`: clock, flash size and ID read from the chip.
-- `stack`: the most that core 0 and core 1 have used so far.
+- `stack`: the most that core 0 and core 1 have used so far. Core 1 is "not running" while the sound is off after three bad starts.
 - `start`: why the board last started, with the code address if it crashed. `arm-none-eabi-addr2line -e firmware/build/quantumsid.elf ADDRESS` turns that into a file and line.
 - `sound`: what the engine is doing.
 
@@ -121,9 +121,9 @@ Last, read off the timing, which nobody has measured yet: type `status reset`, l
 
 - Dim blue: idle.
 - Moving colours: a tune or the keyboard. Voice 1 is green, voice 2 blue, voice 3 amber.
-- Red for 2 seconds: the tune was refused, failed, or was too slow to play. The console says which.
+- Red for 2 seconds: the tune was refused, failed, or was too slow to play. The console says which and why, also for a file that the ESP32 sent. For a refused file it names two possible reasons, damage or a kind of file the player cannot run, because the engine does not tell them apart.
 - Red for 5 seconds after a start: the last run crashed. `status` says why.
-- Steady red: three bad starts in a row. The sound engine stays off so that the console and `boot` still work. Unplug to try again.
+- Steady red: three bad starts in a row. The sound engine stays off so that the console and `boot` still work. The ESP32 still gets INFO, and "sound off" (result 7) for everything else. Unplug to try again.
 
 ## If something is wrong
 
@@ -161,13 +161,16 @@ ESP32 link does nothing:
 - Either way core 0 sees a hang after a second, sets the three I2S pins low and restarts the module. A crash does that at once.
 - The engine fades every start, stop and change of volume, and the firmware adds no fade of its own.
 - If rendering stays behind real time for a second while a tune plays, the firmware stops the tune and sends EVENT 2, as for any tune that fails. Until then there are gaps, and commands still run, one per block.
+- That second counts only from the first voice that sounds. A tune that unpacks itself costs about 1.4 times as much per block as the demo while it does so (measured on a PC), and it is silent then. The engine does not tell when a tune's init routine has returned, so a tune that sounds before it has finished unpacking counts too early, and one that plays only through the volume register never counts (`src/tune_watch.h`). An init that never ends plays silence until someone stops it, and the link and the console go on.
 - The sample rate after the PIO divider is 44101.43 Hz at 150 MHz. The engine is told the true rate, so pitch is right.
 - A crash, a panic or a hung core silences the pins, shows red, stores the cause in the watchdog scratch registers and restarts. Only the first cause counts. When core 1 crashes, core 0 stops feeding the watchdog and leaves the LED alone.
 
 ### Stacks
 
-- The audio core needs 972 of its 8,192 bytes at most. `check_stack.py` adds up the frames along the deepest chain of calls in the finished image, plus the one interrupt on that core with its FPU registers. The build stops if less than 1 KB is left, at a recursion, and at a call through a pointer that the script does not know.
-- Core 0 has 4 KB. USB and printf call through pointers there, so its depth is not worked out. Read it from `status`.
+- The audio core needs 936 of its 8,192 bytes at most, core 0 2,024 of its 4,096. `check_stack.py` adds up the frames along the deepest chain of calls in the finished image, plus the interrupts with their FPU registers. The build stops if less than 1 KB is left, at a recursion, at a call through a pointer that the script does not know, and at a new interrupt handler.
+- Core 1 has one interrupt, the DMA. On core 0 two can be nested: the UART's has the highest priority, USB and the timer share the one below.
+- The figure for core 0 holds 1,024 bytes that are a guess. The boot ROM is not in the image, so the script takes 512 bytes for a call into it, and here it counts that twice. The real use should be lower. `status` shows the most used so far.
+- printf is built without %f, %e and %g (`PICO_PRINTF_SUPPORT_FLOAT`), because that code calls itself. Print tenths as whole numbers, as `status` does.
 - The stack guard is on for both cores (`PICO_USE_STACK_GUARDS`). The processor's stack limit register stops an overflow at the first byte too far, and `status` then says "stack overflow".
 
 ## Worth knowing

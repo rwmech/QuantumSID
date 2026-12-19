@@ -20,7 +20,7 @@ uint32_t flash_id();
 uint32_t flash_bytes();
 
 struct StackUse {
-    uint32_t used;  // bytes, the deepest so far
+    uint32_t used;  // bytes, the deepest so far; 0 if the core was not started
     uint32_t size;
 };
 StackUse stack_use();  // of core 0

@@ -28,9 +28,11 @@ public:
         }
         late_for_us_ += std::min(work_us, kLimitUs);
         if (late_for_us_ < kLimitUs) return false;
-        behind_us_ = late_for_us_ = 0;
+        reset();
         return true;
     }
+
+    void reset() { behind_us_ = late_for_us_ = 0; }
 
     static constexpr uint32_t kLimitUs = 1'000'000;
 

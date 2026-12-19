@@ -72,14 +72,20 @@ void uart_interrupt() {
 }  // namespace
 
 void init() {
+    // With the wire unplugged the line must read as idle, which is high. Erratum
+    // RP2350-E9 makes the pull-down useless anyway. This comes first, or the UART
+    // would see a low line, which is a break.
+    gpio_pull_up(board::kPinUartRx);
     true_baud = uart_init(kUart, qsid::kUartBaud);
     gpio_set_function(board::kPinUartTx, GPIO_FUNC_UART);
     gpio_set_function(board::kPinUartRx, GPIO_FUNC_UART);
-    // With the wire unplugged the line must read as idle, which is high. Erratum
-    // RP2350-E9 makes the pull-down useless anyway.
-    gpio_pull_up(board::kPinUartRx);
     // Less current into the ESP32's pin when that board has no power.
     gpio_set_drive_strength(board::kPinUartTx, GPIO_DRIVE_STRENGTH_2MA);
+
+    // BUSY is low until core 1 raises it, also when that core is never started.
+    gpio_init(board::kPinBusy);
+    gpio_set_dir(board::kPinBusy, GPIO_OUT);
+    gpio_set_drive_strength(board::kPinBusy, GPIO_DRIVE_STRENGTH_2MA);
 
     irq_set_exclusive_handler(UART0_IRQ, uart_interrupt);
     irq_set_priority(UART0_IRQ, PICO_HIGHEST_IRQ_PRIORITY);  // ahead of USB

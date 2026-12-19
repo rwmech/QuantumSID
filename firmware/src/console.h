@@ -19,6 +19,9 @@ void poll();
 // Shows the audio core's answer to a command typed here.
 void show_reply(const audio_core::Message& message);
 
+// Tells that the module would not take a tune which the host has sent.
+void show_refused_file();
+
 // Tells of a module event that matters to whoever is at the terminal.
 void show_event(uint8_t code);
 

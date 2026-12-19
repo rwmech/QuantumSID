@@ -17,11 +17,10 @@
 #include "hardware/gpio.h"
 #include "hardware/sync.h"
 #include "hardware/timer.h"
-#include "overload_guard.h"
 #include "pico/multicore.h"
-#include "pico/platform.h"
 #include "spsc_queue.h"
 #include "test_tone.h"
+#include "tune_watch.h"
 
 namespace audio_core {
 namespace {
@@ -46,15 +45,16 @@ std::atomic<uint32_t> load{0};
 std::atomic<uint32_t> start_ms{0};
 std::atomic<uint8_t> worst_command_type{0};
 std::atomic<uint32_t> overloads{0};
-std::atomic<Breakage> breakage{Breakage::none};
+std::atomic<fault::Breakage> breakage{fault::Breakage::none};
 
 constexpr uint32_t kStackPaint = 0xa5a5a5a5;
 // Overflow is caught: the SDK sets the stack limit register of each core to the
 // bottom of its stack (PICO_USE_STACK_GUARDS), and fault_handlers.cpp reports it.
 // tools/check_stack.py compares the size with the deepest chain of calls.
 alignas(8) uint32_t stack[2048];  // 8 KB
+bool launched;
 
-OverloadGuard overload_guard(kBlockUs, board::kBlockCount * kBlockUs);
+TuneWatch tune_watch(kBlockUs, board::kBlockCount * kBlockUs);
 bool overload_event;  // EVENT 2 is still to be sent
 
 uint32_t true_rate() { return (audio_out::true_rate_x100() + 50) / 100; }
@@ -149,23 +149,13 @@ void pass_on_events() {
 // A tune that keeps rendering behind real time is stopped. Until then the gaps are
 // silence, and commands still run between blocks.
 void stop_tune_if_overloaded(uint32_t block_work_us) {
-    if (!overload_guard.add(block_work_us) || !engine::busy()) return;
+    if (!tune_watch.too_slow(block_work_us)) return;
     uint8_t reply_type;
     uint8_t reply_payload[qsid::kMaxPayload];
     size_t reply_length;
     engine::command(qsid::CMD_STOP, nullptr, 0, &reply_type, reply_payload, &reply_length);
     overloads.store(overloads.load(kRelaxed) + 1, kRelaxed);  // before the event that tells of it
     overload_event = true;
-}
-
-// For the console's `break`: proves the fault path on the bench.
-void break_if_asked() {
-    switch (breakage.load(kRelaxed)) {
-        case Breakage::none: return;
-        case Breakage::crash: __asm volatile("udf #0"); return;
-        case Breakage::hang: while (true) tight_loop_contents();
-        case Breakage::stack: __asm volatile("1: push {r0-r3}\n b 1b");
-    }
 }
 
 bool run_one_command() {
@@ -183,6 +173,9 @@ bool run_one_command() {
     work_us += took_us;
     if (command_watch.add(took_us)) worst_command_type.store(command->type, kRelaxed);
 
+    const bool plays = command->type == qsid::CMD_PLAY || command->type == qsid::CMD_PLAY_DEMO;
+    if (plays && answer->payload[0] == qsid::RES_OK) tune_watch.tune_started();
+
     const bool has_reply = answer->type != 0;
     if (has_reply) {
         answer->port = command->port;
@@ -199,8 +192,6 @@ void start_engine() {
     const uint32_t start = time_us_32();
     engine::init(true_rate());
     start_ms.store((time_us_32() - start) / 1000, kRelaxed);
-    engine::set_identity({board::kVersionMajor, board::kVersionMinor, board::kVersionPatch,
-                          board_info::flash_bytes()});
     const uint8_t volume[3] = {qsid::CFG_VOLUME, board::kStartVolume, 0};
     uint8_t reply_type;
     uint8_t reply_payload[qsid::kMaxPayload];
@@ -232,7 +223,7 @@ void run() {
             beat.store(beat.load(kRelaxed) + 1, kRelaxed);
             work_us += time_us_32() - start;
             report_health();
-            break_if_asked();
+            fault::break_here(breakage.load(kRelaxed));
             worked = true;
         }
         if (run_one_command()) worked = true;
@@ -244,13 +235,33 @@ void run() {
 }  // namespace
 
 void launch(bool chirp) {
-    gpio_init(board::kPinBusy);  // low
-    gpio_set_dir(board::kPinBusy, GPIO_OUT);
-    gpio_set_drive_strength(board::kPinBusy, GPIO_DRIVE_STRENGTH_2MA);
     tone.init(true_rate());
     if (chirp) tone.start_chirp();
     std::fill(std::begin(stack), std::end(stack), kStackPaint);
+    launched = true;
     multicore_launch_core1_with_stack(run, stack, sizeof stack);
+}
+
+// This core takes the place of core 1 at both queues, since that one never started.
+void answer_without_engine() {
+    while (const Message* command = commands.front()) {
+        if (qsid::command_has_reply(command->type)) {
+            Message* answer = replies.back();
+            if (answer == nullptr) return;  // the link is still sending the ones before
+            size_t length = 1;
+            answer->type = qsid::MSG_ACK;
+            answer->payload[0] = qsid::RES_SOUND_OFF;
+            if (command->type == qsid::CMD_HELLO) {  // the one command that needs no engine::init()
+                engine::command(command->type, command->payload, command->length, &answer->type,
+                                answer->payload, &length);
+            }
+            answer->port = command->port;
+            answer->seq = command->seq;
+            answer->length = static_cast<uint8_t>(length);
+            replies.push();
+        }
+        commands.pop();
+    }
 }
 
 Message* command_slot() { return commands.back(); }
@@ -275,10 +286,11 @@ uint8_t worst_command() { return worst_command_type.load(kRelaxed); }
 void clear_timing() { clear_wanted.store(true, kRelaxed); }
 uint32_t engine_start_ms() { return start_ms.load(kRelaxed); }
 uint32_t overload_stops() { return overloads.load(kRelaxed); }
-void break_core(Breakage how) { breakage.store(how, kRelaxed); }
+void break_core(fault::Breakage how) { breakage.store(how, kRelaxed); }
 uint32_t load_permille() { return load.load(kRelaxed); }
 
 board_info::StackUse stack_use() {
+    if (!launched) return {0, sizeof stack};  // nothing has painted it
     const uint32_t* const deepest = std::find_if(std::cbegin(stack), std::cend(stack),
                                                  [](uint32_t word) { return word != kStackPaint; });
     return {static_cast<uint32_t>(std::cend(stack) - deepest) * sizeof(uint32_t), sizeof stack};

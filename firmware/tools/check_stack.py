@@ -1,7 +1,8 @@
 # check_stack.py
-# Works out the deepest stack the audio core can reach, from the disassembly of the
+# Works out the deepest stack each core can reach, from the disassembly of the
 # finished image, and compares it with the size of that stack.
-# Usage: python check_stack.py OBJDUMP ELF [--chain]. build.py runs it.
+# Usage: python check_stack.py OBJDUMP ELF [--chain]. build.py runs it. Every run also
+# plants a few mistakes and fails if one goes unnoticed.
 # Status: complete for the Thumb-2 code GCC makes here
 # Required libraries: Python 3.7 standard library; arm-none-eabi-objdump
 # Copyright (C) 2026 Robert Mech
@@ -10,30 +11,79 @@
 # - A function's frame is the sum of everything in it that lowers the stack pointer.
 #   That can only be too high, never too low, unless it happens in a loop.
 # - A jump to another function counts like a call.
-# - A call through a pointer hides its target. Each one that the audio core can reach
-#   must be listed in INDIRECT, or the check fails. So does recursion.
-# - On top comes one interrupt. Only the DMA interrupt is enabled on this core. A
-#   processor fault has a stack of its own.
+# - A call through a pointer hides its target. Each one that a core can reach must be
+#   listed in INDIRECT, or the check fails. So does recursion.
+# - On top come the interrupts. One can break into another only if its priority is
+#   higher, so each priority in use adds its deepest handler and one exception frame.
+#   The check fails if a function that it does not know installs a handler.
+# - A processor fault has a stack of its own.
 
 import re
 import subprocess
 import sys
 
-ROOT = "core1_wrapper"
-INTERRUPT = "audio_out::(anonymous namespace)::dma_done()"
-STACK = "audio_core::(anonymous namespace)::stack"
-LAUNCH = 12           # multicore_launch_core1_with_stack puts three words at the top
 EXCEPTION = 26 * 4 + 4  # eight registers, eighteen of the FPU, one for alignment
 MARGIN = 1024
 ROM = "a function in the boot ROM"
-ROM_FRAME = 512       # a guess: the ROM is not in the image. Only start-up calls it.
-# Function: what its calls through pointers lead to.
+ROM_FRAME = 512       # a guess: the ROM is not in the image. Start-up and `boot` call it.
+
+CORES = [
+    {"name": "the audio core",
+     "root": "core1_wrapper",
+     "launch": 12,  # multicore_launch_core1_with_stack puts three words at the top
+     "interrupts": [["audio_out::(anonymous namespace)::dma_done()"]]},
+    {"name": "core 0",
+     "root": "platform_entry",
+     "launch": 0,
+     # By priority: the UART at the highest, all others at the SDK's default.
+     "interrupts": [["host_link::(anonymous namespace)::uart_interrupt()"],
+                    ["irq_handler_chain_first_slot", "alarm_pool_irq_handler", "low_priority_worker_irq"]]},
+]
+# Who may install an interrupt handler. Anyone new must be added above as well.
+INSTALLERS = {
+    "audio_out::init()", "host_link::init()",
+    "runtime_init_default_alarm_pool",   # alarm_pool_irq_handler
+    "stdio_usb_init",                    # low_priority_worker_irq, and usb_irq in the USB chain
+    "dcd_init",                          # dcd_rp2040_irq in the USB chain
+    "irq_add_shared_handler",            # passes one on
+}
+INSTALL = ("irq_set_exclusive_handler", "irq_add_shared_handler")
+
+# Function: what its calls through pointers lead to. A name after "table:" stands for
+# every function whose address is in that object.
+USB_DRIVERS = ["table:_usbd_driver", "table:_resetd_driver"]
 INDIRECT = {
     "core1_wrapper": ["audio_core::(anonymous namespace)::run()"],
+    "platform_entry": ["runtime_init", "main", "exit"],
+    "runtime_init_bootrom_reset": [ROM],
     "runtime_init_per_core_bootrom_reset": [ROM],
     "rom_func_lookup": [ROM],
-    # runtime_run_per_core_initializers is added from the image, see initializers().
+    "rom_reboot": [ROM],
+    "watchdog_caused_reboot": [ROM],
+    "_retrieve_unique_id_on_boot": [ROM],
+    "flash_do_cmd": [ROM],
+    "flash_devinfo_ptr": [ROM],
+    "flash_enable_xip_via_boot2": [ROM],  # 256 bytes of boot2 code, which is no deeper
+    "console::(anonymous namespace)::send_text()": ["stdio_usb_out_chars"],
+    "console::poll()": ["stdio_usb_in_chars"],
+    "register_tm_clones": [],            # only with transactional memory, never here
+    "_ntoa_format": ["_out_buffer", "_out_null"],
+    "_vsnprintf": ["_out_buffer", "_out_null"],
+    "alarm_pool_irq_handler": ["timer_task", "sleep_until_callback"],
+    "irq_handler_chain_first_slot": ["dcd_rp2040_irq", "usb_irq", "irq_handler_chain_remove_tail"],
+    "irq_handler_chain_remove_tail": ["irq_add_tail_to_free_list"],
+    "low_priority_worker_irq": [],       # stdio_usb_set_chars_available_callback is never called
+    "tud_rhport_init": USB_DRIVERS,
+    "tud_task_ext": USB_DRIVERS + ["usbd_control_xfer_cb"],  # and a jump table of its own
+    "configuration_reset": USB_DRIVERS,
+    "usbd_control_xfer_cb": USB_DRIVERS,
+    "dcd_event_handler": USB_DRIVERS,
+    # What the SDK runs from lists at start-up is added from the image, see start_lists().
 }
+
+# In the SDK's float library the body of sinf has no name of its own and stands behind
+# this short routine, which calls nothing. So its calls look like recursion.
+CALLED_FROM_BEHIND = {"frr_core"}
 
 HEAD = re.compile(r"^([0-9a-f]+) <(.+)>:$")
 CODE = re.compile(r"^\s*([0-9a-f]+):\s+(\S+)\s*(.*?)\s*$")
@@ -77,6 +127,11 @@ def lowers(op, args, where):
     return 0
 
 
+def plain(name):
+    """The name in the source, without what GCC adds to its variants."""
+    return re.sub(r"(\.(constprop|isra|part|cold)(\.\d+)?)+$", "", name)
+
+
 def read_functions(text):
     functions, name = {}, None
     for line in text.splitlines():
@@ -94,7 +149,7 @@ def read_functions(text):
 def deepest(functions, start_name, indirect):
     by_name = {}
     for address, function in functions.items():
-        by_name.setdefault(function["name"], address)
+        by_name.setdefault(plain(function["name"]), []).append(address)
     starts = sorted(functions)
 
     def owner(address):
@@ -109,7 +164,9 @@ def deepest(functions, start_name, indirect):
 
     def lookup(name):
         if name == ROM:
-            return ROM
+            return [ROM]
+        if name in functions:  # an address
+            return [name]
         if name not in by_name:
             raise StackError("%s is not in the image" % name)
         return by_name[name]
@@ -126,12 +183,18 @@ def deepest(functions, start_name, indirect):
         name = function["name"]
         active.append(address)
         frame, callees, jumps = 0, set(), set()
+        frame_pointer = any(op.startswith(("mov", "add")) and re.match(r"^r7, sp\b", args)
+                            for _, op, args in function["code"])
         for _, op, args in function["code"]:
+            if frame_pointer and op == "mov" and args == "sp, r7":
+                continue  # back to where it was
             frame += lowers(op, args, name)
             base = op.split(".")[0]
             target = re.match(r"^(?:r\d+, |lr, |ip, )?([0-9a-f]{8}) <", args)
             if target and re.match(r"^(b|bl|blx|b[a-z]{2}|cbz|cbnz)$", base):
                 callee = owner(int(target.group(1), 16))
+                if callee == address and plain(name) in CALLED_FROM_BEHIND:
+                    continue
                 if base in ("bl", "blx"):
                     callees.add(callee)
                 elif callee != address:
@@ -142,10 +205,11 @@ def deepest(functions, start_name, indirect):
                 if name.endswith("_veneer") and len(veneer) == 1:
                     jumps.add(owner(veneer[0]))  # the linker's bridge from flash to RAM
                     continue
-                if name not in indirect:
+                if plain(name) not in indirect:
                     raise StackError("%s calls through a pointer (%s %s): list its targets in INDIRECT"
                                      % (name, op, args))
-                callees.update(lookup(target_name) for target_name in indirect[name])
+                for target_name in indirect[plain(name)]:
+                    callees.update(lookup(target_name))
         best, chain, left_out = 0, [], set()
         for callee in sorted(callees | jumps, key=str):
             if callee in active:
@@ -166,52 +230,131 @@ def deepest(functions, start_name, indirect):
             done[address] = result
         return result
 
-    return visit(lookup(start_name))[:2]
+    return visit(lookup(start_name)[0])[:2]
 
 
-def initializers(table):
-    """What the SDK runs at the start of each core: the end of __preinit_array."""
-    entries = {}
-    for line in table.splitlines():
-        found = re.match(r"^([0-9a-f]+) .*\s__pre_init_(\w+)$", line)
-        if found:
-            entries[int(found.group(1), 16)] = found.group(2)
-    first = [address for address, name in entries.items() if name == "first_per_core_initializer"]
-    if not first:
-        raise StackError("the per-core initializers are not in the image")
-    # The marker itself is an empty function.
-    return [name for address, name in sorted(entries.items()) if address > first[0]]
+class Image:
+    """What objdump says about the finished image."""
+
+    def __init__(self, objdump, elf):
+        self.command = [objdump, elf]
+        self.functions = read_functions(self.dump("-d", "-C", "--no-show-raw-insn"))
+        self.objects = {}  # name: address and size
+        for line in self.dump("-t", "-C").splitlines():
+            found = re.match(r"^([0-9a-f]+) .{7} \S+\s+([0-9a-f]+)\s+(?:\.hidden )?(.*)$", line)
+            if found:
+                self.objects[found.group(3).strip()] = int(found.group(1), 16), int(found.group(2), 16)
+
+    def dump(self, *options):
+        return subprocess.run([self.command[0]] + list(options) + [self.command[1]], stdout=subprocess.PIPE,
+                              check=True, universal_newlines=True).stdout
+
+    def find(self, name):
+        if name not in self.objects:
+            raise StackError("%s is not in the image" % name)
+        return self.objects[name]
+
+    def pointers(self, start, end):
+        """The functions whose addresses are stored between two places."""
+        data = b""
+        for line in self.dump("-s", "--start-address=%d" % start, "--stop-address=%d" % end).splitlines():
+            found = re.match(r"^ [0-9a-f]{8} ((?:[0-9a-f]{2,8} ){1,4})", line)
+            if found:
+                data += bytes.fromhex(found.group(1))
+        if len(data) != end - start:
+            raise StackError("cannot read the image from %08x to %08x" % (start, end))
+        words = [int.from_bytes(data[i:i + 4], "little") & ~1 for i in range(0, len(data), 4)]
+        return [word for word in words if word in self.functions]
+
+    def start_lists(self):
+        """What the SDK runs from lists before main() and at the start of core 1."""
+        begin, end = self.find("__preinit_array_start")[0], self.find("__preinit_array_end")[0]
+        per_core = self.find("__pre_init_first_per_core_initializer")[0]
+        lists = {"runtime_run_initializers": self.pointers(begin, end),
+                 "runtime_run_per_core_initializers": self.pointers(per_core, end),
+                 "runtime_init": self.pointers(self.find("__init_array_start")[0],
+                                               self.find("__init_array_end")[0])}
+        for name, targets in lists.items():
+            if not targets:
+                raise StackError("the list for %s is empty" % name)
+        return lists
+
+    def targets(self, indirect):
+        """INDIRECT with the start lists added and every table: replaced by what it holds."""
+        result = self.start_lists()
+        for name, entries in indirect.items():
+            result[name] = []
+            for entry in entries:
+                if entry.startswith("table:"):
+                    start, size = self.find(entry[6:])
+                    result[name] += self.pointers(start, start + size)
+                else:
+                    result[name].append(entry)
+        return result
+
+    def stack_size(self, core):
+        if core["root"] == "core1_wrapper":
+            return self.find("audio_core::(anonymous namespace)::stack")[1]
+        return self.find("__StackTop")[0] - self.find("__StackBottom")[0]
 
 
-def stack_size(table):
-    for line in table.splitlines():
-        found = re.match(r"^[0-9a-f]+ .{7} \S+\s+([0-9a-f]+)\s+(.*)$", line)
-        if found and found.group(2).strip() == STACK:
-            return int(found.group(1), 16)
-    raise StackError("%s is not in the image" % STACK)
+def check_installers(functions, installers):
+    for function in functions.values():
+        for _, op, args in function["code"]:
+            found = re.match(r"^[0-9a-f]{8} <(\w+)>$", args)
+            if op.startswith("b") and found and found.group(1) in INSTALL and plain(function["name"]) not in installers:
+                raise StackError("%s installs an interrupt handler: add it to CORES and INSTALLERS"
+                                 % function["name"])
+
+
+def measure(image, core, indirect, room=None):
+    """Returns the bytes needed and the chain. Fails if they do not fit with MARGIN to spare."""
+    targets = image.targets(indirect)
+    total, chain = deepest(image.functions, core["root"], targets)
+    total += core["launch"]
+    for handlers in core["interrupts"]:
+        depth, below = max((deepest(image.functions, name, targets) for name in handlers), key=lambda x: x[0])
+        total += EXCEPTION + depth
+        chain = chain + [("interrupt", EXCEPTION)] + below
+    size = image.stack_size(core) if room is None else room
+    if total + MARGIN > size:
+        raise StackError("%s may need %d bytes of its %d, which leaves less than %d"
+                         % (core["name"], total, size, MARGIN))
+    return total, chain
+
+
+def expect_failure(what, work):
+    try:
+        work()
+    except StackError:
+        return
+    raise StackError("a planted mistake went unnoticed: %s" % what)
+
+
+def plant_mistakes(image, core, total):
+    expect_failure("a stack one word too small",
+                   lambda: measure(image, core, INDIRECT, total + MARGIN - 4))
+    for name in ("core1_wrapper",) if core["root"] == "core1_wrapper" else ("console::poll()", "tud_task_ext"):
+        less = {key: value for key, value in INDIRECT.items() if key != name}
+        expect_failure("%s not listed" % name, lambda: measure(image, core, less))
 
 
 def check(objdump, elf, show_chain=False):
-    text = subprocess.run([objdump, "-d", "-C", "--no-show-raw-insn", elf], stdout=subprocess.PIPE,
-                          check=True, universal_newlines=True).stdout
-    table = subprocess.run([objdump, "-t", "-C", elf], stdout=subprocess.PIPE, check=True,
-                           universal_newlines=True).stdout
-    functions = read_functions(text)
     try:
-        size = stack_size(table)
-        indirect = dict(INDIRECT, runtime_run_per_core_initializers=initializers(table))
-        depth, chain = deepest(functions, ROOT, indirect)
-        handler, handler_chain = deepest(functions, INTERRUPT, indirect)
-        total = LAUNCH + depth + EXCEPTION + handler
-        if show_chain:
-            for name, frame in chain + [("interrupt", EXCEPTION)] + handler_chain:
-                print("%6d  %s" % (frame, name))
-        if total + MARGIN > size:
-            raise StackError("the audio core may need %d bytes of its %d, which leaves less than %d"
-                             % (total, size, MARGIN))
+        image = Image(objdump, elf)
+        check_installers(image.functions, INSTALLERS)
+        for name in INSTALLERS & {"audio_out::init()", "host_link::init()"}:
+            expect_failure("an unknown interrupt", lambda: check_installers(image.functions, INSTALLERS - {name}))
+        for core in CORES:
+            total, chain = measure(image, core, INDIRECT)
+            plant_mistakes(image, core, total)
+            if show_chain:
+                for name, frame in chain:
+                    print("%6d  %s" % (frame, name))
+            print("stack  %7d of %7d bytes at most on %s, interrupts included"
+                  % (total, image.stack_size(core), core["name"]))
     except StackError as error:
         sys.exit("check_stack: %s" % error)
-    print("stack  %7d of %7d bytes at most on the audio core, interrupt included" % (total, size))
 
 
 if __name__ == "__main__":

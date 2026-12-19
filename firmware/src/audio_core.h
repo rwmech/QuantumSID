@@ -12,6 +12,7 @@
 
 #include "board_config.h"
 #include "board_info.h"
+#include "fault.h"
 #include "qsid_protocol.h"
 
 namespace audio_core {
@@ -29,6 +30,10 @@ struct Message {
 
 // All of these are for core 0.
 void launch(bool chirp);
+
+// For a module whose sound stays off: call this often instead of launch(). It
+// answers HELLO with INFO and the rest with result 7, so that the host knows.
+void answer_without_engine();
 
 Message* command_slot();  // nullptr while the queue is full
 void send_command();      // hands over the slot that was filled
@@ -59,10 +64,9 @@ void clear_timing();
 uint32_t engine_start_ms();          // how long engine::init() took
 uint32_t load_permille();            // all work of core 1 over the last second
 uint32_t overload_stops();           // tunes stopped because rendering fell behind
-board_info::StackUse stack_use();    // deepest so far
+board_info::StackUse stack_use();    // deepest so far, 0 if core 1 was not started
 
 // Breaks core 1 on purpose, to see the fault path work.
-enum class Breakage : uint8_t { none, crash, hang, stack };
-void break_core(Breakage how);
+void break_core(fault::Breakage how);
 
 }  // namespace audio_core

@@ -71,6 +71,7 @@ target_compile_definitions(quantumsid PRIVATE
     PICO_PANIC_FUNCTION=qs_panic
     PICO_USE_STACK_GUARDS=1
     PICO_STACK_SIZE=0x1000
+    PICO_PRINTF_SUPPORT_FLOAT=0      # nothing here prints one, and the code for it calls itself
     PICO_CORE1_STACK_SIZE=0          # audio_core.cpp brings its own
     PICO_STDIO_USB_STDOUT_TIMEOUT_US=1000
     USBD_MANUFACTURER="Robert Mech"

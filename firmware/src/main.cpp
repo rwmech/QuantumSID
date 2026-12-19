@@ -64,6 +64,7 @@ bool route_reply() {
     const bool file_rejected = message->type == qsid::MSG_ACK && message->payload[0] == qsid::RES_FILE_REJECTED;
     const bool tune_failed = message->type == qsid::MSG_EVENT && message->payload[0] == qsid::EVT_TUNE_ERROR;
     if (file_rejected || tune_failed) status_led::show_error(kTuneErrorMs);
+    if (file_rejected) console::show_refused_file();
     if (message->type == qsid::MSG_EVENT) console::show_event(message->payload[0]);
     audio_core::reply_done();
     return true;
@@ -81,6 +82,8 @@ int main() {
 
     const bool restarted = fault::last_reset().cause != fault::Cause::none;
     if (restarted) status_led::show_error(5000);
+    qsid::engine::set_identity({board::kVersionMajor, board::kVersionMinor, board::kVersionPatch,
+                                board_info::flash_bytes()});
     if (!fault::safe_mode()) audio_core::launch(!restarted);
     watchdog_enable(kWatchdogMs, true);
 
@@ -100,6 +103,7 @@ int main() {
             }
         }
         host_link::poll();
+        if (fault::safe_mode()) audio_core::answer_without_engine();
         console::poll();
         const bool busy = route_reply();
         audio_core::set_dropped_frames(host_link::counters().dropped);

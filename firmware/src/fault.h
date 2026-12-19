@@ -50,4 +50,8 @@ void healthy();
 bool stopping();
 [[noreturn]] void wait_for_reset();
 
+// Breaks the core that calls it on purpose, to see all of this work.
+enum class Breakage : uint8_t { none, crash, hang, stack };
+void break_here(Breakage how);
+
 }  // namespace fault

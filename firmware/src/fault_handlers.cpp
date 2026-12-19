@@ -11,6 +11,7 @@
 #include "fault.h"
 #include "hardware/regs/addressmap.h"
 #include "hardware/structs/m33.h"
+#include "pico/platform.h"
 
 extern "C" {
 
@@ -57,4 +58,13 @@ void __attribute__((naked)) isr_hardfault() {
         "b qs_crash\n"
         ".ltorg\n");
 }
+}
+
+void fault::break_here(Breakage how) {
+    switch (how) {
+        case Breakage::none: return;
+        case Breakage::crash: __asm volatile("udf #0"); return;
+        case Breakage::hang: while (true) tight_loop_contents();
+        case Breakage::stack: __asm volatile("1: push {r0-r3}\n b 1b");
+    }
 }

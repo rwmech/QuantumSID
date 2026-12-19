@@ -58,6 +58,7 @@ enum Result : uint8_t {
   RES_WRONG_STATE = 4,
   RES_FILE_REJECTED = 5,
   RES_BUSY = 6,
+  RES_SOUND_OFF = 7,  // the module started badly three times and left its engine off
 };
 
 enum State : uint8_t {

@@ -46,6 +46,8 @@ bool was_connected;
 // Commands that nobody typed carry this seq. Their replies show only if they fail.
 constexpr uint8_t kQuietSeq = 1;
 
+constexpr char kQueueFull[] = "Too many commands are waiting for the audio core. Try again in a moment.\n";
+
 // The key that `play` holds down.
 constexpr uint32_t kPlayUs = 1'500'000;
 bool key_down;
@@ -80,6 +82,12 @@ void send_text() {
     if (size != 0) stdio_usb.out_chars(chunk, static_cast<int>(size));
 }
 
+// Says so if there is no engine to talk to.
+bool engine_is_off() {
+    if (fault::safe_mode()) print("The sound engine is not running. Unplug the board to start it again.\n");
+    return fault::safe_mode();
+}
+
 // False means that the queue is full or the engine is off.
 bool try_send(uint8_t type, uint8_t seq, std::initializer_list<uint8_t> payload) {
     audio_core::Message* slot = audio_core::command_slot();
@@ -94,8 +102,9 @@ bool try_send(uint8_t type, uint8_t seq, std::initializer_list<uint8_t> payload)
 }
 
 bool send(uint8_t type, std::initializer_list<uint8_t> payload) {
+    if (engine_is_off()) return false;
     const bool sent = try_send(type, 0, payload);
-    if (!sent) print("The sound engine is not running.\n");
+    if (!sent) print(kQueueFull);
     return sent;
 }
 
@@ -115,7 +124,11 @@ void play_preset(char* argument) {
         return;
     }
     sweeping = false;
-    if (!release_key() || !send(qsid::CMD_MIDI, {0, 0xc0, preset, 0}) ||
+    if (!release_key()) {
+        print(kQueueFull);
+        return;
+    }
+    if (!send(qsid::CMD_MIDI, {0, 0xc0, preset, 0}) ||
         !send(qsid::CMD_MIDI, {0, 0x90, key, 100})) {
         return;
     }
@@ -236,10 +249,11 @@ void show_board_status() {
           link.frames, link.dropped, link.line_errors, link.lost_bytes);
     const board_info::StackUse stack0 = board_info::stack_use();
     const board_info::StackUse stack1 = audio_core::stack_use();
+    char core1[40] = "not running";
+    if (stack1.used != 0) snprintf(core1, sizeof core1, "%lu of %lu bytes", stack1.used, stack1.size);
     print("board   %lu MHz, flash %lu KB (ID %06lX)\n", clock_get_hz(clk_sys) / 1'000'000,
           board_info::flash_bytes() / 1024, board_info::flash_id());
-    print("stack   most used: core 0 %lu of %lu bytes, core 1 %lu of %lu bytes\n", stack0.used, stack0.size,
-          stack1.used, stack1.size);
+    print("stack   most used: core 0 %lu of %lu bytes, core 1 %s\n", stack0.used, stack0.size, core1);
     const fault::Report& reset = fault::last_reset();
     print("start   %s", fault::name(reset.cause));
     if (reset.cause == fault::Cause::crash || reset.cause == fault::Cause::panic ||
@@ -307,16 +321,16 @@ void choose_chip(const char* name) {
 // Each of these ends in a restart, and `status` must then name the right cause.
 void break_something(const char* what) {
     const auto is = [what](const char* choice) { return what != nullptr && strcmp(what, choice) == 0; };
+    const bool core1 = is("core1");
+    const bool hang = is("hang");
     if (is("core0")) {
-        __asm volatile("udf #0");
-    } else if (is("core1")) {
-        audio_core::break_core(audio_core::Breakage::crash);
-    } else if (is("hang")) {
-        audio_core::break_core(audio_core::Breakage::hang);
-    } else if (is("stack")) {
-        audio_core::break_core(audio_core::Breakage::stack);
-    } else {
+        fault::break_here(fault::Breakage::crash);
+    } else if (!core1 && !hang && !is("stack")) {
         print("Give core0, core1, hang or stack. The module then crashes and restarts.\n");
+    } else if (!engine_is_off()) {
+        audio_core::break_core(core1  ? fault::Breakage::crash
+                               : hang ? fault::Breakage::hang
+                                      : fault::Breakage::stack);
     }
 }
 
@@ -335,6 +349,7 @@ void run_line() {
     if (is("help") || is("?")) {
         show_help();
     } else if (is("tone")) {
+        if (engine_is_off()) return;
         audio_core::set_tone(!audio_core::tone_on());
         print("tone %s\n", audio_core::tone_on() ? "on" : "off");
     } else if (is("demo")) {
@@ -434,6 +449,11 @@ void show_reply(const audio_core::Message& m) {
     } else if (m.type == qsid::MSG_STATUS && qsid::decode_status(m.payload, m.length, status)) {
         show_tune_status(status);
     }
+}
+
+void show_refused_file() {
+    print("\rA file from the host was refused: it was damaged on the way, or it is not a PSID or RSID tune "
+          "that this player can run.\n> ");
 }
 
 void show_event(uint8_t code) {
