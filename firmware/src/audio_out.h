@@ -14,7 +14,8 @@ namespace audio_out {
 uint32_t true_rate_x100();
 
 // Call on the audio core. The DMA interrupt is served by the core that calls this.
-// The clocks then run for good, carrying silence when there is nothing to play.
+// The clocks then run as long as that core serves interrupts, carrying silence when
+// there is nothing to play.
 void init();
 
 // The next free block of board::kBlockFrames stereo frames, or nullptr while all

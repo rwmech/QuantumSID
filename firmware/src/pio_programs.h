@@ -6,10 +6,9 @@
 // Copyright (C) 2026 Robert Mech
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The audio_i2s program is the one from pico-extras (audio_i2s.pio),
-// Copyright (c) 2020 Raspberry Pi (Trading) Ltd., BSD-3-Clause.
-// The ws2812 program is the one from pico-examples (ws2812.pio),
-// Copyright (c) 2020 Raspberry Pi (Trading) Ltd., BSD-3-Clause.
+// Both programs come from Raspberry Pi and keep their own license, quoted above
+// each one. The license text is in third_party/pico-sdk/LICENSE.TXT. The line above
+// covers the rest of this file.
 //
 // Instruction layout (RP2350 datasheet, PIO chapter, "Instruction Set"):
 //   bits 15:13  opcode: 000 JMP, 011 OUT, 101 MOV, 111 SET
@@ -27,6 +26,12 @@
 // half as the left (LRCLK low), most significant bit first. LRCLK changes one bit
 // early, which is what I2S asks for. The comment in audio_i2s.pio has the halves
 // the other way round; the model in check_pio.py shows this order.
+//
+// From audio_i2s.pio in pico-extras, whose license lines are:
+//
+// Copyright (c) 2020 Raspberry Pi (Trading) Ltd.
+//
+// SPDX-License-Identifier: BSD-3-Clause
 //
 // .program audio_i2s
 // .side_set 2
@@ -55,6 +60,12 @@ static const pio_program_t kI2sProgram = {
 
 // WS2812 LED. Ten PIO cycles per bit at 8 MHz gives 800 kbit/s:
 // a 0 is high for 3 cycles (375 ns), a 1 is high for 6 cycles (750 ns).
+//
+// From ws2812.pio in pico-examples, whose license lines are:
+//
+// Copyright (c) 2020 Raspberry Pi (Trading) Ltd.
+//
+// SPDX-License-Identifier: BSD-3-Clause
 //
 // .program ws2812
 // .side_set 1

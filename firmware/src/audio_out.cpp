@@ -6,9 +6,15 @@
 // Copyright (C) 2026 Robert Mech
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// One DMA channel sends one block, and its interrupt starts the next. The channel
-// never restarts by itself, so if this core hangs the output runs dry, the clocks
-// stop and the amp goes quiet. A looping or chained buffer would buzz instead.
+// One DMA channel sends one block once, and its interrupt on the audio core starts
+// the next. Nothing loops or chains, so an old block is never heard again:
+// - The render loop is late or hangs, interrupts still run: the waiting blocks play
+//   out, then the interrupt sends blocks of zeros. The clocks go on, the amp gets
+//   digital silence, and every such block counts as an underrun.
+// - The audio core hangs with interrupts off: the block in progress plays out, the
+//   FIFO runs dry and the state machine stalls. The clocks stop with it, and no
+//   more data reaches the amp.
+// - A crash, or a hang that core 0 notices after a second, ends in kill().
 // The joined FIFO holds 8 frames, so the interrupt has 181 us to do its work.
 
 #include "audio_out.h"
