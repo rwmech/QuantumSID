@@ -89,11 +89,13 @@ const Style *style_of(const Preset &preset) {
   return nullptr;
 }
 
-// Pipes, quills, switches and the C64 itself do not know how hard a key was.
+// Pipes, quills, switches, bags and the C64 itself do not know how hard a key was.
 bool ignores_speed(const Preset &preset) {
   const char *name = preset.instrument.name;
   const char *category = preset.category;
-  return strcmp(name, "Harpsichord") == 0 || strcmp(category, "Arpeggios") == 0 ||
+  return strcmp(name, "Harpsichord") == 0 || strcmp(name, "String Machine") == 0 ||
+         strcmp(name, "Bagpipe") == 0 || strcmp(name, "Wobble Bass") == 0 ||
+         strcmp(category, "Arpeggios") == 0 ||
          strcmp(category, "SID classics") == 0 ||
          (strcmp(category, "Organs") == 0 && strcmp(name, "Harmonica") != 0);
 }
@@ -285,6 +287,10 @@ TEST(preset_velocity_suits_the_sound) {
         CHECK(fabs(drop) < 1);
       } else if (style->kind == STRUCK || style->kind == DRUM) {
         CHECK(drop >= 6);  // what is hit or plucked answers to the hand
+      } else if ((style->kind == HELD || style->kind == BASS) &&
+                 strcmp(preset(i).category, "Leads") != 0) {
+        // What is bowed, blown or sung answers to touch or breath, if only a little.
+        CHECK(drop >= 2);
       }
       // With a high pass a lower cutoff makes a soft note fuller, not darker.
       if (p.velocity_brightness != 0) CHECK((p.filter_mode & FILTER_HIGH) == 0);

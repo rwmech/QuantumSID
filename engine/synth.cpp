@@ -566,8 +566,10 @@ void Synth::update_gain(uint8_t v) {
 // How much the gain of a voice may change per sample. A fast change makes the DC
 // of a 6581 voice jump, which is a thump on top of the note. So a sound with a
 // slow attack takes about as long as its attack does, where that cannot be heard
-// as a late note.
-int Synth::gain_step(const VoiceState &voice) const {
+// as a late note. An 8580 voice has much less DC, so there a soft key gets rid of
+// a loud note as fast as it can.
+int Synth::gain_step(const VoiceState &voice, bool quieter, uint8_t model) const {
+  if (quieter && model != CHIP_6581) return kGainStep;
   const uint8_t attack = slots_[voice.slot].osc[voice.osc].attack;
   const uint32_t samples = attack_time_ms(attack) * step_samples_ * kControlRate / 1000;
   const int step = static_cast<int>((SidChip::kFullGain + samples / 2) / samples);
@@ -583,7 +585,7 @@ void Synth::move_gains() {
     const int now = chip.voice_gain(index);
     int left = voices_[v].gain - now;
     if (left == 0) continue;
-    const int step = gain_step(voices_[v]);
+    const int step = gain_step(voices_[v], left < 0, chip.model());
     if (left > step) left = step;
     if (left < -step) left = -step;
     chip.set_voice_gain(index, now + left);

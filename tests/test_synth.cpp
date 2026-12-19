@@ -948,6 +948,35 @@ TEST(synth_velocity_moves_with_the_attack) {
   }
 }
 
+TEST(synth_velocity_soft_after_loud) {
+  // A soft note takes over a loud voice. On an 8580 the loud level is gone in
+  // 5 ms, whatever the attack. On a 6581 that would be a thump, so there it goes
+  // with the attack.
+  const auto fall_ms = [](uint8_t attack, uint8_t model) {
+    Instrument sound = plain();
+    sound.velocity_loudness = 100;
+    sound.osc[0].sustain = 15;
+    sound.osc[0].attack = attack;
+    start(sound, 1);
+    chips[0].set_model(model);
+    midi(0x90, 60, 127);
+    run(1000);
+    midi(0x90, 62, 1);
+    int samples = 0;
+    run(100, [&] { samples += chips[0].voice_gain(0) > 64 ? 1 : 0; });
+    return samples * 1000.0 / kRate;
+  };
+  for (uint8_t attack : {0, 3, 5, 9, 10}) {
+    CHECK_NEAR(fall_ms(attack, CHIP_8580), 4.5, 0.5);
+  }
+  CHECK(fall_ms(0, CHIP_6581) < 5);
+  CHECK(fall_ms(3, CHIP_6581) > 15);
+  for (uint8_t attack : {5, 9, 10}) {
+    const double ms = fall_ms(attack, CHIP_6581);
+    CHECK(ms > 35 && ms < 50);
+  }
+}
+
 TEST(synth_velocity_brightness) {
   Instrument sound = plain();
   sound.filter_mode = FILTER_LOW;
