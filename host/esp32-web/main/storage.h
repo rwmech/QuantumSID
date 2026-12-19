@@ -1,0 +1,39 @@
+/*
+ * storage.h
+ * Description: mounts the LittleFS partition that holds tunes, sounds and keyboard profiles
+ * Status: complete
+ * Required: ESP-IDF 5.4, esp_littlefs (submodule in components/)
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+namespace storage {
+
+// Mounts at /fs. A partition this firmware has never used is formatted. One that
+// held data and no longer mounts is left alone, so nothing is lost without the
+// user asking for it.
+void start();
+bool ok();
+bool failed();  // it was tried and does not open. Not the same as !ok(), which is also true while starting
+
+// A file written as by write_file_atomic(), and one removed. From any task: erase() waits
+// until these are done.
+bool save(const char *path, const void *data, size_t len);
+bool drop(const char *path);
+
+bool erase();  // formats after the user confirmed it on the page. Stop the library first
+
+// Counting the space in use reads the whole file system, so usage() gives the last count
+// plus what was written and removed since.
+void usage(size_t *total, size_t *used);
+void written(size_t bytes);
+void removed(size_t bytes);
+// Housekeeping task: counts again once `serial` has stopped moving for two seconds
+void count_after_change(uint32_t serial);
+
+}  // namespace storage

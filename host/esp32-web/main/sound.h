@@ -1,0 +1,68 @@
+/*
+ * sound.h
+ * Description: the three parts being played and edited, the presets and the user's own sounds
+ * Status: complete, not yet run against a module
+ * Required: common/ instrument tables and presets, link.h, storage.h
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "mapping.h"
+#include "profile.h"
+#include "util.h"
+
+struct cJSON;
+
+namespace sound {
+
+using profile::kFirstSavedId;  // below are the built-in presets
+constexpr int kMaxSaved = 200;
+
+void start();
+void load_saved();  // reads the user's sounds, after storage::start() or an erase
+
+// The sounds being played and how they share the keyboard, as a keyboard's profile keeps them
+void use(const profile::Play &play);
+void snapshot(profile::Play &play);
+bool take_dirty();  // true once after something of it changed
+
+// Everything to the module again, after it started
+void push_all();
+void wake();
+
+// From the web server task -------------------------------------------------
+
+// One change from the editor. False if there is no such part or field.
+bool set_field(int part, const char *key, int value);
+
+// What /api/sound takes. Returns null, or what is wrong in words for the page.
+const char *action(const cJSON *body);
+
+uint32_t serial();          // goes up when the page needs to_json() again
+uint32_t presets_serial();  // goes up when the list of presets changed
+bool take_changes(Json &j);  // single fields changed since the last call, false if none
+
+void fields_json(Json &j);
+void presets_json(Json &j);
+void to_json(Json &j);
+
+// Built-in sounds are numbered by their place in the list, and that moves when a later
+// firmware has more of them. So a button for one also keeps its name and how it sounds,
+// and this finds it again. Saved sounds keep their number for good, but only on this board:
+// with foreign, for a file from somewhere else, they go by their name. A sound that is not
+// here gets the number -1 and is looked for again the next time.
+void refer(mapping::Map &m, bool foreign = false);
+
+// From the MIDI path. These only leave a message for the sound task ---------
+
+void lifted(int part);  // midi::lift() has something new for this part
+void control_step(int part, int by);
+void control_preset(int part, int preset);
+void control_program(int channel, int program);
+
+}  // namespace sound

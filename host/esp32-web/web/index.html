@@ -1,0 +1,369 @@
+<!doctype html>
+<!--
+  index.html
+  Description: QuantumSID web page: player, sounds, MIDI keyboard and settings
+  Status: complete
+  Required: app.css and app.js from the same folder, no outside requests
+  Copyright (C) 2026 Robert Mech
+  SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1b1816">
+<title>QuantumSID</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' /%3E%3Cpath d='M1 11h3V5h4v6h3V5h4' fill='none' stroke='%23ff8526' stroke-width='2'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<svg class="sprites" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 12 9"><path d="M2 0h2v1h-2zM2 1h4v1h-4zM2 2h6v1h-6zM2 3h8v1h-8zM2 4h10v1h-10zM2 5h8v1h-8zM2 6h6v1h-6zM2 7h4v1h-4zM2 8h2v1h-2z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 12 9"><path d="M2 0h3v9h-3zM7 0h3v9h-3z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 12 9"><path d="M2 1h8v7h-8z"/></symbol>
+  <symbol id="i-next" viewBox="0 0 12 9"><path d="M1 0h2v1h-2zM9 0h2v9h-2zM1 1h3v1h-3zM1 2h5v1h-5zM1 3h6v1h-6zM1 4h7v1h-7zM1 5h6v1h-6zM1 6h5v1h-5zM1 7h3v1h-3zM1 8h2v1h-2z"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 12 9"><path d="M1 0h2v9h-2zM9 0h2v1h-2zM8 1h3v1h-3zM6 2h5v1h-5zM5 3h6v1h-6zM4 4h7v1h-7zM5 5h6v1h-6zM6 6h5v1h-5zM8 7h3v1h-3zM9 8h2v1h-2z"/></symbol>
+  <symbol id="i-shuffle" viewBox="0 0 12 9"><path d="M9 0h1v1h-1zM9 1h2v1h-2zM0 2h3v1h-3zM6 2h6v1h-6zM3 3h1v1h-1zM5 3h1v1h-1zM9 3h2v1h-2zM4 4h1v1h-1zM9 4h1v1h-1zM3 5h1v1h-1zM5 5h1v1h-1zM9 5h2v1h-2zM0 6h3v1h-3zM6 6h6v1h-6zM9 7h2v1h-2zM9 8h1v1h-1z"/></symbol>
+  <symbol id="i-repeat" viewBox="0 0 12 9"><path d="M8 0h1v1h-1zM8 1h2v1h-2zM2 2h9v1h-9zM1 3h1v2h-1zM8 3h2v1h-2zM3 4h1v1h-1zM8 4h1v1h-1zM10 4h1v2h-1zM2 5h2v1h-2zM1 6h9v1h-9zM2 7h2v1h-2zM3 8h1v1h-1z"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 12 9"><path d="M4 0h1v1h-1zM3 1h2v1h-2zM7 1h1v1h-1zM1 2h4v5h-4zM8 2h1v1h-1zM6 3h1v1h-1zM9 3h1v3h-1zM7 4h1v1h-1zM6 5h1v1h-1zM8 6h1v1h-1zM3 7h2v1h-2zM7 7h1v1h-1zM4 8h1v1h-1z"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 12 9"><path d="M4 0h1v1h-1zM3 1h2v1h-2zM1 2h4v5h-4zM6 2h1v1h-1zM10 2h1v1h-1zM7 3h1v1h-1zM9 3h1v1h-1zM8 4h1v1h-1zM7 5h1v1h-1zM9 5h1v1h-1zM6 6h1v1h-1zM10 6h1v1h-1zM3 7h2v1h-2zM4 8h1v1h-1z"/></symbol>
+  <symbol id="i-cassette" viewBox="0 0 12 9"><path d="M0 1h12v1h-12zM0 2h1v6h-1zM2 2h8v1h-8zM11 2h1v6h-1zM2 3h1v2h-1zM5 3h2v2h-2zM9 3h1v2h-1zM2 5h8v1h-8zM3 7h6v1h-6zM0 8h12v1h-12z"/></symbol>
+  <symbol id="i-piano" viewBox="0 0 12 9"><path d="M0 0h12v1h-12zM0 1h1v6h-1zM3 1h2v4h-2zM7 1h2v4h-2zM11 1h1v6h-1zM4 5h1v2h-1zM8 5h1v2h-1zM0 7h12v1h-12z"/></symbol>
+  <symbol id="i-din" viewBox="0 0 12 9"><path d="M3 0h5v1h-5zM2 1h3v1h-3zM6 1h3v1h-3zM1 2h2v1h-2zM4 2h3v1h-3zM8 2h2v1h-2zM1 3h9v1h-9zM1 4h1v1h-1zM3 4h5v1h-5zM9 4h1v1h-1zM1 5h9v2h-9zM2 7h3v1h-3zM6 7h3v1h-3zM3 8h2v1h-2zM6 8h2v1h-2z"/></symbol>
+  <symbol id="i-faders" viewBox="0 0 12 9"><path d="M2 0h1v2h-1zM6 0h1v4h-1zM10 0h1v3h-1zM1 2h3v2h-3zM9 3h3v2h-3zM2 4h1v4h-1zM5 4h3v2h-3zM10 5h1v3h-1zM6 6h1v2h-1z"/></symbol>
+  <symbol id="i-floppy" viewBox="0 0 12 9"><path d="M1 0h10v1h-10zM1 1h1v7h-1zM10 1h1v1h-1zM4 2h4v1h-4zM3 3h2v2h-2zM7 3h2v2h-2zM10 3h1v5h-1zM4 5h4v1h-4zM5 7h2v1h-2zM1 8h10v1h-10z"/></symbol>
+  <symbol id="i-chip" viewBox="0 0 12 9"><path d="M2 1h1v1h-1zM4 1h1v1h-1zM7 1h1v1h-1zM9 1h1v1h-1zM1 2h10v1h-10zM1 3h2v2h-2zM10 3h1v3h-1zM1 5h1v1h-1zM1 6h10v1h-10zM2 7h1v1h-1zM4 7h1v1h-1zM7 7h1v1h-1zM9 7h1v1h-1z"/></symbol>
+  <symbol id="i-cartridge" viewBox="0 0 12 9"><path d="M1 0h10v1h-10zM1 1h1v3h-1zM3 1h6v2h-6zM10 1h1v3h-1zM1 4h10v1h-10zM3 5h1v2h-1zM8 5h1v2h-1zM5 6h2v1h-2zM3 7h6v1h-6z"/></symbol>
+  <symbol id="i-aerial" viewBox="0 0 12 9"><path d="M1 0h1v1h-1zM10 0h1v1h-1zM0 1h1v3h-1zM3 1h1v1h-1zM8 1h1v1h-1zM11 1h1v3h-1zM2 2h1v1h-1zM5 2h2v5h-2zM9 2h1v1h-1zM3 3h1v1h-1zM8 3h1v1h-1zM1 4h1v1h-1zM10 4h1v1h-1zM4 7h4v1h-4z"/></symbol>
+  <symbol id="i-ready" viewBox="0 0 32 7"><path d="M0 0h4v1h-4zM6 0h5v1h-5zM13 0h3v1h-3zM18 0h4v1h-4zM24 0h1v2h-1zM28 0h1v2h-1zM0 1h1v2h-1zM4 1h1v2h-1zM6 1h1v2h-1zM12 1h1v2h-1zM16 1h1v2h-1zM18 1h1v5h-1zM22 1h1v5h-1zM25 2h1v1h-1zM27 2h1v1h-1zM0 3h4v1h-4zM6 3h4v1h-4zM12 3h5v1h-5zM26 3h1v4h-1zM0 4h1v3h-1zM2 4h1v1h-1zM6 4h1v2h-1zM12 4h1v3h-1zM16 4h1v3h-1zM3 5h1v1h-1zM30 5h2v2h-2zM4 6h1v1h-1zM6 6h5v1h-5zM18 6h4v1h-4z"/></symbol>
+</svg>
+<svg class="splat" viewBox="0 0 800 800" aria-hidden="true">
+  <path d="M810 82q2 3 1 9 0 5-3 11-2 5-3 10-1 6-2 13 0 7 2 15 2 7-6 11-7 3-10 6-3 4-5 9-2 5-5 16-3 10-10 15-7 5-13 0-6-5-14-10-7-5-12-7-6-1-12-1-6 1-14 2-8 2-11 1-3-1-10 2-7 2-14-1-7-4-10-11-3-7-6-9-2-2-8-4-7-2-23 1-16 4-16-7 0-11 0-17 1-5 0-12 0-8 1-15 0-7-6-15-6-7-12-15-6-7-12-19-6-12 7-15 12-3 26-3 14 1 16-5 2-5 11-6 9 0 15-3 6-2 11-2 5-1 10-4 5-3 9-8 3-5 3-12 0-8 6-11 6-4 12-5 6 0 16-8 10-8 14 0 4 9 9 9 5 0 11 2 5 3 10 3 4 1 11 2 7 1 14 5 8 4 12 7 4 4 6 11 1 8 1 16 0 9 1 14 1 5 1 14 0 8-1 13-1 5 2 8zM634 103q4 20-8 22-12 1-28 1-16 0-34 2-18 3-21 6-4 4-9 3-6-1-8-11-2-10 3-10 5-1 10 3 5 3 23 0 19-2 32-10 14-9 25-17 11-9 15 11zM643 154q13 13-3 24-17 11-42 40-25 28-47 55-21 27-52 56-31 28-63 57-31 28-44 37-12 9-13 9-1-1 10-12 11-11 42-39 32-28 61-59 28-31 50-57 23-26 46-57 23-30 32-48 9-18 23-6zM347 455q1 1-1 3-1 3-3 5-1 2-3 4-2 1-4 0-1-1 1-4 1-2 3-3 3-1 5-3 2-2 2-2zM308 494q1 1-1 4-3 2-4 6-2 3-5 4-2 2-4 0-3-2-1-5 1-3 5-5 3-1 7-3 3-1 3-1zM236 565q1 0-1 2-1 2-2 5-1 2-3 2-2 1-3 0-1-1 0-2 1-2 3-3 3-1 4-3 2-1 2-1zM197 604q0 0-2 4-2 4-5 8-2 3-6 5-3 2-5 0-2-2 1-4 3-3 6-5 4-3 7-6 3-3 4-2zM724 170q15 2 9 16-6 14-14 42-8 28-11 55-3 26-9 57-6 32-8 64-3 32-5 43-2 12-3 12 0-1-1-12 0-12 4-44 3-32 6-64 3-32 7-58 5-26 8-55 3-29 2-43 0-15 15-13zM682 484q1 0 1 1-1 1 0 2 0 1 0 2 0 0-1 0-1 0-2-1 0-1 1-2 0 0 0-1 1-1 1-1zM675 542q1 0 0 3 0 4 1 8 1 4 0 7-2 3-4 3-2-1-2-4-1-3 1-7 1-3 2-7 1-4 2-3zM666 614q1 0 0 2 0 1 0 3 1 2 0 3 0 2-1 2-1-1-1-2-1-2 0-3 1-2 1-3 1-2 1-2zM132 268q0 0-2 2-3 2-5 4-2 3-5 3-3-1-4-3-1-3 1-5 2-2 5-1 4 0 7 0 3-1 3 0zM463 250q6-3 10 0 5 3 7 8 2 5-1 8-4 4-10 4-6 1-8-2-3-3-3-9-1-7 5-9zM445 177q-2 5-6 5-4-1-8-3-5-3-6-8-1-4 5-9 5-4 10-2 5 2 6 7 2 6-1 10zM251 359q-1-1 1-1 1-1 2 0 1 1 0 3-1 1-2 0-1-1-1-2zM277 131q0 0-3 1-4 1-8 2-3 2-6 0-3-2-3-4 0-3 3-3 3-1 7 1 3 1 7 1 3 1 3 2zM322 400q1 1-3 5-3 3-5 9-1 6-5 8-5 1-8-2-3-3-1-8 2-4 7-6 4-3 10-4 5-2 5-2zM652 602q1-4 5-4 4-1 6 0 3 2 3 5 0 3-1 6-2 2-5 1-3-1-5-3-3-2-3-5zM354 321q-4-2-6-7-2-5 3-9 5-3 10-1 5 2 6 6 2 3 0 7-2 3-6 5-4 1-7-1zM322 268q0 3-2 4-1 2-4 2-2 0-3-2-1-2-2-4 0-3 3-5 3-2 6 0 3 2 2 5zM231 125q1-2 3-4 3-1 5 1 3 2 3 5 0 2-2 3-1 1-4 2-3 1-4-1-2-3-1-6zM396 172q1 0-6 4-6 4-12 11-5 6-12 5-7 0-9-7-3-7 3-11 5-3 13-3 8 0 15 0 8 0 8 1zM444 354q0 0-2 2-2 3-3 6-2 4-4 5-3 1-5-1-2-3-1-6 1-3 5-3 4-1 7-2 3-2 3-1z"/>
+  <path d="M659 121q0 5 2 12 2 7 8 13 7 6-8 5-15 0-18 3-3 4-7 6-3 3-1 13 3 10-8 3-12-6-14-5-1 2-5 6-3 3-7 2-5-1-8 1-4 2-8 8-3 5-10 6-6 0-10-1-5-1-12 6-8 6-5-10 4-16 0-20-3-4-5-6-2-3-3-6-1-4-1-8-1-3-2-9-2-5-3-9 0-5-2-10-1-4-2-6-1-3 1-9 1-5 3-8 2-2 4-7 3-5 8-8 5-2 8-3 2-1 4-10 3-9 5-18 3-10 11 0 8 10 13 19 4 10 7 13 2 2 6 1 4 0 9-5 5-6 7-1 2 5 6 8 4 3 6 3 2 1 5 4 3 3 7 5 4 2 10 5 6 4 8 8 1 4 1 9zM546 135q2 18-10 15-12-3-27-5-15-1-32 3-17 3-20 8-4 6-8 4-5-1-6-8-1-6 3-9 4-3 9-1 4 2 21-2 17-4 31-8 14-4 25-10 11-6 14 13zM553 160q7 10-7 14-15 4-41 16-25 13-46 27-21 15-47 33-26 17-50 38-24 20-33 27-9 6-9 6-1-1 7-9 8-9 32-29 25-19 49-39 24-20 46-33 22-14 45-30 23-16 35-24 12-8 19 3zM298 341q0 0-2 3-2 3-4 5-1 3-5 4-3 0-4-1-1-2 1-4 2-1 6-2 3-1 5-4 3-2 3-1zM243 382q0 0-2 1-1 1-2 3-1 2-2 3-2 0-3-1-1-1 0-3 1-1 3-2 2 0 3-1 2-1 3 0zM195 417q1 1-1 2-1 2-2 3-2 2-3 2-2 1-3 0 0-1 1-2 1-1 3-2 2-1 3-2 2-1 2-1zM153 450q0 0-1 1-2 1-3 3-1 2-3 2-1 1-2 0-1-1 0-3 1-1 3-2 2 0 4-1 2-1 2 0zM593 252q-4 3-8 4-4 1-8-2-4-4-5-9-1-5 5-7 5-1 11-1 6 1 8 6 2 5-3 9zM318 505q0 1-1 2-2 0-3 0-1-1 0-3 0-1 2-1 2 1 2 2zM417 221q1-3 3-6 1-3 4-2 3 1 5 3 3 3 1 6-1 3-4 4-2 1-6 0-4-2-3-5zM403 393q-2 1-4-1-2-2-1-4 2-1 4-2 3 0 3 3 0 2-2 4zM434 525q2-1 3-1 2 1 2 3 0 2-3 2-2 1-3-1-1-3 1-3zM258 368q0 0-3 3-3 2-6 5-2 4-5 6-3 1-5-1-2-3 0-6 2-3 6-4 5-1 9-2 4-2 4-1zM467 205q0 1-3 4-4 2-7 5-3 4-7 4-4 0-5-3-1-3 1-5 3-2 8-3 4-1 8-1 5-1 5-1zM480 227q1 0-2 4-3 4-6 8-2 4-6 6-3 2-6-1-3-3-1-7 2-3 7-5 4-2 9-4 5-2 5-1z"/>
+  <path d="M535 90q4 4-1 7-5 3-8 5-2 2-4 4-3 3-4 6-1 2-2 7-1 5 0 13 1 8-4 10-5 1-10-4-5-5-8-1-3 4-8 3-4 0-8-1-5-1-7-5-3-3-4-7-1-3-11 0-10 3-3-7 7-9 6-13-1-3 0-6 0-4 1-6 1-2 0-5 0-3-4-8-3-6-3-9 1-4 1-6 0-3 3-6 2-2 3-11 1-9 8-5 8 4 11 3 3-2 7-1 4 1 7 4 2 3 5 5 3 3 7 4 3 0 6 2 4 2 6 3 2 1 3 4 2 3 8 4 6 1 4 7-2 6 3 10zM462 100q3 14-7 12-9-1-21 0-12 0-26 2-15 2-18 4-3 1-6 1-4 0-5-7-1-6 2-6 3 0 7 1 4 2 18 1 15-2 26-7 11-5 20-9 8-5 10 8zM464 104q3 8-7 9-10 1-28 6-18 6-34 11-16 6-35 14-20 7-38 16-19 10-26 13-7 3-7 2-1-1 6-5 6-4 25-13 19-9 38-17 19-9 35-15 16-6 33-13 18-7 26-12 9-5 12 4zM261 188q0 0-1 1-1 0-2 1-1 0-2 1-1 0-1-1 0-1 0-1 1-1 2-1 1 0 2 0 2-1 2 0zM207 210q0 1 0 1-1 0-1 0-1 1-1 1-1 0-1 0-1-1 0-1 0-1 1-1 1 0 1 0 1 0 1 0zM157 231q1 1-1 1-1 1-3 2-1 0-2 1-2 1-2 0 0-1 1-2 1-1 2-1 2 0 4-1 1 0 1 0zM203 183q1 1 0 3-1 2-3 1-2-1-2-3 0-2 2-2 2-1 3 1zM226 285q1 1-2 3-2 3-4 6-2 3-5 5-2 2-4 0-1-2 0-4 2-3 6-5 3-1 6-3 3-2 3-2zM280 94q1 2-2 3-2 2-4-1-2-2 0-3 1-2 3-1 3 0 3 2zM352 169q0 0-6 3-6 4-12 8-5 5-11 7-5 3-7-2-2-4 2-9 5-5 12-5 8-1 15-2 7-1 7 0zM373 106q-3 1-4 0-2-2-2-4 1-2 3-3 3 0 4 3 1 2-1 4zM113 193q1-1 2 0 2 0 2 1 0 2-1 2-1 0-2-1-2 0-1-2zM194 59q-1 1-3 0-1-1 0-3 1-1 2-1 2 1 3 2 0 2-2 2zM251 101q-2 2-5 0-2-3 0-5 1-3 4-2 4 1 4 3-1 3-3 4z"/>
+  <path d="M427 139q-1 3-2 5-2 2-4 4-2 2-2 5 1 3 0 5 0 2-2 4-2 1-5 4-3 3-6 5-4 3-8 9-5 6-6-1-1-8-2-14-1-6-5-5-4 0-2-4 3-4 4-7 1-4 0-6 0-1-3-3-3-2-2-5 0-3 1-6 1-3 4-5 2-1 4-4 1-2 4-4 2-1 5 0 3 2 6 3 3 1 6 2 2 0 5 1 2 1 4 4 2 2 2 4 1 2 3 4 2 2 1 5zM388 148q3 9-3 8-6-1-14 0-8 1-16 5-8 4-9 6-1 2-3 3-2 2-3-3-2-4 0-5 1-2 3-2 3 1 11-3 8-4 15-7 6-3 11-7 5-3 8 5zM390 152q4 5-2 9-6 4-17 14-11 11-21 20-10 9-23 18-13 10-27 19-13 10-18 13-5 3-6 2 0 0 5-4 5-3 18-12 14-10 26-20 12-11 22-20 10-9 20-20 11-11 15-17 4-7 8-2zM260 260q0 0-1 1-1 1-2 2-1 1-2 2-1 0-2 0 0-1 1-2 0-1 2-1 1-1 2-2 1-1 2 0zM216 295q1 0 0 1-1 0-1 1-1 1-1 1-1 0-1 0-1 0 0-1 0 0 1-1 1 0 2-1 0-1 0 0zM102 273q0-1 1-1 1 0 1 1 0 1 0 1-1 1-2 1-1-1 0-2zM210 245q-1 3-3 2-3 0-3-3 0-2 2-3 2 0 4 1 2 1 0 3zM232 213q1 3-1 3-2 1-3 0-1-2 0-4 1-2 2-2 2 1 2 3zM287 143q2-2 5-1 2 1 2 4 0 4-2 4-3 1-5-2-1-2 0-5zM126 62q1 2 0 4 0 1-2 1-1-1-1-2 0-2 1-3 2-1 2 0zM325 251q1-1 2 0 1 1 0 2-1 1-2 1-1 0-1-1 0-2 1-2zM365 308q-2 1-3-1 0-2 1-3 1 0 3 0 1 1 1 3 0 1-2 1z"/>
+</svg>
+
+<a class="skip" href="#main">Skip to the page</a>
+
+<header class="top">
+  <a class="mark" href="#play" aria-label="QuantumSID, go to the player">
+    <svg viewBox="0 0 34 16" aria-hidden="true"><path d="M1 13V3h9v10h3V3h6v10h3V3h4v10h3V3h2v10h2"/></svg>
+    <span>QuantumSID</span>
+  </a>
+  <i class="stripes" aria-hidden="true"></i>
+  <nav aria-label="Main">
+    <a href="#play"><svg aria-hidden="true"><use href="#i-cassette"/></svg>Player</a>
+    <a href="#sounds"><svg aria-hidden="true"><use href="#i-piano"/></svg>Sounds</a>
+    <a href="#midi"><svg aria-hidden="true"><use href="#i-din"/></svg>MIDI</a>
+    <a href="#settings"><svg aria-hidden="true"><use href="#i-faders"/></svg>Settings</a>
+  </nav>
+  <ul class="lamps" aria-label="Connections">
+    <li id="lamp-module">No module</li>
+    <li id="lamp-midi">No keyboard</li>
+  </ul>
+</header>
+
+<p id="offline" class="notice" role="status" hidden>Lost the connection to the board. Trying again.</p>
+
+<div id="learn-bar" hidden>
+  <p id="learn-text" role="status"></p>
+  <button class="key" id="learn-only" hidden>Only this one</button>
+  <button class="key" id="learn-remove" hidden>Remove</button>
+  <button class="key strong" id="learn-done">Done</button>
+</div>
+
+<main id="main" tabindex="-1">
+
+<!-- Player ------------------------------------------------------------ -->
+<section id="play-screen" class="screen" aria-labelledby="now-title" hidden>
+  <div class="now">
+    <div class="now-text">
+      <h1 id="now-title">Nothing is playing</h1>
+      <p id="now-by"></p>
+      <p id="now-notice" role="status"></p>
+    </div>
+  </div>
+
+  <div class="live" role="group" aria-label="Live view of the sound chip">
+    <div class="lanes" id="lanes"></div>
+    <div class="filter">
+      <canvas id="filter-live" aria-hidden="true"></canvas>
+      <div id="ready" aria-hidden="true" hidden><svg><use href="#i-ready"/></svg><i></i></div>
+      <p id="filter-text">Filter off</p>
+    </div>
+  </div>
+
+  <div class="shelf">
+    <div class="library">
+      <div class="bar">
+        <h2><svg aria-hidden="true"><use href="#i-floppy"/></svg>Tunes</h2>
+        <p id="tune-count" class="quiet"></p>
+        <input type="search" id="search" placeholder="Search title, author or year" aria-label="Search tunes" autocomplete="off">
+        <button class="key strong" id="add">Add tunes</button>
+        <input type="file" id="files" accept=".sid,.psid" multiple hidden>
+      </div>
+      <div id="selection" class="bar picked" hidden>
+        <p id="picked-count"></p>
+        <button class="key" data-pick="up">Move up</button>
+        <button class="key" data-pick="down">Move down</button>
+        <button class="key" data-pick="rename">Rename</button>
+        <button class="key" data-pick="delete">Delete</button>
+        <button class="key" data-pick="clear">Clear selection</button>
+      </div>
+      <div id="uploads" role="status" hidden></div>
+      <div id="library-problem" class="problem" hidden></div>
+      <table id="tunes">
+        <thead><tr>
+          <th class="c-pick"><input type="checkbox" id="pick-all" aria-label="Select every tune shown"></th>
+          <th>Title</th><th>Author</th><th>Released</th><th class="num">Songs</th><th>Chip</th><th>Clock</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+      <div id="empty" class="empty" hidden>
+        <p>No tunes yet. Drop .sid files anywhere on this page, or use Add tunes.</p>
+        <button class="key" id="demo">Play the built-in demo</button>
+      </div>
+      <p id="no-match" class="empty" hidden>No tune matches that search.</p>
+    </div>
+
+    <details class="chip" id="chip" open>
+      <summary>Sound chip and playlist settings</summary>
+      <h2>Sound chip</h2>
+      <svg class="dip" viewBox="0 0 268 88" role="img" aria-labelledby="chip-mark">
+        <path d="M12 9H256M12 79H256"/>
+        <rect x="1.5" y="15.5" width="265" height="57" rx="2"/>
+        <path class="notch" d="M1.5 35a9 9 0 0 1 0 18z"/><circle cx="16" cy="62" r="2.5"/>
+        <text id="chip-mark" x="138" y="52">QSID 6581</text>
+      </svg>
+      <fieldset class="choice" data-setting="chip" data-map="chip">
+        <legend>Model</legend>
+        <label><input type="radio" name="chip" value="0"><span>From tune</span></label>
+        <label><input type="radio" name="chip" value="1"><span>6581</span></label>
+        <label><input type="radio" name="chip" value="2"><span>8580</span></label>
+      </fieldset>
+      <div class="field" data-slider="curve" data-label="6581 filter curve" data-map="curve"></div>
+      <label class="check"><input type="checkbox" data-setting="digiboost"><span>Louder samples on the 8580</span></label>
+      <h2>Playlist</h2>
+      <label class="check"><input type="checkbox" data-setting="autonext"><span>Go on to the next tune</span></label>
+      <div class="pair">
+        <label for="songlength">After</label>
+        <input type="text" id="songlength" inputmode="numeric" size="5" aria-describedby="songlength-help">
+        <span id="songlength-help" class="quiet">min:sec</span>
+      </div>
+      <div class="pair">
+        <label for="sort">Sort the list by</label>
+        <select id="sort">
+          <option value="">Choose</option><option value="title">Title</option>
+          <option value="author">Author</option><option value="year">Year</option>
+          <option value="name">File name</option>
+        </select>
+      </div>
+    </details>
+  </div>
+</section>
+
+<!-- Sounds ------------------------------------------------------------ -->
+<section id="sounds-screen" class="screen" aria-labelledby="sounds-title" hidden>
+  <div class="patch">
+    <div class="patch-pick">
+      <h1 id="sounds-title">Sound</h1>
+      <div class="chooser">
+        <select id="preset-group" aria-label="Kind of sound"></select>
+        <button class="key" id="preset-prev" aria-label="Previous sound" data-map="previoussound"><svg><use href="#i-prev"/></svg></button>
+        <span data-map="sound"><select id="preset" aria-labelledby="sounds-title"></select></span>
+        <button class="key" id="preset-next" aria-label="Next sound" data-map="nextsound"><svg><use href="#i-next"/></svg></button>
+      </div>
+      <p id="patch-state" class="quiet" role="status"></p>
+      <p id="patch-problem" class="problem" role="status" hidden></p>
+    </div>
+    <div class="patch-do">
+      <button class="key strong" id="p-save">Save</button>
+      <button class="key" id="p-saveas">Save as</button>
+      <button class="key" id="p-copy">Duplicate</button>
+      <button class="key" id="p-rename">Rename</button>
+      <button class="key" id="p-delete">Delete</button>
+      <button class="key" id="p-export">Export</button>
+      <button class="key" id="p-import">Import</button>
+      <input type="file" id="p-file" accept=".json,application/json" hidden>
+    </div>
+  </div>
+
+  <div class="setup">
+    <fieldset class="choice" id="setup-mode">
+      <legend>Keyboard plays</legend>
+      <label><input type="radio" name="mode" value="single"><span>One sound</span></label>
+      <label><input type="radio" name="mode" value="split"><span>Three, split by key</span></label>
+      <label><input type="radio" name="mode" value="channels"><span>Three, by MIDI channel</span></label>
+    </fieldset>
+    <fieldset class="choice" id="setup-voices">
+      <legend>Voices this sound may take</legend>
+      <label><input type="radio" name="voices" value="1"><span>1</span></label>
+      <label><input type="radio" name="voices" value="2"><span>2</span></label>
+      <label><input type="radio" name="voices" value="3"><span>3</span></label>
+    </fieldset>
+    <div class="pair" id="setup-split" hidden>
+      <label for="split-2">Part 2 from</label><select id="split-2"></select>
+      <label for="split-3">Part 3 from</label><select id="split-3"></select>
+    </div>
+    <div class="pair" id="setup-channel" hidden>
+      <label for="part-channel">MIDI channel</label><select id="part-channel"></select>
+    </div>
+    <div class="pair" id="setup-transpose" hidden>
+      <label for="part-transpose">Transpose</label><select id="part-transpose"></select>
+    </div>
+    <label class="check" id="setup-on" data-map="part" hidden><input type="checkbox" id="part-on"><span>This part plays</span></label>
+    <button class="key learn-key" aria-pressed="false">Learn knobs</button>
+    <div id="part-tabs" role="tablist" aria-label="Part to edit" hidden></div>
+  </div>
+
+  <div id="editor" aria-label="Sound editor"></div>
+</section>
+
+<!-- MIDI -------------------------------------------------------------- -->
+<section id="midi-screen" class="screen" aria-labelledby="midi-title" hidden>
+  <div class="device">
+    <h1 id="midi-title">No keyboard connected</h1>
+    <p id="midi-help"></p>
+  </div>
+  <div class="profile">
+    <div class="pair">
+      <label for="profile">Profile</label>
+      <select id="profile"></select>
+      <button class="key" data-profile="rename">Rename</button>
+      <button class="key" data-profile="duplicate">Duplicate</button>
+      <button class="key" data-profile="copy">Copy to</button>
+      <button class="key" data-profile="reset">Reset</button>
+      <button class="key" data-profile="delete">Delete</button>
+      <button class="key" data-profile="export">Export</button>
+      <button class="key" data-profile="import">Import</button>
+      <input type="file" id="profile-file" accept=".json,application/json" hidden>
+    </div>
+    <p id="profile-problem" class="problem" role="status" hidden></p>
+    <p class="quiet">A profile holds what the knobs do, the sounds, the split, the channel and the transpose. It saves itself and comes back when this keyboard is plugged in.</p>
+  </div>
+  <div class="columns maps-first">
+    <div>
+      <div class="bar">
+        <h2>Knobs, buttons and pads</h2>
+        <button class="key strong learn-key" aria-pressed="false">Learn knobs</button>
+        <button class="key" id="map-add">Add by hand</button>
+      </div>
+      <ul id="maps" class="rows"></ul>
+      <p id="maps-empty" class="quiet" hidden>Nothing is set. Press Learn knobs to begin.</p>
+    </div>
+    <div>
+      <h2>Playing</h2>
+      <div class="pair">
+        <label for="midichannel">Listen to</label>
+        <select id="midichannel"></select>
+      </div>
+      <div class="field" data-slider="transpose" data-label="Transpose" data-map="transpose"></div>
+      <div class="pair">
+        <button class="key" id="kb-down" data-map="octavedown">Octave down</button>
+        <button class="key" id="kb-up" data-map="octaveup">Octave up</button>
+        <button class="key strong" id="panic" data-map="panic">Stop all sound</button>
+      </div>
+      <div class="bar"><h2>Incoming</h2><button class="key" id="monitor-clear">Clear</button></div>
+      <p id="monitor-empty" class="quiet">Play a key to see it here.</p>
+      <ol id="monitor" class="rows" aria-label="Messages received, newest first"></ol>
+      <div id="others-box" hidden>
+        <h2>Other keyboards</h2>
+        <ul id="others" class="rows"></ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Settings ---------------------------------------------------------- -->
+<section id="settings-screen" class="screen" aria-labelledby="settings-title" hidden>
+  <h1 id="settings-title">Settings</h1>
+  <div class="columns">
+    <div>
+      <h2><svg aria-hidden="true"><use href="#i-aerial"/></svg>Wi-Fi</h2>
+      <p id="wifi-now"></p>
+      <p id="wifi-problem" class="problem" role="status" hidden></p>
+      <div class="bar">
+        <button class="key" id="wifi-scan">Look for networks</button>
+        <button class="key" id="wifi-forget">Forget this network</button>
+      </div>
+      <ul id="networks" class="rows"></ul>
+      <form id="join" hidden>
+        <h3>Join <span id="join-name"></span></h3>
+        <label for="join-pass">Password</label>
+        <input type="password" id="join-pass" autocomplete="off" maxlength="64">
+        <label class="check"><input type="checkbox" id="join-show"><span>Show password</span></label>
+        <button class="key strong">Join</button>
+      </form>
+    </div>
+    <div>
+      <h2><svg aria-hidden="true"><use href="#i-chip"/></svg>Sound module</h2>
+      <dl id="module-facts"></dl>
+      <h2><svg aria-hidden="true"><use href="#i-floppy"/></svg>Storage</h2>
+      <p id="storage-text"></p>
+      <div class="meter" aria-hidden="true"><i id="storage-fill"></i></div>
+      <h2><svg aria-hidden="true"><use href="#i-cartridge"/></svg>Firmware of this board</h2>
+      <p>Version <span id="version"></span></p>
+      <button class="key" id="update">Install an update</button>
+      <p class="quiet">Anyone on the same network can install firmware.</p>
+      <input type="file" id="update-file" accept=".bin" hidden>
+      <p id="update-text" role="status"></p>
+    </div>
+  </div>
+</section>
+</main>
+
+<!-- Keys, shown under Sounds ------------------------------------------ -->
+<div id="keys" hidden>
+  <div class="keys-tools">
+    <button class="key" id="oct-down" aria-label="One octave lower">Lower</button>
+    <span id="oct-text" role="status"></span>
+    <button class="key" id="oct-up" aria-label="One octave higher">Higher</button>
+    <button class="key" id="keys-fold" aria-expanded="true" aria-controls="piano">Hide keys</button>
+    <p class="quiet">Play with the mouse, touch, or the keys A to L on your computer</p>
+  </div>
+  <div id="piano" role="group" aria-label="Piano keys"></div>
+</div>
+
+<footer class="deck" aria-label="Playback controls">
+  <div class="buttons">
+    <button class="key" id="prev" aria-label="Previous tune" data-map="previoustune"><svg><use href="#i-prev"/></svg></button>
+    <button class="key strong" id="toggle" aria-label="Play" data-map="play"><svg><use id="toggle-icon" href="#i-play"/></svg></button>
+    <button class="key" id="stop" aria-label="Stop" data-map="stop"><svg><use href="#i-stop"/></svg></button>
+    <button class="key" id="next" aria-label="Next tune" data-map="nexttune"><svg><use href="#i-next"/></svg></button>
+  </div>
+  <div id="counter" role="img"><i><span>0</span></i><i><span>0</span></i><b></b><i><span>0</span></i><i><span>0</span></i></div>
+  <div class="track">
+    <p><b id="deck-title">Nothing is playing</b> <span id="deck-time"></span></p>
+    <div class="raster" aria-hidden="true"><i id="progress"></i></div>
+  </div>
+  <div class="songs" data-map="nextsong">
+    <label for="song">Song</label>
+    <select id="song"></select>
+  </div>
+  <div class="modes">
+    <button class="key" id="shuffle" aria-pressed="false" aria-label="Shuffle"><svg><use href="#i-shuffle"/></svg></button>
+    <button class="key" id="repeat" aria-label="Repeat: whole list"><svg><use href="#i-repeat"/></svg><span id="repeat-one" hidden>1</span></button>
+  </div>
+  <label class="volume" data-map="volume"><svg aria-hidden="true"><use href="#i-sound"/></svg><span class="sr">Volume</span>
+    <input type="range" id="volume" min="0" max="255"></label>
+</footer>
+
+<div id="drop" hidden><p>Drop .sid files to add them</p></div>
+
+<dialog id="ask">
+  <form method="dialog">
+    <h2 id="ask-title"></h2>
+    <p id="ask-text"></p>
+    <input type="text" id="ask-input" hidden autocomplete="off">
+    <select id="ask-choice" aria-labelledby="ask-title" hidden></select>
+    <div class="bar">
+      <button class="key" value="no" formnovalidate>Cancel</button>
+      <button class="key strong" id="ask-yes" value="yes">OK</button>
+    </div>
+  </form>
+</dialog>
+<p id="toast" role="status"></p>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,72 @@
+/*
+ * midi.h
+ * Description: takes MIDI from the keyboard and the web pages, applies channel, transpose and
+ *              what the controls are tied to, and passes it to the module
+ * Status: complete, tested on a PC by tests/midi_test.cpp, not yet run against a module
+ * Required: mapping.h, link.h, sound.h, player.h, cJSON
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "mapping.h"
+#include "util.h"
+
+struct cJSON;
+
+namespace midi {
+
+// Who sends: the USB keyboard, or 1 and up for an open page. Each has its own held keys.
+constexpr int kKeyboard = 0;
+constexpr int kMaxPages = 6;
+constexpr int kNobody = -1;
+
+// One received message as the page's monitor shows it
+struct Event {
+    uint8_t source, status, data1, data2;  // source 0 is the keyboard, 1 a page
+};
+
+void start();  // with the standard controls
+void tick();   // housekeeping task
+
+// From the USB task or the web server task. t0 is the time the message arrived, used for the
+// latency figure.
+void input(int who, const uint8_t *msg, int len, int64_t t0);
+
+// Ends every note `who` still holds, for an unplugged keyboard or a closed page. For the
+// keyboard also every wheel, pedal and the pressure. Learning ends too when the keyboard
+// goes, or the page that asked for it.
+void release(int who);
+
+void panic();  // silence, and forget every held key
+bool quiet();  // no key of the keyboard is down and nothing has moved for a second
+
+size_t drain(Event *out, size_t max);  // monitor, called by the web task only
+
+// The list of controls -------------------------------------------------------
+
+void use(const mapping::Map *maps, int count);
+int snapshot(mapping::Map out[mapping::kMaxMaps]);
+bool take_dirty();     // true once after the list changed
+uint32_t serial();     // goes up when the page has to ask for the list again
+void list_changed();   // the same for a change in the list of profiles
+
+// What /api/midi takes, apart from profiles. Returns null, or what is wrong in words.
+// page: who asks, 1 and up. Learning for kNobody ends with whichever page closes first.
+const char *action(const cJSON *body, int page = kNobody);
+bool takes(const char *what);  // whether action() knows this one
+void to_json(Json &j, const char *key);
+
+// For the sound task ------------------------------------------------------------
+
+int take(mapping::Job *out, int max);
+void settle(const mapping::Job *jobs, int count);
+void lift(int part, bool single, qsid::Instrument &instrument);
+void parts(uint16_t channels);  // see Mapper::parts()
+void part_on(int channel);      // the module has just switched on a part, 0 if it hears every channel
+
+}  // namespace midi

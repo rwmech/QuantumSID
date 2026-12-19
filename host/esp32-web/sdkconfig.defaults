@@ -1,0 +1,58 @@
+# sdkconfig.defaults
+# Description: ESP-IDF options that differ from the defaults, with the reason for each
+# Status: complete
+# Required: ESP-IDF 5.4.0
+# Copyright (C) 2026 Robert Mech
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+CONFIG_IDF_TARGET="esp32s3"
+
+# Board: 16 MB flash, 8 MB octal PSRAM
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+
+# Run code from PSRAM. Flash writes then no longer stop both cores, so a key press
+# still reaches the module while a tune is being saved.
+CONFIG_SPIRAM_XIP_FROM_PSRAM=y
+CONFIG_UART_ISR_IN_IRAM=y
+
+# The USB port is the MIDI host, so the console must not claim its pins
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+
+# USB host: audio plus MIDI devices can have long descriptors, and the MIDI part
+# can sit in a configuration other than the first
+CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE=2048
+CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK=y
+# External hub support is off, see host/esp32-web/README.md
+# CONFIG_USB_HOST_HUBS_SUPPORTED is not set
+
+# 1 ms tick for the MIDI and link timing
+CONFIG_FREERTOS_HZ=1000
+
+# The main task mounts the file system and reads the library
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+
+# Web server
+CONFIG_HTTPD_WS_SUPPORT=y
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=2048
+CONFIG_HTTPD_MAX_URI_LEN=1024
+CONFIG_LWIP_MAX_SOCKETS=20
+CONFIG_LWIP_LOCAL_HOSTNAME="quantumsid"
+
+# Updates: a new image that does not start is rolled back
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# Tune files are stored as id plus name, up to 120 bytes
+CONFIG_LITTLEFS_OBJ_NAME_LEN=160
+CONFIG_LITTLEFS_MAX_PARTITIONS=1
+
+# Not used here: no outgoing TLS
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=n

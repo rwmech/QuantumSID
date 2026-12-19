@@ -1,0 +1,38 @@
+/*
+ * wifi.h
+ * Description: own hotspot on first start, joins a home network from the page, hotspot returns on failure
+ * Status: complete, not yet run on hardware
+ * Required: ESP-IDF 5.4 (esp_wifi, nvs_flash)
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#pragma once
+
+#include <string>
+
+#include "util.h"
+
+namespace wifi {
+
+constexpr const char *kHostName = "quantumsid";
+
+void start();
+void tick();  // housekeeping task, a few times a second
+bool reachable();  // the hotspot is up, or the home network has given an address
+
+void scan();  // starts a scan, results appear in to_json()
+bool join(const std::string &ssid, const std::string &password);
+void forget();
+
+// Passwords are never part of this
+void to_json(Json &j, const char *key, bool with_networks);
+
+// Addresses for the name service: IPv4 and mask in network byte order, 0 if down
+struct Address {
+    uint32_t ip, mask;
+};
+Address hotspot_address();
+Address home_address();
+
+}  // namespace wifi

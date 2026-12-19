@@ -1,0 +1,217 @@
+# run.py
+# Description: builds and runs the PC tests of the web player, or proves that they can fail
+# Status: complete, add a line to BUGS with every new test
+# Required: Python 3.7 or later, a C++17 g++, and cJSON from ESP-IDF, found where PlatformIO put it
+# Usage: python tests/run.py [--bugs] [--cxx g++] [--cjson folder] [name filter]
+#
+# --bugs plants one bug at a time in a copy and checks that the named test goes red. Nothing
+# in the source tree is changed. Work files go to .pio/tests.
+#
+# Copyright (C) 2026 Robert Mech
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+import argparse
+import glob
+import os
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROJECT = os.path.dirname(HERE)
+TOP = os.path.dirname(os.path.dirname(PROJECT))
+WORK = os.path.join(PROJECT, ".pio", "tests")
+MAIN = os.path.join(PROJECT, "main")
+SOURCES = ["mapping.cpp", "midi.cpp", "profile.cpp", "text.cpp"]
+# A second program for this test, with more of the board in it and files in memory
+BOARD_TEST = "board_test.cpp"
+BOARD_SOURCES = SOURCES + ["profiles.cpp", "sound.cpp", "storage.cpp"]
+FLAGS = ["-std=c++17", "-O1"]
+
+# (test that must fail, file in main/, original text, text with the bug)
+BUGS = [
+    ("wire_counts_everything_that_waits", "timing.h", "free_at_ = std::max(free_at_, now) +", "free_at_ = now +"),
+    ("wire_stays_bounded_in_a_flood", "timing.h", "if (waiting(now) > ahead)", "if (false)"),
+    ("one_byte_now_and_then_is_not_enough", "timing.h", "return now < until_;", "return true;"),
+    ("a_header_that_drips_ends_too", "timing.h", "void arrived(int64_t now) { last_ = now; }", "void arrived(int64_t) {}"),
+    ("normal_requests_have_the_time_they_need", "timing.h", "|| now - last_ > kPause", ""),
+    ("a_firmware_is_kept_once_it_has_proven_itself", "timing.h", "done_ || !reachable ||", "done_ ||"),
+    ("a_new_firmware_gets_no_mark_from_the_old_one", "timing.h", "void replaced() { done_ = true; }", "void replaced() {}"),
+    ("stored_order_is_used", "order.h", "std::sort(rank.begin(), rank.end());", ""),
+    ("order_with_gaps_and_repeats", "order.h", "uint64_t(1) << 32 | ids[i]", "0"),
+    ("order_of_2000_tunes_is_cheap", "order.h", "            from[at] = static_cast<uint16_t>(at);\n            at = next;",
+     "            for (size_t k = 0; k < n; k++) list[at] = list[next];\n            from[at] = static_cast<uint16_t>(at);\n"
+     "            at = next;"),
+    ("a_key_takes_no_lock", "midi.cpp", "g_mapper.listens(status, d1) && feed(", "feed("),
+    ("pedal_ends_when_the_channel_changes", "midi.cpp", "        g_only = only;\n        let_go(kKeyboard);", "        g_only = only;"),
+    ("a_removed_keyboard_leaves_nothing_on", "midi.cpp", "    if (who == kKeyboard) {\n        Guard g(g_lock);\n        g_mapper.rest(g_out);\n    }", ""),
+    ("two_keys_on_one_note", "midi.cpp", "    if (n <= 1) {", "    {"),
+    ("the_end_matches_after_a_transpose", "midi.cpp", "end(channel, held, kind == 0x80 ? d2 : 0, t0, Hurry::Key);",
+     "end(channel, d1 + settings::get(Set::Transpose), 0, t0, Hurry::Key);"),
+    ("pedal_let_go_while_learning", "mapping.cpp", "if (slot_[i].down && slot_[i].map.source == s", "if (false && slot_[i].map.source == s"),
+    ("a_full_list_says_so", "mapping.cpp", "    if (left >= kMaxMaps) {\n        return Added::Full;", "    if (left >= kMaxMaps) {\n        return Added::Ok;"),
+    ("closing_one_page_leaves_the_other", "midi.cpp", "} else if (who <= kMaxPages && (g_page_held[who - 1][channel][n / 8] >> n % 8 & 1)) {",
+     "} else if (g_sounding[channel][n]) {"),
+    ("a_tied_pad_is_not_played", "midi.cpp", "    if (used || !heard) {", "    if (!heard) {"),
+    ("untied_controllers_stay_here", "midi.cpp", "kind == 0xb0 && (d1 == 120 || d1 == 123)", "kind == 0xb0"),
+    ("panic_from_a_button", "midi.cpp", "        case Target::Panic: panic(); break;\n", ""),
+    ("learning_ends_by_itself", "midi.cpp", "> g_learn_until) {\n        g_mapper.stop_learning();", "> g_learn_until) {"),
+    ("learning_ends_with_the_keyboard", "midi.cpp", "(who == kKeyboard || who == g_learner", "(who == g_learner"),
+    ("learning_ends_with_the_page_that_asked", "midi.cpp", "who == kKeyboard || who == g_learner ||", "who == kKeyboard ||"),
+    ("learning_ends_with_the_page_that_asked", "midi.cpp", "|| g_learner == kNobody)", ")"),
+    ("learning_goes_on_after_a_change_of_channel", "midi.cpp", "        let_go(kKeyboard);\n    }\n    const bool heard",
+     "        release(kKeyboard);\n    }\n    const bool heard"),
+    ("the_page_never_holds_up_a_knob", "midi.cpp", "    {\n        Guard g(g_lock);\n        now = {", "    Guard g(g_lock);\n    {\n        now = {"),
+    ("quiet_waits_for_the_player", "midi.cpp", "            if (note != kNone) {\n                return false;", "            if (note != kNone) {\n                return true;"),
+    ("requests_with_nonsense", "midi.cpp", "!whole(body, \"index\", 0, g_mapper.count() - 1, index)", "!whole(body, \"index\", -1, g_mapper.count() - 1, index)"),
+    ("only_this_one", "midi.cpp", "if (i != index && mapping::same_source", "if (mapping::same_source"),
+    ("standard_profile", "mapping.cpp", "v - d.low);", "v);"),
+    ("listens_only_to_what_it_uses", "mapping.cpp", "return keys_[number / 32] >> number % 32 & 1;", "return true;"),
+    ("wheel_and_touch_add_up_and_come_back", "mapping.cpp", "            v += slot_[i].amount;", "            v = slot_[i].amount;"),
+    ("per_key_touch_counts_the_hardest", "mapping.cpp", "    } else if (old == top_[channel]) {", "    } else if (false) {"),
+    ("additions_never_reach_the_sound", "mapping.cpp", "    if (adds(m)) {\n        s.amount =", "    if (false) {\n        s.amount ="),
+    ("soft_takeover", "mapping.cpp", "if (taken_ && current != wrote_)", "if (false)"),
+    ("takeover_outside_the_range", "mapping.cpp", "std::clamp<int>(current, m.low, m.high)", "current"),
+    ("ranges", "mapping.cpp", "        pos = kFull - pos;", ""),
+    ("buttons", "mapping.cpp", "const bool pressed = down && changed;", "const bool pressed = down;"),
+    ("one_source_many_targets", "mapping.cpp", "if (per_source >= kMaxPerSource) {\n        return Added::TooMany;\n    }\n    for",
+     "for"),
+    ("newest_position_wins_for_the_sound_task", "mapping.cpp", "            s.pos = static_cast<int16_t>(pos);",
+     "            if (!s.fresh) s.pos = static_cast<int16_t>(pos);"),
+    ("full_is_said", "mapping.cpp", "    if (left >= kMaxMaps) {\n        return Added::Full;", "    if (left >= kMaxMaps) {\n        return Added::Ok;"),
+    ("learn_a_knob", "mapping.cpp", "same_source(old, m) && (old.flags & kStandard)", "false"),
+    ("learn_a_button_and_a_pad", "mapping.cpp", "m.mode = button ? Mode::Toggle : Mode::Knob;", "m.mode = Mode::Knob;"),
+    ("learn_aftertouch_and_bend", "mapping.cpp", "pos < kTouchToLearn * (kFull / 127)", "false"),
+    ("learning_does_not_swallow_a_pedal_release", "mapping.cpp", "        if (pos == 0) {", "        if (false) {"),
+    ("unplugging_puts_everything_back", "mapping.cpp", "                base[c] = info(t).rest;\n", ""),
+    ("removing_a_map_puts_it_back", "mapping.cpp", "    quiet(i, out);\n    for (int k = i;", "    for (int k = i;"),
+    ("own_channel_ignores_the_filter", "mapping.cpp", "(m.channel ? m.channel == channel + 1 : heard)", "heard"),
+    ("a_pad_on_its_own_channel_reaches_the_parts", "mapping.cpp", "const bool to_all = strays(t, channel);", "const bool to_all = false;"),
+    ("a_pad_on_its_own_channel_reaches_the_parts", "mapping.cpp", "            v += base[c] - d.rest;", ""),
+    ("a_part_gets_everything_again", "mapping.cpp", "t == Target::KeyVolume ? last_[d] : to", "to"),
+    ("clean_refuses_nonsense", "mapping.cpp", "if (m.low < r.low || m.high > r.high || m.low >= m.high)", "if (false)"),
+    ("survives_any_stream", "mapping.cpp", "    if (i < 0 || i >= count_) {\n        return false;", "    if (i < 0) {\n        return false;"),
+    ("defaults_are_clean", "profile.cpp", "    s.voices = 3;\n", ""),
+    ("a_renamed_sound_is_found_again", "profile.cpp", "i < n && print; i++", "false; i++"),
+    ("devices", "profile.cpp", "p.vendor != vendor || p.product != product", "p.vendor != vendor"),
+    ("maps_go_out_and_come_back", "profile.cpp", "j.num(\"sound\", m.sound).num(\"print\", m.print);", "j.num(\"sound\", m.sound);"),
+    ("hostile_maps", "profile.cpp", "!(v->valuedouble >= min && v->valuedouble <= max)", "false"),
+    ("hostile_files", "profile.cpp", "if (p.count >= mapping::kMaxMaps) {", "if (p.count > mapping::kMaxMaps) {"),
+    ("damaged_storage", "profile.cpp", "        qsid::clamp_instrument(sound);\n        p.play.edited[i] =", "        p.play.edited[i] ="),
+    ("profiles_load_in_order_on_a_small_stack", "profiles.cpp", "    std::sort(ids.begin(), ids.end());\n", ""),
+    ("profiles_load_in_order_on_a_small_stack", "profiles.cpp", "        p.id = id;\n        g_count++;\n    }\n",
+     "        p.id = id;\n        g_count++;\n    }\n"
+     "    std::sort(g_list, g_list + g_count, [](const Profile &a, const Profile &b) { return a.id < b.id; });\n"),
+    ("a_part_that_comes_on_has_what_it_missed", "sound.cpp", "                    midi::part_on(blob.channel);\n", ""),
+    ("a_learned_pad_holds_the_notes_of_every_part", "sound.cpp", "    midi::parts(channels);\n", ""),
+    ("nothing_is_written_while_the_storage_is_erased", "storage.cpp", "{\n    Guard g(g_lock);\n    return g_ok && write_file_atomic",
+     "{\n    return g_ok && write_file_atomic"),
+    ("nothing_is_written_while_the_storage_is_erased", "profiles.cpp", "storage::save(", "write_file_atomic("),
+    ("sound_buttons_from_another_board", "profiles.cpp", "sound::refer(p.maps[i], true);", "sound::refer(p.maps[i]);"),
+    ("sound_buttons_from_another_board", "sound.cpp", " || (m.sound < 0 && !m.print)) {", ") {"),
+    ("a_profile_that_is_not_saved_is_told", "profiles.cpp", "        g_unsaved = unsaved;\n        midi::list_changed();\n", ""),
+]
+
+
+def find_cjson():
+    home = os.path.expanduser("~").replace("\\", "/")
+    found = glob.glob(home + "/.platformio/packages/framework-espidf*/components/json/cJSON")
+    return found[0] if found else ""
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--cxx", default="g++")
+    parser.add_argument("--cjson", default=find_cjson())
+    parser.add_argument("--bugs", action="store_true")
+    parser.add_argument("filter", nargs="?", default="")
+    args = parser.parse_args()
+    if not os.path.isfile(os.path.join(args.cjson, "cJSON.c")):
+        sys.exit("cJSON.c not found, name its folder with --cjson")
+    os.makedirs(WORK, exist_ok=True)
+
+    def run(command):
+        done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+        return done.returncode, done.stdout
+
+    def build(source, name, first=(), warn=True, board=False):
+        """Compiles one file. `first` are folders searched before main/."""
+        out = os.path.join(WORK, name + ".o")
+        folders = list(first) + [MAIN, os.path.join(HERE, "stub"), os.path.join(TOP, "common"),
+                                 os.path.join(TOP, "tests"), args.cjson]
+        language = ["-x", "c", "-w"] if source.endswith(".c") else FLAGS + (["-Wall", "-Wextra"] if warn else ["-w"])
+        if board:
+            language += ["-include", os.path.join(HERE, "stub", "fake_files.h")]
+        code, text = run([args.cxx] + language + ["-I" + f for f in folders] + ["-c", source, "-o", out])
+        if code or text:
+            print(text)
+        return None if code else out
+
+    def link(objects, name):
+        exe = os.path.join(WORK, name + ".exe")
+        code, text = run([args.cxx, "-static"] + objects + ["-o", exe])
+        if code:
+            sys.exit(text)
+        return exe
+
+    def has_test(path, name):
+        with open(path, encoding="utf-8") as f:
+            return "TEST(%s)" % name in f.read()
+
+    fixed = [os.path.join(args.cjson, "cJSON.c"), os.path.join(TOP, "tests", "main.cpp")]
+    fixed += sorted(glob.glob(os.path.join(TOP, "common", "*.cpp")))
+    shared = {f: build(f, os.path.basename(f)) for f in fixed}
+    all_tests = sorted(glob.glob(os.path.join(HERE, "*_test.cpp")))
+    programs = []
+    for name, board, sources, test_files in (
+            ("tests", False, SOURCES, [f for f in all_tests if os.path.basename(f) != BOARD_TEST]),
+            ("board", True, BOARD_SOURCES, [os.path.join(HERE, BOARD_TEST)])):
+        objects = dict(shared)
+        for f in [os.path.join(MAIN, s) for s in sources] + test_files:
+            objects[f] = build(f, name + "_" + os.path.basename(f), board=board)
+        if None in objects.values():
+            return 1
+        programs.append((link(list(objects.values()), name), board, objects, test_files))
+    if not args.bugs:
+        results = [run([p[0]] + ([args.filter] if args.filter else [])) for p in programs]
+        print("\n".join(text.rstrip() for _, text in results if not args.filter or not text.startswith("0 tests")))
+        # With a filter it is enough that one of the programs has such a test
+        failed = [code for code, text in results if code and not (args.filter and text.startswith("0 tests"))]
+        return 1 if failed or all(code for code, _ in results) else 0
+
+    missed = tried = 0
+    for number, (test, name, original, bug) in enumerate(BUGS):
+        if args.filter not in test and args.filter not in name:
+            continue
+        tried += 1
+        exe, board, objects, test_files = next(p for p in programs if any(has_test(f, test) for f in p[3]))
+        code, text = run([exe, test])
+        if code:
+            sys.exit("%s must pass without a bug first:\n%s" % (test, text))
+        with open(os.path.join(MAIN, name), encoding="utf-8") as f:
+            source = f.read()
+        if source.count(original) != 1:
+            sys.exit("bug %d (%s): found %d times in %s: %s" % (number, test, source.count(original), name, original))
+        folder = os.path.join(WORK, "bug")
+        os.makedirs(folder, exist_ok=True)
+        for old in glob.glob(os.path.join(folder, "*")):
+            os.remove(old)
+        planted = os.path.join(folder, name)
+        with open(planted, "w", encoding="utf-8") as f:
+            f.write(source.replace(original, bug))
+        swapped = dict(objects)
+        # A changed header is found before the one in main/ by the tests, which name it alone
+        touched = test_files if name.endswith(".h") else [os.path.join(MAIN, name)]
+        for f in touched:
+            swapped[f] = build(planted if f not in test_files else f, "bug_" + os.path.basename(f), [folder], False, board)
+        if None in swapped.values():
+            sys.exit("bug %d (%s) does not build" % (number, test))
+        code, text = run([link(list(swapped.values()), "bug%d" % number), test])
+        os.remove(os.path.join(WORK, "bug%d.exe" % number))
+        missed += code == 0
+        print("%s  %s: %s" % ("caught" if code else "MISSED", test, original.strip().splitlines()[0][:70]))
+    print("%d bugs planted, %d caught, %d missed" % (tried, tried - missed, missed))
+    return 1 if missed or not tried else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

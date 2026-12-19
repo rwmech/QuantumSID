@@ -1,0 +1,647 @@
+/*
+ * mapping_test.cpp
+ * Description: PC tests for mapping.cpp: what knobs, pads, wheels and aftertouch do
+ * Status: complete
+ * Required: tests/test.h and tests/main.cpp from the top of the repo, common/
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include "mapping.h"
+
+#include <string.h>
+
+#include <string>
+#include <vector>
+
+#include "test.h"
+
+using namespace mapping;
+
+namespace {
+
+struct Log : Out {
+    struct Msg {
+        int status, d1, d2;
+    };
+    std::vector<Msg> sent;
+    std::vector<Target> pressed;
+    int value[4] = {128, 0, 0, 0};  // volume, chip, curve, transpose
+    int sets = 0;
+    int raised[4] = {};  // Field of part 0 to 2, Volume
+    int laters = 0;
+
+    static int index(Target t) { return static_cast<int>(t) - static_cast<int>(Target::Volume); }
+    void module(uint8_t s, uint8_t a, uint8_t b) override { sent.push_back({s, a, b}); }
+    int get(Target t) override { return value[index(t)]; }
+    void set(Target t, int v) override
+    {
+        value[index(t)] = v;
+        sets++;
+    }
+    void lifted(Target t, int part, int total) override { raised[t == Target::Volume ? 3 : part] = total; }
+    void press(const Map &m) override { pressed.push_back(m.target); }
+    void later() override { laters++; }
+
+    bool last(int s, int a, int b) const
+    {
+        return !sent.empty() && sent.back().status == s && sent.back().d1 == a && sent.back().d2 == b;
+    }
+};
+
+Map make(Source s, int number, Target t, Mode mode = Mode::Knob, const char *field = "", int part = 0)
+{
+    Map m = {};
+    m.source = s;
+    m.number = number;
+    m.target = t;
+    m.mode = mode;
+    m.part = part;
+    strncpy(m.name, field, kNameLen - 1);
+    set_defaults(m);
+    return m;
+}
+
+Map knob(int number, Target t, const char *field = "", int part = 0)
+{
+    return make(Source::Controller, number, t, Mode::Knob, field, part);
+}
+
+struct Rig {
+    Mapper m;
+    Log out;
+    Rig()
+    {
+        Map maps[kMaxMaps];
+        m.load(maps, standard(maps), out);
+        out.sent.clear();
+    }
+    bool send(int s, int a, int b, bool heard = true) { return m.feed(s, a, b, heard, out); }
+};
+
+}  // namespace
+
+TEST(standard_profile)
+{
+    Rig r;
+    CHECK_EQ(r.m.count(), 7);
+    r.send(0xb0, 1, 127);
+    CHECK(r.out.last(0xb0, 1, 127));
+    r.send(0xb0, 1, 0);
+    CHECK(r.out.last(0xb0, 1, 0));
+    r.send(0xd3, 64, 0);
+    CHECK(r.out.last(0xb3, 1, 64));
+    for (int v : {0, 1, 63, 64, 100, 127}) {  // the module gets exactly what the keyboard sent
+        for (int n : {7, 64, 71, 74}) {
+            r.send(0xb5, n, v);
+            CHECK(r.out.last(0xb5, n, v));
+        }
+        r.send(0xe2, v, 127 - v);
+        CHECK(r.out.last(0xe2, v, 127 - v));
+    }
+    r.out.sent.clear();
+    CHECK(!r.send(0xb0, 20, 5));
+    CHECK(!r.send(0xb0, 74, 5, false));  // another channel than the one listened to
+    CHECK(r.out.sent.empty());
+}
+
+TEST(listens_only_to_what_it_uses)
+{
+    Rig r;
+    CHECK(!r.m.listens(0x90, 60));
+    CHECK(r.m.listens(0xb0, 74));
+    CHECK(!r.m.listens(0xb0, 75));
+    CHECK(r.m.listens(0xd0, 0));
+    r.m.add(make(Source::Key, 36, Target::Panic), false, r.out);
+    CHECK(r.m.listens(0x99, 36));
+    CHECK(r.m.listens(0x89, 36));
+    CHECK(!r.m.listens(0x99, 37));
+    r.m.learn(knob(0, Target::Volume));
+    CHECK(r.m.listens(0x90, 60));
+    r.m.stop_learning();
+    CHECK(!r.m.listens(0x90, 60));
+}
+
+TEST(wheel_and_touch_add_up_and_come_back)
+{
+    Rig r;
+    r.send(0xb0, 1, 40);
+    r.send(0xd0, 30, 0);
+    CHECK(r.out.last(0xb0, 1, 70));
+    r.send(0xd0, 127, 0);
+    CHECK(r.out.last(0xb0, 1, 127));  // not more than there is
+    r.send(0xb0, 1, 0);
+    r.send(0xd0, 0, 0);
+    CHECK(r.out.last(0xb0, 1, 0));
+}
+
+TEST(per_key_touch_counts_the_hardest)
+{
+    Rig r;
+    r.send(0xa0, 60, 50);
+    CHECK(r.out.last(0xb0, 1, 50));
+    r.send(0xa0, 64, 80);
+    CHECK(r.out.last(0xb0, 1, 80));
+    const size_t n = r.out.sent.size();
+    r.send(0xa0, 60, 70);  // still not the hardest
+    CHECK_EQ(r.out.sent.size(), n);
+    r.send(0xa0, 64, 10);
+    CHECK(r.out.last(0xb0, 1, 70));
+    r.m.key_up(0, 60, false, true, r.out);
+    CHECK(r.out.last(0xb0, 1, 10));
+    r.m.key_up(0, 64, true, true, r.out);  // the last 0 never came
+    CHECK(r.out.last(0xb0, 1, 0));
+}
+
+TEST(additions_never_reach_the_sound)
+{
+    Rig r;
+    Map m = make(Source::Pressure, 0, Target::Field, Mode::Knob, "cutoff");
+    m.high = 500;
+    CHECK(r.m.add(m, false, r.out) == Added::Ok);
+    qsid::Instrument own, copy;
+    qsid::default_instrument(own);
+    own.cutoff = 1000;
+    copy = own;
+    r.send(0xd0, 127, 0);
+    CHECK_EQ(r.out.raised[0], 500);
+    CHECK_EQ(r.out.laters, 0);  // nothing to store
+    r.m.lift(0, true, copy);
+    CHECK_EQ(copy.cutoff, 1500);
+    copy = own;
+    copy.cutoff = 1900;
+    r.m.lift(0, false, copy);
+    CHECK_EQ(copy.cutoff, 2047);
+    r.send(0xd0, 0, 0);
+    copy = own;
+    r.m.lift(0, true, copy);
+    CHECK_EQ(memcmp(&copy, &own, sizeof own), 0);
+    // Volume the same way
+    m = make(Source::Controller, 1, Target::Volume);
+    CHECK_EQ(m.high, 128);
+    r.m.add(m, false, r.out);
+    r.send(0xb0, 1, 127);
+    CHECK_EQ(r.out.raised[3], 128);
+    r.send(0xb0, 1, 0);
+    CHECK_EQ(r.out.raised[3], 0);
+    CHECK_EQ(r.out.sets, 0);
+}
+
+TEST(soft_takeover)
+{
+    Rig r;
+    r.m.add(knob(20, Target::Volume), false, r.out);
+    r.out.value[0] = 128;
+    r.send(0xb0, 20, 10);
+    r.send(0xb0, 20, 30);
+    CHECK_EQ(r.out.sets, 0);
+    CHECK_EQ(r.m.waiting(), 1u << 7);
+    r.send(0xb0, 20, 90);  // passes it
+    CHECK_EQ(r.out.value[0], 181);
+    CHECK_EQ(r.m.waiting(), 0);
+    r.send(0xb0, 20, 20);  // and has it from here on
+    CHECK_EQ(r.out.value[0], 40);
+    r.out.value[0] = 200;  // the page moves it
+    r.send(0xb0, 20, 21);
+    CHECK_EQ(r.out.value[0], 200);
+    CHECK_EQ(r.m.waiting(), 1u << 7);
+    Map m = r.m.at(7);
+    m.flags |= kJump;
+    CHECK(r.m.replace(7, m, r.out) == Added::Ok);
+    r.send(0xb0, 20, 22);
+    CHECK_EQ(r.out.value[0], 44);
+}
+
+TEST(takeover_outside_the_range)
+{
+    // The sound has 2000 but the knob only goes to 1000: its top end takes over
+    Map m = knob(20, Target::Field, "cutoff");
+    m.low = 500;
+    m.high = 1000;
+    Pickup p;
+    int v = 0;
+    CHECK(!decide(m, p, 64 * 129, 0, 2000, v));
+    CHECK(decide(m, p, kFull, 0, 2000, v));
+    CHECK_EQ(v, 1000);
+}
+
+TEST(ranges)
+{
+    Map m = knob(20, Target::Volume);
+    CHECK_EQ(scale(m, 0), 0);
+    CHECK_EQ(scale(m, kFull), 255);
+    m.low = 50;
+    m.high = 100;
+    CHECK_EQ(scale(m, 0), 50);
+    CHECK_EQ(scale(m, kFull), 100);
+    m.flags = kReversed;
+    CHECK_EQ(scale(m, 0), 100);
+    CHECK_EQ(scale(m, kFull), 50);
+    m = knob(20, Target::Transpose);
+    CHECK_EQ(scale(m, 0), -36);
+    CHECK_EQ(scale(m, kFull), 36);
+    m = make(Source::Bend, 0, Target::Field, Mode::Knob, "cutoff");
+    m.high = 1000;
+    CHECK_EQ(amount(m, kCentre), 0);
+    CHECK_EQ(amount(m, kFull), 1000);
+    CHECK_EQ(amount(m, 0), -1000);
+    m.flags = kReversed;
+    CHECK_EQ(amount(m, kFull), -1000);
+}
+
+TEST(buttons)
+{
+    Rig r;
+    r.m.add(make(Source::Key, 36, Target::Chip, Mode::Toggle), false, r.out);
+    r.m.add(make(Source::Controller, 21, Target::Volume, Mode::Hold), false, r.out);
+    r.m.add(make(Source::Controller, 22, Target::NextTune), false, r.out);
+    CHECK(r.send(0x99, 36, 1));  // soft is still a press
+    CHECK(r.send(0x89, 36, 0));
+    CHECK_EQ(r.out.value[1], 2);
+    CHECK_EQ(r.out.sets, 1);
+    r.send(0x99, 36, 100);
+    r.send(0x99, 36, 0);
+    CHECK_EQ(r.out.value[1], 0);
+    r.send(0xb0, 21, 127);
+    CHECK_EQ(r.out.value[0], 255);
+    r.send(0xb0, 21, 0);
+    CHECK_EQ(r.out.value[0], 0);
+    for (int v : {10, 70, 90, 127, 30, 0, 127}) {  // a knob used as a button presses once each time up
+        r.send(0xb0, 22, v);
+    }
+    CHECK_EQ(r.out.pressed.size(), 2);
+}
+
+TEST(one_source_many_targets)
+{
+    Rig r;
+    const char *fields[] = {"cutoff", "resonance", "osc1_attack", "osc1_decay", "osc1_sustain",
+                            "osc1_release", "vibrato_depth", "vibrato_rate", "glide"};
+    for (int i = 0; i < 9; i++) {
+        if (!CHECK(qsid::find_field(qsid::instrument_fields(), fields[i]) != nullptr)) {
+            printf("  no field %s\n", fields[i]);
+        }
+        const Added a = r.m.add(knob(20, Target::Field, fields[i]), true, r.out);
+        CHECK(a == (i < kMaxPerSource ? Added::Ok : Added::TooMany));
+    }
+    r.send(0xb0, 20, 64);
+    Job jobs[kMaxMaps];
+    CHECK_EQ(r.m.take(jobs, kMaxMaps), 8);
+    CHECK_EQ(r.m.take(jobs, kMaxMaps), 0);
+}
+
+TEST(newest_position_wins_for_the_sound_task)
+{
+    Rig r;
+    r.m.add(knob(20, Target::Field, "cutoff"), false, r.out);
+    for (int v = 0; v < 128; v++) {
+        r.send(0xb0, 20, v);
+    }
+    Job job;
+    CHECK_EQ(r.m.take(&job, 1), 1);
+    int v = 0;
+    job.pickup.turn(0, 0, true);
+    CHECK(decide(job.map, job.pickup, job.pos, job.presses, 0, v));
+    CHECK_EQ(v, 2047);
+    r.m.settle(job);
+    r.m.remove(7, r.out);
+    r.m.settle(job);  // gone meanwhile, must not matter
+}
+
+TEST(full_is_said)
+{
+    Rig r;
+    int n = 0;
+    while (r.m.count() < kMaxMaps) {
+        CHECK(r.m.add(make(Source::Key, n++, Target::Panic), false, r.out) == Added::Ok);
+    }
+    CHECK(r.m.add(make(Source::Key, 127, Target::Panic), false, r.out) == Added::Full);
+    r.m.learn(knob(0, Target::Chip));
+    const uint32_t before = r.m.learned();
+    r.send(0xb0, 99, 64);
+    CHECK(!r.m.learning());
+    CHECK_EQ(r.m.learned(), before + 1);
+    CHECK(r.m.learned_result() == Added::Full);
+    CHECK_EQ(r.m.count(), kMaxMaps);
+}
+
+TEST(learn_a_knob)
+{
+    Rig r;
+    r.m.learn(knob(0, Target::Field, "cutoff"));
+    CHECK(r.send(0xb4, 74, 50));  // it was brightness before
+    CHECK(!r.m.learning());
+    CHECK(r.m.learned_result() == Added::Ok);
+    CHECK_EQ(r.m.count(), 7);
+    const Map &m = r.m.at(r.m.learned_index());
+    CHECK_EQ(m.number, 74);
+    CHECK_EQ(m.channel, 5);
+    CHECK(m.mode == Mode::Knob && m.target == Target::Field);
+    CHECK_EQ(m.high, 2047);
+    // Another knob for the same setting takes it over
+    r.m.learn(knob(0, Target::Field, "cutoff"));
+    r.send(0xb4, 75, 50);
+    CHECK_EQ(r.m.count(), 7);
+    CHECK_EQ(r.m.at(6).number, 75);
+    // The wheel adds, so it goes next to the knob
+    r.m.learn(knob(0, Target::Field, "cutoff"));
+    r.send(0xb4, 1, 50);
+    CHECK_EQ(r.m.count(), 7);
+    CHECK(adds(r.m.at(6)));
+    CHECK_EQ(r.m.at(5).number, 75);
+}
+
+TEST(learn_a_button_and_a_pad)
+{
+    Rig r;
+    r.m.learn(knob(0, Target::Volume));
+    r.send(0xb0, 30, 127);
+    CHECK(r.m.at(r.m.learned_index()).mode == Mode::Toggle);
+    CHECK_EQ(r.out.sets, 0);
+    r.send(0xb0, 30, 0);
+    r.send(0xb0, 30, 127);
+    CHECK_EQ(r.out.sets, 1);
+
+    r.m.learn(make(Source::Key, 0, Target::PlayPause));
+    CHECK(r.send(0x99, 40, 90));
+    CHECK(r.m.learning());  // may still press harder
+    CHECK_EQ(r.m.learning_key(), 40);
+    CHECK(r.send(0x89, 40, 0));
+    CHECK(!r.m.learning());
+    CHECK(r.m.at(r.m.learned_index()).source == Source::Key);
+    CHECK_EQ(r.out.pressed.size(), 0);
+    r.send(0x99, 40, 90);
+    CHECK_EQ(r.out.pressed.size(), 1);
+}
+
+TEST(learn_aftertouch_and_bend)
+{
+    Rig r;
+    r.m.learn(knob(0, Target::Field, "cutoff"));
+    r.send(0x90, 60, 90);
+    r.send(0xd0, 10, 0);  // just playing
+    CHECK(r.m.learning());
+    r.send(0xd0, 60, 0);
+    CHECK(!r.m.learning());
+    CHECK(r.m.at(r.m.learned_index()).source == Source::Pressure);
+    CHECK(!r.send(0x80, 60, 0));  // nothing made this key a button
+    r.m.learn(knob(0, Target::Chip));  // has no rest to go back to
+    r.send(0xd0, 90, 0);
+    r.send(0xe0, 0, 127);
+    CHECK(r.m.learning());
+    r.m.learn(knob(0, Target::Field, "cutoff"));
+    r.send(0xe0, 0, 66);  // a loose wheel
+    CHECK(r.m.learning());
+    r.send(0xe0, 0, 100);
+    CHECK(r.m.at(r.m.learned_index()).source == Source::Bend);
+}
+
+TEST(learning_does_not_swallow_a_pedal_release)
+{
+    Rig r;
+    r.send(0xb0, 64, 127);
+    r.m.learn(knob(0, Target::Volume));
+    r.send(0xb0, 64, 0);
+    CHECK(r.out.last(0xb0, 64, 0));
+    CHECK(r.m.learning());
+    r.send(0xb0, 64, 127);
+    CHECK(!r.m.learning());
+}
+
+TEST(unplugging_puts_everything_back)
+{
+    Rig r;
+    r.send(0xe2, 0, 127);
+    r.send(0xb0, 1, 100);
+    r.send(0xd0, 20, 0);
+    r.send(0xb3, 64, 127);
+    r.send(0xb0, 74, 100);
+    r.out.sent.clear();
+    r.m.rest(r.out);
+    int state[16][130];
+    memset(state, -1, sizeof state);
+    for (const auto &m : r.out.sent) {
+        if ((m.status & 0xf0) == 0xe0) {
+            state[m.status & 15][129] = m.d1 | m.d2 << 7;
+        } else {
+            state[m.status & 15][m.d1] = m.d2;
+        }
+    }
+    CHECK_EQ(state[2][129], kCentre);
+    CHECK_EQ(state[0][1], 0);
+    CHECK_EQ(state[3][64], 0);
+    CHECK_EQ(state[0][74], 64);
+    r.out.sent.clear();
+    r.m.rest(r.out);
+    CHECK(r.out.sent.empty());  // nothing left to do
+}
+
+TEST(removing_a_map_puts_it_back)
+{
+    Rig r;
+    r.send(0xb0, 1, 100);
+    r.send(0xd0, 20, 0);
+    r.m.remove(0, r.out);  // the wheel
+    CHECK(r.out.last(0xb0, 1, 20));
+    Map maps[kMaxMaps];
+    r.m.load(maps, 0, r.out);
+    CHECK(r.out.last(0xb0, 1, 0));
+    CHECK_EQ(r.m.count(), 0);
+}
+
+TEST(own_channel_ignores_the_filter)
+{
+    Rig r;
+    Map pad = make(Source::Key, 36, Target::Panic);
+    pad.channel = 10;
+    r.m.add(pad, false, r.out);
+    CHECK(r.send(0x99, 36, 100, false));
+    CHECK(!r.send(0x90, 36, 100, true));
+    CHECK_EQ(r.out.pressed.size(), 1);
+}
+
+TEST(a_pad_on_its_own_channel_reaches_the_parts)
+{
+    Rig r;
+    Map pad = make(Source::Key, 36, Target::Sustain, Mode::Hold);
+    pad.channel = 10;
+    Map touch = make(Source::Pressure, 0, Target::Vibrato);
+    touch.channel = 10;
+    r.m.add(pad, false, r.out);
+    r.m.add(touch, false, r.out);
+    r.m.parts(1 << 0 | 1 << 1 | 1 << 4);
+    const auto sent_is = [&](std::vector<int> channels, int controller, int v) {
+        bool same = r.out.sent.size() == channels.size();
+        for (size_t i = 0; same && i < channels.size(); i++) {
+            const Log::Msg &m = r.out.sent[i];
+            same = m.status == (0xb0 | channels[i]) && m.d1 == controller && m.d2 == v;
+        }
+        r.out.sent.clear();
+        return same;
+    };
+    r.send(0x99, 36, 100);
+    CHECK(sent_is({0, 1, 4}, 64, 127));
+    r.send(0xb1, 64, 127);
+    CHECK(sent_is({1}, 64, 127));
+    r.send(0xb1, 64, 0);  // the pad still holds it
+    CHECK(sent_is({1}, 64, 127));
+    r.send(0x89, 36, 0);
+    CHECK(sent_is({0, 1, 4}, 64, 0));
+    // Together with the wheel of one part
+    r.send(0xb0, 1, 20);
+    CHECK(sent_is({0}, 1, 20));
+    r.send(0xd9, 50, 0);
+    CHECK_EQ(r.out.sent.size(), 3);
+    CHECK(r.out.sent[0].d2 == 70 && r.out.sent[1].d2 == 50 && r.out.sent[2].d2 == 50);
+    r.out.sent.clear();
+    // A part that plays on channel 10 takes the pad for itself, and the others lose it
+    r.m.parts(1 << 0 | 1 << 9);
+    r.m.resend(1, r.out);
+    CHECK(r.out.sent[0].status == 0xb0 && r.out.sent[0].d2 == 20);
+    r.out.sent.clear();
+    r.send(0xd9, 0, 0);
+    CHECK(sent_is({9}, 1, 0));
+    // What was made for any channel stays where it comes from
+    r.m.parts(1 << 0);
+    r.send(0xb5, 64, 127);
+    CHECK(sent_is({5}, 64, 127));
+}
+
+TEST(a_part_gets_everything_again)
+{
+    Rig r;
+    r.send(0xb2, 1, 90);
+    r.send(0xb2, 7, 40);
+    r.send(0xe2, 0, 127);
+    r.send(0xe2, 0, 64);
+    r.out.sent.clear();
+    r.m.resend(0, r.out);  // hears every channel, so the newest one counts
+    const int want[][3] = {{0xb2, 1, 90}, {0xe2, 0, 64}, {0xb0, 64, 0}, {0xb2, 7, 40}, {0xb0, 74, 64}, {0xb0, 71, 64}};
+    if (CHECK_EQ(r.out.sent.size(), 6)) {
+        for (int i = 0; i < 6; i++) {
+            const Log::Msg &m = r.out.sent[i];
+            CHECK(m.status == want[i][0] && m.d1 == want[i][1] && m.d2 == want[i][2]);
+        }
+    }
+    r.out.sent.clear();
+    r.m.resend(2, r.out);  // its own channel is at rest, but there is one volume for all
+    CHECK(r.out.sent[0].status == 0xb1 && r.out.sent[0].d2 == 0);
+    CHECK(r.out.sent[3].status == 0xb1 && r.out.sent[3].d1 == 7 && r.out.sent[3].d2 == 40);
+}
+
+TEST(clean_refuses_nonsense)
+{
+    Map good = knob(20, Target::Field, "cutoff");
+    Map m = good;
+    CHECK(clean(m));
+    CHECK_EQ(memcmp(&m, &good, sizeof m), 0);
+    m.part = 3;
+    CHECK(!clean(m));
+    m = good;
+    m.number = 128;
+    CHECK(!clean(m));
+    m = good;
+    m.channel = 17;
+    CHECK(!clean(m));
+    m = good;
+    strcpy(m.name, "name");  // text is no number
+    CHECK(!clean(m));
+    m = good;
+    strcpy(m.name, "no_such_field");
+    CHECK(!clean(m));
+    m = good;
+    m.low = -5;
+    m.high = 9999;
+    CHECK(clean(m));
+    CHECK_EQ(m.low, 0);
+    CHECK_EQ(m.high, 2047);
+    m = make(Source::Pressure, 0, Target::Chip);
+    CHECK(!clean(m));
+    test::Random rnd(1);
+    for (int i = 0; i < 300000; i++) {
+        uint8_t raw[sizeof(Map)];
+        for (uint8_t &b : raw) {
+            b = rnd.byte();
+        }
+        raw[0] &= 3;
+        raw[1] &= 127;
+        raw[2] &= 15;
+        raw[3] %= static_cast<int>(Target::Count);
+        raw[4] &= 1;
+        raw[5] %= 3;
+        memcpy(&m, raw, sizeof m);
+        if (m.target == Target::Field) {
+            strcpy(m.name, i & 1 ? "cutoff" : "osc2_semitones");
+        }
+        if (!clean(m)) {
+            continue;
+        }
+        Range r;
+        if (range_of(m, r) && !adds(m)) {
+            for (int pos : {0, 1, 5000, kFull}) {
+                const int v = scale(m, pos);
+                if (v < r.low || v > r.high) {
+                    CHECK(false);
+                    return;
+                }
+            }
+        }
+        Map again = m;
+        if (!clean(again) || memcmp(&again, &m, sizeof m) != 0) {
+            CHECK(false);
+            return;
+        }
+    }
+    CHECK(true);
+}
+
+TEST(survives_any_stream)
+{
+    Rig r;
+    test::Random rnd(7);
+    for (int i = 0; i < 400000; i++) {
+        const uint8_t s = 0x80 | (rnd.byte() & 0x7f), a = rnd.byte(), b = rnd.byte();
+        r.m.feed(s, a, b, rnd.below(2), r.out);
+        if (rnd.below(50) == 0) {
+            Map m = make(static_cast<Source>(rnd.below(4)), rnd.below(128), static_cast<Target>(rnd.below(23)),
+                         static_cast<Mode>(rnd.below(3)), rnd.below(2) ? "cutoff" : "resonance", rnd.below(3));
+            switch (rnd.below(5)) {
+            case 0:
+                r.m.learn(m);
+                break;
+            case 1: {
+                const int i = static_cast<int>(rnd.below(70)) - 2;
+                const bool there = i >= 0 && i < r.m.count();
+                if (r.m.remove(i, r.out) != there) {
+                    CHECK(false);
+                    return;
+                }
+                break;
+            }
+            case 2:
+                r.m.replace(rnd.below(70) - 2, m, r.out);
+                break;
+            case 3:
+                r.m.rest(r.out);
+                break;
+            default:
+                r.m.add(m, rnd.below(2), r.out);
+                break;
+            }
+        }
+        Job jobs[4];
+        r.m.take(jobs, 4);
+        if (r.m.count() > kMaxMaps) {
+            CHECK(false);
+            return;
+        }
+        for (const auto &m : r.out.sent) {
+            if (m.status < 0xb0 || m.d1 > 127 || m.d2 > 127 || m.d1 < 0 || m.d2 < 0) {
+                CHECK(false);
+                return;
+            }
+        }
+        r.out.sent.clear();
+    }
+    CHECK(r.m.count() > 0);
+}

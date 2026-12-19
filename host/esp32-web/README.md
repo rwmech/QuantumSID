@@ -1,0 +1,187 @@
+# QuantumSID web player and MIDI host
+
+Firmware for an ESP32-S3 N16R8 board (16 MB flash, 8 MB octal PSRAM) wired to the sound module. It serves a web page that plays .sid tunes and edits sounds, and it lets a USB MIDI keyboard play the module.
+
+Copyright (C) 2026 Robert Mech. Licensed GPL-3.0-or-later, see `../../LICENSE`.
+
+Status: builds without warnings, page tested against a made-up board on a PC. Not yet run on hardware.
+
+## Wiring
+
+Three signal wires and ground, see [the test module](../../hardware/test_module/README.md).
+
+| ESP32 pin | Module pin | What it does |
+|---|---|---|
+| 16 (RX) | GP0 | module to ESP32 |
+| 17 (TX) | GP1 | ESP32 to module |
+| 18 | GP2 | BUSY |
+| GND | GND | ground |
+
+- The port marked COM or UART powers the board, flashes it and shows its console at 115200 baud.
+- The port marked USB is for the keyboard only.
+- GPIO19 and 20 are that USB port and GPIO33 to 37 belong to the PSRAM. Leave them alone.
+
+## Build and flash
+
+Once, from the top folder of the repository:
+
+```
+git submodule update --init --recursive host/esp32-web/components/esp_littlefs
+```
+
+Then in this folder:
+
+```
+pio run
+pio run -t upload
+pio device monitor
+```
+
+- Needs PlatformIO with platform espressif32 6.10.0 (ESP-IDF 5.4.0). The first build on a new PC lets PlatformIO fetch that platform. The build script itself downloads nothing: ESP-IDF's component manager and pip's index are switched off, so a missing part is an error and not a surprise.
+- On Windows set `PYTHONUTF8=1` and `PYTHONIOENCODING=utf-8` first, or ESP-IDF's scripts can stop on a character the console does not know.
+- `pio run -v` fails while it prints its last command. That is PlatformIO's SCons, the plain build is fine.
+
+Later updates do not need the cable. In the page open Settings, Install an update, and choose `.pio/build/esp32s3/firmware.bin`. The board checks that the file is meant for it, installs it beside the running one and restarts. The new one is kept once it has run for 30 seconds and its page can be reached over Wi-Fi. Until then every restart brings the old one back.
+
+Anyone on the same network can install firmware. There is no password.
+
+Flashing over the cable always starts the first of the two slots. After an update from the page the newest firmware may be in the second one, so flash again if the version under Settings is not what you expect.
+
+## First connection
+
+- Open the console and reset the board. It prints the name of its own network, `QuantumSID-` and four characters, and the password. The password is made once on each board and is nowhere in this repository.
+- Join that network and open `http://192.168.4.1`. A phone says the network has no internet. That is right, stay connected.
+- Under Settings choose your own Wi-Fi. The page shows the new address once the board has it. The board's own network stays up for another minute, then goes off. It comes back whenever yours cannot be reached.
+- From then on use `http://quantumsid.local` or the address.
+- Anyone on your network can open the page, it has no login. Do not forward it to the internet.
+
+## Tunes
+
+- Drop .sid files on the page or use Add tunes. Up to 2000 tunes, 11.9 MB.
+- A file that is no SID tune, is damaged or does not fit in C64 memory is refused, and the page says why.
+- PSID tunes are what the module is made for. RSID tunes are accepted and tried, but many need a whole C64 and stay silent.
+- SID files do not say how long they last, so a tune moves on after the length set under Playlist.
+
+## Keyboard
+
+- Plug in one class compliant USB MIDI keyboard, straight into the port marked USB with an OTG adapter. Most boards give no 5 V on that port until a pad on the back is bridged, see the test module README before you solder.
+- A key stops a playing tune and plays the sound chosen under Sounds.
+- One sound can use 1, 2 or 3 voices. Or three sounds use one voice each, split by key or by MIDI channel.
+- Program change picks a sound by its place in the list, counted from 0, with your own sounds after the built-in ones. It changes the part on that MIDI channel when every part has its own channel, and part 1 otherwise.
+- The computer keys A to L play as well.
+- How hard you hit a key changes the sound only where a sound asks for it. Both settings are under Playing hard or soft, one for loudness and one for brightness. At 0 every key sounds the same, like on a C64.
+
+### Use your keyboard
+
+Plug it in and play, the page does not have to be open. Out of the box the pitch bend wheel bends by up to 2 semitones, the modulation wheel and pressing a key harder (aftertouch) give vibrato, the pedal holds notes, and controllers 7, 74 and 71 set loudness, brightness and resonance.
+
+To give a knob, slider, button or pad another job:
+
+- Press Learn knobs, under Sounds or MIDI. Everything on the page that can be learned is outlined, on every screen.
+- Click or tap what you want to change, then turn the knob or press the button. For aftertouch, press a key and lean on it.
+- Choose the next thing, or press Done. A small mark next to a control shows what drives it, such as Knob 21.
+- One knob can do up to 8 things: choose the next one and turn the same knob. Only this one takes the others off it.
+- Learning ends when you close the page or unplug the keyboard. Arrow keys and letters do not move the outlined controls while it is on.
+
+Under MIDI is the list of all of them, up to 64. Change sets the lowest and highest value, the direction, and for a button whether it switches or works only while held. The list marks a knob that waits: after a change of sound a knob does nothing until it passes the value that is set now, so nothing jumps. You can turn the waiting off for each knob.
+
+When every part has its own MIDI channel, a knob or pedal works on the part that plays on its channel. Pads often send on a channel of their own, such as 10. A control learned on a channel that no part plays on works on all parts. A part that is switched on takes over where the wheel, the pedal and the pressure are at that moment.
+
+Aftertouch and the modulation wheel add to a setting and take it back when you let go. They never change the sound you save.
+
+Each keyboard has a profile. It holds what the knobs do, the sounds and their unsaved changes, the split, the MIDI channel and the transpose. It saves itself and comes back when that keyboard is plugged in. A keyboard the board has not seen starts with the standard one. You can rename, duplicate, reset and delete a profile, copy it to another keyboard, and export it as a file for somebody with the same model. In a file from another board, a button that picks one of their own sounds goes by the name of that sound. If you have none of that name the list says so, and the button works once you save one and the profile is used again. There is room for 32. After that a new keyboard takes the place of the profile that was not used for the longest time.
+
+If a profile cannot be saved, because the storage is full or damaged, the MIDI page says so for as long as that is the case. Delete some tunes, and the board saves it by itself.
+
+Many keyboards have no aftertouch. Watch Incoming while you lean on a key: if no pressure shows up there, yours sends none, or it has to be switched on in the keyboard.
+
+## When something does not work
+
+- No network to join: look at the console. No text at all means the cable is in the wrong port, or it only charges.
+- `quantumsid.local` does not open: some Android phones and company PCs do not look up such names. Use the address shown on the page and on the console.
+- The page answers "Open this board by its address or as quantumsid.local": it was opened under another name. Allowed are an IPv4 address and `quantumsid` alone or with `.local`, `.lan`, `.home`, `.home.arpa`, `.internal`, `.fritz.box` or `.localdomain`. This keeps other web sites from reaching the board through your browser.
+- Your Wi-Fi is not in the list: the board only sees 2.4 GHz. Networks with WEP or with a user name (company networks) are left out because it cannot join them.
+- "No module": check that GP0 goes to 16 and GP1 to 17, the ground wire, and the module's own USB power. Settings counts damaged and unanswered messages. Both rising points to a loose wire.
+- "Module does not match": the two boards have firmware from different versions. Flash both from the same one.
+- "Module sound off": the module failed to start its sound three times in a row and stopped trying. Unplug it and plug it in again.
+- The keyboard stays dark: the port gives no power, see above.
+- The keyboard lights up but the page does not name it: it may sit behind a hub, or have one built in. Hubs are not supported.
+- "The tune storage cannot be read": the board never erases tunes on its own. The page offers to do it.
+- Tune storage is empty after flashing: the partition table changed. See the warning in `partitions.csv`.
+
+## Working on the page
+
+`web/` holds three files: `index.html`, `app.css`, `app.js`. The build packs them into the firmware, 41 KB in all.
+
+```
+python tools/mock_server.py
+```
+
+- Then open `http://localhost:8080`. It behaves like a board with made-up tunes and the real sounds and settings from `common/`.
+- `--no-module`, `--sound-off`, `--no-keyboard`, `--empty`, `--setup split` and `--sounds 125` show the other states. `--common` takes the sounds and the field table of another checkout.
+- The made-up keyboard has knobs, pads and aftertouch. `/__midi?b0,74,64` sends a message as if it had, `/__plug?2` swaps it for another one, `/__refuse?1` makes the module refuse sounds, `/__full?1` fills the storage.
+- `http://localhost:8080/?test` clicks through the page and lists what passed. Restart the server before every run: the test changes its data.
+- The field table in `common/` builds the sound editor. A new setting there shows up by itself.
+- Everything must come from the board. The page has to work on the hotspot, without internet.
+- The pixel icons are drawn on a grid of 12 by 9.
+- The paint in the corner is one drawing of 800 by 800 with its centre at the top right. The header hides the top 60, and on the Player screen the panel covers everything below 190, so what matters sits between the two.
+
+## Tests on the PC
+
+```
+python tests/run.py
+python tests/run.py --bugs
+```
+
+- They cover what each knob does, profiles and the files people import, the note handling, the timing of the serial link and of slow requests, when an update is kept, and the order of the tune list.
+- There are two programs. `board_test.cpp` runs the real MIDI, sound, profile and storage code together, with files in memory and a stand-in for the module. `tests/stub/` holds what it needs of ESP-IDF.
+- Needs a C++17 g++ on the path, or `--cxx`, and the cJSON that came with ESP-IDF.
+- `--bugs` plants one bug after another in a copy and checks that the right test goes red. A new test gets a bug there.
+
+## Things learned the hard way
+
+- Flash writes normally stop all code that runs from flash, and that would hold up notes during an upload. `CONFIG_SPIRAM_XIP_FROM_PSRAM` copies the code into PSRAM at boot so it keeps running, and `CONFIG_UART_ISR_IN_IRAM` does the same for the serial interrupt. By the ESP-IDF documentation this is enough. It has not been measured: play during an upload and read "Slowest key" under Settings.
+- The live view and the keys on the page pause during an upload, because one task serves all requests. The USB keyboard has its own tasks and does not wait for them.
+- ESP-IDF 5.4 marks its USB hub support as experimental, so it is off.
+- A stalled MIDI endpoint needs more than a clear: after CLEAR_FEATURE the interface is released and claimed again, or the two ends disagree on the next packet.
+- The web server calls a WebSocket handler once right after the handshake, and that is where the Origin check sits that keeps other web sites out. ESP-IDF is pinned to 5.4.0: a newer one skips that call, so the check would have to move before an upgrade. The close callback has to close the socket itself.
+- A handler that returns without reading the whole body makes the web server read the rest, as slowly as the sender likes, while everybody else waits. Returning ESP_FAIL closes the connection instead. Every request has a deadline, see `Patience` in `timing.h`.
+- `uart_get_tx_buffer_free_size` does not count what the driver adds to every write. A 10 byte note takes 40 bytes of the buffer. `Wire` in `timing.h` keeps its own count, so a key never waits behind a full buffer.
+- The hotspot's name and password have to be set before `esp_wifi_start`, or an open network shows up for a moment.
+- A key that is not mapped takes no lock on its way to the module, only two atomic reads. The page hears of it after the serial port does. A test counts the locks. The time on real hardware has not been measured.
+- `httpd_queue_work` can lose a job while the server is busy, so the live view asks again after 2 seconds.
+- The web server's own WebSocket send writes header and payload apart and does not report a partial write. `web.cpp` builds the frame itself.
+- cJSON calls itself for every level of nesting. A request of nothing but brackets would overflow the stack, so `web.cpp` counts levels first.
+- Counting the free space reads the whole LittleFS partition. It is done at start and 2 seconds after the last change, with an estimate in between.
+- The module chooses its own quiet start volume. This board sends one only after somebody has set it. `kStartVolume` in `settings.h` must equal the one in `firmware/src/board_config.h`, or the page shows the wrong number until then.
+- Profiles store a built-in sound by its name and by a fingerprint of its settings, so the list may grow or change order, and a sound may be renamed. Only one that is renamed and changed in the same release is lost: its button then does nothing.
+- Profiles are files in LittleFS, next to the tunes. Each save writes a new file and then renames it over the old one, so a power cut leaves the old or the new one. NVS would do that too, but it has 4 KB pages and a profile is 3 KB.
+- Erasing the tune storage frees the file system, so everything that writes there goes through `storage::save` and holds the storage lock until it is done.
+- The main task has 8 KB of stack and a profile takes 3 KB. Sorting profiles by value had two of them on the stack at once, so the numbers are sorted instead. A test measures the stack that loading takes, on the PC.
+- The module ignores the wheel, the pedal and the pressure for a part that is off. They are sent again when a part comes on, or it would keep what it had before.
+- The mark that a new firmware works goes to whatever the board would start next. Once an update is installed that is no longer the one that runs, so `Proof` in `timing.h` gives no mark after that.
+- A save waits until nothing changed for 2 seconds and no note is held, but never longer than a minute. With the code in PSRAM a flash write should not hold up notes at all, and this is for the case that it does.
+- The sound being edited goes into the module's last three instrument slots. The module fills the first ones with the built-in sounds, so there must always be three more slots than built-in sounds. A PC test checks it, and the board refuses to start with a list that is too long.
+- HELLO is answered even when the module has its sound off. Only STATUS tells, with result 7.
+
+## Files
+
+| File | What it does |
+|---|---|
+| `main/main.cpp` | starts everything, then looks after saving |
+| `main/link.cpp` | serial link to the module |
+| `main/usb_midi.cpp` | USB host for the keyboard |
+| `main/midi.cpp` | where notes and knobs go |
+| `main/mapping.cpp` | what a knob, pad or aftertouch does, and learning |
+| `main/profile.cpp`, `main/profiles.cpp` | a profile for each keyboard: its checks, and where it is kept |
+| `main/sound.cpp` | sounds, parts and what the module has of them |
+| `main/player.cpp` | play, next, shuffle, repeat |
+| `main/library.cpp`, `main/storage.cpp` | tune files in LittleFS |
+| `main/web.cpp` | page, requests, live view, updates |
+| `main/wifi.cpp`, `main/name_service.cpp` | networks and `quantumsid.local` |
+| `main/settings.cpp` | settings that survive a restart |
+| `main/text.cpp`, `main/timing.h`, `main/order.h` | small parts without ESP-IDF, so a PC can test them |
+| `tests/` | PC tests |
+| `tools/build_web.py` | packs `web/` during the build |
+| `tools/mock_server.py`, `tools/mock_midi.py` | a made-up board and keyboard |
+| `tools/page_test.js` | clicks through the page |
