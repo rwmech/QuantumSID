@@ -29,7 +29,7 @@ constexpr const char *kStepWaveNames[] = {
     "Pulse + saw",        "Pulse + triangle + saw", "Noise", "Silent"};
 constexpr const char *kOffOn[] = {"Off", "On"};
 constexpr const char *kFilterModeNames[] = {
-    "None (filtered sound is silent)", "Low pass",  "Band pass",
+    "Off, nothing is filtered", "Low pass",  "Band pass",
     "Low + band pass",                 "High pass", "Notch (low + high pass)",
     "Band + high pass",                "All three"};
 constexpr const char *kAttackNames[] = {
@@ -85,7 +85,7 @@ constexpr uint16_t kDecayMs[16] = {6,   24,  48,   72,   114,  168,  204,   240,
    OSC_AT(n, release), FIELD_U8, CTRL_SLIDER, 0, 0, 15},                    \
   {"osc" #n "_semitones", "Pitch", title, "semitones", nullptr,             \
    OSC_AT(n, semitones), FIELD_S8, CTRL_SLIDER, 0, -48, 48},                \
-  {"osc" #n "_cents", "Fine pitch", title, "cents", nullptr,                \
+  {"osc" #n "_cents", "Detune", title, "cents", nullptr,                \
    OSC_AT(n, cents), FIELD_S8, CTRL_SLIDER, 0, -100, 100},                  \
   {"osc" #n "_filter", "Through the filter", title, "", kOffOn,             \
    OSC_AT(n, filter), FIELD_U8, CTRL_TOGGLE, 0, 0, 1},                      \

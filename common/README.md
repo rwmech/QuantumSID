@@ -6,7 +6,7 @@ Code both ends of the link share: the RP2350 module and any host. Plain C++17, n
 - `qsid_crc.h`: CRC-16/CCITT-FALSE for frames, CRC-32 for tune files. Both can be continued over several buffers.
 - `qsid_frame.h`: `encode_frame()` and `FrameDecoder`. Feed the decoder every received byte; it drops and counts anything that is not a whole valid frame.
 - `qsid_instrument.h`: the 100 byte instrument blob, the 8 byte part blob, their field tables, checks and defaults.
-- `qsid_presets.h`: the factory sounds. The module boots with preset N in instrument slot N, so MIDI program change N plays it. There are 128 slots and at most 112 presets, so 12 stay free. A host may use the last 4 slots, for the sounds it edits and for a demo. New presets go to the end: the numbers of the others are stored on boards and in keyboards.
+- `qsid_presets.h`: the factory sounds. The module boots with preset N in instrument slot N, so MIDI program change N plays it. There are 128 slots and at most 112 presets, so 12 stay free. A host may use the last 4 slots, for the sounds it edits and for a demo. New presets go to the end: the numbers of the others are stored on boards and in keyboards. A new preset or a new setting also needs its text in `host/esp32-web/web/help.js`, a test there checks it.
 
 The spec is [docs/protocol.md](../docs/protocol.md).
 

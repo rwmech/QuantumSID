@@ -54,6 +54,7 @@ import mock_midi
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, "..", "web")
+tested = threading.Event()
 
 parser = argparse.ArgumentParser(description="Serves the QuantumSID page with made-up data")
 parser.add_argument("--port", type=int, default=8080)
@@ -65,6 +66,7 @@ parser.add_argument("--first-start", action="store_true")
 parser.add_argument("--wifi-away", action="store_true")
 parser.add_argument("--no-live", action="store_true")
 parser.add_argument("--setup", choices=["single", "split", "channels"], default="single")
+parser.add_argument("--sound", default="", help="name of the sound that part 1 starts with")
 parser.add_argument("--sounds", type=int, default=0, help="make up factory sounds until there are this many")
 parser.add_argument("--common", default=os.path.join(HERE, "..", "..", "..", "common"))
 args = parser.parse_args()
@@ -232,6 +234,7 @@ class Board:
         self.setup = dict(mode=args.setup, voices=3, split=[48, 72], channels=[1, 2, 3],
                           transpose=[0, 0, 0], on=[1, 1, 1])
         start = {"single": [9, 0, 0], "split": [16, 0, 21], "channels": [2, 9, 21]}[args.setup]
+        start[0] = next((i for i, p in enumerate(PRESETS) if p["name"] == args.sound), start[0])
         self.parts = [dict(preset=p, edited=False, values=dict(PRESETS[p]["values"])) for p in start]
         self.state = "stopped"
         self.tune = None
@@ -704,13 +707,24 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {}) if args.no_live else self.websocket()
         if url.path in ("/__midi", "/__plug", "/__refuse", "/__full"):
             return self.reply(200, self.work(url.path, url.query))
+        if url.path == "/__done":  # the page test is over
+            tested.set()
+            return self.reply(200, {})
         if url.path == "/__wait":  # holds back the page's load event for a screenshot
-            time.sleep(20 if url.query == "20" else 2.5)
+            if url.query == "test":
+                tested.wait(120)
+            else:
+                time.sleep(2.5)
             return self.reply(200, b"<svg xmlns='http://www.w3.org/2000/svg'/>", "image/svg+xml")
+        if url.path == "/__help":
+            return self.reply(200, ("setTimeout(() => { for (const d of $$('details')) d.open = true;"
+                                    " const i = $$('.info[data-help=\"%s\"]').find((b) => b.offsetParent);"
+                                    " i.click(); }, 1200);"
+                                    % re.sub(r"\W", "", url.query)).encode(), TYPES[".js"])
         if url.path == "/__chord":
             notes = re.sub(r"[^\d,]", "", url.query)
             return self.reply(200, ("setInterval(() => { for (const n of [%s]) if (socket && sound && !heldKeys.has('shot' + n))"
-                                    " press('shot' + n, n); }, 50);"
+                                    " press('shot' + n, n); wordsAt = 0; }, 50);"
                                     % notes).encode(), TYPES[".js"])
         if url.path == "/__learn":
             return self.reply(200, b"""setTimeout(async () => { setLearnMode(true);
@@ -746,6 +760,9 @@ class Handler(BaseHTTPRequestHandler):
         if "find" in query:  # the list of sounds with a filter in use, for a picture: /?find=pad,chords,Basses
             data = data.replace(b"</body>", b"<script src='/__find?%s'></script></body>"
                                 % quote(query["find"][0]).encode())
+        if "help" in query:  # the first help with this name open, for a picture: /?help=cutoff#sounds
+            data = data.replace(b"</body>", b"<script src='/__help?%s'></script></body>"
+                                % re.sub(r"\W", "", query["help"][0]).encode())
         if "edit" in query:  # one control open for changes, for a picture: /?edit=2#midi
             data = data.replace(b"</body>", b"<script src='/__edit?%d'></script></body>" % int(query["edit"][0] or 0))
         if "join" in query:  # a step of the first setup, for a picture: /?join=ask or /?join=done
@@ -756,7 +773,7 @@ class Handler(BaseHTTPRequestHandler):
             data = data.replace(b"</body>", b"<img src='/__wait' alt='' style='display:none'></body>")
         if "test" in query:
             data = data.replace(b"</body>", b"<script src='/page_test.js'></script>"
-                                b"<img src='/__wait?20' alt='' style='display:none'></body>")
+                                b"<img src='/__wait?test' alt='' style='display:none'></body>")
         return self.reply(200, data, kind)
 
     def work(self, path, query):

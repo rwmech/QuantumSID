@@ -46,7 +46,7 @@
     $('ask-yes').click();
   }
   const pick = (id) => soundRows.get(id).pick.click();
-  const shownSounds = () => $$('#sound-list li').filter((r) => !r.hidden).map((r) => Number(r.dataset.sound));
+  const shownSounds = () => $$('#sound-list .sound').filter((r) => !r.hidden).map((r) => Number(r.dataset.sound));
   const currentSound = () => Number($('sound-list').querySelector('[aria-current]')?.closest('li').dataset.sound);
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const numbers = (check) => presets.filter(check).map((p) => p.id);
@@ -153,14 +153,16 @@
       await test('one press opens the list on a small screen', () => $('browse').click(), () => $('sound-list').offsetParent && $('browse').getAttribute('aria-expanded') === 'true');
     }
     const tag = (name) => $$('#kind-list button').find((b) => b.dataset.kind === name);
-    await test('every sound is in the list, with its kind and its notes', null, () => same(shownSounds(), numbers(() => true))
+    await test('every sound is in the list, with its notes and what it is like', null, () => same(shownSounds(), numbers(() => true))
       && presets.every((p) => {
         const words = soundRows.get(p.id).pick.textContent;
-        return words.includes(p.name) && words.includes(p.group) && words.includes(p.mode ? '1 note, ' + (p.mode + 1) + ' voices' : '3 notes');
+        return words.includes(p.name) && words.includes(p.mode ? '1 note, ' + (p.mode + 1) + ' voices' : '3 notes') && (p.saved || /\. Best (from [A-G]#?\d to [A-G]#?\d|around middle C)\.$/.test(words));
       }));
+    const heads = () => $$('.kind-head').filter((h) => !h.hidden).map((h) => h.textContent);
+    await test('under a heading for each kind, the own sounds first', null, () => same(heads(), presetGroups()) && heads()[0] === 'Your sounds');
     await test('the kinds start with the own sounds', null, () => presets.some((p) => p.saved) && $('kind-list').children[1].dataset.kind === 'Your sounds');
     const before = JSON.stringify(sound.parts);
-    await test('a filter for the kind', () => tag(kind).click(), () => same(shownSounds(), numbers((p) => p.group === kind)) && tag(kind).getAttribute('aria-pressed') === 'true');
+    await test('a filter for the kind', () => tag(kind).click(), () => same(heads(), [kind]) && same(shownSounds(), numbers((p) => p.group === kind)) && tag(kind).getAttribute('aria-pressed') === 'true');
     await test('and one for chords', () => set($('find-notes').querySelector('[value="chords"]'), true),
       () => same(shownSounds(), numbers((p) => p.group === kind && !p.mode)));
     await test('one note', () => {
@@ -206,6 +208,103 @@
       && currentSound() === 0 && $('sound-name').textContent === presetOf(0).name);
     await test('oscillators 2 and 3 marked as not heard', null, () => $$('.group.off').length === 2);
     await test('next sound', () => $('preset-next').click(), () => sound.parts[0].preset === 1);
+
+    await test('search finds what a sound is like', () => set($('find'), 'suspense', 'input'), () => same(shownSounds().map((id) => presetOf(id).name), ['Tremolo Strings']));
+    set($('find'), '', 'input');
+    await test('what the loaded one is like', null, () => $('sound-about').textContent === SOUND_HELP[presetOf(1).name][0] + ' Best from C2 to C7.');
+
+    // Help
+    const help = $('help');
+    const infos = (root) => $$('.info', root).filter((b) => b.offsetParent);
+    const infoOf = (key) => {
+      const b = infos($('sounds-screen')).find((i) => i.dataset.help === key);
+      const at = b.getBoundingClientRect();
+      if (at.top < 60 || at.bottom > innerHeight - 260) b.scrollIntoView({ block: 'center' });
+      return b;
+    };
+    const reads = (key) => !help.hidden && help.textContent.includes(HELP[key][1]) && $('help-said').textContent.startsWith(HELP[key][1]);
+    const point = (node, type, kind = 'mouse') => node.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: kind }));
+    await test('every setting has help, or is on the short list', null, () => fields.filter((f) => f.control !== 'text')
+      .every((f) => HELP[helpKey(f.key)] || PLAIN[helpKey(f.key)] === '' || HELP[PLAIN[helpKey(f.key)]]) && !helpOf('osc1_new_thing') && PLAIN.new_thing === undefined);
+    await test('every i has a text and a name', null, () => $$('.info').length > 30 && $$('.info').every((b) => HELP[b.dataset.help] && b.getAttribute('aria-label') === 'Help: ' + HELP[b.dataset.help][0]));
+    await test('pointing at an i shows it', () => point(infoOf('cutoff'), 'pointerover'), () => reads('cutoff') && infoOf('cutoff').getAttribute('aria-expanded') === 'true');
+    await test('and leaving hides it', () => point(document.body, 'pointerover'), () => help.hidden && !$('help-said').textContent && infoOf('cutoff').getAttribute('aria-expanded') === 'false');
+    await test('a finger does not point', async () => {
+      point(infoOf('cutoff'), 'pointerover', 'touch');
+      await wait(300);
+    }, () => help.hidden);
+    await test('a tap keeps it open', async () => {
+      infoOf('cutoff').click();
+      point(document.body, 'pointerover');
+      await wait(350);
+    }, () => reads('cutoff'));
+    await test('moving what it explains does not close it', () => {
+      point($('f-cutoff'), 'pointerdown');
+      point(keyOf.values().next().value, 'pointerdown');
+    }, () => reads('cutoff'));
+    dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    releaseAll();
+    await test('another one takes its place', () => infoOf('resonance').click(), () => reads('resonance') && $$('.info[aria-expanded="true"]').length === 1);
+    await test('a tap elsewhere closes it', () => point($('sounds-title'), 'pointerdown'), () => help.hidden);
+    await test('Escape closes it', async () => {
+      infoOf('setups').click();
+      await until(() => reads('setups'));
+      infoOf('setups').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    }, () => help.hidden);
+    await test('a second press too', async () => {
+      infoOf('save').click();
+      await until(() => reads('save'));
+      infoOf('save').click();
+    }, () => help.hidden);
+    $('chip').open = true;  // folded on a small screen
+    let off = [];
+    await test('never off the screen, never over what it explains', async () => {
+      for (const screen of ['play', 'midi', 'sounds']) {
+        location.hash = '#' + screen;
+        await until(() => !$(screen + '-screen').hidden);
+        for (const b of infos($(screen + '-screen'))) {
+          b.scrollIntoView({ block: 'center' });
+          b.click();
+          await wait(30);
+          const h = help.getBoundingClientRect();
+          const c = (b.closest('.field, .named') || b).getBoundingClientRect();
+          const over = h.left < c.right && h.right > c.left && h.top < c.bottom && h.bottom > c.top;
+          if (help.hidden || over || h.left < 0 || h.top < 0 || h.right > innerWidth || h.bottom > innerHeight) off.push([screen, b.dataset.help, help.hidden ? 'hidden' : over ? 'over' : 'off', ...[h.left, h.top, h.right, h.bottom, b.getBoundingClientRect().top].map(Math.round)].join(' '));
+        }
+      }
+      hideHelp();
+      scrollTo(0, 0);
+      if (off.length) throw new Error(off.join(', '));
+    }, () => help.hidden);
+
+    // Ends of the words themselves, the boxes around them may be wider
+    const words = (node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return range.getBoundingClientRect();
+    };
+    off = [];
+    await test('a long value has room beside its name', () => {
+      for (const box of $$('#editor .half')) {
+        const out = box.querySelector('output');
+        const was = out.textContent;
+        out.textContent = /attack|decay|release/.test(out.htmlFor) ? '750 ms' : box.querySelector('input').min;
+        const name = box.querySelector('.named') || box.querySelector('label');
+        const clear = words(out).left - Math.max(words(name).right, ...$$('.info', box).map((i) => i.getBoundingClientRect().right));
+        const below = words(out).top >= words(name).bottom - 4;
+        out.textContent = was;
+        if (clear < 4 && !below) off.push(out.htmlFor + ' ' + Math.round(clear));
+      }
+      if (off.length) throw new Error(off.join(', '));
+    }, () => true);
+    await act('/api/sound', { do: 'setup', mode: 'channels' });
+    await test('the three parts keep apart on the live scopes', () => until(() => sound.setup.mode === 'channels'), () => soundLanes.every((lane) => {
+      const box = lane.box.getBoundingClientRect();
+      const mute = lane.mute.getBoundingClientRect();
+      return mute.right <= box.right + 1 && words(lane.note).right <= (mute.width ? mute.left + 4 : box.right + 1);
+    }));
+    await act('/api/sound', { do: 'setup', mode: 'single' });
+    await until(() => sound.setup.mode === 'single');
 
     const each = (n) => $('f-mode').querySelectorAll('input')[n - 1];
     const says = (words) => $('poly-notes').textContent === words;
@@ -349,6 +448,8 @@
       await until(() => state.midi.learning);
     }, () => state.midi.learning?.name === 'osc1_ring' && !sound.parts[0].values.osc1_ring && getComputedStyle($('f-osc1_ring')).pointerEvents === 'none'
       && mapped('field osc1_ring').classList.contains('chosen'));
+    await test('an i still explains while learning', () => infoOf('resonance').click(), () => reads('resonance') && mapped('field osc1_ring').classList.contains('chosen') && !mapped('field resonance').classList.contains('chosen'));
+    await test('and Escape closes the help before it ends learning', () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })), () => help.hidden && learnMode);
     await test('a button becomes a switch', () => keys('b0,30,127;b0,30,0'), () => mapped('field osc1_ring').dataset.tie === 'Button 30' && /Button 30 now moves/.test($('learn-text').textContent));
     await test('a knob, and it tells what else it moves', async () => {
       mapped('field vibrato_depth').click();
@@ -506,5 +607,6 @@
     pre.id = 'test-results';
     pre.textContent = results.concat(problems).join('\n') + '\n' + (results.length - failed) + ' of ' + results.length + ' passed';
     document.body.prepend(pre);
+    fetch('/__done');
   });
 })();

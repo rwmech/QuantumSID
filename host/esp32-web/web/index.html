@@ -117,7 +117,7 @@
       <table id="tunes">
         <thead><tr>
           <th class="c-pick"><input type="checkbox" id="pick-all" aria-label="Select every tune shown"></th>
-          <th>Title</th><th>Author</th><th>Released</th><th class="num">Songs</th><th>Chip</th><th>Clock</th>
+          <th>Title</th><th>Author</th><th>Released</th><th class="num">Songs</th><th>Chip</th><th><span class="named">Clock<button class="info" data-help="clock"></button></span></th>
         </tr></thead>
         <tbody></tbody>
       </table>
@@ -137,14 +137,14 @@
         <path class="notch" d="M1.5 35a9 9 0 0 1 0 18z"/><circle cx="16" cy="62" r="2.5"/>
         <text id="chip-mark" x="138" y="52">QSID 6581</text>
       </svg>
-      <fieldset class="choice" data-setting="chip" data-map="chip">
-        <legend>Model</legend>
+      <fieldset class="choice" data-setting="chip" data-map="chip" aria-label="Model">
+        <legend><span class="named">Model<button class="info" data-help="chip"></button></span></legend>
         <label><input type="radio" name="chip" value="0"><span>From tune</span></label>
         <label><input type="radio" name="chip" value="1"><span>6581</span></label>
         <label><input type="radio" name="chip" value="2"><span>8580</span></label>
       </fieldset>
       <div class="field" data-slider="curve" data-label="6581 filter curve" data-map="curve"></div>
-      <label class="check"><input type="checkbox" data-setting="digiboost"><span>Louder samples on the 8580</span></label>
+      <span class="named"><label class="check"><input type="checkbox" data-setting="digiboost"><span>Louder samples on the 8580</span></label><button class="info" data-help="digiboost"></button></span>
       <h2>Playlist</h2>
       <label class="check"><input type="checkbox" data-setting="autonext"><span>Go on to the next tune</span></label>
       <div class="pair">
@@ -193,6 +193,7 @@
       <div>
         <h1 id="sounds-title"><span id="sound-name" data-map="sound">Sound</span></h1>
         <p id="patch-state" class="quiet" role="status"></p>
+        <p id="sound-about" hidden></p>
       </div>
     </div>
     <div class="patch-do">
@@ -200,6 +201,7 @@
       <button class="key" id="p-saveas">Save as</button>
       <button class="key" id="p-undo">Undo changes</button>
       <button class="key" id="p-copy">Duplicate</button>
+      <button class="info" data-help="save"></button>
       <button class="key" id="p-rename">Rename</button>
       <button class="key" id="p-delete">Delete</button>
       <button class="key" id="p-export">Export</button>
@@ -210,8 +212,8 @@
   </div>
 
   <div class="setup">
-    <fieldset class="choice" id="setup-mode">
-      <legend>Keyboard plays</legend>
+    <fieldset class="choice" id="setup-mode" aria-label="Keyboard plays">
+      <legend><span class="named">Keyboard plays<button class="info" data-help="setups"></button></span></legend>
       <label><input type="radio" name="mode" value="single"><span>One sound</span></label>
       <label><input type="radio" name="mode" value="split"><span>Three, split by key</span></label>
       <label><input type="radio" name="mode" value="channels"><span>Three, by MIDI channel</span></label>
@@ -220,7 +222,7 @@
       <label for="split-2">Part 2 from</label><select id="split-2"></select>
       <label for="split-3">Part 3 from</label><select id="split-3"></select>
     </div>
-    <button class="key learn-key" aria-pressed="false">Learn knobs</button>
+    <span class="named learn-set"><button class="key learn-key" aria-pressed="false">Learn knobs</button><button class="info" data-help="learn"></button></span>
     <div id="part-tabs" role="tablist" aria-label="Part to edit" hidden></div>
   </div>
 
@@ -230,8 +232,8 @@
       <p id="poly-why"></p>
       <div class="poly-set">
         <div id="poly-each"></div>
-        <fieldset class="choice" id="setup-voices">
-          <legend>Voices this sound may take</legend>
+        <fieldset class="choice" id="setup-voices" aria-label="Voices this sound may take">
+          <legend><span class="named">Voices this sound may take<button class="info" data-help="voices"></button></span></legend>
           <label><input type="radio" name="voices" value="1"><span>1</span></label>
           <label><input type="radio" name="voices" value="2"><span>2</span></label>
           <label><input type="radio" name="voices" value="3"><span>3</span></label>
@@ -269,7 +271,7 @@
   </div>
   <div class="profile">
     <div class="pair">
-      <label for="profile">Profile</label>
+      <span class="named"><label for="profile">Profile</label><button class="info" data-help="profile"></button></span>
       <select id="profile"></select>
       <button class="key" data-profile="rename">Rename</button>
       <button class="key" data-profile="duplicate">Duplicate</button>
@@ -286,7 +288,7 @@
   <div class="columns maps-first">
     <div>
       <div class="bar">
-        <h2>Knobs, buttons and pads</h2>
+        <span class="named"><h2>Knobs, buttons and pads</h2><button class="info" data-help="maps"></button></span>
         <button class="key strong learn-key" aria-pressed="false">Learn knobs</button>
         <button class="key" id="map-add">Add by hand</button>
       </div>
@@ -411,7 +413,10 @@
     </div>
   </form>
 </dialog>
+<div id="help" role="note" hidden><b></b><p></p><p class="try"></p></div>
+<p id="help-said" class="sr" role="status"></p>
 <p id="toast" role="status"></p>
+<script src="/help.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

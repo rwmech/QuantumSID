@@ -217,6 +217,7 @@ async function loadTunes() {
 async function loadPresets() {
   try {
     presets = await request('/api/presets');
+    presets.sort((a, b) => !!b.saved - !!a.saved);  // the own ones first, they are the ones people look for
   } catch (e) {
     return;
   }
@@ -258,7 +259,7 @@ function fader(box, { label, min, max, show, send, name }) {
     paint();
     send(Number(input.value));
   });
-  box.replaceChildren(el('label', { htmlFor: id }, label), output, input);
+  box.replaceChildren(named(el('label', { htmlFor: id }, label), box.dataset.slider || name), output, input);
   return {
     input,
     show(value) {
@@ -267,6 +268,130 @@ function fader(box, { label, min, max, show, send, name }) {
       paint();
     },
   };
+}
+
+// Help -------------------------------------------------------------------
+
+// The texts are in help.js. Pointing at an i, or reaching it with Tab, shows its text for as
+// long as that lasts. A click or a tap keeps it open, so that it works without a mouse.
+let helpOpen = null;   // the i whose text is on the screen
+let helpKept = false;
+let helpTimer = 0;
+
+const helpKey = (key) => (HELP[key] ? key : key.replace(/^(osc|step)\d_/, '$1_'));
+// The text that covers a setting, its own or that of a neighbour
+const helpOf = (key) => (HELP[helpKey(key)] ? helpKey(key) : PLAIN[helpKey(key)] || '');
+
+function dress(button) {
+  button.type = 'button';
+  button.textContent = 'i';
+  button.setAttribute('aria-label', 'Help: ' + HELP[button.dataset.help][0]);
+  button.setAttribute('aria-expanded', 'false');
+  return button;
+}
+
+// A name with its i behind it, if there is a text
+function named(name, key) {
+  return HELP[helpKey(key)] ? el('span', { className: 'named' }, name, dress(el('button', { className: 'info', data: { help: helpKey(key) } }))) : name;
+}
+
+// The controls a text is about. They stay free, and using them does not close it.
+function helpedBy(button) {
+  const near = button.closest('.group, .step');
+  const all = near ? [...near.querySelectorAll('[data-helped="' + button.dataset.help + '"]')] : [];
+  return all.length ? all : [button.closest('.field, fieldset, .learn-set, .named') || button];
+}
+
+function around(boxes) {
+  const all = boxes.map((b) => b.getBoundingClientRect());
+  return { left: Math.min(...all.map((r) => r.left)), right: Math.max(...all.map((r) => r.right)), top: Math.min(...all.map((r) => r.top)), bottom: Math.max(...all.map((r) => r.bottom)) };
+}
+
+// Beside the controls, else below or above them, and always on the screen
+function placeHelp() {
+  if (!helpOpen) return;
+  const at = helpOpen.getBoundingClientRect();
+  const floor = ($('keys').hidden ? document.querySelector('.deck') : $('keys')).getBoundingClientRect().top;
+  if (!at.width || at.bottom < 0 || at.top > floor) return hideHelp();
+  const box = $('help');
+  const w = box.offsetWidth;
+  const h = box.offsetHeight;
+  const low = Math.max(floor - h - 8, 8);
+  const place = (own) => {
+    const y = clamp(at.top - 12, 8, low);
+    const x = clamp(at.left - 14, 8, innerWidth - w - 8);
+    return [[own.right + 10, y], [own.left - w - 10, y], [x, own.bottom + 8], [x, own.top - h - 8]]
+      .find(([left, top]) => left >= 8 && left + w <= innerWidth - 8 && top >= 8 && top <= low);
+  };
+  const own = around([...helpedBy(helpOpen), helpOpen]);
+  const line = around([helpOpen.closest('.field, .named') || helpOpen]);
+  const [x, y] = place(own) || place(line) || [clamp(at.left - 14, 8, innerWidth - w - 8), low];
+  box.style.left = x + 'px';
+  box.style.top = y + 'px';
+}
+
+function hideHelp() {
+  clearTimeout(helpTimer);
+  if (!helpOpen) return;
+  helpOpen.setAttribute('aria-expanded', 'false');
+  helpOpen = null;
+  helpKept = false;
+  $('help').hidden = true;
+  $('help-said').textContent = '';
+}
+
+function showHelp(button, keep) {
+  clearTimeout(helpTimer);
+  if (helpOpen !== button) {
+    hideHelp();
+    helpOpen = button;
+    const [title, words, hint] = HELP[button.dataset.help];
+    const [head, body, extra] = $('help').children;
+    head.textContent = title;
+    body.textContent = words;
+    extra.textContent = hint ? 'Try: ' + hint : '';
+    extra.hidden = !hint;
+    $('help').hidden = false;
+    $('help-said').textContent = words + ' ' + extra.textContent;
+    button.setAttribute('aria-expanded', 'true');
+    placeHelp();
+  }
+  helpKept = keep;
+}
+
+function buildHelp() {
+  for (const button of $$('.info')) dress(button);
+  const on = (e, what) => e.target.closest?.(what);
+  document.addEventListener('pointerover', (e) => {
+    if (e.pointerType !== 'mouse' || helpKept) return;
+    const button = on(e, '.info');
+    clearTimeout(helpTimer);
+    if (button) helpTimer = setTimeout(showHelp, helpOpen ? 0 : 120, button, false);
+    else if (helpOpen && !on(e, '#help')) helpTimer = setTimeout(hideHelp, 250);
+  });
+  document.addEventListener('focusin', (e) => {
+    const button = on(e, '.info');
+    if (button && button !== helpOpen && button.matches(':focus-visible')) showHelp(button, false);
+  });
+  document.addEventListener('focusout', (e) => { if (on(e, '.info') === helpOpen && !helpKept) hideHelp(); });
+  document.addEventListener('click', (e) => {
+    const button = on(e, '.info');
+    if (!button) return;
+    if (button === helpOpen && helpKept) hideHelp();
+    else showHelp(button, true);
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (!helpOpen || on(e, '.info, #help, #keys') || helpedBy(helpOpen).some((b) => b.contains(e.target))) return;
+    hideHelp();
+  }, true);
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !helpOpen) return;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    hideHelp();
+  }, true);
+  addEventListener('scroll', placeHelp, { capture: true, passive: true });
+  addEventListener('resize', placeHelp);
 }
 
 // Settings --------------------------------------------------------------
@@ -843,25 +968,25 @@ function showValue(field, v) {
   if (field.names) return field.names[v - field.min];
   const n = (v / 10 ** field.decimals).toFixed(field.decimals);
   if (field.key.endsWith('pulse_width')) return n + ' (' + Math.round(v / 40.96) + '%)';
-  const unit = field.key.endsWith('_pitch') ? '' : field.unit;
+  const unit = /_(pitch|cents)$/.test(field.key) ? '' : field.unit;  // little room there
   return (field.min < 0 ? signed(Number(n)) : n) + (unit === '%' ? '%' : unit && ' ' + unit);
 }
 
 function buildControl(field, label = field.label) {
-  const box = el('div', { className: 'field', data: { map: 'field ' + field.key } });
+  const box = el('div', { className: 'field', data: { map: 'field ' + field.key, helped: helpOf(field.key) } });
   const id = 'f-' + field.key;
   if (field.control === 'toggle') {
     const input = el('input', { type: 'checkbox', id });
     input.addEventListener('change', () => sendField(field.key, input.checked ? 1 : 0));
     controls[field.key] = { show: (v) => { input.checked = !!v; } };
-    return el('label', { className: 'check', data: { map: 'field ' + field.key } }, input, el('span', {}, label));
+    return named(el('label', { className: 'check', data: { map: 'field ' + field.key, helped: helpOf(field.key) } }, input, el('span', {}, label)), field.key);
   }
   if (field.control === 'select') {
     const select = el('select', { id, 'aria-label': field.group + ': ' + (field.key === 'mode' ? label : field.label) });
     field.names.forEach((name, i) => select.append(el('option', { value: field.min + i }, name)));
     select.addEventListener('change', () => sendField(field.key, Number(select.value)));
     controls[field.key] = { show: (v) => { select.value = v; } };
-    box.append(el('label', { htmlFor: id }, label), select);
+    box.append(named(el('label', { htmlFor: id }, label), field.key), select);
     return box;
   }
   controls[field.key] = fader(box, {
@@ -875,7 +1000,7 @@ function buildControl(field, label = field.label) {
 // How many voices sound for each key, as buttons
 function buildEach(field) {
   const radios = field.names.map((_, i) => el('input', { type: 'radio', name: 'each', value: field.min + i }));
-  const box = el('fieldset', { className: 'choice', id: 'f-' + field.key, data: { map: 'field ' + field.key } }, el('legend', {}, 'Voices in each note'),
+  const box = el('fieldset', { className: 'choice', id: 'f-' + field.key, data: { map: 'field ' + field.key }, 'aria-label': 'Voices in each note' }, el('legend', {}, named('Voices in each note', field.key)),
     ...radios.map((radio, i) => el('label', {}, radio, el('span', {}, String(i + 1)))));
   box.addEventListener('change', (e) => sendField(field.key, Number(e.target.value)));
   controls[field.key] = { show: (v) => { for (const radio of radios) radio.checked = Number(radio.value) === v; } };
@@ -897,17 +1022,17 @@ function buildEditor() {
       $('poly-each').append(...list.map((f) => (f.key === 'mode' ? buildEach(f) : buildControl(f))));
       continue;
     }
-    const box = el('section', { className: 'group', 'aria-label': name }, el('h2', {}, name));
+    const box = el('section', { className: 'group', 'aria-label': name }, named(el('h2', {}, name), name));
     if (list[0].key.startsWith('osc')) {
       osc++;
       box.classList.add('osc' + osc);
       const canvas = el('canvas', { 'aria-hidden': 'true' });
       oscCanvas.push(canvas);
       box.append(el('p', { className: 'quiet why', hidden: true }, 'Not used while each note has one voice'), canvas,
-        el('p', { className: 'shows' }, el('span', {}, 'Wave shape, as set'), el('span', {}, 'Loudness over a note, as set')));
+        el('p', { className: 'shows' }, el('span', {}, 'Wave shape, as set'), named(el('span', {}, 'Loudness over a note, as set'), 'osc_envelope')));
       const toggles = el('div', { className: 'toggles' });
       for (const field of list) {
-        const control = buildControl(field);
+        const control = buildControl(field, field.key.endsWith('_sustain') ? 'Sustain' : undefined);
         if (field.control === 'toggle') toggles.append(control);
         else box.append(control);
         if (/_(attack|decay|sustain|release|semitones|cents)$/.test(field.key)) control.classList.add('half');
@@ -998,6 +1123,7 @@ function showPoly(v, voices) {
   text($('poly-why'), why);
   $('poly-chords').hidden = !chords;
   text($('poly-chords'), chords);
+  $('sound-lanes').classList.toggle('parts', setup.mode !== 'single');
   soundLanes.forEach((lane, i) => text(lane.number, setup.mode === 'single' ? String(i + 1) : 'Part ' + (i + 1)));
 }
 
@@ -1032,16 +1158,26 @@ let soundShown = -1;
 const presetGroups = () => [...new Set(presets.map((p) => p.group))].sort((a, b) => (b === MINE) - (a === MINE));
 const notesOf = (p) => (p.mode ? '1 note, ' + (p.mode + 1) + ' voices' : '3 notes');
 
+const aboutSound = (p) => (p.saved ? null : SOUND_HELP[p.name]);
+
+// Which keys suit it, for a built-in sound
+function bestKeys(p) {
+  const about = aboutSound(p);
+  return !about ? '' : about.length > 1 ? 'Best from ' + noteName(about[1]) + ' to ' + noteName(about[2]) + '.' : 'Best around middle C.';
+}
+
 function foundSounds() {
   const words = finding.words.toLowerCase().split(/\s+/).filter(Boolean);
   return presets.filter((p) => (!finding.kind || p.group === finding.kind)
     && (finding.notes === 'all' || (finding.notes === 'chords') === !p.mode)
-    && words.every((w) => (p.name + ' ' + p.group).toLowerCase().includes(w)));
+    && words.every((w) => (p.name + ' ' + p.group + ' ' + (aboutSound(p)?.[0] || '')).toLowerCase().includes(w)));
 }
 
 function buildRow(p) {
   const pick = el('button', { className: 'pick', tabIndex: -1, onclick: () => chooseSound(p.id) },
-    el('b', {}, p.name), el('span', { className: 'kind' }, p.group), el('span', { className: p.mode ? 'notes' : 'notes many' }, notesOf(p)));
+    el('b', {}, p.name), el('span', { className: p.mode ? 'notes' : 'notes many' }, notesOf(p)));
+  const about = aboutSound(p);
+  if (about) pick.append(el('span', { className: 'about' }, about[0] + ' ' + bestKeys(p)));
   const demo = el('button', { className: 'key demo', tabIndex: -1, onclick: () => playDemo(p.id) }, icon('play'));
   const row = el('li', { className: 'sound', data: { map: 'sound', sound: p.id } }, pick, demo);
   return { row, pick, demo };
@@ -1050,9 +1186,15 @@ function buildRow(p) {
 function fillPresets() {
   soundRows.clear();
   for (const p of presets) soundRows.set(p.id, buildRow(p));
+  const rows = [];
+  for (const p of presets) {
+    if (rows.at(-1)?.dataset.kind !== p.group) rows.push(el('li', { className: 'kind-head', data: { kind: p.group } }, p.group));
+    const { row } = soundRows.get(p.id);
+    row.dataset.kind = p.group;
+    rows.push(row);
+  }
   const at = $('sound-list').scrollTop;
-  $('sound-list').replaceChildren(...[...soundRows.values()].map((r) => r.row));
-  $('sound-list').scrollTop = at;
+  $('sound-list').replaceChildren(...rows);
   const groups = presetGroups();
   if (!groups.includes(finding.kind)) finding.kind = '';
   $('kind-list').replaceChildren(...['', ...groups].map((g) => el('button', {
@@ -1061,6 +1203,7 @@ function fillPresets() {
   }, g || 'All', g ? el('small', {}, String(presets.filter((p) => p.group === g).length)) : '')));
   soundShown = -1;
   showFound();
+  $('sound-list').scrollTop = at;
   showDemo();
 }
 
@@ -1068,10 +1211,12 @@ function showFound() {
   const found = foundSounds();
   const ids = new Set(found.map((p) => p.id));
   for (const [id, r] of soundRows) r.row.hidden = !ids.has(id);
+  for (const head of $$('.kind-head', $('sound-list'))) head.hidden = !found.some((p) => p.group === head.dataset.kind);
   for (const tag of $('kind-list').children) tag.setAttribute('aria-pressed', tag.dataset.kind === finding.kind);
   text($('kind-now'), finding.kind || 'all');
   text($('find-count'), found.length === presets.length ? presets.length + ' sounds' : found.length + ' of ' + presets.length + ' sounds');
   $('find-none').hidden = found.length > 0;
+  $('sound-list').scrollTop = 0;
   rove();
 }
 
@@ -1110,7 +1255,8 @@ function showPreset(id) {
   // Only the list moves, not the page
   const list = $('sound-list');
   const top = now.row.offsetTop - list.offsetTop;
-  if (top < list.scrollTop || top + now.row.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = top - list.clientHeight / 3;
+  const head = 32;  // the name of the kind stays on top of the list
+  if (top < list.scrollTop + head || top + now.row.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = top - list.clientHeight / 3;
 }
 
 function openBrowser(open) {
@@ -1155,6 +1301,9 @@ function showPatch() {
   const preset = presetOf(p.preset);
   showPreset(p.preset);
   text($('sound-name'), preset ? preset.name : p.values.name);
+  const about = preset && aboutSound(preset);
+  $('sound-about').hidden = !about;
+  text($('sound-about'), about ? about[0] + ' ' + bestKeys(preset) : '');
   text($('patch-state'), (preset ? preset.group + '. ' : '') + (p.edited ? 'Changed and not saved yet' : preset && !preset.saved ? 'Built-in sound' : 'Saved'));
   $('patch-problem').hidden = !p.problem;
   text($('patch-problem'), p.problem || '');
@@ -1880,7 +2029,7 @@ function buildLearning() {
     showLearning();
   });
   const catchIt = (e) => {
-    if (!learnMode) return;
+    if (!learnMode || e.target.closest?.('.info')) return;
     const box = e.target.closest?.('[data-map]');
     if (!box) return;
     if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') {
@@ -2110,6 +2259,7 @@ function buildDeck() {
 const SCREENS = ['play', 'sounds', 'midi', 'settings'];
 
 function showScreen() {
+  hideHelp();
   // Another hash, such as the skip link's, stays on the screen that is open
   const open = SCREENS.find((s) => !$(s + '-screen').hidden);
   const asked = location.hash === '#setup' ? 'settings' : location.hash.slice(1);
@@ -2134,6 +2284,7 @@ function showScreen() {
 }
 
 async function start() {
+  buildHelp();
   buildLanes($('lanes'), lanes);
   buildLanes($('sound-lanes'), soundLanes);
   buildSettings();

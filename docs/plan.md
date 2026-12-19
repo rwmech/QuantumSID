@@ -35,6 +35,7 @@ Passes its PC tests, not yet tried on the boards.
 - How many notes can sound together and why, in words, with the two settings that change it next to it.
 - The three live scopes of the Player, on this page too.
 - Eight poly synths, 112 factory sounds in all.
+- Help behind an i in a circle, and a line about what every built-in sound is like.
 
 Ideas from this job, not asked for yet:
 
@@ -42,6 +43,8 @@ Ideas from this job, not asked for yet:
 - Next and previous sound on a MIDI button go through all sounds. They could follow the filter on the page.
 - Compare: one key that switches between the changed sound and the saved one.
 - A demo of the sound with its unsaved changes.
+- Take away Duplicate. It does the same as Save as, only the suggested name differs.
+- Show on the piano which keys suit the loaded sound. The numbers are in `help.js` already.
 
 ## Next: bring-up on hardware
 

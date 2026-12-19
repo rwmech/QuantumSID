@@ -88,11 +88,12 @@ Not tried with real phones yet. If a step goes differently on yours, that is wor
 
 ## Sounds
 
-- The list shows every sound before you load it: its name, its kind, and whether it plays chords (3 notes) or one note with 2 or 3 voices. Search by name or kind, and narrow it down to a kind, to chords or to one note. The keys beside the name, previous and next, go through what is left. On a tablet the list opens with Browse sounds.
+- The list shows every sound before you load it: its name, what it is like, which keys suit it, and whether it plays chords (3 notes) or one note with 2 or 3 voices. Your own sounds come first. Search by any of these words, and narrow it down to a kind, to chords or to one note. The keys beside the name, previous and next, go through what is left. On a tablet the list opens with Browse sounds.
 - The small play key on a row plays a short phrase with that sound. Your own sound and its unsaved changes stay as they are. It ends by itself, with a second press, with a key on any keyboard, with a tune, or when the page that started it closes.
 - A SID has 3 voices. A sound with 1 voice in each note plays up to 3 notes, one with 2 or 3 voices in each note sounds fuller and plays one. With three sounds at once each has one voice and so one note. The page says which it is and why.
 - The three scopes at the top are live. The pictures under each oscillator and the filter are drawn from the settings and stand still.
 - Undo changes goes back to the sound as it was saved.
+- An i in a circle, here and on the other pages, explains what is next to it. Point at it, or click or tap to keep the text open while you try it out.
 
 ## Keyboard
 
@@ -145,18 +146,19 @@ Many keyboards have no aftertouch. Watch Incoming while you lean on a key: if no
 
 ## Working on the page
 
-`web/` holds three files: `index.html`, `app.css`, `app.js`. The build packs them into the firmware, 45 KB in all.
+`web/` holds four files: `index.html`, `app.css`, `app.js` and `help.js`. The build packs them into the firmware, 57 KB in all.
 
 ```
 python tools/mock_server.py
 ```
 
 - Then open `http://localhost:8080`. It behaves like a board with made-up tunes and the real sounds and settings from `common/`.
-- `/?find=pad,chords` opens the page with the list filtered, `/?chord=48,55,60` with keys held.
+- `/?find=pad,chords` opens the page with the list filtered, `/?chord=48,55,60` with keys held, `/?help=cutoff` with a help text open.
 - `--no-module`, `--sound-off`, `--no-keyboard`, `--empty`, `--setup split` and `--sounds 125` show the other states. `--first-start` shows the first Wi-Fi setup and `--wifi-away` the page while your Wi-Fi is gone. `--no-live` refuses live connections. `--common` takes the sounds and the field table of another checkout.
 - The made-up keyboard has knobs, pads and aftertouch. `/__midi?b0,74,64` sends a message as if it had, `/__plug?2` swaps it for another one, `/__refuse?1` makes the module refuse sounds, `/__full?1` fills the storage.
 - `http://localhost:8080/?test` clicks through the page and lists what passed. Restart the server before every run: the test changes its data. With `--first-start` or `--wifi-away` it runs the checks for those instead.
 - The field table in `common/` builds the sound editor. A new setting there shows up by itself.
+- `help.js` holds all help texts and a line for each built-in sound, and nothing else. Its head says how to write them. A setting or a sound without one fails `tests/help_test.cpp`. To put help anywhere, add `<button class="info" data-help="name"></button>` and a text with that name.
 - Everything must come from the board. The page has to work on the hotspot, without internet.
 - The pixel icons are drawn on a grid of 12 by 9.
 - The paint in the corner is one drawing of 800 by 800 with its centre at the top right. The header hides the top 60, and on the Player screen the panel covers everything below 190, so what matters sits between the two.
@@ -168,7 +170,7 @@ python tests/run.py
 python tests/run.py --bugs
 ```
 
-- They cover the demos, the DNS answers, the choice who gets the portal page, when a home network that was away is tried again, what each knob does, profiles and the files people import, the note handling, the timing of the serial link and of slow requests, when an update is kept, and the order of the tune list.
+- They cover the help texts, the demos, the DNS answers, the choice who gets the portal page, when a home network that was away is tried again, what each knob does, profiles and the files people import, the note handling, the timing of the serial link and of slow requests, when an update is kept, and the order of the tune list.
 - There are two programs. `board_test.cpp` runs the real MIDI, sound, profile, library and storage code together, with files in memory and a stand-in for the module. One of its tests does 300,000 random things, from turning a knob to another profile, and works out by itself what the module should have after each. It also fails if the volume goes up by itself, above all while something still rings, or if the module is silent though no control was left at 0. `tests/stub/` holds what it needs of ESP-IDF.
 - They do not cover `web.cpp`, `usb_midi.cpp`, `link.cpp`, `player.cpp`, `settings.cpp`, `wifi.cpp` and `name_service.cpp`. So nothing checks that the web server passes on which page asked to learn, or that it tells `Proof` when an update is installed. The parts behind both are tested.
 - Needs a C++17 g++ on the path, or `--cxx`, and the cJSON that came with ESP-IDF.
@@ -244,6 +246,7 @@ What this means for a Windows PC with the internet on another adapter:
 - The module lets go of a part's notes when its part settings change, but not when the same settings come again. A demo needs all three parts, so it changes them, and the board sends the real ones back when it is over. Keys pressed in that moment wait for it, up to 8 of them, and one that is let go before that is not heard.
 - A demo runs in the sound task, never in a request. A press within 150 ms of the last one waits. However fast somebody presses the demo keys, the serial link sees at most one change of all parts in that time.
 - A fader that moved just before a sound is loaded was sent after it, 30 ms late, and changed the new sound. Everything that waits now goes first.
+- Help for something inside a `label` cannot sit in the label, or a press on the i works the control as well. `named` in `app.js` puts the two next to each other.
 - HELLO is answered even when the module has its sound off. Only STATUS tells, with result 7.
 
 ## Files
@@ -265,6 +268,7 @@ What this means for a Windows PC with the internet on another adapter:
 | `main/portal.cpp` | what makes the page open by itself on the hotspot |
 | `main/settings.cpp` | settings that survive a restart |
 | `main/text.cpp`, `main/timing.h`, `main/order.h` | small parts without ESP-IDF, so a PC can test them |
+| `web/help.js` | all help texts of the page |
 | `tests/` | PC tests |
 | `tools/build_web.py` | packs `web/` during the build |
 | `tools/mock_server.py`, `tools/mock_midi.py` | a made-up board and keyboard |
