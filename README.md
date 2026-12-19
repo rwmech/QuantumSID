@@ -36,6 +36,8 @@ The complete module design is still open. `hardware/` holds a v0.1 draft board (
 - Tunes and sound effects live in the module's flash; copy them over USB like a thumb drive.
 - The host sends short commands over I2C (Qwiic) or UART: play, pause, resume, stop, play a sound effect, set volume, or write raw SID registers just like a C64 POKE.
 
+Pictures of what runs on which chip, and how a tune or a key press gets to the speaker: [docs/architecture.md](docs/architecture.md).
+
 ## Repository layout
 
 - `hardware/` board design (schematic, PCB, library, BOM, generator scripts). Licensed CERN-OHL-S-2.0.
