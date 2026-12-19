@@ -91,6 +91,12 @@ bool find_name(const char *name, const char *const *names, T &out)
     return false;
 }
 
+// Whether this map sets the volume of a channel, and not only adds to it
+bool is_slider(const Map &m, uint8_t channel)
+{
+    return m.target == Target::KeyVolume && !adds(m) && (m.channel == 0 || m.channel == channel + 1);
+}
+
 }  // namespace
 
 // Maps ----------------------------------------------------------------------------
@@ -454,14 +460,53 @@ void Mapper::quiet(int i, Out &out)
     }
 }
 
+// A volume map is gone, and nothing may get louder by that. One for a channel no part plays on
+// leaves the slider that a part moved last. Without one the module keeps what it has.
+void Mapper::own_volume(const Map &gone, int before, Out &out)
+{
+    const uint8_t own = slider_ - 1;
+    if (slider_ && plays(own) && gone.channel && !plays(gone.channel - 1) &&
+        value(Target::KeyVolume, own) == base_[kVolume][own]) {
+        last_[kVolume] = own;
+    } else if (volume() > before) {
+        base_[kVolume][last_[kVolume]] -= volume() - before;
+        slider_ = last_[kVolume] + 1;
+    }
+    if (volume() != before) {
+        to_parts(Target::KeyVolume, out);
+    }
+}
+
+// A volume that stayed although its map is gone must not hold down what moves it next
+void Mapper::free_volume()
+{
+    for (uint8_t c = 0; c < 16; c++) {
+        if (std::none_of(slot_, slot_ + count_, [c](const Slot &s) { return is_slider(s.map, c); })) {
+            base_[kVolume][c] = info(Target::KeyVolume).rest;
+            slider_ = slider_ == c + 1 ? 0 : slider_;
+        }
+    }
+}
+
 void Mapper::drop(int i, Out &out)
 {
     const Map gone = slot_[i].map;
-    quiet(i, out);
+    const int before = volume();
+    if (gone.target != Target::KeyVolume) {
+        quiet(i, out);
+    }
+    for (uint8_t c = 0; c < 16; c++) {
+        if (!plays(c) && is_slider(gone, c)) {
+            base_[kVolume][c] = info(Target::KeyVolume).rest;
+        }
+    }
     for (int k = i; k + 1 < count_; k++) {
         slot_[k] = slot_[k + 1];
     }
     count_--;
+    if (gone.target == Target::KeyVolume) {
+        own_volume(gone, before, out);
+    }
     recount(gone, out);
 }
 
@@ -472,12 +517,20 @@ void Mapper::rest(Out &out)
         quiet(i, out);
         slot_[i].down = false;
     }
+    const int left = volume();
+    free_volume();
+    slider_ = 0;
+    if (volume() != left) {
+        to_parts(Target::KeyVolume, out);
+    }
 }
 
 void Mapper::load(const Map *maps, int count, Out &out)
 {
-    rest(out);
-    count_ = 0;
+    touch_.clear();
+    while (count_) {
+        drop(count_ - 1, out);
+    }
     for (int i = 0; i < count && count_ < kMaxMaps; i++) {
         Map m = maps[i];
         if (clean(m)) {
@@ -556,12 +609,9 @@ Added Mapper::replace(int i, const Map &wanted, Out &out)
     if (per_source >= kMaxPerSource) {
         return Added::TooMany;
     }
-    const Map old = slot_[i].map;
-    quiet(i, out);
-    slot_[i] = Slot();
-    slot_[i].map = m;
-    slot_[i].uid = next_uid_++;
-    recount(old, out);
+    drop(i, out);
+    put(m);
+    std::rotate(slot_ + i, slot_ + count_ - 1, slot_ + count_);
     recount(m, out);
     index();
     return Added::Ok;
@@ -655,18 +705,22 @@ void Mapper::again(Target t, uint8_t channel, Out &out) const
     message(t, channel, value(t, t == Target::KeyVolume ? last_[direct_index(t)] : channel), out);
 }
 
+void Mapper::to_parts(Target t, Out &out) const
+{
+    for (uint8_t c = 0; c < 16; c++) {
+        if (parts_ ? plays(c) : c == last_[direct_index(t)]) {
+            again(t, c, out);
+        }
+    }
+}
+
 // A map for a channel no part plays on makes whatever is held on that channel count for all
 // parts, and they lose it with the last such map. So when one has come or gone, all get theirs
 // again, or they would jump with the next message.
 void Mapper::recount(const Map &m, Out &out) const
 {
-    if (kind(m.target) != Kind::Direct || !m.channel || parts_ >> (m.channel - 1) & 1) {
-        return;
-    }
-    for (uint8_t c = 0; c < 16; c++) {
-        if (parts_ >> c & 1) {
-            again(m.target, c, out);
-        }
+    if (kind(m.target) == Kind::Direct && m.channel && !plays(m.channel - 1)) {
+        to_parts(m.target, out);
     }
 }
 
@@ -714,6 +768,10 @@ void Mapper::run(int i, uint8_t channel, int pos, Out &out)
             Map now = m;
             now.flags |= kJump;
             Pickup none;
+            if (m.target == Target::KeyVolume) {
+                free_volume();
+                slider_ = plays(channel) ? channel + 1 : slider_;
+            }
             int16_t &base = base_[direct_index(m.target)][channel];
             int value = base;
             decide(now, none, pos, pressed, base, value);

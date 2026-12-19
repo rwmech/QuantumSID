@@ -609,6 +609,120 @@ TEST(a_change_of_the_list_reaches_the_parts)
     CHECK(true);
 }
 
+TEST(a_changed_map_keeps_its_place)
+{
+    Rig r;
+    CHECK(r.m.replace(2, knob(20, Target::Chip), r.out) == Added::Ok);
+    CHECK_EQ(r.m.count(), 7);
+    CHECK(r.m.at(1).source == Source::Pressure);
+    CHECK_EQ(r.m.at(2).number, 20);
+    CHECK_EQ(r.m.at(3).number, 64);
+    CHECK_EQ(r.m.at(6).number, 71);
+}
+
+TEST(the_volume_stays_when_its_map_goes)
+{
+    Map pad = make(Source::Controller, 30, Target::KeyVolume);
+    pad.channel = 10;
+    Map other = pad;
+    other.target = Target::Vibrato;
+    set_defaults(other);
+    Map maps[kMaxMaps];
+    const int n = standard(maps);
+    const auto volume = [](Rig &r, Module &module) {
+        module.hear(r.out);
+        CHECK(module.up_to_date(r.m));
+        return module.has[7] & 127;
+    };
+    const auto start = [&](Rig &r, Module &module) {
+        r.m.parts(7);
+        for (int channel = 1; channel <= 3; channel++) {
+            r.m.resend(channel, r.out);
+        }
+        module.hear(r.out);
+    };
+    // Removed, replaced, another profile: each with a slider at 20, and with none
+    for (int way = 0; way < 3; way++) {
+        for (const bool slider : {true, false}) {
+            Rig r;
+            Module module;
+            start(r, module);
+            if (slider) {
+                r.send(0xb0, 7, 20);
+            }
+            CHECK(r.m.add(pad, false, r.out) == Added::Ok);
+            r.send(0xb9, 30, 50);
+            CHECK_EQ(volume(r, module), 50);
+            if (way == 0) {
+                r.m.remove(7, r.out);
+            } else if (way == 1) {
+                CHECK(r.m.replace(7, other, r.out) == Added::Ok);
+            } else {
+                r.m.load(maps, n, r.out);
+            }
+            CHECK(r.out.sent.empty() || r.out.sent[0].d1 != 7 || r.out.sent[0].d2 <= 50);
+            CHECK_EQ(volume(r, module), slider ? 20 : 50);
+        }
+    }
+    // The knob had turned it below the slider
+    Rig r;
+    Module module;
+    start(r, module);
+    r.m.add(pad, false, r.out);
+    r.send(0xb0, 7, 100);
+    r.send(0xb9, 30, 5);
+    r.m.remove(7, r.out);
+    CHECK_EQ(volume(r, module), 100);
+    // The map of the slider itself goes. Whatever is learned next has its whole way, and
+    // unplugging ends what nothing can move any more
+    r.send(0xb2, 7, 20);
+    r.m.remove(4, r.out);
+    CHECK_EQ(volume(r, module), 20);
+    r.m.add(pad, false, r.out);
+    CHECK_EQ(volume(r, module), 20);
+    r.send(0xb9, 30, 90);
+    CHECK_EQ(volume(r, module), 90);
+    r.m.remove(6, r.out);
+    CHECK_EQ(volume(r, module), 90);
+    r.m.rest(r.out);
+    CHECK_EQ(volume(r, module), 127);
+
+    // While the knob keeps its map, nothing else that goes moves the volume
+    for (const int gone : {0, 4}) {  // the wheel, and the slider itself
+        Rig both;
+        Module hears;
+        start(both, hears);
+        both.m.add(pad, false, both.out);
+        both.send(0xb0, 7, 20);
+        both.send(0xb9, 30, 50);
+        both.m.remove(gone, both.out);
+        CHECK_EQ(volume(both, hears), 50);
+    }
+    Rig full;
+    Module at_full;
+    start(full, at_full);
+    full.m.add(pad, false, full.out);
+    full.m.add(other, false, full.out);
+    full.send(0xb0, 7, 20);
+    full.send(0xb9, 30, 127);
+    full.m.remove(8, full.out);  // something else on the channel of the knob
+    CHECK_EQ(volume(full, at_full), 127);
+
+    // Pressure that makes it quieter, on one sound for all channels
+    Rig one;
+    Map touch = make(Source::Pressure, 0, Target::KeyVolume);
+    touch.flags = kReversed;
+    one.m.add(touch, false, one.out);
+    one.send(0xd0, 100, 0);
+    const int before = one.out.sent.back().d2;
+    CHECK(before < 127);
+    one.m.remove(7, one.out);
+    CHECK_EQ(one.out.sent.back().d2, before);
+    one.out.sent.clear();
+    one.m.resend(0, one.out);
+    CHECK_EQ(one.out.sent[3].d2, before);
+}
+
 TEST(a_part_gets_everything_again)
 {
     Rig r;

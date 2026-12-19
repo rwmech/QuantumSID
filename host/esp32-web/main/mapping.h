@@ -198,7 +198,8 @@ class Mapper {
 public:
     Mapper();
 
-    // All of the maps at once. Whatever the old ones had raised goes back to rest first.
+    // All of the maps at once. Whatever the old ones had raised goes back to rest first, but
+    // the volume never gets louder by that, here and in add(), replace() and remove().
     void load(const Map *maps, int count, Out &out);
     int count() const { return count_; }
     const Map &at(int i) const { return slot_[i].map; }
@@ -261,12 +262,17 @@ private:
     int put(const Map &m);
     void drop(int i, Out &out);
     void quiet(int i, Out &out);
+    void own_volume(const Map &gone, int before, Out &out);
+    void free_volume();
+    bool plays(uint8_t channel) const { return !parts_ || parts_ >> channel & 1; }
+    int volume() const { return value(Target::KeyVolume, last_[kVolume]); }  // what the module has
     void run(int i, uint8_t channel, int pos, Out &out);
     bool strays(Target t, uint8_t channel) const;
     int value(Target t, uint8_t channel) const;
     static void message(Target t, uint8_t channel, int value, Out &out);
     void emit(Target t, uint8_t channel, Out &out);
     void again(Target t, uint8_t channel, Out &out) const;
+    void to_parts(Target t, Out &out) const;
     void recount(const Map &m, Out &out) const;
     int total(Target t) const;
     bool hear(Source s, uint8_t number, uint8_t channel, int pos, Out &out);
@@ -274,11 +280,13 @@ private:
     bool spread(Source s, uint8_t number, uint8_t channel, int pos, bool heard, Out &out);
 
     static constexpr int kDirects = 6;
+    static constexpr int kVolume = static_cast<int>(Target::KeyVolume) - static_cast<int>(Target::Vibrato);
     Slot slot_[kMaxMaps] = {};
     int count_ = 0;
     uint16_t next_uid_ = 1;
     int16_t base_[kDirects][16];
     uint8_t last_[kDirects] = {};  // channel a part of the module heard last
+    uint8_t slider_ = 0;  // 1 to 16 the channel of the part whose own volume moved last, 0 for none
     uint16_t parts_ = 0;
     Touch touch_;
 
