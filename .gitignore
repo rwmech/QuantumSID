@@ -21,3 +21,8 @@ Thumbs.db
 *.s#?
 *.b#?
 *.l#?
+
+# PlatformIO and lane worktrees
+.pio/
+sdkconfig.old
+.claude/

@@ -36,7 +36,16 @@ Speaker goes on the amp's own screw terminal.
 - The Zero and the ESP32 each run from their own USB-C cable. The ESP32 uses the port marked COM or UART.
 - Do not add a 5V or 3V3 wire between the two boards. The final PCB has a diode for that; this build does not.
 - The amp takes 5V from the Zero, whose 5V pin connects directly to USB power (Waveshare RP2350-Zero schematic).
-- Leave the MIDI keyboard unplugged until its 5V supply is sorted out. Many ESP32-S3 boards do not feed 5V out of the USB port.
+
+## MIDI keyboard
+
+The keyboard plugs into the ESP32 port marked USB, through a USB-C to USB-A OTG adapter. On the common two-port ESP32-S3 boards that port does not feed 5V out: a diode on the board blocks it, so a keyboard powered over USB stays dead. Source: the YD-ESP32-S3 V1.4 schematic. Other makes may differ.
+
+- If the back of the board has pads marked USB-OTG, bridge them with solder. After that, never plug a computer or charger into the port marked USB.
+- Or use an OTG Y-cable with its own 5V input. This follows from the schematic and has not been tested.
+- If your board has no such pads, stop and check its schematic first.
+- Either way, measure about 5V on the keyboard side before plugging it in.
+- Plug the keyboard in directly. Keyboards with a built-in hub, or a hub in between, are not supported yet.
 
 ## Why UART
 

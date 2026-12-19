@@ -2,7 +2,7 @@
 
 A low-cost C64 SID sound module for maker projects. Plug it into an ESP32, Arduino, Raspberry Pi or anything with I2C or a serial port and get real Commodore 64 sound: full SID tunes, sound effects and filter sweeps, played by the module itself.
 
-Status: early prototype. Nothing is built yet.
+Status: early prototype. First firmware is being written, nothing has run on hardware yet.
 
 ## First steps: the test module
 

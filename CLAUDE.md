@@ -16,8 +16,8 @@ Goals, in priority order:
 
 - First step is the test module: RP2350-Zero plus MAX98357A breakout on a breadboard (wiring below). All firmware work starts here.
 - The full device is not carved out yet. The v0.1 board in `hardware/` is a draft starting point, generated and checked but not routed or fabricated; expect it to change after the test module.
-- Firmware: not started. No code exists yet.
-- Host library: not started.
+- Code: lanes briefed 2026-12-19 (core, firmware, host). Nothing has run on hardware yet.
+- Protocol spec for both sides: docs/protocol.md. Build plan and queue: docs/plan.md.
 
 ## First steps: test module milestones
 
@@ -43,6 +43,13 @@ Only after these does the full device design get carved out.
 - 2026-12-19: Test module gains an ESP32-S3 N16R8 dev board as host (web player, USB MIDI). Link is UART plus BUSY, because I2C needs pull-up resistors and this build has none: Zero GP0 to ESP32 16, GP1 to 17, GP2 to 18. Diagram in hardware/test_module/.
 - 2026-12-19: On the test module each board has its own USB supply and there is no 5V wire between them, since D1 is not fitted.
 
+- 2026-12-19: All work is published as Robert Mech. AI credit is banned everywhere.
+- 2026-12-19: A key press on the MIDI keyboard stops a playing tune.
+- 2026-12-19: One emulated SID for now, two or more (or chained modules) later. Carry a SID index in the protocol and code so that can grow.
+- 2026-12-19: Keyboard sounds come first. The user picks a preset from a drop-down (DX style: piano, brass, bass and so on) or builds one in the web page. Supported setups: one instrument across 1, 2 or 3 voices, or three separate instruments with one voice each.
+- 2026-12-19: Drum loops on a keyboard button, and tracker support (reuse a FOSS tracker format if one fits), are queued, not in the first build. See docs/plan.md.
+- 2026-12-19: pico-sdk is used directly with CMake, as a submodule. The ESP32 side is ESP-IDF 5.4 through PlatformIO (platform espressif32 6.10.0). Both build with tools already installed.
+
 ## Hardware v0.1 draft board (see hardware/README.md)
 
 Draft only, not the final device. The pin map below is what the test module uses too.
@@ -64,10 +71,10 @@ Breadboard wiring (first bring-up): Zero 5V to amp VIN, GND to GND, GP9 to BCLK,
 
 The board files are generated: edit `hardware/tools/gen_quantumsid.py`, run it, then run `preview.py` and `sch_preview.py` and look at both PNGs before committing. Never hand-edit the .sch/.brd/.lbr.
 
-## Firmware plan (not started, propose before building)
+## Firmware plan
 
 - Toolchain: Raspberry Pi pico-sdk (BSD-3), pico-extras pico_audio_i2s (BSD-3), TinyUSB (MIT) for USB mass storage.
-- SID engine: either fork the SIDKick-pico engine (GPLv3, extended reSID 0.16 plus parts of reSID 1.0, measured 6581 filter curves) or build on reSID / reSIDfp (GPL-2+). Decision open; SIDKick is the leading option because of the 6581 filter work.
+- SID engine: either fork the SIDKick-pico engine (GPLv3, extended reSID 0.16 plus parts of reSID 1.0, measured 6581 filter curves) or build on reSID / reSIDfp (GPL-2+). Decided 2026-12-19: SIDKick's reSID 0.16, because of the 6581 filter work. Imported files keep their headers and live in third_party/resid16.
 - Player: 6502 emulation plus a PSID loader running each tune's init and play routines on the correct timer. RSID tunes that need full C64 timing are out of scope for v1.
 - Audio: I2S at 44.1 or 48 kHz. The MAX98357A does not support 11.025, 12, 22.05 or 24 kHz.
 - Music plus effects: single emulated SID by default, effects steal voice 3 the way C64 games did; a second emulated SID dedicated to effects is an option if CPU allows.
@@ -91,27 +98,57 @@ The board files are generated: edit `hardware/tools/gen_quantumsid.py`, run it, 
 - Anything under `hardware/` (design files and the generator that produces them): CERN-OHL-S-2.0, header `SPDX-License-Identifier: CERN-OHL-S-2.0`.
 - Never copy SIDKick-pico or USBSID-Pico PCB designs: their hardware is CC BY-NC-ND 4.0 (USBSID v1.5) or similar non-commercial, no-derivatives terms.
 - Keep upstream license lines and notices exactly as they are in any imported code.
+- Copyright, license, author and credit lines in our files name Robert Mech alone. Claude, Anthropic and any other AI are banned from every one of them, and from commits, PRs, release notes and READMEs. No exceptions (owner, 2026-12-19).
 
-## Working rules (owner's standing rules, apply in every session)
+## Working rules (owner's standing rules, apply in every session and every lane)
+
+Talking to the owner:
+- Conversational, like one engineer to another. Bottom line first: is action needed, and what does it cost.
+- Shortest answer that works. No recaps, no mansplaining, no flattery.
+- A question gets an answer, not code. "Do it", "go", "build it" get built.
+- Options come with costs and a pick. A best-practice call just gets made.
+- About 70 percent sure the owner would agree: do it and say so. Less than that: ask, in a pop-up. Anything that changes what the product does is always asked, before it is built.
+- Report what was measured and what was inferred as separate things. Before naming a cause, run the one command that could prove it wrong.
+- Check technical claims against a primary source. Mark anything unverified.
+
+Who does the work:
+- The main session takes requests, writes specs and briefs, routes findings and decides. It does not write code, run builds or flash boards as a matter of course.
+- Code is written by lanes (subagents): `core`, `firmware`, `host`. A `reviewer` owns nothing and only reports.
+- Every lane gets its own worktree, created at the intended commit, with the path and hash in the brief. No lane works in the shared checkout.
+- A brief has: what is settled, measured facts apart from guesses, known traps, what not to do and why, the report's length and shape (always including what was found and not fixed), and these house rules.
+- A lane owns its files and fixes what it finds in them in the same pass.
+- Batch the work. One full brief beats a run of small follow-ups, and a fresh agent beats resuming an old one for a new job.
+- Lanes send a line at each milestone and at once when blocked. Nobody polls.
+- What a lane learns the hard way goes into a .md in the same change, not only into its report.
+
+Gates:
+- Nothing is committed to main without a review of the diff by someone other than its author. Reviews are timeboxed to 20 minutes or 150K tokens and then report what they have.
+- The exact set is built from a clean worktree before it is committed. A half-landed set compiles fine in the tree that wrote it.
+- Flashing hardware needs the owner's OK. Only committed code is flashed.
+- Builds and PC-side tests run without asking.
+- A new check must be seen to fail against the bug it is for.
+
+Refusals:
+- Quote a refusal word for word. "guard: refused" is the owner's guard.
+- Never route around one. Report it and leave it to the owner. Software installs are the owner's.
 
 Git and identity:
 - Commit as `Robert Mech <QuantumGithub@pm.me>`, set in the repo's local git config. No co-author trailer, no "Generated with" line, in commits or PRs.
-- Stage files by name, never `git commit -a`. Check `git status` before every commit.
-- The owner decides each time on pushing, tagging, force pushing and history rewrites.
+- Stage files by name, never `git add -A` or `git commit -a`. Check `git status` before every commit.
+- Push to main once a set is reviewed and the clean build passes (owner, 2026-12-19). Do not let reviewed work pile up unpushed.
+- Tags, releases, force pushes and history rewrites: the owner decides each time.
+- Only the main session commits to main and pushes. Lanes commit on their own branch.
 - Tags: x.0.0 breaking, x.y.0 features, x.y.z fixes. Every tag gets a changelog entry and the README points at it.
-- This repo is public: no real IPs, MACs, host names, local paths or names of services the owner uses. Use placeholders (192.168.1.x, example.com).
+- This repo is public: no real IPs, MACs, host names, local paths, passwords or names of services the owner uses. Use placeholders (192.168.1.x, example.com).
 
-Process:
-- A question gets an answer (options, cost, your pick), not code. "Do it", "go", "build it" get built.
-- Propose before writing new code; build after a go. Queue new feature ideas here and ask before starting them.
+Engineering:
+- Queue new feature ideas in docs/plan.md and ask before starting them.
 - Read existing code and prior art (SIDKick-pico, USBSID-Pico, pico-extras examples) before writing a module. When hardware or a library misbehaves, copy how the vendor's working examples drive it.
 - Measure, don't assume: memory, stack, timing and sizes before and after a change.
-- Treat every host command as hostile: check every length and index, bound every buffer and loop.
-- Test your own work and run a code review on every change before handing it over. Builds and host-side tests run without asking; flashing hardware needs the owner's OK.
+- Treat every host command, uploaded file and web request as hostile: check every length and index, bound every buffer and loop.
 - Update README files in the same change as the code.
 
 Style:
-- No em dashes anywhere (code, comments, docs, commits). No bold in docs. Bullets over numbered lists. Metric units first.
+- No em dashes anywhere (code, comments, docs, commits, reports). No bold in docs. Bullets over numbered lists. Metric units first.
 - Code listings and files get a header: filename, description, complete/partial status, required libraries, copyright and SPDX line.
 - Schematics must be human-readable: every connection a visible wire, junction dots at joins, standard GND/+5V/+3V3 supply symbols, symbol pins ordered so wires run straight, short notes for non-obvious choices, never label-only wiring. Render the preview and look at it before delivering.
-- Communication with the owner: shortest answer that works, conversational, no recaps, no mansplaining. Check technical claims against a primary source before stating them; mark anything unverified.
