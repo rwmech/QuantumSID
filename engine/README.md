@@ -53,7 +53,7 @@ Who owns the SID:
 - There is one owner at a time: the keyboard or a tune. Each change resets the SID, so nothing of one is left in the other.
 - A reset also sets the oscillators to a fixed phase, which a real SID does not do. The same tune then gives the same samples every time.
 - Start, stop, pause and a key that stops a tune do not click: the step between the old and the new sound is taken out and faded over a few milliseconds.
-- RAW marks the SID as used, and the next note starts from a clean one.
+- RAW marks the SID as used, and the next note starts from a clean one. STOP also ends what RAW plays. STATUS does not see it: it shows idle, and controllers 120 and 123 only reach notes.
 - A voice of a real 6581 has a DC offset. When a note takes it into the filter or out of it, the output jumps by a sixth of its range. Tunes and RAW have that thump, the keyboard does not. The rest of the 6581's sound is the same with and without: the difference is more than 100 dB down.
 - The chip is the CONFIG choice if there is one. Otherwise the keyboard uses the 8580, and a tune uses the 8580 only if its header asks for that chip alone.
 

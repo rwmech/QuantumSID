@@ -34,6 +34,7 @@ enum Upload : uint8_t {
   UPLOAD_NONE,
   UPLOAD_RUNNING,
   UPLOAD_DONE,  // the file is checked and can be played
+  UPLOAD_REFUSED,
 };
 
 constexpr uint8_t kDefaultVolume = 192;
@@ -70,6 +71,7 @@ struct State {
   uint32_t file_size = 0;
   uint32_t file_received = 0;
   uint32_t file_crc = 0;
+  uint32_t refused_crc = 0;  // what TUNE_END said about the refused file
   Tune uploaded = {};
 
   Tune tune = {};  // the one playing: the upload or the demo
@@ -211,12 +213,15 @@ Result tune_data(const uint8_t *p, size_t len) {
 
 Result tune_end(const uint8_t *p) {
   const uint32_t crc = get_u32(p);
-  if (g.upload == UPLOAD_DONE && crc == g.file_crc) return RES_OK;  // again
+  // The same once more, from a host that missed the answer.
+  if (g.upload == UPLOAD_DONE && crc == g.file_crc) return RES_OK;
+  if (g.upload == UPLOAD_REFUSED && crc == g.refused_crc) return RES_FILE_REJECTED;
   if (g.upload != UPLOAD_RUNNING || g.file_received != g.file_size) {
     return RES_WRONG_STATE;
   }
   if (crc != g.file_crc || !parse_tune(file, g.file_size, g.uploaded)) {
-    g.upload = UPLOAD_NONE;
+    g.upload = UPLOAD_REFUSED;
+    g.refused_crc = crc;
     return RES_FILE_REJECTED;
   }
   g.upload = UPLOAD_DONE;
@@ -430,6 +435,8 @@ Result run_command(uint8_t type, const uint8_t *p, size_t len) {
       return set_paused(false);
     case CMD_STOP:
       stop_tune();
+      // Nothing else would end a sound that RAW has started.
+      if (g.raw_used) take_chips(MODE_KEYBOARD);
       return RES_OK;
     case CMD_PLAY_DEMO:
       return play_demo();

@@ -738,6 +738,8 @@ TEST(engine_upload) {
   // A wrong CRC or a file that is no tune.
   CHECK_EQ(upload_piece(bytes, 0, size), RES_OK);
   CHECK_EQ(end_upload(crc ^ 0x10000), RES_FILE_REJECTED);
+  CHECK_EQ(end_upload(crc ^ 0x10000), RES_FILE_REJECTED);  // again
+  CHECK_EQ(end_upload(crc), RES_WRONG_STATE);
   CHECK_EQ(send(CMD_PLAY, {0}), RES_WRONG_STATE);
   CHECK_EQ(upload(other, sizeof(other)), RES_FILE_REJECTED);
   CHECK_EQ(send(CMD_PLAY, {0}), RES_WRONG_STATE);
@@ -983,6 +985,37 @@ TEST(engine_raw_registers) {
   CHECK_EQ(send(CMD_RAW, {0, 0x18, 0}), RES_WRONG_STATE);
   send(CMD_STOP);
   CHECK_EQ(send(CMD_RAW, {0, 0x18, 0}), RES_OK);
+
+  // STOP ends what RAW plays, without a click.
+  CHECK_EQ(send(CMD_RAW, {0, 0x18, 15, 8, 0x1C, 13, 0xF0, 11, 0x11}), RES_OK);
+  render(50);
+  const Sound before = render(50);
+  CHECK(rms(before) > 1000);
+  CHECK_EQ(send(CMD_STOP), RES_OK);
+  CHECK(biggest_step(render(60)) < biggest_step(before) * 2);
+  CHECK_EQ(peak(render(50)), 0);
+  // Without RAW it leaves the keyboard alone.
+  down(69);
+  render(50);
+  CHECK_EQ(send(CMD_STOP), RES_OK);
+  CHECK_NEAR(hertz(render(200), kRate), 440, 0.5);
+}
+
+TEST(engine_clock_of_a_tune) {
+  // The same note is 3.8 percent higher on an NTSC machine, and the keyboard is
+  // in tune again after it.
+  boot();
+  TuneFile file = tone_tune();
+  file.clock_and_model(2, 2);
+  CHECK_EQ(upload(file), RES_OK);
+  CHECK_EQ(send(CMD_PLAY, {0}), RES_OK);
+  render(100);
+  CHECK_NEAR(hertz(render(300), kRate), kToneHertz * 1022727 / 985248, 0.5);
+  CHECK_EQ(send(CMD_STOP), RES_OK);
+  write_instrument(0, steady(WAVE_TRIANGLE));
+  down(69);
+  render(50);
+  CHECK_NEAR(hertz(render(300), kRate), 440, 0.3);
 }
 
 TEST(engine_event_queue) {
