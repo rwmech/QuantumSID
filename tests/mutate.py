@@ -188,6 +188,30 @@ BUGS = [
      "if ((address & 31) != 22) write_sid"),
 ]
 
+# The factory sounds.
+BUGS += [
+    ("preset_list", "common/qsid_presets.cpp", "ARP_MINOR, 50}", "ARP_MAJOR, 50}"),
+    ("preset_list", "common/qsid_protocol.h", "kInstrumentSlots = 128",
+     "kInstrumentSlots = 105"),
+    ("preset_list", "common/qsid_presets.cpp", '{"Pianos", poly("Piano"',
+     '{"Piano", poly("Piano"'),
+    ("preset_levels", "common/qsid_presets.cpp",
+     'poly("Flute", osc(WAVE_TRIANGLE, {5, 8, 15, 5})',
+     'poly("Flute", osc(WAVE_TRIANGLE, {5, 8, 7, 5})'),
+    # Only the 6581 loses this one.
+    ("preset_levels", "common/qsid_presets.cpp", "{FILTER_BAND | FILTER_HIGH, 180, 8",
+     "{FILTER_LOW, 180, 8"),
+    ("preset_chords", "engine/engine.cpp", "kTopGain = 3 << 15", "kTopGain = 3 << 16"),
+    ("preset_pitch", "common/qsid_presets.cpp",
+     'poly("Glockenspiel", osc(WAVE_TRIANGLE, {0, 11, 0, 10}, kDry, 12)',
+     'poly("Glockenspiel", osc(WAVE_TRIANGLE, {0, 11, 0, 10}, kDry, 12, 30)'),
+    ("preset_notes_end", "common/qsid_presets.cpp",
+     'poly("Harp", osc(WAVE_TRIANGLE, {0, 10, 0, 9})',
+     'poly("Harp", osc(WAVE_TRIANGLE, {0, 10, 0, 13})'),
+    ("preset_notes_end", "engine/synth.cpp", "if (voice.gate && !silent) control",
+     "if (!silent) control"),
+]
+
 
 def sources():
     found = []

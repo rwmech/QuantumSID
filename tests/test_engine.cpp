@@ -705,7 +705,7 @@ TEST(engine_info_and_status) {
   CHECK_EQ(info.fw_minor, 22);
   CHECK_EQ(info.fw_patch, 133);
   CHECK_EQ(info.sid_count, 1);
-  CHECK_EQ(info.instrument_slots, 64);
+  CHECK_EQ(info.instrument_slots, 128);
   CHECK_EQ(info.part_count, 3);
   CHECK_EQ(info.instrument_size, 100);
   CHECK_EQ(info.part_size, 8);
@@ -732,21 +732,21 @@ TEST(engine_instruments_and_parts) {
                    kInstrumentSize) == 0);
     }
   }
-  CHECK_EQ(send(CMD_INSTR_READ, {64}), RES_BAD_VALUE);
+  CHECK_EQ(send(CMD_INSTR_READ, {128}), RES_BAD_VALUE);
   const Instrument good = preset(7).instrument;
-  CHECK_EQ(write_instrument(63, good), RES_OK);
-  CHECK_EQ(write_instrument(64, good), RES_BAD_VALUE);
+  CHECK_EQ(write_instrument(127, good), RES_OK);
+  CHECK_EQ(write_instrument(128, good), RES_BAD_VALUE);
   Instrument bad = good;
   bad.osc[1].wave = 9;
-  CHECK_EQ(write_instrument(63, bad), RES_BAD_VALUE);
-  read_instrument(63);
+  CHECK_EQ(write_instrument(127, bad), RES_BAD_VALUE);
+  read_instrument(127);
   CHECK(memcmp(answer.payload + 1, &good, kInstrumentSize) == 0);
 
   Part part;
   default_part(1, part);
   CHECK_EQ(write_part(2, part), RES_OK);
   CHECK_EQ(write_part(3, part), RES_BAD_VALUE);
-  part.slot = 64;
+  part.slot = 128;
   CHECK_EQ(write_part(1, part), RES_BAD_VALUE);
   part.slot = 0;
   part.sid = 1;
@@ -923,7 +923,7 @@ TEST(engine_survives_random_commands) {
         memcpy(&instrument, payload + 1, sizeof(instrument));
         clamp_instrument(instrument);
         memcpy(payload + 1, &instrument, sizeof(instrument));
-        payload[0] &= 63;
+        payload[0] &= 127;
       } else if (type == CMD_PART_WRITE) {
         Part part;
         memcpy(&part, payload + 1, sizeof(part));

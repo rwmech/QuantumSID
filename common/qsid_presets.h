@@ -1,7 +1,7 @@
 /*
  * File: qsid_presets.h
  * Description: The factory sounds, ready to copy into an instrument slot.
- * Status: complete, levels and filter settings still to be tuned by ear
+ * Status: complete, levels evened out by measurement, still to be tuned by ear
  * Required libraries: none
  *
  * Copyright (C) 2026 Robert Mech
