@@ -29,6 +29,7 @@
 #include "name_service.h"
 #include "nvs_flash.h"
 #include "player.h"
+#include "profiles.h"
 #include "settings.h"
 #include "sound.h"
 #include "storage.h"
@@ -86,16 +87,17 @@ extern "C" void app_main()
     name_service::start();
     const bool web_up = web::start();
     storage::start();
-    library::start();
     sound::load_saved();
+    profiles::start();  // before the tunes, reading 2000 of them takes a while
+    library::start();
 
     bool proven = false;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(200));
         wifi::tick();
         settings::save_if_quiet();
-        sound::save_if_needed();
-        midi::save_if_needed();
+        midi::tick();
+        profiles::tick();
         usb_midi::save_if_needed();
         storage::count_after_change(library::serial() + sound::presets_serial());
         if (!proven && web_up && wifi::reachable() && esp_timer_get_time() > kProvenUs) {
@@ -104,6 +106,8 @@ extern "C" void app_main()
         }
         if (web::restart_due()) {
             ESP_LOGI(TAG, "restarting into the new firmware");
+            settings::save_if_quiet(true);
+            profiles::save_at_once();
             esp_restart();
         }
     }

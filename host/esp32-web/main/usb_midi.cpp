@@ -164,7 +164,7 @@ void parse_packets(const uint8_t *p, int len, int64_t t0)
     for (int i = 0; i + 4 <= len; i += 4) {
         const uint8_t n = kLen[p[i] & 0x0f];
         if (n && (p[i + 1] & 0x80)) {
-            midi::input(midi::Source::Usb, p + i + 1, n, t0);
+            midi::input(midi::kKeyboard, p + i + 1, n, t0);
         }
     }
 }
@@ -275,7 +275,7 @@ void end_stream()
 void restart_port()
 {
     ESP_LOGW(TAG, "restarting the USB port");
-    midi::release(midi::Source::Usb);
+    midi::release(midi::kKeyboard);
     usb_host_lib_set_root_port_power(false);
     g_phase = Phase::PortOff;
     g_until = now_ms() + 300;
@@ -296,7 +296,7 @@ void give_up_or_restart()
 // The transfers stopped. Halt and flush so that all of them come back, then rebuild.
 void fail_stream()
 {
-    midi::release(midi::Source::Usb);
+    midi::release(midi::kKeyboard);
     if (g_claimed) {
         usb_host_endpoint_halt(g_dev, g_target.endpoint);
         usb_host_endpoint_flush(g_dev, g_target.endpoint);
@@ -418,7 +418,7 @@ void close_device()
     usb_host_device_close(g_client, g_dev);
     g_dev = nullptr;
     g_gone = false;
-    midi::release(midi::Source::Usb);
+    midi::release(midi::kKeyboard);
     if (g_phase != Phase::PortOff) {
         g_phase = Phase::Idle;
         g_restarts = 0;

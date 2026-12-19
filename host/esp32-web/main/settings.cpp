@@ -11,6 +11,7 @@
 
 #include <string.h>
 
+#include <algorithm>
 #include <atomic>
 
 #include "app.h"
@@ -40,8 +41,8 @@ const Def kDefs[kSettingCount] = {
     {"autonext", 0, 1, 1, true, 0},
     {"shuffle", 0, 1, 0, true, 0},
     {"repeat", 0, 2, 1, true, 0},
-    {"midichannel", 0, 16, 0, true, 0},
-    {"transpose", -36, 36, 0, true, 0},
+    {"midichannel", 0, 16, 0, false, 0},
+    {"transpose", -36, 36, 0, false, 0},
 };
 
 std::atomic<int16_t> g_value[kSettingCount];
@@ -49,6 +50,7 @@ std::atomic<bool> g_volume_chosen{false};
 std::atomic<uint32_t> g_unsaved{0};
 std::atomic<uint32_t> g_unsent{0};
 std::atomic<int64_t> g_changed_at{0};
+std::atomic<int> g_volume_lift{0};
 
 }  // namespace
 
@@ -119,9 +121,9 @@ void to_json(Json &j, const char *key)
     j.end_obj();
 }
 
-void save_if_quiet()
+void save_if_quiet(bool at_once)
 {
-    if (g_unsaved == 0 || esp_timer_get_time() - g_changed_at < 2000000) {
+    if (g_unsaved == 0 || (!at_once && esp_timer_get_time() - g_changed_at < 2000000)) {
         return;
     }
     const uint32_t mask = g_unsaved.exchange(0);
@@ -153,10 +155,19 @@ uint16_t module_value(uint8_t config_id)
 {
     for (int i = 0; i < kSettingCount; i++) {
         if (kDefs[i].config_id == config_id) {
-            return static_cast<uint16_t>(g_value[i].load());
+            const int lift = i == static_cast<int>(Set::Volume) ? g_volume_lift.load() : 0;
+            return static_cast<uint16_t>(std::clamp<int>(g_value[i] + lift, kDefs[i].min, kDefs[i].max));
         }
     }
     return 0;
+}
+
+void lift_volume(int by)
+{
+    if (g_volume_lift.exchange(by) != by) {
+        g_unsent |= 1u << kDefs[static_cast<int>(Set::Volume)].config_id;
+        app::wake_sound();
+    }
 }
 
 void mark_all_for_module()

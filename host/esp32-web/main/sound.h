@@ -12,18 +12,24 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "mapping.h"
+#include "profile.h"
 #include "util.h"
 
 struct cJSON;
 
 namespace sound {
 
-constexpr int kFirstSavedId = 1000;  // below are the built-in presets
+using profile::kFirstSavedId;  // below are the built-in presets
 constexpr int kMaxSaved = 200;
 
-void start();           // loads what was last played from NVS
-void load_saved();      // reads the user's sounds, after storage::start() or an erase
-void save_if_needed();  // housekeeping task
+void start();
+void load_saved();  // reads the user's sounds, after storage::start() or an erase
+
+// The sounds being played and how they share the keyboard, as a keyboard's profile keeps them
+void use(const profile::Play &play);
+void snapshot(profile::Play &play);
+bool take_dirty();  // true once after something of it changed
 
 // Everything to the module again, after it started
 void push_all();
@@ -45,16 +51,14 @@ void fields_json(Json &j);
 void presets_json(Json &j);
 void to_json(Json &j);
 
-// Factory sounds are numbered by their place in the list, and that moves when a later
-// firmware has more of them. So what is stored is the name, and these translate.
-// Saved sounds keep their number for good.
-bool factory_name(int id, char *out, size_t size);  // false for a saved sound
-int factory_id(const char *name);                   // -1 if there is none
+// Built-in sounds are numbered by their place in the list, and that moves when a later
+// firmware has more of them. So a button for one also keeps its name and how it sounds,
+// and this finds it again. Saved sounds keep their number for good.
+void refer(mapping::Map &m);
 
 // From the MIDI path. These only leave a message for the sound task ---------
 
-bool has_field(const char *key);
-void control_field(int part, const char *key, uint8_t value, bool flip);
+void lifted(int part);  // midi::lift() has something new for this part
 void control_step(int part, int by);
 void control_preset(int part, int preset);
 void control_program(int channel, int program);

@@ -4,9 +4,15 @@
  * Status: complete, not yet run against a module
  * Required: common/ instrument tables and presets, ESP-IDF 5.4 (nvs_flash, json)
  *
- * Each part has a working copy of an instrument in the module's last three slots, 61 to
- * 63. The editor and learned knobs change the working copy, and a task sends it on, so a
- * dragged slider becomes a few writes of the newest value and never a queue of old ones.
+ * Each part has a working copy of an instrument in the module's last three slots. The editor
+ * and the knobs of the keyboard change the working copy, and a task sends it on, so a dragged
+ * slider becomes a few writes of the newest value and never a queue of old ones.
+ *
+ * What aftertouch and the wheels add goes into the copy on its way to the module and nowhere
+ * else, so it can neither be saved nor be seen by the editor.
+ *
+ * profiles.cpp keeps all of it over a restart. Only the number for the next saved sound is
+ * stored here.
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -22,6 +28,7 @@
 #include <algorithm>
 #include <atomic>
 #include <bitset>
+#include <memory>
 #include <vector>
 
 #include "app.h"
@@ -32,6 +39,7 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "link.h"
+#include "midi.h"
 #include "nvs.h"
 #include "qsid_instrument.h"
 #include "qsid_presets.h"
@@ -47,31 +55,23 @@ constexpr int kFirstSlot = qsid::kInstrumentSlots - kParts;
 constexpr size_t kMaxFields = 128;
 constexpr int kCoalesceMs = 10;
 constexpr int kRetryMs = 500;
-constexpr int64_t kQuietUs = 2000000;
+constexpr int kJobs = 16;
 constexpr int kLastSavedId = INT16_MAX;
 
-enum Mode : uint8_t { kSingle, kSplit, kChannels };
-const char *kModeNames[] = {"single", "split", "channels"};
+using profile::kChannels;
+using profile::kSingle;
+using profile::kSplit;
+using profile::Setup;
 
-struct Setup {
-    uint8_t mode;
-    uint8_t voices;  // single: voices the sound may take
-    uint8_t split[2];  // split: first key of parts 2 and 3
-    uint8_t channel[kParts];
-    int8_t transpose[kParts];
-};
-
-// Kept in NVS as it is
 struct Work {
-    uint32_t version;
-    int32_t next_id;                         // for the next saved sound, a number is never used twice
     int32_t preset[kParts];
-    char factory[kParts][qsid::kNameSize];  // name of that preset if it is a factory one
-    uint8_t edited[kParts];
+    bool edited[kParts];
     Setup setup;
     qsid::Instrument instrument[kParts];
+    // Why the module refused the sound, and the setup of the part, or null
+    const char *sound_problem[kParts];
+    const char *part_problem[kParts];
 };
-constexpr uint32_t kWorkVersion = 1;
 
 struct Saved {
     int32_t id;
@@ -79,22 +79,21 @@ struct Saved {
 };
 
 struct Message {
-    enum Kind : uint8_t { Field, Step, Preset, Program } kind;
+    enum Kind : uint8_t { Step, Preset, Program } kind;
     uint8_t part;
-    uint8_t value;
-    bool flip;
-    int16_t number;
-    char key[20];
+    int16_t number;  // steps, preset or channel
+    uint8_t program;
 };
 
 Lock g_lock;
-Work g_work;
+Work g_work = {};
+int g_next_id = kFirstSavedId;  // for the next saved sound, a number is never used twice
 std::vector<Saved> g_saved;  // in the order they were made
 uint8_t g_dirty_instruments = 0;
 uint8_t g_dirty_parts = 0;
 std::bitset<kMaxFields> g_touched[kParts];
-bool g_unsaved = false;
-int64_t g_changed_at = 0;
+std::atomic<bool> g_dirty{false};
+std::atomic<uint8_t> g_lifted{0};
 
 std::atomic<uint32_t> g_serial{1};
 std::atomic<uint32_t> g_presets_serial{1};
@@ -103,18 +102,12 @@ TaskHandle_t g_task = nullptr;
 
 // All of these are called with the lock held --------------------------------
 
-void changed()
-{
-    g_unsaved = true;
-    g_changed_at = esp_timer_get_time();
-}
-
 void sound_changed(int part)
 {
     g_dirty_instruments |= 1 << part;
     g_touched[part].reset();  // the page gets everything again
     g_serial++;
-    changed();
+    g_dirty = true;
 }
 
 const qsid::Instrument *find_preset(int id)
@@ -186,7 +179,7 @@ bool change_field(int part, const qsid::Field &f, int value)
     g_work.edited[part] = 1;
     g_dirty_instruments |= 1 << part;
     g_touched[part].set(&f - qsid::instrument_fields().begin());
-    changed();
+    g_dirty = true;
     return true;
 }
 
@@ -197,13 +190,14 @@ qsid::Part part_blob(int i)
     qsid::Part p;
     qsid::default_part(i, p);
     p.enabled = 0;
+    const bool on = s.on >> i & 1;
     p.slot = kFirstSlot + i;
     switch (s.mode) {
     case kSplit: {
         const int low[kParts] = {0, s.split[0], s.split[1]};
         const int high[kParts] = {s.split[0] - 1, s.split[1] - 1, 127};
         if (low[i] <= high[i]) {
-            p.enabled = 1;
+            p.enabled = on;
             p.key_low = low[i];
             p.key_high = high[i];
         }
@@ -213,7 +207,7 @@ qsid::Part part_blob(int i)
         break;
     }
     case kChannels:
-        p.enabled = 1;
+        p.enabled = on;
         p.channel = s.channel[i];
         p.voices = 1 << i;
         p.key_low = 0;
@@ -236,32 +230,6 @@ qsid::Part part_blob(int i)
 
 // ---------------------------------------------------------------------------
 
-void set_defaults()
-{
-    memset(&g_work, 0, sizeof g_work);
-    g_work.version = kWorkVersion;
-    g_work.next_id = kFirstSavedId;
-    for (int i = 0; i < kParts; i++) {
-        const int id = i * qsid::preset_count() / kParts;  // three different ones
-        g_work.preset[i] = id;
-        g_work.instrument[i] = qsid::preset(id).instrument;
-        g_work.setup.channel[i] = i + 1;
-    }
-    g_work.setup.mode = kSingle;
-    g_work.setup.voices = 3;
-    g_work.setup.split[0] = 48;
-    g_work.setup.split[1] = 72;
-}
-
-bool setup_ok(const Setup &s)
-{
-    bool ok = s.mode <= kChannels && s.voices >= 1 && s.voices <= 3 && s.split[0] <= s.split[1] && s.split[1] <= 127;
-    for (int i = 0; i < kParts; i++) {
-        ok = ok && s.channel[i] >= 1 && s.channel[i] <= 16 && s.transpose[i] >= -36 && s.transpose[i] <= 36;
-    }
-    return ok;
-}
-
 std::string path_of(int id) { return "/fs/i/" + std::to_string(id); }
 
 bool store(int id, const qsid::Instrument &i)
@@ -277,21 +245,6 @@ void handle(const Message &m)
     Guard g(g_lock);
     const int part = effective(m.part);
     switch (m.kind) {
-    case Message::Field: {
-        const qsid::Field *f = qsid::find_field(qsid::instrument_fields(), m.key);
-        if (!f || f->type == qsid::FIELD_TEXT) {
-            return;
-        }
-        int v;
-        if (m.flip) {
-            const int now = qsid::field_get(*f, &g_work.instrument[part]);
-            v = now - f->min > f->max - now ? f->min : f->max;
-        } else {
-            v = f->min + ((f->max - f->min) * m.value + 63) / 127;
-        }
-        change_field(part, *f, v);
-        break;
-    }
     case Message::Step: {
         const int n = preset_total();
         load_preset(part, id_at((position_of(g_work.preset[part]) + m.number + n) % n));
@@ -303,14 +256,50 @@ void handle(const Message &m)
     case Message::Program:
         // Program numbers count through the list. With a sound per channel each part
         // follows its own channel, otherwise the first part changes.
-        if (m.value < preset_total()) {
+        if (m.program < preset_total()) {
             for (int i = 0; i < kParts; i++) {
                 if (g_work.setup.mode == kChannels ? g_work.setup.channel[i] == m.number : i == 0) {
-                    load_preset(i, id_at(m.value));
+                    load_preset(i, id_at(m.program));
                 }
             }
         }
         break;
+    }
+}
+
+// A knob or button that moves a setting of a sound, or turns a part on and off. What is set
+// now is known here, so here is decided whether the knob has reached it yet.
+void work_job(mapping::Job &job)
+{
+    Guard g(g_lock);
+    const int part = effective(job.map.part);
+    int value;
+    if (job.map.target == mapping::Target::Part) {
+        const int now = g_work.setup.on >> part & 1;
+        if (mapping::decide(job.map, job.pickup, job.pos, job.presses, now, value)) {
+            g_work.setup.on = (g_work.setup.on & ~(1 << part)) | (value ? 1 << part : 0);
+            g_dirty_parts |= 1 << part;
+            g_serial++;
+            g_dirty = true;
+        }
+        return;
+    }
+    const qsid::Field *f = qsid::find_field(qsid::instrument_fields(), job.map.name);
+    if (f && mapping::decide(job.map, job.pickup, job.pos, job.presses,
+                             qsid::field_get(*f, &g_work.instrument[part]), value)) {
+        change_field(part, *f, value);
+    }
+}
+
+// Keeps why the module refused something, for the page
+void note_result(const char *&problem, int result)
+{
+    const char *now = result == modlink::kOk ? nullptr : modlink::result_text(result);
+    Guard g(g_lock);
+    if (problem != now) {
+        problem = now;
+        g_serial++;
+        app::changed();
     }
 }
 
@@ -335,28 +324,37 @@ bool send_pending()
             }
         }
     }
+    if (const uint8_t lifted = g_lifted.exchange(0)) {
+        Guard g(g_lock);
+        g_dirty_instruments |= g_work.setup.mode == kSingle ? 1 : lifted;
+    }
     for (int i = 0; i < kParts; i++) {
-        uint8_t p[1 + qsid::kInstrumentSize];
-        bool send = false;
+        qsid::Instrument copy;
+        bool single;
         {
             Guard g(g_lock);
-            if (g_dirty_instruments & (1 << i)) {
-                g_dirty_instruments &= ~(1 << i);
-                p[0] = kFirstSlot + i;
-                memcpy(p + 1, &g_work.instrument[i], qsid::kInstrumentSize);
-                send = true;
+            single = g_work.setup.mode == kSingle;
+            if (!(g_dirty_instruments & (1 << i))) {
+                continue;
             }
+            g_dirty_instruments &= ~(1 << i);
+            copy = g_work.instrument[i];
         }
-        if (send) {
-            const int r = modlink::command(qsid::CMD_INSTR_WRITE, p, sizeof p);
-            if (r < 0) {
-                Guard g(g_lock);
-                g_dirty_instruments |= 1 << i;
-                ok = false;
-            } else if (r != modlink::kOk) {
-                ESP_LOGE(TAG, "sound %d refused: %s", i + 1, modlink::result_text(r));
-            }
+        midi::lift(i, single, copy);
+        uint8_t p[1 + qsid::kInstrumentSize];
+        p[0] = kFirstSlot + i;
+        memcpy(p + 1, &copy, qsid::kInstrumentSize);
+        const int r = modlink::command(qsid::CMD_INSTR_WRITE, p, sizeof p);
+        if (r < 0) {
+            Guard g(g_lock);
+            g_dirty_instruments |= 1 << i;
+            ok = false;
+            continue;
         }
+        if (r != modlink::kOk) {
+            ESP_LOGE(TAG, "sound %d refused: %s", i + 1, modlink::result_text(r));
+        }
+        note_result(g_work.sound_problem[i], r);
     }
     for (int i = 0; i < kParts; i++) {
         uint8_t p[1 + qsid::kPartSize];
@@ -377,8 +375,11 @@ bool send_pending()
                 Guard g(g_lock);
                 g_dirty_parts |= 1 << i;
                 ok = false;
-            } else if (r != modlink::kOk) {
-                ESP_LOGE(TAG, "part %d refused: %s", i + 1, modlink::result_text(r));
+            } else {
+                if (r != modlink::kOk) {
+                    ESP_LOGE(TAG, "part %d refused: %s", i + 1, modlink::result_text(r));
+                }
+                note_result(g_work.part_problem[i], r);
             }
         }
     }
@@ -391,6 +392,15 @@ void drain_queue()
     while (xQueueReceive(g_queue, &m, 0) == pdTRUE) {
         handle(m);
     }
+    static mapping::Job jobs[kJobs];
+    int n;
+    do {
+        n = midi::take(jobs, kJobs);
+        for (int i = 0; i < n; i++) {
+            work_job(jobs[i]);
+        }
+        midi::settle(jobs, n);
+    } while (n == kJobs);
 }
 
 void task(void *)
@@ -418,54 +428,27 @@ int int_of(const cJSON *object, const char *key, int missing)
     return cJSON_IsNumber(v) ? v->valueint : missing;
 }
 
-// Fills n numbers from an array that has exactly n. Leaves out alone if there is none.
-template <typename T>
-bool ints_of(const cJSON *object, const char *key, T *out, int n)
-{
-    const cJSON *a = cJSON_GetObjectItemCaseSensitive(object, key);
-    if (!a) {
-        return true;
-    }
-    if (!cJSON_IsArray(a) || cJSON_GetArraySize(a) != n) {
-        return false;
-    }
-    for (int i = 0; i < n; i++) {
-        const cJSON *v = cJSON_GetArrayItem(a, i);
-        if (!cJSON_IsNumber(v) || v->valueint < -128 || v->valueint > 127) {
-            return false;
-        }
-        out[i] = static_cast<T>(v->valueint);
-    }
-    return true;
-}
-
 const char *change_setup(const cJSON *body)
 {
     Guard g(g_lock);
-    Setup s = g_work.setup;
-    const cJSON *mode = cJSON_GetObjectItemCaseSensitive(body, "mode");
-    if (mode) {
-        s.mode = 0xff;
-        for (uint8_t i = 0; i <= kChannels; i++) {
-            if (cJSON_IsString(mode) && strcmp(mode->valuestring, kModeNames[i]) == 0) {
-                s.mode = i;
-            }
-        }
+    if (const char *problem = profile::setup_from_json(body, g_work.setup)) {
+        return problem;
     }
-    const int voices = int_of(body, "voices", s.voices);
-    if (voices < 1 || voices > 3 || !ints_of(body, "split", s.split, 2) ||
-        !ints_of(body, "channels", s.channel, kParts) || !ints_of(body, "transpose", s.transpose, kParts)) {
-        return "That setup does not work";
-    }
-    s.voices = voices;
-    if (!setup_ok(s)) {
-        return "That setup does not work";
-    }
-    g_work.setup = s;
-    g_dirty_parts = (1 << kParts) - 1;
+    // A part that comes into use may have something added by aftertouch
+    g_dirty_instruments = g_dirty_parts = (1 << kParts) - 1;
     g_serial++;
-    changed();
+    g_dirty = true;
     return nullptr;
+}
+
+void keep_next_id(int id)
+{
+    nvs_handle_t h;
+    if (nvs_open("sound", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_i32(h, "next", id);
+        nvs_commit(h);
+        nvs_close(h);
+    }
 }
 
 const char *kNotStored = "The sound could not be saved. Storage is full or does not open";
@@ -482,18 +465,20 @@ const char *save_new(int part, const char *name)
         }
         copy = g_work.instrument[part];
         for (const Saved &s : g_saved) {
-            g_work.next_id = std::max(g_work.next_id, s.id + 1);
+            g_next_id = std::max<int>(g_next_id, s.id + 1);
         }
-        id = g_work.next_id++;
+        id = g_next_id;
     }
     if (id > kLastSavedId) {
-        return "This board has used up its numbers for sounds. Erase the storage to start again";
+        return "This board has used up its numbers for sounds";
     }
     qsid::set_instrument_name(copy, name);
     if (!store(id, copy)) {
         return kNotStored;
     }
+    keep_next_id(id + 1);
     Guard g(g_lock);
+    g_next_id = id + 1;
     g_saved.push_back({id, copy});
     memcpy(g_work.instrument[part].name, copy.name, sizeof copy.name);
     g_work.preset[part] = id;
@@ -610,28 +595,24 @@ const char *import(int part, const char *name, const cJSON *values)
 
 void start()
 {
-    ESP_ERROR_CHECK(qsid::instrument_fields().count <= kMaxFields && qsid::preset_count() < kFirstSavedId
+    // The module fills its first slots with the built-in sounds and the last three are ours.
+    // tests/profile_test.cpp checks the same, so a list that is too long never gets this far.
+    ESP_ERROR_CHECK(qsid::instrument_fields().count <= kMaxFields &&
+                            qsid::preset_count() + kParts <= qsid::kInstrumentSlots
                         ? ESP_OK : ESP_ERR_INVALID_SIZE);
-    set_defaults();
     nvs_handle_t h;
-    if (nvs_open("sound", NVS_READONLY, &h) == ESP_OK) {
-        static Work w;
-        size_t len = sizeof w;
-        if (nvs_get_blob(h, "work", &w, &len) == ESP_OK && len == sizeof w && w.version == kWorkVersion &&
-            setup_ok(w.setup)) {
-            for (int i = 0; i < kParts; i++) {
-                w.instrument[i].name[qsid::kNameSize - 1] = 0;
-                qsid::clamp_instrument(w.instrument[i]);
-                if (w.preset[i] < kFirstSavedId) {
-                    w.factory[i][qsid::kNameSize - 1] = 0;
-                    w.preset[i] = factory_id(w.factory[i]);  // -1 is dealt with in load_saved()
-                }
-            }
-            w.next_id = std::max<int32_t>(w.next_id, kFirstSavedId);
-            g_work = w;
+    if (nvs_open("sound", NVS_READWRITE, &h) == ESP_OK) {
+        int32_t next = kFirstSavedId;
+        nvs_get_i32(h, "next", &next);
+        g_next_id = std::max<int>(next, kFirstSavedId);
+        if (nvs_erase_key(h, "work") == ESP_OK) {  // from before there were profiles
+            nvs_commit(h);
         }
         nvs_close(h);
     }
+    const std::unique_ptr<profile::Profile> standard(new profile::Profile);
+    profile::set_defaults(*standard);
+    use(standard->play);
     g_queue = xQueueCreate(32, sizeof(Message));
     xTaskCreatePinnedToCore(task, "sound", 4096, nullptr, kPrioSound, &g_task, kCoreWeb);
 }
@@ -677,34 +658,49 @@ void load_saved()
     app::changed();
 }
 
-void save_if_needed()
+void use(const profile::Play &play)
 {
-    static Work copy;
     {
         Guard g(g_lock);
-        if (!g_unsaved || esp_timer_get_time() - g_changed_at < kQuietUs) {
-            return;
+        g_work.setup = play.setup;
+        for (int i = 0; i < kParts; i++) {
+            const profile::SoundRef &from = play.from[i];
+            const int id = from.print ? profile::find_built_in(from.name, from.print) : from.id;
+            const qsid::Instrument *preset = find_preset(id);
+            g_work.preset[i] = preset ? id : 0;  // it sounds the same, as a changed first preset
+            g_work.edited[i] = play.edited[i] || !preset;
+            g_work.instrument[i] = g_work.edited[i] ? play.instrument[i] : *preset;
+            g_touched[i].reset();
         }
-        g_unsaved = false;
-        copy = g_work;
+        g_dirty_instruments = g_dirty_parts = (1 << kParts) - 1;
+        g_serial++;
+        g_dirty = false;
     }
+    wake();
+    app::changed();
+}
+
+void snapshot(profile::Play &play)
+{
+    Guard g(g_lock);
+    memset(&play, 0, sizeof play);
+    play.setup = g_work.setup;
     for (int i = 0; i < kParts; i++) {
-        memset(copy.factory[i], 0, sizeof copy.factory[i]);
-        factory_name(copy.preset[i], copy.factory[i], sizeof copy.factory[i]);
-    }
-    nvs_handle_t h;
-    esp_err_t err = nvs_open("sound", NVS_READWRITE, &h);
-    if (err == ESP_OK) {
-        err = nvs_set_blob(h, "work", &copy, sizeof copy);
-        if (err == ESP_OK) {
-            err = nvs_commit(h);
+        const int id = g_work.preset[i];
+        if (id < kFirstSavedId) {
+            profile::refer_to_built_in(id, play.from[i]);
+        } else {
+            play.from[i].id = id;
+            if (const Saved *s = find_saved(id)) {
+                memcpy(play.from[i].name, s->instrument.name, sizeof play.from[i].name);
+            }
         }
-        nvs_close(h);
-    }
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "the current sounds were not saved: %s", esp_err_to_name(err));
+        play.edited[i] = g_work.edited[i];
+        play.instrument[i] = g_work.instrument[i];
     }
 }
+
+bool take_dirty() { return g_dirty.exchange(false); }
 
 void push_all()
 {
@@ -807,7 +803,9 @@ bool take_changes(Json &j)
 void fields_json(Json &j)
 {
     static const char *const kControls[] = {"slider", "select", "toggle", "text"};
-    j.obj().num("curves", qsid::kFilterCurves).arr("fields");
+    j.obj().num("curves", qsid::kFilterCurves);
+    profile::targets_to_json(j, "targets");
+    j.arr("fields");
     for (const qsid::Field &f : qsid::instrument_fields()) {
         j.obj().str("key", f.key).str("label", f.label).str("group", f.group).str("unit", f.unit);
         j.str("control", kControls[f.control]).num("decimals", f.decimals).num("min", f.min).num("max", f.max);
@@ -841,22 +839,18 @@ void presets_json(Json &j)
 void to_json(Json &j)
 {
     Guard g(g_lock);
-    const Setup &s = g_work.setup;
     j.obj().str("type", "sound");
-    j.obj("setup").str("mode", kModeNames[s.mode]).num("voices", s.voices);
-    j.arr("split").num(s.split[0]).num(s.split[1]).end_arr();
-    j.arr("channels");
-    for (uint8_t c : s.channel) {
-        j.num(c);
-    }
-    j.end_arr().arr("transpose");
-    for (int8_t t : s.transpose) {
-        j.num(t);
-    }
-    j.end_arr().end_obj();
+    profile::setup_to_json(j, "setup", g_work.setup);
     j.arr("parts");
     for (int p = 0; p < kParts; p++) {
-        j.obj().num("preset", g_work.preset[p]).flag("edited", g_work.edited[p]).obj("values");
+        std::string why;
+        if (g_work.sound_problem[p]) {
+            why = std::string("The module refused this sound: ") + g_work.sound_problem[p];
+        } else if (g_work.part_problem[p]) {
+            why = std::string("The module refused this part: ") + g_work.part_problem[p];
+        }
+        j.obj().num("preset", g_work.preset[p]).flag("edited", g_work.edited[p]);
+        j.str("problem", why).obj("values");
         for (const qsid::Field &f : qsid::instrument_fields()) {
             if (f.type == qsid::FIELD_TEXT) {
                 j.str(f.key, g_work.instrument[p].name);
@@ -869,51 +863,50 @@ void to_json(Json &j)
     j.end_arr().end_obj();
 }
 
-bool factory_name(int id, char *out, size_t size)
+void refer(mapping::Map &m)
 {
-    if (id < 0 || id >= static_cast<int>(qsid::preset_count())) {
-        return false;
+    if (m.target != mapping::Target::Sound) {
+        return;
     }
-    strlcpy(out, qsid::preset(id).instrument.name, size);
-    return true;
-}
-
-int factory_id(const char *name)
-{
-    for (size_t i = 0; i < qsid::preset_count(); i++) {
-        if (strcmp(qsid::preset(i).instrument.name, name) == 0) {
-            return i;
+    if (m.sound >= kFirstSavedId) {
+        m.print = 0;
+        Guard g(g_lock);
+        if (const Saved *s = find_saved(m.sound)) {
+            memcpy(m.name, s->instrument.name, sizeof s->instrument.name);
         }
+        return;
     }
-    return -1;
+    const int given = m.sound;
+    m.sound = profile::find_built_in(m.name, m.print);
+    if (m.sound < 0 && !m.name[0] && given >= 0 && given < static_cast<int>(qsid::preset_count())) {
+        m.sound = given;
+    }
+    if (m.sound >= 0) {
+        profile::SoundRef now;
+        profile::refer_to_built_in(m.sound, now);
+        m.print = now.print;
+        memcpy(m.name, now.name, sizeof now.name);
+    }
 }
 
-bool has_field(const char *key)
+void lifted(int part)
 {
-    const qsid::Field *f = qsid::find_field(qsid::instrument_fields(), key);
-    return f && f->type != qsid::FIELD_TEXT;
+    g_lifted |= 1 << part;
+    wake();
 }
 
-void control_field(int part, const char *key, uint8_t value, bool flip)
-{
-    Message m = {Message::Field, static_cast<uint8_t>(part), value, flip, 0, {}};
-    strlcpy(m.key, key, sizeof m.key);
-    post(m);
-}
-
-void control_step(int part, int by)
-{
-    post({Message::Step, static_cast<uint8_t>(part), 0, false, static_cast<int16_t>(by), {}});
-}
+void control_step(int part, int by) { post({Message::Step, static_cast<uint8_t>(part), static_cast<int16_t>(by), 0}); }
 
 void control_preset(int part, int preset)
 {
-    post({Message::Preset, static_cast<uint8_t>(part), 0, false, static_cast<int16_t>(preset), {}});
+    if (preset >= 0) {  // a button can outlive the sound it was for
+        post({Message::Preset, static_cast<uint8_t>(part), static_cast<int16_t>(preset), 0});
+    }
 }
 
 void control_program(int channel, int program)
 {
-    post({Message::Program, 0, static_cast<uint8_t>(program), false, static_cast<int16_t>(channel), {}});
+    post({Message::Program, 0, static_cast<int16_t>(channel), static_cast<uint8_t>(program)});
 }
 
 }  // namespace sound

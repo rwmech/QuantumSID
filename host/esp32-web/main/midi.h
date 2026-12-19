@@ -1,9 +1,9 @@
 /*
  * midi.h
- * Description: takes MIDI from the keyboard and the web page, applies channel, transpose
- *              and learned controls, and passes it to the module
- * Status: complete
- * Required: link.h, sound.h
+ * Description: takes MIDI from the keyboard and the web pages, applies channel, transpose and
+ *              what the controls are tied to, and passes it to the module
+ * Status: complete, tested on a PC by tests/midi_test.cpp, not yet run against a module
+ * Required: mapping.h, link.h, sound.h, player.h, cJSON
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -13,64 +13,55 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "mapping.h"
 #include "util.h"
+
+struct cJSON;
 
 namespace midi {
 
-enum class Source : uint8_t { Usb, Web };
+// Who sends: the USB keyboard, or 1 and up for an open page. Each has its own held keys.
+constexpr int kKeyboard = 0;
+constexpr int kMaxPages = 6;
 
 // One received message as the page's monitor shows it
 struct Event {
-    uint8_t source, status, data1, data2;
+    uint8_t source, status, data1, data2;  // source 0 is the keyboard, 1 a page
 };
 
-// What a learned control does
-enum class Action : uint8_t {
-    Field,       // value: an instrument field of one part
-    Volume,      // value: output volume
-    NextPreset,  // press
-    PrevPreset,  // press
-    Preset,      // press: one preset
-    Panic,       // press
-    Count
-};
+void start();  // with the standard controls
+void tick();   // housekeeping task
 
-struct Control {
-    uint8_t is_note;  // 0 for a controller, 1 for a key or pad
-    uint8_t number;
-    uint8_t channel;  // 1 to 16
-    Action action;
-    uint8_t part;     // 0 to 2
-    uint16_t preset;  // number as in sound.h
-    char field[20];   // key from the field table, or the name of a factory preset
-};
+// From the USB task or the web server task. t0 is the time the message arrived, used for the
+// latency figure.
+void input(int who, const uint8_t *msg, int len, int64_t t0);
 
-constexpr int kMaxControls = 32;
-constexpr uint16_t kNoPreset = 0xffff;
+// Ends every note `who` still holds, for an unplugged keyboard or a closed page. For the
+// keyboard also every wheel, pedal and the pressure.
+void release(int who);
 
-void start();
-void save_if_needed();
-
-// Safe from the USB task and the web server task. t0 is the time the message
-// arrived, used for the latency figure.
-void input(Source src, const uint8_t *msg, int len, int64_t t0);
-
-// Ends every note this source still holds, for an unplugged keyboard or a closed page.
-void release(Source src);
+void panic();  // silence, and forget every held key
+bool quiet();  // no key of the keyboard is down and nothing has moved for a second
 
 size_t drain(Event *out, size_t max);  // monitor, called by the web task only
 
-// Silence, and forget every held key.
-void panic();
+// The list of controls -------------------------------------------------------
 
-// Waits for the next knob, button or pad and assigns it.
-void learn(const Control &what);
-void stop_learning();
-bool learning();
-bool remove(int index);
+void use(const mapping::Map *maps, int count);
+int snapshot(mapping::Map out[mapping::kMaxMaps]);
+bool take_dirty();     // true once after the list changed
+uint32_t serial();     // goes up when the page has to ask for the list again
+void list_changed();   // the same for a change in the list of profiles
+
+// What /api/midi takes, apart from profiles. Returns null, or what is wrong in words.
+const char *action(const cJSON *body);
+bool takes(const char *what);  // whether action() knows this one
 void to_json(Json &j, const char *key);
 
-const char *action_name(Action a);
-bool action_from_name(const char *name, Action &a);
+// For the sound task ------------------------------------------------------------
+
+int take(mapping::Job *out, int max);
+void settle(const mapping::Job *jobs, int count);
+void lift(int part, bool single, qsid::Instrument &instrument);
 
 }  // namespace midi

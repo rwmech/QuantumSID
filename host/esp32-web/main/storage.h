@@ -1,6 +1,6 @@
 /*
  * storage.h
- * Description: mounts the LittleFS partition that holds tunes and sounds
+ * Description: mounts the LittleFS partition that holds tunes, sounds and keyboard profiles
  * Status: complete
  * Required: ESP-IDF 5.4, esp_littlefs (submodule in components/)
  *

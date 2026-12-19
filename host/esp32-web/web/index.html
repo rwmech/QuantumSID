@@ -66,6 +66,13 @@
 
 <p id="offline" class="notice" role="status" hidden>Lost the connection to the board. Trying again.</p>
 
+<div id="learn-bar" hidden>
+  <p id="learn-text" role="status"></p>
+  <button class="key" id="learn-only" hidden>Only this one</button>
+  <button class="key" id="learn-remove" hidden>Remove</button>
+  <button class="key strong" id="learn-done">Done</button>
+</div>
+
 <main id="main" tabindex="-1">
 
 <!-- Player ------------------------------------------------------------ -->
@@ -129,13 +136,13 @@
         <path class="notch" d="M1.5 35a9 9 0 0 1 0 18z"/><circle cx="16" cy="62" r="2.5"/>
         <text id="chip-mark" x="138" y="52">QSID 6581</text>
       </svg>
-      <fieldset class="choice" data-setting="chip">
+      <fieldset class="choice" data-setting="chip" data-map="chip">
         <legend>Model</legend>
         <label><input type="radio" name="chip" value="0"><span>From tune</span></label>
         <label><input type="radio" name="chip" value="1"><span>6581</span></label>
         <label><input type="radio" name="chip" value="2"><span>8580</span></label>
       </fieldset>
-      <div class="field" data-slider="curve" data-label="6581 filter curve"></div>
+      <div class="field" data-slider="curve" data-label="6581 filter curve" data-map="curve"></div>
       <label class="check"><input type="checkbox" data-setting="digiboost"><span>Louder samples on the 8580</span></label>
       <h2>Playlist</h2>
       <label class="check"><input type="checkbox" data-setting="autonext"><span>Go on to the next tune</span></label>
@@ -163,11 +170,12 @@
       <h1 id="sounds-title">Sound</h1>
       <div class="chooser">
         <select id="preset-group" aria-label="Kind of sound"></select>
-        <button class="key" id="preset-prev" aria-label="Previous sound"><svg><use href="#i-prev"/></svg></button>
-        <select id="preset" aria-labelledby="sounds-title"></select>
-        <button class="key" id="preset-next" aria-label="Next sound"><svg><use href="#i-next"/></svg></button>
+        <button class="key" id="preset-prev" aria-label="Previous sound" data-map="previoussound"><svg><use href="#i-prev"/></svg></button>
+        <span data-map="sound"><select id="preset" aria-labelledby="sounds-title"></select></span>
+        <button class="key" id="preset-next" aria-label="Next sound" data-map="nextsound"><svg><use href="#i-next"/></svg></button>
       </div>
       <p id="patch-state" class="quiet" role="status"></p>
+      <p id="patch-problem" class="problem" role="status" hidden></p>
     </div>
     <div class="patch-do">
       <button class="key strong" id="p-save">Save</button>
@@ -204,6 +212,8 @@
     <div class="pair" id="setup-transpose" hidden>
       <label for="part-transpose">Transpose</label><select id="part-transpose"></select>
     </div>
+    <label class="check" id="setup-on" data-map="part" hidden><input type="checkbox" id="part-on"><span>This part plays</span></label>
+    <button class="key learn-key" aria-pressed="false">Learn knobs</button>
     <div id="part-tabs" role="tablist" aria-label="Part to edit" hidden></div>
   </div>
 
@@ -216,41 +226,50 @@
     <h1 id="midi-title">No keyboard connected</h1>
     <p id="midi-help"></p>
   </div>
-  <div class="columns">
+  <div class="profile">
+    <div class="pair">
+      <label for="profile">Profile</label>
+      <select id="profile"></select>
+      <button class="key" data-profile="rename">Rename</button>
+      <button class="key" data-profile="duplicate">Duplicate</button>
+      <button class="key" data-profile="copy">Copy to</button>
+      <button class="key" data-profile="reset">Reset</button>
+      <button class="key" data-profile="delete">Delete</button>
+      <button class="key" data-profile="export">Export</button>
+      <button class="key" data-profile="import">Import</button>
+      <input type="file" id="profile-file" accept=".json,application/json" hidden>
+    </div>
+    <p class="quiet">A profile holds what the knobs do, the sounds, the split, the channel and the transpose. It saves itself and comes back when this keyboard is plugged in.</p>
+  </div>
+  <div class="columns maps-first">
+    <div>
+      <div class="bar">
+        <h2>Knobs, buttons and pads</h2>
+        <button class="key strong learn-key" aria-pressed="false">Learn knobs</button>
+        <button class="key" id="map-add">Add by hand</button>
+      </div>
+      <ul id="maps" class="rows"></ul>
+      <p id="maps-empty" class="quiet" hidden>Nothing is set. Press Learn knobs to begin.</p>
+    </div>
     <div>
       <h2>Playing</h2>
       <div class="pair">
         <label for="midichannel">Listen to</label>
         <select id="midichannel"></select>
       </div>
-      <div class="field" data-slider="transpose" data-label="Transpose"></div>
-      <button class="key strong" id="panic">Stop all sound</button>
-      <h2>Knobs and buttons</h2>
-      <p class="quiet">Choose what to control, press Learn, then move the knob or press the button.</p>
-      <div class="learn">
-        <label for="l-action">Controls</label>
-        <select id="l-action">
-          <option value="field">A setting of the sound</option>
-          <option value="volume">Volume</option>
-          <option value="next">Next sound</option>
-          <option value="previous">Previous sound</option>
-          <option value="preset">One sound</option>
-          <option value="panic">Stop all sound</option>
-        </select>
-        <label for="l-field" data-for="field">Setting</label>
-        <select id="l-field" data-for="field"></select>
-        <label for="l-preset" data-for="preset">Sound</label>
-        <select id="l-preset" data-for="preset"></select>
-        <label for="l-part" data-for="part">Part</label>
-        <select id="l-part" data-for="part"><option value="0">1</option><option value="1">2</option><option value="2">3</option></select>
-        <button class="key" id="l-go">Learn</button>
+      <div class="field" data-slider="transpose" data-label="Transpose" data-map="transpose"></div>
+      <div class="pair">
+        <button class="key" id="kb-down" data-map="octavedown">Octave down</button>
+        <button class="key" id="kb-up" data-map="octaveup">Octave up</button>
+        <button class="key strong" id="panic" data-map="panic">Stop all sound</button>
       </div>
-      <ul id="controls" class="rows"></ul>
-    </div>
-    <div>
       <div class="bar"><h2>Incoming</h2><button class="key" id="monitor-clear">Clear</button></div>
       <p id="monitor-empty" class="quiet">Play a key to see it here.</p>
       <ol id="monitor" class="rows" aria-label="Messages received, newest first"></ol>
+      <div id="others-box" hidden>
+        <h2>Other keyboards</h2>
+        <ul id="others" class="rows"></ul>
+      </div>
     </div>
   </div>
 </section>
@@ -307,17 +326,17 @@
 
 <footer class="deck" aria-label="Playback controls">
   <div class="buttons">
-    <button class="key" id="prev" aria-label="Previous tune"><svg><use href="#i-prev"/></svg></button>
-    <button class="key strong" id="toggle" aria-label="Play"><svg><use id="toggle-icon" href="#i-play"/></svg></button>
-    <button class="key" id="stop" aria-label="Stop"><svg><use href="#i-stop"/></svg></button>
-    <button class="key" id="next" aria-label="Next tune"><svg><use href="#i-next"/></svg></button>
+    <button class="key" id="prev" aria-label="Previous tune" data-map="previoustune"><svg><use href="#i-prev"/></svg></button>
+    <button class="key strong" id="toggle" aria-label="Play" data-map="play"><svg><use id="toggle-icon" href="#i-play"/></svg></button>
+    <button class="key" id="stop" aria-label="Stop" data-map="stop"><svg><use href="#i-stop"/></svg></button>
+    <button class="key" id="next" aria-label="Next tune" data-map="nexttune"><svg><use href="#i-next"/></svg></button>
   </div>
   <div id="counter" role="img"><i><span>0</span></i><i><span>0</span></i><b></b><i><span>0</span></i><i><span>0</span></i></div>
   <div class="track">
     <p><b id="deck-title">Nothing is playing</b> <span id="deck-time"></span></p>
     <div class="raster" aria-hidden="true"><i id="progress"></i></div>
   </div>
-  <div class="songs">
+  <div class="songs" data-map="nextsong">
     <label for="song">Song</label>
     <select id="song"></select>
   </div>
@@ -325,7 +344,7 @@
     <button class="key" id="shuffle" aria-pressed="false" aria-label="Shuffle"><svg><use href="#i-shuffle"/></svg></button>
     <button class="key" id="repeat" aria-label="Repeat: whole list"><svg><use href="#i-repeat"/></svg><span id="repeat-one" hidden>1</span></button>
   </div>
-  <label class="volume"><svg aria-hidden="true"><use href="#i-sound"/></svg><span class="sr">Volume</span>
+  <label class="volume" data-map="volume"><svg aria-hidden="true"><use href="#i-sound"/></svg><span class="sr">Volume</span>
     <input type="range" id="volume" min="0" max="255"></label>
 </footer>
 
@@ -336,6 +355,7 @@
     <h2 id="ask-title"></h2>
     <p id="ask-text"></p>
     <input type="text" id="ask-input" hidden autocomplete="off">
+    <select id="ask-choice" aria-labelledby="ask-title" hidden></select>
     <div class="bar">
       <button class="key" value="no" formnovalidate>Cancel</button>
       <button class="key strong" id="ask-yes" value="yes">OK</button>

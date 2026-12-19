@@ -21,7 +21,7 @@ PROJECT = os.path.dirname(HERE)
 TOP = os.path.dirname(os.path.dirname(PROJECT))
 WORK = os.path.join(PROJECT, ".pio", "tests")
 MAIN = os.path.join(PROJECT, "main")
-SOURCES = []
+SOURCES = ["mapping.cpp", "midi.cpp", "profile.cpp", "text.cpp"]
 FLAGS = ["-std=c++17", "-O1"]
 
 # (test that must fail, file in main/, original text, text with the bug)
@@ -36,6 +36,53 @@ BUGS = [
     ("order_of_2000_tunes_is_cheap", "order.h", "            from[at] = static_cast<uint16_t>(at);\n            at = next;",
      "            for (size_t k = 0; k < n; k++) list[at] = list[next];\n            from[at] = static_cast<uint16_t>(at);\n"
      "            at = next;"),
+    ("a_key_takes_no_lock", "midi.cpp", "g_mapper.listens(status, d1) && feed(", "feed("),
+    ("pedal_ends_when_the_channel_changes", "midi.cpp", "        g_only = only;\n        release(kKeyboard);", "        g_only = only;"),
+    ("a_removed_keyboard_leaves_nothing_on", "midi.cpp", "    if (who == kKeyboard) {\n        Guard g(g_lock);\n        g_mapper.rest(g_out);\n    }", ""),
+    ("two_keys_on_one_note", "midi.cpp", "    if (n <= 1) {", "    {"),
+    ("the_end_matches_after_a_transpose", "midi.cpp", "end(channel, held, kind == 0x80 ? d2 : 0, t0, Hurry::Key);",
+     "end(channel, d1 + settings::get(Set::Transpose), 0, t0, Hurry::Key);"),
+    ("pedal_let_go_while_learning", "mapping.cpp", "if (slot_[i].down && slot_[i].map.source == s", "if (false && slot_[i].map.source == s"),
+    ("a_full_list_says_so", "mapping.cpp", "    if (left >= kMaxMaps) {\n        return Added::Full;", "    if (left >= kMaxMaps) {\n        return Added::Ok;"),
+    ("closing_one_page_leaves_the_other", "midi.cpp", "} else if (who <= kMaxPages && (g_page_held[who - 1][channel][n / 8] >> n % 8 & 1)) {",
+     "} else if (g_sounding[channel][n]) {"),
+    ("a_tied_pad_is_not_played", "midi.cpp", "    if (used || !heard) {", "    if (!heard) {"),
+    ("untied_controllers_stay_here", "midi.cpp", "kind == 0xb0 && (d1 == 120 || d1 == 123)", "kind == 0xb0"),
+    ("panic_from_a_button", "midi.cpp", "        case Target::Panic: panic(); break;\n", ""),
+    ("learning_ends_by_itself", "midi.cpp", "        g_mapper.stop_learning();\n        app::changed();\n    }\n}", "    }\n}"),
+    ("quiet_waits_for_the_player", "midi.cpp", "            if (note != kNone) {\n                return false;", "            if (note != kNone) {\n                return true;"),
+    ("requests_with_nonsense", "midi.cpp", "!whole(body, \"index\", 0, g_mapper.count() - 1, index)", "!whole(body, \"index\", -1, g_mapper.count() - 1, index)"),
+    ("only_this_one", "midi.cpp", "if (i != index && mapping::same_source", "if (mapping::same_source"),
+    ("standard_profile", "mapping.cpp", "v - d.low);", "v);"),
+    ("listens_only_to_what_it_uses", "mapping.cpp", "return keys_[number / 32] >> number % 32 & 1;", "return true;"),
+    ("wheel_and_touch_add_up_and_come_back", "mapping.cpp", "            v += slot_[i].amount;", "            v = slot_[i].amount;"),
+    ("per_key_touch_counts_the_hardest", "mapping.cpp", "    } else if (old == top_[channel]) {", "    } else if (false) {"),
+    ("additions_never_reach_the_sound", "mapping.cpp", "    if (adds(m)) {\n        s.amount =", "    if (false) {\n        s.amount ="),
+    ("soft_takeover", "mapping.cpp", "if (taken_ && current != wrote_)", "if (false)"),
+    ("takeover_outside_the_range", "mapping.cpp", "std::clamp<int>(current, m.low, m.high)", "current"),
+    ("ranges", "mapping.cpp", "        pos = kFull - pos;", ""),
+    ("buttons", "mapping.cpp", "const bool pressed = down && changed;", "const bool pressed = down;"),
+    ("one_source_many_targets", "mapping.cpp", "if (per_source >= kMaxPerSource) {\n        return Added::TooMany;\n    }\n    for",
+     "for"),
+    ("newest_position_wins_for_the_sound_task", "mapping.cpp", "            s.pos = static_cast<int16_t>(pos);",
+     "            if (!s.fresh) s.pos = static_cast<int16_t>(pos);"),
+    ("full_is_said", "mapping.cpp", "    if (left >= kMaxMaps) {\n        return Added::Full;", "    if (left >= kMaxMaps) {\n        return Added::Ok;"),
+    ("learn_a_knob", "mapping.cpp", "same_source(old, m) && (old.flags & kStandard)", "false"),
+    ("learn_a_button_and_a_pad", "mapping.cpp", "m.mode = button ? Mode::Toggle : Mode::Knob;", "m.mode = Mode::Knob;"),
+    ("learn_aftertouch_and_bend", "mapping.cpp", "pos < kTouchToLearn * (kFull / 127)", "false"),
+    ("learning_does_not_swallow_a_pedal_release", "mapping.cpp", "        if (pos == 0) {", "        if (false) {"),
+    ("unplugging_puts_everything_back", "mapping.cpp", "                base[c] = info(t).rest;\n", ""),
+    ("removing_a_map_puts_it_back", "mapping.cpp", "    quiet(i, out);\n    for (int k = i;", "    for (int k = i;"),
+    ("own_channel_ignores_the_filter", "mapping.cpp", "(m.channel ? m.channel == channel + 1 : heard)", "heard"),
+    ("clean_refuses_nonsense", "mapping.cpp", "if (m.low < r.low || m.high > r.high || m.low >= m.high)", "if (false)"),
+    ("survives_any_stream", "mapping.cpp", "    if (i < 0 || i >= count_) {\n        return false;", "    if (i < 0) {\n        return false;"),
+    ("defaults_are_clean", "profile.cpp", "    s.voices = 3;\n", ""),
+    ("a_renamed_sound_is_found_again", "profile.cpp", "i < n && print; i++", "false; i++"),
+    ("devices", "profile.cpp", "p.vendor != vendor || p.product != product", "p.vendor != vendor"),
+    ("maps_go_out_and_come_back", "profile.cpp", "j.num(\"sound\", m.sound).num(\"print\", m.print);", "j.num(\"sound\", m.sound);"),
+    ("hostile_maps", "profile.cpp", "!(v->valuedouble >= min && v->valuedouble <= max)", "false"),
+    ("hostile_files", "profile.cpp", "if (p.count >= mapping::kMaxMaps) {", "if (p.count > mapping::kMaxMaps) {"),
+    ("damaged_storage", "profile.cpp", "        qsid::clamp_instrument(sound);\n        p.play.edited[i] =", "        p.play.edited[i] ="),
 ]
 
 

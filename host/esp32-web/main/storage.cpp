@@ -109,13 +109,14 @@ bool prepare()
     empty_new_dir();
     mkdir("/fs/t", 0775);
     mkdir("/fs/i", 0775);
+    mkdir("/fs/k", 0775);
     for (int i = 0; i < 16; i++) {
         char path[16];
         snprintf(path, sizeof path, "/fs/t/%x", i);
         mkdir(path, 0775);
     }
     struct stat st;
-    return stat("/fs/t/f", &st) == 0 && stat("/fs/i", &st) == 0;
+    return stat("/fs/t/f", &st) == 0 && stat("/fs/i", &st) == 0 && stat("/fs/k", &st) == 0;
 }
 
 }  // namespace

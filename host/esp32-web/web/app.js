@@ -54,7 +54,9 @@ const bytes = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.rou
 let state = null;     // last state message
 let tunes = [];       // library in playlist order
 let fields = [];      // instrument field table from the firmware
+let targets = [];     // what else a knob can move, from the firmware
 let presets = [];
+let midi = null;      // profiles and what each knob does, from /api/midi
 let sound = null;     // parts and their values
 let part = 0;         // part shown in the editor
 const picked = new Set();
@@ -69,8 +71,8 @@ function toast(message) {
   toastTimer = setTimeout(() => $('toast').classList.remove('show'), 4500);
 }
 
-// Resolves to the text typed, true without an input, or null on cancel.
-function ask(title, { message = '', value = null, yes = 'OK', max = 100 } = {}) {
+// Resolves to the text typed, the value chosen, true without either, or null on cancel.
+function ask(title, { message = '', value = null, yes = 'OK', max = 100, choices = null } = {}) {
   const dialog = $('ask');
   const input = $('ask-input');
   text($('ask-title'), title);
@@ -81,12 +83,16 @@ function ask(title, { message = '', value = null, yes = 'OK', max = 100 } = {}) 
   input.required = value !== null;
   input.value = value || '';
   input.setAttribute('aria-labelledby', 'ask-title');
+  const choice = $('ask-choice');
+  choice.hidden = !choices;
+  choice.replaceChildren(...(choices || []).map(([id, name]) => el('option', { value: id }, name)));
   dialog.returnValue = '';
   dialog.showModal();
   if (value !== null) input.select();
   return new Promise((resolve) => {
     dialog.addEventListener('close', () => {
       if (dialog.returnValue !== 'yes') resolve(null);
+      else if (choices) resolve(choice.value);
       else resolve(value === null ? true : input.value.trim() || null);
     }, { once: true });
   });
@@ -160,6 +166,7 @@ function onText(message) {
     showState();
     if (all || before.library.serial !== state.library.serial) loadTunes();
     if (all || before.sound.presets !== state.sound.presets) loadPresets();
+    if (all || before.midi.serial !== state.midi.serial) loadMidi();
   } else if (message.type === 'sound') {
     sound = message;
     showSound();
@@ -199,7 +206,18 @@ async function loadPresets() {
   }
   fillPresets();
   showSound();
-  showControls();
+  showMaps();
+}
+
+async function loadMidi() {
+  try {
+    midi = await request('/api/midi');
+  } catch (e) {
+    return;
+  }
+  showProfiles();
+  showMaps();
+  showMarks();
 }
 
 // Faders ----------------------------------------------------------------
@@ -355,6 +373,7 @@ function showState() {
   showPlayingRow();
   showConnections();
   showMidi();
+  showLearning();
   showWifi();
   showModule();
   showTime();
@@ -455,7 +474,7 @@ function showPicked() {
 }
 
 async function eraseStorage() {
-  if (await ask('Erase the storage?', { message: 'Every tune and saved sound on the board is removed.', yes: 'Erase' })) {
+  if (await ask('Erase the storage?', { message: 'Every tune and saved sound on the board is removed. The profiles of your keyboards stay.', yes: 'Erase' })) {
     act('/api/tunes/edit', { do: 'erase', confirm: 'erase' });
   }
 }
@@ -803,13 +822,13 @@ function showValue(field, v) {
 }
 
 function buildControl(field, label = field.label) {
-  const box = el('div', { className: 'field' });
+  const box = el('div', { className: 'field', data: { map: 'field ' + field.key } });
   const id = 'f-' + field.key;
   if (field.control === 'toggle') {
     const input = el('input', { type: 'checkbox', id });
     input.addEventListener('change', () => sendField(field.key, input.checked ? 1 : 0));
     controls[field.key] = { show: (v) => { input.checked = !!v; } };
-    return el('label', { className: 'check' }, input, el('span', {}, label));
+    return el('label', { className: 'check', data: { map: 'field ' + field.key } }, input, el('span', {}, label));
   }
   if (field.control === 'select') {
     const select = el('select', { id, 'aria-label': field.group + ': ' + (field.key === 'mode' ? label : field.label) });
@@ -885,11 +904,6 @@ function buildEditor() {
     }
     $('editor').append(box);
   }
-  const target = $('l-field');
-  for (const [name, list] of groups) {
-    target.append(el('optgroup', { label: name }, ...list.map((f) => el('option', { value: f.key }, f.label))));
-  }
-  target.value = 'cutoff';
 }
 
 // Waveform on the left, loudness over time on the right, as the chip will play it.
@@ -947,14 +961,11 @@ const presetOf = (id) => presets.find((p) => p.id === id);
 
 const presetOption = (p) => el('option', { value: p.id }, p.name);
 
-// The list for a learned button has everything under headings. The one on the Sounds
-// screen is worked all the time, so there the group is a choice of its own.
+const presetGroups = () => [...new Set(presets.map((p) => p.group))];
+
+// The list is worked all the time, so the group is a choice of its own.
 function fillPresets() {
-  const groups = [...new Set(presets.map((p) => p.group))];
-  const learn = $('l-preset');
-  const keep = learn.value;
-  learn.replaceChildren(...groups.map((g) => el('optgroup', { label: g }, ...presets.filter((p) => p.group === g).map(presetOption))));
-  learn.value = keep;
+  const groups = presetGroups();
   $('preset-group').replaceChildren(...groups.map((g) => el('option', {}, g)));
   $('preset').replaceChildren();
 }
@@ -976,6 +987,8 @@ function showPatch() {
   const preset = presetOf(p.preset);
   showPreset(p.preset);
   text($('patch-state'), p.edited ? 'Changed and not saved yet' : preset && !preset.saved ? 'Built-in sound' : 'Saved');
+  $('patch-problem').hidden = !p.problem;
+  text($('patch-problem'), p.problem || '');
   $('p-save').disabled = !p.edited;
   $('p-rename').disabled = !preset || !preset.saved;
   $('p-delete').disabled = !preset || !preset.saved;
@@ -992,6 +1005,8 @@ function showSound() {
   $('setup-split').hidden = setup.mode !== 'split';
   $('setup-channel').hidden = setup.mode !== 'channels';
   $('setup-transpose').hidden = single;
+  $('setup-on').hidden = single;
+  $('part-on').checked = !!setup.on[part];
   $('split-2').value = setup.split[0];
   $('split-3').value = setup.split[1];
   $('part-channel').value = setup.channels[part];
@@ -1005,7 +1020,7 @@ function showSound() {
     const tab = el('button', {
       role: 'tab', 'aria-selected': String(i === part), 'aria-controls': 'editor', tabIndex: i === part ? 0 : -1,
       onclick: () => choosePart(i),
-    }, 'Part ' + (i + 1), el('small', {}, preset ? preset.name : p.values.name));
+    }, 'Part ' + (i + 1) + (setup.on[i] ? '' : ', off'), el('small', {}, preset ? preset.name : p.values.name));
     tab.style.setProperty('--c', 'var(--v' + (i + 1) + ')');
     return tab;
   })));
@@ -1014,7 +1029,7 @@ function showSound() {
   showPatch();
   drawEditor();
   colourKeys();
-  showLearn();
+  showMarks();
 }
 
 function choosePart(i) {
@@ -1048,12 +1063,16 @@ async function savePreset(asNew) {
   if (name && await soundAction('save', { name })) toast('Saved as ' + name);
 }
 
-function exportSound() {
-  const { name, ...values } = sound.parts[part].values;
-  const file = JSON.stringify({ format: 'quantumsid-instrument', version: 1, name, values }, null, 2) + '\n';
+function saveFile(name, data) {
+  const file = JSON.stringify(data, null, 1) + '\n';
   const link = el('a', { href: URL.createObjectURL(new Blob([file], { type: 'application/json' })), download: name.replace(/[^\w -]/g, '_') + '.json' });
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+function exportSound() {
+  const { name, ...values } = sound.parts[part].values;
+  saveFile(name, { format: 'quantumsid-instrument', version: 1, name, values });
 }
 
 async function importSound(file) {
@@ -1112,6 +1131,7 @@ function buildSounds() {
   const replace = (list, value) => list.map((v, i) => (i === part ? value : v));
   $('part-channel').addEventListener('change', (e) => soundAction('setup', { channels: replace(sound.setup.channels, Number(e.target.value)) }));
   $('part-transpose').addEventListener('change', (e) => soundAction('setup', { transpose: replace(sound.setup.transpose, Number(e.target.value)) }));
+  $('part-on').addEventListener('change', (e) => soundAction('setup', { on: replace(sound.setup.on, e.target.checked ? 1 : 0) }));
   $('part-tabs').addEventListener('keydown', (e) => {
     const step = { ArrowLeft: 2, ArrowRight: 1 }[e.key];
     if (step) choosePart((part + step) % 3);
@@ -1251,34 +1271,424 @@ function showMidi() {
   }[usb.state];
   text($('midi-title'), words[0]);
   text($('midi-help'), words[1]);
-  showControls();
 }
 
-function controlText(c) {
-  const p = sound && sound.setup.mode !== 'single' ? ' of part ' + (c.part + 1) : '';
-  if (c.action === 'field') {
-    const f = fields.find((x) => x.key === c.field);
-    return f ? f.group + ', ' + f.label.toLowerCase() + p : c.field;
+// What a knob can move, in words. Sound settings take their names from the field table.
+const TARGET_NAMES = {
+  part: 'Part on or off', volume: 'Volume', chip: 'Chip model', curve: '6581 filter curve', transpose: 'Transpose',
+  vibrato: 'Vibrato', bend: 'Pitch bend', sustain: 'Sustain', keyvolume: 'Keyboard volume', brightness: 'Brightness',
+  resonance: 'Resonance', octaveup: 'Octave up', octavedown: 'Octave down', nextsound: 'Next sound',
+  previoussound: 'Previous sound', sound: 'One sound', panic: 'Stop all sound', play: 'Play or pause', stop: 'Stop',
+  nexttune: 'Next tune', previoustune: 'Previous tune', nextsong: 'Next song of the tune',
+};
+const TARGET_GROUPS = {
+  'While playing': ['vibrato', 'bend', 'sustain', 'keyvolume', 'brightness', 'resonance', 'octaveup', 'octavedown', 'transpose', 'panic'],
+  'Choosing sounds': ['nextsound', 'previoussound', 'sound', 'part'],
+  'Tunes': ['play', 'stop', 'nexttune', 'previoustune', 'nextsong'],
+  'Sound chip': ['volume', 'chip', 'curve'],
+};
+
+const multi = () => !!sound && sound.setup.mode !== 'single';
+const fieldOf = (key) => fields.find((f) => f.key === key);
+const targetOf = (m) => targets.find((t) => t.name === m.target);
+
+function targetText(m) {
+  const p = multi() && targetOf(m)?.part ? ', part ' + (m.part + 1) : '';
+  if (m.target === 'field') {
+    const f = fieldOf(m.name);
+    return (f ? f.group + ', ' + f.label.toLowerCase() : m.name) + p;
   }
-  if (c.action === 'preset') return (presetOf(c.preset)?.name || 'A deleted sound') + p;
-  return { volume: 'Volume', next: 'Next sound' + p, previous: 'Previous sound' + p, panic: 'Stop all sound' }[c.action];
+  if (m.target === 'sound') return (m.sound < 0 ? m.name + ' (not on this board)' : presetOf(m.sound)?.name || m.name) + p;
+  return (TARGET_NAMES[m.target] || m.target) + p;
 }
 
-let controlsShown = '';
-let showLearn = () => {};
+const isButton = (m) => m.mode !== 'knob' || targetOf(m)?.kind === 'press';
 
-function showControls() {
-  if (!state) return;
+function sourceText(m) {
+  if (m.source === 'key') return (m.channel === 10 ? 'Pad ' : 'Key ') + noteName(m.number);
+  if (m.source === 'touch') return 'Pressing harder';
+  if (m.source === 'bend') return 'Pitch bend wheel';
+  if (m.number === 1) return 'Modulation wheel (1)';
+  if (m.number === 64) return 'Pedal (64)';
+  return (isButton(m) ? 'Button ' : 'Knob ') + m.number;
+}
+
+// Short enough for a mark on a button
+function sourceMark(m) {
+  if (m.source === 'key') return noteName(m.number);
+  return { touch: 'Touch', bend: 'Bend' }[m.source] || (m.number === 1 ? 'Wheel' : (isButton(m) ? 'Button ' : 'Knob ') + m.number);
+}
+
+function mapValue(m, v) {
+  const f = m.target === 'field' && fieldOf(m.name);
+  if (f) return f.names && m.adds ? String(v) : showValue(f, v);
+  const t = targetOf(m);
+  if (m.target === 'chip') return ['From tune', '6581', '8580'][v];
+  if (m.target === 'curve') return 'curve ' + (v + 1);
+  if (m.target === 'transpose') return signed(v);
+  if (m.target === 'part') return v ? 'on' : 'off';
+  return Math.round((v / (v < 0 ? -t.low : t.low < 0 ? t.high : t.high - t.low)) * 100) + '%';
+}
+
+function mapDetails(m) {
+  const out = [m.channel ? 'channel ' + m.channel : 'any channel'];
+  if (targetOf(m)?.kind !== 'press') {
+    const low = mapValue(m, m.low);
+    const high = mapValue(m, m.high);
+    if (m.adds) out.push('adds up to ' + high);
+    else if (m.mode === 'toggle') out.push('each press changes between ' + low + ' and ' + high);
+    else if (m.mode === 'hold') out.push(high + ' while held, else ' + low);
+    else out.push(m.reversed ? high + ' to ' + low : low + ' to ' + high);
+    if (m.reversed && m.mode !== 'toggle') out.push('backwards');
+  }
+  return out.join(', ');
+}
+
+// Profiles
+
+const profileAction = (what, more = {}) => act('/api/midi', { do: what, ...more });
+const activeProfile = () => midi.profiles.find((p) => p.active);
+
+function showProfiles() {
+  const here = midi.profiles.filter((p) => p.here);
+  const others = midi.profiles.filter((p) => !p.here);
+  $('profile').replaceChildren(...here.map((p) => el('option', { value: p.id }, p.name)));
+  $('profile').value = activeProfile()?.id;
+  document.querySelector('[data-profile="delete"]').disabled = here.length < 2;
+  document.querySelector('[data-profile="copy"]').disabled = !others.length;
+  $('others-box').hidden = !others.length;
+  $('others').replaceChildren(...others.map((p) => el('li', {},
+    el('span', {}, p.name, p.device && p.device !== p.name ? el('small', { className: 'quiet' }, ' ' + p.device) : ''),
+    el('button', { className: 'key', 'aria-label': 'Use ' + p.name + ' here', onclick: () => profileAction('use', { id: p.id }) }, 'Use here'),
+    el('button', { className: 'key', 'aria-label': 'Delete ' + p.name, onclick: () => deleteProfile(p) }, 'Delete'))));
+}
+
+async function deleteProfile(p) {
+  if (await ask('Delete ' + p.name + '?', { message: 'What the knobs do in this profile is gone then.', yes: 'Delete' })) {
+    profileAction('delete', { id: p.id });
+  }
+}
+
+async function workProfile(what) {
+  const p = activeProfile();
+  if (!p) return;
+  if (what === 'rename') {
+    const name = await ask('Rename this profile', { value: p.name, yes: 'Rename', max: 31 });
+    if (name) profileAction('rename', { id: p.id, name });
+  } else if (what === 'duplicate') {
+    profileAction('duplicate', { id: p.id });
+  } else if (what === 'copy') {
+    const others = midi.profiles.filter((o, i, all) => !o.here && all.findIndex((x) => x.device === o.device && x.product === o.product) === i);
+    const to = await ask('Copy to which keyboard?', { message: 'It gets a copy of this profile. Its own ones stay.', yes: 'Copy', choices: others.map((o) => [o.id, o.device || o.name]) });
+    if (to && await profileAction('copy', { id: p.id, to: Number(to) })) toast('Copied');
+  } else if (what === 'reset') {
+    if (await ask('Reset ' + p.name + '?', { message: 'Every knob goes back to what a new keyboard starts with, and so do the channel and the transpose. The sounds stay.', yes: 'Reset' })) profileAction('reset');
+  } else if (what === 'delete') {
+    deleteProfile(p);
+  } else if (what === 'export') {
+    saveFile(p.name, profileFile(p));
+  } else {
+    $('profile-file').click();
+  }
+}
+
+function profileFile(p) {
+  return {
+    type: 'quantumsid-keyboard', version: 1, name: p.name, device: p.device, vendor: p.vendor, product: p.product,
+    channel: state.settings.midichannel, transpose: state.settings.transpose, maps: midi.maps, setup: sound.setup,
+    sounds: sound.parts.map(({ values: { name, ...values } }) => ({ name, values })),
+  };
+}
+
+async function importProfile(file) {
+  let data;
+  try {
+    if (file.size > 200000) throw new Error();
+    data = JSON.parse(await file.text());
+    if (JSON.stringify(data).length > 38000) throw new Error();
+  } catch (e) {
+    toast(file.name + ' is not a keyboard profile');
+    return;
+  }
+  if (await profileAction('import', { profile: data })) toast('Imported');
+}
+
+// The list of what each knob does
+
+let editing = null;  // index in the list, -1 for a new one, null for none
+let mapsShown = '';
+
+function showMaps() {
+  if (!midi || !fields.length || !state) return;
+  const key = JSON.stringify([midi.serial, presets.length, multi(), editing, targets.length]);
+  if (key !== mapsShown) {
+    mapsShown = key;
+    const order = { controller: 0, key: 1, touch: 2, bend: 3 };
+    const list = midi.maps.map((m, i) => ({ m, i }))
+      .sort((a, b) => order[a.m.source] - order[b.m.source] || a.m.number - b.m.number || a.i - b.i);
+    const rows = list.map(({ m, i }) => (i === editing ? mapEditor(m) : el('li', { data: { index: i } },
+      el('b', {}, sourceText(m)),
+      el('span', {}, targetText(m), el('small', { className: 'quiet' }, mapDetails(m)), el('small', { className: 'waits' })),
+      el('button', { className: 'key', 'aria-label': 'Change ' + sourceText(m) + ', ' + targetText(m), onclick: () => editMap(i) }, 'Change'),
+      el('button', { className: 'key', 'aria-label': 'Remove ' + sourceText(m) + ', ' + targetText(m), onclick: () => removeMap(i) }, 'Remove'))));
+    if (editing === -1) rows.unshift(mapEditor(null));
+    $('maps').replaceChildren(...rows);
+    $('maps-empty').hidden = rows.length > 0;
+  }
+  const waiting = state.midi.serial === midi.serial ? state.midi.waiting : [];
+  for (const row of $$('li[data-index]', $('maps'))) {
+    text(row.querySelector('.waits'), waiting.includes(Number(row.dataset.index)) ? 'Turn it past the value set now to take over' : '');
+  }
+}
+
+function editMap(i) {
+  editing = i;
+  showMaps();
+  $('maps').querySelector('.editing select')?.focus();
+}
+
+function removeMap(i) {
+  editing = null;
+  return act('/api/midi', { do: 'remove', index: i, serial: midi.serial });
+}
+
+// Opens in place of its row. Nothing is sent before Save.
+function mapEditor(old) {
+  const m = old ? { ...old } : { source: 'controller', number: 20, channel: 0, target: 'field', part, name: 'cutoff', mode: 'knob', low: 0, high: 2047, sound: 0, reversed: false, jump: false };
+  const serial = midi.serial;
+  const choose = (label, options, value, change) => {
+    const select = el('select', {}, ...options);
+    select.value = value;
+    select.addEventListener('change', () => { change(select.value); draw(); });
+    return el('label', {}, el('span', {}, label), select);
+  };
+  const option = ([value, name]) => el('option', { value }, name);
+  const group = ([label, list]) => el('optgroup', { label }, ...list.map(option));
+  const tick = (label, on, change) => {
+    const input = el('input', { type: 'checkbox', checked: on });
+    input.addEventListener('change', () => change(input.checked));
+    return el('label', { className: 'check' }, input, el('span', {}, label));
+  };
+  const numbers = Array.from({ length: 128 }, (_, n) => n);
+  const box = el('li', { className: 'editing' });
+  const adds = () => (m.source === 'touch' || m.source === 'bend' || (m.source === 'controller' && m.number === 1)) && m.mode === 'knob' && targetOf(m).adds;
+  const range = () => {
+    const f = m.target === 'field' && fieldOf(m.name);
+    return f ? [f.min, f.max] : [targetOf(m).low, targetOf(m).high];
+  };
+  const fullRange = () => {
+    const [low, high] = range();
+    m.low = adds() ? 0 : low;
+    m.high = adds() ? Math.max(1, targetOf(m).kind === 'direct' && m.target !== 'keyvolume' ? high : Math.ceil((high - low) / 2)) : high;
+  };
+  function draw() {
+    const rests = m.source === 'touch' || m.source === 'bend';
+    if (rests) m.mode = 'knob';
+    const allowed = (t) => !rests || t.adds;
+    if (!allowed(targetOf(m))) Object.assign(m, { target: 'vibrato', name: '', part: 0 });
+    if (m.source === 'key' && m.mode === 'knob') m.mode = 'toggle';
+    const t = targetOf(m);
+    const press = t.kind === 'press';
+    m.adds = adds();
+    const [low, high] = range();
+    if (m.adds ? m.low !== 0 || m.high < 1 || m.high > high - low : m.low < low || m.high > high || m.low >= m.high) fullRange();
+    const names = Object.entries(TARGET_GROUPS).map(([label, list]) => [label, list.filter((n) => allowed(targets.find((x) => x.name === n) || {})).map((n) => [n, TARGET_NAMES[n]])]);
+    for (const g of new Set(fields.map((f) => f.group))) {
+      names.push([g, fields.filter((f) => f.group === g && f.control !== 'text').map((f) => ['field ' + f.key, f.label])]);
+    }
+    const sliders = [];
+    const slider = (label, key, from, to) => {
+      const f = fader(el('div', { className: 'field' }), {
+        name: 'map-' + key, label, min: from, max: to, show: (v) => mapValue(m, v),
+        send: (v) => {
+          m[key] = v;
+          if (!m.adds && m.low >= m.high) m[key === 'low' ? 'high' : 'low'] = key === 'low' ? Math.min(high, v + 1) : Math.max(low, v - 1);
+          if (m.low >= m.high && !m.adds) m[key] = key === 'low' ? high - 1 : low + 1;
+          for (const s of sliders) s.f.input.value === String(m[s.key]) || s.f.show(m[s.key]);
+        },
+      });
+      f.show(m[key]);
+      sliders.push({ f, key });
+      return f.input.parentElement;
+    };
+    box.replaceChildren(...[
+      choose('You move', [['controller', 'A knob, button or pedal'], ['key', 'A key or pad'], ['touch', 'A key pressed harder (aftertouch)'], ['bend', 'The pitch bend wheel']].map(option), m.source, (v) => { m.source = v; }),
+      !rests && choose('Number', numbers.map((n) => option([n, m.source === 'key' ? noteName(n) + ' (' + n + ')' : n + ({ 1: ', modulation wheel', 7: ', volume', 64: ', pedal' }[n] || '')])), m.number, (v) => { m.number = Number(v); }),
+      choose('Channel', [['0', 'Any'], ...numbers.slice(1, 17).map((n) => [n, String(n)])].map(option), m.channel, (v) => { m.channel = Number(v); }),
+      choose('It changes', names.filter(([, list]) => list.length).map(group), m.target === 'field' ? 'field ' + m.name : m.target, (v) => {
+        const [target, name = ''] = v.split(' ');
+        Object.assign(m, { target, name, sound: 0 });
+        if (targetOf(m).kind !== 'press') fullRange();
+      }),
+      m.target === 'sound' && choose('Sound', presetGroups().map((g) => group([g, presets.filter((p) => p.group === g).map((p) => [p.id, p.name])])), m.sound, (v) => { m.sound = Number(v); }),
+      t.part && multi() && choose('Part', [0, 1, 2].map((n) => option([n, String(n + 1)])), m.part, (v) => { m.part = Number(v); }),
+      !press && !rests && choose('Works as', [...(m.source === 'key' ? [] : [['knob', 'A knob: follows it']]), ['toggle', 'A button: each press changes it'], ['hold', 'A button: only while held']].map(option), m.mode, (v) => { m.mode = v; }),
+      !press && m.adds && slider('Adds up to', 'high', 1, m.target === 'bend' ? high : high - low),
+      !press && !m.adds && slider('From', 'low', low, high),
+      !press && !m.adds && slider('To', 'high', low, high),
+      !press && m.mode !== 'toggle' && tick('Backwards', m.reversed, (v) => { m.reversed = v; }),
+      t.kind === 'value' && m.mode === 'knob' && !m.adds && tick('Wait until the knob reaches the value set now', !m.jump, (v) => { m.jump = !v; }),
+      el('div', { className: 'bar' },
+        el('button', { className: 'key strong', onclick: save }, 'Save'),
+        el('button', { className: 'key', onclick: () => editMap(null) }, 'Cancel')),
+    ].filter(Boolean));
+  }
+  async function save() {
+    const map = { ...m };
+    if (m.target === 'sound') map.name = presetOf(m.sound)?.name || m.name;
+    if (await act('/api/midi', old ? { do: 'edit', index: editing, serial, map } : { do: 'add', map })) editMap(null);
+  }
+  draw();
+  return box;
+}
+
+// Learning ---------------------------------------------------------------
+
+// With learning on, a click on anything that can be mapped picks it instead of working it.
+// The style sheet takes the pointer away from what is inside, so it is the same by touch.
+let learnMode = false;
+let chosen = null;       // the element waiting for a knob
+let learnedSeen = null;  // state.midi.learned when the last one was picked
+let learnedText = '';
+
+// The target an element stands for, as the board knows it
+function mapTarget(box) {
+  const [target, name = ''] = box.dataset.map.split(' ');
+  const m = { target, name, part: 0, sound: -1 };
+  if (targets.find((t) => t.name === target)?.part) m.part = part;
+  if (target === 'sound') Object.assign(m, { sound: Number($('preset').value), name: presetOf(Number($('preset').value))?.name || '' });
+  return m;
+}
+
+const sameTarget = (m, t) => m.target === t.target && (m.part === t.part || !multi() || !targetOf(m)?.part)
+  && (m.target === 'field' ? m.name === t.name : m.target !== 'sound' || m.sound === t.sound);
+const mapsOf = (box) => (midi && targets.length ? midi.maps.filter((m) => sameTarget(m, mapTarget(box))) : []);
+
+// What moves it, on every control that has something
+function showMarks() {
+  if (!midi || !state) return;
+  const waiting = state.midi.serial === midi.serial ? state.midi.waiting : [];
+  for (const box of $$('[data-map]')) {
+    const maps = mapsOf(box);
+    const mark = maps.map(sourceMark).join(', ');
+    const waits = maps.some((m) => waiting.includes(midi.maps.indexOf(m)));
+    if ((box.dataset.tie || '') !== mark) {
+      if (mark) box.dataset.tie = mark;
+      else delete box.dataset.tie;
+    }
+    box.classList.toggle('waits', waits);
+    const title = !mark ? '' : waits ? 'Turn ' + maps.map(sourceText).join(' or ') + ' past the value set now to take over' : 'Moved by ' + maps.map(sourceText).join(', ');
+    if (box.title !== title) box.title = title;
+  }
+}
+
+function showLearning() {
+  showMarks();
+  showMaps();
+  if (!learnMode) return;
   const m = state.midi;
-  text($('l-go'), m.learning ? 'Move a knob or press a button. Cancel' : 'Learn');
-  $('l-go').setAttribute('aria-pressed', m.learning);
-  const key = JSON.stringify(m.controls) + presets.length + fields.length + (sound ? sound.setup.mode : '');
-  if (key === controlsShown) return;
-  controlsShown = key;
-  $('controls').replaceChildren(...m.controls.map((c, i) => el('li', {},
-    el('span', {}, controlText(c)),
-    el('span', { className: 'quiet' }, (c.note ? 'Key ' + noteName(c.number) : 'Controller ' + c.number) + ', channel ' + c.channel),
-    el('button', { className: 'key', 'aria-label': 'Remove ' + controlText(c), onclick: () => act('/api/midi', { do: 'remove', index: i }) }, 'Remove'))));
+  if (chosen && m.learned !== learnedSeen) {
+    const at = m.index;
+    if (m.problem) {
+      learnedText = m.problem + '.';
+      chosen = null;
+    } else if (midi && midi.serial === m.serial) {  // the list comes a moment later
+      const map = midi.maps[at];
+      learnedText = map ? sourceText(map) + ' now moves ' + targetText(map) + '.' : '';
+      const also = map ? midi.maps.filter((o) => o !== map && o.source === map.source && o.number === map.number && (o.channel === map.channel || !o.channel || !map.channel)) : [];
+      if (also.length) learnedText += ' It also moves ' + also.map(targetText).join(' and ') + '.';
+      $('learn-only').hidden = !also.length;
+      $('learn-only').onclick = async () => {
+        $('learn-only').hidden = true;
+        if (await act('/api/midi', { do: 'only', index: at, serial: m.serial })) learnedText = sourceText(map) + ' now moves ' + targetText(map) + ' alone.';
+        showLearning();
+      };
+      chosen = null;
+    }
+  } else if (chosen && !m.learning && m.learned === learnedSeen && performance.now() - chosenAt > 1500) {
+    chosen = null;  // another page or the time limit ended it
+    learnedText = 'Nothing was moved.';
+  }
+  for (const box of $$('.chosen')) if (box !== chosen) box.classList.remove('chosen');
+  let words = learnedText ? learnedText + ' Pick the next one, or Done.' : 'Pick a slider or button on any page, then move a knob on your keyboard.';
+  $('learn-remove').hidden = true;
+  if (chosen) {
+    chosen.classList.add('chosen');
+    const t = mapTarget(chosen);
+    const maps = mapsOf(chosen);
+    words = targetText(t) + ': ' + (m.key >= 0 ? 'let go of ' + noteName(m.key) + ' to use it, or press it harder.'
+      : targetOf(t)?.kind === 'press' ? 'now press a button, pad or key.'
+        : 'now move a knob, or press a button or pad' + (targetOf(t)?.adds ? ', or hold a key and press harder.' : '.'))
+      + (maps.length ? ' Now it is ' + maps.map(sourceText).join(', ') + '.' : '');
+    $('learn-remove').hidden = !maps.length;
+    $('learn-only').hidden = true;
+  }
+  text($('learn-text'), words);
+}
+
+let chosenAt = 0;
+
+async function chooseToLearn(box) {
+  if (box === chosen) {
+    chosen = null;
+    learnedText = '';
+    act('/api/midi', { do: 'cancel' });
+    showLearning();
+    return;
+  }
+  learnedSeen = state.midi.learned;
+  chosenAt = performance.now();
+  chosen = box;
+  learnedText = '';
+  showLearning();
+  if (!await act('/api/midi', { do: 'learn', ...mapTarget(box) })) {
+    chosen = null;
+    showLearning();
+  }
+}
+
+function setLearnMode(on) {
+  if (chosen) act('/api/midi', { do: 'cancel' });
+  learnMode = on;
+  chosen = null;
+  learnedText = '';
+  releaseAll();
+  document.body.classList.toggle('learning', on);
+  $('learn-bar').hidden = !on;
+  $('learn-only').hidden = true;
+  for (const b of $$('.learn-key')) b.setAttribute('aria-pressed', on);
+  for (const box of $$('.chosen')) box.classList.remove('chosen');
+  if (on) showLearning();
+}
+
+function buildLearning() {
+  for (const b of $$('.learn-key')) b.addEventListener('click', () => setLearnMode(!learnMode));
+  $('learn-done').addEventListener('click', () => setLearnMode(false));
+  $('learn-remove').addEventListener('click', async () => {
+    if (!chosen) return;
+    const t = targetText(mapTarget(chosen));
+    const list = mapsOf(chosen).map((m) => midi.maps.indexOf(m)).sort((a, b) => b - a);
+    act('/api/midi', { do: 'cancel' });
+    chosen = null;
+    for (const i of list) {
+      const serial = midi.serial;
+      if (!await removeMap(i)) break;
+      for (let n = 0; n < 50 && midi.serial === serial; n++) await new Promise((r) => setTimeout(r, 20));
+    }
+    learnedText = t + ' is no longer moved by a knob.';
+    showLearning();
+  });
+  const catchIt = (e) => {
+    if (!learnMode) return;
+    const box = e.target.closest?.('[data-map]');
+    if (!box || (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    chooseToLearn(box);
+  };
+  document.addEventListener('click', catchIt, true);
+  document.addEventListener('keydown', catchIt, true);
+  addEventListener('keydown', (e) => { if (learnMode && e.key === 'Escape') setLearnMode(false); });
 }
 
 function describe(status, a, b) {
@@ -1310,26 +1720,17 @@ function buildMidi() {
     $('monitor').replaceChildren();
     $('monitor-empty').hidden = false;
   });
-  const needs = { field: ['field', 'part'], preset: ['preset', 'part'], next: ['part'], previous: ['part'] };
-  const update = () => {
-    const used = needs[$('l-action').value] || [];
-    const single = !sound || sound.setup.mode === 'single';
-    for (const e of $$('[data-for]')) e.hidden = !used.includes(e.dataset.for) || (e.dataset.for === 'part' && single);
-    if (single) $('l-part').value = 0;
-  };
-  $('l-action').addEventListener('change', update);
-  showLearn = update;
-  update();
-  $('l-go').addEventListener('click', () => {
-    if (state.midi.learning) {
-      act('/api/midi', { do: 'cancel' });
-    } else {
-      act('/api/midi', {
-        do: 'learn', action: $('l-action').value, part: Number($('l-part').value),
-        field: $('l-field').value, preset: Number($('l-preset').value),
-      });
-    }
+  const shift = (by) => setSetting('transpose', clamp(state.settings.transpose + by, -36, 36));
+  $('kb-up').addEventListener('click', () => shift(12));
+  $('kb-down').addEventListener('click', () => shift(-12));
+  $('profile').addEventListener('change', () => profileAction('use', { id: Number($('profile').value) }));
+  for (const b of $$('[data-profile]')) b.addEventListener('click', () => workProfile(b.dataset.profile));
+  $('profile-file').addEventListener('change', () => {
+    if ($('profile-file').files[0]) importProfile($('profile-file').files[0]);
+    $('profile-file').value = '';
   });
+  $('map-add').addEventListener('click', () => editMap(-1));
+  buildLearning();
 }
 
 // Wi-Fi, module and firmware --------------------------------------------
@@ -1400,6 +1801,8 @@ function showModule() {
   $('storage-fill').style.width = (lib.total ? (lib.used / lib.total) * 100 : 0) + '%';
   text($('version'), state.system.version);
 }
+
+let reloading = 0;
 
 async function installUpdate(file) {
   if (!(await ask('Install ' + file.name + '?', { message: 'The board restarts afterwards. Tunes, sounds and settings stay.', yes: 'Install' }))) return;
@@ -1495,14 +1898,14 @@ async function start() {
   requestAnimationFrame(drawLive);
   while (!fields.length) {
     try {
-      fields = (await request('/api/fields')).fields;
+      ({ fields, targets } = await request('/api/fields'));
     } catch (e) {
       await new Promise((r) => setTimeout(r, 2000));
     }
   }
   buildEditor();
   showSound();
-  showControls();
+  showMaps();
 }
 
 start();

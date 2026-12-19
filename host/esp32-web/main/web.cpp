@@ -37,6 +37,7 @@
 #include "lwip/sockets.h"
 #include "midi.h"
 #include "player.h"
+#include "profiles.h"
 #include "settings.h"
 #include "sound.h"
 #include "storage.h"
@@ -50,7 +51,7 @@ namespace web {
 namespace {
 
 const char *TAG = "web";
-constexpr int kMaxPages = 6;
+using midi::kMaxPages;
 constexpr size_t kMaxBody = 40 * 1024;  // the playlist order of 2000 tunes fits
 constexpr size_t kMaxMessage = 4096;
 constexpr int kMaxDepth = 8;
@@ -341,11 +342,14 @@ std::string sound_json()
 
 // Live connection --------------------------------------------------------------
 
+// Who the page is to midi.cpp, which keeps the held keys of each apart
+int sender(const Page &p) { return 1 + static_cast<int>(&p - g_page); }
+
 void forget_page(Page &p)
 {
+    midi::release(sender(p));  // keys it still held would sound for ever
     p = Page();
     g_pages--;
-    midi::release(midi::Source::Web);  // keys it still held would sound for ever
     if (g_pages == 0) {
         modlink::want_monitor(false);
     }
@@ -579,8 +583,11 @@ esp_err_t on_live(httpd_req_t *req)
     }
     time.done();
     if (f.type == HTTPD_WS_TYPE_BINARY && data[0] == 1) {
-        for (size_t i = 1; i + 2 < f.len; i += 3) {
-            midi::input(midi::Source::Web, data + i, 3, t0);
+        const int fd = httpd_req_to_sockfd(req);
+        for (const Page &p : g_page) {
+            for (size_t i = 1; p.fd == fd && i + 2 < f.len; i += 3) {
+                midi::input(sender(p), data + i, 3, t0);
+            }
         }
     } else if (f.type == HTTPD_WS_TYPE_TEXT) {
         const Parsed body = parse(data, f.len);
@@ -643,6 +650,13 @@ esp_err_t get_fields(httpd_req_t *req)
 {
     Json j;
     sound::fields_json(j);
+    return send_json(req, j.text());
+}
+
+esp_err_t get_midi(httpd_req_t *req)
+{
+    Json j;
+    profiles::to_json(j);
     return send_json(req, j.text());
 }
 
@@ -739,6 +753,7 @@ const char *edit_tunes(const cJSON *body)
         const bool done = storage::erase();
         library::start();
         sound::load_saved();
+        profiles::save_all();  // they are still in memory
         return done ? nullptr : "The storage could not be erased";
     }
     if (!library::ready()) {
@@ -812,39 +827,7 @@ const char *change_settings(const cJSON *body)
 
 const char *change_midi(const cJSON *body)
 {
-    const std::string what = text(body, "do");
-    if (what == "learn") {
-        midi::Control c = {};
-        int part = 0, preset = 0;
-        number(body, "part", 0, 2, part);
-        number(body, "preset", 0, INT16_MAX, preset);
-        if (!midi::action_from_name(text(body, "action"), c.action)) {
-            return kNonsense;
-        }
-        c.part = part;
-        c.preset = preset;
-        if (c.action == midi::Action::Field) {
-            strlcpy(c.field, text(body, "field"), sizeof c.field);
-            if (!sound::has_field(c.field)) {
-                return kNonsense;
-            }
-        }
-        midi::learn(c);
-        return nullptr;
-    }
-    if (what == "cancel") {
-        midi::stop_learning();
-        return nullptr;
-    }
-    if (what == "panic") {
-        midi::panic();
-        return nullptr;
-    }
-    int index;
-    if (what == "remove" && number(body, "index", 0, midi::kMaxControls - 1, index) && midi::remove(index)) {
-        return nullptr;
-    }
-    return kNonsense;
+    return midi::takes(text(body, "do")) ? midi::action(body) : profiles::action(body);
 }
 
 const char *change_wifi(const cJSON *body)
@@ -956,6 +939,7 @@ const Route kRoutes[] = {
     {"/api/sound", HTTP_GET, get_sound, nullptr},
     {"/api/fields", HTTP_GET, get_fields, nullptr},
     {"/api/presets", HTTP_GET, get_presets, nullptr},
+    {"/api/midi", HTTP_GET, get_midi, nullptr},
     {"/api/tunes", HTTP_GET, get_tunes, nullptr},
     {"/api/wifi", HTTP_GET, get_wifi, nullptr},
     {"/api/tunes", HTTP_POST, post_tune, nullptr},

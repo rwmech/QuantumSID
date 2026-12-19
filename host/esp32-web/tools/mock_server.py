@@ -12,6 +12,12 @@
 #   --empty             an empty tune library
 #   --setup split       start with three parts (single, split or channels)
 #   --sounds 100        a longer list of factory sounds
+#   --common PATH       the field table and the sounds of another checkout
+#
+# The made-up keyboard can be worked from the address bar or a script:
+#   /__midi?b0,74,64;90,60,100   sends these messages, as if it had
+#   /__plug?2                    0 unplugs it, 1 to 3 plug in different ones
+#   /__refuse?1                  the module refuses sounds from now on, 0 for no longer
 #
 # http://localhost:8080/?test clicks through the page and lists what passed. Start the
 # server again before a second run, the test changes the made-up data.
@@ -37,9 +43,10 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import mock_midi
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, "..", "web")
-COMMON = os.path.join(HERE, "..", "..", "..", "common")
 
 parser = argparse.ArgumentParser(description="Serves the QuantumSID page with made-up data")
 parser.add_argument("--port", type=int, default=8080)
@@ -49,7 +56,9 @@ parser.add_argument("--no-keyboard", action="store_true")
 parser.add_argument("--empty", action="store_true")
 parser.add_argument("--setup", choices=["single", "split", "channels"], default="single")
 parser.add_argument("--sounds", type=int, default=0, help="make up factory sounds until there are this many")
+parser.add_argument("--common", default=os.path.join(HERE, "..", "..", "..", "common"))
 args = parser.parse_args()
+COMMON = args.common
 
 
 # Field table and factory sounds from common/ ------------------------------
@@ -105,7 +114,7 @@ def read_presets():
     names = {"WAVE_" + w: i for i, w in enumerate(waves)}
     names.update({"ARP_" + a: i for i, a in enumerate(arps)})
     names.update(kDry=0, kFilt=1, kRing=2, kSync=4, MODE_POLY=0, MODE_STACK2=1, MODE_STACK3=2,
-                 FILTER_LOW=1, FILTER_BAND=2, FILTER_HIGH=4, STEP_SAME=0, STEP_SILENT=9)
+                 FILTER_LOW=1, FILTER_BAND=2, FILTER_HIGH=4, kPeak=7, STEP_SAME=0, STEP_SILENT=9)
     no_filter = [1, 1024, 0, 0, [0, 9, 0, 6], 0, 0, 10]
     still = [0, 55, 0, 0, 0, 25]
 
@@ -179,9 +188,16 @@ TUNES = [
 
 def make_tune(i, row):
     title, author, year, songs, chip, clock = row
-    name = re.sub(r"[^A-Za-z0-9]+", "_", title) + ".sid"
+    name = re.sub(r"[^A-Za-z0-9]+", "_", title)
     return dict(id=i + 1, name=name, title=title, author=author, year=year, songs=songs, first=1,
                 size=2900 + 731 * (i * 7 % 13), chip=chip, clock=clock, sids=1, rsid=False)
+
+
+# Keyboards that can be plugged in: name, vendor, product. The first two share their numbers.
+KEYBOARDS = [None, ("Mini Keys 25", 0x1234, 0x0001), ("Mini Keys 49", 0x1234, 0x0001), ("Pocket Pads 16", 0x4321, 0x0042)]
+RANGES = dict(volume=(0, 255), chip=(0, 2), curve=(0, 19), digiboost=(0, 1), mute=(0, 7), songlength=(5, 3600),
+              autonext=(0, 1), shuffle=(0, 1), repeat=(0, 2), midichannel=(0, 16), transpose=(-36, 36))
+SETUP_ERROR = "That setup does not work"
 
 
 class Board:
@@ -201,7 +217,7 @@ class Board:
         self.settings = dict(volume=96, chip=0, curve=0, digiboost=0, mute=0, songlength=180,
                              autonext=1, shuffle=0, repeat=1, midichannel=0, transpose=0)
         self.setup = dict(mode=args.setup, voices=3, split=[48, 72], channels=[1, 2, 3],
-                          transpose=[0, 0, 0])
+                          transpose=[0, 0, 0], on=[1, 1, 1])
         start = {"single": [9, 0, 0], "split": [16, 0, 21], "channels": [2, 9, 21]}[args.setup]
         self.parts = [dict(preset=p, edited=False, values=dict(PRESETS[p]["values"])) for p in start]
         self.state = "stopped"
@@ -211,12 +227,23 @@ class Board:
         self.started = 0.0
         self.paused_at = 0.0
         self.notice = ""
-        self.controls = [
-            dict(note=False, number=74, channel=1, action="field", part=0, preset=0, field="cutoff"),
-            dict(note=False, number=71, channel=1, action="field", part=0, preset=0, field="resonance"),
-            dict(note=False, number=7, channel=1, action="volume", part=0, preset=0, field=""),
-            dict(note=True, number=36, channel=10, action="next", part=0, preset=0, field=""),
-        ]
+        self.loads = 0
+        self.refuse = False
+        self.keyboard = None if args.no_keyboard else KEYBOARDS[1]
+        self.midi = mock_midi.Midi(self, FIELDS)
+        first = self.midi.make_profile("Standard", "", 0, 0)
+        if not args.no_keyboard:
+            self.midi.profiles.clear()
+            first = self.midi.make_profile("Mini Keys 25", *KEYBOARDS[1])
+            self.midi.make_profile("Live set", *KEYBOARDS[1])
+            self.midi.make_profile("Stage Piano 88", "Stage Piano 88", 0x0BAD, 0x0088)
+        self.midi.active, self.midi.maps = first, first["maps"]
+        if not args.no_keyboard:
+            for m in (dict(source="controller", number=20, channel=1, target="field", name="cutoff"),
+                      dict(source="controller", number=21, channel=1, target="field", name="resonance"),
+                      dict(source="touch", channel=1, target="field", name="filter_lfo_depth"),
+                      dict(source="key", number=36, channel=10, target="play")):
+                self.midi.add(self.midi.make(m), True)
         self.wifi = dict(hotspot=False, hotspotName="QuantumSID-4C7A", joined=True, joining=False,
                          network="Example network", address="192.168.1.50", host="quantumsid",
                          signal=-52, problem="", scanning=False)
@@ -226,7 +253,8 @@ class Board:
         self.notes = {}
         if self.tunes:
             self.play(5, 3)
-            self.started -= 74
+            if self.state == "loading":
+                self.state, self.started = "playing", time.time() - 74
 
     # Player
 
@@ -247,7 +275,16 @@ class Board:
         if args.sound_off:
             self.state = "stopped"
             return
-        self.state, self.started = "playing", time.time()
+        # Loading takes a moment, and a newer request ends it
+        self.loads += 1
+        self.state = "loading"
+        threading.Timer(0.15, self.loaded, [self.loads]).start()
+
+    def loaded(self, number):
+        with self.lock:
+            if self.state == "loading" and self.loads == number:
+                self.state, self.started = "playing", time.time()
+                self.tell(self.state_json())
 
     def step(self, by):
         if not self.tunes:
@@ -262,8 +299,9 @@ class Board:
             self.play(body["id"], body.get("song", 0))
         elif what == "song" and self.tune:
             self.play(self.tune["id"], body["song"])
-        elif what == "pause" and self.state == "playing":
-            self.paused_at, self.state = time.time() - self.started, "paused"
+        elif what == "pause" and self.state in ("playing", "loading"):
+            self.paused_at = time.time() - self.started if self.state == "playing" else 0
+            self.state = "paused"
         elif what == "resume":
             if self.state == "paused":
                 self.started, self.state = time.time() - self.paused_at, "playing"
@@ -289,7 +327,15 @@ class Board:
         if what == "load" and found:
             part.update(preset=found[0]["id"], edited=False, values=dict(found[0]["values"]))
         elif what == "setup":
-            self.setup.update({k: v for k, v in body.items() if k in self.setup})
+            new = dict(self.setup, **{k: v for k, v in body.items() if k in self.setup})
+            ok = (new["mode"] in ("single", "split", "channels") and new["voices"] in (1, 2, 3)
+                  and 0 <= new["split"][0] <= new["split"][1] <= 127 and all(1 <= c <= 16 for c in new["channels"])
+                  and all(-36 <= t <= 36 for t in new["transpose"]) and all(o in (0, 1) for o in new["on"]))
+            if not ok:
+                return SETUP_ERROR
+            self.setup = new
+        elif what == "load":
+            return "That sound is no longer there"
         elif what in ("save", "duplicate") and not found:
             part["values"]["name"] = name
             self.presets.append(dict(id=self.next_preset, name=name, group="Your sounds", saved=True,
@@ -312,6 +358,72 @@ class Board:
         elif what == "import":
             part["values"].update(body["values"], name=name)
             part["edited"] = True
+        return None
+
+    # What the keyboard's controls reach, called by mock_midi.py
+
+    def part_of(self, m):
+        return 0 if self.setup["mode"] == "single" else m["part"]
+
+    def value_of(self, m):
+        if m["target"] == "field":
+            return self.parts[self.part_of(m)]["values"][m["name"]]
+        return self.setup["on"][self.part_of(m)] if m["target"] == "part" else self.settings[m["target"]]
+
+    def set_value(self, m, v):
+        part = self.part_of(m)
+        if m["target"] == "field":
+            self.parts[part]["values"][m["name"]] = v
+            self.parts[part]["edited"] = True
+            self.tell(dict(type="fields", set=[[part, m["name"], v]]))
+        elif m["target"] == "part":
+            self.setup["on"][part] = v
+            self.tell(self.sound_json())
+        else:
+            self.settings[m["target"]] = v
+
+    def lifted(self):
+        pass  # heard on the module only, the page keeps the sound's own value
+
+    def press(self, m):
+        what, part = m["target"], self.part_of(m)
+        ids = [p["id"] for p in self.presets]
+        if what in ("octaveup", "octavedown"):
+            v = self.settings["transpose"] + (12 if what == "octaveup" else -12)
+            if -36 <= v <= 36:
+                self.settings["transpose"] = v
+        elif what in ("nextsound", "previoussound"):
+            at = ids.index(self.parts[part]["preset"]) if self.parts[part]["preset"] in ids else 0
+            self.sound_action(dict(do="load", part=part, preset=ids[(at + (1 if what == "nextsound" else -1)) % len(ids)]))
+        elif what == "sound" and m["sound"] in ids:
+            self.sound_action(dict(do="load", part=part, preset=m["sound"]))
+        elif what == "play":
+            if self.state == "stopped" and not self.tune:
+                self.step(1)
+            else:
+                self.player_action(dict(do="pause" if self.state in ("playing", "loading") else "resume"))
+        elif what in ("stop", "nexttune", "previoustune"):
+            self.player_action(dict(do=what.replace("tune", "")))
+        elif what == "nextsong" and self.tune:
+            self.play(self.tune["id"], self.song % self.tune["songs"] + 1)
+        self.tell(self.sound_json())
+
+    def keyboard_sends(self, data):
+        """Messages as the keyboard would send them. The page sees them all in its monitor."""
+        shown = [3]
+        for message in data:
+            status, a, b = (message + [0, 0])[:3]
+            shown += [0, status, a, b]
+            kind = status & 0xF0
+            if not self.midi.feed(status, a, b) and kind in (0x80, 0x90):
+                if kind == 0x90 and b:
+                    if self.state != "stopped":
+                        self.state, self.notice = "stopped", "Stopped by a key"
+                    self.notes[a] = b
+                else:
+                    self.notes.pop(a, None)
+        self.tell_binary(shown)
+        self.tell(self.state_json())
 
     # What the page is told
 
@@ -325,16 +437,16 @@ class Board:
                         songs=1 if self.demo else t.get("songs", 0),
                         title="Built-in demo" if self.demo else t.get("title", ""),
                         author=t.get("author", ""), year=t.get("year", ""), name=t.get("name", ""),
-                        ms=self.ms(), notice=self.notice,
+                        ms=self.ms(), notice=self.notice, clock=0 if self.demo else t.get("clock", 0),
                         chip=self.settings["chip"] or (2 if t.get("chip") == 2 else 1)),
             settings=self.settings,
             module=dict(connected=module, matches=module, soundOff=args.sound_off, version="0.1.0", protocol=1, sids=1,
                         flash=4194304, maxTune=65662, state=1 if self.state == "playing" else 0,
                         cpu=31, underruns=0, dropped=0, badFrames=0, timeouts=0, restarts=0,
                         worstUs=1240),
-            usb=dict(state="empty" if args.no_keyboard else "ready", ever=not args.no_keyboard,
-                     name="" if args.no_keyboard else "Mini Keys 25", errors=0, recoveries=0),
-            midi=dict(learning=False, controls=self.controls),
+            usb=dict(state="ready" if self.keyboard else "empty", ever=not args.no_keyboard,
+                     name=self.keyboard[0] if self.keyboard else "", errors=0, recoveries=0),
+            midi=self.midi.state_json(),
             wifi=self.wifi,
             library=dict(ok=True, ready=True, count=len(self.tunes), serial=self.library_serial,
                          total=12451840, used=262144 + size),
@@ -342,7 +454,8 @@ class Board:
             system=dict(version="0.1.0", uptime=4211, heap=182000, heapLow=151000))
 
     def sound_json(self):
-        return dict(type="sound", setup=self.setup, parts=self.parts)
+        refused = "The module refused this sound: Value out of range" if self.refuse else ""
+        return dict(type="sound", setup=self.setup, parts=[dict(p, problem=refused) for p in self.parts])
 
     def tell(self, *messages):
         for m in messages:
@@ -405,12 +518,11 @@ class Board:
                 if not self.clients:
                     continue
                 self.tell_binary(self.registers())
-                if not args.no_keyboard and tick % 12 == 0 and self.state == "playing":
+                if self.keyboard and tick % 12 == 0 and self.state == "playing":
+                    # Only for the monitor. Real ones would stop the tune.
                     n = riff[tick // 12 % len(riff)]
-                    out = [0, 0x80, riff[(tick // 12 - 1) % len(riff)], 0, 0, 0x90, n, random.randint(60, 118)]
-                    if tick % 48 == 0:
-                        out += [0, 0xB0, 74, tick // 12 % 128]
-                    self.tell_binary([3] + out)
+                    self.tell_binary([3, 0, 0x80, riff[(tick // 12 - 1) % len(riff)], 0,
+                                      0, 0x90, n, random.randint(60, 118)])
                 if tick % 25 == 0:
                     length = self.settings["songlength"] * 1000
                     if self.state == "playing" and self.settings["autonext"] and self.ms() > length:
@@ -515,7 +627,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlparse(self.path)
         with board.lock:
-            lists = {"/api/fields": lambda: dict(curves=20, fields=FIELDS),
+            lists = {"/api/fields": lambda: dict(curves=20, fields=FIELDS, targets=mock_midi.targets_json()),
+                     "/api/midi": lambda: board.midi.json(),
                      "/api/presets": lambda: [{k: p[k] for k in ("id", "name", "group", "saved")}
                                               for p in board.presets],
                      "/api/tunes": lambda: board.tunes,
@@ -526,6 +639,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, answer)
         if url.path == "/ws":
             return self.websocket()
+        if url.path in ("/__midi", "/__plug", "/__refuse"):
+            return self.reply(200, self.work(url.path, url.query))
         if url.path == "/__wait":  # holds back the page's load event for a screenshot
             time.sleep(20 if url.query == "20" else 2.5)
             return self.reply(200, b"<svg xmlns='http://www.w3.org/2000/svg'/>", "image/svg+xml")
@@ -533,6 +648,12 @@ class Handler(BaseHTTPRequestHandler):
             notes = re.sub(r"[^\d,]", "", url.query)
             return self.reply(200, ("setInterval(() => { for (const n of [%s]) keyOf.get(n)?.classList.add('down'); }, 50);"
                                     % notes).encode(), TYPES[".js"])
+        if url.path == "/__learn":
+            return self.reply(200, b"""setTimeout(async () => { setLearnMode(true);
+                await chooseToLearn(document.querySelector('[data-map="field resonance"]')); fetch('/__midi?b0,21,3;b0,21,60');
+                setTimeout(() => chooseToLearn(document.querySelector('[data-map="field filter_attack"]')), 500); }, 900);""", TYPES[".js"])
+        if url.path == "/__edit":
+            return self.reply(200, b"setTimeout(() => editMap(%d), 1200);" % int(url.query or 0), TYPES[".js"])
         if url.path == "/__phone":  # the page in a phone's width, headless browsers stop at about 500
             page = re.sub(r"[^a-z]", "", url.query)
             return self.reply(200, ("<!DOCTYPE html><body style='margin:0'><iframe src='/?shot#%s' style='border:0;"
@@ -548,12 +669,35 @@ class Handler(BaseHTTPRequestHandler):
         if "chord" in query:  # piano keys shown as held, for a picture: /?chord=48,55
             data = data.replace(b"</body>", b"<script src='/__chord?%s'></script></body>"
                                 % re.sub(r"[^\d,]", "", query["chord"][0]).encode())
+        if "edit" in query:  # one control open for changes, for a picture: /?edit=2#midi
+            data = data.replace(b"</body>", b"<script src='/__edit?%d'></script></body>" % int(query["edit"][0] or 0))
+        if "learn" in query:  # learning switched on and one knob learned, for a picture
+            data = data.replace(b"</body>", b"<script src='/__learn'></script></body>")
         if "shot" in query:
             data = data.replace(b"</body>", b"<img src='/__wait' alt='' style='display:none'></body>")
         if "test" in query:
             data = data.replace(b"</body>", b"<script src='/page_test.js'></script>"
                                 b"<img src='/__wait?20' alt='' style='display:none'></body>")
         return self.reply(200, data, kind)
+
+    def work(self, path, query):
+        """What a hand on the keyboard would do. Answers with what went to the module."""
+        with board.lock:
+            board.midi.sent.clear()
+            if path == "/__midi":
+                board.keyboard_sends([[int(m.split(",")[0], 16)] + [int(n) & 127 for n in m.split(",")[1:]]
+                                      for m in query.split(";")])
+            elif path == "/__refuse":
+                board.refuse = query == "1"
+            else:
+                board.keyboard = KEYBOARDS[int(query)]
+                board.notes.clear()
+                if board.keyboard:
+                    board.midi.plugged(board.keyboard)
+                else:
+                    board.midi.rest()
+            board.tell(board.state_json(), board.sound_json())
+            return dict(sent=list(board.midi.sent))
 
     def websocket(self):
         key = self.headers.get("Sec-WebSocket-Key", "") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -588,36 +732,50 @@ class Handler(BaseHTTPRequestHandler):
         with board.lock:
             if url.path == "/api/tunes":
                 return self.add_tune(parse_qs(url.query).get("name", ["tune.sid"])[0], data)
-            if url.path == "/api/update":
-                return self.reply(400, dict(error="This is not firmware for this board"))
+            if url.path == "/api/update":  # an ESP32 image starts with this byte
+                return self.reply(200, {}) if data[:1] == b"\xe9" else self.reply(
+                    400, dict(error="This is not firmware for this board"))
             body = json.loads(data.decode())
+            problem = None
             if url.path == "/api/player":
                 board.player_action(body)
             elif url.path == "/api/settings":
-                board.settings.update(body)
+                for key, v in body.items():
+                    if key not in RANGES or isinstance(v, bool) or not RANGES[key][0] <= v <= RANGES[key][1]:
+                        problem = "That setting does not take this value"
+                        break
+                    board.settings[key] = v
             elif url.path == "/api/sound":
-                board.sound_action(body)
+                problem = board.sound_action(body)
                 board.tell(board.state_json(), board.sound_json())
             elif url.path == "/api/midi":
-                self.midi(body)
+                problem = board.midi.action(body)
+                board.tell(board.sound_json())
             elif url.path == "/api/wifi":
-                if body["do"] == "join":
-                    board.wifi.update(network=body["name"], joined=True)
+                self.wifi(body)
             elif url.path == "/api/tunes/edit":
                 self.edit_tunes(body)
             else:
                 return self.reply(404, dict(error="No such page"))
             board.tell(board.state_json())
-        return self.reply(200, {})
+        return self.reply(400, dict(error=problem)) if problem else self.reply(200, {})
 
-    def midi(self, body):
-        if body["do"] == "learn":
-            # The made-up keyboard answers right away
-            board.controls.append(dict(note=False, number=16 + len(board.controls), channel=1,
-                                       action=body["action"], part=body["part"], preset=body["preset"],
-                                       field=body["field"]))
-        elif body["do"] == "remove":
-            del board.controls[body["index"]]
+    def wifi(self, body):
+        """Joining takes a moment. With the password "wrong password" it fails."""
+        if body["do"] != "join":
+            return
+        old = dict(board.wifi)
+        board.wifi.update(network=body["name"], joined=False, joining=True, problem="")
+
+        def done():
+            with board.lock:
+                if body.get("password") == "wrong password":
+                    board.wifi.update(old, joining=False, hotspot=True, problem="The network refused the password")
+                else:
+                    board.wifi.update(joined=True, joining=False)
+                board.tell(board.state_json())
+
+        threading.Timer(0.6, done).start()
 
     def edit_tunes(self, body):
         what = body["do"]
@@ -626,7 +784,7 @@ class Handler(BaseHTTPRequestHandler):
         elif what == "rename":
             for t in board.tunes:
                 if t["id"] == body["id"]:
-                    t["name"] = body["name"]
+                    t["name"] = re.sub(r"(?i)(?<=.)\.sid$", "", body["name"])
         elif what == "order":
             board.tunes.sort(key=lambda t: body["ids"].index(t["id"]))
         elif what == "erase":
@@ -642,6 +800,7 @@ class Handler(BaseHTTPRequestHandler):
         def words(at):
             return data[at:at + 32].split(b"\0")[0].decode("latin-1")
 
+        name = re.sub(r"(?i)(?<=.)\.sid$", "", name)
         board.tunes.append(dict(id=board.next_id, name=name, title=words(22), author=words(54),
                                 year=words(86), songs=songs, first=first, size=len(data),
                                 chip=flags >> 4 & 3, clock=flags >> 2 & 3, sids=1, rsid=data[:1] == b"R"))

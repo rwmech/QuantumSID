@@ -23,7 +23,7 @@ enum class Set : uint8_t {
     AutoNext,
     Shuffle,
     Repeat,      // 0 off, 1 whole list, 2 one tune
-    MidiChannel, // 0 for all 16
+    MidiChannel, // 0 for all 16. This one and the next are kept in the keyboard's profile
     Transpose,   // semitones, USB keyboard only
     Count
 };
@@ -45,12 +45,13 @@ void to_json(Json &j, const char *key);
 
 // Called by the housekeeping task: writes changed values to NVS once they have
 // been quiet for two seconds, so dragging a slider is one flash write.
-void save_if_quiet();
+void save_if_quiet(bool at_once = false);
 
 // Bits 1 to 5 are the module CONFIG ids with a value that was not sent yet.
 uint32_t take_module_changes();
 void put_back_module_change(uint8_t config_id);  // sending it failed, try again later
 uint16_t module_value(uint8_t config_id);
+void lift_volume(int by);  // added on the way to the module only, 0 to take it back
 void mark_all_for_module();
 
 }  // namespace settings
