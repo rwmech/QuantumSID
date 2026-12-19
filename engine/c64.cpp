@@ -170,10 +170,11 @@ void C64::schedule_cia(const Cia &cia) {
   if (tb.counting && reached(next_event_, tb.next)) next_event_ = tb.next;
   if (tb.chained && ta.counting && (!ta.one_shot || tb.counter == 0)) {
     // The run of timer A that takes B past zero. The frame comes first if that
-    // is far off, and then this is worked out again.
-    const uint64_t wait = (ta.next - cycles) +
-                          uint64_t{tb.counter} * (static_cast<uint32_t>(ta.latch) + 1);
-    if (wait < frame_cycles_) {
+    // is far off, and then this is worked out again. A may have passed zero
+    // without being brought up to date yet, so the first part can be negative.
+    const int64_t wait = int64_t{static_cast<int32_t>(ta.next - cycles)} +
+                         int64_t{tb.counter} * (int64_t{ta.latch} + 1);
+    if (wait < int64_t{frame_cycles_}) {
       const uint32_t when = cycles + static_cast<uint32_t>(wait);
       if (reached(next_event_, when)) next_event_ = when;
     }

@@ -120,6 +120,8 @@ BUGS = [
     ("follows_a_new_latch", "engine/c64.cpp",
      "write_cia(cia, address & 15, value);\n    schedule();",
      "write_cia(cia, address & 15, value);"),
+    ("timer_is_on_time", "engine/c64.cpp", "int64_t{static_cast<int32_t>(ta.next - cycles)}",
+     "int64_t{ta.next - cycles}"),
     ("one_shot_timer", "engine/c64.cpp",
      "timer.counting = false;\n    timer.counter = timer.latch;\n    return 1;",
      "timer.next += 65536;\n    return 1;"),
