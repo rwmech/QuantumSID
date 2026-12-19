@@ -4,7 +4,7 @@ The RP2350 image: SID engine, .sid player, I2S output, UART link to the ESP32, U
 
 Copyright (C) 2026 Robert Mech. Licensed GPL-3.0-or-later, see `../LICENSE`.
 
-Status: builds. Not yet run on hardware. Until `engine/` has its sources, the build warns and links `src/engine_stub.cpp`, a silent stand-in: the chirp, `tone`, `led` and the UART link work, `demo` answers "Not possible right now" and notes are silent.
+Status: builds with the real sound engine from `engine/`. Not yet run on hardware.
 
 ## Build
 
@@ -16,36 +16,83 @@ python firmware/build.py
 - It uses the ARM GCC, CMake and Ninja that PlatformIO has installed (`~/.platformio/packages`; set `PLATFORMIO_PACKAGES_DIR` if yours are elsewhere) and Python 3.7 or later. It downloads nothing.
 - It needs the pico-sdk submodule: `git submodule update --init third_party/pico-sdk`, then `git submodule update --init lib/tinyusb` in that folder.
 
-The PC has no compiler of its own, so the SDK's pioasm and picotool cannot be built. Two small scripts in `tools/` stand in for them:
+The build does not count on a compiler for the PC itself, so the SDK's pioasm and picotool cannot be built. Two small scripts in `tools/` stand in for them:
 
-- `check_pio.py` assembles the source beside each PIO instruction again, compares it with the word in `src/pio_programs.h`, and runs both programs in a model that reads the pins the way the amp and the LED do. The build stops if anything differs. `--self-test` shows which single-bit errors the model misses by itself.
+- `check_pio.py` assembles the source beside each PIO instruction again, compares it with the word in `src/pio_programs.h`, and runs both programs in a model that reads the pins the way the amp and the LED do. Entry point, wrap, side-set and shift settings come from the calls in `audio_out.cpp` and `status_led.cpp`. The build stops if anything differs, or if one of 17 planted mistakes goes unnoticed. `--self-test` lists them.
 - `uf2.py` refuses an image without a valid boot block (the board would not start) and writes the UF2 as picotool does. `python firmware/tools/uf2.py --self-test firmware/build/quantumsid.bin` shows each check failing on the fault it is for.
 
-## Flash
+A third script checks the result: `check_stack.py` works out the deepest stack of the audio core from the finished image, see "Stacks" below.
 
+### RAM or flash
+
+Everything runs from RAM by default: code, waveform tables and filter curves are copied there at start. `python firmware/build.py --from-flash` leaves them in flash.
+
+| Build | Flash | RAM |
+|---|---|---|
+| default | 233,972 bytes | 442,708 of 524,288 bytes, code included |
+| `--from-flash` | 234,140 bytes | 216,932 of 524,288 bytes, apart from code |
+
+- RAM is the default because the sound has to be right first. The engine reads a waveform table for every voice and sample, and the 32 KB of tables plus the code do not fit the 16 KB flash cache. A cache miss costs a varying amount of time, and writing to flash later on would stop the sound.
+- 81 KB of RAM is left. If that gets tight, move the 80 KB of 6581 filter curves back to flash first: they are read only when the curve changes.
+- Nobody has timed the two on a board yet. `status` says which one is running, next to its render times.
+
+### Tests
+
+`python firmware/tests/run.py` runs the fault path, the overload guard and the console's names on the PC, then plants a bug for each test and checks that it goes red. It needs a g++, see `--cxx`.
+
+## Flash and first sound
+
+At the bench you need the board, the amp, a speaker and a USB cable. The ESP32 can stay off, but keep both ground wires as drawn in `hardware/test_module/README.md`. Start with a speaker you can afford to lose, and not at your ear.
+
+Put the image on the board:
 - Unplug the board, hold BOOT, plug in USB, let go. A drive named RP2350 appears.
-- Copy `quantumsid.uf2` onto it. The drive vanishes and the board starts.
+- Copy `firmware/build/quantumsid.uf2` onto it. The drive vanishes and the board starts. Your PC may complain that the drive was removed, which is normal.
 - Later on, type `boot` on the console instead of holding the button. Opening the serial port at 1200 baud does the same.
 
-## First bring-up
+Then go down this list. Stop at the first line that does not match.
 
-No ESP32 needed, but keep the ground wires as drawn in `hardware/test_module/README.md`.
+| Do | See on the LED | Hear | If not |
+|---|---|---|---|
+| Let the board start | dim blue | two short quiet notes, the second higher | no LED: hold BOOT and flash again. Blue but silent: see "No sound at all" |
+| Open the serial port, any baud rate but 1200, press Enter | dim blue | nothing | see "Not seen on USB" |
+| `led` | red, green, blue, a second each | nothing | green first: flip `kLedOrderIsRgb` in `src/board_config.h` and build again |
+| `status` | dim blue | nothing | `start` must say "normal start". Note the flash ID and size |
+| `tone`, and again to stop | dim blue | a clean steady 440 Hz | see "Noise or distortion" |
+| `play organ c4` | green while it sounds | one organ note, 1.5 s | `tone` was fine: the engine is at fault, keep the `status` output |
+| `chip 6581`, then `sweep` | dim blue | a low buzz that opens up for 4 s and closes for 4 s, with no steps and no point where it gets stuck | keep the `status` output and say at which second it went wrong |
+| `chip 8580`, then `sweep` | dim blue | the same, cleaner and more even | as above |
+| `chip auto`, then `demo` | moving green, blue and amber | the demo tune, 54 s and then on from its third part | look at `underruns` and `render` in `status` |
+| `vol 128`, `vol 64` while it plays | moving | louder, quieter, without a click | a harsh sound only when loud: the USB supply is too weak |
+| `status` after a minute of `demo` | moving | no gaps | see the numbers below |
 
-- Flash, then listen. Two short quiet notes, the second higher, mean that the board, the I2S wires and the amp all work. The LED goes dim blue.
-- Open the board's serial port in a terminal. Any baud rate except 1200 will do. Press Enter, then type `status`.
-- `tone` plays a quiet 440 Hz tone until you type it again. It should be clean and steady.
-- `led` shows red, green, blue. If green comes first, flip `kLedOrderIsRgb` in `src/board_config.h` and build again.
-- `demo` plays the built-in tune, through the whole SID engine.
-- `on 60` and `off 60` play middle C with the current sound, `preset 3` picks another.
-- Read off the timing, which nobody has measured yet: type `status reset`, let a tune play for a minute, then type `status`. Do the same with three notes held, and once more after the ESP32 has sent a tune.
+Then test the crash handling. The sound stops at once, the LED turns red for about a second, and the board restarts with a red LED for 5 seconds and without the two notes. USB drops out, so open the port again. Wait ten seconds between two tests: after three bad starts in a row the sound stays off until you unplug the board.
 
-What `status` tells you:
+| Type | `status` must then say after `start` |
+|---|---|
+| `break core1` | crash on core 1 at an address |
+| `break core0` | crash on core 0 at an address |
+| `break stack` | stack overflow on core 1 |
+| `break hang` | audio core hung. The sound stops first, the red LED follows a second later |
 
-- `audio`: the true sample rate, the load over the last second, and the underruns. Underruns should stay at 0.
-- `render`: how long the engine took for each block of sound, average and worst, against the 1451 us that a block lasts. An average above that cannot work. A single slower block is covered by the three that wait ahead.
+A buzz that goes on during any of these is a fault. Please note which one it was.
+
+Last, read off the timing, which nobody has measured yet: type `status reset`, let `demo` play for a minute, then type `status`. Do the same with three notes held (`preset 8`, `on 48`, `on 52`, `on 55`), and once more after the ESP32 has sent a tune.
+
+### The volume after power-up
+
+- It is 96 of 255. The speaker is unknown and the amp adds 9 dB with GAIN open.
+- Measured on a PC, at 96 the demo tune peaks 14 dB below full scale and averages 30 dB below. The amp gives up to 3 W into 4 ohms, so that should be a few milliwatts on average and 0.2 W at the peaks: easy to hear, and safe for a speaker of half a watt. The power is worked out, not measured.
+- The two start-up notes and `tone` peak 24 dB below full scale whatever the volume is.
+- At 255 everything is 17 dB louder, and the demo tune and full chords reach full scale and clip.
+
+### What `status` tells you
+
+- `audio`: the true sample rate, the load of the audio core over the last second, the underruns, frames dropped on the link, and tunes stopped because they were too slow. Underruns should stay at 0.
+- `render`: how long the engine took for each block of sound, average and worst, in microseconds and in percent of the 1451 us that a block lasts. An average above 100% cannot work. A single slower block is covered by the three that wait ahead.
 - `command`: the same for commands between blocks, and which one was slowest. The design target is under 1000 us.
 - `link`: bytes and frames from the ESP32.
-- `board`: clock, flash size and ID read from the chip, and the stack that was never touched on core 0 and core 1.
+- `board`: clock, flash size and ID read from the chip.
+- `stack`: the most that core 0 and core 1 have used so far.
 - `start`: why the board last started, with the code address if it crashed. `arm-none-eabi-addr2line -e firmware/build/quantumsid.elf ADDRESS` turns that into a file and line.
 - `sound`: what the engine is doing.
 
@@ -57,19 +104,24 @@ What `status` tells you:
 | `tone` | 440 Hz test tone on or off |
 | `demo` | play the built-in tune |
 | `stop` | silence everything |
-| `vol 0-255` | output volume, 64 after power-up |
+| `vol 0-255` | output volume, 96 after power-up |
+| `presets` | list the sounds |
+| `play NAME KEY` | one note of a sound, such as `play brass c3`. The start of a name or its number will do, and c4 is middle C |
+| `sweep` | 8 seconds of filter sweep on two saws |
+| `chip 6581`, `chip 8580`, `chip auto` | choose the SID model |
 | `on 0-127`, `off 0-127` | one note on or off |
-| `preset 0-127` | choose the keyboard sound |
+| `preset 0-63` | choose the keyboard sound |
 | `status` | timing, load, counters, board facts, reason for the last start |
 | `status reset` | start the render and command timing again from zero |
 | `led` | colour test |
+| `break core0`, `core1`, `hang` or `stack` | crash on purpose, to test the fault handling |
 | `boot` | restart as a USB drive |
 
 ## LED
 
 - Dim blue: idle.
 - Moving colours: a tune or the keyboard. Voice 1 is green, voice 2 blue, voice 3 amber.
-- Red for 2 seconds: the tune was refused or failed.
+- Red for 2 seconds: the tune was refused, failed, or was too slow to play. The console says which.
 - Red for 5 seconds after a start: the last run crashed. `status` says why.
 - Steady red: three bad starts in a row. The sound engine stays off so that the console and `boot` still work. Unplug to try again.
 
@@ -102,10 +154,21 @@ ESP32 link does nothing:
 
 - Core 1 does the audio and nothing else: it renders blocks of 64 frames (1.45 ms), up to three ahead, and runs one command between blocks. It never waits for core 0.
 - Core 0 does UART, USB, LED and watchdog. The two cores talk through lock-free queues (`src/spsc_queue.h`).
-- The whole image runs from RAM, so flash access cannot stall the audio. The price is that code and tables count against the 520 KB.
-- One DMA channel sends one block, and its interrupt starts the next. If no block is ready it sends silence and counts an underrun. If core 1 hangs, the clocks stop and the amp goes to standby. It cannot loop over old audio.
+- The whole image runs from RAM, so flash access cannot stall the audio. See "RAM or flash" for the price.
+- One DMA channel sends one block once, and its interrupt on core 1 starts the next. Nothing loops, so old audio is never repeated.
+- If the render loop is late or hangs, the interrupt still runs: it sends blocks of zeros, the clocks go on, and each such block counts as an underrun. The jump to zero can click.
+- If core 1 hangs with interrupts off, the block in progress plays out and then the clocks stop, so the amp gets no more data.
+- Either way core 0 sees a hang after a second, sets the three I2S pins low and restarts the module. A crash does that at once.
+- The engine fades every start, stop and change of volume, and the firmware adds no fade of its own.
+- If rendering stays behind real time for a second while a tune plays, the firmware stops the tune and sends EVENT 2, as for any tune that fails. Until then there are gaps, and commands still run, one per block.
 - The sample rate after the PIO divider is 44101.43 Hz at 150 MHz. The engine is told the true rate, so pitch is right.
-- A crash, a panic or a hung core silences the pins, shows red, stores the cause in the watchdog scratch registers and restarts.
+- A crash, a panic or a hung core silences the pins, shows red, stores the cause in the watchdog scratch registers and restarts. Only the first cause counts. When core 1 crashes, core 0 stops feeding the watchdog and leaves the LED alone.
+
+### Stacks
+
+- The audio core needs 972 of its 8,192 bytes at most. `check_stack.py` adds up the frames along the deepest chain of calls in the finished image, plus the one interrupt on that core with its FPU registers. The build stops if less than 1 KB is left, at a recursion, and at a call through a pointer that the script does not know.
+- Core 0 has 4 KB. USB and printf call through pointers there, so its depth is not worked out. Read it from `status`.
+- The stack guard is on for both cores (`PICO_USE_STACK_GUARDS`). The processor's stack limit register stops an overflow at the first byte too far, and `status` then says "stack overflow".
 
 ## Worth knowing
 
@@ -115,3 +178,4 @@ ESP32 link does nothing:
 - The comment in pico-extras `audio_i2s.pio` gives the two halves of the FIFO word the wrong way round: the top half goes out as the right channel. It makes no difference here, both carry the same sample.
 - A board that is off gets current through its serial pins from one that is on. TX is set to its weakest drive to limit this. The final PCB should have a series resistor in each serial line.
 - The amp does not support 11.025, 12, 22.05 or 24 kHz.
+- We send 32 bit clocks per frame, 16 for each channel, at 44.1 kHz. That this is allowed still has to be read in the MAX98357A datasheet, in the section on the digital audio interface. Raspberry Pi's own I2S code sends the same.
