@@ -66,6 +66,9 @@ Only after these does the full device design get carved out.
 - 2026-12-19: Firmware updates from the web page stay open to anyone on the network, no password and no button press. The README says so.
 - 2026-12-19: ESP32 builds with PlatformIO are approved as routine. Its lock file in the user's .platformio folder is the one accepted write outside the development folder.
 - 2026-12-19: The look of the test module wiring diagram is the default style for diagrams.
+- 2026-12-19: The Sounds page gets a list with search and filters in place of the two drop-downs, a demo of every sound, live scopes, and plain words on how many notes can sound together. Asked for by the owner after using it on the board.
+- 2026-12-19: A demo runs on the ESP32, not in the page, so Wi-Fi does not touch its timing. It uses an instrument slot of its own and puts the parts back afterwards, so the sound being edited is never changed. It stops a tune, like a key press does.
+- 2026-12-19: 112 factory sounds. The new group Poly synths is slots 104 to 111. New sounds only go to the end of the list: a slot number never moves, because boards and keyboards have them stored. A test holds the first 104. The host uses the last 4 slots, which leaves 12 free.
 - 2026-12-19: Startup volume is 180 of 255, up from 96. On the owner's speaker 96 was very quiet and 180 loud enough with the demo tune. Measured on a PC, no factory sound clips at 180. The number is in two places that must agree: firmware/src/board_config.h and host/esp32-web/main/settings.h.
 - 2026-12-19: The main session may flash the test module's two boards without asking each time. Conditions under Gates.
 - 2026-12-19: First Wi-Fi setup becomes a portal that opens by itself on joining the board's network, as in the owner's other projects.

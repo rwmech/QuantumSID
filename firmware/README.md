@@ -117,10 +117,10 @@ Not tested yet: a tune sent by the host, the filter sweeps by ear, the 6581, the
 ### The volume after power-up
 
 - It is 180 of 255. 96, the first choice, was very quiet on the first real speaker, and 180 was loud enough.
-- Measured on a PC, at 180 the demo tune peaks 3.4 dB below full scale and averages 19 dB below. None of the 104 factory sounds clips, on either chip, with one note or a major triad at full key speed. The highest peak was 2.5 dB below full scale, Combo Organ with a triad.
+- Measured on a PC, at 180 the demo tune peaks 3.4 dB below full scale and averages 19 dB below. None of the 112 factory sounds clips, on either chip, with one note or a major triad at full key speed. The highest peak was 2.5 dB below full scale, Combo Organ with a triad.
 - The amp adds 9 dB with GAIN open and gives up to 3 W into 4 ohms. So the demo should take about 0.08 W on average and 0.3 W in its loudest moments, with peaks of 2.7 W that last an instant. Held organ chords take about 0.3 W for as long as you hold them. This is worked out, not measured. A speaker of half a watt has little to spare here: use `vol` to go lower.
 - The two start-up notes and `tone` peak 24 dB below full scale whatever the volume is.
-- At 255 everything is 6 dB louder. The demo tune then clips, and so do 39 of the 104 sounds with a triad at their usual pitch.
+- At 255 everything is 6 dB louder. The demo tune then clips, and so do 47 of the 112 sounds with a major triad somewhere between keys 48 and 74.
 
 ### What `status` tells you
 

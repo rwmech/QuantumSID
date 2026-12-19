@@ -7,7 +7,7 @@ Applies to versions: before the first release. Updated 2026-12-19.
 Written, builds and passes its PC tests. First run on real boards on 2026-12-19, see bring-up below.
 
 - `common/` protocol framing, instrument and part tables, shared by both ends.
-- `engine/` portable engine: 6502, PSID player, SID register handling, instrument player, built-in demo tune. 104 factory sounds in `common/`.
+- `engine/` portable engine: 6502, PSID player, SID register handling, instrument player, built-in demo tune. 112 factory sounds in `common/`.
 - `third_party/resid16` SID emulation imported from SIDKick-pico.
 - `firmware/` RP2350 image: I2S out, UART link, USB serial console, status LED.
 - `host/esp32-web/` ESP32-S3 image: Wi-Fi, web page, tune library, USB MIDI host, UART link.
@@ -25,6 +25,23 @@ Part of `host/esp32-web/`. Passes its PC tests, not yet tried with a real keyboa
 - The goal in the owner's words: any MIDI keyboard becomes a SID synth. Plug it in and play, with no page open. The profile also keeps the sounds and the key split last used with that keyboard.
 - Standard profile: mod wheel and aftertouch give vibrato, pitch bend bends, pedal sustains, controllers 7, 71 and 74 as in the protocol.
 - Per-key aftertouch counts as whole-keyboard aftertouch for now: the hardest pressed key sets the value.
+
+## Done: Sounds page that is pleasant to use (asked for by the owner 2026-12-19)
+
+Passes its PC tests, not yet tried on the boards.
+
+- A list of all sounds with a search, filters for the kind and for chords, and the number of notes on every row. It replaces two drop-downs.
+- A demo on every row, played by the ESP32.
+- How many notes can sound together and why, in words, with the two settings that change it next to it.
+- The three live scopes of the Player, on this page too.
+- Eight poly synths, 112 factory sounds in all.
+
+Ideas from this job, not asked for yet:
+
+- Favourites, kept on the board.
+- Next and previous sound on a MIDI button go through all sounds. They could follow the filter on the page.
+- Compare: one key that switches between the changed sound and the saved one.
+- A demo of the sound with its unsaved changes.
 
 ## Next: bring-up on hardware
 

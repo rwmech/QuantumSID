@@ -9,12 +9,15 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include <algorithm>
+#include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "app.h"
 #include "cJSON.h"
+#include "demo.h"
 #include "esp_idf.h"
 #include "freertos/task.h"
 #include "library.h"
@@ -37,6 +40,8 @@ int fake_locks = 0;
 int fake_held = 0;
 void (*fake_task)(void *) = nullptr;
 int fake_notes = 0;
+uint32_t fake_sleep = portMAX_DELAY;
+bool fake_timeout = false;
 std::map<std::string, std::string> fake_files;
 
 namespace {
@@ -64,7 +69,19 @@ struct {
     int vibrato, pedal, bend, brightness, resonance;
     int told[6];   // how often it was sent each of them, and the volume
     bool ringing;  // a note sounds, or fades after its end. That can take 30 seconds
+    std::set<int> down;  // notes that have begun and not ended
 } g_module[qsid::kPartCount];
+std::map<int, std::string> g_slot;  // what was written to its instrument slots
+bool g_module_there = true;
+int g_refuse = 0;        // so many commands from now get no answer
+int g_commands = 0;
+bool g_tune = false;     // plays, until a note begins
+int g_tune_at_command = 0;  // a tune starts with this command from now
+struct Note {
+    int64_t at;
+    int slot, key, velocity;
+};
+std::vector<Note> g_heard;  // what began, by the part that plays it
 int g_volume = 127;   // one for all parts
 int g_loudest = 127;  // since a test set it
 bool g_volume_told = false;
@@ -190,7 +207,7 @@ void mark_all_for_module() {}
 }  // namespace settings
 
 namespace modlink {
-bool ready() { return true; }
+bool ready() { return g_module_there; }
 const char *result_text(int) { return "refused"; }
 void panic()
 {
@@ -198,6 +215,7 @@ void panic()
         m.vibrato = m.pedal = m.bend = 0;
         m.brightness = m.resonance = 64;
         m.ringing = false;
+        m.down.clear();
     }
     g_volume = 127;  // silent, so this is not heard yet
 }
@@ -205,15 +223,31 @@ void panic()
 int command(uint8_t type, const void *payload, size_t)
 {
     const uint8_t *p = static_cast<const uint8_t *>(payload);
+    g_commands++;
+    if (g_tune_at_command && --g_tune_at_command == 0) {
+        sound::stop_demo();  // as player.cpp does before it starts one
+        g_tune = true;
+    }
+    if (g_refuse) {
+        g_refuse--;
+        return kTimeout;
+    }
+    if (type == qsid::CMD_INSTR_WRITE) {
+        g_slot[p[0]] = std::string(reinterpret_cast<const char *>(p + 1), qsid::kInstrumentSize);
+    }
     if (type == qsid::CMD_PART_WRITE && memcmp(&g_module[p[0]].part, p + 1, qsid::kPartSize) != 0) {
         memcpy(&g_module[p[0]].part, p + 1, qsid::kPartSize);
         g_module[p[0]].pedal = 0;
+        g_module[p[0]].down.clear();
     }
     return kOk;
 }
 
 void midi(uint8_t status, uint8_t d1, uint8_t d2, int64_t, Hurry)
 {
+    if (!g_module_there) {
+        return;
+    }
     const bool rings = std::any_of(std::begin(g_module), std::end(g_module), [](const decltype(g_module[0]) &m) { return m.ringing; });
     for (auto &m : g_module) {
         if (m.part.channel && m.part.channel != (status & 15) + 1) {
@@ -221,12 +255,18 @@ void midi(uint8_t status, uint8_t d1, uint8_t d2, int64_t, Hurry)
         }
         if ((status & 0xf0) == 0xb0 && d1 == 120) {  // also for a part that is off
             m.ringing = false;
+            m.down.clear();
         }
         if (!m.part.enabled) {
             continue;
         }
         if ((status & 0xf0) == 0x90) {
             m.ringing = true;
+            m.down.insert(d1);
+            g_tune = false;
+            g_heard.push_back({fake_time / 1000, m.part.slot, d1, d2});
+        } else if ((status & 0xf0) == 0x80) {
+            m.down.erase(d1);
         } else if ((status & 0xf0) == 0xe0) {
             m.bend = (d1 | d2 << 7) - 8192;
             m.told[0]++;
@@ -259,7 +299,7 @@ struct Delete {
 // The sound task, until it has nothing left to do
 void settle()
 {
-    while (fake_notes && !g_busy) {
+    while ((fake_notes || fake_timeout) && !g_busy) {
         try {
             fake_task(nullptr);
         } catch (const Waits &) {
@@ -279,7 +319,9 @@ const char *request(const char *(*action)(const cJSON *), const std::string &jso
 
 const char *midi_action(const cJSON *body) { return midi::action(body); }
 bool on_midi(const std::string &json) { return *request(midi_action, json) == 0; }
-bool on_sound(const std::string &json) { return *request(sound::action, json) == 0; }
+int g_asking = 0;  // the page
+const char *sound_action(const cJSON *body) { return sound::action(body, g_asking); }
+bool on_sound(const std::string &json) { return *request(sound_action, json) == 0; }
 bool on_profile(const std::string &json) { return *request(profiles::action, json) == 0; }
 
 void key(int status, int d1, int d2)
@@ -348,6 +390,47 @@ void wait_for_the_save()
         settle();
     }
 }
+
+// Time goes by, and the sound task wakes whenever it wanted to
+void pass(int ms)
+{
+    const int64_t until = fake_time + ms * 1000LL;
+    settle();
+    while (fake_sleep != portMAX_DELAY && fake_time + fake_sleep * 1000LL <= until) {
+        fake_time += fake_sleep * 1000LL;
+        fake_timeout = true;
+        settle();
+    }
+    fake_time = until;
+}
+
+size_t notes_down()
+{
+    size_t n = 0;
+    for (const auto &m : g_module) {
+        n += m.down.size();
+    }
+    return n;
+}
+
+// Everything a demo could leave changed: what the module plays and what the page shows
+std::string everything()
+{
+    std::string s;
+    for (const auto &m : g_module) {
+        s.append(reinterpret_cast<const char *>(&m.part), sizeof m.part);
+        s += "|" + std::to_string(m.vibrato) + "|" + std::to_string(m.pedal) + "|" + std::to_string(m.bend) + "|" +
+             std::to_string(m.brightness) + "|" + std::to_string(m.resonance);
+    }
+    for (int i = qsid::kInstrumentSlots - qsid::kPartCount; i < qsid::kInstrumentSlots; i++) {
+        s += g_slot[i];
+    }
+    Json j;
+    sound::to_json(j);
+    return s + std::to_string(g_volume) + j.take();
+}
+
+std::string demo_of(int id) { return "{\"do\":\"demo\",\"preset\":" + std::to_string(id) + "}"; }
 
 std::string list()
 {
@@ -546,6 +629,217 @@ TEST(a_storage_that_does_not_open_is_told)
     CHECK(storage::erase());
     wait_for_the_save();
     CHECK(shows("\"problem\":\"\""));
+}
+
+TEST(a_demo_leaves_everything_as_it_was)
+{
+    for (const char *mode : {"single", "split", "channels"}) {
+        fresh();
+        CHECK(on_sound(std::string("{\"do\":\"setup\",\"mode\":\"") + mode + "\",\"on\":[1,0,1],\"channels\":[1,2,3]}"));
+        CHECK(on_sound("{\"do\":\"load\",\"part\":0,\"preset\":20}"));
+        CHECK(sound::set_field(0, "cutoff", 777));  // not saved
+        key(0xb0, 1, 33);
+        key(0xe0, 0, 80);
+        sound::take_dirty();
+        const uint32_t serial = sound::serial();
+        const std::string before = everything();
+        for (int id : {0, 30, 9, 103}) {
+            g_heard.clear();
+            CHECK(on_sound(demo_of(id)));
+            CHECK_EQ(sound::playing_demo(), id);
+            pass(100);
+            CHECK(g_heard.size() >= 1 && notes_down() >= 1);
+            for (const Note &n : g_heard) {  // in a slot of its own, with the sound that was asked for
+                CHECK_EQ(n.slot, qsid::kInstrumentSlots - sound::kOwnSlots);
+            }
+            CHECK(memcmp(g_slot[qsid::kInstrumentSlots - sound::kOwnSlots].data(), &qsid::preset(id).instrument, qsid::kInstrumentSize) == 0);
+            pass(12000);
+            CHECK_EQ(sound::playing_demo(), -1);
+            CHECK_EQ(notes_down(), 0);
+            CHECK(everything() == before);
+        }
+        CHECK_EQ(sound::serial(), serial);
+        CHECK(!sound::take_dirty());  // nothing to save
+    }
+}
+
+TEST(a_demo_stops_at_once)
+{
+    fresh();
+    midi::panic();  // the module it stands for begins with every controller at 0
+    const std::string before = everything();
+    const int chords = 0, other = 30;
+    const auto stopped = [&](const char *by) {
+        const size_t begun = g_heard.size();
+        const bool good = sound::playing_demo() == -1 && notes_down() == 0 && everything() == before;
+        pass(3000);
+        if (!CHECK(good && g_heard.size() == begun)) {
+            printf("    by %s\n", by);
+        }
+    };
+    CHECK(on_sound(demo_of(chords)));
+    pass(300);
+    CHECK_EQ(notes_down(), 3);
+    CHECK(on_sound("{\"do\":\"quiet\"}"));
+    stopped("the button");
+
+    CHECK(on_sound(demo_of(chords)));
+    pass(300);
+    CHECK(on_sound(demo_of(other)));  // another one takes over
+    CHECK_EQ(sound::playing_demo(), other);
+    CHECK_EQ(notes_down(), 1);
+    midi::panic();
+    settle();
+    CHECK_EQ(sound::playing_demo(), -1);
+    stopped("Stop all sound");
+
+    CHECK(on_sound(demo_of(chords)));
+    pass(300);
+    sound::stop_demo();
+    g_tune = true;
+    settle();
+    stopped("a tune");
+    CHECK(g_tune);
+
+    // It starts while the demo still waits for the answers of the module
+    g_tune = false;
+    g_tune_at_command = 2;
+    CHECK(on_sound(demo_of(chords)));
+    stopped("a tune in the middle of the start");
+    CHECK(g_tune);
+
+    CHECK(on_sound(demo_of(chords)));
+    pass(300);
+    sound::push_all();  // the module started again
+    settle();
+    stopped("the module");
+}
+
+TEST(a_demo_ends_with_its_page)
+{
+    fresh();
+    const std::string before = everything();
+    g_asking = 2;
+    CHECK(on_sound(demo_of(0)));
+    pass(300);
+    sound::page_closed(1);  // another page
+    settle();
+    CHECK_EQ(sound::playing_demo(), 0);
+    CHECK_EQ(notes_down(), 3);
+    sound::page_closed(2);
+    settle();
+    CHECK_EQ(sound::playing_demo(), -1);
+    CHECK_EQ(notes_down(), 0);
+    CHECK(everything() == before);
+    // Also one that had no time to begin
+    CHECK(on_sound(demo_of(0)));
+    pass(20);
+    CHECK(on_sound(demo_of(5)));
+    CHECK_EQ(sound::playing_demo(), 0);
+    sound::page_closed(2);
+    pass(1000);
+    CHECK_EQ(sound::playing_demo(), -1);
+    g_asking = 0;
+}
+
+TEST(a_key_ends_the_demo_and_sounds)
+{
+    fresh();
+    key(0x90, 72, 90);  // held all the time
+    CHECK(on_sound(demo_of(0)));
+    pass(300);
+    CHECK_EQ(notes_down(), 3);
+    g_heard.clear();
+    const uint8_t on[3] = {0x90, 64, 101}, off[3] = {0x80, 64, 0};
+    midi::input(midi::kKeyboard, on, 3, fake_time);
+    CHECK(g_heard.empty());  // not with the sound of the demo
+    settle();
+    CHECK_EQ(sound::playing_demo(), -1);
+    if (CHECK_EQ(g_heard.size(), 1)) {
+        CHECK_EQ(g_heard[0].slot, qsid::kInstrumentSlots - qsid::kPartCount);
+        CHECK_EQ(g_heard[0].key, 64);
+        CHECK_EQ(g_heard[0].velocity, 101);
+    }
+    key(0x80, 64, 0);
+    key(0x80, 72, 0);
+    CHECK_EQ(notes_down(), 0);
+    // Let go before the parts are back: it must not come late and stay
+    CHECK(on_sound(demo_of(0)));
+    pass(300);
+    g_heard.clear();
+    midi::input(midi::kKeyboard, on, 3, fake_time);
+    midi::input(midi::kKeyboard, off, 3, fake_time);
+    settle();
+    CHECK_EQ(notes_down(), 0);
+    CHECK(g_heard.empty());
+    // The same from a page
+    CHECK(on_sound(demo_of(0)));
+    pass(300);
+    midi::input(1, on, 3, fake_time);
+    settle();
+    CHECK_EQ(notes_down(), 1);
+    midi::release(1);
+    CHECK_EQ(notes_down(), 0);
+}
+
+TEST(choosing_a_sound_ends_the_demo)
+{
+    fresh();
+    CHECK(on_sound(demo_of(30)));
+    pass(300);
+    CHECK(on_sound("{\"do\":\"load\",\"part\":0,\"preset\":12}"));
+    CHECK_EQ(sound::playing_demo(), -1);
+    CHECK_EQ(notes_down(), 0);
+    CHECK_EQ(g_module[0].part.slot, qsid::kInstrumentSlots - qsid::kPartCount);
+    CHECK(memcmp(g_slot[qsid::kInstrumentSlots - qsid::kPartCount].data(), &qsid::preset(12).instrument, qsid::kInstrumentSize) == 0);
+    CHECK(on_sound(demo_of(30)));
+    pass(300);
+    CHECK(on_sound("{\"do\":\"setup\",\"mode\":\"split\"}"));
+    CHECK_EQ(sound::playing_demo(), -1);
+    CHECK_EQ(g_module[1].part.enabled, 1);
+    CHECK_EQ(g_module[1].part.channel, 0);
+}
+
+TEST(demo_requests_cannot_flood_the_module)
+{
+    fresh();
+    for (const char *bad : {"{\"do\":\"demo\"}", "{\"do\":\"demo\",\"preset\":-1}", "{\"do\":\"demo\",\"preset\":999}",
+                            "{\"do\":\"demo\",\"preset\":1e99}", "{\"do\":\"demo\",\"preset\":\"0\"}"}) {
+        CHECK(!on_sound(bad));
+    }
+    CHECK_EQ(sound::playing_demo(), -1);
+    pass(1000);
+    g_commands = 0;
+    for (int i = 0; i < 1000; i++) {  // in one second
+        CHECK(on_sound(demo_of(i % 100)));
+        pass(1);
+    }
+    CHECK(g_commands <= 7 * 4);
+    pass(200);
+    CHECK_EQ(sound::playing_demo(), 99);  // the last one
+    CHECK(on_sound("{\"do\":\"quiet\"}"));
+    g_module_there = false;
+    CHECK(!on_sound(demo_of(0)));
+    g_module_there = true;
+}
+
+TEST(a_module_that_does_not_answer_gets_its_parts_later)
+{
+    fresh();
+    const std::string before = everything();
+    CHECK(on_sound(demo_of(0)));
+    pass(300);
+    g_refuse = 4;
+    CHECK(on_sound("{\"do\":\"quiet\"}"));
+    CHECK_EQ(notes_down(), 0);
+    CHECK(everything() != before);
+    pass(2000);
+    CHECK(everything() == before);
+    g_refuse = 1;  // the sound does not get there
+    CHECK(on_sound(demo_of(0)));
+    CHECK_EQ(sound::playing_demo(), -1);
+    pass(2000);
+    CHECK(everything() == before);
 }
 
 // Everything that can happen, at random, against what Expected works out by itself from the

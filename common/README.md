@@ -6,7 +6,7 @@ Code both ends of the link share: the RP2350 module and any host. Plain C++17, n
 - `qsid_crc.h`: CRC-16/CCITT-FALSE for frames, CRC-32 for tune files. Both can be continued over several buffers.
 - `qsid_frame.h`: `encode_frame()` and `FrameDecoder`. Feed the decoder every received byte; it drops and counts anything that is not a whole valid frame.
 - `qsid_instrument.h`: the 100 byte instrument blob, the 8 byte part blob, their field tables, checks and defaults.
-- `qsid_presets.h`: the factory sounds. The module boots with preset N in instrument slot N, so MIDI program change N plays it. There are 128 slots and at most 110 presets. A host may use the last 3 slots for the sounds it edits.
+- `qsid_presets.h`: the factory sounds. The module boots with preset N in instrument slot N, so MIDI program change N plays it. There are 128 slots and at most 112 presets, so 12 stay free. A host may use the last 4 slots, for the sounds it edits and for a demo. New presets go to the end: the numbers of the others are stored on boards and in keyboards.
 
 The spec is [docs/protocol.md](../docs/protocol.md).
 
@@ -37,6 +37,7 @@ Learned while building the presets, all measured on the emulated chips:
 - Key speed: `touch()` in `qsid_presets.cpp` sets it. Around 60 to 70 percent loudness suits what is struck or plucked, 35 to 45 what is blown or bowed. Keep brightness at 0 for sounds with a high pass, where a lower cutoff makes a soft note fuller, and for formants, which have to stay put.
 - Key tracking does not help high notes on a 6581 while the cutoff is below about 400: the curve is flat there.
 - There is no level setting for an oscillator. Sustain sets the level of a held note, but every attack reaches full level. The loudness of a plucked sound depends on its waveform, its filter and its decay only.
+- A chord sound has one voice for each note, so nothing beats against anything. What makes it full is pulse width that moves (`pwm`), a slow filter, and short steps at the start. The pulse width of every voice runs by itself, which is what makes a chord of them wide. See Poly synths.
 - A triangle has no second harmonic. Give it a second voice or a formant filter, or it sounds like every other triangle.
 - A voice an octave below the key with a triangle has nothing at the key's own pitch.
 - The table's pitch steps are whole semitones: 12 is twice the frequency, 19 three times, 24 four times, 32 is 6.3 times.

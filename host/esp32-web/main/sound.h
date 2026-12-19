@@ -22,6 +22,8 @@ namespace sound {
 
 using profile::kFirstSavedId;  // below are the built-in presets
 constexpr int kMaxSaved = 200;
+// The module's last slots: the three parts and the demo. The built-in sounds have the rest.
+constexpr int kOwnSlots = profile::kParts + 1;
 
 void start();
 void load_saved();  // reads the user's sounds, after storage::start() or an erase
@@ -40,8 +42,11 @@ void wake();
 // One change from the editor. False if there is no such part or field.
 bool set_field(int part, const char *key, int value);
 
-// What /api/sound takes. Returns null, or what is wrong in words for the page.
-const char *action(const cJSON *body);
+// What /api/sound takes. Returns null, or what is wrong in words for the page. page: who asks,
+// as midi.h counts them.
+const char *action(const cJSON *body, int page = 0);
+void page_closed(int page);  // ends the demo it asked for
+int playing_demo();          // the sound whose demo plays, or -1
 
 uint32_t serial();          // goes up when the page needs to_json() again
 uint32_t presets_serial();  // goes up when the list of presets changed
@@ -58,7 +63,14 @@ void to_json(Json &j);
 // here gets the number -1 and is looked for again the next time.
 void refer(mapping::Map &m, bool foreign = false);
 
+// Ends a demo, if there is one. For a tune that starts, or Stop all sound. From any task.
+void stop_demo();
+
 // From the MIDI path. These only leave a message for the sound task ---------
+
+// A key is pressed. False: send it. True: a demo has the module's parts. It ends, and the key is
+// played with midi::play_late() once they are back. One atomic read while there is no demo.
+bool key_waits(uint8_t channel, uint8_t note, uint8_t velocity);
 
 void lifted(int part);  // midi::lift() has something new for this part
 void control_step(int part, int by);

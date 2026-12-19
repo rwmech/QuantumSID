@@ -231,18 +231,72 @@ tbody tr.over { box-shadow: 0 -3px 0 var(--accent); }
 #sort { flex: 1; }
 
 /* Sounds ------------------------------------------------------------ */
-.patch { display: flex; gap: 16px 32px; align-items: end; justify-content: space-between; flex-wrap: wrap; }
-.chooser { display: flex; gap: 6px; margin-top: 10px; align-items: stretch; }
-#preset { width: 260px; min-height: 42px; font-size: 19px; font-weight: 600; }
-#preset-group { width: 190px; }
-#patch-state { min-height: 22px; margin-top: 4px; }
-.patch-do { display: flex; gap: 6px; flex-wrap: wrap; padding-bottom: 28px; }
-.setup { display: flex; gap: 14px 32px; align-items: end; flex-wrap: wrap; margin: 16px 0 20px; }
+/* The list of sounds on the left, the one that is loaded on the right */
+.bench { display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 28px; align-items: start; }
+#browser { position: sticky; top: 14px; }
+.learning #browser { top: 68px; }
+#browse { display: none; }
+#browse-box { display: flex; flex-direction: column; gap: 10px; height: calc(100vh - 294px); min-height: 380px; padding: 14px 0 0; background: var(--face) var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--relief); }
+body:has(#piano[hidden]) #browse-box { height: calc(100vh - 174px); }
+#browse-box > :not(ul) { margin: 0 14px; }
+#find-notes label { flex: 1 1 auto; text-align: center; }
+#find-notes span { padding: 4px 8px; }
+#kinds summary { cursor: pointer; color: var(--quiet); }
+#kinds summary b { color: var(--value); font-weight: 600; }
+#kind-list { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 8px; }
+.tag { border: 1px solid var(--edge); border-radius: 12px; background: var(--well); color: var(--text); font: inherit; font-size: 13px; line-height: 18px; padding: 2px 9px; cursor: pointer; }
+.tag small { margin-left: 5px; font-size: 12px; color: var(--quiet); }
+.tag:hover { background: var(--hover); }
+.tag[aria-pressed="true"], .tag[aria-pressed="true"] small { background: var(--accent); border-color: var(--lit-edge); color: var(--on-accent); }
+#find-count { font-size: 14px; }
+#sound-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-top: 1px solid var(--line); scrollbar-color: var(--edge) var(--well); }
+.sound { display: flex; align-items: center; gap: 4px; padding-right: 8px; border-bottom: 1px solid var(--line); }
+.sound[hidden] { display: none; }
+.sound:hover { background: var(--raised); }
+.pick { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; padding: 6px 4px 6px 14px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.pick:focus-visible { outline-offset: -2px; }
+.pick b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick .kind { grid-row: 2; font-size: 13px; color: var(--quiet); }
+.pick .notes { grid-row: 1; grid-column: 2; align-self: center; font-size: 13px; color: var(--quiet); }
+.pick .notes.many { color: var(--v1); }
+.sound:has([aria-current]) { background: var(--pick); color: var(--on-pick); box-shadow: inset 3px 0 0 var(--accent); }
+.sound .demo { flex: none; width: 40px; min-height: 34px; padding: 0; }
+.sound[data-tie]::after { top: 24px; right: 54px; }
+.patch { display: flex; gap: 12px 24px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.patch-pick { display: flex; gap: 6px; align-items: center; }
+.patch-pick > .key { width: 44px; min-height: 44px; padding: 0; }
+.patch-pick > div { margin-left: 10px; }
+.patch > .problem { flex: 1 0 100%; }
+#patch-state { min-height: 22px; }
+.patch-do { display: flex; gap: 6px; flex-wrap: wrap; }
+.setup { display: flex; gap: 14px 24px; align-items: end; flex-wrap: wrap; margin: 16px 0 14px; }
 .setup .learn-key { margin-left: auto; }
-#part-tabs { display: flex; gap: 4px; flex: 1 0 100%; margin-bottom: -21px; }
+#part-tabs { display: flex; gap: 4px; flex: 1 0 100%; margin-bottom: -15px; }
 #part-tabs button { border: 1px solid var(--line); border-bottom: 3px solid var(--c); border-radius: var(--radius) var(--radius) 0 0; background: var(--face) var(--panel); color: var(--text); font: inherit; padding: 6px 16px; cursor: pointer; text-align: left; min-width: 180px; }
 #part-tabs button:not([aria-selected="true"]) { color: var(--quiet); background: none; border-bottom-color: var(--edge); }
 #part-tabs small { display: block; font-size: 14px; }
+/* How many notes it plays, and the three voices while they sound */
+.now-playing { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 14px 28px; padding: 14px 16px 16px; margin-bottom: var(--gap); background: var(--face) var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--relief); }
+#poly { display: grid; gap: 8px; align-content: start; justify-items: start; }
+#poly-notes { font-size: 20px; line-height: 1.2; font-weight: 600; color: var(--value); }
+#poly.many #poly-notes { color: var(--v1); }
+#poly-why { font-size: 14px; color: var(--quiet); max-width: 60ch; }
+.poly-set { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: end; }
+.poly-set .choice span { padding: 4px 16px; }
+.scopes { display: grid; gap: 10px; align-content: start; }
+.scopes .bar { min-height: 36px; }
+#demo-now { margin-left: auto; color: var(--value); }
+#sound-lanes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#sound-lanes .lane { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+#sound-lanes .lane-info { padding: 0; }
+#sound-lanes .lane-note { font-size: 20px; gap: 7px; white-space: nowrap; }
+#sound-lanes .lane-note small { font-size: 13px; }
+#sound-lanes .lane-wave { font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+#sound-lanes .lane:not(.sounding) .lane-note span { color: var(--quiet); font-weight: 400; }
+#sound-lanes canvas { height: 84px; width: calc(100% - 6px); margin: 3px; }
+/* Under a picture that is drawn from the settings, so that nobody waits for it to move */
+.shows { display: flex; font-size: 12px; line-height: 16px; color: var(--quiet); margin: -6px 3px 4px; }
+.shows span:first-child:not(:last-child) { flex: 0 0 47%; }
 #editor { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--gap); }
 .group { grid-column: span 2; background: var(--face) var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--relief); padding: 14px 16px 16px; display: grid; gap: 8px 18px; align-content: start; --c: var(--fill); }
 .group.osc1, .group.osc2, .group.osc3, .group.pair-group { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -262,8 +316,6 @@ tbody tr.over { box-shadow: 0 -3px 0 var(--accent); }
 .group.filter-group { grid-column: 1 / -1; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 28px; --c: var(--fill); }
 .group.filter-group > .field { grid-column: auto; }
 .group.filter-group canvas { height: 100px; --c: var(--trace); }
-.group.sound-group { grid-column: 1 / -1; grid-template-columns: 340px 1fr; gap: 8px 28px; align-items: end; padding-top: 10px; }
-.group.sound-group > * { grid-column: auto; }
 
 .steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 28px; }
 .step { display: grid; gap: 4px; align-content: start; }
@@ -397,7 +449,11 @@ dialog .bar { justify-content: flex-end; margin-top: 8px; }
 /* Fingers need bigger targets than a mouse ---------------------------- */
 @media (pointer: coarse) {
   .key, .keys-tools .key, .buttons .key, .modes .key, select, input[type="text"], input[type="search"], input[type="password"] { min-height: 44px; }
-  .choice span { padding: 10px 14px; }
+  .choice span, .poly-set .choice span { padding: 10px 14px; }
+  #find-notes span { padding: 9px 8px; }
+  .tag { padding: 8px 12px; border-radius: 18px; }
+  .sound .demo { width: 48px; }
+  .pick { padding-top: 9px; padding-bottom: 9px; }
   .check, .toggles .check { min-height: 44px; }
   input[type="checkbox"] { width: 24px; height: 24px; }
   input[type="range"] { height: 36px; }
@@ -415,6 +471,11 @@ dialog .bar { justify-content: flex-end; margin-top: 8px; }
   .chip > summary { display: list-item; }
   .chip > summary + h2 { margin-top: 20px; }
   .group, .group.pair-group { grid-column: 1 / -1; }
+  .bench { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  #browser { position: static; }
+  #browse { display: flex; width: 100%; }
+  #browse-box, body:has(#piano[hidden]) #browse-box { display: none; height: 60vh; margin-top: 8px; }
+  #browser.open #browse-box { display: flex; }
   .columns.maps-first { grid-template-columns: minmax(0, 1fr); gap: 28px; }
 
   .live { grid-template-columns: 1fr; }
@@ -427,7 +488,6 @@ dialog .bar { justify-content: flex-end; margin-top: 8px; }
 }
 @media (max-width: 980px) {
   th:nth-child(7), td:nth-child(7) { display: none; }
-  .patch-do { padding-bottom: 0; }
   .keys-tools p { display: none; }
   .top, .deck { gap: 14px; }
   nav a { padding: 0 8px; }
@@ -470,10 +530,9 @@ dialog .bar { justify-content: flex-end; margin-top: 8px; }
   td:nth-child(6) { font-size: 14px; }
   .tune { min-height: 30px; }
   .patch { align-items: stretch; flex-direction: column; gap: 8px; }
-  .chooser { flex-wrap: wrap; }
-  #preset-group { width: 100%; }
-  #preset { width: auto; flex: 1; font-size: 18px; }
-  .patch-do { padding-bottom: 12px; }
+  .now-playing { grid-template-columns: minmax(0, 1fr); padding: 12px 10px; }
+  #sound-lanes .lane-info { grid-template-columns: minmax(0, 1fr); }
+  #sound-lanes .mute { display: none; }
   .patch-do .key { flex: 1 1 auto; }
   .setup .choice { width: 100%; }
   .setup .choice label { flex: 1 1 auto; text-align: center; }
@@ -484,7 +543,7 @@ dialog .bar { justify-content: flex-end; margin-top: 8px; }
   #part-tabs { width: 100%; justify-content: stretch; }
   #part-tabs button { flex: 1; min-width: 0; padding: 8px 10px; }
   #part-tabs small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .group.filter-group, .group.sound-group, .group.pair-group, .heads { grid-template-columns: minmax(0, 1fr); }
+  .group.filter-group, .group.pair-group, .heads { grid-template-columns: minmax(0, 1fr); }
   .pair-group > .field { grid-column: 1 / -1; }
   .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .columns { grid-template-columns: minmax(0, 1fr); gap: 32px; margin-top: 18px; }

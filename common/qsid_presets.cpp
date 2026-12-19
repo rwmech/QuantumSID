@@ -712,6 +712,48 @@ constexpr Preset kPresets[] = {
     {"Effects",
      poly("Helicopter", osc(WAVE_NOISE, {8, 0, 15, 9}, kFilt, 5),
           {FILTER_LOW, 130, 7, 0, {0, 9, 0, 6}, 0, 22, 110})},
+
+    // ---- Poly synths ---- One voice for each note, so they play chords. What a
+    // big synthesizer does with several oscillators a note comes from the pulse
+    // width, the filter and the attack steps here. New sounds go to the end of
+    // this list: boards and their saved buttons know the others by their place.
+    // Keys 43 to 84.
+    {"Poly synths", touch(35, 20,
+     poly("Warm Pad", osc(WAVE_SAW, {9, 10, 15, 10}, kFilt),
+          {FILTER_LOW, 230, 2, 330, {10, 10, 9, 10}, 45, 6, 3},
+          {4, 46, 45, 0, ARP_OFF, 25}))},
+    // Keys 43 to 88. The width of the pulse never stands still.
+    {"Poly synths", touch(35, 15,
+     poly("PWM Strings", osc(WAVE_PULSE, {8, 9, 12, 9}, kFilt, 0, 0, 2048, 75, 5),
+          {FILTER_LOW, 620, 0, 0, {0, 9, 0, 6}, 45, 0, 10},
+          {5, 52, 35, 0, ARP_OFF, 25}))},
+    // Keys 36 to 91.
+    {"Poly synths", touch(40, 25,
+     poly("Soft Saw", osc(WAVE_SAW, {3, 9, 15, 7}, kFilt),
+          {FILTER_LOW, 330, 3, 280, {3, 9, 6, 7}, 55, 0, 10},
+          {8, 54, 35, 0, ARP_OFF, 25}))},
+    // Keys 55 to 91. Thin and clear, with two high partials at the start.
+    {"Poly synths", touch(60, 0,
+     poly("Glass Keys", osc(WAVE_PULSE, {0, 10, 3, 9}, kFilt, 0, 0, 400, 12, 4),
+          {FILTER_BAND | FILTER_HIGH, 420, 5, 0, {0, 9, 0, 6}, 60, 0, 10}, kStill,
+          {2, 11, {{WAVE_TRIANGLE, 31}, {WAVE_TRIANGLE, 24}}}))},
+    // Keys 43 to 79. Every chord opens like a horn section.
+    {"Poly synths", touch(45, 30,
+     poly("Poly Brass", osc(WAVE_PULSE, {3, 9, 13, 5}, kFilt, 0, 0, 1500, 22, 7),
+          {FILTER_LOW, 70, 5, 880, {6, 9, 7, 6}, 35, 0, 10},
+          {6, 52, 40, 0, ARP_OFF, 25}, {1, 16, {{STEP_SAME, -1}}}))},
+    // Keys 43 to 91.
+    {"Poly synths", touch(55, 30,
+     poly("Poly Pluck", osc(WAVE_PULSE, {0, 10, 0, 8}, kFilt, 0, 0, 1200, 40, 12),
+          {FILTER_LOW, 110, 9, 1000, {0, 8, 0, 7}, 45, 0, 10}))},
+    // Keys 36 to 79. Hold it: the filter takes a second to open and three to close.
+    {"Poly synths", touch(30, 20,
+     poly("Sweep Pad", osc(WAVE_SAW, {8, 10, 12, 11}, kFilt),
+          {FILTER_LOW, 60, 11, 1000, {12, 12, 5, 11}, 25, 0, 10}))},
+    // Keys 36 to 79. Jumps an octave 50 times a second, which sounds like two voices.
+    {"Poly synths", touch(40, 0,
+     poly("Octave Synth", osc(WAVE_PULSE, {1, 9, 10, 6}, kDry, 0, 0, 1400, 35, 6), kNoFilter,
+          {0, 55, 0, 0, ARP_OCTAVE, 50}))},
 };
 
 constexpr size_t kCount = sizeof(kPresets) / sizeof(kPresets[0]);

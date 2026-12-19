@@ -9,6 +9,7 @@ get_filename_component(common "${CMAKE_CURRENT_LIST_DIR}/../../../common" ABSOLU
 
 idf_component_register(
     SRCS
+        "demo.cpp"
         "library.cpp"
         "link.cpp"
         "main.cpp"

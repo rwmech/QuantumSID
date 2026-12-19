@@ -16,6 +16,8 @@ struct Waits {};  // thrown where the task would sleep
 
 extern void (*fake_task)(void *);
 extern int fake_notes;  // notifications nobody has taken yet
+extern uint32_t fake_sleep;  // how long the task wanted to sleep when it threw Waits
+extern bool fake_timeout;    // that time is over
 
 #define pdMS_TO_TICKS(ms) (ms)
 inline int xTaskCreatePinnedToCore(void (*run)(void *), const char *, int, void *, int, TaskHandle_t *task, int)
@@ -26,9 +28,14 @@ inline int xTaskCreatePinnedToCore(void (*run)(void *), const char *, int, void 
     return pdTRUE;
 }
 inline void xTaskNotifyGive(TaskHandle_t) { fake_notes++; }
-inline uint32_t ulTaskNotifyTake(int, uint32_t)
+inline uint32_t ulTaskNotifyTake(int, uint32_t ticks)
 {
     if (fake_notes == 0) {
+        if (fake_timeout) {
+            fake_timeout = false;
+            return 0;
+        }
+        fake_sleep = ticks;
         throw Waits();
     }
     fake_notes = 0;

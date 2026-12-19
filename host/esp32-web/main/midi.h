@@ -46,6 +46,9 @@ void release(int who);
 // holds, but the volume stays, and learning goes on.
 void stalled();
 
+// A key that sound::key_waits() has kept back, if it is still down. From the sound task.
+void play_late(uint8_t channel, uint8_t note, uint8_t velocity);
+
 // Silence, and forget every held key. The volume is back to normal, or where the player left a
 // control that is still tied to it.
 void panic();

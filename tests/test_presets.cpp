@@ -12,9 +12,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <string>
 #include <vector>
 
 #include "engine.h"
+#include "qsid_crc.h"
 #include "qsid_presets.h"
 #include "test.h"
 
@@ -25,9 +27,13 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 constexpr uint32_t kRate = 48000;
 
-// The host keeps the sounds it plays in the last slots.
-constexpr size_t kHostSlots = 3;
-constexpr size_t kMostPresets = 110;
+// The host keeps the sounds it plays, and the one of a demo, in the last slots.
+constexpr size_t kHostSlots = 4;
+// The rest stays free for sounds of the user.
+constexpr size_t kMostPresets = 112;
+
+// Of the names of the first 104 sounds, the list the first boards were given.
+constexpr uint32_t kFirst104 = 552724925u;
 
 using Sound = std::vector<int16_t>;
 
@@ -62,6 +68,9 @@ constexpr Style kStyles[] = {
     {"Chord Stab", STRUCK, 60, false},
     {"Drum Bass", BASS, 45, true},
     {"Octave Bass", BASS, 45, false},
+    {"Glass Keys", STRUCK, 67, true},
+    {"Poly Pluck", STRUCK, 60, true},
+    {"Octave Synth", HELD, 60, false},
 
     {"Pianos", STRUCK, 60, true},
     {"Organs", HELD, 62, true},
@@ -77,6 +86,7 @@ constexpr Style kStyles[] = {
     {"SID classics", HELD, 60, true},
     {"Drums", DRUM, 60, false},
     {"Effects", EFFECT, 60, false},
+    {"Poly synths", HELD, 60, true},
 };
 
 const Style *style_of(const Preset &preset) {
@@ -232,7 +242,47 @@ TEST(preset_list_fits_the_slots) {
     }
     if (test::failures != before) printf("    preset %s\n", p.name);
   }
-  CHECK(groups >= 10 && groups <= 14);
+  CHECK(groups >= 10 && groups <= 15);
+}
+
+// The number of a sound is its slot in the module, and programs of MIDI keyboards
+// and notes of users go by it. New ones belong at the end.
+TEST(preset_numbers_do_not_move) {
+  std::string names;
+  for (size_t i = 0; i < 104 && i < preset_count(); i++) {
+    names += preset(i).instrument.name;
+    names += '\n';
+  }
+  CHECK_EQ(crc32(reinterpret_cast<const uint8_t *>(names.data()), names.size()), kFirst104);
+}
+
+TEST(preset_poly_synths_play_chords) {
+  int count = 0;
+  for (uint8_t chip : {CHIP_8580, CHIP_6581}) {
+    boot(chip);
+    for (size_t i = 0; i < preset_count(); i++) {
+      if (strcmp(preset(i).category, "Poly synths") != 0) continue;
+      const unsigned before = test::failures;
+      count++;
+      CHECK_EQ(preset(i).instrument.mode, MODE_POLY);
+      // Switching between two octaves smears each note over its neighbours.
+      if (preset(i).instrument.arp_pattern != ARP_OFF) continue;
+      midi(0xC0, int(i), 0);
+      const int key = style_of(preset(i))->key;
+      for (int step : {0, 4, 7}) midi(0x90, key + step, 127);
+      // Each key of the chord has to be there, not only the loudest one.
+      render(700);
+      const Sound sound = render(500);
+      for (int step : {0, 4, 7}) {
+        const double there = 440 * pow(2, (key + step - 69) / 12.0);
+        const double beside = there * pow(2, 1 / 12.0);
+        CHECK(power_at(sound, there) > 4 * power_at(sound, beside));
+      }
+      if (test::failures != before) printf("    %s on chip %d\n", preset(i).instrument.name, chip);
+      hush();
+    }
+  }
+  CHECK(count >= 2 * 8);
 }
 
 TEST(preset_levels_are_even) {
@@ -311,7 +361,8 @@ TEST(preset_chords_do_not_clip) {
       const unsigned before = test::failures;
       midi(0xC0, int(i), 0);
       for (int step : {0, 4, 7}) midi(0x90, style->key + step, 127);
-      CHECK(peak(render(500)) < 32000);
+      // Pads and sweeps are loudest after a second or two.
+      CHECK(peak(render(style->kind == HELD ? 2500 : 500)) < 32000);
       if (test::failures != before) {
         printf("    %s on chip %d\n", preset(i).instrument.name, chip);
       }

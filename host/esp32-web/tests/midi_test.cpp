@@ -91,6 +91,8 @@ namespace sound {
 void wake() {}
 void refer(mapping::Map &, bool) {}
 void lifted(int) {}
+bool key_waits(uint8_t, uint8_t, uint8_t) { return false; }
+void stop_demo() {}
 void control_step(int, int) {}
 void control_preset(int, int) {}
 void control_program(int, int) {}

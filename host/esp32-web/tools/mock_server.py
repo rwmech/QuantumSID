@@ -48,7 +48,7 @@ import struct
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import mock_midi
 
@@ -242,6 +242,7 @@ class Board:
         self.notice = ""
         self.loads = 0
         self.refuse = False
+        self.sound_demo, self.demo_page, self.demo_from = -1, None, 0  # the sound that plays its phrase
         self.keyboard = None if args.no_keyboard else KEYBOARDS[1]
         self.midi = mock_midi.Midi(self, FIELDS)
         first = self.midi.make_profile("Standard", "", 0, 0)
@@ -342,7 +343,19 @@ class Board:
         what = body.get("do")
         found = [p for p in self.presets if p["id"] == body.get("preset")]
         name = re.sub(r"[^\x20-\x7e]", "?", str(body.get("name", "")))[:15]
-        if what == "load" and found:
+        if what in ("load", "setup", "quiet"):
+            self.sound_demo = -1
+        if what == "quiet":
+            return None
+        if what == "demo":
+            if not found:
+                return "That sound is no longer there"
+            if args.no_module:
+                return "The module does not answer, so nothing would be heard"
+            self.sound_demo, self.demo_page, self.demo_from = found[0]["id"], body.get("page"), time.time()
+            if self.state != "stopped":
+                self.state, self.notice = "stopped", "Stopped by a key"
+        elif what == "load" and found:
             part.update(preset=found[0]["id"], edited=False, values=dict(found[0]["values"]))
         elif what == "setup":
             new = dict(self.setup, **{k: v for k, v in body.items() if k in self.setup})
@@ -435,6 +448,7 @@ class Board:
             kind = status & 0xF0
             if not self.midi.feed(status, a, b) and kind in (0x80, 0x90):
                 if kind == 0x90 and b:
+                    self.sound_demo = -1
                     if self.state != "stopped":
                         self.state, self.notice = "stopped", "Stopped by a key"
                     self.notes[a] = b
@@ -468,7 +482,7 @@ class Board:
             wifi=self.wifi,
             library=dict(ok=True, ready=True, count=len(self.tunes), serial=self.library_serial,
                          total=12451840, used=262144 + size),
-            sound=dict(presets=self.presets_serial),
+            sound=dict(presets=self.presets_serial, demo=self.sound_demo),
             system=dict(version="0.1.0", uptime=4211, heap=182000, heapLow=151000))
 
     def sound_json(self):
@@ -505,6 +519,20 @@ class Board:
             cutoff = int(700 + 520 * math.sin(t * 0.9))
             regs[21], regs[22] = cutoff & 7, cutoff >> 3
             regs[23], regs[24] = 0x93, 0x1F
+        elif self.sound_demo >= 0:
+            v = next((p["values"] for p in self.presets if p["id"] == self.sound_demo), self.parts[0]["values"])
+            step = int((time.time() - self.demo_from) / 0.6)
+            chord = [(60, 64, 67), (57, 60, 64), (57, 60, 65), (59, 62, 67)][step % 4]
+            for i in range(v["mode"] + 1 if v["mode"] else 3):  # not the board's phrase, only something that moves
+                n = i + 1 if v["mode"] else 1
+                voices.append((chord[0 if v["mode"] else i], v["osc%d_wave" % n] << 4 | 1,
+                               v["osc%d_pulse_width" % n] / 4096.0, 0.7))
+            if step >= 5:
+                self.sound_demo = -1
+        elif self.notes and self.setup["mode"] != "single":
+            for i, note in enumerate(list(self.notes)[-3:]):
+                v = self.parts[i]["values"]
+                voices.append((note, v["osc1_wave"] << 4 | 1, v["osc1_pulse_width"] / 4096.0, 0.8))
         elif self.notes:
             v = self.parts[0]["values"]
             held = list(self.notes)[-3:]
@@ -605,8 +633,10 @@ class Client:
         for i in range(0, len(data) - 2, 3):
             status, note, velocity = data[i:i + 3]
             if status & 0xF0 == 0x90 and velocity:
-                if board.state != "stopped":
-                    board.state, board.notice = "stopped", "Stopped by a key"
+                if board.state != "stopped" or board.sound_demo >= 0:
+                    if board.state != "stopped":
+                        board.state, board.notice = "stopped", "Stopped by a key"
+                    board.sound_demo = -1
                     board.tell(board.state_json())
                 board.notes[note] = velocity
             else:
@@ -662,8 +692,8 @@ class Handler(BaseHTTPRequestHandler):
         with board.lock:
             lists = {"/api/fields": lambda: dict(curves=20, fields=FIELDS, targets=mock_midi.targets_json()),
                      "/api/midi": lambda: board.midi.json(),
-                     "/api/presets": lambda: [{k: p[k] for k in ("id", "name", "group", "saved")}
-                                              for p in board.presets],
+                     "/api/presets": lambda: [dict({k: p[k] for k in ("id", "name", "group", "saved")},
+                                                   mode=p["values"]["mode"]) for p in board.presets],
                      "/api/tunes": lambda: board.tunes,
                      "/api/state": board.state_json, "/api/sound": board.sound_json,
                      "/api/wifi": lambda: dict(board.wifi, networks=board.networks if board.scanned else [])}
@@ -679,12 +709,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, b"<svg xmlns='http://www.w3.org/2000/svg'/>", "image/svg+xml")
         if url.path == "/__chord":
             notes = re.sub(r"[^\d,]", "", url.query)
-            return self.reply(200, ("setInterval(() => { for (const n of [%s]) keyOf.get(n)?.classList.add('down'); }, 50);"
+            return self.reply(200, ("setInterval(() => { for (const n of [%s]) if (socket && sound && !heldKeys.has('shot' + n))"
+                                    " press('shot' + n, n); }, 50);"
                                     % notes).encode(), TYPES[".js"])
         if url.path == "/__learn":
             return self.reply(200, b"""setTimeout(async () => { setLearnMode(true);
                 await chooseToLearn(document.querySelector('[data-map="field resonance"]')); fetch('/__midi?b0,21,3;b0,21,60');
                 setTimeout(() => chooseToLearn(document.querySelector('[data-map="field filter_attack"]')), 500); }, 900);""", TYPES[".js"])
+        if url.path == "/__find":
+            words, notes, kind = (re.sub(r"[^\w ,]", "", unquote(url.query)) + ",,").split(",")[:3]
+            return self.reply(200, ("setTimeout(() => { Object.assign(finding, { words: '%s', notes: '%s' || 'all', kind: '%s' });"
+                                    "$('find').value = finding.words; for (const r of $$('#find-notes input')) r.checked = r.value === finding.notes;"
+                                    "openBrowser(true); showFound(); }, 900);" % (words, notes, kind)).encode(), TYPES[".js"])
         if url.path == "/__edit":
             return self.reply(200, b"setTimeout(() => editMap(%d), 1200);" % int(url.query or 0), TYPES[".js"])
         if url.path == "/__join":  # with --first-start: the password asked for, or the network joined
@@ -707,6 +743,9 @@ class Handler(BaseHTTPRequestHandler):
         if "chord" in query:  # piano keys shown as held, for a picture: /?chord=48,55
             data = data.replace(b"</body>", b"<script src='/__chord?%s'></script></body>"
                                 % re.sub(r"[^\d,]", "", query["chord"][0]).encode())
+        if "find" in query:  # the list of sounds with a filter in use, for a picture: /?find=pad,chords,Basses
+            data = data.replace(b"</body>", b"<script src='/__find?%s'></script></body>"
+                                % quote(query["find"][0]).encode())
         if "edit" in query:  # one control open for changes, for a picture: /?edit=2#midi
             data = data.replace(b"</body>", b"<script src='/__edit?%d'></script></body>" % int(query["edit"][0] or 0))
         if "join" in query:  # a step of the first setup, for a picture: /?join=ask or /?join=done
@@ -767,6 +806,8 @@ class Handler(BaseHTTPRequestHandler):
                 board.midi.learning = None
             if client in board.clients:
                 board.clients.remove(client)
+            if client.page is not None and client.page == board.demo_page:
+                board.sound_demo = -1
         self.close_connection = True
 
     def do_POST(self):

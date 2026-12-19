@@ -166,21 +166,39 @@
 
 <!-- Sounds ------------------------------------------------------------ -->
 <section id="sounds-screen" class="screen" aria-labelledby="sounds-title" hidden>
+<div class="bench">
+  <aside id="browser" aria-labelledby="browse-title">
+    <button class="key strong" id="browse" aria-expanded="false" aria-controls="browse-box">Browse sounds</button>
+    <div id="browse-box">
+      <h2 id="browse-title">Choose a sound</h2>
+      <input type="search" id="find" placeholder="Search name or kind" aria-label="Search sounds" autocomplete="off">
+      <fieldset class="choice" id="find-notes">
+        <legend class="sr">Show sounds that play</legend>
+        <label><input type="radio" name="find-notes" value="all" checked><span>All</span></label>
+        <label><input type="radio" name="find-notes" value="chords"><span>Plays chords</span></label>
+        <label><input type="radio" name="find-notes" value="one"><span>One note</span></label>
+      </fieldset>
+      <details id="kinds"><summary>Kind: <b id="kind-now">all</b></summary><div id="kind-list" role="group" aria-label="Kind of sound"></div></details>
+      <p id="find-count" class="quiet" role="status"></p>
+      <ul id="sound-list"></ul>
+      <p id="find-none" hidden>No sound matches. <button class="key" id="find-clear">Show all sounds</button></p>
+    </div>
+  </aside>
+
+  <div class="bench-main">
   <div class="patch">
     <div class="patch-pick">
-      <h1 id="sounds-title">Sound</h1>
-      <div class="chooser">
-        <select id="preset-group" aria-label="Kind of sound"></select>
-        <button class="key" id="preset-prev" aria-label="Previous sound" data-map="previoussound"><svg><use href="#i-prev"/></svg></button>
-        <span data-map="sound"><select id="preset" aria-labelledby="sounds-title"></select></span>
-        <button class="key" id="preset-next" aria-label="Next sound" data-map="nextsound"><svg><use href="#i-next"/></svg></button>
+      <button class="key" id="preset-prev" aria-label="Previous sound" data-map="previoussound"><svg><use href="#i-prev"/></svg></button>
+      <button class="key" id="preset-next" aria-label="Next sound" data-map="nextsound"><svg><use href="#i-next"/></svg></button>
+      <div>
+        <h1 id="sounds-title"><span id="sound-name" data-map="sound">Sound</span></h1>
+        <p id="patch-state" class="quiet" role="status"></p>
       </div>
-      <p id="patch-state" class="quiet" role="status"></p>
-      <p id="patch-problem" class="problem" role="status" hidden></p>
     </div>
     <div class="patch-do">
       <button class="key strong" id="p-save">Save</button>
       <button class="key" id="p-saveas">Save as</button>
+      <button class="key" id="p-undo">Undo changes</button>
       <button class="key" id="p-copy">Duplicate</button>
       <button class="key" id="p-rename">Rename</button>
       <button class="key" id="p-delete">Delete</button>
@@ -188,6 +206,7 @@
       <button class="key" id="p-import">Import</button>
       <input type="file" id="p-file" accept=".json,application/json" hidden>
     </div>
+    <p id="patch-problem" class="problem" role="status" hidden></p>
   </div>
 
   <div class="setup">
@@ -197,28 +216,49 @@
       <label><input type="radio" name="mode" value="split"><span>Three, split by key</span></label>
       <label><input type="radio" name="mode" value="channels"><span>Three, by MIDI channel</span></label>
     </fieldset>
-    <fieldset class="choice" id="setup-voices">
-      <legend>Voices this sound may take</legend>
-      <label><input type="radio" name="voices" value="1"><span>1</span></label>
-      <label><input type="radio" name="voices" value="2"><span>2</span></label>
-      <label><input type="radio" name="voices" value="3"><span>3</span></label>
-    </fieldset>
     <div class="pair" id="setup-split" hidden>
       <label for="split-2">Part 2 from</label><select id="split-2"></select>
       <label for="split-3">Part 3 from</label><select id="split-3"></select>
     </div>
-    <div class="pair" id="setup-channel" hidden>
-      <label for="part-channel">MIDI channel</label><select id="part-channel"></select>
-    </div>
-    <div class="pair" id="setup-transpose" hidden>
-      <label for="part-transpose">Transpose</label><select id="part-transpose"></select>
-    </div>
-    <label class="check" id="setup-on" data-map="part" hidden><input type="checkbox" id="part-on"><span>This part plays</span></label>
     <button class="key learn-key" aria-pressed="false">Learn knobs</button>
     <div id="part-tabs" role="tablist" aria-label="Part to edit" hidden></div>
   </div>
 
+  <div class="now-playing">
+    <div id="poly">
+      <p id="poly-notes" role="status"></p>
+      <p id="poly-why"></p>
+      <div class="poly-set">
+        <div id="poly-each"></div>
+        <fieldset class="choice" id="setup-voices">
+          <legend>Voices this sound may take</legend>
+          <label><input type="radio" name="voices" value="1"><span>1</span></label>
+          <label><input type="radio" name="voices" value="2"><span>2</span></label>
+          <label><input type="radio" name="voices" value="3"><span>3</span></label>
+        </fieldset>
+        <div class="pair" id="setup-channel" hidden>
+          <label for="part-channel">MIDI channel</label><select id="part-channel"></select>
+        </div>
+        <div class="pair" id="setup-transpose" hidden>
+          <label for="part-transpose">Transpose</label><select id="part-transpose"></select>
+        </div>
+        <label class="check" id="setup-on" data-map="part" hidden><input type="checkbox" id="part-on"><span>This part plays</span></label>
+      </div>
+      <button class="key" id="poly-chords" hidden></button>
+    </div>
+    <div class="scopes" role="group" aria-labelledby="scopes-title">
+      <div class="bar">
+        <h2 id="scopes-title">The three voices, live</h2>
+        <p id="demo-now" role="status"></p>
+        <button class="key" id="demo-stop" hidden>Stop the demo</button>
+      </div>
+      <div class="lanes" id="sound-lanes"></div>
+    </div>
+  </div>
+
   <div id="editor" aria-label="Sound editor"></div>
+  </div>
+</div>
 </section>
 
 <!-- MIDI -------------------------------------------------------------- -->

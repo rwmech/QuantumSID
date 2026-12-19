@@ -36,14 +36,14 @@ The module (RP2350-Zero and amp):
 
 - Emulates one SID, as a 6581 or an 8580, with three voices and the filter. There are 20 measured filter curves for the 6581.
 - Runs .sid files on a small C64 in software. PSID tunes are what it is made for. RSID tunes are tried, but many need a whole C64.
-- Works as a keyboard synth: 104 factory sounds in 128 slots, one sound across up to three voices, or three sounds at once.
+- Works as a keyboard synth: 112 factory sounds in 128 slots, one sound across up to three voices, or three sounds at once. A SID has three voices, so three notes at once is the most.
 - Has a demo tune and a test console over USB, so it makes sound without any host.
 - Takes commands over a serial link (UART): play, pause, stop, volume, notes, sounds, and raw SID register writes like a C64 POKE. All of them are in [docs/protocol.md](docs/protocol.md).
 
 The web player (ESP32-S3):
 
 - Keeps your .sid files, up to 2000 of them, and sends the one you play to the module over the serial link.
-- Has a player, a sound editor, MIDI setup and a live view of the three voices.
+- Has a player, a list of sounds with a search and a demo of each, a sound editor, MIDI setup and a live view of the three voices.
 - Reads a USB MIDI keyboard. A key stops a playing tune and plays the sound you picked.
 - Learns knobs, buttons, pads and aftertouch: choose a control on the page, then move the knob. Each keyboard has its own profile, which comes back when you plug it in.
 

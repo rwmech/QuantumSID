@@ -253,7 +253,9 @@ void from_keyboard(uint8_t status, uint8_t d1, uint8_t d2, int64_t t0)
             held = note;
         }
         before_note();
-        modlink::midi(status, note, d2, t0);
+        if (!sound::key_waits(channel, note, d2)) {
+            modlink::midi(status, note, d2, t0);
+        }
     } else if (kind == 0xb0 && (d1 == 120 || d1 == 123)) {  // sound off, notes off
         forget_channel(channel);
         modlink::midi(status, d1, d2, t0);
@@ -275,7 +277,9 @@ void from_page(int page, uint8_t status, uint8_t note, uint8_t velocity, int64_t
             begin(channel, note);
         }
         before_note();
-        modlink::midi(status, note, velocity, t0, Hurry::CanWait);
+        if (!sound::key_waits(channel, note, velocity)) {
+            modlink::midi(status, note, velocity, t0, Hurry::CanWait);
+        }
     } else if ((kind == 0x80 || kind == 0x90) && (bits & bit)) {
         bits &= ~bit;
         end(channel, note, velocity, t0, Hurry::CanWait);
@@ -385,8 +389,20 @@ void release(int who)
 
 void stalled() { let_go(kKeyboard); }
 
+void play_late(uint8_t channel, uint8_t note, uint8_t velocity)
+{
+    if (g_sounding[channel][note] == 0) {
+        return;  // it was let go meanwhile
+    }
+    modlink::midi(0x90 | channel, note, velocity, 0, Hurry::CanWait);
+    if (g_sounding[channel][note] == 0) {  // just now, and its end may have gone out first
+        modlink::midi(0x80 | channel, note, 0, 0, Hurry::Must);
+    }
+}
+
 void panic()
 {
+    sound::stop_demo();
     for (uint8_t channel = 0; channel < 16; channel++) {
         forget_channel(channel);
     }

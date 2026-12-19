@@ -11,6 +11,10 @@
  * What aftertouch and the wheels add goes into the copy on its way to the module and nowhere
  * else, so it can neither be saved nor be seen by the editor.
  *
+ * A demo plays a short phrase on a sound that nobody has chosen. It has a slot of its own and
+ * takes over the module's parts for that time, on a channel of its own. Nothing of it gets into
+ * g_work, so afterwards the parts are written again from there and everything is as before.
+ *
  * profiles.cpp keeps all of it over a restart. Only the number for the next saved sound is
  * stored here.
  *
@@ -34,6 +38,7 @@
 #include "app.h"
 #include "board.h"
 #include "cJSON.h"
+#include "demo.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/queue.h"
@@ -52,6 +57,10 @@ namespace {
 const char *TAG = "sound";
 constexpr int kParts = qsid::kPartCount;
 constexpr int kFirstSlot = qsid::kInstrumentSlots - kParts;
+constexpr int kDemoSlot = kFirstSlot - 1;
+constexpr uint8_t kDemoChannel = 15;  // 16 for people
+constexpr int kDemoPauseMs = 150;     // between the starts of two demos, for whoever presses faster
+constexpr int kLateKeys = 8;
 constexpr size_t kMaxFields = 128;
 constexpr int kCoalesceMs = 10;
 constexpr int kRetryMs = 500;
@@ -95,6 +104,20 @@ std::bitset<kMaxFields> g_touched[kParts];
 std::atomic<bool> g_dirty{false};
 std::atomic<uint8_t> g_lifted{0};
 
+// The demo. Who asks for one leaves it in g_wanted, the sound task does the rest.
+struct Wanted {
+    int32_t id = -1;  // the sound, or -1 for none
+    int page = 0;     // who asked, it ends when that page closes
+} g_wanted;  // with the lock held
+std::atomic<int32_t> g_demo_id{-1};       // the sound that plays, or -1
+std::atomic<int> g_demo_page{0};
+std::atomic<bool> g_demo_stop{false};
+std::atomic<bool> g_demo_has_parts{false};  // the module's parts are not those of g_work
+std::atomic<uint32_t> g_late_key[kLateKeys];  // pressed during a demo: 1, channel, note, velocity
+std::atomic<uint32_t> g_late_keys{0};
+demo::Run g_run;         // these two only in the sound task
+int64_t g_demo_from = 0;  // ms, when the last one started
+
 std::atomic<uint32_t> g_serial{1};
 std::atomic<uint32_t> g_presets_serial{1};
 QueueHandle_t g_queue = nullptr;
@@ -108,6 +131,8 @@ void sound_changed(int part)
     g_touched[part].reset();  // the page gets everything again
     g_serial++;
     g_dirty = true;
+    g_wanted.id = -1;  // who chooses a sound wants to play that one
+    g_demo_stop = true;
 }
 
 const qsid::Instrument *find_preset(int id)
@@ -286,6 +311,7 @@ void work_job(mapping::Job &job)
             g_dirty_parts |= 1 << part;
             g_serial++;
             g_dirty = true;
+            g_demo_stop = true;
         }
         return;
     }
@@ -362,7 +388,8 @@ bool send_pending()
         note_result(g_work.sound_problem[i], r);
     }
     uint16_t came = 0;  // channels of the parts that were sent, 1 for one that hears all
-    for (int i = 0; i < kParts; i++) {
+    const bool demo = g_demo_id >= 0;  // then they wait until it has ended
+    for (int i = 0; i < kParts && !demo; i++) {
         uint8_t p[1 + qsid::kPartSize];
         qsid::Part blob;
         bool send = false;
@@ -406,6 +433,169 @@ bool send_pending()
     return ok;
 }
 
+// Demo -----------------------------------------------------------------------
+
+int64_t now_ms() { return esp_timer_get_time() / 1000; }
+
+struct : demo::Out {
+    void note(uint8_t key, uint8_t velocity) override
+    {
+        // The end of a note must get there, the beginning can be left out
+        modlink::midi((velocity ? 0x90 : 0x80) | kDemoChannel, key, velocity, 0,
+                      velocity ? modlink::Hurry::CanWait : modlink::Hurry::Must);
+    }
+} g_demo_out;
+
+void cut(uint8_t channel) { modlink::midi(0xb0 | channel, 120, 0, 0, modlink::Hurry::Must); }
+
+// The parts go back to what they were with the next send_pending()
+void end_demo(bool at_once)
+{
+    g_run.silence(g_demo_out);
+    if (at_once) {
+        cut(kDemoChannel);
+    }
+    {
+        Guard g(g_lock);
+        g_dirty_parts = (1 << kParts) - 1;
+    }
+    g_demo_id = -1;
+    app::changed();
+}
+
+bool take_parts()
+{
+    uint16_t channels = 0;
+    {
+        Guard g(g_lock);
+        for (int i = 0; i < kParts; i++) {
+            channels |= 1 << (g_work.setup.mode == kChannels ? g_work.setup.channel[i] - 1 : 0);
+        }
+    }
+    g_demo_has_parts = true;  // from here on a key waits
+    for (uint8_t c = 0; c < 16; c++) {
+        if (channels >> c & 1) {
+            cut(c);  // what still sounds would fade into the demo
+        }
+    }
+    for (int i = 0; i < kParts; i++) {
+        uint8_t p[1 + qsid::kPartSize];
+        qsid::Part part;
+        qsid::default_part(i, part);
+        part.enabled = i == 0;
+        part.channel = kDemoChannel + 1;
+        part.slot = kDemoSlot;
+        part.voices = 7;
+        part.key_low = 0;
+        part.key_high = 127;
+        part.transpose = 0;
+        p[0] = i;
+        memcpy(p + 1, &part, qsid::kPartSize);
+        if (modlink::command(qsid::CMD_PART_WRITE, p, sizeof p) != modlink::kOk) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void start_demo(const Wanted &wanted)
+{
+    uint8_t p[1 + qsid::kInstrumentSize] = {kDemoSlot};
+    qsid::Instrument sound;
+    {
+        Guard g(g_lock);
+        const qsid::Instrument *i = find_preset(wanted.id);
+        if (!i) {
+            return;  // deleted meanwhile
+        }
+        sound = *i;
+    }
+    const bool built_in = wanted.id < static_cast<int>(qsid::preset_count());
+    memcpy(p + 1, &sound, qsid::kInstrumentSize);
+    g_demo_from = now_ms();
+    g_demo_page = wanted.page;
+    g_demo_id = wanted.id;
+    if (modlink::command(qsid::CMD_INSTR_WRITE, p, sizeof p) != modlink::kOk || !take_parts()) {
+        end_demo(true);
+        return;
+    }
+    g_run.start(demo::phrase_for(sound, built_in ? qsid::preset(wanted.id).category : nullptr), now_ms());
+    app::changed();
+}
+
+void run_demo()
+{
+    const bool playing = g_demo_id >= 0;
+    if (g_demo_stop.exchange(false) || !modlink::ready()) {
+        if (playing) {
+            end_demo(true);
+        }
+        if (!modlink::ready()) {
+            Guard g(g_lock);
+            g_wanted.id = -1;
+        }
+    }
+    Wanted wanted;
+    {
+        Guard g(g_lock);
+        if (g_wanted.id >= 0 && now_ms() - g_demo_from >= kDemoPauseMs) {
+            std::swap(wanted, g_wanted);
+        }
+    }
+    if (wanted.id >= 0) {
+        if (g_demo_id >= 0) {
+            g_run.silence(g_demo_out);
+            cut(kDemoChannel);
+        }
+        start_demo(wanted);
+    }
+    // Starting takes a few answers of the module, and a tune may have started meanwhile. The
+    // task that starts it does not run between this look and the next note.
+    if (g_demo_id >= 0 && g_demo_stop.exchange(false)) {
+        end_demo(true);
+    } else if (g_demo_id >= 0) {
+        g_run.tick(now_ms(), g_demo_out);
+        if (!g_run.running()) {
+            end_demo(false);
+        }
+    }
+}
+
+// Once the parts are back, the keys that were pressed meanwhile sound
+void after_demo()
+{
+    if (g_demo_id >= 0) {
+        return;
+    }
+    if (g_demo_has_parts) {
+        Guard g(g_lock);
+        if (g_dirty_parts && modlink::ready()) {
+            return;
+        }
+        g_demo_has_parts = false;
+    }
+    g_late_keys = 0;
+    for (auto &late : g_late_key) {
+        if (const uint32_t k = late.exchange(0)) {
+            midi::play_late(k >> 16 & 15, k >> 8 & 127, k & 127);
+        }
+    }
+}
+
+// How long the task may sleep
+TickType_t sleep_time(bool retry)
+{
+    int64_t ms = retry ? kRetryMs : INT64_MAX;
+    if (g_demo_id >= 0) {
+        ms = std::min(ms, g_run.next() - now_ms());
+    }
+    Guard g(g_lock);
+    if (g_wanted.id >= 0) {
+        ms = std::min(ms, g_demo_from + kDemoPauseMs - now_ms());
+    }
+    return ms == INT64_MAX ? portMAX_DELAY : pdMS_TO_TICKS(std::max<int64_t>(ms, 1));
+}
+
 void drain_queue()
 {
     Message m;
@@ -427,11 +617,14 @@ void task(void *)
 {
     bool retry = false;
     for (;;) {
-        ulTaskNotifyTake(pdTRUE, retry ? pdMS_TO_TICKS(kRetryMs) : portMAX_DELAY);
+        if (ulTaskNotifyTake(pdTRUE, sleep_time(retry))) {
+            drain_queue();
+            vTaskDelay(pdMS_TO_TICKS(kCoalesceMs));
+        }
         drain_queue();
-        vTaskDelay(pdMS_TO_TICKS(kCoalesceMs));
-        drain_queue();
+        run_demo();
         retry = !send_pending();
+        after_demo();
     }
 }
 
@@ -458,6 +651,22 @@ const char *change_setup(const cJSON *body)
     g_dirty_instruments = g_dirty_parts = (1 << kParts) - 1;
     g_serial++;
     g_dirty = true;
+    g_wanted.id = -1;
+    g_demo_stop = true;
+    return nullptr;
+}
+
+const char *want_demo(int id, int page)
+{
+    if (!modlink::ready()) {
+        return "The module does not answer, so nothing would be heard";
+    }
+    Guard g(g_lock);
+    if (!find_preset(id)) {
+        return "That sound is no longer there";
+    }
+    g_wanted.id = id;  // only the newest counts, however fast they come
+    g_wanted.page = page;
     return nullptr;
 }
 
@@ -613,10 +822,10 @@ const char *import(int part, const char *name, const cJSON *values)
 
 void start()
 {
-    // The module fills its first slots with the built-in sounds and the last three are ours.
+    // The module fills its first slots with the built-in sounds and the last four are ours.
     // tests/profile_test.cpp checks the same, so a list that is too long never gets this far.
     ESP_ERROR_CHECK(qsid::instrument_fields().count <= kMaxFields &&
-                            qsid::preset_count() + kParts <= qsid::kInstrumentSlots
+                            qsid::preset_count() + kOwnSlots <= qsid::kInstrumentSlots
                         ? ESP_OK : ESP_ERR_INVALID_SIZE);
     nvs_handle_t h;
     if (nvs_open("sound", NVS_READWRITE, &h) == ESP_OK) {
@@ -693,6 +902,8 @@ void use(const profile::Play &play)
         g_dirty_instruments = g_dirty_parts = (1 << kParts) - 1;
         g_serial++;
         g_dirty = false;
+        g_wanted.id = -1;
+        g_demo_stop = true;
     }
     wake();
     app::changed();
@@ -726,6 +937,7 @@ void push_all()
     {
         Guard g(g_lock);
         g_dirty_instruments = g_dirty_parts = (1 << kParts) - 1;
+        g_demo_stop = true;
     }
     wake();
 }
@@ -753,7 +965,7 @@ bool set_field(int part, const char *key, int value)
     return true;
 }
 
-const char *action(const cJSON *body)
+const char *action(const cJSON *body, int page)
 {
     const cJSON *what = cJSON_GetObjectItemCaseSensitive(body, "do");
     const cJSON *name_item = cJSON_GetObjectItemCaseSensitive(body, "name");
@@ -770,6 +982,10 @@ const char *action(const cJSON *body)
         problem = load_preset(part, preset) ? nullptr : "That sound is no longer there";
     } else if (is("setup")) {
         problem = change_setup(body);
+    } else if (is("demo")) {
+        problem = want_demo(preset, page);
+    } else if (is("quiet")) {
+        stop_demo();
     } else if (is("save") && preset >= 0) {
         problem = save_over(part, preset);
     } else if (is("save") || is("duplicate") || is("rename") || is("import")) {
@@ -793,6 +1009,38 @@ const char *action(const cJSON *body)
     }
     return problem;
 }
+
+void stop_demo()
+{
+    g_demo_stop = true;
+    wake();
+}
+
+void page_closed(int page)
+{
+    {
+        Guard g(g_lock);
+        g_wanted.id = g_wanted.page == page ? -1 : g_wanted.id;
+    }
+    if (g_demo_id >= 0 && g_demo_page == page) {
+        stop_demo();
+    }
+}
+
+bool key_waits(uint8_t channel, uint8_t note, uint8_t velocity)
+{
+    if (!g_demo_has_parts) {
+        return false;
+    }
+    const uint32_t at = g_late_keys++;
+    if (at < kLateKeys) {
+        g_late_key[at] = 1u << 24 | channel << 16 | note << 8 | velocity;
+    }
+    stop_demo();
+    return true;
+}
+
+int playing_demo() { return g_demo_id; }
 
 uint32_t serial() { return g_serial; }
 uint32_t presets_serial() { return g_presets_serial; }
@@ -845,11 +1093,12 @@ void presets_json(Json &j)
     j.arr();
     for (size_t i = 0; i < qsid::preset_count(); i++) {
         const qsid::Preset &p = qsid::preset(i);
-        j.obj().num("id", i).str("name", p.instrument.name).str("group", p.category).flag("saved", false).end_obj();
+        j.obj().num("id", i).str("name", p.instrument.name).str("group", p.category).num("mode", p.instrument.mode);
+        j.flag("saved", false).end_obj();
     }
     for (const Saved &s : g_saved) {
-        j.obj().num("id", s.id).str("name", s.instrument.name).str("group", "Your sounds").flag("saved", true);
-        j.end_obj();
+        j.obj().num("id", s.id).str("name", s.instrument.name).str("group", "Your sounds");
+        j.num("mode", s.instrument.mode).flag("saved", true).end_obj();
     }
     j.end_arr();
 }

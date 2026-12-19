@@ -86,11 +86,19 @@ Not tried with real phones yet. If a step goes differently on yours, that is wor
 - PSID tunes are what the module is made for. RSID tunes are accepted and tried, but many need a whole C64 and stay silent.
 - SID files do not say how long they last, so a tune moves on after the length set under Playlist.
 
+## Sounds
+
+- The list shows every sound before you load it: its name, its kind, and whether it plays chords (3 notes) or one note with 2 or 3 voices. Search by name or kind, and narrow it down to a kind, to chords or to one note. The keys beside the name, previous and next, go through what is left. On a tablet the list opens with Browse sounds.
+- The small play key on a row plays a short phrase with that sound. Your own sound and its unsaved changes stay as they are. It ends by itself, with a second press, with a key on any keyboard, with a tune, or when the page that started it closes.
+- A SID has 3 voices. A sound with 1 voice in each note plays up to 3 notes, one with 2 or 3 voices in each note sounds fuller and plays one. With three sounds at once each has one voice and so one note. The page says which it is and why.
+- The three scopes at the top are live. The pictures under each oscillator and the filter are drawn from the settings and stand still.
+- Undo changes goes back to the sound as it was saved.
+
 ## Keyboard
 
 - Plug in one class compliant USB MIDI keyboard, straight into the port marked USB with an OTG adapter. Most boards give no 5 V on that port until a pad on the back is bridged, see the test module README before you solder.
 - A key stops a playing tune and plays the sound chosen under Sounds.
-- One sound can use 1, 2 or 3 voices. Or three sounds use one voice each, split by key or by MIDI channel.
+- One sound can use 1, 2 or 3 voices. Or three sounds use one voice each, split by key or by MIDI channel. See Sounds for what that means for chords.
 - Program change picks a sound by its place in the list, counted from 0, with your own sounds after the built-in ones. It changes the part on that MIDI channel when every part has its own channel, and part 1 otherwise.
 - The computer keys A to L play as well.
 - How hard you hit a key changes the sound only where a sound asks for it. Both settings are under Playing hard or soft, one for loudness and one for brightness. At 0 every key sounds the same, like on a C64.
@@ -137,13 +145,14 @@ Many keyboards have no aftertouch. Watch Incoming while you lean on a key: if no
 
 ## Working on the page
 
-`web/` holds three files: `index.html`, `app.css`, `app.js`. The build packs them into the firmware, 42 KB in all.
+`web/` holds three files: `index.html`, `app.css`, `app.js`. The build packs them into the firmware, 45 KB in all.
 
 ```
 python tools/mock_server.py
 ```
 
 - Then open `http://localhost:8080`. It behaves like a board with made-up tunes and the real sounds and settings from `common/`.
+- `/?find=pad,chords` opens the page with the list filtered, `/?chord=48,55,60` with keys held.
 - `--no-module`, `--sound-off`, `--no-keyboard`, `--empty`, `--setup split` and `--sounds 125` show the other states. `--first-start` shows the first Wi-Fi setup and `--wifi-away` the page while your Wi-Fi is gone. `--no-live` refuses live connections. `--common` takes the sounds and the field table of another checkout.
 - The made-up keyboard has knobs, pads and aftertouch. `/__midi?b0,74,64` sends a message as if it had, `/__plug?2` swaps it for another one, `/__refuse?1` makes the module refuse sounds, `/__full?1` fills the storage.
 - `http://localhost:8080/?test` clicks through the page and lists what passed. Restart the server before every run: the test changes its data. With `--first-start` or `--wifi-away` it runs the checks for those instead.
@@ -159,7 +168,7 @@ python tests/run.py
 python tests/run.py --bugs
 ```
 
-- They cover the DNS answers, the choice who gets the portal page, when a home network that was away is tried again, what each knob does, profiles and the files people import, the note handling, the timing of the serial link and of slow requests, when an update is kept, and the order of the tune list.
+- They cover the demos, the DNS answers, the choice who gets the portal page, when a home network that was away is tried again, what each knob does, profiles and the files people import, the note handling, the timing of the serial link and of slow requests, when an update is kept, and the order of the tune list.
 - There are two programs. `board_test.cpp` runs the real MIDI, sound, profile, library and storage code together, with files in memory and a stand-in for the module. One of its tests does 300,000 random things, from turning a knob to another profile, and works out by itself what the module should have after each. It also fails if the volume goes up by itself, above all while something still rings, or if the module is silent though no control was left at 0. `tests/stub/` holds what it needs of ESP-IDF.
 - They do not cover `web.cpp`, `usb_midi.cpp`, `link.cpp`, `player.cpp`, `settings.cpp`, `wifi.cpp` and `name_service.cpp`. So nothing checks that the web server passes on which page asked to learn, or that it tells `Proof` when an update is installed. The parts behind both are tested.
 - Needs a C++17 g++ on the path, or `--cxx`, and the cJSON that came with ESP-IDF.
@@ -225,13 +234,16 @@ What this means for a Windows PC with the internet on another adapter:
 - The main task has 8 KB of stack and a profile takes 3 KB. Sorting profiles by value had two of them on the stack at once, so the numbers are sorted instead. A test measures the stack that loading takes, on the PC.
 - Everything a knob had moved goes back to rest when its map is removed, and the volume is the one thing that is loudest at rest. So it is held: after a change of the list, the profile, the MIDI channel or the parts, and after a short USB stall, it stays as it is, or goes back to where you left the volume slider of a part. `keep_volume` in `mapping.cpp` decides that for all of them. If it is low then and no control for it is left, press Stop all sound.
 - Two things bring the keyboard volume back to normal, because the page shows nothing that could: unplugging the keyboard, and Stop all sound. After Stop all sound the newest volume control you have moved keeps its value, as long as it still has a map, so that the knob and the sound agree.
-- A sound can ring for 30 seconds after its key is up, and must not get louder then. Measured on the PC with all 104 built-in sounds: raising the volume under it gives peaks of 24000 out of 32767, and a sound off right before that still 15000, because the module takes up to 80 ms to fade. From 80 ms on it is 274. So if the volume was down when the keyboard is unplugged, this board sends the sound off at once and the volume only with the next note, from a page or a keyboard. That also ends notes a page is holding. Stop all sound does not need this, the module's PANIC is silent at once.
+- A sound can ring for 30 seconds after its key is up, and must not get louder then. Measured on the PC with the first 104 built-in sounds: raising the volume under it gives peaks of 24000 out of 32767, and a sound off right before that still 15000, because the module takes up to 80 ms to fade. From 80 ms on it is 274. So if the volume was down when the keyboard is unplugged, this board sends the sound off at once and the volume only with the next note, from a page or a keyboard. That also ends notes a page is holding. Stop all sound does not need this, the module's PANIC is silent at once.
 - Such a change compares what each part had with what it should have now, and sends the difference once. One message for every map that goes was more than the serial link takes at once, and the rest was lost without a word.
 - The module's PANIC silences it, but also sets its volume to full. This board sends the right volume straight after it, and lets it through wherever the PANIC got through, however busy the line is.
 - The module ignores the wheel, the pedal and the pressure for a part that is off. They are sent again when a part comes on, or it would keep what it had before.
 - The mark that a new firmware works goes to whatever the board would start next. Once an update is installed that is no longer the one that runs, so `Proof` in `timing.h` gives no mark after that.
 - A save waits until nothing changed for 2 seconds and no note is held, but never longer than a minute. With the code in PSRAM a flash write should not hold up notes at all, and this is for the case that it does.
-- The sound being edited goes into the module's last three instrument slots. The module fills the first ones with the built-in sounds, so there must always be three more slots than built-in sounds. A PC test checks it, and the board refuses to start with a list that is too long.
+- The sounds being edited go into the module's last three instrument slots, and a demo into the one before. The module fills the first ones with the built-in sounds, so there must always be four more slots than built-in sounds. A PC test checks it, and the board refuses to start with a list that is too long.
+- The module lets go of a part's notes when its part settings change, but not when the same settings come again. A demo needs all three parts, so it changes them, and the board sends the real ones back when it is over. Keys pressed in that moment wait for it, up to 8 of them, and one that is let go before that is not heard.
+- A demo runs in the sound task, never in a request. A press within 150 ms of the last one waits. However fast somebody presses the demo keys, the serial link sees at most one change of all parts in that time.
+- A fader that moved just before a sound is loaded was sent after it, 30 ms late, and changed the new sound. Everything that waits now goes first.
 - HELLO is answered even when the module has its sound off. Only STATUS tells, with result 7.
 
 ## Files
@@ -245,6 +257,7 @@ What this means for a Windows PC with the internet on another adapter:
 | `main/mapping.cpp` | what a knob, pad or aftertouch does, and learning |
 | `main/profile.cpp`, `main/profiles.cpp` | a profile for each keyboard: its checks, and where it is kept |
 | `main/sound.cpp` | sounds, parts and what the module has of them |
+| `main/demo.cpp` | the phrase that shows what a sound is like |
 | `main/player.cpp` | play, next, shuffle, repeat |
 | `main/library.cpp`, `main/storage.cpp` | tune files in LittleFS |
 | `main/web.cpp` | page, requests, live view, updates |

@@ -45,15 +45,11 @@
     if (value !== undefined) $('ask-input').value = value;
     $('ask-yes').click();
   }
-  // Through both lists, the way a user does it
-  async function pick(id) {
-    const list = presets.filter((p) => p.group === presetOf(id).group);
-    if ($('preset-group').value !== list[0].group) {
-      set($('preset-group'), list[0].group);
-      await until(() => sound.parts[part].preset === list[0].id);
-    }
-    if (sound.parts[part].preset !== id) set($('preset'), id);
-  }
+  const pick = (id) => soundRows.get(id).pick.click();
+  const shownSounds = () => $$('#sound-list li').filter((r) => !r.hidden).map((r) => Number(r.dataset.sound));
+  const currentSound = () => Number($('sound-list').querySelector('[aria-current]')?.closest('li').dataset.sound);
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const numbers = (check) => presets.filter(check).map((p) => p.id);
   const key = (type, code) => document.body.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true }));
 
   // Messages as the made-up keyboard would send them, "status,data,data;..."
@@ -153,21 +149,77 @@
     await test('sounds screen', null, () => !$('sounds-screen').hidden && !$('keys').hidden && keyOf.size > 10);
     // The list of sounds may change, so no kind is named here
     const kind = presets.find((p) => p.group !== presets[0].group).group;
-    await test('choose a kind of sound', () => set($('preset-group'), kind), () => presetOf(sound.parts[0].preset).group === kind
-      && $('preset').length === presets.filter((p) => p.group === kind).length && $('preset').value === String(sound.parts[0].preset));
-    await test('next sound goes on into the next kind', async () => {
-      const last = presets.filter((p) => p.group === kind).pop();
-      await pick(last.id);
-      await until(() => sound.parts[0].preset === last.id);
+    if ($('browse').offsetParent) {
+      await test('one press opens the list on a small screen', () => $('browse').click(), () => $('sound-list').offsetParent && $('browse').getAttribute('aria-expanded') === 'true');
+    }
+    const tag = (name) => $$('#kind-list button').find((b) => b.dataset.kind === name);
+    await test('every sound is in the list, with its kind and its notes', null, () => same(shownSounds(), numbers(() => true))
+      && presets.every((p) => {
+        const words = soundRows.get(p.id).pick.textContent;
+        return words.includes(p.name) && words.includes(p.group) && words.includes(p.mode ? '1 note, ' + (p.mode + 1) + ' voices' : '3 notes');
+      }));
+    await test('the kinds start with the own sounds', null, () => presets.some((p) => p.saved) && $('kind-list').children[1].dataset.kind === 'Your sounds');
+    const before = JSON.stringify(sound.parts);
+    await test('a filter for the kind', () => tag(kind).click(), () => same(shownSounds(), numbers((p) => p.group === kind)) && tag(kind).getAttribute('aria-pressed') === 'true');
+    await test('and one for chords', () => set($('find-notes').querySelector('[value="chords"]'), true),
+      () => same(shownSounds(), numbers((p) => p.group === kind && !p.mode)));
+    await test('one note', () => {
+      tag('').click();
+      set($('find-notes').querySelector('[value="one"]'), true);
+    }, () => same(shownSounds(), numbers((p) => p.mode)) && shownSounds().length > 20);
+    await test('search, words in any order', () => {
+      set($('find-notes').querySelector('[value="all"]'), true);
+      set($('find'), 'synths PAD', 'input');
+    }, () => same(shownSounds(), numbers((p) => /pad/i.test(p.name) && /synths/i.test(p.group))) && shownSounds().length > 1
+      && $('find-count').textContent === shownSounds().length + ' of ' + presets.length + ' sounds');
+    await test('looking through the list loads nothing', null, () => JSON.stringify(sound.parts) === before);
+    const left = shownSounds();
+    const last = left[left.length - 1];
+    await test('next goes through what the search left', async () => {
+      for (const id of left) {
+        $('preset-next').click();
+        await until(() => sound.parts[0].preset === id && currentSound() === id);
+      }
+    }, () => sound.parts[0].preset === last);
+    await test('and round, and back', async () => {
       $('preset-next').click();
-    }, () => $('preset-group').value !== kind && $('preset-group').value === presetOf(sound.parts[0].preset).group && $('preset').value === String(sound.parts[0].preset));
-    await test('choose a sound', () => pick(0), () => sound.parts[0].preset === 0 && $('f-osc1_pulse_width').value === String(sound.parts[0].values.osc1_pulse_width));
+      await until(() => sound.parts[0].preset === left[0]);
+      $('preset-prev').click();
+    }, () => sound.parts[0].preset === last && currentSound() === last);
+    const typedIn = (name) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+    await test('arrow keys from the search into the list', () => {
+      $('find').focus();
+      typedIn('ArrowDown');
+      typedIn('ArrowDown');
+    }, () => document.activeElement === soundRows.get(left[1]).pick && $$('#sound-list [tabindex="0"]').length === 2);
+    await test('right to the demo key and up again', () => {
+      typedIn('ArrowRight');
+      typedIn('ArrowUp');
+    }, () => document.activeElement === soundRows.get(left[0]).demo);
+    await test('nothing found says so', () => set($('find'), 'zzz', 'input'), () => !$('find-none').hidden && !shownSounds().length);
+    await test('next stays where it is then', async () => {
+      $('preset-next').click();
+      await wait(150);
+    }, () => sound.parts[0].preset === last);
+    await test('show all again', () => $('find-clear').click(), () => shownSounds().length === presets.length && !$('find').value && $('find-none').hidden);
+    await test('choose a sound', () => pick(0), () => sound.parts[0].preset === 0 && $('f-osc1_pulse_width').value === String(sound.parts[0].values.osc1_pulse_width)
+      && currentSound() === 0 && $('sound-name').textContent === presetOf(0).name);
     await test('oscillators 2 and 3 marked as not heard', null, () => $$('.group.off').length === 2);
     await test('next sound', () => $('preset-next').click(), () => sound.parts[0].preset === 1);
+
+    const each = (n) => $('f-mode').querySelectorAll('input')[n - 1];
+    const says = (words) => $('poly-notes').textContent === words;
+    await test('how many notes, in words', null, () => !sound.parts[0].values.mode && says('You can play 3 notes at once'));
+    await test('three voices in each note', () => set(each(3), true), () => sound.parts[0].values.mode === 2 && says('You can play 1 note at a time')
+      && /all 3 voices/.test($('poly-why').textContent) && !$$('.group.off').length);
+    await test('back to one', () => set(each(1), true), () => says('You can play 3 notes at once'));
+    await test('fewer voices, fewer notes', () => set($('setup-voices').querySelector('[value="2"]'), true), () => sound.setup.voices === 2
+      && says('You can play 2 notes at once'));
+    await act('/api/sound', { do: 'setup', voices: 3 });
     await test('every built-in sound is in the list once, with a name that fits', null, () => {
       const built = presets.filter((p) => !p.saved);
       return new Set(built.map((p) => p.name)).size === built.length && built.every((p, i) => p.id === i && p.name.length < 16)
-        && $('preset-group').length === presetGroups().length;
+        && $('kind-list').children.length === presetGroups().length + 1;
     });
     await test('how hard a key is pressed', async () => {
       set($('f-velocity_loudness'), '40', 'input');
@@ -181,15 +233,35 @@
       await wait(200);
       seen = await server('/api/sound');
     }, () => seen.parts[0].values.cutoff === 1500 && !$('p-save').disabled);
-    await test('another kind asks about unsaved changes', async () => {
-      set($('preset-group'), kind);
+    await test('another sound asks about unsaved changes', async () => {
+      pick(40);
       await until(() => $('ask').open);
       $('ask').querySelector('[value=no]').click();
-    }, () => !$('ask').open && $('preset-group').value === presetOf(sound.parts[0].preset).group && sound.parts[0].edited);
+    }, () => !$('ask').open && sound.parts[0].preset === 1 && currentSound() === 1 && sound.parts[0].edited);
+    const all = (s) => JSON.stringify([s.setup, s.parts]);
+    const held = all(sound);
+    const demoKey = (id) => soundRows.get(id).demo;
+    await test('a demo plays another sound', () => demoKey(40).click(), () => state.sound.demo === 40 && /^Stop/.test(demoKey(40).getAttribute('aria-label'))
+      && /Demo: ./.test($('demo-now').textContent) && !$('demo-stop').hidden);
+    await test('the voices move with it', null, () => soundLanes.some((l) => l.box.classList.contains('sounding') && /\d/.test(l.note.textContent)));
+    await test('another demo takes over', () => demoKey(41).click(), () => state.sound.demo === 41 && /^Demo/.test(demoKey(40).getAttribute('aria-label')));
+    await test('a second press stops it', () => demoKey(41).click(), () => state.sound.demo === -1 && $('demo-stop').hidden && !$('demo-now').textContent);
+    await test('the unsaved changes are all still there', async () => {
+      seen = await server('/api/sound');
+    }, () => all(seen) === held && all(sound) === held && !$('p-undo').disabled);
     await test('save as', async () => {
       $('p-saveas').click();
       await answer('My test sound');
-    }, () => presetOf(sound.parts[0].preset)?.name === 'My test sound' && $('preset-group').value === 'Your sounds' && $('preset').selectedOptions[0]?.textContent === 'My test sound');
+    }, () => presetOf(sound.parts[0].preset)?.name === 'My test sound' && presetOf(currentSound())?.name === 'My test sound'
+      && presetOf(currentSound()).group === 'Your sounds' && $('sound-name').textContent === 'My test sound' && $('p-undo').disabled);
+    await test('undo changes', async () => {
+      const was = sound.parts[0].values.cutoff;
+      set($('f-cutoff'), '300', 'input');
+      await until(() => sound.parts[0].edited && !$('p-undo').disabled);
+      $('p-undo').click();
+      await answer();
+      await until(() => sound.parts[0].values.cutoff === was);
+    }, () => !sound.parts[0].edited);
     await test('rename the sound', async () => {
       $('p-rename').click();
       await answer('Other name');
@@ -206,6 +278,7 @@
     await comes(() => state.player.state === 'playing');
     await test('computer key plays and stops the tune', () => key('keydown', 'KeyD'), () => keyOf.get(52).classList.contains('down') && state.player.state === 'stopped' && state.player.notice === 'Stopped by a key');
     await test('its sound is in the registers', null, () => registers[6] & 1 && registers[27] > 0);
+    await test('and on the live scope, with its note', null, () => soundLanes[0].box.classList.contains('sounding') && soundLanes[0].note.textContent === 'E3');
     await test('key released', () => key('keyup', 'KeyD'), () => !document.querySelector('.down') && registers[27] === 0);
     await test('mouse plays the piano', () => {
       const box = keyOf.get(55).getBoundingClientRect();
@@ -215,10 +288,20 @@
     await test('octave higher', () => $('oct-up').click(), () => keyOf.has(60) && !keyOf.has(48));
     await test('three sounds split by key', () => set(document.querySelector('input[name="mode"][value="split"]'), true), () => $('part-tabs').children.length === 3 && !$('setup-split').hidden);
     await test('edit part 2', () => $('part-tabs').children[1].click(), () => part === 1 && $('part-tabs').children[1].getAttribute('aria-selected') === 'true');
-    await test('its own sound', () => pick(21), () => sound.parts[1].preset === 21 && sound.parts[0].preset !== 21);
+    await test('its own sound', () => pick(21), () => sound.parts[1].preset === 21 && sound.parts[0].preset !== 21 && currentSound() === 21);
+    await test('one note for each part, and why', null, () => says('Part 2: You can play 1 note at a time')
+      && /share the 3 voices/.test($('poly-why').textContent) && /1 note/.test($('part-tabs').children[2].textContent) && !$('poly-chords').hidden);
     await test('split point', () => set($('split-2'), '50'), () => sound.setup.split[0] === 50);
     await test('three sounds by channel', () => set(document.querySelector('input[name="mode"][value="channels"]'), true), () => !$('setup-channel').hidden);
     await test('channel of part 2', () => set($('part-channel'), '9'), () => sound.setup.channels[1] === 9);
+    await test('a key press stops a demo', async () => {
+      demoKey(3).click();
+      await until(() => state.sound.demo === 3);
+      key('keydown', 'KeyD');
+      await until(() => state.sound.demo === -1);
+      key('keyup', 'KeyD');
+    }, () => registers[27] === 0);
+    await test('one button back to chords', () => $('poly-chords').click(), () => sound.setup.mode === 'single' && sound.setup.voices === 3 && $('poly-chords').hidden);
 
     location.hash = '#midi';
     await test('midi screen names the keyboard', null, () => $('midi-title').textContent === 'Mini Keys 25');
@@ -273,6 +356,12 @@
       await keys('b0,20,50');
     }, () => /also moves Filter, cutoff/.test($('learn-text').textContent) && !$('learn-only').hidden && mapped('field vibrato_depth').dataset.tie === 'Knob 20');
     await test('only this one', () => $('learn-only').click(), () => !mapped('field cutoff').dataset.tie && mapped('field vibrato_depth').dataset.tie === 'Knob 20');
+    await test('a row of the list can be learned', async () => {
+      soundRows.get(33).pick.click();
+      await until(() => state.midi.learning);
+      await keys('99,45,90;89,45,0');
+      await until(() => !chosen);
+    }, () => midi.maps.some((m) => m.target === 'sound' && m.sound === 33 && m.name === presetOf(33).name) && sound.parts[0].preset !== 33);
     await test('pressing a key harder', async () => {
       mapped('field cutoff').click();
       await until(() => state.midi.learning);

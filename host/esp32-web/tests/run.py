@@ -15,13 +15,14 @@ import glob
 import os
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(HERE)
 TOP = os.path.dirname(os.path.dirname(PROJECT))
 WORK = os.path.join(PROJECT, ".pio", "tests")
 MAIN = os.path.join(PROJECT, "main")
-SOURCES = ["mapping.cpp", "midi.cpp", "portal.cpp", "profile.cpp", "text.cpp"]
+SOURCES = ["demo.cpp", "mapping.cpp", "midi.cpp", "portal.cpp", "profile.cpp", "text.cpp"]
 # A second program for this test, with more of the board in it and files in memory
 BOARD_TEST = "board_test.cpp"
 BOARD_SOURCES = SOURCES + ["library.cpp", "profiles.cpp", "sound.cpp", "storage.cpp"]
@@ -60,8 +61,8 @@ BUGS = [
     ("learning_goes_on_after_a_stall", "midi.cpp", "void stalled() { let_go(kKeyboard); }", "void stalled() {}"),
     ("unplugged_at_zero_is_not_silent_for_ever", "midi.cpp", "void stalled() { let_go(kKeyboard); }", "void stalled() { let_go(kKeyboard, true); }"),
     ("unplugged_at_zero_is_not_silent_for_ever", "midi.cpp", "    let_go(who, true);", "    let_go(who);"),
-    ("unplugged_at_zero_is_not_silent_for_ever", "midi.cpp", "        before_note();\n        modlink::midi(status, note, d2, t0);", "        modlink::midi(status, note, d2, t0);"),
-    ("unplugged_at_zero_is_not_silent_for_ever", "midi.cpp", "        before_note();\n        modlink::midi(status, note, velocity,", "        modlink::midi(status, note, velocity,"),
+    ("unplugged_at_zero_is_not_silent_for_ever", "midi.cpp", "        before_note();\n        if (!sound::key_waits(channel, note, d2)) {", "        if (!sound::key_waits(channel, note, d2)) {"),
+    ("unplugged_at_zero_is_not_silent_for_ever", "midi.cpp", "        before_note();\n        if (!sound::key_waits(channel, note, velocity)) {", "        if (!sound::key_waits(channel, note, velocity)) {"),
     ("unplugged_at_zero_is_not_silent_for_ever", "midi.cpp", "    if (g_mapper.owes()) {", "    {"),
     ("unplugged_at_zero_is_not_silent_for_ever", "midi.cpp", "    g_out.hurry = Hurry::Must;\n", ""),
     ("unplugged_at_zero_is_not_silent_for_ever", "mapping.cpp", "                out.module(0xb0 | c, kSoundOff, 0);\n", ""),
@@ -140,7 +141,8 @@ BUGS = [
     ("only_the_player_makes_it_louder", "midi.cpp", "g_mapper.silenced(settings::get(Set::MidiChannel), g_out);", "g_mapper.rest(g_out);"),
     ("only_the_player_makes_it_louder", "midi.cpp", "    modlink::panic();\n    surely([] { g_mapper.silenced(settings::get(Set::MidiChannel), g_out); });\n",
      "    surely([] { g_mapper.silenced(settings::get(Set::MidiChannel), g_out); });\n    modlink::panic();\n"),
-    ("only_the_player_makes_it_louder", "midi.cpp", "        before_note();\n        modlink::midi(status, note, d2, t0);", "        modlink::midi(status, note, d2, t0);\n        before_note();"),
+    ("only_the_player_makes_it_louder", "midi.cpp", "        before_note();\n        if (!sound::key_waits(channel, note, d2)) {\n            modlink::midi(status, note, d2, t0);\n        }",
+     "        if (!sound::key_waits(channel, note, d2)) {\n            modlink::midi(status, note, d2, t0);\n        }\n        before_note();"),
     ("only_the_player_makes_it_louder", "mapping.cpp", "                out.module(0xb0 | c, kSoundOff, 0);\n", ""),
     ("only_the_player_makes_it_louder", "mapping.cpp", "    memcpy(was.has[kVolume], now().has[kVolume], sizeof was.has[kVolume]);\n", ""),
     ("only_the_player_makes_it_louder", "mapping.cpp", "        owed_ = true;\n", ""),
@@ -211,7 +213,40 @@ BUGS = [
     ("other_sites_stay_out", "portal.cpp", "is_get && on_hotspot", "is_get"),
     ("other_sites_stay_out", "portal.cpp", "is_get && on_hotspot", "on_hotspot"),
     ("the_portal_page_convinces_a_phone", "portal.cpp", "0;url=http://192.168.4.1/", "0;url=/"),
+    # The demo
+    ("a_demo_leaves_everything_as_it_was", "sound.cpp", """        g_dirty_parts = (1 << kParts) - 1;
+    }
+    g_demo_id = -1;""", """        g_dirty_parts = 1;
+    }
+    g_demo_id = -1;"""),
+    ("a_demo_leaves_everything_as_it_was", "sound.cpp", "constexpr int kDemoSlot = kFirstSlot - 1;", "constexpr int kDemoSlot = kFirstSlot;"),
+    ("a_demo_stops_at_once", "sound.cpp", "    if (g_demo_id >= 0 && g_demo_stop.exchange(false)) {", "    if (false) {"),
+    ("a_demo_stops_at_once", "midi.cpp", "    sound::stop_demo();\n", ""),
+    ("a_demo_stops_at_once", "sound.cpp", "        g_demo_stop = true;\n    }\n    wake();\n}", "    }\n    wake();\n}"),
+    ("a_demo_ends_with_its_page", "sound.cpp", "    if (g_demo_id >= 0 && g_demo_page == page) {", "    if (false) {"),
+    ("a_demo_ends_with_its_page", "sound.cpp", "g_wanted.id = g_wanted.page == page ? -1 : g_wanted.id;", ""),
+    ("a_key_ends_the_demo_and_sounds", "sound.cpp", "    if (!g_demo_has_parts) {\n        return false;", "    if (true) {\n        return false;"),
+    ("a_key_ends_the_demo_and_sounds", "midi.cpp", "        return;  // it was let go meanwhile", "        // it was let go meanwhile"),
+    ("a_key_ends_the_demo_and_sounds", "sound.cpp", "midi::play_late(k >> 16 & 15, k >> 8 & 127, k & 127);", ""),
+    ("choosing_a_sound_ends_the_demo", "sound.cpp", "    g_wanted.id = -1;  // who chooses a sound wants to play that one\n    g_demo_stop = true;", ""),
+    ("demo_requests_cannot_flood_the_module", "sound.cpp", "kDemoPauseMs = 150;", "kDemoPauseMs = 0;"),
+    ("a_module_that_does_not_answer_gets_its_parts_later", "sound.cpp", "if (modlink::command(qsid::CMD_INSTR_WRITE, p, sizeof p) != modlink::kOk || !take_parts()) {",
+     "modlink::command(qsid::CMD_INSTR_WRITE, p, sizeof p);\n    if (!take_parts()) {"),
+    ("demo_suits_every_sound", "demo.cpp", "s.mode == qsid::MODE_POLY", "s.mode != qsid::MODE_POLY"),
+    ("demo_keys_belong_to_sounds_that_exist", "demo.cpp", '{"Cello", 48}', '{"Chello", 48}'),
+    ("demo_can_be_cut_anywhere", "demo.cpp", "    running_ = held_ = false;", "    held_ = false;"),
+    ("demo_after_a_stall_does_not_rush", "demo.cpp", "now - next_ > kLate ? now : next_", "next_"),
 ]
+
+
+def remove(path):
+    """A virus scanner can hold a fresh file for a moment, and Windows then refuses to delete it."""
+    for _ in range(50):
+        try:
+            return os.remove(path)
+        except PermissionError:
+            time.sleep(0.1)
+    os.remove(path)
 
 
 def find_cjson():
@@ -296,7 +331,7 @@ def main():
         folder = os.path.join(WORK, "bug")
         os.makedirs(folder, exist_ok=True)
         for old in glob.glob(os.path.join(folder, "*")):
-            os.remove(old)
+            remove(old)
         planted = os.path.join(folder, name)
         with open(planted, "w", encoding="utf-8") as f:
             f.write(source.replace(original, bug))
@@ -308,7 +343,7 @@ def main():
         if None in swapped.values():
             sys.exit("bug %d (%s) does not build" % (number, test))
         code, text = run([link(list(swapped.values()), "bug%d" % number), test])
-        os.remove(os.path.join(WORK, "bug%d.exe" % number))
+        remove(os.path.join(WORK, "bug%d.exe" % number))
         missed += code == 0
         print("%s  %s: %s" % ("caught" if code else "MISSED", test, original.strip().splitlines()[0][:70]))
     print("%d bugs planted, %d caught, %d missed" % (tried, tried - missed, missed))

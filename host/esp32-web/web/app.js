@@ -129,7 +129,10 @@ async function act(path, body) {
 }
 
 const player = (what, more = {}) => act('/api/player', { do: what, ...more });
-const soundAction = (what, more = {}) => act('/api/sound', { do: what, part, ...more });
+const soundAction = (what, more = {}) => {
+  sendWaiting();  // a fader moved just before, or it would arrive after this and change the new sound
+  return act('/api/sound', { do: what, part, ...more });
+};
 
 let socket = null;
 const me = 1 + Math.floor(Math.random() * 2147483646);  // so that the board knows whose learning ends with a connection
@@ -348,8 +351,8 @@ function showSettings() {
   $('repeat').title = repeat;
   $('repeat').classList.toggle('lit', s.repeat > 0);
   $('repeat-one').hidden = s.repeat !== 2;
-  lanes.forEach((lane, i) => {
-    const muted = !!(s.mute & (1 << i));
+  [...lanes, ...soundLanes].forEach((lane, i) => {
+    const muted = !!(s.mute & (1 << (i % 3)));
     lane.box.classList.toggle('muted', muted);
     lane.mute.setAttribute('aria-pressed', muted);
     lane.icon.setAttribute('href', muted ? '#i-mute' : '#i-sound');
@@ -386,6 +389,7 @@ function showState() {
   document.title = playing ? title + ' - QuantumSID' : 'QuantumSID';
   showSettings();
   showPlayingRow();
+  showDemo();
   showConnections();
   showMidi();
   showLearning();
@@ -631,10 +635,11 @@ function buildLibrary() {
 const MONITOR_STALE = 400;
 let registers = null;  // last monitor message: 2, sid, 25 registers, 3 envelopes
 let registersAt = 0;
-const lanes = [];
+const lanes = [];       // of the Player
+const soundLanes = [];  // of Sounds, the same three voices
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 
-function buildLanes() {
+function buildLanes(place, list) {
   for (let i = 0; i < 3; i++) {
     const note = el('span');
     const wave = el('p', { className: 'lane-wave' });
@@ -643,15 +648,16 @@ function buildLanes() {
     svg.replaceChildren(use);
     const mute = el('button', { className: 'mute', 'aria-label': 'Mute voice ' + (i + 1), title: 'Mute voice ' + (i + 1) }, svg);
     const canvas = el('canvas', { 'aria-hidden': 'true' });
+    const number = el('small', {}, String(i + 1));
     const box = el('div', { className: 'lane' }, el('div', { className: 'lane-info' },
-      el('p', { className: 'lane-note' }, el('small', {}, String(i + 1)), note), wave, mute), canvas);
+      el('p', { className: 'lane-note' }, number, note), wave, mute), canvas);
     box.style.setProperty('--c', 'var(--v' + (i + 1) + ')');
     mute.addEventListener('click', () => {
       setSetting('mute', state.settings.mute ^ (1 << i));
       showSettings();
     });
-    $('lanes').append(box);
-    lanes.push({ box, note, wave, mute, canvas, icon: use });
+    place.append(box);
+    list.push({ box, number, note, wave, mute, canvas, icon: use });
   }
 }
 
@@ -733,6 +739,7 @@ function drawLane(lane, i, fresh, words) {
     const sounding = level >= 0.01 && hz > 0;
     const names = WAVES.filter(([bit]) => control & bit).map(([, name]) => name);
     text(lane.note, sounding ? noteName(Math.round(69 + 12 * Math.log2(hz / 440))) : 'Silent');
+    lane.box.classList.toggle('sounding', sounding);
     text(lane.wave, sounding ? names.join(' + ') + (control & 0x40 ? ' ' + Math.round(pulse * 100) + '%' : '') : '');
   }
 }
@@ -780,7 +787,8 @@ let wasFresh = true;
 
 function drawLive(now) {
   requestAnimationFrame(drawLive);
-  if ($('play-screen').hidden) return;
+  const playing = !$('play-screen').hidden;
+  if (!playing && $('sounds-screen').hidden) return;
   const fresh = registers !== null && now - registersAt < MONITOR_STALE;
   if (drawnAt === registersAt && fresh === wasFresh) return;
   if (still.matches && fresh && now - wordsAt < 500) return;
@@ -788,7 +796,8 @@ function drawLive(now) {
   wasFresh = fresh;
   const words = now - wordsAt > 120 || !fresh;
   if (words) wordsAt = now;
-  lanes.forEach((lane, i) => drawLane(lane, i, fresh, words));
+  (playing ? lanes : soundLanes).forEach((lane, i) => drawLane(lane, i, fresh, words));
+  if (!playing) return;
   const r = registers;
   const cutoff = fresh ? (r[2 + 21] & 7) | (r[2 + 22] << 3) : 0;
   const routed = fresh ? r[2 + 23] & 7 : 0;
@@ -814,19 +823,20 @@ const controls = {};        // by field key, for the part on the screen
 const waitingFields = new Map();
 let fieldsTimer = 0;
 
+function sendWaiting() {
+  clearTimeout(fieldsTimer);
+  fieldsTimer = 0;
+  for (const change of waitingFields.values()) if (socket) socket.send(JSON.stringify(change));
+  waitingFields.clear();
+}
+
 function sendField(key, value) {
   sound.parts[part].values[key] = value;
   sound.parts[part].edited = true;
   waitingFields.set(part + ' ' + key, { part, field: key, value });
   showPatch();
   drawEditor();
-  if (!fieldsTimer) {
-    fieldsTimer = setTimeout(() => {
-      fieldsTimer = 0;
-      for (const change of waitingFields.values()) if (socket) socket.send(JSON.stringify(change));
-      waitingFields.clear();
-    }, 30);
-  }
+  if (!fieldsTimer) fieldsTimer = setTimeout(sendWaiting, 30);
 }
 
 function showValue(field, v) {
@@ -862,6 +872,16 @@ function buildControl(field, label = field.label) {
   return box;
 }
 
+// How many voices sound for each key, as buttons
+function buildEach(field) {
+  const radios = field.names.map((_, i) => el('input', { type: 'radio', name: 'each', value: field.min + i }));
+  const box = el('fieldset', { className: 'choice', id: 'f-' + field.key, data: { map: 'field ' + field.key } }, el('legend', {}, 'Voices in each note'),
+    ...radios.map((radio, i) => el('label', {}, radio, el('span', {}, String(i + 1)))));
+  box.addEventListener('change', (e) => sendField(field.key, Number(e.target.value)));
+  controls[field.key] = { show: (v) => { for (const radio of radios) radio.checked = Number(radio.value) === v; } };
+  return box;
+}
+
 const oscCanvas = [];
 
 function buildEditor() {
@@ -873,13 +893,18 @@ function buildEditor() {
   }
   let osc = 0;
   for (const [name, list] of groups) {
+    if (name === 'Sound') {  // next to the words that say how many notes it plays
+      $('poly-each').append(...list.map((f) => (f.key === 'mode' ? buildEach(f) : buildControl(f))));
+      continue;
+    }
     const box = el('section', { className: 'group', 'aria-label': name }, el('h2', {}, name));
     if (list[0].key.startsWith('osc')) {
       osc++;
       box.classList.add('osc' + osc);
       const canvas = el('canvas', { 'aria-hidden': 'true' });
       oscCanvas.push(canvas);
-      box.append(el('p', { className: 'quiet why', hidden: true }, 'Not used while each note has one voice'), canvas);
+      box.append(el('p', { className: 'quiet why', hidden: true }, 'Not used while each note has one voice'), canvas,
+        el('p', { className: 'shows' }, el('span', {}, 'Wave shape, as set'), el('span', {}, 'Loudness over a note, as set')));
       const toggles = el('div', { className: 'toggles' });
       for (const field of list) {
         const control = buildControl(field);
@@ -906,13 +931,8 @@ function buildEditor() {
     } else {
       if (name === 'Filter') {
         box.classList.add('filter-group');
-        box.append(el('canvas', { id: 'filter-edit', 'aria-hidden': 'true' }));
-      } else if (name === 'Sound') {
-        box.classList.add('sound-group');
-        box.replaceChildren(...list.map((f) => buildControl(f, f.key === 'mode' ? 'Voices in each note' : undefined)),
-          el('p', { id: 'voices-text', className: 'quiet' }));
-        $('editor').append(box);
-        continue;
+        box.append(el('canvas', { id: 'filter-edit', 'aria-hidden': 'true' }),
+          el('p', { className: 'shows' }, el('span', {}, 'What the filter lets through, as set: low notes left, high ones right')));
       } else {
         box.classList.add('pair-group');
       }
@@ -951,6 +971,36 @@ function drawOscillator(canvas, v, n) {
   });
 }
 
+// How many notes can sound together, and why
+function showPoly(v, voices) {
+  const setup = sound.setup;
+  const wanted = v.mode + 1;
+  let many = v.mode ? 1 : voices;
+  let why;
+  let chords = '';  // what the button beside it says
+  if (setup.mode !== 'single') {
+    many = 1;
+    why = 'The three parts share the 3 voices of the SID, one each, so each part plays one note at a time.'
+      + (v.mode ? ' This sound is made for ' + wanted + ' voices in each note and has 1 here, so it is thinner than alone.' : '');
+    chords = 'Use one sound and all 3 voices';
+  } else if (v.mode && wanted <= voices) {
+    why = (wanted === 3 ? 'Each note takes all 3 voices of the SID for a fuller tone, so none is left for a second note.'
+      : 'Each note takes 2 of the 3 voices of the SID for a fuller tone, and a second note would need 2 more.') + ' For chords, set 1 voice in each note.';
+  } else if (v.mode) {
+    why = 'This sound is made for ' + wanted + ' voices in each note but may take only ' + voices + ', so it is thinner, and it still plays one note.';
+  } else if (voices === 3) {
+    why = 'The SID has 3 voices and each note takes one. A fourth key takes over the voice of the oldest note.';
+  } else {
+    why = 'This sound may take only ' + voices + ' of the 3 voices. For ' + (voices === 1 ? 'chords' : 'full chords') + ', let it take all 3.';
+  }
+  text($('poly-notes'), (setup.mode === 'single' ? '' : 'Part ' + (part + 1) + ': ') + (many > 1 ? 'You can play ' + many + ' notes at once' : 'You can play 1 note at a time'));
+  $('poly').classList.toggle('many', many > 1);
+  text($('poly-why'), why);
+  $('poly-chords').hidden = !chords;
+  text($('poly-chords'), chords);
+  soundLanes.forEach((lane, i) => text(lane.number, setup.mode === 'single' ? String(i + 1) : 'Part ' + (i + 1)));
+}
+
 function drawEditor() {
   if (!sound || $('sounds-screen').hidden || !fields.length) return;
   const v = sound.parts[part].values;
@@ -965,47 +1015,150 @@ function drawEditor() {
     text(why, reason);
     drawOscillator(canvas, v, i + 1);
   });
-  const each = Math.min(v.mode + 1, voices);
-  const many = v.mode ? 1 : voices;
-  text($('voices-text'), 'The SID has 3 voices. This sound may take ' + voices + ', and each note uses ' + each
-    + (each > 1 ? ' at once for a fuller tone' : '') + ', so you can play ' + (many > 1 ? many + ' notes' : '1 note') + ' at a time.');
+  showPoly(v, voices);
   drawFilter($('filter-edit'), v.filter_mode, v.cutoff / 2047, v.resonance / 15);
   $$('.step').forEach((box, i) => box.classList.toggle('off', i >= v.attack_steps));
 }
 
 const presetOf = (id) => presets.find((p) => p.id === id);
 
-const presetOption = (p) => el('option', { value: p.id }, p.name);
+// The list of sounds. Every row is built once and then only hidden, so typing in the search
+// stays quick with all slots taken.
+const MINE = 'Your sounds';
+const finding = { words: '', notes: 'all', kind: '' };
+const soundRows = new Map();  // by number: { row, pick, demo }
+let soundShown = -1;
 
-const presetGroups = () => [...new Set(presets.map((p) => p.group))];
+const presetGroups = () => [...new Set(presets.map((p) => p.group))].sort((a, b) => (b === MINE) - (a === MINE));
+const notesOf = (p) => (p.mode ? '1 note, ' + (p.mode + 1) + ' voices' : '3 notes');
 
-// The list is worked all the time, so the group is a choice of its own.
+function foundSounds() {
+  const words = finding.words.toLowerCase().split(/\s+/).filter(Boolean);
+  return presets.filter((p) => (!finding.kind || p.group === finding.kind)
+    && (finding.notes === 'all' || (finding.notes === 'chords') === !p.mode)
+    && words.every((w) => (p.name + ' ' + p.group).toLowerCase().includes(w)));
+}
+
+function buildRow(p) {
+  const pick = el('button', { className: 'pick', tabIndex: -1, onclick: () => chooseSound(p.id) },
+    el('b', {}, p.name), el('span', { className: 'kind' }, p.group), el('span', { className: p.mode ? 'notes' : 'notes many' }, notesOf(p)));
+  const demo = el('button', { className: 'key demo', tabIndex: -1, onclick: () => playDemo(p.id) }, icon('play'));
+  const row = el('li', { className: 'sound', data: { map: 'sound', sound: p.id } }, pick, demo);
+  return { row, pick, demo };
+}
+
 function fillPresets() {
+  soundRows.clear();
+  for (const p of presets) soundRows.set(p.id, buildRow(p));
+  const at = $('sound-list').scrollTop;
+  $('sound-list').replaceChildren(...[...soundRows.values()].map((r) => r.row));
+  $('sound-list').scrollTop = at;
   const groups = presetGroups();
-  $('preset-group').replaceChildren(...groups.map((g) => el('option', {}, g)));
-  $('preset').replaceChildren();
+  if (!groups.includes(finding.kind)) finding.kind = '';
+  $('kind-list').replaceChildren(...['', ...groups].map((g) => el('button', {
+    className: 'tag', 'aria-pressed': 'false', data: { kind: g },
+    onclick: () => { finding.kind = g; showFound(); },
+  }, g || 'All', g ? el('small', {}, String(presets.filter((p) => p.group === g).length)) : '')));
+  soundShown = -1;
+  showFound();
+  showDemo();
+}
+
+function showFound() {
+  const found = foundSounds();
+  const ids = new Set(found.map((p) => p.id));
+  for (const [id, r] of soundRows) r.row.hidden = !ids.has(id);
+  for (const tag of $('kind-list').children) tag.setAttribute('aria-pressed', tag.dataset.kind === finding.kind);
+  text($('kind-now'), finding.kind || 'all');
+  text($('find-count'), found.length === presets.length ? presets.length + ' sounds' : found.length + ' of ' + presets.length + ' sounds');
+  $('find-none').hidden = found.length > 0;
+  rove();
+}
+
+// One row at a time can be reached with Tab, the arrow keys go from there
+function rove(to = null) {
+  const open = [...soundRows.values()].filter((r) => !r.row.hidden);
+  const now = to || open.find((r) => r.row.contains(document.activeElement)) || open.find((r) => r.pick.getAttribute('aria-current')) || open[0];
+  for (const r of soundRows.values()) r.pick.tabIndex = r.demo.tabIndex = r === now ? 0 : -1;
+}
+
+function listKey(e) {
+  const open = [...soundRows.values()].filter((r) => !r.row.hidden);
+  const at = open.findIndex((r) => r.row.contains(e.target));
+  const last = open.length - 1;
+  const to = { ArrowDown: at + 1, ArrowUp: at - 1, PageDown: Math.min(at + 8, last), PageUp: Math.max(at - 8, 0), Home: 0, End: last }[e.key];
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    e.preventDefault();
+    open[at]?.[e.key === 'ArrowLeft' ? 'pick' : 'demo'].focus();
+  } else if (to !== undefined) {
+    e.preventDefault();
+    if (to < 0) $('find').focus();
+    if (!open[to]) return;
+    rove(open[to]);
+    open[to][e.target.classList.contains('demo') ? 'demo' : 'pick'].focus();
+  }
 }
 
 function showPreset(id) {
-  const preset = presetOf(id);
-  const group = preset ? preset.group : $('preset-group').value;
-  const list = presets.filter((p) => p.group === group);
-  const select = $('preset');
-  if (select.options.length !== list.length || list.some((p, i) => p.id !== Number(select.options[i].value))) {
-    select.replaceChildren(...list.map(presetOption));
+  if (id === soundShown) return;
+  soundRows.get(soundShown)?.pick.removeAttribute('aria-current');
+  soundShown = id;
+  const now = soundRows.get(id);
+  if (!now) return;
+  now.pick.setAttribute('aria-current', 'true');
+  rove();
+  // Only the list moves, not the page
+  const list = $('sound-list');
+  const top = now.row.offsetTop - list.offsetTop;
+  if (top < list.scrollTop || top + now.row.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = top - list.clientHeight / 3;
+}
+
+function openBrowser(open) {
+  $('browser').classList.toggle('open', open);
+  $('browse').setAttribute('aria-expanded', open);
+  text($('browse'), open ? 'Close the list' : 'Browse sounds');
+  if (open) {
+    soundShown = -1;  // it could not be scrolled while it was hidden
+    showPreset(sound.parts[part].preset);
   }
-  $('preset-group').value = group;
-  select.value = id;
+}
+
+// The one that is loaded already stays as it is
+function chooseSound(id) {
+  if (sound.parts[part].preset !== id || sound.parts[part].edited) loadPreset(id);
+}
+
+// The board plays it. Nothing on this page or in the sound that is loaded changes.
+function playDemo(id) {
+  releaseAll();
+  act('/api/sound', state.sound.demo === id ? { do: 'quiet' } : { do: 'demo', preset: id, page: me });
+}
+
+
+function showDemo() {
+  const id = state ? state.sound.demo : -1;
+  for (const [n, r] of soundRows) {
+    const on = n === id;
+    const label = (on ? 'Stop the demo of ' : 'Demo of ') + presetOf(n).name;
+    if (r.demo.getAttribute('aria-label') === label) continue;
+    r.demo.setAttribute('aria-label', label);
+    r.demo.title = label;
+    r.demo.replaceChildren(icon(on ? 'stop' : 'play'));
+    r.demo.setAttribute('aria-pressed', on);
+  }
+  text($('demo-now'), id >= 0 ? 'Demo: ' + (presetOf(id)?.name || '') : '');
+  $('demo-stop').hidden = id < 0;
 }
 
 function showPatch() {
   const p = sound.parts[part];
   const preset = presetOf(p.preset);
   showPreset(p.preset);
-  text($('patch-state'), p.edited ? 'Changed and not saved yet' : preset && !preset.saved ? 'Built-in sound' : 'Saved');
+  text($('sound-name'), preset ? preset.name : p.values.name);
+  text($('patch-state'), (preset ? preset.group + '. ' : '') + (p.edited ? 'Changed and not saved yet' : preset && !preset.saved ? 'Built-in sound' : 'Saved'));
   $('patch-problem').hidden = !p.problem;
   text($('patch-problem'), p.problem || '');
-  $('p-save').disabled = !p.edited;
+  $('p-save').disabled = $('p-undo').disabled = !p.edited;
   $('p-rename').disabled = !preset || !preset.saved;
   $('p-delete').disabled = !preset || !preset.saved;
 }
@@ -1027,6 +1180,7 @@ function showSound() {
   $('split-3').value = setup.split[1];
   $('part-channel').value = setup.channels[part];
   $('part-transpose').value = setup.transpose[part];
+  text($('browse-title'), single ? 'Choose a sound' : 'Choose a sound for part ' + (part + 1));
   const tabs = $('part-tabs');
   tabs.hidden = single;
   const hadFocus = tabs.contains(document.activeElement);
@@ -1036,7 +1190,7 @@ function showSound() {
     const tab = el('button', {
       role: 'tab', 'aria-selected': String(i === part), 'aria-controls': 'editor', tabIndex: i === part ? 0 : -1,
       onclick: () => choosePart(i),
-    }, 'Part ' + (i + 1) + (setup.on[i] ? '' : ', off'), el('small', {}, preset ? preset.name : p.values.name));
+    }, 'Part ' + (i + 1) + (setup.on[i] ? ', 1 note' : ', off'), el('small', {}, preset ? preset.name : p.values.name));
     tab.style.setProperty('--c', 'var(--v' + (i + 1) + ')');
     return tab;
   })));
@@ -1053,10 +1207,13 @@ function choosePart(i) {
   showSound();
 }
 
+// Through the sounds that the search and the filters leave
 function stepPreset(step) {
-  const now = presets.findIndex((p) => p.id === sound.parts[part].preset);
-  const next = presets[(now + step + presets.length) % presets.length];
-  loadPreset(next.id);
+  const list = foundSounds();
+  if (!list.length) return;
+  const now = list.findIndex((p) => p.id === sound.parts[part].preset);
+  const next = now < 0 ? (step > 0 ? 0 : list.length - 1) : (now + step + list.length) % list.length;
+  loadPreset(list[next].id);
 }
 
 async function loadPreset(id) {
@@ -1105,8 +1262,29 @@ async function importSound(file) {
 }
 
 function buildSounds() {
-  $('preset').addEventListener('change', () => loadPreset(Number($('preset').value)));
-  $('preset-group').addEventListener('change', () => loadPreset(presets.find((p) => p.group === $('preset-group').value).id));
+  $('find').addEventListener('input', () => { finding.words = $('find').value; showFound(); });
+  $('find').addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'Enter') return;
+    e.preventDefault();
+    const first = [...soundRows.values()].find((r) => !r.row.hidden);
+    if (!first) return;
+    rove(first);
+    first.pick.focus();
+  });
+  $('find-notes').addEventListener('change', (e) => { finding.notes = e.target.value; showFound(); });
+  $('find-clear').addEventListener('click', () => {
+    Object.assign(finding, { words: '', notes: 'all', kind: '' });
+    $('find').value = '';
+    $('find-notes').querySelector('input').checked = true;
+    showFound();
+    $('find').focus();
+  });
+  $('kinds').open = innerHeight >= 900 || innerWidth <= 1080;
+  $('sound-list').addEventListener('keydown', listKey);
+  $('browse').addEventListener('click', () => openBrowser(!$('browser').classList.contains('open')));
+  $('demo-stop').addEventListener('click', () => act('/api/sound', { do: 'quiet' }));
+  $('poly-chords').addEventListener('click', () => soundAction('setup', { mode: 'single', voices: 3 }));
+  $('p-undo').addEventListener('click', () => loadPreset(sound.parts[part].preset));
   $('preset-prev').addEventListener('click', () => stepPreset(-1));
   $('preset-next').addEventListener('click', () => stepPreset(1));
   $('p-save').addEventListener('click', () => savePreset(false));
@@ -1576,7 +1754,10 @@ function mapTarget(box) {
   const [target, name = ''] = box.dataset.map.split(' ');
   const m = { target, name, part: 0, sound: -1 };
   if (targets.find((t) => t.name === target)?.part) m.part = part;
-  if (target === 'sound') Object.assign(m, { sound: Number($('preset').value), name: presetOf(Number($('preset').value))?.name || '' });
+  if (target === 'sound') {
+    m.sound = Number(box.dataset.sound ?? sound?.parts[part].preset ?? -1);
+    m.name = presetOf(m.sound)?.name || '';
+  }
   return m;
 }
 
@@ -1953,7 +2134,8 @@ function showScreen() {
 }
 
 async function start() {
-  buildLanes();
+  buildLanes($('lanes'), lanes);
+  buildLanes($('sound-lanes'), soundLanes);
   buildSettings();
   buildLibrary();
   buildSounds();

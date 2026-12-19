@@ -334,7 +334,7 @@ std::string state_json()
     j.obj("library").flag("ok", !storage::failed()).flag("ready", library::ready());
     j.num("count", library::count()).num("serial", library::serial());
     j.num("total", total).num("used", used).end_obj();
-    j.obj("sound").num("presets", sound::presets_serial()).end_obj();
+    j.obj("sound").num("presets", sound::presets_serial()).num("demo", sound::playing_demo()).end_obj();
     j.obj("system").str("version", esp_app_get_description()->version);
     j.num("uptime", esp_timer_get_time() / 1000000);
     j.num("heap", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
@@ -358,6 +358,7 @@ int sender(const Page &p) { return 1 + static_cast<int>(&p - g_page); }
 void forget_page(Page &p)
 {
     midi::release(sender(p));  // keys it still held would sound for ever
+    sound::page_closed(sender(p));
     p = Page();
     g_last_request = esp_timer_get_time();  // in use until now
     g_pages--;
@@ -841,19 +842,24 @@ const char *change_settings(const cJSON *body)
     return nullptr;
 }
 
-const char *change_midi(const cJSON *body)
+// The open page a request says it comes from, or kNobody
+int page_of(const cJSON *body)
 {
-    if (!midi::takes(text(body, "do"))) {
-        return profiles::action(body);
-    }
     int id, page = midi::kNobody;
     if (number(body, "page", 1, INT32_MAX, id)) {
         for (const Page &p : g_page) {
             page = p.fd >= 0 && p.id == id ? sender(p) : page;
         }
     }
-    return midi::action(body, page);
+    return page;
 }
+
+const char *change_midi(const cJSON *body)
+{
+    return midi::takes(text(body, "do")) ? midi::action(body, page_of(body)) : profiles::action(body);
+}
+
+const char *change_sound(const cJSON *body) { return sound::action(body, page_of(body)); }
 
 const char *change_wifi(const cJSON *body)
 {
@@ -976,7 +982,7 @@ const Route kRoutes[] = {
     {"/api/tunes/edit", HTTP_POST, nullptr, edit_tunes},
     {"/api/player", HTTP_POST, nullptr, control_player},
     {"/api/settings", HTTP_POST, nullptr, change_settings},
-    {"/api/sound", HTTP_POST, nullptr, sound::action},
+    {"/api/sound", HTTP_POST, nullptr, change_sound},
     {"/api/midi", HTTP_POST, nullptr, change_midi},
     {"/api/wifi", HTTP_POST, nullptr, change_wifi},
     {"/*", HTTP_GET, get_file, nullptr},  // last, it matches everything

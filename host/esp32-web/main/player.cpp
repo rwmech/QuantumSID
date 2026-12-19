@@ -27,6 +27,7 @@
 #include "qsid_crc.h"
 #include "qsid_protocol.h"
 #include "settings.h"
+#include "sound.h"
 
 namespace player {
 namespace {
@@ -120,6 +121,7 @@ Load upload(uint32_t size, int &result)
 bool start_song(uint16_t song)
 {
     const uint8_t n = song > 255 ? 0 : song;
+    sound::stop_demo();  // its next note would stop the tune again
     const int r = modlink::command(qsid::CMD_PLAY, &n, 1);
     if (r != modlink::kOk) {
         set(State::Stopped, modlink::result_text(r));
@@ -332,6 +334,7 @@ void handle(const Message &m)
         }
         break;
     case Cmd::Demo: {
+        sound::stop_demo();
         const int r = modlink::command(qsid::CMD_PLAY_DEMO, nullptr, 0);
         if (r == modlink::kOk) {
             {

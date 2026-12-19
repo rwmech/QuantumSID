@@ -97,7 +97,7 @@ Instrument:
 - Vibrato depth, rate and delay. Glide time. Arpeggio pattern and rate. A short attack table (up to 8 steps of waveform and pitch offset) for drums and SID-style hits.
 - Key speed: how much quieter and how much darker a soft key sounds, 0 for not at all.
 
-After power-up the first 104 slots hold the factory sounds, and the others a plain saw.
+After power-up the first 112 slots hold the factory sounds, and the others a plain saw.
 
 Parts let three instruments play at once. There are 3 parts. Each has: enabled, SID index, MIDI channel (0 for any), instrument slot, voices it may use (bit mask), lowest and highest key, transpose. After power-up only the first part is on, with all 3 voices and slot 0.
 
