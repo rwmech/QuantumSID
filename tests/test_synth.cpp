@@ -251,6 +251,34 @@ TEST(synth_steals_the_right_voice) {
   down(62);
   CHECK(voice_at(62) >= 0 && voice_at(62) != fading);
 
+  // A note that only the pedal holds goes before a key that is down, even if
+  // that is older, and after a note that fades.
+  start(sound);
+  control(64, 127);
+  for (int key : {60, 62, 64}) {
+    down(key);
+    run(5);
+  }
+  const int pedal_only = voice_at(62);
+  up(62);
+  down(67);
+  run(5);
+  CHECK_EQ(voice_at(67), pedal_only);
+  CHECK(voice_at(60) >= 0 && voice_at(64) >= 0);
+  start(sound);
+  for (int key : {60, 62, 64}) {
+    down(key);
+    run(5);
+  }
+  const int fades = voice_at(64);
+  up(64);
+  control(64, 127);
+  up(60);
+  down(67);
+  run(5);
+  CHECK_EQ(voice_at(67), fades);
+  CHECK(voice_at(60) >= 0);
+
   // Voices the part may not use stay out of it.
   start(sound, 6);
   for (int key : {60, 62, 64, 65}) {
@@ -294,6 +322,94 @@ TEST(synth_one_voice_returns_to_the_key_before) {
     run(5);
     CHECK_EQ(gates(), 0);
   }
+}
+
+TEST(synth_notes_keep_the_rule_of_their_sound) {
+  // Three notes of a poly sound, then a stack is chosen: a key that goes up
+  // ends its own note, and no voice moves to another key.
+  start(plain());
+  synth.write_instrument(1, plain(MODE_STACK3));
+  synth.write_instrument(2, plain(MODE_STACK2));
+  synth.write_instrument(3, plain(MODE_POLY));
+  for (int pedal : {0, 1}) {
+    midi(0xC0, 0, 0);
+    for (int key : {60, 64, 67}) down(key);
+    run(5);
+    midi(0xC0, 1, 0);
+    if (pedal != 0) control(64, 127);
+    up(60);
+    control(64, 0);
+    run(5);
+    CHECK_EQ(gates(), 2);
+    CHECK(voice_at(64) >= 0 && voice_at(67) >= 0);
+    up(67);
+    run(5);
+    CHECK_EQ(gates(), 1);
+    up(64);
+    run(60);
+    CHECK_EQ(gates(), 0);
+  }
+
+  // A stack, then a poly note: the stack goes back to its older key, not to the
+  // one that another voice plays.
+  midi(0xC0, 2, 0);
+  down(48);
+  down(52);
+  midi(0xC0, 3, 0);
+  down(72);
+  run(5);
+  CHECK_EQ(gates(), 3);
+  const int poly = voice_at(72);
+  up(52);
+  run(5);
+  CHECK_EQ(gates(), 3);
+  int low = 0;
+  for (int v = 0; v < 3; v++) low += fabs(pitch(v) - 48) < 0.1;
+  CHECK_EQ(low, 2);
+  CHECK_EQ(voice_at(72), poly);
+  up(48);  // and now there is no key left for it
+  run(5);
+  CHECK_EQ(gates(), 1);
+}
+
+TEST(synth_raised_sustain_is_heard) {
+  Instrument sound = plain();
+  sound.osc[0].sustain = 8;
+  sound.osc[0].decay = 3;
+  start(sound);
+  down(60);
+  run(300);
+  const int v = voice_at(60);
+  CHECK_EQ(envelope(v), 8 * 17);
+  // In one step, and as a slider sends it.
+  sound.osc[0].sustain = 12;
+  synth.write_instrument(0, sound);
+  int lowest = 255;
+  run(300, [&] { lowest = envelope(v) < lowest ? envelope(v) : lowest; });
+  CHECK(lowest >= 8 * 17);
+  CHECK_EQ(envelope(v), 12 * 17);
+  for (int sustain = 13; sustain < 16; sustain++) {
+    sound.osc[0].sustain = static_cast<uint8_t>(sustain);
+    synth.write_instrument(0, sound);
+    run(7);
+  }
+  run(300);
+  CHECK_EQ(envelope(v), 255);
+  CHECK(gate(v));
+  // Down is what the SID does by itself.
+  sound.osc[0].sustain = 4;
+  synth.write_instrument(0, sound);
+  run(1000);
+  CHECK_EQ(envelope(v), 4 * 17);
+  // A note that fades stays a note that fades.
+  sound.osc[0].release = 9;
+  synth.write_instrument(0, sound);
+  up(60);
+  run(50);
+  sound.osc[0].sustain = 15;
+  synth.write_instrument(0, sound);
+  run(1500);
+  CHECK(!synth.sounding());
 }
 
 TEST(synth_envelope_times) {
@@ -726,6 +842,156 @@ TEST(synth_filter_controls) {
   CHECK_NEAR(high, 600 + 409, 12);
 }
 
+TEST(synth_velocity_loudness) {
+  Instrument sound = plain();
+  sound.velocity_loudness = 100;
+  start(sound);
+  // Full at 127, and every velocity is louder than the one before.
+  int before = 0;
+  for (int velocity = 1; velocity < 128; velocity++) {
+    start(sound);
+    midi(0x90, 60, velocity);
+    const int gain = chips[0].voice_gain(voice_at(60));
+    CHECK(gain > before);
+    before = gain;
+  }
+  CHECK_EQ(before, int(SidChip::kFullGain));
+  start(sound);
+  midi(0x90, 60, 1);
+  midi(0x90, 64, 64);
+  midi(0x90, 67, 100);
+  const double soft = chips[0].voice_gain(voice_at(60));
+  const double half = chips[0].voice_gain(voice_at(64));
+  const double firm = chips[0].voice_gain(voice_at(67));
+  CHECK_NEAR(20 * log10(soft / SidChip::kFullGain), -30, 0.5);
+  CHECK_NEAR(20 * log10(half / SidChip::kFullGain), -11, 0.5);
+  CHECK_NEAR(20 * log10(firm / SidChip::kFullGain), -4, 0.5);
+
+  // Half the amount is half the decibels, and 0 is none.
+  sound.velocity_loudness = 50;
+  start(sound);
+  midi(0x90, 60, 1);
+  CHECK_NEAR(20 * log10(chips[0].voice_gain(voice_at(60)) /
+                        double(SidChip::kFullGain)), -15, 0.5);
+  sound.velocity_loudness = 0;
+  synth.write_instrument(0, sound);
+  run(20);
+  CHECK_EQ(chips[0].voice_gain(voice_at(60)), int(SidChip::kFullGain));
+
+  // A voice that has faded out is an ordinary SID voice again.
+  sound.velocity_loudness = 100;
+  start(sound);
+  midi(0x90, 60, 1);
+  const int v = voice_at(60);
+  up(60);
+  run(200);
+  CHECK(!synth.sounding());
+  CHECK_EQ(chips[0].voice_gain(v), int(SidChip::kFullGain));
+}
+
+TEST(synth_velocity_moves_in_small_steps) {
+  // A soft note takes over a loud voice, and then the other way round.
+  Instrument sound = plain();
+  sound.velocity_loudness = 100;
+  start(sound, 1);
+  midi(0x90, 60, 127);
+  run(50);
+  for (int velocity : {1, 127}) {
+    const int from = chips[0].voice_gain(0);
+    midi(0x90, 62, velocity);
+    CHECK_EQ(chips[0].voice_gain(0), from);
+    int last = from;
+    int biggest = 0;
+    run(8, [&] {
+      const int gain = chips[0].voice_gain(0);
+      if (abs(gain - last) > biggest) biggest = abs(gain - last);
+      last = gain;
+    });
+    CHECK(biggest > 0);
+    CHECK(biggest <= SidChip::kFullGain / 100);
+    CHECK_EQ(last, velocity == 1 ? 64 : int(SidChip::kFullGain));
+  }
+}
+
+TEST(synth_velocity_brightness) {
+  Instrument sound = plain();
+  sound.filter_mode = FILTER_LOW;
+  sound.cutoff = 1600;
+  sound.osc[0].filter = 1;
+  sound.velocity_brightness = 100;
+  start(sound);
+  midi(0x90, 48, 127);
+  CHECK_EQ(cutoff(), 1600);
+  // The latest note decides, also while the others are still held, and keeps
+  // its cutoff while it fades.
+  midi(0x90, 52, 1);
+  run(5);
+  CHECK_EQ(cutoff(), 200);
+  up(52);
+  run(1);
+  CHECK_EQ(cutoff(), 200);
+  midi(0x90, 55, 64);
+  run(5);
+  CHECK_EQ(cutoff(), 566);
+
+  // A note that does not go through the filter leaves it alone.
+  Instrument open = plain();
+  open.velocity_brightness = 100;
+  synth.write_instrument(1, open);
+  midi(0xC0, 1, 0);
+  midi(0x90, 72, 127);
+  run(5);
+  CHECK_EQ(cutoff(), 566);
+
+  // Half the amount is half the octaves, and 0 is none.
+  sound.velocity_brightness = 50;
+  start(sound);
+  midi(0x90, 48, 1);
+  CHECK_EQ(cutoff(), 566);
+  sound.velocity_brightness = 0;
+  start(sound);
+  midi(0x90, 48, 1);
+  CHECK_EQ(cutoff(), 1600);
+}
+
+TEST(synth_velocity_belongs_to_the_key) {
+  // A stack has one velocity, and goes back to that of the older key.
+  Instrument sound = plain(MODE_STACK3);
+  sound.filter_mode = FILTER_LOW;
+  sound.cutoff = 1600;
+  for (Oscillator &osc : sound.osc) osc.filter = 1;
+  sound.velocity_loudness = sound.velocity_brightness = 100;
+  for (int glide : {0, 2}) {
+    sound.glide = static_cast<uint8_t>(glide);
+    start(sound);
+    midi(0x90, 48, 1);
+    for (int v = 0; v < 3; v++) CHECK_EQ(chips[0].voice_gain(v), 64);
+    CHECK_EQ(cutoff(), 200);
+    midi(0x90, 60, 127);
+    run(40);
+    for (int v = 0; v < 3; v++) {
+      CHECK_EQ(chips[0].voice_gain(v), int(SidChip::kFullGain));
+    }
+    CHECK_EQ(cutoff(), 1600);
+    up(60);
+    run(40);
+    CHECK_EQ(gates(), 3);
+    for (int v = 0; v < 3; v++) CHECK_EQ(chips[0].voice_gain(v), 64);
+    CHECK_EQ(cutoff(), 200);
+  }
+  // The same when the pedal lets go of the younger key.
+  start(sound);
+  midi(0x90, 48, 1);
+  control(64, 127);
+  midi(0x90, 60, 127);
+  up(60);
+  run(40);
+  CHECK_EQ(chips[0].voice_gain(0), int(SidChip::kFullGain));
+  control(64, 0);
+  run(40);
+  CHECK_EQ(chips[0].voice_gain(0), 64);
+}
+
 TEST(synth_shares_the_filter) {
   Instrument low = plain();
   low.osc[0].filter = 1;
@@ -885,6 +1151,29 @@ TEST(synth_all_off) {
   run(40);
   CHECK(!synth.sounding());
   for (int v = 0; v < 3; v++) CHECK_EQ(envelope(v), 0);
+
+  // Hosts send both, and the second must not undo the first.
+  down(60);
+  run(20);
+  control(120, 0);
+  control(123, 0);
+  run(40);
+  CHECK(!synth.sounding());
+
+  // The tail of a part that has just been switched off.
+  down(60);
+  run(20);
+  Part off = part_with(0, 7);
+  off.enabled = 0;
+  synth.write_part(0, off);
+  run(50);
+  CHECK(synth.sounding());
+  control(120, 0);
+  run(40);
+  CHECK(!synth.sounding());
+  down(60);
+  run(5);
+  CHECK(!synth.sounding());
 }
 
 TEST(synth_ignores_odd_midi) {

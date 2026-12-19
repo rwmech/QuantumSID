@@ -60,6 +60,8 @@ TEST(demo_tune_plays) {
     frames.push_back(now);
   }
 
+  CHECK_EQ(player.c64().work().rounded, 0);
+
   // It loops, note for note. A voice that rests may keep any pitch.
   for (int i = 2 * kPattern + 20; i < 4 * kPattern - 20; i++) {
     const Frame &a = frames[size_t(i)];

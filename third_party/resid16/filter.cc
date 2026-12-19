@@ -17,6 +17,10 @@
 //  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 //  ---------------------------------------------------------------------------
 
+// Changed for QuantumSID by Robert Mech, 2026-12-19: no pico-sdk include, one broken function switched off, the
+// cutoff limit of clock(delta_t), and the new state words.
+// Each change is marked QuantumSID, see README.md.
+
 #define __FILTER_CC__
 #include "filter.h"
 
@@ -155,6 +159,7 @@ Filter::Filter()
 
   // State of filter.
   Vhp = 0;
+  Vi_1 = Vi_2 = 0;
   Vbp = 0;
   Vlp = 0;
   Vnf = 0;
@@ -332,6 +337,7 @@ void Filter::reset()
 
   // State of filter.
   Vhp = 0;
+  Vi_1 = Vi_2 = 0;
   Vbp = 0;
   Vlp = 0;
   Vnf = 0;

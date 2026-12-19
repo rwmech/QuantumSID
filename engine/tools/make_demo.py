@@ -6,7 +6,7 @@ Description: Builds the demo tune: assembles demo_player.asm, adds the song
   is original. It shows a filter sweep, pulse width modulation, an arpeggio and
   drums that share one voice with the chords.
 Status: complete
-Required libraries: none (Python 3.8 or newer)
+Required libraries: none (Python 3.7 or newer)
 Usage: python3 engine/tools/make_demo.py [--sid demo.sid]
 
 Copyright (C) 2026 Robert Mech
@@ -434,7 +434,9 @@ def main():
         pathlib.Path(args.sid).write_bytes(tune)
     lines = ["    " + " ".join(f"0x{b:02X}," for b in tune[i:i + 12])
              for i in range(0, len(tune), 12)]
-    OUTPUT.write_text(HEADER % "\n".join(lines), encoding="utf-8", newline="\n")
+    # Bytes, because write_text() turns \n into \r\n on Windows, and can be told
+    # not to only since Python 3.10.
+    OUTPUT.write_bytes((HEADER % "\n".join(lines)).encode("utf-8"))
     seconds = len(SONG) * ROWS * SPEED / 50
     print(f"{len(tune)} bytes, {seconds:.0f} seconds before it loops")
 

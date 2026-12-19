@@ -13,6 +13,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "file_fault.h"
 namespace qsid {
 
 enum TuneClock : uint8_t {
@@ -50,9 +51,12 @@ struct Tune {
   }
 };
 
-// Returns false, and leaves `out` alone, if the file is not a tune this player
-// can run. `out` keeps pointing into `file`.
-bool parse_tune(const uint8_t *file, size_t size, Tune &out);
+// FILE_OK, or why this player cannot run the file. Then `out` is left alone.
+// `out` keeps pointing into `file`.
+FileFault check_tune(const uint8_t *file, size_t size, Tune &out);
+inline bool parse_tune(const uint8_t *file, size_t size, Tune &out) {
+  return check_tune(file, size, out) == FILE_OK;
+}
 
 }  // namespace qsid
 

@@ -17,6 +17,9 @@
 //  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 //  ---------------------------------------------------------------------------
 
+// Changed for QuantumSID by Robert Mech, 2026-12-19: a gain for each voice, and the DC offset has a name.
+// Each change is marked QuantumSID, see README.md.
+
 // please note that modifications have been made to this source code 
 // for the use in the SIDKick pico firmware!
 
@@ -29,6 +32,7 @@
 Voice::Voice()
 {
     set_chip_model( MOS6581 );
+    gain = 1 << VOICE_GAIN_BITS; // QuantumSID
 }
 
 // ----------------------------------------------------------------------------
@@ -90,7 +94,7 @@ void Voice::set_chip_model( chip_model model )
         // * The "zero" level rides at approximately 5.0V.
         //
         wave_zero = 0x380;
-        voice_DC = 0x800 * 0xff;
+        voice_DC = VOICE_OFFSET_6581; // QuantumSID: was the number itself
     } else {
         // No DC offsets in the MOS8580.
         wave_zero = 0x800;

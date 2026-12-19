@@ -17,6 +17,10 @@
 //  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 //  ---------------------------------------------------------------------------
 
+// Changed for QuantumSID by Robert Mech, 2026-12-19: the order and the input of the steps in clock(delta_t), and
+// the distortion path is skipped when it does nothing.
+// Each change is marked QuantumSID, see README.md.
+
 #ifndef __FILTER_H__
 #define __FILTER_H__
 
@@ -188,6 +192,8 @@ protected:
   sound_sample Vlp; // lowpass
   sound_sample Vnf; // not filtered
 
+  // QuantumSID: the filter's input at the last two calls of clock(delta_t).
+  sound_sample Vi_1, Vi_2;
   // Cutoff frequency, resonance.
   sound_sample w0, w0_ceil_1, w0_ceil_dt;
   sound_sample _1024_div_Q;
@@ -462,6 +468,13 @@ void Filter::clock(cycle_count delta_t,
   Vi >>= 7;
   Vnf >>= 7;
 
+  // QuantumSID: the input of the steps between the last sample and this one is
+  // (9*Vi + 9*Vi_1 - 2*Vi_2)/16, the middle of a curve through three samples.
+  // Upstream used Vi for them, which is too early and bends the high pass.
+  const sound_sample Vi_half = (Vi + Vi_1) >> 1;
+  const sound_sample Vi_between = Vi_half + ((Vi_half - Vi_2) >> 3);
+  Vi_2 = Vi_1;
+  Vi_1 = Vi;
   // Maximum delta cycles for the filter to work satisfactorily under current
   // cutoff frequency and resonance constraints is approximately 8.
   cycle_count delta_t_flt = 8;
@@ -569,9 +582,8 @@ void Filter::clock(cycle_count delta_t,
     Vbp -= (w0_delta_t*Vhp >> 14);
     Vlp -= (w0_delta_t*Vbp >> 14);
 #endif
-    Vhp = (Vbp*_1024_div_Q >> 10) - Vlp - Vi;
-
     delta_t -= delta_t_flt;
+    Vhp = (Vbp*_1024_div_Q >> 10) - Vlp - (delta_t ? Vi_between : Vi);
   }
 }
 
