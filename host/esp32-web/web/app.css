@@ -49,6 +49,11 @@ body {
   font-variant-numeric: tabular-nums;
 }
 [hidden] { display: none !important; }
+/* Paint thrown at the top right corner. Stays put while the page scrolls. */
+.splat { position: fixed; top: 0; right: 0; z-index: -1; width: clamp(400px, 50vw, 780px); shape-rendering: auto; fill: #a2306c; opacity: .3; }
+.splat path:nth-child(2) { fill: #c2631d; }
+.splat path:nth-child(3) { fill: #a0841a; }
+.splat path:nth-child(4) { fill: #157f88; }
 svg { shape-rendering: crispEdges; fill: currentColor; }
 .sprites { position: absolute; width: 0; height: 0; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -99,7 +104,7 @@ main { flex: 1; outline: none; }
 .key.strong { background-color: var(--strong); border-color: var(--strong-edge); color: var(--value); }
 .key:active, .key.lit, .key[aria-pressed="true"] { background-color: var(--accent); border-color: var(--lit-edge); color: var(--on-accent); box-shadow: var(--lit-glow); }
 .key.strong:hover { filter: brightness(1.12); }
-.key:disabled { opacity: .42; cursor: default; background: none; border-color: var(--edge); color: var(--text); filter: none; box-shadow: none; }
+.key:disabled { cursor: default; background: var(--well); border-color: var(--line); color: #766c62; filter: none; box-shadow: none; }
 .key svg { width: 24px; height: 18px; }
 input[type="text"], input[type="search"], input[type="password"], select {
   min-height: 36px; padding: 4px 10px; border: 1px solid var(--edge); border-radius: var(--radius);
