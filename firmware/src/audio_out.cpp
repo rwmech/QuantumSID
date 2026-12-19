@@ -1,7 +1,7 @@
 // audio_out.cpp
 // I2S output to the MAX98357A through PIO and DMA. Modelled on pico_audio_i2s in
 // pico-extras (BSD-3-Clause, Raspberry Pi (Trading) Ltd.).
-// Status: complete, not yet run on hardware
+// Status: complete, first run on hardware 2026-12-19
 // Required libraries: pico-sdk 2.1.1 (hardware_pio, hardware_dma, hardware_irq)
 // Copyright (C) 2026 Robert Mech
 // SPDX-License-Identifier: GPL-3.0-or-later

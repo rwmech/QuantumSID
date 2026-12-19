@@ -1,7 +1,7 @@
 /*
  * link.h
  * Description: UART link to the sound module, protocol 1 (docs/protocol.md)
- * Status: complete, not yet run against a module
+ * Status: complete, first run against a module 2026-12-19
  * Required: ESP-IDF 5.4 (esp_driver_uart), common/ frame codec
  *
  * Copyright (C) 2026 Robert Mech

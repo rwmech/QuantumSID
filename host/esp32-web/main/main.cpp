@@ -1,7 +1,7 @@
 /*
  * main.cpp
  * Description: starts every part of the web player and MIDI host, then does the slow chores
- * Status: complete, not yet run on hardware
+ * Status: complete, first run on hardware 2026-12-19
  * Required: ESP-IDF 5.4
  *
  * The order matters. The keyboard works before Wi-Fi and the tune storage are up, and the

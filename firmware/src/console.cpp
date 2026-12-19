@@ -1,6 +1,6 @@
 // console.cpp
 // USB serial console, see console.h.
-// Status: complete, not yet run on hardware
+// Status: complete, first run on hardware 2026-12-19
 // Required libraries: pico-sdk 2.1.1 (pico_stdio_usb, pico_bootrom), TinyUSB
 // Copyright (C) 2026 Robert Mech
 // SPDX-License-Identifier: GPL-3.0-or-later

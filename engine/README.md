@@ -35,7 +35,7 @@ Cortex-M33, GCC 14.2, `-O2`, with `common/` and reSID:
 
 ## Cost
 
-Not measured on a board yet. The limit is 4 ms for one call to `command()` or `render()`. On a PC, with the time for one sample of the demo tune as the unit:
+On a board only silence and the demo tune have been timed: 27% and 31% of the time there is, see [the firmware](../firmware/README.md). The limit is 4 ms for one call to `command()` or `render()`. On a PC, with the time for one sample of the demo tune as the unit:
 
 - The slowest of the 104 factory sounds with three notes held: 1.3 for each sample, average against average. That is the Reed Organ at keys 72, 76 and 79. Organ and Church Organ are within 2 percent of it, and the order can differ on a board.
 - The first samples of a tune, while the C64 memory is built: 0.2.

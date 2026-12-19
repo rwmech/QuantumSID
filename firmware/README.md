@@ -4,7 +4,7 @@ The RP2350 image: SID engine, .sid player, I2S output, UART link to the ESP32, U
 
 Copyright (C) 2026 Robert Mech. Licensed GPL-3.0-or-later, see `../LICENSE`.
 
-Status: builds with the real sound engine from `engine/`. Not yet run on hardware.
+Status: builds with the real sound engine from `engine/`. First run on a board on 2026-12-19: the test tone and the demo tune were heard. What was measured, and what is still untested, is under "Measured on a board".
 
 ## Build
 
@@ -50,7 +50,7 @@ Everything runs from RAM by default: code, waveform tables and filter curves are
 
 - RAM is the default because the sound has to be right first. The engine reads a waveform table for every voice and sample, and the 32 KB of tables plus the code do not fit the 16 KB flash cache. A cache miss costs a varying amount of time, and writing to flash later on would stop the sound.
 - 62 KB of RAM is left. If that gets tight, move the 80 KB of 6581 filter curves back to flash first: they are read only when the curve changes.
-- Nobody has timed the two on a board yet. `status` says which one is running, next to its render times.
+- The two have not been compared on a board yet. `status` says which one is running, next to its render times.
 
 ### Tests
 
@@ -78,7 +78,7 @@ Then go down this list. Stop at the first line that does not match.
 | `chip 6581`, then `sweep` | dim blue | a low buzz that opens up for 4 s and closes for 4 s, with no steps and no point where it gets stuck | keep the `status` output and say at which second it went wrong |
 | `chip 8580`, then `sweep` | dim blue | the same, cleaner and more even | as above |
 | `chip auto`, then `demo` | moving green, blue and amber | the demo tune, 54 s and then on from its third part | look at `underruns` and `render` in `status` |
-| `vol 128`, `vol 64` while it plays | moving | louder, quieter, without a click | a harsh sound only when loud: the USB supply is too weak |
+| `vol 64`, `vol 180` while it plays | moving | quieter, loud again, without a click | a harsh sound only when loud: the USB supply is too weak |
 | `status` after a minute of `demo` | moving | no gaps | see the numbers below |
 
 Then test the crash handling. Start `demo` before each line of the table: the board is silent after a restart, and without a tune the test would not show that the sound stops. The sound stops at once, the LED turns red for about a second, and the board restarts with a red LED for 5 seconds and without the two notes. USB drops out, so open the port again. Wait ten seconds between two tests: after three bad starts in a row the sound stays off until you unplug the board.
@@ -92,7 +92,7 @@ Then test the crash handling. Start `demo` before each line of the table: the bo
 
 A buzz that goes on during any of these is a fault. Please note which one it was.
 
-Last, read off the timing, which nobody has measured yet. Keep the `render` line of `status` from each run:
+Last, read off the timing. Only about 20 seconds of the demo have been measured so far. Keep the `render` line of `status` from each run:
 
 - The demo: `demo`, `status reset`, wait a minute, `status`.
 - The costliest sound, Reed Organ, with three notes held: `play reed organ c4` to choose it, then `on 72`, `on 76`, `on 79`, `status reset`, wait a minute, `status`, `stop`.
@@ -100,12 +100,27 @@ Last, read off the timing, which nobody has measured yet. Keep the `render` line
 
 On a PC the worst tune that could be made costs twice as much as the demo, and Reed Organ with three notes 1.3 times as much. So the demo should stay below 50% on average, and Reed Organ below 65%. If Reed Organ costs much more than 1.3 times the demo, the board does not behave like the PC: then time `organ` and `church organ` the same way.
 
+### Measured on a board
+
+On 2026-12-19, one RP2350-Zero with the image of commit bcca9d9, next to an ESP32-S3 with that of cd0f7f4:
+
+- Start: USB comes up, "normal start", 150 MHz, flash 4096 KB, ID 856016.
+- Sample rate 44101.43 Hz, underruns 0.
+- `render` while idle: average 396 us (27%), worst 402 us.
+- `render` with the demo tune on the 8580, about 20 seconds: average 452 us (31%), worst 784 us (54%), of the 1451 us that a block lasts.
+- Link, ESP32 to Zero at 1 Mbaud: 150 frames, none dropped, no line errors, no lost bytes. The other way works too: the ESP32 reads "module firmware 0.1.0, protocol 1".
+- Stack most used: core 0 936 of 4,096 bytes, core 1 580 of 8,192.
+- Heard from the speaker: the test tone, very quiet as it is meant to be, and the demo tune, loud enough at volume 180.
+
+Not tested yet: a tune sent by the host, the filter sweeps by ear, the 6581, the crash handling, the load of Reed Organ, and the demo timed over a full minute.
+
 ### The volume after power-up
 
-- It is 96 of 255. The speaker is unknown and the amp adds 9 dB with GAIN open.
-- Measured on a PC, at 96 the demo tune peaks 14 dB below full scale and averages 30 dB below. The amp gives up to 3 W into 4 ohms, so that should be a few milliwatts on average and 0.2 W at the peaks: easy to hear, and safe for a speaker of half a watt. The power is worked out, not measured.
+- It is 180 of 255. 96, the first choice, was very quiet on the first real speaker, and 180 was loud enough.
+- Measured on a PC, at 180 the demo tune peaks 3.4 dB below full scale and averages 19 dB below. None of the 104 factory sounds clips, on either chip, with one note or a major triad at full key speed. The highest peak was 2.5 dB below full scale, Combo Organ with a triad.
+- The amp adds 9 dB with GAIN open and gives up to 3 W into 4 ohms. So the demo should take about 0.08 W on average and 0.3 W in its loudest moments, with peaks of 2.7 W that last an instant. Held organ chords take about 0.3 W for as long as you hold them. This is worked out, not measured. A speaker of half a watt has little to spare here: use `vol` to go lower.
 - The two start-up notes and `tone` peak 24 dB below full scale whatever the volume is.
-- At 255 everything is 17 dB louder, and the demo tune and full chords reach full scale and clip.
+- At 255 everything is 6 dB louder. The demo tune then clips, and so do 39 of the 104 sounds with a triad at their usual pitch.
 
 ### What `status` tells you
 
@@ -126,7 +141,7 @@ On a PC the worst tune that could be made costs twice as much as the demo, and R
 | `tone` | 440 Hz test tone on or off |
 | `demo` | play the built-in tune |
 | `stop` | silence everything |
-| `vol 0-255` | output volume, 96 after power-up |
+| `vol 0-255` | output volume, 180 after power-up |
 | `presets` | list the sounds |
 | `play NAME KEY` | one note of a sound, such as `play brass c3`. The start of a name or its number will do, a whole name goes first, and c4 is middle C |
 | `sweep` | 8 seconds of filter sweep on two saws |
@@ -191,7 +206,7 @@ ESP32 link does nothing:
 
 - The audio core needs 1,000 of its 8,192 bytes at most, core 0 2,024 of its 4,096. `check_stack.py` adds up the frames along the deepest chain of calls in the finished image, plus the interrupts with their FPU registers. The build stops if less than 1 KB is left, at a recursion, at a call through a pointer that the script does not know, and at a new interrupt handler. The tables that GCC makes for a switch are read from the image.
 - Core 1 has one interrupt, the DMA. On core 0 two can be nested: the UART's has the highest priority, USB and the timer share the one below.
-- The figure for core 0 holds 1,024 bytes that are a guess. The boot ROM is not in the image, so the script takes 512 bytes for a call into it, and here it counts that twice. The real use should be lower. `status` shows the most used so far.
+- The figure for core 0 holds 1,024 bytes that are a guess. The boot ROM is not in the image, so the script takes 512 bytes for a call into it, and here it counts that twice. The real use should be lower: the first run on a board used 936 bytes. `status` shows the most used so far.
 - printf is built without %f, %e and %g (`PICO_PRINTF_SUPPORT_FLOAT`), because that code calls itself. Print tenths as whole numbers, as `status` does.
 - The stack guard is on for both cores (`PICO_USE_STACK_GUARDS`). The processor's stack limit register stops an overflow at the first byte too far, and `status` then says "stack overflow".
 
@@ -199,7 +214,7 @@ ESP32 link does nothing:
 
 - RP2350-E10: step A2 chips mishandle a UF2 unless it starts with one block in the "absolute" family. `uf2.py` writes the same block as picotool 2.1.1, aimed at 0x10FFFF00. If the chip does write it, the address wraps on a small flash and the last 4 KB sector is lost. Keep that sector out of any later tune storage.
 - RP2350-E9: the internal pull-downs can latch high. UART RX uses a pull-up, which is also the idle level.
-- The SDK's board file says 4 MB flash, Waveshare's schematic shows 2 MB. The image is linked for 2 MB. `status` shows the size read from the chip.
+- Waveshare's schematic shows 2 MB of flash, the SDK's board file says 4 MB, and the one board measured has 4 MB. The image is still linked for 2 MB, so it fits either. `status` shows the size read from the chip.
 - The comment in pico-extras `audio_i2s.pio` gives the two halves of the FIFO word the wrong way round: the top half goes out as the right channel. It makes no difference here, both carry the same sample.
 - A board that is off gets current through its serial pins from one that is on. TX is set to its weakest drive to limit this. The final PCB should have a series resistor in each serial line.
 - The amp does not support 11.025, 12, 22.05 or 24 kHz.

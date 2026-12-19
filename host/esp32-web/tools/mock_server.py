@@ -218,7 +218,7 @@ class Board:
                  values=dict(PRESETS[2]["values"], name="Harbour Keys"))]
         self.next_preset = 1001
         self.presets_serial = 1
-        self.settings = dict(volume=96, chip=0, curve=0, digiboost=0, mute=0, songlength=180,
+        self.settings = dict(volume=180, chip=0, curve=0, digiboost=0, mute=0, songlength=180,
                              autonext=1, shuffle=0, repeat=1, midichannel=0, transpose=0)
         self.setup = dict(mode=args.setup, voices=3, split=[48, 72], channels=[1, 2, 3],
                           transpose=[0, 0, 0], on=[1, 1, 1])

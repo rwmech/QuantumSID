@@ -26,8 +26,8 @@ DOCS = os.path.join(ROOT, "docs")
 OUT = os.path.join(DOCS, "architecture")
 PAGE = os.path.join(DOCS, "architecture.md")
 
-# Change this line once something has run on the boards.
-TESTED = "Nothing has run on real hardware yet."
+# Change this line when more has been tested on the boards.
+TESTED = "On real boards only sound and link are tested."
 FW_FOLDER, ESP_FOLDER = "firmware/src/", "host/esp32-web/main/"
 IN_REPO, WRITING = "in the repo", "being written"
 

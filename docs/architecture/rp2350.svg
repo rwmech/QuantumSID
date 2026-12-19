@@ -166,5 +166,5 @@
 <rect x="37" y="815" width="8" height="8" rx="0" fill="#ff8526" stroke="none" stroke-width="1"/>
 <text x="56" y="824" font-size="16" fill="#dad1c6">engine/ knows nothing about the board, so a PC can run and</text>
 <text x="56" y="845" font-size="16" fill="#dad1c6">test the same files.</text>
-<text x="26" y="922" font-size="15" fill="#ffb27a">All of this code is in the repo. Nothing has run on real hardware yet.</text>
+<text x="26" y="922" font-size="15" fill="#ffb27a">All of this code is in the repo. On real boards only sound and link are tested.</text>
 </svg>

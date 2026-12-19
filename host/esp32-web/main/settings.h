@@ -31,9 +31,9 @@ enum class Set : uint8_t {
 constexpr int kSettingCount = static_cast<int>(Set::Count);
 
 // What the module starts with on its own, kStartVolume in firmware/src/board_config.h.
-// It is quiet on purpose: nobody knows which speaker is connected. This board only
-// sends a volume once somebody has chosen one.
-constexpr int kStartVolume = 96;
+// The two must be equal, or the page shows the wrong number. This board only sends a
+// volume once somebody has chosen one.
+constexpr int kStartVolume = 180;
 
 namespace settings {
 

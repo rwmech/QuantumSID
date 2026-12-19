@@ -244,5 +244,5 @@
 <text x="830" y="937" font-size="15" fill="#a3988b">Plug the module into a PC by USB, open</text>
 <text x="830" y="957" font-size="15" fill="#a3988b">a serial terminal and type demo to hear</text>
 <text x="830" y="977" font-size="15" fill="#a3988b">its built-in tune.</text>
-<text x="26" y="1056" font-size="15" fill="#ffb27a">All of this code is in the repo. Nothing has run on real hardware yet.</text>
+<text x="26" y="1056" font-size="15" fill="#ffb27a">All of this code is in the repo. On real boards only sound and link are tested.</text>
 </svg>

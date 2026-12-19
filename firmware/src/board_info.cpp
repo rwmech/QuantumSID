@@ -1,6 +1,6 @@
 // board_info.cpp
 // Reads the flash chip's ID and measures core 0's stack, see board_info.h.
-// Status: complete, not yet run on hardware
+// Status: complete, first run on hardware 2026-12-19
 // Required libraries: pico-sdk 2.1.1 (hardware_flash, hardware_sync)
 // Copyright (C) 2026 Robert Mech
 // SPDX-License-Identifier: GPL-3.0-or-later

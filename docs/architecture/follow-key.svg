@@ -123,5 +123,5 @@
 <path d="M127 474L135.308 487.4L118.692 487.4z" fill="#9fc6c9" stroke="none" stroke-width="1" stroke-linejoin="round"/>
 <text x="473" y="530" font-size="16" fill="#e2d8cb" text-anchor="middle">"A key stopped the tune"</text>
 <text x="473" y="550" font-size="15" fill="#a3988b" text-anchor="middle">through the ESP32, only if one was playing or paused</text>
-<text x="26" y="586" font-size="15" fill="#ffb27a">All of this code is in the repo. Nothing has run on real hardware yet.</text>
+<text x="26" y="586" font-size="15" fill="#ffb27a">All of this code is in the repo. On real boards only sound and link are tested.</text>
 </svg>

@@ -141,5 +141,5 @@
 <text x="476" y="813" font-size="16" fill="#dad1c6">gets through.</text>
 <rect x="457" y="835" width="8" height="8" rx="0" fill="#ff8526" stroke="none" stroke-width="1"/>
 <text x="476" y="844" font-size="16" fill="#dad1c6">Another host needs only the serial link. The rest of this board is extra.</text>
-<text x="26" y="912" font-size="15" fill="#ffb27a">All of this code is in the repo. Nothing has run on real hardware yet.</text>
+<text x="26" y="912" font-size="15" fill="#ffb27a">All of this code is in the repo. On real boards only sound and link are tested.</text>
 </svg>

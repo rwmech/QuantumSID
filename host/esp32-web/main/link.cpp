@@ -1,7 +1,7 @@
 /*
  * link.cpp
  * Description: UART link to the sound module, protocol 1 (docs/protocol.md)
- * Status: complete, not yet run against a module
+ * Status: complete, first run against a module 2026-12-19
  * Required: ESP-IDF 5.4 (esp_driver_uart, esp_driver_gpio), common/ frame codec
  *
  * Two kinds of traffic share the wire. Commands wait for their answer, one at a time.

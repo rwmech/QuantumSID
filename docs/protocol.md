@@ -1,6 +1,6 @@
 # QuantumSID host protocol, version 1
 
-Applies to versions: protocol 1. Status: both ends are written and tested on a PC, not yet run on hardware. UART only. I2C is planned and will carry the same messages.
+Applies to versions: protocol 1. Status: both ends are written and tested on a PC, and on real boards they talk to each other in both directions (2026-12-19). Sending a tune is not tested there yet. UART only. I2C is planned and will carry the same messages.
 
 The code for both ends lives in `common/`. If this page and that code disagree, that is a bug: fix both in one change.
 
@@ -62,13 +62,13 @@ A command with a wrong length gets result 2, also HELLO, STATUS and INSTR_READ. 
 
 | Id | Meaning | Range | After power-up |
 |---|---|---|---|
-| 1 | Output volume | 0 to 255 | 96 |
+| 1 | Output volume | 0 to 255 | 180 |
 | 2 | Chip model | 0 from the tune, 1 6581, 2 8580 | 0 |
 | 3 | 6581 filter curve | 0 to 19 | 0 |
 | 4 | 8580 digi boost | 0 or 1 | 0 |
 | 5 | Muted tune voices | bit mask 0 to 7 | 0 |
 
-- The start volume is quiet on purpose, see [the firmware](../firmware/README.md).
+- The start volume leaves room below clipping. Near 255, loud tunes and chords clip, see [the firmware](../firmware/README.md).
 - With chip model 0 a tune gets the 8580 only if its header asks for that chip alone, and the 6581 otherwise. The keyboard gets the 8580.
 - The module forgets all of this when it loses power.
 

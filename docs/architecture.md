@@ -1,6 +1,6 @@
 # How QuantumSID fits together
 
-Applies to versions: before the first release. Updated 2026-12-19. Nothing here has run on real hardware yet.
+Applies to versions: before the first release. Updated 2026-12-19. The first sound on real boards was heard that day. The web page and a MIDI keyboard are not tested on them yet.
 
 Two chips do the work. The RP2350-Zero is the sound module: it makes every sound. The ESP32-S3 is an example host: it runs the web page, keeps the tunes and reads the keyboard. They talk over one serial link, and that link is the only thing between them.
 

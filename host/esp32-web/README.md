@@ -4,7 +4,7 @@ Firmware for an ESP32-S3 N16R8 board (16 MB flash, 8 MB octal PSRAM) wired to th
 
 Copyright (C) 2026 Robert Mech. Licensed GPL-3.0-or-later, see `../../LICENSE`.
 
-Status: builds without warnings, page tested against a made-up board on a PC. Not yet run on hardware.
+Status: builds without warnings, page tested against a made-up board on a PC. On a real board (2026-12-19) it starts, opens its own network, has its tune storage ready and talks to the module. Not tested there yet: the page, joining your Wi-Fi, a keyboard, and sending a tune.
 
 ## Wiring
 
@@ -18,7 +18,7 @@ Three signal wires and ground, see [the test module](../../hardware/test_module/
 | GND | GND | ground |
 
 - The port marked COM or UART powers the board, flashes it and shows its console at 115200 baud.
-- The port marked USB is for the keyboard only.
+- The port marked USB is for the keyboard. It can flash the board too, see "Flashing over the port marked USB".
 - GPIO19 and 20 are that USB port and GPIO33 to 37 belong to the PSRAM. Leave them alone.
 
 ## Build and flash
@@ -49,6 +49,16 @@ Later updates do not need the cable. In the page open Settings, Install an updat
 Anyone on the same network can install firmware. There is no password.
 
 Flashing over the cable always starts the first of the two slots. After an update from the page the newest firmware may be in the second one, so flash again if the version under Settings is not what you expect.
+
+### Flashing over the port marked USB
+
+The port marked COM or UART is the easy way: its console works, and an ordinary reset over it starts the board. The port marked USB can flash too, but not if you have bridged the USB-OTG pads for a keyboard. Then never plug a computer into it, see [the test module](../../hardware/test_module/README.md).
+
+- If the software on the board uses that port as a USB device of its own (seen with `VID:PID=303A:4001`), esptool cannot reset it. Its normal reset, its `usb_reset` and opening the port at 1200 baud all did nothing.
+- Then do it by hand: hold BOOT, tap RST, let go of BOOT. The board comes back as `VID:PID=303A:1001` under a new port number, so run `pio device list` again before you flash.
+- After that, esptool's hard reset left the board in flash mode. Tap RST to start the new firmware, or give esptool 4.11 `--after watchdog_reset`.
+- The port then disappears from the PC. That is normal, the firmware has taken it for the keyboard. The console with the Wi-Fi name and password is only on the port marked COM or UART.
+- Other ESP32 boards on the same PC can show the same USB ID. Make sure you have the right one before you write to it: this one is an ESP32-S3 with 16 MB of flash and 8 MB of PSRAM.
 
 ## First connection
 
@@ -157,7 +167,7 @@ python tests/run.py --bugs
 - The web server's own WebSocket send writes header and payload apart and does not report a partial write. `web.cpp` builds the frame itself.
 - cJSON calls itself for every level of nesting. A request of nothing but brackets would overflow the stack, so `web.cpp` counts levels first.
 - Counting the free space reads the whole LittleFS partition. It is done at start and 2 seconds after the last change, with an estimate in between.
-- The module chooses its own quiet start volume. This board sends one only after somebody has set it. `kStartVolume` in `settings.h` must equal the one in `firmware/src/board_config.h`, or the page shows the wrong number until then.
+- The module chooses its own start volume, 180. This board sends one only after somebody has set it. That one is saved and stays through an update, also when the start volume changes. `kStartVolume` in `settings.h` must equal the one in `firmware/src/board_config.h`, or the page shows the wrong number until then.
 - Profiles store a built-in sound by its name and by a fingerprint of its settings, so the list may grow or change order, and a sound may be renamed. Only one that is renamed and changed in the same release is lost: its button then does nothing.
 - Profiles are files in LittleFS, next to the tunes. Each save writes a new file and then renames it over the old one, so a power cut leaves the old or the new one. NVS would do that too, but it has 4 KB pages and a profile is 3 KB.
 - Erasing the tune storage frees the file system, so everything that writes there goes through `storage::save`, `storage::drop` or `storage::move`, which hold the storage lock until it is done. Until the storage is ready these three fail at once: preparing it on the first start takes seconds, and the web server would hang on the lock that long.

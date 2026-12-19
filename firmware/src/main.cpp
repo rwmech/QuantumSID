@@ -1,7 +1,7 @@
 // main.cpp
 // QuantumSID firmware start-up and core 0's loop: USB console, UART link, LED
 // and watchdog. Core 1 does the audio, see audio_core.cpp.
-// Status: complete, not yet run on hardware
+// Status: complete, first run on hardware 2026-12-19
 // Required libraries: pico-sdk 2.1.1
 // Copyright (C) 2026 Robert Mech
 // SPDX-License-Identifier: GPL-3.0-or-later

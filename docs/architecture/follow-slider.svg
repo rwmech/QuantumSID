@@ -111,5 +111,5 @@
 <text x="259" y="204" font-size="15" fill="#9fc6c9" text-anchor="middle">Wi-Fi</text>
 <text x="629" y="398" font-size="15" fill="#ffb27a" text-anchor="middle">serial</text>
 <text x="999" y="204" font-size="15" fill="#9fc6c9" text-anchor="middle">I2S</text>
-<text x="26" y="530" font-size="15" fill="#ffb27a">All of this code is in the repo. Nothing has run on real hardware yet.</text>
+<text x="26" y="530" font-size="15" fill="#ffb27a">All of this code is in the repo. On real boards only sound and link are tested.</text>
 </svg>

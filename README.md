@@ -2,7 +2,7 @@
 
 A low-cost sound module with the sound of the Commodore 64. It emulates the C64's SID chip, plays .sid tunes by itself, and turns a MIDI keyboard into a SID synth. Any board with a serial port can drive it. An ESP32-S3 with a web page is included as a ready-made host.
 
-Status, 2026-12-19: the firmware for both boards builds and passes its tests on a PC. It has not run on real hardware yet. If you build one now, you are among the first, so expect to find faults.
+Status, 2026-12-19: the firmware for both boards builds and passes its tests on a PC. On real boards the module has played its demo tune, and the ESP32 starts, opens its own network and talks to the module. The web page, a MIDI keyboard and .sid files sent by the host have not been tested on them yet. If you build one now, you are among the first, so expect to find faults.
 
 ![The web page of the ESP32-S3: three voices on scopes, the filter curve, a list of tunes and the player keys](docs/web-player.png)
 

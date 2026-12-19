@@ -16,8 +16,12 @@ Goals, in priority order:
 
 - First step is the test module: RP2350-Zero, MAX98357A breakout and an ESP32-S3 as host, joined by jumper wires without a breadboard (hardware/test_module/README.md).
 - The full device is not carved out yet. The v0.1 board in `hardware/` is a draft starting point, generated and checked but not routed or fabricated; expect it to change after the test module.
-- Code for the first build is written: engine, RP2350 firmware, ESP32-S3 web player with USB MIDI, learned mappings and a profile per keyboard. It builds and passes its PC tests. Nothing has run on hardware yet, so speed, sound and wiring are unproven.
-- Next: bring-up on the boards. The steps for the bench are in firmware/README.md under "Flash and first sound".
+- Code for the first build is written: engine, RP2350 firmware, ESP32-S3 web player with USB MIDI, learned mappings and a profile per keyboard. It builds and passes its PC tests.
+- First run on real boards 2026-12-19 (Zero image bcca9d9, ESP32 image cd0f7f4). The owner heard the test tone and the demo tune. Demo on the 8580 for about 20 s: 31% load on average, 54% at worst, no underruns at 150 MHz. All numbers: firmware/README.md, "Measured on a board".
+- The serial link works both ways: 150 frames from the ESP32 without an error, and the ESP32 log says "module firmware 0.1.0, protocol 1".
+- ESP32 boot log: 7168 KB PSRAM, hotspot up with DHCP on 192.168.4.1, storage 172 of 12160 KB used, 0 tunes.
+- Not tested on hardware: the web page (nobody has opened it yet), joining a Wi-Fi network, a MIDI keyboard, a tune sent by the host, filter sweeps by ear, the 6581, crash handling, Reed Organ load, the demo timed over a full minute.
+- Next: the rest of the bring-up and the Wi-Fi setup portal, both in docs/plan.md. The steps for the bench are in firmware/README.md under "Flash and first sound".
 - Protocol 1, the spec for both sides: docs/protocol.md. Done and queued work: docs/plan.md. How the parts fit: docs/architecture.md.
 
 ## First steps: test module milestones
@@ -61,6 +65,9 @@ Only after these does the full device design get carved out.
 - 2026-12-19: Firmware updates from the web page stay open to anyone on the network, no password and no button press. The README says so.
 - 2026-12-19: ESP32 builds with PlatformIO are approved as routine. Its lock file in the user's .platformio folder is the one accepted write outside the development folder.
 - 2026-12-19: The look of the test module wiring diagram is the default style for diagrams.
+- 2026-12-19: Startup volume is 180 of 255, up from 96. On the owner's speaker 96 was very quiet and 180 loud enough with the demo tune. Measured on a PC, no factory sound clips at 180. The number is in two places that must agree: firmware/src/board_config.h and host/esp32-web/main/settings.h.
+- 2026-12-19: The main session may flash the test module's two boards without asking each time. Conditions under Gates.
+- 2026-12-19: First Wi-Fi setup becomes a portal that opens by itself on joining the board's network, as in the owner's other projects. Not built. Open: whether that network keeps a password.
 
 ## Hardware v0.1 draft board (see hardware/README.md)
 
@@ -87,20 +94,21 @@ The board files are generated: edit `hardware/tools/gen_quantumsid.py`, run it, 
 
 - Toolchain: pico-sdk 2.1.1 (BSD-3), built by firmware/build.py with the ARM GCC, CMake and Ninja that PlatformIO installs. TinyUSB (MIT) serves the USB serial console. USB mass storage is planned, not built.
 - I2S out is our own PIO and DMA code, modelled on pico_audio_i2s in pico-extras (BSD-3). pico-extras itself is not used.
-- Clock: 150 MHz, the stock speed. Raise it only if `status` on a real board shows the need (`kSysClockHz` in firmware/src/board_config.h).
+- Clock: 150 MHz, the stock speed. Raise it only if `status` on a real board shows the need, which the demo tune at 31% does not (`kSysClockHz` in firmware/src/board_config.h).
 - SID engine: either fork the SIDKick-pico engine (GPLv3, extended reSID 0.16 plus parts of reSID 1.0, measured 6581 filter curves) or build on reSID / reSIDfp (GPL-2+). Decided 2026-12-19: SIDKick's reSID 0.16, because of the 6581 filter work. Imported files keep their headers and live in third_party/resid16.
 - Player: 6502 emulation plus a PSID loader running each tune's init and play routines on the correct timer. RSID tunes are accepted and tried, but those that need full C64 timing are out of scope for v1. Tunes come over the serial link into RAM, one at a time.
 - Audio: I2S at 44.1 kHz, 16 bits, the same sample on both channels. The MAX98357A does not support 11.025, 12, 22.05 or 24 kHz.
 - Music plus effects, planned and not in protocol 1: single emulated SID by default, effects steal voice 3 the way C64 games did; a second emulated SID dedicated to effects is an option if CPU allows.
 - Pause stops the emulated C64 and SID where they are, and resume goes on from there. Nothing has to be restored.
-- Volume in the engine (sample scaling, 96 of 255 after power-up) plus the SID's own $D418 master volume.
+- Volume in the engine (sample scaling, 180 of 255 after power-up) plus the SID's own $D418 master volume.
 - Host commands over UART, protocol 1 in docs/protocol.md. An I2C slave with the same commands is planned.
 
 ## Open items and unverified facts
 
 - RP2350-Zero 5V pin is USB VBUS: confirmed from Waveshare's schematic 2026-12-19 (genuine board; clones not checked).
-- Flash size: Waveshare's schematic shows a W25Q16 (2 MB), the decision of 2026-12-09 above says 4 MB. The firmware is linked for 2 MB, and `status` on its console shows the size of the real chip. Read it before sizing the tune storage.
+- Flash size: settled for the owner's board, `status` reads 4096 KB, ID 856016 (2026-12-19). Waveshare's schematic shows a W25Q16 (2 MB), so other boards may have less. The firmware stays linked for 2 MB for now. Decide that when sizing the tune storage.
 - Check the clone amp breakout pin order (assumed LRC, BCLK, DIN, GAIN, SD, GND, VIN from the top) and its outline (drawn at Adafruit's 17.8 x 19.4 mm).
+- Wi-Fi setup portal: does the board's own network keep a password? The owner decides (asked 2026-12-19).
 - Check the RP2350-Zero clone pinout against Waveshare's before ordering boards.
 - Board is not routed yet: autoroute or hand-route in Fusion, then DRC against JLCPCB 2-layer rules.
 - Source Location URL on the silkscreen: suggested, not decided.
@@ -138,7 +146,8 @@ Who does the work:
 Gates:
 - Nothing is committed to main without a review of the diff by someone other than its author. Reviews are timeboxed to 20 minutes or 150K tokens and then report what they have.
 - The exact set is built from a clean worktree before it is committed. A half-landed set compiles fine in the tree that wrote it.
-- Flashing hardware needs the owner's OK. Only committed code is flashed.
+- The main session may flash the test module's two boards, the RP2350-Zero and the ESP32-S3, without asking each time (owner, 2026-12-19). Only these two, and only committed and reviewed code. Any other hardware needs the owner's OK. Lanes never flash.
+- Before any flash, identify the board by its USB ID, and the ESP32 also by its chip and flash size. The bench PC has other ESP32 boards on it. Never open a port that has not been identified, and do not list those other devices in the repo.
 - Builds and PC-side tests run without asking.
 - A new check must be seen to fail against the bug it is for.
 

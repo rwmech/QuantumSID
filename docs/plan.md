@@ -4,7 +4,7 @@ Applies to versions: before the first release. Updated 2026-12-19.
 
 ## Done: first build
 
-Written, builds and passes its PC tests. Not yet run on hardware.
+Written, builds and passes its PC tests. First run on real boards on 2026-12-19, see bring-up below.
 
 - `common/` protocol framing, instrument and part tables, shared by both ends.
 - `engine/` portable engine: 6502, PSID player, SID register handling, instrument player, built-in demo tune. 104 factory sounds in `common/`.
@@ -28,7 +28,26 @@ Part of `host/esp32-web/`. Passes its PC tests, not yet tried with a real keyboa
 
 ## Next: bring-up on hardware
 
-In this order: test tone, then demo tune, then a tune from the web page, then the keyboard. The steps for the first two are in [firmware/README.md](../firmware/README.md), under "Flash and first sound".
+The steps and the numbers measured so far are in [firmware/README.md](../firmware/README.md), under "Flash and first sound".
+
+Done 2026-12-19:
+
+- Both boards flashed and started. Test tone and demo tune heard from the speaker.
+- Load with the demo on the 8580, about 20 seconds: 31% on average, 54% at worst, no underruns. 150 MHz is enough for that.
+- The serial link works in both directions. ESP32 to Zero: 150 frames without an error.
+- The ESP32 starts its own network and has its tune storage ready.
+- Startup volume raised from 96 to 180, because 96 was very quiet.
+
+Still to do, in this order:
+
+- The web page and joining a Wi-Fi network, then a tune sent from the page.
+- A MIDI keyboard.
+- Filter sweeps by ear, on the 8580 and the 6581.
+- Crash handling, the load of Reed Organ with three notes, and the demo timed over a full minute.
+
+## Next: Wi-Fi setup that opens by itself
+
+Asked for by the owner 2026-12-19, not built. Joining the board's own network opens the setup page by itself (a captive portal), as in the owner's other projects, so nobody has to type an address. Open question for the owner: whether that network keeps a password.
 
 ## Queued, ask before starting
 
