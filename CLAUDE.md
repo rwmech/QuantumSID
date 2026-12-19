@@ -49,6 +49,14 @@ Only after these does the full device design get carved out.
 - 2026-12-19: Keyboard sounds come first. The user picks a preset from a drop-down (DX style: piano, brass, bass and so on) or builds one in the web page. Supported setups: one instrument across 1, 2 or 3 voices, or three separate instruments with one voice each.
 - 2026-12-19: Drum loops on a keyboard button, and tracker support (reuse a FOSS tracker format if one fits), are queued, not in the first build. See docs/plan.md.
 - 2026-12-19: pico-sdk is used directly with CMake, as a submodule. The ESP32 side is ESP-IDF 5.4 through PlatformIO (platform espressif32 6.10.0). Both build with tools already installed.
+- 2026-12-19: Web page goes black, like trackers do, not C64 purple. Tablet is the second screen size after desktop. Phones are an edge case: keep the layout, do not polish it.
+- 2026-12-19: Web page colours: warm charcoal with lit orange controls and dark piano keys (the B2 proof), and black scope panels with a grid and cyan, magenta and yellow voices for every waveform (the C2 proof).
+- 2026-12-19: Nearly everything on the page can be mapped to a MIDI knob, button or aftertouch with Learn, and the mappings are saved per connected keyboard. Spec in docs/plan.md.
+- 2026-12-19: Web page accents: tape deck keys and counter, drawn SID chip, pixel icons, stripes, READY. prompt, and a cluster of four darkened paint splats top right. No patterned background, the owner found it too busy.
+- 2026-12-19: Key velocity changes loudness and brightness, set per sound. On for piano, bass, guitar and similar, off for classic C64 sounds.
+- 2026-12-19: About 90 to 100 factory sounds, mostly imitating real instruments, in 128 instrument slots.
+- 2026-12-19: Firmware updates from the web page stay open to anyone on the network, no password and no button press. The README says so.
+- 2026-12-19: ESP32 builds with PlatformIO are approved as routine. Its lock file in the user's .platformio folder is the one accepted write outside the development folder.
 
 ## Hardware v0.1 draft board (see hardware/README.md)
 
@@ -131,6 +139,9 @@ Gates:
 Refusals:
 - Quote a refusal word for word. "guard: refused" is the owner's guard.
 - Never route around one. Report it and leave it to the owner. Software installs are the owner's.
+
+Where files go:
+- Write nothing outside the owner's development folder, temp folders included, even where the guard allows it (owner, 2026-12-19). Scratch work, test builds and screenshots go in `.claude/scratch/` in the main checkout, which git ignores.
 
 Git and identity:
 - Commit as `Robert Mech <QuantumGithub@pm.me>`, set in the repo's local git config. No co-author trailer, no "Generated with" line, in commits or PRs.

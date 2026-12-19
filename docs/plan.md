@@ -13,12 +13,33 @@ Applies to versions: before the first release. Updated 2026-12-19.
 
 Bring-up order on hardware: test tone, then demo tune, then a tune from the web page, then the keyboard.
 
+## Next: MIDI mapping (asked for by the owner 2026-12-19)
+
+Follows the first ESP32 build. Learn for knobs, buttons and pads to a sound setting, volume, preset change and panic is in that build already. This job makes it cover nearly everything and keeps it per keyboard.
+
+- Sources: controllers, keys and pads, aftertouch, pitch bend, mod wheel.
+- Targets: every sound setting of each part, output volume, chip model, 6581 filter curve, transpose, octave up and down, preset next, previous or a fixed one, part on and off, and the player: play, pause, stop, next, previous, next song.
+- Learn from where the control is: pick Learn on any slider or button on the page, then move the knob. The MIDI page lists all mappings and can edit them.
+- Each mapping has a lowest and highest value, and can run backwards. Buttons are press or toggle. A knob takes over only once it passes the current value, so a sound does not jump when a preset changes.
+- Mappings belong to a keyboard profile. A profile is found again by USB vendor and product number, and loads when that keyboard is plugged in. Name, duplicate, reset, export and import as a file. An unknown keyboard starts with the standard profile.
+- The goal in the owner's words: any MIDI keyboard becomes a SID synth. Plug it in and play, with no page open. The profile also keeps the sounds and the key split last used with that keyboard.
+- Standard profile: mod wheel and aftertouch give vibrato, pitch bend bends, pedal sustains, controllers 7, 71 and 74 as in the protocol.
+- Per-key aftertouch counts as whole-keyboard aftertouch for now: the hardest pressed key sets the value.
+
 ## Queued, ask before starting
 
 - Drum loops started from a keyboard button, playing along with live notes. Needs a sequencer in the engine and a rule for sharing three voices.
 - Tracker support. Check FOSS trackers and their formats and licenses first (GoatTracker, SID-Wizard, CheeseCutter).
+- Per-key touch: polyphonic aftertouch and MPE moving one voice and not the whole sound. Needs engine work. Whole-keyboard aftertouch is in the MIDI mapping job above.
+- Engine additions that would help the imitated instruments most: volume wobble (vibraphone, tremolo strings), oscillators that keep a fixed pitch (bagpipe drones), a level for each oscillator, attack steps on oscillators 2 and 3, vibrato that fades in. From the presets lane, 2026-12-19.
+- Sound effects over a playing tune. A stated goal, not in protocol 1. The plan in CLAUDE.md is that an effect takes voice 3.
 - Second emulated SID for 6 voices. Measure CPU load with one first.
 - Chained modules for more voices. The protocol already carries a SID index.
 - Tunes in the module's own flash over USB mass storage.
 - I2C slave with the same messages.
 - Keys borrowing voices from a running tune instead of stopping it. Offered 2026-12-19; the owner chose stopping.
+
+## For the final PCB
+
+- Series resistors on the UART and BUSY lines. Without them a powered board feeds current into an unpowered one through the signal pins (firmware lane, 2026-12-19, inferred). On the test module, power both boards at about the same time.
+- Keep tune storage out of the last 4 KB of flash. The errata RP2350-E10 block in the UF2 may overwrite it on A2 chips (inferred).

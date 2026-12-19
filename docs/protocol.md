@@ -54,7 +54,7 @@ Every command gets one reply, ACK unless another is named, except MIDI and PANIC
 | 0x90 | MONITOR | sid u8, registers 25 bytes, envelope levels 3 bytes |
 | 0x91 | EVENT | code u8 (1 tune stopped by a key, 2 tune error, 3 module started) |
 
-Result codes: 0 ok, 1 unknown command, 2 bad length, 3 bad value, 4 wrong state, 5 file rejected, 6 busy.
+Result codes: 0 ok, 1 unknown command, 2 bad length, 3 bad value, 4 wrong state, 5 file rejected, 6 busy, 7 sound off.
 
 ## CONFIG ids
 
@@ -69,8 +69,13 @@ Result codes: 0 ok, 1 unknown command, 2 bad length, 3 bad value, 4 wrong state,
 ## Behaviour
 
 - A note-on stops a playing or paused tune, then plays. The module sends EVENT 1.
-- MIDI handled: note on and off, pitch bend, program change, and controllers 1 (vibrato), 7 (volume), 64 (sustain), 71 (resonance), 74 (cutoff), 120 and 123 (all off).
-- RAW works in any state except while a tune is playing, when it returns result 4.
+- PLAY answers at once. The tune starts after about 5 ms of silence plus its own setup, which can take seconds for a tune that unpacks itself.
+- MIDI handled: note on and off, pitch bend, program change, and controllers 1 (vibrato), 7 (volume of the whole keyboard, all parts), 64 (sustain), 71 (resonance), 74 (cutoff), 120 and 123 (all off).
+- RAW returns result 4 while a tune is playing or paused, and works in every other state.
+- Repeating the last TUNE_DATA, TUNE_END, PAUSE or RESUME exactly gives the same result again, 5 for a file that was refused, so a retry after a lost reply is safe.
+- STOP ends a tune and any RAW sound. Keys that are held keep sounding, PANIC silences everything.
+- STATUS gives 0 for subtune and subtune count when no tune is active.
+- After three bad starts in a row the module keeps the sound engine off. It then answers HELLO with INFO as usual and every other command that gets a reply with ACK 7. The host should say that the module is there but its sound is off, and that unplugging it starts it again.
 - The host should send HELLO until it gets INFO, then send all its instruments and parts. It repeats this after EVENT 3.
 - Host timeout: 200 ms per command, then up to 3 tries. Never retry RAW.
 
@@ -88,4 +93,5 @@ Parts let three instruments play at once. There are 3 parts. Each has: enabled, 
 
 - One sound across the keyboard: part 1 with all 3 voices.
 - Three instruments: three parts with one voice each, split by key range or MIDI channel.
+- A stack uses the first N oscillators, where N is the smaller of the stack size and the number of voices the part may use. With one voice, oscillator 1 plays alone.
 - The SID has one filter. The part that played the latest note using the filter controls it.
