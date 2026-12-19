@@ -14,9 +14,18 @@ Goals, in priority order:
 
 ## Status (2026-12-19)
 
-- Hardware v0.1: schematic and board generated as EAGLE files in `hardware/`, checked by the generator, not yet routed, not yet fabricated. Breadboard prototype is the next hardware step.
+- First step is the test module: RP2350-Zero plus MAX98357A breakout on a breadboard (wiring below). All firmware work starts here.
+- The full device is not carved out yet. The v0.1 board in `hardware/` is a draft starting point, generated and checked but not routed or fabricated; expect it to change after the test module.
 - Firmware: not started. No code exists yet.
 - Host library: not started.
+
+## First steps: test module milestones
+
+- Bring-up: clean I2S test tone from the Zero through the amp.
+- SID engine making sound (single emulated SID, 6581 and 8580 modes, filter sweeps audible and right).
+- 6502 PSID player: a .sid tune from flash plays start to finish.
+- Host control: a command over I2C or UART starts and stops a tune.
+Only after these does the full device design get carved out.
 
 ## Decisions log
 
@@ -29,8 +38,11 @@ Goals, in priority order:
 - 2026-12-09: Schematics are drawn with real wires (see Working rules).
 - 2026-12-19: License: repo is GPLv3 (root LICENSE). Everything under `hardware/` is CERN-OHL-S-2.0 (hardware/LICENSE). Publish as the owner, not as Claude.
 - 2026-12-19: Repo shell created: README, this file, folder layout, licenses, hardware v0.1 files.
+- 2026-12-19: Work is split: first steps are the breadboard test module (Zero plus amp breakout); the full device design is not carved out yet and the v0.1 board is a draft.
 
-## Hardware v0.1 (see hardware/README.md)
+## Hardware v0.1 draft board (see hardware/README.md)
+
+Draft only, not the final device. The pin map below is what the test module uses too.
 
 Pin map, RP2350-Zero GPIO:
 - GP0 UART TX (module transmit), GP1 UART RX

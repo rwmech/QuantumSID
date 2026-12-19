@@ -2,7 +2,30 @@
 
 A low-cost C64 SID sound module for maker projects. Plug it into an ESP32, Arduino, Raspberry Pi or anything with I2C or a serial port and get real Commodore 64 sound: full SID tunes, sound effects and filter sweeps, played by the module itself.
 
-Status: early prototype. Hardware v0.1 files are in `hardware/`, not yet built or tested. Firmware has not started yet.
+Status: early prototype. Nothing is built yet.
+
+## First steps: the test module
+
+Before any custom board, we prove the core on a breadboard with two off-the-shelf parts:
+
+- RP2350-Zero (Waveshare-style, RP2350A, 4 MB flash)
+- MAX98357A I2S amp breakout and a 4 or 8 ohm speaker
+
+Wiring, five jumpers:
+
+- Zero 5V to amp VIN
+- Zero GND to amp GND
+- Zero GP9 to amp BCLK
+- Zero GP10 to amp LRC (must be the pin right after BCLK)
+- Zero GP11 to amp DIN
+- Amp GAIN and SD left unconnected (9 dB, mono)
+- Speaker on the amp's screw terminal
+
+Goals for the test module, in order: a clean test tone over I2S, then the emulated SID making sound, then a .sid tune playing from flash, then commands from a host over I2C or UART.
+
+## The full device (not carved out yet)
+
+The complete module design is still open. `hardware/` holds a v0.1 draft board (socketed Zero and amp, Qwiic, host header) as a starting point; it will change once the test module shows what the firmware and hardware actually need.
 
 ## How it works
 

@@ -45,7 +45,9 @@ python3 tools/preview.py
 
 The generator checks pad clearances, board edges, mounting holes and that every schematic wire lands on the right pins, and stops on the first failure.
 
-## Board v0.1
+## Board v0.1 (draft)
+
+This is a draft starting point for the full device, which is not carved out yet. The first step is the breadboard test module described in the root README; this board will change once that works.
 
 - 42 x 30 mm, 2 layers, ground pour both sides, two M2.5 holes.
 - U1: RP2350-Zero in female header sockets (9 left, 9 right, 5 bottom).
