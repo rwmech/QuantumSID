@@ -16,6 +16,7 @@ idf_component_register(
         "midi.cpp"
         "name_service.cpp"
         "player.cpp"
+        "portal.cpp"
         "profile.cpp"
         "profiles.cpp"
         "settings.cpp"
@@ -35,7 +36,6 @@ idf_component_register(
     INCLUDE_DIRS "." "${common}"
     REQUIRES
         app_update
-        bootloader_support
         esp_app_format
         esp_driver_gpio
         esp_driver_uart

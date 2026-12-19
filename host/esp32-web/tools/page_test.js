@@ -17,7 +17,8 @@
   addEventListener('securitypolicyviolation', (e) => problems.push('CSP ' + e.violatedDirective + ' ' + e.blockedURI));
 
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  async function comes(check, ms = 1500) {
+  let patience = 1500;
+  async function comes(check, ms = patience) {
     for (const end = performance.now() + ms; performance.now() < end; await wait(20)) if (check()) return true;
     return false;
   }
@@ -73,7 +74,39 @@
     return new File([data], 'new & <i>odd</i>.sid');
   }
 
+  // For --first-start and --wifi-away. Both also have to work with --no-live
+  const seen = (id) => $(id).checkVisibility();
+  async function runSetup() {
+    patience = 6000;  // without a live connection the page asks every 4 seconds
+    await test('the first start leads to the Wi-Fi', null, () => location.hash === '#setup' && seen('setup') && /Connect QuantumSID/.test($('setup-title').textContent));
+    await test('and to nothing else', null, () => !document.querySelector('nav').checkVisibility() && !document.querySelector('.deck').checkVisibility()
+      && !seen('update') && !seen('wifi-forget') && !seen('fallback') && !seen('setup-address'));
+    await test('networks come without a click', null, () => $('networks').children.length === 3);
+    await test('no word of a lost connection', null, () => !seen('offline'));
+    const join = async (password) => {
+      $('networks').querySelector('button').click();
+      $('join-pass').value = password;
+      $('join').requestSubmit();
+    };
+    await test('a wrong password', () => join('wrong password'), () => document.body.dataset.setup === 'choose'
+      && seen('wifi-problem') && /refused the password/.test($('wifi-problem').textContent) && seen('networks'));
+    await test('while it joins, the new address is there', () => join('right password'), () => document.body.dataset.setup === 'joining'
+      && /quantumsid\.local/.test($('setup-text').textContent) && !seen('networks') && !seen('join'));
+    await test('and then in large, as a name and as a number', null, () => document.body.dataset.setup === 'done' && seen('setup-address')
+      && $('setup-address').textContent === 'http://quantumsid.local\nhttp://192.168.1.50');
+    await test('the player is one click away', () => $('setup-leave').click(), () => seen('play-screen') && seen('toggle') && !seen('setup'));
+    await test('no errors and no blocked requests', null, () => !problems.length);
+  }
+  async function runAway() {
+    await test('a Wi-Fi that is away opens the normal page', null, () => state && seen('play-screen') && !seen('setup'));
+    await test('and says so', null, () => seen('fallback') && /cannot reach Example network/.test($('fallback').textContent));
+    await test('with the way to the settings', () => $('fallback').querySelector('a').click(), () => seen('networks') && seen('wifi-title') && !seen('setup'));
+    await test('no errors and no blocked requests', null, () => !problems.length);
+  }
+
   async function run() {
+    await comes(() => state, 9000);
+    if (state.wifi.hotspot) return state.wifi.network ? runAway() : runSetup();
     await test('page fills', null, () => rows().length === 16 && presets.length > 100 && midi?.maps.length === 10 && Object.keys(controls).length > 60 && registers);
     await test('play a tune', () => rows()[0].querySelector('.tune').click(), () => state.player.id === 1 && $('deck-title').textContent === 'Harbour Lights');
     await test('pause', () => $('toggle').click(), () => state.player.state === 'paused');

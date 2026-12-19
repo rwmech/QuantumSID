@@ -1,0 +1,241 @@
+/*
+ * portal_test.cpp
+ * Description: PC tests for portal.cpp: DNS packets from strangers, and who gets the portal page
+ * Status: complete
+ * Required: tests/test.h and tests/main.cpp from the top of the repo
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include "portal.h"
+
+#include <string.h>
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+#include "test.h"
+
+namespace {
+
+using Bytes = std::vector<uint8_t>;
+
+constexpr uint8_t kBoard[4] = {192, 168, 4, 1};
+
+uint32_t board()
+{
+    uint32_t ip;
+    memcpy(&ip, kBoard, 4);
+    return ip;
+}
+
+void add_question(Bytes &p, const std::string &name, int type, int cls)
+{
+    size_t from = 0;
+    while (from < name.size()) {
+        const size_t dot = std::min(name.find('.', from), name.size());
+        p.push_back(static_cast<uint8_t>(dot - from));
+        p.insert(p.end(), name.begin() + from, name.begin() + dot);
+        from = dot + 1;
+    }
+    for (const int b : {0, type >> 8, type & 255, cls >> 8, cls & 255}) {
+        p.push_back(static_cast<uint8_t>(b));
+    }
+}
+
+Bytes question(const std::string &name, int type = 1, int cls = 1)
+{
+    Bytes p = {0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0};
+    add_question(p, name, type, cls);
+    return p;
+}
+
+// What comes back. Around the buffer lies a pattern that must stay as it is. Behind the packet
+// is what an older one has left there, so that reading too far shows.
+Bytes reply(const Bytes &packet, const Bytes &older = {})
+{
+    constexpr size_t kGuard = 600;
+    Bytes room(kGuard + portal::kBufferSize + kGuard, 0xa5);
+    uint8_t *msg = room.data() + kGuard;
+    memcpy(msg, older.data(), older.size());
+    memcpy(msg, packet.data(), std::min(packet.size(), portal::kBufferSize));
+    const size_t n = portal::dns_reply(msg, packet.size(), board());
+    CHECK(n <= portal::kBufferSize);
+    CHECK(std::count(room.begin(), room.begin() + kGuard, 0xa5) == kGuard);
+    CHECK(std::count(room.end() - kGuard, room.end(), 0xa5) == kGuard);
+    return Bytes(msg, msg + std::min(n, portal::kBufferSize));
+}
+
+}  // namespace
+
+TEST(dns_answers_a_question)
+{
+    for (const char *name : {"captive.apple.com", "connectivitycheck.gstatic.com", "www.msftconnecttest.com", "a"}) {
+        const Bytes q = question(name);
+        Bytes want = q;
+        want[2] = 0x85;  // an answer, authoritative, and the wish for recursion as it came
+        want[3] = 0;
+        want[7] = 1;
+        const uint8_t record[] = {0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 0, 0, 4, 192, 168, 4, 1};
+        want.insert(want.end(), record, record + sizeof record);
+        CHECK(reply(q) == want);
+    }
+}
+
+TEST(dns_drops_what_is_added_to_a_question)
+{
+    // Phones add a record with the size they can take
+    Bytes q = question("captive.apple.com");
+    const size_t plain = q.size();
+    q[11] = 1;
+    for (const int b : {0, 0, 41, 0x10, 0, 0, 0, 0, 0, 0, 0}) {
+        q.push_back(static_cast<uint8_t>(b));
+    }
+    const Bytes a = reply(q);
+    CHECK_EQ(a.size(), plain + portal::kAnswerSize);
+    if (a.size() > 11) {
+        CHECK_EQ(a[11], 0);
+        CHECK_EQ(a[plain], 0xc0);
+    }
+}
+
+TEST(dns_truncated)
+{
+    const Bytes q = question("captive.apple.com");
+    for (size_t n = 0; n < q.size(); n++) {
+        if (!CHECK(reply(Bytes(q.begin(), q.begin() + n), q).empty())) return;
+    }
+    CHECK(!reply(q).empty());
+}
+
+TEST(dns_pointers_are_not_followed)
+{
+    // One to itself, one to far behind, and the two kinds of length that mean nothing. Where
+    // each would lead if it were a length, there is a proper end.
+    for (const int first : {0xc0, 0xff, 0x40, 0x80}) {
+        Bytes q = {0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, static_cast<uint8_t>(first), 12, 0, 1, 0, 1};
+        CHECK(reply(q).empty());
+        q.resize(400);
+        CHECK(reply(q).empty());
+        q[13 + first + 2] = q[13 + first + 4] = 1;
+        CHECK(reply(q).empty());
+    }
+    const Bytes after_a_label = {0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 'a', 0xc0, 12, 0, 1, 0, 1};
+    CHECK(reply(after_a_label).empty());
+}
+
+TEST(dns_oversized)
+{
+    Bytes q = question("captive.apple.com");
+    q.resize(portal::kMaxQuery);
+    CHECK(!reply(q).empty());
+    q.resize(portal::kMaxQuery + 1);
+    CHECK(reply(q).empty());
+    q.resize(portal::kBufferSize);
+    CHECK(reply(q).empty());
+    // The longest name there may be has 255 bytes with its lengths
+    const std::string label(63, 'x');
+    const std::string three = label + "." + label + "." + label + ".";
+    const Bytes longest = question(three + std::string(61, 'y'));
+    CHECK_EQ(longest.size(), 12 + 255 + 4);
+    CHECK_EQ(reply(longest).size(), longest.size() + portal::kAnswerSize);
+    CHECK(reply(question(three + std::string(62, 'y'))).empty());
+}
+
+TEST(dns_other_types_get_no_address)
+{
+    for (const int type : {28, 65, 16, 12, 255}) {
+        const Bytes q = question("captive.apple.com", type);
+        const Bytes a = reply(q);
+        CHECK_EQ(a.size(), q.size());  // "there is none" comes at once, or the phone waits
+        if (a.size() > 7) {
+            CHECK_EQ(a[2] & 0x80, 0x80);
+            CHECK_EQ(a[3] & 15, 0);
+            CHECK_EQ(a[7], 0);
+        }
+    }
+    CHECK(reply(question("captive.apple.com", 1, 3)).empty());
+}
+
+TEST(dns_one_question_only)
+{
+    Bytes q = question("captive.apple.com");
+    add_question(q, "www.msftconnecttest.com", 1, 1);
+    q[5] = 2;
+    CHECK(reply(q).empty());
+    q[4] = 0xff;
+    CHECK(reply(q).empty());
+    q[4] = q[5] = 0;
+    CHECK(reply(q).empty());
+}
+
+TEST(dns_answers_are_not_answered)
+{
+    // Two boards would otherwise answer each other for ever
+    const Bytes a = reply(question("captive.apple.com"));
+    CHECK(!a.empty());
+    CHECK(reply(a).empty());
+    Bytes update = question("captive.apple.com");
+    update[2] = 5 << 3;
+    CHECK(reply(update).empty());
+}
+
+TEST(dns_survives_anything)
+{
+    uint32_t seed = 1;
+    const auto random = [&] { return seed = seed * 1664525 + 1013904223, seed >> 16; };
+    for (int i = 0; i < 100000; i++) {
+        Bytes q = question("captive.apple.com", 1 + random() % 3);
+        for (uint32_t n = random() % 4; n > 0; n--) {
+            q[random() % q.size()] = static_cast<uint8_t>(random());
+        }
+        const Bytes older = q;
+        q.resize(random() % 3 ? q.size() : random() % portal::kBufferSize);
+        const Bytes a = reply(q, older);
+        // It never says more than it was asked plus one record
+        if (!CHECK(a.size() <= q.size() + portal::kAnswerSize)) return;
+    }
+}
+
+TEST(own_names_and_no_others)
+{
+    for (const char *host : {"quantumsid", "quantumsid.local", "QuantumSID.Local", "quantumsid.local:80",
+                             "quantumsid.fritz.box", "quantumsid.home.arpa", "192.168.4.1", "192.168.1.50:8080"}) {
+        CHECK(portal::host_ok(host, "quantumsid"));
+    }
+    for (const char *host : {"", ":80", "captive.apple.com", "quantumsid.com", "quantumsid.local.example.com",
+                             "xquantumsid.local", "quantumsid.", "192.168.4.1.example.com", "192.168.4", "192.168.4.",
+                             "1.2.3.4.5", "256.1.1.1", "1..2.3", ".1.2.3", "1234.1.1.1", "[fe80::1]", "10.0.0.1x"}) {
+        CHECK(!portal::host_ok(host, "quantumsid"));
+    }
+}
+
+TEST(a_probe_gets_the_portal)
+{
+    using portal::Visit;
+    for (const char *host : {"captive.apple.com", "connectivitycheck.gstatic.com", "www.msftconnecttest.com",
+                             "detectportal.firefox.com", ""}) {
+        CHECK(portal::visit(portal::host_ok(host, "quantumsid"), true, true) == Visit::Portal);
+    }
+    CHECK(portal::visit(portal::host_ok("192.168.4.1", "quantumsid"), true, true) == Visit::Page);
+    CHECK(portal::visit(portal::host_ok("quantumsid.local", "quantumsid"), false, true) == Visit::Page);
+}
+
+TEST(other_sites_stay_out)
+{
+    using portal::Visit;
+    CHECK(portal::visit(false, true, false) == Visit::Refuse);  // on the home network
+    CHECK(portal::visit(false, false, true) == Visit::Refuse);  // something that changes the board
+    CHECK(portal::visit(false, false, false) == Visit::Refuse);
+}
+
+TEST(the_portal_page_convinces_a_phone)
+{
+    const std::string page = portal::kPage;
+    CHECK(page.find("0;url=http://192.168.4.1/\"") != std::string::npos);  // not the name the phone asked for
+    CHECK(page.find("href=\"http://192.168.4.1/\"") != std::string::npos);
+    CHECK(page.find("Success") == std::string::npos);  // the word an iPhone takes for internet
+    CHECK(page.find("Microsoft") == std::string::npos);
+    CHECK(page.size() > 100);
+}

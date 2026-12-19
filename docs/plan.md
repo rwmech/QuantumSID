@@ -45,9 +45,17 @@ Still to do, in this order:
 - Filter sweeps by ear, on the 8580 and the 6581.
 - Crash handling, the load of Reed Organ with three notes, and the demo timed over a full minute.
 
-## Next: Wi-Fi setup that opens by itself
+## Next: try the Wi-Fi setup that opens by itself
 
-Asked for by the owner 2026-12-19, not built. Joining the board's own network opens the setup page by itself (a captive portal), as in the owner's other projects, so nobody has to type an address. Open question for the owner: whether that network keeps a password.
+Asked for by the owner and built 2026-12-19, not tried with real phones. Joining the board's own network, which has no password, opens the Wi-Fi choice by itself (a captive portal). How it works is in [host/esp32-web/README.md](../host/esp32-web/README.md), under "First connection" and "Things learned the hard way".
+
+To try on real devices: an iPhone, a Samsung, another Android phone, a tablet and a Windows PC. For each:
+
+- Does the page open by itself, and does the list of networks fill?
+- Does the page survive the moment the board joins, and can the new address be read?
+- If it does not open: what does the phone say, and is Private DNS set to a fixed provider?
+
+Then play a tune and a keyboard while a phone joins, and look at "Slowest key" under Settings.
 
 ## Queued, ask before starting
 

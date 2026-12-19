@@ -4,7 +4,7 @@ Firmware for an ESP32-S3 N16R8 board (16 MB flash, 8 MB octal PSRAM) wired to th
 
 Copyright (C) 2026 Robert Mech. Licensed GPL-3.0-or-later, see `../../LICENSE`.
 
-Status: builds without warnings, page tested against a made-up board on a PC. On a real board (2026-12-19) it starts, opens its own network, has its tune storage ready and talks to the module. Not tested there yet: the page, joining your Wi-Fi, a keyboard, and sending a tune.
+Status: builds without warnings, page tested against a made-up board on a PC. On a real board (2026-12-19) it starts, opens its own network, has its tune storage ready and talks to the module. Not tested there yet: the page and whether it opens by itself, joining your Wi-Fi, a keyboard, and sending a tune.
 
 ## Wiring
 
@@ -46,7 +46,7 @@ pio device monitor --port PORT
 
 Later updates do not need the cable. In the page open Settings, Install an update, and choose `.pio/build/esp32s3/firmware.bin`. The board checks that the file is meant for it, installs it beside the running one and restarts. The new one is kept once it has run for 30 seconds and its page can be reached over Wi-Fi. Until then every restart brings the old one back.
 
-Anyone on the same network can install firmware. There is no password.
+Anyone on the same network can install firmware. There is no password. This goes for the board's own network too, see "What an open network means".
 
 Flashing over the cable always starts the first of the two slots. After an update from the page the newest firmware may be in the second one, so flash again if the version under Settings is not what you expect.
 
@@ -57,16 +57,25 @@ The port marked COM or UART is the easy way: its console works, and an ordinary 
 - If the software on the board uses that port as a USB device of its own (seen with `VID:PID=303A:4001`), esptool cannot reset it. Its normal reset, its `usb_reset` and opening the port at 1200 baud all did nothing.
 - Then do it by hand: hold BOOT, tap RST, let go of BOOT. The board comes back as `VID:PID=303A:1001` under a new port number, so run `pio device list` again before you flash.
 - After that, esptool's hard reset left the board in flash mode. Tap RST to start the new firmware, or give esptool 4.11 `--after watchdog_reset`.
-- The port then disappears from the PC. That is normal, the firmware has taken it for the keyboard. The console with the Wi-Fi name and password is only on the port marked COM or UART.
+- The port then disappears from the PC. That is normal, the firmware has taken it for the keyboard. The console with the Wi-Fi name is only on the port marked COM or UART.
 - Other ESP32 boards on the same PC can show the same USB ID. Make sure you have the right one before you write to it: this one is an ESP32-S3 with 16 MB of flash and 8 MB of PSRAM.
 
 ## First connection
 
-- Open the console and reset the board. It prints the name of its own network, `QuantumSID-` and four characters, and the password. The password is made once on each board and is nowhere in this repository.
-- Join that network and open `http://192.168.4.1`. A phone says the network has no internet. That is right, stay connected.
-- Under Settings choose your own Wi-Fi. The page shows the new address once the board has it. The board's own network stays up for another minute, then goes off. It comes back whenever yours cannot be reached.
-- From then on use `http://quantumsid.local` or the address.
+Not tried with real phones yet. If a step goes differently on yours, that is worth a bug report with the model and the Android or iOS version.
+
+- Join the network `QuantumSID-` and four characters with a phone, tablet or PC. It has no password. The console prints the name too.
+- The page should open by itself, or behind a message such as "Sign in to network". If it does not, open `http://192.168.4.1`. The device says the network has no internet. That is right, stay connected.
+- Choose your own Wi-Fi from the list, type its password and press Join. Go on without Wi-Fi skips this, and Settings has the same choice later.
+- The page then shows the new address, as `http://quantumsid.local` and as a number. Connect your device to your own Wi-Fi again and open one of the two. If the page closes before you have read it, try `http://quantumsid.local`, or join the board's network again within the minute.
+- The board's own network stays up for another minute, then goes off. It comes back whenever yours cannot be reached. The normal page opens then, with a line that leads to the Wi-Fi settings.
 - Anyone on your network can open the page, it has no login. Do not forward it to the internet.
+
+### What an open network means
+
+- While the board's own network is on, anyone in range can join it, use the page and install firmware. Such firmware could read the Wi-Fi password saved on the board.
+- It is on at the first start, and again each time your Wi-Fi cannot be reached, for example while the router restarts.
+- The password of your Wi-Fi goes through the air unencrypted when you type it on that network. Somebody nearby who records it at that moment has it.
 
 ## Tunes
 
@@ -111,6 +120,8 @@ Many keyboards have no aftertouch. Watch Incoming while you lean on a key: if no
 ## When something does not work
 
 - No network to join: look at the console. No text at all means the cable is in the wrong port, or it only charges.
+- The page does not open by itself: open `http://192.168.4.1`. If that fails too, switch off mobile data for the moment, the phone may be using that instead.
+- An Android phone only says "no internet access" and offers no page: its Private DNS setting with a fixed provider keeps it from asking the board. Open `http://192.168.4.1`, or set Private DNS to automatic.
 - `quantumsid.local` does not open: some Android phones and company PCs do not look up such names. Use the address shown on the page and on the console.
 - The page answers "Open this board by its address or as quantumsid.local": it was opened under another name. Allowed are an IPv4 address and `quantumsid` alone or with `.local`, `.lan`, `.home`, `.home.arpa`, `.internal`, `.fritz.box` or `.localdomain`. This keeps other web sites from reaching the board through your browser.
 - Your Wi-Fi is not in the list: the board only sees 2.4 GHz. Networks with WEP or with a user name (company networks) are left out because it cannot join them.
@@ -124,16 +135,16 @@ Many keyboards have no aftertouch. Watch Incoming while you lean on a key: if no
 
 ## Working on the page
 
-`web/` holds three files: `index.html`, `app.css`, `app.js`. The build packs them into the firmware, 41 KB in all.
+`web/` holds three files: `index.html`, `app.css`, `app.js`. The build packs them into the firmware, 42 KB in all.
 
 ```
 python tools/mock_server.py
 ```
 
 - Then open `http://localhost:8080`. It behaves like a board with made-up tunes and the real sounds and settings from `common/`.
-- `--no-module`, `--sound-off`, `--no-keyboard`, `--empty`, `--setup split` and `--sounds 125` show the other states. `--common` takes the sounds and the field table of another checkout.
+- `--no-module`, `--sound-off`, `--no-keyboard`, `--empty`, `--setup split` and `--sounds 125` show the other states. `--first-start` shows the first Wi-Fi setup and `--wifi-away` the page while your Wi-Fi is gone. `--no-live` refuses live connections. `--common` takes the sounds and the field table of another checkout.
 - The made-up keyboard has knobs, pads and aftertouch. `/__midi?b0,74,64` sends a message as if it had, `/__plug?2` swaps it for another one, `/__refuse?1` makes the module refuse sounds, `/__full?1` fills the storage.
-- `http://localhost:8080/?test` clicks through the page and lists what passed. Restart the server before every run: the test changes its data.
+- `http://localhost:8080/?test` clicks through the page and lists what passed. Restart the server before every run: the test changes its data. With `--first-start` or `--wifi-away` it runs the checks for those instead.
 - The field table in `common/` builds the sound editor. A new setting there shows up by itself.
 - Everything must come from the board. The page has to work on the hotspot, without internet.
 - The pixel icons are drawn on a grid of 12 by 9.
@@ -146,9 +157,9 @@ python tests/run.py
 python tests/run.py --bugs
 ```
 
-- They cover what each knob does, profiles and the files people import, the note handling, the timing of the serial link and of slow requests, when an update is kept, and the order of the tune list.
+- They cover the DNS answers and the choice who gets the portal page, what each knob does, profiles and the files people import, the note handling, the timing of the serial link and of slow requests, when an update is kept, and the order of the tune list.
 - There are two programs. `board_test.cpp` runs the real MIDI, sound, profile, library and storage code together, with files in memory and a stand-in for the module. One of its tests does 300,000 random things, from turning a knob to another profile, and works out by itself what the module should have after each. It also fails if the volume goes up by itself, above all while something still rings, or if the module is silent though no control was left at 0. `tests/stub/` holds what it needs of ESP-IDF.
-- They do not cover `web.cpp`, `usb_midi.cpp`, `link.cpp`, `player.cpp`, `settings.cpp` and `wifi.cpp`. So nothing checks that the web server passes on which page asked to learn, or that it tells `Proof` when an update is installed. The parts behind both are tested.
+- They do not cover `web.cpp`, `usb_midi.cpp`, `link.cpp`, `player.cpp`, `settings.cpp`, `wifi.cpp` and `name_service.cpp`. So nothing checks that the web server passes on which page asked to learn, or that it tells `Proof` when an update is installed. The parts behind both are tested.
 - Needs a C++17 g++ on the path, or `--cxx`, and the cJSON that came with ESP-IDF.
 - `--bugs` plants one bug after another in a copy and checks that the right test goes red. A new test gets a bug there.
 
@@ -161,7 +172,14 @@ python tests/run.py --bugs
 - The web server calls a WebSocket handler once right after the handshake, and that is where the Origin check sits that keeps other web sites out. ESP-IDF is pinned to 5.4.0: a newer one skips that call, so the check would have to move before an upgrade. The close callback has to close the socket itself.
 - A handler that returns without reading the whole body makes the web server read the rest, as slowly as the sender likes, while everybody else waits. Returning ESP_FAIL closes the connection instead. Every request has a deadline, see `Patience` in `timing.h`.
 - `uart_get_tx_buffer_free_size` does not count what the driver adds to every write. A 10 byte note takes 40 bytes of the buffer. `Wire` in `timing.h` keeps its own count, so a key never waits behind a full buffer.
-- The hotspot's name and password have to be set before `esp_wifi_start`, or an open network shows up for a moment.
+- The hotspot's name has to be set before `esp_wifi_start`, or a network with another name shows up for a moment.
+- A phone that joins asks for a page it knows, such as `http://captive.apple.com/hotspot-detect.html`. On the hotspot this board answers every DNS question with its own address. A GET under a name that is not the board's gets a small page that leads to `http://192.168.4.1/`. All other requests under such a name are refused as before, and on your own Wi-Fi all of them are.
+- That page goes out with status 200. A redirect (302) is the other usual way, but recent Samsung phones are reported to take it as "no internet".
+- DHCP option 114 can name a portal too, and ESP-IDF's example puts `http://192.168.4.1` in it. It is left out here: RFC 8910 wants the address of an API there, and RFC 8908 wants that over HTTPS with a valid certificate, which this board cannot have.
+- The DNS socket is open only while the hotspot is, and is tied to that interface with `SO_BINDTODEVICE`. A check of the sender's address would not do: a home network may use 192.168.4.x as well.
+- The small browser a phone opens for a portal may have no live connection. The page then asks for `/api/state` every 4 seconds at most.
+- Joining moves the hotspot to the channel of your router, so a phone can lose it for a moment and close the page. That is why the page names the new address already while the board is joining.
+- Sockets: lwIP has 20. The web server takes 3 for itself and up to 14 for connections, `quantumsid.local` takes 1 and the hotspot's DNS 1. That leaves 1. When all 14 are in use the one idle the longest is closed.
 - A key that is not mapped takes no lock on its way to the module, only two atomic reads. The page hears of it after the serial port does. A test counts the locks. The time on real hardware has not been measured.
 - `httpd_queue_work` can lose a job while the server is busy, so the live view asks again after 2 seconds.
 - The web server's own WebSocket send writes header and payload apart and does not report a partial write. `web.cpp` builds the frame itself.
@@ -197,7 +215,8 @@ python tests/run.py --bugs
 | `main/player.cpp` | play, next, shuffle, repeat |
 | `main/library.cpp`, `main/storage.cpp` | tune files in LittleFS |
 | `main/web.cpp` | page, requests, live view, updates |
-| `main/wifi.cpp`, `main/name_service.cpp` | networks and `quantumsid.local` |
+| `main/wifi.cpp`, `main/name_service.cpp` | networks, `quantumsid.local` and DNS on the hotspot |
+| `main/portal.cpp` | what makes the page open by itself on the hotspot |
 | `main/settings.cpp` | settings that survive a restart |
 | `main/text.cpp`, `main/timing.h`, `main/order.h` | small parts without ESP-IDF, so a PC can test them |
 | `tests/` | PC tests |

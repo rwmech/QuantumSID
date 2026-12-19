@@ -47,7 +47,7 @@ The web player (ESP32-S3):
 - Reads a USB MIDI keyboard. A key stops a playing tune and plays the sound you picked.
 - Learns knobs, buttons, pads and aftertouch: choose a control on the page, then move the knob. Each keyboard has its own profile, which comes back when you plug it in.
 
-Anyone on your network can open the web page and install new firmware through it. There is no login and no password. Do not forward it to the internet.
+Anyone on your network can open the web page and install new firmware through it. There is no login and no password. Do not forward it to the internet. The web player's own network, which it uses for setup and when yours is gone, is open too: [what that means](host/esp32-web/README.md#what-an-open-network-means).
 
 Planned, not built: commands over I2C, tunes stored in the module itself and copied over USB, sound effects over a playing tune. The whole list is in [docs/plan.md](docs/plan.md).
 

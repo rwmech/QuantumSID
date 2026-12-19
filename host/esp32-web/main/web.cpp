@@ -37,6 +37,7 @@
 #include "lwip/sockets.h"
 #include "midi.h"
 #include "player.h"
+#include "portal.h"
 #include "profiles.h"
 #include "settings.h"
 #include "sound.h"
@@ -156,21 +157,26 @@ std::string header(httpd_req_t *req, const char *name)
     return v;
 }
 
-// A web site elsewhere can point its own name at this board's address and so get past
-// the browser's same-origin rule. Only names no outside site can own are answered.
-bool host_ok(const std::string &host)
+bool known_host(const std::string &host) { return portal::host_ok(host, wifi::kHostName); }
+
+// True if the request came in on this board's address on the hotspot
+bool on_hotspot(httpd_req_t *req)
 {
-    const std::string name = host.substr(0, host.find(':'));
-    static const char *const kEnds[] = {"",          ".local",     ".lan",       ".home",
-                                        ".internal", ".home.arpa", ".fritz.box", ".localdomain"};
-    for (const char *end : kEnds) {
-        if (strcasecmp(name.c_str(), (std::string(wifi::kHostName) + end).c_str()) == 0) {
-            return true;
+    sockaddr_storage here = {};
+    socklen_t len = sizeof here;
+    if (getsockname(httpd_req_to_sockfd(req), reinterpret_cast<sockaddr *>(&here), &len) != 0) {
+        return false;
+    }
+    uint32_t ip = 0;
+    if (here.ss_family == AF_INET) {
+        ip = reinterpret_cast<const sockaddr_in &>(here).sin_addr.s_addr;
+    } else if (here.ss_family == AF_INET6) {  // an IPv4 address sits in the last four bytes
+        const in6_addr &a = reinterpret_cast<const sockaddr_in6 &>(here).sin6_addr;
+        if (IN6_IS_ADDR_V4MAPPED(&a)) {
+            memcpy(&ip, a.s6_addr + 12, sizeof ip);
         }
     }
-    in_addr address;
-    return !name.empty() && name.find_first_not_of("0123456789.") == std::string::npos &&
-           inet_aton(name.c_str(), &address) != 0;
+    return ip != 0 && ip == wifi::hotspot_address().ip;
 }
 
 // Reads the whole body. False if the sender stopped or took too long, the connection is then
@@ -537,7 +543,7 @@ esp_err_t open_page(httpd_req_t *req)
     if (strcasecmp(header(req, "Upgrade").c_str(), "websocket") != 0) {
         return ESP_FAIL;  // a plain request, there was no handshake
     }
-    if (!host_ok(host) || header(req, "Origin") != "http://" + host) {
+    if (!known_host(host) || header(req, "Origin") != "http://" + host) {
         ESP_LOGW(TAG, "refused a live connection from another site");
         return ESP_FAIL;
     }
@@ -981,6 +987,16 @@ esp_err_t turn_away(httpd_req_t *req, const char *why)
     return req->content_len ? ESP_FAIL : err;
 }
 
+// Phones open several connections to find out about a network, so they are asked to close them
+esp_err_t send_portal(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "Connection", "close");
+    const esp_err_t err = httpd_resp_send(req, portal::kPage, HTTPD_RESP_USE_STRLEN);
+    return req->content_len ? ESP_FAIL : err;
+}
+
 esp_err_t answer(httpd_req_t *req, const Route &route)
 {
     if (route.answer) {
@@ -1004,7 +1020,12 @@ esp_err_t answer(httpd_req_t *req, const Route &route)
 esp_err_t on_request(httpd_req_t *req)
 {
     const Route &route = *static_cast<const Route *>(req->user_ctx);
-    if (!host_ok(header(req, "Host"))) {
+    switch (portal::visit(known_host(header(req, "Host")), route.method == HTTP_GET, on_hotspot(req))) {
+    case portal::Visit::Page:
+        break;
+    case portal::Visit::Portal:
+        return send_portal(req);
+    case portal::Visit::Refuse:
         return turn_away(req, "Open this board by its address or as quantumsid.local");
     }
     // A form on another web site can send a POST here but cannot add a header to it

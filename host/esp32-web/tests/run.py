@@ -21,7 +21,7 @@ PROJECT = os.path.dirname(HERE)
 TOP = os.path.dirname(os.path.dirname(PROJECT))
 WORK = os.path.join(PROJECT, ".pio", "tests")
 MAIN = os.path.join(PROJECT, "main")
-SOURCES = ["mapping.cpp", "midi.cpp", "profile.cpp", "text.cpp"]
+SOURCES = ["mapping.cpp", "midi.cpp", "portal.cpp", "profile.cpp", "text.cpp"]
 # A second program for this test, with more of the board in it and files in memory
 BOARD_TEST = "board_test.cpp"
 BOARD_SOURCES = SOURCES + ["library.cpp", "profiles.cpp", "sound.cpp", "storage.cpp"]
@@ -177,6 +177,25 @@ BUGS = [
     ("sound_buttons_from_another_board", "profiles.cpp", "sound::refer(p.maps[i], true);", "sound::refer(p.maps[i]);"),
     ("sound_buttons_from_another_board", "sound.cpp", " || (m.sound < 0 && !m.print)) {", ") {"),
     ("a_profile_that_is_not_saved_is_told", "profiles.cpp", "        g_unsaved = unsaved;\n        midi::list_changed();\n", ""),
+    ("dns_answers_a_question", "portal.cpp", "put16(msg + 2, 0x8400 | (flags & 0x0100));", "put16(msg + 2, flags);"),
+    ("dns_answers_a_question", "portal.cpp", "0, 1, 0, 1, 0, 0, 0, 0, 0, 4};", "0, 1, 0, 1, 0, 0, 0, 60, 0, 4};"),
+    ("dns_drops_what_is_added_to_a_question", "portal.cpp", "    put16(msg + 10, 0);\n", ""),
+    ("dns_truncated", "portal.cpp", "return at <= len ? at : 0;", "return at;"),
+    ("dns_pointers_are_not_followed", "portal.cpp", "if (msg[at] > kMaxLabel) {", "if (false) {"),
+    ("dns_oversized", "portal.cpp", " || len > kMaxQuery", ""),
+    ("dns_oversized", "portal.cpp", "if (at - kHeader >= kMaxName) {", "if (false) {"),
+    ("dns_other_types_get_no_address", "portal.cpp", "get16(msg + end - 4) == 1;", "true;"),
+    ("dns_other_types_get_no_address", "portal.cpp", "end == 0 || get16(msg + end - 2) != 1", "end == 0"),
+    ("dns_one_question_only", "portal.cpp", " || get16(msg + 4) != 1", ""),
+    ("dns_answers_are_not_answered", "portal.cpp", "(flags & 0xf800) != 0 || ", ""),
+    ("dns_survives_anything", "portal.cpp", "return at <= len ? at : 0;", "return at;"),
+    ("own_names_and_no_others", "portal.cpp", "name.size() == own + strlen(end) && ", "name.size() >= own + strlen(end) && "),
+    ("own_names_and_no_others", "portal.cpp", "return parts == 4 && digits > 0;", "return digits > 0;"),
+    ("own_names_and_no_others", "portal.cpp", "a[i] >= 'A' && a[i] <= 'Z'", "false"),
+    ("a_probe_gets_the_portal", "portal.cpp", "Visit::Portal : Visit::Refuse", "Visit::Refuse : Visit::Refuse"),
+    ("other_sites_stay_out", "portal.cpp", "is_get && on_hotspot", "is_get"),
+    ("other_sites_stay_out", "portal.cpp", "is_get && on_hotspot", "on_hotspot"),
+    ("the_portal_page_convinces_a_phone", "portal.cpp", "0;url=http://192.168.4.1/", "0;url=/"),
 ]
 
 

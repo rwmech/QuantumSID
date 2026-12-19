@@ -10,6 +10,9 @@
 #   --sound-off         as if the module had given up on starting its sound
 #   --no-keyboard       as if nothing was ever plugged into the USB port
 #   --empty             an empty tune library
+#   --first-start       no Wi-Fi chosen yet: the hotspot is on and the setup opens by itself
+#   --wifi-away         the chosen Wi-Fi cannot be reached, so the hotspot is on
+#   --no-live           refuses live connections, as the small browser of a phone might
 #   --setup split       start with three parts (single, split or channels)
 #   --sounds 125        a longer list of factory sounds
 #   --common PATH       the field table and the sounds of another checkout
@@ -19,6 +22,9 @@
 #   /__plug?2                    0 unplugs it, 1 to 3 plug in different ones
 #   /__refuse?1                  the module refuses sounds from now on, 0 for no longer
 #   /__full?1                    the profile in use cannot be saved, 0 for no longer
+#
+# With the hotspot on, a request under a name that is not the board's gets the portal page:
+#   curl -H "Host: captive.apple.com" http://localhost:8080/hotspot-detect.html
 #
 # http://localhost:8080/?test clicks through the page and lists what passed. Start the
 # server again before a second run, the test changes the made-up data.
@@ -55,6 +61,9 @@ parser.add_argument("--no-module", action="store_true")
 parser.add_argument("--sound-off", action="store_true")
 parser.add_argument("--no-keyboard", action="store_true")
 parser.add_argument("--empty", action="store_true")
+parser.add_argument("--first-start", action="store_true")
+parser.add_argument("--wifi-away", action="store_true")
+parser.add_argument("--no-live", action="store_true")
 parser.add_argument("--setup", choices=["single", "split", "channels"], default="single")
 parser.add_argument("--sounds", type=int, default=0, help="make up factory sounds until there are this many")
 parser.add_argument("--common", default=os.path.join(HERE, "..", "..", "..", "common"))
@@ -251,9 +260,14 @@ class Board:
         self.wifi = dict(hotspot=False, hotspotName="QuantumSID-4C7A", joined=True, joining=False,
                          network="Example network", address="192.168.1.50", host="quantumsid",
                          signal=-52, problem="", scanning=False)
+        if args.first_start or args.wifi_away:
+            self.wifi.update(hotspot=True, joined=False, address="", signal=0)
+        if args.first_start:
+            self.wifi["network"] = ""
         self.networks = [dict(name="Example network", signal=-52, secure=True),
                          dict(name="Upstairs <b>guest</b>", signal=-67, secure=False),
                          dict(name="Neighbour 2.4", signal=-81, secure=True)]
+        self.scanned = not args.first_start
         self.notes = {}
         if self.tunes:
             self.play(5, 3)
@@ -632,8 +646,19 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def portal_page(self):
+        """The one from main/portal.cpp, leading to this server instead of the board."""
+        with open(os.path.join(HERE, "..", "main", "portal.cpp"), encoding="utf-8") as f:
+            source = f.read().split("const char kPage[] =")[1].split(";\n", 1)[0]
+        page = "".join(json.loads(s) for s in re.findall(r'"(?:[^"\\]|\\.)*"', source))
+        return page.replace("http://192.168.4.1/", "http://localhost:%d/" % args.port).encode()
+
     def do_GET(self):
         url = urlparse(self.path)
+        if self.headers.get("Host", "").split(":")[0] not in ("localhost", "127.0.0.1", "192.168.4.1", "quantumsid.local"):
+            if board.wifi["hotspot"]:
+                return self.reply(200, self.portal_page(), TYPES[".html"])
+            return self.reply(403, dict(error="Open this board by its address or as quantumsid.local"))
         with board.lock:
             lists = {"/api/fields": lambda: dict(curves=20, fields=FIELDS, targets=mock_midi.targets_json()),
                      "/api/midi": lambda: board.midi.json(),
@@ -641,12 +666,12 @@ class Handler(BaseHTTPRequestHandler):
                                               for p in board.presets],
                      "/api/tunes": lambda: board.tunes,
                      "/api/state": board.state_json, "/api/sound": board.sound_json,
-                     "/api/wifi": lambda: dict(board.wifi, networks=board.networks)}
+                     "/api/wifi": lambda: dict(board.wifi, networks=board.networks if board.scanned else [])}
             answer = lists[url.path]() if url.path in lists else None
         if answer is not None:
             return self.reply(200, answer)
         if url.path == "/ws":
-            return self.websocket()
+            return self.reply(403, {}) if args.no_live else self.websocket()
         if url.path in ("/__midi", "/__plug", "/__refuse", "/__full"):
             return self.reply(200, self.work(url.path, url.query))
         if url.path == "/__wait":  # holds back the page's load event for a screenshot
@@ -662,9 +687,14 @@ class Handler(BaseHTTPRequestHandler):
                 setTimeout(() => chooseToLearn(document.querySelector('[data-map="field filter_attack"]')), 500); }, 900);""", TYPES[".js"])
         if url.path == "/__edit":
             return self.reply(200, b"setTimeout(() => editMap(%d), 1200);" % int(url.query or 0), TYPES[".js"])
+        if url.path == "/__join":  # with --first-start: the password asked for, or the network joined
+            return self.reply(200, ("""setTimeout(() => { chooseNetwork({ name: 'Example network', secure: true });
+                if ('%s') { $('join-pass').value = 'password'; $('join').requestSubmit(); } }, 900);"""
+                                    % ("done" if url.query == "done" else "")).encode(), TYPES[".js"])
         if url.path == "/__phone":  # the page in a phone's width, headless browsers stop at about 500
-            page = re.sub(r"[^a-z]", "", url.query)
-            return self.reply(200, ("<!DOCTYPE html><body style='margin:0'><iframe src='/?shot#%s' style='border:0;"
+            page = re.sub(r"[^a-z=]", "", url.query)
+            page = "&" + page if "=" in page else page and "#" + page
+            return self.reply(200, ("<!DOCTYPE html><body style='margin:0'><iframe src='/?shot%s' style='border:0;"
                                     "display:block;width:390px;height:100vh'></iframe>" % page).encode(), TYPES[".html"])
         name = "index.html" if url.path == "/" else url.path.lstrip("/")
         path = os.path.join(HERE if name == "page_test.js" else WEB, os.path.basename(name))
@@ -679,6 +709,8 @@ class Handler(BaseHTTPRequestHandler):
                                 % re.sub(r"[^\d,]", "", query["chord"][0]).encode())
         if "edit" in query:  # one control open for changes, for a picture: /?edit=2#midi
             data = data.replace(b"</body>", b"<script src='/__edit?%d'></script></body>" % int(query["edit"][0] or 0))
+        if "join" in query:  # a step of the first setup, for a picture: /?join=ask or /?join=done
+            data = data.replace(b"</body>", b"<script src='/__join?%s'></script></body>" % query["join"][0].encode())
         if "learn" in query:  # learning switched on and one knob learned, for a picture
             data = data.replace(b"</body>", b"<script src='/__learn'></script></body>")
         if "shot" in query:
@@ -775,7 +807,16 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(400, dict(error=problem)) if problem else self.reply(200, {})
 
     def wifi(self, body):
-        """Joining takes a moment. With the password "wrong password" it fails."""
+        """Both take a moment. With the password "wrong password" joining fails."""
+        if body["do"] == "scan":
+            board.wifi["scanning"] = True
+
+            def found():
+                with board.lock:
+                    board.wifi["scanning"], board.scanned = False, True
+                    board.tell(board.state_json())
+
+            threading.Timer(0.6, found).start()
         if body["do"] != "join":
             return
         old = dict(board.wifi)
@@ -786,10 +827,10 @@ class Handler(BaseHTTPRequestHandler):
                 if body.get("password") == "wrong password":
                     board.wifi.update(old, joining=False, hotspot=True, problem="The network refused the password")
                 else:
-                    board.wifi.update(joined=True, joining=False)
+                    board.wifi.update(joined=True, joining=False, address="192.168.1.50", signal=-52)
                 board.tell(board.state_json())
 
-        threading.Timer(0.6, done).start()
+        threading.Timer(5 if args.no_live else 0.6, done).start()
 
     def edit_tunes(self, body):
         what = body["do"]

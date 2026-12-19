@@ -327,6 +327,18 @@ small:empty { display: none; }
 #monitor { min-height: 120px; }
 #others-box { width: 100%; }
 
+/* First Wi-Fi setup: the Wi-Fi part of the settings, with nothing around it */
+#setup { display: grid; gap: 12px; }
+#setup-address { font-size: 26px; line-height: 1.2; font-weight: 600; color: var(--accent); overflow-wrap: anywhere; white-space: pre-line; }
+#setup-address:empty, #setup-more:empty { display: none; }
+#setup-leave { text-decoration: none; }
+[data-setup] :is(nav, .lamps, .deck, #settings-title, #wifi-title, #wifi-now, #wifi-forget, #fallback, .columns > div + div) { display: none; }
+[data-setup] #settings-screen { width: 100%; max-width: 620px; margin: 0 auto; }
+[data-setup] .columns { grid-template-columns: minmax(0, 1fr); margin-top: 0; }
+[data-setup] .mark { pointer-events: none; }
+[data-setup] #networks .plain { min-height: 44px; font-size: 18px; }
+[data-setup]:not([data-setup="choose"]) :is(#offline, #networks, #join, #wifi-bar) { display: none; }
+
 /* Learning: everything a knob can move lights up, and a click picks it ---- */
 #learn-bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px; min-height: 54px; padding: 8px 32px; background: var(--strong); color: var(--head); border-bottom: 2px solid var(--accent); }
 #learn-bar p { flex: 1; min-width: 0; }

@@ -20,12 +20,10 @@
 #include <vector>
 
 #include "app.h"
-#include "bootloader_random.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
-#include "esp_random.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "nvs.h"
@@ -46,10 +44,10 @@ struct Network {
 };
 
 Lock g_lock;
-std::atomic<bool> g_hotspot_up{false};
+std::atomic<uint32_t> g_hotspot_run{0};
 esp_netif_t *g_ap_if = nullptr;
 esp_netif_t *g_sta_if = nullptr;
-std::string g_ap_ssid, g_ap_password;
+std::string g_ap_ssid;
 std::string g_ssid, g_password;          // stored network
 std::string g_new_ssid, g_new_password;  // being tried
 std::string g_problem;
@@ -102,26 +100,17 @@ void nvs_save(const char *key, const std::string &v)
     nvs_close(h);
 }
 
-// Made once per board. The radio is still off here, so the hardware random source
-// needs the bootloader's entropy switch to be unpredictable.
-std::string make_password()
+// Earlier firmware kept a password for the hotspot, which is open now
+void drop_old_password()
 {
-    static const char kSet[] = "abcdefghjkmnpqrstuvwxyz23456789";  // nothing that reads two ways
-    constexpr int kSize = sizeof kSet - 1;
-    std::string p;
-    bootloader_random_enable();
-    while (p.size() < 14) {
-        if (p.size() == 4 || p.size() == 9) {
-            p += '-';
-        }
-        uint8_t r;
-        esp_fill_random(&r, 1);
-        if (r < 256 / kSize * kSize) {  // keeps every character equally likely
-            p += kSet[r % kSize];
-        }
+    nvs_handle_t h;
+    if (nvs_open("wifi", NVS_READWRITE, &h) != ESP_OK) {
+        return;
     }
-    bootloader_random_disable();
-    return p;
+    if (nvs_erase_key(h, "ap_password") == ESP_OK) {
+        nvs_commit(h);
+    }
+    nvs_close(h);
 }
 
 const char *reason_text(int r)
@@ -147,7 +136,8 @@ const char *reason_text(int r)
 void on_event(void *, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == WIFI_EVENT && (id == WIFI_EVENT_AP_START || id == WIFI_EVENT_AP_STOP)) {
-        g_hotspot_up = id == WIFI_EVENT_AP_START;
+        static uint32_t starts = 0;
+        g_hotspot_run = id == WIFI_EVENT_AP_START ? ++starts : 0;
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         g_drop_reason = static_cast<wifi_event_sta_disconnected_t *>(data)->reason;
         g_joined = false;
@@ -164,11 +154,10 @@ esp_err_t set_up_hotspot()
 {
     wifi_config_t c = {};
     strlcpy(reinterpret_cast<char *>(c.ap.ssid), g_ap_ssid.c_str(), sizeof c.ap.ssid);
-    strlcpy(reinterpret_cast<char *>(c.ap.password), g_ap_password.c_str(), sizeof c.ap.password);
     c.ap.ssid_len = g_ap_ssid.size();
     c.ap.channel = 6;
     c.ap.max_connection = 4;
-    c.ap.authmode = WIFI_AUTH_WPA2_PSK;
+    c.ap.authmode = WIFI_AUTH_OPEN;  // setting up needs no password, see README.md
     return esp_wifi_set_config(WIFI_IF_AP, &c);
 }
 
@@ -312,10 +301,7 @@ void start()
     char name[24];
     snprintf(name, sizeof name, "QuantumSID-%02X%02X", mac[4], mac[5]);
     g_ap_ssid = name;
-    if (!nvs_text("ap_password", g_ap_password) || g_ap_password.size() < 8) {
-        g_ap_password = make_password();
-        nvs_save("ap_password", g_ap_password);
-    }
+    drop_old_password();
 
     ESP_ERROR_CHECK(esp_netif_init());
     g_ap_if = esp_netif_create_default_wifi_ap();
@@ -326,8 +312,8 @@ void start()
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, nullptr));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, nullptr));
-    // The hotspot gets its name and password while the radio is still off. Its settings only
-    // go in while its mode is on, and without them it would be open for a moment.
+    // The hotspot gets its name while the radio is still off. Its settings only go in while
+    // its mode is on, and without them it would have another name for a moment.
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
     ESP_ERROR_CHECK(set_up_hotspot());
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
@@ -335,10 +321,9 @@ void start()
     esp_wifi_set_ps(WIFI_PS_NONE);  // the board has its own supply, and power saving adds key delay
 
     printf("\n"
-           "  QuantumSID hotspot:  %s\n"
-           "  Password:            %s\n"
-           "  Page on the hotspot: http://192.168.4.1\n\n",
-           g_ap_ssid.c_str(), g_ap_password.c_str());
+           "  QuantumSID hotspot:  %s, no password\n"
+           "  Page on the hotspot: http://192.168.4.1, should open by itself\n\n",
+           g_ap_ssid.c_str());
 
     Guard g(g_lock);
     if (nvs_text("ssid", g_ssid) && !g_ssid.empty()) {
@@ -415,7 +400,7 @@ void tick()
     }
 }
 
-bool reachable() { return g_hotspot_up || g_joined; }
+bool reachable() { return g_hotspot_run || g_joined; }
 
 void scan()
 {
@@ -441,6 +426,10 @@ void forget()
     Guard g(g_lock);
     g_start_forget = true;
 }
+
+uint32_t hotspot_run() { return g_hotspot_run; }
+
+bool hotspot_interface(char (&name)[6]) { return esp_netif_get_netif_impl_name(g_ap_if, name) == ESP_OK; }
 
 Address hotspot_address() { return g_hotspot ? address_of(g_ap_if) : Address{0, 0}; }
 Address home_address() { return g_joined ? address_of(g_sta_if) : Address{0, 0}; }

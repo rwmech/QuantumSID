@@ -153,7 +153,13 @@ function connect() {
   ws.onclose = () => {
     socket = null;
     heldKeys.clear();
-    $('offline').hidden = false;
+    // The small browser a phone opens for a new network may not have live connections, so
+    // the setup gets along without
+    if (location.hash !== '#setup') $('offline').hidden = false;
+    request('/api/state').then((s) => {
+      if (!socket) onText(s);
+      if (location.hash === '#setup') $('offline').hidden = true;
+    }, () => { $('offline').hidden = false; });
     setTimeout(connect, retry);
     retry = Math.min(retry * 2, 4000);
   };
@@ -384,6 +390,7 @@ function showState() {
   showMidi();
   showLearning();
   showWifi();
+  showSetup();
   showModule();
   showTime();
 }
@@ -1760,13 +1767,47 @@ function showWifi() {
   const parts = [];
   if (w.joined) parts.push('Connected to ' + w.network + '. This page is at http://' + w.address + ' and http://' + w.host + '.local.');
   else if (w.joining) parts.push('Joining ' + w.network + '.');
-  if (w.hotspot) parts.push('The board\'s own network ' + w.hotspotName + ' is on, at http://192.168.4.1.');
+  if (w.hotspot) parts.push('The board\'s own network ' + w.hotspotName + ' is on, without a password, at http://192.168.4.1.');
   text($('wifi-now'), parts.join(' '));
   $('wifi-problem').hidden = !w.problem;
   text($('wifi-problem'), w.problem || '');
   $('wifi-forget').hidden = !w.network;
   $('wifi-scan').disabled = w.scanning;
   text($('wifi-scan'), w.scanning ? 'Looking' : 'Look for networks');
+  $('fallback').hidden = !(w.hotspot && w.network && !w.joined && !w.joining);
+  text($('fallback-text'), 'The board cannot reach ' + w.network + '.');
+}
+
+// First setup: #setup shows the Wi-Fi part of the settings alone. The address says it, so
+// that it lasts when a phone closes the page and opens it again.
+let looked = false;
+
+function showSetup() {
+  const w = state.wifi;
+  // On the hotspot someone may come back while the board is joining, or just has
+  const onHotspot = location.hostname === '192.168.4.1';
+  if (!location.hash && w.hotspot && (!w.network || (onHotspot && (w.joining || w.joined)))) {
+    location.replace('#setup');
+    showScreen();
+  }
+  const on = location.hash === '#setup';
+  $('setup').hidden = $('setup-leave').hidden = !on;
+  if (!on) {
+    delete document.body.dataset.setup;
+    return;
+  }
+  const step = w.joined ? 'done' : w.joining ? 'joining' : 'choose';
+  document.body.dataset.setup = step;
+  const home = 'http://' + w.host + '.local';
+  text($('setup-title'), { choose: 'Connect QuantumSID to your Wi-Fi', joining: 'Joining ' + w.network, done: 'QuantumSID is on your Wi-Fi' }[step]);
+  text($('setup-text'), {
+    choose: 'Choose your network and type its password. After that, every device on your Wi-Fi can open this page.',
+    joining: 'This takes up to 20 seconds. If this page closes, connect this device to ' + w.network + ' and open ' + home + '.',
+    done: 'Now connect this device to ' + w.network + ' and open one of these:',
+  }[step]);
+  text($('setup-address'), step === 'done' ? home + '\nhttp://' + w.address : '');
+  text($('setup-more'), step === 'done' ? 'Some phones only find the second one. The network ' + w.hotspotName + ' goes off in a minute, and this page with it.' : '');
+  text($('setup-leave'), step === 'done' ? 'Open the player' : 'Go on without Wi-Fi');
 }
 
 async function showNetworks() {
@@ -1775,6 +1816,10 @@ async function showNetworks() {
     list = (await request('/api/wifi')).networks || [];
   } catch (e) {
     return;
+  }
+  if (!list.length && !looked && location.hash === '#setup') {
+    looked = true;
+    act('/api/wifi', { do: 'scan' });
   }
   const key = JSON.stringify(list);
   if (key === networksShown) return;
@@ -1882,7 +1927,9 @@ const SCREENS = ['play', 'sounds', 'midi', 'settings'];
 function showScreen() {
   // Another hash, such as the skip link's, stays on the screen that is open
   const open = SCREENS.find((s) => !$(s + '-screen').hidden);
-  const name = SCREENS.includes(location.hash.slice(1)) ? location.hash.slice(1) : open || 'play';
+  const asked = location.hash === '#setup' ? 'settings' : location.hash.slice(1);
+  const name = SCREENS.includes(asked) ? asked : open || 'play';
+  if (state) showSetup();
   if (name === open) return;
   for (const s of SCREENS) $(s + '-screen').hidden = s !== name;
   for (const link of $$('nav a')) {

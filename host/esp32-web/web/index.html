@@ -65,6 +65,7 @@
 </header>
 
 <p id="offline" class="notice" role="status" hidden>Lost the connection to the board. Trying again.</p>
+<p id="fallback" class="notice" hidden><span id="fallback-text"></span> <a href="#settings">Wi-Fi settings</a></p>
 
 <div id="learn-bar" hidden>
   <p id="learn-text" role="status"></p>
@@ -280,10 +281,16 @@
   <h1 id="settings-title">Settings</h1>
   <div class="columns">
     <div>
-      <h2><svg aria-hidden="true"><use href="#i-aerial"/></svg>Wi-Fi</h2>
+      <div id="setup" role="status" hidden>
+        <h1 id="setup-title"></h1>
+        <p id="setup-text"></p>
+        <p id="setup-address"></p>
+        <p id="setup-more"></p>
+      </div>
+      <h2 id="wifi-title"><svg aria-hidden="true"><use href="#i-aerial"/></svg>Wi-Fi</h2>
       <p id="wifi-now"></p>
       <p id="wifi-problem" class="problem" role="status" hidden></p>
-      <div class="bar">
+      <div class="bar" id="wifi-bar">
         <button class="key" id="wifi-scan">Look for networks</button>
         <button class="key" id="wifi-forget">Forget this network</button>
       </div>
@@ -295,6 +302,7 @@
         <label class="check"><input type="checkbox" id="join-show"><span>Show password</span></label>
         <button class="key strong">Join</button>
       </form>
+      <a class="key" id="setup-leave" href="#play" hidden></a>
     </div>
     <div>
       <h2><svg aria-hidden="true"><use href="#i-chip"/></svg>Sound module</h2>
@@ -305,7 +313,7 @@
       <h2><svg aria-hidden="true"><use href="#i-cartridge"/></svg>Firmware of this board</h2>
       <p>Version <span id="version"></span></p>
       <button class="key" id="update">Install an update</button>
-      <p class="quiet">Anyone on the same network can install firmware.</p>
+      <p class="quiet">Anyone on the same network can install firmware. The board's own network has no password, so while it is on that is anyone nearby.</p>
       <input type="file" id="update-file" accept=".bin" hidden>
       <p id="update-text" role="status"></p>
     </div>

@@ -21,7 +21,8 @@ Goals, in priority order:
 - The serial link works both ways: 150 frames from the ESP32 without an error, and the ESP32 log says "module firmware 0.1.0, protocol 1".
 - ESP32 boot log: 7168 KB PSRAM, hotspot up with DHCP on 192.168.4.1, storage 172 of 12160 KB used, 0 tunes.
 - Not tested on hardware: the web page (nobody has opened it yet), joining a Wi-Fi network, a MIDI keyboard, a tune sent by the host, filter sweeps by ear, the 6581, crash handling, Reed Organ load, the demo timed over a full minute.
-- Next: the rest of the bring-up and the Wi-Fi setup portal, both in docs/plan.md. The steps for the bench are in firmware/README.md under "Flash and first sound".
+- The Wi-Fi setup portal is built and passes its PC tests, not tried with real phones.
+- Next: the rest of the bring-up, and the portal on real phones, both in docs/plan.md. The steps for the bench are in firmware/README.md under "Flash and first sound".
 - Protocol 1, the spec for both sides: docs/protocol.md. Done and queued work: docs/plan.md. How the parts fit: docs/architecture.md.
 
 ## First steps: test module milestones
@@ -67,7 +68,9 @@ Only after these does the full device design get carved out.
 - 2026-12-19: The look of the test module wiring diagram is the default style for diagrams.
 - 2026-12-19: Startup volume is 180 of 255, up from 96. On the owner's speaker 96 was very quiet and 180 loud enough with the demo tune. Measured on a PC, no factory sound clips at 180. The number is in two places that must agree: firmware/src/board_config.h and host/esp32-web/main/settings.h.
 - 2026-12-19: The main session may flash the test module's two boards without asking each time. Conditions under Gates.
-- 2026-12-19: First Wi-Fi setup becomes a portal that opens by itself on joining the board's network, as in the owner's other projects. Not built. Open: whether that network keeps a password.
+- 2026-12-19: First Wi-Fi setup becomes a portal that opens by itself on joining the board's network, as in the owner's other projects.
+- 2026-12-19: That network is open, no password. Its name stays QuantumSID- plus four characters.
+- 2026-12-19: Firmware can be installed from that network too, for now. The risk: it also comes back when the home Wi-Fi drops, so anyone in range can then install firmware, and that firmware could read the saved Wi-Fi password.
 
 ## Hardware v0.1 draft board (see hardware/README.md)
 
@@ -108,7 +111,8 @@ The board files are generated: edit `hardware/tools/gen_quantumsid.py`, run it, 
 - RP2350-Zero 5V pin is USB VBUS: confirmed from Waveshare's schematic 2026-12-19 (genuine board; clones not checked).
 - Flash size: settled for the owner's board, `status` reads 4096 KB, ID 856016 (2026-12-19). Waveshare's schematic shows a W25Q16 (2 MB), so other boards may have less. The firmware stays linked for 2 MB for now. Decide that when sizing the tune storage.
 - Check the clone amp breakout pin order (assumed LRC, BCLK, DIN, GAIN, SD, GND, VIN from the top) and its outline (drawn at Adafruit's 17.8 x 19.4 mm).
-- Wi-Fi setup portal: does the board's own network keep a password? The owner decides (asked 2026-12-19).
+- Firmware installs from the board's open network: allowed for now, the owner may lock it down later. Until then anyone in range can install firmware whenever that network is on, also after the home Wi-Fi drops, and could read the saved Wi-Fi password that way.
+- The home Wi-Fi password crosses that open network unencrypted when it is typed during setup. This follows from the open network and plain HTTP (noted 2026-12-19, the owner has not decided on it yet).
 - Check the RP2350-Zero clone pinout against Waveshare's before ordering boards.
 - Board is not routed yet: autoroute or hand-route in Fusion, then DRC against JLCPCB 2-layer rules.
 - Source Location URL on the silkscreen: suggested, not decided.
