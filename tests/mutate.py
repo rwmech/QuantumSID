@@ -22,7 +22,7 @@ WORK = ROOT / "build" / "mutants"
 INCLUDES = ["common", "engine", "third_party/resid16"]
 FLAGS = ["-std=c++17", "-O1", "-w"]
 SECONDS = 120
-
+TOO_LONG = "too long"
 # (test that must fail, file, original text, text with the bug)
 BUGS = [
     ("crc_known", "common/qsid_crc.cpp", "0x1021, 0x2042", "0x1021, 0x2043"),
@@ -49,8 +49,283 @@ BUGS = [
      "if (value > field.max) value = field.max;", ""),
     ("names_are", "common/qsid_instrument.cpp", "if (n == kNameSize) return false;", ""),
     ("presets", "common/qsid_presets.cpp", '"Bright Piano"', '"Piano"'),
-    ("presets", "common/qsid_presets.cpp", "{FILTER_HIGH, 1500", "{FILTER_NONE, 1500"),
+    ("presets", "common/qsid_presets.cpp", "{FILTER_BAND, 1400", "{FILTER_NONE, 1400"),
     ("key_range", "common/qsid_instrument.cpp", "part.key_low <= part.key_high", "true"),
+
+    # The filter: the old step order with the new limit, the old limit, and steps
+    # that are too long.
+    ("stable_at_the_highest", "third_party/resid16/filter.h",
+     "        Vbp -= (w0_delta_t*Vhp >> 14);\n        Vlp -= (w0_delta_t*Vbp >> 14);",
+     "        sound_sample old = Vbp; Vbp -= (w0_delta_t*Vhp >> 14);\n"
+     "        Vlp -= (w0_delta_t*old >> 14);"),
+    ("moves_the_sound", "third_party/resid16/filter.cc",
+     "2*pi*16000*1.048576); // QuantumSID: was 4000", "2*pi*4000*1.048576);"),
+    ("fast_path_matches", "third_party/resid16/filter.h",
+     "cycle_count delta_t_flt = 8;", "cycle_count delta_t_flt = 11;"),
+    ("fast_path_matches", "third_party/resid16/filter.h",
+     "(delta_t ? Vi_between : Vi)", "Vi"),
+    ("fast_path_matches", "third_party/resid16/filter.h",
+     "Vi_half + ((Vi_half - Vi_2) >> 3)", "Vi_half"),
+    ("notes_do_not_thump", "engine/engine.cpp",
+     "chip.set_voice_offset(mode != MODE_KEYBOARD);", "chip.set_voice_offset(true);"),
+    ("notes_do_not_thump", "engine/engine.cpp",
+     "for (SidChip &chip : chips) chip.set_voice_offset(true);", ""),
+    ("notes_do_not_thump", "engine/engine.cpp",
+     "chip.set_voice_offset(mode != MODE_KEYBOARD);", "chip.set_voice_offset(false);"),
+    ("notes_do_not_thump", "engine/sid_chip.cpp", "sid_.setVoiceOffset(on, true);",
+     "sid_.setVoiceOffset(on, false);"),
+    ("notes_do_not_thump", "engine/sid_chip.cpp",
+     "if (!voice_offset_) sid_.setVoiceOffset(false, false);", ""),
+    ("prepared_attack", "third_party/resid16/sid.cc", "  e.rate_counter = 0;\n", ""),
+    ("prepared_attack", "third_party/resid16/sid.cc", "    e.envelope_counter = 0xfe;", ""),
+    ("reset_is_silent", "third_party/resid16/sid.cc",
+     "extfilt.Vlp = extfilt.Vhp = filter.output();", ""),
+    ("mute_keeps", "engine/sid_chip.cpp", "value = control_to_chip(reg / 7);", "{}"),
+
+    ("decimal", "engine/cpu6502.h", "if (low > 9) low += 6;", "if (low > 10) low += 6;"),
+    ("undocumented_pairs", "engine/cpu6502.h",
+     "case 0xD7: compare(a, modify<&Cpu6502::dec>(zpx()))",
+     "case 0xD7: compare(a, modify<&Cpu6502::dec>(zpy()))"),
+    ("undocumented_stores", "engine/cpu6502.h", "reg & ((base >> 8) + 1)", "reg"),
+    ("undocumented_stores", "engine/cpu6502.h",
+     "(v << 8 | (address & 0xFF))", "(address)"),
+    ("undocumented_loads", "engine/cpu6502.h", "a = x = s = nz(rd(aby_r()) & s)",
+     "a = x = nz(rd(aby_r()) & s)"),
+    ("undocumented_loads", "engine/cpu6502.h", "nz((a | 0xEE) & x & fetch())",
+     "nz(a & x & fetch())"),
+    ("undocumented_loads", "engine/cpu6502.h", "a = x = nz((a | 0xEE) & fetch())",
+     "a = x = nz(a & fetch())"),
+    ("decimal_arr", "engine/cpu6502.h", "if ((t & 0x0F) + (t & 0x01) > 5)", "if (false)"),
+    ("decimal_arr", "engine/cpu6502.h", "(t & 0xF0) + (t & 0x10) > 0x50",
+     "(t & 0xF0) > 0x50"),
+    ("length_and_cycles", "engine/cpu6502.h",
+     "if (((address ^ base) & 0xFF00) != 0) cycles++;", ""),
+    ("indirect_jump", "engine/cpu6502.h",
+     "((at & 0xFF00) | ((at + 1) & 0xFF))", "(at + 1)"),
+
+    ("rejects_bad", "engine/psid.cpp", "offset < header || ", ""),
+    ("header_fuzz", "engine/psid.cpp",
+     "if (size - offset > 0x10000u - tune.load) return FILE_TOO_LONG;", ""),
+    ("rsid_rules", "engine/psid.cpp", "if (tune.load < 0x07E8 || ", "if ("),
+    ("call_rates", "engine/c64.cpp", "setup.ntsc ? 263u : 312u", "setup.ntsc ? 262u : 310u"),
+    ("chip_detection", "engine/c64.cpp", "sid_sync(cycles - 1);", "sid_sync(cycles);"),
+    ("chip_detection", "engine/c64.cpp", "LateWrite{take_credit() ? cycles : target_, reg, value}",
+     "LateWrite{target_, reg, value}"),
+    ("second_sid", "engine/c64.cpp", "if (!other_sid(address)) write_sid", "write_sid"),
+    ("nmi_samples", "engine/c64.cpp", "if (nmi && !nmi_level_) nmi_pending_ = true;", ""),
+    ("chained_timers", "engine/c64.cpp", "timer.chained = on && chained;",
+     "timer.chained = false;"),
+    ("read_at_zero", "engine/c64.cpp", "b.chained && a_times <= b.counter",
+     "b.chained && a_times < b.counter"),
+    ("follows_a_new_latch", "engine/c64.cpp",
+     "write_cia(cia, address & 15, value);\n    schedule();",
+     "write_cia(cia, address & 15, value);"),
+    ("one_shot_timer", "engine/c64.cpp",
+     "timer.counting = false;\n    timer.counter = timer.latch;\n    return 1;",
+     "timer.next += 65536;\n    return 1;"),
+    ("call_rates", "engine/c64.cpp", "kNtscTimer = 0x4295", "kNtscTimer = 0x4025"),
+    ("raster_line", "engine/player.cpp", "setup.raster_line = tune_.rsid ? 311 : 0;", ""),
+    # What a sample may cost: a credit for reads, for writes and for late writes,
+    # one start of a routine per sample, and events only for timers that count.
+    ("cost_has_a_limit", "engine/c64.cpp", "if (!take_credit()) return sid_->read(reg);",
+     "take_credit();"),
+    ("cost_has_a_limit", "engine/c64.cpp", "if (take_credit()) sid_sync(cycles);",
+     "take_credit();\n  sid_sync(cycles);"),
+    ("cost_has_a_limit", "engine/c64.cpp", "take_credit() ? cycles : target_",
+     "take_credit() ? cycles : cycles"),
+    ("cost_has_a_limit", "engine/c64.h", "kSidBurst = 32", "kSidBurst = 64"),
+    ("cost_has_a_limit", "engine/c64.h", "may_start = idle();", ""),
+    ("cost_has_a_limit", "engine/c64.cpp",
+     "heard && (cia.flags & cia.mask) == 0 ? cia.mask & 3u : 0u", "3u"),
+    ("rates_stay_exact", "engine/c64.h", "kSidBurst = 32", "kSidBurst = 16"),
+    ("rates_stay_exact", "engine/c64.h", "kCreditCost = 2", "kCreditCost = 4"),
+    ("broken_tunes", "engine/player.cpp",
+     "if (quiet_cycles_ > kStuckCycles) return false;", ""),
+    ("takes_no_flash", "engine/player.h", "unsigned song_ = 0;", "unsigned song_ = 1;"),
+    ("environment", "engine/player.cpp", "static_cast<uint8_t>(song_ - 1)",
+     "static_cast<uint8_t>(song_)"),
+
+    ("notes_are_in_tune", "engine/synth.cpp", "while (value > 65535.0f) value *= 0.5f;",
+     "if (value > 65535.0f) value = 65535.0f;"),
+    ("stack_uses", "engine/synth.cpp", "return wanted < allowed ? wanted : allowed;",
+     "return wanted;"),
+    ("ring_and_sync", "engine/synth.cpp",
+     "voice.osc != 0 || voice.stack == kVoicesPerSid", "true"),
+    ("silent_oscillator", "engine/synth.cpp", "if (voice.gate && !silent) control",
+     "if (voice.gate) control"),
+    ("steals_the_right", "engine/synth.cpp", "voice.stamp < voices_[best].stamp",
+     "voice.stamp > voices_[best].stamp"),
+    ("steals_the_right", "engine/synth.cpp", "} else if (!voice.gate) {\n      rank = 2;",
+     "} else if (!voice.gate) {\n      rank = 0;"),
+    ("returns_to_the_key", "engine/synth.cpp",
+     "} else if (next != nullptr && voice.one_note) {", "} else if (false) {"),
+    ("rule_of_their_sound", "engine/synth.cpp",
+     "voice.one_note) {\n      move_voice(v, index, *next);\n    } else {\n      release_voice(v);\n"
+     "    }\n  }\n}\n\nvoid Synth::set_pedal",
+     "plays_one_note(parts_[index])) {\n      move_voice(v, index, *next);\n    } else {\n"
+     "      release_voice(v);\n    }\n  }\n}\n\nvoid Synth::set_pedal"),
+    ("rule_of_their_sound", "engine/synth.cpp", "    if (!heard) return &key;", "    return &key;"),
+    ("raised_sustain", "engine/synth.cpp", "    voice.restart = true;\n  }", "  }"),
+
+    ("steals_the_right", "engine/synth.cpp", "} else if (voice.sustained) {\n      rank = 1;",
+     "} else if (voice.sustained) {\n      rank = 0;"),
+    ("steals_the_right", "engine/synth.cpp", "} else if (voice.sustained) {\n      rank = 1;",
+     "} else if (voice.sustained) {\n      rank = 2;"),
+    ("synth_all_off", "engine/synth.cpp", "if (cut) voices_[v].cut = true;",
+     "voices_[v].cut = cut;"),
+    ("synth_all_off", "engine/synth.cpp", "part.enabled == 0 && !all_off", "part.enabled == 0"),
+    ("envelope_times", "engine/synth.cpp", "chip.prepare_release(index);", ""),
+    ("envelope_starts", "engine/synth.cpp", "chip.prepare_attack(index);", ""),
+    ("sustain_levels", "engine/synth.cpp", "osc.sustain << 4 |", "osc.sustain << 3 |"),
+    ("short_tap", "third_party/resid16/sid.cc", "e.hold_zero = 1;", ""),
+    ("synth_glides", "engine/synth.cpp", "slide && voice.active && voice.gate &&", "slide &&"),
+    ("synth_glides", "engine/synth.cpp", "instrument.glide != 0 && state.has_last",
+     "false"),
+    ("stolen_voice", "engine/synth.cpp",
+     "osc < count; osc++) {\n      // Another part", "osc < 1; osc++) {\n      // Another part"),
+    ("pedal_holds", "engine/synth.cpp", "voice.sustained = true;", "release_voice(v);"),
+    ("synth_bends", "engine/synth.cpp", "(kBendRange / 8192.0f)", "(kBendRange / 4096.0f)"),
+    ("arpeggio", "engine/synth.cpp", "voice.arp_step % notes", "voice.arp_step % 3"),
+    ("attack_table", "engine/synth.cpp", "if (voice.osc == 0 && voice.step <",
+     "if (voice.step <"),
+    ("pulse_width", "engine/synth.cpp", "clamped(width, 64.0f, 4031.0f)",
+     "clamped(width, 0.0f, 4095.0f)"),
+    ("synth_vibrato", "engine/synth.cpp", "if (due) depth +=", "depth +="),
+    ("synth_filter_envelope", "engine/synth.cpp",
+     "    filter.cutoff_step =\n        (cutoff - filter.cutoff) / static_cast<float>(step_samples_);",
+     "    filter.cutoff = cutoff;\n    put_cutoff(sid, cutoff);"),
+    ("synth_filter_controls", "engine/synth.cpp", "filter.pitch - 60.0f", "filter.pitch - 48.0f"),
+    ("velocity_loudness", "engine/synth.cpp", "soft * (1.0f + soft) * 0.5f", "soft"),
+    ("velocity_loudness", "engine/synth.cpp",
+     "chip.set_voice_gain(index, SidChip::kFullGain);", ""),
+    ("small_steps", "engine/synth.cpp",
+     "if (chip.envelope(index) == 0) chip.set_voice_gain", "chip.set_voice_gain"),
+    ("small_steps", "engine/synth.cpp", "if (gains_move_) move_gains();", ""),
+    ("velocity_brightness", "engine/synth.cpp", "  filter.velocity = velocity;\n", ""),
+    ("velocity_brightness", "engine/synth.cpp", "kSoftestCutoff = 3.0f", "kSoftestCutoff = 2.0f"),
+    ("belongs_to_the_key", "engine/synth.cpp",
+     "voice.velocity = key.velocity;\n  voice.sustained", "voice.sustained"),
+    ("belongs_to_the_key", "engine/synth.cpp", "    filter.velocity = key.velocity;\n", ""),
+    ("velocity_is_heard", "third_party/resid16/voice.h",
+     "envelope.output() * gain >> VOICE_GAIN_BITS", "envelope.output()"),
+    ("velocity_is_heard", "engine/synth.cpp", "kGainStep = 10", "kGainStep = 2048"),
+
+    ("velocity_loudness", "engine/synth.cpp",
+     "0.01f * static_cast<float>(percent) *\n                         soft",
+     "1.0f *\n                         soft"),
+    ("leaves_tunes_alone", "engine/sid_chip.cpp",
+     "for (int v = 0; v < kVoicesPerSid; v++) set_voice_gain(v, kFullGain);", ""),
+    ("leaves_tunes_alone", "engine/engine.cpp", "g.carried = 0;", ""),
+    ("leaves_tunes_alone", "engine/synth.cpp",
+     "chip.set_voice_gain(index, SidChip::kFullGain);", ""),
+    ("shares_the_filter", "engine/synth.cpp", "  update_filter(part.sid, 0.0f);\n", ""),
+    ("parts_share", "engine/synth.cpp", "part.channel != 0 && part.channel != channel",
+     "part.channel != channel"),
+    ("edits_while", "engine/synth.cpp",
+     "if (memcmp(&parts_[index], &part, sizeof(part)) == 0) return;", ""),
+    ("synth_all_off", "engine/synth.cpp", "(voice.cut ? 0 : osc.release)", "osc.release"),
+    ("odd_midi", "engine/synth.cpp", " || data1 > 127 || data2 > 127", ""),
+    ("note_hanging", "engine/synth.cpp", "part_states_[index].held_count = 0;", ""),
+
+    ("pitch_of_the_audio", "engine/engine.cpp", "g.carried += g.part_cycles;", ""),
+    ("envelope_is_heard", "engine/engine.cpp", "} else if (synth.sounding()) {", "} else {"),
+    ("changes_the_spectrum", "engine/synth.cpp",
+     "filter.level += (sustain - filter.level) * x / (1.0f + x);", ""),
+    ("changes_the_spectrum", "engine/synth.cpp", "static_cast<float>(state.cutoff)", "0.0f"),
+    ("presets_are_heard", "engine/engine.cpp", "kTopGain = 3 << 15", "kTopGain = 3 << 17"),
+    ("engine_volume", "engine/engine.cpp", "g.volume * g.volume / (255 * 255)",
+     "g.volume / 255"),
+    ("engine_volume", "engine/engine.cpp", "if (g.mode == MODE_KEYBOARD) {\n    gain",
+     "if (true) {\n    gain"),
+    ("blocks_and_restarts", "third_party/resid16/sid.cc",
+     "voice[i].wave.accumulator = 0x555555;", ""),
+    ("blocks_and_restarts", "engine/synth.cpp", "    voices_[v] = VoiceState{};\n", ""),
+    ("key_stops", "engine/engine.cpp", "add_event(EVT_TUNE_STOPPED_BY_KEY);", ""),
+    ("key_stops", "engine/engine.cpp", "p[3] >= 1 && ", ""),
+    ("key_stops", "engine/engine.cpp", "note_on && g.mode != MODE_KEYBOARD",
+     "note_on && g.mode == MODE_TUNE"),
+    ("pause_resume", "engine/engine.cpp", "if (g.mode != mode) g.jump = true;", ""),
+    ("pause_resume", "engine/engine.cpp", "  g.raw_used = false;\n  g.jump = true;",
+     "  g.raw_used = false;"),
+    ("engine_upload", "engine/engine.cpp", " || count > g.file_size - offset", ""),
+    ("engine_upload", "engine/engine.cpp", "memcmp(file + offset, bytes, count) == 0", "true"),
+    ("engine_upload", "engine/engine.cpp",
+     "stop_tune();\n  g.fault = FILE_OK;", "g.fault = FILE_OK;"),
+    ("why_a_file", "engine/engine.cpp", "crc != g.file_crc ? FILE_DAMAGED\n",
+     "crc != g.file_crc ? FILE_NOT_SID\n"),
+    ("why_a_file", "engine/engine.cpp", "  g.fault = FILE_OK;\n  g.upload", "  g.upload"),
+    ("why_a_file", "engine/psid.cpp", "return FILE_TOO_LONG;", "return FILE_BAD_HEADER;"),
+    ("init_is_done", "engine/engine.cpp", "g.mode == MODE_KEYBOARD || player.init_done()",
+     "player.init_done()"),
+    ("init_is_done", "engine/player.h", "return phase_ == PLAYING;", "return phase_ != LOADING;"),
+    ("init_is_done", "engine/player.h", "return phase_ == PLAYING;", "return phase_ != INIT;"),
+    ("crashed_tune", "engine/engine.cpp", "add_event(EVT_TUNE_ERROR);", ""),
+    ("picks_the_chip", "engine/engine.cpp",
+     "g.tune.model == MODEL_8580 ? CHIP_8580 : CHIP_6581",
+     "g.tune.model == MODEL_6581 ? CHIP_6581 : CHIP_8580"),
+    ("status_of_a_tune", "engine/engine.cpp", "tune.start > 255 ? 1 : tune.start", "1"),
+    ("mutes_tune", "engine/engine.cpp", "mode == MODE_KEYBOARD ? 0 : g.mute", "g.mute"),
+    ("every_length", "engine/engine.cpp", "return len >= 5 && len", "return len"),
+    ("every_length", "engine/engine.cpp", " && len % 2 == 1;", ";"),
+    ("info_and_status", "engine/engine.cpp", "info.flash_size = identity.flash_size;", ""),
+    ("instruments_and_parts", "engine/engine.cpp",
+     "if (!validate_instrument(instrument)) return RES_BAD_VALUE;", ""),
+    ("config_ranges", "engine/engine.cpp", "value >= kFilterCurves", "value > kFilterCurves"),
+    ("curve_is_used", "engine/engine.cpp", "chip.set_curve(g.curve)", "chip.set_curve(0)"),
+    ("raw_registers", "engine/engine.cpp", "if (g.raw_used) take_chips(MODE_KEYBOARD);", ""),
+    ("raw_registers", "engine/engine.cpp", "if (g.raw_used) take_chips(MODE_KEYBOARD);",
+     "take_chips(MODE_KEYBOARD);"),
+    ("engine_upload", "engine/engine.cpp",
+     "if (g.upload == UPLOAD_REFUSED && crc == g.refused_crc) return RES_FILE_REJECTED;", ""),
+    ("clock_of_a_tune", "engine/engine.cpp", "set_clock(player.clock());", ""),
+    ("clock_of_a_tune", "engine/engine.cpp",
+     "take_chips(MODE_KEYBOARD);\n  set_clock(kPalClock);\n  g.song",
+     "take_chips(MODE_KEYBOARD);\n  g.song"),
+    ("raw_registers", "engine/engine.cpp", "note_on && g.raw_used", "false"),
+    ("raw_registers", "engine/engine.cpp",
+     "if (p[i] >= kSidRegisters) return RES_BAD_VALUE;", ""),
+    ("engine_panic", "engine/engine.cpp", "synth.reset_controllers();", ""),
+    ("monitor_and_lights", "engine/engine.cpp", "g.sample_rate / rate", "g.sample_rate / 40"),
+    ("event_queue", "engine/engine.cpp", "if (g.event_count < kEventRoom) ", ""),
+    ("random_commands", "engine/engine.cpp", "synth.reset_controllers();", ""),
+    ("odd_sample_rates", "engine/engine.cpp", "sample_rate < 32000 ", "sample_rate == 1 "),
+    ("demo_tune", "engine/c64.cpp", "if (!other_sid(address)) write_sid",
+     "if ((address & 31) != 22) write_sid"),
+]
+
+# The factory sounds.
+BUGS += [
+    ("preset_list", "common/qsid_presets.cpp", "ARP_MINOR, 50}", "ARP_MAJOR, 50}"),
+    ("preset_list", "common/qsid_protocol.h", "kInstrumentSlots = 128",
+     "kInstrumentSlots = 105"),
+    ("preset_list", "common/qsid_presets.cpp", '{"Pianos", touch(75, 45,',
+     '{"Piano", touch(75, 45,'),
+    ("preset_levels", "common/qsid_presets.cpp",
+     'poly("Flute", osc(WAVE_TRIANGLE, {5, 8, 15, 5})',
+     'poly("Flute", osc(WAVE_TRIANGLE, {5, 8, 7, 5})'),
+    # Only the 6581 loses this one.
+    ("preset_levels", "common/qsid_presets.cpp", "{FILTER_BAND | FILTER_HIGH, 225, 11",
+     "{FILTER_LOW, 225, 11"),
+    ("preset_velocity", "common/qsid_presets.cpp", 'touch(70, 0,\n     poly("Harp"',
+     'touch(20, 0,\n     poly("Harp"'),
+    ("preset_velocity", "common/qsid_presets.cpp", "i.attack_steps = t.count;",
+     "i.attack_steps = t.count; i.velocity_loudness = 50;"),
+    ("preset_velocity", "common/qsid_presets.cpp", 'touch(60, 0,\n     poly("Banjo"',
+     'touch(60, 30,\n     poly("Banjo"'),
+    ("preset_velocity", "engine/synth.cpp", "kSoftestLevel = 5.0f", "kSoftestLevel = 15.0f"),
+    # These waveforms together are loud on an 8580 and silent on a 6581.
+    ("presets_are_heard", "common/qsid_presets.cpp",
+     '"Combined Wave", osc(WAVE_PULSE_TRIANGLE,',
+     '"Combined Wave", osc(WAVE_PULSE_TRIANGLE_SAW,'),
+    ("preset_chords", "engine/engine.cpp", "kTopGain = 3 << 15", "kTopGain = 3 << 16"),
+    ("preset_pitch", "common/qsid_presets.cpp",
+     'poly("Glockenspiel", osc(WAVE_TRIANGLE, {0, 11, 0, 10}, kDry, 12)',
+     'poly("Glockenspiel", osc(WAVE_TRIANGLE, {0, 11, 0, 10}, kDry, 12, 30)'),
+    ("preset_notes_end", "common/qsid_presets.cpp",
+     'poly("Harp", osc(WAVE_TRIANGLE, {0, 10, 0, 9})',
+     'poly("Harp", osc(WAVE_TRIANGLE, {0, 10, 0, 13})'),
+    ("preset_notes_end", "engine/synth.cpp", "if (voice.gate && !silent) control",
+     "if (!silent) control"),
 ]
 
 
@@ -93,10 +368,11 @@ def main():
             ran = subprocess.run([str(program), test], capture_output=True, text=True,
                                  timeout=SECONDS)
         except subprocess.TimeoutExpired:
-            return 1, "ran too long"
+            return TOO_LONG, "ran too long"
         return ran.returncode, ran.stdout
 
     survived = 0
+    unproven = 0
     tried = 0
     known_good = set()
     for number, (test, name, original, bug) in enumerate(BUGS):
@@ -111,8 +387,10 @@ def main():
         text = (ROOT / name).read_text(encoding="utf-8")
         if original not in text:
             sys.exit(f"bug {number} ({test}): text not found in {name}: {original}")
+        # Files of an older run, when the list was another, would be included.
         folder = WORK / str(number)
-        folder.mkdir(exist_ok=True)
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir()
         # A quoted include looks next to the including file first, so a changed
         # header needs a copy of everything. A changed source is built alone.
         header = name.endswith(".h")
@@ -142,10 +420,17 @@ def main():
         elif code == 0:
             print(f"MISSED   {test}: {name}: {original!r} -> {bug!r}")
             survived += 1
+        elif code == TOO_LONG:
+            # It may hang because of the bug or be slow without a check that
+            # would see it, so this proves nothing.
+            print(f"TOO LONG {test}: {name}: no answer in {SECONDS} s: {bug!r}")
+            unproven += 1
         else:
             print(f"caught   {test}: {original.strip()[:60]!r}")
-    print(f"{tried} bugs planted, {tried - survived} caught, {survived} missed")
-    return 1 if survived or not tried else 0
+    caught = tried - survived - unproven
+    print(f"{tried} bugs planted, {caught} caught, {survived} missed, "
+          f"{unproven} not proven (no answer in time)")
+    return 1 if survived or unproven or not tried else 0
 
 
 if __name__ == "__main__":

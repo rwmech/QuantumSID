@@ -123,7 +123,11 @@ struct Instrument {
   uint8_t attack_steps;      // how many of steps[] are used, 0 is off
   uint8_t attack_step_ms;    // length of one step
   AttackStep steps[kAttackSteps];  // oscillator 1 only
-  uint8_t reserved[3];             // send as 0
+  // What the speed of the key does, percent. Full speed is always the sound as
+  // it is, and softer keys take away from it. Older blobs have 0 here.
+  uint8_t velocity_loudness;
+  uint8_t velocity_brightness;
+  uint8_t reserved;  // send as 0
 };
 
 constexpr size_t kInstrumentSize = 100;
