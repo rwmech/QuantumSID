@@ -520,6 +520,8 @@ class Handler(BaseHTTPRequestHandler):
         with open(path, "rb") as f:
             data = f.read()
         query = parse_qs(url.query, keep_blank_values=True)
+        if "look" in query and name == "index.html":  # try a look: /?look=b
+            data = data.replace(b'data-look="a"', b'data-look="%s"' % query["look"][0][:1].encode())
         if "shot" in query:
             data = data.replace(b"</body>", b"<img src='/__wait' alt='' style='display:none'></body>")
         if "test" in query:

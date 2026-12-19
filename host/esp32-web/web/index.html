@@ -7,13 +7,13 @@
   Copyright (C) 2026 Robert Mech
   SPDX-License-Identifier: GPL-3.0-or-later
 -->
-<html lang="en">
+<html lang="en" data-look="a">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#6c5eb5">
+<meta name="theme-color" content="#000000">
 <title>QuantumSID</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23352879'/%3E%3Cpath d='M1 11h3V5h4v6h3V5h4' fill='none' stroke='%23eee77a' stroke-width='2'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' /%3E%3Cpath d='M1 11h3V5h4v6h3V5h4' fill='none' stroke='%23fff' stroke-width='2'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
@@ -43,8 +43,8 @@
     <a href="#settings">Settings</a>
   </nav>
   <ul class="lamps" aria-label="Connections">
-    <li id="lamp-module">Module</li>
-    <li id="lamp-midi">Keyboard</li>
+    <li id="lamp-module">No module</li>
+    <li id="lamp-midi">No keyboard</li>
   </ul>
 </header>
 
@@ -165,7 +165,7 @@
       <label><input type="radio" name="mode" value="channels"><span>Three, by MIDI channel</span></label>
     </fieldset>
     <fieldset class="choice" id="setup-voices">
-      <legend>SID voices it may use</legend>
+      <legend>Voices this sound may take</legend>
       <label><input type="radio" name="voices" value="1"><span>1</span></label>
       <label><input type="radio" name="voices" value="2"><span>2</span></label>
       <label><input type="radio" name="voices" value="3"><span>3</span></label>

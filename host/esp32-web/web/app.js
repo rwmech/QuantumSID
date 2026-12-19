@@ -368,10 +368,14 @@ function showTime() {
 function showConnections() {
   const module = state.module.connected && state.module.matches;
   const keyboard = state.usb.state === 'ready';
-  for (const [id, on, name] of [['lamp-module', module, 'Module'], ['lamp-midi', keyboard, 'Keyboard']]) {
+  for (const [id, on, yes, no] of [
+    ['lamp-module', module, 'Module', state.module.connected ? 'Module does not match' : 'No module'],
+    ['lamp-midi', keyboard, 'Keyboard', 'No keyboard'],
+  ]) {
+    const words = on ? yes + ' connected' : no;
+    if ($(id).textContent === words) continue;
     $(id).classList.toggle('on', on);
-    $(id).title = name + (on ? ' connected' : ' not connected');
-    $(id).setAttribute('aria-label', $(id).title);
+    $(id).replaceChildren(el('span', {}, on ? yes : no, on ? el('span', { className: 'word' }, ' connected') : ''));
   }
 }
 
@@ -571,8 +575,11 @@ function buildLibrary() {
 
 // Live view -------------------------------------------------------------
 
-const CELL = 3;        // one drawn pixel is 3 screen pixels
-
+// The look decides between coarse pixels and a fine line, see --cell in app.css
+const look = getComputedStyle(document.documentElement);
+const CELL = Number(look.getPropertyValue('--cell')) || 1;  // screen pixels per drawn pixel
+const FINE = CELL === 1;
+const GLOW = Number(look.getPropertyValue('--glow')) || 0;
 const MONITOR_STALE = 400;
 let registers = null;  // last monitor message: 2, sid, 25 registers, 3 envelopes
 let registersAt = 0;
@@ -581,14 +588,15 @@ const still = matchMedia('(prefers-reduced-motion: reduce)');
 
 function buildLanes() {
   for (let i = 0; i < 3; i++) {
-    const note = el('p', { className: 'lane-note' });
+    const note = el('span');
     const wave = el('p', { className: 'lane-wave' });
     const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
     const svg = icon('sound');
     svg.replaceChildren(use);
     const mute = el('button', { className: 'mute', 'aria-label': 'Mute voice ' + (i + 1), title: 'Mute voice ' + (i + 1) }, svg);
     const canvas = el('canvas', { 'aria-hidden': 'true' });
-    const box = el('div', { className: 'lane' }, el('div', { className: 'lane-info' }, note, wave, mute), canvas);
+    const box = el('div', { className: 'lane' }, el('div', { className: 'lane-info' },
+      el('p', { className: 'lane-note' }, el('small', {}, String(i + 1)), note), wave, mute), canvas);
     box.style.setProperty('--c', 'var(--v' + (i + 1) + ')');
     mute.addEventListener('click', () => {
       setSetting('mute', state.settings.mute ^ (1 << i));
@@ -617,10 +625,12 @@ function wavePoint(control, pulse, phase, seed) {
   return v;
 }
 
-// Sizes a canvas in drawn pixels. Returns null while it is not on the screen.
-function surface(canvas, cell = CELL) {
-  const w = Math.floor(canvas.clientWidth / cell);
-  const h = Math.floor(canvas.clientHeight / cell);
+// Sizes a canvas in drawn pixels. Returns null while it is not on the screen. dot is
+// the length of 3 screen pixels, the unit for gaps and meters.
+function surface(canvas) {
+  const scale = FINE ? window.devicePixelRatio || 1 : 1 / CELL;
+  const w = Math.floor(canvas.clientWidth * scale);
+  const h = Math.floor(canvas.clientHeight * scale);
   if (!w || !h) return null;
   if (canvas.width !== w || canvas.height !== h) {
     canvas.width = w;
@@ -628,12 +638,24 @@ function surface(canvas, cell = CELL) {
   }
   const g = canvas.getContext('2d');
   g.clearRect(0, 0, w, h);
-  g.fillStyle = getComputedStyle(canvas).getPropertyValue('--c') || '#fff';
-  return { g, w, h };
+  g.fillStyle = g.strokeStyle = getComputedStyle(canvas).getPropertyValue('--c') || '#fff';
+  return { g, w, h, dot: 3 * scale };
 }
 
-// Draws y(x) for x from `from` to `to` as a joined pixel line. y runs from 0 to 1, up.
-function plot({ g, h }, from, to, y) {
+// Draws y(x) for x from `from` to `to` as a joined line. y runs from 0 to 1, up.
+function plot({ g, h, dot }, from, to, y) {
+  if (FINE) {
+    const thick = dot * 0.7;
+    g.lineWidth = thick;
+    g.lineJoin = 'round';
+    g.shadowColor = g.strokeStyle;
+    g.shadowBlur = GLOW * dot / 3;
+    g.beginPath();
+    for (let x = from; x < to; x++) g.lineTo(x, thick / 2 + (1 - clamp(y(x), 0, 1)) * (h - thick));
+    g.stroke();
+    g.shadowBlur = 0;
+    return;
+  }
   let last = null;
   for (let x = from; x < to; x++) {
     const now = Math.round((1 - clamp(y(x), 0, 1)) * (h - 1));
@@ -654,26 +676,27 @@ function drawLane(lane, i, fresh, words) {
   const pulse = fresh ? (r[at + 2] | ((r[at + 3] & 15) << 8)) / 4096 : 0;
   const s = surface(lane.canvas);
   if (s) {
-    const meter = 5;
-    const width = s.w - meter - 4;
-    const seconds = clamp(width * 0.00008, 0.008, 0.02);  // less time on a narrow screen, or high notes blur
+    const { dot } = s;
+    const meter = 5 * dot;
+    const width = Math.floor(s.w - meter - 4 * dot);
+    const seconds = clamp((width / dot) * 0.00008, 0.008, 0.02);  // less time on a narrow screen, or high notes blur
     plot(s, 0, width, (x) => {
       if (level < 0.01) return 0.5;
       const turns = (x / width) * seconds * hz;
       return 0.5 + 0.44 * level * wavePoint(control, pulse, turns % 1, Math.floor(turns * 8) + Math.floor(registersAt / 40));
     });
-    const steps = Math.floor((s.h - 4) / 2);
+    const steps = Math.floor((s.h / dot - 4) / 2);
     for (let k = 0; k < steps; k++) {
       s.g.globalAlpha = k < Math.round(level * steps) ? 1 : 0.22;
-      s.g.fillRect(s.w - meter - 1, s.h - 3 - k * 2, meter, 1);
+      s.g.fillRect(s.w - meter - 2 * dot, s.h - (3 + k * 2) * dot, meter, dot);
     }
     s.g.globalAlpha = 1;
   }
   if (words) {
     const sounding = level >= 0.01 && hz > 0;
     const names = WAVES.filter(([bit]) => control & bit).map(([, name]) => name);
-    text(lane.note, sounding ? noteName(Math.round(69 + 12 * Math.log2(hz / 440))) : 'Voice ' + (i + 1));
-    text(lane.wave, sounding ? names.join(' + ') + (control & 0x40 ? ' ' + Math.round(pulse * 100) + '%' : '') : 'Silent');
+    text(lane.note, sounding ? noteName(Math.round(69 + 12 * Math.log2(hz / 440))) : 'Silent');
+    text(lane.wave, sounding ? names.join(' + ') + (control & 0x40 ? ' ' + Math.round(pulse * 100) + '%' : '') : '');
   }
 }
 
@@ -689,8 +712,8 @@ function response(mode, cutoff, resonance, x) {
   return Math.hypot(low - high, band) / size;
 }
 
-function drawFilter(canvas, mode, cutoff, resonance, cell = CELL) {
-  const s = surface(canvas, cell);
+function drawFilter(canvas, mode, cutoff, resonance) {
+  const s = surface(canvas);
   if (!s) return;
   const floor = 0.12;
   if (!mode) {
@@ -702,8 +725,9 @@ function drawFilter(canvas, mode, cutoff, resonance, cell = CELL) {
     return floor + ((db + 36) / 54) * (1 - floor);
   });
   s.g.globalAlpha = 0.4;
-  const line = Math.round(cutoff * (s.w - 1));
-  for (let y = 0; y < s.h; y += 3) s.g.fillRect(line, y, 1, 1);
+  const thin = FINE ? s.dot / 3 : 1;
+  const line = Math.round(cutoff * (s.w - thin));
+  for (let y = 0; y < s.h; y += 3 * thin) s.g.fillRect(line, y, thin, thin);
   s.g.globalAlpha = 1;
 }
 
@@ -776,7 +800,7 @@ function buildControl(field, label = field.label) {
     return el('label', { className: 'check' }, input, el('span', {}, label));
   }
   if (field.control === 'select') {
-    const select = el('select', { id, 'aria-label': field.group + ': ' + field.label });
+    const select = el('select', { id, 'aria-label': field.group + ': ' + (field.key === 'mode' ? label : field.label) });
     field.names.forEach((name, i) => select.append(el('option', { value: field.min + i }, name)));
     select.addEventListener('change', () => sendField(field.key, Number(select.value)));
     controls[field.key] = { show: (v) => { select.value = v; } };
@@ -838,8 +862,8 @@ function buildEditor() {
         box.append(el('canvas', { id: 'filter-edit', 'aria-hidden': 'true' }));
       } else if (name === 'Sound') {
         box.classList.add('sound-group');
-        box.replaceChildren(...list.map((f) => buildControl(f)), el('p', { className: 'quiet' },
-          'Separate notes use oscillator 1. A stack puts two or three oscillators on one note, which sounds fuller.'));
+        box.replaceChildren(...list.map((f) => buildControl(f, f.key === 'mode' ? 'Voices in each note' : undefined)),
+          el('p', { id: 'voices-text', className: 'quiet' }));
         $('editor').append(box);
         continue;
       } else {
@@ -863,18 +887,19 @@ function drawOscillator(canvas, v, n) {
   const get = (name) => v['osc' + n + '_' + name];
   const control = get('wave') << 4;
   const half = Math.floor(s.w * 0.44);
+  const gap = Math.round(6 * s.dot);
   plot(s, 0, half, (x) => {
     const turns = (x / half) * 2;
     return control ? 0.5 + 0.42 * wavePoint(control, get('pulse_width') / 4096, turns % 1, Math.floor(turns * 24)) : 0.5;
   });
-  const room = s.w - half - 6;
+  const room = s.w - half - gap;
   const sustain = get('sustain') / 15;
   const a = 1 + (get('attack') / 15) * room * 0.28;
   const d = a + 1 + (get('decay') / 15) * room * 0.28;
   const hold = d + room * 0.14;
   const rel = hold + 1 + (get('release') / 15) * room * 0.28;
-  plot(s, half + 6, s.w, (px) => {
-    const x = px - half - 6;
+  plot(s, half + gap, s.w, (px) => {
+    const x = px - half - gap;
     let y = 0;
     if (x < a) y = x / a;
     else if (x < d) y = sustain + (1 - sustain) * Math.exp((-3 * (x - a)) / (d - a));
@@ -891,13 +916,17 @@ function drawEditor() {
   oscCanvas.forEach((canvas, i) => {
     const group = canvas.parentElement;
     const reason = i > v.mode ? (v.mode ? 'Not heard in a stack of 2 voices' : 'Not heard while each note has one voice')
-      : i >= voices ? 'Not heard, this sound may use ' + (voices > 1 ? '2 SID voices' : '1 SID voice') : '';
+      : i >= voices ? 'Not heard, this sound may take ' + (voices > 1 ? '2 voices' : '1 voice') : '';
     group.classList.toggle('off', !!reason);
     const why = group.querySelector('.why');
     why.hidden = !reason;
     text(why, reason);
     drawOscillator(canvas, v, i + 1);
   });
+  const each = Math.min(v.mode + 1, voices);
+  const many = v.mode ? 1 : voices;
+  text($('voices-text'), 'The SID has 3 voices. This sound may take ' + voices + ', and each note uses ' + each
+    + (each > 1 ? ' at once for a fuller tone' : '') + ', so you can play ' + (many > 1 ? many + ' notes' : '1 note') + ' at a time.');
   drawFilter($('filter-edit'), v.filter_mode, v.cutoff / 2047, v.resonance / 15);
   $$('.step').forEach((box, i) => box.classList.toggle('off', i >= v.attack_steps));
 }
@@ -1165,14 +1194,15 @@ function buildKeys() {
   };
   $('oct-down').addEventListener('click', () => move(-12));
   $('oct-up').addEventListener('click', () => move(12));
-  $('keys-fold').addEventListener('click', () => {
-    const fold = !piano.hidden;
+  const fold = (hide) => {
     releaseAll();
-    piano.hidden = fold;
-    $('keys-fold').setAttribute('aria-expanded', !fold);
-    text($('keys-fold'), fold ? 'Show keys' : 'Hide keys');
+    piano.hidden = hide;
+    $('keys-fold').setAttribute('aria-expanded', !hide);
+    text($('keys-fold'), hide ? 'Show keys' : 'Hide keys');
     buildPiano();
-  });
+  };
+  $('keys-fold').addEventListener('click', () => fold(!piano.hidden));
+  if (matchMedia('(max-width: 720px)').matches) fold(true);  // a phone has no room for them
   addEventListener('resize', () => { releaseAll(); buildPiano(); drawEditor(); registersAt++; });
 }
 
