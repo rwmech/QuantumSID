@@ -92,7 +92,7 @@ enum ChipModel : uint8_t {
 constexpr uint8_t kSidCount = 1;
 constexpr uint8_t kVoicesPerSid = 3;
 constexpr uint8_t kPartCount = 3;
-constexpr uint8_t kInstrumentSlots = 64;
+constexpr uint8_t kInstrumentSlots = 128;
 constexpr uint8_t kSidRegisters = 25;     // 0x00 to 0x18
 constexpr uint8_t kFilterCurves = 20;
 constexpr size_t kMaxPayload = 240;

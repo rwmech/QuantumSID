@@ -49,7 +49,7 @@ BUGS = [
      "if (value > field.max) value = field.max;", ""),
     ("names_are", "common/qsid_instrument.cpp", "if (n == kNameSize) return false;", ""),
     ("presets", "common/qsid_presets.cpp", '"Bright Piano"', '"Piano"'),
-    ("presets", "common/qsid_presets.cpp", "{FILTER_HIGH, 1500", "{FILTER_NONE, 1500"),
+    ("presets", "common/qsid_presets.cpp", "{FILTER_BAND, 1400", "{FILTER_NONE, 1400"),
     ("key_range", "common/qsid_instrument.cpp", "part.key_low <= part.key_high", "true"),
 
     # The filter: the old step order with the new limit, the old limit, and steps
@@ -291,6 +291,41 @@ BUGS = [
     ("odd_sample_rates", "engine/engine.cpp", "sample_rate < 32000 ", "sample_rate == 1 "),
     ("demo_tune", "engine/c64.cpp", "if (!other_sid(address)) write_sid",
      "if ((address & 31) != 22) write_sid"),
+]
+
+# The factory sounds.
+BUGS += [
+    ("preset_list", "common/qsid_presets.cpp", "ARP_MINOR, 50}", "ARP_MAJOR, 50}"),
+    ("preset_list", "common/qsid_protocol.h", "kInstrumentSlots = 128",
+     "kInstrumentSlots = 105"),
+    ("preset_list", "common/qsid_presets.cpp", '{"Pianos", touch(75, 45,',
+     '{"Piano", touch(75, 45,'),
+    ("preset_levels", "common/qsid_presets.cpp",
+     'poly("Flute", osc(WAVE_TRIANGLE, {5, 8, 15, 5})',
+     'poly("Flute", osc(WAVE_TRIANGLE, {5, 8, 7, 5})'),
+    # Only the 6581 loses this one.
+    ("preset_levels", "common/qsid_presets.cpp", "{FILTER_BAND | FILTER_HIGH, 225, 11",
+     "{FILTER_LOW, 225, 11"),
+    ("preset_velocity", "common/qsid_presets.cpp", 'touch(70, 0,\n     poly("Harp"',
+     'touch(20, 0,\n     poly("Harp"'),
+    ("preset_velocity", "common/qsid_presets.cpp", "i.attack_steps = t.count;",
+     "i.attack_steps = t.count; i.velocity_loudness = 50;"),
+    ("preset_velocity", "common/qsid_presets.cpp", 'touch(60, 0,\n     poly("Banjo"',
+     'touch(60, 30,\n     poly("Banjo"'),
+    ("preset_velocity", "engine/synth.cpp", "kSoftestLevel = 5.0f", "kSoftestLevel = 15.0f"),
+    # These waveforms together are loud on an 8580 and silent on a 6581.
+    ("presets_are_heard", "common/qsid_presets.cpp",
+     '"Combined Wave", osc(WAVE_PULSE_TRIANGLE,',
+     '"Combined Wave", osc(WAVE_PULSE_TRIANGLE_SAW,'),
+    ("preset_chords", "engine/engine.cpp", "kTopGain = 3 << 15", "kTopGain = 3 << 16"),
+    ("preset_pitch", "common/qsid_presets.cpp",
+     'poly("Glockenspiel", osc(WAVE_TRIANGLE, {0, 11, 0, 10}, kDry, 12)',
+     'poly("Glockenspiel", osc(WAVE_TRIANGLE, {0, 11, 0, 10}, kDry, 12, 30)'),
+    ("preset_notes_end", "common/qsid_presets.cpp",
+     'poly("Harp", osc(WAVE_TRIANGLE, {0, 10, 0, 9})',
+     'poly("Harp", osc(WAVE_TRIANGLE, {0, 10, 0, 13})'),
+    ("preset_notes_end", "engine/synth.cpp", "if (voice.gate && !silent) control",
+     "if (!silent) control"),
 ]
 
 

@@ -84,6 +84,13 @@ void midi(int state, int a, int b) {
 }
 void down(int key) { midi(0x90, key, 100); }
 void up(int key) { midi(0x80, key, 0); }
+// By name, because the numbers move when sounds are added.
+void choose(const char *name) {
+  size_t i = 0;
+  while (i < preset_count() && strcmp(preset(i).instrument.name, name) != 0) i++;
+  CHECK(i < preset_count());
+  midi(0xC0, static_cast<int>(i), 0);
+}
 
 int write_instrument(int slot, const Instrument &instrument) {
   uint8_t payload[1 + kInstrumentSize];
@@ -159,6 +166,21 @@ double rms(const Sound &sound) {
   double sum = 0;
   for (int16_t s : sound) sum += (s - mean) * (s - mean);
   return sqrt(sum / double(sound.size()));
+}
+// What is heard of a note after its first 50 ms: each 10 ms without its mean.
+// The offset of a 6581 voice moves with its envelope, and rms() takes that for
+// sound even if the waveform is silent.
+double heard(const Sound &sound) {
+  constexpr size_t kPiece = 480;
+  double sum = 0;
+  size_t pieces = 0;
+  for (size_t at = 5 * kPiece; at + kPiece <= sound.size(); at += kPiece) {
+    const double level = rms(Sound(sound.begin() + long(at),
+                                   sound.begin() + long(at + kPiece)));
+    sum += level * level;
+    pieces++;
+  }
+  return pieces == 0 ? 0 : sqrt(sum / double(pieces));
 }
 double db(double ratio) { return 20 * log10(ratio); }
 int peak(const Sound &sound) {
@@ -350,16 +372,19 @@ TEST(engine_filter_changes_the_spectrum) {
 }
 
 TEST(engine_presets_are_heard) {
-  boot();
-  for (size_t i = 0; i < preset_count(); i++) {
-    midi(0xC0, static_cast<int>(i), 0);
-    for (int key : {48, 55, 64}) down(key);
-    const Sound sound = render(400);
-    CHECK(rms(sound) > 300);
-    CHECK(peak(sound) < 32767);
-    midi(0xB0, 120, 0);
-    render(60);
-    CHECK_EQ(engine::state(), STATE_IDLE);
+  for (uint8_t chip : {CHIP_8580, CHIP_6581}) {
+    boot();
+    config(CFG_CHIP_MODEL, chip);
+    for (size_t i = 0; i < preset_count(); i++) {
+      midi(0xC0, static_cast<int>(i), 0);
+      for (int key : {48, 55, 64}) down(key);
+      const Sound sound = render(400);
+      CHECK(heard(sound) > 150);  // 350 and up, and 35 for a silent waveform
+      CHECK(peak(sound) < 32767);
+      midi(0xB0, 120, 0);
+      render(60);
+      CHECK_EQ(engine::state(), STATE_IDLE);
+    }
   }
 }
 
@@ -567,13 +592,13 @@ TEST(engine_blocks_and_restarts_do_not_matter) {
       const Sound part = render(ms, block);
       all.insert(all.end(), part.begin(), part.end());
     };
-    midi(0xC0, 5, 0);
+    choose("Organ");
     for (int key : {40, 47, 56, 61}) {
       down(key);
       add(50);
     }
     up(56);
-    midi(0xC0, 21, 0);
+    choose("Square Lead");  // its pulse width moves
     down(70);
     add(100);
     send(CMD_PLAY_DEMO);
@@ -955,7 +980,7 @@ TEST(engine_info_and_status) {
   CHECK_EQ(info.fw_minor, 22);
   CHECK_EQ(info.fw_patch, 133);
   CHECK_EQ(info.sid_count, 1);
-  CHECK_EQ(info.instrument_slots, 64);
+  CHECK_EQ(info.instrument_slots, 128);
   CHECK_EQ(info.part_count, 3);
   CHECK_EQ(info.instrument_size, 100);
   CHECK_EQ(info.part_size, 8);
@@ -982,21 +1007,21 @@ TEST(engine_instruments_and_parts) {
                    kInstrumentSize) == 0);
     }
   }
-  CHECK_EQ(send(CMD_INSTR_READ, {64}), RES_BAD_VALUE);
+  CHECK_EQ(send(CMD_INSTR_READ, {128}), RES_BAD_VALUE);
   const Instrument good = preset(7).instrument;
-  CHECK_EQ(write_instrument(63, good), RES_OK);
-  CHECK_EQ(write_instrument(64, good), RES_BAD_VALUE);
+  CHECK_EQ(write_instrument(127, good), RES_OK);
+  CHECK_EQ(write_instrument(128, good), RES_BAD_VALUE);
   Instrument bad = good;
   bad.osc[1].wave = 9;
-  CHECK_EQ(write_instrument(63, bad), RES_BAD_VALUE);
-  read_instrument(63);
+  CHECK_EQ(write_instrument(127, bad), RES_BAD_VALUE);
+  read_instrument(127);
   CHECK(memcmp(answer.payload + 1, &good, kInstrumentSize) == 0);
 
   Part part;
   default_part(1, part);
   CHECK_EQ(write_part(2, part), RES_OK);
   CHECK_EQ(write_part(3, part), RES_BAD_VALUE);
-  part.slot = 64;
+  part.slot = 128;
   CHECK_EQ(write_part(1, part), RES_BAD_VALUE);
   part.slot = 0;
   part.sid = 1;
@@ -1204,7 +1229,7 @@ TEST(engine_survives_random_commands) {
         memcpy(&instrument, payload + 1, sizeof(instrument));
         clamp_instrument(instrument);
         memcpy(payload + 1, &instrument, sizeof(instrument));
-        payload[0] &= 63;
+        payload[0] &= 127;
       } else if (type == CMD_PART_WRITE) {
         Part part;
         memcpy(&part, payload + 1, sizeof(part));

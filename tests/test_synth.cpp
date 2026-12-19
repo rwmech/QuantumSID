@@ -1109,9 +1109,10 @@ TEST(synth_edits_while_playing) {
   up(64);
   run(5);
   CHECK_EQ(gates(), 0);
-  midi(0xC0, 64, 0);  // there is no such slot
+  synth.write_instrument(127, sound);
+  midi(0xC0, 127, 0);  // every program number has a slot
   down(64);
-  CHECK_EQ(wave(voice_at(64)), WAVE_PULSE);
+  CHECK_EQ(wave(voice_at(64)), WAVE_SAW);
 
   start(sound);
   down(60);

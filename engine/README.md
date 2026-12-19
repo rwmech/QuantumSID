@@ -25,11 +25,11 @@ Build every `.cpp` here, every `.cpp` in `common/` and every `.cc` in `third_par
 
 Cortex-M33, GCC 14.2, `-O2`, with `common/` and reSID:
 
-- Flash: 177,408 bytes.
-- Static RAM: 164,315 bytes. No heap.
+- Flash: 184,134 bytes.
+- Static RAM: 170,715 bytes. No heap.
 
 - The big flash items are the 6581 filter curves (80 KB), the waveform tables (32 KB) and the 6502 (21 KB).
-- The big RAM items are the C64's memory (64 KB), the tune file (64 KB), the filter tables (24 KB) and 64 instruments (6.4 KB).
+- The big RAM items are the C64's memory (64 KB), the tune file (64 KB), the filter tables (24 KB) and 128 instruments (12.8 KB).
 - The deepest single stack frame is 272 bytes.
 - Keep every default member value in `Player`, `C64` and `Synth` at zero and set the real ones in `reset()` or `init()`. One value that is not zero moves the whole object, with its 64 KB, into the initialised data, which is stored in flash as well. A test checks this.
 
