@@ -65,6 +65,7 @@ const char *kCsp =
     "default-src 'self'; connect-src 'self' ws:; img-src 'self' data:; "
     "style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const char *kNonsense = "That request makes no sense";
+const char *kBusy = "The player is still busy with the last ones. Try again in a moment";
 
 struct FreeDeleter {
     void operator()(void *p) const { heap_caps_free(p); }
@@ -783,18 +784,15 @@ const char *control_player(const cJSON *body)
     const char *what = text(body, "do");
     for (const auto &p : kPlain) {
         if (strcmp(what, p.name) == 0) {
-            player::send(p.cmd);
-            return nullptr;
+            return player::send(p.cmd) ? nullptr : kBusy;
         }
     }
     int n;
     if (strcmp(what, "play") == 0 && number(body, "id", 1, INT32_MAX, n)) {
-        player::send(Cmd::Play, n);
-        return nullptr;
+        return player::send(Cmd::Play, n) ? nullptr : kBusy;
     }
     if (strcmp(what, "song") == 0 && number(body, "song", 1, 256, n)) {
-        player::send(Cmd::Song, 0, n);
-        return nullptr;
+        return player::send(Cmd::Song, 0, n) ? nullptr : kBusy;
     }
     return kNonsense;
 }

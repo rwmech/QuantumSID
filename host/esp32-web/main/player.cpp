@@ -80,8 +80,13 @@ State state()
     return g_state;
 }
 
-// Stops a load early if the user has already asked for something else
-bool newer_command() { return uxQueueMessagesWaiting(g_queue) > 0; }
+// Stops a load early if the user has already asked for something else. A pause waits until
+// the tune is there, so that playing on finds it.
+bool newer_command()
+{
+    Message next;
+    return xQueuePeek(g_queue, &next, 0) == pdTRUE && next.cmd != Cmd::Pause && next.cmd != Cmd::PlayPause;
+}
 
 enum class Load { Ok, Failed, Cancelled };
 
@@ -306,6 +311,18 @@ void handle(const Message &m)
         set(State::Stopped, r == modlink::kOk ? "" : modlink::result_text(r));
         break;
     }
+    case Cmd::PlayPause:
+        if (state() == State::Stopped && !g_tune.id) {
+            advance(true);
+        } else {
+            handle({state() == State::Playing ? Cmd::Pause : Cmd::Resume, 0, 0});
+        }
+        break;
+    case Cmd::NextSong:
+        if (g_tune.id) {
+            handle({Cmd::Song, static_cast<uint16_t>(g_song % g_tune.songs + 1), 0});
+        }
+        break;
     case Cmd::Next:
         advance(true);
         break;
@@ -403,12 +420,10 @@ void start()
     xTaskCreatePinnedToCore(task, "player", 6144, nullptr, kPrioPlayer, nullptr, kCoreWeb);
 }
 
-void send(Cmd cmd, uint32_t id, uint16_t song)
+bool send(Cmd cmd, uint32_t id, uint16_t song)
 {
     const Message m = {cmd, song, id};
-    if (g_queue) {
-        xQueueSend(g_queue, &m, 0);
-    }
+    return g_queue && xQueueSend(g_queue, &m, 0) == pdTRUE;
 }
 
 void forget(uint32_t id)
