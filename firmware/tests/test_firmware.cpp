@@ -31,6 +31,7 @@
 #include "overload_guard.h"
 #include "qsid_crc.h"
 #include "qsid_frame.h"
+#include "qsid_presets.h"
 #include "qsid_protocol.h"
 #include "sound_names.h"
 #include "status_led.h"
@@ -229,11 +230,11 @@ constexpr uint32_t kBlock = 1451;
 
 // Runs blocks that take `work` each, for `seconds` of work. Returns the time until
 // the guard fires, in milliseconds, or 0.
-uint32_t fires_after(OverloadGuard& guard, uint32_t work, double seconds) {
+uint32_t fires_after(OverloadGuard& guard, uint32_t work, double seconds, uint32_t limit_us = 1'000'000) {
     double time = 0;
     while (time < seconds * 1e6) {
         time += work;
-        if (guard.add(work)) return static_cast<uint32_t>(time / 1000);
+        if (guard.add(work, limit_us)) return static_cast<uint32_t>(time / 1000);
     }
     return 0;
 }
@@ -249,14 +250,17 @@ void overload() {
     }
     OverloadGuard spikes(kBlock, 4 * kBlock);
     bool fired = false;
-    for (int i = 0; i < 20000; ++i) fired = fired || spikes.add(i % 20 == 0 ? 5 * kBlock : kBlock / 2);
+    for (int i = 0; i < 20000; ++i) fired = fired || spikes.add(i % 20 == 0 ? 5 * kBlock : kBlock / 2, 1'000'000);
     expect(!fired, "single slow blocks with time to catch up are not an overload");
     OverloadGuard pause(kBlock, 4 * kBlock);
     expect(fires_after(pause, 2 * kBlock, 0.9) == 0, "0.9 s is not enough");
     expect(fires_after(pause, kBlock / 10, 0.1) == 0, "a quick stretch");
     expect(fires_after(pause, 2 * kBlock, 0.9) == 0, "ends the count");
     OverloadGuard extreme(kBlock, 4 * kBlock);
-    expect(extreme.add(0xffffffff), "one endless block fires and does not overflow");
+    expect(extreme.add(0xffffffff, 1'000'000), "one endless block fires and does not overflow");
+    OverloadGuard patient(kBlock, 4 * kBlock);
+    const uint32_t ms = fires_after(patient, 2 * kBlock, 30, 20'000'000);
+    expect(ms >= 20000 && ms < 20020, "a longer limit is kept");
 }
 
 // ---- Names ----
@@ -271,14 +275,27 @@ void names() {
         const bool good = sound_names::parse_key(test.text, key);
         expect(good == (test.key >= 0) && (!good || key == test.key), test.text);
     }
-    const struct { const char* text; int preset; } kPresets[] = {
-        {"piano", 0}, {"Brass", 8}, {"brass s", 9}, {"BRASS SECTION", 9}, {"arp", 30}, {"24", 24},
-        {"", -1}, {"200", -1}, {"-1", -1}, {"nothing", -1}, {"piano and more than any name can hold", -1}};
+    // By name, since the numbers change when sounds are added.
+    const struct { const char* text; const char* name; } kPresets[] = {
+        {"piano", "Piano"}, {"Brass", "Brass"}, {"brass s", "Brass Section"}, {"BRASS SECTION", "Brass Section"},
+        {"arp", "Arp Major"}, {"harp", "Harp"}, {"harps", "Harpsichord"}, {"", nullptr}, {"200", nullptr},
+        {"-1", nullptr}, {"nothing", nullptr}, {"piano and more than any name can hold", nullptr}};
     for (const auto& test : kPresets) {
         uint8_t index = 200;
         const bool good = sound_names::find_preset(test.text, index);
-        expect(good == (test.preset >= 0) && (!good || index == test.preset), test.text);
+        expect(good == (test.name != nullptr) && (!good || strcmp(qsid::preset(index).instrument.name, test.name) == 0),
+               test.text);
     }
+    const size_t count = qsid::preset_count();
+    expect(count <= qsid::kInstrumentSlots, "every sound has a slot");
+    for (size_t i = 0; i < count; ++i) {
+        uint8_t index = 200;
+        expect(sound_names::find_preset(qsid::preset(i).instrument.name, index) && index == i, "a whole name is found");
+        index = 200;
+        expect(sound_names::find_preset(std::to_string(i).c_str(), index) && index == i, "a number is found");
+    }
+    uint8_t index;
+    expect(!sound_names::find_preset(std::to_string(count).c_str(), index), "one past the last is not");
 }
 
 // ---- The whole firmware ----
@@ -395,14 +412,15 @@ void play(const Bytes& init) {
     expect(acknowledged(ask(qsid::CMD_PLAY, {0}), qsid::RES_OK), "the tune starts");
 }
 
-// Copies 8 KB over and over for about 3 s, as a slow unpacker would, then plays a note.
-const Bytes kUnpacks = {0xa9, 0x0c, 0x85, 0xfb, 0xa2, 0x00, 0xa0, 0x00, 0xb9, 0x00, 0x20, 0x99, 0x00, 0x30,
-                        0xc8, 0xd0, 0xf7, 0xca, 0xd0, 0xf4, 0xc6, 0xfb, 0xd0, 0xf0,
-                        0xa9, 0xf0, 0x8d, 0x06, 0xd4,   // sustain at full level
+// Plays a note and then copies 192 KB in 2.8 s, as a slow unpacker would.
+const Bytes kUnpacks = {0xa9, 0xf0, 0x8d, 0x06, 0xd4,   // sustain at full level
                         0xa9, 0x10, 0x8d, 0x01, 0xd4,   // some pitch
                         0xa9, 0x21, 0x8d, 0x04, 0xd4,   // saw, gate on
-                        0xa9, 0x0f, 0x8d, 0x18, 0xd4, 0x60};
+                        0xa9, 0x0f, 0x8d, 0x18, 0xd4,   // volume
+                        0xa9, 0x03, 0x85, 0xfb, 0xa2, 0x00, 0xa0, 0x00, 0xb9, 0x00, 0x20, 0x99, 0x00, 0x30,
+                        0xc8, 0xd0, 0xf7, 0xca, 0xd0, 0xf4, 0xc6, 0xfb, 0xd0, 0xf0, 0x60};
 const Bytes kNeverEnds = {0x4c, 0x00, 0x10};  // jmp $1000
+const Bytes kSilent = {0x60};                 // rts, and its play routine does no more
 
 constexpr uint32_t kTooLong = audio_core::kBlockUs * 14 / 10;
 constexpr int kBlocksPerSecond = 689;
@@ -434,11 +452,35 @@ void console() {
 
     step(60);
     screen.clear();
-    const Bytes file = make_tune(kNeverEnds);
+    Bytes file = make_tune(kNeverEnds);
     expect(acknowledged(upload(file, 1), qsid::RES_FILE_REJECTED), "a damaged file is refused");
     step(60);
-    expect(has(screen, "file from the host was refused") && has(screen, "damaged") && has(screen, "PSID"),
-           "the console says so, and why");
+    expect(has(screen, "from the host refused: damaged on the way"), "the console says so, and why");
+    screen.clear();
+    file[0] = 'X';
+    expect(acknowledged(upload(file, qsid::crc32(file.data(), file.size())), qsid::RES_FILE_REJECTED),
+           "so is one that is no tune");
+    step(60);
+    expect(has(screen, "refused: not a SID file"), "with its own reason");
+    screen.clear();
+    expect(acknowledged(ask(qsid::CMD_TUNE_BEGIN, word(0)), qsid::RES_BAD_VALUE), "and an empty one");
+    step(60);
+    expect(has(screen, "refused: empty or too big"), "before any of it is sent");
+    screen.clear();
+    expect(acknowledged(ask(qsid::CMD_CONFIG, {qsid::CFG_VOLUME, 0, 1}), qsid::RES_BAD_VALUE), "a bad volume");
+    step(60);
+    expect(!has(screen, "refused"), "is not about a file");
+
+    const std::string list = type_line("presets");
+    for (size_t i = 0; i < qsid::preset_count(); ++i) {
+        const std::string entry = " " + std::to_string(i) + " " + qsid::preset(i).instrument.name;
+        expect(has(list, entry.c_str()), "the list has every sound");
+    }
+    const std::string last = std::to_string(qsid::kInstrumentSlots - 1);
+    const std::string past = std::to_string(qsid::kInstrumentSlots);
+    expect(has(type_line("help"), ("preset 0-" + last + " ").c_str()), "help names the last slot");
+    expect(!has(type_line(("preset " + last).c_str()), "Give a number"), "the last slot can be chosen");
+    expect(has(type_line(("preset " + past).c_str()), ("from 0 to " + last).c_str()), "and none after it");
 }
 
 // The fourth start after three crashes in a row.
@@ -482,27 +524,46 @@ void sound_off() {
     expect(!has(type_line("tone"), "tone on"), "tone does not claim to sound");
 }
 
-int blocks_until_heard() {
+// Runs while the tune's init routine does, and returns how long that took in seconds.
+int seconds_of_init() {
     int blocks = 0;
-    while (qsid::engine::light(0) == 0 && qsid::engine::busy() && blocks < 10 * kBlocksPerSecond) {
+    do {
         step();
         ++blocks;
-    }
-    return blocks;
+    } while (!qsid::engine::tune_init_done() && blocks < 30 * kBlocksPerSecond);
+    return blocks / kBlocksPerSecond;
+}
+
+// Runs until the tune has been stopped, and returns after how many milliseconds.
+uint64_t ms_until_stopped(uint64_t at_most_ms) {
+    const uint64_t start_us = now_us;
+    while (qsid::engine::busy() && now_us - start_us < at_most_ms * 1000) step();
+    return (now_us - start_us) / 1000;
+}
+
+// What both the host and the console must be told when the module stops a tune.
+void expect_told() {
+    step(60);
+    expect(audio_core::overload_stops() == 1 && got_event(qsid::EVT_TUNE_ERROR), "the host hears of it");
+    expect(has(screen, "in real time"), "the console says why");
 }
 
 void unpacking() {
     start_module();
     block_cost_us = kTooLong;
     play(kUnpacks);
-    expect(blocks_until_heard() > 2 * kBlocksPerSecond, "the tune unpacks itself for seconds");
+    expect(seconds_of_init() == 2, "the tune unpacks itself for seconds");
+    expect(qsid::engine::light(0) != 0, "with a note that sounds all the while");
+    expect(qsid::engine::busy(), "a tune may be late while it unpacks itself");
+    step(kBlocksPerSecond / 2);
+    expect(qsid::engine::busy(), "and that does not count once it plays");
     block_cost_us = audio_core::kBlockUs * 7 / 10;
     step(2 * kBlocksPerSecond);
-    expect(qsid::engine::state() == qsid::STATE_TUNE, "a tune may be late while it unpacks itself");
+    expect(qsid::engine::state() == qsid::STATE_TUNE, "it plays on");
 
     block_cost_us = kTooLong;  // again, straight from the tune that sounds
     expect(acknowledged(ask(qsid::CMD_PLAY, {0}), qsid::RES_OK), "PLAY while it plays");
-    expect(blocks_until_heard() > 2 * kBlocksPerSecond, "it unpacks itself again");
+    expect(seconds_of_init() == 2, "it unpacks itself again");
     expect(audio_core::overload_stops() == 0 && !got_event(qsid::EVT_TUNE_ERROR), "nobody stopped it");
 }
 
@@ -510,32 +571,45 @@ void endless() {
     start_module();
     block_cost_us = 2 * audio_core::kBlockUs;
     play(kNeverEnds);
-    for (int second = 0; second < 5; ++second) {
+    for (int second = 0; second < 16; second += 2) {  // a block takes twice its time
         step(kBlocksPerSecond);
         const Answer answer = ask(qsid::CMD_STATUS);
         expect(answer.type == qsid::MSG_STATUS && answer.payload[0] == qsid::STATE_TUNE,
                "the host link answers, and the tune is left alone");
     }
     expect(has(type_line("status"), "sound   playing"), "the console answers");
-    expect(reboots == 0 && !fault::stopping(), "nothing takes it for a hang");
     expect(acknowledged(ask(qsid::CMD_STOP), qsid::RES_OK), "STOP gets through");
     step();
     expect(qsid::engine::state() == qsid::STATE_IDLE, "and ends it");
+
+    expect(acknowledged(ask(qsid::CMD_PLAY, {0}), qsid::RES_OK), "it starts again");
+    ms_until_stopped(15'000);
+    expect(acknowledged(ask(qsid::CMD_PLAY, {0}), qsid::RES_OK), "and once more in place of itself");
+    screen.clear();
+    const uint64_t ms = ms_until_stopped(40'000);
+    expect(ms >= 19'900 && ms < 20'200, "left to itself it is stopped after 20 s");
+    expect_told();
+    expect(reboots == 0 && !fault::stopping(), "nothing takes it for a hang");
+    expect(acknowledged(ask(qsid::CMD_PLAY_DEMO), qsid::RES_OK), "the next tune can play");
 }
 
 void too_slow() {
     start_module();
     block_cost_us = kTooLong;
-    expect(acknowledged(ask(qsid::CMD_PLAY_DEMO), qsid::RES_OK), "the demo starts");
-    blocks_until_heard();
+    play(kSilent);  // a tune that plays with the volume register shows no voice either
+    seconds_of_init();
+    expect(qsid::engine::busy(), "a tune that no voice sounds in");
     screen.clear();
-    const uint64_t heard_us = now_us;
-    while (qsid::engine::busy() && now_us - heard_us < 5'000'000) step();
-    const uint64_t took_ms = (now_us - heard_us) / 1000;
-    expect(took_ms >= 990 && took_ms < 1100, "a tune that sounds is stopped after a second");
-    step(60);
-    expect(audio_core::overload_stops() == 1 && got_event(qsid::EVT_TUNE_ERROR), "the host hears of it");
-    expect(has(screen, "in real time"), "the console says why");
+    const uint64_t ms = ms_until_stopped(5'000);
+    expect(ms >= 990 && ms < 1'100, "is stopped after a second too");
+    expect_told();
+
+    block_cost_us = audio_core::kBlockUs;
+    for (const uint8_t key : {48, 52, 55}) ask(qsid::CMD_MIDI, {0, 0x90, key, 100});
+    block_cost_us = kTooLong;
+    step(2 * kBlocksPerSecond);
+    expect(qsid::engine::state() == qsid::STATE_KEYBOARD, "the keyboard is never stopped");
+    expect(audio_core::overload_stops() == 1, "and not counted as a tune");
 }
 
 }  // namespace

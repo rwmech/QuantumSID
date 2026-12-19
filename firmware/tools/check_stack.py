@@ -13,6 +13,8 @@
 # - A jump to another function counts like a call.
 # - A call through a pointer hides its target. Each one that a core can reach must be
 #   listed in INDIRECT, or the check fails. So does recursion.
+# - A switch can jump through a table. That is read from the image, and counts only
+#   where it leaves the function.
 # - On top come the interrupts. One can break into another only if its priority is
 #   higher, so each priority in use adds its deepest handler and one exception frame.
 #   The check fails if a function that it does not know installs a handler.
@@ -74,7 +76,7 @@ INDIRECT = {
     "irq_handler_chain_remove_tail": ["irq_add_tail_to_free_list"],
     "low_priority_worker_irq": [],       # stdio_usb_set_chars_available_callback is never called
     "tud_rhport_init": USB_DRIVERS,
-    "tud_task_ext": USB_DRIVERS + ["usbd_control_xfer_cb"],  # and a jump table of its own
+    "tud_task_ext": USB_DRIVERS + ["usbd_control_xfer_cb"],
     "configuration_reset": USB_DRIVERS,
     "usbd_control_xfer_cb": USB_DRIVERS,
     "dcd_event_handler": USB_DRIVERS,
@@ -146,6 +148,25 @@ def read_functions(text):
     return functions
 
 
+def switch_targets(code, at):
+    """Where the jump at this place in the code can go, if it is the one GCC makes for a
+    switch: cmp and bhi check the number, add finds the table, which comes right after.
+    None if it is anything else."""
+    jump = re.match(r"^pc, \[(r\d+), (r\d+), lsl #2\]$", code[at][2])
+    if not jump or at < 3:
+        return None
+    (_, compare, limit), (_, branch, _), (address, add, table) = code[at - 3:at]
+    limit = re.match(r"^%s, #(\d+)\b" % jump.group(2), limit)
+    table = re.match(r"^%s, pc, #(\d+)\b" % jump.group(1), table)
+    if not (limit and table and compare.split(".")[0] == "cmp" and branch.split(".")[0] == "bhi"
+            and add.split(".")[0] == "add"):
+        return None
+    start = (address + 4 & ~3) + int(table.group(1))
+    words = {place: int(value.split()[0], 16) & ~1 for place, op, value in code if op == ".word"}
+    places = [start + 4 * i for i in range(int(limit.group(1)) + 1)]
+    return [words[place] for place in places] if all(place in words for place in places) else None
+
+
 def deepest(functions, start_name, indirect):
     by_name = {}
     for address, function in functions.items():
@@ -185,7 +206,7 @@ def deepest(functions, start_name, indirect):
         frame, callees, jumps = 0, set(), set()
         frame_pointer = any(op.startswith(("mov", "add")) and re.match(r"^r7, sp\b", args)
                             for _, op, args in function["code"])
-        for _, op, args in function["code"]:
+        for at, (_, op, args) in enumerate(function["code"]):
             if frame_pointer and op == "mov" and args == "sp, r7":
                 continue  # back to where it was
             frame += lowers(op, args, name)
@@ -204,6 +225,10 @@ def deepest(functions, start_name, indirect):
                 veneer = [int(value, 16) & ~1 for _, code, value in function["code"] if code == ".word"]
                 if name.endswith("_veneer") and len(veneer) == 1:
                     jumps.add(owner(veneer[0]))  # the linker's bridge from flash to RAM
+                    continue
+                cases = switch_targets(function["code"], at)
+                if cases is not None:
+                    jumps.update(owner(case) for case in cases if owner(case) != address)
                     continue
                 if plain(name) not in indirect:
                     raise StackError("%s calls through a pointer (%s %s): list its targets in INDIRECT"
@@ -331,6 +356,21 @@ def expect_failure(what, work):
     raise StackError("a planted mistake went unnoticed: %s" % what)
 
 
+def check_switches():
+    """A switch that jumps into another function, and two jumps that only look like one."""
+    def image(compare, entry):
+        return {0x100: {"name": "chooser", "code": [
+            (0x100, "push", "{r4, lr}"), (0x102, "cmp", compare), (0x104, "bhi.w", "00000100 <chooser>"),
+            (0x108, "add", "r1, pc, #4\t@ (adr r1, 110 <chooser+0x10>)"), (0x10a, "ldr.w", "pc, [r1, r6, lsl #2]"),
+            (0x10e, "nop", ""), (0x110, ".word", "0x00000101"), (0x114, ".word", entry)]},
+                0x200: {"name": "other", "code": [(0x200, "push", "{r4, r5, r6, lr}")]}}
+    for entry, depth in (("0x00000101", 8), ("0x00000201", 24)):
+        if deepest(image("r6, #1", entry), "chooser", {})[0] != depth:
+            raise StackError("a switch is not read right")
+    expect_failure("a table longer than what is there", lambda: deepest(image("r6, #2", "0x101"), "chooser", {}))
+    expect_failure("a jump with nothing to limit it", lambda: deepest(image("r5, #1", "0x101"), "chooser", {}))
+
+
 def plant_mistakes(image, core, total):
     expect_failure("a stack one word too small",
                    lambda: measure(image, core, INDIRECT, total + MARGIN - 4))
@@ -343,6 +383,7 @@ def check(objdump, elf, show_chain=False):
     try:
         image = Image(objdump, elf)
         check_installers(image.functions, INSTALLERS)
+        check_switches()
         for name in INSTALLERS & {"audio_out::init()", "host_link::init()"}:
             expect_failure("an unknown interrupt", lambda: check_installers(image.functions, INSTALLERS - {name}))
         for core in CORES:

@@ -1,6 +1,6 @@
 // overload_guard.h
-// Notices that rendering has been slower than real time for about a second. A
-// tune can cause that, because the cost of a block depends on what its code does.
+// Notices that rendering has been slower than real time for too long. A tune can
+// cause that, because the cost of a block depends on what its code does.
 // Status: complete, tested in firmware/tests
 // Required libraries: none
 // Copyright (C) 2026 Robert Mech
@@ -18,23 +18,21 @@ public:
         : block_us_(block_us), slack_us_(slack_us) {}
 
     // Takes the time one block took. Returns true, and starts again, when the work
-    // has been behind without a break for kLimitUs.
-    bool add(uint32_t work_us) {
+    // has been behind without a break for limit_us, which is at most 2000 s.
+    bool add(uint32_t work_us, uint32_t limit_us) {
         behind_us_ = work_us > block_us_ ? std::min(behind_us_ + std::min(work_us - block_us_, slack_us_), slack_us_)
                                          : behind_us_ - std::min(behind_us_, block_us_ - work_us);
         if (behind_us_ == 0) {
             late_for_us_ = 0;
             return false;
         }
-        late_for_us_ += std::min(work_us, kLimitUs);
-        if (late_for_us_ < kLimitUs) return false;
+        late_for_us_ += std::min(work_us, limit_us);
+        if (late_for_us_ < limit_us) return false;
         reset();
         return true;
     }
 
     void reset() { behind_us_ = late_for_us_ = 0; }
-
-    static constexpr uint32_t kLimitUs = 1'000'000;
 
 private:
     const uint32_t block_us_;

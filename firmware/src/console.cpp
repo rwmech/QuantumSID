@@ -46,6 +46,8 @@ bool was_connected;
 // Commands that nobody typed carry this seq. Their replies show only if they fail.
 constexpr uint8_t kQuietSeq = 1;
 
+static_assert(qsid::kInstrumentSlots <= 128, "a program change cannot reach more");
+
 constexpr char kQueueFull[] = "Too many commands are waiting for the audio core. Try again in a moment.\n";
 
 // The key that `play` holds down.
@@ -297,7 +299,7 @@ void show_help() {
           "chip NAME     6581, 8580 or auto\n"
           "on 0-127      note on (60 is middle C, c4)\n"
           "off 0-127     note off\n"
-          "preset 0-63   choose the keyboard sound\n");
+          "preset 0-%-4u choose the keyboard sound\n", qsid::kInstrumentSlots - 1u);
     print("status        timing, load, counters and board\n"
           "status reset  start the timing again from zero\n"
           "led           show red, green, blue for one second each\n"
@@ -451,9 +453,8 @@ void show_reply(const audio_core::Message& m) {
     }
 }
 
-void show_refused_file() {
-    print("\rA file from the host was refused: it was damaged on the way, or it is not a PSID or RSID tune "
-          "that this player can run.\n> ");
+void show_refused_file(qsid::FileFault fault) {
+    print("\rFile from the host refused: %s.\n> ", qsid::file_fault_text(fault));
 }
 
 void show_event(uint8_t code) {

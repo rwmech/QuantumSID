@@ -15,8 +15,8 @@ namespace sound_names {
 // numbers from 0 to 127.
 bool parse_key(const char* text, uint8_t& key);
 
-// A preset by number, or the first whose name starts with the text. Upper and lower
-// case are the same.
+// A preset by number or by name, or else the first whose name starts with the text.
+// Upper and lower case are the same.
 bool find_preset(const char* text, uint8_t& index);
 
 }  // namespace sound_names

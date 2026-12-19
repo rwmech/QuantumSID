@@ -158,6 +158,14 @@ void stop_tune_if_overloaded(uint32_t block_work_us) {
     overload_event = true;
 }
 
+// Why the command that was just run has refused a file, or FILE_OK if it has not.
+// Only this core may ask the engine, so the answer travels with the reply.
+qsid::FileFault refusal(uint8_t command, uint8_t result) {
+    const bool refused = (command == qsid::CMD_TUNE_BEGIN && result == qsid::RES_BAD_VALUE) ||
+                         (command == qsid::CMD_TUNE_END && result == qsid::RES_FILE_REJECTED);
+    return refused ? engine::file_fault() : qsid::FILE_OK;
+}
+
 bool run_one_command() {
     // Take a command only when its reply is sure to have room.
     Message* answer = replies.back();
@@ -181,6 +189,7 @@ bool run_one_command() {
         answer->port = command->port;
         answer->seq = command->seq;
         answer->length = static_cast<uint8_t>(reply_length);
+        answer->file_fault = refusal(command->type, answer->payload[0]);
         replies.push();
     }
     commands.pop();
@@ -258,6 +267,7 @@ void answer_without_engine() {
             answer->port = command->port;
             answer->seq = command->seq;
             answer->length = static_cast<uint8_t>(length);
+            answer->file_fault = qsid::FILE_OK;
             replies.push();
         }
         commands.pop();

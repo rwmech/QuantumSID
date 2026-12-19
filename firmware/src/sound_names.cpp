@@ -55,15 +55,19 @@ bool find_preset(const char* text, uint8_t& index) {
     const size_t count = qsid::preset_count();
     if (*text == '\0' || count == 0) return false;
     if (parse_number(text, 0, static_cast<long>(count) - 1, index)) return true;
+    bool found = false;
     for (size_t i = 0; i < count; ++i) {
         const char* name = qsid::preset(i).instrument.name;
         size_t length = 0;
         while (text[length] != '\0' && length < qsid::kNameSize && lower(text[length]) == lower(name[length])) ++length;
         if (text[length] != '\0') continue;
+        const bool whole_name = length == qsid::kNameSize || name[length] == '\0';
+        if (found && !whole_name) continue;
         index = static_cast<uint8_t>(i);
-        return true;
+        found = true;
+        if (whole_name) break;
     }
-    return false;
+    return found;
 }
 
 }  // namespace sound_names

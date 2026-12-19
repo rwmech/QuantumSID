@@ -61,10 +61,10 @@ bool route_reply() {
     } else if (!host_link::send(*message)) {
         return false;  // no room yet, so it stays at the front
     }
-    const bool file_rejected = message->type == qsid::MSG_ACK && message->payload[0] == qsid::RES_FILE_REJECTED;
+    const bool file_rejected = message->type == qsid::MSG_ACK && message->file_fault != qsid::FILE_OK;
     const bool tune_failed = message->type == qsid::MSG_EVENT && message->payload[0] == qsid::EVT_TUNE_ERROR;
     if (file_rejected || tune_failed) status_led::show_error(kTuneErrorMs);
-    if (file_rejected) console::show_refused_file();
+    if (file_rejected) console::show_refused_file(message->file_fault);
     if (message->type == qsid::MSG_EVENT) console::show_event(message->payload[0]);
     audio_core::reply_done();
     return true;

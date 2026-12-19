@@ -13,6 +13,7 @@
 #include "board_config.h"
 #include "board_info.h"
 #include "fault.h"
+#include "file_fault.h"
 #include "qsid_protocol.h"
 
 namespace audio_core {
@@ -26,6 +27,7 @@ struct Message {
     uint8_t seq;
     uint8_t length;
     uint8_t payload[qsid::kMaxPayload];
+    qsid::FileFault file_fault;  // in an ACK that refuses a file: why. Otherwise FILE_OK
 };
 
 // All of these are for core 0.

@@ -29,11 +29,11 @@ Everything runs from RAM by default: code, waveform tables and filter curves are
 
 | Build | Flash | RAM |
 |---|---|---|
-| default | 232,444 bytes | 441,180 of 524,288 bytes, code included |
-| `--from-flash` | 232,596 bytes | 216,932 of 524,288 bytes, apart from code |
+| default | 237,732 bytes | 446,584 of 524,288 bytes, code included |
+| `--from-flash` | 237,892 bytes | 217,056 of 524,288 bytes, apart from code |
 
 - RAM is the default because the sound has to be right first. The engine reads a waveform table for every voice and sample, and the 32 KB of tables plus the code do not fit the 16 KB flash cache. A cache miss costs a varying amount of time, and writing to flash later on would stop the sound.
-- 81 KB of RAM is left. If that gets tight, move the 80 KB of 6581 filter curves back to flash first: they are read only when the curve changes.
+- 75 KB of RAM is left. If that gets tight, move the 80 KB of 6581 filter curves back to flash first: they are read only when the curve changes.
 - Nobody has timed the two on a board yet. `status` says which one is running, next to its render times.
 
 ### Tests
@@ -76,7 +76,7 @@ Then test the crash handling. Start `demo` before each line of the table: the bo
 
 A buzz that goes on during any of these is a fault. Please note which one it was.
 
-Last, read off the timing, which nobody has measured yet: type `status reset`, let `demo` play for a minute, then type `status`. Do the same with three notes held (`preset 8`, `on 48`, `on 52`, `on 55`), and once more after the ESP32 has sent a tune.
+Last, read off the timing, which nobody has measured yet: type `status reset`, let `demo` play for a minute, then type `status`. Do the same with three notes held (`play brass c3` to choose the sound, then `on 48`, `on 52`, `on 55`), and once more after the ESP32 has sent a tune. On a PC the worst tune that could be made costs twice as much as the demo, and the slowest sound with three voices 1.5 times as much. So the demo should stay below 50% on average.
 
 ### The volume after power-up
 
@@ -106,11 +106,11 @@ Last, read off the timing, which nobody has measured yet: type `status reset`, l
 | `stop` | silence everything |
 | `vol 0-255` | output volume, 96 after power-up |
 | `presets` | list the sounds |
-| `play NAME KEY` | one note of a sound, such as `play brass c3`. The start of a name or its number will do, and c4 is middle C |
+| `play NAME KEY` | one note of a sound, such as `play brass c3`. The start of a name or its number will do, a whole name goes first, and c4 is middle C |
 | `sweep` | 8 seconds of filter sweep on two saws |
 | `chip 6581`, `chip 8580`, `chip auto` | choose the SID model |
 | `on 0-127`, `off 0-127` | one note on or off |
-| `preset 0-63` | choose the keyboard sound |
+| `preset NUMBER` | choose the keyboard sound by its slot. `help` shows the highest number |
 | `status` | timing, load, counters, board facts, reason for the last start |
 | `status reset` | start the render and command timing again from zero |
 | `led` | colour test |
@@ -121,7 +121,7 @@ Last, read off the timing, which nobody has measured yet: type `status reset`, l
 
 - Dim blue: idle.
 - Moving colours: a tune or the keyboard. Voice 1 is green, voice 2 blue, voice 3 amber.
-- Red for 2 seconds: the tune was refused, failed, or was too slow to play. The console says which and why, also for a file that the ESP32 sent. For a refused file it names two possible reasons, damage or a kind of file the player cannot run, because the engine does not tell them apart.
+- Red for 2 seconds: the tune was refused, failed, or was too slow to play. The console says which and why, also for a file that the ESP32 sent, such as "not a SID file" or "damaged on the way".
 - Red for 5 seconds after a start: the last run crashed. `status` says why.
 - Steady red: three bad starts in a row. The sound engine stays off so that the console and `boot` still work. The ESP32 still gets INFO, and "sound off" (result 7) for everything else. Unplug to try again.
 
@@ -160,14 +160,14 @@ ESP32 link does nothing:
 - If core 1 hangs with interrupts off, the block in progress plays out and then the clocks stop, so the amp gets no more data.
 - Either way core 0 sees a hang after a second, sets the three I2S pins low and restarts the module. A crash does that at once.
 - The engine fades every start, stop and change of volume, and the firmware adds no fade of its own.
-- If rendering stays behind real time for a second while a tune plays, the firmware stops the tune and sends EVENT 2, as for any tune that fails. Until then there are gaps, and commands still run, one per block.
-- That second counts only from the first voice that sounds. A tune that unpacks itself costs about 1.4 times as much per block as the demo while it does so (measured on a PC), and it is silent then. The engine does not tell when a tune's init routine has returned, so a tune that sounds before it has finished unpacking counts too early, and one that plays only through the volume register never counts (`src/tune_watch.h`). An init that never ends plays silence until someone stops it, and the link and the console go on.
+- If rendering stays behind real time for a second while a tune plays, or for 20 seconds while its init routine runs, the firmware stops the tune and sends EVENT 2, as for any tune that fails. Until then there are gaps, and commands still run, one per block.
+- Init gets longer because a tune that unpacks itself is late without harm: it costs about 1.5 times as much per block as the demo while it does so (measured on a PC). 20 seconds is enough to write all 64 KB of the C64's memory at 150 cycles a byte on a board that runs at half speed. That is worked out, not tried with real tunes. A few tunes, mostly RSID, never return from init and play from inside it. If one of those is too slow, it stutters for 20 seconds before it is stopped. An init that never ends but keeps up runs until someone stops it. The link, the console and STOP work all the while (`src/tune_watch.h`).
 - The sample rate after the PIO divider is 44101.43 Hz at 150 MHz. The engine is told the true rate, so pitch is right.
 - A crash, a panic or a hung core silences the pins, shows red, stores the cause in the watchdog scratch registers and restarts. Only the first cause counts. When core 1 crashes, core 0 stops feeding the watchdog and leaves the LED alone.
 
 ### Stacks
 
-- The audio core needs 936 of its 8,192 bytes at most, core 0 2,024 of its 4,096. `check_stack.py` adds up the frames along the deepest chain of calls in the finished image, plus the interrupts with their FPU registers. The build stops if less than 1 KB is left, at a recursion, at a call through a pointer that the script does not know, and at a new interrupt handler.
+- The audio core needs 1,000 of its 8,192 bytes at most, core 0 2,024 of its 4,096. `check_stack.py` adds up the frames along the deepest chain of calls in the finished image, plus the interrupts with their FPU registers. The build stops if less than 1 KB is left, at a recursion, at a call through a pointer that the script does not know, and at a new interrupt handler. The tables that GCC makes for a switch are read from the image.
 - Core 1 has one interrupt, the DMA. On core 0 two can be nested: the UART's has the highest priority, USB and the timer share the one below.
 - The figure for core 0 holds 1,024 bytes that are a guess. The boot ROM is not in the image, so the script takes 512 bytes for a call into it, and here it counts that twice. The real use should be lower. `status` shows the most used so far.
 - printf is built without %f, %e and %g (`PICO_PRINTF_SUPPORT_FLOAT`), because that code calls itself. Print tenths as whole numbers, as `status` does.
