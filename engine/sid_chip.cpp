@@ -53,12 +53,14 @@ void SidChip::init() {
   set_curve(0);
   mute_ = 0;
   digi_boost_ = false;
+  voice_offset_ = true;
   set_model(CHIP_8580);
   reset(0);
 }
 
 void SidChip::reset(uint8_t volume) {
   memset(regs_, 0, sizeof(regs_));
+  for (int v = 0; v < kVoicesPerSid; v++) set_voice_gain(v, kFullGain);
   sid_.reset();
   sid_.startFresh();
   write(0x18, volume);
@@ -68,7 +70,13 @@ void SidChip::reset(uint8_t volume) {
 void SidChip::set_model(uint8_t model) {
   model_ = model == CHIP_6581 ? CHIP_6581 : CHIP_8580;
   sid_.set_chip_model(model_ == CHIP_6581 ? MOS6581 : MOS8580);
+  if (!voice_offset_) sid_.setVoiceOffset(false, false);
   set_digi_boost(digi_boost_);
+}
+
+void SidChip::set_voice_offset(bool on) {
+  voice_offset_ = on;
+  sid_.setVoiceOffset(on, true);
 }
 
 void SidChip::set_curve(uint8_t curve) {

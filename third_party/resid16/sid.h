@@ -17,6 +17,9 @@
 //  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 //  ---------------------------------------------------------------------------
 
+// Changed for QuantumSID by Robert Mech, 2026-12-19: resampling removed, functions for the keyboard synth added.
+// Each change is marked QuantumSID, see README.md.
+
 // please note that modifications have been made to this source code 
 // for the use in the SIDKick pico firmware!
 
@@ -112,6 +115,13 @@ public:
   void startFresh();
   // Takes the present DC level as settled, so that the output starts at 0.
   void settleOutput();
+  // Adds or removes the DC offset that each voice of a 6581 has. Selecting a
+  // chip model puts the offset back. With `move`, the filters go to where they
+  // would be if it had always been so, and nothing is heard of the change.
+  void setVoiceOffset(bool on, bool move);
+  // The gain of a voice, 0 to 1 << VOICE_GAIN_BITS.
+  void setVoiceGain(int i, int gain) { voice[i].gain = gain; }
+  int voiceGain(int i) const { return voice[i].gain; }
 
   #ifdef USE_RGB_LED
   int voiceOut[ 3 ];

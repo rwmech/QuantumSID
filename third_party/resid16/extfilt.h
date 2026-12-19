@@ -17,6 +17,9 @@
 //  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 //  ---------------------------------------------------------------------------
 
+// Changed for QuantumSID by Robert Mech, 2026-12-19: a 64 bit product, against an overflow.
+// Each change is marked QuantumSID, see README.md.
+
 #ifndef __EXTFILT_H__
 #define __EXTFILT_H__
 

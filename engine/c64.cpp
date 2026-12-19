@@ -64,6 +64,7 @@ constexpr StubPart kStub[] = {
     {0xFE66, sizeof(kBrk), kBrk},
 };
 
+
 uint8_t read_kernal(uint16_t address) {
   for (const StubPart &part : kStub) {
     if (address < part.address) continue;
@@ -79,9 +80,6 @@ constexpr uint8_t kRamVectors[] = {0x31, 0xEA, 0x66, 0xFE, 0x47, 0xFE};
 // The KERNAL's timer values for a 60 Hz interrupt.
 constexpr uint16_t kPalTimer = 0x4025;
 constexpr uint16_t kNtscTimer = 0x4295;
-
-constexpr int kSidBurst = 64;
-
 }  // namespace
 
 void C64::clear_cia(Cia &cia) {
@@ -101,7 +99,8 @@ void C64::reset(SidChip *sid, const C64Setup &setup) {
   jammed = false;
   cycles = target_ = sid_time_ = 0;
   sid_writes_ = 0;
-  sid_credits_ = kSidBurst;
+  work_ = Work{};
+  sid_credits_ = kSidBurst * kCreditCost;
   late_count_ = 0;
   irq_line_ = nmi_pending_ = nmi_level_ = play_due_ = false;
 
@@ -153,14 +152,47 @@ void C64::update_banks() {
 // Events: timers and raster
 // ---------------------------------------------------------------------------
 
-void C64::schedule() {
-  uint32_t next = frame_start_ + frame_cycles_;
-  if (raster_possible_ && reached(next, raster_next_)) next = raster_next_;
-  const Timer *const timers[] = {&cia1_.a, &cia1_.b, &cia2_.a, &cia2_.b};
-  for (const Timer *timer : timers) {
-    if (timer->counting && reached(next, timer->next)) next = timer->next;
+// A timer needs an event only if it is about to raise an interrupt or a play
+// call that is not already waiting. Everything else about it can be worked out
+// later, when the tune reads it. Without this a timer with a short period costs
+// several events a sample, for nothing.
+void C64::schedule_cia(const Cia &cia) {
+  const bool heard = &cia != &cia1_ || setup_.own_interrupts;
+  const unsigned wanted =
+      heard && (cia.flags & cia.mask) == 0 ? cia.mask & 3u : 0u;
+  const Timer &ta = cia.a;
+  const Timer &tb = cia.b;
+  if (ta.counting && ((wanted & 1) != 0 || (drives_play(cia) && !play_due_)) &&
+      reached(next_event_, ta.next)) {
+    next_event_ = ta.next;
   }
-  next_event_ = next;
+  if ((wanted & 2) == 0) return;
+  if (tb.counting && reached(next_event_, tb.next)) next_event_ = tb.next;
+  if (tb.chained && ta.counting && (!ta.one_shot || tb.counter == 0)) {
+    // The run of timer A that takes B past zero. The frame comes first if that
+    // is far off, and then this is worked out again.
+    const uint64_t wait = (ta.next - cycles) +
+                          uint64_t{tb.counter} * (static_cast<uint32_t>(ta.latch) + 1);
+    if (wait < frame_cycles_) {
+      const uint32_t when = cycles + static_cast<uint32_t>(wait);
+      if (reached(next_event_, when)) next_event_ = when;
+    }
+  }
+}
+
+void C64::schedule() {
+  next_event_ = frame_start_ + frame_cycles_;
+  if (raster_possible_ && reached(next_event_, raster_next_)) {
+    next_event_ = raster_next_;
+  }
+  schedule_cia(cia1_);
+  schedule_cia(cia2_);
+}
+
+void C64::clear_play_due() {
+  service();  // a period that is over by now belongs to the call that starts
+  play_due_ = false;
+  schedule();
 }
 
 void C64::update_irq() {
@@ -205,9 +237,7 @@ void C64::run_cia(Cia &cia) {
         cia.regs[15] &= 0xFE;
       }
     }
-    if (&cia == &cia1_ && !setup_.own_interrupts && !setup_.play_by_raster) {
-      play_due_ = true;
-    }
+    if (drives_play(cia)) play_due_ = true;
   }
   if (run_timer(cia.b) != 0) {
     cia.flags |= 2;
@@ -215,8 +245,17 @@ void C64::run_cia(Cia &cia) {
   }
 }
 
+// Brings the timers of one CIA up to the present cycle, so that they can be
+// read or changed. No interrupt can come out of it, since that is an event.
+void C64::catch_up(Cia &cia) {
+  work_.events++;
+  run_cia(cia);
+}
+
+// Brings everything up to the present cycle. It runs at least once a frame,
+// which keeps the differences between cycle counts small.
 void C64::service() {
-  run_cia(cia1_);
+  catch_up(cia1_);
   run_cia(cia2_);
   if (raster_possible_ && reached(cycles, raster_next_)) {
     vic_flags_ |= 1;
@@ -258,26 +297,27 @@ bool C64::other_sid(uint16_t address) const {
 uint8_t C64::read_io(uint16_t address) {
   // The instruction may have run past an event that is not handled yet.
   if (reached(cycles, next_event_)) service();
-  if (address < 0xD400) return read_vic(address & 0x3F);
-  if (address < 0xD800) {
-    return other_sid(address) ? 0 : read_sid(address & 0x1F);
+  if (address >= 0xDC00 && address < 0xDE00) {
+    Cia &cia = address < 0xDD00 ? cia1_ : cia2_;
+    catch_up(cia);
+    return read_cia(cia, address & 15);
   }
-  if (address < 0xDC00) return 0;  // color RAM is not kept
-  if (address < 0xDD00) return read_cia(cia1_, address & 15);
-  if (address < 0xDE00) return read_cia(cia2_, address & 15);
-  return 0;
+  if (address < 0xD400) return read_vic(address & 0x3F);
+  if (address < 0xD800 && !other_sid(address)) return read_sid(address & 0x1F);
+  return 0;  // the color RAM is not kept
 }
 
 void C64::write_io(uint16_t address, uint8_t value) {
   if (reached(cycles, next_event_)) service();
-  if (address < 0xD400) {
+  if (address >= 0xDC00 && address < 0xDE00) {
+    Cia &cia = address < 0xDD00 ? cia1_ : cia2_;
+    catch_up(cia);
+    write_cia(cia, address & 15, value);
+    schedule();
+  } else if (address < 0xD400) {
     write_vic(address & 0x3F, value);
   } else if (address < 0xD800) {
     if (!other_sid(address)) write_sid(address & 0x1F, value);
-  } else if (address >= 0xDC00 && address < 0xDD00) {
-    write_cia(cia1_, address & 15, value);
-  } else if (address >= 0xDD00 && address < 0xDE00) {
-    write_cia(cia2_, address & 15, value);
   }
 }
 
@@ -361,6 +401,7 @@ uint8_t C64::read_cia(Cia &cia, uint8_t reg) {
           cia.flags | ((cia.flags & cia.mask) != 0 ? 0x80 : 0));
       cia.flags = 0;
       update_irq();
+      schedule();
       return value;
     }
     default:
@@ -391,12 +432,10 @@ void C64::write_cia(Cia &cia, uint8_t reg, uint8_t value) {
     case 14:
       cia.regs[14] = value & 0xEF;  // the load bit is not kept
       control_timer(cia.a, value, false);
-      schedule();
       break;
     case 15:
       cia.regs[15] = value & 0xEF;
       control_timer(cia.b, value, (value & 0x40) != 0);
-      schedule();
       break;
     default:
       cia.regs[reg] = value;
@@ -411,17 +450,23 @@ void C64::write_cia(Cia &cia, uint8_t reg, uint8_t value) {
 void C64::sid_sync(uint32_t when) {
   const int32_t behind = static_cast<int32_t>(when - sid_time_);
   if (behind <= 0) return;
+  work_.sid_steps++;
   sid_->clock(static_cast<int>(behind));
   sid_time_ = when;
 }
 
 // Every stop in the middle of a sample costs about as much as a whole sample.
-// One per sample is always fine, and a burst covers a play routine that writes
-// every register. A tune that hammers the SID beyond that gets its writes at
-// sample accuracy instead.
+// A burst covers a play routine that writes every register, and one stop for
+// every two samples, 22,000 a second at 44.1 kHz, is more than sample players
+// and fast play routines need. A tune that goes on faster than that gets the
+// accesses it has no credit for at the start of the sample instead. They keep
+// their order.
 bool C64::take_credit() {
-  if (sid_credits_ <= 0) return false;
-  sid_credits_--;
+  if (sid_credits_ < kCreditCost) {
+    work_.rounded++;
+    return false;
+  }
+  sid_credits_ -= kCreditCost;
   return true;
 }
 
@@ -435,13 +480,13 @@ void C64::flush_sid_writes() {
 
 void C64::write_sid(uint8_t reg, uint8_t value) {
   sid_writes_++;
-  const bool late = !reached(target_, cycles);
-  if (late && late_count_ < 2) {
-    late_[late_count_] = LateWrite{cycles, reg, value};
+  if (!reached(target_, cycles) && late_count_ < 2) {
+    // Done at the start of the next sample, or inside it if there is a credit.
+    late_[late_count_] = LateWrite{take_credit() ? cycles : target_, reg, value};
     late_count_++;
     return;
   }
-  if (!late && take_credit()) sid_sync(cycles);
+  if (take_credit()) sid_sync(cycles);
   sid_->write(reg, value);
 }
 
@@ -457,9 +502,7 @@ uint8_t C64::read_sid(uint8_t reg) {
   // On the 8580 OSC3 shows the value of one cycle earlier. Tunes measure that
   // to tell the two chips apart.
   sid_sync(cycles - 1);
-  const uint8_t value = sid_->read(reg);
-  sid_sync(cycles);
-  return value;
+  return sid_->read(reg);
 }
 
 }  // namespace qsid

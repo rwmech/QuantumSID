@@ -38,3 +38,5 @@ Without the variable that test says it was skipped.
 ## Proving the tests can fail
 
 `python3 tests/mutate.py` plants one known bug at a time in a copy of the source and checks that the test made for it goes red. Add a line to its `BUGS` list with every new test. Use `--cxx` if g++ is not on the PATH, and a name to run only some of them. All of them take several minutes.
+
+A test that gives no answer in two minutes is listed as not proven, and not as caught: it may be slow or hang without any check that would see the bug.

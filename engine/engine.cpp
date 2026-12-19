@@ -34,6 +34,7 @@ enum Upload : uint8_t {
   UPLOAD_NONE,
   UPLOAD_RUNNING,
   UPLOAD_DONE,  // the file is checked and can be played
+  UPLOAD_REFUSED,
 };
 
 constexpr uint8_t kDefaultVolume = 192;
@@ -70,6 +71,8 @@ struct State {
   uint32_t file_size = 0;
   uint32_t file_received = 0;
   uint32_t file_crc = 0;
+  uint32_t refused_crc = 0;  // what TUNE_END said about the refused file
+  FileFault fault = FILE_OK;
   Tune uploaded = {};
 
   Tune tune = {};  // the one playing: the upload or the demo
@@ -145,6 +148,9 @@ void take_chips(Mode mode) {
   g.mode = mode;
   for (SidChip &chip : chips) {
     chip.set_mute(mode == MODE_KEYBOARD ? 0 : g.mute);
+    // Tunes get the 6581 as it is, thumps included. The keyboard does not, since
+    // there every other note can go into the filter or out of it.
+    chip.set_voice_offset(mode != MODE_KEYBOARD);
     chip.set_model(wanted_model());
     chip.reset(15);
   }
@@ -166,6 +172,7 @@ void start_tune(const Tune &tune, uint8_t song) {
   g.tune = tune;
   g.song = static_cast<uint8_t>(song != 0 ? song : tune.start > 255 ? 1 : tune.start);
   g.tune_samples = 0;
+  g.carried = 0;  // or the samples depend on when the tune starts
   take_chips(MODE_TUNE);
   player.start(g.tune, g.song, &chips[0]);
   set_clock(player.clock());
@@ -177,8 +184,12 @@ void start_tune(const Tune &tune, uint8_t song) {
 
 Result tune_begin(const uint8_t *p) {
   const uint32_t size = get_u32(p);
-  if (size == 0 || size > kMaxTuneSize) return RES_BAD_VALUE;
+  if (size == 0 || size > kMaxTuneSize) {
+    g.fault = FILE_BAD_SIZE;
+    return RES_BAD_VALUE;
+  }
   stop_tune();
+  g.fault = FILE_OK;
   g.upload = UPLOAD_RUNNING;
   g.file_size = size;
   g.file_received = 0;
@@ -207,12 +218,17 @@ Result tune_data(const uint8_t *p, size_t len) {
 
 Result tune_end(const uint8_t *p) {
   const uint32_t crc = get_u32(p);
-  if (g.upload == UPLOAD_DONE && crc == g.file_crc) return RES_OK;  // again
+  // The same once more, from a host that missed the answer.
+  if (g.upload == UPLOAD_DONE && crc == g.file_crc) return RES_OK;
+  if (g.upload == UPLOAD_REFUSED && crc == g.refused_crc) return RES_FILE_REJECTED;
   if (g.upload != UPLOAD_RUNNING || g.file_received != g.file_size) {
     return RES_WRONG_STATE;
   }
-  if (crc != g.file_crc || !parse_tune(file, g.file_size, g.uploaded)) {
-    g.upload = UPLOAD_NONE;
+  g.fault = crc != g.file_crc ? FILE_DAMAGED
+                              : check_tune(file, g.file_size, g.uploaded);
+  if (g.fault != FILE_OK) {
+    g.upload = UPLOAD_REFUSED;
+    g.refused_crc = crc;
     return RES_FILE_REJECTED;
   }
   g.upload = UPLOAD_DONE;
@@ -326,6 +342,10 @@ Result raw(const uint8_t *p, size_t len) {
   for (size_t i = 1; i < len; i += 2) {
     if (p[i] >= kSidRegisters) return RES_BAD_VALUE;
   }
+  // Whoever writes registers wants the chip as it is, like a tune.
+  if (!g.raw_used) {
+    for (SidChip &chip : chips) chip.set_voice_offset(true);
+  }
   for (size_t i = 1; i < len; i += 2) chips[p[0]].write(p[i], p[i + 1]);
   g.raw_used = true;
   return RES_OK;
@@ -422,6 +442,8 @@ Result run_command(uint8_t type, const uint8_t *p, size_t len) {
       return set_paused(false);
     case CMD_STOP:
       stop_tune();
+      // Nothing else would end a sound that RAW has started.
+      if (g.raw_used) take_chips(MODE_KEYBOARD);
       return RES_OK;
     case CMD_PLAY_DEMO:
       return play_demo();
@@ -547,6 +569,10 @@ void set_health(uint8_t cpu_load_percent, uint32_t underruns,
   g.underruns = underruns;
   g.dropped_frames = dropped_frames;
 }
+
+bool tune_init_done() { return g.mode == MODE_KEYBOARD || player.init_done(); }
+
+FileFault file_fault() { return g.fault; }
 
 void render(int16_t *mono, size_t frames) {
   for (size_t i = 0; i < frames; i++) mono[i] = finish_sample(next_sample());

@@ -47,17 +47,27 @@ class C64 : public Cpu6502<C64> {
 
   // Set once per frame or timer period if the tune has a play address.
   bool play_due() const { return play_due_; }
-  void clear_play_due() { play_due_ = false; }
+  void clear_play_due();
 
-  // Runs the CPU for `n` cycles and brings the SID to the same point. The last
-  // instruction may end a few cycles late; the next call runs shorter for it.
-  // Returns early only if the CPU has jammed. `on_idle` is called whenever the
-  // CPU has nothing to do and may start a routine with call().
+  // Runs the CPU for `n` cycles, one audio sample, and brings the SID to the
+  // same point. The last instruction may end a few cycles late; the next call
+  // runs shorter for it. Returns early only if the CPU has jammed. `on_idle` is
+  // called when the CPU has nothing to do and may start a routine with call(),
+  // once for each run(): a tune with a timer that never rests must not get more.
   template <class OnIdle>
   void run(int n, OnIdle on_idle);
 
   // Counts the CPU's writes to the SID.
   uint32_t sid_writes() const { return sid_writes_; }
+
+  // What the tune has cost since reset(), apart from the CPU's instructions,
+  // and what it had to give up. For the tests, all of these wrap.
+  struct Work {
+    uint32_t sid_steps;  // times the SID was clocked, at least 1 a sample
+    uint32_t events;     // times the timers and the raster were brought up to date
+    uint32_t rounded;    // SID accesses that were not done at their exact cycle
+  };
+  const Work &work() const { return work_; }
 
   uint8_t *ram() { return ram_; }
 
@@ -98,6 +108,11 @@ class C64 : public Cpu6502<C64> {
     uint8_t value;
   };
 
+  // How often the SID may be stopped in the middle of a sample, see
+  // take_credit(): this many times in a row, and then every second sample.
+  static constexpr int kSidBurst = 32;
+  static constexpr int kCreditCost = 2;
+
   // Cycle counts wrap, so they are compared by their difference.
   static bool reached(uint32_t now, uint32_t when) {
     return static_cast<int32_t>(now - when) >= 0;
@@ -117,8 +132,13 @@ class C64 : public Cpu6502<C64> {
   void set_raster_compare();
   void update_banks();
   void update_irq();
+  bool drives_play(const Cia &cia) const {
+    return &cia == &cia1_ && !setup_.own_interrupts && !setup_.play_by_raster;
+  }
+  void schedule_cia(const Cia &cia);
   void schedule();
   void service();
+  void catch_up(Cia &cia);
   unsigned run_timer(Timer &timer);
   void run_cia(Cia &cia);
   bool other_sid(uint16_t address) const;
@@ -133,9 +153,12 @@ class C64 : public Cpu6502<C64> {
   C64Setup setup_;
   uint32_t target_ = 0;      // where the current run() ends
   uint32_t sid_time_ = 0;    // the SID has been clocked up to here
-  uint32_t next_event_ = 0;  // the next timer or raster event
+  // The next event that the CPU has to notice by itself. Timers that interrupt
+  // nothing are not in it: they are brought up to date when they are looked at.
+  uint32_t next_event_ = 0;
   uint32_t sid_writes_ = 0;
-  int sid_credits_ = 0;
+  Work work_ = {};
+  int sid_credits_ = 0;  // in halves, see take_credit()
   LateWrite late_[2] = {};  // one instruction writes twice at most
   uint8_t late_count_ = 0;
 
@@ -164,7 +187,8 @@ template <class OnIdle>
 void C64::run(int n, OnIdle on_idle) {
   target_ += static_cast<uint32_t>(n);
   if (late_count_ != 0) flush_sid_writes();
-  if (sid_credits_ < 64) sid_credits_++;
+  if (sid_credits_ < kSidBurst * kCreditCost) sid_credits_++;
+  bool may_start = true;
   while (!reached(cycles, target_)) {
     if (reached(cycles, next_event_)) service();
     if (nmi_pending_) {
@@ -173,7 +197,10 @@ void C64::run(int n, OnIdle on_idle) {
     } else if (irq_line_ && (p & I) == 0) {
       interrupt(0xFFFE);
     } else if (idle()) {
-      on_idle();
+      if (may_start) {
+        on_idle();
+        may_start = idle();
+      }
       if (idle()) cycles = reached(next_event_, target_) ? target_ : next_event_;
     } else {
       step();

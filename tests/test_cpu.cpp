@@ -13,6 +13,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <initializer_list>
+
 #include "cpu6502.h"
 #include "test.h"
 
@@ -338,6 +340,120 @@ TEST(cpu_undocumented_pairs) {
           printf("    opcode %02X mode %d value %02X\n", pair.opcode, mode, value);
           return;
         }
+      }
+    }
+  }
+}
+
+TEST(cpu_undocumented_stores) {
+  // SHA, SHX, SHY and TAS store a register AND the high byte of the address
+  // they are given, plus 1. If the index crosses a page, that value is also the
+  // high byte of the address they really write to.
+  struct Store {
+    uint8_t opcode;
+    char reg;    // x, y, or b for A and X together
+    char index;  // x or y
+    bool indirect;
+  };
+  const Store stores[] = {{0x9F, 'b', 'y', false}, {0x93, 'b', 'y', true},
+                          {0x9E, 'x', 'y', false}, {0x9C, 'y', 'x', false},
+                          {0x9B, 'b', 'y', false}};
+  test::Random random(88);
+  for (const Store &store : stores) {
+    for (int i = 0; i < 2000; i++) {
+      clear(cpu);
+      set_registers(random);
+      const uint8_t a = cpu.a, x = cpu.x, y = cpu.y, p = cpu.p, s = cpu.s;
+      const int high = 0x20 + static_cast<int>(random.below(0xC0));
+      const int low = random.byte();
+      if (store.indirect) {
+        PUT(cpu, 0x80, static_cast<uint8_t>(low), static_cast<uint8_t>(high));
+        PUT(cpu, 0x1000, store.opcode, 0x80);
+      } else {
+        PUT(cpu, 0x1000, store.opcode, static_cast<uint8_t>(low),
+            static_cast<uint8_t>(high));
+      }
+      const int reg = store.reg == 'x' ? x : store.reg == 'y' ? y : a & x;
+      const int value = reg & (high + 1);
+      const int sum = low + (store.index == 'x' ? x : y);
+      const int where = (sum > 255 ? value : high) << 8 | (sum & 255);
+      // Not over the instruction itself or its pointer.
+      if ((where & 0xFFF0) == 0x1000 || (where & 0xFFF0) == 0x80) continue;
+      cpu.ram[where] = static_cast<uint8_t>(~value);
+      const unsigned writes = cpu.writes;
+      cpu.step();
+      const uint8_t stack = store.opcode == 0x9B ? static_cast<uint8_t>(a & x) : s;
+      if (!CHECK(cpu.ram[where] == value && cpu.writes == writes + 1 &&
+                 cpu.a == a && cpu.x == x && cpu.y == y && cpu.p == p &&
+                 cpu.s == stack)) {
+        printf("    opcode %02X to %02X%02X\n", store.opcode, unsigned(high),
+               unsigned(low));
+        return;
+      }
+    }
+  }
+}
+
+TEST(cpu_undocumented_loads) {
+  test::Random random(77);
+  const auto flags_of = [](int v) { return (v & 0x80) | (v == 0 ? 2 : 0); };
+  for (int i = 0; i < 4000; i++) {
+    // LAS: memory AND S goes to A, X and S.
+    clear(cpu);
+    set_registers(random);
+    cpu.s = random.byte();
+    const uint8_t value = random.byte();
+    const int las = value & cpu.s;
+    cpu.ram[0x3000 + cpu.y] = value;
+    PUT(cpu, 0x1000, 0xBB, 0x00, 0x30);
+    cpu.step();
+    if (!CHECK(cpu.a == las && cpu.x == las && cpu.s == las &&
+               (cpu.p & 0x82) == flags_of(las))) {
+      return;
+    }
+    // ANE and LXA depend on the chip through a constant. $EE is the usual one.
+    for (uint8_t opcode : {uint8_t{0x8B}, uint8_t{0xAB}}) {
+      cpu.pc = 0x1000;
+      const uint8_t a = cpu.a = random.byte();
+      const uint8_t x = cpu.x = random.byte();
+      PUT(cpu, 0x1000, opcode, value);
+      cpu.step();
+      const int want = (a | 0xEE) & value & (opcode == 0x8B ? x : 0xFF);
+      if (!CHECK(cpu.a == want && cpu.x == (opcode == 0x8B ? x : want) &&
+                 (cpu.p & 0x82) == flags_of(want))) {
+        return;
+      }
+    }
+  }
+}
+
+TEST(cpu_decimal_arr) {
+  // AND and ROR as usual, and then each digit of A that came from a digit of 5
+  // or more gets 6 added. That the rule counts a digit's lowest bit twice is
+  // how the chip does it. N is the old carry, Z the value before the fix, V
+  // tells if bit 6 changed, and C if the high digit was fixed.
+  for (int carry = 0; carry < 2; carry++) {
+    for (int value = 0; value < 256; value++) {
+      clear(cpu);
+      cpu.a = 0xFF;
+      cpu.p = static_cast<uint8_t>(0x2C | carry);
+      PUT(cpu, 0x1000, 0x6B, static_cast<uint8_t>(value));
+      cpu.step();
+      const int rotated = value >> 1 | carry << 7;
+      int low = rotated & 15;
+      int high = rotated >> 4;
+      const int low_digit = value & 15;
+      const int high_digit = value >> 4;
+      const bool fix_low = low_digit + (low_digit & 1) >= 6;
+      const bool fix_high = high_digit + (high_digit & 1) >= 6;
+      if (fix_low) low = (low + 6) & 15;
+      if (fix_high) high = (high + 6) & 15;
+      const int flags = carry << 7 | ((value ^ rotated) & 0x40) |
+                        (rotated == 0 ? 2 : 0) | (fix_high ? 1 : 0);
+      if (!CHECK(cpu.a == (high << 4 | low) && (cpu.p & 0xC3) == flags)) {
+        printf("    value %02X carry %d gives %02X, flags %02X\n", unsigned(value),
+               carry, cpu.a, cpu.p);
+        return;
       }
     }
   }

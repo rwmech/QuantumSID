@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <algorithm>
 #include <initializer_list>
 #include <vector>
 
@@ -159,10 +160,16 @@ double rms(const Sound &sound) {
   for (int16_t s : sound) sum += (s - mean) * (s - mean);
   return sqrt(sum / double(sound.size()));
 }
+double db(double ratio) { return 20 * log10(ratio); }
 int peak(const Sound &sound) {
   int top = 0;
   for (int16_t s : sound) top = abs(int(s)) > top ? abs(int(s)) : top;
   return top;
+}
+// How far the output moves. A constant level, which cannot be heard, is 0.
+int swing(const Sound &sound) {
+  const auto ends = std::minmax_element(sound.begin(), sound.end());
+  return *ends.second - *ends.first;
 }
 int biggest_step(const Sound &sound) {
   int top = 0;
@@ -354,6 +361,167 @@ TEST(engine_presets_are_heard) {
     render(60);
     CHECK_EQ(engine::state(), STATE_IDLE);
   }
+}
+
+TEST(engine_6581_notes_do_not_thump) {
+  // Each voice of a 6581 has a DC offset, and taking one into the filter or out
+  // of it moves the output by a sixth of the range. A slow attack shows it best:
+  // nothing else can be heard yet.
+  boot();
+  config(CFG_CHIP_MODEL, CHIP_6581);
+  config(CFG_VOLUME, 255);
+  render(300);
+  for (uint8_t mode : {FILTER_LOW, FILTER_BAND, FILTER_HIGH}) {
+    Instrument filtered = steady(WAVE_TRIANGLE);
+    filtered.mode = MODE_STACK3;
+    filtered.filter_mode = mode;
+    filtered.cutoff = 1000;
+    filtered.resonance = 15;
+    for (Oscillator &osc : filtered.osc) {
+      osc = filtered.osc[0];
+      osc.attack = 12;  // 1 s
+      osc.filter = 1;
+    }
+    Instrument open = filtered;
+    for (Oscillator &osc : open.osc) osc.filter = 0;
+    Instrument other = filtered;
+    other.filter_mode = FILTER_LOW;
+    write_instrument(0, filtered);
+    write_instrument(1, open);
+    write_instrument(2, other);
+    for (int slot : {0, 1, 0, 2, 1, 2, 0}) {
+      midi(0xC0, slot, 0);
+      down(48);
+      CHECK(swing(render(8)) < 600);
+      midi(0xB0, 120, 0);
+      render(300);
+      CHECK(swing(render(20)) < 5);
+    }
+  }
+
+  // Choosing the chip moves the output by the 6581's mixer offset, about 600,
+  // and not by three voices.
+  config(CFG_CHIP_MODEL, CHIP_8580);
+  render(100);
+  config(CFG_CHIP_MODEL, CHIP_6581);
+  CHECK(swing(render(100)) < 1000);
+
+  // RAW gets the real chip. The change to it is not heard, not even while a
+  // note sounds through the filter, but what it writes thumps.
+  Instrument held = steady(WAVE_TRIANGLE);
+  held.filter_mode = FILTER_LOW;
+  held.cutoff = 1500;
+  held.osc[0].filter = 1;
+  write_instrument(0, held);
+  midi(0xC0, 0, 0);
+  down(60);
+  render(500);
+  const int before = swing(render(50));
+  CHECK_EQ(send(CMD_RAW, {0, 2, 0}), RES_OK);
+  CHECK_NEAR(swing(render(50)), before, before / 50);
+  send(CMD_PANIC);
+  render(100);
+  CHECK_EQ(send(CMD_RAW, {0, 2, 0}), RES_OK);
+  CHECK(swing(render(50)) < 5);
+  CHECK_EQ(send(CMD_RAW, {0, 0x16, 0x80, 0x18, 0x1F}), RES_OK);
+  render(300);
+  CHECK_EQ(send(CMD_RAW, {0, 0x17, 1}), RES_OK);
+  CHECK(swing(render(8)) > 4000);
+
+  // And so does a tune: $D418 = $1F, $D416 = $80, and then $D417 = 1 in the
+  // twentieth frame.
+  TuneFile file;
+  file.clock_and_model(1, 1);
+  file.at(0x1000, {0xA9, 0x1F, 0x8D, 0x18, 0xD4, 0xA9, 0x80, 0x8D, 0x16, 0xD4, 0x60});
+  file.at(0x1040, {0xE6, 0x02, 0xA5, 0x02, 0xC9, 0x14, 0xD0, 0x05, 0xA9, 0x01, 0x8D,
+                   0x17, 0xD4, 0x60});
+  CHECK_EQ(upload(file), RES_OK);
+  send(CMD_PLAY, {0});
+  render(300);
+  CHECK(swing(render(200)) > 4000);
+}
+
+TEST(engine_velocity_is_heard) {
+  // A sound without sustain and one that holds. The level is taken over the
+  // same part of the note each time.
+  for (int sustain : {0, 15}) {
+    Instrument sound = steady(WAVE_TRIANGLE);
+    sound.osc[0].sustain = static_cast<uint8_t>(sustain);
+    sound.osc[0].decay = 9;
+    const auto play = [&](int velocity) {
+      boot();
+      CHECK_EQ(write_instrument(0, sound), RES_OK);
+      midi(0xC0, 0, 0);
+      midi(0x90, 60, velocity);
+      return render(300);
+    };
+    // Amount 0 gives every velocity the same samples, and full velocity gives
+    // them with any amount.
+    const Sound plain = play(1);
+    CHECK(play(127) == plain);
+    sound.velocity_loudness = 100;
+    sound.velocity_brightness = 100;
+    CHECK(play(127) == plain);
+    CHECK_NEAR(db(rms(play(64)) / rms(plain)), -11, 0.5);
+    const Sound soft = play(1);
+    CHECK_NEAR(db(rms(soft) / rms(plain)), -30, 0.7);
+    CHECK(peak(soft) > 50);
+  }
+
+  // A soft note on the voice of a loud one, and the other way round: no step
+  // is bigger than those of the loud note.
+  Instrument held = steady(WAVE_TRIANGLE);
+  held.mode = MODE_STACK2;
+  held.osc[1].wave = WAVE_SILENT;
+  held.velocity_loudness = 100;
+  boot();
+  CHECK_EQ(write_instrument(0, held), RES_OK);
+  midi(0xC0, 0, 0);
+  midi(0x90, 36, 127);
+  render(50);
+  const int usual = biggest_step(render(100));
+  for (int velocity : {1, 127, 1, 127}) {
+    midi(0x90, 36, velocity);
+    CHECK(biggest_step(render(20)) < usual * 2);
+  }
+}
+
+TEST(engine_velocity_leaves_tunes_alone) {
+  // The demo after a boot, and after soft notes that still sound. The step
+  // between the two sounds fades for about 25 ms first.
+  boot();
+  send(CMD_PLAY_DEMO);
+  render(60);
+  const Sound fresh = render(1500);
+  boot();
+  Instrument sound = steady(WAVE_SAW);
+  sound.velocity_loudness = 100;
+  CHECK_EQ(write_instrument(0, sound), RES_OK);
+  midi(0xC0, 0, 0);
+  for (int key : {48, 52, 55}) midi(0x90, key, 1);
+  render(50);
+  send(CMD_PLAY_DEMO);
+  render(60);
+  CHECK(render(1500) == fresh);
+
+  // RAW on voices that soft notes have left.
+  std::vector<Sound> heard;
+  for (int soft : {0, 1}) {
+    boot();
+    CHECK_EQ(write_instrument(0, sound), RES_OK);
+    midi(0xC0, 0, 0);
+    if (soft != 0) {
+      for (int key : {48, 52, 55}) midi(0x90, key, 1);
+      render(20);
+      for (int key : {48, 52, 55}) up(key);
+    }
+    render(400);
+    CHECK_EQ(send(CMD_RAW, {0, 1, 0x20, 5, 0, 6, 0xF0, 4, 0x11}), RES_OK);
+    render(100);
+    heard.push_back(render(200));
+  }
+  CHECK(rms(heard[0]) > 1000);
+  CHECK_NEAR(db(rms(heard[1]) / rms(heard[0])), 0, 0.1);
 }
 
 TEST(engine_volume) {
@@ -570,11 +738,93 @@ TEST(engine_upload) {
   // A wrong CRC or a file that is no tune.
   CHECK_EQ(upload_piece(bytes, 0, size), RES_OK);
   CHECK_EQ(end_upload(crc ^ 0x10000), RES_FILE_REJECTED);
+  CHECK_EQ(end_upload(crc ^ 0x10000), RES_FILE_REJECTED);  // again
+  CHECK_EQ(end_upload(crc), RES_WRONG_STATE);
   CHECK_EQ(send(CMD_PLAY, {0}), RES_WRONG_STATE);
   CHECK_EQ(upload(other, sizeof(other)), RES_FILE_REJECTED);
   CHECK_EQ(send(CMD_PLAY, {0}), RES_WRONG_STATE);
   CHECK_EQ(upload(file), RES_OK);  // and it recovers
   CHECK_EQ(send(CMD_PLAY, {0}), RES_OK);
+}
+
+TEST(engine_says_why_a_file_is_refused) {
+  boot();
+  CHECK_EQ(engine::file_fault(), FILE_OK);
+  const struct {
+    FileFault fault;
+    void (*spoil)(TuneFile &);
+    bool rsid;
+  } files[] = {
+      {FILE_NOT_SID, [](TuneFile &f) { f.bytes[0] = 'M'; }, false},
+      {FILE_NOT_SID, [](TuneFile &f) { f.size = 3; }, false},
+      {FILE_BAD_VERSION, [](TuneFile &f) { f.set16(4, 5); }, false},
+      {FILE_BAD_VERSION, [](TuneFile &f) { f.set16(4, 1); }, true},
+      {FILE_BAD_HEADER, [](TuneFile &f) { f.size = 0x75; }, false},
+      {FILE_BAD_HEADER, [](TuneFile &f) { f.set16(6, 0x70); }, false},
+      {FILE_BAD_HEADER, [](TuneFile &f) { f.set16(14, 0); }, false},
+      {FILE_BAD_HEADER, [](TuneFile &f) { f.set16(12, 0x1000); }, true},
+      {FILE_TOO_LONG, [](TuneFile &f) { f.set16(8, 0xFFFF); }, false},
+      {FILE_BAD_START, [](TuneFile &f) { f.set16(10, 0xD000); }, true},
+      {FILE_NEEDS_PLAYER, [](TuneFile &f) { f.set16(0x76, 1); }, false},
+      {FILE_NEEDS_BASIC, [](TuneFile &f) { f.set16(0x76, 2); }, true},
+  };
+  for (const auto &bad : files) {
+    TuneFile file(bad.rsid);
+    file.at(0x1000, {0x60}).at(0x1040, {0x60});
+    CHECK_EQ(upload(file), RES_OK);
+    CHECK_EQ(engine::file_fault(), FILE_OK);
+    bad.spoil(file);
+    CHECK_EQ(upload(file), RES_FILE_REJECTED);
+    CHECK_EQ(engine::file_fault(), bad.fault);
+  }
+  const TuneFile good = tone_tune();
+  CHECK_EQ(begin_upload(0), RES_BAD_VALUE);
+  CHECK_EQ(engine::file_fault(), FILE_BAD_SIZE);
+  CHECK_EQ(begin_upload(good.size), RES_OK);
+  CHECK_EQ(engine::file_fault(), FILE_OK);
+  CHECK_EQ(upload_piece(good.bytes, 0, good.size), RES_OK);
+  const uint32_t crc = crc32(good.bytes, good.size);
+  CHECK_EQ(end_upload(crc ^ 1), RES_FILE_REJECTED);
+  CHECK_EQ(engine::file_fault(), FILE_DAMAGED);
+
+  // Each has words of its own that fit one line.
+  for (int i = 0; i <= FILE_FAULT_COUNT; i++) {
+    const char *text = file_fault_text(static_cast<FileFault>(i));
+    CHECK(strlen(text) > 5 && strlen(text) < 60);
+    for (int k = 0; k < i; k++) {
+      CHECK(strcmp(text, file_fault_text(static_cast<FileFault>(k))) != 0);
+    }
+  }
+}
+
+TEST(engine_knows_when_init_is_done) {
+  boot();
+  CHECK(engine::tune_init_done());
+  // LDX #0, LDY #0, then count Y and X down to 0: an init of 0.33 s.
+  TuneFile file;
+  file.at(0x1000, {0xA2, 0x00, 0xA0, 0x00, 0x88, 0xD0, 0xFD, 0xCA, 0xD0, 0xF8, 0x60});
+  file.at(0x1040, {0x60});
+  CHECK_EQ(upload(file), RES_OK);
+  CHECK(engine::tune_init_done());
+  CHECK_EQ(send(CMD_PLAY, {0}), RES_OK);
+  CHECK(!engine::tune_init_done());
+  render(320);
+  CHECK(!engine::tune_init_done());
+  CHECK_EQ(send(CMD_PAUSE), RES_OK);
+  CHECK(!engine::tune_init_done());
+  render(100);
+  CHECK(!engine::tune_init_done());
+  CHECK_EQ(send(CMD_RESUME), RES_OK);
+  render(30);
+  CHECK(engine::tune_init_done());
+  CHECK_EQ(send(CMD_PAUSE), RES_OK);
+  CHECK(engine::tune_init_done());
+  // The next start counts again, and a stop in the middle of it ends it.
+  CHECK_EQ(send(CMD_PLAY, {0}), RES_OK);
+  CHECK(!engine::tune_init_done());
+  render(50);
+  CHECK_EQ(send(CMD_STOP), RES_OK);
+  CHECK(engine::tune_init_done());
 }
 
 TEST(engine_crashed_tune_ends) {
@@ -815,6 +1065,37 @@ TEST(engine_raw_registers) {
   CHECK_EQ(send(CMD_RAW, {0, 0x18, 0}), RES_WRONG_STATE);
   send(CMD_STOP);
   CHECK_EQ(send(CMD_RAW, {0, 0x18, 0}), RES_OK);
+
+  // STOP ends what RAW plays, without a click.
+  CHECK_EQ(send(CMD_RAW, {0, 0x18, 15, 8, 0x1C, 13, 0xF0, 11, 0x11}), RES_OK);
+  render(50);
+  const Sound before = render(50);
+  CHECK(rms(before) > 1000);
+  CHECK_EQ(send(CMD_STOP), RES_OK);
+  CHECK(biggest_step(render(60)) < biggest_step(before) * 2);
+  CHECK_EQ(peak(render(50)), 0);
+  // Without RAW it leaves the keyboard alone.
+  down(69);
+  render(50);
+  CHECK_EQ(send(CMD_STOP), RES_OK);
+  CHECK_NEAR(hertz(render(200), kRate), 440, 0.5);
+}
+
+TEST(engine_clock_of_a_tune) {
+  // The same note is 3.8 percent higher on an NTSC machine, and the keyboard is
+  // in tune again after it.
+  boot();
+  TuneFile file = tone_tune();
+  file.clock_and_model(2, 2);
+  CHECK_EQ(upload(file), RES_OK);
+  CHECK_EQ(send(CMD_PLAY, {0}), RES_OK);
+  render(100);
+  CHECK_NEAR(hertz(render(300), kRate), kToneHertz * 1022727 / 985248, 0.5);
+  CHECK_EQ(send(CMD_STOP), RES_OK);
+  write_instrument(0, steady(WAVE_TRIANGLE));
+  down(69);
+  render(50);
+  CHECK_NEAR(hertz(render(300), kRate), 440, 0.3);
 }
 
 TEST(engine_event_queue) {
