@@ -1,0 +1,631 @@
+#!/usr/bin/env python3
+# mock_server.py
+# Description: serves web/ on this PC with made-up data, to work on the page without a board
+# Status: complete
+# Required: Python 3.7 or later, standard library only
+#
+#   python tools/mock_server.py            then open http://localhost:8080
+#   --port 8090         another port
+#   --no-module         as if the sound module did not answer
+#   --no-keyboard       as if nothing was ever plugged into the USB port
+#   --empty             an empty tune library
+#   --setup split       start with three parts (single, split or channels)
+#
+# http://localhost:8080/?test clicks through the page and lists what passed. Start the
+# server again before a second run, the test changes the made-up data.
+#
+# The field table and the factory sounds are read from common/, so the page shows the
+# real ones. Titles and authors are made up. No sound comes out of this.
+#
+# Copyright (C) 2026 Robert Mech
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+import argparse
+import base64
+import hashlib
+import json
+import math
+import os
+import random
+import re
+import socket
+import struct
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+WEB = os.path.join(HERE, "..", "web")
+COMMON = os.path.join(HERE, "..", "..", "..", "common")
+
+parser = argparse.ArgumentParser(description="Serves the QuantumSID page with made-up data")
+parser.add_argument("--port", type=int, default=8080)
+parser.add_argument("--no-module", action="store_true")
+parser.add_argument("--no-keyboard", action="store_true")
+parser.add_argument("--empty", action="store_true")
+parser.add_argument("--setup", choices=["single", "split", "channels"], default="single")
+args = parser.parse_args()
+
+
+# Field table and factory sounds from common/ ------------------------------
+
+
+def source(name):
+    with open(os.path.join(COMMON, name), encoding="utf-8") as f:
+        return re.sub(r"//[^\n]*", "", f.read())
+
+
+def value(text, names):
+    """A C++ brace list as a Python value. Only ever used on this repository's own files."""
+    text = text.replace("{", "[").replace("}", "]").replace("nullptr", "None")
+    return eval(text, {"__builtins__": {}}, names)  # noqa: S307
+
+
+def read_fields():
+    code = source("qsid_instrument.cpp")
+    names = {"kNameSize": 16, "kAttackSteps": 8, "ARP_PATTERN_COUNT": 11}
+    for i, kind in enumerate(["FIELD_U8", "FIELD_S8", "FIELD_U16", "FIELD_S16", "FIELD_TEXT"]):
+        names[kind] = i
+    for control in ["slider", "select", "toggle", "text"]:
+        names["CTRL_" + control.upper()] = control
+    for name, body in re.findall(r"constexpr const char \*(k\w+)\[\] = (\{.*?\});", code, re.S):
+        names[name] = value(body, {})
+    table = re.search(r"kInstrumentFields\[\] = (\{.*?\n\});", code, re.S).group(1)
+    for macro, params in (("OSC_FIELDS", "n, title"), ("STEP_FIELDS", "n")):
+        body = re.search(r"#define %s\(%s\)(.*?)\n\n" % (macro, params), code, re.S).group(1)
+        body = body.replace("\\\n", "\n")
+
+        def expand(call, body=body):
+            out = re.sub(r'"\s*#n\s*"', call.group(1), body)
+            return re.sub(r"\btitle\b", lambda _: call.group(2) or "", out)
+
+        table = re.sub(macro + r'\((\d)(?:, ("[^"]*"))?\)', expand, table)
+    table = re.sub(r"\b\w*AT\([^)]*\)", "0", table)
+    keys = ["key", "label", "group", "unit", "names", "offset", "type", "control", "decimals", "min", "max"]
+    out = []
+    for row in value(table, names):
+        field = dict(zip(keys, row))
+        del field["offset"], field["type"]
+        if field["names"] is None:
+            del field["names"]
+        out.append(field)
+    return out
+
+
+def read_presets():
+    waves = ["SILENT", "TRIANGLE", "SAW", "TRIANGLE_SAW", "PULSE", "PULSE_TRIANGLE", "PULSE_SAW",
+             "PULSE_TRIANGLE_SAW", "NOISE"]
+    arps = ["OFF", "OCTAVE", "FIFTH", "MAJOR", "MINOR", "MAJOR_OCTAVE", "MINOR_OCTAVE", "SUS4",
+            "DIMINISHED", "SEVENTH", "MINOR_SEVENTH"]
+    names = {"WAVE_" + w: i for i, w in enumerate(waves)}
+    names.update({"ARP_" + a: i for i, a in enumerate(arps)})
+    names.update(kDry=0, kFilt=1, kRing=2, kSync=4, MODE_POLY=0, MODE_STACK2=1, MODE_STACK3=2,
+                 FILTER_LOW=1, FILTER_BAND=2, FILTER_HIGH=4, STEP_SAME=0, STEP_SILENT=9)
+    no_filter = [1, 1024, 0, 0, [0, 9, 0, 6], 0, 0, 10]
+    still = [0, 55, 0, 0, 0, 25]
+
+    def osc(wave, env, routing=0, semitones=0, cents=0, width=2048, depth=0, rate=10):
+        return dict(wave=wave, pulse_width=width, pwm_depth=depth, pwm_rate=rate, attack=env[0],
+                    decay=env[1], sustain=env[2], release=env[3], semitones=semitones, cents=cents,
+                    filter=routing & 1, ring=routing >> 1 & 1, sync=routing >> 2 & 1)
+
+    def stack(name, mode, o1, o2, o3, f=no_filter, m=still, t=(0, 20, [])):
+        v = dict(name=name, mode=mode)
+        for n, o in enumerate((o1, o2, o3), 1):
+            v.update({"osc%d_%s" % (n, key): x for key, x in o.items()})
+        v.update(filter_mode=f[0], cutoff=f[1], resonance=f[2], filter_amount=f[3],
+                 filter_attack=f[4][0], filter_decay=f[4][1], filter_sustain=f[4][2],
+                 filter_release=f[4][3], key_track=f[5], filter_lfo_depth=f[6], filter_lfo_rate=f[7])
+        v.update(vibrato_depth=m[0], vibrato_rate=m[1], vibrato_delay=m[2], glide=m[3],
+                 arp_pattern=m[4], arp_rate=m[5], attack_steps=t[0], attack_step_ms=t[1])
+        steps = list(t[2]) + [[0, 0]] * 8
+        for n in range(8):
+            v["step%d_wave" % (n + 1)], v["step%d_pitch" % (n + 1)] = steps[n]
+        return v
+
+    def poly(name, o, f=no_filter, m=still, t=(0, 20, [])):
+        return stack(name, 0, o, dict(o, cents=8), dict(o, cents=-8), f, m, t)
+
+    names.update(osc=osc, stack=stack, poly=poly, kNoFilter=no_filter, kStill=still,
+                 kUnused=osc(0, [0, 0, 0, 0]))
+    body = re.search(r"kPresets\[\] = (\{.*?\n\});", source("qsid_presets.cpp"), re.S).group(1)
+    return [dict(id=i, name=v["name"], group=group, saved=False, values=v)
+            for i, (group, v) in enumerate(value(body, names))]
+
+
+FIELDS = read_fields()
+PRESETS = read_presets()
+
+
+# Made-up data --------------------------------------------------------------
+
+TUNES = [
+    ("Harbour Lights", "Mika Solberg", "1987 Northpier", 3, 1, 1),
+    ("Copper Moon", "D. Faulkner", "1988 Tin Robot", 1, 1, 1),
+    ("Glasshouse Run", "Petra Voss", "1991 Larkfield", 5, 1, 1),
+    ("Night Bus 49", "Mika Solberg", "1989 Northpier", 1, 1, 1),
+    ("The Clockmaker's Daughter", "Owen Tarrant & Petra Voss", "1990 Larkfield", 12, 1, 1),
+    ("Rainproof", "Juno Halloran", "2016 Juno Halloran", 1, 2, 1),
+    ("Saltwater Arcade", "D. Faulkner", "1986 Tin Robot", 7, 1, 2),
+    ("Zwölf Uhr Mittags", "Jörg Ahlbrecht", "1992 Blaupause", 2, 1, 1),
+    ("Paper Tigers", "Elsie Marlowe", "2003 Quietwave", 1, 2, 1),
+    ("Low Orbit Picnic", "Juno Halloran", "2019 Juno Halloran", 1, 2, 1),
+    ("Furnace Level 2", "Owen Tarrant", "1988 Larkfield", 4, 1, 1),
+    ("Magnolia Drive", "Elsie Marlowe", "2005 Quietwave", 1, 3, 3),
+    ("Sixteen Doors", "Petra Voss", "1990 Larkfield", 16, 1, 1),
+    ("Tin Robot Theme", "D. Faulkner", "1985 Tin Robot", 1, 0, 0),
+    ("Velvet Static", "Nils Okafor", "2021 Quietwave", 1, 2, 1),
+    ("Last Tram Home", "Mika Solberg", "1990 Northpier", 2, 1, 1),
+]
+
+
+def make_tune(i, row):
+    title, author, year, songs, chip, clock = row
+    name = re.sub(r"[^A-Za-z0-9]+", "_", title) + ".sid"
+    return dict(id=i + 1, name=name, title=title, author=author, year=year, songs=songs, first=1,
+                size=2900 + 731 * (i * 7 % 13), chip=chip, clock=clock, sids=1, rsid=False)
+
+
+class Board:
+    """What the two boards would know."""
+
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.clients = []
+        self.tunes = [] if args.empty else [make_tune(i, t) for i, t in enumerate(TUNES)]
+        self.next_id = 100
+        self.library_serial = 1
+        self.presets = list(PRESETS) + [
+            dict(id=1000, name="Harbour Keys", group="Your sounds", saved=True,
+                 values=dict(PRESETS[2]["values"], name="Harbour Keys"))]
+        self.next_preset = 1001
+        self.presets_serial = 1
+        self.settings = dict(volume=200, chip=0, curve=0, digiboost=0, mute=0, songlength=180,
+                             autonext=1, shuffle=0, repeat=1, midichannel=0, transpose=0)
+        self.setup = dict(mode=args.setup, voices=3, split=[48, 72], channels=[1, 2, 3],
+                          transpose=[0, 0, 0])
+        start = {"single": [9, 0, 0], "split": [16, 0, 21], "channels": [2, 9, 21]}[args.setup]
+        self.parts = [dict(preset=p, edited=False, values=dict(PRESETS[p]["values"])) for p in start]
+        self.state = "stopped"
+        self.tune = None
+        self.demo = False
+        self.song = 1
+        self.started = 0.0
+        self.paused_at = 0.0
+        self.notice = ""
+        self.controls = [
+            dict(note=False, number=74, channel=1, action="field", part=0, preset=0, field="cutoff"),
+            dict(note=False, number=71, channel=1, action="field", part=0, preset=0, field="resonance"),
+            dict(note=False, number=7, channel=1, action="volume", part=0, preset=0, field=""),
+            dict(note=True, number=36, channel=10, action="next", part=0, preset=0, field=""),
+        ]
+        self.wifi = dict(hotspot=False, hotspotName="QuantumSID-4C7A", joined=True, joining=False,
+                         network="Example network", address="192.168.1.50", host="quantumsid",
+                         signal=-52, problem="", scanning=False)
+        self.networks = [dict(name="Example network", signal=-52, secure=True),
+                         dict(name="Upstairs <b>guest</b>", signal=-67, secure=False),
+                         dict(name="Neighbour 2.4", signal=-81, secure=True)]
+        self.notes = {}
+        if self.tunes:
+            self.play(5, 3)
+            self.started -= 74
+
+    # Player
+
+    def ms(self):
+        if self.state == "playing":
+            return int((time.time() - self.started) * 1000)
+        return int(self.paused_at * 1000) if self.state == "paused" else 0
+
+    def play(self, tune_id, song=0):
+        found = [t for t in self.tunes if t["id"] == tune_id]
+        if not found:
+            return
+        self.tune, self.demo, self.notice = found[0], False, ""
+        self.song = song or self.tune["first"]
+        if args.no_module:
+            self.state, self.notice = "stopped", "The sound module is not connected"
+            return
+        self.state, self.started = "playing", time.time()
+
+    def step(self, by):
+        if not self.tunes:
+            return
+        ids = [t["id"] for t in self.tunes]
+        at = ids.index(self.tune["id"]) if self.tune and self.tune["id"] in ids else -1
+        self.play(ids[(at + by) % len(ids)])
+
+    def player_action(self, body):
+        what = body.get("do")
+        if what == "play":
+            self.play(body["id"], body.get("song", 0))
+        elif what == "song" and self.tune:
+            self.play(self.tune["id"], body["song"])
+        elif what == "pause" and self.state == "playing":
+            self.paused_at, self.state = time.time() - self.started, "paused"
+        elif what == "resume":
+            if self.state == "paused":
+                self.started, self.state = time.time() - self.paused_at, "playing"
+            elif self.tune:
+                self.play(self.tune["id"], self.song)
+        elif what == "stop":
+            self.state, self.notice = "stopped", ""
+        elif what == "next":
+            self.step(1)
+        elif what == "previous":
+            self.step(-1)
+        elif what == "demo":
+            self.tune, self.demo, self.notice = None, True, ""
+            self.song, self.state, self.started = 1, "playing", time.time()
+
+    # Sounds
+
+    def sound_action(self, body):
+        part = self.parts[body.get("part", 0)]
+        what = body.get("do")
+        found = [p for p in self.presets if p["id"] == body.get("preset")]
+        name = re.sub(r"[^\x20-\x7e]", "?", str(body.get("name", "")))[:15]
+        if what == "load" and found:
+            part.update(preset=found[0]["id"], edited=False, values=dict(found[0]["values"]))
+        elif what == "setup":
+            self.setup.update({k: v for k, v in body.items() if k in self.setup})
+        elif what in ("save", "duplicate") and not found:
+            part["values"]["name"] = name
+            self.presets.append(dict(id=self.next_preset, name=name, group="Your sounds", saved=True,
+                                     values=dict(part["values"])))
+            part.update(preset=self.next_preset, edited=False)
+            self.next_preset += 1
+            self.presets_serial += 1
+        elif what == "save":
+            found[0]["values"] = dict(part["values"])
+            part["edited"] = False
+        elif what == "rename" and found:
+            found[0]["name"] = found[0]["values"]["name"] = part["values"]["name"] = name
+            self.presets_serial += 1
+        elif what == "delete" and found and found[0]["saved"]:
+            self.presets.remove(found[0])
+            self.presets_serial += 1
+            for p in self.parts:
+                if p["preset"] == found[0]["id"]:
+                    p.update(preset=0, edited=True)
+        elif what == "import":
+            part["values"].update(body["values"], name=name)
+            part["edited"] = True
+
+    # What the page is told
+
+    def state_json(self):
+        t = self.tune or {}
+        module = not args.no_module
+        size = sum(x["size"] for x in self.tunes)
+        return dict(
+            type="state",
+            player=dict(state=self.state, id=t.get("id", 0), demo=self.demo, song=self.song,
+                        songs=1 if self.demo else t.get("songs", 0),
+                        title="Built-in demo" if self.demo else t.get("title", ""),
+                        author=t.get("author", ""), year=t.get("year", ""), name=t.get("name", ""),
+                        ms=self.ms(), chip=1, notice=self.notice),
+            settings=self.settings,
+            module=dict(connected=module, matches=module, version="0.1.0", protocol=1, sids=1,
+                        flash=4194304, maxTune=65662, state=1 if self.state == "playing" else 0,
+                        cpu=31, underruns=0, dropped=0, badFrames=0, timeouts=0, restarts=0,
+                        worstUs=1240),
+            usb=dict(state="empty" if args.no_keyboard else "ready", ever=not args.no_keyboard,
+                     name="" if args.no_keyboard else "Mini Keys 25", errors=0, recoveries=0),
+            midi=dict(learning=False, controls=self.controls),
+            wifi=self.wifi,
+            library=dict(ok=True, ready=True, count=len(self.tunes), serial=self.library_serial,
+                         total=12451840, used=262144 + size),
+            sound=dict(presets=self.presets_serial),
+            system=dict(version="0.1.0", uptime=4211, heap=182000, heapLow=151000))
+
+    def sound_json(self):
+        return dict(type="sound", setup=self.setup, parts=self.parts)
+
+    def tell(self, *messages):
+        for m in messages:
+            data = json.dumps(m).encode()
+            for c in list(self.clients):
+                c.send(1, data)
+
+    def tell_binary(self, data):
+        for c in list(self.clients):
+            c.send(2, bytes(data))
+
+    # Three voices that move like a tune would
+
+    def registers(self):
+        regs = bytearray(25)
+        voices = []
+        if self.state == "playing":
+            t = time.time() - self.started
+            beat = int(t * 7.5)
+            into = t * 7.5 - beat
+            chord = [[0, 3, 7, 12], [-4, 0, 3, 8], [3, 7, 10, 15], [-2, 2, 5, 10]][beat // 16 % 4]
+            bass = [0, 0, 12, 0, 7, 0, 12, 10][beat % 8]
+            lead = [12, 15, 19, 15, 24, 22, 19, 17, 15, 17, 19, 12, 14, 15, 7, 10][beat // 2 % 16]
+            wobble = math.sin(t * 36) * 0.18
+            voices = [(33 + chord[0] + bass, 0x41, 0.5 + 0.35 * math.sin(t * 1.3), math.exp(-into * 1.1)),
+                      (57 + chord[int(t * 50) % 4], 0x21, 0, 0.62),
+                      (57 + lead + wobble, 0x41 if beat // 16 % 2 else 0x11, 0.28 + 0.2 * math.sin(t * 2.1),
+                       0.55 + 0.45 * math.exp(-((t * 3.75) % 1) * 2))]
+            cutoff = int(700 + 520 * math.sin(t * 0.9))
+            regs[21], regs[22] = cutoff & 7, cutoff >> 3
+            regs[23], regs[24] = 0x93, 0x1F
+        elif self.notes:
+            v = self.parts[0]["values"]
+            held = list(self.notes)[-3:]
+            if v["mode"]:
+                held = [held[-1]] * (v["mode"] + 1)
+            for i, note in enumerate(held):
+                n = i + 1 if v["mode"] else 1
+                voices.append((note + v["osc%d_semitones" % n] + v["osc%d_cents" % n] / 100.0,
+                               v["osc%d_wave" % n] << 4 | 1, v["osc%d_pulse_width" % n] / 4096.0, 0.8))
+            regs[21], regs[22] = v["cutoff"] & 7, v["cutoff"] >> 3
+            regs[23], regs[24] = v["resonance"] << 4 | v["osc1_filter"], v["filter_mode"] << 4 | 15
+        env = [0, 0, 0]
+        for i, (note, control, pulse, level) in enumerate(voices[:3]):
+            if self.settings["mute"] >> i & 1:
+                continue
+            f = min(65535, int(440 * 2 ** ((note - 69) / 12.0) * 16777216 / 985248))
+            width = int(max(0.02, min(0.98, pulse)) * 4096)
+            struct.pack_into("<HHBBB", regs, i * 7, f, width, control, 0x09, 0xA8)
+            env[i] = int(max(0, min(1, level)) * 255)
+        return bytes([2, 0]) + bytes(regs) + bytes(env)
+
+    def run(self):
+        tick = 0
+        riff = [60, 63, 67, 70, 72, 67]
+        while True:
+            time.sleep(0.04)
+            tick += 1
+            with self.lock:
+                if not self.clients:
+                    continue
+                self.tell_binary(self.registers())
+                if not args.no_keyboard and tick % 12 == 0 and self.state == "playing":
+                    n = riff[tick // 12 % len(riff)]
+                    out = [0, 0x80, riff[(tick // 12 - 1) % len(riff)], 0, 0, 0x90, n, random.randint(60, 118)]
+                    if tick % 48 == 0:
+                        out += [0, 0xB0, 74, tick // 12 % 128]
+                    self.tell_binary([3] + out)
+                if tick % 25 == 0:
+                    length = self.settings["songlength"] * 1000
+                    if self.state == "playing" and self.settings["autonext"] and self.ms() > length:
+                        self.step(1)
+                    self.tell(self.state_json())
+
+
+board = Board()
+
+
+class Client:
+    """One WebSocket connection, only what the page uses of RFC 6455."""
+
+    def __init__(self, connection):
+        self.connection = connection
+        self.lock = threading.Lock()
+
+    def send(self, opcode, data):
+        head = bytes([0x80 | opcode])
+        if len(data) < 126:
+            head += bytes([len(data)])
+        elif len(data) < 65536:
+            head += struct.pack(">BH", 126, len(data))
+        else:
+            head += struct.pack(">BQ", 127, len(data))
+        try:
+            with self.lock:
+                self.connection.sendall(head + data)
+        except OSError:
+            if self in board.clients:
+                board.clients.remove(self)
+
+    def exactly(self, n):
+        data = b""
+        while len(data) < n:
+            more = self.connection.recv(n - len(data))
+            if not more:
+                raise OSError("closed")
+            data += more
+        return data
+
+    def serve(self):
+        while True:
+            first, second = self.exactly(2)
+            size = second & 127
+            if size == 126:
+                size = struct.unpack(">H", self.exactly(2))[0]
+            elif size == 127 or not second & 128:
+                return
+            key = self.exactly(4)
+            data = bytes(b ^ key[i % 4] for i, b in enumerate(self.exactly(size)))
+            if first & 15 == 8:
+                return
+            with board.lock:
+                if first & 15 == 2 and data[:1] == b"\x01":
+                    self.notes(data[1:])
+                elif first & 15 == 1:
+                    self.change(json.loads(data.decode()))
+
+    def notes(self, data):
+        for i in range(0, len(data) - 2, 3):
+            status, note, velocity = data[i:i + 3]
+            if status & 0xF0 == 0x90 and velocity:
+                if board.state != "stopped":
+                    board.state, board.notice = "stopped", "Stopped by a key"
+                    board.tell(board.state_json())
+                board.notes[note] = velocity
+            else:
+                board.notes.pop(note, None)
+
+    def change(self, m):
+        field = next(f for f in FIELDS if f["key"] == m["field"])
+        v = max(field["min"], min(field["max"], int(m["value"])))
+        board.parts[m["part"]]["values"][m["field"]] = v
+        board.parts[m["part"]]["edited"] = True
+        board.tell(dict(type="fields", set=[[m["part"], m["field"], v]]))
+
+
+CSP = ("default-src 'self'; connect-src 'self' ws:; img-src 'self' data:; "
+       "style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'")
+TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
+         ".js": "text/javascript; charset=utf-8"}
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *_):
+        pass
+
+    def reply(self, code, data, kind="application/json"):
+        if not isinstance(data, bytes):
+            data = json.dumps(data).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        url = urlparse(self.path)
+        with board.lock:
+            lists = {"/api/fields": lambda: dict(curves=20, fields=FIELDS),
+                     "/api/presets": lambda: [{k: p[k] for k in ("id", "name", "group", "saved")}
+                                              for p in board.presets],
+                     "/api/tunes": lambda: board.tunes,
+                     "/api/state": board.state_json, "/api/sound": board.sound_json,
+                     "/api/wifi": lambda: dict(board.wifi, networks=board.networks)}
+            answer = lists[url.path]() if url.path in lists else None
+        if answer is not None:
+            return self.reply(200, answer)
+        if url.path == "/ws":
+            return self.websocket()
+        if url.path == "/__wait":  # holds back the page's load event for a screenshot
+            time.sleep(20 if url.query == "20" else 2.5)
+            return self.reply(200, b"<svg xmlns='http://www.w3.org/2000/svg'/>", "image/svg+xml")
+        if url.path == "/__phone":  # the page in a phone's width, headless browsers stop at about 500
+            page = re.sub(r"[^a-z]", "", url.query)
+            return self.reply(200, ("<!DOCTYPE html><body style='margin:0'><iframe src='/?shot#%s' style='border:0;"
+                                    "display:block;width:390px;height:100vh'></iframe>" % page).encode(), TYPES[".html"])
+        name = "index.html" if url.path == "/" else url.path.lstrip("/")
+        path = os.path.join(HERE if name == "page_test.js" else WEB, os.path.basename(name))
+        kind = TYPES.get(os.path.splitext(path)[1])
+        if not kind or not os.path.isfile(path):
+            return self.reply(404, dict(error="No such page"))
+        with open(path, "rb") as f:
+            data = f.read()
+        query = parse_qs(url.query, keep_blank_values=True)
+        if "shot" in query:
+            data = data.replace(b"</body>", b"<img src='/__wait' alt='' style='display:none'></body>")
+        if "test" in query:
+            data = data.replace(b"</body>", b"<script src='/page_test.js'></script>"
+                                b"<img src='/__wait?20' alt='' style='display:none'></body>")
+        return self.reply(200, data, kind)
+
+    def websocket(self):
+        key = self.headers.get("Sec-WebSocket-Key", "") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", base64.b64encode(hashlib.sha1(key.encode()).digest()).decode())
+        self.end_headers()
+        self.wfile.flush()
+        self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        client = Client(self.connection)
+        with board.lock:
+            client.send(1, json.dumps(board.state_json()).encode())
+            client.send(1, json.dumps(board.sound_json()).encode())
+            board.clients.append(client)
+        try:
+            client.serve()
+        except OSError:
+            pass
+        with board.lock:
+            board.notes.clear()
+            if client in board.clients:
+                board.clients.remove(client)
+        self.close_connection = True
+
+    def do_POST(self):
+        url = urlparse(self.path)
+        size = int(self.headers.get("Content-Length", 0))
+        data = self.rfile.read(min(size, 4 << 20))
+        if self.headers.get("X-QuantumSID") is None:
+            return self.reply(403, dict(error="This request did not come from the page"))
+        with board.lock:
+            if url.path == "/api/tunes":
+                return self.add_tune(parse_qs(url.query).get("name", ["tune.sid"])[0], data)
+            if url.path == "/api/update":
+                return self.reply(400, dict(error="This is not firmware for this board"))
+            body = json.loads(data.decode())
+            if url.path == "/api/player":
+                board.player_action(body)
+            elif url.path == "/api/settings":
+                board.settings.update(body)
+            elif url.path == "/api/sound":
+                board.sound_action(body)
+                board.tell(board.state_json(), board.sound_json())
+            elif url.path == "/api/midi":
+                self.midi(body)
+            elif url.path == "/api/wifi":
+                if body["do"] == "join":
+                    board.wifi.update(network=body["name"], joined=True)
+            elif url.path == "/api/tunes/edit":
+                self.edit_tunes(body)
+            else:
+                return self.reply(404, dict(error="No such page"))
+            board.tell(board.state_json())
+        return self.reply(200, {})
+
+    def midi(self, body):
+        if body["do"] == "learn":
+            # The made-up keyboard answers right away
+            board.controls.append(dict(note=False, number=16 + len(board.controls), channel=1,
+                                       action=body["action"], part=body["part"], preset=body["preset"],
+                                       field=body["field"]))
+        elif body["do"] == "remove":
+            del board.controls[body["index"]]
+
+    def edit_tunes(self, body):
+        what = body["do"]
+        if what == "delete":
+            board.tunes = [t for t in board.tunes if t["id"] not in body["ids"]]
+        elif what == "rename":
+            for t in board.tunes:
+                if t["id"] == body["id"]:
+                    t["name"] = body["name"]
+        elif what == "order":
+            board.tunes.sort(key=lambda t: body["ids"].index(t["id"]))
+        elif what == "erase":
+            board.tunes = []
+        board.library_serial += 1
+
+    def add_tune(self, name, data):
+        if len(data) < 124 or data[:4] not in (b"PSID", b"RSID"):
+            return self.reply(400, dict(error="This is not a SID tune"))
+        songs, first = struct.unpack(">HH", data[14:18])
+        flags = struct.unpack(">H", data[118:120])[0]
+
+        def words(at):
+            return data[at:at + 32].split(b"\0")[0].decode("latin-1")
+
+        board.tunes.append(dict(id=board.next_id, name=name, title=words(22), author=words(54),
+                                year=words(86), songs=songs, first=first, size=len(data),
+                                chip=flags >> 4 & 3, clock=flags >> 2 & 3, sids=1, rsid=data[:1] == b"R"))
+        board.next_id += 1
+        board.library_serial += 1
+        board.tell(board.state_json())
+        return self.reply(200, dict(id=board.next_id - 1))
+
+
+threading.Thread(target=board.run, daemon=True).start()
+print("http://localhost:%d" % args.port, flush=True)
+try:
+    ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
+except KeyboardInterrupt:
+    pass

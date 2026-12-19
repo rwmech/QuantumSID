@@ -1,0 +1,322 @@
+<!doctype html>
+<!--
+  index.html
+  Description: QuantumSID web page: player, sounds, MIDI keyboard and settings
+  Status: complete
+  Required: app.css and app.js from the same folder, no outside requests
+  Copyright (C) 2026 Robert Mech
+  SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#6c5eb5">
+<title>QuantumSID</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23352879'/%3E%3Cpath d='M1 11h3V5h4v6h3V5h4' fill='none' stroke='%23eee77a' stroke-width='2'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<svg class="sprites" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 3l15 9-15 9z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M5 3h5v18H5zM14 3h5v18h-5z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M3 4l12 8-12 8zM17 4h4v16h-4z"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M21 4L9 12l12 8zM3 4h4v16H3z"/></symbol>
+  <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M2 5h5l3.4 4.3-1.9 2.4L5.600 8H2zM2 16h3.600l9-11H17V2l5 4.500L17 11V8h-1L7 19H2zM13.500 14.700l1.900-2.400L17 14.500V13l5 4.500-5 4.500v-3h-2.200z"/></symbol>
+  <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M5 4h12V1l5 4.500L17 10V7H7v5H4V5zM19 20H7v3l-5-4.500L7 14v3h10v-5h3v7z"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 24 24"><path d="M3 8h5l6-5v18l-6-5H3zM17 7c3 2 3 8 0 10l-1-1.700c1.600-1.400 1.600-5.200 0-6.600z"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 24 24"><path d="M3 8h5l6-5v18l-6-5H3zM16 9l1.500-1.500L20 10l2.500-2.500L24 9l-2.500 2.500L24 14l-1.500 1.500L20 13l-2.500 2.500L16 14l2.500-2.500z"/></symbol>
+</svg>
+
+<a class="skip" href="#main">Skip to the page</a>
+
+<header class="top">
+  <a class="mark" href="#play" aria-label="QuantumSID, go to the player">
+    <svg viewBox="0 0 34 16" aria-hidden="true"><path d="M1 13V3h9v10h3V3h6v10h3V3h4v10h3V3h2v10h2"/></svg>
+    <span>QuantumSID</span>
+  </a>
+  <nav aria-label="Main">
+    <a href="#play">Player</a>
+    <a href="#sounds">Sounds</a>
+    <a href="#midi">MIDI</a>
+    <a href="#settings">Settings</a>
+  </nav>
+  <ul class="lamps" aria-label="Connections">
+    <li id="lamp-module">Module</li>
+    <li id="lamp-midi">Keyboard</li>
+  </ul>
+</header>
+
+<p id="offline" class="notice" role="status" hidden>Lost the connection to the board. Trying again.</p>
+
+<main id="main" tabindex="-1">
+
+<!-- Player ------------------------------------------------------------ -->
+<section id="play-screen" class="screen" aria-labelledby="now-title" hidden>
+  <div class="now">
+    <div class="now-text">
+      <h1 id="now-title">Nothing is playing</h1>
+      <p id="now-by"></p>
+      <p id="now-notice" role="status"></p>
+    </div>
+  </div>
+
+  <div class="live" role="group" aria-label="Live view of the sound chip">
+    <div class="lanes" id="lanes"></div>
+    <div class="filter">
+      <canvas id="filter-live" aria-hidden="true"></canvas>
+      <p id="filter-text">Filter off</p>
+    </div>
+  </div>
+
+  <div class="shelf">
+    <div class="library">
+      <div class="bar">
+        <h2>Tunes</h2>
+        <p id="tune-count" class="quiet"></p>
+        <input type="search" id="search" placeholder="Search title, author or year" aria-label="Search tunes" autocomplete="off">
+        <button class="key strong" id="add">Add tunes</button>
+        <input type="file" id="files" accept=".sid,.psid" multiple hidden>
+      </div>
+      <div id="selection" class="bar picked" hidden>
+        <p id="picked-count"></p>
+        <button class="key" data-pick="up">Move up</button>
+        <button class="key" data-pick="down">Move down</button>
+        <button class="key" data-pick="rename">Rename</button>
+        <button class="key" data-pick="delete">Delete</button>
+        <button class="key" data-pick="clear">Clear selection</button>
+      </div>
+      <div id="uploads" role="status" hidden></div>
+      <div id="library-problem" class="problem" hidden></div>
+      <table id="tunes">
+        <thead><tr>
+          <th class="c-pick"><input type="checkbox" id="pick-all" aria-label="Select every tune shown"></th>
+          <th>Title</th><th>Author</th><th>Released</th><th class="num">Songs</th><th>Chip</th><th>Clock</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+      <div id="empty" class="empty" hidden>
+        <p>No tunes yet. Drop .sid files anywhere on this page, or use Add tunes.</p>
+        <button class="key" id="demo">Play the built-in demo</button>
+      </div>
+      <p id="no-match" class="empty" hidden>No tune matches that search.</p>
+    </div>
+
+    <details class="chip" id="chip" open>
+      <summary>Sound chip and playlist settings</summary>
+      <h2>Sound chip</h2>
+      <fieldset class="choice" data-setting="chip">
+        <legend>Model</legend>
+        <label><input type="radio" name="chip" value="0"><span>From tune</span></label>
+        <label><input type="radio" name="chip" value="1"><span>6581</span></label>
+        <label><input type="radio" name="chip" value="2"><span>8580</span></label>
+      </fieldset>
+      <div class="field" data-slider="curve" data-label="6581 filter curve"></div>
+      <label class="check"><input type="checkbox" data-setting="digiboost"><span>Louder samples on the 8580</span></label>
+      <h2>Playlist</h2>
+      <label class="check"><input type="checkbox" data-setting="autonext"><span>Go on to the next tune</span></label>
+      <div class="pair">
+        <label for="songlength">After</label>
+        <input type="text" id="songlength" inputmode="numeric" size="5" aria-describedby="songlength-help">
+        <span id="songlength-help" class="quiet">min:sec</span>
+      </div>
+      <div class="pair">
+        <label for="sort">Sort the list by</label>
+        <select id="sort">
+          <option value="">Choose</option><option value="title">Title</option>
+          <option value="author">Author</option><option value="year">Year</option>
+          <option value="name">File name</option>
+        </select>
+      </div>
+    </details>
+  </div>
+</section>
+
+<!-- Sounds ------------------------------------------------------------ -->
+<section id="sounds-screen" class="screen" aria-labelledby="sounds-title" hidden>
+  <div class="patch">
+    <div class="patch-pick">
+      <h1 id="sounds-title">Sound</h1>
+      <div class="chooser">
+        <button class="key" id="preset-prev" aria-label="Previous sound"><svg><use href="#i-prev"/></svg></button>
+        <select id="preset" aria-labelledby="sounds-title"></select>
+        <button class="key" id="preset-next" aria-label="Next sound"><svg><use href="#i-next"/></svg></button>
+      </div>
+      <p id="patch-state" class="quiet" role="status"></p>
+    </div>
+    <div class="patch-do">
+      <button class="key strong" id="p-save">Save</button>
+      <button class="key" id="p-saveas">Save as</button>
+      <button class="key" id="p-copy">Duplicate</button>
+      <button class="key" id="p-rename">Rename</button>
+      <button class="key" id="p-delete">Delete</button>
+      <button class="key" id="p-export">Export</button>
+      <button class="key" id="p-import">Import</button>
+      <input type="file" id="p-file" accept=".json,application/json" hidden>
+    </div>
+  </div>
+
+  <div class="setup">
+    <fieldset class="choice" id="setup-mode">
+      <legend>Keyboard plays</legend>
+      <label><input type="radio" name="mode" value="single"><span>One sound</span></label>
+      <label><input type="radio" name="mode" value="split"><span>Three, split by key</span></label>
+      <label><input type="radio" name="mode" value="channels"><span>Three, by MIDI channel</span></label>
+    </fieldset>
+    <fieldset class="choice" id="setup-voices">
+      <legend>SID voices it may use</legend>
+      <label><input type="radio" name="voices" value="1"><span>1</span></label>
+      <label><input type="radio" name="voices" value="2"><span>2</span></label>
+      <label><input type="radio" name="voices" value="3"><span>3</span></label>
+    </fieldset>
+    <div class="pair" id="setup-split" hidden>
+      <label for="split-2">Part 2 from</label><select id="split-2"></select>
+      <label for="split-3">Part 3 from</label><select id="split-3"></select>
+    </div>
+    <div class="pair" id="setup-channel" hidden>
+      <label for="part-channel">MIDI channel</label><select id="part-channel"></select>
+    </div>
+    <div class="pair" id="setup-transpose" hidden>
+      <label for="part-transpose">Transpose</label><select id="part-transpose"></select>
+    </div>
+    <div id="part-tabs" role="tablist" aria-label="Part to edit" hidden></div>
+  </div>
+
+  <div id="editor" aria-label="Sound editor"></div>
+</section>
+
+<!-- MIDI -------------------------------------------------------------- -->
+<section id="midi-screen" class="screen" aria-labelledby="midi-title" hidden>
+  <div class="device">
+    <h1 id="midi-title">No keyboard connected</h1>
+    <p id="midi-help"></p>
+  </div>
+  <div class="columns">
+    <div>
+      <h2>Playing</h2>
+      <div class="pair">
+        <label for="midichannel">Listen to</label>
+        <select id="midichannel"></select>
+      </div>
+      <div class="field" data-slider="transpose" data-label="Transpose"></div>
+      <button class="key strong" id="panic">Stop all sound</button>
+      <h2>Knobs and buttons</h2>
+      <p class="quiet">Choose what to control, press Learn, then move the knob or press the button.</p>
+      <div class="learn">
+        <label for="l-action">Controls</label>
+        <select id="l-action">
+          <option value="field">A setting of the sound</option>
+          <option value="volume">Volume</option>
+          <option value="next">Next sound</option>
+          <option value="previous">Previous sound</option>
+          <option value="preset">One sound</option>
+          <option value="panic">Stop all sound</option>
+        </select>
+        <label for="l-field" data-for="field">Setting</label>
+        <select id="l-field" data-for="field"></select>
+        <label for="l-preset" data-for="preset">Sound</label>
+        <select id="l-preset" data-for="preset"></select>
+        <label for="l-part" data-for="part">Part</label>
+        <select id="l-part" data-for="part"><option value="0">1</option><option value="1">2</option><option value="2">3</option></select>
+        <button class="key" id="l-go">Learn</button>
+      </div>
+      <ul id="controls" class="rows"></ul>
+    </div>
+    <div>
+      <div class="bar"><h2>Incoming</h2><button class="key" id="monitor-clear">Clear</button></div>
+      <p id="monitor-empty" class="quiet">Play a key to see it here.</p>
+      <ol id="monitor" class="rows" aria-label="Messages received, newest first"></ol>
+    </div>
+  </div>
+</section>
+
+<!-- Settings ---------------------------------------------------------- -->
+<section id="settings-screen" class="screen" aria-labelledby="settings-title" hidden>
+  <h1 id="settings-title">Settings</h1>
+  <div class="columns">
+    <div>
+      <h2>Wi-Fi</h2>
+      <p id="wifi-now"></p>
+      <p id="wifi-problem" class="problem" role="status" hidden></p>
+      <div class="bar">
+        <button class="key" id="wifi-scan">Look for networks</button>
+        <button class="key" id="wifi-forget">Forget this network</button>
+      </div>
+      <ul id="networks" class="rows"></ul>
+      <form id="join" hidden>
+        <h3>Join <span id="join-name"></span></h3>
+        <label for="join-pass">Password</label>
+        <input type="password" id="join-pass" autocomplete="off" maxlength="64">
+        <label class="check"><input type="checkbox" id="join-show"><span>Show password</span></label>
+        <button class="key strong">Join</button>
+      </form>
+    </div>
+    <div>
+      <h2>Sound module</h2>
+      <dl id="module-facts"></dl>
+      <h2>Storage</h2>
+      <p id="storage-text"></p>
+      <div class="meter" aria-hidden="true"><i id="storage-fill"></i></div>
+      <h2>Firmware of this board</h2>
+      <p>Version <span id="version"></span></p>
+      <button class="key" id="update">Install an update</button>
+      <input type="file" id="update-file" accept=".bin" hidden>
+      <p id="update-text" role="status"></p>
+    </div>
+  </div>
+</section>
+</main>
+
+<!-- Keys, shown under Sounds ------------------------------------------ -->
+<div id="keys" hidden>
+  <div class="keys-tools">
+    <button class="key" id="oct-down" aria-label="One octave lower">Lower</button>
+    <span id="oct-text" role="status"></span>
+    <button class="key" id="oct-up" aria-label="One octave higher">Higher</button>
+    <button class="key" id="keys-fold" aria-expanded="true" aria-controls="piano">Hide keys</button>
+    <p class="quiet">Play with the mouse, touch, or the keys A to L on your computer</p>
+  </div>
+  <div id="piano" role="group" aria-label="Piano keys"></div>
+</div>
+
+<footer class="deck" aria-label="Playback controls">
+  <div class="buttons">
+    <button class="key" id="prev" aria-label="Previous tune"><svg><use href="#i-prev"/></svg></button>
+    <button class="key strong" id="toggle" aria-label="Play"><svg><use id="toggle-icon" href="#i-play"/></svg></button>
+    <button class="key" id="stop" aria-label="Stop"><svg><use href="#i-stop"/></svg></button>
+    <button class="key" id="next" aria-label="Next tune"><svg><use href="#i-next"/></svg></button>
+  </div>
+  <div class="track">
+    <p><b id="deck-title">Nothing is playing</b> <span id="deck-time"></span></p>
+    <div class="raster" aria-hidden="true"><i id="progress"></i></div>
+  </div>
+  <div class="songs">
+    <label for="song">Song</label>
+    <select id="song"></select>
+  </div>
+  <div class="modes">
+    <button class="key" id="shuffle" aria-pressed="false" aria-label="Shuffle"><svg><use href="#i-shuffle"/></svg></button>
+    <button class="key" id="repeat" aria-label="Repeat: whole list"><svg><use href="#i-repeat"/></svg><span id="repeat-one" hidden>1</span></button>
+  </div>
+  <label class="volume"><svg aria-hidden="true"><use href="#i-sound"/></svg><span class="sr">Volume</span>
+    <input type="range" id="volume" min="0" max="255"></label>
+</footer>
+
+<div id="drop" hidden><p>Drop .sid files to add them</p></div>
+
+<dialog id="ask">
+  <form method="dialog">
+    <h2 id="ask-title"></h2>
+    <p id="ask-text"></p>
+    <input type="text" id="ask-input" hidden autocomplete="off">
+    <div class="bar">
+      <button class="key" value="no" formnovalidate>Cancel</button>
+      <button class="key strong" id="ask-yes" value="yes">OK</button>
+    </div>
+  </form>
+</dialog>
+<p id="toast" role="status"></p>
+<script src="/app.js"></script>
+</body>
+</html>
