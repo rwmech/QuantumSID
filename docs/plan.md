@@ -36,7 +36,7 @@ In this order: test tone, then demo tune, then a tune from the web page, then th
 - Tracker support. Check FOSS trackers and their formats and licenses first (GoatTracker, SID-Wizard, CheeseCutter).
 - Per-key touch: polyphonic aftertouch and MPE moving one voice and not the whole sound. Needs engine work. Whole-keyboard aftertouch is in the MIDI mapping job above.
 - Engine additions that would help the imitated instruments most: volume wobble (vibraphone, tremolo strings), oscillators that keep a fixed pitch (bagpipe drones), a level for each oscillator, attack steps on oscillators 2 and 3, vibrato that fades in. From the presets lane, 2026-12-19.
-- Sound effects over a playing tune. A stated goal, not in protocol 1. The plan in CLAUDE.md is that an effect takes voice 3.
+- Sound effects over a playing tune. A stated goal, not in protocol 1. The plan is that an effect takes voice 3.
 - Second emulated SID for 6 voices. Measure CPU load with one first.
 - Chained modules for more voices. The protocol already carries a SID index.
 - Tunes in the module's own flash over USB mass storage.
