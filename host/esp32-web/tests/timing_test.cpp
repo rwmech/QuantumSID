@@ -42,6 +42,23 @@ TEST(wire_stays_bounded_in_a_flood)
     CHECK(done - 1365 <= 840);  // the key waits for less than a millisecond
 }
 
+TEST(the_volume_gets_through_wherever_a_panic_does)
+{
+    for (size_t before = 0; before < 1000; before++) {
+        Wire w(10);
+        int64_t done = 0;
+        w.take(0, before, 0, done);
+        if (!w.take(0, 8, Wire::kKeyUp, done)) {
+            continue;
+        }
+        for (int part = 0; part < 3; part++) {
+            if (!CHECK(w.take(0, 10, Wire::kMust, done))) return;
+        }
+        // Nothing but that ever goes beyond the limit for the end of a note
+        CHECK(!w.take(0, 10, Wire::kKey, done) || before <= Wire::kKey - 38);
+    }
+}
+
 TEST(one_byte_now_and_then_is_not_enough)
 {
     // The read itself waits up to 5 seconds, so the byte comes just in time every time

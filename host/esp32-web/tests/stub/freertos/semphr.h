@@ -1,6 +1,6 @@
 /*
  * semphr.h
- * Description: locks that count how often they are taken
+ * Description: locks that count how often they are taken, and know which one was taken last
  * Status: complete, only what main/midi.cpp and main/util.h use
  * Required: none
  *
@@ -17,6 +17,7 @@ struct StaticSemaphore_t {
 using SemaphoreHandle_t = StaticSemaphore_t *;
 extern int fake_locks;  // taken since the test set it to 0
 extern int fake_held;   // held right now, all locks together
+inline SemaphoreHandle_t fake_newest = nullptr;  // the one taken last
 
 inline SemaphoreHandle_t xSemaphoreCreateRecursiveMutexStatic(StaticSemaphore_t *s)
 {
@@ -26,6 +27,7 @@ inline SemaphoreHandle_t xSemaphoreCreateRecursiveMutexStatic(StaticSemaphore_t 
 inline void xSemaphoreTakeRecursive(SemaphoreHandle_t s, uint32_t)
 {
     s->depth++;
+    fake_newest = s;
     fake_locks++;
     fake_held++;
 }

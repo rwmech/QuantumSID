@@ -127,8 +127,8 @@ void activate(int i)
     }
     settings::set(Set::MidiChannel, p.channel);
     settings::set(Set::Transpose, p.transpose);
+    midi::use(p.maps, p.count, true);
     sound::use(p.play);
-    midi::use(p.maps, p.count);
     if (!again) {
         p.used = last + 1;
         mark(i);
@@ -254,8 +254,8 @@ bool save_one()
         while (i < g_count && !g_dirty[i]) {
             i++;
         }
-        if (i == g_count || !storage::ok()) {
-            return false;
+        if (i == g_count) {
+            return false;  // a storage that does not open is found out below, and told
         }
         g_dirty[i] = false;
         *copy = g_list[i];

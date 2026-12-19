@@ -50,8 +50,9 @@ struct Stats {
 void start();
 
 // A key must not wait, and is left out if 60 others are in front of it. What comes from a
-// page can wait, and then never has more than a few notes in front of a key.
-enum class Hurry : uint8_t { Key, CanWait };
+// page can wait, and then never has more than a few notes in front of a key. Must is for what
+// follows a PANIC: wherever that still fits, this does too.
+enum class Hurry : uint8_t { Key, CanWait, Must };
 
 // Notes and controllers. No reply, never waits for one. Safe from any task.
 void midi(uint8_t status, uint8_t data1, uint8_t data2, int64_t t0, Hurry hurry = Hurry::Key);

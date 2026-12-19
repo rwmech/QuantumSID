@@ -40,9 +40,6 @@ const char *TAG = "link";
 
 constexpr int kUartBuffer = 4096;
 constexpr int64_t kByteUs = 10000000LL / kModuleBaud;  // start bit, 8 data bits, stop bit
-constexpr size_t kCanWaitAhead = 64;  // bytes on the wire in front of whatever can wait
-constexpr size_t kKeyAhead = 600;     // 6 ms. A note of 10 bytes takes 40 in the driver's buffer
-constexpr size_t kKeyUpAhead = 800;   // a lost note is better than one that stays
 constexpr uint8_t kMonitorHz = 25;
 constexpr int kHelloMs = 500;
 constexpr int kHelloAgainMs = 5000;  // to a module that answers but does not match
@@ -114,7 +111,7 @@ int exchange(uint8_t type, const void *payload, size_t len, uint8_t want, uint8_
         g_reply.active = true;
         g_reply.seq = g_seq;
         portEXIT_CRITICAL(&g_mux);
-        send_frame(type, g_seq, static_cast<const uint8_t *>(payload), len, kCanWaitAhead, true);
+        send_frame(type, g_seq, static_cast<const uint8_t *>(payload), len, Wire::kCanWait, true);
         if (xSemaphoreTake(g_reply_ready, pdMS_TO_TICKS(qsid::kHostTimeoutMs)) == pdTRUE) {
             // active is off again, so the receive task leaves the reply alone
             if (g_reply.type == qsid::MSG_ACK && g_reply.len == 1) {
@@ -372,7 +369,7 @@ void link_task(void *)
         if (greet) {
             greet = false;
             // It may still hold notes from before this board restarted
-            send_frame(qsid::CMD_PANIC, 0, nullptr, 0, kCanWaitAhead, true);
+            send_frame(qsid::CMD_PANIC, 0, nullptr, 0, Wire::kCanWait, true);
             sound::push_all();
         }
         if (g_want_monitor != monitor_on) {
@@ -411,7 +408,10 @@ void midi(uint8_t status, uint8_t data1, uint8_t data2, int64_t t0, Hurry hurry)
     const uint8_t payload[4] = {0, status, data1, data2};  // SID 0
     const bool can_wait = hurry == Hurry::CanWait;
     const bool key_up = (status & 0xf0) == 0x80;
-    const size_t ahead = can_wait ? kCanWaitAhead : key_up ? kKeyUpAhead : kKeyAhead;
+    const size_t ahead = can_wait               ? Wire::kCanWait
+                         : hurry == Hurry::Must ? Wire::kMust
+                         : key_up               ? Wire::kKeyUp
+                                                : Wire::kKey;
     const int64_t done = send_frame(qsid::CMD_MIDI, 0, payload, sizeof payload, ahead, can_wait);
     if (done && t0) {
         const uint32_t took = static_cast<uint32_t>(done - t0);
@@ -424,7 +424,7 @@ void midi(uint8_t status, uint8_t data1, uint8_t data2, int64_t t0, Hurry hurry)
 void panic()
 {
     if (ready()) {
-        send_frame(qsid::CMD_PANIC, 0, nullptr, 0, kKeyUpAhead, false);
+        send_frame(qsid::CMD_PANIC, 0, nullptr, 0, Wire::kKeyUp, false);
     }
 }
 

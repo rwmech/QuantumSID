@@ -11,6 +11,7 @@
 
 #include <string.h>
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -447,6 +448,10 @@ TEST(removing_a_map_puts_it_back)
     r.m.load(maps, 0, r.out);
     CHECK(r.out.last(0xb0, 1, 0));
     CHECK_EQ(r.m.count(), 0);
+    Rig pedal;
+    pedal.send(0xb0, 64, 127);
+    pedal.m.remove(3, pedal.out);
+    CHECK(pedal.out.last(0xb0, 64, 0));
 }
 
 TEST(own_channel_ignores_the_filter)
@@ -469,7 +474,8 @@ TEST(a_pad_on_its_own_channel_reaches_the_parts)
     touch.channel = 10;
     r.m.add(pad, false, r.out);
     r.m.add(touch, false, r.out);
-    r.m.parts(1 << 0 | 1 << 1 | 1 << 4);
+    r.m.parts(1 << 0 | 1 << 1 | 1 << 4, 1 << 0 | 1 << 1 | 1 << 4, 0, r.out);
+    r.out.sent.clear();
     const auto sent_is = [&](std::vector<int> channels, int controller, int v) {
         bool same = r.out.sent.size() == channels.size();
         for (size_t i = 0; same && i < channels.size(); i++) {
@@ -495,16 +501,270 @@ TEST(a_pad_on_its_own_channel_reaches_the_parts)
     CHECK(r.out.sent[0].d2 == 70 && r.out.sent[1].d2 == 50 && r.out.sent[2].d2 == 50);
     r.out.sent.clear();
     // A part that plays on channel 10 takes the pad for itself, and the others lose it
-    r.m.parts(1 << 0 | 1 << 9);
-    r.m.resend(1, r.out);
+    r.m.parts(1 << 0 | 1 << 9, 1 << 0 | 1 << 9, 1 << 0, r.out);
     CHECK(r.out.sent[0].status == 0xb0 && r.out.sent[0].d2 == 20);
     r.out.sent.clear();
     r.send(0xd9, 0, 0);
     CHECK(sent_is({9}, 1, 0));
     // What was made for any channel stays where it comes from
-    r.m.parts(1 << 0);
+    r.m.parts(1 << 0, 1 << 0, 0, r.out);
+    r.out.sent.clear();
     r.send(0xb5, 64, 127);
     CHECK(sent_is({5}, 64, 127));
+}
+
+// What the module has, told only what was sent, against what parts() sends to a part that comes on
+struct Module {
+    std::map<int, int> has;  // by channel and controller. There is one volume for all parts
+    static int place(const Log::Msg &m)
+    {
+        const bool bend = (m.status & 0xf0) == 0xe0;
+        return bend ? (m.status & 15) << 8 | 128 : m.d1 == 7 ? 7 : (m.status & 15) << 8 | m.d1;
+    }
+    void hear(Log &log)
+    {
+        for (const Log::Msg &m : log.sent) {
+            if ((m.status & 15) < 3) {
+                has[place(m)] = m.d1 << 7 | m.d2;
+            }
+        }
+        log.sent.clear();
+    }
+    bool up_to_date(Mapper &m)
+    {
+        Log log;
+        m.parts(7, 7, 7, log);
+        for (const Log::Msg &msg : log.sent) {
+            if (has[place(msg)] != (msg.d1 << 7 | msg.d2)) {
+                printf("    %02x %d %d was never sent\n", msg.status, msg.d1, msg.d2);
+                return false;
+            }
+        }
+        return true;
+    }
+};
+
+TEST(a_change_of_the_list_reaches_the_parts)
+{
+    // A wheel on a channel no part plays on, bent before anything was made for that channel
+    Rig r;
+    Module module;
+    r.m.parts(7, 7, 7, r.out);
+    r.send(0xe9, 0, 32);
+    module.hear(r.out);
+    CHECK_EQ(module.has[128], 64);
+    Map own = make(Source::Controller, 30, Target::Bend);
+    own.channel = 10;
+    CHECK(r.m.add(own, false, r.out) == Added::Ok);
+    CHECK(r.out.last(0xe2, 0, 32));
+    module.hear(r.out);
+    CHECK(module.up_to_date(r.m));
+    r.m.remove(7, r.out);
+    CHECK(r.out.last(0xe2, 0, 64));
+    module.hear(r.out);
+    CHECK(module.up_to_date(r.m));
+    Map other = own;
+    other.channel = 11;
+    CHECK(r.m.add(other, false, r.out) == Added::Ok);
+    CHECK(r.m.replace(7, own, r.out) == Added::Ok);
+    CHECK(r.out.last(0xe2, 0, 32));
+    CHECK(r.m.replace(7, other, r.out) == Added::Ok);
+    CHECK(r.out.last(0xe2, 0, 64));
+    module.hear(r.out);
+    CHECK(module.up_to_date(r.m));
+
+    // The volume of the part that moved last counts, so adding never makes it louder
+    r.send(0xb0, 7, 20);
+    own.target = other.target = Target::KeyVolume;
+    set_defaults(own);
+    CHECK(r.m.add(own, false, r.out) == Added::Ok);
+    module.hear(r.out);
+    CHECK_EQ(module.has[7] & 127, 20);
+
+    test::Random rnd(3);
+    for (int i = 0; i < 20000; i++) {
+        const uint8_t status[] = {0xb0, 0xb0, 0xd0, 0xe0, 0x90};
+        const uint8_t number[] = {1, 7, 30, 64, 71, 74};
+        const uint8_t channel = rnd.below(2) ? rnd.below(3) : 9 + rnd.below(2);
+        const uint8_t s = status[rnd.below(5)];
+        const int slot = static_cast<int>(rnd.below(12));
+        Map m = make(static_cast<Source>(rnd.below(4)), number[rnd.below(6)],
+                     static_cast<Target>(static_cast<int>(Target::Vibrato) + rnd.below(6)),
+                     static_cast<Mode>(rnd.below(3)));
+        m.channel = rnd.below(3) ? 10 + rnd.below(2) : 0;
+        switch (rnd.below(8)) {
+        case 0: r.m.add(m, false, r.out); break;
+        case 1: r.m.replace(slot, m, r.out); break;
+        case 2: r.m.remove(slot, r.out); break;
+        case 3: r.m.learn(m); break;
+        default: r.m.feed(s | channel, s == 0xb0 ? number[rnd.below(6)] : rnd.below(128), rnd.below(128), true, r.out); break;
+        }
+        module.hear(r.out);
+        if (!module.up_to_date(r.m)) {
+            printf("    after step %d\n", i);
+            CHECK(false);
+            return;
+        }
+    }
+    CHECK(true);
+}
+
+TEST(a_changed_map_keeps_its_place)
+{
+    Rig r;
+    CHECK(r.m.replace(2, knob(20, Target::Chip), r.out) == Added::Ok);
+    CHECK_EQ(r.m.count(), 7);
+    CHECK(r.m.at(1).source == Source::Pressure);
+    CHECK_EQ(r.m.at(2).number, 20);
+    CHECK_EQ(r.m.at(3).number, 64);
+    CHECK_EQ(r.m.at(6).number, 71);
+}
+
+TEST(the_volume_stays_when_its_map_goes)
+{
+    Map pad = make(Source::Controller, 30, Target::KeyVolume);
+    pad.channel = 10;
+    Map other = pad;
+    other.target = Target::Vibrato;
+    set_defaults(other);
+    Map maps[kMaxMaps];
+    const int n = standard(maps);
+    const auto volume = [](Rig &r, Module &module) {
+        module.hear(r.out);
+        CHECK(module.up_to_date(r.m));
+        return module.has[7] & 127;
+    };
+    const auto start = [&](Rig &r, Module &module) {
+        r.m.parts(7, 7, 7, r.out);
+        module.hear(r.out);
+    };
+    // Removed, replaced, another profile: each with a slider at 20, and with none
+    for (int way = 0; way < 3; way++) {
+        for (const bool slider : {true, false}) {
+            Rig r;
+            Module module;
+            start(r, module);
+            if (slider) {
+                r.send(0xb0, 7, 20);
+            }
+            CHECK(r.m.add(pad, false, r.out) == Added::Ok);
+            r.send(0xb9, 30, 50);
+            CHECK_EQ(volume(r, module), 50);
+            if (way == 0) {
+                r.m.remove(7, r.out);
+            } else if (way == 1) {
+                CHECK(r.m.replace(7, other, r.out) == Added::Ok);
+            } else {
+                r.m.load(maps, n, r.out);
+            }
+            CHECK(r.out.sent.empty() || r.out.sent[0].d1 != 7 || r.out.sent[0].d2 <= 50);
+            CHECK_EQ(volume(r, module), slider ? 20 : 50);
+        }
+    }
+    // The knob had turned it below the slider
+    Rig r;
+    Module module;
+    start(r, module);
+    r.m.add(pad, false, r.out);
+    r.send(0xb0, 7, 100);
+    r.send(0xb9, 30, 5);
+    r.m.remove(7, r.out);
+    CHECK_EQ(volume(r, module), 100);
+    // The slider that moved last counts, not a lower one on the part that hears the knob last
+    r.send(0xb2, 7, 10);
+    r.send(0xb0, 7, 60);
+    r.m.add(pad, false, r.out);
+    r.send(0xb9, 30, 120);
+    r.m.remove(7, r.out);
+    CHECK_EQ(volume(r, module), 60);
+    // The map of the slider itself goes. Whatever is learned next has its whole way, also after
+    // unplugging, which leaves the volume alone
+    r.send(0xb2, 7, 20);
+    r.m.remove(4, r.out);
+    CHECK_EQ(volume(r, module), 20);
+    r.m.add(pad, false, r.out);
+    CHECK_EQ(volume(r, module), 20);
+    r.send(0xb9, 30, 90);
+    CHECK_EQ(volume(r, module), 90);
+    r.m.remove(6, r.out);
+    CHECK_EQ(volume(r, module), 90);
+    r.m.rest(r.out);
+    CHECK_EQ(volume(r, module), 90);
+    r.m.add(pad, false, r.out);
+    r.send(0xb9, 30, 100);
+    CHECK_EQ(volume(r, module), 100);
+
+    // While the knob keeps its map, nothing else that goes moves the volume
+    for (const int gone : {0, 4}) {  // the wheel, and the slider itself
+        Rig both;
+        Module hears;
+        start(both, hears);
+        both.m.add(pad, false, both.out);
+        both.send(0xb0, 7, 20);
+        both.send(0xb9, 30, 50);
+        both.m.remove(gone, both.out);
+        CHECK_EQ(volume(both, hears), 50);
+    }
+    Rig full;
+    Module at_full;
+    start(full, at_full);
+    full.m.add(pad, false, full.out);
+    full.m.add(other, false, full.out);
+    full.send(0xb0, 7, 20);
+    full.send(0xb9, 30, 127);
+    full.m.remove(8, full.out);  // something else on the channel of the knob
+    CHECK_EQ(volume(full, at_full), 127);
+
+    // Pressure that makes it quieter, on one sound for all channels
+    Rig one;
+    Map touch = make(Source::Pressure, 0, Target::KeyVolume);
+    touch.flags = kReversed;
+    one.m.add(touch, false, one.out);
+    one.send(0xd0, 100, 0);
+    const int before = one.out.sent.back().d2;
+    CHECK(before < 127);
+    one.m.remove(7, one.out);
+    CHECK_EQ(one.out.sent.back().d2, before);
+    one.out.sent.clear();
+    one.m.parts(0, 0, 1, one.out);
+    CHECK_EQ(one.out.sent[3].d2, before);
+    // Pulled out while it was pressed: quiet, but the next time it is pressed all is well
+    one.m.add(touch, false, one.out);
+    one.send(0xd0, 127, 0);
+    one.m.rest(one.out);
+    one.out.sent.clear();
+    one.send(0xd0, 10, 0);
+    CHECK_EQ(one.out.sent.back().d2, 117);
+    one.send(0xd0, 0, 0);
+    CHECK_EQ(one.out.sent.back().d2, 127);
+
+    // A button that muted it still brings it back after that
+    Rig mute;
+    Map button = make(Source::Key, 36, Target::KeyVolume, Mode::Toggle);
+    mute.m.add(button, false, mute.out);
+    mute.send(0x90, 36, 100);
+    CHECK_EQ(mute.out.sent.back().d2, 0);
+    mute.m.rest(mute.out);
+    mute.send(0x90, 36, 100);
+    CHECK_EQ(mute.out.sent.back().d2, 127);
+}
+
+TEST(less_taken_off_the_output_volume_is_not_more_added)
+{
+    Rig r;
+    Map down = make(Source::Bend, 0, Target::Volume);
+    down.flags = kReversed;
+    r.m.add(make(Source::Pressure, 0, Target::Volume), false, r.out);
+    r.m.add(down, false, r.out);
+    r.send(0xd0, 127, 0);
+    const int most = r.out.raised[3];
+    CHECK(most > 0);
+    r.send(0xe0, 127, 127);
+    CHECK(r.out.raised[3] < most);
+    r.m.remove(r.m.count() - 1, r.out);  // the wheel
+    CHECK(r.out.raised[3] < most);
+    r.send(0xd0, 126, 0);
+    CHECK(r.out.raised[3] > most / 2);  // the player presses on
 }
 
 TEST(a_part_gets_everything_again)
@@ -515,7 +775,7 @@ TEST(a_part_gets_everything_again)
     r.send(0xe2, 0, 127);
     r.send(0xe2, 0, 64);
     r.out.sent.clear();
-    r.m.resend(0, r.out);  // hears every channel, so the newest one counts
+    r.m.parts(0, 0, 1, r.out);  // every part hears every channel, so the newest one counts
     const int want[][3] = {{0xb2, 1, 90}, {0xe2, 0, 64}, {0xb0, 64, 0}, {0xb2, 7, 40}, {0xb0, 74, 64}, {0xb0, 71, 64}};
     if (CHECK_EQ(r.out.sent.size(), 6)) {
         for (int i = 0; i < 6; i++) {
@@ -524,9 +784,12 @@ TEST(a_part_gets_everything_again)
         }
     }
     r.out.sent.clear();
-    r.m.resend(2, r.out);  // its own channel is at rest, but there is one volume for all
+    r.m.parts(7, 7, 2, r.out);  // its own channel is at rest, but there is one volume for all
+    r.send(0xb2, 7, 30);
+    r.out.sent.clear();
+    r.m.parts(7, 7, 2, r.out);
     CHECK(r.out.sent[0].status == 0xb1 && r.out.sent[0].d2 == 0);
-    CHECK(r.out.sent[3].status == 0xb1 && r.out.sent[3].d1 == 7 && r.out.sent[3].d2 == 40);
+    CHECK(r.out.sent[3].status == 0xb1 && r.out.sent[3].d1 == 7 && r.out.sent[3].d2 == 30);
 }
 
 TEST(clean_refuses_nonsense)
@@ -622,7 +885,12 @@ TEST(survives_any_stream)
                 r.m.replace(rnd.below(70) - 2, m, r.out);
                 break;
             case 3:
-                r.m.rest(r.out);
+                switch (rnd.below(4)) {
+                case 0: r.m.unplugged(r.out); break;
+                case 1: r.m.silenced(rnd.below(17), r.out); break;
+                case 2: r.m.pay(r.out); break;
+                default: r.m.rest(r.out); break;
+                }
                 break;
             default:
                 r.m.add(m, rnd.below(2), r.out);

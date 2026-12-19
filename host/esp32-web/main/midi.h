@@ -38,18 +38,25 @@ void tick();   // housekeeping task
 void input(int who, const uint8_t *msg, int len, int64_t t0);
 
 // Ends every note `who` still holds, for an unplugged keyboard or a closed page. For the
-// keyboard also every wheel, pedal and the pressure. Learning ends too when the keyboard
-// goes, or the page that asked for it.
+// keyboard also every wheel, pedal and the pressure, and the volume goes back to normal. If it
+// was turned down, notes from a page are cut off too, or they would get louder. Learning ends
+// too when the keyboard goes, or the page that asked for it.
 void release(int who);
+// The keyboard is still plugged in but its messages stopped for a moment. The same for what it
+// holds, but the volume stays, and learning goes on.
+void stalled();
 
-void panic();  // silence, and forget every held key
+// Silence, and forget every held key. The volume is back to normal, or where the player left a
+// control that is still tied to it.
+void panic();
 bool quiet();  // no key of the keyboard is down and nothing has moved for a second
 
 size_t drain(Event *out, size_t max);  // monitor, called by the web task only
 
 // The list of controls -------------------------------------------------------
 
-void use(const mapping::Map *maps, int count);
+// parts_follow: sound::use() comes next, and with it parts(), which sends everything
+void use(const mapping::Map *maps, int count, bool parts_follow = false);
 int snapshot(mapping::Map out[mapping::kMaxMaps]);
 bool take_dirty();     // true once after the list changed
 uint32_t serial();     // goes up when the page has to ask for the list again
@@ -66,7 +73,6 @@ void to_json(Json &j, const char *key);
 int take(mapping::Job *out, int max);
 void settle(const mapping::Job *jobs, int count);
 void lift(int part, bool single, qsid::Instrument &instrument);
-void parts(uint16_t channels);  // see Mapper::parts()
-void part_on(int channel);      // the module has just switched on a part, 0 if it hears every channel
+void parts(uint16_t channels, uint16_t on, uint16_t came);  // see Mapper::parts()
 
 }  // namespace midi

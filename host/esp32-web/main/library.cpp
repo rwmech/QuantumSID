@@ -17,7 +17,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
@@ -249,7 +248,7 @@ const char *add(const std::string &name, const uint8_t *data, size_t len, uint32
     }
     t.id = g_next_id;
     strlcpy(t.name, file_name(name).c_str(), sizeof t.name);
-    if (!write_file_atomic(path_of(t.id, t.name).c_str(), data, len)) {
+    if (!storage::save(path_of(t.id, t.name).c_str(), data, len)) {
         return "Writing to the tune storage failed";
     }
     storage::written(len);
@@ -266,7 +265,7 @@ bool remove(uint32_t id)
 {
     Guard g(g_lock);
     const int i = g_ready ? find(id) : -1;
-    if (i < 0 || unlink(path_of(id, g_tunes[i].name).c_str()) != 0) {
+    if (i < 0 || !storage::drop(path_of(id, g_tunes[i].name).c_str())) {
         return false;
     }
     storage::removed(g_tunes[i].size);
@@ -287,7 +286,7 @@ bool rename(uint32_t id, const std::string &name)
     if (n == g_tunes[i].name) {
         return true;
     }
-    if (::rename(path_of(id, g_tunes[i].name).c_str(), path_of(id, n.c_str()).c_str()) != 0) {
+    if (!storage::move(path_of(id, g_tunes[i].name).c_str(), path_of(id, n.c_str()).c_str())) {
         return false;
     }
     strlcpy(g_tunes[i].name, n.c_str(), sizeof g_tunes[i].name);
@@ -299,7 +298,7 @@ bool reorder(const std::vector<uint32_t> &ids)
 {
     Guard g(g_lock);
     if (!g_ready || ids.size() > kMaxTunes ||
-        !write_file_atomic(kOrderFile, ids.data(), ids.size() * 4)) {
+        !storage::save(kOrderFile, ids.data(), ids.size() * 4)) {
         return false;
     }
     apply_saved_order();

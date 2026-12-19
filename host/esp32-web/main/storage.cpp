@@ -143,19 +143,37 @@ void start()
     app::changed();
 }
 
+bool starting() { return !g_tried; }
 bool ok() { return g_ok; }
 bool failed() { return g_tried && !g_ok; }
 
+// Until start() is done, which takes seconds the first time, these three say no at once. The
+// web server would hang on the lock otherwise.
 bool save(const char *path, const void *data, size_t len)
 {
+    if (!g_tried) {
+        return false;
+    }
     Guard g(g_lock);
     return g_ok && write_file_atomic(path, data, len);
 }
 
 bool drop(const char *path)
 {
+    if (!g_tried) {
+        return false;
+    }
     Guard g(g_lock);
     return g_ok && unlink(path) == 0;
+}
+
+bool move(const char *from, const char *to)
+{
+    if (!g_tried) {
+        return false;
+    }
+    Guard g(g_lock);
+    return g_ok && ::rename(from, to) == 0;
 }
 
 bool erase()
