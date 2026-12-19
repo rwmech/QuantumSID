@@ -52,7 +52,12 @@ esp_err_t esp_vfs_littlefs_register(const esp_vfs_littlefs_conf_t *);
 esp_err_t esp_vfs_littlefs_unregister(const char *);
 bool esp_littlefs_mounted(const char *);
 esp_err_t esp_littlefs_format(const char *);
-inline esp_err_t esp_littlefs_info(const char *, size_t *, size_t *) { return ESP_FAIL; }
+inline esp_err_t esp_littlefs_info(const char *, size_t *total, size_t *used)
+{
+    *total = 12000000;
+    *used = 0;
+    return ESP_OK;
+}
 
 // Pins and ports, only their names
 enum gpio_num_t { GPIO_NUM_16 = 16, GPIO_NUM_17, GPIO_NUM_18 };

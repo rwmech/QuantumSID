@@ -1,7 +1,7 @@
 /*
  * board_test.cpp
- * Description: PC tests for midi.cpp, sound.cpp, profiles.cpp and storage.cpp working together,
- *              with files in memory and a module that hears controllers as the real one does
+ * Description: PC tests for midi.cpp, sound.cpp, profiles.cpp, library.cpp and storage.cpp working
+ *              together, with files in memory and a module that hears controllers as the real one does
  * Status: complete
  * Required: tests/stub, tests/test.h and tests/main.cpp from the top of the repo, common/, cJSON
  *
@@ -17,6 +17,7 @@
 #include "cJSON.h"
 #include "esp_idf.h"
 #include "freertos/task.h"
+#include "library.h"
 #include "link.h"
 #include "midi.h"
 #include "player.h"
@@ -43,8 +44,18 @@ namespace {
 int g_setting[kSettingCount];
 usb_midi::Info g_usb = {};
 bool g_disk_full = false;
-int g_written = 0;
-int g_written_without_lock = 0;
+bool g_disk_broken = false;
+SemaphoreHandle_t g_storage_lock = nullptr;  // the one held while the file system is replaced
+int g_file_changes = 0;
+int g_unsafe_changes = 0;  // without that lock
+bool g_early_refused = false;
+int g_early_locks = -1;  // taken by saves during the first mount
+
+void file_changes()
+{
+    g_file_changes++;
+    g_unsafe_changes += !g_storage_lock || g_storage_lock->depth == 0;
+}
 
 // What engine/synth.cpp keeps for a part. It does not listen for one that is off.
 struct {
@@ -77,7 +88,24 @@ int fake_closedir(FakeDir *d)
     return 0;
 }
 
-int fake_unlink(const char *path) { return fake_files.erase(path) ? 0 : -1; }
+int fake_unlink(const char *path)
+{
+    file_changes();
+    return fake_files.erase(path) ? 0 : -1;
+}
+
+int fake_rename(const char *from, const char *to)
+{
+    file_changes();
+    const auto f = fake_files.find(from);
+    if (f == fake_files.end()) {
+        return -1;
+    }
+    const std::string data = f->second;
+    fake_files.erase(f);
+    fake_files[to] = data;
+    return 0;
+}
 
 size_t fake_strlcpy(char *to, const char *from, size_t size)
 {
@@ -87,8 +115,7 @@ size_t fake_strlcpy(char *to, const char *from, size_t size)
 
 bool write_file_atomic(const char *path, const void *data, size_t len)
 {
-    g_written++;
-    g_written_without_lock += fake_held == 0;
+    file_changes();
     if (!g_disk_full) {
         fake_files[path] = std::string(static_cast<const char *>(data), len);
     }
@@ -102,13 +129,23 @@ bool read_file(const char *path, std::string &out, size_t max)
     return f != fake_files.end() && out.size() <= max;
 }
 
-esp_err_t esp_vfs_littlefs_register(const esp_vfs_littlefs_conf_t *) { return ESP_OK; }
+esp_err_t esp_vfs_littlefs_register(const esp_vfs_littlefs_conf_t *)
+{
+    if (g_early_locks < 0) {  // the board starts. On its first start this goes on for seconds
+        const int before = fake_locks;
+        g_early_refused = !storage::save("/fs/i/1000", "", 0) && !storage::drop("/fs/i/1000") &&
+                          !storage::move("/fs/i/1000", "/fs/i/1001");
+        g_early_locks = fake_locks - before;
+    }
+    return ESP_OK;
+}
 esp_err_t esp_vfs_littlefs_unregister(const char *) { return ESP_OK; }
 bool esp_littlefs_mounted(const char *) { return true; }
 esp_err_t esp_littlefs_format(const char *)
 {
+    g_storage_lock = fake_newest && fake_newest->depth ? fake_newest : nullptr;
     fake_files.clear();
-    return ESP_OK;
+    return g_disk_broken ? ESP_FAIL : ESP_OK;
 }
 
 // The rest of the board -------------------------------------------------------------
@@ -353,14 +390,53 @@ TEST(a_learned_pad_holds_the_notes_of_every_part)
 TEST(nothing_is_written_while_the_storage_is_erased)
 {
     fresh();
-    g_written = g_written_without_lock = 0;
+    g_storage_lock = nullptr;
+    CHECK(storage::erase());  // shows which lock it holds
+    if (!CHECK(g_storage_lock != nullptr)) return;
+    library::start();
+    sound::load_saved();
+    const auto safely = [](const char *what, int changes) {
+        if (!CHECK(g_file_changes >= changes && g_unsafe_changes == 0)) {
+            printf("    %s: %d changes, %d without the lock\n", what, g_file_changes, g_unsafe_changes);
+        }
+        g_file_changes = g_unsafe_changes = 0;
+    };
+    g_file_changes = g_unsafe_changes = 0;
+
+    profiles::save_all();
     wait_for_the_save();
-    CHECK(g_written > 0);
-    CHECK_EQ(g_written_without_lock, 0);
-    g_written = 0;
+    safely("saving profiles", 1);
+    CHECK(on_profile("{\"do\":\"duplicate\",\"id\":1}"));
+    CHECK(on_profile("{\"do\":\"delete\",\"id\":1}"));
+    safely("deleting a profile", 1);
+
     CHECK(on_sound("{\"do\":\"duplicate\",\"part\":0,\"name\":\"Some sound\"}"));
-    CHECK_EQ(g_written, 1);
-    CHECK_EQ(g_written_without_lock, 0);
+    safely("saving a sound", 1);
+    const std::string sound = fake_files.lower_bound("/fs/i/")->first.substr(6);
+    CHECK(on_sound("{\"do\":\"delete\",\"preset\":" + sound + "}"));
+    safely("deleting a sound", 1);
+    CHECK(fake_files.count("/fs/i/" + sound) == 0);
+
+    uint8_t tune[0x7c + 3] = {'P', 'S', 'I', 'D', 0, 2, 0, 0x7c, 0x10};
+    tune[0x0f] = tune[0x11] = 1;
+    uint32_t id = 0;
+    CHECK(library::add("One", tune, sizeof tune, &id) == nullptr);
+    safely("adding a tune", 1);
+    CHECK(library::rename(id, "Two"));
+    safely("renaming a tune", 1);
+    CHECK_EQ(fake_files.count("/fs/t/1/00000001-Two"), 1);
+    CHECK(library::reorder({id}));
+    safely("saving the order", 1);
+    CHECK(library::remove(id));
+    safely("deleting a tune", 1);
+    CHECK_EQ(fake_files.count("/fs/t/1/00000001-Two"), 0);
+}
+
+TEST(a_save_while_the_board_starts_is_refused_at_once)
+{
+    fresh();
+    CHECK(g_early_refused);
+    CHECK_EQ(g_early_locks, 0);  // it would wait until the storage is ready
 }
 
 TEST(sound_buttons_from_another_board)
@@ -406,6 +482,23 @@ TEST(a_profile_that_is_not_saved_is_told)
     CHECK(shows("could not be saved"));
     CHECK(midi::serial() != before);  // this is what makes the page ask
     g_disk_full = false;
+    wait_for_the_save();
+    CHECK(shows("\"problem\":\"\""));
+}
+
+TEST(a_storage_that_does_not_open_is_told)
+{
+    fresh();
+    wait_for_the_save();
+    CHECK(shows("\"problem\":\"\""));
+    g_disk_broken = true;
+    CHECK(!storage::erase());
+    CHECK(storage::failed());
+    settings::set(Set::Transpose, 5);
+    wait_for_the_save();
+    CHECK(shows("could not be saved"));
+    g_disk_broken = false;
+    CHECK(storage::erase());
     wait_for_the_save();
     CHECK(shows("\"problem\":\"\""));
 }

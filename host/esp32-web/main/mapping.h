@@ -266,6 +266,8 @@ private:
     int value(Target t, uint8_t channel) const;
     static void message(Target t, uint8_t channel, int value, Out &out);
     void emit(Target t, uint8_t channel, Out &out);
+    void again(Target t, uint8_t channel, Out &out) const;
+    void recount(const Map &m, Out &out) const;
     int total(Target t) const;
     bool hear(Source s, uint8_t number, uint8_t channel, int pos, Out &out);
     void finish(Source s, uint8_t number, uint8_t channel, int pos, Out &out);

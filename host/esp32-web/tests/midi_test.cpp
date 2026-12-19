@@ -349,6 +349,22 @@ TEST(learning_ends_with_the_keyboard)
     CHECK_EQ(count(), before);
 }
 
+TEST(learning_goes_on_after_a_stall)
+{
+    fresh();
+    key(0x90, 60, 100);
+    key(0xb0, 64, 127);
+    CHECK(ok("{\"do\":\"learn\",\"target\":\"volume\"}", 1));
+    g_sent.clear();
+    midi::stalled();
+    CHECK(g_sent == (List{{0x80, 60, 0}, {0xb0, 64, 0}}));
+    CHECK(learning());
+    key(0xb0, 30, 100);
+    CHECK(!learning());
+    mapping::Map maps[mapping::kMaxMaps];
+    CHECK_EQ(maps[midi::snapshot(maps) - 1].number, 30);
+}
+
 TEST(learning_ends_with_the_page_that_asked)
 {
     fresh();

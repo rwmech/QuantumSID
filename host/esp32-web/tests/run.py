@@ -24,7 +24,7 @@ MAIN = os.path.join(PROJECT, "main")
 SOURCES = ["mapping.cpp", "midi.cpp", "profile.cpp", "text.cpp"]
 # A second program for this test, with more of the board in it and files in memory
 BOARD_TEST = "board_test.cpp"
-BOARD_SOURCES = SOURCES + ["profiles.cpp", "sound.cpp", "storage.cpp"]
+BOARD_SOURCES = SOURCES + ["library.cpp", "profiles.cpp", "sound.cpp", "storage.cpp"]
 FLAGS = ["-std=c++17", "-O1"]
 
 # (test that must fail, file in main/, original text, text with the bug)
@@ -56,6 +56,8 @@ BUGS = [
     ("panic_from_a_button", "midi.cpp", "        case Target::Panic: panic(); break;\n", ""),
     ("learning_ends_by_itself", "midi.cpp", "> g_learn_until) {\n        g_mapper.stop_learning();", "> g_learn_until) {"),
     ("learning_ends_with_the_keyboard", "midi.cpp", "(who == kKeyboard || who == g_learner", "(who == g_learner"),
+    ("learning_goes_on_after_a_stall", "midi.cpp", "void stalled() { let_go(kKeyboard); }", "void stalled() { release(kKeyboard); }"),
+    ("learning_goes_on_after_a_stall", "midi.cpp", "void stalled() { let_go(kKeyboard); }", "void stalled() {}"),
     ("learning_ends_with_the_page_that_asked", "midi.cpp", "who == kKeyboard || who == g_learner ||", "who == kKeyboard ||"),
     ("learning_ends_with_the_page_that_asked", "midi.cpp", "|| g_learner == kNobody)", ")"),
     ("learning_goes_on_after_a_change_of_channel", "midi.cpp", "        let_go(kKeyboard);\n    }\n    const bool heard",
@@ -87,7 +89,12 @@ BUGS = [
     ("own_channel_ignores_the_filter", "mapping.cpp", "(m.channel ? m.channel == channel + 1 : heard)", "heard"),
     ("a_pad_on_its_own_channel_reaches_the_parts", "mapping.cpp", "const bool to_all = strays(t, channel);", "const bool to_all = false;"),
     ("a_pad_on_its_own_channel_reaches_the_parts", "mapping.cpp", "            v += base[c] - d.rest;", ""),
-    ("a_part_gets_everything_again", "mapping.cpp", "t == Target::KeyVolume ? last_[d] : to", "to"),
+    ("a_change_of_the_list_reaches_the_parts", "mapping.cpp", "    const int at = put(m);\n    recount(m, out);", "    const int at = put(m);"),
+    ("a_change_of_the_list_reaches_the_parts", "mapping.cpp", "    recount(old, out);\n", ""),
+    ("a_change_of_the_list_reaches_the_parts", "mapping.cpp", "    recount(old, out);\n    recount(m, out);", "    recount(old, out);"),
+    ("a_change_of_the_list_reaches_the_parts", "mapping.cpp", "    recount(gone, out);\n", ""),
+    ("a_change_of_the_list_reaches_the_parts", "mapping.cpp", "t == Target::KeyVolume ? last_[direct_index(t)] : channel", "channel"),
+    ("a_part_gets_everything_again", "mapping.cpp", "t == Target::KeyVolume ? last_[direct_index(t)] : channel", "channel"),
     ("clean_refuses_nonsense", "mapping.cpp", "if (m.low < r.low || m.high > r.high || m.low >= m.high)", "if (false)"),
     ("survives_any_stream", "mapping.cpp", "    if (i < 0 || i >= count_) {\n        return false;", "    if (i < 0) {\n        return false;"),
     ("defaults_are_clean", "profile.cpp", "    s.voices = 3;\n", ""),
@@ -103,8 +110,19 @@ BUGS = [
      "    std::sort(g_list, g_list + g_count, [](const Profile &a, const Profile &b) { return a.id < b.id; });\n"),
     ("a_part_that_comes_on_has_what_it_missed", "sound.cpp", "                    midi::part_on(blob.channel);\n", ""),
     ("a_learned_pad_holds_the_notes_of_every_part", "sound.cpp", "    midi::parts(channels);\n", ""),
-    ("nothing_is_written_while_the_storage_is_erased", "storage.cpp", "{\n    Guard g(g_lock);\n    return g_ok && write_file_atomic",
-     "{\n    return g_ok && write_file_atomic"),
+    ("nothing_is_written_while_the_storage_is_erased", "storage.cpp", "    Guard g(g_lock);\n    return g_ok && write_file_atomic",
+     "    return g_ok && write_file_atomic"),
+    ("nothing_is_written_while_the_storage_is_erased", "storage.cpp", "    Guard g(g_lock);\n    return g_ok && unlink", "    return g_ok && unlink"),
+    ("nothing_is_written_while_the_storage_is_erased", "storage.cpp", "    Guard g(g_lock);\n    return g_ok && ::rename", "    return g_ok && ::rename"),
+    ("nothing_is_written_while_the_storage_is_erased", "storage.cpp", "bool erase()\n{\n    Guard g(g_lock);", "bool erase()\n{"),
+    ("nothing_is_written_while_the_storage_is_erased", "sound.cpp", "!storage::drop(path_of(id).c_str())", "unlink(path_of(id).c_str()) != 0"),
+    ("nothing_is_written_while_the_storage_is_erased", "library.cpp", "storage::save(path_of", "write_file_atomic(path_of"),
+    ("nothing_is_written_while_the_storage_is_erased", "library.cpp", "storage::save(kOrderFile", "write_file_atomic(kOrderFile"),
+    ("nothing_is_written_while_the_storage_is_erased", "library.cpp", "!storage::drop(", "unlink("),
+    ("nothing_is_written_while_the_storage_is_erased", "library.cpp", "!storage::move(", "::rename("),
+    ("a_save_while_the_board_starts_is_refused_at_once", "storage.cpp",
+     "size_t len)\n{\n    if (!g_tried) {\n        return false;\n    }\n", "size_t len)\n{\n"),
+    ("a_storage_that_does_not_open_is_told", "profiles.cpp", "        if (i == g_count) {", "        if (i == g_count || !storage::ok()) {"),
     ("nothing_is_written_while_the_storage_is_erased", "profiles.cpp", "storage::save(", "write_file_atomic("),
     ("sound_buttons_from_another_board", "profiles.cpp", "sound::refer(p.maps[i], true);", "sound::refer(p.maps[i]);"),
     ("sound_buttons_from_another_board", "sound.cpp", " || (m.sound < 0 && !m.print)) {", ") {"),

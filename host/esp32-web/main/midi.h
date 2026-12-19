@@ -41,6 +41,9 @@ void input(int who, const uint8_t *msg, int len, int64_t t0);
 // keyboard also every wheel, pedal and the pressure. Learning ends too when the keyboard
 // goes, or the page that asked for it.
 void release(int who);
+// The keyboard is still plugged in but its messages stopped for a moment. The same for what it
+// holds, and learning goes on.
+void stalled();
 
 void panic();  // silence, and forget every held key
 bool quiet();  // no key of the keyboard is down and nothing has moved for a second

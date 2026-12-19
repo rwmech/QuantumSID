@@ -34,6 +34,7 @@ FakeDir *fake_opendir(const char *path);
 struct dirent *fake_readdir(FakeDir *d);
 int fake_closedir(FakeDir *d);
 int fake_unlink(const char *path);
+int fake_rename(const char *from, const char *to);
 size_t fake_strlcpy(char *to, const char *from, size_t size);
 inline int fake_mkdir(const char *, int) { return 0; }
 inline int FakeStat(const char *, struct FakeStat *) { return 0; }  // the folders are always there
@@ -43,6 +44,7 @@ inline int FakeStat(const char *, struct FakeStat *) { return 0; }  // the folde
 #define readdir fake_readdir
 #define closedir fake_closedir
 #define unlink fake_unlink
+#define rename fake_rename
 #define mkdir fake_mkdir
 #define stat FakeStat
 #define strlcpy fake_strlcpy

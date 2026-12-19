@@ -287,6 +287,7 @@ void give_up_or_restart()
         restart_port();
         return;
     }
+    midi::release(midi::kKeyboard);
     ESP_LOGE(TAG, "the device keeps failing, waiting for it to be unplugged");
     end_stream();
     g_phase = Phase::Other;
@@ -296,7 +297,7 @@ void give_up_or_restart()
 // The transfers stopped. Halt and flush so that all of them come back, then rebuild.
 void fail_stream()
 {
-    midi::release(midi::kKeyboard);
+    midi::stalled();  // close_device() follows if it was pulled out
     if (g_claimed) {
         usb_host_endpoint_halt(g_dev, g_target.endpoint);
         usb_host_endpoint_flush(g_dev, g_target.endpoint);

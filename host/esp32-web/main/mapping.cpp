@@ -456,11 +456,13 @@ void Mapper::quiet(int i, Out &out)
 
 void Mapper::drop(int i, Out &out)
 {
+    const Map gone = slot_[i].map;
     quiet(i, out);
     for (int k = i; k + 1 < count_; k++) {
         slot_[k] = slot_[k + 1];
     }
     count_--;
+    recount(gone, out);
 }
 
 void Mapper::rest(Out &out)
@@ -532,6 +534,7 @@ Added Mapper::add(const Map &wanted, bool learned, Out &out, int *where)
         }
     }
     const int at = put(m);
+    recount(m, out);
     if (where) {
         *where = at;
     }
@@ -553,10 +556,13 @@ Added Mapper::replace(int i, const Map &wanted, Out &out)
     if (per_source >= kMaxPerSource) {
         return Added::TooMany;
     }
+    const Map old = slot_[i].map;
     quiet(i, out);
     slot_[i] = Slot();
     slot_[i].map = m;
     slot_[i].uid = next_uid_++;
+    recount(old, out);
+    recount(m, out);
     index();
     return Added::Ok;
 }
@@ -642,13 +648,32 @@ void Mapper::emit(Target t, uint8_t channel, Out &out)
     }
 }
 
+// Sends a part what it should have, without any change
+void Mapper::again(Target t, uint8_t channel, Out &out) const
+{
+    // The SID has one volume, so there the newest one counts for every part
+    message(t, channel, value(t, t == Target::KeyVolume ? last_[direct_index(t)] : channel), out);
+}
+
+// A map for a channel no part plays on makes whatever is held on that channel count for all
+// parts, and they lose it with the last such map. So when one has come or gone, all get theirs
+// again, or they would jump with the next message.
+void Mapper::recount(const Map &m, Out &out) const
+{
+    if (kind(m.target) != Kind::Direct || !m.channel || parts_ >> (m.channel - 1) & 1) {
+        return;
+    }
+    for (uint8_t c = 0; c < 16; c++) {
+        if (parts_ >> c & 1) {
+            again(m.target, c, out);
+        }
+    }
+}
+
 void Mapper::resend(uint8_t channel, Out &out) const
 {
     for (int d = 0; d < kDirects; d++) {
-        const Target t = direct_target(d);
-        const uint8_t to = channel ? channel - 1 : last_[d];
-        // The SID has one volume, so there the newest one counts for every part
-        message(t, to, value(t, t == Target::KeyVolume ? last_[d] : to), out);
+        again(direct_target(d), channel ? channel - 1 : last_[d], out);
     }
 }
 

@@ -11,6 +11,7 @@
 
 #include <string.h>
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -505,6 +506,107 @@ TEST(a_pad_on_its_own_channel_reaches_the_parts)
     r.m.parts(1 << 0);
     r.send(0xb5, 64, 127);
     CHECK(sent_is({5}, 64, 127));
+}
+
+// What the module has, told only what was sent, against what resend() says a part should have
+struct Module {
+    std::map<int, int> has;  // by channel and controller. There is one volume for all parts
+    static int place(const Log::Msg &m)
+    {
+        const bool bend = (m.status & 0xf0) == 0xe0;
+        return bend ? (m.status & 15) << 8 | 128 : m.d1 == 7 ? 7 : (m.status & 15) << 8 | m.d1;
+    }
+    void hear(Log &log)
+    {
+        for (const Log::Msg &m : log.sent) {
+            if ((m.status & 15) < 3) {
+                has[place(m)] = m.d1 << 7 | m.d2;
+            }
+        }
+        log.sent.clear();
+    }
+    bool up_to_date(const Mapper &m)
+    {
+        Log log;
+        for (int channel = 1; channel <= 3; channel++) {
+            m.resend(channel, log);
+        }
+        for (const Log::Msg &msg : log.sent) {
+            if (has[place(msg)] != (msg.d1 << 7 | msg.d2)) {
+                printf("    %02x %d %d was never sent\n", msg.status, msg.d1, msg.d2);
+                return false;
+            }
+        }
+        return true;
+    }
+};
+
+TEST(a_change_of_the_list_reaches_the_parts)
+{
+    // A wheel on a channel no part plays on, bent before anything was made for that channel
+    Rig r;
+    Module module;
+    r.m.parts(7);
+    for (int channel = 1; channel <= 3; channel++) {
+        r.m.resend(channel, r.out);
+    }
+    r.send(0xe9, 0, 32);
+    module.hear(r.out);
+    CHECK_EQ(module.has[128], 64);
+    Map own = make(Source::Controller, 30, Target::Bend);
+    own.channel = 10;
+    CHECK(r.m.add(own, false, r.out) == Added::Ok);
+    CHECK(r.out.last(0xe2, 0, 32));
+    module.hear(r.out);
+    CHECK(module.up_to_date(r.m));
+    r.m.remove(7, r.out);
+    CHECK(r.out.last(0xe2, 0, 64));
+    module.hear(r.out);
+    CHECK(module.up_to_date(r.m));
+    Map other = own;
+    other.channel = 11;
+    CHECK(r.m.add(other, false, r.out) == Added::Ok);
+    CHECK(r.m.replace(7, own, r.out) == Added::Ok);
+    CHECK(r.out.last(0xe2, 0, 32));
+    CHECK(r.m.replace(7, other, r.out) == Added::Ok);
+    CHECK(r.out.last(0xe2, 0, 64));
+    module.hear(r.out);
+    CHECK(module.up_to_date(r.m));
+
+    // The volume of the part that moved last counts, so adding never makes it louder
+    r.send(0xb0, 7, 20);
+    own.target = other.target = Target::KeyVolume;
+    set_defaults(own);
+    CHECK(r.m.add(own, false, r.out) == Added::Ok);
+    module.hear(r.out);
+    CHECK_EQ(module.has[7] & 127, 20);
+
+    test::Random rnd(3);
+    for (int i = 0; i < 20000; i++) {
+        const uint8_t status[] = {0xb0, 0xb0, 0xd0, 0xe0, 0x90};
+        const uint8_t number[] = {1, 7, 30, 64, 71, 74};
+        const uint8_t channel = rnd.below(2) ? rnd.below(3) : 9 + rnd.below(2);
+        const uint8_t s = status[rnd.below(5)];
+        const int slot = static_cast<int>(rnd.below(12));
+        Map m = make(static_cast<Source>(rnd.below(4)), number[rnd.below(6)],
+                     static_cast<Target>(static_cast<int>(Target::Vibrato) + rnd.below(6)),
+                     static_cast<Mode>(rnd.below(3)));
+        m.channel = rnd.below(3) ? 10 + rnd.below(2) : 0;
+        switch (rnd.below(8)) {
+        case 0: r.m.add(m, false, r.out); break;
+        case 1: r.m.replace(slot, m, r.out); break;
+        case 2: r.m.remove(slot, r.out); break;
+        case 3: r.m.learn(m); break;
+        default: r.m.feed(s | channel, s == 0xb0 ? number[rnd.below(6)] : rnd.below(128), rnd.below(128), true, r.out); break;
+        }
+        module.hear(r.out);
+        if (!module.up_to_date(r.m)) {
+            printf("    after step %d\n", i);
+            CHECK(false);
+            return;
+        }
+    }
+    CHECK(true);
 }
 
 TEST(a_part_gets_everything_again)

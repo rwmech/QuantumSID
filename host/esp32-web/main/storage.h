@@ -21,10 +21,12 @@ void start();
 bool ok();
 bool failed();  // it was tried and does not open. Not the same as !ok(), which is also true while starting
 
-// A file written as by write_file_atomic(), and one removed. From any task: erase() waits
-// until these are done.
+// A file written as by write_file_atomic(), one removed, and one renamed. From any task, and
+// nothing else writes in /fs: erase() waits until these are done.
+// Before start() is done they fail without waiting.
 bool save(const char *path, const void *data, size_t len);
 bool drop(const char *path);
+bool move(const char *from, const char *to);
 
 bool erase();  // formats after the user confirmed it on the page. Stop the library first
 

@@ -368,6 +368,8 @@ void release(int who)
     }
 }
 
+void stalled() { let_go(kKeyboard); }
+
 void panic()
 {
     for (uint8_t channel = 0; channel < 16; channel++) {

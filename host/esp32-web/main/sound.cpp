@@ -562,7 +562,7 @@ const char *delete_saved(int id)
     if (it == g_saved.end()) {
         return "Built-in sounds cannot be deleted";
     }
-    if (unlink(path_of(id).c_str()) != 0) {
+    if (!storage::drop(path_of(id).c_str())) {
         return "The sound could not be deleted";
     }
     g_saved.erase(it);

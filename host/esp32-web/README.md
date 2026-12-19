@@ -134,7 +134,8 @@ python tests/run.py --bugs
 ```
 
 - They cover what each knob does, profiles and the files people import, the note handling, the timing of the serial link and of slow requests, when an update is kept, and the order of the tune list.
-- There are two programs. `board_test.cpp` runs the real MIDI, sound, profile and storage code together, with files in memory and a stand-in for the module. `tests/stub/` holds what it needs of ESP-IDF.
+- There are two programs. `board_test.cpp` runs the real MIDI, sound, profile, library and storage code together, with files in memory and a stand-in for the module. `tests/stub/` holds what it needs of ESP-IDF.
+- They do not cover `web.cpp`, `usb_midi.cpp`, `link.cpp`, `player.cpp`, `settings.cpp` and `wifi.cpp`. So nothing checks that the web server passes on which page asked to learn, or that it tells `Proof` when an update is installed. The parts behind both are tested.
 - Needs a C++17 g++ on the path, or `--cxx`, and the cJSON that came with ESP-IDF.
 - `--bugs` plants one bug after another in a copy and checks that the right test goes red. A new test gets a bug there.
 
@@ -156,7 +157,7 @@ python tests/run.py --bugs
 - The module chooses its own quiet start volume. This board sends one only after somebody has set it. `kStartVolume` in `settings.h` must equal the one in `firmware/src/board_config.h`, or the page shows the wrong number until then.
 - Profiles store a built-in sound by its name and by a fingerprint of its settings, so the list may grow or change order, and a sound may be renamed. Only one that is renamed and changed in the same release is lost: its button then does nothing.
 - Profiles are files in LittleFS, next to the tunes. Each save writes a new file and then renames it over the old one, so a power cut leaves the old or the new one. NVS would do that too, but it has 4 KB pages and a profile is 3 KB.
-- Erasing the tune storage frees the file system, so everything that writes there goes through `storage::save` and holds the storage lock until it is done.
+- Erasing the tune storage frees the file system, so everything that writes there goes through `storage::save`, `storage::drop` or `storage::move`, which hold the storage lock until it is done. Until the storage is ready these three fail at once: preparing it on the first start takes seconds, and the web server would hang on the lock that long.
 - The main task has 8 KB of stack and a profile takes 3 KB. Sorting profiles by value had two of them on the stack at once, so the numbers are sorted instead. A test measures the stack that loading takes, on the PC.
 - The module ignores the wheel, the pedal and the pressure for a part that is off. They are sent again when a part comes on, or it would keep what it had before.
 - The mark that a new firmware works goes to whatever the board would start next. Once an update is installed that is no longer the one that runs, so `Proof` in `timing.h` gives no mark after that.
