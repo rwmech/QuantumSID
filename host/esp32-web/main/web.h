@@ -9,10 +9,13 @@
  */
 #pragma once
 
+#include "timing.h"
+
 namespace web {
 
 bool start();
 void keep_if_proven();  // housekeeping task: marks this firmware as good once it has shown that
+PageUse use();  // takes no lock, so that wifi.cpp can ask while it holds its own
 bool restart_due();  // an update is installed and the page has had its answer
 
 }  // namespace web

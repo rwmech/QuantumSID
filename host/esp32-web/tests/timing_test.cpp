@@ -1,6 +1,7 @@
 /*
  * timing_test.cpp
- * Description: PC tests for timing.h: the queue in front of the wire, and slow requests
+ * Description: PC tests for timing.h: the queue in front of the wire, slow requests, and when the
+ *              home network is tried again
  * Status: complete
  * Required: tests/test.h and tests/main.cpp from the top of the repo
  *
@@ -122,4 +123,65 @@ TEST(a_new_firmware_gets_no_mark_from_the_old_one)
     CHECK(!p.given(29900000, true));
     p.replaced();
     CHECK(!p.given(30100000, true));
+}
+
+namespace {
+
+constexpr int64_t kSecond = 1000000;
+constexpr PageUse kNoPage = {0, false, 0};
+
+// The second of the first try after one that ended at second 100, asked five times a second.
+// 0 if there is none within an hour.
+template <typename Use>
+int first_try(int devices, Use use)
+{
+    HomeSearch s;
+    s.failed(100 * kSecond);
+    for (int64_t t = 100 * kSecond; t < 3700 * kSecond; t += kSecond / 5) {
+        if (s.due(t) && s.go(t, devices, use(t), false)) {
+            return static_cast<int>(t / kSecond);
+        }
+    }
+    return 0;
+}
+
+}  // namespace
+
+TEST(home_is_tried_every_minute_while_nobody_is_there)
+{
+    CHECK_EQ(first_try(0, [](int64_t) { return kNoPage; }), 160);
+}
+
+TEST(a_device_without_a_page_does_not_keep_the_board_away)
+{
+    CHECK_EQ(first_try(1, [](int64_t) { return kNoPage; }), 400);
+    // and again five minutes after that one failed too
+    HomeSearch s;
+    s.failed(100 * kSecond);
+    CHECK(s.go(400 * kSecond, 4, kNoPage, false));
+    s.failed(420 * kSecond);
+    CHECK(!s.go(700 * kSecond, 4, kNoPage, false));
+    CHECK(s.go(760 * kSecond, 4, kNoPage, false));
+}
+
+TEST(nobody_who_uses_the_page_is_interrupted)
+{
+    CHECK_EQ(first_try(1, [](int64_t) { return PageUse{1, false, 0}; }), 0);
+    // A page without a live connection asks every 4 seconds
+    CHECK_EQ(first_try(1, [](int64_t t) { return PageUse{0, false, t - 4 * kSecond}; }), 0);
+    // Closed at second 390: that is less than a minute before 400, so the next look counts
+    CHECK_EQ(first_try(1, [](int64_t) { return PageUse{0, false, 390 * kSecond}; }), 460);
+}
+
+TEST(home_waits_for_an_upload_an_update_and_a_scan)
+{
+    for (const int devices : {0, 1}) {
+        HomeSearch s;
+        s.failed(0);
+        const int64_t t = 400 * kSecond;
+        CHECK(!s.go(t, devices, {0, true, 0}, false));
+        CHECK(!s.go(t, devices, kNoPage, true));
+        CHECK(s.go(t, devices, kNoPage, false));  // and goes on right after
+        CHECK(!s.go(t, devices, kNoPage, false));
+    }
 }

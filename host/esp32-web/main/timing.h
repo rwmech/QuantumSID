@@ -1,7 +1,7 @@
 /*
  * timing.h
- * Description: two small clocks: how much is still waiting for the serial wire, and how long a
- *              request may take to arrive
+ * Description: small clocks: how much is still waiting for the serial wire, how long a request
+ *              may take to arrive, when an update is kept, and when the home network is tried again
  * Status: complete, tested on a PC by tests/timing_test.cpp
  * Required: none. No ESP-IDF, so that the PC can test it. Times are in microseconds
  *
@@ -100,4 +100,42 @@ public:
 private:
     int64_t until_ = 0;
     int64_t last_ = 0;
+};
+
+// How much the page is in use
+struct PageUse {
+    int live;        // pages with a live connection
+    bool answering;  // a request is being answered, such as an upload or an update
+    int64_t last;    // when the last one was done
+};
+
+// When to look for a home network that was away, while the board's own network is on. A try
+// moves the radio to other channels for a while, so nobody who uses the page gets one. But a
+// device can rejoin an open network by itself, and must not keep the board away for ever.
+class HomeSearch {
+public:
+    static constexpr int64_t kEvery = 60000000;    // with nobody on the board's network
+    static constexpr int64_t kShared = 300000000;  // with devices on it, but no page open
+    static constexpr int64_t kQuiet = 60000000;    // this long without a request is no page
+
+    void failed(int64_t now)  // a try ended, the time starts here
+    {
+        tried_ = now;
+        next_ = now + kEvery;
+    }
+    bool due(int64_t now) const { return now >= next_; }
+    // Once it is due: true if a try may start now. busy is a scan or anything else that
+    // needs the radio.
+    bool go(int64_t now, int devices, const PageUse &page, bool busy)
+    {
+        if (!due(now) || busy || page.answering) {
+            return false;
+        }
+        next_ = now + kEvery;
+        return devices == 0 || (page.live == 0 && now - page.last >= kQuiet && now - tried_ >= kShared);
+    }
+
+private:
+    int64_t tried_ = 0;
+    int64_t next_ = 0;
 };

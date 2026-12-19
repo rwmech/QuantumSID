@@ -34,7 +34,7 @@ struct Address {
 };
 Address hotspot_address();
 uint32_t hotspot_run();  // 0 while the hotspot is off, and another number each time it starts
-bool hotspot_interface(char (&name)[6]);
+bool hotspot_interface(char (&name)[6]);  // false while it has none
 Address home_address();
 
 }  // namespace wifi

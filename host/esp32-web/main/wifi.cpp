@@ -27,6 +27,8 @@
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "nvs.h"
+#include "timing.h"
+#include "web.h"
 
 namespace wifi {
 namespace {
@@ -34,7 +36,6 @@ namespace {
 const char *TAG = "wifi";
 constexpr int64_t kJoinTimeMs = 20000;  // how long a join may take
 constexpr int64_t kGraceMs = 60000;     // hotspot stays after a join, so the page can show the address
-constexpr int64_t kRetryMs = 60000;     // between tries while the hotspot is up and nobody uses it
 constexpr int kMaxNetworks = 24;
 
 struct Network {
@@ -60,7 +61,7 @@ bool g_start_join = false;  // set by the web task, acted on in tick()
 bool g_start_scan = false;
 bool g_start_forget = false;
 int64_t g_join_deadline = 0;
-int64_t g_next_try = 0;
+HomeSearch g_search;
 int64_t g_hotspot_off_at = 0;
 
 std::atomic<bool> g_joined{false};
@@ -265,7 +266,7 @@ void join_failed()
     esp_wifi_disconnect();
     g_hotspot_off_at = 0;
     hotspot(true);
-    g_next_try = now_ms() + kRetryMs;
+    g_search.failed(esp_timer_get_time());
 }
 
 void forget_network()
@@ -377,13 +378,12 @@ void tick()
         hotspot(false);
         app::changed();
     }
-    // Hotspot is up because the home network was away. Look for it now and then, but not
-    // while someone uses the hotspot: a try moves the radio to other channels.
-    if (g_hotspot && !g_wants_join && !g_ssid.empty() && now >= g_next_try) {
-        wifi_sta_list_t users = {};
-        esp_wifi_ap_get_sta_list(&users);
-        g_next_try = now + kRetryMs;
-        if (users.num == 0) {
+    // Hotspot is up because the home network was away: look for it now and then
+    const int64_t now_us = esp_timer_get_time();
+    if (g_hotspot && !g_wants_join && !g_ssid.empty() && g_search.due(now_us)) {
+        wifi_sta_list_t devices = {};
+        esp_wifi_ap_get_sta_list(&devices);
+        if (g_search.go(now_us, devices.num, web::use(), g_scanning || g_start_scan)) {
             begin_join();
         }
     }
@@ -429,7 +429,13 @@ void forget()
 
 uint32_t hotspot_run() { return g_hotspot_run; }
 
-bool hotspot_interface(char (&name)[6]) { return esp_netif_get_netif_impl_name(g_ap_if, name) == ESP_OK; }
+// ESP-IDF reports success and leaves the name empty while the interface is not there yet, and
+// SO_BINDTODEVICE takes an empty name as "all interfaces"
+bool hotspot_interface(char (&name)[6])
+{
+    name[0] = 0;
+    return esp_netif_get_netif_impl_name(g_ap_if, name) == ESP_OK && name[0] != 0;
+}
 
 Address hotspot_address() { return g_hotspot ? address_of(g_ap_if) : Address{0, 0}; }
 Address home_address() { return g_joined ? address_of(g_sta_if) : Address{0, 0}; }

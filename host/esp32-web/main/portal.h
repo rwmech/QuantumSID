@@ -4,9 +4,10 @@
  * Status: complete, not yet tried with real phones
  * Required: none. No ESP-IDF, so that the PC can test it
  *
- * A phone that joins a network asks for a page it knows. On the hotspot every name leads to
- * this board, and the page that comes back is not the expected one, so the phone offers to
- * sign in and opens it.
+ * A phone that joins a network asks for a page it knows. On the hotspot the names of these
+ * pages lead to this board, and the page that comes back is not the expected one, so the phone
+ * offers to sign in and opens it. All other names are refused: a PC may have the internet on
+ * another adapter, asks on both, and must not take this board for a web site.
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -26,9 +27,10 @@ constexpr size_t kBufferSize = kMaxQuery + kAnswerSize;
 
 // Turns the question in msg into its answer, in the same place, and returns the length of
 // that. 0 if it gets none. msg must have room for kBufferSize bytes. ip is in network byte
-// order. Only a question for an IPv4 address gets one, other types get an empty answer so
-// that the phone does not wait for them.
-size_t dns_reply(uint8_t *msg, size_t len, uint32_t ip);
+// order. The names devices test a network with and own_name, as in host_ok, get that address.
+// Other types of question about them get an empty answer, so that the phone does not wait.
+// Any other name gets REFUSED.
+size_t dns_reply(uint8_t *msg, size_t len, uint32_t ip, const char *own_name);
 
 // A web site elsewhere can point its own name at this board's address and so get past the
 // browser's same-origin rule. True for the names no outside site can own: an IPv4 address,

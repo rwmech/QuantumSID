@@ -70,6 +70,8 @@ Only after these does the full device design get carved out.
 - 2026-12-19: The main session may flash the test module's two boards without asking each time. Conditions under Gates.
 - 2026-12-19: First Wi-Fi setup becomes a portal that opens by itself on joining the board's network, as in the owner's other projects.
 - 2026-12-19: That network is open, no password. Its name stays QuantumSID- plus four characters.
+- 2026-12-19: The hotspot's DNS answers only the board's own names and a sourced list of names that devices test a network with. The rest is refused, so that a PC with the internet on another adapter keeps its real addresses. List and sources in host/esp32-web/README.md.
+- 2026-12-19: A home Wi-Fi that was away is tried every minute with nobody on the hotspot, and every 5 minutes with devices on it but no page open.
 - 2026-12-19: Firmware can be installed from that network too, for now. The risk: it also comes back when the home Wi-Fi drops, so anyone in range can then install firmware, and that firmware could read the saved Wi-Fi password.
 
 ## Hardware v0.1 draft board (see hardware/README.md)

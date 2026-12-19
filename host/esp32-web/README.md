@@ -65,10 +65,12 @@ The port marked COM or UART is the easy way: its console works, and an ordinary 
 Not tried with real phones yet. If a step goes differently on yours, that is worth a bug report with the model and the Android or iOS version.
 
 - Join the network `QuantumSID-` and four characters with a phone, tablet or PC. It has no password. The console prints the name too.
-- The page should open by itself, or behind a message such as "Sign in to network". If it does not, open `http://192.168.4.1`. The device says the network has no internet. That is right, stay connected.
+- The page should open by itself, or behind a message such as "Sign in to network". If it does not, type in `http://192.168.4.1`: the board only knows the names that common phones and systems test a network with, and yours may use another. The device says the network has no internet. That is right, stay connected.
 - Choose your own Wi-Fi from the list, type its password and press Join. Go on without Wi-Fi skips this, and Settings has the same choice later.
 - The page then shows the new address, as `http://quantumsid.local` and as a number. Connect your device to your own Wi-Fi again and open one of the two. If the page closes before you have read it, try `http://quantumsid.local`, or join the board's network again within the minute.
 - The board's own network stays up for another minute, then goes off. It comes back whenever yours cannot be reached. The normal page opens then, with a line that leads to the Wi-Fi settings.
+- The board then tries your Wi-Fi again every minute while no device is on its own network, and every 5 minutes while devices are on it but nobody has the page open. A page counts as open until a minute after its last sign of life. While one is open the board does not try, so close the page, or join from it.
+- A try takes up to 20 seconds and can throw devices off the board's network for a moment.
 - Anyone on your network can open the page, it has no login. Do not forward it to the internet.
 
 ### What an open network means
@@ -120,7 +122,7 @@ Many keyboards have no aftertouch. Watch Incoming while you lean on a key: if no
 ## When something does not work
 
 - No network to join: look at the console. No text at all means the cable is in the wrong port, or it only charges.
-- The page does not open by itself: open `http://192.168.4.1`. If that fails too, switch off mobile data for the moment, the phone may be using that instead.
+- The page does not open by itself: type in `http://192.168.4.1`. That is also the way for a phone that tests networks with a name the board does not know, see "Names the hotspot answers". If that fails too, switch off mobile data for the moment, the phone may be using that instead.
 - An Android phone only says "no internet access" and offers no page: its Private DNS setting with a fixed provider keeps it from asking the board. Open `http://192.168.4.1`, or set Private DNS to automatic.
 - `quantumsid.local` does not open: some Android phones and company PCs do not look up such names. Use the address shown on the page and on the console.
 - The page answers "Open this board by its address or as quantumsid.local": it was opened under another name. Allowed are an IPv4 address and `quantumsid` alone or with `.local`, `.lan`, `.home`, `.home.arpa`, `.internal`, `.fritz.box` or `.localdomain`. This keeps other web sites from reaching the board through your browser.
@@ -157,11 +159,39 @@ python tests/run.py
 python tests/run.py --bugs
 ```
 
-- They cover the DNS answers and the choice who gets the portal page, what each knob does, profiles and the files people import, the note handling, the timing of the serial link and of slow requests, when an update is kept, and the order of the tune list.
+- They cover the DNS answers, the choice who gets the portal page, when a home network that was away is tried again, what each knob does, profiles and the files people import, the note handling, the timing of the serial link and of slow requests, when an update is kept, and the order of the tune list.
 - There are two programs. `board_test.cpp` runs the real MIDI, sound, profile, library and storage code together, with files in memory and a stand-in for the module. One of its tests does 300,000 random things, from turning a knob to another profile, and works out by itself what the module should have after each. It also fails if the volume goes up by itself, above all while something still rings, or if the module is silent though no control was left at 0. `tests/stub/` holds what it needs of ESP-IDF.
 - They do not cover `web.cpp`, `usb_midi.cpp`, `link.cpp`, `player.cpp`, `settings.cpp`, `wifi.cpp` and `name_service.cpp`. So nothing checks that the web server passes on which page asked to learn, or that it tells `Proof` when an update is installed. The parts behind both are tested.
 - Needs a C++17 g++ on the path, or `--cxx`, and the cJSON that came with ESP-IDF.
 - `--bugs` plants one bug after another in a copy and checks that the right test goes red. A new test gets a bug there.
+
+## Names the hotspot answers
+
+A PC can be on the hotspot with one adapter and on the internet with another. Windows then asks the DNS servers of all its networks at once, and if several give an address, the order of the networks decides ([Microsoft](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-dnsclient), DNS_SmartMultiHomedNameResolution). So the board gives its address only for `quantumsid`, alone or with the endings listed above, and for the names below. They exist to test a network and serve nothing else. Every other name gets REFUSED at once, whatever the type of question.
+
+| System | Names | Source |
+|---|---|---|
+| iPhone, iPad, Mac | `captive.apple.com` | [Apple](https://support.apple.com/en-us/101555) |
+| Android | `connectivitycheck.gstatic.com` | [Android source](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/pie-release/services/core/java/com/android/server/connectivity/NetworkMonitor.java) |
+| Android | `connectivitycheck.android.com` | [SANS ISC](https://isc.sans.edu/diary/33172) |
+| GrapheneOS | `connectivitycheck.grapheneos.network` | [GrapheneOS](https://grapheneos.org/faq) |
+| Android phones sold in China | `connect.rom.miui.com` | a [forum post](https://forum.netgate.com/post/810540), nothing official found |
+| Windows 10 and 11 | `www.msftconnecttest.com` | [Microsoft](https://learn.microsoft.com/en-us/windows-server/networking/ncsi/ncsi-frequently-asked-questions) |
+| Windows before 10 version 1607 | `www.msftncsi.com` | the same page |
+| Firefox | `firefox-portal-detection.com` | [Mozilla](https://source.firefox.dev/docs/networking/captive_portals.html) |
+| Firefox, earlier | `detectportal.firefox.com` | [SANS ISC](https://isc.sans.edu/diary/33172) |
+| GNOME, KDE | `nmcheck.gnome.org`, `networkcheck.kde.org` | [Wikipedia](https://en.wikipedia.org/wiki/Captive_portal) |
+| Ubuntu | `connectivity-check.ubuntu.com` | [Ubuntu](https://ubuntu.com/core/docs/networkmanager/snap-configuration/connectivity-check) |
+| Debian | `network-test.debian.org` | [Debian mailing list](https://alioth-lists.debian.net/pipermail/pkg-utopia-maintainers/2017-April/021686.html) |
+
+- Samsung: no name of its own was found. Reports show Samsung phones asking for `connectivitycheck.gstatic.com`.
+- Left out, because they are real sites that the PC needs: `www.google.com` and `play.googleapis.com`, which Android tries as well, `www.gstatic.com` and `clients3.google.com` (Chrome), and `www.apple.com`. In the source of Android 9 the portal found under the first name is enough, even if the test over HTTPS fails. Later versions were not checked.
+- `dns.msftncsi.com` is left out too. Windows expects one fixed address for it. The board's own would be wrong, and the right one would claim internet.
+
+What this means for a Windows PC with the internet on another adapter:
+
+- Documented by Microsoft, in the page above and in [KB 4494446](https://learn.microsoft.com/en-us/troubleshoot/windows-client/networking/internet-explorer-edge-open-connect-corporate-public-network): the test runs and is judged for each network adapter on its own, and behind a portal only that adapter is marked as local. Tests start when a network changes, not by a clock. Opening the browser on joining such a network is intended. If a test fails by mistake, the warning goes away once Windows sees normal traffic get through.
+- Concluded from that, not tried: the PC as a whole stays online, and the browser opens once for each time you join, not again and again. A refusal never wins against an address from the other network, because only addresses are compared. If Windows prefers the hotspot over the other network, it could use the board's answer for `www.msftconnecttest.com` there too and show "no internet" for a short while.
 
 ## Things learned the hard way
 
@@ -173,13 +203,16 @@ python tests/run.py --bugs
 - A handler that returns without reading the whole body makes the web server read the rest, as slowly as the sender likes, while everybody else waits. Returning ESP_FAIL closes the connection instead. Every request has a deadline, see `Patience` in `timing.h`.
 - `uart_get_tx_buffer_free_size` does not count what the driver adds to every write. A 10 byte note takes 40 bytes of the buffer. `Wire` in `timing.h` keeps its own count, so a key never waits behind a full buffer.
 - The hotspot's name has to be set before `esp_wifi_start`, or a network with another name shows up for a moment.
-- A phone that joins asks for a page it knows, such as `http://captive.apple.com/hotspot-detect.html`. On the hotspot this board answers every DNS question with its own address. A GET under a name that is not the board's gets a small page that leads to `http://192.168.4.1/`. All other requests under such a name are refused as before, and on your own Wi-Fi all of them are.
+- A phone that joins asks for a page it knows, such as `http://captive.apple.com/hotspot-detect.html`. On the hotspot this board answers DNS questions for these names with its own address, and refuses all others. A GET under a name that is not the board's gets a small page that leads to `http://192.168.4.1/`. All other requests under such a name are refused as before, and on your own Wi-Fi all of them are.
 - That page goes out with status 200. A redirect (302) is the other usual way, but recent Samsung phones are reported to take it as "no internet".
 - DHCP option 114 can name a portal too, and ESP-IDF's example puts `http://192.168.4.1` in it. It is left out here: RFC 8910 wants the address of an API there, and RFC 8908 wants that over HTTPS with a valid certificate, which this board cannot have.
 - The DNS socket is open only while the hotspot is, and is tied to that interface with `SO_BINDTODEVICE`. A check of the sender's address would not do: a home network may use 192.168.4.x as well.
 - The small browser a phone opens for a portal may have no live connection. The page then asks for `/api/state` every 4 seconds at most.
 - Joining moves the hotspot to the channel of your router, so a phone can lose it for a moment and close the page. That is why the page names the new address already while the board is joining.
 - Sockets: lwIP has 20. The web server takes 3 for itself and up to 14 for connections, `quantumsid.local` takes 1 and the hotspot's DNS 1. That leaves 1. When all 14 are in use the one idle the longest is closed.
+- Known and left as it is: 14 new connections within a second, from a phone that tests the network with many at once or from somebody who means harm, can push out a live connection that was idle for that second. The page connects again by itself.
+- `esp_netif_get_netif_impl_name` reports success and gives an empty name while the interface is not there yet, and `SO_BINDTODEVICE` takes an empty name as "all interfaces". `wifi::hotspot_interface` counts that as a failure, and the DNS socket is tried again a second later. No test on the PC reaches this.
+- A device can rejoin the open hotspot by itself and stay for days. Its own tests of the network do not count as use of the page, or they would keep the board away from your Wi-Fi.
 - A key that is not mapped takes no lock on its way to the module, only two atomic reads. The page hears of it after the serial port does. A test counts the locks. The time on real hardware has not been measured.
 - `httpd_queue_work` can lose a job while the server is busy, so the live view asks again after 2 seconds.
 - The web server's own WebSocket send writes header and payload apart and does not report a partial write. `web.cpp` builds the frame itself.

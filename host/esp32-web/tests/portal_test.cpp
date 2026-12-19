@@ -51,6 +51,14 @@ Bytes question(const std::string &name, int type = 1, int cls = 1)
     return p;
 }
 
+// What a name gets that the board does not answer for: the question back, with REFUSED
+Bytes refused(Bytes q)
+{
+    q[2] = 0x80 | (q[2] & 1);
+    q[3] = 5;
+    return q;
+}
+
 // What comes back. Around the buffer lies a pattern that must stay as it is. Behind the packet
 // is what an older one has left there, so that reading too far shows.
 Bytes reply(const Bytes &packet, const Bytes &older = {})
@@ -60,7 +68,7 @@ Bytes reply(const Bytes &packet, const Bytes &older = {})
     uint8_t *msg = room.data() + kGuard;
     memcpy(msg, older.data(), older.size());
     memcpy(msg, packet.data(), std::min(packet.size(), portal::kBufferSize));
-    const size_t n = portal::dns_reply(msg, packet.size(), board());
+    const size_t n = portal::dns_reply(msg, packet.size(), board(), "quantumsid");
     CHECK(n <= portal::kBufferSize);
     CHECK(std::count(room.begin(), room.begin() + kGuard, 0xa5) == kGuard);
     CHECK(std::count(room.end() - kGuard, room.end(), 0xa5) == kGuard);
@@ -71,7 +79,10 @@ Bytes reply(const Bytes &packet, const Bytes &older = {})
 
 TEST(dns_answers_a_question)
 {
-    for (const char *name : {"captive.apple.com", "connectivitycheck.gstatic.com", "www.msftconnecttest.com", "a"}) {
+    for (const char *name : {"captive.apple.com", "connectivitycheck.gstatic.com", "connectivitycheck.android.com",
+                             "www.msftconnecttest.com", "WWW.MSFTncsi.com", "detectportal.firefox.com",
+                             "firefox-portal-detection.com", "nmcheck.gnome.org", "Captive.Apple.COM", "quantumsid",
+                             "quantumsid.local", "QuantumSID.lan", "quantumsid.fritz.box"}) {
         const Bytes q = question(name);
         Bytes want = q;
         want[2] = 0x85;  // an answer, authoritative, and the wish for recursion as it came
@@ -81,6 +92,38 @@ TEST(dns_answers_a_question)
         want.insert(want.end(), record, record + sizeof record);
         CHECK(reply(q) == want);
     }
+}
+
+TEST(dns_refuses_every_other_name)
+{
+    // The real ones are wanted by a PC that has the internet on another adapter
+    for (const char *name : {"example.com", "www.google.com", "play.googleapis.com", "www.gstatic.com",
+                             "www.apple.com", "dns.msftncsi.com", "ipv6.msftconnecttest.com", "a", "",
+                             // whole names only
+                             "apple.com", "captive.apple.co", "captive.apple.comm", "xcaptive.apple.com",
+                             "www.captive.apple.com", "captive.apple.com.example.com", "captive.apple", "captive",
+                             "captivexapple.com", "c.ptive.apple.com", "quantumsid.com", "quantumsid.local.example.com", "quantumsi",
+                             "quantumsidlocal", "quantumsidx"}) {
+        for (const int type : {1, 28, 65, 255}) {
+            const Bytes q = question(name, type);
+            if (!CHECK(reply(q) == refused(q))) return;
+        }
+    }
+    // A dot inside a label is another name, and so is a byte that only looks like a capital
+    Bytes q = {0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 17};
+    for (const char c : std::string("captive.apple.com")) {
+        q.push_back(static_cast<uint8_t>(c));
+    }
+    for (const int b : {0, 0, 1, 0, 1}) {
+        q.push_back(static_cast<uint8_t>(b));
+    }
+    CHECK(reply(q) == refused(q));
+    q = question("captive.apple.com");
+    q[13] = 'c' - 64;
+    CHECK(reply(q) == refused(q));
+    // Not about the internet
+    q = question("captive.apple.com", 1, 3);
+    CHECK(reply(q) == refused(q));
 }
 
 TEST(dns_drops_what_is_added_to_a_question)
@@ -139,7 +182,7 @@ TEST(dns_oversized)
     const std::string three = label + "." + label + "." + label + ".";
     const Bytes longest = question(three + std::string(61, 'y'));
     CHECK_EQ(longest.size(), 12 + 255 + 4);
-    CHECK_EQ(reply(longest).size(), longest.size() + portal::kAnswerSize);
+    CHECK(reply(longest) == refused(longest));
     CHECK(reply(question(three + std::string(62, 'y'))).empty());
 }
 
@@ -155,7 +198,6 @@ TEST(dns_other_types_get_no_address)
             CHECK_EQ(a[7], 0);
         }
     }
-    CHECK(reply(question("captive.apple.com", 1, 3)).empty());
 }
 
 TEST(dns_one_question_only)

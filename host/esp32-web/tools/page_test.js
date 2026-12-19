@@ -94,6 +94,7 @@
       && /quantumsid\.local/.test($('setup-text').textContent) && !seen('networks') && !seen('join'));
     await test('and then in large, as a name and as a number', null, () => document.body.dataset.setup === 'done' && seen('setup-address')
       && $('setup-address').textContent === 'http://quantumsid.local\nhttp://192.168.1.50');
+    await test('with a word about the network that goes off', null, () => /goes off in a minute/.test($('setup-more').textContent));
     await test('the player is one click away', () => $('setup-leave').click(), () => seen('play-screen') && seen('toggle') && !seen('setup'));
     await test('no errors and no blocked requests', null, () => !problems.length);
   }
@@ -101,6 +102,10 @@
     await test('a Wi-Fi that is away opens the normal page', null, () => state && seen('play-screen') && !seen('setup'));
     await test('and says so', null, () => seen('fallback') && /cannot reach Example network/.test($('fallback').textContent));
     await test('with the way to the settings', () => $('fallback').querySelector('a').click(), () => seen('networks') && seen('wifi-title') && !seen('setup'));
+    await test('what somebody else does to the Wi-Fi leaves you where you are', () => {
+      history.replaceState(null, '', location.pathname + location.search);
+      return act('/api/wifi', { do: 'forget' });
+    }, () => !state.wifi.network && !location.hash && !seen('setup'));
     await test('no errors and no blocked requests', null, () => !problems.length);
   }
 
@@ -375,6 +380,9 @@
     await fetch('/__refuse?0');
     await test('a refused setting is said', () => act('/api/settings', { volume: 999 }), () => /does not take this value/.test($('toast').textContent));
 
+    location.hash = '#setup';
+    await test('the setup on the home network speaks of no other network', null, () => document.body.dataset.setup === 'done'
+      && /192\.168\.1\./.test($('setup-address').textContent) && !/goes off|connect this device/.test($('setup').textContent));
     location.hash = '#settings';
     await test('networks, names as plain text', null, () => /<b>guest<\/b>/.test($('networks').textContent));
     await test('join refuses a short password', () => {

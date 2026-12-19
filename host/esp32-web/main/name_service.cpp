@@ -1,6 +1,6 @@
 /*
  * name_service.cpp
- * Description: answers mDNS questions for quantumsid.local, and on the hotspot every DNS question
+ * Description: answers mDNS questions for quantumsid.local, and DNS questions on the hotspot
  * Status: complete, not yet run on hardware
  * Required: ESP-IDF 5.4 (lwip), wifi.h
  *
@@ -205,7 +205,7 @@ void answer_dns(int sock, uint8_t *buf, uint32_t ip)
     sockaddr_in from = {};
     socklen_t from_len = sizeof from;
     const int n = recvfrom(sock, buf, portal::kBufferSize, MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&from), &from_len);
-    const size_t len = n > 0 ? portal::dns_reply(buf, n, ip) : 0;
+    const size_t len = n > 0 ? portal::dns_reply(buf, n, ip, wifi::kHostName) : 0;
     if (len) {
         sendto(sock, buf, len, MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&from), from_len);
     }

@@ -78,6 +78,8 @@ Buffer big_buffer(size_t size) { return Buffer(static_cast<uint8_t *>(heap_caps_
 
 httpd_handle_t g_server = nullptr;
 std::atomic<int> g_pages{0};
+std::atomic<bool> g_answering{false};
+std::atomic<int64_t> g_last_request{0};
 std::atomic<bool> g_push_waiting{false};
 std::atomic<int64_t> g_push_asked{0};
 std::atomic<int64_t> g_restart_at{0};
@@ -357,6 +359,7 @@ void forget_page(Page &p)
 {
     midi::release(sender(p));  // keys it still held would sound for ever
     p = Page();
+    g_last_request = esp_timer_get_time();  // in use until now
     g_pages--;
     if (g_pages == 0) {
         modlink::want_monitor(false);
@@ -1034,8 +1037,12 @@ esp_err_t on_request(httpd_req_t *req)
     }
     Patience &time = patience(httpd_req_to_sockfd(req));
     time.expect(esp_timer_get_time(), req->content_len);
-    const esp_err_t err = answer(req, route);
-    if (err != ESP_OK || !read_leftover(req)) {
+    // What a phone asks by itself to test the network never gets here, so it is no use of the page
+    g_answering = true;
+    const bool done = answer(req, route) == ESP_OK && read_leftover(req);
+    g_last_request = esp_timer_get_time();
+    g_answering = false;
+    if (!done) {
         return ESP_FAIL;
     }
     time.done();
@@ -1113,6 +1120,8 @@ void keep_if_proven()
         esp_ota_mark_app_valid_cancel_rollback();
     }
 }
+
+PageUse use() { return {g_pages, g_answering, g_last_request}; }
 
 bool restart_due()
 {

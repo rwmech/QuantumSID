@@ -44,15 +44,77 @@ size_t question_end(const uint8_t *msg, size_t len)
     return at <= len ? at : 0;
 }
 
+char lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; }
+
 bool same(const char *a, const char *b, size_t len)
 {
     for (size_t i = 0; i < len; i++) {
-        const char c = a[i] >= 'A' && a[i] <= 'Z' ? static_cast<char>(a[i] + 32) : a[i];
-        if (c != b[i]) {
+        if (lower(a[i]) != b[i]) {
             return false;
         }
     }
     return true;
+}
+
+// What can follow the board's own name. No outside site can own these.
+const char *const kEnds[] = {"",          ".local",     ".lan",       ".home",
+                             ".internal", ".home.arpa", ".fritz.box", ".localdomain"};
+
+// The names devices ask for to find out about a network, and that serve nothing else. Where
+// each comes from is in README.md, under "Names the hotspot answers".
+// Left out on purpose, because a PC may want the real one through its other network at the
+// same time: www.google.com, play.googleapis.com, www.gstatic.com, clients3.google.com and
+// www.apple.com. And dns.msftncsi.com: Windows expects one fixed address for it, so ours would
+// be wrong and the right one would claim internet.
+const char *const kProbes[] = {
+    "captive.apple.com",
+    "connectivitycheck.gstatic.com",  // Android, Samsung included
+    "connectivitycheck.android.com",
+    "connectivitycheck.grapheneos.network",
+    "connect.rom.miui.com",
+    "www.msftconnecttest.com",
+    "www.msftncsi.com",
+    "detectportal.firefox.com",
+    "firefox-portal-detection.com",
+    "nmcheck.gnome.org",
+    "networkcheck.kde.org",
+    "connectivity-check.ubuntu.com",
+    "network-test.debian.org",
+};
+
+// True if the name at p is a and b in one, whatever the case. question_end has checked it.
+bool is_name(const uint8_t *p, const char *a, const char *b)
+{
+    const size_t first = strlen(a), all = first + strlen(b);
+    const auto wanted = [&](size_t i) { return i < first ? a[i] : b[i - first]; };
+    size_t at = 0;
+    for (; *p != 0; p += 1 + *p) {
+        if (at > 0 && (at >= all || wanted(at++) != '.')) {
+            return false;
+        }
+        for (size_t i = 1; i <= *p; i++, at++) {
+            // A dot inside a label is not the one between two
+            if (at >= all || p[i] == '.' || lower(static_cast<char>(p[i])) != wanted(at)) {
+                return false;
+            }
+        }
+    }
+    return at == all;
+}
+
+bool is_ours(const uint8_t *name, const char *own_name)
+{
+    for (const char *probe : kProbes) {
+        if (is_name(name, probe, "")) {
+            return true;
+        }
+    }
+    for (const char *end : kEnds) {
+        if (is_name(name, own_name, end)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool is_ipv4(const std::string &s)
@@ -77,7 +139,7 @@ bool is_ipv4(const std::string &s)
 
 }  // namespace
 
-size_t dns_reply(uint8_t *msg, size_t len, uint32_t ip)
+size_t dns_reply(uint8_t *msg, size_t len, uint32_t ip, const char *own_name)
 {
     if (len < kHeader || len > kMaxQuery) {
         return 0;
@@ -87,11 +149,13 @@ size_t dns_reply(uint8_t *msg, size_t len, uint32_t ip)
         return 0;  // an answer, something else than a question, or not exactly one
     }
     const size_t end = question_end(msg, len);
-    if (end == 0 || get16(msg + end - 2) != 1) {
-        return 0;  // damaged, or not about the internet
+    if (end == 0) {
+        return 0;  // damaged
     }
-    const bool address = get16(msg + end - 4) == 1;
-    put16(msg + 2, 0x8400 | (flags & 0x0100));  // an answer, from the one who knows
+    const bool ours = get16(msg + end - 2) == 1 && is_ours(msg + kHeader, own_name);
+    const bool address = ours && get16(msg + end - 4) == 1;
+    // An answer, from the one who knows, or REFUSED: "ask somebody else"
+    put16(msg + 2, (ours ? 0x8400 : 0x8005) | (flags & 0x0100));
     put16(msg + 6, address ? 1 : 0);
     put16(msg + 8, 0);
     put16(msg + 10, 0);
@@ -110,8 +174,6 @@ bool host_ok(const std::string &host, const char *own_name)
 {
     const std::string name = host.substr(0, host.find(':'));
     const size_t own = strlen(own_name);
-    static const char *const kEnds[] = {"",          ".local",     ".lan",       ".home",
-                                        ".internal", ".home.arpa", ".fritz.box", ".localdomain"};
     for (const char *end : kEnds) {
         if (name.size() == own + strlen(end) && same(name.c_str(), own_name, own) &&
             same(name.c_str() + own, end, strlen(end))) {

@@ -817,6 +817,8 @@ class Handler(BaseHTTPRequestHandler):
                     board.tell(board.state_json())
 
             threading.Timer(0.6, found).start()
+        if body["do"] == "forget":
+            board.wifi.update(network="", joined=False, joining=False, hotspot=True, address="", signal=0)
         if body["do"] != "join":
             return
         old = dict(board.wifi)

@@ -53,7 +53,9 @@ To try on real devices: an iPhone, a Samsung, another Android phone, a tablet an
 
 - Does the page open by itself, and does the list of networks fill?
 - Does the page survive the moment the board joins, and can the new address be read?
-- If it does not open: what does the phone say, and is Private DNS set to a fixed provider?
+- If it does not open: what does the phone say, and is Private DNS set to a fixed provider? The board only answers a list of known names, so an unlisted one is another reason.
+- A Windows PC with the internet on another adapter: does it stay online, do web sites open as before, and does the browser open only once?
+- With the router off and a phone left on the board's network, page closed: does the board return to the home Wi-Fi within about 6 minutes of the router coming back?
 
 Then play a tune and a keyboard while a phone joins, and look at "Slowest key" under Settings.
 

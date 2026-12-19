@@ -1781,12 +1781,16 @@ function showWifi() {
 // First setup: #setup shows the Wi-Fi part of the settings alone. The address says it, so
 // that it lasts when a phone closes the page and opens it again.
 let looked = false;
+let opened = false;
 
 function showSetup() {
   const w = state.wifi;
-  // On the hotspot someone may come back while the board is joining, or just has
+  // On the hotspot someone may come back while the board is joining, or just has. Only right
+  // after opening the page: whoever uses it already stays where they are.
   const onHotspot = location.hostname === '192.168.4.1';
-  if (!location.hash && w.hotspot && (!w.network || (onHotspot && (w.joining || w.joined)))) {
+  const opening = !opened;
+  opened = true;
+  if (opening && !location.hash && w.hotspot && (!w.network || (onHotspot && (w.joining || w.joined)))) {
     location.replace('#setup');
     showScreen();
   }
@@ -1803,10 +1807,10 @@ function showSetup() {
   text($('setup-text'), {
     choose: 'Choose your network and type its password. After that, every device on your Wi-Fi can open this page.',
     joining: 'This takes up to 20 seconds. If this page closes, connect this device to ' + w.network + ' and open ' + home + '.',
-    done: 'Now connect this device to ' + w.network + ' and open one of these:',
+    done: w.hotspot ? 'Now connect this device to ' + w.network + ' and open one of these:' : 'Every device on ' + w.network + ' can open this page at:',
   }[step]);
   text($('setup-address'), step === 'done' ? home + '\nhttp://' + w.address : '');
-  text($('setup-more'), step === 'done' ? 'Some phones only find the second one. The network ' + w.hotspotName + ' goes off in a minute, and this page with it.' : '');
+  text($('setup-more'), step === 'done' ? 'Some phones only find the second one.' + (w.hotspot ? ' The network ' + w.hotspotName + ' goes off in a minute, and this page with it.' : '') : '');
   text($('setup-leave'), step === 'done' ? 'Open the player' : 'Go on without Wi-Fi');
 }
 
