@@ -101,10 +101,13 @@ MIDI controllers:
 
 What a tune may cost:
 
-- Each write to the SID, and each read of OSC3 or ENV3, stops the SID at that cycle. One stop costs about as much as a whole sample, so there is a limit: 32 in a row, and then one for every two samples, 22,050 a second at 44.1 kHz.
+- Each write to the SID, and each read of OSC3 or ENV3, stops the SID at that cycle. One stop costs about as much as a whole sample, so there is a limit: 32 in a row, and then 32 for every 64 samples, 22,050 a second at 44.1 kHz.
 - What a tune asks for above that is still done, in order, but at the edge of a sample instead of at its own cycle.
 - Exact to the cycle are: all 25 registers written 16 times a frame, samples at 15.6 kHz together with a play routine, and the demo. The tests check these.
-- Not exact any more: samples above about 22 kHz for longer than a moment, and loops that poll OSC3 or ENV3 without a pause. Such a tune still plays, with up to 23 microseconds of jitter.
+- Not exact any more: more than 22,050 writes a second for longer than a moment, and loops that poll OSC3 or ENV3 without a pause. Such a tune still plays, with up to 23 microseconds of jitter.
+- How fast samples may be depends on the writes each one takes. With one write, as in volume samples, they are exact up to 22 kHz. With three, as in pulse width samples, only up to 7.3 kHz. At 8 kHz 6 percent of their writes are moved, and the error is 28 to 32 dB below the signal. At 11 kHz it is 32 percent.
+- A longer burst does not help there, because the rate is what is too high: with 1024 in a row, 8 kHz still has 5.6 percent moved, and the worst 64 samples cost three times as much.
+- The limit is one number, `kExactPer64Samples` in `c64.h`. Once the load on a board is known it can go up: 35 makes pulse width samples exact at 8 kHz, and 48 at 11 kHz. The most a tune can cost then goes from 1.5 SID clocks a sample to 1.55 or 1.75.
 - Timers cost nothing unless they interrupt or call the play routine. Others are worked out when the tune reads them.
 - A play routine is started once per sample at most.
 

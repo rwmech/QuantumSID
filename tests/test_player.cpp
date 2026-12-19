@@ -597,9 +597,9 @@ TEST(player_cost_has_a_limit) {
       if (!CHECK(begin(file, 1, model))) return;
       const Cost cost = cost_of_running(50000);
       bool ok = CHECK(!cost.ended);
-      ok = CHECK(cost.steps <= 1.501) && ok;
+      ok = CHECK(cost.steps <= 1.001 + C64::kExactPer64Samples / 64.0) && ok;
       ok = CHECK(cost.events <= 3.3) && ok;
-      ok = CHECK(cost.burst <= 64 + 32 + 32) && ok;
+      ok = CHECK(cost.burst <= 64 + C64::kExactPer64Samples + 32) && ok;
       ok = CHECK_EQ(cost.rounded != 0, tune.rounds) && ok;
       if (!ok) {
         printf("    %s: %.2f SID clocks and %.2f events a sample, %u clocks in 64 "
@@ -642,6 +642,37 @@ TEST(player_real_rates_stay_exact) {
   cost = cost_of_running(44784);
   CHECK_NEAR(player.c64().sid_writes() - start, 15639 + 50 * 25, 60);
   CHECK_EQ(cost.rounded, 0);
+}
+
+TEST(player_pulse_width_samples) {
+  // Samples played with the pulse width take three writes each: test bit, width,
+  // pulse. They are exact up to a third of the limit, 7.4 kHz here. Above that
+  // every write still arrives, and the tune does not cost more than the limit.
+  for (int period : {141, 124, 90}) {  // 7.0, 7.9 and 10.9 kHz
+    TuneFile file;
+    file.at(0x1000, {0xA9, 0x80, 0x8D, 0x18, 0x03, 0xA9, 0x10, 0x8D, 0x19, 0x03,
+                     0xA9, period - 1, 0x8D, 0x04, 0xDD, 0xA9, 0x00, 0x8D, 0x05, 0xDD,
+                     0xA9, 0x81, 0x8D, 0x0D, 0xDD, 0xA9, 0x11, 0x8D, 0x0E, 0xDD, 0x60});
+    file.at(0x1040, {0x60});
+    file.at(0x1080, {0x48, 0x8A, 0x48, 0xE6, 0x02, 0xA5, 0x02,
+                     0xA2, 0x49, 0x8E, 0x04, 0xD4, 0x8D, 0x02, 0xD4,
+                     0xA2, 0x41, 0x8E, 0x04, 0xD4,
+                     0xAD, 0x0D, 0xDD, 0x68, 0xAA, 0x68, 0x40});
+    if (!CHECK(begin(file))) return;
+    CHECK(run_cycles(22000));
+    const uint32_t before = player.c64().sid_writes();
+    const int kSamples = 44784;  // a second
+    const Cost cost = cost_of_running(kSamples);
+    const double writes = 3 * 985248.0 / period;
+    const double limit = kSamples * C64::kExactPer64Samples / 64.0;
+    CHECK_NEAR(player.c64().sid_writes() - before, writes, 6);
+    if (writes < limit) {
+      CHECK_EQ(cost.rounded, 0);
+    } else {
+      CHECK_NEAR(cost.rounded, writes - limit, 40);
+    }
+    CHECK(cost.steps <= 1.001 + C64::kExactPer64Samples / 64.0);
+  }
 }
 
 TEST(player_chip_detection) {

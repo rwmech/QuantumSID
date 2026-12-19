@@ -100,7 +100,7 @@ void C64::reset(SidChip *sid, const C64Setup &setup) {
   cycles = target_ = sid_time_ = 0;
   sid_writes_ = 0;
   work_ = Work{};
-  sid_credits_ = kSidBurst * kCreditCost;
+  sid_credits_ = kFullCredit;
   late_count_ = 0;
   irq_line_ = nmi_pending_ = nmi_level_ = play_due_ = false;
 
@@ -457,11 +457,11 @@ void C64::sid_sync(uint32_t when) {
 }
 
 // Every stop in the middle of a sample costs about as much as a whole sample.
-// A burst covers a play routine that writes every register, and one stop for
-// every two samples, 22,000 a second at 44.1 kHz, is more than sample players
-// and fast play routines need. A tune that goes on faster than that gets the
-// accesses it has no credit for at the start of the sample instead. They keep
-// their order.
+// A burst covers a play routine that writes every register, and the rate in
+// kExactPer64Samples covers fast play routines and sample players that write once
+// a sample. A tune that goes on faster than that, such as one that plays samples
+// with three writes each, gets the accesses it has no credit for at the start of
+// the sample instead. They keep their order.
 bool C64::take_credit() {
   if (sid_credits_ < kCreditCost) {
     work_.rounded++;
