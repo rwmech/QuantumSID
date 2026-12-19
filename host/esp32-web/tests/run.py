@@ -26,6 +26,11 @@ FLAGS = ["-std=c++17", "-O1"]
 
 # (test that must fail, file in main/, original text, text with the bug)
 BUGS = [
+    ("wire_counts_everything_that_waits", "timing.h", "free_at_ = std::max(free_at_, now) +", "free_at_ = now +"),
+    ("wire_stays_bounded_in_a_flood", "timing.h", "if (waiting(now) > ahead)", "if (false)"),
+    ("one_byte_now_and_then_is_not_enough", "timing.h", "return now < until_;", "return true;"),
+    ("a_header_that_drips_ends_too", "timing.h", "void arrived(int64_t now) { last_ = now; }", "void arrived(int64_t) {}"),
+    ("normal_requests_have_the_time_they_need", "timing.h", "|| now - last_ > kPause", ""),
     ("stored_order_is_used", "order.h", "std::sort(rank.begin(), rank.end());", ""),
     ("order_with_gaps_and_repeats", "order.h", "uint64_t(1) << 32 | ids[i]", "0"),
     ("order_of_2000_tunes_is_cheap", "order.h", "            from[at] = static_cast<uint16_t>(at);\n            at = next;",

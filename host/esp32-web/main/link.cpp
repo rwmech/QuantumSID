@@ -6,7 +6,9 @@
  *
  * Two kinds of traffic share the wire. Commands wait for their answer, one at a time.
  * Notes are written straight to the driver's buffer by whoever has them and never wait
- * for anything, so the most a note can be held up is the one command frame in front of it.
+ * for anything. The driver must never be full: whoever waits for it holds its lock, and a
+ * key would wait behind that lock. So everything else waits here until the wire is almost
+ * free, and the most a key can find in front of it is one command and six notes.
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -27,6 +29,7 @@
 #include "qsid_frame.h"
 #include "qsid_instrument.h"
 #include "sound.h"
+#include "timing.h"
 
 static_assert(kModuleBaud == qsid::kUartBaud, "board.h and the protocol disagree");
 
@@ -37,6 +40,9 @@ const char *TAG = "link";
 
 constexpr int kUartBuffer = 4096;
 constexpr int64_t kByteUs = 10000000LL / kModuleBaud;  // start bit, 8 data bits, stop bit
+constexpr size_t kCanWaitAhead = 64;  // bytes on the wire in front of whatever can wait
+constexpr size_t kKeyAhead = 600;     // 6 ms. A note of 10 bytes takes 40 in the driver's buffer
+constexpr size_t kKeyUpAhead = 800;   // a lost note is better than one that stays
 constexpr uint8_t kMonitorHz = 25;
 constexpr int kHelloMs = 500;
 constexpr int kHelloAgainMs = 5000;  // to a module that answers but does not match
@@ -64,35 +70,35 @@ Status g_status = {};
 Stats g_stats = {};
 uint8_t g_monitor[qsid::kMonitorSize];
 bool g_monitor_new = false;
-int64_t g_wire_free_at = 0;
+Wire g_wire(kByteUs);
 
 std::atomic<bool> g_want_monitor{false};
 std::atomic<bool> g_module_started{false};
 
+bool take_wire(size_t n, size_t ahead, int64_t &done)
+{
+    portENTER_CRITICAL(&g_mux);
+    const bool ok = g_wire.take(esp_timer_get_time(), n, ahead, done);
+    portEXIT_CRITICAL(&g_mux);
+    return ok;
+}
+
 // Returns the time its last bit leaves, or 0 if it was not sent.
-int64_t send_frame(uint8_t type, uint8_t seq, const uint8_t *payload, size_t len, bool may_wait)
+int64_t send_frame(uint8_t type, uint8_t seq, const uint8_t *payload, size_t len, size_t ahead, bool may_wait)
 {
     uint8_t out[qsid::kMaxEncodedFrame];
     const size_t n = qsid::encode_frame(type, seq, payload, len, out, sizeof out);
     if (n == 0) {
         return 0;
     }
-    if (!may_wait) {
-        size_t room = 0;
-        uart_get_tx_buffer_free_size(kModuleUart, &room);
-        if (room < n + 64) {
+    int64_t done = 0;
+    while (!take_wire(n, ahead, done)) {
+        if (!may_wait) {
             return 0;
         }
+        vTaskDelay(1);
     }
-    if (uart_write_bytes(kModuleUart, out, n) != static_cast<int>(n)) {
-        return 0;
-    }
-    const int64_t now = esp_timer_get_time();
-    portENTER_CRITICAL(&g_mux);
-    g_wire_free_at = std::max(g_wire_free_at, now) + static_cast<int64_t>(n) * kByteUs;
-    const int64_t done = g_wire_free_at;
-    portEXIT_CRITICAL(&g_mux);
-    return done;
+    return uart_write_bytes(kModuleUart, out, n) == static_cast<int>(n) ? done : 0;
 }
 
 // Sends a command and waits for the answer with the same number. A retry keeps the
@@ -108,7 +114,7 @@ int exchange(uint8_t type, const void *payload, size_t len, uint8_t want, uint8_
         g_reply.active = true;
         g_reply.seq = g_seq;
         portEXIT_CRITICAL(&g_mux);
-        send_frame(type, g_seq, static_cast<const uint8_t *>(payload), len, true);
+        send_frame(type, g_seq, static_cast<const uint8_t *>(payload), len, kCanWaitAhead, true);
         if (xSemaphoreTake(g_reply_ready, pdMS_TO_TICKS(qsid::kHostTimeoutMs)) == pdTRUE) {
             // active is off again, so the receive task leaves the reply alone
             if (g_reply.type == qsid::MSG_ACK && g_reply.len == 1) {
@@ -366,7 +372,7 @@ void link_task(void *)
         if (greet) {
             greet = false;
             // It may still hold notes from before this board restarted
-            send_frame(qsid::CMD_PANIC, 0, nullptr, 0, true);
+            send_frame(qsid::CMD_PANIC, 0, nullptr, 0, kCanWaitAhead, true);
             sound::push_all();
         }
         if (g_want_monitor != monitor_on) {
@@ -397,13 +403,16 @@ void start()
     xTaskCreatePinnedToCore(receive_task, "link_rx", 4096, nullptr, kPrioLinkRx, nullptr, kCoreMidi);
 }
 
-void midi(uint8_t status, uint8_t data1, uint8_t data2, int64_t t0)
+void midi(uint8_t status, uint8_t data1, uint8_t data2, int64_t t0, Hurry hurry)
 {
     if (!ready()) {
         return;
     }
     const uint8_t payload[4] = {0, status, data1, data2};  // SID 0
-    const int64_t done = send_frame(qsid::CMD_MIDI, 0, payload, sizeof payload, false);
+    const bool can_wait = hurry == Hurry::CanWait;
+    const bool key_up = (status & 0xf0) == 0x80;
+    const size_t ahead = can_wait ? kCanWaitAhead : key_up ? kKeyUpAhead : kKeyAhead;
+    const int64_t done = send_frame(qsid::CMD_MIDI, 0, payload, sizeof payload, ahead, can_wait);
     if (done && t0) {
         const uint32_t took = static_cast<uint32_t>(done - t0);
         portENTER_CRITICAL(&g_mux);
@@ -415,7 +424,7 @@ void midi(uint8_t status, uint8_t data1, uint8_t data2, int64_t t0)
 void panic()
 {
     if (ready()) {
-        send_frame(qsid::CMD_PANIC, 0, nullptr, 0, false);
+        send_frame(qsid::CMD_PANIC, 0, nullptr, 0, kKeyUpAhead, false);
     }
 }
 
