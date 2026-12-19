@@ -54,6 +54,7 @@ Who owns the SID:
 - A reset also sets the oscillators to a fixed phase, which a real SID does not do. The same tune then gives the same samples every time.
 - Start, stop, pause and a key that stops a tune do not click: the step between the old and the new sound is taken out and faded over a few milliseconds.
 - RAW marks the SID as used, and the next note starts from a clean one.
+- A voice of a real 6581 has a DC offset. When a note takes it into the filter or out of it, the output jumps by a sixth of its range. Tunes and RAW have that thump, the keyboard does not. The rest of the 6581's sound is the same with and without: the difference is more than 100 dB down.
 - The chip is the CONFIG choice if there is one. Otherwise the keyboard uses the 8580, and a tune uses the 8580 only if its header asks for that chip alone.
 
 Envelopes:
@@ -116,4 +117,4 @@ python3 engine/tools/make_demo.py
 ## Known limits
 
 - Waveforms are sampled once per audio sample, without a filter before it. High notes of the saw and pulse have aliases, as in other small SID projects.
-- The high pass output is too strong above about 4 kHz, see [third_party/resid16](../third_party/resid16/README.md).
+- With the cutoff above 12 kHz, which only some 6581 curves reach, the band pass output is up to 8 dB too weak. Up to there the filter is within 2.6 dB of an ideal one, see [third_party/resid16](../third_party/resid16/README.md).

@@ -33,6 +33,16 @@ class SidChip {
   void set_model(uint8_t model);  // CHIP_6581 or CHIP_8580, keeps registers
   uint8_t model() const { return model_; }
   void set_curve(uint8_t curve);  // 6581 filter curve, 0 to 19
+  // A 6581 voice has a DC offset that it takes along when it goes into or out of
+  // the filter, or when the filter mode changes, which is heard as a thump. The
+  // rest of its sound does not depend on it. True at first, as on the real chip.
+  void set_voice_offset(bool on);
+  // Makes one voice softer, 0 to kFullGain, which a real SID cannot do. Full
+  // gain leaves every sample as it is, and reset() goes back to it. A change
+  // while the voice sounds clicks, unless it comes in small steps.
+  static constexpr int kFullGain = 1 << VOICE_GAIN_BITS;
+  void set_voice_gain(int voice, int gain) { sid_.setVoiceGain(voice, gain); }
+  int voice_gain(int voice) const { return sid_.voiceGain(voice); }
   void set_digi_boost(bool on);   // only matters on the 8580
   void set_mute(uint8_t voices);  // bit mask, bit 0 is voice 1
 
@@ -62,6 +72,7 @@ class SidChip {
   uint8_t regs_[kSidRegisters] = {};
   uint8_t model_ = CHIP_8580;
   uint8_t mute_ = 0;
+  bool voice_offset_ = false;
   bool digi_boost_ = false;
 };
 

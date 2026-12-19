@@ -17,6 +17,9 @@
 //  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 //  ---------------------------------------------------------------------------
 
+// Changed for QuantumSID by Robert Mech, 2026-12-19: a gain for each voice, and the DC offset has a name.
+// Each change is marked QuantumSID, see README.md.
+
 // please note that modifications have been made to this source code 
 // for the use in the SIDKick pico firmware!
 
@@ -27,6 +30,13 @@
 #include "wave.h"
 #include "envelope.h"
 
+// QuantumSID: the DC offset of a 6581's voice, see voice.cc.
+const sound_sample VOICE_OFFSET_6581 = 0x800 * 0xff;
+
+// QuantumSID: the gain of a voice that a real SID does not have, as a power of
+// two. At full gain every sample is the same as without it. The largest product,
+// 3199 * 255 * 2048, just fits 32 bits.
+const int VOICE_GAIN_BITS = 11;
 class Voice
 {
 public:
@@ -53,6 +63,8 @@ protected:
   // Multiplying D/A DC offset.
   sound_sample voice_DC;
 
+  // QuantumSID: 0 to 1 << VOICE_GAIN_BITS.
+  sound_sample gain;
 int freezedEnvelope;
 
 friend class SID16;
@@ -108,7 +120,8 @@ int Voice::output()
 		freezedEnvelope = envelope.output();
 
 	// Multiply oscillator output with envelope output.
-	return ( wave.output() - wave_zero ) * envelope.output() + voice_DC;
+	// QuantumSID: times the gain, which is 1 for everything but soft notes.
+	return ( ( wave.output() - wave_zero ) * envelope.output() * gain >> VOICE_GAIN_BITS ) + voice_DC;
 }
 
 RESID_INLINE

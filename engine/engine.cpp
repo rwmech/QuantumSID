@@ -145,6 +145,9 @@ void take_chips(Mode mode) {
   g.mode = mode;
   for (SidChip &chip : chips) {
     chip.set_mute(mode == MODE_KEYBOARD ? 0 : g.mute);
+    // Tunes get the 6581 as it is, thumps included. The keyboard does not, since
+    // there every other note can go into the filter or out of it.
+    chip.set_voice_offset(mode != MODE_KEYBOARD);
     chip.set_model(wanted_model());
     chip.reset(15);
   }
@@ -327,6 +330,10 @@ Result raw(const uint8_t *p, size_t len) {
     if (p[i] >= kSidRegisters) return RES_BAD_VALUE;
   }
   for (size_t i = 1; i < len; i += 2) chips[p[0]].write(p[i], p[i + 1]);
+  // Whoever writes registers wants the chip as it is, like a tune.
+  if (!g.raw_used) {
+    for (SidChip &chip : chips) chip.set_voice_offset(true);
+  }
   g.raw_used = true;
   return RES_OK;
 }

@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <algorithm>
 #include <initializer_list>
 #include <vector>
 
@@ -163,6 +164,11 @@ int peak(const Sound &sound) {
   int top = 0;
   for (int16_t s : sound) top = abs(int(s)) > top ? abs(int(s)) : top;
   return top;
+}
+// How far the output moves. A constant level, which cannot be heard, is 0.
+int swing(const Sound &sound) {
+  const auto ends = std::minmax_element(sound.begin(), sound.end());
+  return *ends.second - *ends.first;
 }
 int biggest_step(const Sound &sound) {
   int top = 0;
@@ -354,6 +360,84 @@ TEST(engine_presets_are_heard) {
     render(60);
     CHECK_EQ(engine::state(), STATE_IDLE);
   }
+}
+
+TEST(engine_6581_notes_do_not_thump) {
+  // Each voice of a 6581 has a DC offset, and taking one into the filter or out
+  // of it moves the output by a sixth of the range. A slow attack shows it best:
+  // nothing else can be heard yet.
+  boot();
+  config(CFG_CHIP_MODEL, CHIP_6581);
+  config(CFG_VOLUME, 255);
+  render(300);
+  for (uint8_t mode : {FILTER_LOW, FILTER_BAND, FILTER_HIGH}) {
+    Instrument filtered = steady(WAVE_TRIANGLE);
+    filtered.mode = MODE_STACK3;
+    filtered.filter_mode = mode;
+    filtered.cutoff = 1000;
+    filtered.resonance = 15;
+    for (Oscillator &osc : filtered.osc) {
+      osc = filtered.osc[0];
+      osc.attack = 12;  // 1 s
+      osc.filter = 1;
+    }
+    Instrument open = filtered;
+    for (Oscillator &osc : open.osc) osc.filter = 0;
+    Instrument other = filtered;
+    other.filter_mode = FILTER_LOW;
+    write_instrument(0, filtered);
+    write_instrument(1, open);
+    write_instrument(2, other);
+    for (int slot : {0, 1, 0, 2, 1, 2, 0}) {
+      midi(0xC0, slot, 0);
+      down(48);
+      CHECK(swing(render(8)) < 600);
+      midi(0xB0, 120, 0);
+      render(300);
+      CHECK(swing(render(20)) < 5);
+    }
+  }
+
+  // Choosing the chip moves the output by the 6581's mixer offset, about 600,
+  // and not by three voices.
+  config(CFG_CHIP_MODEL, CHIP_8580);
+  render(100);
+  config(CFG_CHIP_MODEL, CHIP_6581);
+  CHECK(swing(render(100)) < 1000);
+
+  // RAW gets the real chip. The change to it is not heard, not even while a
+  // note sounds through the filter, but what it writes thumps.
+  Instrument held = steady(WAVE_TRIANGLE);
+  held.filter_mode = FILTER_LOW;
+  held.cutoff = 1500;
+  held.osc[0].filter = 1;
+  write_instrument(0, held);
+  midi(0xC0, 0, 0);
+  down(60);
+  render(500);
+  const int before = swing(render(50));
+  CHECK_EQ(send(CMD_RAW, {0, 2, 0}), RES_OK);
+  CHECK_NEAR(swing(render(50)), before, before / 50);
+  send(CMD_PANIC);
+  render(100);
+  CHECK_EQ(send(CMD_RAW, {0, 2, 0}), RES_OK);
+  CHECK(swing(render(50)) < 5);
+  CHECK_EQ(send(CMD_RAW, {0, 0x16, 0x80, 0x18, 0x1F}), RES_OK);
+  render(300);
+  CHECK_EQ(send(CMD_RAW, {0, 0x17, 1}), RES_OK);
+  CHECK(swing(render(8)) > 4000);
+
+  // And so does a tune: $D418 = $1F, $D416 = $80, and then $D417 = 1 in the
+  // twentieth frame.
+  TuneFile file;
+  file.clock_and_model(1, 1);
+  file.at(0x1000, {0xA9, 0x1F, 0x8D, 0x18, 0xD4, 0xA9, 0x80, 0x8D, 0x16, 0xD4, 0x60});
+  file.at(0x1040, {0xE6, 0x02, 0xA5, 0x02, 0xC9, 0x14, 0xD0, 0x05, 0xA9, 0x01, 0x8D,
+                   0x17, 0xD4, 0x60});
+  CHECK_EQ(upload(file), RES_OK);
+  send(CMD_PLAY, {0});
+  render(300);
+  CHECK(swing(render(200)) > 4000);
 }
 
 TEST(engine_volume) {

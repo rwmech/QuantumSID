@@ -17,6 +17,9 @@
 //  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 //  ---------------------------------------------------------------------------
 
+// Changed for QuantumSID by Robert Mech, 2026-12-19: resampling removed, functions for the keyboard synth added.
+// Each change is marked QuantumSID, see README.md.
+
 // please note that modifications have been made to this source code 
 // for the use in the SIDKick pico firmware!
 
@@ -151,10 +154,37 @@ void SID16::startFresh()
   }
 }
 
+void SID16::setVoiceOffset(bool on, bool move)
+{
+  const sound_sample before = filter.output();
+  for (int i = 0; i < 3; i++) {
+    const sound_sample offset =
+      on && filter.chipModel == MOS6581 ? VOICE_OFFSET_6581 : 0;
+    const sound_sample change = (offset - voice[i].voice_DC) >> 7;
+    voice[i].voice_DC = offset;
+    if (!move) {
+      continue;
+    }
+    if (filter.filt & (1 << i)) {
+      // Vhp = Vbp/Q - Vlp - Vi stays as it is.
+      filter.Vlp -= change;
+      filter.Vi_1 += change;
+      filter.Vi_2 += change;
+    }
+    else if (i != 2 || !filter.voice3off) {
+      filter.Vnf += change;
+    }
+  }
+  const sound_sample moved = filter.output() - before;
+  extfilt.Vlp += moved;
+  extfilt.Vhp += moved;
+}
+
 void SID16::settleOutput()
 {
   filter.Vhp = filter.Vbp = filter.Vlp = 0;
   clock(1);
+  filter.Vi_2 = filter.Vi_1;
   extfilt.Vlp = extfilt.Vhp = filter.output();
   extfilt.Vo = 0;
 }
