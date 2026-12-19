@@ -32,6 +32,7 @@ This is a plain summary, not legal advice. The license text in `LICENSE` is what
 - `quantumsid.lbr` part library used by both
 - `quantumsid_v0_1_jlc_bom.csv` JLCPCB assembly BOM (SMD parts only)
 - `quantumsid_v0_1_schematic.png` and `quantumsid_v0_1_preview.png` rendered previews
+- `test_module/` jumper wiring for the test module, drawn by `tools/gen_test_wiring.py`
 - `tools/gen_quantumsid.py` generator for all of the above, the editable source of the design
 - `tools/sch_preview.py` and `tools/preview.py` render the previews
 

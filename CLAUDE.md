@@ -40,6 +40,8 @@ Only after these does the full device design get carved out.
 - 2026-12-19: Repo shell created: README, this file, folder layout, licenses, hardware v0.1 files.
 - 2026-12-19: Code is GPL-3.0-or-later (SPDX `GPL-3.0-or-later`), chosen over GPL-3.0-only.
 - 2026-12-19: Work is split: first steps are the breadboard test module (Zero plus amp breakout); the full device design is not carved out yet and the v0.1 board is a draft.
+- 2026-12-19: Test module gains an ESP32-S3 N16R8 dev board as host (web player, USB MIDI). Link is UART plus BUSY, because I2C needs pull-up resistors and this build has none: Zero GP0 to ESP32 16, GP1 to 17, GP2 to 18. Diagram in hardware/test_module/.
+- 2026-12-19: On the test module each board has its own USB supply and there is no 5V wire between them, since D1 is not fitted.
 
 ## Hardware v0.1 draft board (see hardware/README.md)
 
@@ -75,7 +77,8 @@ The board files are generated: edit `hardware/tools/gen_quantumsid.py`, run it, 
 
 ## Open items and unverified facts
 
-- Verify with a meter that the RP2350-Zero 5V pin is USB VBUS before powering the amp from it (not confirmed from the vendor schematic).
+- RP2350-Zero 5V pin is USB VBUS: confirmed from Waveshare's schematic 2026-12-19 (genuine board; clones not checked).
+- Flash size: Waveshare's schematic shows a W25Q16 (2 MB), this file says 4 MB. Read the real chip before sizing the tune storage; assume 2 MB until then.
 - Check the clone amp breakout pin order (assumed LRC, BCLK, DIN, GAIN, SD, GND, VIN from the top) and its outline (drawn at Adafruit's 17.8 x 19.4 mm).
 - Check the RP2350-Zero clone pinout against Waveshare's before ordering boards.
 - Board is not routed yet: autoroute or hand-route in Fusion, then DRC against JLCPCB 2-layer rules.

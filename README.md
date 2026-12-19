@@ -21,6 +21,8 @@ Wiring, five jumpers:
 - Amp GAIN and SD left unconnected (9 dB, mono)
 - Speaker on the amp's screw terminal
 
+To drive it from an ESP32-S3 (web player and USB MIDI keyboard), follow the full jumper diagram in `hardware/test_module/README.md`.
+
 Goals for the test module, in order: a clean test tone over I2S, then the emulated SID making sound, then a .sid tune playing from flash, then commands from a host over I2C or UART.
 
 ## The full device (not carved out yet)
