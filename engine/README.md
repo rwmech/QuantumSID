@@ -38,6 +38,8 @@ Not measured on a board yet. The limit is 4 ms for one call to `command()` or `r
 
 - The slowest preset with three voices: 1.5 for each sample.
 - The first samples of a tune, while the C64 memory is built: 0.2.
+- A tune whose play routine never ends but leaves the SID alone: 1.3 to 1.6. That is the 6502 at full speed.
+- A tune that does nothing but hit the SID in a loop: 1.7 to 2.0. No tune found costs more.
 - The slowest command, a full TUNE_DATA piece: 17. Then a new 6581 curve, 11, and a full RAW batch, 9. The others: 4 or less.
 
 At 48 kHz one sample is 21 microseconds, so if rendering keeps up at all, every command should stay under half a millisecond. Time both calls on the board to be sure: flash reads may change the picture.
@@ -90,7 +92,15 @@ MIDI controllers:
 - Not emulated: the time of day clock, the colour RAM, the character ROM, sprites, and the cycles the video chip steals.
 - Only the first SID of a 2SID or 3SID tune is heard. Writes to the others go nowhere.
 - A tune ends with EVENT 2 if the CPU reaches a BRK that the tune does not handle or an opcode that stops it, or if a play routine runs for 3 seconds without a write to the SID. An init routine may take as long as it likes, since some unpack for seconds.
-- The C64 runs a fixed number of cycles per sample, so the cost of a block does not depend on what a tune does.
+
+What a tune may cost:
+
+- Each write to the SID, and each read of OSC3 or ENV3, stops the SID at that cycle. One stop costs about as much as a whole sample, so there is a limit: 32 in a row, and then one for every two samples, 22,050 a second at 44.1 kHz.
+- What a tune asks for above that is still done, in order, but at the edge of a sample instead of at its own cycle.
+- Exact to the cycle are: all 25 registers written 16 times a frame, samples at 15.6 kHz together with a play routine, and the demo. The tests check these.
+- Not exact any more: samples above about 22 kHz for longer than a moment, and loops that poll OSC3 or ENV3 without a pause. Such a tune still plays, with up to 23 microseconds of jitter.
+- Timers cost nothing unless they interrupt or call the play routine. Others are worked out when the tune reads them.
+- A play routine is started once per sample at most.
 
 ## The demo tune
 

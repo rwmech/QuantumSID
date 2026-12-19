@@ -11,6 +11,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <initializer_list>
+
 #include "player.h"
 #include "synth.h"
 #include "test.h"
@@ -297,9 +299,12 @@ TEST(player_call_rates) {
   CHECK(run_cycles(kSeconds * kNtscClock));
   CHECK_NEAR(ram16(2), 59.83 * kSeconds, 1.1);
 
-  // CIA timing without setting the timer: the KERNAL's 60 Hz.
-  file.clock_and_model(1, 0);
+  // CIA timing without setting the timer: the KERNAL's 60 Hz, on both.
   file.cia();
+  if (!CHECK(begin(file))) return;
+  CHECK(run_cycles(kSeconds * kNtscClock));
+  CHECK_NEAR(ram16(2), 60.0 * kSeconds, 1.1);
+  file.clock_and_model(1, 0);
   if (!CHECK(begin(file))) return;
   CHECK(run_cycles(kSeconds * kPalClock));
   CHECK_NEAR(ram16(2), 59.99 * kSeconds, 1.1);
@@ -389,6 +394,189 @@ TEST(player_chained_timers) {
   if (!CHECK(begin(file))) return;
   CHECK(run_cycles(kPalClock));
   CHECK_NEAR(ram16(2), 98.5, 1.6);
+}
+
+TEST(player_chained_timer_follows_a_new_latch) {
+  // Timer A starts with a period of 5000 cycles, and timer B waits for its
+  // second run. Before the first is over, A gets a period of 100. B then
+  // interrupts after 5100 cycles, not after 10000. The init routine stays in a
+  // loop, because its end would bring the timers up to date anyway.
+  TuneFile file;
+  file.play(0);
+  file.cia();
+  file.at(0x1000, {0x78, 0xA9, 0x50, 0x8D, 0x14, 0x03, 0xA9, 0x10, 0x8D, 0x15, 0x03,
+                   0xA9, 0x87, 0x8D, 0x04, 0xDC, 0xA9, 0x13, 0x8D, 0x05, 0xDC,
+                   0xA9, 0x01, 0x8D, 0x06, 0xDC, 0xA9, 0x00, 0x8D, 0x07, 0xDC,
+                   0xA9, 0x7F, 0x8D, 0x0D, 0xDC, 0xA9, 0x82, 0x8D, 0x0D, 0xDC,
+                   0xA9, 0x11, 0x8D, 0x0E, 0xDC, 0xA9, 0x51, 0x8D, 0x0F, 0xDC,
+                   0xA9, 0x63, 0x8D, 0x04, 0xDC, 0xA9, 0x00, 0x8D, 0x05, 0xDC,
+                   0x58, 0x4C, 0x3E, 0x10});
+  file.at(0x1050, {0xA5, 0x02, 0xD0, 0x05,        // only the first time:
+                   0xAD, 0x12, 0xD0, 0x85, 0x02,  // the raster line at $02
+                   0x4C, 0x31, 0xEA});
+  if (!CHECK(begin(file))) return;
+  CHECK(run_cycles(18000));
+  CHECK_NEAR(ram(0x02), 5200 / 63.0, 3);
+}
+
+TEST(player_one_shot_timer) {
+  // Timer A of CIA 1 in one-shot mode interrupts once, stops, and shows its
+  // latch again.
+  TuneFile file;
+  file.play(0);
+  file.cia();
+  file.at(0x1000, {0x78, 0xA9, 0x40, 0x8D, 0x14, 0x03, 0xA9, 0x10, 0x8D, 0x15, 0x03,
+                   0xA9, 0x34, 0x8D, 0x04, 0xDC, 0xA9, 0x12, 0x8D, 0x05, 0xDC,
+                   0xA9, 0x19, 0x8D, 0x0E, 0xDC, 0x58, 0x60});
+  file.at(0x1040, {0xE6, 0x02, 0xAD, 0x0E, 0xDC, 0x85, 0x03, 0xAD, 0x04, 0xDC,
+                   0x85, 0x04, 0xAD, 0x05, 0xDC, 0x85, 0x05, 0x4C, 0x31, 0xEA});
+  if (!CHECK(begin(file))) return;
+  CHECK(run_cycles(0x1000));
+  CHECK_EQ(ram(0x02), 0);
+  CHECK(run_cycles(kPalClock));
+  CHECK_EQ(ram(0x02), 1);
+  CHECK_EQ(ram(0x03) & 1, 0);
+  CHECK_EQ(ram16(0x04), 0x1234);
+}
+
+TEST(player_rsid_raster_line) {
+  // An RSID that switches the raster interrupt on without setting a line gets
+  // it on line 311, where the KERNAL leaves it.
+  TuneFile file(true);
+  file.at(0x1000, {0x78, 0xA9, 0x40, 0x8D, 0x14, 0x03, 0xA9, 0x10, 0x8D, 0x15, 0x03,
+                   0xA9, 0x7F, 0x8D, 0x0D, 0xDC, 0xA9, 0x01, 0x8D, 0x1A, 0xD0,
+                   0x58, 0x60});
+  file.at(0x1040, {0xAD, 0x12, 0xD0, 0xAE, 0x11, 0xD0, 0x85, 0x02, 0x86, 0x03,
+                   0xEE, 0x19, 0xD0, 0xE6, 0x04, 0x4C, 0x31, 0xEA});
+  if (!CHECK(begin(file))) return;
+  CHECK(run_cycles(kPalClock));
+  CHECK_NEAR(ram(0x04), 50, 1.5);
+  CHECK_EQ(ram(0x02), 311 & 0xFF);
+  CHECK_EQ(ram(0x03) & 0x80, 0x80);
+}
+
+namespace {
+
+// Runs a tune and gives its cost per sample, as work and not as time: what one
+// sample costs is mostly the number of times the SID is clocked.
+struct Cost {
+  double steps;    // SID clocks a sample
+  double events;   // timer and raster updates a sample
+  unsigned burst;  // most SID clocks in 64 samples
+  uint32_t rounded;
+  bool ended;
+};
+Cost cost_of_running(int samples) {
+  player.run(22);  // init starts here, and the counters with it
+  C64::Work start = player.c64().work();
+  C64::Work last = start;
+  Cost cost = {};
+  for (int i = 1; i <= samples && !cost.ended; i++) {
+    cost.ended = !player.run(22);
+    if (i % 64 != 0) continue;
+    const C64::Work now = player.c64().work();
+    const unsigned steps = now.sid_steps - last.sid_steps;
+    if (steps > cost.burst) cost.burst = steps;
+    last = now;
+  }
+  const C64::Work end = player.c64().work();
+  cost.steps = double(end.sid_steps - start.sid_steps) / samples;
+  cost.events = double(end.events - start.events) / samples;
+  cost.rounded = end.rounded - start.rounded;
+  return cost;
+}
+
+}  // namespace
+
+TEST(player_cost_has_a_limit) {
+  // Tunes made to cost as much as they can. Without limits these took up to 2.9
+  // SID clocks and 20 events for each sample.
+  const std::initializer_list<int> all_timers_at_zero = {
+      0xA9, 0x00, 0x8D, 0x04, 0xDC, 0x8D, 0x05, 0xDC, 0x8D, 0x06, 0xDC, 0x8D, 0x07, 0xDC,
+      0x8D, 0x04, 0xDD, 0x8D, 0x05, 0xDD, 0x8D, 0x06, 0xDD, 0x8D, 0x07, 0xDD,
+      0xA9, 0x11, 0x8D, 0x0E, 0xDC, 0x8D, 0x0F, 0xDC, 0x8D, 0x0E, 0xDD, 0x8D, 0x0F, 0xDD,
+      0x60};
+  const std::initializer_list<int> just_return = {0x60};
+  const struct {
+    const char *name;
+    std::initializer_list<int> init;
+    std::initializer_list<int> play;
+    bool own;    // play address 0
+    bool cia;
+    bool rounds; // asks for more than it gets
+  } tunes[] = {
+      {"timers at 0, idle", all_timers_at_zero, just_return, true, true, false},
+      {"timers at 0, play returns", all_timers_at_zero, just_return, false, true, false},
+      {"timers at 0, SID loop", all_timers_at_zero,
+       {0xAD, 0x1B, 0xD4, 0x8D, 0x18, 0xD4, 0x4C, 0x80, 0x10}, false, true, true},
+      {"STA $D418", just_return, {0x8D, 0x18, 0xD4, 0x4C, 0x80, 0x10}, false, false, true},
+      {"LDA $D41B", just_return,
+       {0xAD, 0x1B, 0xD4, 0xEE, 0x18, 0x04, 0xAD, 0x1B, 0xD4, 0xAD, 0x1B, 0xD4, 0xAD, 0x1B,
+        0xD4, 0x8D, 0x00, 0xD4, 0x4C, 0x80, 0x10}, false, false, true},
+      {"DEC $D416", just_return, {0xCE, 0x16, 0xD4, 0x4C, 0x80, 0x10}, false, false, true},
+      {"LDA $DC0D", just_return,
+       {0xAD, 0x0D, 0xDC, 0xAD, 0x0D, 0xDC, 0xAD, 0x0D, 0xDC, 0xEE, 0x00, 0xD4, 0x4C, 0x80,
+        0x10}, false, false, true},
+      // An NMI for every run of a timer with a period of 1.
+      {"NMI storm", {0xA9, 0x80, 0x8D, 0x18, 0x03, 0xA9, 0x10, 0x8D, 0x19, 0x03, 0xA9, 0x00,
+                     0x8D, 0x04, 0xDD, 0x8D, 0x05, 0xDD, 0xA9, 0x81, 0x8D, 0x0D, 0xDD, 0xA9,
+                     0x11, 0x8D, 0x0E, 0xDD, 0x60},
+       {0x2C, 0x0D, 0xDD, 0x40}, true, true, false},
+  };
+  for (const auto &tune : tunes) {
+    for (uint8_t model : {CHIP_6581, CHIP_8580}) {
+      TuneFile file;
+      file.at(0x1000, tune.init).at(0x1080, tune.play);
+      file.play(tune.own ? 0 : 0x1080);
+      if (tune.cia) file.cia();
+      if (!CHECK(begin(file, 1, model))) return;
+      const Cost cost = cost_of_running(50000);
+      bool ok = CHECK(!cost.ended);
+      ok = CHECK(cost.steps <= 1.501) && ok;
+      ok = CHECK(cost.events <= 3.3) && ok;
+      ok = CHECK(cost.burst <= 64 + 32 + 32) && ok;
+      ok = CHECK_EQ(cost.rounded != 0, tune.rounds) && ok;
+      if (!ok) {
+        printf("    %s: %.2f SID clocks and %.2f events a sample, %u clocks in 64 "
+               "samples, %u rounded\n",
+               tune.name, cost.steps, cost.events, cost.burst, unsigned(cost.rounded));
+      }
+    }
+  }
+}
+
+TEST(player_real_rates_stay_exact) {
+  // What real tunes do must stay inside the limit, to the cycle.
+  // A play routine that writes all 25 registers as fast as the CPU can:
+  // LDX #24, LDA $1100,X, STA $D400,X, DEX, BPL, RTS.
+  const std::initializer_list<int> dump = {0xA2, 0x18, 0xBD, 0x00, 0x11, 0x9D, 0x00, 0xD4,
+                                           0xCA, 0x10, 0xF7, 0x60};
+  // 16 calls a frame.
+  TuneFile fast;
+  fast.cia();
+  fast.at(0x1000, {0xA9, 0xCB, 0x8D, 0x04, 0xDC, 0xA9, 0x04, 0x8D, 0x05, 0xDC, 0x60});
+  fast.at(0x1040, dump).at(0x1118, {0x0F});
+  if (!CHECK(begin(fast))) return;
+  CHECK(run_cycles(22000));
+  const uint32_t before = player.c64().sid_writes();
+  Cost cost = cost_of_running(44784);  // a second
+  CHECK_NEAR(player.c64().sid_writes() - before, 802 * 25, 100);
+  CHECK_EQ(cost.rounded, 0);
+
+  // Samples at 15.6 kHz, one for each raster line, with a play routine as well.
+  TuneFile samples;
+  samples.at(0x1000, {0xA9, 0x80, 0x8D, 0x18, 0x03, 0xA9, 0x10, 0x8D, 0x19, 0x03,
+                      0xA9, 0x3E, 0x8D, 0x04, 0xDD, 0xA9, 0x00, 0x8D, 0x05, 0xDD,
+                      0xA9, 0x81, 0x8D, 0x0D, 0xDD, 0xA9, 0x11, 0x8D, 0x0E, 0xDD, 0x60});
+  samples.at(0x1040, dump).at(0x1118, {0x0F});
+  samples.at(0x1080, {0x48, 0xE6, 0x02, 0xA5, 0x02, 0x29, 0x0F, 0x8D, 0x18, 0xD4,
+                      0xAD, 0x0D, 0xDD, 0x68, 0x40});
+  if (!CHECK(begin(samples))) return;
+  CHECK(run_cycles(22000));
+  const uint32_t start = player.c64().sid_writes();
+  cost = cost_of_running(44784);
+  CHECK_NEAR(player.c64().sid_writes() - start, 15639 + 50 * 25, 60);
+  CHECK_EQ(cost.rounded, 0);
 }
 
 TEST(player_chip_detection) {

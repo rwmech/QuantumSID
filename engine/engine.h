@@ -24,11 +24,15 @@
 // Memory: all state is static. Nothing here uses the heap or a large stack.
 //
 // Time: after init() no call does a long job in one go. command() is designed
-// to stay under 1 ms on a 150 MHz Cortex-M33, and render() costs about the same
-// per sample whatever happens, with no long first block. The slow jobs are cut
-// up: the file CRC runs as TUNE_DATA arrives, the C64 memory is built a slice
-// per sample, and a tune's code runs at C64 speed, a fixed number of CPU cycles
-// per sample.
+// to stay under 1 ms on a 150 MHz Cortex-M33. The slow jobs are cut up: the file
+// CRC runs as TUNE_DATA arrives, and the C64 memory is built a slice per sample.
+//
+// What render() costs depends on the tune, but it has a limit. A tune's code
+// runs at C64 speed, about 22 CPU cycles per sample, and most tunes rest for
+// most of them. The SID is clocked once per sample, and again for a register
+// access in the middle of one: 1.5 times per sample at most over time, and 96
+// times in 64 samples in a burst. On a PC the worst tune that could be made
+// costs twice as much as the demo. Leave room for that when you measure.
 namespace qsid {
 namespace engine {
 
