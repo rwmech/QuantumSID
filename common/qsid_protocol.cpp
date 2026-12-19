@@ -93,6 +93,7 @@ const char *result_text(uint8_t result) {
     case RES_WRONG_STATE: return "Not possible right now";
     case RES_FILE_REJECTED: return "The module cannot play this file";
     case RES_BUSY: return "The module is busy";
+    case RES_SOUND_OFF: return "The sound is off. Unplug the module to start it again";
     default: return "Unknown result";
   }
 }
