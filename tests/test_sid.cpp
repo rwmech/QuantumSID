@@ -1,0 +1,391 @@
+/*
+ * File: test_sid.cpp
+ * Description: Tests for the changes to reSID: the fast filter path against
+ *   clocking it one cycle at a time, its stability on every model and curve,
+ *   and the helpers added for the engine.
+ * Status: complete
+ * Required libraries: third_party/resid16
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#include <complex>
+#include <initializer_list>
+
+#include "sid_chip.h"
+#include "test.h"
+
+using namespace qsid;
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+constexpr int kStep = 22;  // cycles per sample
+
+// reSID's filter with its state opened up.
+struct OpenFilter : Filter {
+  OpenFilter() { distortionStrength = 0; }
+  int w0_fast() const { return w0_ceil_dt; }
+  int w0_one() const { return w0_ceil_1; }
+  int div_q() const { return _1024_div_Q; }
+  int hp() const { return Vhp; }
+  int bp() const { return Vbp; }
+  int lp() const { return Vlp; }
+  void set_fc(int fc_value) {
+    writeFC_LO(static_cast<reg8>(fc_value & 7));
+    writeFC_HI(static_cast<reg8>(fc_value >> 3));
+  }
+  // The cutoff frequency at a 1 MHz clock.
+  double hertz() const { return w0_one() / (2 * kPi * 1.048576); }
+};
+struct OpenSid : SID16 {
+  int voice_out(int v) { return voice[v].output(); }
+};
+
+// The filter clocked one cycle at a time, with the equations of reSID's own
+// one-cycle Filter::clock(). That one multiplies in 32 bits and overflows on
+// loud signals, so this copy uses 64. The first test ties the two together.
+struct OneCycle {
+  int64_t hp = 0, bp = 0, lp = 0;
+  void clock(int64_t in, int w0, int div_q) {
+    const int64_t dbp = w0 * hp >> 20;
+    const int64_t dlp = w0 * bp >> 20;
+    bp -= dbp;
+    lp -= dlp;
+    hp = (bp * div_q >> 10) - lp - in;
+  }
+};
+
+// Sum of the outputs that the mode bits select.
+template <class T>
+int64_t mixed(T hp, T bp, T lp, int mode) {
+  return ((mode & 1) != 0 ? lp : 0) + ((mode & 2) != 0 ? bp : 0) +
+         ((mode & 4) != 0 ? hp : 0);
+}
+
+// The cutoff tables are shared by all filters, so a SidChip loads them.
+// Curve -1 is the 8580.
+void use_curve(SidChip &chip, OpenFilter &filter, int curve) {
+  if (curve >= 0) chip.set_curve(static_cast<uint8_t>(curve));
+  filter.set_chip_model(curve >= 0 ? MOS6581 : MOS8580);
+}
+
+double db(double ratio) { return 20 * log10(ratio); }
+
+SidChip chip;
+
+}  // namespace
+
+TEST(filter_reference_is_resids_one_cycle_clock) {
+  chip.init();
+  OpenFilter filter;
+  use_curve(chip, filter, -1);
+  test::Random random(5);
+  for (int res = 0; res < 16; res += 5) {
+    filter.reset();
+    filter.writeRES_FILT(static_cast<reg8>(res << 4 | 1));
+    OneCycle reference;
+    for (int i = 0; i < 20000; i++) {
+      if (i % 500 == 0) filter.set_fc(static_cast<int>(random.below(2048)));
+      const int in = static_cast<int>(random.below(2000)) - 1000;
+      filter.clock(in * 128, 0, 0, 0);
+      reference.clock(in, filter.w0_one(), filter.div_q());
+      if (!CHECK(filter.hp() == reference.hp && filter.bp() == reference.bp &&
+                 filter.lp() == reference.lp)) {
+        return;
+      }
+    }
+  }
+}
+
+// Gain of the fast path, of one-cycle steps and of an ideal filter for a sine
+// wave, in the order low, band and high pass. Only the test frequency counts,
+// so the images that come from holding the input for a sample do not.
+struct Gains {
+  double fast[3];
+  double slow[3];
+  double ideal[3];
+};
+
+Gains measure_gains(OpenFilter &filter, double hertz) {
+  using Complex = std::complex<double>;
+  OneCycle reference;
+  Complex in_sum = 0;
+  Complex fast_sum[3] = {};
+  Complex slow_sum[3] = {};
+  for (int i = 0; i < 8000; i++) {
+    const double phase = 2 * kPi * hertz * 1e-6 * kStep * i;
+    const int in = static_cast<int>(3000 * sin(phase));
+    filter.clock(kStep, in * 128, 0, 0, 0);
+    for (int c = 0; c < kStep; c++) {
+      reference.clock(in, filter.w0_one(), filter.div_q());
+    }
+    if (i < 2000) continue;
+    const Complex turn(cos(phase), -sin(phase));
+    const int fast[3] = {filter.lp(), filter.bp(), filter.hp()};
+    const int64_t slow[3] = {reference.lp, reference.bp, reference.hp};
+    in_sum += turn * double(in);
+    for (int n = 0; n < 3; n++) {
+      fast_sum[n] += turn * double(fast[n]);
+      slow_sum[n] += turn * double(slow[n]);
+    }
+  }
+  const Complex s(0, hertz / filter.hertz());
+  const Complex below = s * s + s * (filter.div_q() / 1024.0) + 1.0;
+  const Complex ideal[3] = {1.0 / below, s / below, s * s / below};
+  Gains gains;
+  for (int n = 0; n < 3; n++) {
+    gains.fast[n] = std::abs(fast_sum[n] / in_sum);
+    gains.slow[n] = std::abs(slow_sum[n] / in_sum);
+    gains.ideal[n] = std::abs(ideal[n]);
+  }
+  return gains;
+}
+
+TEST(filter_fast_path_matches_one_cycle_steps) {
+  // Tones at half, once and twice the cutoff, for cutoffs over the whole range.
+  chip.init();
+  const double kBands[] = {2000, 4000, 8000, 12100, 16100};
+  // The most the two may be apart, and the fast path from the ideal, in dB.
+  // These are the measured values in the README of third_party/resid16, rounded
+  // up. One-cycle steps are the less exact ones at low cutoffs, because they
+  // round small products away.
+  const double kApart[] = {5, 1.8, 2.6, 3.4, 4.5};
+  const double kOff[] = {1.2, 2.7, 9.2, 7.5, 5.2};
+  for (int res : {0, 15}) {
+    double apart[5] = {};
+    double fast_off[5] = {};
+    double slow_off[5] = {};
+    for (int curve : {-1, 0, 5, 12}) {
+      OpenFilter filter;
+      use_curve(chip, filter, curve);
+      for (int fc = 64; fc < 2048; fc += 64) {
+        filter.set_fc(fc);
+        const double cutoff = filter.hertz();
+        int band = 0;
+        while (cutoff > kBands[band]) band++;
+        for (double ratio : {0.5, 1.0, 2.0}) {
+          const double hertz = cutoff * ratio;
+          if (hertz < 100 || hertz > 16000) continue;
+          filter.reset();
+          filter.writeRES_FILT(static_cast<reg8>(res << 4 | 1));
+          filter.set_fc(fc);
+          const Gains gains = measure_gains(filter, hertz);
+          for (int n = 0; n < 3; n++) {
+            const double a = fabs(db(gains.fast[n] / gains.slow[n]));
+            const double f = fabs(db(gains.fast[n] / gains.ideal[n]));
+            const double s = fabs(db(gains.slow[n] / gains.ideal[n]));
+            if (a > apart[band]) apart[band] = a;
+            if (f > fast_off[band]) fast_off[band] = f;
+            if (s > slow_off[band]) slow_off[band] = s;
+          }
+        }
+      }
+    }
+    for (int band = 0; band < 5; band++) {
+      printf("  note: resonance %2d, cutoff to %5.0f Hz: %.1f dB apart; from the "
+             "ideal: fast %.1f, one-cycle %.1f\n",
+             res, kBands[band], apart[band], fast_off[band], slow_off[band]);
+      CHECK(apart[band] <= kApart[band]);
+      CHECK(fast_off[band] <= kOff[band]);
+      CHECK(fast_off[band] <= slow_off[band] + 1.5);
+    }
+  }
+}
+
+TEST(filter_is_stable_at_the_highest_cutoff) {
+  // Every model and curve, with all voices at full level through the filter.
+  // Their third, fifth and seventh harmonics fall on the cutoff together, which
+  // is the worst case for the resonance. All seven modes are judged at once,
+  // since the mode only chooses which of the three outputs are mixed.
+  //
+  // The output of the chip clips here, at volume 15.
+  const int64_t kClip = 24466;
+  chip.init();
+  double worst_loudest = -100;
+  int64_t worst_rest = 0;
+  for (int curve = -1; curve < kFilterCurves; curve++) {
+    for (int res : {0, 15}) {
+      OpenSid sid;
+      sid.set_chip_model(curve >= 0 ? MOS6581 : MOS8580);
+      sid.reset();
+      sid.silenceEnvelopes();
+      OpenFilter filter;
+      use_curve(chip, filter, curve);
+      filter.writeRES_FILT(static_cast<reg8>(res << 4 | 7));
+      filter.set_fc(2047);
+      for (int v = 0; v < 3; v++) {
+        const int harmonic = 3 + 2 * v;
+        double freq = filter.hertz() / harmonic * 16.777216;
+        while (freq > 65535) freq /= 3;
+        const int reg = v * 7;
+        sid.write(static_cast<reg8>(reg), static_cast<reg8>(static_cast<int>(freq) & 255));
+        sid.write(static_cast<reg8>(reg + 1), static_cast<reg8>(static_cast<int>(freq) >> 8));
+        sid.write(static_cast<reg8>(reg + 3), 8);
+        sid.write(static_cast<reg8>(reg + 6), 0xF0);
+        sid.write(static_cast<reg8>(reg + 4), 0x41);
+      }
+      OneCycle reference;
+      int64_t fast_peak[8] = {};
+      int64_t slow_peak[8] = {};
+      int64_t low[8] = {};
+      int64_t high[8] = {};
+      const int second = 1000000 / kStep;
+      const int held = 3 * second;
+      const int rest = held + second;
+      bool bounded = true;
+      for (int i = 0; i < rest + second / 10 && bounded; i++) {
+        if (i == held) {
+          for (int v = 0; v < 3; v++) {
+            sid.write(static_cast<reg8>(v * 7 + 4), 0x40);
+          }
+        }
+        sid.clock(kStep);
+        const int a = sid.voice_out(0);
+        const int b = sid.voice_out(1);
+        const int c = sid.voice_out(2);
+        filter.clock(kStep, a, b, c, 0);
+        for (int n = 0; n < kStep; n++) {
+          reference.clock((a + b + c) >> 7, filter.w0_one(), filter.div_q());
+        }
+        for (int mode = 1; mode < 8; mode++) {
+          const int64_t fast =
+              mixed<int64_t>(filter.hp(), filter.bp(), filter.lp(), mode);
+          const int64_t slow =
+              mixed<int64_t>(reference.hp, reference.bp, reference.lp, mode);
+          if (llabs(fast) > 200000) bounded = false;
+          if (i < held) {
+            if (llabs(fast) > fast_peak[mode]) fast_peak[mode] = llabs(fast);
+            if (llabs(slow) > slow_peak[mode]) slow_peak[mode] = llabs(slow);
+          } else if (i == rest) {
+            low[mode] = high[mode] = fast;
+          } else if (i > rest) {
+            if (fast < low[mode]) low[mode] = fast;
+            if (fast > high[mode]) high[mode] = fast;
+          }
+        }
+      }
+      if (!CHECK(bounded)) {
+        printf("    curve %d resonance %d runs away\n", curve, res);
+        continue;
+      }
+      int64_t fast_loudest = 0;
+      int64_t slow_loudest = 0;
+      for (int mode = 1; mode < 8; mode++) {
+        if (fast_peak[mode] > fast_loudest) fast_loudest = fast_peak[mode];
+        if (slow_peak[mode] > slow_loudest) slow_loudest = slow_peak[mode];
+        if (!CHECK(fast_peak[mode] <= kClip || slow_peak[mode] > kClip)) {
+          printf("    curve %d resonance %d mode %d clips at %d, stock gives %d\n",
+                 curve, res, mode, static_cast<int>(fast_peak[mode]),
+                 static_cast<int>(slow_peak[mode]));
+        }
+        if (high[mode] - low[mode] > worst_rest) worst_rest = high[mode] - low[mode];
+      }
+      const double loudest = db(double(fast_loudest) / double(slow_loudest));
+      if (loudest > worst_loudest) worst_loudest = loudest;
+    }
+  }
+  printf("  note: loudest mode at most %.2f dB over one-cycle steps, ripple at "
+         "rest %d\n",
+         worst_loudest, static_cast<int>(worst_rest));
+  CHECK(worst_loudest <= 2.5);
+  // One voice swings over about 8000 steps, so this is 72 dB below it.
+  CHECK(worst_rest <= 2);
+}
+
+TEST(filter_cutoff_moves_the_sound_over_its_whole_range) {
+  // The bug this guards against: every cutoff above a third of the range gave
+  // the same sound. Noise through the low pass must keep getting louder.
+  chip.init();
+  for (uint8_t model : {CHIP_6581, CHIP_8580}) {
+    chip.set_model(model);
+    double last = 1;
+    const int top = model == CHIP_6581 ? 1300 : 1900;
+    for (int fc = 500; fc <= top; fc += 200) {
+      chip.reset(0x1F);
+      chip.write(0x01, 0xFF);
+      chip.write(0x06, 0xF0);
+      chip.write(0x15, static_cast<uint8_t>(fc & 7));
+      chip.write(0x16, static_cast<uint8_t>(fc >> 3));
+      chip.write(0x17, 0x01);
+      chip.write(0x04, 0x81);
+      double sum = 0;
+      for (int i = 0; i < 44000; i++) {
+        chip.clock(kStep);
+        const double out = chip.output();
+        if (i >= 4000) sum += out * out;
+      }
+      const double level = sqrt(sum / 40000);
+      if (!CHECK(level > last * 1.01)) {
+        printf("    model %d, cutoff %d: %.0f after %.0f\n", model, fc, level, last);
+      }
+      last = level;
+    }
+  }
+}
+
+TEST(sid_prepared_attack_starts_at_once) {
+  // Whatever the envelope did before, a prepared attack of 2 ms is done after
+  // 3 ms. Without it the rate counter may first have to run round, 33 ms.
+  chip.init();
+  test::Random random(33);
+  for (int i = 0; i < 300; i++) {
+    chip.write(0x05, random.byte());
+    chip.write(0x06, random.byte());
+    chip.write(0x04, 0x41);
+    const int on = static_cast<int>(random.below(4000));
+    for (int n = 0; n < on; n++) chip.clock(kStep);
+    if (random.below(2) == 0) chip.write(0x04, 0x40);
+    const int off = static_cast<int>(random.below(2000));
+    for (int n = 0; n < off; n++) chip.clock(kStep);
+
+    chip.write(0x04, 0x40);
+    chip.write(0x05, 0x0F);
+    chip.write(0x06, 0xF0);
+    chip.prepare_attack(0);
+    chip.write(0x04, 0x41);
+    for (int n = 0; n < 3 * 985 / kStep; n++) chip.clock(kStep);
+    if (!CHECK(chip.envelope(0) >= 0xFE)) return;
+  }
+}
+
+TEST(sid_reset_is_silent) {
+  // After a reset nothing may be left to hear, not even a thump.
+  chip.init();
+  for (uint8_t model : {CHIP_6581, CHIP_8580}) {
+    chip.set_model(model);
+    chip.write(0x01, 0x20);
+    chip.write(0x06, 0xFF);
+    chip.write(0x17, 0xF1);
+    chip.write(0x18, 0x1F);
+    chip.write(0x04, 0x21);
+    for (int n = 0; n < 5000; n++) chip.clock(kStep);
+    chip.reset(15);
+    int peak = 0;
+    for (int n = 0; n < 20000; n++) {
+      chip.clock(kStep);
+      const int out = abs(chip.output());
+      if (out > peak) peak = out;
+    }
+    if (!CHECK(peak <= 2)) printf("    model %d peak %d\n", model, peak);
+    CHECK_EQ(chip.envelope(0), 0);
+  }
+}
+
+TEST(sid_mute_keeps_the_registers) {
+  chip.init();
+  chip.write(0x06, 0xF0);
+  chip.write(0x04, 0x21);
+  chip.set_mute(1);
+  CHECK_EQ(chip.regs()[4], 0x21);
+  CHECK(!chip.waveform_on(0));
+  chip.write(0x04, 0x41);  // the tune goes on writing
+  CHECK(!chip.waveform_on(0));
+  chip.set_mute(0);
+  CHECK(chip.waveform_on(0));
+  CHECK_EQ(chip.regs()[4], 0x41);
+}

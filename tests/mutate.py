@@ -51,6 +51,48 @@ BUGS = [
     ("presets", "common/qsid_presets.cpp", '"Bright Piano"', '"Piano"'),
     ("presets", "common/qsid_presets.cpp", "{FILTER_HIGH, 1500", "{FILTER_NONE, 1500"),
     ("key_range", "common/qsid_instrument.cpp", "part.key_low <= part.key_high", "true"),
+
+    # The filter: the old step order with the new limit, the old limit, and steps
+    # that are too long.
+    ("stable_at_the_highest", "third_party/resid16/filter.h",
+     "        Vbp -= (w0_delta_t*Vhp >> 14);\n        Vlp -= (w0_delta_t*Vbp >> 14);",
+     "        sound_sample old = Vbp; Vbp -= (w0_delta_t*Vhp >> 14);\n"
+     "        Vlp -= (w0_delta_t*old >> 14);"),
+    ("moves_the_sound", "third_party/resid16/filter.cc",
+     "2*pi*16000*1.048576); // QuantumSID: was 4000", "2*pi*4000*1.048576);"),
+    ("fast_path_matches", "third_party/resid16/filter.h",
+     "cycle_count delta_t_flt = 8;", "cycle_count delta_t_flt = 11;"),
+    ("prepared_attack", "third_party/resid16/sid.cc", "  e.rate_counter = 0;\n", ""),
+    ("prepared_attack", "third_party/resid16/sid.cc", "    e.envelope_counter = 0xfe;", ""),
+    ("reset_is_silent", "third_party/resid16/sid.cc",
+     "extfilt.Vlp = extfilt.Vhp = filter.output();", ""),
+    ("mute_keeps", "engine/sid_chip.cpp", "value = control_to_chip(reg / 7);", "{}"),
+
+    ("decimal", "engine/cpu6502.h", "if (low > 9) low += 6;", "if (low > 10) low += 6;"),
+    ("undocumented_pairs", "engine/cpu6502.h",
+     "case 0xD7: compare(a, modify<&Cpu6502::dec>(zpx()))",
+     "case 0xD7: compare(a, modify<&Cpu6502::dec>(zpy()))"),
+    ("length_and_cycles", "engine/cpu6502.h",
+     "if (((address ^ base) & 0xFF00) != 0) cycles++;", ""),
+    ("indirect_jump", "engine/cpu6502.h",
+     "((at & 0xFF00) | ((at + 1) & 0xFF))", "(at + 1)"),
+
+    ("rejects_bad", "engine/psid.cpp", "offset < header || ", ""),
+    ("header_fuzz", "engine/psid.cpp",
+     "if (size - offset > 0x10000u - tune.load) return false;", ""),
+    ("rsid_rules", "engine/psid.cpp", "if (tune.load < 0x07E8 || ", "if ("),
+    ("call_rates", "engine/c64.cpp", "setup.ntsc ? 263u : 312u", "setup.ntsc ? 262u : 310u"),
+    ("chip_detection", "engine/c64.cpp", "sid_sync(cycles - 1);", "sid_sync(cycles);"),
+    ("chip_detection", "engine/c64.cpp", "LateWrite{cycles, reg, value}",
+     "LateWrite{target_, reg, value}"),
+    ("second_sid", "engine/c64.cpp", "if (!other_sid(address)) write_sid", "write_sid"),
+    ("nmi_samples", "engine/c64.cpp", "if (nmi && !nmi_level_) nmi_pending_ = true;", ""),
+    ("chained_timers", "engine/c64.cpp", "b.chained && a_times <= b.counter",
+     "b.chained && a_times < b.counter"),
+    ("broken_tunes", "engine/player.cpp",
+     "if (quiet_cycles_ > kStuckCycles) return false;", ""),
+    ("environment", "engine/player.cpp", "static_cast<uint8_t>(song_ - 1)",
+     "static_cast<uint8_t>(song_)"),
 ]
 
 

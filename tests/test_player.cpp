@@ -267,7 +267,7 @@ TEST(player_environment) {
 }
 
 TEST(player_call_rates) {
-  const uint32_t kSeconds = 4;
+  const uint32_t kSeconds = 20;
   TuneFile file;
   file.at(0x1000, {0x60}).at(0x1040, COUNT_CALLS);
 
@@ -296,7 +296,7 @@ TEST(player_call_rates) {
                    0x60});
   if (!CHECK(begin(file))) return;
   CHECK(run_cycles(kSeconds * kPalClock));
-  CHECK_NEAR(ram16(2), 200.5 * kSeconds, 4);
+  CHECK_NEAR(ram16(2), 200.5 * kSeconds, 8);
 }
 
 TEST(player_own_raster_interrupt) {
