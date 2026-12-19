@@ -127,8 +127,8 @@ void activate(int i)
     }
     settings::set(Set::MidiChannel, p.channel);
     settings::set(Set::Transpose, p.transpose);
+    midi::use(p.maps, p.count, true);
     sound::use(p.play);
-    midi::use(p.maps, p.count);
     if (!again) {
         p.used = last + 1;
         mark(i);

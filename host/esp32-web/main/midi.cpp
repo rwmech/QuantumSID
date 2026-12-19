@@ -308,17 +308,6 @@ const char *start_learning(const cJSON *body, int page)
     return nullptr;
 }
 
-// Everything but this one lets go of the same knob
-void keep_only(const int index)
-{
-    const mapping::Map kept = g_mapper.at(index);
-    for (int i = g_mapper.count() - 1; i >= 0; i--) {
-        if (i != index && mapping::same_source(g_mapper.at(i), kept)) {
-            g_mapper.remove(i, g_out);
-        }
-    }
-}
-
 }  // namespace
 
 void start()
@@ -375,11 +364,10 @@ void panic()
     for (uint8_t channel = 0; channel < 16; channel++) {
         forget_channel(channel);
     }
-    {
-        Guard g(g_lock);
-        g_mapper.rest(g_out);
-    }
+    // It puts the module's volume to full, so the right one follows at once
+    Guard g(g_lock);
     modlink::panic();
+    g_mapper.rest(g_out, true);
 }
 
 bool quiet()
@@ -403,11 +391,11 @@ size_t drain(Event *out, size_t max)
     return n;
 }
 
-void use(const mapping::Map *maps, int count)
+void use(const mapping::Map *maps, int count, bool parts_follow)
 {
     {
         Guard g(g_lock);
-        g_mapper.load(maps, count, g_out);
+        g_mapper.load(maps, count, g_out, !parts_follow);
     }
     g_dirty = false;
     list_changed();
@@ -489,7 +477,7 @@ const char *action(const cJSON *body, int page)
         } else if (is("remove")) {
             g_mapper.remove(index, g_out);
         } else {
-            keep_only(index);
+            g_mapper.only(index, g_out);
         }
     } else {
         return kNonsense;
@@ -558,16 +546,10 @@ void lift(int part, bool single, qsid::Instrument &instrument)
     g_mapper.lift(part, single, instrument);
 }
 
-void parts(uint16_t channels)
+void parts(uint16_t channels, uint16_t on, uint16_t came)
 {
     Guard g(g_lock);
-    g_mapper.parts(channels);
-}
-
-void part_on(int channel)
-{
-    Guard g(g_lock);
-    g_mapper.resend(channel, g_out);
+    g_mapper.parts(channels, on, came, g_out);
 }
 
 }  // namespace midi

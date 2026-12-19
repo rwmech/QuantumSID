@@ -318,9 +318,13 @@ TEST(panic_from_a_button)
     g_sent.clear();
     key(0xb0, 30, 127);
     CHECK_EQ(g_panics, 1);
-    CHECK(g_sent == (List{{0xb0, 1, 0}}));
     key(0x80, 60, 0);
-    CHECK_EQ(g_sent.size(), 1);
+    CHECK(g_sent.empty());  // the module puts its controllers back by itself
+    key(0xb0, 7, 20);
+    g_sent.clear();
+    key(0xb0, 30, 0);
+    key(0xb0, 30, 127);
+    CHECK(g_sent == (List{{0xb0, 7, 20}}));  // but its volume to full
 }
 
 TEST(learning_ends_by_itself)

@@ -232,9 +232,14 @@ qsid::Part part_blob(int i)
 
 std::string path_of(int id) { return "/fs/i/" + std::to_string(id); }
 
-bool store(int id, const qsid::Instrument &i)
+// Returns null, or why it could not be saved
+const char *store(int id, const qsid::Instrument &i)
 {
-    return storage::save(path_of(id).c_str(), &i, sizeof i);
+    if (storage::starting()) {
+        return "The storage is still being prepared. Try again in a moment";
+    }
+    return storage::save(path_of(id).c_str(), &i, sizeof i)
+               ? nullptr : "The sound could not be saved. Storage is full or does not open";
 }
 
 // The part a message is about. With one sound on the whole keyboard that is always the first.
@@ -356,14 +361,7 @@ bool send_pending()
         }
         note_result(g_work.sound_problem[i], r);
     }
-    uint16_t channels = 0;
-    {
-        Guard g(g_lock);
-        for (int i = 0; i < kParts && g_work.setup.mode == kChannels; i++) {
-            channels |= 1 << (g_work.setup.channel[i] - 1);
-        }
-    }
-    midi::parts(channels);
+    uint16_t came = 0;  // channels of the parts that were sent, 1 for one that hears all
     for (int i = 0; i < kParts; i++) {
         uint8_t p[1 + qsid::kPartSize];
         qsid::Part blob;
@@ -390,11 +388,21 @@ bool send_pending()
                 }
                 note_result(g_work.part_problem[i], r);
                 if (r == modlink::kOk && blob.enabled) {
-                    midi::part_on(blob.channel);
+                    came |= 1 << (blob.channel ? blob.channel - 1 : 0);
                 }
             }
         }
     }
+    uint16_t channels = 0, on = 0;
+    {
+        Guard g(g_lock);
+        for (int i = 0; i < kParts && g_work.setup.mode == kChannels; i++) {
+            const uint16_t bit = 1 << (g_work.setup.channel[i] - 1);
+            channels |= bit;
+            on |= g_work.setup.on >> i & 1 ? bit : 0;
+        }
+    }
+    midi::parts(channels, on, came);
     return ok;
 }
 
@@ -463,8 +471,6 @@ void keep_next_id(int id)
     }
 }
 
-const char *kNotStored = "The sound could not be saved. Storage is full or does not open";
-
 // Saves the part as a new sound and selects it
 const char *save_new(int part, const char *name)
 {
@@ -485,8 +491,8 @@ const char *save_new(int part, const char *name)
         return "This board has used up its numbers for sounds";
     }
     qsid::set_instrument_name(copy, name);
-    if (!store(id, copy)) {
-        return kNotStored;
+    if (const char *problem = store(id, copy)) {
+        return problem;
     }
     keep_next_id(id + 1);
     Guard g(g_lock);
@@ -512,8 +518,8 @@ const char *save_over(int part, int id)
         copy = g_work.instrument[part];
         memcpy(copy.name, s->instrument.name, sizeof copy.name);
     }
-    if (!store(id, copy)) {
-        return kNotStored;
+    if (const char *problem = store(id, copy)) {
+        return problem;
     }
     Guard g(g_lock);
     if (Saved *s = find_saved(id)) {
@@ -538,8 +544,8 @@ const char *rename_saved(int id, const char *name)
         copy = s->instrument;
     }
     qsid::set_instrument_name(copy, name);
-    if (!store(id, copy)) {
-        return kNotStored;
+    if (const char *problem = store(id, copy)) {
+        return problem;
     }
     Guard g(g_lock);
     if (Saved *s = find_saved(id)) {

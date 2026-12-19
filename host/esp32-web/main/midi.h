@@ -52,7 +52,8 @@ size_t drain(Event *out, size_t max);  // monitor, called by the web task only
 
 // The list of controls -------------------------------------------------------
 
-void use(const mapping::Map *maps, int count);
+// parts_follow: sound::use() comes next, and with it parts(), which sends everything
+void use(const mapping::Map *maps, int count, bool parts_follow = false);
 int snapshot(mapping::Map out[mapping::kMaxMaps]);
 bool take_dirty();     // true once after the list changed
 uint32_t serial();     // goes up when the page has to ask for the list again
@@ -69,7 +70,6 @@ void to_json(Json &j, const char *key);
 int take(mapping::Job *out, int max);
 void settle(const mapping::Job *jobs, int count);
 void lift(int part, bool single, qsid::Instrument &instrument);
-void parts(uint16_t channels);  // see Mapper::parts()
-void part_on(int channel);      // the module has just switched on a part, 0 if it hears every channel
+void parts(uint16_t channels, uint16_t on, uint16_t came);  // see Mapper::parts()
 
 }  // namespace midi

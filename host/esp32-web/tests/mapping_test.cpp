@@ -448,6 +448,10 @@ TEST(removing_a_map_puts_it_back)
     r.m.load(maps, 0, r.out);
     CHECK(r.out.last(0xb0, 1, 0));
     CHECK_EQ(r.m.count(), 0);
+    Rig pedal;
+    pedal.send(0xb0, 64, 127);
+    pedal.m.remove(3, pedal.out);
+    CHECK(pedal.out.last(0xb0, 64, 0));
 }
 
 TEST(own_channel_ignores_the_filter)
@@ -470,7 +474,8 @@ TEST(a_pad_on_its_own_channel_reaches_the_parts)
     touch.channel = 10;
     r.m.add(pad, false, r.out);
     r.m.add(touch, false, r.out);
-    r.m.parts(1 << 0 | 1 << 1 | 1 << 4);
+    r.m.parts(1 << 0 | 1 << 1 | 1 << 4, 1 << 0 | 1 << 1 | 1 << 4, 0, r.out);
+    r.out.sent.clear();
     const auto sent_is = [&](std::vector<int> channels, int controller, int v) {
         bool same = r.out.sent.size() == channels.size();
         for (size_t i = 0; same && i < channels.size(); i++) {
@@ -496,19 +501,19 @@ TEST(a_pad_on_its_own_channel_reaches_the_parts)
     CHECK(r.out.sent[0].d2 == 70 && r.out.sent[1].d2 == 50 && r.out.sent[2].d2 == 50);
     r.out.sent.clear();
     // A part that plays on channel 10 takes the pad for itself, and the others lose it
-    r.m.parts(1 << 0 | 1 << 9);
-    r.m.resend(1, r.out);
+    r.m.parts(1 << 0 | 1 << 9, 1 << 0 | 1 << 9, 1 << 0, r.out);
     CHECK(r.out.sent[0].status == 0xb0 && r.out.sent[0].d2 == 20);
     r.out.sent.clear();
     r.send(0xd9, 0, 0);
     CHECK(sent_is({9}, 1, 0));
     // What was made for any channel stays where it comes from
-    r.m.parts(1 << 0);
+    r.m.parts(1 << 0, 1 << 0, 0, r.out);
+    r.out.sent.clear();
     r.send(0xb5, 64, 127);
     CHECK(sent_is({5}, 64, 127));
 }
 
-// What the module has, told only what was sent, against what resend() says a part should have
+// What the module has, told only what was sent, against what parts() sends to a part that comes on
 struct Module {
     std::map<int, int> has;  // by channel and controller. There is one volume for all parts
     static int place(const Log::Msg &m)
@@ -525,12 +530,10 @@ struct Module {
         }
         log.sent.clear();
     }
-    bool up_to_date(const Mapper &m)
+    bool up_to_date(Mapper &m)
     {
         Log log;
-        for (int channel = 1; channel <= 3; channel++) {
-            m.resend(channel, log);
-        }
+        m.parts(7, 7, 7, log);
         for (const Log::Msg &msg : log.sent) {
             if (has[place(msg)] != (msg.d1 << 7 | msg.d2)) {
                 printf("    %02x %d %d was never sent\n", msg.status, msg.d1, msg.d2);
@@ -546,10 +549,7 @@ TEST(a_change_of_the_list_reaches_the_parts)
     // A wheel on a channel no part plays on, bent before anything was made for that channel
     Rig r;
     Module module;
-    r.m.parts(7);
-    for (int channel = 1; channel <= 3; channel++) {
-        r.m.resend(channel, r.out);
-    }
+    r.m.parts(7, 7, 7, r.out);
     r.send(0xe9, 0, 32);
     module.hear(r.out);
     CHECK_EQ(module.has[128], 64);
@@ -635,10 +635,7 @@ TEST(the_volume_stays_when_its_map_goes)
         return module.has[7] & 127;
     };
     const auto start = [&](Rig &r, Module &module) {
-        r.m.parts(7);
-        for (int channel = 1; channel <= 3; channel++) {
-            r.m.resend(channel, r.out);
-        }
+        r.m.parts(7, 7, 7, r.out);
         module.hear(r.out);
     };
     // Removed, replaced, another profile: each with a slider at 20, and with none
@@ -673,8 +670,15 @@ TEST(the_volume_stays_when_its_map_goes)
     r.send(0xb9, 30, 5);
     r.m.remove(7, r.out);
     CHECK_EQ(volume(r, module), 100);
-    // The map of the slider itself goes. Whatever is learned next has its whole way, and
-    // unplugging ends what nothing can move any more
+    // The slider that moved last counts, not a lower one on the part that hears the knob last
+    r.send(0xb2, 7, 10);
+    r.send(0xb0, 7, 60);
+    r.m.add(pad, false, r.out);
+    r.send(0xb9, 30, 120);
+    r.m.remove(7, r.out);
+    CHECK_EQ(volume(r, module), 60);
+    // The map of the slider itself goes. Whatever is learned next has its whole way, also after
+    // unplugging, which leaves the volume alone
     r.send(0xb2, 7, 20);
     r.m.remove(4, r.out);
     CHECK_EQ(volume(r, module), 20);
@@ -685,7 +689,10 @@ TEST(the_volume_stays_when_its_map_goes)
     r.m.remove(6, r.out);
     CHECK_EQ(volume(r, module), 90);
     r.m.rest(r.out);
-    CHECK_EQ(volume(r, module), 127);
+    CHECK_EQ(volume(r, module), 90);
+    r.m.add(pad, false, r.out);
+    r.send(0xb9, 30, 100);
+    CHECK_EQ(volume(r, module), 100);
 
     // While the knob keeps its map, nothing else that goes moves the volume
     for (const int gone : {0, 4}) {  // the wheel, and the slider itself
@@ -719,8 +726,27 @@ TEST(the_volume_stays_when_its_map_goes)
     one.m.remove(7, one.out);
     CHECK_EQ(one.out.sent.back().d2, before);
     one.out.sent.clear();
-    one.m.resend(0, one.out);
+    one.m.parts(0, 0, 1, one.out);
     CHECK_EQ(one.out.sent[3].d2, before);
+    // Pulled out while it was pressed: quiet, but the next time it is pressed all is well
+    one.m.add(touch, false, one.out);
+    one.send(0xd0, 127, 0);
+    one.m.rest(one.out);
+    one.out.sent.clear();
+    one.send(0xd0, 10, 0);
+    CHECK_EQ(one.out.sent.back().d2, 117);
+    one.send(0xd0, 0, 0);
+    CHECK_EQ(one.out.sent.back().d2, 127);
+
+    // A button that muted it still brings it back after that
+    Rig mute;
+    Map button = make(Source::Key, 36, Target::KeyVolume, Mode::Toggle);
+    mute.m.add(button, false, mute.out);
+    mute.send(0x90, 36, 100);
+    CHECK_EQ(mute.out.sent.back().d2, 0);
+    mute.m.rest(mute.out);
+    mute.send(0x90, 36, 100);
+    CHECK_EQ(mute.out.sent.back().d2, 127);
 }
 
 TEST(a_part_gets_everything_again)
@@ -731,7 +757,7 @@ TEST(a_part_gets_everything_again)
     r.send(0xe2, 0, 127);
     r.send(0xe2, 0, 64);
     r.out.sent.clear();
-    r.m.resend(0, r.out);  // hears every channel, so the newest one counts
+    r.m.parts(0, 0, 1, r.out);  // every part hears every channel, so the newest one counts
     const int want[][3] = {{0xb2, 1, 90}, {0xe2, 0, 64}, {0xb0, 64, 0}, {0xb2, 7, 40}, {0xb0, 74, 64}, {0xb0, 71, 64}};
     if (CHECK_EQ(r.out.sent.size(), 6)) {
         for (int i = 0; i < 6; i++) {
@@ -740,9 +766,12 @@ TEST(a_part_gets_everything_again)
         }
     }
     r.out.sent.clear();
-    r.m.resend(2, r.out);  // its own channel is at rest, but there is one volume for all
+    r.m.parts(7, 7, 2, r.out);  // its own channel is at rest, but there is one volume for all
+    r.send(0xb2, 7, 30);
+    r.out.sent.clear();
+    r.m.parts(7, 7, 2, r.out);
     CHECK(r.out.sent[0].status == 0xb1 && r.out.sent[0].d2 == 0);
-    CHECK(r.out.sent[3].status == 0xb1 && r.out.sent[3].d1 == 7 && r.out.sent[3].d2 == 40);
+    CHECK(r.out.sent[3].status == 0xb1 && r.out.sent[3].d1 == 7 && r.out.sent[3].d2 == 30);
 }
 
 TEST(clean_refuses_nonsense)

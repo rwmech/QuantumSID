@@ -50,6 +50,7 @@ int g_file_changes = 0;
 int g_unsafe_changes = 0;  // without that lock
 bool g_early_refused = false;
 int g_early_locks = -1;  // taken by saves during the first mount
+std::string g_early_answer;  // to saving a sound then
 
 void file_changes()
 {
@@ -60,8 +61,12 @@ void file_changes()
 // What engine/synth.cpp keeps for a part. It does not listen for one that is off.
 struct {
     qsid::Part part;
-    int vibrato, pedal, bend;
+    int vibrato, pedal, bend, brightness, resonance;
+    int told[6];  // how often it was sent each of them, and the volume
 } g_module[qsid::kPartCount];
+int g_volume = 127;   // one for all parts
+int g_loudest = 127;  // since a test set it
+int g_lift = 0;       // added to the output volume
 
 }  // namespace
 
@@ -136,6 +141,10 @@ esp_err_t esp_vfs_littlefs_register(const esp_vfs_littlefs_conf_t *)
         g_early_refused = !storage::save("/fs/i/1000", "", 0) && !storage::drop("/fs/i/1000") &&
                           !storage::move("/fs/i/1000", "/fs/i/1001");
         g_early_locks = fake_locks - before;
+        const std::unique_ptr<cJSON, void (*)(cJSON *)> body(
+            cJSON_Parse("{\"do\":\"duplicate\",\"part\":0,\"name\":\"Early\"}"), cJSON_Delete);
+        const char *problem = sound::action(body.get());
+        g_early_answer = problem ? problem : "";
     }
     return ESP_OK;
 }
@@ -169,7 +178,7 @@ bool set(Set id, int value)
     g_setting[static_cast<int>(id)] = value;
     return true;
 }
-void lift_volume(int) {}
+void lift_volume(int by) { g_lift = by; }
 uint32_t take_module_changes() { return 0; }
 void put_back_module_change(uint8_t) {}
 uint16_t module_value(uint8_t) { return 0; }
@@ -179,7 +188,14 @@ void mark_all_for_module() {}
 namespace modlink {
 bool ready() { return true; }
 const char *result_text(int) { return "refused"; }
-void panic() {}
+void panic()
+{
+    for (auto &m : g_module) {
+        m.vibrato = m.pedal = m.bend = 0;
+        m.brightness = m.resonance = 64;
+    }
+    g_volume = 127;  // silent, so this is not heard yet
+}
 
 int command(uint8_t type, const void *payload, size_t)
 {
@@ -199,8 +215,16 @@ void midi(uint8_t status, uint8_t d1, uint8_t d2, int64_t, Hurry)
         }
         if ((status & 0xf0) == 0xe0) {
             m.bend = (d1 | d2 << 7) - 8192;
+            m.told[0]++;
         } else if ((status & 0xf0) == 0xb0) {
-            (d1 == 1 ? m.vibrato : m.pedal) = d1 == 1 || d1 == 64 ? d2 : m.pedal;
+            switch (d1) {
+            case 1: m.vibrato = d2; m.told[1]++; break;
+            case 7: g_volume = d2; g_loudest = std::max(g_loudest, g_volume); m.told[2]++; break;
+            case 64: m.pedal = d2; m.told[3]++; break;
+            case 71: m.resonance = d2; m.told[4]++; break;
+            case 74: m.brightness = d2; m.told[5]++; break;
+            default: break;
+            }
         }
     }
 }
@@ -437,6 +461,7 @@ TEST(a_save_while_the_board_starts_is_refused_at_once)
     fresh();
     CHECK(g_early_refused);
     CHECK_EQ(g_early_locks, 0);  // it would wait until the storage is ready
+    CHECK(g_early_answer.find("being prepared") != std::string::npos);
 }
 
 TEST(sound_buttons_from_another_board)
@@ -501,4 +526,240 @@ TEST(a_storage_that_does_not_open_is_told)
     CHECK(storage::erase());
     wait_for_the_save();
     CHECK(shows("\"problem\":\"\""));
+}
+
+// Everything that can happen, at random, against two rules. Whatever is not the player moving a
+// control for the volume never makes the module louder than it was, or than where the player
+// left the volume of a part. And after every step the module has what it would get if it
+// started again, with one message at most to each part about each controller.
+namespace {
+
+struct Chance {
+    test::Random random{11};
+    int slider = -1;        // where the player left the volume of a part
+    bool learning = false;  // and for the volume
+    int device = 0;
+    int channel = 0;  // listened to when the last message came. Another one is a change of its own
+    const char *what = "";
+
+    int below(int n) { return static_cast<int>(random.below(n)); }
+    template <typename T, size_t N>
+    T one_of(const T (&list)[N]) { return list[random.below(N)]; }
+    std::string number(int n) { return std::to_string(below(n)); }
+
+    std::string map()
+    {
+        static const char *const sources[] = {"controller", "controller", "key", "touch", "bend"};
+        static const char *const targets[] = {"keyvolume", "keyvolume", "keyvolume", "sustain", "vibrato", "bend",
+                                              "brightness", "resonance", "volume", "field", "part"};
+        static const char *const modes[] = {"knob", "knob", "knob", "knob", "knob", "knob", "toggle", "hold"};
+        static const int numbers[] = {1, 7, 30, 31, 64, 71, 74};
+        static const int channels[] = {0, 0, 1, 2, 10, 10, 11};
+        std::string s = std::string("{\"source\":\"") + one_of(sources) + "\",\"target\":\"" + one_of(targets) +
+                        "\",\"mode\":\"" + one_of(modes) + "\",\"number\":" + std::to_string(one_of(numbers)) +
+                        ",\"channel\":" + std::to_string(one_of(channels)) + ",\"part\":" + number(3) + ",\"name\":\"cutoff\"";
+        return s + (below(4) ? "}" : ",\"reversed\":true}");
+    }
+
+    std::string maps(int n)
+    {
+        std::string s = map();
+        while (--n > 0) {
+            s += "," + map();
+        }
+        return s;
+    }
+
+    int profile(int &count)
+    {
+        const std::string all = list();
+        std::vector<int> ids;
+        for (size_t at = all.find("\"profiles\""); (at = all.find("{\"id\":", at)) != std::string::npos; at++) {
+            ids.push_back(atoi(all.c_str() + at + 6));
+        }
+        count = ids.size();
+        return ids[below(count)];
+    }
+
+    void change_list()
+    {
+        mapping::Map now[mapping::kMaxMaps];
+        const int n = midi::snapshot(now);
+        const std::string at = "\"index\":" + std::to_string(n ? below(n) : 0) + ",\"serial\":" + std::to_string(midi::serial());
+        static const char *const ways[] = {"add", "add", "edit", "remove", "only"};
+        what = one_of(ways);
+        on_midi(std::string("{\"do\":\"") + what + "\"," + at + ",\"map\":" + map() + "}");
+    }
+
+    void change_profile()
+    {
+        int count;
+        const std::string id = ",\"id\":" + std::to_string(profile(count)) + "}";
+        switch (below(6)) {
+        case 0: what = "reset"; on_profile("{\"do\":\"reset\"}"); break;
+        case 1:
+            what = "import";
+            if (count < 8) {
+                on_profile("{\"do\":\"import\",\"profile\":{\"type\":\"quantumsid-keyboard\",\"version\":1,\"name\":\"X\","
+                           "\"channel\":" + std::to_string(below(3) * 5) + ",\"maps\":[" + maps(below(8) ? 5 : 60) + "]}}");
+            }
+            break;
+        case 2:
+            what = "duplicate";
+            if (count < 8) {
+                on_profile("{\"do\":\"duplicate\"" + id);
+            }
+            break;
+        case 3: what = "delete"; on_profile("{\"do\":\"delete\"" + id); break;
+        case 4:
+            what = "another keyboard";
+            device = 1 - device;
+            g_usb.state = usb_midi::State::Ready;
+            g_usb.vid = 1 + device;
+            profiles::tick();
+            settle();
+            break;
+        default: what = "use"; on_profile("{\"do\":\"use\"" + id); break;
+        }
+    }
+
+    void change_parts()
+    {
+        static const char *const modes[] = {"single", "split", "channels", "channels", "channels"};
+        static const char *const channels[] = {"1,2,3", "1,2,3", "2,1,10", "1,1,3", "4,5,6"};
+        what = "setup";
+        CHECK(on_sound(std::string("{\"do\":\"setup\",\"mode\":\"") + one_of(modes) + "\",\"on\":[" + number(2) + "," +
+                       number(2) + ",1],\"channels\":[" + one_of(channels) + "]}"));
+    }
+
+    // True if the player has moved the volume by this
+    bool play()
+    {
+        static const int numbers[] = {1, 7, 7, 30, 31, 64, 71, 74};
+        static const int kinds[] = {0xb0, 0xb0, 0xb0, 0x90, 0x80, 0xd0, 0xe0};
+        static const int channels[] = {0, 1, 2, 9, 10};
+        const int kind = one_of(kinds), on = one_of(channels), d1 = one_of(numbers), d2 = below(128);
+        const bool key_up = kind == 0x80 || (kind == 0x90 && d2 == 0);  // takes the pressure along
+        mapping::Map now[mapping::kMaxMaps];
+        const int n = midi::snapshot(now);
+        const uint32_t serial = midi::serial();
+        const int only = settings::get(Set::MidiChannel);
+        what = "playing";
+        key(kind | on, kind == 0xd0 ? d2 : d1, d2);
+        if (midi::serial() != serial) {  // this was what learning waited for
+            what = "learned";
+            if (learning && on_a_part(on) && kind == 0xb0 && d1 != 1 && d2 != 127) {  // not a button
+                slider = d2;
+            }
+            return learning;
+        }
+        bool moved = false;
+        for (int i = 0; i < n; i++) {
+            const mapping::Map &m = now[i];
+            const bool same = m.source == mapping::Source::Controller ? kind == 0xb0 && m.number == d1
+                              : m.source == mapping::Source::Key ? (kind == 0x90 || kind == 0x80) && m.number == d1
+                              : m.source == mapping::Source::Bend ? kind == 0xe0 : kind == 0xd0 || key_up;
+            if (m.target != mapping::Target::KeyVolume || !same ||
+                (m.channel ? m.channel != on + 1 : only && only != on + 1)) {
+                continue;
+            }
+            moved = true;
+            if (!mapping::adds(m) && on_a_part(on)) {
+                // Nobody says whether a button did anything, so this one may be too high
+                slider = m.mode == mapping::Mode::Knob ? mapping::scale(m, d2 * (mapping::kFull / 127)) : std::max<int>(slider, m.high);
+            }
+        }
+        return moved;
+    }
+
+    // Whether it is on or off
+    static bool on_a_part(int channel)
+    {
+        return std::any_of(g_module, g_module + qsid::kPartCount, [channel](const decltype(g_module[0]) &m) {
+            return m.part.channel == 0 || m.part.channel == channel + 1;
+        });
+    }
+
+    // True if the player has moved the volume
+    bool step(bool &one_change)
+    {
+        one_change = true;
+        switch (below(28)) {
+        case 0: case 1: case 2: case 3: change_list(); return false;
+        case 4: change_profile(); return false;
+        case 5: change_parts(); return false;
+        case 6: what = "channel"; settings::set(Set::MidiChannel, below(3)); return false;
+        case 7: what = "stall"; midi::stalled(); return false;
+        case 8: what = "unplugged"; midi::release(midi::kKeyboard); learning = false; return false;
+        case 9: what = "panic"; on_midi("{\"do\":\"panic\"}"); return false;
+        case 10: {
+            what = "learn";
+            learning = below(2);
+            on_midi(learning ? "{\"do\":\"learn\",\"target\":\"keyvolume\"}" : "{\"do\":\"learn\",\"target\":\"vibrato\"}");
+            return false;
+        }
+        default: break;
+        }
+        const bool same = settings::get(Set::MidiChannel) == channel, note = below(8) == 0;
+        const uint32_t serial = midi::serial();
+        bool moved = false;
+        if (note) {
+            what = "a note";
+            key(0x90, 100, 64);  // its end would take the pressure back, which is the player too
+        } else {
+            moved = play();
+        }
+        channel = settings::get(Set::MidiChannel);
+        one_change = midi::serial() != serial ? same : note;  // it may have been learned
+        return moved;
+    }
+};
+
+}  // namespace
+
+TEST(only_the_player_makes_it_louder)
+{
+    fresh();
+    Chance chance;
+    for (int i = 0; i < 300000; i++) {
+        const int before = g_volume, lift = g_lift;
+        const bool heard = std::any_of(std::begin(g_module), std::end(g_module), [](const decltype(g_module[0]) &m) { return m.part.enabled; });
+        for (auto &m : g_module) {
+            memset(m.told, 0, sizeof m.told);
+        }
+        g_loudest = 0;
+        bool one_change;
+        const bool moved = chance.step(one_change);
+        settle();
+        const char *wrong = nullptr;
+        const int after = g_volume;
+        if (!moved && heard && std::max(g_loudest, after) > std::max(before, chance.slider)) {
+            wrong = "louder";
+        }
+        if (one_change && g_lift > std::max(lift, 0)) {
+            wrong = "more added to the output volume";
+        }
+        for (const auto &m : g_module) {
+            if (one_change && m.part.enabled && *std::max_element(m.told, m.told + 6) > 1) {
+                wrong = "told twice";
+            }
+        }
+        decltype(g_module) had;
+        memcpy(&had, &g_module, sizeof had);
+        sound::push_all();
+        settle();
+        for (int p = 0; p < qsid::kPartCount; p++) {
+            const auto &a = had[p], &b = g_module[p];
+            if (b.part.enabled && (after != g_volume || a.vibrato != b.vibrato || a.pedal != b.pedal || a.bend != b.bend ||
+                                   a.brightness != b.brightness || a.resonance != b.resonance)) {
+                wrong = "not what it should have";
+            }
+        }
+        if (wrong) {
+            printf("    step %d, %s: %s. Volume %d, then %d, slider %d\n", i, chance.what, wrong, before, after, chance.slider);
+            CHECK(false);
+            return;
+        }
+    }
+    CHECK(true);
 }

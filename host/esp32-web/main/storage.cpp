@@ -143,6 +143,7 @@ void start()
     app::changed();
 }
 
+bool starting() { return !g_tried; }
 bool ok() { return g_ok; }
 bool failed() { return g_tried && !g_ok; }
 

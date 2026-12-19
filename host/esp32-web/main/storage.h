@@ -18,6 +18,7 @@ namespace storage {
 // held data and no longer mounts is left alone, so nothing is lost without the
 // user asking for it.
 void start();
+bool starting();  // start() is not done yet
 bool ok();
 bool failed();  // it was tried and does not open. Not the same as !ok(), which is also true while starting
 

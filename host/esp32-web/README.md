@@ -134,7 +134,7 @@ python tests/run.py --bugs
 ```
 
 - They cover what each knob does, profiles and the files people import, the note handling, the timing of the serial link and of slow requests, when an update is kept, and the order of the tune list.
-- There are two programs. `board_test.cpp` runs the real MIDI, sound, profile, library and storage code together, with files in memory and a stand-in for the module. `tests/stub/` holds what it needs of ESP-IDF.
+- There are two programs. `board_test.cpp` runs the real MIDI, sound, profile, library and storage code together, with files in memory and a stand-in for the module. One of its tests does 300,000 random things, from turning a knob to another profile, and checks after each that the volume did not go up by itself and that the module has what it should have. `tests/stub/` holds what it needs of ESP-IDF.
 - They do not cover `web.cpp`, `usb_midi.cpp`, `link.cpp`, `player.cpp`, `settings.cpp` and `wifi.cpp`. So nothing checks that the web server passes on which page asked to learn, or that it tells `Proof` when an update is installed. The parts behind both are tested.
 - Needs a C++17 g++ on the path, or `--cxx`, and the cJSON that came with ESP-IDF.
 - `--bugs` plants one bug after another in a copy and checks that the right test goes red. A new test gets a bug there.
@@ -159,7 +159,9 @@ python tests/run.py --bugs
 - Profiles are files in LittleFS, next to the tunes. Each save writes a new file and then renames it over the old one, so a power cut leaves the old or the new one. NVS would do that too, but it has 4 KB pages and a profile is 3 KB.
 - Erasing the tune storage frees the file system, so everything that writes there goes through `storage::save`, `storage::drop` or `storage::move`, which hold the storage lock until it is done. Until the storage is ready these three fail at once: preparing it on the first start takes seconds, and the web server would hang on the lock that long.
 - The main task has 8 KB of stack and a profile takes 3 KB. Sorting profiles by value had two of them on the stack at once, so the numbers are sorted instead. A test measures the stack that loading takes, on the PC.
-- Everything a knob had moved goes back to rest when its map is removed, and the volume is the one thing that is loudest at rest. It goes back to the slider a part moved last, or stays as it is. Unplugging the keyboard and Stop all sound do set it to full.
+- Everything a knob had moved goes back to rest when its map is removed, and the volume is the one thing that is loudest at rest. So it is held: after a change of the list, the profile, the MIDI channel or the parts, after unplugging, a short USB stall and Stop all sound it stays as it is, or goes back to where you left the volume slider of a part. It never gets louder by itself. `keep_volume` in `mapping.cpp` decides that for all of them. If it is low then and no control for it is left, learn one or restart this board.
+- Such a change compares what each part had with what it should have now, and sends the difference once. One message for every map that goes was more than the serial link takes at once, and the rest was lost without a word.
+- The module's PANIC silences it, but also sets its volume to full. This board sends the right volume straight after it.
 - The module ignores the wheel, the pedal and the pressure for a part that is off. They are sent again when a part comes on, or it would keep what it had before.
 - The mark that a new firmware works goes to whatever the board would start next. Once an update is installed that is no longer the one that runs, so `Proof` in `timing.h` gives no mark after that.
 - A save waits until nothing changed for 2 seconds and no note is held, but never longer than a minute. With the code in PSRAM a flash write should not hold up notes at all, and this is for the case that it does.

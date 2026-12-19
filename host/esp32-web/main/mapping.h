@@ -198,9 +198,13 @@ class Mapper {
 public:
     Mapper();
 
-    // All of the maps at once. Whatever the old ones had raised goes back to rest first, but
-    // the volume never gets louder by that, here and in add(), replace() and remove().
-    void load(const Map *maps, int count, Out &out);
+    // Every change below, of the list or of the parts, sends each part a controller once, and
+    // only if it has to have another value now. None of them makes the volume louder than it
+    // was, except back up to where the player left the volume of a part: see keep_volume().
+
+    // All of the maps at once, and everything they had raised back to rest. send: false if
+    // parts() follows and sends all of it anyway.
+    void load(const Map *maps, int count, Out &out, bool send = true);
     int count() const { return count_; }
     const Map &at(int i) const { return slot_[i].map; }
     uint64_t waiting() const;  // a bit for each knob that has not reached its value yet
@@ -210,6 +214,7 @@ public:
     Added add(const Map &m, bool learned, Out &out, int *where = nullptr);
     Added replace(int i, const Map &m, Out &out);
     bool remove(int i, Out &out);
+    void only(int i, Out &out);  // removes all others with the same knob
 
     // Safe without a lock: whether feed() would use this message at all
     bool listens(uint8_t status, uint8_t number) const;
@@ -218,15 +223,16 @@ public:
     // channel work on any, because pads often have their own. True if the message is used up.
     bool feed(uint8_t status, uint8_t data1, uint8_t data2, bool heard, Out &out);
     void key_up(uint8_t channel, uint8_t note, bool last, bool heard, Out &out);
-    void rest(Out &out);  // the keyboard is gone: every wheel, pedal and addition back to rest
+    // The keyboard is gone: every wheel, pedal and addition back to rest. The volume stays.
+    // silenced: the module has just had a PANIC, which puts all of its controllers to rest.
+    void rest(Out &out, bool silenced = false);
 
-    // The channels the parts play on, a bit for each, or 0 if they hear all of them. A pad
-    // often has a channel of its own that no part plays on. What is tied to it then goes to
-    // all of the parts.
-    void parts(uint16_t channels) { parts_ = channels; }
-    // The module does not listen for a part that is off, so it gets all of these again when
-    // the part comes on. channel: the part's own, 1 to 16, or 0 if it hears all of them.
-    void resend(uint8_t channel, Out &out) const;
+    // The channels the parts play on, a bit for each, or 0 if they hear all of them, and those
+    // of them with a part that is on. A pad often has a channel of its own that no part plays
+    // on. What is tied to it then goes to all of the parts.
+    // came: the channels of parts the module has just been given, anything but 0 if they hear
+    // all of them. It did not listen for a part that was off, so these get everything again.
+    void parts(uint16_t channels, uint16_t on, uint16_t came, Out &out);
 
     // Learning. The next knob, button, pad or wheel gets `what`. A key counts once it is let
     // go, because pressing it harder may mean aftertouch.
@@ -257,37 +263,59 @@ private:
         bool fresh;
     };
 
+    static constexpr int kDirects = 6;
+    static constexpr int kVolume = static_cast<int>(Target::KeyVolume) - static_cast<int>(Target::Vibrato);
+    static constexpr int kLoudest = 127;
+    static constexpr int16_t kUnknown = INT16_MIN;
+
+    // How things were before a change
+    struct Was {
+        int16_t has[kDirects][16];  // what the parts on each channel had, kUnknown if nobody can say
+        int level, volume;
+        bool knob;
+        int added[kParts + 1];
+    };
+
     void index();
     void reset_direct();
     int put(const Map &m);
-    void drop(int i, Out &out);
-    void quiet(int i, Out &out);
-    void own_volume(const Map &gone, int before, Out &out);
-    void free_volume();
+    void drop(int i);
+    Was now() const;
+    Added place(const Map &m, bool learned, const Was &was, int &at);
+    void keep_volume(const Was &was);
+    void tell(const Was &was, Out &out) const;
+    int added(int part) const;
     bool plays(uint8_t channel) const { return !parts_ || parts_ >> channel & 1; }
+    bool heard(uint8_t channel) const { return !parts_ || on_ >> channel & 1; }
+    bool knob() const;
+    int level(Target t, uint8_t channel) const;
     int volume() const { return value(Target::KeyVolume, last_[kVolume]); }  // what the module has
     void run(int i, uint8_t channel, int pos, Out &out);
     bool strays(Target t, uint8_t channel) const;
     int value(Target t, uint8_t channel) const;
     static void message(Target t, uint8_t channel, int value, Out &out);
     void emit(Target t, uint8_t channel, Out &out);
-    void again(Target t, uint8_t channel, Out &out) const;
-    void to_parts(Target t, Out &out) const;
-    void recount(const Map &m, Out &out) const;
     int total(Target t) const;
     bool hear(Source s, uint8_t number, uint8_t channel, int pos, Out &out);
     void finish(Source s, uint8_t number, uint8_t channel, int pos, Out &out);
     bool spread(Source s, uint8_t number, uint8_t channel, int pos, bool heard, Out &out);
 
-    static constexpr int kDirects = 6;
-    static constexpr int kVolume = static_cast<int>(Target::KeyVolume) - static_cast<int>(Target::Vibrato);
     Slot slot_[kMaxMaps] = {};
     int count_ = 0;
     uint16_t next_uid_ = 1;
     int16_t base_[kDirects][16];
     uint8_t last_[kDirects] = {};  // channel a part of the module heard last
-    uint8_t slider_ = 0;  // 1 to 16 the channel of the part whose own volume moved last, 0 for none
     uint16_t parts_ = 0;
+    uint16_t on_ = 0;
+    bool quiet_ = false;  // run() sends nothing, because tell() follows
+
+    // The volume is loudest at rest, so nothing may simply put it there. Only keep_volume()
+    // sets these, and only the player moving a control for the volume lifts them.
+    int hold_ = kLoudest;  // where it rests without additions, at most
+    int top_ = kLoudest;   // and with them
+    int most_added_ = INT16_MAX;  // to the output volume, which has its own slider on the page
+    int slider_ = -1;      // where the player left the volume of a part, -1 for nowhere yet
+    uint8_t slider_channel_ = 0;
     Touch touch_;
 
     std::atomic<uint32_t> keys_[4];
