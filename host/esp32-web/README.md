@@ -19,7 +19,7 @@ Three signal wires and ground, see [the test module](../../hardware/test_module/
 
 - The port marked COM or UART powers the board, flashes it and shows its console at 115200 baud.
 - The port marked USB is for the keyboard only.
-- GPIO19 and 20 are that USB port and GPIO35 to 37 belong to the PSRAM. Leave them alone.
+- GPIO19 and 20 are that USB port and GPIO33 to 37 belong to the PSRAM. Leave them alone.
 
 ## Build and flash
 

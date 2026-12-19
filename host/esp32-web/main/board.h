@@ -12,8 +12,8 @@
 #include "driver/gpio.h"
 #include "driver/uart.h"
 
-// Link to the sound module. GPIO19 and 20 are the USB MIDI port and GPIO35 to 37
-// belong to the PSRAM, so neither may be used here.
+// Link to the sound module. GPIO19 and 20 are the USB MIDI port and GPIO33 to 37
+// belong to the octal PSRAM, so neither may be used here.
 constexpr uart_port_t kModuleUart = UART_NUM_1;
 constexpr gpio_num_t kPinModuleRx = GPIO_NUM_16;
 constexpr gpio_num_t kPinModuleTx = GPIO_NUM_17;
