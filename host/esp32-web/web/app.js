@@ -344,6 +344,8 @@ function showState() {
   }
   song.value = p.song;
   song.disabled = songs < 2;
+  text($('chip-mark'), 'QSID ' + ((p.chip || state.settings.chip) === 2 ? '8580' : '6581'));
+  showReady();
   document.title = playing ? title + ' - QuantumSID' : 'QuantumSID';
   showSettings();
   showPlayingRow();
@@ -354,6 +356,17 @@ function showState() {
   showTime();
 }
 
+// The counter in the playback bar, like the one on a tape deck: a drum for each digit.
+function turnCounter(ms) {
+  const digits = minutes(Math.min(ms, 5999000)).replace(':', '').padStart(4, '0');
+  $$('#counter span').forEach((drum, i) => {
+    if (drum.textContent === digits[i]) return;
+    drum.textContent = digits[i];
+    if (!still.matches) drum.animate([{ transform: 'translateY(55%)' }, { transform: 'none' }], 130);
+  });
+  $('counter').setAttribute('aria-label', 'Played ' + minutes(ms));
+}
+
 function showTime() {
   if (!state) return;
   const p = state.player;
@@ -361,8 +374,8 @@ function showTime() {
   const running = p.state === 'playing' ? performance.now() - playedAt : 0;
   const now = p.state === 'stopped' ? 0 : p.ms + running;
   const automatic = state.settings.autonext && !p.demo;
-  text($('deck-time'), p.state === 'loading' ? 'Loading' : p.state === 'stopped' ? ''
-    : minutes(now) + (automatic ? ' of ' + minutes(total) : ''));
+  turnCounter(now);
+  text($('deck-time'), p.state === 'loading' ? 'Loading' : p.state === 'stopped' || !automatic ? '' : 'until ' + minutes(total));
   $('progress').style.width = automatic ? clamp((now / total) * 100, 0, 100) + '%' : '0';
 }
 
@@ -716,6 +729,12 @@ function drawFilter(canvas, mode, cutoff, resonance) {
   s.g.globalAlpha = 1;
 }
 
+// The prompt of a computer with nothing to do, on the filter's screen while that is empty.
+let filterOn = false;
+function showReady() {
+  $('ready').hidden = filterOn || state.player.state !== 'stopped';
+}
+
 let wordsAt = 0;
 let drawnAt = 0;
 let wasFresh = true;
@@ -737,6 +756,10 @@ function drawLive(now) {
   const mode = fresh && routed ? (r[2 + 24] >> 4) & 7 : 0;
   const resonance = fresh ? r[2 + 23] >> 4 : 0;
   drawFilter($('filter-live'), mode, cutoff / 2047, resonance / 15);
+  if (filterOn !== !!mode) {
+    filterOn = !!mode;
+    if (state) showReady();
+  }
   if (words) {
     const kinds = ['Low', 'Band', 'High'].filter((_, i) => mode & (1 << i));
     const voices = [1, 2, 3].filter((v) => routed & (1 << (v - 1)));
@@ -1120,7 +1143,7 @@ function buildPiano() {
   for (let n = lowest; white < whites || isBlack(n); n++) {
     if (n > 127) break;
     const letter = LETTERS[n - lowest];
-    const label = letter ? letter.slice(3) : n % 12 === 0 ? noteName(n) : '';
+    const label = letter ? el('kbd', {}, letter.slice(3)) : n % 12 === 0 ? noteName(n) : '';
     const key = el('div', { className: isBlack(n) ? 'black' : 'white', data: { note: n } }, label);
     if (isBlack(n)) {
       if (white >= whites) break;
