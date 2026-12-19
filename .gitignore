@@ -1,0 +1,23 @@
+# Build output
+build/
+*.uf2
+*.elf
+*.bin
+*.hex
+*.map
+
+# Python
+__pycache__/
+*.pyc
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Fusion / EAGLE backups
+*.s#?
+*.b#?
+*.l#?

@@ -1,1 +1,47 @@
 # QuantumSID
+
+A low-cost C64 SID sound module for maker projects. Plug it into an ESP32, Arduino, Raspberry Pi or anything with I2C or a serial port and get real Commodore 64 sound: full SID tunes, sound effects and filter sweeps, played by the module itself.
+
+Status: early prototype. Hardware v0.1 files are in `hardware/`, not yet built or tested. Firmware has not started yet.
+
+## How it works
+
+- An RP2350-Zero emulates the SID chip (6581 and 8580) and runs a 6502 player for .sid files.
+- A MAX98357A I2S class-D amp breakout drives a 4 or 8 ohm speaker directly.
+- Tunes and sound effects live in the module's flash; copy them over USB like a thumb drive.
+- The host sends short commands over I2C (Qwiic) or UART: play, pause, resume, stop, play a sound effect, set volume, or write raw SID registers just like a C64 POKE.
+
+## Repository layout
+
+- `hardware/` board design (schematic, PCB, library, BOM, generator scripts). Licensed CERN-OHL-S-2.0.
+- `firmware/` RP2350 firmware (not started).
+- `host/` host-side libraries for ESP32, Arduino and others (not started).
+- `docs/` protocol and design notes.
+
+## Licensing
+
+This project uses two licenses:
+
+- Firmware, host libraries, tools and everything outside `hardware/`: GNU GPL version 3, see `LICENSE`.
+- Everything in `hardware/`: CERN Open Hardware Licence version 2, strongly reciprocal (CERN-OHL-S-2.0), see `hardware/LICENSE`.
+
+### What you need to do, in plain words
+
+Using it for yourself: nothing. Build it, flash it, hack it.
+
+If you share or sell the firmware, or devices with the firmware on them:
+- Include a copy of the GPLv3 license.
+- Give everyone who gets it the complete source code for the exact version they got, or a written offer to provide it.
+- Keep the existing copyright and license notices.
+- Any changes you make to the firmware must also be released under GPLv3.
+
+If you make or sell boards built from the hardware design:
+- Tell everyone who gets a board where the design files are (a link to this repository is fine), or give them the files.
+- Keep the existing copyright and license notices.
+- If you change the design, or include it in a bigger board of your own, publish your complete design under CERN-OHL-S-2.0 too.
+
+Using a finished QuantumSID module as a part inside your own product does not by itself require you to open up your product's design. See `hardware/README.md` for details.
+
+This is a plain summary, not legal advice. The license files are what count.
+
+Copyright (C) 2026 Robert Mech

@@ -1,0 +1,317 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE eagle SYSTEM "eagle.dtd">
+<eagle version="9.6.2">
+ <drawing>
+  <settings>
+   <setting alwaysvectorfont="no"/>
+   <setting verticaltext="up"/>
+  </settings>
+  <grid distance="0.1" unitdist="inch" unit="inch" style="lines" multiple="1" display="no" altdistance="0.01" altunitdist="inch" altunit="inch"/>
+  <layers>
+   <layer number="1" name="Top" color="4" fill="1" visible="yes" active="yes"/>
+   <layer number="16" name="Bottom" color="1" fill="1" visible="yes" active="yes"/>
+   <layer number="17" name="Pads" color="2" fill="1" visible="yes" active="yes"/>
+   <layer number="18" name="Vias" color="2" fill="1" visible="yes" active="yes"/>
+   <layer number="19" name="Unrouted" color="6" fill="1" visible="yes" active="yes"/>
+   <layer number="20" name="Dimension" color="24" fill="1" visible="yes" active="yes"/>
+   <layer number="21" name="tPlace" color="7" fill="1" visible="yes" active="yes"/>
+   <layer number="22" name="bPlace" color="7" fill="1" visible="yes" active="yes"/>
+   <layer number="23" name="tOrigins" color="15" fill="1" visible="yes" active="yes"/>
+   <layer number="24" name="bOrigins" color="15" fill="1" visible="yes" active="yes"/>
+   <layer number="25" name="tNames" color="7" fill="1" visible="yes" active="yes"/>
+   <layer number="26" name="bNames" color="7" fill="1" visible="yes" active="yes"/>
+   <layer number="27" name="tValues" color="7" fill="1" visible="yes" active="yes"/>
+   <layer number="28" name="bValues" color="7" fill="1" visible="yes" active="yes"/>
+   <layer number="29" name="tStop" color="7" fill="1" visible="yes" active="yes"/>
+   <layer number="30" name="bStop" color="7" fill="1" visible="yes" active="yes"/>
+   <layer number="31" name="tCream" color="7" fill="1" visible="yes" active="yes"/>
+   <layer number="32" name="bCream" color="7" fill="1" visible="yes" active="yes"/>
+   <layer number="35" name="tGlue" color="7" fill="1" visible="yes" active="yes"/>
+   <layer number="36" name="bGlue" color="7" fill="1" visible="yes" active="yes"/>
+   <layer number="39" name="tKeepout" color="4" fill="1" visible="yes" active="yes"/>
+   <layer number="40" name="bKeepout" color="1" fill="1" visible="yes" active="yes"/>
+   <layer number="41" name="tRestrict" color="4" fill="1" visible="yes" active="yes"/>
+   <layer number="42" name="bRestrict" color="1" fill="1" visible="yes" active="yes"/>
+   <layer number="43" name="vRestrict" color="2" fill="1" visible="yes" active="yes"/>
+   <layer number="44" name="Drills" color="7" fill="1" visible="yes" active="yes"/>
+   <layer number="45" name="Holes" color="7" fill="1" visible="yes" active="yes"/>
+   <layer number="46" name="Milling" color="3" fill="1" visible="yes" active="yes"/>
+   <layer number="47" name="Measures" color="7" fill="1" visible="yes" active="yes"/>
+   <layer number="48" name="Document" color="7" fill="1" visible="yes" active="yes"/>
+   <layer number="49" name="Reference" color="7" fill="1" visible="yes" active="yes"/>
+   <layer number="51" name="tDocu" color="7" fill="1" visible="yes" active="yes"/>
+   <layer number="52" name="bDocu" color="7" fill="1" visible="yes" active="yes"/>
+   <layer number="91" name="Nets" color="2" fill="1" visible="yes" active="yes"/>
+   <layer number="92" name="Busses" color="1" fill="1" visible="yes" active="yes"/>
+   <layer number="93" name="Pins" color="2" fill="1" visible="yes" active="yes"/>
+   <layer number="94" name="Symbols" color="4" fill="1" visible="yes" active="yes"/>
+   <layer number="95" name="Names" color="7" fill="1" visible="yes" active="yes"/>
+   <layer number="96" name="Values" color="7" fill="1" visible="yes" active="yes"/>
+   <layer number="97" name="Info" color="7" fill="1" visible="yes" active="yes"/>
+   <layer number="98" name="Guide" color="6" fill="1" visible="yes" active="yes"/>
+  </layers>
+  <board>
+   <plain>
+    <wire x1="0" y1="0" x2="42" y2="0" width="0" layer="20"/>
+    <wire x1="42" y1="0" x2="42" y2="30" width="0" layer="20"/>
+    <wire x1="42" y1="30" x2="0" y2="30" width="0" layer="20"/>
+    <wire x1="0" y1="30" x2="0" y2="0" width="0" layer="20"/>
+    <hole x="39.5" y="3" drill="2.7"/>
+    <hole x="39.5" y="27.5" drill="2.7"/>
+    <text x="25" y="28.4" size="1" layer="21">QuantumSID v0.1</text>
+    <text x="2.4" y="3.4" size="0.7" layer="21">5V GND TX RX SDA SCL BUSY</text>
+    <text x="23.6" y="27.6" size="0.9" layer="21">AMP</text>
+    <text x="31.2" y="7" size="0.8" layer="21">QWIIC</text>
+   </plain>
+   <libraries>
+    <library name="quantumsid">
+     <description>QuantumSID v0.1 parts (generated)</description>
+     <packages>
+      <package name="ZERO_SOCKET">
+       <description>RP2350-Zero on female headers (Waveshare outline)</description>
+       <pad name="5V" x="-7.62" y="10.16" drill="1" diameter="1.8" shape="square"/>
+       <pad name="GND" x="-7.62" y="7.62" drill="1" diameter="1.8" shape="round"/>
+       <pad name="3V3" x="-7.62" y="5.08" drill="1" diameter="1.8" shape="round"/>
+       <pad name="GP29" x="-7.62" y="2.54" drill="1" diameter="1.8" shape="round"/>
+       <pad name="GP28" x="-7.62" y="0" drill="1" diameter="1.8" shape="round"/>
+       <pad name="GP27" x="-7.62" y="-2.54" drill="1" diameter="1.8" shape="round"/>
+       <pad name="GP26" x="-7.62" y="-5.08" drill="1" diameter="1.8" shape="round"/>
+       <pad name="GP15" x="-7.62" y="-7.62" drill="1" diameter="1.8" shape="round"/>
+       <pad name="GP14" x="-7.62" y="-10.16" drill="1" diameter="1.8" shape="round"/>
+       <pad name="GP0" x="7.62" y="10.16" drill="1" diameter="1.8" shape="round"/>
+       <pad name="GP1" x="7.62" y="7.62" drill="1" diameter="1.8" shape="round"/>
+       <pad name="GP2" x="7.62" y="5.08" drill="1" diameter="1.8" shape="round"/>
+       <pad name="GP3" x="7.62" y="2.54" drill="1" diameter="1.8" shape="round"/>
+       <pad name="GP4" x="7.62" y="0" drill="1" diameter="1.8" shape="round"/>
+       <pad name="GP5" x="7.62" y="-2.54" drill="1" diameter="1.8" shape="round"/>
+       <pad name="GP6" x="7.62" y="-5.08" drill="1" diameter="1.8" shape="round"/>
+       <pad name="GP7" x="7.62" y="-7.62" drill="1" diameter="1.8" shape="round"/>
+       <pad name="GP8" x="7.62" y="-10.16" drill="1" diameter="1.8" shape="round"/>
+       <pad name="GP13" x="-5.08" y="-10.16" drill="1" diameter="1.8" shape="round"/>
+       <pad name="GP12" x="-2.54" y="-10.16" drill="1" diameter="1.8" shape="round"/>
+       <pad name="GP11" x="0" y="-10.16" drill="1" diameter="1.8" shape="round"/>
+       <pad name="GP10" x="2.54" y="-10.16" drill="1" diameter="1.8" shape="round"/>
+       <pad name="GP9" x="5.08" y="-10.16" drill="1" diameter="1.8" shape="round"/>
+       <wire x1="-9" y1="-11.75" x2="9" y2="-11.75" width="0.1" layer="51"/>
+       <wire x1="9" y1="-11.75" x2="9" y2="11.75" width="0.1" layer="51"/>
+       <wire x1="9" y1="11.75" x2="-9" y2="11.75" width="0.1" layer="51"/>
+       <wire x1="-9" y1="11.75" x2="-9" y2="-11.75" width="0.1" layer="51"/>
+       <wire x1="-4" y1="6.5" x2="4.33" y2="6.5" width="0.1" layer="51"/>
+       <wire x1="4.33" y1="6.5" x2="4.33" y2="11.75" width="0.1" layer="51"/>
+       <wire x1="4.33" y1="11.75" x2="-4" y2="11.75" width="0.1" layer="51"/>
+       <wire x1="-4" y1="11.75" x2="-4" y2="6.5" width="0.1" layer="51"/>
+       <wire x1="-8.89" y1="-11.43" x2="-6.35" y2="-11.43" width="0.15" layer="21"/>
+       <wire x1="-6.35" y1="-11.43" x2="-6.35" y2="11.43" width="0.15" layer="21"/>
+       <wire x1="-6.35" y1="11.43" x2="-8.89" y2="11.43" width="0.15" layer="21"/>
+       <wire x1="-8.89" y1="11.43" x2="-8.89" y2="-11.43" width="0.15" layer="21"/>
+       <wire x1="6.35" y1="-11.43" x2="8.89" y2="-11.43" width="0.15" layer="21"/>
+       <wire x1="8.89" y1="-11.43" x2="8.89" y2="11.43" width="0.15" layer="21"/>
+       <wire x1="8.89" y1="11.43" x2="6.35" y2="11.43" width="0.15" layer="21"/>
+       <wire x1="6.35" y1="11.43" x2="6.35" y2="-11.43" width="0.15" layer="21"/>
+       <wire x1="-6.35" y1="-11.43" x2="6.35" y2="-11.43" width="0.15" layer="21"/>
+       <wire x1="6.35" y1="-11.43" x2="6.35" y2="-8.89" width="0.15" layer="21"/>
+       <wire x1="6.35" y1="-8.89" x2="-6.35" y2="-8.89" width="0.15" layer="21"/>
+       <wire x1="-6.35" y1="-8.89" x2="-6.35" y2="-11.43" width="0.15" layer="21"/>
+       <text x="-1.5" y="12.5" size="0.8" layer="25">&gt;NAME</text>
+       <text x="-1.5" y="-13.2" size="0.6" layer="27">&gt;VALUE</text>
+      </package>
+      <package name="R0603">
+       <description>0603 chip</description>
+       <smd name="1" x="-0.825" y="0" dx="0.8" dy="0.95" layer="1" roundness="25"/>
+       <smd name="2" x="0.825" y="0" dx="0.8" dy="0.95" layer="1" roundness="25"/>
+       <wire x1="-0.8" y1="-0.4" x2="0.8" y2="-0.4" width="0.1" layer="51"/>
+       <wire x1="0.8" y1="-0.4" x2="0.8" y2="0.4" width="0.1" layer="51"/>
+       <wire x1="0.8" y1="0.4" x2="-0.8" y2="0.4" width="0.1" layer="51"/>
+       <wire x1="-0.8" y1="0.4" x2="-0.8" y2="-0.4" width="0.1" layer="51"/>
+       <text x="-1.5" y="2.5" size="0.8" layer="25">&gt;NAME</text>
+       <text x="-1.5" y="-3.2" size="0.6" layer="27">&gt;VALUE</text>
+      </package>
+      <package name="SOD123">
+       <description>SOD-123 diode</description>
+       <smd name="C" x="-1.65" y="0" dx="0.9" dy="1.2" layer="1" roundness="25"/>
+       <smd name="A" x="1.65" y="0" dx="0.9" dy="1.2" layer="1" roundness="25"/>
+       <wire x1="-1.4" y1="-0.8" x2="1.4" y2="-0.8" width="0.1" layer="51"/>
+       <wire x1="1.4" y1="-0.8" x2="1.4" y2="0.8" width="0.1" layer="51"/>
+       <wire x1="1.4" y1="0.8" x2="-1.4" y2="0.8" width="0.1" layer="51"/>
+       <wire x1="-1.4" y1="0.8" x2="-1.4" y2="-0.8" width="0.1" layer="51"/>
+       <wire x1="-0.9" y1="0.95" x2="0.9" y2="0.95" width="0.15" layer="21"/>
+       <wire x1="-0.9" y1="-0.95" x2="0.9" y2="-0.95" width="0.15" layer="21"/>
+       <wire x1="-0.6" y1="0.95" x2="-0.6" y2="-0.95" width="0.3" layer="21"/>
+       <text x="-1.5" y="2.5" size="0.8" layer="25">&gt;NAME</text>
+       <text x="-1.5" y="-3.2" size="0.6" layer="27">&gt;VALUE</text>
+      </package>
+      <package name="JST_SH4_RA">
+       <description>JST SH 4-pin SM04B-SRSS-TB (Qwiic/STEMMA QT)</description>
+       <smd name="1" x="-1.5" y="2" dx="0.6" dy="1.55" layer="1" roundness="25"/>
+       <smd name="2" x="-0.5" y="2" dx="0.6" dy="1.55" layer="1" roundness="25"/>
+       <smd name="3" x="0.5" y="2" dx="0.6" dy="1.55" layer="1" roundness="25"/>
+       <smd name="4" x="1.5" y="2" dx="0.6" dy="1.55" layer="1" roundness="25"/>
+       <smd name="MP1" x="-2.8" y="-1.875" dx="1.2" dy="1.8" layer="1" roundness="20"/>
+       <smd name="MP2" x="2.8" y="-1.875" dx="1.2" dy="1.8" layer="1" roundness="20"/>
+       <wire x1="-3" y1="-2.575" x2="3" y2="-2.575" width="0.1" layer="51"/>
+       <wire x1="3" y1="-2.575" x2="3" y2="1.675" width="0.1" layer="51"/>
+       <wire x1="3" y1="1.675" x2="-3" y2="1.675" width="0.1" layer="51"/>
+       <wire x1="-3" y1="1.675" x2="-3" y2="-2.575" width="0.1" layer="51"/>
+       <wire x1="-2" y1="-2.7" x2="2" y2="-2.7" width="0.15" layer="21"/>
+       <wire x1="-2.2" y1="1.1" x2="-2.2" y2="0.4" width="0.15" layer="21"/>
+       <text x="-1.5" y="2.5" size="0.8" layer="25">&gt;NAME</text>
+       <text x="-1.5" y="-3.2" size="0.6" layer="27">&gt;VALUE</text>
+      </package>
+      <package name="HDR_1X7">
+       <description>1x7 2.54 mm header</description>
+       <pad name="1" x="0" y="0" drill="1" diameter="1.7" shape="square"/>
+       <pad name="2" x="2.54" y="0" drill="1" diameter="1.7" shape="round"/>
+       <pad name="3" x="5.08" y="0" drill="1" diameter="1.7" shape="round"/>
+       <pad name="4" x="7.62" y="0" drill="1" diameter="1.7" shape="round"/>
+       <pad name="5" x="10.16" y="0" drill="1" diameter="1.7" shape="round"/>
+       <pad name="6" x="12.7" y="0" drill="1" diameter="1.7" shape="round"/>
+       <pad name="7" x="15.24" y="0" drill="1" diameter="1.7" shape="round"/>
+       <wire x1="-1.27" y1="-1.27" x2="16.51" y2="-1.27" width="0.15" layer="21"/>
+       <wire x1="16.51" y1="-1.27" x2="16.51" y2="1.27" width="0.15" layer="21"/>
+       <wire x1="16.51" y1="1.27" x2="-1.27" y2="1.27" width="0.15" layer="21"/>
+       <wire x1="-1.27" y1="1.27" x2="-1.27" y2="-1.27" width="0.15" layer="21"/>
+       <text x="-1.5" y="2.5" size="0.8" layer="25">&gt;NAME</text>
+       <text x="-1.5" y="-3.2" size="0.6" layer="27">&gt;VALUE</text>
+      </package>
+      <package name="SJ2">
+       <description>2-pad solder jumper, open</description>
+       <smd name="1" x="-0.55" y="0" dx="0.8" dy="1.2" layer="1" cream="no"/>
+       <smd name="2" x="0.55" y="0" dx="0.8" dy="1.2" layer="1" cream="no"/>
+       <wire x1="-1.2" y1="-0.9" x2="1.2" y2="-0.9" width="0.12" layer="21"/>
+       <wire x1="1.2" y1="-0.9" x2="1.2" y2="0.9" width="0.12" layer="21"/>
+       <wire x1="1.2" y1="0.9" x2="-1.2" y2="0.9" width="0.12" layer="21"/>
+       <wire x1="-1.2" y1="0.9" x2="-1.2" y2="-0.9" width="0.12" layer="21"/>
+       <text x="-1.5" y="2.5" size="0.8" layer="25">&gt;NAME</text>
+       <text x="-1.5" y="-3.2" size="0.6" layer="27">&gt;VALUE</text>
+      </package>
+      <package name="AMP_BRK_1X7">
+       <description>MAX98357A I2S amp breakout on 1x7 socket</description>
+       <pad name="LRC" x="0" y="7.62" drill="1" diameter="1.8" shape="square"/>
+       <pad name="BCLK" x="0" y="5.08" drill="1" diameter="1.8" shape="round"/>
+       <pad name="DIN" x="0" y="2.54" drill="1" diameter="1.8" shape="round"/>
+       <pad name="GAIN" x="0" y="0" drill="1" diameter="1.8" shape="round"/>
+       <pad name="SD" x="0" y="-2.54" drill="1" diameter="1.8" shape="round"/>
+       <pad name="GND" x="0" y="-5.08" drill="1" diameter="1.8" shape="round"/>
+       <pad name="VIN" x="0" y="-7.62" drill="1" diameter="1.8" shape="round"/>
+       <wire x1="-1.27" y1="-8.89" x2="1.27" y2="-8.89" width="0.15" layer="21"/>
+       <wire x1="1.27" y1="-8.89" x2="1.27" y2="8.89" width="0.15" layer="21"/>
+       <wire x1="1.27" y1="8.89" x2="-1.27" y2="8.89" width="0.15" layer="21"/>
+       <wire x1="-1.27" y1="8.89" x2="-1.27" y2="-8.89" width="0.15" layer="21"/>
+       <wire x1="-1.27" y1="-8.9" x2="18.13" y2="-8.9" width="0.1" layer="51"/>
+       <wire x1="18.13" y1="-8.9" x2="18.13" y2="8.9" width="0.1" layer="51"/>
+       <wire x1="18.13" y1="8.9" x2="-1.27" y2="8.9" width="0.1" layer="51"/>
+       <wire x1="-1.27" y1="8.9" x2="-1.27" y2="-8.9" width="0.1" layer="51"/>
+       <wire x1="14" y1="-3" x2="18.13" y2="-3" width="0.1" layer="51"/>
+       <wire x1="14" y1="3" x2="18.13" y2="3" width="0.1" layer="51"/>
+       <text x="-1.5" y="2.5" size="0.8" layer="25">&gt;NAME</text>
+       <text x="-1.5" y="-3.2" size="0.6" layer="27">&gt;VALUE</text>
+      </package>
+     </packages>
+    </library>
+   </libraries>
+   <attributes/>
+   <variantdefs/>
+   <classes>
+    <class number="0" name="default" width="0" drill="0"/>
+    <class number="1" name="power" width="0.5" drill="0"/>
+   </classes>
+   <designrules name="default"/>
+   <autorouter/>
+   <elements>
+    <element name="U1" library="quantumsid" package="ZERO_SOCKET" value="RP2350-Zero" x="11" y="17.25" rot="R0"/>
+    <element name="U2" library="quantumsid" package="AMP_BRK_1X7" value="MAX98357A breakout" x="22" y="19.38" rot="R0"/>
+    <element name="D1" library="quantumsid" package="SOD123" value="B5819W" x="26" y="8" rot="R180">
+     <attribute name="LCSC" value="C8598" x="26" y="8" size="0.8" layer="27" display="off"/>
+    </element>
+    <element name="R2" library="quantumsid" package="R0603" value="4.7k" x="26.6" y="4.2" rot="R90">
+     <attribute name="LCSC" value="C23162" x="26.6" y="4.2" size="0.8" layer="27" display="off"/>
+    </element>
+    <element name="R3" library="quantumsid" package="R0603" value="4.7k" x="28.4" y="4.2" rot="R90">
+     <attribute name="LCSC" value="C23162" x="28.4" y="4.2" size="0.8" layer="27" display="off"/>
+    </element>
+    <element name="SJ1" library="quantumsid" package="SJ2" value="QWIIC_3V3" x="27.5" y="1.6" rot="R0"/>
+    <element name="J1" library="quantumsid" package="JST_SH4_RA" value="QWIIC" x="33" y="3.2" rot="R0">
+     <attribute name="LCSC" value="C160404" x="33" y="3.2" size="0.8" layer="27" display="off"/>
+    </element>
+    <element name="J2" library="quantumsid" package="HDR_1X7" value="HOST" x="3.38" y="1.7" rot="R0"/>
+   </elements>
+   <signals>
+    <signal name="GND" class="1">
+     <contactref element="U1" pad="GND"/>
+     <contactref element="U2" pad="GND"/>
+     <contactref element="J1" pad="1"/>
+     <contactref element="J1" pad="MP1"/>
+     <contactref element="J1" pad="MP2"/>
+     <contactref element="J2" pad="2"/>
+     <polygon width="0.254" layer="1" isolate="0.3" rank="1">
+      <vertex x="0.4" y="0.4"/>
+      <vertex x="41.6" y="0.4"/>
+      <vertex x="41.6" y="29.6"/>
+      <vertex x="0.4" y="29.6"/>
+     </polygon>
+     <polygon width="0.254" layer="16" isolate="0.3" rank="1">
+      <vertex x="0.4" y="0.4"/>
+      <vertex x="41.6" y="0.4"/>
+      <vertex x="41.6" y="29.6"/>
+      <vertex x="0.4" y="29.6"/>
+     </polygon>
+    </signal>
+    <signal name="+5V" class="1">
+     <contactref element="U1" pad="5V"/>
+     <contactref element="D1" pad="C"/>
+     <contactref element="U2" pad="VIN"/>
+    </signal>
+    <signal name="VHOST" class="1">
+     <contactref element="J2" pad="1"/>
+     <contactref element="D1" pad="A"/>
+    </signal>
+    <signal name="+3V3" class="0">
+     <contactref element="U1" pad="3V3"/>
+     <contactref element="R2" pad="1"/>
+     <contactref element="R3" pad="1"/>
+     <contactref element="SJ1" pad="1"/>
+    </signal>
+    <signal name="QWIIC_3V3" class="0">
+     <contactref element="SJ1" pad="2"/>
+     <contactref element="J1" pad="2"/>
+    </signal>
+    <signal name="SDA" class="0">
+     <contactref element="U1" pad="GP4"/>
+     <contactref element="J1" pad="3"/>
+     <contactref element="J2" pad="5"/>
+     <contactref element="R2" pad="2"/>
+    </signal>
+    <signal name="SCL" class="0">
+     <contactref element="U1" pad="GP5"/>
+     <contactref element="J1" pad="4"/>
+     <contactref element="J2" pad="6"/>
+     <contactref element="R3" pad="2"/>
+    </signal>
+    <signal name="TX" class="0">
+     <contactref element="U1" pad="GP0"/>
+     <contactref element="J2" pad="3"/>
+    </signal>
+    <signal name="RX" class="0">
+     <contactref element="U1" pad="GP1"/>
+     <contactref element="J2" pad="4"/>
+    </signal>
+    <signal name="BUSY" class="0">
+     <contactref element="U1" pad="GP2"/>
+     <contactref element="J2" pad="7"/>
+    </signal>
+    <signal name="I2S_BCLK" class="0">
+     <contactref element="U1" pad="GP9"/>
+     <contactref element="U2" pad="BCLK"/>
+    </signal>
+    <signal name="I2S_LRCLK" class="0">
+     <contactref element="U1" pad="GP10"/>
+     <contactref element="U2" pad="LRC"/>
+    </signal>
+    <signal name="I2S_DIN" class="0">
+     <contactref element="U1" pad="GP11"/>
+     <contactref element="U2" pad="DIN"/>
+    </signal>
+   </signals>
+  </board>
+ </drawing>
+</eagle>
