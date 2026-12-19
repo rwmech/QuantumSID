@@ -27,12 +27,6 @@ constexpr uint32_t kHealthyUs = 10'000'000;
 constexpr uint32_t kIdleUs = 500;
 constexpr uint32_t kTuneErrorMs = 2000;
 
-// Protocol values that also show on the LED, from docs/protocol.md.
-constexpr uint8_t kAck = 0x80;
-constexpr uint8_t kFileRejected = 5;
-constexpr uint8_t kEvent = 0x91;
-constexpr uint8_t kTuneError = 2;
-
 void set_clock() {
     if (board::kSysClockHz > 150'000'000) {
         vreg_set_voltage(VREG_VOLTAGE_1_30);  // what SIDKick-pico uses for 300 MHz
@@ -64,8 +58,8 @@ bool route_reply() {
     } else if (!host_link::send(*message)) {
         return false;  // no room yet, so it stays at the front
     }
-    const bool file_rejected = message->type == kAck && message->payload[0] == kFileRejected;
-    const bool tune_failed = message->type == kEvent && message->payload[0] == kTuneError;
+    const bool file_rejected = message->type == qsid::MSG_ACK && message->payload[0] == qsid::RES_FILE_REJECTED;
+    const bool tune_failed = message->type == qsid::MSG_EVENT && message->payload[0] == qsid::EVT_TUNE_ERROR;
     if (file_rejected || tune_failed) status_led::show_error(kTuneErrorMs);
     audio_core::reply_done();
     return true;

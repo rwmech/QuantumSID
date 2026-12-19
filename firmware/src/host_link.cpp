@@ -13,12 +13,12 @@
 #include <algorithm>
 
 #include "board_config.h"
-#include "engine_stub.h"
 #include "hardware/gpio.h"
 #include "hardware/irq.h"
 #include "hardware/sync.h"
 #include "hardware/timer.h"
 #include "hardware/uart.h"
+#include "qsid_frame.h"
 #include "spsc_queue.h"
 
 namespace host_link {
@@ -35,9 +35,9 @@ ByteRing<1024> to_send;
 // the host was reset, and the next byte starts a new frame.
 constexpr uint32_t kCutOffUs = 50'000;
 
-engine_stub::FrameDecoder decoder;
+qsid::FrameDecoder decoder;
+bool inside_frame;
 uint32_t last_byte_us;
-uint32_t good_frames;
 uint32_t cut_off_frames;
 uint32_t true_baud;
 volatile uint32_t line_error_count;
@@ -72,7 +72,7 @@ void uart_interrupt() {
 }  // namespace
 
 void init() {
-    true_baud = uart_init(kUart, board::kUartBaud);
+    true_baud = uart_init(kUart, qsid::kUartBaud);
     gpio_set_function(board::kPinUartTx, GPIO_FUNC_UART);
     gpio_set_function(board::kPinUartRx, GPIO_FUNC_UART);
     // With the wire unplugged the line must read as idle, which is high. Erratum
@@ -96,29 +96,31 @@ void poll() {
     while (audio_core::Message* slot = audio_core::command_slot()) {
         uint8_t value;
         if (!received.get(value)) {
-            if (decoder.in_frame() && now - last_byte_us > kCutOffUs) {
+            if (inside_frame && now - last_byte_us > kCutOffUs) {
                 decoder.reset();
+                inside_frame = false;
                 ++cut_off_frames;
             }
             return;
         }
         last_byte_us = now;
-        if (!decoder.push(value)) continue;
-        ++good_frames;
+        inside_frame = value != 0;
+        if (!decoder.feed(value)) continue;
+        const qsid::Frame& frame = decoder.frame();
         slot->port = audio_core::Port::uart;
-        slot->type = decoder.type();
-        slot->seq = decoder.seq();
-        slot->length = decoder.length();
-        std::copy(decoder.payload(), decoder.payload() + decoder.length(), slot->payload);
+        slot->type = frame.type;
+        slot->seq = frame.seq;
+        slot->length = frame.len;
+        std::copy(frame.payload, frame.payload + frame.len, slot->payload);
         audio_core::send_command();
     }
 }
 
 bool send(const audio_core::Message& message) {
-    uint8_t frame[engine_stub::kMaxEncodedFrame];
+    uint8_t frame[qsid::kMaxEncodedFrame];
     if (to_send.space() < sizeof frame) return false;
-    const size_t size = engine_stub::encode_frame(message.type, message.seq, message.payload,
-                                                  message.length, frame);
+    const size_t size = qsid::encode_frame(message.type, message.seq, message.payload, message.length,
+                                           frame, sizeof frame);
     for (size_t i = 0; i < size; ++i) to_send.put(frame[i]);
     const uint32_t interrupts = save_and_disable_interrupts();
     fill_transmitter();
@@ -127,7 +129,7 @@ bool send(const audio_core::Message& message) {
 }
 
 Counters counters() {
-    return {true_baud, good_frames, decoder.dropped() + cut_off_frames, line_error_count, lost_byte_count};
+    return {true_baud, decoder.good(), decoder.dropped() + cut_off_frames, line_error_count, lost_byte_count};
 }
 
 }  // namespace host_link

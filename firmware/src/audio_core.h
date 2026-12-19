@@ -10,6 +10,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "qsid_protocol.h"
+
 namespace audio_core {
 
 // Who sent a command, so that its reply goes back there.
@@ -20,7 +22,7 @@ struct Message {
     uint8_t type;
     uint8_t seq;
     uint8_t length;
-    uint8_t payload[240];
+    uint8_t payload[qsid::kMaxPayload];
 };
 
 // All of these are for core 0.

@@ -39,9 +39,13 @@ set(FIRMWARE_SOURCES
     src/test_tone.cpp
 )
 
-add_executable(quantumsid ${FIRMWARE_SOURCES})
+# Frame codec, protocol and instrument tables, shared with the host.
+file(GLOB SHARED_SOURCES CONFIGURE_DEPENDS ${QUANTUMSID_ROOT}/common/*.cpp)
 
-# Only for our files: the SDK compiles its own sources into the same target.
+add_executable(quantumsid ${FIRMWARE_SOURCES} ${SHARED_SOURCES})
+target_include_directories(quantumsid PRIVATE ${QUANTUMSID_ROOT}/common)
+
+# Only for the files in firmware/: the SDK compiles its own sources into the same target.
 set_source_files_properties(${FIRMWARE_SOURCES} PROPERTIES COMPILE_OPTIONS
     "-Wall;-Wextra;-Wshadow;-Wconversion;-Wundef;-Wdouble-promotion;-Wold-style-cast")
 

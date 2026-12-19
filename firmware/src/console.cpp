@@ -26,6 +26,7 @@
 #include "pico/bootrom.h"
 #include "pico/stdio/driver.h"
 #include "pico/stdio_usb.h"
+#include "qsid_protocol.h"
 #include "spsc_queue.h"
 #include "status_led.h"
 #include "tusb.h"
@@ -60,18 +61,6 @@ void send_text() {
     while (size < room && text.get(value)) chunk[size++] = static_cast<char>(value);
     if (size != 0) stdio_usb.out_chars(chunk, static_cast<int>(size));
 }
-
-// Protocol message types and values, from docs/protocol.md.
-enum : uint8_t {
-    kStatus = 0x02,
-    kPlayDemo = 0x17,
-    kMidi = 0x20,
-    kPanic = 0x21,
-    kConfig = 0x40,
-    kAckReply = 0x80,
-    kStatusReply = 0x82,
-    kConfigVolume = 1,
-};
 
 void send(uint8_t type, std::initializer_list<uint8_t> payload) {
     audio_core::Message* slot = audio_core::command_slot();
@@ -122,13 +111,12 @@ void show_board_status() {
           fault::safe_mode() ? ", sound is off after repeated failures" : "");
 }
 
-void show_tune_status(const audio_core::Message& m) {
+void show_tune_status(const qsid::Status& s) {
     static const char* const kStates[] = {"idle", "playing", "paused", "keyboard"};
-    const uint8_t* p = m.payload;
-    const uint32_t ms = p[4] | static_cast<uint32_t>(p[5]) << 8 | static_cast<uint32_t>(p[6]) << 16 |
-                        static_cast<uint32_t>(p[7]) << 24;
-    print("\rsound   %s, subtune %u of %u, %s, %lu:%02lu\n> ", p[0] < count_of(kStates) ? kStates[p[0]] : "?",
-          p[1], p[2], p[3] == 2 ? "8580" : "6581", ms / 60000, ms / 1000 % 60);
+    const uint32_t seconds = s.play_time_ms / 1000;
+    print("\rsound   %s, subtune %u of %u, %s, %lu:%02lu\n> ",
+          s.state < count_of(kStates) ? kStates[s.state] : "?", s.subtune, s.subtune_count,
+          s.chip_model == qsid::CHIP_8580 ? "8580" : "6581", seconds / 60, seconds % 60);
 }
 
 void enter_bootloader() {
@@ -168,21 +156,21 @@ void run_line() {
         audio_core::set_tone(!audio_core::tone_on());
         print("tone %s\n", audio_core::tone_on() ? "on" : "off");
     } else if (is("demo")) {
-        send(kPlayDemo, {});
+        send(qsid::CMD_PLAY_DEMO, {});
     } else if (is("stop")) {
         audio_core::set_tone(false);
-        send(kPanic, {});
+        send(qsid::CMD_PANIC, {});
     } else if (is("vol")) {
-        if (number(argument, 0, 255, value)) send(kConfig, {kConfigVolume, value, 0});
+        if (number(argument, 0, 255, value)) send(qsid::CMD_CONFIG, {qsid::CFG_VOLUME, value, 0});
     } else if (is("on")) {
-        if (number(argument, 0, 127, value)) send(kMidi, {0, 0x90, value, 100});
+        if (number(argument, 0, 127, value)) send(qsid::CMD_MIDI, {0, 0x90, value, 100});
     } else if (is("off")) {
-        if (number(argument, 0, 127, value)) send(kMidi, {0, 0x80, value, 0});
+        if (number(argument, 0, 127, value)) send(qsid::CMD_MIDI, {0, 0x80, value, 0});
     } else if (is("preset")) {
-        if (number(argument, 0, 127, value)) send(kMidi, {0, 0xc0, value, 0});
+        if (number(argument, 0, 127, value)) send(qsid::CMD_MIDI, {0, 0xc0, value, 0});
     } else if (is("status")) {
         show_board_status();
-        if (!fault::safe_mode()) send(kStatus, {});
+        if (!fault::safe_mode()) send(qsid::CMD_STATUS, {});
     } else if (is("led")) {
         print("Red, green, blue. If green comes first, flip kLedOrderIsRgb in board_config.h.\n");
         status_led::start_colour_test();
@@ -236,12 +224,11 @@ void poll() {
 
 void show_reply(const audio_core::Message& m) {
     // The answer arrives after the next prompt was shown, so write over that.
-    static const char* const kResults[] = {"ok",          "unknown command", "bad length", "bad value",
-                                           "wrong state", "file rejected",   "busy"};
-    if (m.type == kAckReply && m.length == 1) {
-        print("\r%s\n> ", m.payload[0] < count_of(kResults) ? kResults[m.payload[0]] : "unknown result");
-    } else if (m.type == kStatusReply && m.length >= 8) {
-        show_tune_status(m);
+    qsid::Status status;
+    if (m.type == qsid::MSG_ACK && m.length == 1) {
+        print("\r%s\n> ", qsid::result_text(m.payload[0]));
+    } else if (m.type == qsid::MSG_STATUS && qsid::decode_status(m.payload, m.length, status)) {
+        show_tune_status(status);
     }
 }
 

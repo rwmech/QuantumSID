@@ -29,8 +29,6 @@ constexpr unsigned kPinI2sDin = 11;
 constexpr unsigned kPinLed = 16;
 static_assert(kPinI2sLrclk == kPinI2sBclk + 1, "the PIO program drives both clocks as one pair");
 
-constexpr uint32_t kUartBaud = 1'000'000;
-
 // The amp does not support 11.025, 12, 22.05 or 24 kHz.
 constexpr uint32_t kSampleRate = 44'100;
 constexpr uint32_t kBlockFrames = 64;  // 1.45 ms
