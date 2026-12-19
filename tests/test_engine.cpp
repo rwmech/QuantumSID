@@ -160,6 +160,7 @@ double rms(const Sound &sound) {
   for (int16_t s : sound) sum += (s - mean) * (s - mean);
   return sqrt(sum / double(sound.size()));
 }
+double db(double ratio) { return 20 * log10(ratio); }
 int peak(const Sound &sound) {
   int top = 0;
   for (int16_t s : sound) top = abs(int(s)) > top ? abs(int(s)) : top;
@@ -438,6 +439,89 @@ TEST(engine_6581_notes_do_not_thump) {
   send(CMD_PLAY, {0});
   render(300);
   CHECK(swing(render(200)) > 4000);
+}
+
+TEST(engine_velocity_is_heard) {
+  // A sound without sustain and one that holds. The level is taken over the
+  // same part of the note each time.
+  for (int sustain : {0, 15}) {
+    Instrument sound = steady(WAVE_TRIANGLE);
+    sound.osc[0].sustain = static_cast<uint8_t>(sustain);
+    sound.osc[0].decay = 9;
+    const auto play = [&](int velocity) {
+      boot();
+      CHECK_EQ(write_instrument(0, sound), RES_OK);
+      midi(0xC0, 0, 0);
+      midi(0x90, 60, velocity);
+      return render(300);
+    };
+    // Amount 0 gives every velocity the same samples, and full velocity gives
+    // them with any amount.
+    const Sound plain = play(1);
+    CHECK(play(127) == plain);
+    sound.velocity_loudness = 100;
+    sound.velocity_brightness = 100;
+    CHECK(play(127) == plain);
+    CHECK_NEAR(db(rms(play(64)) / rms(plain)), -11, 0.5);
+    const Sound soft = play(1);
+    CHECK_NEAR(db(rms(soft) / rms(plain)), -30, 0.7);
+    CHECK(peak(soft) > 50);
+  }
+
+  // A soft note on the voice of a loud one, and the other way round: no step
+  // is bigger than those of the loud note.
+  Instrument held = steady(WAVE_TRIANGLE);
+  held.mode = MODE_STACK2;
+  held.osc[1].wave = WAVE_SILENT;
+  held.velocity_loudness = 100;
+  boot();
+  CHECK_EQ(write_instrument(0, held), RES_OK);
+  midi(0xC0, 0, 0);
+  midi(0x90, 36, 127);
+  render(50);
+  const int usual = biggest_step(render(100));
+  for (int velocity : {1, 127, 1, 127}) {
+    midi(0x90, 36, velocity);
+    CHECK(biggest_step(render(20)) < usual * 2);
+  }
+}
+
+TEST(engine_velocity_leaves_tunes_alone) {
+  // The demo after a boot, and after soft notes that still sound. The step
+  // between the two sounds fades for about 25 ms first.
+  boot();
+  send(CMD_PLAY_DEMO);
+  render(60);
+  const Sound fresh = render(1500);
+  boot();
+  Instrument sound = steady(WAVE_SAW);
+  sound.velocity_loudness = 100;
+  CHECK_EQ(write_instrument(0, sound), RES_OK);
+  midi(0xC0, 0, 0);
+  for (int key : {48, 52, 55}) midi(0x90, key, 1);
+  render(50);
+  send(CMD_PLAY_DEMO);
+  render(60);
+  CHECK(render(1500) == fresh);
+
+  // RAW on voices that soft notes have left.
+  std::vector<Sound> heard;
+  for (int soft : {0, 1}) {
+    boot();
+    CHECK_EQ(write_instrument(0, sound), RES_OK);
+    midi(0xC0, 0, 0);
+    if (soft != 0) {
+      for (int key : {48, 52, 55}) midi(0x90, key, 1);
+      render(20);
+      for (int key : {48, 52, 55}) up(key);
+    }
+    render(400);
+    CHECK_EQ(send(CMD_RAW, {0, 1, 0x20, 5, 0, 6, 0xF0, 4, 0x11}), RES_OK);
+    render(100);
+    heard.push_back(render(200));
+  }
+  CHECK(rms(heard[0]) > 1000);
+  CHECK_NEAR(db(rms(heard[1]) / rms(heard[0])), 0, 0.1);
 }
 
 TEST(engine_volume) {

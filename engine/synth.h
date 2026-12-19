@@ -52,6 +52,12 @@ class Synth {
   static constexpr uint8_t kVoices = kSidCount * kVoicesPerSid;
   static constexpr uint8_t kHeldKeys = 12;
 
+  // A key that is down and how fast it went down, 1 to 127.
+  struct Key {
+    uint8_t number;
+    uint8_t velocity;
+  };
+
   struct VoiceState {
     bool active;     // a note sounds or fades
     bool gate;
@@ -63,6 +69,8 @@ class Synth {
     uint8_t slot;
     uint8_t osc;     // the oscillator of the instrument that this voice plays
     uint8_t stack;   // voices of this note
+    uint8_t velocity;
+    int16_t gain;    // where the gain of the SID voice goes
     uint32_t stamp;  // order of the last change, for stealing
     float pitch;     // MIDI note number, moving with the glide
     float target;
@@ -77,7 +85,7 @@ class Synth {
   };
 
   struct PartState {
-    uint8_t held[kHeldKeys];  // keys that are down, the latest one last
+    Key held[kHeldKeys];  // keys that are down, the latest one last
     uint8_t held_count;
     bool pedal;
     bool has_last;
@@ -92,6 +100,7 @@ class Synth {
     bool owned;
     uint8_t part;  // the part that played the latest note through the filter
     uint8_t slot;
+    uint8_t velocity;
     float pitch;
     float level;  // envelope, 0 to 1
     bool rising;
@@ -103,22 +112,23 @@ class Synth {
 
   uint8_t voices_of(const Part &part) const;
   bool plays_one_note(const Part &part) const;
-  void note_on(uint8_t index, uint8_t key);
+  void note_on(uint8_t index, Key key);
   void note_off(uint8_t index, uint8_t key);
   void controller(uint8_t index, uint8_t number, uint8_t value);
   void set_pedal(uint8_t index, bool down);
   void release_part(uint8_t index, bool cut);
-  void hold_key(PartState &state, uint8_t key);
+  void hold_key(PartState &state, Key key);
   void drop_key(PartState &state, uint8_t key);
   uint8_t allocate(const Part &part, uint8_t index, uint8_t key) const;
-  void start_voice(uint8_t v, uint8_t index, uint8_t key, uint8_t osc,
-                   uint8_t stack);
-  void move_voice(uint8_t v, uint8_t index, uint8_t key);
+  void start_voice(uint8_t v, uint8_t index, Key key, uint8_t osc, uint8_t stack);
+  void move_voice(uint8_t v, uint8_t index, Key key);
   void release_voice(uint8_t v);
-  void own_filter(uint8_t index, uint8_t slot, float pitch);
+  void own_filter(uint8_t index, uint8_t slot, float pitch, uint8_t velocity);
 
   void control_step();
   void update_voice(uint8_t v, float seconds);
+  void update_gain(uint8_t v);
+  void move_gains();
   void update_filter(uint8_t sid, float seconds);
   float modulated_pitch(VoiceState &voice, const Instrument &instrument,
                         float seconds);
@@ -134,6 +144,7 @@ class Synth {
   uint32_t samples_left_ = 0;
   uint32_t stamp_ = 0;
   uint8_t volume_ = 0;
+  bool gains_move_ = false;
 
   Instrument slots_[kInstrumentSlots] = {};
   Part parts_[kPartCount] = {};

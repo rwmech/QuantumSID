@@ -169,6 +169,7 @@ void start_tune(const Tune &tune, uint8_t song) {
   g.tune = tune;
   g.song = static_cast<uint8_t>(song != 0 ? song : tune.start > 255 ? 1 : tune.start);
   g.tune_samples = 0;
+  g.carried = 0;  // or the samples depend on when the tune starts
   take_chips(MODE_TUNE);
   player.start(g.tune, g.song, &chips[0]);
   set_clock(player.clock());
@@ -329,11 +330,11 @@ Result raw(const uint8_t *p, size_t len) {
   for (size_t i = 1; i < len; i += 2) {
     if (p[i] >= kSidRegisters) return RES_BAD_VALUE;
   }
-  for (size_t i = 1; i < len; i += 2) chips[p[0]].write(p[i], p[i + 1]);
   // Whoever writes registers wants the chip as it is, like a tune.
   if (!g.raw_used) {
     for (SidChip &chip : chips) chip.set_voice_offset(true);
   }
+  for (size_t i = 1; i < len; i += 2) chips[p[0]].write(p[i], p[i + 1]);
   g.raw_used = true;
   return RES_OK;
 }

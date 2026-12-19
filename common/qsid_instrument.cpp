@@ -130,6 +130,10 @@ constexpr Field kInstrumentFields[] = {
      AT(filter_lfo_rate), FIELD_U8, CTRL_SLIDER, 1, 0, 200},
     {"key_track", "Follow the keyboard", "Filter", "%", nullptr, AT(key_track),
      FIELD_U8, CTRL_SLIDER, 0, 0, 100},
+    {"velocity_loudness", "Softer keys are quieter", "Playing hard or soft", "%",
+     nullptr, AT(velocity_loudness), FIELD_U8, CTRL_SLIDER, 0, 0, 100},
+    {"velocity_brightness", "Softer keys are darker", "Playing hard or soft",
+     "%", nullptr, AT(velocity_brightness), FIELD_U8, CTRL_SLIDER, 0, 0, 100},
     {"vibrato_depth", "Vibrato depth", "Vibrato and glide", "cents", nullptr,
      AT(vibrato_depth), FIELD_U8, CTRL_SLIDER, 0, 0, 100},
     {"vibrato_rate", "Vibrato rate", "Vibrato and glide", "Hz", nullptr,
@@ -301,7 +305,7 @@ bool clamp_instrument(Instrument &instrument) {
   instrument.name[kNameSize - 1] = 0;
   set_instrument_name(instrument, instrument.name);
   clamp_fields(kInstrumentTable, &instrument);
-  memset(instrument.reserved, 0, sizeof(instrument.reserved));
+  instrument.reserved = 0;
   return memcmp(&before, &instrument, sizeof(Instrument)) != 0;
 }
 

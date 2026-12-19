@@ -71,7 +71,10 @@ Voices:
 - Ring modulation and sync come from the voice before, so a stack is placed on voices that follow each other. Oscillator 1 has a source only in a stack of 3. Elsewhere its ring and sync bits are ignored.
 - Glide: in a stack only between keys that overlap, without a new attack. In poly from the last note.
 - Notes above 3.8 kHz, the top of the SID, play an octave lower.
-- Velocity is not used. Only 0 counts, as a note-off.
+- Velocity makes a soft note quieter, darker or both, as the sound asks. The fastest key always gives the sound as it is.
+- At 100 percent, velocity 100 is 4 dB down, 64 is 11 dB and 1 is 30 dB. For the cutoff, the softest key is 3 octaves down. With a high pass a lower cutoff lets more through, so there a soft note is fuller.
+- The SID has no volume per voice, and its attack always goes to the top, so a lower sustain would do nothing for a piano. The emulator therefore has a gain for each voice that a real SID has not. Tunes and RAW do not use it.
+- There is one filter, so the latest note that goes through it decides about its brightness. A stack has one velocity, and goes back to that of the older key together with its pitch.
 
 Control rate:
 
