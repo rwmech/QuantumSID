@@ -38,6 +38,7 @@ Only after these does the full device design get carved out.
 - 2026-12-09: Schematics are drawn with real wires (see Working rules).
 - 2026-12-19: License: repo is GPLv3 (root LICENSE). Everything under `hardware/` is CERN-OHL-S-2.0 (hardware/LICENSE). Publish as the owner, not as Claude.
 - 2026-12-19: Repo shell created: README, this file, folder layout, licenses, hardware v0.1 files.
+- 2026-12-19: Code is GPL-3.0-or-later (SPDX `GPL-3.0-or-later`), chosen over GPL-3.0-only.
 - 2026-12-19: Work is split: first steps are the breadboard test module (Zero plus amp breakout); the full device design is not carved out yet and the v0.1 board is a draft.
 
 ## Hardware v0.1 draft board (see hardware/README.md)
@@ -79,12 +80,11 @@ The board files are generated: edit `hardware/tools/gen_quantumsid.py`, run it, 
 - Check the RP2350-Zero clone pinout against Waveshare's before ordering boards.
 - Board is not routed yet: autoroute or hand-route in Fusion, then DRC against JLCPCB 2-layer rules.
 - Source Location URL on the silkscreen: suggested, not decided.
-- SPDX headers use GPL-3.0-only for firmware and host code; owner may prefer GPL-3.0-or-later.
 - USBSID-Pico firmware is GPL-2.0; if that is 2.0-only it cannot be merged with GPLv3 code. Take ideas from it, not code, unless confirmed.
 
 ## Licensing rules for contributors (including Claude)
 
-- New firmware, host and tool code: GPLv3, header `SPDX-License-Identifier: GPL-3.0-only`.
+- New firmware, host and tool code: GPLv3 or later, header `SPDX-License-Identifier: GPL-3.0-or-later`.
 - Anything under `hardware/` (design files and the generator that produces them): CERN-OHL-S-2.0, header `SPDX-License-Identifier: CERN-OHL-S-2.0`.
 - Never copy SIDKick-pico or USBSID-Pico PCB designs: their hardware is CC BY-NC-ND 4.0 (USBSID v1.5) or similar non-commercial, no-derivatives terms.
 - Keep upstream license lines and notices exactly as they are in any imported code.

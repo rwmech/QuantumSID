@@ -45,7 +45,7 @@ The complete module design is still open. `hardware/` holds a v0.1 draft board (
 
 This project uses two licenses:
 
-- Firmware, host libraries, tools and everything outside `hardware/`: GNU GPL version 3, see `LICENSE`.
+- Firmware, host libraries, tools and everything outside `hardware/`: GNU GPL version 3 or (at your option) any later version, see `LICENSE`.
 - Everything in `hardware/`: CERN Open Hardware Licence version 2, strongly reciprocal (CERN-OHL-S-2.0), see `hardware/LICENSE`.
 
 ### What you need to do, in plain words
@@ -56,7 +56,7 @@ If you share or sell the firmware, or devices with the firmware on them:
 - Include a copy of the GPLv3 license.
 - Give everyone who gets it the complete source code for the exact version they got, or a written offer to provide it.
 - Keep the existing copyright and license notices.
-- Any changes you make to the firmware must also be released under GPLv3.
+- Any changes you make to the firmware must also be released under GPLv3 or later.
 
 If you make or sell boards built from the hardware design:
 - Tell everyone who gets a board where the design files are (a link to this repository is fine), or give them the files.
