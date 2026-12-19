@@ -132,6 +132,7 @@ const player = (what, more = {}) => act('/api/player', { do: what, ...more });
 const soundAction = (what, more = {}) => act('/api/sound', { do: what, part, ...more });
 
 let socket = null;
+const me = 1 + Math.floor(Math.random() * 2147483646);  // so that the board knows whose learning ends with a connection
 let retry = 500;
 let reload = true;  // the board may have restarted since, and its list numbers with it
 
@@ -142,6 +143,7 @@ function connect() {
     socket = ws;
     retry = 500;
     reload = true;
+    ws.send(JSON.stringify({ page: me }));
     $('offline').hidden = true;
   };
   ws.onmessage = (e) => {
@@ -163,6 +165,11 @@ function onText(message) {
     const all = reload;
     state = message;
     reload = false;
+    const there = (s) => s && ['ready', 'retrying'].includes(s.usb.state);
+    if (learnMode && there(before) && !there(state)) {
+      setLearnMode(false);
+      toast('The keyboard is gone, so learning has ended');
+    }
     showState();
     if (all || before.library.serial !== state.library.serial) loadTunes();
     if (all || before.sound.presets !== state.sound.presets) loadPresets();
@@ -210,11 +217,13 @@ async function loadPresets() {
 }
 
 async function loadMidi() {
+  const before = midi;
   try {
     midi = await request('/api/midi');
   } catch (e) {
     return;
   }
+  if (midi.problem && midi.problem !== before?.problem) toast(midi.problem);
   showProfiles();
   showMaps();
   showMarks();
@@ -1298,7 +1307,7 @@ function targetText(m) {
     const f = fieldOf(m.name);
     return (f ? f.group + ', ' + f.label.toLowerCase() : m.name) + p;
   }
-  if (m.target === 'sound') return (m.sound < 0 ? m.name + ' (not on this board)' : presetOf(m.sound)?.name || m.name) + p;
+  if (m.target === 'sound') return (presetOf(m.sound)?.name || m.name + ' (not on this board)') + p;
   return (TARGET_NAMES[m.target] || m.target) + p;
 }
 
@@ -1354,6 +1363,8 @@ function showProfiles() {
   const others = midi.profiles.filter((p) => !p.here);
   $('profile').replaceChildren(...here.map((p) => el('option', { value: p.id }, p.name)));
   $('profile').value = activeProfile()?.id;
+  $('profile-problem').hidden = !midi.problem;
+  text($('profile-problem'), midi.problem || '');
   document.querySelector('[data-profile="delete"]').disabled = here.length < 2;
   document.querySelector('[data-profile="copy"]').disabled = !others.length;
   $('others-box').hidden = !others.length;
@@ -1395,7 +1406,9 @@ async function workProfile(what) {
 function profileFile(p) {
   return {
     type: 'quantumsid-keyboard', version: 1, name: p.name, device: p.device, vendor: p.vendor, product: p.product,
-    channel: state.settings.midichannel, transpose: state.settings.transpose, maps: midi.maps, setup: sound.setup,
+    channel: state.settings.midichannel, transpose: state.settings.transpose, setup: sound.setup,
+    // Another board goes by the name, so it has to be the one the sound has now
+    maps: midi.maps.map((m) => (m.target === 'sound' && presetOf(m.sound) ? { ...m, name: presetOf(m.sound).name } : m)),
     sounds: sound.parts.map(({ values: { name, ...values } }) => ({ name, values })),
   };
 }
@@ -1641,7 +1654,7 @@ async function chooseToLearn(box) {
   chosen = box;
   learnedText = '';
   showLearning();
-  if (!await act('/api/midi', { do: 'learn', ...mapTarget(box) })) {
+  if (!await act('/api/midi', { do: 'learn', page: me, ...mapTarget(box) })) {
     chosen = null;
     showLearning();
   }
@@ -1681,7 +1694,12 @@ function buildLearning() {
   const catchIt = (e) => {
     if (!learnMode) return;
     const box = e.target.closest?.('[data-map]');
-    if (!box || (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ')) return;
+    if (!box) return;
+    if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') {
+      // Arrow keys move a slider, and letters change a list
+      if (/^(Arrow|Page|Home$|End$|.$)/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) e.preventDefault();
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     chooseToLearn(box);

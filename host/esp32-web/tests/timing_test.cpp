@@ -89,3 +89,20 @@ TEST(normal_requests_have_the_time_they_need)
     now += 60000000;
     CHECK(p.wait(now));
 }
+
+TEST(a_firmware_is_kept_once_it_has_proven_itself)
+{
+    Proof p;
+    CHECK(!p.given(30000000, true));
+    CHECK(!p.given(31000000, false));
+    CHECK(p.given(40000000, true));
+    CHECK(!p.given(41000000, true));
+}
+
+TEST(a_new_firmware_gets_no_mark_from_the_old_one)
+{
+    Proof p;
+    CHECK(!p.given(29900000, true));
+    p.replaced();
+    CHECK(!p.given(30100000, true));
+}

@@ -53,8 +53,10 @@ void to_json(Json &j);
 
 // Built-in sounds are numbered by their place in the list, and that moves when a later
 // firmware has more of them. So a button for one also keeps its name and how it sounds,
-// and this finds it again. Saved sounds keep their number for good.
-void refer(mapping::Map &m);
+// and this finds it again. Saved sounds keep their number for good, but only on this board:
+// with foreign, for a file from somewhere else, they go by their name. A sound that is not
+// here gets the number -1 and is looked for again the next time.
+void refer(mapping::Map &m, bool foreign = false);
 
 // From the MIDI path. These only leave a message for the sound task ---------
 

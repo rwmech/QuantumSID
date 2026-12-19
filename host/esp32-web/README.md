@@ -69,6 +69,7 @@ Flashing over the cable always starts the first of the two slots. After an updat
 - One sound can use 1, 2 or 3 voices. Or three sounds use one voice each, split by key or by MIDI channel.
 - Program change picks a sound by its place in the list, counted from 0, with your own sounds after the built-in ones. It changes the part on that MIDI channel when every part has its own channel, and part 1 otherwise.
 - The computer keys A to L play as well.
+- How hard you hit a key changes the sound only where a sound asks for it. Both settings are under Playing hard or soft, one for loudness and one for brightness. At 0 every key sounds the same, like on a C64.
 
 ### Use your keyboard
 
@@ -80,12 +81,17 @@ To give a knob, slider, button or pad another job:
 - Click or tap what you want to change, then turn the knob or press the button. For aftertouch, press a key and lean on it.
 - Choose the next thing, or press Done. A small mark next to a control shows what drives it, such as Knob 21.
 - One knob can do up to 8 things: choose the next one and turn the same knob. Only this one takes the others off it.
+- Learning ends when you close the page or unplug the keyboard. Arrow keys and letters do not move the outlined controls while it is on.
 
 Under MIDI is the list of all of them, up to 64. Change sets the lowest and highest value, the direction, and for a button whether it switches or works only while held. The list marks a knob that waits: after a change of sound a knob does nothing until it passes the value that is set now, so nothing jumps. You can turn the waiting off for each knob.
 
+When every part has its own MIDI channel, a knob or pedal works on the part that plays on its channel. Pads often send on a channel of their own, such as 10. A control learned on a channel that no part plays on works on all parts. A part that is switched on takes over where the wheel, the pedal and the pressure are at that moment.
+
 Aftertouch and the modulation wheel add to a setting and take it back when you let go. They never change the sound you save.
 
-Each keyboard has a profile. It holds what the knobs do, the sounds and their unsaved changes, the split, the MIDI channel and the transpose. It saves itself and comes back when that keyboard is plugged in. A keyboard the board has not seen starts with the standard one. You can rename, duplicate, reset and delete a profile, copy it to another keyboard, and export it as a file for somebody with the same model. There is room for 32. After that a new keyboard takes the place of the profile that was not used for the longest time.
+Each keyboard has a profile. It holds what the knobs do, the sounds and their unsaved changes, the split, the MIDI channel and the transpose. It saves itself and comes back when that keyboard is plugged in. A keyboard the board has not seen starts with the standard one. You can rename, duplicate, reset and delete a profile, copy it to another keyboard, and export it as a file for somebody with the same model. In a file from another board, a button that picks one of their own sounds goes by the name of that sound. If you have none of that name the list says so, and the button works once you save one and the profile is used again. There is room for 32. After that a new keyboard takes the place of the profile that was not used for the longest time.
+
+If a profile cannot be saved, because the storage is full or damaged, the MIDI page says so for as long as that is the case. Delete some tunes, and the board saves it by itself.
 
 Many keyboards have no aftertouch. Watch Incoming while you lean on a key: if no pressure shows up there, yours sends none, or it has to be switched on in the keyboard.
 
@@ -112,8 +118,8 @@ python tools/mock_server.py
 ```
 
 - Then open `http://localhost:8080`. It behaves like a board with made-up tunes and the real sounds and settings from `common/`.
-- `--no-module`, `--sound-off`, `--no-keyboard`, `--empty`, `--setup split` and `--sounds 100` show the other states. `--common` takes the sounds and the field table of another checkout.
-- The made-up keyboard has knobs, pads and aftertouch. `/__midi?b0,74,64` sends a message as if it had, `/__plug?2` swaps it for another one, `/__refuse?1` makes the module refuse sounds.
+- `--no-module`, `--sound-off`, `--no-keyboard`, `--empty`, `--setup split` and `--sounds 125` show the other states. `--common` takes the sounds and the field table of another checkout.
+- The made-up keyboard has knobs, pads and aftertouch. `/__midi?b0,74,64` sends a message as if it had, `/__plug?2` swaps it for another one, `/__refuse?1` makes the module refuse sounds, `/__full?1` fills the storage.
 - `http://localhost:8080/?test` clicks through the page and lists what passed. Restart the server before every run: the test changes its data.
 - The field table in `common/` builds the sound editor. A new setting there shows up by itself.
 - Everything must come from the board. The page has to work on the hotspot, without internet.
@@ -127,7 +133,8 @@ python tests/run.py
 python tests/run.py --bugs
 ```
 
-- They cover what each knob does, profiles and the files people import, the note handling, the timing of the serial link and of slow requests, and the order of the tune list.
+- They cover what each knob does, profiles and the files people import, the note handling, the timing of the serial link and of slow requests, when an update is kept, and the order of the tune list.
+- There are two programs. `board_test.cpp` runs the real MIDI, sound, profile and storage code together, with files in memory and a stand-in for the module. `tests/stub/` holds what it needs of ESP-IDF.
 - Needs a C++17 g++ on the path, or `--cxx`, and the cJSON that came with ESP-IDF.
 - `--bugs` plants one bug after another in a copy and checks that the right test goes red. A new test gets a bug there.
 
@@ -149,6 +156,10 @@ python tests/run.py --bugs
 - The module chooses its own quiet start volume. This board sends one only after somebody has set it. `kStartVolume` in `settings.h` must equal the one in `firmware/src/board_config.h`, or the page shows the wrong number until then.
 - Profiles store a built-in sound by its name and by a fingerprint of its settings, so the list may grow or change order, and a sound may be renamed. Only one that is renamed and changed in the same release is lost: its button then does nothing.
 - Profiles are files in LittleFS, next to the tunes. Each save writes a new file and then renames it over the old one, so a power cut leaves the old or the new one. NVS would do that too, but it has 4 KB pages and a profile is 3 KB.
+- Erasing the tune storage frees the file system, so everything that writes there goes through `storage::save` and holds the storage lock until it is done.
+- The main task has 8 KB of stack and a profile takes 3 KB. Sorting profiles by value had two of them on the stack at once, so the numbers are sorted instead. A test measures the stack that loading takes, on the PC.
+- The module ignores the wheel, the pedal and the pressure for a part that is off. They are sent again when a part comes on, or it would keep what it had before.
+- The mark that a new firmware works goes to whatever the board would start next. Once an update is installed that is no longer the one that runs, so `Proof` in `timing.h` gives no mark after that.
 - A save waits until nothing changed for 2 seconds and no note is held, but never longer than a minute. With the code in PSRAM a flash write should not hold up notes at all, and this is for the case that it does.
 - The sound being edited goes into the module's last three instrument slots. The module fills the first ones with the built-in sounds, so there must always be three more slots than built-in sounds. A PC test checks it, and the board refuses to start with a list that is too long.
 - HELLO is answered even when the module has its sound off. Only STATUS tells, with result 7.

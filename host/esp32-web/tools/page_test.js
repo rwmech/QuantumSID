@@ -74,7 +74,7 @@
   }
 
   async function run() {
-    await test('page fills', null, () => rows().length === 16 && presets.length > 40 && midi?.maps.length === 10 && Object.keys(controls).length > 60 && registers);
+    await test('page fills', null, () => rows().length === 16 && presets.length > 100 && midi?.maps.length === 10 && Object.keys(controls).length > 60 && registers);
     await test('play a tune', () => rows()[0].querySelector('.tune').click(), () => state.player.id === 1 && $('deck-title').textContent === 'Harbour Lights');
     await test('pause', () => $('toggle').click(), () => state.player.state === 'paused');
     await test('resume', () => $('toggle').click(), () => state.player.state === 'playing');
@@ -126,6 +126,17 @@
     await test('choose a sound', () => pick(0), () => sound.parts[0].preset === 0 && $('f-osc1_pulse_width').value === String(sound.parts[0].values.osc1_pulse_width));
     await test('oscillators 2 and 3 marked as not heard', null, () => $$('.group.off').length === 2);
     await test('next sound', () => $('preset-next').click(), () => sound.parts[0].preset === 1);
+    await test('every built-in sound is in the list once, with a name that fits', null, () => {
+      const built = presets.filter((p) => !p.saved);
+      return new Set(built.map((p) => p.name)).size === built.length && built.every((p, i) => p.id === i && p.name.length < 16)
+        && $('preset-group').length === presetGroups().length;
+    });
+    await test('how hard a key is pressed', async () => {
+      set($('f-velocity_loudness'), '40', 'input');
+      set($('f-velocity_brightness'), '25', 'input');
+      await wait(200);
+    }, () => sound.parts[0].values.velocity_loudness === 40 && sound.parts[0].values.velocity_brightness === 25
+      && $('f-velocity_loudness').closest('section').getAttribute('aria-label') === 'Playing hard or soft');
     let seen = null;
     await test('a fader reaches the board', async () => {
       set($('f-cutoff'), '1500', 'input');
@@ -249,6 +260,30 @@
       await until(() => state.midi.learning);
       await keys('b0,90,50');
     }, () => /already moves 8 things/.test($('learn-text').textContent));
+    const typed = (node, name) => node.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+    await test('arrow keys and letters move nothing while learning', null, () => ['ArrowRight', 'ArrowUp', 'PageDown', 'Home', 'End'].every((k) => !typed($('f-cutoff'), k))
+      && !typed($('f-osc1_wave'), 'n') && typed($('f-cutoff'), 'Tab') && !chosen);
+    await test('a lost connection ends learning', async () => {
+      mapped('field cutoff').click();
+      await until(() => state.midi.learning);
+      socket.close();
+      await until(() => !socket);
+      await until(() => socket);
+      await comes(() => !chosen, 4000);
+    }, () => !state.midi.learning && !chosen && learnMode);
+    const other = new WebSocket('ws://' + location.host + '/ws');
+    await test('another page that closes does not', async () => {
+      await until(() => other.readyState === 1);
+      other.send('{"page":7}');
+      mapped('field cutoff').click();
+      await until(() => state.midi.learning);
+      other.close();
+      await wait(300);
+    }, () => state.midi.learning && chosen);
+    await test('unplugging ends it and leaves learning', () => fetch('/__plug?0'), () => !state.midi.learning && !learnMode && $('learn-bar').hidden && /keyboard is gone/.test($('toast').textContent));
+    await fetch('/__plug?1');
+    await test('arrow keys work again', null, () => typed($('f-cutoff'), 'ArrowRight'));
+    document.querySelector('#sounds-screen .learn-key').click();
     await test('learning off', () => $('learn-done').click(), () => $('learn-bar').hidden && !document.querySelector('.chosen'));
 
     location.hash = '#midi';
@@ -267,6 +302,25 @@
     await test('two keyboards with the same numbers', () => fetch('/__plug?2'), () => activeProfile().name === 'Mini Keys 49' && $('maps').children.length === 7);
     await test('the first one gets its knobs back', () => fetch('/__plug?1'), () => activeProfile().name === 'Mini Keys 25' && $('maps').children.length > 12);
     await test('import a profile', () => importProfile(new File([file], 'keys.json')), () => activeProfile().name === 'Mini Keys 25 2' && $('maps').children.length > 12);
+    const buttons = { type: 'quantumsid-keyboard', version: 1, name: 'Elsewhere', maps: [
+      { source: 'key', number: 50, target: 'sound', sound: 1000, print: 0, name: 'Their Pad' },
+      { source: 'key', number: 51, target: 'sound', sound: 1044, print: 0, name: 'Harbour Keys' }] };
+    await test('sound buttons of another board go by name', () => importProfile(new File([JSON.stringify(buttons)], 'theirs.json')),
+      () => /Their Pad \(not on this board\)/.test(rowOf('Key D3')?.textContent) && /Harbour Keys/.test(rowOf('Key D#3')?.textContent) && !/not on/.test(rowOf('Key D#3').textContent));
+    await test('export names a sound as it is called now', null, () => {
+      const button = midi.maps.find((m) => m.target === 'sound' && presetOf(m.sound));
+      const was = button.name;
+      button.name = 'Old name';
+      const sent = profileFile(activeProfile()).maps[midi.maps.indexOf(button)].name;
+      button.name = was;
+      return sent === presetOf(button.sound).name;
+    });
+    await test('back to the one before', async () => {
+      document.querySelector('[data-profile="delete"]').click();
+      await answer();
+    }, () => !midi.profiles.some((p) => p.name === 'Elsewhere'));
+    await test('a profile that cannot be saved is told', () => fetch('/__full?1'), () => !$('profile-problem').hidden && /could not be saved/.test($('profile-problem').textContent) && /could not be saved/.test($('toast').textContent));
+    await test('until it can', () => fetch('/__full?0'), () => $('profile-problem').hidden);
     await test('import refuses nonsense', () => importProfile(new File(['{"type":"quantumsid-keyboard","version":1,"maps":[{"source":"controller","number":999,"target":"volume"}]}'], 'bad.json')),
       () => /does not exist/.test($('toast').textContent));
     await test('delete it', async () => {

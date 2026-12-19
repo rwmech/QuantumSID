@@ -80,11 +80,13 @@ std::atomic<int> g_pages{0};
 std::atomic<bool> g_push_waiting{false};
 std::atomic<int64_t> g_push_asked{0};
 std::atomic<int64_t> g_restart_at{0};
-
+Lock g_proof_lock;  // the mark goes to whatever starts next, so that must not change meanwhile
+Proof g_proof;
 
 // An open page. Only the server task touches these.
 struct Page {
     int fd = -1;
+    int id = 0;  // the number the page made up for itself, sent with requests too
     bool needs_state = false;
     bool needs_sound = false;
     int64_t stalled_since = 0;
@@ -591,8 +593,13 @@ esp_err_t on_live(httpd_req_t *req)
         }
     } else if (f.type == HTTPD_WS_TYPE_TEXT) {
         const Parsed body = parse(data, f.len);
-        int part, value;
-        if (body && number(body.get(), "part", 0, 2, part) && number(body.get(), "value", -32768, 32767, value)) {
+        int part, value, id;
+        if (body && number(body.get(), "page", 1, INT32_MAX, id)) {
+            const int fd = httpd_req_to_sockfd(req);
+            for (Page &p : g_page) {
+                p.id = p.fd == fd ? id : p.id;
+            }
+        } else if (body && number(body.get(), "part", 0, 2, part) && number(body.get(), "value", -32768, 32767, value)) {
             sound::set_field(part, text(body.get(), "field"), value);
         }
     }
@@ -827,7 +834,16 @@ const char *change_settings(const cJSON *body)
 
 const char *change_midi(const cJSON *body)
 {
-    return midi::takes(text(body, "do")) ? midi::action(body) : profiles::action(body);
+    if (!midi::takes(text(body, "do"))) {
+        return profiles::action(body);
+    }
+    int id, page = midi::kNobody;
+    if (number(body, "page", 1, INT32_MAX, id)) {
+        for (const Page &p : g_page) {
+            page = p.fd >= 0 && p.id == id ? sender(p) : page;
+        }
+    }
+    return midi::action(body, page);
 }
 
 const char *change_wifi(const cJSON *body)
@@ -910,7 +926,11 @@ esp_err_t post_update(httpd_req_t *req)
         esp_ota_abort(ota);
     }
     if (err == ESP_OK) {
+        Guard g(g_proof_lock);
         err = esp_ota_set_boot_partition(slot);
+        if (err == ESP_OK) {
+            g_proof.replaced();
+        }
     }
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "update: %s", esp_err_to_name(err));
@@ -1063,6 +1083,14 @@ bool start()
         ESP_LOGE(TAG, "the web server did not start: %s", esp_err_to_name(err));
     }
     return err == ESP_OK;
+}
+
+void keep_if_proven()
+{
+    Guard g(g_proof_lock);
+    if (g_proof.given(esp_timer_get_time(), wifi::reachable())) {
+        esp_ota_mark_app_valid_cancel_rollback();
+    }
 }
 
 bool restart_due()

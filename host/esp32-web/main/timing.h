@@ -44,6 +44,28 @@ private:
     int64_t free_at_ = 0;
 };
 
+// A new firmware is kept once it has run this long and can be reached. One that nobody can
+// reach any more could not be replaced from the page either.
+class Proof {
+public:
+    static constexpr int64_t kNeeds = 30000000;
+
+    // True once, when this firmware may be marked as good
+    bool given(int64_t now, bool reachable)
+    {
+        if (done_ || !reachable || now <= kNeeds) {
+            return false;
+        }
+        done_ = true;
+        return true;
+    }
+    // Another one starts next. From here on the mark would go to that one, untried.
+    void replaced() { done_ = true; }
+
+private:
+    bool done_ = false;
+};
+
 // How long one request may take to arrive. A sender that drips one byte now and then would
 // otherwise hold the only server task for as long as it likes.
 class Patience {

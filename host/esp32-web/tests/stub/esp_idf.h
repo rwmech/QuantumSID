@@ -1,0 +1,59 @@
+/*
+ * esp_idf.h
+ * Description: the small pieces of ESP-IDF that sound.cpp, storage.cpp and profiles.cpp call, for a PC
+ * Status: complete, only what main/ uses in the tests
+ * Required: none
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#pragma once
+
+#include <stdint.h>
+#include <stdlib.h>
+
+using esp_err_t = int;
+constexpr esp_err_t ESP_OK = 0;
+constexpr esp_err_t ESP_FAIL = -1;
+constexpr esp_err_t ESP_ERR_NO_MEM = 0x101;
+constexpr esp_err_t ESP_ERR_INVALID_SIZE = 0x104;
+inline const char *esp_err_to_name(esp_err_t) { return "an error"; }
+#define ESP_ERROR_CHECK(x) do { if ((x) != ESP_OK) abort(); } while (0)
+
+// The log is not looked at. The arguments still count as used.
+template <typename... T>
+void no_log(const T &...) {}
+#define ESP_LOGI(...) no_log(__VA_ARGS__)
+#define ESP_LOGW(...) no_log(__VA_ARGS__)
+#define ESP_LOGE(...) no_log(__VA_ARGS__)
+
+#define MALLOC_CAP_SPIRAM 0
+inline void *heap_caps_calloc(size_t n, size_t size, int) { return calloc(n, size); }
+
+// Settings memory that is always empty
+using nvs_handle_t = int;
+enum { NVS_READONLY, NVS_READWRITE };
+inline esp_err_t nvs_open(const char *, int, nvs_handle_t *) { return ESP_FAIL; }
+inline void nvs_close(nvs_handle_t) {}
+inline esp_err_t nvs_commit(nvs_handle_t) { return ESP_FAIL; }
+inline esp_err_t nvs_erase_key(nvs_handle_t, const char *) { return ESP_FAIL; }
+inline esp_err_t nvs_get_u8(nvs_handle_t, const char *, uint8_t *) { return ESP_FAIL; }
+inline esp_err_t nvs_set_u8(nvs_handle_t, const char *, uint8_t) { return ESP_FAIL; }
+inline esp_err_t nvs_get_i32(nvs_handle_t, const char *, int32_t *) { return ESP_FAIL; }
+inline esp_err_t nvs_set_i32(nvs_handle_t, const char *, int32_t) { return ESP_FAIL; }
+
+// The file system of fake_files.h
+struct esp_vfs_littlefs_conf_t {
+    const char *base_path;
+    const char *partition_label;
+    bool format_if_mount_failed;
+};
+esp_err_t esp_vfs_littlefs_register(const esp_vfs_littlefs_conf_t *);
+esp_err_t esp_vfs_littlefs_unregister(const char *);
+bool esp_littlefs_mounted(const char *);
+esp_err_t esp_littlefs_format(const char *);
+inline esp_err_t esp_littlefs_info(const char *, size_t *, size_t *) { return ESP_FAIL; }
+
+// Pins and ports, only their names
+enum gpio_num_t { GPIO_NUM_16 = 16, GPIO_NUM_17, GPIO_NUM_18 };
+enum uart_port_t { UART_NUM_1 = 1 };

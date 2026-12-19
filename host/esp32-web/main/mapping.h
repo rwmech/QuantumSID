@@ -219,6 +219,14 @@ public:
     void key_up(uint8_t channel, uint8_t note, bool last, bool heard, Out &out);
     void rest(Out &out);  // the keyboard is gone: every wheel, pedal and addition back to rest
 
+    // The channels the parts play on, a bit for each, or 0 if they hear all of them. A pad
+    // often has a channel of its own that no part plays on. What is tied to it then goes to
+    // all of the parts.
+    void parts(uint16_t channels) { parts_ = channels; }
+    // The module does not listen for a part that is off, so it gets all of these again when
+    // the part comes on. channel: the part's own, 1 to 16, or 0 if it hears all of them.
+    void resend(uint8_t channel, Out &out) const;
+
     // Learning. The next knob, button, pad or wheel gets `what`. A key counts once it is let
     // go, because pressing it harder may mean aftertouch.
     void learn(const Map &what);
@@ -254,6 +262,9 @@ private:
     void drop(int i, Out &out);
     void quiet(int i, Out &out);
     void run(int i, uint8_t channel, int pos, Out &out);
+    bool strays(Target t, uint8_t channel) const;
+    int value(Target t, uint8_t channel) const;
+    static void message(Target t, uint8_t channel, int value, Out &out);
     void emit(Target t, uint8_t channel, Out &out);
     int total(Target t) const;
     bool hear(Source s, uint8_t number, uint8_t channel, int pos, Out &out);
@@ -265,6 +276,8 @@ private:
     int count_ = 0;
     uint16_t next_uid_ = 1;
     int16_t base_[kDirects][16];
+    uint8_t last_[kDirects] = {};  // channel a part of the module heard last
+    uint16_t parts_ = 0;
     Touch touch_;
 
     std::atomic<uint32_t> keys_[4];

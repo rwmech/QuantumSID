@@ -234,7 +234,7 @@ std::string path_of(int id) { return "/fs/i/" + std::to_string(id); }
 
 bool store(int id, const qsid::Instrument &i)
 {
-    return storage::ok() && write_file_atomic(path_of(id).c_str(), &i, sizeof i);
+    return storage::save(path_of(id).c_str(), &i, sizeof i);
 }
 
 // The part a message is about. With one sound on the whole keyboard that is always the first.
@@ -356,14 +356,23 @@ bool send_pending()
         }
         note_result(g_work.sound_problem[i], r);
     }
+    uint16_t channels = 0;
+    {
+        Guard g(g_lock);
+        for (int i = 0; i < kParts && g_work.setup.mode == kChannels; i++) {
+            channels |= 1 << (g_work.setup.channel[i] - 1);
+        }
+    }
+    midi::parts(channels);
     for (int i = 0; i < kParts; i++) {
         uint8_t p[1 + qsid::kPartSize];
+        qsid::Part blob;
         bool send = false;
         {
             Guard g(g_lock);
             if (g_dirty_parts & (1 << i)) {
                 g_dirty_parts &= ~(1 << i);
-                const qsid::Part blob = part_blob(i);
+                blob = part_blob(i);
                 p[0] = i;
                 memcpy(p + 1, &blob, qsid::kPartSize);
                 send = true;
@@ -380,6 +389,9 @@ bool send_pending()
                     ESP_LOGE(TAG, "part %d refused: %s", i + 1, modlink::result_text(r));
                 }
                 note_result(g_work.part_problem[i], r);
+                if (r == modlink::kOk && blob.enabled) {
+                    midi::part_on(blob.channel);
+                }
             }
         }
     }
@@ -863,14 +875,20 @@ void to_json(Json &j)
     j.end_arr().end_obj();
 }
 
-void refer(mapping::Map &m)
+void refer(mapping::Map &m, bool foreign)
 {
     if (m.target != mapping::Target::Sound) {
         return;
     }
-    if (m.sound >= kFirstSavedId) {
+    if (m.sound >= kFirstSavedId || (m.sound < 0 && !m.print)) {
         m.print = 0;
         Guard g(g_lock);
+        if (foreign || m.sound < 0) {
+            m.sound = -1;
+            for (size_t i = 0; i < g_saved.size() && m.sound < 0; i++) {
+                m.sound = m.name[0] && strcmp(g_saved[i].instrument.name, m.name) == 0 ? g_saved[i].id : -1;
+            }
+        }
         if (const Saved *s = find_saved(m.sound)) {
             memcpy(m.name, s->instrument.name, sizeof s->instrument.name);
         }

@@ -8,7 +8,8 @@
  * input() runs inside the USB transfer callback. It must not wait for the module, the web
  * server or flash. A key that is tied to nothing goes to the UART without taking a lock:
  * listens() reads two atomic words, and only a message the Mapper wants takes its lock.
- * Whoever else holds that lock only copies or compares, and never waits for anything.
+ * Whoever else holds that lock copies, compares or leaves messages in a buffer, and neither
+ * waits nor allocates.
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -87,6 +88,7 @@ void forget_channel(uint8_t channel)
 Lock g_lock;  // the Mapper and everything about learning
 mapping::Mapper g_mapper;
 int64_t g_learn_until = 0;
+int g_learner = kNobody;  // the page that asked for it
 std::atomic<uint32_t> g_serial{1};
 std::atomic<bool> g_dirty{false};
 
@@ -141,6 +143,29 @@ void maps_changed()
     list_changed();
 }
 
+// Ends every note `who` holds, and for the keyboard whatever it has raised
+void let_go(int who)
+{
+    const int64_t t0 = 0;  // not a key, so it does not count for the latency figure
+    for (uint8_t channel = 0; channel < 16; channel++) {
+        for (int n = 0; n < 128; n++) {
+            if (who == kKeyboard) {
+                if (g_held[channel][n] != kNone) {
+                    end(channel, g_held[channel][n], 0, t0, Hurry::CanWait);
+                    g_held[channel][n] = kNone;
+                }
+            } else if (who <= kMaxPages && (g_page_held[who - 1][channel][n / 8] >> n % 8 & 1)) {
+                g_page_held[who - 1][channel][n / 8] &= ~(1 << n % 8);
+                end(channel, n, 0, t0, Hurry::CanWait);
+            }
+        }
+    }
+    if (who == kKeyboard) {
+        Guard g(g_lock);
+        g_mapper.rest(g_out);
+    }
+}
+
 bool feed(uint8_t status, uint8_t d1, uint8_t d2, bool heard)
 {
     Guard g(g_lock);
@@ -166,7 +191,7 @@ void from_keyboard(uint8_t status, uint8_t d1, uint8_t d2, int64_t t0)
     const int only = settings::get(Set::MidiChannel);
     if (only != g_only) {
         g_only = only;
-        release(kKeyboard);
+        let_go(kKeyboard);
     }
     const bool heard = !only || channel + 1 == only;
     const bool used = g_mapper.listens(status, d1) && feed(status, d1, d2, heard);
@@ -255,7 +280,7 @@ bool whole(const cJSON *body, const char *key, int min, int max, int &out)
     return true;
 }
 
-const char *start_learning(const cJSON *body)
+const char *start_learning(const cJSON *body, int page)
 {
     const cJSON *target = cJSON_GetObjectItemCaseSensitive(body, "target");
     const cJSON *name = cJSON_GetObjectItemCaseSensitive(body, "name");
@@ -278,6 +303,7 @@ const char *start_learning(const cJSON *body)
     sound::refer(m);
     Guard g(g_lock);
     g_mapper.learn(m);
+    g_learner = page;
     g_learn_until = esp_timer_get_time() + kLearnTimeoutUs;
     return nullptr;
 }
@@ -333,23 +359,12 @@ void input(int who, const uint8_t *msg, int len, int64_t t0)
 
 void release(int who)
 {
-    const int64_t t0 = 0;  // not a key, so it does not count for the latency figure
-    for (uint8_t channel = 0; channel < 16; channel++) {
-        for (int n = 0; n < 128; n++) {
-            if (who == kKeyboard) {
-                if (g_held[channel][n] != kNone) {
-                    end(channel, g_held[channel][n], 0, t0, Hurry::CanWait);
-                    g_held[channel][n] = kNone;
-                }
-            } else if (who <= kMaxPages && (g_page_held[who - 1][channel][n / 8] >> n % 8 & 1)) {
-                g_page_held[who - 1][channel][n / 8] &= ~(1 << n % 8);
-                end(channel, n, 0, t0, Hurry::CanWait);
-            }
-        }
-    }
-    if (who == kKeyboard) {
-        Guard g(g_lock);
-        g_mapper.rest(g_out);
+    let_go(who);
+    // Nobody sees any more what the next key would be tied to
+    Guard g(g_lock);
+    if (g_mapper.learning() && (who == kKeyboard || who == g_learner || g_learner == kNobody)) {
+        g_mapper.stop_learning();
+        app::changed();
     }
 }
 
@@ -424,7 +439,7 @@ bool takes(const char *what)
     return false;
 }
 
-const char *action(const cJSON *body)
+const char *action(const cJSON *body, int page)
 {
     const cJSON *what = cJSON_GetObjectItemCaseSensitive(body, "do");
     if (!cJSON_IsString(what)) {
@@ -432,7 +447,7 @@ const char *action(const cJSON *body)
     }
     const auto is = [&](const char *s) { return strcmp(what->valuestring, s) == 0; };
     if (is("learn")) {
-        const char *problem = start_learning(body);
+        const char *problem = start_learning(body, page);
         app::changed();
         return problem;
     }
@@ -485,21 +500,32 @@ const char *action(const cJSON *body)
 
 void to_json(Json &j, const char *key)
 {
-    Guard g(g_lock);
-    j.obj(key).num("serial", g_serial);
-    if (g_mapper.learning()) {
-        const mapping::Map &m = g_mapper.learning_what();
+    struct {
+        uint32_t serial, learned;
+        bool learning;
+        mapping::Map what;
+        int key, index;
+        Added result;
+        uint64_t waiting;
+    } now;
+    {
+        Guard g(g_lock);
+        now = {g_serial, g_mapper.learned(), g_mapper.learning(), g_mapper.learning_what(),
+               g_mapper.learning_key(), g_mapper.learned_index(), g_mapper.learned_result(), g_mapper.waiting()};
+    }
+    j.obj(key).num("serial", now.serial);
+    if (now.learning) {
+        const mapping::Map &m = now.what;
         j.obj("learning").str("target", mapping::name_of(m.target)).num("part", m.part);
         j.str("name", clean_utf8(m.name, sizeof m.name)).num("sound", m.sound).end_obj();
     } else {
         j.null("learning");
     }
-    j.num("key", g_mapper.learning_key()).num("learned", g_mapper.learned());
-    j.num("index", g_mapper.learned_index()).str("problem", words(g_mapper.learned_result()));
+    j.num("key", now.key).num("learned", now.learned);
+    j.num("index", now.index).str("problem", words(now.result));
     j.arr("waiting");
-    const uint64_t waiting = g_mapper.waiting();
-    for (int i = 0; i < g_mapper.count(); i++) {
-        if (waiting >> i & 1) {
+    for (int i = 0; i < mapping::kMaxMaps; i++) {
+        if (now.waiting >> i & 1) {
             j.num(i);
         }
     }
@@ -528,6 +554,18 @@ void lift(int part, bool single, qsid::Instrument &instrument)
 {
     Guard g(g_lock);
     g_mapper.lift(part, single, instrument);
+}
+
+void parts(uint16_t channels)
+{
+    Guard g(g_lock);
+    g_mapper.parts(channels);
+}
+
+void part_on(int channel)
+{
+    Guard g(g_lock);
+    g_mapper.resend(channel, g_out);
 }
 
 }  // namespace midi

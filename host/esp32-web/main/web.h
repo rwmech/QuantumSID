@@ -12,6 +12,7 @@
 namespace web {
 
 bool start();
+void keep_if_proven();  // housekeeping task: marks this firmware as good once it has shown that
 bool restart_due();  // an update is installed and the page has had its answer
 
 }  // namespace web

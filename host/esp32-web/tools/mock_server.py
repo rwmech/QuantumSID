@@ -11,13 +11,14 @@
 #   --no-keyboard       as if nothing was ever plugged into the USB port
 #   --empty             an empty tune library
 #   --setup split       start with three parts (single, split or channels)
-#   --sounds 100        a longer list of factory sounds
+#   --sounds 125        a longer list of factory sounds
 #   --common PATH       the field table and the sounds of another checkout
 #
 # The made-up keyboard can be worked from the address bar or a script:
 #   /__midi?b0,74,64;90,60,100   sends these messages, as if it had
 #   /__plug?2                    0 unplugs it, 1 to 3 plug in different ones
 #   /__refuse?1                  the module refuses sounds from now on, 0 for no longer
+#   /__full?1                    the profile in use cannot be saved, 0 for no longer
 #
 # http://localhost:8080/?test clicks through the page and lists what passed. Start the
 # server again before a second run, the test changes the made-up data.
@@ -124,7 +125,7 @@ def read_presets():
                     filter=routing & 1, ring=routing >> 1 & 1, sync=routing >> 2 & 1)
 
     def stack(name, mode, o1, o2, o3, f=no_filter, m=still, t=(0, 20, [])):
-        v = dict(name=name, mode=mode)
+        v = dict(name=name, mode=mode, velocity_loudness=0, velocity_brightness=0)
         for n, o in enumerate((o1, o2, o3), 1):
             v.update({"osc%d_%s" % (n, key): x for key, x in o.items()})
         v.update(filter_mode=f[0], cutoff=f[1], resonance=f[2], filter_amount=f[3],
@@ -140,7 +141,10 @@ def read_presets():
     def poly(name, o, f=no_filter, m=still, t=(0, 20, [])):
         return stack(name, 0, o, dict(o, cents=8), dict(o, cents=-8), f, m, t)
 
-    names.update(osc=osc, stack=stack, poly=poly, kNoFilter=no_filter, kStill=still,
+    def touch(loudness, brightness, v):
+        return dict(v, velocity_loudness=loudness, velocity_brightness=brightness)
+
+    names.update(osc=osc, stack=stack, poly=poly, touch=touch, kNoFilter=no_filter, kStill=still,
                  kUnused=osc(0, [0, 0, 0, 0]))
     body = re.search(r"kPresets\[\] = (\{.*?\n\});", source("qsid_presets.cpp"), re.S).group(1)
     return [dict(id=i, name=v["name"], group=group, saved=False, values=v)
@@ -539,6 +543,7 @@ class Client:
     def __init__(self, connection):
         self.connection = connection
         self.lock = threading.Lock()
+        self.page = None  # the number the page made up for itself
 
     def send(self, opcode, data):
         head = bytes([0x80 | opcode])
@@ -594,6 +599,9 @@ class Client:
                 board.notes.pop(note, None)
 
     def change(self, m):
+        if "page" in m:
+            self.page = m["page"]
+            return
         field = next(f for f in FIELDS if f["key"] == m["field"])
         v = max(field["min"], min(field["max"], int(m["value"])))
         board.parts[m["part"]]["values"][m["field"]] = v
@@ -639,7 +647,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, answer)
         if url.path == "/ws":
             return self.websocket()
-        if url.path in ("/__midi", "/__plug", "/__refuse"):
+        if url.path in ("/__midi", "/__plug", "/__refuse", "/__full"):
             return self.reply(200, self.work(url.path, url.query))
         if url.path == "/__wait":  # holds back the page's load event for a screenshot
             time.sleep(20 if url.query == "20" else 2.5)
@@ -689,6 +697,9 @@ class Handler(BaseHTTPRequestHandler):
                                       for m in query.split(";")])
             elif path == "/__refuse":
                 board.refuse = query == "1"
+            elif path == "/__full":
+                board.midi.unsaved = board.midi.active if query == "1" else None
+                board.midi.changed()
             else:
                 board.keyboard = KEYBOARDS[int(query)]
                 board.notes.clear()
@@ -696,6 +707,7 @@ class Handler(BaseHTTPRequestHandler):
                     board.midi.plugged(board.keyboard)
                 else:
                     board.midi.rest()
+                    board.midi.learning = None
             board.tell(board.state_json(), board.sound_json())
             return dict(sent=list(board.midi.sent))
 
@@ -719,6 +731,8 @@ class Handler(BaseHTTPRequestHandler):
             pass
         with board.lock:
             board.notes.clear()
+            if board.midi.learner in (None, client.page):
+                board.midi.learning = None
             if client in board.clients:
                 board.clients.remove(client)
         self.close_connection = True

@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <vector>
 
 #include "app.h"
 #include "cJSON.h"
@@ -66,6 +67,7 @@ Device g_device = {};  // the keyboard, if one is connected
 int64_t g_changed_at = 0;
 int64_t g_dirty_since = 0;
 int64_t g_not_before = 0;
+uint32_t g_unsaved = 0;  // the profile that could not be written, 0 for none
 
 // All of these are called with the lock held ------------------------------------------
 
@@ -206,7 +208,7 @@ void plugged(const Device &d)
                 oldest = k != g_active && g_list[k].used < g_list[oldest].used ? k : oldest;
             }
             ESP_LOGW(TAG, "no room, profile \"%s\" goes", g_list[oldest].name);
-            unlink(path_of(g_list[oldest].id).c_str());
+            storage::drop(path_of(g_list[oldest].id).c_str());
             g_list[oldest] = g_list[g_count - 1];
             g_dirty[oldest] = g_dirty[g_count - 1];
             g_active = g_active == g_count - 1 ? oldest : g_active;
@@ -258,11 +260,16 @@ bool save_one()
         g_dirty[i] = false;
         *copy = g_list[i];
     }
-    const bool ok = write_file_atomic(path_of(copy->id).c_str(), copy.get(), sizeof(Profile));
+    const bool ok = storage::save(path_of(copy->id).c_str(), copy.get(), sizeof(Profile));
     Guard g(g_lock);
     const int now = find(copy->id);
+    const uint32_t unsaved = ok || now < 0 ? 0 : copy->id;
+    if (g_unsaved != unsaved) {
+        g_unsaved = unsaved;
+        midi::list_changed();
+    }
     if (now < 0) {
-        unlink(path_of(copy->id).c_str());  // deleted in the meantime
+        storage::drop(path_of(copy->id).c_str());  // deleted in the meantime
     } else if (!ok) {
         ESP_LOGE(TAG, "profile \"%s\" was not saved", copy->name);
         g_dirty[now] = true;
@@ -292,25 +299,33 @@ void load_files()
     if (!d) {
         return;
     }
+    // The numbers are put in order and not the profiles: 3 KB each, sorting those takes
+    // most of the stack of the main task
+    std::vector<uint32_t> ids;
     while (const dirent *e = readdir(d)) {
         char *end = nullptr;
         const unsigned long id = e->d_name[0] == 'p' ? strtoul(e->d_name + 1, &end, 10) : 0;
+        if (id > 0 && id <= INT32_MAX && !*end) {
+            ids.push_back(id);
+        }
+    }
+    closedir(d);
+    std::sort(ids.begin(), ids.end());
+    for (const uint32_t id : ids) {
         std::string data;
-        if (id == 0 || id > INT32_MAX || *end || g_count >= kMaxProfiles ||
-            !read_file(path_of(id).c_str(), data, sizeof(Profile)) || data.size() != sizeof(Profile)) {
+        if (g_count >= kMaxProfiles || !read_file(path_of(id).c_str(), data, sizeof(Profile)) ||
+            data.size() != sizeof(Profile)) {
             continue;
         }
         Profile &p = g_list[g_count];
         memcpy(&p, data.data(), sizeof p);
         if (!profile::clean(p)) {
-            ESP_LOGW(TAG, "%s could not be read", e->d_name);
+            ESP_LOGW(TAG, "p%u could not be read", unsigned(id));
             continue;
         }
         p.id = id;
         g_count++;
     }
-    closedir(d);
-    std::sort(g_list, g_list + g_count, [](const Profile &a, const Profile &b) { return a.id < b.id; });
 }
 
 // Requests ------------------------------------------------------------------------------
@@ -349,7 +364,7 @@ const char *take_file(const cJSON *json)
         return problem;
     }
     for (int i = 0; i < p.count; i++) {
-        sound::refer(p.maps[i]);
+        sound::refer(p.maps[i], true);
     }
     const Device d = g_connected ? g_device : p.device[0] ? device_of(p) : device_of(g_list[g_active]);
     const int made = append(p, d, p.name[0] ? p.name : "Imported");
@@ -369,7 +384,7 @@ const char *remove(int i)
         }
         activate(other);
     }
-    unlink(path_of(g_list[i].id).c_str());
+    storage::drop(path_of(g_list[i].id).c_str());
     for (int k = i; k + 1 < g_count; k++) {
         g_list[k] = g_list[k + 1];
         g_dirty[k] = g_dirty[k + 1];
@@ -518,7 +533,12 @@ void to_json(Json &j)
     j.obj().num("serial", midi::serial()).num("limit", mapping::kMaxMaps);
     {
         Guard g(g_lock);
-        j.flag("connected", g_connected).arr("profiles");
+        const int unsaved = find(g_unsaved);
+        j.flag("connected", g_connected);
+        j.str("problem", unsaved < 0 ? std::string()
+                                     : std::string(g_list[unsaved].name) + " could not be saved. The storage is full "
+                                           "or does not work. Delete a few tunes, it tries again by itself");
+        j.arr("profiles");
         for (int i = 0; i < g_count; i++) {
             const Profile &p = g_list[i];
             j.obj().num("id", p.id).str("name", p.name).str("device", p.device);

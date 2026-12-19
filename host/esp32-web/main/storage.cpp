@@ -34,7 +34,7 @@ const char *kLabel = "tunes";
 constexpr uint32_t kBlock = 4096;
 volatile bool g_ok = false;
 volatile bool g_tried = false;
-Lock g_lock;  // nobody counts while the file system is being replaced
+Lock g_lock;  // nobody counts or writes while the file system is being replaced
 std::atomic<uint32_t> g_total{0};
 std::atomic<uint32_t> g_used{0};
 
@@ -145,6 +145,18 @@ void start()
 
 bool ok() { return g_ok; }
 bool failed() { return g_tried && !g_ok; }
+
+bool save(const char *path, const void *data, size_t len)
+{
+    Guard g(g_lock);
+    return g_ok && write_file_atomic(path, data, len);
+}
+
+bool drop(const char *path)
+{
+    Guard g(g_lock);
+    return g_ok && unlink(path) == 0;
+}
 
 bool erase()
 {

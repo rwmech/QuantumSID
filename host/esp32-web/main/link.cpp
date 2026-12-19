@@ -291,7 +291,7 @@ Answer ask_status()
     qsid::Status s = {};
     const int result =
         exchange(qsid::CMD_STATUS, nullptr, 0, qsid::MSG_STATUS, raw, len, qsid::kHostTries);
-    if (result == kSoundOff) {
+    if (result == qsid::RES_SOUND_OFF) {
         return Answer::SoundOff;
     }
     if (result != kOk || !qsid::decode_status(raw, len, s)) {
@@ -438,7 +438,7 @@ int command(uint8_t type, const void *payload, size_t len)
         return kMismatch;
     }
     if (m.sound_off) {
-        return kSoundOff;
+        return qsid::RES_SOUND_OFF;
     }
     size_t none = 0;
     return exchange(type, payload, len, qsid::MSG_ACK, nullptr, none, qsid::kHostTries);
@@ -506,7 +506,7 @@ const char *result_text(int result)
         return "The sound module gave an answer that makes no sense";
     case kMismatch:
         return "The sound module has firmware that does not match this board";
-    case kSoundOff:
+    case qsid::RES_SOUND_OFF:
         return kSoundOffText;
     default:
         return qsid::result_text(static_cast<uint8_t>(result));

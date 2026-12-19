@@ -16,6 +16,7 @@ struct StaticSemaphore_t {
 };
 using SemaphoreHandle_t = StaticSemaphore_t *;
 extern int fake_locks;  // taken since the test set it to 0
+extern int fake_held;   // held right now, all locks together
 
 inline SemaphoreHandle_t xSemaphoreCreateRecursiveMutexStatic(StaticSemaphore_t *s)
 {
@@ -26,5 +27,10 @@ inline void xSemaphoreTakeRecursive(SemaphoreHandle_t s, uint32_t)
 {
     s->depth++;
     fake_locks++;
+    fake_held++;
 }
-inline void xSemaphoreGiveRecursive(SemaphoreHandle_t s) { s->depth--; }
+inline void xSemaphoreGiveRecursive(SemaphoreHandle_t s)
+{
+    s->depth--;
+    fake_held--;
+}

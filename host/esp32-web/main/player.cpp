@@ -178,7 +178,7 @@ bool load_and_play(uint32_t id, uint16_t song)
             return start_song(song ? song : t.first);
         }
         if (result == modlink::kRejected || result == modlink::kOffline ||
-            result == modlink::kMismatch || result == modlink::kSoundOff) {
+            result == modlink::kMismatch || result == qsid::RES_SOUND_OFF) {
             break;  // trying again changes nothing
         }
         ESP_LOGW(TAG, "upload failed (%s), starting over", modlink::result_text(result));

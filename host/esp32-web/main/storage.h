@@ -20,6 +20,12 @@ namespace storage {
 void start();
 bool ok();
 bool failed();  // it was tried and does not open. Not the same as !ok(), which is also true while starting
+
+// A file written as by write_file_atomic(), and one removed. From any task: erase() waits
+// until these are done.
+bool save(const char *path, const void *data, size_t len);
+bool drop(const char *path);
+
 bool erase();  // formats after the user confirmed it on the page. Stop the library first
 
 // Counting the space in use reads the whole file system, so usage() gives the last count

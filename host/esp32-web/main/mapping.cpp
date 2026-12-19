@@ -584,21 +584,71 @@ int Mapper::total(Target t) const
     return sum;
 }
 
-void Mapper::emit(Target t, uint8_t channel, Out &out)
+// Something was made for this channel, and no part plays on it
+bool Mapper::strays(Target t, uint8_t channel) const
+{
+    if (!parts_ || parts_ >> channel & 1) {
+        return false;
+    }
+    for (int i = 0; i < count_; i++) {
+        if (slot_[i].map.target == t && slot_[i].map.channel == channel + 1) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// What a part on this channel should have now
+int Mapper::value(Target t, uint8_t channel) const
 {
     const TargetInfo &d = info(t);
-    int v = base_[direct_index(t)][channel];
+    const int16_t *base = base_[direct_index(t)];
+    int v = base[channel];
+    for (uint8_t c = 0; c < 16; c++) {
+        if (c != channel && base[c] != d.rest && strays(t, c)) {
+            v += base[c] - d.rest;
+        }
+    }
     for (int i = 0; i < count_; i++) {
-        if (slot_[i].map.target == t && slot_[i].channel == channel + 1) {
+        const Slot &s = slot_[i];
+        if (s.map.target == t && s.amount && (s.channel == channel + 1 || strays(t, s.channel - 1))) {
             v += slot_[i].amount;
         }
     }
-    v = std::clamp<int>(v, d.low, d.high);
+    return std::clamp<int>(v, d.low, d.high);
+}
+
+void Mapper::message(Target t, uint8_t channel, int v, Out &out)
+{
+    const TargetInfo &d = info(t);
     if (t == Target::Bend) {
         const int raw = v + kCentre;
         out.module(0xe0 | channel, raw & 127, raw >> 7);
     } else {
         out.module(0xb0 | channel, d.controller, v - d.low);
+    }
+}
+
+void Mapper::emit(Target t, uint8_t channel, Out &out)
+{
+    const bool to_all = strays(t, channel);
+    for (uint8_t c = 0; c < 16; c++) {
+        if (to_all ? parts_ >> c & 1 : c == channel) {
+            message(t, c, value(t, c), out);
+            if (!parts_ || parts_ >> c & 1) {
+                last_[direct_index(t)] = c;
+            }
+        }
+    }
+}
+
+void Mapper::resend(uint8_t channel, Out &out) const
+{
+    for (int d = 0; d < kDirects; d++) {
+        const Target t = direct_target(d);
+        const uint8_t to = channel ? channel - 1 : last_[d];
+        // The SID has one volume, so there the newest one counts for every part
+        message(t, to, value(t, t == Target::KeyVolume ? last_[d] : to), out);
     }
 }
 

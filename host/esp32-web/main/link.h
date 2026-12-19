@@ -19,7 +19,6 @@ namespace modlink {
 // Results of command(). 0 and up are the module's own codes.
 constexpr int kOk = 0;
 constexpr int kRejected = 5;
-constexpr int kSoundOff = 7;  // TODO: use the name from common/ once it is there
 constexpr int kTimeout = -1;
 constexpr int kOffline = -2;
 constexpr int kBadReply = -3;

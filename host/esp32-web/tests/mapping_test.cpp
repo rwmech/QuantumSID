@@ -460,6 +460,75 @@ TEST(own_channel_ignores_the_filter)
     CHECK_EQ(r.out.pressed.size(), 1);
 }
 
+TEST(a_pad_on_its_own_channel_reaches_the_parts)
+{
+    Rig r;
+    Map pad = make(Source::Key, 36, Target::Sustain, Mode::Hold);
+    pad.channel = 10;
+    Map touch = make(Source::Pressure, 0, Target::Vibrato);
+    touch.channel = 10;
+    r.m.add(pad, false, r.out);
+    r.m.add(touch, false, r.out);
+    r.m.parts(1 << 0 | 1 << 1 | 1 << 4);
+    const auto sent_is = [&](std::vector<int> channels, int controller, int v) {
+        bool same = r.out.sent.size() == channels.size();
+        for (size_t i = 0; same && i < channels.size(); i++) {
+            const Log::Msg &m = r.out.sent[i];
+            same = m.status == (0xb0 | channels[i]) && m.d1 == controller && m.d2 == v;
+        }
+        r.out.sent.clear();
+        return same;
+    };
+    r.send(0x99, 36, 100);
+    CHECK(sent_is({0, 1, 4}, 64, 127));
+    r.send(0xb1, 64, 127);
+    CHECK(sent_is({1}, 64, 127));
+    r.send(0xb1, 64, 0);  // the pad still holds it
+    CHECK(sent_is({1}, 64, 127));
+    r.send(0x89, 36, 0);
+    CHECK(sent_is({0, 1, 4}, 64, 0));
+    // Together with the wheel of one part
+    r.send(0xb0, 1, 20);
+    CHECK(sent_is({0}, 1, 20));
+    r.send(0xd9, 50, 0);
+    CHECK_EQ(r.out.sent.size(), 3);
+    CHECK(r.out.sent[0].d2 == 70 && r.out.sent[1].d2 == 50 && r.out.sent[2].d2 == 50);
+    r.out.sent.clear();
+    // A part that plays on channel 10 takes the pad for itself, and the others lose it
+    r.m.parts(1 << 0 | 1 << 9);
+    r.m.resend(1, r.out);
+    CHECK(r.out.sent[0].status == 0xb0 && r.out.sent[0].d2 == 20);
+    r.out.sent.clear();
+    r.send(0xd9, 0, 0);
+    CHECK(sent_is({9}, 1, 0));
+    // What was made for any channel stays where it comes from
+    r.m.parts(1 << 0);
+    r.send(0xb5, 64, 127);
+    CHECK(sent_is({5}, 64, 127));
+}
+
+TEST(a_part_gets_everything_again)
+{
+    Rig r;
+    r.send(0xb2, 1, 90);
+    r.send(0xb2, 7, 40);
+    r.send(0xe2, 0, 127);
+    r.send(0xe2, 0, 64);
+    r.out.sent.clear();
+    r.m.resend(0, r.out);  // hears every channel, so the newest one counts
+    const int want[][3] = {{0xb2, 1, 90}, {0xe2, 0, 64}, {0xb0, 64, 0}, {0xb2, 7, 40}, {0xb0, 74, 64}, {0xb0, 71, 64}};
+    if (CHECK_EQ(r.out.sent.size(), 6)) {
+        for (int i = 0; i < 6; i++) {
+            const Log::Msg &m = r.out.sent[i];
+            CHECK(m.status == want[i][0] && m.d1 == want[i][1] && m.d2 == want[i][2]);
+        }
+    }
+    r.out.sent.clear();
+    r.m.resend(2, r.out);  // its own channel is at rest, but there is one volume for all
+    CHECK(r.out.sent[0].status == 0xb1 && r.out.sent[0].d2 == 0);
+    CHECK(r.out.sent[3].status == 0xb1 && r.out.sent[3].d1 == 7 && r.out.sent[3].d2 == 40);
+}
+
 TEST(clean_refuses_nonsense)
 {
     Map good = knob(20, Target::Field, "cutoff");

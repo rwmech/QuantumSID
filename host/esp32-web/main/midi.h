@@ -23,6 +23,7 @@ namespace midi {
 // Who sends: the USB keyboard, or 1 and up for an open page. Each has its own held keys.
 constexpr int kKeyboard = 0;
 constexpr int kMaxPages = 6;
+constexpr int kNobody = -1;
 
 // One received message as the page's monitor shows it
 struct Event {
@@ -37,7 +38,8 @@ void tick();   // housekeeping task
 void input(int who, const uint8_t *msg, int len, int64_t t0);
 
 // Ends every note `who` still holds, for an unplugged keyboard or a closed page. For the
-// keyboard also every wheel, pedal and the pressure.
+// keyboard also every wheel, pedal and the pressure. Learning ends too when the keyboard
+// goes, or the page that asked for it.
 void release(int who);
 
 void panic();  // silence, and forget every held key
@@ -54,7 +56,8 @@ uint32_t serial();     // goes up when the page has to ask for the list again
 void list_changed();   // the same for a change in the list of profiles
 
 // What /api/midi takes, apart from profiles. Returns null, or what is wrong in words.
-const char *action(const cJSON *body);
+// page: who asks, 1 and up. Learning for kNobody ends with whichever page closes first.
+const char *action(const cJSON *body, int page = kNobody);
 bool takes(const char *what);  // whether action() knows this one
 void to_json(Json &j, const char *key);
 
@@ -63,5 +66,7 @@ void to_json(Json &j, const char *key);
 int take(mapping::Job *out, int max);
 void settle(const mapping::Job *jobs, int count);
 void lift(int part, bool single, qsid::Instrument &instrument);
+void parts(uint16_t channels);  // see Mapper::parts()
+void part_on(int channel);      // the module has just switched on a part, 0 if it hears every channel
 
 }  // namespace midi

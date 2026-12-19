@@ -58,6 +58,8 @@ class Midi:
         self.maps = []
         self.serial = 1
         self.learning = None
+        self.learner = None  # the page that asked
+        self.unsaved = None
         self.candidate = None
         self.learned = 0
         self.learned_index = -1
@@ -423,7 +425,10 @@ class Midi:
         profiles = [dict(id=p["id"], name=p["name"], device=p["device"], vendor=p["vendor"], product=p["product"],
                          active=p is self.active, here=self.same_device(p, self.device_of(self.active))
                          or p is self.active) for p in self.profiles]
-        return dict(serial=self.serial, limit=MAX_MAPS, connected=device is not None, profiles=profiles,
+        problem = "" if not self.unsaved else (
+            "%s could not be saved. The storage is full or does not work. Delete a few tunes, it tries again by itself"
+            % self.unsaved["name"])
+        return dict(serial=self.serial, limit=MAX_MAPS, connected=device is not None, problem=problem, profiles=profiles,
                     channel=self.board.settings["midichannel"], transpose=self.board.settings["transpose"],
                     maps=[self.to_json(m) for m in self.maps])
 
@@ -453,7 +458,7 @@ class Midi:
             m = self.make(dict(body, source="controller", number=20))
             if not m:
                 return NONSENSE
-            self.learning, self.candidate = m, None
+            self.learning, self.candidate, self.learner = m, None, body.get("page")
         elif what == "cancel":
             self.learning = None
         elif what == "panic":
@@ -548,6 +553,11 @@ class Midi:
         maps = [self.make(m) for m in j["maps"]]
         if None in maps:
             return NO_SUCH
+        for m in maps:
+            if m["target"] == "sound":  # the numbers of another board mean nothing here
+                saved = m["sound"] >= 1000 or (m["sound"] < 0 and not m["print"])
+                m["sound"] = next((p["id"] for p in self.board.presets
+                                   if p["saved"] == saved and p["name"] == m["name"]), -1)
         if len(self.profiles) >= MAX_PROFILES:
             return "There is room for 32 profiles. Delete one first"
         device = self.board.keyboard or (

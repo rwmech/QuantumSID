@@ -18,9 +18,7 @@
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
-#include "esp_ota_ops.h"
 #include "esp_system.h"
-#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "library.h"
@@ -51,9 +49,6 @@ void wake_sound() { sound::wake(); }
 namespace {
 
 const char *TAG = "main";
-// A new firmware that runs this long and can be reached is kept. One that nobody can reach
-// any more could not be replaced from the page either.
-constexpr int64_t kProvenUs = 30000000;
 
 void start_nvs()
 {
@@ -91,7 +86,6 @@ extern "C" void app_main()
     profiles::start();  // before the tunes, reading 2000 of them takes a while
     library::start();
 
-    bool proven = false;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(200));
         wifi::tick();
@@ -100,9 +94,8 @@ extern "C" void app_main()
         profiles::tick();
         usb_midi::save_if_needed();
         storage::count_after_change(library::serial() + sound::presets_serial());
-        if (!proven && web_up && wifi::reachable() && esp_timer_get_time() > kProvenUs) {
-            proven = true;
-            esp_ota_mark_app_valid_cancel_rollback();
+        if (web_up) {
+            web::keep_if_proven();
         }
         if (web::restart_due()) {
             ESP_LOGI(TAG, "restarting into the new firmware");

@@ -9,7 +9,10 @@
  */
 #include "midi.h"
 
+#include <stdlib.h>
+
 #include <memory>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -23,6 +26,18 @@
 
 int64_t fake_time = 0;
 int fake_locks = 0;
+int fake_held = 0;
+
+// Memory asked for while a lock is held, which the keyboard would have to wait for
+static int g_allocated_under_lock = 0;
+__attribute__((noinline)) void *operator new(size_t size)
+{
+    g_allocated_under_lock += fake_held > 0;
+    void *p = malloc(size ? size : 1);
+    return p ? p : throw std::bad_alloc();
+}
+__attribute__((noinline)) void operator delete(void *p) noexcept { free(p); }
+__attribute__((noinline)) void operator delete(void *p, size_t) noexcept { free(p); }
 
 namespace {
 
@@ -71,7 +86,7 @@ void lift_volume(int by) { g_lifted_volume = by; }
 
 namespace sound {
 void wake() {}
-void refer(mapping::Map &) {}
+void refer(mapping::Map &, bool) {}
 void lifted(int) {}
 void control_step(int, int) {}
 void control_preset(int, int) {}
@@ -107,19 +122,19 @@ void fresh()
     g_panics = 0;
 }
 
-const char *request(const std::string &json)
+const char *request(const std::string &json, int page = midi::kNobody)
 {
     const std::unique_ptr<cJSON, void (*)(cJSON *)> body(cJSON_Parse(json.c_str()), cJSON_Delete);
     static std::string answer;
     if (!body) {
         return "no JSON";
     }
-    const char *problem = midi::action(body.get());
+    const char *problem = midi::action(body.get(), page);
     answer = problem ? problem : "";
     return answer.c_str();
 }
 
-bool ok(const std::string &json) { return *request(json) == 0; }
+bool ok(const std::string &json, int page = midi::kNobody) { return *request(json, page) == 0; }
 
 std::string at(int index)
 {
@@ -140,6 +155,8 @@ std::string state()
     j.end_obj();
     return j.take();
 }
+
+bool learning() { return state().find("\"learning\":{") != std::string::npos; }
 
 }  // namespace
 
@@ -316,6 +333,54 @@ TEST(learning_ends_by_itself)
     fake_time += 2000000;
     midi::tick();
     CHECK(state().find("\"learning\":null") != std::string::npos);
+}
+
+TEST(learning_ends_with_the_keyboard)
+{
+    fresh();
+    CHECK(ok("{\"do\":\"learn\",\"target\":\"volume\"}", 2));
+    midi::release(midi::kKeyboard);
+    CHECK(!learning());
+    const int before = count();
+    g_sent.clear();
+    key(0x90, 60, 100);
+    key(0x80, 60, 0);
+    CHECK(g_sent == (List{{0x90, 60, 100}, {0x80, 60, 0}}));
+    CHECK_EQ(count(), before);
+}
+
+TEST(learning_ends_with_the_page_that_asked)
+{
+    fresh();
+    CHECK(ok("{\"do\":\"learn\",\"target\":\"volume\"}", 2));
+    midi::release(1);
+    CHECK(learning());
+    midi::release(2);
+    CHECK(!learning());
+    CHECK(ok("{\"do\":\"learn\",\"target\":\"volume\"}"));  // it did not say which page
+    midi::release(5);
+    CHECK(!learning());
+}
+
+TEST(learning_goes_on_after_a_change_of_channel)
+{
+    fresh();
+    settings::set(Set::MidiChannel, 2);  // the first message after this lets go of all keys
+    CHECK(ok("{\"do\":\"learn\",\"target\":\"volume\"}", 1));
+    key(0xb1, 30, 100);
+    mapping::Map maps[mapping::kMaxMaps];
+    const int n = midi::snapshot(maps);
+    CHECK(maps[n - 1].number == 30 && maps[n - 1].target == mapping::Target::Volume);
+}
+
+TEST(the_page_never_holds_up_a_knob)
+{
+    fresh();
+    CHECK(ok("{\"do\":\"learn\",\"target\":\"field\",\"name\":\"velocity_brightness\"}"));
+    g_allocated_under_lock = 0;
+    CHECK(learning());
+    CHECK(state().find("velocity_brightness") != std::string::npos);
+    CHECK_EQ(g_allocated_under_lock, 0);
 }
 
 TEST(quiet_waits_for_the_player)
