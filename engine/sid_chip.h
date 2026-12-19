@@ -49,7 +49,11 @@ class SidChip {
     return static_cast<uint8_t>(sid_.envelopeLevel(voice));
   }
   bool waveform_on(int voice) const { return sid_.waveformOn(voice); }
+  // Call these when the gate opens or closes, and the envelope starts to move at
+  // once. Without them it does what a real SID does: it can be 33 ms late, and
+  // it can jump between 0 and full.
   void prepare_attack(int voice) { sid_.prepareAttack(voice); }
+  void prepare_release(int voice) { sid_.prepareRelease(voice); }
 
  private:
   uint8_t control_to_chip(int voice) const;

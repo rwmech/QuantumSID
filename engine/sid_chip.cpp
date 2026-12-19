@@ -60,7 +60,7 @@ void SidChip::init() {
 void SidChip::reset(uint8_t volume) {
   memset(regs_, 0, sizeof(regs_));
   sid_.reset();
-  sid_.silenceEnvelopes();
+  sid_.startFresh();
   write(0x18, volume);
   sid_.settleOutput();
 }

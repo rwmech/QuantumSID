@@ -103,8 +103,13 @@ public:
   // can wait up to 33 ms (the ADSR delay bug of the real chip), or lock the
   // voice at zero if its envelope is at exactly 255.
   void prepareAttack(int v);
-  // All envelopes to zero at once, as if they had been released long ago.
-  void silenceEnvelopes();
+  // The same for the next gate-off. Without it, the release can be 33 ms late,
+  // and a gate shorter than the first envelope step jumps from zero to full.
+  void prepareRelease(int v);
+  // For after a reset: all envelopes at zero, as if released long ago, and the
+  // oscillators at their power-on phase, which reset() leaves alone. The same
+  // tune then gives the same sound every time.
+  void startFresh();
   // Takes the present DC level as settled, so that the output starts at 0.
   void settleOutput();
 

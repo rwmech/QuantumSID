@@ -22,7 +22,7 @@ Each one is marked `QuantumSID` in the code.
 - `filter.h`: the 6581 distortion path is skipped when the distortion setting is 0, where it gave the same result as the plain path.
 - `extfilt.h`: a 64 bit product, because a loud resonant signal could overflow 32 bits.
 - `sid.cc`, `sid.h`: the two resampling methods are removed. They were the only code that used the heap.
-- `sid.cc`, `sid.h`: added `envelopeLevel`, `waveformOn`, `prepareAttack`, `silenceEnvelopes` and `settleOutput`.
+- `sid.cc`, `sid.h`: added `envelopeLevel`, `waveformOn`, `prepareAttack`, `prepareRelease`, `startFresh` and `settleOutput`.
 
 ## Why the filter step changed
 

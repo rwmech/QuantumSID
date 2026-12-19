@@ -120,9 +120,22 @@ void SID16::prepareAttack(int v)
   }
 }
 
-void SID16::silenceEnvelopes()
+void SID16::prepareRelease(int v)
+{
+  EnvelopeGenerator& e = voice[v].envelope;
+  e.rate_counter = 0;
+  e.exponential_counter = 0;
+  if (e.envelope_counter == 0) {
+    e.hold_zero = 1;
+  }
+}
+
+void SID16::startFresh()
 {
   for (int i = 0; i < 3; i++) {
+    voice[i].wave.accumulator = 0x555555;
+    voice[i].wave.tri_saw_pipeline = 0x555;
+    voice[i].wave.osc3 = 0;
     EnvelopeGenerator& e = voice[i].envelope;
     e.envelope_counter = 0;
     e.env3 = 0;

@@ -213,7 +213,7 @@ TEST(filter_is_stable_at_the_highest_cutoff) {
       OpenSid sid;
       sid.set_chip_model(curve >= 0 ? MOS6581 : MOS8580);
       sid.reset();
-      sid.silenceEnvelopes();
+      sid.startFresh();
       OpenFilter filter;
       use_curve(chip, filter, curve);
       filter.writeRES_FILT(static_cast<reg8>(res << 4 | 7));
