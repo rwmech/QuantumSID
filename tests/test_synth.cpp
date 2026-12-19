@@ -251,6 +251,34 @@ TEST(synth_steals_the_right_voice) {
   down(62);
   CHECK(voice_at(62) >= 0 && voice_at(62) != fading);
 
+  // A note that only the pedal holds goes before a key that is down, even if
+  // that is older, and after a note that fades.
+  start(sound);
+  control(64, 127);
+  for (int key : {60, 62, 64}) {
+    down(key);
+    run(5);
+  }
+  const int pedal_only = voice_at(62);
+  up(62);
+  down(67);
+  run(5);
+  CHECK_EQ(voice_at(67), pedal_only);
+  CHECK(voice_at(60) >= 0 && voice_at(64) >= 0);
+  start(sound);
+  for (int key : {60, 62, 64}) {
+    down(key);
+    run(5);
+  }
+  const int fades = voice_at(64);
+  up(64);
+  control(64, 127);
+  up(60);
+  down(67);
+  run(5);
+  CHECK_EQ(voice_at(67), fades);
+  CHECK(voice_at(60) >= 0);
+
   // Voices the part may not use stay out of it.
   start(sound, 6);
   for (int key : {60, 62, 64, 65}) {
@@ -294,6 +322,94 @@ TEST(synth_one_voice_returns_to_the_key_before) {
     run(5);
     CHECK_EQ(gates(), 0);
   }
+}
+
+TEST(synth_notes_keep_the_rule_of_their_sound) {
+  // Three notes of a poly sound, then a stack is chosen: a key that goes up
+  // ends its own note, and no voice moves to another key.
+  start(plain());
+  synth.write_instrument(1, plain(MODE_STACK3));
+  synth.write_instrument(2, plain(MODE_STACK2));
+  synth.write_instrument(3, plain(MODE_POLY));
+  for (int pedal : {0, 1}) {
+    midi(0xC0, 0, 0);
+    for (int key : {60, 64, 67}) down(key);
+    run(5);
+    midi(0xC0, 1, 0);
+    if (pedal != 0) control(64, 127);
+    up(60);
+    control(64, 0);
+    run(5);
+    CHECK_EQ(gates(), 2);
+    CHECK(voice_at(64) >= 0 && voice_at(67) >= 0);
+    up(67);
+    run(5);
+    CHECK_EQ(gates(), 1);
+    up(64);
+    run(60);
+    CHECK_EQ(gates(), 0);
+  }
+
+  // A stack, then a poly note: the stack goes back to its older key, not to the
+  // one that another voice plays.
+  midi(0xC0, 2, 0);
+  down(48);
+  down(52);
+  midi(0xC0, 3, 0);
+  down(72);
+  run(5);
+  CHECK_EQ(gates(), 3);
+  const int poly = voice_at(72);
+  up(52);
+  run(5);
+  CHECK_EQ(gates(), 3);
+  int low = 0;
+  for (int v = 0; v < 3; v++) low += fabs(pitch(v) - 48) < 0.1;
+  CHECK_EQ(low, 2);
+  CHECK_EQ(voice_at(72), poly);
+  up(48);  // and now there is no key left for it
+  run(5);
+  CHECK_EQ(gates(), 1);
+}
+
+TEST(synth_raised_sustain_is_heard) {
+  Instrument sound = plain();
+  sound.osc[0].sustain = 8;
+  sound.osc[0].decay = 3;
+  start(sound);
+  down(60);
+  run(300);
+  const int v = voice_at(60);
+  CHECK_EQ(envelope(v), 8 * 17);
+  // In one step, and as a slider sends it.
+  sound.osc[0].sustain = 12;
+  synth.write_instrument(0, sound);
+  int lowest = 255;
+  run(300, [&] { lowest = envelope(v) < lowest ? envelope(v) : lowest; });
+  CHECK(lowest >= 8 * 17);
+  CHECK_EQ(envelope(v), 12 * 17);
+  for (int sustain = 13; sustain < 16; sustain++) {
+    sound.osc[0].sustain = static_cast<uint8_t>(sustain);
+    synth.write_instrument(0, sound);
+    run(7);
+  }
+  run(300);
+  CHECK_EQ(envelope(v), 255);
+  CHECK(gate(v));
+  // Down is what the SID does by itself.
+  sound.osc[0].sustain = 4;
+  synth.write_instrument(0, sound);
+  run(1000);
+  CHECK_EQ(envelope(v), 4 * 17);
+  // A note that fades stays a note that fades.
+  sound.osc[0].release = 9;
+  synth.write_instrument(0, sound);
+  up(60);
+  run(50);
+  sound.osc[0].sustain = 15;
+  synth.write_instrument(0, sound);
+  run(1500);
+  CHECK(!synth.sounding());
 }
 
 TEST(synth_envelope_times) {
@@ -1035,6 +1151,29 @@ TEST(synth_all_off) {
   run(40);
   CHECK(!synth.sounding());
   for (int v = 0; v < 3; v++) CHECK_EQ(envelope(v), 0);
+
+  // Hosts send both, and the second must not undo the first.
+  down(60);
+  run(20);
+  control(120, 0);
+  control(123, 0);
+  run(40);
+  CHECK(!synth.sounding());
+
+  // The tail of a part that has just been switched off.
+  down(60);
+  run(20);
+  Part off = part_with(0, 7);
+  off.enabled = 0;
+  synth.write_part(0, off);
+  run(50);
+  CHECK(synth.sounding());
+  control(120, 0);
+  run(40);
+  CHECK(!synth.sounding());
+  down(60);
+  run(5);
+  CHECK(!synth.sounding());
 }
 
 TEST(synth_ignores_odd_midi) {

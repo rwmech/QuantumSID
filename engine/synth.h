@@ -70,6 +70,7 @@ class Synth {
     uint8_t osc;     // the oscillator of the instrument that this voice plays
     uint8_t stack;   // voices of this note
     uint8_t velocity;
+    bool one_note;   // it may go back to an older key, see plays_one_note()
     int16_t gain;    // where the gain of the SID voice goes
     uint32_t stamp;  // order of the last change, for stealing
     float pitch;     // MIDI note number, moving with the glide
@@ -119,6 +120,7 @@ class Synth {
   void release_part(uint8_t index, bool cut);
   void hold_key(PartState &state, Key key);
   void drop_key(PartState &state, uint8_t key);
+  const Key *waiting_key(uint8_t index) const;
   uint8_t allocate(const Part &part, uint8_t index, uint8_t key) const;
   void start_voice(uint8_t v, uint8_t index, Key key, uint8_t osc, uint8_t stack);
   void move_voice(uint8_t v, uint8_t index, Key key);

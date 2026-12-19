@@ -61,13 +61,14 @@ Envelopes:
 
 - The SID's envelope has two faults that tunes rely on. After a change of rate a note can start or fade up to 33 ms late, and the level can turn over between 0 and 255: a slow sound tapped for a few milliseconds then comes out as a ghost note at full volume.
 - Tunes get the real behaviour. For the keyboard, `prepare_attack()` and `prepare_release()` reset the counters whenever a gate opens or closes. The usual trick on a C64, a hard restart, costs 20 to 40 ms per note, so it is not used.
+- The SID lets a note fade to nothing if its sustain is raised above the level it has. An edit that does this to a held note gives it a new attack from that level.
 - An attack starts from the level the voice has, not from 0. A key that takes over a sounding voice with sustain 15 therefore has no new attack to hear.
 
 Voices:
 
-- Poly takes, in this order: the voice that already plays the key, a free one, the one that was let go first, the oldest.
+- Poly takes, in this order: the voice that already plays the key, a free one, the one that was let go first, the oldest that only the pedal holds, the oldest.
 - A stack uses the first N oscillators, where N is the smaller of the stack size and the number of voices the part may use.
-- Stacks, and parts with one voice, play the latest key and go back to the one before when it is let go.
+- Stacks, and parts with one voice, play the latest key and go back to the one before when it is let go. A note keeps to the rule of its own sound if a program change comes while it is held.
 - Ring modulation and sync come from the voice before, so a stack is placed on voices that follow each other. Oscillator 1 has a source only in a stack of 3. Elsewhere its ring and sync bits are ignored.
 - Glide: in a stack only between keys that overlap, without a new attack. In poly from the last note.
 - Notes above 3.8 kHz, the top of the SID, play an octave lower.

@@ -191,7 +191,9 @@ void Synth::midi(uint8_t sid, uint8_t status, uint8_t data1, uint8_t data2) {
   const uint8_t channel = static_cast<uint8_t>((status & 0x0F) + 1);
   for (uint8_t i = 0; i < kPartCount; i++) {
     Part &part = parts_[i];
-    if (part.enabled == 0 || part.sid != sid) continue;
+    // A part that was just switched off may still fade, and has to stop too.
+    const bool all_off = (status & 0xF0) == 0xB0 && (data1 == 120 || data1 == 123);
+    if ((part.enabled == 0 && !all_off) || part.sid != sid) continue;
     if (part.channel != 0 && part.channel != channel) continue;
     switch (status & 0xF0) {
       case 0x90:
@@ -270,6 +272,21 @@ void Synth::drop_key(PartState &state, uint8_t key) {
   state.held_count = kept;
 }
 
+// The latest key that is down and not heard. A voice of a stack goes back to it.
+const Synth::Key *Synth::waiting_key(uint8_t index) const {
+  const PartState &state = part_states_[index];
+  for (uint8_t i = state.held_count; i > 0; i--) {
+    const Key &key = state.held[i - 1];
+    bool heard = false;
+    for (const VoiceState &voice : voices_) {
+      heard = heard || (voice.active && voice.gate && !voice.sustained &&
+                        voice.part == index && voice.key == key.number);
+    }
+    if (!heard) return &key;
+  }
+  return nullptr;
+}
+
 void Synth::note_on(uint8_t index, Key key) {
   const Part &part = parts_[index];
   PartState &state = part_states_[index];
@@ -318,9 +335,11 @@ void Synth::note_on(uint8_t index, Key key) {
 }
 
 void Synth::note_off(uint8_t index, uint8_t key) {
-  const Part &part = parts_[index];
   PartState &state = part_states_[index];
   drop_key(state, key);
+  // Found once for all voices of a stack. What a voice does depends on the sound
+  // it plays, and the part may have another one by now.
+  const Key *const next = waiting_key(index);
   for (uint8_t v = 0; v < kVoices; v++) {
     VoiceState &voice = voices_[v];
     if (!voice.active || !voice.gate || voice.part != index || voice.key != key) {
@@ -328,8 +347,8 @@ void Synth::note_off(uint8_t index, uint8_t key) {
     }
     if (state.pedal) {
       voice.sustained = true;
-    } else if (state.held_count != 0 && plays_one_note(part)) {
-      move_voice(v, index, state.held[state.held_count - 1]);
+    } else if (next != nullptr && voice.one_note) {
+      move_voice(v, index, *next);
     } else {
       release_voice(v);
     }
@@ -341,11 +360,12 @@ void Synth::set_pedal(uint8_t index, bool down) {
   if (state.pedal == down) return;
   state.pedal = down;
   if (down) return;
+  const Key *const next = waiting_key(index);
   for (uint8_t v = 0; v < kVoices; v++) {
     VoiceState &voice = voices_[v];
     if (!voice.active || !voice.sustained || voice.part != index) continue;
-    if (state.held_count != 0 && plays_one_note(parts_[index])) {
-      move_voice(v, index, state.held[state.held_count - 1]);
+    if (next != nullptr && voice.one_note) {
+      move_voice(v, index, *next);
     } else {
       release_voice(v);
     }
@@ -357,7 +377,7 @@ void Synth::release_part(uint8_t index, bool cut) {
   for (uint8_t v = 0; v < kVoices; v++) {
     if (!voices_[v].active || voices_[v].part != index) continue;
     release_voice(v);
-    voices_[v].cut = cut;
+    if (cut) voices_[v].cut = true;
   }
 }
 
@@ -366,7 +386,8 @@ void Synth::release_part(uint8_t index, bool cut) {
 // ---------------------------------------------------------------------------
 
 // For one note of a poly part: the voice that already plays this key, else a
-// free one, else the one that was let go first, else the oldest.
+// free one, else the one that was let go first, else the oldest that only the
+// pedal holds, else the oldest.
 uint8_t Synth::allocate(const Part &part, uint8_t index, uint8_t key) const {
   uint8_t best = 0;
   int best_rank = -1;
@@ -376,10 +397,12 @@ uint8_t Synth::allocate(const Part &part, uint8_t index, uint8_t key) const {
     const VoiceState &voice = voices_[v];
     int rank = 0;
     if (!voice.active) {
-      rank = 2;
-    } else if (voice.part == index && voice.key == key) {
       rank = 3;
+    } else if (voice.part == index && voice.key == key) {
+      rank = 4;
     } else if (!voice.gate) {
+      rank = 2;
+    } else if (voice.sustained) {
       rank = 1;
     }
     // Stamps only grow, so the older of two is the smaller one.
@@ -407,6 +430,7 @@ void Synth::start_voice(uint8_t v, uint8_t index, Key key, uint8_t osc,
   voice.part = index;
   voice.key = key.number;
   voice.velocity = key.velocity;
+  voice.one_note = plays_one_note(part);
   voice.slot = part.slot;
   voice.osc = osc;
   voice.stack = stack;
@@ -607,6 +631,14 @@ void Synth::update_voice(uint8_t v, float seconds) {
   put(sid, static_cast<uint8_t>(base + 1), static_cast<uint8_t>(frequency >> 8));
   put(sid, static_cast<uint8_t>(base + 2), static_cast<uint8_t>(pulse));
   put(sid, static_cast<uint8_t>(base + 3), static_cast<uint8_t>(pulse >> 8));
+  // The SID's decay stops at the sustain level and nowhere else. If that is
+  // raised above the level of the voice, the note would fade to nothing, so it
+  // gets a new attack from where it is.
+  const uint8_t sustain_before = chips_[sid].regs()[base + 6] >> 4;
+  if (osc.sustain > sustain_before &&
+      chips_[sid].envelope(index) < osc.sustain * 17) {
+    voice.restart = true;
+  }
   put(sid, static_cast<uint8_t>(base + 5),
       static_cast<uint8_t>(osc.attack << 4 | osc.decay));
   put(sid, static_cast<uint8_t>(base + 6),
