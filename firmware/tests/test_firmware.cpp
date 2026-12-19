@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <condition_variable>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -114,7 +115,14 @@ uint32_t audio_block[board::kBlockFrames];
 std::deque<uint8_t> from_host;
 std::vector<uint8_t> to_host;
 void (*uart_handler)();
-bool rx_pulled_up, rx_was_floating, busy_driven;
+bool rx_pulled_up, rx_was_floating;
+
+enum class Level { unknown, low, high };
+struct {
+    bool driven;
+    Level level;
+} busy_pin;
+bool busy_is(Level level) { return busy_pin.driven && busy_pin.level == level; }
 
 std::deque<char> typed;
 std::string screen;
@@ -159,7 +167,15 @@ void multicore_launch_core1_with_stack(void (*entry)(), uint32_t* stack, size_t 
 }
 
 void gpio_pull_up(uint pin) { rx_pulled_up = rx_pulled_up || pin == board::kPinUartRx; }
-void gpio_set_dir(uint pin, bool out) { busy_driven = busy_driven || (pin == board::kPinBusy && out); }
+void gpio_init(uint pin) {
+    if (pin == board::kPinBusy) busy_pin = {false, Level::low};  // as the SDK does
+}
+void gpio_set_dir(uint pin, bool out) {
+    if (pin == board::kPinBusy) busy_pin.driven = out;
+}
+void gpio_put(uint pin, bool high) {
+    if (pin == board::kPinBusy) busy_pin.level = high ? Level::high : Level::low;
+}
 void gpio_set_function(uint pin, int) {
     if (pin == board::kPinUartRx && !rx_pulled_up) rx_was_floating = true;
 }
@@ -197,6 +213,16 @@ uint32_t flash_bytes() { return 2 * 1024 * 1024; }
 StackUse stack_use() { return {100, 4096}; }
 }  // namespace board_info
 void fault::break_here(Breakage) {}
+
+#undef vsnprintf
+int checked_vsnprintf(char* buffer, size_t size, const char* format, va_list arguments) {
+    const int length = vsnprintf(buffer, size, format, arguments);
+    if (length < 0 || static_cast<size_t>(length) >= size) {
+        printf("FAILED: %d characters do not fit print(): %.30s...\n", length, buffer);
+        ++failures;
+    }
+    return length;
+}
 
 namespace {
 
@@ -481,6 +507,15 @@ void console() {
     expect(has(type_line("help"), ("preset 0-" + last + " ").c_str()), "help names the last slot");
     expect(!has(type_line(("preset " + last).c_str()), "Give a number"), "the last slot can be chosen");
     expect(has(type_line(("preset " + past).c_str()), ("from 0 to " + last).c_str()), "and none after it");
+
+    // The sound that the README times on the board.
+    expect(has(type_line("play reed organ c4"), "Reed Organ, key 60"), "play takes a name of two words");
+    // Says everything else that the console can say, to see that it fits. Not `boot`,
+    // which waits for a clock that stands still here.
+    for (const char* line : {"play", "sweep", "chip", "chip auto", "break", "vol", "nonsense", "led", "tone", "tone",
+                             "demo", "status", "status reset", "stop"}) {
+        expect(has(type_line(line), "\n> "), "a command ends with a new prompt");
+    }
 }
 
 // The fourth start after three crashes in a row.
@@ -489,7 +524,7 @@ void sound_off() {
     fake_watchdog.scratch[2] = 2;
     start_module();
     expect(fault::safe_mode(), "the sound is off");
-    expect(busy_driven, "BUSY is low and not left floating");
+    expect(busy_is(Level::low), "BUSY is driven, and low");
 
     const Answer hello = ask(qsid::CMD_HELLO);
     qsid::Info info = {};
@@ -578,11 +613,32 @@ void endless() {
                "the host link answers, and the tune is left alone");
     }
     expect(has(type_line("status"), "sound   playing"), "the console answers");
+    expect(busy_is(Level::high), "BUSY is high");
     expect(acknowledged(ask(qsid::CMD_STOP), qsid::RES_OK), "STOP gets through");
     step();
     expect(qsid::engine::state() == qsid::STATE_IDLE, "and ends it");
+    expect(busy_is(Level::low), "BUSY is low again");
 
-    expect(acknowledged(ask(qsid::CMD_PLAY, {0}), qsid::RES_OK), "it starts again");
+    const auto start_again = [] {
+        expect(acknowledged(ask(qsid::CMD_PLAY, {0}), qsid::RES_OK), "it starts again");
+        step(100);
+        expect(qsid::engine::busy() && !qsid::engine::tune_init_done(), "and is still in its init routine");
+    };
+    start_again();
+    host_sends(qsid::CMD_PANIC);
+    step(3);
+    expect(qsid::engine::state() == qsid::STATE_IDLE, "PANIC ends it");
+    start_again();
+    answers.clear();
+    host_sends(qsid::CMD_MIDI, {0, 0x90, 60, 100});
+    step(3);
+    expect(qsid::engine::state() == qsid::STATE_KEYBOARD, "a key ends it and plays");
+    expect(got_event(qsid::EVT_TUNE_STOPPED_BY_KEY), "the host hears that a key did it");
+    start_again();
+    type_line("stop");
+    expect(qsid::engine::state() == qsid::STATE_IDLE, "stop on the console ends it");
+
+    start_again();
     ms_until_stopped(15'000);
     expect(acknowledged(ask(qsid::CMD_PLAY, {0}), qsid::RES_OK), "and once more in place of itself");
     screen.clear();

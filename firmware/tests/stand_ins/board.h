@@ -7,8 +7,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <cstdarg>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 
 using uint = unsigned int;
 
@@ -57,9 +59,9 @@ enum { GPIO_DRIVE_STRENGTH_2MA = 0 };
 constexpr bool GPIO_OUT = true;
 void gpio_set_function(uint pin, int function);
 void gpio_pull_up(uint pin);
-inline void gpio_init(uint) {}
+void gpio_init(uint pin);
 void gpio_set_dir(uint pin, bool out);
-inline void gpio_put(uint, bool) {}
+void gpio_put(uint pin, bool high);
 inline void gpio_set_drive_strength(uint, int) {}
 
 // UART and its interrupt
@@ -92,6 +94,10 @@ inline void hw_clear_bits(uint32_t* word, uint32_t bits) { *word &= ~bits; }
 void irq_set_exclusive_handler(uint number, void (*handler)());
 inline void irq_set_priority(uint, uint8_t) {}
 inline void irq_set_enabled(uint, bool) {}
+
+// The console's own text: fails the test if it does not fit the buffer.
+int checked_vsnprintf(char* buffer, size_t size, const char* format, va_list arguments);
+#define vsnprintf checked_vsnprintf
 
 // USB serial
 struct stdio_driver_t {

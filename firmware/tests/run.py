@@ -30,6 +30,14 @@ SDK_HEADERS = ["hardware/clocks.h", "hardware/gpio.h", "hardware/irq.h", "hardwa
                "tusb.h"]
 CLAIM = "if (claimed.exchange(true, std::memory_order_acq_rel)) wait_for_reset();"
 PULL_UP = "    gpio_pull_up(board::kPinUartRx);\n"
+RUN_COMMAND = "const uint32_t start = time_us_32();\n    engine::command(command->type,"
+
+
+def not_during_init(command):
+    """The bug that this command is lost while a tune's init routine runs."""
+    return RUN_COMMAND.replace("engine::command(", "if (command->type != qsid::%s || engine::tune_init_done()) "
+                               "engine::command(" % command)
+
 
 # Test, file, the text that is there, and the bug to put in its place.
 BUGS = [
@@ -52,13 +60,18 @@ BUGS = [
      "return refused ? qsid::FILE_DAMAGED : qsid::FILE_OK;"),
     ("console", "audio_core.cpp", "return refused ? engine::file_fault() : qsid::FILE_OK;",
      "return engine::file_fault();"),
-    ("console", "audio_core.cpp", "(command == qsid::CMD_TUNE_BEGIN && result == qsid::RES_BAD_VALUE) ||", ""),
+    ("console", "audio_core.cpp", "result == qsid::RES_BAD_VALUE) return qsid::FILE_BAD_SIZE;",
+     "result == qsid::RES_BAD_VALUE) return engine::file_fault();"),
     ("console", "console.cpp", "ByteRing<4096> text;", "ByteRing<512> text;"),
     ("console", "console.cpp", "\"preset 0-%-4u choose the keyboard sound\\n\", qsid::kInstrumentSlots - 1u);",
      "\"preset 0-31   choose the keyboard sound\\n\");"),
     ("console", "console.cpp", "number(argument, 0, qsid::kInstrumentSlots - 1, value)", "number(argument, 0, 31, value)"),
+    ("console", "console.cpp", "for one second each\\n\");\n    print(\"break NAME", "for one second each\\n\"\n          \"break NAME"),
     ("sound_off", "audio_core.cpp", "if (!launched) return {0, sizeof stack};", ""),
     ("sound_off", "host_link.cpp", "gpio_set_dir(board::kPinBusy, GPIO_OUT);", ""),
+    ("sound_off", "host_link.cpp", "gpio_set_dir(board::kPinBusy, GPIO_OUT);",
+     "gpio_set_dir(board::kPinBusy, GPIO_OUT);\n    gpio_put(board::kPinBusy, true);"),
+    ("sound_off", "host_link.cpp", "gpio_init(board::kPinBusy);", ""),
     ("sound_off", "main.cpp", "if (fault::safe_mode()) audio_core::answer_without_engine();", ""),
     ("sound_off", "audio_core.cpp", "if (command->type == qsid::CMD_HELLO) {", "if (false) {"),
     ("sound_off", "audio_core.cpp", "        if (qsid::command_has_reply(command->type)) {", "        if (true) {"),
@@ -70,6 +83,12 @@ BUGS = [
     ("endless", "tune_watch.h", "return guard_.add(work_us, init_done_ ? kPlayLimitUs : kInitLimitUs);",
      "return init_done_ && guard_.add(work_us, kPlayLimitUs);"),
     ("endless", "tune_watch.h", "init_done_ = false;\n        guard_.reset();", "init_done_ = false;"),
+    ("endless", "audio_core.cpp", "gpio_put(board::kPinBusy, engine::busy());", ""),
+    ("endless", "audio_core.cpp", RUN_COMMAND, not_during_init("CMD_STOP")),
+    ("endless", "audio_core.cpp", RUN_COMMAND, not_during_init("CMD_PANIC")),
+    ("endless", "audio_core.cpp", RUN_COMMAND, not_during_init("CMD_MIDI")),
+    ("endless", "console.cpp", "audio_core::set_tone(false);\n        sweeping = key_down = false;\n        send(qsid::CMD_PANIC, {});",
+     "audio_core::set_tone(false);\n        sweeping = key_down = false;"),
     ("too_slow", "tune_watch.h", "init_done_ ? kPlayLimitUs : kInitLimitUs", "kInitLimitUs"),
     ("too_slow", "tune_watch.h", "qsid::engine::tune_init_done()", "qsid::engine::light(0) != 0"),
     ("too_slow", "tune_watch.h", "if (!qsid::engine::busy()) return false;", ""),

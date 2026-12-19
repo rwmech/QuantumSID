@@ -161,8 +161,10 @@ void stop_tune_if_overloaded(uint32_t block_work_us) {
 // Why the command that was just run has refused a file, or FILE_OK if it has not.
 // Only this core may ask the engine, so the answer travels with the reply.
 qsid::FileFault refusal(uint8_t command, uint8_t result) {
-    const bool refused = (command == qsid::CMD_TUNE_BEGIN && result == qsid::RES_BAD_VALUE) ||
-                         (command == qsid::CMD_TUNE_END && result == qsid::RES_FILE_REJECTED);
+    // The size is all that TUNE_BEGIN checks. After a refused file, file_fault() still
+    // has the reason for that one.
+    if (command == qsid::CMD_TUNE_BEGIN && result == qsid::RES_BAD_VALUE) return qsid::FILE_BAD_SIZE;
+    const bool refused = command == qsid::CMD_TUNE_END && result == qsid::RES_FILE_REJECTED;
     return refused ? engine::file_fault() : qsid::FILE_OK;
 }
 

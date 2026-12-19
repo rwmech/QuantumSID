@@ -63,6 +63,7 @@ bool sweeping;
 uint32_t sweep_start_us;
 uint32_t sweep_step_us;
 
+// One call shows 255 characters at most, so split a longer text.
 void __printflike(1, 2) print(const char* format, ...) {
     char buffer[256];
     va_list arguments;
@@ -302,8 +303,8 @@ void show_help() {
           "preset 0-%-4u choose the keyboard sound\n", qsid::kInstrumentSlots - 1u);
     print("status        timing, load, counters and board\n"
           "status reset  start the timing again from zero\n"
-          "led           show red, green, blue for one second each\n"
-          "break NAME    core0, core1, hang or stack: test the crash handling\n"
+          "led           show red, green, blue for one second each\n");
+    print("break NAME    core0, core1, hang or stack: test the crash handling\n"
           "boot          restart as a USB drive for a new UF2\n");
 }
 

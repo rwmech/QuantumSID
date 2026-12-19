@@ -29,11 +29,11 @@ Everything runs from RAM by default: code, waveform tables and filter curves are
 
 | Build | Flash | RAM |
 |---|---|---|
-| default | 237,732 bytes | 446,584 of 524,288 bytes, code included |
-| `--from-flash` | 237,892 bytes | 217,056 of 524,288 bytes, apart from code |
+| default | 244,812 bytes | 460,064 of 524,288 bytes, code included |
+| `--from-flash` | 244,968 bytes | 223,456 of 524,288 bytes, apart from code |
 
 - RAM is the default because the sound has to be right first. The engine reads a waveform table for every voice and sample, and the 32 KB of tables plus the code do not fit the 16 KB flash cache. A cache miss costs a varying amount of time, and writing to flash later on would stop the sound.
-- 75 KB of RAM is left. If that gets tight, move the 80 KB of 6581 filter curves back to flash first: they are read only when the curve changes.
+- 62 KB of RAM is left. If that gets tight, move the 80 KB of 6581 filter curves back to flash first: they are read only when the curve changes.
 - Nobody has timed the two on a board yet. `status` says which one is running, next to its render times.
 
 ### Tests
@@ -76,7 +76,13 @@ Then test the crash handling. Start `demo` before each line of the table: the bo
 
 A buzz that goes on during any of these is a fault. Please note which one it was.
 
-Last, read off the timing, which nobody has measured yet: type `status reset`, let `demo` play for a minute, then type `status`. Do the same with three notes held (`play brass c3` to choose the sound, then `on 48`, `on 52`, `on 55`), and once more after the ESP32 has sent a tune. On a PC the worst tune that could be made costs twice as much as the demo, and the slowest sound with three voices 1.5 times as much. So the demo should stay below 50% on average.
+Last, read off the timing, which nobody has measured yet. Keep the `render` line of `status` from each run:
+
+- The demo: `demo`, `status reset`, wait a minute, `status`.
+- The costliest sound, Reed Organ, with three notes held: `play reed organ c4` to choose it, then `on 72`, `on 76`, `on 79`, `status reset`, wait a minute, `status`, `stop`.
+- A tune that the ESP32 has sent, timed like the demo.
+
+On a PC the worst tune that could be made costs twice as much as the demo, and Reed Organ with three notes 1.3 times as much. So the demo should stay below 50% on average, and Reed Organ below 65%. If Reed Organ costs much more than 1.3 times the demo, the board does not behave like the PC: then time `organ` and `church organ` the same way.
 
 ### The volume after power-up
 
@@ -123,7 +129,7 @@ Last, read off the timing, which nobody has measured yet: type `status reset`, l
 - Moving colours: a tune or the keyboard. Voice 1 is green, voice 2 blue, voice 3 amber.
 - Red for 2 seconds: the tune was refused, failed, or was too slow to play. The console says which and why, also for a file that the ESP32 sent, such as "not a SID file" or "damaged on the way".
 - Red for 5 seconds after a start: the last run crashed. `status` says why.
-- Steady red: three bad starts in a row. The sound engine stays off so that the console and `boot` still work. The ESP32 still gets INFO, and "sound off" (result 7) for everything else. Unplug to try again.
+- Steady red: three bad starts in a row. The sound engine stays off so that the console and `boot` still work. The ESP32 still gets INFO, and "sound off" (result 7) for every other command that has a reply. MIDI and PANIC have none, here as always. Unplug to try again.
 
 ## If something is wrong
 
