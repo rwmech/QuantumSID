@@ -25,6 +25,7 @@
 #include "app.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "order.h"
 #include "storage.h"
 
 namespace library {
@@ -103,18 +104,14 @@ void apply_saved_order()
 {
     std::string raw;
     if (!read_file(kOrderFile, raw, kMaxTunes * 4) || raw.size() % 4 != 0) {
-        return;
+        raw.clear();
     }
-    int place = 0;
-    for (size_t i = 0; i + 4 <= raw.size(); i += 4) {
-        uint32_t id;
-        memcpy(&id, raw.data() + i, 4);
-        const int from = find(id);
-        if (from >= place) {
-            std::rotate(g_tunes + place, g_tunes + from, g_tunes + from + 1);
-            place++;
-        }
+    std::vector<uint32_t> wanted(raw.size() / 4), ids(g_count);
+    memcpy(wanted.data(), raw.data(), raw.size());
+    for (int i = 0; i < g_count; i++) {
+        ids[i] = g_tunes[i].id;
     }
+    put_in_order(g_tunes, places(ids, wanted));
 }
 
 }  // namespace
@@ -214,7 +211,6 @@ void start()
         }
         closedir(d);
     }
-    std::sort(g_tunes, g_tunes + g_count, [](const Tune &a, const Tune &b) { return a.id < b.id; });
     apply_saved_order();
     g_ready = true;
     ESP_LOGI(TAG, "%d tunes%s", g_count, bad ? ", some files could not be read" : "");
