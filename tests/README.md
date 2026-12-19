@@ -1,18 +1,39 @@
 # tests
 
-PC tests for `common/` and `engine/`. Plain C++17 with a small runner, no libraries.
+PC tests for `common/`, `engine/` and the changes to reSID. Plain C++17 with a small runner, no libraries.
 
 Run from the repo root, with g++ on the PATH:
 
 ```
 mkdir -p build
-g++ -std=c++17 -O1 -g -static -Icommon tests/*.cpp common/*.cpp -o build/qsid_tests
+g++ -std=c++17 -O2 -static -Icommon -Iengine -Ithird_party/resid16 tests/*.cpp common/*.cpp engine/*.cpp third_party/resid16/*.cc -o build/qsid_tests
 ./build/qsid_tests
 ```
 
-- `./build/qsid_tests frame` runs only the tests with `frame` in the name.
+- `./build/qsid_tests synth_` runs only the tests with `synth_` in the name.
 - The exit code is 0 only if every test passed.
+- Add `-Wall -Wextra -ftrapv -D_GLIBCXX_ASSERTIONS` when you change something. Our own files build without a warning.
+
+What is where:
+
+- `test_common.cpp`: frames, CRCs, field tables, presets.
+- `test_cpu.cpp`: every 6502 opcode.
+- `test_player.cpp`: files that must be refused, call rates, interrupts, broken tunes.
+- `test_sid.cpp`: the changed filter, and the helpers added to reSID.
+- `test_synth.cpp`: the keyboard synth, read from the SID registers.
+- `test_engine.cpp`: the commands, and pitch, filter and clicks measured in the audio.
+- `test_demo.cpp`: the demo tune, through its loop.
+
+## The 6502 functional test
+
+`cpu_functional_test_binary` runs Klaus Dormann's test program for the 6502. It is not in this repo. Download `bin_files/6502_functional_test.bin` from https://github.com/Klaus2m5/6502_65C02_functional_tests and point to it:
+
+```
+QSID_6502_TEST=path/to/6502_functional_test.bin ./build/qsid_tests functional
+```
+
+Without the variable that test says it was skipped.
 
 ## Proving the tests can fail
 
-`python3 tests/mutate.py` plants one known bug at a time in a copy of the source and checks that the test made for it goes red. Add a line to its `BUGS` list with every new test. Use `--cxx` if g++ is not on the PATH, and a name to run only some of them.
+`python3 tests/mutate.py` plants one known bug at a time in a copy of the source and checks that the test made for it goes red. Add a line to its `BUGS` list with every new test. Use `--cxx` if g++ is not on the PATH, and a name to run only some of them. All of them take several minutes.
