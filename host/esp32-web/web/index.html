@@ -166,9 +166,9 @@
 
 <!-- Sounds ------------------------------------------------------------ -->
 <section id="sounds-screen" class="screen" aria-labelledby="sounds-title" hidden>
-<div class="bench">
+<div class="bench" id="bench">
   <aside id="browser" aria-labelledby="browse-title">
-    <button class="key strong" id="browse" aria-expanded="false" aria-controls="browse-box">Browse sounds</button>
+    <button class="key strong" id="browse" aria-expanded="true" aria-controls="browse-box" aria-keyshortcuts="B"><span id="browse-does">Close the list</span><kbd aria-hidden="true">B</kbd></button>
     <div id="browse-box">
       <h2 id="browse-title">Choose a sound</h2>
       <input type="search" id="find" placeholder="Search name or kind" aria-label="Search sounds" autocomplete="off">

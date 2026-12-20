@@ -88,10 +88,11 @@ Not tried with real phones yet. If a step goes differently on yours, that is wor
 
 ## Sounds
 
-- The list shows every sound before you load it: its name, what it is like, which keys suit it, and whether it plays chords (3 notes) or one note with 2 or 3 voices. Your own sounds come first. Search by any of these words, and narrow it down to a kind, to chords or to one note. The keys beside the name, previous and next, go through what is left. On a tablet the list opens with Browse sounds.
+- The list shows every sound before you load it: its name, what it is like, which keys suit it, and whether it plays chords (3 notes) or one note with 2 or 3 voices. Your own sounds come first. Search by any of these words, and narrow it down to a kind, to chords or to one note. The keys beside the name, previous and next, go through what is left.
+- The list goes away with Close the list and comes back with Browse sounds, at every width, or with B on your computer keyboard. With it away the live scopes are larger, the filter joins them as a fourth, and the name with previous and next stays on top while you scroll. On a phone only the list goes. Nothing you hold or hear stops. Your browser remembers it, for wide and for narrow windows apart.
 - The small play key on a row plays a short phrase with that sound. Your own sound and its unsaved changes stay as they are. It ends by itself, with a second press, with a key on any keyboard, with a tune, or when the page that started it closes.
 - A SID has 3 voices. A sound with 1 voice in each note plays up to 3 notes, one with 2 or 3 voices in each note sounds fuller and plays one. With three sounds at once each has one voice and so one note. The page says which it is and why.
-- The three scopes at the top are live. The pictures under each oscillator and the filter are drawn from the settings and stand still.
+- The scopes at the top are live. The pictures under each oscillator and the filter are drawn from the settings and stand still.
 - Undo changes goes back to the sound as it was saved.
 - An i in a circle, here and on the other pages, explains what is next to it. Point at it, or click or tap to keep the text open while you try it out.
 
@@ -146,14 +147,14 @@ Many keyboards have no aftertouch. Watch Incoming while you lean on a key: if no
 
 ## Working on the page
 
-`web/` holds four files: `index.html`, `app.css`, `app.js` and `help.js`. The build packs them into the firmware, 57 KB in all.
+`web/` holds four files: `index.html`, `app.css`, `app.js` and `help.js`. The build packs them into the firmware, 58 KB in all.
 
 ```
 python tools/mock_server.py
 ```
 
 - Then open `http://localhost:8080`. It behaves like a board with made-up tunes and the real sounds and settings from `common/`.
-- `/?find=pad,chords` opens the page with the list filtered, `/?chord=48,55,60` with keys held, `/?help=cutoff` with a help text open.
+- `/?find=pad,chords` opens the page with the list filtered, `/?chord=48,55,60` with keys held, `/?help=cutoff` with a help text open, `/?fold` without the list.
 - `--no-module`, `--sound-off`, `--no-keyboard`, `--empty`, `--setup split` and `--sounds 125` show the other states. `--first-start` shows the first Wi-Fi setup and `--wifi-away` the page while your Wi-Fi is gone. `--no-live` refuses live connections. `--common` takes the sounds and the field table of another checkout.
 - The made-up keyboard has knobs, pads and aftertouch. `/__midi?b0,74,64` sends a message as if it had, `/__plug?2` swaps it for another one, `/__refuse?1` makes the module refuse sounds, `/__full?1` fills the storage.
 - `http://localhost:8080/?test` clicks through the page and lists what passed. Restart the server before every run: the test changes its data. With `--first-start` or `--wifi-away` it runs the checks for those instead.

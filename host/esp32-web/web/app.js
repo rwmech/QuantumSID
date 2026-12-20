@@ -98,6 +98,26 @@ function ask(title, { message = '', value = null, yes = 'OK', max = 100, choices
   });
 }
 
+// What this browser remembers about the page. Storage can be full or switched off, then it
+// lasts until the page closes.
+const kept = new Map();
+function remember(name, value) {
+  kept.set(name, value);
+  try {
+    localStorage.setItem('quantumsid-' + name, value);
+  } catch (e) { /* kept has it */ }
+}
+function recall(name) {
+  if (kept.has(name)) return kept.get(name);
+  try {
+    return localStorage.getItem('quantumsid-' + name);
+  } catch (e) {
+    return null;
+  }
+}
+
+const narrow = matchMedia('(max-width: 1080px)');  // the same as in app.css
+
 // Server ----------------------------------------------------------------
 
 async function request(path, options = {}) {
@@ -683,7 +703,6 @@ async function upload(files) {
 
 function buildLibrary() {
   // Beside the list there is room for these settings, above it they start closed
-  const narrow = matchMedia('(max-width: 1080px)');
   const fold = () => { $('chip').open = !narrow.matches; };
   narrow.addEventListener('change', fold);
   fold();
@@ -900,6 +919,19 @@ function drawFilter(canvas, mode, cutoff, resonance) {
   s.g.globalAlpha = 1;
 }
 
+// What the chip's filter does at this moment
+function liveFilter(fresh) {
+  const r = registers;
+  const routed = fresh ? r[2 + 23] & 7 : 0;
+  const mode = fresh && routed ? (r[2 + 24] >> 4) & 7 : 0;
+  const voices = [1, 2, 3].filter((v) => routed & (1 << (v - 1)));
+  return {
+    mode, cutoff: fresh ? (r[2 + 21] & 7) | (r[2 + 22] << 3) : 0, resonance: fresh ? r[2 + 23] >> 4 : 0,
+    kind: ['Low', 'Band', 'High'].filter((_, i) => mode & (1 << i)).join(' + ') + ' pass',
+    voices: 'voice' + (voices.length > 1 ? 's ' : ' ') + voices.join(', '),
+  };
+}
+
 // The prompt of a computer with nothing to do, on the filter's screen while that is empty.
 let filterOn = false;
 function showReady() {
@@ -922,24 +954,21 @@ function drawLive(now) {
   const words = now - wordsAt > 120 || !fresh;
   if (words) wordsAt = now;
   (playing ? lanes : soundLanes).forEach((lane, i) => drawLane(lane, i, fresh, words));
-  if (!playing) return;
-  const r = registers;
-  const cutoff = fresh ? (r[2 + 21] & 7) | (r[2 + 22] << 3) : 0;
-  const routed = fresh ? r[2 + 23] & 7 : 0;
-  const mode = fresh && routed ? (r[2 + 24] >> 4) & 7 : 0;
-  const resonance = fresh ? r[2 + 23] >> 4 : 0;
-  drawFilter($('filter-live'), mode, cutoff / 2047, resonance / 15);
-  if (filterOn !== !!mode) {
-    filterOn = !!mode;
+  const f = liveFilter(fresh);
+  drawFilter($(playing ? 'filter-live' : 'sound-filter'), f.mode, f.cutoff / 2047, f.resonance / 15);
+  const level = 'Cutoff ' + f.cutoff + ', resonance ' + f.resonance;
+  if (!playing) {
+    if (words) {
+      text($('sound-filter-kind'), f.mode ? f.kind : 'Filter off');
+      text($('sound-filter-text'), f.mode ? 'On ' + f.voices + '. ' + level : '');
+    }
+    return;
+  }
+  if (filterOn !== !!f.mode) {
+    filterOn = !!f.mode;
     if (state) showReady();
   }
-  if (words) {
-    const kinds = ['Low', 'Band', 'High'].filter((_, i) => mode & (1 << i));
-    const voices = [1, 2, 3].filter((v) => routed & (1 << (v - 1)));
-    text($('filter-text'), mode
-      ? kinds.join(' + ') + ' pass on voice' + (voices.length > 1 ? 's ' : ' ') + voices.join(', ') + '\nCutoff ' + cutoff + ', resonance ' + resonance
-      : 'Filter off');
-  }
+  if (words) text($('filter-text'), f.mode ? f.kind + ' on ' + f.voices + '\n' + level : 'Filter off');
 }
 
 // Sounds ----------------------------------------------------------------
@@ -1266,14 +1295,44 @@ function showPreset(id) {
   if (top < list.scrollTop + head || top + now.row.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = top - list.clientHeight / 3;
 }
 
+// The list goes away as a whole, and the live view and the settings take its room. Held keys
+// and a running demo go on.
+const listOpen = () => !$('bench').classList.contains('folded');
+
 function openBrowser(open) {
-  $('browser').classList.toggle('open', open);
+  if (!open && $('browse-box').contains(document.activeElement)) $('browse').focus({ preventScroll: true });
+  $('bench').classList.toggle('folded', !open);
   $('browse').setAttribute('aria-expanded', open);
-  text($('browse'), open ? 'Close the list' : 'Browse sounds');
-  if (open) {
+  text($('browse-does'), open ? 'Close the list' : 'Browse sounds');
+  if (open && sound) {
     soundShown = -1;  // it could not be scrolled while it was hidden
     showPreset(loadedPreset(sound.parts[part])?.id ?? -1);
   }
+  drawEditor();
+  registersAt++;  // draws the live view once more, in its new size
+  markStuck();
+  placeHelp();
+}
+
+// What scrolls by under the name needs a ground behind it
+function markStuck() {
+  const pick = document.querySelector('.patch-pick');
+  pick.classList.toggle('stuck', scrollY > 0 && pick.getBoundingClientRect().top <= (learnMode ? 55 : 1));
+}
+
+const listKept = () => (narrow.matches ? 'list-narrow' : 'list-wide');
+
+function turnBrowser() {
+  const open = !listOpen();
+  openBrowser(open);
+  remember(listKept(), open ? 'open' : 'closed');
+  // Above the page where that is narrow, and maybe scrolled away
+  if (open && $('browser').getBoundingClientRect().top < 0) $('browser').scrollIntoView();
+}
+
+// As it was left in this browser. The first time it is open where it fits beside the sound.
+function layBrowser() {
+  openBrowser((recall(listKept()) || (narrow.matches ? 'closed' : 'open')) === 'open');
 }
 
 // The one that is loaded already stays as it is
@@ -1436,7 +1495,19 @@ function buildSounds() {
   });
   $('kinds').open = innerHeight >= 900 || innerWidth <= 1080;
   $('sound-list').addEventListener('keydown', listKey);
-  $('browse').addEventListener('click', () => openBrowser(!$('browser').classList.contains('open')));
+  $('browse').addEventListener('click', turnBrowser);
+  addEventListener('keydown', (e) => {
+    if (e.code !== 'KeyB' || e.repeat || e.ctrlKey || e.altKey || e.metaKey || $('sounds-screen').hidden || typing(e.target) || $('ask').open) return;
+    turnBrowser();
+  });
+  // With the list away there is room for the filter beside the voices
+  const filter = el('div', { className: 'lane', id: 'sound-filter-box' }, el('div', { className: 'lane-info' },
+    el('p', { className: 'lane-note' }, el('span', { id: 'sound-filter-kind' })), el('p', { className: 'lane-wave', id: 'sound-filter-text' })),
+  el('canvas', { id: 'sound-filter', 'aria-hidden': 'true' }));
+  $('sound-lanes').append(filter);
+  addEventListener('scroll', markStuck, { passive: true });
+  narrow.addEventListener('change', layBrowser);
+  layBrowser();
   $('demo-stop').addEventListener('click', () => act('/api/sound', { do: 'quiet' }));
   $('poly-chords').addEventListener('click', () => soundAction('setup', { mode: 'single', voices: 3 }));
   $('p-undo').addEventListener('click', () => loadPreset(sound.parts[part].preset));
@@ -1521,6 +1592,9 @@ function release(holder) {
 
 const releaseAll = () => [...heldKeys.keys()].forEach(release);
 
+// Where letters are text or pick from a list, and so play nothing
+const typing = (t) => t.closest?.('select, dialog, input:not([type="range"], [type="checkbox"], [type="radio"])');
+
 function buildPiano() {
   const piano = $('piano');
   const width = piano.clientWidth;
@@ -1576,7 +1650,6 @@ function buildKeys() {
   });
   for (const name of ['pointerup', 'pointercancel']) addEventListener(name, (e) => release(e.pointerId));
 
-  const typing = (t) => t.closest('select, dialog, input:not([type="range"], [type="checkbox"], [type="radio"])');
   addEventListener('keydown', (e) => {
     const i = LETTERS.indexOf(e.code);
     if (i < 0 || e.repeat || e.ctrlKey || e.altKey || e.metaKey || $('keys').hidden || typing(e.target)) return;

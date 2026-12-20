@@ -735,6 +735,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, ("setTimeout(() => { Object.assign(finding, { words: '%s', notes: '%s' || 'all', kind: '%s' });"
                                     "$('find').value = finding.words; for (const r of $$('#find-notes input')) r.checked = r.value === finding.notes;"
                                     "openBrowser(true); showFound(); }, 900);" % (words, notes, kind)).encode(), TYPES[".js"])
+        if url.path == "/__fold":
+            return self.reply(200, b"setTimeout(() => { openBrowser(false); scrollTo(0, %d); }, 900);" % int(url.query or 0), TYPES[".js"])
         if url.path == "/__edit":
             return self.reply(200, b"setTimeout(() => editMap(%d), 1200);" % int(url.query or 0), TYPES[".js"])
         if url.path == "/__join":  # with --first-start: the password asked for, or the network joined
@@ -760,6 +762,8 @@ class Handler(BaseHTTPRequestHandler):
         if "find" in query:  # the list of sounds with a filter in use, for a picture: /?find=pad,chords,Basses
             data = data.replace(b"</body>", b"<script src='/__find?%s'></script></body>"
                                 % quote(query["find"][0]).encode())
+        if "fold" in query:  # the list of sounds away, for a picture: /?fold#sounds. fold=400 scrolls, to be seen in a frame
+            data = data.replace(b"</body>", b"<script src='/__fold?%d'></script></body>" % int(query["fold"][0] or 0))
         if "help" in query:  # the first help with this name open, for a picture: /?help=cutoff#sounds
             data = data.replace(b"</body>", b"<script src='/__help?%s'></script></body>"
                                 % re.sub(r"\W", "", query["help"][0]).encode())

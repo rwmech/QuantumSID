@@ -231,13 +231,15 @@ tbody tr.over { box-shadow: 0 -3px 0 var(--accent); }
 #sort { flex: 1; }
 
 /* Sounds ------------------------------------------------------------ */
-/* The list of sounds on the left, the one that is loaded on the right */
+/* The list of sounds on the left, the one that is loaded on the right. The list folds away,
+   then its key stands beside the name of the sound and the rest takes the whole width. */
 .bench { display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 28px; align-items: start; }
 #browser { position: sticky; top: 14px; }
 .learning #browser { top: 68px; }
-#browse { display: none; }
-#browse-box { display: flex; flex-direction: column; gap: 10px; height: calc(100vh - 294px); min-height: 380px; padding: 14px 0 0; background: var(--face) var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--relief); }
-body:has(#piano[hidden]) #browse-box { height: calc(100vh - 174px); }
+#browse { width: 100%; }
+#browse kbd { margin: 0 0 2px 4px; font-size: 12px; line-height: 16px; min-width: 18px; padding: 0 3px; }
+#browse-box { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; height: calc(100vh - 340px); min-height: 380px; padding: 14px 0 0; background: var(--face) var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--relief); }
+body:has(#piano[hidden]) #browse-box { height: calc(100vh - 220px); }
 #browse-box > :not(ul) { margin: 0 14px; }
 #find-notes label { flex: 1 1 auto; text-align: center; }
 #find-notes span { padding: 4px 8px; }
@@ -298,6 +300,26 @@ body:has(#piano[hidden]) #browse-box { height: calc(100vh - 174px); }
 #sound-lanes .lane-wave { font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
 #sound-lanes .lane:not(.sounding) .lane-note span { color: var(--quiet); font-weight: 400; }
 #sound-lanes canvas { height: 84px; width: calc(100% - 6px); margin: 3px; }
+#sound-filter-box { display: none; --c: var(--trace); }
+.folded #browse-box { display: none; }
+@media (min-width: 721px) {
+  html:has(#sounds-screen:not([hidden]) .folded) { scroll-padding-top: 110px; }  /* the name stays on top */
+  .bench.folded { display: block; }
+  .folded #browser { height: 0; z-index: 4; }
+  .folded #browse { width: 178px; min-height: 44px; }
+  .folded .patch { display: contents; }
+  .folded .patch-pick { position: sticky; top: 0; z-index: 3; align-items: flex-start; margin: -14px -32px 4px; padding: 14px 32px 8px 222px; }
+  .folded .patch-pick.stuck { background: var(--ground); box-shadow: 0 1px 0 var(--line); }
+  .learning .folded .patch-pick { top: 54px; }
+  .folded .now-playing { grid-template-columns: minmax(0, 1fr); }
+  .folded #poly { grid-template-columns: minmax(0, 1fr) auto; column-gap: 28px; }
+  .folded #poly > .poly-set { grid-area: 1 / 2 / span 2; align-self: center; justify-self: end; }
+  .folded #sound-lanes { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .folded #sound-lanes canvas { height: clamp(110px, 24vh, 240px); }
+  .folded #sound-filter-box { display: grid; align-content: start; }
+  #sound-filter-box .lane-info { min-height: 44px; }
+  .folded .group.filter-group canvas { height: 160px; }
+}
 /* Under a picture that is drawn from the settings, so that nobody waits for it to move */
 .shows { display: flex; font-size: 12px; line-height: 16px; color: var(--quiet); margin: -6px 3px 4px; }
 .shows > span:first-child:not(:last-child) { flex: 0 0 47%; }
@@ -474,6 +496,7 @@ dialog .bar { justify-content: flex-end; margin-top: 8px; }
 
 /* Fingers need bigger targets than a mouse ---------------------------- */
 @media (pointer: coarse) {
+  #browse kbd { display: none; }
   .key, .keys-tools .key, .buttons .key, .modes .key, select, input[type="text"], input[type="search"], input[type="password"] { min-height: 44px; }
   .choice span, .poly-set .choice span { padding: 10px 14px; }
   #find-notes span { padding: 9px 8px; }
@@ -501,9 +524,10 @@ dialog .bar { justify-content: flex-end; margin-top: 8px; }
   .group, .group.pair-group { grid-column: 1 / -1; }
   .bench { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   #browser { position: static; }
-  #browse { display: flex; width: 100%; }
-  #browse-box, body:has(#piano[hidden]) #browse-box { display: none; height: 60vh; margin-top: 8px; }
-  #browser.open #browse-box { display: flex; }
+  #browse-box, body:has(#piano[hidden]) #browse-box { height: 60vh; }
+  .folded #browser { position: sticky; }
+  .folded #sound-lanes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .folded #sound-lanes canvas { height: clamp(90px, 12vh, 180px); }
   .columns.maps-first { grid-template-columns: minmax(0, 1fr); gap: 28px; }
 
   .live { grid-template-columns: 1fr; }

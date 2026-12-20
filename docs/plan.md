@@ -36,6 +36,7 @@ Passes its PC tests, not yet tried on the boards.
 - The three live scopes of the Player, on this page too.
 - Eight poly synths, 112 factory sounds in all.
 - Help behind an i in a circle, and a line about what every built-in sound is like.
+- The list folds away as a whole, with a key on the page or B on the computer keyboard. The live view with the filter takes its room, and the page remembers it (2026-12-19).
 
 Ideas from this job, not asked for yet:
 

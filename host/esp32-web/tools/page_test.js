@@ -149,9 +149,10 @@
     await test('sounds screen', null, () => !$('sounds-screen').hidden && !$('keys').hidden && keyOf.size > 10);
     // The list of sounds may change, so no kind is named here
     const kind = presets.find((p) => p.group !== presets[0].group).group;
-    if ($('browse').offsetParent) {
-      await test('one press opens the list on a small screen', () => $('browse').click(), () => $('sound-list').offsetParent && $('browse').getAttribute('aria-expanded') === 'true');
-    }
+    const shows = (open) => listOpen() === open && $('browse-box').checkVisibility() === open && $('browse').getAttribute('aria-expanded') === String(open)
+      && $('browse-does').textContent === (open ? 'Close the list' : 'Browse sounds');
+    await test('the list of sounds is there where it has room', null, () => shows(innerWidth > 1080));
+    if (innerWidth <= 1080) await test('and one press away where not', () => $('browse').click(), () => shows(true));
     const tag = (name) => $$('#kind-list button').find((b) => b.dataset.kind === name);
     await test('every sound is in the list, with its notes and what it is like', null, () => same(shownSounds(), numbers(() => true))
       && presets.every((p) => {
@@ -343,6 +344,94 @@
     await test('a demo plays another sound', () => demoKey(40).click(), () => state.sound.demo === 40 && /^Stop/.test(demoKey(40).getAttribute('aria-label'))
       && /Demo: ./.test($('demo-now').textContent) && !$('demo-stop').hidden);
     await test('the voices move with it', null, () => soundLanes.some((l) => l.box.classList.contains('sounding') && /\d/.test(l.note.textContent)));
+
+    // The list of sounds folds away
+    const typeB = (more = {}, node = document.body) => node.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyB', key: 'b', bubbles: true, cancelable: true, ...more }));
+    const reach = (id) => {
+      const r = $(id).getBoundingClientRect();
+      return r.top >= 0 && r.bottom < 160 && $(id).contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2));
+    };
+    const pictures = () => [...soundLanes.map((l) => l.canvas), $('filter-edit')].map((c) => [c.clientWidth, c.clientHeight]);
+    const small = pictures();
+    await test('the list folds away, and the demo goes on', async () => {
+      $('browse').click();
+      await wait(300);
+    }, () => shows(false) && state.sound.demo === 40 && $('demo-stop').checkVisibility());
+    await test('the live view and the filter take its room', null, () => pictures().every(([w, h], i) => w >= small[i][0] * (i < 3 ? 1.4 : 1) && h > small[i][1] * 1.2)
+      && $('sound-filter').clientWidth === $('sound-lanes').querySelector('canvas').clientWidth && $('sound-filter-kind').textContent && $('poly-notes').checkVisibility());
+    await test('and are drawn for it', null, () => [$('filter-edit'), $('sound-filter'), soundLanes[0].canvas].every((c) => c.width === Math.floor(c.clientWidth * devicePixelRatio)
+      && c.height === Math.floor(c.clientHeight * devicePixelRatio)));
+    await test('no strip of it is left', null, () => {
+      const r = $('editor').getBoundingClientRect();
+      const s = getComputedStyle($('sounds-screen'));
+      return Math.abs(r.left - parseFloat(s.paddingLeft)) < 1 && Math.abs(r.right - ($('sounds-screen').clientWidth - parseFloat(s.paddingRight))) < 1
+        && Math.abs($('browse').getBoundingClientRect().top - $('sounds-title').getBoundingClientRect().top) < 12;
+    });
+    await test('name, previous, next and the way back stay in reach', () => scrollTo(0, 9999), () => scrollY > 300 && ['browse', 'preset-prev', 'preset-next', 'sound-name'].every(reach));
+    await test('the demo can be stopped', () => $('demo-stop').click(), () => state.sound.demo === -1);
+    await test('B brings the list back, at the sound that is loaded', () => typeB(), () => {
+      const list = $('sound-list').getBoundingClientRect();
+      const row = soundRows.get(sound.parts[0].preset).row.getBoundingClientRect();
+      return shows(true) && $('browse').getBoundingClientRect().top >= 0 && list.top < innerHeight && row.top >= list.top && row.bottom <= list.bottom + 1;
+    });
+    scrollTo(0, 0);
+    await test('not while typing, held down or with Ctrl', async () => {
+      typeB({}, $('find'));
+      typeB({ repeat: true });
+      typeB({ ctrlKey: true });
+      ask('Name', { value: '' });
+      typeB();
+      $('ask').close();
+      location.hash = '#midi';
+      await until(() => !$('midi-screen').hidden);
+      typeB();
+      location.hash = '#sounds';
+      await until(() => !$('sounds-screen').hidden);
+    }, () => shows(true));
+    await test('what is held goes on', async () => {
+      press('test', 60);
+      $('find').focus();
+      $('browse').click();
+      await wait(100);
+    }, () => shows(false) && heldKeys.get('test')?.note === 60 && keyOf.get(60).classList.contains('down'));
+    release('test');
+    await test('and whoever was in the list lands on the key that opens it', null, () => document.activeElement === $('browse'));
+    // The page once more in a frame, as after a reload, and in a window that changes
+    const frame = el('iframe', { src: '/#sounds' });
+    frame.style.cssText = 'position:fixed;left:0;top:0;height:900px;opacity:0;pointer-events:none;width:' + innerWidth + 'px';
+    const inside = (id) => frame.contentDocument?.getElementById(id);
+    const opens = (open) => !!inside('sound-list')?.children.length && inside('browse').getAttribute('aria-expanded') === String(open);
+    await test('the page remembers it', () => document.body.append(frame), () => opens(false));
+    await test('for wide and narrow windows apart', async () => {
+      const wide = innerWidth > 1080;
+      const turn = async (width, open) => {
+        frame.style.width = width + 'px';
+        await until(() => frame.contentWindow.matchMedia('(max-width: 1080px)').matches === width <= 1080 && opens(open));
+      };
+      await turn(wide ? 900 : 1200, !wide);  // never touched: open where it has room
+      inside('browse').click();
+      await turn(innerWidth, false);
+      await turn(wide ? 900 : 1200, wide);
+    }, () => true);
+    frame.remove();
+    await test('also where nothing can be stored', () => {
+      const stored = { getItem: Storage.prototype.getItem, setItem: Storage.prototype.setItem };
+      Storage.prototype.getItem = Storage.prototype.setItem = () => { throw new DOMException('off', 'SecurityError'); };
+      try {
+        kept.clear();
+        layBrowser();
+        if (!shows(innerWidth > 1080)) throw new Error('not as at the first visit');
+        turnBrowser();
+        layBrowser();
+        if (!shows(innerWidth <= 1080)) throw new Error('forgotten');
+      } finally {
+        Object.assign(Storage.prototype, stored);
+      }
+    }, () => true);
+    if (!listOpen()) turnBrowser();
+    localStorage.clear();
+    demoKey(40).click();
+    await until(() => state.sound.demo === 40);
     await test('another demo takes over', () => demoKey(41).click(), () => state.sound.demo === 41 && /^Demo/.test(demoKey(40).getAttribute('aria-label')));
     await test('a second press stops it', () => demoKey(41).click(), () => state.sound.demo === -1 && $('demo-stop').hidden && !$('demo-now').textContent);
     await test('the unsaved changes are all still there', async () => {
