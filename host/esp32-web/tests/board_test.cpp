@@ -2067,6 +2067,8 @@ TEST(a_tune_deleted_in_the_middle_is_left)
     work(50);
     CHECK_EQ(stat_of("id"), id);
     CHECK(library::remove(id));
+    work(1);
+    CHECK_EQ(stat_of("id"), 0);
     const uint32_t next = upload(looping(12));
     CHECK(work());
     CHECK(near(lengths::of(next, 1), 12));
@@ -2143,6 +2145,18 @@ TEST(a_file_that_cannot_be_read_does_not_stop_the_others)
     CHECK(work());
     CHECK(near(lengths::of(other, 1), 20));
     CHECK(lengths::of(id, 1).how != Length::How::Wait);
+    // Shorter than it was when the board started
+    no_tunes();
+    const uint32_t shrunk = upload(looping(12), "Broken"), next = upload(looping(20));
+    start_again();
+    for (auto &file : fake_files) {
+        if (file.first.find("Broken") != std::string::npos) {
+            file.second.resize(200);
+        }
+    }
+    CHECK(work());
+    CHECK(near(lengths::of(next, 1), 20));
+    CHECK(lengths::of(shrunk, 1).how != Length::How::Wait);
 }
 
 // The last one, because only a restart ends it
