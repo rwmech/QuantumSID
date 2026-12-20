@@ -39,6 +39,7 @@ const HELP = {
 
   // Filter
   'Filter': ['The filter', 'The SID has one filter for all its voices. It works only on oscillators that have Through the filter switched on. When you hold several keys, the newest one decides how it moves.'],
+  'filter_picture': ['The two curves', 'What gets through the filter, low notes left and high ones right. The bright curve, now, is the filter of the chip at this moment, with all that the note, the sweep and your keyboard do to it. The other one, as set, is where Cutoff and Resonance stand. The orange point belongs to that one: drag it sideways for the cutoff, up for more resonance.', 'Set an envelope amount and hold a key: now runs away from as set.'],
   'filter_mode': ['Filter type', 'What gets through. Low pass takes the top off and sounds warm. High pass takes the bottom off and sounds thin. Band pass leaves only the middle, and notch cuts a slice out of it.', 'Start with low pass.'],
   'cutoff': ['Cutoff', 'Where the filter sets in. With low pass, down is darker and up is brighter. The same number sounds different on a 6581 and an 8580, and on a 6581 it also depends on the filter curve.', 'Move it while you hold a key. This is the sweep the SID is loved for.'],
   'resonance': ['Resonance', 'Lifts what lies right at the cutoff. Low is smooth. High whistles and squelches when the cutoff moves.', 'Set 13, then sweep the cutoff.'],

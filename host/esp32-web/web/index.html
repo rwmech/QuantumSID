@@ -166,6 +166,7 @@
     <div id="browse-box">
       <div id="panel-tabs" role="tablist" aria-label="Panel">
         <button role="tab" id="tab-key-sounds" aria-controls="tab-sounds">Sounds</button>
+        <button role="tab" id="tab-key-filter" aria-controls="tab-filter">Filter</button>
         <button role="tab" id="tab-key-knobs" aria-controls="tab-knobs">Knobs</button>
       </div>
       <div class="tabpage" id="tab-sounds" role="tabpanel" aria-labelledby="tab-key-sounds">
@@ -181,6 +182,25 @@
         <p id="find-count" class="quiet" role="status"></p>
         <ul id="sound-list"></ul>
         <p id="find-none" hidden>No sound matches. <button class="key" id="find-clear">Show all sounds</button></p>
+      </div>
+      <div class="tabpage" id="tab-filter" role="tabpanel" aria-labelledby="tab-key-filter" hidden>
+        <p id="pad-part" class="quiet" hidden></p>
+        <p class="named" id="pad-head"><span id="pad-says"></span><button class="info" data-help="filter_picture"></button></p>
+        <div id="pad-box">
+          <canvas id="pad" aria-hidden="true"></canvas>
+          <span class="pad-name" id="pad-now" aria-hidden="true" hidden>now</span>
+          <span class="pad-name" id="pad-set" aria-hidden="true">as set</span>
+          <span id="pad-grip" role="slider" tabindex="0" aria-label="Cutoff, and resonance with the keys up and down" aria-valuemin="0" aria-valuemax="2047"></span>
+        </div>
+        <p class="shows ends"><span>Low notes</span><span>Drag the point</span><span>High notes</span></p>
+        <div id="pad-sliders"></div>
+        <div id="pad-chip">
+          <h2>For the whole board</h2>
+          <div class="field" id="pad-curve" data-map="curve"></div>
+          <p class="quiet" id="pad-note"></p>
+          <button class="key" id="pad-6581">Play on the 6581</button>
+        </div>
+        <button class="plain-link" id="pad-more">Attack, decay and the rest are in the editor</button>
       </div>
       <div class="tabpage" id="tab-knobs" role="tabpanel" aria-labelledby="tab-key-knobs" hidden>
         <p id="knob-from"><i class="lamp"></i><b></b><button class="info" data-help="maps"></button></p>

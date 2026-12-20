@@ -91,10 +91,12 @@ Not tried with real phones yet. If a step goes differently on yours, that is wor
 ## Sounds
 
 - The list shows every sound before you load it: its name, what it is like, which keys suit it, and whether it plays chords (3 notes) or one note with 2 or 3 voices. Your own sounds come first. Search by any of these words, and narrow it down to a kind, to chords or to one note. The keys beside the name, previous and next, go through what is left.
-- The list is in a panel with tabs: Sounds, and Knobs for what your keyboard's knobs do. The panel goes away with Close the panel and comes back with Open the panel, at every width, or with B on your computer keyboard. With it away the live scopes are larger, the filter joins them as a fourth, and the name with previous and next stays on top while you scroll. On a phone only the panel goes. Nothing you hold or hear stops, not with another tab either. Your browser remembers the tab, and whether the panel is open, for wide and for narrow windows apart.
+- The list is in a panel with tabs: Sounds, Filter, and Knobs for what your keyboard's knobs do. The panel goes away with Close the panel and comes back with Open the panel, at every width, or with B on your computer keyboard. With it away the live scopes are larger, the filter joins them as a fourth, and the name with previous and next stays on top while you scroll. On a phone only the panel goes. Nothing you hold or hear stops, not with another tab either. Your browser remembers the tab, and whether the panel is open, for wide and for narrow windows apart.
 - The small play key on a row plays a short phrase with that sound. Your own sound and its unsaved changes stay as they are. It ends by itself, with a second press, with a key on any keyboard, with a tune, or when the page that started it closes.
 - A SID has 3 voices. A sound with 1 voice in each note plays up to 3 notes, one with 2 or 3 voices in each note sounds fuller and plays one. With three sounds at once each has one voice and so one note. The page says which it is and why.
 - The scopes at the top are live. The pictures under each oscillator and the filter are drawn from the settings and stand still.
+- The Filter tab shows two curves. As set is where Cutoff and Resonance stand, and the orange point on the picture moves it: sideways for the cutoff, up for the resonance, or with the arrow keys. Now is the filter of the chip at this moment, with the envelope, the sweep and your knobs in it. While nothing sounds there is only as set.
+- The sliders there are the same ones as in the editor's Filter box. Moving one moves the other. The 6581 filter curve below them belongs to the whole board and not to the sound, and the picture does not change with it.
 - Undo changes goes back to the sound as it was saved.
 - An i in a circle, here and on the other pages, explains what is next to it. Point at it, or click or tap to keep the text open while you try it out.
 
@@ -152,7 +154,7 @@ Many keyboards have no aftertouch. Watch Incoming while you lean on a key: if no
 
 ## Working on the page
 
-`web/` holds four files: `index.html`, `app.css`, `app.js` and `help.js`. The build packs them into the firmware, 63 KB in all.
+`web/` holds four files: `index.html`, `app.css`, `app.js` and `help.js`. The build packs them into the firmware, 68 KB in all.
 
 ```
 python tools/mock_server.py
@@ -254,6 +256,7 @@ What this means for a Windows PC with the internet on another adapter:
 - A demo runs in the sound task, never in a request. A press within 150 ms of the last one waits, and whatever stops a demo takes the waiting one back too. However fast somebody presses the demo keys, the serial link sees at most one change of all parts in that time.
 - A fader that moved just before a sound is loaded was sent after it, 30 ms late, and changed the new sound. Everything that waits is now sent first. It goes over the live connection and the request over another one, so it arrives first in practice, but nothing guarantees it.
 - Help for something inside a `label` cannot sit in the label, or a press on the i works the control as well. `named` in `app.js` puts the two next to each other.
+- A setting may have several controls on the page, such as Cutoff in the editor and in the Filter tab. Its value is in `sound.parts` only. `addControl` in `app.js` adds one more way to show it, and `sendField` is the one way to change it, so it goes out once however many controls there are. A slider that somebody is moving shows what came in from elsewhere only after that, 0.7 seconds later.
 - A page that closes the window for a knob tells the board to stop waiting. That can arrive after another page has asked for a knob of its own, so the board takes it only from the page it is waiting for.
 - A button cannot hold another button, so a map icon next to a play key or the like shares a frame with it. Inside a `label` it would work the control as well, as with the i above.
 - While the window waits, the first knob that moves is taken. The board maps it and then says what else it moves. Asking first would mean turning the knob twice.

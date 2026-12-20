@@ -83,6 +83,7 @@ Only after these does the full device design get carved out.
 - 2026-12-19: Firmware can be installed from that network too, for now. The risk: it also comes back when the home Wi-Fi drops, so anyone in range can then install firmware, and that firmware could read the saved Wi-Fi password.
 - 2026-12-19: A small knob icon beside every control that can be mapped replaces the Learn knobs mode. It opens a window next to the control: turn a knob and it is mapped, with From, To, Backwards, Do not jump, Remove and Use another knob. Mapped controls show the name of their knob.
 - 2026-12-19: The panel beside the sound gets tabs: Sounds, Filter, Stats, Knobs. It folds as a whole, and the browser remembers the tab.
+- 2026-12-19: The Filter tab is built after all, next to the Filter box in the editor, which stays. Both curves have a name, now and as set, and the point to drag keeps clear of the corner. The 6581 filter curve in it is marked as a setting of the whole board.
 
 ## Hardware v0.1 draft board (see hardware/README.md)
 

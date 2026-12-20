@@ -205,7 +205,7 @@ function onText(message) {
   } else if (message.type === 'fields' && sound) {
     for (const [p, key, value] of message.set) {
       sound.parts[p].values[key] = value;
-      if (p === part && controls[key]) controls[key].show(value);
+      if (p === part) showField(key, value);
     }
     drawEditor();
   }
@@ -260,11 +260,11 @@ async function loadMidi() {
 
 // A range input with its label and value. While the user moves it, values coming
 // back from the board are ignored, or the cap would jump under the finger.
-function fader(box, { label, min, max, show, send, name }) {
-  const id = 'f-' + (box.dataset.slider || name);
+function fader(box, { label, min, max, show, send, name, id = 'f-' + (box.dataset.slider || name) }) {
   const input = el('input', { type: 'range', id, min, max, value: min });
   const output = el('output', { htmlFor: id });
   let busyUntil = 0;
+  let late = 0;
   const paint = () => {
     const shown = show(Number(input.value));
     text(output, shown);
@@ -273,18 +273,23 @@ function fader(box, { label, min, max, show, send, name }) {
   };
   input.addEventListener('input', () => {
     busyUntil = performance.now() + 700;
+    clearTimeout(late);
     paint();
     send(Number(input.value));
   });
-  box.replaceChildren(named(el('label', { htmlFor: id }, label), box.dataset.slider || name), output, input);
-  return {
-    input,
-    show(value) {
-      if (performance.now() < busyUntil) return;
-      input.value = value;
-      paint();
-    },
+  // While somebody moves it nothing else does. What came in by then is shown after that.
+  const turn = (value) => {
+    clearTimeout(late);
+    const wait = busyUntil - performance.now();
+    if (wait > 0) {
+      late = setTimeout(turn, wait + 1, value);
+      return;
+    }
+    input.value = value;
+    paint();
   };
+  box.replaceChildren(named(el('label', { htmlFor: id }, label), box.dataset.slider || name), output, input);
+  return { input, show: turn };
 }
 
 // Help -------------------------------------------------------------------
@@ -422,6 +427,7 @@ let settingsTimer = 0;
 function setSetting(key, value) {
   waitingSettings[key] = value;
   if (state) state.settings[key] = value;
+  for (const f of settingFaders[key] || []) f.show(value);
   if (!settingsTimer) {
     settingsTimer = setTimeout(() => {
       settingsTimer = 0;
@@ -432,17 +438,18 @@ function setSetting(key, value) {
   }
 }
 
-const settingFaders = {};
+const settingFaders = {};  // by setting: every slider for it
 
-function buildSettings() {
-  const faders = {
+function settingFader(box, key, label, id) {
+  const range = {
     curve: { min: 0, max: 19, show: (v) => v + 1 + ' of 20' },
     transpose: { min: -36, max: 36, show: (v) => signed(v) + (Math.abs(v) === 1 ? ' semitone' : ' semitones') },
-  };
-  for (const box of $$('[data-slider]')) {
-    const key = box.dataset.slider;
-    settingFaders[key] = fader(box, { ...faders[key], label: box.dataset.label, send: (v) => setSetting(key, v) });
-  }
+  }[key];
+  (settingFaders[key] = settingFaders[key] || []).push(fader(box, { ...range, label, name: key, id, send: (v) => setSetting(key, v) }));
+}
+
+function buildSettings() {
+  for (const box of $$('[data-slider]')) settingFader(box, box.dataset.slider, box.dataset.label);
   for (const set of $$('fieldset[data-setting]')) {
     set.addEventListener('change', (e) => setSetting(set.dataset.setting, Number(e.target.value)));
   }
@@ -478,7 +485,8 @@ function buildSettings() {
 
 function showSettings() {
   const s = state.settings;
-  for (const key of Object.keys(settingFaders)) settingFaders[key].show(s[key]);
+  for (const key of Object.keys(settingFaders)) for (const f of settingFaders[key]) f.show(s[key]);
+  showPadChip();
   for (const set of $$('fieldset[data-setting]')) {
     for (const radio of $$('input', set)) radio.checked = Number(radio.value) === s[set.dataset.setting];
   }
@@ -964,6 +972,7 @@ function drawLive(now) {
       text($('sound-filter-kind'), f.mode ? f.kind : 'Filter off');
       text($('sound-filter-text'), f.mode ? 'On ' + f.voices + '. ' + level : '');
     }
+    drawPad();
     return;
   }
   if (filterOn !== !!f.mode) {
@@ -975,7 +984,12 @@ function drawLive(now) {
 
 // Sounds ----------------------------------------------------------------
 
-const controls = {};        // by field key, for the part on the screen
+// The value of a setting is in sound.parts and nowhere else. The page may have several controls
+// for one. Each of them shows it, for the part on the screen, and changes it with sendField.
+const controls = new Map();  // by field key: what shows its value
+const addControl = (key, show) => { controls.set(key, [...(controls.get(key) || []), show]); };
+const showField = (key, value) => { for (const show of controls.get(key) || []) show(value); };
+
 const waitingFields = new Map();
 let fieldsTimer = 0;
 
@@ -990,6 +1004,7 @@ function sendField(key, value) {
   sound.parts[part].values[key] = value;
   sound.parts[part].edited = true;
   waitingFields.set(part + ' ' + key, { part, field: key, value });
+  showField(key, value);
   showPatch();
   drawEditor();
   if (!fieldsTimer) fieldsTimer = setTimeout(sendWaiting, 30);
@@ -1003,13 +1018,12 @@ function showValue(field, v) {
   return (field.min < 0 ? signed(Number(n)) : n) + (unit === '%' ? '%' : unit && ' ' + unit);
 }
 
-function buildControl(field, label = field.label) {
+function buildControl(field, label = field.label, id = 'f-' + field.key) {
   const box = el('div', { className: 'field', data: { map: 'field ' + field.key, helped: helpOf(field.key) } });
-  const id = 'f-' + field.key;
   if (field.control === 'toggle') {
     const input = el('input', { type: 'checkbox', id });
     input.addEventListener('change', () => sendField(field.key, input.checked ? 1 : 0));
-    controls[field.key] = { show: (v) => { input.checked = !!v; } };
+    addControl(field.key, (v) => { input.checked = !!v; });
     const line = named(el('label', { className: 'check' }, input, el('span', {}, label)), field.key);
     Object.assign(line.dataset, box.dataset);
     return line;
@@ -1018,15 +1032,16 @@ function buildControl(field, label = field.label) {
     const select = el('select', { id, 'aria-label': field.group + ': ' + (field.key === 'mode' ? label : field.label) });
     field.names.forEach((name, i) => select.append(el('option', { value: field.min + i }, name)));
     select.addEventListener('change', () => sendField(field.key, Number(select.value)));
-    controls[field.key] = { show: (v) => { select.value = v; } };
+    addControl(field.key, (v) => { select.value = v; });
     box.append(named(el('label', { htmlFor: id }, label), field.key), select);
     return box;
   }
-  controls[field.key] = fader(box, {
-    name: field.key, label, min: field.min, max: field.max,
+  const slider = fader(box, {
+    name: field.key, id, label, min: field.min, max: field.max,
     show: (v) => showValue(field, v), send: (v) => sendField(field.key, v),
   });
-  controls[field.key].input.setAttribute('aria-label', field.group + ': ' + field.label);
+  slider.input.setAttribute('aria-label', field.group + ': ' + field.label);
+  addControl(field.key, slider.show);
   return box;
 }
 
@@ -1036,7 +1051,7 @@ function buildEach(field) {
   const box = el('fieldset', { className: 'choice', id: 'f-' + field.key, data: { map: 'field ' + field.key }, 'aria-label': 'Voices in each note' }, el('legend', {}, named('Voices in each note', field.key)),
     ...radios.map((radio, i) => el('label', {}, radio, el('span', {}, String(i + 1)))));
   box.addEventListener('change', (e) => sendField(field.key, Number(e.target.value)));
-  controls[field.key] = { show: (v) => { for (const radio of radios) radio.checked = Number(radio.value) === v; } };
+  addControl(field.key, (v) => { for (const radio of radios) radio.checked = Number(radio.value) === v; });
   return box;
 }
 
@@ -1169,6 +1184,8 @@ function drawEditor() {
     const reason = i > v.mode ? (v.mode ? 'Not heard in a stack of 2 voices' : 'Not heard while each note has one voice')
       : i >= voices ? 'Not heard, this sound may take ' + (voices > 1 ? '2 voices' : '1 voice') : '';
     group.classList.toggle('off', !!reason);
+    padRoutes[i].classList.toggle('off', !!reason);
+    padRoutes[i].title = reason;
     const why = group.querySelector('.why');
     why.hidden = !reason;
     text(why, reason);
@@ -1177,6 +1194,143 @@ function drawEditor() {
   showPoly(v, voices);
   drawFilter($('filter-edit'), v.filter_mode, v.cutoff / 2047, v.resonance / 15);
   $$('.step').forEach((box, i) => box.classList.toggle('off', i >= v.attack_steps));
+  drawPad();
+}
+
+// The Filter tab --------------------------------------------------------
+
+// The filter of the part on the screen as a picture with a point to drag, and the settings that
+// are used most. They are the same ones as in the Filter box of the editor.
+const padRoutes = [];
+const EDGE = 20;  // the point keeps this far from the frame, so it can be seen and held at both ends
+
+function buildFilterTab() {
+  const field = (key) => fields.find((f) => f.key === key);
+  const slider = (key) => buildControl(field(key), undefined, 'tab-' + key);
+  padRoutes.push(...[1, 2, 3].map((n) => {
+    const key = 'osc' + n + '_filter';
+    const input = el('input', { type: 'checkbox', 'aria-label': 'Oscillator ' + n + ' through the filter' });
+    input.addEventListener('change', () => sendField(key, input.checked ? 1 : 0));
+    addControl(key, (v) => { input.checked = !!v; });
+    return el('div', { className: 'route', data: { map: 'field ' + key } }, el('label', {}, input, el('span', {}, 'Osc ' + n)));
+  }));
+  $('pad-sliders').append(slider('filter_mode'), slider('cutoff'), slider('resonance'),
+    el('fieldset', { className: 'choice', id: 'pad-routes' }, el('legend', {}, named('Through the filter', 'osc_filter')), ...padRoutes),
+    slider('filter_amount'), slider('filter_lfo_depth'), slider('filter_lfo_rate'));
+  settingFader($('pad-curve'), 'curve', '6581 filter curve', 'tab-curve');
+  $('pad-6581').addEventListener('click', () => setSetting('chip', 1));
+  $('pad-more').addEventListener('click', () => pointAt($('filter-edit').closest('.group')));
+
+  const grip = $('pad-grip');
+  const move = (cutoff, resonance) => {
+    const v = sound.parts[part].values;
+    for (const [key, to, most] of [['cutoff', cutoff, 2047], ['resonance', resonance, 15]]) {
+      const value = Math.round(clamp(to, 0, most));
+      if (value !== v[key]) sendField(key, value);
+    }
+  };
+  let drag = null;  // which finger or mouse, and how far beside the point it took hold
+  const follow = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const r = $('pad').getBoundingClientRect();
+    move(((e.clientX - drag.x - r.left - EDGE) / (r.width - 2 * EDGE)) * 2047, (1 - (e.clientY - drag.y - r.top - EDGE) / (r.height - 2 * EDGE)) * 15);
+  };
+  $('pad-box').addEventListener('pointerdown', (e) => {
+    const held = e.target === grip;
+    if (drag || e.button || !sound || (!held && e.pointerType === 'touch')) return;  // a finger beside it scrolls the panel
+    const r = grip.getBoundingClientRect();
+    drag = { id: e.pointerId, x: held ? e.clientX - (r.left + r.right) / 2 : 0, y: held ? e.clientY - (r.top + r.bottom) / 2 : 0 };
+    e.preventDefault();  // or it marks text
+    grip.focus({ preventScroll: true });
+    if (!held) follow(e);
+  });
+  addEventListener('pointermove', follow);
+  for (const end of ['pointerup', 'pointercancel']) addEventListener(end, (e) => { if (e.pointerId === drag?.id) drag = null; });
+  grip.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 64 : 8;
+    const [x, y] = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], PageDown: [-256, 0], PageUp: [256, 0], Home: [-2047, 0], End: [2047, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key] || [];
+    if (x === undefined || !sound || e.ctrlKey || e.altKey || e.metaKey) return;
+    e.preventDefault();
+    const v = sound.parts[part].values;
+    move(v.cutoff + x, v.resonance + y);
+  });
+}
+
+// The curve of the 6581 and the model are settings of the board, so they are the same for all sounds
+function showPadChip() {
+  const on = state.settings.chip === 1;
+  $('pad-curve').hidden = !on;
+  $('pad-6581').hidden = on;
+  text($('pad-note'), on ? 'No two 6581 filtered alike. These are 20 of them, as measured. The choice goes for all sounds and tunes. You hear it, the picture does not show it.'
+    : 'Your keyboard plays the 8580, which has one filter curve. The 6581 is rougher and has 20 to choose from. That choice goes for all sounds.');
+}
+
+// Finds a place for a name beside its curve, clear of the other curve, the point and the other
+// name. It stays there for as long as that is clear, or it would jump about during a sweep.
+const NAME = { w: 46, h: 18 };
+function placeName(node, own, other, taken, w, h) {
+  const clear = ([x, side]) => {
+    const y = own(x) + side * (NAME.h / 2 + 8);
+    if (y < NAME.h / 2 + 2 || y > h - NAME.h / 2 - 2) return -1;
+    const from = (px, py) => Math.hypot(Math.max(Math.abs(px - x) - NAME.w / 2, 0), Math.max(Math.abs(py - y) - NAME.h / 2, 0));
+    let least = Math.min(14, ...taken.map((t) => from(clamp(x, t.x - t.w / 2, t.x + t.w / 2), clamp(y, t.y - t.h / 2, t.y + t.h / 2))));
+    for (let px = Math.max(0, x - 40); px <= Math.min(w, x + 40); px += 4) {
+      least = Math.min(least, 2 * from(px, own(px)), other ? from(px, other(px)) : 99);  // close to its own line is right
+    }
+    return least;
+  };
+  let spot = node.spot;
+  if (!spot || spot[0] > w - NAME.w / 2 || clear(spot) < 6) {
+    let best = -2;
+    for (let x = NAME.w / 2 + 3; x < w - NAME.w / 2 - 3; x += 12) {
+      for (const side of [-1, 1]) {
+        const room = clear([x, side]);
+        if (room > best) [best, spot] = [room, [x, side]];
+      }
+    }
+    node.spot = spot;
+  }
+  const at = { x: spot[0], y: clamp(own(spot[0]) + spot[1] * (NAME.h / 2 + 8), NAME.h / 2 + 2, h - NAME.h / 2 - 2), ...NAME };
+  node.style.transform = 'translate(' + Math.round(at.x - NAME.w / 2) + 'px,' + Math.round(at.y - NAME.h / 2) + 'px)';
+  return at;
+}
+
+function drawPad() {
+  if (tab !== 'filter' || !sound) return;
+  const s = surface($('pad'));
+  if (!s) return;
+  const v = sound.parts[part].values;
+  const fresh = registers !== null && performance.now() - registersAt < MONITOR_STALE;
+  const sounding = fresh && [27, 28, 29].some((i) => registers[i] > 2);
+  const f = liveFilter(sounding);
+  const w = $('pad').clientWidth;
+  const h = $('pad').clientHeight;
+  const line = (mode, cutoff, resonance) => (x) => (!mode ? 0.06
+    : 0.06 + 0.91 * ((20 * Math.log10(response(mode, cutoff / 2047, resonance / 15, (x - EDGE) / (w - 2 * EDGE)) + 1e-4) + 36) / 54));
+  const draw = (y, alpha) => {
+    s.g.globalAlpha = alpha;
+    plot(s, 0, s.w, (x) => y((x * w) / s.w));
+    s.g.globalAlpha = 1;
+  };
+  const down = (y) => (x) => (1 - clamp(y(x), 0, 1)) * h;  // from the top, in CSS pixels
+  const set = line(v.filter_mode, v.cutoff, v.resonance);
+  const now = f.mode ? line(f.mode, f.cutoff, f.resonance) : null;
+  draw(set, now ? 0.4 : 1);
+  if (now) draw(now, 1);
+
+  const grip = $('pad-grip');
+  const at = { x: EDGE + (v.cutoff / 2047) * (w - 2 * EDGE), y: EDGE + (1 - v.resonance / 15) * (h - 2 * EDGE), w: 24, h: 24 };
+  grip.style.transform = 'translate(' + at.x + 'px,' + at.y + 'px)';
+  grip.setAttribute('aria-valuenow', v.cutoff);
+  grip.setAttribute('aria-valuetext', 'Cutoff ' + v.cutoff + ', resonance ' + v.resonance);
+  $('pad-now').hidden = !now;
+  const name = placeName($('pad-set'), down(set), now && down(now), [at], w, h);
+  if (now) placeName($('pad-now'), down(now), down(set), [at, name], w, h);
+
+  text($('pad-says'), now ? 'Now: ' + f.kind.toLowerCase() + ' at ' + f.cutoff : sounding ? 'Now: nothing goes through the filter'
+    : v.filter_mode ? 'As set. Hold a key to see it move.' : 'The filter is off. Choose a type.');
+  $('pad-part').hidden = !multi();
+  if (multi()) text($('pad-part'), 'Part ' + (part + 1) + ', ' + v.name + '. The chip has one filter for all three parts, so now follows the one you played last.');
 }
 
 const presetOf = (id) => presets.find((p) => p.id === id);
@@ -1305,7 +1459,7 @@ function showPreset(id) {
 
 // The panel beside the sound has tabs, and goes away as a whole. The live view and the settings
 // take its room then. Held keys and a running demo go on.
-const TABS = { sounds: showListed, knobs: showKnobs };  // what to do when one comes into view
+const TABS = { sounds: showListed, filter: drawPad, knobs: showKnobs };  // what to do when one comes into view
 let tab = 'sounds';
 
 function showListed() {
@@ -1455,7 +1609,7 @@ function showSound() {
     return tab;
   })));
   if (hadFocus && !single) tabs.children[part].focus();
-  for (const [key, value] of Object.entries(sound.parts[part].values)) if (controls[key]) controls[key].show(value);
+  for (const [key, value] of Object.entries(sound.parts[part].values)) showField(key, value);
   showPatch();
   drawEditor();
   colourKeys();
@@ -2424,7 +2578,10 @@ async function lightUp(m) {
     location.hash = '#' + screen.id.replace('-screen', '');
     await new Promise((r) => addEventListener('hashchange', r, { once: true }));
   }
-  if (!box) return;
+  if (box) pointAt(box);
+}
+
+function pointAt(box) {
   box.closest('details')?.setAttribute('open', '');
   box.scrollIntoView({ block: 'center' });
   box.classList.add('found');
@@ -2699,6 +2856,7 @@ async function start() {
     }
   }
   buildEditor();
+  buildFilterTab();
   showSound();
   showMaps();
 }

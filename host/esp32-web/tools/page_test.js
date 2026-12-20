@@ -59,7 +59,8 @@
     return answered;
   };
   const rowOf = (name) => $$('#maps li').find((r) => r.firstChild.textContent === name);
-  const mapped = (target) => document.querySelector('[data-map="' + target + '"]');
+  // The one outside the panel, where the Filter tab has some of them a second time
+  const mapped = (target) => $$('[data-map="' + target + '"]').find((b) => !b.closest('#tab-filter'));
 
   // The header of a tune file with nothing in it, which is all the mock looks at
   function tune(title) {
@@ -108,7 +109,7 @@
   async function run() {
     await comes(() => state, 9000);
     if (state.wifi.hotspot) return state.wifi.network ? runAway() : runSetup();
-    await test('page fills', null, () => rows().length === 16 && presets.length > 100 && midi?.maps.length === 10 && Object.keys(controls).length > 60 && registers);
+    await test('page fills', null, () => rows().length === 16 && presets.length > 100 && midi?.maps.length === 10 && controls.size > 60 && registers);
     await test('play a tune', () => rows()[0].querySelector('.tune').click(), () => state.player.id === 1 && $('deck-title').textContent === 'Harbour Lights');
     await test('pause', () => $('toggle').click(), () => state.player.state === 'paused');
     await test('resume', () => $('toggle').click(), () => state.player.state === 'playing');
@@ -484,10 +485,7 @@
     await test('computer key plays and stops the tune', () => key('keydown', 'KeyD'), () => keyOf.get(52).classList.contains('down') && state.player.state === 'stopped' && state.player.notice === 'Stopped by a key');
     await test('its sound is in the registers', null, () => registers[6] & 1 && registers[27] > 0);
     await test('and on the live scope, with its note', null, () => soundLanes[0].box.classList.contains('sounding') && soundLanes[0].note.textContent === 'E3');
-    await test('key released', async () => {
-      key('keyup', 'KeyD');
-      if (!await comes(() => !document.querySelector('.down') && registers[27] === 0)) throw new Error([document.querySelector('.down')?.dataset.note, registers[27], registers[6], heldKeys.size].join(' '));
-    }, () => true);
+    await test('key released', () => key('keyup', 'KeyD'), () => !keyOf.get(52).classList.contains('down') && registers[27] === 0);  // the made-up keyboard plays one now and then
     await test('mouse plays the piano', () => {
       const box = keyOf.get(55).getBoundingClientRect();
       keyOf.get(55).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 7, clientX: box.x + 5, clientY: box.bottom - 10 }));
@@ -737,8 +735,202 @@
       }, () => true);
     }
 
-    // The Knobs tab
     const tabKey = (name) => $('tab-key-' + name);
+
+    // The Filter tab
+    {
+      const FILTER = ['filter_mode', 'cutoff', 'resonance', 'filter_amount', 'filter_lfo_depth', 'filter_lfo_rate'];
+      const twice = (key) => [$('f-' + key), $('tab-' + key)];
+      const valuesNow = () => sound.parts[part].values;
+      const alike = (key, v = valuesNow()[key]) => valuesNow()[key] === v && twice(key).every((n) => Number(n.value) === v)
+        && (key === 'filter_mode' || twice(key).map((n) => n.closest('.field').querySelector('output').textContent).every((t, i, all) => t && t === all[0]));
+      const allAlike = () => FILTER.every((key) => alike(key)) && padRoutes.every((r, i) => r.querySelector('input').checked === !!valuesNow()['osc' + (i + 1) + '_filter']
+        && $('f-osc' + (i + 1) + '_filter').checked === r.querySelector('input').checked);
+      const outgoing = [];
+      const told = async (act) => {  // what goes to the board because of it
+        outgoing.length = 0;
+        await act();
+        await wait(80);
+        return outgoing.map(([key, v]) => key + ' ' + v).join(', ');
+      };
+      const plainSend = WebSocket.prototype.send;
+      WebSocket.prototype.send = function send(text) {
+        const m = JSON.parse(text);
+        if (m.field) outgoing.push([m.field, m.value]);
+        plainSend.call(this, text);
+      };
+      let wentOut = '';
+      tabKey('filter').click();
+      await test('the Filter tab shows what the editor shows', null, () => $('tab-filter').checkVisibility() && allAlike());
+      await test('its icons are lit like those of the editor', null, () => FILTER.every((key) => {
+        const [a, b] = twice(key).map((n) => marks.get(n.closest('[data-map]')));
+        return a && b && a.title === b.title && a.textContent === b.textContent;
+      }) && marks.get($('tab-cutoff').closest('[data-map]')).textContent && padRoutes.every((r) => marks.get(r)) && marks.get($('pad-curve')));
+      await test('moved in the tab, the editor follows, and it is sent once', async () => {
+        wentOut = await told(() => {
+          set($('tab-cutoff'), '700', 'input');
+          if (!alike('cutoff', 700)) throw new Error('only once the board has answered');
+        });
+      }, () => wentOut === 'cutoff 700' && alike('cutoff', 700));
+      await test('moved in the editor, the tab follows, and it is sent once', async () => {
+        wentOut = await told(() => set($('f-filter_amount'), '250', 'input'));
+      }, () => wentOut === 'filter_amount 250' && alike('filter_amount', 250));
+      await test('the type too', async () => {
+        wentOut = await told(() => set($('tab-filter_mode'), '2'));
+      }, () => wentOut === 'filter_mode 2' && alike('filter_mode', 2));
+      await test('and what goes through it', async () => {
+        const on = valuesNow().osc2_filter;
+        wentOut = await told(() => padRoutes[1].querySelector('input').click()) + (valuesNow().osc2_filter === 1 - on ? '' : ' no');
+      }, () => /^osc2_filter [01]$/.test(wentOut) && allAlike());
+      const second = new WebSocket('ws://' + location.host + '/ws');
+      await until(() => second.readyState === 1);
+      await test('another page that moves it', async () => {
+        await wait(700);
+        wentOut = await told(() => plainSend.call(second, JSON.stringify({ part: 0, field: 'cutoff', value: 901 })));
+      }, () => !wentOut && alike('cutoff', 901));
+      second.close();
+      await test('a knob', async () => {
+        await act('/api/midi', { do: 'add', map: { source: 'controller', number: 52, target: 'field', name: 'resonance', jump: true } });
+        wentOut = await told(() => keys('b0,52,0;b0,52,127'));
+      }, () => !wentOut && alike('resonance', 15));
+      await removeMap(midi.maps.findIndex((m) => m.number === 52));
+      await test('another sound', async () => {
+        wentOut = await told(() => soundAction('load', { preset: 21, part: 0 }));
+        await until(() => sound.parts[0].preset === 21);
+      }, () => !wentOut && allAlike() && valuesNow().cutoff !== 901);
+      await test('and undo', async () => {
+        const was = valuesNow().cutoff;
+        set($('tab-cutoff'), String(was > 1000 ? 500 : 1500), 'input');
+        await until(() => sound.parts[0].edited && !$('p-undo').disabled);
+        $('p-undo').click();
+        await answer();
+        await until(() => valuesNow().cutoff === was);
+      }, allAlike);
+      await test('the part on the screen, right after a slider moved', async () => {
+        set(document.querySelector('input[name="mode"][value="split"]'), true);
+        await until(() => multi());
+        choosePart(1);
+        set($('tab-cutoff'), '333', 'input');
+        choosePart(0);
+        await wait(800);
+      }, () => part === 0 && allAlike() && sound.parts[1].values.cutoff === 333 && valuesNow().cutoff !== 333 && /^Part 1, /.test($('pad-part').textContent));
+      choosePart(2);
+      await test('and another one', null, () => allAlike() && /^Part 3, /.test($('pad-part').textContent) && $('pad-part').checkVisibility());
+      set(document.querySelector('input[name="mode"][value="single"]'), true);
+      await until(() => !multi());
+
+      const grip = $('pad-grip');
+      const middle = (node) => {
+        const r = node.getBoundingClientRect();
+        return [(r.left + r.right) / 2, (r.top + r.bottom) / 2];
+      };
+      const point = (node, type, x, y, more) => node.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 9, clientX: x, clientY: y, ...more }));
+      await test('the point keeps clear of the frame at all ends', () => {
+        $('pad-box').scrollIntoView({ block: 'center' });
+        for (const [cutoff, resonance] of [[0, 0], [0, 15], [2047, 0], [2047, 15]]) {
+          sendField('cutoff', cutoff);
+          sendField('resonance', resonance);
+          const p = $('pad').getBoundingClientRect();
+          const r = grip.getBoundingClientRect();
+          const [x, y] = middle(grip);
+          if (r.left - p.left < 6 || p.right - r.right < 6 || r.top - p.top < 6 || p.bottom - r.bottom < 6) throw new Error('at ' + cutoff + ' ' + resonance);
+          for (const [dx, dy] of [[-21, 0], [21, 0], [0, -21], [0, 21]]) if (document.elementFromPoint(x + dx, y + dy) !== grip) throw new Error('not 44 pixels at ' + cutoff + ' ' + resonance);
+        }
+      }, () => true);
+      await test('a drag takes it along from where it was held', async () => {
+        sendField('cutoff', 1000);
+        sendField('resonance', 5);
+        await wait(60);
+        wentOut = await told(async () => {
+          const [x, y] = middle(grip);
+          point(grip, 'pointerdown', x + 9, y + 9);
+          if (valuesNow().cutoff !== 1000) throw new Error('it jumped');
+          point(grip, 'pointermove', x + 49, y + 9);
+          point(grip, 'pointerup', x + 49, y + 9);
+          point(grip, 'pointermove', x, y);
+        });
+      }, () => /^cutoff 1\d+$/.test(wentOut) && valuesNow().resonance === 5 && alike('cutoff') && document.activeElement === grip);
+      await test('a click beside it brings it there', async () => {
+        const r = $('pad').getBoundingClientRect();
+        point($('pad'), 'pointerdown', r.left + 21, r.top + 21, { pointerType: 'mouse' });
+        point($('pad'), 'pointerup', r.left + 21, r.top + 21);
+      }, () => valuesNow().cutoff < 40 && valuesNow().resonance === 15 && alike('cutoff') && alike('resonance'));
+      await test('a finger beside it only scrolls', () => {
+        const r = $('pad').getBoundingClientRect();
+        point($('pad'), 'pointerdown', r.right - 30, r.bottom - 30, { pointerType: 'touch' });
+        point($('pad'), 'pointerup', r.right - 30, r.bottom - 30);
+      }, () => valuesNow().cutoff < 40 && valuesNow().resonance === 15);
+      await test('arrow keys move it', () => {
+        sendField('cutoff', 100);
+        for (const name of ['ArrowRight', 'ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowDown', 'PageUp']) typed(grip, name);
+      }, () => valuesNow().cutoff === 364 && valuesNow().resonance === 13 && grip.getAttribute('aria-valuetext') === 'Cutoff 364, resonance 13' && alike('cutoff'));
+      await test('and stop at the ends, where nothing is sent', async () => {
+        typed(grip, 'End');
+        await wait(60);
+        wentOut = await told(() => typed(grip, 'End'));
+      }, () => !wentOut && valuesNow().cutoff === 2047);
+
+      // What the chip plays, made up: voice 1 at a level, all voices through a low pass
+      const chip = (level, cutoff, resonance, mode = 1) => {
+        registers = new Uint8Array(30);
+        registers[0] = 2;
+        registers.set([cutoff & 7, cutoff >> 3, resonance << 4 | 7, mode << 4 | 15], 2 + 21);
+        registers[27] = level;
+        registersAt = performance.now();
+        drawPad();
+      };
+      const apart = (a, b) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+      const place = (id) => $(id).getBoundingClientRect();
+      await test('while nothing sounds there is no now', () => {
+        chip(200, 900, 5);
+        if ($('pad-now').hidden || $('pad-says').textContent !== 'Now: low pass at 900') throw new Error('no now');
+        chip(0, 900, 5);
+        if (!$('pad-now').hidden || !/^As set\. /.test($('pad-says').textContent)) throw new Error('still now');
+        chip(200, 900, 5);
+        registersAt = performance.now() - 2 * MONITOR_STALE;
+        drawPad();
+        if (!$('pad-now').hidden) throw new Error('a stale now');
+        chip(200, 900, 5, 0);
+        if (!$('pad-now').hidden || !/nothing goes through/.test($('pad-says').textContent)) throw new Error('not through the filter');
+      }, () => true);
+      await test('both curves have their name, readable wherever they are', () => {
+        const bad = [];
+        for (const [mode, cutoff, resonance] of [[1, 0, 0], [1, 30, 13], [1, 1024, 0], [4, 1500, 15], [2, 700, 8], [1, 2047, 15], [0, 900, 3]]) {
+          for (const [key, v] of [['filter_mode', mode], ['cutoff', cutoff], ['resonance', resonance]]) sendField(key, v);
+          for (const now of [cutoff, 0, 400, 800, 1200, 1600, 2047]) {
+            chip(200, now, resonance, mode || 1);
+            const [a, b, g, p] = ['pad-set', 'pad-now', 'pad-grip', 'pad'].map(place);
+            if (!apart(a, b) || !apart(a, g) || !apart(b, g) || [a, b].some((r) => r.left < p.left || r.right > p.right || r.top < p.top || r.bottom > p.bottom)) bad.push([mode, cutoff, resonance, now].join(' '));
+          }
+        }
+        if (bad.length) throw new Error(bad.join(', '));
+      }, () => $('pad-set').checkVisibility());
+      await test('they do not jump about in a sweep', () => {
+        for (const [key, v] of [['filter_mode', 1], ['cutoff', 300], ['resonance', 6]]) sendField(key, v);
+        let jumps = 0;
+        let last = null;
+        for (let now = 300; now <= 1700; now += 10) {
+          chip(200, now, 6);
+          const r = place('pad-now');
+          if (last && Math.abs(r.left - last) > 2) jumps++;
+          last = r.left;
+        }
+        if (jumps > 6) throw new Error(jumps + ' jumps');
+      }, () => true);
+      await test('the 6581 curve is in both places, and only with the 6581', async () => {
+        await act('/api/settings', { chip: 2 });
+        await until(() => state.settings.chip === 2);
+        if ($('pad-curve').checkVisibility() || !$('pad-6581').checkVisibility()) throw new Error('shown for the 8580');
+        $('pad-6581').click();
+        await until(() => $('pad-curve').checkVisibility() && !$('pad-6581').checkVisibility());
+        set($('tab-curve'), '6', 'input');
+        if ($('f-curve').value !== '6') throw new Error('the other one waits for the board');
+      }, () => state.settings.curve === 6 && $('f-curve').value === '6' && $('pad-curve').querySelector('output').textContent === '7 of 20');
+      await test('the rest is one click away in the editor', () => $('pad-more').click(), () => $('filter-edit').closest('.group').classList.contains('found'));
+      WebSocket.prototype.send = plainSend;
+    }
+
+    // The Knobs tab
     const knobRows = () => $$('#knob-list li');
     const knobRow = (words) => knobRows().find((r) => r.querySelector('b').textContent === words);
     await test('the tabs of the panel, with a held key', async () => {
