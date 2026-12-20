@@ -1067,6 +1067,120 @@ TEST(loops_follow_the_clock_of_the_band)
 }
 
 // A state shows at once. Notes that come in while it records are told four times a second
+// The keys of the chosen one end in the loops too when it is removed, so that the inbox does not
+// keep room for ends that never come
+TEST(the_keys_of_one_that_is_removed_end_in_the_loops)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    CHECK(s.main->choose(1, s.now) == Result::Ok);
+    for (uint8_t n = 40; n < 60; n++) {
+        s.key(0x90, n, 100);
+    }
+    s.pass(20);
+    CHECK(s.main->remove(1, s.now) == Result::Ok);
+    for (uint8_t n = 40; n < 60; n++) {
+        s.key(0x80, n, 0);
+    }
+    s.pass(20);
+    CHECK(s.main->choose(2, s.now) == Result::Ok);
+    s.pass(20);
+    const uint32_t before = s.inbox->dropped();
+    for (uint8_t n = 60; n < 124; n++) {  // before the task of the loops takes any
+        s.play(0x90, n, 100);
+    }
+    CHECK_EQ(s.inbox->dropped() - before, 64u - (Inbox::kRoom - Inbox::kSpare) / 2);
+}
+
+// A unit comes back after a silence and the message that gives it its loop back gets lost. Meanwhile
+// the keyboard goes to another one. It must still get it again
+struct Lossy : Stage {
+    Lossy() : Stage(true) {}
+    int midi = -1;  // counts the MIDI to the unit from 0 on
+    bool choose = false;
+    bool send(const uint8_t to[6], const uint8_t *frame, size_t len) override
+    {
+        if (midi >= 0 && memcmp(to, unit.id, 6) == 0 && len > 3 && frame[3] == band::MSG_MIDI && ++midi == 2) {
+            const int before = lost;
+            lost = 100;  // the first gets there, and this one, which it causes, not
+            Stage::send(to, frame, len);
+            lost = before;
+            choose = true;
+            return true;
+        }
+        return Stage::send(to, frame, len);
+    }
+};
+
+TEST(a_loop_comes_back_also_when_another_is_chosen_meanwhile)
+{
+    Lossy s;
+    if (!s.join()) {
+        return;
+    }
+    s.delay = 1;
+    s.each = [&s] {
+        s.step();
+        if (s.choose) {  // before it is known that the message got lost
+            s.choose = false;
+            CHECK(s.main->choose(2, s.now) == Result::Ok);
+        }
+    };
+    CHECK(s.main->choose(1, s.now) == Result::Ok);
+    pad(s, s.unit, 0, 50);
+    run_clock(s);
+    s.until(0.3);
+    CHECK(s.unit.down[0][50]);
+    s.unit.deaf = true;
+    s.pass(600);
+    CHECK(!s.unit.down[0][50]);  // it has let go by itself
+    s.unit.deaf = false;
+    s.midi = 0;
+    s.until(1.5);
+    CHECK(s.midi >= 2);
+    CHECK(s.unit.down[0][50]);
+    CHECK_EQ(s.unit.sounds(), 1);
+}
+
+// The player holds a key that a loop holds too. When the unit comes back it gets it once
+TEST(a_key_of_the_player_and_a_loop_comes_back_once)
+{
+    for (const bool off : {false, true}) {
+        Stage s(true);
+        if (!s.join()) {
+            return;
+        }
+        CHECK(s.main->choose(1, s.now) == Result::Ok);
+        pad(s, s.unit, 0, 50);
+        run_clock(s);
+        s.until(0.3);
+        s.key(0x90, 50, 100);
+        s.pass(50);
+        CHECK(s.unit.down[0][50]);
+        if (off) {
+            s.unit.on = false;
+        } else {
+            s.unit.deaf = true;
+        }
+        s.pass(600);
+        s.unit.all.clear();
+        if (off) {
+            s.unit_starts(s.unit);
+            s.unit.on = true;
+        } else {
+            s.unit.deaf = false;
+        }
+        s.until(2.5);
+        CHECK(s.unit.down[0][50]);
+        CHECK_EQ(starts(s.unit, 50), 1);
+        s.key(0x80, 50, 0);
+        s.until(3.9);
+        CHECK(s.unit.down[0][50]);  // the loop holds it on
+    }
+}
+
 TEST(the_page_is_told_at_a_measured_pace)
 {
     Stage s;

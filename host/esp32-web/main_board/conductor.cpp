@@ -1434,6 +1434,9 @@ Conductor::Result Conductor::remove(int place, int64_t now)
         r->tell_until = now + kTellUs;
         tell_removed(*r, now);
     }
+    if (chosen_ == place) {
+        lift(now);  // what the fingers hold ends for the loops too, they would wait for it
+    }
     leaves(*u);
     *u = Unit();
     u->numbers = band::Numbers(random());
@@ -1584,6 +1587,8 @@ void Conductor::panic(int64_t now)
         ear_->panic();
     }
     for (Unit &u : unit_) {
+        // The panic stops the loops too, but only once their task has got it. Until then nothing
+        // that they held may be given back after the CC 120 below
         u.loop.empty();
         if (!u.used || !u.here) {
             continue;

@@ -97,7 +97,8 @@ void Looping::catch_up(int64_t now)
     bool there[kPlaces], set;
     int items;
     band::Beat beat = {};
-    now_ = now;
+    // The page takes its time before it waits for the loops, so it can be earlier than the last one
+    now_ = std::max(now_, now);
     {
         Held g(conductor_);
         items = inbox_.take(item_);
@@ -105,14 +106,14 @@ void Looping::catch_up(int64_t now)
             there[i] = band_.who(i + 1, id[i]);
         }
         const uint32_t changes = band_.clock().changes();
-        set = !clock_known_ || changes != clock_changes_ || now >= beat_at_;
+        set = !clock_known_ || changes != clock_changes_ || now_ >= beat_at_;
         clock_changes_ = changes;
-        beat = band_.clock().message(now, 0);
+        beat = band_.clock().message(now_, 0);
     }
     if (set) {
         clock_known_ = true;
-        beat_at_ = now + kBeatUs;
-        looper_.beat(beat, static_cast<uint64_t>(now), *this);
+        beat_at_ = now_ + kBeatUs;
+        looper_.beat(beat, static_cast<uint64_t>(now_), *this);
     }
     for (int i = 0; i < kPlaces; i++) {
         follow(i, there[i], id[i]);
@@ -326,7 +327,8 @@ void Looping::keep(Files &files, int64_t now, bool at_once)
     if (!knows_options_ && !load_options(files)) {
         return;  // the files are not ready yet, so nothing was read and nothing can have changed
     }
-    // Who leaves comes before who comes: it can be the same one, at another place
+    // Who leaves is stored before who comes is read, below: it can be the same one, at another
+    // place. One that comes is Ready only after it was read, so these two rounds could also swap
     for (const bool leaving : {true, false}) {
         for (int i = 0; i < kPlaces; i++) {
             Owner &o = owner_[i];

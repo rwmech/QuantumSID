@@ -31,6 +31,7 @@
 class Looping : private band::Looper::Host {
 public:
     static constexpr int kPlaces = Conductor::kPlaces;
+    static_assert(kPlaces <= band::kTracks, "a place of the band is a track of the looper");
     static constexpr int64_t kQuietUs = 2000000;   // a loop is stored once nobody changed it for this long
     static constexpr int64_t kLatestUs = 10000000;  // and after this long in any case
     static constexpr int64_t kAgainUs = 10000000;   // a store that failed is tried again
