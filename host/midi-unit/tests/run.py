@@ -16,16 +16,27 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 UNIT = os.path.dirname(HERE)
 MAIN = os.path.join(UNIT, "main")
-WEB = os.path.join(os.path.dirname(UNIT), "esp32-web", "main")
+HOST = os.path.dirname(UNIT)
+WEB = os.path.join(HOST, "esp32-web", "main")
+BOARD = os.path.join(HOST, "esp32-web", "main_board")
+COMMON = os.path.join(os.path.dirname(HOST), "common")
 
-# The test, the files of main/ it is built from. usb_test.cpp includes gear.cpp itself
+# The test, the files of main/ it is built from. usb_test.cpp and band_test.cpp include gear.cpp
 LOGIC = ["port.cpp", "bridge.cpp", "packets.cpp", "descriptors.cpp"]
 TESTS = {
     "port": LOGIC,
     "usb": LOGIC + ["usb_gear.cpp"],
     "commands": ["commands.cpp"],
+    "band": LOGIC + ["usb_gear.cpp", "member.cpp"],
 }
-OTHERS = {"usb": [os.path.join(WEB, "text.cpp")]}  # from elsewhere
+# What a test takes from elsewhere: the real main board, for one
+TEXT = [os.path.join(WEB, "text.cpp")]
+OTHERS = {
+    "usb": TEXT,
+    "band": TEXT + [os.path.join(WEB, name) for name in ("band_unit.cpp", "mapping.cpp")] +
+            [os.path.join(BOARD, name) for name in ("conductor.cpp", "knobs.cpp")] +
+            [os.path.join(COMMON, name) for name in ("band_protocol.cpp", "qsid_crc.cpp", "qsid_instrument.cpp")],
+}
 
 # The test that has to fail, the file, what to replace in it, with what, and what has to be found
 BUGS = [
@@ -129,6 +140,24 @@ BUGS = [
     ("port", "bridge.cpp", "    choose(now);\n    set_volume(now);\n}", "    choose(now);\n}", "gear that was plugged in again has another volume"),
     ("port", "bridge.cpp", " &&\n           or_none(volume);", ";", "a volume out of range is taken over"),
     ("usb", "gear.cpp", "    s.volume = b[11] - 1;\n", "", "the settings are not read as they were written"),
+    # In the band
+    ("band", "member.cpp", "void Member::left() { gear::release(); }", "void Member::left() {}", "a note hangs after the bridge was removed"),
+    ("band", "member.cpp", "void Member::rest() { gear::release(); }", "void Member::rest() {}", "a note hangs when the radio is gone"),
+    ("band", "member.cpp", "void Member::gone() { gear::release(); }", "void Member::gone() {}", "a note hangs after another unit was chosen"),
+    ("band", "member.cpp", "case 0x80: gear::note_off(m[1], m[2]); break;", "case 0x80: break;", "a key that is let go goes on"),
+    ("band", "member.cpp", "(m[1] | m[2] << 7) - 8192", "(m[2] | m[1] << 7) - 8192", "does not reach the piano as it is"),
+    ("band", "member.cpp", "    {kPanic, band::SETTING_PRESS, 0, 1, \"Stop all sound\"},\n", "", "the main board does not know the settings"),
+    ("band", "member.cpp", "    case kChannel: return s.channel + 1;", "    case kChannel: return s.channel;", "shows another value than it has set"),
+    ("band", "member.cpp", "    case kSound: s.program = value ? value - 1 : Settings::kNone; break;", "    case kSound: s.program = value; break;", "does something else here"),
+    ("band", "member.cpp", "        s.high = std::max<int>(s.high, value);\n", "", "the lowest key does not push the highest"),
+    ("band", "member.cpp", "        s.low = std::min<int>(s.low, value);\n", "", "the highest key does not push the lowest"),
+    ("band", "member.cpp", " || steps > r->high - r->low) return;", ") return;", "a value out of range is taken"),
+    ("band", "member.cpp", "        if (value) gear::panic();\n        return;\n", "        return;\n", "stop all sound does not stop it"),
+    ("band", "member.cpp", "        if (seen_ && now - seen_ < kGoneFor) return false;  // it may only be set up anew\n", "", "loses its name"),
+    ("band", "member.cpp", "    return other;\n", "    return false;\n", "gear that is gone is still shown"),
+    ("band", "member.cpp", "    h.channels = who_.takes;\n", "    h.channels = 1;\n", "without gear it says that it takes notes"),
+    ("band", "member.cpp", "        notes_ += m[2] != 0;\n", "", "the main board does not see who plays"),
+    ("band", "member.cpp", " | (own != told_gear_ ? band::PLAYED_KEYBOARD : 0)", "", "playing on the piano itself is not seen"),
     # The console
     ("commands", "commands.cpp", "v < low || v > high", "v < low", "was taken"),
     ("commands", "commands.cpp", "w.at[i] < '0' || w.at[i] > '9'", "false", "was taken"),
@@ -156,7 +185,7 @@ def build(program, test, bug=None):
             with open(os.path.join(main, name), "w", encoding="utf-8") as f:
                 f.write(text)
     command = ["g++", "-O1", "-std=gnu++17"] + (["-w"] if bug else ["-Wall", "-Wextra"])
-    for folder in (os.path.join(HERE, "stub"), HERE, main, WEB):
+    for folder in (os.path.join(HERE, "stub"), HERE, main, WEB, BOARD, COMMON):
         command += ["-I", folder]
     command += [os.path.join(main, name) for name in TESTS[test]]
     command += OTHERS.get(test, [])

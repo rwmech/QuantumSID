@@ -2,7 +2,7 @@
 
 An ESP32-S3 that makes no sound itself. It passes notes on to other MIDI gear over USB: a digital piano in another room, a synth, a drum module. In the band ([docs/band.md](../../docs/band.md)) the main board then plays that gear like any other instrument.
 
-Status, 2026-12-20: the way to the gear is built and passes its PC tests. It has not run on a board, and no gear has been tried with it. The radio of the band is not in it yet, so for now a console on the serial port plays the part of the band. What is played on the gear is received and counted, and does not go anywhere yet.
+Status, 2026-12-20: the way to the gear is built and passes its PC tests. It has not run on a board, and no gear has been tried with it. The bridge as a member of the band is written and tested on a PC against the code of the main board, but the radio is not in the firmware yet. So for now a console on the serial port plays the part of the band. What is played on the gear is received and counted, and does not go anywhere yet.
 
 Copyright (C) 2026 Robert Mech. Licensed GPL-3.0-or-later, see `../../LICENSE`.
 
@@ -111,6 +111,26 @@ COM port, 115200 baud, one command a line.
 
 Settings are kept over a restart, two seconds after the last change. The light is green for what goes out and amber for what comes in, flashes white with each note, and is red for trouble.
 
+## Settings on the main board's card
+
+Once the bridge is in a band, the main board shows these. They are the same settings as at the console, and a change on one side shows on the other.
+
+| Number | Setting | Range |
+|---|---|---|
+| 1 | Volume. Shows 100 until somebody moves it, whatever the gear is at | 0 to 127 |
+| 16 | MIDI channel of the gear | 1 to 16 |
+| 17 | Transpose | -48 to 48 |
+| 18 | Lowest key it takes. Pushes the highest one along | 0 to 127 |
+| 19 | Highest key it takes. Pushes the lowest one along | 0 to 127 |
+| 20 | Port of the adapter | 1 to 16 |
+| 21 | Sound (program), 0 for none | 0 to 128 |
+| 22, 23 | Bank of the sound, MSB and LSB | 0 to 127 |
+| 24 | Stop all sound | a press |
+
+- Main boards store the numbers, so a number never gets another meaning.
+- Velocity and clock are only at the console.
+- The name in the band is the one of the USB device, or "MIDI bridge" with nothing there. Gear that drops out for less than 3 s keeps its name.
+
 ## What it does so that no note hangs
 
 Other gear has no timeout. A note that never gets its end sounds until somebody switches the piano off. So:
@@ -171,6 +191,7 @@ Everything inwards goes through [main/gear.h](main/gear.h): notes, controllers, 
 | `descriptors.cpp` | finds the MIDI part of a device |
 | `usb_gear.cpp` | the USB port, made from `host/esp32-web/main/usb_midi.cpp` |
 | `gear.cpp` | puts these together, keeps the settings, moves the light |
+| `member.cpp` | the bridge in a band: its name, its settings on the main board, and from there to the gear |
 | `commands.cpp`, `console.cpp` | the console |
 
 The light and the text helpers are used from `host/esp32-web/main`.
@@ -180,4 +201,4 @@ Tests on a PC, with Python 3.7 and a g++ with threads:
     python host/midi-unit/tests/run.py OUTPUT
     python host/midi-unit/tests/run.py OUTPUT --bugs
 
-OUTPUT is a folder for the programs. `port_test` plays at random into a strict piano behind a small adapter, `usb_test` runs the real USB code against a made-up port whose device stalls, takes nothing, fails for good or is unplugged. `--bugs` plants one bug after the other and wants to see the check that is for it fail.
+OUTPUT is a folder for the programs. `port_test` plays at random into a strict piano behind a small adapter, `usb_test` runs the real USB code against a made-up port whose device stalls, takes nothing, fails for good or is unplugged. `band_test` has the real code of the main board play the bridge over a radio that loses, repeats and delays, with restarts of both. `--bugs` plants one bug after the other and wants to see the check that is for it fail.
