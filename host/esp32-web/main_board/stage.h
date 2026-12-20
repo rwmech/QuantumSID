@@ -34,6 +34,8 @@ void state_json(Json &j);    // "band", "clock" and "midi"
 void knobs_json(Json &j);
 void targets_json(Json &j);
 bool unit_json(Json &j, int place);  // false if that unit has told nothing
+// The address of that unit on our hotspot, 0 if it has none. id: as in state_json()
+uint32_t address_of(int place, const char *id);
 void radio_json(Json &j);    // "bad" and "units"
 int slowest_key_us();        // from the keyboard to the radio, 0 before the first one
 uint8_t take_notes();        // a bit for each place that has started a note since

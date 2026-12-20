@@ -3023,7 +3023,10 @@ function showWifi() {
   $('wifi-scan').disabled = w.scanning;
   text($('wifi-scan'), w.scanning ? 'Looking' : 'Look for networks');
   $('fallback').hidden = w.resting || !(w.hotspot && w.network && !w.joined && !w.joining);
-  text($('fallback-text'), 'The board cannot reach ' + w.network + '.');
+  // waits: only a main board says so
+  text($('fallback-text'), 'The board cannot reach ' + w.network + '.' + (w.waits ? ' It does not try again by itself while instruments are in the band, because each try takes the radio away from them for a few seconds. To try now, press the key in' : ''));
+  $('wifi-again').hidden = !w.waits;
+  text($('wifi-again'), 'Try ' + w.network + ' now');
 }
 
 // shared: off
@@ -3186,6 +3189,7 @@ async function installUpdate(file) {
 
 function buildSystem() {
   $('wifi-scan').addEventListener('click', () => act('/api/wifi', { do: 'scan' }));
+  $('wifi-again').addEventListener('click', () => act('/api/wifi', { do: 'again' }));
   $('wifi-forget').addEventListener('click', async () => {
     if (await ask('Forget ' + state.wifi.network + '?', { message: 'The board goes back to its own network. Connect to that one to reach this page.', yes: 'Forget' })) {
       act('/api/wifi', { do: 'forget' });

@@ -41,8 +41,25 @@ esp_err_t get_unit(httpd_req_t *req)
     Json j;
     return stage::unit_json(j, static_cast<int>(query_number(req, "place", 0) & 0xff))
                ? send_json(req, j.text())
-               : refuse(req, "404 Not Found", "That unit has not told its settings");
+               : refuse(req, "404 Not Found", "That instrument has not told its settings");
 }
+
+// What a unit says about its tunes. Asked for here, because the page can be on another network than
+// the unit, and because then the unit needs to trust no other page than its own
+esp_err_t fetch(httpd_req_t *req, const char *path)
+{
+    char query[64], id[16];
+    const bool asked = httpd_req_get_url_query_str(req, query, sizeof query) == ESP_OK &&
+                       httpd_query_key_value(query, "id", id, sizeof id) == ESP_OK;
+    const uint32_t ip = asked ? stage::address_of(static_cast<int>(query_number(req, "place", 0) & 0xff), id) : 0;
+    if (!ip) {
+        return refuse(req, "404 Not Found", "That instrument is not on the network of this board");
+    }
+    return errand::start(req, ip, path) ? ESP_OK : refuse(req, "503 Service Unavailable", "The board is busy. Try again");
+}
+
+esp_err_t get_tunes(httpd_req_t *req) { return fetch(req, "/api/tunes"); }
+esp_err_t get_lengths(httpd_req_t *req) { return fetch(req, "/api/lengths"); }
 
 const char *change_band(const cJSON *body) { return stage::change_band(body); }
 const char *change_clock(const cJSON *body) { return stage::change_clock(body); }
