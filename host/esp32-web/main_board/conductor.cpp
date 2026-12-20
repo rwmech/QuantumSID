@@ -179,10 +179,29 @@ void Conductor::lose_flights(Unit &u, int64_t now)
     }
 }
 
+int Conductor::flying(const uint8_t id[6]) const
+{
+    int n = 0;
+    for (const Unit &u : unit_) {
+        n += u.used && (!id || memcmp(u.id, id, 6) == 0) ? u.flights + u.orphans : 0;
+    }
+    return n;
+}
+
+// What is not sent yet is not sent at all, and the word on what is in the air already, which
+// comes later, is not taken for a newer message. They are in order, so that is the oldest
+void Conductor::give_up(Unit &u, int64_t now)
+{
+    const int waiting = radio_.forget(u.id);
+    u.orphans = std::min(u.orphans + std::max(u.flights - waiting, 0), kFlights);
+    u.orphan_at = now;
+}
+
 void Conductor::radio_lost(int64_t now)
 {
     now_ = now;
     for (Unit &u : unit_) {
+        u.orphans = 0;  // a radio that stops tells nothing more
         if (u.used && u.flights) {  // as when the radio forgets to tell, in tick()
             lose_flights(u, now);
         }
@@ -193,6 +212,10 @@ void Conductor::sent(const uint8_t to[6], bool arrived, int64_t now)
 {
     now_ = now;
     Unit *const u = find(to);
+    if (u && u->orphans) {
+        u->orphans--;
+        return;
+    }
     if (!u || u->flights == 0) {
         return;
     }
@@ -350,7 +373,11 @@ void Conductor::tick(int64_t now)
             continue;
         }
         if (u.flights && now - u.flight_at > kFlightUs) {  // the radio has forgotten to tell
+            give_up(u, now);
             lose_flights(u, now);
+        }
+        if (u.orphans && now - u.orphan_at > kOrphanUs) {
+            u.orphans = 0;
         }
         if (!u.here) {
             expect(u, now);
@@ -461,6 +488,7 @@ void Conductor::received(const uint8_t from[6], const uint8_t *data, size_t len,
         // It was out of reach, or somebody said BYE in its name. Only with HELLO both start afresh
         if (f.type != MSG_BYE && now - u->answered >= kAwayEvery) {
             u->answered = now;
+            give_up(*u, now);
             u->flights = 0;
             post(*u, MSG_BYE, encode(Bye{ghost(*u) && !u->always ? BYE_REMOVED : BYE_UNKNOWN}, content()), now);
         }
@@ -554,6 +582,7 @@ void Conductor::hello(const uint8_t from[6], const band::Frame &f, int64_t now)
         // It was to stay until one of us restarts. This board has, and it has not noticed
         if (now - u->answered >= kAwayEvery) {
             u->answered = now;
+            give_up(*u, now);
             u->flights = 0;
             if (before) {
                 post(*u, band::MSG_WELCOME, not_now(now), now);
@@ -829,6 +858,7 @@ void Conductor::leaves(Unit &u)
 {
     news_++;
     u.here = false;
+    give_up(u, now_);
     u.flights = u.failures = 0;
     u.keys = band::KeySender();
     u.knows_tune = u.order = u.dirty = u.holding = u.asking = u.tell_keyboard = u.tell_welcome = false;

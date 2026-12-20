@@ -504,6 +504,7 @@ public:
     int slow_next = 0;                  // the next one takes that long instead
     std::vector<std::unique_ptr<fake::Unit>> units;
     std::vector<int> waited;  // of each key
+    int off_books = 0;        // moments in which the Conductor waits for another number of words than are owed
     int to[8] = {};           // messages to each unit
 
     explicit OnAir(int count) : main(out, *rows)
@@ -524,6 +525,7 @@ public:
             CHECK(u->place != 0);
         }
         std::fill(std::begin(to), std::end(to), 0);
+        books_ = true;  // all are in, so every message to them is waited for
     }
     void key(uint8_t status, uint8_t note)
     {
@@ -538,6 +540,7 @@ public:
     {
         flying_ = false;  // it is never told how that one went
         radio_gone(out, main, now);
+        CHECK_EQ(main.flying(), 0);
         down_until_ = now + ms * 1000LL;
         try_at_ = now;
     }
@@ -548,10 +551,12 @@ public:
                 if (now >= down_until_) {
                     down_until_ = 0;
                     radio_gone(out, main, now);  // it starts, and what waited would be late
+                    CHECK_EQ(main.flying(), 0);
                 } else {
                     if (now >= try_at_) {
                         try_at_ = now + 1000000;
                         radio_gone(out, main, now);  // it does not start
+                        CHECK_EQ(main.flying(), 0);
                     }
                     if (now % 10000 == 0) {
                         for (auto &u : units) {
@@ -605,6 +610,10 @@ public:
                 }
                 u->out.clear();
             }
+            for (auto &u : units) {
+                const bool in_air = flying_ && !item_.to_all && memcmp(item_.to, u->id, 6) == 0;
+                off_books += books_ && main.flying(u->id) != out.waiting_to(u->id) + in_air;
+            }
         }
     }
 
@@ -614,6 +623,7 @@ private:
     Outgoing::Item item_;
     bool flying_ = false;
     int64_t lands_ = 0, down_until_ = 0, try_at_ = 0;
+    bool books_ = false;
 
 public:
     Conductor main;
@@ -654,6 +664,7 @@ TEST(one_bad_instrument_does_not_slow_down_the_others)
     }
     CHECK(worst[0] <= 2000);
     CHECK(worst[1] <= a.bad_us + 1000);
+    CHECK_EQ(a.off_books, 0);
 }
 
 // What a board on the bench has shown: one message of 12,752 took 56 ms to be confirmed
@@ -675,6 +686,7 @@ TEST(a_key_waits_for_the_one_message_in_the_air)
     CHECK(a.waited[0] >= 54000 && a.waited[0] <= 56000);
     CHECK_EQ(a.units[0]->sounds(), 5);
     printf("a key behind a confirmation of 56 ms waits %d us\n", a.waited[0]);
+    CHECK_EQ(a.off_books, 0);
 }
 
 // The review of 18f39dc: while the radio could not start, the keys were taken out of the middle
@@ -723,7 +735,43 @@ TEST(what_waits_while_the_radio_cannot_start_ends_right)
                 static Conductor::View v;
                 a.main.view(v, a.now);
                 CHECK_EQ(static_cast<int>(v.unit[0].is), static_cast<int>(Conductor::Is::Here));
+                CHECK_EQ(a.off_books, 0);
             }
+        }
+    }
+}
+
+// The review of b4c2997: when the radio takes longer than 250 ms to say how a message went, the
+// Conductor counts all messages to that unit as lost, also those that still wait in Outgoing.
+// They went out later all the same, and how each went was taken for a newer message.
+TEST(a_late_word_from_the_radio_is_not_taken_for_another_message)
+{
+    for (const int slow : {300, 600}) {
+        for (int n = 0; n < 10; n++) {
+            OnAir a(1);
+            fake::Unit &u = *a.units[0];
+            a.main.choose(1, a.now);
+            a.pass(500);
+            a.key(0x90, 60);
+            a.pass(20);
+            a.now += n * 1100;  // against the ticks every 10 ms
+            a.slow_next = slow * 1000;
+            a.main.change(1, 16, 5, a.now);
+            a.pass(1);
+            a.main.change(1, 16, 600, a.now);  // these wait behind it
+            a.key(0x90, 62);
+            a.key(0x80, 60);
+            a.pass(slow + 1500);
+            CHECK(!u.sounding[0][60]);
+            CHECK(u.sounding[0][62]);
+            CHECK_EQ(u.value(16), 600);
+            a.main.change(1, 16, 700, a.now);
+            a.key(0x80, 62);
+            a.pass(300);
+            CHECK_EQ(u.sounds(), 0);
+            CHECK_EQ(u.value(16), 700);
+            CHECK(u.again <= 1);
+            CHECK_EQ(a.off_books, 0);
         }
     }
 }

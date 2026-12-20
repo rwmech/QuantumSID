@@ -39,6 +39,12 @@ public:
         // side has confirmed it or not, in the order of sending.
         virtual bool send(const uint8_t to[6], const uint8_t *frame, size_t len) = 0;
         virtual void send_all(const uint8_t *frame, size_t len) = 0;
+        // What still waits for that unit is not sent: how many. One that waits nowhere gives 0
+        virtual int forget(const uint8_t to[6])
+        {
+            (void)to;
+            return 0;
+        }
     };
 
     // A setting of a unit. They need a lot of room, so whoever owns the Conductor finds it. That is
@@ -209,6 +215,7 @@ public:
     void sent(const uint8_t to[6], bool arrived, int64_t now);
     void tick(int64_t now);  // every 10 ms or more often
     void radio_lost(int64_t now);  // nothing on its way will be told about. See outgoing.h
+    int flying(const uint8_t id[6] = nullptr) const;  // words the radio owes on messages to units, or to that one. For tests
     // How far the clock of the hotspot, which all units share, is ahead of our timer
     void shared_clock(int64_t ahead) { shared_ = ahead; }
 
@@ -270,6 +277,7 @@ public:
 private:
     static constexpr int kFlights = 4;  // sent to one unit and not confirmed yet
     static constexpr int64_t kFlightUs = 250000;  // longer than that and nobody will tell any more
+    static constexpr int64_t kOrphanUs = 1000000;  // a word of the radio that is that late never comes
     static constexpr int64_t kValuesEvery = 10000;  // between two SETTINGs to one unit
     static constexpr int64_t kHoldUs = 300000;  // how long what we set goes before what the unit tells
     static constexpr int64_t kPressUs = 200000;  // a press that comes later than that is none
@@ -352,6 +360,8 @@ private:
         uint8_t flight[kFlights];  // types, the oldest first
         int flights;
         int64_t flight_at;
+        int orphans;  // given up while in the air: the word on them comes, and belongs to none
+        int64_t orphan_at;
         uint32_t sent, lost;
 
         bool tell_keyboard;
@@ -449,6 +459,7 @@ private:
     }
     void heard(Unit &u, int64_t now);
     void lose_flights(Unit &u, int64_t now);  // none of them will be told about
+    void give_up(Unit &u, int64_t now);       // before its flights are dropped
     void missed_some(Unit &u, int64_t now);
     void give_keyboard(int place);  // the hands are empty there until a key is pressed
     // Where a key of a device goes now, with the key it is there. Returns how many
