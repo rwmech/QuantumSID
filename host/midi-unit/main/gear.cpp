@@ -193,10 +193,11 @@ void house_task(void *)
         vTaskDelay(pdMS_TO_TICKS(kHouseMs));
         light();
         const Settings s = settings();
-        Places sounded;
+        Places sounded, used;
         {
             Guard g(g_lock);
             sounded = g_bridge.out.sounded();
+            used = g_bridge.out.used();
         }
         if ((sounded & ~marked).any()) {
             marked |= sounded;
@@ -208,8 +209,11 @@ void house_task(void *)
         if (same >= (moved ? kKeepPlaceAfter : kKeepAfter) && !(s == kept)) {
             keep(s);
             kept = s;
-            if (moved && marked != sounded) {  // what has been swept since
-                marked = sounded;
+            // What has been swept since goes. What came from flash stays until it is swept, which
+            // it is only once the gear is there
+            const Places now_marked = sounded | (marked & used);
+            if (moved && marked != now_marked) {
+                marked = now_marked;
                 mark(marked);
             }
         }

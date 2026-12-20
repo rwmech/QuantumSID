@@ -47,6 +47,7 @@ BUGS = [
     ("upload", "upload.h", "        if (installed_) {\n            return false;\n        }\n", "", "a second update is taken while the first waits for the restart"),
     ("upload", "upload.h", "installed_ && now >= restart_at_", "installed_", "it restarts before the page has its answer"),
     ("upload", "upload.h", "static_cast<int64_t>(bytes) * 1000000 / kBytesPerSecond", "0", "an update that comes quickly is not taken whole"),
+    ("upload", "upload.h", "kBytesPerSecond = 20000;", "kBytesPerSecond = 70000;", "an update that comes quickly is not taken whole"),
     # Hanging notes
     ("port", "port.cpp", "    open_ = true;\n    sweep(false);\n", "    open_ = true;\n", "a note from before a restart hangs"),
     ("port", "port.cpp", "    while (!head && sweep_ >= kHead) {", "    while (head && sweep_ >= kHead) {", "a key waits for the whole sweep"),
@@ -150,6 +151,11 @@ BUGS = [
     # In the band
     ("band", "member.cpp", "void Member::release()\n{\n    gear::release();\n", "void Member::release()\n{\n", "a note hangs after the bridge was removed"),
     ("band", "member.cpp", "    gear::pass_on(false);\n", "", "what is played on the gear still goes to a band that removed the bridge"),
+    ("band", "member.cpp", "{ gear::pass_on(use != band::PORT_KEEP); }", "{}", "what is played on the gear does not reach the main board"),
+    ("band", "member.cpp", "        return Next::Message;\n", "        return Next::Nothing;\n", "what is played on the gear does not reach the main board"),
+    ("band", "member.cpp", "    k = gives_;\n", "", "the main board is not told who is on the port"),
+    ("band", "member.cpp", "    if (usb.state == usb_gear::State::Ready && usb.gives) {\n", "    if (false) {\n", "the main board is not told who is on the port"),
+    ("band", "played.cpp", "    if (key ? back_key(d[0], d[1], d2) : back_other(d[0], d[1], d2)) {\n", "    if (false) {\n", "what the band plays comes back from the gear as played"),
     ("band", "member.cpp", "void Member::rest() { gear::release(); }", "void Member::rest() {}", "a note hangs when the radio is gone"),
     ("band", "member.cpp", "void Member::gone() { gear::release(); }", "void Member::gone() {}", "a note hangs after another unit was chosen"),
     ("band", "member.cpp", "case 0x80: gear::note_off(m[1], m[2]); break;", "case 0x80: break;", "a key that is let go goes on"),
@@ -191,7 +197,9 @@ BUGS = [
     ("usb", "gear.cpp", "            marked |= sounded;\n            mark(marked);\n", "", "a note on a new channel is not marked in flash"),
     ("usb", "gear.cpp", "    g_bridge.out.may_hold(p);\n", "", "a note hangs on a channel that was new when the power went"),
     ("usb", "port.cpp", "        sounded_[where(i.status, i.cable)] = true;\n", "", "a note on a new channel is not marked in flash"),
-    ("usb", "gear.cpp", " || s.cable != kept.cable;", ";", "a new channel is not kept at once"),
+    ("usb", "port.cpp", "is_pedal(i.d1) && i.d2 >= 64", "is_pedal(i.d1) && i.d2 > 64", "a pedal on a new channel is not marked in flash"),
+    ("usb", "gear.cpp", "sounded | (marked & used)", "sounded", "a note hangs on a channel that was new when the power went"),
+    ("usb", "gear.cpp", " || s.cable != kept.cable;", ";", "a new channel is not kept once it is still"),
     ("band", "gear.cpp", "            marked |= sounded;\n            mark(marked);\n", "", "a note hangs on a channel that was new when the power went"),
     # The console
     ("commands", "commands.cpp", "v < low || v > high", "v < low", "was taken"),

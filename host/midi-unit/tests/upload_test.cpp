@@ -35,8 +35,13 @@ void test_drip()
     int64_t now = 0;
     check(u.begin(now, kImage), "an update is refused");
     std::vector<uint8_t> to(kImage);
-    const bool done = u.read([&](uint8_t *, size_t) { now += 4 * kSecond; return 1; }, [&] { return now; }, to.data(), to.size());
     const int64_t most = Upload::kStart + static_cast<int64_t>(kImage) * kSecond / Upload::kBytesPerSecond + 4 * kSecond;
+    // Without a limit it would go on for 97 days. The sender gives up long after the limit instead
+    const auto drip = [&](uint8_t *, size_t) {
+        now += 4 * kSecond;
+        return now > 2 * most ? 0 : 1;
+    };
+    const bool done = u.read(drip, [&] { return now; }, to.data(), to.size());
     check(!done && now <= most, "an update that drips holds the page for ever");
 }
 
@@ -47,11 +52,16 @@ void test_silent()
     int64_t now = 0;
     u.begin(now, 4096);
     uint8_t to[4096];
-    const bool done = u.read([&](uint8_t *, size_t) { now += 5 * kSecond; return Upload::kTimeout; }, [&] { return now; }, to, sizeof to);
+    const auto silent = [&](uint8_t *, size_t) {
+        now += 5 * kSecond;
+        return now > 100 * kSecond ? 0 : Upload::kTimeout;  // without a limit, for ever
+    };
+    const bool done = u.read(silent, [&] { return now; }, to, sizeof to);
     check(!done && now <= Upload::kStart + 5 * kSecond, "an update that sends nothing holds the page for ever");
 }
 
-// 50 KB/s, a slow Wi-Fi, in pieces of 1436 bytes, and each byte where it belongs. That takes 42 s
+// Exactly as slow as README.md says it may be, in pieces of 1436 bytes, and each byte where it
+// belongs. 2 MB take 105 s at 20 KB/s
 void test_quick()
 {
     Upload u;
@@ -62,7 +72,7 @@ void test_quick()
     const bool done = u.read(
         [&](uint8_t *p, size_t n) {
             const size_t k = n < 1436 ? n : 1436;
-            now += static_cast<int64_t>(k) * 20;
+            now += static_cast<int64_t>(k) * kSecond / 20000;
             for (size_t i = 0; i < k; i++) p[i] = static_cast<uint8_t>((sent + i) * 7);
             sent += k;
             return static_cast<int>(k);

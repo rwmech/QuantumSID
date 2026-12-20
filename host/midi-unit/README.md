@@ -2,7 +2,7 @@
 
 An ESP32-S3 that makes no sound itself. It passes notes on to other MIDI gear over USB: a digital piano in another room, a synth, a drum module. In the band ([docs/band.md](../../docs/band.md)) the main board then plays that gear like any other instrument.
 
-Status, 2026-12-20: built, and passes its PC tests. It has not run on a board, and no gear has been tried with it. The way to the gear works from the console and from the band: the firmware joins a band by radio with the shared code of an instrument (`host/esp32-web/main/unit.cpp`), is added and removed on the main board's Live page, and comes back after a restart. That is tested on a PC against the code of the main board, not between two boards. What is played on the gear is made ready for the band, and the radio does not take it yet.
+Status, 2026-12-20: built, and passes its PC tests. No gear has been tried with it yet. The way to the gear works from the console and from the band: the firmware joins a band by radio with the shared code of an instrument (`host/esp32-web/main/unit.cpp`), is added and removed on the main board's Live page, and comes back after a restart. That is tested on a PC against the code of the main board, and on 2026-12-20 a main board found, added and removed the bridge on a real board. What is played on the gear goes to the main board when it asks for it (PORT in [docs/band-protocol.md](../../docs/band-protocol.md)), tested on a PC only, and the main board of today does not ask yet.
 
 Copyright (C) 2026 Robert Mech. Licensed GPL-3.0-or-later, see `../../LICENSE`.
 
@@ -67,7 +67,7 @@ Needs [PlatformIO](https://platformio.org). The first build downloads ESP-IDF 5.
 
 Every build ends with `tools/check_image.py`, which fails it if a path of your computer is in the image. Such a path has your user name in it. The `.elf` file beside the image still has some, so do not publish that one.
 
-Then `tools/check_config.py` compares `sdkconfig.esp32s3`, which the build writes, with `sdkconfig.defaults`. ESP-IDF takes a value from `sdkconfig.defaults` only if `sdkconfig.esp32s3` does not have it yet. So after a change of `sdkconfig.defaults`, or in a folder that has been built before, the old values stay and the image has, for example, a smaller main stack or no rollback of updates. The check names every such value and fails the build. Then delete `sdkconfig.esp32s3` and build again.
+`tools/check_config.py` compares `sdkconfig.esp32s3`, which the build writes, with `sdkconfig.defaults`, at the start of every `pio run`, after the image and before an upload. ESP-IDF takes a value from `sdkconfig.defaults` only if `sdkconfig.esp32s3` does not have it yet. So after a change of `sdkconfig.defaults`, or in a folder that has been built before, the old values stay and the image has, for example, a smaller main stack or no rollback of updates. The check names every such value and fails the build. Then delete `sdkconfig.esp32s3` and build again.
 
 If a build fails in `sections.ld` because a library is missing: delete `.pio/build` and build again. PlatformIO keeps a list of the libraries and does not renew it when the components in a `CMakeLists.txt` change. `esp_lcd` is left out in the project file, because the compiler crashed on it again and again ("internal compiler error") and nothing here needs it.
 
@@ -95,7 +95,7 @@ COM port, 115200 baud, one command a line.
 | Command | What it does |
 |---|---|
 | `help` | the list |
-| `status` | the device, counters, the longest times since the last `status`, settings, free memory |
+| `status` | the device, counters, the longest times since the last `status`, settings, Solo or Band with the address on the network of the main board, free memory |
 | `scale` | eight notes up from the middle C |
 | `chord` | ten keys at once, and the pitch wheel on top |
 | `hold KEY [VELOCITY]` | a key down, 60 is the middle C |
@@ -121,7 +121,7 @@ Settings are kept over a restart, two seconds after the last change, channel and
 - On its own, on Solo, the bridge opens an open Wi-Fi network named QuantumMIDI- and four characters. Its page is at http://192.168.4.1 there. In a band it is on the network of the main board, as quantummidi- and four characters .local.
 - The page shows the gear, the band and the firmware, and takes a new firmware as a `.bin` file. A new one that does not come up is rolled back by itself.
 - Anyone on that network can install firmware, without a password, as on the SID. The bridge stores no Wi-Fi password that such firmware could read.
-- An update has to come at 20 KB/s or faster, 15 s allowed on top, or it is broken off: while one comes in the bridge takes no invitation into a band. Somebody on the network can still keep it out of one by sending slow updates one after the other. Once an update is installed, a second one is refused until the bridge has restarted.
+- An update has to come at 20 KB/s or faster, 15 s allowed on top, or it is broken off: while one comes in the bridge takes no invitation into a band. Somebody on the network can still keep it out of one by sending slow updates one after the other. A request whose body is not read to its end, after an error or to another address, ends the connection, so that no such body is read at any speed. The head of a request has no limit of time in ESP-IDF's web server: sent a byte at a time, it holds the page for hours, but not the band. Once an update is installed, a second one is refused until the bridge has restarted.
 
 ## Settings on the main board's card
 
@@ -164,14 +164,14 @@ A program without a bank is one of bank 0 0, and the bridge says so to the gear.
 
 ## What is played on the gear
 
-Keys, pedals, wheels and knobs of the gear go to the band, so a digital piano or a pad can play other instruments. The bridge passes them on as they come, with the channels of the gear. Clock, active sensing and exclusive messages are left out.
+Keys, pedals, wheels and knobs of the gear go to the band, so a digital piano or a pad can play other instruments. The bridge passes them on as they come, with the channels of the gear, while the main board asks for that, and tells it the name of the gear. Clock, active sensing and exclusive messages are left out.
 
 Some gear gives back whatever it is sent. The notes of the band would then come in as if somebody had played them, and end up in a loop that is being recorded. So:
 
 - What goes out is remembered for 0.3 s, and the same message coming in is not handed on, once. `status` counts them.
 - The end of a note belongs to its start. If you hold a key and the band ends the same one, yours goes on.
 - The price: if you press a key within 0.3 s after the band played the same one, exactly as hard, yours is taken for the echo and is missing. With `curve fixed` the band plays everything at 100, so a pad that always sends 100 is the case to watch.
-- Gear that gives notes back with another velocity, or later than 0.3 s, is not recognised. We do not know of any.
+- Gear that gives notes back with another velocity, or later than 0.3 s, is not recognised. We do not know of any. Such an echo goes to the main board as played. The main board of today does not play it again on the bridge, so it does not go round and round, and `band_test` checks that. A main board that maps the gear's keys back to the bridge itself would have to keep that out.
 - When the gear is unplugged, a transfer fails or the queue of 128 messages is full, the band lets go of everything that was played here. Wheels cannot take the last quarter of that queue, so it takes a lot for that.
 
 ## How fast

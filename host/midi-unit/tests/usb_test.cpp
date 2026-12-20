@@ -560,9 +560,29 @@ void test_note_is_marked(FakeDevice &d)
     }
     gear::from_flash();  // the power was off
     sim::pass(300 * kMs);
+    // The gear is not there yet, and another channel is kept meanwhile. Then the power goes again
+    s.channel = 7;
+    gear::use(s);
+    sim::pass(1500 * kMs);
+    check(gear::stored().channel == 7, "a new channel is not kept once it is still");
+    {
+        Guard g(gear::g_lock);
+        gear::g_bridge = Bridge();
+    }
+    gear::from_flash();
+    sim::pass(300 * kMs);
     plug(d);
     sim::pass(3 * kSecond);
     check(d.piano.rests(), "a note hangs on a channel that was new when the power went");
+
+    // A pedal halfway down holds the sound as well
+    s.channel = 9;
+    gear::use(s);
+    sim::pass(100 * kMs);
+    gear::controller(64, 64);
+    sim::pass(100 * kMs);
+    check(gear::marked_in_flash()[9], "a pedal on a new channel is not marked in flash");
+    gear::controller(64, 0);
     gear::use(before);
     sim::pass(5 * kSecond);
 }

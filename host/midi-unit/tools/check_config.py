@@ -1,7 +1,7 @@
 # check_config.py
 # Description: fails the build if the generated sdkconfig has another value than sdkconfig.defaults
 # Status: complete
-# Required: Python 3.7 or later. platformio.ini runs it after every build
+# Required: Python 3.7 or later. platformio.ini runs it with every build and upload
 # Copyright (C) 2026 Robert Mech
 # SPDX-License-Identifier: GPL-3.0-or-later
 """python tools/check_config.py DEFAULTS GENERATED
@@ -65,15 +65,25 @@ def check(defaults, generated):
 if "Import" in globals():  # started by PlatformIO
     Import("env")  # noqa: F821
 
-    def after_build(target, source, env):
+    def places(env):
         project = env.subst("$PROJECT_DIR")
-        generated = os.path.join(project, "sdkconfig." + env.subst("$PIOENV"))
-        if not check(os.path.join(project, "sdkconfig.defaults"), generated):
+        return os.path.join(project, "sdkconfig.defaults"), os.path.join(project, "sdkconfig." + env.subst("$PIOENV"))
+
+    def checked(target, source, env):
+        defaults, generated = places(env)
+        if not check(defaults, generated):
             return 1
         print("The generated sdkconfig has every value of sdkconfig.defaults")
         return 0
 
-    env.AddPostAction("$BUILD_DIR/${PROGNAME}.bin", after_build)  # noqa: F821
+    # At once, with every pio run, upload included: a change to sdkconfig.defaults alone may rebuild
+    # nothing, and the old image would be flashed. On the very first build the file comes later,
+    # so it is checked again after the image and before an upload
+    first_defaults, first_generated = places(env)  # noqa: F821
+    if os.path.exists(first_generated) and not check(first_defaults, first_generated):
+        env.Exit(1)  # noqa: F821
+    env.AddPostAction("$BUILD_DIR/${PROGNAME}.bin", checked)  # noqa: F821
+    env.AddPreAction("upload", checked)  # noqa: F821
 elif __name__ == "__main__":
     if len(sys.argv) != 3:
         sys.exit(__doc__)

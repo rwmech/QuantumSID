@@ -24,7 +24,10 @@ CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 # which this one selects (components/esp_psram/esp32s3/Kconfig.spiram), SPI_FLASH_CACHE_NO_DISABLE
 # is set, and spi1_start() only takes a mutex instead of stopping the cache, the interrupts and the
 # other core. That goes for every write through esp_flash, so NVS and OTA alike. Not so with
-# SPI_FLASH_SHARE_SPI1_BUS, which is off here. Not measured on a board
+# SPI_FLASH_SHARE_SPI1_BUS, which is off here. Mapping flash still stops the other core briefly:
+# components/esp_mm/esp_mmu_map.c calls spi_flash_disable_interrupts_caches_and_other_cpu() in
+# esp_mmu_map() and esp_mmu_unmap(), and esp_ota_end() maps the new image to check it. Not
+# measured on a board
 CONFIG_SPIRAM_XIP_FROM_PSRAM=y
 CONFIG_UART_ISR_IN_IRAM=y
 

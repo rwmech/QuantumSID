@@ -2,7 +2,7 @@
  * console.cpp
  * Description: the serial console of the bench, 115200 baud. Plays the part of the band for now
  * Status: complete, not yet run on hardware
- * Required: console.h, commands.h, gear.h, ESP-IDF 5.4 (esp_driver_uart, esp_timer)
+ * Required: console.h, commands.h, gear.h, unit.h and wifi.h of host/esp32-web, ESP-IDF 5.4 (esp_driver_uart, esp_timer)
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -19,6 +19,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "gear.h"
+#include "unit.h"
+#include "wifi.h"
 
 namespace console {
 namespace {
@@ -179,6 +181,14 @@ void print_status()
     } else {
         printf("sound %d, bank %d %d\n", set.program + 1, set.bank_high == Settings::kNone ? 0 : set.bank_high,
                set.bank_low == Settings::kNone ? 0 : set.bank_low);
+    }
+    // The address the main board shows on the card comes with a HELLO once the hotspot gave it
+    const uint32_t ip = wifi::band_address();  // in the order of the network
+    if (unit::in_band()) {
+        printf("band: set to Band, as %s, address %u.%u.%u.%u%s\n", wifi::own_name(), unsigned(ip & 255),
+               unsigned(ip >> 8 & 255), unsigned(ip >> 16 & 255), unsigned(ip >> 24), ip ? "" : " (none yet)");
+    } else {
+        printf("band: Solo, own network %s, page at http://192.168.4.1\n", wifi::hotspot_name().c_str());
     }
     printf("free: %u KB internal, lowest so far %u KB\n",
            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
