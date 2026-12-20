@@ -39,10 +39,17 @@ void tick();   // housekeeping task
 // sender. t0 is the time the message arrived, used for the latency figure.
 void input(int who, const uint8_t *msg, int len, int64_t t0);
 
-// Ends every note `who` still holds, for an unplugged keyboard or a closed page. For the
-// keyboard, and the band, also every wheel, pedal and the pressure, and the volume goes back to normal. If it
-// was turned down, notes from a page are cut off too, or they would get louder. Learning ends
-// too when the keyboard goes, or the page that asked for it.
+// Two keyboards from now on, the one here and the one at the main board, or only the one here
+// again. Each then has its own keys, pedal, wheels and knobs. The module has one pedal for all
+// of them, so with two of them the pedals are worked out in here, and it only hears which notes
+// end. What it has one of, such as the volume or the place of a wheel, follows who moved it last.
+void shared(bool two);
+
+// Ends every note `who` still holds, for an unplugged keyboard or a closed page. For a
+// keyboard also every wheel, pedal and the pressure, and the volume goes back to normal, or to
+// where the other keyboard has it. With one keyboard, if the volume was turned down, notes from a
+// page are cut off too, or they would get louder. With two nothing of anybody else is touched.
+// Learning ends too when the keyboard here goes, or the page that asked for it.
 void release(int who);
 // The keyboard is still plugged in but its messages stopped for a moment. The same for what it
 // holds, but the volume stays, and learning goes on.

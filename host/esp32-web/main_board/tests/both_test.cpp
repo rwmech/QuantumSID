@@ -149,6 +149,7 @@ struct Both : Conductor::Radio {
         BandUnit::Home home = {};
         home.magic = BandUnit::Home::kMagic;
         strcpy(home.ssid, "QuantumBand-1A2B");
+        memcpy(home.main, kMain, 6);  // chosen by its address
         u.me.reset(new BandUnit(u));
         u.me->start(before.band ? before : home, random.next(), now);
         memset(u.down, 0, sizeof u.down);

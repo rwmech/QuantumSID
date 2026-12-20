@@ -28,7 +28,7 @@ public:
         static constexpr uint32_t kMagic = 0x31425551;  // "QUB1"
         uint32_t magic;
         uint32_t band;    // 0 until the first HERE
-        uint8_t main[6];  // the address of its hotspot, 0 until the first HERE
+        uint8_t main[6];  // the address of its hotspot, which it also sends from. Its name can be copied
         uint8_t channel;
         uint8_t place;
         char ssid[band::kSsidSize];
@@ -49,7 +49,7 @@ public:
         virtual void row(int index, band::SettingRow &out) = 0;
         virtual void values(uint16_t *out) = 0;  // of all rows, as in the row, or kNoValue
         virtual void set(uint16_t number, uint16_t value) = 0;
-        virtual void tune(const band::Tune &t) = 0;
+        virtual void tune(const band::Tune &t) = 0;  // now. One with a time comes when it is due
         virtual void tune_state(band::TuneState &out) = 0;
         virtual void played(uint16_t &notes, uint8_t &who) = 0;  // see Ping. Who: since the last call
     };
@@ -72,11 +72,12 @@ public:
     void received(const uint8_t from[6], bool to_all, const uint8_t *data, size_t len, int64_t at, int64_t now);
     void sent(const uint8_t to[6], bool arrived);
     void tick(int64_t now);  // every 10 ms or so
-    void introduce() { renew_ = true; }  // describe() says something else now, so HELLO again
+    void introduce() { news_++; }  // describe() says something else now: HELLO until it has arrived
 
     State state(int64_t now) const;
     const Home &home() const { return home_; }
-    bool take_changed()  // home() is to be kept
+    // home() is to be kept. At once for a new place or band, else at most once a minute
+    bool take_changed()
     {
         const bool c = changed_;
         changed_ = false;
@@ -95,7 +96,10 @@ public:
 private:
     static constexpr int64_t kValuesEvery = 40000;
     static constexpr int64_t kHelloEvery = band::kHelloEveryMs * 1000LL;
-    static constexpr int64_t kSoonest = 100000;  // between two HELLOs, whatever somebody sends us
+    static constexpr int64_t kSoonest = 100000;  // between two HELLOs while in the band
+    static constexpr int64_t kKeepEvery = 60000000;  // each time is a write to flash
+    static constexpr int64_t kSilence = 3000000;   // HERE and nothing else for so long: it has dropped us
+    static constexpr int64_t kMostGap = 10000000;  // between two HELLOs about that
     static constexpr int kFlights = 12;
 
     void here(const uint8_t from[6], const band::Frame &f, int64_t now);
@@ -106,15 +110,23 @@ private:
     void answer_settings(uint16_t first);
     void tell_values();
     void tell_tune(int64_t now);
+    void start_tune();
+    void keep(int64_t now);
     uint8_t *content() { return frame_ + band::kHeaderSize; }
     bool post(uint8_t type, size_t len);
     bool flies(uint8_t type) const;
 
     Host &host_;
     Home home_ = {};
-    bool on_ = false, in_ = false, removed_ = false, changed_ = false, renew_ = false;
+    Home kept_ = {};
+    int64_t kept_at_ = 0;
+    bool on_ = false, in_ = false, removed_ = false, changed_ = false, at_once_ = false;
+    // For HELLO: goes up with introduce(), what the last one said, and what has arrived
+    uint8_t news_ = 0, said_news_ = 0, told_news_ = 0;
     bool knows_run_ = false;
     uint32_t run_ = 0;
+    int64_t spoken_ = 0;  // the last message to us alone
+    int64_t gap_ = kHelloEvery;
     int64_t heard_ = 0, hello_at_ = 0, values_at_ = 0, tune_at_ = 0;
     band::Numbers numbers_;
     band::Arrivals ours_, all_;
@@ -136,6 +148,8 @@ private:
 
     band::TuneState tune_told_ = {}, tune_flying_ = {};
     bool knows_tune_ = false;
+
+    band::Tune order_ = {};  // waits for its time, with a clock of 0 for none
 
     band::SettingsPage page_ = {};
     uint8_t frame_[band::kMaxFrame] = {};

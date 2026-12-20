@@ -19,7 +19,7 @@
 #beats .now { background: var(--fill); border-color: var(--strong-edge); box-shadow: none; }
 #beats li:first-child.now { background: var(--accent); border-color: var(--lit-edge); box-shadow: var(--lit-glow); }
 .tempo { flex: 1 1 380px; max-width: 620px; display: flex; gap: 10px 18px; align-items: end; flex-wrap: wrap; }
-.tempo .field { flex: 1 1 170px; }
+.tempo .field { flex: 1 1 200px; }
 #tempo-type { width: 74px; text-align: center; color: var(--value); font-weight: 600; }
 .tempo .pair { gap: 6px; flex-wrap: nowrap; }
 #tap { min-width: 74px; }
@@ -29,7 +29,7 @@
 .units-head h1 { font-size: 26px; overflow-wrap: anywhere; }
 .units-head > .info { margin-right: auto; }
 #units { display: grid; gap: 10px; }
-.unit { display: grid; grid-template-columns: auto minmax(150px, 1.1fr) minmax(0, 2fr) minmax(180px, 1fr) auto; gap: 14px 24px; align-items: center; padding: 14px 16px; background: var(--face) var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--relief); }
+.unit { display: grid; grid-template-columns: auto minmax(150px, 1.1fr) minmax(0, 2fr) minmax(225px, 1fr) auto; gap: 14px 24px; align-items: center; padding: 14px 16px; background: var(--face) var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--relief); }
 .chosen-unit { border-color: var(--accent); background: var(--face) var(--pick); box-shadow: inset 4px 0 0 var(--accent), var(--relief); }
 .key.number { width: 60px; min-height: 60px; padding: 0; font-size: 28px; font-weight: 600; }
 .who-box { min-width: 0; }
@@ -87,10 +87,11 @@
 @media (pointer: coarse) {
   .links .key, .key.voice { min-height: 44px; }
   .transport .buttons .key { min-height: 52px; }
+  .tempo .field { flex-basis: 230px; }  /* the i and the knob are wider here */
 }
 /* Tablet: the sound of the unit goes into a second row */
 @media (max-width: 1180px) {
-  .unit { grid-template-columns: auto minmax(0, 1fr) minmax(200px, 1fr) auto; }
+  .unit { grid-template-columns: auto minmax(0, 1fr) minmax(225px, 1fr) auto; }
   .who-box { grid-area: 1 / 2; }
   .level-box { grid-area: 1 / 3; }
   .links { grid-area: 1 / 4; }
@@ -101,7 +102,7 @@
   .unit { grid-template-columns: auto minmax(150px, 1.1fr) minmax(0, 2fr) minmax(270px, 1fr) auto; }
 }
 @media (min-width: 721px) and (max-width: 1180px) and (pointer: coarse) {
-  .unit { grid-template-columns: auto minmax(0, 1fr) minmax(270px, 1fr) auto; }  /* the i and the knob are wider here */
+  .unit { grid-template-columns: auto minmax(0, 1fr) minmax(270px, 1fr) auto; }
 }
 @media (max-width: 720px) {
   .transport { position: static; margin: -16px -14px 18px; padding: 12px 14px; }

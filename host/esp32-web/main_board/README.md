@@ -77,7 +77,7 @@ python main_board/tools/mock_main.py
 
 - The tests need g++ and the cJSON of ESP-IDF, as in [the README above](../README.md). They run the real code for units, knobs, clock and page requests over a radio that loses, repeats and delays messages, against made-up units and, in `both_test.cpp`, against the real code of a unit. There each way that ends a lost key is tested without the help of the others: sent again, list of keys, 300 ms of silence. `--bugs` plants one bug at a time, also in `common/band_protocol.cpp`, and checks that the right test goes red.
 - They do not cover `stage.cpp`, `main.cpp` and `web_band.inc`, nor `main/unit.cpp`, which joins the code of a unit to its sounds.
-- The mock serves the page at `http://localhost:8081` with a made-up band. The head of `mock_main.py` lists its options and how to press its keys. `/?test` clicks through the page and lists what passed. Run it at 1280 and 820 wide, with a coarse pointer, and with `--empty`, `--alone`, `--no-keyboard`, `--first-start` and `--old-units`. Start the mock again before each run.
+- The mock serves the page at `http://localhost:8081` with a made-up band. The head of `mock_main.py` lists its options and how to press its keys. `/?test` clicks through the page and lists what passed. Run it at 1280 and 820 wide, both with a mouse and with a coarse pointer, which makes the icons wider, and with `--empty`, `--alone`, `--no-keyboard`, `--first-start` and `--old-units`. Start the mock again before each run.
 
 | File | What it does |
 |---|---|

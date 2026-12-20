@@ -728,6 +728,54 @@ TEST(band_keys_failed_message) {
   CHECK(midi.key(70));
 }
 
+TEST(band_keys_unsure_message) {
+  // It did arrive and only the confirmation got lost, or it did not: the sender cannot tell.
+  // A key that is held sounds in both cases, and one that is up is silent.
+  for (int arrives = 0; arrives < 2; arrives++) {
+    KeySender sender;
+    KeyReceiver receiver;
+    Played played;
+    Midi midi;
+    const auto send = [&](int64_t now, bool gets_there, bool confirmed) {
+      sender.make(now, midi);
+      if (gets_there) receiver.message(midi, now, played);
+      sender.sent(confirmed);
+    };
+    press(sender, 0x90, 60, 100, 0);
+    press(sender, 0x90, 62, 100, 0);
+    press(sender, 0x91, 64, 100, 0);
+    press(sender, 0x91, 65, 100, 0);
+    send(0, true, true);
+    press(sender, 0x80, 60, 0, 1000);
+    press(sender, 0x90, 60, 100, 2000);  // down again
+    press(sender, 0x80, 62, 0, 2000);
+    press(sender, 0x90, 62, 100, 2100);
+    press(sender, 0x80, 62, 0, 2200);  // up in the end
+    press(sender, 0x81, 64, 0, 2300);
+    press(sender, 0x90, 64, 100, 2400);  // the same key, on another channel
+    press(sender, 0x81, 65, 0, 2500);
+    press(sender, 0x91, 65, 100, 2600);
+    press(sender, 0x81, 65, 0, 2700);  // up in the end, and down on another channel
+    press(sender, 0x90, 65, 100, 2800);
+    send(3000, arrives == 1, false);
+    send(9000, true, true);
+    CHECK(played.sounds[0][60]);
+    CHECK(!played.sounds[0][62]);
+    CHECK(!played.sounds[1][64]);
+    CHECK(!played.sounds[1][65]);
+    // The new press came after that message was made, so it still goes out, behind the release
+    press(sender, 0x80, 60, 0, 20000);
+    sender.make(20000, midi);
+    if (arrives) receiver.message(midi, 20000, played);
+    press(sender, 0x90, 60, 100, 21000);
+    sender.sent(false);
+    const size_t before = played.all.size();
+    send(30000, true, true);
+    CHECK_EQ(played.all.size() - before, 2);
+    CHECK(played.sounds[0][60]);
+  }
+}
+
 TEST(band_keys_over_a_bad_radio) {
   // Both ends for ten minutes over a radio that loses, repeats and delays messages, and
   // also loses confirmations. Nothing may hang, start late or start twice.

@@ -91,6 +91,8 @@ Only after these does the full device design get carved out.
 - 2026-12-20: Notes, knobs and clock go over ESP-NOW. The main board's hotspot carries web pages and updates.
 - 2026-12-20: A knob on the main board acts on the chosen unit, through the map that unit has for that keyboard. Knobs can also be fixed to one unit or to the main board. There is no mode to switch.
 - 2026-12-20: A unit's own keyboard stays live while it is in the band, so that a second person can play.
+- 2026-12-20: On a unit in a band the own keyboard and the one at the main board each have their own keys, pedal, wheels and pressure. Where the sound has one value for both, the last one moved wins, and a player who leaves puts back only what he moved last.
+- 2026-12-20: A unit knows its main board by its address and not only by the name of its network, so that another network with that name cannot take it.
 - 2026-12-20: Voices of a SID tune can be switched off and the choice is remembered with the tune, so that other units can play those parts.
 - 2026-12-20: The owner adds a second ESP32-S3 as main board and gives full control of it for flashing. It counts as a board of this bench once it has been identified when plugged in.
 - 2026-12-20: An ESP32-P4 with touch display was set aside, the web page covers it. Wanted later: WAV drums, samples, and a DX7 style synth unit with full sound design, AMY (MIT) to be tried first.

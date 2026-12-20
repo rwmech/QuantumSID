@@ -572,7 +572,7 @@ class Handler(BaseHTTPRequestHandler):
             place, here = query.split(",")
             band.unit(int(place))["here"] = here == "1"
         elif what == "away":  # the home network does not answer
-            band.wifi.update(joined=False, joining=False, problem="The network was not found. This board only sees 2.4 GHz networks")
+            band.wifi.update(network="Example network", joined=False, joining=False, problem="The network was not found. This board only sees 2.4 GHz networks")
         elif what == "near":
             band.found.append(dict(id="A0B0C00000%02X" % random.randint(0, 200), name="<b>New</b> unit", kind="other", version="0.2.1"))
         elif what == "swap":

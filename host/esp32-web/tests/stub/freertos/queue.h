@@ -32,6 +32,7 @@ inline int xQueueSend(QueueHandle_t q, const void *item, uint32_t)
     q->items.emplace_back(p, p + q->size);
     return pdTRUE;
 }
+inline size_t uxQueueSpacesAvailable(QueueHandle_t q) { return q->length - q->items.size(); }
 extern int64_t fake_time;  // us
 inline int xQueueReceive(QueueHandle_t q, void *item, uint32_t ms)
 {

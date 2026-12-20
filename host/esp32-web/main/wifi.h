@@ -33,7 +33,8 @@ void tick();  // housekeeping task, a few times a second
 // board, and the home network rests. From the task that calls tick(), each time before it.
 struct Band {
     char ssid[33];
-    uint8_t channel;  // where the main board was last, 0 for not known
+    uint8_t address[6];  // of that hotspot. Anybody can open one with the same name
+    uint8_t channel;     // where the main board was last, 0 for not known
     bool busy;        // somebody plays: no change of network now
     uint32_t choice;  // another number when somebody has chosen again
     int64_t heard;    // when the radio last heard the main board, 0 for never

@@ -58,6 +58,11 @@ int64_t limit(int64_t v, int64_t most) { return v > most ? most : v < -most ? -m
 
 bool starts_note(const uint8_t *msg) { return (msg[0] & 0xF0) == 0x90 && msg[2] != 0; }
 
+bool same_key(const uint8_t *a, const uint8_t *b) {
+  return (a[0] & 0xE0) == 0x80 && (b[0] & 0xE0) == 0x80 && (a[0] & 15) == (b[0] & 15) &&
+         a[1] == b[1];
+}
+
 // Messages where only the newest value counts. A controller may be a button, so a
 // press and its release both have to stay.
 bool replaces(const uint8_t *old, const uint8_t *now) {
@@ -612,7 +617,13 @@ void KeySender::sent(bool arrived) {
   rest_ = rest_ || flying_rest_;
   int back = 0;
   for (int i = 0; i < flying_count_; i++) {
-    if (!starts_note(flying_[i].msg)) flying_[back++] = flying_[i];
+    // A press is not sent again, so the release before it must not be either: if the message
+    // did arrive, that would end a key that is held.
+    bool pressed = starts_note(flying_[i].msg);
+    for (int k = i + 1; k < flying_count_ && !pressed; k++) {
+      pressed = starts_note(flying_[k].msg) && same_key(flying_[i].msg, flying_[k].msg);
+    }
+    if (!pressed) flying_[back++] = flying_[i];
   }
   if (back > kRoom - count_) {
     dropped_ += static_cast<uint32_t>(back - (kRoom - count_));

@@ -11,6 +11,9 @@
  * Whoever else holds that lock copies, compares or leaves messages in a buffer, and neither
  * waits nor allocates.
  *
+ * In a band there are two keyboards. Each has a Mapper of its own, both with the same list, and
+ * g_out lets through what the one that moved something last has to say.
+ *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -18,6 +21,7 @@
 
 #include <string.h>
 
+#include <algorithm>
 #include <atomic>
 
 #include "app.h"
@@ -58,6 +62,13 @@ uint8_t g_page_held[kMaxPages][16][16];  // one bit for each note
 // transpose, or on two pages. The module gets the end with the last one.
 std::atomic<uint8_t> g_sounding[16][128];
 
+// Notes whose key is up and that the pedal of that side holds, with shared() only. Any task may
+// end them, so a bit belongs to whoever has taken it out.
+std::atomic<uint32_t> g_rings[kSides][16][4];
+std::atomic<uint16_t> g_pedal[kSides];  // channels on which it is down
+uint8_t g_latest[kSides][16];           // the newest note
+std::atomic<bool> g_shared{false};
+
 int g_only[kSides] = {};  // channel heard when the last message came, only its own task uses it
 std::atomic<int64_t> g_last_at{0};
 std::atomic<uint16_t> g_notes{0};
@@ -78,10 +89,51 @@ void end(uint8_t channel, uint8_t note, uint8_t velocity, int64_t t0, Hurry hurr
     }
 }
 
+bool take_ring(Side side, uint8_t channel, uint8_t note)
+{
+    const uint32_t bit = 1u << note % 32;
+    return g_rings[side][channel][note / 32].fetch_and(~bit) & bit;
+}
+
+// The newest goes last: a sound that plays one note goes back to another key for as long as that
+// one still counts as held
+void end_rings(Side side, uint16_t channels)
+{
+    for (uint8_t c = 0; c < 16; c++) {
+        const uint8_t latest = g_latest[side][c];
+        for (int n = 0; n < 128 && channels >> c & 1; n++) {
+            if (n != latest && take_ring(side, c, n)) {
+                end(c, n, 0, 0, Hurry::Key);
+            }
+        }
+        if (channels >> c & 1 && take_ring(side, c, latest)) {
+            end(c, latest, 0, 0, Hurry::Key);
+        }
+    }
+}
+
+// A key is up. With shared() the pedal of its own side may hold the note.
+void key_ends(Side side, uint8_t channel, uint8_t note, uint8_t velocity, int64_t t0)
+{
+    const uint16_t bit = 1 << channel;
+    if (g_pedal[side] & bit) {
+        g_rings[side][channel][note / 32] |= 1u << note % 32;
+        if ((g_pedal[side] & bit) || !take_ring(side, channel, note)) {
+            return;  // or the pedal went up just now, and its notes have ended
+        }
+    }
+    end(channel, note, velocity, t0, Hurry::Key);
+}
+
 void forget_channel(uint8_t channel)
 {
     for (auto &side : g_held) {
         memset(side[channel], kNone, sizeof side[channel]);
+    }
+    for (auto &side : g_rings) {
+        for (auto &notes : side[channel]) {
+            notes = 0;
+        }
     }
     for (auto &page : g_page_held) {
         memset(page[channel], 0, sizeof page[channel]);
@@ -93,8 +145,14 @@ void forget_channel(uint8_t channel)
 
 // Controls ------------------------------------------------------------------------
 
-Lock g_lock;  // the Mapper and everything about learning
-mapping::Mapper g_mapper;
+Lock g_lock;  // the Mappers, who moved what last, and everything about learning
+mapping::Mapper g_mapper[kSides];  // the same list in both
+uint16_t g_channels = 0;           // what the parts play on, 0 if they hear all
+struct {
+    uint32_t count;
+    int index;
+    Added result;
+} g_learned = {};
 int64_t g_learn_until = 0;
 int g_learner = kNobody;  // the page that asked for it
 std::atomic<uint32_t> g_serial{1};
@@ -105,7 +163,29 @@ void octave(int by)
     settings::set(Set::Transpose, settings::get(Set::Transpose) + by);  // refuses what is out of range
 }
 
-struct : mapping::Out {
+// Why a Mapper says something
+enum class Why : uint8_t {
+    Moved,    // the player did that, so it counts from now on
+    Follows,  // it only counts from who moved this last
+    Nothing,  // it does not go out
+};
+Why g_why = Why::Follows;         // these three only change while g_lock is held
+uint8_t g_from = 0;               // the channel of what was moved
+Hurry g_hurry = Hurry::Key;
+constexpr int kDirects = 6;
+Side g_mover[kDirects][16] = {};  // who moved what the module hears, on each channel
+int g_lift[kSides] = {};
+
+constexpr int kFirstRow = static_cast<int>(Target::Vibrato);
+constexpr int row_of(Target t) { return static_cast<int>(t) - kFirstRow; }
+// The volume is one for the whole SID, and if the parts hear every channel so is all the rest
+bool one_for_all(Target t) { return !g_channels || t == Target::KeyVolume; }
+
+struct Merge : mapping::Out {
+    explicit Merge(Side s) : side(s) {}
+    const Side side;
+    bool passed = false;
+
     static Set setting(Target t)
     {
         return t == Target::Volume ? Set::Volume
@@ -113,15 +193,45 @@ struct : mapping::Out {
                : t == Target::Curve ? Set::Curve
                                     : Set::Transpose;
     }
-    Hurry hurry = Hurry::Key;  // only changed while g_lock is held
-    void module(uint8_t status, uint8_t d1, uint8_t d2) override { modlink::midi(status, d1, d2, 0, hurry); }
-    void volume(int value) override { sound::demo_volume(value, hurry); }
+    bool passes(uint8_t status, uint8_t d1)
+    {
+        if (!g_shared) {
+            return side == kOwn;
+        }
+        const Target t = mapping::direct_of(status, d1);
+        if (g_why == Why::Nothing || t == Target::Count || t == Target::Sustain) {
+            return false;  // see update_pedals()
+        }
+        Side *mover = g_mover[row_of(t)];
+        // A wheel that goes on on another channel comes to rest on the one before. That is no move
+        // there. On a channel without a part it moves them all.
+        if (g_why == Why::Moved && (!g_channels || (status & 15) == g_from || !(g_channels >> g_from & 1))) {
+            for (int c = 0; c < 16; c++) {
+                mover[c] = one_for_all(t) || c == (status & 15) ? side : mover[c];
+            }
+        }
+        return mover[status & 15] == side;
+    }
+    void module(uint8_t status, uint8_t d1, uint8_t d2) override
+    {
+        passed = passes(status, d1);
+        if (passed) {
+            modlink::midi(status, d1, d2, 0, g_hurry);
+        }
+    }
+    void volume(int value) override
+    {
+        if (passed) {
+            sound::demo_volume(value, g_hurry);
+        }
+    }
     int get(Target t) override { return settings::get(setting(t)); }
     void set(Target t, int value) override { settings::set(setting(t), value); }
     void lifted(Target t, int part, int total) override
     {
         if (t == Target::Volume) {
-            settings::lift_volume(total);
+            g_lift[side] = total;
+            settings::lift_volume(g_lift[kOwn] + g_lift[kFar]);
         } else {
             sound::lifted(part);
         }
@@ -145,25 +255,105 @@ struct : mapping::Out {
         default: break;
         }
     }
-} g_out;
+} g_out[kSides] = {Merge(kOwn), Merge(kFar)};
 
 // What must not be lost: the module would stay silent, or at full volume
 template <typename Change>
 void surely(Change change)
 {
-    g_out.hurry = Hurry::Must;
+    g_hurry = Hurry::Must;
     change();
-    g_out.hurry = Hurry::Key;
+    g_hurry = Hurry::Key;
+}
+
+template <typename Change>
+void because(Why why, Change change)
+{
+    const Why before = g_why;  // a button for Stop all sound is a change within one
+    g_why = why;
+    change();
+    g_why = before;
+}
+
+// For the list and the parts, which are the same for both keyboards
+template <typename Change>
+void both(Change change)
+{
+    change(g_mapper[kOwn], g_out[kOwn]);
+    change(g_mapper[kFar], g_out[kFar]);
+}
+
+// The pedals, after anything that may have moved one. Not with g_lock held.
+void update_pedals()
+{
+    uint16_t up[kSides];
+    {
+        Guard g(g_lock);
+        for (const Side side : {kOwn, kFar}) {
+            const uint16_t down = g_shared ? g_mapper[side].pedal() : 0;
+            up[side] = g_pedal[side].exchange(down) & ~down;
+        }
+    }
+    for (const Side side : {kOwn, kFar}) {
+        if (up[side]) {
+            end_rings(side, up[side]);
+        }
+    }
 }
 
 // After a keyboard was unplugged the volume goes back to normal with the next note. Else this
 // is one atomic read.
 void before_note()
 {
-    if (g_mapper.owes()) {
+    if (owes_volume()) {
         Guard g(g_lock);
-        surely([] { g_mapper.pay(g_out); });
+        surely([] { both([](mapping::Mapper &m, Merge &out) { m.pay(out); }); });
     }
+}
+
+// One of two keyboards lets go of everything. What it moved last goes to where the other one
+// has it. Louder only with the next note, or what still fades would swell.
+void leave(Side side, bool unplugged)
+{
+    const Side other = side == kOwn ? kFar : kOwn;
+    mapping::Mapper &m = g_mapper[side];
+    int had[kDirects][16];
+    const auto each = [](auto what) {
+        for (int d = 0; d < kDirects; d++) {
+            for (uint8_t c = 0; c < 16; c++) {
+                what(static_cast<Target>(d + kFirstRow), d, c);
+            }
+        }
+    };
+    uint16_t gives[kDirects] = {};  // on which channels this was the last to move it
+    each([&](Target t, int d, uint8_t c) {
+        had[d][c] = m.wants(t, c);
+        gives[d] |= g_mover[d][c] == side && (t != Target::KeyVolume || unplugged) ? 1 << c : 0;
+    });
+    because(Why::Nothing, [&] {
+        if (unplugged) {
+            m.unplugged(g_out[side]);
+            m.owe(false);
+        } else {
+            m.rest(g_out[side]);
+        }
+    });
+    // All of them first: the other one may play on another channel
+    each([&](Target, int d, uint8_t c) { g_mover[d][c] = gives[d] >> c & 1 ? other : g_mover[d][c]; });
+    each([&](Target t, int d, uint8_t c) {
+        if (!(gives[d] >> c & 1)) {
+            return;
+        }
+        const int now = g_mapper[other].wants(t, c);
+        if (now == had[d][c] || (one_for_all(t) ? c != 0 : !(g_channels >> c & 1))) {
+            return;
+        }
+        if (t == Target::KeyVolume && now > had[d][c]) {
+            g_mapper[other].owe(true);
+        } else {
+            g_mapper[other].say(t, c, g_out[other]);
+        }
+    });
 }
 
 void maps_changed()
@@ -191,29 +381,65 @@ void let_go(int who, bool unplugged = false)
         }
     }
     if (has_keyboard(who)) {
+        const Side side = side_of(who);
+        g_pedal[side] = 0;
+        end_rings(side, 0xffff);
         Guard g(g_lock);
-        if (unplugged) {
-            surely([] { g_mapper.unplugged(g_out); });
+        if (g_shared) {
+            surely([&] { leave(side, unplugged); });
+        } else if (unplugged) {
+            surely([&] { g_mapper[side].unplugged(g_out[side]); });
         } else {
-            g_mapper.rest(g_out);
+            g_mapper[side].rest(g_out[side]);
         }
     }
-    if (unplugged && g_mapper.owes()) {
+    if (unplugged && owes_volume()) {
         sound::stop_demo();  // the volume cannot come back while it sounds
     }
 }
 
-bool feed(uint8_t status, uint8_t d1, uint8_t d2, bool heard)
+uint64_t waiting() { return g_mapper[kOwn].waiting() | g_mapper[kFar].waiting(); }
+int learning_key() { return std::max(g_mapper[kOwn].learning_key(), g_mapper[kFar].learning_key()); }
+
+void stop_learning()
 {
-    Guard g(g_lock);
-    const uint32_t learned = g_mapper.learned();
-    const int key = g_mapper.learning_key();
-    const uint64_t waiting = g_mapper.waiting();
-    const bool used = g_mapper.feed(status, d1, d2, heard, g_out);
-    if (g_mapper.learned() != learned) {
-        maps_changed();
-    } else if (g_mapper.learning_key() != key || g_mapper.waiting() != waiting) {
-        app::changed();
+    for (mapping::Mapper &m : g_mapper) {
+        m.stop_learning();
+    }
+}
+
+// The one has learned something, and the other gets the same
+void learned(Side side)
+{
+    mapping::Mapper &from = g_mapper[side], &to = g_mapper[side == kOwn ? kFar : kOwn];
+    Merge &out = g_out[side == kOwn ? kFar : kOwn];
+    stop_learning();
+    g_learned = {g_learned.count + 1, from.learned_index(), from.learned_result()};
+    if (g_learned.result == Added::Ok) {
+        because(Why::Follows, [&] { to.add(from.at(g_learned.index), true, out); });
+    }
+}
+
+bool feed(Side side, uint8_t status, uint8_t d1, uint8_t d2, bool heard)
+{
+    bool used;
+    {
+        Guard g(g_lock);
+        mapping::Mapper &m = g_mapper[side];
+        const uint32_t before = m.learned();
+        const int key = learning_key();
+        const uint64_t waits = waiting();
+        g_from = status & 15;
+        because(Why::Moved, [&] { used = m.feed(status, d1, d2, heard, g_out[side]); });
+        if (m.learned() != before) {
+            learned(side);
+            maps_changed();
+        } else if (learning_key() != key || waiting() != waits) {
+            app::changed();
+        }
+    }
+    if (g_shared) {
+        update_pedals();
     }
     return used;
 }
@@ -232,21 +458,21 @@ void from_keyboard(int who, uint8_t status, uint8_t d1, uint8_t d2, int64_t t0)
         let_go(who);
     }
     const bool heard = !only || channel + 1 == only;
-    const bool used = g_mapper.listens(status, d1) && feed(status, d1, d2, heard);
+    const bool used = g_mapper[side].listens(status, d1) && feed(side, status, d1, d2, heard);
 
     if (key_up) {
         uint8_t &held = g_held[side][channel][d1];
         if (held != kNone) {
-            end(channel, held, kind == 0x80 ? d2 : 0, t0, Hurry::Key);
+            key_ends(side, channel, held, kind == 0x80 ? d2 : 0, t0);
             held = kNone;
         }
-        if (g_mapper.listens(0xd0, 0)) {  // the note is out, this can take its time
+        if (g_mapper[side].listens(0xd0, 0)) {  // the note is out, this can take its time
             bool last = true;
             for (int n = 0; n < 128 && last; n++) {
                 last = g_held[side][channel][n] == kNone;
             }
             Guard g(g_lock);
-            g_mapper.key_up(channel, d1, last, heard, g_out);
+            g_mapper[side].key_up(channel, d1, last, heard, g_out[side]);
         }
         return;
     }
@@ -263,13 +489,24 @@ void from_keyboard(int who, uint8_t status, uint8_t d1, uint8_t d2, int64_t t0)
             if (held != kNone) {
                 end(channel, held, 0, t0, Hurry::Key);
             }
-            begin(channel, note);
+            if (!take_ring(side, channel, note)) {  // or it counts already
+                begin(channel, note);
+            }
             held = note;
+            g_latest[side][channel] = note;
         }
         if (!sound::key_waits(channel, note, d2)) {
             before_note();
             modlink::midi(status, note, d2, t0);
         }
+    } else if (kind == 0xb0 && d1 == 123 && g_shared) {  // the notes of this keyboard
+        for (uint8_t &held : g_held[side][channel]) {
+            if (held != kNone) {
+                end(channel, held, 0, t0, Hurry::Key);
+                held = kNone;
+            }
+        }
+        end_rings(side, 1 << channel);
     } else if (kind == 0xb0 && (d1 == 120 || d1 == 123)) {  // sound off, notes off
         forget_channel(channel);
         modlink::midi(status, d1, d2, t0);
@@ -346,10 +583,53 @@ const char *start_learning(const cJSON *body, int page)
     }
     sound::refer(m);
     Guard g(g_lock);
-    g_mapper.learn(m);
+    for (mapping::Mapper &mapper : g_mapper) {
+        mapper.learn(m);
+    }
     g_learner = page;
     g_learn_until = esp_timer_get_time() + kLearnTimeoutUs;
     return nullptr;
+}
+
+// What both keyboards get. They have the same list, so it goes well with both or with none.
+template <typename Change>
+const char *change_both(Change change)
+{
+    Added result = Added::Ok;
+    both([&](mapping::Mapper &m, Merge &out) { result = change(m, out); });
+    return null_if_empty(words(result));
+}
+
+const char *change_list(const cJSON *body, const char *what, const mapping::Map &m)
+{
+    const auto is = [&](const char *s) { return strcmp(what, s) == 0; };
+    Guard g(g_lock);
+    const char *problem = nullptr;
+    if (is("add")) {
+        problem = change_both([&](mapping::Mapper &to, Merge &out) { return to.add(m, false, out); });
+    } else if (is("edit") || is("remove") || is("only")) {
+        const cJSON *serial = cJSON_GetObjectItemCaseSensitive(body, "serial");
+        int index;
+        if (!cJSON_IsNumber(serial) || serial->valuedouble != g_serial.load()) {
+            return kStale;
+        }
+        if (!whole(body, "index", 0, g_mapper[kOwn].count() - 1, index)) {
+            return kNonsense;
+        }
+        if (is("edit")) {
+            problem = change_both([&](mapping::Mapper &to, Merge &out) { return to.replace(index, m, out); });
+        } else if (is("remove")) {
+            both([&](mapping::Mapper &to, Merge &out) { to.remove(index, out); });
+        } else {
+            both([&](mapping::Mapper &to, Merge &out) { to.only(index, out); });
+        }
+    } else {
+        return kNonsense;
+    }
+    if (!problem) {
+        maps_changed();
+    }
+    return problem;
 }
 
 }  // namespace
@@ -366,8 +646,8 @@ void start()
 void tick()
 {
     Guard g(g_lock);
-    if (g_mapper.learning() && esp_timer_get_time() > g_learn_until) {
-        g_mapper.stop_learning();
+    if (g_mapper[kOwn].learning() && esp_timer_get_time() > g_learn_until) {
+        stop_learning();
         app::changed();
     }
 }
@@ -400,10 +680,26 @@ void release(int who)
     let_go(who, true);
     // Nobody sees any more what the next key would be tied to
     Guard g(g_lock);
-    if (g_mapper.learning() && (who == kKeyboard || who == g_learner || g_learner == kNobody)) {
-        g_mapper.stop_learning();
+    if (g_mapper[kOwn].learning() && who != kBand &&
+        (who == kKeyboard || who == g_learner || g_learner == kNobody)) {
+        stop_learning();
         app::changed();
     }
+}
+
+void shared(bool two)
+{
+    if (two == g_shared) {
+        return;
+    }
+    // Whoever worked out the pedals forgets them. The volume is the one of this keyboard again
+    let_go(kBand, !two);
+    let_go(kKeyboard);
+    Guard g(g_lock);
+    for (auto &row : g_mover) {
+        std::fill_n(row, 16, kOwn);
+    }
+    g_shared = two;
 }
 
 void stalled() { let_go(kKeyboard); }
@@ -411,12 +707,12 @@ void band_quiet() { let_go(kBand); }
 
 Played played() { return {g_notes, g_played_at[0], g_played_at[1], g_played_at[2]}; }
 
-bool owes_volume() { return g_mapper.owes(); }
+bool owes_volume() { return g_mapper[kOwn].owes() || g_mapper[kFar].owes(); }
 
 void pay_volume(uint8_t channel)
 {
     Guard g(g_lock);
-    surely([&] { g_mapper.pay_on(channel, g_out); });
+    surely([&] { both([&](mapping::Mapper &m, Merge &out) { m.pay_on(channel, out); }); });
 }
 
 void play_late(uint8_t channel, uint8_t note, uint8_t velocity)
@@ -440,7 +736,12 @@ void panic()
     // It puts the module's volume to full, so the right one follows at once
     Guard g(g_lock);
     modlink::panic();
-    surely([] { g_mapper.silenced(settings::get(Set::MidiChannel), g_out); });
+    because(Why::Follows, [] {
+        surely([] { both([](mapping::Mapper &m, Merge &out) { m.silenced(settings::get(Set::MidiChannel), out); }); });
+    });
+    for (auto &pedal : g_pedal) {
+        pedal = 0;
+    }
 }
 
 bool quiet()
@@ -482,8 +783,9 @@ void use(const mapping::Map *maps, int count, bool parts_follow)
 {
     {
         Guard g(g_lock);
-        g_mapper.load(maps, count, g_out, !parts_follow);
+        both([&](mapping::Mapper &m, Merge &out) { m.load(maps, count, out, !parts_follow); });
     }
+    update_pedals();
     g_dirty = false;
     list_changed();
 }
@@ -491,10 +793,11 @@ void use(const mapping::Map *maps, int count, bool parts_follow)
 int snapshot(mapping::Map out[mapping::kMaxMaps])
 {
     Guard g(g_lock);
-    for (int i = 0; i < g_mapper.count(); i++) {
-        out[i] = g_mapper.at(i);
+    const mapping::Mapper &m = g_mapper[kOwn];
+    for (int i = 0; i < m.count(); i++) {
+        out[i] = m.at(i);
     }
-    return g_mapper.count();
+    return m.count();
 }
 
 bool take_dirty() { return g_dirty.exchange(false); }
@@ -533,7 +836,7 @@ const char *action(const cJSON *body, int page)
         if (page != kNobody && g_learner != kNobody && page != g_learner) {
             return nullptr;  // another page has asked for a knob since
         }
-        g_mapper.stop_learning();
+        stop_learning();
         app::changed();
         return nullptr;
     }
@@ -549,32 +852,8 @@ const char *action(const cJSON *body, int page)
         }
         sound::refer(m);
     }
-    Guard g(g_lock);
-    const char *problem = nullptr;
-    if (is("add")) {
-        problem = null_if_empty(words(g_mapper.add(m, false, g_out)));
-    } else if (is("edit") || is("remove") || is("only")) {
-        const cJSON *serial = cJSON_GetObjectItemCaseSensitive(body, "serial");
-        int index;
-        if (!cJSON_IsNumber(serial) || serial->valuedouble != g_serial.load()) {
-            return kStale;
-        }
-        if (!whole(body, "index", 0, g_mapper.count() - 1, index)) {
-            return kNonsense;
-        }
-        if (is("edit")) {
-            problem = null_if_empty(words(g_mapper.replace(index, m, g_out)));
-        } else if (is("remove")) {
-            g_mapper.remove(index, g_out);
-        } else {
-            g_mapper.only(index, g_out);
-        }
-    } else {
-        return kNonsense;
-    }
-    if (!problem) {
-        maps_changed();
-    }
+    const char *problem = change_list(body, what->valuestring, m);
+    update_pedals();
     return problem;
 }
 
@@ -590,8 +869,9 @@ void to_json(Json &j, const char *key)
     } now;
     {
         Guard g(g_lock);
-        now = {g_serial, g_mapper.learned(), g_mapper.learning(), g_mapper.learning_what(),
-               g_mapper.learning_key(), g_mapper.learned_index(), g_mapper.learned_result(), g_mapper.waiting()};
+        const mapping::Mapper &m = g_mapper[kOwn];
+        now = {g_serial, g_learned.count, m.learning(), m.learning_what(), learning_key(), g_learned.index,
+               g_learned.result, waiting()};
     }
     j.obj(key).num("serial", now.serial);
     if (now.learning) {
@@ -612,34 +892,73 @@ void to_json(Json &j, const char *key)
     j.end_arr().end_obj();
 }
 
+// Only the sound task uses these two, one after the other
+static int g_own_jobs = 0;
+
 int take(mapping::Job *out, int max)
 {
     Guard g(g_lock);
-    return g_mapper.take(out, max);
+    g_own_jobs = g_mapper[kOwn].take(out, max);
+    return g_own_jobs + g_mapper[kFar].take(out + g_own_jobs, max - g_own_jobs);
 }
 
 void settle(const mapping::Job *jobs, int count)
 {
     Guard g(g_lock);
-    const uint64_t waiting = g_mapper.waiting();
+    const uint64_t before = waiting();
     for (int i = 0; i < count; i++) {
-        g_mapper.settle(jobs[i]);
+        g_mapper[i < g_own_jobs ? kOwn : kFar].settle(jobs[i]);
     }
-    if (g_mapper.waiting() != waiting) {
+    if (waiting() != before) {
         app::changed();
     }
 }
 
+// What two wheels add to one setting adds up, and each takes back its own
 void lift(int part, bool single, qsid::Instrument &instrument)
 {
     Guard g(g_lock);
-    g_mapper.lift(part, single, instrument);
+    for (const mapping::Mapper &m : g_mapper) {
+        m.lift(part, single, instrument);
+    }
 }
 
 void parts(uint16_t channels, uint16_t on, uint16_t came)
 {
-    Guard g(g_lock);
-    surely([&] { g_mapper.parts(channels, on, came, g_out); });  // a module that starts again had a PANIC
+    {
+        Guard g(g_lock);
+        // Parts that had wheels of their own until now and hear the same ones from here on
+        int had[kDirects][16];
+        const uint16_t join = g_shared && !channels ? g_channels : 0;
+        const auto wants = [](int d, uint8_t c) {
+            return g_mapper[g_mover[d][c]].wants(static_cast<Target>(d + kFirstRow), c);
+        };
+        for (int d = 0; d < kDirects; d++) {
+            for (uint8_t c = 0; c < 16; c++) {
+                had[d][c] = wants(d, c);
+            }
+        }
+        g_channels = channels;
+        for (auto &row : g_mover) {
+            for (int c = 1; c < 16 && !channels; c++) {
+                row[c] = row[0];
+            }
+        }
+        // A module that starts again had a PANIC
+        surely([&] { both([&](mapping::Mapper &m, Merge &out) { m.parts(channels, on, came, out); }); });
+        for (int d = 0; d < kDirects; d++) {
+            const Target t = static_cast<Target>(d + kFirstRow);
+            bool differs = false;
+            for (uint8_t c = 0; c < 16; c++) {
+                differs = differs || (join >> c & 1 && had[d][c] != wants(d, 0));
+            }
+            if (differs && t != Target::KeyVolume) {  // that one was the same for all before
+                const Side side = g_mover[d][0];
+                g_mapper[side].say(t, 0, g_out[side]);
+            }
+        }
+    }
+    update_pedals();
 }
 
 }  // namespace midi
