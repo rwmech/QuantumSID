@@ -194,17 +194,13 @@ function onText(message) {
     const all = reload;
     state = message;
     reload = false;
-    const there = (s) => s && ['ready', 'retrying'].includes(s.usb.state);
-    if (learnMode && there(before) && !there(state)) {
-      setLearnMode(false);
-      toast('The keyboard is gone, so learning has ended');
-    }
     showState();
     if (all || before.library.serial !== state.library.serial) loadTunes();
     if (all || before.sound.presets !== state.sound.presets) loadPresets();
     if (all || before.midi.serial !== state.midi.serial) loadMidi();
   } else if (message.type === 'sound') {
     sound = message;
+    for (const { part: p, field, value } of waitingFields.values()) sound.parts[p].values[field] = value;  // not told to the board yet
     showSound();
   } else if (message.type === 'fields' && sound) {
     for (const [p, key, value] of message.set) {
@@ -257,6 +253,7 @@ async function loadMidi() {
   showProfiles();
   showMaps();
   showMarks();
+  followMapper();
 }
 
 // Faders ----------------------------------------------------------------
@@ -319,7 +316,7 @@ function named(name, key) {
 function helpedBy(button) {
   const near = button.closest('.group, .step');
   const all = near ? [...near.querySelectorAll('[data-helped="' + button.dataset.help + '"]')] : [];
-  return all.length ? all : [button.closest('.field, fieldset, .learn-set, .named') || button];
+  return all.length ? all : [button.closest('.field, fieldset, .named') || button];
 }
 
 function around(boxes) {
@@ -327,11 +324,14 @@ function around(boxes) {
   return { left: Math.min(...all.map((r) => r.left)), right: Math.max(...all.map((r) => r.right)), top: Math.min(...all.map((r) => r.top)), bottom: Math.max(...all.map((r) => r.bottom)) };
 }
 
+// Where the keys or the playback bar begin. What floats stays above them.
+const floorOf = () => ($('keys').hidden ? document.querySelector('.deck') : $('keys')).getBoundingClientRect().top;
+
 // Beside the controls, else below or above them, and always on the screen
 function placeHelp() {
   if (!helpOpen) return;
   const at = helpOpen.getBoundingClientRect();
-  const floor = ($('keys').hidden ? document.querySelector('.deck') : $('keys')).getBoundingClientRect().top;
+  const floor = floorOf();
   if (!at.width || at.bottom < 0 || at.top > floor) return hideHelp();
   const box = $('help');
   const w = box.offsetWidth;
@@ -537,7 +537,9 @@ function showState() {
   showDemo();
   showConnections();
   showMidi();
-  showLearning();
+  showMarks();
+  showMaps();
+  followMapper();
   showWifi();
   showSetup();
   showModule();
@@ -1008,7 +1010,9 @@ function buildControl(field, label = field.label) {
     const input = el('input', { type: 'checkbox', id });
     input.addEventListener('change', () => sendField(field.key, input.checked ? 1 : 0));
     controls[field.key] = { show: (v) => { input.checked = !!v; } };
-    return named(el('label', { className: 'check', data: { map: 'field ' + field.key, helped: helpOf(field.key) } }, input, el('span', {}, label)), field.key);
+    const line = named(el('label', { className: 'check' }, input, el('span', {}, label)), field.key);
+    Object.assign(line.dataset, box.dataset);
+    return line;
   }
   if (field.control === 'select') {
     const select = el('select', { id, 'aria-label': field.group + ': ' + (field.key === 'mode' ? label : field.label) });
@@ -1216,7 +1220,9 @@ function buildRow(p) {
   if (about) pick.append(el('span', { className: 'about' }, about[0] + ' ' + bestKeys(p)));
   const demo = el('button', { className: 'key demo', tabIndex: -1, onclick: () => playDemo(p.id) }, icon('play'));
   const row = el('li', { className: 'sound', data: { map: 'sound', sound: p.id } }, pick, demo);
-  return { row, pick, demo };
+  const mark = addMark(row);
+  mark.tabIndex = -1;
+  return { row, pick, mark, demo };
 }
 
 function fillPresets() {
@@ -1260,7 +1266,7 @@ function showFound() {
 function rove(to = null) {
   const open = [...soundRows.values()].filter((r) => !r.row.hidden);
   const now = to || open.find((r) => r.row.contains(document.activeElement)) || open.find((r) => r.pick.getAttribute('aria-current')) || open[0];
-  for (const r of soundRows.values()) r.pick.tabIndex = r.demo.tabIndex = r === now ? 0 : -1;
+  for (const r of soundRows.values()) r.pick.tabIndex = r.mark.tabIndex = r.demo.tabIndex = r === now ? 0 : -1;
 }
 
 function listKey(e) {
@@ -1268,15 +1274,17 @@ function listKey(e) {
   const at = open.findIndex((r) => r.row.contains(e.target));
   const last = open.length - 1;
   const to = { ArrowDown: at + 1, ArrowUp: at - 1, PageDown: Math.min(at + 8, last), PageUp: Math.max(at - 8, 0), Home: 0, End: last }[e.key];
+  const across = ['pick', 'mark', 'demo'];
+  const held = Math.max(0, across.findIndex((name) => open[at]?.[name] === e.target));
   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
     e.preventDefault();
-    open[at]?.[e.key === 'ArrowLeft' ? 'pick' : 'demo'].focus();
+    open[at]?.[across[clamp(held + (e.key === 'ArrowLeft' ? -1 : 1), 0, 2)]].focus();
   } else if (to !== undefined) {
     e.preventDefault();
     if (to < 0) $('find').focus();
     if (!open[to]) return;
     rove(open[to]);
-    open[to][e.target.classList.contains('demo') ? 'demo' : 'pick'].focus();
+    open[to][across[held]].focus();
   }
 }
 
@@ -1295,29 +1303,67 @@ function showPreset(id) {
   if (top < list.scrollTop + head || top + now.row.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = top - list.clientHeight / 3;
 }
 
-// The list goes away as a whole, and the live view and the settings take its room. Held keys
-// and a running demo go on.
+// The panel beside the sound has tabs, and goes away as a whole. The live view and the settings
+// take its room then. Held keys and a running demo go on.
+const TABS = { sounds: showListed, knobs: showKnobs };  // what to do when one comes into view
+let tab = 'sounds';
+
+function showListed() {
+  if (!sound) return;
+  soundShown = -1;  // it could not be scrolled while it was hidden
+  showPreset(loadedPreset(sound.parts[part])?.id ?? -1);
+}
+
+function showTab(name) {
+  tab = name;
+  for (const n of Object.keys(TABS)) {
+    $('tab-' + n).hidden = n !== name;
+    $('tab-key-' + n).setAttribute('aria-selected', n === name);
+    $('tab-key-' + n).tabIndex = n === name ? 0 : -1;
+  }
+  TABS[name]();
+  placeHelp();
+  placeMapper();
+}
+
+function buildTabs() {
+  const names = Object.keys(TABS);
+  const turn = (name) => {
+    showTab(name);
+    remember('tab', name);
+  };
+  for (const name of names) $('tab-key-' + name).addEventListener('click', () => turn(name));
+  $('panel-tabs').addEventListener('keydown', (e) => {
+    const at = names.indexOf(tab);
+    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: names.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    turn(names[(to + names.length) % names.length]);
+    $('tab-key-' + tab).focus();
+  });
+  $('knob-profile').addEventListener('change', () => profileAction('use', { id: Number($('knob-profile').value) }));
+  showTab(names.includes(recall('tab')) ? recall('tab') : 'sounds');
+}
+
 const listOpen = () => !$('bench').classList.contains('folded');
 
 function openBrowser(open) {
   if (!open && $('browse-box').contains(document.activeElement)) $('browse').focus({ preventScroll: true });
   $('bench').classList.toggle('folded', !open);
   $('browse').setAttribute('aria-expanded', open);
-  text($('browse-does'), open ? 'Close the list' : 'Browse sounds');
-  if (open && sound) {
-    soundShown = -1;  // it could not be scrolled while it was hidden
-    showPreset(loadedPreset(sound.parts[part])?.id ?? -1);
-  }
+  text($('browse-does'), open ? 'Close the panel' : 'Open the panel');
+  if (open) TABS[tab]();
   drawEditor();
   registersAt++;  // draws the live view once more, in its new size
   markStuck();
   placeHelp();
+  placeMapper();
 }
 
 // What scrolls by under the name needs a ground behind it
 function markStuck() {
   const pick = document.querySelector('.patch-pick');
-  pick.classList.toggle('stuck', scrollY > 0 && pick.getBoundingClientRect().top <= (learnMode ? 55 : 1));
+  pick.classList.toggle('stuck', scrollY > 0 && pick.getBoundingClientRect().top <= 1);
 }
 
 const listKept = () => (narrow.matches ? 'list-narrow' : 'list-wide');
@@ -1493,7 +1539,7 @@ function buildSounds() {
     showFound();
     $('find').focus();
   });
-  $('kinds').open = innerHeight >= 900 || innerWidth <= 1080;
+  $('kinds').open = innerHeight >= (matchMedia('(pointer: coarse)').matches ? 1100 : 900) || innerWidth <= 1080;
   $('sound-list').addEventListener('keydown', listKey);
   $('browse').addEventListener('click', turnBrowser);
   addEventListener('keydown', (e) => {
@@ -1507,6 +1553,7 @@ function buildSounds() {
   $('sound-lanes').append(filter);
   addEventListener('scroll', markStuck, { passive: true });
   narrow.addEventListener('change', layBrowser);
+  buildTabs();
   layBrowser();
   $('demo-stop').addEventListener('click', () => act('/api/sound', { do: 'quiet' }));
   $('poly-chords').addEventListener('click', () => soundAction('setup', { mode: 'single', voices: 3 }));
@@ -1735,10 +1782,42 @@ function sourceText(m) {
   return (isButton(m) ? 'Button ' : 'Knob ') + m.number;
 }
 
-// Short enough for a mark on a button
+// Short enough for the icon beside a control
 function sourceMark(m) {
   if (m.source === 'key') return noteName(m.number);
-  return { touch: 'Touch', bend: 'Bend' }[m.source] || (m.number === 1 ? 'Wheel' : (isButton(m) ? 'Button ' : 'Knob ') + m.number);
+  return { touch: 'Touch', bend: 'Bend' }[m.source] || (m.number === 1 ? 'Wheel' : 'C' + m.number);
+}
+
+// All values that a map can reach
+function rangeOf(m) {
+  const f = m.target === 'field' && fieldOf(m.name);
+  return f ? [f.min, f.max] : [targetOf(m).low, targetOf(m).high];
+}
+
+// Sliders for how far a knob goes, m is changed with them. The lower end stays below the upper
+// one, as the board wants it.
+function endFaders(name, m, changed) {
+  const [low, high] = rangeOf(m);
+  const all = [];
+  const end = (label, key, from, to) => {
+    const f = fader(el('div', { className: 'field' }), {
+      name: name + '-' + key, label, min: from, max: to, show: (v) => mapValue(m, v),
+      send: (v) => {
+        m[key] = v;
+        if (!m.adds && m.low >= m.high) {
+          m[key === 'low' ? 'high' : 'low'] = key === 'low' ? Math.min(high, v + 1) : Math.max(low, v - 1);
+          if (m.low >= m.high) m[key] = key === 'low' ? high - 1 : low + 1;
+        }
+        for (const other of all) if (other.f.input.value !== String(m[other.key])) other.f.show(m[other.key]);
+        changed();
+      },
+    });
+    f.show(m[key]);
+    all.push({ f, key });
+    return f.input.parentElement;
+  };
+  const nodes = m.adds ? [end('Adds up to', 'high', 1, m.target === 'bend' ? high : high - low)] : [end('From', 'low', low, high), end('To', 'high', low, high)];
+  return { nodes, show: () => all.forEach(({ f, key }) => f.show(m[key])) };
 }
 
 function mapValue(m, v) {
@@ -1841,6 +1920,10 @@ async function importProfile(file) {
 
 // The list of what each knob does
 
+const SOURCES = ['controller', 'key', 'touch', 'bend'];
+const sortedMaps = () => midi.maps.map((m, i) => ({ m, i }))
+  .sort((a, b) => SOURCES.indexOf(a.m.source) - SOURCES.indexOf(b.m.source) || a.m.number - b.m.number || a.i - b.i);
+
 let editing = null;  // index in the list, -1 for a new one, null for none
 let mapsShown = '';
 
@@ -1849,10 +1932,7 @@ function showMaps() {
   const key = JSON.stringify([midi.serial, presets.length, multi(), editing, targets.length]);
   if (key !== mapsShown) {
     mapsShown = key;
-    const order = { controller: 0, key: 1, touch: 2, bend: 3 };
-    const list = midi.maps.map((m, i) => ({ m, i }))
-      .sort((a, b) => order[a.m.source] - order[b.m.source] || a.m.number - b.m.number || a.i - b.i);
-    const rows = list.map(({ m, i }) => (i === editing ? mapEditor(m) : el('li', { data: { index: i } },
+    const rows = sortedMaps().map(({ m, i }) => (i === editing ? mapEditor(m) : el('li', { data: { index: i } },
       el('b', {}, sourceText(m)),
       el('span', {}, targetText(m), el('small', { className: 'quiet' }, mapDetails(m)), el('small', { className: 'waits' })),
       el('button', { className: 'key', 'aria-label': 'Change ' + sourceText(m) + ', ' + targetText(m), onclick: () => editMap(i) }, 'Change'),
@@ -1898,12 +1978,8 @@ function mapEditor(old) {
   const numbers = Array.from({ length: 128 }, (_, n) => n);
   const box = el('li', { className: 'editing' });
   const adds = () => (m.source === 'touch' || m.source === 'bend' || (m.source === 'controller' && m.number === 1)) && m.mode === 'knob' && targetOf(m).adds;
-  const range = () => {
-    const f = m.target === 'field' && fieldOf(m.name);
-    return f ? [f.min, f.max] : [targetOf(m).low, targetOf(m).high];
-  };
   const fullRange = () => {
-    const [low, high] = range();
+    const [low, high] = rangeOf(m);
     m.low = adds() ? 0 : low;
     m.high = adds() ? Math.max(1, targetOf(m).kind === 'direct' && m.target !== 'keyvolume' ? high : Math.ceil((high - low) / 2)) : high;
   };
@@ -1916,27 +1992,12 @@ function mapEditor(old) {
     const t = targetOf(m);
     const press = t.kind === 'press';
     m.adds = adds();
-    const [low, high] = range();
+    const [low, high] = rangeOf(m);
     if (m.adds ? m.low !== 0 || m.high < 1 || m.high > high - low : m.low < low || m.high > high || m.low >= m.high) fullRange();
     const names = Object.entries(TARGET_GROUPS).map(([label, list]) => [label, list.filter((n) => allowed(targets.find((x) => x.name === n) || {})).map((n) => [n, TARGET_NAMES[n]])]);
     for (const g of new Set(fields.map((f) => f.group))) {
       names.push([g, fields.filter((f) => f.group === g && f.control !== 'text').map((f) => ['field ' + f.key, f.label])]);
     }
-    const sliders = [];
-    const slider = (label, key, from, to) => {
-      const f = fader(el('div', { className: 'field' }), {
-        name: 'map-' + key, label, min: from, max: to, show: (v) => mapValue(m, v),
-        send: (v) => {
-          m[key] = v;
-          if (!m.adds && m.low >= m.high) m[key === 'low' ? 'high' : 'low'] = key === 'low' ? Math.min(high, v + 1) : Math.max(low, v - 1);
-          if (m.low >= m.high && !m.adds) m[key] = key === 'low' ? high - 1 : low + 1;
-          for (const s of sliders) s.f.input.value === String(m[s.key]) || s.f.show(m[s.key]);
-        },
-      });
-      f.show(m[key]);
-      sliders.push({ f, key });
-      return f.input.parentElement;
-    };
     box.replaceChildren(...[
       choose('You move', [['controller', 'A knob, button or pedal'], ['key', 'A key or pad'], ['touch', 'A key pressed harder (aftertouch)'], ['bend', 'The pitch bend wheel']].map(option), m.source, (v) => { m.source = v; }),
       !rests && choose('Number', numbers.map((n) => option([n, m.source === 'key' ? noteName(n) + ' (' + n + ')' : n + ({ 1: ', modulation wheel', 7: ', volume', 64: ', pedal' }[n] || '')])), m.number, (v) => { m.number = Number(v); }),
@@ -1949,9 +2010,7 @@ function mapEditor(old) {
       m.target === 'sound' && choose('Sound', presetGroups().map((g) => group([g, presets.filter((p) => p.group === g).map((p) => [p.id, p.name])])), m.sound, (v) => { m.sound = Number(v); }),
       t.part && multi() && choose('Part', [0, 1, 2].map((n) => option([n, String(n + 1)])), m.part, (v) => { m.part = Number(v); }),
       !press && !rests && choose('Works as', [...(m.source === 'key' ? [] : [['knob', 'A knob: follows it']]), ['toggle', 'A button: each press changes it'], ['hold', 'A button: only while held']].map(option), m.mode, (v) => { m.mode = v; }),
-      !press && m.adds && slider('Adds up to', 'high', 1, m.target === 'bend' ? high : high - low),
-      !press && !m.adds && slider('From', 'low', low, high),
-      !press && !m.adds && slider('To', 'high', low, high),
+      ...(press ? [] : endFaders('map', m, () => {}).nodes),
       !press && m.mode !== 'toggle' && tick('Backwards', m.reversed, (v) => { m.reversed = v; }),
       t.kind === 'value' && m.mode === 'knob' && !m.adds && tick('Wait until the knob reaches the value set now', !m.jump, (v) => { m.jump = !v; }),
       el('div', { className: 'bar' },
@@ -1968,14 +2027,7 @@ function mapEditor(old) {
   return box;
 }
 
-// Learning ---------------------------------------------------------------
-
-// With learning on, a click on anything that can be mapped picks it instead of working it.
-// The style sheet takes the pointer away from what is inside, so it is the same by touch.
-let learnMode = false;
-let chosen = null;       // the element waiting for a knob
-let learnedSeen = null;  // state.midi.learned when the last one was picked
-let learnedText = '';
+// What moves a control ----------------------------------------------------
 
 // The target an element stands for, as the board knows it
 function mapTarget(box) {
@@ -1983,7 +2035,7 @@ function mapTarget(box) {
   const m = { target, name, part: 0, sound: -1 };
   if (targets.find((t) => t.name === target)?.part) m.part = part;
   if (target === 'sound') {
-    m.sound = Number(box.dataset.sound ?? sound?.parts[part].preset ?? -1);
+    m.sound = Number(box.dataset.sound ?? (sound && loadedPreset(sound.parts[part])?.id) ?? -1);
     m.name = presetOf(m.sound)?.name || '';
   }
   return m;
@@ -1991,138 +2043,392 @@ function mapTarget(box) {
 
 const sameTarget = (m, t) => m.target === t.target && (m.part === t.part || !multi() || !targetOf(m)?.part)
   && (m.target === 'field' ? m.name === t.name : m.target !== 'sound' || m.sound === t.sound);
-const mapsOf = (box) => (midi && targets.length ? midi.maps.filter((m) => sameTarget(m, mapTarget(box))) : []);
+const sameSource = (a, b) => a.source === b.source && a.number === b.number && a.channel === b.channel;
+const mapsFor = (t) => (midi && targets.length ? midi.maps.filter((m) => sameTarget(m, t)) : []);
+const plugged = () => ['ready', 'retrying'].includes(state.usb.state);
 
-// What moves it, on every control that has something
+function knob() {
+  const svg = icon('knob');
+  svg.classList.add('knob');
+  return svg;
+}
+
+// Every element with data-map gets its icon here, so that none is forgotten. A button cannot
+// hold another one, so there the two share a frame.
+const marks = new WeakMap();  // element: its icon
+
+function addMark(box) {
+  const mark = el('button', { type: 'button', className: 'map-key' }, knob(), el('span'));
+  mark.addEventListener('click', () => openMapper(() => (box.isConnected ? box
+    : $$('[data-map]').find((b) => b.dataset.map === box.dataset.map && b.dataset.sound === box.dataset.sound)), mark));
+  if (box.matches('.key')) {
+    const frame = el('span', { className: 'map-frame' });
+    box.replaceWith(frame);
+    frame.append(box, mark);
+  } else {
+    const place = box.matches('fieldset') ? box.querySelector('legend .named') : box;
+    if (box.matches('li')) box.lastChild.before(mark);  // the play key of a sound stays the last
+    else place.append(mark);
+  }
+  marks.set(box, mark);
+  return mark;
+}
+
+// The icon of every control, lit and with the name of the knob where one moves it
 function showMarks() {
-  if (!midi || !state) return;
+  if (!midi || !state || !targets.length) return;
   const waiting = state.midi.serial === midi.serial ? state.midi.waiting : [];
   for (const box of $$('[data-map]')) {
-    const maps = mapsOf(box);
-    const mark = maps.map(sourceMark).join(', ');
+    const mark = marks.get(box) || addMark(box);
+    const what = mapTarget(box);
+    const maps = mapsFor(what);
+    const short = maps.map(sourceMark).join(' ');
     const waits = maps.some((m) => waiting.includes(midi.maps.indexOf(m)));
-    if ((box.dataset.tie || '') !== mark) {
-      if (mark) box.dataset.tie = mark;
-      else delete box.dataset.tie;
-    }
-    box.classList.toggle('waits', waits);
-    const title = !mark ? '' : waits ? 'Turn ' + maps.map(sourceText).join(' or ') + ' past the value set now to take over' : 'Moved by ' + maps.map(sourceText).join(', ');
-    if (box.title !== title) box.title = title;
+    const say = !maps.length ? 'Map a knob to ' + targetText(what)
+      : short + ': ' + maps.map(sourceText).join(' and ') + (maps.length > 1 ? ' move ' : ' moves ') + targetText(what) + '. '
+        + (waits ? 'Turn it past the value set now to take over' : 'Change');
+    mark.hidden = what.target === 'sound' && !presetOf(what.sound);  // from a file, so no button can call it up
+    text(mark.lastChild, short);
+    mark.classList.toggle('on', maps.length > 0);
+    mark.classList.toggle('waits', waits);
+    if (mark.title === say) continue;
+    mark.title = say;
+    mark.setAttribute('aria-label', say);
   }
+  knobsSoon();
 }
 
-function showLearning() {
-  showMarks();
-  showMaps();
-  if (!learnMode) return;
-  const m = state.midi;
-  if (chosen && m.learned !== learnedSeen) {
-    const at = m.index;
-    if (m.problem) {
-      learnedText = m.problem + '.';
-      chosen = null;
-    } else if (midi && midi.serial === m.serial) {  // the list comes a moment later
-      const map = midi.maps[at];
-      learnedText = map ? sourceText(map) + ' now moves ' + targetText(map) + '.' : '';
-      const also = map ? midi.maps.filter((o) => o !== map && o.source === map.source && o.number === map.number && (o.channel === map.channel || !o.channel || !map.channel)) : [];
-      if (also.length) learnedText += ' It also moves ' + also.map(targetText).join(' and ') + '.';
-      $('learn-only').hidden = !also.length;
-      $('learn-only').onclick = async () => {
-        $('learn-only').hidden = true;
-        if (await act('/api/midi', { do: 'only', index: at, serial: m.serial })) learnedText = sourceText(map) + ' now moves ' + targetText(map) + ' alone.';
-        showLearning();
-      };
-      chosen = null;
-    }
-  } else if (chosen && !m.learning && m.learned === learnedSeen && performance.now() - chosenAt > 1500) {
-    chosen = null;  // another page or the time limit ended it
-    learnedText = 'Nothing was moved.';
-  }
-  for (const box of $$('.chosen')) if (box !== chosen) box.classList.remove('chosen');
-  let words = learnedText ? learnedText + ' Pick the next one, or Done.' : 'Pick a slider or button on any page, then move a knob on your keyboard.';
-  $('learn-remove').hidden = true;
-  if (chosen) {
-    chosen.classList.add('chosen');
-    const t = mapTarget(chosen);
-    const maps = mapsOf(chosen);
-    words = targetText(t) + ': ' + (m.key >= 0 ? 'let go of ' + noteName(m.key) + ' to use it, or press it harder.'
-      : targetOf(t)?.kind === 'press' ? 'now press a button, pad or key.'
-        : 'now move a knob, or press a button or pad' + (targetOf(t)?.adds ? ', or hold a key and press harder.' : '.'))
-      + (maps.length ? ' Now it is ' + maps.map(sourceText).join(', ') + '.' : '');
-    $('learn-remove').hidden = !maps.length;
-    $('learn-only').hidden = true;
-  }
-  text($('learn-text'), words);
+// The dialog beside a control ---------------------------------------------
+
+// step: 'wait' for a knob, 'late' when none came, 'none' without a keyboard, 'set' once one moves it
+let mapper = null;
+let inTurn = Promise.resolve();  // what is asked of the board, one after the other
+
+const queue = (work) => (inTurn = inTurn.then(work));
+const mapOf = (m) => m.from && mapsFor(m.what).find((o) => sameSource(o, m.from));
+
+// The place in the list may be another one by the time a change is sent, so it is looked up then
+function changeMap(m, what, more) {
+  return queue(async () => {
+    const map = mapOf(m);
+    if (!map) return;
+    const serial = midi.serial;
+    const done = await act('/api/midi', { do: what, index: midi.maps.indexOf(map), serial, ...(more && { map: { ...map, ...more } }) });
+    for (let n = 0; done && n < 75 && midi.serial === serial; n++) await new Promise((r) => setTimeout(r, 20));
+  });
 }
 
-let chosenAt = 0;
+// find gives the element the dialog stands beside, which a new list may have replaced
+function openMapper(find, mark, what = mapTarget(find()), from = mapsFor(what)[0]) {
+  const again = mapper?.mark === mark;
+  closeMapper();
+  if (again) return;
+  hideHelp();
+  mapper = { find, mark, what, from, step: 'set', news: false, came: '', more: null, timer: 0 };
+  $('mapper').hidden = false;
+  text($('mapper-title'), targetText(what));
+  if (from) drawMapper();
+  else listen();
+  $('mapper').focus({ preventScroll: true });
+}
 
-async function chooseToLearn(box) {
-  if (box === chosen) {
-    chosen = null;
-    learnedText = '';
-    act('/api/midi', { do: 'cancel' });
-    showLearning();
+function listen() {
+  const m = mapper;
+  Object.assign(m, { step: plugged() ? 'wait' : 'none', problem: '', came: '', news: false, seen: state.midi.learned, asked: Infinity });
+  drawMapper();
+  if (m.step === 'none') return;
+  queue(async () => {
+    if (m !== mapper || m.step !== 'wait') return;
+    m.seen = state.midi.learned;
+    const ok = await act('/api/midi', { do: 'learn', page: me, ...m.what });
+    m.asked = performance.now();
+    if (!ok && m === mapper) tooLate(m);
+  });
+}
+
+function tooLate(m, problem = '') {
+  Object.assign(m, { step: 'late', problem });
+  drawMapper();
+}
+
+// Called with all news from the board
+function followMapper() {
+  const m = mapper;
+  if (!m || !midi) return;
+  const now = state.midi;
+  if (m.step === 'none' && plugged()) {
+    listen();
     return;
   }
-  learnedSeen = state.midi.learned;
-  chosenAt = performance.now();
-  chosen = box;
-  learnedText = '';
-  showLearning();
-  if (!await act('/api/midi', { do: 'learn', page: me, ...mapTarget(box) })) {
-    chosen = null;
-    showLearning();
+  if (m.step === 'set' && !mapOf(m)) {
+    closeMapper();  // somebody removed it
+    return;
+  }
+  if (m.step === 'wait' && !plugged()) {
+    m.step = 'none';
+  } else if (m.step === 'wait' && now.learned !== m.seen) {
+    if (midi.serial !== now.serial && !now.problem) return;  // the list comes a moment later
+    const map = !now.problem && midi.maps[now.index];
+    if (!map || !sameTarget(map, m.what)) return tooLate(m, now.problem && now.problem + '.');
+    Object.assign(m, { step: 'set', from: map, news: true });
+    showKnobs();  // the dialog may stand beside a row of that list
+  } else if (m.step === 'wait' && performance.now() - m.asked > 1500 && !(now.learning && sameTarget(now.learning, m.what))) {
+    return tooLate(m);  // the time limit, a lost connection or another page ended it
+  }
+  drawMapper();
+}
+
+function closeMapper() {
+  const m = mapper;
+  if (!m) return;
+  mapper = null;
+  sendEnds(m);
+  if (m.step === 'wait') queue(() => act('/api/midi', { do: 'cancel', page: me }));
+  for (const box of $$('.chosen')) box.classList.remove('chosen');
+  const inside = $('mapper').contains(document.activeElement);
+  $('mapper').hidden = true;
+  if (!inside) return;
+  const box = m.find(m);
+  ((m.mark.isConnected ? m.mark : box && marks.get(box)) || $('tab-key-' + tab)).focus({ preventScroll: true });
+}
+
+// Moving a slider sends a change now and then, not one for each step
+function sendEnds(m) {
+  clearTimeout(m.timer);
+  if (m.more) changeMap(m, 'edit', m.more);
+  m.more = null;
+}
+
+function drawMapper() {
+  const m = mapper;
+  const map = m.step === 'set' ? mapOf(m) : null;
+  if (m.step === 'set' && !map) return;
+  const also = map && m.news ? midi.maps.filter((o) => o !== map && o.source === map.source && o.number === map.number
+    && (o.channel === map.channel || !o.channel || !map.channel)) : [];
+  const others = map ? mapsFor(m.what).filter((o) => o !== map) : [];
+  const drawn = JSON.stringify([m.step, m.problem, plugged(), map && [map.source, map.number, map.channel, map.mode, map.adds],
+    also.map(targetText), others.map(sourceText)]);
+  const body = $('mapper-body');
+  if (drawn !== m.drawn) {
+    m.drawn = drawn;
+    const held = body.contains(document.activeElement) ? document.activeElement.dataset.does || '-' : '';
+    const [said, ...rows] = map ? mapFound(m, map, also, others) : mapWait(m);
+    body.replaceChildren(...rows.filter(Boolean));
+    text($('mapper-said'), said);
+    if (held) (body.querySelector('[data-does="' + held + '"]') || $('mapper')).focus({ preventScroll: true });
+  }
+  if (m.step === 'wait') {
+    const key = state.midi.key;
+    text($('mapper-came'), key >= 0 ? 'Let go of ' + noteName(key) + ' to use it' : m.came || 'Nothing yet');
+  }
+  if (map && !m.more) m.paint(map);
+  placeMapper();
+}
+
+const does = (name, run, strong) => el('button', { className: strong ? 'key strong' : 'key', data: { does: name }, onclick: run }, name);
+
+// What the dialog holds: the words for a screen reader, then the rows
+function mapWait(m) {
+  const t = targetOf(m.what);
+  if (m.step === 'none') {
+    const words = 'No keyboard is connected. Plug a USB MIDI keyboard into the board, and this window goes on by itself.';
+    return [words, el('p', {}, words), el('div', { className: 'bar' }, does('Close', closeMapper))];
+  }
+  if (m.step === 'late') {
+    const words = m.problem || 'This has ended, and nothing was mapped.';
+    return [words, el('p', {}, words), el('div', { className: 'bar' }, does('Close', closeMapper), does('Try again', listen, true))];
+  }
+  const ask = t?.kind === 'press' ? 'Press a button, pad or key on your keyboard now' : 'Turn a knob or press a button on your keyboard now';
+  return [ask, el('p', { className: 'mapper-ask' }, knob(), ask),
+    el('p', { className: 'mapper-in' }, el('small', {}, 'Coming in'), el('span', { id: 'mapper-came' })),
+    t?.adds && el('p', { className: 'quiet' }, 'Or hold a key and press harder, if your keyboard can.'),
+    el('div', { className: 'bar' }, does('Cancel', closeMapper))];
+}
+
+function mapFound(m, map, also, others) {
+  const from = sourceText(map);
+  const now = { ...map };  // moves with the sliders, ahead of the board
+  const change = (more) => {
+    m.more = { ...m.more, ...more };
+    clearTimeout(m.timer);
+    m.timer = setTimeout(sendEnds, 250, m);
+  };
+  const tick = (label, read, write) => {
+    const input = el('input', { type: 'checkbox' });
+    input.addEventListener('change', () => change(write(input.checked)));
+    return { read, input, node: el('label', { className: 'check' }, input, el('span', {}, label)) };
+  };
+  const press = targetOf(map).kind === 'press';
+  const ends = press ? null : endFaders('mapper', now, () => change({ low: now.low, high: now.high }));
+  const ticks = press ? [] : [
+    map.mode !== 'toggle' && tick('Backwards', (x) => x.reversed, (on) => ({ reversed: on })),
+    targetOf(map).kind === 'value' && map.mode === 'knob' && !map.adds
+      && tick('Do not jump: wait until the knob reaches the value set now', (x) => !x.jump, (on) => ({ jump: !on })),
+  ].filter(Boolean);
+  m.paint = (fresh) => {
+    Object.assign(now, fresh);
+    ends?.show();
+    for (const t of ticks) t.input.checked = t.read(now);
+  };
+  const warning = also.length ? from + ' also moves ' + also.map(targetText).join(' and ') + '. Turn it, and ' + (also.length > 1 ? 'all' : 'both') + ' move.' : '';
+  return [from + ' moves this. ' + warning,
+    el('p', { className: 'mapper-got' }, el('span', { className: 'tie' }, sourceMark(map)),
+      el('span', {}, from + ' moves this', el('small', { className: 'quiet' }, map.channel ? 'Channel ' + map.channel : 'Any channel'))),
+    others.length && el('p', { className: 'mapper-more quiet' }, 'So does', ...others.map((o) => el('button', {
+      className: 'tie', data: { does: sourceText(o) }, title: 'Change ' + sourceText(o), 'aria-label': 'Change ' + sourceText(o),
+      onclick: () => {
+        sendEnds(m);
+        Object.assign(m, { from: o, news: false });
+        drawMapper();
+      },
+    }, sourceMark(o)))),
+    warning && el('div', { className: 'mapper-also' }, el('p', {}, warning), el('div', { className: 'bar' },
+      does(also.length > 1 ? 'Keep all' : 'Keep both', () => { m.news = false; drawMapper(); }),
+      does('Only this one', () => changeMap(m, 'only'), true))),
+    ends && el('div', { className: map.adds ? '' : 'halves' }, ...ends.nodes),
+    ...ticks.map((t) => t.node),
+    el('div', { className: 'bar' },
+      does('Remove', () => {
+        m.more = null;
+        changeMap(m, 'remove');
+        closeMapper();
+      }),
+      plugged() && does('Use another knob', () => { sendEnds(m); listen(); }),
+      does('Done', closeMapper, true))];
+}
+
+// Beside the control, else below or above it, and always on the screen
+function placeMapper() {
+  const m = mapper;
+  if (!m) return;
+  const box = m.find(m);
+  if (!box || !box.getClientRects().length) {
+    closeMapper();
+    return;
+  }
+  for (const old of $$('.chosen')) if (old !== box) old.classList.remove('chosen');
+  box.classList.add('chosen');
+  const r = box.getBoundingClientRect();
+  const w = $('mapper').offsetWidth;
+  const h = $('mapper').offsetHeight;
+  const low = Math.max(8, floorOf() - h - 8);
+  const y = clamp(r.top - 12, 8, low);
+  const spot = [[r.right + 12, y], [r.left - w - 12, y], [r.left, r.bottom + 10], [r.right - w, r.bottom + 10], [r.left, r.top - h - 10], [r.right - w, r.top - h - 10]]
+    .find(([left, top]) => left >= 8 && left + w <= innerWidth - 8 && top >= 8 && top <= low) || [clamp(r.left, 8, innerWidth - w - 8), low];
+  $('mapper').style.left = spot[0] + 'px';
+  $('mapper').style.top = spot[1] + 'px';
+}
+
+function buildMapper() {
+  $('mapper-x').addEventListener('click', closeMapper);
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('ask').open) closeMapper(); });
+  addEventListener('scroll', placeMapper, { capture: true, passive: true });
+  addEventListener('resize', placeMapper);
+}
+
+// Knobs, a tab of the panel -----------------------------------------------
+
+const MOVED = 1200;        // how long a row stays lit, in ms
+const lastIn = new Map();  // by source: where it stands, 0 to 1, or -1 to 1 for the bend wheel, and since when
+let knobsShown = '';
+let knobsDue = 0;
+
+const sourceKey = (m) => [m.source, m.number, m.channel].join(' ');
+
+function cameIn(status, a, b) {
+  const [source, number, at] = {
+    0x80: ['key', a, 0], 0x90: ['key', a, b ? 1 : 0], 0xa0: ['touch', 0, b / 127], 0xb0: ['controller', a, b / 127],
+    0xd0: ['touch', 0, a / 127], 0xe0: ['bend', 0, ((a | (b << 7)) - 8192) / 8192],
+  }[status & 0xf0] || [];
+  if (!source) return;
+  for (const channel of [0, (status & 15) + 1]) lastIn.set(sourceKey({ source, number, channel }), { at, when: performance.now() });
+  knobsSoon();
+  setTimeout(knobsSoon, MOVED + 50);
+}
+
+// What a map is set to at this moment, in words and from 0 to 1. The board does not say where
+// the wheel or the pedal stands, so those have nothing to show before they move.
+function nowOf(m) {
+  if (targetOf(m)?.kind === 'press') return ['', 0];
+  const [low, high] = rangeOf(m);
+  if (!m.adds && targetOf(m).kind === 'value') {
+    const at = multi() ? m.part : 0;
+    const v = m.target === 'field' ? sound.parts[at].values[m.name] : m.target === 'part' ? sound.setup.on[at] : state.settings[m.target];
+    return [mapValue(m, v), (v - low) / (high - low)];
+  }
+  const seen = lastIn.get(sourceKey(m));
+  if (m.adds && !seen?.at) return ['at rest', 0];
+  if (!seen) return ['not moved yet', 0];
+  if (m.mode === 'toggle') return ['', 0];
+  const at = m.mode === 'hold' ? Math.round(seen.at) : seen.at;
+  if (m.adds) return [mapValue(m, Math.round(m.high * at) * (m.reversed ? -1 : 1)), Math.abs(at)];
+  const v = Math.round(m.low + (m.high - m.low) * (m.reversed ? 1 - at : at));
+  return [mapValue(m, v), (v - low) / (high - low)];
+}
+
+// Knobs send faster than the screen draws
+const knobsSoon = () => { knobsDue = knobsDue || requestAnimationFrame(showKnobs); };
+
+function showKnobs() {
+  knobsDue = 0;
+  if (tab !== 'knobs' || !$('tab-knobs').getClientRects().length || !midi || !sound || !state || !fields.length) return;
+  const on = plugged();
+  const key = JSON.stringify([midi.serial, on, state.usb.name, presets.length, multi()]);
+  if (key !== knobsShown) {
+    knobsShown = key;
+    $('knob-from').querySelector('.lamp').classList.toggle('bad', !on);
+    text($('knob-from').querySelector('b'), on ? state.usb.name : 'No keyboard connected');
+    $('knob-profile').replaceChildren(...midi.profiles.filter((p) => p.here).map((p) => el('option', { value: p.id }, p.name)));
+    $('knob-profile').value = activeProfile()?.id;
+    const held = $('knob-list').contains(document.activeElement) && document.activeElement.getAttribute('aria-label');
+    $('knob-list').replaceChildren(...sortedMaps().map(knobRow));
+    if (held) ($$('#knob-list button').find((b) => b.getAttribute('aria-label') === held) || $('tab-key-knobs')).focus();
+    $('knob-none').hidden = midi.maps.length > 0;
+  }
+  for (const row of $('knob-list').children) {
+    const m = midi.maps[row.dataset.index];
+    const [words, level] = nowOf(m);
+    const seen = lastIn.get(sourceKey(m));
+    text(row.querySelector('.at'), words);
+    row.querySelector('.level i').style.width = clamp(level, 0, 1) * 100 + '%';
+    row.classList.toggle('press', !words);
+    row.classList.toggle('moved', !!seen && performance.now() - seen.when < MOVED);
   }
 }
 
-function setLearnMode(on) {
-  if (chosen) act('/api/midi', { do: 'cancel' });
-  learnMode = on;
-  chosen = null;
-  learnedText = '';
-  releaseAll();
-  document.body.classList.toggle('learning', on);
-  $('learn-bar').hidden = !on;
-  $('learn-only').hidden = true;
-  for (const b of $$('.learn-key')) b.setAttribute('aria-pressed', on);
-  for (const box of $$('.chosen')) box.classList.remove('chosen');
-  if (on) showLearning();
+function knobRow({ m, i }) {
+  const name = targetText(m);
+  const change = el('button', { className: 'mini', 'aria-label': 'Change ' + sourceText(m) + ', ' + name, title: 'Change' }, knob());
+  const there = !!controlOf(m);
+  const row = el('li', { data: { index: i, key: sourceKey(m) + ' ' + name } },
+    el('button', { className: 'go', disabled: !there, title: there ? 'Show it on the page' : 'It has no control on the page', onclick: () => lightUp(m) },
+      el('span', { className: 'tie', title: sourceText(m) }, sourceMark(m)), el('b', {}, name), el('span', { className: 'at' }),
+      el('span', { className: 'level' }, el('i'))),
+    change,
+    el('button', { className: 'mini', 'aria-label': 'Remove ' + sourceText(m) + ', ' + name, title: 'Remove', onclick: () => removeMap(i) }, '\u00d7'));
+  change.addEventListener('click', () => openMapper(
+    (now) => [...$('knob-list').children].find((r) => r.dataset.key === sourceKey(now.from) + ' ' + name), change,
+    { target: m.target, name: m.name, part: m.part, sound: m.sound ?? -1 }, m));
+  marks.set(row, change);
+  return row;
 }
 
-function buildLearning() {
-  for (const b of $$('.learn-key')) b.addEventListener('click', () => setLearnMode(!learnMode));
-  $('learn-done').addEventListener('click', () => setLearnMode(false));
-  $('learn-remove').addEventListener('click', async () => {
-    if (!chosen) return;
-    const t = targetText(mapTarget(chosen));
-    const list = mapsOf(chosen).map((m) => midi.maps.indexOf(m)).sort((a, b) => b - a);
-    act('/api/midi', { do: 'cancel' });
-    chosen = null;
-    for (const i of list) {
-      const serial = midi.serial;
-      if (!await removeMap(i)) break;
-      for (let n = 0; n < 50 && midi.serial === serial; n++) await new Promise((r) => setTimeout(r, 20));
-    }
-    learnedText = t + ' is no longer moved by a knob.';
-    showLearning();
-  });
-  const catchIt = (e) => {
-    if (!learnMode || e.target.closest?.('.info')) return;
-    const box = e.target.closest?.('[data-map]');
-    if (!box) return;
-    if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') {
-      // Arrow keys move a slider, and letters change a list
-      if (/^(Arrow|Page|Home$|End$|.$)/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) e.preventDefault();
-      return;
-    }
-    e.preventDefault();
-    e.stopPropagation();
-    chooseToLearn(box);
-  };
-  document.addEventListener('click', catchIt, true);
-  document.addEventListener('keydown', catchIt, true);
-  addEventListener('keydown', (e) => { if (learnMode && e.key === 'Escape') setLearnMode(false); });
+// The control that a map moves, outside the panel, whichever part is on the screen
+const controlOf = (m) => $$('[data-map]').find((b) => !b.closest('#browse-box') && sameTarget(m, { ...mapTarget(b), part: m.part }));
+
+async function lightUp(m) {
+  if (multi() && targetOf(m).part && part !== m.part) choosePart(m.part);
+  const box = controlOf(m);
+  const screen = box?.closest('.screen');
+  if (screen?.hidden) {
+    location.hash = '#' + screen.id.replace('-screen', '');
+    await new Promise((r) => addEventListener('hashchange', r, { once: true }));
+  }
+  if (!box) return;
+  box.closest('details')?.setAttribute('open', '');
+  box.scrollIntoView({ block: 'center' });
+  box.classList.add('found');
+  setTimeout(() => box.classList.remove('found'), 2500);
 }
 
 function describe(status, a, b) {
@@ -2142,6 +2448,12 @@ function received(source, status, a, b) {
     keyOf.get(a)?.classList.toggle('down', (status & 0x10) !== 0 && b > 0);
   }
   if (source !== 0) return;
+  cameIn(status, a, b);
+  const kind = status & 0xf0;
+  if (mapper?.step === 'wait' && kind !== 0x80 && (kind !== 0x90 || b)) {
+    mapper.came = kind === 0xb0 && ![1, 7, 64].includes(a) ? 'Knob ' + a + ' at ' + b : describe(status, a, b);
+    drawMapper();
+  }
   const list = $('monitor');
   list.prepend(el('li', {}, el('span', {}, describe(status, a, b)), el('span', {}, 'Channel ' + ((status & 15) + 1))));
   while (list.children.length > 100) list.lastChild.remove();
@@ -2164,7 +2476,7 @@ function buildMidi() {
     $('profile-file').value = '';
   });
   $('map-add').addEventListener('click', () => editMap(-1));
-  buildLearning();
+  buildMapper();
 }
 
 // Wi-Fi, module and firmware --------------------------------------------
@@ -2358,6 +2670,8 @@ function showScreen() {
     drawEditor();
   }
   if (name === 'settings') showNetworks();
+  placeMapper();
+  knobsSoon();
   registersAt++;
   scrollTo(0, 0);
 }

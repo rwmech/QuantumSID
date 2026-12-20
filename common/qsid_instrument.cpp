@@ -71,9 +71,9 @@ constexpr uint16_t kDecayMs[16] = {6,   24,  48,   72,   114,  168,  204,   240,
    FIELD_U8, CTRL_SELECT, 0, 0, 8},                                         \
   {"osc" #n "_pulse_width", "Pulse width", title, "", nullptr,              \
    OSC_AT(n, pulse_width), FIELD_U16, CTRL_SLIDER, 0, 0, 4095},             \
-  {"osc" #n "_pwm_depth", "Pulse width sweep depth", title, "%", nullptr,   \
+  {"osc" #n "_pwm_depth", "Width sweep depth", title, "%", nullptr,         \
    OSC_AT(n, pwm_depth), FIELD_U8, CTRL_SLIDER, 0, 0, 100},                 \
-  {"osc" #n "_pwm_rate", "Pulse width sweep rate", title, "Hz", nullptr,    \
+  {"osc" #n "_pwm_rate", "Width sweep rate", title, "Hz", nullptr,          \
    OSC_AT(n, pwm_rate), FIELD_U8, CTRL_SLIDER, 1, 0, 200},                  \
   {"osc" #n "_attack", "Attack", title, "", kAttackNames, OSC_AT(n, attack), \
    FIELD_U8, CTRL_SLIDER, 0, 0, 15},                                        \
@@ -128,13 +128,13 @@ constexpr Field kInstrumentFields[] = {
      AT(filter_lfo_depth), FIELD_U8, CTRL_SLIDER, 0, 0, 100},
     {"filter_lfo_rate", "Sweep rate", "Filter", "Hz", nullptr,
      AT(filter_lfo_rate), FIELD_U8, CTRL_SLIDER, 1, 0, 200},
-    {"key_track", "Follow the keyboard", "Filter", "%", nullptr, AT(key_track),
+    {"key_track", "Follow the keys", "Filter", "%", nullptr, AT(key_track),
      FIELD_U8, CTRL_SLIDER, 0, 0, 100},
-    {"velocity_loudness", "Softer keys are quieter", "Playing hard or soft", "%",
+    {"velocity_loudness", "Loudness", "Playing hard or soft", "%",
      nullptr, AT(velocity_loudness), FIELD_U8, CTRL_SLIDER, 0, 0, 100},
-    {"velocity_brightness", "Softer keys are darker", "Playing hard or soft",
+    {"velocity_brightness", "Brightness", "Playing hard or soft",
      "%", nullptr, AT(velocity_brightness), FIELD_U8, CTRL_SLIDER, 0, 0, 100},
-    {"vibrato_depth", "Vibrato depth", "Vibrato and glide", "cents", nullptr,
+    {"vibrato_depth", "Vibrato", "Vibrato and glide", "cents", nullptr,
      AT(vibrato_depth), FIELD_U8, CTRL_SLIDER, 0, 0, 100},
     {"vibrato_rate", "Vibrato rate", "Vibrato and glide", "Hz", nullptr,
      AT(vibrato_rate), FIELD_U8, CTRL_SLIDER, 1, 0, 200},

@@ -19,7 +19,7 @@ Part of `host/esp32-web/`. Passes its PC tests, not yet tried with a real keyboa
 
 - Sources: controllers, keys and pads, aftertouch, pitch bend, mod wheel.
 - Targets: every sound setting of each part, output volume, chip model, 6581 filter curve, transpose, octave up and down, preset next, previous or a fixed one, part on and off, and the player: play, pause, stop, next, previous, next song.
-- Learn from where the control is: pick Learn on any slider or button on the page, then move the knob. The MIDI page lists all mappings and can edit them.
+- Map from where the control is: click the knob icon beside any slider or button on the page, then move the knob. The Knobs tab and the MIDI page list all mappings and can edit them. Until 2026-12-19 there was a Learn mode for the whole page instead.
 - Each mapping has a lowest and highest value, and can run backwards. Buttons are press or toggle. A knob takes over only once it passes the current value, so a sound does not jump when a preset changes.
 - Mappings belong to a keyboard profile. A profile is found again by USB vendor and product number, and loads when that keyboard is plugged in. Name, duplicate, reset, export and import as a file. An unknown keyboard starts with the standard profile.
 - The goal in the owner's words: any MIDI keyboard becomes a SID synth. Plug it in and play, with no page open. The profile also keeps the sounds and the key split last used with that keyboard.
@@ -37,6 +37,7 @@ Passes its PC tests, not yet tried on the boards.
 - Eight poly synths, 112 factory sounds in all.
 - Help behind an i in a circle, and a line about what every built-in sound is like.
 - The list folds away as a whole, with a key on the page or B on the computer keyboard. The live view with the filter takes its room, and the page remembers it (2026-12-19).
+- The list is one tab of a panel now, and Knobs another: everything the keyboard does, with its value, lit while it moves (2026-12-19).
 
 Ideas from this job, not asked for yet:
 
@@ -58,10 +59,14 @@ Done 2026-12-19:
 - The serial link works in both directions. ESP32 to Zero: 150 frames without an error.
 - The ESP32 starts its own network and has its tune storage ready.
 - Startup volume raised from 96 to 180, because 96 was very quiet.
+- The web page is in use. 24 tunes uploaded from it, kept through two firmware updates over USB, and they play.
+- The 8 poly synths with chords of 3 notes: 27 to 31% load on average, 36% at worst, on the 8580 and the 6581, no underruns.
+- Demos of sounds, started through the web requests, play, stop and leave the owner's setup as it was.
+- The hotspot is open and answers the test addresses of Android, Apple and Windows as designed, asked with curl. A PC on it with one adapter keeps its internet on another.
 
 Still to do, in this order:
 
-- The web page and joining a Wi-Fi network, then a tune sent from the page.
+- Joining a Wi-Fi network from the page.
 - A MIDI keyboard.
 - Filter sweeps by ear, on the 8580 and the 6581.
 - Crash handling, the load of Reed Organ with three notes, and the demo timed over a full minute.

@@ -16,11 +16,13 @@ Goals, in priority order:
 
 - First step is the test module: RP2350-Zero, MAX98357A breakout and an ESP32-S3 as host, joined by jumper wires without a breadboard (hardware/test_module/README.md).
 - The full device is not carved out yet. The v0.1 board in `hardware/` is a draft starting point, generated and checked but not routed or fabricated; expect it to change after the test module.
-- Code for the first build is written: engine, RP2350 firmware, ESP32-S3 web player with USB MIDI, learned mappings and a profile per keyboard. It builds and passes its PC tests.
-- First run on real boards 2026-12-19 (Zero image bcca9d9, ESP32 image cd0f7f4). The owner heard the test tone and the demo tune. Demo on the 8580 for about 20 s: 31% load on average, 54% at worst, no underruns at 150 MHz. All numbers: firmware/README.md, "Measured on a board".
+- Code for the first build is written: engine, RP2350 firmware, ESP32-S3 web player with USB MIDI, mapped knobs and a profile per keyboard. It builds and passes its PC tests.
+- First run on real boards 2026-12-19. Running on them now: Zero acdf190, ESP32 1cc788a. The owner heard the test tone and the demo tune. Demo on the 8580 for about 20 s: 31% load on average, 54% at worst, no underruns at 150 MHz. All numbers: firmware/README.md, "Measured on a board".
 - The serial link works both ways: 150 frames from the ESP32 without an error, and the ESP32 log says "module firmware 0.1.0, protocol 1".
-- ESP32 boot log: 7168 KB PSRAM, hotspot up with DHCP on 192.168.4.1, storage 172 of 12160 KB used, 0 tunes.
-- Not tested on hardware: the web page (nobody has opened it yet), joining a Wi-Fi network, a MIDI keyboard, a tune sent by the host, filter sweeps by ear, the 6581, crash handling, Reed Organ load, the demo timed over a full minute.
+- The web page is in use by the owner: 24 tunes uploaded from it, kept through two firmware updates over USB, and tunes sent by the host play.
+- The 8 poly synths with 3-note chords: 27 to 31% load on average, 36% at worst, on 8580 and 6581, no underruns. Demos started through the web requests work, stop and leave the owner's setup as it was.
+- The hotspot is open and answers the test addresses of Android, Apple and Windows as designed (asked with curl). A PC on it with one adapter keeps its internet on another.
+- Not tested on hardware: joining a Wi-Fi network from the page, a MIDI keyboard, filter sweeps by ear, crash handling, Reed Organ load, the demo timed over a full minute.
 - The Wi-Fi setup portal is built and passes its PC tests, not tried with real phones.
 - Next: the rest of the bring-up, and the portal on real phones, both in docs/plan.md. The steps for the bench are in firmware/README.md under "Flash and first sound".
 - Protocol 1, the spec for both sides: docs/protocol.md. Done and queued work: docs/plan.md. How the parts fit: docs/architecture.md.
@@ -79,6 +81,8 @@ Only after these does the full device design get carved out.
 - 2026-12-19: The hotspot's DNS answers only the board's own names and a sourced list of names that devices test a network with. The rest is refused, so that a PC with the internet on another adapter keeps its real addresses. List and sources in host/esp32-web/README.md.
 - 2026-12-19: A home Wi-Fi that was away is tried every minute with nobody on the hotspot, and every 5 minutes with devices on it but no page open.
 - 2026-12-19: Firmware can be installed from that network too, for now. The risk: it also comes back when the home Wi-Fi drops, so anyone in range can then install firmware, and that firmware could read the saved Wi-Fi password.
+- 2026-12-19: A small knob icon beside every control that can be mapped replaces the Learn knobs mode. It opens a window next to the control: turn a knob and it is mapped, with From, To, Backwards, Do not jump, Remove and Use another knob. Mapped controls show the name of their knob.
+- 2026-12-19: The panel beside the sound gets tabs: Sounds, Filter, Stats, Knobs. It folds as a whole, and the browser remembers the tab.
 
 ## Hardware v0.1 draft board (see hardware/README.md)
 

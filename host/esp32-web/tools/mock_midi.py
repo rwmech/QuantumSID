@@ -460,7 +460,8 @@ class Midi:
                 return NONSENSE
             self.learning, self.candidate, self.learner = m, None, body.get("page")
         elif what == "cancel":
-            self.learning = None
+            if body.get("page") in (None, self.learner):
+                self.learning = None
         elif what == "panic":
             self.board.notes.clear()
         elif what == "add" or what == "edit":

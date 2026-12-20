@@ -2,7 +2,7 @@
 
 A low-cost sound module with the sound of the Commodore 64. It emulates the C64's SID chip, plays .sid tunes by itself, and turns a MIDI keyboard into a SID synth. Any board with a serial port can drive it. An ESP32-S3 with a web page is included as a ready-made host.
 
-Status, 2026-12-19: the firmware for both boards builds and passes its tests on a PC. On real boards the module has played its demo tune, and the ESP32 starts, opens its own network and talks to the module. The web page, a MIDI keyboard and .sid files sent by the host have not been tested on them yet. If you build one now, you are among the first, so expect to find faults.
+Status, 2026-12-19: the firmware for both boards builds and passes its tests on a PC. On real boards the module plays its demo tune and .sid files that the ESP32 sends it, and the web page is in use. A MIDI keyboard, and a phone that opens the setup page by itself, have not been tested on them yet. If you build one now, you are among the first, so expect to find faults.
 
 ![The web page of the ESP32-S3: three voices on scopes, the filter curve, a list of tunes and the player keys](docs/web-player.png)
 
@@ -45,7 +45,7 @@ The web player (ESP32-S3):
 - Keeps your .sid files, up to 2000 of them, and sends the one you play to the module over the serial link.
 - Has a player, a list of sounds with a search and a demo of each, a sound editor, MIDI setup and a live view of the three voices.
 - Reads a USB MIDI keyboard. A key stops a playing tune and plays the sound you picked.
-- Learns knobs, buttons, pads and aftertouch: choose a control on the page, then move the knob. Each keyboard has its own profile, which comes back when you plug it in.
+- Takes knobs, buttons, pads and aftertouch: click the small knob beside any control on the page, then turn yours. Each keyboard has its own profile, which comes back when you plug it in.
 
 Anyone on your network can open the web page and install new firmware through it. There is no login and no password. Do not forward it to the internet. The web player's own network, which it uses for setup and when yours is gone, is open too: [what that means](host/esp32-web/README.md#what-an-open-network-means).
 

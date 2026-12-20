@@ -20,7 +20,6 @@
 const HELP = {
   // Near the top of Sounds
   'setups': ['What the keyboard plays', 'One sound uses all 3 voices of the chip. Split by key puts another sound on the low, the middle and the high keys. By MIDI channel gives each sound a channel of its own, for a sequencer or for pads. With three sounds each plays one note at a time.'],
-  'learn': ['Learn knobs', 'Lets a knob, slider, button or pad of your MIDI keyboard move things on this page. The result is kept for that keyboard.', 'Press it, click Cutoff, then turn a knob.'],
   'save': ['Save, Save as and Duplicate', 'Save puts your changes into the sound that is loaded. A built-in sound cannot change, so Save asks for a name and makes one of your own. Save as and Duplicate always make a new one from what you hear now and leave the old one alone. Duplicate only suggests the name.'],
   'mode': ['Voices in each note', 'The SID has 3 voices to share out. With 1 in each note you can play chords of 3 notes. With 2 or 3, oscillators 2 and 3 join in for a fuller tone, but then you play one note at a time.', 'Hold one key and switch between 1 and 3.'],
   'voices': ['Voices this sound may take', 'Fewer than 3 means fewer notes at once, or a thinner tone. Set it to 1 to hear what a sound will be like as one of three sounds, where each has a single voice.'],
@@ -45,11 +44,11 @@ const HELP = {
   'resonance': ['Resonance', 'Lifts what lies right at the cutoff. Low is smooth. High whistles and squelches when the cutoff moves.', 'Set 13, then sweep the cutoff.'],
   'filter_amount': ['Filter envelope', 'How far each note moves the cutoff by itself. Above 0 the note opens bright and then closes, below 0 it dips dark first. The four envelope settings below shape that move over time.', '800, with a decay of 300 ms, for a pluck or a squelchy bass.'],
   'filter_lfo_depth': ['Filter sweep', 'Moves the cutoff up and down for as long as a note sounds. Slow is a drifting pad, fast is a wobble. The rate is how fast.', '38% at 3 Hz on a low note.'],
-  'key_track': ['Follow the keyboard', 'Opens the filter for high keys and closes it for low ones, so a sound keeps its colour all over the keyboard. At 0, high notes are duller than low ones with a low pass.'],
+  'key_track': ['Follow the keys', 'Opens the filter for high keys and closes it for low ones, so a sound keeps its colour all over the keyboard. At 0, high notes are duller than low ones with a low pass.'],
 
   // The rest of the editor
-  'velocity_loudness': ['Softer keys are quieter', 'At 0 every key is equally loud, like on a C64. The higher it is, the quieter a soft key gets. The keys on this page always play at the same strength, so try it on a MIDI keyboard.', '60 to 70% for piano and guitar, around 40% for strings and winds.'],
-  'velocity_brightness': ['Softer keys are darker', 'A soft key lowers the cutoff, at 100% by up to three octaves, as a real piano is darker when you play softly. With high pass a soft key sounds fuller instead. Only heard in sounds that go through the filter.'],
+  'velocity_loudness': ['Loudness: softer keys are quieter', 'At 0 every key is equally loud, like on a C64. The higher it is, the quieter a soft key gets. The keys on this page always play at the same strength, so try it on a MIDI keyboard.', '60 to 70% for piano and guitar, around 40% for strings and winds.'],
+  'velocity_brightness': ['Brightness: softer keys are darker', 'A soft key lowers the cutoff, at 100% by up to three octaves, as a real piano is darker when you play softly. With high pass a soft key sounds fuller instead. Only heard in sounds that go through the filter.'],
   'vibrato_depth': ['Vibrato', 'Wobbles the pitch, as singers and violinists do. 100 cents is one semitone. With a delay, the note starts straight and wobbles later.', '15 cents at 5.5 Hz after 0.3 s.'],
   'glide': ['Glide', 'Slides from one note to the next. A sound that plays one note at a time slides only while the keys overlap. One that plays chords slides every time.', '0.08 s for a lead or a bass.'],
   'arp_pattern': ['Arpeggio', 'One key plays the notes of a chord one after the other. Fast, they melt together. C64 tunes got whole chords out of one voice this way.', 'Speed 50 for a chord, 8 to hear every note.'],

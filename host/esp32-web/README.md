@@ -4,7 +4,7 @@ Firmware for an ESP32-S3 N16R8 board (16 MB flash, 8 MB octal PSRAM) wired to th
 
 Copyright (C) 2026 Robert Mech. Licensed GPL-3.0-or-later, see `../../LICENSE`.
 
-Status: builds without warnings, page tested against a made-up board on a PC. On a real board (2026-12-19) it starts, opens its own network, has its tune storage ready and talks to the module. Not tested there yet: the page and whether it opens by itself, joining your Wi-Fi, a keyboard, and sending a tune.
+Status: builds without warnings, page tested against a made-up board on a PC. On a real board (2026-12-19) the page is in use, 24 tunes were uploaded from it, they play on the module and were still there after two firmware updates over USB. Not tested there yet: a phone that opens the page by itself, joining your Wi-Fi, and a keyboard.
 
 ## Wiring
 
@@ -43,6 +43,8 @@ pio device monitor --port PORT
 - Needs PlatformIO with platform espressif32 6.10.0 (ESP-IDF 5.4.0). The first build on a new PC lets PlatformIO fetch that platform. The build script itself downloads nothing: ESP-IDF's component manager and pip's index are switched off, so a missing part is an error and not a surprise.
 - On Windows set `PYTHONUTF8=1` and `PYTHONIOENCODING=utf-8` first, or ESP-IDF's scripts can stop on a character the console does not know.
 - `pio run -v` fails while it prints its last command. That is PlatformIO's SCons, the plain build is fine.
+- The compiler now and then crashes on a file that is fine: "internal compiler error: Segmentation fault", seen in ESP-IDF's `esp_lcd_panel_rgb.c`. Run the build again, it goes on where it stopped.
+- Two builds of the same source can differ byte by byte, because the files are linked in another order. Compared on 2026-12-19: same size, the same 8434 symbols, 141 inputs in another order. So compare sizes and symbols, not files.
 
 Later updates do not need the cable. In the page open Settings, Install an update, and choose `.pio/build/esp32s3/firmware.bin`. The board checks that the file is meant for it, installs it beside the running one and restarts. The new one is kept once it has run for 30 seconds and its page can be reached over Wi-Fi. Until then every restart brings the old one back.
 
@@ -89,7 +91,7 @@ Not tried with real phones yet. If a step goes differently on yours, that is wor
 ## Sounds
 
 - The list shows every sound before you load it: its name, what it is like, which keys suit it, and whether it plays chords (3 notes) or one note with 2 or 3 voices. Your own sounds come first. Search by any of these words, and narrow it down to a kind, to chords or to one note. The keys beside the name, previous and next, go through what is left.
-- The list goes away with Close the list and comes back with Browse sounds, at every width, or with B on your computer keyboard. With it away the live scopes are larger, the filter joins them as a fourth, and the name with previous and next stays on top while you scroll. On a phone only the list goes. Nothing you hold or hear stops. Your browser remembers it, for wide and for narrow windows apart.
+- The list is in a panel with tabs: Sounds, and Knobs for what your keyboard's knobs do. The panel goes away with Close the panel and comes back with Open the panel, at every width, or with B on your computer keyboard. With it away the live scopes are larger, the filter joins them as a fourth, and the name with previous and next stays on top while you scroll. On a phone only the panel goes. Nothing you hold or hear stops, not with another tab either. Your browser remembers the tab, and whether the panel is open, for wide and for narrow windows apart.
 - The small play key on a row plays a short phrase with that sound. Your own sound and its unsaved changes stay as they are. It ends by itself, with a second press, with a key on any keyboard, with a tune, or when the page that started it closes.
 - A SID has 3 voices. A sound with 1 voice in each note plays up to 3 notes, one with 2 or 3 voices in each note sounds fuller and plays one. With three sounds at once each has one voice and so one note. The page says which it is and why.
 - The scopes at the top are live. The pictures under each oscillator and the filter are drawn from the settings and stand still.
@@ -111,15 +113,18 @@ Plug it in and play, the page does not have to be open. Out of the box the pitch
 
 To give a knob, slider, button or pad another job:
 
-- Press Learn knobs, under Sounds or MIDI. Everything on the page that can be learned is outlined, on every screen.
-- Click or tap what you want to change, then turn the knob or press the button. For aftertouch, press a key and lean on it.
-- Choose the next thing, or press Done. A small mark next to a control shows what drives it, such as Knob 21.
-- One knob can do up to 8 things: choose the next one and turn the same knob. Only this one takes the others off it.
-- Learning ends when you close the page or unplug the keyboard. Arrow keys and letters do not move the outlined controls while it is on.
+- Click the small knob beside any control, on every page. A window opens next to it.
+- Turn the knob or press the button. For aftertouch, press a key and lean on it. That is all, the control follows it from then on.
+- In the same window you can set the lowest and highest value, turn it backwards, choose whether the sound may jump when you first touch the knob, take another knob, or remove it.
+- The control then shows the name of its knob, lit: C21 is controller 21, A2 a pad or key by its note, Touch is aftertouch, Bend the pitch bend wheel. Point at it for the full name, click it to change it. A dashed mark waits until you turn the knob past the value that is set now.
+- One knob can do up to 8 things. If it already does something, the window says what. Keep both, or choose Only this one to take the others off it.
+- Escape or Cancel ends the waiting, and so does closing the page. After a minute it ends by itself.
 
-Under MIDI is the list of all of them, up to 64. Change sets the lowest and highest value, the direction, and for a button whether it switches or works only while held. The list marks a knob that waits: after a change of sound a knob does nothing until it passes the value that is set now, so nothing jumps. You can turn the waiting off for each knob.
+The Knobs tab of the panel under Sounds lists everything your keyboard does, with the value each one has now. A row lights up when you move its knob, so that is also the way to find out which knob is which. Click a row to see the control it moves. The wheel, the pedal and the pressure have no control on the page, so they are changed there.
 
-When every part has its own MIDI channel, a knob or pedal works on the part that plays on its channel. Pads often send on a channel of their own, such as 10. A control learned on a channel that no part plays on works on all parts. A part that is switched on takes over where the wheel, the pedal and the pressure are at that moment.
+Under MIDI is the same list, up to 64 of them, with everything that can be set by hand: the channel, and for a button whether it switches or works only while held. The list marks a knob that waits: after a change of sound a knob does nothing until it passes the value that is set now, so nothing jumps. You can turn the waiting off for each knob.
+
+When every part has its own MIDI channel, a knob or pedal works on the part that plays on its channel. Pads often send on a channel of their own, such as 10. A control mapped on a channel that no part plays on works on all parts. A part that is switched on takes over where the wheel, the pedal and the pressure are at that moment.
 
 Aftertouch and the modulation wheel add to a setting and take it back when you let go. They never change the sound you save.
 
@@ -147,18 +152,19 @@ Many keyboards have no aftertouch. Watch Incoming while you lean on a key: if no
 
 ## Working on the page
 
-`web/` holds four files: `index.html`, `app.css`, `app.js` and `help.js`. The build packs them into the firmware, 58 KB in all.
+`web/` holds four files: `index.html`, `app.css`, `app.js` and `help.js`. The build packs them into the firmware, 63 KB in all.
 
 ```
 python tools/mock_server.py
 ```
 
 - Then open `http://localhost:8080`. It behaves like a board with made-up tunes and the real sounds and settings from `common/`.
-- `/?find=pad,chords` opens the page with the list filtered, `/?chord=48,55,60` with keys held, `/?help=cutoff` with a help text open, `/?fold` without the list.
+- `/?find=pad,chords` opens the page with the list filtered, `/?chord=48,55,60` with keys held, `/?help=cutoff` with a help text open, `/?fold` without the panel, `/?tab=knobs#sounds` with another tab. `/?map=field%20cutoff&turn=b0,22,60#sounds` clicks the knob beside Cutoff and turns one, which shows the window for it.
 - `--no-module`, `--sound-off`, `--no-keyboard`, `--empty`, `--setup split` and `--sounds 125` show the other states. `--first-start` shows the first Wi-Fi setup and `--wifi-away` the page while your Wi-Fi is gone. `--no-live` refuses live connections. `--common` takes the sounds and the field table of another checkout.
 - The made-up keyboard has knobs, pads and aftertouch. `/__midi?b0,74,64` sends a message as if it had, `/__plug?2` swaps it for another one, `/__refuse?1` makes the module refuse sounds, `/__full?1` fills the storage.
-- `http://localhost:8080/?test` clicks through the page and lists what passed. Restart the server before every run: the test changes its data. With `--first-start` or `--wifi-away` it runs the checks for those instead.
-- The field table in `common/` builds the sound editor. A new setting there shows up by itself.
+- `http://localhost:8080/?test` clicks through the page and lists what passed. Restart the server before every run: the test changes its data. Run it at 1280 and 820 wide, and once with a coarse pointer, which checks the size of everything a finger has to hit. Chromium takes `--blink-settings=primaryPointerType=2,availablePointerTypes=2` for that. With `--first-start` or `--wifi-away` it runs the checks for those instead.
+- The field table in `common/` builds the sound editor. A new setting there shows up by itself, with its map icon.
+- `data-map="target"` on an element is all it takes to give it a map icon, see `addMark` in `app.js`. The page test fails if a target of the board has none. Six have none on purpose, because they have no control on the page: the wheel, the bend, the pedal, the keyboard volume, brightness and resonance.
 - `help.js` holds all help texts and a line for each built-in sound, and nothing else. Its head says how to write them. A setting or a sound without one fails `tests/help_test.cpp`. To put help anywhere, add `<button class="info" data-help="name"></button>` and a text with that name.
 - Everything must come from the board. The page has to work on the hotspot, without internet.
 - The pixel icons are drawn on a grid of 12 by 9.
@@ -173,7 +179,7 @@ python tests/run.py --bugs
 
 - They cover the help texts, the demos, the DNS answers, the choice who gets the portal page, when a home network that was away is tried again, what each knob does, profiles and the files people import, the note handling, the timing of the serial link and of slow requests, when an update is kept, and the order of the tune list.
 - There are two programs. `board_test.cpp` runs the real MIDI, sound, profile, library and storage code together, with files in memory and a stand-in for the module. One of its tests does 300,000 random things, from turning a knob to another profile, and works out by itself what the module should have after each. It also fails if the volume goes up by itself, above all while something still rings, or if the module is silent though no control was left at 0. `tests/stub/` holds what it needs of ESP-IDF.
-- They do not cover `web.cpp`, `usb_midi.cpp`, `link.cpp`, `player.cpp`, `settings.cpp`, `wifi.cpp` and `name_service.cpp`. So nothing checks that the web server passes on which page asked to learn, or that it tells `Proof` when an update is installed. The parts behind both are tested.
+- They do not cover `web.cpp`, `usb_midi.cpp`, `link.cpp`, `player.cpp`, `settings.cpp`, `wifi.cpp` and `name_service.cpp`. So nothing checks that the web server passes on which page asked for a knob, or that it tells `Proof` when an update is installed. The parts behind both are tested.
 - Needs a C++17 g++ on the path, or `--cxx`, and the cJSON that came with ESP-IDF.
 - `--bugs` plants one bug after another in a copy and checks that the right test goes red. A new test gets a bug there.
 
@@ -248,6 +254,9 @@ What this means for a Windows PC with the internet on another adapter:
 - A demo runs in the sound task, never in a request. A press within 150 ms of the last one waits, and whatever stops a demo takes the waiting one back too. However fast somebody presses the demo keys, the serial link sees at most one change of all parts in that time.
 - A fader that moved just before a sound is loaded was sent after it, 30 ms late, and changed the new sound. Everything that waits is now sent first. It goes over the live connection and the request over another one, so it arrives first in practice, but nothing guarantees it.
 - Help for something inside a `label` cannot sit in the label, or a press on the i works the control as well. `named` in `app.js` puts the two next to each other.
+- A page that closes the window for a knob tells the board to stop waiting. That can arrive after another page has asked for a knob of its own, so the board takes it only from the page it is waiting for.
+- A button cannot hold another button, so a map icon next to a play key or the like shares a frame with it. Inside a `label` it would work the control as well, as with the i above.
+- While the window waits, the first knob that moves is taken. The board maps it and then says what else it moves. Asking first would mean turning the knob twice.
 - HELLO is answered even when the module has its sound off. Only STATUS tells, with result 7.
 
 ## Files
@@ -258,7 +267,7 @@ What this means for a Windows PC with the internet on another adapter:
 | `main/link.cpp` | serial link to the module |
 | `main/usb_midi.cpp` | USB host for the keyboard |
 | `main/midi.cpp` | where notes and knobs go |
-| `main/mapping.cpp` | what a knob, pad or aftertouch does, and learning |
+| `main/mapping.cpp` | what a knob, pad or aftertouch does, and waiting for one |
 | `main/profile.cpp`, `main/profiles.cpp` | a profile for each keyboard: its checks, and where it is kept |
 | `main/sound.cpp` | sounds, parts and what the module has of them |
 | `main/demo.cpp` | the phrase that shows what a sound is like |

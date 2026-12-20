@@ -35,6 +35,7 @@
   <symbol id="i-chip" viewBox="0 0 12 9"><path d="M2 1h1v1h-1zM4 1h1v1h-1zM7 1h1v1h-1zM9 1h1v1h-1zM1 2h10v1h-10zM1 3h2v2h-2zM10 3h1v3h-1zM1 5h1v1h-1zM1 6h10v1h-10zM2 7h1v1h-1zM4 7h1v1h-1zM7 7h1v1h-1zM9 7h1v1h-1z"/></symbol>
   <symbol id="i-cartridge" viewBox="0 0 12 9"><path d="M1 0h10v1h-10zM1 1h1v3h-1zM3 1h6v2h-6zM10 1h1v3h-1zM1 4h10v1h-10zM3 5h1v2h-1zM8 5h1v2h-1zM5 6h2v1h-2zM3 7h6v1h-6z"/></symbol>
   <symbol id="i-aerial" viewBox="0 0 12 9"><path d="M1 0h1v1h-1zM10 0h1v1h-1zM0 1h1v3h-1zM3 1h1v1h-1zM8 1h1v1h-1zM11 1h1v3h-1zM2 2h1v1h-1zM5 2h2v5h-2zM9 2h1v1h-1zM3 3h1v1h-1zM8 3h1v1h-1zM1 4h1v1h-1zM10 4h1v1h-1zM4 7h4v1h-4z"/></symbol>
+  <symbol id="i-knob" viewBox="0 0 14 14"><path d="M3.1 12A5.8 5.8 0 1 1 10.9 12" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M6.4 8.4L10 4.2" fill="none" stroke="currentColor" stroke-width="2.2"/></symbol>
   <symbol id="i-ready" viewBox="0 0 32 7"><path d="M0 0h4v1h-4zM6 0h5v1h-5zM13 0h3v1h-3zM18 0h4v1h-4zM24 0h1v2h-1zM28 0h1v2h-1zM0 1h1v2h-1zM4 1h1v2h-1zM6 1h1v2h-1zM12 1h1v2h-1zM16 1h1v2h-1zM18 1h1v5h-1zM22 1h1v5h-1zM25 2h1v1h-1zM27 2h1v1h-1zM0 3h4v1h-4zM6 3h4v1h-4zM12 3h5v1h-5zM26 3h1v4h-1zM0 4h1v3h-1zM2 4h1v1h-1zM6 4h1v2h-1zM12 4h1v3h-1zM16 4h1v3h-1zM3 5h1v1h-1zM30 5h2v2h-2zM4 6h1v1h-1zM6 6h5v1h-5zM18 6h4v1h-4z"/></symbol>
 </svg>
 <svg class="splat" viewBox="0 0 800 800" aria-hidden="true">
@@ -66,13 +67,6 @@
 
 <p id="offline" class="notice" role="status" hidden>Lost the connection to the board. Trying again.</p>
 <p id="fallback" class="notice" hidden><span id="fallback-text"></span> <a href="#settings">Wi-Fi settings</a></p>
-
-<div id="learn-bar" hidden>
-  <p id="learn-text" role="status"></p>
-  <button class="key" id="learn-only" hidden>Only this one</button>
-  <button class="key" id="learn-remove" hidden>Remove</button>
-  <button class="key strong" id="learn-done">Done</button>
-</div>
 
 <main id="main" tabindex="-1">
 
@@ -167,21 +161,36 @@
 <!-- Sounds ------------------------------------------------------------ -->
 <section id="sounds-screen" class="screen" aria-labelledby="sounds-title" hidden>
 <div class="bench" id="bench">
-  <aside id="browser" aria-labelledby="browse-title">
-    <button class="key strong" id="browse" aria-expanded="true" aria-controls="browse-box" aria-keyshortcuts="B"><span id="browse-does">Close the list</span><kbd aria-hidden="true">B</kbd></button>
+  <aside id="browser" aria-label="Panel">
+    <button class="key strong" id="browse" aria-expanded="true" aria-controls="browse-box" aria-keyshortcuts="B"><span id="browse-does">Close the panel</span><kbd aria-hidden="true">B</kbd></button>
     <div id="browse-box">
-      <h2 id="browse-title">Choose a sound</h2>
-      <input type="search" id="find" placeholder="Search name or kind" aria-label="Search sounds" autocomplete="off">
-      <fieldset class="choice" id="find-notes">
-        <legend class="sr">Show sounds that play</legend>
-        <label><input type="radio" name="find-notes" value="all" checked><span>All</span></label>
-        <label><input type="radio" name="find-notes" value="chords"><span>Plays chords</span></label>
-        <label><input type="radio" name="find-notes" value="one"><span>One note</span></label>
-      </fieldset>
-      <details id="kinds"><summary>Kind: <b id="kind-now">all</b></summary><div id="kind-list" role="group" aria-label="Kind of sound"></div></details>
-      <p id="find-count" class="quiet" role="status"></p>
-      <ul id="sound-list"></ul>
-      <p id="find-none" hidden>No sound matches. <button class="key" id="find-clear">Show all sounds</button></p>
+      <div id="panel-tabs" role="tablist" aria-label="Panel">
+        <button role="tab" id="tab-key-sounds" aria-controls="tab-sounds">Sounds</button>
+        <button role="tab" id="tab-key-knobs" aria-controls="tab-knobs">Knobs</button>
+      </div>
+      <div class="tabpage" id="tab-sounds" role="tabpanel" aria-labelledby="tab-key-sounds">
+        <h2 id="browse-title">Choose a sound</h2>
+        <input type="search" id="find" placeholder="Search name or kind" aria-label="Search sounds" autocomplete="off">
+        <fieldset class="choice" id="find-notes">
+          <legend class="sr">Show sounds that play</legend>
+          <label><input type="radio" name="find-notes" value="all" checked><span>All</span></label>
+          <label><input type="radio" name="find-notes" value="chords"><span>Plays chords</span></label>
+          <label><input type="radio" name="find-notes" value="one"><span>One note</span></label>
+        </fieldset>
+        <details id="kinds"><summary>Kind: <b id="kind-now">all</b></summary><div id="kind-list" role="group" aria-label="Kind of sound"></div></details>
+        <p id="find-count" class="quiet" role="status"></p>
+        <ul id="sound-list"></ul>
+        <p id="find-none" hidden>No sound matches. <button class="key" id="find-clear">Show all sounds</button></p>
+      </div>
+      <div class="tabpage" id="tab-knobs" role="tabpanel" aria-labelledby="tab-key-knobs" hidden>
+        <p id="knob-from"><i class="lamp"></i><b></b><button class="info" data-help="maps"></button></p>
+        <div class="pair"><label for="knob-profile">Profile</label><select id="knob-profile"></select></div>
+        <ul id="knob-list"></ul>
+        <div id="knob-none">
+          <p>Nothing is set yet. Every control that a knob can move has this mark beside it: <svg class="knob" role="img" aria-label="a small knob"><use href="#i-knob"/></svg></p>
+          <p class="quiet">Click the mark, then turn a knob on your keyboard. That is all.</p>
+        </div>
+      </div>
     </div>
   </aside>
 
@@ -191,7 +200,7 @@
       <button class="key" id="preset-prev" aria-label="Previous sound" data-map="previoussound"><svg><use href="#i-prev"/></svg></button>
       <button class="key" id="preset-next" aria-label="Next sound" data-map="nextsound"><svg><use href="#i-next"/></svg></button>
       <div>
-        <h1 id="sounds-title"><span id="sound-name" data-map="sound">Sound</span></h1>
+        <div class="named" id="sound-head" data-map="sound"><h1 id="sounds-title"><span id="sound-name">Sound</span></h1></div>
         <p id="patch-state" class="quiet" role="status"></p>
         <p id="sound-about" hidden></p>
       </div>
@@ -222,7 +231,6 @@
       <label for="split-2">Part 2 from</label><select id="split-2"></select>
       <label for="split-3">Part 3 from</label><select id="split-3"></select>
     </div>
-    <span class="named learn-set"><button class="key learn-key" aria-pressed="false">Learn knobs</button><button class="info" data-help="learn"></button></span>
     <div id="part-tabs" role="tablist" aria-label="Part to edit" hidden></div>
   </div>
 
@@ -244,7 +252,7 @@
         <div class="pair" id="setup-transpose" hidden>
           <label for="part-transpose">Transpose</label><select id="part-transpose"></select>
         </div>
-        <label class="check" id="setup-on" data-map="part" hidden><input type="checkbox" id="part-on"><span>This part plays</span></label>
+        <div class="named" id="setup-on" data-map="part" hidden><label class="check"><input type="checkbox" id="part-on"><span>This part plays</span></label></div>
       </div>
       <button class="key" id="poly-chords" hidden></button>
     </div>
@@ -289,11 +297,10 @@
     <div>
       <div class="bar">
         <span class="named"><h2>Knobs, buttons and pads</h2><button class="info" data-help="maps"></button></span>
-        <button class="key strong learn-key" aria-pressed="false">Learn knobs</button>
         <button class="key" id="map-add">Add by hand</button>
       </div>
       <ul id="maps" class="rows"></ul>
-      <p id="maps-empty" class="quiet" hidden>Nothing is set. Press Learn knobs to begin.</p>
+      <p id="maps-empty" class="quiet" hidden>Nothing is set. Click the small knob beside any control, then turn a knob on your keyboard.</p>
     </div>
     <div>
       <h2>Playing</h2>
@@ -395,8 +402,8 @@
     <button class="key" id="shuffle" aria-pressed="false" aria-label="Shuffle"><svg><use href="#i-shuffle"/></svg></button>
     <button class="key" id="repeat" aria-label="Repeat: whole list"><svg><use href="#i-repeat"/></svg><span id="repeat-one" hidden>1</span></button>
   </div>
-  <label class="volume" data-map="volume"><svg aria-hidden="true"><use href="#i-sound"/></svg><span class="sr">Volume</span>
-    <input type="range" id="volume" min="0" max="255"></label>
+  <div class="volume" data-map="volume"><svg aria-hidden="true"><use href="#i-sound"/></svg><label class="sr" for="volume">Volume</label>
+    <input type="range" id="volume" min="0" max="255"></div>
 </footer>
 
 <div id="drop" hidden><p>Drop .sid files to add them</p></div>
@@ -413,6 +420,11 @@
     </div>
   </form>
 </dialog>
+<div id="mapper" role="dialog" aria-labelledby="mapper-title" tabindex="-1" hidden>
+  <div class="mapper-head"><b id="mapper-title"></b><button id="mapper-x" aria-label="Close">×</button></div>
+  <p id="mapper-said" class="sr" role="status"></p>
+  <div id="mapper-body"></div>
+</div>
 <div id="help" role="note" hidden><b></b><p></p><p class="try"></p></div>
 <p id="help-said" class="sr" role="status"></p>
 <p id="toast" role="status"></p>

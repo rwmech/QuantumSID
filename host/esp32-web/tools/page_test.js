@@ -150,8 +150,8 @@
     // The list of sounds may change, so no kind is named here
     const kind = presets.find((p) => p.group !== presets[0].group).group;
     const shows = (open) => listOpen() === open && $('browse-box').checkVisibility() === open && $('browse').getAttribute('aria-expanded') === String(open)
-      && $('browse-does').textContent === (open ? 'Close the list' : 'Browse sounds');
-    await test('the list of sounds is there where it has room', null, () => shows(innerWidth > 1080));
+      && $('browse-does').textContent === (open ? 'Close the panel' : 'Open the panel');
+    await test('the panel is there where it has room', null, () => shows(innerWidth > 1080));
     if (innerWidth <= 1080) await test('and one press away where not', () => $('browse').click(), () => shows(true));
     const tag = (name) => $$('#kind-list button').find((b) => b.dataset.kind === name);
     await test('every sound is in the list, with its notes and what it is like', null, () => same(shownSounds(), numbers(() => true))
@@ -194,8 +194,9 @@
       $('find').focus();
       typedIn('ArrowDown');
       typedIn('ArrowDown');
-    }, () => document.activeElement === soundRows.get(left[1]).pick && $$('#sound-list [tabindex="0"]').length === 2);
-    await test('right to the demo key and up again', () => {
+    }, () => document.activeElement === soundRows.get(left[1]).pick && $$('#sound-list [tabindex="0"]').length === 3);
+    await test('right to its icon', () => typedIn('ArrowRight'), () => document.activeElement === soundRows.get(left[1]).mark);
+    await test('and to the demo key and up again', () => {
       typedIn('ArrowRight');
       typedIn('ArrowUp');
     }, () => document.activeElement === soundRows.get(left[0]).demo);
@@ -284,6 +285,10 @@
       range.selectNodeContents(node);
       return range.getBoundingClientRect();
     };
+    await test('no name in the editor breaks into two lines', () => {
+      const broken = $$('#editor label').filter((l) => l.getClientRects().length && words(l).height > 1.6 * parseFloat(getComputedStyle(l).lineHeight));
+      if (broken.length) throw new Error(broken.map((l) => l.textContent).join(', '));
+    }, () => true);
     off = [];
     await test('a long value has room beside its name', () => {
       for (const box of $$('#editor .half')) {
@@ -345,7 +350,7 @@
       && /Demo: ./.test($('demo-now').textContent) && !$('demo-stop').hidden);
     await test('the voices move with it', null, () => soundLanes.some((l) => l.box.classList.contains('sounding') && /\d/.test(l.note.textContent)));
 
-    // The list of sounds folds away
+    // The panel folds away
     const typeB = (more = {}, node = document.body) => node.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyB', key: 'b', bubbles: true, cancelable: true, ...more }));
     const reach = (id) => {
       const r = $(id).getBoundingClientRect();
@@ -353,7 +358,7 @@
     };
     const pictures = () => [...soundLanes.map((l) => l.canvas), $('filter-edit')].map((c) => [c.clientWidth, c.clientHeight]);
     const small = pictures();
-    await test('the list folds away, and the demo goes on', async () => {
+    await test('the panel folds away, and the demo goes on', async () => {
       $('browse').click();
       await wait(300);
     }, () => shows(false) && state.sound.demo === 40 && $('demo-stop').checkVisibility());
@@ -369,7 +374,7 @@
     });
     await test('name, previous, next and the way back stay in reach', () => scrollTo(0, 9999), () => scrollY > 300 && ['browse', 'preset-prev', 'preset-next', 'sound-name'].every(reach));
     await test('the demo can be stopped', () => $('demo-stop').click(), () => state.sound.demo === -1);
-    await test('B brings the list back, at the sound that is loaded', () => typeB(), () => {
+    await test('B brings the panel back, at the sound that is loaded', () => typeB(), () => {
       const list = $('sound-list').getBoundingClientRect();
       const row = soundRows.get(sound.parts[0].preset).row.getBoundingClientRect();
       return shows(true) && $('browse').getBoundingClientRect().top >= 0 && list.top < innerHeight && row.top >= list.top && row.bottom <= list.bottom + 1;
@@ -395,7 +400,7 @@
       await wait(100);
     }, () => shows(false) && heldKeys.get('test')?.note === 60 && keyOf.get(60).classList.contains('down'));
     release('test');
-    await test('and whoever was in the list lands on the key that opens it', null, () => document.activeElement === $('browse'));
+    await test('and whoever was in the panel lands on the key that opens it', null, () => document.activeElement === $('browse'));
     // The page once more in a frame, as after a reload, and in a window that changes
     const frame = el('iframe', { src: '/#sounds' });
     frame.style.cssText = 'position:fixed;left:0;top:0;height:900px;opacity:0;pointer-events:none;width:' + innerWidth + 'px';
@@ -479,7 +484,10 @@
     await test('computer key plays and stops the tune', () => key('keydown', 'KeyD'), () => keyOf.get(52).classList.contains('down') && state.player.state === 'stopped' && state.player.notice === 'Stopped by a key');
     await test('its sound is in the registers', null, () => registers[6] & 1 && registers[27] > 0);
     await test('and on the live scope, with its note', null, () => soundLanes[0].box.classList.contains('sounding') && soundLanes[0].note.textContent === 'E3');
-    await test('key released', () => key('keyup', 'KeyD'), () => !document.querySelector('.down') && registers[27] === 0);
+    await test('key released', async () => {
+      key('keyup', 'KeyD');
+      if (!await comes(() => !document.querySelector('.down') && registers[27] === 0)) throw new Error([document.querySelector('.down')?.dataset.note, registers[27], registers[6], heldKeys.size].join(' '));
+    }, () => true);
     await test('mouse plays the piano', () => {
       const box = keyOf.get(55).getBoundingClientRect();
       keyOf.get(55).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 7, clientX: box.x + 5, clientY: box.bottom - 10 }));
@@ -540,80 +548,249 @@
     await test('remove it', () => wheelRow().lastChild.click(), () => !wheelRow());
 
     location.hash = '#sounds';
-    await test('a mapped control shows what moves it', null, () => mapped('field cutoff').dataset.tie === 'Knob 20' && mapped('play').dataset.tie === 'C2');
+    // The icon beside every control, and the dialog it opens
+    const mark = (target) => marks.get(mapped(target));
+    const badge = (target) => (mark(target).classList.contains('on') ? mark(target).textContent : '');
+    const dialog = $('mapper');
+    const tells = (what) => !dialog.hidden && what.test(dialog.textContent) && what.test($('mapper-said').textContent + $('mapper-body').textContent);
+    const inDialog = (name) => $$('.key', dialog).find((b) => b.textContent === name);
+    const typed = (node, name) => node.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+    const asks = () => mapper?.step === 'wait' && mapper.asked < Infinity && state.midi.learning && sameTarget(state.midi.learning, mapper.what);
+    const opened = async (target) => {
+      mark(target).click();
+      await until(asks);
+    };
+    // These are played on the keyboard itself and have nothing on the page
+    await until(() => !$('sounds-screen').hidden);
+    const PLAYED = ['vibrato', 'bend', 'sustain', 'keyvolume', 'brightness', 'resonance'];
+    await test('every control that a knob can move has its icon', () => {
+      const wanted = [...targets.filter((t) => t.name !== 'field' && !PLAYED.includes(t.name)).map((t) => t.name), ...fields.filter((f) => f.control !== 'text').map((f) => 'field ' + f.key)];
+      const bare = wanted.filter((t) => !mapped(t) || !$$('[data-map="' + t + '"]').every((b) => {
+        const m = marks.get(b);
+        return m?.matches('button.map-key') && m.isConnected && (b.contains(m) || b.parentElement.contains(m)) && /^(Map a knob to .|.+ moves? .)/.test(m.getAttribute('aria-label'));
+      }));
+      bare.push(...$$('#editor, #poly-each').flatMap((e) => $$('input, select', e)).filter((n) => !n.closest('[data-map]')).map((n) => n.id));
+      if (bare.length || wanted.length < 80) throw new Error('none at ' + bare.join(', '));
+    }, () => true);
+    await test('and says what it is for', null, () => mark('field filter_attack').getAttribute('aria-label') === 'Map a knob to Filter, envelope attack');
+    await test('lit and with a name where a knob moves it', null, () => badge('field cutoff') === 'C20' && badge('play') === 'C2'
+      && /^C20: Knob 20 moves Filter, cutoff/.test(mark('field cutoff').title));
     const was = sound.parts[0].values.osc1_filter;
-    await test('outside learning a click works as ever', () => $('f-osc1_filter').click(), () => sound.parts[0].values.osc1_filter === 1 - was);
-    await test('learning: a click picks a control and does not work it', async () => {
-      document.querySelector('#sounds-screen .learn-key').click();
-      mapped('field osc1_ring').click();
-      await until(() => state.midi.learning);
-    }, () => state.midi.learning?.name === 'osc1_ring' && !sound.parts[0].values.osc1_ring && getComputedStyle($('f-osc1_ring')).pointerEvents === 'none'
-      && mapped('field osc1_ring').classList.contains('chosen'));
-    await test('an i still explains while learning', () => infoOf('resonance').click(), () => reads('resonance') && mapped('field osc1_ring').classList.contains('chosen') && !mapped('field resonance').classList.contains('chosen'));
-    await test('and Escape closes the help before it ends learning', () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })), () => help.hidden && learnMode);
-    await test('a button becomes a switch', () => keys('b0,30,127;b0,30,0'), () => mapped('field osc1_ring').dataset.tie === 'Button 30' && /Button 30 now moves/.test($('learn-text').textContent));
+    await test('the control itself works as ever', () => $('f-osc1_filter').click(), () => sound.parts[0].values.osc1_filter === 1 - was && dialog.hidden);
+    await test('what is not sent yet stays when the sound comes in again', () => {
+      const old = sound.parts[0].values.glide;
+      sendField('glide', old + 7);
+      onText({ ...JSON.parse(JSON.stringify(sound)), parts: sound.parts.map((p) => ({ ...p, values: { ...p.values, glide: old } })) });
+      if (sound.parts[0].values.glide !== old + 7) throw new Error('went back');
+      sendField('glide', old);
+    }, () => !waitingFields.size);
+    await test('the icon opens the dialog and does not work the control', async () => {
+      await wait(100);
+      await opened('field osc1_ring');
+      await wait(100);
+    }, () => state.midi.learning.name === 'osc1_ring' && !sound.parts[0].values.osc1_ring
+      && tells(/Turn a knob or press a button/) && mapped('field osc1_ring').classList.contains('chosen') && document.activeElement === dialog);
+    await test('a key counts once it is let go', () => keys('90,60,80'), () => /Let go of C4/.test($('mapper-came').textContent));
+    await test('an i still explains, and Escape closes the help first', async () => {
+      infoOf('resonance').click();
+      await until(() => reads('resonance'));
+      typed(document.body, 'Escape');
+    }, () => help.hidden && !dialog.hidden);
+    await test('Escape cancels, back on the icon', async () => {
+      dialog.focus();
+      typed(dialog, 'Escape');
+    }, () => dialog.hidden && !state.midi.learning && document.activeElement === mark('field osc1_ring') && !document.querySelector('.chosen'));
+    await keys('80,60,0');
+    await test('a second click on the icon too', async () => {
+      await opened('field osc1_ring');
+      mark('field osc1_ring').click();
+    }, () => dialog.hidden && !state.midi.learning);
+    await test('a button becomes a switch', async () => {
+      await opened('field osc1_ring');
+      await keys('b0,30,127;b0,30,0');
+    }, () => badge('field osc1_ring') === 'C30' && tells(/Button 30 moves this/) && !/Backwards/.test(dialog.textContent));
+    await test('Done, back on the icon', () => {
+      inDialog('Done').focus();
+      inDialog('Done').click();
+    }, () => dialog.hidden && document.activeElement === mark('field osc1_ring'));
+    const mapNow = (name) => midi.maps.find((m) => m.target === 'field' && m.name === name);
     await test('a knob, and it tells what else it moves', async () => {
-      mapped('field vibrato_depth').click();
-      await until(() => state.midi.learning);
+      await opened('field vibrato_depth');
       await keys('b0,20,50');
-    }, () => /also moves Filter, cutoff/.test($('learn-text').textContent) && !$('learn-only').hidden && mapped('field vibrato_depth').dataset.tie === 'Knob 20');
-    await test('only this one', () => $('learn-only').click(), () => !mapped('field cutoff').dataset.tie && mapped('field vibrato_depth').dataset.tie === 'Knob 20');
-    await test('a row of the list can be learned', async () => {
-      soundRows.get(33).pick.click();
-      await until(() => state.midi.learning);
+    }, () => tells(/Knob 20 also moves Filter, cutoff/) && badge('field vibrato_depth') === 'C20' && badge('field cutoff') === 'C20');
+    await test('keep both', () => inDialog('Keep both').click(), () => tells(/Knob 20 moves this/) && !/also moves/.test($('mapper-body').textContent) && badge('field cutoff') === 'C20');
+    await test('from, to and backwards reach the board', async () => {
+      const low = $('f-mapper-low');
+      for (const v of ['5', '8', '10']) set(low, v, 'input');
+      $$('.check input', dialog)[0].click();
+      await wait(500);
+    }, () => mapNow('vibrato_depth').low === 10 && mapNow('vibrato_depth').reversed && mapNow('vibrato_depth').high === 100 && !dialog.hidden);
+    await test('the lower end stays below the upper one', async () => {
+      set($('f-mapper-low'), '100', 'input');
+      await wait(400);
+    }, () => mapNow('vibrato_depth').low === 99 && mapNow('vibrato_depth').high === 100);
+    await test('do not jump', () => $$('.check input', dialog)[1].click(), () => mapNow('vibrato_depth').jump);
+    await test('use another knob', async () => {
+      inDialog('Use another knob').click();
+      await until(asks);
+      await keys('b0,20,60');
+    }, () => tells(/also moves Filter, cutoff/) && midi.maps.filter((m) => m.name === 'vibrato_depth').length === 1);
+    await test('only this one', () => inDialog('Only this one').click(), () => !badge('field cutoff') && badge('field vibrato_depth') === 'C20' && !dialog.hidden && !/also moves/.test($('mapper-body').textContent));
+    inDialog('Done')?.click();
+    await test('a lit icon opens what is set, without asking for a knob', () => mark('field vibrato_depth').click(), () => tells(/Knob 20 moves this/) && !state.midi.learning && inDialog('Remove'));
+    await test('another icon takes the dialog along', () => opened('field glide'), () => $('mapper-title').textContent === 'Vibrato and glide, glide time' && $$('.chosen').length === 1);
+    inDialog('Cancel')?.click();
+    if (!listOpen()) turnBrowser();
+    await test('a sound of the list', async () => {
+      soundRows.get(33).mark.click();
+      await until(asks);
       await keys('99,45,90;89,45,0');
-      await until(() => !chosen);
-    }, () => midi.maps.some((m) => m.target === 'sound' && m.sound === 33 && m.name === presetOf(33).name) && sound.parts[0].preset !== 33);
+    }, () => midi.maps.some((m) => m.target === 'sound' && m.sound === 33 && m.name === presetOf(33).name) && sound.parts[0].preset !== 33 && soundRows.get(33).mark.textContent === 'A2');
+    await test('what it stands beside goes away, and so does the dialog', () => turnBrowser(), () => dialog.hidden && !mapper);
+    turnBrowser();
     await test('pressing a key harder', async () => {
-      mapped('field cutoff').click();
-      await until(() => state.midi.learning);
-      await keys('90,60,80');
-      await until(() => /let go of C4/.test($('learn-text').textContent));
-      await keys('d0,20;d0,90;80,60,0;d0,0');
-    }, () => mapped('field cutoff').dataset.tie === 'Touch');
-    await test('a tune button, on any page', async () => {
-      mapped('nexttune').click();
-      await until(() => state.midi.learning);
+      await opened('field cutoff');
+      await keys('90,60,80;d0,20;d0,90;80,60,0;d0,0');
+    }, () => badge('field cutoff') === 'Touch' && tells(/Adds up to/));
+    await test('two things on one control, and a way to each', async () => {
+      inDialog('Use another knob').click();
+      await until(asks);
+      await keys('b0,41,60');
+      await until(() => badge('field cutoff') === 'Touch C41' && tells(/So does/));
+      $$('button.tie', dialog)[0].click();
+    }, () => tells(/Pressing harder moves this/) && $$('button.tie', dialog)[0].textContent === 'C41');
+    inDialog('Done')?.click();
+    await test('a tune button', async () => {
+      await opened('nexttune');
+      if (!tells(/Press a button, pad or key/)) throw new Error(dialog.textContent);
       await keys('99,40,90;89,40,0');
-    }, () => mapped('nexttune').dataset.tie === 'E2');
-    await test('remove it while learning', async () => {
-      await until(() => !chosen);
-      mapped('nexttune').click();
-      await until(() => !$('learn-remove').hidden);
-      $('learn-remove').click();
-    }, () => !mapped('nexttune').dataset.tie);
+    }, () => badge('nexttune') === 'E2' && !/From|Backwards/.test(dialog.textContent));
+    await test('remove it', () => inDialog('Remove').click(), () => !badge('nexttune') && dialog.hidden);
     await test('a full knob says so', async () => {
       const names = fields.filter((f) => f.control === 'slider').slice(0, 8);
       for (const f of names) await act('/api/midi', { do: 'add', map: { source: 'controller', number: 90, target: 'field', name: f.key } });
-      mapped('volume').click();
-      await until(() => state.midi.learning);
+      await opened('volume');
       await keys('b0,90,50');
-    }, () => /already moves 8 things/.test($('learn-text').textContent));
-    const typed = (node, name) => node.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
-    await test('arrow keys and letters move nothing while learning', null, () => ['ArrowRight', 'ArrowUp', 'PageDown', 'Home', 'End'].every((k) => !typed($('f-cutoff'), k))
-      && !typed($('f-osc1_wave'), 'n') && typed($('f-cutoff'), 'Tab') && !chosen);
-    await test('a lost connection ends learning', async () => {
-      mapped('field cutoff').click();
-      await until(() => state.midi.learning);
+    }, () => tells(/already moves 8 things/) && inDialog('Try again'));
+    await test('and lets one try again', () => inDialog('Try again').click(), () => state.midi.learning?.target === 'volume' && tells(/Turn a knob/));
+    await test('a lost connection ends it', async () => {
       socket.close();
       await until(() => !socket);
       await until(() => socket);
-      await comes(() => !chosen, 4000);
-    }, () => !state.midi.learning && !chosen && learnMode);
+      await comes(() => mapper.step !== 'wait', 4000);
+    }, () => !state.midi.learning && tells(/nothing was mapped/));
+    inDialog('Close')?.click();
     const other = new WebSocket('ws://' + location.host + '/ws');
     await test('another page that closes does not', async () => {
       await until(() => other.readyState === 1);
       other.send('{"page":7}');
-      mapped('field cutoff').click();
-      await until(() => state.midi.learning);
+      await opened('field key_track');
       other.close();
       await wait(300);
-    }, () => state.midi.learning && chosen);
-    await test('unplugging ends it and leaves learning', () => fetch('/__plug?0'), () => !state.midi.learning && !learnMode && $('learn-bar').hidden && /keyboard is gone/.test($('toast').textContent));
+    }, () => state.midi.learning && mapper.step === 'wait');
+    await test('another page that maps something does, and keeps its turn', async () => {
+      await wait(1600);
+      await act('/api/midi', { do: 'learn', page: 8, target: 'volume' });
+      await comes(() => mapper.step === 'late', 3000);
+      closeMapper();
+      await act('/api/midi', { do: 'cancel', page: me });
+      await wait(200);
+    }, () => state.midi.learning?.target === 'volume' && dialog.hidden);
+    await act('/api/midi', { do: 'cancel', page: 8 });
+    await test('no keyboard: it says so', async () => {
+      await opened('field key_track');
+      await fetch('/__plug?0');
+    }, () => tells(/No keyboard is connected/) && !state.midi.learning);
+    await test('and goes on by itself with one', () => fetch('/__plug?1'), () => state.midi.learning?.name === 'key_track' && tells(/Turn a knob/));
+    await fetch('/__plug?0');
+    await until(() => !plugged() && mapper.step === 'none');
+    closeMapper();
+    off = [];
+    await test('the dialog is always on the screen, and never over its control', async () => {
+      for (const screen of ['play', 'midi', 'sounds']) {
+        location.hash = '#' + screen;
+        await until(() => !$(screen + '-screen').hidden);
+        for (const box of $$('[data-map]').filter((b) => b.getClientRects().length && !b.matches('.sound:not(:nth-child(-n + 5))'))) {
+          box.scrollIntoView({ block: 'center' });
+          if (!mapsFor(mapTarget(box)).length) marks.get(box).click();
+          else openMapper(() => box, marks.get(box));
+          const d = dialog.getBoundingClientRect();
+          const c = box.getBoundingClientRect();
+          const over = d.left < c.right && d.right > c.left && d.top < c.bottom && d.bottom > c.top;
+          if (dialog.hidden || over || d.left < 0 || d.top < 0 || d.right > innerWidth || d.bottom > innerHeight) off.push([screen, box.dataset.map, over ? 'over' : 'off', ...[d.left, d.top, d.right, d.bottom, c.left, c.top].map(Math.round)].join(' '));
+          closeMapper();
+        }
+      }
+      scrollTo(0, 0);
+      if (off.length) throw new Error(off.join(', '));
+    }, () => dialog.hidden);
     await fetch('/__plug?1');
-    await test('arrow keys work again', null, () => typed($('f-cutoff'), 'ArrowRight'));
-    document.querySelector('#sounds-screen .learn-key').click();
-    await test('learning off', () => $('learn-done').click(), () => $('learn-bar').hidden && !document.querySelector('.chosen'));
+    await until(() => plugged());
+    if (matchMedia('(pointer: coarse)').matches) {
+      await test('a finger can hit every icon and every i', () => {
+        const small = $$('.map-key, .info').filter((b) => b.getClientRects().length).filter((b) => {
+          const r = b.getBoundingClientRect();
+          const grown = parseFloat(getComputedStyle(b, '::after').inset) || 0;
+          return Math.min(r.width, r.height) - 2 * grown < 44 - 0.5;
+        });
+        if (small.length) throw new Error(small.map((b) => b.title || b.dataset.help).join(', '));
+      }, () => true);
+    }
+
+    // The Knobs tab
+    const tabKey = (name) => $('tab-key-' + name);
+    const knobRows = () => $$('#knob-list li');
+    const knobRow = (words) => knobRows().find((r) => r.querySelector('b').textContent === words);
+    await test('the tabs of the panel, with a held key', async () => {
+      press('test', 60);
+      tabKey('knobs').click();
+      await wait(100);
+    }, () => $('tab-knobs').checkVisibility() && !$('tab-sounds').checkVisibility() && tabKey('knobs').getAttribute('aria-selected') === 'true' && heldKeys.has('test'));
+    release('test');
+    await test('every map is in there', null, () => knobRows().length === midi.maps.length && $('knob-none').hidden && $('knob-from').textContent.startsWith('Mini Keys 25')
+      && $('knob-profile').selectedOptions[0].textContent === activeProfile().name);
+    await test('with the value it has now', () => sendField('vibrato_depth', 40), () => knobRow('Vibrato and glide, vibrato').querySelector('.at').textContent === '40 cents');
+    await test('a knob that moves lights its row', () => keys('b0,1,127'), () => knobRow('Vibrato').classList.contains('moved') && knobRow('Vibrato').querySelector('.at').textContent === '100%' && knobRows().filter((r) => r.matches('.moved')).length === 1);
+    await test('and goes out again', () => keys('b0,1,0'), () => !knobRows().some((r) => r.matches('.moved')) && knobRow('Vibrato').querySelector('.at').textContent === 'at rest');
+    await test('a row leads to its control', () => knobRow('Vibrato and glide, vibrato').querySelector('.go').click(), () => mapped('field vibrato_depth').classList.contains('found'));
+    await test('what has no control on the page can be changed there', async () => {
+      knobRow('Sustain').querySelector('.mini').click();
+      await until(() => tells(/Pedal \(64\) moves this/));
+      inDialog('Use another knob').click();
+      await until(() => state.midi.learning?.target === 'sustain');
+      await keys('b0,65,127;b0,65,0');
+    }, () => tells(/Button 65 moves this/) && knobRow('Sustain').classList.contains('chosen') && knobRow('Sustain').querySelector('.tie').textContent === 'C65');
+    inDialog('Done')?.click();
+    const many = midi.maps.length;
+    await test('remove one there', () => knobRow('Sustain').lastChild.click(), () => midi.maps.length === many - 1 && !knobRow('Sustain'));
+    await act('/api/midi', { do: 'add', map: { source: 'controller', number: 64, target: 'sustain' } });
+    await test('arrow keys between the tabs', () => {
+      tabKey('knobs').focus();
+      typed(tabKey('knobs'), 'ArrowRight');
+    }, () => tab === Object.keys(TABS)[0] && document.activeElement === tabKey(tab) && $$('#panel-tabs [tabindex="0"]').length === 1);
+    tabKey('knobs').click();
+    const again = el('iframe', { src: '/#sounds' });
+    again.style.cssText = 'position:fixed;left:0;top:0;height:900px;width:1200px;opacity:0;pointer-events:none';
+    await test('the browser remembers the tab', async () => {
+      document.body.append(again);
+      await comes(() => again.contentDocument?.querySelector('#knob-list li'), 8000);
+    }, () => again.contentDocument?.getElementById('tab-key-knobs')?.getAttribute('aria-selected') === 'true'
+      && again.contentDocument.querySelectorAll('#knob-list li').length === midi.maps.length);
+    again.remove();
+    await test('an empty list says how to begin', async () => {
+      document.querySelector('[data-profile="duplicate"]').click();
+      await until(() => $('profile').length === 3);
+      while (midi.maps.length) {
+        const serial = midi.serial;
+        await removeMap(0);
+        await until(() => midi.serial !== serial);
+      }
+    }, () => !$('knob-none').hidden && /Click the mark, then turn a knob/.test($('knob-none').textContent) && !knobRows().length);
+    await act('/api/midi', { do: 'delete', id: activeProfile().id });
+    await until(() => midi.profiles.filter((p) => p.here).length === 2 && midi.maps.length);
+    set($('knob-profile'), String(midi.profiles.find((p) => p.name === 'Mini Keys 25').id));
+    await until(() => activeProfile().name === 'Mini Keys 25');
+    tabKey('sounds').click();
 
     location.hash = '#midi';
     await test('duplicate a profile', () => document.querySelector('[data-profile="duplicate"]').click(), () => $('profile').selectedOptions[0].textContent === 'Mini Keys 25 2');
@@ -702,12 +879,13 @@
     await test('no errors and no blocked requests', null, () => !problems.length);
   }
 
-  run().then(() => {
+  run().catch((e) => results.push('FAIL  the test itself: ' + e.message)).then(() => {
     const failed = results.filter((r) => !r.startsWith('ok')).length;
     const pre = document.createElement('pre');
     pre.id = 'test-results';
     pre.textContent = results.concat(problems).join('\n') + '\n' + (results.length - failed) + ' of ' + results.length + ' passed';
     document.body.prepend(pre);
+    localStorage.clear();  // the next run starts as a first visit
     fetch('/__done');
   });
 })();

@@ -112,7 +112,12 @@ On 2026-12-19, one RP2350-Zero with the image of commit bcca9d9, next to an ESP3
 - Stack most used: core 0 936 of 4,096 bytes, core 1 580 of 8,192.
 - Heard from the speaker: the test tone, very quiet as it is meant to be, and the demo tune, loud enough at volume 180.
 
-Not tested yet: a tune sent by the host, the filter sweeps by ear, the 6581, the crash handling, the load of Reed Organ, and the demo timed over a full minute.
+Later the same day, with the image of commit acdf190 and an ESP32-S3 with that of 1cc788a:
+
+- The 8 poly synths with chords of 3 notes: 27 to 31% on average, 36% at worst, on the 8580 and the 6581, no underruns.
+- Tunes sent by the host play.
+
+Not tested yet: the filter sweeps by ear, the crash handling, the load of Reed Organ, and the demo timed over a full minute.
 
 ### The volume after power-up
 

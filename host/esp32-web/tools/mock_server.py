@@ -726,10 +726,19 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, ("setInterval(() => { for (const n of [%s]) if (socket && sound && !heldKeys.has('shot' + n))"
                                     " press('shot' + n, n); wordsAt = 0; }, 50);"
                                     % notes).encode(), TYPES[".js"])
-        if url.path == "/__learn":
-            return self.reply(200, b"""setTimeout(async () => { setLearnMode(true);
-                await chooseToLearn(document.querySelector('[data-map="field resonance"]')); fetch('/__midi?b0,21,3;b0,21,60');
-                setTimeout(() => chooseToLearn(document.querySelector('[data-map="field filter_attack"]')), 500); }, 900);""", TYPES[".js"])
+        if url.path == "/__map":
+            what, turn = (unquote(url.query) + "&").split("&")[:2]
+            return self.reply(200, ("""setTimeout(() => {
+                const box = $$('[data-map="%s"]').find((b) => b.getClientRects().length);
+                if (!box.closest('.deck')) box.scrollIntoView({ block: 'center' });
+                marks.get(box).click();
+                if (!'%s') return;
+                if (mapper.step === 'set') listen();
+                setTimeout(() => fetch('/__midi?%s'), 500); }, 900);"""
+                                    % (re.sub(r"[^\w ]", "", what), turn and 1, re.sub(r"[^\w,;]", "", turn))).encode(), TYPES[".js"])
+        if url.path == "/__tab":
+            return self.reply(200, ("setTimeout(() => { openBrowser(true); showTab('%s'); }, 800);"
+                                    % re.sub(r"\W", "", url.query)).encode(), TYPES[".js"])
         if url.path == "/__find":
             words, notes, kind = (re.sub(r"[^\w ,]", "", unquote(url.query)) + ",,").split(",")[:3]
             return self.reply(200, ("setTimeout(() => { Object.assign(finding, { words: '%s', notes: '%s' || 'all', kind: '%s' });"
@@ -771,8 +780,12 @@ class Handler(BaseHTTPRequestHandler):
             data = data.replace(b"</body>", b"<script src='/__edit?%d'></script></body>" % int(query["edit"][0] or 0))
         if "join" in query:  # a step of the first setup, for a picture: /?join=ask or /?join=done
             data = data.replace(b"</body>", b"<script src='/__join?%s'></script></body>" % query["join"][0].encode())
-        if "learn" in query:  # learning switched on and one knob learned, for a picture
-            data = data.replace(b"</body>", b"<script src='/__learn'></script></body>")
+        if "tab" in query:  # a tab of the panel, for a picture: /?tab=knobs#sounds
+            data = data.replace(b"</body>", b"<script src='/__tab?%s'></script></body>"
+                                % re.sub(r"\W", "", query["tab"][0]).encode())
+        if "map" in query:  # the dialog beside a control, for a picture: /?map=field%20cutoff&turn=b0,22,60#sounds
+            data = data.replace(b"</body>", b"<script src='/__map?%s&%s'></script></body>" % (
+                quote(query["map"][0]).encode(), quote(query.get("turn", [""])[0]).encode()))
         if "shot" in query:
             data = data.replace(b"</body>", b"<img src='/__wait' alt='' style='display:none'></body>")
         if "test" in query:

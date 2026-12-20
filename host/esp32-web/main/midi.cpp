@@ -498,6 +498,9 @@ const char *action(const cJSON *body, int page)
     }
     if (is("cancel")) {
         Guard g(g_lock);
+        if (page != kNobody && page != g_learner) {
+            return nullptr;  // another page has asked for a knob since
+        }
         g_mapper.stop_learning();
         app::changed();
         return nullptr;

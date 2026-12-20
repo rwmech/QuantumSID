@@ -472,6 +472,20 @@ TEST(learning_ends_with_the_page_that_asked)
     CHECK(!learning());
 }
 
+TEST(a_late_cancel_leaves_the_next_learner_alone)
+{
+    fresh();
+    CHECK(ok("{\"do\":\"learn\",\"target\":\"volume\"}", 2));
+    CHECK(ok("{\"do\":\"learn\",\"target\":\"resonance\"}", 3));
+    CHECK(ok("{\"do\":\"cancel\"}", 2));
+    CHECK(learning());
+    CHECK(ok("{\"do\":\"cancel\"}", 3));
+    CHECK(!learning());
+    CHECK(ok("{\"do\":\"learn\",\"target\":\"volume\"}", 2));
+    CHECK(ok("{\"do\":\"cancel\"}"));  // no page given, as from a script
+    CHECK(!learning());
+}
+
 TEST(learning_goes_on_after_a_change_of_channel)
 {
     fresh();
