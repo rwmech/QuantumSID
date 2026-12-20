@@ -128,7 +128,7 @@ BUGS = [
     ("nonsense_from_the_radio_does_no_harm", C, "    bad_ += !good;\n", ""),
     ("the_page_hears_all_about_a_unit", J, "band::PLAYED_RADIO, \"here\"", "band::PLAYED_PAGE, \"here\""),
     ("the_page_hears_all_about_a_unit", J, "voice[0].known && voice[1].known && voice[2].known", "voice[0].known"),
-    ("an_address_elsewhere_is_not_a_link", J, "u.ip && hotspot && (u.ip & mask) == (hotspot & mask)", "u.ip"),
+    ("an_address_elsewhere_is_not_a_link", J, "return hotspot && mask && (ip & mask) == (hotspot & mask) && ip != hotspot && host != 0 && host != ~mask;", "return ip;"),
     ("names_from_outside_cannot_break_the_text", J, "clean_utf8(called, band::kNameSize - 1)).str(\"mark\"",
      "std::string(called)).str(\"mark\""),
     ("names_from_outside_cannot_break_the_text", J, "const std::string name = clean_utf8(r.name, sizeof r.name - 1);",
@@ -197,7 +197,7 @@ BUGS = [
     ("free_units_are_called_now_and_then_and_at_once", C, "        calls_ = kMostCalls;\n", ""),
     ("an_invitation_that_gets_lost_is_sent_again", C, "u.invited = u.invited || arrived;", "u.invited = true;"),
     ("an_invitation_that_gets_lost_is_sent_again", C, "        u.invite_at = now + u.invite_gap;\n", ""),
-    ("a_confirmation_that_gets_lost_does_no_harm", C, "    u.come_until = u.free_at = u.invite_at = 0;\n", ""),
+    ("a_confirmation_that_gets_lost_does_no_harm", C, "    u.come_until = u.free_at = u.asks_at = u.invite_at = 0;\n", ""),
     ("a_unit_that_restarts_on_its_way_is_invited_again", C, "            u->invited = false;\n", ""),
     ("a_unit_that_restarts_on_its_way_is_invited_again", C, "            u->invite_until = u->come_until;\n", ""),
     ("one_that_does_not_come_is_said_and_can_be_tried_again", C, "        u.late = true;\n", ""),
@@ -377,6 +377,13 @@ def main():
         print(text.rstrip())
         return code
 
+    # A line that is not there any more would end the list in the middle, an hour later
+    for number, (test, name, original, _) in enumerate(BUGS):
+        with open(os.path.join(TOP if name.startswith("common/") else MINE, name), encoding="utf-8") as f:
+            times = f.read().count(original)
+        if times != 1:
+            sys.exit("bug %d (%s): found %d times in %s: %s" % (number, test, times, name, original))
+
     missed = tried = 0
     for number, (test, name, original, bug) in enumerate(BUGS):
         if args.filter not in test and args.filter not in name:
@@ -389,8 +396,6 @@ def main():
         name = os.path.basename(name)
         with open(os.path.join(home, name), encoding="utf-8") as f:
             source = f.read()
-        if source.count(original) != 1:
-            sys.exit("bug %d (%s): found %d times in %s: %s" % (number, test, source.count(original), name, original))
         # A header next to a source is found first, so all of them go along
         folder = os.path.join(WORK, "bug")
         os.makedirs(folder, exist_ok=True)
