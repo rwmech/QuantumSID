@@ -67,6 +67,7 @@ The board has one radio. While it looks for other networks it is away from the c
 - A unit that goes away keeps its card and comes back by itself, see below. Previous and Next skip it.
 - Not every unit tells settings. One without them has no volume, mute or Settings here, and its own page has them.
 - What the page asks of a unit names that unit, so a page left open cannot change another one that has got the same place.
+- Keyboards and pads, below the cards, lists the MIDI devices that are plugged in, today only the one on the USB of this board. Its keys play the one you play. Split the keys, move the split, give a part a fixed instrument or a second one, and transpose each by up to 48 semitones. It is stored for each keyboard, for the last 8 of them.
 - Knobs: what stays put on this board. Click the small knob beside any control and turn yours. It then moves that one thing, whichever unit the keyboard plays. All other knobs go to the chosen unit and do what is set there for this keyboard.
 - The knobs are kept for each keyboard, for the last 8 of them.
 - A knob belongs to its unit, not to the place. Remove the unit, and another one at that place gets none of its knobs. They stay in the list as not in the band, and work again when it comes back at any place.
@@ -114,7 +115,8 @@ python main_board/tools/mock_main.py
 | `conductor.h`, `conductor.cpp` | who is in the band, who has the keyboard, what is sent to whom and again |
 | `knobs.h`, `knobs.cpp` | the knobs that belong to this board |
 | `clock.h` | tempo, beats, tap |
-| `hands.h` | what is held at the keyboard, to give it back to a unit that was away |
+| `devices.h` | what the keys of a device play: parts, instruments and transpose, and what fits |
+| `hands.h` | what is held on each device and where it went, to end it there and give it back to a unit that was away |
 | `radio_watch.h` | when ESP-NOW has to be started again |
 | `outgoing.h` | what waits for the radio: keys first, and always room for them |
 | `shelf.h` | which keyboards have stored knobs, and which goes when there are too many |
@@ -156,6 +158,6 @@ The rest is shared with the SID unit and lives in `../main/`: Wi-Fi, web server,
 - Between `// shared: on` and `// shared: off` in `web/app.js` is what both pages use. A change there needs the page tests of both.
 - Two structs with the same fields can differ in their padding, so a stored or received one is compared field by field and not with `memcmp`.
 
-## Planned: several keyboards and pads
+## Several keyboards and pads
 
-Not built. The design, with the notation and the questions that are still open, is in [docs/mapper.md](../../../docs/mapper.md).
+The first part is built: up to 4 devices inside this board, each with parts and instruments of its own. Only the keyboard on the USB comes in on a board yet, the others come with PORT. What is built, the picks that are still open for the owner, and the design of the rest with the notation are in [docs/mapper.md](../../../docs/mapper.md).

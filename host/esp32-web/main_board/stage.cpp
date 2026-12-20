@@ -319,6 +319,7 @@ void save_band()
 {
     static Conductor::Kept kept;
     static Conductor::More more;
+    static Conductor::Plays plays;
     uint32_t as_of;
     {
         Guard g(g_lock);
@@ -327,8 +328,9 @@ void save_band()
             return;
         }
         g_band->keep(kept, more);
+        g_band->keep(plays);
     }
-    if (store("kept", &kept, sizeof kept) && store("more", &more, sizeof more)) {
+    if (store("kept", &kept, sizeof kept) && store("more", &more, sizeof more) && store("plays", &plays, sizeof plays)) {
         g_kept = as_of;
     }
 }
@@ -496,6 +498,10 @@ void start()
         g_band->restore(kept, more);
     } else {
         kept = {};
+    }
+    static Conductor::Plays plays;
+    if (fetch("plays", &plays, sizeof plays, sizeof plays)) {
+        g_band->restore(plays);
     }
     g_kept = g_band->changes();
     if (!fetch("shelf", &g_shelf, sizeof g_shelf, sizeof g_shelf) || !g_shelf.good()) {

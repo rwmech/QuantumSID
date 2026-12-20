@@ -1,0 +1,400 @@
+/*
+ * devices_test.cpp
+ * Description: PC tests of several MIDI devices at the main board, with made-up ones: parts of a
+ *              keyboard, layers, a transpose, ends that go where the starts went, and setups that
+ *              do not fit
+ * Status: complete
+ * Required: devices.h, fake_band.h, tests/test.h from the top of the repo
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include "devices.h"
+
+#include <algorithm>
+#include <initializer_list>
+#include <vector>
+
+#include "fake_band.h"
+
+namespace {
+
+devices::Target to(const fake::Unit &u, int transpose = 0)
+{
+    devices::Target t = {};
+    memcpy(t.id, u.id, sizeof t.id);
+    t.transpose = static_cast<int8_t>(transpose);
+    return t;
+}
+
+devices::Target chosen()
+{
+    devices::Target t = {};
+    t.chosen = 1;
+    return t;
+}
+
+devices::Setup one(std::initializer_list<devices::Target> targets, uint8_t low = 0, uint8_t high = 127)
+{
+    devices::Setup s = {};
+    s.parts = 1;
+    s.part[0].low = low;
+    s.part[0].high = high;
+    for (const devices::Target &t : targets) {
+        s.part[0].target[s.part[0].count++] = t;
+    }
+    return s;
+}
+
+int starts(const fake::Unit &u, uint8_t note)
+{
+    return static_cast<int>(std::count_if(u.heard.begin(), u.heard.end(),
+                                          [&](const fake::Bytes &m) { return (m[0] & 0xf0) == 0x90 && m[1] == note && m[2]; }));
+}
+
+bool came(const fake::Unit &u, fake::Bytes m) { return std::find(u.heard.begin(), u.heard.end(), m) != u.heard.end(); }
+
+}  // namespace
+
+TEST(a_setup_that_does_not_fit_is_refused)
+{
+    const devices::Setup good = one({chosen()});
+    devices::Setup s = good;
+    CHECK(devices::clean(s));
+    s.part[0].target[2].transpose = 5;  // behind the last one, so nothing
+    CHECK(devices::clean(s));
+    CHECK_EQ(s.part[0].target[2].transpose, 0);
+
+    std::vector<devices::Setup> bad;
+    s = good;
+    s.parts = 0;
+    bad.push_back(s);
+    s.parts = devices::kParts + 1;
+    bad.push_back(s);
+    s = good;
+    s.part[0].low = 70;
+    s.part[0].high = 60;
+    bad.push_back(s);
+    s = good;
+    s.part[0].high = 128;
+    bad.push_back(s);
+    s = good;
+    s.part[0].count = devices::kTargets + 1;
+    bad.push_back(s);
+    s = good;
+    s.part[0].target[0].transpose = devices::kMostTranspose + 1;
+    bad.push_back(s);
+    s.part[0].target[0].transpose = -devices::kMostTranspose - 1;
+    bad.push_back(s);
+    s = good;
+    s.part[0].target[0].id[5] = 1;  // chosen, and an instrument too
+    bad.push_back(s);
+    s = good;
+    s.part[0].target[0].chosen = 0;  // nobody
+    bad.push_back(s);
+    s = good;
+    s.part[0].target[0].chosen = 2;
+    bad.push_back(s);
+    s = good;
+    s.part[0].count = 2;
+    s.part[0].target[1] = chosen();  // twice
+    bad.push_back(s);
+    s = good;  // two parts that overlap
+    s.parts = 2;
+    s.part[0].high = 60;
+    s.part[1] = s.part[0];
+    s.part[1].low = 60;
+    s.part[1].high = 127;
+    bad.push_back(s);
+    s.part[1].low = 61;
+    devices::Setup fine = s;
+    CHECK(devices::clean(fine));
+    s.part[0].low = 61;  // not sorted
+    s.part[0].high = 127;
+    s.part[1].low = 0;
+    s.part[1].high = 60;
+    bad.push_back(s);
+    for (devices::Setup b : bad) {
+        CHECK(!devices::clean(b));
+        CHECK_EQ(memcmp(&b, &good, sizeof b), 0);
+    }
+
+    fake::Band band(1);
+    band.gather();
+    devices::Setup b = bad[0];
+    CHECK(band.main->plays(0, b, band.now) == Conductor::Result::Refused);
+    CHECK(band.main->plays(-1, good, band.now) == Conductor::Result::Refused);
+    CHECK(band.main->plays(Conductor::kDevices, good, band.now) == Conductor::Result::Refused);
+    const uint8_t msg[3] = {0x90, 60, 100};
+    band.main->key(-1, msg, 3, band.now);
+    band.main->key(Conductor::kDevices, msg, 3, band.now);
+    band.main->let_go(Conductor::kDevices, band.now);
+    band.pass(100);
+    CHECK_EQ(band.units[0]->sounds(), 0);
+}
+
+TEST(a_split_keyboard_plays_two_instruments)
+{
+    fake::Band b(2);
+    b.gather();
+    fake::Unit &low = *b.units[0], &high = *b.units[1];
+    devices::Setup s = one({to(low, -12)}, 0, 59);
+    s.parts = 2;
+    s.part[1].low = 60;
+    s.part[1].high = 127;
+    s.part[1].count = 1;
+    s.part[1].target[0] = to(high);
+    CHECK(b.main->plays(0, s, b.now) == Conductor::Result::Ok);
+    b.play(0x90, 48, 100);
+    b.play(0x90, 72, 90);
+    b.pass(100);
+    CHECK(low.sounding[0][36]);
+    CHECK(high.sounding[0][72]);
+    CHECK_EQ(low.sounds(), 1);
+    CHECK_EQ(high.sounds(), 1);
+    b.play(0x80, 48, 0);
+    b.play(0x90, 72, 0);
+    b.pass(100);
+    CHECK_EQ(low.sounds() + high.sounds(), 0);
+    CHECK_EQ(b.view().device[0].plays.parts, 2);
+}
+
+TEST(a_layered_key_plays_both_and_ends_on_both)
+{
+    fake::Band b(3);
+    b.gather();
+    fake::Unit &flute = *b.units[0], &piano = *b.units[1];
+    CHECK(b.main->plays(0, one({to(flute, 12), to(piano)}), b.now) == Conductor::Result::Ok);
+    b.play(0x90, 60, 100);
+    b.play(0xb0, 64, 127);
+    b.pass(100);
+    CHECK(flute.sounding[0][72]);
+    CHECK(piano.sounding[0][60]);
+    CHECK(came(flute, {0xb0, 64, 127}));
+    CHECK(came(piano, {0xb0, 64, 127}));
+    CHECK_EQ(b.units[2]->sounds(), 0);
+    b.play(0x80, 60, 0);
+    b.pass(100);
+    CHECK_EQ(flute.sounds() + piano.sounds(), 0);
+}
+
+TEST(a_second_device_plays_its_own_instrument)
+{
+    fake::Band b(2);
+    b.gather();
+    fake::Unit &first = *b.units[0], &second = *b.units[1];
+    b.main->choose(first.place, b.now);
+    band::Keyboard pads = {true, 0x1234, 0x9abc, "Example Pads"};
+    b.main->device(1, pads, b.now);
+    CHECK(b.main->plays(1, one({to(second)}), b.now) == Conductor::Result::Ok);
+    b.play_on(1, 0x99, 36, 120);
+    b.play(0x90, 60, 100);
+    b.pass(100);
+    CHECK(second.sounding[9][36]);
+    CHECK(!first.sounding[9][36]);
+    CHECK(first.sounding[0][60]);
+    CHECK(!second.sounding[0][60]);
+    CHECK(b.view().device[1].plugged);
+    CHECK_EQ(strcmp(b.view().device[1].name, "Example Pads"), 0);
+    CHECK_EQ(first.keyboard.vendor, 0);  // the chosen one loads the knobs of the keyboard only
+    b.play_on(1, 0x89, 36, 0);
+    b.play(0x80, 60, 0);
+    b.pass(100);
+    CHECK_EQ(first.sounds() + second.sounds(), 0);
+}
+
+TEST(the_end_of_a_key_goes_where_its_start_went)
+{
+    for (const bool by_choosing : {false, true}) {
+        fake::Band b(2);
+        b.gather();
+        fake::Unit &first = *b.units[0], &second = *b.units[1];
+        b.main->choose(first.place, b.now);
+        b.play(0x90, 60, 100);
+        b.pass(100);
+        CHECK(first.sounding[0][60]);
+        if (by_choosing) {
+            b.main->choose(second.place, b.now);  // the one that had the keyboard lets go
+            b.pass(100);
+            CHECK_EQ(first.sounds(), 0);
+        } else {
+            CHECK(b.main->plays(0, one({to(second)}), b.now) == Conductor::Result::Ok);
+            b.pass(100);
+            CHECK(first.sounding[0][60]);  // still held
+        }
+        second.heard.clear();
+        b.play(0x80, 60, 0);
+        b.pass(100);
+        CHECK_EQ(first.sounds(), 0);
+        CHECK_EQ(second.sounds(), 0);
+        CHECK(second.heard.empty());
+        b.play(0x90, 62, 100);  // the next one goes to the new one
+        b.pass(100);
+        CHECK(second.sounding[0][62]);
+        CHECK(!first.sounding[0][62]);
+    }
+}
+
+TEST(a_note_ends_when_the_last_device_lets_go_of_it)
+{
+    fake::Band b(1);
+    b.gather();
+    fake::Unit &u = *b.units[0];
+    b.main->plays(1, one({chosen()}), b.now);
+    b.play(0x90, 60, 100);
+    b.play_on(1, 0x90, 60, 90);
+    b.pass(100);
+    b.play(0x80, 60, 0);
+    b.pass(100);
+    CHECK(u.sounding[0][60]);
+    b.play_on(1, 0x80, 60, 0);
+    b.pass(100);
+    CHECK_EQ(u.sounds(), 0);
+}
+
+TEST(a_device_that_goes_leaves_the_keys_of_the_others)
+{
+    fake::Band b(1);
+    b.gather();
+    fake::Unit &u = *b.units[0];
+    b.main->plays(1, one({chosen()}), b.now);
+    b.play(0x90, 60, 100);
+    b.play_on(1, 0x90, 64, 90);
+    b.play_on(1, 0xb0, 64, 127);
+    b.pass(100);
+    CHECK_EQ(u.sounds(), 2);
+    b.main->let_go(1, b.now);
+    b.pass(100);
+    CHECK(u.sounding[0][60]);
+    CHECK(!u.sounding[0][64]);
+    CHECK(came(u, {0xb0, 64, 0}));
+    b.main->let_go(0, b.now);  // and the last one lets go of everything
+    b.pass(100);
+    CHECK_EQ(u.sounds(), 0);
+}
+
+TEST(knobs_of_a_second_device_go_only_where_it_is_the_first)
+{
+    fake::Band b(2);
+    b.gather();
+    fake::Unit &first = *b.units[0], &second = *b.units[1];
+    b.main->choose(first.place, b.now);
+    b.main->plays(1, one({chosen()}), b.now);
+    b.play_on(1, 0xb0, 74, 33);
+    b.play_on(1, 0xe0, 0, 80);
+    b.pass(100);
+    CHECK(!came(first, {0xb0, 74, 33}));  // the keyboard is the first there, and its map counts
+    CHECK(came(first, {0xe0, 0, 80}));    // a wheel is part of playing
+    b.main->plays(1, one({to(second)}), b.now);
+    b.play_on(1, 0xb0, 74, 34);
+    b.pass(100);
+    CHECK(came(second, {0xb0, 74, 34}));
+    CHECK(!came(first, {0xb0, 74, 34}));
+}
+
+TEST(a_drop_gives_back_to_every_instrument_of_a_layer)
+{
+    for (const bool off : {false, true}) {  // out of reach, or switched off and on
+    fake::Band b(2);
+    b.gather();
+    fake::Unit &flute = *b.units[0], &piano = *b.units[1];
+    b.main->plays(0, one({to(flute, 12), to(piano)}), b.now);
+    b.play(0x90, 60, 100);
+    b.play(0xb0, 64, 127);
+    b.pass(200);
+    (off ? piano.on : piano.near) = false;
+    b.pass(2000);
+    if (off) {
+        piano.start_again();
+    }
+    piano.heard.clear();
+    piano.on = piano.near = true;
+    b.pass(3500);
+    CHECK(piano.sounding[0][60]);
+    CHECK_EQ(piano.sounds(), 1);
+    CHECK(flute.sounding[0][72]);
+    CHECK_EQ(starts(piano, 60), 1);
+    CHECK_EQ(starts(flute, 72), 1);
+    CHECK(came(piano, {0xb0, 64, 127}));
+    CHECK_EQ(piano.again + flute.again, 0);
+    b.play(0x80, 60, 0);
+    b.pass(300);
+    CHECK_EQ(piano.sounds() + flute.sounds(), 0);
+    }
+}
+
+TEST(choosing_another_leaves_what_another_device_plays_there)
+{
+    fake::Band b(2);
+    b.gather();
+    fake::Unit &first = *b.units[0], &second = *b.units[1];
+    b.main->choose(first.place, b.now);
+    b.main->plays(1, one({to(first)}), b.now);
+    b.play(0x90, 60, 100);
+    b.play_on(1, 0x90, 64, 100);
+    b.pass(100);
+    CHECK_EQ(first.sounds(), 2);
+    b.main->choose(second.place, b.now);
+    b.pass(100);
+    CHECK(!first.sounding[0][60]);
+    CHECK(first.sounding[0][64]);
+    b.play_on(1, 0x80, 64, 0);
+    b.pass(100);
+    CHECK_EQ(first.sounds(), 0);
+}
+
+TEST(a_transpose_out_of_midi_plays_nothing)
+{
+    fake::Band b(1);
+    b.gather();
+    fake::Unit &u = *b.units[0];
+    b.main->plays(0, one({to(u, 48)}), b.now);
+    b.play(0x90, 100, 100);
+    b.play(0x90, 79, 100);
+    b.pass(100);
+    CHECK_EQ(u.sounds(), 1);
+    CHECK(u.sounding[0][127]);
+    b.play(0x80, 100, 0);
+    b.play(0x80, 79, 0);
+    b.pass(100);
+    CHECK_EQ(u.sounds(), 0);
+}
+
+TEST(keys_of_one_that_is_removed_are_forgotten)
+{
+    fake::Band b(2);
+    b.gather();
+    fake::Unit &first = *b.units[0], &second = *b.units[1];
+    b.main->choose(first.place, b.now);
+    b.main->plays(1, one({to(second)}), b.now);
+    b.play_on(1, 0x90, 60, 100);
+    b.pass(100);
+    CHECK(second.sounding[0][60]);
+    const int place = second.place;
+    CHECK(b.main->remove(place, b.now) == Conductor::Result::Ok);
+    b.pass(3000);
+    CHECK_EQ(second.sounds(), 0);
+    // Nothing goes to the next one at that place, and the key ends nowhere
+    b.play_on(1, 0x80, 60, 0);
+    b.play_on(1, 0x90, 61, 100);
+    b.pass(100);
+    CHECK_EQ(first.sounds(), 0);
+}
+
+TEST(more_keys_than_anybody_holds_hang_nowhere)
+{
+    fake::Band b(1);
+    b.gather();
+    fake::Unit &u = *b.units[0];
+    for (int i = 0; i < Hands::kNotes + 8; i++) {
+        b.play(0x90, static_cast<uint8_t>(20 + i), 100);
+        b.pass(5);
+    }
+    b.pass(100);
+    CHECK(u.sounds() <= Hands::kNotes);
+    for (int i = 0; i < Hands::kNotes + 8; i++) {
+        b.play(0x80, static_cast<uint8_t>(20 + i), 0);
+    }
+    b.pass(300);
+    CHECK_EQ(u.sounds(), 0);
+}

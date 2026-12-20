@@ -1,6 +1,6 @@
 # The mapper: several keyboards, pads and knobs
 
-Design of 2026-12-20, nothing in here is built. It comes after the looper is joined to the main board. The wire format is in [band-protocol.md](band-protocol.md), under "Keys from the port of a unit" and "Time".
+Design of 2026-12-20. The first part, several devices inside the main board, is built and tested on the PC, see "Built". The rest is not built. The wire format is in [band-protocol.md](band-protocol.md), under "Keys from the port of a unit" and "Time".
 
 ## Open questions for the owner
 
@@ -26,6 +26,22 @@ From the decisions log in [CLAUDE.md](../CLAUDE.md), all 2026-12-20:
 - The MIDI bridge goes both ways and comes before the USB hub, which is only tried at the end.
 - Each part of a split can have a transpose, `+12` or `-24` behind the instrument, because the lower part usually wants to be an octave or two away. Decided by the coordinator under the 70 % rule, open for the owner to change.
 - A knob that is not mapped on the main board goes through the map of the chosen instrument. This stays.
+
+## Built
+
+On lane/main-board, 2026-12-20: `devices.h`, `hands.h` and `key(device, ...)` in `conductor`, "Keyboards and pads" on the Live page, and `do: "plays"` in `/api/band`. Tested on the PC with made-up devices (`devices_test.cpp`) and in Brave against the mock. Only device 0, the keyboard on the USB of the main board, comes in on a board today. The others come with PORT and later the hub, so the page shows them only when they are plugged in.
+
+- A device has up to 4 parts of its keys, side by side and not overlapping, and each part up to 4 instruments: the one you play, or a fixed one by its id, each with a transpose of up to 48 semitones either way. Anything else is refused as a whole by `devices::clean()`, on the board and in the mock.
+- What a device plays is kept on the board for up to 8 devices by maker, product and name, and comes back when one of them is plugged in again.
+- A note that goes out of MIDI by its transpose plays nothing there.
+
+Picks of the mapper lane, open for the owner to change. Each is the smallest that works, so none of them makes later work harder:
+
+- The split and the transpose are set for a part, not for each key, and the page splits at C4, or in the middle of a part that does not hold C4. The split point can then be moved to any key.
+- Knobs, pads that send controllers and buttons go from device 0 only, to the instrument you play, through its own map. Of the other devices only keys, wheels, pressure, the pedal and all notes off go anywhere. The page says so on their row. Mapping them comes with the notation.
+- With more than 32 notes held, which is more than fingers and a pedal, the oldest is ended so that none hangs.
+- A key that is pressed again while it sounds keeps the instruments of its first press, so that its end goes to the same place.
+- Choosing another instrument ends the notes that the old one played as the chosen one. Notes that a device plays on it as a fixed one go on. Wheels and pedal are not put back for the others.
 
 ## Where a message goes
 
@@ -130,7 +146,7 @@ pads:*:cc21    -> piano:2:cc7 backwards
 
 ## In this order
 
-- Several devices inside the main board, with made-up ones in the PC tests, and the new list
+- Several devices inside the main board, with made-up ones in the PC tests, and the new list. Built
 - PORT in the SID and the MIDI bridge, so that real second devices come in
 - The text
 - Time of day, small and at any point

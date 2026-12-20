@@ -19,6 +19,7 @@
 #   /__is?2,elsewhere            how it is: away, here, joining, late or elsewhere
 #   /__near                      another unit wants to join
 #   /__gear                      a free MIDI bridge is nearby, with the name of its gear
+#   /__pads?1                    a second MIDI device is plugged in, 0 takes it out again
 #   /__free                      another free unit is nearby, /__free?0 takes all of them away
 #   /__deaf?1                    units that are added do not come, 0 and they do
 #   /__known?A0B0C0000001        that one was here before, by the name Old friend
@@ -42,6 +43,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import socket
 import struct
 import sys
@@ -141,6 +143,9 @@ class Band:
         self.tempo, self.beats, self.zero = 12000, 4, time.time()
         self.taps = []
         self.keyboard = not args.no_keyboard
+        self.plays = {d: [dict(low=0, high=127, to=[dict(id="chosen", transpose=0)])] for d in range(4)}
+        self.pads = False
+        self.plays_sent = 0
         ids = [u["id"] for u in self.units]
         self.maps = [] if not self.units else [
             self.map_of("controller", 20, "setting", ids[0], 16, "Filter cutoff"), self.map_of("key", 36, "unit", ids[0]),
@@ -353,10 +358,37 @@ class Band:
             return self.set_value(self.unit(place), body.get("number"), body["value"])
         elif what == "tune":
             return self.tune(place, body.get("what"), body.get("tune", 0), body.get("song", 0))
+        elif what == "plays":
+            return self.set_plays(body)
         elif what == "panic":
             self.log.append(["panic"])
         else:
             return NONSENSE
+        return None
+
+    def set_plays(self, body):
+        """As devices::clean() on the board: anything that does not fit is refused as a whole."""
+        d, parts = body.get("device"), body.get("parts")
+        if not isinstance(d, int) or isinstance(d, bool) or not 0 <= d <= 3 or not isinstance(parts, list) or not 1 <= len(parts) <= 4:
+            return NONSENSE
+        clean, last = [], -1
+        for p in parts:
+            if not isinstance(p, dict) or not isinstance(p.get("to"), list) or len(p["to"]) > 4:
+                return NONSENSE
+            low, high = p.get("low"), p.get("high")
+            if not all(isinstance(n, int) and not isinstance(n, bool) and 0 <= n <= 127 for n in (low, high)) or low > high or low <= last:
+                return NONSENSE
+            last, to = high, []
+            for t in p["to"]:
+                tid, move = t.get("id") if isinstance(t, dict) else None, t.get("transpose") if isinstance(t, dict) else None
+                if not isinstance(move, int) or isinstance(move, bool) or not -48 <= move <= 48:
+                    return NONSENSE
+                if not isinstance(tid, str) or not (tid == "chosen" or (re.fullmatch("[0-9A-F]{12}", tid) and tid != "0" * 12)) or any(x["id"] == tid for x in to):
+                    return NONSENSE
+                to.append(dict(id=tid, transpose=move))
+            clean.append(dict(low=low, high=high, to=to))
+        self.plays[d] = clean
+        self.plays_sent += 1
         return None
 
     # The knobs
@@ -486,7 +518,9 @@ class Band:
         return dict(
             type="state",
             band=dict(chosen=self.chosen, full=len(self.units) >= MAX_UNITS, found=self.found,
-                      known=[dict(id=i, name=n) for i, n in self.known.items()], units=[self.unit_json(u) for u in self.units]),
+                      known=[dict(id=i, name=n) for i, n in self.known.items()], units=[self.unit_json(u) for u in self.units],
+                      devices=[dict(device=d, name=n, parts=self.plays[d]) for d, n, on in
+                               ((0, "Example MPK 49", self.keyboard), (1, "Example Pads", self.pads)) if on]),
             clock=dict(running=self.running, tempo=self.tempo, beats=self.beats, beat=whole, ms=round((beat - whole) * 6e6 / self.tempo)),
             usb=dict(state="ready" if self.keyboard else "empty", name="Example MPK 49" if self.keyboard else "", ever=True, errors=0, recoveries=0),
             midi=dict(serial=self.serial, learning=learning, key=self.key, learned=self.learned, index=self.index,
@@ -691,6 +725,10 @@ class Handler(BaseHTTPRequestHandler):
             return band.scans
         elif what == "away":  # the home network does not answer
             band.wifi.update(network="Example network", joined=False, joining=False, problem="The network was not found. This board only sees 2.4 GHz networks")
+        elif what == "pads":
+            band.pads = query == "1"
+        elif what == "plays":
+            return dict(sent=band.plays_sent, plays=band.plays)
         elif what == "gear":
             band.found.append(band.nearby("A0B0C00002%02X" % random.randint(0, 200), "gear", True, "Example Piano"))
         elif what == "near":

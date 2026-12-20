@@ -315,6 +315,56 @@
     await until(() => !$('near').children.length);
   }
 
+  async function devicesWork() {
+    const dev = (d) => $('devices').querySelector('[data-device="' + d + '"]');
+    const partsOf = (d) => $$('.part', dev(d));
+    const keyIn = (node, name) => $$('button', node).find((b) => said(b) === name);
+    const pickIn = (node, label, n = 0) => $$('select', node).filter((s) => s.getAttribute('aria-label') === label)[n];
+    // Does, then waits until what the mock has for the keyboard is as wanted
+    const board = (does, check) => async () => {
+      await does();
+      let p = null;
+      for (let n = 0; n < 50; n++, await wait(20)) if (check(p = (await server('/__plays')).plays['0'])) return;
+      throw new Error('the board has ' + JSON.stringify(p));
+    };
+    await test('the keyboard is listed, and all its keys play the one you play', null, () => $('devices').children.length === 1 && /Example MPK 49/.test(said(dev(0))) &&
+      partsOf(0).length === 1 && /All keys/.test(said(partsOf(0)[0])) && pickIn(partsOf(0)[0], 'Plays').value === 'chosen' && pickIn(partsOf(0)[0], 'Transpose').value === '0');
+    await test('its keys are split at C4', board(() => keyIn(dev(0), 'Split the keys').click(), (p) => p.length === 2 && p[0].high === 59 && p[1].low === 60 && p[1].to[0].id === 'chosen'),
+      () => partsOf(0).length === 2 && /C-1 to B3/.test(said(partsOf(0)[0])) && /C4 to G9/.test(said(partsOf(0)[1])));
+    await test('the keys below play the drums', board(() => set(pickIn(partsOf(0)[0], 'Plays'), unitAt(2).id), (p) => p[0].to[0].id === unitAt(2).id && p[1].to[0].id === 'chosen'),
+      () => pickIn(partsOf(0)[0], 'Plays').value === unitAt(2).id);
+    await test('those above an octave up', board(() => set(pickIn(partsOf(0)[1], 'Transpose'), '12'), (p) => p[1].to[0].transpose === 12),
+      () => pickIn(partsOf(0)[1], 'Transpose').value === '12' && said(pickIn(partsOf(0)[1], 'Transpose').selectedOptions[0]) === '+12');
+    await test('the split moves', board(() => set(pickIn(partsOf(0)[1], 'Split at'), '48'), (p) => p[0].high === 47 && p[1].low === 48),
+      () => /C3 to G9/.test(said(partsOf(0)[1])) && /C-1 to B2/.test(said(partsOf(0)[0])));
+    await test('a second instrument on the same keys', board(() => keyIn(partsOf(0)[1], 'Add an instrument').click(), (p) => p[1].to.length === 2 && p[1].to[1].id === unitAt(1).id && p[1].to[1].transpose === 0),
+      () => $$('.to', partsOf(0)[1]).length === 2);
+    await test('one that plays there already cannot be picked twice', null, () => {
+      const second = pickIn(partsOf(0)[1], 'Plays', 1);
+      return !!second && [...second.options].find((o) => o.value === 'chosen').disabled && ![...second.options].find((o) => o.value === unitAt(2).id).disabled;
+    });
+    await test('and it can be removed', board(() => $$('.to', partsOf(0)[1])[1].querySelector('button').click(), (p) => p[1].to.length === 1),
+      () => $$('.to', partsOf(0)[1]).length === 1);
+    await test('nonsense is refused, and nothing changes', async () => {
+      const before = await server('/__plays');
+      for (const parts of [[], [{ low: 10, high: 5, to: [] }], [{ low: 0, high: 60, to: [] }, { low: 60, high: 127, to: [] }],
+        [{ low: 0, high: 127, to: [{ id: 'chosen', transpose: 49 }] }], [{ low: 0, high: 127, to: [{ id: 'chosen', transpose: 0 }, { id: 'chosen', transpose: 0 }] }],
+        [{ low: 0, high: 127, to: [{ id: 'nobody', transpose: 0 }] }], [{ low: 0, high: 127, to: [{ id: '000000000000', transpose: 0 }] }]]) {
+        const r = await fetch('/api/band', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-QuantumSID': '1' }, body: JSON.stringify({ do: 'plays', device: 0, parts }) });
+        if (r.ok) throw new Error('taken: ' + JSON.stringify(parts));
+      }
+      const after = await server('/__plays');
+      if (after.sent !== before.sent || JSON.stringify(after.plays) !== JSON.stringify(before.plays)) throw new Error('it changed');
+    }, () => partsOf(0).length === 2);
+    await test('the keys are joined again', board(() => keyIn(partsOf(0)[1], 'Join with the keys below').click(), (p) => p.length === 1 && p[0].low === 0 && p[0].high === 127 && p[0].to[0].id === unitAt(2).id),
+      () => partsOf(0).length === 1 && /All keys/.test(said(partsOf(0)[0])));
+    await test('pads are a device of their own', () => fetch('/__pads?1'),
+      () => $('devices').children.length === 2 && /Example Pads/.test(said(dev(1))) && /Its knobs do nothing yet/.test(said(dev(1))) && pickIn(partsOf(1)[0], 'Plays').value === 'chosen');
+    await test('and go when they are unplugged', () => fetch('/__pads?0'), () => $('devices').children.length === 1);
+    await act('/api/band', { do: 'plays', device: 0, parts: [{ low: 0, high: 127, to: [{ id: 'chosen', transpose: 0 }] }] });
+    await until(() => pickIn(partsOf(0)[0], 'Plays').value === 'chosen');
+  }
+
   async function knobs() {
     go('#knobs');
     const listed = () => $$('#knob-list li').map(said);
@@ -481,6 +531,7 @@
     } else {
       await clocks();
       await unitsWork();
+      await devicesWork();
       await joining();
       if (state.band.units[0].settings) {
         await knobs();

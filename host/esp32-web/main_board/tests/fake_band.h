@@ -496,6 +496,11 @@ public:
         const uint8_t msg[3] = {status, d1, d2};
         main->key(msg, sizeof msg, now);
     }
+    void play_on(int device, uint8_t status, uint8_t d1, uint8_t d2)
+    {
+        const uint8_t msg[3] = {status, d1, d2};
+        main->key(device, msg, sizeof msg, now);
+    }
     const Conductor::View &view()
     {
         main->view(view_, now);

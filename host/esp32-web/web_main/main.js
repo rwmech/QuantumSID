@@ -94,6 +94,7 @@ async function loadSettings(u) {
 function showState() {
   showClock();
   showUnits();
+  showDevices();
   showFound();
   showNear();
   showConnections();
@@ -613,6 +614,90 @@ function buildUnits() {
   setInterval(() => {  // the time of a tune goes on between two messages
     for (const u of state ? units() : []) if (u.tune?.phase === 'playing') showTune(u, cards.get(u.place));
   }, 250);
+}
+
+// Keyboards and pads ------------------------------------------------------------
+// What the keys of each device play: parts of the keys, each to up to 4 instruments. The board
+// checks it all again, see devices.h
+
+const MOST_PARTS = 4;
+const MOST_TO = 4;
+const MOST_TRANSPOSE = 48;
+let devicesShown = '';
+
+function showDevices() {
+  const devices = state.band.devices || [];
+  $('devices-box').hidden = !devices.length;
+  const key = JSON.stringify([devices, units().map((u) => [u.id, u.name])]);
+  if (key === devicesShown) return;
+  devicesShown = key;
+  $('devices').replaceChildren(...devices.map(deviceRow));
+}
+
+const partsOf = (d) => d.parts.map((p) => ({ low: p.low, high: p.high, to: p.to.map((t) => ({ id: t.id, transpose: t.transpose })) }));
+const plays = (d, parts) => band('plays', { device: d.device, parts });
+
+// Where a part is split in two: at C4 if that is inside it, else in its middle
+function splitAt(p) {
+  return p.low < 60 && p.high >= 60 ? 60 : Math.ceil((p.low + p.high) / 2);
+}
+
+function deviceRow(d) {
+  const parts = partsOf(d);
+  const widest = parts.reduce((best, p, i) => (p.high - p.low > parts[best].high - parts[best].low ? i : best), 0);
+  const split = el('button', { className: 'key', disabled: parts.length >= MOST_PARTS || parts[widest].high === parts[widest].low, onclick: () => {
+    const p = parts[widest];
+    const at = splitAt(p);
+    parts.splice(widest + 1, 0, { low: at, high: p.high, to: p.to.map((t) => ({ ...t })) });
+    p.high = at - 1;
+    plays(d, parts);
+  } }, 'Split the keys');
+  return el('li', { className: 'device', data: { device: d.device } },
+    el('span', {}, el('b', {}, d.name || 'A MIDI device'),
+      el('small', { className: 'quiet' }, d.device === 0 ? 'Its knobs go to the instrument you play' : 'Keys, wheels and pedal. Its knobs do nothing yet')),
+    ...parts.map((p, i) => partRow(d, parts, i)),
+    el('div', { className: 'pair' }, split));
+}
+
+function targetPick(parts, p, t, send) {
+  const pick = el('select', { 'aria-label': 'Plays', onchange: () => { t.id = pick.value; send(); } },
+    el('option', { value: 'chosen' }, 'The one you play'),
+    ...units().map((u) => el('option', { value: u.id }, u.name)));
+  if (t.id !== 'chosen' && !units().some((u) => u.id === t.id)) pick.append(el('option', { value: t.id }, 'One that is not in the band'));
+  for (const o of pick.options) o.disabled = o.value !== t.id && p.to.some((other) => other.id === o.value);
+  pick.value = t.id;
+  return pick;
+}
+
+function transposePick(t, send) {
+  const pick = el('select', { 'aria-label': 'Transpose', onchange: () => { t.transpose = Number(pick.value); send(); } });
+  for (let n = MOST_TRANSPOSE; n >= -MOST_TRANSPOSE; n--) pick.append(el('option', { value: String(n) }, n > 0 ? '+' + n : n < 0 ? '\u2212' + -n : 'Not moved'));
+  pick.value = String(t.transpose);
+  return pick;
+}
+
+function partRow(d, parts, i) {
+  const p = parts[i];
+  const send = () => plays(d, parts);
+  const head = [el('span', { className: 'range' }, parts.length === 1 ? 'All keys' : noteName(p.low) + ' to ' + noteName(p.high))];
+  if (i > 0) {
+    const before = parts[i - 1];
+    const from = el('select', { 'aria-label': 'Split at', onchange: () => {
+      before.high = Number(from.value) - 1;
+      p.low = Number(from.value);
+      send();
+    } });
+    for (let n = before.low + 1; n <= p.high; n++) from.append(el('option', { value: String(n) }, noteName(n)));
+    from.value = String(p.low);
+    head.push(el('label', { className: 'quiet' }, 'Split at ', from),
+      el('button', { className: 'key', onclick: () => { before.high = p.high; parts.splice(i, 1); send(); } }, 'Join with the keys below'));
+  }
+  const free = ['chosen', ...units().map((u) => u.id)].find((id) => !p.to.some((t) => t.id === id));
+  const add = el('button', { className: 'key', disabled: p.to.length >= MOST_TO || !free, onclick: () => { p.to.push({ id: free, transpose: 0 }); send(); } }, 'Add an instrument');
+  return el('div', { className: 'part' }, el('div', { className: 'pair' }, ...head),
+    ...(p.to.length ? p.to.map((t, n) => el('div', { className: 'pair to' }, targetPick(parts, p, t, send), transposePick(t, send),
+      el('button', { className: 'key', 'aria-label': 'Remove', onclick: () => { p.to.splice(n, 1); send(); } }, 'Remove'))) : [el('p', { className: 'quiet' }, 'These keys play nothing')]),
+    el('div', { className: 'pair' }, add));
 }
 
 // Knobs that stay put -----------------------------------------------------------
