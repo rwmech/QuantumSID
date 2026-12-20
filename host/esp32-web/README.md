@@ -100,7 +100,7 @@ A main board can play this one by radio, beside whoever plays it here. Built and
 - The keyboard here and the one at the main board have their own pedal, wheels and pressure as well. A pedal holds the notes of its own keyboard. Where the sound has one value for both, such as the bend of a part or the volume, the one who moved it last sets it. When a player leaves, what he moved goes back, unless the other one moved it since. A volume that gets louder that way does so with the next note.
 - A SID still has 3 voices for everybody. With more notes than that the oldest one ends, and notes that only a pedal holds go before those of held keys, the same as on Solo.
 - The main board sees 253 settings of this board and can put a knob or slider on each: volume, Silent, the voices of the tune, the chip, transpose, which sounds play, and everything in the editor for each of the three sounds. Its buttons can also start, stop and change tunes. What moves there moves on the page here, and the other way round.
-- The keyboard at the main board gets its own profile here, as if it were plugged in. A keyboard in the USB port of this board goes first: with both, its profile counts for both.
+- The keyboard at the main board gets its own profile here, as if it were plugged in. A keyboard in the USB port of this board goes first: with both, its profile counts for both. Anybody can send names by radio, so a keyboard at the main board never takes the place of a profile that is stored, and only one a minute gets a new one. Until then it plays and its knobs can be mapped, but that is forgotten with the next keyboard, and the MIDI page says so.
 - Silent, set from the main board, ends when this board leaves the band or the main board has been gone for a minute. It is not kept over a restart either.
 - A tune that the main board starts for a certain moment waits here for it, by the clock both boards share, to about 10 ms. The time the sound module needs to load the tune comes on top. If the shared clock is gone meanwhile the tune keeps waiting, and it is given up after 5 s without one. Stop on this page cancels it too.
 
@@ -166,7 +166,7 @@ When every part has its own MIDI channel, a knob or pedal works on the part that
 
 Aftertouch and the modulation wheel add to a setting and take it back when you let go. They never change the sound you save.
 
-Each keyboard has a profile. It holds what the knobs do, the sounds and their unsaved changes, the split, the MIDI channel and the transpose. It saves itself and comes back when that keyboard is plugged in. A keyboard the board has not seen starts with the standard one. You can rename, duplicate, reset and delete a profile, copy it to another keyboard, and export it as a file for somebody with the same model. In a file from another board, a button that picks one of their own sounds goes by the name of that sound. If you have none of that name the list says so, and the button works once you save one and the profile is used again. There is room for 32. After that a new keyboard takes the place of the profile that was not used for the longest time.
+Each keyboard has a profile. It holds what the knobs do, the sounds and their unsaved changes, the split, the MIDI channel and the transpose. It saves itself and comes back when that keyboard is plugged in. A keyboard the board has not seen starts with the standard one. You can rename, duplicate, reset and delete a profile, copy it to another keyboard, and export it as a file for somebody with the same model. In a file from another board, a button that picks one of their own sounds goes by the name of that sound. If you have none of that name the list says so, and the button works once you save one and the profile is used again. There is room for 32. After that a new keyboard in the USB port of this board takes the place of the profile that was not used for the longest time.
 
 If a profile cannot be saved, because the storage is full or damaged, the MIDI page says so for as long as that is the case. Delete some tunes, and the board saves it by itself.
 
@@ -354,7 +354,7 @@ How the lengths are worked out:
 | `main/band_unit.cpp` | what a unit answers and tells by itself, for any kind of unit |
 | `main/band_net.h` | which network a unit is on: the main board's, or its own |
 | `main/status_light.cpp`, `main/light_mix.h` | the light on the board: its task, and which colour it has when |
-| `main/text.cpp`, `main/timing.h`, `main/order.h` | small parts without ESP-IDF, so a PC can test them |
+| `main/text.cpp`, `main/timing.h`, `main/order.h`, `main/kept_room.h` | small parts without ESP-IDF, so a PC can test them |
 | `web/help.js` | all help texts of the page |
 | `main_board/`, `web_main/` | the firmware and the page of the main board, see [its README](main_board/README.md) |
 | `tools/web_parts.py` | puts the files of either page together |

@@ -23,6 +23,8 @@
 #   /__refuse?1                  the module refuses sounds from now on, 0 for no longer
 #   /__lengths                   the lengths that are waiting are worked out
 #   /__full?1                    the profile in use cannot be saved, 0 for no longer
+#   /__far?1                     the keyboard at the main board plays this one, 0 for another one
+#   /__guest?1                   there is no room for a profile of the keyboard at the main board
 #
 # With the hotspot on, a request under a name that is not the board's gets the portal page:
 #   curl -H "Host: captive.apple.com" http://localhost:8080/hotspot-detect.html
@@ -225,6 +227,7 @@ def make_tune(i, row):
 
 # Keyboards that can be plugged in: name, vendor, product. The first two share their numbers.
 KEYBOARDS = [None, ("Mini Keys 25", 0x1234, 0x0001), ("Mini Keys 49", 0x1234, 0x0001), ("Pocket Pads 16", 0x4321, 0x0042)]
+FAR_KEYBOARD = ("Stage 61", 0x5678, 0x0061)  # at the main board of the band
 RANGES = dict(volume=(0, 255), chip=(0, 2), curve=(0, 19), digiboost=(0, 1), mute=(0, 7), songlength=(5, 3600),
               autonext=(0, 1), shuffle=(0, 1), repeat=(0, 2), midichannel=(0, 16), transpose=(-36, 36), light=(0, 100), band=(0, 1),
               silent=(0, 1))
@@ -535,12 +538,16 @@ class Board:
             self.play(self.tune["id"], self.song % self.tune["songs"] + 1)
         self.tell(self.sound_json())
 
+    def plays_now(self):
+        """The keyboard here goes first, then the one at the main board."""
+        return self.keyboard or (FAR_KEYBOARD if self.band["keyboard"] else None)
+
     def keyboard_sends(self, data):
         """Messages as the keyboard would send them. The page sees them all in its monitor."""
         shown = [3]
         for message in data:
             status, a, b = (message + [0, 0])[:3]
-            shown += [0, status, a, b]
+            shown += [0 if self.keyboard else 2, status, a, b]
             kind = status & 0xF0
             if not self.midi.feed(status, a, b) and kind in (0x80, 0x90):
                 if kind == 0x90 and b:
@@ -827,7 +834,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, answer) if answer else self.reply(404, dict(error="That tune is no longer in the library"))
         if url.path == "/ws":
             return self.reply(403, {}) if args.no_live else self.websocket()
-        if url.path in ("/__midi", "/__plug", "/__refuse", "/__full", "/__stats", "/__lengths"):
+        if url.path in ("/__midi", "/__plug", "/__refuse", "/__full", "/__far", "/__guest", "/__stats", "/__lengths"):
             return self.reply(200, self.work(url.path, url.query))
         if url.path == "/__done":  # the page test is over
             tested.set()
@@ -933,11 +940,17 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/__full":
                 board.midi.unsaved = board.midi.active if query == "1" else None
                 board.midi.changed()
+            elif path == "/__guest":
+                board.midi.guest = query == "1"
+                board.midi.changed()
             else:
-                board.keyboard = KEYBOARDS[int(query)]
+                if path == "/__far":
+                    board.band["keyboard"] = FAR_KEYBOARD[0] if query == "1" else ""
+                else:
+                    board.keyboard = KEYBOARDS[int(query)]
                 board.notes.clear()
-                if board.keyboard:
-                    board.midi.plugged(board.keyboard)
+                if board.plays_now():
+                    board.midi.plugged(board.plays_now())
                 else:
                     board.midi.rest()
                     board.midi.learning = None
@@ -1036,8 +1049,10 @@ class Handler(BaseHTTPRequestHandler):
                 elif board.band["state"] != "off" and step == 1:
                     board.band.update(state="waiting", name="Rehearsal room")
                 elif board.band["state"] != "off":
-                    board.band.update(state="in", place=1, keyboard="Stage 61", plays=dict(keyboard=False, page=False, band=True))
+                    board.band.update(state="in", place=1, keyboard=FAR_KEYBOARD[0], plays=dict(keyboard=False, page=False, band=True))
                     board.wifi.update(hotspot=False, address="192.168.4.3", host="quantumsid-ab12")
+                    board.midi.plugged(board.plays_now())
+                    board.tell(board.sound_json())
                 board.tell(board.state_json())
 
         for step in (1, 2) if body["do"] == "choose" else (1,) if body["do"] == "look" else ():
