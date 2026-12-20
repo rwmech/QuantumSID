@@ -30,14 +30,14 @@ What runs on the boards:
 | Board | Firmware |
 |---|---|
 | RP2350-Zero of the SID | 81975e3. Nothing in later commits changes what it does |
-| ESP32-S3 of the SID | 27c6a19 |
+| ESP32-S3 of the SID | 638e4fa, the radio that looks after itself |
 | ESP32-S3 main board | 974bec2 |
 | ESP32-S3 of the MIDI bridge, a camera board | 85b4ad8, no gear plugged in yet |
 
 The SID works and the owner uses it:
 - Test tone, demo tune and tunes sent by the host play. The web page is in use. A MIDI keyboard plays, and a key of it can be mapped with the map icons (owner, 2026-12-20).
 - Measured on the module at 150 MHz, never an underrun: demo tune 31% load on average and 54% at worst, poly synths with 3-note chords 27 to 31% and 36%, 22 of the owner's tunes 76% at most. All numbers: firmware/README.md, "Measured on a board".
-- With the band firmware, on Solo: 31% load with a tune. Lowest free heap 53.6 KB, 94.5 KB before the band, and 37.8 KB after an hour in the band with the page in use. 4789d1a in the band: 117 KB half a minute after the start and 112 KB after an hour and a half. 27c6a19: 120 KB a minute after the start. Tunes, lengths, sounds, settings and mappings came through the updates.
+- With the band firmware, on Solo: 31% load with a tune. Lowest free heap 53.6 KB, 94.5 KB before the band, and 37.8 KB after an hour in the band with the page in use. 4789d1a in the band: 117 KB half a minute after the start and 112 KB after an hour and a half. 27c6a19: 120 KB a minute after the start, 101 KB after 55 minutes. 638e4fa: 116 KB a minute after the start. Tunes, lengths, sounds, settings and mappings came through the updates.
 - Tune lengths: all 164 songs of 41 tunes gone through within 13 minutes of the start. 32 of the 41 first songs have a length, 4 ran out of time and 5 gave none. A tune played for 22 s during the work at 33 to 36% load without an underrun, and stop answered in 14 ms. The scan task had 3084 bytes of stack left.
 - The hotspot answers the test addresses of Android, Apple and Windows as designed (asked with curl). A PC on it with one adapter keeps its internet on another.
 - Chip temperatures come in from both boards: 36 degrees in the module, 45 in the ESP32.
@@ -51,7 +51,7 @@ On the board since 2026-12-20 with 4789d1a: the SID tells the main board its 253
 Adding an instrument works on the boards since 2026-12-20 (27c6a19 on the SID, 974bec2 on the main board). Measured once through the main board's web interface: after Remove from the band the SID was found within 1.1 s, and 0.7 s after Add to the band it was back. Tunes, lengths, sounds and mappings stayed. Not tried yet: the same by hand on the page, the switch "Always connect this instrument" set to off, names, and playing a tune from the list on the main board.
 
 Being built, not finished:
-- a radio that looks after itself on both boards when the connection drops, on lane/unit (6a572c8) and lane/main-board, not reviewed
+- a radio that looks after itself when the connection drops. The side of the SID is on main and on the board since 2026-12-20 (638e4fa), not tried out with real drops yet, and small review fixes follow. The side of the main board is reviewed, a fix for a note that could sound again after a drop comes first
 - the looper and then the tracker on the main board, on lane/tracker, with one model for both: a loop and a tracker pattern are the same thing seen in two ways
 - the MIDI bridge, in host/midi-unit: an ESP32-S3 that passes the notes of the band on to other MIDI gear over USB, as host. The part that plays the gear is on main and passes its PC tests. On a board since 2026-12-20: it starts and its console answers, no gear has been tried. Joining the band and the way back from the gear are on lane/midi, not done
 - designed, comes after the adding and the tune picker: several MIDI devices in the band, and the mapper for them
