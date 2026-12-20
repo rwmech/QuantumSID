@@ -4,3 +4,6 @@
 [submodule "host/esp32-web/components/esp_littlefs"]
 	path = host/esp32-web/components/esp_littlefs
 	url = https://github.com/joltwallet/esp_littlefs.git
+[submodule "third_party/amy"]
+	path = third_party/amy
+	url = https://github.com/shorepine/amy.git

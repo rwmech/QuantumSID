@@ -39,7 +39,7 @@ BEFORE = {
              ["band", "Conductor", "Clock", "mapping", "knobs"]),
 }
 
-C, K, T, J, B, S, O, P = "conductor.cpp", "knobs.cpp", "clock.h", "band_json.cpp", "band_json.h", "shelf.h", "outgoing.h", "common/band_protocol.cpp"
+C, N, H, W, U, V, K, T, J, B, S, O, P = "conductor.cpp", "conductor.h", "hands.h", "radio_watch.h", "turns.h", "save_when.h", "knobs.cpp", "clock.h", "band_json.cpp", "band_json.h", "shelf.h", "outgoing.h", "common/band_protocol.cpp"
 # (test that must fail, file in main_board/ or in common/, original text, text with the bug)
 BUGS = [
     ("a_new_unit_waits_until_somebody_adds_it", C, "    band::Welcome later = {};\n", "    band::Welcome later = {};\n    later.place = 1;\n"),
@@ -65,7 +65,7 @@ BUGS = [
     ("keys_go_first", O, "while (n < count_ && !item_[order_[n]].keys()) {", "while (false) {"),
     ("keys_go_first", O, "            n = 0;\n            while (item_", "            while (item_"),
     ("keys_always_find_room", O, "(keys ? kRoom : kRoom - kForKeys)", "kRoom"),
-    ("the_room_is_used_again", O, "        order_[count_] = slot;\n", ""),
+    ("the_room_is_used_again", O, "        order_[count_] = slot;\n        return true;\n    }\n    int waiting", "        return true;\n    }\n    int waiting"),
     ("a_real_unit_joins_and_plays", C, "    w.place = static_cast<uint8_t>(place_of(u));\n", ""),
     ("a_real_unit_without_settings", C, "    if (u.have >= most) {\n        u.asking = false;", "    if (u.have >= most && most) {\n        u.asking = false;"),
     ("a_real_unit_never_hangs_over_a_bad_radio", C, "    u->keys.add(msg, len, now);\n    pump(*u, now);\n", "    if (d2) {\n        u->keys.add(msg, len, now);\n    }\n    pump(*u, now);\n"),
@@ -240,6 +240,80 @@ BUGS = [
     ("invitations_wait_for_the_keys", C, "if (u.invite_gap > kInviteFirst && keys_held()) {", "if (false) {"),
     ("an_invitation_that_gets_lost_is_sent_again", C, "std::min(u.invite_gap * 2, kInviteMost)", "u.invite_gap"),
     ("names_of_targets", K, "t = static_cast<Target>(i);", "t = Target::Unit;"),
+    ("an_instrument_that_drops_out_gets_everything_back", C, "            if (place_of(u) == chosen_) {\n                hands_.give(u.keys, now, now);\n                u.given = true;\n                u.given_before = now;\n            }\n", ""),
+    ("an_instrument_that_drops_out_gets_everything_back", C, "    if (!u->here) {\n        return;  // one that is away", "    if (!u->here) {\n        hands_.empty();\n        return;  // one that is away"),
+    ("an_instrument_that_drops_out_gets_everything_back", H, "            lift(channel, msg[1]);\n            if (kind", "            if (kind"),
+    ("an_instrument_that_drops_out_gets_everything_back", H, "        if (pedal_) {", "        if (false) {"),
+    ("an_instrument_that_drops_out_gets_everything_back", H, "if (bend_[c] != kMiddle) {", "if (false) {"),
+    ("an_instrument_that_drops_out_gets_everything_back", H, "if (wheel_[c]) {", "if (false) {"),
+    ("an_instrument_that_drops_out_gets_everything_back", C, "    if (silent >= kDropUs) {\n        u.drops++;", "    if (silent >= kDropUs) {\n        u.drops += 2;"),
+    ("an_instrument_that_drops_out_gets_everything_back", C, "        u.longest = std::max(u.longest, silent);\n", ""),
+    ("an_instrument_that_drops_out_gets_everything_back", C, "if (silent < ms(band::kUnitGoneMs)) {  // longer", "if (true) {  // longer"),
+    ("a_drop_that_lasts_is_counted_too", C, "gone && silent < ms(band::kUnitGoneMs) ? silent : 0", "gone ? silent : 0"),
+    ("a_restart_that_nobody_saw_gets_the_keys_back", C, " || ahead > kContinues", ""),
+    ("a_restart_that_nobody_saw_gets_the_keys_back", C, "if (!u.fresh && room(u, now) && !flies(u, MSG_MIDI)", "if (room(u, now) && !flies(u, MSG_MIDI)"),
+    ("a_restart_that_nobody_saw_gets_the_keys_back", C, "        if (arrived && u.fresh) {", "        if (u.fresh) {"),
+    ("saying_hello_again_does_not_strike_the_keys_again", C, " || ahead > kContinues", " || true"),
+    ("saying_hello_again_does_not_strike_the_keys_again", C, " || ahead > kContinues", " || ahead == 0 || ahead > kContinues"),
+    ("what_is_given_back_is_not_lost_again", C, "if (u.given) {  // KeySender", "if (false) {  // KeySender"),
+    ("all_notes_off_is_not_taken_back_after_a_drop", H, "} else if (kind == 0xb0 && (msg[1] == 120 || msg[1] == 123)) {", "} else if (false) {"),
+    ("all_notes_off_is_not_taken_back_after_a_drop", H, "(msg[1] == 120 || msg[1] == 123)", "msg[1] == 120"),
+    ("all_notes_off_is_not_taken_back_after_a_drop", H, "(msg[1] == 120 || msg[1] == 123)", "msg[1] == 123"),
+    ("a_key_pressed_as_a_drop_ends_is_struck_once", H, "            if (key_[i].at > before) {\n                continue;\n            }\n", ""),
+    ("a_key_pressed_as_a_drop_ends_is_struck_once", C, "std::max(u.keys_at - kLateUs - 1, u.failed_at)", "std::max(u.keys_at, u.failed_at)"),
+    ("a_key_pressed_as_a_drop_ends_is_struck_once", C, "std::max(u.keys_at - kLateUs - 1, u.failed_at)", "std::max(u.keys_at - kLateUs, u.failed_at)"),
+    ("a_key_pressed_as_a_drop_ends_is_struck_once", C, "std::max(u.keys_at - kLateUs - 1, u.failed_at)", "u.keys_at - kLateUs - 1"),
+    ("a_key_pressed_as_a_drop_ends_is_struck_once", C, "            u.failed_at = u.keys_at;\n", ""),
+    ("a_key_pressed_as_a_drop_ends_is_struck_once", C, "hands_.give(u.keys, now, u.given_before);\n            }", "hands_.give(u.keys, now, u.keys_at);\n            }"),
+    ("what_waits_can_be_given_up", O, "        count_ = 0;\n", ""),
+    ("what_waits_while_the_radio_cannot_start_ends_right", O, "    out.clear();\n    band.radio_lost(now);", "    band.radio_lost(now);"),
+    ("what_waits_while_the_radio_cannot_start_ends_right", O, "    out.clear();\n    band.radio_lost(now);", "    out.clear();"),
+    ("what_waits_while_the_radio_cannot_start_ends_right", C, "        if (u.used && u.flights) {  // as when the radio forgets to tell, in tick()", "        if (false) {"),
+    ("a_key_at_the_end_of_a_drop_whose_message_is_doubted_is_struck_twice_at_most", C, "            u.given = false;\n            missed_some(u, now);", "            u.given = false;\n            hands_.give(u.keys, now, u.keys_at);\n            missed_some(u, now);"),
+    ("a_key_at_the_end_of_a_drop_whose_message_is_doubted_is_struck_twice_at_most", C, "        hands_.give(u.keys, now, u.given_before);\n        u.given = true;\n    }", "        hands_.give(u.keys, now, u.given_before);\n        u.given = true;\n    }\n    hands_.give(u.keys, now, u.failed_at);"),
+    ("a_key_after_a_rest_is_struck_once", C, "        u->sure_at = now;  // until here there was nothing it could have lost\n", ""),
+    ("a_bad_radio_does_not_strike_the_keys_again", C, "now - since >= ms(band::kKeysGoneMs)) {", "now - since >= ms(1)) {"),
+    ("a_short_gap_costs_no_held_key", C, "now - since >= ms(band::kKeysGoneMs)) {", "false) {"),
+    ("a_short_gap_costs_no_held_key", C, "now - since >= ms(band::kKeysGoneMs)) {", "now - since >= ms(1000)) {"),
+    ("the_hands_are_empty_on_another_instrument", C, "    chosen_ = place;\n    hands_.empty();\n", "    chosen_ = place;\n"),
+    ("one_that_says_goodbye_has_not_dropped_out", C, "            u->heard = 0;  // it was not lost\n", ""),
+    ("a_drop_that_lasts_is_counted_too", C, "u.drops + gone", "u.drops"),
+    ("a_drop_that_lasts_is_counted_too", C, "std::max(u.longest, gone && silent < ms(band::kUnitGoneMs) ? silent : 0)", "u.longest"),
+    ("everybody_hears_of_the_new_channel_first", C, "moving_ && now - moving_at_ < kMoveUs ? kMoveEvery : ", "false ? kMoveEvery : "),
+    ("everybody_hears_of_the_new_channel_first", C, "    if (moving_ && channel != moving_) {", "    if (false) {"),
+    ("everybody_hears_of_the_new_channel_first", C, "return now - moving_at_ >= kMoveUs;", "return true;"),
+    ("a_move_that_comes_to_nothing_is_taken_back", C, "if (moving_ && now - moving_at_ >= kMovedUs) {", "if (false) {"),
+    ("a_move_that_comes_to_nothing_is_taken_back", C, " || !anybody_here()) {", ") {"),
+    ("one_bad_instrument_does_not_slow_down_the_others", N, "static constexpr int kBad = 3;", "static constexpr int kBad = 30000;"),
+    ("one_bad_instrument_does_not_slow_down_the_others", C, "place_of(*u) == chosen_ ? kBadPauseChosen : kBadPause", "kBadPauseChosen"),
+    ("a_radio_that_does_not_send_is_started_again", W, "told == told_ && ", ""),
+    ("a_radio_that_does_not_send_is_started_again", W, " && more >= (tried - tried_) / 2", ""),
+    ("a_radio_that_does_not_send_is_started_again", W, "bad_ < kBadLooks || ", ""),
+    ("a_radio_that_does_not_send_is_started_again", W, "(started_at_ && now - started_at_ < kEvery)", "false"),
+    ("a_real_unit_that_hears_nothing_is_not_spoken_to_all_the_time", N, "static constexpr int kBad = 3;", "static constexpr int kBad = 30000;"),
+    ("a_real_unit_that_drops_out_gets_everything_back", C, "            if (u.given) {  // KeySender", "            if (false) {  // KeySender"),
+    ("a_value_set_while_nothing_arrives_is_not_taken_back", C, "                r.held_until = now + kHoldUs;\n", ""),
+    ("a_slow_instrument_holds_up_only_its_own_lists", U, "if (!item_[i].begun && !served(item_[i].who)) {", "if (!item_[i].begun) {"),
+    ("a_slow_instrument_holds_up_only_its_own_lists", U, "                item_[i].begun = true;\n", ""),
+    ("one_instrument_does_not_take_all_the_room", U, " || his >= kRoom / 2) {", ") {"),
+    ("one_instrument_does_not_take_all_the_room", U, "if (count_ == kRoom || ", "if ("),
+    ("who_is_in_the_band_is_written_at_once", V, "rested || at_once", "rested"),
+    ("who_is_in_the_band_is_written_at_once", V, "        waits_ = hurry_ = false;\n", ""),
+    ("everything_else_is_written_when_it_has_rested", V, "hurry_ && !playing", "!playing"),
+    ("everything_else_is_written_when_it_has_rested", V, "            changed_at_ = now;\n", "            changed_at_ = waits_ ? changed_at_ : now;\n"),
+    ("nothing_is_written_at_once_while_somebody_plays", V, " && !playing", ""),
+    ("a_flood_of_presses_is_not_written_each_time", V, " && now - written_at_ >= kRest", ""),
+    ("add_remove_and_always_are_urgent", C, "                give_keyboard(place_of(*u));\n            }\n            changes_++;\n            urgent_++;\n", "                give_keyboard(place_of(*u));\n            }\n            changes_++;\n"),
+    ("add_remove_and_always_are_urgent", C, "            give_keyboard(place);\n        }\n        changes_++;\n        urgent_++;\n", "            give_keyboard(place);\n        }\n        changes_++;\n"),
+    ("add_remove_and_always_are_urgent", C, "        give_keyboard(0);\n    }\n    changes_++;\n    urgent_++;\n", "        give_keyboard(0);\n    }\n    changes_++;\n"),
+    ("add_remove_and_always_are_urgent", C, "        u->welcome_at = now;\n        changes_++;\n        urgent_++;\n", "        u->welcome_at = now;\n        changes_++;\n"),
+    ("an_invitation_that_gets_lost_comes_again", C, "        u.invite_at = now + u.invite_gap;\n", "        u.invite_at = u.come_until;\n"),
+    ("the_main_board_restarts_right_after_add", C, "        u.late = !u.been;\n", ""),
+    ("another_band_takes_a_real_unit", C, "        u->out = u->elsewhere = true;\n", ""),
+    ("a_real_unit_that_is_in_only_for_now", C, "    w.flags = u.always ? 0 : band::JOIN_FOR_NOW;", "    w.flags = 0;"),
+    ("a_real_unit_is_removed_while_it_is_off", C, "            if (now >= r->tell_at) {\n                tell_removed(*r, now);\n            }\n            return;\n", ""),
+    ("a_real_unit_restarts_on_its_way_into_the_band", C, "u->invited && now - u->invite_at >= kReallyFree", "false"),
+    ("a_real_unit_is_removed_while_it_plays", C, "        r->tell_until = now + kTellUs;\n        tell_removed(*r, now);\n", ""),
 ]
 
 
@@ -266,7 +340,7 @@ def copy(path, folder):
 
 
 # Where main.js makes an i: named(label, 'x'), a fader with its name, a row of the figures
-MADE = (r"\bnamed\(.*?, '(\w+)'\)", r"\bfader\(.*?\bname: '(\w+)'", r"statRow\(\w+, [^,]+, [^,]+(?:, delay'|, lost')?, '(\w+)'")
+MADE = (r"\bnamed\(.*?, '(\w+)'\)", r"\bfader\(.*?\bname: '(\w+)'", r"statRow\(\w+, [^,]+, [^,]+(?:, (?:delay|lost|drops)')?, '(\w+)'")
 NO_HELP = {"unit"}  # what a unit tells about itself, this board has no words for it
 
 

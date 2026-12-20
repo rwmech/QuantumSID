@@ -369,7 +369,8 @@ void radio(Json &j, const char *key, const Conductor::Figures *f, int count)
     j.arr(key);
     for (int i = 0; i < count; i++) {
         j.obj().num("place", f[i].place).num("sent", f[i].sent).num("lost", f[i].lost).num("missed", f[i].missed);
-        j.num("repeated", f[i].repeated).num("delay", f[i].delay_us).num("worst", f[i].worst_us).end_obj();
+        j.num("repeated", f[i].repeated).num("delay", f[i].delay_us).num("worst", f[i].worst_us);
+        j.num("drops", f[i].drops).num("longest", f[i].longest_ms).end_obj();
     }
     j.end_arr();
 }

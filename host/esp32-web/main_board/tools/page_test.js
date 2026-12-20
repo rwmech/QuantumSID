@@ -210,9 +210,22 @@
     await test('closed again', () => within(1, '.tune-name').click(), () => !shown(within(1, '.tune-list')));
     await server('/__nolist?1');
     await test('an instrument that does not answer', () => within(1, '.tune-name').click(), () => !list().length && /does not answer\. Play starts/.test(said(card(1))));
+    const again = () => $$('.unit-tunes .key', card(1)).find((k) => /Load the list/.test(k.textContent)).click();
+    await server('/__nolist?2');
+    await test('a list that breaks off says so', again, () => !list().length && /came only in part\. Load it again/.test(said(card(1))));
+    await server('/__nolist?3');
+    await test('what is no tune is left out', again, () => list().length === 200 && listed()[0] === 'Night Ferry' && !/Asking/.test(said(card(1))));
     await server('/__nolist?0');
-    await test('asked again', () => $$('.unit-tunes .key', card(1)).find((k) => /Load the list/.test(k.textContent)).click(), () => list().length === 200);
+    await test('asked again', again, () => list().length === 200);
     within(1, '.tune-name').click();
+    const before = await server('/__slow?0.3');
+    await test('closed while it loads', async () => {
+      within(1, '.tune-name').click();
+      within(1, '.tune-name').click();
+      await new Promise((then) => setTimeout(then, 1000));
+    }, () => !shown(within(1, '.unit-tunes')));
+    const times = await server('/__slow?0') - before;
+    await test('it is not asked for once more, unseen', null, () => times === 1);
     await test('stop', () => within(1, '[data-map="tunestop 1"]').click(), () => /Choose a tune/.test(said(within(1, '.track'))));
     await ofUnit(1, 'tune', { what: 'toggle' });
 
@@ -349,7 +362,9 @@
 
   async function settings() {
     go('#settings');
-    await test('the radio in numbers', null, () => $$('#stat-radio li').length === units().length * 2 && /1\.1 ms/.test($('stat-radio').textContent));
+    await test('the radio in numbers', null, () => $$('#stat-radio li').length === units().length * 3 && /1\.1 ms/.test($('stat-radio').textContent));
+    await test('drops and the longest one', null, () => /drops.*0.*Always in reach/.test($('stat-radio').textContent) && /Longest 12\.3 s/.test($('stat-radio').textContent));
+    await test('a radio that was started again', () => server('/__radio?3').then(askStats), () => shown($('stat-board').querySelector('[data-stat="restarts"]')));
     await test('the board in numbers', null, () => /Slowest key.*0\.7 ms/.test(said($('stat-board'))) && / of 14/.test($('stat-board').textContent));
     await test('the light shows its setting', null, () => /25%/.test(said($('light'))));
     const light = $('light').querySelector('input');
@@ -396,6 +411,12 @@
     }, () => !helpOpen);
     await test('a lost connection is said', () => socket.close(), () => shown($('offline')));
     await test('and comes back', null, () => !shown($('offline')) && socket);
+    const dead = socket;
+    await test('a connection that is dead without a word is noticed', async () => {
+      await server('/__freeze');
+      await comes(() => socket !== dead, 9000);
+    }, () => socket !== dead);
+    await test('and another one takes over', null, () => !shown($('offline')) && socket && socket !== dead);
   }
 
   // Another unit at place 1 while the settings of the first are shown

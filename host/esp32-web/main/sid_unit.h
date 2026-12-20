@@ -18,5 +18,8 @@ unit::Keeper &keeper();
 // From the USB task, for each message of the keyboard here. False if it is not to be played here,
 // because the main board wants it elsewhere
 bool from_port(const uint8_t *msg, int len, int64_t at);
+// From the USB task: on each of its rounds, and when the keyboard is gone or its stream failed
+void port_round();
+void port_lost();
 
 }  // namespace sid_unit
