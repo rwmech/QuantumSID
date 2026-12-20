@@ -33,11 +33,14 @@ uint8_t bank_for(uint16_t address) {
 
 }  // namespace
 
-void Player::start(const Tune &tune, unsigned song, SidChip *sid) {
+void Player::start(const Tune &tune, unsigned song, SidChip *sid,
+                   SilentSid *silent) {
   tune_ = tune;
   song_ = song;
   ntsc_ = tune.clock == CLOCK_NTSC;
   sid_ = sid;
+  silent_ = silent;
+  play_calls_ = 0;
   load_at_ = 0;
   phase_ = LOADING;
 }
@@ -70,7 +73,7 @@ void Player::begin_init() {
   setup.raster_line = tune_.rsid ? 311 : 0;
   setup.sid2 = tune_.sid2;
   setup.sid3 = tune_.sid3;
-  c64_.reset(sid_, setup);
+  c64_.reset(sid_, setup, silent_);
   c64_.call(tune_.init, static_cast<uint8_t>(song_ - 1),
             tune_.rsid ? 0x37 : bank_for(tune_.init));
   if (tune_.rsid) c64_.p = static_cast<uint8_t>(c64_.p & ~C64::I);
@@ -92,6 +95,7 @@ void Player::on_idle() {
   c64_.clear_play_due();
   c64_.p = static_cast<uint8_t>((c64_.p | C64::I) & ~C64::D);
   c64_.call(tune_.play, 0, bank_for(tune_.play));
+  play_calls_++;
 }
 
 bool Player::run(int cycles) {

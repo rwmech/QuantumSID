@@ -23,7 +23,9 @@ class Player {
   // Prepares song 1 to tune.songs and returns at once. The C64 memory is then
   // filled a slice per sample. The caller has reset the SID and set its model,
   // and keeps the file in place while run() is called.
-  void start(const Tune &tune, unsigned song, SidChip *sid);
+  // Without a chip the tune runs into `silent` instead, and makes no sound.
+  void start(const Tune &tune, unsigned song, SidChip *sid,
+             SilentSid *silent = nullptr);
 
   // SID clock of the tune in Hz.
   uint32_t clock() const { return ntsc_ ? kNtscClock : kPalClock; }
@@ -35,6 +37,7 @@ class Player {
   // their whole player runs inside it.
   bool init_done() const { return phase_ == PLAYING; }
   const C64 &c64() const { return c64_; }
+  uint32_t play_calls() const { return play_calls_; }  // since start()
 
  private:
   enum Phase : uint8_t { LOADING, INIT, PLAYING };
@@ -52,7 +55,9 @@ class Player {
   uint32_t load_at_ = 0;
   uint32_t quiet_cycles_ = 0;
   uint32_t last_writes_ = 0;
+  uint32_t play_calls_ = 0;
   SidChip *sid_ = nullptr;
+  SilentSid *silent_ = nullptr;
   C64 c64_;
 };
 

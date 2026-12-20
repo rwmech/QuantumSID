@@ -19,6 +19,7 @@ What is where:
 - `test_common.cpp`: frames, CRCs, field tables, names of presets.
 - `test_cpu.cpp`: every 6502 opcode.
 - `test_player.cpp`: files that must be refused, call rates, interrupts, broken tunes.
+- `test_length.cpp`: the length of tunes that loop, stop, crash or never repeat.
 - `test_sid.cpp`: the changed filter, and the helpers added to reSID.
 - `test_synth.cpp`: the keyboard synth, read from the SID registers.
 - `test_presets.cpp`: level, soft keys, pitch, release and clipping of every factory sound, on both chips where it matters.

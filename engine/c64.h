@@ -16,6 +16,7 @@
 
 #include "cpu6502.h"
 #include "sid_chip.h"
+#include "silent_sid.h"
 
 namespace qsid {
 
@@ -35,8 +36,9 @@ struct C64Setup {
 
 class C64 : public Cpu6502<C64> {
  public:
-  // Everything except the RAM, which the player fills beforehand.
-  void reset(SidChip *sid, const C64Setup &setup);
+  // Everything except the RAM, which the player fills beforehand. Without a chip
+  // the writes go to `silent`, which costs next to nothing, see tune_length.h.
+  void reset(SidChip *sid, const C64Setup &setup, SilentSid *silent = nullptr);
 
   // Starts a routine. When it returns, the program counter is at 0, which here
   // means idle: the CPU waits for the next interrupt.
@@ -151,6 +153,7 @@ class C64 : public Cpu6502<C64> {
   void run_cia(Cia &cia);
   bool other_sid(uint16_t address) const;
   void sid_sync(uint32_t when);
+  void chip_write(uint8_t reg, uint8_t value);
   bool take_credit();
   void flush_sid_writes();
   uint8_t read_sid(uint8_t reg);
@@ -158,6 +161,7 @@ class C64 : public Cpu6502<C64> {
 
   // All zero until reset(), see player.h.
   SidChip *sid_ = nullptr;
+  SilentSid *silent_ = nullptr;  // used if there is no sid_
   C64Setup setup_;
   uint32_t target_ = 0;      // where the current run() ends
   uint32_t sid_time_ = 0;    // the SID has been clocked up to here

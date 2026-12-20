@@ -88,8 +88,9 @@ void C64::clear_cia(Cia &cia) {
   cia.b.latch = cia.b.counter = 0xFFFF;
 }
 
-void C64::reset(SidChip *sid, const C64Setup &setup) {
+void C64::reset(SidChip *sid, const C64Setup &setup, SilentSid *silent) {
   sid_ = sid;
+  silent_ = silent;
   setup_ = setup;
 
   a = x = y = 0;
@@ -452,8 +453,20 @@ void C64::sid_sync(uint32_t when) {
   const int32_t behind = static_cast<int32_t>(when - sid_time_);
   if (behind <= 0) return;
   work_.sid_steps++;
-  sid_->clock(static_cast<int>(behind));
+  if (sid_ != nullptr) {
+    sid_->clock(static_cast<int>(behind));
+  } else {
+    silent_->clock(static_cast<uint32_t>(behind));
+  }
   sid_time_ = when;
+}
+
+void C64::chip_write(uint8_t reg, uint8_t value) {
+  if (sid_ != nullptr) {
+    sid_->write(reg, value);
+  } else {
+    silent_->write(reg, value);
+  }
 }
 
 // Every stop in the middle of a sample costs about as much as a whole sample.
@@ -474,7 +487,7 @@ bool C64::take_credit() {
 void C64::flush_sid_writes() {
   for (unsigned i = 0; i < late_count_; i++) {
     sid_sync(late_[i].when);
-    sid_->write(late_[i].reg, late_[i].value);
+    chip_write(late_[i].reg, late_[i].value);
   }
   late_count_ = 0;
 }
@@ -488,11 +501,18 @@ void C64::write_sid(uint8_t reg, uint8_t value) {
     return;
   }
   if (take_credit()) sid_sync(cycles);
-  sid_->write(reg, value);
+  chip_write(reg, value);
 }
 
 uint8_t C64::read_sid(uint8_t reg) {
   if (reg == 0x19 || reg == 0x1A) return 0xFF;  // no paddles
+  if (sid_ == nullptr) {
+    if (reg == 0x1B || reg == 0x1C) {
+      flush_sid_writes();
+      sid_sync(cycles);
+    }
+    return silent_->read(reg);
+  }
   if (reg != 0x1B && reg != 0x1C) return sid_->read(reg);
   flush_sid_writes();
   if (!take_credit()) return sid_->read(reg);
