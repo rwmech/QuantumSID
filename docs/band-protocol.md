@@ -1,6 +1,6 @@
 # Band protocol, version 1
 
-Status: draft, nothing built. Written 2026-12-20. What the main board and the units say to each other over ESP-NOW. The idea behind it is in [band.md](band.md). The link between an ESP32 and the sound module behind it is another one, see [protocol.md](protocol.md).
+Status: the messages are in common/band_protocol.h, for both sides and without loops, and pass their PC tests. Not tried between two boards yet. Written 2026-12-20. What the main board and the units say to each other over ESP-NOW. The idea behind it is in [band.md](band.md). The link between an ESP32 and the sound module behind it is another one, see [protocol.md](protocol.md).
 
 ## Roles
 
@@ -10,10 +10,12 @@ Status: draft, nothing built. Written 2026-12-20. What the main board and the un
 
 ## Carrier
 
+- The main board's hotspot is named QuantumBand- and four hex digits, as in `^QuantumBand-[0-9A-F]{4}$`. A unit finds it with an ordinary Wi-Fi scan.
 - Units join the main board's hotspot as Wi-Fi stations. ESP-NOW uses the same channel, and web pages and updates go over the hotspot.
 - To one unit: unicast, which is confirmed and repeated by the radio. To all: broadcast, which is not.
 - A message is 250 bytes at most, so that every ESP-NOW version takes it.
 - Not encrypted, and neither is the hotspot (the owner left it open 2026-12-19). A unit listens only to the main board it belongs to, and the main board only to units it has accepted. That keeps two bands apart. It does not stop somebody who forges an address.
+- The main board sends from the address of its hotspot, a unit from its address as a station. HERE and BEAT go to all, everything else to one.
 - Every byte from the radio is checked before use. Wrong version, length or number: dropped and counted.
 
 ## Frame
@@ -30,24 +32,86 @@ All numbers little endian.
 | 0 to 238 | content |
 | 2 | CRC-16 as in protocol.md, over all before it |
 
-A repeated sequence number is dropped. A gap is counted, for the Stats page.
+- A sender counts for each receiver on its own, and once more for what goes to all. It starts at a random number.
+- The same number again, or one up to 32 back, was here or comes too late: dropped. Up to 1000 ahead is a gap and counted, for the Stats page. Anything else is a board that started again: taken, and no gap.
+- A message of fixed length may be longer than written here. What is behind the known fields is ignored, so a later firmware can add some without a new version.
+- Text fields have a fixed length, filled up with 0. Text that fills its field has no 0.
 
 ## Finding each other
 
-- HERE, main board, broadcast, every 250 ms: name, hotspot name, channel.
-- HELLO, unit, to the main board, when it hears HERE and once a second until it is answered: unit number from its chip, name, kind (SID, sampler, synth, other), firmware and version, number of sounds, channels or voices, what it can do (bits: tunes, loops, volume, mutes, sounds list).
-- WELCOME, main board: the place 1 to 8, the clock, the tempo. A unit keeps its place.
+- HERE, main board, to all, every 250 ms.
+- HELLO, unit, to the main board, once a second from the first HERE until it is answered.
+- WELCOME, main board: the place 1 to 8. A unit keeps its place. Place 0 means not now: no room, or nobody has allowed it yet. The unit asks again.
+- HERE has a number that is made at random when the main board starts. When it changes, the unit says HELLO again.
+- BYE, either side. A main board that gets something from a unit it does not have answers with BYE, reason 1, and the unit says HELLO again.
+- PING, main board to every unit that is there, 4 times a second. The answer gives the delay and says who plays. A unit that has sent nothing for 5 seconds is gone.
 - A unit in Band that hears no HERE for 10 seconds opens its own hotspot again and works alone. It goes back by itself when the main board returns, but never while a key is held or a tune plays.
 - Solo and Band: a setting on the unit's page for now. A slide switch on a pin comes with the hardware.
 
+| HERE | |
+|---|---|
+| 4 | random number of this start |
+| 1 | channel, 1 to 14 |
+| 1 | bits: 1 there is room for a new unit |
+| 23 | name |
+| 32 | hotspot name |
+
+| HELLO | |
+|---|---|
+| 6 | the unit's own hardware address, so that it is known again |
+| 1 | kind: 0 other, 1 SID, 2 sampler, 3 synth |
+| 1 | the place it had in this band, 0 for none |
+| 3 | firmware version |
+| 1 | MIDI channels that mean something to it |
+| 1 | notes at once |
+| 2 | number of sounds |
+| 2 | bits: 1 tunes, 2 loops, 4 volume, 8 mutes, 16 sounds can be chosen, 32 has a list of settings |
+| 4 | IPv4 address of its page, first byte first. 0 for none yet |
+| 23 | name |
+
+| WELCOME | |
+|---|---|
+| 1 | place, 1 to 8, or 0 |
+| 8 | shared clock, microseconds |
+| 2 | tempo in 1/100 BPM |
+| 1 | beats in a bar |
+
+BYE is 1 byte: 0 leaving, 1 you are unknown here, 2 somebody took this unit out of the band.
+
+| PING | |
+|---|---|
+| 1 | 0 question, 1 answer |
+| 2 | number, comes back |
+| 8 | the asker's own timer in microseconds, comes back |
+| 4 | answer: microseconds from receiving to sending |
+| 8 | shared clock of whoever sends this, 0 if it has none |
+| 2 | answer: notes started in the unit by anybody, starts over after 65535 |
+| 1 | answer: who played since the last answer. 1 own keyboard, 2 page, 4 radio, 8 tune, 16 demo |
+
+A question and its answer are 38 bytes each. By calculation, not measured: at 1 Mbit/s, the speed ESP-NOW starts with, each takes about 1 ms of air with its confirmation, so 8 units asked 4 times a second take 7 % of the radio. At 6 Mbit/s it is below 2 %, and for one unit a quarter of a percent.
+
 ## Notes and knobs
 
-- MIDI, main board to the unit that has the keyboard: up to 16 MIDI messages, each with its age in 0.1 ms, followed by the keys that are down (128 bits) and the pedal.
-- The keys that are down repair what was lost: a key that sounds and is not in the list is let go. A key in the list that does not sound is not started late.
-- While a key is held the list is sent again every 50 ms. When a unit hears nothing for 300 ms it lets go of every key that came by radio.
+MIDI, main board to the unit that has the keyboard:
+
+| Bytes | Field |
+|---|---|
+| 1 | bits: 1 first put everything to rest that came by radio |
+| 1 | number of messages, 0 to 16 |
+| 5 each | a MIDI channel message of 3 bytes, unused ones 0, and its age in 0.1 ms |
+| 16 | the keys that are down after these messages, a bit for each |
+| 1 | the pedal: last value of controller 64 |
+| 1 | the MIDI channel of the pedal, 0 to 15 |
+
+- The keys that are down repair what was lost: a key that sounds and is not in the list is let go. A key in the list that does not sound is not started late. The list has no channel: a key counts as down while it is down on any.
+- The pedal is put right both ways, down and up.
+- While a key or the pedal is down the list is sent again every 50 ms. When a unit gets no MIDI for 300 ms it lets go of every key, wheel and pedal that came by radio.
+- What was not confirmed is sent again in front of newer messages, except the start of a note. One that waited for 100 ms is not sent at all. After a failure the main board waits 5 ms, then 10, 20 and so on up to 320 ms.
+- Positions of a wheel, or of a knob that stays on its half and off 0, replace each other while they wait to be sent. A press and its release never do.
+- Bit 1 goes out when another unit gets the keyboard or it is unplugged, until it is confirmed. Keys, wheels and pedal go to rest as with an unplugged keyboard.
 - For the unit the main board is one more player beside its own keyboard and the web pages. Its own keyboard keeps working.
-- KEYBOARD, main board to unit: maker and product number and name of the keyboard plugged in there. The unit then loads its own knob map for that keyboard, exactly as if it were plugged into the unit. So knobs follow the instrument: pick the SID and the knob is its filter, pick the drums and it is something else.
-- Choosing another unit first lets go of all keys on the old one, pedal and pitch bend too.
+
+KEYBOARD, main board to unit, when it gets the keyboard and after each WELCOME if it has it: 1 byte plugged in or not, 2 maker, 2 product, 63 name. The unit then loads its own knob map for that keyboard, exactly as if it were plugged into the unit. So knobs follow the instrument: pick the SID and the knob is its filter, pick the drums and it is something else.
 
 ## Knobs that stay put
 
@@ -60,26 +124,46 @@ The main board has a list of its own, looked at first. A knob, pad or key in it 
 
 What is not in that list goes on to the chosen unit.
 
-SETTING, main board to unit, and CHANGED, unit to main board: setting number, value 0 to 16383. SETTINGS lists those a unit has: number, name, kind, lowest, highest. The unit answers in pages, and the main board asks for a page again if it is missing.
+## Settings
+
+- A value on the radio is steps above the lowest one, 0 to 16383. So it is never negative, and no step gets lost.
+- SETTINGS, question: a 0 and 2 bytes, the place in the list to start from.
+- SETTINGS, answer: a 1, 2 bytes length of the list, 2 bytes place of the first one, 1 byte how many are in here, then for each: 2 number, 1 kind, 2 lowest, 2 highest (both signed), 2 value now, 1 length of the name, the name with up to 31 bytes.
+- The main board asks for the next page from where this one ended, and asks again for one that does not come.
+- SETTING, main board to unit, and CHANGED, unit to main board: 1 byte how many, up to 56, then for each 2 bytes number and 2 bytes value. CHANGED is sent for every change, whoever made it, also for one made by SETTING.
+- Kinds: 0 value, 1 choice, 2 switch, 3 press (set it to 1 and it does something once), 4 level (like a wheel: not stored and not told back).
+- The number of a setting never changes in later firmware, because main boards store it.
+
+| Number | Setting, the same in every kind of unit |
+|---|---|
+| 1 | volume |
+| 2 | mute, 1 is silent |
+| 3 to 5 | voices 1 to 3 of a SID tune, 1 is heard |
+| 6 to 15 | reserved |
+| 16 and up | the unit's own |
+
+A unit lists only those it has.
 
 ## Time
 
 - The clock is the hotspot's own (TSF): every station keeps a copy in step with the beacons, in microseconds. ESP-IDF reads it with esp_wifi_get_tsf_time(). How exact it is has to be measured on the boards.
 - A unit that is not joined reads 0 there. It then may play live, and does not start loops.
-- BEAT, main board, broadcast, 4 times a beat and on every change: running or stopped, clock time of a beat, number of that beat, tempo in 1/100 BPM, beats in a bar. A lost one does no harm, each says everything.
+- BEAT, main board, to all, 4 times a beat and on every change. A lost one does no harm, each says everything: 1 byte running or not, 8 clock time of a beat, 4 number of that beat from 0, 2 tempo in 1/100 BPM (1000 to 50000), 1 beats in a bar (1 to 32).
+- Bars are counted from beat 0. So the beats in a bar change only while stopped.
 - A unit works out bar lines from the last BEAT and adds its own timing offset, -500 to +500 ms, kept in the unit.
 
 ## Tunes
 
 A SID tune has its own speed and knows nothing of beats.
 
-- TUNE, main board to unit: play a tune and song at a clock time, stop, pause. TUNE STATE, unit to main board: which tune, how far, length.
-- Each of the 3 voices of a tune can be switched off, so that another unit can play that part. This is remembered with the tune. It is a setting like any other, so knobs and pads reach it.
+- TUNE, main board to unit: 1 byte what to do (0 play, 1 stop, 2 pause, 3 go on), 1 song from 1 or 0 for the first one of the file, 4 number of the tune or 0 for the one chosen last, 8 clock time to play at or 0 for now.
+- TUNE STATE, unit to main board, on every change and once a second while it plays: 1 phase (0 nothing, 1 loading, 2 playing, 3 paused, 4 waits for its time), 1 song, 1 songs in the file, 1 bits of the voices that are heard, 4 number of the tune, 4 milliseconds played, 4 length in milliseconds or 0 if unknown, 39 name.
+- Each of the 3 voices of a tune can be switched off, so that another unit can play that part. This is remembered with the tune. They are settings 3 to 5, so knobs and pads reach them.
 - Tempo and first beat of a tune are stored with it, typed or tapped in, so that drums can run along.
 
 ## Loops
 
-Second step, after live playing works.
+Second step, after live playing works. The numbers are reserved, nothing reads or sends them yet.
 
 - A loop is a list of MIDI events with a time in 1/960 of a beat and a length in bars, 8 KB at most.
 - LOOP OFFER, LOOP ASK, LOOP PART, LOOP DONE: sent in numbered parts in either direction, with a CRC over the whole. A missing part is asked for again. A loop counts only once it is complete.
@@ -95,7 +179,7 @@ Second step, after live playing works.
 | 0x04 | BYE | 0x30 | BEAT |
 | 0x05 | PING and its answer, for the delay | 0x31 | TUNE |
 | 0x10 | MIDI | 0x32 | TUNE STATE |
-| 0x11 | KEYBOARD | 0x40 to 0x44 | loops |
+| 0x11 | KEYBOARD | 0x40 to 0x44 | loops: OFFER, ASK, PART, DONE, RUN |
 
 ## To be measured on the boards
 
