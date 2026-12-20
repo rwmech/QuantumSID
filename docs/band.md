@@ -88,9 +88,16 @@ All of this is built and passes its PC tests (2026-12-20). It has not been tried
 
 ## Looper and tracker
 
-Being built, on the main board first. Both share one model: a loop and a tracker pattern are the same thing seen in two ways. What was planned:
+Being built, on the main board first. The order is the owner's (2026-12-20):
 
-- The main board gets both. Later every instrument gets a looper of its own: record, play over it, undo, stop, clear. It works alone and from the main board.
+- First a simple looper for each instrument: record, play back, edit. It is basically one track of the tracker.
+- Then the full tracker: arrange music across all instruments, load and save .mid files.
+- Both share one model: a loop and a tracker pattern are the same thing seen in two ways.
+- Proposed, not decided: a song is a standard MIDI file. What MIDI cannot say, such as which instrument, sound and pattern, is inside it as events that other programs skip.
+
+How loops are to work:
+
+- Record, play over it, undo, stop, clear. Later an instrument can also loop by itself, without a main board.
 - A loop is MIDI events, not sound, so the sound can be changed afterwards.
 - The main board keeps the song and every loop in it. Each instrument plays its own copy of its part, so the band goes on if the radio drops out for a moment.
 - Loops go both ways. One recorded on the main board is copied to an instrument. One recorded on an instrument, with the keys or pads plugged into it, is offered to the main board.

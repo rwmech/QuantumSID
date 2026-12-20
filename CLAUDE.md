@@ -50,7 +50,7 @@ Built, passes its PC tests, in review and not tried on a board: on lane/unit at 
 
 Being built, not finished:
 - adding instruments from the Live page, with "Always connect this instrument" and names
-- looper and tracker on the main board, on lane/tracker, with one model for both: a loop and a tracker pattern are the same thing seen in two ways
+- the looper and then the tracker on the main board, on lane/tracker, with one model for both: a loop and a tracker pattern are the same thing seen in two ways
 - the MIDI bridge, on lane/midi in host/midi-unit: an ESP32-S3 that passes the notes of the band on to other MIDI gear over USB (as host) and over a 5-pin socket, and receives what is played on it
 
 Not started: a framework for other instruments, drums and samples, a looper on each instrument, line out with a PCM5102A.
@@ -141,6 +141,8 @@ The v0.1 board in `hardware/` is a draft of the sound module: generated and chec
 - 2026-12-20: An instrument has to be removed or restarted before another band can claim it. After a power-up it looks for its own main board for 15 s. If that is not there, any main board may add it, and until one does it still returns to its own.
 - 2026-12-20: Little security is wanted for this. Anyone with a main board in range can add an instrument that is free.
 - 2026-12-20: For people who use it a unit is called an instrument, on the pages, in README.md and where docs/band.md explains the idea. The owner did not like "band member". Code, protocol and file names keep unit. Instruments show up by what they are, "SID", "Synth", a second one "SID 2", and can be given a name on the main board's page.
+- 2026-12-20: The order of the band work (owner). First "play this instrument": a keyboard at the main board plays the chosen instrument straight through, with its knob mappings. Second a simple looper for each instrument: record, play back, editing functions, basically one track of the tracker. Third the full tracker: arrangement over all instruments, loading and saving .mid files.
+- 2026-12-20: Proposed, the owner has not answered yet: a song is a standard MIDI file, with what MIDI cannot say (which instrument, sound, patterns) inside it as events that other programs skip.
 - 2026-12-20: Other people building their own instruments is a main point of the project (owner): an ESP32-S3, framework code that a maker or a coding tool can pick up, and a document that is complete on its own. One use is the MIDI bridge, an instrument without a sound that passes the notes on to other MIDI gear, such as a piano in another room. The framework is split out after the current round, with the synth and the MIDI bridge as its first two users, see docs/plan.md.
 
 ## Hardware v0.1 draft board (see hardware/README.md)

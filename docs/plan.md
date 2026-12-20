@@ -2,10 +2,20 @@
 
 Applies to versions: before the first release. Updated 2026-12-20. Open work first, in the order it is meant to be done. What the band is: [band.md](band.md).
 
+## The order of the band
+
+Set by the owner 2026-12-20. Each step is usable before the next one starts.
+
+- First: play this instrument. A keyboard at the main board plays the chosen instrument straight through, with its knob mappings. Built, passes its PC tests, not tried between two boards.
+- Second: a simple looper for each instrument. Record, play back, and edit. It is basically one track of the tracker.
+- Third: the full tracker. Arrange music across all instruments, load and save .mid files.
+
+Proposed, the owner has not answered yet: a song is a standard MIDI file. What MIDI cannot say, such as which instrument, sound and pattern, is inside it as events that other programs skip.
+
 ## Being built now
 
 - Adding instruments from the Live page of the main board: it scans by itself, Scan now, Add to the band, Always connect this instrument, Remove from the band, names. What was decided is in [band.md](band.md).
-- Looper and tracker on the main board, with one model for both: a loop and a tracker pattern are the same thing seen in two ways. Look at FOSS trackers, their formats and licenses first (GoatTracker, SID-Wizard, CheeseCutter).
+- The looper, then the tracker, on the main board. One model for both: a loop and a tracker pattern are the same thing seen in two ways. Look at FOSS trackers, their formats and licenses first (GoatTracker, SID-Wizard, CheeseCutter).
 - The MIDI bridge, in `host/midi-unit` on its own branch: an ESP32-S3 without a sound that passes the notes of the band on to other gear over USB (as host) and over a 5-pin socket, and receives what is played on that gear.
 
 ## Built, not tried on a board
@@ -63,7 +73,7 @@ Then play a tune and a keyboard while a phone joins, and look at "Slowest key" u
 - An example instrument as a template: the smallest one that makes a sound, to copy and change.
 - Finish [make-an-instrument.md](make-an-instrument.md) against the real thing.
 - A timing offset for each instrument, with a click to set it by. Gear behind the MIDI bridge answers later than our own boards.
-- A looper on each instrument, and loops that go both ways.
+- Loops on the instruments themselves, so that they also loop without a main board, and loops that go both ways.
 - The WAV player with a drum kit, then with a piano, bass and so on.
 - Speed tests: SIDs on the RP2350 at 150 and 300 MHz, SID on an ESP32-S3 alone.
 - Line out with a PCM5102A, see "Hardware to settle" in [band.md](band.md).
