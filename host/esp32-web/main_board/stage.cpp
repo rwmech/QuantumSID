@@ -407,7 +407,8 @@ void follow_keyboard()
         k.product = u.pid;
         strlcpy(k.name, u.name, sizeof k.name);
     }
-    if (memcmp(&k, &g_keyboard, sizeof k) == 0) {
+    if (k.plugged == g_keyboard.plugged && k.vendor == g_keyboard.vendor && k.product == g_keyboard.product &&
+        strcmp(k.name, g_keyboard.name) == 0) {
         return;
     }
     g_keyboard = k;
