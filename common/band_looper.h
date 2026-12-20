@@ -251,6 +251,14 @@ class Looper {
   uint8_t new_bars = 4;       // of a new loop. 0: until record() is called again
   bool stay = true;           // a new loop that is full goes on as playing over
   int32_t heard_late = 0;     // microseconds. What the player hears is this late, so his keys are too
+  // The click: a note on each beat while a track records or counts in, played by the instrument
+  // of this track, -1 for none. Higher and louder on the first beat of a bar. It goes out as the
+  // loops of that track do, is never recorded, and ends when the clock stops
+  int click = -1;
+  static constexpr uint8_t kClickKey = 96, kClickFirstKey = 108;  // C7 and C8
+  static constexpr uint8_t kClickVelocity = 80, kClickFirstVelocity = 127;
+  static constexpr uint64_t kClickUs = 30000;  // how long it sounds
+  bool clicking() const { return click_on_; }
 
   // Starts, or ends if this track records. Any number of tracks can, each for its own player
   void record(int track, uint64_t now, Host &host);
@@ -353,6 +361,10 @@ class Looper {
   bool step(int track, bool forward);
   int find_past(int track, bool undone) const;
   int count_past(int track, bool undone) const;
+  bool wants_click() const;
+  uint64_t click_send_at() const;  // when the next one goes out, if it is wanted
+  void run_click(uint64_t now, Host &host);
+  void end_click(uint64_t now, Host &host);
 
   LoopStore &store_;
   BarClock clock_;
@@ -361,6 +373,11 @@ class Looper {
   Past past_[LoopStore::kPast];
   uint32_t order_ = 0;
   uint32_t changed_[kTracks][kSlots] = {};
+  bool click_on_ = false;  // a note of the click sounds
+  int click_track_ = 0;    // that one goes to
+  uint8_t click_key_ = 0;
+  uint64_t click_at_ = 0, click_off_ = 0;
+  int64_t click_beat_ = INT64_MIN;  // the last beat that had one
   struct Edited {  // the last edit of a track, and changed() after it
     int slot = -1;
     uint32_t changed = 0;

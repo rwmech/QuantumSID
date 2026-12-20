@@ -23,6 +23,7 @@ Object.assign(HELP, {
   'loop_new': ['Length of a new loop', 'How many bars a loop gets that has nothing in it yet. Until I stop makes it as long as you play, to the nearest bar. When it is full it starts over, and what you play then is added to it, or recording ends there.', 'Take 4 bars for chords and 1 for drums.'],
   'loop_step': ['Step', 'How fine the rows are, and what Quantise moves notes to. A sixteenth fits most music. Notes between two rows keep their exact time and have a small orange mark: above the middle is early, below is late.'],
   'loop_voices': ['Notes at once', 'How many notes of this loop may sound together. With 1 a new note ends the one before, so the loop leaves the other voices of a SID free for you or for a tune.'],
+  'loop_click': ['Click', 'A short high note on every beat while something is recorded, and during the count-in. The first beat of a bar is higher and louder. It is never recorded. Pick the instrument that plays it.', 'On a SID it takes one of its three voices.'],
   'loop_early': ['Earlier', 'Some sounds need time before you hear them. Set how many milliseconds earlier the notes of this loop leave. Less than 0 makes them later.', 'Raise it until a slow pad sits on the beat.'],
 });
 
@@ -471,6 +472,7 @@ const DO = {
   countIn: (track, node) => options(node.value === 'key' ? { firstKey: true } : { firstKey: false, countIn: Number(node.value) }),
   newBars: (track, node) => options({ newBars: Number(node.value) }),
   stay: (track, node) => options({ stay: node.value === 'over' }),
+  click: (track, node) => options({ click: Number(node.value) }),
   step: (track, node) => {
     const at = cursor.row * step;
     step = Number(node.value);
@@ -551,7 +553,7 @@ const press = (node, on) => node.setAttribute('aria-pressed', !!on);
 const fillInput = (node, value) => { if (document.activeElement !== node) node.value = value; };
 const nameOf = (track) => unitName(track + 1);
 // These work without a loop. The rest wait until the board has one for the instrument
-const FREE = new Set(['run', 'halt', 'counter', 'beats', 'tempo', 'beatsInBar', 'countIn', 'newBars', 'stay', 'step', 'follow', 'octave', 'kept', 'slower', 'faster', 'tap', 'octaveDown', 'octaveUp', 'pick']);
+const FREE = new Set(['run', 'halt', 'counter', 'beats', 'tempo', 'beatsInBar', 'countIn', 'newBars', 'stay', 'click', 'clickNote', 'step', 'follow', 'octave', 'kept', 'slower', 'faster', 'tap', 'octaveDown', 'octaveUp', 'pick']);
 
 function wordOf(track) {
   const l = loopAt(track);
@@ -582,6 +584,17 @@ const SHOW = {
   countIn: (n) => fillSelect(n, [[1, 'After 1 bar'], [2, 'After 2 bars'], [4, 'After 4 bars'], ['key', 'With the first key']], state.loops.firstKey ? 'key' : state.loops.countIn),
   newBars: (n) => fillSelect(n, [...[1, 2, 3, 4, 6, 8, 12, 16, 32].map((b) => [b, many(b, 'bar')]), [0, 'Until I stop']], state.loops.newBars),
   stay: (n) => fillSelect(n, [['over', 'then play over it'], ['once', 'then stop recording']], state.loops.stay ? 'over' : 'once'),
+  click: (n) => {
+    const all = [[-1, 'Off'], ...units().map((u) => [u.place - 1, unitName(u.place)])];
+    const click = state.loops.click ?? -1;
+    if (click >= 0 && !all.some(([v]) => v === click)) all.push([click, unitName(click + 1)]);  // picked, and away for now
+    if (n.dataset.list !== JSON.stringify(all)) {
+      n.dataset.list = JSON.stringify(all);
+      n.replaceChildren();
+    }
+    fillSelect(n, all, click);
+  },
+  clickNote: (n) => { n.hidden = (state.loops.click ?? -1) < 0; },
   step: (n) => fillSelect(n, STEPS, step),
   choose: (n, track) => {
     press(n, track === trackNow());

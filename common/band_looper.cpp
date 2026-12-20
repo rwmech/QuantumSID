@@ -275,6 +275,7 @@ void Looper::beat(const Beat &beat, uint64_t now, Host &host) {
       settle(i, true);
     }
     silence(now, host);
+    click_beat_ = INT64_MIN;
   };
   if (was && !beat.running) put_down();
   if (!was && !beat.running) {
@@ -301,6 +302,7 @@ void Looper::beat(const Beat &beat, uint64_t now, Host &host) {
 }
 
 void Looper::tick(uint64_t now, Host &host) {
+  run_click(now, host);
   if (!clock_.running()) return;
   seen_ = now;
   const int64_t tick = clock_.ticks_at(now), bar = clock_.ticks_in_bar();
@@ -335,7 +337,57 @@ void Looper::tick(uint64_t now, Host &host) {
 uint64_t Looper::next(uint64_t now) const {
   uint64_t at = now + 10000;
   for (const Track &t : track_) at = t.part.next(clock_, at);
+  if (click_on_) at = std::min(at, click_off_);
+  if (wants_click()) at = std::min(at, click_send_at());
   return std::max(at, now);
+}
+
+// The click --------------------------------------------------------------------------------------
+
+bool Looper::wants_click() const {
+  if (!valid(click) || !clock_.running()) return false;
+  for (int i = 0; i < kTracks; i++) {
+    if (recording(i)) return true;
+  }
+  return false;
+}
+
+uint64_t Looper::click_send_at() const {
+  const Part &p = track_[click].part;
+  const int64_t beat = click_beat_ == INT64_MIN ? floor_div(clock_.ticks_at(seen_), kTicks) : click_beat_ + 1;
+  const uint64_t at = clock_.clock_at(beat * kTicks) - static_cast<uint64_t>(int64_t{p.early}) - static_cast<uint64_t>(int64_t{p.lead});
+  return at;
+}
+
+void Looper::end_click(uint64_t now, Host &host) {
+  if (!click_on_) return;
+  click_on_ = false;
+  const uint8_t off[3] = {static_cast<uint8_t>(0x80 | track_[click_track_].part.channel), click_key_, 0};
+  host.send(click_track_, off, std::max(now, click_at_ + 1));  // never before it began
+}
+
+void Looper::run_click(uint64_t now, Host &host) {
+  const bool wanted = wants_click();
+  if (click_on_ && (!wanted || click != click_track_ || now >= click_off_)) end_click(std::min(now, click_off_), host);
+  if (!wanted) return;
+  const Part &p = track_[click].part;
+  const int64_t early = p.early, lead = p.lead;
+  // The last beat whose click has to go out by now
+  const int64_t beat = floor_div(clock_.ticks_at(now + static_cast<uint64_t>(early + lead)), kTicks);
+  if (beat <= click_beat_ && click_beat_ != INT64_MIN) return;
+  click_beat_ = beat;
+  const uint64_t sounds = clock_.clock_at(beat * kTicks);
+  if (sounds + 20000 < now) return;  // that one is over, the next one comes in time
+  end_click(now, host);
+  const uint8_t in_bar = clock_.last().beats_in_bar ? clock_.last().beats_in_bar : 4;
+  const bool first = floor_mod(beat, in_bar) == 0;
+  click_track_ = click;
+  click_key_ = first ? kClickFirstKey : kClickKey;
+  click_at_ = sounds - static_cast<uint64_t>(early);
+  click_off_ = click_at_ + kClickUs;
+  click_on_ = true;
+  const uint8_t on[3] = {static_cast<uint8_t>(0x90 | p.channel), click_key_, first ? kClickFirstVelocity : kClickVelocity};
+  host.send(click, on, click_at_);
 }
 
 int64_t Looper::next_bar(int track, uint64_t now) const {
@@ -713,6 +765,7 @@ Looper::Settings Looper::settings(int track) const {
 }
 
 void Looper::silence(uint64_t now, Host &host) {
+  end_click(now, host);
   for (int i = 0; i < kTracks; i++) {
     Wire wire(host, i);
     track_[i].part.silence(now, wire);

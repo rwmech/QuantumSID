@@ -36,7 +36,8 @@ struct View {
     Track track[band::kTracks];
     bool first_key, stay;
     uint8_t count_in, new_bars;
-    bool kept = true;  // over a restart
+    int8_t click = -1;  // the track that plays it, -1: none
+    bool kept = true;   // over a restart
 };
 
 void look(const band::Looper &l, uint64_t now, View &v);

@@ -22,7 +22,8 @@ using band::Looper;
 
 const char *const kNonsense = "That request makes no sense";
 constexpr uint8_t kPage[6] = {};  // its options are kept as if they were those of an instrument
-constexpr size_t kOptionsSize = 4 + 4 + 4;
+constexpr size_t kOptionsSize = 4 + 5 + 4;  // QLO2. QLO1 of before had no click
+constexpr size_t kOptionsBefore = 4 + 4 + 4;
 
 void put32(uint8_t *to, uint32_t v)
 {
@@ -294,7 +295,7 @@ bool Looping::news(int64_t now)
         add(static_cast<uint32_t>(t.origin));
         add(static_cast<uint32_t>(t.early));
     }
-    add(static_cast<uint32_t>(v.first_key | v.stay << 1 | v.kept << 2 | v.count_in << 8 | v.new_bars << 16));
+    add(static_cast<uint32_t>(v.first_key | v.stay << 1 | v.kept << 2 | v.count_in << 8 | v.new_bars << 16 | static_cast<uint8_t>(v.click) << 24));
     if (sum == shown_ && (notes == shown_notes_ || now - notes_at_ < kNotesUs)) {
         return false;
     }
@@ -308,7 +309,7 @@ bool Looping::news(int64_t now)
 
 Looping::Options Looping::options() const
 {
-    return {looper_.count_in, looper_.new_bars, looper_.start == Looper::Start::FirstKey, looper_.stay};
+    return {looper_.count_in, looper_.new_bars, looper_.start == Looper::Start::FirstKey, looper_.stay, static_cast<int8_t>(looper_.click)};
 }
 
 void Looping::set_options(const Options &o)
@@ -317,6 +318,7 @@ void Looping::set_options(const Options &o)
     looper_.new_bars = o.new_bars;
     looper_.start = o.first_key ? Looper::Start::FirstKey : Looper::Start::CountIn;
     looper_.stay = o.stay;
+    looper_.click = o.click;
 }
 
 void Looping::keep(Files &files, int64_t now, bool at_once)
@@ -372,12 +374,13 @@ void Looping::keep(Files &files, int64_t now, bool at_once)
     }
     if (!(o == stored_options_) && now >= options_again_) {
         uint8_t *const f = room_.file;
-        memcpy(f, "QLO1", 4);
+        memcpy(f, "QLO2", 4);
         f[4] = o.count_in;
         f[5] = o.new_bars;
         f[6] = o.first_key;
         f[7] = o.stay;
-        put32(f + 8, qsid::crc32(f, 8));
+        f[8] = static_cast<uint8_t>(o.click + 1);
+        put32(f + 9, qsid::crc32(f, 9));
         kept_ = files.write(kPage, f, kOptionsSize);
         if (kept_) {
             stored_options_ = o;
@@ -449,9 +452,10 @@ bool Looping::load_options(Files &files)
     stored_options_ = options();
     kept_ = is != Files::Is::Broken;
     const uint8_t *const f = room_.file;
-    if (is == Files::Is::There && size == kOptionsSize && is_ours(f, size, "QLO1", kOptionsSize) && f[4] >= 1 && f[4] <= 4 &&
-        f[5] <= band::kMaxPatternBars) {
-        stored_options_ = {f[4], f[5], f[6] != 0, f[7] != 0};
+    const bool now = size == kOptionsSize && is_ours(f, size, "QLO2", kOptionsSize) && f[8] <= band::kTracks;
+    const bool before = size == kOptionsBefore && is_ours(f, size, "QLO1", kOptionsBefore);
+    if (is == Files::Is::There && (now || before) && f[4] >= 1 && f[4] <= 4 && f[5] <= band::kMaxPatternBars) {
+        stored_options_ = {f[4], f[5], f[6] != 0, f[7] != 0, static_cast<int8_t>(now ? f[8] - 1 : -1)};
         set_options(stored_options_);
     }
     return true;

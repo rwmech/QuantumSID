@@ -111,8 +111,12 @@ TEST(the_page_hears_all_about_the_loops)
     CHECK(!r.ask(R"({"do":"mute","track":2,"on":true})"));
     CHECK(!r.ask(R"({"do":"sound","track":2,"voices":3,"early":-120})"));
     CHECK(!r.ask(R"({"do":"options","countIn":2,"newBars":8,"firstKey":true,"stay":false})"));
+    CHECK(!r.ask(R"({"do":"options","click":11})"));
+    CHECK_EQ(r.l.click, 11);
+    CHECK(!r.ask(R"({"do":"options","click":-1})"));
+    CHECK_EQ(r.l.click, -1);
     const std::string s = r.state();
-    CHECK(s.find(R"({"loops":{"firstKey":true,"stay":false,"countIn":2,"newBars":8,"kept":true,"tracks":[{"state":"empty","slot":0,"bars":1,)") == 0);
+    CHECK(s.find(R"({"loops":{"firstKey":true,"stay":false,"countIn":2,"newBars":8,"click":-1,"kept":true,"tracks":[{"state":"empty","slot":0,"bars":1,)") == 0);
     CHECK(s.find(R"({"state":"playing","slot":5,"bars":3,"events":1,"changed":0,"origin":0,"mute":true,"solo":false,"taken":false,"lost":false,"undos":0,"redos":0,"voices":3,"early":-120,"ready":true})") != std::string::npos);
     CHECK(!r.ask(R"({"do":"record","track":4,"on":true})"));
     CHECK(r.state().find(R"("state":"armed")") != std::string::npos);
@@ -204,7 +208,7 @@ TEST(nonsense_about_loops_is_refused)
              R"({"do":"quantise","track":0,"step":0})", R"({"do":"quantise","track":0,"step":1e300})", R"({"do":"length","track":0,"bars":65})",
              R"({"do":"length","track":0,"bars":0})", R"({"do":"copy","track":0,"from":0,"to":0,"bars":1})", R"({"do":"copy","track":0,"from":0,"to":63,"bars":64})",
              R"({"do":"transpose","track":0,"by":1000})", R"({"do":"sound","track":0,"voices":99,"early":0})", R"({"do":"sound","track":0,"voices":0,"early":501})",
-             R"({"do":"options","countIn":0})", R"({"do":"options","firstKey":true,"newBars":65})", R"({"do":"options","stay":"yes"})"}) {
+             R"({"do":"options","countIn":0})", R"({"do":"options","firstKey":true,"newBars":65})", R"({"do":"options","stay":"yes"})", R"({"do":"options","click":12})", R"({"do":"options","click":-2})"}) {
         CHECK(r.ask(bad) != nullptr);
         CHECK(r.state() == before);
     }

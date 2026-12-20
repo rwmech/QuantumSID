@@ -43,10 +43,10 @@ bool same_state(const Looper &l, int track, int slot, double changed) { return l
 const char *options(Looper &l, const cJSON *body)
 {
     // All of it has to be right before any of it is taken
-    int count_in = l.count_in, new_bars = l.new_bars;
+    int count_in = l.count_in, new_bars = l.new_bars, click = l.click;
     bool first_key = l.start == Looper::Start::FirstKey, stay = l.stay;
     const auto has = [&](const char *key) { return cJSON_GetObjectItemCaseSensitive(body, key) != nullptr; };
-    if ((has("countIn") && !whole(body, "countIn", 1, 4, count_in)) ||
+    if ((has("countIn") && !whole(body, "countIn", 1, 4, count_in)) || (has("click") && !whole(body, "click", -1, band::kTracks - 1, click)) ||
         (has("newBars") && !whole(body, "newBars", 0, band::kMaxPatternBars, new_bars)) ||
         (has("firstKey") && !flag(body, "firstKey", first_key)) || (has("stay") && !flag(body, "stay", stay))) {
         return kNonsense;
@@ -55,6 +55,7 @@ const char *options(Looper &l, const cJSON *body)
     l.new_bars = static_cast<uint8_t>(new_bars);
     l.start = first_key ? Looper::Start::FirstKey : Looper::Start::CountIn;
     l.stay = stay;
+    l.click = click;
     return nullptr;
 }
 
@@ -78,13 +79,14 @@ void look(const Looper &l, uint64_t now, View &v)
     v.stay = l.stay;
     v.count_in = l.count_in;
     v.new_bars = l.new_bars;
+    v.click = static_cast<int8_t>(l.click);
 }
 
 void state(Json &j, const char *key, const View &v)
 {
     static const char *const kStates[] = {"empty", "stopped", "waiting", "playing", "armed", "recording", "over", "taken"};
     j.obj(key);
-    j.flag("firstKey", v.first_key).flag("stay", v.stay).num("countIn", v.count_in).num("newBars", v.new_bars);
+    j.flag("firstKey", v.first_key).flag("stay", v.stay).num("countIn", v.count_in).num("newBars", v.new_bars).num("click", v.click);
     j.flag("kept", v.kept);
     j.arr("tracks");
     for (const View::Track &t : v.track) {

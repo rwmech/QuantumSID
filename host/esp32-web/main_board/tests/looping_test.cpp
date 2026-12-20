@@ -634,6 +634,52 @@ TEST(loops_belong_to_the_instrument)
     CHECK(starts(s.unit, 50) >= 1);
 }
 
+// The click is played by the instrument that was picked, on the beats of the band, and is in no loop
+TEST(the_click_goes_with_the_band)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    s.pass(1500);
+    CHECK(s.main->add(s.other.id, s.now) == Result::Ok);
+    s.pass(2500);
+    CHECK(!s.set("\"click\":1,\"newBars\":1"));
+    CHECK_EQ(s.shown().changed, 0u);
+    CHECK_EQ(s.seen.click, 1);
+    SAYS(s.set("\"click\":12"), "");
+    CHECK(!s.ask("record", nullptr, 0, ",\"on\":true"));
+    s.begun(1);
+    s.pass(5);
+    for (int beat = 0; beat < 4; beat++) {  // counted in on the other one
+        s.until(beat / 4.0 + 0.004);
+        CHECK(s.other.down[0][beat ? band::Looper::kClickKey : band::Looper::kClickFirstKey]);
+        CHECK_EQ(s.unit.sounds(), 0);
+        s.until(beat / 4.0 + 0.05);
+        CHECK_EQ(s.other.sounds(), 0);
+    }
+    s.until(1.1);
+    s.tap(64, 100);
+    s.until(1.6);
+    CHECK_EQ(starts(s.other, band::Looper::kClickFirstKey), 2);
+    s.main->clock().stop();  // it stops with the band, in the middle of one
+    s.woken = true;
+    s.pass(1);
+    s.pass(100);
+    CHECK_EQ(s.other.sounds(), 0);
+    const int clicks = starts(s.other, band::Looper::kClickKey);
+    s.pass(2000);
+    CHECK_EQ(starts(s.other, band::Looper::kClickKey), clicks);
+    CHECK_EQ(s.notes().size(), 1u);  // only what was played
+    CHECK_EQ(s.first().a, 64);
+    CHECK(s.notes(1).empty());
+    s.pass(3000);
+    s.restart();  // and it is kept
+    s.pass(3000);
+    s.shown();
+    CHECK_EQ(s.seen.click, 1);
+}
+
 // One that comes to a place right after another has gone, faster than the storage
 TEST(one_comes_right_after_another_has_gone)
 {
@@ -820,6 +866,21 @@ TEST(any_file_can_be_read)
     }
     CHECK_EQ(load(good, true), 41);
     CHECK(s.seen.count_in >= 1 && s.seen.count_in <= 4 && s.seen.new_bars <= band::kMaxPatternBars);
+    s.disk.file[Bytes(6)] = {'Q', 'L', 'O', '2', 2, 8, 1, 1, 200, 0, 0, 0, 0};  // and those of now
+    const uint32_t now = qsid::crc32(s.disk.file[Bytes(6)].data(), 9);
+    for (size_t i = 0; i < 4; i++) {
+        s.disk.file[Bytes(6)][9 + i] = static_cast<uint8_t>(now >> (8 * i));
+    }
+    CHECK_EQ(load(good, true), 41);
+    CHECK(s.seen.click >= -1 && s.seen.click < band::kTracks);
+    CHECK_EQ(s.seen.count_in, 1);  // none of it is taken
+    s.disk.file[Bytes(6)][8] = 3;
+    const uint32_t right = qsid::crc32(s.disk.file[Bytes(6)].data(), 9);
+    for (size_t i = 0; i < 4; i++) {
+        s.disk.file[Bytes(6)][9 + i] = static_cast<uint8_t>(right >> (8 * i));
+    }
+    CHECK_EQ(load(good, true), 41);
+    CHECK(s.seen.click == 2 && s.seen.count_in == 2 && s.seen.new_bars == 8);
 }
 
 // A lot of keys, while the task of the loops does not get to look at them

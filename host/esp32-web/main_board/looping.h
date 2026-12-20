@@ -121,9 +121,10 @@ private:
     struct Options {
         uint8_t count_in, new_bars;
         bool first_key, stay;
+        int8_t click;
         bool operator==(const Options &o) const
         {
-            return count_in == o.count_in && new_bars == o.new_bars && first_key == o.first_key && stay == o.stay;
+            return count_in == o.count_in && new_bars == o.new_bars && first_key == o.first_key && stay == o.stay && click == o.click;
         }
     };
     struct Out {

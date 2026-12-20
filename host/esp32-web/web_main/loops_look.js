@@ -38,6 +38,8 @@ const LOOK = (() => {
     set(small('Beats in a bar'), pick('beatsInBar', 'Beats in a bar')),
     set(small('Recording starts', 'loop_start'), pick('countIn', 'Recording starts')),
     set(small('New loop', 'loop_new'), pick('newBars', 'Length of a new loop'), pick('stay', 'What happens when a new loop is full')),
+    set(small('Click', 'loop_click'), pick('click', 'Instrument that plays the click'),
+      el('span', { className: 'loop-label', data: { show: 'clickNote' } }, 'On a SID it takes one of its 3 voices')),
     set(small('Step', 'loop_step'), pick('step', 'Length of a step')));
 
   // map: what a pad or knob can do with it, see main_board/knobs.h. Without a place: with the

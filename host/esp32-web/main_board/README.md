@@ -84,6 +84,7 @@ Under Looper in the menu. One loop at a time for each instrument, played by this
 - The loops are stored on this board, a few seconds after the last change, and come back after a restart, stopped. If they cannot be stored the page says so.
 - A loop belongs to its instrument. Remove it from the band and its loops are stored and go off the page. Add it again, at any place, and they are back. One that is only out of reach keeps playing its loop and gets its notes back.
 - Without the board, nothing can be changed on the page, rather than notes that vanish later.
+- Click, beside the other options: off from the start. Pick an instrument and it plays a short high note on every beat while something is recorded, and during the count-in, higher and louder on the first beat of a bar. It is never recorded and stops with the clock. On a SID it takes one of the three voices. C7, and C8 louder on the first beat, 30 ms, and one list with Off and the instruments: chosen by the developer, open for the owner.
 
 ### When the radio drops out
 

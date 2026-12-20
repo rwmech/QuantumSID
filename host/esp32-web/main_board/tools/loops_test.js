@@ -309,6 +309,11 @@
       || [inList(0, 'mute'), inList(0, 'solo'), inOne('lessBars'), inOne('moreBars'), up('slower'), up('faster')].every((n) => n.offsetWidth >= 40 && n.offsetHeight >= 40));
     await test('pads and knobs can record, stop, mute and take over', null, () => ['looprecord 1', 'loopstop 1', 'loopmute 1', 'looptake 1', 'looprecord', 'loopundo', 'loopstop', 'looptake', 'loopmute']
       .every((m) => all.querySelector('[data-map="' + m + '"]')));
+    const clickNote = () => all.querySelector('[data-show="clickNote"]');
+    await test('the click is off from the start', null, () => state.loops.click === -1 && up('click').value === '-1' && clickNote().hidden);
+    await test('an instrument plays it, and the page says what it costs a SID', () => pick(up('click'), '1'),
+      () => state.loops.click === 1 && !clickNote().hidden && /3 voices/.test(clickNote().textContent) && [...up('click').options].map((o) => o.textContent).includes(unitName(2)));
+    await test('and off again', () => pick(up('click'), '-1'), () => state.loops.click === -1 && clickNote().hidden);
     await test('no errors and no blocked requests', null, () => !problems.length);
   }
 

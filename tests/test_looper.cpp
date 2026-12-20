@@ -1953,3 +1953,83 @@ TEST(looper_another_instrument) {
   rig.looper.stop_at_once(4, rig.now, rig);
   CHECK_EQ(rig.looper.pattern(4, 0).count(), 2);
 }
+
+// The click: on the beats of the shared clock while anything records, by the instrument picked
+TEST(looper_click) {
+  for (const int32_t early : {0, 40000}) {
+    Rig rig;
+    rig.pattern(1).insert(make_note(0, 100, 50, 90));
+    rig.looper.play(1, 0, rig.now);
+    Looper::Settings s;
+    s.channel = 3;
+    s.early = early;
+    rig.looper.set(1, s, rig.now, rig);
+    rig.looper.record(0, rig.now, rig);  // off from the start: nothing
+    rig.wait(3000000);
+    CHECK(!std::any_of(rig.sent.begin(), rig.sent.end(), [](const Sent &m) { return m.msg[1] >= Looper::kClickKey; }));
+    rig.looper.record(0, rig.now, rig);
+    rig.halt();
+    rig.sent.clear();
+    rig.looper.click = 1;
+    rig.looper.count_in = 1;
+    const uint64_t from = rig.now;
+    rig.looper.record(0, from, rig);  // a bar to count in, at 120: beat 0 comes 2 s later
+    rig.hands = 0;
+    rig.wait(2250000);
+    rig.press(60, 90, rig.now);
+    rig.wait(100000);
+    rig.let_go(60, rig.now);
+    rig.wait(2650000);  // to beat 9 and a bit
+    std::vector<Sent> clicks;
+    for (const Sent &m : rig.sent) {
+      if (m.track == 1 && (m.msg[1] == Looper::kClickKey || m.msg[1] == Looper::kClickFirstKey)) clicks.push_back(m);
+    }
+    CHECK_EQ(clicks.size(), 2u * 10);  // 4 to count in, and beats 0 to 5
+    for (size_t i = 0; i + 1 < clicks.size(); i += 2) {
+      const int beat = static_cast<int>(i / 2) - 4;
+      const bool first = beat % 4 == 0;
+      CHECK(clicks[i].on() && clicks[i + 1].off() && clicks[i].msg[1] == clicks[i + 1].msg[1]);
+      CHECK_EQ(clicks[i].msg[0] & 15, 3);
+      CHECK_EQ(clicks[i].msg[1], first ? Looper::kClickFirstKey : Looper::kClickKey);
+      CHECK_EQ(clicks[i].msg[2], first ? Looper::kClickFirstVelocity : Looper::kClickVelocity);
+      CHECK_EQ(clicks[i].clock, rig.looper.clock().clock_at(beat * kTicks) - static_cast<uint64_t>(int64_t{early}));
+      CHECK(clicks[i].now <= clicks[i].clock && clicks[i].clock - clicks[i].now <= 1000);  // in time, not long before
+      CHECK_EQ(clicks[i + 1].clock, clicks[i].clock + Looper::kClickUs);
+    }
+    CHECK_EQ(rig.sounding(1), 0);
+    CHECK_EQ(rig.pattern(0).count(), 1);  // only what was played
+    CHECK_EQ(rig.pattern(0).at(0).a, 60);
+    // It sounds when the transport stops: it ends at once, and nothing comes after
+    rig.until(rig.looper.clock().clock_at(6 * kTicks) - static_cast<uint64_t>(int64_t{early}) + 10000);
+    CHECK(rig.looper.clicking());
+    rig.halt();
+    CHECK(!rig.looper.clicking());
+    CHECK_EQ(rig.sounding(1), 0);
+    const size_t after = rig.sent.size();
+    rig.wait(3000000);
+    CHECK_EQ(rig.sent.size(), after);
+    // Again from the start. Recording ends, and so does the click
+    rig.looper.record(0, rig.now, rig);
+    rig.wait(3000000);
+    const size_t then = rig.sent.size();
+    CHECK(std::count_if(rig.sent.begin() + static_cast<long>(after), rig.sent.end(), [](const Sent &m) { return m.on() && m.msg[1] >= Looper::kClickKey; }) >= 5);
+    rig.looper.stop_recording(0, rig.now);
+    rig.wait(1000);
+    const size_t ended = rig.sent.size();
+    rig.wait(3000000);
+    CHECK(ended <= then + 1);
+    CHECK(std::none_of(rig.sent.begin() + static_cast<long>(ended), rig.sent.end(), [](const Sent &m) { return m.on() && m.msg[1] >= Looper::kClickKey; }));
+    CHECK_EQ(rig.sounding(1), 0);
+    // Begun in the middle of a beat, the first click is on the next beat, not a late one now
+    const int64_t beat = rig.looper.clock().ticks_at(rig.now) / kTicks + 2;
+    rig.until(rig.looper.clock().clock_at(beat * kTicks) + 250000);
+    const size_t begun = rig.sent.size();
+    rig.looper.record(0, rig.now, rig);
+    const uint64_t soon = rig.looper.clock().clock_at((beat + 1) * kTicks) - static_cast<uint64_t>(int64_t{early});
+    rig.until(soon - 5000);
+    CHECK(rig.looper.next(rig.now) <= soon);  // the task is woken for it
+    rig.until(soon + 1000);
+    const auto click = std::find_if(rig.sent.begin() + static_cast<long>(begun), rig.sent.end(), [](const Sent &m) { return m.on() && m.msg[1] >= Looper::kClickKey; });
+    if (CHECK(click != rig.sent.end())) CHECK_EQ(click->clock, soon);
+  }
+}
