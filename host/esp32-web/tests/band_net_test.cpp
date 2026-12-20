@@ -24,6 +24,8 @@ struct World {
     int64_t now = 5 * kSecond;
     bool main_on = true;      // the hotspot of the main board
     bool main_speaks = true;  // and its HERE
+    bool no_hotspot = false;  // the hotspot alone is gone
+    bool holding = false;
     bool takes_us = true;     // it has room
     bool gives_address = true;
     bool other_channel = false;  // HERE is then only heard once joined
@@ -36,38 +38,43 @@ struct World {
     int64_t tried_at = 0, heard = 0;
     int64_t dark = 0, longest_dark = 0;  // nobody could open the page
     int connects = 0;
+    int64_t back = 0;  // the next HERE comes a moment after a try has ended
 
-    bool reachable() const { return hotspot || (associated && address && main_on); }
+    bool open() const { return main_on && !no_hotspot; }
+    bool reachable() const { return hotspot || (associated && address && open()); }
 
     void step()
     {
         now += kStep;
-        if (associated && (!main_on || !takes_us)) {
+        if (associated && (!open() || !takes_us)) {
             associated = address = false;
             dropped = true;
         }
-        if (trying && now - tried_at >= kSecond) {
+        if (trying && now - tried_at >= (open() ? 1 : 2) * kSecond) {
             trying = false;
-            if (main_on && takes_us) {
+            if (open() && takes_us) {
                 associated = true;
             } else {
                 dropped = true;
+                back = now + kStep;
             }
         } else if (associated && gives_address && now - tried_at >= 2 * kSecond) {
             address = true;
         }
-        if (main_on && main_speaks && (associated || !other_channel)) {
+        // A try that finds nothing is on other channels for most of the time
+        if (main_on && main_speaks && (associated || !other_channel) && (!trying || open()) && now >= back) {
             heard = now;
         }
         const bool search = searching && now >= next_search;
         next_search = search ? now + 60 * kSecond : next_search;
-        const BandNet::Out out = net.step({now, associated, address, dropped, heard, busy, search});
+        const BandNet::Out out = net.step({now, associated, address, dropped, heard, busy || holding, holding, search});
         dropped = false;
         hotspot = out.hotspot;
         if (out.leave) {
             associated = address = trying = false;
         }
         if (out.connect) {
+            CHECK(!trying && !associated);
             trying = true;
             tried_at = now;
             connects++;
@@ -168,6 +175,155 @@ TEST(band_net_does_not_leave_while_somebody_plays)
     CHECK(w.state() == State::Joined);
 }
 
+TEST(band_net_joins_again_while_the_main_board_is_heard)
+{
+    // Only its hotspot is gone, or the connection to it. The keys still come
+    for (const int gap : {1, 5, 20, 50, 60}) {
+        World w;
+        w.net.start(w.now);
+        w.run(100 * kSecond);
+        CHECK_EQ(w.connects, 1);
+        w.no_hotspot = true;
+        w.run(gap * kSecond);
+        // Each try that finds nothing is deaf for 2 s
+        const int tries = w.connects - 1;
+        CHECK(tries >= 1 && tries <= (gap <= 5 ? 2 : gap <= 20 ? 6 : 12));
+        w.no_hotspot = false;
+        if (gap != 60) {
+            // A try that found nothing is no reason to give up for a minute. At 50 s it is on
+            // its own network, and joins from there
+            w.run(10 * kSecond);
+            CHECK(w.state() == State::Joined && w.address);
+        }
+        w.run(75 * kSecond);
+        CHECK(w.state() == State::Joined && w.address && !w.hotspot);
+        CHECK(w.longest_dark <= BandNet::kHeardAlone + kSecond);  // the main board is heard all the time
+    }
+}
+
+TEST(band_net_keeps_its_own_network_off_while_the_main_board_is_heard)
+{
+    World w;
+    w.net.start(w.now);
+    w.run(100 * kSecond);
+    w.no_hotspot = true;
+    for (int64_t t = 0; t < 40 * kSecond; t += kStep) {
+        w.step();
+        CHECK(!w.hotspot);
+    }
+    w.no_hotspot = false;
+    w.run(10 * kSecond);
+    CHECK(w.state() == State::Joined && w.address && !w.hotspot);
+    // Not for ever, or nobody could open the page
+    w.no_hotspot = true;
+    w.run(BandNet::kHeardAlone + kSecond);
+    CHECK(w.hotspot);
+    w.no_hotspot = false;
+    w.run(90 * kSecond);
+    CHECK(w.state() == State::Joined && w.address && !w.hotspot);
+}
+
+TEST(band_net_joins_again_soon_after_it_was_in)
+{
+    World w;
+    w.net.start(w.now);
+    w.run(100 * kSecond);
+    // Long enough for the pauses to grow
+    w.no_hotspot = true;
+    w.run(30 * kSecond);
+    w.no_hotspot = false;
+    w.run(100 * kSecond);
+    CHECK(w.state() == State::Joined && w.address);
+    // After a good connection the pauses start small again
+    const int before = w.connects;
+    w.no_hotspot = true;
+    w.run(5 * kSecond);
+    CHECK(w.connects - before >= 2);
+}
+
+TEST(band_net_waits_for_keys_that_are_held)
+{
+    // From the start, with the main board there: a try would make the radio deaf
+    World w;
+    w.holding = true;
+    w.net.start(w.now);
+    for (int64_t t = 0; t < 30 * kSecond; t += kStep) {
+        w.step();
+        CHECK(!w.hotspot);
+    }
+    CHECK_EQ(w.connects, 0);
+    w.holding = false;
+    w.run(5 * kSecond);
+    CHECK(w.state() == State::Joined && w.address && !w.hotspot);
+    // For ever: the own network comes all the same
+    World x;
+    x.holding = true;
+    x.net.start(x.now);
+    x.run(BandNet::kHeardAlone + kSecond);
+    CHECK(x.hotspot);
+    x.holding = false;
+    x.run(10 * kSecond);
+    CHECK(x.state() == State::Joined && x.address);
+}
+
+TEST(band_net_does_not_try_while_a_key_is_held)
+{
+    World w;
+    w.net.start(w.now);
+    w.run(100 * kSecond);
+    w.holding = w.no_hotspot = true;
+    w.run(6 * kSecond);
+    CHECK_EQ(w.connects, 1);
+    w.holding = w.no_hotspot = false;
+    w.run(kSecond);
+    CHECK_EQ(w.connects, 2);
+    w.run(4 * kSecond);
+    CHECK(w.state() == State::Joined && w.address && !w.hotspot);
+    // Held for longer: the own hotspot comes, and the keys go on
+    w.holding = w.no_hotspot = true;
+    w.run(60 * kSecond);
+    CHECK_EQ(w.connects, 2);
+    CHECK(w.state() == State::Alone && w.hotspot);
+    w.holding = w.no_hotspot = false;
+    w.run(5 * kSecond);
+    CHECK(w.state() == State::Joined && w.address && !w.hotspot);
+    CHECK(w.longest_dark <= BandNet::kHeardAlone + kSecond);
+}
+
+TEST(band_net_follows_to_another_channel)
+{
+    // The main board is not heard from one moment to the next, and then the connection ends too
+    World w;
+    w.net.start(w.now);
+    w.run(100 * kSecond);
+    w.main_speaks = false;
+    w.run(3 * kSecond);
+    w.main_speaks = w.other_channel = true;
+    w.no_hotspot = true;
+    w.step();
+    w.no_hotspot = false;
+    w.run(4 * kSecond);
+    CHECK(w.state() == State::Joined && w.address && !w.hotspot);
+    CHECK_EQ(w.connects, 2);
+    // A key held here is no reason to wait when the main board is not heard at all
+    w.other_channel = w.main_speaks = false;
+    w.run(kSecond);
+    w.holding = w.no_hotspot = true;
+    w.main_speaks = false;
+    w.run(6 * kSecond);
+    w.main_speaks = w.other_channel = true;
+    w.no_hotspot = false;
+    w.run(3 * kSecond);
+    CHECK(w.state() == State::Joined && w.address && !w.hotspot);
+    w.holding = false;
+    // It takes longer to open its hotspot there
+    w.main_on = false;
+    w.run(8 * kSecond);
+    w.main_on = true;
+    w.run(5 * kSecond);
+    CHECK(w.state() == State::Joined && w.address && !w.hotspot);
+}
+
 TEST(band_net_is_reachable_when_the_main_board_does_not_work)
 {
     // Its hotspot takes nobody, or gives no address, or nothing comes from its radio
@@ -208,11 +364,14 @@ TEST(band_net_never_locks_anybody_out)
                 w.gives_address = maybe(80);
                 w.other_channel = maybe(20);
                 w.busy = maybe(20);
+                w.holding = maybe(10);
+                w.no_hotspot = maybe(20);
             }
             w.step();
         }
         longest = std::max(longest, w.longest_dark);
     }
-    // kJoin, or kSilent after the last connection, and a step or two. One can follow the other
-    CHECK(longest <= BandNet::kJoin + BandNet::kSilent + kSecond);
+    // kJoin and kSilent after the last connection can follow each other. Or kHeardAlone, and the
+    // main board is not heard any more just before its end
+    CHECK(longest <= std::max(BandNet::kJoin + BandNet::kSilent, BandNet::kHeardAlone + BandNet::kNear) + kSecond);
 }

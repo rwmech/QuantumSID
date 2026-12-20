@@ -10,8 +10,6 @@
  */
 #include "both.h"
 
-using namespace both;
-
 TEST(a_real_unit_joins_and_plays)
 {
     Both b;
@@ -35,7 +33,7 @@ TEST(a_real_unit_joins_and_plays)
     CHECK_EQ(b.unit.sounds(), 0);
     CHECK(b.main->remove(1, b.now) == Result::Ok);
     b.pass(100);
-    CHECK(b.unit.me->removed());
+    CHECK(b.unit.life.removed());
 }
 
 // As if the keyboard were plugged into the unit: every kind of message, on every channel, and the
@@ -317,7 +315,7 @@ TEST(the_main_board_restarts_while_a_real_unit_holds_a_key)
         CHECK_EQ(b.unit.sounds(), 0);  // that key is let go on no keyboard any more
         b.pass(bad ? 6000 : 400);
         CHECK(b.here());
-        CHECK(b.unit.me->state(b.now) == BandUnit::State::In);
+        CHECK(b.unit.in(b.now));
         CHECK_EQ(b.unit.me->home().place, 1);
         CHECK(b.holds(62));
         b.play(0x80, 62, 0);
@@ -341,7 +339,7 @@ TEST(a_real_unit_restarts_and_plays_on)
             b.unit_starts(b.unit);
             b.pass(bad ? 6000 : 1200);
             CHECK(b.here());
-            CHECK(b.unit.me->state(b.now) == BandUnit::State::In);
+            CHECK(b.unit.in(b.now));
             b.play(0x80, 60, 0);
             b.pass(500);
             CHECK_EQ(b.unit.sounds(), 0);
@@ -410,7 +408,7 @@ TEST(a_real_unit_that_drops_out_gets_everything_back)
                 b.pass(6000);
                 CHECK(b.here());
                 CHECK_EQ(b.view.chosen, 1);
-                CHECK(b.unit.me->state(b.now) == BandUnit::State::In);
+                CHECK(b.unit.in(b.now));
                 CHECK_EQ(b.view.unit[0].fixed[1].value, 180);
                 CHECK_EQ(b.unit.keyboard_is.vendor, 7);
                 CHECK(b.unit.down[0][60]);

@@ -35,6 +35,7 @@
 #else
 #include "lengths.h"
 #include "link.h"
+#include "unit.h"
 #endif
 
 #if !CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
@@ -173,6 +174,7 @@ void to_json(Json &j)
 #else
     j.end_obj();
     lengths::stats_json(j, "lengths");
+    unit::stats_json(j, "radio");
 #endif
     j.end_obj();
 }

@@ -1,7 +1,7 @@
 /*
  * both.h
- * Description: the code of the main board and the code of a real unit, main/band_unit.cpp, in one
- *              program, joined by a radio that loses, repeats and delays
+ * Description: main boards and units with their real code, main/band_unit.cpp and main/band_free.h,
+ *              and between them a radio that loses, repeats and delays. For the tests with both
  * Status: complete for live playing and loops
  * Required: conductor.h, main/band_unit.h, common/band_protocol.h, tests/test.h from the top of the repo
  *
@@ -17,27 +17,35 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "band_unit.h"
 #include "conductor.h"
 #include "test.h"
 
-namespace both {
+namespace {
 
 using Bytes = std::vector<uint8_t>;
 using Result = Conductor::Result;
 
-constexpr uint8_t kMain[6] = {0xa0, 0xb0, 0xc0, 1, 0, 0};
+constexpr uint8_t kMain[6] = {0xa0, 0xb0, 0xc0, 1, 0, 0}, kNext[6] = {0xa0, 0xb0, 0xc0, 1, 0, 1};
 constexpr uint32_t kBand = 0x1234567;
 
-// As main/unit.cpp has it, with three settings if wanted. Today it has none
+// As main/unit.cpp has it, with three settings if wanted. What it stores, its setting Band, and when
+// it listens as a free unit or as one of a band are as there
 struct Unit : BandUnit::Host {
     explicit Unit(uint8_t last) : id{0xa0, 0xb0, 0xc0, 0, 0, last} {}
     uint8_t id[6];
     std::unique_ptr<BandUnit> me{new BandUnit(*this)};
+    BandLife life;
+    FreeUnit ears;  // on Solo
+    bool band = false;
+    BandUnit::Home stored = {};
+    bool stored_band = false;
     bool on = true;
-    bool deaf = false;  // what is sent to it gets lost
+    bool deaf = false;   // what is sent to it gets lost
+    bool fresh = false;  // nobody has chosen anything on its page
     bool settings = false;
     uint16_t abilities = band::CAN_TUNES;
     int value[3] = {180, 0, 900};
@@ -50,7 +58,7 @@ struct Unit : BandUnit::Host {
     std::vector<Bytes> all;  // every message
     band::TuneState tune_now = {};
     std::vector<uint8_t> orders;
-    std::vector<Bytes> out;
+    std::vector<std::pair<const uint8_t *, Bytes>> out;
 
     int sounds() const
     {
@@ -63,8 +71,9 @@ struct Unit : BandUnit::Host {
 
     bool send(const uint8_t to[6], const uint8_t *frame, size_t len) override
     {
-        CHECK(memcmp(to, kMain, 6) == 0);
-        out.push_back(Bytes(frame, frame + len));
+        const bool first = memcmp(to, kMain, 6) == 0;
+        CHECK(first || memcmp(to, kNext, 6) == 0);
+        out.push_back({first ? kMain : kNext, Bytes(frame, frame + len)});
         return true;
     }
     uint64_t clock() override { return 0; }
@@ -119,16 +128,133 @@ struct Unit : BandUnit::Host {
     }
     void rest() override { rests++, quiet(); }
     void gone() override { gones++, quiet(); }
+
+    void power_up(uint32_t seed, int64_t now)
+    {
+        me.reset(new BandUnit(*this));
+        life = BandLife(stored);
+        band = stored_band;
+        if (!life.begin()) {
+            band = false;
+            save();
+        }
+        ears.start(seed);
+        seed_ = seed;
+        choice_ = 0;
+        quiet();
+        out.clear();
+        tick(now);
+    }
+    void received(const uint8_t from[6], bool to_all, const Bytes &data, int64_t now)
+    {
+        band::Frame f;
+        if (me->on()) {
+            me->received(from, to_all, data.data(), data.size(), now, now);
+        } else if (band::decode_frame(data.data(), data.size(), f) == band::Bad::Nothing) {
+            ears.received(from, to_all, f, now);
+        }
+    }
+    void tick(int64_t now)
+    {
+        const bool wanted = band && life.home().set();
+        if (wanted != me->on() || choice_ != life.choice()) {
+            me->stop();
+            choice_ = life.choice();
+            if (wanted) {
+                me->start(life.home(), seed_ += 12345, now, life.former());
+            }
+        }
+        BandUnit::Home to;
+        if (!me->on()) {
+            uint8_t whom[6];
+            uint32_t number;
+            if (ears.due(now, whom, number)) {
+                band::Hello h = {};
+                describe(h);
+                uint8_t frame[band::kMaxFrame];
+                send(whom, frame, FreeUnit::answer(h, 0, answers_++, frame));
+            }
+            if (ears.take_invite(to)) {
+                life.invited(to);
+                band = true;
+                save();
+            }
+            return;
+        }
+        me->tick(now);
+        if (me->over() != BandUnit::Over::No) {
+            life.over(me->removed());
+            band = false;
+            save();
+        } else if (me->take_invite(to)) {
+            life.invited(to);
+            save();
+        } else {
+            life.update(me->home());
+            if (me->take_changed()) {
+                save();
+            }
+        }
+    }
+    bool in(int64_t now) const { return me->on() && me->state(now) == BandUnit::State::In; }
+
+private:
+    void save() { stored = life.home(), stored_band = band; }
+
+    uint32_t seed_ = 1, choice_ = 0;
+    uint16_t answers_ = 0;
 };
 
-struct Both : Conductor::Radio {
+struct Both {
+    enum What { kToUnit, kToAll, kToMain, kMainHears, kUnitHears };
+
+    // A main board
+    struct Board : Conductor::Radio {
+        Both &both;
+        const uint8_t *const id;
+        const uint32_t band;
+        const char *const ssid;
+        std::unique_ptr<Conductor::Rows> rows{new Conductor::Rows()};
+        std::unique_ptr<Conductor> me;
+
+        Board(Both &both, const uint8_t *id, uint32_t band, const char *ssid) : both(both), id(id), band(band), ssid(ssid) {}
+        void power_up(uint32_t run, const Conductor::Kept *kept = nullptr, const Conductor::More &more = {})
+        {
+            me.reset(new Conductor(*this, *rows));
+            me->begin(band, run, id, "QuantumBand", ssid, 6);
+            if (kept) {
+                me->restore(*kept, more);
+            }
+        }
+        bool send(const uint8_t to[6], const uint8_t *frame, size_t len) override
+        {
+            Unit &u = memcmp(to, both.other.id, 6) == 0 ? both.other : both.unit;
+            CHECK(memcmp(to, u.id, 6) == 0);
+            const Bytes data(frame, frame + len);
+            const int lost = both.lost;
+            both.lost = both.loses ? both.loses(u, data) : lost;
+            both.fly(*this, u, kToUnit, data);
+            both.lost = lost;
+            return true;
+        }
+        void send_all(const uint8_t *frame, size_t len) override
+        {
+            both.fly(*this, both.unit, kToAll, Bytes(frame, frame + len));
+            if (both.two) {
+                both.fly(*this, both.other, kToAll, Bytes(frame, frame + len));
+            }
+        }
+    };
+
     Unit unit{1}, other{2};
     const bool two;
-    std::unique_ptr<Conductor::Rows> rows{new Conductor::Rows()};
-    std::unique_ptr<Conductor> main;
+    Board board{*this, kMain, kBand, "QuantumBand-1A2B"};
+    Board next{*this, kNext, kBand + 1, "QuantumBand-3C4D"};  // another band close by, off at first
+    std::unique_ptr<Conductor> &main = board.me;
     int64_t now = 1000000;
     int lost = 0, twice = 0;  // of a hundred
     int delay = 800;          // microseconds, at most that much more
+    bool silent = false;      // nothing is confirmed, whether it arrives or not
     test::Random random{2026};
 
     explicit Both(bool two = false) : two(two)
@@ -142,24 +268,57 @@ struct Both : Conductor::Radio {
     }
     void main_starts(uint32_t run, const Conductor::Kept *kept, const Conductor::More &more = {})
     {
-        main.reset(new Conductor(*this, *rows));
-        main->begin(kBand, run, kMain, "QuantumBand", "QuantumBand-1A2B", 6);
-        if (kept) {
-            main->restore(*kept, more);
-        }
+        board.power_up(run, kept, more);
         air_.clear();
     }
-    void unit_starts(Unit &u, bool forgets = false)  // forgets: as one that nobody has had yet
+    void main_restarts(uint32_t run)
     {
-        const BandUnit::Home before = u.me->home();
-        BandUnit::Home home = {};
-        home.magic = BandUnit::Home::kMagic;
-        strcpy(home.ssid, "QuantumBand-1A2B");
-        memcpy(home.main, kMain, 6);  // chosen by its address
-        u.me.reset(new BandUnit(u));
-        u.me->start(before.band && !forgets ? before : home, random.next(), now);
-        memset(u.down, 0, sizeof u.down);
-        u.out.clear();
+        Conductor::Kept kept;
+        Conductor::More more;
+        main->keep(kept, more);
+        main_starts(run, &kept, more);
+    }
+    // Power off and on, so with what it has stored. One that has nothing has had this main board
+    // chosen on its own page, unless it is fresh
+    void unit_starts(Unit &u)
+    {
+        if (!u.stored.set() && !u.fresh) {
+            u.stored.magic = BandUnit::Home::kMagic;
+            strcpy(u.stored.ssid, "QuantumBand-1A2B");
+            memcpy(u.stored.main, kMain, 6);
+            u.stored_band = true;
+        }
+        u.power_up(random.next(), now);
+    }
+    // Nobody has it, and nobody has chosen anything
+    void unpack(Unit &u)
+    {
+        u.fresh = true;
+        u.stored = {};
+        u.stored_band = false;
+        unit_starts(u);
+    }
+    bool finds(Conductor &by, const Unit &u)  // as one that is free
+    {
+        by.view(view, now);
+        return std::any_of(view.found, view.found + view.found_count,
+                           [&](const auto &f) { return f.free && memcmp(f.id, u.id, 6) == 0; });
+    }
+    Conductor::Is is(Conductor &by, int place)
+    {
+        by.view(view, now);
+        return view.unit[place - 1].is;
+    }
+    // Milliseconds until it is so, -1 if not in that time
+    int until(int most, const std::function<bool()> &so)
+    {
+        for (int ms = 0; ms <= most; ms += 10) {
+            if (so()) {
+                return ms;
+            }
+            pass(10);
+        }
+        return -1;
     }
     bool join()
     {
@@ -169,9 +328,9 @@ struct Both : Conductor::Radio {
         if (two) {
             CHECK(main->add(other.id, now) == Result::Ok);
             pass(1500);
-            CHECK(other.me->state(now) == BandUnit::State::In);
+            CHECK(other.in(now));
         }
-        return CHECK(here()) && CHECK(unit.me->state(now) == BandUnit::State::In);
+        return CHECK(here()) && CHECK(unit.in(now));
     }
     bool here()
     {
@@ -184,20 +343,6 @@ struct Both : Conductor::Radio {
         main->key(msg, sizeof msg, now);
     }
 
-    bool send(const uint8_t to[6], const uint8_t *frame, size_t len) override
-    {
-        Unit &u = memcmp(to, other.id, 6) == 0 ? other : unit;
-        CHECK(memcmp(to, u.id, 6) == 0);
-        fly(u, kToUnit, Bytes(frame, frame + len));
-        return true;
-    }
-    void send_all(const uint8_t *frame, size_t len) override
-    {
-        fly(unit, kToAll, Bytes(frame, frame + len));
-        if (two) {
-            fly(other, kToAll, Bytes(frame, frame + len));
-        }
-    }
     // What is sent meanwhile is lost, also what `act` sends
     void nothing_arrives(int ms, const std::function<void()> &act = [] {})
     {
@@ -219,28 +364,36 @@ struct Both : Conductor::Radio {
                 air_.pop_front();
                 if (e.what == kToUnit || e.what == kToAll) {
                     if (e.unit->on) {
-                        e.unit->me->received(kMain, e.what == kToAll, e.data.data(), e.data.size(), now, now);
+                        e.unit->received(e.board->id, e.what == kToAll, e.data, now);
                     }
+                } else if (e.what == kUnitHears) {
+                    e.unit->me->sent(e.board->id, e.good);
+                } else if (!e.board->me) {
+                    // it is off
                 } else if (e.what == kToMain) {
-                    main->received(e.unit->id, e.data.data(), e.data.size(), now);
-                } else if (e.what == kMainHears) {
-                    main->sent(e.unit->id, e.good, now);
+                    e.board->me->received(e.unit->id, e.data.data(), e.data.size(), now);
                 } else {
-                    e.unit->me->sent(kMain, e.good);
+                    e.board->me->sent(e.unit->id, e.good, now);
                 }
             }
             if (now % 10000 == 0) {
-                main->tick(now);
-                unit.me->tick(now);
-                if (two) {
-                    other.me->tick(now);
+                for (Board *b : {&board, &next}) {
+                    if (b->me) {
+                        b->me->tick(now);
+                    }
+                }
+                if (unit.on) {
+                    unit.tick(now);
+                }
+                if (two && other.on) {
+                    other.tick(now);
                 }
             }
             for (Unit *u : {&unit, &other}) {
-                const std::vector<Bytes> out = std::move(u->out);
+                const auto out = std::move(u->out);
                 u->out.clear();
-                for (const Bytes &b : out) {
-                    fly(*u, kToMain, b);
+                for (const auto &o : out) {
+                    fly(o.first == kMain ? board : next, *u, kToMain, o.second);
                 }
             }
         }
@@ -257,26 +410,28 @@ struct Both : Conductor::Radio {
     }
     Conductor::View view;
     std::function<void()> each;  // called twice a millisecond
+    // If set: what of a hundred get lost of what a main board sends to that unit, this one included
+    std::function<int(const Unit &, const Bytes &)> loses;
 
 private:
-    enum What { kToUnit, kToAll, kToMain, kMainHears, kUnitHears };
     struct Event {
         int64_t at;
-        Unit *unit;  // at the other end
+        Board *board;
+        Unit *unit;
         What what;
         bool good;
         Bytes data;
     };
     bool hit(int percent) { return static_cast<int>(random.below(100)) < percent; }
-    void fly(Unit &u, What what, Bytes data)
+    void fly(Board &b, Unit &u, What what, Bytes data)
     {
         last_ = std::max(last_, now + 300 + static_cast<int64_t>(random.below(static_cast<uint32_t>(delay))));  // in order
-        const bool arrives = u.on && !(u.deaf && (what == kToUnit || what == kToAll)) && !hit(lost);
+        const bool arrives = u.on && b.me && !(u.deaf && (what == kToUnit || what == kToAll)) && !hit(lost);
         for (int n = arrives ? 1 + hit(twice) : 0; n > 0; n--) {
-            air_.push_back({last_, &u, what, true, data});
+            air_.push_back({last_, &b, &u, what, true, data});
         }
         if (what != kToAll) {  // a confirmation gets lost too
-            air_.push_back({last_, &u, what == kToUnit ? kMainHears : kUnitHears, arrives && !hit(lost / 2), {}});
+            air_.push_back({last_, &b, &u, what == kToUnit ? kMainHears : kUnitHears, arrives && !silent && !hit(lost / 2), {}});
         }
     }
 
@@ -291,4 +446,4 @@ inline void bad_radio(Both &b)
     b.delay = 9000;
 }
 
-}  // namespace both
+}  // namespace

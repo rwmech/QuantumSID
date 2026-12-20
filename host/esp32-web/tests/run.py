@@ -13,6 +13,8 @@
 import argparse
 import glob
 import os
+import re
+import shutil
 import subprocess
 import sys
 import time
@@ -22,7 +24,7 @@ PROJECT = os.path.dirname(HERE)
 TOP = os.path.dirname(os.path.dirname(PROJECT))
 WORK = os.path.join(PROJECT, ".pio", "tests")
 MAIN = os.path.join(PROJECT, "main")
-SOURCES = ["band_radio.cpp", "band_unit.cpp", "demo.cpp", "length.cpp", "mapping.cpp", "midi.cpp", "portal.cpp", "profile.cpp", "text.cpp",
+SOURCES = ["band_ear.cpp", "band_radio.cpp", "band_unit.cpp", "demo.cpp", "length.cpp", "mapping.cpp", "midi.cpp", "portal.cpp", "profile.cpp", "text.cpp",
            "../main_board/conductor.cpp", "../main_board/knobs.cpp"]
 # A second program for this test, with more of the board in it and files in memory
 BOARD_TEST = "board_test.cpp"
@@ -36,14 +38,47 @@ FLAGS = ["-std=c++17", "-O1", "-DQSID_NO_RESID"]
 # (test that must fail, file in main/, original text, text with the bug)
 BUGS = [
     ("band_net_keeps_the_hotspot_of_who_chose", "band_net.h", "hotspot_ = hotspot_ && !in.associated;", ""),
-    ("band_net_joins_the_main_board", "band_net.h", "            } else if (in.dropped) {\n                out.connect = true;\n", "            } else if (false) {\n"),
+    ("band_net_joins_the_main_board", "band_net.h", "            lost_ = true;\n            try_at_", "            try_at_"),
+    ("band_net_joins_again_while_the_main_board_is_heard", "band_net.h", " || in.now < try_at_", ""),
+    ("band_net_joins_again_while_the_main_board_is_heard", "band_net.h", "(in.dropped && !near && !patient_)", "(in.dropped && !there && !patient_)"),
+    ("band_net_joins_again_while_the_main_board_is_heard", "band_net.h", "std::clamp(2 * wait_, kFirstWait, kMostWait)", "kFirstWait"),
+    ("band_net_joins_again_while_the_main_board_is_heard", "band_net.h", "in.now - in.heard < kNear", "in.now - in.heard < kFresh"),
+    ("band_net_does_not_try_while_a_key_is_held", "band_net.h", "in.holding || ", ""),
+    ("band_net_follows_to_another_channel", "band_net.h", "const bool near = ", "const bool near = true || "),
+    ("band_net_keeps_its_own_network_off_while_the_main_board_is_heard", "band_net.h", "(near ? kHeardAlone : kSilent)", "kSilent"),
+    ("band_net_keeps_its_own_network_off_while_the_main_board_is_heard", "band_net.h", "(near ? kHeardAlone : kSilent)", "(near ? 10 * kHeardAlone : kSilent)"),
+    ("band_net_joins_again_soon_after_it_was_in", "band_net.h", "                linked_ = in.now;\n                expect(in.now);\n", "                linked_ = in.now;\n"),
+    ("band_net_waits_for_keys_that_are_held", "band_net.h", "since_ = in.now;  // a key", "fail(in.now, retry_);  // a key"),
+    ("band_net_waits_for_keys_that_are_held", "band_net.h", "in.now - linked_ + kJoin <= kHeardAlone", "true"),
+    ("band_net_is_reachable_when_the_main_board_does_not_work", "band_net.h", "        tried_ = true;\n", ""),
+    ("the_shared_clock_runs_on_without_the_network", "band_heal.h", "        return known_ && now - read_at_", "        return raw && known_ && now - read_at_"),
+    ("the_shared_clock_runs_on_without_the_network", "band_heal.h", " && now - read_at_ < kGoesOn", ""),
+    ("the_shared_clock_does_not_believe_a_wrong_reading", "band_heal.h", "            if (now - doubt_at_ < kSettle) {", "            if (false) {"),
+    ("the_shared_clock_does_not_believe_a_wrong_reading", "band_heal.h", "!doubt_ || !near(offset, other_)", "!doubt_"),
+    ("the_shared_clock_does_not_believe_a_wrong_reading", "band_heal.h", "now - doubt_at_ < kSettle", "true"),
+    ("the_shared_clock_starts_again_with_the_main_board", "band_heal.h", "if (old_ && now < old_until_ && near(offset, old_offset_)) {", "if (false) {"),
+    ("the_shared_clock_starts_again_with_the_main_board", "band_heal.h", "old_ && now < old_until_", "old_"),
+    ("the_shared_clock_starts_again_with_the_main_board", "band_heal.h", "if (jumped_ && now - jumped_at_ < kOld) {", "if (false) {"),
+    ("a_radio_that_does_not_send_starts_again", "band_heal.h", "            good_ = in.now;\n", ""),
+    ("a_radio_that_works_is_left_alone", "band_heal.h", "linked_ = in.linked ? linked_ : in.now;", ""),
+    ("a_radio_that_does_not_send_starts_again", "band_heal.h", "deaf || mute || ", "deaf || "),
+    ("a_radio_that_does_not_send_starts_again", "band_heal.h", "(in.runs ? kEvery : kAgain)", "kAgain"),
+    ("a_radio_that_hears_nothing_starts_again", "band_heal.h", "deaf || mute || ", "mute || "),
+    ("a_radio_that_hears_nothing_starts_again", "band_heal.h", "std::max(linked_, in.heard)", "in.heard"),
+    ("a_radio_that_did_not_start_is_tried_again", "band_heal.h", "(in.runs ? kEvery : kAgain)", "kEvery"),
+    ("a_radio_that_did_not_start_is_tried_again", "band_heal.h", " || !in.runs)", ")"),
+    ("band_unit_comes_back_after_a_gap", "band_unit.cpp", "        gaps_++;\n", ""),
+    ("band_unit_counts_no_gap_while_the_main_board_is_off", "band_unit.cpp", "            heard_ = 0;  // it was off, which is no gap of the radio\n", ""),
+    ("band_unit_counts_no_gap_while_the_main_board_is_off", "band_unit.cpp", "            host_.new_clock();\n", ""),
+    ("band_unit_goes_on_after_its_radio_restarted", "band_unit.cpp", "void BandUnit::radio_restarted()\n{\n    flights_ = 0;\n", "void BandUnit::radio_restarted()\n{\n"),
+    ("the_band_before_is_told_by_a_radio_that_restarted", "band_unit.cpp", "    flying_count_ = 0;\n    telling_ = false;\n}", "    flying_count_ = 0;\n}"),
     ("band_net_opens_its_own_hotspot_without_a_main_board", "band_net.h", "        hotspot_ = true;\n", ""),
     ("band_net_opens_its_own_hotspot_without_a_main_board", "band_net.h", "(there || in.search)", "there"),
     ("band_net_does_not_leave_while_somebody_plays", "band_net.h", "!in.busy && ", ""),
     ("band_net_is_reachable_when_the_main_board_does_not_work", "band_net.h", "in.now - since_ >= kJoin || ", ""),
     ("band_net_is_reachable_when_the_main_board_does_not_work", "band_net.h", "in.now - std::max(in.heard, since_) >= kSilent || ", ""),
-    ("band_net_is_reachable_when_the_main_board_does_not_work", "band_net.h", "fail(in.now, there ? retry_ : 0);", "fail(in.now, 0);"),
-    ("band_net_never_locks_anybody_out", "band_net.h", " || in.now - linked_ >= kSilent", ""),
+    ("band_net_is_reachable_when_the_main_board_does_not_work", "band_net.h", "fail(in.now, refused ? retry_ : 0);", "fail(in.now, 0);"),
+    ("band_net_never_locks_anybody_out", "band_net.h", " || in.now - linked_ >= (near ? kHeardAlone : kSilent)", ""),
     ("band_net_keeps_the_hotspot_of_who_chose", "band_net.h", "        hotspot_ = hotspot;\n", "        hotspot_ = false;\n"),
     ("band_unit_finds_its_main_board", "band_unit.cpp", "        post(band::MSG_BYE, band::encode(bye, content()));\n", ""),
     ("band_unit_finds_its_main_board", "band_unit.cpp", "ok && w.place != 0", "ok"),
@@ -57,7 +92,7 @@ BUGS = [
     ("band_unit_lets_go_when_the_radio_goes_quiet", "band_unit.cpp", " || run_ != h.run", ""),
     ("band_unit_lets_go_when_the_radio_goes_quiet", "band_unit.cpp", "    host_.left();\n", ""),
     ("band_unit_says_hello_to_a_main_board_that_does_not_know_it", "band_unit.cpp", "now - hello_at_ >= kHelloEvery && ", ""),
-    ("band_unit_says_hello_to_a_main_board_that_does_not_know_it", "band_unit.cpp", "            if (in_) {\n                lose();\n            }\n            removed_", "            removed_"),
+    ("band_unit_says_hello_to_a_main_board_that_does_not_know_it", "band_unit.cpp", "void BandUnit::end(Over why)\n{\n    if (in_) {\n        lose();\n    }\n", "void BandUnit::end(Over why)\n{\n"),
     ("band_unit_comes_back_after_a_gap", "band_unit.cpp", "heard_ - spoken_ >= kSilence", "false"),
     ("band_unit_comes_back_after_a_gap", "band_unit.cpp", "            knows_tune_ = false;  // it may have forgotten that, and asks for settings by itself\n", ""),
     ("band_unit_comes_back_after_a_gap", "band_unit.cpp", "heard_ - spoken_ >= kSilence && heard_ > hello_at_", "now - spoken_ >= kSilence"),
@@ -79,8 +114,8 @@ BUGS = [
     ("band_unit_checks_what_was_stored", "band_unit.cpp", "!same(h.main, kNobody) && ", ""),
     ("band_unit_says_hello_again_with_its_address", "band_unit.cpp", "    } else if (type == band::MSG_HELLO && arrived) {", "    } else if (type == band::MSG_HELLO) {"),
     ("band_unit_says_hello_again_with_its_address", "band_unit.cpp", "told_news_ = said_news_;", "told_news_ = news_;"),
-    ("band_unit_seldom_writes_to_flash", "band_unit.cpp", "now - kept_at_ >= kKeepEvery", "true"),
-    ("band_unit_seldom_writes_to_flash", "band_unit.cpp", "now - kept_at_ >= kKeepEvery", "(home_.band != kept_.band || now - kept_at_ >= kKeepEvery)"),
+    ("band_unit_seldom_writes_to_flash", "band_unit.cpp", "now - kept_at_ >= (urgent ? kKeepSoon : kKeepEvery)", "true"),
+    ("band_unit_seldom_writes_to_flash", "band_unit.cpp", "const bool urgent = ", "const bool urgent = home_.band != kept_.band || "),
     ("band_unit_seldom_writes_to_flash", "band_unit.cpp", "    if (!all_.take(f.seq)) {\n        return;\n    }\n", "    all_.take(f.seq);\n"),
     ("band_unit_seldom_writes_to_flash", "band_unit.cpp", "memcmp(&home_, &kept_, sizeof home_) != 0 && ", ""),
     ("band_unit_seldom_writes_to_flash", "band_unit.cpp", "        home_.place = 0;\n", ""),
@@ -532,6 +567,52 @@ BUGS = [
     ("the_voices_go_with_their_tune", "mutes.cpp", "g_off[number - 1] & kAll", "g_off[number - 1]"),
     ("the_voices_go_with_their_tune", "library.cpp", ", Beside::Muted}", "}"),
     ("voices_that_cannot_be_stored_are_told_once", "mutes.cpp", "    g_unsaved = false;\n", ""),
+    ("only_an_invite_that_holds_takes_a_unit", "band_free.h", " || memcmp(from, i.main, 6) != 0", ""),
+    ("only_an_invite_that_holds_takes_a_unit", "band_free.h", "f.type == band::MSG_INVITE && !to_all && ", "f.type == band::MSG_INVITE && "),
+    ("only_an_invite_that_holds_takes_a_unit", "band_free.h", "        if (f.band == band::kNoBand) {\n            return false;\n        }\n", ""),
+    ("every_band_that_calls_gets_its_answer", "band_free.h", "due_ = now + kEvery + spread();", "due_ = now;"),
+    ("every_band_that_calls_gets_its_answer", "band_free.h", "due_ = std::max(now, answered_ + kEvery) + spread();", "due_ = std::max(now, answered_ + kEvery);"),
+    ("every_band_that_calls_gets_its_answer", "band_free.h", "count_ && now - caller_[0].at > kForgotten", "false"),
+    ("a_unit_stays_in_its_band", "band_unit.cpp", "        if (free(now) && !(", "        if (!("),
+    ("after_a_start_its_own_band_comes_first", "band_unit.cpp", "home_.is(to, number) && !home_.for_now() ? home_.place : 0", "home_.place"),
+    ("the_place_is_for_the_band_it_belongs_to", "band_unit.cpp", " && !home_.for_now() ? home_.place : 0", " ? home_.place : 0"),
+    ("the_place_is_for_the_band_it_belongs_to", "band_unit.cpp", "home_.is(to, number) && !home_.for_now() ? home_.place : 0", "0"),
+    ("a_unit_that_was_just_added_keeps_its_place", "band_unit.cpp", " || home_.place != kept_.place", ""),
+    ("band_unit_seldom_writes_to_flash", "band_unit.cpp", "(urgent ? kKeepSoon : kKeepEvery)", "(urgent ? 0 : kKeepEvery)"),
+    ("the_power_may_go_off_at_any_moment", "band_free.h", "(!quiet && now - since_ < kLatest)", "now - since_ < kLatest"),
+    ("nothing_is_written_while_somebody_plays", "band_free.h", "(!quiet && now - since_ < kLatest)", "false"),
+    ("nothing_is_written_while_somebody_plays", "band_free.h", "(!quiet && now - since_ < kLatest)", "!quiet"),
+    ("a_unit_that_its_main_board_has_forgotten_is_free", "band_unit.h", "state(now) == State::Waiting && now - waits_from_ >= kOwnFirst", "false"),
+    ("a_unit_that_its_main_board_has_forgotten_is_free", "band_unit.h", "State::Waiting && now - waits_from_ >= kOwnFirst", "State::Waiting"),
+    ("a_unit_that_its_main_board_has_forgotten_is_free", "band_unit.cpp", "f.type == band::MSG_INVITE || heard_ != 0", "f.type == band::MSG_INVITE"),
+    ("a_unit_that_its_main_board_has_forgotten_is_free", "band_unit.cpp", "    waits_from_ = s == State::Waiting ? waits_from_ : now;\n", ""),
+    ("a_unit_remembers_its_place_for_the_same_band_only", "band_free.h", "            to.place = home_.place;\n", ""),
+    ("a_unit_remembers_its_place_for_the_same_band_only", "band_free.h", "set() && band == number && memcmp", "set() && memcmp"),
+    ("a_scan_may_find_any_number_of_main_boards", "band_search.h", " || at == kMost", ""),
+    ("the_hotspot_is_not_left_on_a_channel_where_it_listened", "band_search.h", "    {\n        listen_ = 0;\n        count_ = 0;\n    }", "    {\n        count_ = 0;\n    }"),
+    ("band_unit_says_hello_to_a_main_board_that_does_not_know_it", "band_unit.cpp", "    if (!on_ || over_ != Over::No) {\n        return;\n    }\n    band::Frame f;", "    if (!on_) {\n        return;\n    }\n    band::Frame f;"),
+    ("the_band_before_is_told_once", "band_free.h", "if (home_.place && home_.band && !home_.is(to.main, to.band)) {", "if (false) {"),
+    ("the_band_before_is_told_once", "band_free.h", "        if (former_.is(to.main, to.band)) {\n            former_ = {};\n        }\n", ""),
+    ("the_band_before_is_told_once", "band_unit.cpp", "        if (arrived) {\n            former_ = {};\n        }\n        return;", "        former_ = {};\n        return;"),
+    ("the_band_before_is_told_once", "band_unit.cpp", "        if (arrived) {\n            former_ = {};\n        }\n        return;", "        return;"),
+    ("a_unit_that_is_taken_out_is_free_at_once", "band_unit.cpp", "            end(Over::Removed);", "            lose();"),
+    ("a_unit_that_is_taken_out_is_free_at_once", "band_free.h", "        home_.place = 0;\n        home_.flags", "        home_.flags"),
+    ("a_unit_can_be_in_a_band_only_for_now", "band_free.h", "        if (!home_.for_now()) {\n            return true;", "        if (true) {\n            return true;"),
+    ("a_unit_can_be_in_a_band_only_for_now", "band_unit.cpp", "            if (home_.for_now()) {\n                end(", "            if (false) {\n                end("),
+    ("a_unit_can_be_in_a_band_only_for_now", "band_unit.cpp", "if (knows_run_ && run_ != h.run) {", "if (true) {"),
+    ("always_connect_can_be_changed_while_it_plays", "band_unit.cpp", "            home_.join(w.flags);\n", ""),
+    ("always_connect_can_be_changed_while_it_plays", "band_unit.cpp", "home_.for_now() != kept_.for_now() || ", ""),
+    ("what_earlier_firmware_stored_is_always_connected", "band_free.h", "flags_again == static_cast<uint8_t>(~flags) && ", ""),
+    ("what_earlier_firmware_stored_is_always_connected", "band_free.h", "flags = f & band::JOIN_FOR_NOW;", "flags = f;"),
+    ("a_free_unit_looks_on_other_channels", "band_search.h", "        std::stable_sort(list_, list_ + count_, [](const Found &a, const Found &b) { return a.rssi > b.rssi; });\n", ""),
+    ("a_free_unit_looks_on_other_channels", "band_search.h", "f->channel == here || ", ""),
+    ("a_free_unit_looks_on_other_channels", "band_search.h", "now - std::max(since_, called_) < kListen", "now - since_ < kListen"),
+    ("a_free_unit_looks_on_other_channels", "band_search.h", "now - alone_ < kEager ? kEvery : kLater", "kEvery"),
+    ("a_free_unit_looks_on_other_channels", "band_search.h", "        if (!scans_) {\n            return;\n        }\n", ""),
+    ("a_stopped_scan_is_stopped_once", "band_search.h", "            scans_ = false;\n            count_ = 0;\n            since_", "            count_ = 0;\n            since_"),
+    ("the_ear_hears_calls_and_nothing_else", "band_ear.cpp", " || (data[3] != band::MSG_CALL && data[3] != band::MSG_INVITE)", ""),
+    ("the_ear_hears_calls_and_nothing_else", "band_ear.cpp", "in - g_out.load() >= kPlaces", "false"),
+    ("the_ear_hears_calls_and_nothing_else", "band_ear.cpp", "            esp_now_del_peer(g_peer);\n", ""),
 ]
 
 
@@ -543,6 +624,17 @@ def remove(path):
         except PermissionError:
             time.sleep(0.1)
     os.remove(path)
+
+
+def includes(path, seen=None):
+    """The headers of main/ that a file there uses, also through another one."""
+    seen = set() if seen is None else seen
+    with open(path, encoding="utf-8") as f:
+        for h in re.findall(r'#include "([\w.]+)"', f.read()):
+            if h not in seen and os.path.isfile(os.path.join(MAIN, h)):
+                seen.add(h)
+                includes(os.path.join(MAIN, h), seen)
+    return seen
 
 
 def find_cjson():
@@ -634,10 +726,21 @@ def main():
         with open(planted, "w", encoding="utf-8") as f:
             f.write(source.replace(original, bug))
         swapped = dict(objects)
-        # A changed header is found before the one in main/ by the tests, which name it alone
-        touched = test_files if name.endswith(".h") else [os.path.join(MAIN, name)]
+        touched = [os.path.join(MAIN, name)]
+        if name.endswith(".h"):
+            # A header looks beside itself first. So all of them go along, with the sources that use this one
+            for h in glob.glob(os.path.join(MAIN, "*.h")):
+                if os.path.basename(h) != name:
+                    shutil.copy(h, folder)
+            touched = test_files + [f for f in objects if os.path.dirname(f) == MAIN and name in includes(f)]
         for f in touched:
-            swapped[f] = build(planted if f not in test_files else f, "bug_" + os.path.basename(f), [folder], False, board)
+            if f in test_files:
+                source = f
+            else:
+                source = os.path.join(folder, os.path.basename(f))
+                if source != planted:
+                    shutil.copy(f, source)
+            swapped[f] = build(source, "bug_" + os.path.basename(f), [folder], False, board)
         if None in swapped.values():
             sys.exit("bug %d (%s) does not build" % (number, test))
         code, text = run([link(list(swapped.values()), "bug%d" % number), test])

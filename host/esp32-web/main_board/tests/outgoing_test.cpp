@@ -53,6 +53,28 @@ TEST(keys_go_first)
     }
 }
 
+TEST(what_waits_can_be_given_up)
+{
+    Queue q;
+    q.put(1, band::MSG_PING, 1);
+    q.put(2, band::MSG_MIDI, 2);
+    q.put(0, band::MSG_HERE, 3);
+    q.out->take(q.item);
+    q.put(2, band::MSG_SETTING, 4);
+    q.out->clear();
+    CHECK_EQ(q.out->waiting(), 0);
+    CHECK_EQ(q.next(), -1);
+    for (int i = 0; i < Outgoing::kRoom; i++) {  // all the room is free again
+        CHECK(q.put(1 + i % 3, band::MSG_MIDI, static_cast<uint16_t>(10 + i)));
+    }
+    CHECK(!q.put(1, band::MSG_MIDI, 99));
+    int n = 0;
+    while (q.next() >= 0) {
+        n++;
+    }
+    CHECK_EQ(n, Outgoing::kRoom);
+}
+
 TEST(keys_always_find_room)
 {
     Queue q;

@@ -300,9 +300,9 @@ TEST(band_unit_finds_its_main_board)
     s->main.allows = true;
     s->run(1500);
     CHECK(s->in());
+    CHECK(s->unit.me.take_changed());  // its place cannot wait, or it would come back as a stranger
+    s->run(61000);
     CHECK(!s->unit.me.take_changed());
-    s->run(60000);
-    CHECK(s->unit.me.take_changed() && !s->unit.me.take_changed());  // its place can wait
     const BandUnit::Home home = s->unit.me.home();
     CHECK(BandUnit::good(home) && home.place == 3 && home.band == s->main.band && home.channel == 6);
     CHECK(memcmp(home.main, kMain, 6) == 0 && strcmp(home.name, "The band") == 0);
@@ -399,6 +399,8 @@ TEST(band_unit_seldom_writes_to_flash)
     s->start();
     s->run(1500);
     CHECK(s->unit.me.take_changed());
+    s->run(2500);
+    CHECK(s->unit.me.take_changed());  // its place
     int stores = 0;
     const auto hears = [&](uint16_t seq, uint8_t channel) {
         uint8_t frame[band::kMaxFrame], content[band::kMaxContent];
@@ -437,6 +439,14 @@ TEST(band_unit_seldom_writes_to_flash)
     s->main.restart();
     s->run(300);
     CHECK(s->unit.me.take_changed() && s->unit.me.home().place == 0);
+    // Places that come and go all the time, from somebody who forges them
+    for (int i = 0; i < 1000; i++) {
+        s->main.say(band::MSG_WELCOME, band::Welcome{static_cast<uint8_t>(1 + i % 5), 0, 12000, 4});
+        s->run(10);
+        stores += s->unit.me.take_changed();
+    }
+    CHECK(stores >= 4 && stores <= 6);
+    stores = 0;
     // The number of the band costs no more than the channel, whoever makes it change
     s->main.on = false;
     for (int i = 0; i < 60; i++) {
@@ -610,11 +620,31 @@ TEST(band_unit_says_hello_to_a_main_board_that_does_not_know_it)
     s->run(60);             // at once
     CHECK(s->main.hellos == hellos + 1 && s->in());
     // Taken out by somebody: it can be let in again
+    s->key(60, true);
+    s->run(60);
+    const int held = s->unit.held(), left = s->unit.lefts;
     s->main.allows = s->main.knows = false;
     s->main.say(band::MSG_BYE, band::Bye{band::BYE_REMOVED});
     s->run(100);
-    CHECK(!s->in() && s->unit.me.removed());
+    CHECK(!s->in() && s->unit.me.removed() && held == 1 && s->unit.held() == 0 && s->unit.lefts == left + 1);
+    s->main.keys = band::KeySender();
+    // It says nothing more there, also when it would be let in. unit.cpp sets it to Solo, where
+    // it is free for anybody, see band_free_test.cpp
+    const int then = s->main.hellos, lefts = s->unit.lefts;
     s->main.allows = true;
+    s->run(3000);
+    // Nor does it listen
+    s->main.welcome();
+    s->run(50);
+    band::Midi m = {};
+    m.count = 1;
+    m.event[0] = {{0x90, 60, 100}, 0};
+    m.keys[60 >> 3] = 1 << (60 & 7);
+    s->main.say(band::MSG_MIDI, m);
+    s->run(50);
+    CHECK_EQ(s->unit.held(), 0);
+    CHECK(s->main.hellos == then && s->state() == BandUnit::State::Off && s->unit.lefts == lefts);
+    s->start();
     s->run(1500);
     CHECK(s->in() && !s->unit.me.removed());
     // A flood of them does not make a flood of answers
@@ -631,7 +661,7 @@ TEST(band_unit_comes_back_after_a_gap)
 {
     // Out of reach for so long that the main board has dropped it, but not so long that the
     // unit has noticed. Nothing says so: the main board is silent and still says HERE to all.
-    for (const int gap : {1000, 4000, 5500, 7000, 9500, 12000}) {
+    for (const int gap : {1000, 4000, 5000, 5500, 7000, 9500, 12000, 20000, 60000}) {
         const auto s = std::make_unique<Stage>();
         s->start();
         s->unit.state.phase = band::TUNE_PAUSED;
@@ -639,12 +669,24 @@ TEST(band_unit_comes_back_after_a_gap)
         s->run(2500);
         const int hellos = s->main.hellos;
         CHECK(s->in() && s->main.knows && s->agree());
+        CHECK_EQ(s->unit.me.figures().gaps, 0);
+        s->key(64, true);
+        s->run(100);
+        CHECK_EQ(s->unit.held(), 1);
         s->air.loss = 100;
-        s->run(gap);
-        CHECK_EQ(s->main.knows, gap < 5000);
+        s->run(500);
+        CHECK(s->unit.held() == 0 && !s->unit.me.holding());  // nothing hangs
+        s->key(64, false);
+        s->run(gap - 500);
+        CHECK(s->main.knows == (gap < 5000) || gap == 5000);
         s->air.loss = 0;
         s->run(1600);
         CHECK(s->in() && s->main.knows && s->main.hellos <= hellos + 2);
+        CHECK(s->unit.me.home().place == 3 && s->unit.held() == 0);
+        CHECK(s->main.hellos == hellos || s->main.hello.place == 3);
+        const BandUnit::Figures f = s->unit.me.figures();
+        CHECK_EQ(f.gaps, 1);
+        CHECK(f.longest_gap >= (gap - 300) * kMs && f.longest_gap <= (gap + 600) * kMs);
         s->run(500);
         CHECK(s->agree() && s->main.tune.id == 7);  // the main board had forgotten these too
         s->key(60, true);
@@ -654,6 +696,47 @@ TEST(band_unit_comes_back_after_a_gap)
         s->run(5000);
         CHECK_EQ(s->main.hellos, then);
     }
+}
+
+TEST(band_unit_counts_no_gap_while_the_main_board_is_off)
+{
+    const auto s = std::make_unique<Stage>();
+    s->start();
+    s->run(2500);
+    CHECK_EQ(s->unit.clocks, 0);
+    s->main.on = false;
+    s->run(20000);
+    s->main.restart();
+    s->main.on = true;
+    s->run(2000);
+    CHECK(s->in() && s->unit.me.figures().gaps == 0);
+    CHECK_EQ(s->unit.clocks, 1);  // the shared clock began anew too
+}
+
+TEST(band_unit_goes_on_after_its_radio_restarted)
+{
+    const auto s = std::make_unique<Stage>();
+    s->start();
+    s->run(2500);
+    CHECK(s->agree());
+    // It is asked and has something to say, and nothing of that comes through. How it went is
+    // never told, as the queue of the radio is gone
+    const auto out = [](const auto &p) { return !p.to_unit; };
+    for (int i = 0; i < 40; i++) {
+        s->unit.value[1] = i + 1;
+        s->unit.state.song++;
+        for (int ms = 0; ms < 100; ms++) {
+            s->run(1);
+            auto &p = s->air.packets;
+            auto &q = s->air.reports;
+            p.erase(std::remove_if(p.begin(), p.end(), out), p.end());
+            q.erase(std::remove_if(q.begin(), q.end(), out), q.end());
+        }
+    }
+    s->unit.me.radio_restarted();
+    s->run(2000);
+    CHECK(s->in() && s->agree());
+    CHECK(s->main.tune.song == s->unit.state.song);
 }
 
 TEST(band_unit_asks_less_and_less)

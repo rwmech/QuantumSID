@@ -25,14 +25,15 @@ bool or_none(uint8_t v) { return v <= 127 || v == Settings::kNone; }
 bool Settings::good() const
 {
     return channel <= 15 && low <= high && high <= 127 && transpose >= -48 && transpose <= 48 &&
-           curve < Curve::Count && cable <= 15 && or_none(bank_high) && or_none(bank_low) && or_none(program);
+           curve < Curve::Count && cable <= 15 && or_none(bank_high) && or_none(bank_low) && or_none(program) &&
+           or_none(volume);
 }
 
 bool Settings::operator==(const Settings &o) const
 {
     return channel == o.channel && low == o.low && high == o.high && transpose == o.transpose && curve == o.curve &&
            cable == o.cable && clock == o.clock && bank_high == o.bank_high && bank_low == o.bank_low &&
-           program == o.program;
+           program == o.program && volume == o.volume;
 }
 
 // Soft makes light playing louder, hard makes it quieter. Both keep the ends
@@ -67,6 +68,9 @@ bool Bridge::use(const Settings &s, uint32_t now)
     if (sound || s.channel != before.channel || s.cable != before.cable) {
         choose(now);
     }
+    if (s.volume != before.volume || s.channel != before.channel || s.cable != before.cable) {
+        set_volume(now);
+    }
     return true;
 }
 
@@ -83,6 +87,11 @@ void Bridge::choose(uint32_t now)
     if (program_ <= 127) out.program(program_, now);
 }
 
+void Bridge::set_volume(uint32_t now)
+{
+    if (settings_.volume <= 127) out.controller(7, settings_.volume, now);
+}
+
 // Gear without that many cables would take no notice of what comes on one it does not have
 void Bridge::aim(uint32_t now)
 {
@@ -96,6 +105,7 @@ void Bridge::opened(int cables, uint32_t now)
     aim(now);
     out.open(now);
     choose(now);
+    set_volume(now);
 }
 
 void Bridge::note_on(int key, int velocity, uint32_t now)
@@ -125,6 +135,7 @@ void Bridge::controller(int number, int value, uint32_t now)
     if (!seven_bits(number) || !seven_bits(value)) return;
     if (number == 0) bank_high_ = value;
     if (number == 32) bank_low_ = value;
+    if (number == 7) settings_.volume = value;  // whoever moved it last
     if (number == 120 || number == 123) forget();
     out.controller(number, value, now);
 }

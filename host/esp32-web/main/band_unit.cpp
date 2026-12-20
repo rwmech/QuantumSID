@@ -35,13 +35,18 @@ bool BandUnit::good(const Home &h)
            band::is_main_hotspot(h.ssid) && !same(h.main, kNobody) && h.channel <= 14 && h.place <= band::kMaxUnits;
 }
 
-void BandUnit::start(const Home &home, uint32_t seed, int64_t now)
+void BandUnit::start(const Home &home, uint32_t seed, int64_t now, const Home &former)
 {
     stop();
     home_ = kept_ = home;
     kept_at_ = now - kKeepEvery;
     on_ = true;
-    removed_ = knows_run_ = changed_ = false;
+    knows_run_ = changed_ = false;
+    over_ = Over::No;
+    started_ = waits_from_ = now;
+    free_.start(seed);
+    former_ = former;
+    telling_ = false;
     told_news_ = news_;
     heard_ = 0;
     hurry_hello(now);
@@ -73,9 +78,17 @@ void BandUnit::lose()
     knows_tune_ = false;
 }
 
+void BandUnit::end(Over why)
+{
+    if (in_) {
+        lose();
+    }
+    over_ = why;
+}
+
 BandUnit::State BandUnit::state(int64_t now) const
 {
-    if (!on_) {
+    if (!on_ || over_ != Over::No) {
         return State::Off;
     }
     if (heard_ == 0 || now - heard_ >= band::kMainGoneMs * 1000LL) {
@@ -88,7 +101,8 @@ BandUnit::Figures BandUnit::figures() const
 {
     return {ours_.good() + all_.good(),         bad_,
             ours_.lost() + all_.lost(),         ours_.repeated() + all_.repeated(),
-            keys_.repaired(), keys_.timeouts()};
+            keys_.repaired(), keys_.timeouts(),
+            gaps_,            longest_gap_};
 }
 
 bool BandUnit::post(uint8_t type, size_t len)
@@ -104,10 +118,25 @@ bool BandUnit::post(uint8_t type, size_t len)
     return true;
 }
 
+// What was told and not confirmed still differs from what was told before, so it goes out again
+void BandUnit::radio_restarted()
+{
+    flights_ = 0;
+    flying_count_ = 0;
+    telling_ = false;
+}
+
 bool BandUnit::flies(uint8_t type) const { return std::find(flight_, flight_ + flights_, type) != flight_ + flights_; }
 
 void BandUnit::sent(const uint8_t to[6], bool arrived)
 {
+    if (telling_ && same(to, former_.main)) {
+        telling_ = false;
+        if (arrived) {
+            former_ = {};
+        }
+        return;
+    }
     if (!on_ || flights_ == 0 || !same(to, home_.main)) {
         return;
     }
@@ -130,7 +159,7 @@ void BandUnit::sent(const uint8_t to[6], bool arrived)
 
 void BandUnit::received(const uint8_t from[6], bool to_all, const uint8_t *data, size_t len, int64_t at, int64_t now)
 {
-    if (!on_) {
+    if (!on_ || over_ != Over::No) {
         return;
     }
     band::Frame f;
@@ -141,6 +170,15 @@ void BandUnit::received(const uint8_t from[6], bool to_all, const uint8_t *data,
     }
     if (to_all && f.type == band::MSG_HERE) {
         here(from, f, now);
+        return;
+    }
+    if (f.type == band::MSG_CALL || f.type == band::MSG_INVITE) {
+        // Ours is about to say HERE, and takes us back with that. If it has said so, it knows from
+        // our HELLO that we are there
+        const bool ours = home_.is(from, f.band);
+        if (free(now) && !(ours && (f.type == band::MSG_INVITE || heard_ != 0))) {
+            bad_ += !free_.received(from, to_all, f, now);
+        }
         return;
     }
     if (same(from, kNobody) || !same(from, home_.main) || f.band == band::kNoBand || f.band != home_.band) {
@@ -168,12 +206,23 @@ void BandUnit::here(const uint8_t from[6], const band::Frame &f, int64_t now)
         return;
     }
     if (!same(from, home_.main)) {
+        if (former_.is(from, f.band)) {
+            tell_former();
+        }
         return;  // another band, or somebody who took the name of ours
     }
     const bool other_band = f.band != home_.band;  // the first one, or it has forgotten everything
     if (other_band || !knows_run_ || run_ != h.run) {
         if (in_) {
             lose();
+        }
+        if (knows_run_ && run_ != h.run) {
+            host_.new_clock();
+            heard_ = 0;  // it was off, which is no gap of the radio
+            if (home_.for_now()) {
+                end(Over::Ended);
+                return;
+            }
         }
         knows_run_ = true;
         run_ = h.run;
@@ -183,6 +232,10 @@ void BandUnit::here(const uint8_t from[6], const band::Frame &f, int64_t now)
     }
     if (!all_.take(f.seq)) {
         return;
+    }
+    if (heard_ != 0 && now - heard_ > kGap) {
+        gaps_++;
+        longest_gap_ = std::max(longest_gap_, now - heard_);
     }
     heard_ = now;
     if (other_band) {
@@ -206,7 +259,7 @@ void BandUnit::message(const band::Frame &f, int64_t at, int64_t now)
             lose();
         } else if (ok && w.place != 0) {
             in_ = true;
-            removed_ = false;
+            home_.join(w.flags);
             knows_tune_ = false;  // it may have forgotten that, and asks for settings by itself
             home_.place = w.place;
         }
@@ -215,11 +268,10 @@ void BandUnit::message(const band::Frame &f, int64_t at, int64_t now)
     case band::MSG_BYE: {
         band::Bye b;
         ok = band::decode(p, f.len, b);
-        if (ok) {
-            if (in_) {
-                lose();
-            }
-            removed_ = b.reason == band::BYE_REMOVED;  // tick() says HELLO again, once a second
+        if (ok && b.reason == band::BYE_REMOVED) {
+            end(Over::Removed);
+        } else if (ok && in_) {
+            lose();  // tick() says HELLO again, once a second
         }
         break;
     }
@@ -308,6 +360,32 @@ void BandUnit::hello(int64_t now)
     post(band::MSG_HELLO, band::encode(h, content()));
 }
 
+// The main board that had us may come back any time later, with us still in its list
+void BandUnit::tell_former()
+{
+    if (telling_) {
+        return;
+    }
+    const size_t len = band::encode(band::Bye{band::BYE_ELSEWHERE}, content());
+    const size_t n = band::encode_frame(band::MSG_BYE, former_.band, numbers_.next(), content(), len, frame_);
+    telling_ = n != 0 && host_.send(former_.main, frame_, n);
+}
+
+void BandUnit::answer_call(int64_t now)
+{
+    uint8_t to[6];
+    uint32_t number;
+    if (free_.due(now, to, number)) {
+        band::Hello h = {};
+        host_.describe(h);
+        const uint8_t place = home_.is(to, number) && !home_.for_now() ? home_.place : 0;
+        const size_t n = FreeUnit::answer(h, place, numbers_.next(), frame_);
+        if (n) {
+            host_.send(to, frame_, n);  // it calls again if this one gets lost
+        }
+    }
+}
+
 void BandUnit::answer_settings(uint16_t first)
 {
     const int total = std::min(host_.rows(), kMostRows);
@@ -348,8 +426,8 @@ void BandUnit::tell_values()
     }
 }
 
-// As exactly as tick() is called. The shared clock is gone for as long as the radio has lost the
-// main board's network, and then nobody knows the time.
+// As exactly as tick() is called. Without the main board's network the shared clock goes on by
+// itself for a while, see SharedClock, and after that nobody knows the time.
 void BandUnit::start_tune(int64_t now)
 {
     const uint64_t clock = host_.clock();
@@ -366,7 +444,10 @@ void BandUnit::start_tune(int64_t now)
 
 void BandUnit::keep(int64_t now)
 {
-    if (memcmp(&home_, &kept_, sizeof home_) != 0 && now - kept_at_ >= kKeepEvery) {
+    // Whether it belongs to this band, and for how long, cannot wait: without its place it would
+    // come back as a stranger. Only a forged message could change these all the time.
+    const bool urgent = home_.for_now() != kept_.for_now() || home_.place != kept_.place;
+    if (memcmp(&home_, &kept_, sizeof home_) != 0 && now - kept_at_ >= (urgent ? kKeepSoon : kKeepEvery)) {
         kept_ = home_;
         kept_at_ = now;
         changed_ = true;
@@ -393,22 +474,25 @@ void BandUnit::tell_tune(int64_t now)
 
 void BandUnit::tick(int64_t now)
 {
-    if (!on_) {
+    if (!on_ || over_ != Over::No) {
         return;
     }
     keep(now);
     keys_.tick(now, host_);
     const State s = state(now);
+    waits_from_ = s == State::Waiting ? waits_from_ : now;
     if (s == State::Looking) {
         if (in_) {
             lose();
         }
+        answer_call(now);  // only a unit that is free has heard one
         return;
     }
     if (s == State::Waiting) {
         if (now - hello_at_ >= kHelloEvery && !flies(band::MSG_HELLO)) {
             hello(now);
         }
+        answer_call(now);
         return;
     }
     if (order_.clock) {

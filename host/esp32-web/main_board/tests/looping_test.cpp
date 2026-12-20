@@ -17,7 +17,6 @@
 #include "looping.h"
 #include "qsid_crc.h"
 
-using namespace both;
 using knobs::Target;
 
 namespace {
@@ -605,8 +604,8 @@ TEST(loops_belong_to_the_instrument)
     CHECK(s.main->remove(2, s.now) == Result::Ok);
     s.woken = true;
     s.pass(12000);
-    s.unit_starts(s.unit, true);
-    s.unit_starts(s.other, true);
+    s.unit_starts(s.unit);
+    s.unit_starts(s.other);
     s.pass(1500);
     // Now they come the other way round
     CHECK(s.main->add(s.other.id, s.now) == Result::Ok);
@@ -1096,35 +1095,26 @@ TEST(the_keys_of_one_that_is_removed_end_in_the_loops)
 
 // A unit comes back after a silence and the message that gives it its loop back gets lost. Meanwhile
 // the keyboard goes to another one. It must still get it again
-struct Lossy : Stage {
-    Lossy() : Stage(true) {}
-    int midi = -1;  // counts the MIDI to the unit from 0 on
-    bool choose = false;
-    bool send(const uint8_t to[6], const uint8_t *frame, size_t len) override
-    {
-        if (midi >= 0 && memcmp(to, unit.id, 6) == 0 && len > 3 && frame[3] == band::MSG_MIDI && ++midi == 2) {
-            const int before = lost;
-            lost = 100;  // the first gets there, and this one, which it causes, not
-            Stage::send(to, frame, len);
-            lost = before;
-            choose = true;
-            return true;
-        }
-        return Stage::send(to, frame, len);
-    }
-};
-
 TEST(a_loop_comes_back_also_when_another_is_chosen_meanwhile)
 {
-    Lossy s;
+    Stage s(true);
     if (!s.join()) {
         return;
     }
     s.delay = 1;
-    s.each = [&s] {
+    int midi = -1;  // counts the MIDI to the unit from 0 on
+    bool choose = false;
+    s.loses = [&](const Unit &u, const Bytes &frame) {
+        if (midi >= 0 && &u == &s.unit && frame.size() > 3 && frame[3] == band::MSG_MIDI && ++midi == 2) {
+            choose = true;
+            return 100;  // the first gets there, and this one, which it causes, not
+        }
+        return s.lost;
+    };
+    s.each = [&] {
         s.step();
-        if (s.choose) {  // before it is known that the message got lost
-            s.choose = false;
+        if (choose) {  // before it is known that the message got lost
+            choose = false;
             CHECK(s.main->choose(2, s.now) == Result::Ok);
         }
     };
@@ -1137,9 +1127,9 @@ TEST(a_loop_comes_back_also_when_another_is_chosen_meanwhile)
     s.pass(600);
     CHECK(!s.unit.down[0][50]);  // it has let go by itself
     s.unit.deaf = false;
-    s.midi = 0;
+    midi = 0;
     s.until(1.5);
-    CHECK(s.midi >= 2);
+    CHECK(midi >= 2);
     CHECK(s.unit.down[0][50]);
     CHECK_EQ(s.unit.sounds(), 1);
 }

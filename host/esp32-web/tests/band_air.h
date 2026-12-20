@@ -94,6 +94,8 @@ struct Unit : BandUnit::Host {
     }
     uint64_t time = 777;
     uint64_t clock() override { return time; }
+    int clocks = 0;
+    void new_clock() override { clocks++; }
     void describe(band::Hello &h) override
     {
         memcpy(h.id, kUnit, 6);

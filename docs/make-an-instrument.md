@@ -6,7 +6,6 @@ What is not there yet:
 
 - A framework. Today the shared code is part of the firmware of the SID, and you use its files from where they are. Splitting it out is planned, see [What is planned](#what-is-planned).
 - A long-tried band. A main board played the SID by radio for the first time on 2026-12-20. The example below builds, and nobody has run it on a board.
-- Two ways to join. The main board of today waits for instruments that ask. One that looks for free instruments by itself is being built.
 
 ## What an instrument is
 
@@ -18,7 +17,7 @@ In the code and in file names an instrument is called a unit. Both words mean th
 
 What the shared code does for you:
 
-- Saying hello to the main board, and again after a gap.
+- Being found by a main board and taken in with one key press, saying hello to it, and again after a gap.
 - Keys without stuck notes. What got lost is sent again, all but the start of a note, because late is worse than never. If the end of a note or the pedal still went missing, the next message puts it right. When the radio goes quiet for 0.3 s while a key or the pedal is down, your code is told to let go.
 - Your settings, on the page of the main board and on any knob there.
 - The beat, as a shared clock and a count of bars.

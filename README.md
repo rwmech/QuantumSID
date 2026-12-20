@@ -16,7 +16,7 @@ State of 2026-12-20:
 |---|---|---|
 | SID | C64 tunes and a synth with 112 sounds, on an RP2350-Zero and an ESP32-S3 | Works on real boards: tunes, web page, MIDI keyboard |
 | Main board | ESP32-S3 without a sound of its own. Keyboard, knobs and clock for the whole band | First version. It has played a SID by radio on real boards |
-| Synth | FM, analog and piano sounds on one ESP32-S3, with the [AMY](https://github.com/shorepine/amy) engine | Passes its tests on a PC, has never run on a board. The code is not in this branch yet |
+| Synth | FM, analog and piano sounds on one ESP32-S3, or with fewer piano voices on an original ESP32, with the [AMY](https://github.com/shorepine/amy) engine | Passes its tests on a PC, has never run on a board. See [host/synth-unit](host/synth-unit/README.md) |
 | MIDI bridge | An ESP32-S3 without a sound. It is to pass the notes of the band on to other gear over USB, such as a digital piano in another room | Being built |
 | Looper, tracker, drums and samples, line out | | Not there yet |
 
@@ -37,9 +37,9 @@ On 2026-12-20 a keyboard at the main board played the SID this way for the first
 
 Adding an instrument:
 
-- Today: on the page of the instrument, under Settings, choose In a band, look for main boards and pick yours. Then press Add to the band on the page of the main board.
-- Being built: power the instrument up and open the Live page of the main board. It finds the instrument by itself, or at once with Scan now. Press Add to the band, and that is all.
-- The instrument then comes back by itself after every power-up. Switch off Always connect this instrument on its card, and it stays only until either board is switched off or restarts. Remove from the band makes it play by itself again. Both are being built too.
+- Power the instrument up and open the Live page of the main board. It finds the instrument by itself, or at once with Scan now. Press Add to the band, and that is all.
+- The instrument then comes back by itself after every power-up. Switch off Always connect this instrument on its card, and it stays only until either board is switched off or restarts. Remove from the band makes it play by itself again.
+- It also works from the other side: on the page of the instrument, under Settings, choose In a band, look for main boards and pick yours.
 
 Someone else can play an instrument directly while it is in the band. It also works alone, with its own keyboard, page and hotspot.
 
@@ -126,7 +126,9 @@ This project uses two licenses:
 
 The SID emulation in `third_party/resid16/` is reSID 0.16 by Dag Lem (GPL version 2 or later), as changed for [SIDKick-pico](https://github.com/frntc/SIDKick-pico) by Carsten Dachsbacher. Its 6581 filter curves (GPL version 3 or later) are derived from measurements by Antti S. Lankila.
 
-The finished firmware also contains code that is not ours. On the Zero: pico-sdk (BSD-3-Clause) and TinyUSB (MIT). On the ESP32: ESP-IDF (Apache-2.0, some parts under other licences) and esp_littlefs (MIT) with littlefs (BSD-3-Clause).
+The finished firmware also contains code that is not ours. On the Zero: pico-sdk (BSD-3-Clause) and TinyUSB (MIT). On the ESP32: ESP-IDF (Apache-2.0, some parts under other licences) and esp_littlefs (MIT) with littlefs (BSD-3-Clause). On the synth unit: ESP-IDF and [AMY](https://github.com/shorepine/amy) (MIT, Copyright (c) 2022 Brian Whitman and Daniel PW Ellis).
+
+Whoever publishes a finished image has to pass on the notices of these parts with it. For AMY that is its copyright line and licence text, `third_party/amy/LICENSE`.
 
 ### What you need to do, in plain words
 

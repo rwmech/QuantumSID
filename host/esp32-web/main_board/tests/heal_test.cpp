@@ -90,8 +90,12 @@ TEST(an_instrument_that_drops_out_gets_everything_back)
             CHECK(came({0xb0, 1, 33}));
             CHECK_EQ(b.units[0]->sounds(), 0);
             CHECK_EQ(figures(b, place).drops, 1u);
-            CHECK(figures(b, place).longest_ms >= static_cast<uint32_t>(seconds) * 1000 - 300);
-            CHECK(figures(b, place).longest_ms <= static_cast<uint32_t>(seconds) * 1000 + 3500);
+            if (seconds < 5) {
+                CHECK(figures(b, place).longest_ms >= static_cast<uint32_t>(seconds) * 1000 - 300);
+                CHECK(figures(b, place).longest_ms <= static_cast<uint32_t>(seconds) * 1000 + 3500);
+            } else {  // as long as being switched off is not the longest drop
+                CHECK_EQ(figures(b, place).longest_ms, 0u);
+            }
             CHECK_EQ(figures(b, b.units[0]->place).drops, 0u);
 
             b.play(0x80, 60, 0);
@@ -188,6 +192,145 @@ TEST(a_short_gap_costs_no_held_key)
     }
 }
 
+TEST(all_notes_off_is_not_taken_back_after_a_drop)
+{
+    for (const uint8_t cc : {120, 123}) {  // all sound off, all notes off
+        for (const bool off : {false, true}) {
+            fake::Band b(1);
+            b.gather();
+            fake::Unit &u = *b.units[0];
+            b.play(0x90, 60, 100);
+            b.play(0x90, 62, 100);
+            b.play(0x92, 64, 90);  // another channel
+            b.pass(200);
+            CHECK_EQ(u.sounds(), 3);
+            b.play(0xb0, cc, 0);
+            b.pass(200);
+            CHECK_EQ(u.sounds(), 1);
+            (off ? u.on : u.near) = false;
+            b.pass(2000);
+            if (off) {
+                u.start_again();
+            }
+            u.heard.clear();
+            u.on = u.near = true;
+            b.pass(3500);
+            CHECK_EQ(b.view().unit[0].is, Conductor::Is::Here);
+            CHECK(!u.sounding[0][60]);
+            CHECK(!u.sounding[0][62]);
+            CHECK(u.sounding[2][64]);
+            CHECK_EQ(starts(u, 60), 0);
+            CHECK_EQ(starts(u, 62), 0);
+        }
+    }
+}
+
+// The start of a note goes out once, also when it is pressed just before the instrument is back
+TEST(a_key_pressed_as_a_drop_ends_is_struck_once)
+{
+    for (const int drop : {400, 1000, 2500}) {
+        for (int before = 0; before <= 120; before += 10) {
+            for (const bool held : {false, true}) {
+                for (int lose = 0; lose <= 4; lose++) {  // 3 and 4: one arrives, then some are lost
+                    fake::Band b(1);
+                    b.gather();
+                    fake::Unit &u = *b.units[0];
+                    if (held) {
+                        b.play(0x90, 60, 100);  // so that it has missed some when it is back
+                    }
+                    b.pass(1000);
+                    u.near = false;
+                    b.pass(drop - before);
+                    b.play(0x90, 67, 80);
+                    b.pass(before);
+                    u.near = true;
+                    b.lose_type = band::MSG_MIDI;
+                    b.lose_next = lose <= 2 ? lose : lose - 2;
+                    b.lose_skip = lose <= 2 ? 0 : 1;
+                    b.pass(1500);
+                    CHECK(u.sounding[0][67]);
+                    CHECK_EQ(u.again, 0);  // started again only where it was cut, as by a restart
+                    CHECK_EQ(u.sounding[0][60], held);
+                    b.play(0x80, 67, 0);
+                    b.play(0x80, 60, 0);
+                    b.pass(300);
+                    CHECK_EQ(u.sounds(), 0);
+                }
+            }
+        }
+    }
+}
+
+// Nothing went missing: a key after a long rest goes out once, also when the message with it
+// arrives and is said to be lost, or a message after it is lost
+TEST(a_key_after_a_rest_is_struck_once)
+{
+    for (int lose = 0; lose <= 3; lose++) {
+        for (int wait = 0; wait <= 100; wait += 20) {
+            fake::Band b(1);
+            b.gather();
+            fake::Unit &u = *b.units[0];
+            b.pass(2000);  // nothing played, so nothing for it to miss
+            b.lose_type = band::MSG_MIDI;
+            b.doubt_next = !lose;
+            b.play(0x90, 67, 80);
+            b.pass(wait);
+            b.lose_next = lose;
+            b.pass(1500);
+            CHECK(u.sounding[0][67]);
+            CHECK_EQ(starts(u, 67), 1);
+            CHECK_EQ(u.again, 0);
+        }
+    }
+}
+
+// Accepted in the review of 18f39dc, and held here so that it cannot get worse unseen: after a real
+// drop, the message with a key pressed in its last 60 ms arrives but is said to be lost, and the
+// next one is confirmed. The key is given again, struck twice a few ms apart, and ends with one end
+TEST(a_key_at_the_end_of_a_drop_whose_message_is_doubted_is_struck_twice_at_most)
+{
+    int twice = 0, runs = 0;
+    for (const int drop : {400, 1000, 2500}) {
+        for (int at = -60; at <= 4; at += 2) {  // the key, in ms from the end of the drop
+            for (const bool held : {false, true}) {
+                fake::Band b(1);
+                b.gather();
+                fake::Unit &u = *b.units[0];
+                if (held) {
+                    b.play(0x90, 60, 100);
+                }
+                b.pass(1000);
+                u.near = false;
+                b.pass(drop + std::min(at, 0));
+                if (at >= 0) {
+                    u.near = true;
+                    b.pass(at);
+                }
+                b.lose_type = band::MSG_MIDI;
+                b.doubt_next = 1;
+                b.play(0x90, 67, 80);
+                if (at < 0) {
+                    b.pass(-at);
+                    u.near = true;
+                }
+                b.pass(1500);
+                CHECK(u.sounding[0][67]);
+                CHECK(u.again <= 1);
+                CHECK(starts(u, 67) <= 2);
+                CHECK_EQ(u.sounding[0][60], held);
+                twice += u.again;
+                runs++;
+                b.play(0x80, 67, 0);
+                b.play(0x80, 60, 0);
+                b.pass(300);
+                CHECK_EQ(u.sounds(), 0);
+            }
+        }
+    }
+    printf("struck twice in %d of %d\n", twice, runs);
+    CHECK(twice <= 5);  // as on 2026-12-20
+}
+
 TEST(the_hands_are_empty_on_another_instrument)
 {
     fake::Band b(2);
@@ -273,9 +416,16 @@ TEST(a_drop_that_lasts_is_counted_too)
     fake::Band b(1);
     b.gather();
     b.units[0]->near = false;
-    b.pass(30000);
+    b.pass(3000);
     CHECK_EQ(figures(b, 1).drops, 1u);
-    CHECK(figures(b, 1).longest_ms > 29000);
+    CHECK(figures(b, 1).longest_ms > 2900);
+    b.units[0]->near = true;
+    b.pass(1000);
+    b.units[0]->near = false;
+    b.pass(30000);  // switched off, as far as anybody can tell
+    CHECK_EQ(figures(b, 1).drops, 2u);
+    CHECK(figures(b, 1).longest_ms > 2900);
+    CHECK(figures(b, 1).longest_ms < 4000);
 }
 
 // It waits for longer than a value of ours counts more than what the instrument tells
@@ -363,6 +513,7 @@ public:
             units.push_back(std::make_unique<fake::Unit>());
             const uint8_t id[6] = {0xa0, 0xb0, 0xc0, 0, 0, static_cast<uint8_t>(i + 1)};
             memcpy(units[static_cast<size_t>(i)]->id, id, sizeof id);
+            units[static_cast<size_t>(i)]->settings = {{16, band::SETTING_VALUE, 0, 2047, 900, "Cutoff"}};
         }
         pass(1500);
         for (auto &u : units) {
@@ -381,9 +532,38 @@ public:
         main.key(msg, sizeof msg, now);
         out.key_at = 0;
     }
+    // As stage.cpp does it: heal_radio() stops the radio with a message in the air, then it
+    // cannot be started for that long, and run() tries once a second
+    void radio_stops(int ms)
+    {
+        flying_ = false;  // it is never told how that one went
+        radio_gone(out, main, now);
+        down_until_ = now + ms * 1000LL;
+        try_at_ = now;
+    }
     void pass(int ms)
     {
         for (const int64_t end = now + ms * 1000LL; now < end; now += 100) {
+            if (down_until_) {
+                if (now >= down_until_) {
+                    down_until_ = 0;
+                    radio_gone(out, main, now);  // it starts, and what waited would be late
+                } else {
+                    if (now >= try_at_) {
+                        try_at_ = now + 1000000;
+                        radio_gone(out, main, now);  // it does not start
+                    }
+                    if (now % 10000 == 0) {
+                        for (auto &u : units) {
+                            u->tick(now);
+                        }
+                    }
+                    for (auto &u : units) {
+                        u->out.clear();  // nothing is heard
+                    }
+                    continue;
+                }
+            }
             if (flying_ && now >= lands_) {
                 flying_ = false;
                 for (size_t i = 0; i < units.size(); i++) {
@@ -433,7 +613,7 @@ private:
     Outgoing out;
     Outgoing::Item item_;
     bool flying_ = false;
-    int64_t lands_ = 0;
+    int64_t lands_ = 0, down_until_ = 0, try_at_ = 0;
 
 public:
     Conductor main;
@@ -495,6 +675,57 @@ TEST(a_key_waits_for_the_one_message_in_the_air)
     CHECK(a.waited[0] >= 54000 && a.waited[0] <= 56000);
     CHECK_EQ(a.units[0]->sounds(), 5);
     printf("a key behind a confirmation of 56 ms waits %d us\n", a.waited[0]);
+}
+
+// The review of 18f39dc: while the radio could not start, the keys were taken out of the middle
+// of what waited, and the oldest flight of that unit was then said to be lost. A setting that
+// waited before them took that outcome, and the keys took the one of the setting later on.
+TEST(what_waits_while_the_radio_cannot_start_ends_right)
+{
+    for (const int down : {200, 1500, 3500}) {
+        for (const bool flying : {false, true}) {
+            for (int n = 0; n < 20; n++) {
+                const bool setting = n % 2;
+                OnAir a(1);
+                fake::Unit &u = *a.units[0];
+                a.main.choose(1, a.now);
+                a.pass(500);
+                a.key(0x90, 60);
+                a.key(0x90, 62);
+                a.pass(50);
+                a.now += n / 2 * 1100;  // against the ticks every 10 ms, where it matters
+                CHECK_EQ(u.sounds(), 2);
+                if (flying) {
+                    a.slow_next = 30000;
+                    a.main.change(1, 16, 5, a.now);
+                    a.pass(1);
+                }
+                a.radio_stops(down);
+                if (setting) {
+                    a.main.change(1, 16, 700, a.now);  // a knob fixed to it, before the keys
+                }
+                a.key(0x80, 60);
+                a.key(0x90, 64);
+                a.pass(down + 2000);
+                CHECK(!u.sounding[0][60]);
+                CHECK(u.sounding[0][62]);
+                // After a stop shorter than the 300 ms in which a unit lets go, its start is late
+                // and left out. After a longer one it is given back like 62, as after any drop
+                CHECK_EQ(u.sounding[0][64], down > 300);
+                CHECK(u.again <= 1);
+                if (setting) {
+                    CHECK_EQ(u.value(16), 700);
+                }
+                a.key(0x80, 62);
+                a.key(0x80, 64);
+                a.pass(500);
+                CHECK_EQ(u.sounds(), 0);
+                static Conductor::View v;
+                a.main.view(v, a.now);
+                CHECK_EQ(static_cast<int>(v.unit[0].is), static_cast<int>(Conductor::Is::Here));
+            }
+        }
+    }
 }
 
 // ESP-NOW itself ------------------------------------------------------------------------------

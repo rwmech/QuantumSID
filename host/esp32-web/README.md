@@ -84,15 +84,22 @@ Not tried with real phones yet. If a step goes differently on yours, that is wor
 ### What an open network means
 
 - While the board's own network is on, anyone in range can join it, use the page and install firmware. Such firmware could read the Wi-Fi password saved on the board.
+- On Solo anyone in radio range can also take this board into a band with a made-up main board, and it then leaves your Wi-Fi until you set it back to Solo. Nothing is lost by that.
 - It is on at the first start, and again each time your Wi-Fi cannot be reached, for example while the router restarts.
 - The password of your Wi-Fi goes through the air unencrypted when you type it on that network. Somebody nearby who records it at that moment has it.
 
 ## In a band
 
-A main board can play this one by radio, beside whoever plays it here. Built and tested on a PC, not tried between two boards yet (2026-12-20).
+A main board can play this one by radio, beside whoever plays it here. It runs between two boards since 2026-12-20. Tested on a PC only so far: being found and added by the main board, only for now, and looking on other channels.
 
-- Settings has Solo and In a band. It is on Solo until you change it, and in Solo nothing is different from before.
-- In a band: press Look for main boards and choose yours. Its network is named `QuantumBand-` and four characters, and the list shows its address too. This board then goes by that address, so another network with the same name does not get it. If the address of your main board has changed, for example with a new board, choose it in the list again. Then let this board in on the page of the main board.
+- Settings has Solo and In a band. It starts on Solo, and there everything is as it was before.
+- The easy way in: switch this instrument on and open the page of the main board. It looks for instruments nearby, lists this one within a few seconds, and one key adds it. The switch here moves by itself then.
+- While this instrument is on your home Wi-Fi its radio has to stay on the channel of that network. A main board on the same Wi-Fi finds it. One that is somewhere else does not, unless it happens to be on the same channel. Then set it to In a band here and choose the main board, or use Forget this network.
+- On its own network it looks around: with no CALL from a main board for 10 s, nobody on its network and nothing playing, it scans for main boards on the other channels, every 30 s for 5 minutes and then every 2 minutes. If there is one it moves its own network to that channel for 10 s to listen. A scan takes 2 to 3 s by calculation. A key ends it, and does not wait for it: keys go from USB to the module without the radio. Slowest key on the Stats tab shows that on the board.
+- A main board can add it only for now or always. Always: it comes back by itself after each start. For now: it is free again as soon as either of the two starts again. Out of reach for a while is not the end in either case.
+- As long as it is in a band, no other main board can take it, also while its own is away. After a start it looks for its own for 15 s, and from then on any main board can add it until its own is back. The same goes when its own main board is there and has not let it in for 15 s, for example because that one has forgotten it.
+- Taken out of the band, it goes to Solo and its own network, or to your Wi-Fi, and is free at once.
+- The other way in, from here: set it to In a band, press Look for main boards and choose yours. Its network is named `QuantumBand-` and four characters, and the list shows its address too. This board then goes by that address, so another network with the same name does not get it. If the address of your main board has changed, for example with a new board, choose it in the list again. Then let this board in on the page of the main board.
 - This board then is on the network of the main board, and its own network goes off. Its page is the same, at the address that the page of the main board links to.
 - On that network it answers only to a name of its own: `quantumsid-` and the four characters of its hotspot, for example `quantumsid-12ab.local`. Several units can be there, and with one name for all you would never know which one opens. Everywhere else it answers to `quantumsid.local` as well.
 - A saved home Wi-Fi rests as long as a main board is chosen, and comes back with Solo or Leave this band. A board cannot be on two networks at once.
@@ -102,9 +109,17 @@ A main board can play this one by radio, beside whoever plays it here. Built and
 - The main board sees 253 settings of this board and can put a knob or slider on each: volume, Silent, the voices of the tune, the chip, transpose, which sounds play, and everything in the editor for each of the three sounds. Its buttons can also start, stop and change tunes. What moves there moves on the page here, and the other way round.
 - The keyboard at the main board gets its own profile here, as if it were plugged in. A keyboard in the USB port of this board goes first: with both, its profile counts for both. Anybody can send names by radio, so a keyboard at the main board never takes the place of a profile that is stored, and only one a minute gets a new one. Until then it plays and its knobs can be mapped, but that is forgotten with the next keyboard, and the MIDI page says so.
 - Silent, set from the main board, ends when this board leaves the band or the main board has been gone for a minute. It is not kept over a restart either.
-- A tune that the main board starts for a certain moment waits here for it, by the clock both boards share, to about 10 ms. The time the sound module needs to load the tune comes on top. If the shared clock is gone meanwhile the tune keeps waiting, and it is given up after 5 s without one. Stop on this page cancels it too.
+- A tune that the main board starts for a certain moment waits here for it, by the clock both boards share, to about 10 ms. The time the sound module needs to load the tune comes on top. Without the network this board goes on counting by itself for 5 minutes, which is at most 12 ms off by then (two crystals of 20 ppm, worked out). Stop on this page cancels it too.
 
-Nobody gets locked out. After power-up the board looks for the main board for 15 s at most, and then opens its own network. It also does that when it has not heard the main board for 10 s, for example because that was switched off. It goes back by itself, but not while a key is held, a tune or a demo plays or a file comes in. If the main board is there and joining still fails, it tries again after 1, 2, 4 and then every 5 minutes, and its own network is on in between.
+The radio looks after itself. All of this is tested on a PC only:
+
+- Notes, knobs and settings need only the radio and not the network of the main board. If that network drops while the main board is still heard, everything plays on and the board tries to join again: at once, then after a pause of 1, 2, 4 and then 8 s each time. A try that does not find the network makes the radio deaf for about 2 s, so it does not try while anything sounds here or a key came within the last second, notes by radio included. Its own network stays off while the main board is heard, for 45 s at most: then it comes on all the same, so that the page can be opened. It comes up on the main board's channel, so the radio goes on and held notes too.
+- If the main board moves to another channel the connection ends after 3 s without a sign of it, and the next try looks on all channels.
+- Out of reach, what the radio held ends after 0.3 s. Back in reach after any time, the board has its place, the main board has its settings and nothing hangs.
+- If nothing goes out or comes in for 5 s although it should, ESP-NOW starts again, at most once in 10 s.
+- The Stats tab counts the gaps of more than a second, with the longest one. Switching the main board off is none.
+
+Nobody gets locked out. After power-up the board looks for the main board for 15 s, and then opens its own network. If it hears the main board but sounds all that time, so that it could not try, it waits on, for 45 s at most. It also opens its own network when it has not heard the main board for 10 s, for example because that was switched off, or when it hears the main board but has been off its network for 45 s. It goes back by itself, but not while anything sounds, a key came within the last second, a tune or a demo plays or a file comes in. If the main board is there and joining still fails, it tries again after 1, 2, 4 and then every 5 minutes, and its own network is on in between.
 
 ## Tunes
 
@@ -220,7 +235,7 @@ python tests/run.py --bugs
 
 - They cover the help texts, the demos, the DNS answers, the choice who gets the portal page, when a home network that was away is tried again, what each knob does, profiles and the files people import, the note handling, the timing of the serial link and of slow requests, when an update is kept, the colours of the light, the order of the tune list, when the module is asked for its figures, which errors of the link count, how long a tune plays and the files that keep it, and the load of a core.
 - There are two programs. `board_test.cpp` runs the real MIDI, sound, profile, library and storage code together, with files in memory and a stand-in for the module. It also works out the lengths of small made-up tunes with the real 6502. One of its tests does 300,000 random things, from turning a knob to another profile, and works out by itself what the module should have after each. It also fails if the volume goes up by itself, above all while something still rings, or if the module is silent though no control was left at 0. `tests/stub/` holds what it needs of ESP-IDF.
-- They do not cover `web.cpp`, `usb_midi.cpp`, `link.cpp`, `player.cpp`, `settings.cpp`, `stats.cpp`, `wifi.cpp` and `name_service.cpp`. So nothing checks that the web server passes on which page asked for a knob, or that it tells `Proof` when an update is installed. The parts behind both are tested.
+- They do not cover `web.cpp`, `usb_midi.cpp`, `link.cpp`, `player.cpp`, `settings.cpp`, `stats.cpp`, `wifi.cpp`, `name_service.cpp`, `unit.cpp` and `sid_unit.cpp`. So nothing checks that the web server passes on which page asked for a knob, or that it tells `Proof` when an update is installed. The parts behind both are tested. In the band that leaves untested how `unit.cpp` starts the radio again, takes its address on the main board's network for a sign of the connection and reads the shared clock every 50 ms, and how `wifi.cpp` carries out what `BandNet` and `BandSearch` decide: which mode, channel and network it sets.
 - Needs a C++17 g++ on the path, or `--cxx`, and the cJSON that came with ESP-IDF.
 - `--bugs` plants one bug after another in a copy and checks that the right test goes red. A new test gets a bug there.
 
@@ -349,10 +364,16 @@ How the lengths are worked out:
 | `main/portal.cpp` | what makes the page open by itself on the hotspot |
 | `main/settings.cpp` | settings that survive a restart |
 | `main/band_radio.cpp`, `main/band_outbox.h` | ESP-NOW for the band: the queue from the Wi-Fi task, and one message in the air at a time |
-| `main/unit.cpp` | this board as a unit of a band: its task, the radio, and what it knows of the main board |
+| `main/unit.cpp` | this board as a unit of a band: its task, the radio, and what it knows of the main board. The same for every kind of instrument |
+| `main/instrument.h` | what an instrument has to bring along for `unit.cpp` |
+| `main/sid_unit.cpp` | the same for the SID: its keys, sounds, settings and tunes |
 | `main/offers.cpp` | the settings that a main board can see and move |
 | `main/band_unit.cpp` | what a unit answers and tells by itself, for any kind of unit |
 | `main/band_net.h` | which network a unit is on: the main board's, or its own |
+| `main/band_heal.h` | keeps the shared clock going without the network, and says when the radio has to start again |
+| `main/band_free.h` | to which band a unit belongs, and how a main board finds and takes one that is free |
+| `main/band_ear.cpp` | the radio of a unit that plays alone: hears main boards that look for units |
+| `main/band_search.h` | when to look for main boards on other channels |
 | `main/status_light.cpp`, `main/light_mix.h` | the light on the board: its task, and which colour it has when |
 | `main/text.cpp`, `main/timing.h`, `main/order.h`, `main/kept_room.h` | small parts without ESP-IDF, so a PC can test them |
 | `web/help.js` | all help texts of the page |

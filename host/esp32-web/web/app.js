@@ -1750,7 +1750,7 @@ function buildStats() {
   };
   $('stat-module').append(row('link', 'Link to the web board'), row('load', 'Audio load', 'stat_load'), row('gaps', 'Gaps in the sound'),
     row('heat', 'Chip temperature', 'stat_heat'), row('chip', 'Chip'), row('up', 'Running for'), row('start', 'Last start'));
-  $('stat-board').append(row('core0', 'Load of core 0', 'stat_cores'), row('core1', 'Load of core 1', 'stat_cores'), row('key', 'Slowest key'),
+  $('stat-board').append(row('core0', 'Load of core 0', 'stat_cores'), row('core1', 'Load of core 1', 'stat_cores'), row('key', 'Slowest key'), row('radio', 'Gaps in the radio'),
     row('boardHeat', 'Chip temperature', 'stat_heat'), row('memory', 'Free memory'), row('psram', 'Free extra memory'), row('storage', 'Storage'), row('lengths', 'Lengths to work out', 'length'),
     row('hotspot', 'On the hotspot'), row('boardChip', 'Chip'), row('boardUp', 'Running for'), row('boardStart', 'Last start'));
   setInterval(askStats, 1000);
@@ -1827,6 +1827,9 @@ function showStats() {
   (board?.load || [undefined, undefined]).forEach((n, i) => show('core' + i, n === undefined ? n : n < 0 ? '...' : n + '%',
     ['Web page and Wi-Fi', 'Keyboard, and what comes from the module'][i], n >= 95 && 'The web board is very busy'));
   show('key', m.worstUs ? (m.worstUs / 1000).toFixed(1) + ' ms' : 'None yet', 'From your keyboard to the module', m.worstUs >= 10000 && 'A key took long to get through');
+  const air = fresh?.radio;
+  show('radio', air && String(air.gaps), !air ? '' : (air.gaps ? 'The main board was not heard for over a second. The longest took ' + (air.longestMs / 1000).toFixed(1) + ' s' : 'None since the start')
+    + (air.restarts ? '. Radio started again: ' + air.restarts : ''));
   heat('boardHeat', board?.temperature, 'The web board');
   show('memory', bytes(sys.heap), 'Never below ' + bytes(sys.heapLow), sys.heapLow < 20000 && 'The web board is short of memory');
   show('psram', board?.psramTotal ? bytes(board.psram) : undefined, board && 'Of ' + bytes(board.psramTotal) + ' PSRAM');
@@ -3035,7 +3038,7 @@ function showWifi() {
   const parts = [];
   if (w.joined) parts.push('Connected to ' + w.network + '. This page is at http://' + w.address + ' and http://' + w.host + '.local.');
   else if (w.joining) parts.push('Joining ' + w.network + '.');
-  else if (w.resting) parts.push('This board is in a band and on the network of its main board' + (w.network ? '. It goes back to ' + w.network + ' when you set it to Solo.' : '.'));
+  else if (w.resting) parts.push('This instrument is in a band and on the network of its main board' + (w.network ? '. It goes back to ' + w.network + ' when you set it to Solo.' : '.'));
   if (w.hotspot) parts.push('The board\'s own network ' + w.hotspotName + ' is on, without a password, at http://192.168.4.1.');
   text($('wifi-now'), parts.join(' '));
   $('wifi-problem').hidden = !w.problem;
@@ -3060,10 +3063,16 @@ function showBand() {
   const w = state.wifi;
   $('band-more').hidden = !state.settings.band;
   const name = b.name && b.name !== b.network ? b.name + ' (' + b.network + ')' : b.network;
-  text($('band-now'), !b.network ? 'Choose the main board of your band. Until then this board works as in Solo.'
-    : b.state === 'in' ? 'In the band of ' + name + (w.address ? '. On its network this page is at http://' + w.address + ' and http://' + w.host + '.local.' : '.')
-    : b.state === 'waiting' ? (b.removed ? 'This board was taken out of the band of ' : 'Waiting to be let in by ') + name + '. Add it on the page of the main board.'
-    : 'Looking for ' + name + '. You can play here as always.');
+  // It hears a main board only on the channel of its own radio, which the home network decides
+  const near = w.joined ? 'A main board on the Wi-Fi ' + w.network + ' can find this instrument and add it to its band. One that is not on that Wi-Fi may not see it.'
+    : 'A main board nearby can find this instrument and add it to its band.';
+  text($('band-now'), b.removed ? 'This instrument was taken out of the band of ' + name + '. ' + near
+    : !state.settings.band ? near
+    : !b.network ? 'Choose the main board of your band here, or add this instrument on the page of the main board. Until then it works as in Solo.'
+    : b.state === 'in' ? 'In the band of ' + name + (b.forNow ? ', until one of the two is switched off' : '')
+      + (w.address ? '. On its network this page is at http://' + w.address + ' and http://' + w.host + '.local.' : '.')
+    : b.state === 'waiting' ? 'Waiting to be let in by ' + name + '. Add this instrument on the page of the main board.' + (b.free ? ' Any other main board nearby can add it too.' : '')
+    : 'Looking for ' + name + '. You can play here as always.' + (b.free ? ' Until it is back, another main board can add this instrument.' : ''));
   const plays = [[b.plays.band, 'the main board'], [b.plays.keyboard, 'the keyboard here'], [b.plays.page, 'this page or another one'],
     [state.player.state === 'playing', 'a tune']].filter((p) => p[0]).map((p) => p[1]);
   text($('band-plays'), plays.length ? 'Playing now: ' + plays.join(', ') + '.' : 'Nobody plays right now.');
@@ -3081,12 +3090,12 @@ function showBand() {
 // The name is only for people: anybody can open a network with it. The board goes by the address.
 async function chooseBand({ name, id }) {
   if (id === state.band.id) {
-    if (await ask('Start over with ' + name + '?', { message: 'This board forgets its place in that band and asks to be let in again.', yes: 'Start over' })) {
+    if (await ask('Start over with ' + name + '?', { message: 'This instrument forgets its place in that band and asks to be let in again.', yes: 'Start over' })) {
       act('/api/band', { do: 'choose', name, id });
     }
     return;
   }
-  if (await ask('Join the band of ' + name + '?', { message: 'This board moves to that network, and its own network goes off. Connect this device to ' + name
+  if (await ask('Join the band of ' + name + '?', { message: 'This instrument moves to that network, and its own network goes off. Connect this device to ' + name
     + ' too. The main board\u2019s page has a link back to this one. If the main board goes away, the network ' + state.wifi.hotspotName + ' comes back.', yes: 'Join' })) {
     act('/api/band', { do: 'choose', name, id });
   }
@@ -3095,7 +3104,7 @@ async function chooseBand({ name, id }) {
 function buildBand() {
   $('band-look').addEventListener('click', () => act('/api/band', { do: 'look' }));
   $('band-forget').addEventListener('click', async () => {
-    if (await ask('Leave the band?', { message: 'This board goes back to ' + (state.wifi.network || 'its own network') + '.', yes: 'Leave' })) act('/api/band', { do: 'forget' });
+    if (await ask('Leave the band?', { message: 'This instrument goes back to ' + (state.wifi.network || 'its own network') + '.', yes: 'Leave' })) act('/api/band', { do: 'forget' });
   });
 }
 

@@ -64,6 +64,7 @@ public:
     bool sounding[16][128] = {};
     std::vector<Bytes> heard;  // MIDI as it came
     int rests = 0, gones = 0;
+    int again = 0;  // starts of a note that sounds already
     band::Keyboard keyboard = {};
     int keyboards = 0;
     band::TuneState tune = {};
@@ -80,12 +81,13 @@ public:
         heard.push_back({msg[0], msg[1], msg[2]});
         const uint8_t channel = msg[0] & 15;
         if ((msg[0] & 0xf0) == 0x90 && msg[2]) {
+            again += sounding[channel][msg[1]];
             sounding[channel][msg[1]] = true;
             notes++;
             played |= band::PLAYED_RADIO;
         } else if ((msg[0] & 0xf0) == 0x80 || (msg[0] & 0xf0) == 0x90) {
             sounding[channel][msg[1]] = false;
-        } else if ((msg[0] & 0xf0) == 0xb0 && msg[1] == 120) {
+        } else if ((msg[0] & 0xf0) == 0xb0 && (msg[1] == 120 || msg[1] == 123)) {
             memset(sounding[channel], 0, sizeof sounding[channel]);
         }
     }
@@ -381,6 +383,8 @@ public:
     int invites = 0;
     uint8_t lose_type = 0;  // the next messages of this type do not arrive
     int lose_next = 0;
+    int lose_skip = 0;   // of that type that still arrive first
+    int doubt_next = 0;  // of that type that arrive and are said to be lost
     test::Random random{2026};
 
     explicit Band(int count = 1)
@@ -428,14 +432,17 @@ public:
             if (memcmp(units[i]->id, to, 6) != 0) {
                 continue;
             }
-            const bool gone = lose_next && frame[3] == lose_type;
+            const bool mine = frame[3] == lose_type && !(lose_skip && lose_skip--);
+            const bool gone = mine && lose_next;
+            const bool doubt = mine && !gone && doubt_next;
             lose_next -= gone;
+            doubt_next -= doubt;
             const bool arrives = reach(*units[i]) && !gone && !hit(lost);
             for (int n = arrives ? 1 + hit(twice) : 0; n > 0; n--) {
                 air_.push_back({at(), kToUnit, static_cast<int>(i), true, Bytes(frame, frame + len)});
             }
             if (!deaf) {
-                air_.push_back({at(), kConfirm, static_cast<int>(i), arrives && !hit(unsure), {}});
+                air_.push_back({at(), kConfirm, static_cast<int>(i), arrives && !hit(unsure) && !doubt, {}});
             }
         }
         return true;

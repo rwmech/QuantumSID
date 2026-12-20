@@ -93,8 +93,9 @@ Nobody has to press anything. Within a second or two of being in reach again:
 - An instrument that was out of reach, or was switched off and on, has its place, its settings on the card, your keyboard if it was the one you play, and the keys and pedal you hold at that moment. Keys you let go in the meantime stay silent. Its card says Lost, looking for it, until then.
 - One instrument that hardly hears anything does not slow down your keys on the others. It gets one message at a time, 4 a second, until it answers.
 - If the radio part for the keys takes no more messages for 3 seconds it is started again, at most every 10 seconds. The hotspot stays on. Settings then shows how often.
+- ESP-NOW says nothing more about a message that was in the air when it stopped, and its order would be out of step with what waits. So `radio_gone()` in `outgoing.h` drops all that waits and counts every message on its way as lost, at the stop, at every start that fails and at the one that works. A lesson of the review of 18f39dc: taking only the keys out of the middle and reporting them lost gave their outcome to an older setting of that unit, and the keys later took the outcome of the setting. `heal_test.cpp` showed held keys and a setting lost that way, but only with the times skewed against the ticks of 10 ms, so a test of it has to try several.
 - A page whose Wi-Fi was gone notices after 5 seconds and connects again by itself.
-- Settings counts the drops of each instrument, a second or longer, with the longest one. This board cannot tell a drop from an instrument that was switched off, so that counts too.
+- Settings counts the drops of each instrument, a second or longer, with the longest one. This board cannot tell a drop from an instrument that was switched off, so that counts too, but only drops shorter than 5 s count for the longest one.
 
 This is tested on a PC, not on boards yet.
 
@@ -118,7 +119,7 @@ python main_board/tests/run.py --bugs
 python main_board/tools/mock_main.py
 ```
 
-- The tests need g++ and the cJSON of ESP-IDF, as in [the README above](../README.md). They run the real code for units, knobs, clock and page requests over a radio that loses, repeats and delays messages, against made-up units and, in `both_test.cpp`, against the real code of a unit. Both let units drop out for 1, 5, 20 and 60 seconds, the made-up ones in `heal_test.cpp`. There each way that ends a lost key is tested without the help of the others: sent again, list of keys, 300 ms of silence. `--bugs` plants one bug at a time, also in `common/band_protocol.cpp`, and checks that the right test goes red.
+- The tests need g++ and the cJSON of ESP-IDF, as in [the README above](../README.md). They run the real code for units, knobs, clock and page requests over a radio that loses, repeats and delays messages, against made-up units and, in `both_test.cpp` and `join_test.cpp`, against the real code of a unit. `join_test.cpp` is about getting in and out: invitations and confirmations that get lost, either board starting again in between, two main boards that want the same unit, and one that is in only for now. `heal_test.cpp` and `both_test.cpp` let units drop out for 1, 5, 20 and 60 seconds, the made-up ones in the first. In `both_test.cpp` each way that ends a lost key is tested without the help of the others: sent again, list of keys, 300 ms of silence. `heal_test.cpp` also presses a key in the last 120 ms of a drop and after a long rest, and sends all notes off before one: each key is struck once, and nothing that was let go comes back. `--bugs` plants one bug at a time, also in `common/band_protocol.cpp`, and checks that the right test goes red. A test that needs a message to be lost loses it for certain, with `lose_next`: with a loss at random, an unrelated change once moved the dice and a planted bug got through.
 - They do not cover `stage.cpp`, `main.cpp` and `web_band.inc`, nor `main/unit.cpp`, which joins the code of a unit to its sounds.
 - The mock serves the page at `http://localhost:8081` with a made-up band. The head of `mock_main.py` lists its options and how to press its keys. `/?test` clicks through the page and lists what passed. Run it at 1280 and 820 wide, both with a mouse and with a coarse pointer, which makes the icons wider, and with `--empty`, `--alone`, `--no-keyboard`, `--first-start` and `--old-units`. Start the mock again before each run.
 
@@ -133,6 +134,8 @@ python main_board/tools/mock_main.py
 | `shelf.h` | which keyboards have stored knobs, and which goes when there are too many |
 | `band_json.h`, `band_json.cpp` | what the page is told, and what it may ask |
 | `errand.h`, `errand.cpp` | fetches the list of tunes from a unit for the page |
+| `turns.h` | whose list is next |
+| `save_when.h` | when what has changed is written to the flash |
 | `looping.h`, `looping.cpp` | the looper in the band: what it hears, what it sends, what the page asks, and its files |
 | `inbox.h` | the keys on their way to the looper, without waiting for its lock |
 | `loop_task.h`, `loop_task.cpp` | the task of the looper, its memory and its files. Needs ESP-IDF |
@@ -163,10 +166,10 @@ The rest is shared with the SID unit and lives in `../main/`: Wi-Fi, web server,
 - A unit may announce up to 512 settings. More are cut off, and a test plants that case. The SID unit has about 255.
 - What is larger than 2 KB goes to the external memory, see `main.cpp`. Whatever an interrupt, USB or DMA touches has to ask for internal memory with `heap_caps_malloc`, however small it is today.
 - `Knob` is stored as it is, under `map0` to `map7`. Change `kKnobsMagic` in `stage.cpp` with it, and what was stored before is left out, unless somebody writes what `knobs::from_before()` is for the one before. Those of older firmware, under `knobs0` to `knobs7`, are taken over once and stay there for going back.
-- What is stored is written 2 seconds after the last change, or a fader would wear out the flash.
+- What is stored is written 2 seconds after the last change, or a fader would wear out the flash. Add, Remove and Always connect are written at once, because the instrument stores them too and waits for this board then. Not while somebody plays, since writing stops both cores for a moment, and at most every 2 seconds. `save_when.h` decides it. Other changes are written 2 seconds after the last one also while somebody plays. What such a write costs a key on the board is not measured yet.
 - Everything from the radio and from the page is checked in one place each: the decoders of `common/band_protocol.h` as the conductor calls them, and `band_json.cpp`. Do not read fields anywhere else.
-- The list of tunes is the one thing this board fetches for the page from a unit, because a page on your own network cannot reach the hotspot. Only `/api/tunes` and `/api/lengths`, only from the unit with that id at that place, and only if its address is on the hotspot. It goes on as it comes, up to 1 MB and 20 seconds, and as JSON whatever the unit calls it. If it breaks off, the connection to the page is closed, so that half a list is not taken for a whole one.
-- That runs in a task of its own below the keys, one list at a time with 3 waiting. Nothing of it is kept here: 2000 tunes are about half a megabyte.
+- The list of tunes is the one thing this board fetches for the page from a unit, because a page on your own network cannot reach the hotspot. Only `/api/tunes` and `/api/lengths`, only from the unit with that id at that place, and only if its address is on the hotspot. It goes on as it comes, up to 1 MB and 20 seconds, and as JSON whatever the unit calls it. If it breaks off, the connection to the page is closed, so that half a list is not taken for a whole one, and the page says that only a part came.
+- That runs in two tasks of its own below the keys, with room for 6 lists and for 3 of one unit. Both never work for the same unit, so a slow one only holds up its own lists. More than two would need more sockets: the web server takes 17 of 20 and the names of the hotspot one. Nothing of a list is kept here: 2000 tunes are about half a megabyte.
 - It uses a socket and the HTTP parser that the web server has anyway. `esp_http_client` brings all of TLS with it, also with HTTPS switched off, and made the firmware 103 KB larger (measured 2026-12-20).
 - Between `// shared: on` and `// shared: off` in `web/app.js` is what both pages use. A change there needs the page tests of both.
 - Two structs with the same fields can differ in their padding, so a stored or received one is compared field by field and not with `memcmp`.
@@ -177,39 +180,4 @@ The rest is shared with the SID unit and lives in `../main/`: Wi-Fi, web server,
 
 ## Planned: several keyboards and pads
 
-Not built. Written down so that the parts made until then fit. The messages are in [docs/band-protocol.md](../../../docs/band-protocol.md), marked as planned.
-
-The main board passes MIDI on from any device to any instrument. Keys go through note for note. Everything else can be mapped.
-
-- Devices come from the USB port here, from a unit that passes on what is plugged into it, or through a USB hub. In this order: the hub comes last, as something to try out, because the chip has 8 USB channels and two keyboards with a hub may use all of them (read in ESP-IDF 5.4.0, not tried).
-- A device is known by maker, product and name, wherever it is plugged in. With two of the same plugged in at once, the serial number or the port decides which is which.
-- Each device plays the instrument that is chosen, or always the same one, or none. Any number of devices can play one instrument.
-- A knob, pad or key can have up to 8 targets, on any instruments: a setting, something on this board, or a note on an instrument, as loud as the pad was hit. A pad that is mapped plays only what it is mapped to.
-- A pad and a key that send the same note on the same channel of one device cannot be told apart.
-- What is not mapped here goes to the instrument and through the map it has for that keyboard.
-- Instruments are not told which device a note came from. This board joins them: a note ends when the last one who holds it lets go, the pedal is down while anybody's is, and of the wheels the last one moved counts.
-
-### The mapping as text
-
-Shown under each line of the Knobs page, and the whole list can be saved and loaded as a file. One line for each source:
-
-```
-quantumband 1
-device akai = 1234:5678 "Example 49"
-device pads = 1234:9abc "Example Pads"
-instrument sid = sid "SID"
-instrument drums = drums "Drums"
-
-akai:1:cc74   -> sid:1-filter-cutoff#4105 20..100%
-akai:*:touch  -> sid:volume 50..100%
-pads:10:note36 -> drums:note36
-pads:10:note37 -> drums:note38 sid:mute toggle   # two at once
-pads:10:note38 -> none
-```
-
-- Left: device, channel, control. The channel is 1 to 16, or `*` for any, with every kind of control. Controls: `keys`, `note36`, `cc74`, `bend`, `touch`.
-- Right: instrument and what it does there, then words for how: `20..100%`, `backwards`, `jump`, `toggle`, `hold`. Several targets stand one after the other. `none` switches a control off.
-- Fixed names: `volume`, `mute`, `voice1` to `voice3`. Other settings have the name the instrument gives them and their number, as in `1-filter-cutoff#4105`. The number counts.
-- `akai:*:keys -> sid` fixes a device to an instrument, and `-> chosen` goes to the one that is chosen, as without a line.
-- Short names have up to 12 letters a to z, digits or dashes. No address of a board is in the file, so it can be passed on.
-- Limits: 32 KB, 400 lines of 160 bytes, 256 mappings. A file with a mistake changes nothing, and the first 10 mistakes are shown with their line.
+Not built. The design, with the notation and the questions that are still open, is in [docs/mapper.md](../../../docs/mapper.md).

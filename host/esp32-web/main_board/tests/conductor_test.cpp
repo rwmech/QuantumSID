@@ -781,6 +781,8 @@ TEST(a_unit_is_removed_while_it_plays)
     b.pass(50);
     CHECK_EQ(u.sounds(), 1);
     b.lost = 70;
+    b.lose_type = band::MSG_BYE;  // and the first goodbyes for certain, so that it must be told again
+    b.lose_next = 3;
     CHECK(b.main->remove(1, b.now) == Result::Ok);
     b.pass(3000);
     CHECK_EQ(u.sounds(), 0);

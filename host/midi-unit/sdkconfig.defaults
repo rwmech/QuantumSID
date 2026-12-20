@@ -34,3 +34,17 @@ CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK=y
 
 # 1 ms tick for the pieces of the console and the timeouts
 CONFIG_FREERTOS_HZ=1000
+
+# The main task does the housekeeping of the unit and the Wi-Fi, as on the SID
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+
+# The small page and updates. Browsers send long headers
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=2048
+CONFIG_LWIP_MAX_SOCKETS=16
+CONFIG_LWIP_LOCAL_HOSTNAME="quantummidi"
+# Whoever joins the hotspot is told to ask this board for names
+CONFIG_LWIP_DHCPS_ADD_DNS=y
+# Updates: a new image that does not start is rolled back
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+# Not used here: no outgoing TLS
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=n

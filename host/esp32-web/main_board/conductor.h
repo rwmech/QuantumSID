@@ -186,12 +186,14 @@ public:
     void restore(const Kept &kept, const More &more);  // more: all 0 if there is none
     void keep(Kept &kept, More &more) const;
     uint32_t changes() const { return changes_; }  // goes up when keep() has something new
+    uint32_t urgent() const { return urgent_; }    // and this one too if somebody changed who is in the band
     uint32_t news() const { return news_; }        // the same for view(), so that the page hears of it at once
 
     // From the radio task
     void received(const uint8_t from[6], const uint8_t *frame, size_t len, int64_t now);
     void sent(const uint8_t to[6], bool arrived, int64_t now);
     void tick(int64_t now);  // every 10 ms or more often
+    void radio_lost(int64_t now);  // nothing on its way will be told about. See outgoing.h
     // How far the clock of the hotspot, which all units share, is ahead of our timer
     void shared_clock(int64_t ahead) { shared_ = ahead; }
 
@@ -331,6 +333,8 @@ private:
         int64_t keys_at;  // when the MIDI that is under way was made
         int64_t sure_at;  // it has them all since then
         bool given;       // the next MIDI, or the one under way, gives back what is held
+        int64_t given_before;  // what was pressed until then
+        int64_t failed_at;     // when the last MIDI that was not confirmed was made. Its starts of notes are gone
         uint16_t last_number;  // of its last HELLO or other message
         bool knows_last;
         int failures;  // in a row, since failing_since
@@ -438,6 +442,7 @@ private:
         return u.failures < kBad ? u.flights < kFlights : !u.flights && now >= u.pause_until;
     }
     void heard(Unit &u, int64_t now);
+    void lose_flights(Unit &u, int64_t now);  // none of them will be told about
     void missed_some(Unit &u, int64_t now);
     void give_back(Unit &u, int64_t now, int64_t before);  // what is held, see Hands::give()
     void lift(int64_t now);         // the player lets go of everything
@@ -478,6 +483,7 @@ private:
     Hands hands_;                 // and what it needs to know of them when it was away
     uint8_t lights_ = 0;
     uint32_t lists_ = 0;
+    uint32_t urgent_ = 0;
     uint32_t changes_ = 0;
     uint32_t news_ = 0;
     uint32_t bad_ = 0;

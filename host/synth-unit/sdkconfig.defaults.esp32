@@ -1,0 +1,13 @@
+# sdkconfig.defaults.esp32
+# Description: options of an original ESP32 with 4 MB flash and no PSRAM, on top of sdkconfig.defaults
+# Status: complete
+# Required: ESP-IDF 5.4.0
+# Copyright (C) 2026 Robert Mech
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_4mb.csv"
+
+# A flash write stops the cache, and with it the interrupt of I2S. Without this the DMA would play
+# its last 17 ms again and again for as long as the write takes, with it the amplifier gets silence
+CONFIG_I2S_ISR_IRAM_SAFE=y

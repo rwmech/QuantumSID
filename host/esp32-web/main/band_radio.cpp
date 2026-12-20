@@ -206,6 +206,8 @@ void stop()
     }
 }
 
+bool on() { return g_on; }
+
 bool next(Event &e, uint32_t wait_ms)
 {
     if (!g_on) {

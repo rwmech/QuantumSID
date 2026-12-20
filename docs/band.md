@@ -18,7 +18,7 @@ An instrument is called a unit in the code, in file names and in [band-protocol.
 
 ## How an instrument gets into the band
 
-Decided 2026-12-20, being built:
+Decided 2026-12-20 and on the boards since that day:
 
 - Power up the instrument.
 - Open the Live page of the main board. It scans by itself, and Scan now scans at once. An instrument that is free shows up as what it is: SID, Synth, or SID 2 for a second one.
@@ -32,7 +32,7 @@ After that:
 - Another band can claim it only after it was removed or restarted. After a power-up it looks for its own main board for 15 seconds. If that is not there, any main board may add it. Until one does, it still returns to its own.
 - Little security is wanted here. Anyone with a main board in range can add an instrument that is free.
 
-What the firmware on the boards does today is the first version. On the page of the instrument, under Settings, choose In a band, press Look for main boards and pick one. Then press Add to the band on the page of the main board. This way stays possible.
+There is a second way. On the page of the instrument, under Settings, choose In a band, press Look for main boards and pick one. Then press Add to the band on the page of the main board.
 
 ## What happens when you play
 
@@ -46,7 +46,7 @@ A and B work with the SID on real boards, B since 2026-12-20. C, E and F come wi
 |---|---|---|
 | Main board | none. Picks the instrument, has the knobs and the clock, runs the hotspot. Later loops, taking over and the tracker | First version, plays the SID on real boards |
 | SID | SID emulation, with tunes, sounds and filter. Tunes stay a feature of this one only | Works on real boards, by itself and in the band |
-| Synth | DX7 style FM, analog style sounds and a piano, with the AMY engine (MIT). Wanted: full control of the sound on its page | 15 sounds of our own and the piano pass their PC tests. Never ran on a board, has no radio and no page yet |
+| Synth | DX7 style FM, analog style sounds and a piano, with the AMY engine (MIT). Wanted: full control of the sound on its page | 15 sounds of our own and the piano pass their PC tests. Builds for an original ESP32 too. Never ran on a board, has no radio and no page yet |
 | MIDI bridge | none. Passes the notes on to other MIDI gear over USB. Gear with 5-pin sockets takes a bought USB MIDI adapter | Being built |
 | Drums | WAV player with a drum kit, one sound for each key or pad | Not started |
 | Samples | WAV player with a piano, bass and so on. Same firmware as the drums, samples pitched across the keys | Not started |
@@ -66,13 +66,7 @@ The SID has an RP2350 for its sound. The others need none: their ESP32-S3 makes 
 
 ## Several keyboards, pads and knobs
 
-Wanted by the owner 2026-12-20 and being designed. It comes after adding instruments with one key press and after the list of tunes. Today the main board takes one keyboard.
-
-- Several MIDI devices at once at the main board, through a USB hub: keyboards, pads, boxes with knobs. The main board becomes a mapper that translates MIDI.
-- Keys are not mapped one by one. A keyboard plays one instrument, note for note. From the start that is the selected one.
-- All the rest can be mapped: knobs, buttons, wheels and pads, each to any number of targets, and several to one target. A target is on any instrument or on the band itself. So one box of pads can play drums on one instrument and start a tune on another.
-- A notation for it, the owner's idea. Proposed: `device:channel:control -> instrument:target`, for example `pads:10:note36 -> drums:note36`. The page shows mappings this way, and a whole setup can be saved as text.
-- How many devices: from reading ESP-IDF 5.4.0, not tested. The ESP32-S3 has 8 USB host channels. A hub takes 2 and a MIDI device with both directions 3, so two such devices fit on a hub. More could be plugged into the instruments, if those pass on what is played there. The protocol has no message for that yet.
+Designed, not built: the main board takes several MIDI devices at once and maps everything that is not a key, n to n, to any instrument or the band, written as `device:channel:control -> instrument:target`. Today it takes one keyboard. The design and its open questions: [mapper.md](mapper.md).
 
 ## Radio and time
 

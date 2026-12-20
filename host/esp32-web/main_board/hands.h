@@ -41,6 +41,13 @@ public:
         } else if (kind == 0xb0 && msg[1] == 64) {
             pedal_ = msg[2];
             pedal_channel_ = channel;
+        } else if (kind == 0xb0 && (msg[1] == 120 || msg[1] == 123)) {
+            // All sound off and all notes off end the keys of that channel, as in KeyReceiver
+            for (int i = count_ - 1; i >= 0; i--) {
+                if (key_[i].channel == channel) {
+                    lift(channel, key_[i].note);
+                }
+            }
         }
     }
     void empty() { *this = Hands(); }

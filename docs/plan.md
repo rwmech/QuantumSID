@@ -6,7 +6,7 @@ Applies to versions: before the first release. Updated 2026-12-20. Open work fir
 
 Set by the owner 2026-12-20. Each step is usable before the next one starts.
 
-- First: play this instrument. A keyboard at the main board plays the chosen instrument straight through, with its knob mappings. Works with the SID on real boards since 2026-12-20. Knob mappings and settings from there are still to be tried.
+- First: play this instrument. A keyboard at the main board plays the chosen instrument straight through, with its knob mappings. Works with the SID on real boards since 2026-12-20. Knob mappings work too. Settings from there are still to be tried.
 - Second: a simple looper for each instrument. Record, play back, and edit. It is basically one track of the tracker.
 - Third: the full tracker. Arrange music across all instruments, load and save .mid files.
 
@@ -14,16 +14,16 @@ Proposed and put to the owner, who has not objected: a song is a standard MIDI f
 
 ## Being built now
 
-- Adding instruments from the Live page of the main board: it scans by itself, Scan now, Add to the band, Always connect this instrument, Remove from the band, names. What was decided is in [band.md](band.md).
+- A radio that looks after itself when the connection drops, on both sides.
 - The looper, then the tracker, on the main board. One model for both: a loop and a tracker pattern are the same thing seen in two ways. Look at FOSS trackers, their formats and licenses first (GoatTracker, SID-Wizard, CheeseCutter).
-- The MIDI bridge, in `host/midi-unit`. The part that plays the gear is written and has not run on a board, joining the band comes next: an ESP32-S3 without a sound that passes the notes of the band on to other gear over USB, as host. USB only, decided by the owner 2026-12-20: gear with 5-pin sockets takes a bought USB MIDI adapter. The first gear to try is the owner's piano, which takes MIDI over USB. Its model is not known yet.
+- The MIDI bridge, in `host/midi-unit`. The part that plays the gear is written and starts on a board, no gear has been tried yet. Joining the band comes next: an ESP32-S3 without a sound that passes the notes of the band on to other gear over USB, as host. USB only, decided by the owner 2026-12-20: gear with 5-pin sockets takes a bought USB MIDI adapter. The first gear to try is the owner's piano, which takes MIDI over USB. Its model is not known yet.
 
 ## Next on the main board, in this order
 
-Asked for by the owner 2026-12-20. Adding instruments with one key press, above, comes first.
+Asked for by the owner 2026-12-20. Adding instruments with one key press came first and is on the boards.
 
 - A list of the tunes on a SID, to pick one from the page of the main board.
-- Several MIDI devices through a USB hub, and a mapper for all that is not a key. Being designed, see [band.md](band.md#several-keyboards-pads-and-knobs). The owner has pads to try it with.
+- Several MIDI devices through a USB hub, and a mapper for all that is not a key. Designed, see [mapper.md](mapper.md). The owner has pads to try it with.
 - To find out for it: whether two devices on a hub work with the stock USB driver, as reading ESP-IDF 5.4.0 says, and whether the instruments should pass on what is plugged into them.
 
 ## On the board since 2026-12-20, to be tried out
@@ -56,7 +56,7 @@ The steps and all numbers so far are in [firmware/README.md](../firmware/README.
 
 ## Next: the synth on a board
 
-It is on its own branch and passes its PC tests. The wiring is in [hardware/README.md](../hardware/README.md#synth).
+It is in [host/synth-unit](../host/synth-unit/README.md) and passes its PC tests. The wiring is in [hardware/README.md](../hardware/README.md#synth).
 
 - Hear its 15 sounds and the piano.
 - Measure how many notes each of them holds.
