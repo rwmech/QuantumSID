@@ -18,7 +18,7 @@ An instrument is called a unit in the code, in file names and in [band-protocol.
 
 ## How an instrument gets into the band
 
-Decided 2026-12-20, being built:
+Decided 2026-12-20 and on the boards since that day:
 
 - Power up the instrument.
 - Open the Live page of the main board. It scans by itself, and Scan now scans at once. An instrument that is free shows up as what it is: SID, Synth, or SID 2 for a second one.
@@ -32,7 +32,7 @@ After that:
 - Another band can claim it only after it was removed or restarted. After a power-up it looks for its own main board for 15 seconds. If that is not there, any main board may add it. Until one does, it still returns to its own.
 - Little security is wanted here. Anyone with a main board in range can add an instrument that is free.
 
-What the firmware on the boards does today is the first version. On the page of the instrument, under Settings, choose In a band, press Look for main boards and pick one. Then press Add to the band on the page of the main board. This way stays possible.
+There is a second way. On the page of the instrument, under Settings, choose In a band, press Look for main boards and pick one. Then press Add to the band on the page of the main board.
 
 ## What happens when you play
 

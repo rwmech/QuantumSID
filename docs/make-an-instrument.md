@@ -6,7 +6,7 @@ What is not there yet:
 
 - A framework. Today the shared code is part of the firmware of the SID, and you use its files from where they are. Splitting it out is planned, see [What is planned](#what-is-planned).
 - A long-tried band. A main board played the SID by radio for the first time on 2026-12-20. The example below builds, and nobody has run it on a board.
-- Two ways to join. The main board of today waits for instruments that ask. One that looks for free instruments by itself is being built.
+- Two ways to join. The main board looks for free instruments by itself and takes one in with one key press. An instrument can also ask on its own.
 
 ## What an instrument is
 
