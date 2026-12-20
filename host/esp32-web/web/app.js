@@ -7,11 +7,15 @@
  * Tune titles, authors, file names, sound names and device names come from outside.
  * They are only ever put on the page with textContent, never as HTML.
  *
+ * What stands between "shared: on" and "shared: off" is also part of the page of the main board.
+ * tools/build_web.py cuts it out, web_main/main.js brings the names it needs.
+ *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 'use strict';
 
+// shared: on
 const $ = (id) => document.getElementById(id);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const clamp = (v, low, high) => Math.min(high, Math.max(low, v));
@@ -55,6 +59,10 @@ const typedSeconds = (value) => {
   return match ? Number(match[1] || 0) * 60 + Number(match[2]) : 0;
 };
 const bytes = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.round(n / 1024) + ' KB');
+// shared: off
+
+// What the shared parts say about this board
+const US = { name: 'QuantumSID', keeps: 'Tunes, sounds and settings stay.', start: 'Open the player', hotspotStays: false };
 
 let state = null;     // last state message
 let tunes = [];       // library in playlist order
@@ -68,6 +76,7 @@ let sound = null;     // parts and their values
 let part = 0;         // part shown in the editor
 const picked = new Set();
 
+// shared: on
 // Messages and questions ------------------------------------------------
 
 let toastTimer = 0;
@@ -161,6 +170,7 @@ async function act(path, body) {
     return null;
   }
 }
+// shared: off
 
 const player = (what, more = {}) => act('/api/player', { do: what, ...more });
 const soundAction = (what, more = {}) => {
@@ -168,6 +178,7 @@ const soundAction = (what, more = {}) => {
   return act('/api/sound', { do: what, part, ...more });
 };
 
+// shared: on
 let socket = null;
 const me = 1 + Math.floor(Math.random() * 2147483646);  // so that the board knows whose learning ends with a connection
 let retry = 500;
@@ -201,6 +212,7 @@ function connect() {
     retry = Math.min(retry * 2, 4000);
   };
 }
+// shared: off
 
 function onText(message) {
   if (message.type === 'state') {
@@ -300,6 +312,7 @@ async function loadMidi() {
   followMapper();
 }
 
+// shared: on
 // Faders ----------------------------------------------------------------
 
 // A range input with its label and value. While the user moves it, values coming
@@ -374,7 +387,7 @@ function around(boxes) {
 }
 
 // Where the keys or the playback bar begin. What floats stays above them.
-const floorOf = () => ($('keys').hidden ? document.querySelector('.deck') : $('keys')).getBoundingClientRect().top;
+const floorOf = () => ($('keys')?.hidden === false ? $('keys') : document.querySelector('.deck'))?.getBoundingClientRect().top ?? innerHeight;
 
 // Beside the controls, else below or above them, and always on the screen
 function placeHelp() {
@@ -462,6 +475,7 @@ function buildHelp() {
   addEventListener('scroll', placeHelp, { capture: true, passive: true });
   addEventListener('resize', placeHelp);
 }
+// shared: off
 
 // Settings --------------------------------------------------------------
 
@@ -2129,6 +2143,7 @@ function targetText(m) {
   return (TARGET_NAMES[m.target] || m.target) + p;
 }
 
+// shared: on
 const isButton = (m) => m.mode !== 'knob' || targetOf(m)?.kind === 'press';
 
 function sourceText(m) {
@@ -2145,6 +2160,7 @@ function sourceMark(m) {
   if (m.source === 'key') return noteName(m.number);
   return { touch: 'Touch', bend: 'Bend' }[m.source] || (m.number === 1 ? 'Wheel' : 'C' + m.number);
 }
+// shared: off
 
 // All values that a map can reach
 function rangeOf(m) {
@@ -2152,6 +2168,7 @@ function rangeOf(m) {
   return f ? [f.min, f.max] : [targetOf(m).low, targetOf(m).high];
 }
 
+// shared: on
 // Sliders for how far a knob goes, m is changed with them. The lower end stays below the upper
 // one, as the board wants it.
 function endFaders(name, m, changed) {
@@ -2177,6 +2194,7 @@ function endFaders(name, m, changed) {
   const nodes = m.adds ? [end('Adds up to', 'high', 1, m.target === 'bend' ? high : high - low)] : [end('From', 'low', low, high), end('To', 'high', low, high)];
   return { nodes, show: () => all.forEach(({ f, key }) => f.show(m[key])) };
 }
+// shared: off
 
 function mapValue(m, v) {
   const f = m.target === 'field' && fieldOf(m.name);
@@ -2189,6 +2207,7 @@ function mapValue(m, v) {
   return Math.round((v / (v < 0 ? -t.low : t.low < 0 ? t.high : t.high - t.low)) * 100) + '%';
 }
 
+// shared: on
 function mapDetails(m) {
   const out = [m.channel ? 'channel ' + m.channel : 'any channel'];
   if (targetOf(m)?.kind !== 'press') {
@@ -2202,6 +2221,7 @@ function mapDetails(m) {
   }
   return out.join(', ');
 }
+// shared: off
 
 // Profiles
 
@@ -2278,9 +2298,11 @@ async function importProfile(file) {
 
 // The list of what each knob does
 
+// shared: on
 const SOURCES = ['controller', 'key', 'touch', 'bend'];
 const sortedMaps = () => midi.maps.map((m, i) => ({ m, i }))
   .sort((a, b) => SOURCES.indexOf(a.m.source) - SOURCES.indexOf(b.m.source) || a.m.number - b.m.number || a.i - b.i);
+// shared: off
 
 let editing = null;  // index in the list, -1 for a new one, null for none
 let mapsShown = '';
@@ -2401,6 +2423,7 @@ function mapTarget(box) {
 
 const sameTarget = (m, t) => m.target === t.target && (m.part === t.part || !multi() || !targetOf(m)?.part)
   && (m.target === 'field' ? m.name === t.name : m.target !== 'sound' || m.sound === t.sound);
+// shared: on
 const sameSource = (a, b) => a.source === b.source && a.number === b.number && a.channel === b.channel;
 const mapsFor = (t) => (midi && targets.length ? midi.maps.filter((m) => sameTarget(m, t)) : []);
 const plugged = () => ['ready', 'retrying'].includes(state.usb.state);
@@ -2695,9 +2718,11 @@ function buildMapper() {
   addEventListener('scroll', placeMapper, { capture: true, passive: true });
   addEventListener('resize', placeMapper);
 }
+// shared: off
 
 // Knobs, a tab of the panel -----------------------------------------------
 
+// shared: on
 const MOVED = 1200;        // how long a row stays lit, in ms
 const lastIn = new Map();  // by source: where it stands, 0 to 1, or -1 to 1 for the bend wheel, and since when
 let knobsShown = '';
@@ -2715,6 +2740,7 @@ function cameIn(status, a, b) {
   knobsSoon();
   setTimeout(knobsSoon, MOVED + 50);
 }
+// shared: off
 
 // What a map is set to at this moment, in words and from 0 to 1. The board does not say where
 // the wheel or the pedal stands, so those have nothing to show before they move.
@@ -2804,6 +2830,7 @@ function pointAt(box) {
   setTimeout(() => box.classList.remove('found'), 2500);
 }
 
+// shared: on
 function describe(status, a, b) {
   switch (status & 0xf0) {
     case 0x80: return 'Key up ' + noteName(a);
@@ -2815,6 +2842,7 @@ function describe(status, a, b) {
     default: return 'Pitch bend ' + signed((a | (b << 7)) - 8192);
   }
 }
+// shared: off
 
 function received(source, status, a, b) {
   if (source === 0 && (status & 0xe0) === 0x80) {
@@ -2852,6 +2880,7 @@ function buildMidi() {
   buildMapper();
 }
 
+// shared: on
 // Wi-Fi, module and firmware --------------------------------------------
 
 let networksShown = '';
@@ -2897,15 +2926,15 @@ function showSetup() {
   const step = w.joined ? 'done' : w.joining ? 'joining' : 'choose';
   document.body.dataset.setup = step;
   const home = 'http://' + w.host + '.local';
-  text($('setup-title'), { choose: 'Connect QuantumSID to your Wi-Fi', joining: 'Joining ' + w.network, done: 'QuantumSID is on your Wi-Fi' }[step]);
+  text($('setup-title'), { choose: 'Connect ' + US.name + ' to your Wi-Fi', joining: 'Joining ' + w.network, done: US.name + ' is on your Wi-Fi' }[step]);
   text($('setup-text'), {
     choose: 'Choose your network and type its password. After that, every device on your Wi-Fi can open this page.',
     joining: 'This takes up to 20 seconds. If this page closes, connect this device to ' + w.network + ' and open ' + home + '.',
     done: w.hotspot ? 'Now connect this device to ' + w.network + ' and open one of these:' : 'Every device on ' + w.network + ' can open this page at:',
   }[step]);
   text($('setup-address'), step === 'done' ? home + '\nhttp://' + w.address : '');
-  text($('setup-more'), step === 'done' ? 'Some phones only find the second one.' + (w.hotspot ? ' The network ' + w.hotspotName + ' goes off in a minute, and this page with it.' : '') : '');
-  text($('setup-leave'), step === 'done' ? 'Open the player' : 'Go on without Wi-Fi');
+  text($('setup-more'), step === 'done' ? 'Some phones only find the second one.' + (w.hotspot && !US.hotspotStays ? ' The network ' + w.hotspotName + ' goes off in a minute, and this page with it.' : '') : '');
+  text($('setup-leave'), step === 'done' ? US.start : 'Go on without Wi-Fi');
 }
 
 async function showNetworks() {
@@ -2937,6 +2966,7 @@ function chooseNetwork(network) {
   $('join-pass').disabled = !network.secure;
   $('join-pass').focus();
 }
+// shared: off
 
 function showModule() {
   const m = state.module;
@@ -2963,10 +2993,11 @@ function showModule() {
   text($('version'), state.system.version);
 }
 
+// shared: on
 let reloading = 0;
 
 async function installUpdate(file) {
-  if (!(await ask('Install ' + file.name + '?', { message: 'The board restarts afterwards. Tunes, sounds and settings stay.', yes: 'Install' }))) return;
+  if (!(await ask('Install ' + file.name + '?', { message: 'The board restarts afterwards. ' + US.keeps, yes: 'Install' }))) return;
   text($('update-text'), 'Installing. Keep the power on.');
   try {
     await request('/api/update', { method: 'POST', headers: { 'X-QuantumSID': '1', 'Content-Type': 'application/octet-stream' }, body: file });
@@ -3002,6 +3033,7 @@ function buildSystem() {
   });
   setInterval(() => { if (!$('settings-screen').hidden) showNetworks(); }, 2000);
 }
+// shared: off
 
 // Transport and navigation ----------------------------------------------
 

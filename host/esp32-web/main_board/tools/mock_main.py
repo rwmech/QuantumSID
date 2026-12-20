@@ -1,0 +1,612 @@
+#!/usr/bin/env python3
+# mock_main.py
+# Description: serves the page of the main board on this PC with a made-up band, to work without boards
+# Status: complete for live playing
+# Required: Python 3.7 or later, standard library only, tools/web_parts.py
+#
+#   python main_board/tools/mock_main.py   then open http://localhost:8081
+#   --port 8090         another port
+#   --empty             no unit has joined yet, one is nearby
+#   --alone             no unit at all
+#   --no-keyboard       nothing in the USB port
+#   --first-start       no Wi-Fi chosen yet: the setup opens by itself
+#   --old-units         units that tell neither volume, mute, voices nor who plays
+#
+# The made-up keyboard and the units can be worked from the address bar or a script:
+#   /__midi?b0,74,64;90,60,100   sends these messages, as if it had
+#   /__plug?0                    unplugs it, 1 plugs it in
+#   /__here?2,0                  the unit at place 2 goes away, 1 brings it back
+#   /__near                      another unit wants to join
+#   /__log                       what the main board has sent to the units, and forgets it
+#
+# http://localhost:8081/?test clicks through the page and lists what passed. Start the server
+# again before a second run, the test changes the made-up data.
+#
+# Copyright (C) 2026 Robert Mech
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import random
+import socket
+import struct
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROJECT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(PROJECT, "tools"))
+import web_parts  # noqa: E402
+
+parser = argparse.ArgumentParser(description="Serves the page of the main board with a made-up band")
+parser.add_argument("--port", type=int, default=8081)
+parser.add_argument("--empty", action="store_true")
+parser.add_argument("--alone", action="store_true")
+parser.add_argument("--no-keyboard", action="store_true")
+parser.add_argument("--first-start", action="store_true")
+parser.add_argument("--old-units", action="store_true")
+args = parser.parse_args()
+
+FULL = 16383
+MAX_UNITS = 8
+MAX_MAPS = 64
+MAX_PER_SOURCE = 8
+NONSENSE = "That request makes no sense"
+TARGETS = [
+    dict(name="unit", kind="press", unit=True), dict(name="nextunit", kind="press", unit=False),
+    dict(name="previousunit", kind="press", unit=False),
+    dict(name="setting", kind="value", unit=True, low=0, high=FULL),
+    dict(name="tune", kind="press", unit=True), dict(name="tunestop", kind="press", unit=True),
+    dict(name="tempo", kind="value", unit=False, low=30, high=300), dict(name="tap", kind="press", unit=False),
+    dict(name="run", kind="press", unit=False), dict(name="stop", kind="press", unit=False),
+]
+for t in TARGETS:
+    t.update(adds=False, low=t.get("low", 0), high=t.get("high", 0))
+
+
+def row(number, name, kind, low, high, value):
+    return dict(number=number, name=name, kind=kind, low=low, high=high, value=value)
+
+
+def make_unit(place, name, kind, **more):
+    u = dict(place=place, id="%012X" % (0xA0B0C0000000 + place), name=name, kind=kind, version="0.2.0", here=True,
+             address="192.168.4.%d" % (place + 1), players=[], tune=None, serial=1, notes=0, own=0,
+             sent=4000 * place, lost=3 * place, missed=place, repeated=1, delay=900 + 220 * place, worst=4200)
+    u["rows"] = [row(1, "Volume", "value", 0, 255, 180), row(2, "Mute", "switch", 0, 1, 0)]
+    u.update(more)
+    return u
+
+
+def make_units():
+    sid = make_unit(1, "SID unit", "sid")
+    sid["tune"] = dict(phase="playing", name="Harbour Lights", song=1, songs=3, ms=47000, length=203000)
+    sid["rows"] += [row(3, "Voice 1", "switch", 0, 1, 1), row(4, "Voice 2", "switch", 0, 1, 1), row(5, "Voice 3", "switch", 0, 1, 0),
+                    row(16, "Filter cutoff", "value", 0, 2047, 900), row(17, "Filter resonance", "value", 0, 15, 8),
+                    row(18, "Chip model", "choice", 0, 2, 1), row(19, "Transpose", "value", -36, 36, 36),
+                    row(20, "Louder samples", "switch", 0, 1, 0), row(21, "Next sound", "press", 0, 1, 0),
+                    row(22, "Attack of oscillator 1", "value", 0, 15, 2), row(23, "Decay of oscillator 1", "value", 0, 15, 9)]
+    drums = make_unit(2, "Drums", "sampler")
+    drums["rows"] += [row(16, "Room", "value", 0, 100, 25)]
+    keys = make_unit(3, "Glass keys", "synth", here=False)
+    units = [sid, drums, keys]
+    if args.old_units:
+        for u in units:
+            u["rows"], u["serial"] = [], 0
+    return units
+
+
+class Band:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.clients = []
+        self.units = [] if args.empty or args.alone else make_units()
+        self.found = [] if args.alone else [dict(id="A0B0C00000F1", name="Synth unit", kind="synth", version="0.2.0")]
+        self.chosen = 1 if self.units else 0
+        self.running = False
+        self.tempo, self.beats, self.zero = 12000, 4, time.time()
+        self.taps = []
+        self.keyboard = not args.no_keyboard
+        self.maps = [] if not self.units else [
+            self.map_of("controller", 20, "setting", 1, 16, "Filter cutoff"), self.map_of("key", 36, "unit", 1, 0),
+            self.map_of("key", 37, "unit", 2, 0)]
+        self.serial = 1
+        self.learning, self.learner, self.learned, self.index, self.problem, self.key = None, None, 0, -1, "", -1
+        self.waiting = set()
+        self.log = []
+        self.wifi = dict(hotspot=True, hotspotName="QuantumBand-1A2B", joined=False, joining=False,
+                         network="", address="", host="quantumband", signal=0, problem="", scanning=False)
+        if not args.first_start:
+            self.wifi.update(joined=True, network="Example network", address="192.168.1.51", signal=-52)
+        self.scanned = False
+        self.started = time.time()
+        self.lights = 0
+        self.after_state = 0
+
+    @staticmethod
+    def map_of(source, number, target, place=0, sound=0, name="", mode=None):
+        t = next(x for x in TARGETS if x["name"] == target)
+        return dict(source=source, number=number, channel=10 if source == "key" else 1, target=target, part=place, sound=sound, name=name,
+                    mode=mode or ("toggle" if source == "key" else "knob"), low=t["low"], high=t["high"],
+                    reversed=False, jump=False, adds=False)
+
+    def unit(self, place):
+        return next((u for u in self.units if u["place"] == place), None)
+
+    @staticmethod
+    def setting(u, number):
+        return next((r for r in u["rows"] if r["number"] == number), None) if u else None
+
+    # The clock
+
+    def beat(self):
+        return (time.time() - self.zero) * self.tempo / 6000 if self.running else 0
+
+    def set_tempo(self, tempo):
+        now, at = time.time(), self.beat()
+        self.tempo = tempo
+        self.zero = now - at * 6000 / tempo
+
+    def clock(self, body):
+        what = body.get("do")
+        if what == "run":
+            self.running = not self.running
+            self.zero = time.time() + 0.05
+        elif what == "stop":
+            self.running = False
+        elif what == "tempo":
+            if not isinstance(body.get("tempo"), int) or not 3000 <= body["tempo"] <= 30000:
+                return NONSENSE
+            self.set_tempo(body["tempo"])
+        elif what == "tap":
+            now = time.time()
+            self.taps = [t for t in self.taps if now - self.taps[-1] < 2][-4:] + [now]
+            if len(self.taps) > 1:
+                self.set_tempo(max(3000, min(30000, round(6000 * (len(self.taps) - 1) / (now - self.taps[0])))))
+        elif what == "beats":
+            if self.running or not 1 <= body.get("beats", 0) <= 9:
+                return NONSENSE
+            self.beats = body["beats"]
+        else:
+            return NONSENSE
+        return None
+
+    # The units
+
+    def set_value(self, u, number, value):
+        r = self.setting(u, number)
+        if not r or not u["here"] or not 0 <= value <= r["high"] - r["low"]:
+            return "That unit does not take this"
+        if r["kind"] != "press":
+            r["value"] = value
+        u.setdefault("changed", {})[number] = value
+        self.log.append(["set", u["place"], number, value])
+        return None
+
+    def choose(self, place):
+        if self.chosen != place:
+            self.log.append(["letgo", self.chosen])
+        self.chosen = place
+
+    def step(self, by):
+        places = [u["place"] for u in self.units]
+        if places:
+            at = places.index(self.chosen) if self.chosen in places else -1 if by > 0 else 0
+            self.choose(places[(at + by) % len(places)])
+
+    def tune(self, place, what):
+        u = self.unit(place)
+        if not u or not u["here"] or not u["tune"] or what not in ("toggle", "stop"):
+            return "That unit does not take this"
+        t = u["tune"]
+        if what == "stop":
+            t.update(phase="none", name="", ms=0)
+        elif t["phase"] == "playing":
+            t["phase"] = "paused"
+        else:
+            t.update(phase="playing", name=t["name"] or "Harbour Lights")
+        self.log.append(["tune", place, what])
+        return None
+
+    def act(self, body):
+        what, place = body.get("do"), body.get("place")
+        if what == "choose":
+            if not self.unit(place):
+                return "That unit is not in the band any more"
+            self.choose(place)
+        elif what == "step":
+            self.step(1 if body.get("by", 1) > 0 else -1)
+        elif what == "add":
+            new = next((f for f in self.found if f["id"] == body.get("id")), None)
+            free = [n for n in range(1, MAX_UNITS + 1) if not self.unit(n)]
+            if not new:
+                return "That unit is not there any more"
+            if not free:
+                return "The band is full. Forget a unit first"
+            self.found.remove(new)
+            self.units.append(make_unit(free[0], new["name"], new["kind"], id=new["id"]))
+            self.units.sort(key=lambda u: u["place"])
+            self.chosen = self.chosen or free[0]
+        elif what == "forget":
+            if not self.unit(place):
+                return "That unit is not in the band any more"
+            self.units.remove(self.unit(place))
+            if self.chosen == place:
+                self.chosen = 0
+        elif what == "set":
+            if not isinstance(body.get("value"), int):
+                return NONSENSE
+            return self.set_value(self.unit(place), body.get("number"), body["value"])
+        elif what == "tune":
+            return self.tune(place, body.get("what"))
+        elif what == "panic":
+            self.log.append(["panic"])
+        else:
+            return NONSENSE
+        return None
+
+    # The knobs
+
+    def midi_action(self, body):
+        what = body.get("do")
+        if what == "learn":
+            self.learning = {k: body.get(k, "" if k == "name" else 0) for k in ("target", "part", "sound", "name")}
+            self.learner, self.key = body.get("page"), -1
+            return None
+        if what == "cancel":
+            if self.learner == body.get("page"):
+                self.learning = None
+            return None
+        if body.get("serial") != self.serial or not 0 <= body.get("index", -1) < len(self.maps):
+            return "The list has changed meanwhile. Try again"
+        i = body["index"]
+        if what == "edit":
+            self.maps[i] = dict(body["map"], adds=False)
+        elif what == "remove":
+            del self.maps[i]
+        elif what == "only":
+            mine = self.maps[i]
+            self.maps = [m for m in self.maps if m is mine or (m["source"], m["number"]) != (mine["source"], mine["number"])]
+        else:
+            return NONSENSE
+        self.serial += 1
+        self.waiting.clear()
+        return None
+
+    def learn(self, source, number, channel, value):
+        if source == "key" and value:
+            self.key = number
+            return
+        if source == "key" and self.key != number:
+            return
+        want, self.learning, self.key = self.learning, None, -1
+        button = source == "key" or value == 127
+        m = self.map_of(source, number, want["target"], want["part"], want["sound"], want["name"], "toggle" if button else "knob")
+        m["channel"] = channel
+        same = [x for x in self.maps if (x["source"], x["number"]) == (source, number)]
+        self.problem, self.index = "", -1
+        if len(self.maps) >= MAX_MAPS:
+            self.problem = "There is room for 64 controls. Remove one first"
+        elif len(same) >= MAX_PER_SOURCE:
+            self.problem = "This knob already moves 8 things. Remove one of them first"
+        else:
+            self.maps = [x for x in self.maps if (x["target"], x["part"], x["sound"]) != (m["target"], m["part"], m["sound"])] + [m]
+            self.index = len(self.maps) - 1
+            self.serial += 1
+        self.learned += 1
+
+    def run_map(self, i, m, value):
+        kind = next(t["kind"] for t in TARGETS if t["name"] == m["target"])
+        u = self.unit(m["part"])
+        r = self.setting(u, m["sound"]) if m["target"] == "setting" else None
+        if kind == "press" or (r and r["kind"] == "press"):
+            if value < 64:
+                return
+            {"unit": lambda: u and self.choose(m["part"]), "nextunit": lambda: self.step(1), "previousunit": lambda: self.step(-1),
+             "tune": lambda: self.tune(m["part"], "toggle"), "tunestop": lambda: self.tune(m["part"], "stop"),
+             "tap": lambda: self.clock(dict(do="tap")), "run": lambda: self.clock(dict(do="run")), "stop": lambda: self.clock(dict(do="stop")),
+             "setting": lambda: self.set_value(u, m["sound"], 1)}[m["target"]]()
+            return
+        if m["mode"] == "toggle":
+            if value < 64:
+                return
+            now = round(r["value"] * FULL / (r["high"] - r["low"])) if r else self.tempo / 100
+            at = m["low"] if now - m["low"] > m["high"] - now else m["high"]
+        else:
+            part = 1 - value / 127 if m["reversed"] else value / 127
+            at = m["low"] + (m["high"] - m["low"]) * part
+        if m["target"] == "tempo":
+            self.set_tempo(int(round(at)) * 100)
+        elif r:
+            self.set_value(u, m["sound"], round(at / FULL * (r["high"] - r["low"])))
+
+    def keyboard_sends(self, data):
+        """One message. What is in the list is used up, the rest goes to the chosen unit."""
+        status, a, b = data
+        kind, channel = status & 0xF0, (status & 15) + 1
+        source = {0x80: "key", 0x90: "key", 0xB0: "controller"}.get(kind)
+        value = b if kind == 0xB0 else (127 if kind == 0x90 and b else 0)
+        self.binary(bytes([3, 0, status, a, b]))
+        if source and self.learning:
+            self.learn(source, a, channel, value)
+            return
+        hits = [(i, m) for i, m in enumerate(self.maps) if source and (m["source"], m["number"]) == (source, a) and m["channel"] in (0, channel)]
+        for i, m in hits:
+            self.run_map(i, m, value)
+        u = self.unit(self.chosen)
+        if not hits and u and u["here"]:
+            self.log.append(["midi", self.chosen, status, a, b])
+            if kind == 0x90 and b:
+                u["own"] = time.time()
+                self.lights |= 1 << (self.chosen - 1)
+
+    # What the page is told
+
+    def unit_json(self, u):
+        def pick(number):
+            r = self.setting(u, number)
+            return r and dict(value=r["value"], low=r["low"], high=r["high"])
+        tune = u["tune"]
+        players = list(u["players"])
+        if time.time() - u["own"] < 1:
+            players.append("here")
+        if tune and tune["phase"] == "playing" and u["serial"]:
+            players.append("tune")
+        mute = self.setting(u, 2)
+        voices = [self.setting(u, n) for n in (3, 4, 5)]
+        out = {k: u[k] for k in ("place", "id", "name", "kind", "version", "here", "address", "tune")}
+        out.update(settings=u["serial"], players=players, volume=pick(1), mute=mute["value"] if mute else None,
+                   voices=[v["value"] for v in voices] if all(voices) else None, changed=list(u.pop("changed", {}).items()))
+        return out
+
+    def state_json(self):
+        beat = self.beat()
+        whole = int(beat // 1)
+        learning = self.learning and dict(self.learning)
+        return dict(
+            type="state",
+            band=dict(chosen=self.chosen, full=len(self.units) >= MAX_UNITS, found=self.found, units=[self.unit_json(u) for u in self.units]),
+            clock=dict(running=self.running, tempo=self.tempo, beats=self.beats, beat=whole, ms=round((beat - whole) * 6e6 / self.tempo)),
+            usb=dict(state="ready" if self.keyboard else "empty", name="Example MPK 49" if self.keyboard else "", ever=True, errors=0, recoveries=0),
+            midi=dict(serial=self.serial, learning=learning, key=self.key, learned=self.learned, index=self.index,
+                      problem=self.problem, waiting=sorted(self.waiting)),
+            wifi=self.wifi, system=dict(version="0.1.0", uptime=int(time.time() - self.started)))
+
+    def stats_json(self):
+        return dict(bad=2, units=[{k: u[k] for k in ("place", "sent", "lost", "missed", "repeated", "delay", "worst")} for u in self.units],
+                    board=dict(load=[random.randint(18, 26), random.randint(4, 9)], temperature=random.randint(455, 470), heap=171000,
+                               heapLow=152000, slowestKey=700, hotspotDevices=len(self.units) + 1, uptime=int(time.time() - self.started), restart=""))
+
+    def tell(self):
+        data = json.dumps(self.state_json()).encode()
+        for c in list(self.clients):
+            c.send(1, data)
+
+    def binary(self, data):
+        for c in list(self.clients):
+            c.send(2, data)
+
+    def run(self):
+        last = time.time()
+        told = 0
+        while True:
+            time.sleep(0.04)
+            with self.lock:
+                now = time.time()
+                for u in self.units:
+                    t = u["tune"]
+                    if t and t["phase"] == "playing" and u["here"]:
+                        t["ms"] = int(t["ms"] + (now - last) * 1000) % t["length"]
+                        if int(now * 25) % 11 == 0:
+                            self.lights |= 1 << (u["place"] - 1)
+                last = now
+                if self.lights:
+                    self.binary(bytes([4, self.lights]))
+                    self.lights = 0
+                if now - told > 1:
+                    told = now
+                    self.tell()
+
+
+band = Band()
+
+
+class Client:
+    """One WebSocket connection, only what the page uses of RFC 6455."""
+
+    def __init__(self, connection):
+        self.connection = connection
+        self.lock = threading.Lock()
+        self.page = None
+
+    def send(self, opcode, data):
+        head = bytes([0x80 | opcode]) + (bytes([len(data)]) if len(data) < 126 else struct.pack(">BH", 126, len(data)))
+        try:
+            with self.lock:
+                self.connection.sendall(head + data)
+        except OSError:
+            if self in band.clients:
+                band.clients.remove(self)
+
+    def exactly(self, n):
+        data = b""
+        while len(data) < n:
+            more = self.connection.recv(n - len(data))
+            if not more:
+                raise OSError("closed")
+            data += more
+        return data
+
+    def serve(self):
+        while True:
+            first, second = self.exactly(2)
+            size = second & 127
+            if size == 126:
+                size = struct.unpack(">H", self.exactly(2))[0]
+            elif size == 127 or not second & 128:
+                return
+            key = self.exactly(4)
+            data = bytes(b ^ key[i % 4] for i, b in enumerate(self.exactly(size)))
+            if first & 15 == 8:
+                return
+            if first & 15 == 1:
+                self.page = json.loads(data.decode()).get("page")
+
+
+CSP = ("default-src 'self'; connect-src 'self' ws:; img-src 'self' data:; "
+       "style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'")
+TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8"}
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *_):
+        pass
+
+    def reply(self, code, data, kind="application/json"):
+        data = data if isinstance(data, bytes) else json.dumps(data).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Security-Policy", CSP)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        url = urlparse(self.path)
+        if url.path == "/ws":
+            return self.websocket()
+        if url.path.startswith("/__"):
+            with band.lock:
+                answer = self.work(url.path[3:], url.query)
+                band.tell()
+            return self.reply(200, answer)
+        with band.lock:
+            if url.path == "/api/state":
+                return self.reply(200, band.state_json())
+            if url.path == "/api/fields":
+                return self.reply(200, dict(targets=TARGETS))
+            if url.path == "/api/midi":
+                return self.reply(200, dict(serial=band.serial, maps=band.maps))
+            if url.path == "/api/stats":
+                return self.reply(200, band.stats_json())
+            if url.path == "/api/unit":
+                u = band.unit(int(parse_qs(url.query).get("place", ["0"])[0]))
+                return self.reply(200, dict(serial=u["serial"], rows=u["rows"])) if u else self.reply(404, dict(error="No such unit"))
+            if url.path == "/api/wifi":
+                near = [dict(name="Example network", signal=-51, secure=True), dict(name="Neighbour", signal=-70, secure=True),
+                        dict(name="Cafe", signal=-82, secure=False)]
+                return self.reply(200, dict(band.wifi, networks=near if band.scanned else []))
+        name = url.path.lstrip("/") or "index.html"
+        files = web_parts.page(PROJECT, True)
+        if name == "page_test.js":
+            with open(os.path.join(HERE, name), encoding="utf-8") as f:
+                return self.reply(200, f.read().encode(), TYPES[".js"])
+        if name not in files:
+            return self.reply(404, dict(error="No such page"))
+        text = files[name]
+        if name == "index.html" and url.query == "test":
+            text = text.replace("</body>", '<script src="/page_test.js"></script>\n</body>')
+        return self.reply(200, text.encode(), TYPES[os.path.splitext(name)[1]])
+
+    def work(self, what, query):
+        if what == "midi":
+            for message in query.split(";"):
+                status, a, b = message.split(",")
+                band.keyboard_sends((int(status, 16), int(a), int(b)))
+        elif what == "plug":
+            band.keyboard = query == "1"
+        elif what == "here":
+            place, here = query.split(",")
+            band.unit(int(place))["here"] = here == "1"
+        elif what == "near":
+            band.found.append(dict(id="A0B0C00000%02X" % random.randint(0, 200), name="<b>New</b> unit", kind="other", version="0.2.1"))
+        elif what == "log":
+            log, band.log = band.log, []
+            return log
+        elif what == "passed":
+            print(query, flush=True)
+        return {}
+
+    def websocket(self):
+        key = self.headers.get("Sec-WebSocket-Key", "") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", base64.b64encode(hashlib.sha1(key.encode()).digest()).decode())
+        self.end_headers()
+        self.wfile.flush()
+        self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        client = Client(self.connection)
+        with band.lock:
+            client.send(1, json.dumps(band.state_json()).encode())
+            band.clients.append(client)
+        try:
+            client.serve()
+        except OSError:
+            pass
+        with band.lock:
+            if band.learner in (None, client.page):
+                band.learning = None
+            if client in band.clients:
+                band.clients.remove(client)
+        self.close_connection = True
+
+    def do_POST(self):
+        size = int(self.headers.get("Content-Length", 0))
+        data = self.rfile.read(min(size, 4 << 20))
+        if self.headers.get("X-QuantumSID") is None:
+            return self.reply(403, dict(error="This request did not come from the page"))
+        with band.lock:
+            if self.path == "/api/update":
+                return self.reply(400, dict(error="This is firmware for the SID unit. This board is the main board"))
+            body = json.loads(data.decode())
+            change = {"/api/band": band.act, "/api/clock": band.clock, "/api/midi": band.midi_action, "/api/wifi": self.wifi}.get(self.path)
+            if not change:
+                return self.reply(404, dict(error="No such page"))
+            problem = change(body)
+            band.tell()
+        return self.reply(400, dict(error=problem)) if problem else self.reply(200, {})
+
+    @staticmethod
+    def wifi(body):
+        """Both take a moment. With the password "wrong password" joining fails."""
+        if body["do"] == "scan":
+            band.wifi["scanning"] = True
+
+            def found():
+                with band.lock:
+                    band.wifi["scanning"], band.scanned = False, True
+                    band.tell()
+
+            threading.Timer(0.6, found).start()
+        if body["do"] == "forget":
+            band.wifi.update(network="", joined=False, joining=False, address="", signal=0)
+        if body["do"] == "join":
+            old = dict(band.wifi)
+            band.wifi.update(network=body["name"], joined=False, joining=True, problem="")
+
+            def done():
+                with band.lock:
+                    if body.get("password") == "wrong password":
+                        band.wifi.update(old, joining=False, problem="The network refused the password")
+                    else:
+                        band.wifi.update(joined=True, joining=False, address="192.168.1.51", signal=-52)
+                    band.tell()
+
+            threading.Timer(0.6, done).start()
+
+
+threading.Thread(target=band.run, daemon=True).start()
+print("http://localhost:%d" % args.port, flush=True)
+try:
+    ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
+except KeyboardInterrupt:
+    pass
