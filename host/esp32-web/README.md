@@ -108,6 +108,7 @@ A main board can play this one by radio, beside whoever plays it here. It runs b
 - A SID still has 3 voices for everybody. With more notes than that the oldest one ends, and notes that only a pedal holds go before those of held keys, the same as on Solo.
 - The main board sees 253 settings of this board and can put a knob or slider on each: volume, Silent, the voices of the tune, the chip, transpose, which sounds play, and everything in the editor for each of the three sounds. Its buttons can also start, stop and change tunes. What moves there moves on the page here, and the other way round.
 - The keyboard at the main board gets its own profile here, as if it were plugged in. A keyboard in the USB port of this board goes first: with both, its profile counts for both. Anybody can send names by radio, so a keyboard at the main board never takes the place of a profile that is stored, and only one a minute gets a new one. Until then it plays and its knobs can be mapped, but that is forgotten with the next keyboard, and the MIDI page says so.
+- The keyboard in the USB port of this board can play the band as well, once the main board asks for it with PORT (docs/band-protocol.md, "Keys from the port of a unit"). With 1 it plays here and a copy goes to the main board, with 2 it only goes there. Then only the ends of notes are played here, so that none hangs, and everything while the page waits for a knob to map. A change lets go of what the keyboard holds, here and there. Without the band it is 0 again. This board says it can do that, the main board does not ask for it yet.
 - Silent, set from the main board, ends when this board leaves the band or the main board has been gone for a minute. It is not kept over a restart either.
 - A tune that the main board starts for a certain moment waits here for it, by the clock both boards share, to about 10 ms. The time the sound module needs to load the tune comes on top. Without the network this board goes on counting by itself for 5 minutes, which is at most 12 ms off by then (two crystals of 20 ppm, worked out). Stop on this page cancels it too.
 
@@ -367,6 +368,7 @@ How the lengths are worked out:
 | `main/unit.cpp` | this board as a unit of a band: its task, the radio, and what it knows of the main board. The same for every kind of instrument |
 | `main/instrument.h` | what an instrument has to bring along for `unit.cpp` |
 | `main/sid_unit.cpp` | the same for the SID: its keys, sounds, settings and tunes |
+| `main/port_copy.h` | what the keyboard in the USB port plays, for the main board, between the USB task and the radio |
 | `main/offers.cpp` | the settings that a main board can see and move |
 | `main/band_unit.cpp` | what a unit answers and tells by itself, for any kind of unit |
 | `main/band_net.h` | which network a unit is on: the main board's, or its own |

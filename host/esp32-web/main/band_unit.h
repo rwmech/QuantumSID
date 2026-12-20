@@ -48,6 +48,17 @@ public:
         virtual void tune(const band::Tune &) {}  // now. One with a time comes when it is due
         virtual void tune_state(band::TuneState &) {}  // starts out empty, which is no tune
         virtual void played(uint16_t &notes, uint8_t &who) = 0;  // see Ping. Who: since the last call
+        // What is played on the unit's own USB port, for units with CAN_PORT. See band::PortUse.
+        // port() comes with each change, and with 0 when the band is gone. A change lets go of
+        // everything the port holds, there and here
+        virtual void port(uint8_t /*use*/) {}
+        enum class Next : uint8_t {
+            Nothing,
+            Message,  // a channel message of 3 bytes, unused ones 0, and when it came in
+            LetGo     // everything played so far is to rest: keys, pedals and wheels
+        };
+        virtual Next next(uint8_t /*msg*/[3], int64_t & /*at*/) { return Next::Nothing; }  // the oldest first
+        virtual void plugged(band::Keyboard &k) { k = {}; }  // what is on the port now
     };
 
     enum class State : uint8_t {
@@ -107,6 +118,7 @@ public:
     bool take_invite(Home &out) { return free_.take_invite(out); }  // one did. start() follows
     int64_t called() const { return free_.called(); }                  // the last CALL of any, 0 for none
     const band::BarClock &bars() const { return bars_; }
+    uint8_t port() const { return port_; }  // band::PortUse, as the main board wants it
 
     struct Figures {
         uint32_t received, bad, lost, repeated, repaired, timeouts;
@@ -127,6 +139,7 @@ private:
     static constexpr int64_t kMostGap = 10000000;  // between two HELLOs about that
     static constexpr int64_t kNoClock = 5000000;   // a tune waits so long for the shared clock to come back
     static constexpr int kFlights = 12;
+    static constexpr int kMostTaken = 64;  // messages from the port in one tick()
 
     void here(const uint8_t from[6], const band::Frame &f, int64_t now);
     void message(const band::Frame &f, int64_t at, int64_t now);
@@ -144,6 +157,8 @@ private:
     uint8_t *content() { return frame_ + band::kHeaderSize; }
     bool post(uint8_t type, size_t len);
     bool flies(uint8_t type) const;
+    void use_port(uint8_t use);
+    void pass_on(int64_t now);
 
     Host &host_;
     Home home_ = {};
@@ -188,6 +203,12 @@ private:
 
     band::Tune order_ = {};  // waits for its time, with a clock of 0 for none
     int64_t clock_at_ = 0;   // when the shared clock was last there meanwhile
+
+    // The own port, while the main board wants it
+    uint8_t port_ = band::PORT_KEEP;
+    band::KeySender out_;
+    band::Keyboard plugged_ = {};  // as last seen
+    bool tell_plugged_ = false;    // KEYBOARD is to go out
 
     band::SettingsPage page_ = {};
     uint8_t frame_[band::kMaxFrame] = {};

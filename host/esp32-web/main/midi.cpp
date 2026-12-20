@@ -802,6 +802,12 @@ void shared(bool two)
 void stalled() { let_go(kKeyboard); }
 void band_quiet() { let_go(kBand); }
 
+bool learning()
+{
+    Guard g(g_lock);
+    return g_mapper[kOwn].learning();
+}
+
 Played played() { return {g_notes, g_played_at[0], g_played_at[1], g_played_at[2]}; }
 
 bool owes_volume() { return g_mapper[kOwn].owes() || g_mapper[kFar].owes(); }

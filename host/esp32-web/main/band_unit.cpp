@@ -70,6 +70,7 @@ void BandUnit::stop()
 void BandUnit::lose()
 {
     in_ = false;
+    use_port(band::PORT_KEEP);
     keys_.leave(host_);
     host_.left();
     bars_.stop();
@@ -124,6 +125,7 @@ void BandUnit::radio_restarted()
     flights_ = 0;
     flying_count_ = 0;
     telling_ = false;
+    tell_plugged_ = port_ != band::PORT_KEEP;
 }
 
 bool BandUnit::flies(uint8_t type) const { return std::find(flight_, flight_ + flights_, type) != flight_ + flights_; }
@@ -154,6 +156,10 @@ void BandUnit::sent(const uint8_t to[6], bool arrived)
         knows_tune_ = in_;
     } else if (type == band::MSG_HELLO && arrived) {
         told_news_ = said_news_;
+    } else if (type == band::MSG_MIDI) {
+        out_.sent(arrived);
+    } else if (type == band::MSG_KEYBOARD && !arrived) {
+        tell_plugged_ = port_ != band::PORT_KEEP;
     }
 }
 
@@ -303,6 +309,15 @@ void BandUnit::message(const band::Frame &f, int64_t at, int64_t now)
         }
         break;
     }
+    case band::MSG_PORT: {
+        band::Port port;
+        ok = band::decode(p, f.len, port);
+        if (ok && in_) {
+            use_port(port.use);
+            tell_plugged_ = port.use != band::PORT_KEEP;  // after each one, so that it is not lost
+        }
+        break;
+    }
     case band::MSG_SETTINGS: {
         band::SettingsAsk a;
         ok = band::is_settings_ask(p, f.len) && band::decode(p, f.len, a);
@@ -349,6 +364,69 @@ void BandUnit::message(const band::Frame &f, int64_t at, int64_t now)
 }
 
 void BandUnit::hurry_hello(int64_t now) { hello_at_ = now - kHelloEvery; }
+
+void BandUnit::use_port(uint8_t use)
+{
+    if (use == port_) {
+        return;
+    }
+    if (port_ == band::PORT_KEEP || use == band::PORT_KEEP) {
+        out_ = band::KeySender();  // the main board knows what it asked for
+        host_.plugged(plugged_);
+    } else {
+        out_.let_go();  // as the port does here
+    }
+    port_ = use;
+    tell_plugged_ = tell_plugged_ && use != band::PORT_KEEP;
+    host_.port(use);
+}
+
+static bool same_keyboard(const band::Keyboard &a, const band::Keyboard &b)
+{
+    return a.plugged == b.plugged && a.vendor == b.vendor && a.product == b.product &&
+           strncmp(a.name, b.name, sizeof a.name) == 0;
+}
+
+// What is played on the own port goes to the main board as its keys come here
+void BandUnit::pass_on(int64_t now)
+{
+    uint8_t msg[3];
+    int64_t at;
+    for (int i = 0; i < kMostTaken; i++) {
+        const Host::Next next = host_.next(msg, at);
+        if (next == Host::Next::Nothing) {
+            break;
+        }
+        if (port_ == band::PORT_KEEP) {
+            continue;  // from before the change
+        }
+        if (next == Host::Next::LetGo) {
+            out_.let_go();
+        } else {
+            out_.add(msg, 3, std::min(at, now));
+        }
+    }
+    if (port_ == band::PORT_KEEP) {
+        return;
+    }
+    band::Keyboard k = {};
+    host_.plugged(k);
+    if (!same_keyboard(k, plugged_)) {
+        out_.let_go();  // the one before is gone, with everything it held
+        plugged_ = k;
+        tell_plugged_ = true;
+    }
+    if (tell_plugged_ && !flies(band::MSG_KEYBOARD)) {
+        tell_plugged_ = !post(band::MSG_KEYBOARD, band::encode(plugged_, content()));
+    }
+    if (out_.due(now) && !flies(band::MSG_MIDI)) {
+        band::Midi m;
+        out_.make(now, m);
+        if (!post(band::MSG_MIDI, band::encode(m, content()))) {
+            out_.sent(false);
+        }
+    }
+}
 
 void BandUnit::hello(int64_t now)
 {
@@ -498,6 +576,7 @@ void BandUnit::tick(int64_t now)
     if (order_.clock) {
         start_tune(now);
     }
+    pass_on(now);
     // The main board shows a link to our page from this, so it goes out until it has arrived
     const bool tried = said_news_ == news_;
     if (told_news_ != news_ && now - hello_at_ >= (tried ? kHelloEvery : kSoonest) && !flies(band::MSG_HELLO)) {

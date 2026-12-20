@@ -54,6 +54,7 @@ enum Type : uint8_t {
   MSG_INVITE = 0x07,
   MSG_MIDI = 0x10,
   MSG_KEYBOARD = 0x11,
+  MSG_PORT = 0x12,
   MSG_SETTINGS = 0x21,
   MSG_SETTING = 0x22,
   MSG_CHANGED = 0x23,
@@ -157,6 +158,7 @@ enum Ability : uint16_t {
   CAN_MUTE = 8,
   CAN_SOUNDS = 16,    // a setting of kind Choice picks the sound
   CAN_SETTINGS = 32,  // answers SETTINGS
+  CAN_PORT = 64,      // passes on what is played on its own USB port, see Port
 };
 
 enum HelloFlag : uint8_t {
@@ -291,6 +293,20 @@ struct Keyboard {
 };
 size_t encode(const Keyboard &in, uint8_t *out);
 bool decode(const uint8_t *p, size_t len, Keyboard &out);
+
+// PORT, main board to unit: what the unit does with what is played on its own USB port.
+// With 1 and 2 MIDI and KEYBOARD go from the unit to the main board, as they do the other way.
+enum PortUse : uint8_t {
+  PORT_KEEP = 0,  // plays it and keeps it to itself, as without a band. From the start
+  PORT_COPY = 1,  // plays it and sends a copy
+  PORT_SEND = 2,  // sends it and does not play it
+};
+
+struct Port {
+  uint8_t use;  // PortUse
+};
+size_t encode(const Port &in, uint8_t *out);
+bool decode(const uint8_t *p, size_t len, Port &out);  // false for a use it does not know
 
 // Settings ----------------------------------------------------------------------
 
