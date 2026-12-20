@@ -20,6 +20,7 @@ Where things are:
 - Plan of the band: docs/band.md. Messages between the boards: docs/band-protocol.md.
 - Protocol 1 between an ESP32 and the sound module, for both sides: docs/protocol.md.
 - Open and done work: docs/plan.md. How the parts fit: docs/architecture.md.
+- How somebody builds an instrument of their own: docs/make-an-instrument.md. AGENTS.md points coding tools to the right document.
 - Steps for the bench: firmware/README.md under "Flash and first sound". Wiring: hardware/test_module/README.md for the SID, hardware/README.md for the synth.
 
 ## Status (2026-12-20)
@@ -40,9 +41,7 @@ The SID works and the owner uses it:
 - The hotspot answers the test addresses of Android, Apple and Windows as designed (asked with curl). A PC on it with one adapter keeps its internet on another.
 - Chip temperatures come in from both boards: 36 degrees in the module, 45 in the ESP32.
 
-The main board: one clean start, hotspot and radio on, the page answers. No instrument was added yet.
-
-The two boards have never played together, and no radio delay has been measured.
+The band works between two boards: on 2026-12-20 the owner played the SID from a keyboard plugged into the main board, over ESP-NOW. Measured over about 1,000 messages with the boards next to each other: none lost, 1.5 ms on average and 19.6 ms at worst until the radio confirms, 17 ms for the slowest key from USB to the radio. The time from key to sound is not measured.
 
 The synth (AMY): on lane/synth at 93a123d, not on main. 15 sounds of our own and a piano. Passes its PC tests, never ran on a board.
 
@@ -142,7 +141,7 @@ The v0.1 board in `hardware/` is a draft of the sound module: generated and chec
 - 2026-12-20: Little security is wanted for this. Anyone with a main board in range can add an instrument that is free.
 - 2026-12-20: For people who use it a unit is called an instrument, on the pages, in README.md and where docs/band.md explains the idea. The owner did not like "band member". Code, protocol and file names keep unit. Instruments show up by what they are, "SID", "Synth", a second one "SID 2", and can be given a name on the main board's page.
 - 2026-12-20: The order of the band work (owner). First "play this instrument": a keyboard at the main board plays the chosen instrument straight through, with its knob mappings. Second a simple looper for each instrument: record, play back, editing functions, basically one track of the tracker. Third the full tracker: arrangement over all instruments, loading and saving .mid files.
-- 2026-12-20: Proposed, the owner has not answered yet: a song is a standard MIDI file, with what MIDI cannot say (which instrument, sound, patterns) inside it as events that other programs skip.
+- 2026-12-20: Proposed, not decided. It was put to the owner, who has not objected: a song is a standard MIDI file, with what MIDI cannot say (which instrument, sound, patterns) inside it as events that other programs skip.
 - 2026-12-20: Each finished step is flashed to the bench boards as soon as it is reviewed, so that the owner can test it while the next one is being built (owner). The conditions under Gates stay as they are.
 - 2026-12-20: Other people building their own instruments is a main point of the project (owner): an ESP32-S3, framework code that a maker or a coding tool can pick up, and a document that is complete on its own. One use is the MIDI bridge, an instrument without a sound that passes the notes on to other MIDI gear, such as a piano in another room. The framework is split out after the current round, with the synth and the MIDI bridge as its first two users, see docs/plan.md.
 

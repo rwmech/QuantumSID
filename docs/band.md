@@ -2,6 +2,8 @@
 
 Updated 2026-12-20. The plan was approved by the owner that day and is being built. Each part below says whether it exists.
 
+New here? [How the band works](../README.md#how-the-band-works) in the README says which hotspot to join, how a key gets to the sound, and where knobs are set up.
+
 An instrument is called a unit in the code, in file names and in [band-protocol.md](band-protocol.md), which says how the boards talk. Both words mean the same.
 
 ![The main board, the instruments and how they connect](band.png)
@@ -36,14 +38,14 @@ What the firmware on the boards does today is the first version. On the page of 
 
 ![Six activities on the same map](activities.png)
 
-A is what the SID does today. B is built and passes its PC tests, but no two boards have played together yet. C to F need the looper and the tracker, which are being built.
+A and B work with the SID on real boards, B since 2026-12-20. C, E and F come with the looper and the tracker, which are being built. D is planned for after that.
 
 ## The instruments
 
 | Instrument | Sound | State |
 |---|---|---|
-| Main board | none. Picks the instrument, has the knobs and the clock, runs the hotspot. Later loops, taking over and the tracker | First version, starts on a real board |
-| SID | SID emulation, with tunes, sounds and filter. Tunes stay a feature of this one only | Works on real boards by itself. Its band mode is tested on a PC only |
+| Main board | none. Picks the instrument, has the knobs and the clock, runs the hotspot. Later loops, taking over and the tracker | First version, plays the SID on real boards |
+| SID | SID emulation, with tunes, sounds and filter. Tunes stay a feature of this one only | Works on real boards, by itself and in the band |
 | Synth | DX7 style FM, analog style sounds and a piano, with the AMY engine (MIT). Wanted: full control of the sound on its page | 15 sounds of our own and the piano pass their PC tests. Never ran on a board, has no radio and no page yet |
 | MIDI bridge | none. Passes the notes on to other MIDI gear, and receives what is played there | Being built |
 | Drums | WAV player with a drum kit, one sound for each key or pad | Not started |
@@ -69,7 +71,7 @@ The SID has an RP2350 for its sound. The others need none: their ESP32-S3 makes 
 - The main board sends the time again and again, since the clocks of two boards drift apart.
 - Each instrument has a timing offset in milliseconds, set by ear against a click. Loops start that much early. It cannot help live playing, or a delay that changes from one note to the next. It is in the protocol, but not in the firmware yet.
 
-The radio heals itself. All of this is built and passes its PC tests, with a made-up radio that loses, repeats and delays messages:
+The radio heals itself. All of this is built and passes its PC tests, with a made-up radio that loses, repeats and delays messages. Nobody has tried it on purpose with real boards yet:
 
 - Each note message also says which keys are down, so the next one repairs a lost one. While a key is held that comes every 50 ms.
 - The start of a note that got lost is not sent later, because late is worse than never.
@@ -84,7 +86,7 @@ The radio heals itself. All of this is built and passes its PC tests, with a mad
 - Knobs on the main board act on the instrument that is chosen, with the map that instrument has for that keyboard. Some can be fixed to one instrument or to the main board. No mode to switch.
 - The SID tells the main board 253 settings: volume, voices of the tune, chip and the whole sound editor.
 
-All of this is built and passes its PC tests (2026-12-20). It has not been tried on a board.
+All of this is built and passes its PC tests (2026-12-20). The switches for the voices and the 253 settings have not been tried on a board.
 
 ## Looper and tracker
 
@@ -115,10 +117,12 @@ How loops are to work:
 
 ## To measure
 
-None of this has been measured yet:
+Measured 2026-12-20 with the main board and the SID next to each other, about 1,000 messages: none lost, 1.5 ms on average and 19.6 ms at worst until the radio confirms. The slowest key took 17 ms from USB to the radio.
+
+Not measured yet:
 
 - Time from a key on the main board to the sound of an instrument, average and worst, with the web page in use.
-- How many messages get lost in a room, and at the distance of a stage.
+- How many messages get lost across a room, through a wall and at the distance of a stage.
 - How far two loops are apart after 10 minutes.
 - Can an ESP32-S3 make SID sound alone, and how many SIDs? If not, the SID keeps its RP2350.
 - How many SIDs the RP2350 manages at 150 and 300 MHz.

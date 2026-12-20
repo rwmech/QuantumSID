@@ -127,7 +127,7 @@ Shared by both:
 
 ## The main board of a band
 
-A second ESP32-S3 with a firmware of its own, built from the same project with `pio run -e mainboard`. No picture yet. It plays the instruments by radio and has no sound module. It starts on a real board and its page answers. It has played an instrument on a PC only (2026-12-20).
+A second ESP32-S3 with a firmware of its own, built from the same project with `pio run -e mainboard`. No picture yet. It plays the instruments by radio and has no sound module. It has played the SID on real boards (2026-12-20).
 
 - From `host/esp32-web/main/` it takes Wi-Fi, web server, USB keyboard, settings, updates, light and the radio. Its own part is in `host/esp32-web/main_board/` and its page in `host/esp32-web/web_main/`.
 - Core 1 reads the keyboard, decides which unit gets a key and gives it to the radio. Core 0 runs the Wi-Fi and the page, as on the SID unit.

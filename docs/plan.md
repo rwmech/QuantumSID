@@ -6,11 +6,11 @@ Applies to versions: before the first release. Updated 2026-12-20. Open work fir
 
 Set by the owner 2026-12-20. Each step is usable before the next one starts.
 
-- First: play this instrument. A keyboard at the main board plays the chosen instrument straight through, with its knob mappings. Built, passes its PC tests, not tried between two boards.
+- First: play this instrument. A keyboard at the main board plays the chosen instrument straight through, with its knob mappings. Works with the SID on real boards since 2026-12-20. Knob mappings and settings from there are still to be tried.
 - Second: a simple looper for each instrument. Record, play back, and edit. It is basically one track of the tracker.
 - Third: the full tracker. Arrange music across all instruments, load and save .mid files.
 
-Proposed, the owner has not answered yet: a song is a standard MIDI file. What MIDI cannot say, such as which instrument, sound and pattern, is inside it as events that other programs skip.
+Proposed and put to the owner, who has not objected: a song is a standard MIDI file. What MIDI cannot say, such as which instrument, sound and pattern, is inside it as events that other programs skip.
 
 ## Being built now
 
@@ -26,14 +26,14 @@ Proposed, the owner has not answered yet: a song is a standard MIDI file. What M
 - On the main board's network each SID answers to a name of its own.
 - About 30 KB less internal memory in fixed use on the ESP32-S3 of the SID.
 
-## Next: the two boards together
+## Next: the rest of the test with two boards
 
-Both run on the bench, but they have never played together. Everything about the band so far was tested on a PC.
+On 2026-12-20 the owner played the SID from a keyboard at the main board, over ESP-NOW. Firmware: 7fece48 on the main board, e5c5b7e on the ESP32 of the SID. About 1,000 messages with the boards next to each other: none lost, 1.5 ms on average and 19.6 ms at worst until the radio confirms, 17 ms for the slowest key from USB to the radio. Still to do:
 
-- Add the SID from the main board, play it, take it away, switch either board off and on.
+- Take the SID out of the band and add it again, and switch either board off and on while a key is held.
 - Measure the time from a key on the main board to the sound, average and worst, with the page open and with a tune uploading.
-- Count lost messages in one room, through a wall and at the distance of a stage.
-- Find the slowest key on the main board with the page open, and how many devices its hotspot takes.
+- Count lost messages across a room, through a wall and at the distance of a stage.
+- Find out how many devices the hotspot of the main board takes.
 - Let the home Wi-Fi drop and come back while the band plays.
 
 ## Next: the rest of the bring-up of the SID
@@ -114,7 +114,7 @@ On real boards:
 - The length of every tune, worked out on the board in the background (2026-12-20).
 - Sounds page: a list with search, filters and one line for each sound, a demo of each, live scopes, help texts, 112 factory sounds. The Stats tab reads both boards.
 - The light on the ESP32 board, with a brightness from 0 to 100.
-- First version of the main board and of band mode on the SID: both start on their boards. The rest of it passes its PC tests only.
+- First version of the main board and of band mode on the SID: a keyboard at the main board plays the SID by radio (2026-12-20).
 
 Spec of the MIDI mapping (asked for by the owner 2026-12-19), for whoever changes it:
 

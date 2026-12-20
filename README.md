@@ -1,8 +1,8 @@
 # QuantumSID
 
-Small instruments that are to play together as a band. Each one is a low-cost board with its own sound, speaker and web page, and works alone. A main board with one USB MIDI keyboard plays them all by radio. Firmware and hardware are open source.
+Small instruments that play together as a band. Each one is a low-cost board with its own sound, speaker and web page, and works alone. A main board with one USB MIDI keyboard plays them all by radio. Firmware and hardware are open source.
 
-The first instrument is the SID, the sound of the Commodore 64 in software. It plays .sid tunes and turns a MIDI keyboard into a SID synth. It works today. The band around it is being built.
+The first instrument is the SID, the sound of the Commodore 64 in software. It plays .sid tunes and turns a MIDI keyboard into a SID synth. It works today, alone and played from the main board. The rest of the band is being built.
 
 Want to add an instrument of your own? [Make an instrument](docs/make-an-instrument.md) says how, for you and for the coding tool you use.
 
@@ -15,16 +15,39 @@ State of 2026-12-20:
 | Part | What it is | State |
 |---|---|---|
 | SID | C64 tunes and a synth with 112 sounds, on an RP2350-Zero and an ESP32-S3 | Works on real boards: tunes, web page, MIDI keyboard |
-| Main board | ESP32-S3 without a sound of its own. Keyboard, knobs and clock for the whole band | First version. It starts on a real board and its page answers. It has played a SID only in tests on a PC |
+| Main board | ESP32-S3 without a sound of its own. Keyboard, knobs and clock for the whole band | First version. It has played a SID by radio on real boards |
 | Synth | FM, analog and piano sounds on one ESP32-S3, with the [AMY](https://github.com/shorepine/amy) engine | Passes its tests on a PC, has never run on a board. The code is not in this branch yet |
 | MIDI bridge | An ESP32-S3 without a sound. It is to pass the notes of the band on to other gear, such as a digital piano in another room | Being built |
-| Looper, tracker, drums and samples, line out | | Planned |
+| Looper, tracker, drums and samples, line out | | Not there yet |
 
-So the SID is the one to build now, and the band is for those who want to try unfinished things. How long a key takes by radio has not been measured yet. You would be among the first, so expect to find faults.
+So the SID is the one to build first, and the main board is worth a try. The band is new, so expect to find faults.
+
+## How the band works
+
+- Join the hotspot of the main board. It is named `QuantumBand-` and four characters and has no password. Its page is at `http://192.168.4.1`.
+- There is one hotspot in a band, that of the main board. The instruments are guests on it, like your phone, and switch their own off. So from there you reach the page of every instrument too, with Open its page.
+- Web pages and updates go over this Wi-Fi. Notes, knobs and the beat go directly from board to board by ESP-NOW, a quick radio for short messages. Both share one antenna and one channel.
+
+![A key goes from the keyboard to the main board, by radio to the SID, by wire to its sound chip and then to the speaker. Web pages take the Wi-Fi beside it.](docs/key-path.png)
+
+- A key goes over USB into the main board, which sends it by radio to the instrument you picked. The instrument plays it with its own sound. On the SID, the ESP32 hands the note by wire to the RP2350, which makes the sound.
+- Knobs have two places. On the page of an instrument you set what belongs to that instrument, such as its filter, and the knob does that whenever you play it. On the main board, under Knobs, you set what a knob always does, whichever instrument you play.
+
+On 2026-12-20 a keyboard at the main board played the SID this way for the first time. With the boards next to each other none of about 1,000 messages got lost. The radio took 1.5 ms on average and 19.6 ms at worst until it was confirmed. The slowest key took 17 ms from USB to the radio. The time from a key to the sound is not measured yet.
+
+Adding an instrument:
+
+- Today: on the page of the instrument, under Settings, choose In a band, look for main boards and pick yours. Then press Add to the band on the page of the main board.
+- Being built: power the instrument up and open the Live page of the main board. It finds the instrument by itself, or at once with Scan now. Press Add to the band, and that is all.
+- The instrument then comes back by itself after every power-up. Switch off Always connect this instrument on its card, and it stays only until either board is switched off or restarts. Remove from the band makes it play by itself again. Both are being built too.
+
+Someone else can play an instrument directly while it is in the band. It also works alone, with its own keyboard, page and hotspot.
+
+The whole plan, with pictures: [docs/band.md](docs/band.md).
 
 ![The web page of the SID: three voices on scopes, the filter curve, a list of tunes and the player keys](docs/web-player.png)
 
-The web page of the SID, running against a stand-in for the boards on a PC. All tunes, authors and groups in the picture are made up.
+The web page of the SID, running against a stand-in for the boards on a PC. All tunes, authors and groups in the picture are made up. The page has changed a little since.
 
 ## Build the SID
 
@@ -60,25 +83,6 @@ To try the main board you need a second ESP32-S3 N16R8 and nothing else: [main b
 
 The sound module behind it, the RP2350-Zero with the amp, also works without the ESP32. Any board with a serial port can drive it: play, pause, stop, volume, notes, sounds, and raw SID register writes like a C64 POKE. All commands are in [docs/protocol.md](docs/protocol.md). It has a demo tune and a test console over USB.
 
-## How the band works
-
-An instrument joins like this. It is being built right now:
-
-- Power it up and open the Live page of the main board. The page looks for instruments by itself, and Scan now looks at once.
-- Press Add to the band. There is no password and nothing to set on the instrument.
-- It comes back by itself after every power-up. Switch off Always connect this instrument on its card, and it stays only until it or the main board is switched off or restarts.
-- Remove from the band makes it play by itself again.
-
-The firmware in this repository still has the first version: you choose the band on the page of the instrument, then add it on the page of the main board.
-
-What happens then:
-
-- You pick an instrument on the main board, and your keyboard and knobs play that one.
-- Someone else can play an instrument directly while it is in the band.
-- An instrument also works alone, with its own keyboard and page.
-
-The whole plan, with pictures: [docs/band.md](docs/band.md).
-
 ## Before you put it on your network
 
 - Anyone on your network can open the web pages and install new firmware through them. There is no login and no password. Do not forward them to the internet.
@@ -111,7 +115,7 @@ A circuit board of its own comes later. `hardware/` holds a v0.1 draft of the so
 - [tests/](tests/README.md) PC tests for `engine/` and `common/`.
 - [hardware/](hardware/README.md) wiring and the draft board. Licensed CERN-OHL-S-2.0.
 - [third_party/resid16/](third_party/resid16/README.md) the imported SID emulation.
-- `docs/` the [band](docs/band.md), how its boards [talk](docs/band-protocol.md), the [protocol](docs/protocol.md) of the SID module, [plan](docs/plan.md) and [architecture](docs/architecture.md).
+- `docs/` the [band](docs/band.md), how to [make an instrument](docs/make-an-instrument.md), how its boards [talk](docs/band-protocol.md), the [protocol](docs/protocol.md) of the SID module, [plan](docs/plan.md) and [architecture](docs/architecture.md).
 
 ## Licensing
 
