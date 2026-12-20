@@ -364,7 +364,9 @@ How the lengths are worked out:
 | `main/portal.cpp` | what makes the page open by itself on the hotspot |
 | `main/settings.cpp` | settings that survive a restart |
 | `main/band_radio.cpp`, `main/band_outbox.h` | ESP-NOW for the band: the queue from the Wi-Fi task, and one message in the air at a time |
-| `main/unit.cpp` | this board as a unit of a band: its task, the radio, and what it knows of the main board |
+| `main/unit.cpp` | this board as a unit of a band: its task, the radio, and what it knows of the main board. The same for every kind of instrument |
+| `main/instrument.h` | what an instrument has to bring along for `unit.cpp` |
+| `main/sid_unit.cpp` | the same for the SID: its keys, sounds, settings and tunes |
 | `main/offers.cpp` | the settings that a main board can see and move |
 | `main/band_unit.cpp` | what a unit answers and tells by itself, for any kind of unit |
 | `main/band_net.h` | which network a unit is on: the main board's, or its own |
