@@ -1,0 +1,656 @@
+/*
+ * stage.cpp
+ * Description: runs the band on the main board: the radio, the keyboard, the light and what is stored
+ * Status: complete for live playing, not yet run on hardware
+ * Required: stage.h
+ *
+ * Every call of the Conductor holds g_lock. What it sends goes into Outgoing first, because only
+ * the task that owns the radio may give it something to send.
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include "stage.h"
+
+#include <string.h>
+
+#include <algorithm>
+#include <atomic>
+#include <new>
+
+#include "app.h"
+#include "band_json.h"
+#include "band_radio.h"
+#include "board.h"
+#include "conductor.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_random.h"
+#include "esp_timer.h"
+#include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+#include "midi.h"
+#include "nvs.h"
+#include "shelf.h"
+#include "status_light.h"
+#include "usb_midi.h"
+#include "util.h"
+#include "wifi.h"
+
+namespace stage {
+namespace {
+
+const char *TAG = "stage";
+constexpr uint32_t kTickMs = 10;
+constexpr int64_t kQuietUs = 2000000;  // a change is stored once there was no other for this long
+constexpr int64_t kGlowUs = 220000;    // how long a note is seen on the light
+constexpr uint32_t kKnobsMagic = 0x31424e4b;
+
+Lock g_lock;
+QueueHandle_t g_monitor = nullptr;
+std::atomic<int> g_slowest{0};
+std::atomic<bool> g_in_use{false};
+std::atomic<int64_t> g_lit_at{0};
+std::atomic<uint8_t> g_lit_kind{0};
+
+// What waits for the task of the radio
+class Outgoing : public Conductor::Radio {
+public:
+    static constexpr int kRoom = 40;  // as many as band_radio keeps
+    struct Item {
+        uint8_t to[6];
+        bool to_all;
+        uint8_t len;
+        int64_t key_at;  // a key that came in then is in here, or 0
+        uint8_t frame[band::kMaxFrame];
+    };
+
+    bool send(const uint8_t to[6], const uint8_t *frame, size_t len) override { return add(to, frame, len); }
+    void send_all(const uint8_t *frame, size_t len) override { add(nullptr, frame, len); }
+    bool take(Item &out)
+    {
+        if (!count_) {
+            return false;
+        }
+        out = item_[first_];
+        first_ = (first_ + 1) % kRoom;
+        count_--;
+        return true;
+    }
+    int64_t key_at = 0;  // the key that is being worked on
+
+private:
+    bool add(const uint8_t *to, const uint8_t *frame, size_t len)
+    {
+        if (count_ == kRoom || len == 0 || len > band::kMaxFrame) {
+            return false;
+        }
+        Item &i = item_[(first_ + count_++) % kRoom];
+        i.to_all = !to;
+        if (to) {
+            memcpy(i.to, to, sizeof i.to);
+        }
+        i.len = static_cast<uint8_t>(len);
+        i.key_at = key_at;
+        memcpy(i.frame, frame, len);
+        return true;
+    }
+    Item item_[kRoom];
+    int first_ = 0, count_ = 0;
+};
+
+Outgoing *g_out = nullptr;
+Conductor *g_band = nullptr;  // none of these three goes away again
+band_json::Book g_book;
+uint32_t g_id = 0;  // of the band
+
+// For the web server's task. Text is made from copies, so that no key waits for it
+struct Copies {
+    Conductor::View view;
+    knobs::Knobs knobs;
+    Conductor::Row row[Conductor::kMostRows];
+};
+Copies *g_copy = nullptr;
+
+// In the internal memory if `fast`, because a key passes through it
+template <typename T, typename... Args>
+T *make(bool fast, Args &&...args)
+{
+    void *room = heap_caps_calloc(1, sizeof(T), fast ? MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT : MALLOC_CAP_SPIRAM);
+    if (!room) {
+        ESP_LOGE(TAG, "no memory for %u bytes", unsigned(sizeof(T)));
+        abort();
+    }
+    return new (room) T(static_cast<Args &&>(args)...);
+}
+
+int64_t now_us() { return esp_timer_get_time(); }
+
+// Called with the lock, after everything that may have changed something for the page
+void tell_page()
+{
+    static uint32_t seen = 0;
+    if (g_band->news() != seen) {
+        seen = g_band->news();
+        app::changed();
+    }
+    if (g_book.follow(g_band->knobs(), now_us())) {
+        app::changed();
+    }
+}
+
+// Runs f with the band, from any task but the one of the radio
+template <typename F>
+auto with_band(F f)
+{
+    struct Wake {
+        ~Wake() { band_radio::wake(); }  // after the lock is open again
+    } wake;
+    Guard g(g_lock);
+    const auto result = f(*g_band);
+    tell_page();
+    return result;
+}
+
+// The light ------------------------------------------------------------------------------------
+
+// A note shows in the colour of its unit and fades. Blue is idle, so a synth is brighter blue.
+void glow(int64_t now)
+{
+    static bool dark = true;
+    const int64_t age = now - g_lit_at;
+    const int level = g_lit_at && age < kGlowUs ? static_cast<int>(255 * (kGlowUs - std::max<int64_t>(age, 0)) / kGlowUs) : 0;
+    if (!level && dark) {
+        return;
+    }
+    dark = !level;
+    const uint8_t l = static_cast<uint8_t>(level);
+    switch (g_lit_kind) {
+    case band::UNIT_SID: status_light::levels(0, 0, l); break;
+    case band::UNIT_SAMPLER: status_light::levels(l, 0, 0); break;
+    case band::UNIT_SYNTH: status_light::levels(0, l, 0); break;
+    default: status_light::levels(l, l, 0); break;
+    }
+}
+
+void show_beat(const Conductor::Shown &s)
+{
+    static bool was = false;
+    static uint32_t last = 0;
+    if (s.running && s.started && (!was || s.beat != last)) {
+        status_light::beat(s.beat % s.beats == 0);
+    }
+    was = s.running && s.started;
+    last = s.beat;
+}
+
+// The task of the radio ----------------------------------------------------------------------------
+
+// The clock of the hotspot is the one all units share. Read in between two looks at our own timer,
+// because a task that gets in the way there would put every beat in the wrong place.
+void share_clock()
+{
+    const int64_t before = now_us();
+    const uint64_t shared = band_radio::clock();
+    const int64_t after = now_us();
+    if (shared && after - before < 100) {
+        g_band->shared_clock(static_cast<int64_t>(shared) - (before + after) / 2);
+    }
+}
+
+void flush()
+{
+    static Outgoing::Item i;
+    for (;;) {
+        {
+            Guard g(g_lock);
+            if (!g_out->take(i)) {
+                return;
+            }
+        }
+        if (i.to_all) {
+            band_radio::send_all(i.frame, i.len);
+        } else if (!band_radio::send(i.to, i.frame, i.len)) {
+            Guard g(g_lock);
+            g_band->sent(i.to, false, now_us());
+        } else if (i.key_at) {
+            g_slowest = std::max(g_slowest.load(), static_cast<int>(std::min<int64_t>(now_us() - i.key_at, 1000000)));
+        }
+    }
+}
+
+void run(void *)
+{
+    static band_radio::Event e;
+    bool up = false;
+    int64_t tick_at = 0, slow_at = 0;
+    for (;;) {
+        int64_t now = now_us();
+        if (!up && wifi::hotspot_run()) {
+            up = band_radio::start(band_radio::Role::Main);
+            if (!up) {
+                status_light::error(2000);
+                vTaskDelay(pdMS_TO_TICKS(1000));
+                continue;
+            }
+            ESP_LOGI(TAG, "the radio is on");
+        }
+        const bool came = band_radio::next(e, kTickMs);
+        now = now_us();
+        Conductor::Shown shown = {};
+        bool ticked = false;
+        {
+            Guard g(g_lock);
+            if (came && e.kind == band_radio::Event::Frame) {
+                g_band->received(e.peer, e.data, e.len, e.at);
+            } else if (came) {
+                g_band->sent(e.peer, e.arrived, e.at);
+            }
+            if (now >= tick_at) {
+                tick_at = now + kTickMs * 1000;
+                if (now >= slow_at) {
+                    slow_at = now + 250000;
+                    share_clock();
+                    uint8_t channel;
+                    wifi_second_chan_t second;
+                    if (esp_wifi_get_channel(&channel, &second) == ESP_OK) {
+                        g_band->channel(channel);  // the home network may have moved it
+                    }
+                    g_in_use = g_band->anybody_here();
+                }
+                g_band->tick(now);
+                shown = g_band->shown(now);
+                ticked = true;
+            }
+            tell_page();
+        }
+        flush();
+        if (ticked) {
+            show_beat(shown);
+            glow(now);
+        }
+    }
+}
+
+// What is stored -------------------------------------------------------------------------------------
+
+struct Stored {  // the knobs of one keyboard
+    uint32_t magic;
+    uint32_t id;
+    char name[band::kKeyboardNameSize];
+    uint32_t count;
+    knobs::Knob knob[knobs::kMaxKnobs];
+};
+
+Shelf g_shelf;
+uint32_t g_knobs_of = 0;  // whose knobs are in use, 0 for nobody's
+char g_knobs_name[band::kKeyboardNameSize] = "";
+band::Keyboard g_keyboard = {};
+uint32_t g_kept = 0;         // Conductor::changes() as stored
+uint32_t g_seen = 0;         // and as of the last look
+uint32_t g_serial_seen = 0;  // of the knobs
+int64_t g_changed_at = 0;
+
+void place_key(int place, char (&key)[8]) { snprintf(key, sizeof key, "knobs%d", place); }
+
+bool store(const char *key, const void *data, size_t len)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open("band", NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        err = nvs_set_blob(h, key, data, len);
+        err = err == ESP_OK ? nvs_commit(h) : err;
+        nvs_close(h);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "could not store %s: %s", key, esp_err_to_name(err));
+    }
+    return err == ESP_OK;
+}
+
+// True if it was there with just this length, or with `least` to `len` bytes
+bool fetch(const char *key, void *to, size_t least, size_t len)
+{
+    nvs_handle_t h;
+    if (nvs_open("band", NVS_READONLY, &h) != ESP_OK) {
+        return false;
+    }
+    size_t size = 0;
+    const bool ok = nvs_get_blob(h, key, nullptr, &size) == ESP_OK && size >= least && size <= len &&
+                    nvs_get_blob(h, key, to, &size) == ESP_OK;
+    nvs_close(h);
+    return ok;
+}
+
+void save_band()
+{
+    static Conductor::Kept kept;
+    uint32_t as_of;
+    {
+        Guard g(g_lock);
+        as_of = g_band->changes();
+        if (as_of == g_kept) {
+            return;
+        }
+        kept = {};
+        g_band->keep(kept);
+    }
+    if (store("kept", &kept, sizeof kept)) {
+        g_kept = as_of;
+    }
+}
+
+Stored *workroom()
+{
+    static Stored *const room = make<Stored>(false);
+    return room;
+}
+
+void save_knobs()
+{
+    Stored &s = *workroom();
+    {
+        Guard g(g_lock);
+        if (!g_book.dirty || !g_knobs_of) {
+            return;  // without a keyboard nobody has mapped any
+        }
+        g_book.dirty = false;
+        const knobs::Knobs &k = g_band->knobs();
+        s.magic = kKnobsMagic;
+        s.id = g_knobs_of;
+        s.count = k.count();
+        for (int i = 0; i < k.count(); i++) {
+            s.knob[i] = k.at(i);
+        }
+    }
+    memcpy(s.name, g_knobs_name, sizeof s.name);
+    char key[8];
+    const bool known = g_shelf.find(g_knobs_of) >= 0;
+    place_key(g_shelf.take(g_knobs_of), key);
+    const bool ok = store(key, &s, offsetof(Stored, knob) + s.count * sizeof s.knob[0]);
+    if (!ok || (!known && !store("shelf", &g_shelf, sizeof g_shelf))) {
+        Guard g(g_lock);
+        g_book.dirty = true;
+    }
+}
+
+// The knobs of that keyboard, none if it was never here
+void load_knobs(uint32_t id)
+{
+    Stored &s = *workroom();
+    int count = 0;
+    const int place = g_shelf.find(id);
+    if (place >= 0) {
+        char key[8];
+        place_key(place, key);
+        if (fetch(key, &s, offsetof(Stored, knob), sizeof s) && s.magic == kKnobsMagic && s.id == id &&
+            s.count <= static_cast<uint32_t>(knobs::kMaxKnobs)) {
+            count = static_cast<int>(s.count);
+        }
+    }
+    Guard g(g_lock);
+    g_band->knobs().load(s.knob, count);
+    g_book.changed();
+    g_book.dirty = false;
+    g_knobs_of = id;
+}
+
+void follow_keyboard()
+{
+    const usb_midi::Info u = usb_midi::info();
+    band::Keyboard k = {};
+    k.plugged = u.state == usb_midi::State::Ready || u.state == usb_midi::State::Retrying;
+    if (k.plugged) {
+        k.vendor = u.vid;
+        k.product = u.pid;
+        strlcpy(k.name, u.name, sizeof k.name);
+    }
+    if (memcmp(&k, &g_keyboard, sizeof k) == 0) {
+        return;
+    }
+    g_keyboard = k;
+    if (k.plugged) {
+        const uint32_t id = Shelf::id_of(k.vendor, k.product, k.name);
+        if (id != g_knobs_of) {
+            save_knobs();
+            load_knobs(id);
+            memcpy(g_knobs_name, k.name, sizeof g_knobs_name);
+        }
+        if (g_shelf.newest() != id && g_shelf.find(id) >= 0) {
+            g_shelf.take(id);
+            store("shelf", &g_shelf, sizeof g_shelf);
+        }
+    }
+    with_band([&](Conductor &c) {
+        c.keyboard(k, now_us());
+        return 0;
+    });
+    app::changed();
+}
+
+uint32_t fresh_number()
+{
+    uint32_t n = 0;
+    while (n == 0) {
+        n = esp_random();
+    }
+    return n;
+}
+
+}  // namespace
+
+void start()
+{
+    g_monitor = xQueueCreate(64, sizeof(midi::Event));
+    g_copy = make<Copies>(false);
+    g_out = make<Outgoing>(false);
+    g_band = make<Conductor>(true, *g_out, *make<Conductor::Rows>(false));
+
+    if (!fetch("id", &g_id, sizeof g_id, sizeof g_id) || g_id == band::kNoBand) {
+        g_id = fresh_number();
+        store("id", &g_id, sizeof g_id);
+    }
+    const std::string name = wifi::hotspot_name();
+    g_band->begin(g_id, fresh_number(), name.c_str(), name.c_str(), 0);  // the channel follows before the first HERE
+    static Conductor::Kept kept;
+    if (fetch("kept", &kept, sizeof kept, sizeof kept)) {
+        g_band->restore(kept);
+    }
+    g_kept = g_seen = g_band->changes();
+    if (!fetch("shelf", &g_shelf, sizeof g_shelf, sizeof g_shelf) || !g_shelf.good()) {
+        g_shelf = Shelf();
+    }
+    if (g_shelf.newest()) {  // to look at and change on the page until a keyboard is plugged in
+        load_knobs(g_shelf.newest());
+        memcpy(g_knobs_name, workroom()->name, sizeof g_knobs_name);
+        g_knobs_name[sizeof g_knobs_name - 1] = 0;
+    }
+    g_serial_seen = g_book.serial;
+    if (xTaskCreatePinnedToCore(run, "radio", 6144, nullptr, kPrioLinkRx, nullptr, kCoreMidi) != pdPASS) {
+        ESP_LOGE(TAG, "the task of the radio did not start");
+        status_light::error(UINT32_MAX);
+    }
+}
+
+void tick()
+{
+    follow_keyboard();
+    const int64_t now = now_us();
+    uint32_t changes, serial;
+    {
+        Guard g(g_lock);
+        changes = g_band->changes();
+        serial = g_book.serial;
+    }
+    if (changes != g_seen || serial != g_serial_seen) {
+        g_seen = changes;
+        g_serial_seen = serial;
+        g_changed_at = now;
+    }
+    if (g_changed_at && now - g_changed_at > kQuietUs) {
+        g_changed_at = 0;
+        save_at_once();
+    }
+}
+
+void save_at_once()
+{
+    save_band();
+    save_knobs();
+}
+
+bool in_use() { return g_in_use; }
+
+// For the page -----------------------------------------------------------------------------------------
+
+void state_json(Json &j)
+{
+    static band_json::Book book;
+    {
+        Guard g(g_lock);
+        g_band->view(g_copy->view, now_us());
+        g_copy->knobs = g_band->knobs();
+        book = g_book;
+    }
+    const wifi::Address a = wifi::hotspot_address();
+    band_json::band(j, "band", g_copy->view, a.ip, a.mask);
+    band_json::clock(j, "clock", g_copy->view);
+    band_json::knobs_state(j, "midi", g_copy->knobs, book);
+}
+
+void knobs_json(Json &j)
+{
+    uint32_t serial;
+    {
+        Guard g(g_lock);
+        g_copy->knobs = g_band->knobs();
+        serial = g_book.serial;
+    }
+    band_json::knob_list(j, g_copy->knobs, serial);
+}
+
+void targets_json(Json &j) { band_json::targets(j); }
+
+bool unit_json(Json &j, int place)
+{
+    int count = 0;
+    uint32_t list = 0;
+    {
+        Guard g(g_lock);
+        const Conductor::Row *const rows = g_band->settings(place, count, list);
+        if (!rows) {
+            return false;
+        }
+        std::copy(rows, rows + count, g_copy->row);
+    }
+    band_json::settings(j, g_copy->row, count, list);
+    return true;
+}
+
+void radio_json(Json &j)
+{
+    Conductor::Figures f[Conductor::kPlaces];
+    int count;
+    uint32_t bad;
+    {
+        Guard g(g_lock);
+        count = g_band->figures(f);
+        bad = g_band->bad_frames();
+    }
+    j.num("bad", bad);
+    band_json::radio(j, "units", f, count);
+}
+
+int slowest_key_us() { return g_slowest; }
+
+uint8_t take_notes()
+{
+    Guard g(g_lock);
+    return g_band->take_notes();
+}
+
+const char *change_band(const cJSON *body)
+{
+    return with_band([&](Conductor &c) { return band_json::change_band(c, body, now_us()); });
+}
+
+const char *change_clock(const cJSON *body)
+{
+    const char *problem = with_band([&](Conductor &c) { return band_json::change_clock(c, body, now_us()); });
+    app::changed();
+    return problem;
+}
+
+const char *change_knobs(const cJSON *body, int page)
+{
+    const char *problem = with_band([&](Conductor &c) { return band_json::change_knobs(c, g_book, body, page, now_us()); });
+    app::changed();
+    return problem;
+}
+
+}  // namespace stage
+
+// What the keyboard and the web server ask for ------------------------------------------------------------
+
+namespace midi {
+
+using namespace stage;
+
+void input(int who, const uint8_t *msg, int len, int64_t t0)
+{
+    const uint8_t status = len > 0 ? msg[0] : 0;
+    if (who != kKeyboard || status < 0x80 || status >= 0xf0) {
+        return;  // the page has no keys here
+    }
+    const bool note = (status & 0xf0) == 0x90 && len > 2 && (msg[2] & 127);
+    int kind = -1;
+    with_band([&](Conductor &c) {
+        g_out->key_at = t0;
+        c.key(msg, static_cast<size_t>(len), now_us());
+        g_out->key_at = 0;
+        kind = c.chosen_here() ? c.chosen_kind() : -1;
+        return 0;
+    });
+    if (note && kind >= 0) {
+        g_lit_kind = static_cast<uint8_t>(kind);
+        g_lit_at = now_us();
+    } else if (note) {
+        status_light::note();  // it came in, but there is nobody to play it
+    }
+    const Event e = {0, status, static_cast<uint8_t>(len > 1 ? msg[1] & 127 : 0), static_cast<uint8_t>(len > 2 ? msg[2] & 127 : 0)};
+    xQueueSend(g_monitor, &e, 0);  // a full monitor loses lines, never notes
+}
+
+void release(int who)
+{
+    const bool ended = with_band([&](Conductor &c) {
+        if (who == kKeyboard) {
+            c.let_go(now_us());
+        }
+        return g_book.gone(c.knobs(), who == kKeyboard ? kNobody : who);
+    });
+    if (ended) {
+        app::changed();
+    }
+}
+
+void stalled()
+{
+    with_band([](Conductor &c) {
+        c.let_go(now_us());
+        return 0;
+    });
+}
+
+size_t drain(Event *out, size_t max)
+{
+    size_t n = 0;
+    while (n < max && xQueueReceive(g_monitor, &out[n], 0) == pdTRUE) {
+        n++;
+    }
+    return n;
+}
+
+}  // namespace midi

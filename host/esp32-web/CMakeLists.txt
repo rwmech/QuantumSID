@@ -8,4 +8,10 @@
 cmake_minimum_required(VERSION 3.16)
 set(PROJECT_VER "0.1.0")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-project(quantumsid-web)
+# A board only takes an update with its own name in it, see check_image() in main/web.cpp
+if(QSID_MAIN_BOARD)
+    list(APPEND SDKCONFIG_DEFAULTS "sdkconfig.defaults" "main_board/sdkconfig.defaults")
+    project(quantumsid-main)
+else()
+    project(quantumsid-web)
+endif()

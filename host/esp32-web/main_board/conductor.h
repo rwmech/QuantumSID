@@ -23,7 +23,7 @@
 class Conductor : private knobs::Out {
 public:
     static constexpr int kPlaces = band::kMaxUnits;
-    static constexpr int kMostRows = 256;  // settings of one unit that are kept
+    static constexpr int kMostRows = 512;  // settings of one unit that are kept. The SID unit has about 255
     static constexpr int kMostFound = 4;   // units nearby that are not in the band
     static constexpr int kMostChanged = 128;  // values in one View, see there
 
@@ -36,7 +36,8 @@ public:
         virtual void send_all(const uint8_t *frame, size_t len) = 0;
     };
 
-    // A setting of a unit. They need a lot of room, so whoever owns the Conductor finds it.
+    // A setting of a unit. They need a lot of room, so whoever owns the Conductor finds it. That is
+    // slow memory on the board, so nothing that happens often goes through all of them.
     struct Row {
         uint16_t number;
         uint8_t kind;  // band::SettingKind
@@ -46,7 +47,7 @@ public:
         uint16_t told;       // by the unit, while ours is still on its way
         int64_t held_until;  // it is, up to then
         int64_t changed_at;
-        bool has_told, dirty, flying;
+        bool has_told, dirty;
         uint8_t presses;
         char name[band::kSettingNameSize];
     };
@@ -116,6 +117,14 @@ public:
         uint32_t delay_us, worst_us;
     };
 
+    // For the light on the board
+    struct Shown {
+        bool running, started;  // started: beat 0 has been
+        uint32_t beat;
+        int beats;  // in a bar
+    };
+    Shown shown(int64_t now) const;
+
     enum class Result : uint8_t { Ok, NoUnit, Gone, Full, Refused };
 
     Conductor(Radio &radio, Rows &rows) : radio_(radio), rows_(rows), unit_(), found_() {}
@@ -126,6 +135,7 @@ public:
     void restore(const Kept &kept);
     void keep(Kept &out) const;
     uint32_t changes() const { return changes_; }  // goes up when keep() has something new
+    uint32_t news() const { return news_; }        // the same for view(), so that the page hears of it at once
 
     // From the radio task
     void received(const uint8_t from[6], const uint8_t *frame, size_t len, int64_t now);
@@ -161,6 +171,8 @@ public:
     uint8_t take_notes();  // a bit for each place that has started a note since
     bool keys_held() const;
     int chosen() const { return chosen_; }
+    bool chosen_here() const { return chosen_ && unit_[chosen_ - 1].here; }
+    bool anybody_here() const;
     uint8_t chosen_kind() const { return chosen_ ? unit_[chosen_ - 1].kind : uint8_t{band::UNIT_OTHER}; }
 
 private:
@@ -201,6 +213,12 @@ private:
 
         // The list of settings, a page at a time
         uint16_t total, have;
+        uint16_t number[kMostRows];  // of each row, to find one fast
+        int16_t fixed[6];            // the rows of volume, mute and the three voices, or -1
+        uint16_t flying[band::kMaxValues];  // rows in the SETTING that is under way
+        int flyers;
+        uint16_t first_dirty, last_dirty;  // all that are dirty are from here to there
+        int64_t changed_at;                // when the newest change of any row was
         bool asking;
         int asks;
         int64_t ask_at;
@@ -259,6 +277,7 @@ private:
     void pump(Unit &u, int64_t now);
     void send_values(Unit &u, int64_t now);
     void settle(Unit &u, int64_t now);
+    void soil(Unit &u, int row);  // it has something to send
 
     bool owned(uint8_t channel, uint8_t note) const { return owned_[channel][note >> 3] >> (note & 7) & 1; }
 
@@ -281,6 +300,7 @@ private:
     uint8_t lights_ = 0;
     uint32_t lists_ = 0;
     uint32_t changes_ = 0;
+    uint32_t news_ = 0;
     uint32_t bad_ = 0;
     uint8_t frame_[band::kMaxFrame] = {};
 };

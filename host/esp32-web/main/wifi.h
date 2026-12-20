@@ -15,7 +15,17 @@
 
 namespace wifi {
 
+#ifdef QSID_MAIN_BOARD
+constexpr const char *kHostName = "quantumband";
+constexpr const char *kHotspotPrefix = "QuantumBand-";  // the units look for it
+constexpr int kMostDevices = 15;  // on the hotspot. All that ESP-IDF allows: 8 units, and who looks at the page
+constexpr bool kStaysOn = true;   // the units are on it
+#else
 constexpr const char *kHostName = "quantumsid";
+constexpr const char *kHotspotPrefix = "QuantumSID-";
+constexpr int kMostDevices = 4;
+constexpr bool kStaysOn = false;  // the hotspot goes off once the home network is joined
+#endif
 
 void start();
 void tick();  // housekeeping task, a few times a second
@@ -33,6 +43,7 @@ struct Address {
     uint32_t ip, mask;
 };
 Address hotspot_address();
+std::string hotspot_name();
 uint32_t hotspot_run();  // 0 while the hotspot is off, and another number each time it starts
 bool hotspot_interface(char (&name)[6]);  // false while it has none
 Address home_address();

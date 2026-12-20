@@ -365,16 +365,53 @@ TEST(a_page_that_comes_late_is_not_taken_twice)
 
 TEST(a_list_that_never_ends_is_cut_off)
 {
-    fake::Band b(1);
+    fake::Band b(2);
     for (int i = 0; i < 600; i++) {
         b.units[0]->settings.push_back({static_cast<uint16_t>(100 + i), band::SETTING_VALUE, 0, 9, 0, "More"});
+    }
+    b.gather();
+    b.pass(5000);
+    int count = 0;
+    uint32_t list = 0;
+    CHECK(b.main->settings(1, count, list) != nullptr);
+    CHECK_EQ(count, Conductor::kMostRows);
+    // The last one that fits works, the next one is not there
+    const uint16_t last = 100 + Conductor::kMostRows - 6 - 1;
+    CHECK(b.main->change(1, last, 4, b.now) == Result::Ok);
+    CHECK(b.main->change(1, last + 1, 4, b.now) == Result::Refused);
+    b.pass(20);
+    CHECK_EQ(b.units[0]->value(last), 4);
+    // Nothing went into the place of the unit beside it
+    const Conductor::Row *rows = b.main->settings(2, count, list);
+    if (CHECK(rows != nullptr)) {
+        CHECK_EQ(count, 6);
+        CHECK(std::string(rows[0].name) == "Volume" && std::string(rows[3].name) == "Cutoff");
+    }
+    CHECK(b.main->change(2, 16, 4, b.now) == Result::Ok);
+    b.pass(20);
+    CHECK_EQ(b.units[1]->value(16), 4);
+}
+
+TEST(the_list_of_the_sid_unit_fits)
+{
+    fake::Band b(1);
+    for (int i = 0; i < 255; i++) {
+        b.units[0]->settings.push_back({static_cast<uint16_t>(100 + i), band::SETTING_VALUE, 0, 99, 0, "More"});
     }
     b.gather();
     b.pass(3000);
     int count = 0;
     uint32_t list = 0;
     CHECK(b.main->settings(1, count, list) != nullptr);
-    CHECK_EQ(count, Conductor::kMostRows);
+    CHECK_EQ(count, 261);
+    // More at once than one message holds
+    for (int i = 0; i < 255; i++) {
+        CHECK(b.main->change(1, static_cast<uint16_t>(100 + i), 1 + i % 99, b.now) == Result::Ok);
+    }
+    b.pass(200);
+    for (int i = 0; i < 255; i++) {
+        CHECK_EQ(b.units[0]->value(static_cast<uint16_t>(100 + i)), 1 + i % 99);
+    }
 }
 
 TEST(the_page_sets_a_value)

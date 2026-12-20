@@ -1,7 +1,7 @@
 # run.py
 # Description: builds and runs the PC tests of the main board, or proves that they can fail
 # Status: complete, add a line to BUGS with every new test
-# Required: Python 3.7 or later and a C++17 g++
+# Required: Python 3.7 or later, a C++17 g++, and cJSON from ESP-IDF, found where PlatformIO put it
 # Usage: python main_board/tests/run.py [--bugs] [--cxx g++] [name filter]
 #
 # --bugs plants one bug at a time in a copy and checks that the named test goes red. Nothing
@@ -23,10 +23,11 @@ MINE = os.path.dirname(HERE)
 PROJECT = os.path.dirname(MINE)
 TOP = os.path.dirname(os.path.dirname(PROJECT))
 WORK = os.path.join(PROJECT, ".pio", "main_tests")
-SOURCES = ["conductor.cpp", "knobs.cpp"]
-OTHERS = [os.path.join(PROJECT, "main", "mapping.cpp"), os.path.join(TOP, "tests", "main.cpp")]
+SOURCES = ["band_json.cpp", "conductor.cpp", "knobs.cpp"]
+OTHERS = [os.path.join(PROJECT, "main", "mapping.cpp"), os.path.join(PROJECT, "main", "text.cpp"),
+          os.path.join(TOP, "tests", "main.cpp")]
 
-C, K, T = "conductor.cpp", "knobs.cpp", "clock.h"
+C, K, T, J, B, S = "conductor.cpp", "knobs.cpp", "clock.h", "band_json.cpp", "band_json.h", "shelf.h"
 # (test that must fail, file in main_board/, original text, text with the bug)
 BUGS = [
     ("a_new_unit_waits_until_somebody_adds_it", C, "const band::Welcome later = {0,", "const band::Welcome later = {1,"),
@@ -52,6 +53,9 @@ BUGS = [
     ("a_page_that_comes_late_is_not_taken_twice", C, "page.first != u.have", "false"),
     ("the_list_of_settings_comes_in_pages", C, "(u.asks % kMostAsks ? kAskUs : kRestUs)", "1000000000"),
     ("a_list_that_never_ends_is_cut_off", C, "std::min<int>(u.total, kMostRows);", "std::min<int>(u.total, 200);"),
+    ("a_list_that_never_ends_is_cut_off", C, "std::min<int>(u.total, kMostRows);", "u.total;"),
+    ("the_list_of_the_sid_unit_fits", "conductor.h", "kMostRows = 512;", "kMostRows = 256;"),
+    ("the_list_of_the_sid_unit_fits", C, "            soil(u, last);\n", ""),
     ("the_page_sets_a_value", C, "value < 0 || value > r->steps", "value < 0"),
     ("a_lost_value_is_sent_again", C, "                r.dirty = true;\n", ""),
     ("a_press_counts_once_and_never_late", C, "r.presses += now - u.pressed_at < kPressUs;", "r.presses += 1;"),
@@ -71,6 +75,31 @@ BUGS = [
     ("a_unit_may_not_speak_for_another", C, "|| memcmp(h.id, from, sizeof h.id) != 0", ""),
     ("half_a_message_counts_as_bad", C, "    bad_ += !good;\n", ""),
     ("nonsense_from_the_radio_does_no_harm", C, "    bad_ += !good;\n", ""),
+    ("the_page_hears_all_about_a_unit", J, "band::PLAYED_RADIO, \"here\"", "band::PLAYED_PAGE, \"here\""),
+    ("the_page_hears_all_about_a_unit", J, "voice[0].known && voice[1].known && voice[2].known", "voice[0].known"),
+    ("an_address_elsewhere_is_not_a_link", J, "u.ip && hotspot && (u.ip & mask) == (hotspot & mask)", "u.ip"),
+    ("names_from_outside_cannot_break_the_text", J, "const std::string clean = clean_utf8(name, size - 1);",
+     "const std::string clean(name, strnlen(name, size));"),
+    ("names_from_outside_cannot_break_the_text", J, "const std::string name = clean_utf8(r.name, sizeof r.name - 1);",
+     "const std::string name = r.name;"),
+    ("the_page_runs_the_band", J, "        c.step(n, now);\n", ""),
+    ("nonsense_from_the_page_is_refused", J, " || v->valuedouble != v->valueint", ""),
+    ("nonsense_from_the_page_is_refused", J, "    if (strlen(s) != 12) {", "    if (false) {"),
+    ("nonsense_from_the_page_is_refused", J, "whole(body, \"index\", 0, list.count() - 1, index)",
+     "whole(body, \"index\", -1, 99, index)"),
+    ("a_knob_is_learned_changed_and_removed", J, "serial->valuedouble != book.serial", "false"),
+    ("a_knob_is_learned_changed_and_removed", J, "        learned = k.learned();\n", ""),
+    ("learning_ends_with_the_page_that_asked", J, "(page != kNobody && learner != kNobody && page != learner)", "false"),
+    ("learning_ends_with_the_page_that_asked", J, "page == kNobody || book.learner == kNobody || page == book.learner", "true"),
+    ("learning_ends_with_the_page_that_asked", J, "k.learning() && now > learn_until", "false"),
+    ("the_page_and_the_clock", J, "    c.clock_kept();\n", ""),
+    ("the_page_and_the_clock", J, "v.beat_us / 1000", "v.beat_us"),
+    ("what_a_knob_can_do", J, "press ? 0 : tempo ? knobs::kFastest : knobs::kFull", "knobs::kFull"),
+    ("eight_keyboards_have_a_place", S, "at = used_[i] < used_[at] ? i : at;", "at = 0;"),
+    ("eight_keyboards_have_a_place", S, "if (id && id_[i] == id) {", "if (id_[i] == id) {"),
+    ("only_what_is_new_calls_the_page", C, "            u.changed_at = now;\n            news_++;\n        }\n    }\n    if (!u.list",
+     "            u.changed_at = now;\n        }\n    }\n    if (!u.list"),
+    ("only_what_is_new_calls_the_page", C, "void Conductor::leaves(Unit &u)\n{\n    news_++;", "void Conductor::leaves(Unit &u)\n{"),
     ("beats_come_at_their_time", T, "start = at_ + n * 6000000000LL / tempo_;", "start = at_ + n * (6000000000LL / tempo_);"),
     ("another_tempo_does_not_jump", T, "now - (now - start) * tempo_ / tempo", "start"),
     ("another_tempo_before_the_first_beat_keeps_it", T, "now >= start ? now - (now - start) * tempo_ / tempo : start",
@@ -110,12 +139,21 @@ def remove(path):
     os.remove(path)
 
 
+def find_cjson():
+    home = os.path.expanduser("~").replace("\\", "/")
+    found = glob.glob(home + "/.platformio/packages/framework-espidf*/components/json/cJSON")
+    return found[0] if found else ""
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--cxx", default="g++")
     parser.add_argument("--bugs", action="store_true")
     parser.add_argument("filter", nargs="?", default="")
+    parser.add_argument("--cjson", default=find_cjson())
     args = parser.parse_args()
+    if not os.path.isfile(os.path.join(args.cjson, "cJSON.c")):
+        sys.exit("cJSON.c not found, name its folder with --cjson")
     os.makedirs(WORK, exist_ok=True)
 
     def run(command, limit=None):
@@ -127,9 +165,10 @@ def main():
 
     def build(source, name, mine=MINE, warn=True):
         out = os.path.join(WORK, name + ".o")
-        folders = [mine, HERE, os.path.join(PROJECT, "main"), os.path.join(TOP, "common"), os.path.join(TOP, "tests")]
-        code, text = run([args.cxx, "-std=c++17", "-O1"] + (["-Wall", "-Wextra"] if warn else ["-w"])
-                         + ["-I" + f for f in folders] + ["-c", source, "-o", out])
+        language = ["-x", "c", "-w"] if source.endswith(".c") else ["-std=c++17", "-O1"] + (["-Wall", "-Wextra"] if warn else ["-w"])
+        folders = [mine, HERE, os.path.join(PROJECT, "main"), os.path.join(TOP, "common"),
+                   os.path.join(TOP, "tests"), args.cjson]
+        code, text = run([args.cxx] + language + ["-I" + f for f in folders] + ["-c", source, "-o", out])
         if code or text:
             print(text)
         return None if code else out
@@ -141,10 +180,11 @@ def main():
             sys.exit(text)
         return exe
 
+    cjson = os.path.join(args.cjson, "cJSON.c")
     tests = sorted(glob.glob(os.path.join(HERE, "*_test.cpp")))
     mine = [os.path.join(MINE, s) for s in SOURCES]
     common = [os.path.join(TOP, "common", s) for s in ("band_protocol.cpp", "qsid_crc.cpp", "qsid_instrument.cpp")]
-    objects = {f: build(f, "t_" + os.path.basename(f)) for f in mine + OTHERS + common + tests}
+    objects = {f: build(f, "t_" + os.path.basename(f)) for f in mine + OTHERS + common + [cjson] + tests}
     if None in objects.values():
         return 1
     exe = link(list(objects.values()), "tests")

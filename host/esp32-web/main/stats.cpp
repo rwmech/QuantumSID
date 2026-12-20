@@ -26,13 +26,18 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "lengths.h"
-#include "link.h"
 #include "util.h"
 #include "wifi.h"
 
+#ifdef QSID_MAIN_BOARD
+#include "stage.h"
+#else
+#include "lengths.h"
+#include "link.h"
+#endif
+
 #if !CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
-#error "sdkconfig.esp32s3 is older than sdkconfig.defaults. Delete it and build again, see README.md"
+#error "The sdkconfig of this environment is older than sdkconfig.defaults. Delete it and build again, see README.md"
 #endif
 
 namespace stats {
@@ -60,6 +65,7 @@ const char *restart_reason()
     }
 }
 
+#ifndef QSID_MAIN_BOARD
 const char *module_reason(uint8_t start)
 {
     switch (start) {
@@ -73,6 +79,8 @@ const char *module_reason(uint8_t start)
     }
 }
 
+#endif
+
 // In tenths of a degree, as the module does. Null where there is no reading.
 void temperature(Json &j, bool known, int tenths)
 {
@@ -83,6 +91,7 @@ void temperature(Json &j, bool known, int tenths)
     }
 }
 
+#ifndef QSID_MAIN_BOARD
 void module_json(Json &j)
 {
     qsid::Board b = {};
@@ -97,6 +106,7 @@ void module_json(Json &j)
     }
     j.end_obj();
 }
+#endif
 
 }  // namespace
 
@@ -120,7 +130,11 @@ void start()
 void to_json(Json &j)
 {
     j.obj();
+#ifdef QSID_MAIN_BOARD
+    stage::radio_json(j);
+#else
     module_json(j);
+#endif
 
     j.obj("board");
     esp_chip_info_t chip = {};
@@ -134,7 +148,10 @@ void to_json(Json &j)
     static CoreLoad load[portNUM_PROCESSORS];
     j.arr("load");
     for (int core = 0; core < portNUM_PROCESSORS; core++) {
-        const uint32_t spare = ulTaskGetIdleRunTimeCounterForCore(core) + (core == kCoreWeb ? lengths::run_time() : 0);
+        uint32_t spare = ulTaskGetIdleRunTimeCounterForCore(core);
+#ifndef QSID_MAIN_BOARD
+        spare += core == kCoreWeb ? lengths::run_time() : 0;
+#endif
         j.num(load[core].percent(esp_timer_get_time(), spare));
     }
     j.end_arr();
@@ -147,8 +164,13 @@ void to_json(Json &j)
     j.num("psramTotal", heap_caps_get_total_size(MALLOC_CAP_SPIRAM));
     j.num("uptime", esp_timer_get_time() / 1000000).str("restart", restart_reason());
     j.num("hotspotDevices", wifi::hotspot_devices());  // -1 while it is off
+#ifdef QSID_MAIN_BOARD
+    j.num("slowestKey", stage::slowest_key_us());
+    j.end_obj();
+#else
     j.end_obj();
     lengths::stats_json(j, "lengths");
+#endif
     j.end_obj();
 }
 

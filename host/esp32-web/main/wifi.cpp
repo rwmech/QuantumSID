@@ -30,6 +30,10 @@
 #include "timing.h"
 #include "web.h"
 
+#ifdef QSID_MAIN_BOARD
+#include "stage.h"
+#endif
+
 namespace wifi {
 namespace {
 
@@ -157,7 +161,7 @@ esp_err_t set_up_hotspot()
     strlcpy(reinterpret_cast<char *>(c.ap.ssid), g_ap_ssid.c_str(), sizeof c.ap.ssid);
     c.ap.ssid_len = g_ap_ssid.size();
     c.ap.channel = 6;
-    c.ap.max_connection = 4;
+    c.ap.max_connection = kMostDevices;
     c.ap.authmode = WIFI_AUTH_OPEN;  // setting up needs no password, see README.md
     return esp_wifi_set_config(WIFI_IF_AP, &c);
 }
@@ -249,7 +253,7 @@ void joined()
         g_trying_new = false;
         g_new_password.clear();
     }
-    if (g_hotspot) {
+    if (g_hotspot && !kStaysOn) {
         g_hotspot_off_at = now_ms() + kGraceMs;
     }
     ESP_LOGI(TAG, "joined \"%s\". Open http://" IPSTR " or http://%s.local", g_ssid.c_str(),
@@ -300,7 +304,7 @@ void start()
     uint8_t mac[6];
     ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP));
     char name[24];
-    snprintf(name, sizeof name, "QuantumSID-%02X%02X", mac[4], mac[5]);
+    snprintf(name, sizeof name, "%s%02X%02X", kHotspotPrefix, mac[4], mac[5]);
     g_ap_ssid = name;
     drop_old_password();
 
@@ -322,13 +326,16 @@ void start()
     esp_wifi_set_ps(WIFI_PS_NONE);  // the board has its own supply, and power saving adds key delay
 
     printf("\n"
-           "  QuantumSID hotspot:  %s, no password\n"
+           "  Hotspot:             %s, no password\n"
            "  Page on the hotspot: http://192.168.4.1, should open by itself\n\n",
            g_ap_ssid.c_str());
 
     Guard g(g_lock);
     if (nvs_text("ssid", g_ssid) && !g_ssid.empty()) {
         nvs_text("password", g_password);
+        if (kStaysOn) {
+            hotspot(true);
+        }
         begin_join();
     } else {
         hotspot(true);
@@ -383,7 +390,11 @@ void tick()
     if (g_hotspot && !g_wants_join && !g_ssid.empty() && g_search.due(now_us)) {
         wifi_sta_list_t devices = {};
         esp_wifi_ap_get_sta_list(&devices);
-        if (g_search.go(now_us, devices.num, web::use(), g_scanning || g_start_scan)) {
+        bool busy = g_scanning || g_start_scan;
+#ifdef QSID_MAIN_BOARD
+        busy = busy || stage::in_use();  // a search would take the radio away from the units
+#endif
+        if (g_search.go(now_us, devices.num, web::use(), busy)) {
             begin_join();
         }
     }
@@ -427,6 +438,7 @@ void forget()
     g_start_forget = true;
 }
 
+std::string hotspot_name() { return g_ap_ssid; }
 uint32_t hotspot_run() { return g_hotspot_run; }
 
 // ESP-IDF reports success and leaves the name empty while the interface is not there yet, and

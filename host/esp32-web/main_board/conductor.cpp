@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <iterator>
 
 namespace {
 
@@ -156,24 +157,20 @@ void Conductor::landed(Unit &u, uint8_t type, bool arrived, int64_t now)
         break;
     case band::MSG_SETTING: {
         Row *const rows = rows_.row[&u - unit_];
-        for (int i = 0; i < u.have; i++) {
-            Row &r = rows[i];
-            if (!r.flying) {
-                continue;
-            }
-            r.flying = false;
-            if (arrived) {
-                continue;
-            }
+        for (int i = 0; i < u.flyers && !arrived; i++) {
+            Row &r = rows[u.flying[i]];
             if (r.kind == band::SETTING_PRESS) {
                 r.presses += now - u.pressed_at < kPressUs;
             } else {
                 r.dirty = true;
                 r.held_until = now + kHoldUs;
             }
-            u.dirty = u.dirty || r.dirty || r.presses;
+            if (r.dirty || r.presses) {
+                soil(u, u.flying[i]);
+            }
             u.values_at = now + kRetryUs;
         }
+        u.flyers = 0;
         break;
     }
     default:
@@ -362,6 +359,7 @@ void Conductor::received(const uint8_t from[6], const uint8_t *data, size_t len,
             u->tune = t;
             u->tune_at = now;
             u->knows_tune = true;
+            news_++;
         }
         break;
     }
@@ -409,6 +407,7 @@ void Conductor::hello(const uint8_t from[6], const band::Frame &f, int64_t now)
         return;
     }
     if (!place->used) {
+        news_++;
         place->numbers = band::Numbers(random());
     }
     place->used = true;
@@ -431,6 +430,7 @@ void Conductor::welcome(Unit &u, int64_t now)
 // It has joined, come back or started again. Whatever was known about it may have changed.
 void Conductor::arrives(Unit &u, int64_t now)
 {
+    news_++;
     if (!u.here) {
         u.here = true;
         u.flights = 0;
@@ -443,6 +443,7 @@ void Conductor::arrives(Unit &u, int64_t now)
     u.order = false;
     u.dirty = u.holding = false;
     u.have = u.total = 0;
+    u.flyers = 0;
     u.list = 0;
     u.asks = 0;
     u.ask_at = now;
@@ -456,6 +457,7 @@ void Conductor::arrives(Unit &u, int64_t now)
 
 void Conductor::leaves(Unit &u)
 {
+    news_++;
     u.here = false;
     u.flights = 0;
     u.keys = band::KeySender();
@@ -490,13 +492,20 @@ void Conductor::pong(Unit &u, const band::Ping &p, int64_t now)
 
 Conductor::Row *Conductor::row(Unit &u, uint16_t number)
 {
-    Row *const rows = rows_.row[&u - unit_];
     for (int i = 0; i < u.have; i++) {
-        if (rows[i].number == number) {
-            return &rows[i];
+        if (u.number[i] == number) {
+            return &rows_.row[&u - unit_][i];
         }
     }
     return nullptr;
+}
+
+void Conductor::soil(Unit &u, int row)
+{
+    const uint16_t at = static_cast<uint16_t>(row);
+    u.first_dirty = u.dirty ? std::min(u.first_dirty, at) : at;
+    u.last_dirty = u.dirty ? std::max(u.last_dirty, at) : at;
+    u.dirty = true;
 }
 
 void Conductor::settings_page(Unit &u, const band::SettingsPage &page, int64_t now)
@@ -512,8 +521,15 @@ void Conductor::settings_page(Unit &u, const band::SettingsPage &page, int64_t n
     u.total = page.total;
     const int most = std::min<int>(u.total, kMostRows);
     Row *const rows = rows_.row[&u - unit_];
+    if (u.have == 0) {
+        std::fill(std::begin(u.fixed), std::end(u.fixed), static_cast<int16_t>(-1));
+    }
     for (int i = 0; i < page.count && u.have < most; i++) {
         const band::SettingRow &in = page.row[i];
+        if (in.number < std::size(u.fixed) && u.fixed[in.number] < 0) {
+            u.fixed[in.number] = static_cast<int16_t>(u.have);
+        }
+        u.number[u.have] = in.number;
         Row &r = rows[u.have++];
         r = Row();
         r.number = in.number;
@@ -527,6 +543,7 @@ void Conductor::settings_page(Unit &u, const band::SettingsPage &page, int64_t n
     if (u.have >= most) {
         u.asking = false;
         u.list = u.have ? ++lists_ : 0;
+        news_++;
     } else if (page.count) {
         u.asks = 0;
         u.ask_at = now;
@@ -549,9 +566,11 @@ void Conductor::values(Unit &u, const band::Values &v, int64_t now)
         } else if (value != r->value) {
             r->value = value;
             r->changed_at = now;
+            u.changed_at = now;
+            news_++;
         }
     }
-    if (!u.list) {
+    if (!u.list || v.count < 2) {
         return;
     }
     Row *const rows = rows_.row[&u - unit_];
@@ -585,6 +604,8 @@ void Conductor::settle(Unit &u, int64_t now)
         if (r.value != r.told) {
             r.value = r.told;
             r.changed_at = now;
+            u.changed_at = now;
+            news_++;
         }
     }
 }
@@ -594,23 +615,28 @@ void Conductor::settle(Unit &u, int64_t now)
 void Conductor::send_values(Unit &u, int64_t now)
 {
     band::Values v = {};
+    const int last = u.last_dirty;
     u.dirty = false;
+    u.flyers = 0;
     Row *const rows = rows_.row[&u - unit_];
-    for (int i = 0; i < u.have; i++) {
+    for (int i = u.first_dirty; i <= last && i < u.have; i++) {
         Row &r = rows[i];
         if (!r.dirty && !r.presses) {
             continue;
         }
         if (v.count == band::kMaxValues) {
-            u.dirty = true;
+            soil(u, i);
+            soil(u, last);
             break;
         }
         v.at[v.count].number = r.number;
         v.at[v.count++].value = r.presses ? 1 : r.value;
-        r.flying = true;
+        u.flying[u.flyers++] = static_cast<uint16_t>(i);
         r.dirty = false;
         r.presses -= r.presses > 0;
-        u.dirty = u.dirty || r.presses;
+        if (r.presses) {
+            soil(u, i);
+        }
     }
     u.values_at = now + kValuesEvery;
     if (v.count && !post(u, band::MSG_SETTING, band::encode(v, content()), now)) {
@@ -634,8 +660,10 @@ void Conductor::set(int place, uint16_t setting, uint16_t value)
         r->has_told = false;
         r->held_until = now_ + kHoldUs;
         r->changed_at = now_;
+        u->changed_at = now_;
+        news_++;
     }
-    u->dirty = true;
+    soil(*u, static_cast<int>(r - rows_.row[place - 1]));
     pump(*u, now_);
 }
 
@@ -737,6 +765,11 @@ void Conductor::let_go(int64_t now)
     }
 }
 
+bool Conductor::anybody_here() const
+{
+    return std::any_of(std::begin(unit_), std::end(unit_), [](const Unit &u) { return u.used && u.here; });
+}
+
 bool Conductor::keys_held() const { return chosen_ && unit_[chosen_ - 1].keys.holding(); }
 
 // Choosing, joining, leaving ------------------------------------------------------------------------
@@ -755,6 +788,7 @@ Conductor::Result Conductor::choose(int place, int64_t now)
     memset(owned_, 0, sizeof owned_);
     chosen_ = place;
     changes_++;
+    news_++;
     if (before && before->here) {
         before->tell_keyboard = false;
         before->keys.let_go();
@@ -861,6 +895,7 @@ Conductor::Result Conductor::tune(int place, TuneAction what, int64_t now)
 
 void Conductor::press(const knobs::Knob &k)
 {
+    news_++;
     using knobs::Target;
     switch (k.target) {
     case Target::Unit: choose(k.place, now_); break;
@@ -888,6 +923,7 @@ void Conductor::set_tempo(int tempo)
 {
     clock_.set_tempo(tempo * 100, now_);
     changes_++;
+    news_++;
 }
 
 void Conductor::panic(int64_t now)
@@ -911,6 +947,13 @@ void Conductor::panic(int64_t now)
 }
 
 // For the page ------------------------------------------------------------------------------
+
+Conductor::Shown Conductor::shown(int64_t now) const
+{
+    int64_t start = 0;
+    const uint32_t beat = clock_.running() ? clock_.beat(now, start) : 0;
+    return {clock_.running(), now >= start, beat, clock_.beats()};
+}
 
 uint8_t Conductor::take_notes()
 {
@@ -957,11 +1000,15 @@ void Conductor::view(View &out, int64_t now) const
             v.tune.position_ms += static_cast<uint32_t>((now - u.tune_at) / 1000);
         }
         const Row *const rows = rows_.row[i];
-        for (int r = 0; u.list && r < u.have; r++) {
-            const Row &s = rows[r];
-            if (s.number < sizeof v.fixed / sizeof v.fixed[0] && !v.fixed[s.number].known) {
-                v.fixed[s.number] = {true, s.low, s.steps, s.value};
+        for (size_t n = 0; u.list && n < std::size(v.fixed); n++) {
+            if (u.fixed[n] >= 0) {
+                const Row &s = rows[u.fixed[n]];
+                v.fixed[n] = {true, s.low, s.steps, s.value};
             }
+        }
+        const bool fresh = u.list && u.changed_at && now - u.changed_at < kShowUs;
+        for (int r = 0; fresh && r < u.have; r++) {
+            const Row &s = rows[r];
             if (s.changed_at && now - s.changed_at < kShowUs && v.changed < kMostChanged) {
                 v.change[v.changed].number = s.number;
                 v.change[v.changed++].value = s.value;
