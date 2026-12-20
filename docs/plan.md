@@ -23,7 +23,7 @@ Proposed and put to the owner, who has not objected: a song is a standard MIDI f
 Asked for by the owner 2026-12-20. Adding instruments with one key press came first and is on the boards.
 
 - A list of the tunes on a SID, to pick one from the page of the main board.
-- Several MIDI devices through a USB hub, and a mapper for all that is not a key. Being designed, see [band.md](band.md#several-keyboards-pads-and-knobs). The owner has pads to try it with.
+- Several MIDI devices through a USB hub, and a mapper for all that is not a key. Designed, see [mapper.md](mapper.md). The owner has pads to try it with.
 - To find out for it: whether two devices on a hub work with the stock USB driver, as reading ESP-IDF 5.4.0 says, and whether the instruments should pass on what is plugged into them.
 
 ## On the board since 2026-12-20, to be tried out
