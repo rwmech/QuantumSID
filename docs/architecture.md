@@ -115,6 +115,15 @@ Shared by both:
 
 <!-- end of parts -->
 
+## The main board of a band
+
+A second ESP32-S3 with a firmware of its own, built from the same project with `pio run -e mainboard`. No picture yet. It plays other boards by radio and has no sound module. Tested on a PC, not measured on boards (2026-12-20).
+
+- From `host/esp32-web/main/` it takes Wi-Fi, web server, USB keyboard, settings, updates, light and the radio. Its own part is in `host/esp32-web/main_board/` and its page in `host/esp32-web/web_main/`.
+- Core 1 reads the keyboard, decides which unit gets a key and gives it to the radio. Core 0 runs the Wi-Fi and the page, as on the SID unit.
+- The units are on its hotspot. Keys, knobs and beats go by ESP-NOW, the pages of the units over the same hotspot.
+- More: [band.md](band.md), [band-protocol.md](band-protocol.md) and [its README](../host/esp32-web/main_board/README.md).
+
 ## Not in the pictures
 
 These are ideas in the queue. None has been started, and [plan.md](plan.md) has the details:

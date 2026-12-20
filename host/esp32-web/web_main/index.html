@@ -86,7 +86,7 @@
 
   <div id="no-units" hidden>
     <h2>Nobody is in the band yet</h2>
-    <p>Switch on a unit and choose Band on its Settings page. It finds this board by itself and shows up here. Then add it with one press.</p>
+    <p>Switch on a unit and open its page. Under Settings set This board plays to In a band, press Look for main boards and choose <b id="own-name"></b>. The unit then shows up here, and you add it with one press.</p>
   </div>
 
   <div id="found-box" hidden>
@@ -127,8 +127,10 @@
   <div class="columns">
     <div>
 <!-- use: wifi -->
-      <h2><svg aria-hidden="true"><use href="#i-chip"/></svg>Light on the board</h2>
-      <div class="field" id="light"></div>
+      <div id="light-part">
+        <h2><svg aria-hidden="true"><use href="#i-chip"/></svg>Light on the board</h2>
+        <div class="field" id="light"></div>
+      </div>
     </div>
     <div>
       <h2><svg aria-hidden="true"><use href="#i-aerial"/></svg>Radio to the units</h2>

@@ -17,6 +17,7 @@
 #   /__plug?0                    unplugs it, 1 plugs it in
 #   /__here?2,0                  the unit at place 2 goes away, 1 brings it back
 #   /__near                      another unit wants to join
+#   /__swap?1                    another unit takes the place of the one at place 1
 #   /__log                       what the main board has sent to the units, and forgets it
 #
 # http://localhost:8081/?test clicks through the page and lists what passed. Start the server
@@ -127,7 +128,6 @@ class Band:
         self.scanned = False
         self.started = time.time()
         self.lights = 0
-        self.after_state = 0
 
     @staticmethod
     def map_of(source, number, target, place=0, sound=0, name="", mode=None):
@@ -223,8 +223,23 @@ class Band:
         self.log.append(["tune", place, what])
         return None
 
+    def playing(self):
+        """One of them plays: a tune, or a key less than 5 seconds ago."""
+        return any(u["here"] and (time.time() - u["own"] < 5 or u["tune"] and u["tune"]["phase"] == "playing") for u in self.units)
+
+    def swap(self, place):
+        self.units.remove(self.unit(place))
+        self.units.append(make_unit(place, "Other unit", "synth", id="A0B0C0000F0F"))
+        self.unit(place)["rows"] += [row(16, "Detune", "value", 0, 50, 7)]
+        self.units.sort(key=lambda u: u["place"])
+
     def act(self, body):
         what, place = body.get("do"), body.get("place")
+        if what in ("set", "tune", "forget"):
+            if not isinstance(body.get("id"), str) or len(body["id"]) != 12:
+                return NONSENSE
+            if not self.unit(place) or self.unit(place)["id"] != body["id"]:
+                return "Another unit is at that place by now, so nothing was changed"
         if what == "choose":
             if not self.unit(place):
                 return "That unit is not in the band any more"
@@ -392,7 +407,7 @@ class Band:
     def stats_json(self):
         return dict(bad=2, units=[{k: u[k] for k in ("place", "sent", "lost", "missed", "repeated", "delay", "worst")} for u in self.units],
                     board=dict(load=[random.randint(18, 26), random.randint(4, 9)], temperature=random.randint(455, 470), heap=171000,
-                               heapLow=152000, slowestKey=700, hotspotDevices=len(self.units) + 1, uptime=int(time.time() - self.started), restart=""))
+                               heapLow=152000, slowestKey=700, hotspotDevices=len(self.units) + 1, hotspotRoom=14, uptime=int(time.time() - self.started), restart=""))
 
     def tell(self):
         data = json.dumps(self.state_json()).encode()
@@ -511,7 +526,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, band.stats_json())
             if url.path == "/api/unit":
                 u = band.unit(int(parse_qs(url.query).get("place", ["0"])[0]))
-                return self.reply(200, dict(serial=u["serial"], rows=u["rows"])) if u else self.reply(404, dict(error="No such unit"))
+                return self.reply(200, dict(serial=u["serial"], id=u["id"], rows=u["rows"])) if u else self.reply(404, dict(error="No such unit"))
             if url.path == "/api/wifi":
                 near = [dict(name="Example network", signal=-51, secure=True), dict(name="Neighbour", signal=-70, secure=True),
                         dict(name="Cafe", signal=-82, secure=False)]
@@ -540,6 +555,8 @@ class Handler(BaseHTTPRequestHandler):
             band.unit(int(place))["here"] = here == "1"
         elif what == "near":
             band.found.append(dict(id="A0B0C00000%02X" % random.randint(0, 200), name="<b>New</b> unit", kind="other", version="0.2.1"))
+        elif what == "swap":
+            band.swap(int(query))
         elif what == "log":
             log, band.log = band.log, []
             return log
@@ -590,6 +607,8 @@ class Handler(BaseHTTPRequestHandler):
     @staticmethod
     def wifi(body):
         """Both take a moment. With the password "wrong password" joining fails."""
+        if body["do"] in ("scan", "join") and band.playing():
+            return "A unit is playing, and this would take the radio away from it for a few seconds. Stop it first"
         if body["do"] == "scan":
             band.wifi["scanning"] = True
 
@@ -614,6 +633,7 @@ class Handler(BaseHTTPRequestHandler):
                     band.tell()
 
             threading.Timer(0.6, done).start()
+        return None
 
 
 threading.Thread(target=band.run, daemon=True).start()

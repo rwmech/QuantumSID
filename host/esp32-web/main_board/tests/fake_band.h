@@ -45,6 +45,7 @@ public:
     int presses = 0;  // of settings that are a press
 
     uint32_t band = band::kNoBand, run = 0;
+    bool minds = true;  // speaks up when it hears the main board and is not spoken to
     int place = 0;
     bool asks_again = true;
     uint8_t last_bye = 0xff;
@@ -177,12 +178,16 @@ public:
                 hello_at_ = 0;
                 all_.restart();
                 one_.restart();
+                spoken_at_ = now;
+            } else if (minds && now - spoken_at_ > 3000000) {
+                asks_again = true;
             }
             return;
         }
         if (f.band != this->band || !(to_all ? all_ : one_).take(f.seq)) {
             return;
         }
+        spoken_at_ = now;
         switch (f.type) {
         case MSG_WELCOME: {
             Welcome w;
@@ -277,7 +282,7 @@ public:
 private:
     band::Numbers numbers_{4711};
     band::Arrivals one_, all_;
-    int64_t hello_at_ = 0, tune_at_ = 0;
+    int64_t hello_at_ = 0, tune_at_ = 0, spoken_at_ = 0;
 };
 
 // The main board, its units, and what is between them

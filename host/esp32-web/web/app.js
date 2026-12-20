@@ -62,7 +62,7 @@ const bytes = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.rou
 // shared: off
 
 // What the shared parts say about this board
-const US = { name: 'QuantumSID', keeps: 'Tunes, sounds and settings stay.', start: 'Open the player', hotspotStays: false };
+const US = { name: 'QuantumSID', keeps: 'Tunes, sounds and settings stay.', start: 'Open the player', hotspotStays: false, looks: true };
 
 let state = null;     // last state message
 let tunes = [];       // library in playlist order
@@ -2904,6 +2904,8 @@ function showWifi() {
   text($('fallback-text'), 'The board cannot reach ' + w.network + '.');
 }
 
+// shared: off
+
 // A main board plays this one by radio, next to whoever plays it here
 let foundShown = '';
 
@@ -2938,6 +2940,14 @@ async function chooseBand(name) {
   }
 }
 
+function buildBand() {
+  $('band-look').addEventListener('click', () => act('/api/band', { do: 'look' }));
+  $('band-forget').addEventListener('click', async () => {
+    if (await ask('Leave the band?', { message: 'This board goes back to ' + (state.wifi.network || 'its own network') + '.', yes: 'Leave' })) act('/api/band', { do: 'forget' });
+  });
+}
+
+// shared: on
 // First setup: #setup shows the Wi-Fi part of the settings alone. The address says it, so
 // that it lasts when a phone closes the page and opens it again.
 let looked = false;
@@ -2965,7 +2975,7 @@ function showSetup() {
   const home = 'http://' + w.host + '.local';
   text($('setup-title'), { choose: 'Connect ' + US.name + ' to your Wi-Fi', joining: 'Joining ' + w.network, done: US.name + ' is on your Wi-Fi' }[step]);
   text($('setup-text'), {
-    choose: 'Choose your network and type its password. After that, every device on your Wi-Fi can open this page.',
+    choose: (US.looks ? '' : 'Press Look for networks. ') + 'Choose your network and type its password. After that, every device on your Wi-Fi can open this page.',
     joining: 'This takes up to 20 seconds. If this page closes, connect this device to ' + w.network + ' and open ' + home + '.',
     done: w.hotspot ? 'Now connect this device to ' + w.network + ' and open one of these:' : 'Every device on ' + w.network + ' can open this page at:',
   }[step]);
@@ -2981,7 +2991,7 @@ async function showNetworks() {
   } catch (e) {
     return;
   }
-  if (!list.length && !looked && location.hash === '#setup') {
+  if (US.looks && !list.length && !looked && location.hash === '#setup') {
     looked = true;
     act('/api/wifi', { do: 'scan' });
   }
@@ -3048,10 +3058,6 @@ async function installUpdate(file) {
 
 function buildSystem() {
   $('wifi-scan').addEventListener('click', () => act('/api/wifi', { do: 'scan' }));
-  $('band-look').addEventListener('click', () => act('/api/band', { do: 'look' }));
-  $('band-forget').addEventListener('click', async () => {
-    if (await ask('Leave the band?', { message: 'This board goes back to ' + (state.wifi.network || 'its own network') + '.', yes: 'Leave' })) act('/api/band', { do: 'forget' });
-  });
   $('wifi-forget').addEventListener('click', async () => {
     if (await ask('Forget ' + state.wifi.network + '?', { message: 'The board goes back to its own network. Connect to that one to reach this page.', yes: 'Forget' })) {
       act('/api/wifi', { do: 'forget' });
@@ -3132,6 +3138,7 @@ async function start() {
   buildKeys();
   buildMidi();
   buildSystem();
+  buildBand();
   buildDeck();
   addEventListener('hashchange', showScreen);
   showScreen();

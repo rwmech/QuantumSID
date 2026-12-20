@@ -75,6 +75,8 @@ BUGS = [
     ("the_light_speaks_like_the_one_of_the_module", "light_mix.h", "n.levels_ago < kLevelsMs && ", ""),
     ("the_light_speaks_like_the_one_of_the_module", "light_mix.h", " + amber / 2", ""),
     ("a_note_and_a_beat_flash_and_go", "light_mix.h", "ago < length ? ", "true ? "),
+    ("no_try_for_home_while_units_need_the_radio", "timing.h", "    if (units_here) {", "    if (false) {"),
+    ("no_try_for_home_while_units_need_the_radio", "timing.h", "    if (chosen) {", "    if (false) {"),
     ("wire_counts_everything_that_waits", "timing.h", "free_at_ = std::max(free_at_, now) +", "free_at_ = now +"),
     ("wire_stays_bounded_in_a_flood", "timing.h", "if (waiting(now) > ahead)", "if (false)"),
     ("one_byte_now_and_then_is_not_enough", "timing.h", "return now < until_;", "return true;"),

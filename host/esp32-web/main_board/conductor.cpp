@@ -304,28 +304,32 @@ void Conductor::received(const uint8_t from[6], const uint8_t *data, size_t len,
     Unit *const u = find(from);
     if (!u) {
         // It believes to be in this band. Somebody took it out, or this board forgot
-        const size_t size = encode(Bye{BYE_UNKNOWN}, content());
-        radio_.send(from, frame_, encode_frame(MSG_BYE, band_, random(), content(), size, frame_));
+        if (may_answer(now)) {
+            const size_t size = encode(Bye{BYE_UNKNOWN}, content());
+            radio_.send(from, frame_, encode_frame(MSG_BYE, band_, random(), content(), size, frame_));
+        }
         return;
     }
     if (!u->arrivals.take(f.seq)) {
+        return;
+    }
+    if (!u->here) {
+        // It was out of reach, or somebody said BYE in its name. Only with HELLO both start afresh
+        if (f.type != MSG_BYE && now - u->answered >= kAwayEvery) {
+            u->answered = now;
+            u->flights = 0;
+            post(*u, MSG_BYE, encode(Bye{BYE_UNKNOWN}, content()), now);
+        }
         return;
     }
     if (f.type == MSG_BYE) {
         Bye bye;
         if (decode(f.content, f.len, bye)) {
             leaves(*u);
-            u->left = true;
         }
         return;
     }
-    if (u->left) {
-        return;  // was still under way
-    }
     u->heard = now;
-    if (!u->here) {
-        arrives(*u, now);
-    }
     bool good = true;
     switch (f.type) {
     case MSG_PING: {
@@ -390,7 +394,6 @@ void Conductor::hello(const uint8_t from[6], const band::Frame &f, int64_t now)
         memcpy(u->fw, h.fw, sizeof u->fw);
         memcpy(u->name, h.name, sizeof u->name);
         u->heard = now;
-        u->left = false;
         arrives(*u, now);
         return;
     }
@@ -401,23 +404,43 @@ void Conductor::hello(const uint8_t from[6], const band::Frame &f, int64_t now)
             place = &one;
             break;
         }
-        place = !place && !one.used ? &one : place;
+        // Else one that is free, or the one that was not heard for the longest time
+        if (!place || (place->used && (!one.used || one.heard < place->heard))) {
+            place = &one;
+        }
     }
-    if (!place) {
-        return;
-    }
-    if (!place->used) {
+    if (!place->used || memcmp(place->hello.id, from, sizeof h.id) != 0) {
         news_++;
         place->numbers = band::Numbers(random());
     }
     place->used = true;
     place->hello = h;
     place->heard = now;
+    if (!may_answer(now)) {
+        return;  // it asks again
+    }
     const band::Welcome later = {0, static_cast<uint64_t>(now + shared_), static_cast<uint16_t>(clock_.tempo()),
                                  static_cast<uint8_t>(clock_.beats())};
     const size_t size = band::encode(later, content());
     radio_.send(from, frame_,
                 band::encode_frame(band::MSG_WELCOME, band_, place->numbers.next(), content(), size, frame_));
+}
+
+bool Conductor::may_answer(int64_t now)
+{
+    const int64_t more = (now - answers_at_) / kAnswerEvery;
+    if (more >= kMostAnswers) {
+        answers_ = kMostAnswers;
+        answers_at_ = now;
+    } else if (more > 0) {
+        answers_ = std::min(answers_ + static_cast<int>(more), kMostAnswers);
+        answers_at_ += more * kAnswerEvery;
+    }
+    if (answers_ == 0) {
+        return false;
+    }
+    answers_--;
+    return true;
 }
 
 void Conductor::welcome(Unit &u, int64_t now)
@@ -432,8 +455,7 @@ void Conductor::arrives(Unit &u, int64_t now)
 {
     news_++;
     if (!u.here) {
-        u.here = true;
-        u.flights = 0;
+        u.here = true;  // what is in flight stays: how that went is still to come
         u.keys = band::KeySender();
         u.keys.let_go();
         u.worst_us = 0;
@@ -696,13 +718,16 @@ Conductor::Result Conductor::change(int place, uint16_t setting, int value, int6
     return Result::Ok;
 }
 
-const Conductor::Row *Conductor::settings(int place, int &count, uint32_t &list) const
+const Conductor::Row *Conductor::settings(int place, int &count, uint32_t &list, uint8_t *id) const
 {
     if (place < 1 || place > kPlaces || !unit_[place - 1].used || !unit_[place - 1].list) {
         return nullptr;
     }
     count = unit_[place - 1].have;
     list = unit_[place - 1].list;
+    if (id) {
+        memcpy(id, unit_[place - 1].id, 6);
+    }
     return rows_.row[place - 1];
 }
 
@@ -757,12 +782,25 @@ void Conductor::let_go(int64_t now)
 {
     now_ = now;
     memset(owned_, 0, sizeof owned_);
-    knobs_.released();
+    knobs_.released(*this);
     Unit *const u = at(chosen_);
     if (u && u->here) {
         u->keys.let_go();
         pump(*u, now);
     }
+}
+
+bool Conductor::is(int place, const uint8_t id[6]) const
+{
+    return place >= 1 && place <= kPlaces && unit_[place - 1].used && memcmp(unit_[place - 1].id, id, 6) == 0;
+}
+
+bool Conductor::playing(int64_t now) const
+{
+    return std::any_of(std::begin(unit_), std::end(unit_), [&](const Unit &u) {
+        return u.used && u.here && ((u.knows_tune && u.tune.phase == band::TUNE_PLAYING) ||
+            std::any_of(u.played_at, u.played_at + kPlayers, [&](int64_t at) { return at && now - at < kPlayingUs; }));
+    }) || (chosen_here() && keys_held());
 }
 
 bool Conductor::anybody_here() const

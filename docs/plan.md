@@ -50,6 +50,15 @@ Ideas from this job, not asked for yet:
 - Take away Duplicate. It does the same as Save as, only the suggested name differs.
 - Show on the piano which keys suit the loaded sound. The numbers are in `help.js` already.
 
+## Started: the band (approved by the owner 2026-12-20)
+
+What it is: [band.md](band.md). First version of the main board, passes its PC tests, also against the real code of the SID unit. Not measured between two boards.
+
+- Works on the PC: units join, are remembered, go away and come back. The keyboard plays the chosen one, and knobs can stay put on any. Clock, tempo, tap and bar counter. Tunes, volume and mute where a unit tells them.
+- To measure: delay and lost messages at the distance of a stage, the slowest key with the page open, and how many devices the hotspot takes.
+- The SID unit tells no settings yet, so its volume, mute and filter cannot be moved from the main board.
+- Not started: looper, tracker, other kinds of units.
+
 ## Done: the length of every tune (asked for by the owner 2026-12-20)
 
 Passes its PC tests, not yet on the boards. Needs new firmware on the ESP32 only.

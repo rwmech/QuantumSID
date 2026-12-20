@@ -22,7 +22,7 @@ const HELP = {
 
   // Units
   'choose': ['Who your keyboard plays', 'Your keyboard plays one unit at a time. Press the number of another one, and the next key you press is for that one. Keys you still hold are let go on the old one, so nothing hangs.', 'Put a pad on the number of each unit, with the small knob beside it.'],
-  'found': ['Wants to join', 'A unit nearby that looks for a band. Add it and it gets the next free number, which it keeps. Until then this board does not play it.'],
+  'found': ['Wants to join', 'A unit that is set to In a band and has chosen this board. Add it and it gets the next free number, which it keeps. Until then this board does not play it.'],
   'volume': ['Volume and mute', 'Turns the whole unit up or down. It is the same volume as on the page of that unit. Muted, the unit goes silent but plays on. Press Mute again and it is back, in the middle of the song.'],
   'voices': ['The three voices of the tune', 'A SID tune is played by three voices. Switch one off and play its part yourself on another unit. The unit remembers it with the tune.', 'Find the one with the melody, switch it off and take over.'],
   'unit_settings': ['Settings of the unit', 'What the unit offers to the main board. A knob mapped here moves it whichever unit your keyboard plays.', 'Map the filter of the SID, then play the drums.'],

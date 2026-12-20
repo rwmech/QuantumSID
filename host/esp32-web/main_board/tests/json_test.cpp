@@ -140,14 +140,16 @@ TEST(names_from_outside_cannot_break_the_text)
     b.gather();
     int count;
     uint32_t number_of_list;
-    const Conductor::Row *rows = b.main->settings(1, count, number_of_list);
+    uint8_t id[6];
+    const Conductor::Row *rows = b.main->settings(1, count, number_of_list, id);
     if (!CHECK(rows != nullptr)) {
         return;
     }
     Json j;
-    band_json::settings(j, rows, count, number_of_list);
+    band_json::settings(j, id, rows, count, number_of_list);
     const Parsed s(j.text());
     CHECK(s.json != nullptr);
+    CHECK(text(s.json, "id") == "A0B0C0000001");
     CHECK_EQ(cJSON_GetArraySize(s.at("rows")), 6);
     bool named = false;
     cJSON *row;
@@ -173,15 +175,41 @@ TEST(the_page_runs_the_band)
     CHECK_EQ(b.main->chosen(), 2);
     CHECK(page.band(R"({"do":"step","by":1})") == nullptr);
     CHECK_EQ(b.main->chosen(), 1);
-    CHECK(page.band(R"({"do":"set","place":2,"number":16,"value":7})") == nullptr);
+    CHECK(page.band(R"({"do":"set","place":2,"id":"A0B0C0000001","number":16,"value":7})") == nullptr);
     b.pass(50);
     CHECK_EQ(b.units[0]->value(16), 7);
-    CHECK(page.band(R"({"do":"tune","place":2,"what":"toggle"})") == nullptr);
+    CHECK(page.band(R"({"do":"tune","place":2,"id":"A0B0C0000001","what":"toggle"})") == nullptr);
     b.pass(50);
     CHECK_EQ(b.units[0]->orders.size(), size_t{1});
     CHECK(page.band(R"({"do":"panic"})") == nullptr);
-    CHECK(page.band(R"({"do":"forget","place":2})") == nullptr);
+    CHECK(page.band(R"({"do":"forget","place":2,"id":"A0B0C0000001"})") == nullptr);
     CHECK(page.band(R"({"do":"choose","place":2})") != nullptr);
+}
+
+// The page may still show the unit that was there before
+TEST(a_change_for_a_unit_that_has_gone_does_not_reach_another)
+{
+    fake::Band b(2);
+    b.gather();
+    Page page{b, {}};
+    CHECK(b.main->forget(1, b.now) == Conductor::Result::Ok);
+    CHECK(b.main->forget(2, b.now) == Conductor::Result::Ok);
+    b.units[1]->asks_again = true;
+    b.pass(1500);
+    CHECK(b.main->add(b.units[1]->id, b.now) == Conductor::Result::Ok);
+    b.pass(500);
+    CHECK_EQ(b.units[1]->place, 1);
+    CHECK(page.band(R"({"do":"set","place":1,"id":"A0B0C0000001","number":16,"value":7})") != nullptr);
+    CHECK(page.band(R"({"do":"tune","place":1,"id":"A0B0C0000001","what":"toggle"})") != nullptr);
+    CHECK(page.band(R"({"do":"forget","place":1,"id":"A0B0C0000001"})") != nullptr);
+    CHECK(page.band(R"({"do":"set","place":1,"number":16,"value":7})") != nullptr);
+    CHECK(page.band(R"({"do":"set","place":2,"id":"A0B0C0000002","number":16,"value":7})") != nullptr);
+    b.pass(100);
+    CHECK_EQ(b.units[1]->value(16), 900);
+    CHECK_EQ(b.units[1]->orders.size(), size_t{0});
+    CHECK(page.band(R"({"do":"set","place":1,"id":"A0B0C0000002","number":16,"value":7})") == nullptr);
+    b.pass(100);
+    CHECK_EQ(b.units[1]->value(16), 7);
 }
 
 TEST(nonsense_from_the_page_is_refused)
@@ -202,11 +230,11 @@ TEST(nonsense_from_the_page_is_refused)
         R"({"do":"add","id":"A0B0C000000"})",
         R"({"do":"add","id":"A0B0C00000zz"})",
         R"({"do":"add"})",
-        R"({"do":"set","place":1,"number":16,"value":-1})",
-        R"({"do":"set","place":1,"number":16,"value":2048})",
-        R"({"do":"set","place":1,"number":65552,"value":1})",
-        R"({"do":"set","place":1,"number":16,"value":1e300})",
-        R"({"do":"tune","place":1,"what":"play"})",
+        R"({"do":"set","place":1,"id":"A0B0C0000001","number":16,"value":-1})",
+        R"({"do":"set","place":1,"id":"A0B0C0000001","number":16,"value":2048})",
+        R"({"do":"set","place":1,"id":"A0B0C0000001","number":65552,"value":1})",
+        R"({"do":"set","place":1,"id":"A0B0C0000001","number":16,"value":1e300})",
+        R"({"do":"tune","place":1,"id":"A0B0C0000001","what":"play"})",
         R"({"do":"launch","place":1})",
     };
     for (const char *s : kBand) {

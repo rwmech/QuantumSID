@@ -43,7 +43,11 @@ All numbers little endian.
 - HELLO, unit, to the main board, once a second from the first HERE until it is answered.
 - WELCOME, main board: the place 1 to 8. A unit keeps its place. Place 0 means not now: no room, or nobody has allowed it yet. The unit asks again.
 - HERE has a number that is made at random when the main board starts. When it changes, the unit says HELLO again.
+- A unit that hears HERE, but gets nothing addressed to it for 3 seconds, says HELLO again too. Once a unit is in, it gets a PING 4 times a second, so that silence means the main board counts it as away.
 - BYE, either side. A main board that gets something from a unit it does not have answers with BYE, reason 1, and the unit says HELLO again.
+- The same for a unit that it has but counts as away, because it was out of reach or a BYE came in its name: anything but HELLO is dropped and answered with BYE, reason 1, at most 5 times a second. So a forged BYE takes a unit away for a moment and not for good.
+- To strangers the main board sends at most 5 answers a second, all of them together, be it WELCOME with place 0 or BYE. Anybody can make up addresses, and every answer takes time from the keys. A unit that got none asks again a second later.
+- The main board keeps up to 16 units that want to join. With more, the one not heard for the longest time goes.
 - PING, main board to every unit that is there, 4 times a second. The answer gives the delay and says who plays. A unit that has sent nothing for 5 seconds is gone.
 - A unit in Band that hears no HERE for 10 seconds opens its own hotspot again and works alone. It goes back by itself when the main board returns, but never while a key is held or a tune plays.
 - Solo and Band: a setting on the unit's page for now. A slide switch on a pin comes with the hardware.

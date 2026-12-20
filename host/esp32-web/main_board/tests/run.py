@@ -25,10 +25,9 @@ PROJECT = os.path.dirname(MINE)
 TOP = os.path.dirname(os.path.dirname(PROJECT))
 WORK = os.path.join(PROJECT, ".pio", "main_tests")
 SOURCES = ["band_json.cpp", "conductor.cpp", "knobs.cpp"]
-OTHERS = [os.path.join(PROJECT, "main", "mapping.cpp"), os.path.join(PROJECT, "main", "text.cpp"),
-          os.path.join(TOP, "tests", "main.cpp")]
+OTHERS = [os.path.join(PROJECT, "main", s) for s in ("band_unit.cpp", "mapping.cpp", "text.cpp")] + [os.path.join(TOP, "tests", "main.cpp")]
 
-C, K, T, J, B, S = "conductor.cpp", "knobs.cpp", "clock.h", "band_json.cpp", "band_json.h", "shelf.h"
+C, K, T, J, B, S, O = "conductor.cpp", "knobs.cpp", "clock.h", "band_json.cpp", "band_json.h", "shelf.h", "outgoing.h"
 # (test that must fail, file in main_board/, original text, text with the bug)
 BUGS = [
     ("a_new_unit_waits_until_somebody_adds_it", C, "const band::Welcome later = {0,", "const band::Welcome later = {1,"),
@@ -39,8 +38,30 @@ BUGS = [
     ("away_and_back", C, "if (now - u.heard > ms(kUnitGoneMs)) {", "if (false) {"),
     ("one_that_says_bye_is_away_at_once", C, "        if (decode(f.content, f.len, bye)) {",
      "        if (!decode(f.content, f.len, bye)) {"),
-    ("one_that_says_bye_is_away_at_once", C, "    if (u->left) {", "    if (false) {"),
-    ("a_stranger_with_our_number_is_told_so", C, "encode(Bye{BYE_UNKNOWN}, content())", "encode(Bye{BYE_LEAVING}, content())"),
+    ("one_that_counts_as_away_is_told_when_it_speaks", C, "if (f.type != MSG_BYE && now - u->answered >= kAwayEvery) {", "if (false) {"),
+    ("a_forged_goodbye_does_not_last", C, "if (f.type != MSG_BYE && now - u->answered >= kAwayEvery) {", "if (false) {"),
+    ("strangers_get_few_answers", C, "        if (may_answer(now)) {", "        if (true) {"),
+    ("strangers_get_few_answers", C, "    if (!may_answer(now)) {", "    if (false) {"),
+    ("strangers_get_few_answers", C, "answers_ = std::min(answers_ + static_cast<int>(more), kMostAnswers);", "answers_ = 0;"),
+    ("strangers_do_not_hide_a_real_unit", C, "(!one.used || one.heard < place->heard)", "!one.used"),
+    ("strangers_do_not_hide_a_real_unit", C, "        if (!place || (place->used && (!one.used || one.heard < place->heard))) {\n            place = &one;\n        }\n    }\n",
+     "        if (!place && !one.used) {\n            place = &one;\n        }\n    }\n    if (!place) {\n        return;\n    }\n"),
+    ("playing_means_that_something_sounds", C, "at && now - at < kPlayingUs", "at"),
+    ("playing_means_that_something_sounds", C, "(u.knows_tune && u.tune.phase == band::TUNE_PLAYING)", "false"),
+    ("a_change_for_a_unit_that_has_gone_does_not_reach_another", J, "    if (!c.is(place, id)) {", "    if (false) {"),
+    ("a_pad_that_was_held_is_let_go_with_the_keyboard", K, "            run(s, 0, out);  // as", "            // as"),
+    ("keys_go_first", O, "while (n < count_ && !item_[order_[n]].keys()) {", "while (false) {"),
+    ("keys_go_first", O, "            n = 0;\n            while (item_", "            while (item_"),
+    ("keys_always_find_room", O, "(keys ? kRoom : kRoom - kForKeys)", "kRoom"),
+    ("the_room_is_used_again", O, "        order_[count_] = slot;\n", ""),
+    ("a_real_unit_joins_and_plays", C, "welcome(Unit &u, int64_t now)\n{\n    const band::Welcome w = {static_cast<uint8_t>(place_of(u)),",
+     "welcome(Unit &u, int64_t now)\n{\n    const band::Welcome w = {0 * static_cast<uint8_t>(place_of(u)),"),
+    ("a_real_unit_without_settings", C, "    if (u.have >= most) {\n        u.asking = false;", "    if (u.have >= most && most) {\n        u.asking = false;"),
+    ("a_real_unit_never_hangs_over_a_bad_radio", C, "    u->keys.add(msg, len, now);\n    pump(*u, now);\n", "    if (d2) {\n        u->keys.add(msg, len, now);\n    }\n    pump(*u, now);\n"),
+    ("the_main_board_restarts_while_a_real_unit_holds_a_key", C, "    here_.run = run;\n", "    here_.run = 1;\n"),
+    ("a_real_unit_restarts_and_plays_on", C, "    u.ping_at = now;\n    welcome(u, now);\n", "    u.ping_at = now;\n"),
+    ("a_real_unit_out_of_reach_for_a_moment_comes_back", C, "if (f.type != MSG_BYE && now - u->answered >= kAwayEvery) {", "if (false) {"),
+    ("a_stranger_with_our_number_is_told_so", C, "size_t size = encode(Bye{BYE_UNKNOWN}, content())", "size_t size = encode(Bye{BYE_LEAVING}, content())"),
     ("forgetting_a_unit_tells_it", C, "band::Bye{band::BYE_REMOVED}", "band::Bye{band::BYE_UNKNOWN}"),
     ("a_band_next_door_is_left_alone", C, "    if (f.band != band_) {", "    if (false) {"),
     ("a_key_goes_out_at_once", C, "    u->keys.add(msg, len, now);\n    pump(*u, now);", "    u->keys.add(msg, len, now);"),

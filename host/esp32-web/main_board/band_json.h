@@ -51,7 +51,7 @@ void clock(Json &j, const char *key, const Conductor::View &v);
 void knobs_state(Json &j, const char *key, const knobs::Knobs &k, const Book &book);
 void knob_list(Json &j, const knobs::Knobs &k, uint32_t serial);
 void targets(Json &j);
-void settings(Json &j, const Conductor::Row *rows, int count, uint32_t list);
+void settings(Json &j, const uint8_t id[6], const Conductor::Row *rows, int count, uint32_t list);
 void radio(Json &j, const char *key, const Conductor::Figures *f, int count);
 
 // What the page asks for. Null, or what is wrong in words

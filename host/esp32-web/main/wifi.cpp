@@ -79,8 +79,19 @@ std::atomic<bool> g_got_address{false};
 std::atomic<int> g_drop_reason{0};
 std::atomic<bool> g_dropped{false};
 std::atomic<bool> g_scan_done{false};
+std::atomic<int> g_hotspot_room{0};
 
 int64_t now_ms() { return esp_timer_get_time() / 1000; }
+
+// On the main board the units need the radio. Here: it stays on its channel by itself.
+// Playing: also when somebody asks for something else
+#ifdef QSID_MAIN_BOARD
+bool units_here() { return stage::in_use(); }
+bool units_playing() { return stage::playing(); }
+#else
+bool units_here() { return false; }
+bool units_playing() { return false; }
+#endif
 
 bool nvs_text(const char *key, std::string &out)
 {
@@ -173,7 +184,11 @@ esp_err_t set_up_hotspot()
     c.ap.channel = g_band.ssid[0] && g_band.channel ? g_band.channel : 6;
     c.ap.max_connection = kMostDevices;
     c.ap.authmode = WIFI_AUTH_OPEN;  // setting up needs no password, see README.md
-    return esp_wifi_set_config(WIFI_IF_AP, &c);
+    const esp_err_t err = esp_wifi_set_config(WIFI_IF_AP, &c);
+    if (err == ESP_OK && esp_wifi_get_config(WIFI_IF_AP, &c) == ESP_OK) {
+        g_hotspot_room = c.ap.max_connection;  // may be less than asked for
+    }
+    return err;
 }
 
 void hotspot(bool on)
@@ -327,12 +342,9 @@ void home_tick()
     }
     if (g_dropped.exchange(false) && g_wants_join) {
         app::changed();
-        if (now >= g_join_deadline && !g_trying_new) {
-            // A network that worked has gone: give it the same time to come back
-            g_join_deadline = now + kJoinTimeMs;
-            ESP_LOGW(TAG, "network lost, trying again");
-        }
+        g_join_deadline = try_home_until(now, g_join_deadline, kJoinTimeMs, g_trying_new, units_here());
         if (now < g_join_deadline) {
+            ESP_LOGW(TAG, "no network, trying again");
             esp_wifi_connect();
         }
     }
@@ -350,10 +362,7 @@ void home_tick()
     if (g_hotspot && !g_wants_join && !g_ssid.empty() && g_search.due(now_us)) {
         wifi_sta_list_t devices = {};
         esp_wifi_ap_get_sta_list(&devices);
-        bool busy = g_scanning || g_start_scan;
-#ifdef QSID_MAIN_BOARD
-        busy = busy || stage::in_use();  // a search would take the radio away from the units
-#endif
+        const bool busy = g_scanning || g_start_scan || units_here();
         if (g_search.go(now_us, devices.num, web::use(), busy)) {
             begin_join();
         }
@@ -511,6 +520,10 @@ void tick()
     } else {
         home_tick();
     }
+    if (g_start_scan && units_playing()) {  // it waited, and by now somebody plays
+        g_start_scan = false;
+        app::changed();
+    }
     if (g_start_scan && !g_scanning && !(g_wants_join && !g_joined) &&
         g_band_net.state() != BandNet::State::Joining) {
         g_start_scan = false;
@@ -591,6 +604,8 @@ bool hotspot_interface(char (&name)[6])
 
 Address hotspot_address() { return g_hotspot ? address_of(g_ap_if) : Address{0, 0}; }
 Address home_address() { return g_joined ? address_of(g_sta_if) : Address{0, 0}; }
+
+int hotspot_room() { return g_hotspot_room; }
 
 int hotspot_devices()
 {

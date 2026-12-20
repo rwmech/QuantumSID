@@ -18,7 +18,7 @@ namespace wifi {
 #ifdef QSID_MAIN_BOARD
 constexpr const char *kHostName = "quantumband";
 constexpr const char *kHotspotPrefix = "QuantumBand-";  // the units look for it
-constexpr int kMostDevices = 15;  // on the hotspot. All that ESP-IDF allows: 8 units, and who looks at the page
+constexpr int kMostDevices = 15;  // asked for, all that ESP-IDF allows: 8 units, and who looks at the page
 constexpr bool kStaysOn = true;   // the units are on it
 #else
 constexpr const char *kHostName = "quantumsid";
@@ -62,5 +62,6 @@ uint32_t hotspot_run();  // 0 while the hotspot is off, and another number each 
 bool hotspot_interface(char (&name)[6]);  // false while it has none
 Address home_address();
 int hotspot_devices();  // how many have joined the hotspot, -1 while it is off
+int hotspot_room();     // how many it takes, as the driver has it. 0 for not known yet
 
 }  // namespace wifi
