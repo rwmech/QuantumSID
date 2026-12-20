@@ -16,7 +16,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 UNIT = os.path.dirname(HERE)
 MAIN = os.path.join(UNIT, "main")
-WEB = os.path.join(UNIT, "..", "esp32-web", "main")
+WEB = os.path.join(os.path.dirname(UNIT), "esp32-web", "main")
 
 # The test, the files of main/ it is built from. usb_test.cpp includes gear.cpp itself
 LOGIC = ["port.cpp", "bridge.cpp", "packets.cpp", "descriptors.cpp"]
@@ -25,6 +25,7 @@ TESTS = {
     "usb": LOGIC + ["usb_gear.cpp"],
     "commands": ["commands.cpp"],
 }
+OTHERS = {"usb": [os.path.join(WEB, "text.cpp")]}  # from elsewhere
 
 # The test that has to fail, the file, what to replace in it, with what, and what has to be found
 BUGS = [
@@ -119,6 +120,15 @@ BUGS = [
     ("usb", "gear.cpp", "    return s.good();\n", "    return true;\n", "a broken store gives broken settings"),
     ("usb", "gear.cpp", "size == sizeof bytes;", "true;", "a store of another size is taken"),
     ("usb", "port.h", "kAheadWheel = 2000;", "kAheadWheel = 10000;", "wheels keep a key waiting behind an adapter"),
+    # The volume
+    ("port", "bridge.cpp", "    if (settings_.volume <= 127) out.controller(7, settings_.volume, now);", "    out.controller(7, settings_.volume <= 127 ? settings_.volume : 100, now);", "a volume that nobody has moved is sent"),
+    ("port", "bridge.cpp", "    if (s.volume != before.volume || s.channel != before.channel || s.cable != before.cable) {", "    if (false) {", "the volume is not sent"),
+    ("port", "bridge.cpp", "    if (s.volume != before.volume || s.channel != before.channel || s.cable != before.cable) {", "    if (true) {", "the volume is sent again with every setting"),
+    ("port", "bridge.cpp", "    if (s.volume != before.volume || s.channel != before.channel || ", "    if (s.volume != before.volume || ", "the volume does not come along to another channel"),
+    ("port", "bridge.cpp", "    if (number == 7) settings_.volume = value;", "", "a volume that was played is not taken over"),
+    ("port", "bridge.cpp", "    choose(now);\n    set_volume(now);\n}", "    choose(now);\n}", "gear that was plugged in again has another volume"),
+    ("port", "bridge.cpp", " &&\n           or_none(volume);", ";", "a volume out of range is taken over"),
+    ("usb", "gear.cpp", "    s.volume = b[11] - 1;\n", "", "the settings are not read as they were written"),
     # The console
     ("commands", "commands.cpp", "v < low || v > high", "v < low", "was taken"),
     ("commands", "commands.cpp", "w.at[i] < '0' || w.at[i] > '9'", "false", "was taken"),
@@ -149,8 +159,7 @@ def build(program, test, bug=None):
     for folder in (os.path.join(HERE, "stub"), HERE, main, WEB):
         command += ["-I", folder]
     command += [os.path.join(main, name) for name in TESTS[test]]
-    if test == "usb":
-        command.append(os.path.join(WEB, "text.cpp"))
+    command += OTHERS.get(test, [])
     subprocess.run(command + [os.path.join(HERE, test + "_test.cpp"), "-o", program, "-static"], check=True)
 
 

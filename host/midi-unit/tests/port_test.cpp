@@ -586,6 +586,46 @@ void test_settings()
 }
 
 // Anything at all, with gear that is slow, gone and back. At the end nothing may hang
+void test_volume()
+{
+    Bench b;
+    b.piano.controller[0][7] = b.piano.controller[5][7] = 77;
+    b.start();
+    Settings s;
+    s.channel = 5;
+    b.bridge.use(s, b.now);
+    b.settle();
+    s = Settings();
+    s.transpose = 1;
+    b.bridge.use(s, b.now);
+    b.settle();
+    check(b.piano.controller[0][7] == 77 && b.piano.controller[5][7] == 77, "a volume that nobody has moved is sent");
+    s.volume = 40;
+    b.bridge.use(s, b.now);
+    b.settle();
+    check(b.piano.controller[0][7] == 40, "the volume is not sent");
+    b.piano.controller[0][7] = 50;  // at the piano itself
+    s.transpose = 2;
+    b.bridge.use(s, b.now);
+    b.settle();
+    check(b.piano.controller[0][7] == 50, "the volume is sent again with every setting");
+    s.channel = 3;
+    b.bridge.use(s, b.now);
+    b.settle();
+    check(b.piano.controller[3][7] == 40, "the volume does not come along to another channel");
+    b.bridge.controller(7, 90, b.now);
+    check(b.bridge.settings().volume == 90, "a volume that was played is not taken over");
+    b.bridge.controller(7, 128, b.now);
+    check(b.bridge.settings().volume == 90, "a volume out of range is taken over");
+    b.bridge.out.close();
+    b.piano.controller[3][7] = 0;
+    b.bridge.opened(1, b.now);
+    b.settle();
+    check(b.piano.controller[3][7] == 90, "gear that was plugged in again has another volume");
+    s.volume = 128;
+    check(!b.bridge.use(s, b.now), "a volume out of range is taken over");
+}
+
 void test_random()
 {
     for (int round = 0; round < 3000; round++) {
@@ -821,6 +861,7 @@ int main(int count, char **)  // with any argument without the random part, for 
     test_clock_wraps();
     test_realtime();
     test_settings();
+    test_volume();
     test_packets();
     test_descriptors();
     test_cables();

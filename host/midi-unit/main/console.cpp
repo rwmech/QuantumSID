@@ -169,6 +169,8 @@ void print_status()
     gear::take_slowest();
     printf("channel %d, keys %d to %d, transpose %d, curve %s, cable %d, clock %s, ", set.channel + 1, set.low,
            set.high, set.transpose, kCurves[static_cast<int>(set.curve)], set.cable + 1, set.clock ? "on" : "off");
+    if (set.volume == Settings::kNone) printf("volume as the gear has it, ");
+    else printf("volume %d, ", set.volume);
     if (set.program == Settings::kNone) {
         printf("no sound chosen\n");
     } else {
@@ -217,6 +219,7 @@ void run(const char *line, size_t length)
         s.bank_high = n && c.count > 1 ? c.number[1] : Settings::kNone;
         s.bank_low = n && c.count > 2 ? c.number[2] : Settings::kNone;
         break;
+    case Verb::Volume: s.volume = n; break;
     case Verb::Cable: s.cable = n - 1; break;
     case Verb::Clock: s.clock = n != commands::kOff; break;
     case Verb::Tempo:

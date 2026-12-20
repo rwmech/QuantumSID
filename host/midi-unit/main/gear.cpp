@@ -71,7 +71,8 @@ constexpr size_t kStored = 12;
 void to_bytes(const Settings &s, uint8_t (&b)[kStored])
 {
     const uint8_t all[kStored] = {kVersion, s.channel, s.low, s.high, uint8_t(s.transpose), uint8_t(s.curve),
-                                  s.cable, s.clock, s.bank_high, s.bank_low, s.program, 0};
+                                  s.cable, s.clock, s.bank_high, s.bank_low, s.program,
+                                  uint8_t(s.volume + 1)};  // 0 for none, as it was before there was one
     memcpy(b, all, sizeof all);
 }
 
@@ -88,6 +89,7 @@ bool from_bytes(const uint8_t (&b)[kStored], Settings &s)
     s.bank_high = b[8];
     s.bank_low = b[9];
     s.program = b[10];
+    s.volume = b[11] - 1;
     return s.good();
 }
 

@@ -103,6 +103,7 @@ COM port, 115200 baud, one command a line.
 | `range LOW HIGH` | the keys it takes, before `transpose`. The rest is left out |
 | `curve NAME` | velocity: `played`, `soft` (light playing gets louder), `hard`, or `fixed` at 100 |
 | `sound P [MSB] [LSB]` | program 1 to 128 and the bank, which is 0 0 if you leave it out. `sound 0` for none. Chosen again after every plugging in |
+| `volume N` | 0 to 127, the volume of the gear. As long as nobody has moved it, the bridge leaves it alone |
 | `cable N` | 1 to 16, for an adapter with several ports |
 | `clock on` or `off` | pass on MIDI clock, start and stop. Off from the start |
 | `tempo N` | a clock to try that with, 20 to 300 beats a minute, 0 stops |
