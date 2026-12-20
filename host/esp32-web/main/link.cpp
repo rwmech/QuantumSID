@@ -29,6 +29,7 @@
 #include "qsid_frame.h"
 #include "qsid_instrument.h"
 #include "sound.h"
+#include "status_light.h"
 #include "timing.h"
 
 static_assert(kModuleBaud == qsid::kUartBaud, "board.h and the protocol disagree");
@@ -45,6 +46,7 @@ constexpr int kHelloMs = 500;
 constexpr int kHelloAgainMs = 5000;  // to a module that answers but does not match
 constexpr int kStatusBusyMs = 250;
 constexpr int kStatusIdleMs = 1000;
+constexpr uint32_t kErrorLightMs = 3000;
 const char *kSoundOffText =
     "The sound module is connected, but its sound is off. Unplug the module to start it again";
 
@@ -146,6 +148,8 @@ void handle_frame(const qsid::Frame &f)
             memcpy(g_monitor, f.payload, sizeof g_monitor);
             g_monitor_new = true;
             portEXIT_CRITICAL(&g_mux);
+            const uint8_t *voice = f.payload + 1 + qsid::kSidRegisters;
+            status_light::levels(voice[0], voice[1], voice[2]);
         }
         return;
     }
@@ -156,6 +160,7 @@ void handle_frame(const qsid::Frame &f)
             break;
         case qsid::EVT_TUNE_ERROR:
             player::send(player::Cmd::Error);
+            status_light::error(kErrorLightMs);
             break;
         case qsid::EVT_MODULE_STARTED:
             g_module_started = true;
@@ -273,6 +278,7 @@ void lost(const char *why)
     if (was) {
         ESP_LOGW(TAG, "%s", why);
         player::send(player::Cmd::Lost);
+        status_light::error(kErrorLightMs);
         app::changed();
     }
 }
@@ -432,6 +438,7 @@ void link_task(void *)
         if (answer == Answer::SoundOff) {
             monitor_on = false;
             greet = true;
+            status_light::error(kErrorLightMs);
             wait_ms = kStatusIdleMs;
             continue;
         }
@@ -441,8 +448,8 @@ void link_task(void *)
             send_frame(qsid::CMD_PANIC, 0, nullptr, 0, Wire::kCanWait, true);
             sound::push_all();
         }
-        if (g_want_monitor != monitor_on) {
-            const bool want = g_want_monitor;
+        const bool want = g_want_monitor || status_light::on();  // the levels are in there
+        if (want != monitor_on) {
             const uint8_t rate = want ? kMonitorHz : 0;
             if (command(qsid::CMD_MONITOR, &rate, 1) == kOk) {
                 monitor_on = want;
