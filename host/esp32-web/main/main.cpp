@@ -30,6 +30,7 @@
 #include "player.h"
 #include "profiles.h"
 #include "settings.h"
+#include "sid_unit.h"
 #include "sound.h"
 #include "stats.h"
 #include "status_light.h"
@@ -87,7 +88,7 @@ extern "C" void app_main()
     player::start();
     modlink::start();
     usb_midi::start();
-    wifi::start(unit::network());
+    wifi::start(unit::network(sid_unit::instrument(), sid_unit::keeper()));
     unit::start();
     name_service::start();
     stats::start();

@@ -22,8 +22,15 @@ constexpr int kMostDevices = 15;  // asked for, all that ESP-IDF allows: 8 units
 constexpr bool kStaysOn = true;   // the units are on it
 constexpr bool kMany = false;     // one is enough for a band
 #else
-constexpr const char *kHostName = "quantumsid";
-constexpr const char *kHotspotPrefix = "QuantumSID-";
+// Other instruments that use this code set their own names with these two
+#ifndef QSID_HOST_NAME
+#define QSID_HOST_NAME "quantumsid"
+#endif
+#ifndef QSID_HOTSPOT_PREFIX
+#define QSID_HOTSPOT_PREFIX "QuantumSID-"
+#endif
+constexpr const char *kHostName = QSID_HOST_NAME;
+constexpr const char *kHotspotPrefix = QSID_HOTSPOT_PREFIX;
 constexpr int kMostDevices = 4;
 constexpr bool kStaysOn = false;  // the hotspot goes off once the home network is joined
 constexpr bool kMany = true;      // several in one band, so each has a name of its own
