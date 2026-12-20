@@ -607,32 +607,34 @@ TEST(nothing_hangs_after_playing_over_a_bad_radio)
     b.unsure = 10;
     b.twice = 10;
     b.jitter = 5000;
-    bool down[128] = {};
-    for (int i = 0; i < 6000; i++) {
-        const uint8_t note = static_cast<uint8_t>(40 + b.random.below(30));
-        if (b.random.below(3)) {
-            down[note] = !down[note];
-            b.play(down[note] ? 0x90 : 0x80, note, down[note] ? 100 : 0);
-        } else if (b.random.below(20) == 0) {
-            b.main->choose(1 + static_cast<int>(b.random.below(3)), b.now);
-        } else if (b.random.below(4) == 0) {
-            b.play(0xb0, 64, b.random.below(2) ? 127 : 0);
-        } else {
-            b.main->change(1 + static_cast<int>(b.random.below(3)), 1, static_cast<int>(b.random.below(256)), b.now);
+    for (int round = 0; round < 20; round++) {
+        bool down[128] = {};
+        for (int i = 0; i < 400; i++) {
+            const uint8_t note = static_cast<uint8_t>(40 + b.random.below(30));
+            if (b.random.below(3)) {
+                down[note] = !down[note];
+                b.play(down[note] ? 0x90 : 0x80, note, down[note] ? 100 : 0);
+            } else if (b.random.below(20) == 0) {
+                b.main->choose(1 + static_cast<int>(b.random.below(3)), b.now);
+            } else if (b.random.below(4) == 0) {
+                b.play(0xb0, 64, b.random.below(2) ? 127 : 0);
+            } else {
+                b.main->change(1 + static_cast<int>(b.random.below(3)), 1, static_cast<int>(b.random.below(256)), b.now);
+            }
+            b.pass(static_cast<int>(b.random.below(25)));
         }
-        b.pass(static_cast<int>(b.random.below(25)));
-    }
-    for (int n = 0; n < 128; n++) {
-        if (down[n]) {
-            b.play(0x80, static_cast<uint8_t>(n), 0);
+        for (int n = 0; n < 128; n++) {
+            if (down[n]) {
+                b.play(0x80, static_cast<uint8_t>(n), 0);
+            }
         }
-    }
-    b.play(0xb0, 64, 0);
-    b.pass(700);
-    const Conductor::View &v = b.view();
-    for (int i = 0; i < 3; i++) {
-        CHECK_EQ(b.units[i]->sounds(), 0);
-        CHECK_EQ(b.units[i]->value(1), v.unit[i].fixed[1].value);
+        b.play(0xb0, 64, 0);
+        b.pass(700);
+        const Conductor::View &v = b.view();
+        for (int i = 0; i < 3; i++) {
+            CHECK_EQ(b.units[i]->sounds(), 0);
+            CHECK_EQ(b.units[i]->value(1), v.unit[i].fixed[1].value);
+        }
     }
 }
 
@@ -690,7 +692,8 @@ TEST(nonsense_from_the_radio_does_no_harm)
     b.gather();
     test::Random r(99);
     uint8_t content[band::kMaxContent], frame[band::kMaxFrame + 10];
-    static const uint8_t kTypes[] = {0x01, 0x02, 0x03, 0x05, 0x10, 0x11, 0x21, 0x22, 0x23, 0x30, 0x31, 0x32, 0x40, 0xff};
+    // No BYE among them: after one the rest would not be looked at
+    static const uint8_t kTypes[] = {0x01, 0x02, 0x05, 0x10, 0x11, 0x21, 0x22, 0x23, 0x30, 0x31, 0x32, 0x40, 0xff};
     for (int i = 0; i < 60000; i++) {
         size_t size = r.below(sizeof frame);
         if (i % 4) {  // a good frame around it, so that the content gets looked at
@@ -715,5 +718,5 @@ TEST(nonsense_from_the_radio_does_no_harm)
             }
         }
     }
-    CHECK(b.main->bad_frames() > 1000);
+    CHECK(b.main->bad_frames() > 8000);
 }

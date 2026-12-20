@@ -70,7 +70,7 @@ BUGS = [
     ("a_radio_that_never_confirms_does_not_block", C, "now - u.flight_at > kFlightUs", "false"),
     ("a_unit_may_not_speak_for_another", C, "|| memcmp(h.id, from, sizeof h.id) != 0", ""),
     ("half_a_message_counts_as_bad", C, "    bad_ += !good;\n", ""),
-    ("nonsense_from_the_radio_does_no_harm", C, "std::min<int>(u.total, kMostRows);", "u.total;"),
+    ("nonsense_from_the_radio_does_no_harm", C, "    bad_ += !good;\n", ""),
     ("beats_come_at_their_time", T, "start = at_ + n * 6000000000LL / tempo_;", "start = at_ + n * (6000000000LL / tempo_);"),
     ("another_tempo_does_not_jump", T, "now - (now - start) * tempo_ / tempo", "start"),
     ("another_tempo_before_the_first_beat_keeps_it", T, "now >= start ? now - (now - start) * tempo_ / tempo : start",
