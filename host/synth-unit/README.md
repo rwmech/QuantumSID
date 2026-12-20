@@ -96,7 +96,8 @@ The `esp32` image is for the usual boards with an ESP32-WROOM-32, 4 MB flash and
 - There is no RGB light on these boards, so the image drives none.
 - The flash is read in QIO mode at 80 MHz, as the modules of Espressif can. A board that does not start with it may need DIO: `board_build.flash_mode = dio` in `platformio.ini` and `CONFIG_ESPTOOLPY_FLASHMODE_DIO=y` in `sdkconfig.defaults.esp32`.
 - The chip has no USB host, so a keyboard cannot be plugged in. It plays from the console now, and from the band once the synth has its radio.
-- The flash has two slots of 1920 KB, for updates over Wi-Fi later. A build of this unit with Wi-Fi, ESP-NOW and the band code of `docs/make-an-instrument.md` took 975 KB and 107 KB of the 128 KB for code in internal RAM.
+- The flash has two slots of 1920 KB, for updates over Wi-Fi later, 64 KB for settings, and 128 KB at the end that nothing uses yet.
+- The bootloader takes 27,632 of the 28,672 bytes it has before the partition table at 0x8000. An option that makes it larger, such as more logging or secure boot, needs `CONFIG_PARTITION_TABLE_OFFSET` moved up, and the partitions with it. A build of this unit with Wi-Fi, ESP-NOW and the band code of `docs/make-an-instrument.md` took 975 KB and 107 KB of the 128 KB for code in internal RAM.
 
 Memory is what limits it. Code and tables stay in flash, and everything else shares 295 KB of internal RAM at the start, 270 KB with the Wi-Fi code in the image. The Wi-Fi itself takes about 50 to 60 KB more once it runs (inferred from Espressif's table of free memory per example, not measured). What AMY takes, measured on a PC with the sizes of a 32-bit build:
 
@@ -110,7 +111,7 @@ Memory is what limits it. Code and tables stay in flash, and everything else sha
 | Analog Drums, one voice | 75 KB |
 | Grand Piano, 25 | 219 KB, 19.6 KB a voice |
 
-So without PSRAM a sound gets as many voices as fit into 60 KB above that start, at 800 bytes an oscillator, and 16 at most: FM 9, pads 15, analog 16, the piano 3. That leaves some 140 KB for stacks, Wi-Fi and the rest. If AMY still gets no memory, the note or the sound is left out, nothing crashes, and `status` says how often.
+So without PSRAM a sound gets as many voices as fit into 64 KB above that start, and 16 at most: FM 9, pads 15, analog 16, the piano 3. An oscillator takes at most 840 bytes on the chip, worked out from AMY's code in `engine.cpp`, not measured: the table above leaves out the alignment. That leaves some 140 KB for stacks, Wi-Fi and the rest. If AMY still gets no memory while it loads a sound, the sound from before comes back, or none if that does not fit either, never half of one. If it gets none for a key, that key is left out. Nothing crashes, and `status` says how often. `tests/memory_test.cpp` checks both on the PC.
 
 Speed is not known yet, the load test tells. From the datasheets: one core of the ESP32 makes 504.85 CoreMark at 240 MHz, one of the S3 613.86. The oscillators lie in the faster internal RAM here, but the code comes from flash through a smaller cache.
 
@@ -153,7 +154,7 @@ Found on the way:
 
     python host/synth-unit/tests/run.py OUTPUT [--upstream] [--bugs] [--levels]
 
-Needs gcc and g++. It plays the demo of every sound into `OUTPUT/wav` with the engine of the firmware, and then checks every key from 24 to 96 for silence and clipping, the pitch from 36 to 84, that no key of a chord gets lost, the pedal, 8 voices at full velocity, that all notes end, that stop stops, and that a sound change keeps the controllers. The player task in `synth.cpp` runs with a stand-in for the engine and for ESP-IDF (`tests/stub/`): lost messages, load test, demos, stop, overload. The console parser gets right lines, wrong ones and 300000 random ones. The check for paths gets made-up images with and without one. `--bugs` plants a bug for the checks and wants to see each found. `--levels` evens out the loudness.
+Needs gcc and g++. It plays the demo of every sound into `OUTPUT/wav` with the engine of the firmware, and then checks every key from 24 to 96 for silence and clipping, the pitch from 36 to 84, that no key of a chord gets lost, the pedal, 8 voices at full velocity, that all notes end, that stop stops, and that a sound change keeps the controllers. A second build of the engine, as it is without PSRAM, checks the voices of each sound and loads that run out of memory, with allocations made to fail. The player task in `synth.cpp` runs with a stand-in for the engine and for ESP-IDF (`tests/stub/`): lost messages, load test, demos, stop, overload. The console parser gets right lines, wrong ones and 300000 random ones. The check for paths gets made-up images with and without one. `--bugs` plants a bug for the checks and wants to see each found. `--levels` evens out the loudness.
 
 `--upstream` adds the sounds of the `bench` image and fails with them: three of AMY's Juno patches and its 808 samples clip with 8 voices, and two of the Juno ones never fall quite silent. They are there to compare, so they stay as they are.
 

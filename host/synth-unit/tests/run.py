@@ -43,11 +43,11 @@ SOUND_BUGS = {
                  ("the demo is silent", " is silent", "the volume is not kept")),
     "too loud": ("engine.cpp", "e.synth_level = g_source.level", "e.synth_level = 8 * g_source.level",
                  ("the demo clips", " clips", "8 voices at full velocity clip")),
-    "stop does nothing": ("engine.cpp", "if (!load(g_source, g_voices)) return false;", "return true;",
+    "stop does nothing": ("engine.cpp", "if (!g_voices) return true;\n    if (!load(g_source", "return true;\n    if (!load(g_source",
                           ("stop does not stop it",)),
-    "a sound change forgets": ("engine.cpp", "    g_sound = index;\n    send_controllers();",
-                               "    g_sound = index;\n    g_volume = 127, g_wheel = 0, g_bright = 64, g_pedal = false;\n"
-                               "    send_controllers();",
+    "a sound change forgets": ("engine.cpp", "        g_sound = index;\n        send_controllers();",
+                               "        g_sound = index;\n        g_volume = 127, g_wheel = 0, g_bright = 64, g_pedal = false;\n"
+                               "        send_controllers();",
                                ("the volume is not kept", "the pedal is not kept", "the wheel is not kept",
                                 "the brightness is not kept")),
     "the voices of the piano overlap": ("sound_table.cpp", "p0Zv24w0Z", "p0Z", ("a key is lost in a chord",)),
@@ -61,6 +61,14 @@ SYNTH_BUGS = {
     "held keys are struck again": ("if (n > 1) silence_now();", "", "strikes keys that are held"),
     "the load test ignores stop": ("if (g_stop) return false;", "", "stop does not end the load test"),
     "an overload goes on": ("percent(s.average_us) < kOverloadPercent", "true", "an overload does not let go"),
+}
+# The engine as it is built without PSRAM: the bug, what replaces it, and what has to be found
+MEMORY_BUGS = {
+    "the cap is gone": ("    if (fit > room) fit = room > 0 ? room : 1;\n", "", "gets more voices than fit"),
+    "a load without memory counts": ("if (!g_voices || amy_get_oom_count() != before) return false;",
+                                     "if (!g_voices) return false;", "counts as done"),
+    "the sound from before is not put back": ("if (old_voices && load(old, old_voices)) {", "if (false) {",
+                                              "the sound from before is gone"),
 }
 
 
@@ -182,6 +190,31 @@ def test_synth(out, bugs):
     return failed
 
 
+def test_memory(out, bugs):
+    """The engine without PSRAM, with allocations that fail, and with bugs broken copies of it."""
+    place = os.path.join(out, "memory")
+    os.makedirs(place, exist_ok=True)
+    amy = [os.path.join(out, "own", name + ".o") for name in C_SOURCES]
+    copies = [(None, os.path.join(UNIT, "main", "engine.cpp"), None)]
+    if bugs:
+        for i, (name, (old, new, wanted)) in enumerate(MEMORY_BUGS.items()):
+            copies.append((name, planted(os.path.join(place, str(i)), "engine.cpp", old, new), wanted))
+    program = os.path.join(place, "memory_test.exe")
+    failed = False
+    for name, copy, wanted in copies:
+        run(["g++", "-O2", "-std=gnu++17", "-w" if name else "-Wall", "-DQSID_SMALL_MEMORY", "-I",
+             os.path.join(UNIT, "main"), "-isystem", AMY, copy, os.path.join(UNIT, "main", "sound_table.cpp"),
+             os.path.join(HERE, "memory_test.cpp")] + amy +
+            ["-o", program, "-static", "-lm", "-lpthread", "-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc"])
+        bad, output, found = findings(program)
+        if name is None:
+            print(output)
+            failed = bad
+        else:
+            failed = report(name, found, [wanted]) or failed
+    return failed
+
+
 # The folder of the repository, what is in the image because of it, and what is there anyway
 IMAGE_CASES = [
     ("/src", b"/src/host/synth-unit/main/synth.cpp", b"/.build/xtensa-esp-elf/src/newlib/newlib/libc/stdlib/dtoa.c"),
@@ -261,6 +294,7 @@ def main():
     failed = result.returncode != 0
     failed = test_commands(out, "--bugs" in options) or failed
     failed = test_synth(out, "--bugs" in options) or failed
+    failed = test_memory(out, "--bugs" in options) or failed
     failed = test_image("--bugs" in options) or failed
     if "--levels" in options:
         even_out(result.stdout)
