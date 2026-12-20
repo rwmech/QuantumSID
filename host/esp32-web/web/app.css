@@ -609,6 +609,7 @@ dialog .bar { justify-content: flex-end; margin-top: 8px; }
   .map-frame > .map-key .knob, .map-frame > .map-key.on .knob { width: 17px; height: 17px; }
   .named:has(.map-key) { gap: 2px; }
   .tie { line-height: 24px; }
+  button.tie { min-width: 44px; min-height: 44px; }
   .mini, #mapper-x { width: 44px; height: 44px; }
   #mapper .check { min-height: 44px; align-items: center; }
   #mapper .bar .key { min-height: 44px; }

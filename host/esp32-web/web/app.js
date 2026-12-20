@@ -194,13 +194,23 @@ function onText(message) {
     const all = reload;
     state = message;
     reload = false;
+    if (!plugged() || before?.usb.name !== state.usb.name) lastIn.clear();  // its wheel is back at rest
     showState();
     if (all || before.library.serial !== state.library.serial) loadTunes();
     if (all || before.sound.presets !== state.sound.presets) loadPresets();
     if (all || before.midi.serial !== state.midi.serial) loadMidi();
   } else if (message.type === 'sound') {
+    // What is not told to the board yet goes on top, unless the part holds another sound by now
+    for (const [at, { part: p, field, value }] of waitingFields) {
+      const [old, fresh] = [sound?.parts[p], message.parts[p]];
+      if (old && (old.preset !== fresh.preset || old.values.name !== fresh.values.name)) {
+        waitingFields.delete(at);
+      } else {
+        fresh.values[field] = value;
+        fresh.edited = true;
+      }
+    }
     sound = message;
-    for (const { part: p, field, value } of waitingFields.values()) sound.parts[p].values[field] = value;  // not told to the board yet
     showSound();
   } else if (message.type === 'fields' && sound) {
     for (const [p, key, value] of message.set) {
@@ -1614,6 +1624,7 @@ function showSound() {
   drawEditor();
   colourKeys();
   showMarks();
+  placeMapper();
 }
 
 function choosePart(i) {
@@ -2261,10 +2272,11 @@ let inTurn = Promise.resolve();  // what is asked of the board, one after the ot
 const queue = (work) => (inTurn = inTurn.then(work));
 const mapOf = (m) => m.from && mapsFor(m.what).find((o) => sameSource(o, m.from));
 
-// The place in the list may be another one by the time a change is sent, so it is looked up then
-function changeMap(m, what, more) {
+// The place in the list may be another one by the time a change is sent, so it is looked up then.
+// Which map it is for is settled now: the dialog may go on to another one.
+function changeMap({ what: target, from }, what, more) {
   return queue(async () => {
-    const map = mapOf(m);
+    const map = mapOf({ what: target, from });
     if (!map) return;
     const serial = midi.serial;
     const done = await act('/api/midi', { do: what, index: midi.maps.indexOf(map), serial, ...(more && { map: { ...map, ...more } }) });
@@ -2278,7 +2290,7 @@ function openMapper(find, mark, what = mapTarget(find()), from = mapsFor(what)[0
   closeMapper();
   if (again) return;
   hideHelp();
-  mapper = { find, mark, what, from, step: 'set', news: false, came: '', more: null, timer: 0 };
+  mapper = { find, mark, what, from, step: 'set', news: false, came: '', more: null, sending: null, timer: 0 };
   $('mapper').hidden = false;
   text($('mapper-title'), targetText(what));
   if (from) drawMapper();
@@ -2302,8 +2314,11 @@ function listen() {
 
 function tooLate(m, problem = '') {
   Object.assign(m, { step: 'late', problem });
+  stopWaiting();  // only this page may think so, and the next knob would be mapped with nobody watching
   drawMapper();
 }
+
+const stopWaiting = () => queue(() => act('/api/midi', { do: 'cancel', page: me }));
 
 // Called with all news from the board
 function followMapper() {
@@ -2320,11 +2335,12 @@ function followMapper() {
   }
   if (m.step === 'wait' && !plugged()) {
     m.step = 'none';
-  } else if (m.step === 'wait' && now.learned !== m.seen) {
+  } else if ((m.step === 'wait' || (m.step === 'late' && !m.problem)) && now.learned !== m.seen) {
     if (midi.serial !== now.serial && !now.problem) return;  // the list comes a moment later
     const map = !now.problem && midi.maps[now.index];
+    if (m.step === 'late' && !(map && sameTarget(map, m.what))) return;
     if (!map || !sameTarget(map, m.what)) return tooLate(m, now.problem && now.problem + '.');
-    Object.assign(m, { step: 'set', from: map, news: true });
+    Object.assign(m, { step: 'set', from: map, news: true, sending: null });
     showKnobs();  // the dialog may stand beside a row of that list
   } else if (m.step === 'wait' && performance.now() - m.asked > 1500 && !(now.learning && sameTarget(now.learning, m.what))) {
     return tooLate(m);  // the time limit, a lost connection or another page ended it
@@ -2337,7 +2353,7 @@ function closeMapper() {
   if (!m) return;
   mapper = null;
   sendEnds(m);
-  if (m.step === 'wait') queue(() => act('/api/midi', { do: 'cancel', page: me }));
+  if (m.step === 'wait') stopWaiting();
   for (const box of $$('.chosen')) box.classList.remove('chosen');
   const inside = $('mapper').contains(document.activeElement);
   $('mapper').hidden = true;
@@ -2349,8 +2365,14 @@ function closeMapper() {
 // Moving a slider sends a change now and then, not one for each step
 function sendEnds(m) {
   clearTimeout(m.timer);
-  if (m.more) changeMap(m, 'edit', m.more);
+  if (!m.more) return;
+  const mine = m.sending = { ...m.sending, ...m.more };
   m.more = null;
+  changeMap(m, 'edit', mine).then(() => {
+    if (m.sending !== mine) return;
+    m.sending = null;
+    if (m === mapper) drawMapper();
+  });
 }
 
 function drawMapper() {
@@ -2375,7 +2397,7 @@ function drawMapper() {
     const key = state.midi.key;
     text($('mapper-came'), key >= 0 ? 'Let go of ' + noteName(key) + ' to use it' : m.came || 'Nothing yet');
   }
-  if (map && !m.more) m.paint(map);
+  if (map) m.paint({ ...map, ...m.sending, ...m.more });  // the list may still be the one before the change
   placeMapper();
 }
 
@@ -2432,7 +2454,7 @@ function mapFound(m, map, also, others) {
       className: 'tie', data: { does: sourceText(o) }, title: 'Change ' + sourceText(o), 'aria-label': 'Change ' + sourceText(o),
       onclick: () => {
         sendEnds(m);
-        Object.assign(m, { from: o, news: false });
+        Object.assign(m, { from: o, news: false, sending: null });
         drawMapper();
       },
     }, sourceMark(o)))),
@@ -2456,7 +2478,8 @@ function placeMapper() {
   const m = mapper;
   if (!m) return;
   const box = m.find(m);
-  if (!box || !box.getClientRects().length) {
+  // It is gone, or stands for another part or sound by now
+  if (!box || !box.getClientRects().length || (box.dataset.map && !sameTarget(mapTarget(box), m.what))) {
     closeMapper();
     return;
   }

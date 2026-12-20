@@ -582,6 +582,24 @@
       if (sound.parts[0].values.glide !== old + 7) throw new Error('went back');
       sendField('glide', old);
     }, () => !waitingFields.size);
+    await test('and counts as a change, but not for another sound', () => {
+      const copy = () => JSON.parse(JSON.stringify(sound));
+      const held = copy();
+      const { glide } = sound.parts[0].values;
+      const come = (changes) => {
+        const m = copy();
+        m.parts[0] = { ...m.parts[0], edited: false, ...changes, values: { ...m.parts[0].values, glide } };
+        sendField('glide', glide + 7);
+        onText(m);
+        const was = [sound.parts[0].edited, sound.parts[0].values.glide - glide, waitingFields.size].join(' ');
+        waitingFields.clear();
+        onText(JSON.parse(JSON.stringify(held)));
+        return was;
+      };
+      const same = come({});
+      const other = come({ preset: sound.parts[0].preset + 1 });
+      if (same !== 'true 7 1' || other !== 'false 0 0') throw new Error(same + ', ' + other);
+    }, () => true);
     await test('the icon opens the dialog and does not work the control', async () => {
       await wait(100);
       await opened('field osc1_ring');
@@ -657,6 +675,24 @@
       await until(() => badge('field cutoff') === 'Touch C41' && tells(/So does/));
       $$('button.tie', dialog)[0].click();
     }, () => tells(/Pressing harder moves this/) && $$('button.tie', dialog)[0].textContent === 'C41');
+    const cutoffBy = (source) => midi.maps.find((m) => m.name === 'cutoff' && m.source === source);
+    await test('what was moved just before goes to its own knob', async () => {
+      const before = cutoffBy('controller').high;
+      set($('f-mapper-high'), '90', 'input');
+      $$('button.tie', dialog)[0].click();
+      await wait(700);
+      if (cutoffBy('touch').high !== 90 || cutoffBy('controller').high !== before) throw new Error(cutoffBy('touch').high + ' ' + cutoffBy('controller').high);
+    }, () => tells(/Knob 41 moves this/));
+    await test('one end stays when the other follows before the board has answered', async () => {
+      set($('f-mapper-low'), '100', 'input');
+      sendEnds(mapper);
+      drawMapper();  // any news does this, and the list is still the old one
+      set($('f-mapper-high'), '1500', 'input');
+      await wait(700);
+    }, () => cutoffBy('controller').low === 100 && cutoffBy('controller').high === 1500 && $('f-mapper-low').value === '100');
+    if (matchMedia('(pointer: coarse)').matches) {
+      await test('a finger can hit everything in the window', null, () => $$('button', dialog).every((b) => Math.min(b.offsetWidth, b.offsetHeight) >= 44) && $$('button.tie', dialog).length);
+    }
     inDialog('Done')?.click();
     await test('a tune button', async () => {
       await opened('nexttune');
@@ -679,6 +715,19 @@
     }, () => !state.midi.learning && tells(/nothing was mapped/));
     inDialog('Close')?.click();
     const other = new WebSocket('ws://' + location.host + '/ws');
+    await test('when it gives up, the board does too', async () => {
+      await opened('field key_track');
+      tooLate(mapper);
+    }, () => !state.midi.learning && tells(/nothing was mapped/));
+    await test('a knob that came after all is shown', async () => {
+      inDialog('Try again').click();
+      await until(asks);
+      mapper.step = 'late';
+      drawMapper();
+      await keys('b0,43,60');
+    }, () => badge('field key_track') === 'C43' && tells(/Knob 43 moves this/));
+    inDialog('Remove')?.click();
+    await until(() => !badge('field key_track'));
     await test('another page that closes does not', async () => {
       await until(() => other.readyState === 1);
       other.send('{"page":7}');
@@ -809,7 +858,10 @@
       await test('the part on the screen, right after a slider moved', async () => {
         set(document.querySelector('input[name="mode"][value="split"]'), true);
         await until(() => multi());
+        mark('field cutoff').click();
+        await until(() => !dialog.hidden);
         choosePart(1);
+        if (!dialog.hidden) throw new Error('the window stays, for the other part');
         set($('tab-cutoff'), '333', 'input');
         choosePart(0);
         await wait(800);
@@ -849,7 +901,7 @@
           point(grip, 'pointerup', x + 49, y + 9);
           point(grip, 'pointermove', x, y);
         });
-      }, () => /^cutoff 1\d+$/.test(wentOut) && valuesNow().resonance === 5 && alike('cutoff') && document.activeElement === grip);
+      }, () => /^cutoff 1\d+$/.test(wentOut) && Math.abs(valuesNow().cutoff - 1000 - 40 / ($('pad').clientWidth - 2 * EDGE) * 2047) < 20 && valuesNow().resonance === 5 && alike('cutoff') && document.activeElement === grip);
       await test('a click beside it brings it there', async () => {
         const r = $('pad').getBoundingClientRect();
         point($('pad'), 'pointerdown', r.left + 21, r.top + 21, { pointerType: 'mouse' });
@@ -944,6 +996,14 @@
     await test('with the value it has now', () => sendField('vibrato_depth', 40), () => knobRow('Vibrato and glide, vibrato').querySelector('.at').textContent === '40 cents');
     await test('a knob that moves lights its row', () => keys('b0,1,127'), () => knobRow('Vibrato').classList.contains('moved') && knobRow('Vibrato').querySelector('.at').textContent === '100%' && knobRows().filter((r) => r.matches('.moved')).length === 1);
     await test('and goes out again', () => keys('b0,1,0'), () => !knobRows().some((r) => r.matches('.moved')) && knobRow('Vibrato').querySelector('.at').textContent === 'at rest');
+    await test('a keyboard that comes back starts at rest', async () => {
+      await keys('b0,1,90');
+      await until(() => knobRow('Vibrato').querySelector('.at').textContent !== 'at rest');
+      await fetch('/__plug?0');
+      await until(() => !plugged());
+      await fetch('/__plug?1');
+      await until(() => plugged());
+    }, () => knobRow('Vibrato')?.querySelector('.at').textContent === 'at rest');
     await test('a row leads to its control', () => knobRow('Vibrato and glide, vibrato').querySelector('.go').click(), () => mapped('field vibrato_depth').classList.contains('found'));
     await test('what has no control on the page can be changed there', async () => {
       knobRow('Sustain').querySelector('.mini').click();

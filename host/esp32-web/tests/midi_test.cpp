@@ -486,6 +486,14 @@ TEST(a_late_cancel_leaves_the_next_learner_alone)
     CHECK(!learning());
 }
 
+TEST(a_page_that_lost_its_connection_for_a_moment_can_cancel)
+{
+    fresh();
+    CHECK(ok("{\"do\":\"learn\",\"target\":\"volume\"}"));  // its connection was down, so nobody knew it
+    CHECK(ok("{\"do\":\"cancel\"}", 2));                        // it is back
+    CHECK(!learning());
+}
+
 TEST(learning_goes_on_after_a_change_of_channel)
 {
     fresh();
