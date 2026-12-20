@@ -15,6 +15,7 @@
 #include <memory>
 #include <new>
 #include <random>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -324,6 +325,150 @@ TEST(a_pedal_can_let_go_of_more_than_the_line_takes)
     CHECK(std::count(g_sent.begin(), g_sent.end(), Sent{0x80, 60, 0}) == 0);
     CHECK(g_sent.back() == (Sent{0x80, 108, 0}));
     midi::shared(false);
+}
+
+// How the module picks a voice, as in Synth::allocate() and around it
+struct Voices {
+    struct Voice {
+        int key = -1, stamp = 0;
+        bool gate = false, sustained = false;
+    };
+    std::vector<Voice> voice;
+    std::vector<int> held;
+    bool one_note, pedal = false;
+    int stamp = 0;
+    std::vector<int> started;  // also those it went back to
+    Voices(int count, bool one) : voice(one ? 1 : count), one_note(one) {}
+
+    int waiting() const
+    {
+        for (size_t i = held.size(); i > 0; i--) {
+            if (std::none_of(voice.begin(), voice.end(), [&](const Voice &v) { return v.gate && !v.sustained && v.key == held[i - 1]; })) {
+                return held[i - 1];
+            }
+        }
+        return -1;
+    }
+    void stop(Voice &v)
+    {
+        const int next = one_note ? waiting() : -1;
+        v = next < 0 ? Voice{v.key, ++stamp, false, false} : Voice{next, ++stamp, true, false};
+        if (next >= 0) {
+            started.push_back(next);
+        }
+    }
+    void take(const Sent &s)
+    {
+        const auto same = std::find(held.begin(), held.end(), s.d1);
+        if ((s.status & 0xf0) == 0xb0 && s.d1 == 64) {
+            pedal = s.d2 >= 64;
+            for (Voice &v : voice) {
+                if (!pedal && v.sustained) {
+                    stop(v);
+                }
+            }
+        } else if ((s.status & 0xf0) == 0x90) {
+            if (same != held.end()) {
+                held.erase(same);
+            }
+            held.push_back(s.d1);
+            const auto rank = [&](const Voice &v) { return v.key == s.d1 ? 4 : v.key < 0 ? 3 : !v.gate ? 2 : v.sustained; };
+            Voice &v = *std::max_element(voice.begin(), voice.end(), [&](const Voice &a, const Voice &b) {
+                return rank(a) != rank(b) ? rank(a) < rank(b) : a.stamp > b.stamp;
+            });
+            v = {s.d1, ++stamp, true, false};
+            started.push_back(s.d1);
+        } else if ((s.status & 0xf0) == 0x80) {
+            if (same != held.end()) {
+                held.erase(same);
+            }
+            for (Voice &v : voice) {
+                if (v.gate && v.key == s.d1) {
+                    pedal ? void(v.sustained = true) : stop(v);
+                }
+            }
+        }
+    }
+    std::set<int> heard() const
+    {
+        std::set<int> keys;
+        for (const Voice &v : voice) {
+            if (v.gate) {
+                keys.insert(v.key);
+            }
+        }
+        return keys;
+    }
+};
+
+// On Solo the module gets the pedal, in a band only notes. The same has to be heard.
+TEST(a_pedal_gives_its_voices_to_held_keys)
+{
+    for (int kind = 0; kind < 4; kind++) {  // three voices, two, one, and a sound that plays one note
+        for (const bool one_channel : {false, true}) {
+            std::vector<std::set<int>> heard[2];
+            for (const bool band : {false, true}) {
+                fresh();
+                midi::shared(band);
+                const uint8_t notes = static_cast<uint8_t>(kind == 3 ? 1 : 3 - kind);
+                midi::room(0, {static_cast<uint8_t>(one_channel ? 4 : 0), 0, 127, notes});
+                midi::room(1, {4, 0, 127, 0});   // off
+                midi::room(2, {5, 0, 127, 1});   // not its channel
+                Voices voices(notes, kind == 3);
+                std::mt19937 random(7);
+                bool down[128] = {}, pedal = false;
+                for (int i = 0; i < 4000; i++) {
+                    g_sent.clear();
+                    if (random() % 8 == 0) {
+                        pedal = !pedal;
+                        key(0xb3, 64, pedal ? 127 : 0);
+                    } else {
+                        const int n = 48 + static_cast<int>(random() % 9);
+                        down[n] = !down[n];
+                        key(down[n] ? 0x93 : 0x83, n, 100);
+                    }
+                    for (const Sent &s : g_sent) {
+                        voices.take(s);
+                    }
+                    heard[band].push_back(voices.heard());
+                    // It may go back to a key for a moment, but not to one that is up
+                    CHECK(std::all_of(voices.started.begin(), voices.started.end(), [&](int n) { return down[n]; }));
+                    voices.started.clear();
+                }
+                midi::release(midi::kKeyboard);
+            }
+            CHECK(heard[0] == heard[1]);
+        }
+    }
+    midi::shared(false);
+    midi::room(0, {});
+    midi::room(1, {});
+    midi::room(2, {});
+}
+
+TEST(a_part_takes_no_voice_of_another)
+{
+    fresh();
+    midi::shared(true);
+    midi::room(0, {4, 0, 127, 1});
+    midi::room(1, {5, 0, 59, 1});
+    midi::room(2, {5, 60, 127, 1});
+    key(0xb4, 64, 127);
+    for (const int n : {50, 70}) {
+        key(0x94, n, 100);
+        key(0x84, n, 0);
+    }
+    g_sent.clear();
+    key(0x93, 40, 100);
+    key(0x94, 80, 100);
+    CHECK(g_sent == (List{{0x93, 40, 100}, {0x84, 70, 0}, {0x94, 80, 100}}));
+    key(0xb4, 64, 0);
+    CHECK(g_sent.back() == (Sent{0x84, 50, 0}));
+    midi::release(midi::kKeyboard);
+    midi::shared(false);
+    midi::room(0, {});
+    midi::room(1, {});
+    midi::room(2, {});
 }
 
 TEST(a_pedal_is_up_after_the_radio_was_quiet)

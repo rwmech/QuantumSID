@@ -146,7 +146,7 @@ What is not in that list goes on to the chosen unit.
 | 6 to 15 | reserved |
 | 16 and up | the unit's own |
 
-A unit lists only those it has.
+A unit lists only those it has. Those of the SID unit are in host/esp32-web/main/offers.cpp: 16 to 32 for the whole board, and from 4096 on the sound editor, 256 numbers for each of the three sounds.
 
 ## Time
 
@@ -162,7 +162,7 @@ A SID tune has its own speed and knows nothing of beats.
 
 - TUNE, main board to unit: 1 byte what to do (0 play, 1 stop, 2 pause, 3 go on), 1 song from 1 or 0 for the first one of the file, 4 number of the tune or 0 for the one chosen last, 8 clock time to play at or 0 for now.
 - TUNE STATE, unit to main board, on every change and once a second while it plays: 1 phase (0 nothing, 1 loading, 2 playing, 3 paused, 4 waits for its time), 1 song, 1 songs in the file, 1 bits of the voices that are heard, 4 number of the tune, 4 milliseconds played, 4 length in milliseconds or 0 if unknown, 39 name.
-- Each of the 3 voices of a tune can be switched off, so that another unit can play that part. This is remembered with the tune. They are settings 3 to 5, so knobs and pads reach them.
+- Each of the 3 voices of a tune can be switched off, so that another unit can play that part. This is remembered with the tune, for each of its songs. They are settings 3 to 5, so knobs and pads reach them.
 - Tempo and first beat of a tune are stored with it, typed or tapped in, so that drums can run along.
 
 ## Loops

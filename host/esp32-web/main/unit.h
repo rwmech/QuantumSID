@@ -1,8 +1,7 @@
 /*
  * unit.h
  * Description: this board as a unit of a band: found, played and asked by a main board over radio
- * Status: plays keys, starts tunes and says what plays. Its settings are not offered yet. Not run
- *         on hardware
+ * Status: complete for live playing, without loops. Not run between two boards
  * Required: band_unit.h, band_radio.h, wifi.h, midi.h, player.h
  *
  * With the setting on Solo, which it is from the factory, nothing in here runs and the radio is

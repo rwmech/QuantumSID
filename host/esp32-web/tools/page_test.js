@@ -119,6 +119,14 @@
     await test('another song of the tune', () => set($('song'), '3'), () => state.player.song === 3);
     await test('stop', () => $('stop').click(), () => state.player.state === 'stopped');
     await test('mute voice 2', () => lanes[1].mute.click(), () => state.settings.mute === 2 && lanes[1].mute.getAttribute('aria-pressed') === 'true');
+    await test('another song has all its voices', () => $('next').click(), () => state.player.id === 2 && state.settings.mute === 0);
+    await test('and the first one is as it was left', () => $('prev').click(), () => state.player.id === 1 && state.player.song === 1 && state.settings.mute === 0);
+    await test('a voice that is off comes back with its song', () => act('/api/player', { do: 'song', song: 3 }), () => state.settings.mute === 2
+      && lanes[1].mute.getAttribute('aria-pressed') === 'true');
+    await test('stop again', () => $('stop').click(), () => state.player.state === 'stopped');
+    await test('silent', () => $('silent').click(), () => state.settings.silent === 1 && $('silent').getAttribute('aria-pressed') === 'true'
+      && $('silent').querySelector('use').getAttribute('href') === '#i-mute' && state.settings.volume > 0);
+    await test('and heard again', () => $('silent').click(), () => state.settings.silent === 0 && $('silent').getAttribute('aria-pressed') === 'false');
     await test('volume', () => set($('volume'), '77', 'input'), () => state.settings.volume === 77);
     await test('chip model', () => set(document.querySelector('input[name="chip"][value="2"]'), true), () => state.settings.chip === 2);
     await test('the light on the board', () => set($('f-light'), '60', 'input'), () => state.settings.light === 60);
@@ -1433,7 +1441,7 @@
       await answer();
     }, () => /waiting to be let in by Rehearsal room/i.test($('band-now').textContent) || state.band.state === 'in');
     await test('in its band', null, () => state.band.state === 'in' && /In the band of Rehearsal room \(QuantumBand-12AB\)/.test($('band-now').textContent)
-      && /192\.168\.4\.3/.test($('band-now').textContent) && /in a band/.test($('wifi-now').textContent) && !seen('fallback'));
+      && /192\.168\.4\.3 and http:\/\/quantumsid-ab12\.local/.test($('band-now').textContent) && /in a band/.test($('wifi-now').textContent) && !seen('fallback'));
     await test('only the one with that address is chosen', null, () => state.band.id === '0200000012AB'
       && [...$('band-found').children].map((li) => /chosen/.test(li.textContent)).join() === 'true,false,false');
     await test('choose it again to start over', async () => {
@@ -1448,6 +1456,9 @@
       received(2, 0x80, 61, 0);
       return /main board/.test($('monitor').firstChild.textContent);
     });
+    await test('its keyboard counts while none is plugged in here', () => server('/__plug?0'), () => plugged()
+      && $('midi-title').textContent === 'Stage 61, at the main board' && keysName() === 'Stage 61');
+    await test('and the own one goes first', () => server('/__plug?1'), () => plugged() && keysName() === 'Mini Keys 25');
     await test('leave the band', async () => {
       $('band-forget').click();
       await answer();

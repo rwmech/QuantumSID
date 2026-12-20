@@ -26,7 +26,9 @@ SOURCES = ["band_radio.cpp", "band_unit.cpp", "demo.cpp", "length.cpp", "mapping
            "../main_board/conductor.cpp", "../main_board/knobs.cpp"]
 # A second program for this test, with more of the board in it and files in memory
 BOARD_TEST = "board_test.cpp"
-BOARD_SOURCES = SOURCES + ["lengths.cpp", "library.cpp", "profiles.cpp", "sound.cpp", "storage.cpp"]
+# And a third for the real settings.cpp, which the other two replace
+SETTINGS_TEST = "settings_test.cpp"
+BOARD_SOURCES = SOURCES + ["lengths.cpp", "library.cpp", "mutes.cpp", "offers.cpp", "profiles.cpp", "sound.cpp", "storage.cpp"]
 # The real thing, as main/CMakeLists.txt builds it: without reSID
 ENGINE = ["c64.cpp", "player.cpp", "psid.cpp", "silent_sid.cpp", "tune_length.cpp"]
 FLAGS = ["-std=c++17", "-O1", "-DQSID_NO_RESID"]
@@ -299,7 +301,7 @@ BUGS = [
     ("a_profile_that_is_not_saved_is_told", "profiles.cpp", "        g_unsaved = unsaved;\n        midi::list_changed();\n", ""),
     ("dns_answers_a_question", "portal.cpp", "put16(msg + 2, (ours ? 0x8400 : 0x8005) | (flags & 0x0100));", "put16(msg + 2, flags);"),
     ("dns_answers_a_question", "portal.cpp", "lower(static_cast<char>(p[i])) != wanted(at)", "static_cast<char>(p[i]) != wanted(at)"),
-    ("dns_refuses_every_other_name", "portal.cpp", "is_ours(msg + kHeader, own_name);", "true;"),
+    ("dns_refuses_every_other_name", "portal.cpp", "const bool known = ", "const bool known = true || "),
     ("dns_refuses_every_other_name", "portal.cpp", "(ours ? 0x8400 : 0x8005)", "0x8400"),
     ("dns_refuses_every_other_name", "portal.cpp", "    return at == all;\n", "    return true;\n"),
     ("dns_refuses_every_other_name", "portal.cpp", "p[i] == '.' || ", ""),
@@ -312,7 +314,7 @@ BUGS = [
     ("dns_oversized", "portal.cpp", " || len > kMaxQuery", ""),
     ("dns_oversized", "portal.cpp", "if (at - kHeader >= kMaxName) {", "if (false) {"),
     ("dns_other_types_get_no_address", "portal.cpp", "ours && get16(msg + end - 4) == 1;", "ours;"),
-    ("dns_refuses_every_other_name", "portal.cpp", "get16(msg + end - 2) == 1 && ", ""),
+    ("dns_refuses_every_other_name", "portal.cpp", "get16(msg + end - 2) == 1 && known;", "known;"),
     ("dns_one_question_only", "portal.cpp", " || get16(msg + 4) != 1", ""),
     ("dns_answers_are_not_answered", "portal.cpp", "(flags & 0xf800) != 0 || ", ""),
     ("dns_survives_anything", "portal.cpp", "return at <= len ? at : 0;", "return at;"),
@@ -402,8 +404,8 @@ BUGS = [
     ("a_typed_length_wins_until_it_is_cleared", "lengths.cpp", "        r->typed[song - 1] = before;\n", ""),
     ("a_typed_length_wins_until_it_is_cleared", "lengths.cpp", "song < 1 || song > r->songs || ", ""),
     ("a_typed_length_wins_until_it_is_cleared", "lengths.cpp", "r->any_typed() ? pack_typed(*r) : \"\"", "pack_typed(*r)"),
-    ("the_lengths_go_with_the_tune", "library.cpp", "    storage::drop(beside(id, Beside::Found).c_str());\n", ""),
-    ("the_lengths_go_with_the_tune", "library.cpp", "    storage::drop(beside(id, Beside::Typed).c_str());\n", ""),
+    ("the_lengths_go_with_the_tune", "library.cpp", "{Beside::Found, Beside::Typed, Beside::Muted}", "{Beside::Typed, Beside::Muted}"),
+    ("the_lengths_go_with_the_tune", "library.cpp", "{Beside::Found, Beside::Typed, Beside::Muted}", "{Beside::Found, Beside::Muted}"),
     ("a_tune_deleted_in_the_middle_is_left", "lengths.cpp", "if (g_job.id && library::index_of(g_job.id) < 0) {", "if (false) {"),
     ("one_song_and_one_file_have_their_limits", "lengths.cpp", "} else if (g_work_us > (g_job.asked ? kMostWorkAsked : kMostWork)) {", "} else if (false) {"),
     ("one_song_and_one_file_have_their_limits", "lengths.cpp", "            r->spend(work_ms, kMostWorkFile);\n", ""),
@@ -481,6 +483,44 @@ BUGS = [
     ("radio_tells_how_each_message_went", "band_radio.cpp", "    if (full) {\n        esp_now_del_peer(gone);\n    }\n", ""),
     ("radio_takes_what_comes_in", "band_radio.cpp", " || len > static_cast<int>(band::kMaxFrame)", " || len > 300"),
     ("radio_takes_what_comes_in", "band_radio.cpp", "role == Role::Main ? WIFI_IF_AP : WIFI_IF_STA", "WIFI_IF_STA"),
+    ("silent_is_heard_and_leaves_the_volume", "settings.cpp", " && get(Set::Silent)) {\n            return 0;", " && false) {\n            return 0;"),
+    ("silent_is_heard_and_leaves_the_volume", "settings.cpp", "id == Set::Silent ? kDefs[static_cast<int>(Set::Volume)].config_id : ", ""),
+    ("silent_is_heard_and_leaves_the_volume", "settings.cpp", "!g_volume_chosen && !get(Set::Silent);", "!g_volume_chosen;"),
+    ("a_pedal_gives_its_voices_to_held_keys", "midi.cpp", "        make_room(channel, note);\n        if (held != note) {", "        if (held != note) {"),
+    ("a_pedal_gives_its_voices_to_held_keys", "midi.cpp", "                g_pressed[c][n] |= kSilent;\n", "                break;\n"),
+    ("a_pedal_gives_its_voices_to_held_keys", "midi.cpp", "                    } else if (ring) {\n                        end_ring(c, n);", "                    } else if (false) {\n                        end_ring(c, n);"),
+    ("a_pedal_gives_its_voices_to_held_keys", "midi.cpp", " || n == note) {  // that one", ") {  // that one"),
+    ("a_part_takes_no_voice_of_another", "midi.cpp", " || note < part.low || note > part.high", ""),
+    ("a_pedal_gives_its_voices_to_held_keys", "midi.cpp", "old > age[ring]", "old < age[ring]"),
+    ("a_part_takes_no_voice_of_another", "midi.cpp", "(part.channel && part.channel != channel + 1) || ", ""),
+    ("the_module_tells_how_many_notes_fit", "sound.cpp", "!p.enabled ? 0 : poly ? voices : 1", "poly ? voices : 1"),
+    ("the_module_tells_how_many_notes_fit", "sound.cpp", "    tell_rooms();\n", ""),
+    ("every_setting_fits_into_the_list_of_a_band", "offers.cpp", "{\"Oscillator 1\", \"Osc 1 \"}", "{\"Oscillator 1\", \"Oscillator 1 \"}"),
+    ("every_setting_fits_into_the_list_of_a_band", "offers.cpp", "std::max(g_now.sounds - 1, 0)", "f.high"),
+    ("a_main_board_moves_every_setting", "offers.cpp", "return ~settings::get(Set::Mute)", "return settings::get(Set::Mute)"),
+    ("a_main_board_moves_every_setting", "offers.cpp", " && value <= f.max - f.min) {", ") {"),
+    ("a_main_board_moves_every_setting", "offers.cpp", "f.kind == band::SETTING_PRESS ? value == 1 : ", ""),
+    ("silence_from_a_main_board_ends_when_it_is_gone", "offers.cpp", "            g_silenced = value != 0;\n", ""),
+    ("silence_from_a_main_board_ends_when_it_is_gone", "offers.cpp", "g_silenced.exchange(false)) {", "true) {"),
+    ("silence_from_a_main_board_ends_when_it_is_gone", "offers.cpp", "        in_at = now;\n", ""),
+    ("a_new_sound_and_a_change_of_it_come_in_one_message", "sound.cpp", "for (int i = 0; i < kAhead + static_cast<int>(table.count); i++) {", "for (int i = kAhead + static_cast<int>(table.count) - 1; i >= 0; i--) {"),
+    ("the_band_does_not_wait_for_the_sounds", "offers.cpp", "    sound::look(g_now);\n", "    sound::look(g_now, true);\n"),
+    ("the_keyboard_at_the_main_board_has_its_profile", "profiles.cpp", "here || g_far_plays;", "here;"),
+    ("the_keyboard_at_the_main_board_has_its_profile", "profiles.cpp", "    if (here) {\n        d = ", "    if (here && !g_far_plays) {\n        d = "),
+    ("each_board_has_a_name_of_its_own", "portal.cpp", "        at += whole ? 1 : 2;\n", "        at += 1;\n"),
+    ("each_board_has_a_name_of_its_own", "portal.cpp", "    if (len < kHeader || (msg[2] & 0x80)) {", "    if (len < kHeader) {"),
+    ("each_board_has_a_name_of_its_own", "portal.cpp", "        if (at + 4 > len) {\n            return -1;", "        if (at > len) {\n            return -1;"),
+    ("each_board_has_a_name_of_its_own", "portal.cpp", " || (other_name && is_ours(name, other_name))", ""),
+    ("the_voices_of_a_tune_are_remembered", "mutes.cpp", "    modlink::command(qsid::CMD_CONFIG, config, sizeof config);\n", ""),
+    ("the_voices_of_a_tune_are_remembered", "mutes.cpp", "    store();\n    g_id = id;", "    g_id = id;"),
+    ("the_voices_of_a_tune_are_remembered", "mutes.cpp", "esp_timer_get_time() - g_changed_at < kQuiet || ", ""),
+    ("the_voices_of_a_tune_are_remembered", "mutes.cpp", "    notice();\n    g_song = number;", "    g_song = number;"),
+    ("the_voices_of_a_tune_are_remembered", "mutes.cpp", "    if (std::any_of(g_off.begin(), g_off.end(), [](char bits) { return bits != 0; })) {", "    if (!g_off.empty()) {"),
+    ("the_voices_go_with_their_tune", "mutes.cpp", " &&\n        qsid::get_u32(reinterpret_cast<const uint8_t *>(data.data())) == crc", ""),
+    ("the_voices_go_with_their_tune", "mutes.cpp", "data.size() > 4 && data.size() <= 4 + kMaxSongs &&", "data.size() > 4 &&"),
+    ("the_voices_go_with_their_tune", "mutes.cpp", "g_off[number - 1] & kAll", "g_off[number - 1]"),
+    ("the_voices_go_with_their_tune", "library.cpp", ", Beside::Muted}", "}"),
+    ("voices_that_cannot_be_stored_are_told_once", "mutes.cpp", "    g_unsaved = false;\n", ""),
 ]
 
 
@@ -546,7 +586,8 @@ def main():
     all_tests = sorted(glob.glob(os.path.join(HERE, "*_test.cpp")))
     programs = []
     for name, board, sources, test_files in (
-            ("tests", False, SOURCES, [f for f in all_tests if os.path.basename(f) != BOARD_TEST]),
+            ("tests", False, SOURCES, [f for f in all_tests if os.path.basename(f) not in (BOARD_TEST, SETTINGS_TEST)]),
+            ("settings", False, ["settings.cpp", "text.cpp"], [os.path.join(HERE, SETTINGS_TEST)]),
             ("board", True, BOARD_SOURCES, [os.path.join(HERE, BOARD_TEST)])):
         objects = dict(shared, **engine) if board else dict(shared)
         for f in [os.path.join(MAIN, s) for s in sources] + test_files:

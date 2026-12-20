@@ -94,10 +94,14 @@ A main board can play this one by radio, beside whoever plays it here. Built and
 - Settings has Solo and In a band. It is on Solo until you change it, and in Solo nothing is different from before.
 - In a band: press Look for main boards and choose yours. Its network is named `QuantumBand-` and four characters, and the list shows its address too. This board then goes by that address, so another network with the same name does not get it. If the address of your main board has changed, for example with a new board, choose it in the list again. Then let this board in on the page of the main board.
 - This board then is on the network of the main board, and its own network goes off. Its page is the same, at the address that the page of the main board links to.
+- On that network it answers only to a name of its own: `quantumsid-` and the four characters of its hotspot, for example `quantumsid-12ab.local`. Several units can be there, and with one name for all you would never know which one opens. Everywhere else it answers to `quantumsid.local` as well.
 - A saved home Wi-Fi rests as long as a main board is chosen, and comes back with Solo or Leave this band. A board cannot be on two networks at once.
 - The keyboard here, every open page and the main board each have their own held keys, so all of them can play at the same time. When the radio goes quiet for 0.3 s only its keys end.
 - The keyboard here and the one at the main board have their own pedal, wheels and pressure as well. A pedal holds the notes of its own keyboard. Where the sound has one value for both, such as the bend of a part or the volume, the one who moved it last sets it. When a player leaves, what he moved goes back, unless the other one moved it since. A volume that gets louder that way does so with the next note.
-- A SID still has 3 voices for everybody. With more notes than that the oldest one ends, and in a band a note held by a pedal counts like one held by a key.
+- A SID still has 3 voices for everybody. With more notes than that the oldest one ends, and notes that only a pedal holds go before those of held keys, the same as on Solo.
+- The main board sees 253 settings of this board and can put a knob or slider on each: volume, Silent, the voices of the tune, the chip, transpose, which sounds play, and everything in the editor for each of the three sounds. Its buttons can also start, stop and change tunes. What moves there moves on the page here, and the other way round.
+- The keyboard at the main board gets its own profile here, as if it were plugged in. A keyboard in the USB port of this board goes first: with both, its profile counts for both.
+- Silent, set from the main board, ends when this board leaves the band or the main board has been gone for a minute. It is not kept over a restart either.
 - A tune that the main board starts for a certain moment waits here for it, by the clock both boards share, to about 10 ms. The time the sound module needs to load the tune comes on top. If the shared clock is gone meanwhile the tune keeps waiting, and it is given up after 5 s without one. Stop on this page cancels it too.
 
 Nobody gets locked out. After power-up the board looks for the main board for 15 s at most, and then opens its own network. It also does that when it has not heard the main board for 10 s, for example because that was switched off. It goes back by itself, but not while a key is held, a tune or a demo plays or a file comes in. If the main board is there and joining still fails, it tries again after 1, 2, 4 and then every 5 minutes, and its own network is on in between.
@@ -113,6 +117,9 @@ Nobody gets locked out. After power-up the board looks for the main board for 15
 - To type one in, tick the tune and press Length. Choose the song and enter minutes and seconds, from 0:01 to 60:00. What you typed always wins. Leave it empty to go back to what the board worked out. For a song that says "ran out of time" or "the board crashed at it" there, saving it empty lets the board try once more, for up to 5 minutes of work. Ask for as many songs as you like, each gets its turn, also after a restart.
 - With Go on to the next tune, a tune ends at its length. The time under With no known length, go on after is only for tunes without one. If a length arrives when the tune is already past it, the pass that is playing is finished first. Without Go on nothing stops a tune.
 - The work waits while you hold a key, for a second after the last key or knob, and while the demo of a sound plays. How long it takes for a whole library on the board has not been measured. The Stats tab says how many tunes are left.
+
+- Each of the three voices of a tune can be switched off with the speaker beside its scope, so that somebody else can play that part. It is remembered for each song of a tune on its own, and goes away with the tune. The voices of the built-in demo always start switched on.
+- The speaker beside the volume slider makes the board silent and leaves the volume where it is.
 
 ## Sounds
 
@@ -172,7 +179,7 @@ Many keyboards have no aftertouch. Watch Incoming while you lean on a key: if no
 - An Android phone only says "no internet access" and offers no page: its Private DNS setting with a fixed provider keeps it from asking the board. Open `http://192.168.4.1`, or set Private DNS to automatic.
 - The page stops answering at `http://192.168.4.1`, or the address on your Wi-Fi leads nowhere: your router may use 192.168.4.x too. The board's own network has these addresses, so with both on, nobody can tell which side an address is on. Give the router another range, such as 192.168.1.x. The main board of a band always has its own network on, so there this matters at all times.
 - `quantumsid.local` does not open: some Android phones and company PCs do not look up such names. Use the address shown on the page and on the console.
-- The page answers "Open this board by its address or as quantumsid.local": it was opened under another name. Allowed are an IPv4 address and `quantumsid` alone or with `.local`, `.lan`, `.home`, `.home.arpa`, `.internal`, `.fritz.box` or `.localdomain`. This keeps other web sites from reaching the board through your browser.
+- The page answers "Open this board by its address or as quantumsid.local": it was opened under another name. Allowed are an IPv4 address and `quantumsid`, or its own name such as `quantumsid-12ab`, alone or with `.local`, `.lan`, `.home`, `.home.arpa`, `.internal`, `.fritz.box` or `.localdomain`. This keeps other web sites from reaching the board through your browser.
 - Your Wi-Fi is not in the list: the board only sees 2.4 GHz. Networks with WEP or with a user name (company networks) are left out because it cannot join them.
 - "No module": check that GP0 goes to 16 and GP1 to 17, the ground wire, and the module's own USB power. Settings counts damaged and unanswered messages. Both rising points to a loose wire.
 - "Module does not match": the two boards have firmware from different versions. Flash both from the same one.
@@ -332,16 +339,18 @@ How the lengths are worked out:
 | `main/sound.cpp` | sounds, parts and what the module has of them |
 | `main/demo.cpp` | the phrase that shows what a sound is like |
 | `main/player.cpp` | play, next, shuffle, repeat |
+| `main/mutes.cpp` | which voices of a tune are off, remembered for each song |
 | `main/library.cpp`, `main/storage.cpp` | tune files in LittleFS |
 | `main/lengths.cpp` | works out how long the tunes are, in the background |
 | `main/length.cpp` | the length files and when a tune is over, without ESP-IDF |
 | `main/web.cpp` | page, requests, live view, updates |
-| `main/wifi.cpp`, `main/name_service.cpp` | networks, `quantumsid.local` and DNS on the hotspot |
+| `main/wifi.cpp`, `main/name_service.cpp` | networks, the `.local` names and DNS on the hotspot |
 | `main/stats.h`, `main/stats.cpp` | figures for the Stats tab: what the PC can test, and the reading |
 | `main/portal.cpp` | what makes the page open by itself on the hotspot |
 | `main/settings.cpp` | settings that survive a restart |
 | `main/band_radio.cpp`, `main/band_outbox.h` | ESP-NOW for the band: the queue from the Wi-Fi task, and one message in the air at a time |
 | `main/unit.cpp` | this board as a unit of a band: its task, the radio, and what it knows of the main board |
+| `main/offers.cpp` | the settings that a main board can see and move |
 | `main/band_unit.cpp` | what a unit answers and tells by itself, for any kind of unit |
 | `main/band_net.h` | which network a unit is on: the main board's, or its own |
 | `main/status_light.cpp`, `main/light_mix.h` | the light on the board: its task, and which colour it has when |

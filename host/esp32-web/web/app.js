@@ -139,7 +139,7 @@ function recall(name) {
 }
 
 const narrow = matchMedia('(max-width: 1080px)');  // the same as in app.css
-const tight = matchMedia('(min-width: 721px) and (max-width: 980px)');  // little room in the playback bar
+const tight = matchMedia('(min-width: 721px) and (max-width: 1080px)');  // little room in the playback bar
 
 // Server ----------------------------------------------------------------
 
@@ -214,13 +214,16 @@ function connect() {
 }
 // shared: off
 
+let keysNow = '';
+
 function onText(message) {
   if (message.type === 'state') {
     const before = state;
     const all = reload;
     state = message;
     reload = false;
-    if (!plugged() || before?.usb.name !== state.usb.name) lastIn.clear();  // its wheel is back at rest
+    if (!plugged() || keysNow !== keysName()) lastIn.clear();  // its wheel is back at rest
+    keysNow = keysName();
     showState();
     if (all || before.library.serial !== state.library.serial) loadTunes();
     if (all || lengthsAt !== state.library.lengths) loadLengths(all);
@@ -521,6 +524,7 @@ function buildSettings() {
     volume.style.setProperty('--p', volume.value / 2.55 + '%');
     setSetting('volume', Number(volume.value));
   });
+  $('silent').addEventListener('click', () => setSetting('silent', state.settings.silent ? 0 : 1));
   $('songlength').addEventListener('change', () => {
     const seconds = typedSeconds($('songlength').value);
     if (seconds < 5 || seconds > 3600) toast('Enter a time from 0:05 to 60:00');
@@ -554,6 +558,8 @@ function showSettings() {
     volume.value = s.volume;
     volume.style.setProperty('--p', s.volume / 2.55 + '%');
   }
+  $('silent').setAttribute('aria-pressed', !!s.silent);
+  $('silent').querySelector('use').setAttribute('href', s.silent ? '#i-mute' : '#i-sound');
   if (document.activeElement !== $('songlength')) $('songlength').value = minutes(s.songlength * 1000);
   $('midichannel').value = s.midichannel;
   $('shuffle').setAttribute('aria-pressed', !!s.shuffle);
@@ -2214,12 +2220,13 @@ function showMidi() {
     empty: usb.ever
       ? ['No keyboard connected', 'Plug it in again at any time.']
       : ['No keyboard connected', 'Plug a USB MIDI keyboard into the port marked USB. Nothing has ever answered on that port. If the keyboard stays dark, the port is not giving it power: most of these boards only do so once the pad marked USB-OTG on the back is bridged with solder. A keyboard with its own power supply works without that.'],
+    far: [keysName() + ', at the main board', 'It plays this board by radio, with its own profile. A keyboard that you plug in here plays too, and then its profile counts.'],
     other: [name + ' is not a MIDI keyboard', 'It is connected, but it has no MIDI port. Plug in a keyboard that offers USB MIDI.'],
     ready: [name, 'Connected and ready. Its keys play what is set up under Sounds. A key press stops a playing tune.'],
     retrying: [name, 'It stopped answering. Trying to bring it back.'],
     stuck: [name, 'It stopped answering and did not come back. Unplug it and plug it in again.'],
     failed: ['The USB port did not start', 'Restart the board. If this stays, its firmware needs to be installed again.'],
-  }[usb.state];
+  }[usb.state === 'empty' && plugged() ? 'far' : usb.state];
   text($('midi-title'), words[0]);
   text($('midi-help'), words[1]);
 }
@@ -2536,7 +2543,10 @@ const sameTarget = (m, t) => m.target === t.target && (m.part === t.part || !mul
 // shared: on
 const sameSource = (a, b) => a.source === b.source && a.number === b.number && a.channel === b.channel;
 const mapsFor = (t) => (midi && targets.length ? midi.maps.filter((m) => sameTarget(m, t)) : []);
-const plugged = () => ['ready', 'retrying'].includes(state.usb.state);
+// The one here, else the one of a main board while it plays this unit
+const ownKeys = () => ['ready', 'retrying'].includes(state.usb.state);
+const plugged = () => ownKeys() || !!state.band?.keyboard;
+const keysName = () => (ownKeys() ? state.usb.name : (state.band?.keyboard || ''));
 
 function knob() {
   const svg = icon('knob');
@@ -2879,11 +2889,11 @@ function showKnobs() {
   knobsDue = 0;
   if (tab !== 'knobs' || !$('tab-knobs').getClientRects().length || !midi || !sound || !state || !fields.length) return;
   const on = plugged();
-  const key = JSON.stringify([midi.serial, on, state.usb.name, presets.length, multi()]);
+  const key = JSON.stringify([midi.serial, ownKeys(), keysName(), presets.length, multi()]);
   if (key !== knobsShown) {
     knobsShown = key;
     $('knob-from').querySelector('.lamp').classList.toggle('bad', !on);
-    text($('knob-from').querySelector('b'), on ? state.usb.name : 'No keyboard connected');
+    text($('knob-from').querySelector('b'), on ? keysName() + (ownKeys() ? '' : ', at the main board') : 'No keyboard connected');
     $('knob-profile').replaceChildren(...midi.profiles.filter((p) => p.here).map((p) => el('option', { value: p.id }, p.name)));
     $('knob-profile').value = activeProfile()?.id;
     const held = $('knob-list').contains(document.activeElement) && document.activeElement.getAttribute('aria-label');
@@ -3023,7 +3033,7 @@ function showBand() {
   $('band-more').hidden = !state.settings.band;
   const name = b.name && b.name !== b.network ? b.name + ' (' + b.network + ')' : b.network;
   text($('band-now'), !b.network ? 'Choose the main board of your band. Until then this board works as in Solo.'
-    : b.state === 'in' ? 'In the band of ' + name + (w.address ? '. This page is at http://' + w.address + ' on its network.' : '.')
+    : b.state === 'in' ? 'In the band of ' + name + (w.address ? '. On its network this page is at http://' + w.address + ' and http://' + w.host + '.local.' : '.')
     : b.state === 'waiting' ? (b.removed ? 'This board was taken out of the band of ' : 'Waiting to be let in by ') + name + '. Add it on the page of the main board.'
     : 'Looking for ' + name + '. You can play here as always.');
   const plays = [[b.plays.band, 'the main board'], [b.plays.keyboard, 'the keyboard here'], [b.plays.page, 'this page or another one'],

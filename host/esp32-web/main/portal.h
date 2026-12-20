@@ -30,7 +30,12 @@ constexpr size_t kBufferSize = kMaxQuery + kAnswerSize;
 // order. The names devices test a network with and own_name, as in host_ok, get that address.
 // Other types of question about them get an empty answer, so that the phone does not wait.
 // Any other name gets REFUSED.
-size_t dns_reply(uint8_t *msg, size_t len, uint32_t ip, const char *own_name);
+// other_name is a second one that counts like own_name.
+size_t dns_reply(uint8_t *msg, size_t len, uint32_t ip, const char *own_name, const char *other_name = nullptr);
+
+// For mDNS, RFC 6762: which of these names a packet asks the address of, with ".local" behind it.
+// -1 for none.
+int asked_for(const uint8_t *msg, size_t len, const char *const *names, int count);
 
 // A web site elsewhere can point its own name at this board's address and so get past the
 // browser's same-origin rule. True for the names no outside site can own: an IPv4 address,

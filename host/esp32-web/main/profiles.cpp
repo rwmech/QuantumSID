@@ -64,6 +64,8 @@ int g_count = 0;
 int g_active = 0;
 bool g_connected = false;
 Device g_device = {};  // the keyboard, if one is connected
+bool g_far_plays = false;
+Device g_far = {};  // the one at the main board of the band
 int64_t g_changed_at = 0;
 int64_t g_dirty_since = 0;
 int64_t g_not_before = 0;
@@ -229,9 +231,13 @@ void look_for_keyboard()
     if (now.state == usb_midi::State::Retrying) {
         return;  // it is still there
     }
-    const bool connected = now.state == usb_midi::State::Ready;
-    Device d = {now.vid, now.pid, {}};
-    strlcpy(d.name, clean_utf8(now.name, sizeof d.name - 1).c_str(), sizeof d.name);
+    const bool here = now.state == usb_midi::State::Ready;
+    const bool connected = here || g_far_plays;  // the one here goes first
+    Device d = g_far;
+    if (here) {
+        d = {now.vid, now.pid, {}};
+        strlcpy(d.name, clean_utf8(now.name, sizeof d.name - 1).c_str(), sizeof d.name);
+    }
     if (connected && (!g_connected || d.vendor != g_device.vendor || d.product != g_device.product ||
                       strcmp(d.name, g_device.name) != 0)) {
         g_device = d;
@@ -455,6 +461,14 @@ void tick()
             g_dirty_since = 0;
         }
     }
+}
+
+void far_keyboard(bool plugged, uint16_t vendor, uint16_t product, const char *name)
+{
+    Guard g(g_lock);
+    g_far_plays = plugged;
+    g_far = {vendor, product, {}};
+    strlcpy(g_far.name, clean_utf8(name, sizeof g_far.name - 1).c_str(), sizeof g_far.name);
 }
 
 void save_all()

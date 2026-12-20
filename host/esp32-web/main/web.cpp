@@ -170,7 +170,10 @@ std::string header(httpd_req_t *req, const char *name)
     return v;
 }
 
-bool known_host(const std::string &host) { return portal::host_ok(host, wifi::kHostName); }
+bool known_host(const std::string &host)
+{
+    return portal::host_ok(host, wifi::kHostName) || portal::host_ok(host, wifi::own_name());
+}
 
 // True if the request came in on this board's address on the hotspot
 bool on_hotspot(httpd_req_t *req)

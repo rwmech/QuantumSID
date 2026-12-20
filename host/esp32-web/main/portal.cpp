@@ -11,12 +11,17 @@
 
 #include <string.h>
 
+#include <algorithm>
+
 namespace portal {
 namespace {
 
 constexpr size_t kHeader = 12;
 constexpr size_t kMaxLabel = 63;  // RFC 1035 2.3.4
 constexpr size_t kMaxName = 255;
+constexpr int kMostQuestions = 32;
+constexpr uint16_t kTypeA = 1;
+constexpr uint16_t kTypeAny = 255;
 
 uint16_t get16(const uint8_t *p) { return static_cast<uint16_t>(p[0] << 8 | p[1]); }
 
@@ -139,7 +144,7 @@ bool is_ipv4(const std::string &s)
 
 }  // namespace
 
-size_t dns_reply(uint8_t *msg, size_t len, uint32_t ip, const char *own_name)
+size_t dns_reply(uint8_t *msg, size_t len, uint32_t ip, const char *own_name, const char *other_name)
 {
     if (len < kHeader || len > kMaxQuery) {
         return 0;
@@ -152,7 +157,9 @@ size_t dns_reply(uint8_t *msg, size_t len, uint32_t ip, const char *own_name)
     if (end == 0) {
         return 0;  // damaged
     }
-    const bool ours = get16(msg + end - 2) == 1 && is_ours(msg + kHeader, own_name);
+    const uint8_t *name = msg + kHeader;
+    const bool known = is_ours(name, own_name) || (other_name && is_ours(name, other_name));
+    const bool ours = get16(msg + end - 2) == 1 && known;
     const bool address = ours && get16(msg + end - 4) == 1;
     // An answer, from the one who knows, or REFUSED: "ask somebody else"
     put16(msg + 2, (ours ? 0x8400 : 0x8005) | (flags & 0x0100));
@@ -168,6 +175,38 @@ size_t dns_reply(uint8_t *msg, size_t len, uint32_t ip, const char *own_name)
     memcpy(msg + end, record, sizeof record);
     memcpy(msg + end + sizeof record, &ip, 4);
     return end + kAnswerSize;
+}
+
+int asked_for(const uint8_t *msg, size_t len, const char *const *names, int count)
+{
+    if (len < kHeader || (msg[2] & 0x80)) {
+        return -1;  // too short, or an answer
+    }
+    const int questions = std::min<int>(get16(msg + 4), kMostQuestions);
+    size_t at = kHeader;
+    for (int q = 0; q < questions; q++) {
+        const size_t name = at;
+        while (at < len && msg[at] != 0 && msg[at] <= kMaxLabel) {
+            at += 1 + msg[at];
+        }
+        // A compressed name is a repeat of one before it, so that is none of ours
+        const bool whole = at < len && msg[at] == 0;
+        at += whole ? 1 : 2;
+        if (at + 4 > len) {
+            return -1;
+        }
+        const uint16_t type = get16(msg + at), net = get16(msg + at + 2) & 0x7fff;
+        at += 4;
+        if (!whole || (type != kTypeA && type != kTypeAny) || (net != 1 && net != 255)) {
+            continue;
+        }
+        for (int i = 0; i < count; i++) {
+            if (is_name(msg + name, names[i], ".local")) {
+                return i;
+            }
+        }
+    }
+    return -1;
 }
 
 bool host_ok(const std::string &host, const char *own_name)

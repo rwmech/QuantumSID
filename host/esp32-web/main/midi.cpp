@@ -65,12 +65,19 @@ struct Keys {
     // Notes whose key is up and that the pedal of that side holds, with shared() only. Any task
     // may end them, so a bit belongs to whoever has taken it out.
     std::atomic<uint32_t> rings[kSides][16][4];
+    // When each note was pressed last, counted in notes. With kSilent another one has taken its
+    // voice since. Only kept with shared().
+    std::atomic<uint16_t> pressed[16][128];
 };
+constexpr uint16_t kSilent = 0x8000;
 Keys &g_keys = in_psram<Keys>();
 auto &g_held = g_keys.held;
 auto &g_page_held = g_keys.page_held;
 auto &g_sounding = g_keys.sounding;
 auto &g_rings = g_keys.rings;
+auto &g_pressed = g_keys.pressed;
+std::atomic<uint16_t> g_presses{0};
+std::atomic<uint32_t> g_room[mapping::kParts];  // of Room, a byte for each
 std::atomic<uint16_t> g_pedal[kSides];  // channels on which it is down
 uint8_t g_latest[kSides][16];           // the newest note
 std::atomic<bool> g_shared{false};
@@ -101,6 +108,76 @@ bool take_ring(Side side, uint8_t channel, uint8_t note)
 {
     const uint32_t bit = 1u << note % 32;
     return g_rings[side][channel][note / 32].fetch_and(~bit) & bit;
+}
+
+bool only_rings(uint8_t channel, uint8_t note)
+{
+    int rings = 0;
+    for (const auto &side : g_rings) {
+        rings += side[channel][note / 32] >> note % 32 & 1;
+    }
+    return rings > 0 && rings == g_sounding[channel][note];
+}
+
+void end_ring(uint8_t channel, uint8_t note)
+{
+    for (const Side side : {kOwn, kFar}) {
+        if (take_ring(side, channel, note)) {
+            end(channel, note, 0, 0, Hurry::Key);
+        }
+    }
+}
+
+// Before a note starts. The module gives it a free voice, else that of the oldest note. On Solo
+// the notes that only its pedal holds go before all others, see Synth::allocate(). Here it takes
+// them for held keys, so they end first. To know whether a voice is free this follows which
+// notes have lost theirs.
+void make_room(uint8_t channel, uint8_t note)
+{
+    if (!g_shared) {
+        return;
+    }
+    for (const auto &room : g_room) {
+        const uint32_t r = room;
+        const Room part = {uint8_t(r >> 24), uint8_t(r >> 16), uint8_t(r >> 8), uint8_t(r)};
+        if (!part.notes || (part.channel && part.channel != channel + 1) || note < part.low || note > part.high) {
+            continue;
+        }
+        // Each round ends a note or makes one silent, and the last finds nothing left to do
+        for (int round = 0; round < 8; round++) {
+            int sound = 0, oldest[2] = {-1, -1}, age[2] = {};  // of the keys, of the rings
+            for (uint8_t c = 0; c < 16; c++) {
+                for (int n = part.low; (!part.channel || part.channel == c + 1) && n <= part.high; n++) {
+                    if (!g_sounding[c][n] || n == note) {  // that one gets the voice it has
+                        continue;
+                    }
+                    const uint16_t pressed = g_pressed[c][n];
+                    const bool ring = only_rings(c, n);
+                    if (!(pressed & kSilent)) {
+                        sound++;
+                        const int old = (g_presses - pressed) & (kSilent - 1);
+                        if (oldest[ring] < 0 || old > age[ring]) {
+                            oldest[ring] = c << 8 | n;
+                            age[ring] = old;
+                        }
+                    } else if (ring) {
+                        end_ring(c, n);  // a sound that plays one note would go back to it
+                    }
+                }
+            }
+            if (sound < part.notes) {
+                break;
+            }
+            const bool ring = oldest[1] >= 0;
+            const uint8_t c = oldest[ring] >> 8, n = oldest[ring] & 127;
+            if (ring) {
+                end_ring(c, n);
+            } else {
+                g_pressed[c][n] |= kSilent;
+            }
+        }
+    }
+    g_pressed[channel][note] = ++g_presses & (kSilent - 1);
 }
 
 // The newest goes last: a sound that plays one note goes back to another key for as long as that
@@ -142,6 +219,9 @@ void forget_channel(uint8_t channel)
         for (auto &notes : side[channel]) {
             notes = 0;
         }
+    }
+    for (auto &pressed : g_pressed[channel]) {
+        pressed = 0;
     }
     for (auto &page : g_page_held) {
         memset(page[channel], 0, sizeof page[channel]);
@@ -499,10 +579,12 @@ void from_keyboard(int who, uint8_t status, uint8_t d1, uint8_t d2, int64_t t0)
             return;
         }
         uint8_t &held = g_held[side][channel][d1];
+        if (held != note && held != kNone) {
+            end(channel, held, 0, t0, Hurry::Key);
+            held = kNone;
+        }
+        make_room(channel, note);
         if (held != note) {
-            if (held != kNone) {
-                end(channel, held, 0, t0, Hurry::Key);
-            }
             if (!take_ring(side, channel, note)) {  // or it counts already
                 begin(channel, note);
             }
@@ -537,6 +619,7 @@ void from_page(int page, uint8_t status, uint8_t note, uint8_t velocity, int64_t
     uint8_t &bits = g_page_held[page][channel][note / 8];
     const uint8_t bit = 1 << note % 8;
     if (kind == 0x90 && velocity) {
+        make_room(channel, note);
         if (!(bits & bit)) {
             bits |= bit;
             begin(channel, note);
@@ -936,6 +1019,8 @@ void lift(int part, bool single, qsid::Instrument &instrument)
         m.lift(part, single, instrument);
     }
 }
+
+void room(int part, const Room &r) { g_room[part] = uint32_t(r.channel) << 24 | r.low << 16 | r.high << 8 | r.notes; }
 
 void parts(uint16_t channels, uint16_t on, uint16_t came)
 {

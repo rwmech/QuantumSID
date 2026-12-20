@@ -29,6 +29,7 @@ class Lock {
 public:
     Lock() : handle_(xSemaphoreCreateRecursiveMutexStatic(&storage_)) {}
     void take() { xSemaphoreTakeRecursive(handle_, portMAX_DELAY); }
+    bool try_take() { return xSemaphoreTakeRecursive(handle_, 0) == pdTRUE; }  // never waits
     void give() { xSemaphoreGiveRecursive(handle_); }
 
 private:

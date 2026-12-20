@@ -59,6 +59,8 @@ else()
         "link.cpp"
         "main.cpp"
         "midi.cpp"
+        "mutes.cpp"
+        "offers.cpp"
         "player.cpp"
         "profile.cpp"
         "profiles.cpp"

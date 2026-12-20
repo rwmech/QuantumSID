@@ -71,9 +71,9 @@ bool at(int index, Tune &t);
 int index_of(uint32_t id);
 size_t load(uint32_t id, uint8_t *buf, size_t max);  // 0 if it fails
 
-// For lengths.cpp, which fills two files for each tune. They go away with the tune, and the
-// lock is held meanwhile, so none is left over.
-enum class Beside : char { Found = 'f', Typed = 't' };
+// Two files for each tune that lengths.cpp fills, and one of mutes.cpp. They go away with the
+// tune, and the lock is held meanwhile, so none is left over.
+enum class Beside : char { Found = 'f', Typed = 't', Muted = 'v' };
 bool identify(uint32_t id, Tune &t);  // reads the file if its checksum is not known yet
 // Nothing in it removes the file. Call storage::count_if_tight() first, without any lock.
 bool save_beside(uint32_t id, Beside kind, const std::string &data);
