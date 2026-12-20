@@ -13,13 +13,13 @@ using Result = Conductor::Result;
 
 namespace {
 
-knobs::Knob knob(uint8_t number, uint8_t place, uint16_t setting, uint8_t flags = 0)
+knobs::Knob knob(uint8_t number, const fake::Unit &unit, uint16_t setting, uint8_t flags = 0)
 {
     knobs::Knob k = {};
     k.source = knobs::Source::Controller;
     k.number = number;
     k.target = knobs::Target::Setting;
-    k.place = place;
+    memcpy(k.unit, unit.id, sizeof k.unit);
     k.setting = setting;
     k.flags = flags;
     k.high = knobs::kFull;
@@ -629,7 +629,7 @@ TEST(a_knob_is_not_dropped_by_the_answers_to_itself)
     b.gather();
     b.pass(1000);
     b.units[0]->heard.clear();
-    CHECK(b.main->knobs().add(knob(20, 1, 16), true) == knobs::Added::Ok);
+    CHECK(b.main->knobs().add(knob(20, *b.units[0], 16), true) == knobs::Added::Ok);
     for (int v = 0; v <= 127; v++) {  // through 900, and then on
         b.play(0xb0, 20, static_cast<uint8_t>(v));
         b.pass(7);
@@ -645,13 +645,59 @@ TEST(a_knob_for_one_unit_works_while_another_plays)
     fake::Band b(2);
     b.gather();
     b.main->choose(2, b.now);
-    b.main->knobs().add(knob(20, 1, 16, knobs::kJump), true);
+    b.main->knobs().add(knob(20, *b.units[0], 16, knobs::kJump), true);
     b.play(0xb0, 20, 127);
     b.play(0xb0, 21, 5);
     b.pass(10);
     CHECK_EQ(b.units[0]->value(16), 2047);
     CHECK_EQ(b.units[1]->value(16), 900);
     CHECK_EQ(b.units[1]->heard.size(), 1);
+}
+
+// Its place goes to another one, and it comes back at a place of its own
+TEST(a_knob_belongs_to_its_unit_and_not_to_the_place)
+{
+    fake::Band b(2);
+    b.gather();
+    b.main->knobs().add(knob(20, *b.units[0], 16, knobs::kJump), true);
+    const std::pair<uint8_t, knobs::Target> pads[] = {{21, knobs::Target::Unit}, {22, knobs::Target::Tune}, {23, knobs::Target::TuneStop}};
+    for (const auto &pad : pads) {
+        knobs::Knob k = knob(pad.first, *b.units[0], 0);
+        k.target = pad.second;
+        CHECK(b.main->knobs().add(k, true) == knobs::Added::Ok);
+    }
+    const auto turn = [&] {
+        for (const uint8_t n : {20, 21, 22, 23}) {
+            b.play(0xb0, n, 127);
+            b.pass(20);
+            b.play(0xb0, n, 0);
+            b.pass(20);
+        }
+    };
+    CHECK(b.main->forget(1, b.now) == Result::Ok);
+    CHECK(b.main->forget(2, b.now) == Result::Ok);
+    b.units[1]->asks_again = true;
+    b.pass(1500);
+    CHECK(b.main->add(b.units[1]->id, b.now) == Result::Ok);
+    b.pass(500);
+    CHECK_EQ(b.units[1]->place, 1);
+    turn();
+    CHECK_EQ(b.units[1]->value(16), 900);
+    CHECK_EQ(b.units[1]->orders.size(), size_t{0});
+    b.units[0]->asks_again = true;
+    b.pass(1500);
+    CHECK(b.main->add(b.units[0]->id, b.now) == Result::Ok);
+    b.pass(500);
+    CHECK_EQ(b.units[0]->place, 2);
+    CHECK_EQ(b.main->chosen(), 1);
+    b.play(0xb0, 20, 127);
+    b.pass(20);
+    CHECK_EQ(b.units[0]->value(16), 2047);
+    turn();
+    CHECK_EQ(b.main->chosen(), 2);
+    const std::vector<uint8_t> want = {band::TUNE_PLAY, band::TUNE_STOP};
+    CHECK(b.units[0]->orders == want);
+    CHECK_EQ(b.units[1]->value(16), 900);
 }
 
 // Tunes and the clock --------------------------------------------------------------------

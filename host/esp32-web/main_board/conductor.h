@@ -162,6 +162,12 @@ public:
     Clock &clock() { return clock_; }
     void clock_kept() { changes_++; }  // its tempo or bar was changed, so keep() has something new
     knobs::Knobs &knobs() { return knobs_; }
+    // For a change of that list: what a pad holds down that loses its knob goes back first
+    knobs::Out &hands(int64_t now)
+    {
+        now_ = now;
+        return *this;
+    }
 
     void view(View &out, int64_t now) const;
     int figures(Figures out[kPlaces]) const;
@@ -175,6 +181,7 @@ public:
     bool anybody_here() const;
     bool playing(int64_t now) const;  // something sounds, or did a moment ago
     bool is(int place, const uint8_t id[6]) const;  // that unit is at that place
+    bool knows(const uint8_t id[6]) { return find(id) != nullptr; }  // it is in the band, here or away
     uint8_t chosen_kind() const { return chosen_ ? unit_[chosen_ - 1].kind : uint8_t{band::UNIT_OTHER}; }
 
 private:
@@ -256,8 +263,8 @@ private:
 
     // knobs::Out
     void press(const knobs::Knob &k) override;
-    bool about(int place, uint16_t setting, Setting &s) override;
-    void set(int place, uint16_t setting, uint16_t value) override;
+    bool about(const uint8_t unit[6], uint16_t setting, Setting &s) override;
+    void set(const uint8_t unit[6], uint16_t setting, uint16_t value) override;
     int tempo() override { return (clock_.tempo() + 50) / 100; }
     void set_tempo(int tempo) override;
 

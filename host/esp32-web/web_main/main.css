@@ -97,6 +97,9 @@
   .tune-box { grid-area: 2 / 2 / 3 / 5; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 24px; }
   .transport { gap: 12px 22px; }
 }
+@media (min-width: 1181px) and (pointer: coarse) {
+  .unit { grid-template-columns: auto minmax(150px, 1.1fr) minmax(0, 2fr) minmax(270px, 1fr) auto; }
+}
 @media (min-width: 721px) and (max-width: 1180px) and (pointer: coarse) {
   .unit { grid-template-columns: auto minmax(0, 1fr) minmax(270px, 1fr) auto; }  /* the i and the knob are wider here */
 }

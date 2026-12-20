@@ -27,8 +27,8 @@ WORK = os.path.join(PROJECT, ".pio", "main_tests")
 SOURCES = ["band_json.cpp", "conductor.cpp", "knobs.cpp"]
 OTHERS = [os.path.join(PROJECT, "main", s) for s in ("band_unit.cpp", "mapping.cpp", "text.cpp")] + [os.path.join(TOP, "tests", "main.cpp")]
 
-C, K, T, J, B, S, O = "conductor.cpp", "knobs.cpp", "clock.h", "band_json.cpp", "band_json.h", "shelf.h", "outgoing.h"
-# (test that must fail, file in main_board/, original text, text with the bug)
+C, K, T, J, B, S, O, P = "conductor.cpp", "knobs.cpp", "clock.h", "band_json.cpp", "band_json.h", "shelf.h", "outgoing.h", "common/band_protocol.cpp"
+# (test that must fail, file in main_board/ or in common/, original text, text with the bug)
 BUGS = [
     ("a_new_unit_waits_until_somebody_adds_it", C, "const band::Welcome later = {0,", "const band::Welcome later = {1,"),
     ("one_that_is_quiet_is_no_longer_found", C, "f.used = f.used && now - f.heard < ms(kUnitGoneMs);", ""),
@@ -49,7 +49,7 @@ BUGS = [
     ("playing_means_that_something_sounds", C, "at && now - at < kPlayingUs", "at"),
     ("playing_means_that_something_sounds", C, "(u.knows_tune && u.tune.phase == band::TUNE_PLAYING)", "false"),
     ("a_change_for_a_unit_that_has_gone_does_not_reach_another", J, "    if (!c.is(place, id)) {", "    if (false) {"),
-    ("a_pad_that_was_held_is_let_go_with_the_keyboard", K, "            run(s, 0, out);  // as", "            // as"),
+    ("a_pad_that_was_held_is_let_go_with_the_keyboard", K, "        let_go(slot_[i], out);\n    }\n}", "    }\n}"),
     ("keys_go_first", O, "while (n < count_ && !item_[order_[n]].keys()) {", "while (false) {"),
     ("keys_go_first", O, "            n = 0;\n            while (item_", "            while (item_"),
     ("keys_always_find_room", O, "(keys ? kRoom : kRoom - kForKeys)", "kRoom"),
@@ -58,6 +58,23 @@ BUGS = [
      "welcome(Unit &u, int64_t now)\n{\n    const band::Welcome w = {0 * static_cast<uint8_t>(place_of(u)),"),
     ("a_real_unit_without_settings", C, "    if (u.have >= most) {\n        u.asking = false;", "    if (u.have >= most && most) {\n        u.asking = false;"),
     ("a_real_unit_never_hangs_over_a_bad_radio", C, "    u->keys.add(msg, len, now);\n    pump(*u, now);\n", "    if (d2) {\n        u->keys.add(msg, len, now);\n    }\n    pump(*u, now);\n"),
+    ("a_real_unit_gets_what_was_lost_a_second_time", P, "flying_[back++] = flying_[i];", "back += 0;"),
+    ("the_list_of_keys_ends_what_had_no_room", P, "static_cast<uint8_t>(down_[channel][i] & ~midi.keys[i])", "static_cast<uint8_t>(0)"),
+    ("the_list_of_keys_ends_what_had_no_room", P, "if (midi.pedal != pedal_) {", "if (false) {"),
+    ("a_real_unit_lets_go_300_ms_after_the_last_word", P, "now_us - last_ > int64_t{kKeysGoneMs} * 1000", "false"),
+    ("a_real_unit_lets_go_300_ms_after_the_last_word", P, "now_us - last_ > int64_t{kKeysGoneMs} * 1000", "now_us - last_ > 200000"),
+    ("a_real_unit_lets_go_300_ms_after_the_last_word", P, "if (holding() && now_us - last_", "if (any_key(down_) && now_us - last_"),
+    ("a_real_unit_lets_go_300_ms_after_the_last_word", P, "(holding() && since >=", "(false && since >="),
+    ("another_unit_is_chosen_with_keys_and_pedal_down", P, "  rest_ = rest_ || flying_rest_;\n", ""),
+    ("another_unit_is_chosen_with_keys_and_pedal_down", C, "        before->keys.let_go();\n", ""),
+    ("a_knob_belongs_to_its_unit_and_not_to_the_place", C, "    Unit *const u = find(unit);\n    Row *const r", "    Unit *const u = at(1);\n    (void)unit;\n    Row *const r"),
+    ("a_knob_belongs_to_its_unit_and_not_to_the_place", C, "const int place = u ? place_of(*u) : 0;", "const int place = u ? place_of(*u) : 1;"),
+    ("a_change_for_a_unit_that_has_gone_does_not_reach_another", J, "!c.knows(k.unit)", "false"),
+    ("a_pad_that_loses_its_knob_lets_go", K, "    let_go(slot_[i], out);\n    drop(i);", "    (void)out;\n    drop(i);"),
+    ("a_pad_that_loses_its_knob_lets_go", K, "        let_go(slot_[i], out);\n    }\n    slot_[i] = Slot();", "    }\n    slot_[i] = Slot();"),
+    ("a_pad_that_loses_its_knob_lets_go", K, "fit.mode != Mode::Hold || ", "fit.mode == Mode::Hold || "),
+    ("a_pad_that_loses_its_knob_lets_go", K, "            let_go(slot_[i], out);  // the new one", "            // the new one"),
+    ("removing_the_knob_of_a_held_pad_puts_its_setting_back", K, "    let_go(slot_[i], out);\n    drop(i);", "    (void)out;\n    drop(i);"),
     ("the_main_board_restarts_while_a_real_unit_holds_a_key", C, "    here_.run = run;\n", "    here_.run = 1;\n"),
     ("a_real_unit_restarts_and_plays_on", C, "    u.ping_at = now;\n    welcome(u, now);\n", "    u.ping_at = now;\n"),
     ("a_real_unit_out_of_reach_for_a_moment_comes_back", C, "if (f.type != MSG_BYE && now - u->answered >= kAwayEvery) {", "if (false) {"),
@@ -139,7 +156,7 @@ BUGS = [
     ("a_pad_switches_back_and_forth", K, "k.mode == Mode::Hold ? !changed : !pressed", "!pressed"),
     ("a_setting_can_be_a_press_or_a_wheel", K, "if (s.kind == band::SETTING_PRESS) {", "if (false) {"),
     ("a_setting_can_be_a_press_or_a_wheel", K, "jump = s.kind == band::SETTING_LEVEL;", ""),
-    ("a_unit_that_is_away_is_left_alone", K, "if (!out.about(k.place, k.setting, s)) {", "if (!out.about(k.place, k.setting, s) && false) {"),
+    ("a_unit_that_is_away_is_left_alone", K, "if (!out.about(k.unit, k.setting, s)) {", "if (!out.about(k.unit, k.setting, s) && false) {"),
     ("a_knob_for_the_tempo", K, "k.target == Target::Tempo ? 60 : 0", "k.target == Target::Tempo ? 90 : 0"),
     ("learning_takes_the_next_thing", K, "if (candidate_ != number || candidate_channel_ != channel) {", "if (false) {"),
     ("learning_takes_the_next_thing", K, "run(slot, pos, out, true);", "(void)slot;"),
@@ -268,7 +285,9 @@ def main():
         code, text = run([exe, test])
         if code:
             sys.exit("%s must pass without a bug first:\n%s" % (test, text))
-        with open(os.path.join(MINE, name), encoding="utf-8") as f:
+        home = os.path.join(TOP, "common") if name.startswith("common/") else MINE
+        name = os.path.basename(name)
+        with open(os.path.join(home, name), encoding="utf-8") as f:
             source = f.read()
         if source.count(original) != 1:
             sys.exit("bug %d (%s): found %d times in %s: %s" % (number, test, source.count(original), name, original))
@@ -280,8 +299,8 @@ def main():
         with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
             f.write(source.replace(original, bug))
         swapped = dict(objects)
-        for f in mine + tests if name.endswith(".h") else [os.path.join(MINE, name)]:
-            planted = os.path.join(folder, os.path.basename(f)) if f in mine else f
+        for f in mine + tests if name.endswith(".h") else [os.path.join(home, name)]:
+            planted = f if f in tests else os.path.join(folder, os.path.basename(f))
             swapped[f] = build(planted, "bug_" + os.path.basename(f), folder, False)
         if None in swapped.values():
             sys.exit("bug %d (%s) does not build" % (number, test))

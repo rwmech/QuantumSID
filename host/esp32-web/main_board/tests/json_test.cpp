@@ -57,7 +57,7 @@ struct Page {
     }
 };
 
-const char *kCutoff = R"({"do":"learn","target":"setting","part":1,"sound":16,"name":"Cutoff"})";
+const char *kCutoff = R"({"do":"learn","target":"setting","unit":"A0B0C0000001","sound":16,"name":"Cutoff"})";
 
 }  // namespace
 
@@ -207,6 +207,8 @@ TEST(a_change_for_a_unit_that_has_gone_does_not_reach_another)
     b.pass(100);
     CHECK_EQ(b.units[1]->value(16), 900);
     CHECK_EQ(b.units[1]->orders.size(), size_t{0});
+    CHECK(page.knobs(kCutoff) != nullptr);  // from a page that still shows the one before
+    CHECK(!b.main->knobs().learning());
     CHECK(page.band(R"({"do":"set","place":1,"id":"A0B0C0000002","number":16,"value":7})") == nullptr);
     b.pass(100);
     CHECK_EQ(b.units[1]->value(16), 7);
@@ -253,10 +255,12 @@ TEST(nonsense_from_the_page_is_refused)
     }
     static const char *const kLearn[] = {
         R"({"do":"learn"})",
-        R"({"do":"learn","target":"setting","part":1})",
+        R"({"do":"learn","target":"setting","unit":"A0B0C0000001"})",
         R"({"do":"learn","target":"unit"})",
-        R"({"do":"learn","target":"unit","part":9})",
-        R"({"do":"learn","target":"setting","part":1,"sound":0})",
+        R"({"do":"learn","target":"unit","unit":1})",
+        R"({"do":"learn","target":"unit","unit":"000000000000"})",
+        R"({"do":"learn","target":"unit","unit":"A0B0C0000009"})",
+        R"({"do":"learn","target":"setting","unit":"A0B0C0000001","sound":0})",
     };
     for (const char *s : kLearn) {
         CHECK(page.knobs(s) != nullptr);
@@ -316,7 +320,7 @@ TEST(a_knob_is_learned_changed_and_removed)
     const Parsed list(j.text());
     const cJSON *m = cJSON_GetArrayItem(list.at("maps"), 0);
     CHECK(text(m, "source") == "controller" && number(m, "number") == 21 && number(m, "channel") == 3);
-    CHECK(text(m, "target") == "setting" && number(m, "part") == 1 && number(m, "sound") == 16);
+    CHECK(text(m, "target") == "setting" && text(m, "unit") == "A0B0C0000001" && number(m, "sound") == 16);
     CHECK(text(m, "mode") == "knob" && number(m, "low") == 0 && number(m, "high") == knobs::kFull);
     // The page sends back what it got, with one thing changed
     char *same = cJSON_PrintUnformatted(m);
@@ -331,6 +335,34 @@ TEST(a_knob_is_learned_changed_and_removed)
     CHECK_EQ(b.main->knobs().count(), 1);
     CHECK(page.edit("remove", "\"index\":0") == nullptr);
     CHECK_EQ(b.main->knobs().count(), 0);
+}
+
+TEST(removing_the_knob_of_a_held_pad_puts_its_setting_back)
+{
+    fake::Band b(1);
+    b.gather();
+    Page page{b, {}};
+    knobs::Knob k = {};
+    k.source = knobs::Source::Key;
+    k.number = 36;
+    k.target = knobs::Target::Setting;
+    memcpy(k.unit, b.units[0]->id, sizeof k.unit);
+    k.setting = 2;
+    k.mode = knobs::Mode::Hold;
+    k.high = knobs::kFull;
+    for (const char *what : {"remove", "edit"}) {
+        CHECK(b.main->knobs().add(k, true) == knobs::Added::Ok);
+        b.play(0x90, 36, 100);
+        b.pass(20);
+        CHECK_EQ(b.units[0]->value(2), 1);
+        const std::string map = R"(,"map":{"source":"key","number":36,"channel":1,"target":"run","mode":"toggle","low":0,"high":0})";
+        CHECK(page.edit(what, "\"index\":0" + map) == nullptr);
+        b.pass(20);
+        CHECK_EQ(b.units[0]->value(2), 0);
+        b.play(0x80, 36, 0);
+        b.pass(20);
+        CHECK_EQ(b.units[0]->value(2), 0);
+    }
 }
 
 TEST(learning_ends_with_the_page_that_asked)

@@ -6,7 +6,8 @@
  * Required: band_json.h
  *
  * The page knows the things a knob can do by the words of the SID unit's page, so that both use
- * the same window: "part" is the place of the unit and "sound" the number of its setting.
+ * the same window: "sound" is the number of a setting. "unit" is the id of the unit, because
+ * another one may have its place by now.
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -161,25 +162,33 @@ const char *words(Added r)
     }
 }
 
-// "target", "part", "sound" and "name", for learning and for a knob of the list
+// "target", "unit", "sound" and "name", for learning and for a knob of the list
 bool what_from(const cJSON *body, Knob &k)
 {
     if (!knobs::from_name(text(body, "target"), k.target)) {
         return false;
     }
-    int place = 0, setting = 0;
-    if (knobs::has_place(k.target) && !whole(body, "part", 1, Conductor::kPlaces, place)) {
+    int setting = 0;
+    if (knobs::has_unit(k.target) && !id_from(text(body, "unit"), k.unit)) {
         return false;
     }
     if (k.target == knobs::Target::Setting && !whole(body, "sound", 1, UINT16_MAX, setting)) {
         return false;
     }
-    k.place = static_cast<uint8_t>(place);
     k.setting = static_cast<uint16_t>(setting);
     const std::string name = clean_utf8(text(body, "name"), sizeof k.name - 1);
     memcpy(k.name, name.data(), name.size());
     knobs::set_defaults(k);
     return true;
+}
+
+void what_to(Json &j, const Knob &k)
+{
+    char hex[13] = "";
+    if (knobs::has_unit(k.target)) {
+        id_text(k.unit, hex);
+    }
+    j.str("target", knobs::name_of(k.target)).str("unit", hex).num("sound", k.setting).str("name", k.name);
 }
 
 bool knob_from(const cJSON *map, Knob &k)
@@ -259,8 +268,9 @@ void knobs_state(Json &j, const char *key, const knobs::Knobs &k, const Book &bo
     j.obj(key).num("serial", book.serial);
     if (k.learning()) {
         const Knob &w = k.learning_what();
-        j.obj("learning").str("target", knobs::name_of(w.target)).num("part", w.place).num("sound", w.setting);
-        j.str("name", w.name).end_obj();
+        j.obj("learning");
+        what_to(j, w);
+        j.end_obj();
     } else {
         j.null("learning");
     }
@@ -281,7 +291,7 @@ void knob_list(Json &j, const knobs::Knobs &list, uint32_t serial)
     for (int i = 0; i < list.count(); i++) {
         const Knob &k = list.at(i);
         j.obj().str("source", mapping::name_of(k.source)).num("number", k.number).num("channel", k.channel);
-        j.str("target", knobs::name_of(k.target)).num("part", k.place).num("sound", k.setting).str("name", k.name);
+        what_to(j, k);
         j.str("mode", mapping::name_of(k.mode)).num("low", k.low).num("high", k.high);
         j.flag("reversed", k.flags & knobs::kReversed).flag("jump", k.flags & knobs::kJump).flag("adds", false).end_obj();
     }
@@ -295,7 +305,7 @@ void targets(Json &j)
         const auto t = static_cast<knobs::Target>(i);
         const bool press = knobs::is_press(t), tempo = t == knobs::Target::Tempo;
         j.obj().str("name", knobs::name_of(t)).str("kind", press ? "press" : "value");
-        j.flag("unit", knobs::has_place(t)).flag("adds", false);
+        j.flag("unit", knobs::has_unit(t)).flag("adds", false);
         j.num("low", tempo ? knobs::kSlowest : 0).num("high", press ? 0 : tempo ? knobs::kFastest : knobs::kFull).end_obj();
     }
     j.end_arr().end_obj();
@@ -418,6 +428,9 @@ const char *change_knobs(Conductor &c, Book &book, const cJSON *body, int page, 
         if (!what_from(body, k) || !knobs::clean(k)) {
             return kNonsense;
         }
+        if (knobs::has_unit(k.target) && !c.knows(k.unit)) {
+            return words(Conductor::Result::NoUnit);
+        }
         list.learn(k);
         book.learner = page;
         book.learn_until = now + Book::kLearnTime;
@@ -437,18 +450,19 @@ const char *change_knobs(Conductor &c, Book &book, const cJSON *body, int page, 
     if (!whole(body, "index", 0, list.count() - 1, index)) {
         return kNonsense;
     }
+    knobs::Out &hands = c.hands(now);
     if (is("edit")) {
         Knob k = {};
         if (!knob_from(cJSON_GetObjectItemCaseSensitive(body, "map"), k)) {
             return kNonsense;
         }
-        if (const char *problem = words(list.replace(index, k))) {
+        if (const char *problem = words(list.replace(index, k, hands))) {
             return problem;
         }
     } else if (is("remove")) {
-        list.remove(index);
+        list.remove(index, hands);
     } else if (is("only")) {
-        list.only(index);
+        list.only(index, hands);
     } else {
         return kNonsense;
     }

@@ -4,7 +4,7 @@ Firmware for a second ESP32-S3 N16R8 board, without a sound module. One keyboard
 
 Copyright (C) 2026 Robert Mech. Licensed GPL-3.0-or-later, see `../../../LICENSE`.
 
-Status, 2026-12-20: builds without warnings and passes its tests on a PC, where the radio is made up. Nothing of it has been measured on a board yet. The looper and the tracker are not started, so the page does not show them.
+Status, 2026-12-20: builds without warnings and passes its tests on a PC, where the radio is made up. On a main board it starts, and its hotspot and radio come on (2026-12-20). Its page and a real unit have not been tried with it yet. The looper and the tracker are not started, so the page does not show them.
 
 What the band is: [docs/band.md](../../../docs/band.md). What the boards say to each other: [docs/band-protocol.md](../../../docs/band-protocol.md).
 
@@ -37,7 +37,8 @@ The board has one radio. While it looks for other networks it is away from the c
 
 - So this board never looks by itself, not on the first start either. Press Look for networks.
 - While a unit plays, or did in the last 5 seconds, looking and joining are refused. Stop it first.
-- A home Wi-Fi that goes away is not looked for while a unit is in the band. The board tries again once no unit is there. To have it back before that, choose it in the list again.
+- A home Wi-Fi that goes away is not looked for while a unit is in the band. The page then says so, with a key under Settings to try at once. While a unit plays that key is refused. The board tries again by itself once no unit is there.
+- A search for networks that has to wait is called off if a unit starts playing first, and the page says that too.
 - Your home network must not use 192.168.4.x, because the hotspot does. With both on, the board cannot tell which side an address is on. Change the range in the router, for example to 192.168.1.x.
 
 ## The page
@@ -50,6 +51,8 @@ The board has one radio. While it looks for other networks it is away from the c
 - Forget is on every card. What the page asks of a unit names that unit, so a page left open cannot change another one that has got the same place.
 - Knobs: what stays put on this board. Click the small knob beside any control and turn yours. It then moves that one thing, whichever unit the keyboard plays. All other knobs go to the chosen unit and do what is set there for this keyboard.
 - The knobs are kept for each keyboard, for the last 8 of them.
+- A knob belongs to its unit, not to the place. Forget the unit, and another one at that place gets none of its knobs. They stay in the list as not in the band, and work again when it comes back at any place.
+- Remove the knob of a pad while you hold the pad, and what it held goes back as if you had let go.
 - Settings: Wi-Fi, light, update, and the radio in numbers: delay and lost messages for each unit.
 
 ## The light on the board
@@ -72,7 +75,7 @@ python main_board/tests/run.py --bugs
 python main_board/tools/mock_main.py
 ```
 
-- The tests need g++ and the cJSON of ESP-IDF, as in [the README above](../README.md). They run the real code for units, knobs, clock and page requests over a radio that loses, repeats and delays messages, against made-up units and, in `both_test.cpp`, against the real code of a unit. `--bugs` plants one bug at a time and checks that the right test goes red.
+- The tests need g++ and the cJSON of ESP-IDF, as in [the README above](../README.md). They run the real code for units, knobs, clock and page requests over a radio that loses, repeats and delays messages, against made-up units and, in `both_test.cpp`, against the real code of a unit. There each way that ends a lost key is tested without the help of the others: sent again, list of keys, 300 ms of silence. `--bugs` plants one bug at a time, also in `common/band_protocol.cpp`, and checks that the right test goes red.
 - They do not cover `stage.cpp`, `main.cpp` and `web_band.inc`, nor `main/unit.cpp`, which joins the code of a unit to its sounds.
 - The mock serves the page at `http://localhost:8081` with a made-up band. The head of `mock_main.py` lists its options and how to press its keys. `/?test` clicks through the page and lists what passed. Run it at 1280 and 820 wide, with a coarse pointer, and with `--empty`, `--alone`, `--no-keyboard`, `--first-start` and `--old-units`. Start the mock again before each run.
 
@@ -102,6 +105,7 @@ The rest is shared with the SID unit and lives in `../main/`: Wi-Fi, web server,
 - The band's time is the clock of the hotspot, which every unit can read. `stage.cpp` reads it between two looks at its own timer and throws the pair away if something got in between.
 - ESP-NOW reserves hardware keys for encrypted peers, 7 by default, and the hotspot has to do with what is left. The band sends nothing encrypted, so `sdkconfig.defaults` sets that to 0. How many devices the driver then allows is read back from it and shown.
 - A unit may announce up to 512 settings. More are cut off, and a test plants that case. The SID unit has about 255.
+- `Knob` is stored as it is. Change `kKnobsMagic` in `stage.cpp` with it, and what was stored before is left out.
 - What is stored is written 2 seconds after the last change, or a fader would wear out the flash.
 - Everything from the radio and from the page is checked in one place each: the decoders of `common/band_protocol.h` as the conductor calls them, and `band_json.cpp`. Do not read fields anywhere else.
 - Between `// shared: on` and `// shared: off` in `web/app.js` is what both pages use. A change there needs the page tests of both.

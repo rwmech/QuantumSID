@@ -27,6 +27,8 @@ const lists = new Map();  // by the id of a unit: the settings it has told, { se
 const units = () => state.band.units;
 const unitAt = (place) => state?.band.units.find((u) => u.place === place);
 const unitName = (place) => unitAt(place)?.name || 'Unit ' + place;
+const ownerOf = (m) => units().find((u) => u.id === m.unit);  // whose knob it is, if that one is in the band
+const ownerName = (m) => ownerOf(m)?.name || 'Unit ' + m.unit.slice(-4) + ', not in the band';
 const band = (what, more = {}) => act('/api/band', { do: what, ...more });
 // With its id, so that nothing reaches another unit that has its place by now
 const tell = (u, what, more = {}) => band(what, { place: u.place, id: u.id, ...more });
@@ -269,7 +271,7 @@ function buildCard({ place, id }) {
 
 async function forget(u) {
   const { place } = u;
-  if (await ask('Take ' + unitName(place) + ' out of the band?', { message: 'This board forgets it and its place. As long as it is set to this band it shows up under Wants to join again. Knobs mapped to place ' + place + ' stay for the next unit there.', yes: 'Forget' })) {
+  if (await ask('Take ' + unitName(place) + ' out of the band?', { message: 'This board forgets it and its place. As long as it is set to this band it shows up under Wants to join again. Its knobs stay, and work again when it is back, at whatever place.', yes: 'Forget' })) {
     unfolded.delete(u.id);
     tell(u, 'forget');
   }
@@ -357,7 +359,7 @@ function showUnit(u, c) {
   c.more.setAttribute('aria-expanded', shown);
   c.more.classList.toggle('lit', shown);
   c.settings.hidden = !shown;
-  if (shown || (midi?.maps || []).some((m) => m.target === 'setting' && m.part === u.place)) loadSettings(u);
+  if (shown || (midi?.maps || []).some((m) => m.target === 'setting' && m.unit === u.id)) loadSettings(u);
   if (shown && !c.settings.children.length) drawSettings(u.place);
   for (const [number, value] of u.changed || []) {
     const row = settingOf(u.place, number);
@@ -369,6 +371,7 @@ function showUnit(u, c) {
 // The settings of one unit, without those that are on its card already
 const listOf = (place) => lists.get(unitAt(place)?.id);
 const settingOf = (place, number) => listOf(place)?.rows.find((r) => r.number === number);
+const settingFor = (m) => lists.get(m.unit)?.rows.find((r) => r.number === m.sound);  // also of one that has left
 const onCard = (number) => number === VOLUME || number === MUTE || VOICES.includes(number);
 const settingWords = (r, value) => (r.kind === 'switch' ? (value ? 'on' : 'off') : String(r.low + value));
 
@@ -436,15 +439,15 @@ const TARGET_NAMES = {
 
 const targetOf = (m) => {
   const t = targets.find((x) => x.name === m.target);
-  return t && m.target === 'setting' && settingOf(m.part, m.sound)?.kind === 'press' ? { ...t, kind: 'press' } : t;
+  return t && m.target === 'setting' && settingFor(m)?.kind === 'press' ? { ...t, kind: 'press' } : t;
 };
 const plainName = (m) => ({ 1: 'volume', 2: 'mute', 3: 'voice 1 of the tune', 4: 'voice 2 of the tune', 5: 'voice 3 of the tune' }[m.sound]
-  || settingOf(m.part, m.sound)?.name || m.name || 'setting ' + m.sound);
+  || settingFor(m)?.name || m.name || 'setting ' + m.sound);
 
 function targetText(m) {
-  if (m.target === 'unit') return 'Play ' + unitName(m.part);
-  if (m.target === 'setting') return unitName(m.part) + ', ' + plainName(m);
-  return TARGET_NAMES[m.target] + (m.part ? ', ' + unitName(m.part) : '');
+  if (m.target === 'unit') return 'Play ' + ownerName(m);
+  if (m.target === 'setting') return ownerName(m) + ', ' + plainName(m);
+  return TARGET_NAMES[m.target] + (m.unit ? ', ' + ownerName(m) : '');
 }
 
 const rangeOf = (m) => [targetOf(m).low, targetOf(m).high];
@@ -453,18 +456,19 @@ const rangeOf = (m) => [targetOf(m).low, targetOf(m).high];
 function mapValue(m, v) {
   if (m.target === 'tempo') return String(v);
   if ([MUTE, ...VOICES].includes(m.sound)) return v > FULL / 2 ? 'on' : 'off';
-  const r = settingOf(m.part, m.sound);
+  const r = settingFor(m);
   if (m.sound === VOLUME || !r) return Math.round((v / FULL) * 100) + '%';
   return settingWords(r, Math.round((v / FULL) * (r.high - r.low)));
 }
 
-// "setting 2 17": what, which unit, which of its settings
+// "setting 2 17": what, the unit at which place, which of its settings. A knob belongs to that
+// unit, so from here on it goes by its id
 function mapTarget(box) {
   const [target, place = 0, number = 0] = box.dataset.map.split(' ');
-  return { target, part: Number(place), sound: Number(number), name: settingOf(Number(place), Number(number))?.name || '' };
+  return { target, unit: unitAt(Number(place))?.id || '', sound: Number(number), name: settingOf(Number(place), Number(number))?.name || '' };
 }
 
-const sameTarget = (m, t) => m.target === t.target && m.part === t.part && m.sound === t.sound;
+const sameTarget = (m, t) => m.target === t.target && m.unit === t.unit && m.sound === t.sound;
 
 const knobsSoon = () => { knobsDue = knobsDue || requestAnimationFrame(showKnobs); };
 
@@ -473,7 +477,7 @@ function showKnobs() {
   if (!midi || !state || !targets.length || $('knobs-screen').hidden) return;
   const chosen = unitAt(state.band.chosen);
   text($('others-go'), 'What is not in the list goes to ' + (chosen ? chosen.name : 'the unit you choose') + ', along with the keys. There it does what is set on that unit for this keyboard.');
-  const key = JSON.stringify([midi.serial, units().map((u) => [u.place, u.name]), [...lists].map(([id, l]) => [id, l.serial])]);
+  const key = JSON.stringify([midi.serial, units().map((u) => [u.id, u.name]), [...lists].map(([id, l]) => [id, l.serial])]);
   if (key !== knobsShown) {
     knobsShown = key;
     $('knob-list').replaceChildren(...sortedMaps().map(knobRow));
@@ -497,7 +501,7 @@ function knobRow({ m, i }) {
     el('button', { className: 'mini', 'aria-label': label('Remove'), title: 'Remove', onclick: () => act('/api/midi', { do: 'remove', index: i, serial: midi.serial }) }, '\u00d7'));
   change.addEventListener('click', () => openMapper(
     (now) => [...$('knob-list').children].find((r) => r.dataset.key === sourceKey(now.from) + ' ' + targetText(now.what)), change,
-    { target: m.target, name: m.name, part: m.part, sound: m.sound }, m));
+    { target: m.target, name: m.name, unit: m.unit, sound: m.sound }, m));
   marks.set(row, change);
   return row;
 }

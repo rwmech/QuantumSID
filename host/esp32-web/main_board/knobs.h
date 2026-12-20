@@ -6,6 +6,9 @@
  * Required: main/mapping.h for the parts both kinds of board share, common/band_protocol.h.
  *           No ESP-IDF, so that the PC can test it
  *
+ * A knob belongs to a unit and not to its place in the band: the unit keeps its knobs wherever
+ * it comes back, and the next one at that place gets none of them.
+ *
  * Nothing in here waits, locks or allocates. conductor.h owns the one Knobs.
  *
  * Copyright (C) 2026 Robert Mech
@@ -52,22 +55,20 @@ struct Knob {
     uint8_t number;   // of the controller or key
     uint8_t channel;  // 1 to 16, 0 for any
     Target target;
-    uint8_t place;  // of the unit, 1 to 8
+    uint8_t unit[6];  // which one, nothing but 0 for a target without
     Mode mode;
     uint8_t flags;  // mapping::kReversed, mapping::kJump
-    uint8_t reserved;
     // Setting: positions from 0 to kFull, so that they also fit a unit that is away.
     // Tempo: beats a minute
     int16_t low, high;
     uint16_t setting;
-    uint16_t reserved2;
     char name[kNameLen];  // Setting: what the unit called it, for the page
 };
-static_assert(sizeof(Knob) == 48, "what is stored depends on this");
+static_assert(sizeof(Knob) == 50, "what is stored depends on this");
 
 const char *name_of(Target t);
 bool from_name(const char *name, Target &t);
-bool has_place(Target t);
+bool has_unit(Target t);
 bool is_press(Target t);  // a press does it once. A Setting can also be one, the unit knows
 
 // Makes a knob fit to use, whatever it came from. False if there is nothing to save.
@@ -86,8 +87,8 @@ public:
     virtual ~Out() = default;
     virtual void press(const Knob &k) = 0;
     // False if that unit is away or has not told about this setting
-    virtual bool about(int place, uint16_t setting, Setting &s) = 0;
-    virtual void set(int place, uint16_t setting, uint16_t value) = 0;
+    virtual bool about(const uint8_t unit[6], uint16_t setting, Setting &s) = 0;
+    virtual void set(const uint8_t unit[6], uint16_t setting, uint16_t value) = 0;
     virtual int tempo() = 0;  // whole beats a minute
     virtual void set_tempo(int tempo) = 0;
 };
@@ -101,9 +102,10 @@ public:
 
     // learned: takes the place of the knob that had this target before
     Added add(const Knob &k, bool learned, int *where = nullptr);
-    Added replace(int i, const Knob &k);
-    bool remove(int i);
-    void only(int i);  // removes all others with the same knob
+    // What a pad holds down that loses its knob goes back first, as if it was let go
+    Added replace(int i, const Knob &k, Out &out);
+    bool remove(int i, Out &out);
+    void only(int i, Out &out);  // removes all others with the same knob
 
     // One channel message. True if it is used up.
     bool feed(uint8_t status, uint8_t data1, uint8_t data2, Out &out);
@@ -127,6 +129,8 @@ private:
     };
     bool hear(Source s, uint8_t number, uint8_t channel, int pos, Out &out);
     void run(Slot &slot, int pos, Out &out, bool quiet = false);
+    void let_go(Slot &slot, Out &out);
+    void drop(int i);
 
     Slot slot_[kMaxKnobs] = {};
     int count_ = 0;

@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -30,13 +31,16 @@ constexpr uint32_t kBand = 0x1234567;
 
 // As main/unit.cpp has it, with three settings if wanted. Today it has none
 struct Unit : BandUnit::Host {
-    uint8_t id[6] = {0xa0, 0xb0, 0xc0, 0, 0, 1};
+    explicit Unit(uint8_t last) : id{0xa0, 0xb0, 0xc0, 0, 0, last} {}
+    uint8_t id[6];
     std::unique_ptr<BandUnit> me{new BandUnit(*this)};
     bool on = true;
     bool settings = false;
     uint16_t abilities = band::CAN_TUNES;
     int value[3] = {180, 0, 900};
     bool down[16][128] = {};
+    uint8_t controller[16][128] = {};
+    int rests = 0, gones = 0;
     int started = 0;
     int keyboards = 0;
     band::TuneState tune_now = {};
@@ -64,7 +68,7 @@ struct Unit : BandUnit::Host {
         memcpy(h.id, id, sizeof h.id);
         h.kind = band::UNIT_SID;
         h.abilities = abilities;
-        strcpy(h.name, "SID unit");
+        strcpy(h.name, id[5] == 1 ? "SID unit" : "Other unit");
     }
     void keyboard(const band::Keyboard &) override { keyboards++; }
     void left() override {}
@@ -98,14 +102,22 @@ struct Unit : BandUnit::Host {
             started += down[channel][msg[1]];
         } else if (kind == 0xb0 && msg[1] >= 120) {
             memset(down[channel], 0, sizeof down[channel]);
+        } else if (kind == 0xb0) {
+            controller[channel][msg[1]] = msg[2];
         }
     }
-    void rest() override { memset(down, 0, sizeof down); }
-    void gone() override { memset(down, 0, sizeof down); }
+    void quiet()
+    {
+        memset(down, 0, sizeof down);
+        memset(controller, 0, sizeof controller);
+    }
+    void rest() override { rests++, quiet(); }
+    void gone() override { gones++, quiet(); }
 };
 
 struct Both : Conductor::Radio {
-    Unit unit;
+    Unit unit{1}, other{2};
+    const bool two;
     std::unique_ptr<Conductor::Rows> rows{new Conductor::Rows()};
     std::unique_ptr<Conductor> main;
     int64_t now = 1000000;
@@ -113,10 +125,14 @@ struct Both : Conductor::Radio {
     int delay = 800;          // microseconds, at most that much more
     test::Random random{2026};
 
-    Both()
+    explicit Both(bool two = false) : two(two)
     {
         main_starts(77, nullptr);
-        unit_starts();
+        unit_starts(unit);
+        other.on = two;
+        if (two) {
+            unit_starts(other);
+        }
     }
     void main_starts(uint32_t run, const Conductor::Kept *kept)
     {
@@ -127,22 +143,27 @@ struct Both : Conductor::Radio {
         }
         air_.clear();
     }
-    void unit_starts()
+    void unit_starts(Unit &u)
     {
-        const BandUnit::Home before = unit.me->home();
+        const BandUnit::Home before = u.me->home();
         BandUnit::Home home = {};
         home.magic = BandUnit::Home::kMagic;
         strcpy(home.ssid, "QuantumBand-1A2B");
-        unit.me.reset(new BandUnit(unit));
-        unit.me->start(before.band ? before : home, random.next(), now);
-        memset(unit.down, 0, sizeof unit.down);
-        unit.out.clear();
+        u.me.reset(new BandUnit(u));
+        u.me->start(before.band ? before : home, random.next(), now);
+        memset(u.down, 0, sizeof u.down);
+        u.out.clear();
     }
     bool join()
     {
         pass(1500);
         CHECK(main->add(unit.id, now) == Result::Ok);
         pass(1500);
+        if (two) {
+            CHECK(main->add(other.id, now) == Result::Ok);
+            pass(1500);
+            CHECK(other.me->state(now) == BandUnit::State::In);
+        }
         return CHECK(here()) && CHECK(unit.me->state(now) == BandUnit::State::In);
     }
     bool here()
@@ -158,11 +179,27 @@ struct Both : Conductor::Radio {
 
     bool send(const uint8_t to[6], const uint8_t *frame, size_t len) override
     {
-        CHECK(memcmp(to, unit.id, 6) == 0);
-        fly(kToUnit, Bytes(frame, frame + len), unit.on);
+        Unit &u = memcmp(to, other.id, 6) == 0 ? other : unit;
+        CHECK(memcmp(to, u.id, 6) == 0);
+        fly(u, kToUnit, Bytes(frame, frame + len));
         return true;
     }
-    void send_all(const uint8_t *frame, size_t len) override { fly(kToAll, Bytes(frame, frame + len), unit.on); }
+    void send_all(const uint8_t *frame, size_t len) override
+    {
+        fly(unit, kToAll, Bytes(frame, frame + len));
+        if (two) {
+            fly(other, kToAll, Bytes(frame, frame + len));
+        }
+    }
+    // What is sent meanwhile is lost, also what `act` sends
+    void nothing_arrives(int ms, const std::function<void()> &act = [] {})
+    {
+        const int before = lost;
+        lost = 100;
+        act();
+        pass(ms);
+        lost = before;
+    }
 
     void pass(int ms)
     {
@@ -171,25 +208,30 @@ struct Both : Conductor::Radio {
                 const Event e = air_.front();
                 air_.pop_front();
                 if (e.what == kToUnit || e.what == kToAll) {
-                    if (unit.on) {
-                        unit.me->received(kMain, e.what == kToAll, e.data.data(), e.data.size(), now, now);
+                    if (e.unit->on) {
+                        e.unit->me->received(kMain, e.what == kToAll, e.data.data(), e.data.size(), now, now);
                     }
                 } else if (e.what == kToMain) {
-                    main->received(unit.id, e.data.data(), e.data.size(), now);
+                    main->received(e.unit->id, e.data.data(), e.data.size(), now);
                 } else if (e.what == kMainHears) {
-                    main->sent(unit.id, e.good, now);
+                    main->sent(e.unit->id, e.good, now);
                 } else {
-                    unit.me->sent(kMain, e.good);
+                    e.unit->me->sent(kMain, e.good);
                 }
             }
             if (now % 10000 == 0) {
                 main->tick(now);
                 unit.me->tick(now);
+                if (two) {
+                    other.me->tick(now);
+                }
             }
-            const std::vector<Bytes> out = std::move(unit.out);
-            unit.out.clear();
-            for (const Bytes &b : out) {
-                fly(kToMain, b, unit.on);
+            for (Unit *u : {&unit, &other}) {
+                const std::vector<Bytes> out = std::move(u->out);
+                u->out.clear();
+                for (const Bytes &b : out) {
+                    fly(*u, kToMain, b);
+                }
             }
         }
     }
@@ -209,20 +251,21 @@ private:
     enum What { kToUnit, kToAll, kToMain, kMainHears, kUnitHears };
     struct Event {
         int64_t at;
+        Unit *unit;  // at the other end
         What what;
         bool good;
         Bytes data;
     };
     bool hit(int percent) { return static_cast<int>(random.below(100)) < percent; }
-    void fly(What what, Bytes data, bool reaches)
+    void fly(Unit &u, What what, Bytes data)
     {
         last_ = std::max(last_, now + 300 + static_cast<int64_t>(random.below(static_cast<uint32_t>(delay))));  // in order
-        const bool arrives = reaches && !hit(lost);
+        const bool arrives = u.on && !hit(lost);
         for (int n = arrives ? 1 + hit(twice) : 0; n > 0; n--) {
-            air_.push_back({last_, what, true, data});
+            air_.push_back({last_, &u, what, true, data});
         }
         if (what != kToAll) {  // a confirmation gets lost too
-            air_.push_back({last_, what == kToUnit ? kMainHears : kUnitHears, arrives && !hit(lost / 2), {}});
+            air_.push_back({last_, &u, what == kToUnit ? kMainHears : kUnitHears, arrives && !hit(lost / 2), {}});
         }
     }
 
@@ -363,6 +406,141 @@ TEST(a_real_unit_never_hangs_over_a_bad_radio)
     CHECK(b.here());
 }
 
+// The three ways in which a key ends at last, each where the others do not help: what got lost
+// is sent again, the list of keys ends what nobody sends any more, and after 300 ms without a
+// word everything is let go
+TEST(a_real_unit_gets_what_was_lost_a_second_time)
+{
+    Both b;
+    if (!b.join()) {
+        return;
+    }
+    b.play(0x90, 60, 100);
+    b.play(0xb0, 64, 127);
+    b.pass(60);
+    CHECK_EQ(b.unit.sounds(), 1);
+    CHECK_EQ(b.unit.controller[0][64], 127);
+    b.nothing_arrives(12, [&] {
+        b.play(0x80, 60, 0);
+        b.play(0xb0, 64, 0);
+        b.play(0xb0, 74, 99);
+    });
+    b.pass(60);  // no list comes with all keys up, and it is too early for the 300 ms
+    CHECK_EQ(b.unit.sounds(), 0);
+    CHECK_EQ(b.unit.controller[0][64], 0);
+    CHECK_EQ(b.unit.controller[0][74], 99);
+    CHECK_EQ(b.unit.rests, 0);
+}
+
+TEST(the_list_of_keys_ends_what_had_no_room)
+{
+    Both b;
+    if (!b.join()) {
+        return;
+    }
+    for (const uint8_t status : {0x90, 0x91}) {
+        b.play(status, 60, 100);
+        b.play(status, 62, 100);
+        b.pass(30);
+    }
+    b.play(0xb1, 64, 127);
+    b.pass(30);
+    CHECK_EQ(b.unit.sounds(), 4);
+    CHECK_EQ(b.unit.controller[1][64], 127);
+    b.nothing_arrives(40, [&] {
+        for (int i = 0; i < 80; i++) {  // more than waits for the radio
+            b.play(0xb0, static_cast<uint8_t>(20 + i % 2), static_cast<uint8_t>(i));
+        }
+        b.play(0x80, 60, 0);
+        b.play(0x81, 60, 0);
+        b.play(0xb1, 64, 0);
+    });
+    b.pass(150);
+    CHECK_EQ(b.unit.rests, 0);
+    CHECK_EQ(b.unit.sounds(), 2);  // on both channels, and the other one goes on
+    CHECK(b.unit.down[0][62] && b.unit.down[1][62]);
+    CHECK_EQ(b.unit.controller[1][64], 0);
+}
+
+TEST(a_real_unit_lets_go_300_ms_after_the_last_word)
+{
+    for (const bool pedal : {false, true}) {
+        Both b;
+        if (!b.join()) {
+            return;
+        }
+        b.play(pedal ? 0xb0 : 0x90, pedal ? 64 : 60, 100);
+        b.pass(500);
+        const auto held = [&] { return pedal ? b.unit.controller[0][64] == 100 : b.unit.sounds() == 1; };
+        CHECK(held());  // for as long as the list comes
+        b.nothing_arrives(220);
+        CHECK(held());
+        b.nothing_arrives(150);
+        CHECK(!held());
+        CHECK_EQ(b.unit.rests, 1);
+    }
+}
+
+TEST(another_unit_is_chosen_with_keys_and_pedal_down)
+{
+    Both b(true);
+    if (!b.join()) {
+        return;
+    }
+    const int gones = b.unit.gones;
+    b.play(0x90, 60, 100);
+    b.play(0x91, 60, 100);
+    b.play(0xb0, 64, 127);
+    b.pass(60);
+    CHECK_EQ(b.unit.sounds(), 2);
+    b.nothing_arrives(12, [&] { CHECK(b.main->choose(2, b.now) == Result::Ok); });
+    b.play(0x90, 64, 100);
+    b.pass(80);
+    CHECK_EQ(b.unit.sounds(), 0);
+    CHECK_EQ(b.unit.controller[0][64], 0);
+    CHECK_EQ(b.unit.gones, gones + 1);
+    CHECK_EQ(b.unit.rests, 0);
+    CHECK_EQ(b.other.sounds(), 1);
+    b.play(0x80, 60, 0);  // of the keys that were down before, nothing goes to the new one
+    b.play(0x81, 60, 0);
+    b.pass(400);
+    CHECK(b.other.down[0][64]);
+    CHECK_EQ(b.other.sounds(), 1);
+    b.play(0x80, 64, 0);
+    b.pass(60);
+    CHECK_EQ(b.other.sounds(), 0);
+
+    // Back and forth over a bad radio, with two channels and the pedal
+    bad_radio(b);
+    for (int round = 0; round < 60; round++) {
+        Unit &now = round % 2 ? b.unit : b.other, &before = round % 2 ? b.other : b.unit;
+        for (int i = 0; i < 12; i++) {
+            const uint8_t channel = static_cast<uint8_t>(b.random.below(2));
+            b.play(static_cast<uint8_t>(0x90 | channel), static_cast<uint8_t>(50 + b.random.below(12)), 100);
+            b.pass(static_cast<int>(b.random.below(20)));
+        }
+        b.play(0xb1, 64, 127);
+        b.pass(400);
+        CHECK_EQ(before.sounds(), 0);
+        CHECK_EQ(before.controller[1][64], 0);
+        for (int i = 0; i < 10 && now.controller[1][64] != 127; i++) {
+            b.pass(100);  // after many losses in a row the next try comes 320 ms later
+        }
+        CHECK_EQ(now.controller[1][64], 127);
+        if (round % 3) {  // some let go of everything first
+            for (int n = 50; n < 62; n++) {
+                b.play(0x80, static_cast<uint8_t>(n), 0);
+                b.play(0x81, static_cast<uint8_t>(n), 0);
+            }
+            b.play(0xb1, 64, 0);
+            b.pass(400);
+            CHECK_EQ(now.sounds(), 0);
+            CHECK_EQ(now.controller[1][64], 0);
+        }
+        CHECK(b.main->choose(round % 2 ? 2 : 1, b.now) == Result::Ok);
+    }
+}
+
 TEST(the_main_board_restarts_while_a_real_unit_holds_a_key)
 {
     for (const bool bad : {false, true}) {
@@ -402,7 +580,7 @@ TEST(a_real_unit_restarts_and_plays_on)
         }
         for (int i = 0; i < 20; i++) {  // its numbers start anywhere, also close to the old ones
             CHECK(b.holds(60));
-            b.unit_starts();
+            b.unit_starts(b.unit);
             b.pass(bad ? 6000 : 1200);
             CHECK(b.here());
             CHECK(b.unit.me->state(b.now) == BandUnit::State::In);

@@ -20,7 +20,7 @@
   addEventListener('securitypolicyviolation', (e) => problems.push('CSP ' + e.violatedDirective + ' ' + e.blockedURI));
 
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  async function comes(check, ms = 1500) {
+  async function comes(check, ms = 5000) {
     for (const end = performance.now() + ms; performance.now() < end; await wait(20)) if (check()) return true;
     return false;
   }
@@ -109,27 +109,48 @@
     await test('a tempo typed', () => set($('tempo-type'), '299,5'), () => state.clock.tempo === 29950);
     await test('a tempo that is none is refused', () => set($('tempo-type'), '900'), () => /30 to 300/.test($('toast').textContent) && state.clock.tempo === 29950);
     await test('the slider', () => set($('tempo'), '300', 'input'), () => state.clock.tempo === 30000);
-    const seen = [];
+    // The board is asked for its beat before and after each look at the counter, so that it does
+    // not matter how long anything takes. A beat on either side is for a message that came late.
+    const lit = new Set();
+    let right = 0;
+    let wrong = '';
     await test('it runs and counts in threes', async () => {
+      // So long after the page came that counting from there would be 15 beats off
+      while (performance.now() < 3000) await wait(50);
       $('run').click();
       await until(() => state.clock.running);
-      for (const end = performance.now() + 1400; performance.now() < end; await wait(20)) if (seen.at(-1) !== counted()) seen.push(counted());
-    }, () => seen.length > 3 && Number(seen.at(-1)) > 20 && seen[1] <= '0013' && seen.every((s, i) => '123'.includes(s[3]) && (!i || s > seen[i - 1])));  // a busy browser may skip one
+      const onBoard = async () => (await server('/api/state')).clock.beat;
+      for (const end = performance.now() + 20000; performance.now() < end && (lit.size < 3 || right < 5); await wait(30)) {
+        const from = await onBoard();
+        for (let n = 0; n < 2; n++) await new Promise(requestAnimationFrame);
+        const s = counted();
+        const to = await onBoard();
+        const beat = (Number(s.slice(0, 3)) - 1) * 3 + Number(s[3]) - 1;
+        lit.add(s[3]);
+        if (from >= 5 && beat >= from - 1 && beat <= to + 1) right++;
+        else if (from >= 5) wrong = s + ' at beat ' + from + ' to ' + to;
+      }
+      if (right < 5) throw new Error(wrong);
+    }, () => [...lit].sort().join('') === '123');
     await test('the beat lights its lamp', null, () => $$('#beats .now').length === 1);
     await test('no new number of beats while it runs', null, () => $('beats-in-bar').disabled && !$('halt').disabled);
     let before = 0;
+    let asked = 0;
     await test('a new tempo loses no beat', async () => {
-      before = Math.floor((performance.now() - beatZero) / beatMs());
+      asked = performance.now();
+      before = Math.floor((asked - beatZero) / beatMs());
       $('slower').click();
       await until(() => state.clock.tempo === 29900);
-    }, () => { const now = (performance.now() - beatZero) / beatMs(); return now >= before && now < before + 10; });
+    }, () => { const now = (performance.now() - beatZero) / beatMs(); return now >= before && now < before + 3 + (performance.now() - asked) / 200; });
     await test('stop goes back to the start', () => $('halt').click(), () => !state.clock.running && counted() === '0011');
-    await test('two taps half a second apart are 120', async () => {
+    const taps = [];
+    await test('three taps make the tempo', async () => {
       for (let n = 0; n < 3; n++) {
+        taps.push(performance.now());
         $('tap').dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }));
         await wait(500);
       }
-    }, () => Math.abs(state.clock.tempo - 12000) < 900);
+    }, () => Math.abs(state.clock.tempo / (12e6 / (taps[2] - taps[0])) - 1) < 0.1);
     await act('/api/clock', { do: 'tempo', tempo: 12000 });
     await test('a refused clock is said', () => act('/api/clock', { do: 'tempo', tempo: 5 }), () => /makes no sense/.test($('toast').textContent));
   }
@@ -210,12 +231,12 @@
     await test('backwards', async () => {
       const box = $$('#mapper-body label').find((l) => /Backwards/.test(l.textContent)).querySelector('input');
       set(box, true);
-      await until(() => midi.maps.some((m) => m.part === 2 && m.sound === 1 && m.reversed));
+      await until(() => midi.maps.some((m) => m.unit === unitAt(2).id && m.sound === 1 && m.reversed));
       await sends(() => keys('b0,21,127'), ['set', 2, 1, 0]);
     }, () => $('volume-2').value === '0');
     await test('half way only', async () => {
       set($('f-mapper-high'), '8192', 'input');
-      await until(() => midi.maps.some((m) => m.part === 2 && m.sound === 1 && m.high === 8192));
+      await until(() => midi.maps.some((m) => m.unit === unitAt(2).id && m.sound === 1 && m.high === 8192));
       await sends(() => keys('b0,21,0'), ['set', 2, 1, 128]);
     }, () => /50%/.test(said($('f-mapper-high').closest('.field, div'))));
     await test('Escape closes it', () => dialog().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), () => dialog().hidden && !mapper);
@@ -254,13 +275,24 @@
     }, () => /A unit is playing/.test($('toast').textContent) && !state.wifi.scanning && !$('networks').children.length);
     await ofUnit(1, 'tune', { what: 'toggle' });
     await wait(5200);
-    await test('networks, searched for', async () => { $('wifi-scan').click(); await wait(2500); }, () => /Neighbour/.test($('networks').textContent));
+    await test('a search that is called off says why', async () => {
+      $('wifi-scan').click();
+      await until(() => state.wifi.scanning);
+      await keys('90,60,90;80,60,0');
+    }, () => !state.wifi.scanning && shown($('wifi-problem')) && /because a unit started playing/.test($('wifi-problem').textContent) && !$('networks').children.length);
+    await wait(5200);
+    await test('networks, searched for', async () => { $('wifi-scan').click(); await wait(2500); }, () => /Neighbour/.test($('networks').textContent) && !shown($('wifi-problem')));
     await test('joining fails with a reason', async () => {
       $$('#networks button').find((b) => /Neighbour/.test(b.textContent + b.closest('li')?.textContent)).click();
       $('join-pass').value = 'wrong password';
       $('join').requestSubmit();
       await until(() => state.wifi.joining);
     }, () => /refused the password/.test($('wifi-problem').textContent));
+    await test('a home network that is away: why the board waits, and a key', () => fetch('/__away'), () => shown($('fallback'))
+      && /cannot reach Example network\. It does not try again by itself while units are in the band, because/.test($('fallback').textContent) && shown($('wifi-again')) && said($('wifi-again')) === 'Try Example network now');
+    await test('not while a unit plays', async () => { await keys('90,60,90;80,60,0'); $('toast').textContent = ''; $('wifi-again').click(); }, () => /A unit is playing/.test($('toast').textContent) && !state.wifi.joining);
+    await wait(5200);
+    await test('else it tries now', () => $('wifi-again').click(), () => state.wifi.joined && !shown($('wifi-again')) && !shown($('fallback')));
     await test('firmware for a unit is refused by name', async () => {
       installUpdate(new File([new Uint8Array([0xe9, 1, 2, 3])], 'firmware.bin'));
       await answer();
@@ -293,7 +325,21 @@
       linkOf(1, 'Settings').click();
     }, () => /Detune/.test(said(within(1, '.unit-settings'))) && $$('.setting-list > *', card(1)).length === 1);
     await test('a change meant for the first one is refused', () => act('/api/band', { do: 'set', place: 1, id, number: 16, value: 1 }), () => /Another unit/.test($('toast').textContent) && $('set-1-16').value === '7');
+    await test('a knob of the first one does not move it', async () => {
+      await log();
+      await keys('b0,20,0');
+      if ((await log()).length) throw new Error('it did something');
+    }, () => $('set-1-16').value === '7' && badge('setting 1 16') === '');
+    await test('nor is one learned for the first one', () => act('/api/midi', { do: 'learn', page: me, target: 'setting', unit: id, sound: 16, name: 'Filter cutoff' }), () => /not there any more/.test($('toast').textContent) && !state.midi.learning);
+    go('#knobs');
+    await test('the list says that it is not in the band', null, () => $$('#knob-list li').map(said).some((l) => /Unit 0001, not in the band, Filter cutoff/.test(l)));
+    go('#live');
     await test('one for it is not', () => sends(() => set($('set-1-16'), '30', 'input'), ['set', 1, 16, 30]), () => /30/.test(said($('set-1-16').closest('.field'))));
+    await test('the first one comes back at another place, and its knob works', async () => {
+      await fetch('/__back?5');
+      await until(() => unitAt(5));
+      await sends(() => keys('b0,20,127'), ['set', 5, 16, 2047]);
+    }, () => midi.maps.some((m) => m.unit === unitAt(5).id));
   }
 
   async function run() {

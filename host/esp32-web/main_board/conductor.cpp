@@ -666,9 +666,9 @@ void Conductor::send_values(Unit &u, int64_t now)
     }
 }
 
-void Conductor::set(int place, uint16_t setting, uint16_t value)
+void Conductor::set(const uint8_t unit[6], uint16_t setting, uint16_t value)
 {
-    Unit *const u = at(place);
+    Unit *const u = find(unit);
     Row *const r = u && u->here ? row(*u, setting) : nullptr;
     if (!r) {
         return;
@@ -685,13 +685,13 @@ void Conductor::set(int place, uint16_t setting, uint16_t value)
         u->changed_at = now_;
         news_++;
     }
-    soil(*u, static_cast<int>(r - rows_.row[place - 1]));
+    soil(*u, static_cast<int>(r - rows_.row[u - unit_]));
     pump(*u, now_);
 }
 
-bool Conductor::about(int place, uint16_t setting, Setting &s)
+bool Conductor::about(const uint8_t unit[6], uint16_t setting, Setting &s)
 {
-    Unit *const u = at(place);
+    Unit *const u = find(unit);
     const Row *const r = u && u->here ? row(*u, setting) : nullptr;
     if (!r) {
         return false;
@@ -714,7 +714,7 @@ Conductor::Result Conductor::change(int place, uint16_t setting, int value, int6
     if (!r || value < 0 || value > r->steps) {
         return Result::Refused;
     }
-    set(place, setting, static_cast<uint16_t>(value));
+    set(u->id, setting, static_cast<uint16_t>(value));
     return Result::Ok;
 }
 
@@ -935,12 +935,14 @@ void Conductor::press(const knobs::Knob &k)
 {
     news_++;
     using knobs::Target;
+    const Unit *const u = find(k.unit);
+    const int place = u ? place_of(*u) : 0;  // 0 is refused
     switch (k.target) {
-    case Target::Unit: choose(k.place, now_); break;
+    case Target::Unit: choose(place, now_); break;
     case Target::NextUnit: step(1, now_); break;
     case Target::PreviousUnit: step(-1, now_); break;
-    case Target::Tune: tune(k.place, TuneAction::Toggle, now_); break;
-    case Target::TuneStop: tune(k.place, TuneAction::Stop, now_); break;
+    case Target::Tune: tune(place, TuneAction::Toggle, now_); break;
+    case Target::TuneStop: tune(place, TuneAction::Stop, now_); break;
     case Target::Tap:
         clock_.tap(now_);
         changes_++;

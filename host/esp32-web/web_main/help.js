@@ -28,7 +28,7 @@ const HELP = {
   'unit_settings': ['Settings of the unit', 'What the unit offers to the main board. A knob mapped here moves it whichever unit your keyboard plays.', 'Map the filter of the SID, then play the drums.'],
 
   // Knobs
-  'knobs': ['Knobs that stay put', 'A knob in this list always does the same, whichever unit your keyboard plays. One that is not here goes to the chosen unit, and does there what is set on that unit for this keyboard.'],
+  'knobs': ['Knobs that stay put', 'A knob in this list always does the same, whichever unit your keyboard plays. One that is not here goes to the chosen unit, and does there what is set on that unit for this keyboard. A knob belongs to its unit and waits for it, also when you forget the unit and add it again.'],
 
   // Settings
   'light': ['Light on the board', 'Dim blue while nothing happens, with a small flash on each beat while the clock runs. A key you play lights up in the colour of its unit: amber for the SID, green for samples, blue for a synth. White means that a key came in and nobody is there to play it. Red means that the radio did not start.', 'Turn it down to 0 and it stays off.'],

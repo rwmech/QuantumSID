@@ -128,6 +128,8 @@ The main board has a list of its own, looked at first. A knob, pad or key in it 
 
 What is not in that list goes on to the chosen unit.
 
+The list names a unit by the 6 bytes it has in its HELLO, never by its place. So its knobs wait for it when it is taken out, and the next unit at that place gets none of them.
+
 ## Settings
 
 - A value on the radio is steps above the lowest one, 0 to 16383. So it is never negative, and no step gets lost.

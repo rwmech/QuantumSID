@@ -114,9 +114,10 @@ class Band:
         self.tempo, self.beats, self.zero = 12000, 4, time.time()
         self.taps = []
         self.keyboard = not args.no_keyboard
+        ids = [u["id"] for u in self.units]
         self.maps = [] if not self.units else [
-            self.map_of("controller", 20, "setting", 1, 16, "Filter cutoff"), self.map_of("key", 36, "unit", 1, 0),
-            self.map_of("key", 37, "unit", 2, 0)]
+            self.map_of("controller", 20, "setting", ids[0], 16, "Filter cutoff"), self.map_of("key", 36, "unit", ids[0]),
+            self.map_of("key", 37, "unit", ids[1])]
         self.serial = 1
         self.learning, self.learner, self.learned, self.index, self.problem, self.key = None, None, 0, -1, "", -1
         self.waiting = set()
@@ -130,14 +131,18 @@ class Band:
         self.lights = 0
 
     @staticmethod
-    def map_of(source, number, target, place=0, sound=0, name="", mode=None):
+    def map_of(source, number, target, unit="", sound=0, name="", mode=None):
         t = next(x for x in TARGETS if x["name"] == target)
-        return dict(source=source, number=number, channel=10 if source == "key" else 1, target=target, part=place, sound=sound, name=name,
+        return dict(source=source, number=number, channel=10 if source == "key" else 1, target=target, unit=unit, sound=sound, name=name,
                     mode=mode or ("toggle" if source == "key" else "knob"), low=t["low"], high=t["high"],
                     reversed=False, jump=False, adds=False)
 
     def unit(self, place):
         return next((u for u in self.units if u["place"] == place), None)
+
+    def owner(self, m):
+        """The unit a knob belongs to, wherever it is in the band."""
+        return next((u for u in self.units if u["id"] == m["unit"]), None)
 
     @staticmethod
     def setting(u, number):
@@ -228,9 +233,15 @@ class Band:
         return any(u["here"] and (time.time() - u["own"] < 5 or u["tune"] and u["tune"]["phase"] == "playing") for u in self.units)
 
     def swap(self, place):
-        self.units.remove(self.unit(place))
+        self.left = self.unit(place)
+        self.units.remove(self.left)
         self.units.append(make_unit(place, "Other unit", "synth", id="A0B0C0000F0F"))
         self.unit(place)["rows"] += [row(16, "Detune", "value", 0, 50, 7)]
+        self.units.sort(key=lambda u: u["place"])
+
+    def back(self, place):
+        """The one that left comes back at another place."""
+        self.units.append(dict(self.left, place=place))
         self.units.sort(key=lambda u: u["place"])
 
     def act(self, body):
@@ -280,7 +291,9 @@ class Band:
     def midi_action(self, body):
         what = body.get("do")
         if what == "learn":
-            self.learning = {k: body.get(k, "" if k == "name" else 0) for k in ("target", "part", "sound", "name")}
+            if next((t["unit"] for t in TARGETS if t["name"] == body.get("target")), False) and not self.owner(dict(unit=body.get("unit"))):
+                return "That unit is not there any more"
+            self.learning = {k: body.get(k, 0 if k == "sound" else "") for k in ("target", "unit", "sound", "name")}
             self.learner, self.key = body.get("page"), -1
             return None
         if what == "cancel":
@@ -311,7 +324,7 @@ class Band:
             return
         want, self.learning, self.key = self.learning, None, -1
         button = source == "key" or value == 127
-        m = self.map_of(source, number, want["target"], want["part"], want["sound"], want["name"], "toggle" if button else "knob")
+        m = self.map_of(source, number, want["target"], want["unit"], want["sound"], want["name"], "toggle" if button else "knob")
         m["channel"] = channel
         same = [x for x in self.maps if (x["source"], x["number"]) == (source, number)]
         self.problem, self.index = "", -1
@@ -320,7 +333,7 @@ class Band:
         elif len(same) >= MAX_PER_SOURCE:
             self.problem = "This knob already moves 8 things. Remove one of them first"
         else:
-            self.maps = [x for x in self.maps if (x["target"], x["part"], x["sound"]) != (m["target"], m["part"], m["sound"])] + [m]
+            self.maps = [x for x in self.maps if (x["target"], x["unit"], x["sound"]) != (m["target"], m["unit"], m["sound"])] + [m]
             self.index = len(self.maps) - 1
             self.serial += 1
             if m["target"] == "tempo":
@@ -329,13 +342,14 @@ class Band:
 
     def run_map(self, i, m, value):
         kind = next(t["kind"] for t in TARGETS if t["name"] == m["target"])
-        u = self.unit(m["part"])
+        u = self.owner(m)
+        place = u["place"] if u else 0
         r = self.setting(u, m["sound"]) if m["target"] == "setting" else None
         if kind == "press" or (r and r["kind"] == "press"):
             if value < 64:
                 return
-            {"unit": lambda: u and self.choose(m["part"]), "nextunit": lambda: self.step(1), "previousunit": lambda: self.step(-1),
-             "tune": lambda: self.tune(m["part"], "toggle"), "tunestop": lambda: self.tune(m["part"], "stop"),
+            {"unit": lambda: u and self.choose(place), "nextunit": lambda: self.step(1), "previousunit": lambda: self.step(-1),
+             "tune": lambda: self.tune(place, "toggle"), "tunestop": lambda: self.tune(place, "stop"),
              "tap": lambda: self.clock(dict(do="tap")), "run": lambda: self.clock(dict(do="run")), "stop": lambda: self.clock(dict(do="stop")),
              "setting": lambda: self.set_value(u, m["sound"], 1)}[m["target"]]()
             return
@@ -345,8 +359,8 @@ class Band:
             now = round(r["value"] * FULL / (r["high"] - r["low"])) if r else self.tempo / 100
             at = m["low"] if now - m["low"] > m["high"] - now else m["high"]
         else:
-            part = 1 - value / 127 if m["reversed"] else value / 127
-            at = m["low"] + (m["high"] - m["low"]) * part
+            turned = 1 - value / 127 if m["reversed"] else value / 127
+            at = m["low"] + (m["high"] - m["low"]) * turned
         if m["target"] == "tempo":
             self.set_tempo(int(round(at)) * 100)
         elif r:
@@ -402,7 +416,11 @@ class Band:
             usb=dict(state="ready" if self.keyboard else "empty", name="Example MPK 49" if self.keyboard else "", ever=True, errors=0, recoveries=0),
             midi=dict(serial=self.serial, learning=learning, key=self.key, learned=self.learned, index=self.index,
                       problem=self.problem, waiting=sorted(self.waiting)),
-            settings=dict(light=self.light), wifi=self.wifi, system=dict(version="0.1.0", uptime=int(time.time() - self.started)))
+            settings=dict(light=self.light), wifi=self.wifi_json(), system=dict(version="0.1.0", uptime=int(time.time() - self.started)))
+
+    def wifi_json(self):
+        w = self.wifi
+        return dict(w, waits=bool(w["network"]) and not w["joined"] and not w["joining"] and any(u["here"] for u in self.units))
 
     def stats_json(self):
         return dict(bad=2, units=[{k: u[k] for k in ("place", "sent", "lost", "missed", "repeated", "delay", "worst")} for u in self.units],
@@ -530,7 +548,7 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/wifi":
                 near = [dict(name="Example network", signal=-51, secure=True), dict(name="Neighbour", signal=-70, secure=True),
                         dict(name="Cafe", signal=-82, secure=False)]
-                return self.reply(200, dict(band.wifi, networks=near if band.scanned else []))
+                return self.reply(200, dict(band.wifi_json(), networks=near if band.scanned else []))
         name = url.path.lstrip("/") or "index.html"
         files = web_parts.page(PROJECT, True)
         if name == "page_test.js":
@@ -553,10 +571,14 @@ class Handler(BaseHTTPRequestHandler):
         elif what == "here":
             place, here = query.split(",")
             band.unit(int(place))["here"] = here == "1"
+        elif what == "away":  # the home network does not answer
+            band.wifi.update(joined=False, joining=False, problem="The network was not found. This board only sees 2.4 GHz networks")
         elif what == "near":
             band.found.append(dict(id="A0B0C00000%02X" % random.randint(0, 200), name="<b>New</b> unit", kind="other", version="0.2.1"))
         elif what == "swap":
             band.swap(int(query))
+        elif what == "back":
+            band.back(int(query))
         elif what == "log":
             log, band.log = band.log, []
             return log
@@ -606,23 +628,27 @@ class Handler(BaseHTTPRequestHandler):
 
     @staticmethod
     def wifi(body):
-        """Both take a moment. With the password "wrong password" joining fails."""
-        if body["do"] in ("scan", "join") and band.playing():
+        """All of them take a moment. With the password "wrong password" joining fails."""
+        if body["do"] in ("scan", "join", "again") and band.playing():
             return "A unit is playing, and this would take the radio away from it for a few seconds. Stop it first"
         if body["do"] == "scan":
-            band.wifi["scanning"] = True
+            band.wifi.update(scanning=True, problem="")
 
             def found():
                 with band.lock:
-                    band.wifi["scanning"], band.scanned = False, True
+                    band.wifi["scanning"] = False
+                    if band.playing():
+                        band.wifi["problem"] = "The board did not look for networks, because a unit started playing. Look again when nobody plays"
+                    else:
+                        band.scanned = True
                     band.tell()
 
             threading.Timer(0.6, found).start()
         if body["do"] == "forget":
             band.wifi.update(network="", joined=False, joining=False, address="", signal=0)
-        if body["do"] == "join":
+        if body["do"] in ("join", "again"):
             old = dict(band.wifi)
-            band.wifi.update(network=body["name"], joined=False, joining=True, problem="")
+            band.wifi.update(network=body.get("name", old["network"]), joined=False, joining=True, problem="")
 
             def done():
                 with band.lock:

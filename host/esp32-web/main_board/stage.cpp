@@ -47,7 +47,7 @@ const char *TAG = "stage";
 constexpr uint32_t kTickMs = 10;
 constexpr int64_t kQuietUs = 2000000;  // a change is stored once there was no other for this long
 constexpr int64_t kGlowUs = 220000;    // how long a note is seen on the light
-constexpr uint32_t kKnobsMagic = 0x31424e4b;
+constexpr uint32_t kKnobsMagic = 0x32424e4b;  // another one when Knob changes
 
 Lock g_lock;
 QueueHandle_t g_monitor = nullptr;
