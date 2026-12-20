@@ -42,7 +42,7 @@ const char *how_name(Length::How how);  // for the page
 
 // What the scan said about one song
 struct Found {
-    enum End : uint8_t { NotYet, Loops, LoopsAbout, Stops, NotFound, Failed, OutOfTime, kEnds };
+    enum End : uint8_t { NotYet, Loops, LoopsAbout, Stops, NotFound, Failed, OutOfTime, Crashed, kEnds };
     uint8_t end = NotYet;
     uint32_t ms = 0;
     uint32_t loop_ms = 0;
@@ -74,6 +74,19 @@ std::string pack_typed(const Record &r);
 // wrong. If it is refused, the part of r that it is for is empty afterwards.
 bool unpack_found(const std::string &file, Record &r);
 bool unpack_typed(const std::string &file, Record &r);
+
+// The song in work, for memory that a crash leaves as it was. After power-on that holds anything,
+// so there is no constructor, and restart() comes before everything else.
+struct ScanMark {
+    static constexpr uint32_t kMostCrashes = 2;
+    uint32_t magic, id, song, crashes, check;
+
+    void set(uint32_t id, int song);  // 0 for none
+    // The board has started, after a crash or normally. Returns whether a song was in work at a
+    // crash. That one stays in here until the next set(), in case storing it is what crashes.
+    bool restart(bool crash, uint32_t &id, int &song);
+    bool too_many() const { return crashes >= kMostCrashes; }  // without a normal start in between
+};
 
 // When the player goes on to the next tune
 class SongEnd {

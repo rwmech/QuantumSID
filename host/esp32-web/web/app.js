@@ -727,10 +727,10 @@ async function typeLength(t) {
   } catch (e) {
     return toast(e.message);
   }
-  const songs = data.songs.map(([how, ms, foundHow, foundMs], i) => ({ typed: how === 'typed' ? minutes(ms) : '', found: lengthWords(foundMs, foundHow), song: i + 1 }));
+  const songs = data.songs.map(([how, ms, foundHow, foundMs], i) => ({ typed: how === 'typed' ? minutes(ms) : '', found: foundHow === 'late' ? 'ran out of time' : lengthWords(foundMs, foundHow), song: i + 1 }));
   songs.unshift(...songs.splice(data.first - 1, 1));  // the one that starts first
   const given = await ask('Length of ' + (t.title || t.name), {
-    message: 'Minutes and seconds, such as 4:37. Leave it empty to use what the board worked out, shown in grey.',
+    message: 'Minutes and seconds, such as 4:37. Leave it empty to use what the board worked out, shown in grey. If it ran out of time there, saving it empty lets it try again for longer.',
     value: '', yes: 'Save', max: 5,
     choices: songs.map((s) => [s.song, 'Song ' + s.song + ', ' + (s.typed ? s.typed + ' typed in' : s.found)]),
     chosen: (song, input) => {
@@ -1613,7 +1613,8 @@ function buildCard() {
   list.addEventListener('focusout', (e) => { if (!list.contains(e.relatedTarget)) leaveCard(); });
   addEventListener('keydown', (e) => { if (e.key === 'Escape') hideCard(); }, true);
   addEventListener('scroll', (e) => {
-    if (!$('kind-list').contains(e.target)) $('kind-list').togglePopover(false);
+    // The kinds stay at their key, so only what moves that closes them. The list may still be rolling
+    if (e.target.contains($('kind-key'))) $('kind-list').togglePopover(false);
     // It comes back for the row that is then under the mouse, or that the arrow keys went to
     if (cardRow) cardFor(cardRow.matches(':has(:focus-visible)') ? cardRow : list.querySelector('.sound:hover'), true);
   }, { capture: true, passive: true });
@@ -1789,8 +1790,8 @@ function showStats() {
   const scan = fresh?.lengths;
   const last = scan?.last[0];
   const name = (id) => { const t = tunes.find((x) => x.id === id); return t ? t.title || t.name : 'a tune'; };
-  show('lengths', scan && (scan.waiting ? scan.waiting + (scan.waiting === 1 ? ' tune' : ' tunes') : 'None'),
-    scan?.paused ? 'Waits while you play' : scan?.id ? name(scan.id) + ', song ' + scan.song + ', for ' + Math.round(scan.workMs / 1000) + ' s' : last ? 'The last song took ' + (last.workMs / 1000).toFixed(1) + ' s' : '');
+  show('lengths', scan && (scan.off ? 'Stopped' : scan.waiting ? scan.waiting + (scan.waiting === 1 ? ' tune' : ' tunes') : 'None'),
+    scan?.off ? 'The board crashed twice at this. It goes on after the next normal start' : scan?.paused ? 'Waits while you play' : scan?.id ? name(scan.id) + ', song ' + scan.song + ', for ' + Math.round(scan.workMs / 1000) + ' s' : last ? 'The last song took ' + (last.workMs / 1000).toFixed(1) + ' s' : '');
   show('hotspot', board && board.hotspotDevices >= 0 ? board.hotspotDevices + (board.hotspotDevices === 1 ? ' device' : ' devices') : undefined, 'Joined to the board\u2019s own network');
   chip('boardChip', 'ESP32-S3', board, board?.flash, board && Math.floor(board.revision / 100) + '.' + (board.revision % 100));
   show('boardUp', running(board ? board.uptime : sys.uptime));

@@ -90,7 +90,8 @@ Only after these does the full device design get carved out.
 - 2026-12-19: The Stats tab shows both boards without the list of notes: load, gaps, link, chip temperature, memory, clock and chip. Only measured values, Celsius first. The module's own figures come from a new command, BOARD, and the protocol stays version 1. An older module says it does not know it, and the page then shows fewer rows.
 - 2026-12-20: The length of a tune is worked out on the board, by running the tune silently in the background, also for tunes that were there before. The fixed time under Playlist is only for tunes whose length is unknown. The page never shows a length that was not worked out or typed.
 - 2026-12-20: A typed length always wins. The length of a tune that loops is the intro and one pass.
-- 2026-12-20: Limits for that work: 60 s for a song, 15 minutes for a file. What runs into one counts as unknown and is not tried again until `kScanVersion` goes up. It waits while a key is held.
+- 2026-12-20: Limits for that work: 60 s for a song, 15 minutes for a file. What runs into one counts as unknown and is not tried again by itself until `kScanVersion` goes up. It waits while a key is held.
+- 2026-12-20: A song that was being worked out when the board crashed is left out for good. After two such crashes nothing is worked out until the next normal start. A song that ran out of time can have another try of up to 5 minutes, by saving an empty length for it.
 - 2026-12-20: The Sounds list has one line per sound, with the description on hover, asked for by the owner: the panel took too much of a 1920x1080 screen. The card stands beside the panel, and comes with the arrow keys too. Search and filters take two rows, the kinds are a menu, and the key that closes the panel is in the row of tabs. 16 sounds are in sight at 1920x965 with the keys shown, 2 before.
 
 ## Hardware v0.1 draft board (see hardware/README.md)

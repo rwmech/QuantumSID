@@ -75,6 +75,12 @@ bool intact(const std::string &f, const std::string &expected_head, int songs, s
            get(f, body, 4) == qsid::crc32(reinterpret_cast<const uint8_t *>(f.data()), body);
 }
 
+constexpr uint32_t kMarkMagic = 0x4b524d51;
+uint32_t check_of(const ScanMark &m)
+{
+    return qsid::crc32(reinterpret_cast<const uint8_t *>(&m), offsetof(ScanMark, check));
+}
+
 bool sensible(const Found &f)
 {
     switch (f.end) {
@@ -104,7 +110,7 @@ const char *how_name(Length::How how)
 
 const char *end_name(uint8_t end)
 {
-    static const char *const kNames[] = {"not yet", "loops", "loops about", "stops", "not found", "failed", "out of time"};
+    static const char *const kNames[] = {"not yet", "loops", "loops about", "stops", "not found", "failed", "out of time", "crashed"};
     static_assert(sizeof kNames / sizeof kNames[0] == Found::kEnds, "a name for each end");
     return end < Found::kEnds ? kNames[end] : "";
 }
@@ -167,6 +173,26 @@ void Record::spend(uint32_t ms, uint32_t most)
             found[i].end = Found::OutOfTime;
         }
     }
+}
+
+void ScanMark::set(uint32_t new_id, int new_song)
+{
+    id = new_id;
+    song = static_cast<uint32_t>(new_song);
+    check = check_of(*this);
+}
+
+bool ScanMark::restart(bool crash, uint32_t &old_id, int &old_song)
+{
+    if (!crash || magic != kMarkMagic || check != check_of(*this)) {
+        *this = {kMarkMagic, 0, 0, 0, 0};
+    }
+    old_id = id;
+    old_song = static_cast<int>(song);
+    const bool hit = id != 0;
+    crashes += hit;
+    set(too_many() ? 0 : old_id, old_song);
+    return hit;
 }
 
 std::string pack_found(const Record &r)

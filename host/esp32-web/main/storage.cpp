@@ -208,6 +208,14 @@ void usage(size_t *total, size_t *used)
     *used = g_used;
 }
 
+bool room(size_t bytes)
+{
+    if (g_used + bytes + kReserve > g_total) {
+        count();  // it may only be the estimate that says so
+    }
+    return g_used + bytes + kReserve <= g_total;
+}
+
 void written(size_t bytes) { g_used += on_disk(bytes); }
 void removed(size_t bytes) { g_used -= std::min(g_used.load(), on_disk(bytes)); }
 

@@ -259,9 +259,7 @@ const char *add(const std::string &name, const uint8_t *data, size_t len, uint32
     if (g_count >= kMaxTunes) {
         return "The library is full (2000 tunes)";
     }
-    size_t total = 0, used = 0;
-    storage::usage(&total, &used);
-    if (used + len + 32768 > total) {
+    if (!storage::room(len)) {
         return "The tune storage is full. Delete some tunes first";
     }
     t.id = g_next_id;
@@ -417,10 +415,17 @@ bool save_beside(uint32_t id, Beside kind, const std::string &data)
         storage::drop(path.c_str());
         return load_beside(id, kind).empty();
     }
+    if (!storage::room(data.size())) {
+        return false;
+    }
     // Made only when needed, because a storage that is full must still open after an update
     storage::make_folder("/fs/l");
     storage::make_folder(path.substr(0, path.rfind('/')).c_str());
-    return storage::save(path.c_str(), data.data(), data.size());
+    if (!storage::save(path.c_str(), data.data(), data.size())) {
+        return false;
+    }
+    storage::written(data.size());
+    return true;
 }
 
 std::string load_beside(uint32_t id, Beside kind)

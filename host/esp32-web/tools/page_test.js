@@ -175,6 +175,16 @@
       await typeIt(1, '61:00');
     }, () => /0:01 to 60:00/.test($('toast').textContent) && lengthOf(13) === '10:05');
     await test('left empty, the worked out one is back', () => typeIt(1, ''), () => lengthOf(13) === before13);
+    await test('a song that ran out of time says so', () => document.querySelector('[data-pick="length"]').click(),
+      () => $('ask').open && $('ask-choice').options[62].textContent === 'Song 63, ran out of time');
+    $('ask').close('no');
+    await wait(100);
+    await test('and gets another try', async () => {
+      await typeIt(63, '');
+      await wait(100);
+      if ((await songs(13))[62][2] !== 'wait') throw new Error('it has none');
+    }, () => true);
+    server('/__lengths');
     await test('only for one tune at a time', () => set(rows()[11].querySelector('input'), true), () => !document.querySelector('[data-pick="length"]').checkVisibility() && picked.size === 2);
     document.querySelector('[data-pick="clear"]').click();
     playRow(1);
@@ -1239,6 +1249,7 @@
       await test('its sound off is said', () => stats({ module: { soundOff: true } }), () => says('load', /^Off$/, /Unplug/) && head() === 'The sound is off' && !row('gaps').checkVisibility());
       await test('what is being worked out', () => stats({ lengths: { waiting: 12, id: 2, song: 1, workMs: 3400 } }), () => says('lengths', /^12 tunes$/, /^Copper Moon, song 1, for 3 s$/));
       await test('and that it waits', () => stats({ lengths: { waiting: 1, id: 2, song: 1, paused: true } }), () => says('lengths', /^1 tune$/, /^Waits while you play$/));
+      await test('and that it has stopped for good', () => stats({ lengths: { off: true, crashes: 2 } }), () => says('lengths', /^Stopped$/, /^The board crashed twice/));
       await test('and how long the last one took', () => stats(), () => says('lengths', /^None$/, /^The last song took 4.2 s$/));
       await test('all well again', () => stats(), () => head() === 'All is well' && !bad());
       await test('the tab folded away asks for nothing', async () => {

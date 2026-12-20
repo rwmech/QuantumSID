@@ -97,7 +97,7 @@ extern "C" void app_main()
         midi::tick();
         profiles::tick();
         usb_midi::save_if_needed();
-        storage::count_after_change(library::serial() + sound::presets_serial());
+        storage::count_after_change(library::serial() + sound::presets_serial() + lengths::files_serial());
         if (web_up) {
             web::keep_if_proven();
         }

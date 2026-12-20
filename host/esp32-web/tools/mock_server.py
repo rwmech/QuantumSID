@@ -211,6 +211,8 @@ LENGTHS = {5: [("about", 203000, 198000)], 4: [("none", 0, 0)], 10: [("wait", 0,
 def make_lengths(tune):
     made = [("known", 1000 * (95 + 37 * (tune["id"] * 5 + n) % 320), 1000 * (60 + 11 * n)) for n in range(tune["songs"])]
     made[:1] = LENGTHS.get(tune["id"], made[:1])
+    if len(made) == 63:
+        made[-1] = ("late", 0, 0)  # only for /api/lengths?id=, as in songs_json() in main/lengths.cpp
     return made
 
 
@@ -338,7 +340,7 @@ class Board:
             return ("none", 0, 0)
         how, ms, loop = own["found"][song - 1]
         typed = own["typed"].get(song, 0) * 1000
-        return ("typed", typed, loop if ms else typed) if typed else (how, ms, loop)
+        return ("typed", typed, loop if ms else typed) if typed else ("none" if how == "late" else how, ms, loop)
 
     def lengths_changed(self, tune_id):
         self.lengths_serial += 1
@@ -374,6 +376,8 @@ class Board:
         if not 1 <= song <= len(self.lengths[number]["found"]) or not 0 <= seconds <= 3600:
             return "Enter a time from 0:01 to 60:00"
         self.lengths[number]["typed"][song] = seconds
+        if not seconds and self.lengths[number]["found"][song - 1][0] == "late":
+            self.lengths[number]["found"][song - 1] = ("wait", 0, 0)
         self.lengths_changed(number)
         return None
 
@@ -586,7 +590,7 @@ class Board:
         own.update(self.trouble.get("board", {}))
         jobs = [(number, n + 1) for number, one in self.lengths.items() for n, f in enumerate(one["found"]) if f[0] == "wait"]
         number, song = jobs[0] if jobs else (0, 0)
-        scan = dict(waiting=len({j[0] for j in jobs}), paused=False, id=number, song=song, workMs=2600 if jobs else 0,
+        scan = dict(waiting=len({j[0] for j in jobs}), paused=False, off=False, crashes=0, crashedId=0, crashedSong=0, stackFree=3100, id=number, song=song, workMs=2600 if jobs else 0,
                     done=len(self.scanned_last), last=self.scanned_last[:16])
         scan.update(self.trouble.get("lengths", {}))
         return dict(module=module, board=own, lengths=scan)
