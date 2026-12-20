@@ -118,6 +118,7 @@ void error(uint32_t) { g_errors++; }
 }  // namespace status_light
 
 namespace engine {
+uint32_t refused() { return 0; }
 bool start(bool)
 {
     g_controllers[7] = g_controllers[11] = 127;

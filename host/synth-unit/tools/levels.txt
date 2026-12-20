@@ -17,6 +17,6 @@
 0.452 Analog Brass
 1.084 Round Bass
 0.549 Rubber Bass
-0.609 Grand Piano
+0.371 Grand Piano
 2.692 Nylon String
 1.318 Analog Drums

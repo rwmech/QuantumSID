@@ -30,6 +30,7 @@ bool choose_amy_patch(int number);  // 0 to 256, to look through AMY's own
 int chosen();
 int voices();
 int max_voices();  // as many as fit for the chosen sound
+uint32_t refused();  // how often AMY got no memory since the start
 
 // Everything is in MIDI units and out of range values are ignored. Key 0 does not exist in AMY.
 void note_on(int note, int velocity);

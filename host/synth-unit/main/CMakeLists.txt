@@ -1,5 +1,5 @@
 # CMakeLists.txt
-# Description: sources and component requirements of the synth unit
+# Description: sources and component requirements of the synth unit, for an ESP32-S3 and an ESP32
 # Status: complete
 # Required: ESP-IDF 5.4.0, components/amy, main/ of host/esp32-web, common/ of this repo
 # Copyright (C) 2026 Robert Mech
@@ -11,6 +11,14 @@ get_filename_component(common "${CMAKE_CURRENT_LIST_DIR}/../../../common" ABSOLU
 # same reason, so board.h and demo.h may exist in both folders.
 get_filename_component(web "${CMAKE_CURRENT_LIST_DIR}/../../esp32-web/main" ABSOLUTE)
 
+# Only the S3 can be a USB host, so a keyboard can only be plugged in there
+set(keyboard "")
+set(keyboard_needs "")
+if(IDF_TARGET STREQUAL "esp32s3")
+    set(keyboard "midi_in.cpp" "${web}/text.cpp" "${web}/usb_midi.cpp")
+    set(keyboard_needs usb)
+endif()
+
 idf_component_register(
     SRCS
         "audio.cpp"
@@ -19,12 +27,10 @@ idf_component_register(
         "demo.cpp"
         "engine.cpp"
         "main.cpp"
-        "midi_in.cpp"
         "sound_table.cpp"
         "synth.cpp"
         "${web}/status_light.cpp"
-        "${web}/text.cpp"
-        "${web}/usb_midi.cpp"
+        ${keyboard}
     INCLUDE_DIRS "." "${web}" "${common}"
     REQUIRES
         amy
@@ -35,7 +41,7 @@ idf_component_register(
         esp_driver_uart
         esp_timer
         nvs_flash
-        usb
+        ${keyboard_needs}
 )
 
 target_compile_options(${COMPONENT_LIB} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17> -Wall -Wextra)

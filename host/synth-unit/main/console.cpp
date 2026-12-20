@@ -17,16 +17,23 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "soc/soc_caps.h"
 #include "synth.h"
+#if SOC_USB_OTG_SUPPORTED
 #include "usb_midi.h"
+#endif
 
 namespace console {
 namespace {
 
 using commands::Verb;
 
+// Without 8BIT the ESP32 would count memory that only holds code
+constexpr uint32_t kInternal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+
 unsigned percent(uint32_t us) { return (us * 100 + audio::kBlockUs / 2) / audio::kBlockUs; }
 
+#if SOC_USB_OTG_SUPPORTED
 const char *keyboard(usb_midi::State s)
 {
     switch (s) {
@@ -39,6 +46,7 @@ const char *keyboard(usb_midi::State s)
     }
     return "";
 }
+#endif
 
 void print_status()
 {
@@ -50,12 +58,16 @@ void print_status()
            percent(s.load.core0_us), percent(s.load.core1_us), static_cast<unsigned>(s.load.average_us),
            static_cast<unsigned>(s.load.worst_us), static_cast<unsigned>(audio::kBlockUs),
            static_cast<unsigned>(s.missed));
-    printf("free: %u KB internal, lowest so far %u KB, %u KB PSRAM\n",
-           static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
-           static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
+    if (s.refused) printf("AMY got no memory %u times, notes or sounds are missing\n", static_cast<unsigned>(s.refused));
+    printf("free: %u KB internal, lowest so far %u KB, largest piece %u KB, %u KB PSRAM\n",
+           static_cast<unsigned>(heap_caps_get_free_size(kInternal) / 1024),
+           static_cast<unsigned>(heap_caps_get_minimum_free_size(kInternal) / 1024),
+           static_cast<unsigned>(heap_caps_get_largest_free_block(kInternal) / 1024),
            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+#if SOC_USB_OTG_SUPPORTED
     const usb_midi::Info usb = usb_midi::info();
     printf("keyboard: %s %s\n", keyboard(usb.state), usb.name);
+#endif
 }
 
 void run(const char *line, size_t length)

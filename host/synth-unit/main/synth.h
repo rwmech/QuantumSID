@@ -47,6 +47,7 @@ struct State {
     int volume;
     bool demo, testing;
     uint32_t missed;    // since the start, without load tests
+    uint32_t refused;   // times AMY got no memory since the start: a note or a sound is missing then
     audio::Stats load;  // of the last half second
 };
 State state();

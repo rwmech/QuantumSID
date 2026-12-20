@@ -273,8 +273,11 @@ add_analog("Rubber Bass", "Bass", 4, 1.0, "Bass",
 
 # Other ways of making sound -------------------------------------------------------------------------
 
-# 24 sine waves for each key, with levels measured from a real piano by AMY's authors
-add("Grand Piano", "Piano", msg(osc=0, wave=amy.INTERP_PARTIALS, amp="1,0,0,0", preset=0) + NO_FX,
+# 24 sine waves for each key, with levels measured from a real piano by AMY's authors. AMY takes the
+# highest oscillator a sound names as its size, so the last one is named. Without it the voices lie on
+# top of each other, and a key takes the oscillators of the one before
+add("Grand Piano", "Piano",
+    msg(osc=0, wave=amy.INTERP_PARTIALS, amp="1,0,0,0", preset=0) + msg(osc=24, wave=amy.SINE) + NO_FX,
     8, 1.0, "Chords", oscs=25)
 add("Nylon String", "Plucked",
     msg(osc=0, wave=amy.KS, feedback=0.996, duty=0.36, amp="1,0,1,1", bp0="1,1,4000,0.5,160,0",

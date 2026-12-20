@@ -1,8 +1,8 @@
 /*
  * render.cpp
  * Description: plays every sound on a PC with the engine of the firmware, writes WAV files and
- *              looks for silence, clipping, wrong pitch, notes that do not end and controllers
- *              that a sound change forgets
+ *              looks for silence, clipping, wrong pitch, keys that get lost in a chord, notes
+ *              that do not end and controllers that a sound change forgets
  * Status: complete
  * Required: built and started by run.py
  *
@@ -137,6 +137,49 @@ float cents_off(const Audio &a, float from, int note, float *match)
     return static_cast<float>(1200 * log2(2 * want / lag));
 }
 
+// How strong the lowest partial of a key gets in 1.5 s, in dB. Detuned oscillators cancel each other
+// now and then, so one look is not enough
+float strength(const Audio &a, int note)
+{
+    const double step = 2 * M_PI * 440 * pow(2, (note - 69) / 12.0) / kRate;
+    const size_t len = kRate / 4;
+    double top = 0;
+    for (size_t at = 0; 2 * (at + len) <= a.size(); at += len / 2) {
+        double re = 0, im = 0;
+        for (size_t i = 0; i < len; i++) {
+            const double x = (a[2 * (at + i)] + a[2 * (at + i) + 1]) / 65536.0;
+            const double window = 0.5 - 0.5 * cos(2 * M_PI * i / len);
+            re += x * window * cos(step * i), im += x * window * sin(step * i);
+        }
+        top = fmax(top, sqrt(re * re + im * im) / len);
+    }
+    return db(top);
+}
+
+// Every key of a chord has to be in it. If voices share oscillators, the later keys take them from
+// the ones before. None of the keys is a harmonic of another
+float lost_in_chord(int index)
+{
+    static const int kKeys[] = {48, 53, 57, 62};
+    auto play = [&](int only) {
+        engine::choose(index, 8);
+        engine::controller(11, 64);
+        for (int note : kKeys)
+            if (!only || note == only) engine::note_on(note, 100);
+        Audio a;
+        render(a, 1.5f);
+        return a;
+    };
+    const Audio chord = play(0);
+    float worst = 0;
+    for (int note : kKeys) {
+        const float less = strength(play(note), note) - strength(chord, note);
+        if (less > worst) worst = less;
+    }
+    engine::controller(11, 127);
+    return worst;
+}
+
 Audio play_demo(const sounds::Sound &s)
 {
     Audio a;
@@ -255,6 +298,9 @@ void check(int index, const std::string &folder)
         if (fabsf(held - by_key) > 5) fail(s.name, "the pedal does not hold");
     }
 
+    const float lost = drums ? 0 : lost_in_chord(index);
+    if (lost > 6) fail(s.name, "a key is lost in a chord, it has " + std::to_string(lost) + " dB less");
+
     int clipped;
     const float eight = eight_voices(index, drums, &clipped);
     if (clipped || eight > kBends)
@@ -296,9 +342,9 @@ void check(int index, const std::string &folder)
     render(tail, 0.2f);
     if (level(tail).peak > -70) fail(s.name, "stop does not stop it");
 
-    printf("%2d  %-20s %6.1f %6.1f %7.1f %7d %6.1f %6.1f %6.0f %5.2f %6.1f %6.1f %6.2f\n", index, s.name,
+    printf("%2d  %-20s %6.1f %6.1f %7.1f %7d %6.1f %6.1f %6.0f %5.2f %6.1f %6.1f %6.1f %6.2f\n", index, s.name,
            whole.rms, whole.peak, eight, beyond, lowest, highest, worst_cents, worst_match,
-           hard - soft, held, gone);
+           hard - soft, held, lost, gone);
 }
 
 // Volume, wheel and pedal stay where they are when the sound changes and after a stop
@@ -367,8 +413,8 @@ int main(int argc, char **argv)
     printf("levels in dB of full scale. eight: 8 voices at full velocity, more than -0.9 is too much.\n"
            "clip16: samples at full scale with 16 of them. key-/key+: quietest and loudest key.\n"
            " cents: worst pitch, match: how clear the pitch is. vel: 120 over 40.\n"
-           "held: with the pedal. end: seconds until silent\n");
-    printf(" n  sound                   rms   peak   eight  clip16   key-   key+  cents match    vel   held    end\n");
+           "held: with the pedal. lost: what a key loses in a chord. end: seconds until silent\n");
+    printf(" n  sound                   rms   peak   eight  clip16   key-   key+  cents match    vel   held   lost    end\n");
     for (int i = 0; i < sounds::kCount; i++) check(i, argv[1]);
 
     int strings = 0, organ = 0;

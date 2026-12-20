@@ -50,6 +50,7 @@ SOUND_BUGS = {
                                "    send_controllers();",
                                ("the volume is not kept", "the pedal is not kept", "the wheel is not kept",
                                 "the brightness is not kept")),
+    "the voices of the piano overlap": ("sound_table.cpp", "p0Zv24w0Z", "p0Z", ("a key is lost in a chord",)),
 }
 SYNTH_BUGS = {
     "the queue is not emptied": ("continue;\n        handle(m);", "break;\n        break;",

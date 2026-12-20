@@ -72,6 +72,7 @@ void publish()
     g_state.sound = sound;
     g_state.voices = voices;
     g_state.max_voices = most;
+    g_state.refused = engine::refused();
     g_state.demo = g_player.playing();
     portEXIT_CRITICAL(&g_lock);
 }

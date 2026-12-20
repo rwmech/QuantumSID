@@ -13,6 +13,12 @@
 #include <string.h>
 
 #include "sounds.h"
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#ifndef CONFIG_SPIRAM
+#define QSID_SMALL_MEMORY
+#endif
+#endif
 
 extern "C" {
 #include "amy.h"  // last, it defines true and false
@@ -23,6 +29,12 @@ namespace {
 
 constexpr int kSynth = 1;
 constexpr int kMaxOscs = 512;       // only pointers until a voice uses them
+#ifdef QSID_SMALL_MEMORY
+// Without PSRAM, as on an ESP32 WROOM, the oscillators share the 270 KB of the chip with the stacks
+// and the Wi-Fi. This many bytes for them, about 800 each, leave the 64 KB that AMY takes anyway and
+// some 140 KB for the rest. Measured on a PC, see README.md
+constexpr int kOscBudget = 60 * 1024, kOscBytes = 800, kSmallVoices = 16;
+#endif
 constexpr float kBendOctaves = 2.0f / 12;
 constexpr float kWheelVibrato = 0.04f;  // octaves each way with the wheel all the way up
 constexpr float kBrightOctaves = 3.0f;  // controller 74 from the middle to either end
@@ -51,7 +63,12 @@ amy_event event()
 int fitting(int oscs)
 {
     // Each voice lies in one half of the oscillators, so the halves are counted apart
-    const int fit = oscs > 0 ? 2 * (kMaxOscs / 2 / oscs) : 1;
+    int fit = oscs > 0 ? 2 * (kMaxOscs / 2 / oscs) : 1;
+#ifdef QSID_SMALL_MEMORY
+    const int room = oscs > 0 ? kOscBudget / (oscs * kOscBytes) : 1;
+    if (fit > room) fit = room > 0 ? room : 1;
+    if (fit > kSmallVoices) fit = kSmallVoices;  // the plucked string has a buffer of 3 KB for each
+#endif
     return fit < kMaxVoices ? fit : kMaxVoices;
 }
 
@@ -159,7 +176,7 @@ bool start(bool balance)
     c.max_sequencer_tags = 4;
     c.max_memory_patches = 4;
     c.overload_threshold = 0;  // audio.cpp looks after that
-#ifdef ESP_PLATFORM
+#ifdef CONFIG_SPIRAM
     // As Tulip does it on the same chip: what is large goes to PSRAM, the mixing blocks stay in
     // the internal memory
     c.ram_caps_events = MALLOC_CAP_SPIRAM;
@@ -206,6 +223,8 @@ bool choose_amy_patch(int number)
 
 int chosen() { return g_sound; }
 int voices() { return g_voices; }
+uint32_t refused() { return amy_get_oom_count(); }
+
 int max_voices() { return g_sound < 0 || g_voices == 1 ? g_voices : fitting(sounds::kTable[g_sound].oscs); }
 
 void note_on(int note, int velocity)

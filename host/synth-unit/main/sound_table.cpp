@@ -115,8 +115,8 @@ const Sound kTable[] = {
      "d0.5,0,0,0,0,0L1Zx0,0,0k0Z"
      , 0, 4, 4, 0.549f, 0x0c, 0.000000f, 150, 0, demo::Style::Bass},
     {"Grand Piano", "Piano",
-     "v0w11a1,0,0,0p0Zx0,0,0k0Z"
-     , 0, 25, 8, 0.609f, 0x00, 0.000000f, 0, 0, demo::Style::Chords},
+     "v0w11a1,0,0,0p0Zv24w0Zx0,0,0k0Z"
+     , 0, 25, 8, 0.371f, 0x00, 0.000000f, 0, 0, demo::Style::Chords},
     {"Nylon String", "Plucked",
      "v0w6a1,0,1,1d0.36b0.996F1400,0.5,2,0,0R0.7A1,1,4000,0.5,160,0G1Zx0,0,0k0Z"
      , 0, 1, 8, 2.692f, 0x00, 0.000000f, 1400, 33, demo::Style::Arpeggio},

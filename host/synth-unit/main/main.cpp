@@ -14,13 +14,16 @@
 #include "esp_app_desc.h"
 #include "esp_log.h"
 #include "nvs_flash.h"
+#include "soc/soc_caps.h"
 #include "status_light.h"
 #include "synth.h"
+#if SOC_USB_OTG_SUPPORTED
 #include "usb_midi.h"
+#endif
 
 extern "C" void app_main()
 {
-    status_light::start(kPinLight);    // first, it may still be bright from before
+    if (kPinLight >= 0) status_light::start(kPinLight);  // first, it may still be bright from before
     esp_err_t err = nvs_flash_init();  // usb_midi remembers there whether a keyboard was seen
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         nvs_flash_erase();
@@ -31,7 +34,9 @@ extern "C" void app_main()
         ESP_LOGE("main", "the synth did not start");
         status_light::error(INT32_MAX / 2);  // days
     }
+#if SOC_USB_OTG_SUPPORTED
     usb_midi::start();
+#endif
     console::start();
     printf("\nQuantumSID synth unit %s, %d sounds. help lists the commands\n",
            esp_app_get_description()->version, synth::count());
