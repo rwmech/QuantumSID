@@ -23,6 +23,10 @@
 #   /__known?A0B0C0000001        that one was here before, by the name Old friend
 #   /__scans                     how often Scan now was pressed
 #   /__swap?1                    another unit takes the place of the one at place 1
+#   /__freeze                    the pages that are open hear nothing more, as if the Wi-Fi had gone
+#   /__radio?3                   the radio had to be started that often
+#   /__nolist?1                  the tunes cannot be asked for, 2: half of the list, 3: with entries that are none
+#   /__slow?0.5                  the list takes that long. The answer is how often it was asked for
 #   /__log                       what the main board has sent to the units, and forgets it
 #
 # http://localhost:8081/?test clicks through the page and lists what passed. Start the server
@@ -84,7 +88,8 @@ def row(number, name, kind, low, high, value):
 def make_unit(place, name, kind, **more):
     u = dict(place=place, id="%012X" % (0xA0B0C0000000 + place), name=name, kind=kind, version="0.2.0", here=True, always=True, mark="%04X" % place, late=False, coming=0, elsewhere=False,
              address="192.168.4.%d" % (place + 1), players=[], tune=None, serial=1, notes=0, own=0,
-             sent=4000 * place, lost=3 * place, missed=place, repeated=1, delay=900 + 220 * place, worst=4200)
+             sent=4000 * place, lost=3 * place, missed=place, repeated=1, delay=900 + 220 * place, worst=4200,
+             drops=place - 1, longest=12300 if place < 3 else 125000)
     u["rows"] = [row(1, "Volume", "value", 0, 255, 180), row(2, "Mute", "switch", 0, 1, 0)]
     u.update(more)
     return u
@@ -121,11 +126,13 @@ class Band:
     def __init__(self):
         self.lock = threading.RLock()
         self.clients = []
+        self.restarts = 0
         self.units = [] if args.empty or args.alone else make_units()
         self.found = [] if args.alone else [self.nearby("A0B0C00000F1", "synth", True), self.nearby("A0B0C00000F2", "sampler", False)]
         self.known = {}  # by id: what one was called that is free again
         self.deaf = False
-        self.no_list = False
+        self.no_list = 0
+        self.slow = self.lists = 0
         self.scans = 0
         self.chosen = 1 if self.units else 0
         self.light = 25
@@ -490,7 +497,7 @@ class Band:
         return dict(w, waits=bool(w["network"]) and not w["joined"] and not w["joining"] and any(u["here"] for u in self.units))
 
     def stats_json(self):
-        return dict(bad=2, units=[{k: u[k] for k in ("place", "sent", "lost", "missed", "repeated", "delay", "worst")} for u in self.units],
+        return dict(bad=2, restarts=self.restarts, units=[{k: u[k] for k in ("place", "sent", "lost", "missed", "repeated", "delay", "worst", "drops", "longest")} for u in self.units],
                     board=dict(load=[random.randint(18, 26), random.randint(4, 9)], temperature=random.randint(455, 470), heap=171000,
                                heapLow=152000, slowestKey=700, hotspotDevices=len(self.units) + 1, hotspotRoom=14, uptime=int(time.time() - self.started), restart=""))
 
@@ -601,6 +608,9 @@ class Handler(BaseHTTPRequestHandler):
                 answer = self.work(url.path[3:], url.query)
                 band.tell()
             return self.reply(200, answer)
+        if url.path == "/api/unit/tunes":
+            band.lists += 1
+            time.sleep(band.slow)
         with band.lock:
             if url.path == "/api/state":
                 return self.reply(200, band.state_json())
@@ -618,11 +628,14 @@ class Handler(BaseHTTPRequestHandler):
                 u = band.unit(int(query.get("place", ["0"])[0]))
                 if not u or u["id"] != query.get("id", [""])[0] or not u["here"] or not u["address"]:
                     return self.reply(404, dict(error="That instrument is not on the network of this board"))
-                if band.no_list:
+                if band.no_list == 1:
                     return self.reply(502, dict(error="The instrument does not answer"))
                 if url.path == "/api/unit/lengths":
                     return self.reply(200, dict(serial=1, tunes=[[n, ms, "exact" if ms else "none"] for n, _, _, _, ms in library()]))
-                return self.reply(200, [dict(id=n, name="%d.sid" % n, title=title, author=author, year="1989", songs=songs, first=1) for n, title, author, songs, _ in library()])
+                tunes = [dict(id=n, name="%d.sid" % n, title=title, author=author, year="1989", songs=songs, first=1) for n, title, author, songs, _ in library()]
+                if band.no_list == 2:  # what came before it broke off
+                    return self.reply(200, json.dumps(tunes)[:500].encode(), "application/json")
+                return self.reply(200, [None, 7] + tunes if band.no_list == 3 else tunes)
             if url.path == "/api/wifi":
                 near = [dict(name="Example network", signal=-51, secure=True), dict(name="Neighbour", signal=-70, secure=True),
                         dict(name="Cafe", signal=-82, secure=False)]
@@ -644,6 +657,10 @@ class Handler(BaseHTTPRequestHandler):
             for message in query.split(";"):
                 status, a, b = message.split(",")
                 band.keyboard_sends((int(status, 16), int(a), int(b)))
+        elif what == "freeze":
+            band.clients.clear()  # and nobody closes them
+        elif what == "radio":
+            band.restarts = int(query)
         elif what == "plug":
             band.keyboard = query == "1"
         elif what == "here":
@@ -660,7 +677,10 @@ class Handler(BaseHTTPRequestHandler):
         elif what == "deaf":
             band.deaf = query == "1"
         elif what == "nolist":
-            band.no_list = query == "1"
+            band.no_list = int(query)
+        elif what == "slow":
+            band.slow = float(query)
+            return band.lists
         elif what == "address":
             place, address = query.split(",")
             band.unit(int(place))["address"] = address

@@ -43,7 +43,11 @@ public:
     uint8_t kind = band::UNIT_SID;
     uint16_t abilities = band::CAN_TUNES | band::CAN_SETTINGS | band::CAN_VOLUME | band::CAN_MUTE;
     bool on = true;
+    bool near = true;   // else it runs and nothing gets through
+    bool hears = true;  // else it is only heard
+    int channel = 0;    // as the main board says
     std::vector<Setting> settings;
+    int early = 0;    // "put everything to rest" before it was in, so it gets lost
     int presses = 0;  // of settings that are a press
 
     uint32_t band = band::kNoBand, run = 0;
@@ -60,6 +64,7 @@ public:
     bool sounding[16][128] = {};
     std::vector<Bytes> heard;  // MIDI as it came
     int rests = 0, gones = 0;
+    int again = 0;  // starts of a note that sounds already
     band::Keyboard keyboard = {};
     int keyboards = 0;
     band::TuneState tune = {};
@@ -76,12 +81,13 @@ public:
         heard.push_back({msg[0], msg[1], msg[2]});
         const uint8_t channel = msg[0] & 15;
         if ((msg[0] & 0xf0) == 0x90 && msg[2]) {
+            again += sounding[channel][msg[1]];
             sounding[channel][msg[1]] = true;
             notes++;
             played |= band::PLAYED_RADIO;
         } else if ((msg[0] & 0xf0) == 0x80 || (msg[0] & 0xf0) == 0x90) {
             sounding[channel][msg[1]] = false;
-        } else if ((msg[0] & 0xf0) == 0xb0 && msg[1] == 120) {
+        } else if ((msg[0] & 0xf0) == 0xb0 && (msg[1] == 120 || msg[1] == 123)) {
             memset(sounding[channel], 0, sizeof sounding[channel]);
         }
     }
@@ -234,6 +240,7 @@ public:
             if (!CHECK(decode(f.content, f.len, h))) {
                 return;
             }
+            channel = h.channel;
             if (h.run != run) {
                 run = h.run;
                 this->band = f.band;
@@ -255,7 +262,7 @@ public:
         case MSG_WELCOME: {
             Welcome w;
             CHECK(decode(f.content, f.len, w));
-            place = w.place;
+            place = home = w.place;  // kept, and said again after BYE_UNKNOWN
             always = !(w.flags & JOIN_FOR_NOW);
             asks_again = w.place == 0;
             break;
@@ -283,7 +290,10 @@ public:
         case MSG_MIDI: {
             Midi m;
             CHECK(decode(f.content, f.len, m));
-            keys.message(m, now, *this);
+            if (place) {
+                keys.message(m, now, *this);
+            }
+            early += !place && (m.flags & MIDI_REST);
             break;
         }
         case MSG_KEYBOARD:
@@ -371,6 +381,10 @@ public:
     std::unique_ptr<Conductor> main;
     uint32_t sent = 0;
     int invites = 0;
+    uint8_t lose_type = 0;  // the next messages of this type do not arrive
+    int lose_next = 0;
+    int lose_skip = 0;   // of that type that still arrive first
+    int doubt_next = 0;  // of that type that arrive and are said to be lost
     test::Random random{2026};
 
     explicit Band(int count = 1)
@@ -418,12 +432,17 @@ public:
             if (memcmp(units[i]->id, to, 6) != 0) {
                 continue;
             }
-            const bool arrives = units[i]->on && !hit(lost);
+            const bool mine = frame[3] == lose_type && !(lose_skip && lose_skip--);
+            const bool gone = mine && lose_next;
+            const bool doubt = mine && !gone && doubt_next;
+            lose_next -= gone;
+            doubt_next -= doubt;
+            const bool arrives = reach(*units[i]) && !gone && !hit(lost);
             for (int n = arrives ? 1 + hit(twice) : 0; n > 0; n--) {
                 air_.push_back({at(), kToUnit, static_cast<int>(i), true, Bytes(frame, frame + len)});
             }
             if (!deaf) {
-                air_.push_back({at(), kConfirm, static_cast<int>(i), arrives && !hit(unsure), {}});
+                air_.push_back({at(), kConfirm, static_cast<int>(i), arrives && !hit(unsure) && !doubt, {}});
             }
         }
         return true;
@@ -431,7 +450,7 @@ public:
     void send_all(const uint8_t *frame, size_t len) override
     {
         for (size_t i = 0; i < units.size(); i++) {
-            if (units[i]->on && !hit(lost)) {
+            if (reach(*units[i]) && !hit(lost)) {
                 air_.push_back({at(), kToAll, static_cast<int>(i), true, Bytes(frame, frame + len)});
             }
         }
@@ -464,7 +483,7 @@ public:
                 for (Bytes &b : units[i]->out) {
                     Bytes with(units[i]->id, units[i]->id + 6);  // the address it comes from
                     with.insert(with.end(), b.begin(), b.end());
-                    for (int n = units[i]->on && !hit(lost) ? 1 + hit(twice) : 0; n > 0; n--) {
+                    for (int n = units[i]->on && units[i]->near && !hit(lost) ? 1 + hit(twice) : 0; n > 0; n--) {
                         air_.push_back({at(), kToMain, static_cast<int>(i), true, with});
                     }
                 }
@@ -491,6 +510,7 @@ private:
         bool good;
         Bytes data;
     };
+    static bool reach(const Unit &u) { return u.on && u.near && u.hears; }
     int hit(int percent) { return percent && static_cast<int>(random.below(100)) < percent; }
     int64_t at()  // frames stay in order
     {

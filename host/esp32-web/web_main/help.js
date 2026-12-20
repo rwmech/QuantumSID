@@ -37,6 +37,8 @@ const HELP = {
   'light': ['Light on the board', 'Dim blue while nothing happens, with a small flash on each beat while the clock runs. A key you play lights up in the colour of its instrument: amber for the SID, green for drums, blue for a synth. White means that a key came in and nobody is there to play it. Red means that the radio did not start.', 'Turn it down to 0 and it stays off.'],
   'stat_lost': ['Lost messages', 'Messages that did not reach the instrument. The next one repairs a lost key, so a few do not matter. Many mean that the instrument is too far away or something is in between.'],
   'stat_delay': ['Delay by radio', 'The time one message takes to the instrument, measured four times a second. From your key to the sound is longer, because the instrument has to make the sound first.'],
+  'stat_drops': ['Drops', 'How often the main board heard nothing from the instrument for a second or longer, since the main board started, and the longest time. The instrument comes back by itself, with its settings and the keys you hold. Switching it off counts as a drop, but only drops shorter than 5 s count for the longest one.'],
+  'stat_restarts': ['Radio started again', 'The part of the radio that carries the keys took nothing any more, so the main board has started it again by itself. The Wi-Fi goes on. If it happens more than once, please tell the project.'],
   'stat_heat': ['Chip temperature', 'Inside the chip, so it is warmer than the room. 80 degrees Celsius is hot.'],
   'stat_cores': ['Load of the cores', 'The chip has two processors. One does the page and the Wi-Fi, the other your keyboard.'],
 };

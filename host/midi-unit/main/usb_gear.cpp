@@ -170,7 +170,7 @@ void on_in(usb_transfer_t *t)
 // Sends what waits, if nothing is on its way
 void pump()
 {
-    if (g_phase != Phase::Streaming || g_gone || g_lost || !g_open || g_out_busy) {
+    if (g_phase != Phase::Streaming || g_gone || g_lost || !g_open || !g_target.out || g_out_busy) {
         return;
     }
     const int n = on_room(g_out->data_buffer, g_target.out_packet & ~3);
@@ -286,9 +286,9 @@ bool begin_stream()
         g_out->device_handle = g_dev;
         g_out->bEndpointAddress = g_target.out;
         g_out->callback = on_out;
-        g_open = true;
-        on_open(g_target.cables);
     }
+    g_open = true;
+    on_open(g_target.out ? g_target.cables : 0);
     return true;
 }
 

@@ -5,7 +5,7 @@
  * Required: ESP-IDF 5.4 (http_parser, lwip, esp_http_server)
  *
  * The web server is one task and would stand still meanwhile, with everything the page shows. So
- * a task of its own does it, one errand after the other, with less right to run than the rest.
+ * two tasks of its own do it, never both for the same unit, with less right to run than the rest.
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
