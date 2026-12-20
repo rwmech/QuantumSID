@@ -1,7 +1,8 @@
 /*
  * render.cpp
  * Description: plays every sound on a PC with the engine of the firmware, writes WAV files and
- *              looks for silence, clipping, wrong pitch and notes that do not end
+ *              looks for silence, clipping, wrong pitch, notes that do not end and controllers
+ *              that a sound change forgets
  * Status: complete
  * Required: built and started by run.py
  *
@@ -28,6 +29,7 @@ int16_t *amy_simple_fill_buffer();
 namespace {
 
 constexpr int kRate = 44100, kBlock = 256;
+constexpr float kBends = -0.9f;  // dB, AMY's output starts to flatten peaks here
 using Audio = std::vector<int16_t>;  // left and right in turn
 
 int g_failed = 0;
@@ -151,6 +153,34 @@ Audio play_demo(const sounds::Sound &s)
     return a;
 }
 
+// Eight voices at full velocity, in several chords: the highest peak in dB as it would be without
+// AMY's limiter, so measured with everything turned down. The samples at full scale in clipped.
+float eight_voices(int index, bool drums, int *clipped)
+{
+    static const int kChords[][8] = {{45, 49, 53, 57, 61, 65, 69, 73}, {36, 43, 48, 52, 55, 60, 64, 67},
+                                     {28, 31, 35, 38, 40, 43, 47, 50}, {60, 64, 67, 71, 72, 76, 79, 84},
+                                     {33, 40, 45, 52, 57, 69, 81, 93}, {24, 36, 48, 60, 72, 84, 96, 43}};
+    static const int kHits[][8] = {{35, 36, 37, 38, 39, 40, 41, 42}, {36, 38, 42, 49, 45, 47, 50, 57}};
+    constexpr int kDown = 64;
+    float top = -120;
+    *clipped = 0;
+    for (int c = 0; c < (drums ? 2 : 6); c++) {
+        for (int expression : {kDown, 127}) {
+            engine::choose(index, 8);
+            if (!drums && engine::voices() != 8) fail(sounds::kTable[index].name, "has no eight voices");
+            engine::controller(11, expression);
+            Audio a;
+            for (int i = 0; i < 8; i++) engine::note_on(drums ? kHits[c][i] : kChords[c][i], 127);
+            render(a, 1.5f);
+            const Level l = level(a);
+            *clipped += l.clipped;
+            const float peak = l.peak - 40 * log10f(expression / 127.0f);
+            if (expression == kDown && peak > top) top = peak;
+        }
+    }
+    return top;
+}
+
 void check(int index, const std::string &folder)
 {
     const sounds::Sound &s = sounds::kTable[index];
@@ -220,18 +250,32 @@ void check(int index, const std::string &folder)
             }
             render(a, 0.5f);
             (pass ? held : by_key) = level(a, 0.5f).peak;
+            engine::controller(64, 0);
         }
         if (fabsf(held - by_key) > 5) fail(s.name, "the pedal does not hold");
     }
 
-    // All voices at full velocity, let go: how loud, and does it end
+    int clipped;
+    const float eight = eight_voices(index, drums, &clipped);
+    if (clipped || eight > kBends)
+        fail(s.name, "8 voices at full velocity clip, the peak is at " + std::to_string(eight) + " dB");
+    // Beyond what there is headroom for: only to know how bad it gets
+    int beyond = 0;
+    if (!drums) {
+        engine::choose(index, 16);
+        Audio a;
+        for (int i = 0; i < 16; i++) engine::note_on(36 + i * 3, 127);
+        render(a, 1.5f);
+        beyond = level(a).clipped;
+    }
+
+    // All voices at full velocity, let go: does it end
     engine::choose(index);
     Audio full;
     const int keys = drums ? 8 : engine::voices();
     for (int i = 0; i < keys; i++) engine::note_on(drums ? 35 + i : 45 + i * 4, 127);
     render(full, 1.5f);
     for (int i = 0; i < keys; i++) off(drums ? 35 + i : 45 + i * 4);
-    const Level most = level(full);
     Audio tail;
     float gone = -1, left = 0;
     for (int i = 0; i < 40 && gone < 0; i++) {
@@ -253,8 +297,64 @@ void check(int index, const std::string &folder)
     if (level(tail).peak > -70) fail(s.name, "stop does not stop it");
 
     printf("%2d  %-20s %6.1f %6.1f %7.1f %7d %6.1f %6.1f %6.0f %5.2f %6.1f %6.1f %6.2f\n", index, s.name,
-           whole.rms, whole.peak, most.peak, most.clipped, lowest, highest, worst_cents, worst_match,
+           whole.rms, whole.peak, eight, beyond, lowest, highest, worst_cents, worst_match,
            hard - soft, held, gone);
+}
+
+// Volume, wheel and pedal stay where they are when the sound changes and after a stop
+void check_controllers(int from, int to)
+{
+    const char *name = "controllers";
+    auto peak = [](int note, float seconds) {
+        Audio a;
+        if (note) engine::note_on(note, 100);
+        render(a, seconds);
+        return level(a, seconds / 2).peak;
+    };
+    engine::choose(to);
+    const float plain = peak(57, 0.4f);
+    engine::choose(from);
+    engine::controller(7, 64);
+    engine::controller(64, 127);
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass)
+            engine::silence();
+        else
+            engine::choose(to);
+        const char *after = pass ? " after a stop" : " after a sound change";
+        const float now = peak(57, 0.4f);
+        if (plain - now < 8 || plain - now > 16) fail(name, "the volume is not kept" + std::string(after) + ": " + std::to_string(plain - now) + " dB");
+        engine::note_off(57);
+        if (peak(0, 1) < now - 3) fail(name, std::string("the pedal is not kept") + after);
+    }
+    engine::controller(64, 0);
+    if (peak(0, 2) > -60) fail(name, "the pedal up does not let go after a sound change");
+    engine::controller(7, 127);
+
+    // The wheel brings vibrato: the pitch of two moments differs
+    for (int pass = 0; pass < 2; pass++) {
+        engine::controller(1, pass ? 127 : 0);
+        engine::choose(from), engine::choose(to);
+        Audio a;
+        engine::note_on(69, 100);
+        render(a, 1.5f);
+        float low = 1000, high = -1000, match;
+        for (float at = 0.3f; at < 0.9f; at += 0.04f) {
+            const float cents = cents_off(a, at, 69, &match);
+            low = cents < low ? cents : low, high = cents > high ? cents : high;
+        }
+        if (pass != (high - low > 5)) fail(name, pass ? "the wheel is not kept" : "vibrato without the wheel");
+    }
+    engine::controller(1, 0);
+
+    // Brightness closes the filter
+    engine::choose(to);
+    const float open = peak(81, 0.4f);
+    engine::controller(74, 0);
+    engine::choose(from), engine::choose(to);
+    const float now = peak(81, 0.4f);
+    if (now > open - 3) fail(name, "the brightness is not kept: " + std::to_string(open) + " to " + std::to_string(now));
+    engine::controller(74, 64);
 }
 
 }  // namespace
@@ -264,11 +364,19 @@ int main(int argc, char **argv)
     if (argc < 2) return 2;
     if (argc > 2) g_break = argv[2];
     if (!engine::start(true)) return fail("engine", "does not start"), 1;
-    printf("levels in dB of full scale. all: every voice at full velocity. key-/key+: quietest and\n"
-           "loudest single key. cents: worst pitch, match: how clear the pitch is. vel: 120 over 40.\n"
+    printf("levels in dB of full scale. eight: 8 voices at full velocity, more than -0.9 is too much.\n"
+           "clip16: samples at full scale with 16 of them. key-/key+: quietest and loudest key.\n"
+           " cents: worst pitch, match: how clear the pitch is. vel: 120 over 40.\n"
            "held: with the pedal. end: seconds until silent\n");
-    printf(" n  sound                   rms   peak     all clipped   key-   key+  cents match    vel   held    end\n");
+    printf(" n  sound                   rms   peak   eight  clip16   key-   key+  cents match    vel   held    end\n");
     for (int i = 0; i < sounds::kCount; i++) check(i, argv[1]);
+
+    int strings = 0, organ = 0;
+    for (int i = 0; i < sounds::kCount; i++) {
+        if (!strcmp(sounds::kTable[i].name, "String Ensemble")) strings = i;
+        if (!strcmp(sounds::kTable[i].name, "Drawbar Organ")) organ = i;
+    }
+    check_controllers(organ, strings);
 
     // What must be ignored
     if (engine::choose(-1) || engine::choose(sounds::kCount) || engine::choose(1 << 30))
@@ -279,8 +387,10 @@ int main(int argc, char **argv)
     for (int v : {-5, 0, 128}) engine::note_on(60, v);
     engine::bend(99999), engine::controller(999, 5), engine::controller(1, 400);
     Audio a;
+    render(a, 0.05f);  // the chorus of the sound before
+    a.clear();
     render(a, 0.2f);
-    if (level(a).peak > -70) fail("engine", "a key out of range sounds");
+    if (level(a).peak > -70) fail("engine", "a key out of range sounds at " + std::to_string(level(a).peak));
     printf("%s\n", g_failed ? "FAILED" : "all passed");
     return g_failed != 0;
 }

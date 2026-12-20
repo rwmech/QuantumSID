@@ -8,7 +8,7 @@ Copyright (C) 2026 Robert Mech. Licensed GPL-3.0-or-later, see `../../LICENSE`.
 
 ## Wiring
 
-ESP32-S3 N16R8 board with two USB-C ports, and a MAX98357A amplifier breakout.
+ESP32-S3 N16R8 board with two USB-C ports, and a MAX98357A amplifier breakout. Wire with USB unplugged.
 
 | Amplifier | ESP32-S3 |
 |---|---|
@@ -19,10 +19,19 @@ ESP32-S3 N16R8 board with two USB-C ports, and a MAX98357A amplifier breakout.
 | DIN | GPIO 6 |
 | GAIN, SD | open |
 
-- Speaker, 4 ohm, on the terminal of the breakout.
-- Keyboard on the port marked USB, the computer on the one marked COM.
+- Before the amplifier goes on it, plug in the COM port and measure the 5V pin against GND: about 5 V. Some boards feed that pin only after a jumper is closed.
+- Speaker, 4 ohm, on the terminal of the breakout. Neither of its wires may touch GND.
+- The computer goes on the port marked COM, the keyboard on the one marked USB, through a USB-C to USB-A OTG adapter.
 - Both channels carry the same signal, 44.1 kHz.
 - The light on GPIO 48 is dim blue when idle. It flashes with every note and glows as loud as it sounds: low keys amber, the middle green, high ones blue. Red is for errors.
+
+The keyboard needs 5 V, and on the common two-port boards the port marked USB does not give it any: a diode on the board blocks it. Source: the YD-ESP32-S3 V1.4 schematic. Other makes may differ.
+
+- If the back of the board has pads marked USB-OTG, bridge them with solder. After that, never plug a computer or charger into the port marked USB.
+- Or use an OTG Y-cable with its own 5V input. This follows from the schematic and has not been tested.
+- If your board has no such pads, stop and check its schematic first.
+- Either way, measure about 5 V on the keyboard side before plugging it in.
+- Plug the keyboard in directly. Keyboards with a built-in hub, or a hub in between, are not supported.
 
 ## Build
 
@@ -34,13 +43,15 @@ Needs PlatformIO and the AMY submodule: `git submodule update --init third_party
 
 After a change to a `CMakeLists.txt` in `components/`, delete `.pio/build`: PlatformIO does not notice it.
 
+Every build ends with `tools/check_image.py`, which fails it if a path of your computer is in the image. Such a path has your user name in it. The `.elf` file beside the image still has some, so do not publish that one.
+
 Sizes, built 2026-12-20 with ESP-IDF 5.4.0:
 
 | | `esp32s3` | `bench` |
 |---|---|---|
-| Image, of 2048 KB | 538 KB | 775 KB |
+| Image, of 2048 KB | 538 KB | 774 KB |
 | Internal RAM for variables, besides 80 KB of code | 33 KB | 33 KB |
-| PSRAM for code and tables | 435 KB | 671 KB |
+| PSRAM for code and tables | 434 KB | 671 KB |
 
 On top of that come 44 KB of internal RAM for the stacks of the two audio tasks and the player, and what AMY allocates while it runs. That can only be read on the board: `status` shows what is left.
 
@@ -55,7 +66,7 @@ COM port, 115200 baud, one command a line.
 | `sound N` | choose one. A program change from the keyboard does the same |
 | `demo [N]` | play the piece of a sound |
 | `stop` | silence at once. Also ends a demo or a load test |
-| `volume N` | 0 to 100, 45 after the start. 0 is true silence |
+| `volume N` | 0 to 100, 64 after the start. 0 is true silence |
 | `voices N` | notes at once, 1 to 32 |
 | `load [N or all] [most]` | load test of one sound or all of them, up to `most` notes |
 | `status` | load of each core, missed blocks, free memory, keyboard |
@@ -63,14 +74,18 @@ COM port, 115200 baud, one command a line.
 
 A line may have 80 characters. Every number is checked, and a wrong one changes nothing.
 
-The load test holds 1, 2, 3 and so on notes for half a second each, until a block comes too late. It works at `volume 0`. For each step it prints the load of both cores, the average and the worst time of a block against the 5804 us there are, the blocks missed while the notes were held, and those missed as they started. With all 16 sounds and 32 notes it takes about 4 minutes. Drums fade within the half second, so their figures are lower than a busy beat.
+The load test holds 1, 2, 3 and so on notes for half a second each, until a block comes too late. Every step starts from silence and strikes all its keys anew, each a different one, so the notes of a step are all that sounds. It works at `volume 0`. For each step it prints the load of both cores, the average and the worst time of a block against the 5804 us there are, the blocks missed while the notes were held, and those missed as they started. With all 16 sounds and 32 notes it takes up to 6 minutes. Drums fade within the half second, so their figures are lower than a busy beat.
 
 ## Playing
 
 - Notes with velocity, pitch bend over two semitones, sustain pedal (controller 64).
 - Mod wheel: vibrato. Controller 74: brightness, for the analog sounds and the plucked string. Controllers 7 and 11: volume.
+- A sound change keeps all of them where they are, and the pedal and the bend too. Unplugging the keyboard puts them back.
+- If keys come faster than the unit can take them, for instance while a sound loads, it lets go of everything so that no note hangs.
 - All channels play the same sound. A key ends a demo.
 - The lowest key of MIDI, number 0, does not exist in AMY. Keys under 33 play an octave up with the plucked string, which AMY cannot tune lower.
+
+Loudness: 8 voices at full velocity stay below full scale with every sound, tried with 6 different chords. Beyond that, a sound can get too loud for AMY's 16-bit output, which first rounds off the peaks (from -0.9 dB) and then cuts them flat. It distorts, it does not wrap around. With 16 voices at full velocity on a PC only Wooden Mallets did, in 16 samples. The price of the headroom: the five sounds with the highest peaks (FM Bass, Round Bass, Rubber Bass, Nylon String, Wooden Mallets) are 2 to 6 dB quieter than the rest.
 
 ## How it is built
 
@@ -87,12 +102,17 @@ Found on the way:
 - AMY's `RESET_ALL_NOTES` silences at once, but afterwards the piano and the plucked string stay silent on the voices it cut off. `stop` loads the sound again for that reason.
 - AMY deals its voices to both cores only when its `multicore` setting is on when a sound is loaded. Otherwise all notes land on one core.
 - PlatformIO drops an `-include` that is set for a single file, which is why `patches_empty.c` exists.
+- AMY's chorus plays 12 ms of the old sound after a new one is loaded, so the output stays muted for 20 ms more.
+- `__FILE__` in AMY's asserts put the full path of the source into the image. ESP-IDF shortens only paths inside the project and its own, so `components/amy/CMakeLists.txt` does it for AMY.
+- After a crash the I2S DMA goes on by itself and would repeat the last 17 ms until the restart. Shutdown handlers do not run on a crash, so `audio.cpp` stops I2S from a function that the linker puts in front of ESP-IDF's panic handler. Checked in the finished program, not tried on a board.
 
 ## Tests
 
     python host/synth-unit/tests/run.py OUTPUT [--upstream] [--bugs] [--levels]
 
-Needs gcc and g++. It plays the demo of every sound into `OUTPUT/wav` with the engine of the firmware, and then checks every key from 24 to 96 for silence and clipping, the pitch from 36 to 84, the pedal, that all notes end, and that stop stops. The console parser gets right lines, wrong ones and 300000 random ones. `--bugs` plants a bug for the checks of pitch, pedal, ending and parser and wants to see each found. `--levels` evens out the loudness.
+Needs gcc and g++. It plays the demo of every sound into `OUTPUT/wav` with the engine of the firmware, and then checks every key from 24 to 96 for silence and clipping, the pitch from 36 to 84, the pedal, 8 voices at full velocity, that all notes end, that stop stops, and that a sound change keeps the controllers. The player task in `synth.cpp` runs with a stand-in for the engine and for ESP-IDF (`tests/stub/`): lost messages, load test, demos, stop, overload. The console parser gets right lines, wrong ones and 300000 random ones. `--bugs` plants a bug for the checks and wants to see each found. `--levels` evens out the loudness.
+
+`--upstream` adds the sounds of the `bench` image and fails with them: three of AMY's Juno patches and its 808 samples clip with 8 voices, and two of the Juno ones never fall quite silent. They are there to compare, so they stay as they are.
 
 The tests say that nothing is broken, not that it sounds good. That takes ears.
 
@@ -100,7 +120,7 @@ The tests say that nothing is broken, not that it sounds good. That takes ears.
 
 | Part | Licence | In our repository and image |
 |---|---|---|
-| AMY, the code | MIT, Copyright (c) 2022 Brian Whitman and Daniel PW Ellis | yes, as a submodule at release 1.2.226, unmodified |
+| AMY, the code | MIT, Copyright (c) 2022 Brian Whitman and Daniel PW Ellis. A published image needs this notice and the licence text with it: `third_party/amy/LICENSE` | yes, as a submodule at release 1.2.226, unmodified |
 | AMY's piano | made from the piano recordings of the University of Iowa Electronic Music Studios, which may be used "for any projects, without restrictions" | yes |
 | Our 15 other sounds, the demos | GPL-3.0-or-later, made for this project | yes |
 | AMY's Juno patches, 0 to 127 | none stated. Factory patches of the Roland Juno-106 | no, `bench` only |

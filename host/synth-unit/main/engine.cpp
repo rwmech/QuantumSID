@@ -36,7 +36,10 @@ struct Source {  // what was loaded last, for silence()
 Source g_source;
 int g_sound = -1;
 int g_voices = 0;
+
+// Where the keyboard's controllers stand. A sound change keeps them
 int g_volume = 127, g_expression = 127, g_wheel = 0, g_bright = 64;
+bool g_pedal = false;
 
 amy_event event()
 {
@@ -54,6 +57,7 @@ int fitting(int oscs)
 
 void send_level()
 {
+    if (!g_voices) return;
     amy_event e = event();
     const float v = g_volume / 127.0f, x = g_expression / 127.0f;
     e.synth_level = g_source.level * v * v * x * x;
@@ -62,7 +66,7 @@ void send_level()
 
 void send_vibrato()
 {
-    if (g_sound < 0) return;
+    if (g_sound < 0 || !g_voices) return;
     const sounds::Sound &s = sounds::kTable[g_sound];
     for (int osc = 0; osc < 16; osc++) {
         if (!(s.vibrato_oscs >> osc & 1)) continue;
@@ -75,7 +79,7 @@ void send_vibrato()
 
 void send_brightness()
 {
-    if (g_sound < 0 || !sounds::kTable[g_sound].cutoff) return;
+    if (g_sound < 0 || !g_voices || !sounds::kTable[g_sound].cutoff) return;
     amy_event e = event();
     e.osc = 0;
     e.filter_freq_coefs[COEF_CONST] =
@@ -112,13 +116,21 @@ bool load(const Source &source, int voices)
     return amy_get_oom_count() == before;
 }
 
-void reset_controllers()
+void send_pedal()
 {
-    g_volume = g_expression = 127;
-    g_wheel = 0;
-    g_bright = 64;
-    bend(0);
+    if (!g_voices) return;
+    amy_event e = event();
+    e.pedal = g_pedal ? 127 : 0;
+    amy_add_event(&e);
+}
+
+// A sound that was just loaded knows nothing of them. The bend is AMY's own and stays
+void send_controllers()
+{
     send_level();
+    if (g_wheel) send_vibrato();
+    if (g_bright != 64) send_brightness();
+    if (g_pedal) send_pedal();
 }
 
 // AMY's plucked string is silent below its lowest pitch, so those keys play octaves up
@@ -176,7 +188,7 @@ bool choose(int index, int voices)
     g_sound = -1;
     if (!load({s.patch, s.amy_patch, s.oscs, s.level}, voices)) return false;
     g_sound = index;
-    reset_controllers();
+    send_controllers();
     return true;
 }
 
@@ -187,7 +199,7 @@ bool choose_amy_patch(int number)
     const int oscs = number < 128 ? 6 : number < 256 ? 8 : 25;
     g_sound = -1;
     if (!load({nullptr, number, oscs, 1.0f}, 8)) return false;
-    reset_controllers();
+    send_controllers();
     return true;
 }
 #endif
@@ -224,7 +236,7 @@ void bend(int value)
 
 void controller(int number, int value)
 {
-    if (value < 0 || value > 127 || !g_voices) return;
+    if (value < 0 || value > 127) return;
     switch (number) {
     case 1:
         g_wheel = value;
@@ -238,12 +250,10 @@ void controller(int number, int value)
         g_expression = value;
         send_level();
         break;
-    case 64: {
-        amy_event e = event();
-        e.pedal = value >= 64 ? 127 : 0;
-        amy_add_event(&e);
+    case 64:
+        g_pedal = value >= 64;
+        send_pedal();
         break;
-    }
     case 74:
         g_bright = value;
         send_brightness();
@@ -268,19 +278,20 @@ void controller(int number, int value)
 void all_off()
 {
     controller(64, 0);
+    if (!g_voices) return;
     amy_event e = event();
     e.velocity = 0;  // without a key it means all of them
     amy_add_event(&e);
 }
 
-void silence()
+bool silence()
 {
     // Loading the sound again is the sure way. AMY's RESET_ALL_NOTES is quicker, but after it the
     // piano and the plucked string stay silent on the voices that were cut off.
-    if (!g_voices || !load(g_source, g_voices)) return;
-    send_level();
-    if (g_wheel) send_vibrato();
-    if (g_bright != 64) send_brightness();
+    if (!g_voices) return true;
+    if (!load(g_source, g_voices)) return false;
+    send_controllers();
+    return true;
 }
 
 }  // namespace engine

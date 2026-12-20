@@ -22,7 +22,10 @@ idf_component_register(
     PRIV_REQUIRES driver esp_timer
 )
 
-target_compile_options(${COMPONENT_LIB} PRIVATE -w)
+# Its asserts name their file. Outside the project ESP-IDF does not shorten the path, and it would
+# carry the user name into the image. tools/check_image.py looks for it after every build
+get_filename_component(repository "${amy}/../../.." ABSOLUTE)
+target_compile_options(${COMPONENT_LIB} PRIVATE -w "-fmacro-prefix-map=${repository}/=")
 if(NOT QSID_UPSTREAM_SOUNDS)
     # The samples have no licence of their own, like the patches. See README.md
     target_compile_definitions(${COMPONENT_LIB} PUBLIC AMY_NO_BUILTIN_PCM)

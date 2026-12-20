@@ -26,6 +26,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "hal/i2s_ll.h"
 
 extern "C" {
 #include "amy.h"  // last, it defines true and false
@@ -50,6 +51,7 @@ std::atomic<int> g_gain{0};  // 0 to 65535
 std::atomic<bool> g_mute{false};
 std::atomic<int> g_level{0};
 std::atomic<uint32_t> g_missed{0};
+volatile bool g_sending = false;  // I2S0 has its clock
 
 struct Sum {
     uint32_t blocks, worst;
@@ -131,7 +133,7 @@ void fill_task(void *)
 
 bool start_i2s()
 {
-    i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_AUTO, I2S_ROLE_MASTER);
+    i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     chan.dma_desc_num = kDmaBlocks;
     chan.dma_frame_num = kBlock;
     chan.auto_clear_after_cb = true;  // silence when a block is missing, not the last one again
@@ -155,6 +157,17 @@ bool start_i2s()
 
 }  // namespace
 
+// After a crash the DMA would play the last 17 ms over and over until the restart, because nothing
+// refills or clears them any more. Shutdown handlers do not run then, so the linker puts this in
+// front of ESP-IDF's panic handler (see CMakeLists.txt). Without its clock the amplifier should go quiet.
+// One register and no flash, since a crash can come at any time.
+extern "C" void __real_esp_panic_handler(void *info);
+extern "C" void IRAM_ATTR __wrap_esp_panic_handler(void *info)
+{
+    if (audio::g_sending) i2s_ll_tx_stop(&I2S0);
+    __real_esp_panic_handler(info);
+}
+
 bool start()
 {
     g_helper_done = xSemaphoreCreateBinary();
@@ -162,6 +175,7 @@ bool start()
         ESP_LOGE(TAG, "I2S did not start");
         return false;
     }
+    g_sending = true;
     // Stack sizes are AMY's
     return xTaskCreatePinnedToCore(helper_task, "audio0", 12 * 1024, nullptr, kPrioAudio, &g_helper, 0) == pdPASS &&
            xTaskCreatePinnedToCore(fill_task, "audio1", 16 * 1024, nullptr, kPrioAudio, nullptr, 1) == pdPASS;

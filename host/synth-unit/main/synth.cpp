@@ -30,7 +30,7 @@ namespace {
 
 const char *TAG = "synth";
 constexpr int kFirstSound = 0;
-constexpr int kFirstVolume = 45;
+constexpr int kFirstVolume = 64;
 constexpr int kQueue = 128;
 constexpr unsigned kOverloadPercent = 98;
 
@@ -41,7 +41,8 @@ struct Message {
 };
 
 QueueHandle_t g_queue;
-std::atomic<bool> g_lost{false};  // the queue was full, a key up may be gone
+std::atomic<bool> g_lost{false};  // a message was dropped, it may have been a key up
+std::atomic<bool> g_lost_release{false};  // it was a release()
 std::atomic<bool> g_stop{false};
 std::atomic<bool> g_testing{false};
 std::atomic<int> g_volume{kFirstVolume};
@@ -57,9 +58,11 @@ uint32_t now_ms() { return esp_timer_get_time() / 1000; }
 
 void post(What what, int a = 0, int b = 0)
 {
-    if (g_testing || !g_queue) return;
+    if (!g_queue) return;
     const Message m = {what, static_cast<int16_t>(a), static_cast<int16_t>(b)};
-    if (xQueueSend(g_queue, &m, 0) != pdTRUE) g_lost = true;
+    if (!g_testing && xQueueSend(g_queue, &m, 0) == pdTRUE) return;
+    if (what == What::Release) g_lost_release = true;
+    g_lost = true;  // last, catch_up() looks at the other one after it
 }
 
 void publish()
@@ -80,7 +83,7 @@ bool quietly(Load load)
     audio::mute(true);
     vTaskDelay(pdMS_TO_TICKS(15));
     const bool ok = load();
-    vTaskDelay(pdMS_TO_TICKS(10));
+    vTaskDelay(pdMS_TO_TICKS(20));  // the chorus still has 12 ms of the old sound
     audio::mute(false);
     if (!ok) {
         ESP_LOGE(TAG, "the sound did not load");
@@ -97,10 +100,7 @@ bool choose_now(int sound, int voices = 0)
 
 void silence_now()
 {
-    quietly([] {
-        engine::silence();
-        return true;
-    });
+    quietly(engine::silence);
 }
 
 void key(uint8_t note, uint8_t velocity)
@@ -126,6 +126,8 @@ void glow()
 
 // Load test ---------------------------------------------------------------------------------------
 
+void catch_up();
+
 bool wait(int ms)  // false: stop was asked for
 {
     for (; ms > 0; ms -= 10) {
@@ -143,6 +145,8 @@ bool test_one(int sound, int most)
     const sounds::Sound &s = sounds::kTable[sound];
     if (!choose_now(sound, engine::kMaxVoices)) return true;
     const bool drums = s.demo == demo::Style::Drums;
+    // Below s.lowest the engine plays octaves up, and two of the keys would be one
+    const int lowest = drums ? 35 : s.lowest > 36 ? s.lowest : 36;
     const int fit = drums ? 12 : engine::voices();
     if (most > fit) most = fit;
     printf("\n%d %s, %d oscillators a note, %u us a block\n", sound, s.name, s.oscs,
@@ -151,9 +155,12 @@ bool test_one(int sound, int most)
     int good = 0;
     bool broke = false;
     for (int n = 1; n <= most && !broke; n++) {
+        // Every step starts from silence and strikes all its keys. So sounds that fade are still
+        // there, and no key of the step before sounds on and is counted in
+        if (n > 1) silence_now();
+        if (!engine::voices()) return true;
         audio::take();
-        // All of them again at each step, so that sounds that fade are still there
-        for (int i = 0; i < n; i++) engine::note_on(drums ? 35 + i : 36 + i * 5 % 48, 100);
+        for (int i = 0; i < n; i++) engine::note_on(lowest + (drums ? i : i * 5 % 48), 100);
         if (!wait(150)) return false;
         const audio::Stats first = audio::take();
         if (!wait(500)) return false;
@@ -175,6 +182,8 @@ void run_test(int sound, int most)
     const State before = state();
     g_testing = true;
     if (g_player.playing()) g_player.stop(key);
+    engine::bend(0);
+    engine::all_off();  // a held pedal would keep every key of the test
     bool whole = true;
     if (sound == kAllSounds) {
         for (int i = 0; i < sounds::kCount && whole; i++) whole = test_one(i, most);
@@ -185,11 +194,19 @@ void run_test(int sound, int most)
     choose_now(before.sound < 0 ? kFirstSound : before.sound, before.sound < 0 ? 0 : before.voices);
     audio::take();
     g_stop = false;
-    xQueueReset(g_queue);
     g_testing = false;
+    catch_up();  // the pedal may have moved, or the keyboard gone
 }
 
 // --------------------------------------------------------------------------------------------------
+
+void put_back()
+{
+    engine::controller(7, 127);
+    engine::controller(74, 64);
+    engine::controller(121, 0);
+    engine::all_off();
+}
 
 void handle(const Message &m)
 {
@@ -207,10 +224,7 @@ void handle(const Message &m)
         engine::controller(m.a, m.b);
         break;
     case What::Release:
-        engine::controller(7, 127);
-        engine::controller(74, 64);
-        engine::controller(121, 0);
-        engine::all_off();
+        put_back();
         break;
     case What::Choose:
         if (m.a != engine::chosen()) choose_now(m.a);
@@ -231,6 +245,22 @@ void handle(const Message &m)
         break;
     }
     publish();
+}
+
+// A message was dropped, or may have been. If it was a key up, its key down may still wait in the
+// queue, so what waits goes first, without the keys in it, and then everything is let go. Keys
+// pressed in this moment are lost, none is left hanging. The same goes for the pedal and the bend.
+void catch_up()
+{
+    const bool released = g_lost_release.exchange(false);
+    Message m;
+    for (int waiting = uxQueueMessagesWaiting(g_queue); waiting > 0; waiting--) {
+        if (xQueueReceive(g_queue, &m, 0) != pdTRUE) break;
+        if (m.what != What::Note || !m.b) handle(m);
+    }
+    engine::bend(0);
+    engine::all_off();
+    if (released) put_back();
 }
 
 // Twice a second: the figures for state(), and a way out when there is too much to render
@@ -260,7 +290,7 @@ void player_task(void *)
         if (xQueueReceive(g_queue, &m, pdMS_TO_TICKS(g_player.playing() ? 2 : 20)) == pdTRUE) handle(m);
         if (g_lost.exchange(false)) {
             ESP_LOGW(TAG, "messages were lost, all keys let go");
-            engine::all_off();
+            catch_up();
         }
         if (g_stop.exchange(false)) {
             if (g_player.playing()) g_player.stop(key);

@@ -39,6 +39,8 @@ idf_component_register(
 )
 
 target_compile_options(${COMPONENT_LIB} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17> -Wall -Wextra)
+# A crash stops the sound first, see audio.cpp
+target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")
 if(QSID_UPSTREAM_SOUNDS)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE QSID_UPSTREAM_SOUNDS)
 endif()
