@@ -71,7 +71,7 @@ Every build ends with `tools/check_image.py`, which fails it if a path of your c
 
 If a build fails in `sections.ld` because a library is missing: delete `.pio/build` and build again. PlatformIO keeps a list of the libraries and does not renew it when the components in a `CMakeLists.txt` change. `esp_lcd` is left out in the project file, because the compiler crashed on it again and again ("internal compiler error") and nothing here needs it.
 
-Built 2026-12-20 with ESP-IDF 5.4.0: an image of 979 KB of 2048, and 49 KB of fixed internal RAM, of which the Wi-Fi and the radio take about 25. Stacks and what the USB driver allocates come on top, `status` shows what is left.
+Built 2026-12-20 with ESP-IDF 5.4.0: an image of 985 KB of 2048, and 49 KB of fixed internal RAM, of which the Wi-Fi and the radio take about 25. Stacks and what the USB driver allocates come on top, `status` shows what is left.
 
 ## First steps on the bench
 
