@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <atomic>
 #include <vector>
 
 #include "app.h"
@@ -26,6 +27,7 @@
 #include "lengths.h"
 #include "library.h"
 #include "link.h"
+#include "mutes.h"
 #include "qsid_crc.h"
 #include "qsid_protocol.h"
 #include "settings.h"
@@ -52,6 +54,7 @@ struct Message {
 };
 
 QueueHandle_t g_queue = nullptr;
+std::atomic<uint32_t> g_stops{0};
 uint8_t *g_buffer = nullptr;
 
 Lock g_lock;  // guards what to_json() reads
@@ -82,6 +85,12 @@ State state()
 {
     Guard g(g_lock);
     return g_state;
+}
+
+bool post(Cmd cmd, uint32_t id = 0, uint16_t song = 0)
+{
+    const Message m = {cmd, song, id};
+    return g_queue && xQueueSend(g_queue, &m, 0) == pdTRUE;
 }
 
 // Stops a load early if the user has already asked for something else. A pause waits until
@@ -125,6 +134,7 @@ bool start_song(uint16_t song)
 {
     const uint8_t n = song > 255 ? 0 : song;
     sound::stop_demo();  // its next note would stop the tune again
+    mutes::song(song);
     const int r = modlink::command(qsid::CMD_PLAY, &n, 1);
     if (r != modlink::kOk) {
         set(State::Stopped, modlink::result_text(r));
@@ -171,6 +181,8 @@ bool load_and_play(uint32_t id, uint16_t song)
         set(State::Stopped, "The tune could not be read from storage");
         return false;
     }
+    mutes::tune(id, qsid::crc32(g_buffer, size));
+    mutes::song(song ? song : t.first);  // now, so that what is moved during the upload is moved for this one
     // A lost ACK leaves it open whether the module has the data, so the whole
     // upload starts again instead of guessing.
     int result = modlink::kOk;
@@ -339,6 +351,8 @@ void handle(const Message &m)
         break;
     case Cmd::Demo: {
         sound::stop_demo();
+        mutes::tune(0, 0);
+        mutes::song(1);
         const int r = modlink::command(qsid::CMD_PLAY_DEMO, nullptr, 0);
         if (r == modlink::kOk) {
             {
@@ -412,6 +426,9 @@ void task(void *)
         } else {
             follow_module();
         }
+        if (!mutes::tick()) {
+            set(state(), "The tune storage is full, so the voices that are off are not remembered");
+        }
     }
 }
 
@@ -430,9 +447,11 @@ void start()
 
 bool send(Cmd cmd, uint32_t id, uint16_t song)
 {
-    const Message m = {cmd, song, id};
-    return g_queue && xQueueSend(g_queue, &m, 0) == pdTRUE;
+    g_stops += cmd == Cmd::Stop;
+    return post(cmd, id, song);
 }
+
+uint32_t stops() { return g_stops; }
 
 void forget(uint32_t id)
 {
@@ -442,7 +461,7 @@ void forget(uint32_t id)
         current = g_tune.id == id;
     }
     if (current) {
-        send(Cmd::Stop);
+        post(Cmd::Stop);
     }
 }
 

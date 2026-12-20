@@ -24,12 +24,17 @@ inline SemaphoreHandle_t xSemaphoreCreateRecursiveMutexStatic(StaticSemaphore_t 
     s->depth = 0;
     return s;
 }
-inline void xSemaphoreTakeRecursive(SemaphoreHandle_t s, uint32_t)
+inline bool fake_busy = false;  // another task has every lock, for who does not want to wait
+inline int xSemaphoreTakeRecursive(SemaphoreHandle_t s, uint32_t wait)
 {
+    if (fake_busy && wait == 0) {
+        return pdFALSE;
+    }
     s->depth++;
     fake_newest = s;
     fake_locks++;
     fake_held++;
+    return pdTRUE;
 }
 inline void xSemaphoreGiveRecursive(SemaphoreHandle_t s)
 {
