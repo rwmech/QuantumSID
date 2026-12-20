@@ -50,7 +50,7 @@ On the board since 2026-12-20 (4789d1a), not tried out by hand yet. It joined th
 Being built, not finished:
 - adding instruments from the Live page, with "Always connect this instrument" and names. The side of the main board is on main and on the board (974bec2), with a list of the tunes on a SID. It took over what the older firmware had stored, the SID came back within 2 s and the keyboard was recognised, all read from its log. Not tried out by hand yet. The side of the SID is on lane/unit, in review, and until it is there a SID still has to choose the band on its own page
 - the looper and then the tracker on the main board, on lane/tracker, with one model for both: a loop and a tracker pattern are the same thing seen in two ways
-- the MIDI bridge, on lane/midi in host/midi-unit: an ESP32-S3 that passes the notes of the band on to other MIDI gear over USB, as host. The receiving side is in review, the sending side is designed
+- the MIDI bridge, in host/midi-unit: an ESP32-S3 that passes the notes of the band on to other MIDI gear over USB, as host. The part that plays the gear is on main and passes its PC tests, never ran on a board. Joining the band and the way back from the gear are on lane/midi, not done
 - designed, comes after the adding and the tune picker: several MIDI devices in the band, and the mapper for them
 
 Not started: a framework for other instruments, drums and samples, a looper on each instrument, line out with a PCM5102A.

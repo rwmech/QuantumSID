@@ -16,7 +16,7 @@ Proposed and put to the owner, who has not objected: a song is a standard MIDI f
 
 - Adding instruments from the Live page of the main board: it scans by itself, Scan now, Add to the band, Always connect this instrument, Remove from the band, names. What was decided is in [band.md](band.md).
 - The looper, then the tracker, on the main board. One model for both: a loop and a tracker pattern are the same thing seen in two ways. Look at FOSS trackers, their formats and licenses first (GoatTracker, SID-Wizard, CheeseCutter).
-- The MIDI bridge, in `host/midi-unit` on its own branch: an ESP32-S3 without a sound that passes the notes of the band on to other gear over USB, as host. USB only, decided by the owner 2026-12-20: gear with 5-pin sockets takes a bought USB MIDI adapter. The first gear to try is the owner's piano, which takes MIDI over USB. Its model is not known yet.
+- The MIDI bridge, in `host/midi-unit`. The part that plays the gear is written and has not run on a board, joining the band comes next: an ESP32-S3 without a sound that passes the notes of the band on to other gear over USB, as host. USB only, decided by the owner 2026-12-20: gear with 5-pin sockets takes a bought USB MIDI adapter. The first gear to try is the owner's piano, which takes MIDI over USB. Its model is not known yet.
 
 ## Next on the main board, in this order
 
