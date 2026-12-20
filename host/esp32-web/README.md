@@ -49,7 +49,7 @@ pio device monitor --port PORT
 - On Windows set `PYTHONUTF8=1` and `PYTHONIOENCODING=utf-8` first, or ESP-IDF's scripts can stop on a character the console does not know.
 - `pio run -v` fails while it prints its last command. That is PlatformIO's SCons, the plain build is fine.
 - The compiler now and then crashes on a file that is fine: "internal compiler error: Segmentation fault", seen in ESP-IDF's `esp_lcd_panel_rgb.c`. Run the build again, it goes on where it stopped.
-- The first build writes `sdkconfig.esp32s3`, and later ones keep it even if `sdkconfig.defaults` has changed. If a build says that it is too old, delete it and build again. It is made anew.
+- The first build writes `sdkconfig.esp32s3` (`sdkconfig.mainboard` for the main board), and later ones keep its values even where `sdkconfig.defaults` has changed. `tools/check_config.py` compares the two on every run of PlatformIO, an upload too, also when nothing is built again, and stops it with a list of what differs. Then delete the file and build again: it is made anew. `python tools/check_config.py sdkconfig.defaults sdkconfig.esp32s3` does the same check by hand. For the main board add `main_board/sdkconfig.defaults` before the last name, and in `custom_sdkconfig_defaults` in `platformio.ini` if another file joins `CMakeLists.txt`.
 - Two builds of the same source can differ byte by byte, because the files are linked in another order. Compared on 2026-12-19: same size, the same 8434 symbols, 141 inputs in another order. So compare sizes and symbols, not files.
 
 Later updates do not need the cable. In the page open Settings, Install an update, and choose `.pio/build/esp32s3/firmware.bin`. The board checks that the file is meant for it, installs it beside the running one and restarts. The new one is kept once it has run for 30 seconds and its page can be reached over Wi-Fi. Until then every restart brings the old one back.
@@ -276,7 +276,8 @@ What this means for a Windows PC with the internet on another adapter:
 - ESP-IDF 5.4 marks its USB hub support as experimental, so it is off.
 - A stalled MIDI endpoint needs more than a clear: after CLEAR_FEATURE the interface is released and claimed again, or the two ends disagree on the next packet.
 - The web server calls a WebSocket handler once right after the handshake, and that is where the Origin check sits that keeps other web sites out. ESP-IDF is pinned to 5.4.0: a newer one skips that call, so the check would have to move before an upgrade. The close callback has to close the socket itself.
-- A handler that returns without reading the whole body makes the web server read the rest, as slowly as the sender likes, while everybody else waits. Returning ESP_FAIL closes the connection instead. Every request has a deadline, see `Patience` in `timing.h`.
+- A handler that returns ESP_OK without reading the whole body makes the web server read the rest (`httpd_req_delete` in ESP-IDF 5.4.0), with only the 5 s wait of each read, so as slowly as the sender likes while everybody else waits. Returning ESP_FAIL skips that and closes the connection, and the answer then says `Connection: close`. A GET with a body, a request that is turned away and a body above 3 MB go that way. What a refused upload still sends is read, so that the browser shows why, and that reading has a deadline like the rest.
+- Every request has a deadline from its first byte on, the headers included: 15 s, plus the time for the body at 20 KB/s (`Patience` in `timing.h`, used by `timed_recv` in `web.cpp`, through which the server does all its reading). So headers that drip hold the server task for 15 s at most. Without it they could take the 5 s wait for each of their up to 2048 bytes (`CONFIG_HTTPD_MAX_REQ_HDR_LEN`).
 - `uart_get_tx_buffer_free_size` does not count what the driver adds to every write. A 10 byte note takes 40 bytes of the buffer. `Wire` in `timing.h` keeps its own count, so a key never waits behind a full buffer.
 - The hotspot's name has to be set before `esp_wifi_start`, or a network with another name shows up for a moment.
 - A phone that joins asks for a page it knows, such as `http://captive.apple.com/hotspot-detect.html`. On the hotspot this board answers DNS questions for these names with its own address, and refuses all others. A GET under a name that is not the board's gets a small page that leads to `http://192.168.4.1/`. All other requests under such a name are refused as before, and on your own Wi-Fi all of them are.
@@ -383,5 +384,6 @@ How the lengths are worked out:
 | `tools/web_parts.py` | puts the files of either page together |
 | `tests/` | PC tests |
 | `tools/build_web.py` | packs `web/` during the build |
+| `tools/check_config.py` | stops a build or an upload with an `sdkconfig` that is too old |
 | `tools/mock_server.py`, `tools/mock_midi.py` | a made-up board and keyboard |
 | `tools/page_test.js` | clicks through the page |
