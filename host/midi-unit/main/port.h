@@ -67,6 +67,14 @@ public:
     int waiting() const { return count_; }
     int sounding() const { return sounding_; }  // after everything that waits
 
+    // Channels of a cable, cable << 4 | channel. On used() anything went out that may still be held
+    // on the gear, and they are swept at the next open(). On sounded() a note or a pedal went out,
+    // which matters after a power cut. may_hold() adds to used(), such as those of before one
+    using Places = std::bitset<256>;
+    const Places &used() const { return used_; }
+    const Places &sounded() const { return sounded_; }
+    void may_hold(const Places &places) { used_ |= places; }
+
     struct Figures {
         uint32_t notes, others;  // sent: keys down, and all the rest but realtime
         uint32_t thinned;        // positions of a wheel that a newer one replaced
@@ -132,7 +140,7 @@ private:
     bool hard_ = false;
     // Where something was sent to, which may still sound there: kept while the gear is away, also if
     // the channel changes meanwhile. And of those the ones that are still to be swept
-    std::bitset<256> used_, todo_;
+    std::bitset<256> used_, todo_, sounded_;
     int ended_ = -1;  // where() << 8 | note of the last end that was put in front of a start
 
     static constexpr int kRealtime = 8;

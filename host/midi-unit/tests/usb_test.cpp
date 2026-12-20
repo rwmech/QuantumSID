@@ -516,19 +516,53 @@ void test_gives_back(FakeDevice &d)
 }
 
 // The channel and the cable are not to be waited for, see house_task()
+// A channel slider on the main board, dragged: one write once it is still, not one for each step
 void test_channel_is_kept()
 {
     sim::pass(5 * kSecond);
     Settings s = gear::settings();
     const Settings before = s;
-    s.channel = 7;
-    gear::use(s);
-    sim::pass(100 * kMs);
-    check(gear::stored().channel == 7, "a new channel is not kept at once");
+    const int commits = fake_nvs::commits;
+    for (int c = 1; c <= 10; c++) {
+        s.channel = c;
+        gear::use(s);
+        sim::pass(50 * kMs);
+    }
+    check(fake_nvs::commits == commits, "every step of a channel slider is written to flash");
+    sim::pass(1500 * kMs);
+    check(gear::stored().channel == 10 && fake_nvs::commits == commits + 1, "a new channel is not kept once it is still");
     s.cable = 3;
     gear::use(s);
+    sim::pass(1500 * kMs);
+    check(gear::stored().cable == 3, "a new channel is not kept once it is still");
+    gear::use(before);
+    sim::pass(5 * kSecond);
+}
+
+// A note on a channel that is not kept yet is marked in flash at once, and swept after a power cut
+void test_note_is_marked(FakeDevice &d)
+{
+    if (g_plugged != &d) plug(d);
+    sim::pass(5 * kSecond);
+    Settings s = gear::settings();
+    const Settings before = s;
+    s.channel = 5;
+    gear::use(s);
     sim::pass(100 * kMs);
-    check(gear::stored().cable == 3, "a new channel is not kept at once");
+    gear::note_on(60, 100);
+    sim::pass(100 * kMs);
+    check(d.piano.down[5][60] == 1, "it does not play on another channel");
+    check(gear::stored().channel != 5 && gear::marked_in_flash()[5], "a note on a new channel is not marked in flash");
+    unplug();
+    {
+        Guard g(gear::g_lock);
+        gear::g_bridge = Bridge();
+    }
+    gear::from_flash();  // the power was off
+    sim::pass(300 * kMs);
+    plug(d);
+    sim::pass(3 * kSecond);
+    check(d.piano.rests(), "a note hangs on a channel that was new when the power went");
     gear::use(before);
     sim::pass(5 * kSecond);
 }
@@ -619,6 +653,7 @@ int main(int count, char **)  // with any argument without the random part, for 
     test_gives_back(piano);
     test_keeping();
     test_channel_is_kept();
+    test_note_is_marked(piano);
     if (count < 2) test_random(piano);
     check(sim::g_slept_with_lock == 0, "a task sleeps with the lock held");
     check(g_flashes > 0 && g_green == 255, "the light does not show what goes out");

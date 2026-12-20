@@ -3,7 +3,7 @@
  * Description: the small web page of the MIDI bridge: what it is, what is plugged in, where it
  *              belongs, and a new firmware from a file
  * Status: complete, not yet run on hardware
- * Required: web.h, wifi.h, unit.h and text.h of host/esp32-web, gear.h, ESP-IDF 5.4
+ * Required: web.h, wifi.h, unit.h and text.h of host/esp32-web, gear.h, upload.h, ESP-IDF 5.4
  *
  * The SID's web.cpp does much more, and needs its player. This is the part of it that every
  * instrument needs: the answer of web::use() for wifi.cpp and unit.cpp, and updates that roll back
@@ -32,6 +32,7 @@
 #include "gear.h"
 #include "text.h"
 #include "unit.h"
+#include "upload.h"
 #include "util.h"
 #include "wifi.h"
 
@@ -43,7 +44,8 @@ const char *TAG = "web";
 httpd_handle_t g_server = nullptr;
 std::atomic<bool> g_answering{false};
 std::atomic<int64_t> g_last_request{0};
-std::atomic<int64_t> g_restart_at{0};
+Lock g_upload_lock;  // for a copy only. The server task reads, the housekeeping asks for the restart
+Upload g_upload;     // under g_upload_lock, except read(), which only the server task calls
 Lock g_proof_lock;  // the mark goes to whatever starts next, so that must not change meanwhile
 Proof g_proof;
 
@@ -109,22 +111,13 @@ esp_err_t bad_request(httpd_req_t *req, const char *problem)
     return send_json(req, j.text());
 }
 
-// The whole length, or false if the other end went away or took too long
+static_assert(Upload::kTimeout == HTTPD_SOCK_ERR_TIMEOUT, "upload.h has another number for a read that waited too long");
+
+// The whole length, or false if the other end went away or took longer than g_upload allows
 bool read_body(httpd_req_t *req, uint8_t *to, size_t len)
 {
-    size_t got = 0;
-    int timeouts = 0;
-    while (got < len) {
-        const int n = httpd_req_recv(req, reinterpret_cast<char *>(to + got), len - got);
-        if (n == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < 3) {
-            continue;
-        }
-        if (n <= 0) {
-            return false;
-        }
-        got += n;
-    }
-    return true;
+    return g_upload.read([req](uint8_t *p, size_t n) { return httpd_req_recv(req, reinterpret_cast<char *>(p), n); },
+                         [] { return esp_timer_get_time(); }, to, len);
 }
 
 esp_err_t get_page(httpd_req_t *req)
@@ -183,6 +176,14 @@ esp_err_t post_update(httpd_req_t *req)
     if (req->content_len < kBlock || req->content_len > slot->size) {
         return bad_request(req, "This is not firmware for the MIDI bridge");
     }
+    bool may;
+    {
+        Guard g(g_upload_lock);
+        may = g_upload.begin(esp_timer_get_time(), req->content_len);
+    }
+    if (!may) {
+        return bad_request(req, "An update is installed already, and the bridge restarts into it now");
+    }
     const std::unique_ptr<uint8_t[]> block(new (std::nothrow) uint8_t[kBlock]);
     if (!block) {
         return bad_request(req, "The bridge has no memory for that now");
@@ -230,7 +231,8 @@ esp_err_t post_update(httpd_req_t *req)
     }
     ESP_LOGI(TAG, "update of %u bytes installed", unsigned(done));
     send_json(req, "{}");
-    g_restart_at = esp_timer_get_time() + 1000000;
+    Guard g(g_upload_lock);
+    g_upload.installed(esp_timer_get_time());
     return ESP_OK;
 }
 
@@ -302,8 +304,8 @@ PageUse use() { return {0, g_answering, g_last_request}; }
 
 bool restart_due()
 {
-    const int64_t at = g_restart_at;
-    return at && esp_timer_get_time() >= at;
+    Guard g(g_upload_lock);
+    return g_upload.restart_due(esp_timer_get_time());
 }
 
 }  // namespace web

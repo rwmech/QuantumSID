@@ -27,6 +27,7 @@ TESTS = {
     "port": LOGIC,
     "usb": LOGIC + ["usb_gear.cpp"],
     "commands": ["commands.cpp"],
+    "upload": [],
     "played": ["played.cpp"],
     "band": LOGIC + ["usb_gear.cpp", "member.cpp"],
 }
@@ -41,6 +42,11 @@ OTHERS = {
 
 # The test that has to fail, the file, what to replace in it, with what, and what has to be found
 BUGS = [
+    # A firmware update
+    ("upload", "upload.h", "            if (!in_time(now())) {\n                return false;\n            }\n", "", "an update that drips holds the page for ever"),
+    ("upload", "upload.h", "        if (installed_) {\n            return false;\n        }\n", "", "a second update is taken while the first waits for the restart"),
+    ("upload", "upload.h", "installed_ && now >= restart_at_", "installed_", "it restarts before the page has its answer"),
+    ("upload", "upload.h", "static_cast<int64_t>(bytes) * 1000000 / kBytesPerSecond", "0", "an update that comes quickly is not taken whole"),
     # Hanging notes
     ("port", "port.cpp", "    open_ = true;\n    sweep(false);\n", "    open_ = true;\n", "a note from before a restart hangs"),
     ("port", "port.cpp", "    while (!head && sweep_ >= kHead) {", "    while (head && sweep_ >= kHead) {", "a key waits for the whole sweep"),
@@ -126,11 +132,11 @@ BUGS = [
     ("usb", "gear.cpp", "    if (d[0] >= 0xf8) {", "    if (d[0] >= 0xf0 && d[0] < 0xf8) {", "what comes in is counted wrong"),
     ("usb", "gear.cpp", "        if (g_heard) g_heard();\n", "", "what the piano plays is not handed on"),
     ("usb", "gear.cpp", "        g_asked_at = 0;\n        g_answer = {};\n        b.out", "        g_asked_at = 0;\n        b.out", "an answer from before counts again"),
-    ("usb", "gear.cpp", "|| same >= kKeepAfter)", "|| true)", "every step of a setting is written to flash"),
+    ("usb", "gear.cpp", "same >= (moved ? kKeepPlaceAfter : kKeepAfter)", "true", "every step of a setting is written to flash"),
     ("usb", "gear.cpp", "            keep(s);\n            kept = s;", "            keep(s);", "the settings are not kept, or more than once"),
     ("usb", "gear.cpp", "    s.low = b[2];\n", "", "the settings are not read as they were written"),
     ("usb", "gear.cpp", "    return s.good();\n", "    return true;\n", "a broken store gives broken settings"),
-    ("usb", "gear.cpp", "size == sizeof bytes;", "true;", "a store of another size is taken"),
+    ("usb", "gear.cpp", "\"set\", bytes, &size) == ESP_OK && size == sizeof bytes;", "\"set\", bytes, &size) == ESP_OK;", "a store of another size is taken"),
     ("usb", "port.h", "kAheadWheel = 2000;", "kAheadWheel = 10000;", "wheels keep a key waiting behind an adapter"),
     # The volume
     ("port", "bridge.cpp", "    if (settings_.volume <= 127) out.controller(7, settings_.volume, now);", "    out.controller(7, settings_.volume <= 127 ? settings_.volume : 100, now);", "a volume that nobody has moved is sent"),
@@ -143,6 +149,7 @@ BUGS = [
     ("usb", "gear.cpp", "    s.volume = b[11] - 1;\n", "", "the settings are not read as they were written"),
     # In the band
     ("band", "member.cpp", "void Member::release()\n{\n    gear::release();\n", "void Member::release()\n{\n", "a note hangs after the bridge was removed"),
+    ("band", "member.cpp", "    gear::pass_on(false);\n", "", "what is played on the gear still goes to a band that removed the bridge"),
     ("band", "member.cpp", "void Member::rest() { gear::release(); }", "void Member::rest() {}", "a note hangs when the radio is gone"),
     ("band", "member.cpp", "void Member::gone() { gear::release(); }", "void Member::gone() {}", "a note hangs after another unit was chosen"),
     ("band", "member.cpp", "case 0x80: gear::note_off(m[1], m[2]); break;", "case 0x80: break;", "a key that is let go goes on"),
@@ -179,9 +186,13 @@ BUGS = [
     ("usb", "gear.cpp", "            if (!g_played.came(d, length, at)) return;\n", "            g_played.came(d, length, at);\n", "what comes back counts as played"),
     ("usb", "gear.cpp", "        gear::g_played.gone();\n", "", "a key hangs in the band when a keyboard is unplugged"),
     ("usb", "usb_gear.cpp", "    g_open = true;\n    on_open(g_target.out ? g_target.cables : 0);\n", "    if (g_target.out) {\n        g_open = true;\n        on_open(g_target.cables);\n    }\n", "a key hangs in the band when a keyboard is unplugged"),
-    ("usb", "gear.cpp", "(moved || same >= kKeepAfter)", "(same >= kKeepAfter)", "a new channel is not kept at once"),
+    ("usb", "gear.cpp", "(moved ? kKeepPlaceAfter : kKeepAfter)", "(kKeepAfter * 50)", "a new channel is not kept once it is still"),
+    ("usb", "gear.cpp", "same >= (moved ? kKeepPlaceAfter : kKeepAfter)", "(moved || same >= kKeepAfter)", "every step of a channel slider is written to flash"),
+    ("usb", "gear.cpp", "            marked |= sounded;\n            mark(marked);\n", "", "a note on a new channel is not marked in flash"),
+    ("usb", "gear.cpp", "    g_bridge.out.may_hold(p);\n", "", "a note hangs on a channel that was new when the power went"),
+    ("usb", "port.cpp", "        sounded_[where(i.status, i.cable)] = true;\n", "", "a note on a new channel is not marked in flash"),
     ("usb", "gear.cpp", " || s.cable != kept.cable;", ";", "a new channel is not kept at once"),
-    ("band", "gear.cpp", "(moved || same >= kKeepAfter)", "(same >= kKeepAfter)", "a note hangs on a channel that was new when the power went"),
+    ("band", "gear.cpp", "            marked |= sounded;\n            mark(marked);\n", "", "a note hangs on a channel that was new when the power went"),
     # The console
     ("commands", "commands.cpp", "v < low || v > high", "v < low", "was taken"),
     ("commands", "commands.cpp", "w.at[i] < '0' || w.at[i] > '9'", "false", "was taken"),

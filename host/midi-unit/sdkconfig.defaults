@@ -19,7 +19,12 @@ CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 
 # Run code from PSRAM. Writing the settings to flash then does not stop both cores, and a key
-# that is let go at that moment still ends on time
+# that is let go at that moment still ends on time. Read in ESP-IDF 5.4.0,
+# components/spi_flash/spi_flash_os_func_app.c: with SPIRAM_FETCH_INSTRUCTIONS and SPIRAM_RODATA,
+# which this one selects (components/esp_psram/esp32s3/Kconfig.spiram), SPI_FLASH_CACHE_NO_DISABLE
+# is set, and spi1_start() only takes a mutex instead of stopping the cache, the interrupts and the
+# other core. That goes for every write through esp_flash, so NVS and OTA alike. Not so with
+# SPI_FLASH_SHARE_SPI1_BUS, which is off here. Not measured on a board
 CONFIG_SPIRAM_XIP_FROM_PSRAM=y
 CONFIG_UART_ISR_IN_IRAM=y
 

@@ -171,8 +171,8 @@ struct Stage : Conductor::Radio {
         {
             Guard g(gear::g_lock);
             gear::g_bridge = Bridge();
-            gear::g_bridge.use(gear::stored(), gear::now());
         }
+        gear::from_flash();
         boots_++;
         link_on = false;
         pass(300);
@@ -391,10 +391,16 @@ void test_removed(FakeDevice &d)
     s.play(0xb0, 64, 127);
     s.pass(100);
     check(!d.piano.rests(), "nothing sounds");
+    gear::pass_on(true);  // as the band asks for what is played on the gear
     check(s.main->remove(1, sim::g_now) == Result::Ok, "it cannot be removed");
     s.pass(500);
     check(d.piano.rests(), "a note hangs after the bridge was removed");
     check(s.link.solo && s.link.lefts > 0, "it does not know that it was removed");
+    Played::Message m;
+    while (gear::next(m) != Played::Next::Nothing) {}
+    send(d, {0x09, 0x90, 60, 100, 0x08, 0x80, 60, 0});
+    s.pass(100);
+    check(gear::next(m) == Played::Next::Nothing, "what is played on the gear still goes to a band that removed the bridge");
     s.play(0x80, 60, 0);
     s.play(0xb0, 64, 0);
     s.pass(3000);
