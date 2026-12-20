@@ -86,7 +86,11 @@ TEST(the_page_hears_all_about_a_unit)
     CHECK(cJSON_IsFalse(at(band, "full")));
     const cJSON *u = unit_of(p, 0);
     CHECK(text(u, "id") == "A0B0C0000001");
-    CHECK(text(u, "name") == "Unit 1");
+    CHECK(text(u, "name") == "SID");
+    CHECK(text(u, "mark") == "0001");
+    CHECK(text(u, "is") == "here");
+    CHECK(cJSON_IsTrue(at(u, "always")));
+    CHECK(text(unit_of(p, 1), "name") == "SID 2");
     CHECK(text(u, "kind") == "sid");
     CHECK(text(u, "version") == "0.2.0");
     CHECK(text(u, "address") == "192.168.4.1");
@@ -135,9 +139,12 @@ TEST(names_from_outside_cannot_break_the_text)
     }
     const cJSON *list = at(f.at("band"), "found");
     CHECK_EQ(cJSON_GetArraySize(list), 2);
-    CHECK(text(cJSON_GetArrayItem(list, 0), "name") == "\"\\");
-    CHECK(text(cJSON_GetArrayItem(list, 1), "name") == "Unit without a name");
+    CHECK(text(cJSON_GetArrayItem(list, 0), "mark") == "0001");  // never what it says itself
     b.gather();
+    CHECK(b.main->rename(1, "\xff\"Bass") == Conductor::Result::Ok);  // a browser sends no such thing, others do
+    const std::string renamed = band_text(b);
+    CHECK(Parsed(renamed).json != nullptr);
+    CHECK(renamed.find('\xff') == std::string::npos && renamed.find("Bass") != std::string::npos);
     int count;
     uint32_t number_of_list;
     uint8_t id[6];
@@ -158,6 +165,66 @@ TEST(names_from_outside_cannot_break_the_text)
         named |= text(row, "name") == "Setting 16";
     }
     CHECK(named);
+}
+
+// The four characters of its own network, as it is seen in a list of networks
+TEST(two_of_a_kind_are_told_apart)
+{
+    fake::Band b(3);
+    b.units[0]->name = "QuantumSID-1A2B";
+    b.units[1]->name = "QuantumSID-1a\"2";
+    b.units[2]->name = "-FFFF";
+    for (auto &u : b.units) {
+        u->solo = true;
+    }
+    b.pass(3500);
+    const Parsed p(band_text(b));
+    const cJSON *list = at(p.at("band"), "found");
+    CHECK_EQ(cJSON_GetArraySize(list), 3);
+    CHECK(text(cJSON_GetArrayItem(list, 0), "mark") == "1A2B");
+    CHECK(text(cJSON_GetArrayItem(list, 1), "mark") == "0002");
+    CHECK(text(cJSON_GetArrayItem(list, 2), "mark") == "0003");
+    CHECK(cJSON_IsTrue(at(cJSON_GetArrayItem(list, 0), "free")));
+    CHECK(text(cJSON_GetArrayItem(list, 0), "name") == "");
+}
+
+TEST(the_page_adds_names_and_removes)
+{
+    fake::Band b(1);
+    b.units[0]->solo = true;
+    Page page{b, {}};
+    b.pass(1000);
+    const int calls = b.units[0]->calls;
+    CHECK(page.band(R"({"do":"scan"})") == nullptr);
+    b.pass(100);
+    CHECK(b.units[0]->calls > calls);
+    CHECK(page.band(R"({"do":"add","id":"A0B0C0000001"})") == nullptr);
+    CHECK(text(unit_of(Parsed(band_text(b)), 0), "is") == "joining");
+    b.pass(3500);
+    CHECK(page.band(R"({"do":"rename","place":1,"id":"A0B0C0000001","name":" <b>\u0001L\u00e9ad\ud83c\udfb8\ud83c\udfb8\ud83c\udfb8\ud83c\udfb8\ud83c\udfb8 "})") == nullptr);
+    CHECK(text(unit_of(Parsed(band_text(b)), 0), "name") == "<b>L\xc3\xa9" "ad\xf0\x9f\x8e\xb8\xf0\x9f\x8e\xb8\xf0\x9f\x8e\xb8");  // cut between two characters
+    CHECK(strncmp(b.view().unit[0].called, "<b>L", 4) == 0);  // what is stored is clean too
+    CHECK(page.band(R"({"do":"rename","place":1,"id":"A0B0C0000001"})") != nullptr);
+    CHECK(page.band(R"({"do":"rename","place":1,"id":"A0B0C0000001","name":7})") != nullptr);
+    CHECK(page.band(R"({"do":"rename","place":1,"id":"A0B0C0000002","name":"x"})") != nullptr);
+    CHECK(page.band(R"({"do":"always","place":1,"id":"A0B0C0000001"})") != nullptr);
+    CHECK(page.band(R"({"do":"always","place":1,"id":"A0B0C0000001","on":0})") != nullptr);
+    CHECK(cJSON_IsTrue(at(unit_of(Parsed(band_text(b)), 0), "always")));
+    CHECK(page.band(R"({"do":"always","place":1,"id":"A0B0C0000001","on":false})") == nullptr);
+    CHECK(cJSON_IsFalse(at(unit_of(Parsed(band_text(b)), 0), "always")));
+    b.pass(100);
+    b.units[0]->alone();
+    b.pass(7000);
+    const Parsed p(band_text(b));
+    CHECK_EQ(cJSON_GetArraySize(at(p.at("band"), "units")), 0);
+    CHECK(text(cJSON_GetArrayItem(at(p.at("band"), "known"), 0), "id") == "A0B0C0000001");
+    CHECK(text(cJSON_GetArrayItem(at(p.at("band"), "found"), 0), "name").substr(0, 4) == "<b>L");
+    CHECK(page.band(R"({"do":"add","id":"A0B0C0000001"})") == nullptr);
+    b.pass(3500);
+    CHECK(page.band(R"({"do":"remove","place":1,"id":"A0B0C0000001"})") == nullptr);
+    b.pass(3500);
+    CHECK(b.units[0]->solo);
+    CHECK(page.band(R"({"do":"remove","place":1,"id":"A0B0C0000001"})") != nullptr);
 }
 
 TEST(the_page_runs_the_band)
@@ -182,7 +249,7 @@ TEST(the_page_runs_the_band)
     b.pass(50);
     CHECK_EQ(b.units[0]->orders.size(), size_t{1});
     CHECK(page.band(R"({"do":"panic"})") == nullptr);
-    CHECK(page.band(R"({"do":"forget","place":2,"id":"A0B0C0000001"})") == nullptr);
+    CHECK(page.band(R"({"do":"remove","place":2,"id":"A0B0C0000001"})") == nullptr);
     CHECK(page.band(R"({"do":"choose","place":2})") != nullptr);
 }
 
@@ -192,16 +259,15 @@ TEST(a_change_for_a_unit_that_has_gone_does_not_reach_another)
     fake::Band b(2);
     b.gather();
     Page page{b, {}};
-    CHECK(b.main->forget(1, b.now) == Conductor::Result::Ok);
-    CHECK(b.main->forget(2, b.now) == Conductor::Result::Ok);
-    b.units[1]->asks_again = true;
-    b.pass(1500);
+    CHECK(b.main->remove(1, b.now) == Conductor::Result::Ok);
+    CHECK(b.main->remove(2, b.now) == Conductor::Result::Ok);
+    b.pass(3500);
     CHECK(b.main->add(b.units[1]->id, b.now) == Conductor::Result::Ok);
-    b.pass(500);
+    b.pass(3500);
     CHECK_EQ(b.units[1]->place, 1);
     CHECK(page.band(R"({"do":"set","place":1,"id":"A0B0C0000001","number":16,"value":7})") != nullptr);
     CHECK(page.band(R"({"do":"tune","place":1,"id":"A0B0C0000001","what":"toggle"})") != nullptr);
-    CHECK(page.band(R"({"do":"forget","place":1,"id":"A0B0C0000001"})") != nullptr);
+    CHECK(page.band(R"({"do":"remove","place":1,"id":"A0B0C0000001"})") != nullptr);
     CHECK(page.band(R"({"do":"set","place":1,"number":16,"value":7})") != nullptr);
     CHECK(page.band(R"({"do":"set","place":2,"id":"A0B0C0000002","number":16,"value":7})") != nullptr);
     b.pass(100);

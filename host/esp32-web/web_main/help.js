@@ -20,20 +20,22 @@ const HELP = {
   'tempo': ['Tempo', 'Beats in a minute, for the whole band. You can change it while it runs, and no beat is lost. A SID tune has a speed of its own and does not follow it.', 'Tap in time with a tune that plays.'],
   'beats': ['Beats in a bar', '4 for most songs, 3 for a waltz. It can only change while the clock stands still, because the bars are counted from the start.'],
 
-  // Units
-  'choose': ['Who your keyboard plays', 'Your keyboard plays one unit at a time. Press the number of another one, and the next key you press is for that one. Keys you still hold are let go on the old one, so nothing hangs.', 'Put a pad on the number of each unit, with the small knob beside it.'],
-  'found': ['Wants to join', 'A unit that is set to In a band and has chosen this board. Add it and it gets the next free number, which it keeps. Until then this board does not play it.'],
-  'volume': ['Volume and mute', 'Turns the whole unit up or down. It is the same volume as on the page of that unit. Muted, the unit goes silent but plays on. Press Mute again and it is back, in the middle of the song.'],
-  'voices': ['The three voices of the tune', 'A SID tune is played by three voices. Switch one off and play its part yourself on another unit. The unit remembers it with the tune.', 'Find the one with the melody, switch it off and take over.'],
-  'unit_settings': ['Settings of the unit', 'What the unit offers to the main board. A knob mapped here moves it whichever unit your keyboard plays.', 'Map the filter of the SID, then play the drums.'],
+  // Instruments
+  'choose': ['Who your keyboard plays', 'Your keyboard plays one instrument at a time, as if it was plugged into that one: keys, pedal, wheels and its knobs. Press Play this on another one, and the next key you press is for that one. Keys you still hold are let go on the old one, so nothing hangs.', 'Put a pad on Play this of each instrument, with the small knob beside it.'],
+  'nearby': ['Instruments nearby', 'What is switched on and plays in no band. Add one and it joins within a few seconds, with nothing to do on the instrument. With this board on your home Wi-Fi it can take up to a minute until one shows up, and Scan now cannot speed that up.'],
+  'always': ['Always connect this instrument', 'On: it comes back into the band by itself whenever it and this board are switched on, in any order. Off: it stays only until one of the two is switched off, and then waits under Instruments nearby. Its place, name and knobs are kept.', 'Switch it off for an instrument that is only here for tonight.'],
+  'found': ['Wants to join', 'Somebody has chosen this band on the page of that instrument. Add it and it gets the next free number, which it keeps. Until then this board does not play it.'],
+  'volume': ['Volume and mute', 'Turns the whole instrument up or down. It is the same volume as on its own page. Muted, it goes silent but plays on. Press Mute again and it is back, in the middle of the song.'],
+  'voices': ['The three voices of the tune', 'A SID tune is played by three voices. Switch one off and play its part yourself on another instrument. The SID remembers it with the tune.', 'Find the one with the melody, switch it off and take over.'],
+  'unit_settings': ['Settings of the instrument', 'What the instrument offers to the main board. A knob mapped here moves it whichever instrument your keyboard plays.', 'Map the filter of the SID, then play the drums.'],
 
   // Knobs
-  'knobs': ['Knobs that stay put', 'A knob in this list always does the same, whichever unit your keyboard plays. One that is not here goes to the chosen unit, and does there what is set on that unit for this keyboard. A knob belongs to its unit and waits for it, also when you forget the unit and add it again.'],
+  'knobs': ['Knobs that stay put', 'A knob in this list always does the same, whichever instrument your keyboard plays. One that is not here goes to the instrument you play, and does what is set up on the page of that instrument for this keyboard. A knob belongs to its instrument and waits for it, also when you remove the instrument and add it again.'],
 
   // Settings
-  'light': ['Light on the board', 'Dim blue while nothing happens, with a small flash on each beat while the clock runs. A key you play lights up in the colour of its unit: amber for the SID, green for samples, blue for a synth. White means that a key came in and nobody is there to play it. Red means that the radio did not start.', 'Turn it down to 0 and it stays off.'],
-  'stat_lost': ['Lost messages', 'Messages that did not reach the unit. The next one repairs a lost key, so a few do not matter. Many mean that the unit is too far away or something is in between.'],
-  'stat_delay': ['Delay by radio', 'The time one message takes to the unit, measured four times a second. From your key to the sound is longer, because the unit has to make the sound first.'],
+  'light': ['Light on the board', 'Dim blue while nothing happens, with a small flash on each beat while the clock runs. A key you play lights up in the colour of its instrument: amber for the SID, green for drums, blue for a synth. White means that a key came in and nobody is there to play it. Red means that the radio did not start.', 'Turn it down to 0 and it stays off.'],
+  'stat_lost': ['Lost messages', 'Messages that did not reach the instrument. The next one repairs a lost key, so a few do not matter. Many mean that the instrument is too far away or something is in between.'],
+  'stat_delay': ['Delay by radio', 'The time one message takes to the instrument, measured four times a second. From your key to the sound is longer, because the instrument has to make the sound first.'],
   'stat_heat': ['Chip temperature', 'Inside the chip, so it is warmer than the room. 80 degrees Celsius is hot.'],
   'stat_cores': ['Load of the cores', 'The chip has two processors. One does the page and the Wi-Fi, the other your keyboard.'],
 };

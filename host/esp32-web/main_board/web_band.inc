@@ -41,7 +41,7 @@ esp_err_t get_unit(httpd_req_t *req)
     Json j;
     return stage::unit_json(j, static_cast<int>(query_number(req, "place", 0) & 0xff))
                ? send_json(req, j.text())
-               : refuse(req, "404 Not Found", "That unit has not told its settings");
+               : refuse(req, "404 Not Found", "That instrument has not told its settings");
 }
 
 const char *change_band(const cJSON *body) { return stage::change_band(body); }

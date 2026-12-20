@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
   index.html
-  Description: web page of the main board of a QuantumSID band: clock, units, knobs and settings
+  Description: web page of the main board of a QuantumSID band: clock, instruments, knobs and settings
   Status: complete for live playing, without looper and tracker
   Required: main.css, help.js and main.js from the same folder, base.js and app.css as tools/web_parts.py makes them
   Copyright (C) 2026 Robert Mech
@@ -37,7 +37,7 @@
     <a href="#settings"><svg aria-hidden="true"><use href="#i-faders"/></svg>Settings</a>
   </nav>
   <ul class="lamps" aria-label="Connections">
-    <li id="lamp-units">No units</li>
+    <li id="lamp-units">No instruments</li>
     <li id="lamp-midi">No keyboard</li>
   </ul>
 </header>
@@ -82,14 +82,19 @@
     <button class="key" id="unit-prev" data-map="previousunit"><svg aria-hidden="true"><use href="#i-prev"/></svg>Previous</button>
     <button class="key" id="unit-next" data-map="nextunit">Next<svg aria-hidden="true"><use href="#i-next"/></svg></button>
   </div>
-  <ol id="units" aria-label="Units of the band"></ol>
+  <ol id="units" aria-label="Instruments of the band"></ol>
 
-  <div id="no-units" hidden>
-    <h2>Nobody is in the band yet</h2>
-    <p>Switch on a unit and open its page. Under Settings set This board plays to In a band, press Look for main boards and choose <b id="own-name"></b>. The unit then shows up here, and you add it with one press.</p>
+  <div id="near-box" class="nearby">
+    <div class="bar">
+      <span class="named"><h2>Instruments nearby</h2><button class="info" data-help="nearby"></button></span>
+      <button class="key" id="scan"><svg aria-hidden="true"><use href="#i-aerial"/></svg>Scan now</button>
+      <span id="scan-text" role="status"></span>
+    </div>
+    <ul id="near" class="rows"></ul>
+    <p id="near-none">Switch an instrument on and it appears here by itself.</p>
   </div>
 
-  <div id="found-box" hidden>
+  <div id="found-box" class="nearby" hidden>
     <span class="named"><h2>Wants to join</h2><button class="info" data-help="found"></button></span>
     <ul id="found" class="rows"></ul>
   </div>
@@ -113,6 +118,7 @@
     <div>
       <h2>All the others</h2>
       <p id="others-go"></p>
+      <p id="others-set" hidden><a id="others-link"></a> on its own page. Click the small knob beside any control there, then turn a knob on this keyboard.</p>
       <button class="key strong" id="panic">Stop all sound</button>
       <div class="bar"><h2>Incoming</h2><button class="key" id="monitor-clear">Clear</button></div>
       <p id="monitor-empty" class="quiet">Play a key to see it here.</p>
@@ -133,15 +139,15 @@
       </div>
     </div>
     <div>
-      <h2><svg aria-hidden="true"><use href="#i-aerial"/></svg>Radio to the units</h2>
+      <h2><svg aria-hidden="true"><use href="#i-aerial"/></svg>Radio to the instruments</h2>
       <ul id="stat-radio" class="stats"></ul>
-      <p id="stat-none" class="quiet">No unit is in the band.</p>
+      <p id="stat-none" class="quiet">No instrument is in the band.</p>
       <h2><svg aria-hidden="true"><use href="#i-chip"/></svg>This board</h2>
       <ul id="stat-board" class="stats"></ul>
       <h2><svg aria-hidden="true"><use href="#i-cartridge"/></svg>Firmware of the main board</h2>
       <p>Version <span id="version"></span></p>
       <button class="key" id="update">Install an update</button>
-      <p class="quiet">Only a file for the main board. One for a unit goes in on the page of that unit and is refused here. Anyone on the same network can install firmware. The board's own network has no password, so that is anyone nearby.</p>
+      <p class="quiet">Only a file for the main board. One for an instrument goes in on the page of that instrument and is refused here. Anyone on the same network can install firmware. The board's own network has no password, so that is anyone nearby.</p>
       <input type="file" id="update-file" accept=".bin" hidden>
       <p id="update-text" role="status"></p>
     </div>

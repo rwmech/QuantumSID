@@ -999,7 +999,7 @@ const char *change_wifi(const cJSON *body)
     const std::string what = text(body, "do");
 #ifdef QSID_MAIN_BOARD
     if ((what == "scan" || what == "join" || what == "again") && stage::playing()) {
-        return "A unit is playing, and this would take the radio away from it for a few seconds. Stop it first";
+        return "An instrument is playing, and this would take the radio away from it for a few seconds. Stop it first";
     }
 #endif
     if (what == "scan") {

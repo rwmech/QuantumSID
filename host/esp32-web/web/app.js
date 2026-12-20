@@ -3020,7 +3020,7 @@ function showWifi() {
   text($('wifi-scan'), w.scanning ? 'Looking' : 'Look for networks');
   $('fallback').hidden = w.resting || !(w.hotspot && w.network && !w.joined && !w.joining);
   // waits: only a main board says so
-  text($('fallback-text'), 'The board cannot reach ' + w.network + '.' + (w.waits ? ' It does not try again by itself while units are in the band, because each try takes the radio away from them for a few seconds. To try now, press the key in' : ''));
+  text($('fallback-text'), 'The board cannot reach ' + w.network + '.' + (w.waits ? ' It does not try again by itself while instruments are in the band, because each try takes the radio away from them for a few seconds. To try now, press the key in' : ''));
   $('wifi-again').hidden = !w.waits;
   text($('wifi-again'), 'Try ' + w.network + ' now');
 }

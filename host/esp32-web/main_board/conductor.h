@@ -26,6 +26,7 @@ public:
     static constexpr int kMostRows = 512;  // settings of one unit that are kept. The SID unit has about 255
     static constexpr int kMostFound = 16;  // units nearby that are not in the band
     static constexpr int kMostChanged = 128;  // values in one View, see there
+    static constexpr int kMostRemoved = 8;    // taken out of the band and not heard since
 
     class Radio {
     public:
@@ -64,12 +65,26 @@ public:
         uint8_t beats;
         uint8_t chosen;
         struct {
-            uint8_t used;
+            uint8_t used;  // KeptAs bits, 0 for a place that is free
             uint8_t kind;
             uint8_t id[6];
             uint16_t abilities;
             char name[band::kNameSize];
         } unit[kPlaces];
+        // Since 2026-12-20. What was stored before ends here, see kKeptBefore
+        uint8_t removed[kMostRemoved][6];  // all 0 for none
+        char called[kPlaces][band::kNameSize];
+    };
+    static constexpr size_t kKeptBefore = offsetof(Kept, removed);
+
+    // A unit that has a place. One that is in no band keeps its place too, but is shown with
+    // the free ones, or not at all while it is off
+    enum class Is : uint8_t {
+        Away,      // it comes back by itself
+        Here,
+        Joining,   // it was invited and has not come yet
+        Late,      // and did not come in time
+        Elsewhere  // another band has taken it
     };
 
     // A copy for the page
@@ -77,11 +92,14 @@ public:
         struct Unit {
             uint8_t place;  // 0 for a place that is free
             bool here;
+            Is is;
+            bool always;  // it comes back by itself after a restart, of either side
             uint8_t id[6];
             uint8_t kind;
             uint8_t fw[3];
             uint32_t ip;
-            char name[band::kNameSize];
+            char name[band::kNameSize];    // what it calls itself
+            char called[band::kNameSize];  // and what it is called here
             uint8_t played;  // band::Player bits of the last second
             uint32_t list;   // another number for every new list of settings. 0: none
             struct {
@@ -97,12 +115,19 @@ public:
             } change[kMostChanged];  // of the last seconds. With more than fit, list is another one
         } unit[kPlaces];
         struct Found {
+            bool free;  // in no band. Else it has chosen this one by itself
             uint8_t id[6];
             uint8_t kind;
             uint8_t fw[3];
             char name[band::kNameSize];
-        } found[kMostFound];
+            char called[band::kNameSize];  // empty for one that was never here
+        } found[kMostFound + kPlaces];
         int found_count;
+        struct {
+            uint8_t id[6];
+            char called[band::kNameSize];
+        } known[kPlaces];  // they have a place and are not in the band
+        int known_count;
         uint8_t chosen;
         bool full;
         bool running;
@@ -125,12 +150,13 @@ public:
     };
     Shown shown(int64_t now) const;
 
-    enum class Result : uint8_t { Ok, NoUnit, Gone, Full, Refused };
+    enum class Result : uint8_t { Ok, NoUnit, Gone, Full, Refused, Elsewhere };
 
     Conductor(Radio &radio, Rows &rows) : radio_(radio), rows_(rows), unit_(), found_() {}
 
     // band and run are random, run another one with every start
-    void begin(uint32_t band, uint32_t run, const char *name, const char *hotspot, uint8_t channel);
+    // address: the one of the hotspot, which the radio sends from
+    void begin(uint32_t band, uint32_t run, const uint8_t address[6], const char *name, const char *hotspot, uint8_t channel);
     void channel(uint8_t channel) { here_.channel = channel; }
     void restore(const Kept &kept);
     void keep(Kept &out) const;
@@ -152,8 +178,13 @@ public:
     // From the page
     Result choose(int place, int64_t now);
     void step(int by, int64_t now);
+    // One that is free gets a place at once and is invited. One that had a place gets that. Again
+    // for one that was invited and did not come
     Result add(const uint8_t id[6], int64_t now);
-    Result forget(int place, int64_t now);
+    Result remove(int place, int64_t now);
+    Result rename(int place, const char *name);  // empty: by its kind
+    Result always(int place, bool on, int64_t now);
+    void scan(int64_t now);  // calls the free units now, and not only every few seconds
     Result change(int place, uint16_t setting, int value, int64_t now);  // in steps above the lowest
     enum class TuneAction : uint8_t { Toggle, Stop };
     Result tune(int place, TuneAction what, int64_t now);
@@ -178,7 +209,7 @@ public:
     bool keys_held() const;
     int chosen() const { return chosen_; }
     bool chosen_here() const { return chosen_ && unit_[chosen_ - 1].here; }
-    bool anybody_here() const;
+    bool anybody_here() const;  // or on the way, so the radio has to stay on its channel
     bool playing(int64_t now) const;  // something sounds, or did a moment ago
     bool is(int place, const uint8_t id[6]) const;  // that unit is at that place
     bool knows(const uint8_t id[6]) { return find(id) != nullptr; }  // it is in the band, here or away
@@ -202,9 +233,32 @@ private:
     // Strangers get so many answers a second in all. Anybody can send us something, from any address
     static constexpr int kMostAnswers = 5;
     static constexpr int64_t kAnswerEvery = 200000;
+    static constexpr int kMostCalls = 4;  // of one scan(), and the time between them
+    static constexpr int64_t kCallAgain = 250000;
+    static constexpr int64_t kFreeUs = 10000000;       // without an answer, and it is not shown any more
+    static constexpr int64_t kInviteUs = 10000000;     // an INVITE is tried that long
+    static constexpr int64_t kInviteEvery = 250000;    // each try that fails takes time from the keys
+    static constexpr int64_t kComeUs = 30000000;       // from the first INVITE to the HELLO
+    static constexpr int64_t kInviteRest = 60000000;   // after one that nobody has pressed for
+    static constexpr int64_t kReallyFree = 1000000;    // silent that long before it can be free again
+    static constexpr int64_t kTellUs = 2000000;  // a removed unit is told so that long, then when it speaks
+
+    enum KeptAs : uint8_t { kUsed = 1, kOut = 2, kElsewhere = 4, kNew = 8, kOnce = 16 };
 
     struct Unit {
         bool used, here;
+        bool out;        // it is in no band, or in another one, and comes back only when somebody adds it
+        bool elsewhere;  // out, and another band has it
+        bool been;       // in the band since it got its place
+        bool late;       // the last invitation came to nothing
+        bool always;     // in the band also after a restart
+        bool invited;    // the INVITE has arrived
+        bool tell_welcome;
+        int64_t welcome_at;
+        int64_t come_until;  // it is expected, up to then. 0: it is not
+        int64_t invite_at, invite_until;
+        int64_t free_at;  // it last said that it is in no band
+        char called[band::kNameSize];
         uint8_t id[6];  // its hardware address, which is also where it sends from
         uint8_t kind;
         uint8_t fw[3];
@@ -256,9 +310,15 @@ private:
     };
     struct Found {
         bool used;
+        bool free;
         band::Hello hello;
         int64_t heard;
         band::Numbers numbers;
+    };
+    struct Removed {
+        bool used;
+        uint8_t id[6];
+        int64_t tell_at, tell_until;
     };
 
     // knobs::Out
@@ -269,13 +329,24 @@ private:
     void set_tempo(int tempo) override;
 
     uint16_t random();
-    Unit *at(int place) { return place >= 1 && place <= kPlaces && unit_[place - 1].used ? &unit_[place - 1] : nullptr; }
+    // It has a place and is not in the band. The page shows it as free or not at all
+    static bool ghost(const Unit &u) { return u.used && u.out && !u.elsewhere; }
+    Unit *at(int place) { return in_band(place) ? &unit_[place - 1] : nullptr; }
+    bool in_band(int place) const { return place >= 1 && place <= kPlaces && unit_[place - 1].used && !ghost(unit_[place - 1]); }
     int place_of(const Unit &u) const { return static_cast<int>(&u - unit_) + 1; }
     Unit *find(const uint8_t id[6]);
     int free_place(int wanted) const;
     Row *row(Unit &u, uint16_t number);
 
     void hello(const uint8_t from[6], const band::Frame &f, int64_t now);
+    void free_unit(const band::Hello &h, int64_t now);
+    void found(const band::Hello &h, bool free, int64_t now);
+    void call_by_kind(Unit &u);
+    void choose_the_only_one(int64_t now);
+    void invite(Unit &u, int64_t now);
+    void expect(Unit &u, int64_t now);  // what comes of the invitation
+    Removed *removed(const uint8_t id[6]);
+    void tell_removed(Removed &r, int64_t now);
     bool may_answer(int64_t now);  // a stranger. Uses up one of the answers
     void welcome(Unit &u, int64_t now);
     void arrives(Unit &u, int64_t now);
@@ -300,13 +371,17 @@ private:
     Rows &rows_;
     Unit unit_[kPlaces];
     Found found_[kMostFound];
+    Removed removed_[kMostRemoved] = {};
     Clock clock_;
     knobs::Knobs knobs_;
     band::Here here_ = {};
+    uint8_t address_[6] = {};
     uint32_t band_ = band::kNoBand;
     uint32_t seed_ = 1;
     band::Numbers to_all_;
     int64_t here_at_ = 0;
+    int64_t call_at_ = 0;
+    int calls_ = 0;  // still to come soon
     int64_t shared_ = 0;
     int64_t now_ = 0;  // of the call that is being worked on, for what knobs_ makes happen
     int chosen_ = 0;

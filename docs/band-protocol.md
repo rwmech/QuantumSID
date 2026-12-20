@@ -15,7 +15,7 @@ Status: the messages are in common/band_protocol.h, for both sides and without l
 - To one unit: unicast, which is confirmed and repeated by the radio. To all: broadcast, which is not.
 - A message is 250 bytes at most, so that every ESP-NOW version takes it.
 - Not encrypted, and neither is the hotspot (the owner left it open 2026-12-19). A unit listens only to the main board it belongs to, and the main board only to units it has accepted. That keeps two bands apart. It does not stop somebody who forges an address.
-- The main board sends from the address of its hotspot, a unit from its address as a station. HERE and BEAT go to all, everything else to one.
+- The main board sends from the address of its hotspot, a unit from its address as a station. HERE, CALL and BEAT go to all, everything else to one.
 - Every byte from the radio is checked before use. Wrong version, length or number: dropped and counted.
 
 ## Frame
@@ -27,7 +27,7 @@ All numbers little endian.
 | 2 | magic "QB" |
 | 1 | version, 1 |
 | 1 | type |
-| 4 | band number, random, made once by the main board. 0 while looking for one |
+| 4 | band number, random, made once by the main board. 0 while looking for one, and in the HELLO of a free unit |
 | 2 | sequence number of the sender, for one receiver or for all |
 | 0 to 238 | content |
 | 2 | CRC-16 as in protocol.md, over all before it |
@@ -38,6 +38,21 @@ All numbers little endian.
 - Text fields have a fixed length, filled up with 0. Text that fills its field has no 0.
 
 ## Finding each other
+
+How a unit gets into a band:
+
+- CALL, main board, to all, every 3 seconds, and 4 times within a second when somebody presses Scan now: which units are free? On its own channel only, since it never leaves it.
+- A free unit, on Solo or given up by its band, answers with a HELLO that has the bit for free, in a frame with band number 0. Within 0.3 s, and at most once every 2 s. The main board shows it until it has not answered for 10 s.
+- A free unit that hears no CALL looks for hotspots named QuantumBand- now and then and moves its own hotspot to that channel, so it can take a minute to be heard.
+- INVITE, main board to one free unit, when somebody adds it: 4 times a second until the radio confirms one, for 10 s at most. The unit stores the main board, changes over to its hotspot and says an ordinary HELLO there with the band number, which is let in at once. That takes some seconds. The same INVITE again changes nothing. A unit that says it is free again a second later has started again in between and is invited again.
+- A unit that is not there 30 s after the first INVITE did not come. The page says so, and somebody can try again.
+- The place in the HELLO of a free unit is 0, or the one it has in the band that calls. It says the latter only if it belongs to that band, was not set to Solo by hand and is there for good. The main board then invites it without asking anybody, and after one that comes to nothing waits for a minute. So both come together again whichever is switched on first. Nobody can get into a band that way, the main board has to know the address.
+- Always connect: a bit in INVITE and in WELCOME. Without it the unit comes back by itself after every start of either side. With it the unit is in the band only until one of the two starts again, and free after that. A short loss of the radio does not count. When somebody changes it, the main board sends WELCOME again.
+- Another main board: a unit that is in a band, or waits for its own in the first 15 s after power-up, answers no CALL. After that it is free for all. If another band takes it, it sends BYE with reason 3 once to the old one, if that can be heard, in a frame with the number of the old band. The old main board keeps its place and does not invite it.
+- Taken out of the band: BYE with reason 2. The unit is on Solo then and free for all. The main board repeats it for 2 s. A unit that was off is told the next time it says anything, also after a restart of the main board, which keeps the last 8 that have not shown yet that they know. A unit takes it only from the address and with the number of the band it is in.
+- A unit can still choose a main board on its own page. It then asks with HELLO without an INVITE, and waits until somebody lets it in.
+
+Once it has a main board:
 
 - HERE, main board, to all, every 250 ms.
 - HELLO, unit, to the main board, once a second from the first HERE until it is answered.
@@ -50,7 +65,7 @@ All numbers little endian.
 - The main board keeps up to 16 units that want to join. With more, the one not heard for the longest time goes.
 - PING, main board to every unit that is there, 4 times a second. The answer gives the delay and says who plays. A unit that has sent nothing for 5 seconds is gone.
 - A unit in Band that hears no HERE for 10 seconds opens its own hotspot again and works alone. It goes back by itself when the main board returns, but never while a key is held or a tune plays.
-- Solo and Band: a setting on the unit's page for now. A slide switch on a pin comes with the hardware.
+- Solo and Band: a setting on the unit's page, which INVITE and BYE with reason 2 change too. A slide switch on a pin comes with the hardware.
 
 | HERE | |
 |---|---|
@@ -64,7 +79,7 @@ All numbers little endian.
 |---|---|
 | 6 | the unit's own hardware address, so that it is known again |
 | 1 | kind: 0 other, 1 SID, 2 sampler, 3 synth |
-| 1 | the place it had in this band, 0 for none |
+| 1 | the place it had in this band, 0 for none. From a free unit see above |
 | 3 | firmware version |
 | 1 | MIDI channels that mean something to it |
 | 1 | notes at once |
@@ -72,6 +87,7 @@ All numbers little endian.
 | 2 | bits: 1 tunes, 2 loops, 4 volume, 8 mutes, 16 sounds can be chosen, 32 has a list of settings |
 | 4 | IPv4 address of its page, first byte first. 0 for none yet |
 | 23 | name |
+| 1 | bits: 1 it is free. Left out by older boards, then 0 |
 
 | WELCOME | |
 |---|---|
@@ -79,8 +95,18 @@ All numbers little endian.
 | 8 | shared clock, microseconds |
 | 2 | tempo in 1/100 BPM |
 | 1 | beats in a bar |
+| 1 | bits: 1 only for now, see Always connect. Left out by older boards, then 0 |
 
-BYE is 1 byte: 0 leaving, 1 you are unknown here, 2 somebody took this unit out of the band.
+CALL is 32 bytes: the hotspot name.
+
+| INVITE | |
+|---|---|
+| 6 | address of the hotspot, which the main board also sends from |
+| 1 | channel, 1 to 14 |
+| 1 | bits: 1 only for now, see Always connect |
+| 32 | hotspot name |
+
+BYE is 1 byte: 0 leaving, 1 you are unknown here, 2 somebody took this unit out of the band, 3 another band has this unit now.
 
 | PING | |
 |---|---|
@@ -184,8 +210,10 @@ Second step, after live playing works. The numbers are reserved, nothing reads o
 | 0x03 | WELCOME | 0x23 | CHANGED |
 | 0x04 | BYE | 0x30 | BEAT |
 | 0x05 | PING and its answer, for the delay | 0x31 | TUNE |
-| 0x10 | MIDI | 0x32 | TUNE STATE |
-| 0x11 | KEYBOARD | 0x40 to 0x44 | loops: OFFER, ASK, PART, DONE, RUN |
+| 0x06 | CALL | 0x32 | TUNE STATE |
+| 0x07 | INVITE | 0x40 to 0x44 | loops: OFFER, ASK, PART, DONE, RUN |
+| 0x10 | MIDI | | |
+| 0x11 | KEYBOARD | | |
 
 ## To be measured on the boards
 

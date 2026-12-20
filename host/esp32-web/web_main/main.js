@@ -1,6 +1,6 @@
 /*
  * main.js
- * Description: the page of the main board: the clock, the units, the knobs that stay put, settings
+ * Description: the page of the main board: the clock, the instruments, the knobs that stay put, settings
  * Status: complete for live playing, without looper and tracker
  * Required: index.html, help.js, base.js (cut out of web/app.js by tools/web_parts.py), the
  *           HTTP and WebSocket interface in main_board/web_band.inc
@@ -15,7 +15,7 @@
 
 // What base.js wants to know ----------------------------------------------
 
-const US = { name: 'QuantumBand', keeps: 'Units, knobs and settings stay.', start: 'Open the band', hotspotStays: true, looks: false };
+const US = { name: 'QuantumBand', keeps: 'Instruments, knobs and settings stay.', start: 'Open the band', hotspotStays: true, looks: false };
 const heldKeys = new Map();  // this page has no keys to play
 const tab = 'knobs';
 
@@ -26,9 +26,10 @@ const lists = new Map();  // by the id of a unit: the settings it has told, { se
 
 const units = () => state.band.units;
 const unitAt = (place) => state?.band.units.find((u) => u.place === place);
-const unitName = (place) => unitAt(place)?.name || 'Unit ' + place;
+const unitName = (place) => unitAt(place)?.name || 'Instrument ' + place;
 const ownerOf = (m) => units().find((u) => u.id === m.unit);  // whose knob it is, if that one is in the band
-const ownerName = (m) => ownerOf(m)?.name || 'Unit ' + m.unit.slice(-4) + ', not in the band';
+const ownerName = (m) => ownerOf(m)?.name
+  || (state.band.known.find((k) => k.id === m.unit)?.name || 'Instrument ' + m.unit.slice(-4)) + ', not in the band';
 const band = (what, more = {}) => act('/api/band', { do: what, ...more });
 // With its id, so that nothing reaches another unit that has its place by now
 const tell = (u, what, more = {}) => band(what, { place: u.place, id: u.id, ...more });
@@ -94,6 +95,7 @@ function showState() {
   showClock();
   showUnits();
   showFound();
+  showNear();
   showConnections();
   showMarks();
   followMapper();
@@ -109,7 +111,7 @@ function showConnections() {
   const all = units().length;
   const keyboard = state.usb.state === 'ready';
   for (const [id, on, words] of [
-    ['lamp-units', here > 0, !all ? 'No units' : here === all ? here + (here === 1 ? ' unit' : ' units') : here + ' of ' + all + ' units'],
+    ['lamp-units', here > 0, !all ? 'No instruments' : (here === all ? here : here + ' of ' + all) + (all === 1 ? ' instrument' : ' instruments')],
     ['lamp-midi', keyboard, keyboard ? 'Keyboard' : 'No keyboard'],
   ]) {
     $(id).classList.toggle('on', on);
@@ -200,9 +202,19 @@ function buildClock() {
   requestAnimationFrame(frame);
 }
 
-// Units -----------------------------------------------------------------------
+// Instruments -------------------------------------------------------------------
 
-const KINDS = { sid: 'SID', sampler: 'Samples', synth: 'Synth', other: 'Instrument' };
+const KINDS = { sid: 'SID', sampler: 'Drums', synth: 'Synth', other: 'Instrument' };
+const NAME_BYTES = 23;
+const KNOB_PAGE = '#midi';  // where an instrument shows what the knobs of a keyboard do
+// How an instrument is, and what comes next. Here it says who plays it instead
+const STATES = {
+  here: ['in the band', ''],
+  joining: ['joining', 'This takes a few seconds'],
+  away: ['lost, looking for it', 'It comes back by itself when it is on and near'],
+  late: ['it did not come', 'Is it still on? Bring it closer and try again'],
+  elsewhere: ['plays in another band', 'Remove it here, or add it again when it is free'],
+};
 const PLAYERS = { here: 'You, from here', keyboard: 'Its own keyboard', page: 'Its own page', tune: 'A tune', demo: 'The demo' };
 const cards = new Map();  // by place: the parts of the card that change
 const unfolded = new Set();  // ids of the units whose settings are shown
@@ -239,8 +251,18 @@ function switchKey(u, number, className, label) {
 function buildCard({ place, id }) {
   const u = { place, id };
   const c = { u, rows: new Map() };
-  c.pick = el('button', { className: 'key number', data: { map: 'unit ' + place }, onclick: () => band('choose', { place }) }, String(place));
-  c.name = el('h2');
+  c.pick = el('button', { className: 'key number', data: { map: 'unit ' + place }, onclick: () => band('choose', { place }) }, el('b', {}, String(place)), el('span'));
+  c.name = el('input', { type: 'text', className: 'name', 'aria-label': 'Name of instrument ' + place, autocomplete: 'off', spellcheck: false });
+  c.name.addEventListener('input', () => { c.name.value = fitted(c.name.value); });
+  c.name.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') c.name.value = unitName(place);
+    if (e.key === 'Escape' || e.key === 'Enter') c.name.blur();
+  });
+  c.name.addEventListener('blur', () => {
+    const now = unitAt(place);
+    if (now?.id === id && c.name.value !== now.name) tell(u, 'rename', { name: c.name.value });  // empty: by its kind again
+  });
+  c.always = el('input', { type: 'checkbox', onchange: () => tell(u, 'always', { on: c.always.checked }) });
   c.about = el('p', { className: 'quiet' });
   c.who = el('p', { className: 'who' });
   c.play = el('button', { className: 'key', data: { map: 'tune ' + place }, onclick: () => tell(u, 'tune', { what: 'toggle' }) }, icon('play'));
@@ -260,20 +282,34 @@ function buildCard({ place, id }) {
   c.volumeBox = el('div', { className: 'field', data: { map: 'setting ' + place + ' ' + VOLUME } });
   c.mute = switchKey(u, MUTE, 'mute-key', 'Mute');
   c.page = el('a', { className: 'key', target: '_blank', rel: 'noopener' }, 'Open its page');
+  c.knobs = el('a', {}, 'Set up its knobs');
   c.more = el('button', { className: 'key', onclick: () => { if (!unfolded.delete(id)) unfolded.add(id); showUnits(); } }, 'Settings');
-  c.forget = el('button', { className: 'key', onclick: () => forget(u) }, 'Forget');
+  c.again = el('button', { className: 'key strong', onclick: () => band('add', { id }) }, 'Try again');
+  c.remove = el('button', { className: 'key', onclick: () => remove(u) }, 'Remove from the band');
   c.settings = el('div', { className: 'unit-settings', hidden: true });
   c.card = el('li', { className: 'unit', data: { place } },
-    c.pick, el('div', { className: 'who-box' }, el('div', { className: 'named' }, el('i', { className: 'notes', 'aria-hidden': 'true' }), c.name), c.about, c.who),
-    c.tune, el('div', { className: 'level-box' }, c.volumeBox, c.mute), el('div', { className: 'links' }, c.page, c.more, c.forget), c.settings);
+    c.pick, el('div', { className: 'who-box' }, el('div', { className: 'named' }, el('i', { className: 'notes', 'aria-hidden': 'true' }), c.name), c.about, c.who,
+      c.knobLine = el('p', { className: 'quiet' }, c.knobs, ' on its own page'),
+      named(el('label', { className: 'check always' }, c.always, el('span', {}, 'Always connect this instrument')), 'always')),
+    c.tune, el('div', { className: 'level-box' }, c.volumeBox, c.mute), el('div', { className: 'links' }, c.again, c.page, c.more, c.remove), c.settings);
   return c;
 }
 
-async function forget(u) {
-  const { place } = u;
-  if (await ask('Take ' + unitName(place) + ' out of the band?', { message: 'This board forgets it and its place. As long as it is set to this band it shows up under Wants to join again. Its knobs stay, and work again when it is back, at whatever place.', yes: 'Forget' })) {
+// As much of a text as the board can keep
+function fitted(name) {
+  const letters = [...name];
+  while (new TextEncoder().encode(letters.join('')).length > NAME_BYTES) letters.pop();
+  return letters.join('');
+}
+
+async function remove(u) {
+  const is = unitAt(u.place)?.is;
+  const then = is === 'elsewhere' ? 'It stays in the other band. This only clears its place here.'
+    : is === 'here' ? 'It then plays on its own, and shows up under Instruments nearby again.'
+      : 'As soon as it is on and near, it plays on its own and shows up under Instruments nearby again.';
+  if (await ask('Remove ' + unitName(u.place) + ' from the band?', { message: then + ' This board forgets its name and place. Its knobs stay, and work again when you add it.', yes: 'Remove' })) {
     unfolded.delete(u.id);
-    tell(u, 'forget');
+    tell(u, 'remove');
   }
 }
 
@@ -294,9 +330,8 @@ function showUnits() {
   }
   for (const u of units()) showUnit(u, cards.get(u.place));
   const chosen = unitAt(state.band.chosen);
-  text($('plays'), chosen ? 'Your keyboard plays ' + chosen.name + (chosen.here ? '' : ', which is away') : units().length ? 'Choose who your keyboard plays' : 'The band');
-  text($('own-name'), state.wifi.hotspotName);
-  $('no-units').hidden = units().length > 0 || state.band.found.length > 0;
+  text($('plays'), chosen ? 'You play ' + chosen.name + (chosen.here ? '' : ', which is not here') : units().length ? 'Press Play this on one of them' : 'Nobody is in the band yet');
+  $('live-screen').classList.toggle('no-band', !units().length);
   for (const id of ['unit-prev', 'unit-next']) $(id).disabled = units().length < 2;
 }
 
@@ -324,15 +359,34 @@ function showTune(u, c) {
 
 let cameAt = 0;  // when the state that is shown arrived
 
+// An instrument is on the network of this board, and nothing passes its page on from another one
+function linkTo(link, u, page, from = location.hostname) {
+  const near = from === '192.168.4.1';
+  link.href = near ? 'http://' + u.address + '/' + page : '#live';
+  link.target = near ? '_blank' : '';
+  link.rel = 'noopener';
+  link.classList.toggle('far', !near);
+  link.onclick = near ? null : (e) => {
+    e.preventDefault();
+    toast('Join the network ' + state.wifi.hotspotName + ' with this device, open http://192.168.4.1 and press this again. The page of an instrument is only there.');
+  };
+}
+
 function showUnit(u, c) {
   const chosen = state.band.chosen === u.place;
   c.card.classList.toggle('chosen-unit', chosen);
   c.card.classList.toggle('away', !u.here);
   c.pick.setAttribute('aria-pressed', chosen);
   c.pick.setAttribute('aria-label', chosen ? 'Your keyboard plays ' + u.name : 'Play ' + u.name + ' with your keyboard');
-  text(c.name, u.name);
-  text(c.about, KINDS[u.kind] + ', ' + (u.here ? 'in the band' : 'away'));
-  text(c.who, u.here ? u.players.map((p) => PLAYERS[p]).join(', ') || (chosen ? 'Waits for you' : 'Nobody plays it') : 'It comes back by itself when it is on and in this band');
+  c.pick.classList.toggle('lit', chosen);
+  text(c.pick.querySelector('span'), chosen ? 'You play this' : 'Play this');
+  if (document.activeElement !== c.name && c.name.value !== u.name) c.name.value = u.name;
+  const [is, next] = STATES[u.is];
+  text(c.about, KINDS[u.kind] + ' ' + u.mark + ', ' + is);
+  text(c.who, u.here ? u.players.map((p) => PLAYERS[p]).join(', ') || (chosen ? 'Waits for you' : 'Nobody plays it') : u.is === 'away' && !u.always ? 'Not always connected. If it was switched off, add it again' : next);
+  c.card.dataset.is = u.is;
+  c.always.checked = u.always;
+  c.again.hidden = u.is !== 'late';
   c.tune.hidden = !u.tune;
   if (u.tune) showTune(u, c);
   c.volumeBox.hidden = !u.volume;
@@ -344,16 +398,9 @@ function showUnit(u, c) {
   c.mute.disabled = !u.here;
   c.mute.setAttribute('aria-pressed', !!u.mute);
 
-  // A unit is on the network of this board, and nothing passes its page on from another one
-  const near = location.hostname === '192.168.4.1';
-  c.page.hidden = !u.address || !u.here;
-  c.page.href = near ? 'http://' + u.address + '/' : '#live';
-  c.page.target = near ? '_blank' : '';
-  c.page.classList.toggle('far', !near);
-  c.page.onclick = near ? null : (e) => {
-    e.preventDefault();
-    toast('Join the network ' + state.wifi.hotspotName + ' with this device, open http://192.168.4.1 and press this again. The page of a unit is only there.');
-  };
+  c.page.hidden = c.knobLine.hidden = !u.address || !u.here;
+  linkTo(c.page, u, '');
+  linkTo(c.knobs, u, KNOB_PAGE);
   const shown = unfolded.has(u.id) && !!u.settings;  // some units have none to tell
   c.more.hidden = !u.settings;
   c.more.setAttribute('aria-expanded', shown);
@@ -399,24 +446,58 @@ function drawSettings(place) {
   c.rows.clear();
   const rows = listOf(place)?.rows.filter((r) => !onCard(r.number));
   c.settings.replaceChildren(named(el('h3', {}, 'Settings of ' + unitName(place)), 'unit_settings'),
-    rows ? el('div', { className: 'setting-list' }, ...rows.map((r) => settingRow(place, r))) : el('p', { className: 'quiet' }, 'Asking the unit'));
+    rows ? el('div', { className: 'setting-list' }, ...rows.map((r) => settingRow(place, r))) : el('p', { className: 'quiet' }, 'Asking the instrument'));
   showMarks();
 }
 
 let foundShown = '';
 function showFound() {
-  const { found, full } = state.band;
+  const { full } = state.band;
+  const found = state.band.found.filter((f) => !f.free);  // it has chosen this band on its own page
   $('found-box').hidden = !found.length;
   const key = JSON.stringify([found, full]);
   if (key === foundShown) return;
   foundShown = key;
-  $('found').replaceChildren(...found.map((f) => el('li', {},
-    el('span', {}, el('b', {}, f.name), el('small', { className: 'quiet' }, KINDS[f.kind] + ', firmware ' + f.version)),
-    full ? el('span', { className: 'quiet' }, 'The band is full. Forget a unit first')
-      : el('button', { className: 'key strong', 'aria-label': 'Add ' + f.name + ' to the band', onclick: () => band('add', { id: f.id }) }, 'Add to the band'))));
+  $('found').replaceChildren(...found.map((f) => foundRow(f, full)));
+}
+
+// name: what it was called here before, if it ever was
+function foundRow(f, full) {
+  const name = f.name || KINDS[f.kind];
+  return el('li', { data: { id: f.id } },
+    el('span', {}, el('b', {}, name), el('small', { className: 'quiet' }, KINDS[f.kind] + ' ' + f.mark + ', firmware ' + f.version)),
+    full ? el('span', { className: 'quiet' }, 'The band is full. Remove an instrument first')
+      : el('button', { className: 'key strong', 'aria-label': 'Add ' + name + ' ' + f.mark + ' to the band', onclick: () => band('add', { id: f.id }) }, 'Add to the band'));
+}
+
+const LOOKING = 2000;
+let nearShown = '';
+let lookedAt = -Infinity;  // when Scan now was pressed
+
+function showNear() {
+  const { full } = state.band;
+  const near = state.band.found.filter((f) => f.free);
+  const since = performance.now() - lookedAt;
+  const looking = since < LOOKING;
+  const none = since < 15000 ? 'No instruments found. Is it switched on, near, and in no other band?' : '';
+  text($('scan-text'), looking ? 'Looking for instruments' : near.length ? '' : none);
+  $('scan').disabled = looking;
+  $('near-none').hidden = near.length > 0 || !!$('scan-text').textContent;
+  const key = JSON.stringify([near, full]);
+  if (key === nearShown) return;
+  nearShown = key;
+  $('near').replaceChildren(...near.map((f) => foundRow(f, full)));
+}
+
+async function scan() {
+  lookedAt = performance.now();
+  showNear();
+  setTimeout(showNear, LOOKING);
+  if (await band('scan') === null) lookedAt = -Infinity;  // and the toast says why
 }
 
 function buildUnits() {
+  $('scan').addEventListener('click', scan);
   $('unit-prev').addEventListener('click', () => band('step', { by: -1 }));
   $('unit-next').addEventListener('click', () => band('step', { by: 1 }));
   addEventListener('keydown', (e) => {  // 1 to 8 on the computer keyboard
@@ -433,7 +514,7 @@ function buildUnits() {
 // Knobs that stay put -----------------------------------------------------------
 
 const TARGET_NAMES = {
-  nextunit: 'Next unit', previousunit: 'Previous unit', tune: 'Play or pause the tune', tunestop: 'Stop the tune',
+  nextunit: 'Next instrument', previousunit: 'Previous instrument', tune: 'Play or pause the tune', tunestop: 'Stop the tune',
   tempo: 'Tempo', tap: 'Tap the tempo', run: 'Run or stop the clock', stop: 'Stop the clock',
 };
 
@@ -476,8 +557,13 @@ function showKnobs() {
   knobsDue = 0;
   if (!midi || !state || !targets.length || $('knobs-screen').hidden) return;
   const chosen = unitAt(state.band.chosen);
-  text($('others-go'), 'What is not in the list goes to ' + (chosen ? chosen.name : 'the unit you choose') + ', along with the keys. There it does what is set on that unit for this keyboard.');
-  const key = JSON.stringify([midi.serial, units().map((u) => [u.id, u.name]), [...lists].map(([id, l]) => [id, l.serial])]);
+  text($('others-go'), 'What is not in the list goes to ' + (chosen ? chosen.name : 'the instrument you play') + ', along with the keys.');
+  $('others-set').hidden = !chosen?.address || !chosen.here;
+  if (!$('others-set').hidden) {
+    text($('others-link'), 'Set up the knobs of ' + chosen.name);
+    linkTo($('others-link'), chosen, KNOB_PAGE);
+  }
+  const key = JSON.stringify([midi.serial, units().map((u) => [u.id, u.name]), state.band.known, [...lists].map(([id, l]) => [id, l.serial])]);
   if (key !== knobsShown) {
     knobsShown = key;
     $('knob-list').replaceChildren(...sortedMaps().map(knobRow));
@@ -587,7 +673,7 @@ function showStats() {
     const name = unitName(r.place);
     statRow(radio, 'delay ' + r.place, name + ', delay', 'stat_delay', !here ? 'Away' : r.delay ? inMs(r.delay) : '...', r.worst ? 'Worst ' + inMs(r.worst) : '', !here || r.delay > 10000);
     statRow(radio, 'lost ' + r.place, name + ', lost', 'stat_lost', r.sent ? lost.toFixed(lost && lost < 1 ? 2 : 1) + '%' : undefined,
-      r.lost + ' of ' + r.sent + ' sent. From the unit ' + r.missed + ' were missed, ' + r.repeated + ' came twice', lost > 2);
+      r.lost + ' of ' + r.sent + ' sent. From the instrument ' + r.missed + ' were missed, ' + r.repeated + ' came twice', lost > 2);
   }
   const b = figures?.board;
   if (!b) return;
@@ -598,7 +684,7 @@ function showStats() {
   statRow(board, 'heat', 'Chip temperature', 'stat_heat', typeof b.temperature === 'number' ? Math.round(b.temperature / 10) + ' \u00b0C (' + Math.round(b.temperature * 0.18 + 32) + ' \u00b0F)' : undefined, hot ? 'Hot. Give it some air' : '', hot);
   statRow(board, 'memory', 'Free memory', '', bytes(b.heap), 'Never below ' + bytes(b.heapLow), b.heapLow < 20000);
   statRow(board, 'bad', 'Damaged messages', '', String(figures.bad), 'Dropped, whoever sent them', figures.bad > 100);
-  statRow(board, 'devices', 'On the hotspot', '', b.hotspotDevices < 0 ? 'Off' : b.hotspotDevices + (b.hotspotRoom ? ' of ' + b.hotspotRoom : ''), 'Units, phones and computers', b.hotspotDevices < 0 || (b.hotspotRoom > 0 && b.hotspotDevices >= b.hotspotRoom));
+  statRow(board, 'devices', 'On the hotspot', '', b.hotspotDevices < 0 ? 'Off' : b.hotspotDevices + (b.hotspotRoom ? ' of ' + b.hotspotRoom : ''), 'Instruments, phones and computers', b.hotspotDevices < 0 || (b.hotspotRoom > 0 && b.hotspotDevices >= b.hotspotRoom));
   const start = { crash: 'After a crash', hang: 'After it got stuck', power: 'After a power dip' }[b.restart];
   statRow(board, 'up', 'Running for', '', Math.floor(b.uptime / 3600) + ' h ' + (Math.floor(b.uptime / 60) % 60) + ' min', start || '', !!start);
 }

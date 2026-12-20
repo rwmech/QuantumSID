@@ -43,6 +43,8 @@ struct Unit : BandUnit::Host {
     int rests = 0, gones = 0;
     int started = 0;
     int keyboards = 0;
+    band::Keyboard keyboard_is = {};
+    std::vector<Bytes> all;  // every message
     band::TuneState tune_now = {};
     std::vector<uint8_t> orders;
     std::vector<Bytes> out;
@@ -70,7 +72,7 @@ struct Unit : BandUnit::Host {
         h.abilities = abilities;
         strcpy(h.name, id[5] == 1 ? "SID unit" : "Other unit");
     }
-    void keyboard(const band::Keyboard &) override { keyboards++; }
+    void keyboard(const band::Keyboard &k) override { keyboards++, keyboard_is = k; }
     void left() override {}
     int rows() override { return settings ? 3 : 0; }
     void row(int i, band::SettingRow &r) override
@@ -96,6 +98,7 @@ struct Unit : BandUnit::Host {
 
     void midi(const uint8_t msg[3], uint16_t) override
     {
+        all.push_back(Bytes(msg, msg + 3));
         const int kind = msg[0] & 0xf0, channel = msg[0] & 15;
         if (kind == 0x80 || kind == 0x90) {
             down[channel][msg[1]] = kind == 0x90 && msg[2];
@@ -137,7 +140,7 @@ struct Both : Conductor::Radio {
     void main_starts(uint32_t run, const Conductor::Kept *kept)
     {
         main.reset(new Conductor(*this, *rows));
-        main->begin(kBand, run, "QuantumBand", "QuantumBand-1A2B", 6);
+        main->begin(kBand, run, kMain, "QuantumBand", "QuantumBand-1A2B", 6);
         if (kept) {
             main->restore(*kept);
         }
@@ -304,12 +307,39 @@ TEST(a_real_unit_joins_and_plays)
     b.play(0x82, 60, 0);
     b.pass(10);
     CHECK_EQ(b.unit.sounds(), 0);
-    CHECK(b.main->forget(1, b.now) == Result::Ok);
+    CHECK(b.main->remove(1, b.now) == Result::Ok);
     b.pass(100);
     CHECK(b.unit.me->removed());
-    b.pass(1500);
-    b.here();
-    CHECK_EQ(b.view.found_count, 1);  // and may come back
+}
+
+// As if the keyboard were plugged into the unit: every kind of message, on every channel, and the
+// name and numbers of the keyboard, by which the unit finds the knobs it has for it
+TEST(the_whole_keyboard_goes_through_to_a_real_unit)
+{
+    Both b(true);
+    band::Keyboard k = {true, 0x1234, 0x5678, {}};
+    strcpy(k.name, "Example MPK 49");
+    b.main->keyboard(k, b.now);
+    if (!b.join()) {
+        return;
+    }
+    b.unit.all.clear();
+    std::vector<Bytes> want;
+    for (const uint8_t channel : {0, 9, 15}) {
+        for (const Bytes &m : {Bytes{0x90, 60, 1}, {0x90, 64, 127}, {0xa0, 60, 33}, {0xb0, 1, 99}, {0xb0, 74, 0}, {0xb0, 64, 127},
+                               {0xc0, 5, 0}, {0xd0, 77, 0}, {0xe0, 1, 127}, {0x80, 60, 40}, {0xb0, 64, 0}, {0x80, 64, 0}, {0xe0, 0, 64}}) {
+            want.push_back({static_cast<uint8_t>(m[0] | channel), m[1], m[2]});
+            b.play(want.back()[0], m[1], m[2]);
+            b.pass(10);
+        }
+    }
+    CHECK(b.unit.all == want);
+    CHECK(b.unit.keyboard_is.plugged && b.unit.keyboard_is.vendor == 0x1234 && b.unit.keyboard_is.product == 0x5678);
+    CHECK(strcmp(b.unit.keyboard_is.name, "Example MPK 49") == 0);
+    CHECK(!b.other.keyboard_is.plugged);  // it has nothing to look up before it is chosen
+    b.main->choose(2, b.now);
+    b.pass(20);
+    CHECK(strcmp(b.other.keyboard_is.name, "Example MPK 49") == 0);
 }
 
 // One that says so in its HELLO, and one that answers with an empty list

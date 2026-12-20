@@ -1,10 +1,12 @@
 # The main board of the band
 
-Firmware for a second ESP32-S3 N16R8 board, without a sound module. One keyboard plugged in here plays every unit of the band by radio. It makes no sound itself.
+Firmware for a second ESP32-S3 N16R8 board, without a sound module. One keyboard plugged in here plays every instrument of the band by radio. It makes no sound itself.
+
+The page says instrument. Code, file names and the radio say unit, and both mean the same board.
 
 Copyright (C) 2026 Robert Mech. Licensed GPL-3.0-or-later, see `../../../LICENSE`.
 
-Status, 2026-12-20: builds without warnings and passes its tests on a PC, where the radio is made up. On a main board it starts, and its hotspot and radio come on (2026-12-20). Its page and a real unit have not been tried with it yet. The looper and the tracker are not started, so the page does not show them.
+Status, 2026-12-20: builds without warnings and passes its tests on a PC, where the radio is made up. On two boards a keyboard at the main board plays the SID unit by radio (2026-12-20, with the firmware before this one): about 1,000 messages in 110 minutes, none lost, 1.5 ms delay on average and 19.6 ms at worst. Adding a unit from the page has not been tried on boards yet. The looper and the tracker are not started, so the page does not show them.
 
 What the band is: [docs/band.md](../../../docs/band.md). What the boards say to each other: [docs/band-protocol.md](../../../docs/band-protocol.md).
 
@@ -20,14 +22,26 @@ pio run -e mainboard -t upload --upload-port PORT
 - `pio run` without `-e` builds the SID unit, as before.
 - Later updates go in on the page, under Settings: `.pio/build/mainboard/firmware.bin`. A file for a unit is refused here, and one for the main board is refused by the SID unit. Both say which board the file is for.
 - `sdkconfig.mainboard` is made by the first build. After a change in `sdkconfig.defaults` here or above, delete it.
-- 1.02 MB of firmware and 47 KB of fixed RAM (measured 2026-12-20).
+- 1.03 MB of firmware and 44 KB of fixed RAM (measured 2026-12-20).
 
 ## First start
 
 - Join the network `QuantumBand-` and four characters. It is open, like that of the SID unit: [what that means](../README.md#what-an-open-network-means). Here it never goes off, because the units are on it.
 - The page opens by itself or at `http://192.168.4.1`. Choose your own Wi-Fi or go on without it. On your own network the page is at `http://quantumband.local`.
-- Switch on a unit and open its page. Under Settings set This board plays to In a band, press Look for main boards and choose the network of this board. It then shows up here under Wants to join. Press Add to the band. It gets a number from 1 to 8 and keeps it, also after a restart.
-- Plug the keyboard into the port marked USB and play.
+- Switch on an instrument. It appears on the Live page under Instruments nearby, with nothing to do on the instrument.
+- Press Add to the band. A few seconds later it is in. It gets a number from 1 to 8 and keeps it, also after a restart.
+- Plug the keyboard into the port marked USB and play. With one instrument in the band it plays that one. With more, press Play this.
+
+### Instruments nearby
+
+- What is switched on, near and in no band is shown, and goes off the list 10 seconds after it was last heard. This board asks every 3 seconds. Scan now asks at once and says after 2 seconds if nobody answered. You can press it while you play.
+- With this board on your home Wi-Fi it can take up to a minute until an instrument shows up, because it first has to find the channel. Scan now cannot speed that up.
+- One that does not come within 30 seconds says so on its card, with a key to try again.
+- Always connect this instrument, on each card: on, and it comes back by itself whenever both boards are on, in any order. Off, and it stays until one of the two is switched off, and then waits under Instruments nearby. Place, name and knobs are kept.
+- Remove from the band: the instrument plays on its own again and shows up as nearby. One that is off is told when it is back. The last 8 such are kept.
+- An instrument that is in another band does not show up here. Remove it there, or switch it off and on: it waits 15 seconds for its own band, and then any band can take it. The band it had shows it as in another band.
+- An instrument can also choose this band on its own page. Then it stands under Wants to join until you add it.
+- Anybody near can press these keys, and anybody near can take an instrument that is free. Nothing here is a lock.
 
 The hotspot asks for room for 15 devices, 8 of them units. The Settings page shows how many the chip really gives.
 
@@ -44,14 +58,16 @@ The board has one radio. While it looks for other networks it is away from the c
 ## The page
 
 - Live: run, stop, tempo, tap and the bar counter. Below it one card for each unit with who plays it, volume, mute, its tune with the 3 voices, and Settings with everything else the unit offers.
-- The number on a card chooses that unit for the keyboard. Keys 1 to 8 on a computer do the same. Held keys, the pedal and the bend are let go on the old unit.
+- Play this on a card gives that instrument the keyboard: keys, velocity, pedal, wheels, pressure, and the knobs as they are set there for this keyboard. Keys 1 to 8 on a computer do the same, and so does a pad or key with the small knob beside Play this, Previous or Next. Held keys, the pedal and the bend are let go on the old one.
+- The name is by its kind, the second one with a 2. Click it to type another, up to 23 letters. It is stored on this board. The four characters below it are those of its own network.
+- Set up its knobs, on each card, opens the knobs of that instrument on its own page. What you set there goes with your keyboard and works the same from here.
 - Open its page shows the page of the unit itself. That only works for a device on the hotspot, because nothing passes it on to your own network.
 - A unit that goes away keeps its card and comes back by itself. Previous and Next skip it.
 - Not every unit tells settings. One without them has no volume, mute or Settings here, and its own page has them.
-- Forget is on every card. What the page asks of a unit names that unit, so a page left open cannot change another one that has got the same place.
+- What the page asks of a unit names that unit, so a page left open cannot change another one that has got the same place.
 - Knobs: what stays put on this board. Click the small knob beside any control and turn yours. It then moves that one thing, whichever unit the keyboard plays. All other knobs go to the chosen unit and do what is set there for this keyboard.
 - The knobs are kept for each keyboard, for the last 8 of them.
-- A knob belongs to its unit, not to the place. Forget the unit, and another one at that place gets none of its knobs. They stay in the list as not in the band, and work again when it comes back at any place.
+- A knob belongs to its unit, not to the place. Remove the unit, and another one at that place gets none of its knobs. They stay in the list as not in the band, and work again when it comes back at any place.
 - Remove the knob of a pad while you hold the pad, and what it held goes back as if you had let go.
 - Settings: Wi-Fi, light, update, and the radio in numbers: delay and lost messages for each unit.
 
@@ -102,6 +118,8 @@ The rest is shared with the SID unit and lives in `../main/`: Wi-Fi, web server,
 - A key that gets lost on its way starts no note: it is not sent again, late is worse than never. A lost end is repaired within 50 ms.
 - Values from a fader wait in the conductor, and only the newest goes out, every 10 ms at most for each unit.
 - After a change on this board, what the unit reports for the same setting is ignored for 0.3 s. Otherwise an old report would pull the slider back.
+- A unit can have a place without being in the band: it is there only for now and one of us has started again, or somebody set it to Solo. `ghost()` in `conductor.h` says so. The page gets it as free, or not at all while it is off, and when the band is full its place goes to the next one that is added.
+- `Conductor::Kept` is stored as it is. New fields go to its end, and `kKeptBefore` says what an older board has stored.
 - The band's time is the clock of the hotspot, which every unit can read. `stage.cpp` reads it between two looks at its own timer and throws the pair away if something got in between.
 - ESP-NOW reserves hardware keys for encrypted peers, 7 by default, and the hotspot has to do with what is left. The band sends nothing encrypted, so `sdkconfig.defaults` sets that to 0. How many devices the driver then allows is read back from it and shown.
 - A unit may announce up to 512 settings. More are cut off, and a test plants that case. The SID unit has about 255.

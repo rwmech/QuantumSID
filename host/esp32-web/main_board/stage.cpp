@@ -25,6 +25,7 @@
 #include "conductor.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_mac.h"
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
@@ -419,9 +420,11 @@ void start()
         store("id", &g_id, sizeof g_id);
     }
     const std::string name = wifi::hotspot_name();
-    g_band->begin(g_id, fresh_number(), name.c_str(), name.c_str(), 0);  // the channel follows before the first HERE
+    uint8_t address[6];
+    ESP_ERROR_CHECK(esp_read_mac(address, ESP_MAC_WIFI_SOFTAP));
+    g_band->begin(g_id, fresh_number(), address, name.c_str(), name.c_str(), 0);  // the channel follows before the first HERE
     static Conductor::Kept kept;
-    if (fetch("kept", &kept, sizeof kept, sizeof kept)) {
+    if (fetch("kept", &kept, Conductor::kKeptBefore, sizeof kept)) {
         g_band->restore(kept);
     }
     g_kept = g_seen = g_band->changes();

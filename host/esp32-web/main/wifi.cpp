@@ -553,7 +553,7 @@ void tick()
     }
     if (g_start_scan && units_playing()) {  // it waited, and by now somebody plays
         g_start_scan = false;
-        g_called_off = "The board did not look for networks, because a unit started playing. Look again when nobody plays";
+        g_called_off = "The board did not look for networks, because an instrument started playing. Look again when nobody plays";
         app::changed();
     }
     if (g_start_scan && !g_scanning && !(g_wants_join && !g_joined) &&

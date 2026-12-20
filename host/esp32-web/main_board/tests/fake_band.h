@@ -34,6 +34,8 @@ struct Setting {
     std::string name;
 };
 
+constexpr uint8_t kMain[6] = {0xa0, 0xb0, 0xc0, 1, 0, 0};  // the hotspot of the main board
+
 class Unit : public band::KeyReceiver::Out {
 public:
     uint8_t id[6];
@@ -49,6 +51,12 @@ public:
     int place = 0;
     bool asks_again = true;
     uint8_t last_bye = 0xff;
+    // In no band: it answers CALL, and an INVITE takes it into this one after `travel`
+    bool solo = false, accepts = true;
+    int home = 0;  // the place it has in this band, if it only gave up waiting for it
+    int travel = 2000000;
+    int calls = 0, invites = 0;
+    bool always = false;
     bool sounding[16][128] = {};
     std::vector<Bytes> heard;  // MIDI as it came
     int rests = 0, gones = 0;
@@ -138,19 +146,42 @@ public:
         return 0xffff;
     }
 
+    band::Hello describe() const
+    {
+        band::Hello h = {};
+        memcpy(h.id, id, sizeof h.id);
+        h.kind = kind;
+        h.fw[1] = 2;
+        h.abilities = abilities;
+        h.ip = 0x0004a8c0 + (static_cast<uint32_t>(id[5]) << 24);
+        strncpy(h.name, name.c_str(), sizeof h.name - 1);
+        return h;
+    }
+    // Power off and on while it is free
+    void alone()
+    {
+        start_again();
+        solo = true;
+        arrive_at_ = 0;
+    }
+
     void tick(int64_t now)
     {
         keys.tick(now, *this);
+        if (arrive_at_ && now >= arrive_at_) {
+            arrive_at_ = 0;
+            solo = false;
+            band = call_band_;
+            run = 0;
+            asks_again = true;
+        }
+        if (solo) {
+            return;
+        }
         if (band && asks_again && now >= hello_at_) {
             hello_at_ = now + band::kHelloEveryMs * 1000;
-            band::Hello h = {};
-            memcpy(h.id, id, sizeof h.id);
-            h.kind = kind;
-            h.place = static_cast<uint8_t>(place);
-            h.fw[1] = 2;
-            h.abilities = abilities;
-            h.ip = 0x0004a8c0 + (static_cast<uint32_t>(id[5]) << 24);
-            strncpy(h.name, name.c_str(), sizeof h.name - 1);
+            band::Hello h = describe();
+            h.place = static_cast<uint8_t>(place ? place : home);
             say(band::MSG_HELLO, h);
         }
         if (place && tune.phase == band::TUNE_PLAYING && now >= tune_at_) {
@@ -164,6 +195,37 @@ public:
         using namespace band;
         Frame f;
         if (!CHECK(decode_frame(data, len, f) == Bad::Nothing)) {
+            return;
+        }
+        if (f.type == MSG_CALL) {
+            Call call;
+            CHECK(decode(f.content, f.len, call));
+            CHECK(to_all);
+            calls++;
+            if (solo && !arrive_at_) {
+                Hello h = describe();
+                h.place = static_cast<uint8_t>(home);
+                h.flags = HELLO_FREE;
+                this->band = kNoBand;
+                say(MSG_HELLO, h);
+            }
+            return;
+        }
+        if (f.type == MSG_INVITE) {
+            Invite in;
+            CHECK(decode(f.content, f.len, in));
+            CHECK(!to_all);
+            CHECK(memcmp(in.main, kMain, 6) == 0);
+            CHECK(in.channel == 6 && strcmp(in.ssid, "QuantumBand-1A2B") == 0);
+            invites++;
+            if (solo && accepts && !arrive_at_) {
+                arrive_at_ = now + travel;
+                call_band_ = f.band;
+                always = !(in.flags & JOIN_FOR_NOW);
+            }
+            return;
+        }
+        if (solo) {
             return;
         }
         if (f.type == MSG_HERE) {
@@ -193,6 +255,7 @@ public:
             Welcome w;
             CHECK(decode(f.content, f.len, w));
             place = w.place;
+            always = !(w.flags & JOIN_FOR_NOW);
             asks_again = w.place == 0;
             break;
         }
@@ -203,6 +266,10 @@ public:
             keys.leave(*this);
             place = 0;
             asks_again = b.reason == BYE_UNKNOWN;
+            if (b.reason == BYE_REMOVED) {
+                home = 0;
+                solo = true;
+            }
             break;
         }
         case MSG_PING: {
@@ -282,7 +349,8 @@ public:
 private:
     band::Numbers numbers_{4711};
     band::Arrivals one_, all_;
-    int64_t hello_at_ = 0, tune_at_ = 0, spoken_at_ = 0;
+    int64_t hello_at_ = 0, tune_at_ = 0, spoken_at_ = 0, arrive_at_ = 0;
+    uint32_t call_band_ = 0;
 };
 
 // The main board, its units, and what is between them
@@ -319,7 +387,7 @@ public:
     void start(uint32_t run)
     {
         main.reset(new Conductor(*this, *rows));
-        main->begin(0x1234567, run, "QuantumBand", "QuantumBand-1A2B", 6);
+        main->begin(0x1234567, run, kMain, "QuantumBand", "QuantumBand-1A2B", 6);
         main->shared_clock(shared);
     }
 
