@@ -12,6 +12,7 @@
 
 (() => {
   const results = [];
+  window.loopTestResults = results;  // so that a runner can see how far it got
   const problems = [];
   addEventListener('error', (e) => problems.push(e.message));
   addEventListener('unhandledrejection', (e) => problems.push(String(e.reason)));
@@ -64,6 +65,33 @@
   const key = (place, note, vel, ago = 0) => fetch('/__key?' + [place, note, vel, ago].join(','));
   const at = (row, field) => moveTo({ row, field });
   const toastIs = (words) => $('toast').classList.contains('show') && words.test($('toast').textContent);
+  // As another page would ask: on what the board has now
+  const cmd = (body) => post('/api/loops', { unit: unitOf(body.track), changed: loopAt(body.track).changed, ...body });
+  // Counts what the page fetches, while act runs
+  async function fetches(act_) {
+    const real = window.fetch;
+    let n = 0;
+    window.fetch = (url, more) => { n += String(url).startsWith('/api/loop?'); return real(url, more); };
+    try { await act_(); } finally { window.fetch = real; }
+    return n;
+  }
+  // Notes straight to the board, as the page sends them, see loop_json.h
+  async function putNotes(track, count) {
+    for (let done = 0; done < count; done += MOST_EDITS) {
+      const n = Math.min(MOST_EDITS, count - done);
+      const data = new DataView(new ArrayBuffer(16 + n * 17));
+      data.setUint8(0, track);
+      data.setUint16(2, n, true);
+      data.setUint32(4, loopAt(track).changed, true);
+      for (let i = 0; i < 6; i++) data.setUint8(8 + i, parseInt(unitOf(track).slice(2 * i, 2 * i + 2), 16) || 0);
+      for (let i = 0; i < n; i++) {
+        data.setUint8(16 + i * 17, 2);
+        writeEvent(data, 16 + i * 17 + 9, { at: ((done + i) * 13) % 3840, length: 10, kind: 0, column: 0, a: 40 + ((done + i) % 30), b: 90 });
+      }
+      const reply = await request('/api/loop', { method: 'POST', headers: { 'X-QuantumSID': '1' }, body: data.buffer });
+      await until(() => loopAt(track).changed >= reply.changed);
+    }
+  }
 
   async function writing() {
     await test('an empty loop can not be played, and can be written', null, () => inList(0, 'main').disabled && inOne('clear').disabled && all.querySelectorAll('.loop-row').length >= 16);
@@ -95,6 +123,41 @@
     await test('the cursor goes round', () => { at(0, 0); type('ArrowUp'); }, () => cursor.row === rowsOf(copyNow()) - 1);
     await test('a click on a step goes there', () => all.querySelector('[data-row="1"] [data-field="1"]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), () => cursor.row === 1 && cursor.field === 1 && shows('pitch') === 'C#5' && shows('where') === 'Bar 1, step 1.2');
     await test('Delete', () => type('Delete'), async () => sheetHas(1, '.2') && await has(['0 240 0 1 72 100']));
+    let fetched = -1;
+    await test('what the page changes itself it does not fetch again', async () => {
+      await until(() => copyNow()?.changed >= 0);  // after the undo before, it has fetched the loop
+      fetched = await fetches(async () => { at(3, 0); type('KeyZ'); at(3, 0); type('Delete'); await inLine; await wait(400); });
+    }, async () => fetched === 0 && await has(['0 240 0 1 72 100']));
+    await test('a key held down is one step for undo', async () => {
+      at(0, 2);
+      type('ArrowUp', { ctrlKey: true });
+      for (let i = 0; i < 9; i++) type('ArrowUp', { ctrlKey: true, repeat: true });
+      await until(async () => (await board()).some((e) => e.a === 82));
+      type('KeyZ', { ctrlKey: true });
+    }, () => has(['0 240 0 1 72 100']));
+    await test('without the board nothing changes', () => {
+      const was = socket;
+      socket = null;
+      at(5, 0);
+      type('KeyZ');
+      socket = was;
+    }, async () => toastIs(/not connected/) && sheetHas(5, '.2') && await has(['0 240 0 1 72 100']));
+    await test('an answer that never comes holds up nothing', async () => {
+      const real = window.fetch;
+      window.fetch = (url, more) => (url === '/api/loop' && more?.method === 'POST'
+        ? new Promise((yes, no) => more.signal.addEventListener('abort', () => no(new Error('aborted'))))
+        : real(url, more));
+      at(5, 0);
+      type('KeyZ');
+      await wait(100);
+      window.fetch = real;
+      await until(() => toastIs(/does not answer/), 7000);
+      await until(() => !copyNow().events.some((e) => e.at === 1200));
+      at(6, 0);
+      type('KeyZ');
+    }, async () => { const b = await board(); return b.length === 2 && b.some((e) => e.at === 1440 && e.a === 60) && !b.some((e) => e.at === 1200); }, 3000);
+    type('KeyZ', { ctrlKey: true });
+    await until(() => has(['0 240 0 1 72 100']));
   }
 
   async function values() {
@@ -135,8 +198,8 @@
     }, () => toastIs(/more than 256/));
     await test('what somebody else changed meanwhile is not overwritten, and is shown then', async () => {
       copies.clear();
-      await loadLoop(0);
-      await post('/api/loops', { do: 'transpose', track: 0, by: 2 });
+      await until(async () => { await loadLoop(0); return copyNow(); });
+      await cmd({ do: 'transpose', track: 0, by: 2 });
       copyNow().events = copyNow().events.map((e) => (e.kind ? e : { ...e, a: 72 }));
       at(0, 2);
       type('Delete');
@@ -149,6 +212,24 @@
       type('Delete');
     }, async () => toastIs(/changed meanwhile/) && copyNow().events.every((e) => e.a !== 1) && (await board()).length === copyNow().events.length);
     await test('clear, and back', async () => { inOne('clear').click(); await until(async () => !(await board()).length); inOne('undo').click(); }, async () => (await board()).length > 5);
+    await test('a finger selects with Select', () => {
+      const cell = (row, field) => all.querySelector('[data-row="' + row + '"] [data-field="' + field + '"]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      inOne('pick').click();
+      cell(0, 0);
+      cell(3, 3);
+    }, () => selection()?.to === 3 && selection().right === 3 && inOne('pick').getAttribute('aria-pressed') === 'true');
+    await test('and Escape ends it', () => type('Escape'), () => !selection() && !picking);
+    await test('more than 256 notes move together', async () => {
+      await cmd({ do: 'clear', track: 0 });
+      await putNotes(0, 300);
+      await until(() => copyNow()?.events.length === 300);
+      type('KeyA', { ctrlKey: true });
+      type('ArrowUp', { ctrlKey: true });
+    }, async () => { const b = await board(); return b.length === 300 && Math.min(...b.map((e) => e.a)) === 41 && Math.max(...b.map((e) => e.a)) === 70; });
+    await test('but only all of them', () => { at(0, 0); for (let i = 0; i < 14; i++) type('ArrowDown', { shiftKey: true }); type('ArrowUp', { ctrlKey: true }); },
+      async () => toastIs(/move only all together/) && Math.min(...(await board()).map((e) => e.a)) === 41);
+    for (let i = 0; i < 4; i++) await cmd({ do: 'undo', track: 0 });  // the transposing, the notes in two, the clearing
+    await until(async () => (await board()).length > 5 && (await board()).length < 20);
   }
 
   async function steps() {
@@ -160,15 +241,20 @@
   }
 
   async function sounds() {
-    await test('the loop waits for the band', async () => { await post('/api/loops', { do: 'clear', track: 0 }); await until(() => !copyNow()?.events.length); await post('/api/loops', { do: 'length', track: 0, bars: 1 }); at(0, 0); type('KeyZ'); await inLine; await until(() => loopAt(0).events === 1); type('Enter'); },
+    await test('the loop waits for the band', async () => { await cmd({ do: 'clear', track: 0 }); await until(() => !copyNow()?.events.length); await cmd({ do: 'length', track: 0, bars: 1 }); at(0, 0); type('KeyZ'); await inLine; await until(() => loopAt(0).events === 1); type('Enter'); },
       () => loopAt(0).state === 'waiting' && inList(0, 'main').textContent === 'Cancel' && /Starts with the band/.test(all.textContent));
     await test('and plays with it', async () => { await played(); type(' ', { key: ' ' }); }, async () => (await played()).some((m) => m[1] === 1 && m[2] === 0x90 && m[3] === 60));
     await test('the line runs over the steps', null, () => headOf(0) > 0 && all.querySelector('.loop-row.playing') && !all.querySelector('.loop-one .loop-roll > i').hidden);
     const began = loopAt(0).origin;
+    await test('a row that plays has a Stop, and Take over says what it does', null, () => !inList(0, 'stop').disabled && !inList(0, 'stop').classList.contains('loop-gone')
+      && inList(1, 'stop').classList.contains('loop-gone') && inList(0, 'main').title === 'The loop goes silent, you play');
     await test('take over', () => inList(0, 'main').click(), () => loopAt(0).state === 'taken' && inList(0, 'main').textContent === 'Give back');
     await test('and it is silent', async () => { await played(); await wait(2200); }, async () => !(await played()).some((m) => (m[2] & 0xf0) === 0x90));
     await test('given back it plays on the next bar', () => type('F10'), async () => loopAt(0).state === 'playing' && loopAt(0).origin === began && (await played()).some((m) => m[2] === 0x90));
     await test('mute', () => type('F11'), () => loopAt(0).mute && inList(0, 'mute').getAttribute('aria-pressed') === 'true' && /muted/.test(inList(0, 'mute').closest('li').textContent));
+    await test('a second press before the board has answered does nothing', async () => { inList(0, 'mute').click(); inList(0, 'mute').click(); await wait(400); }, () => loopAt(0).mute === false);
+    inList(0, 'mute').click();
+    await until(() => loopAt(0).mute);
     await test('and not', () => inList(0, 'mute').click(), () => !loopAt(0).mute);
     await test('another instrument', () => type('F2'), () => trackNow() === 1 && shows('name') === unitName(2) && inList(1, 'choose').getAttribute('aria-pressed') === 'true');
     await test('only that one', () => inList(1, 'solo').click(), () => loopAt(1).solo);
@@ -191,10 +277,10 @@
     await test('a round later it is heard', () => played(), async () => (await played()).some((m) => m[1] === 2 && m[2] === 0x90 && m[3] === 38), 5000);
     await test('a press ends it and the loop goes on', () => inList(1, 'record').click(), () => loopAt(1).state === 'playing');
     await test('Stop waits for the bar line, twice does not', async () => { inOne('stop').click(); await wait(60); inOne('stop').click(); }, () => loopAt(1).state === 'stopped', 400);
-    await test('with the first key', async () => { pick(up('countIn'), 'key'); await until(() => state.loops.firstKey); type('F1'); type(' ', { key: ' ' }); await until(() => !state.clock.running && trackNow() === 0); await post('/api/loops', { do: 'clear', track: 0 }); await until(() => loopAt(0).state === 'empty'); type('F9'); },
+    await test('with the first key', async () => { pick(up('countIn'), 'key'); await until(() => state.loops.firstKey); type('F1'); type(' ', { key: ' ' }); await until(() => !state.clock.running && trackNow() === 0); await cmd({ do: 'clear', track: 0 }); await until(() => loopAt(0).state === 'empty'); type('F9'); },
       () => loopAt(0).state === 'armed' && /Waits for your first key/.test(all.textContent));
     await test('which is beat 1 and starts the band', async () => { await key(1, 50, 90); await wait(100); await key(1, 50, 0); }, async () => state.clock.running && (await board(0)).some((e) => e.at === 0 && e.a === 50));
-    await post('/api/loops', { do: 'record', track: 0 });
+    await cmd({ do: 'record', track: 0, on: false });
     up('halt').click();
     pick(up('countIn'), '1');
   }
@@ -211,11 +297,18 @@
       const asked = new Set($$('.info', all).map((b) => b.dataset.help));
       return Object.keys(HELP).filter((k) => k.startsWith('loop_')).every((k) => asked.has(k)) && [...asked].every((k) => HELP[k]) && asked.size >= 6;
     });
-    await test('every key has a name and does something', null, () => $$('[data-do]', all).every((n) => DO[n.dataset.do] && (n.getAttribute('aria-label') || /[a-z]{2}/i.test(n.textContent))) && $$('[data-show]', all).every((n) => SHOW[n.dataset.show]));
+    const nameless = () => [...$$('[data-do]', all).filter((n) => !DO[n.dataset.do] || !(n.getAttribute('aria-label') || /[a-z]{2}/i.test(n.textContent))).map((n) => n.dataset.do),
+      ...$$('[data-show]', all).filter((n) => !SHOW[n.dataset.show]).map((n) => 'show ' + n.dataset.show)];
+    await test('every key has a name and does something', null, () => !nameless().length);
+    if (nameless().length) problems.push('without a name or a deed: ' + nameless().join(', '));
     await test('on another page the keys do nothing', async () => { location.hash = '#knobs'; await until(() => all.hidden); }, () => type('F9') === false);
     await post('/api/loops', { do: 'mute', track: 1, on: true });
     await test('and back it is all there, as it is by now', () => { location.hash = '#loops'; }, () => inList(1, 'mute').getAttribute('aria-pressed') === 'true' && all.querySelector('.loop-list canvas').width > 0 && all.querySelectorAll('.loop-row').length >= 12, 150);
     await test('not wider than the window', null, () => document.documentElement.scrollWidth <= innerWidth);
+    await test('a finger finds M, S, plus and minus', null, () => !matchMedia('(pointer: coarse)').matches
+      || [inList(0, 'mute'), inList(0, 'solo'), inOne('lessBars'), inOne('moreBars'), up('slower'), up('faster')].every((n) => n.offsetWidth >= 40 && n.offsetHeight >= 40));
+    await test('pads and knobs can record, stop, mute and take over', null, () => ['looprecord 1', 'loopstop 1', 'loopmute 1', 'looptake 1', 'looprecord', 'loopundo', 'loopstop', 'looptake', 'loopmute']
+      .every((m) => all.querySelector('[data-map="' + m + '"]')));
     await test('no errors and no blocked requests', null, () => !problems.length);
   }
 

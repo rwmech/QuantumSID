@@ -1,7 +1,8 @@
 /*
  * main.js
- * Description: the page of the main board: the clock, the instruments, the knobs that stay put, settings
- * Status: complete for live playing, without looper and tracker
+ * Description: the page of the main board: the clock, the instruments, the knobs that stay put, settings.
+ *              The Looper is in loops.js
+ * Status: complete for live playing and loops, without the tracker
  * Required: index.html, help.js, base.js (cut out of web/app.js by tools/web_parts.py), the
  *           HTTP and WebSocket interface in main_board/web_band.inc
  *
@@ -94,6 +95,7 @@ async function loadSettings(u) {
 function showState() {
   showClock();
   showUnits();
+  showLoops();
   showFound();
   showNear();
   showConnections();
@@ -618,6 +620,8 @@ function buildUnits() {
 const TARGET_NAMES = {
   nextunit: 'Next instrument', previousunit: 'Previous instrument', tune: 'Play or pause the tune', tunestop: 'Stop the tune',
   tempo: 'Tempo', tap: 'Tap the tempo', run: 'Run or stop the clock', stop: 'Stop the clock',
+  looprecord: 'Record a loop, or end it', loopstop: 'Play or stop a loop', loopmute: 'Mute a loop, or not',
+  looptake: 'Take a loop over, or give it back', loopundo: 'Undo in a loop',
 };
 
 const targetOf = (m) => {
@@ -630,7 +634,8 @@ const plainName = (m) => ({ 1: 'volume', 2: 'mute', 3: 'voice 1 of the tune', 4:
 function targetText(m) {
   if (m.target === 'unit') return 'Play ' + ownerName(m);
   if (m.target === 'setting') return ownerName(m) + ', ' + plainName(m);
-  return TARGET_NAMES[m.target] + (m.unit ? ', ' + ownerName(m) : '');
+  const loop = m.target.startsWith('loop');
+  return TARGET_NAMES[m.target] + (m.unit ? ', ' + ownerName(m) : loop ? ', of the instrument you play' : '');
 }
 
 const rangeOf = (m) => [targetOf(m).low, targetOf(m).high];
@@ -796,7 +801,7 @@ function showStats() {
 
 // Navigation ------------------------------------------------------------------------
 
-const SCREENS = ['live', 'knobs', 'settings'];
+const SCREENS = ['live', 'loops', 'knobs', 'settings'];
 
 function showScreen() {
   hideHelp();
@@ -828,6 +833,7 @@ async function start() {
   buildKnobs();
   buildSystem();
   buildLight();
+  buildLoops();
   setInterval(askStats, 1000);
   addEventListener('hashchange', showScreen);
   showScreen();

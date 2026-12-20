@@ -18,7 +18,12 @@
 'use strict';
 
 const LOOK = (() => {
-  const key = (what, label, more = {}, className = '') => el('button', { className: 'key ' + className, data: { do: what, ...more } }, label);
+  const WORDLESS = { record: 'Record', main: 'Play', stop: 'Stop', quantise: 'Quantise' };  // until the state gives them more
+  const key = (what, label, more = {}, className = '') => {
+    const b = el('button', { className: 'key ' + className, data: { do: what, ...more } }, label);
+    if (!b.textContent.trim() && WORDLESS[what]) b.setAttribute('aria-label', WORDLESS[what]);
+    return b;
+  };
   const show = (what, tag = 'span', className = '') => el(tag, { className, data: { show: what } });
   const set = (...parts) => el('div', { className: 'loop-set' }, ...parts);
   const small = (words, help) => el('span', { className: 'loop-label' }, named(words, help || ''));
@@ -35,20 +40,24 @@ const LOOK = (() => {
     set(small('New loop', 'loop_new'), pick('newBars', 'Length of a new loop'), pick('stay', 'What happens when a new loop is full')),
     set(small('Step', 'loop_step'), pick('step', 'Length of a step')));
 
-  const pads = () => [
-    key('record', el('span', { className: 'loop-dot' }), { show: 'record' }, 'loop-rec'),
-    key('main', '', { show: 'main' }, 'loop-main'),
-    key('mute', 'M', { show: 'mute' }, 'loop-mute'),
+  // map: what a pad or knob can do with it, see main_board/knobs.h. Without a place: with the
+  // instrument that is played
+  const pads = (place) => [
+    key('record', el('span', { className: 'loop-dot' }), { show: 'record', map: 'looprecord ' + place }, 'loop-rec'),
+    key('main', '', { show: 'main', map: 'looptake ' + place }, 'loop-main'),
+    key('stop', icon('stop'), { show: 'stop', map: 'loopstop ' + place }, 'loop-stop'),
+    key('mute', 'M', { show: 'mute', map: 'loopmute ' + place }, 'loop-mute'),
     key('solo', 'S', { show: 'solo' }),
   ];
 
   const KEYS = [['Space', 'run, stop'], ['Enter', 'play, stop the loop'], ['F1 to F8', 'instrument'], ['F9', 'record'], ['F10', 'take over'], ['F11', 'mute'],
-    ['Arrows', 'move'], ['Shift arrows', 'select'], ['Z to M, Q to P', 'type notes'], ['Shift Z', 'one more note here'], ['- and =', 'octave'], ['Del', 'delete'],
+    ['Arrows', 'move'], ['Shift arrows, drag', 'select'], ['Z to M, Q to P', 'type notes'], ['Shift Z', 'one more note here'], ['- and =', 'octave'], ['Del', 'delete'],
     ['Alt arrows', 'move a note'], ['Ctrl arrows', 'pitch, length'], ['Ctrl Z, Y', 'undo, redo'], ['Ctrl C, X, V', 'copy, cut, paste'], ['Ctrl K', 'quantise'], ['Ctrl A', 'select all']];
 
   return {
     page: () => [
       transport(),
+      show('kept', 'p', 'notice loop-notice'),
       el('div', { className: 'loop-lay' },
         el('div', {},
           el('ol', { className: 'loop-list', 'aria-label': 'Loops', data: { box: 'list' } }),
@@ -56,8 +65,10 @@ const LOOK = (() => {
             el('dl', {}, ...KEYS.flatMap(([k, what]) => [el('dt', {}, k), el('dd', {}, what)])))),
         el('div', { className: 'loop-one' },
           el('div', { className: 'loop-head' }, show('name', 'h1'), show('about', 'span', 'quiet'),
-            el('div', { className: 'loop-push' }, key('undo', 'Undo', { show: 'undo' }), key('redo', 'Redo', { show: 'redo' }), key('stop', 'Stop', { show: 'stop' }),
-              key('quantise', '', { show: 'quantise' }), key('clear', 'Clear', { show: 'clear' }))),
+            el('div', { className: 'loop-push' }, key('record', el('span', { className: 'loop-dot' }), { show: 'record', map: 'looprecord' }, 'loop-rec'),
+              key('main', '', { show: 'main', map: 'looptake' }, 'loop-main'), key('mute', 'M', { show: 'mute', map: 'loopmute' }, 'loop-mute'),
+              key('undo', 'Undo', { show: 'undo', map: 'loopundo' }), key('redo', 'Redo', { show: 'redo' }), key('stop', 'Stop', { show: 'stop', map: 'loopstop' }),
+              key('quantise', '', { show: 'quantise' }), key('clear', 'Clear', { show: 'clear' }), key('pick', 'Select', { show: 'pick' }))),
           roll('roll'),
           el('div', { className: 'loop-pager', data: { box: 'pager' } }),
           el('div', { className: 'loop-sheet', tabIndex: 0, role: 'application', 'aria-label': 'Steps of the loop', data: { box: 'rows' } }),
@@ -67,7 +78,7 @@ const LOOK = (() => {
     track: (track) => el('li', { className: 'loop-track', data: { track } },
       key('choose', String(track + 1), { show: 'choose' }, 'loop-number'),
       el('div', { className: 'loop-who' }, show('name', 'h2'), show('short', 'p', 'quiet'), show('word', 'p', 'loop-word')),
-      roll('mini'), el('div', { className: 'loop-pads' }, ...pads())),
+      roll('mini'), el('div', { className: 'loop-pads' }, ...pads(track + 1))),
     free: (track) => el('li', { className: 'loop-free quiet' }, el('b', {}, String(track + 1)), 'no instrument'),
     editor: { set, small, key, pick, show },
   };

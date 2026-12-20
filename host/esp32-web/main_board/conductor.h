@@ -2,7 +2,7 @@
  * conductor.h
  * Description: the main board's side of the band: who is in it, who has the keyboard, what is
  *              sent to whom and again, and what the units have told about themselves
- * Status: complete for live playing, without loops. Tested on a PC by main_board/tests
+ * Status: complete. What the loops play comes from looping.h. Tested on a PC by main_board/tests
  * Required: common/band_protocol.h, knobs.h, clock.h, hands.h. No ESP-IDF, so that the PC can test it
  *
  * Nothing in here waits, locks or allocates. stage.cpp owns the one Conductor, its lock and the
@@ -36,6 +36,18 @@ public:
         // side has confirmed it or not, in the order of sending.
         virtual bool send(const uint8_t to[6], const uint8_t *frame, size_t len) = 0;
         virtual void send_all(const uint8_t *frame, size_t len) = 0;
+    };
+
+    // Hears what is played on the keyboard, for the loops. Called inside every lock, so it must not
+    // wait for anything
+    class Ear {
+    public:
+        virtual ~Ear() = default;
+        // On its way to the instrument at that place. at: when it was pressed. Also the end of what
+        // is held when the keyboard goes to another instrument or is unplugged
+        virtual void key(int place, const uint8_t msg[3], int64_t at) = 0;
+        virtual void order(knobs::Target what, int place) = 0;  // by a knob or pad: one for loops
+        virtual void panic() = 0;                               // all notes off
     };
 
     // A setting of a unit. They need a lot of room, so whoever owns the Conductor finds it. That is
@@ -185,8 +197,22 @@ public:
 
     // The keyboard
     void keyboard(const band::Keyboard &k, int64_t now);  // plugged in, unplugged or another one
-    void key(const uint8_t *msg, size_t len, int64_t now);
+    void key(const uint8_t *msg, size_t len, int64_t now) { key(msg, len, now, now); }
+    void key(const uint8_t *msg, size_t len, int64_t now, int64_t at);  // at: when it was pressed
     void let_go(int64_t now);  // it went silent or was unplugged: nothing is held any more
+
+    // The loops
+    void listen(Ear *ear) { ear_ = ear; }
+    // What they play on an instrument, if it still is at that place. It leaves with send_loops(), so
+    // that the notes of a chord go together
+    void loop(int place, const uint8_t id[6], const uint8_t msg[3], int64_t now);
+    void send_loops(int64_t now);
+    bool who(int place, uint8_t id[6]) const;  // false if nobody of the band is there
+    void start_clock(int64_t beat_0)
+    {
+        clock_.start(beat_0);
+        news_++;
+    }
 
     // From the page
     Result choose(int place, int64_t now);
@@ -299,7 +325,9 @@ private:
         int64_t answered;  // when it was last told that we count it as away
         band::Numbers numbers;
         band::Arrivals arrivals;
-        band::KeySender keys;
+        band::KeySender keys;  // of the player and of the loops
+        Hands loop;            // what the loops hold
+        bool looped;           // they have something in keys that was not tried yet
         int64_t keys_at;  // when the MIDI that is under way was made
         int64_t sure_at;  // it has them all since then
         bool given;       // the next MIDI, or the one under way, gives back what is held
@@ -411,6 +439,8 @@ private:
     }
     void heard(Unit &u, int64_t now);
     void missed_some(Unit &u, int64_t now);
+    void give_back(Unit &u, int64_t now, int64_t before);  // what is held, see Hands::give()
+    void lift(int64_t now);         // the player lets go of everything
     void give_keyboard(int place);  // the hands are empty there until a key is pressed
     void landed(Unit &u, uint8_t type, bool arrived, int64_t now);
     void pump(Unit &u, int64_t now);
@@ -424,6 +454,7 @@ private:
 
     Radio &radio_;
     Rows &rows_;
+    Ear *ear_ = nullptr;
     Unit unit_[kPlaces];
     Found found_[kMostFound];
     Removed removed_[kMostRemoved] = {};

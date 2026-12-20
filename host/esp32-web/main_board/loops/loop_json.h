@@ -30,10 +30,13 @@ struct View {
         uint32_t changed;  // another number whenever the page has to ask for the pattern again
         int64_t origin;    // the tick of the band at which the loop started
         int32_t early;
+        bool ready = true;  // false while what is kept of it is still to be read
+        bool there = true;  // somebody to play it
     };
     Track track[band::kTracks];
     bool first_key, stay;
     uint8_t count_in, new_bars;
+    bool kept = true;  // over a restart
 };
 
 void look(const band::Looper &l, uint64_t now, View &v);
@@ -48,9 +51,11 @@ size_t pattern(const band::Looper &l, int track, int slot, uint8_t *out, size_t 
 // What the page asks for. Null, or what is wrong in words
 const char *change(band::Looper &l, band::Looper::Host &host, const cJSON *body, uint64_t now);
 
-// Events to take out and to put in, all of them or none: track (1), slot (1), how many (2), then
-// for each one flags (1: takes one out, 2: puts one in) and both events (8 and 8).
-constexpr size_t kEditHead = 4, kEditSize = 1 + 2 * band::kEventSize;
+// Events to take out and to put in, all of them or none: track (1), slot (1), how many (2), the
+// number the loop had when they were made (4), the id of the instrument (6, not looked at here),
+// 1 if the last edit goes on, as while a key is held down (1), a 0, then for each one flags
+// (1: takes one out, 2: puts one in) and both events (8 and 8).
+constexpr size_t kEditHead = 16, kEditUnit = 8, kEditSize = 1 + 2 * band::kEventSize;
 constexpr size_t kMostEditBytes = kEditHead + band::kMostEdits * kEditSize;
 const char *edit(band::Looper &l, const uint8_t *data, size_t size);
 

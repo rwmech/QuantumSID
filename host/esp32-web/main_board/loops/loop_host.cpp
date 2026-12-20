@@ -93,6 +93,7 @@ int main()
         in >> what >> p.now;
         p.out.clear();
         const char *wrong = nullptr;
+        uint32_t changed = 0;  // of the loop after a change, for the page
         if (what == 'T') {
             p.looper.tick(p.now, p);
         } else if (what == 'R') {
@@ -119,6 +120,10 @@ int main()
             std::getline(in, json);
             cJSON *const body = cJSON_Parse(json.c_str());
             wrong = loop_json::change(p.looper, p, body, p.now);
+            const cJSON *const track = cJSON_GetObjectItemCaseSensitive(body, "track");
+            if (!wrong && cJSON_IsNumber(track) && band::Looper::valid(track->valueint)) {
+                changed = p.looper.changed(track->valueint, p.looper.slot(track->valueint));
+            }
             cJSON_Delete(body);
         } else if (what == 'E') {
             std::string hex;
@@ -128,6 +133,9 @@ int main()
                 data[i] = static_cast<uint8_t>(digit(hex[2 * i]) << 4 | digit(hex[2 * i + 1]));
             }
             wrong = loop_json::edit(p.looper, data.data(), data.size());
+            if (!wrong) {
+                changed = p.looper.changed(data[0], data[1]);
+            }
         } else if (what == 'P') {
             int track = 0, slot = 0;
             in >> track >> slot;
@@ -149,7 +157,7 @@ int main()
             p.out = j.take();
         }
         // What was sent because of a request comes before its answer
-        std::cout << (what == 'C' || what == 'E' ? p.out + "\t" + (wrong ? wrong : "") : p.out) << std::endl;
+        std::cout << (what == 'C' || what == 'E' ? p.out + "\t" + (wrong ? wrong : "") + "\t" + std::to_string(changed) : p.out) << std::endl;
     }
     return 0;
 }

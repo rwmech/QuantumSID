@@ -22,11 +22,14 @@ struct TargetInfo {
     const char *name;  // in requests
     bool press;
     bool unit;
+    bool maybe = false;  // a unit, or the one that has the keyboard
 };
 constexpr TargetInfo kTargets[] = {
     {"unit", true, true},   {"nextunit", true, false}, {"previousunit", true, false}, {"setting", false, true},
     {"tune", true, true},   {"tunestop", true, true},  {"tempo", false, false},       {"tap", true, false},
     {"run", true, false},   {"stop", true, false},
+    {"looprecord", true, false, true}, {"loopstop", true, false, true}, {"loopmute", true, false, true},
+    {"looptake", true, false, true},   {"loopundo", true, false, true},
 };
 static_assert(sizeof kTargets / sizeof kTargets[0] == static_cast<size_t>(Target::Count), "one row for each target");
 
@@ -47,6 +50,7 @@ mapping::Map as_map(const Knob &k, int low, int high)
 
 const char *name_of(Target t) { return t < Target::Count ? info(t).name : ""; }
 bool has_unit(Target t) { return info(t).unit; }
+bool takes_unit(Target t) { return info(t).unit || info(t).maybe; }
 bool is_press(Target t) { return info(t).press; }
 
 bool from_name(const char *name, Target &t)
@@ -98,9 +102,9 @@ bool clean(Knob &k)
         k.mode >= Mode::Count || k.number > 127 || k.channel > 16) {
         return false;
     }
-    if (!has_unit(k.target)) {
+    if (!takes_unit(k.target)) {
         memset(k.unit, 0, sizeof k.unit);
-    } else if (std::all_of(k.unit, k.unit + sizeof k.unit, [](uint8_t b) { return b == 0; })) {
+    } else if (has_unit(k.target) && std::all_of(k.unit, k.unit + sizeof k.unit, [](uint8_t b) { return b == 0; })) {
         return false;
     }
     if (k.target == Target::Setting && k.setting == 0) {

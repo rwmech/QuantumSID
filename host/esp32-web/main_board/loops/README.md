@@ -1,6 +1,6 @@
 # Loops on the main board
 
-The looper itself is `common/band_looper.h`, with its rules in the head of that file and in [common/README.md](../../../../common/README.md). Here is what stands between it and the page. It is not joined to the firmware yet: the page runs on a PC, against the real looper.
+The looper itself is `common/band_looper.h`, with its rules in the head of that file and in [common/README.md](../../../../common/README.md). Here is what stands between it and the page. In the firmware `../looping.cpp` holds the looper and uses these files. On a PC the page runs against the real looper too.
 
 | File | What it does |
 |---|---|
@@ -27,5 +27,10 @@ python main_board/tools/mock_loops.py --demo
 - The page changes its copy of a loop at once and sends the same change. Edits, undo and all that changes notes go one after the other, so that an undo never overtakes the edit it is for. If the board refuses, because somebody else was faster, the page says so and takes the loop of the board.
 - An edit names the notes it takes out by all they have, not by their place in the list. So an old page can not change the wrong one.
 - `changed` in the state is another number whenever the notes are, and it starts again when the board does. The page forgets its copies when the connection was lost.
-- Until the looper is in the firmware, `PATCHES` in `mock_loops.py` is what has to go into `index.html` and `main.js`. The mock stops with a message if one of the places is not there any more.
+- Every edit and every command that changes notes names the instrument and the `changed` it was made on. One that is meant for another instrument, or for notes that changed meanwhile, is refused. So a second page that chooses another instrument cannot move an edit into the wrong loop.
+- The board answers an edit with its new `changed`. The page then fetches nothing, and otherwise at most 4 times a second.
+- Record, mute, solo and take over say on or off, never toggle. A second press does nothing until the board has answered.
+- A request has 5 seconds. One that never answers then counts as failed, and the loop is fetched again.
+- A key of the computer that is held down is one step for undo, however often it repeats.
+- More than 256 notes are moved up or down only all together, by the board.
 - A key typed on the computer writes a note and does not play it.

@@ -2,7 +2,8 @@
 # mock_loops.py
 # Description: the page of the main board on this PC with the looper in it. The band is the made-up
 #              one of mock_main.py, the looper and its clock are the real ones, compiled for the PC
-# Status: complete for loops. Goes into mock_main.py once the looper is in the firmware
+# Status: complete for loops. The firmware has them too, in main_board/looping.cpp. That part, which
+#         gives the keyboard to the instrument that records, is not in here
 # Required: Python 3.7 or later, mock_main.py, main_board/loops/run.py with a g++ and cJSON
 #
 #   python main_board/tools/mock_loops.py   then open http://localhost:8082/#loops
@@ -15,8 +16,8 @@
 #   /__key?2,60,100,30           a key of the instrument at place 2, pressed 30 ms ago. Velocity 0 lets go
 #   /__played                    what the looper has sent to the instruments since: time, place, 3 bytes
 #
-# mock_main.py and the files of the page belong to the live page and are not changed. What this
-# file puts into them while it serves is what has to go into them later, see HTML and SCRIPT.
+# mock_main.py is not changed. What this file would put into the page while it serves is in
+# PATCHES, empty since the page has the looper itself.
 #
 # Copyright (C) 2026 Robert Mech
 # SPDX-License-Identifier: GPL-3.0-or-later
@@ -50,15 +51,11 @@ with open(os.path.join(HERE, "mock_main.py"), encoding="utf-8") as f:
     exec(compile(f.read().split("\nthreading.Thread(target=band.run")[0], "mock_main.py", "exec"), globals())
 
 # (in which file, text that is there once, what comes in its place)
-PATCHES = [
-    ("index.html", '<link rel="stylesheet" href="/main.css">\n', '<link rel="stylesheet" href="/main.css">\n<link rel="stylesheet" href="/loops.css">\n'),
-    ("index.html", '    <a href="#knobs" id="tab-key-knobs">', '    <a href="#loops"><svg aria-hidden="true"><use href="#i-repeat"/></svg>Looper</a>\n    <a href="#knobs" id="tab-key-knobs">'),
-    ("index.html", "<!-- Knobs ---", '<section id="loops-screen" class="screen" aria-label="Looper" hidden></section>\n\n<!-- Knobs ---'),
-    ("index.html", '<script src="/main.js"></script>\n', '<script src="/loops_look.js"></script>\n<script src="/loops.js"></script>\n<script src="/main.js"></script>\n'),
-    ("main.js", "const SCREENS = ['live', 'knobs', 'settings'];", "const SCREENS = ['live', 'loops', 'knobs', 'settings'];"),
-    ("main.js", "  showClock();\n  showUnits();\n", "  showClock();\n  showUnits();\n  showLoops();\n"),
-    ("main.js", "  buildLight();\n  setInterval", "  buildLight();\n  buildLoops();\n  setInterval"),
-]
+PATCHES = []
+
+# What a pad can do with loops, as main_board/knobs.h has it
+TARGETS += [dict(name=n, kind="press", unit=False, adds=False, low=0, high=0)  # noqa: F821, from mock_main.py
+            for n in ("looprecord", "loopstop", "loopmute", "looptake", "loopundo")]
 
 
 class Engine:
@@ -93,9 +90,10 @@ class Engine:
         self.take(self.ask(what, *more))
 
     def request(self, what, data):
-        sent, wrong = self.ask(what, data).split("\t")
+        """What is wrong, or None, and the number the loop has now."""
+        sent, wrong, changed = self.ask(what, data).split("\t")
         self.take(sent)
-        return wrong or None
+        return wrong or None, int(changed)
 
 
 class LoopBand(Band):  # noqa: F821, it comes from mock_main.py
@@ -175,11 +173,11 @@ class LoopHandler(Handler):  # noqa: F821
             return self.reply(403, dict(error="This request did not come from the page"))
         with band.lock:
             if self.path == "/api/loop":
-                problem = engine.request("E", data.hex())
+                problem, changed = engine.request("E", data.hex())
             else:
-                problem = engine.request("C", json.dumps(json.loads(data.decode())))
+                problem, changed = engine.request("C", json.dumps(json.loads(data.decode())))
             band.tell()
-        return self.reply(400, dict(error=problem)) if problem else self.reply(200, {})
+        return self.reply(400, dict(error=problem)) if problem else self.reply(200, dict(changed=changed))
 
     def work(self, what, query):
         if what == "key":
@@ -197,10 +195,15 @@ def event(at, length, key, velocity, column=0, kind=0):
 
 
 def put(track, bars, events):
-    assert not engine.request("C", json.dumps(dict(do="length", track=track, bars=bars)))
+    """As the page does it, see loop_json.h: each change names the number the loop had."""
+    changed = json.loads(engine.ask("S"))["loops"]["tracks"][track]["changed"]
+    wrong, changed = engine.request("C", json.dumps(dict(do="length", track=track, bars=bars, changed=changed)))
+    assert not wrong, wrong
     for i in range(0, len(events), 256):
         part = events[i:i + 256]
-        assert not engine.request("E", (bytes([track, 0]) + struct.pack("<H", len(part)) + b"".join(b"\2" + bytes(8) + e for e in part)).hex())
+        head = bytes([track, 0]) + struct.pack("<HI", len(part), changed) + bytes(8)
+        wrong, changed = engine.request("E", (head + b"".join(b"\2" + bytes(8) + e for e in part)).hex())
+        assert not wrong, wrong
 
 
 def demo():
@@ -226,6 +229,7 @@ def demo():
         engine.request("C", json.dumps(dict(do="play", track=track)))
     engine.tell("R", engine.now() - 2500000)
     engine.request("C", json.dumps(dict(do="take", track=2, on=True)))
+    engine.request("C", json.dumps(dict(do="mute", track=1, on=False)))
 
 
 engine = Engine()

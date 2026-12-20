@@ -55,23 +55,6 @@ void id_text(const uint8_t id[6], char (&to)[13])
     snprintf(to, sizeof to, "%02X%02X%02X%02X%02X%02X", id[0], id[1], id[2], id[3], id[4], id[5]);
 }
 
-bool id_from(const char *s, uint8_t id[6])
-{
-    if (strlen(s) != 12) {
-        return false;
-    }
-    memset(id, 0, 6);
-    for (int i = 0; i < 12; i++) {
-        const char c = s[i];
-        const int digit = c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
-        if (digit < 0) {
-            return false;
-        }
-        id[i / 2] = static_cast<uint8_t>(id[i / 2] << 4 | digit);
-    }
-    return true;
-}
-
 // The four characters that tell two of a kind apart: those of its own network, or of its id
 std::string mark_of(const uint8_t id[6], const char *name, size_t size)
 {
@@ -184,7 +167,8 @@ bool what_from(const cJSON *body, Knob &k)
         return false;
     }
     int setting = 0;
-    if (knobs::has_unit(k.target) && !id_from(text(body, "unit"), k.unit)) {
+    const bool named = knobs::has_unit(k.target) || (knobs::takes_unit(k.target) && *text(body, "unit"));
+    if (named && !id_from(text(body, "unit"), k.unit)) {
         return false;
     }
     if (k.target == knobs::Target::Setting && !whole(body, "sound", 1, UINT16_MAX, setting)) {
@@ -199,8 +183,9 @@ bool what_from(const cJSON *body, Knob &k)
 
 void what_to(Json &j, const Knob &k)
 {
+    static constexpr uint8_t kNone[6] = {};
     char hex[13] = "";
-    if (knobs::has_unit(k.target)) {
+    if (knobs::takes_unit(k.target) && memcmp(k.unit, kNone, sizeof kNone) != 0) {
         id_text(k.unit, hex);
     }
     j.str("target", knobs::name_of(k.target)).str("unit", hex).num("sound", k.setting).str("name", k.name);
@@ -225,6 +210,23 @@ bool knob_from(const cJSON *map, Knob &k)
 }
 
 }  // namespace
+
+bool id_from(const char *s, uint8_t id[6])
+{
+    if (strlen(s) != 12) {
+        return false;
+    }
+    memset(id, 0, 6);
+    for (int i = 0; i < 12; i++) {
+        const char c = s[i];
+        const int digit = c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+        if (digit < 0) {
+            return false;
+        }
+        id[i / 2] = static_cast<uint8_t>(id[i / 2] << 4 | digit);
+    }
+    return true;
+}
 
 bool Book::follow(knobs::Knobs &k, int64_t now)
 {
@@ -486,7 +488,8 @@ const char *change_knobs(Conductor &c, Book &book, const cJSON *body, int page, 
         if (!what_from(body, k) || !knobs::clean(k)) {
             return kNonsense;
         }
-        if (knobs::has_unit(k.target) && !c.knows(k.unit)) {
+        static constexpr uint8_t kNone[6] = {};
+        if (knobs::takes_unit(k.target) && memcmp(k.unit, kNone, sizeof kNone) != 0 && !c.knows(k.unit)) {
             return words(Conductor::Result::NoUnit);
         }
         list.learn(k);

@@ -102,7 +102,8 @@ class Part {
   // Up to `late` it catches up: a note that comes late keeps its length
   void set_tick(int64_t tick, int64_t late = INT64_MIN);
   int64_t horizon(const BarClock &clock, uint64_t now) const;  // the tick up to which it is time to send
-  // The same clock, but what it should have played since that tick comes now
+  // The same clock, but what it should have played since that tick comes now. Not the notes that
+  // are a sixteenth late or more: several of them would come as one
   void go_back(int64_t tick);
   int64_t tick() const { return done_; }  // everything before it has been sent
   void edited() { lately_.edited = done_; }  // notes have moved: one that was just heard is not played again
@@ -163,6 +164,7 @@ class Part {
     uint8_t next = 0;
     int64_t edited = INT64_MIN;
     int64_t late = INT64_MIN;  // up to here it catches up
+    bool skips = false;        // and leaves out what is too late
   } lately_;
   Note note_[kSounding] = {};
 };
@@ -270,10 +272,12 @@ class Looper {
   void silence(uint64_t now, Host &host);  // all tracks
 
   // Editing, each can be taken back ----------------------------------------------------
+  // more: the last edit or transpose() of this loop goes on, as while a key is held down. If
+  // nothing else has changed the loop since, all of them together are one step to take back
   // All of it or nothing. False: an event is not there any more, or there is no room
-  bool edit(int track, int slot, const Edit *list, int count);
+  bool edit(int track, int slot, const Edit *list, int count, bool more = false);
   int quantise(int track, int slot, uint32_t step);
-  int transpose(int track, int slot, int by);
+  int transpose(int track, int slot, int by, bool more = false);
   bool set_length(int track, int slot, int bars);
   bool twice(int track, int slot);
   int copy_bars(int track, int slot, int from, int to, int bars);
@@ -284,6 +288,10 @@ class Looper {
   int redos(int track) const;
   void keep(int track, int slot);  // as it is now, for undo. Before a change from outside
   void forget_past();
+  // For another instrument: everything on that track stops, it is empty and as it was at the start,
+  // and nothing of it can be taken back. Then put() for each pattern there is
+  void empty(int track, uint64_t now, Host &host);
+  void put(int track, int slot, const Pattern &p);
 
   // What is there. With a track or slot that does not exist it is that of the first --------
   State state(int track, uint64_t now) const;
@@ -296,6 +304,7 @@ class Looper {
   const Pattern &pattern(int track, int slot) const { return store_.pattern[real(track)][valid(0, slot) ? slot : 0]; }
   uint32_t changed(int track, int slot) const { return changed_[real(track)][valid(0, slot) ? slot : 0]; }  // another number each time
   int64_t ticks_of(int track, int slot) const;  // how long a pattern is
+  uint32_t changes(int track) const;  // the same for all patterns of a track together
   // The tick from which a change of this track can still be heard in full
   int64_t next_bar(int track, uint64_t now) const;
   static bool valid(int track, int slot = 0) {
@@ -340,6 +349,7 @@ class Looper {
   Finger &new_finger(int track);
   void change(int track, int slot) { changed_[track][slot]++; }
   void moved(int track, int slot);  // the same, and notes have another time
+  void keep_once(int track, int slot, bool more);  // keep(), but not if the last edit goes on
   bool step(int track, bool forward);
   int find_past(int track, bool undone) const;
   int count_past(int track, bool undone) const;
@@ -351,6 +361,10 @@ class Looper {
   Past past_[LoopStore::kPast];
   uint32_t order_ = 0;
   uint32_t changed_[kTracks][kSlots] = {};
+  struct Edited {  // the last edit of a track, and changed() after it
+    int slot = -1;
+    uint32_t changed = 0;
+  } edited_[kTracks];
 };
 
 }  // namespace band

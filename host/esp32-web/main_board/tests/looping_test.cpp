@@ -1,0 +1,1035 @@
+/*
+ * looping_test.cpp
+ * Description: the loops in the band: the real conductor, the real looper and the code of a real
+ *              unit, over a radio that loses, repeats and delays. And how loops are kept
+ * Status: complete for loops
+ * Required: both.h, looping.h, tests/test.h from the top of the repo
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include <stdio.h>
+
+#include <map>
+#include <set>
+
+#include "both.h"
+#include "looping.h"
+#include "qsid_crc.h"
+
+using namespace both;
+using knobs::Target;
+
+namespace {
+
+constexpr int64_t kBar = 2000000;  // four beats at 120
+
+struct Gates {
+    bool band = false, loops = false;
+    struct Band : Looping::Gate {
+        explicit Band(Gates &g) : all(g) {}
+        void take() override { CHECK(!all.band), all.band = true; }
+        void give(bool) override { all.band = false; }
+        Gates &all;
+    } of_band{*this};
+    struct Loops : Looping::Gate {
+        explicit Loops(Gates &g) : all(g) {}
+        void take() override { CHECK(!all.band && !all.loops), all.loops = true; }  // never the other way round
+        void give(bool) override { all.loops = false; }
+        Gates &all;
+    } of_loops{*this};
+};
+
+struct Disk : Looping::Files {
+    explicit Disk(Gates &g) : gates(&g) {}
+    Gates *gates;
+    std::map<Bytes, Bytes> file;
+    std::set<Bytes> later;  // files that are not there yet, while the others are
+    bool ready = true, broken = false;
+    int writes = 0;
+    Is read(const uint8_t id[6], uint8_t *to, size_t room, size_t &size) override
+    {
+        CHECK(!gates->band && !gates->loops);  // it takes long, and a note must not wait for it
+        const auto f = file.find(Bytes(id, id + 6));
+        const bool wait = !ready || later.count(Bytes(id, id + 6));
+        if (wait || broken || f == file.end() || f->second.size() > room) {
+            return wait ? Is::NotYet : broken ? Is::Broken : Is::None;
+        }
+        size = f->second.size();
+        std::copy(f->second.begin(), f->second.end(), to);
+        return Is::There;
+    }
+    bool write(const uint8_t id[6], const uint8_t *data, size_t size) override
+    {
+        CHECK(!gates->band && !gates->loops);
+        writes++;
+        if (!broken) {
+            file[Bytes(id, id + 6)] = Bytes(data, data + size);
+        }
+        return !broken;
+    }
+};
+
+std::string hex(const uint8_t id[6])
+{
+    char text[13];
+    snprintf(text, sizeof text, "%02X%02X%02X%02X%02X%02X", id[0], id[1], id[2], id[3], id[4], id[5]);
+    return text;
+}
+
+struct Stage : Both {
+    Gates gates;
+    Disk disk{gates};
+    std::unique_ptr<Looping::Room> room;
+    std::unique_ptr<Inbox> inbox;
+    std::unique_ptr<Looping> loops;
+    int64_t due = 0, keep_at = 0;
+    bool woken = false;
+
+    explicit Stage(bool two = false) : Both(two)
+    {
+        begin();
+        each = [this] { step(); };
+    }
+    void begin()
+    {
+        loops.reset();
+        room.reset(new Looping::Room());
+        inbox.reset(new Inbox());
+        main->listen(inbox.get());
+        loops.reset(new Looping(*room, *main, *inbox, gates.of_loops, gates.of_band));
+        due = 0;
+    }
+    // As the task of the loops and the one that has time do it
+    void step()
+    {
+        if (woken || now >= due) {
+            woken = false;
+            due = loops->run(now);
+        }
+        if (now >= keep_at) {
+            keep_at = now + 100000;
+            loops->keep(disk, now);
+        }
+    }
+    void key(uint8_t status, uint8_t d1, uint8_t d2)
+    {
+        play(status, d1, d2);
+        woken = true;
+    }
+    void tap(uint8_t note, int ms, uint8_t velocity = 100)
+    {
+        key(0x90, note, velocity);
+        pass(ms);
+        key(0x80, note, 0);
+    }
+    // To that time in the bars of the band
+    void until(double bar) { pass(static_cast<int>((zero + static_cast<int64_t>(bar * kBar) - now + 999) / 1000)); }
+    int64_t zero = 0;  // when bar 0 is
+    void begun(int first = 0)  // the bar the clock starts with, and a recording after the count-in
+    {
+        const band::Beat b = main->clock().message(now, 0);
+        CHECK(b.running && b.number == 0);
+        zero = static_cast<int64_t>(b.clock) - first * kBar;
+    }
+
+    // As the page does it, see loops.js
+    uint32_t changed = 0;
+    const char *ask(const std::string &what, const Unit *u = nullptr, int track = 0, const std::string &more = "")
+    {
+        const uint32_t as_of = track >= 0 && track < band::kTracks ? shown(track).changed : 0;
+        const std::string text = "{\"do\":\"" + what + "\",\"track\":" + std::to_string(track) + ",\"unit\":\"" + hex(u ? u->id : unit.id) +
+                                 "\",\"changed\":" + std::to_string(as_of) + more + "}";
+        cJSON *const body = cJSON_Parse(text.c_str());
+        CHECK(body != nullptr);
+        const char *const wrong = loops->change(body, now, changed);
+        cJSON_Delete(body);
+        woken = true;
+        return wrong;
+    }
+    const char *set(const std::string &options)
+    {
+        cJSON *const body = cJSON_Parse(("{\"do\":\"options\"," + options + "}").c_str());
+        const char *const wrong = loops->change(body, now, changed);
+        cJSON_Delete(body);
+        return wrong;
+    }
+    const char *edit(const Unit &u, int track, const band::Edit &e, uint32_t as_of)
+    {
+        uint8_t raw[loop_json::kEditHead + loop_json::kEditSize] = {static_cast<uint8_t>(track), 0, 1, 0};
+        for (int i = 0; i < 4; i++) {
+            raw[4 + i] = static_cast<uint8_t>(as_of >> (8 * i));
+        }
+        memcpy(raw + loop_json::kEditUnit, u.id, 6);
+        raw[loop_json::kEditHead] = static_cast<uint8_t>(e.takes | e.puts << 1);
+        band::put_event(e.out, raw + loop_json::kEditHead + 1);
+        band::put_event(e.in, raw + loop_json::kEditHead + 9);
+        woken = true;
+        return loops->edit(raw, sizeof raw, now, changed);
+    }
+    loop_json::View seen;
+    const loop_json::View::Track &shown(int track = 0)
+    {
+        loops->look(seen, now);
+        return seen.track[track];
+    }
+    const char *is(int track = 0)
+    {
+        static const char *const kStates[] = {"empty", "stopped", "waiting", "playing", "armed", "recording", "over", "taken"};
+        return kStates[static_cast<int>(shown(track).state)];
+    }
+    std::vector<band::Event> notes(int track = 0)
+    {
+        static uint8_t raw[loop_json::kMostBytes];
+        const size_t size = loops->pattern(track, 0, raw, sizeof raw);
+        std::vector<band::Event> all;
+        for (size_t i = loop_json::kHead; i < size; i += band::kEventSize) {
+            band::Event e;
+            CHECK(band::get_event(raw + i, e));
+            all.push_back(e);
+        }
+        return all;
+    }
+    band::Event first(int track = 0)
+    {
+        const std::vector<band::Event> all = notes(track);
+        return all.empty() ? band::Event() : all[0];
+    }
+    void restart()  // the main board
+    {
+        Conductor::Kept kept;
+        Conductor::More more;
+        main->keep(kept, more);
+        loops.reset();
+        main_starts(static_cast<uint32_t>(now), &kept, more);
+        begin();
+    }
+};
+
+int starts(const Unit &u, uint8_t note)
+{
+    return static_cast<int>(std::count_if(u.all.begin(), u.all.end(), [&](const Bytes &m) { return (m[0] & 0xf0) == 0x90 && m[1] == note && m[2]; }));
+}
+#define SAME(text, wanted) CHECK(strcmp(text, wanted) == 0)
+#define SAYS(text, part) CHECK((text) && strstr(text, part))
+
+// A held note of four bars on that unit, which plays from now on
+void pad(Stage &s, const Unit &u, int track, uint8_t note)
+{
+    CHECK(!s.ask("length", &u, track, ",\"bars\":4"));
+    const band::Edit e = {false, true, {}, band::make_note(0, 4 * 3840, note, 90)};
+    CHECK(!s.edit(u, track, e, s.shown(track).changed));
+    CHECK(!s.ask("play", &u, track));
+}
+
+void run_clock(Stage &s)
+{
+    s.main->clock().run(s.now);
+    s.woken = true;
+    s.begun();
+}
+
+}  // namespace
+
+// Choose the SID, press Record, play four bars, it loops. Play over it, take that back, change a
+// note on the page, mute it, play it yourself, stop it
+TEST(somebody_plays_with_a_loop)
+{
+    Stage s;
+    if (!s.join()) {
+        return;
+    }
+    SAME(s.is(), "empty");
+    CHECK(!s.set("\"newBars\":4"));
+    CHECK(!s.ask("record", nullptr, 0, ",\"on\":true"));
+    SAME(s.is(), "armed");
+    s.begun(1);
+    s.until(1);  // counted in
+    s.pass(2);
+    SAME(s.is(), "recording");
+    for (int i = 0; i < 16; i++) {
+        s.until(1 + i / 4.0 + 0.001);
+        s.tap(static_cast<uint8_t>(60 + i), 100);
+    }
+    s.until(4.99);
+    CHECK_EQ(s.unit.started, 16);
+    CHECK_EQ(s.notes().size(), 16u);
+    s.unit.all.clear();
+    for (int i = 0; i < 16; i++) {  // and now by itself, the same at the same time
+        s.until(5 + i / 4.0);
+        s.pass(5);  // at once, not with the next tick of the band
+        CHECK(s.unit.down[0][60 + i]);
+        CHECK_EQ(s.unit.sounds(), 1);
+        s.pass(150);
+        CHECK_EQ(s.unit.sounds(), 0);
+    }
+    SAME(s.is(), "over");
+    s.until(9.5);
+    s.tap(40, 100);  // over what is there
+    s.until(12.9);
+    CHECK_EQ(s.notes().size(), 17u);
+    CHECK(!s.ask("record", nullptr, 0, ",\"on\":false"));
+    s.until(13.55);
+    CHECK_EQ(starts(s.unit, 40), 2);
+    CHECK(!s.ask("undo"));
+    CHECK_EQ(s.notes().size(), 16u);
+    // A note of the page: an octave higher
+    band::Edit e = {true, true, s.first(), s.first()};
+    e.in.a = 84;
+    CHECK(!s.edit(s.unit, 0, e, s.changed));
+    s.until(16.9);
+    s.unit.all.clear();
+    s.until(18);
+    CHECK_EQ(starts(s.unit, 60), 0);
+    CHECK_EQ(starts(s.unit, 84), 1);
+    CHECK_EQ(starts(s.unit, 40), 0);
+    CHECK(!s.ask("mute", nullptr, 0, ",\"on\":true"));
+    s.pass(5);
+    s.unit.all.clear();
+    s.until(19);
+    CHECK_EQ(s.unit.sounds(), 0);
+    CHECK(s.unit.all.empty());
+    CHECK(!s.ask("mute", nullptr, 0, ",\"on\":false"));
+    s.until(19.9);
+    CHECK(!s.unit.all.empty());
+    CHECK(!s.ask("take", nullptr, 0, ",\"on\":true"));
+    SAME(s.is(), "taken");
+    s.pass(5);
+    s.unit.all.clear();
+    s.tap(90, 50);
+    s.until(21);
+    CHECK_EQ(s.unit.all.size(), 2u);  // only what he plays
+    CHECK(!s.ask("take", nullptr, 0, ",\"on\":false"));
+    s.until(22.5);
+    CHECK(s.unit.all.size() > 5u);
+    CHECK(!s.ask("stop"));
+    s.until(23.1);
+    s.unit.all.clear();
+    s.until(26);
+    CHECK(s.unit.all.empty());
+    SAME(s.is(), "stopped");
+    CHECK_EQ(s.unit.sounds(), 0);
+}
+
+// The first key is beat 1, and starts the clock. It was pressed before the task of the loops heard
+// of it, and that does not show
+TEST(the_first_key_starts_the_band)
+{
+    Stage s;
+    if (!s.join()) {
+        return;
+    }
+    CHECK(!s.set("\"firstKey\":true,\"newBars\":1"));
+    CHECK(!s.ask("record", nullptr, 0, ",\"on\":true"));
+    s.pass(3000);
+    SAME(s.is(), "armed");
+    CHECK(!s.main->clock().running());
+    const uint8_t down[3] = {0x95, 60, 100}, up[3] = {0x85, 60, 0};
+    const int64_t pressed = s.now;
+    s.main->key(down, 3, s.now, pressed);
+    s.due = s.now + 7000;  // the task of the loops is late
+    s.pass(100);
+    s.main->key(up, 3, s.now, s.now);
+    s.woken = true;
+    s.pass(2);
+    s.begun();
+    CHECK_EQ(s.zero, pressed);
+    s.until(1.02);
+    CHECK_EQ(s.notes().size(), 1u);
+    CHECK_EQ(s.first().at, 0);
+    CHECK(s.unit.down[5][60]);  // on the channel it was played on
+    CHECK_EQ(s.unit.sounds(), 1);
+    s.until(1.2);
+    CHECK_EQ(s.unit.sounds(), 0);
+    CHECK_EQ(s.unit.started, 2);
+}
+
+// A finger and a loop on the same key, the same pedal and the same wheel
+TEST(what_one_holds_the_other_does_not_end)
+{
+    Stage s;
+    if (!s.join()) {
+        return;
+    }
+    const uint8_t *const id = s.unit.id;
+    const auto loop = [&](uint8_t a, uint8_t b, uint8_t c) {
+        const uint8_t msg[3] = {a, b, c};
+        s.main->loop(1, id, msg, s.now);
+        s.main->send_loops(s.now);
+        s.pass(20);
+    };
+    const auto finger = [&](uint8_t a, uint8_t b, uint8_t c) {
+        s.play(a, b, c);
+        s.pass(20);
+    };
+    loop(0x90, 60, 90);
+    finger(0x90, 60, 100);
+    CHECK_EQ(s.unit.started, 2);
+    loop(0x80, 60, 0);
+    CHECK(s.unit.down[0][60]);
+    finger(0x80, 60, 0);
+    CHECK_EQ(s.unit.sounds(), 0);
+    finger(0x90, 60, 100);
+    loop(0x90, 60, 90);
+    finger(0x80, 60, 0);
+    CHECK(s.unit.down[0][60]);
+    finger(0x90, 61, 100);
+    loop(0x80, 60, 0);
+    CHECK(!s.unit.down[0][60] && s.unit.down[0][61]);
+    finger(0x80, 61, 0);
+
+    finger(0xb0, 64, 127);
+    loop(0xb0, 64, 127);
+    finger(0xb0, 64, 0);
+    CHECK_EQ(s.unit.controller[0][64], 127);
+    loop(0xb0, 64, 0);
+    CHECK_EQ(s.unit.controller[0][64], 0);
+    loop(0xb0, 64, 127);
+    finger(0xb0, 64, 100);
+    loop(0xb0, 64, 0);
+    CHECK(s.unit.controller[0][64] >= 64);
+    finger(0xb0, 64, 0);
+    CHECK_EQ(s.unit.controller[0][64], 0);
+
+    loop(0xb0, 1, 33);
+    finger(0xb0, 1, 99);
+    CHECK_EQ(s.unit.controller[0][1], 99);
+    finger(0xb0, 1, 0);
+    CHECK_EQ(s.unit.controller[0][1], 33);
+    finger(0xb0, 1, 50);
+    loop(0xb0, 1, 0);
+    CHECK_EQ(s.unit.controller[0][1], 50);
+    loop(0xe0, 5, 70);
+    finger(0xe0, 0, 100);
+    finger(0xe0, 0, 64);
+    CHECK(s.unit.all.back() == (Bytes{0xe0, 5, 70}));
+    loop(0xd0, 44, 0);
+    finger(0xd0, 99, 0);
+    finger(0xd0, 0, 0);
+    CHECK_EQ(s.unit.all.back()[0], 0xd0);
+    CHECK_EQ(s.unit.all.back()[1], 44);
+    // Away from the keyboard: the finger lets go of everything, the loop does not
+    finger(0x90, 70, 100);
+    loop(0x90, 72, 90);
+    const int gones = s.unit.gones, rests = s.unit.rests;
+    s.main->let_go(s.now);
+    s.pass(50);
+    CHECK_EQ(s.unit.sounds(), 1);
+    CHECK(s.unit.down[0][72]);
+    CHECK_EQ(s.unit.controller[0][1], 0);
+    CHECK(s.unit.gones == gones && s.unit.rests == rests);
+    CHECK(!s.main->keys_held());
+    CHECK(s.main->playing(s.now));
+    s.main->panic(s.now);
+    s.pass(50);
+    CHECK_EQ(s.unit.sounds(), 0);
+}
+
+// The keyboard goes to the other instrument in the middle of a loop, with keys down
+TEST(a_loop_plays_on_when_another_is_chosen)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    CHECK(s.main->choose(1, s.now) == Result::Ok);
+    pad(s, s.unit, 0, 50);
+    run_clock(s);
+    s.until(0.5);
+    CHECK(s.unit.down[0][50]);
+    const int rests = s.unit.rests;
+    s.key(0x90, 60, 100);
+    s.key(0x90, 50, 100);  // the one the loop holds
+    s.key(0xb0, 64, 127);
+    s.pass(100);
+    CHECK_EQ(s.unit.sounds(), 2);
+    CHECK(s.main->choose(2, s.now) == Result::Ok);
+    s.woken = true;
+    s.pass(100);
+    CHECK_EQ(s.unit.sounds(), 1);
+    CHECK(s.unit.down[0][50]);
+    CHECK_EQ(s.unit.controller[0][64], 0);
+    s.key(0x80, 60, 0);
+    s.key(0x90, 64, 100);
+    s.pass(100);
+    CHECK_EQ(s.other.sounds(), 1);
+    CHECK_EQ(s.unit.sounds(), 1);
+    s.until(3.9);
+    CHECK_EQ(s.unit.rests, rests);
+    CHECK(s.unit.down[0][50]);
+    s.until(4.1);
+    CHECK_EQ(starts(s.unit, 50), 3);  // loop, finger, loop
+    s.main->clock().stop();
+    s.woken = true;
+    s.pass(50);
+    CHECK_EQ(s.unit.sounds(), 0);
+    CHECK_EQ(s.other.sounds(), 1);
+}
+
+// What is held when the keyboard goes elsewhere ends there in the recording too
+TEST(a_recording_ends_what_the_fingers_held)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    CHECK(!s.set("\"newBars\":2"));
+    CHECK(!s.ask("record", nullptr, 0, ",\"on\":true"));
+    s.begun(1);
+    s.until(1.25);
+    s.key(0x90, 60, 100);
+    s.key(0xb0, 64, 127);
+    s.until(1.5);
+    CHECK(s.main->choose(2, s.now) == Result::Ok);
+    s.woken = true;
+    s.until(2.9);
+    const std::vector<band::Event> is = s.notes();
+    CHECK_EQ(is.size(), 3u);
+    for (const band::Event &e : is) {
+        CHECK(e.at >= 950 && e.at < 2000);
+        CHECK(e.kind != band::EVENT_NOTE || (e.length > 900 && e.length < 1000));
+    }
+    CHECK_EQ(std::count_if(is.begin(), is.end(), [](const band::Event &e) { return e.kind == band::EVENT_CONTROL && e.b == 0; }), 1);
+}
+
+TEST(a_real_unit_that_drops_out_gets_its_loop_back)
+{
+    for (const bool off : {false, true}) {
+        for (const bool chosen : {true, false}) {
+            Stage s(true);
+            if (!s.join()) {
+                return;
+            }
+            CHECK(s.main->choose(chosen ? 1 : 2, s.now) == Result::Ok);
+            pad(s, s.unit, 0, 50);
+            run_clock(s);
+            s.until(0.3);
+            CHECK(s.unit.down[0][50]);
+            if (off) {
+                s.unit.on = false;
+            } else {
+                s.unit.deaf = true;
+            }
+            s.pass(600);
+            if (off) {
+                s.unit_starts(s.unit);
+                s.unit.on = true;
+            } else {
+                CHECK(!s.unit.down[0][50]);  // it has let go by itself
+                s.unit.deaf = false;
+            }
+            s.until(2.5);
+            CHECK(s.unit.down[0][50]);
+            CHECK_EQ(s.unit.sounds(), 1);
+            s.until(3.9);
+            CHECK(s.unit.down[0][50]);
+            CHECK(!s.ask("cut"));
+            s.pass(50);
+            CHECK_EQ(s.unit.sounds(), 0);
+        }
+    }
+}
+
+// Two loops and a player, over a radio that loses a fifth. At the end nothing sounds
+TEST(nothing_hangs_with_loops_over_a_bad_radio)
+{
+    for (int round = 0; round < 12; round++) {
+        Stage s(true);
+        if (!s.join()) {
+            return;
+        }
+        s.random = test::Random(static_cast<uint32_t>(round + 1));
+        run_clock(s);
+        for (int track = 0; track < 2; track++) {
+            const Unit &u = track ? s.other : s.unit;
+            for (int i = 0; i < 24; i++) {
+                const band::Edit e = {false, true, {}, band::make_note(s.random.below(3840), 60 + s.random.below(2000), static_cast<uint8_t>(48 + s.random.below(12)), 90)};
+                CHECK(!s.edit(u, track, e, s.shown(track).changed));
+            }
+            CHECK(!s.ask("play", &u, track));
+        }
+        bad_radio(s);
+        s.unit.started = s.other.started = 0;
+        bool down[128] = {};
+        for (int i = 0; i < 400; i++) {
+            const uint8_t note = static_cast<uint8_t>(48 + s.random.below(12));
+            down[note] = !down[note];
+            s.key(down[note] ? 0x90 : 0x80, note, down[note] ? 100 : 0);
+            if (s.random.below(20) == 0) {
+                s.key(0xb0, 64, s.random.below(2) ? 127 : 0);
+            }
+            if (s.random.below(40) == 0) {
+                s.main->choose(3 - s.main->chosen(), s.now);
+                memset(down, 0, sizeof down);
+            }
+            s.pass(5 + static_cast<int>(s.random.below(60)));
+        }
+        CHECK(s.unit.started > 100 && s.other.started > 100);
+        for (int track = 0; track < 2; track++) {
+            CHECK(!s.ask("stop", track ? &s.other : &s.unit, track));
+        }
+        for (int n = 0; n < 128; n++) {
+            if (down[n]) {
+                s.key(0x80, static_cast<uint8_t>(n), 0);
+            }
+        }
+        s.key(0xb0, 64, 0);
+        s.pass(3500);
+        CHECK_EQ(s.unit.sounds(), 0);
+        CHECK_EQ(s.other.sounds(), 0);
+        CHECK_EQ(s.unit.controller[0][64], 0);
+        CHECK_EQ(s.other.controller[0][64], 0);
+    }
+}
+
+// They go with the instrument, wherever it has its place, and not with the place
+TEST(loops_belong_to_the_instrument)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    pad(s, s.unit, 0, 50);
+    pad(s, s.other, 1, 70);
+    CHECK(!s.ask("sound", nullptr, 0, ",\"voices\":2,\"early\":-30"));
+    run_clock(s);
+    s.until(0.5);
+    CHECK(s.unit.down[0][50]);
+    CHECK(s.main->remove(1, s.now) == Result::Ok);  // a moment after the last change
+    s.woken = true;
+    s.pass(300);
+    CHECK(s.notes(0).empty());
+    CHECK_EQ(s.disk.file.count(Bytes(s.unit.id, s.unit.id + 6)), 1u);
+    CHECK(s.other.down[0][70]);  // the other one notices nothing
+    SAYS(s.ask("play", &s.unit, 0), "not at this place");
+    CHECK(s.main->remove(2, s.now) == Result::Ok);
+    s.woken = true;
+    s.pass(12000);
+    s.unit_starts(s.unit, true);
+    s.unit_starts(s.other, true);
+    s.pass(1500);
+    // Now they come the other way round
+    CHECK(s.main->add(s.other.id, s.now) == Result::Ok);
+    s.pass(1500);
+    CHECK(s.main->add(s.unit.id, s.now) == Result::Ok);
+    s.pass(2500);
+    uint8_t id[6];
+    CHECK(s.main->who(1, id) && memcmp(id, s.other.id, 6) == 0);
+    CHECK(s.main->who(2, id) && memcmp(id, s.unit.id, 6) == 0);
+    CHECK_EQ(s.notes(1).size(), 1u);
+    CHECK_EQ(s.first(1).a, 50);
+    CHECK_EQ(s.notes(0).size(), 1u);
+    CHECK_EQ(s.first(0).a, 70);
+    CHECK_EQ(s.shown(1).bars, 4);
+    CHECK_EQ(s.shown(1).voices, 2);
+    CHECK_EQ(s.shown(1).early, -30000);
+    CHECK_EQ(s.shown(1).undos, 0);
+    SAME(s.is(1), "stopped");
+    SAYS(s.ask("clear", &s.other, 1), "not at this place");  // a page that has not noticed
+    CHECK_EQ(s.notes(1).size(), 1u);
+    CHECK(!s.shown(2).there && s.shown(1).there);
+    s.unit.all.clear();
+    CHECK(!s.ask("play", &s.unit, 1));
+    s.pass(8500);
+    CHECK(starts(s.unit, 50) >= 1);
+}
+
+// One that comes to a place right after another has gone, faster than the storage
+TEST(one_comes_right_after_another_has_gone)
+{
+    Stage s(true);
+    s.pass(1500);
+    CHECK(s.main->add(s.unit.id, s.now) == Result::Ok);
+    s.pass(1500);
+    pad(s, s.unit, 0, 50);
+    s.keep_at = INT64_MAX;
+    CHECK(s.main->remove(1, s.now) == Result::Ok);
+    s.woken = true;
+    s.pass(1);
+    SAME(s.is(), "stopped");  // at once, while it is still being stored
+    CHECK(s.main->add(s.other.id, s.now) == Result::Ok);
+    uint8_t id[6];
+    CHECK(s.main->who(1, id) && memcmp(id, s.other.id, 6) == 0);
+    s.woken = true;
+    s.pass(1500);
+    CHECK(s.ask("record", &s.other, 0, ",\"on\":true") != nullptr);
+    s.keep_at = 0;
+    s.pass(1000);
+    CHECK(s.notes().empty());
+    CHECK(!s.ask("clear", &s.other, 0));
+    s.pass(15000);
+    const Bytes &f = s.disk.file[Bytes(s.unit.id, s.unit.id + 6)];
+    CHECK_EQ(f.size(), Looping::kFileHead + Looping::kPatternHead + band::kEventSize + Looping::kFileEnd);
+}
+
+TEST(loops_survive_a_restart)
+{
+    Stage s;
+    if (!s.join()) {
+        return;
+    }
+    CHECK(!s.set("\"firstKey\":true,\"newBars\":8,\"countIn\":2,\"stay\":false"));
+    s.pass(200);
+    const int writes = s.disk.writes;
+    pad(s, s.unit, 0, 50);
+    s.pass(1500);
+    CHECK_EQ(s.disk.writes, writes);  // not with every change
+    s.pass(1000);
+    CHECK_EQ(s.disk.writes, writes + 1);
+    s.pass(20000);
+    CHECK_EQ(s.disk.writes, writes + 1);  // and not again
+    s.restart();
+    s.pass(3000);
+    CHECK(s.here());
+    CHECK_EQ(s.notes().size(), 1u);
+    SAME(s.is(), "stopped");
+    CHECK(s.seen.new_bars == 8 && s.seen.count_in == 2 && !s.seen.stay && s.seen.first_key && s.seen.kept);
+    CHECK_EQ(s.disk.writes, writes + 1);
+    CHECK(!s.ask("play"));
+    run_clock(s);
+    s.until(0.1);
+    CHECK(s.unit.down[0][50]);
+    // Changed all the time it is stored too, at the latest after ten seconds
+    for (int i = 0; i < 11; i++) {
+        const band::Edit e = {false, true, {}, band::make_note(static_cast<uint32_t>(7 + i * 20), 10, 99, 90)};
+        CHECK(!s.edit(s.unit, 0, e, s.shown().changed));
+        s.pass(1000);
+    }
+    CHECK_EQ(s.disk.writes, writes + 2);
+    // And before a restart that was asked for, at once
+    CHECK(!s.ask("clear"));
+    s.loops->keep(s.disk, s.now, true);
+    CHECK_EQ(s.disk.writes, writes + 3);
+}
+
+TEST(loops_without_a_place_to_keep_them)
+{
+    Stage s;
+    s.disk.ready = false;  // the first start, when it takes a while to prepare it
+    if (!s.join()) {
+        return;
+    }
+    CHECK(!s.shown().ready);
+    SAYS(s.ask("record", nullptr, 0, ",\"on\":true"), "still being read");
+    s.key(0x90, 60, 100);
+    s.pass(100);
+    CHECK_EQ(s.unit.sounds(), 1);  // playing needs none of it
+    s.key(0x80, 60, 0);
+    s.disk.ready = true;
+    s.disk.broken = true;
+    s.pass(200);
+    CHECK(s.shown().ready);
+    CHECK(!s.seen.kept);
+    pad(s, s.unit, 0, 50);
+    s.pass(2500);
+    const int tried = s.disk.writes;
+    CHECK(tried > 0 && !s.disk.file.count(Bytes(s.unit.id, s.unit.id + 6)));
+    s.pass(5000);
+    CHECK_EQ(s.disk.writes, tried);
+    s.disk.broken = false;
+    s.pass(6000);
+    CHECK(s.disk.file.count(Bytes(s.unit.id, s.unit.id + 6)) == 1);
+    s.shown();
+    CHECK(s.seen.kept);
+    s.disk.ready = false;  // and after a start, before the storage is there
+    s.restart();
+    s.pass(3000);
+    CHECK(!s.shown().ready && s.notes().empty());
+    s.disk.ready = true;
+    s.pass(500);
+    CHECK(s.shown().ready);
+    CHECK_EQ(s.notes().size(), 1u);
+    s.pass(3000);
+    const Bytes name(s.unit.id, s.unit.id + 6);
+    CHECK_EQ(s.disk.file[name].size(), Looping::kFileHead + Looping::kPatternHead + band::kEventSize + Looping::kFileEnd);
+    s.disk.later.insert(name);  // only that of the instrument is late
+    s.restart();
+    s.pass(3000);
+    CHECK(!s.shown().ready && s.notes().empty());
+    s.disk.later.clear();
+    s.pass(500);
+    CHECK_EQ(s.notes().size(), 1u);
+}
+
+// Whatever is in the file, it is safe, and what is stored next can be read
+TEST(any_file_can_be_read)
+{
+    Stage s;
+    if (!s.join()) {
+        return;
+    }
+    pad(s, s.unit, 0, 50);
+    for (int i = 0; i < 40; i++) {
+        const band::Edit e = {false, true, {}, band::make_note(static_cast<uint32_t>(i * 300), 100, static_cast<uint8_t>(40 + i), 90)};
+        CHECK(!s.edit(s.unit, 0, e, s.shown().changed));
+    }
+    s.pass(2500);
+    const Bytes name(s.unit.id, s.unit.id + 6), good = s.disk.file[name];
+    const auto load = [&](Bytes f, bool right_sum) {
+        if (right_sum && f.size() >= 4) {
+            const uint32_t sum = qsid::crc32(f.data(), f.size() - 4);
+            for (size_t i = 0; i < 4; i++) {
+                f[f.size() - 4 + i] = static_cast<uint8_t>(sum >> (8 * i));
+            }
+        }
+        s.disk.file[name] = f;
+        s.begin();
+        s.loops->run(s.now);
+        s.loops->keep(s.disk, s.now);
+        const loop_json::View::Track &is = s.shown();
+        CHECK(is.ready);
+        CHECK(is.bars >= 1 && is.bars <= band::kMaxPatternBars);
+        CHECK(is.early >= -500000 && is.early <= 500000);
+        CHECK(is.voices <= band::Part::kSounding);
+        const std::vector<band::Event> all = s.notes();
+        for (const band::Event &e : all) {
+            CHECK(band::is_good(e));
+        }
+        return static_cast<int>(all.size());
+    };
+    CHECK_EQ(load(good, false), 41);
+    Bytes bad = good;
+    bad[60] ^= 1;
+    CHECK_EQ(load(bad, false), 0);  // the sum is wrong
+    bad = good;
+    bad[5] ^= 1;
+    CHECK_EQ(load(bad, true), 0);  // of another instrument
+    bad = good;
+    bad[Looping::kFileHead + 1] = 0;
+    CHECK_EQ(load(bad, true), 0);  // a loop of no bars
+    bad[Looping::kFileHead + 1] = band::kMaxPatternBars + 1;
+    CHECK_EQ(load(bad, true), 0);
+    bad = good;
+    bad[Looping::kFileHead + Looping::kPatternHead + 7] |= 0x80;  // a bit that means nothing yet
+    CHECK_EQ(load(bad, true), 40);
+    test::Random random(5);
+    for (int i = 0; i < 1500; i++) {
+        bad = good;
+        for (uint32_t n = 1 + random.below(4); n; n--) {
+            bad[random.below(2) ? random.below(static_cast<uint32_t>(bad.size())) : 10 + random.below(14)] = random.byte();
+        }
+        if (random.below(3) == 0) {
+            bad.resize(random.below(static_cast<uint32_t>(bad.size() + 1)));
+        }
+        load(bad, true);
+    }
+    s.disk.file[Bytes(6)] = {'Q', 'L', 'O', '1', 200, 200, 1, 1, 0, 0, 0, 0};
+    const uint32_t sum = qsid::crc32(s.disk.file[Bytes(6)].data(), 8);
+    for (size_t i = 0; i < 4; i++) {
+        s.disk.file[Bytes(6)][8 + i] = static_cast<uint8_t>(sum >> (8 * i));
+    }
+    CHECK_EQ(load(good, true), 41);
+    CHECK(s.seen.count_in >= 1 && s.seen.count_in <= 4 && s.seen.new_bars <= band::kMaxPatternBars);
+}
+
+// A lot of keys, while the task of the loops does not get to look at them
+TEST(a_full_inbox_never_loses_an_end)
+{
+    test::Random random(9);
+    std::unique_ptr<Inbox> box(new Inbox());
+    std::vector<Inbox::Item> got(Inbox::kRoom);
+    bool down[128] = {}, pedal = false, heard[128] = {}, heard_pedal = false;
+    int full = 0;
+    for (int round = 0; round < 2000; round++) {
+        for (uint32_t i = random.below(300); i; i--) {
+            const int note = static_cast<int>(random.below(128));
+            const uint32_t what = random.below(10);
+            uint8_t msg[3] = {0xb0, 74, static_cast<uint8_t>(random.byte() & 127)};
+            if (what < 6) {
+                down[note] = !down[note];
+                msg[0] = down[note] ? 0x90 : 0x80;
+                msg[1] = static_cast<uint8_t>(note);
+                msg[2] = down[note] ? 100 : 0;
+            } else if (what == 6) {
+                pedal = !pedal;
+                msg[1] = 64;
+                msg[2] = pedal ? 127 : 0;
+            }
+            box->key(1, msg, 5);
+        }
+        for (int n = 0; n < 128; n++) {  // all let go
+            if (down[n]) {
+                const uint8_t msg[3] = {0x80, static_cast<uint8_t>(n), 0};
+                box->key(1, msg, 5);
+                down[n] = false;
+            }
+        }
+        const int n = box->take(got.data());
+        CHECK(n <= Inbox::kRoom);
+        full += n > Inbox::kRoom - Inbox::kSpare;
+        for (int i = 0; i < n; i++) {
+            const uint8_t *const m = got[static_cast<size_t>(i)].msg;
+            if (m[0] == 0x90) {
+                heard[m[1]] = true;
+            } else if (m[0] == 0x80) {
+                CHECK(heard[m[1]]);
+                heard[m[1]] = false;
+            } else if (m[1] == 64) {
+                heard_pedal = m[2];
+            }
+        }
+        CHECK(std::none_of(std::begin(heard), std::end(heard), [](bool h) { return h; }));
+    }
+    CHECK(full > 100 && box->dropped() > 100);
+    const uint8_t up[3] = {0xb0, 64, 0};
+    box->key(1, up, 5);
+    const int n = box->take(got.data());
+    heard_pedal = !(n == 1 && got[0].msg[2] == 0);
+    CHECK(!heard_pedal);
+}
+
+TEST(pads_work_the_loops)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    const auto map = [&](Target t, uint8_t cc, const Unit *u) {
+        knobs::Knob k = {};
+        k.source = mapping::Source::Controller;
+        k.number = cc;
+        k.target = t;
+        if (u) {
+            memcpy(k.unit, u->id, 6);
+        }
+        CHECK(s.main->knobs().add(k, false) == knobs::Added::Ok);
+    };
+    const auto press = [&](uint8_t cc) {
+        s.key(0xb0, cc, 127);
+        s.key(0xb0, cc, 0);
+        s.pass(20);
+    };
+    map(Target::LoopRecord, 20, nullptr);
+    map(Target::LoopStop, 21, nullptr);
+    map(Target::LoopMute, 22, nullptr);
+    map(Target::LoopTake, 23, nullptr);
+    map(Target::LoopUndo, 24, nullptr);
+    map(Target::LoopRecord, 30, &s.other);
+    map(Target::LoopMute, 31, &s.other);
+    map(Target::LoopTake, 32, &s.other);
+    CHECK(!s.set("\"newBars\":1"));
+    CHECK(s.main->choose(1, s.now) == Result::Ok);
+    press(20);
+    SAME(s.is(0), "armed");
+    s.begun(1);
+    s.until(1.2);
+    s.tap(60, 100);
+    s.until(2.1);
+    SAME(s.is(0), "over");
+    press(20);
+    SAME(s.is(0), "playing");
+    CHECK_EQ(s.notes(0).size(), 1u);  // the pads are not in it
+    press(22);
+    CHECK(s.shown(0).mute);
+    press(22);
+    CHECK(!s.shown(0).mute);
+    press(23);
+    SAME(s.is(0), "taken");
+    press(23);
+    SAME(s.is(0), "playing");
+    press(21);
+    s.until(3.1);
+    SAME(s.is(0), "stopped");
+    press(21);
+    s.until(4.1);
+    SAME(s.is(0), "playing");
+    press(24);
+    CHECK(s.notes(0).empty());
+    // One that names an instrument works whoever is played. To record it you have to play it
+    press(31);
+    CHECK(s.shown(1).mute && !s.shown(0).mute);
+    press(31);
+    CHECK_EQ(s.main->chosen(), 1);
+    press(30);
+    CHECK_EQ(s.main->chosen(), 2);
+    s.until(5.2);
+    s.tap(64, 100);
+    s.until(6.1);
+    press(30);
+    CHECK_EQ(s.notes(1).size(), 1u);
+    CHECK(s.main->choose(1, s.now) == Result::Ok);
+    press(32);
+    CHECK_EQ(s.main->chosen(), 2);
+    SAME(s.is(1), "taken");
+    s.main->panic(s.now);
+    s.woken = true;
+    s.pass(20);
+    SAME(s.is(1), "stopped");
+}
+
+// On the page the row that is recorded need not be the one that is played
+TEST(recording_chooses_the_instrument)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    CHECK(!s.set("\"newBars\":1"));
+    CHECK(s.main->choose(1, s.now) == Result::Ok);
+    CHECK(!s.ask("record", &s.other, 1, ",\"on\":true"));
+    CHECK_EQ(s.main->chosen(), 2);
+    s.begun(1);
+    s.until(1.2);
+    s.tap(60, 100);
+    s.until(2.1);
+    CHECK_EQ(s.notes(1).size(), 1u);
+    CHECK(s.main->choose(1, s.now) == Result::Ok);
+    CHECK(!s.ask("record", &s.other, 1, ",\"on\":false"));
+    CHECK(!s.ask("mute", &s.other, 1, ",\"on\":true"));
+    CHECK_EQ(s.main->chosen(), 1);
+    CHECK(!s.ask("take", &s.other, 1, ",\"on\":true"));
+    CHECK_EQ(s.main->chosen(), 2);
+    SAYS(s.ask("mute", &s.unit, 1, ",\"on\":true"), "not at this place");
+    SAYS(s.ask("mute", &s.unit, 9, ",\"on\":true"), "not at this place");
+    SAYS(s.ask("mute", &s.unit, -1, ",\"on\":true"), "not at this place");
+}
+
+// Twice as fast, and what the page hears of it
+TEST(loops_follow_the_clock_of_the_band)
+{
+    Stage s;
+    if (!s.join()) {
+        return;
+    }
+    const band::Edit e = {false, true, {}, band::make_note(960, 100, 60, 90)};
+    CHECK(!s.edit(s.unit, 0, e, s.shown().changed));
+    CHECK(!s.ask("play"));
+    run_clock(s);
+    s.until(10);
+    CHECK_EQ(starts(s.unit, 60), 10);
+    s.main->clock().set_tempo(24000, s.now);
+    s.woken = true;
+    s.unit.all.clear();
+    s.pass(10000);
+    CHECK_EQ(starts(s.unit, 60), 10);
+    CHECK(s.loops->latest_us() <= 1000);
+}
+
+// A state shows at once. Notes that come in while it records are told four times a second
+TEST(the_page_is_told_at_a_measured_pace)
+{
+    Stage s;
+    if (!s.join()) {
+        return;
+    }
+    CHECK(s.loops->news(s.now));
+    CHECK(!s.loops->news(s.now));
+    CHECK(!s.ask("mute", nullptr, 0, ",\"on\":true"));
+    CHECK(s.loops->news(s.now));
+    CHECK(!s.loops->news(s.now));
+    CHECK(!s.ask("record", nullptr, 0, ",\"on\":true"));
+    s.begun(1);
+    s.until(1.05);
+    s.loops->news(s.now);
+    int told = 0;
+    for (int i = 0; i < 100; i++) {  // two seconds
+        s.tap(static_cast<uint8_t>(40 + i % 40), 10);
+        s.pass(10);
+        told += s.loops->news(s.now);
+    }
+    CHECK(told >= 6 && told <= 9);
+    s.pass(300);
+    s.loops->news(s.now);
+    s.pass(300);
+    CHECK(!s.loops->news(s.now));
+}

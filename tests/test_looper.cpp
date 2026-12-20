@@ -829,7 +829,7 @@ TEST(looper_first_key) {
 
 TEST(looper_open_length) {
   // Ended a little after a bar line, and well before one. `beats` after the start
-  struct { double beats; int bars; bool at_once; } cases[] = {{8.3, 2, true}, {8.9, 2, true}, {9.2, 3, false}, {7.6, 2, false}, {0.5, 1, false}, {3.9, 1, false}};
+  struct { double beats; int bars; bool at_once, left_out; } cases[] = {{8.2, 2, true, false}, {8.3, 2, true, true}, {8.9, 2, true, true}, {9.2, 3, false, false}, {7.6, 2, false, false}, {0.5, 1, false, false}, {3.9, 1, false, false}};
   for (const auto &c : cases) {
     Rig rig;
     rig.looper.new_bars = 0;
@@ -848,8 +848,14 @@ TEST(looper_open_length) {
     rig.until(zero + 2000000 * static_cast<uint64_t>(c.bars) + 1900000);
     CHECK(!rig.looper.recording(0));
     CHECK_EQ(rig.looper.pattern(0, 0).count(), 1);
-    // Heard in the first repeat either way. If that has begun already, late and at once
-    CHECK_EQ(rig.count_on(0), 1);
+    // Heard in the first repeat. If that has begun already, late and at once, or only a round later
+    // if it would come more than a sixteenth late
+    CHECK_EQ(rig.count_on(0), c.left_out ? 0 : 1);
+    if (c.left_out) {
+      rig.until(zero + 4000000 * static_cast<uint64_t>(c.bars) + 100000);
+      CHECK_EQ(rig.count_on(0), 1);
+      continue;
+    }
     CHECK_EQ(rig.sent[0].clock, zero + 2000000 * static_cast<uint64_t>(c.bars));
     CHECK(rig.sent[0].now <= (c.at_once ? stop + 1000 : rig.sent[0].clock + 1000));
   }
@@ -869,6 +875,25 @@ TEST(looper_open_length) {
   rig.looper.record(0, rig.now, rig);
   rig.until(zero + 2350000);
   CHECK_EQ(rig.count_on(0), 1);
+  // Sixteenths, ended 480 ms late: what was missed does not come as one chord
+  Rig fast;
+  fast.looper.new_bars = 0;
+  fast.looper.record(0, fast.now, fast);
+  const uint64_t first = static_cast<uint64_t>(fast.clock.at);
+  for (int i = 0; i < 16; i++) {
+    const uint64_t at = first + static_cast<uint64_t>(i) * 125000;
+    fast.until(at);
+    fast.press(40 + i, 90, at);
+    fast.until(at + 60000);
+    fast.let_go(40 + i, at + 60000);
+  }
+  fast.until(first + 2480000);
+  fast.looper.record(0, fast.now, fast);
+  fast.wait(10000);
+  CHECK_EQ(fast.count_on(0), 1);
+  CHECK_EQ(fast.sent[0].msg[1], 43);
+  fast.until(first + 3990000);
+  CHECK_EQ(fast.count_on(0), 13);  // and the rest at their time
   // And it ends by itself at the longest
   Rig longest;
   longest.looper.new_bars = 0;
@@ -1063,7 +1088,8 @@ TEST(looper_undo_rounds) {
 
 TEST(looper_open_end_loses_nothing) {
   // A note on each beat, the end a little before or after the line, and an instrument that needs
-  // its notes early: the first repeat has all of them, in order and in time where that can be
+  // its notes early: the first repeat has all of them, in order and in time where that can be. Only
+  // those that would come a sixteenth late or more are left out of it
   for (const int32_t early : {-200000, 0, 100000, 300000}) {
     for (const double stop : {7.5, 7.9, 7.99, 8.01, 8.1, 8.9}) {
       Rig rig;
@@ -1091,10 +1117,13 @@ TEST(looper_open_end_loses_nothing) {
       CHECK_EQ(p.bars(), 2);
       CHECK_EQ(p.count(), notes);  // what was played after the line is the next round, held or not
       if (!CHECK(rig.count_on(0) >= notes)) continue;
+      const auto when = [&](int i) { return zero + 4000000 + static_cast<uint64_t>(i) * 500000 - static_cast<uint64_t>(int64_t{early}); };
       int n = 0;
+      while (when(n) + 125000 <= end) n++;
+      CHECK(n <= 2);
       for (const Sent &m : rig.sent) {
         if (!m.on() || n == notes) continue;
-        const uint64_t due = zero + 4000000 + static_cast<uint64_t>(n) * 500000 - static_cast<uint64_t>(int64_t{early});
+        const uint64_t due = when(n);
         CHECK_EQ(m.msg[1], 60 + n);
         CHECK_EQ(m.clock, due);
         CHECK(m.now <= std::max(due, end) + 1000);
@@ -1851,4 +1880,76 @@ TEST(looper_pedal_comes_up) {
   rig.wait(1000000);
   CHECK_EQ(rig.sent.size(), 1 + Part::kMostValues + 1);
   CHECK(rig.sent.back().msg[1] == 64 && rig.sent.back().msg[2] == 0);
+}
+
+// Held down, a key of the page changes the loop many times a second. That is one step back
+TEST(looper_one_step_for_a_held_key) {
+  Rig rig;
+  Pattern &p = rig.pattern(0);
+  p.insert(make_note(0, 100, 60, 90));
+  const auto shift = [&](int by, bool more) {
+    const Event from = p.at(0);
+    Event to = from;
+    to.a = static_cast<unsigned>(static_cast<int>(from.a) + by) & 127;
+    const Edit e = {true, true, from, to};
+    return rig.looper.edit(0, 0, &e, 1, more);
+  };
+  CHECK(shift(1, true));  // the first one, whatever it says
+  CHECK_EQ(rig.looper.undos(0), 1);
+  for (int i = 0; i < 50; i++) CHECK(shift(1, true));
+  CHECK_EQ(rig.looper.undos(0), 1);
+  CHECK(shift(-1, false));
+  CHECK_EQ(rig.looper.undos(0), 2);
+  CHECK(rig.looper.undo(0));
+  CHECK(shift(1, true));  // after an undo it is another future
+  CHECK_EQ(rig.looper.undos(0), 2);
+  CHECK_EQ(rig.looper.redos(0), 0);
+  CHECK(rig.looper.undo(0) && rig.looper.undo(0));
+  CHECK_EQ(p.at(0).a, 60);
+}
+
+TEST(looper_another_instrument) {
+  Rig rig;
+  Pattern p;
+  p.insert(make_note(0, 3000, 60, 90));
+  p.set_bars(2);
+  rig.looper.put(3, 0, p);
+  rig.looper.put(3, 9, p);
+  rig.looper.put(4, 0, p);
+  CHECK_EQ(rig.looper.undos(3), 0);
+  CHECK(rig.looper.changes(3) != rig.looper.changes(5));
+  CHECK(rig.looper.transpose(3, 0, 1) == 1 && rig.looper.transpose(4, 0, 1) == 1);
+  Looper::Settings s;
+  s.channel = 5;
+  s.voices = 2;
+  rig.looper.set(3, s, rig.now, rig);
+  rig.looper.play(3, 0, rig.now);
+  rig.looper.play(4, 0, rig.now);
+  rig.run_clock(rig.now + 50000);
+  rig.wait(300000);
+  rig.looper.record(3, rig.now, rig);
+  rig.hands = 3;
+  rig.press(70, 90, rig.now);
+  rig.looper.solo(3, true, rig.now, rig);
+  CHECK_EQ(rig.looper.part(3).sounding(), 1);
+  const uint32_t before = rig.looper.changes(3);
+  rig.looper.empty(3, rig.now, rig);
+  CHECK_EQ(rig.looper.part(3).sounding(), 0);
+  CHECK(!rig.looper.recording(3) && !rig.looper.part(3).playing() && !rig.looper.soloed(3));
+  CHECK(rig.looper.state(3, rig.now) == Looper::State::Empty);
+  CHECK(rig.looper.pattern(3, 0).empty() && rig.looper.pattern(3, 9).empty());
+  CHECK(rig.looper.changes(3) != before);
+  CHECK_EQ(rig.looper.undos(3), 0);
+  CHECK_EQ(rig.looper.settings(3).channel, 0);
+  CHECK_EQ(rig.looper.settings(3).voices, 0);
+  rig.wait(100000);
+  CHECK(rig.looper.pattern(3, 0).empty());  // nothing of the recording comes later
+  CHECK_EQ(rig.looper.undos(4), 1);
+  CHECK(!rig.looper.part(4).is_silent());
+  // What was recorded up to a stop at once is in the loop at once
+  rig.looper.record(4, rig.now, rig);
+  rig.hands = 4;
+  rig.press(72, 90, rig.now);
+  rig.looper.stop_at_once(4, rig.now, rig);
+  CHECK_EQ(rig.looper.pattern(4, 0).count(), 2);
 }

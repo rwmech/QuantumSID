@@ -6,7 +6,9 @@
  *           beatZero, beatMs()), and /api/loop and /api/loops as main_board/loops/loop_json.h has them
  *
  * The board has the loops and plays them. This page shows a copy, changes it at once when
- * somebody edits, sends the same change, and takes what the board has after that.
+ * somebody edits, sends the same change, and takes what the board has after that. Every change
+ * names the instrument and the number the loop had when it was made, so that it never lands in
+ * another loop or on what another page has done meanwhile: the board refuses it then.
  *
  * Names of units come from outside. They are only ever put on the page with textContent.
  *
@@ -26,6 +28,8 @@ Object.assign(HELP, {
 
 const TICKS = 960;        // of a beat, as in common/band_pattern.h
 const MOST_EDITS = 256;   // in one request, the same
+const LIMIT_MS = 5000;    // an answer that takes longer does not come
+const FETCH_MS = 250;     // between two loops fetched, it shares the radio with the keys
 const COLUMNS = 8;
 const NOTE = 0;
 const CONTROL = 1;
@@ -41,7 +45,8 @@ const trackerNote = (n) => noteName(n).replace(/^(.)(?!#)/, '$1-');  // C-4 and 
 
 // What the board has --------------------------------------------------------------
 
-const loopAt = (track) => state?.loops?.tracks[track];
+const loopAt = (track) => state?.loops?.tracks[track] || null;  // null where nobody is
+const unitOf = (track) => unitAt(track + 1)?.id || '';
 const trackNow = () => (state.band.chosen || units()[0]?.place || 1) - 1;
 const barTicks = () => state.clock.beats * TICKS;
 
@@ -65,16 +70,39 @@ function writeEvent(view, at, e) {
 
 const unsent = new Map();  // by track: edits on their way
 const fetching = new Set();
+const answered = new Map();  // by track: the number the board gave in its last answer
+let fetchedAt = 0;
+let fetchLater = 0;
+
+// The number of the loop as this page knows it. The board counts up with every change
+function numberOf(track) {
+  const p = copies.get(track);
+  return p && p.changed >= 0 ? p.changed : Math.max(answered.get(track) ?? 0, loopAt(track)?.changed ?? 0);
+}
+
+// The copy is not what the board has any more
+function stale(track) {
+  const p = copies.get(track);
+  if (p) p.changed = p.asked = -1;
+  loadLoop(track);
+}
+
 async function loadLoop(track) {
   const l = loopAt(track);
   const have = copies.get(track);
   if (!l || fetching.has(track) || unsent.get(track)) return;
-  if (have && have.slot === l.slot && (have.changed === l.changed || have.asked === l.changed)) return;
+  if (have && have.slot === l.slot && have.changed >= 0 && l.changed <= Math.max(have.changed, have.asked)) return;
+  const wait = fetchedAt + FETCH_MS - performance.now();
+  if (wait > 0) {
+    fetchLater = fetchLater || setTimeout(() => { fetchLater = 0; for (const u of units()) loadLoop(u.place - 1); }, wait);
+    return;
+  }
+  fetchedAt = performance.now();
   fetching.add(track);
   const asked = l.changed;
   let came = false;
   try {
-    const reply = await fetch('/api/loop?track=' + track + '&slot=' + l.slot);
+    const reply = await fetch('/api/loop?track=' + track + '&slot=' + l.slot, { signal: AbortSignal.timeout(LIMIT_MS) });
     if (!reply.ok) throw new Error();
     const view = new DataView(await reply.arrayBuffer());
     const p = { slot: l.slot, asked, changed: view.getUint32(0, true), bars: view.getUint8(6), events: [] };
@@ -86,34 +114,96 @@ async function loadLoop(track) {
     }
   } catch (e) { /* the next state message tries again */ }
   fetching.delete(track);
-  if (came && loopAt(track)?.changed !== asked) setTimeout(loadLoop, 80, track);  // while recording there is always more
+  if (came && loopAt(track)?.changed > asked) loadLoop(track);  // while recording there is always more
 }
 
-// One after the other, so that an undo never comes before the change it is for
+// Requests ----------------------------------------------------------------------------
+
+function offline() {
+  if (socket) return false;
+  toast('The board is not connected, so nothing was changed');
+  return true;
+}
+
+// With a time limit, or one that never answers would hold up all that come after it
+async function send(track, path, body, type = 'application/json') {
+  try {
+    const reply = await request(path, { method: 'POST', headers: { 'X-QuantumSID': '1', 'Content-Type': type }, body, signal: AbortSignal.timeout(LIMIT_MS) });
+    if (typeof reply.changed === 'number' && reply.changed) answered.set(track, reply.changed);
+    return reply;
+  } catch (e) {
+    toast(e.message);
+    stale(track);  // what the page shows may not have happened
+    return null;
+  }
+}
+
+// One after the other, so that an undo never comes before the change it is for. content: it
+// changes the notes, so it names the number of the loop it was made on, and the notes come again
 let inLine = Promise.resolve();
-const loops = (what, more = {}) => act('/api/loops', { do: what, track: trackNow(), ...more });
-const after = (what, more = {}) => {
-  const track = trackNow();
-  const asked = inLine.then(() => act('/api/loops', { do: what, track, ...more }));
+let repeating = false;  // a key of the computer is held down, so this goes on with the last change
+function command(what, track, more = {}, content = false) {
+  const l = loopAt(track);
+  if (offline() || !l) return Promise.resolve(null);
+  if (!l.ready) {
+    toast('The loops of this instrument are still being read. Try again in a moment');
+    return Promise.resolve(null);
+  }
+  const body = { do: what, track, unit: unitOf(track), ...more };
+  const asked = inLine.then(async () => {
+    if (content) body.changed = numberOf(track);
+    const reply = await send(track, '/api/loops', JSON.stringify(body));
+    if (reply && content) stale(track);
+    return reply;
+  });
   inLine = asked;
   return asked;
+}
+const after = (what, more = {}) => command(what, trackNow(), more, true);
+const options = (more) => (offline() ? null : act('/api/loops', { do: 'options', ...more }));
+
+// Record, mute, solo and take over say on or off. The page may be behind, so a second press
+// does nothing until the board has said what it did with the first
+const waits = new Map();
+const isOn = {
+  record: (l) => ['armed', 'recording', 'over'].includes(l.state),
+  take: (l) => l.state === 'taken',
+  mute: (l) => l.mute,
+  solo: (l) => l.solo,
 };
+function toggle(what, track) {
+  const l = loopAt(track);
+  if (!l) return;
+  const key = what + track, w = waits.get(key), was = isOn[what](l);
+  if (w && w.was === was && performance.now() < w.until) return;
+  const until = { was, until: Infinity };
+  waits.set(key, until);
+  command(what, track, { on: !was }).then(() => { until.until = performance.now() + 600; });
+}
 
 // A list of { out, in }: takes one event out, puts one in, or both. All of it is one step for undo
 function change(list) {
   const track = trackNow();
   const p = copies.get(track);
-  if (!p || !list.length) return false;
+  if (!p || !list.length || offline()) return false;
   if (list.length > MOST_EDITS) {
     toast('That is more than ' + MOST_EDITS + ' at once. Select less');
     return false;
   }
-  const data = new DataView(new ArrayBuffer(4 + list.length * 17));
+  if (!loopAt(track)?.ready) {
+    toast('The loops of this instrument are still being read. Try again in a moment');
+    return false;
+  }
+  // track, slot, how many, the number of the loop, the instrument, 1 if it goes on, 0
+  const data = new DataView(new ArrayBuffer(16 + list.length * 17));
   data.setUint8(0, track);
   data.setUint8(1, p.slot);
   data.setUint16(2, list.length, true);
+  const id = unitOf(track);
+  for (let i = 0; i < 6; i++) data.setUint8(8 + i, parseInt(id.slice(2 * i, 2 * i + 2), 16) || 0);
+  data.setUint8(14, repeating ? 1 : 0);
   list.forEach((e, i) => {
-    const at = 4 + i * 17;
+    const at = 16 + i * 17;
     data.setUint8(at, (e.out ? 1 : 0) | (e.in ? 2 : 0));
     if (e.out) {
       writeEvent(data, at + 1, e.out);
@@ -128,15 +218,11 @@ function change(list) {
   }
   unsent.set(track, (unsent.get(track) || 0) + 1);
   inLine = inLine.then(async () => {
-    try {
-      await request('/api/loop', { method: 'POST', headers: { 'X-QuantumSID': '1', 'Content-Type': 'application/octet-stream' }, body: data.buffer });
-    } catch (e) {
-      toast(e.message);
-    }
+    data.setUint32(4, numberOf(track), true);  // after the change before it
+    const reply = await send(track, '/api/loop', data.buffer, 'application/octet-stream');
     unsent.set(track, unsent.get(track) - 1);
     const now = copies.get(track);
-    if (now) now.changed = now.asked = -1;
-    loadLoop(track);
+    if (reply && now && now.changed >= 0) now.changed = now.asked = reply.changed;  // it has this now, no need to ask
   });
   drawLoop(track);
   return true;
@@ -150,6 +236,7 @@ let follow = false;
 let cursor = { row: 0, field: 0 };  // fields of a row: note and velocity of each column, then the value
 let anchor = null;                  // the other end of what is selected
 let velocity = 100;                 // of the next note that is typed
+let picking = false;                // a touch or click selects, as Shift does with the keys
 let clip = null;
 
 const perBar = () => barTicks() / step;
@@ -237,9 +324,14 @@ function moveRows(by) {
 }
 
 function movePitch(by) {
-  const keys = targetsNow().filter(isNote).map((e) => e.a + by);
+  const p = copyNow();
+  const notes = targetsNow().filter(isNote);
+  const keys = notes.map((e) => e.a + by);
   if (keys.some((k) => k < 0 || k > 127)) toast('One of the notes would leave the keyboard, so none was moved');
-  else each((e) => ({ a: e.a + by }), isNote);
+  else if (notes.length <= MOST_EDITS) each((e) => ({ a: e.a + by }), isNote);
+  // That many the board moves itself, but only all of them
+  else if (p && notes.length === p.events.filter((e) => isNote(e) && e.at < ticksOf(p)).length) after('transpose', { by, more: repeating });
+  else toast('More than ' + MOST_EDITS + ' notes move only all together. Select all of the loop with Ctrl A');
 }
 
 function moveLength(by) {
@@ -261,7 +353,7 @@ function moveValue(by) {
   if (one && isNote(one)) velocity = one.b;
 }
 
-const remove = () => change(targetsNow().map((e) => ({ out: e })));
+const removeNotes = () => change(targetsNow().map((e) => ({ out: e })));
 
 function putNote(key, more) {
   const p = copyNow();
@@ -376,9 +468,9 @@ const DO = {
     else toast('Enter a tempo from 30 to 300 beats a minute');
   },
   beatsInBar: (track, node) => clock('beats', { beats: Number(node.value) }),
-  countIn: (track, node) => loops('options', node.value === 'key' ? { firstKey: true } : { firstKey: false, countIn: Number(node.value) }),
-  newBars: (track, node) => loops('options', { newBars: Number(node.value) }),
-  stay: (track, node) => loops('options', { stay: node.value === 'over' }),
+  countIn: (track, node) => options(node.value === 'key' ? { firstKey: true } : { firstKey: false, countIn: Number(node.value) }),
+  newBars: (track, node) => options({ newBars: Number(node.value) }),
+  stay: (track, node) => options({ stay: node.value === 'over' }),
   step: (track, node) => {
     const at = cursor.row * step;
     step = Number(node.value);
@@ -388,21 +480,27 @@ const DO = {
     showAllLoops();
   },
   choose: (track) => band('choose', { place: track + 1 }),
-  record: (track) => loops('record', { track }),
+  // The board gives the keyboard to that instrument too
+  record: (track) => toggle('record', track),
   main: (track) => {
     const now = loopAt(track).state;
-    if (now === 'taken') loops('take', { track, on: false });
-    else if (now === 'playing' || now === 'over') loops('take', { track, on: true });
-    else if (now === 'armed') loops('record', { track });
-    else loops(now === 'waiting' ? 'stop' : 'play', { track });
+    if (now === 'taken' || now === 'playing' || now === 'over') toggle('take', track);
+    else if (now === 'armed') toggle('record', track);
+    else command(now === 'waiting' ? 'stop' : 'play', track);
   },
-  mute: (track) => loops('mute', { track, on: !loopAt(track).mute }),
-  solo: (track) => loops('solo', { track, on: !loopAt(track).solo }),
+  mute: (track) => toggle('mute', track),
+  solo: (track) => toggle('solo', track),
   // On the bar line. Pressed again within a bar: at once
   stop: (track) => {
     const again = stopped.track === track && performance.now() - stopped.when < state.clock.beats * beatMs();
     stopped = { track, when: performance.now() };
-    loops(again ? 'cut' : 'stop', { track });
+    command(again ? 'cut' : 'stop', track);
+  },
+  pick: () => {
+    picking = !picking;
+    if (!picking) anchor = null;
+    showCursor();
+    paintLoops();
   },
   undo: () => after('undo'),
   redo: () => after('redo'),
@@ -419,7 +517,7 @@ const DO = {
   later: () => moveTime(10),
   shorter: () => moveLength(-1),
   longer: () => moveLength(1),
-  remove: () => remove(),
+  remove: () => removeNotes(),
   add: () => putNote(12 * (octave + 1), false),
   addValue: () => putValue(),
   controller: (track, node) => each(() => ({ a: Number(node.value) }), (e) => e.kind === CONTROL),
@@ -429,10 +527,10 @@ const DO = {
   half: (track) => after('length', { bars: Math.max(1, loopAt(track).bars >> 1) }),
   copyBar: () => copySelected(wholeBar(barNow())),
   pasteBar: () => paste(barNow() * perBar(), 0),
-  voices: (track, node) => loops('sound', { voices: Number(node.value), early: loopAt(track).early }),
+  voices: (track, node) => command('sound', track, { voices: Number(node.value), early: loopAt(track).early }),
   early: (track, node) => {
     const early = Number(node.value.trim());
-    if (Number.isInteger(early) && Math.abs(early) <= 500) loops('sound', { voices: loopAt(track).voices, early });
+    if (Number.isInteger(early) && Math.abs(early) <= 500) command('sound', track, { voices: loopAt(track).voices, early });
     else toast('Enter milliseconds from -500 to 500');
   },
   octaveDown: () => { octave = Math.max(0, octave - 1); paintLoops(); },
@@ -452,6 +550,8 @@ function fillSelect(node, options, value) {
 const press = (node, on) => node.setAttribute('aria-pressed', !!on);
 const fillInput = (node, value) => { if (document.activeElement !== node) node.value = value; };
 const nameOf = (track) => unitName(track + 1);
+// These work without a loop. The rest wait until the board has one for the instrument
+const FREE = new Set(['run', 'halt', 'counter', 'beats', 'tempo', 'beatsInBar', 'countIn', 'newBars', 'stay', 'step', 'follow', 'octave', 'kept', 'slower', 'faster', 'tap', 'octaveDown', 'octaveUp', 'pick']);
 
 function wordOf(track) {
   const l = loopAt(track);
@@ -460,6 +560,7 @@ function wordOf(track) {
     return state.loops.firstKey || !state.clock.running || beats <= 0 ? 'Waits for your first key' : 'Starts in ' + beats;
   }
   if (l.lost && (l.state === 'over' || l.state === 'recording')) return 'Full, notes are lost';
+  if (!l.ready) return 'Its loops are being read';
   const word = l.state === 'waiting' && !state.clock.running ? 'Starts with the band' : WORDS[l.state];
   return (unitAt(track + 1)?.here ? word : 'Away, ' + word.toLowerCase()) + (l.mute && l.state !== 'empty' ? ', muted' : '');
 }
@@ -494,7 +595,8 @@ const SHOW = {
     const notes = p ? p.events.filter((e) => isNote(e) && e.at < ticksOf(p)).length : 0;
     const values = p ? p.events.filter((e) => !isNote(e) && e.at < ticksOf(p)).length : 0;
     const words = [many(l.bars, 'bar'), many(notes, 'note'), values && many(values, 'knob value'), l.voices && many(l.voices, 'note') + ' at once'];
-    text(n, !unitAt(track + 1) ? 'Add one on the Live page, then record here' : notes + values ? words.filter(Boolean).join(', ') : 'Nothing recorded yet');
+    text(n, !unitAt(track + 1) ? 'Add one on the Live page, then record here' : notes + values ? words.filter(Boolean).join(', ')
+      : 'Nothing recorded yet. Press Record and play on the keyboard of the main board');
   },
   short: (n, track) => text(n, loopAt(track).events ? many(loopAt(track).bars, 'bar') : 'No loop yet'),
   word: (n, track) => {
@@ -505,12 +607,14 @@ const SHOW = {
     const on = ['armed', 'recording', 'over'].includes(loopAt(track).state);
     press(n, on);
     n.setAttribute('aria-label', (on ? 'Stop recording ' : 'Record ') + nameOf(track));
+    n.title = on ? 'Stop recording' : 'Record what you play on the keyboard of the main board';
   },
   main: (n, track) => {
     const now = loopAt(track).state;
     const words = { playing: 'Take over', over: 'Take over', recording: 'Take over', taken: 'Give back', waiting: 'Cancel', armed: 'Cancel' }[now] || 'Play';
     text(n, words);
     n.setAttribute('aria-label', words + ', ' + nameOf(track));
+    n.title = { 'Take over': 'The loop goes silent, you play', 'Give back': 'The loop plays again' }[words] || '';
     n.disabled = now === 'empty' || now === 'recording';
     n.classList.toggle('lit', now === 'playing' || now === 'over');
     n.classList.toggle('loop-yours', now === 'taken');
@@ -519,7 +623,13 @@ const SHOW = {
   solo: (n, track) => { press(n, loopAt(track).solo); n.setAttribute('aria-label', 'Only ' + nameOf(track)); },
   undo: (n, track) => { n.disabled = !loopAt(track).undos && !unsent.get(track); },
   redo: (n, track) => { n.disabled = !loopAt(track).redos; },
-  stop: (n, track) => { n.disabled = !['playing', 'over', 'recording', 'taken', 'waiting'].includes(loopAt(track).state); },
+  stop: (n, track) => {
+    n.disabled = !['playing', 'over', 'recording', 'taken', 'waiting'].includes(loopAt(track).state);
+    n.classList.toggle('loop-gone', n.disabled && !!n.closest('.loop-pads'));  // on a row only while it plays
+    n.setAttribute('aria-label', 'Stop ' + nameOf(track));
+  },
+  kept: (n) => { n.hidden = state.loops.kept; },
+  pick: (n) => press(n, picking),
   quantise: (n) => {
     const p = copyNow();
     const off = p ? p.events.filter((e) => isNote(e) && e.at < ticksOf(p) && placeOf(p, e).off !== 0).length : 0;
@@ -559,7 +669,10 @@ const trackOf = (node) => Number(node.closest('[data-track]')?.dataset.track ?? 
 
 function paintLoops() {
   if (!state?.loops || looper().hidden) return;
-  for (const n of $$('[data-show]', looper())) SHOW[n.dataset.show](n, trackOf(n));
+  for (const n of $$('[data-show]', looper())) {
+    const track = trackOf(n);
+    if (loopAt(track) || FREE.has(n.dataset.show)) SHOW[n.dataset.show](n, track);
+  }
 }
 
 let listed = '';
@@ -576,6 +689,7 @@ function showLoops() {
   const key = JSON.stringify(units().map((u) => [u.place, u.id]));
   if (key !== listed) {
     listed = key;
+    copies.clear();  // another instrument has the loops of a place now
     const most = Math.max(8, ...units().map((u) => u.place));
     boxOf('list').replaceChildren(...Array.from({ length: most }, (_, i) => (unitAt(i + 1) ? LOOK.track(i) : LOOK.free(i))));
     size = '';
@@ -854,7 +968,7 @@ const bandTick = () => (state.clock.running ? ((performance.now() - beatZero) / 
 // Where a loop is, in ticks, or -1 while it does not play
 function headOf(track) {
   const l = loopAt(track);
-  if (!state.clock.running || !['playing', 'over', 'recording', 'taken'].includes(l.state)) return -1;
+  if (!l || !state.clock.running || !['playing', 'over', 'recording', 'taken'].includes(l.state)) return -1;
   const at = bandTick() - l.origin;
   return at < 0 ? -1 : at % (l.bars * barTicks());
 }
@@ -884,7 +998,7 @@ function drawFrame() {
     hand.hidden = head < 0;
     if (head >= 0) hand.style.transform = 'translateX(' + (head / (loopAt(track).bars * barTicks())) * r.clientWidth + 'px)';
   }
-  for (const n of $$('[data-show="word"]', looper())) if (loopAt(trackOf(n)).state === 'armed') text(n, wordOf(trackOf(n)));
+  for (const n of $$('[data-show="word"]', looper())) if (loopAt(trackOf(n))?.state === 'armed') text(n, wordOf(trackOf(n)));
   const p = copyNow();
   const head = headOf(trackNow());
   const row = head < 0 || !p ? -1 : Math.floor(head / step);
@@ -910,17 +1024,17 @@ function selectAll() {
 // With Ctrl, with Alt, and alone. Those in ONCE do nothing while the key is held down
 const CTRL = {
   ArrowUp: (e) => movePitch(e.shiftKey ? 12 : 1), ArrowDown: (e) => movePitch(e.shiftKey ? -12 : -1), ArrowRight: () => moveLength(1), ArrowLeft: () => moveLength(-1),
-  z: (e) => (e.shiftKey ? DO.redo : DO.undo)(), y: () => DO.redo(), k: () => DO.quantise(), c: () => copySelected(), x: () => { if (copySelected()) remove(); }, v: () => paste(), a: selectAll,
+  z: (e) => (e.shiftKey ? DO.redo : DO.undo)(), y: () => DO.redo(), k: () => DO.quantise(), c: () => copySelected(), x: () => { if (copySelected()) removeNotes(); }, v: () => paste(), a: selectAll,
 };
 const ALT = { ArrowUp: () => moveRows(-1), ArrowDown: () => moveRows(1), ArrowLeft: () => moveTime(-10), ArrowRight: () => moveTime(10) };
 const ALONE = {
   ArrowUp: (e) => moveBy(-1, 0, e.shiftKey), ArrowDown: (e) => moveBy(1, 0, e.shiftKey), ArrowLeft: (e) => moveBy(0, -1, e.shiftKey), ArrowRight: (e) => moveBy(0, 1, e.shiftKey),
   PageUp: (e) => moveBy(-perBar(), 0, e.shiftKey), PageDown: (e) => moveBy(perBar(), 0, e.shiftKey),
   Home: (e) => moveTo({ row: 0, field: cursor.field }, e.shiftKey), End: (e) => moveTo({ row: 1e6, field: cursor.field }, e.shiftKey),
-  Delete: () => remove(), Backspace: () => remove(), '-': () => DO.octaveDown(), '=': () => DO.octaveUp(),
-  Escape: () => moveTo(cursor),
+  Delete: () => removeNotes(), Backspace: () => removeNotes(), '-': () => DO.octaveDown(), '=': () => DO.octaveUp(),
+  Escape: () => { picking = false; moveTo(cursor); },
   ' ': () => (state.clock.running ? DO.halt() : DO.run()),
-  Enter: () => (['stopped', 'empty'].includes(loopAt(trackNow()).state) ? loops('play') : DO.stop(trackNow())),
+  Enter: () => (['stopped', 'empty'].includes(loopAt(trackNow()).state) ? command('play', trackNow()) : DO.stop(trackNow())),
   F9: () => DO.record(trackNow()),
   F10: () => { if (!['empty', 'recording'].includes(loopAt(trackNow()).state)) DO.main(trackNow()); },
   F11: () => DO.mute(trackNow()),
@@ -933,8 +1047,11 @@ function loopKey(e) {
   const name = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   const command = e.ctrlKey || e.metaKey;
   const run = (command && e.altKey ? {} : command ? CTRL : e.altKey ? ALT : ALONE)[name];
+  if (run && !loopAt(trackNow()) && name !== ' ') return true;  // the board has no loop for it yet
   if (run) {
+    repeating = e.repeat;  // a held key is one step for undo, however often it comes
     if (!e.repeat || !ONCE.includes(name)) run(e);
+    repeating = false;
     return true;
   }
   const p = copyNow();
@@ -950,6 +1067,13 @@ function loopKey(e) {
   return true;
 }
 
+// A finger can select too: with Select, or by dragging with the mouse
+let dragging = false;
+function cellAt(e) {
+  const cell = (e.type === 'pointerdown' ? e.target : document.elementFromPoint(e.clientX, e.clientY))?.closest?.('[data-field]');
+  return cell && boxOf('rows').contains(cell) ? { row: Number(cell.closest('.loop-row').dataset.row), field: Number(cell.dataset.field) } : null;
+}
+
 function buildLoops() {
   const all = looper();
   all.append(...LOOK.page());
@@ -958,6 +1082,7 @@ function buildLoops() {
   const run = (e) => {
     const node = e.target.closest('[data-do]');
     if (!node || node.disabled || !state?.loops) return;
+    if (!loopAt(trackOf(node)) && !FREE.has(node.dataset.do)) return;
     const field = node.matches('select, input');
     if (field !== (e.type === 'change') || node.dataset.do === 'tap') return;
     // So that the keys of the computer work again. With Tab, what was pressed keeps the focus
@@ -972,9 +1097,21 @@ function buildLoops() {
     tap.addEventListener('keydown', (e) => { if (!e.repeat && (e.key === 'Enter' || e.key === ' ')) DO.tap(); });
   }
   boxOf('rows').addEventListener('pointerdown', (e) => {
-    const cell = e.target.closest('[data-field]');
-    if (cell) moveTo({ row: Number(cell.closest('.loop-row').dataset.row), field: Number(cell.dataset.field) }, e.shiftKey);
+    const to = cellAt(e);
+    if (!to) return;
+    if (picking && !anchor) {  // the first touch is where it begins
+      moveTo(to);
+      anchor = { ...cursor };
+      showCursor();
+    } else moveTo(to, e.shiftKey || picking);
+    dragging = e.pointerType === 'mouse' && e.button === 0;
   });
+  boxOf('rows').addEventListener('pointermove', (e) => {
+    if (!dragging || !(e.buttons & 1)) return;
+    const to = cellAt(e);
+    if (to && (to.row !== cursor.row || to.field !== cursor.field)) moveTo(to, true);
+  });
+  addEventListener('pointerup', () => { dragging = false; });
   for (const roll of $$('[data-draw="roll"]', all)) roll.addEventListener('pointerdown', (e) => clickRoll(roll, e));
   addEventListener('keydown', (e) => {
     if (all.hidden || !state?.loops || $('ask').open || !$('mapper').hidden) return;

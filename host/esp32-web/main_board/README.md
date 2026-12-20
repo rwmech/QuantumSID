@@ -6,7 +6,7 @@ The page says instrument. Code, file names and the radio say unit, and both mean
 
 Copyright (C) 2026 Robert Mech. Licensed GPL-3.0-or-later, see `../../../LICENSE`.
 
-Status, 2026-12-20: builds without warnings and passes its tests on a PC, where the radio is made up. On two boards a keyboard at the main board plays the SID unit by radio (2026-12-20, with the firmware before this one): about 1,000 messages in 110 minutes, none lost, 1.5 ms delay on average and 19.6 ms at worst. Adding a unit from the page has not been tried on boards yet. The looper and the tracker are not started, so the page does not show them.
+Status, 2026-12-20: builds without warnings and passes its tests on a PC, where the radio is made up. On two boards a keyboard at the main board plays the SID unit by radio (2026-12-20, with the firmware before this one): about 1,000 messages in 110 minutes, none lost, 1.5 ms delay on average and 19.6 ms at worst. Adding a unit from the page has not been tried on boards yet. The looper is joined to the firmware and passes its PC tests with the real conductor, the real looper and the real code of a unit, over the lossy radio. It has not run on a board yet. The tracker is not started.
 
 What the band is: [docs/band.md](../../../docs/band.md). What the boards say to each other: [docs/band-protocol.md](../../../docs/band-protocol.md).
 
@@ -22,7 +22,7 @@ pio run -e mainboard -t upload --upload-port PORT
 - `pio run` without `-e` builds the SID unit, as before.
 - Later updates go in on the page, under Settings: `.pio/build/mainboard/firmware.bin`. A file for a unit is refused here, and one for the main board is refused by the SID unit. Both say which board the file is for.
 - `sdkconfig.mainboard` is made by the first build. After a change in `sdkconfig.defaults` here or above, delete it.
-- 1.05 MB of firmware and 46 KB of fixed RAM (measured 2026-12-20).
+- 1.14 MB of firmware and 52.7 KB of fixed RAM, with the looper (measured 2026-12-20, 1.05 MB and 46 KB before it).
 
 ## First start
 
@@ -73,6 +73,18 @@ The board has one radio. While it looks for other networks it is away from the c
 - Remove the knob of a pad while you hold the pad, and what it held goes back as if you had let go.
 - Settings: Wi-Fi, light, update, and the radio in numbers: delay, lost messages and drops for each unit.
 
+### The looper
+
+Under Looper in the menu. One loop at a time for each instrument, played by this board.
+
+- The loop you see and edit is that of the instrument the keyboard plays. Record and Take over on another row choose that instrument first.
+- Record, play four bars, and it loops. Record again plays over it, Undo takes back the last round. Stop, mute, solo, take over: the loop goes silent and you play, Give back and it plays again.
+- Notes can be typed and changed on the page, with the keys of the computer, a mouse or a finger with Select.
+- Pads and knobs can record, stop, mute, take over and undo, for one instrument or for the one you play. Click the small knob beside the key.
+- The loops are stored on this board, a few seconds after the last change, and come back after a restart, stopped. If they cannot be stored the page says so.
+- A loop belongs to its instrument. Remove it from the band and its loops are stored and go off the page. Add it again, at any place, and they are back. One that is only out of reach keeps playing its loop and gets its notes back.
+- Without the board, nothing can be changed on the page, rather than notes that vanish later.
+
 ### When the radio drops out
 
 Nobody has to press anything. Within a second or two of being in reach again:
@@ -120,6 +132,10 @@ python main_board/tools/mock_main.py
 | `shelf.h` | which keyboards have stored knobs, and which goes when there are too many |
 | `band_json.h`, `band_json.cpp` | what the page is told, and what it may ask |
 | `errand.h`, `errand.cpp` | fetches the list of tunes from a unit for the page |
+| `looping.h`, `looping.cpp` | the looper in the band: what it hears, what it sends, what the page asks, and its files |
+| `inbox.h` | the keys on their way to the looper, without waiting for its lock |
+| `loop_task.h`, `loop_task.cpp` | the task of the looper, its memory and its files. Needs ESP-IDF |
+| `loops/` | what the page is told about loops and may ask, see [loops/README.md](loops/README.md) |
 | `stage.h`, `stage.cpp` | tasks, lock, radio, light and storage. All that needs ESP-IDF |
 | `web_band.inc` | the part of `main/web.cpp` that only this board has |
 | `main.cpp` | starts everything |
@@ -153,6 +169,10 @@ The rest is shared with the SID unit and lives in `../main/`: Wi-Fi, web server,
 - It uses a socket and the HTTP parser that the web server has anyway. `esp_http_client` brings all of TLS with it, also with HTTPS switched off, and made the firmware 103 KB larger (measured 2026-12-20).
 - Between `// shared: on` and `// shared: off` in `web/app.js` is what both pages use. A change there needs the page tests of both.
 - Two structs with the same fields can differ in their padding, so a stored or received one is compared field by field and not with `memcmp`.
+- The looper has a task and a lock of its own. A key never waits for that lock: the conductor puts it in `inbox.h`, 128 places, and an end of a note always finds room. The looper takes the band's lock only to send, never the other way round, and no lock is held while a file is read or written.
+- The loops take 1.94 MB of the external memory, and about 140 KB more for a file being read or written. About 15 KB of internal memory: the looper, the inbox and a stack of 5 KB. The figures of the board carry the stack that was never used as `loopStack`, and the longest round of the looper as `latestLoop`. The page does not show them yet.
+- Loop files are in `/fs/b/`, one for each instrument, named by its address in hex, and `000000000000` for the options of the page. Each has a sum. A file that makes no sense is taken for empty from the place it stops making sense.
+- A note of a loop goes out at once, not with the next tick of the conductor.
 
 ## Planned: several keyboards and pads
 

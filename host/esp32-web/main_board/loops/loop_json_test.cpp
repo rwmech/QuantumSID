@@ -41,9 +41,14 @@ struct Rig : Looper::Host {
         beat.clock = beat_0;
         l.beat(beat, now, *this);
     }
-    const char *ask(const std::string &json)
+    // number: the state of the loop that the page knew, or the one it has now
+    const char *ask(const std::string &json, int number = -1)
     {
         cJSON *const body = cJSON_Parse(json.c_str());
+        const cJSON *const track = cJSON_GetObjectItemCaseSensitive(body, "track"), *const slot = cJSON_GetObjectItemCaseSensitive(body, "slot");
+        if (cJSON_IsNumber(track) && !cJSON_HasObjectItem(body, "changed")) {
+            cJSON_AddNumberToObject(body, "changed", number >= 0 ? number : l.changed(track->valueint, slot ? slot->valueint : l.slot(track->valueint)));
+        }
         const char *const wrong = loop_json::change(l, *this, body, now);
         cJSON_Delete(body);
         return wrong;
@@ -65,9 +70,17 @@ struct Rig : Looper::Host {
 };
 
 // What the page sends for one event out, one in
-std::vector<uint8_t> edits(int track, int slot, const std::vector<band::Edit> &list)
+std::vector<uint8_t> edits(int track, int slot, const std::vector<band::Edit> &list, uint32_t changed = 0, bool more = false)
 {
-    std::vector<uint8_t> out = {static_cast<uint8_t>(track), static_cast<uint8_t>(slot), static_cast<uint8_t>(list.size()), static_cast<uint8_t>(list.size() >> 8)};
+    std::vector<uint8_t> out(loop_json::kEditHead);
+    out[0] = static_cast<uint8_t>(track);
+    out[1] = static_cast<uint8_t>(slot);
+    out[2] = static_cast<uint8_t>(list.size());
+    out[3] = static_cast<uint8_t>(list.size() >> 8);
+    out[4] = static_cast<uint8_t>(changed);
+    out[5] = static_cast<uint8_t>(changed >> 8);
+    out[6] = static_cast<uint8_t>(changed >> 16);
+    out[14] = more;
     for (const band::Edit &e : list) {
         uint8_t raw[17] = {static_cast<uint8_t>((e.takes ? 1 : 0) | (e.puts ? 2 : 0))};
         if (e.takes) put_event(e.out, raw + 1);
@@ -76,7 +89,14 @@ std::vector<uint8_t> edits(int track, int slot, const std::vector<band::Edit> &l
     }
     return out;
 }
-const char *give(Looper &l, const std::vector<uint8_t> &data) { return loop_json::edit(l, data.data(), data.size()); }
+const char *send(Looper &l, const std::vector<uint8_t> &data) { return loop_json::edit(l, data.data(), data.size()); }
+// Made on the loop as it is now
+const char *give(Looper &l, std::vector<uint8_t> data)
+{
+    const uint32_t changed = l.changed(data[0], data[1]);
+    for (int i = 0; i < 4; i++) data[static_cast<size_t>(4 + i)] = static_cast<uint8_t>(changed >> (8 * i));
+    return send(l, data);
+}
 
 }  // namespace
 
@@ -92,13 +112,13 @@ TEST(the_page_hears_all_about_the_loops)
     CHECK(!r.ask(R"({"do":"sound","track":2,"voices":3,"early":-120})"));
     CHECK(!r.ask(R"({"do":"options","countIn":2,"newBars":8,"firstKey":true,"stay":false})"));
     const std::string s = r.state();
-    CHECK(s.find(R"({"loops":{"firstKey":true,"stay":false,"countIn":2,"newBars":8,"tracks":[{"state":"empty","slot":0,"bars":1,)") == 0);
-    CHECK(s.find(R"({"state":"playing","slot":5,"bars":3,"events":1,"changed":0,"origin":0,"mute":true,"solo":false,"taken":false,"lost":false,"undos":0,"redos":0,"voices":3,"early":-120})") != std::string::npos);
-    CHECK(!r.ask(R"({"do":"record","track":4})"));
+    CHECK(s.find(R"({"loops":{"firstKey":true,"stay":false,"countIn":2,"newBars":8,"kept":true,"tracks":[{"state":"empty","slot":0,"bars":1,)") == 0);
+    CHECK(s.find(R"({"state":"playing","slot":5,"bars":3,"events":1,"changed":0,"origin":0,"mute":true,"solo":false,"taken":false,"lost":false,"undos":0,"redos":0,"voices":3,"early":-120,"ready":true})") != std::string::npos);
+    CHECK(!r.ask(R"({"do":"record","track":4,"on":true})"));
     CHECK(r.state().find(R"("state":"armed")") != std::string::npos);
     // With two bars to count in, the page hears when it begins
     CHECK(!r.ask(R"({"do":"options","firstKey":false})"));
-    CHECK(!r.ask(R"({"do":"record","track":6})"));
+    CHECK(!r.ask(R"({"do":"record","track":6,"on":true})"));
     CHECK(r.state().find(R"({"state":"armed","slot":0,"bars":8,"events":0,"changed":1,"origin":7680,)") != std::string::npos);
 }
 
@@ -162,8 +182,12 @@ TEST(the_page_works_the_looper)
     CHECK(r.l.part(0).changes());
     CHECK(!r.ask(R"({"do":"cut","track":0})"));
     CHECK(!r.l.part(0).playing());
-    CHECK(!r.ask(R"({"do":"record","track":1})"));
+    CHECK(!r.ask(R"({"do":"record","track":1,"on":true})"));
     CHECK(r.l.recording(1));
+    CHECK(!r.ask(R"({"do":"record","track":1,"on":true})"));  // pressed twice, before the page knew
+    CHECK(r.l.recording(1));
+    CHECK(!r.ask(R"({"do":"record","track":1,"on":false})"));
+    CHECK(!r.l.recording(1));
     CHECK(!r.ask(R"({"do":"clear","track":0})"));
     CHECK(p.empty());
 }
@@ -176,7 +200,7 @@ TEST(nonsense_about_loops_is_refused)
     for (const char *bad : {
              "", "[]", "7", "{}", R"({"do":7})", R"({"do":"dance","track":0})", R"({"do":"play"})", R"({"do":"play","track":12})",
              R"({"do":"play","track":-1})", R"({"do":"play","track":0.5})", R"({"do":"play","track":"0"})", R"({"do":"play","track":0,"slot":16})",
-             R"({"do":"play","track":0,"slot":"x"})", R"({"do":"mute","track":0})", R"({"do":"mute","track":0,"on":1})",
+             R"({"do":"play","track":0,"slot":"x"})", R"({"do":"mute","track":0})", R"({"do":"record","track":0})", R"({"do":"undo","track":0,"changed":"0"})", R"({"do":"mute","track":0,"on":1})",
              R"({"do":"quantise","track":0,"step":0})", R"({"do":"quantise","track":0,"step":1e300})", R"({"do":"length","track":0,"bars":65})",
              R"({"do":"length","track":0,"bars":0})", R"({"do":"copy","track":0,"from":0,"to":0,"bars":1})", R"({"do":"copy","track":0,"from":0,"to":63,"bars":64})",
              R"({"do":"transpose","track":0,"by":1000})", R"({"do":"sound","track":0,"voices":99,"early":0})", R"({"do":"sound","track":0,"voices":0,"early":501})",
@@ -217,7 +241,7 @@ TEST(events_from_the_page)
     raw[2] = 2;
     CHECK(give(r.l, raw) != nullptr);
     raw[2] = 1;
-    raw[4] = 4;
+    raw[loop_json::kEditHead] = 4;
     CHECK(give(r.l, raw) != nullptr);
     CHECK(give(r.l, edits(5, 1, std::vector<band::Edit>(257, {false, true, {}, a}))) != nullptr);
     CHECK_EQ(p.count(), 1);
@@ -233,4 +257,74 @@ TEST(events_from_the_page)
     for (int t = 0; t < 3; t++) {
         for (int i = 0; i < r.l.pattern(t, 0).count(); i++) CHECK(is_good(r.l.pattern(t, 0).at(i)) && r.l.pattern(t, 0).at(i).at < 3840);
     }
+}
+
+// Two pages are open. What one asks for was made on what it shows, and that may be old
+TEST(a_change_is_for_the_loop_that_was_shown)
+{
+    Rig r;
+    const Event a = band::make_note(0, 100, 60, 90), b = band::make_note(480, 100, 62, 90);
+    const band::Pattern &p = r.l.pattern(0, 0);
+    CHECK(!send(r.l, edits(0, 0, {{false, true, {}, a}}, 0)));
+    const uint32_t shown = r.l.changed(0, 0);
+    CHECK(!send(r.l, edits(0, 0, {{false, true, {}, b}}, shown)));
+    const char *words = send(r.l, edits(0, 0, {{false, true, {}, b}}, shown));
+    CHECK(words && strstr(words, "changed meanwhile"));
+    CHECK_EQ(p.count(), 2);
+    for (const char *what : {"undo", "redo", "clear", "quantise\",\"step\":\"7", "twice"}) {
+        words = r.ask("{\"track\":0,\"do\":\"" + std::string(what) + "\"}", static_cast<int>(shown));
+        CHECK(words && strstr(words, "changed meanwhile"));
+    }
+    CHECK(strstr(r.ask(R"({"do":"length","track":0,"bars":2})", 0), "changed meanwhile"));
+    CHECK(strstr(r.ask(R"({"do":"transpose","track":0,"by":2})", 0), "changed meanwhile"));
+    CHECK(strstr(r.ask(R"({"do":"copy","track":0,"from":0,"to":1,"bars":1})", 0), "changed meanwhile"));
+    CHECK_EQ(p.count(), 2);
+    CHECK_EQ(p.at(0).a, 60);
+    CHECK_EQ(p.bars(), 1);
+    // While it records it changes with every note, so no number is the right one for long
+    CHECK(!r.ask(R"({"do":"play","track":0})"));
+    r.run_clock(r.now + 1000);
+    r.until(r.now + 50000);
+    CHECK(!r.ask(R"({"do":"record","track":0,"on":true})"));
+    CHECK(!r.ask(R"({"do":"undo","track":0})", 0));
+    CHECK_EQ(p.count(), 1);
+}
+
+TEST(a_key_that_is_held_down_is_one_step_back)
+{
+    Rig r;
+    const auto note = [](int key) { return band::make_note(0, 100, key, 90); };
+    const band::Pattern &p = r.l.pattern(0, 0);
+    CHECK(!give(r.l, edits(0, 0, {{false, true, {}, note(60)}})));
+    CHECK(!give(r.l, edits(0, 0, {{true, true, note(60), note(61)}})));
+    for (int key = 61; key < 90; key++) CHECK(!give(r.l, edits(0, 0, {{true, true, note(key), note(key + 1)}}, 0, true)));
+    for (int i = 0; i < 20; i++) CHECK(!r.ask(R"({"do":"transpose","track":0,"by":1,"more":true})"));
+    CHECK_EQ(p.at(0).a, 110);
+    CHECK_EQ(r.l.undos(0), 2);
+    CHECK(!r.ask(R"({"do":"undo","track":0})"));
+    CHECK_EQ(p.at(0).a, 60);
+    // Something else has happened since, so it is another step
+    CHECK(!give(r.l, edits(0, 0, {{true, true, note(60), note(61)}}, 0, true)));
+    CHECK_EQ(r.l.undos(0), 2);
+    CHECK(!r.ask(R"({"do":"twice","track":0})"));
+    CHECK(!r.ask(R"({"do":"transpose","track":0,"by":1,"more":true})"));
+    CHECK_EQ(r.l.undos(0), 4);
+    CHECK(!r.ask(R"({"do":"transpose","track":0,"by":1})"));
+    CHECK_EQ(r.l.undos(0), 5);
+}
+
+TEST(a_place_without_an_instrument_takes_no_room)
+{
+    Rig r;
+    loop_json::View v;
+    loop_json::look(r.l, r.now, v);
+    for (int i = 1; i < band::kTracks; i++) v.track[i].there = false;
+    v.kept = v.track[0].ready = false;
+    Json j;
+    j.obj();
+    loop_json::state(j, "loops", v);
+    j.end_obj();
+    const std::string s = j.take();
+    CHECK(s.find(R"("kept":false)") != std::string::npos);
+    CHECK(s.find(R"("ready":false},null,null,null,null,null,null,null,null,null,null,null]}})") != std::string::npos);
 }

@@ -47,6 +47,7 @@
 // The main board of the band has the same server with other things to ask for, see main_board/
 #ifdef QSID_MAIN_BOARD
 #include "errand.h"
+#include "loop_task.h"
 #include "stage.h"
 #else
 #include "lengths.h"
@@ -1150,6 +1151,9 @@ const Route kRoutes[] = {
     {"/api/unit", HTTP_GET, get_unit, nullptr},
     {"/api/unit/tunes", HTTP_GET, get_tunes, nullptr},
     {"/api/unit/lengths", HTTP_GET, get_lengths, nullptr},
+    {"/api/loop", HTTP_GET, get_loop, nullptr},
+    {"/api/loop", HTTP_POST, post_loop, nullptr},
+    {"/api/loops", HTTP_POST, post_loops, nullptr},
     {"/api/band", HTTP_POST, nullptr, change_band},
     {"/api/clock", HTTP_POST, nullptr, change_clock},
 #else

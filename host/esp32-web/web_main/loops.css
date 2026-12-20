@@ -23,7 +23,7 @@
 .loop-set input { text-align: center; color: var(--value); font-weight: 600; }
 .loop-value { font: 600 14px/30px var(--mono); color: var(--value); background: var(--well); border: 1px solid var(--edge); border-radius: 4px; padding: 0 8px; white-space: pre; text-align: center; min-width: 4ch; }
 
-.loop-lay { display: grid; grid-template-columns: 452px minmax(0, 1fr); gap: 10px; }
+.loop-lay { display: grid; grid-template-columns: 480px minmax(0, 1fr); gap: 10px; }
 
 /* The list */
 .loop-track { display: grid; grid-template-columns: 34px minmax(0, 1fr) 118px auto; gap: 0 8px; align-items: center; min-height: 78px; padding: 4px 6px; background: var(--panel); border: 1px solid var(--line); margin-top: -1px; }
@@ -39,7 +39,10 @@
 :is([data-state="recording"], [data-state="armed"], [data-state="muted"]) .loop-word { color: var(--bad); }
 [data-state="taken"] .loop-word { color: #fff; }
 .loop-track .loop-roll { height: 44px; }
-.loop-pads { display: grid; grid-template-columns: 40px 76px 30px 30px; gap: 4px; }
+.loop-pads { display: grid; grid-template-columns: 40px 76px 34px 30px 30px; gap: 4px; }
+.loop-pads .loop-gone { visibility: hidden; }
+.loop-pads svg { width: 12px; height: 12px; }
+.loop-notice { margin: 0 0 8px; }
 #loops-screen .loop-pads .key { min-height: 52px; padding: 0; font-size: 13px; }
 .loop-free { display: flex; align-items: center; gap: 14px; height: 34px; padding: 0 14px; border: 1px dashed var(--line); margin-top: -1px; }
 .loop-dot { width: 14px; height: 14px; border-radius: 50%; background: currentColor; }
@@ -92,6 +95,8 @@
 
 @media (pointer: coarse) {
   #loops-screen :is(.key, select, input[type="text"]) { min-height: 44px; }
+  #loops-screen :is(.loop-set, .loop-head) .key { min-width: 44px; }
+  .loop-pads { grid-template-columns: 44px 76px 44px 44px 44px; }
   .loop-keys { display: none; }
   .loop-row { height: clamp(26px, calc((100vh - 560px) / var(--rows)), 34px); }
 }
@@ -101,6 +106,8 @@
   .loop-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(400px, 1fr)); gap: 6px; }
   .loop-list li, .loop-list li:first-child { margin: 0; border-radius: 5px; }
   .loop-free, .loop-keys { display: none; }
+  #loops-screen :is(.loop-set, .loop-head) .key { min-width: 40px; min-height: 40px; }
+  .loop-pads { grid-template-columns: 44px 76px 44px 44px 44px; }
   .loop-one .loop-roll { height: 140px; }
 }
 @media (max-width: 720px) {

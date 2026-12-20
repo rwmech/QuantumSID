@@ -1,0 +1,513 @@
+/*
+ * looping.cpp
+ * Description: joins the loops to the band, see looping.h
+ * Status: complete for loops
+ * Required: looping.h. No ESP-IDF
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include "looping.h"
+
+#include <string.h>
+
+#include <algorithm>
+
+#include "band_json.h"
+#include "qsid_crc.h"
+
+namespace {
+
+using band::Looper;
+
+const char *const kNonsense = "That request makes no sense";
+constexpr uint8_t kPage[6] = {};  // its options are kept as if they were those of an instrument
+constexpr size_t kOptionsSize = 4 + 4 + 4;
+
+void put32(uint8_t *to, uint32_t v)
+{
+    for (int i = 0; i < 4; i++) {
+        to[i] = static_cast<uint8_t>(v >> (8 * i));
+    }
+}
+uint32_t get32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | static_cast<uint32_t>(p[3]) << 24; }
+
+}  // namespace
+
+// What the loops ask for --------------------------------------------------------------
+
+// The instruments play at once what they get, and take no time for it. So clock is not needed yet:
+// nothing is handed over before it is due
+void Looping::send(int track, const uint8_t msg[3], uint64_t)
+{
+    if (track >= kPlaces) {
+        return;
+    }
+    if (outs_ == kOut) {
+        deliver();
+    }
+    out_[outs_++] = {static_cast<uint8_t>(track), {msg[0], msg[1], msg[2]}};
+}
+
+void Looping::run_clock(uint64_t beat_0)
+{
+    band::Beat beat;
+    {
+        Held g(conductor_);
+        band_.start_clock(static_cast<int64_t>(beat_0));
+        clock_changes_ = band_.clock().changes();
+        beat = band_.clock().message(now_, 0);
+    }
+    looper_.beat(beat, static_cast<uint64_t>(now_), *this);
+}
+
+void Looping::deliver()
+{
+    if (!outs_) {
+        return;
+    }
+    Held g(conductor_);
+    for (int i = 0; i < outs_; i++) {
+        band_.loop(out_[i].track + 1, owner_[out_[i].track].id, out_[i].msg, now_);
+    }
+    band_.send_loops(now_);
+    g.sent = true;
+    outs_ = 0;
+}
+
+// The task of the loops ------------------------------------------------------------------
+
+int64_t Looping::run(int64_t now)
+{
+    Held g(loops_);
+    if (due_ && now > due_) {
+        latest_ = std::max(latest_, static_cast<int>(std::min<int64_t>(now - due_, 1000000)));
+    }
+    catch_up(now);
+    looper_.tick(static_cast<uint64_t>(now_), *this);
+    deliver();
+    due_ = static_cast<int64_t>(looper_.next(static_cast<uint64_t>(now_)));
+    return due_;
+}
+
+void Looping::catch_up(int64_t now)
+{
+    uint8_t id[kPlaces][6];
+    bool there[kPlaces], set;
+    int items;
+    band::Beat beat = {};
+    now_ = now;
+    {
+        Held g(conductor_);
+        items = inbox_.take(item_);
+        for (int i = 0; i < kPlaces; i++) {
+            there[i] = band_.who(i + 1, id[i]);
+        }
+        const uint32_t changes = band_.clock().changes();
+        set = !clock_known_ || changes != clock_changes_ || now >= beat_at_;
+        clock_changes_ = changes;
+        beat = band_.clock().message(now, 0);
+    }
+    if (set) {
+        clock_known_ = true;
+        beat_at_ = now + kBeatUs;
+        looper_.beat(beat, static_cast<uint64_t>(now), *this);
+    }
+    for (int i = 0; i < kPlaces; i++) {
+        follow(i, there[i], id[i]);
+        owner_[i].channel_open = owner_[i].channel_open || !looper_.recording(i);
+    }
+    for (int i = 0; i < items; i++) {
+        now_ = std::max(now_, item_[i].at);  // it can have come after `now` was looked at
+        hear(item_[i]);
+    }
+}
+
+void Looping::follow(int track, bool there, const uint8_t id[6])
+{
+    Owner &o = owner_[track];
+    if (there && memcmp(id, o.id, sizeof o.id) == 0) {
+        o.is = o.is == Owner::Is::Nobody ? Owner::Is::Loading : o.is;
+        return;
+    }
+    if (o.is == Owner::Is::Loading || o.is == Owner::Is::Ready) {
+        looper_.stop_at_once(track, static_cast<uint64_t>(now_), *this);
+        deliver();  // while the track still has that name
+        o.is = Owner::Is::Leaving;
+    } else if (o.is == Owner::Is::Nobody && there) {
+        o = Owner();
+        memcpy(o.id, id, sizeof o.id);
+        o.is = Owner::Is::Loading;
+    }
+}
+
+void Looping::hear(const Inbox::Item &i)
+{
+    const uint64_t now = static_cast<uint64_t>(now_);
+    if (i.what == Inbox::Item::What::Panic) {
+        for (int track = 0; track < band::kTracks; track++) {
+            looper_.stop_at_once(track, now, *this);
+        }
+        return;
+    }
+    const int track = i.place - 1;
+    if (track < 0 || track >= kPlaces || owner_[track].is != Owner::Is::Ready) {
+        return;
+    }
+    if (i.what == Inbox::Item::What::Order) {
+        order(i);
+        return;
+    }
+    // An empty loop has no channel yet. The first key of a new one gives it one
+    Owner &o = owner_[track];
+    if (looper_.recording(track) && o.channel_open && (i.msg[0] & 0xf0) == 0x90 && i.msg[2]) {
+        o.channel_open = false;
+        Looper::Settings s = looper_.settings(track);
+        if (looper_.pattern(track, looper_.slot(track)).empty() && s.channel != (i.msg[0] & 15)) {
+            s.channel = i.msg[0] & 15;
+            looper_.set(track, s, now, *this);
+        }
+    }
+    looper_.key(track, i.msg, static_cast<uint64_t>(std::max<int64_t>(i.at, 0)), *this);
+}
+
+void Looping::choose(int track)
+{
+    Held g(conductor_);
+    if (band_.chosen() != track + 1) {
+        band_.choose(track + 1, now_);
+        g.sent = true;
+    }
+}
+
+void Looping::order(const Inbox::Item &i)
+{
+    const uint64_t now = static_cast<uint64_t>(now_);
+    const int track = i.place - 1;
+    switch (i.order) {
+    case knobs::Target::LoopRecord:
+        if (!looper_.recording(track)) {
+            choose(track);
+        }
+        looper_.record(track, now, *this);
+        break;
+    case knobs::Target::LoopStop: {
+        const Looper::State is = looper_.state(track, now);
+        if (is == Looper::State::Stopped) {
+            looper_.play(track, looper_.slot(track), now);
+        } else {
+            looper_.stop(track, now);
+        }
+        break;
+    }
+    case knobs::Target::LoopMute: looper_.mute(track, !looper_.muted(track), now, *this); break;
+    case knobs::Target::LoopTake:
+        if (!looper_.taken(track)) {
+            choose(track);
+        }
+        looper_.take_over(track, !looper_.taken(track), now, *this);
+        break;
+    case knobs::Target::LoopUndo: looper_.undo(track); break;
+    default: break;
+    }
+}
+
+// The page ---------------------------------------------------------------------------------
+
+// What it shows may be old, so it says which instrument it means
+const char *Looping::ready(int track, const uint8_t id[6]) const
+{
+    if (track < 0 || track >= kPlaces || owner_[track].is == Owner::Is::Nobody || owner_[track].is == Owner::Is::Leaving ||
+        memcmp(owner_[track].id, id, 6) != 0) {
+        return "That instrument is not at this place any more, so nothing was changed";
+    }
+    return owner_[track].is == Owner::Is::Ready ? nullptr : "The loops of this instrument are still being read. Try again in a moment";
+}
+
+const char *Looping::change(const cJSON *body, int64_t now, uint32_t &changed)
+{
+    const cJSON *const word = cJSON_GetObjectItemCaseSensitive(body, "do");
+    const auto is = [&](const char *s) { return cJSON_IsString(word) && strcmp(word->valuestring, s) == 0; };
+    const bool options = is("options"), plays = (is("record") || is("take")) && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "on"));
+    const cJSON *const track = cJSON_GetObjectItemCaseSensitive(body, "track");
+    const cJSON *const unit = cJSON_GetObjectItemCaseSensitive(body, "unit");
+    uint8_t id[6];
+    if (!options && (!cJSON_IsNumber(track) || !cJSON_IsString(unit) || !band_json::id_from(unit->valuestring, id))) {
+        return kNonsense;
+    }
+    Held g(loops_);
+    catch_up(now);  // what was played before this was asked for
+    const char *problem = options ? nullptr : ready(track->valueint, id);
+    if (!problem && plays) {
+        choose(track->valueint);
+    }
+    if (!problem) {
+        problem = loop_json::change(looper_, *this, body, static_cast<uint64_t>(now_));
+    }
+    deliver();
+    changed = problem || options ? 0 : looper_.changed(track->valueint, looper_.slot(track->valueint));
+    return problem;
+}
+
+const char *Looping::edit(const uint8_t *data, size_t size, int64_t now, uint32_t &changed)
+{
+    if (size < loop_json::kEditHead) {
+        return kNonsense;
+    }
+    Held g(loops_);
+    catch_up(now);
+    const char *problem = ready(data[0], data + loop_json::kEditUnit);
+    problem = problem ? problem : loop_json::edit(looper_, data, size);
+    deliver();
+    changed = problem ? 0 : looper_.changed(data[0], data[1]);
+    return problem;
+}
+
+void Looping::look(loop_json::View &v, int64_t now)
+{
+    Held g(loops_);
+    loop_json::look(looper_, static_cast<uint64_t>(now), v);
+    for (int i = 0; i < band::kTracks; i++) {
+        v.track[i].ready = i < kPlaces && owner_[i].is == Owner::Is::Ready;
+        v.track[i].there = i == 0 || (i < kPlaces && owner_[i].is != Owner::Is::Nobody);  // the page always shows one
+    }
+    v.kept = kept_;
+}
+
+size_t Looping::pattern(int track, int slot, uint8_t *out, size_t room)
+{
+    Held g(loops_);
+    return loop_json::pattern(looper_, track, slot, out, room);
+}
+
+bool Looping::news(int64_t now)
+{
+    loop_json::View v;
+    look(v, now);
+    uint32_t sum = 2166136261u, notes = sum;
+    const auto add = [&](uint32_t n) { sum = (sum ^ n) * 16777619u; };
+    for (const auto &t : v.track) {
+        add(static_cast<uint32_t>(t.state) | static_cast<uint32_t>(t.slot) << 8 | static_cast<uint32_t>(t.bars) << 16);
+        add(static_cast<uint32_t>(t.mute | t.solo << 1 | t.taken << 2 | t.lost << 3 | t.ready << 4 | t.there << 5) | static_cast<uint32_t>(t.voices) << 8);
+        add(static_cast<uint32_t>(t.undos | t.redos << 16));
+        notes = (notes ^ t.changed) * 16777619u;
+        add(static_cast<uint32_t>(t.origin));
+        add(static_cast<uint32_t>(t.early));
+    }
+    add(static_cast<uint32_t>(v.first_key | v.stay << 1 | v.kept << 2 | v.count_in << 8 | v.new_bars << 16));
+    if (sum == shown_ && (notes == shown_notes_ || now - notes_at_ < kNotesUs)) {
+        return false;
+    }
+    notes_at_ = notes == shown_notes_ ? notes_at_ : now;
+    shown_ = sum;
+    shown_notes_ = notes;
+    return true;
+}
+
+// What is kept ---------------------------------------------------------------------------------
+
+Looping::Options Looping::options() const
+{
+    return {looper_.count_in, looper_.new_bars, looper_.start == Looper::Start::FirstKey, looper_.stay};
+}
+
+void Looping::set_options(const Options &o)
+{
+    looper_.count_in = o.count_in;
+    looper_.new_bars = o.new_bars;
+    looper_.start = o.first_key ? Looper::Start::FirstKey : Looper::Start::CountIn;
+    looper_.stay = o.stay;
+}
+
+void Looping::keep(Files &files, int64_t now, bool at_once)
+{
+    if (!knows_options_ && !load_options(files)) {
+        return;  // the files are not ready yet, so nothing was read and nothing can have changed
+    }
+    // Who leaves comes before who comes: it can be the same one, at another place
+    for (const bool leaving : {true, false}) {
+        for (int i = 0; i < kPlaces; i++) {
+            Owner &o = owner_[i];
+            bool due = false, gone = false;
+            {
+                Held g(loops_);
+                gone = o.is == Owner::Is::Leaving;
+                if (gone == leaving && (gone || o.is == Owner::Is::Ready)) {
+                    const Mark is = mark(i);
+                    if (!(is == o.seen)) {
+                        o.seen = is;
+                        o.changed_at = now;
+                        o.since = o.since ? o.since : now;
+                    }
+                    const bool late = now - o.changed_at >= kQuietUs || now - o.since >= kLatestUs;
+                    due = o.whole && !(is == o.stored) && (gone || at_once || (late && now >= o.again_at));
+                }
+            }
+            if (due && !store(i, files)) {
+                o.again_at = now + kAgainUs;
+            }
+            if (gone && leaving) {
+                Held g(loops_);
+                now_ = std::max(now_, now);
+                looper_.empty(i, static_cast<uint64_t>(now_), *this);
+                outs_ = 0;  // there is nobody to hear it
+                o = Owner();
+            }
+        }
+    }
+    for (int i = 0; i < kPlaces; i++) {
+        bool wanted;
+        {
+            Held g(loops_);
+            wanted = owner_[i].is == Owner::Is::Loading;
+        }
+        if (wanted) {
+            load(i, files);
+        }
+    }
+    Options o;
+    {
+        Held g(loops_);
+        o = options();
+    }
+    if (!(o == stored_options_) && now >= options_again_) {
+        uint8_t *const f = room_.file;
+        memcpy(f, "QLO1", 4);
+        f[4] = o.count_in;
+        f[5] = o.new_bars;
+        f[6] = o.first_key;
+        f[7] = o.stay;
+        put32(f + 8, qsid::crc32(f, 8));
+        kept_ = files.write(kPage, f, kOptionsSize);
+        if (kept_) {
+            stored_options_ = o;
+        } else {
+            options_again_ = now + kAgainUs;
+        }
+    }
+}
+
+// One pattern at a time, so that a note of a loop waits for no more than that
+bool Looping::store(int track, Files &files)
+{
+    uint8_t *const f = room_.file;
+    size_t size = kFileHead;
+    Mark as_of;
+    uint8_t count = 0;
+    for (int slot = 0; slot < band::kSlots; slot++) {
+        Held g(loops_);
+        if (slot == 0) {
+            as_of = mark(track);
+            memset(f, 0, kFileHead);
+            memcpy(f, "QLP1", 4);
+            memcpy(f + 4, owner_[track].id, 6);
+            f[10] = as_of.sound.channel;
+            f[11] = as_of.sound.voices;
+            put32(f + 12, static_cast<uint32_t>(as_of.sound.early));
+        }
+        const band::Pattern &p = looper_.pattern(track, slot);
+        if (p.empty() && p.bars() == 1) {
+            continue;
+        }
+        f[size] = static_cast<uint8_t>(slot);
+        f[size + 1] = static_cast<uint8_t>(p.bars());
+        f[size + 2] = static_cast<uint8_t>(p.count());
+        f[size + 3] = static_cast<uint8_t>(p.count() >> 8);
+        size += kPatternHead;
+        for (int i = 0; i < p.count(); i++, size += band::kEventSize) {
+            band::put_event(p.at(i), f + size);
+        }
+        count++;
+    }
+    f[16] = count;
+    put32(f + size, qsid::crc32(f, size));
+    const bool ok = files.write(owner_[track].id, f, size + kFileEnd);
+    Held g(loops_);
+    kept_ = ok;
+    if (ok) {
+        owner_[track].stored = as_of;
+        owner_[track].since = 0;
+    }
+    return ok;
+}
+
+bool Looping::is_ours(const uint8_t *file, size_t size, const char *magic, size_t least)
+{
+    return size >= least && memcmp(file, magic, 4) == 0 && qsid::crc32(file, size - 4) == get32(file + size - 4);
+}
+
+// False while the files are not there yet
+bool Looping::load_options(Files &files)
+{
+    size_t size = 0;
+    const Files::Is is = files.read(kPage, room_.file, sizeof room_.file, size);
+    if (is == Files::Is::NotYet) {
+        return false;
+    }
+    Held g(loops_);
+    knows_options_ = true;
+    stored_options_ = options();
+    kept_ = is != Files::Is::Broken;
+    const uint8_t *const f = room_.file;
+    if (is == Files::Is::There && size == kOptionsSize && is_ours(f, size, "QLO1", kOptionsSize) && f[4] >= 1 && f[4] <= 4 &&
+        f[5] <= band::kMaxPatternBars) {
+        stored_options_ = {f[4], f[5], f[6] != 0, f[7] != 0};
+        set_options(stored_options_);
+    }
+    return true;
+}
+
+// Anything can be in a file. What makes no sense ends it there, and what came before stays
+void Looping::load(int track, Files &files)
+{
+    Owner &o = owner_[track];
+    uint8_t id[6];
+    {
+        Held g(loops_);
+        memcpy(id, o.id, sizeof id);
+    }
+    size_t size = 0;
+    const Files::Is is = files.read(id, room_.file, sizeof room_.file, size);
+    if (is == Files::Is::NotYet) {
+        return;
+    }
+    const uint8_t *const f = room_.file;
+    const bool good = is == Files::Is::There && is_ours(f, size, "QLP1", kFileHead + kFileEnd) && memcmp(f + 4, id, sizeof id) == 0;
+    const size_t end = good ? size - kFileEnd : 0;
+    size_t at = kFileHead;
+    for (int n = good ? f[16] : 0; n > 0 && at + kPatternHead <= end; n--) {
+        const int slot = f[at], bars = f[at + 1], events = f[at + 2] | f[at + 3] << 8;
+        at += kPatternHead;
+        if (slot >= band::kSlots || bars < 1 || bars > band::kMaxPatternBars || events > band::kMaxEvents ||
+            static_cast<size_t>(events) * band::kEventSize > end - at) {
+            break;
+        }
+        band::Pattern &p = room_.pattern;
+        p.clear();
+        p.set_bars(bars);
+        for (int i = 0; i < events; i++, at += band::kEventSize) {
+            band::Event e;
+            if (band::get_event(f + at, e)) {
+                p.insert(e);
+            }
+        }
+        Held g(loops_);
+        if (o.is == Owner::Is::Loading) {
+            looper_.put(track, slot, p);
+        }
+    }
+    Held g(loops_);
+    if (o.is != Owner::Is::Loading) {
+        return;  // it has gone meanwhile. Whatever came in goes too, and is not stored
+    }
+    if (good) {
+        Looper::Settings s;
+        s.channel = f[10] & 15;
+        s.voices = std::min<uint8_t>(f[11], band::Part::kSounding);
+        s.early = static_cast<int32_t>(get32(f + 12));
+        looper_.set(track, s, static_cast<uint64_t>(now_), *this);
+    }
+    o.is = Owner::Is::Ready;
+    o.whole = true;
+    o.stored = o.seen = mark(track);
+}

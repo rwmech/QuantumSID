@@ -1,7 +1,7 @@
 /*
  * main.cpp
  * Description: starts every part of the main board of the band, then does the slow chores
- * Status: complete for live playing. It has started on a board, its page was not tried there yet
+ * Status: complete for live playing and loops
  * Required: ESP-IDF 5.4
  *
  * The light comes first, because it keeps its last colour through a restart and may be bright.
@@ -26,6 +26,7 @@
 #include "stage.h"
 #include "stats.h"
 #include "status_light.h"
+#include "storage.h"
 #include "usb_midi.h"
 #include "web.h"
 #include "wifi.h"
@@ -68,6 +69,7 @@ extern "C" void app_main()
     name_service::start();
     stats::start();
     const bool web_up = web::start();
+    storage::start();  // for the loops. Takes some seconds the first time, and everything else works meanwhile
 
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(100));
