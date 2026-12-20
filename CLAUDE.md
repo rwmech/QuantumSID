@@ -31,8 +31,8 @@ What runs on the boards:
 |---|---|
 | RP2350-Zero of the SID | 81975e3. Nothing in later commits changes what it does |
 | ESP32-S3 of the SID | 9b1b2e7: the radio that looks after itself, with its review fixes, and the code of a unit shared with other instruments |
-| ESP32-S3 main board | 974bec2 |
-| ESP32-S3 of the MIDI bridge, a camera board | 85b4ad8, no gear plugged in yet |
+| ESP32-S3 main board | 3272175: the radio that looks after itself, with the review fixes |
+| ESP32-S3 of the MIDI bridge, a camera board | a19e445: joins the band and has a page for updates. No gear plugged in yet. Added once from the main board in 0.3 s, then removed again |
 
 The SID works and the owner uses it:
 - Test tone, demo tune and tunes sent by the host play. The web page is in use. A MIDI keyboard plays, and a key of it can be mapped with the map icons (owner, 2026-12-20).
@@ -51,7 +51,7 @@ On the board since 2026-12-20 with 4789d1a: the SID tells the main board its 253
 Adding an instrument works on the boards since 2026-12-20 (27c6a19 on the SID, 974bec2 on the main board). Measured once through the main board's web interface: after Remove from the band the SID was found within 1.1 s, and 0.7 s after Add to the band it was back. Tunes, lengths, sounds and mappings stayed. Not tried yet: the same by hand on the page, the switch "Always connect this instrument" set to off, names, and playing a tune from the list on the main board.
 
 Being built, not finished:
-- a radio that looks after itself when the connection drops. The side of the SID is on main and on the board since 2026-12-20 (9b1b2e7), not tried out with real drops yet. The side of the main board is reviewed, a fix for a note that could sound again after a drop comes first
+- a radio that looks after itself when the connection drops. The side of the SID is on main and on the board since 2026-12-20 (9b1b2e7), not tried out with real drops yet. The side of the main board is on the board since 2026-12-20 (3272175): after a restart of the main board the SID was back on its network after 11 s and the keyboard was recognised after 1.5 s, read from its log. Real drops not tried yet
 - the looper and then the tracker on the main board, on lane/tracker, with one model for both: a loop and a tracker pattern are the same thing seen in two ways
 - the MIDI bridge, in host/midi-unit: an ESP32-S3 that passes the notes of the band on to other MIDI gear over USB, as host. The part that plays the gear is on main and passes its PC tests. On a board since 2026-12-20: it starts and its console answers, no gear has been tried. Joining the band and the way back from the gear are on lane/midi, not done
 - designed, comes after the adding and the tune picker: several MIDI devices in the band, and the mapper for them
@@ -62,6 +62,7 @@ Not tested on hardware:
 - filter sweeps by ear, crash handling, the load of Reed Organ, the demo timed over a full minute
 - mapping with a real knob, the Filter and Knobs tabs with one, the slowest key during the length work
 - joining a Wi-Fi network from the page, and the Wi-Fi setup that opens by itself on real phones
+- after the main board restarts, the bench PC does not join its hotspot again by itself (seen twice on 2026-12-20), so checks over Wi-Fi wait until somebody reconnects it
 
 ## The circuit board
 
