@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <deque>
 #include <random>
 #include <string>
 #include <vector>
@@ -82,7 +83,7 @@ struct Unit : BandUnit::Host {
     bool down[128] = {};
     uint32_t address = 0;
     int rests = 0, gones = 0, lefts = 0, begun = 0;
-    band::Keyboard plugged = {};
+    band::Keyboard far = {};  // the keyboard at the main board
     band::TuneState state = {};
     std::vector<band::Tune> orders;
 
@@ -105,7 +106,7 @@ struct Unit : BandUnit::Host {
         h.abilities = band::CAN_TUNES | band::CAN_SETTINGS;
         strcpy(h.name, "A unit");
     }
-    void keyboard(const band::Keyboard &k) override { plugged = k; }
+    void keyboard(const band::Keyboard &k) override { far = k; }
     void left() override { lefts++; }
     int rows() override { return static_cast<int>(value.size()); }
     void row(int i, band::SettingRow &r) override
@@ -156,6 +157,33 @@ struct Unit : BandUnit::Host {
         std::fill_n(down, 128, false);
     }
     int held() const { return static_cast<int>(std::count(down, down + 128, true)); }
+
+    // Its own port
+    struct Played {
+        bool let_go;
+        uint8_t msg[3];
+        int64_t at;
+    };
+    std::deque<Played> port_queue;
+    std::vector<int> uses;  // port(), as it came
+    band::Keyboard gear = {};
+    void port(uint8_t use) override { uses.push_back(use); }
+    Next next(uint8_t msg[3], int64_t &at) override
+    {
+        if (port_queue.empty()) {
+            return Next::Nothing;
+        }
+        const Played p = port_queue.front();
+        port_queue.pop_front();
+        memcpy(msg, p.msg, 3);
+        at = p.at;
+        return p.let_go ? Next::LetGo : Next::Message;
+    }
+    void plugged(band::Keyboard &k) override { k = gear; }
+    void play(uint8_t status, uint8_t note, uint8_t velocity)
+    {
+        port_queue.push_back({false, {status, note, velocity}, air.now});
+    }
 };
 
 }  // namespace air

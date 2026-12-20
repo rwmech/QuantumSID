@@ -307,6 +307,17 @@ bool decode(const uint8_t *p, size_t len, Bye &out) {
   return true;
 }
 
+size_t encode(const Port &in, uint8_t *out) {
+  out[0] = in.use;
+  return 1;
+}
+
+bool decode(const uint8_t *p, size_t len, Port &out) {
+  if (len < 1 || p[0] > PORT_SEND) return false;
+  out.use = p[0];
+  return true;
+}
+
 size_t encode(const Ping &in, uint8_t *out) {
   out[0] = in.answer;
   put_u16(out + 1, in.number);

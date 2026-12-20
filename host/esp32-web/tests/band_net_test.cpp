@@ -31,6 +31,7 @@ struct World {
     bool other_channel = false;  // HERE is then only heard once joined
     bool busy = false;
     bool searching = true;  // somebody lets it look on other channels
+    int64_t speaks_from = 0;  // the radio of this board has started then
     int64_t next_search = 0;
 
     bool associated = false, address = false, dropped = false, trying = false;
@@ -62,7 +63,8 @@ struct World {
             address = true;
         }
         // A try that finds nothing is on other channels for most of the time
-        if (main_on && main_speaks && (associated || !other_channel) && (!trying || open()) && now >= back) {
+        if (main_on && main_speaks && (associated || !other_channel) && (!trying || open()) && now >= back &&
+            now >= speaks_from) {
             heard = now;
         }
         const bool search = searching && now >= next_search;
@@ -264,6 +266,22 @@ TEST(band_net_waits_for_keys_that_are_held)
     x.holding = false;
     x.run(10 * kSecond);
     CHECK(x.state() == State::Joined && x.address);
+    // At power-up the radio is not heard at first, and the main board has no room for the try
+    // made then: that is no refusal by a main board that was heard
+    World y;
+    y.holding = true;
+    y.takes_us = false;
+    y.speaks_from = y.now + 3 * kStep;
+    y.net.start(y.now);
+    for (int64_t t = 0; t < 30 * kSecond; t += kStep) {
+        y.step();
+        CHECK(!y.hotspot);
+    }
+    CHECK_EQ(y.connects, 1);
+    y.holding = false;
+    y.takes_us = true;
+    y.run(10 * kSecond);
+    CHECK(y.state() == State::Joined && y.address);
 }
 
 TEST(band_net_does_not_try_while_a_key_is_held)

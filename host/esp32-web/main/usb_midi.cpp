@@ -30,6 +30,9 @@
 #include "freertos/task.h"
 #include "midi.h"
 #include "nvs.h"
+#ifndef QSID_MAIN_BOARD
+#include "sid_unit.h"
+#endif
 #include "usb/usb_host.h"
 #include "util.h"
 
@@ -166,7 +169,13 @@ void parse_packets(const uint8_t *p, int len, int64_t t0)
     for (int i = 0; i + 4 <= len; i += 4) {
         const uint8_t n = kLen[p[i] & 0x0f];
         if (n && (p[i + 1] & 0x80)) {
+#ifdef QSID_MAIN_BOARD
             midi::input(midi::kKeyboard, p + i + 1, n, t0);
+#else
+            if (sid_unit::from_port(p + i + 1, n, t0)) {  // the main board may want it elsewhere
+                midi::input(midi::kKeyboard, p + i + 1, n, t0);
+            }
+#endif
         }
     }
 }
