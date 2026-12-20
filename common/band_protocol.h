@@ -160,14 +160,16 @@ enum Ability : uint16_t {
 };
 
 enum HelloFlag : uint8_t {
-  // It belongs to no band. Answer to a CALL, in a frame with kNoBand and place 0
+  // Nobody has it. Answer to a CALL, in a frame with kNoBand. Its place is not 0 only if it
+  // belongs to the band that calls and comes back there by itself: that one may take it without
+  // asking anybody. 0 also for a unit that was set to work alone, or was in there only for now
   HELLO_FREE = 1,
 };
 
 struct Hello {
   uint8_t id[6];  // its own hardware address, never changes. A unit sends from it
   uint8_t kind;   // UnitKind
-  uint8_t place;  // the one it had in this band, 0 for none
+  uint8_t place;  // the one it had in this band, 0 for none. See HELLO_FREE
   uint8_t fw[3];
   uint8_t channels;  // how many MIDI channels mean something to it
   uint8_t voices;    // notes at once
