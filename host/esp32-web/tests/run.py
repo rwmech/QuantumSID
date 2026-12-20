@@ -22,7 +22,7 @@ PROJECT = os.path.dirname(HERE)
 TOP = os.path.dirname(os.path.dirname(PROJECT))
 WORK = os.path.join(PROJECT, ".pio", "tests")
 MAIN = os.path.join(PROJECT, "main")
-SOURCES = ["demo.cpp", "length.cpp", "mapping.cpp", "midi.cpp", "portal.cpp", "profile.cpp", "text.cpp"]
+SOURCES = ["band_radio.cpp", "demo.cpp", "length.cpp", "mapping.cpp", "midi.cpp", "portal.cpp", "profile.cpp", "text.cpp"]
 # A second program for this test, with more of the board in it and files in memory
 BOARD_TEST = "board_test.cpp"
 BOARD_SOURCES = SOURCES + ["lengths.cpp", "library.cpp", "profiles.cpp", "sound.cpp", "storage.cpp"]
@@ -322,6 +322,24 @@ BUGS = [
     ("no_memory_and_no_room", "lengths.cpp", "        tell(id, *g_record[kOwn], library::kGivenUp);\n", ""),
     ("no_memory_and_no_room", "library.cpp", "        if (g_tunes[k].todo & kGivenUp) {\n            look_again(g_tunes[k]);\n        }\n", ""),
     ("a_file_that_cannot_be_read_does_not_stop_the_others", "lengths.cpp", "            library::note(id, none, t.todo | library::kGivenUp);\n", "            library::note(id, none, t.todo);\n"),
+    ("radio_sends_one_at_a_time_and_in_order", "band_outbox.h", "if (flying_ || count_ == 0) {", "if (count_ == 0) {"),
+    ("radio_refuses_what_does_not_fit", "band_outbox.h", "item_[(first_ + count_++) % kRoom]", "item_[count_++ % kRoom]"),
+    ("radio_refuses_what_does_not_fit", "band_outbox.h", "count_ >= kRoom || ", ""),
+    ("radio_refuses_what_does_not_fit", "band_outbox.h", "len > band::kMaxFrame", "len > band::kMaxFrame + 1"),
+    ("radio_goes_on_when_nobody_says_how_it_went", "band_outbox.h", "        since_ = now;\n", ""),
+    ("radio_goes_on_when_nobody_says_how_it_went", "band_outbox.h", "return flying_ && memcmp(item_[first_].to, to, 6) == 0;", "return flying_ || to == nullptr;"),
+    ("radio_makes_room_for_a_new_peer", "band_outbox.h", "        memmove(peer_[1], peer_[0], static_cast<size_t>(at) * 6);\n        memcpy(peer_[0], to, 6);\n", "        memcpy(peer_[at], to, 6);\n"),
+    ("radio_makes_room_for_a_new_peer", "band_outbox.h", "                count_--;\n                return;", "                return;"),
+    ("radio_wakes_its_owner", "band_radio.cpp", "g_on && !g_awake.exchange(true) &&", "g_on &&"),
+    ("radio_wakes_its_owner", "band_radio.cpp", "                g_awake = false;  // before the owner looks for what is new, so that none is missed\n", ""),
+    ("radio_wakes_its_owner", "band_radio.cpp", "        g_awake = false;  // the queue is full, so next() is about to return anyway\n", ""),
+    ("radio_wakes_its_owner", "band_radio.cpp", "    xQueueReset(g_queue);\n    g_awake = false;\n", "    xQueueReset(g_queue);\n"),
+    ("radio_tells_how_each_message_went", "band_radio.cpp", "const bool tell = !i.to_all();", "const bool tell = true;"),
+    ("radio_tells_how_each_message_went", "band_radio.cpp", "if (g_out->overdue(esp_timer_get_time())) {", "if (false) {"),
+    ("radio_tells_how_each_message_went", "band_radio.cpp", "        if (land(false, e)) {\n            e.at = esp_timer_get_time();\n            return true;\n        }\n    }\n    return false;", "        g_out->done();\n    }\n    return false;"),
+    ("radio_tells_how_each_message_went", "band_radio.cpp", "    if (full) {\n        esp_now_del_peer(gone);\n    }\n", ""),
+    ("radio_takes_what_comes_in", "band_radio.cpp", " || len > static_cast<int>(band::kMaxFrame)", " || len > 300"),
+    ("radio_takes_what_comes_in", "band_radio.cpp", "role == Role::Main ? WIFI_IF_AP : WIFI_IF_STA", "WIFI_IF_STA"),
 ]
 
 

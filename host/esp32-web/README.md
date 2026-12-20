@@ -312,6 +312,7 @@ How the lengths are worked out:
 | `main/stats.h`, `main/stats.cpp` | figures for the Stats tab: what the PC can test, and the reading |
 | `main/portal.cpp` | what makes the page open by itself on the hotspot |
 | `main/settings.cpp` | settings that survive a restart |
+| `main/band_radio.cpp`, `main/band_outbox.h` | ESP-NOW for the band: the queue from the Wi-Fi task, and one message in the air at a time |
 | `main/status_light.cpp`, `main/light_mix.h` | the light on the board: its task, and which colour it has when |
 | `main/text.cpp`, `main/timing.h`, `main/order.h` | small parts without ESP-IDF, so a PC can test them |
 | `web/help.js` | all help texts of the page |

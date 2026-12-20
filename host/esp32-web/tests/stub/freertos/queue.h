@@ -1,7 +1,7 @@
 /*
  * queue.h
  * Description: a queue without tasks
- * Status: complete, only what main/midi.cpp and main/util.h use
+ * Status: complete, only what main/ uses in the tests
  * Required: none
  *
  * Copyright (C) 2026 Robert Mech
@@ -32,12 +32,19 @@ inline int xQueueSend(QueueHandle_t q, const void *item, uint32_t)
     q->items.emplace_back(p, p + q->size);
     return pdTRUE;
 }
-inline int xQueueReceive(QueueHandle_t q, void *item, uint32_t)
+extern int64_t fake_time;  // us
+inline int xQueueReceive(QueueHandle_t q, void *item, uint32_t ms)
 {
     if (q->items.empty()) {
+        fake_time += ms * 1000LL;  // nobody else runs meanwhile
         return 0;
     }
     memcpy(item, q->items.front().data(), q->size);
     q->items.pop_front();
+    return pdTRUE;
+}
+inline int xQueueReset(QueueHandle_t q)
+{
+    q->items.clear();
     return pdTRUE;
 }

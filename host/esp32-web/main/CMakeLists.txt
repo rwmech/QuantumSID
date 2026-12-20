@@ -19,6 +19,7 @@ set(silent_engine
 
 idf_component_register(
     SRCS
+        "band_radio.cpp"
         "demo.cpp"
         "length.cpp"
         "lengths.cpp"
@@ -43,6 +44,7 @@ idf_component_register(
         "web.cpp"
         "wifi.cpp"
         "generated/web_files.cpp"
+        "${common}/band_protocol.cpp"
         "${common}/qsid_crc.cpp"
         "${common}/qsid_frame.cpp"
         "${common}/qsid_instrument.cpp"
