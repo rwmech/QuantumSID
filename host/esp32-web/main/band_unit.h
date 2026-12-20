@@ -85,6 +85,7 @@ public:
     }
     int64_t heard() const { return heard_; }  // the last HERE, 0 for never
     bool holding() const { return keys_.holding(); }  // a key that came by radio is down
+    bool waits() const { return order_.clock != 0; }  // for the time to start a tune
     bool removed() const { return removed_; }  // somebody took this unit out of the band
     const band::BarClock &bars() const { return bars_; }
 

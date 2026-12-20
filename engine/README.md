@@ -118,7 +118,7 @@ What a tune may cost:
 
 ## The length of a tune
 
-A .sid file does not say how long it plays. `TuneLengthScan` runs the tune without reSID, as fast as it goes, and writes down what can be heard after every call of the play routine. Prototype, not used by the firmware or the host yet.
+A .sid file does not say how long it plays. `TuneLengthScan` runs the tune without reSID, as fast as it goes, and writes down what can be heard after every call of the play routine. The ESP32 uses it for the lengths in the tune list. The module does not.
 
 - Loops: the length is the intro and one pass. Found when the whole state is the same again and the next pass then sounds the same, or when the registers that can be heard repeat for 90 seconds and for a whole pass.
 - The state is all 64 KB, the SID's registers, and what a tune can keep in the VIC and the CIAs. A tune that keeps the number of its pass in page 1 or in $D020 is not taken for a shorter one. Timers that count cycles are not in it, since they are in another place every time.
