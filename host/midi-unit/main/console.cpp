@@ -162,6 +162,9 @@ void print_status()
     printf("in: %u notes, %u others, %u realtime, last %02x %02x %02x\n", static_cast<unsigned>(s.notes_in),
            static_cast<unsigned>(s.others_in), static_cast<unsigned>(s.realtime_in), s.last_in[0], s.last_in[1],
            s.last_in[2]);
+    printf("in: %u came back of what was sent, %u without room, %u times let go for that\n",
+           static_cast<unsigned>(s.played.echoes), static_cast<unsigned>(s.played.refused),
+           static_cast<unsigned>(s.played.broken));
     printf("USB trouble: %u failed, %u of them not taken in time, %u times set up anew\n",
            static_cast<unsigned>(s.usb.errors), static_cast<unsigned>(s.usb.timeouts),
            static_cast<unsigned>(s.usb.recoveries));

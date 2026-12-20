@@ -427,6 +427,23 @@ void test_restarts(FakeDevice &d)
     }
 }
 
+// Another channel, and the power goes a moment later. Only the channel that was kept is swept
+void test_new_channel(FakeDevice &d)
+{
+    Stage s(d);
+    if (!s.join()) return;
+    s.set(16, 6);
+    s.play(0x90, 60, 100);
+    s.pass(100);
+    check(d.piano.down[6][60] == 1, "it does not play on another channel");
+    s.bridge_restarts();
+    s.pass(4000);
+    check(d.piano.rests(), "a note hangs on a channel that was new when the power went");
+    s.play(0x80, 60, 0);
+    s.set(16, 0);
+    s.pass(3000);
+}
+
 void test_out_of_reach(FakeDevice &d)
 {
     Stage s(d);
@@ -658,6 +675,7 @@ int main(int count, char **)  // with any argument with a shorter random part, f
     test_found_and_added(piano);
     test_removed(piano);
     test_restarts(piano);
+    test_new_channel(piano);
     test_out_of_reach(piano);
     test_settings(piano);
     test_gear_goes(piano);

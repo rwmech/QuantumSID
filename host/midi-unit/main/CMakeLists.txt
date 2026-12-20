@@ -18,6 +18,7 @@ idf_component_register(
         "gear.cpp"
         "main.cpp"
         "packets.cpp"
+        "played.cpp"
         "port.cpp"
         "usb_gear.cpp"
         "${web}/status_light.cpp"

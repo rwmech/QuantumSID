@@ -133,7 +133,11 @@ void Member::midi(const uint8_t m[3], uint16_t)
 
 void Member::rest() { gear::release(); }
 void Member::gone() { gear::release(); }
-void Member::left() { gear::release(); }
+void Member::left()
+{
+    gear::release();
+    gear::pass_on(false);
+}
 
 int Member::rows() { return kCount; }
 

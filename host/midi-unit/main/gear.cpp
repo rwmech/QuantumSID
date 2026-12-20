@@ -33,7 +33,7 @@ namespace {
 
 const char *TAG = "gear";
 constexpr uint32_t kHouseMs = 50;
-constexpr int kKeepAfter = 2000 / kHouseMs;  // settings are written once they stay the same that long
+constexpr int kKeepAfter = 2000 / kHouseMs;  // most settings are written once they stay the same that long
 
 Lock g_lock;
 Bridge g_bridge;  // under g_lock, like the three below
@@ -41,7 +41,8 @@ bool g_asking = false;
 int64_t g_asked_at = 0;  // when the question went out, 0 for not yet
 Answer g_answer = {};
 
-Listener g_listener = nullptr;
+Played g_played;  // under g_lock
+void (*g_heard)() = nullptr;
 std::atomic<uint32_t> g_notes_in{0}, g_others_in{0}, g_realtime_in{0}, g_last_in{0};
 std::atomic<int> g_glow_out{0}, g_glow_in{0};
 
@@ -61,6 +62,7 @@ void with(What what)
 void went_out(const Message &m)
 {
     if (m.size == 6 && g_asking) g_asked_at = esp_timer_get_time();
+    g_played.sent(m.data, m.size, now());
 }
 
 // Settings ------------------------------------------------------------------------------------------
@@ -150,7 +152,9 @@ void house_task(void *)
         const Settings s = settings();
         same = s == seen ? same + 1 : 0;
         seen = s;
-        if (same >= kKeepAfter && !(s == kept)) {
+        // Where the notes go is kept at once: after a power cut only that channel is swept
+        const bool moved = s.channel != kept.channel || s.cable != kept.cable;
+        if ((moved || same >= kKeepAfter) && !(s == kept)) {
             keep(s);
             kept = s;
         }
@@ -164,13 +168,17 @@ struct Inwards : packets::Reader::Out {
     {
         if (d[0] >= 0xf8) {
             g_realtime_in++;
-        } else {
-            const bool note = (d[0] & 0xf0) == 0x90 && d[2];
-            (note ? g_notes_in : g_others_in)++;
-            g_last_in = d[0] | (length > 1 ? d[1] : 0) << 8 | (length > 2 ? d[2] : 0) << 16;
-            g_glow_in = 255;
+            return;
         }
-        if (g_listener) g_listener(d, length, at);
+        {
+            Guard g(g_lock);
+            if (!g_played.came(d, length, at)) return;
+        }
+        const bool note = (d[0] & 0xf0) == 0x90 && d[2];
+        (note ? g_notes_in : g_others_in)++;
+        g_last_in = d[0] | (length > 1 ? d[1] : 0) << 8 | (length > 2 ? d[2] : 0) << 16;
+        g_glow_in = 255;
+        if (g_heard) g_heard();
     }
     void identity(const uint8_t *d, int length) override
     {
@@ -267,7 +275,19 @@ bool use(const Settings &s)
     return good;
 }
 
-void listen(Listener listener) { g_listener = listener; }
+void listen(void (*heard)()) { g_heard = heard; }
+
+void pass_on(bool on)
+{
+    Guard g(g_lock);
+    g_played.pass_on(on);
+}
+
+Played::Next next(Played::Message &out)
+{
+    Guard g(g_lock);
+    return g_played.next(out);
+}
 
 void ask()
 {
@@ -296,6 +316,7 @@ State state()
     for (int i = 0; i < 3; i++) s.last_in[i] = last >> 8 * i;
     Guard g(g_lock);
     s.out = g_bridge.out.figures();
+    s.played = g_played.figures();
     s.waiting = g_bridge.out.waiting();
     s.sounding = g_bridge.out.sounding();
     s.cable = g_bridge.cable();
@@ -317,13 +338,17 @@ void usb_gear::on_open(int cables)
 {
     gear::g_reader.reset();
     Guard g(gear::g_lock);
-    gear::g_bridge.opened(cables, gear::now());
+    if (cables) gear::g_bridge.opened(cables, gear::now());
 }
 
 void usb_gear::on_close()
 {
-    Guard g(gear::g_lock);
-    gear::g_bridge.out.close();
+    {
+        Guard g(gear::g_lock);
+        gear::g_bridge.out.close();
+        gear::g_played.gone();
+    }
+    if (gear::g_heard) gear::g_heard();
 }
 
 int usb_gear::on_room(uint8_t *out, int room)

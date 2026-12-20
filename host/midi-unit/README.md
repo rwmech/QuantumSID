@@ -2,7 +2,7 @@
 
 An ESP32-S3 that makes no sound itself. It passes notes on to other MIDI gear over USB: a digital piano in another room, a synth, a drum module. In the band ([docs/band.md](../../docs/band.md)) the main board then plays that gear like any other instrument.
 
-Status, 2026-12-20: the way to the gear is built and passes its PC tests. It has not run on a board, and no gear has been tried with it. The bridge as a member of the band is written and tested on a PC against the code of the main board, but the radio is not in the firmware yet. So for now a console on the serial port plays the part of the band. What is played on the gear is received and counted, and does not go anywhere yet.
+Status, 2026-12-20: the way to the gear is built and passes its PC tests. It has not run on a board, and no gear has been tried with it. The bridge as a member of the band is written and tested on a PC against the code of the main board, but the radio is not in the firmware yet. So for now a console on the serial port plays the part of the band. What is played on the gear is made ready for the band, and the radio does not take it yet.
 
 Copyright (C) 2026 Robert Mech. Licensed GPL-3.0-or-later, see `../../LICENSE`.
 
@@ -33,6 +33,8 @@ The pins behind it, in case you build something onto the board:
 | 48 | the light on the board |
 | 33 to 37 | the PSRAM inside the module. Never use them on an N16R8 |
 | the rest | free |
+
+A camera board with the same module (16 MB flash, 8 MB PSRAM) should do too, with the camera left unused. [One of them](https://docs.keyestudio.com/projects/MB0200/en/latest/) has the camera on GPIO 4 to 18 and the card on 38 to 40, so nothing of ours is in the way. Its ports are called USB to serial, for COM, and USB OTG, for USB. Not checked: whether its light is on GPIO 48, without which only the light is missing, and whether its OTG port gives out 5 V. Measure that as below.
 
 ### 5 V on the port marked USB
 
@@ -109,7 +111,7 @@ COM port, 115200 baud, one command a line.
 | `tempo N` | a clock to try that with, 20 to 300 beats a minute, 0 stops |
 | `ping` | ask the gear who it is, and time the answer |
 
-Settings are kept over a restart, two seconds after the last change. The light is green for what goes out and amber for what comes in, flashes white with each note, and is red for trouble.
+Settings are kept over a restart, two seconds after the last change, channel and cable at once. The light is green for what goes out and amber for what comes in, flashes white with each note, and is red for trouble.
 
 ## Settings on the main board's card
 
@@ -139,7 +141,7 @@ Other gear has no timeout. A note that never gets its end sounds until somebody 
 - When the band is gone, or the channel, the transposing, the range or the cable change with keys down: an end for every note that sounds, then "all notes off", then pedals up, wheels to the middle. The volume stays where it is.
 - Up to 256 messages can wait. Room for the ends is always kept free, so a full queue costs new notes and never an end.
 - After a start of the bridge, and each time gear is plugged in or a transfer failed, nobody knows what still sounds. So it first puts pedals and wheels to rest, sends "all notes off", and then an end for each of the 128 keys, on every channel it has used since the start. A key you play meanwhile goes first. That takes 0.14 s for a channel.
-- After a restart only the chosen channel is swept. If the channel was changed in the last two seconds before the power went, a note on the old one can stay: `channel` back and `panic`.
+- After a restart only the chosen channel is swept. Channel and cable are therefore kept at once and not after two seconds. What can still stay is a note that could not be ended on an older channel, because the gear took nothing when the channel changed, and then the power went: `channel` back and `panic`.
 - If the bridge loses its power, the gear holds what sounds until the bridge is back or the plug is pulled.
 
 Not passed on:
@@ -149,6 +151,18 @@ Not passed on:
 - Controllers 124 to 127, which change the channels it listens to.
 
 A program without a bank is one of bank 0 0, and the bridge says so to the gear. Else it would come from whichever bank the gear is in, and after its next start from another one.
+
+## What is played on the gear
+
+Keys, pedals, wheels and knobs of the gear go to the band, so a digital piano or a pad can play other instruments. The bridge passes them on as they come, with the channels of the gear. Clock, active sensing and exclusive messages are left out.
+
+Some gear gives back whatever it is sent. The notes of the band would then come in as if somebody had played them, and end up in a loop that is being recorded. So:
+
+- What goes out is remembered for 0.3 s, and the same message coming in is not handed on, once. `status` counts them.
+- The end of a note belongs to its start. If you hold a key and the band ends the same one, yours goes on.
+- The price: if you press a key within 0.3 s after the band played the same one, exactly as hard, yours is taken for the echo and is missing. With `curve fixed` the band plays everything at 100, so a pad that always sends 100 is the case to watch.
+- Gear that gives notes back with another velocity, or later than 0.3 s, is not recognised. We do not know of any.
+- When the gear is unplugged, a transfer fails or the queue of 128 messages is full, the band lets go of everything that was played here. Wheels cannot take the last quarter of that queue, so it takes a lot for that.
 
 ## How fast
 
@@ -181,13 +195,14 @@ A program without a bank is one of bank 0 0, and the bridge says so to the gear.
 
 ## For programmers
 
-Everything inwards goes through [main/gear.h](main/gear.h): notes, controllers, pedal, bend, pressure, program, release, panic, clock, settings, state, and `listen()` for what is played on the gear. Every call returns at once and is safe from any task. Whoever notices that the band is gone has to call `release()`.
+Everything inwards goes through [main/gear.h](main/gear.h): notes, controllers, pedal, bend, pressure, program, release, panic, clock, settings, state, and `pass_on()`, `listen()` and `next()` for what is played on the gear. Every call returns at once and is safe from any task. Whoever notices that the band is gone has to call `release()`.
 
 | File | What it does |
 |---|---|
 | `port.cpp` | what waits, what is thinned out, and that everything ends |
 | `bridge.cpp` | channel, range, transposing, velocity, sound |
 | `packets.cpp` | the 4-byte packets of USB MIDI, [USB MIDI 1.0, chapter 4](https://www.usb.org/sites/default/files/midi10.pdf) |
+| `played.cpp` | what is played on the gear, without what the gear only gives back |
 | `descriptors.cpp` | finds the MIDI part of a device |
 | `usb_gear.cpp` | the USB port, made from `host/esp32-web/main/usb_midi.cpp` |
 | `gear.cpp` | puts these together, keeps the settings, moves the light |
@@ -201,4 +216,4 @@ Tests on a PC, with Python 3.7 and a g++ with threads:
     python host/midi-unit/tests/run.py OUTPUT
     python host/midi-unit/tests/run.py OUTPUT --bugs
 
-OUTPUT is a folder for the programs. `port_test` plays at random into a strict piano behind a small adapter, `usb_test` runs the real USB code against a made-up port whose device stalls, takes nothing, fails for good or is unplugged. `band_test` has the real code of the main board play the bridge over a radio that loses, repeats and delays, with restarts of both. `--bugs` plants one bug after the other and wants to see the check that is for it fail.
+OUTPUT is a folder for the programs. `port_test` plays at random into a strict piano behind a small adapter, `usb_test` runs the real USB code against a made-up port whose device stalls, takes nothing, fails for good, gives everything back or is unplugged. `played_test` has somebody play while the band plays the same gear. `band_test` has the real code of the main board play the bridge over a radio that loses, repeats and delays, with restarts of both. `--bugs` plants one bug after the other and wants to see the check that is for it fail.

@@ -47,10 +47,16 @@ void calm(FakeDevice &d, const char *what)
 }
 
 std::vector<std::string> g_heard;
-void listen(const uint8_t *m, int length, int64_t)
+void listen()
 {
     if (sim::g_locks_held) g_heard.push_back("called with the lock held");
-    g_heard.emplace_back(reinterpret_cast<const char *>(m), length);
+    Played::Message m;
+    for (;;) {
+        const Played::Next n = gear::next(m);
+        if (n == Played::Next::Nothing) return;
+        if (n == Played::Next::LetGo) g_heard.push_back("let go");
+        else g_heard.emplace_back(reinterpret_cast<const char *>(m.data), 3);
+    }
 }
 
 void test_settings_at_start()
@@ -402,6 +408,7 @@ void test_others()
     check(g_heard.size() == 1, "a keyboard that takes nothing is not heard");
     unplug();
     sim::pass(kSecond);
+    check(g_heard.size() == 2 && g_heard[1] == "let go", "a key hangs in the band when a keyboard is unplugged");
 }
 
 // An adapter that holds off when its buffer is full, with everything moving at once
@@ -451,7 +458,7 @@ void test_inwards(FakeDevice &d)
     send(d, {0x09, 0x90, 60, 100, 0x0f, 0xfe, 0, 0, 0x0b, 0xb0, 64, 127, 0x08, 0x80, 60, 0});
     sim::pass(100 * kMs);
     const gear::State s = gear::state();
-    check(g_heard.size() == 4 && g_heard[0] == std::string("\x90\x3c\x64") && g_heard[1] == std::string("\xfe"),
+    check(g_heard.size() == 3 && g_heard[0] == std::string("\x90\x3c\x64") && g_heard[1] == std::string("\xb0\x40\x7f"),
           "what the piano plays is not handed on");
     check(s.notes_in == before.notes_in + 1 && s.others_in == before.others_in + 2 && s.realtime_in == before.realtime_in + 1,
           "what comes in is counted wrong");
@@ -467,6 +474,63 @@ void test_inwards(FakeDevice &d)
     sim::pass(100 * kMs);
     check(!gear::answer().here, "an answer from before counts again");
     calm(d, "something hangs after listening");
+}
+
+// Gear that gives back whatever it gets, here even faster than a transfer takes
+void test_gives_back(FakeDevice &d)
+{
+    d.piano = Piano();
+    g_heard.clear();
+    for (const int64_t delay : {50, 3000, 100000}) {
+        unplug();
+        sim::pass(kSecond);
+        g_heard.clear();
+        d.gives_back = delay;
+        plug(d);
+        sim::pass(kSecond);
+        const gear::State before = gear::state();
+        for (int i = 0; i < 400; i++) {
+            const int key = 30 + random(60);
+            gear::note_on(key, 1 + random(127));
+            gear::controller(random(2) ? 64 : 74, random(128));
+            gear::bend(int(random(16384)) - 8192);
+            sim::pass(random(8 * kMs));
+            if (random(3)) gear::note_off(key);
+            sim::pass(random(8 * kMs));
+        }
+        gear::panic();
+        sim::pass(2 * kSecond);
+        check(g_heard.empty(), "what the band plays comes back as if somebody had played it");
+        const gear::State s = gear::state();
+        check(s.notes_in == before.notes_in && s.others_in == before.others_in, "what comes back counts as played");
+        check(s.played.echoes > before.played.echoes + 800, "the made-up gear gives nothing back");
+        send(d, {0x09, 0x90, 60, 100});
+        sim::pass(20 * kMs);
+        check(g_heard.size() == 1, "gear that gives everything back is not heard");
+        send(d, {0x08, 0x80, 60, 0});
+        sim::pass(20 * kMs);
+        check(g_heard.size() == 2, "gear that gives everything back is not heard");
+    }
+    d.gives_back = 0;
+    calm(d, "something hangs after gear that gives back");
+}
+
+// The channel and the cable are not to be waited for, see house_task()
+void test_channel_is_kept()
+{
+    sim::pass(5 * kSecond);
+    Settings s = gear::settings();
+    const Settings before = s;
+    s.channel = 7;
+    gear::use(s);
+    sim::pass(100 * kMs);
+    check(gear::stored().channel == 7, "a new channel is not kept at once");
+    s.cable = 3;
+    gear::use(s);
+    sim::pass(100 * kMs);
+    check(gear::stored().cable == 3, "a new channel is not kept at once");
+    gear::use(before);
+    sim::pass(5 * kSecond);
 }
 
 void test_keeping()
@@ -538,6 +602,7 @@ int main(int count, char **)  // with any argument without the random part, for 
 {
     test_settings_at_start();
     gear::listen(listen);
+    gear::pass_on(true);
     gear::start();
     FakeDevice piano;
     piano.configurations = {configuration({kMidi, kOut, kIn})};
@@ -551,7 +616,9 @@ int main(int count, char **)  // with any argument without the random part, for 
     test_others();
     test_adapter();
     test_inwards(piano);
+    test_gives_back(piano);
     test_keeping();
+    test_channel_is_kept();
     if (count < 2) test_random(piano);
     check(sim::g_slept_with_lock == 0, "a task sleeps with the lock held");
     check(g_flashes > 0 && g_green == 255, "the light does not show what goes out");

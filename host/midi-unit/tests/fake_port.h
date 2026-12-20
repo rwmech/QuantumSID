@@ -66,6 +66,7 @@ struct FakeDevice {
     int64_t takes_us = 100;  // for one transfer
     int wire_room = 0;       // an adapter with so many bytes of room. It holds off when that is full
     bool answers = false;    // who are you
+    int64_t gives_back = 0;  // whatever it gets, so long after it. 0 for never
     Piano piano;
 
     int64_t wire_free = 0;
@@ -203,6 +204,19 @@ void send(FakeDevice &d, const Bytes &packets, int more = 0)
     check(&d != g_there, "nobody waits for what the piano plays");
 }
 
+// As soon as somebody waits for it
+void give_back(FakeDevice &d, const Bytes &all)
+{
+    if (&d != g_there) return;
+    for (const Flight &f : g_flights) {
+        if ((f.t->bEndpointAddress & 0x80) && f.due == sim::kNever) {
+            send(d, all);
+            return;
+        }
+    }
+    after(100, [&d, all] { give_back(d, all); });
+}
+
 void finish(usb_transfer_t *t, usb_transfer_status_t status)
 {
     FakeDevice *d = t->device_handle;
@@ -211,6 +225,10 @@ void finish(usb_transfer_t *t, usb_transfer_status_t status)
         t->actual_num_bytes = t->num_bytes;
         const size_t before = d->piano.got.size();
         receive(*d, *t);
+        if (d->gives_back) {
+            const Bytes all(t->data_buffer, t->data_buffer + t->num_bytes);
+            after(d->gives_back, [d, all] { give_back(*d, all); });
+        }
         for (size_t i = before; d->answers && i < d->piano.got.size(); i++) {
             if (uint8_t(d->piano.got[i][0]) != 0xf0) continue;
             after(700, [d] {
