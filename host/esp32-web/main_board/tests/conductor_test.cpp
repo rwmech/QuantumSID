@@ -86,9 +86,10 @@ TEST(units_are_known_again_after_a_restart)
     b.main->choose(3, b.now);
     const int third = b.units[2]->place;
     Conductor::Kept kept;
-    b.main->keep(kept);
+    Conductor::More more;
+    b.main->keep(kept, more);
     b.start(78);
-    b.main->restore(kept);
+    b.main->restore(kept, more);
     CHECK_EQ(b.main->chosen(), 3);
     CHECK(b.view().unit[2].place == 3 && !b.view().unit[2].here);
     b.pass(1500);
@@ -96,7 +97,7 @@ TEST(units_are_known_again_after_a_restart)
     CHECK_EQ(b.units[2]->place, third);
     kept.magic++;
     b.start(79);
-    b.main->restore(kept);
+    b.main->restore(kept, more);
     CHECK_EQ(b.view().unit[0].place, 0);
 }
 
@@ -301,9 +302,10 @@ bool added(fake::Band &b, int i = 0)
 void restarts(fake::Band &b, uint32_t run)
 {
     Conductor::Kept kept;
-    b.main->keep(kept);
+    Conductor::More more;
+    b.main->keep(kept, more);
     b.start(run);
-    b.main->restore(kept);
+    b.main->restore(kept, more);
 }
 
 }  // namespace
@@ -336,6 +338,69 @@ TEST(a_free_unit_is_added_with_one_press)
     b.play(0x90, 60, 100);
     b.pass(10);
     CHECK_EQ(u.sounds(), 1);
+}
+
+// Anybody can say that he is free, in any name
+TEST(made_up_free_ones_do_not_hide_a_real_one)
+{
+    fake::Band b(1);
+    free_one(b);
+    b.pass(3500);
+    CHECK_EQ(b.view().found_count, 1);
+    uint8_t content[band::kMaxContent], frame[band::kMaxFrame];
+    const uint32_t news = b.main->news();
+    int hidden = 0;
+    for (int i = 0; i < 3000; i++) {  // 100 a second
+        band::Hello h = {};
+        h.flags = i & 1 ? band::HELLO_FREE : 0;
+        h.id[0] = 4;
+        h.id[4] = static_cast<uint8_t>(i >> 8);
+        h.id[5] = static_cast<uint8_t>(i);
+        const size_t n = band::encode(h, content);
+        const size_t size = band::encode_frame(band::MSG_HELLO, 0, 9, content, n, frame);
+        b.main->received(h.id, frame, size, b.now);
+        b.pass(10);
+        const Conductor::View &v = b.view();
+        hidden += std::none_of(v.found, v.found + v.found_count,
+                               [&](const auto &f) { return memcmp(f.id, b.units[0]->id, 6) == 0; });
+    }
+    CHECK_EQ(hidden, 0);
+    CHECK(b.main->news() - news < 200);  // each one goes to every page that is open
+    added(b);
+}
+
+// One message in the name of a unit that is off must not throw it out for good
+TEST(somebody_says_that_a_unit_that_is_off_is_free)
+{
+    for (const int how : {0, 1, 2}) {
+        fake::Band b(1);
+        fake::Unit &u = free_one(b);
+        b.pass(3500);
+        added(b);
+        b.main->rename(1, "Bass");
+        u.tune.phase = band::TUNE_PLAYING;  // it has something to tell all the time
+        u.on = false;
+        b.pass(how == 2 ? 1100 : 3000);
+        band::Hello h = {};
+        h.flags = band::HELLO_FREE;
+        memcpy(h.id, u.id, sizeof h.id);
+        uint8_t content[band::kMaxContent], frame[band::kMaxFrame];
+        const size_t size = band::encode_frame(band::MSG_HELLO, 0, 9, content, band::encode(h, content), frame);
+        b.main->received(u.id, frame, size, b.now);
+        b.pass(how == 2 ? 10 : 1000);
+        CHECK_EQ(b.view().unit[0].place, 0);  // it may be true
+        if (how == 1) {
+            restarts(b, 78);
+            b.pass(1000);
+        }
+        u.on = true;
+        b.pass(5000);
+        CHECK(b.view().unit[0].here);
+        CHECK(!u.solo);
+        CHECK_EQ(u.place, 1);
+        CHECK(strcmp(b.view().unit[0].called, "Bass") == 0);
+        CHECK_EQ(b.view().found_count, 0);
+    }
 }
 
 TEST(the_only_one_in_the_band_is_played)
@@ -398,14 +463,39 @@ TEST(an_invitation_that_gets_lost_is_sent_again)
     b.lost = 100;
     const uint32_t before = b.sent;
     CHECK(b.main->add(u.id, b.now) == Result::Ok);
-    b.pass(5000);
+    b.pass(1000);
+    CHECK_EQ(b.sent - before, 3);  // soon
+    b.pass(4000);
     CHECK_EQ(u.invites, 0);
-    CHECK(b.sent - before >= 15 && b.sent - before <= 25);  // often enough, and not in the way of the keys
+    CHECK_EQ(b.sent - before, 5);  // and then not in the way of the keys
     b.lost = 0;
-    b.pass(3000);
+    b.pass(5000);
     CHECK_EQ(u.place, 1);
     b.pass(10000);
     CHECK_EQ(u.invites, 1);  // and no more once it has come
+}
+
+// One that fails keeps the radio busy for a while, and the key behind it waits
+TEST(invitations_wait_for_the_keys)
+{
+    fake::Band b(2);
+    fake::Unit &u = *b.units[1];
+    u.solo = true;
+    b.pass(3500);
+    CHECK(b.main->add(b.units[0]->id, b.now) == Result::Ok);
+    b.pass(500);
+    u.on = false;  // just after it was seen
+    b.play(0x90, 60, 100);
+    b.pass(20);
+    const int first = b.invites;
+    CHECK(b.main->add(u.id, b.now) == Result::Ok);
+    b.pass(12000);
+    CHECK_EQ(b.invites - first, 1);  // somebody has just pressed for this one
+    CHECK_EQ(b.units[0]->sounds(), 1);
+    u.on = true;
+    b.play(0x80, 60, 0);
+    b.pass(3500);
+    CHECK_EQ(u.place, 2);
 }
 
 TEST(a_confirmation_that_gets_lost_does_no_harm)
@@ -639,8 +729,9 @@ TEST(a_removed_unit_hears_of_it_whenever_it_comes)
         CHECK_EQ(b.view().found_count, 1);
         CHECK(b.view().found[0].free);
         Conductor::Kept kept;
-        b.main->keep(kept);
-        CHECK_EQ(kept.removed[0][0], 0);  // done with
+        Conductor::More more;
+        b.main->keep(kept, more);
+        CHECK_EQ(more.removed[0][0], 0);  // done with
         added(b);
     }
 }
@@ -678,9 +769,10 @@ TEST(the_list_of_removed_units_is_short)
         CHECK(b.main->remove(1, b.now) == Result::Ok);
     }
     Conductor::Kept kept;
-    b.main->keep(kept);
+    Conductor::More more;
+    b.main->keep(kept, more);
     bool last = false;
-    for (const auto &id : kept.removed) {
+    for (const auto &id : more.removed) {
         last |= id[4] == 3 * Conductor::kMostRemoved;
         CHECK(id[4] > 2 * Conductor::kMostRemoved);  // the newest ones
     }
@@ -729,14 +821,15 @@ TEST(each_gets_a_name_by_its_kind)
     CHECK(b.main->rename(5, "x") == Result::NoUnit);
     CHECK(b.main->rename(0, "x") == Result::NoUnit);
     Conductor::Kept kept;
-    b.main->keep(kept);
+    Conductor::More more;
+    b.main->keep(kept, more);
     b.start(78);
-    b.main->restore(kept);
+    b.main->restore(kept, more);
     CHECK(called(1) == "Lead" && called(3) == "Drums");
     // As it was stored before there were names
-    memset(reinterpret_cast<char *>(&kept) + Conductor::kKeptBefore, 0, sizeof kept - Conductor::kKeptBefore);
+    more = {};
     b.start(79);
-    b.main->restore(kept);
+    b.main->restore(kept, more);
     CHECK(called(1) == "SID" && called(2) == "SID 2" && called(3) == "Drums");
     b.pass(1500);
     CHECK(b.view().unit[0].here);

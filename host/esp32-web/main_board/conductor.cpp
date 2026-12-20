@@ -18,6 +18,10 @@
 namespace {
 
 constexpr int64_t ms(int64_t n) { return n * 1000; }
+constexpr uint8_t kNobody[6] = {};
+// A HELLO that ends with the name is from firmware before 2026-12-20. It knows no INVITE, and
+// after a BYE it goes on asking
+constexpr size_t kHelloBefore = 21 + band::kNameSize - 1;
 
 template <size_t N>
 void copy_text(char (&to)[N], const char *from)
@@ -54,31 +58,37 @@ void Conductor::begin(uint32_t band, uint32_t run, const uint8_t address[6], con
     }
 }
 
-void Conductor::restore(const Kept &kept)
+void Conductor::restore(const Kept &kept, const More &more)
 {
     if (kept.magic != Kept::kMagic) {
         return;
     }
+    const bool both = more.magic == More::kMagic;
     clock_.restore(kept.tempo, kept.beats);
     for (int i = 0; i < kPlaces; i++) {
         const auto &k = kept.unit[i];
+        const auto *const m = both && memcmp(more.unit[i].id, k.id, sizeof k.id) == 0 ? &more.unit[i] : nullptr;
         Unit &u = unit_[i];
-        if (!k.used || find(k.id)) {
+        if (memcmp(k.id, kNobody, sizeof kNobody) == 0 || find(k.id) || !(k.used || (m && m->as))) {
             continue;
         }
+        // In the band with older firmware since, which keeps no More, then that counts
+        const int as = !m ? kUsed : k.used && !(m->as & kElsewhere) ? m->as & ~kOut : m->as;
         u.used = true;
         u.kind = k.kind;
         u.abilities = k.abilities;
         memcpy(u.id, k.id, sizeof u.id);
         memcpy(u.name, k.name, sizeof u.name);
         u.name[sizeof u.name - 1] = 0;
-        u.elsewhere = k.used & kElsewhere;
-        u.always = !(k.used & kOnce);
-        u.out = (k.used & kOut) || u.elsewhere || !u.always;
-        u.been = !(k.used & kNew);
+        u.elsewhere = as & kElsewhere;
+        u.always = !(as & kOnce);
+        u.out = (as & kOut) || u.elsewhere || !u.always;
+        u.been = !(as & kNew);
         u.late = !u.been;
-        memcpy(u.called, kept.called[i], sizeof u.called);
-        u.called[sizeof u.called - 1] = 0;
+        if (m) {
+            memcpy(u.called, m->called, sizeof u.called);
+            u.called[sizeof u.called - 1] = 0;
+        }
     }
     for (Unit &u : unit_) {  // now that all the others have theirs
         if (u.used && !u.called[0]) {
@@ -86,9 +96,8 @@ void Conductor::restore(const Kept &kept)
         }
     }
     chosen_ = kept.chosen >= 1 && kept.chosen <= kPlaces && unit_[kept.chosen - 1].used ? kept.chosen : 0;
-    static constexpr uint8_t kNobody[6] = {};
-    for (int i = 0; i < kMostRemoved; i++) {
-        const uint8_t *const id = kept.removed[i];
+    for (int i = 0; both && i < kMostRemoved; i++) {
+        const uint8_t *const id = more.removed[i];
         if (memcmp(id, kNobody, sizeof kNobody) != 0 && !find(id) && !removed(id)) {
             removed_[i].used = true;
             memcpy(removed_[i].id, id, sizeof removed_[i].id);
@@ -96,9 +105,11 @@ void Conductor::restore(const Kept &kept)
     }
 }
 
-void Conductor::keep(Kept &out) const
+void Conductor::keep(Kept &out, More &more) const
 {
     out = Kept();
+    more = More();
+    more.magic = More::kMagic;
     out.magic = Kept::kMagic;
     out.band = band_;
     out.tempo = static_cast<uint16_t>(clock_.tempo());
@@ -107,18 +118,20 @@ void Conductor::keep(Kept &out) const
     for (int i = 0; i < kPlaces; i++) {
         const Unit &u = unit_[i];
         if (u.used) {
-            out.unit[i].used = static_cast<uint8_t>(kUsed | (u.out ? kOut : 0) | (u.elsewhere ? kElsewhere : 0) |
-                                                    (u.been ? 0 : kNew) | (u.always ? 0 : kOnce));
+            out.unit[i].used = !ghost(u);
+            more.unit[i].as = static_cast<uint8_t>(kUsed | (u.out ? kOut : 0) | (u.elsewhere ? kElsewhere : 0) |
+                                                   (u.been ? 0 : kNew) | (u.always ? 0 : kOnce));
+            memcpy(more.unit[i].id, u.id, sizeof u.id);
+            memcpy(more.unit[i].called, u.called, sizeof u.called);
             out.unit[i].kind = u.kind;
             out.unit[i].abilities = u.abilities;
             memcpy(out.unit[i].id, u.id, sizeof u.id);
             memcpy(out.unit[i].name, u.name, sizeof u.name);
-            memcpy(out.called[i], u.called, sizeof u.called);
         }
     }
     for (int i = 0; i < kMostRemoved; i++) {
         if (removed_[i].used) {
-            memcpy(out.removed[i], removed_[i].id, sizeof out.removed[i]);
+            memcpy(more.removed[i], removed_[i].id, sizeof more.removed[i]);
         }
     }
 }
@@ -404,7 +417,7 @@ void Conductor::received(const uint8_t from[6], const uint8_t *data, size_t len,
         if (f.type != MSG_BYE && now - u->answered >= kAwayEvery) {
             u->answered = now;
             u->flights = 0;
-            post(*u, MSG_BYE, encode(Bye{ghost(*u) ? BYE_REMOVED : BYE_UNKNOWN}, content()), now);
+            post(*u, MSG_BYE, encode(Bye{ghost(*u) && !u->always ? BYE_REMOVED : BYE_UNKNOWN}, content()), now);
         }
         return;
     }
@@ -475,23 +488,34 @@ void Conductor::hello(const uint8_t from[6], const band::Frame &f, int64_t now)
     if (f.band != band::kNoBand && f.band != band_) {
         return;
     }
+    const bool before = f.len <= kHelloBefore;
     if (Removed *const r = removed(from)) {
-        if (h.place) {  // it has not heard that it was taken out
+        // It has not heard that it was taken out. An older one says the same when it has
+        if (h.place && !(before && now >= r->tell_until)) {
             if (now >= r->tell_at) {
                 tell_removed(*r, now);
             }
             return;
         }
-        r->used = false;  // somebody has chosen this band on its own page
+        r->used = false;  // somebody has chosen this band on its own page, or may as well have
         changes_++;
     }
     Unit *const u = find(from);
-    if (u && ghost(*u) && h.place) {
+    // One that always comes back is let in, whoever said meanwhile that it was free
+    if (u && ghost(*u) && h.place && !(u->always && f.band == band_)) {
         // It was to stay until one of us restarts. This board has, and it has not noticed
         if (now - u->answered >= kAwayEvery) {
             u->answered = now;
             u->flights = 0;
-            post(*u, band::MSG_BYE, band::encode(band::Bye{band::BYE_REMOVED}, content()), now);
+            if (before) {
+                post(*u, band::MSG_WELCOME, not_now(now), now);
+            } else {
+                post(*u, band::MSG_BYE, band::encode(band::Bye{band::BYE_REMOVED}, content()), now);
+            }
+        }
+        if (before) {  // that would not stop it. It is shown as one that wants to join
+            news_ += !u->asks_at;
+            u->asks_at = now;
         }
         return;
     }
@@ -512,17 +536,22 @@ void Conductor::hello(const uint8_t from[6], const band::Frame &f, int64_t now)
     if (!may_answer(now)) {
         return;  // it asks again
     }
-    band::Welcome later = {};
-    later.clock = static_cast<uint64_t>(now + shared_);
-    later.tempo = static_cast<uint16_t>(clock_.tempo());
-    later.beats_in_bar = static_cast<uint8_t>(clock_.beats());
-    const size_t size = band::encode(later, content());
+    const size_t size = not_now(now);
     for (Found &one : found_) {
         if (one.used && memcmp(one.hello.id, from, sizeof h.id) == 0) {
             radio_.send(from, frame_,
                         band::encode_frame(band::MSG_WELCOME, band_, one.numbers.next(), content(), size, frame_));
         }
     }
+}
+
+size_t Conductor::not_now(int64_t now)
+{
+    band::Welcome later = {};
+    later.clock = static_cast<uint64_t>(now + shared_);
+    later.tempo = static_cast<uint16_t>(clock_.tempo());
+    later.beats_in_bar = static_cast<uint8_t>(clock_.beats());
+    return band::encode(later, content());
 }
 
 // Not one of ours. Shown on the page until it is quiet, or somebody adds it
@@ -539,11 +568,17 @@ void Conductor::found(const band::Hello &h, bool free, int64_t now)
             place = &one;
         }
     }
-    if (!place->used || memcmp(place->hello.id, h.id, sizeof h.id) != 0) {
+    const bool known = place->used && memcmp(place->hello.id, h.id, sizeof h.id) == 0;
+    if (!known || place->free != free) {
+        // Anybody can make up any number of them, and each would push another one off the list
+        if (!new_.take(now, kMostNew, kNewEvery)) {
+            return;
+        }
         news_++;
+    }
+    if (!known) {
         place->numbers = band::Numbers(random());
     }
-    news_ += place->free != free;
     place->used = true;
     place->free = free;
     place->hello = h;
@@ -573,6 +608,7 @@ void Conductor::free_unit(const band::Hello &h, int64_t now)
     if (u->come_until) {
         if (u->invited && now - u->invite_at >= kReallyFree) {  // and knows nothing of it: it has started again
             u->invited = false;
+            u->invite_gap = kInviteFirst;
             u->invite_until = u->come_until;
         }
     } else if (u->elsewhere || (!u->out && !u->late && (!u->always || !h.place))) {
@@ -612,6 +648,7 @@ void Conductor::invite(Unit &u, int64_t now)
     u.out = u.elsewhere = u.late = u.invited = false;
     u.invite_at = now;
     u.invite_until = now + kInviteUs;
+    u.invite_gap = kInviteFirst;
     u.come_until = now + kComeUs;
     expect(u, now);
 }
@@ -620,6 +657,10 @@ void Conductor::expect(Unit &u, int64_t now)
 {
     if (u.free_at && now - u.free_at >= kFreeUs) {
         u.free_at = 0;
+        news_++;
+    }
+    if (u.asks_at && now - u.asks_at >= ms(band::kUnitGoneMs)) {
+        u.asks_at = 0;
         news_++;
     }
     if (!u.come_until) {
@@ -633,7 +674,12 @@ void Conductor::expect(Unit &u, int64_t now)
         return;
     }
     if (!u.invited && now >= u.invite_at && now < u.invite_until && !flies(u, band::MSG_INVITE)) {
-        u.invite_at = now + kInviteEvery;
+        if (u.invite_gap > kInviteFirst && keys_held()) {  // the first one goes at once, the others can wait
+            u.invite_until = std::max(u.invite_until, now + kInviteMost);
+            return;
+        }
+        u.invite_at = now + u.invite_gap;
+        u.invite_gap = std::min(u.invite_gap * 2, kInviteMost);
         band::Invite in = {};
         in.channel = here_.channel;
         in.flags = u.always ? 0 : band::JOIN_FOR_NOW;
@@ -660,20 +706,20 @@ void Conductor::tell_removed(Removed &r, int64_t now)
     radio_.send(r.id, frame_, band::encode_frame(band::MSG_BYE, band_, random(), content(), size, frame_));
 }
 
-bool Conductor::may_answer(int64_t now)
+bool Conductor::Few::take(int64_t now, int most, int64_t every)
 {
-    const int64_t more = (now - answers_at_) / kAnswerEvery;
-    if (more >= kMostAnswers) {
-        answers_ = kMostAnswers;
-        answers_at_ = now;
+    const int64_t more = (now - at) / every;
+    if (more >= most) {
+        left = most;
+        at = now;
     } else if (more > 0) {
-        answers_ = std::min(answers_ + static_cast<int>(more), kMostAnswers);
-        answers_at_ += more * kAnswerEvery;
+        left = std::min(left + static_cast<int>(more), most);
+        at += more * every;
     }
-    if (answers_ == 0) {
+    if (left == 0) {
         return false;
     }
-    answers_--;
+    left--;
     return true;
 }
 
@@ -696,7 +742,7 @@ void Conductor::arrives(Unit &u, int64_t now)
     changes_ += u.out || !u.been;
     u.out = u.elsewhere = u.late = u.invited = false;
     u.been = true;
-    u.come_until = u.free_at = u.invite_at = 0;
+    u.come_until = u.free_at = u.asks_at = u.invite_at = 0;
     if (!u.here) {
         u.here = true;  // what is in flight stays: how that went is still to come
         u.keys = band::KeySender();
@@ -1133,7 +1179,11 @@ Conductor::Result Conductor::add(const uint8_t id[6], int64_t now)
         if (!u->here && !u->come_until) {
             chosen_ = in_band(chosen_) ? chosen_ : place_of(*u);
             changes_++;
-            invite(*u, now);
+            if (u->asks_at) {
+                arrives(*u, now);
+            } else {
+                invite(*u, now);
+            }
         }
         return Result::Ok;
     }
@@ -1353,9 +1403,9 @@ void Conductor::view(View &out, int64_t now) const
             auto &known = out.known[out.known_count++];
             memcpy(known.id, u.id, sizeof known.id);
             memcpy(known.called, u.called, sizeof known.called);
-            if (u.free_at) {
+            if (u.free_at || u.asks_at) {
                 View::Found &f = out.found[out.found_count++];
-                f.free = true;
+                f.free = !u.asks_at;
                 memcpy(f.id, u.id, sizeof f.id);
                 f.kind = u.kind;
                 memcpy(f.fw, u.fw, sizeof f.fw);

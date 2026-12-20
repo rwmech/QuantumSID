@@ -683,7 +683,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, dict(error="This request did not come from the page"))
         with band.lock:
             if self.path == "/api/update":
-                return self.reply(400, dict(error="This is firmware for the SID unit. This board is the main board"))
+                return self.reply(400, dict(error="This is firmware for the SID. This board is the main board"))
             body = json.loads(data.decode())
             change = {"/api/band": band.act, "/api/clock": band.clock, "/api/midi": band.midi_action, "/api/wifi": self.wifi, "/api/settings": band.set_light}.get(self.path)
             if not change:

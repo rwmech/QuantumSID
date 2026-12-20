@@ -119,12 +119,13 @@ The rest is shared with the SID unit and lives in `../main/`: Wi-Fi, web server,
 - Values from a fader wait in the conductor, and only the newest goes out, every 10 ms at most for each unit.
 - After a change on this board, what the unit reports for the same setting is ignored for 0.3 s. Otherwise an old report would pull the slider back.
 - A unit can have a place without being in the band: it is there only for now and one of us has started again, or somebody set it to Solo. `ghost()` in `conductor.h` says so. The page gets it as free, or not at all while it is off, and when the band is full its place goes to the next one that is added.
-- `Conductor::Kept` is stored as it is. New fields go to its end, and `kKeptBefore` says what an older board has stored.
+- `Conductor::Kept` is stored as it is, under `kept`, and never changes: firmware of before 2026-12-20 takes exactly that length and would otherwise forget its band when somebody goes back to it. What came later is in `Conductor::More`, under `more`. A unit in there counts only with the same address at the same place in `kept`.
+- A HELLO without the last byte is from a unit with that older firmware. It cannot be invited and goes on asking after a BYE, so it is shown under Wants to join.
 - The band's time is the clock of the hotspot, which every unit can read. `stage.cpp` reads it between two looks at its own timer and throws the pair away if something got in between.
 - ESP-NOW reserves hardware keys for encrypted peers, 7 by default, and the hotspot has to do with what is left. The band sends nothing encrypted, so `sdkconfig.defaults` sets that to 0. How many devices the driver then allows is read back from it and shown.
 - A unit may announce up to 512 settings. More are cut off, and a test plants that case. The SID unit has about 255.
 - What is larger than 2 KB goes to the external memory, see `main.cpp`. Whatever an interrupt, USB or DMA touches has to ask for internal memory with `heap_caps_malloc`, however small it is today.
-- `Knob` is stored as it is. Change `kKnobsMagic` in `stage.cpp` with it, and what was stored before is left out.
+- `Knob` is stored as it is, under `map0` to `map7`. Change `kKnobsMagic` in `stage.cpp` with it, and what was stored before is left out, unless somebody writes what `knobs::from_before()` is for the one before. Those of older firmware, under `knobs0` to `knobs7`, are taken over once and stay there for going back.
 - What is stored is written 2 seconds after the last change, or a fader would wear out the flash.
 - Everything from the radio and from the page is checked in one place each: the decoders of `common/band_protocol.h` as the conductor calls them, and `band_json.cpp`. Do not read fields anywhere else.
 - Between `// shared: on` and `// shared: off` in `web/app.js` is what both pages use. A change there needs the page tests of both.

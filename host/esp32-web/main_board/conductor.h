@@ -56,7 +56,8 @@ public:
         Row row[kPlaces][kMostRows];
     };
 
-    // What is kept over a restart
+    // What is kept over a restart, in two parts. Kept stays as it is for good: so a board that goes
+    // back to older firmware still has its band
     struct Kept {
         static constexpr uint32_t kMagic = 0x31424d51;  // "QMB1"
         uint32_t magic;
@@ -65,17 +66,24 @@ public:
         uint8_t beats;
         uint8_t chosen;
         struct {
-            uint8_t used;  // KeptAs bits, 0 for a place that is free
+            uint8_t used;  // 1 if it is in the band
             uint8_t kind;
             uint8_t id[6];
             uint16_t abilities;
             char name[band::kNameSize];
         } unit[kPlaces];
-        // Since 2026-12-20. What was stored before ends here, see kKeptBefore
-        uint8_t removed[kMostRemoved][6];  // all 0 for none
-        char called[kPlaces][band::kNameSize];
     };
-    static constexpr size_t kKeptBefore = offsetof(Kept, removed);
+    static_assert(sizeof(Kept) == 284, "older firmware takes no other length");
+    struct More {
+        static constexpr uint32_t kMagic = 0x31524d51;  // "QMR1"
+        uint32_t magic;
+        struct {
+            uint8_t id[6];  // as in Kept, or this is about one that has gone since
+            uint8_t as;     // KeptAs bits
+            char called[band::kNameSize];
+        } unit[kPlaces];
+        uint8_t removed[kMostRemoved][6];  // all 0 for none
+    };
 
     // A unit that has a place. One that is in no band keeps its place too, but is shown with
     // the free ones, or not at all while it is off
@@ -158,8 +166,8 @@ public:
     // address: the one of the hotspot, which the radio sends from
     void begin(uint32_t band, uint32_t run, const uint8_t address[6], const char *name, const char *hotspot, uint8_t channel);
     void channel(uint8_t channel) { here_.channel = channel; }
-    void restore(const Kept &kept);
-    void keep(Kept &out) const;
+    void restore(const Kept &kept, const More &more);  // more: all 0 if there is none
+    void keep(Kept &kept, More &more) const;
     uint32_t changes() const { return changes_; }  // goes up when keep() has something new
     uint32_t news() const { return news_; }        // the same for view(), so that the page hears of it at once
 
@@ -233,11 +241,15 @@ private:
     // Strangers get so many answers a second in all. Anybody can send us something, from any address
     static constexpr int kMostAnswers = 5;
     static constexpr int64_t kAnswerEvery = 200000;
+    // The same for those that are new to found_, which has room for more than come between two CALLs
+    static constexpr int kMostNew = kPlaces;
+    static constexpr int64_t kNewEvery = 500000;
     static constexpr int kMostCalls = 4;  // of one scan(), and the time between them
     static constexpr int64_t kCallAgain = 250000;
     static constexpr int64_t kFreeUs = 10000000;       // without an answer, and it is not shown any more
     static constexpr int64_t kInviteUs = 10000000;     // an INVITE is tried that long
-    static constexpr int64_t kInviteEvery = 250000;    // each try that fails takes time from the keys
+    // Between two tries, twice as long each time. One that fails can keep a key waiting
+    static constexpr int64_t kInviteFirst = 250000, kInviteMost = 2000000;
     static constexpr int64_t kComeUs = 30000000;       // from the first INVITE to the HELLO
     static constexpr int64_t kInviteRest = 60000000;   // after one that nobody has pressed for
     static constexpr int64_t kReallyFree = 1000000;    // silent that long before it can be free again
@@ -256,8 +268,9 @@ private:
         bool tell_welcome;
         int64_t welcome_at;
         int64_t come_until;  // it is expected, up to then. 0: it is not
-        int64_t invite_at, invite_until;
+        int64_t invite_at, invite_until, invite_gap;
         int64_t free_at;  // it last said that it is in no band
+        int64_t asks_at;  // or that it wants to be in this one, while it is out
         char called[band::kNameSize];
         uint8_t id[6];  // its hardware address, which is also where it sends from
         uint8_t kind;
@@ -315,6 +328,11 @@ private:
         int64_t heard;
         band::Numbers numbers;
     };
+    struct Few {  // so many at once, and then one more each time
+        int left;
+        int64_t at;
+        bool take(int64_t now, int most, int64_t every);
+    };
     struct Removed {
         bool used;
         uint8_t id[6];
@@ -347,7 +365,8 @@ private:
     void expect(Unit &u, int64_t now);  // what comes of the invitation
     Removed *removed(const uint8_t id[6]);
     void tell_removed(Removed &r, int64_t now);
-    bool may_answer(int64_t now);  // a stranger. Uses up one of the answers
+    bool may_answer(int64_t now) { return answers_.take(now, kMostAnswers, kAnswerEvery); }  // a stranger
+    size_t not_now(int64_t now);  // a WELCOME without a place, in content()
     void welcome(Unit &u, int64_t now);
     void arrives(Unit &u, int64_t now);
     void leaves(Unit &u);
@@ -392,7 +411,6 @@ private:
     uint32_t changes_ = 0;
     uint32_t news_ = 0;
     uint32_t bad_ = 0;
-    int answers_ = kMostAnswers;
-    int64_t answers_at_ = 0;
+    Few answers_ = {kMostAnswers, 0}, new_ = {kMostNew, 0};
     uint8_t frame_[band::kMaxFrame] = {};
 };

@@ -27,6 +27,18 @@ WORK = os.path.join(PROJECT, ".pio", "main_tests")
 SOURCES = ["band_json.cpp", "conductor.cpp", "knobs.cpp"]
 OTHERS = [os.path.join(PROJECT, "main", s) for s in ("band_unit.cpp", "mapping.cpp", "text.cpp")] + [os.path.join(TOP, "tests", "main.cpp")]
 
+# Firmware that is on boards already, see tests/before.h. Out of git, and with other names, because
+# the code of today is in the same program
+BEFORE = {
+    "sid": ("e5c5b7e", ["common/band_protocol.h", "common/band_protocol.cpp", "host/esp32-web/main/band_unit.h",
+                        "host/esp32-web/main/band_unit.cpp"], ["band", "BandUnit"]),
+    "main": ("7fece48", ["common/band_protocol.h", "common/band_protocol.cpp", "host/esp32-web/main/mapping.h",
+                         "host/esp32-web/main/mapping.cpp", "host/esp32-web/main_board/clock.h",
+                         "host/esp32-web/main_board/knobs.h", "host/esp32-web/main_board/knobs.cpp",
+                         "host/esp32-web/main_board/conductor.h", "host/esp32-web/main_board/conductor.cpp"],
+             ["band", "Conductor", "Clock", "mapping", "knobs"]),
+}
+
 C, K, T, J, B, S, O, P = "conductor.cpp", "knobs.cpp", "clock.h", "band_json.cpp", "band_json.h", "shelf.h", "outgoing.h", "common/band_protocol.cpp"
 # (test that must fail, file in main_board/ or in common/, original text, text with the bug)
 BUGS = [
@@ -42,7 +54,7 @@ BUGS = [
     ("a_forged_goodbye_does_not_last", C, "if (f.type != MSG_BYE && now - u->answered >= kAwayEvery) {", "if (false) {"),
     ("strangers_get_few_answers", C, "        if (may_answer(now)) {", "        if (true) {"),
     ("strangers_get_few_answers", C, "    if (!may_answer(now)) {", "    if (false) {"),
-    ("strangers_get_few_answers", C, "answers_ = std::min(answers_ + static_cast<int>(more), kMostAnswers);", "answers_ = 0;"),
+    ("strangers_get_few_answers", C, "left = std::min(left + static_cast<int>(more), most);", "left = 0;"),
     ("strangers_do_not_hide_a_real_unit", C, "(!one.used || one.heard < place->heard)", "!one.used"),
     ("strangers_do_not_hide_a_real_unit", C, "        if (!place || (place->used && (!one.used || one.heard < place->heard))) {\n            place = &one;\n        }\n    }\n",
      "        if (!place && !one.used) {\n            place = &one;\n        }\n    }\n    if (!place) {\n        return;\n    }\n"),
@@ -189,14 +201,14 @@ BUGS = [
     ("one_that_another_band_has_taken_is_left_there", C, "    if (!u->elsewhere) {\n        // It is told", "    if (true) {\n        // It is told"),
     ("one_that_is_not_always_connected_stays_until_a_restart", C, "|| u.elsewhere || !u.always;", "|| u.elsewhere;"),
     ("one_that_is_not_always_connected_stays_until_a_restart", C, "u.tell_welcome = u.tell_welcome || !arrived;", "u.tell_welcome = false;"),
-    ("one_that_is_not_always_connected_stays_until_a_restart", C, "    if (u && ghost(*u) && h.place) {", "    if (false) {"),
+    ("one_that_is_not_always_connected_stays_until_a_restart", C, "    if (u && ghost(*u) && h.place && !(u->always && f.band == band_)) {", "    if (false) {"),
     ("one_that_is_not_always_connected_stays_until_a_restart", C, "    w.flags = u.always ? 0 : band::JOIN_FOR_NOW;\n", ""),
-    ("a_removed_unit_hears_of_it_whenever_it_comes", C, "            memcpy(out.removed[i], removed_[i].id, sizeof out.removed[i]);\n", ""),
+    ("a_removed_unit_hears_of_it_whenever_it_comes", C, "            memcpy(more.removed[i], removed_[i].id, sizeof more.removed[i]);\n", ""),
     ("a_removed_unit_hears_of_it_whenever_it_comes", C, "        r->used = false;  // so it knows\n", ""),
     ("a_unit_is_removed_while_it_plays", C, "if (r.used && now < r.tell_until && now >= r.tell_at) {", "if (false) {"),
     ("the_list_of_removed_units_is_short", C, "one.tell_until < r->tell_until", "one.tell_until > r->tell_until"),
     ("somebody_speaks_for_a_unit_that_plays", C, "        if (now - u->heard < kReallyFree) {\n            return;", "        if (false) {\n            return;"),
-    ("each_gets_a_name_by_its_kind", C, "            memcpy(out.called[i], u.called, sizeof u.called);\n", ""),
+    ("each_gets_a_name_by_its_kind", C, "            memcpy(more.unit[i].called, u.called, sizeof u.called);\n", ""),
     ("each_gets_a_name_by_its_kind", C, "        if (u.used && !u.called[0]) {", "        if (false) {"),
     ("one_that_is_not_in_the_band_gives_its_place_when_it_is_full", C, "!(off && unit_[i].free_at)", "true"),
     ("two_of_a_kind_are_told_apart", J, "std::all_of(name + n - 4, name + n, hex)", "true"),
@@ -204,6 +216,20 @@ BUGS = [
     ("the_page_adds_names_and_removes", J, "cJSON_IsString(cJSON_GetObjectItemCaseSensitive(body, \"name\"))", "true"),
     ("the_page_adds_names_and_removes", J, "clean_utf8(text(body, \"name\"), band::kNameSize - 1)", "std::string(text(body, \"name\"))"),
     ("the_whole_keyboard_goes_through_to_a_real_unit", C, "    if (status < 0x80 || status >= 0xf0) {", "    if (status < 0x80 || status >= 0xe0) {"),
+    ("an_older_unit_that_was_removed_can_come_back", C, "if (h.place && !(before && now >= r->tell_until)) {", "if (h.place) {"),
+    ("an_older_unit_that_is_not_always_connected_can_come_back", C, "        if (before) {  // that would", "        if (false) {  // that would"),
+    ("an_older_unit_that_is_not_always_connected_can_come_back", C, "            if (before) {\n", "            if (false) {\n"),
+    ("an_older_unit_that_is_not_always_connected_can_come_back", C, "        u.asks_at = 0;\n        news_++;\n", "        news_ += 0;\n"),
+    ("going_back_to_older_firmware_keeps_the_band", C, "            out.unit[i].used = !ghost(u);\n", "            out.unit[i].used = true;\n"),
+    ("going_back_to_older_firmware_keeps_the_band", C, "both && memcmp(more.unit[i].id, k.id, sizeof k.id) == 0 ?", "both ?"),
+    ("going_back_to_older_firmware_keeps_the_band", C, "m->as & ~kOut : m->as;", "m->as : m->as;"),
+    ("knobs_of_older_firmware_are_taken_over", K, "memcpy(k.unit, id[b.place - 1], sizeof k.unit);", "memcpy(k.unit, id[0], sizeof k.unit);"),
+    ("knobs_of_older_firmware_are_taken_over", K, "        if (clean(k)) {  // not if", "        if (clean(k), true) {  // not if"),
+    ("somebody_says_that_a_unit_that_is_off_is_free", C, " && !(u->always && f.band == band_)) {", ") {"),
+    ("somebody_says_that_a_unit_that_is_off_is_free", C, "ghost(*u) && !u->always ? BYE_REMOVED", "ghost(*u) ? BYE_REMOVED"),
+    ("made_up_free_ones_do_not_hide_a_real_one", C, "        if (!new_.take(now, kMostNew, kNewEvery)) {", "        if (false) {"),
+    ("invitations_wait_for_the_keys", C, "if (u.invite_gap > kInviteFirst && keys_held()) {", "if (false) {"),
+    ("an_invitation_that_gets_lost_is_sent_again", C, "std::min(u.invite_gap * 2, kInviteMost)", "u.invite_gap"),
     ("names_of_targets", K, "t = static_cast<Target>(i);", "t = Target::Unit;"),
 ]
 
@@ -260,6 +286,22 @@ def check_help(bugs):
     return found
 
 
+def from_git(name, commit, files):
+    """The folder they are in now, or None if git does not have them."""
+    folder = os.path.join(WORK, "before", name)
+    os.makedirs(folder, exist_ok=True)
+    for path in files:
+        try:
+            done = subprocess.run(["git", "-C", TOP, "show", commit + ":" + path], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError:
+            return None
+        if done.returncode:
+            return None
+        with open(os.path.join(folder, os.path.basename(path)), "wb") as f:
+            f.write(done.stdout)
+    return folder
+
+
 def find_cjson():
     home = os.path.expanduser("~").replace("\\", "/")
     found = glob.glob(home + "/.platformio/packages/framework-espidf*/components/json/cJSON")
@@ -287,12 +329,12 @@ def main():
             return 1, "took too long"
         return done.returncode, done.stdout
 
-    def build(source, name, mine=MINE, warn=True):
+    def build(source, name, mine=MINE, warn=True, more=()):
         out = os.path.join(WORK, name + ".o")
         language = ["-x", "c", "-w"] if source.endswith(".c") else ["-std=c++17", "-O1"] + (["-Wall", "-Wextra"] if warn else ["-w"])
         folders = [mine, HERE, os.path.join(PROJECT, "main"), os.path.join(TOP, "common"),
                    os.path.join(TOP, "tests"), args.cjson]
-        code, text = run([args.cxx] + language + ["-I" + f for f in folders] + ["-c", source, "-o", out])
+        code, text = run([args.cxx] + language + list(more) + ["-I" + f for f in folders] + ["-c", source, "-o", out])
         if code or text:
             print(text)
         return None if code else out
@@ -309,6 +351,15 @@ def main():
     mine = [os.path.join(MINE, s) for s in SOURCES]
     common = [os.path.join(TOP, "common", s) for s in ("band_protocol.cpp", "qsid_crc.cpp", "qsid_instrument.cpp")]
     objects = {f: build(f, "t_" + os.path.basename(f)) for f in mine + OTHERS + common + [cjson] + tests}
+    for name, (commit, files, names) in BEFORE.items():
+        folder = from_git(name, commit, files)
+        if not folder:
+            print("NOT RUN: the tests with older firmware, git does not have %s" % commit, flush=True)
+            objects = {f: o for f, o in objects.items() if "before" not in os.path.basename(f)}
+            break
+        renamed = ["-D%s=%s_%s" % (n, n, commit) for n in names]
+        for f in [os.path.join(HERE, "before_%s.cpp" % name)] + sorted(glob.glob(os.path.join(folder, "*.cpp"))):
+            objects["before " + f] = build(f, "before_%s_%s" % (name, os.path.basename(f)), folder, False, renamed)
     if None in objects.values():
         return 1
     exe = link(list(objects.values()), "tests")

@@ -62,6 +62,10 @@ Once it has a main board:
 - BYE, either side. A main board that gets something from a unit it does not have answers with BYE, reason 1, and the unit says HELLO again.
 - The same for a unit that it has but counts as away, because it was out of reach or a BYE came in its name: anything but HELLO is dropped and answered with BYE, reason 1, at most 5 times a second. So a forged BYE takes a unit away for a moment and not for good.
 - To strangers the main board sends at most 5 answers a second, all of them together, be it WELCOME with place 0 or BYE. Anybody can make up addresses, and every answer takes time from the keys. A unit that got none asks again a second later.
+- New ones nearby are taken in at most 2 a second, after the first 8, be they free or not. Else made-up ones would push the real ones off the list.
+- INVITE is repeated after 0.25, 0.5 and 1 s and then every 2 s, for 10 s. While a key is down only the first one goes out.
+- A unit that always belongs to the band and says HELLO with its place and the number of the band is let in, also if somebody has said meanwhile that it is free.
+- A HELLO that ends with the name is from firmware of before 2026-12-20. That unit takes no INVITE and goes on asking after a BYE. Taken out of the band, it is told so for 2 s and then treated as one that wants to join: WELCOME with place 0 until somebody adds it.
 - The main board keeps up to 16 units that want to join. With more, the one not heard for the longest time goes.
 - PING, main board to every unit that is there, 4 times a second. The answer gives the delay and says who plays. A unit that has sent nothing for 5 seconds is gone.
 - A unit in Band that hears no HERE for 10 seconds opens its own hotspot again and works alone. It goes back by itself when the main board returns, but never while a key is held or a tune plays.

@@ -1046,7 +1046,7 @@ const char *check_image(const uint8_t *data, size_t len)
     // The name of the project in CMakeLists.txt
 #ifdef QSID_MAIN_BOARD
     if (strncmp(desc.project_name, "quantumsid-web", sizeof desc.project_name) == 0) {
-        return "This is firmware for the SID unit. This board is the main board";
+        return "This is firmware for the SID. This board is the main board";
     }
 #else
     if (strncmp(desc.project_name, "quantumsid-main", sizeof desc.project_name) == 0) {

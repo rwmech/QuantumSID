@@ -354,7 +354,7 @@
     await test('firmware for a unit is refused by name', async () => {
       installUpdate(new File([new Uint8Array([0xe9, 1, 2, 3])], 'firmware.bin'));
       await answer();
-    }, () => /firmware for the SID unit/.test($('update-text').textContent));
+    }, () => /firmware for the SID\. This/.test($('update-text').textContent));
     await test('nothing is sent that did not come from a page', async () => {
       const r = await fetch('/api/band', { method: 'POST', body: '{"do":"panic"}' });
       if (r.status !== 403) throw new Error('answered ' + r.status);

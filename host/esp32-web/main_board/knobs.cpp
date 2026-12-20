@@ -66,6 +66,32 @@ void set_defaults(Knob &k)
     k.high = k.target == Target::Tempo ? 180 : k.target == Target::Setting ? kFull : 0;
 }
 
+int from_before(const KnobBefore *in, int count, const uint8_t (*id)[6], int places, Knob *out)
+{
+    int n = 0;
+    for (int i = 0; i < count; i++) {
+        const KnobBefore &b = in[i];
+        Knob k = {};
+        k.source = b.source;
+        k.number = b.number;
+        k.channel = b.channel;
+        k.target = b.target;
+        if (b.place >= 1 && b.place <= places) {
+            memcpy(k.unit, id[b.place - 1], sizeof k.unit);
+        }
+        k.mode = b.mode;
+        k.flags = b.flags;
+        k.low = b.low;
+        k.high = b.high;
+        k.setting = b.setting;
+        memcpy(k.name, b.name, sizeof k.name);
+        if (clean(k)) {  // not if there is no such unit any more
+            out[n++] = k;
+        }
+    }
+    return n;
+}
+
 bool clean(Knob &k)
 {
     if ((k.source != Source::Controller && k.source != Source::Key) || k.target >= Target::Count ||

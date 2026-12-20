@@ -368,6 +368,7 @@ public:
     std::unique_ptr<Conductor::Rows> rows{new Conductor::Rows()};
     std::unique_ptr<Conductor> main;
     uint32_t sent = 0;
+    int invites = 0;
     test::Random random{2026};
 
     explicit Band(int count = 1)
@@ -410,6 +411,7 @@ public:
     {
         CHECK(len > 0 && len <= band::kMaxFrame);
         sent++;
+        invites += frame[3] == band::MSG_INVITE;
         for (size_t i = 0; i < units.size(); i++) {
             if (memcmp(units[i]->id, to, 6) != 0) {
                 continue;

@@ -137,12 +137,12 @@ struct Both : Conductor::Radio {
             unit_starts(other);
         }
     }
-    void main_starts(uint32_t run, const Conductor::Kept *kept)
+    void main_starts(uint32_t run, const Conductor::Kept *kept, const Conductor::More &more = {})
     {
         main.reset(new Conductor(*this, *rows));
         main->begin(kBand, run, kMain, "QuantumBand", "QuantumBand-1A2B", 6);
         if (kept) {
-            main->restore(*kept);
+            main->restore(*kept, more);
         }
         air_.clear();
     }
@@ -584,7 +584,8 @@ TEST(the_main_board_restarts_while_a_real_unit_holds_a_key)
         }
         CHECK(b.holds(60));
         Conductor::Kept kept;
-        b.main->keep(kept);
+        Conductor::More more;
+        b.main->keep(kept, more);
         b.main_starts(78, &kept);
         b.pass(600);
         CHECK_EQ(b.unit.sounds(), 0);  // that key is let go on no keyboard any more

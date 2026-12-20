@@ -66,6 +66,23 @@ struct Knob {
 };
 static_assert(sizeof(Knob) == 50, "what is stored depends on this");
 
+// As it was stored until 2026-12-20, with the place of the unit in the band
+struct KnobBefore {
+    Source source;
+    uint8_t number, channel;
+    Target target;
+    uint8_t place;
+    Mode mode;
+    uint8_t flags, reserved;
+    int16_t low, high;
+    uint16_t setting, reserved2;
+    char name[kNameLen];
+};
+static_assert(sizeof(KnobBefore) == 48, "what is stored depends on this");
+// Takes over those whose unit is known. id: of the unit at each of the `places`, all 0 for none.
+// Returns how many
+int from_before(const KnobBefore *in, int count, const uint8_t (*id)[6], int places, Knob *out);
+
 const char *name_of(Target t);
 bool from_name(const char *name, Target &t);
 bool has_unit(Target t);
