@@ -6,8 +6,8 @@
 #
 #   python main_board/tools/mock_main.py   then open http://localhost:8081
 #   --port 8090         another port
-#   --empty             no unit has joined yet, one is nearby
-#   --alone             no unit at all
+#   --empty             nobody is in the band yet, one is nearby and one wants to join
+#   --alone             nobody at all
 #   --no-keyboard       nothing in the USB port
 #   --first-start       no Wi-Fi chosen yet: the setup opens by itself
 #   --old-units         units that tell neither volume, mute, voices nor who plays
@@ -16,7 +16,12 @@
 #   /__midi?b0,74,64;90,60,100   sends these messages, as if it had
 #   /__plug?0                    unplugs it, 1 plugs it in
 #   /__here?2,0                  the unit at place 2 goes away, 1 brings it back
+#   /__is?2,elsewhere            how it is: away, here, joining, late or elsewhere
 #   /__near                      another unit wants to join
+#   /__free                      another free unit is nearby, /__free?0 takes all of them away
+#   /__deaf?1                    units that are added do not come, 0 and they do
+#   /__known?A0B0C0000001        that one was here before, by the name Old friend
+#   /__scans                     how often Scan now was pressed
 #   /__swap?1                    another unit takes the place of the one at place 1
 #   /__log                       what the main board has sent to the units, and forgets it
 #
@@ -59,6 +64,7 @@ MAX_UNITS = 8
 MAX_MAPS = 64
 MAX_PER_SOURCE = 8
 NONSENSE = "That request makes no sense"
+KINDS = dict(sid="SID", sampler="Drums", synth="Synth", other="Instrument")
 TARGETS = [
     dict(name="unit", kind="press", unit=True), dict(name="nextunit", kind="press", unit=False),
     dict(name="previousunit", kind="press", unit=False),
@@ -76,7 +82,7 @@ def row(number, name, kind, low, high, value):
 
 
 def make_unit(place, name, kind, **more):
-    u = dict(place=place, id="%012X" % (0xA0B0C0000000 + place), name=name, kind=kind, version="0.2.0", here=True,
+    u = dict(place=place, id="%012X" % (0xA0B0C0000000 + place), name=name, kind=kind, version="0.2.0", here=True, always=True, mark="%04X" % place, late=False, coming=0, elsewhere=False,
              address="192.168.4.%d" % (place + 1), players=[], tune=None, serial=1, notes=0, own=0,
              sent=4000 * place, lost=3 * place, missed=place, repeated=1, delay=900 + 220 * place, worst=4200)
     u["rows"] = [row(1, "Volume", "value", 0, 255, 180), row(2, "Mute", "switch", 0, 1, 0)]
@@ -84,9 +90,18 @@ def make_unit(place, name, kind, **more):
     return u
 
 
+TITLES = ("Night Ferry", "<i>Not</i> markup", "Harbour Lights", "Copper Wire", "Slow Tram")
+
+
+def library():
+    """The tunes on the SID, as its /api/tunes has them: (id, title, author, songs, length in ms)."""
+    first = [(n + 1, name, "Example Author" if n % 2 else "Somebody Else", 3 if n == 2 else 1, 0 if n == 3 else 61000 + 30500 * n) for n, name in enumerate(TITLES)]
+    return first + [(n, "Filler %d" % n, "Example Author", 1, 90000) for n in range(6, 251)]
+
+
 def make_units():
-    sid = make_unit(1, "SID unit", "sid")
-    sid["tune"] = dict(phase="playing", name="Harbour Lights", song=1, songs=3, ms=47000, length=203000)
+    sid = make_unit(1, "SID", "sid")
+    sid["tune"] = dict(phase="playing", id=3, name="Harbour Lights", song=1, songs=3, ms=47000, length=203000)
     sid["rows"] += [row(3, "Voice 1", "switch", 0, 1, 1), row(4, "Voice 2", "switch", 0, 1, 1), row(5, "Voice 3", "switch", 0, 1, 0),
                     row(16, "Filter cutoff", "value", 0, 2047, 900), row(17, "Filter resonance", "value", 0, 15, 8),
                     row(18, "Chip model", "choice", 0, 2, 1), row(19, "Transpose", "value", -36, 36, 36),
@@ -94,7 +109,7 @@ def make_units():
                     row(22, "Attack of oscillator 1", "value", 0, 15, 2), row(23, "Decay of oscillator 1", "value", 0, 15, 9)]
     drums = make_unit(2, "Drums", "sampler")
     drums["rows"] += [row(16, "Room", "value", 0, 100, 25)]
-    keys = make_unit(3, "Glass keys", "synth", here=False)
+    keys = make_unit(3, "Glass keys", "synth", here=False)  # a name somebody has typed
     units = [sid, drums, keys]
     if args.old_units:
         for u in units:
@@ -107,7 +122,11 @@ class Band:
         self.lock = threading.RLock()
         self.clients = []
         self.units = [] if args.empty or args.alone else make_units()
-        self.found = [] if args.alone else [dict(id="A0B0C00000F1", name="Synth unit", kind="synth", version="0.2.0")]
+        self.found = [] if args.alone else [self.nearby("A0B0C00000F1", "synth", True), self.nearby("A0B0C00000F2", "sampler", False)]
+        self.known = {}  # by id: what one was called that is free again
+        self.deaf = False
+        self.no_list = False
+        self.scans = 0
         self.chosen = 1 if self.units else 0
         self.light = 25
         self.running = False
@@ -136,6 +155,10 @@ class Band:
         return dict(source=source, number=number, channel=10 if source == "key" else 1, target=target, unit=unit, sound=sound, name=name,
                     mode=mode or ("toggle" if source == "key" else "knob"), low=t["low"], high=t["high"],
                     reversed=False, jump=False, adds=False)
+
+    @staticmethod
+    def nearby(id, kind, free, name=""):
+        return dict(id=id, name=name, mark=id[-4:], kind=kind, version="0.2.0", free=free)
 
     def unit(self, place):
         return next((u for u in self.units if u["place"] == place), None)
@@ -193,7 +216,7 @@ class Band:
     def set_value(self, u, number, value):
         r = self.setting(u, number)
         if not r or not u["here"] or not 0 <= value <= r["high"] - r["low"]:
-            return "That unit does not take this"
+            return "That instrument does not take this"
         if r["kind"] != "press":
             r["value"] = value
         u.setdefault("changed", {})[number] = value
@@ -214,11 +237,17 @@ class Band:
             else:
                 self.choose(max(further or places))
 
-    def tune(self, place, what):
+    def tune(self, place, what, tune=0, song=0):
         u = self.unit(place)
-        if not u or not u["here"] or not u["tune"] or what not in ("toggle", "stop"):
-            return "That unit does not take this"
+        if not u or not u["here"] or not u["tune"] or what not in ("toggle", "stop", "play"):
+            return "That instrument does not take this"
         t = u["tune"]
+        if what == "play":
+            for number, title, _, songs, length in library():
+                if number == tune:
+                    t.update(phase="playing", id=tune, name=title, song=song or 1, songs=songs, ms=0, length=length)
+            self.log.append(["play", place, tune, song])
+            return None
         if what == "stop":
             t.update(phase="none", name="", ms=0)
         elif t["phase"] == "playing":
@@ -235,7 +264,7 @@ class Band:
     def swap(self, place):
         self.left = self.unit(place)
         self.units.remove(self.left)
-        self.units.append(make_unit(place, "Other unit", "synth", id="A0B0C0000F0F"))
+        self.units.append(make_unit(place, "Other one", "synth", id="A0B0C0000F0F"))
         self.unit(place)["rows"] += [row(16, "Detune", "value", 0, 50, 7)]
         self.units.sort(key=lambda u: u["place"])
 
@@ -244,34 +273,70 @@ class Band:
         self.units.append(dict(self.left, place=place))
         self.units.sort(key=lambda u: u["place"])
 
+    def by_kind(self, kind):
+        """SID, the second one SID 2."""
+        names = [KINDS[kind]] + ["%s %d" % (KINDS[kind], n) for n in range(2, MAX_UNITS + 2)]
+        return next(n for n in names if all(u["name"] != n for u in self.units))
+
+    def invite(self, u):
+        """It comes after a second. A deaf one does not, and that shows sooner than on the board."""
+        u.update(here=False, late=False, coming=time.time() + (2 if self.deaf else 1))
+
+    def arrive(self):
+        for u in self.units:
+            if u["coming"] and time.time() >= u["coming"]:
+                u.update(coming=0, here=not self.deaf, late=self.deaf)
+
     def act(self, body):
         what, place = body.get("do"), body.get("place")
-        if what in ("set", "tune", "forget"):
+        if what in ("set", "tune", "remove", "rename", "always"):
             if not isinstance(body.get("id"), str) or len(body["id"]) != 12:
                 return NONSENSE
             if not self.unit(place) or self.unit(place)["id"] != body["id"]:
-                return "Another unit is at that place by now, so nothing was changed"
+                return "Another instrument is at that place by now, so nothing was changed"
         if what == "choose":
             if not self.unit(place):
-                return "That unit is not in the band any more"
+                return "That instrument is not there any more"
             self.choose(place)
         elif what == "step":
             self.step(1 if body.get("by", 1) > 0 else -1)
+        elif what == "scan":
+            self.scans += 1
         elif what == "add":
+            late = next((u for u in self.units if u["id"] == body.get("id")), None)
+            if late:
+                if late["elsewhere"]:
+                    return "That instrument plays in another band. Remove it there, or switch it off and on"
+                self.invite(late)
+                return None
             new = next((f for f in self.found if f["id"] == body.get("id")), None)
             free = [n for n in range(1, MAX_UNITS + 1) if not self.unit(n)]
             if not new:
-                return "That unit is not there any more"
+                return "That instrument is not there any more"
             if not free:
-                return "The band is full. Forget a unit first"
+                return "The band is full. Remove an instrument first"
             self.found.remove(new)
-            self.units.append(make_unit(free[0], new["name"], new["kind"], id=new["id"]))
+            u = make_unit(free[0], new["name"] or self.by_kind(new["kind"]), new["kind"], id=new["id"], mark=new["mark"])
+            self.units.append(u)
             self.units.sort(key=lambda u: u["place"])
             self.chosen = self.chosen or free[0]
-        elif what == "forget":
-            if not self.unit(place):
-                return "That unit is not in the band any more"
-            self.units.remove(self.unit(place))
+            if new["free"]:
+                self.invite(u)
+        elif what == "rename":
+            u = self.unit(place)
+            if not isinstance(body.get("name"), str):
+                return NONSENSE
+            u["name"] = ""
+            u["name"] = body["name"].encode()[:23].decode(errors="ignore") or self.by_kind(u["kind"])
+        elif what == "always":
+            if not isinstance(body.get("on"), bool):
+                return NONSENSE
+            self.unit(place)["always"] = body["on"]
+        elif what == "remove":
+            u = self.unit(place)
+            self.units.remove(u)
+            if u["here"]:
+                self.found.append(self.nearby(u["id"], u["kind"], True))
             if self.chosen == place:
                 self.chosen = 0
         elif what == "set":
@@ -279,7 +344,7 @@ class Band:
                 return NONSENSE
             return self.set_value(self.unit(place), body.get("number"), body["value"])
         elif what == "tune":
-            return self.tune(place, body.get("what"))
+            return self.tune(place, body.get("what"), body.get("tune", 0), body.get("song", 0))
         elif what == "panic":
             self.log.append(["panic"])
         else:
@@ -292,7 +357,7 @@ class Band:
         what = body.get("do")
         if what == "learn":
             if next((t["unit"] for t in TARGETS if t["name"] == body.get("target")), False) and not self.owner(dict(unit=body.get("unit"))):
-                return "That unit is not there any more"
+                return "That instrument is not there any more"
             self.learning = {k: body.get(k, 0 if k == "sound" else "") for k in ("target", "unit", "sound", "name")}
             self.learner, self.key = body.get("page"), -1
             return None
@@ -400,7 +465,8 @@ class Band:
             players.append("tune")
         mute = self.setting(u, 2)
         voices = [self.setting(u, n) for n in (3, 4, 5)]
-        out = {k: u[k] for k in ("place", "id", "name", "kind", "version", "here", "address", "tune")}
+        out = {k: u[k] for k in ("place", "id", "name", "kind", "version", "here", "address", "tune", "always", "mark")}
+        out["is"] = "here" if u["here"] else "joining" if u["coming"] else "late" if u["late"] else "elsewhere" if u["elsewhere"] else "away"
         out.update(settings=u["serial"], players=players, volume=pick(1), mute=mute["value"] if mute else None,
                    voices=[v["value"] for v in voices] if all(voices) else None, changed=list(u.pop("changed", {}).items()))
         return out
@@ -411,7 +477,8 @@ class Band:
         learning = self.learning and dict(self.learning)
         return dict(
             type="state",
-            band=dict(chosen=self.chosen, full=len(self.units) >= MAX_UNITS, found=self.found, units=[self.unit_json(u) for u in self.units]),
+            band=dict(chosen=self.chosen, full=len(self.units) >= MAX_UNITS, found=self.found,
+                      known=[dict(id=i, name=n) for i, n in self.known.items()], units=[self.unit_json(u) for u in self.units]),
             clock=dict(running=self.running, tempo=self.tempo, beats=self.beats, beat=whole, ms=round((beat - whole) * 6e6 / self.tempo)),
             usb=dict(state="ready" if self.keyboard else "empty", name="Example MPK 49" if self.keyboard else "", ever=True, errors=0, recoveries=0),
             midi=dict(serial=self.serial, learning=learning, key=self.key, learned=self.learned, index=self.index,
@@ -443,6 +510,7 @@ class Band:
             time.sleep(0.04)
             with self.lock:
                 now = time.time()
+                self.arrive()
                 for u in self.units:
                     t = u["tune"]
                     if t and t["phase"] == "playing" and u["here"]:
@@ -545,6 +613,16 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/unit":
                 u = band.unit(int(parse_qs(url.query).get("place", ["0"])[0]))
                 return self.reply(200, dict(serial=u["serial"], id=u["id"], rows=u["rows"])) if u else self.reply(404, dict(error="No such unit"))
+            if url.path in ("/api/unit/tunes", "/api/unit/lengths"):
+                query = parse_qs(url.query)
+                u = band.unit(int(query.get("place", ["0"])[0]))
+                if not u or u["id"] != query.get("id", [""])[0] or not u["here"] or not u["address"]:
+                    return self.reply(404, dict(error="That instrument is not on the network of this board"))
+                if band.no_list:
+                    return self.reply(502, dict(error="The instrument does not answer"))
+                if url.path == "/api/unit/lengths":
+                    return self.reply(200, dict(serial=1, tunes=[[n, ms, "exact" if ms else "none"] for n, _, _, _, ms in library()]))
+                return self.reply(200, [dict(id=n, name="%d.sid" % n, title=title, author=author, year="1989", songs=songs, first=1) for n, title, author, songs, _ in library()])
             if url.path == "/api/wifi":
                 near = [dict(name="Example network", signal=-51, secure=True), dict(name="Neighbour", signal=-70, secure=True),
                         dict(name="Cafe", signal=-82, secure=False)]
@@ -571,10 +649,29 @@ class Handler(BaseHTTPRequestHandler):
         elif what == "here":
             place, here = query.split(",")
             band.unit(int(place))["here"] = here == "1"
+        elif what == "is":
+            place, how = query.split(",")
+            band.unit(int(place)).update(here=how == "here", late=how == "late", elsewhere=how == "elsewhere", coming=time.time() + 60 if how == "joining" else 0)
+        elif what == "free":
+            if query == "0":
+                band.found = [f for f in band.found if not f["free"]]
+            else:
+                band.found.append(band.nearby("A0B0C00001%02X" % random.randint(0, 200), "sid", True))
+        elif what == "deaf":
+            band.deaf = query == "1"
+        elif what == "nolist":
+            band.no_list = query == "1"
+        elif what == "address":
+            place, address = query.split(",")
+            band.unit(int(place))["address"] = address
+        elif what == "known":
+            band.known[query] = "Old friend"
+        elif what == "scans":
+            return band.scans
         elif what == "away":  # the home network does not answer
             band.wifi.update(network="Example network", joined=False, joining=False, problem="The network was not found. This board only sees 2.4 GHz networks")
         elif what == "near":
-            band.found.append(dict(id="A0B0C00000%02X" % random.randint(0, 200), name="<b>New</b> unit", kind="other", version="0.2.1"))
+            band.found.append(band.nearby("A0B0C00000%02X" % random.randint(0, 200), "other", False, "<b>New</b> one"))
         elif what == "swap":
             band.swap(int(query))
         elif what == "back":
@@ -617,7 +714,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, dict(error="This request did not come from the page"))
         with band.lock:
             if self.path == "/api/update":
-                return self.reply(400, dict(error="This is firmware for the SID unit. This board is the main board"))
+                return self.reply(400, dict(error="This is firmware for the SID. This board is the main board"))
             body = json.loads(data.decode())
             change = {"/api/band": band.act, "/api/clock": band.clock, "/api/midi": band.midi_action, "/api/wifi": self.wifi, "/api/settings": band.set_light}.get(self.path)
             if not change:
@@ -630,7 +727,7 @@ class Handler(BaseHTTPRequestHandler):
     def wifi(body):
         """All of them take a moment. With the password "wrong password" joining fails."""
         if body["do"] in ("scan", "join", "again") and band.playing():
-            return "A unit is playing, and this would take the radio away from it for a few seconds. Stop it first"
+            return "An instrument is playing, and this would take the radio away from it for a few seconds. Stop it first"
         if body["do"] == "scan":
             band.wifi.update(scanning=True, problem="")
 
@@ -638,7 +735,7 @@ class Handler(BaseHTTPRequestHandler):
                 with band.lock:
                     band.wifi["scanning"] = False
                     if band.playing():
-                        band.wifi["problem"] = "The board did not look for networks, because a unit started playing. Look again when nobody plays"
+                        band.wifi["problem"] = "The board did not look for networks, because an instrument started playing. Look again when nobody plays"
                     else:
                         band.scanned = True
                     band.tell()

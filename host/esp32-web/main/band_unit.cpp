@@ -41,7 +41,7 @@ void BandUnit::start(const Home &home, uint32_t seed, int64_t now)
     home_ = kept_ = home;
     kept_at_ = now - kKeepEvery;
     on_ = true;
-    removed_ = knows_run_ = changed_ = at_once_ = false;
+    removed_ = knows_run_ = changed_ = false;
     told_news_ = news_;
     heard_ = 0;
     hurry_hello(now);
@@ -188,7 +188,6 @@ void BandUnit::here(const uint8_t from[6], const band::Frame &f, int64_t now)
     if (other_band) {
         home_.band = f.band;
         home_.place = 0;
-        at_once_ = true;
     }
     home_.channel = h.channel;
     memset(home_.name, 0, sizeof home_.name);  // so that two can be compared as they are
@@ -209,7 +208,6 @@ void BandUnit::message(const band::Frame &f, int64_t at, int64_t now)
             in_ = true;
             removed_ = false;
             knows_tune_ = false;  // it may have forgotten that, and asks for settings by itself
-            at_once_ = at_once_ || home_.place != w.place;
             home_.place = w.place;
         }
         break;
@@ -273,8 +271,14 @@ void BandUnit::message(const band::Frame &f, int64_t at, int64_t now)
         band::Tune t;
         ok = band::decode(p, f.len, t);
         if (ok && in_) {
-            order_ = t;  // in place of one that still waits
-            start_tune();
+            order_.clock = 0;  // the one that still waits
+            if (t.clock) {
+                order_ = t;
+                clock_at_ = now;
+                start_tune(now);
+            } else {
+                host_.tune(t);
+            }
         }
         break;
     }
@@ -344,25 +348,29 @@ void BandUnit::tell_values()
     }
 }
 
-// As exactly as tick() is called. Without the shared clock it is now
-void BandUnit::start_tune()
+// As exactly as tick() is called. The shared clock is gone for as long as the radio has lost the
+// main board's network, and then nobody knows the time.
+void BandUnit::start_tune(int64_t now)
 {
     const uint64_t clock = host_.clock();
-    if (order_.clock && clock && clock < order_.clock) {
+    if (!clock) {
+        order_.clock = now - clock_at_ < kNoClock ? order_.clock : 0;
         return;
     }
-    order_.clock = 0;
-    host_.tune(order_);
+    clock_at_ = now;
+    if (clock >= order_.clock) {
+        order_.clock = 0;
+        host_.tune(order_);
+    }
 }
 
 void BandUnit::keep(int64_t now)
 {
-    if (memcmp(&home_, &kept_, sizeof home_) != 0 && (at_once_ || now - kept_at_ >= kKeepEvery)) {
+    if (memcmp(&home_, &kept_, sizeof home_) != 0 && now - kept_at_ >= kKeepEvery) {
         kept_ = home_;
         kept_at_ = now;
         changed_ = true;
     }
-    at_once_ = false;
 }
 
 void BandUnit::tell_tune(int64_t now)
@@ -404,7 +412,7 @@ void BandUnit::tick(int64_t now)
         return;
     }
     if (order_.clock) {
-        start_tune();
+        start_tune(now);
     }
     // The main board shows a link to our page from this, so it goes out until it has arrived
     const bool tried = said_news_ == news_;

@@ -4,41 +4,70 @@ Instructions and state for Claude Code sessions working in this repo. Read this 
 
 ## What this is
 
-QuantumSID is a low-cost C64 SID "soundcard" module for maker projects. Any host (ESP32, Arduino, Pi, PC over USB-serial) gets authentic C64 sound by sending simple commands over UART. The module plays .sid tunes and keyboard notes by itself, or takes raw C64-style SID register writes. Planned, not built: I2C, sound effects, and tunes stored in the module's own flash. Today the host keeps the tunes and sends one at a time.
+A band of small instruments. Each has its own ESP32-S3, web page and speaker, and works alone. One main board without a sound of its own plays them all by ESP-NOW radio from one USB MIDI keyboard. The plan is docs/band.md. A main point of the project is that other people build their own instruments for it: docs/make-an-instrument.md.
 
-Goals, in priority order:
+The first instrument is the SID, which is what the project began as: an RP2350-Zero that plays .sid tunes and keyboard notes with C64 sound, and an ESP32-S3 beside it. The RP2350-Zero with its amp is still a module of its own. Any host (ESP32, Arduino, Pi, PC over USB-serial) can drive it over UART with simple commands or raw C64-style SID register writes.
+
+Words: instrument on the pages, in README.md and where docs/band.md explains the idea. Unit in code, protocol and file names. Both mean the same. "Test module" in older texts is the SID.
+
+Goals for the SID, in priority order:
 - C64 SID sound, including filter sweeps (the owner's favorite part; they must sound right, 6581 character included)
 - Least parts, low cost, easy to drop into any project
 - Standalone player: play, pause, resume, stop, sound effects over music, volume
 - FOSS: firmware and host code GPLv3, hardware CERN-OHL-S-2.0
 
+Where things are:
+- Plan of the band: docs/band.md. Messages between the boards: docs/band-protocol.md.
+- Protocol 1 between an ESP32 and the sound module, for both sides: docs/protocol.md.
+- Open and done work: docs/plan.md. How the parts fit: docs/architecture.md.
+- How somebody builds an instrument of their own: docs/make-an-instrument.md. AGENTS.md points coding tools to the right document.
+- Steps for the bench: firmware/README.md under "Flash and first sound". Wiring: hardware/test_module/README.md for the SID, hardware/README.md for the synth.
+
 ## Status (2026-12-20)
 
-- First step is the test module: RP2350-Zero, MAX98357A breakout and an ESP32-S3 as host, joined by jumper wires without a breadboard (hardware/test_module/README.md).
-- The full device is not carved out yet. The v0.1 board in `hardware/` is a draft starting point, generated and checked but not routed or fabricated; expect it to change after the test module.
-- Code for the first build is written: engine, RP2350 firmware, ESP32-S3 web player with USB MIDI, mapped knobs and a profile per keyboard. It builds and passes its PC tests.
-- First run on real boards 2026-12-19. Running on them now: 81975e3 on both. The owner heard the test tone and the demo tune. Demo on the 8580 for about 20 s: 31% load on average, 54% at worst, no underruns at 150 MHz. All numbers: firmware/README.md, "Measured on a board".
-- The serial link works both ways: 150 frames from the ESP32 without an error, and the ESP32 log says "module firmware 0.1.0, protocol 1".
-- The web page is in use by the owner: 24 tunes uploaded from it, kept through two firmware updates over USB, and tunes sent by the host play.
-- The 8 poly synths with 3-note chords: 27 to 31% load on average, 36% at worst, on 8580 and 6581, no underruns. Demos started through the web requests work, stop and leave the owner's setup as it was.
-- The hotspot is open and answers the test addresses of Android, Apple and Windows as designed (asked with curl). A PC on it with one adapter keeps its internet on another.
-- Checked on the boards through the web requests, with the volume at 0: the figures of the Stats tab come in from both boards (36 degrees in the module, 45 in the ESP32), the demos of the poly synths start and stop, and 22 of the owner's 24 tunes play, each for 7 s, with 76% load at most (worst block 79%) and no underruns. The other two are RSID files, which v1 does not promise.
-- The length of every tune is worked out on the ESP32 (2026-12-20). Passes its PC tests, not on the boards yet. The ESP32 needs new firmware for it, the module does not: `engine/` has changed, but nothing the module does with it. The same build no longer counts the noise of a module restart as link errors.
-- A MIDI keyboard on the USB port works: it plays, and a key of it can be mapped with the map icons (owner, 2026-12-20).
-- Not tested on hardware: the Filter and Knobs tabs with a real knob, joining a Wi-Fi network from the page, mapping with a real knob, filter sweeps by ear, crash handling, Reed Organ load, the demo timed over a full minute.
-- The Wi-Fi setup portal is built and passes its PC tests, not tried with real phones.
-- Next: the rest of the bring-up, and the portal on real phones, both in docs/plan.md. The steps for the bench are in firmware/README.md under "Flash and first sound".
-- Protocol 1, the spec for both sides: docs/protocol.md. Done and queued work: docs/plan.md. How the parts fit: docs/architecture.md.
+What runs on the boards:
 
-## First steps: test module milestones
+| Board | Firmware |
+|---|---|
+| RP2350-Zero of the SID | 81975e3. Nothing in later commits changes what it does |
+| ESP32-S3 of the SID | 4789d1a |
+| ESP32-S3 main board | 974bec2 |
 
-The code for all four is written. Each counts only once it has been heard on the hardware.
+The SID works and the owner uses it:
+- Test tone, demo tune and tunes sent by the host play. The web page is in use. A MIDI keyboard plays, and a key of it can be mapped with the map icons (owner, 2026-12-20).
+- Measured on the module at 150 MHz, never an underrun: demo tune 31% load on average and 54% at worst, poly synths with 3-note chords 27 to 31% and 36%, 22 of the owner's tunes 76% at most. All numbers: firmware/README.md, "Measured on a board".
+- With the band firmware, on Solo: 31% load with a tune. Lowest free heap 53.6 KB, 94.5 KB before the band, and 37.8 KB after an hour in the band with the page in use. 4789d1a in the band: 117 KB half a minute after the start, not measured later yet. Tunes, lengths, sounds, settings and mappings came through the updates.
+- Tune lengths: all 164 songs of 41 tunes gone through within 13 minutes of the start. 32 of the 41 first songs have a length, 4 ran out of time and 5 gave none. A tune played for 22 s during the work at 33 to 36% load without an underrun, and stop answered in 14 ms. The scan task had 3084 bytes of stack left.
+- The hotspot answers the test addresses of Android, Apple and Windows as designed (asked with curl). A PC on it with one adapter keeps its internet on another.
+- Chip temperatures come in from both boards: 36 degrees in the module, 45 in the ESP32.
 
-- Bring-up: clean I2S test tone from the Zero through the amp.
-- SID engine making sound (single emulated SID, 6581 and 8580 modes, filter sweeps audible and right).
-- 6502 PSID player: a .sid tune sent by the host plays start to finish.
-- Host control: a command over UART starts and stops a tune.
-Only after these does the full device design get carved out.
+The band works between two boards: on 2026-12-20 the owner played the SID from a keyboard plugged into the main board, over ESP-NOW. Measured over about 1,000 messages with the boards next to each other: none lost, 1.5 ms on average and 19.6 ms at worst until the radio confirms, 17 ms for the slowest key from USB to the radio. After 12,752 messages: still none lost, 0.9 ms on average, one took 56 ms. What holds those up is not known yet. The time from key to sound is not measured.
+
+The synth (AMY): on lane/synth at 93a123d, not on main. 15 sounds of our own and a piano. Passes its PC tests, never ran on a board.
+
+On the board since 2026-12-20 (4789d1a), not tried out by hand yet. It joined the band again by itself, and tunes, lengths, sounds, settings and mappings are the same as before. New in it: the SID tells the main board its 253 settings, voices of a tune can be switched off for each song, the keyboard at the main board gets a profile on the SID, each SID has a name of its own on that network, and fixed use of internal memory is 30 KB lower.
+
+Being built, not finished:
+- adding instruments from the Live page, with "Always connect this instrument" and names. The side of the main board is on main and on the board (974bec2), with a list of the tunes on a SID. It took over what the older firmware had stored, the SID came back within 2 s and the keyboard was recognised, all read from its log. Not tried out by hand yet. The side of the SID is on lane/unit, in review, and until it is there a SID still has to choose the band on its own page
+- the looper and then the tracker on the main board, on lane/tracker, with one model for both: a loop and a tracker pattern are the same thing seen in two ways
+- the MIDI bridge, in host/midi-unit: an ESP32-S3 that passes the notes of the band on to other MIDI gear over USB, as host. The part that plays the gear is on main and passes its PC tests, never ran on a board. Joining the band and the way back from the gear are on lane/midi, not done
+- designed, comes after the adding and the tune picker: several MIDI devices in the band, and the mapper for them
+
+Not started: a framework for other instruments, drums and samples, a looper on each instrument, line out with a PCM5102A.
+
+Not tested on hardware:
+- filter sweeps by ear, crash handling, the load of Reed Organ, the demo timed over a full minute
+- mapping with a real knob, the Filter and Knobs tabs with one, the slowest key during the length work
+- joining a Wi-Fi network from the page, and the Wi-Fi setup that opens by itself on real phones
+
+## The circuit board
+
+The v0.1 board in `hardware/` is a draft of the sound module: generated and checked, not routed or fabricated. The full device gets carved out only after these four have been heard on the hardware:
+
+- Bring-up, a clean I2S test tone from the Zero through the amp: heard 2026-12-19.
+- SID engine making sound (single emulated SID, 6581 and 8580 modes, filter sweeps audible and right): the demo was heard, the sweeps are still to be judged by ear.
+- 6502 PSID player, a .sid tune sent by the host plays start to finish: tunes play, nobody noted a whole one yet.
+- Host control, a command over UART starts and stops a tune: works.
 
 ## Decisions log
 
@@ -55,16 +84,15 @@ Only after these does the full device design get carved out.
 - 2026-12-19: Work is split: first steps are the breadboard test module (Zero plus amp breakout); the full device design is not carved out yet and the v0.1 board is a draft.
 - 2026-12-19: Test module gains an ESP32-S3 N16R8 dev board as host (web player, USB MIDI). Link is UART plus BUSY, because I2C needs pull-up resistors and this build has none: Zero GP0 to ESP32 16, GP1 to 17, GP2 to 18. Diagram in hardware/test_module/.
 - 2026-12-19: On the test module each board has its own USB supply and there is no 5V wire between them, since D1 is not fitted.
-
 - 2026-12-19: All work is published as Robert Mech. AI credit is banned everywhere.
 - 2026-12-19: A key press on the MIDI keyboard stops a playing tune.
 - 2026-12-19: One emulated SID for now, two or more (or chained modules) later. Carry a SID index in the protocol and code so that can grow.
-- 2026-12-19: Keyboard sounds come first. The user picks a preset from a drop-down (DX style: piano, brass, bass and so on) or builds one in the web page. Supported setups: one instrument across 1, 2 or 3 voices, or three separate instruments with one voice each.
+- 2026-12-19: Keyboard sounds come first. The user picks a preset from a drop-down (DX style: piano, brass, bass and so on; a list since the same day, see below) or builds one in the web page. Supported setups: one instrument across 1, 2 or 3 voices, or three separate instruments with one voice each.
 - 2026-12-19: Drum loops on a keyboard button, and tracker support (reuse a FOSS tracker format if one fits), are queued, not in the first build. See docs/plan.md.
 - 2026-12-19: pico-sdk is used directly with CMake, as a submodule. The ESP32 side is ESP-IDF 5.4 through PlatformIO (platform espressif32 6.10.0). Both build with tools already installed.
 - 2026-12-19: Web page goes black, like trackers do, not C64 purple. Tablet is the second screen size after desktop. Phones are an edge case: keep the layout, do not polish it.
 - 2026-12-19: Web page colours: warm charcoal with lit orange controls and dark piano keys (the B2 proof), and black scope panels with a grid and cyan, magenta and yellow voices for every waveform (the C2 proof).
-- 2026-12-19: Nearly everything on the page can be mapped to a MIDI knob, button or aftertouch with Learn, and the mappings are saved per connected keyboard. Spec in docs/plan.md.
+- 2026-12-19: Nearly everything on the page can be mapped to a MIDI knob, button or aftertouch with Learn (map icons since the same day, see below), and the mappings are saved per connected keyboard. Spec in docs/plan.md.
 - 2026-12-19: Web page accents: tape deck keys and counter, drawn SID chip, pixel icons, stripes, READY. prompt, and a cluster of four darkened paint splats top right. No patterned background, the owner found it too busy.
 - 2026-12-19: Key velocity changes loudness and brightness, set per sound. On for piano, bass, guitar and similar, off for classic C64 sounds.
 - 2026-12-19: About 90 to 100 factory sounds, mostly imitating real instruments, in 128 instrument slots.
@@ -95,6 +123,9 @@ Only after these does the full device design get carved out.
 - 2026-12-20: On a unit in a band the own keyboard and the one at the main board each have their own keys, pedal, wheels and pressure. Where the sound has one value for both, the last one moved wins, and a player who leaves puts back only what he moved last.
 - 2026-12-20: A unit knows its main board by its address and not only by the name of its network, so that another network with that name cannot take it.
 - 2026-12-20: Voices of a SID tune can be switched off and the choice is remembered with the tune, so that other units can play those parts.
+- 2026-12-20: They are remembered for each song of a tune, in a file beside it. Silent is a setting of its own that leaves the volume where it is, and what a main board has made silent is heard again a minute after it is gone.
+- 2026-12-20: Several units share one network, so on the network of a main board each answers only to a name of its own, such as quantumsid-12ab.local. Everywhere else quantumsid.local stays.
+- 2026-12-20: The numbers of the settings that a unit offers to a main board never change (host/esp32-web/main/offers.cpp, held by a test).
 - 2026-12-20: The owner adds a second ESP32-S3 as main board and gives full control of it for flashing. It counts as a board of this bench once it has been identified when plugged in.
 - 2026-12-20: An ESP32-P4 with touch display was set aside, the web page covers it. Wanted later: WAV drums, samples, and a DX7 style synth unit with full sound design, AMY (MIT) to be tried first.
 - 2026-12-20: The length of a tune is worked out on the board, by running the tune silently in the background, also for tunes that were there before. The fixed time under Playlist is only for tunes whose length is unknown. The page never shows a length that was not worked out or typed.
@@ -102,10 +133,29 @@ Only after these does the full device design get carved out.
 - 2026-12-20: Limits for that work: 60 s for a song, 15 minutes for a file. What runs into one counts as unknown and is not tried again by itself until `kScanVersion` goes up. It waits while a key is held.
 - 2026-12-20: A song that was being worked out when the board crashed is left out. After two such crashes nothing is worked out until the next normal start, and the list shows no lengths until then. A song that ran out of time or crashed the board can have another try of up to 5 minutes, by saving an empty length for it.
 - 2026-12-20: The Sounds list has one line per sound, with the description on hover, asked for by the owner: the panel took too much of a 1920x1080 screen. The card stands beside the panel, and comes with the arrow keys too. Search and filters take two rows, the kinds are a menu, and the key that closes the panel is in the row of tabs. 16 sounds are in sight at 1920x965 with the keys shown, 2 before.
+- 2026-12-20: The light on the ESP32 boards shows receiving and playing. Its brightness goes from 0 to 100 and is dim (25) from the factory.
+- 2026-12-20: Page tests run in Brave, never Edge. How: under Gates.
+- 2026-12-20: How an instrument gets into the band: power it up, open the Live page of the main board, which scans by itself and has a "Scan now" key, press "Add to the band". No dialog, no password, nothing to set on the instrument. Reason (owner): these devices are only on when they are used as instruments, and a player knows who is in the band. This replaces choosing the band on the instrument's own page as the main way. That stays possible.
+- 2026-12-20: Each instrument has a switch "Always connect this instrument" on its card on the main board, on from the start. On: it comes back by itself after every power-up, in any order. Off: it belongs to the band only until it or the main board is powered off or restarts, then it is free again.
+- 2026-12-20: "Remove from the band" puts an instrument back on Solo with its own hotspot.
+- 2026-12-20: An instrument has to be removed or restarted before another band can claim it. After a power-up it looks for its own main board for 15 s. If that is not there, any main board may add it, and until one does it still returns to its own.
+- 2026-12-20: Little security is wanted for this. Anyone with a main board in range can add an instrument that is free.
+- 2026-12-20: For people who use it a unit is called an instrument, on the pages, in README.md and where docs/band.md explains the idea. The owner did not like "band member". Code, protocol and file names keep unit. Instruments show up by what they are, "SID", "Synth", a second one "SID 2", and can be given a name on the main board's page.
+- 2026-12-20: The order of the band work (owner). First "play this instrument": a keyboard at the main board plays the chosen instrument straight through, with its knob mappings. Second a simple looper for each instrument: record, play back, editing functions, basically one track of the tracker. Third the full tracker: arrangement over all instruments, loading and saving .mid files.
+- 2026-12-20: Proposed, not decided. It was put to the owner, who has not objected: a song is a standard MIDI file, with what MIDI cannot say (which instrument, sound, patterns) inside it as events that other programs skip.
+- 2026-12-20: Each finished step is flashed to the bench boards as soon as it is reviewed, so that the owner can test it while the next one is being built (owner). The conditions under Gates stay as they are.
+- 2026-12-20: Other people building their own instruments is a main point of the project (owner): an ESP32-S3, framework code that a maker or a coding tool can pick up, and a document that is complete on its own. One use is the MIDI bridge, an instrument without a sound that passes the notes on to other MIDI gear, such as a piano in another room. The framework is split out after the current round, with the synth and the MIDI bridge as its first two users, see docs/plan.md.
+- 2026-12-20: The MIDI bridge is USB only (owner): "Anyone that needs midi din adapter can get a midi to usb and hook it up there." No 5-pin socket on our boards.
+- 2026-12-20: The main board takes several MIDI devices at once through a USB hub and works as a MIDI translation mapper (owner). Keys: a keyboard plays one instrument, note for note, the selected one from the start. Everything else (knobs, buttons, wheels, pads) is mapped n to n to targets on any instrument or on the band. Comes after one-click adding and the tune picker. Being designed.
+- 2026-12-20: Mappings get a notation (owner's idea). Proposed in detail: `device:channel:control -> instrument:target`, for example `pads:10:note36 -> drums:note36`. Shown on the page, and a setup can be saved as text.
+- 2026-12-20: The main board gets a list of the tunes on a SID, to choose one from there (owner).
+- 2026-12-20: The MIDI bridge goes both ways (owner). It connects to the band and becomes a device: keyboards and pads on it are an input of the band, gear that receives is an instrument, a digital piano is both. It comes before the USB hub, which is only to be tried at the end.
+- 2026-12-20: The boards get the time of day from the phone or PC that opens the page, and the main board sets all instruments (owner). No internet, no NTP, no RTC. The beat never depends on it.
+- 2026-12-20: The looper page gets look B (owner): the loops of all instruments on the left, the chosen one on the right. After stop and play every loop starts at its own beginning, also one that was started bars later than another.
 
 ## Hardware v0.1 draft board (see hardware/README.md)
 
-Draft only, not the final device. The pin map below is what the test module uses too.
+Draft only, not the final device. The pin map below is what the SID on the bench uses too.
 
 Pin map, RP2350-Zero GPIO:
 - GP0 UART TX (module transmit), GP1 UART RX
@@ -120,7 +170,7 @@ Power:
 - The amp breakout runs from 5V. A 4 ohm speaker at full output pulls roughly 0.7 A from 5V.
 - Qwiic 3V3 goes through solder jumper SJ1, open by default, so the host's 3V3 is not tied to the Zero's regulator.
 
-Test module wiring, jumpers straight between the boards: Zero 5V to amp VIN, GP9 to BCLK, GP10 to LRC, GP11 to DIN. The Zero has one GND pin, so Zero GND and amp GND each go to a ground pin of the ESP32. GAIN and SD open (9 dB, mono). Speaker on the breakout terminal. The wires to the ESP32 are in hardware/test_module/README.md.
+The wires of the SID on the bench are in hardware/test_module/README.md.
 
 The board files are generated: edit `hardware/tools/gen_quantumsid.py`, run it, then run `preview.py` and `sch_preview.py` and look at both PNGs before committing. Never hand-edit the .sch/.brd/.lbr.
 
@@ -137,13 +187,24 @@ The board files are generated: edit `hardware/tools/gen_quantumsid.py`, run it, 
 - Volume in the engine (sample scaling, 180 of 255 after power-up) plus the SID's own $D418 master volume.
 - Host commands over UART, protocol 1 in docs/protocol.md. An I2C slave with the same commands is planned.
 
+## Open questions of the owner
+
+Not decided. Do not settle them in code.
+
+- The main board's hotspot is open and never goes off, so anyone in range can always install firmware on it and could read a saved Wi-Fi password. The one of the SID is on only for setup and when the home Wi-Fi is gone, with the same risk while it is. Allowed for now, the owner may lock it down later (2026-12-19). Suggested: a password on the main board's hotspot before others use the project.
+- The home Wi-Fi password crosses the open network unencrypted when it is typed during setup. This follows from the open network and plain HTTP (noted 2026-12-19).
+- A looping tune plays its intro and one pass, then the next one starts. Some take only 8 s. Suggested: repeat short ones for about a minute.
+- The setup screen for Wi-Fi comes back on every visit without a saved network. Suggested: remember that it was skipped.
+- Does the case of an instrument still get a switch for Solo and Band, now that Add and Remove on the main board do it?
+- What are the goals of the band, in order? The list at the top is for the SID only.
+
 ## Open items and unverified facts
 
+- USB devices at the main board, from reading ESP-IDF 5.4.0, not tested: 8 host channels, a hub takes 2, a MIDI device with both directions 3, so two devices on a hub with the stock driver. Hub support is off in our build today. More devices could go into the ports of the instruments, if those pass on what is played there.
+- The owner's piano takes MIDI over USB, model not known yet. He also has pads to connect.
 - RP2350-Zero 5V pin is USB VBUS: confirmed from Waveshare's schematic 2026-12-19 (genuine board; clones not checked).
 - Flash size: settled for the owner's board, `status` reads 4096 KB, ID 856016 (2026-12-19). Waveshare's schematic shows a W25Q16 (2 MB), so other boards may have less. The firmware stays linked for 2 MB for now. Decide that when sizing the tune storage.
 - Check the clone amp breakout pin order (assumed LRC, BCLK, DIN, GAIN, SD, GND, VIN from the top) and its outline (drawn at Adafruit's 17.8 x 19.4 mm).
-- Firmware installs from the board's open network: allowed for now, the owner may lock it down later. Until then anyone in range can install firmware whenever that network is on, also after the home Wi-Fi drops, and could read the saved Wi-Fi password that way.
-- The home Wi-Fi password crosses that open network unencrypted when it is typed during setup. This follows from the open network and plain HTTP (noted 2026-12-19, the owner has not decided on it yet).
 - Check the RP2350-Zero clone pinout against Waveshare's before ordering boards.
 - Board is not routed yet: autoroute or hand-route in Fusion, then DRC against JLCPCB 2-layer rules.
 - Source Location URL on the silkscreen: suggested, not decided.
@@ -181,9 +242,11 @@ Who does the work:
 Gates:
 - Nothing is committed to main without a review of the diff by someone other than its author. Reviews are timeboxed to 20 minutes or 150K tokens and then report what they have.
 - The exact set is built from a clean worktree before it is committed. A half-landed set compiles fine in the tree that wrote it.
-- The main session may flash the test module's two boards, the RP2350-Zero and the ESP32-S3, without asking each time (owner, 2026-12-19). Only these two, and only committed and reviewed code. Any other hardware needs the owner's OK. Lanes never flash.
+- The main session may flash the test module's two boards, the RP2350-Zero and the ESP32-S3, without asking each time (owner, 2026-12-19). Only these two, and the second ESP32-S3 that the owner added as main board on 2026-12-20, once it has been identified when plugged in. Only committed and reviewed code. Any other hardware needs the owner's OK. Lanes never flash.
 - Before any flash, identify the board by its USB ID, and the ESP32 also by its chip and flash size. The bench PC has other ESP32 boards on it. Never open a port that has not been identified, and do not list those other devices in the repo.
+- Each finished step goes onto the bench boards as soon as it is reviewed (owner, 2026-12-20). Before a flash, look whether a board is being played. Afterwards say what is new and what to try.
 - Builds and PC-side tests run without asking.
+- Page tests run in Brave, never Edge (owner, 2026-12-20): headless, with its own profile in `.claude/scratch/`, against a mock server on the same PC. Close only the browser you started, by its own process, and leave the owner's own windows alone.
 - A new check must be seen to fail against the bug it is for.
 
 Refusals:

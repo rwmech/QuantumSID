@@ -76,6 +76,24 @@ bool key_waits(uint8_t channel, uint8_t note, uint8_t velocity);
 // The volume moves during a demo. Its part has a channel of its own and would not hear of it.
 void demo_volume(int value, modlink::Hurry hurry);
 
+// What a main board is told, see offers.h. In the order of the list on the page: built-in sounds,
+// then saved ones.
+constexpr int kMaxFields = 128;
+struct Now {
+    int sounds;                           // in that list
+    int which[profile::kParts];           // the place in it of the sound of each part
+    uint8_t on;                           // parts, a bit for each
+    int16_t field[profile::kParts][kMaxFields];  // in the order of instrument_fields()
+};
+// False, with nothing in out, if somebody else has the sounds at this moment. Without `wait` it
+// never waits.
+bool look(Now &out, bool wait = false);
+// Left for the sound task, the newest value for each. field: a place in instrument_fields(), or
+// one of these two
+constexpr int kWhich = -1;  // the place of another sound in the list
+constexpr int kOn = -2;
+void control_set(int part, int field, int value);
+
 void lifted(int part);  // midi::lift() has something new for this part
 void control_step(int part, int by);
 void control_preset(int part, int preset);

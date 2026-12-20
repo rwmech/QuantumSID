@@ -177,6 +177,8 @@ namespace {
 constexpr size_t kHereSize = 6 + kNameSize - 1 + kSsidSize - 1;
 constexpr size_t kHelloSize = 21 + kNameSize - 1;
 constexpr size_t kWelcomeSize = 12;
+constexpr size_t kCallSize = kSsidSize - 1;
+constexpr size_t kInviteSize = 8 + kSsidSize - 1;
 constexpr size_t kPingSize = 26;
 constexpr size_t kKeyboardSize = 5 + kKeyboardNameSize - 1;
 constexpr size_t kBeatSize = 16;
@@ -217,7 +219,8 @@ size_t encode(const Hello &in, uint8_t *out) {
   put_u16(out + 15, in.abilities);
   memcpy(out + 17, &in.ip, 4);
   put_text(out + 21, in.name);
-  return kHelloSize;
+  out[kHelloSize] = in.flags;
+  return kHelloSize + 1;
 }
 
 bool decode(const uint8_t *p, size_t len, Hello &out) {
@@ -232,6 +235,7 @@ bool decode(const uint8_t *p, size_t len, Hello &out) {
   out.abilities = get_u16(p + 15);
   memcpy(&out.ip, p + 17, 4);
   get_text(p + 21, out.name);
+  out.flags = len > kHelloSize ? p[kHelloSize] : 0;
   return out.place <= kMaxUnits;
 }
 
@@ -240,7 +244,8 @@ size_t encode(const Welcome &in, uint8_t *out) {
   put_u64(out + 1, in.clock);
   put_u16(out + 9, in.tempo);
   out[11] = in.beats_in_bar;
-  return kWelcomeSize;
+  out[kWelcomeSize] = in.flags;
+  return kWelcomeSize + 1;
 }
 
 bool decode(const uint8_t *p, size_t len, Welcome &out) {
@@ -249,8 +254,39 @@ bool decode(const uint8_t *p, size_t len, Welcome &out) {
   out.clock = get_u64(p + 1);
   out.tempo = get_u16(p + 9);
   out.beats_in_bar = p[11];
+  out.flags = len > kWelcomeSize ? p[kWelcomeSize] : 0;
   return out.place <= kMaxUnits && out.clock < kMaxClock &&
          tempo_is_fine(out.tempo, out.beats_in_bar);
+}
+
+size_t encode(const Call &in, uint8_t *out) {
+  put_text(out, in.ssid);
+  return kCallSize;
+}
+
+bool decode(const uint8_t *p, size_t len, Call &out) {
+  if (len < kCallSize) return false;
+  get_text(p, out.ssid);
+  return is_main_hotspot(out.ssid);
+}
+
+size_t encode(const Invite &in, uint8_t *out) {
+  memcpy(out, in.main, 6);
+  out[6] = in.channel;
+  out[7] = in.flags;
+  put_text(out + 8, in.ssid);
+  return kInviteSize;
+}
+
+bool decode(const uint8_t *p, size_t len, Invite &out) {
+  if (len < kInviteSize) return false;
+  memcpy(out.main, p, 6);
+  out.channel = p[6];
+  out.flags = p[7];
+  get_text(p + 8, out.ssid);
+  const uint8_t any = p[0] | p[1] | p[2] | p[3] | p[4] | p[5];
+  return any != 0 && (p[0] & 1) == 0 && out.channel >= 1 && out.channel <= 14 &&
+         is_main_hotspot(out.ssid);
 }
 
 size_t encode(const Bye &in, uint8_t *out) {

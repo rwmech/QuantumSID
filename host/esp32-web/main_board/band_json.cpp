@@ -72,15 +72,27 @@ bool id_from(const char *s, uint8_t id[6])
     return true;
 }
 
-// What every unit tells about itself. A name that is nothing but odd bytes gets a plain one
-void who(Json &j, const uint8_t id[6], const char *name, size_t size, uint8_t kind, const uint8_t fw[3])
+// The four characters that tell two of a kind apart: those of its own network, or of its id
+std::string mark_of(const uint8_t id[6], const char *name, size_t size)
+{
+    const size_t n = strnlen(name, size);
+    const auto hex = [](char c) { return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F'); };
+    if (n > 5 && name[n - 5] == '-' && std::all_of(name + n - 4, name + n, hex)) {
+        return std::string(name + n - 4, 4);
+    }
+    char all[13];
+    id_text(id, all);
+    return all + 8;
+}
+
+// What every unit tells about itself. called: what it is called here, empty if it was never here
+void who(Json &j, const uint8_t id[6], const char *name, size_t size, const char *called, uint8_t kind, const uint8_t fw[3])
 {
     static const char *const kKinds[] = {"other", "sid", "sampler", "synth"};
     char hex[13], version[12];
     id_text(id, hex);
     snprintf(version, sizeof version, "%u.%u.%u", fw[0], fw[1], fw[2]);
-    const std::string clean = clean_utf8(name, size - 1);
-    j.str("id", hex).str("name", clean.empty() ? "Unit without a name" : clean.c_str());
+    j.str("id", hex).str("name", clean_utf8(called, band::kNameSize - 1)).str("mark", mark_of(id, name, size));
     j.str("kind", word(kKinds, kind, "other")).str("version", version);
 }
 
@@ -88,7 +100,7 @@ void tune(Json &j, const band::TuneState &t)
 {
     static const char *const kPhases[] = {"none", "loading", "playing", "paused", "waiting"};
     j.obj("tune").str("phase", word(kPhases, t.phase, "none")).str("name", clean_utf8(t.name, sizeof t.name - 1));
-    j.num("song", t.song).num("songs", t.songs).num("ms", t.position_ms).num("length", t.length_ms).end_obj();
+    j.num("id", t.id).num("song", t.song).num("songs", t.songs).num("ms", t.position_ms).num("length", t.length_ms).end_obj();
 }
 
 void unit(Json &j, const Conductor::View::Unit &u, uint32_t hotspot, uint32_t mask)
@@ -99,12 +111,14 @@ void unit(Json &j, const Conductor::View::Unit &u, uint32_t hotspot, uint32_t ma
     } kPlayers[] = {{band::PLAYED_RADIO, "here"}, {band::PLAYED_KEYBOARD, "keyboard"}, {band::PLAYED_PAGE, "page"},
                     {band::PLAYED_TUNE, "tune"}, {band::PLAYED_DEMO, "demo"}};
     j.obj().num("place", u.place);
-    who(j, u.id, u.name, sizeof u.name, u.kind, u.fw);
+    who(j, u.id, u.name, sizeof u.name, u.called, u.kind, u.fw);
     char address[16] = "";
-    if (u.ip && hotspot && (u.ip & mask) == (hotspot & mask) && u.ip != hotspot) {
+    if (on_hotspot(u.ip, hotspot, mask)) {
         const uint8_t *b = reinterpret_cast<const uint8_t *>(&u.ip);
         snprintf(address, sizeof address, "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
     }
+    static const char *const kIs[] = {"away", "here", "joining", "late", "elsewhere"};
+    j.str("is", word(kIs, static_cast<unsigned>(u.is), "away")).flag("always", u.always);
     j.flag("here", u.here).str("address", address).num("settings", u.list);
     const auto &volume = u.fixed[band::SET_VOLUME], &mute = u.fixed[band::SET_MUTE];
     if (volume.known) {
@@ -145,10 +159,11 @@ const char *words(Conductor::Result r)
 {
     switch (r) {
     case Conductor::Result::Ok: return nullptr;
-    case Conductor::Result::NoUnit: return "That unit is not there any more";
-    case Conductor::Result::Gone: return "That unit is away";
-    case Conductor::Result::Full: return "The band is full. Forget a unit first";
-    default: return "That unit does not take this";
+    case Conductor::Result::NoUnit: return "That instrument is not there any more";
+    case Conductor::Result::Gone: return "That instrument is away";
+    case Conductor::Result::Full: return "The band is full. Remove an instrument first";
+    case Conductor::Result::Elsewhere: return "That instrument plays in another band. Remove it there, or switch it off and on";
+    default: return "That instrument does not take this";
     }
 }
 
@@ -239,6 +254,22 @@ bool Book::gone(knobs::Knobs &k, int page)
 
 // What the page is told --------------------------------------------------------------------
 
+bool on_hotspot(uint32_t ip, uint32_t hotspot, uint32_t mask)
+{
+    const uint32_t host = ip & ~mask;
+    return hotspot && mask && (ip & mask) == (hotspot & mask) && ip != hotspot && host != 0 && host != ~mask;
+}
+
+uint32_t address_of(const Conductor &c, int place, const char *id, uint32_t hotspot, uint32_t mask)
+{
+    uint8_t who[6];
+    if (!id_from(id, who) || !c.is(place, who)) {
+        return 0;
+    }
+    const uint32_t ip = c.address(place);
+    return on_hotspot(ip, hotspot, mask) ? ip : 0;
+}
+
 void band(Json &j, const char *key, const Conductor::View &v, uint32_t hotspot, uint32_t mask)
 {
     j.obj(key).num("chosen", v.chosen).flag("full", v.full).arr("units");
@@ -250,9 +281,15 @@ void band(Json &j, const char *key, const Conductor::View &v, uint32_t hotspot, 
     j.end_arr().arr("found");
     for (int i = 0; i < v.found_count; i++) {
         const auto &f = v.found[i];
-        j.obj();
-        who(j, f.id, f.name, sizeof f.name, f.kind, f.fw);
+        j.obj().flag("free", f.free);
+        who(j, f.id, f.name, sizeof f.name, f.called, f.kind, f.fw);
         j.end_obj();
+    }
+    j.end_arr().arr("known");
+    for (int i = 0; i < v.known_count; i++) {
+        char hex[13];
+        id_text(v.known[i].id, hex);
+        j.obj().str("id", hex).str("name", clean_utf8(v.known[i].called, band::kNameSize - 1)).end_obj();
     }
     j.end_arr().end_obj();
 }
@@ -352,6 +389,10 @@ const char *change_band(Conductor &c, const cJSON *body, int64_t now)
         c.step(n, now);
         return nullptr;
     }
+    if (is("scan")) {
+        c.scan(now);
+        return nullptr;
+    }
     if (is("add")) {
         uint8_t id[6];
         return id_from(text(body, "id"), id) ? words(c.add(id, now)) : kNonsense;
@@ -368,10 +409,19 @@ const char *change_band(Conductor &c, const cJSON *body, int64_t now)
         return kNonsense;
     }
     if (!c.is(place, id)) {
-        return "Another unit is at that place by now, so nothing was changed";
+        return "Another instrument is at that place by now, so nothing was changed";
     }
-    if (is("forget")) {
-        return words(c.forget(place, now));
+    if (is("remove")) {
+        return words(c.remove(place, now));
+    }
+    if (is("rename")) {
+        return cJSON_IsString(cJSON_GetObjectItemCaseSensitive(body, "name"))
+                   ? words(c.rename(place, clean_utf8(text(body, "name"), band::kNameSize - 1).c_str()))
+                   : kNonsense;
+    }
+    const cJSON *const on = cJSON_GetObjectItemCaseSensitive(body, "on");
+    if (is("always") && cJSON_IsBool(on)) {
+        return words(c.always(place, cJSON_IsTrue(on), now));
     }
     if (is("set") && whole(body, "number", 1, UINT16_MAX, n) && whole(body, "value", 0, band::kFullValue, value)) {
         return words(c.change(place, static_cast<uint16_t>(n), value, now));
@@ -381,6 +431,13 @@ const char *change_band(Conductor &c, const cJSON *body, int64_t now)
     }
     if (is("tune") && strcmp(text(body, "what"), "stop") == 0) {
         return words(c.tune(place, Conductor::TuneAction::Stop, now));
+    }
+    if (is("tune") && strcmp(text(body, "what"), "play") == 0) {
+        const cJSON *const id = cJSON_GetObjectItemCaseSensitive(body, "tune");  // has 32 bits, so it is no int
+        const double d = cJSON_IsNumber(id) ? id->valuedouble : 0;
+        return d >= 1 && d <= UINT32_MAX && d == static_cast<uint32_t>(d) && whole(body, "song", 0, UINT8_MAX, n)
+                   ? words(c.play(place, static_cast<uint32_t>(d), n, now))
+                   : kNonsense;
     }
     return kNonsense;
 }

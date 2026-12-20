@@ -14,6 +14,8 @@ g++ -std=c++17 -O2 -static -Icommon -Iengine -Ithird_party/resid16 tests/*.cpp c
 - The exit code is 0 only if every test passed.
 - Add `-Wall -Wextra -ftrapv -D_GLIBCXX_ASSERTIONS` when you change something. Our own files build without a warning.
 
+The code of the ESP32 boards and of the RP2350 firmware has tests of its own: [host/esp32-web](../host/esp32-web/README.md#tests-on-the-pc), [the main board](../host/esp32-web/main_board/README.md#working-on-it) and [firmware](../firmware/README.md#tests).
+
 What is where:
 
 - `test_common.cpp`: frames, CRCs, field tables, names of presets.

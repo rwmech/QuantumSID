@@ -1,6 +1,6 @@
 # common
 
-Code both ends of the link share: the RP2350 module and any host. Plain C++17, no libraries, no heap, no exceptions, no RTTI. Compile every `.cpp` here into your firmware and add this folder to the include path.
+Code that several boards share. The `qsid_` files are for both ends of the serial link: the RP2350 module of the SID and any host. The `band_` files are for the radio between a main board and its units. Plain C++17, no libraries, no heap, no exceptions, no RTTI. Compile every `.cpp` here into your firmware and add this folder to the include path.
 
 - `qsid_protocol.h`: command, reply, result, state, event and CONFIG numbers, the limits, and encode/decode helpers for INFO, STATUS and MONITOR.
 - `qsid_crc.h`: CRC-16/CCITT-FALSE for frames, CRC-32 for tune files. Both can be continued over several buffers.
@@ -11,7 +11,7 @@ Code both ends of the link share: the RP2350 module and any host. Plain C++17, n
 - `band_pattern.h`: a pattern, at most 1024 notes, knob and wheel values with times in 1/960 of a beat, 1 to 64 bars long, 8 KB. Quantise, transpose, cut, copy and double. The looper and the tracker use the same ones.
 - `band_looper.h`: plays and records patterns. `Part` plays one track and needs only `band_protocol.h` and `band_pattern.h`, so an instrument can use it to play its own loops. `Looper` has 12 tracks of 16 patterns, recording, undo, mute and solo. See below.
 
-The spec is [docs/protocol.md](../docs/protocol.md).
+The spec of the serial link is [docs/protocol.md](../docs/protocol.md).
 
 ## Building an editor from the field table
 

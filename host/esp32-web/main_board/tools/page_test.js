@@ -64,6 +64,7 @@
   const card = (place) => document.querySelector('.unit[data-place="' + place + '"]');
   const linkOf = (place, name) => $$('.links .key', card(place)).find((k) => said(k) === name);
   const within = (place, css) => card(place).querySelector(css);
+  const nameOf = (place) => within(place, '.name').value;
   const said = (node) => node.textContent.replace(/\s+/g, ' ').trim();
   const shown = (node) => !!node && node.getClientRects().length > 0;
   const mark = (map) => marks.get($$('[data-map]').find((b) => b.dataset.map === map));
@@ -156,15 +157,15 @@
   }
 
   async function unitsWork() {
-    await test('a card for each unit', null, () => $('units').children.length === 3 && said(within(1, 'h2')) === 'SID unit' && /^SID, in the band$/.test(said(within(1, '.who-box .quiet'))));
-    await test('who is there', null, () => $('lamp-units').textContent === '2 of 3 units');
-    await test('one that is away cannot be moved', null, () => card(3).classList.contains('away') && $$('input, .mute-key', card(3)).every((n) => n.disabled));
-    await test('who the keyboard plays', null, () => /plays SID unit$/.test($('plays').textContent) && within(1, '.number').getAttribute('aria-pressed') === 'true');
-    await test('each can be forgotten, here or away', null, () => [1, 2, 3].every((place) => shown(linkOf(place, 'Forget'))));
+    await test('a card for each unit', null, () => $('units').children.length === 3 && nameOf(1) === 'SID' && said(within(1, '.who-box .quiet')) === 'SID 0001, in the band');
+    await test('who is there', null, () => $('lamp-units').textContent === '2 of 3 instruments');
+    await test('one that is away cannot be moved', null, () => card(3).classList.contains('away') && $$('.level-box input, .mute-key', card(3)).every((n) => n.disabled) && /lost, looking for it/.test(said(card(3))));
+    await test('who the keyboard plays', null, () => $('plays').textContent === 'You play SID' && within(1, '.number').getAttribute('aria-pressed') === 'true' && said(within(1, '.number')) === '1You play this' && said(within(2, '.number')) === '2Play this');
+    await test('each can be removed, here or away', null, () => [1, 2, 3].every((place) => shown(linkOf(place, 'Remove from the band'))));
     const old = state.band.units[0].settings === 0;
 
     await sends(() => within(2, '.number').click(), ['letgo', 1]);
-    await test('another one is chosen, and the first lets go', null, () => state.band.chosen === 2 && /Drums/.test($('plays').textContent) && card(2).classList.contains('chosen-unit') && !card(1).classList.contains('chosen-unit'));
+    await test('another one is chosen, and the first lets go', null, () => state.band.chosen === 2 && $('plays').textContent === 'You play Drums' && card(2).classList.contains('chosen-unit') && !card(1).classList.contains('chosen-unit'));
     await test('a key goes to it', () => sends(() => keys('90,60,90;80,60,0'), ['midi', 2, 0x90, 60, 90]), () => /You, from here/.test(said(within(2, '.who'))));
     await test('its light comes on', () => keys('90,62,90;80,62,0'), () => within(2, '.notes').classList.contains('on'));
     await test('next goes past the one that is away', () => $('unit-next').click(), () => state.band.chosen === 1);
@@ -183,7 +184,36 @@
     await test('only a SID has voices and a tune', null, () => !shown(within(2, '.tune-box')));
     await test('the tune and its time', null, () => /Harbour Lights.*\d:\d\d \/ 3:23/.test(said(within(1, '.track'))));
     await test('pause', () => sends(() => within(1, '[data-map="tune 1"]').click(), ['tune', 1, 'toggle']), () => state.band.units[0].tune.phase === 'paused' && /^Play/.test(within(1, '[data-map="tune 1"]').getAttribute('aria-label')));
-    await test('stop', () => within(1, '[data-map="tunestop 1"]').click(), () => /No tune plays/.test(said(within(1, '.track'))));
+    const list = () => $$('.tune-list button', card(1));
+    const listed = () => $$('.tune-list b', card(1)).map((b) => b.textContent);
+    const marked = () => $$('.tune-list [aria-current="true"]', card(1)).map(said);
+    const search = (words) => set(within(1, '.unit-tunes input[type="search"]'), words, 'input');
+    await test('a click on the name of the tune opens the list', () => within(1, '.tune-name').click(), () => list().length === 200 && listed()[0] === 'Night Ferry' && /The first 200 of 250/.test(said(card(1))) && shown(list()[0]));
+    await test('the one that plays is marked', null, () => marked().length === 1 && marked()[0].includes('Harbour Lights'));
+    await test('with lengths, and none where it is not known', null, () => /1:01/.test(said(list()[0])) && !/\d:\d\d/.test(said(list()[3])) && /3 songs/.test(said(list()[2])));
+    await test('what a tune is called is text', null, () => listed()[1] === '<i>Not</i> markup' && !card(1).querySelector('.tune-list i'));
+    await test('the search', () => search('SOMEBODY ferry'), () => listed().join() === 'Night Ferry');
+    await test('finds what is not shown', () => search('filler 249'), () => listed().join() === 'Filler 249');
+    await test('and nothing', () => search('nothing like it'), () => !list().length && /No tune matches/.test(said(card(1))));
+    search('');
+    await test('a click plays one', () => sends(() => list()[4].click(), ['play', 1, 5, 0]), () => /Slow Tram/.test(said(within(1, '.track'))) && marked().length === 1 && marked()[0].includes('Slow Tram'));
+    await test('one with a single song has no keys for songs', null, () => !shown(within(1, '.songs')));
+    await test('the next song', () => sends(async () => {
+      list()[2].click();
+      await until(() => shown(within(1, '.songs')));
+      $$('.songs .key', card(1))[1].click();
+    }, ['play', 1, 3, 2]), () => /Song 2 of 3/.test(said(within(1, '.songs'))));
+    await test('not beyond the last', () => $$('.songs .key', card(1))[1].click(), () => /Song 3 of 3/.test(said(within(1, '.songs'))) && $$('.songs .key', card(1))[1].disabled);
+    await test('and back', () => sends(() => $$('.songs .key', card(1))[0].click(), ['play', 1, 3, 2]), () => /Song 2 of 3/.test(said(within(1, '.songs'))));
+    await test('no list without the network, and it says why', () => server('/__address?1,'), () => !list().length && /not on the network of this board yet/.test(said(card(1))));
+    await test('it is there again by itself', () => server('/__address?1,192.168.4.2'), () => list().length === 200);
+    await test('closed again', () => within(1, '.tune-name').click(), () => !shown(within(1, '.tune-list')));
+    await server('/__nolist?1');
+    await test('an instrument that does not answer', () => within(1, '.tune-name').click(), () => !list().length && /does not answer\. Play starts/.test(said(card(1))));
+    await server('/__nolist?0');
+    await test('asked again', () => $$('.unit-tunes .key', card(1)).find((k) => /Load the list/.test(k.textContent)).click(), () => list().length === 200);
+    within(1, '.tune-name').click();
+    await test('stop', () => within(1, '[data-map="tunestop 1"]').click(), () => /Choose a tune/.test(said(within(1, '.track'))));
     await ofUnit(1, 'tune', { what: 'toggle' });
 
     const more = linkOf(1, 'Settings');
@@ -195,27 +225,84 @@
     await test('and fold again', () => more.click(), () => !shown(within(1, '.unit-settings')));
 
     await test('its own page is only for those on the hotspot', () => $$('.links a', card(1))[0].click(), () => /Join the network QuantumBand-1A2B/.test($('toast').textContent) && !$('live-screen').hidden);
-    await test('a unit that goes shows as away', () => fetch('/__here?2,0'), () => card(2).classList.contains('away') && $('lamp-units').textContent === '1 of 3 units');
+    await test('where its knobs are set up', () => { $('toast').textContent = ''; $$('.who-box a', card(1))[0].click(); }, () => /Set up its knobs on its own page/.test(said(card(1))) && /Join the network/.test($('toast').textContent) && !$('live-screen').hidden);
+    await test('from the hotspot it opens them there', null, () => {
+      const link = document.createElement('a');
+      linkTo(link, unitAt(1), KNOB_PAGE, '192.168.4.1');
+      return link.getAttribute('href') === 'http://192.168.4.2/#midi' && link.target === '_blank' && !link.onclick;
+    });
+    await test('a unit that goes shows as away', () => fetch('/__here?2,0'), () => card(2).classList.contains('away') && !shown(within(2, '.who-box a')) && $('lamp-units').textContent === '1 of 3 instruments');
     await test('and what is asked of it is refused', () => ofUnit(2, 'set', { number: 1, value: 1 }), () => /does not take this/.test($('toast').textContent));
     await test('it comes back', () => fetch('/__here?2,1'), () => !card(2).classList.contains('away'));
     await test('everybody is asked to be quiet', async () => { go('#knobs'); await sends(() => $('panic').click(), ['panic']); go('#live'); }, () => !$('live-screen').hidden);
   }
 
+  // By hand, as somebody does it: the field shows what is typed, the board keeps it when it is left
+  const rename = (place, name) => {
+    const field = within(place, '.name');
+    field.focus();
+    set(field, name, 'input');
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  };
+
   async function joining() {
-    const row = () => $('found').children[0];
-    await test('a unit wants to join', null, () => shown($('found-box')) && /Synth unit.*Synth, firmware 0\.2\.0/.test(said(row())));
-    const place = units().length ? 4 : 1;
-    await test('it gets the next free place', () => row().querySelector('button').click(), () => unitAt(place)?.name === 'Synth unit' && !shown($('found-box')));
-    await test('a name from the radio is text, not a page', () => fetch('/__near'), () => /<b>New<\/b> unit/.test($('found').textContent) && !$('found').querySelector('b b'));
-    await test('forget asks first', () => linkOf(place, 'Forget').click(), () => $('ask').open && /Synth unit/.test($('ask').textContent));
-    await test('then it is gone', answer, () => !unitAt(place) && !card(place));
+    const row = () => $('near').children[0];
+    const first = !units().length;
+    const place = first ? 1 : 4;
+    await test('what is free is shown nearby', null, () => shown(row()) && $('near').children.length === 1 && /^Synth ?Synth 00F1, firmware 0\.2\.0/.test(said(row())) && !shown($('near-none')));
+    await test('one press and it is joining', () => row().querySelector('button').click(), () => unitAt(place)?.is === 'joining' && /joining.*takes a few seconds/i.test(said(card(place))) && !$('near').children.length);
+    await test('then it is in the band', null, () => unitAt(place)?.here && /in the band/.test(said(card(place))) && nameOf(place) === 'Synth');
+    if (first) await test('and is the one that is played', () => sends(() => keys('90,60,90;80,60,0'), ['midi', 1, 0x90, 60, 90]), () => $('plays').textContent === 'You play Synth');
+    const always = () => within(place, '.always input');
+    await test('always connected, until somebody says no', async () => {
+      if (!always().checked) throw new Error('it was off');
+      always().click();
+    }, () => unitAt(place).always === false && !always().checked);
+    await test('and back', () => always().click(), () => unitAt(place).always === true && always().checked);
+    await test('a name of its own', () => rename(place, 'Strings'), () => unitAt(place).name === 'Strings' && nameOf(place) === 'Strings' && /Synth 00F1/.test(said(card(place))));
+    await test('not longer than the board can keep', () => rename(place, '\u00e4'.repeat(30)), () => unitAt(place).name === '\u00e4'.repeat(11) && nameOf(place) === '\u00e4'.repeat(11));
+    await test('what is typed stays while messages come', async () => {
+      within(place, '.name').focus();
+      set(within(place, '.name'), 'Half a na', 'input');
+      await wait(2200);
+      if (nameOf(place) !== 'Half a na') throw new Error('it is ' + nameOf(place));
+      within(place, '.name').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await wait(300);
+    }, () => document.activeElement !== within(place, '.name') && nameOf(place) === unitAt(place).name && unitAt(place).name === '\u00e4'.repeat(11));
+    await test('a name is text, not a page', () => rename(place, '<i>x</i>'), () => unitAt(place).name === '<i>x</i>' && !$('plays').querySelector('i') && !card(place).querySelector('.who-box i:not(.notes)'));
+    await test('none is the one of its kind', () => rename(place, ''), () => unitAt(place).name === 'Synth' && nameOf(place) === 'Synth');
+
+    await test('remove asks first', () => linkOf(place, 'Remove from the band').click(), () => $('ask').open && /Remove Synth from the band/.test($('ask').textContent) && /plays on its own/.test($('ask').textContent));
+    await test('then it is nearby again', answer, () => !unitAt(place) && !card(place) && row()?.dataset.id === 'A0B0C00000F1');
+    await fetch('/__deaf?1');
+    await test('one that does not come says so', () => row().querySelector('button').click(), () => unitAt(place)?.is === 'late' && /did not come.*Bring it closer/.test(said(card(place))) && shown(linkOf(place, 'Try again')));
+    await fetch('/__deaf?0');
+    await test('and can be tried again', () => linkOf(place, 'Try again').click(), () => unitAt(place).here && !shown(linkOf(place, 'Try again')));
+    await test('one that another band has', () => fetch('/__is?' + place + ',elsewhere'), () => /plays in another band/.test(said(card(place))) && card(place).classList.contains('away'));
+    await test('is only cleared here', () => linkOf(place, 'Remove from the band').click(), () => /only clears its place/.test($('ask').textContent));
+    await answer();
+    await until(() => !card(place));
+
+    await test('scan now looks', async () => { await fetch('/__free?0'); await until(() => !$('near').children.length); $('scan').click(); }, () => /^Looking/.test($('scan-text').textContent) && $('scan').disabled);
+    await test('the board looks too', async () => { if (await server('/__scans') !== 1) throw new Error('it was not asked'); }, () => true);
+    await test('and says when there is nobody', null, () => /^No instruments found\. Is it/.test($('scan-text').textContent) && !$('scan').disabled);
+    await test('what turns up goes into the list', () => fetch('/__free'), () => $('near').children.length === 1 && !$('scan-text').textContent && /^SID ?SID 01/.test(said(row())));
+
+    await test('one that asks by itself is apart', null, () => shown($('found-box')) && $('found').children.length === 1 && /^Drums ?Drums 00F2/.test(said($('found').children[0])));
+    await test('it is there at once', () => $('found').querySelector('button').click(), () => units().some((u) => u.id === 'A0B0C00000F2' && u.here) && !shown($('found-box')));
+    await test('a name from the radio is text, not a page', () => fetch('/__near'), () => /<b>New<\/b> one/.test($('found').textContent) && !$('found').querySelector('b b'));
+    const extra = units().find((u) => u.id === 'A0B0C00000F2');
+    await act('/api/band', { do: 'remove', place: extra.place, id: extra.id });
+    await until(() => !units().some((u) => u.id === extra.id));
+    await fetch('/__free?0');
+    await until(() => !$('near').children.length);
   }
 
   async function knobs() {
     go('#knobs');
     const listed = () => $$('#knob-list li').map(said);
-    await test('the list says what each one does', null, () => listed().length === 3 && listed().some((l) => /SID unit, Filter cutoff/.test(l)) && listed().some((l) => /Play Drums/.test(l)));
-    await test('and where the others go', null, () => /goes to SID unit/.test($('others-go').textContent));
+    await test('the list says what each one does', null, () => listed().length === 3 && listed().some((l) => /SID, Filter cutoff/.test(l)) && listed().some((l) => /Play Drums/.test(l)));
+    await test('and where the others go', null, () => /goes to SID,/.test($('others-go').textContent) && said($('others-set')).startsWith('Set up the knobs of SID on its own page'));
     await test('incoming messages', () => keys('b0,74,10'), () => /74/.test(said($('monitor').children[0])));
     await test('a knob in the list does not go to the chosen unit', async () => {
       const seen = await sends(() => keys('b0,20,127'), ['set', 1, 16, 2047]);
@@ -245,7 +332,7 @@
     await test('the tempo starts with 60 to 180', () => learns('tempo', 'b0,22,10'), () => $('f-mapper-low').value === '60' && $('f-mapper-high').value === '180');
     closeMapper();
     await test('and the knob moves it', () => keys('b0,22,127'), () => state.clock.tempo === 18000);
-    await test('next unit on a pad', async () => { await learns('nextunit', '99,41,90;89,41,0'); closeMapper(); await keys('99,41,90;89,41,0'); }, () => state.band.chosen === 2);
+    await test('next instrument on a pad', async () => { await learns('nextunit', '99,41,90;89,41,0'); closeMapper(); await keys('99,41,90;89,41,0'); }, () => state.band.chosen === 2);
     await act('/api/band', { do: 'choose', place: 1 });
     await test('a press is not asked for an end', () => mark('nextunit').click(), () => !dialog().hidden && !$('f-mapper-high'));
     await test('removed from the dialog', () => inDialog('Remove').click(), () => dialog().hidden && badge('nextunit') === '');
@@ -272,14 +359,14 @@
     await test('no search for networks while a unit plays', async () => {
       await until(() => unitAt(1).tune.phase === 'playing');
       $('wifi-scan').click();
-    }, () => /A unit is playing/.test($('toast').textContent) && !state.wifi.scanning && !$('networks').children.length);
+    }, () => /An instrument is playing/.test($('toast').textContent) && !state.wifi.scanning && !$('networks').children.length);
     await ofUnit(1, 'tune', { what: 'toggle' });
     await wait(5200);
     await test('a search that is called off says why', async () => {
       $('wifi-scan').click();
       await until(() => state.wifi.scanning);
       await keys('90,60,90;80,60,0');
-    }, () => !state.wifi.scanning && shown($('wifi-problem')) && /because a unit started playing/.test($('wifi-problem').textContent) && !$('networks').children.length);
+    }, () => !state.wifi.scanning && shown($('wifi-problem')) && /because an instrument started playing/.test($('wifi-problem').textContent) && !$('networks').children.length);
     await wait(5200);
     await test('networks, searched for', async () => { $('wifi-scan').click(); await wait(2500); }, () => /Neighbour/.test($('networks').textContent) && !shown($('wifi-problem')));
     await test('joining fails with a reason', async () => {
@@ -289,14 +376,14 @@
       await until(() => state.wifi.joining);
     }, () => /refused the password/.test($('wifi-problem').textContent));
     await test('a home network that is away: why the board waits, and a key', () => fetch('/__away'), () => shown($('fallback'))
-      && /cannot reach Example network\. It does not try again by itself while units are in the band, because/.test($('fallback').textContent) && shown($('wifi-again')) && said($('wifi-again')) === 'Try Example network now');
-    await test('not while a unit plays', async () => { await keys('90,60,90;80,60,0'); $('toast').textContent = ''; $('wifi-again').click(); }, () => /A unit is playing/.test($('toast').textContent) && !state.wifi.joining);
+      && /cannot reach Example network\. It does not try again by itself while instruments are in the band, because/.test($('fallback').textContent) && shown($('wifi-again')) && said($('wifi-again')) === 'Try Example network now');
+    await test('not while a unit plays', async () => { await keys('90,60,90;80,60,0'); $('toast').textContent = ''; $('wifi-again').click(); }, () => /An instrument is playing/.test($('toast').textContent) && !state.wifi.joining);
     await wait(5200);
     await test('else it tries now', () => $('wifi-again').click(), () => state.wifi.joined && !shown($('wifi-again')) && !shown($('fallback')));
     await test('firmware for a unit is refused by name', async () => {
       installUpdate(new File([new Uint8Array([0xe9, 1, 2, 3])], 'firmware.bin'));
       await answer();
-    }, () => /firmware for the SID unit/.test($('update-text').textContent));
+    }, () => /firmware for the SID\. This/.test($('update-text').textContent));
     await test('nothing is sent that did not come from a page', async () => {
       const r = await fetch('/api/band', { method: 'POST', body: '{"do":"panic"}' });
       if (r.status !== 403) throw new Error('answered ' + r.status);
@@ -324,7 +411,7 @@
       if (shown(within(1, '.unit-settings'))) throw new Error('unfolded by itself');
       linkOf(1, 'Settings').click();
     }, () => /Detune/.test(said(within(1, '.unit-settings'))) && $$('.setting-list > *', card(1)).length === 1);
-    await test('a change meant for the first one is refused', () => act('/api/band', { do: 'set', place: 1, id, number: 16, value: 1 }), () => /Another unit/.test($('toast').textContent) && $('set-1-16').value === '7');
+    await test('a change meant for the first one is refused', () => act('/api/band', { do: 'set', place: 1, id, number: 16, value: 1 }), () => /Another instrument/.test($('toast').textContent) && $('set-1-16').value === '7');
     await test('a knob of the first one does not move it', async () => {
       await log();
       await keys('b0,20,0');
@@ -332,7 +419,8 @@
     }, () => $('set-1-16').value === '7' && badge('setting 1 16') === '');
     await test('nor is one learned for the first one', () => act('/api/midi', { do: 'learn', page: me, target: 'setting', unit: id, sound: 16, name: 'Filter cutoff' }), () => /not there any more/.test($('toast').textContent) && !state.midi.learning);
     go('#knobs');
-    await test('the list says that it is not in the band', null, () => $$('#knob-list li').map(said).some((l) => /Unit 0001, not in the band, Filter cutoff/.test(l)));
+    await test('the list says that it is not in the band', null, () => $$('#knob-list li').map(said).some((l) => /Instrument 0001, not in the band, Filter cutoff/.test(l)));
+    await test('by its name, if it only waits outside', () => fetch('/__known?' + id), () => $$('#knob-list li').map(said).some((l) => /Old friend, not in the band, Filter cutoff/.test(l)));
     go('#live');
     await test('one for it is not', () => sends(() => set($('set-1-16'), '30', 'input'), ['set', 1, 16, 30]), () => /30/.test(said($('set-1-16').closest('.field'))));
     await test('the first one comes back at another place, and its knob works', async () => {
@@ -349,14 +437,14 @@
       await test('it speaks of the main board', null, () => /QuantumBand/.test($('setup').textContent) && !/QuantumSID|tune|the player/i.test(said($('setup'))));
       await test('nothing looks for networks by itself', () => wait(2500), () => !state.wifi.scanning && !$('networks').children.length && shown($('wifi-scan')) && /Press Look for networks/.test($('setup').textContent));
       await test('and no light in between', null, () => !shown($('light')));
-      await test('a press does, but not while a unit plays', async () => { $('wifi-scan').click(); await wait(300); }, () => /A unit is playing/.test($('toast').textContent));
+      await test('a press does, but not while a unit plays', async () => { $('wifi-scan').click(); await wait(300); }, () => /An instrument is playing/.test($('toast').textContent));
       await test('the setup is not wider than the window', null, () => document.documentElement.scrollWidth <= innerWidth);
       await test('it can be left', () => $('setup-leave').click(), () => !document.body.dataset.setup && shown($('live-screen')));
     }
     const none = !units().length;
     if (none) {
-      await test('an empty band says what to do', null, () => shown($('no-units')) === !state.band.found.length && $('no-units').textContent.includes('In a band') && $('no-units').textContent.includes(state.wifi.hotspotName) && shown($('found-box')) === !!state.band.found.length && $('unit-next').disabled);
-      await test('and the lamp says so', null, () => $('lamp-units').textContent === 'No units');
+      await test('an empty band says what to do', null, () => shown($('near-box')) && shown($('near-none')) === !state.band.found.length && /Switch an instrument on/.test($('near-none').textContent) && shown($('found-box')) === !!state.band.found.length && $('unit-next').disabled);
+      await test('and the lamp says so', null, () => $('lamp-units').textContent === 'No instruments' && $('plays').textContent === 'Nobody is in the band yet');
     }
     await everywhere();
     if (!plugged()) {

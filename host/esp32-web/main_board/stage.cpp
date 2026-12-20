@@ -25,6 +25,7 @@
 #include "conductor.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_mac.h"
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
@@ -48,6 +49,7 @@ constexpr uint32_t kTickMs = 10;
 constexpr int64_t kQuietUs = 2000000;  // a change is stored once there was no other for this long
 constexpr int64_t kGlowUs = 220000;    // how long a note is seen on the light
 constexpr uint32_t kKnobsMagic = 0x32424e4b;  // another one when Knob changes
+constexpr uint32_t kBeforeMagic = 0x31424e4b;  // KnobBefore
 
 Lock g_lock;
 QueueHandle_t g_monitor = nullptr;
@@ -258,7 +260,8 @@ uint32_t g_seen = 0;         // and as of the last look
 uint32_t g_serial_seen = 0;  // of the knobs
 int64_t g_changed_at = 0;
 
-void place_key(int place, char (&key)[8]) { snprintf(key, sizeof key, "knobs%d", place); }
+// "knobs0" to "knobs7" are from older firmware and stay for it
+void place_key(int place, char (&key)[8]) { snprintf(key, sizeof key, "map%d", place); }
 
 bool store(const char *key, const void *data, size_t len)
 {
@@ -292,6 +295,7 @@ bool fetch(const char *key, void *to, size_t least, size_t len)
 void save_band()
 {
     static Conductor::Kept kept;
+    static Conductor::More more;
     uint32_t as_of;
     {
         Guard g(g_lock);
@@ -299,10 +303,9 @@ void save_band()
         if (as_of == g_kept) {
             return;
         }
-        kept = {};
-        g_band->keep(kept);
+        g_band->keep(kept, more);
     }
-    if (store("kept", &kept, sizeof kept)) {
+    if (store("kept", &kept, sizeof kept) && store("more", &more, sizeof more)) {
         g_kept = as_of;
     }
 }
@@ -339,6 +342,45 @@ void save_knobs()
         Guard g(g_lock);
         g_book.dirty = true;
     }
+}
+
+// Those that older firmware has stored, once. The places are still the ones they were made for
+void take_over_knobs(const Conductor::Kept &kept)
+{
+    struct Before {
+        uint32_t magic, id;
+        char name[band::kKeyboardNameSize];
+        uint32_t count;
+        knobs::KnobBefore knob[knobs::kMaxKnobs];
+    };
+    static_assert(offsetof(Before, knob) == offsetof(Stored, knob), "only the knobs have changed");
+    Stored &s = *workroom();
+    Before *b = nullptr;
+    uint8_t id[Conductor::kPlaces][6];
+    for (int i = 0; i < Conductor::kPlaces; i++) {
+        memcpy(id[i], kept.unit[i].id, sizeof id[i]);
+    }
+    for (int i = 0; i < Shelf::kPlaces; i++) {
+        char key[8], old[8];
+        place_key(i, key);
+        snprintf(old, sizeof old, "knobs%d", i);
+        if (fetch(key, &s, offsetof(Stored, knob), sizeof s)) {
+            continue;
+        }
+        b = b ? b : static_cast<Before *>(heap_caps_malloc(sizeof *b, MALLOC_CAP_SPIRAM));
+        if (!b || !fetch(old, b, offsetof(Before, knob), sizeof *b) || b->magic != kBeforeMagic ||
+            b->count > static_cast<uint32_t>(knobs::kMaxKnobs)) {
+            continue;
+        }
+        s.magic = kKnobsMagic;
+        s.id = b->id;
+        memcpy(s.name, b->name, sizeof s.name);
+        s.count = static_cast<uint32_t>(knobs::from_before(b->knob, static_cast<int>(b->count), id, Conductor::kPlaces, s.knob));
+        if (store(key, &s, offsetof(Stored, knob) + s.count * sizeof s.knob[0])) {
+            ESP_LOGI(TAG, "%u of %u knobs taken over", unsigned(s.count), unsigned(b->count));
+        }
+    }
+    heap_caps_free(b);
 }
 
 // The knobs of that keyboard, none if it was never here
@@ -419,15 +461,24 @@ void start()
         store("id", &g_id, sizeof g_id);
     }
     const std::string name = wifi::hotspot_name();
-    g_band->begin(g_id, fresh_number(), name.c_str(), name.c_str(), 0);  // the channel follows before the first HERE
+    uint8_t address[6];
+    ESP_ERROR_CHECK(esp_read_mac(address, ESP_MAC_WIFI_SOFTAP));
+    g_band->begin(g_id, fresh_number(), address, name.c_str(), name.c_str(), 0);  // the channel follows before the first HERE
     static Conductor::Kept kept;
+    static Conductor::More more;
     if (fetch("kept", &kept, sizeof kept, sizeof kept)) {
-        g_band->restore(kept);
+        if (!fetch("more", &more, sizeof more, sizeof more)) {
+            more = {};
+        }
+        g_band->restore(kept, more);
+    } else {
+        kept = {};
     }
     g_kept = g_seen = g_band->changes();
     if (!fetch("shelf", &g_shelf, sizeof g_shelf, sizeof g_shelf) || !g_shelf.good()) {
         g_shelf = Shelf();
     }
+    take_over_knobs(kept);
     if (g_shelf.newest()) {  // to look at and change on the page until a keyboard is plugged in
         load_knobs(g_shelf.newest());
         memcpy(g_knobs_name, workroom()->name, sizeof g_knobs_name);
@@ -520,6 +571,13 @@ bool unit_json(Json &j, int place)
     }
     band_json::settings(j, id, g_copy->row, count, list);
     return true;
+}
+
+uint32_t address_of(int place, const char *id)
+{
+    const wifi::Address a = wifi::hotspot_address();
+    Guard g(g_lock);
+    return band_json::address_of(*g_band, place, id, a.ip, a.mask);
 }
 
 void radio_json(Json &j)

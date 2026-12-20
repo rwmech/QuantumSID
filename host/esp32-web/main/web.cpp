@@ -33,6 +33,7 @@
 #include "esp_ota_ops.h"
 #include "esp_timer.h"
 #include "lwip/sockets.h"
+#include "kept_room.h"
 #include "midi.h"
 #include "portal.h"
 #include "settings.h"
@@ -45,6 +46,7 @@
 
 // The main board of the band has the same server with other things to ask for, see main_board/
 #ifdef QSID_MAIN_BOARD
+#include "errand.h"
 #include "stage.h"
 #else
 #include "lengths.h"
@@ -170,7 +172,10 @@ std::string header(httpd_req_t *req, const char *name)
     return v;
 }
 
-bool known_host(const std::string &host) { return portal::host_ok(host, wifi::kHostName); }
+bool known_host(const std::string &host)
+{
+    return portal::host_ok(host, wifi::kHostName) || portal::host_ok(host, wifi::own_name());
+}
 
 // True if the request came in on this board's address on the hotspot
 bool on_hotspot(httpd_req_t *req)
@@ -626,7 +631,11 @@ esp_err_t on_live(httpd_req_t *req)
     if (f.len == 0) {
         return ESP_OK;
     }
-    static uint8_t data[kMaxMessage];
+    static KeptRoom room;  // one task, and one message at a time
+    uint8_t *const data = room.get(kMaxMessage);
+    if (!data) {
+        return ESP_ERR_NO_MEM;  // ends this connection. The page opens the next one, and that asks again
+    }
     f.payload = data;
     if (httpd_ws_recv_frame(req, &f, f.len) != ESP_OK) {
         return ESP_FAIL;
@@ -993,7 +1002,7 @@ const char *change_wifi(const cJSON *body)
     const std::string what = text(body, "do");
 #ifdef QSID_MAIN_BOARD
     if ((what == "scan" || what == "join" || what == "again") && stage::playing()) {
-        return "A unit is playing, and this would take the radio away from it for a few seconds. Stop it first";
+        return "An instrument is playing, and this would take the radio away from it for a few seconds. Stop it first";
     }
 #endif
     if (what == "scan") {
@@ -1040,7 +1049,7 @@ const char *check_image(const uint8_t *data, size_t len)
     // The name of the project in CMakeLists.txt
 #ifdef QSID_MAIN_BOARD
     if (strncmp(desc.project_name, "quantumsid-web", sizeof desc.project_name) == 0) {
-        return "This is firmware for the SID unit. This board is the main board";
+        return "This is firmware for the SID. This board is the main board";
     }
 #else
     if (strncmp(desc.project_name, "quantumsid-main", sizeof desc.project_name) == 0) {
@@ -1139,6 +1148,8 @@ const Route kRoutes[] = {
     {"/api/wifi", HTTP_POST, nullptr, change_wifi},
 #ifdef QSID_MAIN_BOARD
     {"/api/unit", HTTP_GET, get_unit, nullptr},
+    {"/api/unit/tunes", HTTP_GET, get_tunes, nullptr},
+    {"/api/unit/lengths", HTTP_GET, get_lengths, nullptr},
     {"/api/band", HTTP_POST, nullptr, change_band},
     {"/api/clock", HTTP_POST, nullptr, change_clock},
 #else
