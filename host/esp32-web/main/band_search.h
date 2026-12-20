@@ -96,6 +96,12 @@ public:
         }
         std::stable_sort(list_, list_ + count_, [](const Found &a, const Found &b) { return a.rssi > b.rssi; });
     }
+    // The unit is in its band again
+    void home()
+    {
+        listen_ = 0;
+        count_ = 0;
+    }
     bool scans() const { return scans_; }
 
 private:

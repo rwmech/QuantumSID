@@ -149,6 +149,25 @@ TEST(the_main_board_restarts_right_after_add)
     }
 }
 
+// The power went off before that, or somebody played. The unit has stored it, and waits
+TEST(a_main_board_that_has_forgotten_a_unit_gets_it_back_with_one_press)
+{
+    Both b;
+    b.unpack(b.unit);
+    CHECK(b.until(5000, [&] { return b.finds(*b.main, b.unit); }) >= 0);
+    Conductor::Kept kept;
+    Conductor::More more;
+    b.main->keep(kept, more);
+    CHECK(b.main->add(b.unit.id, b.now) == Result::Ok);
+    CHECK(b.until(5000, [&] { return b.here(); }) >= 0);
+    b.pass(kStored);
+    b.main_starts(79, &kept, more);
+    CHECK(b.until(5000, [&] { return b.main->add(b.unit.id, b.now) == Result::Ok; }) >= 0);
+    CHECK(b.until(2000, [&] { return b.here() && b.unit.in(b.now); }) >= 0);
+    b.pass(500);
+    CHECK(sounds(b));
+}
+
 TEST(two_main_boards_want_the_same_unit)
 {
     for (const int later : {0, 1, 5, 2000}) {

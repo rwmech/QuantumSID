@@ -506,6 +506,9 @@ void look_for_bands()
                      !g_start_scan && (!g_scanning || g_look.scans()) &&
                      (net == BandNet::State::Off || net == BandNet::State::Alone) &&
                      esp_wifi_ap_get_sta_list(&devices) == ESP_OK && devices.num == 0;
+    if (net == BandNet::State::Joined) {
+        g_look.home();  // or the hotspot would come back on the channel it was listening on
+    }
     const BandSearch::Out out = g_look.step(esp_timer_get_time(), may, g_band.called);
     if (out.stop) {
         esp_wifi_scan_stop();
@@ -521,8 +524,10 @@ void look_for_bands()
     }
     if (out.listen != g_listen) {
         g_listen = out.listen;
-        ESP_LOGI(TAG, "listening for a main board on %s %d", g_listen ? "channel" : "the usual channel", g_listen);
-        set_up_hotspot();
+        if (g_hotspot) {  // otherwise it gets this when it starts
+            ESP_LOGI(TAG, "listening for a main board on %s %d", g_listen ? "channel" : "the usual channel", g_listen);
+            set_up_hotspot();
+        }
     }
 }
 

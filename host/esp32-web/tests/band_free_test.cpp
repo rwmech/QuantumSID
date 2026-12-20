@@ -263,7 +263,10 @@ struct Board : Node, BandUnit::Host {
     }
     Stage &stage;
     BandHome stored = {};  // flash
-    bool setting = false;
+    bool setting = false, stored_setting = false;  // Solo or Band, now and in flash
+    int64_t unsaved = 0;                           // it is written after 2 s, as every setting is
+    bool plays = false;                            // somebody does
+    BandKeep keep;
     int writes = 0;
 
     BandLife life;
@@ -290,11 +293,26 @@ struct Board : Node, BandUnit::Host {
         save = false;
         set_to = -1;
         life = BandLife(BandUnit::good(stored) ? stored : BandHome{});
+        setting = stored_setting;
+        unsaved = 0;
+        keep = {};
         if (!life.begin()) {
-            save = true;
             setting = false;
+            store();
         }
         wanted = setting && life.home().set();
+    }
+    void store()
+    {
+        stored_setting = setting;
+        stored = life.home();
+        unsaved = 0;
+        writes++;
+    }
+    void choose(bool band)  // on its page
+    {
+        setting = band;
+        unsaved = stage.now;
     }
     void restart(int off_ms = 100)
     {
@@ -349,13 +367,19 @@ struct Board : Node, BandUnit::Host {
         if (stage.now - housekeeping >= 200 * kMs) {
             housekeeping = stage.now;
             if (set_to >= 0) {
-                setting = set_to;
+                choose(set_to);
                 set_to = -1;
             }
             if (save) {
                 save = false;
-                stored = life.home();
-                writes++;
+                keep.want(stage.now);
+            }
+            if (keep.due(stage.now, !plays)) {
+                store();
+            }
+            if (unsaved && stage.now - unsaved >= 2000 * kMs) {
+                stored_setting = setting;
+                unsaved = 0;
             }
             wanted = setting && life.home().set();
             if (!wanted && !unit->on()) {
@@ -802,7 +826,7 @@ TEST(a_unit_on_solo_is_not_taken_back_by_itself)
     Board u(s, 1);
     CHECK(join(s, a, u));
     s.run(3000);
-    u.setting = false;  // on its page
+    u.choose(false);
     s.run(1000);
     CHECK(u.solo() && a.members.count(u.me));
     s.run(30000);
@@ -811,7 +835,7 @@ TEST(a_unit_on_solo_is_not_taken_back_by_itself)
     s.run(30000);
     CHECK(u.solo());
     // One press on the main board's page, or back to Band on its own
-    u.setting = true;
+    u.choose(true);
     s.run(2000);
     CHECK(u.in(a));
 }
@@ -852,6 +876,130 @@ TEST(a_unit_can_be_in_a_band_only_for_now)
     CHECK(u.solo() && !u.life.removed());
     s.run(5000);
     CHECK(a.found.count(u.me) && a.waiting.empty());
+}
+
+TEST(the_power_may_go_off_at_any_moment)
+{
+    for (const int ms : {250, 400, 700, 1000, 1500, 2000, 2500, 4000}) {
+        {  // after it was added
+            Stage s;
+            Band a(s, 1);
+            Board u(s, 1);
+            CHECK(join(s, a, u));
+            s.run(ms);
+            CHECK(u.stored_setting && u.stored.is(raw(a.me), a.number));
+            u.restart();
+            s.run(2000);
+            CHECK(u.in(a));
+        }
+        {  // after it was taken out
+            Stage s;
+            Band a(s, 1);
+            Board u(s, 1);
+            CHECK(join(s, a, u));
+            s.run(5000);
+            a.remove(u.me);
+            s.run(600);
+            CHECK(u.solo());
+            s.run(ms);
+            u.restart();
+            CHECK(u.solo());
+            s.run(30000);
+            CHECK(u.solo());
+        }
+        {  // twice, when it was only for now
+            Stage s;
+            Band a(s, 1);
+            Board u(s, 1);
+            CHECK(join(s, a, u, false));
+            s.run(5000);
+            u.restart();
+            s.run(ms - 250);
+            u.restart();
+            CHECK(u.solo());
+        }
+    }
+}
+
+TEST(nothing_is_written_while_somebody_plays)
+{
+    Stage s;
+    Band a(s, 1);
+    Board u(s, 1);
+    u.plays = true;
+    CHECK(join(s, a, u));
+    s.run(500);
+    CHECK(u.writes == 0 && !u.stored_setting);
+    u.plays = false;
+    s.run(250);
+    CHECK(u.stored_setting && u.stored.is(raw(a.me), a.number));
+    // Not longer than any other setting waits, and both at the same time
+    s.run(5000);
+    u.plays = true;
+    const int writes = u.writes;
+    a.remove(u.me);
+    s.run(1500);
+    CHECK(u.solo() && u.writes == writes && u.stored_setting && u.stored.place != 0);
+    s.run(1500);
+    CHECK(u.writes == writes + 1 && !u.stored_setting && u.stored.place == 0);
+}
+
+TEST(a_unit_that_its_main_board_has_forgotten_is_free)
+{
+    Stage s;
+    Band a(s, 1), b(s, 2);
+    Board u(s, 1);
+    CHECK(join(s, a, u));
+    s.run(5000);
+    a.members.clear();  // its power went off before it had stored this unit
+    a.restart();
+    s.log.clear();
+    s.run(13000);
+    CHECK(u.state() == BandUnit::State::Waiting && !b.found.count(u.me));
+    a.found.clear();
+    s.run(9000);
+    CHECK(b.found.count(u.me) && b.found[u.me] == 0);
+    // That one knows it already, and is not told a second time
+    CHECK(a.waiting.count(u.me) && std::none_of(s.log.begin(), s.log.end(), [&](const Stage::Packet &p) {
+        band::Frame f;
+        return p.from == u.me && p.to == a.me && p.data[3] == band::MSG_HELLO &&
+               band::decode_frame(raw(p.data), p.data.size(), f) == band::Bad::Nothing && f.band == band::kNoBand;
+    }));
+    // The first one can still let it in, and then it is not free
+    a.members[u.me] = {5, true};
+    s.run(2000);
+    b.found.clear();
+    s.run(20000);
+    CHECK(u.in(a) && !b.found.count(u.me));
+    // Or the other one takes it
+    a.members.clear();
+    a.restart();
+    CHECK(join(s, b, u));
+    s.run(30000);
+    CHECK(u.in(b));
+}
+
+TEST(a_unit_remembers_its_place_for_the_same_band_only)
+{
+    BandHome h = {};
+    h.magic = BandHome::kMagic;
+    h.band = 5;
+    h.main[0] = 2;
+    h.place = 4;
+    strcpy(h.ssid, "QuantumBand-0001");
+    strcpy(h.name, "A band");
+    CHECK(h.is(h.main, 5) && !h.is(h.main, 6));
+    BandHome again = h;
+    again.place = 0;
+    again.name[0] = 0;
+    BandLife life(h);
+    life.invited(again);
+    CHECK(life.home().place == 4 && strcmp(life.home().name, "A band") == 0 && life.former().place == 0);
+    // Its main board has forgotten everything, so this is another band on the same board
+    again.band = 6;
+    life.invited(again);
+    CHECK(life.home().place == 0 && life.home().band == 6);
+    CHECK(life.former().is(h.main, 5));
 }
 
 TEST(always_connect_can_be_changed_while_it_plays)
@@ -978,6 +1126,46 @@ TEST(a_free_unit_looks_on_other_channels)
     minutes(3);
     const int later = minutes(10);
     CHECK(later >= 4 && later <= 6);
+}
+
+TEST(a_scan_may_find_any_number_of_main_boards)
+{
+    BandSearch look;
+    int64_t now = 0;
+    while (!look.step(now += 200000, true, 0).scan) {
+    }
+    BandSearch::Found all[13];
+    for (uint8_t i = 0; i < 13; i++) {
+        all[i] = {static_cast<uint8_t>(i + 1), static_cast<int8_t>(-50 - i)};
+    }
+    look.found(all, 13, 6);
+    int seen = 0, last = 0;
+    for (int i = 0; i < 70 * 5; i++) {
+        const BandSearch::Out out = look.step(now += 200000, true, 0);
+        if (out.scan) {
+            break;
+        }
+        seen += out.listen && out.listen != last;
+        last = out.listen;
+        CHECK(out.listen <= 4);  // the strongest ones
+    }
+    CHECK_EQ(seen, BandSearch::kMost);
+}
+
+TEST(the_hotspot_is_not_left_on_a_channel_where_it_listened)
+{
+    BandSearch look;
+    int64_t now = 0;
+    while (!look.step(now += 200000, true, 0).scan) {
+    }
+    const BandSearch::Found one[] = {{11, -60}};
+    look.found(one, 1, 6);
+    CHECK_EQ(look.step(now += 200000, true, 0).listen, 11);
+    // Its own main board is there
+    look.home();
+    for (int i = 0; i < 100; i++) {
+        CHECK_EQ(look.step(now += 200000, false, 0).listen, 0);
+    }
 }
 
 TEST(a_stopped_scan_is_stopped_once)

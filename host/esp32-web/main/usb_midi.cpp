@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <algorithm>
 #include <atomic>
 
 #include "app.h"
@@ -40,6 +41,7 @@ constexpr int kTransfers = 2;         // one is always waiting while the other i
 constexpr int kMaxFails = 6;          // failures in a row before the port is restarted
 constexpr int kMaxRestarts = 3;       // port restarts in a row before giving up
 constexpr int kControlTimeoutMs = 500;
+constexpr int kLookMs = 10;           // before the port is switched off
 
 struct Target {
     uint8_t interface;
@@ -174,7 +176,7 @@ void on_transfer(usb_transfer_t *t)
     const int64_t t0 = esp_timer_get_time();
     g_in_flight--;
     if (t->status == USB_TRANSFER_STATUS_COMPLETED) {
-        parse_packets(t->data_buffer, t->actual_num_bytes, t0);
+        parse_packets(t->data_buffer, std::min(t->actual_num_bytes, t->num_bytes), t0);
         g_fails = 0;
         g_restarts = 0;
         if (g_phase == Phase::Streaming && !g_gone) {
@@ -272,13 +274,24 @@ void end_stream()
     }
 }
 
+// Switching off a port whose plug was just pulled ends in an abort() inside ESP-IDF 5.4 (hub.c,
+// root_port_recycle). The library cannot see the plug while this task runs, which has the higher
+// priority. So let it work first, and look. Nothing that takes time may come between the look and
+// the switch, not even a line in the log.
 void restart_port()
 {
-    ESP_LOGW(TAG, "restarting the USB port");
     midi::release(midi::kKeyboard);
+    const int64_t end = now_ms() + kLookMs;
+    while (!g_gone && now_ms() < end) {
+        usb_host_client_handle_events(g_client, pdMS_TO_TICKS(kLookMs / 2));
+    }
+    if (g_gone) {
+        return;  // client_task() closes it
+    }
     usb_host_lib_set_root_port_power(false);
     g_phase = Phase::PortOff;
     g_until = now_ms() + 300;
+    ESP_LOGW(TAG, "restarting the USB port");
 }
 
 void give_up_or_restart()
