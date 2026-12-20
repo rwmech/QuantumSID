@@ -250,13 +250,15 @@ void handle(const Message &m)
 // A message was dropped, or may have been. If it was a key up, its key down may still wait in the
 // queue, so what waits goes first, without the keys in it, and then everything is let go. Keys
 // pressed in this moment are lost, none is left hanging. The same goes for the pedal and the bend.
+// A load test that waits is dropped too: it ends in here, so a row of them would fill the stack.
 void catch_up()
 {
     const bool released = g_lost_release.exchange(false);
     Message m;
     for (int waiting = uxQueueMessagesWaiting(g_queue); waiting > 0; waiting--) {
         if (xQueueReceive(g_queue, &m, 0) != pdTRUE) break;
-        if (m.what != What::Note || !m.b) handle(m);
+        if (m.what == What::Test || (m.what == What::Note && m.b)) continue;
+        handle(m);
     }
     engine::bend(0);
     engine::all_off();

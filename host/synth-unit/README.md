@@ -110,7 +110,7 @@ Found on the way:
 
     python host/synth-unit/tests/run.py OUTPUT [--upstream] [--bugs] [--levels]
 
-Needs gcc and g++. It plays the demo of every sound into `OUTPUT/wav` with the engine of the firmware, and then checks every key from 24 to 96 for silence and clipping, the pitch from 36 to 84, the pedal, 8 voices at full velocity, that all notes end, that stop stops, and that a sound change keeps the controllers. The player task in `synth.cpp` runs with a stand-in for the engine and for ESP-IDF (`tests/stub/`): lost messages, load test, demos, stop, overload. The console parser gets right lines, wrong ones and 300000 random ones. `--bugs` plants a bug for the checks and wants to see each found. `--levels` evens out the loudness.
+Needs gcc and g++. It plays the demo of every sound into `OUTPUT/wav` with the engine of the firmware, and then checks every key from 24 to 96 for silence and clipping, the pitch from 36 to 84, the pedal, 8 voices at full velocity, that all notes end, that stop stops, and that a sound change keeps the controllers. The player task in `synth.cpp` runs with a stand-in for the engine and for ESP-IDF (`tests/stub/`): lost messages, load test, demos, stop, overload. The console parser gets right lines, wrong ones and 300000 random ones. The check for paths gets made-up images with and without one. `--bugs` plants a bug for the checks and wants to see each found. `--levels` evens out the loudness.
 
 `--upstream` adds the sounds of the `bench` image and fails with them: three of AMY's Juno patches and its 808 samples clip with 8 voices, and two of the Juno ones never fall quite silent. They are there to compare, so they stay as they are.
 

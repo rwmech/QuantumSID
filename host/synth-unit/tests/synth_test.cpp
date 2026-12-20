@@ -282,6 +282,15 @@ void test_load()
     check(g_steps.size() == 6 * 3 + 1, "the load test goes on after it broke up");
     g_holds = 1000;
 
+    // A row of them that came while a sound was loading: one inside the other would fill the stack
+    play(200000, {{100, [] {
+        g_while_loading = [] {
+            for (int i = 0; i < kQueue; i++) synth::load_test(0, 1);
+        };
+        synth::choose(5);
+    }}});
+    check(g_steps.size() == 3 + 1, "load tests that wait run inside one another");
+
     play(3000, {{100, [] { synth::load_test(synth::kAllSounds, 32); }},
                 {2000, [] { check(synth::state().testing, "the load test is over too soon"), synth::stop(); }},
                 {2500, [] { check(!synth::state().testing, "stop does not end the load test"); }}});

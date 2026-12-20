@@ -52,8 +52,9 @@ SOUND_BUGS = {
                                 "the brightness is not kept")),
 }
 SYNTH_BUGS = {
-    "the queue is not emptied": ("if (m.what != What::Note || !m.b) handle(m);", "(void)m;\n        break;",
+    "the queue is not emptied": ("continue;\n        handle(m);", "break;\n        break;",
                                "a sound change that waited is gone"),
+    "load tests run inside one another": ("m.what == What::Test || ", "", "load tests that wait"),
     "a lost message is not noticed": ("    g_lost = true;", "    ", "a key whose key up was lost"),
     "a lost release is forgotten": ("g_lost_release = true;", ";", "a lost release of the keyboard leaves its"),
     "held keys are struck again": ("if (n > 1) silence_now();", "", "strikes keys that are held"),
@@ -180,6 +181,53 @@ def test_synth(out, bugs):
     return failed
 
 
+# The folder of the repository, what is in the image because of it, and what is there anyway
+IMAGE_CASES = [
+    ("/src", b"/src/host/synth-unit/main/synth.cpp", b"/.build/xtensa-esp-elf/src/newlib/newlib/libc/stdlib/dtoa.c"),
+    ("/app", b"/app/host/synth-unit/main/synth.cpp", b"/app_startup.c\0/IDF/components/app/main.c\0/app-trace"),
+    ("/home/some one/my repo", b"x=/home/some one/my repo/main/synth.cpp", b"/home/some one/my repository/main.c"),
+    ("C:\\Users\\Some One\\repo", b"-Ic:/users/some one/Repo/main\0C:\\Users\\Some One\\repo\\main.c",
+     b"C:/Users/Some One/repo2/main.c\0/Users/Some One/repo"),
+    ("/", b"", b"/src/main.c"),
+]
+
+IMAGE_BUGS = [
+    ("a path may start anywhere", r'rb"(?<![\w.~+/-])"', 'b""'),
+    ("a folder may end anywhere", r"(?![\w.~+-])", ""),
+    ("nothing is found", "found.update(", "list("),
+]
+
+
+def test_image(bugs):
+    """tools/check_image.py with made-up images, and with bugs broken copies of it."""
+    with open(os.path.join(UNIT, "tools", "check_image.py"), encoding="utf-8") as f:
+        source = f.read()
+    copies = [(None, source)]
+    if bugs:
+        for name, old, new in IMAGE_BUGS:
+            if source.count(old) != 1:
+                sys.exit("planted bug '%s' no longer fits check_image.py" % name)
+            copies.append((name, source.replace(old, new)))
+    failed = False
+    for name, text in copies:
+        tool = {"__name__": "check_image"}
+        exec(compile(text, "check_image.py", "exec"), tool)
+        found = []
+        for folder, leak, harmless in IMAGE_CASES:
+            if tool["paths_in"](b"\xe9\0" + harmless + b"\0\xff", [folder]):
+                found.append("FAIL image: %s is found where it is not" % folder)
+            parts = [part for part in leak.split(b"\0") if part]
+            for part in parts:
+                if len(tool["paths_in"](b"\xe9\0" + harmless + b"\0" + part + b"\0", [folder])) != 1:
+                    found.append("FAIL image: %s is not found" % folder)
+        if name is None:
+            print("\n".join(found + ["check_image.py: %s" % ("FAILED" if found else "all passed")]))
+            failed = bool(found)
+        else:
+            failed = report(name, found, ["FAIL image"]) or failed
+    return failed
+
+
 def even_out(table):
     """Loudness to TARGET, unless the peaks of the demo would pass HIGHEST or those of eight voices EIGHT."""
     place = os.path.join(UNIT, "tools", "levels.txt")
@@ -212,6 +260,7 @@ def main():
     failed = result.returncode != 0
     failed = test_commands(out, "--bugs" in options) or failed
     failed = test_synth(out, "--bugs" in options) or failed
+    failed = test_image("--bugs" in options) or failed
     if "--levels" in options:
         even_out(result.stdout)
     if "--bugs" in options:
