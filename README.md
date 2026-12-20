@@ -1,14 +1,55 @@
 # QuantumSID
 
-A low-cost sound module with the sound of the Commodore 64. It emulates the C64's SID chip, plays .sid tunes by itself, and turns a MIDI keyboard into a SID synth. Any board with a serial port can drive it. An ESP32-S3 with a web page is included as a ready-made host.
+Small instruments that play together as a band. Each one is a low-cost board with its own sound, speaker and web page, and works alone. A main board with one USB MIDI keyboard plays them all by radio. Firmware and hardware are open source.
 
-Status, 2026-12-19: the firmware for both boards builds and passes its tests on a PC. On real boards the module plays its demo tune and .sid files that the ESP32 sends it, and the web page is in use. A MIDI keyboard, and a phone that opens the setup page by itself, have not been tested on them yet. If you build one now, you are among the first, so expect to find faults.
+The first instrument is the SID, the sound of the Commodore 64 in software. It plays .sid tunes and turns a MIDI keyboard into a SID synth. It works today, alone and played from the main board. The rest of the band is being built.
 
-![The web page of the ESP32-S3: three voices on scopes, the filter curve, a list of tunes and the player keys](docs/web-player.png)
+Want to add an instrument of your own? [Make an instrument](docs/make-an-instrument.md) says how, for you and for the coding tool you use.
 
-The web page, running against a stand-in for the boards on a PC. All tunes, authors and groups in the picture are made up.
+![The main board on the left, the instruments on the right, and what connects them](docs/band.png)
 
-## Start here
+## What exists today
+
+State of 2026-12-20:
+
+| Part | What it is | State |
+|---|---|---|
+| SID | C64 tunes and a synth with 112 sounds, on an RP2350-Zero and an ESP32-S3 | Works on real boards: tunes, web page, MIDI keyboard |
+| Main board | ESP32-S3 without a sound of its own. Keyboard, knobs and clock for the whole band | First version. It has played a SID by radio on real boards |
+| Synth | FM, analog and piano sounds on one ESP32-S3, with the [AMY](https://github.com/shorepine/amy) engine | Passes its tests on a PC, has never run on a board. The code is not in this branch yet |
+| MIDI bridge | An ESP32-S3 without a sound. It is to pass the notes of the band on to other gear over USB, such as a digital piano in another room | Being built |
+| Looper, tracker, drums and samples, line out | | Not there yet |
+
+So the SID is the one to build first, and the main board is worth a try. The band is new, so expect to find faults.
+
+## How the band works
+
+- Join the hotspot of the main board. It is named `QuantumBand-` and four characters and has no password. Its page is at `http://192.168.4.1`.
+- There is one hotspot in a band, that of the main board. The instruments are guests on it, like your phone, and switch their own off. So from there you reach the page of every instrument too, with Open its page.
+- Web pages and updates go over this Wi-Fi. Notes, knobs and the beat go directly from board to board by ESP-NOW, a quick radio for short messages. Both share one antenna and one channel.
+
+![A key goes from the keyboard to the main board, by radio to the SID, by wire to its sound chip and then to the speaker. Web pages take the Wi-Fi beside it.](docs/key-path.png)
+
+- A key goes over USB into the main board, which sends it by radio to the instrument you picked. The instrument plays it with its own sound. On the SID, the ESP32 hands the note by wire to the RP2350, which makes the sound.
+- Knobs have two places. On the page of an instrument you set what belongs to that instrument, such as its filter, and the knob does that whenever you play it. On the main board, under Knobs, you set what a knob always does, whichever instrument you play.
+
+On 2026-12-20 a keyboard at the main board played the SID this way for the first time. With the boards next to each other none of about 1,000 messages got lost. The radio took 1.5 ms on average and 19.6 ms at worst until it was confirmed. The slowest key took 17 ms from USB to the radio. The time from a key to the sound is not measured yet.
+
+Adding an instrument:
+
+- Today: on the page of the instrument, under Settings, choose In a band, look for main boards and pick yours. Then press Add to the band on the page of the main board.
+- Being built: power the instrument up and open the Live page of the main board. It finds the instrument by itself, or at once with Scan now. Press Add to the band, and that is all.
+- The instrument then comes back by itself after every power-up. Switch off Always connect this instrument on its card, and it stays only until either board is switched off or restarts. Remove from the band makes it play by itself again. Both are being built too.
+
+Someone else can play an instrument directly while it is in the band. It also works alone, with its own keyboard, page and hotspot.
+
+The whole plan, with pictures: [docs/band.md](docs/band.md).
+
+![The web page of the SID: three voices on scopes, the filter curve, a list of tunes and the player keys](docs/web-player.png)
+
+The web page of the SID, running against a stand-in for the boards on a PC. All tunes, authors and groups in the picture are made up. The page has changed a little since.
+
+## Build the SID
 
 You need:
 
@@ -19,58 +60,62 @@ You need:
 - Pin headers on all three boards, because the jumpers plug onto them. Many boards come with the headers loose, then you need a soldering iron.
 - For a MIDI keyboard: a USB-C OTG adapter. Many boards also need a solder bridge before they power the keyboard, see the wiring page.
 
-On the PC you need Python 3.7 or later, git and PlatformIO. The firmware page says how to get PlatformIO and the one command that installs the compiler for the Zero.
+On the PC you need Python 3.7 or later, git and PlatformIO. The firmware page says how to get PlatformIO and the one command that installs the compiler for the Zero. There are no ready-made firmware files yet, you build them from source.
 
 Then, in this order:
 
 - Get the code with `git clone https://github.com/rwmech/QuantumSID.git`. GitHub's ZIP file will not do: it leaves out the submodules, two outside projects that the builds need. The pages below give the commands that fetch them.
-- Wire the boards: [test module wiring](hardware/test_module/README.md), with a diagram. Leave wires 7, 8 and 9 off until the Zero has made its first sound.
+- Wire the boards: [wiring](hardware/test_module/README.md), with a diagram. Leave wires 7, 8 and 9 off until the Zero has made its first sound.
 - Flash the Zero and hear the first sound: [firmware](firmware/README.md). The ESP32 stays unplugged for this.
 - Unplug the Zero, add wires 7, 8 and 9, and power both boards at about the same time. Flash the ESP32 and open its web page: [web player](host/esp32-web/README.md).
 
-There are no ready-made firmware files yet, you build both from source. Those pages say what you need for it.
+To try the main board you need a second ESP32-S3 N16R8 and nothing else: [main board](host/esp32-web/main_board/README.md). The keyboard then goes into that one.
 
-## What it does
-
-The module (RP2350-Zero and amp):
+## What the SID does
 
 - Emulates one SID, as a 6581 or an 8580, with three voices and the filter. There are 20 measured filter curves for the 6581.
 - Runs .sid files on a small C64 in software. PSID tunes are what it is made for. RSID tunes are tried, but many need a whole C64.
-- Works as a keyboard synth: 112 factory sounds in 128 slots, one sound across up to three voices, or three sounds at once. A SID has three voices, so three notes at once is the most.
-- Has a demo tune and a test console over USB, so it makes sound without any host.
-- Takes commands over a serial link (UART): play, pause, stop, volume, notes, sounds, and raw SID register writes like a C64 POKE. All of them are in [docs/protocol.md](docs/protocol.md).
-
-The web player (ESP32-S3):
-
-- Keeps your .sid files, up to 2000 of them, and sends the one you play to the module over the serial link.
-- Has a player, a list of sounds with a search and a demo of each, a sound editor, MIDI setup and a live view of the three voices.
-- Reads a USB MIDI keyboard. A key stops a playing tune and plays the sound you picked.
+- Keeps up to 2000 tunes and works out how long most of them are, which the files do not say.
+- Plays 112 factory sounds and your own, one sound across up to three voices, or three sounds at once. A SID has three voices, so three notes at once is the most.
+- Has a web page with a player, a list of sounds with a search and a demo of each, a sound editor, MIDI setup and a live view of the three voices.
 - Takes knobs, buttons, pads and aftertouch: click the small knob beside any control on the page, then turn yours. Each keyboard has its own profile, which comes back when you plug it in.
+- Shows on a light what plays. Its brightness goes from 0 to 100.
 
-Anyone on your network can open the web page and install new firmware through it. There is no login and no password. Do not forward it to the internet. The web player's own network, which it uses for setup and when yours is gone, is open too: [what that means](host/esp32-web/README.md#what-an-open-network-means).
+The sound module behind it, the RP2350-Zero with the amp, also works without the ESP32. Any board with a serial port can drive it: play, pause, stop, volume, notes, sounds, and raw SID register writes like a C64 POKE. All commands are in [docs/protocol.md](docs/protocol.md). It has a demo tune and a test console over USB.
 
-Planned, not built: commands over I2C, tunes stored in the module itself and copied over USB, sound effects over a playing tune. The whole list is in [docs/plan.md](docs/plan.md).
+## Before you put it on your network
 
-## How it fits together
+- Anyone on your network can open the web pages and install new firmware through them. There is no login and no password. Do not forward them to the internet.
+- Each board also has an open network of its own. The SID uses it for setup and when your Wi-Fi is gone. The one of the main board is always on. Anyone in range can join it and install firmware: [what that means](host/esp32-web/README.md#what-an-open-network-means).
+- Anyone with a main board in range can add an instrument that is free.
 
-[![The host side on the left, the sound module on the right, and the serial link that joins them](docs/architecture/overview.png)](docs/architecture.md)
+## Planned, not built
+
+- Looper on every instrument and on the main board, and a tracker for whole songs
+- Drums and samples from WAV files
+- Line out for a mixer
+- For the SID module: commands over I2C, tunes stored in the module itself and copied over USB, sound effects over a playing tune
+
+The whole list is in [docs/plan.md](docs/plan.md).
+
+## Inside the SID
+
+[![The ESP32 on the left, the sound module on the right, and the serial link that joins them](docs/architecture/overview.png)](docs/architecture.md)
 
 More pictures, and how a tune or a key press gets to the speaker: [docs/architecture.md](docs/architecture.md).
 
-## The full device
-
-A board of its own comes after the test module works. `hardware/` holds a v0.1 draft (socketed Zero and amp, Qwiic, host header). It is not routed and will change, so do not order it.
+A circuit board of its own comes later. `hardware/` holds a v0.1 draft of the sound module (socketed Zero and amp, Qwiic, host header). It is not routed and will change, so do not order it.
 
 ## Repository layout
 
-- [firmware/](firmware/README.md) RP2350 firmware: sound output, serial link, console, status light.
-- [engine/](engine/README.md) the sound engine: SID, .sid player, keyboard synth. Also builds on a PC.
-- [common/](common/README.md) messages, sound tables and factory sounds, shared by both boards.
-- [host/](host/README.md) the ESP32-S3 web player. Libraries for other hosts are not started.
+- [firmware/](firmware/README.md) RP2350 firmware of the SID: sound output, serial link, console, status light.
+- [engine/](engine/README.md) the SID sound engine: SID, .sid player, keyboard synth. Also builds on a PC.
+- [common/](common/README.md) messages, sound tables and factory sounds, shared by the boards.
+- [host/](host/README.md) the ESP32-S3 side: web player of the SID, and the main board.
 - [tests/](tests/README.md) PC tests for `engine/` and `common/`.
-- [hardware/](hardware/README.md) wiring of the test module and the draft board. Licensed CERN-OHL-S-2.0.
+- [hardware/](hardware/README.md) wiring and the draft board. Licensed CERN-OHL-S-2.0.
 - [third_party/resid16/](third_party/resid16/README.md) the imported SID emulation.
-- `docs/` protocol, plan and architecture.
+- `docs/` the [band](docs/band.md), how to [make an instrument](docs/make-an-instrument.md), how its boards [talk](docs/band-protocol.md), the [protocol](docs/protocol.md) of the SID module, [plan](docs/plan.md) and [architecture](docs/architecture.md).
 
 ## Licensing
 
