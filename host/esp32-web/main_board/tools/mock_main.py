@@ -17,6 +17,7 @@
 #   /__plug?0                    unplugs it, 1 plugs it in
 #   /__here?2,0                  the unit at place 2 goes away, 1 brings it back
 #   /__near                      another unit wants to join
+#   /__swap?1                    another unit takes the place of the one at place 1
 #   /__log                       what the main board has sent to the units, and forgets it
 #
 # http://localhost:8081/?test clicks through the page and lists what passed. Start the server
@@ -108,6 +109,7 @@ class Band:
         self.units = [] if args.empty or args.alone else make_units()
         self.found = [] if args.alone else [dict(id="A0B0C00000F1", name="Synth unit", kind="synth", version="0.2.0")]
         self.chosen = 1 if self.units else 0
+        self.light = 25
         self.running = False
         self.tempo, self.beats, self.zero = 12000, 4, time.time()
         self.taps = []
@@ -126,7 +128,6 @@ class Band:
         self.scanned = False
         self.started = time.time()
         self.lights = 0
-        self.after_state = 0
 
     @staticmethod
     def map_of(source, number, target, place=0, sound=0, name="", mode=None):
@@ -176,6 +177,12 @@ class Band:
             return NONSENSE
         return None
 
+    def set_light(self, body):
+        if not isinstance(body.get("light"), int) or not 0 <= body["light"] <= 100:
+            return "That setting does not take this value"
+        self.light = body["light"]
+        return None
+
     # The units
 
     def set_value(self, u, number, value):
@@ -194,10 +201,13 @@ class Band:
         self.chosen = place
 
     def step(self, by):
-        places = [u["place"] for u in self.units]
+        places = [u["place"] for u in self.units if u["here"]]
         if places:
-            at = places.index(self.chosen) if self.chosen in places else -1 if by > 0 else 0
-            self.choose(places[(at + by) % len(places)])
+            further = [p for p in places if (p > self.chosen if by > 0 else p < self.chosen)]
+            if by > 0:
+                self.choose(min(further or places))
+            else:
+                self.choose(max(further or places))
 
     def tune(self, place, what):
         u = self.unit(place)
@@ -213,8 +223,23 @@ class Band:
         self.log.append(["tune", place, what])
         return None
 
+    def playing(self):
+        """One of them plays: a tune, or a key less than 5 seconds ago."""
+        return any(u["here"] and (time.time() - u["own"] < 5 or u["tune"] and u["tune"]["phase"] == "playing") for u in self.units)
+
+    def swap(self, place):
+        self.units.remove(self.unit(place))
+        self.units.append(make_unit(place, "Other unit", "synth", id="A0B0C0000F0F"))
+        self.unit(place)["rows"] += [row(16, "Detune", "value", 0, 50, 7)]
+        self.units.sort(key=lambda u: u["place"])
+
     def act(self, body):
         what, place = body.get("do"), body.get("place")
+        if what in ("set", "tune", "forget"):
+            if not isinstance(body.get("id"), str) or len(body["id"]) != 12:
+                return NONSENSE
+            if not self.unit(place) or self.unit(place)["id"] != body["id"]:
+                return "Another unit is at that place by now, so nothing was changed"
         if what == "choose":
             if not self.unit(place):
                 return "That unit is not in the band any more"
@@ -298,6 +323,8 @@ class Band:
             self.maps = [x for x in self.maps if (x["target"], x["part"], x["sound"]) != (m["target"], m["part"], m["sound"])] + [m]
             self.index = len(self.maps) - 1
             self.serial += 1
+            if m["target"] == "tempo":
+                m["low"], m["high"] = 60, 180
         self.learned += 1
 
     def run_map(self, i, m, value):
@@ -375,12 +402,12 @@ class Band:
             usb=dict(state="ready" if self.keyboard else "empty", name="Example MPK 49" if self.keyboard else "", ever=True, errors=0, recoveries=0),
             midi=dict(serial=self.serial, learning=learning, key=self.key, learned=self.learned, index=self.index,
                       problem=self.problem, waiting=sorted(self.waiting)),
-            wifi=self.wifi, system=dict(version="0.1.0", uptime=int(time.time() - self.started)))
+            settings=dict(light=self.light), wifi=self.wifi, system=dict(version="0.1.0", uptime=int(time.time() - self.started)))
 
     def stats_json(self):
         return dict(bad=2, units=[{k: u[k] for k in ("place", "sent", "lost", "missed", "repeated", "delay", "worst")} for u in self.units],
                     board=dict(load=[random.randint(18, 26), random.randint(4, 9)], temperature=random.randint(455, 470), heap=171000,
-                               heapLow=152000, slowestKey=700, hotspotDevices=len(self.units) + 1, uptime=int(time.time() - self.started), restart=""))
+                               heapLow=152000, slowestKey=700, hotspotDevices=len(self.units) + 1, hotspotRoom=14, uptime=int(time.time() - self.started), restart=""))
 
     def tell(self):
         data = json.dumps(self.state_json()).encode()
@@ -499,7 +526,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, band.stats_json())
             if url.path == "/api/unit":
                 u = band.unit(int(parse_qs(url.query).get("place", ["0"])[0]))
-                return self.reply(200, dict(serial=u["serial"], rows=u["rows"])) if u else self.reply(404, dict(error="No such unit"))
+                return self.reply(200, dict(serial=u["serial"], id=u["id"], rows=u["rows"])) if u else self.reply(404, dict(error="No such unit"))
             if url.path == "/api/wifi":
                 near = [dict(name="Example network", signal=-51, secure=True), dict(name="Neighbour", signal=-70, secure=True),
                         dict(name="Cafe", signal=-82, secure=False)]
@@ -528,6 +555,8 @@ class Handler(BaseHTTPRequestHandler):
             band.unit(int(place))["here"] = here == "1"
         elif what == "near":
             band.found.append(dict(id="A0B0C00000%02X" % random.randint(0, 200), name="<b>New</b> unit", kind="other", version="0.2.1"))
+        elif what == "swap":
+            band.swap(int(query))
         elif what == "log":
             log, band.log = band.log, []
             return log
@@ -568,7 +597,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/update":
                 return self.reply(400, dict(error="This is firmware for the SID unit. This board is the main board"))
             body = json.loads(data.decode())
-            change = {"/api/band": band.act, "/api/clock": band.clock, "/api/midi": band.midi_action, "/api/wifi": self.wifi}.get(self.path)
+            change = {"/api/band": band.act, "/api/clock": band.clock, "/api/midi": band.midi_action, "/api/wifi": self.wifi, "/api/settings": band.set_light}.get(self.path)
             if not change:
                 return self.reply(404, dict(error="No such page"))
             problem = change(body)
@@ -578,6 +607,8 @@ class Handler(BaseHTTPRequestHandler):
     @staticmethod
     def wifi(body):
         """Both take a moment. With the password "wrong password" joining fails."""
+        if body["do"] in ("scan", "join") and band.playing():
+            return "A unit is playing, and this would take the radio away from it for a few seconds. Stop it first"
         if body["do"] == "scan":
             band.wifi["scanning"] = True
 
@@ -602,6 +633,7 @@ class Handler(BaseHTTPRequestHandler):
                     band.tell()
 
             threading.Timer(0.6, done).start()
+        return None
 
 
 threading.Thread(target=band.run, daemon=True).start()

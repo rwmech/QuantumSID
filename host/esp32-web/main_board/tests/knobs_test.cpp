@@ -61,6 +61,35 @@ Knob make(Source s, int number, Target t, int place = 0, int setting = 0)
 
 }  // namespace
 
+// Or a unit would stay muted for good
+TEST(a_pad_that_was_held_is_let_go_with_the_keyboard)
+{
+    for (const int flags : {0, int{knobs::kReversed}}) {
+        Knobs k;
+        World w;
+        w.setting = {band::SETTING_SWITCH, 1, static_cast<uint16_t>(flags ? 1 : 0)};
+        Knob hold = make(Source::Key, 36, Target::Setting, 1, 2);
+        hold.mode = Mode::Hold;
+        hold.flags = static_cast<uint8_t>(flags);
+        k.add(hold, false);
+        Knob toggle = make(Source::Key, 37, Target::Setting, 1, 2);
+        toggle.mode = Mode::Toggle;
+        const int rest = w.setting.value;
+        k.feed(0x90, 36, 100, w);
+        CHECK_EQ(w.setting.value, 1 - rest);
+        k.released(w);
+        CHECK_EQ(w.setting.value, rest);
+        const int sets = w.sets;
+        k.released(w);
+        CHECK_EQ(w.sets, sets);
+        k.add(toggle, false);
+        k.feed(0x90, 37, 100, w);
+        CHECK_EQ(w.setting.value, 1 - rest);
+        k.released(w);
+        CHECK_EQ(w.setting.value, 1 - rest);  // that one was meant to stay
+    }
+}
+
 TEST(what_is_not_in_the_list_passes)
 {
     Knobs k;

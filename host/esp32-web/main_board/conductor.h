@@ -5,7 +5,7 @@
  * Status: complete for live playing, without loops. Tested on a PC by main_board/tests
  * Required: common/band_protocol.h, knobs.h, clock.h. No ESP-IDF, so that the PC can test it
  *
- * Nothing in here waits, locks or allocates. band.cpp owns the one Conductor, its lock and the
+ * Nothing in here waits, locks or allocates. stage.cpp owns the one Conductor, its lock and the
  * radio. Times are in microseconds of this board's own timer.
  *
  * Copyright (C) 2026 Robert Mech
@@ -24,7 +24,7 @@ class Conductor : private knobs::Out {
 public:
     static constexpr int kPlaces = band::kMaxUnits;
     static constexpr int kMostRows = 512;  // settings of one unit that are kept. The SID unit has about 255
-    static constexpr int kMostFound = 4;   // units nearby that are not in the band
+    static constexpr int kMostFound = 16;  // units nearby that are not in the band
     static constexpr int kMostChanged = 128;  // values in one View, see there
 
     class Radio {
@@ -167,12 +167,14 @@ public:
     int figures(Figures out[kPlaces]) const;
     uint32_t bad_frames() const { return bad_; }
     // The settings of one unit. Null while it has told nothing. list: as in View
-    const Row *settings(int place, int &count, uint32_t &list) const;
+    const Row *settings(int place, int &count, uint32_t &list, uint8_t *id = nullptr) const;
     uint8_t take_notes();  // a bit for each place that has started a note since
     bool keys_held() const;
     int chosen() const { return chosen_; }
     bool chosen_here() const { return chosen_ && unit_[chosen_ - 1].here; }
     bool anybody_here() const;
+    bool playing(int64_t now) const;  // something sounds, or did a moment ago
+    bool is(int place, const uint8_t id[6]) const;  // that unit is at that place
     uint8_t chosen_kind() const { return chosen_ ? unit_[chosen_ - 1].kind : uint8_t{band::UNIT_OTHER}; }
 
 private:
@@ -188,10 +190,14 @@ private:
     static constexpr int64_t kTuneUs = 2000000;  // an order for a tune is tried that long
     static constexpr int64_t kShowUs = 3000000;  // how long a changed value is in View
     static constexpr int kPlayers = 5;
+    static constexpr int64_t kPlayingUs = 5000000;  // between two notes of the same song
+    static constexpr int64_t kAwayEvery = 200000;  // between two answers to a unit that counts as away
+    // Strangers get so many answers a second in all. Anybody can send us something, from any address
+    static constexpr int kMostAnswers = 5;
+    static constexpr int64_t kAnswerEvery = 200000;
 
     struct Unit {
         bool used, here;
-        bool left;  // it said BYE, so only a HELLO brings it back
         uint8_t id[6];  // its hardware address, which is also where it sends from
         uint8_t kind;
         uint8_t fw[3];
@@ -199,6 +205,7 @@ private:
         uint32_t ip;
         char name[band::kNameSize];
         int64_t heard;
+        int64_t answered;  // when it was last told that we count it as away
         band::Numbers numbers;
         band::Arrivals arrivals;
         band::KeySender keys;
@@ -262,6 +269,7 @@ private:
     Row *row(Unit &u, uint16_t number);
 
     void hello(const uint8_t from[6], const band::Frame &f, int64_t now);
+    bool may_answer(int64_t now);  // a stranger. Uses up one of the answers
     void welcome(Unit &u, int64_t now);
     void arrives(Unit &u, int64_t now);
     void leaves(Unit &u);
@@ -302,5 +310,7 @@ private:
     uint32_t changes_ = 0;
     uint32_t news_ = 0;
     uint32_t bad_ = 0;
+    int answers_ = kMostAnswers;
+    int64_t answers_at_ = 0;
     uint8_t frame_[band::kMaxFrame] = {};
 };

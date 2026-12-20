@@ -76,7 +76,9 @@ const char *kCsp =
     "default-src 'self'; connect-src 'self' ws:; img-src 'self' data:; "
     "style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const char *kNonsense = "That request makes no sense";
-[[maybe_unused]] const char *kBusy = "The player is still busy with the last ones. Try again in a moment";
+#ifndef QSID_MAIN_BOARD
+const char *kBusy = "The player is still busy with the last ones. Try again in a moment";
+#endif
 
 struct FreeDeleter {
     void operator()(void *p) const { heap_caps_free(p); }
@@ -989,6 +991,11 @@ const char *change_band(const cJSON *body) { return unit::action(body); }
 const char *change_wifi(const cJSON *body)
 {
     const std::string what = text(body, "do");
+#ifdef QSID_MAIN_BOARD
+    if ((what == "scan" || what == "join") && stage::playing()) {
+        return "A unit is playing, and this would take the radio away from it for a few seconds. Stop it first";
+    }
+#endif
     if (what == "scan") {
         wifi::scan();
         return nullptr;

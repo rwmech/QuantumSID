@@ -107,7 +107,7 @@ public:
 
     // One channel message. True if it is used up.
     bool feed(uint8_t status, uint8_t data1, uint8_t data2, Out &out);
-    void released();  // the keyboard is gone, with whatever was pressed
+    void released(Out &out);  // the keyboard is gone, with whatever was pressed
 
     // The next knob, button or pad gets `what`. A key counts once it is let go.
     void learn(const Knob &what);

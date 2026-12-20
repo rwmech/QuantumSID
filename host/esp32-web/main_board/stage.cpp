@@ -33,6 +33,7 @@
 #include "freertos/task.h"
 #include "midi.h"
 #include "nvs.h"
+#include "outgoing.h"
 #include "shelf.h"
 #include "status_light.h"
 #include "usb_midi.h"
@@ -55,51 +56,9 @@ std::atomic<bool> g_in_use{false};
 std::atomic<int64_t> g_lit_at{0};
 std::atomic<uint8_t> g_lit_kind{0};
 
-// What waits for the task of the radio
-class Outgoing : public Conductor::Radio {
-public:
-    static constexpr int kRoom = 40;  // as many as band_radio keeps
-    struct Item {
-        uint8_t to[6];
-        bool to_all;
-        uint8_t len;
-        int64_t key_at;  // a key that came in then is in here, or 0
-        uint8_t frame[band::kMaxFrame];
-    };
-
-    bool send(const uint8_t to[6], const uint8_t *frame, size_t len) override { return add(to, frame, len); }
-    void send_all(const uint8_t *frame, size_t len) override { add(nullptr, frame, len); }
-    bool take(Item &out)
-    {
-        if (!count_) {
-            return false;
-        }
-        out = item_[first_];
-        first_ = (first_ + 1) % kRoom;
-        count_--;
-        return true;
-    }
-    int64_t key_at = 0;  // the key that is being worked on
-
-private:
-    bool add(const uint8_t *to, const uint8_t *frame, size_t len)
-    {
-        if (count_ == kRoom || len == 0 || len > band::kMaxFrame) {
-            return false;
-        }
-        Item &i = item_[(first_ + count_++) % kRoom];
-        i.to_all = !to;
-        if (to) {
-            memcpy(i.to, to, sizeof i.to);
-        }
-        i.len = static_cast<uint8_t>(len);
-        i.key_at = key_at;
-        memcpy(i.frame, frame, len);
-        return true;
-    }
-    Item item_[kRoom];
-    int first_ = 0, count_ = 0;
-};
+// Handed over and not told about yet. One at a time, so that a key only waits for the one in the air
+constexpr int kMostInRadio = 1;
+int g_in_radio = 0;  // of the task of the radio
 
 Outgoing *g_out = nullptr;
 Conductor *g_band = nullptr;  // none of these three goes away again
@@ -203,7 +162,7 @@ void share_clock()
 void flush()
 {
     static Outgoing::Item i;
-    for (;;) {
+    while (g_in_radio < kMostInRadio) {
         {
             Guard g(g_lock);
             if (!g_out->take(i)) {
@@ -215,8 +174,11 @@ void flush()
         } else if (!band_radio::send(i.to, i.frame, i.len)) {
             Guard g(g_lock);
             g_band->sent(i.to, false, now_us());
-        } else if (i.key_at) {
-            g_slowest = std::max(g_slowest.load(), static_cast<int>(std::min<int64_t>(now_us() - i.key_at, 1000000)));
+        } else {
+            g_in_radio++;
+            if (i.key_at) {
+                g_slowest = std::max(g_slowest.load(), static_cast<int>(std::min<int64_t>(now_us() - i.key_at, 1000000)));
+            }
         }
     }
 }
@@ -239,6 +201,9 @@ void run(void *)
         }
         const bool came = band_radio::next(e, kTickMs);
         now = now_us();
+        if (came && e.kind == band_radio::Event::Sent && g_in_radio) {
+            g_in_radio--;
+        }
         Conductor::Shown shown = {};
         bool ticked = false;
         {
@@ -407,7 +372,8 @@ void follow_keyboard()
         k.product = u.pid;
         strlcpy(k.name, u.name, sizeof k.name);
     }
-    if (memcmp(&k, &g_keyboard, sizeof k) == 0) {
+    if (k.plugged == g_keyboard.plugged && k.vendor == g_keyboard.vendor && k.product == g_keyboard.product &&
+        strcmp(k.name, g_keyboard.name) == 0) {
         return;
     }
     g_keyboard = k;
@@ -470,7 +436,7 @@ void start()
     g_serial_seen = g_book.serial;
     if (xTaskCreatePinnedToCore(run, "radio", 6144, nullptr, kPrioLinkRx, nullptr, kCoreMidi) != pdPASS) {
         ESP_LOGE(TAG, "the task of the radio did not start");
-        status_light::error(UINT32_MAX);
+        status_light::error(INT32_MAX);
     }
 }
 
@@ -502,6 +468,12 @@ void save_at_once()
 }
 
 bool in_use() { return g_in_use; }
+
+bool playing()
+{
+    Guard g(g_lock);
+    return g_band->playing(now_us());
+}
 
 // For the page -----------------------------------------------------------------------------------------
 
@@ -537,15 +509,16 @@ bool unit_json(Json &j, int place)
 {
     int count = 0;
     uint32_t list = 0;
+    uint8_t id[6];
     {
         Guard g(g_lock);
-        const Conductor::Row *const rows = g_band->settings(place, count, list);
+        const Conductor::Row *const rows = g_band->settings(place, count, list, id);
         if (!rows) {
             return false;
         }
         std::copy(rows, rows + count, g_copy->row);
     }
-    band_json::settings(j, g_copy->row, count, list);
+    band_json::settings(j, id, g_copy->row, count, list);
     return true;
 }
 

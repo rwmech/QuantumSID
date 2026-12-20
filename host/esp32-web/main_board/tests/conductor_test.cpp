@@ -123,9 +123,8 @@ TEST(away_and_back)
     CHECK(!b.view().unit[0].here);
     b.play(0x90, 60, 100);  // goes nowhere, and must not come out later
     b.units[0]->keyboards = 0;
-    b.units[0]->on = true;
-    b.units[0]->asks_again = true;
-    b.pass(1500);
+    b.units[0]->on = true;  // and still believes that it is in the band
+    b.pass(5000);
     CHECK(b.view().unit[0].here);
     CHECK(b.units[0]->keyboards > 0);
     CHECK_EQ(b.units[0]->sounds(), 0);
@@ -136,12 +135,120 @@ TEST(one_that_says_bye_is_away_at_once)
     fake::Band b(1);
     b.gather();
     b.units[0]->say(band::MSG_BYE, band::Bye{band::BYE_LEAVING});
+    b.pass(1);
+    b.units[0]->on = false;
     b.pass(400);
     CHECK(!b.view().unit[0].here);
     CHECK_EQ(b.view().unit[0].place, 1);
+    b.units[0]->on = true;
     b.units[0]->asks_again = true;
     b.pass(1100);
     CHECK(b.view().unit[0].here);
+}
+
+TEST(one_that_counts_as_away_is_told_when_it_speaks)
+{
+    fake::Band b(1);
+    b.gather();
+    b.units[0]->minds = false;
+    b.units[0]->on = false;
+    b.pass(7000);
+    CHECK(!b.view().unit[0].here);
+    b.units[0]->on = true;
+    b.pass(3000);
+    CHECK(!b.view().unit[0].here);
+    b.units[0]->change(16, 5);
+    b.pass(1200);
+    CHECK_EQ(b.units[0]->last_bye, band::BYE_UNKNOWN);
+    CHECK(b.view().unit[0].here);
+    CHECK_EQ(b.units[0]->place, 1);
+}
+
+TEST(a_forged_goodbye_does_not_last)
+{
+    fake::Band b(1);
+    b.gather();
+    b.units[0]->minds = false;
+    uint8_t content[band::kMaxContent], frame[band::kMaxFrame];
+    const size_t n = band::encode(band::Bye{band::BYE_LEAVING}, content);
+    const size_t size = band::encode_frame(band::MSG_BYE, 0x1234567, 30000, content, n, frame);
+    b.main->received(b.units[0]->id, frame, size, b.now);
+    CHECK(!b.view().unit[0].here);
+    b.units[0]->change(16, 5);
+    b.pass(1200);
+    CHECK(b.view().unit[0].here);
+    b.play(0x90, 60, 100);
+    b.pass(10);
+    CHECK_EQ(b.units[0]->sounds(), 1);
+}
+
+namespace {
+
+struct Counting : Conductor::Radio {
+    int one = 0;
+    bool send(const uint8_t *, const uint8_t *, size_t) override { return ++one; }
+    void send_all(const uint8_t *, size_t) override {}
+};
+
+}  // namespace
+
+TEST(strangers_get_few_answers)
+{
+    Counting radio;
+    auto rows = std::make_unique<Conductor::Rows>();
+    auto c = std::make_unique<Conductor>(radio, *rows);
+    c->begin(5, 7, "a", "b", 6);
+    uint8_t content[band::kMaxContent], frame[band::kMaxFrame];
+    for (int second = 1; second <= 10; second++) {
+        radio.one = 0;
+        for (int i = 0; i < 1000; i++) {  // each from another address
+            band::Hello h = {};
+            h.id[4] = static_cast<uint8_t>(i >> 8);
+            h.id[5] = static_cast<uint8_t>(i);
+            const bool asks = i & 1;
+            const size_t n = asks ? band::encode(h, content) : band::encode(band::TuneState(), content);
+            const size_t size = band::encode_frame(asks ? band::MSG_HELLO : band::MSG_TUNE_STATE, 5, 9, content, n, frame);
+            c->received(h.id, frame, size, second * 1000000LL + i * 1000);
+        }
+        CHECK(radio.one >= 4 && radio.one <= (second == 1 ? 10 : 6));
+    }
+}
+
+TEST(strangers_do_not_hide_a_real_unit)
+{
+    fake::Band b(1);
+    uint8_t content[band::kMaxContent], frame[band::kMaxFrame];
+    band::Hello h = {};
+    for (int i = 0; i <= Conductor::kMostFound; i++) {  // as many as fit, they are there first, and one speaks again
+        h.id[4] = static_cast<uint8_t>(1 + i % Conductor::kMostFound);
+        const size_t n = band::encode(h, content);
+        const size_t size = band::encode_frame(band::MSG_HELLO, 0, 9, content, n, frame);
+        b.main->received(h.id, frame, size, b.now + i);
+    }
+    b.pass(1200);
+    CHECK(b.main->add(b.units[0]->id, b.now) == Result::Ok);
+    CHECK(b.main->add(h.id, b.now) == Result::Ok);
+}
+
+TEST(playing_means_that_something_sounds)
+{
+    fake::Band b(1);
+    b.gather();
+    b.pass(1000);
+    CHECK(!b.main->playing(b.now));
+    b.play(0x90, 60, 100);
+    CHECK(b.main->playing(b.now));
+    b.play(0x80, 60, 0);
+    b.pass(3000);
+    CHECK(b.main->playing(b.now));
+    b.pass(3500);
+    CHECK(!b.main->playing(b.now));
+    b.units[0]->tune.phase = band::TUNE_PLAYING;
+    b.pass(1100);
+    CHECK(b.main->playing(b.now));
+    b.units[0]->on = false;
+    b.pass(6000);
+    CHECK(!b.main->playing(b.now));
 }
 
 TEST(a_stranger_with_our_number_is_told_so)

@@ -10,3 +10,7 @@ CONFIG_LWIP_LOCAL_HOSTNAME="quantumband"
 
 # Addresses for everybody on the hotspot, which takes 15 devices. The default hands out 8
 CONFIG_LWIP_DHCPS_MAX_STATION_NUM=15
+
+# Keys for encrypted radio messages, which the band does not use. They take hardware
+# keys from the devices on the hotspot, and the default is 7
+CONFIG_ESP_WIFI_ESPNOW_MAX_ENCRYPT_NUM=0

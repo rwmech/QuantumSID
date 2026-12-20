@@ -15,19 +15,21 @@
 
 // What base.js wants to know ----------------------------------------------
 
-const US = { name: 'QuantumBand', keeps: 'Units, knobs and settings stay.', start: 'Open the band', hotspotStays: true };
+const US = { name: 'QuantumBand', keeps: 'Units, knobs and settings stay.', start: 'Open the band', hotspotStays: true, looks: false };
 const heldKeys = new Map();  // this page has no keys to play
 const tab = 'knobs';
 
 let state = null;    // last state message
 let targets = [];    // what a knob can do here, from the firmware
 let midi = null;     // the knobs that stay put, from /api/midi
-const lists = new Map();  // by place: the settings of that unit, { serial, rows }
+const lists = new Map();  // by the id of a unit: the settings it has told, { serial, rows }
 
 const units = () => state.band.units;
 const unitAt = (place) => state?.band.units.find((u) => u.place === place);
 const unitName = (place) => unitAt(place)?.name || 'Unit ' + place;
 const band = (what, more = {}) => act('/api/band', { do: what, ...more });
+// With its id, so that nothing reaches another unit that has its place by now
+const tell = (u, what, more = {}) => band(what, { place: u.place, id: u.id, ...more });
 const clock = (what, more = {}) => act('/api/clock', { do: what, ...more });
 
 // The numbers that mean the same on every unit, see common/band_protocol.h
@@ -74,16 +76,16 @@ async function loadMidi() {
 // is mapped to one.
 const asking = new Set();
 async function loadSettings(u) {
-  if (!u.settings || lists.get(u.place)?.serial === u.settings || asking.has(u.place)) return;
-  asking.add(u.place);
+  if (!u.settings || lists.get(u.id)?.serial === u.settings || asking.has(u.id)) return;
+  asking.add(u.id);
   try {
     const list = await request('/api/unit?place=' + u.place);
-    lists.set(u.place, { serial: list.serial, rows: list.rows });
+    lists.set(list.id, { serial: list.serial, rows: list.rows });  // whoever is there by now
     drawSettings(u.place);
     knobsShown = '';
     showMarks();
   } catch (e) { /* the next state message tries again */ }
-  asking.delete(u.place);
+  asking.delete(u.id);
 }
 
 function showState() {
@@ -96,6 +98,7 @@ function showState() {
   showWifi();
   showSetup();
   showStats();
+  lightFader.show(state.settings.light);
   text($('version'), state.system.version);
 }
 
@@ -200,20 +203,20 @@ function buildClock() {
 const KINDS = { sid: 'SID', sampler: 'Samples', synth: 'Synth', other: 'Instrument' };
 const PLAYERS = { here: 'You, from here', keyboard: 'Its own keyboard', page: 'Its own page', tune: 'A tune', demo: 'The demo' };
 const cards = new Map();  // by place: the parts of the card that change
-const unfolded = new Set();  // places whose settings are shown
+const unfolded = new Set();  // ids of the units whose settings are shown
 let unitsShown = '';
 
 // A slider sends faster than the radio should
 const moved = new Map();
 let movedTimer = 0;
 
-function setValue(place, number, value) {
-  moved.set(place + ' ' + number, { place, number, value });
+function setValue(u, number, value) {
+  moved.set(u.id + ' ' + number, { u, number, value });
   movedTimer = movedTimer || setTimeout(() => {
     movedTimer = 0;
     const all = [...moved.values()];
     moved.clear();
-    for (const one of all) band('set', one);
+    for (const one of all) tell(one.u, 'set', { number: one.number, value: one.value });
   }, 50);
 }
 
@@ -225,25 +228,26 @@ function flash(card) {
 }
 
 // A button that shows whether a setting with two values is on
-function switchKey(place, number, className, label) {
-  const key = el('button', { className: 'key ' + className, data: { map: 'setting ' + place + ' ' + number } }, label);
-  key.addEventListener('click', () => band('set', { place, number, value: key.getAttribute('aria-pressed') === 'true' ? 0 : 1 }));
+function switchKey(u, number, className, label) {
+  const key = el('button', { className: 'key ' + className, data: { map: 'setting ' + u.place + ' ' + number } }, label);
+  key.addEventListener('click', () => tell(u, 'set', { number, value: key.getAttribute('aria-pressed') === 'true' ? 0 : 1 }));
   return key;
 }
 
-function buildCard({ place }) {
-  const c = { rows: new Map() };
+function buildCard({ place, id }) {
+  const u = { place, id };
+  const c = { u, rows: new Map() };
   c.pick = el('button', { className: 'key number', data: { map: 'unit ' + place }, onclick: () => band('choose', { place }) }, String(place));
   c.name = el('h2');
   c.about = el('p', { className: 'quiet' });
   c.who = el('p', { className: 'who' });
-  c.play = el('button', { className: 'key', data: { map: 'tune ' + place }, onclick: () => band('tune', { place, what: 'toggle' }) }, icon('play'));
-  c.halt = el('button', { className: 'key', data: { map: 'tunestop ' + place }, onclick: () => band('tune', { place, what: 'stop' }) }, icon('stop'));
+  c.play = el('button', { className: 'key', data: { map: 'tune ' + place }, onclick: () => tell(u, 'tune', { what: 'toggle' }) }, icon('play'));
+  c.halt = el('button', { className: 'key', data: { map: 'tunestop ' + place }, onclick: () => tell(u, 'tune', { what: 'stop' }) }, icon('stop'));
   c.title = el('b');
   c.time = el('span', { className: 'time' });
   c.progress = el('i');
   c.voices = VOICES.map((number, i) => {
-    const key = switchKey(place, number, 'voice', String(i + 1));
+    const key = switchKey(u, number, 'voice', String(i + 1));
     key.style.setProperty('--c', 'var(--v' + (i + 1) + ')');
     return key;
   });
@@ -252,10 +256,10 @@ function buildCard({ place }) {
     el('div', { className: 'pair' }, c.play, c.halt, el('div', { className: 'track' }, el('p', {}, c.title, c.time), el('div', { className: 'raster', 'aria-hidden': 'true' }, c.progress))),
     c.voiceBox);
   c.volumeBox = el('div', { className: 'field', data: { map: 'setting ' + place + ' ' + VOLUME } });
-  c.mute = switchKey(place, MUTE, 'mute-key', 'Mute');
+  c.mute = switchKey(u, MUTE, 'mute-key', 'Mute');
   c.page = el('a', { className: 'key', target: '_blank', rel: 'noopener' }, 'Open its page');
-  c.more = el('button', { className: 'key', onclick: () => { if (!unfolded.delete(place)) unfolded.add(place); showUnits(); } }, 'Settings');
-  c.forget = el('button', { className: 'key', onclick: () => forget(place) }, 'Forget');
+  c.more = el('button', { className: 'key', onclick: () => { if (!unfolded.delete(id)) unfolded.add(id); showUnits(); } }, 'Settings');
+  c.forget = el('button', { className: 'key', onclick: () => forget(u) }, 'Forget');
   c.settings = el('div', { className: 'unit-settings', hidden: true });
   c.card = el('li', { className: 'unit', data: { place } },
     c.pick, el('div', { className: 'who-box' }, el('div', { className: 'named' }, el('i', { className: 'notes', 'aria-hidden': 'true' }), c.name), c.about, c.who),
@@ -263,10 +267,11 @@ function buildCard({ place }) {
   return c;
 }
 
-async function forget(place) {
-  if (await ask('Take ' + unitName(place) + ' out of the band?', { message: 'This board forgets it and its place. It can join again later. Knobs mapped to place ' + place + ' stay for the next unit there.', yes: 'Forget' })) {
-    unfolded.delete(place);
-    band('forget', { place });
+async function forget(u) {
+  const { place } = u;
+  if (await ask('Take ' + unitName(place) + ' out of the band?', { message: 'This board forgets it and its place. As long as it is set to this band it shows up under Wants to join again. Knobs mapped to place ' + place + ' stay for the next unit there.', yes: 'Forget' })) {
+    unfolded.delete(u.id);
+    tell(u, 'forget');
   }
 }
 
@@ -280,7 +285,7 @@ function showUnits() {
       cards.set(u.place, c);
       if (u.volume) {
         const steps = u.volume.high - u.volume.low;
-        c.volume = fader(c.volumeBox, { name: 'volume', id: 'volume-' + u.place, label: 'Volume', min: 0, max: steps, show: (v) => Math.round((v / steps) * 100) + '%', send: (v) => setValue(u.place, VOLUME, v) });
+        c.volume = fader(c.volumeBox, { name: 'volume', id: 'volume-' + u.place, label: 'Volume', min: 0, max: steps, show: (v) => Math.round((v / steps) * 100) + '%', send: (v) => setValue(c.u, VOLUME, v) });
       }
       return c.card;
     }));
@@ -288,6 +293,7 @@ function showUnits() {
   for (const u of units()) showUnit(u, cards.get(u.place));
   const chosen = unitAt(state.band.chosen);
   text($('plays'), chosen ? 'Your keyboard plays ' + chosen.name + (chosen.here ? '' : ', which is away') : units().length ? 'Choose who your keyboard plays' : 'The band');
+  text($('own-name'), state.wifi.hotspotName);
   $('no-units').hidden = units().length > 0 || state.band.found.length > 0;
   for (const id of ['unit-prev', 'unit-next']) $(id).disabled = units().length < 2;
 }
@@ -324,7 +330,7 @@ function showUnit(u, c) {
   c.pick.setAttribute('aria-label', chosen ? 'Your keyboard plays ' + u.name : 'Play ' + u.name + ' with your keyboard');
   text(c.name, u.name);
   text(c.about, KINDS[u.kind] + ', ' + (u.here ? 'in the band' : 'away'));
-  text(c.who, u.here ? u.players.map((p) => PLAYERS[p]).join(', ') || (chosen ? 'Waits for you' : 'Nobody plays it') : 'It comes back by itself when it is on');
+  text(c.who, u.here ? u.players.map((p) => PLAYERS[p]).join(', ') || (chosen ? 'Waits for you' : 'Nobody plays it') : 'It comes back by itself when it is on and in this band');
   c.tune.hidden = !u.tune;
   if (u.tune) showTune(u, c);
   c.volumeBox.hidden = !u.volume;
@@ -346,11 +352,10 @@ function showUnit(u, c) {
     e.preventDefault();
     toast('Join the network ' + state.wifi.hotspotName + ' with this device, open http://192.168.4.1 and press this again. The page of a unit is only there.');
   };
-  const shown = unfolded.has(u.place);
-  c.more.hidden = !u.settings && !shown;
+  const shown = unfolded.has(u.id) && !!u.settings;  // some units have none to tell
+  c.more.hidden = !u.settings;
   c.more.setAttribute('aria-expanded', shown);
   c.more.classList.toggle('lit', shown);
-  c.forget.hidden = u.here && !shown;
   c.settings.hidden = !shown;
   if (shown || (midi?.maps || []).some((m) => m.target === 'setting' && m.part === u.place)) loadSettings(u);
   if (shown && !c.settings.children.length) drawSettings(u.place);
@@ -362,7 +367,8 @@ function showUnit(u, c) {
 }
 
 // The settings of one unit, without those that are on its card already
-const settingOf = (place, number) => lists.get(place)?.rows.find((r) => r.number === number);
+const listOf = (place) => lists.get(unitAt(place)?.id);
+const settingOf = (place, number) => listOf(place)?.rows.find((r) => r.number === number);
 const onCard = (number) => number === VOLUME || number === MUTE || VOICES.includes(number);
 const settingWords = (r, value) => (r.kind === 'switch' ? (value ? 'on' : 'off') : String(r.low + value));
 
@@ -370,15 +376,15 @@ function settingRow(place, r) {
   const { number } = r;
   const c = cards.get(place);
   const map = 'setting ' + place + ' ' + number;
-  if (r.kind === 'press') return el('div', {}, el('button', { className: 'key', data: { map }, onclick: () => band('set', { place, number, value: 1 }) }, r.name));
+  if (r.kind === 'press') return el('div', {}, el('button', { className: 'key', data: { map }, onclick: () => tell(c.u, 'set', { number, value: 1 }) }, r.name));
   if (r.kind === 'switch') {
     const input = el('input', { type: 'checkbox', checked: !!r.value });
-    input.addEventListener('change', () => band('set', { place, number, value: input.checked ? 1 : 0 }));
+    input.addEventListener('change', () => tell(c.u, 'set', { number, value: input.checked ? 1 : 0 }));
     c.rows.set(number, (v) => { input.checked = !!v; });
     return el('div', { className: 'named', data: { map } }, el('label', { className: 'check' }, input, el('span', {}, r.name)));
   }
   const box = el('div', { className: 'field', data: { map } });
-  const f = fader(box, { name: 'unit', id: 'set-' + place + '-' + number, label: r.name, min: 0, max: Math.max(1, r.high - r.low), show: (v) => settingWords(r, v), send: (v) => setValue(place, number, v) });
+  const f = fader(box, { name: 'unit', id: 'set-' + place + '-' + number, label: r.name, min: 0, max: Math.max(1, r.high - r.low), show: (v) => settingWords(r, v), send: (v) => setValue(c.u, number, v) });
   f.show(r.value);
   c.rows.set(number, f.show);
   return box;
@@ -388,7 +394,7 @@ function drawSettings(place) {
   const c = cards.get(place);
   if (!c) return;
   c.rows.clear();
-  const rows = lists.get(place)?.rows.filter((r) => !onCard(r.number));
+  const rows = listOf(place)?.rows.filter((r) => !onCard(r.number));
   c.settings.replaceChildren(named(el('h3', {}, 'Settings of ' + unitName(place)), 'unit_settings'),
     rows ? el('div', { className: 'setting-list' }, ...rows.map((r) => settingRow(place, r))) : el('p', { className: 'quiet' }, 'Asking the unit'));
   showMarks();
@@ -467,7 +473,7 @@ function showKnobs() {
   if (!midi || !state || !targets.length || $('knobs-screen').hidden) return;
   const chosen = unitAt(state.band.chosen);
   text($('others-go'), 'What is not in the list goes to ' + (chosen ? chosen.name : 'the unit you choose') + ', along with the keys. There it does what is set on that unit for this keyboard.');
-  const key = JSON.stringify([midi.serial, units().map((u) => [u.place, u.name]), [...lists].map(([place, l]) => [place, l.serial])]);
+  const key = JSON.stringify([midi.serial, units().map((u) => [u.place, u.name]), [...lists].map(([id, l]) => [id, l.serial])]);
   if (key !== knobsShown) {
     knobsShown = key;
     $('knob-list').replaceChildren(...sortedMaps().map(knobRow));
@@ -519,6 +525,17 @@ function buildKnobs() {
 }
 
 // Settings ------------------------------------------------------------------------
+
+let lightFader;
+
+function buildLight() {
+  let due = 0;
+  let last = 0;
+  lightFader = fader($('light'), { label: 'Brightness', name: 'light', min: 0, max: 100, show: (v) => (v ? v + '%' : 'Off'), send: (v) => {
+    last = v;
+    due = due || setTimeout(() => { due = 0; act('/api/settings', { light: last }); }, 60);
+  } });
+}
 
 let figures = null;  // the last answer of /api/stats, asked for only while Settings is open
 let figuresAsked = false;
@@ -577,7 +594,7 @@ function showStats() {
   statRow(board, 'heat', 'Chip temperature', 'stat_heat', typeof b.temperature === 'number' ? Math.round(b.temperature / 10) + ' \u00b0C (' + Math.round(b.temperature * 0.18 + 32) + ' \u00b0F)' : undefined, hot ? 'Hot. Give it some air' : '', hot);
   statRow(board, 'memory', 'Free memory', '', bytes(b.heap), 'Never below ' + bytes(b.heapLow), b.heapLow < 20000);
   statRow(board, 'bad', 'Damaged messages', '', String(figures.bad), 'Dropped, whoever sent them', figures.bad > 100);
-  statRow(board, 'devices', 'On the hotspot', '', b.hotspotDevices < 0 ? 'Off' : b.hotspotDevices + ' of 15', 'Units, phones and computers', b.hotspotDevices < 0 || b.hotspotDevices >= 15);
+  statRow(board, 'devices', 'On the hotspot', '', b.hotspotDevices < 0 ? 'Off' : b.hotspotDevices + (b.hotspotRoom ? ' of ' + b.hotspotRoom : ''), 'Units, phones and computers', b.hotspotDevices < 0 || (b.hotspotRoom > 0 && b.hotspotDevices >= b.hotspotRoom));
   const start = { crash: 'After a crash', hang: 'After it got stuck', power: 'After a power dip' }[b.restart];
   statRow(board, 'up', 'Running for', '', Math.floor(b.uptime / 3600) + ' h ' + (Math.floor(b.uptime / 60) % 60) + ' min', start || '', !!start);
 }
@@ -615,6 +632,7 @@ async function start() {
   buildUnits();
   buildKnobs();
   buildSystem();
+  buildLight();
   setInterval(askStats, 1000);
   addEventListener('hashchange', showScreen);
   showScreen();

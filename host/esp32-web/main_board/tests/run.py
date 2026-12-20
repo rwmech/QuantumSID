@@ -13,6 +13,7 @@
 import argparse
 import glob
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -24,10 +25,9 @@ PROJECT = os.path.dirname(MINE)
 TOP = os.path.dirname(os.path.dirname(PROJECT))
 WORK = os.path.join(PROJECT, ".pio", "main_tests")
 SOURCES = ["band_json.cpp", "conductor.cpp", "knobs.cpp"]
-OTHERS = [os.path.join(PROJECT, "main", "mapping.cpp"), os.path.join(PROJECT, "main", "text.cpp"),
-          os.path.join(TOP, "tests", "main.cpp")]
+OTHERS = [os.path.join(PROJECT, "main", s) for s in ("band_unit.cpp", "mapping.cpp", "text.cpp")] + [os.path.join(TOP, "tests", "main.cpp")]
 
-C, K, T, J, B, S = "conductor.cpp", "knobs.cpp", "clock.h", "band_json.cpp", "band_json.h", "shelf.h"
+C, K, T, J, B, S, O = "conductor.cpp", "knobs.cpp", "clock.h", "band_json.cpp", "band_json.h", "shelf.h", "outgoing.h"
 # (test that must fail, file in main_board/, original text, text with the bug)
 BUGS = [
     ("a_new_unit_waits_until_somebody_adds_it", C, "const band::Welcome later = {0,", "const band::Welcome later = {1,"),
@@ -38,8 +38,29 @@ BUGS = [
     ("away_and_back", C, "if (now - u.heard > ms(kUnitGoneMs)) {", "if (false) {"),
     ("one_that_says_bye_is_away_at_once", C, "        if (decode(f.content, f.len, bye)) {",
      "        if (!decode(f.content, f.len, bye)) {"),
-    ("one_that_says_bye_is_away_at_once", C, "    if (u->left) {", "    if (false) {"),
-    ("a_stranger_with_our_number_is_told_so", C, "encode(Bye{BYE_UNKNOWN}, content())", "encode(Bye{BYE_LEAVING}, content())"),
+    ("one_that_counts_as_away_is_told_when_it_speaks", C, "if (f.type != MSG_BYE && now - u->answered >= kAwayEvery) {", "if (false) {"),
+    ("a_forged_goodbye_does_not_last", C, "if (f.type != MSG_BYE && now - u->answered >= kAwayEvery) {", "if (false) {"),
+    ("strangers_get_few_answers", C, "        if (may_answer(now)) {", "        if (true) {"),
+    ("strangers_get_few_answers", C, "    if (!may_answer(now)) {", "    if (false) {"),
+    ("strangers_get_few_answers", C, "answers_ = std::min(answers_ + static_cast<int>(more), kMostAnswers);", "answers_ = 0;"),
+    ("strangers_do_not_hide_a_real_unit", C, "(!one.used || one.heard < place->heard)", "!one.used"),
+    ("strangers_do_not_hide_a_real_unit", C, "        if (!place || (place->used && (!one.used || one.heard < place->heard))) {\n            place = &one;\n        }\n    }\n",
+     "        if (!place && !one.used) {\n            place = &one;\n        }\n    }\n    if (!place) {\n        return;\n    }\n"),
+    ("playing_means_that_something_sounds", C, "at && now - at < kPlayingUs", "at"),
+    ("playing_means_that_something_sounds", C, "(u.knows_tune && u.tune.phase == band::TUNE_PLAYING)", "false"),
+    ("a_change_for_a_unit_that_has_gone_does_not_reach_another", J, "    if (!c.is(place, id)) {", "    if (false) {"),
+    ("a_pad_that_was_held_is_let_go_with_the_keyboard", K, "            run(s, 0, out);  // as", "            // as"),
+    ("keys_go_first", O, "while (n < count_ && !item_[order_[n]].keys()) {", "while (false) {"),
+    ("keys_go_first", O, "            n = 0;\n            while (item_", "            while (item_"),
+    ("keys_always_find_room", O, "(keys ? kRoom : kRoom - kForKeys)", "kRoom"),
+    ("the_room_is_used_again", O, "        order_[count_] = slot;\n", ""),
+    ("a_real_unit_joins_and_plays", C, "welcome(Unit &u, int64_t now)\n{\n    const band::Welcome w = {static_cast<uint8_t>(place_of(u)),",
+     "welcome(Unit &u, int64_t now)\n{\n    const band::Welcome w = {0 * static_cast<uint8_t>(place_of(u)),"),
+    ("a_real_unit_without_settings", C, "    if (u.have >= most) {\n        u.asking = false;", "    if (u.have >= most && most) {\n        u.asking = false;"),
+    ("a_real_unit_never_hangs_over_a_bad_radio", C, "    u->keys.add(msg, len, now);\n    pump(*u, now);\n", "    if (d2) {\n        u->keys.add(msg, len, now);\n    }\n    pump(*u, now);\n"),
+    ("the_main_board_restarts_while_a_real_unit_holds_a_key", C, "    here_.run = run;\n", "    here_.run = 1;\n"),
+    ("a_real_unit_restarts_and_plays_on", C, "    u.ping_at = now;\n    welcome(u, now);\n", "    u.ping_at = now;\n"),
+    ("a_stranger_with_our_number_is_told_so", C, "size_t size = encode(Bye{BYE_UNKNOWN}, content())", "size_t size = encode(Bye{BYE_LEAVING}, content())"),
     ("forgetting_a_unit_tells_it", C, "band::Bye{band::BYE_REMOVED}", "band::Bye{band::BYE_UNKNOWN}"),
     ("a_band_next_door_is_left_alone", C, "    if (f.band != band_) {", "    if (false) {"),
     ("a_key_goes_out_at_once", C, "    u->keys.add(msg, len, now);\n    pump(*u, now);", "    u->keys.add(msg, len, now);"),
@@ -84,7 +105,7 @@ BUGS = [
      "const std::string name = r.name;"),
     ("the_page_runs_the_band", J, "        c.step(n, now);\n", ""),
     ("nonsense_from_the_page_is_refused", J, " || v->valuedouble != v->valueint", ""),
-    ("nonsense_from_the_page_is_refused", J, "    if (strlen(s) != 12) {", "    if (false) {"),
+    ("the_page_runs_the_band", J, "    if (strlen(s) != 12) {", "    if (false) {"),
     ("nonsense_from_the_page_is_refused", J, "whole(body, \"index\", 0, list.count() - 1, index)",
      "whole(body, \"index\", -1, 99, index)"),
     ("a_knob_is_learned_changed_and_removed", J, "serial->valuedouble != book.serial", "false"),
@@ -139,6 +160,48 @@ def remove(path):
     os.remove(path)
 
 
+def copy(path, folder):
+    """A virus scanner may still hold the file of the bug before."""
+    for left in range(20, -1, -1):
+        try:
+            shutil.copy(path, folder)
+            return
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(0.1)
+
+
+# Where main.js makes an i: named(label, 'x'), a fader with its name, a row of the figures
+MADE = (r"\bnamed\(.*?, '(\w+)'\)", r"\bfader\(.*?\bname: '(\w+)'", r"statRow\(\w+, [^,]+, [^,]+(?:, delay'|, lost')?, '(\w+)'")
+NO_HELP = {"unit"}  # what a unit tells about itself, this board has no words for it
+
+
+def help_problems(files):
+    """An i without a text, and a text without an i."""
+    texts = set(re.findall(r"^  '(\w+)': \['", files["help.js"], re.M))
+    asked = set(re.findall(r'data-help="(\w+)"', files["index.html"]))
+    for made in MADE:
+        asked |= set(re.findall(made, files["main.js"]))
+    return ["no help text: " + name for name in sorted(asked - texts - NO_HELP)] + \
+           ["a help text that nothing shows: " + name for name in sorted(texts - asked)]
+
+
+def check_help(bugs):
+    sys.path.insert(0, os.path.join(PROJECT, "tools"))
+    import web_parts
+    files = web_parts.page(PROJECT, True)
+    found = help_problems(files)
+    if not bugs or found:
+        return found
+    planted = [("help.js", "  'voices': ['", "  'loud': ['"), ("index.html", 'data-help="beats"', 'data-help="meter"'),
+               ("main.js", "named('Voices', 'voices')", "named('Voices', 'parts')"), ("main.js", "'stat_lost'", "'stat_gone'")]
+    for name, original, bug in planted:
+        if files[name].count(original) != 1 or not help_problems(dict(files, **{name: files[name].replace(original, bug)})):
+            found.append("not noticed in %s: %s" % (name, bug))
+    return found
+
+
 def find_cjson():
     home = os.path.expanduser("~").replace("\\", "/")
     found = glob.glob(home + "/.platformio/packages/framework-espidf*/components/json/cJSON")
@@ -155,6 +218,9 @@ def main():
     if not os.path.isfile(os.path.join(args.cjson, "cJSON.c")):
         sys.exit("cJSON.c not found, name its folder with --cjson")
     os.makedirs(WORK, exist_ok=True)
+    problems = check_help(args.bugs)
+    if problems:
+        sys.exit("\n".join(problems))
 
     def run(command, limit=None):
         try:
@@ -209,7 +275,7 @@ def main():
         folder = os.path.join(WORK, "bug")
         os.makedirs(folder, exist_ok=True)
         for f in glob.glob(os.path.join(MINE, "*.h")) + mine:
-            shutil.copy(f, folder)
+            copy(f, folder)
         with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
             f.write(source.replace(original, bug))
         swapped = dict(objects)

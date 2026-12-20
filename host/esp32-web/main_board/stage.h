@@ -26,7 +26,8 @@ namespace stage {
 void start();
 void tick();          // housekeeping task, a few times a second
 void save_at_once();  // before a restart
-bool in_use();        // a unit is here, so the radio may not leave its channel
+bool in_use();        // a unit is here, so the radio may not leave its channel by itself
+bool playing();       // one of them plays, so it may not even if somebody asks for it
 
 // For the web server, which is one task
 void state_json(Json &j);    // "band", "clock" and "midi"

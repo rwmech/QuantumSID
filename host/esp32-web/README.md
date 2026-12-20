@@ -43,6 +43,7 @@ pio device monitor --port PORT
 ```
 
 - With wires 7 to 9 fitted, power the Zero and this board at about the same time, so both are plugged in while you flash.
+- `pio run` builds this firmware. The same project holds a second one for another board, the main board of a band: `pio run -e mainboard`, see [its README](main_board/README.md). Each refuses the update file of the other.
 - Put the ESP32's port in place of PORT, such as COM5 or /dev/ttyUSB0. `pio device list` shows all ports: the one with `VID:PID=2E8A:0009` is the Zero, do not use that one. Without a port PlatformIO picks one itself and may get the Zero.
 - Needs PlatformIO with platform espressif32 6.10.0 (ESP-IDF 5.4.0). The first build on a new PC lets PlatformIO fetch that platform. The build script itself downloads nothing: ESP-IDF's component manager and pip's index are switched off, so a missing part is an error and not a surprise.
 - On Windows set `PYTHONUTF8=1` and `PYTHONIOENCODING=utf-8` first, or ESP-IDF's scripts can stop on a character the console does not know.
@@ -168,6 +169,7 @@ Many keyboards have no aftertouch. Watch Incoming while you lean on a key: if no
 - No network to join: look at the console. No text at all means the cable is in the wrong port, or it only charges.
 - The page does not open by itself: type in `http://192.168.4.1`. That is also the way for a phone that tests networks with a name the board does not know, see "Names the hotspot answers". If that fails too, switch off mobile data for the moment, the phone may be using that instead.
 - An Android phone only says "no internet access" and offers no page: its Private DNS setting with a fixed provider keeps it from asking the board. Open `http://192.168.4.1`, or set Private DNS to automatic.
+- The page stops answering at `http://192.168.4.1`, or the address on your Wi-Fi leads nowhere: your router may use 192.168.4.x too. The board's own network has these addresses, so with both on, nobody can tell which side an address is on. Give the router another range, such as 192.168.1.x. The main board of a band always has its own network on, so there this matters at all times.
 - `quantumsid.local` does not open: some Android phones and company PCs do not look up such names. Use the address shown on the page and on the console.
 - The page answers "Open this board by its address or as quantumsid.local": it was opened under another name. Allowed are an IPv4 address and `quantumsid` alone or with `.local`, `.lan`, `.home`, `.home.arpa`, `.internal`, `.fritz.box` or `.localdomain`. This keeps other web sites from reaching the board through your browser.
 - Your Wi-Fi is not in the list: the board only sees 2.4 GHz. Networks with WEP or with a user name (company networks) are left out because it cannot join them.
@@ -182,6 +184,8 @@ Many keyboards have no aftertouch. Watch Incoming while you lean on a key: if no
 ## Working on the page
 
 `web/` holds four files: `index.html`, `app.css`, `app.js` and `help.js`. The build packs them into the firmware, 71 KB in all.
+
+The page of the main board takes parts of them: `app.css`, what stands in `app.js` between `// shared: on` and `// shared: off`, and what stands in `index.html` between `<!-- shared: NAME -->` and `<!-- /shared -->`. `tools/web_parts.py` cuts them out. Keep what only this board has outside of these marks, and run the page tests of both after a change inside.
 
 ```
 python tools/mock_server.py
@@ -334,6 +338,8 @@ How the lengths are worked out:
 | `main/status_light.cpp`, `main/light_mix.h` | the light on the board: its task, and which colour it has when |
 | `main/text.cpp`, `main/timing.h`, `main/order.h` | small parts without ESP-IDF, so a PC can test them |
 | `web/help.js` | all help texts of the page |
+| `main_board/`, `web_main/` | the firmware and the page of the main board, see [its README](main_board/README.md) |
+| `tools/web_parts.py` | puts the files of either page together |
 | `tests/` | PC tests |
 | `tools/build_web.py` | packs `web/` during the build |
 | `tools/mock_server.py`, `tools/mock_midi.py` | a made-up board and keyboard |

@@ -76,6 +76,8 @@
 #knob-list .go .tie { justify-self: center; }
 
 /* Settings */
+#light-part { display: grid; gap: inherit; }
+[data-setup] #light-part { display: none; }
 .stats { width: 100%; }
 .stats li { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; align-items: center; gap: 0 10px; border-top: 1px solid var(--line); padding: 7px 0; }
 .stats li[hidden] { display: none; }
@@ -94,6 +96,9 @@
   .links { grid-area: 1 / 4; }
   .tune-box { grid-area: 2 / 2 / 3 / 5; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 24px; }
   .transport { gap: 12px 22px; }
+}
+@media (min-width: 721px) and (max-width: 1180px) and (pointer: coarse) {
+  .unit { grid-template-columns: auto minmax(0, 1fr) minmax(270px, 1fr) auto; }  /* the i and the knob are wider here */
 }
 @media (max-width: 720px) {
   .transport { position: static; margin: -16px -14px 18px; padding: 12px 14px; }

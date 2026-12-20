@@ -301,10 +301,12 @@ void targets(Json &j)
     j.end_arr().end_obj();
 }
 
-void settings(Json &j, const Conductor::Row *rows, int count, uint32_t list)
+void settings(Json &j, const uint8_t id[6], const Conductor::Row *rows, int count, uint32_t list)
 {
     static const char *const kKinds[] = {"value", "choice", "switch", "press", "level"};
-    j.obj().num("serial", list).arr("rows");
+    char hex[13];
+    id_text(id, hex);
+    j.obj().num("serial", list).str("id", hex).arr("rows");
     for (int i = 0; i < count; i++) {
         const Conductor::Row &r = rows[i];
         const std::string name = clean_utf8(r.name, sizeof r.name - 1);
@@ -349,6 +351,14 @@ const char *change_band(Conductor &c, const cJSON *body, int64_t now)
     }
     if (is("choose")) {
         return words(c.choose(place, now));
+    }
+    // What the page shows may be old, so for the rest it says which unit it means
+    uint8_t id[6];
+    if (!id_from(text(body, "id"), id)) {
+        return kNonsense;
+    }
+    if (!c.is(place, id)) {
+        return "Another unit is at that place by now, so nothing was changed";
     }
     if (is("forget")) {
         return words(c.forget(place, now));

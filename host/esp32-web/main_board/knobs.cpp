@@ -210,10 +210,14 @@ void Knobs::only(int i)
 
 // Messages --------------------------------------------------------------------------
 
-void Knobs::released()
+void Knobs::released(Out &out)
 {
     candidate_ = -1;
-    for (Slot &s : slot_) {
+    for (int i = 0; i < count_; i++) {
+        Slot &s = slot_[i];
+        if (s.down && s.knob.mode == Mode::Hold) {
+            run(s, 0, out);  // as if it was let go, or a setting would stay as pressed
+        }
         s.down = false;
     }
 }

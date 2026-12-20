@@ -165,6 +165,7 @@ void to_json(Json &j)
     j.num("uptime", esp_timer_get_time() / 1000000).str("restart", restart_reason());
     j.num("hotspotDevices", wifi::hotspot_devices());  // -1 while it is off
 #ifdef QSID_MAIN_BOARD
+    j.num("hotspotRoom", wifi::hotspot_room());
     j.num("slowestKey", stage::slowest_key_us());
     j.end_obj();
 #else
