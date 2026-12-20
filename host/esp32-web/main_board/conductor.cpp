@@ -171,6 +171,24 @@ void Conductor::post_all(uint8_t type, size_t len)
     }
 }
 
+void Conductor::lose_flights(Unit &u, int64_t now)
+{
+    while (u.flights) {
+        u.lost++;
+        landed(u, u.flight[--u.flights], false, now);
+    }
+}
+
+void Conductor::radio_lost(int64_t now)
+{
+    now_ = now;
+    for (Unit &u : unit_) {
+        if (u.used && u.flights) {  // as when the radio forgets to tell, in tick()
+            lose_flights(u, now);
+        }
+    }
+}
+
 void Conductor::sent(const uint8_t to[6], bool arrived, int64_t now)
 {
     now_ = now;
@@ -332,10 +350,7 @@ void Conductor::tick(int64_t now)
             continue;
         }
         if (u.flights && now - u.flight_at > kFlightUs) {  // the radio has forgotten to tell
-            while (u.flights) {
-                u.lost++;
-                landed(u, u.flight[--u.flights], false, now);
-            }
+            lose_flights(u, now);
         }
         if (!u.here) {
             expect(u, now);
