@@ -17,12 +17,14 @@ Goals, in priority order:
 - First step is the test module: RP2350-Zero, MAX98357A breakout and an ESP32-S3 as host, joined by jumper wires without a breadboard (hardware/test_module/README.md).
 - The full device is not carved out yet. The v0.1 board in `hardware/` is a draft starting point, generated and checked but not routed or fabricated; expect it to change after the test module.
 - Code for the first build is written: engine, RP2350 firmware, ESP32-S3 web player with USB MIDI, mapped knobs and a profile per keyboard. It builds and passes its PC tests.
-- First run on real boards 2026-12-19. Running on them now: Zero acdf190, ESP32 1cc788a. The owner heard the test tone and the demo tune. Demo on the 8580 for about 20 s: 31% load on average, 54% at worst, no underruns at 150 MHz. All numbers: firmware/README.md, "Measured on a board".
+- First run on real boards 2026-12-19. Running on them now: 81975e3 on both. The owner heard the test tone and the demo tune. Demo on the 8580 for about 20 s: 31% load on average, 54% at worst, no underruns at 150 MHz. All numbers: firmware/README.md, "Measured on a board".
 - The serial link works both ways: 150 frames from the ESP32 without an error, and the ESP32 log says "module firmware 0.1.0, protocol 1".
 - The web page is in use by the owner: 24 tunes uploaded from it, kept through two firmware updates over USB, and tunes sent by the host play.
 - The 8 poly synths with 3-note chords: 27 to 31% load on average, 36% at worst, on 8580 and 6581, no underruns. Demos started through the web requests work, stop and leave the owner's setup as it was.
 - The hotspot is open and answers the test addresses of Android, Apple and Windows as designed (asked with curl). A PC on it with one adapter keeps its internet on another.
-- Not tested on hardware: the map icons, the Filter, Stats and Knobs tabs, the chip temperatures, joining a Wi-Fi network from the page, a MIDI keyboard, filter sweeps by ear, crash handling, Reed Organ load, the demo timed over a full minute.
+- Checked on the boards through the web requests, with the volume at 0: the figures of the Stats tab come in from both boards (36 degrees in the module, 45 in the ESP32), the demos of the poly synths start and stop, and 22 of the owner's 24 tunes play, each for 7 s, with 76% load at most (worst block 79%) and no underruns. The other two are RSID files, which v1 does not promise.
+- Known fault: when only the module restarts, the ESP32 counts the noise on the line as bad frames (312 once, then no more), and Stats says to check the wires until the ESP32 restarts too.
+- Not tested on hardware: the map icons and the Filter and Knobs tabs with a real keyboard, joining a Wi-Fi network from the page, a MIDI keyboard, filter sweeps by ear, crash handling, Reed Organ load, the demo timed over a full minute.
 - The Wi-Fi setup portal is built and passes its PC tests, not tried with real phones.
 - Next: the rest of the bring-up, and the portal on real phones, both in docs/plan.md. The steps for the bench are in firmware/README.md under "Flash and first sound".
 - Protocol 1, the spec for both sides: docs/protocol.md. Done and queued work: docs/plan.md. How the parts fit: docs/architecture.md.
