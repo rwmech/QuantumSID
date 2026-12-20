@@ -27,6 +27,9 @@ void start();
 void tick();          // housekeeping task, a few times a second
 void save_at_once();  // before a restart
 bool in_use();        // a unit is here, so the radio may not leave its channel by itself
+// The hotspot is about to go to that channel: call it until it says true, then they all know.
+// 0 if the channel is not known
+bool move_to(uint8_t channel);
 bool playing();       // one of them plays, so it may not even if somebody asks for it
 
 // For the web server, which is one task
@@ -36,7 +39,7 @@ void targets_json(Json &j);
 bool unit_json(Json &j, int place);  // false if that unit has told nothing
 // The address of that unit on our hotspot, 0 if it has none. id: as in state_json()
 uint32_t address_of(int place, const char *id);
-void radio_json(Json &j);    // "bad" and "units"
+void radio_json(Json &j);    // "bad", "restarts" and "units"
 int slowest_key_us();        // from the keyboard to the radio, 0 before the first one
 uint8_t take_notes();        // a bit for each place that has started a note since
 

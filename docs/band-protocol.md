@@ -59,6 +59,8 @@ Once it has a main board:
 - WELCOME, main board: the place 1 to 8. A unit keeps its place. Place 0 means not now: no room, or nobody has allowed it yet. The unit asks again.
 - HERE has a number that is made at random when the main board starts. When it changes, the unit says HELLO again.
 - A unit that hears HERE, but gets nothing addressed to it for 3 seconds, says HELLO again too. Once a unit is in, it gets a PING 4 times a second, so that silence means the main board counts it as away.
+- The numbers of a unit's messages go on over a HELLO, also one that it says in the middle of playing. A HELLO whose number is 1 to 200 after the last one is the same unit still running. Any other means that it has started again and holds no keys. Start with a random number, so that the two can be told apart.
+- Before the main board takes its hotspot to another channel, HERE says the new one, every 40 ms for 0.3 s. It can only do so where it knows the channel: somebody has picked a network from the list. Where a home network moves by itself, the hotspot is to announce it in its beacons, as any access point does, and a unit that loses it looks on all channels.
 - BYE, either side. A main board that gets something from a unit it does not have answers with BYE, reason 1, and the unit says HELLO again.
 - The same for a unit that it has but counts as away, because it was out of reach or a BYE came in its name: anything but HELLO is dropped and answered with BYE, reason 1, at most 5 times a second. So a forged BYE takes a unit away for a moment and not for good.
 - To strangers the main board sends at most 5 answers a second, all of them together, be it WELCOME with place 0 or BYE. Anybody can make up addresses, and every answer takes time from the keys. A unit that got none asks again a second later.
@@ -137,11 +139,14 @@ MIDI, main board to the unit that has the keyboard:
 | 1 | the pedal: last value of controller 64 |
 | 1 | the MIDI channel of the pedal, 0 to 15 |
 
-- The keys that are down repair what was lost: a key that sounds and is not in the list is let go. A key in the list that does not sound is not started late. The list has no channel: a key counts as down while it is down on any.
+- The keys that are down repair what was lost: a key that sounds and is not in the list is let go. A key in the list that does not sound is not started because of the list. The list has no channel: a key counts as down while it is down on any.
 - The pedal is put right both ways, down and up.
 - While a key or the pedal is down the list is sent again every 50 ms. When a unit gets no MIDI for 300 ms it lets go of every key, wheel and pedal that came by radio.
 - What was not confirmed is sent again in front of newer messages, except the start of a note. One that waited for 100 ms is not sent at all. After a failure the main board waits 5 ms, then 10, 20 and so on up to 320 ms.
 - Positions of a wheel, or of a knob that stays on its half and off 0, replace each other while they wait to be sent. A press and its release never do.
+- A unit that was out of reach for 300 ms or longer, or has started again, has let go of everything. When its messages are confirmed again, or with its WELCOME, the main board sends the keys that are held at that moment as new notes, with their velocity, and the pedal, wheels and pressure where they are. So here a note does start late, and that is meant: the player still holds it. If that message gets lost the keys are sent once more.
+- The main board sends no MIDI to a unit before its WELCOME has arrived. A unit drops MIDI that comes before it is in.
+- After 3 messages in a row that were not confirmed the main board sends that unit one at a time, every 50 ms to the one that has the keyboard and every 250 ms to any other, until one is confirmed. A message that nobody confirms keeps the radio busy for the longest time, and the keys of all others wait for it.
 - Bit 1 goes out when another unit gets the keyboard or it is unplugged, until it is confirmed. Keys, wheels and pedal go to rest as with an unplugged keyboard.
 - For the unit the main board is one more player beside its own keyboard and the web pages. Its own keyboard keeps working.
 

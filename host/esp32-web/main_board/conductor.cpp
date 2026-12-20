@@ -2,7 +2,7 @@
  * conductor.cpp
  * Description: the main board's side of the band, see conductor.h
  * Status: complete for live playing, without loops. Tested on a PC by main_board/tests
- * Required: common/band_protocol.h. No ESP-IDF
+ * Required: conductor.h. No ESP-IDF
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -18,6 +18,7 @@
 namespace {
 
 constexpr int64_t ms(int64_t n) { return n * 1000; }
+constexpr int64_t kLateUs = ms(100);  // KeySender leaves out the start of a note that is older
 constexpr uint8_t kNobody[6] = {};
 // A HELLO that ends with the name is from firmware before 2026-12-20. It knows no INVITE, and
 // after a BYE it goes on asking
@@ -146,7 +147,7 @@ bool Conductor::flies(const Unit &u, uint8_t type) const
 // The content is in its place already, see content()
 bool Conductor::post(Unit &u, uint8_t type, size_t len, int64_t now)
 {
-    if (u.flights == kFlights) {
+    if (!room(u, now)) {
         return false;
     }
     const size_t n = band::encode_frame(type, band_, u.numbers.next(), content(), len, frame_);
@@ -182,7 +183,12 @@ void Conductor::sent(const uint8_t to[6], bool arrived, int64_t now)
     memmove(u->flight, u->flight + 1, static_cast<size_t>(u->flights));
     u->flight_at = now;
     u->lost += !arrived;
+    if (!arrived && !u->failures) {
+        u->failing_since = now;
+    }
+    u->pause_until = now + (place_of(*u) == chosen_ ? kBadPauseChosen : kBadPause);
     landed(*u, type, arrived, now);
+    u->failures = arrived ? 0 : std::min(u->failures + 1, kBad);
     pump(*u, now);
 }
 
@@ -191,6 +197,13 @@ void Conductor::landed(Unit &u, uint8_t type, bool arrived, int64_t now)
     switch (type) {
     case band::MSG_MIDI:
         u.keys.sent(arrived);
+        if (arrived) {
+            u.given = false;
+            missed_some(u, now);
+            u.sure_at = now;
+        } else if (u.given) {  // KeySender sends no start of a note again
+            hands_.give(u.keys, now, u.keys_at);
+        }
         break;
     case band::MSG_KEYBOARD:
         u.tell_keyboard = u.tell_keyboard || (!arrived && place_of(u) == chosen_);
@@ -200,6 +213,14 @@ void Conductor::landed(Unit &u, uint8_t type, bool arrived, int64_t now)
         break;
     case band::MSG_WELCOME:
         u.tell_welcome = u.tell_welcome || !arrived;
+        if (arrived && u.fresh) {
+            u.fresh = false;
+            u.sure_at = now;
+            if (place_of(u) == chosen_) {
+                hands_.give(u.keys, now, now);
+                u.given = true;
+            }
+        }
         break;
     case band::MSG_INVITE:
         u.invited = u.invited || arrived;
@@ -234,37 +255,38 @@ void Conductor::pump(Unit &u, int64_t now)
     if (!u.used || !u.here) {
         return;
     }
-    if (u.tell_welcome && now >= u.welcome_at && !flies(u, MSG_WELCOME)) {
+    if (u.tell_welcome && now >= u.welcome_at && room(u, now) && !flies(u, MSG_WELCOME)) {
         welcome(u, now);
     }
-    if (u.tell_keyboard && now >= u.tell_at && !flies(u, MSG_KEYBOARD)) {
+    if (u.tell_keyboard && now >= u.tell_at && room(u, now) && !flies(u, MSG_KEYBOARD)) {
         // In front of the keys, because the unit loads its knobs for this keyboard with it
         u.tell_at = now + kRetryUs;
         u.tell_keyboard = !post(u, MSG_KEYBOARD, encode(keyboard_, content()), now);
     }
-    if (u.flights < kFlights && !flies(u, MSG_MIDI) && u.keys.due(now)) {
+    if (!u.fresh && room(u, now) && !flies(u, MSG_MIDI) && u.keys.due(now)) {
         Midi m;
+        u.keys_at = now;
         u.keys.make(now, m);
         if (!post(u, MSG_MIDI, encode(m, content()), now)) {
-            u.keys.sent(false);
+            landed(u, MSG_MIDI, false, now);
         }
     }
     if (u.order && now > u.order_until) {
         u.order = false;
     }
-    if (u.order && now >= u.order_at && !flies(u, MSG_TUNE)) {
+    if (u.order && now >= u.order_at && room(u, now) && !flies(u, MSG_TUNE)) {
         u.order_at = now + kRetryUs;
         post(u, MSG_TUNE, encode(u.order_is, content()), now);
     }
-    if (u.dirty && u.flights < kFlights && now >= u.values_at && !flies(u, MSG_SETTING)) {
+    if (u.dirty && room(u, now) && now >= u.values_at && !flies(u, MSG_SETTING)) {
         send_values(u, now);
     }
-    if (u.asking && now >= u.ask_at) {
+    if (u.asking && now >= u.ask_at && room(u, now)) {
         u.asks++;
         u.ask_at = now + (u.asks % kMostAsks ? kAskUs : kRestUs);
         post(u, MSG_SETTINGS, encode(SettingsAsk{u.have}, content()), now);
     }
-    if (now >= u.ping_at && !flies(u, MSG_PING)) {
+    if (now >= u.ping_at && room(u, now) && !flies(u, MSG_PING)) {
         u.ping_at = now + ms(kPingEveryMs);
         Ping p = {};
         p.number = ++u.ping;
@@ -278,8 +300,11 @@ void Conductor::tick(int64_t now)
 {
     using namespace band;
     now_ = now;
+    if (moving_ && now - moving_at_ >= kMovedUs) {
+        moving_ = 0;
+    }
     if (now >= here_at_) {
-        here_at_ = now + ms(kHereEveryMs);
+        here_at_ = now + (moving_ && now - moving_at_ < kMoveUs ? kMoveEvery : ms(kHereEveryMs));
         here_.flags = free_place(0) ? HERE_HAS_ROOM : 0;
         post_all(MSG_HERE, encode(here_, content()));
     }
@@ -404,6 +429,7 @@ void Conductor::received(const uint8_t from[6], const uint8_t *data, size_t len,
     if (f.type == MSG_BYE && decode(f.content, f.len, bye) && bye.reason == BYE_ELSEWHERE) {
         if (u->here) {
             leaves(*u);
+            u->heard = 0;
         }
         changes_ += !u->elsewhere;
         news_++;
@@ -424,10 +450,13 @@ void Conductor::received(const uint8_t from[6], const uint8_t *data, size_t len,
     if (f.type == MSG_BYE) {
         if (decode(f.content, f.len, bye)) {
             leaves(*u);
+            u->heard = 0;  // it was not lost
         }
         return;
     }
-    u->heard = now;
+    heard(*u, now);
+    u->last_number = f.seq;
+    u->knows_last = true;
     bool good = true;
     switch (f.type) {
     case MSG_PING: {
@@ -528,7 +557,12 @@ void Conductor::hello(const uint8_t from[6], const band::Frame &f, int64_t now)
         u->ip = h.ip;
         memcpy(u->fw, h.fw, sizeof u->fw);
         memcpy(u->name, h.name, sizeof u->name);
-        u->heard = now;
+        heard(*u, now);
+        // One that has started again holds no keys, also if that took it no time
+        const uint16_t ahead = static_cast<uint16_t>(f.seq - u->last_number);
+        u->fresh = u->fresh || !u->here || !u->knows_last || ahead > kContinues;  // 0: it came twice
+        u->last_number = f.seq;
+        u->knows_last = true;
         arrives(*u, now);
         return;
     }
@@ -602,6 +636,7 @@ void Conductor::free_unit(const band::Hello &h, int64_t now)
             return;  // one that is in the band does not say this, somebody else does in its name
         }
         leaves(*u);
+        u->heard = 0;
     }
     news_ += !u->free_at;
     u->free_at = now;
@@ -743,10 +778,11 @@ void Conductor::arrives(Unit &u, int64_t now)
     u.out = u.elsewhere = u.late = u.invited = false;
     u.been = true;
     u.come_until = u.free_at = u.asks_at = u.invite_at = 0;
-    if (!u.here) {
-        u.here = true;  // what is in flight stays: how that went is still to come
+    if (!u.here || u.fresh) {
+        u.here = u.fresh = true;  // what is in flight stays: how that went is still to come
         u.keys = band::KeySender();
         u.keys.let_go();
+        u.failures = 0;
         u.worst_us = 0;
         memset(u.played_at, 0, sizeof u.played_at);
     }
@@ -770,13 +806,32 @@ void Conductor::leaves(Unit &u)
 {
     news_++;
     u.here = false;
-    u.flights = 0;
+    u.flights = u.failures = 0;
     u.keys = band::KeySender();
     u.knows_tune = u.order = u.dirty = u.holding = u.asking = u.tell_keyboard = u.tell_welcome = false;
     u.delay_us = 0;
-    if (place_of(u) == chosen_) {
-        memset(owned_, 0, sizeof owned_);
+}
+
+// Its messages arrive again. After so long without them it has let go of everything by itself,
+// and what was pressed since is lost, or so late that KeySender has left it out
+void Conductor::missed_some(Unit &u, int64_t now)
+{
+    const int64_t since = u.failures ? std::min(u.sure_at, u.failing_since) : u.sure_at;
+    if (place_of(u) == chosen_ && now - since >= ms(band::kKeysGoneMs)) {
+        hands_.give(u.keys, now, u.keys_at - kLateUs);
+        u.given = true;
     }
+}
+
+// Anything from it, so it is in reach
+void Conductor::heard(Unit &u, int64_t now)
+{
+    const int64_t silent = u.heard ? now - u.heard : 0;
+    if (silent >= kDropUs) {
+        u.drops++;
+        u.longest = std::max(u.longest, silent);
+    }
+    u.heard = now;
 }
 
 // What units tell ---------------------------------------------------------------------------
@@ -1020,6 +1075,30 @@ const Conductor::Row *Conductor::settings(int place, int &count, uint32_t &list,
     return rows_.row[place - 1];
 }
 
+// The channel ----------------------------------------------------------------------------------
+
+void Conductor::channel(uint8_t channel)
+{
+    if (moving_ && channel != moving_) {
+        return;  // it is on its way
+    }
+    moving_ = 0;
+    here_.channel = channel;
+}
+
+bool Conductor::move_to(uint8_t channel, int64_t now)
+{
+    now_ = now;
+    if (!channel || (channel == here_.channel && !moving_) || !anybody_here()) {
+        return true;
+    }
+    if (channel != moving_) {
+        moving_ = here_.channel = channel;
+        moving_at_ = here_at_ = now;
+    }
+    return now - moving_at_ >= kMoveUs;
+}
+
 // The keyboard -----------------------------------------------------------------------------------
 
 void Conductor::keyboard(const band::Keyboard &k, int64_t now)
@@ -1055,13 +1134,27 @@ void Conductor::key(const uint8_t *msg, size_t len, int64_t now)
     } else if (used) {
         return;
     }
+    const uint8_t whole[3] = {status, d1, d2};
+    hands_.take(whole, now);
     Unit *const u = at(chosen_);
-    if (!u || !u->here) {
+    if (u && kind == 0x90 && d2) {
+        owned_[channel][d1 >> 3] |= bit;
+    }
+    if (!u) {
+        hands_.empty();
         return;
     }
+    if (!u->here) {
+        return;  // one that is away for a moment gets what is still held when it comes back
+    }
     if (kind == 0x90 && d2) {
-        owned_[channel][d1 >> 3] |= bit;
         lights_ |= 1 << (chosen_ - 1);
+    }
+    if (u->fresh) {
+        return;  // it gets what is held then
+    }
+    if (!u->keys.holding()) {
+        u->sure_at = now;  // until here there was nothing it could have lost
     }
     u->keys.add(msg, len, now);
     pump(*u, now);
@@ -1070,7 +1163,7 @@ void Conductor::key(const uint8_t *msg, size_t len, int64_t now)
 void Conductor::let_go(int64_t now)
 {
     now_ = now;
-    memset(owned_, 0, sizeof owned_);
+    give_keyboard(chosen_);
     knobs_.released(*this);
     Unit *const u = at(chosen_);
     if (u && u->here) {
@@ -1099,6 +1192,19 @@ bool Conductor::anybody_here() const
 
 bool Conductor::keys_held() const { return chosen_ && unit_[chosen_ - 1].keys.holding(); }
 
+void Conductor::give_keyboard(int place)
+{
+    chosen_ = place;
+    hands_.empty();
+    memset(owned_, 0, sizeof owned_);
+    for (Unit &u : unit_) {
+        u.given = false;
+    }
+    if (Unit *const u = at(place)) {
+        u->pause_until = 0;
+    }
+}
+
 // Choosing, joining, leaving ------------------------------------------------------------------------
 
 Conductor::Result Conductor::choose(int place, int64_t now)
@@ -1112,8 +1218,7 @@ Conductor::Result Conductor::choose(int place, int64_t now)
         return Result::Ok;
     }
     Unit *const before = at(chosen_);
-    memset(owned_, 0, sizeof owned_);
-    chosen_ = place;
+    give_keyboard(place);
     changes_++;
     news_++;
     if (before && before->here) {
@@ -1177,7 +1282,9 @@ Conductor::Result Conductor::add(const uint8_t id[6], int64_t now)
             return Result::Elsewhere;
         }
         if (!u->here && !u->come_until) {
-            chosen_ = in_band(chosen_) ? chosen_ : place_of(*u);
+            if (!in_band(chosen_)) {
+                give_keyboard(place_of(*u));
+            }
             changes_++;
             if (u->asks_at) {
                 arrives(*u, now);
@@ -1209,7 +1316,9 @@ Conductor::Result Conductor::add(const uint8_t id[6], int64_t now)
         u.heard = now;
         f.used = false;
         call_by_kind(u);
-        chosen_ = chosen ? chosen_ : place;
+        if (!chosen) {
+            give_keyboard(place);
+        }
         changes_++;
         if (f.free) {
             u.free_at = now;
@@ -1243,7 +1352,9 @@ Conductor::Result Conductor::remove(int place, int64_t now)
     leaves(*u);
     *u = Unit();
     u->numbers = band::Numbers(random());
-    chosen_ = chosen_ == place ? 0 : chosen_;
+    if (chosen_ == place) {
+        give_keyboard(0);
+    }
     changes_++;
     return Result::Ok;
 }
@@ -1371,7 +1482,7 @@ void Conductor::set_tempo(int tempo)
 void Conductor::panic(int64_t now)
 {
     now_ = now;
-    memset(owned_, 0, sizeof owned_);
+    give_keyboard(chosen_);
     for (Unit &u : unit_) {
         if (!u.used || !u.here) {
             continue;
@@ -1404,13 +1515,16 @@ uint8_t Conductor::take_notes()
     return n;
 }
 
-int Conductor::figures(Figures out[kPlaces]) const
+int Conductor::figures(Figures out[kPlaces], int64_t now) const
 {
     int n = 0;
     for (const Unit &u : unit_) {
         if (u.used && !ghost(u)) {
+            const int64_t silent = u.heard ? now - u.heard : 0;
+            const bool gone = silent >= kDropUs;  // and not back yet
+            const int64_t longest = std::max(u.longest, gone ? silent : 0) / 1000;
             out[n++] = {static_cast<uint8_t>(place_of(u)), u.sent, u.lost, u.arrivals.lost(), u.arrivals.repeated(),
-                        u.delay_us, u.worst_us};
+                        u.delay_us, u.worst_us, u.drops + gone, static_cast<uint32_t>(std::min<int64_t>(longest, UINT32_MAX))};
         }
     }
     return n;

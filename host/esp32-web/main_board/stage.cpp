@@ -35,6 +35,7 @@
 #include "midi.h"
 #include "nvs.h"
 #include "outgoing.h"
+#include "radio_watch.h"
 #include "shelf.h"
 #include "status_light.h"
 #include "usb_midi.h"
@@ -54,6 +55,7 @@ constexpr uint32_t kBeforeMagic = 0x31424e4b;  // KnobBefore
 Lock g_lock;
 QueueHandle_t g_monitor = nullptr;
 std::atomic<int> g_slowest{0};
+std::atomic<uint32_t> g_restarts{0};  // of the radio, because it did not send any more
 std::atomic<bool> g_in_use{false};
 std::atomic<int64_t> g_lit_at{0};
 std::atomic<uint8_t> g_lit_kind{0};
@@ -185,6 +187,20 @@ void flush()
     }
 }
 
+// Without the hotspot, whose devices notice nothing of it
+void heal_radio(int64_t now, bool &up)
+{
+    static RadioWatch watch;
+    const band_radio::Figures f = band_radio::figures();
+    if (watch.sick(now, f.sent + f.to_all, f.confirmed + f.failed, f.refused + f.silent)) {
+        ESP_LOGW(TAG, "the radio does not send any more, starting it again");
+        band_radio::stop();
+        up = false;  // run() starts it
+        g_in_radio = 0;
+        g_restarts++;
+    }
+}
+
 void run(void *)
 {
     static band_radio::Event e;
@@ -234,6 +250,7 @@ void run(void *)
             tell_page();
         }
         flush();
+        heal_radio(now, up);
         if (ticked) {
             show_beat(shown);
             glow(now);
@@ -520,6 +537,11 @@ void save_at_once()
 
 bool in_use() { return g_in_use; }
 
+bool move_to(uint8_t channel)
+{
+    return with_band([&](Conductor &c) { return c.move_to(channel, now_us()); });
+}
+
 bool playing()
 {
     Guard g(g_lock);
@@ -587,10 +609,10 @@ void radio_json(Json &j)
     uint32_t bad;
     {
         Guard g(g_lock);
-        count = g_band->figures(f);
+        count = g_band->figures(f, now_us());
         bad = g_band->bad_frames();
     }
-    j.num("bad", bad);
+    j.num("bad", bad).num("restarts", g_restarts.load());
     band_json::radio(j, "units", f, count);
 }
 
