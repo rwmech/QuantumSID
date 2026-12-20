@@ -13,6 +13,7 @@
 import argparse
 import glob
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -151,6 +152,36 @@ def copy(path, folder):
             time.sleep(0.1)
 
 
+# Where main.js makes an i: named(label, 'x'), a fader with its name, a row of the figures
+MADE = (r"\bnamed\(.*?, '(\w+)'\)", r"\bfader\(.*?\bname: '(\w+)'", r"statRow\(\w+, [^,]+, [^,]+(?:, delay'|, lost')?, '(\w+)'")
+NO_HELP = {"unit"}  # what a unit tells about itself, this board has no words for it
+
+
+def help_problems(files):
+    """An i without a text, and a text without an i."""
+    texts = set(re.findall(r"^  '(\w+)': \['", files["help.js"], re.M))
+    asked = set(re.findall(r'data-help="(\w+)"', files["index.html"]))
+    for made in MADE:
+        asked |= set(re.findall(made, files["main.js"]))
+    return ["no help text: " + name for name in sorted(asked - texts - NO_HELP)] + \
+           ["a help text that nothing shows: " + name for name in sorted(texts - asked)]
+
+
+def check_help(bugs):
+    sys.path.insert(0, os.path.join(PROJECT, "tools"))
+    import web_parts
+    files = web_parts.page(PROJECT, True)
+    found = help_problems(files)
+    if not bugs or found:
+        return found
+    planted = [("help.js", "  'voices': ['", "  'loud': ['"), ("index.html", 'data-help="beats"', 'data-help="meter"'),
+               ("main.js", "named('Voices', 'voices')", "named('Voices', 'parts')"), ("main.js", "'stat_lost'", "'stat_gone'")]
+    for name, original, bug in planted:
+        if files[name].count(original) != 1 or not help_problems(dict(files, **{name: files[name].replace(original, bug)})):
+            found.append("not noticed in %s: %s" % (name, bug))
+    return found
+
+
 def find_cjson():
     home = os.path.expanduser("~").replace("\\", "/")
     found = glob.glob(home + "/.platformio/packages/framework-espidf*/components/json/cJSON")
@@ -167,6 +198,9 @@ def main():
     if not os.path.isfile(os.path.join(args.cjson, "cJSON.c")):
         sys.exit("cJSON.c not found, name its folder with --cjson")
     os.makedirs(WORK, exist_ok=True)
+    problems = check_help(args.bugs)
+    if problems:
+        sys.exit("\n".join(problems))
 
     def run(command, limit=None):
         try:

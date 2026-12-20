@@ -85,6 +85,10 @@
       await test(name + ': every i has a text', null, () => $$('.info').filter(shown).every((b) => HELP[helpKey(b.dataset.help)]));
       await test(name + ': every key and field has a name', null, () => $$('button, input, select, a').filter(shown)
         .every((n) => said(n) || n.getAttribute('aria-label') || n.labels?.length));
+      await test(name + ': no value runs into its label', null, () => $$('.field').filter(shown).every((f) => {
+        const [label, value] = [f.querySelector('.named, label'), f.querySelector('output')].map((n) => n?.getBoundingClientRect());
+        return !label || !value || value.left >= label.right || value.top >= label.bottom;
+      }));
       await test(name + ': every control with a map has its icon', null, () => $$('[data-map]').filter(shown).every((b) => marks.get(b)?.isConnected));
     }
     go('#live');

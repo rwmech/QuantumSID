@@ -5,7 +5,7 @@
  * Status: complete for live playing, without loops. Tested on a PC by main_board/tests
  * Required: common/band_protocol.h, knobs.h, clock.h. No ESP-IDF, so that the PC can test it
  *
- * Nothing in here waits, locks or allocates. band.cpp owns the one Conductor, its lock and the
+ * Nothing in here waits, locks or allocates. stage.cpp owns the one Conductor, its lock and the
  * radio. Times are in microseconds of this board's own timer.
  *
  * Copyright (C) 2026 Robert Mech
