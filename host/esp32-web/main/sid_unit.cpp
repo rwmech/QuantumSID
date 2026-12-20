@@ -24,6 +24,7 @@
 #include "sound.h"
 #include "status_light.h"
 #include "usb_midi.h"
+#include "util.h"
 #include "wifi.h"
 
 namespace sid_unit {
@@ -36,7 +37,12 @@ Lock g_lock;
 band::TuneState g_tune = {};
 band::Keyboard g_gear = {};  // on the USB port, as the housekeeping saw it last
 
-PortCopy g_port;
+// 2 KB, so in PSRAM. Made at the first use, from either task
+PortCopy &the_port()
+{
+    static PortCopy &p = in_psram<PortCopy>();
+    return p;
+}
 
 band::TuneState tune_now()
 {
@@ -74,15 +80,15 @@ struct : unit::Instrument {
     void release() override { midi::release(midi::kBand); }
     void port(uint8_t use) override
     {
-        const uint8_t before = g_port.use();
-        g_port.use(use);
+        const uint8_t before = the_port().use();
+        the_port().use(use);
         if (before != use) {
-            midi::stalled();  // what the keyboard here holds ends here as well
+            usb_midi::wake();  // the USB task lets go of what the keyboard holds here, see port_round()
         }
     }
     Next next(uint8_t msg[3], int64_t &at) override
     {
-        switch (g_port.next(msg, at)) {
+        switch (the_port().next(msg, at)) {
         case PortCopy::Next::Message: return Next::Message;
         case PortCopy::Next::LetGo: return Next::LetGo;
         default: return Next::Nothing;
@@ -180,13 +186,26 @@ unit::Instrument &instrument() { return g_instrument; }
 
 bool from_port(const uint8_t *msg, int len, int64_t at)
 {
-    const uint8_t use = g_port.use();
-    if (use == band::PORT_KEEP) {
-        return true;
+    port_round();
+    const bool here = the_port().heard(msg, len, at, [] { return midi::learning(); });
+    if (the_port().use() != band::PORT_KEEP) {
+        band_radio::wake();  // so that it does not wait for the next round of the radio task
     }
-    const bool here = g_port.heard(msg, len, at, use == band::PORT_SEND && midi::learning());
-    band_radio::wake();  // so that it does not wait for the next round of the radio task
     return here;
+}
+
+void port_round()
+{
+    // Only this task plays the keyboard here, so only this one may end what it holds
+    if (the_port().changed()) {
+        midi::stalled();
+    }
+}
+
+void port_lost()
+{
+    the_port().let_go();
+    band_radio::wake();
 }
 unit::Keeper &keeper() { return g_keeper; }
 
