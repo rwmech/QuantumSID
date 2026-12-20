@@ -156,6 +156,32 @@ What is not in that list goes on to the chosen unit.
 
 The list names a unit by the 6 bytes it has in its HELLO, never by its place. So its knobs wait for it when it is taken out, and the next unit at that place gets none of them.
 
+## Keys from the port of a unit
+
+Planned 2026-12-20, agreed for units and the MIDI bridge. Nothing reads or sends it yet.
+
+Keyboards and pads can be plugged into the main board, into an instrument, or into a MIDI bridge. Wherever they are, the main board decides what they play. So a unit can pass on what is played on its own USB port.
+
+- PORT, 0x12, main board to unit, 1 byte. Sent until it is confirmed, and again after each WELCOME:
+  - 0: the unit keeps it to itself, as it does without a band. From the start, and again when the band is gone.
+  - 1: the unit plays it and sends a copy. For a loop that is recorded while somebody plays the unit itself.
+  - 2: the unit sends it and does not play it.
+- Any change of PORT lets go of what the port holds at that moment: keys, pedal and wheels. While the page of the unit waits for a knob to map, the message still gets there, also with 2.
+- MIDI and KEYBOARD then go from the unit to the main board too, with the same content, flags and rules: keys that are down, retries, 300 ms of silence, bit 1 for everything to rest when something is unplugged. KEYBOARD comes after each PORT that is not 0, and when something is plugged in or out.
+- The messages are as the device sends them, with its channels and before any map of the unit. Clock, active sensing and exclusive messages are left out.
+- The time of a key is when the message arrived, less its age.
+- A new bit in HELLO, 64, says that a unit can do this.
+- The main board never sends back to a unit, as keys, what came from it. A piano that sounds by itself would play each key twice, and gear that echoes would never stop.
+- Limit: a unit has one port. What comes from an adapter with several sockets is one stream, so a key that two of them hold counts as one.
+
+The MIDI bridge is a unit of kind 4, MIDI gear. A main board that does not know that kind shows it like 0.
+
+- Channels in HELLO are 1 if what is plugged in takes notes, so if it has an endpoint for them, and 0 if it only sends or nothing is there. With 0 the page has nothing to play and shows the bridge only with the devices. An adapter always looks as if it takes notes.
+- It says HELLO again when that changes. If channels go to 0 for a moment, the keyboard stays with that unit and nobody else gets it.
+- Its name is that of the gear.
+
+Several devices that play one unit are one player for it. The main board puts them together, with the loops: a key ends when the last one that holds it lets go, the pedal is down while anybody's is, and of wheels the last one moved counts. So MIDI has no number of a device. If it ever needs one, it can grow at the end, and a bit in HELLO says who knows it. KEYBOARD names the first device that plays the unit, and the unit's own map counts for that one only.
+
 ## Settings
 
 - A value on the radio is steps above the lowest one, 0 to 16383. So it is never negative, and no step gets lost.
@@ -180,6 +206,10 @@ A unit lists only those it has. Those of the SID unit are in host/esp32-web/main
 
 - The clock is the hotspot's own (TSF): every station keeps a copy in step with the beacons, in microseconds. ESP-IDF reads it with esp_wifi_get_tsf_time(). How exact it is has to be measured on the boards.
 - A unit that is not joined reads 0 there. It then may play live, and does not start loops.
+- Time of day, planned 2026-12-20, for dates on songs and loops: no music depends on it. A page that is opened on the main board tells its date, time and offset from UTC, and the newest one counts. The board keeps what the time of day was when the shared clock was 0, so it stays right by itself. It is gone at power off, and not to know it is normal.
+  - HERE gets 10 bytes more at its end: 8 microseconds since 1970 in UTC when the shared clock was 0, or 0 for unknown, and 2 minutes ahead of UTC, signed. Older boards ignore them, and a unit that joins later has it within 250 ms.
+  - Taken only from 2025 to 2099 and with an offset of 14 hours at most. Anything else is unknown.
+  - A unit that is alone, or whose main board does not know it, takes it from its own page in the same way. What the band says goes first.
 - BEAT, main board, to all, 4 times a beat and on every change. A lost one does no harm, each says everything: 1 byte running or not, 8 clock time of a beat, 4 number of that beat from 0, 2 tempo in 1/100 BPM (1000 to 50000), 1 beats in a bar (1 to 32).
 - Bars are counted from beat 0. So the beats in a bar change only while stopped.
 - A unit works out bar lines from the last BEAT and adds its own timing offset, -500 to +500 ms, kept in the unit.
@@ -213,7 +243,7 @@ Second step, after live playing works. The numbers are reserved, nothing reads o
 | 0x06 | CALL | 0x32 | TUNE STATE |
 | 0x07 | INVITE | 0x40 to 0x44 | loops: OFFER, ASK, PART, DONE, RUN |
 | 0x10 | MIDI | | |
-| 0x11 | KEYBOARD | | |
+| 0x11 | KEYBOARD | 0x12 | PORT, planned |
 
 ## To be measured on the boards
 
