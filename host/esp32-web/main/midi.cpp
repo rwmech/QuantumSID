@@ -51,14 +51,20 @@ QueueHandle_t g_monitor = nullptr;
 
 // What was sent for each key the keyboard holds, so that the end of a note always matches
 // even if transpose changed in between.
-uint8_t g_held[16][128];
+enum Side { kOwn, kFar, kSides };  // the keyboard at this board, and the one at the main board
+uint8_t g_held[kSides][16][128];
 uint8_t g_page_held[kMaxPages][16][16];  // one bit for each note
 // How many of those sound each note. Two keys can be the same note after a change of
 // transpose, or on two pages. The module gets the end with the last one.
 std::atomic<uint8_t> g_sounding[16][128];
 
-int g_only = 0;  // channel the player listened to when the last message came, USB task only
+int g_only[kSides] = {};  // channel heard when the last message came, only its own task uses it
 std::atomic<int64_t> g_last_at{0};
+std::atomic<uint16_t> g_notes{0};
+std::atomic<int64_t> g_played_at[3];  // keyboard, page, band
+
+bool has_keyboard(int who) { return who == kKeyboard || who == kBand; }
+Side side_of(int who) { return who == kBand ? kFar : kOwn; }
 
 void begin(uint8_t channel, uint8_t note) { g_sounding[channel][note]++; }
 
@@ -74,7 +80,9 @@ void end(uint8_t channel, uint8_t note, uint8_t velocity, int64_t t0, Hurry hurr
 
 void forget_channel(uint8_t channel)
 {
-    memset(g_held[channel], kNone, sizeof g_held[channel]);
+    for (auto &side : g_held) {
+        memset(side[channel], kNone, sizeof side[channel]);
+    }
     for (auto &page : g_page_held) {
         memset(page[channel], 0, sizeof page[channel]);
     }
@@ -170,10 +178,11 @@ void let_go(int who, bool unplugged = false)
     const int64_t t0 = 0;  // not a key, so it does not count for the latency figure
     for (uint8_t channel = 0; channel < 16; channel++) {
         for (int n = 0; n < 128; n++) {
-            if (who == kKeyboard) {
-                if (g_held[channel][n] != kNone) {
-                    end(channel, g_held[channel][n], 0, t0, Hurry::CanWait);
-                    g_held[channel][n] = kNone;
+            if (has_keyboard(who)) {
+                uint8_t &held = g_held[side_of(who)][channel][n];
+                if (held != kNone) {
+                    end(channel, held, 0, t0, Hurry::CanWait);
+                    held = kNone;
                 }
             } else if (who <= kMaxPages && (g_page_held[who - 1][channel][n / 8] >> n % 8 & 1)) {
                 g_page_held[who - 1][channel][n / 8] &= ~(1 << n % 8);
@@ -181,7 +190,7 @@ void let_go(int who, bool unplugged = false)
             }
         }
     }
-    if (who == kKeyboard) {
+    if (has_keyboard(who)) {
         Guard g(g_lock);
         if (unplugged) {
             surely([] { g_mapper.unplugged(g_out); });
@@ -209,23 +218,24 @@ bool feed(uint8_t status, uint8_t d1, uint8_t d2, bool heard)
     return used;
 }
 
-void from_keyboard(uint8_t status, uint8_t d1, uint8_t d2, int64_t t0)
+void from_keyboard(int who, uint8_t status, uint8_t d1, uint8_t d2, int64_t t0)
 {
+    const Side side = side_of(who);
     const uint8_t kind = status & 0xf0;
     const uint8_t channel = status & 0x0f;
     const bool key_up = kind == 0x80 || (kind == 0x90 && d2 == 0);
 
     // What was pressed on a channel that is no longer listened to could never end
     const int only = settings::get(Set::MidiChannel);
-    if (only != g_only) {
-        g_only = only;
-        let_go(kKeyboard);
+    if (only != g_only[side]) {
+        g_only[side] = only;
+        let_go(who);
     }
     const bool heard = !only || channel + 1 == only;
     const bool used = g_mapper.listens(status, d1) && feed(status, d1, d2, heard);
 
     if (key_up) {
-        uint8_t &held = g_held[channel][d1];
+        uint8_t &held = g_held[side][channel][d1];
         if (held != kNone) {
             end(channel, held, kind == 0x80 ? d2 : 0, t0, Hurry::Key);
             held = kNone;
@@ -233,7 +243,7 @@ void from_keyboard(uint8_t status, uint8_t d1, uint8_t d2, int64_t t0)
         if (g_mapper.listens(0xd0, 0)) {  // the note is out, this can take its time
             bool last = true;
             for (int n = 0; n < 128 && last; n++) {
-                last = g_held[channel][n] == kNone;
+                last = g_held[side][channel][n] == kNone;
             }
             Guard g(g_lock);
             g_mapper.key_up(channel, d1, last, heard, g_out);
@@ -248,7 +258,7 @@ void from_keyboard(uint8_t status, uint8_t d1, uint8_t d2, int64_t t0)
         if (note < 0 || note > 127) {
             return;
         }
-        uint8_t &held = g_held[channel][d1];
+        uint8_t &held = g_held[side][channel][d1];
         if (held != note) {
             if (held != kNone) {
                 end(channel, held, 0, t0, Hurry::Key);
@@ -365,18 +375,23 @@ void tick()
 void input(int who, const uint8_t *msg, int len, int64_t t0)
 {
     const uint8_t status = msg[0];
-    if (status < 0x80 || status >= 0xf0 || who < 0 || who > kMaxPages) {
+    if (status < 0x80 || status >= 0xf0 || who < 0 || who > kBand) {
         return;  // clock, active sensing and other system messages
     }
     const uint8_t d1 = len > 1 ? msg[1] & 0x7f : 0;
     const uint8_t d2 = len > 2 ? msg[2] & 0x7f : 0;
-    if (who == kKeyboard) {
-        from_keyboard(status, d1, d2, t0);
+    const int kind = who == kKeyboard ? 0 : who == kBand ? 2 : 1;
+    if ((status & 0xf0) == 0x90 && d2) {
+        g_notes++;
+        g_played_at[kind] = t0;
+    }
+    if (has_keyboard(who)) {
+        from_keyboard(who, status, d1, d2, t0);
         g_last_at = t0;
     } else {
         from_page(who - 1, status, d1, d2, t0);
     }
-    const Event ev = {static_cast<uint8_t>(who != kKeyboard), status, d1, d2};
+    const Event ev = {static_cast<uint8_t>(kind), status, d1, d2};
     xQueueSend(g_monitor, &ev, 0);  // a full monitor loses lines, never notes
 }
 
@@ -392,6 +407,9 @@ void release(int who)
 }
 
 void stalled() { let_go(kKeyboard); }
+void band_quiet() { let_go(kBand); }
+
+Played played() { return {g_notes, g_played_at[0], g_played_at[1], g_played_at[2]}; }
 
 bool owes_volume() { return g_mapper.owes(); }
 
@@ -427,10 +445,12 @@ void panic()
 
 bool quiet()
 {
-    for (const auto &channel : g_held) {
-        for (const uint8_t note : channel) {
-            if (note != kNone) {
-                return false;
+    for (const auto &side : g_held) {
+        for (const auto &channel : side) {
+            for (const uint8_t note : channel) {
+                if (note != kNone) {
+                    return false;
+                }
             }
         }
     }

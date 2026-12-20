@@ -20,31 +20,41 @@ struct cJSON;
 
 namespace midi {
 
-// Who sends: the USB keyboard, or 1 and up for an open page. Each has its own held keys.
+// Who sends: the USB keyboard, 1 and up for an open page, or the main board of the band by radio.
+// Each has its own held keys.
 constexpr int kKeyboard = 0;
 constexpr int kMaxPages = 6;
+constexpr int kBand = kMaxPages + 1;
 constexpr int kNobody = -1;
 
 // One received message as the page's monitor shows it
 struct Event {
-    uint8_t source, status, data1, data2;  // source 0 is the keyboard, 1 a page
+    uint8_t source, status, data1, data2;  // source 0 is the keyboard, 1 a page, 2 the main board
 };
 
 void start();  // with the standard controls
 void tick();   // housekeeping task
 
-// From the USB task or the web server task. t0 is the time the message arrived, used for the
-// latency figure.
+// From the USB task, the web server task or the task of the band radio, one for each kind of
+// sender. t0 is the time the message arrived, used for the latency figure.
 void input(int who, const uint8_t *msg, int len, int64_t t0);
 
 // Ends every note `who` still holds, for an unplugged keyboard or a closed page. For the
-// keyboard also every wheel, pedal and the pressure, and the volume goes back to normal. If it
+// keyboard, and the band, also every wheel, pedal and the pressure, and the volume goes back to normal. If it
 // was turned down, notes from a page are cut off too, or they would get louder. Learning ends
 // too when the keyboard goes, or the page that asked for it.
 void release(int who);
 // The keyboard is still plugged in but its messages stopped for a moment. The same for what it
 // holds, but the volume stays, and learning goes on.
 void stalled();
+void band_quiet();  // the same for what came by radio
+
+// How many notes anybody has started, and when each kind of player last did, 0 for never
+struct Played {
+    uint16_t notes;
+    int64_t keyboard, page, band;
+};
+Played played();
 
 // The keyboard went while its volume was down, and nothing has been played since. owes_volume()
 // is one atomic read. pay_volume() sends the normal one on a channel where a part listens. Only
@@ -58,7 +68,7 @@ void play_late(uint8_t channel, uint8_t note, uint8_t velocity);
 // Silence, and forget every held key. The volume is back to normal, or where the player left a
 // control that is still tied to it.
 void panic();
-bool quiet();  // no key of the keyboard is down and nothing has moved for a second
+bool quiet();  // no key of a keyboard is down and nothing has moved for a second
 bool resting();  // the same, and no page holds a key
 
 size_t drain(Event *out, size_t max);  // monitor, called by the web task only

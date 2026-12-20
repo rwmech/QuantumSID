@@ -51,6 +51,7 @@ if(QSID_MAIN_BOARD)
 else()
     set(main_board)
     set(own
+        "band_unit.cpp"
         "demo.cpp"
         "length.cpp"
         "lengths.cpp"
@@ -63,6 +64,7 @@ else()
         "profiles.cpp"
         "sound.cpp"
         "storage.cpp"
+        "unit.cpp"
         "generated/web_files.cpp"
         "${common}/qsid_frame.cpp"
         "${common}/qsid_presets.cpp"

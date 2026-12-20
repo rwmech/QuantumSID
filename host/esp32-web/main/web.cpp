@@ -54,6 +54,7 @@
 #include "profiles.h"
 #include "sound.h"
 #include "storage.h"
+#include "unit.h"
 #endif
 
 namespace web {
@@ -344,6 +345,7 @@ std::string state_json()
     usb_json(j);
     midi::to_json(j, "midi");
     wifi::to_json(j, "wifi", false);
+    unit::to_json(j, "band");
     j.obj("library").flag("ok", !storage::failed()).flag("ready", library::ready());
     j.num("count", library::count()).num("serial", library::serial());
     j.num("lengths", library::length_serial());
@@ -981,6 +983,7 @@ const char *change_midi(const cJSON *body)
 }
 
 const char *change_sound(const cJSON *body) { return sound::action(body, page_of(body)); }
+const char *change_band(const cJSON *body) { return unit::action(body); }
 #endif
 
 const char *change_wifi(const cJSON *body)
@@ -995,6 +998,11 @@ const char *change_wifi(const cJSON *body)
         return nullptr;
     }
     if (what == "join") {
+#ifndef QSID_MAIN_BOARD
+        if (unit::in_band()) {
+            return "This board is in a band. Set it to Solo first";
+        }
+#endif
         return wifi::join(text(body, "name"), text(body, "password"))
                    ? nullptr
                    : "A network has a name, and a password of 8 to 63 characters or none";
@@ -1132,6 +1140,7 @@ const Route kRoutes[] = {
     {"/api/tunes/edit", HTTP_POST, nullptr, edit_tunes},
     {"/api/player", HTTP_POST, nullptr, control_player},
     {"/api/sound", HTTP_POST, nullptr, change_sound},
+    {"/api/band", HTTP_POST, nullptr, change_band},
 #endif
     {"/*", HTTP_GET, get_file, nullptr},  // last, it matches everything
 };

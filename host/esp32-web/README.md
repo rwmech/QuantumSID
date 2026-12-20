@@ -86,6 +86,18 @@ Not tried with real phones yet. If a step goes differently on yours, that is wor
 - It is on at the first start, and again each time your Wi-Fi cannot be reached, for example while the router restarts.
 - The password of your Wi-Fi goes through the air unencrypted when you type it on that network. Somebody nearby who records it at that moment has it.
 
+## In a band
+
+A main board can play this one by radio, beside whoever plays it here. Built and tested on a PC, not tried between two boards yet (2026-12-20).
+
+- Settings has Solo and In a band. It is on Solo until you change it, and in Solo nothing is different from before.
+- In a band: press Look for main boards and choose yours. Its network is named `QuantumBand-` and four characters. Then let this board in on the page of the main board.
+- This board then is on the network of the main board, and its own network goes off. Its page is the same, at the address that the page of the main board links to.
+- A saved home Wi-Fi rests as long as a main board is chosen, and comes back with Solo or Leave this band. A board cannot be on two networks at once.
+- The keyboard here, every open page and the main board each have their own held keys, so all of them can play at the same time. When the radio goes quiet for 0.3 s only its keys end.
+
+Nobody gets locked out. After power-up the board looks for the main board for 15 s at most, and then opens its own network. It also does that when it has not heard the main board for 10 s, for example because that was switched off. It goes back by itself, but not while a key is held, a tune or a demo plays or a file comes in. If the main board is there and joining still fails, it tries again after 1, 2, 4 and then every 5 minutes, and its own network is on in between.
+
 ## Tunes
 
 - Drop .sid files on the page or use Add tunes. Up to 2000 tunes, 11.9 MB.
@@ -313,6 +325,9 @@ How the lengths are worked out:
 | `main/portal.cpp` | what makes the page open by itself on the hotspot |
 | `main/settings.cpp` | settings that survive a restart |
 | `main/band_radio.cpp`, `main/band_outbox.h` | ESP-NOW for the band: the queue from the Wi-Fi task, and one message in the air at a time |
+| `main/unit.cpp` | this board as a unit of a band: its task, the radio, and what it knows of the main board |
+| `main/band_unit.cpp` | what a unit answers and tells by itself, for any kind of unit |
+| `main/band_net.h` | which network a unit is on: the main board's, or its own |
 | `main/status_light.cpp`, `main/light_mix.h` | the light on the board: its task, and which colour it has when |
 | `main/text.cpp`, `main/timing.h`, `main/order.h` | small parts without ESP-IDF, so a PC can test them |
 | `web/help.js` | all help texts of the page |

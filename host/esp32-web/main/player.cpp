@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "app.h"
+#include "band_protocol.h"
 #include "board.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -450,6 +451,27 @@ void chosen(uint32_t &id, uint16_t &song)
     Guard g(g_lock);
     id = g_tune.id;
     song = g_song;
+}
+
+void describe(band::TuneState &out)
+{
+    static const uint8_t kPhases[] = {band::TUNE_NONE, band::TUNE_LOADING, band::TUNE_PLAYING, band::TUNE_PAUSED};
+    const modlink::Status s = modlink::status();
+    uint32_t id;
+    uint16_t song;
+    chosen(id, song);
+    const Length length = lengths::of(id, song);
+    out = {};
+    Guard g(g_lock);
+    out.phase = kPhases[static_cast<int>(g_state)];
+    out.song = static_cast<uint8_t>(std::min<int>(g_song, 255));
+    out.songs = static_cast<uint8_t>(g_demo ? 1 : std::min<int>(g_tune.songs, 255));
+    out.voices = static_cast<uint8_t>(7 & ~settings::get(Set::Mute));
+    out.id = g_tune.id;
+    out.position_ms = g_state == State::Playing || g_state == State::Paused ? s.ms : 0;
+    out.length_ms = length.ms;
+    const std::string title = g_demo ? "Built-in demo" : latin1_to_utf8(g_tune.title, 32);
+    strlcpy(out.name, clean_utf8(title.c_str(), sizeof out.name - 1).c_str(), sizeof out.name);
 }
 
 void to_json(Json &j, const char *key)

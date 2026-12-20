@@ -73,6 +73,7 @@
 
   // For --first-start and --wifi-away. Both also have to work with --no-live
   const seen = (id) => $(id).checkVisibility();
+
   async function runSetup() {
     patience = 6000;  // without a live connection the page asks every 4 seconds
     await test('the first start leads to the Wi-Fi', null, () => location.hash === '#setup' && seen('setup') && /Connect QuantumSID/.test($('setup-title').textContent));
@@ -394,12 +395,12 @@
       await wait(200);
     }, () => sound.parts[0].values.velocity_loudness === 40 && sound.parts[0].values.velocity_brightness === 25
       && $('f-velocity_loudness').closest('section').getAttribute('aria-label') === 'Playing hard or soft');
-    let seen = null;
+    let there = null;
     await test('a fader reaches the board', async () => {
       set($('f-cutoff'), '1500', 'input');
       await wait(200);
-      seen = await server('/api/sound');
-    }, () => seen.parts[0].values.cutoff === 1500 && !$('p-save').disabled);
+      there = await server('/api/sound');
+    }, () => there.parts[0].values.cutoff === 1500 && !$('p-save').disabled);
     await test('another sound asks about unsaved changes', async () => {
       pick(40);
       await until(() => $('ask').open);
@@ -502,8 +503,8 @@
     await test('another demo takes over', () => demoKey(41).click(), () => state.sound.demo === 41 && /^Demo/.test(demoKey(40).getAttribute('aria-label')));
     await test('a second press stops it', () => demoKey(41).click(), () => state.sound.demo === -1 && $('demo-stop').hidden && !$('demo-now').textContent);
     await test('the unsaved changes are all still there', async () => {
-      seen = await server('/api/sound');
-    }, () => all(seen) === held && all(sound) === held && !$('p-undo').disabled);
+      there = await server('/api/sound');
+    }, () => all(there) === held && all(sound) === held && !$('p-undo').disabled);
     await test('save as', async () => {
       $('p-saveas').click();
       await answer('My test sound');
@@ -1254,6 +1255,27 @@
       await until(() => reloading);
       clearTimeout(reloading);
     }, () => /Installed.*brings the old one back/.test($('update-text').textContent));
+    await test('solo says nothing of a band', null, () => seen('band-part') && !seen('band-more'));
+    await test('in a band, before a main board is chosen', () => set(document.querySelector('input[name="band"][value="1"]'), true),
+      () => state.settings.band === 1 && seen('band-more') && /works as in Solo/.test($('band-now').textContent) && !seen('band-forget'));
+    await test('main boards nearby', () => $('band-look').click(), () => $('band-found').children.length === 2 && !$('band-look').disabled);
+    await test('choose one', async () => {
+      $('band-found').querySelector('button').click();
+      await answer();
+    }, () => /waiting to be let in by Rehearsal room/i.test($('band-now').textContent) || state.band.state === 'in');
+    await test('in its band', null, () => state.band.state === 'in' && /In the band of Rehearsal room \(QuantumBand-12AB\)/.test($('band-now').textContent)
+      && /192\.168\.4\.3/.test($('band-now').textContent) && /in a band/.test($('wifi-now').textContent) && !seen('fallback'));
+    await test('who plays', null, () => /the main board/.test($('band-plays').textContent));
+    await test('what the main board plays is in the list', null, () => {
+      received(2, 0x90, 61, 99);
+      received(2, 0x80, 61, 0);
+      return /main board/.test($('monitor').firstChild.textContent);
+    });
+    await test('leave the band', async () => {
+      $('band-forget').click();
+      await answer();
+    }, () => !state.band.network && state.wifi.joined && !seen('band-forget'));
+    await test('and solo again', () => set(document.querySelector('input[name="band"][value="0"]'), true), () => state.settings.band === 0 && !seen('band-more'));
     await test('module facts', null, () => /1\.2 ms/.test($('module-facts').textContent));
     await test('lost connection is shown', () => socket.close(), () => !$('offline').hidden);
     await test('and comes back', null, () => $('offline').hidden && socket);

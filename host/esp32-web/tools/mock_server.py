@@ -224,7 +224,7 @@ def make_tune(i, row):
 # Keyboards that can be plugged in: name, vendor, product. The first two share their numbers.
 KEYBOARDS = [None, ("Mini Keys 25", 0x1234, 0x0001), ("Mini Keys 49", 0x1234, 0x0001), ("Pocket Pads 16", 0x4321, 0x0042)]
 RANGES = dict(volume=(0, 255), chip=(0, 2), curve=(0, 19), digiboost=(0, 1), mute=(0, 7), songlength=(5, 3600),
-              autonext=(0, 1), shuffle=(0, 1), repeat=(0, 2), midichannel=(0, 16), transpose=(-36, 36), light=(0, 100))
+              autonext=(0, 1), shuffle=(0, 1), repeat=(0, 2), midichannel=(0, 16), transpose=(-36, 36), light=(0, 100), band=(0, 1))
 SETUP_ERROR = "That setup does not work"
 
 
@@ -249,7 +249,7 @@ class Board:
         self.next_preset = 1001
         self.presets_serial = 1
         self.settings = dict(volume=180, chip=0, curve=0, digiboost=0, mute=0, songlength=180,
-                             autonext=1, shuffle=0, repeat=1, midichannel=0, transpose=0, light=25)
+                             autonext=1, shuffle=0, repeat=1, midichannel=0, transpose=0, light=25, band=0)
         self.setup = dict(mode=args.setup, voices=3, split=[48, 72], channels=[1, 2, 3],
                           transpose=[0, 0, 0], on=[1, 1, 1])
         start = {"single": [9, 0, 0], "split": [16, 0, 21], "channels": [2, 9, 21]}[args.setup]
@@ -284,7 +284,7 @@ class Board:
                 self.midi.add(self.midi.make(m), True)
         self.wifi = dict(hotspot=False, hotspotName="QuantumSID-4C7A", joined=True, joining=False,
                          network="Example network", address="192.168.1.50", host="quantumsid",
-                         signal=-52, problem="", scanning=False)
+                         signal=-52, problem="", scanning=False, resting=False)
         if args.first_start or args.wifi_away:
             self.wifi.update(hotspot=True, joined=False, address="", signal=0)
         if args.first_start:
@@ -293,6 +293,9 @@ class Board:
                          dict(name="Upstairs <b>guest</b>", signal=-67, secure=False),
                          dict(name="Neighbour 2.4", signal=-81, secure=True)]
         self.scanned = not args.first_start
+        self.band = dict(state="off", network="", name="", place=0, removed=False,
+                         plays=dict(keyboard=False, page=False, band=False), found=[])
+        self.home = dict(self.wifi)
         self.notes = {}
         if self.tunes:
             self.play(5, 3)
@@ -566,6 +569,7 @@ class Board:
                      name=self.keyboard[0] if self.keyboard else "", errors=0, recoveries=0),
             midi=self.midi.state_json(),
             wifi=self.wifi,
+            band=self.band,
             library=dict(ok=True, ready=True, count=len(self.tunes), serial=self.library_serial,
                          lengths=self.lengths_serial,
                          total=12451840, used=262144 + size),
@@ -990,12 +994,43 @@ class Handler(BaseHTTPRequestHandler):
                 board.tell(board.sound_json())
             elif url.path == "/api/wifi":
                 self.wifi(body)
+            elif url.path == "/api/band":
+                problem = self.band(body)
             elif url.path == "/api/tunes/edit":
                 problem = self.edit_tunes(body)
             else:
                 return self.reply(404, dict(error="No such page"))
             board.tell(board.state_json())
         return self.reply(400, dict(error=problem)) if problem else self.reply(200, {})
+
+    def band(self, body):
+        """The main board is heard after a moment, and lets this one in a little later."""
+        if body["do"] == "look":
+            board.wifi["scanning"] = True
+        elif body["do"] == "forget":
+            board.band.update(state="off", network="", name="", place=0)
+            board.wifi.update(board.home, resting=False)
+        elif body["do"] == "choose" and re.fullmatch("QuantumBand-[0-9A-F]{4}", str(body.get("name"))):
+            board.band.update(state="looking", network=body["name"])
+            board.wifi.update(hotspot=True, joined=False, address="", signal=0, resting=True)
+        else:
+            return "That request makes no sense"
+
+        def later(step):
+            with board.lock:
+                if body["do"] == "look":
+                    board.wifi["scanning"] = False
+                    board.band["found"] = [dict(name="QuantumBand-12AB", signal=-48), dict(name="QuantumBand-90EF", signal=-80)]
+                elif board.band["state"] != "off" and step == 1:
+                    board.band.update(state="waiting", name="Rehearsal room")
+                elif board.band["state"] != "off":
+                    board.band.update(state="in", place=1, plays=dict(keyboard=False, page=False, band=True))
+                    board.wifi.update(hotspot=False, address="192.168.4.3")
+                board.tell(board.state_json())
+
+        for step in (1, 2) if body["do"] == "choose" else (1,) if body["do"] == "look" else ():
+            threading.Timer(0.6 * step, later, [step]).start()
+        return None
 
     def wifi(self, body):
         """Both take a moment. With the password "wrong password" joining fails."""

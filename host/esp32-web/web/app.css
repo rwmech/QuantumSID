@@ -452,12 +452,14 @@ small:empty { display: none; }
 #monitor { min-height: 120px; }
 #others-box { width: 100%; }
 
+#band-part .bar { margin-top: 10px; }
+
 /* First Wi-Fi setup: the Wi-Fi part of the settings, with nothing around it */
 #setup { display: grid; gap: 12px; }
 #setup-address { font-size: 26px; line-height: 1.2; font-weight: 600; color: var(--accent); overflow-wrap: anywhere; white-space: pre-line; }
 #setup-address:empty, #setup-more:empty { display: none; }
 #setup-leave { text-decoration: none; }
-[data-setup] :is(nav, .lamps, .deck, #settings-title, #wifi-title, #wifi-now, #wifi-forget, #fallback, .columns > div + div) { display: none; }
+[data-setup] :is(nav, .lamps, .deck, #settings-title, #wifi-title, #wifi-now, #wifi-forget, #fallback, #band-part, .columns > div + div) { display: none; }
 [data-setup] #settings-screen { width: 100%; max-width: 620px; margin: 0 auto; }
 [data-setup] .columns { grid-template-columns: minmax(0, 1fr); margin-top: 0; }
 [data-setup] .mark { pointer-events: none; }
