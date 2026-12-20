@@ -163,6 +163,7 @@ TEST(the_page_runs_the_band)
     fake::Band b(2);
     b.pass(1500);
     Page page{b, {}};
+    CHECK(page.band(R"({"do":"add","id":"A0B0C00000020"})") != nullptr);  // one digit too many
     CHECK(page.band(R"({"do":"add","id":"A0B0C0000002"})") == nullptr);
     CHECK(page.band(R"({"do":"add","id":"A0B0C0000001"})") == nullptr);
     b.pass(1500);

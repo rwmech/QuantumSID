@@ -84,7 +84,7 @@ BUGS = [
      "const std::string name = r.name;"),
     ("the_page_runs_the_band", J, "        c.step(n, now);\n", ""),
     ("nonsense_from_the_page_is_refused", J, " || v->valuedouble != v->valueint", ""),
-    ("nonsense_from_the_page_is_refused", J, "    if (strlen(s) != 12) {", "    if (false) {"),
+    ("the_page_runs_the_band", J, "    if (strlen(s) != 12) {", "    if (false) {"),
     ("nonsense_from_the_page_is_refused", J, "whole(body, \"index\", 0, list.count() - 1, index)",
      "whole(body, \"index\", -1, 99, index)"),
     ("a_knob_is_learned_changed_and_removed", J, "serial->valuedouble != book.serial", "false"),
@@ -137,6 +137,18 @@ def remove(path):
         except PermissionError:
             time.sleep(0.1)
     os.remove(path)
+
+
+def copy(path, folder):
+    """A virus scanner may still hold the file of the bug before."""
+    for left in range(20, -1, -1):
+        try:
+            shutil.copy(path, folder)
+            return
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(0.1)
 
 
 def find_cjson():
@@ -209,7 +221,7 @@ def main():
         folder = os.path.join(WORK, "bug")
         os.makedirs(folder, exist_ok=True)
         for f in glob.glob(os.path.join(MINE, "*.h")) + mine:
-            shutil.copy(f, folder)
+            copy(f, folder)
         with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
             f.write(source.replace(original, bug))
         swapped = dict(objects)

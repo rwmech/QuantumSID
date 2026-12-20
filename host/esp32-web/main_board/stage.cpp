@@ -471,7 +471,7 @@ void start()
     g_serial_seen = g_book.serial;
     if (xTaskCreatePinnedToCore(run, "radio", 6144, nullptr, kPrioLinkRx, nullptr, kCoreMidi) != pdPASS) {
         ESP_LOGE(TAG, "the task of the radio did not start");
-        status_light::error(UINT32_MAX);
+        status_light::error(INT32_MAX);
     }
 }
 

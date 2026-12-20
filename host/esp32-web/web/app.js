@@ -2914,7 +2914,7 @@ function showSetup() {
   const onHotspot = location.hostname === '192.168.4.1';
   const opening = !opened;
   opened = true;
-  if (opening && !location.hash && w.hotspot && (!w.network || (onHotspot && (w.joining || w.joined)))) {
+  if (opening && !location.hash && w.hotspot && (!w.network || (onHotspot && (w.joining || (w.joined && !US.hotspotStays))))) {
     location.replace('#setup');
     showScreen();
   }

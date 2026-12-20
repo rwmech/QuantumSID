@@ -96,6 +96,7 @@ function showState() {
   showWifi();
   showSetup();
   showStats();
+  lightFader.show(state.settings.light);
   text($('version'), state.system.version);
 }
 
@@ -520,6 +521,17 @@ function buildKnobs() {
 
 // Settings ------------------------------------------------------------------------
 
+let lightFader;
+
+function buildLight() {
+  let due = 0;
+  let last = 0;
+  lightFader = fader($('light'), { label: 'Brightness', name: 'light', min: 0, max: 100, show: (v) => (v ? v + '%' : 'Off'), send: (v) => {
+    last = v;
+    due = due || setTimeout(() => { due = 0; act('/api/settings', { light: last }); }, 60);
+  } });
+}
+
 let figures = null;  // the last answer of /api/stats, asked for only while Settings is open
 let figuresAsked = false;
 
@@ -615,6 +627,7 @@ async function start() {
   buildUnits();
   buildKnobs();
   buildSystem();
+  buildLight();
   setInterval(askStats, 1000);
   addEventListener('hashchange', showScreen);
   showScreen();

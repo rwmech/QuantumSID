@@ -108,6 +108,7 @@ class Band:
         self.units = [] if args.empty or args.alone else make_units()
         self.found = [] if args.alone else [dict(id="A0B0C00000F1", name="Synth unit", kind="synth", version="0.2.0")]
         self.chosen = 1 if self.units else 0
+        self.light = 25
         self.running = False
         self.tempo, self.beats, self.zero = 12000, 4, time.time()
         self.taps = []
@@ -176,6 +177,12 @@ class Band:
             return NONSENSE
         return None
 
+    def set_light(self, body):
+        if not isinstance(body.get("light"), int) or not 0 <= body["light"] <= 100:
+            return "That setting does not take this value"
+        self.light = body["light"]
+        return None
+
     # The units
 
     def set_value(self, u, number, value):
@@ -194,10 +201,13 @@ class Band:
         self.chosen = place
 
     def step(self, by):
-        places = [u["place"] for u in self.units]
+        places = [u["place"] for u in self.units if u["here"]]
         if places:
-            at = places.index(self.chosen) if self.chosen in places else -1 if by > 0 else 0
-            self.choose(places[(at + by) % len(places)])
+            further = [p for p in places if (p > self.chosen if by > 0 else p < self.chosen)]
+            if by > 0:
+                self.choose(min(further or places))
+            else:
+                self.choose(max(further or places))
 
     def tune(self, place, what):
         u = self.unit(place)
@@ -298,6 +308,8 @@ class Band:
             self.maps = [x for x in self.maps if (x["target"], x["part"], x["sound"]) != (m["target"], m["part"], m["sound"])] + [m]
             self.index = len(self.maps) - 1
             self.serial += 1
+            if m["target"] == "tempo":
+                m["low"], m["high"] = 60, 180
         self.learned += 1
 
     def run_map(self, i, m, value):
@@ -375,7 +387,7 @@ class Band:
             usb=dict(state="ready" if self.keyboard else "empty", name="Example MPK 49" if self.keyboard else "", ever=True, errors=0, recoveries=0),
             midi=dict(serial=self.serial, learning=learning, key=self.key, learned=self.learned, index=self.index,
                       problem=self.problem, waiting=sorted(self.waiting)),
-            wifi=self.wifi, system=dict(version="0.1.0", uptime=int(time.time() - self.started)))
+            settings=dict(light=self.light), wifi=self.wifi, system=dict(version="0.1.0", uptime=int(time.time() - self.started)))
 
     def stats_json(self):
         return dict(bad=2, units=[{k: u[k] for k in ("place", "sent", "lost", "missed", "repeated", "delay", "worst")} for u in self.units],
@@ -568,7 +580,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/update":
                 return self.reply(400, dict(error="This is firmware for the SID unit. This board is the main board"))
             body = json.loads(data.decode())
-            change = {"/api/band": band.act, "/api/clock": band.clock, "/api/midi": band.midi_action, "/api/wifi": self.wifi}.get(self.path)
+            change = {"/api/band": band.act, "/api/clock": band.clock, "/api/midi": band.midi_action, "/api/wifi": self.wifi, "/api/settings": band.set_light}.get(self.path)
             if not change:
                 return self.reply(404, dict(error="No such page"))
             problem = change(body)

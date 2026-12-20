@@ -32,6 +32,7 @@ const HELP = {
   'knobs': ['Knobs that stay put', 'A knob in this list always does the same, whichever unit your keyboard plays. One that is not here goes to the chosen unit, and does there what is set on that unit for this keyboard.'],
 
   // Settings
+  'light': ['Light on the board', 'Dim blue while nothing happens, with a small flash on each beat while the clock runs. A key you play lights up in the colour of its unit: amber for the SID, green for samples, blue for a synth. White means that a key came in and nobody is there to play it. Red means that the radio did not start.', 'Turn it down to 0 and it stays off.'],
   'stat_lost': ['Lost messages', 'Messages that did not reach the unit. The next one repairs a lost key, so a few do not matter. Many mean that the unit is too far away or something is in between.'],
   'stat_delay': ['Delay by radio', 'The time one message takes to the unit, measured four times a second. From your key to the sound is longer, because the unit has to make the sound first.'],
   'stat_heat': ['Chip temperature', 'Inside the chip, so it is warmer than the room. 80 degrees Celsius is hot.'],

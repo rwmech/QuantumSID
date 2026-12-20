@@ -1,0 +1,305 @@
+/*
+ * page_test.js
+ * Description: clicks through the page of the main board against mock_main.py and lists what passed
+ * Status: complete
+ * Required: mock_main.py, opened as http://localhost:8081/?test (never part of the firmware)
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * The same file serves every way to start the mock: with a band, --empty, --alone, --no-keyboard,
+ * --first-start and --old-units. What it finds decides what it tests.
+ */
+'use strict';
+
+(() => {
+  const results = [];
+  const problems = [];
+  addEventListener('error', (e) => problems.push(e.message));
+  addEventListener('unhandledrejection', (e) => problems.push(String(e.reason)));
+  addEventListener('securitypolicyviolation', (e) => problems.push('CSP ' + e.violatedDirective + ' ' + e.blockedURI));
+
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function comes(check, ms = 1500) {
+    for (const end = performance.now() + ms; performance.now() < end; await wait(20)) if (check()) return true;
+    return false;
+  }
+  async function until(check) {
+    if (!await comes(check)) throw new Error('waited in vain for ' + check);
+  }
+  async function test(name, act, check) {
+    try {
+      if (act) await act();
+      results.push((await comes(check) ? 'ok    ' : 'FAIL  ') + name);
+    } catch (e) {
+      results.push('FAIL  ' + name + ': ' + e.message);
+    }
+  }
+  const set = (node, value, type = 'change') => {
+    if (node.type === 'checkbox') node.checked = value;
+    else node.value = value;
+    node.dispatchEvent(new Event(type, { bubbles: true }));
+  };
+  const server = (path) => fetch(path).then((r) => r.json());
+  const log = () => server('/__log');
+  const keys = (messages) => fetch('/__midi?' + messages);
+  // What the board sent to the units during act, until one of them is as wanted
+  async function sends(act, wanted) {
+    await log();
+    await act();
+    const seen = [];
+    for (let n = 0; n < 50; n++) {
+      seen.push(...await log());
+      if (seen.some((l) => JSON.stringify(l) === JSON.stringify(wanted))) return seen;
+      await wait(20);
+    }
+    throw new Error('sent ' + JSON.stringify(seen) + ', not ' + JSON.stringify(wanted));
+  }
+  async function answer() {
+    await until(() => $('ask').open);
+    $('ask-yes').click();
+  }
+  const go = (hash) => { location.hash = hash; };
+  const card = (place) => document.querySelector('.unit[data-place="' + place + '"]');
+  const within = (place, css) => card(place).querySelector(css);
+  const said = (node) => node.textContent.replace(/\s+/g, ' ').trim();
+  const shown = (node) => !!node && node.getClientRects().length > 0;
+  const mark = (map) => marks.get($$('[data-map]').find((b) => b.dataset.map === map));
+  const badge = (map) => mark(map).lastChild.textContent;
+  const dialog = () => $('mapper');
+  const inDialog = (name) => $('mapper-body').querySelector('[data-does="' + name + '"]');
+  const asks = () => mapper?.step === 'wait' && mapper.asked < Infinity && state.midi.learning && sameTarget(state.midi.learning, mapper.what);
+  async function learns(map, messages) {
+    mark(map).click();
+    await until(asks);
+    await keys(messages);
+    await until(() => mapper?.step === 'set' && mapOf(mapper));
+  }
+
+  // On every screen, whatever is in the band
+  async function everywhere() {
+    for (const name of SCREENS) {
+      go('#' + name);
+      await test(name + ' opens', null, () => shown($(name + '-screen')) && SCREENS.every((s) => s === name || !shown($(s + '-screen'))));
+      await test(name + ' is not wider than the window', null, () => document.documentElement.scrollWidth <= innerWidth);
+      await test(name + ': every i has a text', null, () => $$('.info').filter(shown).every((b) => HELP[helpKey(b.dataset.help)]));
+      await test(name + ': every key and field has a name', null, () => $$('button, input, select, a').filter(shown)
+        .every((n) => said(n) || n.getAttribute('aria-label') || n.labels?.length));
+      await test(name + ': every control with a map has its icon', null, () => $$('[data-map]').filter(shown).every((b) => marks.get(b)?.isConnected));
+    }
+    go('#live');
+    await until(() => !$('live-screen').hidden);
+  }
+
+  async function clocks() {
+    const counted = () => $$('#counter span').map((s) => s.textContent).join('');
+    await test('it stands at bar 1, beat 1', null, () => counted() === '0011' && $('halt').disabled && !$$('#beats .now').length);
+    await test('3 beats in a bar', () => set($('beats-in-bar'), '3'), () => state.clock.beats === 3 && $('beats').children.length === 3);
+    await test('a tempo typed', () => set($('tempo-type'), '299,5'), () => state.clock.tempo === 29950);
+    await test('a tempo that is none is refused', () => set($('tempo-type'), '900'), () => /30 to 300/.test($('toast').textContent) && state.clock.tempo === 29950);
+    await test('the slider', () => set($('tempo'), '300', 'input'), () => state.clock.tempo === 30000);
+    const seen = [];
+    await test('it runs and counts in threes', async () => {
+      $('run').click();
+      await until(() => state.clock.running);
+      for (const end = performance.now() + 1400; performance.now() < end; await wait(20)) if (seen.at(-1) !== counted()) seen.push(counted());
+    }, () => seen.length > 3 && Number(seen.at(-1)) > 20 && seen.every((s, i) => '123'.includes(s[3]) && (!i || s > seen[i - 1])));  // a busy browser may skip one
+    await test('the beat lights its lamp', null, () => $$('#beats .now').length === 1);
+    await test('no new number of beats while it runs', null, () => $('beats-in-bar').disabled && !$('halt').disabled);
+    let before = 0;
+    await test('a new tempo loses no beat', async () => {
+      before = Math.floor((performance.now() - beatZero) / beatMs());
+      $('slower').click();
+      await until(() => state.clock.tempo === 29900);
+    }, () => { const now = (performance.now() - beatZero) / beatMs(); return now >= before && now < before + 10; });
+    await test('stop goes back to the start', () => $('halt').click(), () => !state.clock.running && counted() === '0011');
+    await test('two taps half a second apart are 120', async () => {
+      for (let n = 0; n < 3; n++) {
+        $('tap').dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }));
+        await wait(500);
+      }
+    }, () => Math.abs(state.clock.tempo - 12000) < 900);
+    await act('/api/clock', { do: 'tempo', tempo: 12000 });
+    await test('a refused clock is said', () => act('/api/clock', { do: 'tempo', tempo: 5 }), () => /makes no sense/.test($('toast').textContent));
+  }
+
+  async function unitsWork() {
+    await test('a card for each unit', null, () => $('units').children.length === 3 && said(within(1, 'h2')) === 'SID unit' && /^SID, in the band$/.test(said(within(1, '.who-box .quiet'))));
+    await test('who is there', null, () => $('lamp-units').textContent === '2 of 3 units');
+    await test('one that is away cannot be moved', null, () => card(3).classList.contains('away') && $$('input, .mute-key', card(3)).every((n) => n.disabled));
+    await test('who the keyboard plays', null, () => /plays SID unit$/.test($('plays').textContent) && within(1, '.number').getAttribute('aria-pressed') === 'true');
+    const old = state.band.units[0].settings === 0;
+
+    await sends(() => within(2, '.number').click(), ['letgo', 1]);
+    await test('another one is chosen, and the first lets go', null, () => state.band.chosen === 2 && /Drums/.test($('plays').textContent) && card(2).classList.contains('chosen-unit') && !card(1).classList.contains('chosen-unit'));
+    await test('a key goes to it', () => sends(() => keys('90,60,90;80,60,0'), ['midi', 2, 0x90, 60, 90]), () => /You, from here/.test(said(within(2, '.who'))));
+    await test('its light comes on', () => keys('90,62,90;80,62,0'), () => within(2, '.notes').classList.contains('on'));
+    await test('next goes past the one that is away', () => $('unit-next').click(), () => state.band.chosen === 1);
+    await test('previous too', () => $('unit-prev').click(), () => state.band.chosen === 2);
+    await test('the number on the computer keyboard', () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true })), () => state.band.chosen === 1);
+    await test('but not while typing a tempo', () => $('tempo-type').dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true })), () => state.band.chosen === 1);
+
+    if (old) {
+      await test('a unit that tells no settings shows none', null, () => !shown(within(1, '.level-box .field')) && !shown(within(1, '.mute-key')) && !shown(within(1, '.voices')) && shown(within(1, '.tune-box')));
+      return;
+    }
+    await test('volume', () => sends(() => set($('volume-1'), '51', 'input'), ['set', 1, 1, 51]), () => /20%/.test(said(within(1, '.level-box .field'))));
+    await test('mute', () => sends(() => within(1, '.mute-key').click(), ['set', 1, 2, 1]), () => within(1, '.mute-key').getAttribute('aria-pressed') === 'true');
+    await test('and back', () => sends(() => within(1, '.mute-key').click(), ['set', 1, 2, 0]), () => within(1, '.mute-key').getAttribute('aria-pressed') === 'false');
+    await test('a voice of the tune off', () => sends(() => $$('.voice', card(1))[0].click(), ['set', 1, 3, 0]), () => $$('.voice', card(1)).map((v) => v.getAttribute('aria-pressed')).join() === 'false,true,false');
+    await test('only a SID has voices and a tune', null, () => !shown(within(2, '.tune-box')));
+    await test('the tune and its time', null, () => /Harbour Lights.*\d:\d\d \/ 3:23/.test(said(within(1, '.track'))));
+    await test('pause', () => sends(() => within(1, '[data-map="tune 1"]').click(), ['tune', 1, 'toggle']), () => state.band.units[0].tune.phase === 'paused' && /^Play/.test(within(1, '[data-map="tune 1"]').getAttribute('aria-label')));
+    await test('stop', () => within(1, '[data-map="tunestop 1"]').click(), () => /No tune plays/.test(said(within(1, '.track'))));
+    await act('/api/band', { do: 'tune', place: 1, what: 'toggle' });
+
+    const more = $$('.links .key', card(1)).find((k) => said(k) === 'Settings');
+    await test('its settings unfold, without those on the card', () => more.click(), () => $$('.setting-list > *', card(1)).length === 8 && !/Volume/.test(said(within(1, '.setting-list'))));
+    await test('one of them is moved', () => sends(() => set($('set-1-16'), '2047', 'input'), ['set', 1, 16, 2047]), () => /2047/.test(said($('set-1-16').closest('.field'))));
+    await test('one below zero reads as the unit means it', null, () => /Transpose0$/.test(said($('set-1-19').closest('.field'))));
+    await test('one changed on the unit moves here', () => act('/api/band', { do: 'set', place: 1, number: 17, value: 3 }), () => $('set-1-17').value === '3');
+    await test('a press', () => sends(() => $$('.setting-list button.key', card(1)).find((k) => said(k) === 'Next sound').click(), ['set', 1, 21, 1]), () => true);
+    await test('and fold again', () => more.click(), () => !shown(within(1, '.unit-settings')));
+
+    await test('its own page is only for those on the hotspot', () => $$('.links a', card(1))[0].click(), () => /Join the network QuantumBand-1A2B/.test($('toast').textContent) && !$('live-screen').hidden);
+    await test('a unit that goes shows as away', () => fetch('/__here?2,0'), () => card(2).classList.contains('away') && $('lamp-units').textContent === '1 of 3 units');
+    await test('and what is asked of it is refused', () => act('/api/band', { do: 'set', place: 2, number: 1, value: 1 }), () => /does not take this/.test($('toast').textContent));
+    await test('it comes back', () => fetch('/__here?2,1'), () => !card(2).classList.contains('away'));
+    await test('everybody is asked to be quiet', async () => { go('#knobs'); await sends(() => $('panic').click(), ['panic']); go('#live'); }, () => !$('live-screen').hidden);
+  }
+
+  async function joining() {
+    const row = () => $('found').children[0];
+    await test('a unit wants to join', null, () => shown($('found-box')) && /Synth unit.*Synth, firmware 0\.2\.0/.test(said(row())));
+    const place = units().length ? 4 : 1;
+    await test('it gets the next free place', () => row().querySelector('button').click(), () => unitAt(place)?.name === 'Synth unit' && !shown($('found-box')));
+    await test('a name from the radio is text, not a page', () => fetch('/__near'), () => /<b>New<\/b> unit/.test($('found').textContent) && !$('found').querySelector('b b'));
+    const forgetKey = () => $$('.links .key', card(place)).find((k) => said(k) === 'Forget');
+    await test('forget asks first', () => { unfolded.add(place); showUnits(); forgetKey().click(); }, () => $('ask').open && /Synth unit/.test($('ask').textContent));
+    await test('then it is gone', answer, () => !unitAt(place) && !card(place));
+  }
+
+  async function knobs() {
+    go('#knobs');
+    const listed = () => $$('#knob-list li').map(said);
+    await test('the list says what each one does', null, () => listed().length === 3 && listed().some((l) => /SID unit, Filter cutoff/.test(l)) && listed().some((l) => /Play Drums/.test(l)));
+    await test('and where the others go', null, () => /goes to SID unit/.test($('others-go').textContent));
+    await test('incoming messages', () => keys('b0,74,10'), () => /74/.test(said($('monitor').children[0])));
+    await test('a knob in the list does not go to the chosen unit', async () => {
+      const seen = await sends(() => keys('b0,20,127'), ['set', 1, 16, 2047]);
+      if (seen.some((l) => l[0] === 'midi')) throw new Error('it went there too');
+    }, () => $$('#knob-list li').some((l) => l.classList.contains('moved')));
+    go('#live');
+    await test('a pad chooses a unit', () => keys('99,37,90;89,37,0'), () => state.band.chosen === 2);
+    await act('/api/band', { do: 'choose', place: 1 });
+
+    await test('an icon asks for a knob', () => mark('setting 2 1').click(), () => asks() && /Turn a knob/.test(dialog().textContent) && said($('mapper-title')) === 'Drums, volume');
+    await test('the knob is mapped', () => keys('b0,21,64'), () => badge('setting 2 1') === 'C21' && /Knob 21 moves this/.test(dialog().textContent));
+    await test('and moves it, whoever is chosen', () => sends(() => keys('b0,21,127'), ['set', 2, 1, 255]), () => state.band.chosen === 1 && $('volume-2').value === '255');
+    await test('backwards', async () => {
+      const box = $$('#mapper-body label').find((l) => /Backwards/.test(l.textContent)).querySelector('input');
+      set(box, true);
+      await until(() => midi.maps.some((m) => m.part === 2 && m.sound === 1 && m.reversed));
+      await sends(() => keys('b0,21,127'), ['set', 2, 1, 0]);
+    }, () => $('volume-2').value === '0');
+    await test('half way only', async () => {
+      set($('f-mapper-high'), '8192', 'input');
+      await until(() => midi.maps.some((m) => m.part === 2 && m.sound === 1 && m.high === 8192));
+      await sends(() => keys('b0,21,0'), ['set', 2, 1, 128]);
+    }, () => /50%/.test(said($('f-mapper-high').closest('.field, div'))));
+    await test('Escape closes it', () => dialog().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), () => dialog().hidden && !mapper);
+    await test('a button taps the tempo', () => learns('tap', '99,40,90;89,40,0'), () => /^\S/.test(badge('tap')));
+    closeMapper();
+    await test('the tempo starts with 60 to 180', () => learns('tempo', 'b0,22,10'), () => $('f-mapper-low').value === '60' && $('f-mapper-high').value === '180');
+    closeMapper();
+    await test('and the knob moves it', () => keys('b0,22,127'), () => state.clock.tempo === 18000);
+    await test('next unit on a pad', async () => { await learns('nextunit', '99,41,90;89,41,0'); closeMapper(); await keys('99,41,90;89,41,0'); }, () => state.band.chosen === 2);
+    await act('/api/band', { do: 'choose', place: 1 });
+    await test('a press is not asked for an end', () => mark('nextunit').click(), () => !dialog().hidden && !$('f-mapper-high'));
+    await test('removed from the dialog', () => inDialog('Remove').click(), () => dialog().hidden && badge('nextunit') === '');
+    go('#knobs');
+    await test('removed from the list', async () => { await until(() => /Tap/.test($('knob-list').textContent)); $$('#knob-list li').find((l) => /Tap/.test(l.textContent)).querySelector('[title="Remove"]').click(); }, () => !$$('#knob-list li').some((l) => /Tap/.test(l.textContent)));
+    await test('a knob for a unit that is away keeps its place', null, () => midi.maps.length === 5 && $$('#knob-list li').length === 5);
+    go('#live');
+    await test('leaving the dialog ends the wait for a knob', async () => { await until(() => !$('live-screen').hidden); mark('run').click(); await until(asks); closeMapper(); }, () => !state.midi.learning);
+    await test('a keyboard unplugged is said', () => fetch('/__plug?0'), () => $('lamp-midi').textContent === 'No keyboard' && /Plug a USB MIDI keyboard into the main board/.test($('knob-from').textContent));
+    await test('and the dialog says it too', () => mark('run').click(), () => /No keyboard is connected/.test(dialog().textContent) && !state.midi.learning);
+    await test('it goes on with one', () => fetch('/__plug?1'), asks);
+    closeMapper();
+  }
+
+  async function settings() {
+    go('#settings');
+    await test('the radio in numbers', null, () => $$('#stat-radio li').length === units().length * 2 && /1\.1 ms/.test($('stat-radio').textContent));
+    await test('the board in numbers', null, () => /Slowest key.*0\.7 ms/.test(said($('stat-board'))) && /of 15/.test($('stat-board').textContent));
+    await test('the light shows its setting', null, () => /25%/.test(said($('light'))));
+    const light = $('light').querySelector('input');
+    await test('it is turned up', () => set(light, '80', 'input'), () => state.settings.light === 80);
+    await test('and off', () => set(light, '0', 'input'), () => state.settings.light === 0 && /Off/.test(said($('light'))));
+    await test('a refused light is said', () => act('/api/settings', { light: 101 }), () => /does not take this value/.test($('toast').textContent));
+    await test('networks, searched for', async () => { await act('/api/wifi', { do: 'scan' }); await wait(2500); }, () => /Neighbour/.test($('networks').textContent));
+    await test('joining fails with a reason', async () => {
+      $$('#networks button').find((b) => /Neighbour/.test(b.textContent + b.closest('li')?.textContent)).click();
+      $('join-pass').value = 'wrong password';
+      $('join').requestSubmit();
+      await until(() => state.wifi.joining);
+    }, () => /refused the password/.test($('wifi-problem').textContent));
+    await test('firmware for a unit is refused by name', async () => {
+      installUpdate(new File([new Uint8Array([0xe9, 1, 2, 3])], 'firmware.bin'));
+      await answer();
+    }, () => /firmware for the SID unit/.test($('update-text').textContent));
+    await test('nothing is sent that did not come from a page', async () => {
+      const r = await fetch('/api/band', { method: 'POST', body: '{"do":"panic"}' });
+      if (r.status !== 403) throw new Error('answered ' + r.status);
+    }, () => true);
+    await test('help opens and closes', async () => {
+      const i = $$('#settings-screen .info').find(shown);
+      i.click();
+      await until(() => helpOpen === i);
+      i.click();
+    }, () => !helpOpen);
+    await test('a lost connection is said', () => socket.close(), () => shown($('offline')));
+    await test('and comes back', null, () => !shown($('offline')) && socket);
+  }
+
+  async function run() {
+    await until(() => state && midi && targets.length);
+    if (document.body.dataset.setup) {  // --first-start
+      await test('the setup stands alone', null, () => shown($('setup')) && !shown($('live-screen')));
+      await test('it speaks of the main board', null, () => /QuantumBand/.test($('setup').textContent) && !/QuantumSID|tune|the player/i.test(said($('setup'))));
+      await test('the setup is not wider than the window', null, () => document.documentElement.scrollWidth <= innerWidth);
+      await test('it can be left', () => $('setup-leave').click(), () => !document.body.dataset.setup && shown($('live-screen')));
+    }
+    const none = !units().length;
+    if (none) {
+      await test('an empty band says what to do', null, () => shown($('no-units')) === !state.band.found.length && shown($('found-box')) === !!state.band.found.length && $('unit-next').disabled);
+      await test('and the lamp says so', null, () => $('lamp-units').textContent === 'No units');
+    }
+    await everywhere();
+    if (!plugged()) {
+      await test('no keyboard is said', null, () => $('lamp-midi').textContent === 'No keyboard');
+      await test('and an icon says it too', () => mark('run').click(), () => /No keyboard is connected/.test(dialog().textContent));
+      closeMapper();
+    } else if (none) {
+      if (state.band.found.length) await joining();
+    } else {
+      await clocks();
+      await unitsWork();
+      await joining();
+      if (state.band.units[0].settings) {
+        await knobs();
+        await settings();
+      }
+    }
+    await test('no errors and no blocked requests', null, () => !problems.length);
+  }
+
+  run().catch((e) => results.push('FAIL  the test itself: ' + e.message)).then(() => {
+    const failed = results.filter((r) => !r.startsWith('ok')).length;
+    const pre = document.createElement('pre');
+    pre.id = 'test-results';
+    pre.textContent = results.concat(problems).join('\n') + '\n' + (results.length - failed) + ' of ' + results.length + ' passed';
+    document.body.prepend(pre);
+    localStorage.clear();  // the next run starts as a first visit
+  });
+})();
