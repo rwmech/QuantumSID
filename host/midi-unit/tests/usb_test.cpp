@@ -6,7 +6,8 @@
  * Required: built and started by run.py, stub/, piano.h
  *
  * The port is strict where ESP-IDF is: a transfer that is already on its way, an interface that is
- * released with transfers in flight or a device that is closed too early are findings.
+ * released with transfers in flight or a device that is closed too early are findings. So is a port
+ * that is switched off after the plug was pulled, where ESP-IDF 5.4 ends in an abort().
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -21,6 +22,8 @@
 namespace {
 
 int g_failed = 0;
+int g_flashes = 0, g_reds = 0;  // of the light
+int g_green = 0, g_amber = 0;
 
 void check(bool good, const char *what)
 {
@@ -47,7 +50,8 @@ enum class Mood {
     Fine,
     Holds,     // takes nothing and says nothing, as a device with a full buffer does
     Stalls,    // every transfer out fails
-    Dead       // and the control endpoint fails as well
+    Dead,      // and the control endpoint fails as well
+    Mute       // and the control endpoint says nothing at all
 };
 
 struct FakeDevice {
@@ -67,6 +71,7 @@ struct FakeDevice {
     usb_device_desc_t device = {};
     usb_str_desc_t texts[2] = {};
     int configuration = 0;
+    int alternate = 0;  // the setting it is in
 };
 
 struct FakeClient {};
@@ -92,7 +97,12 @@ FakeDevice *g_plugged = nullptr;
 bool g_powered = true;
 FakeDevice *g_there = nullptr;   // enumerated
 FakeDevice *g_opened = nullptr;
-int g_claimed_interface = -1;
+int g_claimed_interface = -1, g_claimed_alternate = 0;
+bool g_told_first = false;
+int g_claims_fail = 0, g_switches_fail = 0;  // so many times
+int64_t g_pulled_at = sim::kNever;  // the plug, until the device is closed
+int64_t g_off_at = 0;               // when the port was switched off
+constexpr int64_t kTold = 100;      // so long after it the client is told. Until then it cannot know
 std::set<int> g_halted;
 
 void after(int64_t us, std::function<void()> what)
@@ -114,23 +124,30 @@ void appear()
         d.texts[i].bLength = 2 + 2 * texts[i]->size();
         for (size_t n = 0; n < texts[i]->size(); n++) d.texts[i].wData[n] = uint8_t((*texts[i])[n]);
     }
+    d.alternate = 0;
     g_there = &d;
+    g_pulled_at = sim::kNever;
     usb_host_client_event_msg_t m = {};
     m.event = USB_HOST_CLIENT_EVENT_NEW_DEV;
     m.new_dev.address = 1;
     g_client_config.async.client_event_callback(&m, nullptr);
 }
 
+// As ESP-IDF does it: the transfers come back first, and then it says that the device is gone. The
+// library does that, so it only happens while the client sleeps. Nobody promises that order, so the
+// test can have it the other way round too
 void vanish()
 {
     if (!g_there) return;
     g_there = nullptr;
-    for (Flight &f : g_flights) f = {f.t, sim::g_now + 2 * kMs, USB_TRANSFER_STATUS_NO_DEVICE};  // not at once
+    for (Flight &f : g_flights) f = {f.t, sim::g_now + (g_told_first ? 2 * kMs : 0), USB_TRANSFER_STATUS_NO_DEVICE};
     if (!g_opened) return;
-    usb_host_client_event_msg_t m = {};
-    m.event = USB_HOST_CLIENT_EVENT_DEV_GONE;
-    m.dev_gone.dev_hdl = g_opened;
-    g_client_config.async.client_event_callback(&m, nullptr);
+    after(kTold, [] {
+        usb_host_client_event_msg_t m = {};
+        m.event = USB_HOST_CLIENT_EVENT_DEV_GONE;
+        m.dev_gone.dev_hdl = g_opened;
+        g_client_config.async.client_event_callback(&m, nullptr);
+    });
 }
 
 void plug(FakeDevice &d)
@@ -139,10 +156,11 @@ void plug(FakeDevice &d)
     after(100 * kMs, appear);
 }
 
-void unplug()
+void unplug(int64_t in = 0)
 {
     g_plugged = nullptr;
-    after(0, vanish);
+    g_pulled_at = sim::g_now + in;
+    after(in, vanish);
 }
 
 void receive(FakeDevice &d, const usb_transfer_t &t)
@@ -175,14 +193,28 @@ bool listens()
     return false;
 }
 
-// The piano plays, or answers
-void send(FakeDevice &d, const Bytes &packets)
+// A transfer in fails. The other one is flushed with it
+void fail_in()
+{
+    usb_transfer_status_t status = USB_TRANSFER_STATUS_ERROR;
+    g_halted.insert(0x81);
+    for (Flight &f : g_flights) {
+        if (!(f.t->bEndpointAddress & 0x80)) continue;
+        f.due = sim::g_now;
+        f.status = status;
+        status = USB_TRANSFER_STATUS_CANCELED;
+    }
+    after(0, [] {});
+}
+
+// The piano plays, or answers. With more it says that so many bytes more came than there is room for
+void send(FakeDevice &d, const Bytes &packets, int more = 0)
 {
     for (Flight &f : g_flights) {
         if (!(f.t->bEndpointAddress & 0x80) || f.due != sim::kNever) continue;
         check(packets.size() <= size_t(f.t->num_bytes), "the test sends too much at once");
         memcpy(f.t->data_buffer, packets.data(), packets.size());
-        f.t->actual_num_bytes = packets.size();
+        f.t->actual_num_bytes = packets.size() + more;
         f.due = sim::g_now;
         f.status = USB_TRANSFER_STATUS_COMPLETED;
         after(0, [] {});
@@ -227,6 +259,14 @@ int usb_host_lib_handle_events(TickType_t, uint32_t *)
 }
 int usb_host_lib_set_root_port_power(bool on)
 {
+    if (on && g_switches_fail) {
+        g_switches_fail--;
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!on) {
+        check(g_pulled_at > sim::g_now - kTold, "the port is switched off after the plug was pulled, ESP-IDF aborts");
+        g_off_at = sim::g_now;
+    }
     g_powered = on;
     after(on ? 200 * kMs : 10 * kMs, on ? appear : vanish);
     return ESP_OK;
@@ -283,6 +323,7 @@ int usb_host_device_close(usb_host_client_handle_t, usb_device_handle_t d)
 {
     check(d == g_opened && g_claimed_interface < 0 && g_flights.empty(), "the device is closed while it is in use");
     g_opened = nullptr;
+    g_pulled_at = sim::kNever;
     g_halted.clear();
     return ESP_OK;
 }
@@ -301,11 +342,16 @@ int usb_host_device_info(usb_device_handle_t d, usb_device_info_t *out)
     *out = {&d->texts[0], &d->texts[1]};
     return ESP_OK;
 }
-int usb_host_interface_claim(usb_host_client_handle_t, usb_device_handle_t d, uint8_t number, uint8_t)
+int usb_host_interface_claim(usb_host_client_handle_t, usb_device_handle_t d, uint8_t number, uint8_t alternate)
 {
     check(g_claimed_interface < 0, "an interface is claimed twice");
     if (d != g_there) return ESP_ERR_INVALID_STATE;
+    if (g_claims_fail) {
+        g_claims_fail--;
+        return ESP_ERR_NOT_FOUND;
+    }
     g_claimed_interface = number;
+    g_claimed_alternate = alternate;
     g_halted.clear();
     return ESP_OK;
 }
@@ -332,7 +378,9 @@ int usb_host_endpoint_flush(usb_device_handle_t, uint8_t endpoint)
 int usb_host_transfer_alloc(size_t size, int, usb_transfer_t **out)
 {
     *out = new usb_transfer_t{};
-    (*out)->data_buffer = new uint8_t[size];
+    constexpr int kBehind = 64;  // what lies behind it looks like notes
+    (*out)->data_buffer = new uint8_t[size + kBehind];
+    for (size_t i = 0; i < size + kBehind; i++) (*out)->data_buffer[i] = "\x09\x90\x01\x01"[i % 4];
     (*out)->data_buffer_size = size;
     return ESP_OK;
 }
@@ -349,6 +397,7 @@ int usb_host_transfer_submit(usb_transfer_t *t)
     for (const Flight &f : g_flights) check(f.t != t, "a transfer is sent while it is still on its way");
     check(d == g_opened && g_claimed_interface >= 0, "a transfer without an interface");
     if (d != g_there || g_halted.count(t->bEndpointAddress)) return ESP_ERR_INVALID_STATE;
+    check(d->alternate == g_claimed_alternate, "a transfer in a setting the device is not in");
     if (t->bEndpointAddress & 0x80) {
         g_flights.push_back({t, sim::kNever, USB_TRANSFER_STATUS_COMPLETED});
         return ESP_OK;
@@ -361,7 +410,7 @@ int usb_host_transfer_submit(usb_transfer_t *t)
         f.due = std::max(f.due, room_at);
     }
     if (d->mood == Mood::Holds) f.due = sim::kNever;
-    if (d->mood == Mood::Stalls || d->mood == Mood::Dead || d->stalls) f.status = USB_TRANSFER_STATUS_STALL;
+    if (d->mood == Mood::Stalls || d->mood == Mood::Dead || d->mood == Mood::Mute || d->stalls) f.status = USB_TRANSFER_STATUS_STALL;
     if (d->stalls) d->stalls--;
     g_flights.push_back(f);
     return ESP_OK;
@@ -370,16 +419,12 @@ int usb_host_transfer_submit_control(usb_host_client_handle_t, usb_transfer_t *t
 {
     FakeDevice *d = t->device_handle;
     if (d != g_there) return ESP_ERR_INVALID_STATE;
-    g_flights.push_back({t, sim::g_now + kMs, d->mood == Mood::Dead ? USB_TRANSFER_STATUS_STALL : USB_TRANSFER_STATUS_COMPLETED});
+    const bool good = d->mood != Mood::Dead;
+    if (good && t->data_buffer[1] == USB_B_REQUEST_SET_INTERFACE) d->alternate = t->data_buffer[2];
+    g_flights.push_back({t, d->mood == Mood::Mute ? sim::kNever : sim::g_now + kMs,
+                         good ? USB_TRANSFER_STATUS_COMPLETED : USB_TRANSFER_STATUS_STALL});
     return ESP_OK;
 }
-
-namespace {
-
-int g_flashes = 0, g_reds = 0;
-int g_green = 0, g_amber = 0;
-
-}  // namespace
 
 void status_light::levels(uint8_t green, uint8_t, uint8_t amber)
 {
@@ -501,8 +546,10 @@ void test_unplug(FakeDevice &d)
     gear::note_on(60, 100);
     gear::sustain(true);
     sim::pass(20 * kMs);
+    g_told_first = true;
     unplug();
     sim::pass(20 * kMs);
+    g_told_first = false;
     check(state() == State::Empty, "gear that is gone is still shown");
     gear::note_off(60);
     gear::sustain(false);
@@ -514,12 +561,15 @@ void test_unplug(FakeDevice &d)
     sim::pass(kSecond);
     check(state() == State::Ready && d.piano.rests(), "a note hangs after the gear was unplugged and plugged in again");
 
-    // In the middle of a transfer
+    // In the middle of a transfer, with more that waits
+    const uint32_t errors = gear::state().usb.errors;
+    g_reds = 0;
     d.takes_us = 5 * kMs;
     for (int key = 50; key < 70; key++) gear::note_on(key, 100);
     sim::pass(7 * kMs);
     unplug();
     sim::pass(50 * kMs);
+    check(gear::state().usb.errors == errors && !g_reds, "a pulled plug counts as a failure");
     d.takes_us = 100;
     plug(d);
     sim::pass(kSecond);
@@ -605,6 +655,101 @@ void test_fails_for_good(FakeDevice &d)
     calm(d, "something hangs after unplugging during the rest");
 }
 
+// The plug is pulled while the port is about to be switched off, at every moment around it. With
+// gear that only receives and still answers control requests, the restart follows on a failure and its
+// line in the log, and the library had no time to see anything
+void test_pulled_at_restart()
+{
+    unplug();
+    sim::pass(kSecond);
+    FakeDevice d;
+    d.configurations = {configuration({kMidi, kOut})};
+    d.pid = 6;
+    plug(d);
+    sim::pass(kSecond);
+    const auto fail = [&d] {
+        d.mood = Mood::Stalls;
+        gear::note_on(60, 100);
+    };
+    const int64_t begin = sim::g_now;
+    g_off_at = 0;
+    fail();
+    for (int i = 0; i < 5000 && !g_off_at; i++) sim::pass(kMs);
+    const int64_t takes = g_off_at - begin;
+    check(takes > 0, "gear that fails does not get its port restarted");
+    for (int64_t early = -2 * kMs; early < 15 * kMs; early += 250) {
+        d.mood = Mood::Fine;
+        if (!g_plugged) plug(d);
+        sim::pass(3 * kSecond);
+        check(state() == State::Ready, "gear is not ready after its plug was pulled at a restart");
+        fail();
+        unplug(takes - early);
+        sim::pass(takes + 100 * kMs);
+        check(state() == State::Empty, "gear that was pulled at a restart is still shown");
+    }
+    d.mood = Mood::Fine;
+    plug(d);
+    sim::pass(2 * kSecond);
+    calm(d, "something hangs after a plug was pulled at a restart");
+    unplug();
+    sim::pass(kSecond);
+}
+
+// What else the port and ESP-IDF can do
+void test_trouble(FakeDevice &d)
+{
+    plug(d);
+    sim::pass(kSecond);
+    for (int i = 0; i < 5; i++) {
+        gear::note_on(60, 100);
+        sim::pass(20 * kMs);
+        fail_in();
+        gear::note_off(60);
+        sim::pass(300 * kMs);
+        check(state() == State::Ready && listens(), "nothing comes in any more after one failure");
+        check(d.piano.sounding() == 0, "a note hangs after a failure on the way in");
+    }
+    g_heard.clear();
+    Bytes full;
+    for (int i = 0; i < 16; i++) full.insert(full.end(), {0x09, 0x90, uint8_t(40 + i), 90});
+    send(d, full, 64);
+    sim::pass(20 * kMs);
+    check(g_heard.size() == 16, "more is read than there is room for");
+
+    gear::note_on(60, 100);
+    sim::pass(20 * kMs);
+    d.mood = Mood::Mute;
+    gear::note_on(62, 100);
+    sim::pass(10 * kSecond);
+    check(state() != State::Ready, "gear that says nothing at all is not noticed");
+    d.mood = Mood::Fine;
+    sim::pass(40 * kSecond);
+    check(state() == State::Ready, "gear that said nothing at all is not used again");
+    calm(d, "something hangs after a control request without an answer");
+    d.mood = Mood::Mute;
+    gear::note_on(62, 100);
+    sim::pass(200 * kMs);
+    unplug();
+    sim::pass(kSecond);
+    check(state() == State::Empty, "gear that was unplugged while a control request waits is still shown");
+
+    d.mood = Mood::Fine;
+    g_claims_fail = 3;
+    plug(d);
+    sim::pass(2 * kSecond);
+    check(!g_claims_fail && state() == State::Ready, "an interface that cannot be claimed at once is given up");
+
+    d.mood = Mood::Dead;
+    g_off_at = 0;
+    g_switches_fail = 5;
+    gear::note_on(60, 100);
+    for (int i = 0; i < 300 && !g_off_at; i++) sim::pass(10 * kMs);
+    d.mood = Mood::Fine;
+    sim::pass(2 * kSecond);
+    check(!g_switches_fail && state() == State::Ready, "a port that does not switch on at once stays off");
+    calm(d, "something hangs after trouble with the port");
+}
+
 void test_others()
 {
     unplug();
@@ -633,6 +778,23 @@ void test_others()
     sim::pass(20 * kMs);
     check(second.piano.down[3][60] == 1, "no note arrives in the second configuration");
     calm(second, "something hangs in the second configuration");
+    unplug();
+    sim::pass(kSecond);
+
+    FakeDevice newer;  // MIDI 2.0 in setting 0, 1.0 in setting 1
+    Bytes two = kMidi, one = kMidi;
+    two[4] = 0;
+    two[12] = 0;
+    two[13] = 2;
+    one[3] = 1;
+    newer.configurations = {configuration({two, one, kOut, kIn})};
+    newer.pid = 5;
+    plug(newer);
+    sim::pass(kSecond);
+    gear::note_on(60, 100);
+    sim::pass(20 * kMs);
+    check(state() == State::Ready && newer.alternate == 1 && newer.piano.down[3][60] == 1, "MIDI in another setting is not used");
+    calm(newer, "something hangs in another setting");
     unplug();
     sim::pass(kSecond);
 
@@ -746,12 +908,16 @@ void test_random(FakeDevice &d)
     for (int round = 0; round < 60; round++) {
         g_seed = round + 1;
         for (int i = 0; i < 300; i++) {
-            switch (random(24)) {
+            switch (random(28)) {
             case 0: d.mood = Mood::Holds; break;
             case 1: d.mood = Mood::Stalls; break;
             case 2: if (!random(4)) d.mood = Mood::Dead; break;
             case 3: case 4: case 5: d.mood = Mood::Fine; break;
             case 6: d.stalls = random(3); d.takes_anyway = random(2); break;
+            case 14: if (!random(4)) fail_in(); break;
+            case 15: if (!random(3)) g_claims_fail = random(4); break;
+            case 16: if (!random(3)) g_switches_fail = random(4); break;
+            case 17: if (!random(6)) d.mood = Mood::Mute; break;
             case 7: if (!random(4)) { if (g_plugged) unplug(); else plug(d); } break;
             case 8: d.takes_us = 50 + random(3000); break;
             case 9: gear::sustain(random(2)); break;
@@ -795,6 +961,8 @@ int main(int count, char **)  // with any argument without the random part, for 
     test_holds(piano);
     test_stalls(piano);
     test_fails_for_good(piano);
+    test_pulled_at_restart();
+    test_trouble(piano);
     test_others();
     test_adapter();
     test_inwards(piano);

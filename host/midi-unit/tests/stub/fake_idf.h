@@ -11,6 +11,7 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <algorithm>
@@ -85,20 +86,36 @@ inline void pass(int64_t us)
         g_changed.notify_all();
         g_changed.wait(l, [next] { return !next->runs; });
     }
-    g_now = end;
+    g_now = std::max(g_now, end);
+}
+
+// A task that works and lets nobody else
+inline void busy(int64_t us)
+{
+    if (g_me) g_now += us;
 }
 
 }  // namespace sim
 
 using esp_err_t = int;
-constexpr int ESP_OK = 0, ESP_FAIL = -1, ESP_ERR_INVALID_STATE = 0x103, ESP_ERR_NOT_FOUND = 0x105;
+constexpr int ESP_OK = 0, ESP_FAIL = -1, ESP_ERR_NO_MEM = 0x101, ESP_ERR_INVALID_STATE = 0x103, ESP_ERR_NOT_FOUND = 0x105;
 inline const char *esp_err_to_name(int) { return "error"; }
 template <typename... All>
-void fake_log(const All &...) {}
+void fake_log(const All &...)
+{
+    sim::busy(2000);  // some 20 characters at 115200 baud
+}
 #define ESP_LOGI fake_log
 #define ESP_LOGW fake_log
 #define ESP_LOGE fake_log
 #define ESP_INTR_FLAG_LEVEL1 2
+#define ESP_ERROR_CHECK(what) \
+    do {                      \
+        if (what) abort();    \
+    } while (0)
+
+constexpr int MALLOC_CAP_SPIRAM = 1 << 10;
+inline void *heap_caps_calloc(size_t count, size_t size, uint32_t) { return calloc(count, size); }
 
 inline int64_t esp_timer_get_time() { return sim::g_now; }
 
@@ -106,6 +123,7 @@ using TickType_t = uint32_t;
 #define portMAX_DELAY 0xffffffffu
 #define pdMS_TO_TICKS(ms) (static_cast<TickType_t>(ms))
 #define pdPASS 1
+#define pdTRUE 1
 using TaskHandle_t = sim::Task *;
 inline int xTaskCreatePinnedToCore(void (*run)(void *), const char *, int, void *arg, int, TaskHandle_t *out, int)
 {
@@ -119,7 +137,11 @@ inline void vTaskDelete(TaskHandle_t) { sim::sleep_until(sim::kNever); }
 struct StaticSemaphore_t {};
 using SemaphoreHandle_t = StaticSemaphore_t *;
 inline SemaphoreHandle_t xSemaphoreCreateRecursiveMutexStatic(StaticSemaphore_t *s) { return s; }
-inline void xSemaphoreTakeRecursive(SemaphoreHandle_t, TickType_t) { sim::g_locks_held++; }
+inline int xSemaphoreTakeRecursive(SemaphoreHandle_t, TickType_t)
+{
+    sim::g_locks_held++;
+    return pdTRUE;
+}
 inline void xSemaphoreGiveRecursive(SemaphoreHandle_t) { sim::g_locks_held--; }
 
 using uart_port_t = int;

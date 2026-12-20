@@ -22,12 +22,21 @@ uint8_t kind(uint8_t status) { return status & 0xf0; }
 int length(uint8_t status) { return kind(status) == kProgram || kind(status) == kPressure ? 2 : 3; }
 bool is_pedal(uint8_t number) { return number >= 64 && number <= 69; }
 
-// Only the newest place of these counts. The rest has a meaning of its own each time: banks, data
-// entry, the numbers of parameters, buttons, and 88, which belongs to the note behind it
+// 6, 38 and 96 to 101 set parameters of the gear, such as its tuning and how far the wheel bends.
+// Nothing here would put those back, and some gear keeps them.
+// 122 takes the sound away from the keys of the piano itself, and who sits there would not know why.
+// The ones above 123 change which channels it hears.
+bool stays_here(uint8_t number)
+{
+    return number == 6 || number == 38 || (number >= 96 && number <= 101) || number >= kLocal;
+}
+
+// Only the newest place of these counts. The rest has a meaning of its own each time: banks,
+// buttons, and 88, which belongs to the note behind it
 bool only_newest(uint8_t status, uint8_t number)
 {
     if (kind(status) == kBend || kind(status) == kPressure) return true;
-    if (kind(status) != kController || number == 6 || number == 38 || number == 32) return false;
+    if (kind(status) != kController || number == 32) return false;
     return (number >= 1 && number < 64) || (number >= 70 && number < 80) || (number >= 91 && number <= 95);
 }
 
@@ -152,9 +161,7 @@ void Port::controller(uint8_t number, uint8_t value, uint32_t now)
         put(kController | channel_, number, 0, now);
         return;
     default:
-        // 122 takes the sound away from the keys of the piano itself, and who sits there would not
-        // know why. The ones above 123 change which channels it hears.
-        if (number >= kLocal) return;
+        if (stays_here(number)) return;
         put(kController | channel_, number, value, now);
     }
 }

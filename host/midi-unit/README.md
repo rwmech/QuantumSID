@@ -9,7 +9,7 @@ Copyright (C) 2026 Robert Mech. Licensed GPL-3.0-or-later, see `../../LICENSE`.
 ## What you need
 
 - An ESP32-S3 N16R8 dev board with two USB-C ports, marked USB and COM. Nothing is soldered to its pins.
-- A USB-C to USB-A OTG adapter, and the USB cable of your gear.
+- A USB-C to USB-A OTG adapter, and the USB cable of your gear: for most pianos one with a flat A plug and a square B plug, as for a printer.
 - MIDI gear with a USB port that a computer sees without installing a driver. This is called class compliant.
 - A second USB cable for the COM port: power, and the console.
 
@@ -21,6 +21,8 @@ Gear that only has the round 5-pin sockets: put a bought USB MIDI adapter in bet
 |---|---|
 | COM | the computer, for flashing and the console. Later any USB charger, for power |
 | USB | the gear, through the OTG adapter. Never a computer or a charger once the pads below are bridged |
+
+On the gear's side use the socket that is meant for a computer. On many pianos it is the square one, marked USB TO HOST. The flat one, marked USB TO DEVICE, is for memory sticks: there the piano is a host itself and puts out 5 V of its own. Never connect that one to the board.
 
 The pins behind it, in case you build something onto the board:
 
@@ -39,9 +41,10 @@ On the common two-port boards that port does not give out 5 V: a diode on the bo
 An adapter lives on those 5 V and stays dead without them. A piano with its own power supply may need them too: gear with its own power has to watch the 5 V of the port, [Espressif writes about the USB specification](https://docs.espressif.com/projects/esp-idf/en/v5.4/esp32s3/api-reference/peripherals/usb_device.html), and then it does not answer before it sees them. We have not read that in the specification itself, and not tried it with a piano.
 
 - If the back of the board has pads marked USB-OTG, bridge them with solder. After that, never plug a computer or charger into the port marked USB: its 5 V and those of the COM port would then meet.
-- Or use an OTG Y-cable with its own 5V input. This follows from the schematic and has not been tested.
+- Or use an OTG Y-cable with its own 5 V input, and leave the pads open. This follows from the schematic and has not been tested.
+- One or the other, never both. With bridged pads the supply of the Y-cable and the one on the port marked COM would meet.
 - If your board has no such pads, stop and check its schematic first.
-- Either way, measure about 5 V on the gear's side before plugging it in.
+- Either way, measure before you plug in any gear. Power the board through COM, plug only the OTG adapter (or the Y-cable) into USB, and nothing into that. In its flat USB-A socket the two outer ones of the four contacts are 5 V and ground. There should be about 5 V between them. Do not let the probes touch two contacts at once.
 - Plug the gear in directly. Hubs, also built-in ones, are not supported.
 
 On YD-ESP32-23 boards the light only works once the pads marked RGB are bridged as well ([their notes](https://github.com/deepcoder/YD-ESP32-23)).
@@ -99,7 +102,7 @@ COM port, 115200 baud, one command a line.
 | `transpose N` | -48 to 48 half steps |
 | `range LOW HIGH` | the keys it takes, before `transpose`. The rest is left out |
 | `curve NAME` | velocity: `played`, `soft` (light playing gets louder), `hard`, or `fixed` at 100 |
-| `sound P [MSB] [LSB]` | program 1 to 128 and the bank, 0 for none. Chosen again after every plugging in |
+| `sound P [MSB] [LSB]` | program 1 to 128 and the bank, which is 0 0 if you leave it out. `sound 0` for none. Chosen again after every plugging in |
 | `cable N` | 1 to 16, for an adapter with several ports |
 | `clock on` or `off` | pass on MIDI clock, start and stop. Off from the start |
 | `tempo N` | a clock to try that with, 20 to 300 beats a minute, 0 stops |
@@ -118,7 +121,13 @@ Other gear has no timeout. A note that never gets its end sounds until somebody 
 - After a restart only the chosen channel is swept. If the channel was changed in the last two seconds before the power went, a note on the old one can stay: `channel` back and `panic`.
 - If the bridge loses its power, the gear holds what sounds until the bridge is back or the plug is pulled.
 
-Not passed on: controllers 122 (it would switch off the piano's own keys) and 124 to 127 (they change which channels it listens to).
+Not passed on:
+
+- Controllers 6, 38 and 96 to 101. They set parameters of the gear, such as its tuning and how far the pitch wheel bends, and nothing would put those back. So set the range of the wheel in the menu of the gear.
+- Controller 122, which would switch off the piano's own keys.
+- Controllers 124 to 127, which change the channels it listens to.
+
+A program without a bank is one of bank 0 0, and the bridge says so to the gear. Else it would come from whichever bank the gear is in, and after its next start from another one.
 
 ## How fast
 
@@ -133,6 +142,7 @@ Not passed on: controllers 122 (it would switch off the piano's own keys) and 12
 - A transfer fails: everything is set up anew, and the keys are swept.
 - The gear takes nothing for half a second: the same. ESP-IDF itself would wait for ever.
 - It goes on failing: the port is switched off and on, up to three times, then there is a rest of 30 s, and again. It never gives up for good. Unplugging ends the rest.
+- The plug is pulled in the very moment in which the port is switched off: ESP-IDF 5.4 restarts the board then. The bridge looks for 10 ms before it switches, which leaves a small fraction of a millisecond. It only concerns gear that fails again and again.
 
 ## Known limits
 

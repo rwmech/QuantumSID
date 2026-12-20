@@ -88,7 +88,7 @@ const char *const kHelp =
     "transpose N            -48 to 48 half steps\n"
     "range LOW HIGH         the keys it takes, before transpose\n"
     "curve NAME             played, soft, hard or fixed\n"
-    "sound P [MSB] [LSB]    program 1 to 128 and the bank, 0 for none\n"
+    "sound P [MSB] [LSB]    program 1 to 128, bank 0 0 if left out. sound 0: none\n"
     "cable N                1 to 16, for an adapter with several ports\n"
     "clock on|off           pass on MIDI clock, start and stop\n"
     "tempo N                a clock to try it with, 20 to 300, 0 stops\n"

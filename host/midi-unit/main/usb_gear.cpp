@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <algorithm>
 #include <atomic>
 
 #include "board.h"
@@ -41,6 +42,7 @@ constexpr int kMaxRestarts = 3;  // port restarts in a row before a longer rest
 constexpr int kControlTimeoutMs = 500;
 constexpr int kOutTimeoutMs = 500;  // ESP-IDF has no timeout of its own for a transfer
 constexpr int kRestMs = 30000;
+constexpr int kLookMs = 10;  // before the port is switched off: has the plug been pulled?
 
 enum class Phase : uint8_t {
     Idle,       // no device
@@ -62,6 +64,7 @@ Phase g_phase = Phase::Idle;
 bool g_claimed = false;
 bool g_open = false;  // on_open() was called, and on_close() not yet
 bool g_gone = false;
+bool g_lost = false;  // a transfer said so already, the message comes a moment later
 uint8_t g_new_address = 0;
 int g_in_flight = 0;
 bool g_out_busy = false;
@@ -122,7 +125,7 @@ void append_usb_string(std::string &out, const usb_str_desc_t *s)
     }
 }
 
-// A transfer came back with an error, or never did
+// A transfer failed or never came back
 void count_error(const char *way, int status)
 {
     ESP_LOGW(TAG, "transfer %s failed, status %d", way, status);
@@ -132,6 +135,7 @@ void count_error(const char *way, int status)
 
 bool came_to_an_end(const usb_transfer_t *t)
 {
+    g_lost = g_lost || t->status == USB_TRANSFER_STATUS_NO_DEVICE;
     return t->status == USB_TRANSFER_STATUS_NO_DEVICE || t->status == USB_TRANSFER_STATUS_CANCELED;
 }
 
@@ -140,7 +144,7 @@ void on_in(usb_transfer_t *t)
     const int64_t at = esp_timer_get_time();
     g_in_flight--;
     if (t->status == USB_TRANSFER_STATUS_COMPLETED) {
-        on_packets(t->data_buffer, t->actual_num_bytes, at);
+        on_packets(t->data_buffer, std::min(t->actual_num_bytes, t->num_bytes), at);
         if (!g_out_fails) {
             g_fails = 0;
             g_restarts = 0;
@@ -166,7 +170,7 @@ void on_in(usb_transfer_t *t)
 // Sends what waits, if nothing is on its way
 void pump()
 {
-    if (g_phase != Phase::Streaming || g_gone || !g_open || g_out_busy) {
+    if (g_phase != Phase::Streaming || g_gone || g_lost || !g_open || g_out_busy) {
         return;
     }
     const int n = on_room(g_out->data_buffer, g_target.out_packet & ~3);
@@ -298,13 +302,24 @@ void end_stream()
     }
 }
 
+// Switching off a port whose plug was just pulled ends in an abort() inside ESP-IDF 5.4 (hub.c,
+// root_port_recycle), or in its assert() if the library has not seen it yet. It cannot see it while
+// this task runs, which has the higher priority and may have written to the log for milliseconds.
+// So first let it work, and look. Nothing that takes time may come between the look and the switch.
 void restart_port()
 {
-    ESP_LOGW(TAG, "restarting the USB port");
     close_way();
+    const int64_t end = now_ms() + kLookMs;
+    while (!g_gone && now_ms() < end) {
+        usb_host_client_handle_events(g_client, pdMS_TO_TICKS(kLookMs / 2));
+    }
+    if (g_gone) {
+        return;  // client_task() closes it
+    }
     usb_host_lib_set_root_port_power(false);
     g_phase = Phase::PortOff;
     g_until = now_ms() + 300;
+    ESP_LOGW(TAG, "restarting the USB port");
 }
 
 void rest_or_restart()
@@ -378,7 +393,7 @@ void open_device()
 {
     const uint8_t address = g_new_address;
     g_new_address = 0;
-    g_gone = false;
+    g_gone = g_lost = false;
     g_fails = 0;
     g_out_fails = false;
     const esp_err_t err = usb_host_device_open(g_client, address, &g_dev);

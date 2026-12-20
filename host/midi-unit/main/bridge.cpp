@@ -70,9 +70,14 @@ bool Bridge::use(const Settings &s, uint32_t now)
     return true;
 }
 
-// Banks count with the next program, so they go in front of it
+// Banks count with the next program, so they go in front of it. A program without a bank is one of
+// bank 0: else it came from the bank the gear is in now, and after its next start from another
 void Bridge::choose(uint32_t now)
 {
+    if (program_ <= 127) {
+        if (bank_high_ > 127) bank_high_ = 0;
+        if (bank_low_ > 127) bank_low_ = 0;
+    }
     if (bank_high_ <= 127) out.controller(0, bank_high_, now);
     if (bank_low_ <= 127) out.controller(32, bank_low_, now);
     if (program_ <= 127) out.program(program_, now);
@@ -140,7 +145,8 @@ void Bridge::program(int number, uint32_t now)
 {
     if (!seven_bits(number)) return;
     program_ = number;
-    out.program(number, now);
+    if (bank_high_ > 127 || bank_low_ > 127) choose(now);
+    else out.program(number, now);
 }
 
 void Bridge::release(uint32_t now)

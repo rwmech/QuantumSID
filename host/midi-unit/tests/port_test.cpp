@@ -202,7 +202,7 @@ void test_full()
     b.bridge.controller(64, 127, b.now);
     b.pass(70000);
     check(b.piano.notes == 60, "the keys before it was full did not sound");
-    for (int i = 0; i < 400; i++) b.bridge.controller(100, i % 128, b.now);  // none of these may be thinned out
+    for (int i = 0; i < 400; i++) b.bridge.controller(80, i % 128, b.now);  // none of these may be thinned out
     for (int key = 100; key < 128; key++) b.bridge.note_on(key, 90, b.now);
     check(b.bridge.out.figures().refused > 0, "a full queue refuses nothing");
     for (int key = 0; key < 128; key++) b.bridge.note_off(key, 64, b.now);
@@ -212,7 +212,7 @@ void test_full()
 
     Bench c;
     c.start();
-    for (int i = 0; i < 400; i++) c.bridge.controller(100, i % 128, c.now);
+    for (int i = 0; i < 400; i++) c.bridge.controller(80, i % 128, c.now);
     for (int round = 0; round < 4; round++) c.bridge.release(c.now);
     c.settle();
     check(c.piano.rests(), "not at rest after a release into a full queue");
@@ -326,6 +326,10 @@ void test_modes()
     for (const auto &m : b.piano.got) {
         check(!(uint8_t(m[0]) == 0xb0 && (m[1] == 122 || m[1] > 123)), "the piano's own keys can be switched off");
     }
+    b.piano.got.clear();
+    for (const int number : {101, 100, 6, 38, 99, 98, 96, 97}) b.bridge.controller(number, 2, b.now);
+    b.settle();
+    check(b.piano.got.empty(), "the tuning of the gear can be moved");
     b.bridge.controller(123, 0, b.now);
     b.settle();
     check(b.piano.sounding() == 0 && b.piano.controller[0][64] == 127, "all notes off does not end the notes, or lifts the pedal");
@@ -529,6 +533,27 @@ void test_settings()
     b.bridge.opened(1, b.now);
     b.settle();
     check(b.piano.program[9] == 5, "gear that was plugged in again has another sound");
+
+    s.program = 9;  // and no bank
+    s.bank_high = s.bank_low = Settings::kNone;
+    b.bridge.use(s, b.now);
+    b.settle();
+    check(b.piano.program[9] == 9 && b.piano.controller[9][0] == 0 && b.piano.controller[9][32] == 0,
+          "a sound without a bank comes from the bank before");
+    Bench c;
+    c.start();
+    c.piano.controller[0][0] = 8;  // somebody chose it at the piano
+    c.piano.controller[0][32] = 1;
+    c.bridge.program(9, c.now);
+    c.settle();
+    check(c.piano.program[0] == 9 && c.piano.controller[0][0] == 0 && c.piano.controller[0][32] == 0,
+          "a program of the band comes from whichever bank is there");
+    c.bridge.controller(0, 3, c.now);
+    c.bridge.controller(32, 4, c.now);
+    c.bridge.program(7, c.now);
+    c.settle();
+    check(c.piano.program[0] == 7 && c.piano.controller[0][0] == 3 && c.piano.controller[0][32] == 4,
+          "the bank of the band is not kept");
 
     s.transpose = 48;
     s.high = 127;

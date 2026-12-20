@@ -172,10 +172,8 @@ void print_status()
     if (set.program == Settings::kNone) {
         printf("no sound chosen\n");
     } else {
-        printf("sound %d", set.program + 1);
-        if (set.bank_high != Settings::kNone) printf(", bank %d", set.bank_high);
-        if (set.bank_low != Settings::kNone) printf(" %d", set.bank_low);
-        printf("\n");
+        printf("sound %d, bank %d %d\n", set.program + 1, set.bank_high == Settings::kNone ? 0 : set.bank_high,
+               set.bank_low == Settings::kNone ? 0 : set.bank_low);
     }
     printf("free: %u KB internal, lowest so far %u KB\n",
            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
