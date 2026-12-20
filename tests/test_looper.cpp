@@ -436,7 +436,8 @@ TEST(looper_tempo_changes) {
     rig.looper.set(1, s, rig.now, rig);
     rig.looper.play(0, 0, rig.now);
     rig.looper.play(1, 0, rig.now);
-    rig.run_clock(rig.now + 50000);
+    rig.run_clock(rig.now + 600000);  // so that track 1 is in time from the start
+    rig.wait(600000);
     for (int i = 0; i < 4000; i++) {
       rig.now += 500 + random.below(12000);
       if (random.below(20) == 0) rig.tempo(3000 + static_cast<int>(random.below(27001)));
@@ -836,8 +837,8 @@ TEST(looper_open_length) {
     const uint64_t zero = static_cast<uint64_t>(rig.clock.at);
     rig.until(zero);
     rig.press(60, 90, zero);
-    rig.until(zero + 100000);
-    rig.let_go(60, zero + 100000);
+    rig.until(zero + 200000);
+    rig.let_go(60, zero + 200000);
     const uint64_t stop = zero + static_cast<uint64_t>(c.beats * 500000);
     rig.until(stop);
     CHECK_EQ(rig.count_on(0), 0);  // it does not start over by itself
@@ -847,8 +848,15 @@ TEST(looper_open_length) {
     rig.until(zero + 2000000 * static_cast<uint64_t>(c.bars) + 1900000);
     CHECK(!rig.looper.recording(0));
     CHECK_EQ(rig.looper.pattern(0, 0).count(), 1);
-    // Heard in the first repeat either way. If that has begun already, late and at once
-    CHECK_EQ(rig.count_on(0), 1);
+    // Heard in the first repeat either way. If that has begun already, late and at once, but not
+    // if it would be over by now
+    if (c.beats == 8.9) {
+      CHECK_EQ(rig.count_on(0), 0);
+      rig.until(zero + 8100000);
+      CHECK_EQ(rig.count_on(0), 1);
+      continue;
+    }
+    if (!CHECK_EQ(rig.count_on(0), 1)) continue;
     CHECK_EQ(rig.sent[0].clock, zero + 2000000 * static_cast<uint64_t>(c.bars));
     CHECK(rig.sent[0].now <= (c.at_once ? stop + 1000 : rig.sent[0].clock + 1000));
   }
@@ -1089,11 +1097,15 @@ TEST(looper_open_end_loses_nothing) {
       const int notes = 8;
       CHECK_EQ(p.bars(), 2);
       CHECK_EQ(p.count(), notes);  // what was played after the line is the next round, held or not
-      if (!CHECK(rig.count_on(0) >= notes)) continue;
+      // But for those that should be over when it stops: at best they would be a click
+      const auto due_of = [&](int i) { return zero + 4000000 + static_cast<uint64_t>(i) * 500000 - static_cast<uint64_t>(int64_t{early}); };
       int n = 0;
+      while (due_of(n) + 200000 <= end) n++;
+      CHECK(n <= 2);
+      if (!CHECK(rig.count_on(0) >= notes - n)) continue;
       for (const Sent &m : rig.sent) {
         if (!m.on() || n == notes) continue;
-        const uint64_t due = zero + 4000000 + static_cast<uint64_t>(n) * 500000 - static_cast<uint64_t>(int64_t{early});
+        const uint64_t due = due_of(n);
         CHECK_EQ(m.msg[1], 60 + n);
         CHECK_EQ(m.clock, due);
         CHECK(m.now <= std::max(due, end) + 1000);
@@ -1688,4 +1700,132 @@ TEST(looper_shared_clock_set_back) {
   rig.wait(4000000);
   CHECK(rig.count_on(0) >= 4);
   for (const Sent &m : rig.sent) CHECK(m.clock <= m.now + Part::kMostLead);
+}
+
+TEST(looper_forgets_the_old_clock) {
+  // Quantised or edited at 100 s, then the clock starts from 0 again: every note is there
+  for (const bool halt : {true, false}) {
+    for (const bool quantise : {true, false}) {
+      Rig rig;
+      for (int i = 0; i < 4; i++) rig.pattern(0).insert(make_note(static_cast<uint32_t>(i) * 960 + 7, 200, 60 + i, 90));
+      rig.looper.play(0, 0, rig.now);
+      uint64_t zero = rig.now + 50000;
+      rig.run_clock(zero);
+      rig.until(zero + 100100000, 5000);
+      if (quantise) {
+        CHECK_EQ(rig.looper.quantise(0, 0, 240), 4);
+      } else {
+        band::Edit e = {};
+        e.puts = true;
+        e.in = make_note(3000, 10, 80, 90);
+        CHECK(rig.looper.edit(0, 0, &e, 1));
+      }
+      if (halt) rig.halt();
+      rig.sent.clear();
+      rig.wait(300000);
+      zero = rig.now + 50000;
+      rig.run_clock(zero);
+      rig.until(zero + 1990000);
+      CHECK_EQ(rig.count_on(0), quantise ? 4 : 5);
+    }
+  }
+  // And the first loop of the new run goes past the tick of the edit
+  Rig rig;
+  rig.pattern(0).insert(make_note(0, 200, 60, 90));
+  rig.looper.play(0, 0, rig.now);
+  uint64_t zero = rig.now + 50000;
+  rig.run_clock(zero);
+  rig.until(zero + 2005000);
+  CHECK_EQ(rig.count_on(0), 2);
+  band::Edit move = {true, true, make_note(0, 200, 60, 90), make_note(40, 200, 60, 90)};
+  CHECK(rig.looper.edit(0, 0, &move, 1));
+  rig.until(zero + 2500000);
+  CHECK_EQ(rig.count_on(0), 2);  // it was just heard
+  rig.halt();
+  rig.sent.clear();
+  rig.wait(300000);
+  zero = rig.now + 50000;
+  rig.run_clock(zero);
+  rig.until(zero + 2500000);
+  CHECK_EQ(rig.count_on(0), 2);
+}
+
+TEST(looper_ends_for_now_when_the_time_goes_back) {
+  for (const bool halt : {true, false}) {
+    Rig rig;
+    rig.now = 100000000;
+    rig.pattern(0).insert(make_note(0, 3000, 60, 90));
+    rig.looper.play(0, 0, rig.now);
+    rig.run_clock(rig.now + 50000);
+    rig.wait(500000);
+    rig.now -= 50000000;
+    rig.clock.at -= 50000000;
+    rig.sent.clear();
+    if (halt) rig.halt();
+    else rig.looper.mute(0, true, rig.now, rig);
+    if (!CHECK_EQ(rig.sent.size(), 1)) continue;
+    CHECK(rig.sent[0].off() && rig.sent[0].clock <= rig.now + Part::kMostLead);
+  }
+}
+
+TEST(looper_shared_clock_goes_back_with_the_beats) {
+  // The time goes back and the beats with it: the same tick as before, and nothing stops. The
+  // notes have to be for now all the same
+  Rig rig;
+  rig.now = 100000000;
+  for (int i = 0; i < 4; i++) rig.pattern(0).insert(make_note(static_cast<uint32_t>(i) * 960, 200, 60, 90));
+  rig.looper.play(0, 0, rig.now);
+  rig.run_clock(rig.now + 50000);
+  rig.wait(3000000);
+  rig.now -= 50000000;
+  rig.clock.at -= 50000000;
+  rig.sent.clear();
+  rig.tell();
+  rig.wait(4000000);
+  CHECK_EQ(rig.count_on(0), 8);
+  for (const Sent &m : rig.sent) CHECK(m.clock <= m.now + Part::kMostLead);
+}
+
+TEST(looper_starts_late) {
+  // A first key is handed over late, so beat 1 is 60 ms ago: what should be over is left out
+  for (const int32_t early : {0, 100000}) {
+    Rig rig;
+    Looper::Settings s;
+    s.early = early;
+    rig.looper.set(0, s, rig.now, rig);
+    rig.pattern(0).insert(make_note(0, 100, 60, 90));  // 52 ms
+    rig.pattern(0).insert(make_note(0, 960, 61, 90));
+    rig.pattern(0).insert(make_note(200, 50, 63, 90));   // from 104 to 130 ms: over for the one that is early
+    rig.pattern(0).insert(make_note(960, 100, 62, 90));
+    rig.looper.play(0, 0, rig.now);
+    const uint64_t zero = rig.now - 60000;
+    rig.run_clock(zero);
+    rig.until(zero + 1500000);
+    const int first = early ? 2 : 3;
+    if (!CHECK_EQ(rig.count_on(0), first)) continue;
+    CHECK(rig.sent[0].on() && rig.sent[0].msg[1] == 61);
+    rig.until(zero + 2200000);
+    CHECK_EQ(rig.count_on(0), first + 3);  // the next round has them all
+  }
+}
+
+TEST(looper_pedal_comes_up) {
+  // More values on a tick than it takes, and the pedal is the last of them
+  Rig rig;
+  const uint8_t down[3] = {0xB0, 64, 127}, up[3] = {0xB0, 64, 0};
+  Event e;
+  make_event(down, 50, e);
+  rig.pattern(0).insert(e);
+  for (uint8_t i = 0; i < 40; i++) {
+    const uint8_t knob[3] = {0xB0, static_cast<uint8_t>(70 + i), 1};
+    make_event(knob, 100, e);
+    rig.pattern(0).insert(e);
+  }
+  make_event(up, 100, e);
+  for (int i = 0; i < 500; i++) rig.pattern(0).insert(e);  // once is enough
+  rig.looper.play(0, 0, rig.now);
+  rig.run_clock(rig.now + 50000);
+  rig.wait(1000000);
+  CHECK_EQ(rig.sent.size(), 1 + Part::kMostValues + 1);
+  CHECK(rig.sent.back().msg[1] == 64 && rig.sent.back().msg[2] == 0);
 }

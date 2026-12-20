@@ -21,6 +21,14 @@
  *   - The task that gets the live keys never takes that lock, not even to ask recording(). It
  *     puts each key, with the time it was pressed, into a queue, and the task that calls tick()
  *     hands it to key() from there. A few ms later does no harm, the time is in the message.
+ *   - A key has to wake that task at once, not at the time next() says: with FirstKey it is the key
+ *     that starts the clock.
+ *   - Hand over all keys in the queue before record(), stop(), play(), undo() or anything else that
+ *     somebody asks for. They were played before that.
+ *   - If the queue is full, the end of a note is never what gets lost, or it is recorded as long as
+ *     the loop. And a live key goes to its instrument in any case, recorded or not.
+ *   - After a change of the clock, or of the time that all boards share, beat() comes first, before
+ *     any other call.
  *   - send() and run_clock() are called inside the lock, so they must not wait for anything.
  *   - Copy what a page wants to know inside the lock, and make text of it outside.
  *
@@ -87,11 +95,17 @@ class Part {
   // Everything that sounds ends now, with pedal and bend
   void silence(uint64_t now, Out &out);
 
-  // The clock was started, or jumped: goes on from this tick. After silence()
-  void set_tick(int64_t tick) { done_ = tick; }
-  void drop();  // plays nothing any more. After silence()
+  // Plays nothing any more, and forgets every tick it knows: the clock may start from 0 again.
+  // After silence()
+  void drop();
+  // The clock was started, or jumped: goes on from this tick, whatever was before. After silence().
+  // Up to `late` it catches up: what should be over by now is left out
+  void set_tick(int64_t tick, int64_t late = INT64_MIN);
+  int64_t horizon(const BarClock &clock, uint64_t now) const;  // the tick up to which it is time to send
+  // The same clock, but what it should have played since that tick comes now
+  void go_back(int64_t tick);
   int64_t tick() const { return done_; }  // everything before it has been sent
-  void edited() { edited_at_ = done_; }    // notes have moved: one that was just heard is not played again
+  void edited() { lately_.edited = done_; }  // notes have moved: one that was just heard is not played again
 
   void run(const BarClock &clock, uint64_t now, Out &out);
   // When run() has something to do, or `latest`. An earlier call does no harm
@@ -117,7 +131,6 @@ class Part {
     uint8_t key;
   };
 
-  int64_t horizon(const BarClock &clock, uint64_t now) const;
   uint64_t time_of(const BarClock &clock, int64_t tick) const;
   bool window(const BarClock &clock, int64_t until, Out &out);
   bool just_heard(int key, int64_t tick) const;
@@ -140,11 +153,17 @@ class Part {
   int sounding_ = 0;
   uint32_t jumps_ = 0;
   int messages_ = 0;  // in this run()
-  int64_t edited_at_ = INT64_MIN;
-  static constexpr int kHeard = 8;
+  uint64_t now_ = 0;  // of this run()
   static constexpr int64_t kSoon = kTicks / 8;
-  Note heard_[kHeard] = {};  // the last ones that started
-  uint8_t heard_at_ = 0;
+  // What it did a moment ago. Nothing of it is true after a restart of the clock, so all of it goes
+  // at once, in set_tick(). Whatever else remembers a tick of something past belongs in here
+  struct Lately {
+    static constexpr int kHeard = 8;
+    Note heard[kHeard] = {};  // the last ones that started
+    uint8_t next = 0;
+    int64_t edited = INT64_MIN;
+    int64_t late = INT64_MIN;  // up to here it catches up
+  } lately_;
   Note note_[kSounding] = {};
 };
 

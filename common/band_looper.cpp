@@ -52,6 +52,18 @@ void Part::drop() {
   pattern_ = next_ = nullptr;
   change_ = Change::None;
   if (wakes_) silent_ = wakes_ = false;  // the tick it waited for may never come
+  set_tick(0);
+}
+
+void Part::set_tick(int64_t tick, int64_t late) {
+  done_ = tick;
+  lately_ = Lately();
+  lately_.late = late;
+}
+
+void Part::go_back(int64_t tick) {
+  if (tick >= done_) return;
+  set_tick(tick, done_);
 }
 
 void Part::stop_now(uint64_t now, Out &out) {
@@ -70,7 +82,10 @@ void Part::wake(int64_t at) {
   wake_at_ = at;
 }
 
-void Part::silence(uint64_t now, Out &out) { rest(now, out); }
+void Part::silence(uint64_t now, Out &out) {
+  sent_until_ = std::min(sent_until_, now + kMostLead);  // the shared time can have gone back
+  rest(now, out);
+}
 
 // Times never go back within a track. If the clock gets faster while notes are on their way
 // with a time of their own, the end of one could otherwise be due before its start.
@@ -103,15 +118,18 @@ int Part::first_end() const {
 }
 
 bool Part::just_heard(int key, int64_t tick) const {
-  if (edited_at_ == INT64_MIN || tick - edited_at_ >= kSoon) return false;
-  return std::any_of(heard_, heard_ + kHeard, [&](const Note &n) {
-    return n.end && n.key == key && n.start < edited_at_ && tick - n.start < kSoon;
+  const auto soon = [&](int64_t after) { return tick >= after && tick - after < kSoon; };
+  if (lately_.edited == INT64_MIN || !soon(lately_.edited)) return false;
+  return std::any_of(lately_.heard, lately_.heard + Lately::kHeard, [&](const Note &n) {
+    return n.end && n.key == key && n.start < lately_.edited && soon(n.start);
   });
 }
 
 void Part::start(const BarClock &clock, const Event &e, int64_t tick, Out &out) {
   if (e.kind == EVENT_NOTE && just_heard(static_cast<int>(e.a), tick)) return;
   const uint64_t when = time_of(clock, tick);
+  // Catching up: one that should be over by now would be a click at best
+  if (e.kind == EVENT_NOTE && tick < lately_.late && time_of(clock, tick + static_cast<int64_t>(e.length)) <= now_) return;
   uint8_t msg[3];
   message_of(e, msg);
   if (e.kind == EVENT_NOTE) {
@@ -124,7 +142,7 @@ void Part::start(const BarClock &clock, const Event &e, int64_t tick, Out &out) 
     const int most = voices && voices < kSounding ? voices : kSounding;
     while (sounding_ >= most) end(0, when, out);
     note_[sounding_++] = {tick, tick + static_cast<int64_t>(e.length), static_cast<uint8_t>(e.a)};
-    heard_[heard_at_++ % kHeard] = {tick, 1, static_cast<uint8_t>(e.a)};
+    lately_.heard[lately_.next++ % Lately::kHeard] = {tick, 1, static_cast<uint8_t>(e.a)};
   } else if (e.kind == EVENT_CONTROL && e.a == kPedal) {
     pedal_ = e.b != 0;
   } else if (e.kind == EVENT_BEND) {
@@ -180,7 +198,9 @@ bool Part::window(const BarClock &clock, int64_t until, Out &out) {
       continue;
     }
     const Event &event = pattern_->at(i++);
-    if (event.kind == EVENT_NOTE ? notes++ < kMostNotes : values++ < kMostValues) start(clock, event, tick, out);
+    // A pedal that is down always comes up, whatever else is on that tick
+    const bool lifts = pedal_ && event.kind == EVENT_CONTROL && event.a == kPedal && event.b == 0;
+    if (event.kind == EVENT_NOTE ? notes++ < kMostNotes : values++ < kMostValues || lifts) start(clock, event, tick, out);
   }
   done_ = until;
   return true;
@@ -190,10 +210,11 @@ void Part::run(const BarClock &clock, uint64_t now, Out &out) {
   if (!clock.running()) return;
   sent_until_ = std::min(sent_until_, now + kMostLead);
   messages_ = 0;
+  now_ = now;
   const int64_t until = horizon(clock, now);
   if (until - done_ > kJump || done_ - until > kJump) {
     silence(now, out);
-    done_ = until;
+    set_tick(until);
     jumps_++;
   }
   for (;;) {
@@ -272,7 +293,7 @@ void Looper::beat(const Beat &beat, uint64_t now, Host &host) {
     const Pattern *const coming = t.part.coming();
     const Pattern *const p = coming ? coming : t.part.changes() ? nullptr : t.part.pattern();
     t.part.drop();
-    t.part.set_tick(tick);
+    t.part.set_tick(tick, t.part.horizon(clock_, now));
     if (p) t.part.play(p, 0);
   }
 }
@@ -438,7 +459,7 @@ void Looper::close(int track, int64_t tick) {
   take.open = false;
   change(track, t.slot);
   // The track may have run past that end, with nothing to play there. Late is better than never
-  t.part.set_tick(std::min(t.part.tick(), end));
+  t.part.go_back(end);
 }
 
 void Looper::finish(int track, int64_t at) {
