@@ -573,6 +573,13 @@ bool unit_json(Json &j, int place)
     return true;
 }
 
+uint32_t address_of(int place, const char *id)
+{
+    const wifi::Address a = wifi::hotspot_address();
+    Guard g(g_lock);
+    return band_json::address_of(*g_band, place, id, a.ip, a.mask);
+}
+
 void radio_json(Json &j)
 {
     Conductor::Figures f[Conductor::kPlaces];

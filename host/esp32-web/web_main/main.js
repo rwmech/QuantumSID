@@ -267,7 +267,12 @@ function buildCard({ place, id }) {
   c.who = el('p', { className: 'who' });
   c.play = el('button', { className: 'key', data: { map: 'tune ' + place }, onclick: () => tell(u, 'tune', { what: 'toggle' }) }, icon('play'));
   c.halt = el('button', { className: 'key', data: { map: 'tunestop ' + place }, onclick: () => tell(u, 'tune', { what: 'stop' }) }, icon('stop'));
-  c.title = el('b');
+  c.title = el('button', { className: 'tune-name', onclick: () => {
+    tuneLists.delete(id);
+    c.near = null;
+    if (!showsTunes.delete(id)) showsTunes.add(id);
+    showUnits();
+  } });
   c.time = el('span', { className: 'time' });
   c.progress = el('i');
   c.voices = VOICES.map((number, i) => {
@@ -276,9 +281,17 @@ function buildCard({ place, id }) {
     return key;
   });
   c.voiceBox = el('div', { className: 'pair voices', role: 'group', 'aria-label': 'Voices of the tune' }, named('Voices', 'voices'), ...c.voices);
+  const song = (by) => {
+    const t = unitAt(place)?.tune;
+    if (t) tell(u, 'tune', { what: 'play', tune: t.id, song: clamp(t.song + by, 1, t.songs) });
+  };
+  c.songBack = el('button', { className: 'key', onclick: () => song(-1) }, icon('prev'));
+  c.songOn = el('button', { className: 'key', onclick: () => song(1) }, icon('next'));
+  c.songBox = el('div', { className: 'pair songs' }, c.songBack, c.song = el('span'), c.songOn);
   c.tune = el('div', { className: 'tune-box' },
     el('div', { className: 'pair' }, c.play, c.halt, el('div', { className: 'track' }, el('p', {}, c.title, c.time), el('div', { className: 'raster', 'aria-hidden': 'true' }, c.progress))),
-    c.voiceBox);
+    el('div', { className: 'pair under' }, c.voiceBox, c.songBox));
+  c.tunes = el('div', { className: 'unit-tunes', hidden: true });
   c.volumeBox = el('div', { className: 'field', data: { map: 'setting ' + place + ' ' + VOLUME } });
   c.mute = switchKey(u, MUTE, 'mute-key', 'Mute');
   c.page = el('a', { className: 'key', target: '_blank', rel: 'noopener' }, 'Open its page');
@@ -291,7 +304,7 @@ function buildCard({ place, id }) {
     c.pick, el('div', { className: 'who-box' }, el('div', { className: 'named' }, el('i', { className: 'notes', 'aria-hidden': 'true' }), c.name), c.about, c.who,
       c.knobLine = el('p', { className: 'quiet' }, c.knobs, ' on its own page'),
       named(el('label', { className: 'check always' }, c.always, el('span', {}, 'Always connect this instrument')), 'always')),
-    c.tune, el('div', { className: 'level-box' }, c.volumeBox, c.mute), el('div', { className: 'links' }, c.again, c.page, c.more, c.remove), c.settings);
+    c.tune, el('div', { className: 'level-box' }, c.volumeBox, c.mute), el('div', { className: 'links' }, c.again, c.page, c.more, c.remove), c.tunes, c.settings);
   return c;
 }
 
@@ -345,7 +358,16 @@ function showTune(u, c) {
   c.halt.setAttribute('aria-label', 'Stop the tune on ' + u.name);
   c.play.disabled = !u.here;
   c.halt.disabled = !u.here || none;
-  text(c.title, t.name || (none ? 'No tune plays' : 'A tune'));
+  text(c.title, t.name || (none ? 'Choose a tune' : 'A tune'));
+  const open = showsTunes.has(u.id);
+  c.title.setAttribute('aria-expanded', open);
+  c.title.setAttribute('aria-label', (t.name ? t.name + '. ' : '') + 'Choose a tune on ' + u.name);
+  c.songBox.hidden = none || !t.id || t.songs < 2;
+  text(c.song, 'Song ' + t.song + ' of ' + t.songs);
+  c.songBack.disabled = !u.here || t.song <= 1;
+  c.songOn.disabled = !u.here || t.song >= t.songs;
+  c.songBack.setAttribute('aria-label', 'Previous song of this tune on ' + u.name);
+  c.songOn.setAttribute('aria-label', 'Next song of this tune on ' + u.name);
   const ms = t.ms + (t.phase === 'playing' && u.here ? performance.now() - cameAt : 0);
   text(c.time, none ? '' : t.phase === 'loading' ? 'Loading' : minutes(t.length ? Math.min(ms, t.length) : ms) + (t.length ? ' / ' + minutes(t.length) : ''));
   c.progress.style.width = t.length && !none ? clamp((ms / t.length) * 100, 0, 100) + '%' : '0';
@@ -355,6 +377,84 @@ function showTune(u, c) {
     c.voices[i].setAttribute('aria-label', 'Voice ' + (i + 1) + ' of the tune on ' + u.name);
     c.voices[i].disabled = !u.here;
   });
+}
+
+// The tunes on an instrument. This board keeps none of it and asks the instrument each time
+
+const showsTunes = new Set();  // ids of the units whose tunes are shown
+const tuneLists = new Map();  // by the id of a unit: { tunes, lengths, problem, asking }
+const MOST_TUNES = 200;  // shown at once
+
+async function loadTunes(u) {
+  const list = { tunes: null, lengths: new Map(), problem: '', asking: true };
+  const where = '?place=' + u.place + '&id=' + u.id;
+  tuneLists.set(u.id, list);
+  try {
+    list.tunes = await request('/api/unit/tunes' + where);
+    if (!Array.isArray(list.tunes)) throw new Error('The instrument has no list of tunes');
+  } catch (e) {
+    list.tunes = null;
+    list.problem = e.message;
+  }
+  list.asking = false;
+  drawTunes(u.place);
+  if (!list.tunes) return;
+  try {  // without them the list is as good
+    for (const [tune, ms, how] of (await request('/api/unit/lengths' + where)).tunes) list.lengths.set(tune, [Number(ms) || 0, how]);
+    drawTunes(u.place);
+  } catch { /* it is working them out, or too busy */ }
+}
+
+const tuneTitle = (t) => String(t.title || t.name || 'A tune');
+
+function tuneRow(u, t, [ms, how] = [0, '']) {
+  return el('li', {}, el('button', { data: { tune: t.id }, onclick: () => tell(u, 'tune', { what: 'play', tune: t.id, song: 0 }) },
+    el('span', {}, el('b', {}, tuneTitle(t)), el('small', { className: 'quiet' }, [t.author, t.songs > 1 ? t.songs + ' songs' : ''].filter(Boolean).join(', '))),
+    el('span', { className: 'time' }, ms ? (how === 'about' ? 'about ' : '') + minutes(ms) : '')));
+}
+
+function drawTunes(place) {
+  const c = cards.get(place);
+  const u = unitAt(place);
+  if (!c || !u) return;
+  const why = !u.here ? 'The tunes are on the instrument, and it is away at the moment.'
+    : !u.address ? 'This instrument plays by radio, but is not on the network of this board yet, so its list is not here. Play starts the tune that was chosen last.' : '';
+  const list = tuneLists.get(u.id);
+  if (!c.find) {
+    c.find = el('input', { type: 'search', placeholder: 'Search title or author', 'aria-label': 'Search the tunes on ' + u.name, autocomplete: 'off', oninput: () => drawTunes(place) });
+    c.tuneRows = el('ol', { className: 'tune-list', 'aria-label': 'Tunes on ' + u.name });
+    c.tuneWords = el('p', { className: 'quiet', role: 'status' });
+    c.reload = el('button', { className: 'key', onclick: () => { loadTunes(c.u); drawTunes(place); } }, 'Load the list again');
+    c.tunes.replaceChildren(named(el('h3', {}, 'Tunes on ' + u.name), 'tunes'), el('div', { className: 'pair' }, c.find, c.reload), c.tuneWords, c.tuneRows);
+  }
+  const words = c.find.value.toLowerCase().split(/\s+/).filter(Boolean);
+  const all = why ? [] : list?.tunes || [];
+  const fits = all.filter((t) => {
+    const about = [t.title, t.author, t.year, t.name].join(' ').toLowerCase();
+    return words.every((w) => about.includes(w));
+  });
+  c.find.hidden = !all.length;
+  c.reload.hidden = !!why || !!list?.asking;
+  text(c.tuneWords, why || (list?.asking ? 'Asking the instrument' : list?.problem ? list.problem + '. Play starts the tune that was chosen last.'
+    : !all.length ? 'There is no tune on it yet. Put some there on its own page.' : !fits.length ? 'No tune matches that search.'
+      : fits.length > MOST_TUNES ? 'The first ' + MOST_TUNES + ' of ' + fits.length + ' tunes. Search to find the others.' : ''));
+  c.tuneRows.replaceChildren(...fits.slice(0, MOST_TUNES).map((t) => tuneRow(c.u, t, list.lengths.get(t.id))));
+  c.plays = null;
+  followTunes(u, c);
+}
+
+// The list comes when the instrument can be asked, and the one that plays is marked in it
+function followTunes(u, c) {
+  const near = u.here && !!u.address;
+  if (near !== c.near) {
+    c.near = near;
+    if (near && !tuneLists.has(u.id)) loadTunes(c.u);
+    drawTunes(u.place);
+  }
+  const plays = u.tune.phase === 'none' ? 0 : u.tune.id;
+  if (plays === c.plays) return;
+  c.plays = plays;
+  for (const row of c.tuneRows.querySelectorAll('button')) row.setAttribute('aria-current', Number(row.dataset.tune) === plays);
 }
 
 let cameAt = 0;  // when the state that is shown arrived
@@ -389,6 +489,8 @@ function showUnit(u, c) {
   c.again.hidden = u.is !== 'late';
   c.tune.hidden = !u.tune;
   if (u.tune) showTune(u, c);
+  c.tunes.hidden = !u.tune || !showsTunes.has(u.id);
+  if (!c.tunes.hidden) followTunes(u, c);
   c.volumeBox.hidden = !u.volume;
   if (u.volume) {
     c.volume.show(u.volume.value);

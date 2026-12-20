@@ -22,7 +22,7 @@ pio run -e mainboard -t upload --upload-port PORT
 - `pio run` without `-e` builds the SID unit, as before.
 - Later updates go in on the page, under Settings: `.pio/build/mainboard/firmware.bin`. A file for a unit is refused here, and one for the main board is refused by the SID unit. Both say which board the file is for.
 - `sdkconfig.mainboard` is made by the first build. After a change in `sdkconfig.defaults` here or above, delete it.
-- 1.03 MB of firmware and 44 KB of fixed RAM (measured 2026-12-20).
+- 1.04 MB of firmware and 46 KB of fixed RAM (measured 2026-12-20).
 
 ## First start
 
@@ -61,6 +61,8 @@ The board has one radio. While it looks for other networks it is away from the c
 - Play this on a card gives that instrument the keyboard: keys, velocity, pedal, wheels, pressure, and the knobs as they are set there for this keyboard. Keys 1 to 8 on a computer do the same, and so does a pad or key with the small knob beside Play this, Previous or Next. Held keys, the pedal and the bend are let go on the old one.
 - The name is by its kind, the second one with a 2. Click it to type another, up to 23 letters. It is stored on this board. The four characters below it are those of its own network.
 - Set up its knobs, on each card, opens the knobs of that instrument on its own page. What you set there goes with your keyboard and works the same from here.
+- Click the name of the tune on the card of a SID and the tunes stored on it are listed, with their lengths and a search. Click one and it plays from its start. With more than one song in the file, two keys beside the voices go through them. Next tune, Previous tune and Next song are under Settings of the instrument, where a pad or button can be mapped to them.
+- The list comes over Wi-Fi from the instrument, through this board, so it also works on your home network. An instrument that is in the band but not on the hotspot yet shows no list and says why. Play then starts the tune that was chosen last.
 - Open its page shows the page of the unit itself. That only works for a device on the hotspot, because nothing passes it on to your own network.
 - A unit that goes away keeps its card and comes back by itself. Previous and Next skip it.
 - Not every unit tells settings. One without them has no volume, mute or Settings here, and its own page has them.
@@ -103,6 +105,7 @@ python main_board/tools/mock_main.py
 | `outgoing.h` | what waits for the radio: keys first, and always room for them |
 | `shelf.h` | which keyboards have stored knobs, and which goes when there are too many |
 | `band_json.h`, `band_json.cpp` | what the page is told, and what it may ask |
+| `errand.h`, `errand.cpp` | fetches the list of tunes from a unit for the page |
 | `stage.h`, `stage.cpp` | tasks, lock, radio, light and storage. All that needs ESP-IDF |
 | `web_band.inc` | the part of `main/web.cpp` that only this board has |
 | `main.cpp` | starts everything |
@@ -128,5 +131,47 @@ The rest is shared with the SID unit and lives in `../main/`: Wi-Fi, web server,
 - `Knob` is stored as it is, under `map0` to `map7`. Change `kKnobsMagic` in `stage.cpp` with it, and what was stored before is left out, unless somebody writes what `knobs::from_before()` is for the one before. Those of older firmware, under `knobs0` to `knobs7`, are taken over once and stay there for going back.
 - What is stored is written 2 seconds after the last change, or a fader would wear out the flash.
 - Everything from the radio and from the page is checked in one place each: the decoders of `common/band_protocol.h` as the conductor calls them, and `band_json.cpp`. Do not read fields anywhere else.
+- The list of tunes is the one thing this board fetches for the page from a unit, because a page on your own network cannot reach the hotspot. Only `/api/tunes` and `/api/lengths`, only from the unit with that id at that place, and only if its address is on the hotspot. It goes on as it comes, up to 1 MB and 20 seconds, and as JSON whatever the unit calls it. If it breaks off, the connection to the page is closed, so that half a list is not taken for a whole one.
+- That runs in a task of its own below the keys, one list at a time with 3 waiting. Nothing of it is kept here: 2000 tunes are about half a megabyte.
+- It uses a socket and the HTTP parser that the web server has anyway. `esp_http_client` brings all of TLS with it, also with HTTPS switched off, and made the firmware 103 KB larger (measured 2026-12-20).
 - Between `// shared: on` and `// shared: off` in `web/app.js` is what both pages use. A change there needs the page tests of both.
 - Two structs with the same fields can differ in their padding, so a stored or received one is compared field by field and not with `memcmp`.
+
+## Planned: several keyboards and pads
+
+Not built. Written down so that the parts made until then fit. The messages are in [docs/band-protocol.md](../../../docs/band-protocol.md), marked as planned.
+
+The main board passes MIDI on from any device to any instrument. Keys go through note for note. Everything else can be mapped.
+
+- Devices come from the USB port here, from a unit that passes on what is plugged into it, or through a USB hub. In this order: the hub comes last, as something to try out, because the chip has 8 USB channels and two keyboards with a hub may use all of them (read in ESP-IDF 5.4.0, not tried).
+- A device is known by maker, product and name, wherever it is plugged in. With two of the same plugged in at once, the serial number or the port decides which is which.
+- Each device plays the instrument that is chosen, or always the same one, or none. Any number of devices can play one instrument.
+- A knob, pad or key can have up to 8 targets, on any instruments: a setting, something on this board, or a note on an instrument, as loud as the pad was hit. A pad that is mapped plays only what it is mapped to.
+- A pad and a key that send the same note on the same channel of one device cannot be told apart.
+- What is not mapped here goes to the instrument and through the map it has for that keyboard.
+- Instruments are not told which device a note came from. This board joins them: a note ends when the last one who holds it lets go, the pedal is down while anybody's is, and of the wheels the last one moved counts.
+
+### The mapping as text
+
+Shown under each line of the Knobs page, and the whole list can be saved and loaded as a file. One line for each source:
+
+```
+quantumband 1
+device akai = 1234:5678 "Example 49"
+device pads = 1234:9abc "Example Pads"
+instrument sid = sid "SID"
+instrument drums = drums "Drums"
+
+akai:1:cc74   -> sid:1-filter-cutoff#4105 20..100%
+akai:*:touch  -> sid:volume 50..100%
+pads:10:note36 -> drums:note36
+pads:10:note37 -> drums:note38 sid:mute toggle   # two at once
+pads:10:note38 -> none
+```
+
+- Left: device, channel, control. The channel is 1 to 16, or `*` for any, with every kind of control. Controls: `keys`, `note36`, `cc74`, `bend`, `touch`.
+- Right: instrument and what it does there, then words for how: `20..100%`, `backwards`, `jump`, `toggle`, `hold`. Several targets stand one after the other. `none` switches a control off.
+- Fixed names: `volume`, `mute`, `voice1` to `voice3`. Other settings have the name the instrument gives them and their number, as in `1-filter-cutoff#4105`. The number counts.
+- `akai:*:keys -> sid` fixes a device to an instrument, and `-> chosen` goes to the one that is chosen, as without a line.
+- Short names have up to 12 letters a to z, digits or dashes. No address of a board is in the file, so it can be passed on.
+- Limits: 32 KB, 400 lines of 160 bytes, 256 mappings. A file with a mistake changes nothing, and the first 10 mistakes are shown with their line.

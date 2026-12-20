@@ -1283,18 +1283,45 @@ Conductor::Result Conductor::always(int place, bool on, int64_t now)
 
 // Tunes, clock, everything off --------------------------------------------------------------------------
 
-Conductor::Result Conductor::tune(int place, TuneAction what, int64_t now)
+Conductor::Result Conductor::order(int place, int64_t now, Unit *&u)
 {
     now_ = now;
-    Unit *const u = at(place);
-    if (!u) {
-        return Result::NoUnit;
-    }
-    if (!u->here) {
-        return Result::Gone;
-    }
-    if (!(u->abilities & band::CAN_TUNES)) {
+    u = at(place);
+    return !u ? Result::NoUnit : !u->here ? Result::Gone : u->abilities & band::CAN_TUNES ? Result::Ok : Result::Refused;
+}
+
+void Conductor::order(Unit &u, const band::Tune &t, int64_t now)
+{
+    u.order = true;
+    u.order_is = t;
+    u.order_at = now;
+    u.order_until = now + kTuneUs;
+    pump(u, now);
+}
+
+Conductor::Result Conductor::play(int place, uint32_t id, int song, int64_t now)
+{
+    if (id == 0 || song < 0 || song > UINT8_MAX) {
         return Result::Refused;
+    }
+    Unit *u;
+    const Result r = order(place, now, u);
+    if (r == Result::Ok) {
+        band::Tune t = {};
+        t.action = band::TUNE_PLAY;
+        t.id = id;
+        t.song = static_cast<uint8_t>(song);
+        order(*u, t, now);
+    }
+    return r;
+}
+
+Conductor::Result Conductor::tune(int place, TuneAction what, int64_t now)
+{
+    Unit *u;
+    const Result r = order(place, now, u);
+    if (r != Result::Ok) {
+        return r;
     }
     const uint8_t phase = u->knows_tune ? u->tune.phase : static_cast<uint8_t>(band::TUNE_NONE);
     band::Tune t = {};
@@ -1302,11 +1329,7 @@ Conductor::Result Conductor::tune(int place, TuneAction what, int64_t now)
                : phase == band::TUNE_PAUSED ? band::TUNE_RESUME
                : phase == band::TUNE_NONE   ? band::TUNE_PLAY
                                             : band::TUNE_PAUSE;
-    u->order = true;
-    u->order_is = t;
-    u->order_at = now;
-    u->order_until = now + kTuneUs;
-    pump(*u, now);
+    order(*u, t, now);
     return Result::Ok;
 }
 

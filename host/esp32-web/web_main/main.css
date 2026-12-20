@@ -52,6 +52,7 @@
 .tune-box { display: grid; gap: 9px; min-width: 0; grid-column: 3; }
 .tune-box > .pair:first-child { flex-wrap: nowrap; gap: 6px; }
 .tune-box .track { margin-left: 8px; }
+.tune-box .track p { gap: 12px; }
 .tune-box .time { color: var(--value); white-space: nowrap; }
 .tune-box .key { width: 46px; padding: 0; }
 .voices { gap: 8px; }
@@ -65,9 +66,28 @@
 .links { display: grid; gap: 6px; grid-column: 5; }
 .links .key { min-height: 32px; text-decoration: none; }
 .key.far { color: var(--quiet); }
-.unit-settings { grid-column: 1 / -1; display: grid; gap: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
+.unit-settings, .unit-tunes { grid-column: 1 / -1; display: grid; gap: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
 .setting-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px 28px; align-items: end; }
 .setting-list > .named { justify-self: start; }
+
+/* The name of the tune opens the list of all that are on that instrument */
+.tune-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 0; background: none; border: 0; color: inherit; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.tune-name::after { content: ' \25BE'; color: var(--accent); }
+.tune-name[aria-expanded="true"]::after { content: ' \25B4'; }
+.tune-name:hover { text-decoration: underline; }
+.under { gap: 8px 22px; }
+.songs { gap: 6px; }
+.songs > span { white-space: nowrap; font-size: 14px; color: var(--quiet); }
+.tune-box .songs .key { width: 34px; min-height: 32px; }
+.tune-list { max-height: 340px; overflow-y: auto; margin: 0; padding: 0; list-style: none; background: var(--well); border: 1px solid var(--line); border-radius: var(--radius); }
+.tune-list:empty { display: none; }
+.tune-list li + li { border-top: 1px solid var(--line); }
+.tune-list button { display: flex; justify-content: space-between; align-items: center; gap: 14px; width: 100%; min-height: 44px; padding: 6px 12px; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.tune-list button:hover { background: var(--pick); }
+.tune-list button[aria-current="true"] { box-shadow: inset 4px 0 0 var(--accent); background: var(--pick); }
+.tune-list button > span:first-child { display: grid; min-width: 0; }
+.tune-list :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tune-list .time { color: var(--value); white-space: nowrap; }
 
 /* What is not in the band. With nobody in it this is the main thing on the page */
 .nearby { margin-top: 28px; max-width: 760px; }
@@ -108,6 +128,7 @@
   .level-box { grid-area: 1 / 3; }
   .links { grid-area: 3 / 2 / 4 / 4; display: flex; flex-wrap: wrap; gap: 8px; }
   .tune-box { grid-area: 2 / 2 / 3 / 4; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 24px; }
+  .under { flex-direction: column; align-items: flex-start; }
   .transport { gap: 12px 22px; }
 }
 @media (min-width: 1280px) and (pointer: coarse) {

@@ -90,9 +90,18 @@ def make_unit(place, name, kind, **more):
     return u
 
 
+TITLES = ("Night Ferry", "<i>Not</i> markup", "Harbour Lights", "Copper Wire", "Slow Tram")
+
+
+def library():
+    """The tunes on the SID, as its /api/tunes has them: (id, title, author, songs, length in ms)."""
+    first = [(n + 1, name, "Example Author" if n % 2 else "Somebody Else", 3 if n == 2 else 1, 0 if n == 3 else 61000 + 30500 * n) for n, name in enumerate(TITLES)]
+    return first + [(n, "Filler %d" % n, "Example Author", 1, 90000) for n in range(6, 251)]
+
+
 def make_units():
     sid = make_unit(1, "SID", "sid")
-    sid["tune"] = dict(phase="playing", name="Harbour Lights", song=1, songs=3, ms=47000, length=203000)
+    sid["tune"] = dict(phase="playing", id=3, name="Harbour Lights", song=1, songs=3, ms=47000, length=203000)
     sid["rows"] += [row(3, "Voice 1", "switch", 0, 1, 1), row(4, "Voice 2", "switch", 0, 1, 1), row(5, "Voice 3", "switch", 0, 1, 0),
                     row(16, "Filter cutoff", "value", 0, 2047, 900), row(17, "Filter resonance", "value", 0, 15, 8),
                     row(18, "Chip model", "choice", 0, 2, 1), row(19, "Transpose", "value", -36, 36, 36),
@@ -116,6 +125,7 @@ class Band:
         self.found = [] if args.alone else [self.nearby("A0B0C00000F1", "synth", True), self.nearby("A0B0C00000F2", "sampler", False)]
         self.known = {}  # by id: what one was called that is free again
         self.deaf = False
+        self.no_list = False
         self.scans = 0
         self.chosen = 1 if self.units else 0
         self.light = 25
@@ -227,11 +237,17 @@ class Band:
             else:
                 self.choose(max(further or places))
 
-    def tune(self, place, what):
+    def tune(self, place, what, tune=0, song=0):
         u = self.unit(place)
-        if not u or not u["here"] or not u["tune"] or what not in ("toggle", "stop"):
+        if not u or not u["here"] or not u["tune"] or what not in ("toggle", "stop", "play"):
             return "That instrument does not take this"
         t = u["tune"]
+        if what == "play":
+            for number, title, _, songs, length in library():
+                if number == tune:
+                    t.update(phase="playing", id=tune, name=title, song=song or 1, songs=songs, ms=0, length=length)
+            self.log.append(["play", place, tune, song])
+            return None
         if what == "stop":
             t.update(phase="none", name="", ms=0)
         elif t["phase"] == "playing":
@@ -328,7 +344,7 @@ class Band:
                 return NONSENSE
             return self.set_value(self.unit(place), body.get("number"), body["value"])
         elif what == "tune":
-            return self.tune(place, body.get("what"))
+            return self.tune(place, body.get("what"), body.get("tune", 0), body.get("song", 0))
         elif what == "panic":
             self.log.append(["panic"])
         else:
@@ -597,6 +613,16 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/unit":
                 u = band.unit(int(parse_qs(url.query).get("place", ["0"])[0]))
                 return self.reply(200, dict(serial=u["serial"], id=u["id"], rows=u["rows"])) if u else self.reply(404, dict(error="No such unit"))
+            if url.path in ("/api/unit/tunes", "/api/unit/lengths"):
+                query = parse_qs(url.query)
+                u = band.unit(int(query.get("place", ["0"])[0]))
+                if not u or u["id"] != query.get("id", [""])[0] or not u["here"] or not u["address"]:
+                    return self.reply(404, dict(error="That instrument is not on the network of this board"))
+                if band.no_list:
+                    return self.reply(502, dict(error="The instrument does not answer"))
+                if url.path == "/api/unit/lengths":
+                    return self.reply(200, dict(serial=1, tunes=[[n, ms, "exact" if ms else "none"] for n, _, _, _, ms in library()]))
+                return self.reply(200, [dict(id=n, name="%d.sid" % n, title=title, author=author, year="1989", songs=songs, first=1) for n, title, author, songs, _ in library()])
             if url.path == "/api/wifi":
                 near = [dict(name="Example network", signal=-51, secure=True), dict(name="Neighbour", signal=-70, secure=True),
                         dict(name="Cafe", signal=-82, secure=False)]
@@ -633,6 +659,11 @@ class Handler(BaseHTTPRequestHandler):
                 band.found.append(band.nearby("A0B0C00001%02X" % random.randint(0, 200), "sid", True))
         elif what == "deaf":
             band.deaf = query == "1"
+        elif what == "nolist":
+            band.no_list = query == "1"
+        elif what == "address":
+            place, address = query.split(",")
+            band.unit(int(place))["address"] = address
         elif what == "known":
             band.known[query] = "Old friend"
         elif what == "scans":

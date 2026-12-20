@@ -125,6 +125,33 @@ TEST(an_address_elsewhere_is_not_a_link)
     CHECK(text(unit_of(none, 1), "address") == "");
 }
 
+// Anybody can say HELLO with any address, and this board then asks there
+TEST(only_a_unit_on_the_hotspot_is_asked_for_its_tunes)
+{
+    const auto ip = [](int a, int b, int c, int d) { return static_cast<uint32_t>(a | b << 8 | c << 16 | static_cast<uint32_t>(d) << 24); };
+    const uint32_t hotspot = ip(192, 168, 4, 1), mask = ip(255, 255, 255, 0);
+    CHECK(band_json::on_hotspot(ip(192, 168, 4, 2), hotspot, mask));
+    CHECK(band_json::on_hotspot(ip(192, 168, 4, 254), hotspot, mask));
+    for (const uint32_t no : {ip(0, 0, 0, 0), hotspot, ip(192, 168, 4, 0), ip(192, 168, 4, 255), ip(192, 168, 5, 2), ip(10, 0, 0, 1)}) {
+        CHECK(!band_json::on_hotspot(no, hotspot, mask));
+    }
+    CHECK(!band_json::on_hotspot(ip(192, 168, 4, 2), 0, mask));
+    CHECK(!band_json::on_hotspot(ip(192, 168, 4, 2), hotspot, 0));
+
+    fake::Band b(2);
+    b.gather();
+    const auto asked = [&](int place, const char *id) { return band_json::address_of(*b.main, place, id, hotspot, mask); };
+    CHECK_EQ(asked(2, "A0B0C0000002"), ip(192, 168, 4, 2));
+    CHECK_EQ(asked(1, "A0B0C0000001"), 0u);  // says it has the address of this board
+    CHECK_EQ(asked(2, "A0B0C0000001"), 0u);
+    CHECK_EQ(asked(2, ""), 0u);
+    CHECK_EQ(asked(3, "A0B0C0000002"), 0u);
+    CHECK_EQ(asked(255, "A0B0C0000002"), 0u);
+    b.units[1]->on = false;
+    b.pass(6000);
+    CHECK_EQ(asked(2, "A0B0C0000002"), 0u);
+}
+
 TEST(names_from_outside_cannot_break_the_text)
 {
     fake::Band b(2);
@@ -246,6 +273,7 @@ TEST(the_page_runs_the_band)
     b.pass(50);
     CHECK_EQ(b.units[0]->value(16), 7);
     CHECK(page.band(R"({"do":"tune","place":2,"id":"A0B0C0000001","what":"toggle"})") == nullptr);
+    CHECK(page.band(R"({"do":"tune","place":2,"id":"A0B0C0000001","what":"play","tune":4294967295,"song":2})") == nullptr);
     b.pass(50);
     CHECK_EQ(b.units[0]->orders.size(), size_t{1});
     CHECK(page.band(R"({"do":"panic"})") == nullptr);
@@ -303,6 +331,14 @@ TEST(nonsense_from_the_page_is_refused)
         R"({"do":"set","place":1,"id":"A0B0C0000001","number":65552,"value":1})",
         R"({"do":"set","place":1,"id":"A0B0C0000001","number":16,"value":1e300})",
         R"({"do":"tune","place":1,"id":"A0B0C0000001","what":"play"})",
+        R"({"do":"tune","place":1,"id":"A0B0C0000001","what":"play","tune":1})",
+        R"({"do":"tune","place":1,"id":"A0B0C0000001","what":"play","tune":0,"song":0})",
+        R"({"do":"tune","place":1,"id":"A0B0C0000001","what":"play","tune":-1,"song":0})",
+        R"({"do":"tune","place":1,"id":"A0B0C0000001","what":"play","tune":1.5,"song":0})",
+        R"({"do":"tune","place":1,"id":"A0B0C0000001","what":"play","tune":4294967296,"song":0})",
+        R"({"do":"tune","place":1,"id":"A0B0C0000001","what":"play","tune":1e300,"song":0})",
+        R"({"do":"tune","place":1,"id":"A0B0C0000001","what":"play","tune":"1","song":0})",
+        R"({"do":"tune","place":1,"id":"A0B0C0000001","what":"play","tune":1,"song":256})",
         R"({"do":"launch","place":1})",
     };
     for (const char *s : kBand) {

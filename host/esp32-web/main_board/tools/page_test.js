@@ -184,7 +184,36 @@
     await test('only a SID has voices and a tune', null, () => !shown(within(2, '.tune-box')));
     await test('the tune and its time', null, () => /Harbour Lights.*\d:\d\d \/ 3:23/.test(said(within(1, '.track'))));
     await test('pause', () => sends(() => within(1, '[data-map="tune 1"]').click(), ['tune', 1, 'toggle']), () => state.band.units[0].tune.phase === 'paused' && /^Play/.test(within(1, '[data-map="tune 1"]').getAttribute('aria-label')));
-    await test('stop', () => within(1, '[data-map="tunestop 1"]').click(), () => /No tune plays/.test(said(within(1, '.track'))));
+    const list = () => $$('.tune-list button', card(1));
+    const listed = () => $$('.tune-list b', card(1)).map((b) => b.textContent);
+    const marked = () => $$('.tune-list [aria-current="true"]', card(1)).map(said);
+    const search = (words) => set(within(1, '.unit-tunes input[type="search"]'), words, 'input');
+    await test('a click on the name of the tune opens the list', () => within(1, '.tune-name').click(), () => list().length === 200 && listed()[0] === 'Night Ferry' && /The first 200 of 250/.test(said(card(1))) && shown(list()[0]));
+    await test('the one that plays is marked', null, () => marked().length === 1 && marked()[0].includes('Harbour Lights'));
+    await test('with lengths, and none where it is not known', null, () => /1:01/.test(said(list()[0])) && !/\d:\d\d/.test(said(list()[3])) && /3 songs/.test(said(list()[2])));
+    await test('what a tune is called is text', null, () => listed()[1] === '<i>Not</i> markup' && !card(1).querySelector('.tune-list i'));
+    await test('the search', () => search('SOMEBODY ferry'), () => listed().join() === 'Night Ferry');
+    await test('finds what is not shown', () => search('filler 249'), () => listed().join() === 'Filler 249');
+    await test('and nothing', () => search('nothing like it'), () => !list().length && /No tune matches/.test(said(card(1))));
+    search('');
+    await test('a click plays one', () => sends(() => list()[4].click(), ['play', 1, 5, 0]), () => /Slow Tram/.test(said(within(1, '.track'))) && marked().length === 1 && marked()[0].includes('Slow Tram'));
+    await test('one with a single song has no keys for songs', null, () => !shown(within(1, '.songs')));
+    await test('the next song', () => sends(async () => {
+      list()[2].click();
+      await until(() => shown(within(1, '.songs')));
+      $$('.songs .key', card(1))[1].click();
+    }, ['play', 1, 3, 2]), () => /Song 2 of 3/.test(said(within(1, '.songs'))));
+    await test('not beyond the last', () => $$('.songs .key', card(1))[1].click(), () => /Song 3 of 3/.test(said(within(1, '.songs'))) && $$('.songs .key', card(1))[1].disabled);
+    await test('and back', () => sends(() => $$('.songs .key', card(1))[0].click(), ['play', 1, 3, 2]), () => /Song 2 of 3/.test(said(within(1, '.songs'))));
+    await test('no list without the network, and it says why', () => server('/__address?1,'), () => !list().length && /not on the network of this board yet/.test(said(card(1))));
+    await test('it is there again by itself', () => server('/__address?1,192.168.4.2'), () => list().length === 200);
+    await test('closed again', () => within(1, '.tune-name').click(), () => !shown(within(1, '.tune-list')));
+    await server('/__nolist?1');
+    await test('an instrument that does not answer', () => within(1, '.tune-name').click(), () => !list().length && /does not answer\. Play starts/.test(said(card(1))));
+    await server('/__nolist?0');
+    await test('asked again', () => $$('.unit-tunes .key', card(1)).find((k) => /Load the list/.test(k.textContent)).click(), () => list().length === 200);
+    within(1, '.tune-name').click();
+    await test('stop', () => within(1, '[data-map="tunestop 1"]').click(), () => /Choose a tune/.test(said(within(1, '.track'))));
     await ofUnit(1, 'tune', { what: 'toggle' });
 
     const more = linkOf(1, 'Settings');

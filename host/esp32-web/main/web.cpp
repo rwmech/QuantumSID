@@ -46,6 +46,7 @@
 
 // The main board of the band has the same server with other things to ask for, see main_board/
 #ifdef QSID_MAIN_BOARD
+#include "errand.h"
 #include "stage.h"
 #else
 #include "lengths.h"
@@ -1147,6 +1148,8 @@ const Route kRoutes[] = {
     {"/api/wifi", HTTP_POST, nullptr, change_wifi},
 #ifdef QSID_MAIN_BOARD
     {"/api/unit", HTTP_GET, get_unit, nullptr},
+    {"/api/unit/tunes", HTTP_GET, get_tunes, nullptr},
+    {"/api/unit/lengths", HTTP_GET, get_lengths, nullptr},
     {"/api/band", HTTP_POST, nullptr, change_band},
     {"/api/clock", HTTP_POST, nullptr, change_clock},
 #else

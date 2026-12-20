@@ -100,7 +100,7 @@ void tune(Json &j, const band::TuneState &t)
 {
     static const char *const kPhases[] = {"none", "loading", "playing", "paused", "waiting"};
     j.obj("tune").str("phase", word(kPhases, t.phase, "none")).str("name", clean_utf8(t.name, sizeof t.name - 1));
-    j.num("song", t.song).num("songs", t.songs).num("ms", t.position_ms).num("length", t.length_ms).end_obj();
+    j.num("id", t.id).num("song", t.song).num("songs", t.songs).num("ms", t.position_ms).num("length", t.length_ms).end_obj();
 }
 
 void unit(Json &j, const Conductor::View::Unit &u, uint32_t hotspot, uint32_t mask)
@@ -113,7 +113,7 @@ void unit(Json &j, const Conductor::View::Unit &u, uint32_t hotspot, uint32_t ma
     j.obj().num("place", u.place);
     who(j, u.id, u.name, sizeof u.name, u.called, u.kind, u.fw);
     char address[16] = "";
-    if (u.ip && hotspot && (u.ip & mask) == (hotspot & mask) && u.ip != hotspot) {
+    if (on_hotspot(u.ip, hotspot, mask)) {
         const uint8_t *b = reinterpret_cast<const uint8_t *>(&u.ip);
         snprintf(address, sizeof address, "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
     }
@@ -253,6 +253,22 @@ bool Book::gone(knobs::Knobs &k, int page)
 }
 
 // What the page is told --------------------------------------------------------------------
+
+bool on_hotspot(uint32_t ip, uint32_t hotspot, uint32_t mask)
+{
+    const uint32_t host = ip & ~mask;
+    return hotspot && mask && (ip & mask) == (hotspot & mask) && ip != hotspot && host != 0 && host != ~mask;
+}
+
+uint32_t address_of(const Conductor &c, int place, const char *id, uint32_t hotspot, uint32_t mask)
+{
+    uint8_t who[6];
+    if (!id_from(id, who) || !c.is(place, who)) {
+        return 0;
+    }
+    const uint32_t ip = c.address(place);
+    return on_hotspot(ip, hotspot, mask) ? ip : 0;
+}
 
 void band(Json &j, const char *key, const Conductor::View &v, uint32_t hotspot, uint32_t mask)
 {
@@ -415,6 +431,13 @@ const char *change_band(Conductor &c, const cJSON *body, int64_t now)
     }
     if (is("tune") && strcmp(text(body, "what"), "stop") == 0) {
         return words(c.tune(place, Conductor::TuneAction::Stop, now));
+    }
+    if (is("tune") && strcmp(text(body, "what"), "play") == 0) {
+        const cJSON *const id = cJSON_GetObjectItemCaseSensitive(body, "tune");  // has 32 bits, so it is no int
+        const double d = cJSON_IsNumber(id) ? id->valuedouble : 0;
+        return d >= 1 && d <= UINT32_MAX && d == static_cast<uint32_t>(d) && whole(body, "song", 0, UINT8_MAX, n)
+                   ? words(c.play(place, static_cast<uint32_t>(d), n, now))
+                   : kNonsense;
     }
     return kNonsense;
 }

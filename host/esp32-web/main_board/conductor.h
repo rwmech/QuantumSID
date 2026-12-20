@@ -196,6 +196,8 @@ public:
     Result change(int place, uint16_t setting, int value, int64_t now);  // in steps above the lowest
     enum class TuneAction : uint8_t { Toggle, Stop };
     Result tune(int place, TuneAction what, int64_t now);
+    // id: as the unit counts them. song: from 1, 0 for the first one of the file
+    Result play(int place, uint32_t id, int song, int64_t now);
     void panic(int64_t now);
 
     Clock &clock() { return clock_; }
@@ -220,6 +222,7 @@ public:
     bool anybody_here() const;  // or on the way, so the radio has to stay on its channel
     bool playing(int64_t now) const;  // something sounds, or did a moment ago
     bool is(int place, const uint8_t id[6]) const;  // that unit is at that place
+    uint32_t address(int place) const { return in_band(place) && unit_[place - 1].here ? unit_[place - 1].ip : 0; }  // as it said
     bool knows(const uint8_t id[6]) { return find(id) != nullptr; }  // it is in the band, here or away
     uint8_t chosen_kind() const { return chosen_ ? unit_[chosen_ - 1].kind : uint8_t{band::UNIT_OTHER}; }
 
@@ -381,6 +384,8 @@ private:
     void landed(Unit &u, uint8_t type, bool arrived, int64_t now);
     void pump(Unit &u, int64_t now);
     void send_values(Unit &u, int64_t now);
+    Result order(int place, int64_t now, Unit *&u);  // whether it takes one for a tune
+    void order(Unit &u, const band::Tune &t, int64_t now);
     void settle(Unit &u, int64_t now);
     void soil(Unit &u, int row);  // it has something to send
 

@@ -26,6 +26,7 @@ const HELP = {
   'always': ['Always connect this instrument', 'On: it comes back into the band by itself whenever it and this board are switched on, in any order. Off: it stays only until one of the two is switched off, and then waits under Instruments nearby. Its place, name and knobs are kept.', 'Switch it off for an instrument that is only here for tonight.'],
   'found': ['Wants to join', 'Somebody has chosen this band on the page of that instrument. Add it and it gets the next free number, which it keeps. Until then this board does not play it.'],
   'volume': ['Volume and mute', 'Turns the whole instrument up or down. It is the same volume as on its own page. Muted, it goes silent but plays on. Press Mute again and it is back, in the middle of the song.'],
+  'tunes': ['The tunes on an instrument', 'Click one and it plays from its start. The list comes from the instrument itself, and tunes are put on it on its own page.', 'Next tune, Previous tune and Next song are under Settings of the instrument. There a pad or a button of your keyboard can do them.'],
   'voices': ['The three voices of the tune', 'A SID tune is played by three voices. Switch one off and play its part yourself on another instrument. The SID remembers it with the tune.', 'Find the one with the melody, switch it off and take over.'],
   'unit_settings': ['Settings of the instrument', 'What the instrument offers to the main board. A knob mapped here moves it whichever instrument your keyboard plays.', 'Map the filter of the SID, then play the drums.'],
 

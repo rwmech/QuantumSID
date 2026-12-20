@@ -63,6 +63,7 @@ public:
     band::Keyboard keyboard = {};
     int keyboards = 0;
     band::TuneState tune = {};
+    band::Tune tune_order = {};  // the last one
     std::vector<uint8_t> orders;
     band::BarClock bars;
     uint16_t notes = 0;
@@ -331,6 +332,7 @@ public:
             CHECK(decode(f.content, f.len, t));
             orders.push_back(t.action);
             static const uint8_t kThen[] = {TUNE_PLAYING, TUNE_NONE, TUNE_PAUSED, TUNE_PLAYING};
+            tune_order = t;
             tune.phase = kThen[t.action & 3];
             say(MSG_TUNE_STATE, tune);
             break;

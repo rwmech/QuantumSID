@@ -498,6 +498,26 @@ TEST(invitations_wait_for_the_keys)
     CHECK_EQ(u.place, 2);
 }
 
+TEST(a_tune_is_chosen_by_its_number)
+{
+    fake::Band b(2);
+    b.units[1]->abilities = 0;
+    b.gather();
+    CHECK(b.main->play(1, 0xfffffff0, 3, b.now) == Result::Ok);
+    b.pass(50);
+    const fake::Unit &u = *b.units[0];
+    CHECK_EQ(u.tune_order.action, band::TUNE_PLAY);
+    CHECK_EQ(u.tune_order.id, 0xfffffff0u);
+    CHECK_EQ(u.tune_order.song, 3);
+    CHECK(b.main->play(1, 0, 1, b.now) == Result::Refused);  // that would be the one chosen last
+    CHECK(b.main->play(1, 7, 256, b.now) == Result::Refused);
+    CHECK(b.main->play(1, 7, -1, b.now) == Result::Refused);
+    CHECK(b.main->play(2, 7, 0, b.now) == Result::Refused);
+    CHECK(b.main->play(3, 7, 0, b.now) == Result::NoUnit);
+    b.pass(50);
+    CHECK_EQ(u.tune_order.id, 0xfffffff0u);
+}
+
 TEST(a_confirmation_that_gets_lost_does_no_harm)
 {
     for (const bool deaf : {false, true}) {
