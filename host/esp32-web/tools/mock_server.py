@@ -61,6 +61,7 @@ parser.add_argument("--port", type=int, default=8080)
 parser.add_argument("--no-module", action="store_true")
 parser.add_argument("--sound-off", action="store_true")
 parser.add_argument("--no-keyboard", action="store_true")
+parser.add_argument("--old-module", action="store_true", help="a module that does not know the BOARD command")
 parser.add_argument("--empty", action="store_true")
 parser.add_argument("--first-start", action="store_true")
 parser.add_argument("--wifi-away", action="store_true")
@@ -245,6 +246,8 @@ class Board:
         self.notice = ""
         self.loads = 0
         self.refuse = False
+        self.trouble = {}
+        self.stats_asked = 0
         self.sound_demo, self.demo_page, self.demo_from = -1, None, 0  # the sound that plays its phrase
         self.keyboard = None if args.no_keyboard else KEYBOARDS[1]
         self.midi = mock_midi.Midi(self, FIELDS)
@@ -475,10 +478,10 @@ class Board:
                         ms=self.ms(), notice=self.notice, clock=0 if self.demo else t.get("clock", 0),
                         chip=self.settings["chip"] or (2 if t.get("chip") == 2 else 1)),
             settings=self.settings,
-            module=dict(connected=module, matches=module, soundOff=args.sound_off, version="0.1.0", protocol=1, sids=1,
+            module=dict(dict(connected=module, matches=module, soundOff=args.sound_off, version="0.1.0", protocol=1, sids=1,
                         flash=4194304, maxTune=65662, state=1 if self.state == "playing" else 0,
                         cpu=31, underruns=0, dropped=0, badFrames=0, timeouts=0, restarts=0,
-                        worstUs=1240),
+                        worstUs=1240), **self.trouble.get("module", {})),
             usb=dict(state="ready" if self.keyboard else "empty", ever=not args.no_keyboard,
                      name=self.keyboard[0] if self.keyboard else "", errors=0, recoveries=0),
             midi=self.midi.state_json(),
@@ -487,6 +490,20 @@ class Board:
                          total=12451840, used=262144 + size),
             sound=dict(presets=self.presets_serial, demo=self.sound_demo),
             system=dict(version="0.1.0", uptime=4211, heap=182000, heapLow=151000))
+
+    def stats_json(self):
+        self.stats_asked += 1
+        known = not args.no_module and not args.old_module and self.stats_asked > 1  # the first one only makes the board ask
+        module = dict(tooOld=args.old_module, known=known)
+        if known:
+            module.update(chip=2350, revision=2, cores=2, hz=150000000, temperature=313 + self.stats_asked % 3, worst=543,
+                          uptime=4205, restart="", lineErrors=0, lostBytes=0)
+        own = dict(revision=2, cores=2, hz=240000000, flash=16777216, load=[14, 3] if self.stats_asked > 1 else [-1, -1],
+                   temperature=446, heap=182000, heapLow=151000, psram=6100000, psramTotal=7340032, uptime=4211, restart="",
+                   hotspotDevices=1 if self.wifi["hotspot"] else -1)
+        module.update(self.trouble.get("figures", {}) if known else {})
+        own.update(self.trouble.get("board", {}))
+        return dict(module=module, board=own)
 
     def sound_json(self):
         refused = "The module refused this sound: Value out of range" if self.refuse else ""
@@ -699,13 +716,14 @@ class Handler(BaseHTTPRequestHandler):
                                                    mode=p["values"]["mode"]) for p in board.presets],
                      "/api/tunes": lambda: board.tunes,
                      "/api/state": board.state_json, "/api/sound": board.sound_json,
+                     "/api/stats": board.stats_json,
                      "/api/wifi": lambda: dict(board.wifi, networks=board.networks if board.scanned else [])}
             answer = lists[url.path]() if url.path in lists else None
         if answer is not None:
             return self.reply(200, answer)
         if url.path == "/ws":
             return self.reply(403, {}) if args.no_live else self.websocket()
-        if url.path in ("/__midi", "/__plug", "/__refuse", "/__full"):
+        if url.path in ("/__midi", "/__plug", "/__refuse", "/__full", "/__stats"):
             return self.reply(200, self.work(url.path, url.query))
         if url.path == "/__done":  # the page test is over
             tested.set()
@@ -800,6 +818,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/__midi":
                 board.keyboard_sends([[int(m.split(",")[0], 16)] + [int(n) & 127 for n in m.split(",")[1:]]
                                       for m in query.split(";")])
+            elif path == "/__stats":  # figures that are not well, as JSON, and how often they were asked for
+                board.trouble = json.loads(unquote(query) or "{}")
+                board.tell(board.state_json())
+                return dict(asked=board.stats_asked)
             elif path == "/__refuse":
                 board.refuse = query == "1"
             elif path == "/__full":

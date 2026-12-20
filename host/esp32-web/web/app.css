@@ -511,6 +511,16 @@ button.tie { cursor: pointer; }
 #mapper .bar { gap: 8px; justify-content: flex-end; }
 #mapper .bar .key { min-height: 34px; padding: 2px 11px; }
 
+/* Stats, a tab of the panel */
+#tab-stats { gap: 6px; padding-bottom: 12px; }
+#stat-health { margin-top: 6px; }
+#tab-stats h3 { margin-top: 8px; font-size: 15px; color: var(--quiet); }
+#tab-stats ul { margin: 0 14px; }
+#tab-stats li { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; align-items: center; gap: 0 10px; border-top: 1px solid var(--line); padding: 7px 0; }
+#tab-stats li[hidden] { display: none; }
+#tab-stats small { grid-column: 2 / -1; font-size: 13px; line-height: 17px; color: var(--quiet); }
+#tab-stats b { color: var(--value); font-weight: 600; white-space: nowrap; }
+
 /* Knobs, a tab of the panel */
 .lamp { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 7px rgba(255, 133, 38, .8); }
 .lamp.bad { background: none; border: 2px solid var(--bad); box-shadow: none; }

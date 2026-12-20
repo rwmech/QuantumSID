@@ -37,6 +37,9 @@ CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK=y
 # 1 ms tick for the MIDI and link timing
 CONFIG_FREERTOS_HZ=1000
 
+# How busy each core is, for the Stats tab. Adds a look at the clock to every task switch
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+
 # The main task mounts the file system and reads the library
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 

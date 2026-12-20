@@ -271,6 +271,24 @@ TEST(payload_layouts) {
   CHECK_EQ(status_back.dropped_frames, 0x0A0B0C0D);
   CHECK(!decode_status(out, kStatusSize + 1, status_back));
 
+  const Board board = {2350, 2, 2, 150000000, -123, 543, 0x01020304, START_AUDIO_HUNG, 0x0A0B0C0D, 6};
+  const uint8_t board_bytes[kBoardSize + 1] = {0x2E, 0x09, 2, 2, 0x80, 0xD1, 0xF0, 0x08, 0x85, 0xFF, 0x1F, 0x02, 4, 3, 2, 1,
+                                               3, 0x0D, 0x0C, 0x0B, 0x0A, 6, 0, 0, 0, 99};
+  CHECK_EQ(encode_board(board, out), kBoardSize);
+  CHECK(memcmp(out, board_bytes, kBoardSize) == 0);
+  Board board_back = {};
+  CHECK(!decode_board(board_bytes, kBoardSize - 1, board_back));
+  CHECK_EQ(board_back.chip, 0);
+  CHECK(decode_board(board_bytes, kBoardSize + 1, board_back));  // a later version may say more
+  CHECK_EQ(board_back.chip, 2350);
+  CHECK_EQ(board_back.clock_hz, 150000000);
+  CHECK_EQ(board_back.temperature_x10, -123);
+  CHECK_EQ(board_back.worst_load, 543);
+  CHECK_EQ(board_back.uptime_s, 0x01020304);
+  CHECK_EQ(board_back.last_start, START_AUDIO_HUNG);
+  CHECK_EQ(board_back.line_errors, 0x0A0B0C0D);
+  CHECK_EQ(board_back.lost_bytes, 6);
+
   Monitor monitor = {};
   for (uint8_t i = 0; i < kSidRegisters; i++) monitor.regs[i] = static_cast<uint8_t>(i + 1);
   monitor.env[0] = 100;

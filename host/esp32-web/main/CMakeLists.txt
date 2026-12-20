@@ -22,6 +22,7 @@ idf_component_register(
         "profiles.cpp"
         "settings.cpp"
         "sound.cpp"
+        "stats.cpp"
         "storage.cpp"
         "text.cpp"
         "usb_midi.cpp"
@@ -39,6 +40,7 @@ idf_component_register(
         app_update
         esp_app_format
         esp_driver_gpio
+        esp_driver_tsens
         esp_driver_uart
         esp_event
         esp_http_server
@@ -49,6 +51,7 @@ idf_component_register(
         json
         lwip
         nvs_flash
+        spi_flash
         usb
 )
 

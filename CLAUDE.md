@@ -22,7 +22,7 @@ Goals, in priority order:
 - The web page is in use by the owner: 24 tunes uploaded from it, kept through two firmware updates over USB, and tunes sent by the host play.
 - The 8 poly synths with 3-note chords: 27 to 31% load on average, 36% at worst, on 8580 and 6581, no underruns. Demos started through the web requests work, stop and leave the owner's setup as it was.
 - The hotspot is open and answers the test addresses of Android, Apple and Windows as designed (asked with curl). A PC on it with one adapter keeps its internet on another.
-- Not tested on hardware: joining a Wi-Fi network from the page, a MIDI keyboard, filter sweeps by ear, crash handling, Reed Organ load, the demo timed over a full minute.
+- Not tested on hardware: the map icons, the Filter, Stats and Knobs tabs, the chip temperatures, joining a Wi-Fi network from the page, a MIDI keyboard, filter sweeps by ear, crash handling, Reed Organ load, the demo timed over a full minute.
 - The Wi-Fi setup portal is built and passes its PC tests, not tried with real phones.
 - Next: the rest of the bring-up, and the portal on real phones, both in docs/plan.md. The steps for the bench are in firmware/README.md under "Flash and first sound".
 - Protocol 1, the spec for both sides: docs/protocol.md. Done and queued work: docs/plan.md. How the parts fit: docs/architecture.md.
@@ -84,6 +84,7 @@ Only after these does the full device design get carved out.
 - 2026-12-19: A small knob icon beside every control that can be mapped replaces the Learn knobs mode. It opens a window next to the control: turn a knob and it is mapped, with From, To, Backwards, Do not jump, Remove and Use another knob. Mapped controls show the name of their knob.
 - 2026-12-19: The panel beside the sound gets tabs: Sounds, Filter, Stats, Knobs. It folds as a whole, and the browser remembers the tab.
 - 2026-12-19: The Filter tab is built after all, next to the Filter box in the editor, which stays. Both curves have a name, now and as set, and the point to drag keeps clear of the corner. The 6581 filter curve in it is marked as a setting of the whole board.
+- 2026-12-19: The Stats tab shows both boards without the list of notes: load, gaps, link, chip temperature, memory, clock and chip. Only measured values, Celsius first. The module's own figures come from a new command, BOARD, and the protocol stays version 1. An older module says it does not know it, and the page then shows fewer rows.
 
 ## Hardware v0.1 draft board (see hardware/README.md)
 

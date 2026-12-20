@@ -440,6 +440,12 @@ bool hotspot_interface(char (&name)[6])
 Address hotspot_address() { return g_hotspot ? address_of(g_ap_if) : Address{0, 0}; }
 Address home_address() { return g_joined ? address_of(g_sta_if) : Address{0, 0}; }
 
+int hotspot_devices()
+{
+    wifi_sta_list_t devices = {};
+    return g_hotspot_run && esp_wifi_ap_get_sta_list(&devices) == ESP_OK ? devices.num : -1;
+}
+
 void to_json(Json &j, const char *key, bool with_networks)
 {
     wifi_ap_record_t ap = {};

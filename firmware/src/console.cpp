@@ -31,6 +31,7 @@
 #include "sound_names.h"
 #include "spsc_queue.h"
 #include "status_led.h"
+#include "temperature.h"
 #include "tusb.h"
 
 namespace console {
@@ -254,8 +255,13 @@ void show_board_status() {
     const board_info::StackUse stack1 = audio_core::stack_use();
     char core1[40] = "not running";
     if (stack1.used != 0) snprintf(core1, sizeof core1, "%lu of %lu bytes", stack1.used, stack1.size);
-    print("board   %lu MHz, flash %lu KB (ID %06lX)\n", clock_get_hz(clk_sys) / 1'000'000,
-          board_info::flash_bytes() / 1024, board_info::flash_id());
+    const int celsius_x10 = temperature::celsius_x10();
+    char warm[24] = "not known";
+    if (celsius_x10 != qsid::kNoTemperature) {
+        snprintf(warm, sizeof warm, "%s%d.%d C", celsius_x10 < 0 ? "-" : "", abs(celsius_x10) / 10, abs(celsius_x10) % 10);
+    }
+    print("board   %lu MHz, flash %lu KB (ID %06lX), chip temperature %s\n", clock_get_hz(clk_sys) / 1'000'000,
+          board_info::flash_bytes() / 1024, board_info::flash_id(), warm);
     print("stack   most used: core 0 %lu of %lu bytes, core 1 %s\n", stack0.used, stack0.size, core1);
     const fault::Report& reset = fault::last_reset();
     print("start   %s", fault::name(reset.cause));

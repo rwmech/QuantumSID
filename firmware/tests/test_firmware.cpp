@@ -36,6 +36,7 @@
 #include "qsid_protocol.h"
 #include "sound_names.h"
 #include "status_led.h"
+#include "temperature.h"
 
 int firmware_main();
 
@@ -77,12 +78,13 @@ public:
         std::thread([this, number, entry] {
             wait_for(true);
             on_core(number, entry);
+            ended_ = true;
             hand_over(false);
         }).detach();
         started_ = true;
     }
     void go() {
-        if (!started_) return;
+        if (!started_ || ended_) return;
         hand_over(true);
         wait_for(false);
     }
@@ -105,12 +107,24 @@ private:
     std::condition_variable changed_;
     bool loop_runs_ = false;
     bool started_ = false;
+    bool ended_ = false;  // the core waits for something that never comes
 };
 Loop loops[2];
 
 uint64_t now_us;
+uint32_t look_us;  // what a look at the clock takes, to give a piece of code a length
 uint32_t block_cost_us = 500;  // what rendering one block is made to take
 uint32_t audio_block[board::kBlockFrames];
+
+// Input 4 at the voltage of 31.3 degrees, with a first sample that is wrong
+struct {
+    AdcRegisters registers;
+    uint32_t code = 867;
+    uint input;
+    bool works = true;
+    uint64_t ready_at;
+    int conversions;
+} converter;
 
 std::deque<uint8_t> from_host;
 std::vector<uint8_t> to_host;
@@ -148,7 +162,7 @@ bool watchdog_caused_reboot() { return false; }
 bool watchdog_enable_caused_reboot() { return false; }
 void watchdog_reboot(uint32_t, uint32_t, uint32_t) { ++reboots; }
 void tight_loop_contents() { throw Stopped{}; }
-uint32_t time_us_32() { return static_cast<uint32_t>(now_us); }
+uint32_t time_us_32() { return static_cast<uint32_t>(now_us += look_us); }
 uint64_t time_us_64() { return now_us; }
 void __wfe() { loops[1].pause(); }
 bool best_effort_wfe_or_timeout(uint64_t) {
@@ -179,6 +193,24 @@ void gpio_put(uint pin, bool high) {
 void gpio_set_function(uint pin, int) {
     if (pin == board::kPinUartRx && !rx_pulled_up) rx_was_floating = true;
 }
+AdcRegisters* fake_adc() {
+    AdcRegisters& r = converter.registers;
+    if (r.cs & ADC_CS_START_ONCE_BITS) {
+        r.cs &= ~(ADC_CS_START_ONCE_BITS | ADC_CS_READY_BITS);
+        converter.ready_at = now_us + 2;
+        ++converter.conversions;
+        const bool sensor = converter.input == ADC_TEMPERATURE_CHANNEL_NUM && (r.cs & ADC_CS_TS_EN_BITS);
+        r.result = !sensor ? 0 : converter.conversions == 1 ? 4000 : converter.code;
+    }
+    if (converter.works && now_us >= converter.ready_at) r.cs |= ADC_CS_READY_BITS;
+    return &r;
+}
+void adc_init() { converter.registers.cs = ADC_CS_EN_BITS | ADC_CS_READY_BITS; }
+void adc_set_temp_sensor_enabled(bool enable) {
+    if (enable) converter.registers.cs |= ADC_CS_TS_EN_BITS;
+}
+void adc_select_input(uint input) { converter.input = input; }
+
 void irq_set_exclusive_handler(uint, void (*handler)()) { uart_handler = handler; }
 bool uart_is_readable(uart_inst_t*) { return !from_host.empty(); }
 FakeDataRegister::operator uint32_t() const {
@@ -518,6 +550,75 @@ void console() {
     }
 }
 
+qsid::Board ask_board() {
+    const Answer answer = ask(qsid::CMD_BOARD);
+    qsid::Board board = {};
+    expect(answer.type == qsid::MSG_BOARD && qsid::decode_board(answer.payload.data(), answer.payload.size(), board),
+           "BOARD gets its answer");
+    return board;
+}
+
+void facts() {
+    block_cost_us = audio_core::kBlockUs / 4;
+    start_module();
+    expect(ask_board().temperature_x10 == qsid::kNoTemperature, "no temperature is made up before the first reading");
+    step(40);
+    const qsid::Board first = ask_board();
+    expect(first.chip == 2350 && first.revision == 2 && first.cores == 2 && first.clock_hz == 150'000'000, "the chip");
+    expect(first.temperature_x10 == 313, "the temperature, without the first sample");
+    expect(first.last_start == qsid::START_NORMAL && first.uptime_s == 0, "it has just started");
+    expect(converter.conversions == 17, "one round of samples");
+    converter.code = 850;
+    step(kBlocksPerSecond / 2);
+    expect(converter.conversions == 17, "and no more within the second");
+    step(kBlocksPerSecond * 3 / 2);
+    const qsid::Board later = ask_board();
+    expect(later.temperature_x10 > 380 && later.temperature_x10 < 402, "a later round follows the chip");
+    expect(converter.conversions <= 17 + 2 * 16, "once a second");
+    expect(later.uptime_s == 2, "the time it has been running");
+    look_us = 100;  // so rendering a block takes that
+    step(3);
+    look_us = 0;
+    expect(ask_board().worst_load == 100 * 1000 / audio_core::kBlockUs, "the slowest block");
+
+    expect(acknowledged(ask(qsid::CMD_BOARD, {1}), qsid::RES_BAD_LENGTH), "BOARD takes no payload");
+    // What an older host asks for stays as it was
+    expect(ask(qsid::CMD_STATUS).payload.size() == 17 && ask(qsid::CMD_HELLO).payload.size() == 17, "old replies keep their length");
+    // Nobody waits for the replies to these. A note in between sounds all the same.
+    for (int i = 0; i < 200; ++i) host_sends(qsid::CMD_BOARD);
+    host_sends(qsid::CMD_MIDI, {0, 0x90, 60, 100});
+    step(20);
+    expect(qsid::engine::light(0) != 0, "a flood of BOARD does not keep a note away");
+    expect(ask_board().chip == 2350, "and the last one is answered");
+    expect(has(type_line("status"), "chip temperature 39."), "the console says it too");
+}
+
+void cold() {
+    converter.code = 964;  // 0.7766 V
+    start_module();
+    step(40);
+    expect(ask_board().temperature_x10 == -140, "below zero");
+    expect(has(type_line("status"), "chip temperature -14.0 C"), "with its sign");
+}
+
+void no_sensor() {
+    converter.works = false;
+    start_module();
+    step(40);
+    expect(ask_board().temperature_x10 == qsid::kNoTemperature, "a converter that does not answer gives no temperature");
+    expect(has(type_line("status"), "chip temperature not known"), "nor on the console");
+    converter.works = true;
+    converter.code = 0;
+    step(2 * kBlocksPerSecond);
+    expect(ask_board().temperature_x10 == qsid::kNoTemperature, "nor does a voltage that no temperature has");
+}
+
+void after_a_crash() {
+    fake_watchdog.scratch[0] = 0x51534600 | 3;
+    start_module();
+    expect(ask_board().last_start == qsid::START_AUDIO_HUNG, "the reason for the last start");
+}
+
 // The fourth start after three crashes in a row.
 void sound_off() {
     fake_watchdog.scratch[0] = 0x51534600 | 1;
@@ -538,6 +639,9 @@ void sound_off() {
         expect(acknowledged(ask(type), qsid::RES_SOUND_OFF), "other commands get result 7");
     }
     expect(acknowledged(ask(0x7f), qsid::RES_SOUND_OFF), "so does one that nobody knows");
+    const qsid::Board reply = ask_board();
+    expect(reply.chip == 2350 && reply.last_start == qsid::START_CRASH, "BOARD is answered all the same, with the reason");
+    expect(reply.worst_load == 0, "and no load, for there is none");
     expect(ask(qsid::CMD_MIDI, {0, 0x90, 60, 100}).type == 0, "MIDI gets no reply");
     expect(ask(qsid::CMD_PANIC).type == 0, "nor does PANIC");
 
@@ -674,7 +778,8 @@ int main(int count, char** arguments) {
     const struct { const char* name; void (*run)(); } kTests[] = {
         {"core1_crash", [] { crash_then_hang(1, 0); }}, {"core0_crash", [] { crash_then_hang(0, 1); }},
         {"overload", overload}, {"names", names}, {"start", start}, {"console", console},
-        {"sound_off", sound_off}, {"unpacking", unpacking}, {"endless", endless}, {"too_slow", too_slow}};
+        {"sound_off", sound_off}, {"unpacking", unpacking}, {"endless", endless}, {"too_slow", too_slow},
+        {"board", facts}, {"cold", cold}, {"no_sensor", no_sensor}, {"after_a_crash", after_a_crash}};
     for (const auto& test : kTests) {
         if (count < 2 || strcmp(arguments[1], test.name) != 0) continue;
         test.run();

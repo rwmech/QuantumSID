@@ -26,6 +26,7 @@ Every command gets one reply, ACK unless another is named, except MIDI and PANIC
 |---|---|---|
 | 0x01 | HELLO | none. Reply INFO |
 | 0x02 | STATUS | none. Reply STATUS |
+| 0x03 | BOARD | none. Reply BOARD. Modules from before 2026-12-19 do not know it and answer ACK 1 |
 | 0x10 | TUNE_BEGIN | size u32, 1 to 65662. Stops the current tune |
 | 0x11 | TUNE_DATA | offset u32, 1 to 236 bytes. Offsets must be in order |
 | 0x12 | TUNE_END | crc32 u32 (IEEE) of the whole file. The module checks the file before it answers |
@@ -51,12 +52,15 @@ Every command gets one reply, ACK unless another is named, except MIDI and PANIC
 | 0x81 | INFO | protocol u8, firmware major, minor, patch u8, SID count u8, instrument slots u8, part count u8, instrument blob size u8, part blob size u8, max tune size u32, flash size u32 |
 | 0x82 | STATUS | state u8 (0 idle, 1 tune, 2 paused, 3 a keyboard note sounds), subtune u8, subtune count u8, chip model u8 in use (1 6581, 2 8580), play time u32 ms, CPU load u8 percent, audio underruns u32, dropped frames u32 |
 | 0x83 | INSTR | slot u8, instrument blob |
+| 0x84 | BOARD | chip u16 (2350), its revision u8, cores u8, clock u32 Hz, chip temperature i16 in 0.1 degrees Celsius (-32768 not known), slowest block of sound so far u16 in permille of the time it had, uptime u32 s, last start u8, bytes with a line error u32, lost bytes u32 |
 | 0x90 | MONITOR | sid u8, registers 25 bytes, envelope levels 3 bytes |
 | 0x91 | EVENT | code u8 (1 tune stopped by a key, 2 tune error, 3 module started) |
 
 Result codes: 0 ok, 1 unknown command, 2 bad length, 3 bad value, 4 wrong state, 5 file rejected, 6 busy (reserved, the module does not send it yet), 7 sound off.
 
-A command with a wrong length gets result 2, also HELLO, STATUS and INSTR_READ. MIDI and PANIC with a wrong length are ignored.
+Last start, in BOARD: 0 normal (power-up, reset button, new firmware), 1 crash, 2 the firmware gave up, 3 the sound got stuck, 4 the rest got stuck, 5 out of stack.
+
+A command with a wrong length gets result 2, also HELLO, STATUS, BOARD and INSTR_READ. MIDI and PANIC with a wrong length are ignored.
 
 ## CONFIG ids
 
@@ -82,7 +86,9 @@ A command with a wrong length gets result 2, also HELLO, STATUS and INSTR_READ. 
 - Repeating the last TUNE_DATA, TUNE_END, PAUSE or RESUME exactly gives the same result again, 5 for a file that was refused, so a retry after a lost reply is safe.
 - STOP ends a tune and any RAW sound. Keys that are held keep sounding, PANIC silences everything.
 - STATUS gives 0 for subtune and subtune count when no tune is active.
-- After three bad starts in a row the module keeps the sound engine off. It then answers HELLO with INFO as usual and every other command that gets a reply with ACK 7. The host should say that the module is there but its sound is off, and that unplugging it starts it again.
+- BOARD is for a page or display that somebody looks at. Ask about once a second while it is on the screen, and not otherwise. A module that answers ACK 1 will not learn it, so do not ask again until it has restarted. A longer reply is allowed: later firmware may add fields at the end, so read those you know.
+- The core that does not make the sound answers BOARD, and measures the temperature once a second. Notes go the other way on the wire, so the reply does not hold them up.
+- After three bad starts in a row the module keeps the sound engine off. It then answers HELLO and BOARD as usual and every other command that gets a reply with ACK 7. The host should say that the module is there but its sound is off, and that unplugging it starts it again.
 - The host should send HELLO until it gets INFO, then send all its instruments and parts. It repeats this after EVENT 3.
 - Host timeout: 200 ms per try, 3 tries in all. Never retry RAW.
 

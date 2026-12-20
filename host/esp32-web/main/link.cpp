@@ -67,6 +67,7 @@ Status g_status = {};
 Stats g_stats = {};
 uint8_t g_monitor[qsid::kMonitorSize];
 bool g_monitor_new = false;
+ModuleFigures g_figures;
 Wire g_wire(kByteUs);
 
 std::atomic<bool> g_want_monitor{false};
@@ -259,6 +260,7 @@ void lost(const char *why)
     was = g_module.connected;
     g_module.connected = false;
     g_status = {0, 0, 0, 0, 0, 0, 0, 0, g_status.serial + 1};
+    g_figures.forget();
     portEXIT_CRITICAL(&g_mux);
     if (was) {
         ESP_LOGW(TAG, "%s", why);
@@ -312,6 +314,33 @@ Answer ask_status()
     return Answer::Ok;
 }
 
+// One try only. It asks again a second later anyway, and STATUS finds out if the module is gone.
+void ask_board()
+{
+    const int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&g_mux);
+    const bool due = g_figures.due(now);
+    if (due) {
+        g_figures.asked(now);
+    }
+    portEXIT_CRITICAL(&g_mux);
+    if (!due) {
+        return;
+    }
+    uint8_t raw[qsid::kMaxPayload];
+    size_t len = sizeof raw;
+    qsid::Board b = {};
+    const int result = exchange(qsid::CMD_BOARD, nullptr, 0, qsid::MSG_BOARD, raw, len, 1);
+    const bool good = result == kOk && qsid::decode_board(raw, len, b);
+    portENTER_CRITICAL(&g_mux);
+    if (good) {
+        g_figures.board(esp_timer_get_time(), b);
+    } else if (result != kTimeout) {
+        g_figures.refused();
+    }
+    portEXIT_CRITICAL(&g_mux);
+}
+
 void link_task(void *)
 {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);  // the UART is ready
@@ -360,6 +389,7 @@ void link_task(void *)
             continue;
         }
         set_sound_off(answer == Answer::SoundOff);
+        ask_board();
         if (answer == Answer::SoundOff) {
             monitor_on = false;
             greet = true;
@@ -469,6 +499,21 @@ bool take_monitor(uint8_t out[29])
     }
     portEXIT_CRITICAL(&g_mux);
     return is_new;
+}
+
+ModuleFigures::State figures(qsid::Board &out)
+{
+    const int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&g_mux);
+    const ModuleFigures::State state = g_figures.state(now);
+    out = g_figures.board();
+    g_figures.watch(now);
+    const bool due = g_figures.due(now);
+    portEXIT_CRITICAL(&g_mux);
+    if (due && state == ModuleFigures::State::Waiting) {
+        poll_now();  // somebody has just begun to look
+    }
+    return state;
 }
 
 Module module()

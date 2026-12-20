@@ -38,6 +38,7 @@ Passes its PC tests, not yet tried on the boards.
 - Help behind an i in a circle, and a line about what every built-in sound is like.
 - The list folds away as a whole, with a key on the page or B on the computer keyboard. The live view with the filter takes its room, and the page remembers it (2026-12-19).
 - A Filter tab beside the list: the filter as set and as it is now, with a point to drag (2026-12-19).
+- A Stats tab: load, temperature, memory and more of both boards, with what is wrong on top (2026-12-19). Needs new firmware on both. The temperatures and the loads of the ESP32's cores have not been read on a board yet.
 - The list is one tab of a panel now, and Knobs another: everything the keyboard does, with its value, lit while it moves (2026-12-19).
 
 Ideas from this job, not asked for yet:

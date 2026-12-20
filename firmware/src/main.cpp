@@ -19,6 +19,7 @@
 #include "host_link.h"
 #include "pico/time.h"
 #include "status_led.h"
+#include "temperature.h"
 
 namespace {
 
@@ -79,6 +80,7 @@ int main() {
     status_led::init();
     console::init();
     host_link::init();
+    temperature::init();
 
     const bool restarted = fault::last_reset().cause != fault::Cause::none;
     if (restarted) status_led::show_error(5000);
@@ -105,6 +107,7 @@ int main() {
         host_link::poll();
         if (fault::safe_mode()) audio_core::answer_without_engine();
         console::poll();
+        temperature::poll();
         const bool busy = route_reply();
         audio_core::set_dropped_frames(host_link::counters().dropped);
         const uint8_t levels[3] = {qsid::engine::light(0), qsid::engine::light(1), qsid::engine::light(2)};

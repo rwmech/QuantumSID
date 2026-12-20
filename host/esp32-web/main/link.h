@@ -12,6 +12,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "stats.h"
 #include "util.h"
 
 namespace modlink {
@@ -66,6 +67,9 @@ void poll_now();
 
 void want_monitor(bool on);  // register view, on while a page is open
 bool take_monitor(uint8_t out[29]);  // sid, 25 registers, 3 envelopes. False if nothing new
+
+// What the module says about its own chip. Each call keeps it being asked for the next few seconds.
+ModuleFigures::State figures(qsid::Board &out);
 
 bool ready();  // connected, matching and with its sound on
 Module module();

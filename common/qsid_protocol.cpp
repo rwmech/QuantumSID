@@ -69,6 +69,35 @@ bool decode_status(const uint8_t *p, size_t len, Status &out) {
   return true;
 }
 
+size_t encode_board(const Board &in, uint8_t *out) {
+  put_u16(out, in.chip);
+  out[2] = in.revision;
+  out[3] = in.cores;
+  put_u32(out + 4, in.clock_hz);
+  put_u16(out + 8, static_cast<uint16_t>(in.temperature_x10));
+  put_u16(out + 10, in.worst_load);
+  put_u32(out + 12, in.uptime_s);
+  out[16] = in.last_start;
+  put_u32(out + 17, in.line_errors);
+  put_u32(out + 21, in.lost_bytes);
+  return kBoardSize;
+}
+
+bool decode_board(const uint8_t *p, size_t len, Board &out) {
+  if (len < kBoardSize) return false;
+  out.chip = get_u16(p);
+  out.revision = p[2];
+  out.cores = p[3];
+  out.clock_hz = get_u32(p + 4);
+  out.temperature_x10 = static_cast<int16_t>(get_u16(p + 8));
+  out.worst_load = get_u16(p + 10);
+  out.uptime_s = get_u32(p + 12);
+  out.last_start = p[16];
+  out.line_errors = get_u32(p + 17);
+  out.lost_bytes = get_u32(p + 21);
+  return true;
+}
+
 size_t encode_monitor(const Monitor &in, uint8_t *out) {
   out[0] = in.sid;
   memcpy(out + 1, in.regs, kSidRegisters);

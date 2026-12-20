@@ -41,6 +41,7 @@
 #include "profiles.h"
 #include "settings.h"
 #include "sound.h"
+#include "stats.h"
 #include "storage.h"
 #include "timing.h"
 #include "usb_midi.h"
@@ -663,6 +664,14 @@ esp_err_t get_file(httpd_req_t *req)
 esp_err_t get_state(httpd_req_t *req) { return send_json(req, state_json()); }
 esp_err_t get_sound(httpd_req_t *req) { return send_json(req, sound_json()); }
 
+// Asked for once a second by a page that shows the Stats tab, and by nobody else
+esp_err_t get_stats(httpd_req_t *req)
+{
+    Json j;
+    stats::to_json(j);
+    return send_json(req, j.text());
+}
+
 esp_err_t get_fields(httpd_req_t *req)
 {
     Json j;
@@ -972,6 +981,7 @@ struct Route {
 const Route kRoutes[] = {
     {"/api/state", HTTP_GET, get_state, nullptr},
     {"/api/sound", HTTP_GET, get_sound, nullptr},
+    {"/api/stats", HTTP_GET, get_stats, nullptr},
     {"/api/fields", HTTP_GET, get_fields, nullptr},
     {"/api/presets", HTTP_GET, get_presets, nullptr},
     {"/api/midi", HTTP_GET, get_midi, nullptr},

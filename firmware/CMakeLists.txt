@@ -38,6 +38,7 @@ set(FIRMWARE_SOURCES
     src/main.cpp
     src/sound_names.cpp
     src/status_led.cpp
+    src/temperature.cpp
     src/test_tone.cpp
 )
 
@@ -82,6 +83,7 @@ target_link_libraries(quantumsid PRIVATE
     pico_stdlib
     pico_multicore
     pico_stdio_usb
+    hardware_adc
     hardware_clocks
     hardware_dma
     hardware_flash

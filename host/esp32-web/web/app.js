@@ -561,6 +561,7 @@ function showState() {
   showWifi();
   showSetup();
   showModule();
+  showStats();
   showTime();
 }
 
@@ -1469,7 +1470,7 @@ function showPreset(id) {
 
 // The panel beside the sound has tabs, and goes away as a whole. The live view and the settings
 // take its room then. Held keys and a running demo go on.
-const TABS = { sounds: showListed, filter: drawPad, knobs: showKnobs };  // what to do when one comes into view
+const TABS = { sounds: showListed, filter: drawPad, stats: watchStats, knobs: showKnobs };  // what to do when one comes into view
 let tab = 'sounds';
 
 function showListed() {
@@ -1507,6 +1508,114 @@ function buildTabs() {
   });
   $('knob-profile').addEventListener('change', () => profileAction('use', { id: Number($('knob-profile').value) }));
   showTab(names.includes(recall('tab')) ? recall('tab') : 'sounds');
+}
+
+// The Stats tab ---------------------------------------------------------
+
+const statRows = {};
+let figures = null;  // the last answer of /api/stats, which is asked for only while the tab is on the screen
+let figuresAt = 0;
+let figuresAsked = false;
+const FIGURES_STALE = 5000;
+
+function buildStats() {
+  const row = (name, label, help) => {
+    const r = statRows[name] = { lamp: el('i', { className: 'lamp' }), value: el('b'), words: el('small') };
+    r.box = el('li', { data: { stat: name } }, r.lamp, el('span', {}, help ? named(label, help) : label), r.value, r.words);
+    return r.box;
+  };
+  $('stat-module').append(row('link', 'Link to the web board'), row('load', 'Audio load', 'stat_load'), row('gaps', 'Gaps in the sound'),
+    row('heat', 'Chip temperature', 'stat_heat'), row('chip', 'Chip'), row('up', 'Running for'), row('start', 'Last start'));
+  $('stat-board').append(row('core0', 'Load of core 0', 'stat_cores'), row('core1', 'Load of core 1', 'stat_cores'), row('key', 'Slowest key'),
+    row('boardHeat', 'Chip temperature', 'stat_heat'), row('memory', 'Free memory'), row('psram', 'Free extra memory'), row('storage', 'Storage'),
+    row('hotspot', 'On the hotspot'), row('boardChip', 'Chip'), row('boardUp', 'Running for'), row('boardStart', 'Last start'));
+  setInterval(askStats, 1000);
+}
+
+const statsSeen = () => !document.hidden && $('tab-stats').checkVisibility();
+
+function watchStats() {
+  showStats();
+  askStats();
+  setTimeout(askStats, 400);  // the module is asked because of the first one
+}
+
+async function askStats() {
+  if (figuresAsked || !statsSeen()) return;
+  figuresAsked = true;
+  try {
+    figures = await request('/api/stats', { signal: AbortSignal.timeout(4000) });
+    figuresAt = performance.now();
+  } catch (e) { /* what is on the screen goes away when it is too old */ }
+  figuresAsked = false;
+  showStats();
+}
+
+// Says what is wrong first, or that nothing is. A row without a measured value is not shown.
+function showStats() {
+  if (!state || !statRows.link || !statsSeen()) return;
+  const [m, sys, lib] = [state.module, state.system, state.library];
+  const fresh = figures && performance.now() - figuresAt < FIGURES_STALE ? figures : null;
+  const own = fresh?.module.known && m.connected ? fresh.module : null;
+  const board = fresh?.board;
+  const wrong = [];
+  const show = (name, value, words = '', problem = '') => {
+    const r = statRows[name];
+    r.box.hidden = value === undefined || value === null;
+    if (r.box.hidden) return;
+    r.lamp.classList.toggle('bad', !!problem);
+    text(r.value, value);
+    text(r.words, words);
+    if (problem) wrong.push(problem);
+  };
+  const percent = (n) => Math.round(n) + '%';
+  const heat = (name, tenths, who) => {
+    const known = typeof tenths === 'number';
+    const hot = known && tenths >= 800;
+    show(name, known ? Math.round(tenths / 10) + ' \u00b0C (' + Math.round(tenths * 0.18 + 32) + ' \u00b0F)' : undefined,
+      hot ? 'Hot. Give it some air' : 'Inside the chip, so warmer than the room', hot && who + ' is hot');
+  };
+  const running = (s) => {
+    const [hours, left] = [Math.floor(s / 3600), Math.floor(s / 60) % 60];
+    return hours >= 48 ? Math.floor(hours / 24) + ' days' : hours ? hours + ' h ' + left + ' min' : left + ' min';
+  };
+  const start = (name, reason, who) => show(name, { crash: 'After a crash', hang: 'After it got stuck', power: 'After a power dip' }[reason],
+    { power: 'The supply voltage was too low for a moment. Try another cable or supply' }[reason] || 'It started again by itself and works now', who + ' restarted by itself');
+  const chip = (name, title, c, flash, revision) => show(name, c && title, c && c.cores + ' cores at ' + Math.round(c.hz / 1e6) + ' MHz, ' + (flash ? Math.round(flash / 1048576) + ' MB flash, ' : '')
+    + 'revision ' + revision);
+
+  const on = m.connected && m.matches && !m.soundOff;
+  const broken = m.badFrames + m.timeouts + m.dropped + (own ? own.lineErrors + own.lostBytes : 0);
+  if (!m.connected) show('link', 'Off', 'Check the wires between the boards and the power of the module', 'The sound module does not answer');
+  else if (!m.matches) show('link', 'Wrong version', 'Install matching firmware on both boards', 'The two boards do not fit together');
+  else {
+    show('link', broken ? String(broken) : 'Good', !broken ? 'Nothing lost or damaged' : broken < 10 ? 'Errors since the start. A few are normal when a board restarts'
+      : 'Errors since the start. Check the wires between the boards', broken >= 10 && 'The link between the boards has errors');
+  }
+  show('load', on ? m.cpu + '%' : m.soundOff && m.connected ? 'Off' : undefined, !on ? 'The sound did not start. Unplug the module to start it again' : (m.cpu < 50 ? 'Plenty to spare' : m.cpu < 80 ? 'Enough to spare' : 'Close to the limit, the sound may break up')
+    + (own ? '. Worst moment ' + percent(own.worst / 10) : ''), !on ? 'The sound is off' : m.cpu >= 80 && 'The sound module is close to its limit');
+  show('gaps', on ? String(m.underruns) : undefined, m.underruns ? 'Each one is a click or a short silence' : 'None since the module started', m.underruns && 'The sound had gaps');
+  heat('heat', own?.temperature, 'The sound module');
+  chip('chip', own && 'RP' + own.chip, own, m.flash, own?.revision);
+  show('up', own ? running(own.uptime) : undefined, m.restarts ? 'Restarted since the web board did: ' + m.restarts : '');
+  start('start', own?.restart, 'The sound module');
+
+  (board?.load || [undefined, undefined]).forEach((n, i) => show('core' + i, n === undefined ? n : n < 0 ? '...' : n + '%',
+    ['Web page and Wi-Fi', 'Keyboard, and what comes from the module'][i], n >= 95 && 'The web board is very busy'));
+  show('key', m.worstUs ? (m.worstUs / 1000).toFixed(1) + ' ms' : 'None yet', 'From your keyboard to the module', m.worstUs >= 10000 && 'A key took long to get through');
+  heat('boardHeat', board?.temperature, 'The web board');
+  show('memory', bytes(sys.heap), 'Never below ' + bytes(sys.heapLow), sys.heapLow < 20000 && 'The web board is short of memory');
+  show('psram', board?.psramTotal ? bytes(board.psram) : undefined, board && 'Of ' + bytes(board.psramTotal) + ' PSRAM');
+  const full = lib.total ? (lib.used / lib.total) * 100 : 0;
+  show('storage', lib.ok ? percent(full) : 'Off', lib.ok ? bytes(lib.used) + ' of ' + bytes(lib.total) + ' used' : 'Tunes and sounds cannot be saved',
+    lib.ok ? full >= 95 && 'The storage is almost full' : 'The storage does not work');
+  show('hotspot', board && board.hotspotDevices >= 0 ? board.hotspotDevices + (board.hotspotDevices === 1 ? ' device' : ' devices') : undefined, 'Joined to the board\u2019s own network');
+  chip('boardChip', 'ESP32-S3', board, board?.flash, board && Math.floor(board.revision / 100) + '.' + (board.revision % 100));
+  show('boardUp', running(board ? board.uptime : sys.uptime));
+  start('boardStart', board?.restart, 'The web board');
+
+  text($('stat-health'), !wrong.length ? 'All is well' : wrong[0] + (wrong.length > 1 ? ', and ' + (wrong.length - 1) + ' more' : ''));
+  $('stat-health').classList.toggle('bad', !!wrong.length);
 }
 
 const listOpen = () => !$('bench').classList.contains('folded');
@@ -1718,6 +1827,7 @@ function buildSounds() {
   $('sound-lanes').append(filter);
   addEventListener('scroll', markStuck, { passive: true });
   narrow.addEventListener('change', layBrowser);
+  buildStats();
   buildTabs();
   layBrowser();
   $('demo-stop').addEventListener('click', () => act('/api/sound', { do: 'quiet' }));

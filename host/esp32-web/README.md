@@ -44,6 +44,7 @@ pio device monitor --port PORT
 - On Windows set `PYTHONUTF8=1` and `PYTHONIOENCODING=utf-8` first, or ESP-IDF's scripts can stop on a character the console does not know.
 - `pio run -v` fails while it prints its last command. That is PlatformIO's SCons, the plain build is fine.
 - The compiler now and then crashes on a file that is fine: "internal compiler error: Segmentation fault", seen in ESP-IDF's `esp_lcd_panel_rgb.c`. Run the build again, it goes on where it stopped.
+- The first build writes `sdkconfig.esp32s3`, and later ones keep it even if `sdkconfig.defaults` has changed. If a build says that it is too old, delete it and build again. It is made anew.
 - Two builds of the same source can differ byte by byte, because the files are linked in another order. Compared on 2026-12-19: same size, the same 8434 symbols, 141 inputs in another order. So compare sizes and symbols, not files.
 
 Later updates do not need the cable. In the page open Settings, Install an update, and choose `.pio/build/esp32s3/firmware.bin`. The board checks that the file is meant for it, installs it beside the running one and restarts. The new one is kept once it has run for 30 seconds and its page can be reached over Wi-Fi. Until then every restart brings the old one back.
@@ -91,12 +92,14 @@ Not tried with real phones yet. If a step goes differently on yours, that is wor
 ## Sounds
 
 - The list shows every sound before you load it: its name, what it is like, which keys suit it, and whether it plays chords (3 notes) or one note with 2 or 3 voices. Your own sounds come first. Search by any of these words, and narrow it down to a kind, to chords or to one note. The keys beside the name, previous and next, go through what is left.
-- The list is in a panel with tabs: Sounds, Filter, and Knobs for what your keyboard's knobs do. The panel goes away with Close the panel and comes back with Open the panel, at every width, or with B on your computer keyboard. With it away the live scopes are larger, the filter joins them as a fourth, and the name with previous and next stays on top while you scroll. On a phone only the panel goes. Nothing you hold or hear stops, not with another tab either. Your browser remembers the tab, and whether the panel is open, for wide and for narrow windows apart.
+- The list is in a panel with tabs: Sounds, Filter, Stats, and Knobs for what your keyboard's knobs do. The panel goes away with Close the panel and comes back with Open the panel, at every width, or with B on your computer keyboard. With it away the live scopes are larger, the filter joins them as a fourth, and the name with previous and next stays on top while you scroll. On a phone only the panel goes. Nothing you hold or hear stops, not with another tab either. Your browser remembers the tab, and whether the panel is open, for wide and for narrow windows apart.
 - The small play key on a row plays a short phrase with that sound. Your own sound and its unsaved changes stay as they are. It ends by itself, with a second press, with a key on any keyboard, with a tune, or when the page that started it closes.
 - A SID has 3 voices. A sound with 1 voice in each note plays up to 3 notes, one with 2 or 3 voices in each note sounds fuller and plays one. With three sounds at once each has one voice and so one note. The page says which it is and why.
 - The scopes at the top are live. The pictures under each oscillator and the filter are drawn from the settings and stand still.
 - The Filter tab shows two curves. As set is where Cutoff and Resonance stand, and the orange point on the picture moves it: sideways for the cutoff, up for the resonance, or with the arrow keys. Now is the filter of the chip at this moment, with the envelope, the sweep and your knobs in it. While nothing sounds there is only as set.
 - The sliders there are the same ones as in the editor's Filter box. Moving one moves the other. The 6581 filter curve below them belongs to the whole board and not to the sound, and the picture does not change with it.
+- The Stats tab says how both boards are doing, with what is wrong on top: load, gaps in the sound, the link, memory, chip temperatures, and what the chips are. A filled lamp is good, a hollow one is worth a look. A value that a board does not measure has no row, so an older sound module shows fewer.
+- The temperatures are those of the chips, which are warmer than the room. Espressif gives 1 degree for the one in the web board ([ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/v5.4/esp32s3/api-reference/peripherals/temp_sensor.html)). The one in the sound module can be several degrees off. From 80 degrees on the page calls it hot.
 - Undo changes goes back to the sound as it was saved.
 - An i in a circle, here and on the other pages, explains what is next to it. Point at it, or click or tap to keep the text open while you try it out.
 
@@ -154,7 +157,7 @@ Many keyboards have no aftertouch. Watch Incoming while you lean on a key: if no
 
 ## Working on the page
 
-`web/` holds four files: `index.html`, `app.css`, `app.js` and `help.js`. The build packs them into the firmware, 68 KB in all.
+`web/` holds four files: `index.html`, `app.css`, `app.js` and `help.js`. The build packs them into the firmware, 71 KB in all.
 
 ```
 python tools/mock_server.py
@@ -162,8 +165,8 @@ python tools/mock_server.py
 
 - Then open `http://localhost:8080`. It behaves like a board with made-up tunes and the real sounds and settings from `common/`.
 - `/?find=pad,chords` opens the page with the list filtered, `/?chord=48,55,60` with keys held, `/?help=cutoff` with a help text open, `/?fold` without the panel, `/?tab=knobs#sounds` with another tab. `/?map=field%20cutoff&turn=b0,22,60#sounds` clicks the knob beside Cutoff and turns one, which shows the window for it.
-- `--no-module`, `--sound-off`, `--no-keyboard`, `--empty`, `--setup split` and `--sounds 125` show the other states. `--first-start` shows the first Wi-Fi setup and `--wifi-away` the page while your Wi-Fi is gone. `--no-live` refuses live connections. `--common` takes the sounds and the field table of another checkout.
-- The made-up keyboard has knobs, pads and aftertouch. `/__midi?b0,74,64` sends a message as if it had, `/__plug?2` swaps it for another one, `/__refuse?1` makes the module refuse sounds, `/__full?1` fills the storage.
+- `--no-module`, `--old-module`, `--sound-off`, `--no-keyboard`, `--empty`, `--setup split` and `--sounds 125` show the other states. `--first-start` shows the first Wi-Fi setup and `--wifi-away` the page while your Wi-Fi is gone. `--no-live` refuses live connections. `--common` takes the sounds and the field table of another checkout.
+- The made-up keyboard has knobs, pads and aftertouch. `/__midi?b0,74,64` sends a message as if it had, `/__plug?2` swaps it for another one, `/__refuse?1` makes the module refuse sounds, `/__full?1` fills the storage. `/__stats?{"module":{"underruns":4}}` makes up trouble for the Stats tab.
 - `http://localhost:8080/?test` clicks through the page and lists what passed. Restart the server before every run: the test changes its data. Run it at 1280 and 820 wide, and once with a coarse pointer, which also checks that a finger can hit the icons, the point in the Filter tab and the buttons in the window for a knob. Chromium takes `--blink-settings=primaryPointerType=2,availablePointerTypes=2` for that. With `--first-start` or `--wifi-away` it runs the checks for those instead.
 - The field table in `common/` builds the sound editor. A new setting there shows up by itself, with its map icon.
 - `data-map="target"` on an element is all it takes to give it a map icon, see `addMark` in `app.js`. The page test fails if a target of the board has none. Six have none on purpose, because they have no control on the page: the wheel, the bend, the pedal, the keyboard volume, brightness and resonance.
@@ -179,9 +182,9 @@ python tests/run.py
 python tests/run.py --bugs
 ```
 
-- They cover the help texts, the demos, the DNS answers, the choice who gets the portal page, when a home network that was away is tried again, what each knob does, profiles and the files people import, the note handling, the timing of the serial link and of slow requests, when an update is kept, and the order of the tune list.
+- They cover the help texts, the demos, the DNS answers, the choice who gets the portal page, when a home network that was away is tried again, what each knob does, profiles and the files people import, the note handling, the timing of the serial link and of slow requests, when an update is kept, the order of the tune list, when the module is asked for its figures, and the load of a core.
 - There are two programs. `board_test.cpp` runs the real MIDI, sound, profile, library and storage code together, with files in memory and a stand-in for the module. One of its tests does 300,000 random things, from turning a knob to another profile, and works out by itself what the module should have after each. It also fails if the volume goes up by itself, above all while something still rings, or if the module is silent though no control was left at 0. `tests/stub/` holds what it needs of ESP-IDF.
-- They do not cover `web.cpp`, `usb_midi.cpp`, `link.cpp`, `player.cpp`, `settings.cpp`, `wifi.cpp` and `name_service.cpp`. So nothing checks that the web server passes on which page asked for a knob, or that it tells `Proof` when an update is installed. The parts behind both are tested.
+- They do not cover `web.cpp`, `usb_midi.cpp`, `link.cpp`, `player.cpp`, `settings.cpp`, `stats.cpp`, `wifi.cpp` and `name_service.cpp`. So nothing checks that the web server passes on which page asked for a knob, or that it tells `Proof` when an update is installed. The parts behind both are tested.
 - Needs a C++17 g++ on the path, or `--cxx`, and the cJSON that came with ESP-IDF.
 - `--bugs` plants one bug after another in a copy and checks that the right test goes red. A new test gets a bug there.
 
@@ -260,6 +263,9 @@ What this means for a Windows PC with the internet on another adapter:
 - A page that closes the window for a knob tells the board to stop waiting. That can arrive after another page has asked for a knob of its own, so the board takes it only from the page it is waiting for.
 - A change that waits for its turn has to carry what it is for. The window for a knob can show another knob by the time the change goes out, and a part can hold another sound.
 - The page gives up on a lost answer sooner than the board does, so giving up tells the board too. Otherwise the next knob would be mapped with nobody watching.
+- The temperature sensor belongs to the Wi-Fi as well, which reads it to calibrate itself. The driver of ESP-IDF 5.4 counts its users and lets one read at a time, so both can. Using the registers directly would not be safe.
+- The load of a core is what its idle task did not get, over about a second. FreeRTOS adds up a task's time when it makes way for another, so a core with nothing to do at all can be a few percent off. The counting (`CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS`) costs 4.9 KB of firmware and 0.5 KB of RAM, measured by building with and without it, and a look at the clock at every task switch, which is not measured.
+- The Stats tab is asked for with `/api/stats`, once a second while somebody sees it. It is not in `/api/state`, which goes to every page. The question to the module is 6 bytes, sent only when the wire is almost free as STATUS is, so a key finds at most 60 us more in front of it. Worked out, not measured.
 - A button cannot hold another button, so a map icon next to a play key or the like shares a frame with it. Inside a `label` it would work the control as well, as with the i above.
 - While the window waits, the first knob that moves is taken. The board maps it and then says what else it moves. Asking first would mean turning the knob twice.
 - HELLO is answered even when the module has its sound off. Only STATUS tells, with result 7.
@@ -280,6 +286,7 @@ What this means for a Windows PC with the internet on another adapter:
 | `main/library.cpp`, `main/storage.cpp` | tune files in LittleFS |
 | `main/web.cpp` | page, requests, live view, updates |
 | `main/wifi.cpp`, `main/name_service.cpp` | networks, `quantumsid.local` and DNS on the hotspot |
+| `main/stats.h`, `main/stats.cpp` | figures for the Stats tab: what the PC can test, and the reading |
 | `main/portal.cpp` | what makes the page open by itself on the hotspot |
 | `main/settings.cpp` | settings that survive a restart |
 | `main/text.cpp`, `main/timing.h`, `main/order.h` | small parts without ESP-IDF, so a PC can test them |

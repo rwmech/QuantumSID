@@ -982,6 +982,71 @@
       WebSocket.prototype.send = plainSend;
     }
 
+    // The Stats tab
+    {
+      const stats = (trouble = {}) => server('/__stats?' + encodeURIComponent(JSON.stringify(trouble)));
+      const row = (name) => $('tab-stats').querySelector('[data-stat="' + name + '"]');
+      const says = (name, value, words) => row(name).checkVisibility() && value.test(row(name).querySelector('b').textContent) && (!words || words.test(row(name).querySelector('small').textContent));
+      const bad = () => $$('#tab-stats .lamp.bad').filter((l) => l.checkVisibility()).map((l) => l.closest('li').dataset.stat).join(' ');
+      const head = () => $('stat-health').textContent;
+      await test('nobody asks for the stats while they are not seen', async () => {
+        const { asked } = await stats();
+        await wait(1300);
+        if ((await stats()).asked !== asked) throw new Error('somebody did');
+      }, () => true);
+      await test('the Stats tab, with a held key', () => {
+        press('test', 60);
+        tabKey('stats').click();
+      }, () => heldKeys.has('test') && head() === 'All is well' && !bad() && says('load', /^31%$/, /Worst moment 54%/) && says('gaps', /^0$/)
+        && says('heat', /^3[12] .C \(8[89] .F\)$/, /warmer than the room/) && says('chip', /^RP2350$/, /2 cores at 150 MHz, 4 MB flash/) && says('up', /^1 h 10 min$/));
+      release('test');
+      await test('and the web board in it', null, () => says('core0', /^14%$/) && says('core1', /^3%$/) && says('boardHeat', /^45 .C \(112 .F\)$/) && says('memory', /^178 KB$/, /147 KB/)
+        && says('psram', /^5.8 MB$/) && says('storage', /%$/, /of 11.9 MB/) && says('boardChip', /^ESP32-S3$/, /240 MHz, 16 MB flash, revision 0.2/) && says('key', /^1.2 ms$/));
+      await test('a row with nothing in it is not there', null, () => !row('start').checkVisibility() && !row('boardStart').checkVisibility() && !row('hotspot').checkVisibility());
+      await test('no row is wider than the panel', null, () => $$('#tab-stats li').every((li) => li.scrollWidth <= li.clientWidth) && $$('#tab-stats li b').every((b) => b.offsetHeight < 26));
+      await test('it is asked about once a second', async () => {
+        const { asked } = await stats();
+        await wait(3000);
+        const times = (await stats()).asked - asked;
+        if (times < 2 || times > 4) throw new Error(times + ' times');
+      }, () => true);
+      await test('a tab just opened asks twice, the module is slower than the web board', async () => {
+        const count = async () => (await stats()).asked;
+        const before = await count();
+        for (let i = 0; i < 40 && await count() === before; i++) await wait(50);  // just after a turn of the clock
+        const start = await count();
+        tabKey('sounds').click();
+        tabKey('stats').click();
+        await wait(650);
+        const times = await count() - start;
+        if (times < 2) throw new Error(times + ' times');
+      }, () => true);
+      await test('what is wrong is said first', () => stats({ module: { cpu: 86, underruns: 4 } }), () => bad() === 'load gaps' && /close to its limit, and 1 more/.test(head()) && says('gaps', /^4$/, /click/));
+      await test('heat, crashes and a busy core too', () => stats({ figures: { temperature: 870, restart: 'crash' }, board: { restart: 'power', temperature: -55, load: [99, 1] } }),
+        () => bad() === 'heat start core0 boardStart' && /^The sound module is hot, and 3 more$/.test(head()) && says('start', /After a crash/) && says('boardStart', /power dip/) && says('boardHeat', /^-5 .C \(22 .F\)$/));
+      await test('a few lost messages are no alarm', () => stats({ module: { badFrames: 2 }, figures: { lineErrors: 3 } }), () => says('link', /^5$/, /normal/) && head() === 'All is well');
+      await test('many are', () => stats({ module: { badFrames: 2 }, figures: { lineErrors: 30 } }), () => says('link', /^32$/, /wires/) && bad() === 'link');
+      await test('no sensor, no temperature', () => stats({ figures: { temperature: null }, board: { temperature: null } }), () => !row('heat').checkVisibility() && !row('boardHeat').checkVisibility() && says('chip', /RP2350/));
+      await test('an older module only has fewer rows', () => stats({ figures: { known: false, tooOld: true } }), () => !row('heat').checkVisibility() && !row('chip').checkVisibility() && !row('up').checkVisibility()
+        && says('load', /^31%$/, /^Plenty to spare$/) && head() === 'All is well');
+      await test('a module that is gone leaves no old figures', async () => {
+        await stats();
+        for (let i = 0; i < 60 && !row('heat').checkVisibility(); i++) await wait(50);
+        if (!row('heat').checkVisibility()) throw new Error('there were none');
+        await stats({ module: { connected: false } });
+      }, () => says('link', /^Off$/) && /does not answer/.test(head()) && ['load', 'gaps', 'heat', 'chip', 'up'].every((n) => !row(n).checkVisibility()));
+      await test('its sound off is said', () => stats({ module: { soundOff: true } }), () => says('load', /^Off$/, /Unplug/) && head() === 'The sound is off' && !row('gaps').checkVisibility());
+      await test('all well again', () => stats(), () => head() === 'All is well' && !bad());
+      await test('the tab folded away asks for nothing', async () => {
+        openBrowser(false);
+        await wait(200);
+        const { asked } = await stats();
+        await wait(1300);
+        if ((await stats()).asked !== asked) throw new Error('it did');
+        openBrowser(true);
+      }, () => true);
+    }
+
     // The Knobs tab
     const knobRows = () => $$('#knob-list li');
     const knobRow = (words) => knobRows().find((r) => r.querySelector('b').textContent === words);

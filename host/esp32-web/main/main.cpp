@@ -30,6 +30,7 @@
 #include "profiles.h"
 #include "settings.h"
 #include "sound.h"
+#include "stats.h"
 #include "storage.h"
 #include "usb_midi.h"
 #include "web.h"
@@ -80,6 +81,7 @@ extern "C" void app_main()
     usb_midi::start();
     wifi::start();
     name_service::start();
+    stats::start();
     const bool web_up = web::start();
     storage::start();
     sound::load_saved();

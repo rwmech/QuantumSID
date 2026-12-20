@@ -22,6 +22,7 @@ constexpr uint8_t kProtocolVersion = 1;
 enum Command : uint8_t {
   CMD_HELLO = 0x01,
   CMD_STATUS = 0x02,
+  CMD_BOARD = 0x03,
   CMD_TUNE_BEGIN = 0x10,
   CMD_TUNE_DATA = 0x11,
   CMD_TUNE_END = 0x12,
@@ -46,6 +47,7 @@ enum Reply : uint8_t {
   MSG_INFO = 0x81,
   MSG_STATUS = 0x82,
   MSG_INSTR = 0x83,
+  MSG_BOARD = 0x84,
   MSG_MONITOR = 0x90,
   MSG_EVENT = 0x91,
 };
@@ -154,6 +156,32 @@ struct Status {
 };
 constexpr size_t kStatusSize = 17;
 
+// What the module's own chip says about itself. STATUS has the rest.
+struct Board {
+  uint16_t chip;           // 2350
+  uint8_t revision;        // of the chip
+  uint8_t cores;
+  uint32_t clock_hz;
+  int16_t temperature_x10; // of the chip in 0.1 degrees Celsius, or kNoTemperature
+  uint16_t worst_load;     // the slowest block of sound so far, permille of the time it had
+  uint32_t uptime_s;
+  uint8_t last_start;      // LastStart
+  uint32_t line_errors;    // bytes from the host with a bad start or stop bit
+  uint32_t lost_bytes;     // bytes from the host that came too fast
+};
+constexpr size_t kBoardSize = 25;
+constexpr int16_t kNoTemperature = INT16_MIN;
+
+// Why the module started the last time.
+enum LastStart : uint8_t {
+  START_NORMAL = 0,      // power-up, reset button or new firmware
+  START_CRASH = 1,
+  START_PANIC = 2,       // the firmware gave up
+  START_AUDIO_HUNG = 3,
+  START_HUNG = 4,
+  START_STACK = 5,       // out of stack
+};
+
 struct Monitor {
   uint8_t sid;
   uint8_t regs[kSidRegisters];
@@ -167,6 +195,9 @@ size_t encode_info(const Info &in, uint8_t *out);
 bool decode_info(const uint8_t *p, size_t len, Info &out);
 size_t encode_status(const Status &in, uint8_t *out);
 bool decode_status(const uint8_t *p, size_t len, Status &out);
+size_t encode_board(const Board &in, uint8_t *out);
+// Takes a longer one too: a later version may add fields at the end.
+bool decode_board(const uint8_t *p, size_t len, Board &out);
 size_t encode_monitor(const Monitor &in, uint8_t *out);
 bool decode_monitor(const uint8_t *p, size_t len, Monitor &out);
 

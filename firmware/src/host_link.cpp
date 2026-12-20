@@ -13,13 +13,17 @@
 #include <algorithm>
 
 #include "board_config.h"
+#include "fault.h"
+#include "hardware/clocks.h"
 #include "hardware/gpio.h"
 #include "hardware/irq.h"
 #include "hardware/sync.h"
 #include "hardware/timer.h"
 #include "hardware/uart.h"
+#include "pico/platform.h"
 #include "qsid_frame.h"
 #include "spsc_queue.h"
+#include "temperature.h"
 
 namespace host_link {
 namespace {
@@ -42,6 +46,50 @@ uint32_t cut_off_frames;
 uint32_t true_baud;
 volatile uint32_t line_error_count;
 volatile uint32_t lost_byte_count;
+
+// The reply to BOARD, until there is room to send it. Another BOARD meanwhile takes its
+// place, because the host has given up on the first one by then.
+audio_core::Message own_reply;
+bool own_reply_waits;
+
+static_assert(static_cast<int>(fault::Cause::none) == qsid::START_NORMAL &&
+                  static_cast<int>(fault::Cause::crash) == qsid::START_CRASH &&
+                  static_cast<int>(fault::Cause::panic) == qsid::START_PANIC &&
+                  static_cast<int>(fault::Cause::audio_hang) == qsid::START_AUDIO_HUNG &&
+                  static_cast<int>(fault::Cause::watchdog) == qsid::START_HUNG &&
+                  static_cast<int>(fault::Cause::stack_overflow) == qsid::START_STACK,
+              "the protocol numbers the causes as fault.h does");
+
+// Answered by this core, so it costs the audio core nothing, and works with the sound off.
+void answer_board(const qsid::Frame& question) {
+    own_reply.port = audio_core::Port::uart;
+    own_reply.seq = question.seq;
+    if (question.len != 0) {
+        own_reply.type = qsid::MSG_ACK;
+        own_reply.payload[0] = qsid::RES_BAD_LENGTH;
+        own_reply.length = 1;
+    } else {
+        qsid::Board board = {};
+        board.chip = 2350;
+        board.revision = rp2350_chip_version();
+        board.cores = 2;
+        board.clock_hz = clock_get_hz(clk_sys);
+        board.temperature_x10 = temperature::celsius_x10();
+        board.worst_load = static_cast<uint16_t>(
+            std::min<uint32_t>(audio_core::render_timing().worst * 1000 / audio_core::kBlockUs, UINT16_MAX));
+        board.uptime_s = static_cast<uint32_t>(time_us_64() / 1'000'000);
+        board.last_start = static_cast<uint8_t>(fault::last_reset().cause);
+        board.line_errors = line_error_count;
+        board.lost_bytes = lost_byte_count;
+        own_reply.type = qsid::MSG_BOARD;
+        own_reply.length = static_cast<uint8_t>(qsid::encode_board(board, own_reply.payload));
+    }
+    own_reply_waits = true;
+}
+
+void send_own_reply() {
+    if (own_reply_waits && send(own_reply)) own_reply_waits = false;
+}
 
 // Interrupt, or core 0 with interrupts off.
 void fill_transmitter() {
@@ -97,6 +145,7 @@ void init() {
 }
 
 void poll() {
+    send_own_reply();
     const uint32_t now = time_us_32();
     // With no free slot the bytes wait in the ring.
     while (audio_core::Message* slot = audio_core::command_slot()) {
@@ -113,6 +162,11 @@ void poll() {
         inside_frame = value != 0;
         if (!decoder.feed(value)) continue;
         const qsid::Frame& frame = decoder.frame();
+        if (frame.type == qsid::CMD_BOARD) {
+            answer_board(frame);
+            send_own_reply();
+            continue;
+        }
         slot->port = audio_core::Port::uart;
         slot->type = frame.type;
         slot->seq = frame.seq;

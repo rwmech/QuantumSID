@@ -39,6 +39,20 @@ inline uint32_t clock_get_hz(int) { return 150'000'000; }
 inline bool set_sys_clock_hz(uint32_t, bool) { return true; }
 inline void vreg_set_voltage(int) {}
 
+// The converter. Every look at its registers goes through fake_adc(), which lets time do its
+// work on them.
+struct AdcRegisters {
+    uint32_t cs, result;
+};
+AdcRegisters* fake_adc();
+#define adc_hw fake_adc()
+enum : uint32_t { ADC_CS_EN_BITS = 1, ADC_CS_TS_EN_BITS = 2, ADC_CS_START_ONCE_BITS = 4, ADC_CS_READY_BITS = 0x100 };
+enum { ADC_TEMPERATURE_CHANNEL_NUM = 4 };
+void adc_init();
+void adc_set_temp_sensor_enabled(bool enable);
+void adc_select_input(uint input);
+inline uint8_t rp2350_chip_version() { return 2; }
+
 // Watchdog and boot ROM
 struct WatchdogRegisters {
     uint32_t scratch[8];

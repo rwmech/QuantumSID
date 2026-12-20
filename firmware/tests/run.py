@@ -18,13 +18,13 @@ FIRMWARE = os.path.dirname(HERE)
 ROOT = os.path.dirname(FIRMWARE)
 WORK = os.path.join(FIRMWARE, "build", "tests")
 TESTS = ["core1_crash", "core0_crash", "overload", "names", "start", "console", "sound_off",
-         "unpacking", "endless", "too_slow"]
+         "unpacking", "endless", "too_slow", "board", "cold", "no_sensor", "after_a_crash"]
 # The firmware as it is, except for what drives the hardware: audio_out.cpp,
 # board_info.cpp, fault_handlers.cpp and status_led.cpp.
 SOURCES = ["audio_core.cpp", "console.cpp", "fault.cpp", "host_link.cpp", "main.cpp", "sound_names.cpp",
-           "test_tone.cpp"]
+           "temperature.cpp", "test_tone.cpp"]
 # The SDK headers they include. Each becomes a file that includes stand_ins/board.h.
-SDK_HEADERS = ["hardware/clocks.h", "hardware/gpio.h", "hardware/irq.h", "hardware/sync.h", "hardware/timer.h",
+SDK_HEADERS = ["hardware/adc.h", "hardware/clocks.h", "hardware/gpio.h", "hardware/irq.h", "hardware/sync.h", "hardware/timer.h",
                "hardware/uart.h", "hardware/vreg.h", "hardware/watchdog.h", "pico/bootrom.h",
                "pico/multicore.h", "pico/platform.h", "pico/stdio/driver.h", "pico/stdio_usb.h", "pico/time.h",
                "tusb.h"]
@@ -76,6 +76,22 @@ BUGS = [
     ("sound_off", "audio_core.cpp", "if (command->type == qsid::CMD_HELLO) {", "if (false) {"),
     ("sound_off", "audio_core.cpp", "        if (qsid::command_has_reply(command->type)) {", "        if (true) {"),
     ("names", "sound_names.cpp", "if (whole_name) break;", "break;"),
+    ("board", "host_link.cpp", "if (frame.type == qsid::CMD_BOARD) {", "if (false) {"),
+    ("board", "host_link.cpp", "if (question.len != 0) {", "if (false) {"),
+    ("board", "host_link.cpp", "own_reply.seq = question.seq;", "own_reply.seq = 0;"),
+    ("board", "host_link.cpp", "audio_core::render_timing().worst * 1000 / audio_core::kBlockUs",
+     "audio_core::render_timing().worst * 100 / audio_core::kBlockUs"),
+    ("board", "temperature.cpp", "time_us_32() - started_us < kEveryUs", "false"),
+    ("board", "temperature.cpp", "* 10 / 1721", "/ 1721"),
+    ("board", "temperature.cpp", "    adc_select_input(ADC_TEMPERATURE_CHANNEL_NUM);\n", ""),
+    ("board", "temperature.cpp", "    if (settling) {", "    if (false) {"),
+    ("board", "main.cpp", "        temperature::poll();\n", ""),
+    ("cold", "temperature.cpp", "270 - (microvolts - 706'000)", "270 + (microvolts - 706'000)"),
+    ("cold", "console.cpp", 'celsius_x10 < 0 ? "-" : ""', '""'),
+    ("no_sensor", "temperature.cpp", "if (!(adc_hw->cs & ADC_CS_READY_BITS)) return;", "while (!(adc_hw->cs & ADC_CS_READY_BITS)) tight_loop_contents();"),
+    ("no_sensor", "console.cpp", "if (celsius_x10 != qsid::kNoTemperature) {", "if (true) {"),
+    ("after_a_crash", "host_link.cpp", "static_cast<uint8_t>(fault::last_reset().cause);", "0;"),
+    ("sound_off", "host_link.cpp", "if (frame.type == qsid::CMD_BOARD) {", "if (frame.type == qsid::CMD_BOARD && !fault::safe_mode()) {"),
     ("unpacking", "tune_watch.h", "qsid::engine::tune_init_done()", "qsid::engine::light(0) != 0"),
     ("unpacking", "tune_watch.h", "guard_.reset();  // what", "// what"),
     ("unpacking", "audio_core.cpp", "qsid::RES_OK) tune_watch.tune_started();", "qsid::RES_OK) {}"),
@@ -179,8 +195,11 @@ def main():
         if subprocess.run([program, test]).returncode:
             sys.exit("run: %s failed" % test)
     for number, (test, *change) in enumerate(BUGS):
-        result = subprocess.run([builder.with_bug(number, change), test], stdout=subprocess.PIPE,
-                                universal_newlines=True)
+        try:
+            result = subprocess.run([builder.with_bug(number, change), test], stdout=subprocess.PIPE,
+                                    universal_newlines=True, timeout=120)
+        except subprocess.TimeoutExpired:
+            sys.exit("run: %s hangs with '%s' in place of '%s'" % (test, change[2], change[1]))
         if result.returncode != 1:
             sys.exit("run: %s does not notice '%s' in place of '%s'" % (test, change[2], change[1]))
         print("run: bug %2d in %-16s %s" % (number, change[0], result.stdout.split("\n")[0]))

@@ -45,16 +45,18 @@ Everything runs from RAM by default: code, waveform tables and filter curves are
 
 | Build | Flash | RAM |
 |---|---|---|
-| default | 244,876 bytes | 460,128 of 524,288 bytes, code included |
-| `--from-flash` | 245,032 bytes | 223,456 of 524,288 bytes, apart from code |
+| default | 246,636 bytes | 462,152 of 524,288 bytes, code included |
+| `--from-flash` | 246,788 bytes | 223,728 of 524,288 bytes, apart from code |
 
 - RAM is the default because the sound has to be right first. The engine reads a waveform table for every voice and sample, and the 32 KB of tables plus the code do not fit the 16 KB flash cache. A cache miss costs a varying amount of time, and writing to flash later on would stop the sound.
-- 62 KB of RAM is left. If that gets tight, move the 80 KB of 6581 filter curves back to flash first: they are read only when the curve changes.
+- 60 KB of RAM is left. If that gets tight, move the 80 KB of 6581 filter curves back to flash first: they are read only when the curve changes.
 - The two have not been compared on a board yet. `status` says which one is running, next to its render times.
 
 ### Tests
 
-`python firmware/tests/run.py` runs the firmware on the PC: both cores' loops with the real engine, the UART link and the console, and stand-ins for the SDK. It then plants bugs and checks that the test for each goes red. It needs a g++, see `--cxx`, and takes about a minute. Nothing in it says how fast the board is.
+`python firmware/tests/run.py` runs the firmware on the PC: both cores' loops with the real engine, the UART link and the console, and stand-ins for the SDK. It then plants bugs and checks that the test for each goes red. It needs a g++, see `--cxx`, and took 17 minutes on a busy PC, nearly all of it for the planted bugs. Nothing in it says how fast the board is.
+
+The temperature is read by core 0, one sample in each turn of its loop and 16 of them once a second. It never waits for the converter, which takes 2 us for each. GP26 to GP29 are the other inputs of the same converter and stay free. A volume pot on one of them would have to share it, see `src/temperature.cpp`.
 
 ## Flash and first sound
 
@@ -133,7 +135,7 @@ Not tested yet: the filter sweeps by ear, the crash handling, the load of Reed O
 - `render`: how long the engine took for each block of sound, average and worst, in microseconds and in percent of the 1451 us that a block lasts. An average above 100% cannot work. A single slower block is covered by the three that wait ahead.
 - `command`: the same for commands between blocks, and which one was slowest. The design target is under 1000 us.
 - `link`: bytes and frames from the ESP32.
-- `board`: clock, flash size and ID read from the chip.
+- `board`: clock, flash size and ID read from the chip, and the chip's temperature. The sensor is not calibrated: it compares with the 3.3 V supply, and a supply that is 1% off moves it by 4 degrees. That follows from the formula in the SDK's `hardware/adc.h`.
 - `stack`: the most that core 0 and core 1 have used so far. Core 1 is "not running" while the sound is off after three bad starts.
 - `start`: why the board last started, with the code address if it crashed. `arm-none-eabi-addr2line -e firmware/build/quantumsid.elf ADDRESS` turns that into a file and line.
 - `sound`: what the engine is doing.
