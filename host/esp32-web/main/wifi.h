@@ -38,6 +38,7 @@ struct Band {
     uint8_t address[6];  // of that hotspot. Anybody can open one with the same name
     uint8_t channel;     // where the main board was last, 0 for not known
     bool busy;        // somebody plays: no change of network now
+    bool holding;     // a key is held. Then busy is set too
     uint32_t choice;  // another number when somebody has chosen again
     int64_t heard;    // when the radio last heard the main board, 0 for never
     bool free;        // nobody has this unit, so that any main board may take it

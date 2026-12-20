@@ -108,7 +108,15 @@ A main board can play this one by radio, beside whoever plays it here. It runs b
 - The main board sees 253 settings of this board and can put a knob or slider on each: volume, Silent, the voices of the tune, the chip, transpose, which sounds play, and everything in the editor for each of the three sounds. Its buttons can also start, stop and change tunes. What moves there moves on the page here, and the other way round.
 - The keyboard at the main board gets its own profile here, as if it were plugged in. A keyboard in the USB port of this board goes first: with both, its profile counts for both. Anybody can send names by radio, so a keyboard at the main board never takes the place of a profile that is stored, and only one a minute gets a new one. Until then it plays and its knobs can be mapped, but that is forgotten with the next keyboard, and the MIDI page says so.
 - Silent, set from the main board, ends when this board leaves the band or the main board has been gone for a minute. It is not kept over a restart either.
-- A tune that the main board starts for a certain moment waits here for it, by the clock both boards share, to about 10 ms. The time the sound module needs to load the tune comes on top. If the shared clock is gone meanwhile the tune keeps waiting, and it is given up after 5 s without one. Stop on this page cancels it too.
+- A tune that the main board starts for a certain moment waits here for it, by the clock both boards share, to about 10 ms. The time the sound module needs to load the tune comes on top. Without the network this board goes on counting by itself for 5 minutes, which is at most 12 ms off by then (two crystals of 20 ppm, worked out). Stop on this page cancels it too.
+
+The radio looks after itself. All of this is tested on a PC only:
+
+- Notes, knobs and settings need only the radio and not the network of the main board. If that network drops while the main board is still heard, everything plays on and the board joins again: at once, then after 1, 2, 4 and 8 s, and never while a key is held. A try that does not find the network makes the radio deaf for about 2 s.
+- If the main board moves to another channel the connection ends after 3 s without a sign of it, and the next try looks on all channels.
+- Out of reach, what the radio held ends after 0.3 s. Back in reach after any time, the board has its place, the main board has its settings and nothing hangs.
+- If nothing goes out or comes in for 5 s although it should, ESP-NOW starts again, at most once in 10 s.
+- The Stats tab counts the gaps of more than a second, with the longest one. Switching the main board off is none.
 
 Nobody gets locked out. After power-up the board looks for the main board for 15 s at most, and then opens its own network. It also does that when it has not heard the main board for 10 s, for example because that was switched off. It goes back by itself, but not while a key is held, a tune or a demo plays or a file comes in. If the main board is there and joining still fails, it tries again after 1, 2, 4 and then every 5 minutes, and its own network is on in between.
 
@@ -359,6 +367,7 @@ How the lengths are worked out:
 | `main/offers.cpp` | the settings that a main board can see and move |
 | `main/band_unit.cpp` | what a unit answers and tells by itself, for any kind of unit |
 | `main/band_net.h` | which network a unit is on: the main board's, or its own |
+| `main/band_heal.h` | keeps the shared clock going without the network, and says when the radio has to start again |
 | `main/band_free.h` | to which band a unit belongs, and how a main board finds and takes one that is free |
 | `main/band_ear.cpp` | the radio of a unit that plays alone: hears main boards that look for units |
 | `main/band_search.h` | when to look for main boards on other channels |

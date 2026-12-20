@@ -609,7 +609,10 @@ class Board:
         scan = dict(waiting=len({j[0] for j in jobs}), paused=False, off=False, crashes=0, crashedId=0, crashedSong=0, stackFree=3100, id=number, song=song, workMs=2600 if jobs else 0,
                     done=len(self.scanned_last), last=self.scanned_last[:16])
         scan.update(self.trouble.get("lengths", {}))
-        return dict(module=module, board=own, lengths=scan)
+        figures = dict(module=module, board=own, lengths=scan)
+        if self.settings["band"] and self.band["network"]:
+            figures["radio"] = dict(dict(gaps=0, longestMs=0, restarts=0), **self.trouble.get("radio", {}))
+        return figures
 
     def sound_json(self):
         refused = "The module refused this sound: Value out of range" if self.refuse else ""

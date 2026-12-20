@@ -343,7 +343,13 @@ struct Board : Node, BandUnit::Host {
             }
         }
     }
-    void sent(const Id &to, bool arrived) override { unit->sent(raw(to), arrived); }
+    bool untold = false;  // the radio does not say how it went
+    void sent(const Id &to, bool arrived) override
+    {
+        if (!untold) {
+            unit->sent(raw(to), arrived);
+        }
+    }
     void tick() override
     {
         if (stage.now - housekeeping >= 200 * kMs) {
@@ -759,6 +765,33 @@ TEST(the_band_before_is_told_once)
         s.run(5000);
         CHECK_EQ(s.count(band::MSG_BYE, u.me, from), 0);
     }
+}
+
+TEST(the_band_before_is_told_by_a_radio_that_restarted)
+{
+    Stage s;
+    Band a(s, 1), b(s, 2);
+    Board u(s, 1);
+    CHECK(join(s, a, u));
+    s.run(3000);
+    a.on = false;
+    u.restart();
+    s.run(16000);
+    CHECK(join(s, b, u));
+    u.untold = true;
+    s.loss = 100;
+    a.on = true;
+    s.run(500);
+    u.heard(a.me, true, s.log.back().data);  // whatever that was
+    s.loss = 0;
+    s.run(1000);
+    const size_t from = s.log.size();
+    s.run(1000);
+    CHECK_EQ(s.count(band::MSG_BYE, u.me, from), 0);  // it waits to hear how the last one went
+    u.untold = false;
+    u.unit->radio_restarted();
+    s.run(1000);
+    CHECK_EQ(s.count(band::MSG_BYE, u.me, from), 1);
 }
 
 TEST(a_unit_that_is_taken_out_is_free_at_once)
