@@ -24,7 +24,7 @@ public:
     static constexpr int kMostRows = 256;         // settings a main board keeps of one unit
     static constexpr uint16_t kNoValue = 0xffff;  // of a press, or of something that is not kept
 
-    static constexpr int64_t kOwnFirst = 15000000;  // after a start it looks so long for its own main board
+    static constexpr int64_t kOwnFirst = 15000000;  // so long it looks for its own main board, or waits for it
 
     using Home = BandHome;
     static bool good(const Home &h);  // for what comes from storage
@@ -92,10 +92,14 @@ public:
     void cancel_tune() { order_.clock = 0; }  // somebody here does not want that one
     Over over() const { return over_; }
     bool removed() const { return over_ == Over::Removed; }
-    // Its main board was not there after the start, so any other one may take it
+    // Its main board was not there after the start, or is there and does not let it in, for
+    // example because it has forgotten this unit. Then any other one may take it
     bool free(int64_t now) const
     {
-        return on_ && over_ == Over::No && heard_ == 0 && now - started_ >= kOwnFirst;
+        if (!on_ || over_ != Over::No) {
+            return false;
+        }
+        return heard_ == 0 ? now - started_ >= kOwnFirst : state(now) == State::Waiting && now - waits_from_ >= kOwnFirst;
     }
     bool take_invite(Home &out) { return free_.take_invite(out); }  // one did. start() follows
     int64_t called() const { return free_.called(); }                  // the last CALL of any, 0 for none
@@ -141,6 +145,7 @@ private:
     bool on_ = false, in_ = false, changed_ = false;
     Over over_ = Over::No;
     int64_t started_ = 0;
+    int64_t waits_from_ = 0;  // for its main board to let it in, which is there
     FreeUnit free_;
     Home former_ = {};     // empty once it knows
     bool telling_ = false;  // a BYE to it is on its way

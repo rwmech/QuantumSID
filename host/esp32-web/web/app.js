@@ -3047,7 +3047,7 @@ function showBand() {
     : !b.network ? 'Choose the main board of your band here, or add this instrument on the page of the main board. Until then it works as in Solo.'
     : b.state === 'in' ? 'In the band of ' + name + (b.forNow ? ', until one of the two is switched off' : '')
       + (w.address ? '. On its network this page is at http://' + w.address + ' and http://' + w.host + '.local.' : '.')
-    : b.state === 'waiting' ? 'Waiting to be let in by ' + name + '. Add this instrument on the page of the main board.'
+    : b.state === 'waiting' ? 'Waiting to be let in by ' + name + '. Add this instrument on the page of the main board.' + (b.free ? ' Any other main board nearby can add it too.' : '')
     : 'Looking for ' + name + '. You can play here as always.' + (b.free ? ' Until it is back, another main board can add this instrument.' : ''));
   const plays = [[b.plays.band, 'the main board'], [b.plays.keyboard, 'the keyboard here'], [b.plays.page, 'this page or another one'],
     [state.player.state === 'playing', 'a tune']].filter((p) => p[0]).map((p) => p[1]);

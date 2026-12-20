@@ -120,6 +120,33 @@ private:
     bool removed_ = false;
 };
 
+// When the main board and the setting Solo or Band go to flash. Both go together: one without the
+// other is a unit that comes back on Solo, or in a band that has taken it out. At once, as the
+// power may go off any moment, but a write can hold up a key. So while somebody plays it waits as
+// long as every other setting does
+class BandKeep {
+public:
+    static constexpr int64_t kLatest = 2000000;
+
+    void want(int64_t now)
+    {
+        since_ = wants_ ? since_ : now;
+        wants_ = true;
+    }
+    bool due(int64_t now, bool quiet)  // and then it has to be done
+    {
+        if (!wants_ || (!quiet && now - since_ < kLatest)) {
+            return false;
+        }
+        wants_ = false;
+        return true;
+    }
+
+private:
+    bool wants_ = false;
+    int64_t since_ = 0;
+};
+
 // The ears of a unit that nobody has. It hears CALL and INVITE, and nothing else
 class FreeUnit {
 public:

@@ -43,7 +43,7 @@ void BandUnit::start(const Home &home, uint32_t seed, int64_t now, const Home &f
     on_ = true;
     knows_run_ = changed_ = false;
     over_ = Over::No;
-    started_ = now;
+    started_ = waits_from_ = now;
     free_.start(seed);
     former_ = former;
     telling_ = false;
@@ -164,8 +164,10 @@ void BandUnit::received(const uint8_t from[6], bool to_all, const uint8_t *data,
         return;
     }
     if (f.type == band::MSG_CALL || f.type == band::MSG_INVITE) {
-        // Ours is about to say HERE, and takes us back with that
-        if (free(now) && !(f.type == band::MSG_INVITE && home_.is(from, f.band))) {
+        // Ours is about to say HERE, and takes us back with that. If it has said so, it knows from
+        // our HELLO that we are there
+        const bool ours = home_.is(from, f.band);
+        if (free(now) && !(ours && (f.type == band::MSG_INVITE || heard_ != 0))) {
             bad_ += !free_.received(from, to_all, f, now);
         }
         return;
@@ -461,6 +463,7 @@ void BandUnit::tick(int64_t now)
     keep(now);
     keys_.tick(now, host_);
     const State s = state(now);
+    waits_from_ = s == State::Waiting ? waits_from_ : now;
     if (s == State::Looking) {
         if (in_) {
             lose();
@@ -472,6 +475,7 @@ void BandUnit::tick(int64_t now)
         if (now - hello_at_ >= kHelloEvery && !flies(band::MSG_HELLO)) {
             hello(now);
         }
+        answer_call(now);
         return;
     }
     if (order_.clock) {
