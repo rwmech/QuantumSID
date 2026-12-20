@@ -51,6 +51,8 @@ inline esp_err_t nvs_commit(nvs_handle_t) { return ESP_FAIL; }
 inline esp_err_t nvs_erase_key(nvs_handle_t, const char *) { return ESP_FAIL; }
 inline esp_err_t nvs_get_u8(nvs_handle_t, const char *, uint8_t *) { return ESP_FAIL; }
 inline esp_err_t nvs_set_u8(nvs_handle_t, const char *, uint8_t) { return ESP_FAIL; }
+inline esp_err_t nvs_get_i16(nvs_handle_t, const char *, int16_t *) { return ESP_FAIL; }
+inline esp_err_t nvs_set_i16(nvs_handle_t, const char *, int16_t) { return ESP_FAIL; }
 inline esp_err_t nvs_get_i32(nvs_handle_t, const char *, int32_t *) { return ESP_FAIL; }
 inline esp_err_t nvs_set_i32(nvs_handle_t, const char *, int32_t) { return ESP_FAIL; }
 

@@ -1,9 +1,8 @@
 /*
  * unit.cpp
  * Description: this board as a unit of a band: found, played and asked by a main board over radio
- * Status: plays keys, starts tunes and says what plays. Its settings are not offered yet. Not run
- *         on hardware
- * Required: band_unit.h, band_radio.h, wifi.h, midi.h, player.h, ESP-IDF 5.4 (nvs_flash)
+ * Status: complete for live playing, without loops. Not run between two boards
+ * Required: band_unit.h, band_radio.h, offers.h, wifi.h, midi.h, player.h, profiles.h, ESP-IDF 5.4
  *
  * The task in here owns the radio and the BandUnit. It runs on the core of the keys and never
  * waits for storage: what is slow to find out comes from tick(), and NVS is written there.
@@ -34,7 +33,9 @@
 #include "lengths.h"
 #include "midi.h"
 #include "nvs.h"
+#include "offers.h"
 #include "player.h"
+#include "profiles.h"
 #include "settings.h"
 #include "sound.h"
 #include "status_light.h"
@@ -59,6 +60,7 @@ uint32_t g_choice = 1;       // goes up when somebody chooses, forgets, or switc
 bool g_wanted = false;       // Band, and a main board was chosen
 band::TuneState g_tune = {};
 uint32_t g_ip = 0;
+band::Keyboard g_keyboard = {};  // of the main board, while it plays this one
 struct {
     State state;
     bool removed, holding;
@@ -108,6 +110,7 @@ void save()
 
 struct : BandUnit::Host {
     int64_t told = 0;  // who has played was last said then
+    int sounds = 0;    // as described last
 
     bool send(const uint8_t to[6], const uint8_t *frame, size_t len) override
     {
@@ -122,7 +125,8 @@ struct : BandUnit::Host {
         sscanf(esp_app_get_description()->version, "%u.%u.%u", &v[0], &v[1], &v[2]);
         std::copy(v, v + 3, h.fw);
         h.channels = h.voices = 3;
-        h.abilities = band::CAN_TUNES;
+        h.sounds = static_cast<uint16_t>(sounds = offers::sounds());
+        h.abilities = band::CAN_TUNES | band::CAN_VOLUME | band::CAN_MUTE | band::CAN_SOUNDS | band::CAN_SETTINGS;
         strlcpy(h.name, wifi::hotspot_name().c_str(), sizeof h.name);
         Guard g(g_lock);
         h.ip = g_ip;
@@ -139,12 +143,19 @@ struct : BandUnit::Host {
     void keyboard(const band::Keyboard &k) override
     {
         ESP_LOGI(TAG, "the keyboard of the main board %s", k.plugged ? "plays here" : "is gone");
+        Guard g(g_lock);
+        g_keyboard = k;
     }
-    void left() override { midi::release(midi::kBand); }
-    int rows() override { return 0; }
-    void row(int, band::SettingRow &out) override { out = {}; }
-    void values(uint16_t *) override {}
-    void set(uint16_t, uint16_t) override {}
+    void left() override
+    {
+        midi::release(midi::kBand);
+        Guard g(g_lock);
+        g_keyboard = {};
+    }
+    int rows() override { return offers::rows(); }
+    void row(int i, band::SettingRow &out) override { offers::row(i, out); }
+    void values(uint16_t *out) override { offers::values(out); }
+    void set(uint16_t number, uint16_t value) override { offers::set(number, value); }
     void tune(const band::Tune &t) override
     {
         using player::Cmd;
@@ -182,7 +193,7 @@ struct : BandUnit::Host {
     }
 } g_host;
 
-BandUnit g_unit(g_host);
+BandUnit &g_unit = in_psram<BandUnit>(g_host);
 
 void hear(const band_radio::Event &e)
 {
@@ -233,6 +244,7 @@ void task(void *)
 {
     uint32_t choice = 0;
     uint32_t ip = 0;
+    uint32_t stops = 0;
     for (;;) {
         BandUnit::Home home;
         uint32_t now_choice, now_ip;
@@ -251,6 +263,7 @@ void task(void *)
             choice = now_choice;
             if (wanted && band_radio::start(band_radio::Role::Unit)) {
                 midi::shared(true);
+                offers::start();
                 g_unit.start(home, esp_random(), esp_timer_get_time());
                 ip = now_ip;
             }
@@ -264,9 +277,17 @@ void task(void *)
             ip = now_ip;
             g_unit.introduce();
         }
+        if (g_host.sounds != offers::sounds()) {
+            g_host.sounds = offers::sounds();
+            g_unit.introduce();  // the main board then asks for the list again, with the new range
+        }
         band_radio::Event e;
         if (band_radio::next(e, 10)) {
             hear(e);
+        }
+        if (stops != player::stops()) {  // before tick(), or the tune could start just now
+            stops = player::stops();
+            g_unit.cancel_tune();
         }
         g_unit.tick(esp_timer_get_time());
         if (g_unit.waits()) {
@@ -325,8 +346,12 @@ wifi::Band network()
     return plan();
 }
 
+// On Solo there is none, and its memory stays free
 void start()
 {
+    if (!g_wanted || g_task) {
+        return;
+    }
     if (xTaskCreatePinnedToCore(task, "band", 5120, nullptr, kPrioBand, &g_task, kCoreMidi) != pdPASS) {
         ESP_LOGE(TAG, "no memory for the task of the band");
     }
@@ -343,8 +368,11 @@ void tick()
     }
     const uint32_t ip = wifi::band_address();
     wifi::Band net;
+    band::Keyboard keyboard;
+    bool in;
     {
         Guard g(g_lock);
+        keyboard = g_keyboard;
         g_tune = tune;
         g_ip = ip;
         const bool wanted = settings::get(Set::Band) && ready(g_home);
@@ -355,9 +383,17 @@ void tick()
                 xTaskNotifyGive(g_task);
             }
         }
+        in = g_shown.state == State::In;
         net = plan();
         status_light::looking(wanted && g_shown.state == State::Looking);
     }
+    static band::Keyboard told = {};
+    if (memcmp(&keyboard, &told, sizeof told) != 0) {
+        told = keyboard;
+        profiles::far_keyboard(keyboard.plugged, keyboard.vendor, keyboard.product, keyboard.name);
+    }
+    offers::tick(in, g_wanted);
+    start();  // if this is the first time, or there was no memory for it
     net.busy = net.busy || !midi::resting() || tune.phase != band::TUNE_NONE || sound::playing_demo() >= 0 ||
                takes_files();
     wifi::band(net);
@@ -405,11 +441,13 @@ void to_json(Json &j, const char *key)
     BandUnit::Home home;
     decltype(g_shown) shown;
     bool wanted;
+    band::Keyboard keyboard;
     {
         Guard g(g_lock);
         home = g_home;
         shown = g_shown;
         wanted = g_wanted;
+        keyboard = g_keyboard;
     }
     j.obj(key).str("state", kNames[static_cast<int>(wanted ? shown.state : State::Off)]);
     char id[13] = "";
@@ -419,6 +457,7 @@ void to_json(Json &j, const char *key)
     }
     j.str("network", home.ssid).str("id", id).str("name", clean_utf8(home.name, sizeof home.name)).num("place", home.place);
     j.flag("removed", wanted && shown.removed);
+    j.str("keyboard", keyboard.plugged ? clean_utf8(keyboard.name, sizeof keyboard.name) : std::string());
     j.obj("plays").flag("keyboard", lately(p.keyboard)).flag("page", lately(p.page));
     j.flag("band", lately(p.band) || shown.holding).end_obj();
     wifi::main_boards_json(j, "found");

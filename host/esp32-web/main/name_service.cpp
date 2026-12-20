@@ -1,12 +1,13 @@
 /*
  * name_service.cpp
- * Description: answers mDNS questions for quantumsid.local, and DNS questions on the hotspot
+ * Description: answers mDNS questions for this board's names, and DNS questions on the hotspot
  * Status: complete, not yet run on hardware
  * Required: ESP-IDF 5.4 (lwip), wifi.h
  *
  * ESP-IDF 5 no longer ships an mDNS component and this build downloads nothing, so this
- * is the one answer that is needed: an A record for one name (RFC 6762). It does not
- * announce itself or look for name conflicts. Two boards on one network both answer.
+ * is the one answer that is needed: an A record for a name (RFC 6762). It does not announce
+ * itself or look for name conflicts. Every board answers to quantumsid.local, but not on the
+ * network of a main board, and to a name of its own, like quantumsid-12ab.local.
  *
  * The DNS side makes the page open by itself, see portal.h. Its socket exists only while the
  * hotspot is up and is tied to it, so the home network never gets an answer from it.
@@ -37,73 +38,21 @@ const char *TAG = "name";
 constexpr uint16_t kPort = 5353;
 constexpr uint16_t kDnsPort = 53;
 constexpr uint16_t kTypeA = 1;
-constexpr uint16_t kTypeAny = 255;
 
-// "quantumsid.local" as DNS labels
-uint8_t g_name[80];
-size_t g_name_len = 0;
-
-void add_label(const char *s)
+size_t add_label(uint8_t *to, const char *s)
 {
     const size_t n = strlen(s);
-    g_name[g_name_len++] = n;
-    memcpy(g_name + g_name_len, s, n);
-    g_name_len += n;
+    to[0] = static_cast<uint8_t>(n);
+    memcpy(to + 1, s, n);
+    return n + 1;
 }
 
-// True if the packet asks for our name. The packet can hold anything, so each step
-// checks what is left of it.
-bool is_for_us(const uint8_t *p, size_t len)
+void answer(int sock, const uint8_t *query, const sockaddr_in &from, uint32_t ip, const char *host)
 {
-    if (len < 12 || (p[2] & 0x80)) {
-        return false;  // too short, or an answer
-    }
-    const int questions = p[4] << 8 | p[5];
-    size_t at = 12;
-    for (int q = 0; q < questions && q < 32; q++) {
-        bool same = true;
-        size_t i = 0;
-        for (;;) {
-            if (at >= len) {
-                return false;
-            }
-            const uint8_t n = p[at];
-            if (n & 0xc0) {
-                at += 2;  // compressed name, so a repeat of one we already looked at
-                same = false;
-                break;
-            }
-            if (at + 1 + n > len) {
-                return false;
-            }
-            for (size_t k = 0; k <= n && same; k++, i++) {
-                uint8_t c = p[at + k];
-                if (k > 0 && c >= 'A' && c <= 'Z') {
-                    c += 32;
-                }
-                same = i < g_name_len && c == g_name[i];
-            }
-            at += 1 + n;
-            if (n == 0) {
-                same = same && i == g_name_len;
-                break;
-            }
-        }
-        if (at + 4 > len) {
-            return false;
-        }
-        const uint16_t type = p[at] << 8 | p[at + 1];
-        const uint16_t cls = (p[at + 2] << 8 | p[at + 3]) & 0x7fff;
-        at += 4;
-        if (same && (type == kTypeA || type == kTypeAny) && (cls == 1 || cls == 255)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-void answer(int sock, const uint8_t *query, const sockaddr_in &from, uint32_t ip)
-{
+    uint8_t name[48];  // the host name has 15 bytes
+    size_t name_len = add_label(name, host);
+    name_len += add_label(name + name_len, "local");
+    name[name_len++] = 0;
     uint8_t out[128] = {};
     size_t n = 12;
     // A resolver that does not speak mDNS asks from another port and wants its own
@@ -115,14 +64,14 @@ void answer(int sock, const uint8_t *query, const sockaddr_in &from, uint32_t ip
         out[0] = query[0];
         out[1] = query[1];
         out[5] = 1;
-        memcpy(out + n, g_name, g_name_len);
-        n += g_name_len;
+        memcpy(out + n, name, name_len);
+        n += name_len;
         const uint8_t q[4] = {0, kTypeA, 0, 1};
         memcpy(out + n, q, 4);
         n += 4;
     }
-    memcpy(out + n, g_name, g_name_len);
-    n += g_name_len;
+    memcpy(out + n, name, name_len);
+    n += name_len;
     const uint8_t rr[10] = {0, kTypeA, uint8_t(plain_dns ? 0 : 0x80), 1,
                             0, 0,      0,                             uint8_t(plain_dns ? 10 : 120),
                             0, 4};
@@ -205,7 +154,7 @@ void answer_dns(int sock, uint8_t *buf, uint32_t ip)
     sockaddr_in from = {};
     socklen_t from_len = sizeof from;
     const int n = recvfrom(sock, buf, portal::kBufferSize, MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&from), &from_len);
-    const size_t len = n > 0 ? portal::dns_reply(buf, n, ip, wifi::kHostName) : 0;
+    const size_t len = n > 0 ? portal::dns_reply(buf, n, ip, wifi::own_name(), wifi::kHostName) : 0;
     if (len) {
         sendto(sock, buf, len, MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&from), from_len);
     }
@@ -263,13 +212,21 @@ void task(void *)
         sockaddr_in from = {};
         socklen_t from_len = sizeof from;
         const int n = recvfrom(sock, buf, sizeof buf, MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&from), &from_len);
-        if (n <= 0 || !is_for_us(buf, n)) {
+        if (n <= 0) {
+            continue;
+        }
+        // On the network of a main board there may be more boards like this one, so there it has
+        // only the name that no other one has
+        const char *const names[] = {wifi::own_name(), wifi::kHostName};
+        const int asked = portal::asked_for(buf, n, names, 2);
+        if (asked < 0) {
             continue;
         }
         // Only answer someone on the same network, with this board's address on it
         for (const wifi::Address &a : {home, hotspot}) {
-            if (a.ip && (from.sin_addr.s_addr & a.mask) == (a.ip & a.mask)) {
-                answer(sock, buf, from, a.ip);
+            if (a.ip && (asked == 0 || a.ip != wifi::band_address()) &&
+                (from.sin_addr.s_addr & a.mask) == (a.ip & a.mask)) {
+                answer(sock, buf, from, a.ip, names[asked]);
                 break;
             }
         }
@@ -280,9 +237,6 @@ void task(void *)
 
 void start()
 {
-    add_label(wifi::kHostName);
-    add_label("local");
-    g_name[g_name_len++] = 0;
     xTaskCreatePinnedToCore(task, "name", 3584, nullptr, kPrioHouse, nullptr, kCoreWeb);
 }
 

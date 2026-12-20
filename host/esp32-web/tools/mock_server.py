@@ -226,7 +226,8 @@ def make_tune(i, row):
 # Keyboards that can be plugged in: name, vendor, product. The first two share their numbers.
 KEYBOARDS = [None, ("Mini Keys 25", 0x1234, 0x0001), ("Mini Keys 49", 0x1234, 0x0001), ("Pocket Pads 16", 0x4321, 0x0042)]
 RANGES = dict(volume=(0, 255), chip=(0, 2), curve=(0, 19), digiboost=(0, 1), mute=(0, 7), songlength=(5, 3600),
-              autonext=(0, 1), shuffle=(0, 1), repeat=(0, 2), midichannel=(0, 16), transpose=(-36, 36), light=(0, 100), band=(0, 1))
+              autonext=(0, 1), shuffle=(0, 1), repeat=(0, 2), midichannel=(0, 16), transpose=(-36, 36), light=(0, 100), band=(0, 1),
+              silent=(0, 1))
 SETUP_ERROR = "That setup does not work"
 
 
@@ -251,7 +252,7 @@ class Board:
         self.next_preset = 1001
         self.presets_serial = 1
         self.settings = dict(volume=180, chip=0, curve=0, digiboost=0, mute=0, songlength=180,
-                             autonext=1, shuffle=0, repeat=1, midichannel=0, transpose=0, light=25, band=0)
+                             autonext=1, shuffle=0, repeat=1, midichannel=0, transpose=0, light=25, band=0, silent=0)
         self.setup = dict(mode=args.setup, voices=3, split=[48, 72], channels=[1, 2, 3],
                           transpose=[0, 0, 0], on=[1, 1, 1])
         start = {"single": [9, 0, 0], "split": [16, 0, 21], "channels": [2, 9, 21]}[args.setup]
@@ -261,6 +262,7 @@ class Board:
         self.tune = None
         self.demo = False
         self.song = 1
+        self.mutes = {}  # by tune and song, as in main/mutes.cpp
         self.started = 0.0
         self.paused_at = 0.0
         self.notice = ""
@@ -296,7 +298,7 @@ class Board:
                          dict(name="Neighbour 2.4", signal=-81, secure=True)]
         self.scanned = not args.first_start
         self.band = dict(state="off", network="", id="", name="", place=0, removed=False,
-                         plays=dict(keyboard=False, page=False, band=False), found=[])
+                         plays=dict(keyboard=False, page=False, band=False), keyboard="", found=[])
         self.home = dict(self.wifi)
         self.notes = {}
         if self.tunes:
@@ -326,6 +328,7 @@ class Board:
         # Loading takes a moment, and a newer request ends it
         self.loads += 1
         self.state = "loading"
+        self.settings["mute"] = self.mutes.get((tune_id, self.song), 0)
         threading.Timer(0.15, self.loaded, [self.loads]).start()
 
     def loaded(self, number):
@@ -426,6 +429,7 @@ class Board:
             self.step(-1)
         elif what == "demo":
             self.tune, self.demo, self.notice = None, True, ""
+            self.settings["mute"] = 0
             self.song, self.state, self.started = 1, "playing", time.time()
 
     # Sounds
@@ -801,7 +805,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlparse(self.path)
-        if self.headers.get("Host", "").split(":")[0] not in ("localhost", "127.0.0.1", "192.168.4.1", "quantumsid.local"):
+        if self.headers.get("Host", "").split(":")[0] not in ("localhost", "127.0.0.1", "192.168.4.1", "quantumsid.local", "quantumsid-ab12.local"):
             if board.wifi["hotspot"]:
                 return self.reply(200, self.portal_page(), TYPES[".html"])
             return self.reply(403, dict(error="Open this board by its address or as quantumsid.local"))
@@ -990,6 +994,8 @@ class Handler(BaseHTTPRequestHandler):
                         problem = "That setting does not take this value"
                         break
                     board.settings[key] = v
+                    if key == "mute" and board.tune:
+                        board.mutes[(board.tune["id"], board.song)] = v
             elif url.path == "/api/sound":
                 problem = board.sound_action(body)
                 board.tell(board.state_json(), board.sound_json())
@@ -1012,7 +1018,7 @@ class Handler(BaseHTTPRequestHandler):
         if body["do"] == "look":
             board.wifi["scanning"] = True
         elif body["do"] == "forget":
-            board.band.update(state="off", network="", id="", name="", place=0)
+            board.band.update(state="off", network="", id="", name="", place=0, keyboard="")
             board.wifi.update(board.home, resting=False)
         elif body["do"] == "choose" and re.fullmatch("QuantumBand-[0-9A-F]{4}", str(body.get("name"))) and re.fullmatch("[0-9A-F]{12}", str(body.get("id"))):
             board.band.update(state="looking", network=body["name"], id=body["id"], place=0)
@@ -1030,8 +1036,8 @@ class Handler(BaseHTTPRequestHandler):
                 elif board.band["state"] != "off" and step == 1:
                     board.band.update(state="waiting", name="Rehearsal room")
                 elif board.band["state"] != "off":
-                    board.band.update(state="in", place=1, plays=dict(keyboard=False, page=False, band=True))
-                    board.wifi.update(hotspot=False, address="192.168.4.3")
+                    board.band.update(state="in", place=1, keyboard="Stage 61", plays=dict(keyboard=False, page=False, band=True))
+                    board.wifi.update(hotspot=False, address="192.168.4.3", host="quantumsid-ab12")
                 board.tell(board.state_json())
 
         for step in (1, 2) if body["do"] == "choose" else (1,) if body["do"] == "look" else ():

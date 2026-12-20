@@ -47,6 +47,7 @@ const Def kDefs[kSettingCount] = {
     {"transpose", -36, 36, 0, false, 0},
     {"light", 0, 100, light::kStartPercent, true, 0},
     {"band", 0, 1, 0, true, 0},
+    {"silent", 0, 1, 0, false, 0},
 };
 
 std::atomic<int16_t> g_value[kSettingCount];
@@ -102,8 +103,9 @@ bool set(Set id, int value)
         g_changed_at = esp_timer_get_time();
         g_unsaved |= 1u << i;
     }
-    if (kDefs[i].config_id) {
-        g_unsent |= 1u << kDefs[i].config_id;
+    const uint8_t config = id == Set::Silent ? kDefs[static_cast<int>(Set::Volume)].config_id : kDefs[i].config_id;
+    if (config) {
+        g_unsent |= 1u << config;
         app::wake_sound();
     }
     app::changed();
@@ -162,6 +164,9 @@ void put_back_module_change(uint8_t config_id) { g_unsent |= 1u << config_id; }
 uint16_t module_value(uint8_t config_id)
 {
     for (int i = 0; i < kSettingCount; i++) {
+        if (i == static_cast<int>(Set::Volume) && config_id == kDefs[i].config_id && get(Set::Silent)) {
+            return 0;
+        }
         if (kDefs[i].config_id == config_id) {
             const int lift = i == static_cast<int>(Set::Volume) ? g_volume_lift.load() : 0;
             return static_cast<uint16_t>(std::clamp<int>(g_value[i] + lift, kDefs[i].min, kDefs[i].max));
@@ -182,7 +187,7 @@ void mark_all_for_module()
 {
     uint32_t mask = 0;
     for (const Def &d : kDefs) {
-        const bool leave = &d == &kDefs[static_cast<int>(Set::Volume)] && !g_volume_chosen;
+        const bool leave = &d == &kDefs[static_cast<int>(Set::Volume)] && !g_volume_chosen && !get(Set::Silent);
         if (d.config_id && !leave) {
             mask |= 1u << d.config_id;
         }

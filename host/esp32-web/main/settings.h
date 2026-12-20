@@ -27,6 +27,7 @@ enum class Set : uint8_t {
     Transpose,   // semitones, USB keyboard only
     Light,       // brightness of the light on this board in percent, 0 is off
     Band,        // 0 Solo, 1 a unit of the main board that was chosen
+    Silent,      // 1: nothing is heard, whatever the volume is. Not kept over a restart
     Count
 };
 
