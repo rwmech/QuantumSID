@@ -1,10 +1,10 @@
 # QuantumSID firmware
 
-The RP2350 image: SID engine, .sid player, I2S output, UART link to the ESP32, USB serial console and status LED.
+The RP2350 image of the SID: SID engine, .sid player, I2S output, UART link to the ESP32, USB serial console and status LED. No other board of the band has an RP2350.
 
 Copyright (C) 2026 Robert Mech. Licensed GPL-3.0-or-later, see `../LICENSE`.
 
-Status: builds with the real sound engine from `engine/`. First run on a board on 2026-12-19: the test tone and the demo tune were heard. What was measured, and what is still untested, is under "Measured on a board".
+Status: in use on a board since 2026-12-19. It plays the demo tune, .sid files and a MIDI keyboard. What was measured, and what is still untested, is under "Measured on a board".
 
 ## Build
 
@@ -118,6 +118,12 @@ Later the same day, with the image of commit acdf190 and an ESP32-S3 with that o
 
 - The 8 poly synths with chords of 3 notes: 27 to 31% on average, 36% at worst, on the 8580 and the 6581, no underruns.
 - Tunes sent by the host play.
+
+With the image of commit 81975e3, at volume 0 through the web requests:
+
+- 22 of 24 real tunes play, each for 7 s: 76% at most, worst block 79%, no underruns. The other two are RSID files, which are tried but not promised.
+- Chip temperature 36 degrees.
+- With the band firmware on the ESP32 (2026-12-20): 31% with a tune, no underrun.
 
 Not tested yet: the filter sweeps by ear, the crash handling, the load of Reed Organ, and the demo timed over a full minute.
 

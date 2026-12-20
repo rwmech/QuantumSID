@@ -11,6 +11,8 @@
 
 #include <string.h>
 
+#include <algorithm>
+
 #include "band_protocol.h"
 
 namespace knobs {
@@ -19,7 +21,7 @@ namespace {
 struct TargetInfo {
     const char *name;  // in requests
     bool press;
-    bool place;
+    bool unit;
 };
 constexpr TargetInfo kTargets[] = {
     {"unit", true, true},   {"nextunit", true, false}, {"previousunit", true, false}, {"setting", false, true},
@@ -44,7 +46,7 @@ mapping::Map as_map(const Knob &k, int low, int high)
 }  // namespace
 
 const char *name_of(Target t) { return t < Target::Count ? info(t).name : ""; }
-bool has_place(Target t) { return info(t).place; }
+bool has_unit(Target t) { return info(t).unit; }
 bool is_press(Target t) { return info(t).press; }
 
 bool from_name(const char *name, Target &t)
@@ -64,22 +66,47 @@ void set_defaults(Knob &k)
     k.high = k.target == Target::Tempo ? 180 : k.target == Target::Setting ? kFull : 0;
 }
 
+int from_before(const KnobBefore *in, int count, const uint8_t (*id)[6], int places, Knob *out)
+{
+    int n = 0;
+    for (int i = 0; i < count; i++) {
+        const KnobBefore &b = in[i];
+        Knob k = {};
+        k.source = b.source;
+        k.number = b.number;
+        k.channel = b.channel;
+        k.target = b.target;
+        if (b.place >= 1 && b.place <= places) {
+            memcpy(k.unit, id[b.place - 1], sizeof k.unit);
+        }
+        k.mode = b.mode;
+        k.flags = b.flags;
+        k.low = b.low;
+        k.high = b.high;
+        k.setting = b.setting;
+        memcpy(k.name, b.name, sizeof k.name);
+        if (clean(k)) {  // not if there is no such unit any more
+            out[n++] = k;
+        }
+    }
+    return n;
+}
+
 bool clean(Knob &k)
 {
     if ((k.source != Source::Controller && k.source != Source::Key) || k.target >= Target::Count ||
         k.mode >= Mode::Count || k.number > 127 || k.channel > 16) {
         return false;
     }
-    if (has_place(k.target) ? k.place < 1 || k.place > band::kMaxUnits : false) {
+    if (!has_unit(k.target)) {
+        memset(k.unit, 0, sizeof k.unit);
+    } else if (std::all_of(k.unit, k.unit + sizeof k.unit, [](uint8_t b) { return b == 0; })) {
         return false;
     }
     if (k.target == Target::Setting && k.setting == 0) {
         return false;
     }
-    k.place = has_place(k.target) ? k.place : 0;
     k.flags &= kReversed | kJump;
-    k.reserved = 0;
-    k.reserved2 = 0;
     k.name[kNameLen - 1] = 0;
     memset(k.name + strlen(k.name), 0, kNameLen - strlen(k.name));
     if (k.target != Target::Setting) {
@@ -104,7 +131,7 @@ bool clean(Knob &k)
 
 bool same_target(const Knob &a, const Knob &b)
 {
-    return a.target == b.target && a.place == b.place && a.setting == b.setting;
+    return a.target == b.target && memcmp(a.unit, b.unit, sizeof a.unit) == 0 && a.setting == b.setting;
 }
 
 bool same_source(const Knob &a, const Knob &b)
@@ -146,7 +173,7 @@ Added Knobs::add(const Knob &k, bool learned, int *where)
     }
     for (int i = count_ - 1; i >= 0; i--) {
         if (same_target(slot_[i].knob, fit) && (learned || same_source(slot_[i].knob, fit))) {
-            remove(i);
+            drop(i);
         }
     }
     slot_[count_] = Slot();
@@ -158,7 +185,7 @@ Added Knobs::add(const Knob &k, bool learned, int *where)
     return Added::Ok;
 }
 
-Added Knobs::replace(int i, const Knob &k)
+Added Knobs::replace(int i, const Knob &k, Out &out)
 {
     Knob fit = k;
     if (i < 0 || i >= count_ || !clean(fit)) {
@@ -177,25 +204,34 @@ Added Knobs::replace(int i, const Knob &k)
         return Added::TooMany;
     }
     const bool down = slot_[i].down;
+    if (fit.mode != Mode::Hold || !same_target(slot_[i].knob, fit) || !same_source(slot_[i].knob, fit)) {
+        let_go(slot_[i], out);
+    }
     slot_[i] = Slot();
     slot_[i].knob = fit;
     slot_[i].down = down;
     return Added::Ok;
 }
 
-bool Knobs::remove(int i)
+bool Knobs::remove(int i, Out &out)
 {
     if (i < 0 || i >= count_) {
         return false;
     }
+    let_go(slot_[i], out);
+    drop(i);
+    return true;
+}
+
+void Knobs::drop(int i)
+{
     for (int n = i; n + 1 < count_; n++) {
         slot_[n] = slot_[n + 1];
     }
     count_--;
-    return true;
 }
 
-void Knobs::only(int i)
+void Knobs::only(int i, Out &out)
 {
     if (i < 0 || i >= count_) {
         return;
@@ -203,22 +239,27 @@ void Knobs::only(int i)
     const Knob stays = slot_[i].knob;
     for (int n = count_ - 1; n >= 0; n--) {
         if (same_source(slot_[n].knob, stays) && !same_target(slot_[n].knob, stays)) {
-            remove(n);
+            remove(n, out);
         }
     }
 }
 
 // Messages --------------------------------------------------------------------------
 
+// As if it was let go, or a setting would stay as pressed
+void Knobs::let_go(Slot &s, Out &out)
+{
+    if (s.down && s.knob.mode == Mode::Hold) {
+        run(s, 0, out);
+    }
+    s.down = false;
+}
+
 void Knobs::released(Out &out)
 {
     candidate_ = -1;
     for (int i = 0; i < count_; i++) {
-        Slot &s = slot_[i];
-        if (s.down && s.knob.mode == Mode::Hold) {
-            run(s, 0, out);  // as if it was let go, or a setting would stay as pressed
-        }
-        s.down = false;
+        let_go(slot_[i], out);
     }
 }
 
@@ -239,12 +280,12 @@ void Knobs::run(Slot &slot, int pos, Out &out, bool quiet)
     bool jump = false;
     if (k.target == Target::Setting) {
         Out::Setting s;
-        if (!out.about(k.place, k.setting, s)) {
+        if (!out.about(k.unit, k.setting, s)) {
             return;
         }
         if (s.kind == band::SETTING_PRESS) {
             if (pressed && !quiet) {
-                out.set(k.place, k.setting, 1);
+                out.set(k.unit, k.setting, 1);
             }
             return;
         }
@@ -266,7 +307,7 @@ void Knobs::run(Slot &slot, int pos, Out &out, bool quiet)
         return;
     }
     if (k.target == Target::Setting) {
-        out.set(k.place, k.setting, static_cast<uint16_t>(value));
+        out.set(k.unit, k.setting, static_cast<uint16_t>(value));
     } else {
         out.set_tempo(value);
     }
@@ -345,6 +386,11 @@ bool Knobs::hear(Source s, uint8_t number, uint8_t channel, int pos, Out &out)
     learning_ = false;
     candidate_ = -1;
     learned_index_ = -1;
+    for (int i = 0; i < count_; i++) {
+        if (same_target(slot_[i].knob, k)) {
+            let_go(slot_[i], out);  // the new one takes its place
+        }
+    }
     learned_result_ = add(k, true, &learned_index_);
     learned_++;
     if (learned_result_ == Added::Ok) {

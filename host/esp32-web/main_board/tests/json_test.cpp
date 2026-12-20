@@ -57,7 +57,7 @@ struct Page {
     }
 };
 
-const char *kCutoff = R"({"do":"learn","target":"setting","part":1,"sound":16,"name":"Cutoff"})";
+const char *kCutoff = R"({"do":"learn","target":"setting","unit":"A0B0C0000001","sound":16,"name":"Cutoff"})";
 
 }  // namespace
 
@@ -86,7 +86,11 @@ TEST(the_page_hears_all_about_a_unit)
     CHECK(cJSON_IsFalse(at(band, "full")));
     const cJSON *u = unit_of(p, 0);
     CHECK(text(u, "id") == "A0B0C0000001");
-    CHECK(text(u, "name") == "Unit 1");
+    CHECK(text(u, "name") == "SID");
+    CHECK(text(u, "mark") == "0001");
+    CHECK(text(u, "is") == "here");
+    CHECK(cJSON_IsTrue(at(u, "always")));
+    CHECK(text(unit_of(p, 1), "name") == "SID 2");
     CHECK(text(u, "kind") == "sid");
     CHECK(text(u, "version") == "0.2.0");
     CHECK(text(u, "address") == "192.168.4.1");
@@ -121,6 +125,33 @@ TEST(an_address_elsewhere_is_not_a_link)
     CHECK(text(unit_of(none, 1), "address") == "");
 }
 
+// Anybody can say HELLO with any address, and this board then asks there
+TEST(only_a_unit_on_the_hotspot_is_asked_for_its_tunes)
+{
+    const auto ip = [](int a, int b, int c, int d) { return static_cast<uint32_t>(a | b << 8 | c << 16 | static_cast<uint32_t>(d) << 24); };
+    const uint32_t hotspot = ip(192, 168, 4, 1), mask = ip(255, 255, 255, 0);
+    CHECK(band_json::on_hotspot(ip(192, 168, 4, 2), hotspot, mask));
+    CHECK(band_json::on_hotspot(ip(192, 168, 4, 254), hotspot, mask));
+    for (const uint32_t no : {ip(0, 0, 0, 0), hotspot, ip(192, 168, 4, 0), ip(192, 168, 4, 255), ip(192, 168, 5, 2), ip(10, 0, 0, 1)}) {
+        CHECK(!band_json::on_hotspot(no, hotspot, mask));
+    }
+    CHECK(!band_json::on_hotspot(ip(192, 168, 4, 2), 0, mask));
+    CHECK(!band_json::on_hotspot(ip(192, 168, 4, 2), hotspot, 0));
+
+    fake::Band b(2);
+    b.gather();
+    const auto asked = [&](int place, const char *id) { return band_json::address_of(*b.main, place, id, hotspot, mask); };
+    CHECK_EQ(asked(2, "A0B0C0000002"), ip(192, 168, 4, 2));
+    CHECK_EQ(asked(1, "A0B0C0000001"), 0u);  // says it has the address of this board
+    CHECK_EQ(asked(2, "A0B0C0000001"), 0u);
+    CHECK_EQ(asked(2, ""), 0u);
+    CHECK_EQ(asked(3, "A0B0C0000002"), 0u);
+    CHECK_EQ(asked(255, "A0B0C0000002"), 0u);
+    b.units[1]->on = false;
+    b.pass(6000);
+    CHECK_EQ(asked(2, "A0B0C0000002"), 0u);
+}
+
 TEST(names_from_outside_cannot_break_the_text)
 {
     fake::Band b(2);
@@ -135,9 +166,12 @@ TEST(names_from_outside_cannot_break_the_text)
     }
     const cJSON *list = at(f.at("band"), "found");
     CHECK_EQ(cJSON_GetArraySize(list), 2);
-    CHECK(text(cJSON_GetArrayItem(list, 0), "name") == "\"\\");
-    CHECK(text(cJSON_GetArrayItem(list, 1), "name") == "Unit without a name");
+    CHECK(text(cJSON_GetArrayItem(list, 0), "mark") == "0001");  // never what it says itself
     b.gather();
+    CHECK(b.main->rename(1, "\xff\"Bass") == Conductor::Result::Ok);  // a browser sends no such thing, others do
+    const std::string renamed = band_text(b);
+    CHECK(Parsed(renamed).json != nullptr);
+    CHECK(renamed.find('\xff') == std::string::npos && renamed.find("Bass") != std::string::npos);
     int count;
     uint32_t number_of_list;
     uint8_t id[6];
@@ -160,6 +194,66 @@ TEST(names_from_outside_cannot_break_the_text)
     CHECK(named);
 }
 
+// The four characters of its own network, as it is seen in a list of networks
+TEST(two_of_a_kind_are_told_apart)
+{
+    fake::Band b(3);
+    b.units[0]->name = "QuantumSID-1A2B";
+    b.units[1]->name = "QuantumSID-1a\"2";
+    b.units[2]->name = "-FFFF";
+    for (auto &u : b.units) {
+        u->solo = true;
+    }
+    b.pass(3500);
+    const Parsed p(band_text(b));
+    const cJSON *list = at(p.at("band"), "found");
+    CHECK_EQ(cJSON_GetArraySize(list), 3);
+    CHECK(text(cJSON_GetArrayItem(list, 0), "mark") == "1A2B");
+    CHECK(text(cJSON_GetArrayItem(list, 1), "mark") == "0002");
+    CHECK(text(cJSON_GetArrayItem(list, 2), "mark") == "0003");
+    CHECK(cJSON_IsTrue(at(cJSON_GetArrayItem(list, 0), "free")));
+    CHECK(text(cJSON_GetArrayItem(list, 0), "name") == "");
+}
+
+TEST(the_page_adds_names_and_removes)
+{
+    fake::Band b(1);
+    b.units[0]->solo = true;
+    Page page{b, {}};
+    b.pass(1000);
+    const int calls = b.units[0]->calls;
+    CHECK(page.band(R"({"do":"scan"})") == nullptr);
+    b.pass(100);
+    CHECK(b.units[0]->calls > calls);
+    CHECK(page.band(R"({"do":"add","id":"A0B0C0000001"})") == nullptr);
+    CHECK(text(unit_of(Parsed(band_text(b)), 0), "is") == "joining");
+    b.pass(3500);
+    CHECK(page.band(R"({"do":"rename","place":1,"id":"A0B0C0000001","name":" <b>\u0001L\u00e9ad\ud83c\udfb8\ud83c\udfb8\ud83c\udfb8\ud83c\udfb8\ud83c\udfb8 "})") == nullptr);
+    CHECK(text(unit_of(Parsed(band_text(b)), 0), "name") == "<b>L\xc3\xa9" "ad\xf0\x9f\x8e\xb8\xf0\x9f\x8e\xb8\xf0\x9f\x8e\xb8");  // cut between two characters
+    CHECK(strncmp(b.view().unit[0].called, "<b>L", 4) == 0);  // what is stored is clean too
+    CHECK(page.band(R"({"do":"rename","place":1,"id":"A0B0C0000001"})") != nullptr);
+    CHECK(page.band(R"({"do":"rename","place":1,"id":"A0B0C0000001","name":7})") != nullptr);
+    CHECK(page.band(R"({"do":"rename","place":1,"id":"A0B0C0000002","name":"x"})") != nullptr);
+    CHECK(page.band(R"({"do":"always","place":1,"id":"A0B0C0000001"})") != nullptr);
+    CHECK(page.band(R"({"do":"always","place":1,"id":"A0B0C0000001","on":0})") != nullptr);
+    CHECK(cJSON_IsTrue(at(unit_of(Parsed(band_text(b)), 0), "always")));
+    CHECK(page.band(R"({"do":"always","place":1,"id":"A0B0C0000001","on":false})") == nullptr);
+    CHECK(cJSON_IsFalse(at(unit_of(Parsed(band_text(b)), 0), "always")));
+    b.pass(100);
+    b.units[0]->alone();
+    b.pass(7000);
+    const Parsed p(band_text(b));
+    CHECK_EQ(cJSON_GetArraySize(at(p.at("band"), "units")), 0);
+    CHECK(text(cJSON_GetArrayItem(at(p.at("band"), "known"), 0), "id") == "A0B0C0000001");
+    CHECK(text(cJSON_GetArrayItem(at(p.at("band"), "found"), 0), "name").substr(0, 4) == "<b>L");
+    CHECK(page.band(R"({"do":"add","id":"A0B0C0000001"})") == nullptr);
+    b.pass(3500);
+    CHECK(page.band(R"({"do":"remove","place":1,"id":"A0B0C0000001"})") == nullptr);
+    b.pass(3500);
+    CHECK(b.units[0]->solo);
+    CHECK(page.band(R"({"do":"remove","place":1,"id":"A0B0C0000001"})") != nullptr);
+}
+
 TEST(the_page_runs_the_band)
 {
     fake::Band b(2);
@@ -179,10 +273,11 @@ TEST(the_page_runs_the_band)
     b.pass(50);
     CHECK_EQ(b.units[0]->value(16), 7);
     CHECK(page.band(R"({"do":"tune","place":2,"id":"A0B0C0000001","what":"toggle"})") == nullptr);
+    CHECK(page.band(R"({"do":"tune","place":2,"id":"A0B0C0000001","what":"play","tune":4294967295,"song":2})") == nullptr);
     b.pass(50);
     CHECK_EQ(b.units[0]->orders.size(), size_t{1});
     CHECK(page.band(R"({"do":"panic"})") == nullptr);
-    CHECK(page.band(R"({"do":"forget","place":2,"id":"A0B0C0000001"})") == nullptr);
+    CHECK(page.band(R"({"do":"remove","place":2,"id":"A0B0C0000001"})") == nullptr);
     CHECK(page.band(R"({"do":"choose","place":2})") != nullptr);
 }
 
@@ -192,21 +287,22 @@ TEST(a_change_for_a_unit_that_has_gone_does_not_reach_another)
     fake::Band b(2);
     b.gather();
     Page page{b, {}};
-    CHECK(b.main->forget(1, b.now) == Conductor::Result::Ok);
-    CHECK(b.main->forget(2, b.now) == Conductor::Result::Ok);
-    b.units[1]->asks_again = true;
-    b.pass(1500);
+    CHECK(b.main->remove(1, b.now) == Conductor::Result::Ok);
+    CHECK(b.main->remove(2, b.now) == Conductor::Result::Ok);
+    b.pass(3500);
     CHECK(b.main->add(b.units[1]->id, b.now) == Conductor::Result::Ok);
-    b.pass(500);
+    b.pass(3500);
     CHECK_EQ(b.units[1]->place, 1);
     CHECK(page.band(R"({"do":"set","place":1,"id":"A0B0C0000001","number":16,"value":7})") != nullptr);
     CHECK(page.band(R"({"do":"tune","place":1,"id":"A0B0C0000001","what":"toggle"})") != nullptr);
-    CHECK(page.band(R"({"do":"forget","place":1,"id":"A0B0C0000001"})") != nullptr);
+    CHECK(page.band(R"({"do":"remove","place":1,"id":"A0B0C0000001"})") != nullptr);
     CHECK(page.band(R"({"do":"set","place":1,"number":16,"value":7})") != nullptr);
     CHECK(page.band(R"({"do":"set","place":2,"id":"A0B0C0000002","number":16,"value":7})") != nullptr);
     b.pass(100);
     CHECK_EQ(b.units[1]->value(16), 900);
     CHECK_EQ(b.units[1]->orders.size(), size_t{0});
+    CHECK(page.knobs(kCutoff) != nullptr);  // from a page that still shows the one before
+    CHECK(!b.main->knobs().learning());
     CHECK(page.band(R"({"do":"set","place":1,"id":"A0B0C0000002","number":16,"value":7})") == nullptr);
     b.pass(100);
     CHECK_EQ(b.units[1]->value(16), 7);
@@ -235,6 +331,14 @@ TEST(nonsense_from_the_page_is_refused)
         R"({"do":"set","place":1,"id":"A0B0C0000001","number":65552,"value":1})",
         R"({"do":"set","place":1,"id":"A0B0C0000001","number":16,"value":1e300})",
         R"({"do":"tune","place":1,"id":"A0B0C0000001","what":"play"})",
+        R"({"do":"tune","place":1,"id":"A0B0C0000001","what":"play","tune":1})",
+        R"({"do":"tune","place":1,"id":"A0B0C0000001","what":"play","tune":0,"song":0})",
+        R"({"do":"tune","place":1,"id":"A0B0C0000001","what":"play","tune":-1,"song":0})",
+        R"({"do":"tune","place":1,"id":"A0B0C0000001","what":"play","tune":1.5,"song":0})",
+        R"({"do":"tune","place":1,"id":"A0B0C0000001","what":"play","tune":4294967296,"song":0})",
+        R"({"do":"tune","place":1,"id":"A0B0C0000001","what":"play","tune":1e300,"song":0})",
+        R"({"do":"tune","place":1,"id":"A0B0C0000001","what":"play","tune":"1","song":0})",
+        R"({"do":"tune","place":1,"id":"A0B0C0000001","what":"play","tune":1,"song":256})",
         R"({"do":"launch","place":1})",
     };
     for (const char *s : kBand) {
@@ -253,10 +357,12 @@ TEST(nonsense_from_the_page_is_refused)
     }
     static const char *const kLearn[] = {
         R"({"do":"learn"})",
-        R"({"do":"learn","target":"setting","part":1})",
+        R"({"do":"learn","target":"setting","unit":"A0B0C0000001"})",
         R"({"do":"learn","target":"unit"})",
-        R"({"do":"learn","target":"unit","part":9})",
-        R"({"do":"learn","target":"setting","part":1,"sound":0})",
+        R"({"do":"learn","target":"unit","unit":1})",
+        R"({"do":"learn","target":"unit","unit":"000000000000"})",
+        R"({"do":"learn","target":"unit","unit":"A0B0C0000009"})",
+        R"({"do":"learn","target":"setting","unit":"A0B0C0000001","sound":0})",
     };
     for (const char *s : kLearn) {
         CHECK(page.knobs(s) != nullptr);
@@ -316,7 +422,7 @@ TEST(a_knob_is_learned_changed_and_removed)
     const Parsed list(j.text());
     const cJSON *m = cJSON_GetArrayItem(list.at("maps"), 0);
     CHECK(text(m, "source") == "controller" && number(m, "number") == 21 && number(m, "channel") == 3);
-    CHECK(text(m, "target") == "setting" && number(m, "part") == 1 && number(m, "sound") == 16);
+    CHECK(text(m, "target") == "setting" && text(m, "unit") == "A0B0C0000001" && number(m, "sound") == 16);
     CHECK(text(m, "mode") == "knob" && number(m, "low") == 0 && number(m, "high") == knobs::kFull);
     // The page sends back what it got, with one thing changed
     char *same = cJSON_PrintUnformatted(m);
@@ -331,6 +437,34 @@ TEST(a_knob_is_learned_changed_and_removed)
     CHECK_EQ(b.main->knobs().count(), 1);
     CHECK(page.edit("remove", "\"index\":0") == nullptr);
     CHECK_EQ(b.main->knobs().count(), 0);
+}
+
+TEST(removing_the_knob_of_a_held_pad_puts_its_setting_back)
+{
+    fake::Band b(1);
+    b.gather();
+    Page page{b, {}};
+    knobs::Knob k = {};
+    k.source = knobs::Source::Key;
+    k.number = 36;
+    k.target = knobs::Target::Setting;
+    memcpy(k.unit, b.units[0]->id, sizeof k.unit);
+    k.setting = 2;
+    k.mode = knobs::Mode::Hold;
+    k.high = knobs::kFull;
+    for (const char *what : {"remove", "edit"}) {
+        CHECK(b.main->knobs().add(k, true) == knobs::Added::Ok);
+        b.play(0x90, 36, 100);
+        b.pass(20);
+        CHECK_EQ(b.units[0]->value(2), 1);
+        const std::string map = R"(,"map":{"source":"key","number":36,"channel":1,"target":"run","mode":"toggle","low":0,"high":0})";
+        CHECK(page.edit(what, "\"index\":0" + map) == nullptr);
+        b.pass(20);
+        CHECK_EQ(b.units[0]->value(2), 0);
+        b.play(0x80, 36, 0);
+        b.pass(20);
+        CHECK_EQ(b.units[0]->value(2), 0);
+    }
 }
 
 TEST(learning_ends_with_the_page_that_asked)

@@ -52,6 +52,7 @@ bool reachable();  // the hotspot is up, or the home network has given an addres
 
 void scan();  // starts a scan, results appear in to_json()
 bool join(const std::string &ssid, const std::string &password);
+bool again();  // tries the stored network now, false without one or in a band
 void forget();
 
 // Passwords are never part of this
