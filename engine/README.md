@@ -23,10 +23,10 @@ Build every `.cpp` here, every `.cpp` in `common/` and every `.cc` in `third_par
 
 ## Size
 
-Cortex-M33, GCC 14.2, `-O2`, with `common/` and reSID:
+Cortex-M33, GCC 14.2, `-O2`, with `common/` and reSID. Every file compiled on its own and added up with `arm-none-eabi-size` (2026-12-19), so code that a linker would drop is counted:
 
-- Flash: 184,341 bytes.
-- Static RAM: 170,715 bytes. No heap.
+- Flash: 185,350 bytes.
+- Static RAM: 170,728 bytes. No heap.
 
 - The big flash items are the 6581 filter curves (80 KB), the waveform tables (32 KB) and the 6502 (21 KB).
 - The big RAM items are the C64's memory (64 KB), the tune file (64 KB), the filter tables (24 KB) and 128 instruments (12.8 KB).

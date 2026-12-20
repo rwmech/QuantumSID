@@ -130,7 +130,7 @@ async function act(path, body) {
 
 const player = (what, more = {}) => act('/api/player', { do: what, ...more });
 const soundAction = (what, more = {}) => {
-  sendWaiting();  // a fader moved just before, or it would arrive after this and change the new sound
+  sendWaiting();  // a fader moved just before, or it would leave after this and change the new sound
   return act('/api/sound', { do: what, part, ...more });
 };
 
@@ -1158,6 +1158,13 @@ let soundShown = -1;
 const presetGroups = () => [...new Set(presets.map((p) => p.group))].sort((a, b) => (b === MINE) - (a === MINE));
 const notesOf = (p) => (p.mode ? '1 note, ' + (p.mode + 1) + ' voices' : '3 notes');
 
+// The one a part was loaded from, unless it holds another sound since: one from a file, or one
+// that was deleted from the list
+function loadedPreset(p) {
+  const preset = presetOf(p.preset);
+  return preset && preset.name === p.values.name ? preset : undefined;
+}
+
 const aboutSound = (p) => (p.saved ? null : SOUND_HELP[p.name]);
 
 // Which keys suit it, for a built-in sound
@@ -1265,7 +1272,7 @@ function openBrowser(open) {
   text($('browse'), open ? 'Close the list' : 'Browse sounds');
   if (open) {
     soundShown = -1;  // it could not be scrolled while it was hidden
-    showPreset(sound.parts[part].preset);
+    showPreset(loadedPreset(sound.parts[part])?.id ?? -1);
   }
 }
 
@@ -1298,9 +1305,9 @@ function showDemo() {
 
 function showPatch() {
   const p = sound.parts[part];
-  const preset = presetOf(p.preset);
-  showPreset(p.preset);
-  text($('sound-name'), preset ? preset.name : p.values.name);
+  const preset = loadedPreset(p);
+  showPreset(preset ? preset.id : -1);
+  text($('sound-name'), p.values.name);
   const about = preset && aboutSound(preset);
   $('sound-about').hidden = !about;
   text($('sound-about'), about ? about[0] + ' ' + bestKeys(preset) : '');
@@ -1335,11 +1342,10 @@ function showSound() {
   const hadFocus = tabs.contains(document.activeElement);
   tabs.replaceChildren(...(single ? [] : [0, 1, 2].map((i) => {
     const p = sound.parts[i];
-    const preset = presetOf(p.preset);
     const tab = el('button', {
       role: 'tab', 'aria-selected': String(i === part), 'aria-controls': 'editor', tabIndex: i === part ? 0 : -1,
       onclick: () => choosePart(i),
-    }, 'Part ' + (i + 1) + (setup.on[i] ? ', 1 note' : ', off'), el('small', {}, preset ? preset.name : p.values.name));
+    }, 'Part ' + (i + 1) + (setup.on[i] ? ', 1 note' : ', off'), el('small', {}, p.values.name));
     tab.style.setProperty('--c', 'var(--v' + (i + 1) + ')');
     return tab;
   })));
@@ -1376,7 +1382,7 @@ async function loadPreset(id) {
 
 async function savePreset(asNew) {
   const p = sound.parts[part];
-  const preset = presetOf(p.preset);
+  const preset = loadedPreset(p);
   if (!asNew && preset && preset.saved) {
     if (await soundAction('save', { preset: preset.id })) toast('Saved');
     return;

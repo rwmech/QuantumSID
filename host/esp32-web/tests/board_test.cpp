@@ -70,6 +70,7 @@ struct {
     int told[6];   // how often it was sent each of them, and the volume
     bool ringing;  // a note sounds, or fades after its end. That can take 30 seconds
     std::set<int> down;  // notes that have begun and not ended
+    int64_t fades_until;  // a sound off takes the module up to 80 ms
 } g_module[qsid::kPartCount];
 std::map<int, std::string> g_slot;  // what was written to its instrument slots
 bool g_module_there = true;
@@ -80,12 +81,15 @@ int g_tune_at_command = 0;  // a tune starts with this command from now
 struct Note {
     int64_t at;
     int slot, key, velocity;
+    int volume;
+    bool neutral;  // no wheel and no knob has its part away from rest
 };
 std::vector<Note> g_heard;  // what began, by the part that plays it
 int g_volume = 127;   // one for all parts
 int g_loudest = 127;  // since a test set it
 bool g_volume_told = false;
 int g_raised = 0;     // the highest it went up to while something rang, since then
+bool g_raised_early = false;  // it went up while something rang or still faded
 bool g_busy = false;  // the sound task does not get to run
 int g_lift = 0;       // added to the output volume
 
@@ -215,6 +219,7 @@ void panic()
         m.vibrato = m.pedal = m.bend = 0;
         m.brightness = m.resonance = 64;
         m.ringing = false;
+        m.fades_until = 0;
         m.down.clear();
     }
     g_volume = 127;  // silent, so this is not heard yet
@@ -249,11 +254,14 @@ void midi(uint8_t status, uint8_t d1, uint8_t d2, int64_t, Hurry)
         return;
     }
     const bool rings = std::any_of(std::begin(g_module), std::end(g_module), [](const decltype(g_module[0]) &m) { return m.ringing; });
+    const bool fades = std::any_of(std::begin(g_module), std::end(g_module),
+                                   [](const decltype(g_module[0]) &m) { return fake_time < m.fades_until; });
     for (auto &m : g_module) {
         if (m.part.channel && m.part.channel != (status & 15) + 1) {
             continue;
         }
         if ((status & 0xf0) == 0xb0 && d1 == 120) {  // also for a part that is off
+            m.fades_until = m.ringing ? fake_time + 80000 : m.fades_until;
             m.ringing = false;
             m.down.clear();
         }
@@ -264,7 +272,8 @@ void midi(uint8_t status, uint8_t d1, uint8_t d2, int64_t, Hurry)
             m.ringing = true;
             m.down.insert(d1);
             g_tune = false;
-            g_heard.push_back({fake_time / 1000, m.part.slot, d1, d2});
+            g_heard.push_back({fake_time / 1000, m.part.slot, d1, d2, g_volume,
+                               !m.bend && !m.vibrato && m.brightness == 64 && m.resonance == 64});
         } else if ((status & 0xf0) == 0x80) {
             m.down.erase(d1);
         } else if ((status & 0xf0) == 0xe0) {
@@ -275,6 +284,7 @@ void midi(uint8_t status, uint8_t d1, uint8_t d2, int64_t, Hurry)
             case 1: m.vibrato = d2; m.told[1]++; break;
             case 7:
                 g_raised = rings && d2 > g_volume ? std::max<int>(g_raised, d2) : g_raised;
+                g_raised_early = g_raised_early || ((rings || fades) && d2 > g_volume);
                 g_volume = d2;
                 g_volume_told = true;
                 g_loudest = std::max(g_loudest, g_volume);
@@ -640,6 +650,8 @@ TEST(a_demo_leaves_everything_as_it_was)
         CHECK(sound::set_field(0, "cutoff", 777));  // not saved
         key(0xb0, 1, 33);
         key(0xe0, 0, 80);
+        key(0xb0, 71, 100);
+        key(0xb0, 74, 20);
         sound::take_dirty();
         const uint32_t serial = sound::serial();
         const std::string before = everything();
@@ -651,6 +663,7 @@ TEST(a_demo_leaves_everything_as_it_was)
             CHECK(g_heard.size() >= 1 && notes_down() >= 1);
             for (const Note &n : g_heard) {  // in a slot of its own, with the sound that was asked for
                 CHECK_EQ(n.slot, qsid::kInstrumentSlots - sound::kOwnSlots);
+                CHECK(n.neutral);  // whatever the wheels and knobs of part 1 do
             }
             CHECK(memcmp(g_slot[qsid::kInstrumentSlots - sound::kOwnSlots].data(), &qsid::preset(id).instrument, qsid::kInstrumentSize) == 0);
             pass(12000);
@@ -713,6 +726,189 @@ TEST(a_demo_stops_at_once)
     sound::push_all();  // the module started again
     settle();
     stopped("the module");
+}
+
+// The next one waits for the end of its 150 ms, and goes with whatever ends the one that plays
+TEST(a_waiting_demo_is_stopped_too)
+{
+    const uint8_t on[3] = {0x90, 64, 101};
+    const std::string quiet = "{\"do\":\"quiet\"}";
+    for (const bool one_plays : {true, false}) {
+        for (const char *by : {"the button", "Stop all sound", "a tune", "a key", "a page", "a sound"}) {
+            fresh();
+            CHECK(on_sound(demo_of(0)));
+            pass(20);
+            if (!one_plays) {
+                CHECK(on_sound(quiet));
+            }
+            CHECK(on_sound(demo_of(30)));
+            CHECK_EQ(sound::playing_demo(), one_plays ? 0 : -1);
+            const std::string what = by;
+            g_heard.clear();
+            g_tune = false;
+            size_t expected = 0;
+            if (what == "the button") {
+                CHECK(on_sound(quiet));
+            } else if (what == "Stop all sound") {
+                midi::panic();
+            } else if (what == "a tune") {
+                sound::stop_demo();
+                g_tune = true;
+            } else if (what == "a sound") {
+                CHECK(on_sound("{\"do\":\"load\",\"part\":0,\"preset\":12}"));
+            } else {
+                midi::input(what == "a key" ? midi::kKeyboard : 1, on, 3, fake_time);
+                expected = 1;
+            }
+            settle();
+            pass(1000);
+            if (!CHECK(sound::playing_demo() == -1 && g_heard.size() == expected && notes_down() == expected) ||
+                !CHECK(what != "a tune" || g_tune)) {
+                printf("    by %s, %s\n", by, one_plays ? "while one plays" : "while none plays");
+            }
+            midi::release(midi::kKeyboard);
+            midi::release(1);
+            settle();
+        }
+    }
+    g_tune = false;
+}
+
+// The volume was down when the keyboard went. It comes back for a demo as it does for a key.
+TEST(a_demo_after_unplugging_is_heard)
+{
+    for (const char *setup : {"{\"do\":\"setup\",\"mode\":\"single\"}", "{\"do\":\"setup\",\"mode\":\"channels\",\"on\":[1,1,1]}",
+                              "{\"do\":\"setup\",\"mode\":\"channels\",\"on\":[0,0,0]}"}) {
+        fresh();
+        CHECK(on_sound("{\"do\":\"setup\",\"mode\":\"single\"}"));
+        key(0x90, 60, 100);
+        key(0xb0, 7, 0);
+        CHECK(on_sound(setup));
+        g_raised_early = false;
+        midi::release(midi::kKeyboard);
+        CHECK_EQ(g_volume, 0);
+        g_heard.clear();
+        CHECK(on_sound(demo_of(0)));
+        pass(400);
+        CHECK(!g_heard.empty());
+        for (const Note &n : g_heard) {
+            CHECK_EQ(n.volume, 127);
+        }
+        pass(12000);
+        CHECK_EQ(sound::playing_demo(), -1);
+        CHECK_EQ(g_volume, 127);
+        CHECK(!g_raised_early);
+    }
+    // Unplugged in the middle of one: it ends, and the next note brings the volume back
+    const uint8_t on[3] = {0x90, 64, 101};
+    for (const int ms : {0, 5, 50, 300}) {
+        fresh();
+        midi::panic();
+        key(0xb0, 7, 10);
+        CHECK(on_sound(demo_of(0)));
+        pass(500);
+        CHECK_EQ(g_volume, 10);
+        g_raised_early = false;
+        midi::release(midi::kKeyboard);
+        pass(ms);
+        g_heard.clear();
+        midi::input(1, on, 3, fake_time);
+        pass(300);
+        CHECK_EQ(sound::playing_demo(), -1);
+        CHECK_EQ(g_volume, 127);
+        if (CHECK_EQ(g_heard.size(), 1)) {
+            CHECK_EQ(g_heard[0].volume, 127);
+            CHECK_EQ(g_heard[0].slot, qsid::kInstrumentSlots - qsid::kPartCount);
+        }
+        CHECK(!g_raised_early);
+        midi::release(1);
+    }
+}
+
+// The same at random. While something rings or fades, only the slider makes it louder, and once
+// the keyboard is gone nothing is played at less than the normal volume.
+TEST(the_volume_works_during_a_demo)
+{
+    fresh();
+    midi::panic();
+    CHECK(on_sound(demo_of(0)));
+    pass(300);
+    key(0xb0, 7, 40);
+    CHECK_EQ(g_volume, 40);
+    key(0xb0, 7, 90);
+    CHECK_EQ(g_volume, 90);
+    g_raised = 0;
+    CHECK(on_sound("{\"do\":\"quiet\"}"));
+    CHECK_EQ(g_volume, 90);
+    CHECK_EQ(g_raised, 0);
+    key(0xb0, 7, 127);
+    midi::panic();
+}
+
+TEST(demos_keep_to_the_rule_of_the_volume)
+{
+    fresh();
+    midi::panic();
+    test::Random random{5};
+    const auto below = [&](int n) { return static_cast<int>(random.below(n)); };
+    bool gone = true;
+    int demos = 0, from_low = 0;
+    for (int i = 0; i < 60000; i++) {
+        const char *what = "";
+        g_raised_early = false;
+        g_heard.clear();
+        bool slider = false;
+        switch (below(12)) {
+        case 0: case 1: what = "slider"; key(0xb0, 7, below(3) ? below(128) : 0); gone = false; slider = true; break;
+        case 2: {
+            what = "unplugged";
+            const bool waits = sound::playing_demo() < 0;
+            midi::release(midi::kKeyboard);
+            settle();
+            gone = true;
+            if (waits) {
+                pass(100);  // a key this soon after it is another matter
+            }
+            break;
+        }
+        case 3: what = "a key"; key(below(2) ? 0x90 : 0x80, 60 + below(4), 90); gone = gone && true; break;
+        case 4: case 5: {
+            what = "a page";
+            const uint8_t m[3] = {static_cast<uint8_t>(below(3) ? 0x90 : 0x80), static_cast<uint8_t>(60 + below(6)), 90};
+            midi::input(1, m, 3, fake_time);
+            settle();
+            break;
+        }
+        case 6: case 7:
+            what = "a demo";
+            from_low += gone && g_volume < 127;
+            demos++;
+            CHECK(on_sound(demo_of(below(100))));
+            break;
+        case 8: what = "quiet"; CHECK(on_sound("{\"do\":\"quiet\"}")); break;
+        case 9:
+            what = "setup";
+            CHECK(on_sound(below(2) ? "{\"do\":\"setup\",\"mode\":\"single\"}"
+                                    : "{\"do\":\"setup\",\"mode\":\"channels\",\"on\":[" + std::to_string(below(2)) + ",1,1]}"));
+            break;
+        default: what = "time"; pass(below(3) ? below(200) : below(4000)); break;
+        }
+        const char *wrong = !slider && g_raised_early ? "louder too early" : nullptr;
+        for (const Note &n : g_heard) {
+            wrong = gone && n.volume != 127 ? "a note too soft" : wrong;
+        }
+        if (wrong) {
+            printf("    step %d, %s: %s\n", i, what, wrong);
+            CHECK(false);
+            break;
+        }
+    }
+    CHECK(demos > 5000 && from_low > 100);
+    CHECK(on_sound("{\"do\":\"quiet\"}"));
+    midi::release(1);
+    midi::release(midi::kKeyboard);
+    midi::panic();
+    settle();
 }
 
 TEST(a_demo_ends_with_its_page)
@@ -810,13 +1006,14 @@ TEST(demo_requests_cannot_flood_the_module)
     CHECK_EQ(sound::playing_demo(), -1);
     pass(1000);
     g_commands = 0;
-    for (int i = 0; i < 1000; i++) {  // in one second
-        CHECK(on_sound(demo_of(i % 100)));
-        pass(1);
+    int asked = 0;
+    for (const int64_t until = fake_time + 1000000; fake_time < until; asked++) {
+        CHECK(on_sound(demo_of(asked % 100)));
     }
+    CHECK(asked >= 80);
     CHECK(g_commands <= 7 * 4);
     pass(200);
-    CHECK_EQ(sound::playing_demo(), 99);  // the last one
+    CHECK_EQ(sound::playing_demo(), (asked - 1) % 100);  // the last one
     CHECK(on_sound("{\"do\":\"quiet\"}"));
     g_module_there = false;
     CHECK(!on_sound(demo_of(0)));

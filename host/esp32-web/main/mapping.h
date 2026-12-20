@@ -171,6 +171,7 @@ private:
 class Out {
 public:
     virtual ~Out() = default;
+    virtual void volume(int) {}  // what module() has just sent a part, it is one for all of them
     virtual void module(uint8_t status, uint8_t data1, uint8_t data2) = 0;
     virtual int get(Target t) = 0;                           // Volume, Chip, Curve, Transpose
     virtual void set(Target t, int value) = 0;               // the same four
@@ -239,6 +240,7 @@ public:
     // Safe without a lock: whether pay() has to come before the next note. It sends the volume.
     bool owes() const { return owed_; }
     void pay(Out &out);
+    void pay_on(uint8_t channel, Out &out);  // for a part that is not one of ours
 
     // The channels the parts play on, a bit for each, or 0 if they hear all of them, and those
     // of them with a part that is on. A pad often has a channel of its own that no part plays

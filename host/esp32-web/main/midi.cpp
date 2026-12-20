@@ -107,6 +107,7 @@ struct : mapping::Out {
     }
     Hurry hurry = Hurry::Key;  // only changed while g_lock is held
     void module(uint8_t status, uint8_t d1, uint8_t d2) override { modlink::midi(status, d1, d2, 0, hurry); }
+    void volume(int value) override { sound::demo_volume(value, hurry); }
     int get(Target t) override { return settings::get(setting(t)); }
     void set(Target t, int value) override { settings::set(setting(t), value); }
     void lifted(Target t, int part, int total) override
@@ -188,6 +189,9 @@ void let_go(int who, bool unplugged = false)
             g_mapper.rest(g_out);
         }
     }
+    if (unplugged && g_mapper.owes()) {
+        sound::stop_demo();  // the volume cannot come back while it sounds
+    }
 }
 
 bool feed(uint8_t status, uint8_t d1, uint8_t d2, bool heard)
@@ -252,8 +256,8 @@ void from_keyboard(uint8_t status, uint8_t d1, uint8_t d2, int64_t t0)
             begin(channel, note);
             held = note;
         }
-        before_note();
         if (!sound::key_waits(channel, note, d2)) {
+            before_note();
             modlink::midi(status, note, d2, t0);
         }
     } else if (kind == 0xb0 && (d1 == 120 || d1 == 123)) {  // sound off, notes off
@@ -276,8 +280,8 @@ void from_page(int page, uint8_t status, uint8_t note, uint8_t velocity, int64_t
             bits |= bit;
             begin(channel, note);
         }
-        before_note();
         if (!sound::key_waits(channel, note, velocity)) {
+            before_note();
             modlink::midi(status, note, velocity, t0, Hurry::CanWait);
         }
     } else if ((kind == 0x80 || kind == 0x90) && (bits & bit)) {
@@ -389,11 +393,20 @@ void release(int who)
 
 void stalled() { let_go(kKeyboard); }
 
+bool owes_volume() { return g_mapper.owes(); }
+
+void pay_volume(uint8_t channel)
+{
+    Guard g(g_lock);
+    surely([&] { g_mapper.pay_on(channel, g_out); });
+}
+
 void play_late(uint8_t channel, uint8_t note, uint8_t velocity)
 {
     if (g_sounding[channel][note] == 0) {
         return;  // it was let go meanwhile
     }
+    before_note();
     modlink::midi(0x90 | channel, note, velocity, 0, Hurry::CanWait);
     if (g_sounding[channel][note] == 0) {  // just now, and its end may have gone out first
         modlink::midi(0x80 | channel, note, 0, 0, Hurry::Must);

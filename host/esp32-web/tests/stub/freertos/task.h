@@ -41,4 +41,5 @@ inline uint32_t ulTaskNotifyTake(int, uint32_t ticks)
     fake_notes = 0;
     return 1;
 }
-inline void vTaskDelay(uint32_t) {}
+extern int64_t fake_time;  // us
+inline void vTaskDelay(uint32_t ms) { fake_time += ms * 1000LL; }

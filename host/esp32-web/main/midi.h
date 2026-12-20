@@ -46,6 +46,12 @@ void release(int who);
 // holds, but the volume stays, and learning goes on.
 void stalled();
 
+// The keyboard went while its volume was down, and nothing has been played since. owes_volume()
+// is one atomic read. pay_volume() sends the normal one on a channel where a part listens. Only
+// when nothing has sounded for 80 ms, the module needs that long to fade what a sound off cuts.
+bool owes_volume();
+void pay_volume(uint8_t channel);
+
 // A key that sound::key_waits() has kept back, if it is still down. From the sound task.
 void play_late(uint8_t channel, uint8_t note, uint8_t velocity);
 

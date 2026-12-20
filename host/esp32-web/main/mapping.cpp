@@ -608,6 +608,14 @@ void Mapper::pay(Out &out)
     }
 }
 
+void Mapper::pay_on(uint8_t channel, Out &out)
+{
+    if (owed_) {
+        out.module(0xb0 | channel, info(Target::KeyVolume).controller, volume());
+        owed_ = false;
+    }
+}
+
 void Mapper::remember(const Map &m, uint8_t channel, int value)
 {
     int at = 0;
@@ -635,6 +643,9 @@ void Mapper::parts(uint16_t channels, uint16_t on, uint16_t came, Out &out)
         for (uint8_t c = 0; c < 16; c++) {
             has[c] = (parts_ ? came >> c & 1 : came) ? kUnknown : has[c];
         }
+    }
+    if (owed_) {  // that waits for a note, whatever the parts do
+        memcpy(was.has[kVolume], now().has[kVolume], sizeof was.has[kVolume]);
     }
     tell(was, out);
 }
@@ -849,6 +860,7 @@ void Mapper::message(Target t, uint8_t channel, int v, Out &out)
     }
     if (t == Target::KeyVolume && heard(channel)) {
         owed_ = false;
+        out.volume(v - d.low);
     }
 }
 

@@ -367,11 +367,23 @@
     }, () => presetOf(sound.parts[0].preset)?.name === 'Other name');
     await test('import a sound', () => importSound(new File([JSON.stringify({ format: 'quantumsid-instrument', version: 1, name: 'From file', values: { cutoff: 99999, resonance: 7, bad: 1 } })], 'x.json')),
       () => sound.parts[0].values.resonance === 7 && sound.parts[0].values.cutoff === 2047 && sound.parts[0].values.bad === undefined);
+    await test('it goes by its own name, and no other sound is marked', null, () => $('sound-name').textContent === 'From file' && $('sound-about').hidden
+      && Number.isNaN(currentSound()) && $('p-delete').disabled && $('p-rename').disabled && /^Changed/.test($('patch-state').textContent));
+    await test('save does not put it over the sound before it', async () => {
+      $('p-save').click();
+      await until(() => $('ask').open);
+      $('ask').close();
+    }, () => presets.some((p) => p.name === 'Other name'));
     await test('import refuses another file', () => importSound(new File(['{"a":1}'], 'other.json')), () => /other.json is not/.test($('toast').textContent));
+    await test('undo goes back to that one', async () => {
+      $('p-undo').click();
+      await answer();
+    }, () => $('sound-name').textContent === 'Other name' && !$('p-delete').disabled);
     await test('delete the sound', async () => {
       $('p-delete').click();
       await answer();
     }, () => !presets.some((p) => p.name === 'Other name'));
+    await test('it still sounds, and is not called by another name', null, () => sound.parts[0].edited && $('sound-name').textContent === 'Other name' && $('sound-about').hidden);
 
     await player('play', { id: 5 });
     await comes(() => state.player.state === 'playing');

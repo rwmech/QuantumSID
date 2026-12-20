@@ -56,7 +56,7 @@ const char *read_file_text(const std::string &text, Profile &p)
 
 TEST(built_in_sounds_leave_room_for_the_parts)
 {
-    // The module keeps the built-in sounds in the first slots and this board writes the last three
+    // The module keeps the built-in sounds in the first slots and this board writes the last four
     CHECK(qsid::preset_count() + sound::kOwnSlots <= qsid::kInstrumentSlots);
     CHECK(qsid::preset_count() < static_cast<size_t>(kFirstSavedId));
 }

@@ -12,6 +12,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "link.h"
 #include "mapping.h"
 #include "profile.h"
 #include "util.h"
@@ -63,14 +64,17 @@ void to_json(Json &j);
 // here gets the number -1 and is looked for again the next time.
 void refer(mapping::Map &m, bool foreign = false);
 
-// Ends a demo, if there is one. For a tune that starts, or Stop all sound. From any task.
+// Ends a demo, and one that waits for its turn. For a tune that starts, or Stop all sound. From any task.
 void stop_demo();
 
 // From the MIDI path. These only leave a message for the sound task ---------
 
 // A key is pressed. False: send it. True: a demo has the module's parts. It ends, and the key is
-// played with midi::play_late() once they are back. One atomic read while there is no demo.
+// played with midi::play_late() once they are back. Two atomic reads while there is no demo.
 bool key_waits(uint8_t channel, uint8_t note, uint8_t velocity);
+
+// The volume moves during a demo. Its part has a channel of its own and would not hear of it.
+void demo_volume(int value, modlink::Hurry hurry);
 
 void lifted(int part);  // midi::lift() has something new for this part
 void control_step(int part, int by);

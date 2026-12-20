@@ -60,6 +60,7 @@ constexpr int kFirstSlot = qsid::kInstrumentSlots - kParts;
 constexpr int kDemoSlot = kFirstSlot - 1;
 constexpr uint8_t kDemoChannel = 15;  // 16 for people
 constexpr int kDemoPauseMs = 150;     // between the starts of two demos, for whoever presses faster
+constexpr int kFadeMs = 100;          // the module needs up to 80 to fade what a sound off cuts
 constexpr int kLateKeys = 8;
 constexpr size_t kMaxFields = 128;
 constexpr int kCoalesceMs = 10;
@@ -104,11 +105,12 @@ std::bitset<kMaxFields> g_touched[kParts];
 std::atomic<bool> g_dirty{false};
 std::atomic<uint8_t> g_lifted{0};
 
-// The demo. Who asks for one leaves it in g_wanted, the sound task does the rest.
-struct Wanted {
-    int32_t id = -1;  // the sound, or -1 for none
-    int page = 0;     // who asked, it ends when that page closes
-} g_wanted;  // with the lock held
+// The demo. Who asks for one leaves it in g_wanted, the sound task does the rest. It is one
+// number, so that a key or a tune can take it back without a lock: the sound, above it the page
+// that asked, and a bit that is always set. 0 for none.
+std::atomic<uint32_t> g_wanted{0};
+constexpr uint32_t wish(int id, int page) { return 1u << 31 | static_cast<uint32_t>(page + 1) << 16 | id; }
+constexpr int page_of(uint32_t wanted) { return static_cast<int>(wanted >> 16 & 0x7fff) - 1; }
 std::atomic<int32_t> g_demo_id{-1};       // the sound that plays, or -1
 std::atomic<int> g_demo_page{0};
 std::atomic<bool> g_demo_stop{false};
@@ -117,11 +119,20 @@ std::atomic<uint32_t> g_late_key[kLateKeys];  // pressed during a demo: 1, chann
 std::atomic<uint32_t> g_late_keys{0};
 demo::Run g_run;         // these two only in the sound task
 int64_t g_demo_from = 0;  // ms, when the last one started
+int64_t g_demo_cut = 0;   // and when one was cut off
 
 std::atomic<uint32_t> g_serial{1};
 std::atomic<uint32_t> g_presets_serial{1};
 QueueHandle_t g_queue = nullptr;
 TaskHandle_t g_task = nullptr;
+
+// The one that plays and the one that waits. In this order, or the sound task could begin the
+// second after it has ended the first.
+void forget_demos()
+{
+    g_wanted = 0;
+    g_demo_stop = true;
+}
 
 // All of these are called with the lock held --------------------------------
 
@@ -131,8 +142,7 @@ void sound_changed(int part)
     g_touched[part].reset();  // the page gets everything again
     g_serial++;
     g_dirty = true;
-    g_wanted.id = -1;  // who chooses a sound wants to play that one
-    g_demo_stop = true;
+    forget_demos();  // who chooses a sound wants to play that one
 }
 
 const qsid::Instrument *find_preset(int id)
@@ -452,8 +462,9 @@ void cut(uint8_t channel) { modlink::midi(0xb0 | channel, 120, 0, 0, modlink::Hu
 void end_demo(bool at_once)
 {
     g_run.silence(g_demo_out);
-    if (at_once) {
+    if (at_once || midi::owes_volume()) {
         cut(kDemoChannel);
+        g_demo_cut = now_ms();
     }
     {
         Guard g(g_lock);
@@ -495,31 +506,41 @@ bool take_parts()
             return false;
         }
     }
+    // The part keeps what the wheels and knobs did to it. It gets all of that back with its own
+    // settings, see Mapper::parts().
+    const uint8_t neutral[][3] = {{0xe0, 0, 64}, {0xb0, 1, 0}, {0xb0, 71, 64}, {0xb0, 74, 64}};
+    for (const auto &m : neutral) {
+        modlink::midi(m[0] | kDemoChannel, m[1], m[2], 0, modlink::Hurry::Must);
+    }
+    if (midi::owes_volume()) {  // after unplugging. Never right behind a sound off
+        vTaskDelay(pdMS_TO_TICKS(kFadeMs));
+        midi::pay_volume(kDemoChannel);
+    }
     return true;
 }
 
-void start_demo(const Wanted &wanted)
+void start_demo(int id, int page)
 {
     uint8_t p[1 + qsid::kInstrumentSize] = {kDemoSlot};
     qsid::Instrument sound;
     {
         Guard g(g_lock);
-        const qsid::Instrument *i = find_preset(wanted.id);
+        const qsid::Instrument *i = find_preset(id);
         if (!i) {
             return;  // deleted meanwhile
         }
         sound = *i;
     }
-    const bool built_in = wanted.id < static_cast<int>(qsid::preset_count());
+    const bool built_in = id < static_cast<int>(qsid::preset_count());
     memcpy(p + 1, &sound, qsid::kInstrumentSize);
     g_demo_from = now_ms();
-    g_demo_page = wanted.page;
-    g_demo_id = wanted.id;
+    g_demo_page = page;
+    g_demo_id = id;
     if (modlink::command(qsid::CMD_INSTR_WRITE, p, sizeof p) != modlink::kOk || !take_parts()) {
         end_demo(true);
         return;
     }
-    g_run.start(demo::phrase_for(sound, built_in ? qsid::preset(wanted.id).category : nullptr), now_ms());
+    g_run.start(demo::phrase_for(sound, built_in ? qsid::preset(id).category : nullptr), now_ms());
     app::changed();
 }
 
@@ -531,23 +552,15 @@ void run_demo()
             end_demo(true);
         }
         if (!modlink::ready()) {
-            Guard g(g_lock);
-            g_wanted.id = -1;
+            g_wanted = 0;
         }
     }
-    Wanted wanted;
-    {
-        Guard g(g_lock);
-        if (g_wanted.id >= 0 && now_ms() - g_demo_from >= kDemoPauseMs) {
-            std::swap(wanted, g_wanted);
-        }
-    }
-    if (wanted.id >= 0) {
+    if (const uint32_t wanted = now_ms() - g_demo_from >= kDemoPauseMs ? g_wanted.exchange(0) : 0) {
         if (g_demo_id >= 0) {
             g_run.silence(g_demo_out);
             cut(kDemoChannel);
         }
-        start_demo(wanted);
+        start_demo(wanted & 0xffff, page_of(wanted));
     }
     // Starting takes a few answers of the module, and a tune may have started meanwhile. The
     // task that starts it does not run between this look and the next note.
@@ -561,10 +574,14 @@ void run_demo()
     }
 }
 
+// ms. The keyboard went in the middle of a demo and left the volume down. The next key brings it
+// back, and that must not be while the demo still fades.
+int64_t fade_left() { return g_demo_has_parts && midi::owes_volume() ? g_demo_cut + kFadeMs - now_ms() : 0; }
+
 // Once the parts are back, the keys that were pressed meanwhile sound
 void after_demo()
 {
-    if (g_demo_id >= 0) {
+    if (g_demo_id >= 0 || fade_left() > 0) {
         return;
     }
     if (g_demo_has_parts) {
@@ -588,9 +605,10 @@ TickType_t sleep_time(bool retry)
     int64_t ms = retry ? kRetryMs : INT64_MAX;
     if (g_demo_id >= 0) {
         ms = std::min(ms, g_run.next() - now_ms());
+    } else if (const int64_t left = fade_left(); left > 0) {
+        ms = std::min(ms, left);
     }
-    Guard g(g_lock);
-    if (g_wanted.id >= 0) {
+    if (g_wanted) {
         ms = std::min(ms, g_demo_from + kDemoPauseMs - now_ms());
     }
     return ms == INT64_MAX ? portMAX_DELAY : pdMS_TO_TICKS(std::max<int64_t>(ms, 1));
@@ -651,8 +669,7 @@ const char *change_setup(const cJSON *body)
     g_dirty_instruments = g_dirty_parts = (1 << kParts) - 1;
     g_serial++;
     g_dirty = true;
-    g_wanted.id = -1;
-    g_demo_stop = true;
+    forget_demos();
     return nullptr;
 }
 
@@ -665,8 +682,7 @@ const char *want_demo(int id, int page)
     if (!find_preset(id)) {
         return "That sound is no longer there";
     }
-    g_wanted.id = id;  // only the newest counts, however fast they come
-    g_wanted.page = page;
+    g_wanted = wish(id, page);  // only the newest counts, however fast they come
     return nullptr;
 }
 
@@ -902,8 +918,7 @@ void use(const profile::Play &play)
         g_dirty_instruments = g_dirty_parts = (1 << kParts) - 1;
         g_serial++;
         g_dirty = false;
-        g_wanted.id = -1;
-        g_demo_stop = true;
+        forget_demos();
     }
     wake();
     app::changed();
@@ -1012,24 +1027,28 @@ const char *action(const cJSON *body, int page)
 
 void stop_demo()
 {
-    g_demo_stop = true;
+    forget_demos();
     wake();
 }
 
 void page_closed(int page)
 {
-    {
-        Guard g(g_lock);
-        g_wanted.id = g_wanted.page == page ? -1 : g_wanted.id;
+    uint32_t wanted = g_wanted;
+    if (wanted && page_of(wanted) == page) {
+        g_wanted.compare_exchange_strong(wanted, 0);  // unless another page has just asked
     }
     if (g_demo_id >= 0 && g_demo_page == page) {
-        stop_demo();
+        g_demo_stop = true;
+        wake();
     }
 }
 
 bool key_waits(uint8_t channel, uint8_t note, uint8_t velocity)
 {
     if (!g_demo_has_parts) {
+        if (g_wanted) {
+            stop_demo();  // it would cut this key off
+        }
         return false;
     }
     const uint32_t at = g_late_keys++;
@@ -1038,6 +1057,13 @@ bool key_waits(uint8_t channel, uint8_t note, uint8_t velocity)
     }
     stop_demo();
     return true;
+}
+
+void demo_volume(int value, modlink::Hurry hurry)
+{
+    if (g_demo_has_parts) {
+        modlink::midi(0xb0 | kDemoChannel, 7, value, 0, hurry);
+    }
 }
 
 int playing_demo() { return g_demo_id; }

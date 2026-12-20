@@ -33,15 +33,15 @@ const HELP = {
   'osc_sustain': ['Sustain level', 'How loud the note stays while you hold the key. At 0 it dies away although you hold it, like a piano or a drum. At 15 it stays at full level, like an organ.'],
   'osc_cents': ['Detune', 'Moves the pitch of this oscillator by cents, hundredths of a semitone. Two oscillators that are a little apart beat against each other and sound wide. With 1 voice in each note it only puts you out of tune.', '8 on one oscillator and -8 on another.'],
   'osc_filter': ['Through the filter', 'Sends this oscillator through the filter below. While it is off, nothing you do in the filter changes this oscillator.'],
-  'osc_ring': ['Ring modulation', 'Clangy, metallic tones, from the pitch of the oscillator before this one. Choose a waveform with triangle in it, and 2 or 3 voices in each note, or you hear no difference.', 'Pitch 7 or 19 on one of the two.'],
-  'osc1_ring': ['Ring modulation', 'Clangy, metallic tones. Oscillator 1 takes them from the pitch of oscillator 3, so this needs 3 voices in each note. It also needs a waveform with triangle in it.', 'Waveform Triangle here, pitch 17 on oscillator 3.'],
+  'osc_ring': ['Ring modulation', 'Clangy, metallic tones, from the pitch of the oscillator before this one. Only heard with Triangle or Pulse + triangle, and with 2 or 3 voices in each note.', 'Pitch 7 or 19 on one of the two.'],
+  'osc1_ring': ['Ring modulation', 'Clangy, metallic tones. Oscillator 1 takes them from the pitch of oscillator 3, so this needs 3 voices in each note. Only heard with Triangle or Pulse + triangle.', 'Waveform Triangle here, pitch 17 on oscillator 3.'],
   'osc_sync': ['Hard sync', 'Makes this oscillator start over each time the one before it does. That gives a hard, tearing tone, strongest when this one is pitched higher. It needs 2 or 3 voices in each note.', 'Saw, and turn up the pitch of this oscillator.'],
   'osc1_sync': ['Hard sync', 'Makes oscillator 1 start over each time oscillator 3 does, for a hard, tearing tone. It needs 3 voices in each note. Oscillator 3 may be silent and still does its part.', 'Load Sync Lead to hear it.'],
 
   // Filter
   'Filter': ['The filter', 'The SID has one filter for all its voices. It works only on oscillators that have Through the filter switched on. When you hold several keys, the newest one decides how it moves.'],
   'filter_mode': ['Filter type', 'What gets through. Low pass takes the top off and sounds warm. High pass takes the bottom off and sounds thin. Band pass leaves only the middle, and notch cuts a slice out of it.', 'Start with low pass.'],
-  'cutoff': ['Cutoff', 'Where the filter sets in. With low pass, down is darker and up is brighter. A 6581 sounds darker than an 8580 at the same number.', 'Move it while you hold a key. This is the sweep the SID is loved for.'],
+  'cutoff': ['Cutoff', 'Where the filter sets in. With low pass, down is darker and up is brighter. The same number sounds different on a 6581 and an 8580, and on a 6581 it also depends on the filter curve.', 'Move it while you hold a key. This is the sweep the SID is loved for.'],
   'resonance': ['Resonance', 'Lifts what lies right at the cutoff. Low is smooth. High whistles and squelches when the cutoff moves.', 'Set 13, then sweep the cutoff.'],
   'filter_amount': ['Filter envelope', 'How far each note moves the cutoff by itself. Above 0 the note opens bright and then closes, below 0 it dips dark first. The four envelope settings below shape that move over time.', '800, with a decay of 300 ms, for a pluck or a squelchy bass.'],
   'filter_lfo_depth': ['Filter sweep', 'Moves the cutoff up and down for as long as a note sounds. Slow is a drifting pad, fast is a wobble. The rate is how fast.', '38% at 3 Hz on a low note.'],
@@ -49,14 +49,14 @@ const HELP = {
 
   // The rest of the editor
   'velocity_loudness': ['Softer keys are quieter', 'At 0 every key is equally loud, like on a C64. The higher it is, the quieter a soft key gets. The keys on this page always play at the same strength, so try it on a MIDI keyboard.', '60 to 70% for piano and guitar, around 40% for strings and winds.'],
-  'velocity_brightness': ['Softer keys are darker', 'A soft key closes the filter a little, as a real piano is darker when you play softly. Only heard in sounds that go through the filter.'],
+  'velocity_brightness': ['Softer keys are darker', 'A soft key lowers the cutoff, at 100% by up to three octaves, as a real piano is darker when you play softly. With high pass a soft key sounds fuller instead. Only heard in sounds that go through the filter.'],
   'vibrato_depth': ['Vibrato', 'Wobbles the pitch, as singers and violinists do. 100 cents is one semitone. With a delay, the note starts straight and wobbles later.', '15 cents at 5.5 Hz after 0.3 s.'],
   'glide': ['Glide', 'Slides from one note to the next. A sound that plays one note at a time slides only while the keys overlap. One that plays chords slides every time.', '0.08 s for a lead or a bass.'],
   'arp_pattern': ['Arpeggio', 'One key plays the notes of a chord one after the other. Fast, they melt together. C64 tunes got whole chords out of one voice this way.', 'Speed 50 for a chord, 8 to hear every note.'],
   'attack_steps': ['Attack steps', 'How many of the 8 steps below run at the start of each note. Each one can change the waveform and the pitch of oscillator 1 for a moment. 0 switches them off.', '1 step of noise, 8 ms long, for the click of a pick.'],
 
   // Player
-  'chip': ['Two kinds of SID', 'The 6581 sat in the first C64s and sounds darker and rougher. The 8580 came later and is cleaner and brighter. From tune takes the one each tune asks for, and the 8580 for the keyboard.'],
+  'chip': ['Two kinds of SID', 'The 6581 sat in the first C64s and sounds darker and rougher. The 8580 came later and is cleaner and brighter. From tune takes the one each tune asks for, the 6581 for tunes that do not say, and the 8580 for the keyboard.'],
   'curve': ['6581 filter curve', 'Hardly two 6581 chips filter alike, so one may be dull where another is bright. These are 20 of them, measured. Only heard while the 6581 plays.', 'Play a tune with filter sweeps and go through them.'],
   'digiboost': ['Louder samples', 'Some tunes play recorded drums or speech. A 6581 plays them loud, an 8580 hardly at all. This brings them back on the 8580.'],
   'clock': ['Clock', 'The TV system a tune was written for. PAL is European and runs at 50 pictures a second, NTSC is American and runs at 60. Each tune plays at its own speed, so there is nothing to set.'],
