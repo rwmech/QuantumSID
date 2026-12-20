@@ -154,6 +154,24 @@ TEST(both_play_together)
     CHECK_EQ(b->unit.me.figures().bad, 0);
 }
 
+TEST(both_know_a_list_as_long_as_the_real_one)
+{
+    const auto b = std::make_unique<Both>();
+    b->unit.value.resize(BandUnit::kMostRows);
+    for (size_t i = 0; i < b->unit.value.size(); i++) {
+        b->unit.value[i] = static_cast<int>(i);
+    }
+    b->gather();
+    b->run(1000);
+    CHECK(b->together());
+    const int last = static_cast<int>(b->unit.value.size()) - 1;
+    CHECK(b->main->change(1, static_cast<uint16_t>(100 + 3 * last), 300, b->air.now) == Conductor::Result::Ok);
+    b->unit.value[last - 1] = 299;
+    b->run(500);
+    CHECK_EQ(b->unit.value[last], 300);
+    CHECK(b->together());
+}
+
 TEST(both_find_each_other_after_any_gap)
 {
     for (int gap = 500; gap <= 16000; gap += 250) {

@@ -62,7 +62,6 @@ constexpr uint8_t kDemoChannel = 15;  // 16 for people
 constexpr int kDemoPauseMs = 150;     // between the starts of two demos, for whoever presses faster
 constexpr int kFadeMs = 100;          // the module needs up to 80 to fade what a sound off cuts
 constexpr int kLateKeys = 8;
-constexpr size_t kMaxFields = 128;
 constexpr int kCoalesceMs = 10;
 constexpr int kRetryMs = 500;
 constexpr int kJobs = 16;
@@ -120,6 +119,24 @@ std::atomic<uint32_t> g_late_keys{0};
 demo::Run g_run;         // these two only in the sound task
 int64_t g_demo_from = 0;  // ms, when the last one started
 int64_t g_demo_cut = 0;   // and when one was cut off
+
+// What control_set() has left. kWhich and kOn come first, so a new sound and then a change of it
+// in one message end up as that.
+constexpr int kAhead = 2;
+constexpr int32_t kNothing = INT32_MIN;
+struct Asked {
+    std::atomic<int32_t> value[kParts][kAhead + kMaxFields];
+    Asked()
+    {
+        for (auto &part : value) {
+            for (auto &v : part) {
+                v = kNothing;
+            }
+        }
+    }
+};
+Asked &g_asked = in_psram<Asked>();
+std::atomic<bool> g_asks{false};
 
 std::atomic<uint32_t> g_serial{1};
 std::atomic<uint32_t> g_presets_serial{1};
@@ -307,6 +324,15 @@ void handle(const Message &m)
     }
 }
 
+void switch_part(int part, bool on)
+{
+    g_work.setup.on = (g_work.setup.on & ~(1 << part)) | (on ? 1 << part : 0);
+    g_dirty_parts |= 1 << part;
+    g_serial++;
+    g_dirty = true;
+    g_demo_stop = true;
+}
+
 // A knob or button that moves a setting of a sound, or turns a part on and off. What is set
 // now is known here, so here is decided whether the knob has reached it yet.
 void work_job(mapping::Job &job)
@@ -317,11 +343,7 @@ void work_job(mapping::Job &job)
     if (job.map.target == mapping::Target::Part) {
         const int now = g_work.setup.on >> part & 1;
         if (mapping::decide(job.map, job.pickup, job.pos, job.presses, now, value)) {
-            g_work.setup.on = (g_work.setup.on & ~(1 << part)) | (value ? 1 << part : 0);
-            g_dirty_parts |= 1 << part;
-            g_serial++;
-            g_dirty = true;
-            g_demo_stop = true;
+            switch_part(part, value != 0);
         }
         return;
     }
@@ -329,6 +351,49 @@ void work_job(mapping::Job &job)
     if (f && mapping::decide(job.map, job.pickup, job.pos, job.presses,
                              qsid::field_get(*f, &g_work.instrument[part]), value)) {
         change_field(part, *f, value);
+    }
+}
+
+void take_asked()
+{
+    if (!g_asks.exchange(false)) {
+        return;
+    }
+    const qsid::FieldTable table = qsid::instrument_fields();
+    Guard g(g_lock);
+    for (int part = 0; part < kParts; part++) {
+        for (int i = 0; i < kAhead + static_cast<int>(table.count); i++) {
+            const int32_t value = g_asked.value[part][i].exchange(kNothing);
+            if (value == kNothing) {
+                continue;
+            }
+            const int field = i - kAhead;
+            if (field >= 0) {
+                change_field(part, table.fields[field], value);
+            } else if (field == kWhich) {
+                if (value >= 0 && value < preset_total() && value != position_of(g_work.preset[part])) {
+                    load_preset(part, id_at(value));
+                }
+            } else if (value != (g_work.setup.on >> part & 1)) {
+                switch_part(part, value != 0);
+            }
+        }
+    }
+}
+
+// How many notes each part can play at once, and which. midi.cpp needs it in a band.
+void tell_rooms()
+{
+    for (int i = 0; i < kParts; i++) {
+        qsid::Part p;
+        bool poly;
+        {
+            Guard g(g_lock);
+            p = part_blob(i);
+            poly = g_work.instrument[i].mode == qsid::MODE_POLY;
+        }
+        const int voices = (p.voices & 1) + (p.voices >> 1 & 1) + (p.voices >> 2 & 1);
+        midi::room(i, {p.channel, p.key_low, p.key_high, static_cast<uint8_t>(!p.enabled ? 0 : poly ? voices : 1)});
     }
 }
 
@@ -347,6 +412,7 @@ void note_result(const char *&problem, int result)
 // Sends what changed. False if something has to be tried again.
 bool send_pending()
 {
+    tell_rooms();
     if (!modlink::ready()) {
         return true;  // push_all() comes when it is back
     }
@@ -620,6 +686,7 @@ void drain_queue()
     while (xQueueReceive(g_queue, &m, 0) == pdTRUE) {
         handle(m);
     }
+    take_asked();
     static mapping::Job jobs[kJobs];
     int n;
     do {
@@ -1028,6 +1095,37 @@ const char *action(const cJSON *body, int page)
 void stop_demo()
 {
     forget_demos();
+    wake();
+}
+
+bool look(Now &out, bool wait)
+{
+    if (wait) {
+        g_lock.take();
+    } else if (!g_lock.try_take()) {
+        return false;
+    }
+    const qsid::FieldTable table = qsid::instrument_fields();
+    out.sounds = preset_total();
+    out.on = g_work.setup.on;
+    for (int part = 0; part < kParts; part++) {
+        out.which[part] = position_of(g_work.preset[part]);
+        for (size_t i = 0; i < table.count; i++) {
+            const qsid::Field &f = table.fields[i];
+            out.field[part][i] = static_cast<int16_t>(qsid::field_get(f, &g_work.instrument[part]));
+        }
+    }
+    g_lock.give();
+    return true;
+}
+
+void control_set(int part, int field, int value)
+{
+    if (part < 0 || part >= kParts || field < -kAhead || field >= kMaxFields) {
+        return;
+    }
+    g_asked.value[part][kAhead + field] = value;
+    g_asks = true;
     wake();
 }
 

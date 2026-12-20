@@ -79,6 +79,7 @@ bool g_asked = false;  // somebody waits for this try of the stored network
 int64_t g_join_deadline = 0;
 HomeSearch g_search;
 int64_t g_hotspot_off_at = 0;
+char g_own_name[24];  // set once, before anybody asks
 Band g_band = {};
 BandNet g_band_net;
 
@@ -221,6 +222,7 @@ void hotspot(bool on)
 
 void begin_join()
 {
+    esp_netif_set_hostname(g_sta_if, kHostName);
     const std::string &ssid = g_trying_new ? g_new_ssid : g_ssid;
     const std::string &password = g_trying_new ? g_new_password : g_password;
     wifi_config_t c = {};
@@ -395,6 +397,7 @@ void home_tick()
 
 void join_band()
 {
+    esp_netif_set_hostname(g_sta_if, g_own_name);
     wifi_config_t c = {};
     strlcpy(reinterpret_cast<char *>(c.sta.ssid), g_band.ssid, sizeof c.sta.ssid);
     memcpy(c.sta.bssid, g_band.address, sizeof c.sta.bssid);
@@ -490,12 +493,16 @@ void start(const Band &first)
     char name[24];
     snprintf(name, sizeof name, "%s%02X%02X", kHotspotPrefix, mac[4], mac[5]);
     g_ap_ssid = name;
+    if (kMany) {
+        snprintf(g_own_name, sizeof g_own_name, "%s-%02x%02x", kHostName, mac[4], mac[5]);
+    } else {
+        strlcpy(g_own_name, kHostName, sizeof g_own_name);
+    }
     drop_old_password();
 
     ESP_ERROR_CHECK(esp_netif_init());
     g_ap_if = esp_netif_create_default_wifi_ap();
     g_sta_if = esp_netif_create_default_wifi_sta();
-    esp_netif_set_hostname(g_sta_if, kHostName);
     const wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&init));
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
@@ -627,6 +634,7 @@ void forget()
 }
 
 std::string hotspot_name() { return g_ap_ssid; }
+const char *own_name() { return g_own_name; }
 uint32_t hotspot_run() { return g_hotspot_run; }
 
 // ESP-IDF reports success and leaves the name empty while the interface is not there yet, and
@@ -665,7 +673,7 @@ void to_json(Json &j, const char *key, bool with_networks)
     j.flag("hotspot", g_hotspot).str("hotspotName", g_ap_ssid);
     j.flag("joined", is_joined).flag("joining", g_start_join || g_start_again || (g_wants_join && !is_joined));
     j.str("network", g_trying_new || g_start_join ? g_new_ssid : g_ssid);
-    j.str("address", ip).str("host", kHostName).num("signal", have_signal ? ap.rssi : 0);
+    j.str("address", ip).str("host", g_band.ssid[0] ? g_own_name : kHostName).num("signal", have_signal ? ap.rssi : 0);
     j.flag("resting", g_band.ssid[0] != 0);  // the home network, because of the band
     // It was away, and home_tick() does not look for it because of the units
     j.flag("waits", g_hotspot && !g_wants_join && !g_start_again && !g_ssid.empty() && !g_band.ssid[0] && units_here());

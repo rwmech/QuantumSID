@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -251,6 +252,58 @@ TEST(own_names_and_no_others)
                              "1.2.3.4.5", "256.1.1.1", "1..2.3", ".1.2.3", "1234.1.1.1", "[fe80::1]", "10.0.0.1x"}) {
         CHECK(!portal::host_ok(host, "quantumsid"));
     }
+}
+
+// Several boards on the network of a main board
+TEST(each_board_has_a_name_of_its_own)
+{
+    const char *const names[] = {"quantumsid-12ab", "quantumsid"};
+    const auto asks = [&](Bytes q) { return portal::asked_for(q.data(), q.size(), names, 2); };
+    CHECK_EQ(asks(question("quantumsid-12ab.local")), 0);
+    CHECK_EQ(asks(question("QuantumSID-12AB.Local")), 0);
+    CHECK_EQ(asks(question("quantumsid.local")), 1);
+    for (const char *other : {"quantumsid-12ac.local", "quantumsid-12ab", "quantumsid-12ab.lan", "local", "quantumsid-12a.local",
+                              "quantumsid-12abc.local", "x.quantumsid.local"}) {
+        CHECK_EQ(asks(question(other)), -1);
+    }
+    Bytes q = question("quantumsid.local");
+    Bytes changed = q;
+    changed[2] = 0x84;  // an answer
+    CHECK_EQ(asks(changed), -1);
+    changed = q;
+    changed[q.size() - 3] = 28;  // an IPv6 address
+    CHECK_EQ(asks(changed), -1);
+    changed[q.size() - 3] = 255;  // anything there is, and the answer to the asker alone
+    changed[q.size() - 2] = 0x80;
+    CHECK_EQ(asks(changed), 1);
+    for (size_t n = 0; n < q.size(); n++) {
+        CHECK_EQ(portal::asked_for(q.data(), n, names, 2), -1);
+    }
+    // The second of two questions, behind one for something else and one that is compressed
+    Bytes two = question("printer.local");
+    two[5] = 3;
+    two.insert(two.end(), {0xc0, 12, 0, 1, 0, 1});
+    two.insert(two.end(), q.begin() + 12, q.end());
+    CHECK_EQ(asks(two), 1);
+    std::mt19937 noise(5);
+    for (int i = 0; i < 200000; i++) {
+        Bytes bad = two;
+        for (int k = 0; k < 4; k++) {
+            bad[noise() % bad.size()] = static_cast<uint8_t>(noise());
+        }
+        bad.resize(noise() % (bad.size() + 1));
+        const Bytes exact(bad);  // nothing behind it
+        const int got = asks(exact);
+        CHECK(got >= -1 && got < 2);
+    }
+    // And on its own hotspot both lead to it
+    uint8_t msg[portal::kBufferSize];
+    q = question("quantumsid-12ab.local");
+    memcpy(msg, q.data(), q.size());
+    CHECK_EQ(portal::dns_reply(msg, q.size(), board(), "quantumsid-12ab", "quantumsid"), q.size() + portal::kAnswerSize);
+    q = question("quantumsid.local");
+    memcpy(msg, q.data(), q.size());
+    CHECK_EQ(portal::dns_reply(msg, q.size(), board(), "quantumsid-12ab", "quantumsid"), q.size() + portal::kAnswerSize);
 }
 
 TEST(a_probe_gets_the_portal)

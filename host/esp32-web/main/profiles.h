@@ -17,6 +17,9 @@ namespace profiles {
 
 void start();  // after storage::start() and sound::load_saved(). Uses the last one again
 void tick();   // housekeeping task: looks for a new keyboard and saves what has changed
+// The keyboard at the main board of a band plays this one, or none does. With none plugged in here
+// it gets its profile as if it were. From the housekeeping task, as often as wanted.
+void far_keyboard(bool plugged, uint16_t vendor, uint16_t product, const char *name);
 void save_all();     // everything again, after the storage was erased
 void save_at_once();  // before a restart
 

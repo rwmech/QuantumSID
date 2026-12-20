@@ -170,7 +170,10 @@ std::string header(httpd_req_t *req, const char *name)
     return v;
 }
 
-bool known_host(const std::string &host) { return portal::host_ok(host, wifi::kHostName); }
+bool known_host(const std::string &host)
+{
+    return portal::host_ok(host, wifi::kHostName) || portal::host_ok(host, wifi::own_name());
+}
 
 // True if the request came in on this board's address on the hotspot
 bool on_hotspot(httpd_req_t *req)
@@ -626,7 +629,10 @@ esp_err_t on_live(httpd_req_t *req)
     if (f.len == 0) {
         return ESP_OK;
     }
-    static uint8_t data[kMaxMessage];
+    static uint8_t *const data = big_buffer(kMaxMessage).release();
+    if (!data) {
+        return ESP_ERR_NO_MEM;
+    }
     f.payload = data;
     if (httpd_ws_recv_frame(req, &f, f.len) != ESP_OK) {
         return ESP_FAIL;

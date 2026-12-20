@@ -71,7 +71,7 @@ A slide switch on each unit, read by the firmware.
 
 ## SID tunes with a band
 
-- A SID tune can play beside the other units. Each of its 3 voices can be switched off, so that the lead or the drums of a tune can be played by another unit. Remembered with the tune.
+- A SID tune can play beside the other units. Each of its 3 voices can be switched off, so that the lead or the drums of a tune can be played by another unit. Remembered with the tune, for each of its songs. Built, passes its PC tests (2026-12-20).
 - Knobs on the main board act on the unit that is chosen, with the map that unit has for that keyboard. Some can be fixed to one unit or to the main board. No mode to switch.
 
 ## Set aside

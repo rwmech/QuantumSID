@@ -26,6 +26,7 @@ Goals, in priority order:
 - The length of every tune is worked out on the ESP32 (2026-12-20). Passes its PC tests, not on the boards yet. The ESP32 needs new firmware for it, the module does not: `engine/` has changed, but nothing the module does with it. The same build no longer counts the noise of a module restart as link errors.
 - A MIDI keyboard on the USB port works: it plays, and a key of it can be mapped with the map icons (owner, 2026-12-20).
 - Not tested on hardware: the Filter and Knobs tabs with a real knob, joining a Wi-Fi network from the page, mapping with a real knob, filter sweeps by ear, crash handling, Reed Organ load, the demo timed over a full minute.
+- The unit side of the band is built and passes its PC tests, also together with the real code of the main board (2026-12-20). Not tried between two boards. On Solo nothing of it runs.
 - The Wi-Fi setup portal is built and passes its PC tests, not tried with real phones.
 - Next: the rest of the bring-up, and the portal on real phones, both in docs/plan.md. The steps for the bench are in firmware/README.md under "Flash and first sound".
 - Protocol 1, the spec for both sides: docs/protocol.md. Done and queued work: docs/plan.md. How the parts fit: docs/architecture.md.
@@ -95,6 +96,9 @@ Only after these does the full device design get carved out.
 - 2026-12-20: On a unit in a band the own keyboard and the one at the main board each have their own keys, pedal, wheels and pressure. Where the sound has one value for both, the last one moved wins, and a player who leaves puts back only what he moved last.
 - 2026-12-20: A unit knows its main board by its address and not only by the name of its network, so that another network with that name cannot take it.
 - 2026-12-20: Voices of a SID tune can be switched off and the choice is remembered with the tune, so that other units can play those parts.
+- 2026-12-20: They are remembered for each song of a tune, in a file beside it. Silent is a setting of its own that leaves the volume where it is, and what a main board has made silent is heard again a minute after it is gone.
+- 2026-12-20: Several units share one network, so on the network of a main board each answers only to a name of its own, such as quantumsid-12ab.local. Everywhere else quantumsid.local stays.
+- 2026-12-20: The numbers of the settings that a unit offers to a main board never change (host/esp32-web/main/offers.cpp, held by a test).
 - 2026-12-20: The owner adds a second ESP32-S3 as main board and gives full control of it for flashing. It counts as a board of this bench once it has been identified when plugged in.
 - 2026-12-20: An ESP32-P4 with touch display was set aside, the web page covers it. Wanted later: WAV drums, samples, and a DX7 style synth unit with full sound design, AMY (MIT) to be tried first.
 - 2026-12-20: The length of a tune is worked out on the board, by running the tune silently in the background, also for tunes that were there before. The fixed time under Playlist is only for tunes whose length is unknown. The page never shows a length that was not worked out or typed.

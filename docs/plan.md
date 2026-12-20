@@ -56,7 +56,7 @@ What it is: [band.md](band.md). First version of the main board, passes its PC t
 
 - Works on the PC: units join, are remembered, go away and come back. The keyboard plays the chosen one, and knobs can stay put on any. Clock, tempo, tap and bar counter. Tunes, volume and mute where a unit tells them.
 - To measure: delay and lost messages at the distance of a stage, the slowest key with the page open, and how many devices the hotspot takes.
-- The SID unit tells no settings yet, so its volume, mute and filter cannot be moved from the main board.
+- The SID unit tells 253 settings, so that the main board reaches its volume, tune voices, chip and the whole sound editor. The voices of a tune that are off are remembered for each song. The keyboard at the main board gets a profile on the unit. Passes its PC tests, not tried between two boards.
 - Not started: looper, tracker, other kinds of units.
 
 ## Done: the length of every tune (asked for by the owner 2026-12-20)
