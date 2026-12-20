@@ -2348,12 +2348,14 @@ const activeProfile = () => midi.profiles.find((p) => p.active);
 function showProfiles() {
   const here = midi.profiles.filter((p) => p.here);
   const others = midi.profiles.filter((p) => !p.here);
+  const stored = !!activeProfile()?.id;  // one that plays by radio may have none
   $('profile').replaceChildren(...here.map((p) => el('option', { value: p.id }, p.name)));
   $('profile').value = activeProfile()?.id;
   $('profile-problem').hidden = !midi.problem;
   text($('profile-problem'), midi.problem || '');
   document.querySelector('[data-profile="delete"]').disabled = here.length < 2;
-  document.querySelector('[data-profile="copy"]').disabled = !others.length;
+  document.querySelector('[data-profile="copy"]').disabled = !others.length || !stored;
+  for (const what of ['rename', 'duplicate']) document.querySelector('[data-profile="' + what + '"]').disabled = !stored;
   $('others-box').hidden = !others.length;
   $('others').replaceChildren(...others.map((p) => el('li', {},
     el('span', {}, p.name, p.device && p.device !== p.name ? el('small', { className: 'quiet' }, ' ' + p.device) : ''),
@@ -2718,7 +2720,7 @@ function drawMapper() {
   const also = map && m.news ? midi.maps.filter((o) => o !== map && o.source === map.source && o.number === map.number
     && (o.channel === map.channel || !o.channel || !map.channel)) : [];
   const others = map ? mapsFor(m.what).filter((o) => o !== map) : [];
-  const drawn = JSON.stringify([m.step, m.problem, plugged(), map && [map.source, map.number, map.channel, map.mode, map.adds],
+  const drawn = JSON.stringify([m.step, m.problem, plugged(), state.band?.state === 'in', map && [map.source, map.number, map.channel, map.mode, map.adds],
     also.map(targetText), others.map(sourceText)]);
   const body = $('mapper-body');
   if (drawn !== m.drawn) {
@@ -2743,7 +2745,9 @@ const does = (name, run, strong) => el('button', { className: strong ? 'key stro
 function mapWait(m) {
   const t = targetOf(m.what);
   if (m.step === 'none') {
-    const words = 'No keyboard is connected. Plug a USB MIDI keyboard into the board, and this window goes on by itself.';
+    const words = state.band?.state === 'in'
+      ? 'The keyboard at the main board does not play this one now, and none is plugged in here. Choose this one on the page of the main board, or plug a USB MIDI keyboard in here. Then this window goes on by itself.'
+      : 'No keyboard is connected. Plug a USB MIDI keyboard into the board, and this window goes on by itself.';
     return [words, el('p', {}, words), el('div', { className: 'bar' }, does('Close', closeMapper))];
   }
   if (m.step === 'late') {

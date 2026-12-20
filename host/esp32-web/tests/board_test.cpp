@@ -23,6 +23,7 @@
 #include "esp_idf.h"
 #include "esp_timer.h"
 #include "freertos/task.h"
+#include "kept_room.h"
 #include "lengths.h"
 #include "library.h"
 #include "link.h"
@@ -2903,12 +2904,44 @@ TEST(a_new_sound_and_a_change_of_it_come_in_one_message)
     fresh();
     offers::start();
     const int field = 0x1000 + offsetof(qsid::Instrument, resonance);
-    offers::set(static_cast<uint16_t>(field), 9);
-    offers::set(22, 40);  // whichever comes first, the sound is loaded before the change
+    const auto set = [](int number, int value) { offers::set(static_cast<uint16_t>(number), static_cast<uint16_t>(value)); };
+    const auto now = [&] {
+        settle();
+        const auto all = rows();
+        return std::pair<int, int>(row(all, 22).value, row(all, field).value);
+    };
+    set(22, 41);
+    const int own = now().second;  // as that sound has it
+    const int other = own ^ 1;
+    set(22, 40);
+    const int theirs = now().second;
+    CHECK(now().first == 40);
+    // The sound and then the knob
+    set(22, 41);
+    set(field, other);
+    CHECK(now() == std::make_pair(41, other));
+    // The knob and then the sound: it belonged to the one before, and the new one is as it was made
+    set(field, theirs ^ 2);
+    set(22, 40);
+    CHECK(now() == std::make_pair(40, theirs));
+    // The knob moves on over the change of the sound
+    set(field, theirs ^ 2);
+    set(22, 41);
+    set(field, other);
+    CHECK(now() == std::make_pair(41, other));
+    // The sound that plays already is not loaded once more, and loses nothing
+    set(field, own ^ 2);
+    set(22, 41);
+    CHECK(now() == std::make_pair(41, own ^ 2));
+    set(22, 40);
+    set(field, theirs ^ 2);
+    set(22, 40);
+    CHECK(now() == std::make_pair(40, theirs ^ 2));
+    // Another part is not touched by any of it
+    set(field + 0x100, 5);
+    set(22, 41);
     settle();
-    const auto all = rows();
-    CHECK_EQ(row(all, 22).value, 40);
-    CHECK_EQ(row(all, field).value, 9);
+    CHECK_EQ(row(rows(), field + 0x100).value, 5);
 }
 
 TEST(the_band_does_not_wait_for_the_sounds)
@@ -2993,6 +3026,188 @@ TEST(the_keyboard_at_the_main_board_has_its_profile)
     CHECK_EQ(settings::get(Set::Transpose), 5);  // gone, and nothing jumps
     wait_for_the_save();
     settings::set(Set::Transpose, 0);
+}
+
+// The tests before have left many. The one in use is the last of its keyboard and stays
+void few_profiles()
+{
+    const std::string all = list();
+    for (size_t at = 0; (at = all.find("\"id\":", at)) != std::string::npos; at++) {
+        on_profile("{\"do\":\"delete\",\"id\":" + std::to_string(atoi(all.c_str() + at + 5)) + "}");
+    }
+    settle();
+}
+
+// Anybody can send names over the radio, and what somebody has set up at this board stays
+TEST(names_from_the_radio_push_out_no_profile)
+{
+    fresh();
+    few_profiles();
+    const auto own = [](const char *name) {
+        g_usb = {};
+        g_usb.state = usb_midi::State::Ready;
+        g_usb.vid = 0x3333;
+        g_usb.pid = 0x4445;
+        strcpy(g_usb.name, name);
+        profiles::tick();
+        settle();
+    };
+    const auto files = [](const std::string &name) {
+        return std::count_if(fake_files.begin(), fake_files.end(), [&](const auto &f) {
+            return f.second.size() == sizeof(profile::Profile) && f.second.find(name) != std::string::npos;
+        });
+    };
+    const auto listed = [] {
+        const std::string all = list();
+        int n = 0;
+        for (size_t at = 0; (at = all.find("\"id\":", at)) != std::string::npos; at++) {
+            n++;
+        }
+        return n;
+    };
+    const auto far = [](int n) {
+        char name[16];
+        snprintf(name, sizeof name, "Forged %d", n);
+        profiles::far_keyboard(true, 1, static_cast<uint16_t>(n), name);
+        profiles::tick();
+        settle();
+    };
+    midi::shared(true);
+    own("Owner keys");
+    settings::set(Set::Transpose, 7);
+    profiles::tick();
+    wait_for_the_save();
+    CHECK_EQ(files("Owner keys"), 1);
+    g_usb = {};
+    profiles::tick();
+    // A new name five times a second. One of them gets a profile, and the rest play without
+    const int before = listed();
+    for (int i = 0; i < 300; i++) {
+        far(i);
+        fake_time += 200000;
+    }
+    CHECK(shows("has no profile here. What its knobs do is forgotten with the next keyboard. It gets one within a minute"));
+    fake_time += 60000000;
+    wait_for_the_save();
+    CHECK(shows("Forged 299") && !shows("has no profile here"));
+    const int made = files("Forged");
+    CHECK(made >= 2 && made <= 3 && listed() == before + made);
+    // For hours: the list fills up, and then it stays as it is
+    for (int i = 1000; i < 1100; i++) {
+        far(i);
+        fake_time += 61000000;
+        profiles::tick();
+        settle();
+    }
+    for (int i = 0; i < 4; i++) {
+        wait_for_the_save();
+    }
+    CHECK_EQ(listed(), 33);
+    CHECK_EQ(files("Forged"), 32 - before);
+    CHECK_EQ(files("Owner keys"), 1);
+    CHECK(shows("There is room for 32 profiles. Delete one to keep it") && shows("\"id\":0"));
+    // That one plays, and its knobs do what they were told to, until it goes
+    CHECK(on_midi("{\"do\":\"add\",\"map\":{\"source\":\"controller\",\"number\":77,\"target\":\"vibrato\"}}"));
+    const uint8_t knob[3] = {0xb0, 77, 90};
+    midi::input(midi::kBand, knob, 3, fake_time);
+    settle();
+    CHECK_EQ(g_module[0].vibrato, 90);
+    const int writes = g_file_changes;
+    wait_for_the_save();
+    CHECK(shows("\"number\":77") && g_file_changes == writes);
+    for (const char *what : {"rename", "duplicate", "copy", "delete", "use"}) {
+        CHECK(!on_profile(std::string("{\"do\":\"") + what + "\",\"id\":0,\"name\":\"x\",\"to\":0}"));
+    }
+    CHECK(on_profile("{\"do\":\"reset\"}") && !shows("\"number\":77"));
+    profiles::save_all();
+    profiles::save_at_once();
+    CHECK_EQ(files("Forged"), 32 - before);
+    // Room again: it is kept from now on, with what it has
+    CHECK(on_midi("{\"do\":\"add\",\"map\":{\"source\":\"controller\",\"number\":78,\"target\":\"vibrato\"}}"));
+    const size_t at = list().find("Forged 1005");
+    CHECK(at != std::string::npos);
+    const size_t id = list().rfind("\"id\":", at);
+    CHECK(on_profile("{\"do\":\"delete\",\"id\":" + std::to_string(atoi(list().c_str() + id + 5)) + "}"));
+    profiles::tick();
+    settle();
+    CHECK(shows("\"number\":78") && !shows("has no profile here") && !shows("\"id\":0"));
+    wait_for_the_save();
+    CHECK(files("Forged 1099") == 1 && files("Forged") == 32 - before && listed() == 32);
+    // The owner's keyboard is as it was. A new one at this board still gets a place
+    profiles::far_keyboard(false, 0, 0, "");
+    own("Owner keys");
+    CHECK_EQ(settings::get(Set::Transpose), 7);
+    own("New keys");
+    wait_for_the_save();
+    CHECK(files("New keys") == 1 && files("Owner keys") == 1 && listed() == 32);
+    settings::set(Set::Transpose, 0);
+    g_usb = {};
+    profiles::tick();
+    midi::shared(false);
+    few_profiles();
+}
+
+// What the owner did first: nothing in the port here, and a click on the icon of a knob
+TEST(the_keyboard_at_the_main_board_maps_its_knobs)
+{
+    fresh();
+    fake_time += 61000000;
+    midi::shared(true);
+    g_usb = {};
+    profiles::far_keyboard(true, 0x5678, 0x61, "Stage 61");
+    profiles::tick();
+    settle();
+    const auto far = [](int status, int d1, int d2) {
+        const uint8_t m[3] = {static_cast<uint8_t>(status), static_cast<uint8_t>(d1), static_cast<uint8_t>(d2)};
+        midi::input(midi::kBand, m, 3, fake_time);
+        settle();
+    };
+    CHECK(shows("\"connected\":true") && shows("Stage 61"));
+    CHECK(on_midi("{\"do\":\"learn\",\"target\":\"vibrato\"}"));
+    far(0xb0, 21, 10);
+    far(0xb0, 21, 40);
+    CHECK(shows("\"number\":21"));
+    far(0xb0, 21, 99);
+    CHECK_EQ(g_module[0].vibrato, 99);
+    CHECK(on_midi("{\"do\":\"learn\",\"target\":\"stop\"}"));
+    far(0x90, 61, 80);
+    far(0x80, 61, 0);
+    CHECK(shows("\"source\":\"key\"") && shows("\"number\":61"));
+    wait_for_the_save();
+    // After a restart it comes from this file
+    int found = 0;
+    for (const auto &f : fake_files) {
+        profile::Profile p;
+        if (f.second.size() != sizeof p) {
+            continue;
+        }
+        memcpy(&p, f.second.data(), sizeof p);
+        if (strcmp(p.device, "Stage 61") != 0 || !profile::clean(p)) {
+            continue;
+        }
+        found += std::count_if(p.maps, p.maps + p.count, [](const mapping::Map &m) {
+            return (m.source == mapping::Source::Controller && m.number == 21 && m.target == mapping::Target::Vibrato) ||
+                   (m.source == mapping::Source::Key && m.number == 61 && m.target == mapping::Target::Stop);
+        });
+    }
+    CHECK_EQ(found, 2);
+    midi::shared(false);
+    profiles::far_keyboard(false, 0, 0, "");
+    profiles::tick();
+    settle();
+}
+
+// The room for a message of the page is asked for once, and one moment without memory was enough
+// to close the line from the page for good
+TEST(room_that_was_not_there_is_asked_for_again)
+{
+    KeptRoom room;
+    const int before = fake_blocks;
+    fake_no_memory = true;
+    CHECK(room.get(100) == nullptr && room.get(100) == nullptr);
+    fake_no_memory = false;
+    uint8_t *const p = room.get(100);
+    CHECK(p != nullptr && room.get(100) == p && fake_blocks == before + 1);
 }
 
 // The voices of a tune that are off ------------------------------------------------------

@@ -120,22 +120,18 @@ demo::Run g_run;         // these two only in the sound task
 int64_t g_demo_from = 0;  // ms, when the last one started
 int64_t g_demo_cut = 0;   // and when one was cut off
 
-// What control_set() has left. kWhich and kOn come first, so a new sound and then a change of it
-// in one message end up as that.
+// What control_set() has left. Of each thing only the newest value, with when it came: a new
+// sound brings all its settings, so what was set before it must not land on it.
 constexpr int kAhead = 2;
-constexpr int32_t kNothing = INT32_MIN;
 struct Asked {
-    std::atomic<int32_t> value[kParts][kAhead + kMaxFields];
-    Asked()
-    {
-        for (auto &part : value) {
-            for (auto &v : part) {
-                v = kNothing;
-            }
-        }
-    }
+    struct Part {
+        int16_t value[kAhead + kMaxFields];
+        uint32_t when[kAhead + kMaxFields];  // counted from 1, 0 for nothing
+    } part[kParts];
+    uint32_t count;
 };
 Asked &g_asked = in_psram<Asked>();
+Lock g_asked_lock;  // held for a copy only
 std::atomic<bool> g_asks{false};
 
 std::atomic<uint32_t> g_serial{1};
@@ -359,24 +355,35 @@ void take_asked()
     if (!g_asks.exchange(false)) {
         return;
     }
+    static Asked &asked = in_psram<Asked>();  // sound task only
+    {
+        Guard g(g_asked_lock);
+        asked = g_asked;
+        memset(&g_asked, 0, sizeof g_asked);
+    }
     const qsid::FieldTable table = qsid::instrument_fields();
     Guard g(g_lock);
     for (int part = 0; part < kParts; part++) {
-        for (int i = 0; i < kAhead + static_cast<int>(table.count); i++) {
-            const int32_t value = g_asked.value[part][i].exchange(kNothing);
-            if (value == kNothing) {
-                continue;
-            }
-            const int field = i - kAhead;
-            if (field >= 0) {
-                change_field(part, table.fields[field], value);
-            } else if (field == kWhich) {
-                if (value >= 0 && value < preset_total() && value != position_of(g_work.preset[part])) {
-                    load_preset(part, id_at(value));
+        const Asked::Part &p = asked.part[part];
+        const uint32_t sound = p.when[kAhead + kWhich];
+        const auto fields = [&](bool before) {
+            for (size_t i = 0; i < table.count; i++) {
+                const uint32_t when = p.when[kAhead + i];
+                if (when && (when < sound) == before) {
+                    change_field(part, table.fields[i], p.value[kAhead + i]);
                 }
-            } else if (value != (g_work.setup.on >> part & 1)) {
-                switch_part(part, value != 0);
             }
+        };
+        fields(true);
+        const int which = p.value[kAhead + kWhich];
+        // The one that plays already stays as it was made, with those changes too
+        if (sound && which >= 0 && which < preset_total() && which != position_of(g_work.preset[part])) {
+            load_preset(part, id_at(which));
+        }
+        fields(false);
+        const int on = p.value[kAhead + kOn];
+        if (p.when[kAhead + kOn] && on != (g_work.setup.on >> part & 1)) {
+            switch_part(part, on != 0);
         }
     }
 }
@@ -1124,7 +1131,16 @@ void control_set(int part, int field, int value)
     if (part < 0 || part >= kParts || field < -kAhead || field >= kMaxFields) {
         return;
     }
-    g_asked.value[part][kAhead + field] = value;
+    {
+        Guard g(g_asked_lock);
+        Asked::Part &p = g_asked.part[part];
+        const int i = kAhead + field;
+        // The same sound once more is nothing new, and what was set since then stays
+        if (field != kWhich || !p.when[i] || p.value[i] != value) {
+            p.value[i] = static_cast<int16_t>(value);
+            p.when[i] = ++g_asked.count;
+        }
+    }
     g_asks = true;
     wake();
 }

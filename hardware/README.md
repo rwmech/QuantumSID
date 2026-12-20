@@ -25,6 +25,38 @@ If you just buy or build a finished QuantumSID module and plug it into your own 
 
 This is a plain summary, not legal advice. The license text in `LICENSE` is what counts.
 
+## What is in here
+
+- The SID on jumper wires, three boards: [its wiring page](test_module/README.md). This is what works today.
+- The synth on jumper wires, two boards: [below](#synth). Its firmware has not run on a board yet.
+- A draft of a circuit board for the sound module of the SID. Not routed and never made, so do not order it.
+
+Every other instrument with a MAX98357A on an ESP32-S3 can be wired like the synth.
+
+## Synth
+
+![The synth: the amp on the left, the ESP32-S3 on the right, and five wires between them](synth_unit/wiring.png)
+
+Parts: an ESP32-S3 N16R8 dev board with two USB-C ports, a MAX98357A I2S amp breakout, a 4 or 8 ohm speaker and 5 female-to-female jumper wires. The same picture as vector graphics: [wiring.svg](synth_unit/wiring.svg).
+
+| Wire | ESP32-S3 | Amp | Colour in the picture |
+|---|---|---|---|
+| 1 | 5V | VIN | red |
+| 2 | 4 | BCLK | yellow |
+| 3 | 5 | LRC | green |
+| 4 | 6 | DIN | blue |
+| 5 | GND | GND | black |
+
+- Measure before wiring. Plug in the port marked COM with no wire on the board, and measure the 5V pin against GND: about 5 V. Some boards feed that pin only after a jumper is closed.
+- Then unplug USB and connect the five wires.
+- The speaker goes on the terminal of the amp. Neither of its wires may touch GND, because both are driven.
+- GAIN and SD stay empty.
+- The order of the pins on the amp differs between makes. Go by the printed names.
+- A computer or charger goes on the port marked COM, the MIDI keyboard on the one marked USB. That port often gives no power by itself. [The page of the SID](test_module/README.md#midi-keyboard) says what to do about it.
+- If you bridged the USB-OTG pads for the keyboard, never plug a computer or charger into the port marked USB.
+
+The firmware of the synth is not in this branch yet, see [docs/plan.md](../docs/plan.md).
+
 ## Files
 
 - `quantumsid_v0_1.sch` schematic (EAGLE format, opens in Autodesk Fusion Electronics)
@@ -32,7 +64,8 @@ This is a plain summary, not legal advice. The license text in `LICENSE` is what
 - `quantumsid.lbr` part library used by both
 - `quantumsid_v0_1_jlc_bom.csv` JLCPCB assembly BOM (SMD parts only)
 - `quantumsid_v0_1_schematic.png` and `quantumsid_v0_1_preview.png` rendered previews
-- `test_module/` jumper wiring for the test module, drawn by `tools/gen_test_wiring.py`
+- `test_module/` jumper wiring of the SID, drawn by `tools/gen_test_wiring.py`
+- `synth_unit/` jumper wiring of the synth, drawn by `tools/gen_synth_wiring.py`
 - `tools/gen_quantumsid.py` generator for the schematic, board, library and BOM above, the editable source of the design
 - `tools/sch_preview.py` and `tools/preview.py` render the previews
 
@@ -42,13 +75,17 @@ Regenerate after any change:
 python3 tools/gen_quantumsid.py
 python3 tools/sch_preview.py
 python3 tools/preview.py
+python3 tools/gen_test_wiring.py
+python3 tools/gen_synth_wiring.py
 ```
+
+Look at every picture before you commit it.
 
 The generator checks pad clearances, board edges, mounting holes and that every schematic wire lands on the right pins, and stops on the first failure.
 
 ## Board v0.1 (draft)
 
-This is a draft starting point for the full device, which is not carved out yet. The first step is the test module, three boards joined by jumper wires, see [its wiring page](test_module/README.md). This board will change once that works.
+This is a draft for the sound module of the SID. It is older than the band and has no ESP32 on it, so it will change. The circuit boards come after the instruments work on jumper wires.
 
 - 42 x 30 mm, 2 layers, ground pour both sides, two M2.5 holes.
 - U1: RP2350-Zero in female header sockets (9 left, 9 right, 5 bottom).

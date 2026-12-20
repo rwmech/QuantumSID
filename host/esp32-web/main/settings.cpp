@@ -131,6 +131,9 @@ void to_json(Json &j, const char *key)
     j.end_obj();
 }
 
+// At most once in 2 s, and that for years without a pause would not wear out the flash: a value
+// takes 32 bytes in NVS, 126 of them fit in a page, and 15 of the 16 pages of partitions.csv take
+// turns. With 100,000 erases for each that is 189 million values, 12 years of one every 2 s.
 void save_if_quiet(bool at_once)
 {
     if (g_unsaved == 0 || (!at_once && esp_timer_get_time() - g_changed_at < 2000000)) {

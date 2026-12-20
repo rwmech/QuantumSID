@@ -60,6 +60,7 @@ class Midi:
         self.learning = None
         self.learner = None  # the page that asked
         self.unsaved = None
+        self.guest = False  # the active profile is not stored
         self.candidate = None
         self.learned = 0
         self.learned_index = -1
@@ -421,13 +422,16 @@ class Midi:
         return name
 
     def json(self):
-        device = self.board.keyboard
-        profiles = [dict(id=p["id"], name=p["name"], device=p["device"], vendor=p["vendor"], product=p["product"],
+        device = self.board.plays_now()
+        profiles = [dict(id=0 if self.guest and p is self.active else p["id"], name=p["name"], device=p["device"], vendor=p["vendor"], product=p["product"],
                          active=p is self.active, here=self.same_device(p, self.device_of(self.active))
                          or p is self.active) for p in self.profiles]
         problem = "" if not self.unsaved else (
             "%s could not be saved. The storage is full or does not work. Delete a few tunes, it tries again by itself"
             % self.unsaved["name"])
+        if self.guest:
+            problem = ("%s plays from the main board and has no profile here. What its knobs do is forgotten with the next "
+                       "keyboard. There is room for 32 profiles. Delete one to keep it" % self.active["name"])
         return dict(serial=self.serial, limit=MAX_MAPS, connected=device is not None, problem=problem, profiles=profiles,
                     channel=self.board.settings["midichannel"], transpose=self.board.settings["transpose"],
                     maps=[self.to_json(m) for m in self.maps])
@@ -538,7 +542,7 @@ class Midi:
         return None
 
     def use(self, p):
-        here = self.board.keyboard
+        here = self.board.plays_now()
         if here and not self.same_device(p, here):
             return self.clone(p, here, True)
         self.activate(p)
@@ -561,7 +565,7 @@ class Midi:
                                    if p["saved"] == saved and p["name"] == m["name"]), -1)
         if len(self.profiles) >= MAX_PROFILES:
             return "There is room for 32 profiles. Delete one first"
-        device = self.board.keyboard or (
+        device = self.board.plays_now() or (
             (j["device"], j.get("vendor", 0), j.get("product", 0)) if j.get("device") else self.device_of(self.active))
         self.keep()
         p = self.make_profile(self.own_name(str(j.get("name") or "Imported"), device), *device, maps=maps)

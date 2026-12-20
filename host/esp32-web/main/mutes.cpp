@@ -22,6 +22,11 @@
 namespace mutes {
 namespace {
 
+// Also how often the flash is written at most. Somebody would have to switch voices every 2 s for
+// years to wear it out: LittleFS spreads its blocks of 4 KB over what is free, so with a tenth of
+// the 12 MB free that is 300 blocks of 100,000 erases each, 30 million. A change takes 4 of them
+// at most, two for the file under its other name and two to rename it. 7 million changes, half a
+// year without a pause, and ten times as long with an empty storage.
 constexpr int64_t kQuiet = 2000000;
 constexpr size_t kMaxSongs = 256;
 constexpr uint8_t kAll = 7;

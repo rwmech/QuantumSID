@@ -8,6 +8,10 @@
  * so a power cut leaves the old one or the new one. NVS would do that too, but its 4000 byte
  * limit for one value is near and 32 of them would fill it.
  *
+ * A keyboard at the main board of a band comes by radio, where anybody can send a name. So it
+ * never pushes out a profile that is stored, and makes at most one new file a minute. Until it
+ * has one it plays as a guest: what its knobs do is kept in memory only.
+ *
  * Nobody but this file knows about more than one profile. midi.cpp, sound.cpp and settings.cpp
  * hold what is in use, and it is copied from there when something has changed.
  *
@@ -51,6 +55,8 @@ constexpr int kMaxProfiles = 32;
 constexpr int64_t kQuietUs = 2000000;
 constexpr int64_t kLatestUs = 60000000;  // saved by then even if somebody keeps playing
 constexpr int64_t kAgainUs = 10000000;   // after it did not work
+constexpr int64_t kFarEvery = 60000000;  // between two new profiles of keyboards that came by radio
+constexpr int kGuest = kMaxProfiles;     // the place in g_list that is never stored
 
 struct Device {
     uint16_t vendor, product;
@@ -58,7 +64,7 @@ struct Device {
 };
 
 Lock g_lock;
-Profile *g_list = nullptr;  // in PSRAM, 3 KB each
+Profile *g_list = nullptr;  // in PSRAM, 3 KB each. One more than there are, for the guest
 bool g_dirty[kMaxProfiles];
 int g_count = 0;
 int g_active = 0;
@@ -66,6 +72,7 @@ bool g_connected = false;
 Device g_device = {};  // the keyboard, if one is connected
 bool g_far_plays = false;
 Device g_far = {};  // the one at the main board of the band
+int64_t g_far_next = 0;  // when one that came by radio may be stored again
 int64_t g_changed_at = 0;
 int64_t g_dirty_since = 0;
 int64_t g_not_before = 0;
@@ -96,6 +103,9 @@ bool is_for(const Profile &p, const Device &d) { return profile::same_device(p, 
 
 void mark(int i)
 {
+    if (i == kGuest) {
+        return;
+    }
     const int64_t now = esp_timer_get_time();
     g_dirty[i] = true;
     g_changed_at = now;
@@ -168,6 +178,14 @@ std::string own_name(const char *wanted, const Device &d)
     }
 }
 
+void set_device(Profile &p, const Device &d)
+{
+    p.vendor = d.vendor;
+    p.product = d.product;
+    memset(p.device, 0, sizeof p.device);
+    strlcpy(p.device, d.name, sizeof p.device);
+}
+
 // Puts a copy at the end of the list, with a number of its own. -1 if there is no room.
 int append(const Profile &from, const Device &d, const char *name)
 {
@@ -184,26 +202,41 @@ int append(const Profile &from, const Device &d, const char *name)
     p.version = profile::kVersion;
     p.id = id + 1;
     p.used = 0;
-    p.vendor = d.vendor;
-    p.product = d.product;
-    memset(p.device, 0, sizeof p.device);
-    strlcpy(p.device, d.name, sizeof p.device);
+    set_device(p, d);
     memset(p.name, 0, sizeof p.name);
     strlcpy(p.name, own.c_str(), sizeof p.name);
     mark(g_count);
     return g_count++;
 }
 
+bool may_store_far() { return g_count < kMaxProfiles && esp_timer_get_time() >= g_far_next; }
+
 // A keyboard nobody has seen yet plays what was playing, with the controls every keyboard
 // starts with. What was tied before any keyboard was known goes along.
-void plugged(const Device &d)
+void plugged(const Device &d, bool far)
 {
-    if (is_for(g_list[g_active], d)) {
+    const bool goes_on = is_for(g_list[g_active], d);
+    if (goes_on && g_active != kGuest) {
         midi::list_changed();
         return;
     }
     int i = newest_for(d);
     if (i < 0) {
+        const bool mine = goes_on || !g_list[g_active].device[0];
+        if (far && !may_store_far()) {
+            Profile &p = g_list[kGuest];
+            p = g_list[g_active];
+            if (!mine) {
+                profile::default_controls(p);
+            }
+            set_device(p, d);
+            p.id = 0;
+            memset(p.name, 0, sizeof p.name);
+            strlcpy(p.name, clean_utf8(d.name, sizeof p.name - 1).c_str(), sizeof p.name);
+            activate(kGuest);
+            return;
+        }
+        g_far_next = far ? esp_timer_get_time() + kFarEvery : g_far_next;
         if (g_count >= kMaxProfiles) {  // the one nobody has used for the longest time makes room
             int oldest = g_active == 0 ? 1 : 0;
             for (int k = 0; k < g_count; k++) {
@@ -216,7 +249,6 @@ void plugged(const Device &d)
             g_active = g_active == g_count - 1 ? oldest : g_active;
             g_count--;
         }
-        const bool mine = !g_list[g_active].device[0];
         i = append(g_list[g_active], d, d.name);
         if (!mine) {
             profile::default_controls(g_list[i]);
@@ -242,7 +274,9 @@ void look_for_keyboard()
                       strcmp(d.name, g_device.name) != 0)) {
         g_device = d;
         g_connected = true;
-        plugged(d);
+        plugged(d, !here);
+    } else if (connected && g_active == kGuest && (here || may_store_far())) {
+        plugged(d, !here);
     } else if (!connected && g_connected) {
         g_connected = false;
         midi::list_changed();
@@ -397,7 +431,7 @@ const char *remove(int i)
     }
     g_count--;
     g_dirty[g_count] = false;
-    g_active -= i < g_active;
+    g_active -= g_active != kGuest && i < g_active;
     return nullptr;
 }
 
@@ -424,7 +458,7 @@ void start()
         nvs_close(h);
     }
     Guard g(g_lock);
-    g_list = static_cast<Profile *>(heap_caps_calloc(kMaxProfiles, sizeof(Profile), MALLOC_CAP_SPIRAM));
+    g_list = static_cast<Profile *>(heap_caps_calloc(kMaxProfiles + 1, sizeof(Profile), MALLOC_CAP_SPIRAM));
     ESP_ERROR_CHECK(g_list ? ESP_OK : ESP_ERR_NO_MEM);
     load_files();
     if (g_count == 0) {
@@ -551,16 +585,25 @@ void to_json(Json &j)
     {
         Guard g(g_lock);
         const int unsaved = find(g_unsaved);
-        j.flag("connected", g_connected);
-        j.str("problem", unsaved < 0 ? std::string()
-                                     : std::string(g_list[unsaved].name) + " could not be saved. The storage is full "
-                                           "or does not work. Delete a few tunes, it tries again by itself");
-        j.arr("profiles");
-        for (int i = 0; i < g_count; i++) {
-            const Profile &p = g_list[i];
+        std::string problem;
+        if (g_active == kGuest) {
+            problem = std::string(g_list[kGuest].name) + " plays from the main board and has no profile here. What its knobs do is "
+                      "forgotten with the next keyboard. " +
+                      (g_count < kMaxProfiles ? "It gets one within a minute" : "There is room for 32 profiles. Delete one to keep it");
+        } else if (unsaved >= 0) {
+            problem = std::string(g_list[unsaved].name) + " could not be saved. The storage is full or does not work. "
+                      "Delete a few tunes, it tries again by itself";
+        }
+        j.flag("connected", g_connected).str("problem", problem).arr("profiles");
+        // The guest has the number 0, which no request takes
+        for (int i = 0; i <= g_count; i++) {
+            if (i == g_count && g_active != kGuest) {
+                break;
+            }
+            const Profile &p = g_list[i == g_count ? kGuest : i];
             j.obj().num("id", p.id).str("name", p.name).str("device", p.device);
-            j.num("vendor", p.vendor).num("product", p.product).flag("active", i == g_active);
-            j.flag("here", i == g_active || is_for(p, device_of(g_list[g_active]))).end_obj();
+            j.num("vendor", p.vendor).num("product", p.product).flag("active", &p == &g_list[g_active]);
+            j.flag("here", &p == &g_list[g_active] || is_for(p, device_of(g_list[g_active]))).end_obj();
         }
     }
     j.end_arr().num("channel", settings::get(Set::MidiChannel)).num("transpose", settings::get(Set::Transpose));
