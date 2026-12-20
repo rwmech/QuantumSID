@@ -36,6 +36,7 @@
 #include "nvs.h"
 #include "outgoing.h"
 #include "radio_watch.h"
+#include "save_when.h"
 #include "shelf.h"
 #include "status_light.h"
 #include "usb_midi.h"
@@ -47,7 +48,6 @@ namespace {
 
 const char *TAG = "stage";
 constexpr uint32_t kTickMs = 10;
-constexpr int64_t kQuietUs = 2000000;  // a change is stored once there was no other for this long
 constexpr int64_t kGlowUs = 220000;    // how long a note is seen on the light
 constexpr uint32_t kKnobsMagic = 0x32424e4b;  // another one when Knob changes
 constexpr uint32_t kBeforeMagic = 0x31424e4b;  // KnobBefore
@@ -272,10 +272,8 @@ Shelf g_shelf;
 uint32_t g_knobs_of = 0;  // whose knobs are in use, 0 for nobody's
 char g_knobs_name[band::kKeyboardNameSize] = "";
 band::Keyboard g_keyboard = {};
-uint32_t g_kept = 0;         // Conductor::changes() as stored
-uint32_t g_seen = 0;         // and as of the last look
-uint32_t g_serial_seen = 0;  // of the knobs
-int64_t g_changed_at = 0;
+uint32_t g_kept = 0;  // Conductor::changes() as stored
+SaveWhen g_save_when;
 
 // "knobs0" to "knobs7" are from older firmware and stay for it
 void place_key(int place, char (&key)[8]) { snprintf(key, sizeof key, "map%d", place); }
@@ -491,7 +489,7 @@ void start()
     } else {
         kept = {};
     }
-    g_kept = g_seen = g_band->changes();
+    g_kept = g_band->changes();
     if (!fetch("shelf", &g_shelf, sizeof g_shelf, sizeof g_shelf) || !g_shelf.good()) {
         g_shelf = Shelf();
     }
@@ -501,7 +499,7 @@ void start()
         memcpy(g_knobs_name, workroom()->name, sizeof g_knobs_name);
         g_knobs_name[sizeof g_knobs_name - 1] = 0;
     }
-    g_serial_seen = g_book.serial;
+    g_save_when.start(g_band->changes() + g_book.serial, g_band->urgent());
     if (xTaskCreatePinnedToCore(run, "radio", 6144, nullptr, kPrioLinkRx, nullptr, kCoreMidi) != pdPASS) {
         ESP_LOGE(TAG, "the task of the radio did not start");
         status_light::error(INT32_MAX);
@@ -511,20 +509,13 @@ void start()
 void tick()
 {
     follow_keyboard();
-    const int64_t now = now_us();
-    uint32_t changes, serial;
+    bool due;
     {
         Guard g(g_lock);
-        changes = g_band->changes();
-        serial = g_book.serial;
+        const int64_t now = now_us();
+        due = g_save_when.due(now, g_band->changes() + g_book.serial, g_band->urgent(), g_band->playing(now));
     }
-    if (changes != g_seen || serial != g_serial_seen) {
-        g_seen = changes;
-        g_serial_seen = serial;
-        g_changed_at = now;
-    }
-    if (g_changed_at && now - g_changed_at > kQuietUs) {
-        g_changed_at = 0;
+    if (due) {
         save_at_once();
     }
 }

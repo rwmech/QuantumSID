@@ -174,6 +174,7 @@ public:
     void restore(const Kept &kept, const More &more);  // more: all 0 if there is none
     void keep(Kept &kept, More &more) const;
     uint32_t changes() const { return changes_; }  // goes up when keep() has something new
+    uint32_t urgent() const { return urgent_; }    // and this one too if somebody changed who is in the band
     uint32_t news() const { return news_; }        // the same for view(), so that the page hears of it at once
 
     // From the radio task
@@ -447,6 +448,7 @@ private:
     Hands hands_;                 // and what it needs to know of them when it was away
     uint8_t lights_ = 0;
     uint32_t lists_ = 0;
+    uint32_t urgent_ = 0;
     uint32_t changes_ = 0;
     uint32_t news_ = 0;
     uint32_t bad_ = 0;

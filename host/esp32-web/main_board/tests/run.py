@@ -39,7 +39,7 @@ BEFORE = {
              ["band", "Conductor", "Clock", "mapping", "knobs"]),
 }
 
-C, N, H, W, K, T, J, B, S, O, P = "conductor.cpp", "conductor.h", "hands.h", "radio_watch.h", "knobs.cpp", "clock.h", "band_json.cpp", "band_json.h", "shelf.h", "outgoing.h", "common/band_protocol.cpp"
+C, N, H, W, U, V, K, T, J, B, S, O, P = "conductor.cpp", "conductor.h", "hands.h", "radio_watch.h", "turns.h", "save_when.h", "knobs.cpp", "clock.h", "band_json.cpp", "band_json.h", "shelf.h", "outgoing.h", "common/band_protocol.cpp"
 # (test that must fail, file in main_board/ or in common/, original text, text with the bug)
 BUGS = [
     ("a_new_unit_waits_until_somebody_adds_it", C, "    band::Welcome later = {};\n", "    band::Welcome later = {};\n    later.place = 1;\n"),
@@ -275,6 +275,21 @@ BUGS = [
     ("a_real_unit_that_hears_nothing_is_not_spoken_to_all_the_time", N, "static constexpr int kBad = 3;", "static constexpr int kBad = 30000;"),
     ("a_real_unit_that_drops_out_gets_everything_back", C, "    } else if (u.given) {  // KeySender", "    } else if (false) {  // KeySender"),
     ("a_value_set_while_nothing_arrives_is_not_taken_back", C, "                r.held_until = now + kHoldUs;\n", ""),
+    ("a_slow_instrument_holds_up_only_its_own_lists", U, "if (!item_[i].begun && !served(item_[i].who)) {", "if (!item_[i].begun) {"),
+    ("a_slow_instrument_holds_up_only_its_own_lists", U, "                item_[i].begun = true;\n", ""),
+    ("one_instrument_does_not_take_all_the_room", U, " || his >= kRoom / 2) {", ") {"),
+    ("one_instrument_does_not_take_all_the_room", U, "            if (item_[i].begun && item_[i].who == who) {\n                for", "            if (item_[i].who == who) {\n                for"),
+    ("one_instrument_does_not_take_all_the_room", U, "if (count_ == kRoom || ", "if ("),
+    ("who_is_in_the_band_is_written_at_once", V, "rested || at_once", "rested"),
+    ("who_is_in_the_band_is_written_at_once", V, "        waits_ = hurry_ = false;\n", ""),
+    ("everything_else_is_written_when_it_has_rested", V, "hurry_ && !playing", "!playing"),
+    ("everything_else_is_written_when_it_has_rested", V, "            changed_at_ = now;\n", "            changed_at_ = waits_ ? changed_at_ : now;\n"),
+    ("nothing_is_written_at_once_while_somebody_plays", V, " && !playing", ""),
+    ("a_flood_of_presses_is_not_written_each_time", V, " && now - written_at_ >= kRest", ""),
+    ("add_remove_and_always_are_urgent", C, "                give_keyboard(place_of(*u));\n            }\n            changes_++;\n            urgent_++;\n", "                give_keyboard(place_of(*u));\n            }\n            changes_++;\n"),
+    ("add_remove_and_always_are_urgent", C, "            give_keyboard(place);\n        }\n        changes_++;\n        urgent_++;\n", "            give_keyboard(place);\n        }\n        changes_++;\n"),
+    ("add_remove_and_always_are_urgent", C, "        give_keyboard(0);\n    }\n    changes_++;\n    urgent_++;\n", "        give_keyboard(0);\n    }\n    changes_++;\n"),
+    ("add_remove_and_always_are_urgent", C, "        u->welcome_at = now;\n        changes_++;\n        urgent_++;\n", "        u->welcome_at = now;\n        changes_++;\n"),
 ]
 
 

@@ -1286,6 +1286,7 @@ Conductor::Result Conductor::add(const uint8_t id[6], int64_t now)
                 give_keyboard(place_of(*u));
             }
             changes_++;
+            urgent_++;
             if (u->asks_at) {
                 arrives(*u, now);
             } else {
@@ -1320,6 +1321,7 @@ Conductor::Result Conductor::add(const uint8_t id[6], int64_t now)
             give_keyboard(place);
         }
         changes_++;
+        urgent_++;
         if (f.free) {
             u.free_at = now;
             invite(u, now);
@@ -1356,6 +1358,7 @@ Conductor::Result Conductor::remove(int place, int64_t now)
         give_keyboard(0);
     }
     changes_++;
+    urgent_++;
     return Result::Ok;
 }
 
@@ -1386,6 +1389,7 @@ Conductor::Result Conductor::always(int place, bool on, int64_t now)
         u->tell_welcome = u->here;  // it has to know too
         u->welcome_at = now;
         changes_++;
+        urgent_++;
         news_++;
         pump(*u, now);
     }

@@ -387,21 +387,23 @@ const MOST_TUNES = 200;  // shown at once
 
 async function loadTunes(u) {
   const list = { tunes: null, lengths: new Map(), problem: '', asking: true };
+  const wanted = () => tuneLists.get(u.id) === list;  // it was not closed meanwhile
   const where = '?place=' + u.place + '&id=' + u.id;
   tuneLists.set(u.id, list);
   try {
-    list.tunes = await request('/api/unit/tunes' + where);
-    if (!Array.isArray(list.tunes)) throw new Error('The instrument has no list of tunes');
+    const got = await request('/api/unit/tunes' + where);
+    if (!Array.isArray(got)) throw new Error('The list came only in part. Load it again');  // request() makes {} of it
+    list.tunes = got.filter((t) => t && typeof t === 'object');
   } catch (e) {
-    list.tunes = null;
     list.problem = e.message;
   }
   list.asking = false;
+  if (!wanted()) return;
   drawTunes(u.place);
   if (!list.tunes) return;
   try {  // without them the list is as good
     for (const [tune, ms, how] of (await request('/api/unit/lengths' + where)).tunes) list.lengths.set(tune, [Number(ms) || 0, how]);
-    drawTunes(u.place);
+    if (wanted()) drawTunes(u.place);
   } catch { /* it is working them out, or too busy */ }
 }
 

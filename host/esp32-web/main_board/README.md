@@ -120,6 +120,8 @@ python main_board/tools/mock_main.py
 | `shelf.h` | which keyboards have stored knobs, and which goes when there are too many |
 | `band_json.h`, `band_json.cpp` | what the page is told, and what it may ask |
 | `errand.h`, `errand.cpp` | fetches the list of tunes from a unit for the page |
+| `turns.h` | whose list is next |
+| `save_when.h` | when what has changed is written to the flash |
 | `stage.h`, `stage.cpp` | tasks, lock, radio, light and storage. All that needs ESP-IDF |
 | `web_band.inc` | the part of `main/web.cpp` that only this board has |
 | `main.cpp` | starts everything |
@@ -146,10 +148,10 @@ The rest is shared with the SID unit and lives in `../main/`: Wi-Fi, web server,
 - A unit may announce up to 512 settings. More are cut off, and a test plants that case. The SID unit has about 255.
 - What is larger than 2 KB goes to the external memory, see `main.cpp`. Whatever an interrupt, USB or DMA touches has to ask for internal memory with `heap_caps_malloc`, however small it is today.
 - `Knob` is stored as it is, under `map0` to `map7`. Change `kKnobsMagic` in `stage.cpp` with it, and what was stored before is left out, unless somebody writes what `knobs::from_before()` is for the one before. Those of older firmware, under `knobs0` to `knobs7`, are taken over once and stay there for going back.
-- What is stored is written 2 seconds after the last change, or a fader would wear out the flash.
+- What is stored is written 2 seconds after the last change, or a fader would wear out the flash. Add, Remove and Always connect are written at once, because the instrument stores them too and waits for this board then. Not while somebody plays, since writing stops both cores for a moment, and at most every 2 seconds. `save_when.h` decides it.
 - Everything from the radio and from the page is checked in one place each: the decoders of `common/band_protocol.h` as the conductor calls them, and `band_json.cpp`. Do not read fields anywhere else.
-- The list of tunes is the one thing this board fetches for the page from a unit, because a page on your own network cannot reach the hotspot. Only `/api/tunes` and `/api/lengths`, only from the unit with that id at that place, and only if its address is on the hotspot. It goes on as it comes, up to 1 MB and 20 seconds, and as JSON whatever the unit calls it. If it breaks off, the connection to the page is closed, so that half a list is not taken for a whole one.
-- That runs in a task of its own below the keys, one list at a time with 3 waiting. Nothing of it is kept here: 2000 tunes are about half a megabyte.
+- The list of tunes is the one thing this board fetches for the page from a unit, because a page on your own network cannot reach the hotspot. Only `/api/tunes` and `/api/lengths`, only from the unit with that id at that place, and only if its address is on the hotspot. It goes on as it comes, up to 1 MB and 20 seconds, and as JSON whatever the unit calls it. If it breaks off, the connection to the page is closed, so that half a list is not taken for a whole one, and the page says that only a part came.
+- That runs in two tasks of its own below the keys, with room for 6 lists and for 3 of one unit. Both never work for the same unit, so a slow one only holds up its own lists. More than two would need more sockets: the web server takes 17 of 20 and the names of the hotspot one. Nothing of a list is kept here: 2000 tunes are about half a megabyte.
 - It uses a socket and the HTTP parser that the web server has anyway. `esp_http_client` brings all of TLS with it, also with HTTPS switched off, and made the firmware 103 KB larger (measured 2026-12-20).
 - Between `// shared: on` and `// shared: off` in `web/app.js` is what both pages use. A change there needs the page tests of both.
 - Two structs with the same fields can differ in their padding, so a stored or received one is compared field by field and not with `memcmp`.
