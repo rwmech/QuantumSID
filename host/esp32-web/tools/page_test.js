@@ -344,7 +344,7 @@
 
     // Ends of the words themselves, the boxes around them may be wider
     const words = (node) => {
-      const range = document.createRange();
+      const range = node.ownerDocument.createRange();
       range.selectNodeContents(node);
       return range.getBoundingClientRect();
     };
@@ -353,8 +353,9 @@
       if (broken.length) throw new Error(broken.map((l) => l.textContent).join(', '));
     }, () => true);
     off = [];
-    await test('a long value has room beside its name', () => {
-      for (const box of $$('#editor .half')) {
+    const crowded = (page) => {
+      const bad = [];
+      for (const box of page.querySelectorAll('#editor .half')) {
         const out = box.querySelector('output');
         const was = out.textContent;
         out.textContent = /attack|decay|release/.test(out.htmlFor) ? '750 ms' : box.querySelector('input').min;
@@ -362,8 +363,12 @@
         const clear = words(out).left - Math.max(words(name).right, ...$$('.info', box).map((i) => i.getBoundingClientRect().right));
         const below = words(out).top >= words(name).bottom - 4;
         out.textContent = was;
-        if (clear < 4 && !below) off.push(out.htmlFor + ' ' + Math.round(clear));
+        if (clear < 4 && !below) bad.push(out.htmlFor + ' ' + Math.round(clear));
       }
+      return bad;
+    };
+    await test('a long value has room beside its name', () => {
+      off = crowded(document);
       if (off.length) throw new Error(off.join(', '));
     }, () => true);
     await act('/api/sound', { do: 'setup', mode: 'channels' });
@@ -480,6 +485,15 @@
       inside('browse').click();
       await turn(innerWidth, false);
       await turn(wide ? 900 : 1200, wide);
+    }, () => true);
+    await test('a long value has room at every other width too', () => {
+      const bad = [];
+      for (let width = 740; width <= 1940; width += 24) {
+        frame.style.width = width + 'px';
+        const first = crowded(frame.contentDocument)[0];
+        if (first) bad.push(width + ': ' + first);
+      }
+      if (bad.length) throw new Error(bad.join(', '));
     }, () => true);
     frame.remove();
     await test('also where nothing can be stored', () => {

@@ -1559,7 +1559,10 @@ function showPreset(id) {
   const list = $('sound-list');
   const top = now.row.offsetTop - list.offsetTop;
   const head = 32;  // the name of the kind stays on top of the list
-  if (top < list.scrollTop + head || top + now.row.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = top - list.clientHeight / 3;
+  if (top < list.scrollTop + head || top + now.row.offsetHeight > list.scrollTop + list.clientHeight) {
+    // All of it, also where the list is hardly higher than one
+    list.scrollTop = Math.max(top - list.clientHeight / 3, top + now.row.offsetHeight - list.clientHeight);
+  }
 }
 
 // The panel beside the sound has tabs, and goes away as a whole. The live view and the settings

@@ -372,7 +372,7 @@ body:has(#piano[hidden]) #browse-box { height: calc(100vh - 156px - var(--deck))
 .group > * { grid-column: 1 / -1; }
 .group > .half, .pair-group > .field { grid-column: auto; }
 .half .named { gap: 4px; }
-@media (min-width: 1081px) and (max-width: 1299px) {  /* three narrow cards, the value goes below its name */
+@media (min-width: 1081px) and (max-width: 1439px), (min-width: 1081px) and (max-width: 1599px) and (pointer: coarse) {  /* three narrow cards, the value goes below its name */
   .group > .half > output { grid-column: 1 / -1; text-align: left; }
 }
 .toggles { display: grid; }
