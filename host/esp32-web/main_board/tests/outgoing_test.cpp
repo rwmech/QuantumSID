@@ -53,6 +53,27 @@ TEST(keys_go_first)
     }
 }
 
+TEST(keys_that_would_be_late_can_be_taken_out)
+{
+    Queue q;
+    q.put(1, band::MSG_PING, 1);
+    q.put(2, band::MSG_MIDI, 2);
+    q.put(0, band::MSG_HERE, 3);
+    q.put(2, band::MSG_SETTING, 4);
+    q.put(3, band::MSG_MIDI, 5);
+    for (const int wanted : {2, 5}) {
+        CHECK(q.out->take_keys(q.item));
+        CHECK_EQ(q.item.frame[8] | q.item.frame[9] << 8, wanted);
+    }
+    CHECK(!q.out->take_keys(q.item));
+    CHECK_EQ(q.out->waiting(), 3);
+    CHECK(q.put(2, band::MSG_MIDI, 6));  // their room is free again, and nothing else is overwritten
+    CHECK(q.put(4, band::MSG_MIDI, 7));
+    for (const int wanted : {4, 6, 7, 1, 3, -1}) {
+        CHECK_EQ(q.next(), wanted);
+    }
+}
+
 TEST(keys_always_find_room)
 {
     Queue q;

@@ -304,6 +304,8 @@ private:
         int64_t keys_at;  // when the MIDI that is under way was made
         int64_t sure_at;  // it has them all since then
         bool given;       // the next MIDI, or the one under way, gives back what is held
+        int64_t given_before;  // what was pressed until then
+        int64_t failed_at;     // when the last MIDI that was not confirmed was made. Its starts of notes are gone
         uint16_t last_number;  // of its last HELLO or other message
         bool knows_last;
         int failures;  // in a row, since failing_since

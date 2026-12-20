@@ -90,8 +90,12 @@ TEST(an_instrument_that_drops_out_gets_everything_back)
             CHECK(came({0xb0, 1, 33}));
             CHECK_EQ(b.units[0]->sounds(), 0);
             CHECK_EQ(figures(b, place).drops, 1u);
-            CHECK(figures(b, place).longest_ms >= static_cast<uint32_t>(seconds) * 1000 - 300);
-            CHECK(figures(b, place).longest_ms <= static_cast<uint32_t>(seconds) * 1000 + 3500);
+            if (seconds < 5) {
+                CHECK(figures(b, place).longest_ms >= static_cast<uint32_t>(seconds) * 1000 - 300);
+                CHECK(figures(b, place).longest_ms <= static_cast<uint32_t>(seconds) * 1000 + 3500);
+            } else {  // as long as being switched off is not the longest drop
+                CHECK_EQ(figures(b, place).longest_ms, 0u);
+            }
             CHECK_EQ(figures(b, b.units[0]->place).drops, 0u);
 
             b.play(0x80, 60, 0);
@@ -188,6 +192,98 @@ TEST(a_short_gap_costs_no_held_key)
     }
 }
 
+TEST(all_notes_off_is_not_taken_back_after_a_drop)
+{
+    for (const uint8_t cc : {120, 123}) {  // all sound off, all notes off
+        for (const bool off : {false, true}) {
+            fake::Band b(1);
+            b.gather();
+            fake::Unit &u = *b.units[0];
+            b.play(0x90, 60, 100);
+            b.play(0x90, 62, 100);
+            b.play(0x92, 64, 90);  // another channel
+            b.pass(200);
+            CHECK_EQ(u.sounds(), 3);
+            b.play(0xb0, cc, 0);
+            b.pass(200);
+            CHECK_EQ(u.sounds(), 1);
+            (off ? u.on : u.near) = false;
+            b.pass(2000);
+            if (off) {
+                u.start_again();
+            }
+            u.heard.clear();
+            u.on = u.near = true;
+            b.pass(3500);
+            CHECK_EQ(b.view().unit[0].is, Conductor::Is::Here);
+            CHECK(!u.sounding[0][60]);
+            CHECK(!u.sounding[0][62]);
+            CHECK(u.sounding[2][64]);
+            CHECK_EQ(starts(u, 60), 0);
+            CHECK_EQ(starts(u, 62), 0);
+        }
+    }
+}
+
+// The start of a note goes out once, also when it is pressed just before the instrument is back
+TEST(a_key_pressed_as_a_drop_ends_is_struck_once)
+{
+    for (const int drop : {400, 1000, 2500}) {
+        for (int before = 0; before <= 120; before += 10) {
+            for (const bool held : {false, true}) {
+                for (int lose = 0; lose <= 4; lose++) {  // 3 and 4: one arrives, then some are lost
+                    fake::Band b(1);
+                    b.gather();
+                    fake::Unit &u = *b.units[0];
+                    if (held) {
+                        b.play(0x90, 60, 100);  // so that it has missed some when it is back
+                    }
+                    b.pass(1000);
+                    u.near = false;
+                    b.pass(drop - before);
+                    b.play(0x90, 67, 80);
+                    b.pass(before);
+                    u.near = true;
+                    b.lose_type = band::MSG_MIDI;
+                    b.lose_next = lose <= 2 ? lose : lose - 2;
+                    b.lose_skip = lose <= 2 ? 0 : 1;
+                    b.pass(1500);
+                    CHECK(u.sounding[0][67]);
+                    CHECK_EQ(u.again, 0);  // started again only where it was cut, as by a restart
+                    CHECK_EQ(u.sounding[0][60], held);
+                    b.play(0x80, 67, 0);
+                    b.play(0x80, 60, 0);
+                    b.pass(300);
+                    CHECK_EQ(u.sounds(), 0);
+                }
+            }
+        }
+    }
+}
+
+// Nothing went missing: a key after a long rest goes out once, also when the message with it
+// arrives and is said to be lost, or a message after it is lost
+TEST(a_key_after_a_rest_is_struck_once)
+{
+    for (int lose = 0; lose <= 3; lose++) {
+        for (int wait = 0; wait <= 100; wait += 20) {
+            fake::Band b(1);
+            b.gather();
+            fake::Unit &u = *b.units[0];
+            b.pass(2000);  // nothing played, so nothing for it to miss
+            b.lose_type = band::MSG_MIDI;
+            b.doubt_next = !lose;
+            b.play(0x90, 67, 80);
+            b.pass(wait);
+            b.lose_next = lose;
+            b.pass(1500);
+            CHECK(u.sounding[0][67]);
+            CHECK_EQ(starts(u, 67), 1);
+            CHECK_EQ(u.again, 0);
+        }
+    }
+}
+
 TEST(the_hands_are_empty_on_another_instrument)
 {
     fake::Band b(2);
@@ -273,9 +369,16 @@ TEST(a_drop_that_lasts_is_counted_too)
     fake::Band b(1);
     b.gather();
     b.units[0]->near = false;
-    b.pass(30000);
+    b.pass(3000);
     CHECK_EQ(figures(b, 1).drops, 1u);
-    CHECK(figures(b, 1).longest_ms > 29000);
+    CHECK(figures(b, 1).longest_ms > 2900);
+    b.units[0]->near = true;
+    b.pass(1000);
+    b.units[0]->near = false;
+    b.pass(30000);  // switched off, as far as anybody can tell
+    CHECK_EQ(figures(b, 1).drops, 2u);
+    CHECK(figures(b, 1).longest_ms > 2900);
+    CHECK(figures(b, 1).longest_ms < 4000);
 }
 
 // It waits for longer than a value of ours counts more than what the instrument tells

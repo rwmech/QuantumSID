@@ -212,6 +212,14 @@ void run(void *)
             up = band_radio::start(band_radio::Role::Main);
             if (!up) {
                 status_light::error(2000);
+                {
+                    // Counted as lost: KeySender leaves out the starts of notes, the rest goes again
+                    static Outgoing::Item late;
+                    Guard g(g_lock);
+                    for (int i = 0; i < Outgoing::kRoom && g_out->take_keys(late); i++) {
+                        g_band->sent(late.to, false, now_us());
+                    }
+                }
                 vTaskDelay(pdMS_TO_TICKS(1000));
                 continue;
             }

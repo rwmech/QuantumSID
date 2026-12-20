@@ -72,6 +72,23 @@ public:
     }
     int waiting() const { return count_; }
 
+    // The oldest message with keys. While the radio cannot start they get old, and a late
+    // start of a note is worse than a lost one
+    bool take_keys(Item &out)
+    {
+        for (int n = 0; n < count_; n++) {
+            const uint8_t slot = order_[n];
+            if (item_[slot].keys()) {
+                out = item_[slot];
+                count_--;
+                memmove(order_ + n, order_ + n + 1, static_cast<size_t>(count_ - n));
+                order_[count_] = slot;
+                return true;
+            }
+        }
+        return false;
+    }
+
     int64_t key_at = 0;  // the key that is being worked on
 
 private:

@@ -201,8 +201,11 @@ void Conductor::landed(Unit &u, uint8_t type, bool arrived, int64_t now)
             u.given = false;
             missed_some(u, now);
             u.sure_at = now;
-        } else if (u.given) {  // KeySender sends no start of a note again
-            hands_.give(u.keys, now, u.keys_at);
+        } else {
+            u.failed_at = u.keys_at;
+            if (u.given) {  // KeySender sends no start of a note again
+                hands_.give(u.keys, now, u.given_before);
+            }
         }
         break;
     case band::MSG_KEYBOARD:
@@ -219,6 +222,7 @@ void Conductor::landed(Unit &u, uint8_t type, bool arrived, int64_t now)
             if (place_of(u) == chosen_) {
                 hands_.give(u.keys, now, now);
                 u.given = true;
+                u.given_before = now;
             }
         }
         break;
@@ -813,12 +817,15 @@ void Conductor::leaves(Unit &u)
 }
 
 // Its messages arrive again. After so long without them it has let go of everything by itself,
-// and what was pressed since is lost, or so late that KeySender has left it out
+// and what was pressed since is lost: in a message that was not confirmed, or so late that
+// KeySender has left it out. What is in the message that arrived is not given again.
 void Conductor::missed_some(Unit &u, int64_t now)
 {
     const int64_t since = u.failures ? std::min(u.sure_at, u.failing_since) : u.sure_at;
     if (place_of(u) == chosen_ && now - since >= ms(band::kKeysGoneMs)) {
-        hands_.give(u.keys, now, u.keys_at - kLateUs);
+        // KeySender still sends a start that is exactly kLateUs old
+        u.given_before = std::max(u.keys_at - kLateUs - 1, u.failed_at);
+        hands_.give(u.keys, now, u.given_before);
         u.given = true;
     }
 }
@@ -829,7 +836,9 @@ void Conductor::heard(Unit &u, int64_t now)
     const int64_t silent = u.heard ? now - u.heard : 0;
     if (silent >= kDropUs) {
         u.drops++;
-        u.longest = std::max(u.longest, silent);
+        if (silent < ms(band::kUnitGoneMs)) {  // longer is mostly switched off, and would hide the real ones
+            u.longest = std::max(u.longest, silent);
+        }
     }
     u.heard = now;
 }
@@ -1526,7 +1535,7 @@ int Conductor::figures(Figures out[kPlaces], int64_t now) const
         if (u.used && !ghost(u)) {
             const int64_t silent = u.heard ? now - u.heard : 0;
             const bool gone = silent >= kDropUs;  // and not back yet
-            const int64_t longest = std::max(u.longest, gone ? silent : 0) / 1000;
+            const int64_t longest = std::max(u.longest, gone && silent < ms(band::kUnitGoneMs) ? silent : 0) / 1000;
             out[n++] = {static_cast<uint8_t>(place_of(u)), u.sent, u.lost, u.arrivals.lost(), u.arrivals.repeated(),
                         u.delay_us, u.worst_us, u.drops + gone, static_cast<uint32_t>(std::min<int64_t>(longest, UINT32_MAX))};
         }
