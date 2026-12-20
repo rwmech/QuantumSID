@@ -66,6 +66,7 @@ else()
         "player.cpp"
         "profile.cpp"
         "profiles.cpp"
+        "sid_unit.cpp"
         "sound.cpp"
         "storage.cpp"
         "unit.cpp"

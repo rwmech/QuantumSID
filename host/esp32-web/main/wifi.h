@@ -22,8 +22,15 @@ constexpr int kMostDevices = 15;  // asked for, all that ESP-IDF allows: 8 units
 constexpr bool kStaysOn = true;   // the units are on it
 constexpr bool kMany = false;     // one is enough for a band
 #else
-constexpr const char *kHostName = "quantumsid";
-constexpr const char *kHotspotPrefix = "QuantumSID-";
+// Other instruments that use this code set their own names with these two
+#ifndef QSID_HOST_NAME
+#define QSID_HOST_NAME "quantumsid"
+#endif
+#ifndef QSID_HOTSPOT_PREFIX
+#define QSID_HOTSPOT_PREFIX "QuantumSID-"
+#endif
+constexpr const char *kHostName = QSID_HOST_NAME;
+constexpr const char *kHotspotPrefix = QSID_HOTSPOT_PREFIX;
 constexpr int kMostDevices = 4;
 constexpr bool kStaysOn = false;  // the hotspot goes off once the home network is joined
 constexpr bool kMany = true;      // several in one band, so each has a name of its own
@@ -38,6 +45,7 @@ struct Band {
     uint8_t address[6];  // of that hotspot. Anybody can open one with the same name
     uint8_t channel;     // where the main board was last, 0 for not known
     bool busy;        // somebody plays: no change of network now
+    bool holding;     // a key is held. Then busy is set too
     uint32_t choice;  // another number when somebody has chosen again
     int64_t heard;    // when the radio last heard the main board, 0 for never
     bool free;        // nobody has this unit, so that any main board may take it
