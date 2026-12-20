@@ -1,0 +1,143 @@
+# The mapper: several keyboards, pads and knobs
+
+Design of 2026-12-20, nothing in here is built. It comes after the looper is joined to the main board. The wire format is in [band-protocol.md](band-protocol.md), under "Keys from the port of a unit" and "Time".
+
+## Open questions for the owner
+
+Each has a pick. Without an answer the pick gets built.
+
+- One mapping, or several to switch between on the board, such as one for each gig? Pick: one on the board. Others are files on the phone or PC, and loading one takes a few presses. Several on the board need a page to manage them and a name for each.
+- A keyboard that is plugged into an instrument: does the band get it without asking? Pick: no, it plays that instrument until somebody sends it elsewhere on the main board's page.
+
+Answered by the owner 2026-12-20:
+
+- A pad that nobody has mapped plays the chosen instrument like a key.
+- One keyboard can play several instruments, split at a key and layered both.
+- Every device has a map of its own. One source can go to several instruments at once, keys too, for example a flute and a piano playing the same notes, and one knob, such as a volume, can drive several instruments.
+
+## What is decided
+
+From the decisions log in [CLAUDE.md](../CLAUDE.md), all 2026-12-20:
+
+- The main board takes several MIDI devices at once and translates MIDI.
+- Keys are not mapped one by one. A keyboard plays note for note, the chosen instrument from the start. Its keys can be split into parts, and each part can play one or several instruments (owner, same day).
+- Everything else is mapped n to n, to targets on any instrument or on the band.
+- The notation is `device:channel:control -> instrument:target`, and a setup can be saved as text.
+- The MIDI bridge goes both ways and comes before the USB hub, which is only tried at the end.
+- Each part of a split can have a transpose, `+12` or `-24` behind the instrument, because the lower part usually wants to be an octave or two away. Decided by the coordinator under the 70 % rule, open for the owner to change.
+- A knob that is not mapped on the main board goes through the map of the chosen instrument. This stays.
+
+## Where a message goes
+
+- A source is a device, a MIDI channel and a control. A device is known by maker, product and name, wherever it is plugged in. Two of the same are told apart by serial number, or by the port if they have none.
+- First the mapping. If the source is in it, the message does what is mapped, all of it, and nothing else.
+- Then, for keys and what belongs to them (wheels, pedal, pressure), the instruments of that device and of that part of the keyboard: the chosen one, fixed ones, or none. Wheels, pedal and pressure go to every instrument that a part of the keyboard plays.
+- Then the knobs, to the first instrument of that device, through that instrument's own map, if the device is the first one there. Otherwise they end here, and the page offers to map them. See "Where the maps live".
+- A source can have up to 8 targets. Several sources can have the same target, and the last one moved counts.
+- The end of a note goes where its start went, whatever has been chosen, mapped or unplugged in between.
+- A note on an instrument has owners: each device and each loop. It ends when the last one lets go. A layered key is a note on each instrument, with the same owner. The pedal is down while anybody's is, and of wheels the last one moved counts. The looper brings the owners, see the branch lane/tracker.
+- A pad and a key that send the same note on the same channel of one device cannot be told apart. The page says so when somebody maps such a key.
+
+## Where the maps live
+
+- Every map is on the main board, one for each device. The instruments stay as they are: no new message, no new firmware.
+- That works because a map on the main board reaches every setting that an instrument lists. On the SID those are 253: volume, voices of the tune, chip, which sound, octave, the tune keys and the whole sound editor, see `host/esp32-web/main/offers.cpp`.
+- The map inside an instrument stays for the first device, as today: KEYBOARD names that one, and the SID loads the profile it keeps for that keyboard. A second device has no profile there.
+- What a profile holds beyond knobs (the split inside the SID, its MIDI channel and transpose) applies to the keys of all devices that play it. The instrument cannot tell them apart.
+- The other way was a profile for each device inside the instrument. MIDI would need a device number for each event, 1 byte, so 16 more per message, HELLO a bit for it, KEYBOARD one for each device, and every instrument new firmware. That gains nothing that the main board cannot do already, so it is left out. The protocol leaves room for it at the end of MIDI.
+
+## What a key to several instruments costs
+
+- Each instrument gets a message of its own. The radio sends one frame at a time and waits for its confirmation, so the second one goes out after the first one is confirmed.
+- Measured 2026-12-20, SID next to the main board, about 1,000 messages: 1.5 ms on average and 19.6 ms at worst until a confirmation. So by calculation the third of three instruments hears a key about 3 ms after the first on average, and up to about 40 ms if both before it are slow. Not measured with three.
+- A held key repeats every 50 ms, to each instrument. With the 1.5 ms measured for each, three instruments keep the radio busy for 4.5 ms of every 50 ms, 9 %, while a key is held. By calculation a frame of this size is about 0.3 ms in the air at 6 Mbit/s, so most of that time is waiting for the confirmation. Not measured.
+- An instrument out of reach gets one message every 250 ms, and does not slow down the others, as since a9b61af.
+- One message to all would save the time, but each instrument would then have to know which keys are meant for it. That is a new format and new firmware, and it is left out.
+- A knob that drives several instruments is the same: one SETTING to each, with the same rules.
+
+## The notation
+
+Shown under each line on the Knobs page. The whole setup as a file:
+
+```
+quantumband 1
+device akai = 1234:5678 "Example 49"
+device pads = 1234:9abc "Example Pads"
+instrument sid = sid "SID"
+instrument bass = synth "Synth"
+instrument flute = synth "Synth 2"
+instrument drums = drums "Drums"
+instrument piano = midi "Example Piano"
+
+akai:*:keys0..59   -> bass -12      # a split, the lower part an octave down
+akai:*:keys60..127 -> flute piano   # and two layered above
+akai:1:cc74    -> sid:1-filter-cutoff#4105 20..100%
+akai:*:touch   -> sid:volume 50..100%
+pads:10:note36 -> drums:note36
+pads:10:note37 -> drums:note38 sid:mute toggle   # two at once
+pads:10:note38 -> none
+pads:*:cc20    -> band:tempo 60..180
+pads:*:cc21    -> piano:2:cc7 backwards
+```
+
+- Left: device, channel 1 to 16 or `*` for any, control. Controls: `keys`, `note0` to `note127`, `cc0` to `cc119`, `bend`, `touch`.
+- `keys` is everything that is played: notes, wheels, pedal, pressure. `keys0..59` is a part of the keyboard, by MIDI note number. It goes to `chosen`, to one or several instruments, or to `none`. Behind an instrument only a transpose such as `+12`. Without such a line it is `chosen`. Parts may not overlap, the page says where they do.
+- A line with a channel goes before the same one with `*`. Otherwise the order of the lines does not matter.
+- A pad that has no line plays like a key, so with `keys`.
+- Right: an instrument or `band`, then what it does there. Several targets stand one after the other.
+  - The same in every instrument: `volume`, `mute`, `voice1` to `voice3`, `choose`, `tune`, `tunestop`
+  - A setting of its own: the name the instrument gives it and its number, as in `1-filter-cutoff#4105`. The number counts, the name is for people.
+  - MIDI: `note36`, as loud as the pad was hit, or `cc7`. A channel in front if the gear needs one, as in `piano:2:note36`, else 1
+  - `band`: `next`, `previous`, `tempo`, `tap`, `run`, `stop`. Those of the looper get their names with it.
+- Words behind a target: a range `20..100%`, or `60..180` for the tempo, `backwards`, `jump` (does not wait until the knob has reached the value), `toggle`, `hold`.
+- A `#` starts a comment only at the start of a line or after a space.
+- Short names have 1 to 12 letters a to z, digits or dashes. `chosen`, `band` and `none` are taken.
+
+## Saving and loading
+
+- The file names no address of a board, so it can be passed on. The instrument is looked up by name and kind, then by kind alone if only one fits. One that is not there keeps its lines, and they wait for it.
+- The same for a device that is not plugged in.
+- Reading is all or nothing. A file with a mistake changes nothing, and the first 10 mistakes are shown with their line.
+- Limits: 32 KB, 400 lines of 160 bytes, 16 devices, 8 instruments, 256 targets in all. Names in quotes are cleaned like names from the radio. The file is hostile until it has been read.
+- Today each of 8 keyboards has a list of its own with 64 knobs. With the mapper there is one list for all devices. The stored ones are taken over once, and the old ones stay for going back.
+- 256 targets are about 14 KB by calculation. How long writing that stops the cores has to be measured. It waits until nobody plays, as `save_when.h` does it for the band.
+
+## A device on the port of an instrument
+
+- The main board sends PORT for it, worked out from the setup. Nobody sets it by hand:
+  - 0, the instrument keeps it: nobody has sent the device elsewhere. The start.
+  - 1, it plays and sends a copy: its keys play the instrument it is plugged into, and the main board needs them too, for a loop or a mapped knob.
+  - 2, it only sends: its keys play another instrument, the chosen one, or none.
+- With 1 a mapped knob does both, what is mapped here and what it does in the instrument itself. To avoid that, the knob has to be taken off the map there. The page says so.
+- With 2 and `chosen`, the keys go back over the radio to the instrument they came from when that one is chosen. The protocol forbids that for gear that would play each key twice. So the board changes to 1 for as long as that instrument is chosen.
+- Keys then take two trips over the radio. How long that takes is not measured.
+- When the instrument or the band is gone, the port goes back to 0 by itself.
+
+## Time of day
+
+- Only for dates on songs, loops and files. The beat never depends on it, and not to know it is normal.
+- The page sends date, time and offset from UTC when it is opened on the main board. The newest one counts. Taken only from 2025 to 2099 and up to 14 hours of offset.
+- HERE carries it to the instruments, with 10 bytes more at its end. The main board and the instruments share that code, so both lanes change it together.
+- Shown nowhere until something is saved with a date.
+
+## What it changes in the code
+
+- `knobs.h`: a source gets its device, and a target can be a note or a controller on an instrument.
+- `conductor`: `key()` gets the device. What is held is kept for each device and each instrument it plays, not once as in `hands.h` today. A split or layered key is sent to each instrument, one after the other.
+- `stage`: one list of devices from USB, from instruments and later from the hub.
+- New and without ESP-IDF, so that a PC can test it: the mapping, and reading and writing the text.
+- Page: a list of devices with "plays", then the mappings of each. Learning shows the device that moved.
+
+## In this order
+
+- Several devices inside the main board, with made-up ones in the PC tests, and the new list
+- PORT in the SID and the MIDI bridge, so that real second devices come in
+- The text
+- Time of day, small and at any point
+- The USB hub, as an experiment
+
+## Not known yet
+
+- The hub: ESP-IDF 5.4.0 has 8 USB channels on this chip. A hub takes 2 and a MIDI device with both directions 3, so two devices fit. Read in the source, not tried. Not opening the direction to the device would save one each.
+- The camera board of the MIDI bridge, with real pads and the piano, has not been tried as an input.
+- What a long list costs for each key. Today 64 knobs are looked through one by one, not measured apart.

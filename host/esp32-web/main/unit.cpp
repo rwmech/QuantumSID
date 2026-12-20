@@ -2,7 +2,7 @@
  * unit.cpp
  * Description: this board as a unit of a band: found, played and asked by a main board over radio
  * Status: complete for live playing, without loops. Not run between two boards
- * Required: band_unit.h, band_radio.h, band_ear.h, offers.h, wifi.h, midi.h, player.h, profiles.h, ESP-IDF 5.4
+ * Required: band_unit.h, band_radio.h, band_heal.h, band_ear.h, offers.h, wifi.h, midi.h, player.h, profiles.h, ESP-IDF 5.4
  *
  * The task in here owns the radio and the BandUnit. It runs on the core of the keys and never
  * waits for storage: what is slow to find out comes from tick(), and NVS is written there.
@@ -21,6 +21,7 @@
 
 #include "app.h"
 #include "band_ear.h"
+#include "band_heal.h"
 #include "band_radio.h"
 #include "band_unit.h"
 #include "board.h"
@@ -49,6 +50,7 @@ namespace {
 
 const char *TAG = "unit";
 constexpr uint32_t kGoodbyeMs = 50;      // for the radio to get BYE out
+constexpr int64_t kClockEveryUs = 50000;
 constexpr int64_t kPlaysUs = 1500000;    // the page shows a player this long after its last note
 
 using State = BandUnit::State;
@@ -67,6 +69,7 @@ struct {
     State state;
     bool holding, free;
     int64_t heard, called;
+    uint32_t gaps, longest_ms, restarts;
 } g_shown = {};
 std::atomic<bool> g_save{false};  // g_life has changed
 std::atomic<int> g_set_band{-1};  // what that setting is to be, for tick()
@@ -130,12 +133,14 @@ bool takes_files() { return web::use().answering; }
 struct : BandUnit::Host {
     int64_t told = 0;  // who has played was last said then
     int sounds = 0;    // as described last
+    SharedClock shared;
 
     bool send(const uint8_t to[6], const uint8_t *frame, size_t len) override
     {
         return band_radio::send(to, frame, len);
     }
-    uint64_t clock() override { return band_radio::clock(); }
+    uint64_t clock() override { return shared.at(band_radio::clock(), esp_timer_get_time()); }
+    void new_clock() override { shared.restart(esp_timer_get_time()); }
     void describe(band::Hello &h) override
     {
         introduce(h);
@@ -206,6 +211,28 @@ struct : BandUnit::Host {
 } g_host;
 
 BandUnit &g_unit = in_psram<BandUnit>(g_host);
+RadioHealth g_health;
+
+bool radio_on()
+{
+    const band_radio::Figures f = band_radio::figures();
+    g_health.start(esp_timer_get_time(), f.received + f.confirmed, f.refused + f.silent);
+    return band_radio::start(band_radio::Role::Unit);
+}
+
+// Not seen to happen yet. Keys come only this way, so it is worth looking after
+void keep_radio_on(bool linked)
+{
+    const band_radio::Figures f = band_radio::figures();
+    if (!g_health.restart({esp_timer_get_time(), band_radio::on(), linked, g_unit.heard(), f.received + f.confirmed,
+                           f.refused + f.silent})) {
+        return;
+    }
+    ESP_LOGW(TAG, "nothing gets through, starting ESP-NOW again");
+    band_radio::stop();
+    g_unit.radio_restarted();
+    band_radio::start(band_radio::Role::Unit);
+}
 
 void hear(const band_radio::Event &e)
 {
@@ -238,11 +265,13 @@ void show(uint32_t choice)
     const bool is_free = g_unit.free(now);
     BandUnit::Home other;
     const bool invited = g_unit.take_invite(other) && !takes_files();  // or it comes again
+    const BandUnit::Figures figures = g_unit.figures();
     bool news;
     {
         Guard g(g_lock);
         news = state != g_shown.state || is_free != g_shown.free;
-        g_shown = {state, g_unit.holding(), is_free, g_unit.heard(), g_unit.called()};
+        g_shown = {state, g_unit.holding(), is_free, g_unit.heard(), g_unit.called(),
+                   figures.gaps, static_cast<uint32_t>(figures.longest_gap / 1000), g_health.count()};
         if (choice != g_life.choice() || !g_unit.on()) {
             // Somebody has chosen another one just now
         } else if (over) {
@@ -272,6 +301,7 @@ void task(void *)
     uint32_t choice = 0;
     uint32_t ip = 0;
     uint32_t stops = 0;
+    int64_t clock_read = 0;
     for (;;) {
         BandUnit::Home home, former;
         uint32_t now_choice, now_ip;
@@ -290,7 +320,8 @@ void task(void *)
                 leave();
             }
             choice = now_choice;
-            if (wanted && band_radio::start(band_radio::Role::Unit)) {
+            if (wanted && radio_on()) {
+                g_host.shared = SharedClock();
                 midi::shared(true);
                 offers::start();
                 g_unit.start(home, esp_random(), esp_timer_get_time(), former);
@@ -318,7 +349,13 @@ void task(void *)
             stops = player::stops();
             g_unit.cancel_tune();
         }
-        g_unit.tick(esp_timer_get_time());
+        const int64_t now = esp_timer_get_time();
+        if (now - clock_read >= kClockEveryUs) {
+            clock_read = now;
+            g_host.clock();  // without the network it goes on from here
+        }
+        g_unit.tick(now);
+        keep_radio_on(ip != 0);
         if (g_unit.waits()) {
             lengths::stand_back();
         }
@@ -350,7 +387,7 @@ wifi::Band plan()
         memcpy(b.ssid, home.ssid, sizeof b.ssid);
         memcpy(b.address, home.main, sizeof b.address);
         b.channel = home.channel;
-        b.busy = g_shown.holding;
+        b.holding = g_shown.holding;
         b.choice = g_life.choice();
         b.heard = g_shown.heard;
     }
@@ -485,7 +522,8 @@ void tick()
         listen();
     }
     start();  // if this is the first time, or there was no memory for it
-    net.busy = net.busy || !midi::resting() || tune.phase != band::TUNE_NONE || sound::playing_demo() >= 0 ||
+    net.holding = net.holding || !midi::resting();
+    net.busy = net.holding || tune.phase != band::TUNE_NONE || sound::playing_demo() >= 0 ||
                takes_files();
     wifi::band(net);
 }
@@ -521,6 +559,15 @@ bool in_band()
 {
     Guard g(g_lock);
     return g_wanted;
+}
+
+void stats_json(Json &j, const char *key)
+{
+    Guard g(g_lock);
+    if (g_wanted) {
+        j.obj(key).num("gaps", g_shown.gaps).num("longestMs", g_shown.longest_ms);
+        j.num("restarts", g_shown.restarts).end_obj();
+    }
 }
 
 void to_json(Json &j, const char *key)

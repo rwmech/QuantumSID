@@ -101,7 +101,8 @@ BandUnit::Figures BandUnit::figures() const
 {
     return {ours_.good() + all_.good(),         bad_,
             ours_.lost() + all_.lost(),         ours_.repeated() + all_.repeated(),
-            keys_.repaired(), keys_.timeouts()};
+            keys_.repaired(), keys_.timeouts(),
+            gaps_,            longest_gap_};
 }
 
 bool BandUnit::post(uint8_t type, size_t len)
@@ -115,6 +116,14 @@ bool BandUnit::post(uint8_t type, size_t len)
     }
     flight_[flights_++] = type;
     return true;
+}
+
+// What was told and not confirmed still differs from what was told before, so it goes out again
+void BandUnit::radio_restarted()
+{
+    flights_ = 0;
+    flying_count_ = 0;
+    telling_ = false;
 }
 
 bool BandUnit::flies(uint8_t type) const { return std::find(flight_, flight_ + flights_, type) != flight_ + flights_; }
@@ -207,9 +216,13 @@ void BandUnit::here(const uint8_t from[6], const band::Frame &f, int64_t now)
         if (in_) {
             lose();
         }
-        if (knows_run_ && run_ != h.run && home_.for_now()) {
-            end(Over::Ended);
-            return;
+        if (knows_run_ && run_ != h.run) {
+            host_.new_clock();
+            heard_ = 0;  // it was off, which is no gap of the radio
+            if (home_.for_now()) {
+                end(Over::Ended);
+                return;
+            }
         }
         knows_run_ = true;
         run_ = h.run;
@@ -219,6 +232,10 @@ void BandUnit::here(const uint8_t from[6], const band::Frame &f, int64_t now)
     }
     if (!all_.take(f.seq)) {
         return;
+    }
+    if (heard_ != 0 && now - heard_ > kGap) {
+        gaps_++;
+        longest_gap_ = std::max(longest_gap_, now - heard_);
     }
     heard_ = now;
     if (other_band) {

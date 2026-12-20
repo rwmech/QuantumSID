@@ -24,6 +24,7 @@ public:
     static constexpr int kMostRows = 256;         // settings a main board keeps of one unit
     static constexpr uint16_t kNoValue = 0xffff;  // of a press, or of something that is not kept
 
+    static constexpr int64_t kGap = 1000000;
     static constexpr int64_t kOwnFirst = 15000000;  // so long it looks for its own main board, or waits for it
 
     using Home = BandHome;
@@ -34,6 +35,7 @@ public:
     public:
         virtual bool send(const uint8_t to[6], const uint8_t *frame, size_t len) = 0;  // then sent() follows
         virtual uint64_t clock() = 0;                        // the shared one, 0 for none
+        virtual void new_clock() {}  // the main board has started again, and its clock with it
         virtual void describe(band::Hello &hello) = 0;       // all but the place
         virtual void keyboard(const band::Keyboard &k) = 0;  // the one at the main board plays this unit
         virtual void left() = 0;  // not in the band any more. Comes after gone(), if that comes
@@ -74,6 +76,7 @@ public:
     void received(const uint8_t from[6], bool to_all, const uint8_t *data, size_t len, int64_t at, int64_t now);
     void sent(const uint8_t to[6], bool arrived);
     void tick(int64_t now);  // every 10 ms or so
+    void radio_restarted();  // what was on its way is gone, and no sent() follows for it
     void introduce() { news_++; }  // describe() says something else now: HELLO until it has arrived
 
     State state(int64_t now) const;
@@ -107,6 +110,10 @@ public:
 
     struct Figures {
         uint32_t received, bad, lost, repeated, repaired, timeouts;
+        // Times without a HERE for more than kGap while the main board was on, and the longest.
+        // One counts once it is over
+        uint32_t gaps;
+        int64_t longest_gap;
     };
     Figures figures() const;
 
@@ -161,6 +168,8 @@ private:
     band::KeyReceiver keys_;
     band::BarClock bars_;
     uint32_t bad_ = 0;
+    uint32_t gaps_ = 0;
+    int64_t longest_gap_ = 0;
 
     uint8_t flight_[kFlights] = {};  // types on their way, the oldest first
     int flights_ = 0;

@@ -148,7 +148,7 @@ struct Here {
 size_t encode(const Here &in, uint8_t *out);
 bool decode(const uint8_t *p, size_t len, Here &out);
 
-enum UnitKind : uint8_t { UNIT_OTHER = 0, UNIT_SID = 1, UNIT_SAMPLER = 2, UNIT_SYNTH = 3 };
+enum UnitKind : uint8_t { UNIT_OTHER = 0, UNIT_SID = 1, UNIT_SAMPLER = 2, UNIT_SYNTH = 3, UNIT_GEAR = 4 };
 
 enum Ability : uint16_t {
   CAN_TUNES = 1,

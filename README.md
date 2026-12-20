@@ -37,9 +37,9 @@ On 2026-12-20 a keyboard at the main board played the SID this way for the first
 
 Adding an instrument:
 
-- Today: on the page of the instrument, under Settings, choose In a band, look for main boards and pick yours. Then press Add to the band on the page of the main board.
-- Being built: power the instrument up and open the Live page of the main board. It finds the instrument by itself, or at once with Scan now. Press Add to the band, and that is all.
-- The instrument then comes back by itself after every power-up. Switch off Always connect this instrument on its card, and it stays only until either board is switched off or restarts. Remove from the band makes it play by itself again. Both are being built too.
+- Power the instrument up and open the Live page of the main board. It finds the instrument by itself, or at once with Scan now. Press Add to the band, and that is all.
+- The instrument then comes back by itself after every power-up. Switch off Always connect this instrument on its card, and it stays only until either board is switched off or restarts. Remove from the band makes it play by itself again.
+- It also works from the other side: on the page of the instrument, under Settings, choose In a band, look for main boards and pick yours.
 
 Someone else can play an instrument directly while it is in the band. It also works alone, with its own keyboard, page and hotspot.
 
