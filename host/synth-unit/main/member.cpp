@@ -21,6 +21,7 @@ namespace {
 
 constexpr uint16_t kPress = BandUnit::kNoValue;
 std::atomic<uint32_t> g_keyboard_notes{0};
+std::atomic<bool> g_silenced{false};  // by a main board, which is the only one that mutes
 
 // Main boards store these numbers, so one never gets another meaning. New ones go to the end
 enum Number : uint16_t {
@@ -68,6 +69,11 @@ uint8_t bit_of(uint8_t controller)
 }  // namespace
 
 void Member::keyboard_note() { g_keyboard_notes++; }
+
+void Member::hear_again()
+{
+    if (g_silenced.exchange(false)) synth::mute(false);
+}
 
 bool Member::look()
 {
@@ -191,7 +197,15 @@ void Member::set(uint16_t number, uint16_t steps)
     const int value = r->low + steps;
     switch (number) {
     case kVolume: synth::volume(value); break;
-    case kMute: synth::mute(value); break;
+    case kMute:  // in this order, so that hear_again() on the other task cannot leave it silent
+        if (value) {
+            synth::mute(true);
+            g_silenced = true;
+        } else {
+            g_silenced = false;
+            synth::mute(false);
+        }
+        break;
     case kSound: synth::choose(value); break;
     case kVoices: synth::voices(value); break;
     case kBrightness:

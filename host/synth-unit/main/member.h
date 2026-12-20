@@ -10,6 +10,9 @@
  * here waits: synth.h only leaves messages. look() is the exception, it is for the housekeeping,
  * and about() may come from there.
  *
+ * Mute is only ever set by a main board, so it ends with the band: at once when the synth is
+ * removed or leaves, and a minute after the main board was last heard (keeper.cpp), as on the SID.
+ *
  * The keys, the pedal and the wheels of the band are its own. When the band lets go, only what it
  * holds is let go, and a keyboard plugged in here plays on.
  *
@@ -46,6 +49,11 @@ public:
 
     // A key of the keyboard that is plugged in here, from midi_in.cpp. From any task
     static void keyboard_note();
+
+    // What a main board has made silent is heard again. From any task. Keeper::tick() calls it a
+    // minute after the main board was last heard, and at once on Solo. Not release(): that comes
+    // when the main board is out of reach for a few seconds too
+    static void hear_again();
 
 private:
     void let_go(bool knobs);

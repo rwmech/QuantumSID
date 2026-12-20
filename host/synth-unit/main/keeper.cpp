@@ -14,6 +14,8 @@
 #include "keeper.h"
 
 #include "esp_log.h"
+#include "esp_timer.h"
+#include "member.h"
 #include "nvs.h"
 #include "synth.h"
 
@@ -22,6 +24,7 @@ namespace {
 const char *TAG = "keeper";
 const char *kSpace = "unit";  // the record of the main board is in "band", of the keyboard in "usb"
 const char *kKey = "band";
+constexpr int64_t kSilentFor = 60000000;  // microseconds, as kSilentFor in offers.cpp of the SID
 
 }  // namespace
 
@@ -60,6 +63,18 @@ void Keeper::store_now()
         stored_ = band_;
     } else {
         ESP_LOGE(TAG, "Solo or Band could not be stored: %s", esp_err_to_name(err));
+    }
+}
+
+// What a main board made silent is heard again a minute after it was last heard, and at once on
+// Solo (decision of 2026-12-20, the same as the SID)
+void Keeper::tick(bool in, bool wanted)
+{
+    const int64_t now = esp_timer_get_time();
+    if (in) {
+        in_at_ = now;
+    } else if (!wanted || now - in_at_ > kSilentFor) {
+        Member::hear_again();
     }
 }
 

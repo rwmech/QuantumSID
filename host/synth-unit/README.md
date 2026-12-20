@@ -46,13 +46,15 @@ What both chips share is in `sdkconfig.defaults`, what only one of them needs in
 
 After a change to a `CMakeLists.txt` in `components/`, delete `.pio/build`: PlatformIO does not notice it.
 
+`tools/check_config.py` stops every run, every build and every upload when the generated `sdkconfig.esp32`, `sdkconfig.esp32s3` or `sdkconfig.bench` has another value than the defaults of its chip. ESP-IDF takes the defaults only for what that file does not have yet, so one from an older build keeps its old values: no rollback of updates, a smaller main stack, short headers for the page, or PSRAM where there is none. It names each difference. The cure is to delete that file and build again.
+
 Every build ends with `tools/check_image.py`, which fails it if a path of your computer is in the image. Such a path has your user name in it. The `.elf` file beside the image still has some, so do not publish that one.
 
 Sizes, built 2026-12-20 with ESP-IDF 5.4.0, with the radio, the Wi-Fi and the page. `bench` was not built again since they came in, and was 775 KB before:
 
 | | `esp32s3` | `esp32` |
 |---|---|---|
-| Image | 1152 KB of 2048 | 1091 KB of 1920 |
+| Image | 1152 KB of 2048 | 1092 KB of 1920 |
 | Internal RAM for variables | 58 KB, besides 106 KB of code | 54 KB, besides 105 KB of code |
 | PSRAM for code and tables | 1014 KB | none, they run from flash |
 
@@ -93,7 +95,7 @@ What the main board can set, by number. The numbers never change, main boards st
 | Number | Setting | Range |
 |---|---|---|
 | 1 | Volume | 0 to 100, as `volume` on the console |
-| 2 | Mute | on or off. The volume stays where it is |
+| 2 | Mute | on or off. The volume stays where it is. Only a main board mutes, so the mute ends with the band, as on the SID: a minute after the main board was last heard, which it counts as gone after 10 s, and within half a second when the synth is removed or goes to Solo |
 | 16 | Sound | 0 to the last one of `list` |
 | 17 | Voices | 1 to 32, fewer if the sound does not fit that often. The main board is told how many it got |
 | 18 | Brightness | 0 to 127, as controller 74. Not kept, like a wheel |
@@ -103,6 +105,8 @@ What the main board can set, by number. The numbers never change, main boards st
 A change made here, at the console or by a key, is told to the main board.
 
 The page, at the address of the hotspot or at `quantumsynth.local`, shows the sound, the voices, the volume, where the synth belongs and its firmware, and installs a new firmware from a `.bin` file. An image for the other chip or another project is refused. A new firmware is kept once it has run for 30 s with the Wi-Fi up. Until then a restart goes back to the one before. As on the SID, anybody on the network may install firmware, with no password.
+
+The page has one server task, so nothing may hold it long. An update gets 15 s and 1 s for every 20 KB of it, which a slow Wi-Fi passes easily, and once one is installed no second one is taken until the restart. An answer that leaves part of a request unread closes the connection, since ESP-IDF would otherwise read the rest without any limit. One hole stays: a request whose head comes one byte at a time holds the task for up to some hours, because ESP-IDF gives each read 5 s and has no limit for the whole head. The page is gone for that long, but the sound and the band are not, they run on other tasks.
 
 ## On an original ESP32
 
@@ -135,7 +139,11 @@ Memory is what limits it. Code and tables stay in flash, and everything else sha
 | The oscillators of a sound, at most | 42 |
 | Left for the rest of the Wi-Fi and lwIP, the page and the band | about 47 |
 
-The Wi-Fi takes some more for itself and up to 1.6 KB for every frame on its way, which is not known before it runs. So the oscillators get 42 KB, down from 64 before the radio was in: a sound gets as many voices as fit, and 10 at most. FM 6, pads 10, analog 10, the plucked string 10, the piano 2. An oscillator takes at most 840 bytes on the chip, worked out from AMY's code in `engine.cpp`, not measured: the table above leaves out the alignment. If `status` on a board shows more free memory than that, the budget can go up again in `engine.cpp`. If AMY still gets no memory while it loads a sound, the sound from before comes back, or none if that does not fit either, never half of one. If it gets none for a key, that key is left out. Nothing crashes, and `status` says how often. `tests/memory_test.cpp` checks both on the PC.
+The 47 KB left are not a measurement. The table leaves out what grows while the board runs: `BandUnit`, 3.5 KB, which falls back to internal memory without PSRAM; lwIP, about 11 KB for each TCP connection that is busy, as during an update; what the web server allocates, with a 4 KB block for each update and a text for each `/api/state`; the dynamic buffers of the Wi-Fi, up to 32 of 1.6 KB for sending, and more with the hotspot and a home network at once; ESP-NOW and mDNS. So the 42 KB of the oscillators have to be checked on a board, with `heap_caps_get_minimum_free_size()` after a while of playing in a band with the page open and an update installed.
+
+Until then two things hold. The oscillators get 42 KB at most, down from 64 before the radio was in: a sound gets as many voices as fit, and 10 at most. FM 6, pads 10, analog 10, the plucked string 10, the piano 2. And before a sound is loaded, `engine.cpp` looks at what is free in internal memory: the sound may leave no less than 32 KB free and one block of 8 KB, both a reasoned guess until that measurement. If it would, it gets fewer voices, or none and does not play, and the console says `memory is short` with the numbers.
+
+What the sounds really allocate, summed in `tests/memory_test.cpp` from every allocation AMY makes, on a PC and with the blocks of the oscillators counted at their size on the chip, rounded to 32 and 32 more for header and alignment: the piano 41.2 KB of the 42, the plucked string 39.5, pads 35.0, FM 33.6, analog 28.0, the drums 11.3. An oscillator takes at most 836 bytes there. If the board shows more free memory than the 32 KB, the budget can go up again in `engine.cpp`. If AMY still gets no memory while it loads a sound, the sound from before comes back, or none if that does not fit either, never half of one. If it gets none for a key, that key is left out. Nothing crashes, and `status` says how often. `tests/memory_test.cpp` checks both on the PC.
 
 Speed is not known yet, the load test tells. From the datasheets: one core of the ESP32 makes 504.85 CoreMark at 240 MHz, one of the S3 613.86. The oscillators lie in the faster internal RAM here, but the code comes from flash through a smaller cache.
 
@@ -177,13 +185,17 @@ Found on the way:
 - `__FILE__` in AMY's asserts put the full path of the source into the image. ESP-IDF shortens only paths inside the project and its own, so `components/amy/CMakeLists.txt` does it for AMY.
 - A main board shows the value it has set for a while, also when the unit never tells one back. A test of a setting has to look at a value that differs from the one that was set, such as voices that do not all fit, or a broken setting passes.
 - `synth::state()` is updated when a message is done. A stop waits 35 ms for the fade first, so what it lets go of counts as held until then.
+- `release()` of a unit comes when the main board has not been heard for 10 s too, not only when the unit leaves. Whatever is to last a minute after the main board is gone, such as a mute, cannot end there.
+- After about four loads in a row that got no memory at all, AMY says it has run out of voices and no load works any more. Not looked into further: `engine.cpp` no longer asks AMY for a sound that does not fit, and the test makes nothing load that way.
+- AMY's structs hold pointers, 8 bytes on a PC and 4 on the chip, so an oscillator takes 64 bytes more on the PC. The memory test counts them at their size on the chip, read from what the compiler of ESP-IDF makes of `amy.h`.
+- A test with a planted bug can run for ever, as one of the upload test did. `run.py` stops each test after 30 minutes and counts that as found.
 - After a crash the I2S DMA goes on by itself and would repeat the last 17 ms until the restart. Shutdown handlers do not run on a crash, so `audio.cpp` stops I2S from a function that the linker puts in front of ESP-IDF's panic handler. Checked in the finished program, not tried on a board.
 
 ## Tests
 
     python host/synth-unit/tests/run.py OUTPUT [--upstream] [--bugs] [--levels]
 
-Needs gcc and g++. It plays the demo of every sound into `OUTPUT/wav` with the engine of the firmware, and then checks every key from 24 to 96 for silence and clipping, the pitch from 36 to 84, that no key of a chord gets lost, the pedal, 8 voices at full velocity, that all notes end, that stop stops, and that a sound change keeps the controllers. A second build of the engine, as it is without PSRAM, checks the voices of each sound and loads that run out of memory, with allocations made to fail. The player task in `synth.cpp` runs with a stand-in for the engine and for ESP-IDF (`tests/stub/`): lost messages, load test, demos, stop, overload, the keys held and mute. `tests/band_test.cpp` lets the real code of the main board play `member.cpp` over a radio that loses, repeats and delays, with restarts of both boards, with a stand-in for `synth.h` and for ESP-IDF (`tests/band_stub/`, taken from the MIDI bridge): finding and adding, removing, keys that hang, the keyboard here, every setting and its number, values out of range and odd bytes, and `keeper.cpp`. The console parser gets right lines, wrong ones and 300000 random ones. The check for paths gets made-up images with and without one. `--bugs` plants a bug for the checks and wants to see each found. `--levels` evens out the loudness.
+Needs gcc and g++. It plays the demo of every sound into `OUTPUT/wav` with the engine of the firmware, and then checks every key from 24 to 96 for silence and clipping, the pitch from 36 to 84, that no key of a chord gets lost, the pedal, 8 voices at full velocity, that all notes end, that stop stops, and that a sound change keeps the controllers. A second build of the engine, as it is without PSRAM, checks the voices of each sound, sums what each one really allocates, makes loads and stops run out of memory at every point, and checks that a sound leaves room for the Wi-Fi. The player task in `synth.cpp` runs with a stand-in for the engine and for ESP-IDF (`tests/stub/`): lost messages, load test, demos, stop, overload, the keys held and mute. `tests/band_test.cpp` lets the real code of the main board play `member.cpp` over a radio that loses, repeats and delays, with restarts of both boards, with a stand-in for `synth.h` and for ESP-IDF (`tests/band_stub/`, taken from the MIDI bridge): finding and adding, removing, keys that hang, a key that the band let go long ago, the keyboard here, every setting and its number, values out of range and odd bytes, the end of a mute, and `keeper.cpp`. The time limit of an update (`main/upload.h`, the same as the bridge's) gets senders that drip, stay silent, come quickly or come twice. The console parser gets right lines, wrong ones and 300000 random ones. The check for paths gets made-up images with and without one, the check of `sdkconfig` made-up generated files with each of the values that matter wrong. `--bugs` plants a bug for the checks and wants to see each found. `--levels` evens out the loudness.
 
 `--upstream` adds the sounds of the `bench` image and fails with them: three of AMY's Juno patches and its 808 samples clip with 8 voices, and two of the Juno ones never fall quite silent. They are there to compare, so they stay as they are.
 

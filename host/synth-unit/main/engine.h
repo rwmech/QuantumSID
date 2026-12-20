@@ -32,6 +32,7 @@ int chosen();
 int voices();
 int max_voices();  // as many as fit for the chosen sound
 uint32_t refused();  // how often AMY got no memory since the start
+int held_back();     // voices that the last load left out, without PSRAM, to leave memory to the Wi-Fi
 
 // Everything is in MIDI units and out of range values are ignored. Key 0 does not exist in AMY.
 void note_on(int note, int velocity);

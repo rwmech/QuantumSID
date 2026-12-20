@@ -75,6 +75,12 @@ MEMORY_BUGS = {
                                      "if (!g_voices) return false;", "counts as done"),
     "the sound from before is not put back": ("if (old_voices && load(old, old_voices)) {", "if (false) {",
                                               "the sound from before is gone"),
+    "a stop without memory leaves half a sound": ("        unload();  // no half a sound\n", "",
+                                                  "half a sound is left after a stop that ran out of memory"),
+    "the Wi-Fi gets no room": ("static_cast<long>(spare) - static_cast<long>(kKeepFree)", "static_cast<long>(spare)",
+                               "a sound is loaded without room for the Wi-Fi"),
+    "the largest block is not looked at": ("largest < kKeepLargest ? 0 : ", "", "no large block is left"),
+    "a short memory takes all voices": ("        voices = most;\n", "", "does not take fewer voices"),
 }
 
 # In the band, member.cpp and keeper.cpp against the real main board: the file, the bug, what
@@ -108,8 +114,8 @@ BAND_BUGS = {
                                    "the last sound cannot be chosen"),
     "the voices are not told": ("member.cpp", "        case kVoices: value = s.voices; break;\n", "",
                                 "shows another number of voices than it has"),
-    "mute is the volume": ("member.cpp", "    case kMute: synth::mute(value); break;",
-                           "    case kMute: synth::volume(value ? 0 : 64); break;", "mute does not arrive, or moves the volume"),
+    "mute is the volume": ("member.cpp", "            synth::mute(true);\n",
+                           "            synth::volume(0);\n", "mute does not arrive, or moves the volume"),
     "it cannot mute": ("member.cpp", "band::CAN_VOLUME | band::CAN_MUTE | band::CAN_SOUNDS", "band::CAN_VOLUME | band::CAN_SOUNDS",
                        "it says it can something else"),
     "the radio is not seen to play": ("member.cpp", "            notes_++;\n", "", "the main board does not see who plays"),
@@ -120,9 +126,30 @@ BAND_BUGS = {
     "Band is forgotten": ("keeper.cpp", "    band_ = stored_ = on == 1;", "    band_ = stored_ = false;",
                           "Band is not kept over a restart"),
     "flash is written every time": ("keeper.cpp", "        stored_ = band_;\n", "", "it writes flash without a change"),
+    "a key let go long ago is let go again": ("member.cpp", "        word &= ~key;\n", "",
+                                              "the band lets go of a key that it let go long ago"),
+    "a mute of the band never ends": ("keeper.cpp", "    } else if (!wanted || now - in_at_ > kSilentFor) {\n        Member::hear_again();\n    }",
+                                      "    }", "a mute of the band lasts longer than a minute"),
+    "Solo waits a minute too": ("keeper.cpp", "!wanted || now - in_at_ > kSilentFor", "now - in_at_ > kSilentFor",
+                                "a mute of the band lasts on Solo"),
+    "the time in the band is not kept": ("keeper.cpp", "        in_at_ = now;\n", "",
+                                         "a mute of the band ends before the main board was gone"),
+    "a mute of the band is not marked": ("member.cpp", "            g_silenced = true;\n", "",
+                                         "a mute of the band lasts longer than a minute"),
     "a held key is not seen": ("keeper.cpp", "bool Keeper::holding() { return synth::state().held > 0; }",
                                "bool Keeper::holding() { return false; }", "a held key does not count"),
     "a demo is not heard": ("keeper.cpp", "s.held > 0 || s.demo || s.testing", "s.held > 0 || s.testing", "a demo does not count"),
+}
+
+# The time limit of a firmware update, upload.h. The same four as for the MIDI bridge
+UPLOAD_BUGS = {
+    "no time limit": ("            if (!in_time(now())) {\n                return false;\n            }\n", "",
+                      "an update that drips holds the page for ever"),
+    "a second update is taken": ("        if (installed_) {\n            return false;\n        }\n", "",
+                                 "a second update is taken while the first waits for the restart"),
+    "it restarts at once": ("installed_ && now >= restart_at_", "installed_", "it restarts before the page has its answer"),
+    "the limit is not from the length": ("static_cast<int64_t>(bytes) * 1000000 / kBytesPerSecond", "0",
+                                         "an update that comes quickly is not taken whole"),
 }
 
 
@@ -145,8 +172,11 @@ def planted(place, name, old, new):
 
 def findings(program, arguments=()):
     """Runs a test. Returns whether it failed, its output and the lines that say why."""
-    result = subprocess.run([program] + list(arguments), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            universal_newlines=True)
+    try:
+        result = subprocess.run([program] + list(arguments), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                universal_newlines=True, timeout=1800)
+    except subprocess.TimeoutExpired:  # a planted bug can make a test loop for ever
+        return True, "", ["FAIL %s did not end within 30 minutes" % os.path.basename(program)]
     return result.returncode != 0, result.stdout, [l for l in result.stdout.splitlines() if l.startswith("FAIL")]
 
 
@@ -259,7 +289,7 @@ def test_memory(out, bugs):
         run(["g++", "-O2", "-std=gnu++17", "-w" if name else "-Wall", "-DQSID_SMALL_MEMORY", "-I",
              os.path.join(UNIT, "main"), "-isystem", AMY, copy, os.path.join(UNIT, "main", "sound_table.cpp"),
              os.path.join(HERE, "memory_test.cpp")] + amy +
-            ["-o", program, "-static", "-lm", "-lpthread", "-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc"])
+            ["-o", program, "-static", "-lm", "-lpthread", "-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free"])
         bad, output, found = findings(program)
         if name is None:
             print(output)
@@ -304,6 +334,28 @@ def test_band(out, bugs):
         else:
             failed = report(name, found, [wanted]) or failed
     return failed
+
+def test_upload(out, bugs):
+    """upload.h, and with bugs broken copies of it."""
+    place = os.path.join(out, "upload")
+    os.makedirs(place, exist_ok=True)
+    copies = [(None, os.path.join(UNIT, "main"), None)]
+    if bugs:
+        for i, (name, (old, new, wanted)) in enumerate(UPLOAD_BUGS.items()):
+            copies.append((name, os.path.dirname(planted(os.path.join(place, str(i)), "upload.h", old, new)), wanted))
+    program = os.path.join(place, "upload_test.exe")
+    failed = False
+    for name, folder, wanted in copies:
+        run(["g++", "-O1", "-std=gnu++17", "-Wall" if name is None else "-w", "-I", folder,
+             os.path.join(HERE, "upload_test.cpp"), "-o", program, "-static"])
+        bad, output, found = findings(program)
+        if name is None:
+            print(output)
+            failed = bad
+        else:
+            failed = report(name, found, [wanted]) or failed
+    return failed
+
 
 # The folder of the repository, what is in the image because of it, and what is there anyway
 IMAGE_CASES = [
@@ -352,6 +404,76 @@ def test_image(bugs):
     return failed
 
 
+# A generated sdkconfig from an older build: the chip, what is changed in it, and whether that has to
+# be found. The defaults are the real ones, so they must name all of these
+CONFIG_CASES = [
+    ("esp32", {}, False),
+    ("esp32s3", {}, False),
+    ("esp32", {"CONFIG_ESP_MAIN_TASK_STACK_SIZE": "3584"}, True),
+    ("esp32s3", {"CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE": None}, True),
+    ("esp32", {"CONFIG_SPIRAM": "y"}, True),
+    ("esp32s3", {"CONFIG_SPIRAM": None}, True),
+    ("esp32", {"CONFIG_I2S_ISR_IRAM_SAFE": None}, True),
+    ("esp32s3", {"CONFIG_SPIRAM_XIP_FROM_PSRAM": "missing"}, True),
+    ("esp32", {"CONFIG_HTTPD_MAX_REQ_HDR_LEN": "512", "CONFIG_LWIP_MAX_SOCKETS": "10"}, True),
+    ("esp32", {"CONFIG_MBEDTLS_CERTIFICATE_BUNDLE": "y"}, True),
+    ("esp32", {"CONFIG_IDF_TARGET": "missing"}, True),
+]
+
+CONFIG_BUGS = [
+    ("the file of the chip is not read", "            want.update(read(own))", "            pass"),
+    ("not set is not checked", "            if have.get(name) is not None:", "            if False:"),
+    ("a missing value passes", "        elif name not in have:\n            found.append(", "        elif name not in have:\n            ("),
+    ("values are not compared", "        elif have[name] != value:", "        elif False:"),
+    ("=n counts as a value", 'None if m.group(2) == "n" else m.group(2)', "m.group(2)"),
+]
+
+
+def test_config(out, bugs):
+    """tools/check_config.py against made-up generated files, and with bugs broken copies of it."""
+    with open(os.path.join(UNIT, "tools", "check_config.py"), encoding="utf-8") as f:
+        source = f.read()
+    copies = [(None, source)]
+    if bugs:
+        for name, old, new in CONFIG_BUGS:
+            if source.count(old) != 1:
+                sys.exit("planted bug '%s' no longer fits check_config.py" % name)
+            copies.append((name, source.replace(old, new)))
+    place = os.path.join(out, "config")
+    os.makedirs(place, exist_ok=True)
+    defaults = os.path.join(UNIT, "sdkconfig.defaults")
+    failed = False
+    for name, text in copies:
+        tool = {"__name__": "check_config"}
+        exec(compile(text, "check_config.py", "exec"), tool)
+        found = []
+        for i, (chip, change, bad) in enumerate(CONFIG_CASES):
+            values = {"CONFIG_IDF_TARGET": '"%s"' % chip, "CONFIG_SOMETHING_ELSE": "y"}
+            for part in (defaults, defaults + "." + chip):
+                for line in open(part, encoding="utf-8"):
+                    m = re.match(r"^(CONFIG_\w+)=(.*)$|^# (CONFIG_\w+) is not set$", line.strip())
+                    if m:
+                        values[m.group(1) or m.group(3)] = None if m.group(3) or m.group(2) == "n" else m.group(2)
+            for key in change:
+                if key not in values:
+                    sys.exit("sdkconfig.defaults or the file of %s does not name %s" % (chip, key))
+            values.update(change)
+            generated = os.path.join(place, "sdkconfig.%d" % i)
+            with open(generated, "w", encoding="utf-8") as f:
+                for key, value in values.items():
+                    if value != "missing":
+                        f.write("# %s is not set\n" % key if value is None else "%s=%s\n" % (key, value))
+            if bool(tool["differences"](defaults, generated)) != bad:
+                found.append("FAIL config: %s %s is %s" % (chip, change or "as it should be",
+                                                           "not found" if bad else "found where it is not"))
+        if name is None:
+            print("\n".join(found + ["check_config.py: %s" % ("FAILED" if found else "all passed")]))
+            failed = bool(found)
+        else:
+            failed = report(name, found, ["FAIL config"]) or failed
+    return failed
+
+
 def even_out(table):
     """Loudness to TARGET, unless the peaks of the demo would pass HIGHEST or those of eight voices EIGHT."""
     place = os.path.join(UNIT, "tools", "levels.txt")
@@ -386,7 +508,9 @@ def main():
     failed = test_synth(out, "--bugs" in options) or failed
     failed = test_memory(out, "--bugs" in options) or failed
     failed = test_band(out, "--bugs" in options) or failed
+    failed = test_upload(out, "--bugs" in options) or failed
     failed = test_image("--bugs" in options) or failed
+    failed = test_config(out, "--bugs" in options) or failed
     if "--levels" in options:
         even_out(result.stdout)
     if "--bugs" in options:

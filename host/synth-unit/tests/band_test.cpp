@@ -278,6 +278,7 @@ namespace {
 
 struct Stage : Conductor::Radio {
     Link link;
+    Keeper keeper;  // only its tick(), as unit.cpp calls it
     bool link_on = true;
     std::unique_ptr<Conductor::Rows> rows{new Conductor::Rows()};
     std::unique_ptr<Conductor> main;
@@ -287,6 +288,7 @@ struct Stage : Conductor::Radio {
 
     Stage()
     {
+        Member::hear_again();  // nothing is left over from the test before
         g_synth = Engine();
         main_starts(77, false);
         link.power_up();
@@ -308,6 +310,8 @@ struct Stage : Conductor::Radio {
     void synth_restarts()
     {
         const Engine was = g_synth;
+        Member::hear_again();  // what was in memory is gone
+        keeper = Keeper();
         g_synth = Engine();
         g_synth.sound = was.sound, g_synth.voices = was.voices, g_synth.volume = was.volume;
         boots_++;
@@ -429,6 +433,7 @@ struct Stage : Conductor::Radio {
             if (sim::g_now >= look_at_ && link_on) {
                 look_at_ = sim::g_now + 200 * kMs;
                 if (link.look()) link.me->introduce();
+                keeper.tick(!link.solo && link.me->state(sim::g_now) == BandUnit::State::In, !link.solo);
             }
             const std::vector<Bytes> out = std::move(link.out);
             link.out.clear();
@@ -579,6 +584,10 @@ void test_removed()
 {
     Stage s;
     if (!s.join()) return;
+    s.play(0x90, 50, 100);  // let go long ago by the band, and then held at the keyboard here
+    s.play(0x80, 50, 0);
+    s.pass(100);
+    synth::note_on(50, 100);
     synth::note_on(48, 100);  // the keyboard here
     s.play(0x90, 60, 100);
     s.play(0xb0, 64, 127);
@@ -592,10 +601,12 @@ void test_removed()
     check(!g_synth.down[60] && !g_synth.pedal && !g_synth.bend, "a note hangs after the synth was removed");
     check(g_synth.cc[7] == 127 && g_synth.cc[74] == 64, "a knob of the band stays where it was after the synth was removed");
     check(g_synth.down[48], "the band lets go of a key of the keyboard here");
+    check(g_synth.down[50], "the band lets go of a key that it let go long ago");
     check(s.link.solo && s.link.lefts > 0, "it does not know that it was removed");
     s.play(0x80, 60, 0);
     s.play(0xb0, 64, 0);
     synth::note_off(48);
+    synth::note_off(50);
     s.pass(3000);
     s.main->scan(sim::g_now);
     s.pass(3000);
@@ -735,6 +746,44 @@ void test_settings()
     check(!g_synth.sounding() && !g_synth.nonsense, "takes keys that no keyboard sends");
 }
 
+// Only a main board mutes, so a mute ends with the band: a minute after the main board was last
+// heard, and at once when the synth is removed or on Solo (decision of 2026-12-20, as the SID)
+void test_mute_ends()
+{
+    Stage s;
+    if (!s.join()) return;
+    s.set(2, 1);
+    s.pass(70000);
+    check(g_synth.muted && s.here(), "a mute of the band ends while the synth is in the band");
+    s.nothing_arrives(65000);  // it counts as gone after 10 s (kMainGoneMs)
+    check(g_synth.muted, "a mute of the band ends before the main board was gone for a minute");
+    s.nothing_arrives(7000);
+    check(!g_synth.muted, "a mute of the band lasts longer than a minute after the main board is gone");
+    s.pass(5000);
+    check(s.here(), "it does not come back after a minute alone");
+
+    s.set(2, 0);
+    s.set(2, 1);
+    check(g_synth.muted, "mute does not arrive again");
+    Keeper k;
+    k.tick(true, true);
+    k.tick(false, true);
+    check(g_synth.muted, "a mute of the band ends the moment the main board is not heard");
+    k.tick(false, false);
+    check(!g_synth.muted, "a mute of the band lasts on Solo");
+    s.set(2, 0);
+    s.set(2, 1);
+    check(s.main->remove(1, sim::g_now) == Result::Ok, "it cannot be removed");
+    s.pass(500);
+    check(!g_synth.muted, "a mute of the band lasts after the synth was removed");
+
+    // Not muted by the band: nothing to end, and a later mute of the band works as before
+    synth::mute(true);
+    s.keeper.tick(false, false);
+    check(g_synth.muted, "a mute that the band did not make is ended");
+    synth::mute(false);
+}
+
 // The switch between Solo and Band in flash, and what the housekeeping asks
 void test_keeper()
 {
@@ -833,6 +882,7 @@ int main(int count, char **)  // with any argument with fewer rounds, for run.py
     test_restarts();
     test_out_of_reach();
     test_settings();
+    test_mute_ends();
     test_keeper();
     test_random(count > 1 ? 2 : 8);
     printf("band: %s\n", g_failed ? "FAILED" : "all passed");
