@@ -30,28 +30,28 @@ What runs on the boards:
 | Board | Firmware |
 |---|---|
 | RP2350-Zero of the SID | 81975e3. Nothing in later commits changes what it does |
-| ESP32-S3 of the SID | e5c5b7e |
+| ESP32-S3 of the SID | 4789d1a |
 | ESP32-S3 main board | 7fece48 |
 
 The SID works and the owner uses it:
 - Test tone, demo tune and tunes sent by the host play. The web page is in use. A MIDI keyboard plays, and a key of it can be mapped with the map icons (owner, 2026-12-20).
 - Measured on the module at 150 MHz, never an underrun: demo tune 31% load on average and 54% at worst, poly synths with 3-note chords 27 to 31% and 36%, 22 of the owner's tunes 76% at most. All numbers: firmware/README.md, "Measured on a board".
-- With the band firmware, on Solo: 31% load with a tune. Lowest free heap 53.6 KB, 94.5 KB before the band. Tunes, lengths, sounds, settings and mappings came through the updates.
+- With the band firmware, on Solo: 31% load with a tune. Lowest free heap 53.6 KB, 94.5 KB before the band, and 37.8 KB after an hour in the band with the page in use. 4789d1a in the band: 117 KB half a minute after the start, not measured later yet. Tunes, lengths, sounds, settings and mappings came through the updates.
 - Tune lengths: all 164 songs of 41 tunes gone through within 13 minutes of the start. 32 of the 41 first songs have a length, 4 ran out of time and 5 gave none. A tune played for 22 s during the work at 33 to 36% load without an underrun, and stop answered in 14 ms. The scan task had 3084 bytes of stack left.
 - The hotspot answers the test addresses of Android, Apple and Windows as designed (asked with curl). A PC on it with one adapter keeps its internet on another.
 - Chip temperatures come in from both boards: 36 degrees in the module, 45 in the ESP32.
 
-The band works between two boards: on 2026-12-20 the owner played the SID from a keyboard plugged into the main board, over ESP-NOW. Measured over about 1,000 messages with the boards next to each other: none lost, 1.5 ms on average and 19.6 ms at worst until the radio confirms, 17 ms for the slowest key from USB to the radio. The time from key to sound is not measured.
+The band works between two boards: on 2026-12-20 the owner played the SID from a keyboard plugged into the main board, over ESP-NOW. Measured over about 1,000 messages with the boards next to each other: none lost, 1.5 ms on average and 19.6 ms at worst until the radio confirms, 17 ms for the slowest key from USB to the radio. After 12,752 messages: still none lost, 0.9 ms on average, one took 56 ms. What holds those up is not known yet. The time from key to sound is not measured.
 
 The synth (AMY): on lane/synth at 93a123d, not on main. 15 sounds of our own and a piano. Passes its PC tests, never ran on a board.
 
-Built, passes its PC tests, in review and not tried on a board: on lane/unit at ffd4b98 the SID tells the main board its 253 settings, voices of a tune can be switched off for each song, the keyboard at the main board gets a profile on the SID, each SID has a name of its own on that network, and fixed use of internal memory is 30 KB lower.
+On the board since 2026-12-20 (4789d1a), not tried out by hand yet. It joined the band again by itself, and tunes, lengths, sounds, settings and mappings are the same as before. New in it: the SID tells the main board its 253 settings, voices of a tune can be switched off for each song, the keyboard at the main board gets a profile on the SID, each SID has a name of its own on that network, and fixed use of internal memory is 30 KB lower.
 
 Being built, not finished:
 - adding instruments from the Live page, with "Always connect this instrument" and names
 - the looper and then the tracker on the main board, on lane/tracker, with one model for both: a loop and a tracker pattern are the same thing seen in two ways
-- the MIDI bridge, on lane/midi in host/midi-unit: an ESP32-S3 that passes the notes of the band on to other MIDI gear over USB, as host
-- being designed, after the adding and the tune picker: several MIDI devices at the main board, and the mapper for them
+- the MIDI bridge, on lane/midi in host/midi-unit: an ESP32-S3 that passes the notes of the band on to other MIDI gear over USB, as host. The receiving side is in review, the sending side is designed
+- designed, comes after the adding and the tune picker: several MIDI devices in the band, and the mapper for them
 
 Not started: a framework for other instruments, drums and samples, a looper on each instrument, line out with a PCM5102A.
 
@@ -149,6 +149,9 @@ The v0.1 board in `hardware/` is a draft of the sound module: generated and chec
 - 2026-12-20: The main board takes several MIDI devices at once through a USB hub and works as a MIDI translation mapper (owner). Keys: a keyboard plays one instrument, note for note, the selected one from the start. Everything else (knobs, buttons, wheels, pads) is mapped n to n to targets on any instrument or on the band. Comes after one-click adding and the tune picker. Being designed.
 - 2026-12-20: Mappings get a notation (owner's idea). Proposed in detail: `device:channel:control -> instrument:target`, for example `pads:10:note36 -> drums:note36`. Shown on the page, and a setup can be saved as text.
 - 2026-12-20: The main board gets a list of the tunes on a SID, to choose one from there (owner).
+- 2026-12-20: The MIDI bridge goes both ways (owner). It connects to the band and becomes a device: keyboards and pads on it are an input of the band, gear that receives is an instrument, a digital piano is both. It comes before the USB hub, which is only to be tried at the end.
+- 2026-12-20: The boards get the time of day from the phone or PC that opens the page, and the main board sets all instruments (owner). No internet, no NTP, no RTC. The beat never depends on it.
+- 2026-12-20: The looper page gets look B (owner): the loops of all instruments on the left, the chosen one on the right. After stop and play every loop starts at its own beginning, also one that was started bars later than another.
 
 ## Hardware v0.1 draft board (see hardware/README.md)
 

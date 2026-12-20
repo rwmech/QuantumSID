@@ -26,7 +26,7 @@ Asked for by the owner 2026-12-20. Adding instruments with one key press, above,
 - Several MIDI devices through a USB hub, and a mapper for all that is not a key. Being designed, see [band.md](band.md#several-keyboards-pads-and-knobs). The owner has pads to try it with.
 - To find out for it: whether two devices on a hub work with the stock USB driver, as reading ESP-IDF 5.4.0 says, and whether the instruments should pass on what is plugged into them.
 
-## Built, not tried on a board
+## On the board since 2026-12-20, to be tried out
 
 - The SID tells the main board 253 settings: volume, voices of the tune, chip and the whole sound editor.
 - The voices of a tune can be switched off, remembered for each song.
@@ -36,7 +36,7 @@ Asked for by the owner 2026-12-20. Adding instruments with one key press, above,
 
 ## Next: the rest of the test with two boards
 
-On 2026-12-20 the owner played the SID from a keyboard at the main board, over ESP-NOW. Firmware: 7fece48 on the main board, e5c5b7e on the ESP32 of the SID. About 1,000 messages with the boards next to each other: none lost, 1.5 ms on average and 19.6 ms at worst until the radio confirms, 17 ms for the slowest key from USB to the radio. Still to do:
+On 2026-12-20 the owner played the SID from a keyboard at the main board, over ESP-NOW. Firmware then: 7fece48 on the main board, e5c5b7e on the ESP32 of the SID. About 1,000 messages with the boards next to each other: none lost, 1.5 ms on average and 19.6 ms at worst until the radio confirms, 17 ms for the slowest key from USB to the radio. Still to do:
 
 - Take the SID out of the band and add it again, and switch either board off and on while a key is held.
 - Measure the time from a key on the main board to the sound, average and worst, with the page open and with a tune uploading.
