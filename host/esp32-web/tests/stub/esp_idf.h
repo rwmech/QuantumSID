@@ -66,11 +66,14 @@ bool esp_littlefs_mounted(const char *);
 esp_err_t esp_littlefs_format(const char *);
 inline size_t fake_used = 0;  // of 12000000
 inline int fake_counts = 0;   // how often somebody asked
+extern int fake_held;         // of freertos/semphr.h
+inline int fake_held_then = 0;  // locks held by whoever asked, the most since a test set it to 0
 inline esp_err_t esp_littlefs_info(const char *, size_t *total, size_t *used)
 {
     *total = 12000000;
     *used = fake_used;
     fake_counts++;
+    fake_held_then = fake_held > fake_held_then ? fake_held : fake_held_then;
     return ESP_OK;
 }
 

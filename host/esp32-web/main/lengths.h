@@ -8,8 +8,9 @@
  * engine/README.md. That takes seconds, and a minute at most, so a task does it whenever the
  * board has nothing else to do.
  *
- * If the board crashes meanwhile, the song in work counts as crashed and is not tried again.
- * After the second such restart nothing is worked out until the board starts normally.
+ * If the board crashes meanwhile, the song in work counts as crashed and is not tried again by
+ * itself. After the second such restart nothing is worked out, and no file read for it, until the
+ * board starts normally.
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -30,7 +31,7 @@ Length of(uint32_t id, int song);
 
 // What somebody typed for a song, in seconds. 0 goes back to what was worked out. Returns
 // null, or what is wrong in words for the page.
-// 0 also lets a song that ran out of time have another try, with more time.
+// 0 also lets a song that ran out of time, or crashed the board, have another try with more time.
 const char *type(uint32_t id, int song, int seconds);
 
 // While one of these exists nothing is worked out, and its memory is free. What was found so

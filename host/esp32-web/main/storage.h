@@ -38,7 +38,10 @@ bool erase();  // formats after the user confirmed it on the page. Stop the libr
 // Counting the space in use reads the whole file system, so usage() gives the last count
 // plus what was written and removed since.
 void usage(size_t *total, size_t *used);
-bool room(size_t bytes);  // whether that fits and leaves kReserve. Counts again before it says no
+bool room(size_t bytes);  // whether that fits and leaves kReserve, going by usage()
+// Counts if room() would say no and the last count is out of date, since what is added to it is
+// too much rather than too little. That takes long, so call it before room() and before taking a lock.
+void count_if_tight(size_t bytes);
 void written(size_t bytes);
 void removed(size_t bytes);
 // Housekeeping task: counts again once `serial` has stopped moving for two seconds

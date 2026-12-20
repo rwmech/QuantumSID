@@ -110,7 +110,8 @@ const char *how_name(Length::How how)
 
 const char *end_name(uint8_t end)
 {
-    static const char *const kNames[] = {"not yet", "loops", "loops about", "stops", "not found", "failed", "out of time", "crashed"};
+    static const char *const kNames[] = {"not yet", "loops", "loops about", "stops", "not found", "failed", "out of time", "crashed",
+                                         "asked for"};
     static_assert(sizeof kNames / sizeof kNames[0] == Found::kEnds, "a name for each end");
     return end < Found::kEnds ? kNames[end] : "";
 }
@@ -125,7 +126,7 @@ Length Record::worked_out(int song) const
     const Found &f = found[song - 1];
     l.ms = f.ms;
     l.loop_ms = f.loop_ms;
-    l.how = f.end == Found::NotYet       ? Length::How::Wait
+    l.how = f.waits()                    ? Length::How::Wait
             : f.ms == 0                  ? Length::How::None
             : f.end == Found::LoopsAbout ? Length::How::About
                                          : Length::How::Known;
@@ -149,11 +150,11 @@ Length Record::of(int song) const
 
 int Record::next(int first) const
 {
-    if (first >= 1 && first <= songs && found[first - 1].end == Found::NotYet) {
+    if (first >= 1 && first <= songs && found[first - 1].waits()) {
         return first;
     }
     for (int i = 0; i < songs; i++) {
-        if (found[i].end == Found::NotYet) {
+        if (found[i].waits()) {
             return i + 1;
         }
     }

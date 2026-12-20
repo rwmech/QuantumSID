@@ -19,10 +19,19 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <functional>
 #include <map>
 #include <string>
 
 extern std::map<std::string, std::string> fake_files;  // by full path
+// Hears of every file that is opened ('r') or written, removed or renamed ('w'), before it happens
+inline std::function<void(const std::string &, char)> fake_access;
+inline void fake_touch(const char *path, char how)
+{
+    if (fake_access) {
+        fake_access(path, how);
+    }
+}
 
 struct FakeDir {
     std::string folder;
@@ -45,6 +54,7 @@ int fake_rename(const char *from, const char *to);
 size_t fake_strlcpy(char *to, const char *from, size_t size);
 inline FakeFile *fake_fopen(const char *path, const char *)
 {
+    fake_touch(path, 'r');
     const auto f = fake_files.find(path);
     return f == fake_files.end() ? nullptr : new FakeFile{f->second, 0};
 }

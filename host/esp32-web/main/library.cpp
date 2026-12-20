@@ -251,6 +251,7 @@ const char *add(const std::string &name, const uint8_t *data, size_t len, uint32
     if (const char *why = parse(data, len, t)) {
         return why;
     }
+    storage::count_if_tight(len);
     Guard g(g_lock);
     if (!g_ready) {
         return !storage::failed() ? "The library is still loading, try again in a moment"

@@ -727,10 +727,10 @@ async function typeLength(t) {
   } catch (e) {
     return toast(e.message);
   }
-  const songs = data.songs.map(([how, ms, foundHow, foundMs], i) => ({ typed: how === 'typed' ? minutes(ms) : '', found: foundHow === 'late' ? 'ran out of time' : lengthWords(foundMs, foundHow), song: i + 1 }));
+  const songs = data.songs.map(([how, ms, foundHow, foundMs], i) => ({ typed: how === 'typed' ? minutes(ms) : '', found: { late: 'ran out of time', crash: 'the board crashed at it' }[foundHow] || lengthWords(foundMs, foundHow), song: i + 1 }));
   songs.unshift(...songs.splice(data.first - 1, 1));  // the one that starts first
   const given = await ask('Length of ' + (t.title || t.name), {
-    message: 'Minutes and seconds, such as 4:37. Leave it empty to use what the board worked out, shown in grey. If it ran out of time there, saving it empty lets it try again for longer.',
+    message: 'Minutes and seconds, such as 4:37. Leave it empty to use what the board worked out, shown in grey. If it ran out of time or crashed at that song, saving it empty lets it try once more.',
     value: '', yes: 'Save', max: 5,
     choices: songs.map((s) => [s.song, 'Song ' + s.song + ', ' + (s.typed ? s.typed + ' typed in' : s.found)]),
     chosen: (song, input) => {

@@ -212,7 +212,7 @@ def make_lengths(tune):
     made = [("known", 1000 * (95 + 37 * (tune["id"] * 5 + n) % 320), 1000 * (60 + 11 * n)) for n in range(tune["songs"])]
     made[:1] = LENGTHS.get(tune["id"], made[:1])
     if len(made) == 63:
-        made[-1] = ("late", 0, 0)  # only for /api/lengths?id=, as in songs_json() in main/lengths.cpp
+        made[-2:] = [("crash", 0, 0), ("late", 0, 0)]  # only for /api/lengths?id=, as in songs_json() in main/lengths.cpp
     return made
 
 
@@ -340,7 +340,7 @@ class Board:
             return ("none", 0, 0)
         how, ms, loop = own["found"][song - 1]
         typed = own["typed"].get(song, 0) * 1000
-        return ("typed", typed, loop if ms else typed) if typed else ("none" if how == "late" else how, ms, loop)
+        return ("typed", typed, loop if ms else typed) if typed else ("none" if how in ("late", "crash") else how, ms, loop)
 
     def lengths_changed(self, tune_id):
         self.lengths_serial += 1
@@ -376,7 +376,7 @@ class Board:
         if not 1 <= song <= len(self.lengths[number]["found"]) or not 0 <= seconds <= 3600:
             return "Enter a time from 0:01 to 60:00"
         self.lengths[number]["typed"][song] = seconds
-        if not seconds and self.lengths[number]["found"][song - 1][0] == "late":
+        if not seconds and self.lengths[number]["found"][song - 1][0] in ("late", "crash"):
             self.lengths[number]["found"][song - 1] = ("wait", 0, 0)
         self.lengths_changed(number)
         return None

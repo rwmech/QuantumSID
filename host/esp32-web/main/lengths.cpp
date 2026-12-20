@@ -8,6 +8,11 @@
  * the storage's. None of them is held while a tune runs, apart from g_turn, which only hold()
  * waits for.
  *
+ * g_mark says what is in work, for the case that it crashes the board: a song while it runs, and
+ * the tune with song 0 from the first look at its files until its results are stored. Only what
+ * holds g_turn sets it. It is empty while the work waits for a key or a demo, and when there is
+ * nothing left to do.
+ *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -29,6 +34,7 @@
 #include "midi.h"
 #include "player.h"
 #include "sound.h"
+#include "storage.h"
 #include "tune_length.h"
 
 namespace lengths {
@@ -50,11 +56,12 @@ constexpr int64_t kNoMemoryWait = 60000000;
 constexpr int kCountAfter = 16;  // files. Counting the space reads the whole partition
 
 // What to do next. The higher ranks interrupt the lower ones from kUrgent on.
-enum Rank : uint8_t { kNothing, kOtherSongs, kFirstSongs, kLookUp, kUrgent, kChosen = kUrgent, kAgain, kUploaded };
+enum Rank : uint8_t { kNothing, kOtherSongs, kFirstSongs, kLookUp, kUrgent, kChosen = kUrgent, kUploaded };
 struct Job {
     uint32_t id = 0;
     int song = 0;
     Rank rank = kNothing;
+    bool asked = false;  // for another try
 };
 
 struct Done {  // for measuring on the board
@@ -74,7 +81,6 @@ uint32_t g_id[2] = {};
 bool g_dirty = false;  // the own one has results that are not saved
 int64_t g_saved_at = 0;
 Job g_job;  // in work
-Job g_again;    // somebody wants another try of this one
 Job g_crashed;  // was in work when the board crashed
 bool g_settle = false;  // and that is not stored yet
 std::atomic<bool> g_off{false};  // crashed too often
@@ -121,7 +127,7 @@ void after_restart()
     }
     g_settle = g_mark.restart(crash, g_crashed.id, g_crashed.song);
     if (g_settle) {
-        ESP_LOGE(TAG, "the board crashed at tune %u song %d, which is left out from now on", unsigned(g_crashed.id),
+        ESP_LOGE(TAG, "the board crashed at tune %u song %d, which is left out now", unsigned(g_crashed.id),
                  g_crashed.song);
     }
     g_off = g_mark.too_many();
@@ -148,16 +154,27 @@ void tell(uint32_t id, const Record &r, uint8_t more = 0)
     if (!library::get(id, t)) {
         return;
     }
-    const bool first = r.found[t.first - 1].end == Found::NotYet;
+    const bool first = r.found[t.first - 1].waits();
     int left = 0;
     for (int i = 0; i < r.songs; i++) {
-        left += r.found[i].end == Found::NotYet;
+        left += r.found[i].waits();
     }
     if (g_off && left > 0) {
         more |= library::kGivenUp;  // only until the next start
     }
     const Length l = in_words(r.of(t.first), more);
     library::note(id, l, (first ? library::kFirst | (t.todo & library::kFresh) : 0) | (left > first ? library::kRest : 0) | more);
+}
+
+// Until a tune is deleted, somebody asks for it or the board starts again
+void give_up(uint32_t id)
+{
+    library::Tune t;
+    if (library::get(id, t)) {
+        Length none;
+        none.how = Length::How::None;
+        library::note(id, none, t.todo | library::kGivenUp);
+    }
 }
 
 void saved_one()
@@ -171,6 +188,9 @@ void saved_one()
 void save_own()
 {
     const uint32_t id = g_id[kOwn];
+    if (g_dirty) {
+        g_mark.set(id, 0);
+    }
     if (g_dirty && library::save_beside(id, library::Beside::Found, pack_found(*g_record[kOwn]))) {
         saved_one();
     } else if (g_dirty && library::index_of(id) >= 0) {
@@ -182,7 +202,7 @@ void save_own()
     g_saved_at = esp_timer_get_time();
 }
 
-// Null if the tune is gone or cannot be read
+// Null if the tune is gone or cannot be read. For the scan there is take()
 Record *open(uint32_t id, int where)
 {
     if (!g_record[kOwn] || !g_record[kAsked] || id == 0) {
@@ -197,15 +217,8 @@ Record *open(uint32_t id, int where)
     }
     library::Tune t;
     if (!have && !library::identify(id, t)) {
-        if (library::get(id, t)) {
-            Length none;
-            none.how = Length::How::None;
-            library::note(id, none, t.todo | library::kGivenUp);
-        }
+        give_up(id);
         return nullptr;
-    }
-    if (where == kOwn) {
-        save_own();
     }
     Record &r = *g_record[where];
     g_id[where] = id;
@@ -228,17 +241,21 @@ Record *open(uint32_t id, int where)
 
 // Within a turn -----------------------------------------------------------------------
 
+// With g_lock held. Only this one opens the own record, and stores the one before it first
+Record *take(uint32_t id, int where)
+{
+    if (where == kOwn && g_id[kOwn] != id) {
+        save_own();
+    }
+    g_mark.set(id, 0);
+    return open(id, where);
+}
+
 Seen look()
 {
     Seen s = {library::serial(), library::length_serial(), 0, 0};
     player::chosen(s.id, s.song);
     return s;
-}
-
-bool is_again(const Job &job)
-{
-    Guard g(g_lock);
-    return job.id && job.id == g_again.id && job.song == g_again.song;
 }
 
 bool is_fresh_first(const Job &job)
@@ -255,21 +272,11 @@ Job choose(const Seen &now)
             return {id, t.first, kUploaded};
         }
     }
-    {
-        Guard g(g_lock);
-        if (g_again.id) {
-            const Record *r = open(g_again.id, kAsked);
-            if (r && g_again.song <= r->songs && r->found[g_again.song - 1].end == Found::NotYet) {
-                return {g_again.id, g_again.song, kAgain};
-            }
-            g_again = {};
-        }
-    }
     if (now.id && library::get(now.id, t) && !(t.todo & library::kGivenUp)) {
         Guard g(g_lock);
-        const Record *r = open(now.id, kAsked);
+        const Record *r = take(now.id, kAsked);
         const int song = now.song ? now.song : t.first;
-        if (r && song <= r->songs && r->found[song - 1].end == Found::NotYet) {
+        if (r && song <= r->songs && r->found[song - 1].waits()) {
             return {now.id, song, kChosen};
         }
     }
@@ -285,14 +292,11 @@ Job choose(const Seen &now)
 }
 
 // The song has its turn again later. What it took so far counts, or a tune could be started
-// over and over.
+// over and over. Another try has its own time.
 void drop_job()
 {
     Guard g(g_lock);
-    if (g_job.id) {
-        g_mark.set(0, 0);
-    }
-    if (g_work_us && g_job.id && g_id[kOwn] == g_job.id && !is_again(g_job)) {
+    if (g_work_us && g_job.id && g_id[kOwn] == g_job.id && !g_job.asked) {
         g_record[kOwn]->spend(g_work_us / 1000, kMostWorkFile);
         g_dirty = true;
         tell(g_job.id, *g_record[kOwn]);
@@ -314,6 +318,7 @@ void rest()
     heap_caps_free(g_area);
     heap_caps_free(g_file);
     g_area = g_file = nullptr;
+    g_mark.set(0, 0);
 }
 
 bool begin(Job job)
@@ -332,7 +337,7 @@ bool begin(Job job)
     }
     library::Tune t;
     Guard g(g_lock);
-    Record *r = open(job.id, kOwn);
+    Record *r = take(job.id, kOwn);
     if (!r || !library::get(job.id, t)) {
         return false;
     }
@@ -343,10 +348,10 @@ bool begin(Job job)
         tell(job.id, *r);
         return false;
     }
-    g_mark.set(job.id, job.song);
+    job.asked = r->found[job.song - 1].end == Found::Asked;
     const size_t length = library::load(job.id, g_file, library::kMaxFile);
+    g_mark.set(job.id, job.song);
     if (length == 0 || !g_scan.begin(g_area, size, kEmulated, g_file, length, job.song)) {
-        g_mark.set(0, 0);
         tell(job.id, *r, library::kGivenUp);
         return false;
     }
@@ -392,9 +397,7 @@ void finish(const Found &f, uint32_t ran_ms)
     g_done[g_done_count++ % 16] = {g_job.id, static_cast<uint16_t>(g_job.song), f, work_ms, ran_ms};
     if (Record *r = open(g_job.id, kOwn)) {
         r->found[g_job.song - 1] = f;
-        if (is_again(g_job)) {
-            g_again = {};  // on top of what the file may take
-        } else {
+        if (!g_job.asked) {
             r->spend(work_ms, kMostWorkFile);
         }
         g_dirty = true;
@@ -403,13 +406,14 @@ void finish(const Found &f, uint32_t ran_ms)
             save_own();
         }
     }
-    g_mark.set(0, 0);
+    g_mark.set(g_job.id, 0);  // the song is done, its tune not until it is stored
     g_job = {};
     g_seen = {};  // look for the next one
 }
 
 void work()
 {
+    g_mark.set(g_job.id, g_job.song);  // again, since the last turn may have been a pause
     const int64_t from = esp_timer_get_time();
     const uint32_t before = run_time() - g_run_from;  // up to the last rest
     int64_t spent = 0;
@@ -421,35 +425,39 @@ void work()
     g_work_us = before + static_cast<uint32_t>(spent);
     if (done) {
         finish(meaning(g_scan.result()), g_scan.result().emulated_ms);
-    } else if (g_work_us > (is_again(g_job) ? kMostWorkAsked : kMostWork)) {
+    } else if (g_work_us > (g_job.asked ? kMostWorkAsked : kMostWork)) {
         Found f;
         f.end = Found::OutOfTime;
         finish(f, 0);
     }
 }
 
-// The song that was in work at the crash is not tried again
+// The song that was in work at the crash is not tried again. If it was the files of a tune, they
+// are not touched before the next start.
 void settle()
 {
     Guard g(g_lock);
     g_settle = false;
-    Record *r = open(g_crashed.id, kOwn);
-    if (r && g_crashed.song >= 1 && g_crashed.song <= r->songs && r->found[g_crashed.song - 1].end == Found::NotYet) {
+    if (g_crashed.song < 1) {
+        give_up(g_crashed.id);
+        return;
+    }
+    Record *r = take(g_crashed.id, kOwn);
+    if (r && g_crashed.song <= r->songs && r->found[g_crashed.song - 1].waits()) {
         r->found[g_crashed.song - 1].end = Found::Crashed;
         g_dirty = true;
         tell(g_crashed.id, *r);
         save_own();
     }
-    g_mark.set(0, 0);
 }
 
-// Crashed too often. What is known of each tune is still read. False once all are.
-bool only_read()
+// Crashed too often. Only of() still reads what is known, when a tune is played or looked at.
+// False once all are given up.
+bool give_up_next()
 {
     const uint32_t id = library::waiting(library::kUnread);
-    Guard g(g_lock);
-    if (const Record *r = id ? open(id, kOwn) : nullptr) {
-        tell(id, *r);
+    if (id) {
+        give_up(id);
     }
     return id != 0;
 }
@@ -471,18 +479,20 @@ int turn()
     }
     g_paused = !midi::resting() || sound::playing_demo() >= 0;
     if (g_paused) {
+        g_mark.set(0, 0);
         return kPausedMs;
     }
     if (!library::ready() || esp_timer_get_time() < g_not_before) {
         rest();
         return kIdleMs;
     }
+    storage::count_if_tight(4 * kMaxLengthFile);  // a turn stores less than that
     if (g_settle) {
         settle();
         return kRestMs;
     }
     if (g_off) {
-        if (only_read()) {
+        if (give_up_next()) {
             return kRestMs;
         }
         rest();
@@ -495,10 +505,9 @@ int turn()
         }
         const Job best = choose(now);
         if (g_job.id && best.rank >= kUrgent && !(best.id == g_job.id && best.song == g_job.song)) {
-            const Rank present = is_fresh_first(g_job)                                ? kUploaded
-                                 : is_again(g_job)                                  ? kAgain
+            const Rank present = is_fresh_first(g_job)                            ? kUploaded
                                  : g_job.id == now.id && g_job.song == now.song ? kChosen
-                                                                                     : kNothing;
+                                                                                : kNothing;
             if (present < best.rank) {
                 drop_job();
             }
@@ -511,7 +520,7 @@ int turn()
             }
             if (best.rank == kLookUp) {
                 Guard records(g_lock);
-                if (const Record *r = open(best.id, kOwn)) {
+                if (const Record *r = take(best.id, kOwn)) {
                     tell(best.id, *r);
                 }
             } else {
@@ -564,6 +573,7 @@ Length of(uint32_t id, int song)
 
 const char *type(uint32_t id, int song, int seconds)
 {
+    storage::count_if_tight(2 * kMaxLengthFile);
     Guard g(g_lock);
     Record *r = open(id, kAsked);
     if (!r) {
@@ -575,38 +585,40 @@ const char *type(uint32_t id, int song, int seconds)
     const char *const kNotSaved = "The length could not be saved. Is the storage full?";
     const uint16_t before = r->typed[song - 1];
     Found &found = r->found[song - 1];
-    const bool again = seconds == 0 && found.end == Found::OutOfTime;
+    const uint8_t end = found.end;
+    const bool again = seconds == 0 && (end == Found::OutOfTime || end == Found::Crashed);
     if (before == seconds && !again) {
         return nullptr;
     }
+    if (again) {  // first, so that what was typed stays if this cannot be stored
+        found.end = Found::Asked;
+        if (!library::save_beside(id, library::Beside::Found, pack_found(*r))) {
+            found.end = end;
+            return kNotSaved;
+        }
+        saved_one();
+    }
+    const char *problem = nullptr;
     if (before != seconds) {
         r->typed[song - 1] = static_cast<uint16_t>(seconds);
         if (!library::save_beside(id, library::Beside::Typed, r->any_typed() ? pack_typed(*r) : "")) {
             r->typed[song - 1] = before;
-            return kNotSaved;
+            problem = kNotSaved;
+        } else {
+            saved_one();
         }
-        saved_one();
-    }
-    if (again) {
-        found.end = Found::NotYet;
-        if (!library::save_beside(id, library::Beside::Found, pack_found(*r))) {
-            found.end = Found::OutOfTime;
-            return kNotSaved;
-        }
-        saved_one();
-        g_again.id = id;
-        g_again.song = song;
     }
     library::Tune t;
-    const uint8_t given_up = library::get(id, t) ? t.todo & library::kGivenUp : 0;
+    const uint8_t given_up = library::get(id, t) && !again ? t.todo & library::kGivenUp : 0;
     tell(id, *r, given_up);
-    return nullptr;
+    return problem;
 }
 
 Hold::Hold()
 {
     g_holds++;
     Guard g(g_turn);  // the turn in progress ends first, after some 10 ms
+    storage::count_if_tight(kMaxLengthFile);
     rest();
 }
 
@@ -633,8 +645,9 @@ bool songs_json(Json &j, uint32_t id)
     j.obj().num("id", id).num("first", t.first).arr("songs");
     for (int song = 1; song <= r->songs; song++) {
         const Length l = in_words(r->of(song), t.todo), w = in_words(r->worked_out(song), t.todo);
-        const bool late = r->found[song - 1].end == Found::OutOfTime;  // it can have another try
-        j.arr().str(how_name(l.how)).num(l.ms).str(late ? "late" : how_name(w.how)).num(w.ms).end_arr();
+        const uint8_t end = r->found[song - 1].end;  // these two can have another try
+        const char *how = end == Found::OutOfTime ? "late" : end == Found::Crashed ? "crash" : how_name(w.how);
+        j.arr().str(how_name(l.how)).num(l.ms).str(how).num(w.ms).end_arr();
     }
     j.end_arr().end_obj();
     return true;
@@ -648,7 +661,7 @@ void stats_json(Json &j, const char *key)
     Guard g(g_lock);
     j.flag("paused", g_paused && g_job.id).num("id", g_job.id).num("song", g_job.song);
     j.flag("off", g_off).num("crashes", g_mark.crashes).num("crashedId", g_crashed.id).num("crashedSong", g_crashed.song);
-    j.num("stackFree", g_task ? uxTaskGetStackHighWaterMark(g_task) : 0);  // bytes never used so far
+    j.num("stackFree", g_task ? uxTaskGetStackHighWaterMark(g_task) : 0);  // bytes never used so far, also while it stored something
     j.num("workMs", g_job.id ? g_work_us / 1000 : 0).num("done", g_done_count);
     j.arr("last");  // the newest first
     for (int i = g_done_count - 1; i >= 0 && i >= g_done_count - 16; i--) {

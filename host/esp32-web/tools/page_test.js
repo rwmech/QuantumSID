@@ -175,14 +175,16 @@
       await typeIt(1, '61:00');
     }, () => /0:01 to 60:00/.test($('toast').textContent) && lengthOf(13) === '10:05');
     await test('left empty, the worked out one is back', () => typeIt(1, ''), () => lengthOf(13) === before13);
-    await test('a song that ran out of time says so', () => document.querySelector('[data-pick="length"]').click(),
-      () => $('ask').open && $('ask-choice').options[62].textContent === 'Song 63, ran out of time');
+    await test('a song that ran out of time says so, and one at which the board crashed', () => document.querySelector('[data-pick="length"]').click(),
+      () => $('ask').open && $('ask-choice').options[62].textContent === 'Song 63, ran out of time' && $('ask-choice').options[61].textContent === 'Song 62, the board crashed at it');
     $('ask').close('no');
     await wait(100);
-    await test('and gets another try', async () => {
+    await test('both get another try', async () => {
       await typeIt(63, '');
       await wait(100);
-      if ((await songs(13))[62][2] !== 'wait') throw new Error('it has none');
+      await typeIt(62, '');
+      await wait(100);
+      if ((await songs(13)).slice(61).some((s) => s[2] !== 'wait')) throw new Error('not both');
     }, () => true);
     server('/__lengths');
     await test('only for one tune at a time', () => set(rows()[11].querySelector('input'), true), () => !document.querySelector('[data-pick="length"]').checkVisibility() && picked.size === 2);
