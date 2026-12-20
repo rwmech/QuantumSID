@@ -36,6 +36,7 @@ bool is_main_hotspot(const char *ssid);
 // Timing of the spec, for both sides.
 constexpr uint32_t kHereEveryMs = 250;
 constexpr uint32_t kHelloEveryMs = 1000;
+constexpr uint32_t kCallEveryMs = 3000;   // main board: which units are free?
 constexpr uint32_t kPingEveryMs = 250;   // main board, to each unit that is there
 constexpr uint32_t kUnitGoneMs = 5000;   // main board: no frame from a unit for this long
 constexpr uint32_t kMainGoneMs = 10000;  // unit: no HERE for this long
@@ -49,6 +50,8 @@ enum Type : uint8_t {
   MSG_WELCOME = 0x03,
   MSG_BYE = 0x04,
   MSG_PING = 0x05,
+  MSG_CALL = 0x06,
+  MSG_INVITE = 0x07,
   MSG_MIDI = 0x10,
   MSG_KEYBOARD = 0x11,
   MSG_SETTINGS = 0x21,
@@ -156,8 +159,13 @@ enum Ability : uint16_t {
   CAN_SETTINGS = 32,  // answers SETTINGS
 };
 
+enum HelloFlag : uint8_t {
+  // It belongs to no band. Answer to a CALL, in a frame with kNoBand and place 0
+  HELLO_FREE = 1,
+};
+
 struct Hello {
-  uint8_t id[6];  // its own hardware address, never changes
+  uint8_t id[6];  // its own hardware address, never changes. A unit sends from it
   uint8_t kind;   // UnitKind
   uint8_t place;  // the one it had in this band, 0 for none
   uint8_t fw[3];
@@ -167,15 +175,23 @@ struct Hello {
   uint16_t abilities;
   uint32_t ip;  // its page, in network byte order as it lies in memory. 0 for none yet
   char name[kNameSize];
+  uint8_t flags = 0;  // HelloFlag. Came later, and 0 if it is not there
 };
 size_t encode(const Hello &in, uint8_t *out);
 bool decode(const uint8_t *p, size_t len, Hello &out);
+
+enum JoinFlag : uint8_t {
+  // The unit is in this band until either side is powered off or starts again, and free then.
+  // Without it the unit comes back by itself every time.
+  JOIN_FOR_NOW = 1,
+};
 
 struct Welcome {
   uint8_t place;   // 1 to kMaxUnits, 0: not now, there is no room or nobody has allowed it yet
   uint64_t clock;  // see Beat
   uint16_t tempo;
   uint8_t beats_in_bar;
+  uint8_t flags = 0;  // JoinFlag. Came later, and 0 if it is not there
 };
 size_t encode(const Welcome &in, uint8_t *out);
 bool decode(const uint8_t *p, size_t len, Welcome &out);
@@ -184,12 +200,32 @@ enum ByeReason : uint8_t {
   BYE_LEAVING = 0,
   BYE_UNKNOWN = 1,  // main board to a unit it does not have: say HELLO
   BYE_REMOVED = 2,  // main board: somebody took this unit out of the band
+  // Unit, to the main board it had before, with the number of that band: another one has it
+  BYE_ELSEWHERE = 3,
 };
 struct Bye {
   uint8_t reason;
 };
 size_t encode(const Bye &in, uint8_t *out);
 bool decode(const uint8_t *p, size_t len, Bye &out);
+
+// To all, every kCallEveryMs: which units are free? Those answer with HELLO and HELLO_FREE.
+struct Call {
+  char ssid[kSsidSize];  // of its hotspot
+};
+size_t encode(const Call &in, uint8_t *out);
+bool decode(const uint8_t *p, size_t len, Call &out);
+
+// To a free unit: join this band. The number of the band is the one in the frame. The same
+// one can come again and changes nothing then.
+struct Invite {
+  uint8_t main[6];  // the address of its hotspot, which it also sends this from
+  uint8_t channel;
+  uint8_t flags;  // JoinFlag
+  char ssid[kSsidSize];
+};
+size_t encode(const Invite &in, uint8_t *out);
+bool decode(const uint8_t *p, size_t len, Invite &out);
 
 // The asker measures with its own timer, and subtracts the time the other took.
 // The answer also says who plays, for a light on the main board's page.
