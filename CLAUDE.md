@@ -143,6 +143,7 @@ The v0.1 board in `hardware/` is a draft of the sound module: generated and chec
 - 2026-12-20: For people who use it a unit is called an instrument, on the pages, in README.md and where docs/band.md explains the idea. The owner did not like "band member". Code, protocol and file names keep unit. Instruments show up by what they are, "SID", "Synth", a second one "SID 2", and can be given a name on the main board's page.
 - 2026-12-20: The order of the band work (owner). First "play this instrument": a keyboard at the main board plays the chosen instrument straight through, with its knob mappings. Second a simple looper for each instrument: record, play back, editing functions, basically one track of the tracker. Third the full tracker: arrangement over all instruments, loading and saving .mid files.
 - 2026-12-20: Proposed, the owner has not answered yet: a song is a standard MIDI file, with what MIDI cannot say (which instrument, sound, patterns) inside it as events that other programs skip.
+- 2026-12-20: Each finished step is flashed to the bench boards as soon as it is reviewed, so that the owner can test it while the next one is being built (owner). The conditions under Gates stay as they are.
 - 2026-12-20: Other people building their own instruments is a main point of the project (owner): an ESP32-S3, framework code that a maker or a coding tool can pick up, and a document that is complete on its own. One use is the MIDI bridge, an instrument without a sound that passes the notes on to other MIDI gear, such as a piano in another room. The framework is split out after the current round, with the synth and the MIDI bridge as its first two users, see docs/plan.md.
 
 ## Hardware v0.1 draft board (see hardware/README.md)
@@ -232,6 +233,7 @@ Gates:
 - The exact set is built from a clean worktree before it is committed. A half-landed set compiles fine in the tree that wrote it.
 - The main session may flash the test module's two boards, the RP2350-Zero and the ESP32-S3, without asking each time (owner, 2026-12-19). Only these two, and the second ESP32-S3 that the owner added as main board on 2026-12-20, once it has been identified when plugged in. Only committed and reviewed code. Any other hardware needs the owner's OK. Lanes never flash.
 - Before any flash, identify the board by its USB ID, and the ESP32 also by its chip and flash size. The bench PC has other ESP32 boards on it. Never open a port that has not been identified, and do not list those other devices in the repo.
+- Each finished step goes onto the bench boards as soon as it is reviewed (owner, 2026-12-20). Before a flash, look whether a board is being played. Afterwards say what is new and what to try.
 - Builds and PC-side tests run without asking.
 - Page tests run in Brave, never Edge (owner, 2026-12-20): headless, with its own profile in `.claude/scratch/`, against a mock server on the same PC. Close only the browser you started, by its own process, and leave the owner's own windows alone.
 - A new check must be seen to fail against the bug it is for.
