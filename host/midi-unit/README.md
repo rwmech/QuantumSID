@@ -2,7 +2,7 @@
 
 An ESP32-S3 that makes no sound itself. It passes notes on to other MIDI gear over USB: a digital piano in another room, a synth, a drum module. In the band ([docs/band.md](../../docs/band.md)) the main board then plays that gear like any other instrument.
 
-Status, 2026-12-20: the way to the gear is built and passes its PC tests. It has not run on a board, and no gear has been tried with it. The bridge as a member of the band is written and tested on a PC against the code of the main board, but the radio is not in the firmware yet. So for now a console on the serial port plays the part of the band. What is played on the gear is made ready for the band, and the radio does not take it yet.
+Status, 2026-12-20: built, and passes its PC tests. It has not run on a board, and no gear has been tried with it. The way to the gear works from the console and from the band: the firmware joins a band by radio with the shared code of an instrument (`host/esp32-web/main/unit.cpp`), is added and removed on the main board's Live page, and comes back after a restart. That is tested on a PC against the code of the main board, not between two boards. What is played on the gear is made ready for the band, and the radio does not take it yet.
 
 Copyright (C) 2026 Robert Mech. Licensed GPL-3.0-or-later, see `../../LICENSE`.
 
@@ -69,7 +69,7 @@ Every build ends with `tools/check_image.py`, which fails it if a path of your c
 
 If a build fails in `sections.ld` because a library is missing: delete `.pio/build` and build again. PlatformIO keeps a list of the libraries and does not renew it when the components in a `CMakeLists.txt` change. `esp_lcd` is left out in the project file, because the compiler crashed on it again and again ("internal compiler error") and nothing here needs it.
 
-Built 2026-12-20 with ESP-IDF 5.4.0: an image of 359 KB of 2048, and 19 KB of fixed internal RAM. Stacks and what the USB driver allocates come on top, `status` shows what is left.
+Built 2026-12-20 with ESP-IDF 5.4.0: an image of 979 KB of 2048, and 49 KB of fixed internal RAM, of which the Wi-Fi and the radio take about 25. Stacks and what the USB driver allocates come on top, `status` shows what is left.
 
 ## First steps on the bench
 
@@ -112,6 +112,13 @@ COM port, 115200 baud, one command a line.
 | `ping` | ask the gear who it is, and time the answer |
 
 Settings are kept over a restart, two seconds after the last change, channel and cable at once. The light is green for what goes out and amber for what comes in, flashes white with each note, and is red for trouble.
+
+## In a band
+
+- Power up the bridge, open the Live page of the main board and press "Add to the band". Nothing has to be set on the bridge. The rest is in [docs/band.md](../../docs/band.md).
+- On its own, on Solo, the bridge opens an open Wi-Fi network named QuantumMIDI- and four characters. Its page is at http://192.168.4.1 there. In a band it is on the network of the main board, as quantummidi- and four characters .local.
+- The page shows the gear, the band and the firmware, and takes a new firmware as a `.bin` file. A new one that does not come up is rolled back by itself.
+- Anyone on that network can install firmware, without a password, as on the SID. The bridge stores no Wi-Fi password that such firmware could read.
 
 ## Settings on the main board's card
 
@@ -207,9 +214,11 @@ Everything inwards goes through [main/gear.h](main/gear.h): notes, controllers, 
 | `usb_gear.cpp` | the USB port, made from `host/esp32-web/main/usb_midi.cpp` |
 | `gear.cpp` | puts these together, keeps the settings, moves the light |
 | `member.cpp` | the bridge in a band: its name, its settings on the main board, and from there to the gear |
+| `keeper.cpp` | Solo or Band, kept in flash, and whether the band holds a key on the gear |
+| `bridge_web.cpp` | the small page and the firmware update |
 | `commands.cpp`, `console.cpp` | the console |
 
-The light and the text helpers are used from `host/esp32-web/main`.
+The code of an instrument in the band (`unit.cpp`, with `instrument.h` as its interface), the radio, the Wi-Fi, the light and the text helpers are used from `host/esp32-web/main`. Their own files there include the `board.h` beside them, the one of the SID, for the places of their tasks: the band at priority 18 on core 1, below the USB of the gear.
 
 Tests on a PC, with Python 3.7 and a g++ with threads:
 

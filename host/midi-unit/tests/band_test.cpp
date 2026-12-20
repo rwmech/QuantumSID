@@ -6,7 +6,7 @@
  * Required: built and started by run.py. fake_port.h, member.h, conductor.h of host/esp32-web/main_board
  *
  * Link stands for the task of the band and the radio, in short: what it does is done by
- * host/esp32-web/main/unit.cpp on the board.
+ * host/esp32-web/main/unit.cpp on the board. So does the part of unit::Instrument at the end.
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -38,21 +38,16 @@ struct Link : Member {
     std::vector<Bytes> out;
     uint16_t answers = 0;
 
-    bool send(const uint8_t to[6], const uint8_t *frame, size_t len) override
+    bool air(const uint8_t to[6], const uint8_t *frame, size_t len)
     {
         check(memcmp(to, kMain, 6) == 0, "it speaks to somebody else");
         out.push_back(Bytes(frame, frame + len));
         return true;
     }
-    uint64_t clock() override { return 0; }
-    void describe(band::Hello &h) override
-    {
-        memcpy(h.id, id, sizeof h.id);
-        Member::describe(h);
-    }
+    // As BandUnit asks, through the interface
+    void hello(band::Hello &h) { static_cast<BandUnit::Host &>(*this).describe(h); }
     void rest() override { rests++, Member::rest(); }
     void gone() override { gones++, Member::gone(); }
-    void left() override { lefts++, Member::left(); }
 
     void keep() { kept = life.home(); }
     void start()
@@ -79,9 +74,9 @@ struct Link : Member {
             uint8_t to[6], frame[band::kMaxFrame];
             uint32_t number;
             if (ear.due(now, to, number)) {
-                band::Hello hello = {};
-                describe(hello);
-                send(to, frame, FreeUnit::answer(hello, 0, answers++, frame));
+                band::Hello who = {};
+                hello(who);
+                air(to, frame, FreeUnit::answer(who, 0, answers++, frame));
             }
             if (ear.take_invite(h)) {
                 life.invited(h);
@@ -104,6 +99,29 @@ struct Link : Member {
         }
     }
 };
+
+}  // namespace
+
+// What unit.cpp does for every instrument, as far as the test needs it
+bool unit::Instrument::send(const uint8_t to[6], const uint8_t *frame, size_t len)
+{
+    return static_cast<Link *>(this)->air(to, frame, len);
+}
+uint64_t unit::Instrument::clock() { return 0; }
+void unit::Instrument::new_clock() {}
+void unit::Instrument::describe(band::Hello &h)
+{
+    about(h);
+    memcpy(h.id, static_cast<Link *>(this)->id, sizeof h.id);
+}
+void unit::Instrument::keyboard(const band::Keyboard &) {}
+void unit::Instrument::left()
+{
+    static_cast<Link *>(this)->lefts++;
+    release();
+}
+
+namespace {
 
 struct Stage : Conductor::Radio {
     FakeDevice &piano;
@@ -572,7 +590,7 @@ void test_gear_goes(FakeDevice &d)
     check(s.view.unit[0].here, "without gear it is not in the band any more");
     check(!strcmp(s.view.unit[0].name, "MIDI bridge"), "gear that is gone is still shown");
     band::Hello h = {};
-    s.link.describe(h);
+    s.link.hello(h);
     check(h.channels == 0, "without gear it says that it takes notes");
     s.play(0x80, 60, 0);
     plug(d);
@@ -580,7 +598,7 @@ void test_gear_goes(FakeDevice &d)
     check(d.piano.rests(), "a note hangs after the gear was plugged in again");
     s.here();
     check(!strcmp(s.view.unit[0].name, "Example Piano"), "new gear is not shown");
-    s.link.describe(h);
+    s.link.hello(h);
     check(h.channels == 1 && h.voices == 0, "with gear it does not say that it takes notes");
 }
 
@@ -594,7 +612,7 @@ void test_names(FakeDevice &d)
     Stage s(other);
     s.pass(500);
     band::Hello h = {};
-    s.link.describe(h);
+    s.link.hello(h);
     check(strlen(h.name) == band::kNameSize - 1 && !strncmp(h.name, other.product.c_str(), strlen(h.name)), "a long name is not cut");
     unplug();
     s.pass(500);

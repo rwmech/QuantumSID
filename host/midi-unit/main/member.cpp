@@ -3,7 +3,7 @@
  * Description: the bridge as a member of a band: what it says about itself, its settings on the page
  *              of the main board, and the way of a key to the gear
  * Status: complete for live playing, tested on a PC by tests/band_test.cpp
- * Required: member.h, gear.h, text.h of host/esp32-web
+ * Required: member.h, gear.h, instrument.h and text.h of host/esp32-web
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -105,7 +105,7 @@ bool Member::look(int64_t now)
     return other;
 }
 
-void Member::describe(band::Hello &h)
+void Member::about(band::Hello &h)
 {
     h.kind = kKind;
     h.voices = 0;  // nobody knows
@@ -133,7 +133,7 @@ void Member::midi(const uint8_t m[3], uint16_t)
 
 void Member::rest() { gear::release(); }
 void Member::gone() { gear::release(); }
-void Member::left()
+void Member::release()
 {
     gear::release();
     gear::pass_on(false);

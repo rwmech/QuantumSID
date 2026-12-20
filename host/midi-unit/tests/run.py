@@ -142,7 +142,7 @@ BUGS = [
     ("port", "bridge.cpp", " &&\n           or_none(volume);", ";", "a volume out of range is taken over"),
     ("usb", "gear.cpp", "    s.volume = b[11] - 1;\n", "", "the settings are not read as they were written"),
     # In the band
-    ("band", "member.cpp", "void Member::left()\n{\n    gear::release();\n", "void Member::left()\n{\n", "a note hangs after the bridge was removed"),
+    ("band", "member.cpp", "void Member::release()\n{\n    gear::release();\n", "void Member::release()\n{\n", "a note hangs after the bridge was removed"),
     ("band", "member.cpp", "void Member::rest() { gear::release(); }", "void Member::rest() {}", "a note hangs when the radio is gone"),
     ("band", "member.cpp", "void Member::gone() { gear::release(); }", "void Member::gone() {}", "a note hangs after another unit was chosen"),
     ("band", "member.cpp", "case 0x80: gear::note_off(m[1], m[2]); break;", "case 0x80: break;", "a key that is let go goes on"),
