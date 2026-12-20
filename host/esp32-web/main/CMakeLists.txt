@@ -18,6 +18,7 @@ set(silent_engine
 )
 
 set(shared
+    "band_radio.cpp"
     "mapping.cpp"
     "name_service.cpp"
     "portal.cpp"
@@ -40,7 +41,6 @@ if(QSID_MAIN_BOARD)
     set(main_board "${CMAKE_CURRENT_LIST_DIR}/../main_board")
     set(silent_engine)
     set(own
-        "band_radio.cpp"
         "${main_board}/band_json.cpp"
         "${main_board}/conductor.cpp"
         "${main_board}/knobs.cpp"
