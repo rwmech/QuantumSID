@@ -19,7 +19,7 @@ In the code and in file names an instrument is called a unit. Both words mean th
 What the shared code does for you:
 
 - Saying hello to the main board, and again after a gap.
-- Keys without stuck notes. A lost message is repaired, and when the radio goes quiet for 0.3 s your code is told to let go.
+- Keys without stuck notes. What got lost is sent again, all but the start of a note, because late is worse than never. If the end of a note or the pedal still went missing, the next message puts it right. When the radio goes quiet for 0.3 s while a key or the pedal is down, your code is told to let go.
 - Your settings, on the page of the main board and on any knob there.
 - The beat, as a shared clock and a count of bars.
 - The light on the board, if you want it.
@@ -308,7 +308,7 @@ struct Instrument : BandUnit::Host {
     // Keys
     void midi(const uint8_t m[3], uint16_t) override
     {
-        const int kind = m[0] & 0xf0;
+        const int kind = m[0] & 0xf0;  // the channel is m[0] & 0x0f. This one plays them all alike
         if (kind == 0x90 && m[2]) {
             g_velocity = m[2];
             g_key = m[1];
@@ -322,7 +322,7 @@ struct Instrument : BandUnit::Host {
         }
     }
     void rest() override { g_key = -1; }  // the radio went quiet
-    void gone() override { g_key = -1; }  // the keyboard plays another instrument now
+    void gone() override { g_key = -1; }  // let go. The next note may follow at once
     void left() override {}
     void keyboard(const band::Keyboard &) override {}
 
@@ -487,9 +487,9 @@ The example joins the strongest main board it hears and remembers nothing over a
 
 | Call | When, and what to do |
 |---|---|
-| `midi(msg, age)` | A MIDI channel message of 3 bytes, unused ones 0. `age` says how old it was when it was sent, in 0.1 ms. Note on with velocity 0 is a note off |
-| `rest()` | Nothing came by radio for 0.3 s. Let go of keys, wheels and pedal that came by radio. They may go on afterwards |
-| `gone()` | The keyboard plays another instrument now. The same, for good |
+| `midi(msg, age)` | A MIDI channel message of 3 bytes, unused ones 0. `age` says how old it was when it was sent, in 0.1 ms. Note on with velocity 0 is a note off. The MIDI channel is the low half of `msg[0]`, 0 to 15. The example takes all channels alike |
+| `rest()` | Nothing came by radio for 0.3 s while a key or the pedal was down. Let go of keys, wheels and pedal that came by radio. Without a key or pedal down it does not come: a wheel off its middle then stays there until `gone()`, up to 10 s after the main board was lost |
+| `gone()` | Let go of the same things. It comes when the keyboard picks another instrument or is unplugged, when the main board restarts or is lost, when you are taken out of the band, and also right after joining. It is not the end: the next note can follow in the same message. So shut nothing down in here |
 | `left()` | Not in the band any more. Comes after `gone()`, if that comes |
 | `keyboard(k)` | Which keyboard the main board has, by maker, product and name. Only for an instrument with a knob map for each keyboard |
 | `describe(hello)` | Fill in everything but `place`: address, kind, version, channels, voices, number of sounds, abilities, address of your page or 0, name |
@@ -498,9 +498,11 @@ The example joins the strongest main board it hears and remembers nothing over a
 | `values(out)` | All values now, as steps above the lowest, 0xffff for a press. Asked up to 25 times a second, so only copy |
 | `set(number, value)` | Somebody moved one on the main board. `value` is steps above the lowest |
 | `tune(t)`, `tune_state(out)` | SID tunes. Leave the first empty and answer the second with `out = {}` |
-| `played(notes, who)` | Notes started since power-up, by anybody, and who played since the last call |
+| `played(notes, who)` | Notes started since power-up, by anybody, and who played since the last call. The main board flashes a light from it. Without a sound of your own, count the notes you pass on |
 | `send(to, frame, len)` | Hand it to `band_radio::send()` |
 | `clock()` | Hand back `band_radio::clock()` |
+
+`voices` in `describe()` is how many notes sound at once. The main board only keeps it today and does nothing with it. Without a sound of your own, give the number of keys you can hold for the gear, 128 at most.
 
 If you can change by yourself what `describe()` says, call `introduce()` afterwards. The main board then asks for the list again.
 
@@ -519,6 +521,13 @@ Each one has a number, a kind, a lowest and highest value, and a name.
 - A name has 31 bytes at most. It is all the user sees, so write "Filter cutoff", not "flt_co".
 - The names of a choice are not sent. The main board shows its number only.
 - The name of the instrument has 23 bytes at most.
+
+Keeping them over a restart is your part, and the example does not do it:
+
+- `set()` changes the value in memory and returns. Never write to flash in there, because a knob calls it many times a second.
+- Remember that something changed, and when. A task of low priority writes all values to NVS, the small storage of ESP-IDF, once nothing has changed for 2 seconds. So a turned knob costs one write and the flash lasts.
+- Read them at power-up before the radio starts, and check each against its range.
+- `save_if_quiet()` in `host/esp32-web/main/settings.cpp` does it this way.
 
 Set the bits in `abilities` that are true: `CAN_VOLUME` and `CAN_MUTE` for settings 1 and 2, `CAN_SOUNDS` if a setting of the kind choice picks the sound, and `CAN_SETTINGS`, without which nobody asks for the list.
 
@@ -575,18 +584,27 @@ Rules for everybody on this radio: never send from a made-up address, send to al
 
 A digital piano in another room can be an instrument of the band. An ESP32-S3 beside it gets the notes by radio and passes them on. Such a MIDI bridge is being built in this project, in `host/midi-unit`. It is not in this branch yet. What it has to solve shows up in others too:
 
-- USB: the ESP32-S3 is the host and the piano the device, so the piano needs a USB port that takes MIDI. Power for such a port is often the hard part. See [the USB port](../hardware/test_module/README.md#midi-keyboard).
-- 5-pin socket: a serial port at 31250 baud, 8 data bits, 1 stop bit. For an output at 3.3 V the standard wants 33 ohm, 0.5 W, from 3.3 V to pin 4 and 10 ohm from the transmit pin to pin 5, with pin 2 on GND. Source: [MIDI electrical update CA-033](https://mitxela.com/other/ca33.pdf). An input needs an optocoupler, so that two devices never share a ground.
-- The piano has no idea of our radio. Send a real note off for each key on `rest()`, `gone()` and `left()`, and the pedal up. Some gear ignores "all notes off".
+- The way out is USB. The ESP32-S3 is the host and the piano the device, so the piano needs a USB port that takes MIDI. Power for such a port is often the hard part. See [the USB port](../hardware/test_module/README.md#midi-keyboard).
+- Gear with 5-pin sockets only: put a bought USB MIDI adapter into the same port. It has to be class compliant, which means it works on a computer without a driver. The wire behind it still runs at 31250 baud, one note takes about 1 ms. The bridge cannot see whether anything is connected behind the adapter, it only knows the adapter. An adapter may report two ports (cables) and have one socket.
+- Some gear has a setting for its USB driver. On the [Roland V51](https://static.roland.com/manuals/v51_reference/en-US/396860939398870667.html) drum module it is Generic or Vendor. Choose Generic: Vendor wants Roland's own driver, and an ESP32-S3 has none.
+
+Gear remembers, and it has no idea of our radio. What it holds when you lose it, it holds for good:
+
+- At every start and every time it is plugged in, send the pedal up, all notes off, and a real note off for each of the 128 keys. Some gear ignores "all notes off". Then choose its sound again.
+- On `rest()`, `gone()` and `left()` send a real note off for every key that is down, the pedal up and the wheels to the middle.
+- Remember for each key which note went out, and on which channel. If somebody changes transpose or channel while a key is down, its end still has to fit its start.
+- Keep room for the ends in the queue to the gear. When it is full refuse a new note, never an end.
 - A note that waited for long is better left out. Its end never is.
-- 31250 baud is slow: one note takes about 1 ms, and a wheel can fill the line. Send only the newest position of a wheel.
+- Of a wheel send only the newest position, or it fills the line.
+- Do not pass on controllers 122 and 124 to 127. They switch off the gear's own keys, or change how it takes channels and how many notes it plays, and it stays that way.
 - The sound comes later than from the other instruments, because the piano takes its own time. The protocol has a timing offset of up to 500 ms for loops. No firmware has it yet, and for live playing nothing can help.
 - The other way round, from the keys of the piano to the main board, the protocol has no message yet.
 
 ## Checklist
 
 - No call from the band waits, allocates or prints.
-- Every key ends on `rest()` and `gone()`.
+- Every key ends on `rest()` and `gone()`, and a note right after either of them still plays.
+- Settings are written to flash by another task, 2 s after the last change.
 - Setting numbers start at 16, are written down, and never change.
 - Every value from outside is checked before it is used.
 - Names are short enough: 31 bytes for a setting, 23 for the instrument.

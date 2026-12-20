@@ -17,7 +17,7 @@ State of 2026-12-20:
 | SID | C64 tunes and a synth with 112 sounds, on an RP2350-Zero and an ESP32-S3 | Works on real boards: tunes, web page, MIDI keyboard |
 | Main board | ESP32-S3 without a sound of its own. Keyboard, knobs and clock for the whole band | First version. It has played a SID by radio on real boards |
 | Synth | FM, analog and piano sounds on one ESP32-S3, with the [AMY](https://github.com/shorepine/amy) engine | Passes its tests on a PC, has never run on a board. The code is not in this branch yet |
-| MIDI bridge | An ESP32-S3 without a sound. It is to pass the notes of the band on to other gear, such as a digital piano in another room | Being built |
+| MIDI bridge | An ESP32-S3 without a sound. It is to pass the notes of the band on to other gear over USB, such as a digital piano in another room | Being built |
 | Looper, tracker, drums and samples, line out | | Not there yet |
 
 So the SID is the one to build first, and the main board is worth a try. The band is new, so expect to find faults.

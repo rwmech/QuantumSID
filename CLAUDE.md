@@ -50,7 +50,8 @@ Built, passes its PC tests, in review and not tried on a board: on lane/unit at 
 Being built, not finished:
 - adding instruments from the Live page, with "Always connect this instrument" and names
 - the looper and then the tracker on the main board, on lane/tracker, with one model for both: a loop and a tracker pattern are the same thing seen in two ways
-- the MIDI bridge, on lane/midi in host/midi-unit: an ESP32-S3 that passes the notes of the band on to other MIDI gear over USB (as host) and over a 5-pin socket, and receives what is played on it
+- the MIDI bridge, on lane/midi in host/midi-unit: an ESP32-S3 that passes the notes of the band on to other MIDI gear over USB, as host
+- being designed, after the adding and the tune picker: several MIDI devices at the main board, and the mapper for them
 
 Not started: a framework for other instruments, drums and samples, a looper on each instrument, line out with a PCM5102A.
 
@@ -144,6 +145,10 @@ The v0.1 board in `hardware/` is a draft of the sound module: generated and chec
 - 2026-12-20: Proposed, not decided. It was put to the owner, who has not objected: a song is a standard MIDI file, with what MIDI cannot say (which instrument, sound, patterns) inside it as events that other programs skip.
 - 2026-12-20: Each finished step is flashed to the bench boards as soon as it is reviewed, so that the owner can test it while the next one is being built (owner). The conditions under Gates stay as they are.
 - 2026-12-20: Other people building their own instruments is a main point of the project (owner): an ESP32-S3, framework code that a maker or a coding tool can pick up, and a document that is complete on its own. One use is the MIDI bridge, an instrument without a sound that passes the notes on to other MIDI gear, such as a piano in another room. The framework is split out after the current round, with the synth and the MIDI bridge as its first two users, see docs/plan.md.
+- 2026-12-20: The MIDI bridge is USB only (owner): "Anyone that needs midi din adapter can get a midi to usb and hook it up there." No 5-pin socket on our boards.
+- 2026-12-20: The main board takes several MIDI devices at once through a USB hub and works as a MIDI translation mapper (owner). Keys: a keyboard plays one instrument, note for note, the selected one from the start. Everything else (knobs, buttons, wheels, pads) is mapped n to n to targets on any instrument or on the band. Comes after one-click adding and the tune picker. Being designed.
+- 2026-12-20: Mappings get a notation (owner's idea). Proposed in detail: `device:channel:control -> instrument:target`, for example `pads:10:note36 -> drums:note36`. Shown on the page, and a setup can be saved as text.
+- 2026-12-20: The main board gets a list of the tunes on a SID, to choose one from there (owner).
 
 ## Hardware v0.1 draft board (see hardware/README.md)
 
@@ -187,9 +192,13 @@ Not decided. Do not settle them in code.
 - The home Wi-Fi password crosses the open network unencrypted when it is typed during setup. This follows from the open network and plain HTTP (noted 2026-12-19).
 - A looping tune plays its intro and one pass, then the next one starts. Some take only 8 s. Suggested: repeat short ones for about a minute.
 - The setup screen for Wi-Fi comes back on every visit without a saved network. Suggested: remember that it was skipped.
+- Does the case of an instrument still get a switch for Solo and Band, now that Add and Remove on the main board do it?
+- What are the goals of the band, in order? The list at the top is for the SID only.
 
 ## Open items and unverified facts
 
+- USB devices at the main board, from reading ESP-IDF 5.4.0, not tested: 8 host channels, a hub takes 2, a MIDI device with both directions 3, so two devices on a hub with the stock driver. Hub support is off in our build today. More devices could go into the ports of the instruments, if those pass on what is played there.
+- The owner's piano takes MIDI over USB, model not known yet. He also has pads to connect.
 - RP2350-Zero 5V pin is USB VBUS: confirmed from Waveshare's schematic 2026-12-19 (genuine board; clones not checked).
 - Flash size: settled for the owner's board, `status` reads 4096 KB, ID 856016 (2026-12-19). Waveshare's schematic shows a W25Q16 (2 MB), so other boards may have less. The firmware stays linked for 2 MB for now. Decide that when sizing the tune storage.
 - Check the clone amp breakout pin order (assumed LRC, BCLK, DIN, GAIN, SD, GND, VIN from the top) and its outline (drawn at Adafruit's 17.8 x 19.4 mm).

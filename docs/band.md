@@ -47,7 +47,7 @@ A and B work with the SID on real boards, B since 2026-12-20. C, E and F come wi
 | Main board | none. Picks the instrument, has the knobs and the clock, runs the hotspot. Later loops, taking over and the tracker | First version, plays the SID on real boards |
 | SID | SID emulation, with tunes, sounds and filter. Tunes stay a feature of this one only | Works on real boards, by itself and in the band |
 | Synth | DX7 style FM, analog style sounds and a piano, with the AMY engine (MIT). Wanted: full control of the sound on its page | 15 sounds of our own and the piano pass their PC tests. Never ran on a board, has no radio and no page yet |
-| MIDI bridge | none. Passes the notes on to other MIDI gear, and receives what is played there | Being built |
+| MIDI bridge | none. Passes the notes on to other MIDI gear over USB. Gear with 5-pin sockets takes a bought USB MIDI adapter | Being built |
 | Drums | WAV player with a drum kit, one sound for each key or pad | Not started |
 | Samples | WAV player with a piano, bass and so on. Same firmware as the drums, samples pitched across the keys | Not started |
 
@@ -63,6 +63,16 @@ The SID has an RP2350 for its sound. The others need none: their ESP32-S3 makes 
 - Both players have their own keys, pedal, wheels and pressure. Where the sound has one value for both, the last one moved wins. Who leaves puts back only what he moved last.
 - If both play one instrument at once, both are heard until its voices run out. Then the oldest note ends.
 - The first plan had a slide switch for Solo and Band on every instrument. With Add and Remove on the main board nothing has to be set there. Whether a case still gets one is open.
+
+## Several keyboards, pads and knobs
+
+Wanted by the owner 2026-12-20 and being designed. It comes after adding instruments with one key press and after the list of tunes. Today the main board takes one keyboard.
+
+- Several MIDI devices at once at the main board, through a USB hub: keyboards, pads, boxes with knobs. The main board becomes a mapper that translates MIDI.
+- Keys are not mapped one by one. A keyboard plays one instrument, note for note. From the start that is the selected one.
+- All the rest can be mapped: knobs, buttons, wheels and pads, each to any number of targets, and several to one target. A target is on any instrument or on the band itself. So one box of pads can play drums on one instrument and start a tune on another.
+- A notation for it, the owner's idea. Proposed: `device:channel:control -> instrument:target`, for example `pads:10:note36 -> drums:note36`. The page shows mappings this way, and a whole setup can be saved as text.
+- How many devices: from reading ESP-IDF 5.4.0, not tested. The ESP32-S3 has 8 USB host channels. A hub takes 2 and a MIDI device with both directions 3, so two such devices fit on a hub. More could be plugged into the instruments, if those pass on what is played there. The protocol has no message for that yet.
 
 ## Radio and time
 
@@ -83,6 +93,7 @@ The radio heals itself. All of this is built and passes its PC tests, with a mad
 ## SID tunes with a band
 
 - A SID tune can play beside the other instruments. Each of its 3 voices can be switched off, so that the lead or the drums of a tune can be played by another instrument. Remembered with the tune, for each of its songs.
+- The main board is to show a list of the tunes on a SID, to pick one there (asked for by the owner 2026-12-20). Not built yet.
 - Knobs on the main board act on the instrument that is chosen, with the map that instrument has for that keyboard. Some can be fixed to one instrument or to the main board. No mode to switch.
 - The SID tells the main board 253 settings: volume, voices of the tune, chip and the whole sound editor.
 

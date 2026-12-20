@@ -16,7 +16,15 @@ Proposed and put to the owner, who has not objected: a song is a standard MIDI f
 
 - Adding instruments from the Live page of the main board: it scans by itself, Scan now, Add to the band, Always connect this instrument, Remove from the band, names. What was decided is in [band.md](band.md).
 - The looper, then the tracker, on the main board. One model for both: a loop and a tracker pattern are the same thing seen in two ways. Look at FOSS trackers, their formats and licenses first (GoatTracker, SID-Wizard, CheeseCutter).
-- The MIDI bridge, in `host/midi-unit` on its own branch: an ESP32-S3 without a sound that passes the notes of the band on to other gear over USB (as host) and over a 5-pin socket, and receives what is played on that gear.
+- The MIDI bridge, in `host/midi-unit` on its own branch: an ESP32-S3 without a sound that passes the notes of the band on to other gear over USB, as host. USB only, decided by the owner 2026-12-20: gear with 5-pin sockets takes a bought USB MIDI adapter. The first gear to try is the owner's piano, which takes MIDI over USB. Its model is not known yet.
+
+## Next on the main board, in this order
+
+Asked for by the owner 2026-12-20. Adding instruments with one key press, above, comes first.
+
+- A list of the tunes on a SID, to pick one from the page of the main board.
+- Several MIDI devices through a USB hub, and a mapper for all that is not a key. Being designed, see [band.md](band.md#several-keyboards-pads-and-knobs). The owner has pads to try it with.
+- To find out for it: whether two devices on a hub work with the stock USB driver, as reading ESP-IDF 5.4.0 says, and whether the instruments should pass on what is plugged into them.
 
 ## Built, not tried on a board
 
