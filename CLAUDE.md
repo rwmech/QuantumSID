@@ -31,7 +31,7 @@ What runs on the boards:
 |---|---|
 | RP2350-Zero of the SID | 81975e3. Nothing in later commits changes what it does |
 | ESP32-S3 of the SID | 4789d1a |
-| ESP32-S3 main board | 7fece48 |
+| ESP32-S3 main board | 974bec2 |
 
 The SID works and the owner uses it:
 - Test tone, demo tune and tunes sent by the host play. The web page is in use. A MIDI keyboard plays, and a key of it can be mapped with the map icons (owner, 2026-12-20).
@@ -48,7 +48,7 @@ The synth (AMY): on lane/synth at 93a123d, not on main. 15 sounds of our own and
 On the board since 2026-12-20 (4789d1a), not tried out by hand yet. It joined the band again by itself, and tunes, lengths, sounds, settings and mappings are the same as before. New in it: the SID tells the main board its 253 settings, voices of a tune can be switched off for each song, the keyboard at the main board gets a profile on the SID, each SID has a name of its own on that network, and fixed use of internal memory is 30 KB lower.
 
 Being built, not finished:
-- adding instruments from the Live page, with "Always connect this instrument" and names
+- adding instruments from the Live page, with "Always connect this instrument" and names. The side of the main board is on main and on the board (974bec2), with a list of the tunes on a SID. It took over what the older firmware had stored, the SID came back within 2 s and the keyboard was recognised, all read from its log. Not tried out by hand yet. The side of the SID is on lane/unit, in review, and until it is there a SID still has to choose the band on its own page
 - the looper and then the tracker on the main board, on lane/tracker, with one model for both: a loop and a tracker pattern are the same thing seen in two ways
 - the MIDI bridge, on lane/midi in host/midi-unit: an ESP32-S3 that passes the notes of the band on to other MIDI gear over USB, as host. The receiving side is in review, the sending side is designed
 - designed, comes after the adding and the tune picker: several MIDI devices in the band, and the mapper for them
