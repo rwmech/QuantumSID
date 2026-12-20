@@ -16,6 +16,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "band_free.h"
 #include "band_protocol.h"
 
 class BandUnit {
@@ -23,17 +24,9 @@ public:
     static constexpr int kMostRows = 256;         // settings a main board keeps of one unit
     static constexpr uint16_t kNoValue = 0xffff;  // of a press, or of something that is not kept
 
-    // The main board this unit belongs to, kept over a restart
-    struct Home {
-        static constexpr uint32_t kMagic = 0x31425551;  // "QUB1"
-        uint32_t magic;
-        uint32_t band;    // 0 until the first HERE
-        uint8_t main[6];  // the address of its hotspot, which it also sends from. Its name can be copied
-        uint8_t channel;
-        uint8_t place;
-        char ssid[band::kSsidSize];
-        char name[band::kNameSize];
-    };
+    static constexpr int64_t kOwnFirst = 15000000;  // so long it looks for its own main board, or waits for it
+
+    using Home = BandHome;
     static bool good(const Home &h);  // for what comes from storage
 
     // What the unit itself is and does. midi(), rest() and gone() are from KeyReceiver::Out.
@@ -49,8 +42,9 @@ public:
         virtual void row(int index, band::SettingRow &out) = 0;
         virtual void values(uint16_t *out) = 0;  // of all rows, as in the row, or kNoValue
         virtual void set(uint16_t number, uint16_t value) = 0;
-        virtual void tune(const band::Tune &t) = 0;  // now. One with a time comes when it is due
-        virtual void tune_state(band::TuneState &out) = 0;
+        // Both are for units that play tunes, see CAN_TUNES
+        virtual void tune(const band::Tune &) {}  // now. One with a time comes when it is due
+        virtual void tune_state(band::TuneState &) {}  // starts out empty, which is no tune
         virtual void played(uint16_t &notes, uint8_t &who) = 0;  // see Ping. Who: since the last call
     };
 
@@ -63,8 +57,16 @@ public:
 
     explicit BandUnit(Host &host) : host_(host) {}
 
+    // Why it is out of the band for good. Then nothing goes out any more, until stop()
+    enum class Over : uint8_t {
+        No,
+        Removed,  // somebody took it out on the main board's page
+        Ended     // it was there only for now, and the main board has started again
+    };
+
     // A main board was chosen or remembered. seed is random, another one with every start.
-    void start(const Home &home, uint32_t seed, int64_t now);
+    // former: the one that had this unit before, which is told so when it is heard
+    void start(const Home &home, uint32_t seed, int64_t now, const Home &former = {});
     void stop();  // says so to the main board, if it is there
     bool on() const { return on_; }
 
@@ -88,7 +90,19 @@ public:
     bool holding() const { return keys_.holding(); }  // a key that came by radio is down
     bool waits() const { return order_.clock != 0; }  // for the time to start a tune
     void cancel_tune() { order_.clock = 0; }  // somebody here does not want that one
-    bool removed() const { return removed_; }  // somebody took this unit out of the band
+    Over over() const { return over_; }
+    bool removed() const { return over_ == Over::Removed; }
+    // Its main board was not there after the start, or is there and does not let it in, for
+    // example because it has forgotten this unit. Then any other one may take it
+    bool free(int64_t now) const
+    {
+        if (!on_ || over_ != Over::No) {
+            return false;
+        }
+        return heard_ == 0 ? now - started_ >= kOwnFirst : state(now) == State::Waiting && now - waits_from_ >= kOwnFirst;
+    }
+    bool take_invite(Home &out) { return free_.take_invite(out); }  // one did. start() follows
+    int64_t called() const { return free_.called(); }                  // the last CALL of any, 0 for none
     const band::BarClock &bars() const { return bars_; }
 
     struct Figures {
@@ -101,6 +115,7 @@ private:
     static constexpr int64_t kHelloEvery = band::kHelloEveryMs * 1000LL;
     static constexpr int64_t kSoonest = 100000;  // between two HELLOs while in the band
     static constexpr int64_t kKeepEvery = 60000000;  // each time is a write to flash
+    static constexpr int64_t kKeepSoon = 2000000;    // to which band it belongs
     static constexpr int64_t kSilence = 3000000;   // HERE and nothing else for so long: it has dropped us
     static constexpr int64_t kMostGap = 10000000;  // between two HELLOs about that
     static constexpr int64_t kNoClock = 5000000;   // a tune waits so long for the shared clock to come back
@@ -109,6 +124,9 @@ private:
     void here(const uint8_t from[6], const band::Frame &f, int64_t now);
     void message(const band::Frame &f, int64_t at, int64_t now);
     void lose();  // not in the band any more, for now
+    void end(Over why);
+    void tell_former();
+    void answer_call(int64_t now);
     void hello(int64_t now);
     void hurry_hello(int64_t now);
     void answer_settings(uint16_t first);
@@ -124,7 +142,13 @@ private:
     Home home_ = {};
     Home kept_ = {};
     int64_t kept_at_ = 0;
-    bool on_ = false, in_ = false, removed_ = false, changed_ = false;
+    bool on_ = false, in_ = false, changed_ = false;
+    Over over_ = Over::No;
+    int64_t started_ = 0;
+    int64_t waits_from_ = 0;  // for its main board to let it in, which is there
+    FreeUnit free_;
+    Home former_ = {};     // empty once it knows
+    bool telling_ = false;  // a BYE to it is on its way
     // For HELLO: goes up with introduce(), what the last one said, and what has arrived
     uint8_t news_ = 0, said_news_ = 0, told_news_ = 0;
     bool knows_run_ = false;
