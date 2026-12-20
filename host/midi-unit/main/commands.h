@@ -30,7 +30,6 @@ struct Command {
 
 // The words, in the order of their numbers
 constexpr int kOff = 0;  // of "off" and "on"
-constexpr int kUsb = 0;  // of "usb" and "din"
 
 // Null when it is fine, or what is wrong in words. An empty line is fine and does Nothing.
 const char *parse(const char *line, size_t length, Command &out);

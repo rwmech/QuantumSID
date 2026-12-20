@@ -28,7 +28,7 @@ struct Info {
     uint16_t vid, pid;
     bool takes, gives;    // has a way in for what we send, and one for what is played on it
     bool own_kind;        // has something that only the maker's own driver understands
-    uint8_t cables;       // sockets behind its way in, 1 to 16
+    uint8_t cables;       // ports behind its way in, 1 to 16
     uint32_t errors;      // failed transfers
     uint32_t timeouts;    // of those, the ones it did not take within half a second
     uint32_t recoveries;  // times everything was set up anew after a failure
@@ -44,6 +44,7 @@ void wake();  // there is something to send. From any task
 void on_open(int cables);  // ready to be sent to. Not called for a device that takes nothing
 void on_close();           // not any more, and what was on its way may not have arrived
 int on_room(uint8_t *packets, int room);  // fills in what is to be sent, returns the bytes
+uint32_t on_pause();  // microseconds until on_room() has something, 0xffffffff for nothing at all
 void on_packets(const uint8_t *packets, int length, int64_t at);
 
 }  // namespace usb_gear

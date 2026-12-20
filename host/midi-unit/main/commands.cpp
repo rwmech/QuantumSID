@@ -71,7 +71,7 @@ const Entry kEntries[] = {
     {"cable", Verb::Cable, 1, 1, {{1, 16}}, {}, "cable 1 to 16"},
     {"clock", Verb::Clock, 1, 1, {}, {"off", "on"}, "clock on or off"},
     {"tempo", Verb::Tempo, 1, 1, {{0, 300}}, {}, "tempo 20 to 300, 0 stops"},
-    {"ping", Verb::Ping, 1, 1, {}, {"usb", "din"}, "ping usb or din"},
+    {"ping", Verb::Ping, 0, 0, {}, {}, "ping stands alone"},
 };
 
 }  // namespace
@@ -89,10 +89,10 @@ const char *const kHelp =
     "range LOW HIGH         the keys it takes, before transpose\n"
     "curve NAME             played, soft, hard or fixed\n"
     "sound P [MSB] [LSB]    program 1 to 128 and the bank, 0 for none\n"
-    "cable N                1 to 16, for USB gear with several sockets\n"
+    "cable N                1 to 16, for an adapter with several ports\n"
     "clock on|off           pass on MIDI clock, start and stop\n"
     "tempo N                a clock to try it with, 20 to 300, 0 stops\n"
-    "ping usb|din           ask the gear who it is, and time the answer\n";
+    "ping                   ask the gear who it is, and time the answer\n";
 
 const char *parse(const char *line, size_t length, Command &out)
 {

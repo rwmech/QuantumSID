@@ -5,7 +5,7 @@
  * Required: bridge.h for Settings, usb_gear.h for Info
  *
  * Every call is safe from any task, not from an interrupt, and returns at once. Values out of range
- * are ignored. Everything goes to the USB gear and to the 5-pin socket alike.
+ * are ignored.
  *
  *     gear::start();
  *     gear::note_on(60, 100);
@@ -24,7 +24,7 @@
 
 namespace gear {
 
-void start();  // after nvs_flash_init(). Reads the settings, starts both ways out
+void start();  // after nvs_flash_init(). Reads the settings, starts the USB port
 
 void note_on(int key, int velocity);  // 0 to 127 each, velocity 0 is a key up
 void note_off(int key, int velocity = 64);
@@ -50,9 +50,8 @@ using Listener = void (*)(const uint8_t *message, int length, int64_t at);
 void listen(Listener listener);
 
 // Asks the gear who it is, which makes no sound. Some gear answers, and how long that takes is a
-// round trip. Through the socket it only works with a way back over USB
-enum class Way : uint8_t { Usb, Din };
-void ask(Way way);
+// round trip. Through an adapter it only works with both of its cables plugged in
+void ask();
 struct Answer {
     bool here;
     bool own;  // our question itself came back, through a cable
@@ -63,9 +62,9 @@ Answer answer();  // to the last ask()
 
 struct State {
     usb_gear::Info usb;
-    Port::Figures usb_out, din_out;
-    int usb_waiting, din_waiting;
-    int usb_sounding, din_sounding;
+    Port::Figures out;
+    int waiting, sounding;
+    int cable;  // the one in use, from 0. Another one than chosen if it has not got that many
     uint32_t notes_in, others_in, realtime_in;  // from the gear
     uint8_t last_in[3];
 };

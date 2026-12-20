@@ -1,13 +1,13 @@
 /*
  * gear.cpp
- * Description: holds the bridge and its lock together with the two ways out, keeps the settings and
+ * Description: holds the bridge and its lock together with the USB port, keeps the settings and
  *              moves the light
  * Status: complete, tested on a PC, not yet run on hardware
- * Required: gear.h, din_out.h, packets.h, util.h and status_light.h of host/esp32-web,
+ * Required: gear.h, packets.h, util.h and status_light.h of host/esp32-web,
  *           ESP-IDF 5.4 (nvs_flash)
  *
  * There is no task between a call and the gear: the call puts the message where it waits, and the
- * task of the way out takes it from there. The lock is never held while anything waits.
+ * USB task takes it from there. The lock is never held while anything waits.
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -19,7 +19,6 @@
 #include <atomic>
 
 #include "board.h"
-#include "din_out.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -37,9 +36,8 @@ constexpr uint32_t kHouseMs = 50;
 constexpr int kKeepAfter = 2000 / kHouseMs;  // settings are written once they stay the same that long
 
 Lock g_lock;
-Bridge g_bridge;  // under g_lock, like the four below
+Bridge g_bridge;  // under g_lock, like the three below
 bool g_asking = false;
-Way g_way = Way::Usb;
 int64_t g_asked_at = 0;  // when the question went out, 0 for not yet
 Answer g_answer = {};
 
@@ -57,13 +55,12 @@ void with(What what)
         what(g_bridge);
     }
     usb_gear::wake();
-    din_out::wake();
 }
 
 // Under g_lock
-void went_out(const Message &m, Way way)
+void went_out(const Message &m)
 {
-    if (m.size == 6 && g_asking && g_way == way) g_asked_at = esp_timer_get_time();
+    if (m.size == 6 && g_asking) g_asked_at = esp_timer_get_time();
 }
 
 // Settings ------------------------------------------------------------------------------------------
@@ -126,7 +123,7 @@ void light()
     static uint32_t errors = 0, lost = 0;
     static usb_gear::State before = usb_gear::State::Empty;
     const State s = state();
-    const uint32_t lost_now = s.usb_out.refused + s.usb_out.late + s.din_out.refused + s.din_out.late;
+    const uint32_t lost_now = s.out.refused + s.out.late;
     const bool worse = s.usb.state != before && (s.usb.state == usb_gear::State::NotMidi ||
                                                  s.usb.state == usb_gear::State::Failed ||
                                                  s.usb.state == usb_gear::State::Resting);
@@ -135,7 +132,7 @@ void light()
     errors = s.usb.errors;
     lost = lost_now;
     before = s.usb.state;
-    if (s.usb_sounding || s.din_sounding) g_glow_out = 255;
+    if (s.sounding) g_glow_out = 255;
     status_light::levels(g_glow_out, 0, g_glow_in);
     g_glow_out = g_glow_out * 3 / 4;
     g_glow_in = g_glow_in * 3 / 4;
@@ -196,7 +193,6 @@ void start()
         Guard g(g_lock);
         g_bridge.use(s, now());
     }
-    if (din_out::start()) with([](Bridge &b) { b.opened_din(now()); });
     usb_gear::start();
     xTaskCreatePinnedToCore(house_task, "house", 4096, nullptr, kPrioHouse, nullptr, kCoreRest);
 }
@@ -271,14 +267,13 @@ bool use(const Settings &s)
 
 void listen(Listener listener) { g_listener = listener; }
 
-void ask(Way way)
+void ask()
 {
-    with([=](Bridge &b) {
+    with([](Bridge &b) {
         g_asking = true;
-        g_way = way;
         g_asked_at = 0;
         g_answer = {};
-        (way == Way::Usb ? b.usb : b.din).ask();
+        b.out.ask();
     });
 }
 
@@ -298,12 +293,10 @@ State state()
     s.realtime_in = g_realtime_in;
     for (int i = 0; i < 3; i++) s.last_in[i] = last >> 8 * i;
     Guard g(g_lock);
-    s.usb_out = g_bridge.usb.figures();
-    s.din_out = g_bridge.din.figures();
-    s.usb_waiting = g_bridge.usb.waiting();
-    s.din_waiting = g_bridge.din.waiting();
-    s.usb_sounding = g_bridge.usb.sounding();
-    s.din_sounding = g_bridge.din.sounding();
+    s.out = g_bridge.out.figures();
+    s.waiting = g_bridge.out.waiting();
+    s.sounding = g_bridge.out.sounding();
+    s.cable = g_bridge.cable();
     return s;
 }
 
@@ -311,25 +304,24 @@ void take_slowest()
 {
     usb_gear::take_slowest();
     Guard g(g_lock);
-    g_bridge.usb.take_slowest();
-    g_bridge.din.take_slowest();
+    g_bridge.out.take_slowest();
 }
 
 }  // namespace gear
 
-// What the two ways out ask for ---------------------------------------------------------------------
+// What the USB task asks for --------------------------------------------------------------------------
 
 void usb_gear::on_open(int cables)
 {
     gear::g_reader.reset();
     Guard g(gear::g_lock);
-    gear::g_bridge.opened_usb(cables, gear::now());
+    gear::g_bridge.opened(cables, gear::now());
 }
 
 void usb_gear::on_close()
 {
     Guard g(gear::g_lock);
-    gear::g_bridge.usb.close();
+    gear::g_bridge.out.close();
 }
 
 int usb_gear::on_room(uint8_t *out, int room)
@@ -337,12 +329,12 @@ int usb_gear::on_room(uint8_t *out, int room)
     Guard g(gear::g_lock);
     int size = 0;
     Message m;
-    while (size + 8 <= room && gear::g_bridge.usb.next(m, gear::now())) {
+    while (size + 8 <= room && gear::g_bridge.out.next(m, gear::now())) {
         uint8_t packets[8];
         const int n = packets::pack(m, packets);
         memcpy(out + size, packets, n);
         size += n;
-        gear::went_out(m, gear::Way::Usb);
+        gear::went_out(m);
     }
     return size;
 }
@@ -353,10 +345,8 @@ void usb_gear::on_packets(const uint8_t *p, int length, int64_t at)
     gear::g_reader.read(p, length, gear::g_inwards);
 }
 
-bool din_out::on_next(Message &out)
+uint32_t usb_gear::on_pause()
 {
     Guard g(gear::g_lock);
-    if (!gear::g_bridge.din.next(out, gear::now())) return false;
-    gear::went_out(out, gear::Way::Din);
-    return true;
+    return gear::g_bridge.out.pause(gear::now());
 }

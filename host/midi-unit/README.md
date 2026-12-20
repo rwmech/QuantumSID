@@ -1,0 +1,172 @@
+# MIDI bridge
+
+An ESP32-S3 that makes no sound itself. It passes notes on to other MIDI gear over USB: a digital piano in another room, a synth, a drum module. In the band ([docs/band.md](../../docs/band.md)) the main board then plays that gear like any other instrument.
+
+Status, 2026-12-20: the way to the gear is built and passes its PC tests. It has not run on a board, and no gear has been tried with it. The radio of the band is not in it yet, so for now a console on the serial port plays the part of the band. What is played on the gear is received and counted, and does not go anywhere yet.
+
+Copyright (C) 2026 Robert Mech. Licensed GPL-3.0-or-later, see `../../LICENSE`.
+
+## What you need
+
+- An ESP32-S3 N16R8 dev board with two USB-C ports, marked USB and COM. Nothing is soldered to its pins.
+- A USB-C to USB-A OTG adapter, and the USB cable of your gear.
+- MIDI gear with a USB port that a computer sees without installing a driver. This is called class compliant.
+- A second USB cable for the COM port: power, and the console.
+
+Gear that only has the round 5-pin sockets: put a bought USB MIDI adapter in between, also a class compliant one. The bridge has no 5-pin socket of its own.
+
+## Connecting
+
+| Port of the board | What goes in |
+|---|---|
+| COM | the computer, for flashing and the console. Later any USB charger, for power |
+| USB | the gear, through the OTG adapter. Never a computer or a charger once the pads below are bridged |
+
+The pins behind it, in case you build something onto the board:
+
+| GPIO | Use |
+|---|---|
+| 19, 20 | the port marked USB |
+| 43, 44 | the port marked COM |
+| 48 | the light on the board |
+| 33 to 37 | the PSRAM inside the module. Never use them on an N16R8 |
+| the rest | free |
+
+### 5 V on the port marked USB
+
+On the common two-port boards that port does not give out 5 V: a diode on the board blocks it. Source: the YD-ESP32-S3 V1.4 schematic. Other makes may differ.
+
+An adapter lives on those 5 V and stays dead without them. A piano with its own power supply may need them too: gear with its own power has to watch the 5 V of the port, [Espressif writes about the USB specification](https://docs.espressif.com/projects/esp-idf/en/v5.4/esp32s3/api-reference/peripherals/usb_device.html), and then it does not answer before it sees them. We have not read that in the specification itself, and not tried it with a piano.
+
+- If the back of the board has pads marked USB-OTG, bridge them with solder. After that, never plug a computer or charger into the port marked USB: its 5 V and those of the COM port would then meet.
+- Or use an OTG Y-cable with its own 5V input. This follows from the schematic and has not been tested.
+- If your board has no such pads, stop and check its schematic first.
+- Either way, measure about 5 V on the gear's side before plugging it in.
+- Plug the gear in directly. Hubs, also built-in ones, are not supported.
+
+On YD-ESP32-23 boards the light only works once the pads marked RGB are bridged as well ([their notes](https://github.com/deepcoder/YD-ESP32-23)).
+
+### A setting in the menu of some gear
+
+Some gear can switch its USB port between a standard driver and the maker's own. Roland's V51 drum module, for one, has a [Driver Mode](https://static.roland.com/manuals/v51_reference/en-US/396860939398870667.html) with Generic and Vendor, and it counts after switching off and on. Generic is the one to choose. That the other one does not work with the bridge is our conclusion: it has no such driver. `status` says so when it sees an interface of the maker's own kind.
+
+## Build and flash
+
+Needs [PlatformIO](https://platformio.org). The first build downloads ESP-IDF 5.4.0 and its compiler.
+
+    cd host/midi-unit
+    pio run
+    pio device list                             which port is which
+    pio run -t upload --upload-port PORT        over the port marked COM
+    pio device monitor --port PORT
+
+Every build ends with `tools/check_image.py`, which fails it if a path of your computer is in the image. Such a path has your user name in it. The `.elf` file beside the image still has some, so do not publish that one.
+
+If a build fails in `sections.ld` because a library is missing: delete `.pio/build` and build again. PlatformIO keeps a list of the libraries and does not renew it when the components in a `CMakeLists.txt` change. `esp_lcd` is left out in the project file, because the compiler crashed on it again and again ("internal compiler error") and nothing here needs it.
+
+Built 2026-12-20 with ESP-IDF 5.4.0: an image of 359 KB of 2048, and 19 KB of fixed internal RAM. Stacks and what the USB driver allocates come on top, `status` shows what is left.
+
+## First steps on the bench
+
+- Flash with nothing in the port marked USB. `status` says "nothing there".
+- Measure the 5 V as above.
+- Turn the gear's volume down, plug it in, and type `status`. It shows the name of the device, whether it takes and gives notes, and how many cables it has.
+- `scale`: eight notes. If nothing sounds, look at the channel: most gear listens to channel 1, some to others.
+- `chord`: ten keys at once with the pitch wheel moving, and then the longest wait of a note.
+- `hold 60`, then pull the plug of the gear and put it back. The note has to end within about a second.
+- `hold 60`, `channel 2`. The note has to end. Back with `channel 1`.
+- `pedal on`, `hold 60`, then press the reset key of the board. The note has to end once the board is up again.
+- `ping`: asks the gear who it is and times the answer. Much gear does not answer, which is no fault.
+- Play something on the gear and look at the counters behind "in" in `status`.
+
+Only when that works, turn up the volume.
+
+## Console
+
+COM port, 115200 baud, one command a line.
+
+| Command | What it does |
+|---|---|
+| `help` | the list |
+| `status` | the device, counters, the longest times since the last `status`, settings, free memory |
+| `scale` | eight notes up from the middle C |
+| `chord` | ten keys at once, and the pitch wheel on top |
+| `hold KEY [VELOCITY]` | a key down, 60 is the middle C |
+| `pedal on` or `off` | the sustain pedal |
+| `release` | let go of everything, as when the band is gone |
+| `panic` | silence at once, and an end for every key there is |
+| `channel N` | 1 to 16, the channel of the gear |
+| `transpose N` | -48 to 48 half steps |
+| `range LOW HIGH` | the keys it takes, before `transpose`. The rest is left out |
+| `curve NAME` | velocity: `played`, `soft` (light playing gets louder), `hard`, or `fixed` at 100 |
+| `sound P [MSB] [LSB]` | program 1 to 128 and the bank, 0 for none. Chosen again after every plugging in |
+| `cable N` | 1 to 16, for an adapter with several ports |
+| `clock on` or `off` | pass on MIDI clock, start and stop. Off from the start |
+| `tempo N` | a clock to try that with, 20 to 300 beats a minute, 0 stops |
+| `ping` | ask the gear who it is, and time the answer |
+
+Settings are kept over a restart, two seconds after the last change. The light is green for what goes out and amber for what comes in, flashes white with each note, and is red for trouble.
+
+## What it does so that no note hangs
+
+Other gear has no timeout. A note that never gets its end sounds until somebody switches the piano off. So:
+
+- For each key the bridge remembers which note went out, on which channel and cable, and ends exactly that one.
+- When the band is gone, or the channel, the transposing, the range or the cable change with keys down: an end for every note that sounds, then "all notes off", then pedals up, wheels to the middle. The volume stays where it is.
+- Up to 256 messages can wait. Room for the ends is always kept free, so a full queue costs new notes and never an end.
+- After a start of the bridge, and each time gear is plugged in or a transfer failed, nobody knows what still sounds. So it first puts pedals and wheels to rest, sends "all notes off", and then an end for each of the 128 keys, on every channel it has used since the start. A key you play meanwhile goes first. That takes 0.14 s for a channel.
+- After a restart only the chosen channel is swept. If the channel was changed in the last two seconds before the power went, a note on the old one can stay: `channel` back and `panic`.
+- If the bridge loses its power, the gear holds what sounds until the bridge is back or the plug is pulled.
+
+Not passed on: controllers 122 (it would switch off the piano's own keys) and 124 to 127 (they change which channels it listens to).
+
+## How fast
+
+- A note goes out as soon as the USB port is free, there is no waiting for a full packet. On the PC, with made-up gear that takes a transfer in 0.1 ms, it is there after 0.1 ms. What real gear does, `status` shows.
+- Behind an adapter a wire runs at 31250 baud, and one note takes 0.96 ms ([MIDI 1.0 electrical specification, CA-033](https://midi.org/wp-content/uploads/wpforo/default_attachments/1709416667-ca33-MIDI-10-Electrical-Specification-Update.pdf)). Ten keys at once take 9.6 ms, and nothing can change that.
+- An adapter may drop what is too much for its buffer, and nobody would know. So the bridge never sends more than 10 ms ahead of such a wire, and wheels no more than 2 ms. Gear on USB itself gets the same: ten keys at once still go out at once.
+- What does not fit waits in the bridge, and of a wheel or knob only the newest position. With four wheels moving at four times of what the wire carries, a key has passed a made-up adapter after 5.5 ms at most. Presses of a pedal, banks and programs are never left out.
+- A note that could not go out for 0.1 s is left out, as it would come at the wrong time.
+
+## When something goes wrong
+
+- A transfer fails: everything is set up anew, and the keys are swept.
+- The gear takes nothing for half a second: the same. ESP-IDF itself would wait for ever.
+- It goes on failing: the port is switched off and on, up to three times, then there is a rest of 30 s, and again. It never gives up for good. Unplugging ends the rest.
+
+## Known limits
+
+- One device at a time, no hub.
+- Behind an adapter the bridge cannot see whether anything is connected or switched on. It shows the name of the adapter.
+- An adapter may say it has two cables and have one socket. The Linux driver [says so about the CH345 chip](https://gem5.googlesource.com/arm/linux/+/1ca8b201309d842642f221db7f02f71c0af5be2d), where both come out of the same one.
+- The bridge has one channel and one range. Layers and splits have to be set in the gear.
+- A pedal that was down when the gear dropped out is up afterwards, until it is pressed again.
+- USB MIDI 1.0 only. Gear that also speaks 2.0 is used with 1.0.
+- Exclusive messages are not passed on, apart from the question behind `ping`.
+
+## Looked into, not built
+
+- The bridge as a USB MIDI device on a computer, so that a music program plays the band. ESP-IDF supports that with TinyUSB (MIT), also MIDI. It uses the same pins and port as the gear, GPIO 19 and 20, so it would be one or the other ([Espressif](https://docs.espressif.com/projects/esp-idf/en/v5.4/esp32s3/api-reference/peripherals/usb_device.html)).
+
+## For programmers
+
+Everything inwards goes through [main/gear.h](main/gear.h): notes, controllers, pedal, bend, pressure, program, release, panic, clock, settings, state, and `listen()` for what is played on the gear. Every call returns at once and is safe from any task. Whoever notices that the band is gone has to call `release()`.
+
+| File | What it does |
+|---|---|
+| `port.cpp` | what waits, what is thinned out, and that everything ends |
+| `bridge.cpp` | channel, range, transposing, velocity, sound |
+| `packets.cpp` | the 4-byte packets of USB MIDI, [USB MIDI 1.0, chapter 4](https://www.usb.org/sites/default/files/midi10.pdf) |
+| `descriptors.cpp` | finds the MIDI part of a device |
+| `usb_gear.cpp` | the USB port, made from `host/esp32-web/main/usb_midi.cpp` |
+| `gear.cpp` | puts these together, keeps the settings, moves the light |
+| `commands.cpp`, `console.cpp` | the console |
+
+The light and the text helpers are used from `host/esp32-web/main`.
+
+Tests on a PC, with Python 3.7 and a g++ with threads:
+
+    python host/midi-unit/tests/run.py OUTPUT
+    python host/midi-unit/tests/run.py OUTPUT --bugs
+
+OUTPUT is a folder for the programs. `port_test` plays at random into a strict piano behind a small adapter, `usb_test` runs the real USB code against a made-up port whose device stalls, takes nothing, fails for good or is unplugged. `--bugs` plants one bug after the other and wants to see the check that is for it fail.

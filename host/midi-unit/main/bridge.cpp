@@ -1,7 +1,6 @@
 /*
  * bridge.cpp
- * Description: what the band plays, put on the channel, the keys and the sound of the gear, and
- *              given to both ways out
+ * Description: what the band plays, put on the channel, the keys and the sound of the gear
  * Status: complete, tested on a PC by tests/port_test.cpp
  * Required: bridge.h
  *
@@ -50,7 +49,7 @@ bool Bridge::use(const Settings &s, uint32_t now)
 {
     if (!s.good()) return false;
     const Settings before = settings_;
-    // A new channel lets go in aim(), on both ways out
+    // A new channel lets go in aim()
     if (s.transpose != before.transpose || s.low != before.low || s.high != before.high || s.cable != before.cable) {
         release(now);
     } else if (s.channel != before.channel) {
@@ -66,40 +65,32 @@ bool Bridge::use(const Settings &s, uint32_t now)
         program_ = s.program;
     }
     if (sound || s.channel != before.channel || s.cable != before.cable) {
-        choose(usb, now);
-        choose(din, now);
+        choose(now);
     }
     return true;
 }
 
 // Banks count with the next program, so they go in front of it
-void Bridge::choose(Port &port, uint32_t now)
+void Bridge::choose(uint32_t now)
 {
-    if (bank_high_ <= 127) port.controller(0, bank_high_, now);
-    if (bank_low_ <= 127) port.controller(32, bank_low_, now);
-    if (program_ <= 127) port.program(program_, now);
+    if (bank_high_ <= 127) out.controller(0, bank_high_, now);
+    if (bank_low_ <= 127) out.controller(32, bank_low_, now);
+    if (program_ <= 127) out.program(program_, now);
 }
 
 // Gear without that many cables would take no notice of what comes on one it does not have
 void Bridge::aim(uint32_t now)
 {
-    usb.aim(settings_.channel, settings_.cable < cables_ ? settings_.cable : 0, now);
-    din.aim(settings_.channel, 0, now);
+    out.aim(settings_.channel, cable(), now);
 }
 
-void Bridge::opened_din(uint32_t now)
+void Bridge::opened(int cables, uint32_t now)
 {
-    din.open(now);
-    choose(din, now);
-}
-
-void Bridge::opened_usb(int cables, uint32_t now)
-{
-    usb.close();  // before it is aimed: nothing more goes to what was there before
+    out.close();  // before it is aimed: nothing more goes to what was there before
     cables_ = cables;
     aim(now);
-    usb.open(now);
-    choose(usb, now);
+    out.open(now);
+    choose(now);
 }
 
 void Bridge::note_on(int key, int velocity, uint32_t now)
@@ -113,8 +104,7 @@ void Bridge::note_on(int key, int velocity, uint32_t now)
     if (!seven_bits(note)) return;
     notes_[key] = note + 1;
     const uint8_t v = shaped(settings_.curve, velocity);
-    usb.note_on(note, v, now);
-    din.note_on(note, v, now);
+    out.note_on(note, v, now);
 }
 
 void Bridge::note_off(int key, int velocity, uint32_t now)
@@ -122,8 +112,7 @@ void Bridge::note_off(int key, int velocity, uint32_t now)
     if (!seven_bits(key) || !seven_bits(velocity) || !notes_[key]) return;
     const uint8_t note = notes_[key] - 1;
     notes_[key] = 0;
-    usb.note_off(note, velocity, now);
-    din.note_off(note, velocity, now);
+    out.note_off(note, velocity, now);
 }
 
 void Bridge::controller(int number, int value, uint32_t now)
@@ -132,50 +121,43 @@ void Bridge::controller(int number, int value, uint32_t now)
     if (number == 0) bank_high_ = value;
     if (number == 32) bank_low_ = value;
     if (number == 120 || number == 123) forget();
-    usb.controller(number, value, now);
-    din.controller(number, value, now);
+    out.controller(number, value, now);
 }
 
 void Bridge::bend(int value, uint32_t now)
 {
     if (value < -8192 || value > 8191) return;
-    usb.bend(value + 8192, now);
-    din.bend(value + 8192, now);
+    out.bend(value + 8192, now);
 }
 
 void Bridge::pressure(int value, uint32_t now)
 {
     if (!seven_bits(value)) return;
-    usb.pressure(value, now);
-    din.pressure(value, now);
+    out.pressure(value, now);
 }
 
 void Bridge::program(int number, uint32_t now)
 {
     if (!seven_bits(number)) return;
     program_ = number;
-    usb.program(number, now);
-    din.program(number, now);
+    out.program(number, now);
 }
 
 void Bridge::release(uint32_t now)
 {
     forget();
-    usb.release(now);
-    din.release(now);
+    out.release(now);
 }
 
 void Bridge::panic(uint32_t now)
 {
     forget();
-    usb.panic(now);
-    din.panic(now);
+    out.panic(now);
 }
 
 void Bridge::realtime(uint8_t byte)
 {
     if (!settings_.clock || (byte != kClock && byte != kStart && byte != kGoOn && byte != kStop)) return;
     running_ = byte == kStart || byte == kGoOn || (byte == kClock && running_);
-    usb.realtime(byte);
-    din.realtime(byte);
+    out.realtime(byte);
 }

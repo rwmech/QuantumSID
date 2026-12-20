@@ -221,17 +221,48 @@ void Port::aim(uint8_t channel, uint8_t cable, uint32_t now)
     release(now);
     channel_ = channel;
     cable_ = cable;
+    const int here = where(channel, cable);
+    if (todo_[here]) {  // now and not later: what is played next must not be swept away
+        if (sweep_ >= 0) todo_[sweep_where_] = true;
+        sweep_at(here);
+    }
 }
 
+void Port::sweep_at(int where)
+{
+    todo_[where] = false;
+    sweep_where_ = where;
+    sweep_ = 0;
+}
+
+// The channel in use first, then the others that may still hold something
 void Port::sweep(bool hard)
 {
-    memset(last_, 0, sizeof last_);
-    sounding_ = 0;
-    for (int i = 0; i < kRests; i++) value_[i] = wire_[i] = kRest[i].value;
-    sweep_ = 0;
-    sweep_channel_ = channel_;
-    sweep_cable_ = cable_;
+    const int here = where(channel_, cable_);
+    used_[here] = true;  // who knows
+    todo_ = used_;
     hard_ = hard;
+    sweep_at(here);
+}
+
+// One channel is done, on to the next
+void Port::swept()
+{
+    sweep_ = -1;
+    bool holds = sweep_where_ == where(channel_, cable_);
+    for (const uint16_t h : held_) holds = holds || h == sweep_where_ + 1;
+    if (!holds) used_[sweep_where_] = false;
+    for (int w = 0; w < 256; w++) {
+        if (todo_[w]) {
+            sweep_at(w);
+            return;
+        }
+    }
+}
+
+bool Port::unswept(int where, int note) const
+{
+    return todo_[where] || (sweep_ >= 0 && sweep_where_ == where && sweep_ <= kHead + note);
 }
 
 void Port::open(uint32_t)
@@ -246,6 +277,7 @@ void Port::close()
     open_ = ask_ = false;
     count_ = realtimes_ = sounding_ = 0;
     sweep_ = -1;
+    todo_.reset();
     memset(last_, 0, sizeof last_);
     memset(held_, 0, sizeof held_);
     for (int i = 0; i < kRests; i++) value_[i] = wire_[i] = kRest[i].value;
@@ -271,7 +303,8 @@ void Port::realtime(uint8_t byte)
 bool Port::next_of_sweep(Message &out, bool head)
 {
     if (sweep_ < 0) return false;
-    const uint8_t control = kController | sweep_channel_;
+    const uint8_t channel = sweep_where_ & 15, cable = sweep_where_ >> 4;
+    const uint8_t control = kController | channel;
     while (head && sweep_ < kHead) {
         const int i = sweep_++;
         if (i == 0) {
@@ -283,28 +316,29 @@ bool Port::next_of_sweep(Message &out, bool head)
             out = {{control, kSoundOff, 0}, 3, 0};
         } else {
             const Rest &r = kRest[i - 2];
-            const uint8_t status = r.kind | sweep_channel_;
+            const uint8_t status = r.kind | channel;
             if (r.kind == kBend) out = {{status, uint8_t(r.value & 0x7f), uint8_t(r.value >> 7)}, 3, 0};
             else if (r.kind == kPressure) out = {{status, uint8_t(r.value)}, 2, 0};
             else out = {{status, r.number, uint8_t(r.value)}, 3, 0};
         }
-        out.cable = sweep_cable_;
+        out.cable = cable;
         return true;
     }
     while (!head && sweep_ >= kHead) {
         const int note = sweep_++ - kHead;
-        if (note == 127) sweep_ = -1;
-        if (held_[note] != where(sweep_channel_, sweep_cable_) + 1) {
-            out = {{uint8_t(kOff | sweep_channel_), uint8_t(note), kPlainRelease}, 3, sweep_cable_};
+        const bool held = held_[note] == sweep_where_ + 1;
+        if (note == 127) swept();
+        if (!held) {
+            out = {{uint8_t(kOff | channel), uint8_t(note), kPlainRelease}, 3, cable};
             return true;
         }
-        if (sweep_ < 0) break;
     }
     return false;
 }
 
 void Port::sent(const Item &i, uint32_t now)
 {
+    used_[where(i.status, i.cable)] = true;
     const int rest = rest_of(i.status, i.d1);
     if (rest >= 0) wire_[rest] = position(i.status, i.d1, i.d2);
     if (kind(i.status) == kOn) {
@@ -317,27 +351,68 @@ void Port::sent(const Item &i, uint32_t now)
     }
 }
 
+uint32_t Port::behind(uint32_t now) const
+{
+    const uint32_t gone = now - behind_at_;
+    return behind_ > gone ? behind_ - gone : 0;
+}
+
+uint32_t Port::too_early(int bytes, uint32_t most, uint32_t now) const
+{
+    const uint32_t then = behind(now) + bytes * kByte;
+    return then > most ? then - most : 0;
+}
+
+void Port::on_wire(int bytes, uint32_t now)
+{
+    behind_ = behind(now) + bytes * kByte;
+    behind_at_ = now;
+}
+
+uint32_t Port::pause(uint32_t now) const
+{
+    if (realtimes_) return 0;
+    if (sweep_ >= 0 && sweep_ < kHead) return too_early(3, kAhead, now);
+    if (ask_) return too_early(6, kAhead, now);
+    if (count_) return too_early(3, only_newest(items_[0].status, items_[0].d1) ? kAheadWheel : kAhead, now);
+    return sweep_ >= 0 ? behind(now) : kNothing;  // the keys of a sweep never make others wait
+}
+
 bool Port::next(Message &out, uint32_t now)
 {
     out = {};
+    if (pause(now)) return false;  // kNothing too
     if (realtimes_) {
         out.data[0] = realtime_[0];
         out.size = 1;
         memmove(realtime_, realtime_ + 1, --realtimes_);
+        on_wire(1, now);
         return true;
     }
     if (next_of_sweep(out, true)) {
+        on_wire(out.size, now);
         figures_.others++;
         return true;
     }
     if (ask_) {
         ask_ = false;
         out = {{0xf0, 0x7e, 0x7f, 0x06, 0x01, 0xf7}, 6, cable_};
+        on_wire(6, now);
         figures_.others++;
         return true;
     }
     while (count_) {
         const Item i = items_[0];
+        // It may still sound from before, and two starts would want two ends
+        const int here = where(i.status, i.cable);
+        if (kind(i.status) == kOn && now - i.at <= kLate && unswept(here, i.d1) && ended_ != (here << 8 | i.d1)) {
+            ended_ = here << 8 | i.d1;
+            out = {{uint8_t(kOff | (i.status & 15)), i.d1, kPlainRelease}, 3, i.cable};
+            on_wire(out.size, now);
+            figures_.others++;
+            return true;
+        }
+        if (kind(i.status) == kOn) ended_ = -1;
         remove(0);
         if (kind(i.status) == kOn && now - i.at > kLate) {
             figures_.late++;
@@ -347,9 +422,12 @@ bool Port::next(Message &out, uint32_t now)
         if (kind(i.status) == kOff && !held_[i.d1]) continue;
         sent(i, now);
         out = {{i.status, i.d1, i.d2}, uint8_t(length(i.status)), i.cable};
+        on_wire(out.size, now);
         return true;
     }
+    if (behind(now)) return false;
     if (next_of_sweep(out, false)) {
+        on_wire(out.size, now);
         figures_.others++;
         return true;
     }

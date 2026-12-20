@@ -15,7 +15,6 @@ idf_component_register(
         "commands.cpp"
         "console.cpp"
         "descriptors.cpp"
-        "din_out.cpp"
         "gear.cpp"
         "main.cpp"
         "packets.cpp"
@@ -26,7 +25,6 @@ idf_component_register(
     INCLUDE_DIRS "." "${web}"
     REQUIRES
         esp_app_format
-        esp_driver_gpio
         esp_driver_rmt
         esp_driver_uart
         esp_timer

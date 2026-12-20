@@ -497,7 +497,11 @@ TickType_t patience()
     if (g_phase == Phase::Resting) {
         return pdMS_TO_TICKS(500);
     }
-    return g_out_busy ? pdMS_TO_TICKS(20) : portMAX_DELAY;  // wake() ends that
+    if (g_out_busy) {
+        return pdMS_TO_TICKS(20);
+    }
+    const uint32_t us = g_open ? on_pause() : UINT32_MAX;
+    return us == UINT32_MAX ? portMAX_DELAY : pdMS_TO_TICKS(us / 1000 + 1);  // wake() ends either
 }
 
 void client_task(void *)
@@ -554,13 +558,11 @@ void client_task(void *)
             if (g_in_flight == 0) {
                 failing = false;
                 rebuild();
-                pump();  // nobody else would start what on_open() has left there
             }
             continue;
         }
         if (g_phase == Phase::Waiting && now_ms() >= g_until) {
             rebuild();
-            pump();
             continue;
         }
         if (g_phase == Phase::Resting && now_ms() >= g_until) {

@@ -48,8 +48,7 @@ void play(Piece piece)
 void print_waits()
 {
     const gear::State s = gear::state();
-    printf("longest wait of a note: USB %u us, 5-pin %u us. Longest USB transfer %u us\n",
-           static_cast<unsigned>(s.usb_out.slowest), static_cast<unsigned>(s.din_out.slowest),
+    printf("longest wait of a note: %u us. Longest USB transfer: %u us\n", static_cast<unsigned>(s.out.slowest),
            static_cast<unsigned>(s.usb.slowest_us));
 }
 
@@ -136,9 +135,9 @@ const char *words(usb_gear::State s)
     return "";
 }
 
-void print_way(const char *name, const Port::Figures &f, int waiting, int sounding)
+void print_out(const Port::Figures &f, int waiting, int sounding)
 {
-    printf("%s: %u notes, %u others, %d keys down, %d wait. %u thinned out, %u too late, %u refused\n", name,
+    printf("out: %u notes, %u others, %d keys down, %d wait. %u thinned out, %u too late, %u refused\n",
            static_cast<unsigned>(f.notes), static_cast<unsigned>(f.others), sounding, waiting,
            static_cast<unsigned>(f.thinned), static_cast<unsigned>(f.late), static_cast<unsigned>(f.refused));
 }
@@ -148,19 +147,19 @@ void print_status()
     const gear::State s = gear::state();
     const Settings set = gear::settings();
     if (s.usb.state == usb_gear::State::Empty || s.usb.state == usb_gear::State::Failed) {
-        printf("USB gear: %s\n", words(s.usb.state));
+        printf("USB device: %s\n", words(s.usb.state));
     } else {
-        printf("USB gear: %s, %s, %04x:%04x\n", s.usb.name, words(s.usb.state), s.usb.vid, s.usb.pid);
+        printf("USB device: %s, %s, %04x:%04x\n", s.usb.name, words(s.usb.state), s.usb.vid, s.usb.pid);
         if (s.usb.state == usb_gear::State::NotMidi) {
             if (s.usb.own_kind) printf("  it wants its maker's driver. Look for a USB driver setting in its menu, and put it on Generic\n");
         } else {
-            printf("  takes notes: %s, gives notes: %s, %d cables\n", s.usb.takes ? "yes" : "no",
-                   s.usb.gives ? "yes" : "no", s.usb.cables);
+            printf("  takes notes: %s, gives notes: %s, %d cables, sent on cable %d\n", s.usb.takes ? "yes" : "no",
+                   s.usb.gives ? "yes" : "no", s.usb.cables, s.cable + 1);
+            printf("  with an adapter this is the adapter. What is behind it cannot be seen from here\n");
         }
     }
-    print_way("out USB", s.usb_out, s.usb_waiting, s.usb_sounding);
-    print_way("out 5-pin", s.din_out, s.din_waiting, s.din_sounding);
-    printf("in USB: %u notes, %u others, %u realtime, last %02x %02x %02x\n", static_cast<unsigned>(s.notes_in),
+    print_out(s.out, s.waiting, s.sounding);
+    printf("in: %u notes, %u others, %u realtime, last %02x %02x %02x\n", static_cast<unsigned>(s.notes_in),
            static_cast<unsigned>(s.others_in), static_cast<unsigned>(s.realtime_in), s.last_in[0], s.last_in[1],
            s.last_in[2]);
     printf("USB trouble: %u failed, %u of them not taken in time, %u times set up anew\n",
@@ -227,7 +226,7 @@ void run(const char *line, size_t length)
         if (n && !s.clock) printf("nothing goes out until clock is on\n");
         break;
     case Verb::Ping:
-        gear::ask(n == commands::kUsb ? gear::Way::Usb : gear::Way::Din);
+        gear::ask();
         g_ping_until = esp_timer_get_time() + 500000;
         return;
     }

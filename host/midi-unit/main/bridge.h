@@ -1,7 +1,6 @@
 /*
  * bridge.h
- * Description: what the band plays, put on the channel, the keys and the sound of the gear, and
- *              given to both ways out
+ * Description: what the band plays, put on the channel, the keys and the sound of the gear
  * Status: complete, tested on a PC by tests/port_test.cpp
  * Required: port.h. No ESP-IDF in here
  *
@@ -24,7 +23,7 @@ struct Settings {
     uint8_t low = 0, high = 127;     // keys it takes, before transpose
     int8_t transpose = 0;            // -48 to 48
     Curve curve = Curve::AsPlayed;
-    uint8_t cable = 0;               // 0 to 15, USB gear can have several sockets in one
+    uint8_t cable = 0;               // 0 to 15, an adapter can have several ports in one
     bool clock = false;              // pass on clock, start and stop
     uint8_t bank_high = kNone, bank_low = kNone, program = kNone;  // the sound, 0 to 127 each
 
@@ -36,14 +35,14 @@ uint8_t shaped(Curve curve, uint8_t velocity);  // 1 to 127 gives 1 to 127
 
 class Bridge {
 public:
-    Port usb, din;
+    Port out;
 
     const Settings &settings() const { return settings_; }
     // Lets go of everything first if that decides where a key goes. False and no change if not good()
     bool use(const Settings &s, uint32_t now);
 
-    void opened_din(uint32_t now);
-    void opened_usb(int cables, uint32_t now);  // how many its way out has
+    void opened(int cables, uint32_t now);  // gear is there, and how many cables it has
+    int cable() const { return settings_.cable < cables_ ? settings_.cable : 0; }  // the one in use
 
     // As in gear.h, and out of range does nothing
     void note_on(int key, int velocity, uint32_t now);
@@ -58,7 +57,7 @@ public:
 
 private:
     void aim(uint32_t now);
-    void choose(Port &port, uint32_t now);
+    void choose(uint32_t now);
     void forget();
 
     Settings settings_;
