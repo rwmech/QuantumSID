@@ -622,6 +622,7 @@ dialog .bar { justify-content: flex-end; margin-top: 8px; }
 /* Fingers need bigger targets than a mouse ---------------------------- */
 @media (pointer: coarse) {
   :root { --deck: 104px; }
+  th:nth-child(8) { width: 92px; }  /* its i is wider here */
   #browse kbd { display: none; }
   .key, .keys-tools .key, .buttons .key, .modes .key, select, input[type="text"], input[type="search"], input[type="password"] { min-height: 44px; }
   .choice span, .poly-set .choice span { padding: 10px 14px; }
