@@ -1,13 +1,13 @@
 # engine
 
-The sound engine of the module: SID emulation, tune player, keyboard synth and all commands of [docs/protocol.md](../docs/protocol.md). Portable C++17, no board code, no heap, no exceptions, no RTTI. The firmware only needs `engine.h`.
+The sound engine of the SID, which runs on its RP2350 module: SID emulation, tune player, keyboard synth and all commands of [docs/protocol.md](../docs/protocol.md). Portable C++17, no board code, no heap, no exceptions, no RTTI. The firmware only needs `engine.h`.
 
 Build every `.cpp` here, every `.cpp` in `common/` and every `.cc` in `third_party/resid16/`, with those three folders on the include path.
 
 - `engine.h`, `engine.cpp`: the API, the commands, volume, and who owns the SID.
 - `synth.h`, `synth.cpp`: parts, voices, modulation and the filter for keyboard playing.
 - `player.h`, `player.cpp`: loads a tune into the C64 and calls its routines.
-- `tune_length.h`, `tune_length.cpp`: finds out how long a tune is, without sound. Prototype, see below.
+- `tune_length.h`, `tune_length.cpp`: finds out how long a tune is, without sound. For the ESP32, see below.
 - `silent_sid.h`, `silent_sid.cpp`: stands in for the SID during that.
 - `psid.h`, `psid.cpp`: checks a file and reads its header. `file_fault.h` has the reasons for refusing one.
 - `c64.h`, `c64.cpp`: memory, timers, raster, interrupts, and the SID's place in the time line.
@@ -37,7 +37,7 @@ Cortex-M33, GCC 14.2, `-O2`, with `common/` and reSID. Every file compiled on it
 
 ## Cost
 
-On a board only silence and the demo tune have been timed: 27% and 31% of the time there is, see [the firmware](../firmware/README.md). The limit is 4 ms for one call to `command()` or `render()`. On a PC, with the time for one sample of the demo tune as the unit:
+Timed on a board, in percent of the time there is: silence 27, the demo tune 31, poly synths with three notes 27 to 31, and the costliest of 22 real tunes 76. See [the firmware](../firmware/README.md#measured-on-a-board). The limit is 4 ms for one call to `command()` or `render()`. On a PC, with the time for one sample of the demo tune as the unit:
 
 - The slowest of the 112 factory sounds with three notes held: 1.3 for each sample, average against average. That is the Reed Organ at keys 72, 76 and 79. Organ and Church Organ are within 2 percent of it, and the order can differ on a board.
 - The first samples of a tune, while the C64 memory is built: 0.2.
@@ -118,7 +118,7 @@ What a tune may cost:
 
 ## The length of a tune
 
-A .sid file does not say how long it plays. `TuneLengthScan` runs the tune without reSID, as fast as it goes, and writes down what can be heard after every call of the play routine. Prototype, not used by the firmware or the host yet.
+A .sid file does not say how long it plays. `TuneLengthScan` runs the tune without reSID, as fast as it goes, and writes down what can be heard after every call of the play routine. The ESP32 uses it for the lengths in the tune list. The module does not.
 
 - Loops: the length is the intro and one pass. Found when the whole state is the same again and the next pass then sounds the same, or when the registers that can be heard repeat for 90 seconds and for a whole pass.
 - The state is all 64 KB, the SID's registers, and what a tune can keep in the VIC and the CIAs. A tune that keeps the number of its pass in page 1 or in $D020 is not taken for a shorter one. Timers that count cycles are not in it, since they are in another place every time.

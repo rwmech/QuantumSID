@@ -32,23 +32,32 @@
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "esp_timer.h"
-#include "lengths.h"
-#include "library.h"
-#include "link.h"
 #include "lwip/sockets.h"
+#include "kept_room.h"
 #include "midi.h"
-#include "player.h"
 #include "portal.h"
-#include "profiles.h"
 #include "settings.h"
-#include "sound.h"
 #include "stats.h"
-#include "storage.h"
 #include "timing.h"
 #include "usb_midi.h"
 #include "util.h"
 #include "web_files.h"
 #include "wifi.h"
+
+// The main board of the band has the same server with other things to ask for, see main_board/
+#ifdef QSID_MAIN_BOARD
+#include "errand.h"
+#include "stage.h"
+#else
+#include "lengths.h"
+#include "library.h"
+#include "link.h"
+#include "player.h"
+#include "profiles.h"
+#include "sound.h"
+#include "storage.h"
+#include "unit.h"
+#endif
 
 namespace web {
 namespace {
@@ -69,7 +78,9 @@ const char *kCsp =
     "default-src 'self'; connect-src 'self' ws:; img-src 'self' data:; "
     "style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const char *kNonsense = "That request makes no sense";
+#ifndef QSID_MAIN_BOARD
 const char *kBusy = "The player is still busy with the last ones. Try again in a moment";
+#endif
 
 struct FreeDeleter {
     void operator()(void *p) const { heap_caps_free(p); }
@@ -161,7 +172,10 @@ std::string header(httpd_req_t *req, const char *name)
     return v;
 }
 
-bool known_host(const std::string &host) { return portal::host_ok(host, wifi::kHostName); }
+bool known_host(const std::string &host)
+{
+    return portal::host_ok(host, wifi::kHostName) || portal::host_ok(host, wifi::own_name());
+}
 
 // True if the request came in on this board's address on the hotspot
 bool on_hotspot(httpd_req_t *req)
@@ -274,6 +288,7 @@ const char *text(const cJSON *body, const char *key)
     return cJSON_IsString(v) ? v->valuestring : "";
 }
 
+#ifndef QSID_MAIN_BOARD
 bool ids(const cJSON *body, std::vector<uint32_t> &out)
 {
     const cJSON *list = cJSON_GetObjectItemCaseSensitive(body, "ids");
@@ -291,6 +306,7 @@ bool ids(const cJSON *body, std::vector<uint32_t> &out)
     }
     return true;
 }
+#endif
 
 // What the page is told -------------------------------------------------------
 
@@ -303,6 +319,9 @@ void usb_json(Json &j)
     j.flag("ever", u.ever).num("errors", u.errors).num("recoveries", u.recoveries).end_obj();
 }
 
+#ifdef QSID_MAIN_BOARD
+std::string state_json();
+#else
 void module_json(Json &j)
 {
     const modlink::Module m = modlink::module();
@@ -333,6 +352,7 @@ std::string state_json()
     usb_json(j);
     midi::to_json(j, "midi");
     wifi::to_json(j, "wifi", false);
+    unit::to_json(j, "band");
     j.obj("library").flag("ok", !storage::failed()).flag("ready", library::ready());
     j.num("count", library::count()).num("serial", library::serial());
     j.num("lengths", library::length_serial());
@@ -352,6 +372,7 @@ std::string sound_json()
     sound::to_json(j);
     return j.take();
 }
+#endif
 
 // Live connection --------------------------------------------------------------
 
@@ -361,13 +382,17 @@ int sender(const Page &p) { return 1 + static_cast<int>(&p - g_page); }
 void forget_page(Page &p)
 {
     midi::release(sender(p));  // keys it still held would sound for ever
+#ifndef QSID_MAIN_BOARD
     sound::page_closed(sender(p));
+#endif
     p = Page();
     g_last_request = esp_timer_get_time();  // in use until now
     g_pages--;
+#ifndef QSID_MAIN_BOARD
     if (g_pages == 0) {
         modlink::want_monitor(false);
     }
+#endif
 }
 
 bool writable(int fd)
@@ -452,11 +477,16 @@ void push(void *)
     static int64_t state_at = 0;
     static int64_t alive_at = 0;
     static uint32_t state_count = 0;
-    static uint32_t sound_serial = 0;
 
+#ifdef QSID_MAIN_BOARD
+    const uint8_t notes[2] = {4, stage::take_notes()};  // a bit for each unit that has started one
+    const std::string live_frame = notes[1] ? frame(2, notes, sizeof notes) : "";
+#else
+    static uint32_t sound_serial = 0;
     uint8_t live[30];
     live[0] = 2;
     const std::string live_frame = modlink::take_monitor(live + 1) ? frame(2, live, sizeof live) : "";
+#endif
 
     midi::Event events[32];
     const size_t n = midi::drain(events, 32);
@@ -472,11 +502,13 @@ void push(void *)
         monitor_frame = frame(2, data.data(), data.size());
     }
 
+#ifndef QSID_MAIN_BOARD
     // The number is read before the fields are taken. A sound loaded in between then goes
     // out twice instead of not at all.
     const uint32_t serial = sound::serial();
     Json fields;
     const std::string field_frame = sound::take_changes(fields) ? text_frame(fields.text()) : "";
+#endif
 
     const int64_t now = esp_timer_get_time();
     const uint32_t count = app::change_count();
@@ -489,10 +521,14 @@ void push(void *)
     for (Page &p : g_page) {
         if (p.fd >= 0) {
             p.needs_state |= state_due;
+#ifndef QSID_MAIN_BOARD
             p.needs_sound |= serial != sound_serial;
+#endif
         }
     }
+#ifndef QSID_MAIN_BOARD
     sound_serial = serial;
+#endif
 
     // State and sound are kept until the page has taken them. The live view is worth
     // nothing later, so what does not fit is left out.
@@ -504,6 +540,7 @@ void push(void *)
             }
             p.needs_state = !send_frame(p, state_frame);
         }
+#ifndef QSID_MAIN_BOARD
         if (p.fd >= 0 && !p.needs_sound) {
             p.needs_sound = !send_frame(p, field_frame);
         } else if (p.fd >= 0 && !p.needs_state) {
@@ -512,6 +549,7 @@ void push(void *)
             }
             p.needs_sound = !send_frame(p, sound_frame);
         }
+#endif
         send_frame(p, live_frame);
         send_frame(p, monitor_frame);
     }
@@ -568,7 +606,9 @@ esp_err_t open_page(httpd_req_t *req)
             p.needs_state = p.needs_sound = true;
             p.stalled_since = 0;
             g_pages++;
+#ifndef QSID_MAIN_BOARD
             modlink::want_monitor(true);
+#endif
             return ESP_OK;
         }
     }
@@ -591,7 +631,11 @@ esp_err_t on_live(httpd_req_t *req)
     if (f.len == 0) {
         return ESP_OK;
     }
-    static uint8_t data[kMaxMessage];
+    static KeptRoom room;  // one task, and one message at a time
+    uint8_t *const data = room.get(kMaxMessage);
+    if (!data) {
+        return ESP_ERR_NO_MEM;  // ends this connection. The page opens the next one, and that asks again
+    }
     f.payload = data;
     if (httpd_ws_recv_frame(req, &f, f.len) != ESP_OK) {
         return ESP_FAIL;
@@ -606,15 +650,19 @@ esp_err_t on_live(httpd_req_t *req)
         }
     } else if (f.type == HTTPD_WS_TYPE_TEXT) {
         const Parsed body = parse(data, f.len);
-        int part, value, id;
+        int id;
         if (body && number(body.get(), "page", 1, INT32_MAX, id)) {
             const int fd = httpd_req_to_sockfd(req);
             for (Page &p : g_page) {
                 p.id = p.fd == fd ? id : p.id;
             }
-        } else if (body && number(body.get(), "part", 0, 2, part) && number(body.get(), "value", -32768, 32767, value)) {
+        }
+#ifndef QSID_MAIN_BOARD
+        int part, value;
+        if (body && number(body.get(), "part", 0, 2, part) && number(body.get(), "value", -32768, 32767, value)) {
             sound::set_field(part, text(body.get(), "field"), value);
         }
+#endif
     }
     return ESP_OK;
 }
@@ -664,7 +712,9 @@ esp_err_t get_file(httpd_req_t *req)
 }
 
 esp_err_t get_state(httpd_req_t *req) { return send_json(req, state_json()); }
+#ifndef QSID_MAIN_BOARD
 esp_err_t get_sound(httpd_req_t *req) { return send_json(req, sound_json()); }
+#endif
 
 // Asked for once a second by a page that shows the Stats tab, and by nobody else
 esp_err_t get_stats(httpd_req_t *req)
@@ -674,6 +724,7 @@ esp_err_t get_stats(httpd_req_t *req)
     return send_json(req, j.text());
 }
 
+#ifndef QSID_MAIN_BOARD
 esp_err_t get_fields(httpd_req_t *req)
 {
     Json j;
@@ -694,6 +745,7 @@ esp_err_t get_presets(httpd_req_t *req)
     sound::presets_json(j);
     return send_json(req, j.text());
 }
+#endif
 
 esp_err_t get_wifi(httpd_req_t *req)
 {
@@ -702,6 +754,7 @@ esp_err_t get_wifi(httpd_req_t *req)
     return send_json(req, j.text());
 }
 
+#ifndef QSID_MAIN_BOARD
 // 2000 tunes are about 400 KB, so the list goes out in pieces
 esp_err_t get_tunes(httpd_req_t *req)
 {
@@ -731,6 +784,8 @@ esp_err_t get_tunes(httpd_req_t *req)
     return httpd_resp_send_chunk(req, nullptr, 0);
 }
 
+#endif
+
 // A number in the query of a request, or fallback
 uint32_t query_number(httpd_req_t *req, const char *key, uint32_t fallback)
 {
@@ -744,6 +799,7 @@ uint32_t query_number(httpd_req_t *req, const char *key, uint32_t fallback)
     return end != value && *end == 0 && n <= UINT32_MAX ? static_cast<uint32_t>(n) : fallback;
 }
 
+#ifndef QSID_MAIN_BOARD
 // ?id= gives every song of one tune. Otherwise the song that starts first, of each tune where
 // something is newer than ?since=, so that a page does not ask for 2000 of them each time.
 esp_err_t get_lengths(httpd_req_t *req)
@@ -915,6 +971,8 @@ const char *change_settings(const cJSON *body)
     return nullptr;
 }
 
+#endif
+
 // The open page a request says it comes from, or kNobody
 int page_of(const cJSON *body)
 {
@@ -927,25 +985,43 @@ int page_of(const cJSON *body)
     return page;
 }
 
+#ifdef QSID_MAIN_BOARD
+#include "web_band.inc"
+#else
 const char *change_midi(const cJSON *body)
 {
     return midi::takes(text(body, "do")) ? midi::action(body, page_of(body)) : profiles::action(body);
 }
 
 const char *change_sound(const cJSON *body) { return sound::action(body, page_of(body)); }
+const char *change_band(const cJSON *body) { return unit::action(body); }
+#endif
 
 const char *change_wifi(const cJSON *body)
 {
     const std::string what = text(body, "do");
+#ifdef QSID_MAIN_BOARD
+    if ((what == "scan" || what == "join" || what == "again") && stage::playing()) {
+        return "An instrument is playing, and this would take the radio away from it for a few seconds. Stop it first";
+    }
+#endif
     if (what == "scan") {
         wifi::scan();
         return nullptr;
+    }
+    if (what == "again") {
+        return wifi::again() ? nullptr : kNonsense;
     }
     if (what == "forget") {
         wifi::forget();
         return nullptr;
     }
     if (what == "join") {
+#ifndef QSID_MAIN_BOARD
+        if (unit::in_band()) {
+            return "This board is in a band. Set it to Solo first";
+        }
+#endif
         return wifi::join(text(body, "name"), text(body, "password"))
                    ? nullptr
                    : "A network has a name, and a password of 8 to 63 characters or none";
@@ -967,8 +1043,20 @@ const char *check_image(const uint8_t *data, size_t len)
     memcpy(&head, data, sizeof head);
     memcpy(&desc, data + kDesc, sizeof desc);
     if (head.magic != ESP_IMAGE_HEADER_MAGIC || head.chip_id != ESP_CHIP_ID_ESP32S3 ||
-        desc.magic_word != ESP_APP_DESC_MAGIC_WORD ||
-        strncmp(desc.project_name, esp_app_get_description()->project_name, sizeof desc.project_name) != 0) {
+        desc.magic_word != ESP_APP_DESC_MAGIC_WORD) {
+        return wrong;
+    }
+    // The name of the project in CMakeLists.txt
+#ifdef QSID_MAIN_BOARD
+    if (strncmp(desc.project_name, "quantumsid-web", sizeof desc.project_name) == 0) {
+        return "This is firmware for the SID. This board is the main board";
+    }
+#else
+    if (strncmp(desc.project_name, "quantumsid-main", sizeof desc.project_name) == 0) {
+        return "This is firmware for the main board. This board is the SID unit";
+    }
+#endif
+    if (strncmp(desc.project_name, esp_app_get_description()->project_name, sizeof desc.project_name) != 0) {
         return wrong;
     }
     return nullptr;
@@ -991,7 +1079,9 @@ esp_err_t post_update(httpd_req_t *req)
     if (const char *problem = check_image(block.get(), kBlock)) {
         return bad_request(req, problem);
     }
+#ifndef QSID_MAIN_BOARD
     lengths::Hold hold;  // it writes to the same flash, and would be cut off by the restart
+#endif
     esp_ota_handle_t ota = 0;
     esp_err_t err = esp_ota_begin(slot, OTA_WITH_SEQUENTIAL_WRITES, &ota);
     if (err == ESP_ERR_OTA_ROLLBACK_INVALID_STATE) {
@@ -1029,7 +1119,9 @@ esp_err_t post_update(httpd_req_t *req)
     }
     ESP_LOGI(TAG, "update of %u bytes installed", unsigned(done));
     send_json(req, "{}");
+#ifndef QSID_MAIN_BOARD
     hold.keep();
+#endif
     g_restart_at = esp_timer_get_time() + 1000000;
     return ESP_OK;
 }
@@ -1046,22 +1138,31 @@ struct Route {
 
 const Route kRoutes[] = {
     {"/api/state", HTTP_GET, get_state, nullptr},
-    {"/api/sound", HTTP_GET, get_sound, nullptr},
     {"/api/stats", HTTP_GET, get_stats, nullptr},
     {"/api/fields", HTTP_GET, get_fields, nullptr},
-    {"/api/presets", HTTP_GET, get_presets, nullptr},
     {"/api/midi", HTTP_GET, get_midi, nullptr},
-    {"/api/tunes", HTTP_GET, get_tunes, nullptr},
-    {"/api/lengths", HTTP_GET, get_lengths, nullptr},
     {"/api/wifi", HTTP_GET, get_wifi, nullptr},
-    {"/api/tunes", HTTP_POST, post_tune, nullptr},
     {"/api/update", HTTP_POST, post_update, nullptr},
-    {"/api/tunes/edit", HTTP_POST, nullptr, edit_tunes},
-    {"/api/player", HTTP_POST, nullptr, control_player},
     {"/api/settings", HTTP_POST, nullptr, change_settings},
-    {"/api/sound", HTTP_POST, nullptr, change_sound},
     {"/api/midi", HTTP_POST, nullptr, change_midi},
     {"/api/wifi", HTTP_POST, nullptr, change_wifi},
+#ifdef QSID_MAIN_BOARD
+    {"/api/unit", HTTP_GET, get_unit, nullptr},
+    {"/api/unit/tunes", HTTP_GET, get_tunes, nullptr},
+    {"/api/unit/lengths", HTTP_GET, get_lengths, nullptr},
+    {"/api/band", HTTP_POST, nullptr, change_band},
+    {"/api/clock", HTTP_POST, nullptr, change_clock},
+#else
+    {"/api/sound", HTTP_GET, get_sound, nullptr},
+    {"/api/presets", HTTP_GET, get_presets, nullptr},
+    {"/api/tunes", HTTP_GET, get_tunes, nullptr},
+    {"/api/lengths", HTTP_GET, get_lengths, nullptr},
+    {"/api/tunes", HTTP_POST, post_tune, nullptr},
+    {"/api/tunes/edit", HTTP_POST, nullptr, edit_tunes},
+    {"/api/player", HTTP_POST, nullptr, control_player},
+    {"/api/sound", HTTP_POST, nullptr, change_sound},
+    {"/api/band", HTTP_POST, nullptr, change_band},
+#endif
     {"/*", HTTP_GET, get_file, nullptr},  // last, it matches everything
 };
 
@@ -1112,7 +1213,7 @@ esp_err_t on_request(httpd_req_t *req)
     case portal::Visit::Portal:
         return send_portal(req);
     case portal::Visit::Refuse:
-        return turn_away(req, "Open this board by its address or as quantumsid.local");
+        return turn_away(req, (std::string("Open this board by its address or as ") + wifi::kHostName + ".local").c_str());
     }
     // A form on another web site can send a POST here but cannot add a header to it
     if (route.method == HTTP_POST && httpd_req_get_hdr_value_len(req, "X-QuantumSID") == 0) {

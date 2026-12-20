@@ -173,6 +173,17 @@ TEST(nobody_who_uses_the_page_is_interrupted)
     CHECK_EQ(first_try(1, [](int64_t) { return PageUse{0, false, 390 * kSecond}; }), 460);
 }
 
+TEST(no_try_for_home_while_units_need_the_radio)
+{
+    const int64_t time = 20000;
+    CHECK_EQ(try_home_until(1000, 5000, time, false, false), 5000);      // still trying
+    CHECK_EQ(try_home_until(90000, 5000, time, false, false), 110000);   // it worked and has gone
+    CHECK_EQ(try_home_until(1000, 5000, time, false, true), 1000);       // units are here: none at all
+    CHECK_EQ(try_home_until(90000, 5000, time, false, true), 90000);
+    CHECK_EQ(try_home_until(1000, 5000, time, true, true), 5000);        // somebody has just chosen it
+    CHECK_EQ(try_home_until(90000, 5000, time, true, false), 5000);
+}
+
 TEST(home_waits_for_an_upload_an_update_and_a_scan)
 {
     for (const int devices : {0, 1}) {

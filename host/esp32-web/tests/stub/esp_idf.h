@@ -51,6 +51,8 @@ inline esp_err_t nvs_commit(nvs_handle_t) { return ESP_FAIL; }
 inline esp_err_t nvs_erase_key(nvs_handle_t, const char *) { return ESP_FAIL; }
 inline esp_err_t nvs_get_u8(nvs_handle_t, const char *, uint8_t *) { return ESP_FAIL; }
 inline esp_err_t nvs_set_u8(nvs_handle_t, const char *, uint8_t) { return ESP_FAIL; }
+inline esp_err_t nvs_get_i16(nvs_handle_t, const char *, int16_t *) { return ESP_FAIL; }
+inline esp_err_t nvs_set_i16(nvs_handle_t, const char *, int16_t) { return ESP_FAIL; }
 inline esp_err_t nvs_get_i32(nvs_handle_t, const char *, int32_t *) { return ESP_FAIL; }
 inline esp_err_t nvs_set_i32(nvs_handle_t, const char *, int32_t) { return ESP_FAIL; }
 
@@ -64,12 +66,33 @@ esp_err_t esp_vfs_littlefs_register(const esp_vfs_littlefs_conf_t *);
 esp_err_t esp_vfs_littlefs_unregister(const char *);
 bool esp_littlefs_mounted(const char *);
 esp_err_t esp_littlefs_format(const char *);
+inline size_t fake_used = 0;  // of 12000000
+inline int fake_counts = 0;   // how often somebody asked
+extern int fake_held;         // of freertos/semphr.h
+inline int fake_held_then = 0;  // locks held by whoever asked, the most since a test set it to 0
 inline esp_err_t esp_littlefs_info(const char *, size_t *total, size_t *used)
 {
     *total = 12000000;
-    *used = 0;
+    *used = fake_used;
+    fake_counts++;
+    fake_held_then = fake_held > fake_held_then ? fake_held : fake_held_then;
     return ESP_OK;
 }
+
+// Why the board started
+enum esp_reset_reason_t {
+    ESP_RST_POWERON = 1,
+    ESP_RST_SW = 3,
+    ESP_RST_PANIC,
+    ESP_RST_INT_WDT,
+    ESP_RST_TASK_WDT,
+    ESP_RST_WDT,
+    ESP_RST_BROWNOUT = 9,
+    ESP_RST_CPU_LOCKUP = 15
+};
+inline esp_reset_reason_t fake_reset = ESP_RST_POWERON;
+inline esp_reset_reason_t esp_reset_reason() { return fake_reset; }
+#define RTC_NOINIT_ATTR
 
 // Pins and ports, only their names
 enum gpio_num_t { GPIO_NUM_16 = 16, GPIO_NUM_17, GPIO_NUM_18 };

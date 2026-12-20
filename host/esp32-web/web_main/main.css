@@ -1,0 +1,146 @@
+/*
+ * main.css
+ * Description: what the page of the main board has beyond app.css: the transport and the instruments
+ * Status: complete
+ * Required: index.html, app.css, which has every colour
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/* Transport: on top of the live page, and stays there while it scrolls */
+.transport { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 16px 30px; flex-wrap: wrap; margin: -22px -32px 22px; padding: 12px 32px 14px; background: var(--top); border-bottom: 1px solid var(--line); box-shadow: 0 6px 14px rgba(0, 0, 0, .5); }
+.transport .buttons { gap: 5px; padding: 5px 5px 9px; margin: 0; }
+.transport .buttons .key { width: auto; min-width: 92px; min-height: 48px; padding: 2px 14px; }
+.where, .meter-pick { display: grid; gap: 4px; }
+.place-now { display: flex; align-items: center; gap: 14px; }
+#beats { display: flex; gap: 5px; }
+#beats li { width: 16px; height: 26px; border-radius: 3px; background: var(--well); border: 1px solid var(--edge); box-shadow: var(--inset); }
+#beats .now { background: var(--fill); border-color: var(--strong-edge); box-shadow: none; }
+#beats li:first-child.now { background: var(--accent); border-color: var(--lit-edge); box-shadow: var(--lit-glow); }
+.tempo { flex: 1 1 380px; max-width: 620px; display: flex; gap: 10px 18px; align-items: end; flex-wrap: wrap; }
+.tempo .field { flex: 1 1 200px; }
+#tempo-type { width: 74px; text-align: center; color: var(--value); font-weight: 600; }
+.tempo .pair { gap: 6px; flex-wrap: nowrap; }
+#tap { min-width: 74px; }
+
+/* Instruments, a row for each */
+.units-head { margin-bottom: 14px; }
+.units-head h1 { font-size: 26px; overflow-wrap: anywhere; }
+.units-head > .info { margin-right: auto; }
+#units { display: grid; gap: 10px; }
+.unit { display: grid; grid-template-columns: auto minmax(150px, 1.1fr) minmax(0, 2fr) minmax(225px, 1fr) auto; gap: 14px 24px; align-items: center; padding: 14px 16px; background: var(--face) var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--relief); }
+.chosen-unit { border-color: var(--accent); background: var(--face) var(--pick); box-shadow: inset 4px 0 0 var(--accent), var(--relief); }
+.key.number { display: grid; place-content: center; justify-items: center; gap: 2px; width: 92px; min-height: 66px; padding: 4px; }
+.key.number b { font-size: 28px; line-height: 30px; font-weight: 600; }
+.key.number span { font-size: 13px; line-height: 16px; }
+.who-box { min-width: 0; }
+.who-box .named { max-width: 100%; }
+.who-box .name { flex: 1; width: 100%; min-width: 0; padding: 2px 6px; margin-left: -2px; font-size: 20px; font-weight: 600; background: none; border-color: transparent; box-shadow: none; text-overflow: ellipsis; }
+.who-box .name:hover { border-color: var(--strong-edge); }
+.who-box .name:focus { background: var(--well); border-color: var(--accent); }
+.who-box .always { font-size: 14px; margin-top: 4px; }
+#live-screen .far:not(.key), #others-link.far { color: var(--quiet); }
+.who-box p { font-size: 14px; line-height: 19px; }
+.who { color: var(--value); }
+.away { border-style: dashed; box-shadow: none; }
+.away :is(.name, .who) { color: var(--quiet); }
+.away :is(.tune-box, .level-box) { opacity: .45; }
+/* Lights up when the unit starts a note */
+.notes { flex: none; width: 13px; height: 13px; border-radius: 50%; background: var(--well); border: 1px solid var(--edge); box-shadow: var(--inset); }
+.notes.on { background: var(--accent); border-color: var(--lit-edge); box-shadow: 0 0 10px rgba(255, 133, 38, .9); }
+.tune-box { display: grid; gap: 9px; min-width: 0; grid-column: 3; }
+.tune-box > .pair:first-child { flex-wrap: nowrap; gap: 6px; }
+.tune-box .track { margin-left: 8px; }
+.tune-box .track p { gap: 12px; }
+.tune-box .time { color: var(--value); white-space: nowrap; }
+.tune-box .key { width: 46px; padding: 0; }
+.voices { gap: 8px; }
+.voices > .named { color: var(--quiet); font-size: 14px; margin-right: 4px; }
+.key.voice { min-height: 32px; color: var(--c); border-color: var(--c); font-weight: 600; }
+.key.voice[aria-pressed="true"] { background: var(--c); border-color: var(--c); color: #000; box-shadow: none; }
+.key.voice[aria-pressed="false"] { opacity: .6; text-decoration: line-through; }
+.level-box { display: flex; align-items: end; gap: 14px; grid-column: 4; }
+.level-box .field { flex: 1; min-width: 0; }
+.key.mute-key[aria-pressed="true"] { background: none; border-color: var(--bad); color: var(--bad); box-shadow: none; }
+.links { display: grid; gap: 6px; grid-column: 5; }
+.links .key { min-height: 32px; text-decoration: none; }
+.key.far { color: var(--quiet); }
+.unit-settings, .unit-tunes { grid-column: 1 / -1; display: grid; gap: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
+.setting-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px 28px; align-items: end; }
+.setting-list > .named { justify-self: start; }
+
+/* The name of the tune opens the list of all that are on that instrument */
+.tune-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 0; background: none; border: 0; color: inherit; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.tune-name::after { content: ' \25BE'; color: var(--accent); }
+.tune-name[aria-expanded="true"]::after { content: ' \25B4'; }
+.tune-name:hover { text-decoration: underline; }
+.under { gap: 8px 22px; }
+.songs { gap: 6px; }
+.songs > span { white-space: nowrap; font-size: 14px; color: var(--quiet); }
+.tune-box .songs .key { width: 34px; min-height: 32px; }
+.tune-list { max-height: 340px; overflow-y: auto; margin: 0; padding: 0; list-style: none; background: var(--well); border: 1px solid var(--line); border-radius: var(--radius); }
+.tune-list:empty { display: none; }
+.tune-list li + li { border-top: 1px solid var(--line); }
+.tune-list button { display: flex; justify-content: space-between; align-items: center; gap: 14px; width: 100%; min-height: 44px; padding: 6px 12px; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.tune-list button:hover { background: var(--pick); }
+.tune-list button[aria-current="true"] { box-shadow: inset 4px 0 0 var(--accent); background: var(--pick); }
+.tune-list button > span:first-child { display: grid; min-width: 0; }
+.tune-list :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tune-list .time { color: var(--value); white-space: nowrap; }
+
+/* What is not in the band. With nobody in it this is the main thing on the page */
+.nearby { margin-top: 28px; max-width: 760px; }
+.nearby .rows { margin-top: 8px; }
+.nearby li { padding: 10px 14px; background: var(--well); border: 1px dashed var(--strong-edge); border-radius: var(--radius); }
+.nearby li + li { margin-top: 8px; }
+.nearby .bar { justify-content: start; gap: 10px 16px; }
+.nearby .bar > .named { margin-right: 0; }
+#scan-text, #near-none { color: var(--quiet); }
+#near-none { margin-top: 8px; }
+.no-band #near-box { margin-top: 6px; padding: 22px 24px; background: var(--face) var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--relief); }
+.no-band #near-none { font-size: 18px; line-height: 26px; color: inherit; }
+
+/* Knobs */
+#knob-list { width: 100%; }
+#knob-list .go { cursor: default; }
+#knob-list .go :is(b, small) { display: block; white-space: normal; }
+#knob-list .go .tie { justify-self: center; }
+
+/* Settings */
+#light-part { display: grid; gap: inherit; }
+[data-setup] #light-part { display: none; }
+.stats { width: 100%; }
+.stats li { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; align-items: center; gap: 0 10px; border-top: 1px solid var(--line); padding: 7px 0; }
+.stats li[hidden] { display: none; }
+.stats small { grid-column: 2 / -1; font-size: 13px; line-height: 17px; color: var(--quiet); }
+.stats b { color: var(--value); font-weight: 600; white-space: nowrap; }
+
+@media (pointer: coarse) {
+  .links .key, .key.voice, .who-box .name { min-height: 44px; }
+  .transport .buttons .key { min-height: 52px; }
+  .tempo .field { flex-basis: 230px; }  /* the i and the knob are wider here */
+}
+/* Tablet: the sound of the instrument goes into a second row, the keys into a third */
+@media (max-width: 1180px), (max-width: 1279px) and (pointer: coarse) {
+  .unit { grid-template-columns: auto minmax(0, 1fr) minmax(225px, 1fr); }
+  .who-box { grid-area: 1 / 2; }
+  .level-box { grid-area: 1 / 3; }
+  .links { grid-area: 3 / 2 / 4 / 4; display: flex; flex-wrap: wrap; gap: 8px; }
+  .tune-box { grid-area: 2 / 2 / 3 / 4; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 24px; }
+  .under { flex-direction: column; align-items: flex-start; }
+  .transport { gap: 12px 22px; }
+}
+@media (min-width: 1280px) and (pointer: coarse) {
+  .unit { grid-template-columns: auto minmax(150px, 1.1fr) minmax(0, 2fr) minmax(270px, 1fr) auto; }
+}
+@media (min-width: 721px) and (max-width: 1279px) and (pointer: coarse) {
+  .unit { grid-template-columns: auto minmax(0, 1fr) minmax(270px, 1fr); }
+}
+@media (max-width: 720px) {
+  .transport { position: static; margin: -16px -14px 18px; padding: 12px 14px; }
+  .unit { grid-template-columns: auto minmax(0, 1fr); padding: 12px; gap: 12px 14px; }
+  .who-box, .level-box, .links, .tune-box { grid-area: auto; }
+  .level-box, .links, .tune-box { grid-column: 1 / -1; }
+  .tune-box { grid-template-columns: minmax(0, 1fr); }
+}

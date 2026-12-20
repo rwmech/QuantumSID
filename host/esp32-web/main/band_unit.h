@@ -1,0 +1,185 @@
+/*
+ * band_unit.h
+ * Description: a unit's side of the band: finding its main board again, what it is asked and
+ *              told, and what it tells by itself. For every kind of unit
+ * Status: complete for live playing, without loops. Tested on a PC by tests/band_unit_test.cpp
+ * Required: common/band_protocol.h. No ESP-IDF, so that the PC can test it
+ *
+ * Nothing in here waits, locks or allocates. band.cpp owns the one BandUnit and the radio.
+ * Times are in microseconds of this board's own timer.
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "band_free.h"
+#include "band_protocol.h"
+
+class BandUnit {
+public:
+    static constexpr int kMostRows = 256;         // settings a main board keeps of one unit
+    static constexpr uint16_t kNoValue = 0xffff;  // of a press, or of something that is not kept
+
+    static constexpr int64_t kOwnFirst = 15000000;  // so long it looks for its own main board, or waits for it
+
+    using Home = BandHome;
+    static bool good(const Home &h);  // for what comes from storage
+
+    // What the unit itself is and does. midi(), rest() and gone() are from KeyReceiver::Out.
+    class Host : public band::KeyReceiver::Out {
+    public:
+        virtual bool send(const uint8_t to[6], const uint8_t *frame, size_t len) = 0;  // then sent() follows
+        virtual uint64_t clock() = 0;                        // the shared one, 0 for none
+        virtual void describe(band::Hello &hello) = 0;       // all but the place
+        virtual void keyboard(const band::Keyboard &k) = 0;  // the one at the main board plays this unit
+        virtual void left() = 0;  // not in the band any more. Comes after gone(), if that comes
+        // The settings, always the same rows in the same order
+        virtual int rows() = 0;
+        virtual void row(int index, band::SettingRow &out) = 0;
+        virtual void values(uint16_t *out) = 0;  // of all rows, as in the row, or kNoValue
+        virtual void set(uint16_t number, uint16_t value) = 0;
+        // Both are for units that play tunes, see CAN_TUNES
+        virtual void tune(const band::Tune &) {}  // now. One with a time comes when it is due
+        virtual void tune_state(band::TuneState &) {}  // starts out empty, which is no tune
+        virtual void played(uint16_t &notes, uint8_t &who) = 0;  // see Ping. Who: since the last call
+    };
+
+    enum class State : uint8_t {
+        Off,      // no main board was chosen, or the unit works alone
+        Looking,  // it is not heard
+        Waiting,  // it is there and has not let us in
+        In
+    };
+
+    explicit BandUnit(Host &host) : host_(host) {}
+
+    // Why it is out of the band for good. Then nothing goes out any more, until stop()
+    enum class Over : uint8_t {
+        No,
+        Removed,  // somebody took it out on the main board's page
+        Ended     // it was there only for now, and the main board has started again
+    };
+
+    // A main board was chosen or remembered. seed is random, another one with every start.
+    // former: the one that had this unit before, which is told so when it is heard
+    void start(const Home &home, uint32_t seed, int64_t now, const Home &former = {});
+    void stop();  // says so to the main board, if it is there
+    bool on() const { return on_; }
+
+    // at: when it came in, now: the time now
+    void received(const uint8_t from[6], bool to_all, const uint8_t *data, size_t len, int64_t at, int64_t now);
+    void sent(const uint8_t to[6], bool arrived);
+    void tick(int64_t now);  // every 10 ms or so
+    void introduce() { news_++; }  // describe() says something else now: HELLO until it has arrived
+
+    State state(int64_t now) const;
+    const Home &home() const { return home_; }
+    // home() is to be kept. The first change after the start at once, then at most once a minute.
+    // What is lost with the power in between, the main board says again
+    bool take_changed()
+    {
+        const bool c = changed_;
+        changed_ = false;
+        return c;
+    }
+    int64_t heard() const { return heard_; }  // the last HERE, 0 for never
+    bool holding() const { return keys_.holding(); }  // a key that came by radio is down
+    bool waits() const { return order_.clock != 0; }  // for the time to start a tune
+    void cancel_tune() { order_.clock = 0; }  // somebody here does not want that one
+    Over over() const { return over_; }
+    bool removed() const { return over_ == Over::Removed; }
+    // Its main board was not there after the start, or is there and does not let it in, for
+    // example because it has forgotten this unit. Then any other one may take it
+    bool free(int64_t now) const
+    {
+        if (!on_ || over_ != Over::No) {
+            return false;
+        }
+        return heard_ == 0 ? now - started_ >= kOwnFirst : state(now) == State::Waiting && now - waits_from_ >= kOwnFirst;
+    }
+    bool take_invite(Home &out) { return free_.take_invite(out); }  // one did. start() follows
+    int64_t called() const { return free_.called(); }                  // the last CALL of any, 0 for none
+    const band::BarClock &bars() const { return bars_; }
+
+    struct Figures {
+        uint32_t received, bad, lost, repeated, repaired, timeouts;
+    };
+    Figures figures() const;
+
+private:
+    static constexpr int64_t kValuesEvery = 40000;
+    static constexpr int64_t kHelloEvery = band::kHelloEveryMs * 1000LL;
+    static constexpr int64_t kSoonest = 100000;  // between two HELLOs while in the band
+    static constexpr int64_t kKeepEvery = 60000000;  // each time is a write to flash
+    static constexpr int64_t kKeepSoon = 2000000;    // to which band it belongs
+    static constexpr int64_t kSilence = 3000000;   // HERE and nothing else for so long: it has dropped us
+    static constexpr int64_t kMostGap = 10000000;  // between two HELLOs about that
+    static constexpr int64_t kNoClock = 5000000;   // a tune waits so long for the shared clock to come back
+    static constexpr int kFlights = 12;
+
+    void here(const uint8_t from[6], const band::Frame &f, int64_t now);
+    void message(const band::Frame &f, int64_t at, int64_t now);
+    void lose();  // not in the band any more, for now
+    void end(Over why);
+    void tell_former();
+    void answer_call(int64_t now);
+    void hello(int64_t now);
+    void hurry_hello(int64_t now);
+    void answer_settings(uint16_t first);
+    void tell_values();
+    void tell_tune(int64_t now);
+    void start_tune(int64_t now);
+    void keep(int64_t now);
+    uint8_t *content() { return frame_ + band::kHeaderSize; }
+    bool post(uint8_t type, size_t len);
+    bool flies(uint8_t type) const;
+
+    Host &host_;
+    Home home_ = {};
+    Home kept_ = {};
+    int64_t kept_at_ = 0;
+    bool on_ = false, in_ = false, changed_ = false;
+    Over over_ = Over::No;
+    int64_t started_ = 0;
+    int64_t waits_from_ = 0;  // for its main board to let it in, which is there
+    FreeUnit free_;
+    Home former_ = {};     // empty once it knows
+    bool telling_ = false;  // a BYE to it is on its way
+    // For HELLO: goes up with introduce(), what the last one said, and what has arrived
+    uint8_t news_ = 0, said_news_ = 0, told_news_ = 0;
+    bool knows_run_ = false;
+    uint32_t run_ = 0;
+    int64_t spoken_ = 0;  // the last message to us alone
+    int64_t gap_ = kHelloEvery;
+    int64_t heard_ = 0, hello_at_ = 0, values_at_ = 0, tune_at_ = 0;
+    band::Numbers numbers_;
+    band::Arrivals ours_, all_;
+    band::KeyReceiver keys_;
+    band::BarClock bars_;
+    uint32_t bad_ = 0;
+
+    uint8_t flight_[kFlights] = {};  // types on their way, the oldest first
+    int flights_ = 0;
+
+    // What the main board knows of the settings. A row counts once it was in a list we sent.
+    uint16_t told_[kMostRows] = {};
+    bool listed_[kMostRows] = {};
+    uint16_t now_[kMostRows] = {};
+    struct {
+        uint16_t row, value;
+    } flying_[band::kMaxValues] = {};
+    int flying_count_ = 0;
+
+    band::TuneState tune_told_ = {}, tune_flying_ = {};
+    bool knows_tune_ = false;
+
+    band::Tune order_ = {};  // waits for its time, with a clock of 0 for none
+    int64_t clock_at_ = 0;   // when the shared clock was last there meanwhile
+
+    band::SettingsPage page_ = {};
+    uint8_t frame_[band::kMaxFrame] = {};
+};

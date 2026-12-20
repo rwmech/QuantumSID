@@ -1,0 +1,310 @@
+/*
+ * radio_test.cpp
+ * Description: PC tests for band_radio.cpp and band_outbox.h, with a made-up ESP-NOW
+ * Status: complete
+ * Required: tests/stub, tests/test.h and tests/main.cpp from the top of the repo
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include <string.h>
+
+#include "band_outbox.h"
+#include "band_radio.h"
+#include "esp_now.h"
+#include "esp_timer.h"
+#include "test.h"
+
+using band_radio::kEverybody;
+using band_radio::Outbox;
+using band_radio::Peers;
+
+namespace {
+
+constexpr uint8_t kA[6] = {2, 0, 0, 0, 0, 1};
+constexpr uint8_t kB[6] = {2, 0, 0, 0, 0, 2};
+
+std::string text(const uint8_t a[6]) { return std::string(reinterpret_cast<const char *>(a), 6); }
+
+void comes_in(const uint8_t from[6], const uint8_t to[6], const uint8_t *data, int len)
+{
+    uint8_t src[6], des[6];
+    memcpy(src, from, 6);
+    memcpy(des, to, 6);
+    wifi_pkt_rx_ctrl_t ctrl = {-40};
+    const esp_now_recv_info_t info = {src, des, &ctrl};
+    fake_now.receive(&info, data, len);
+}
+
+// A frame of the band that brings len bytes
+std::string frame(size_t len, uint8_t first = 7)
+{
+    uint8_t content[band::kMaxContent] = {first}, out[band::kMaxFrame];
+    return std::string(reinterpret_cast<char *>(out), band::encode_frame(9, 1, 1, content, len, out));
+}
+void comes_in(const uint8_t from[6], const uint8_t to[6], const std::string &f)
+{
+    comes_in(from, to, reinterpret_cast<const uint8_t *>(f.data()), static_cast<int>(f.size()));
+}
+
+}  // namespace
+
+TEST(radio_sends_one_at_a_time_and_in_order)
+{
+    static Outbox box;
+    box.clear();
+    CHECK(box.take(0) == nullptr);
+    const uint8_t one[2] = {1, 1}, two[3] = {2, 2, 2};
+    CHECK(box.add(kA, one, 2) && box.add(kB, two, 3) && box.add(kEverybody, one, 1));
+    CHECK_EQ(box.waiting(), 3);
+    const Outbox::Item *i = box.take(0);
+    CHECK(i && memcmp(i->to, kA, 6) == 0 && i->len == 2 && i->frame[1] == 1 && !i->to_all());
+    CHECK(box.take(0) == nullptr);  // that one is still in the air
+    CHECK_EQ(box.waiting(), 2);
+    box.done();
+    i = box.take(0);
+    CHECK(i && memcmp(i->to, kB, 6) == 0 && i->len == 3 && i->frame[2] == 2);
+    box.done();
+    i = box.take(0);
+    CHECK(i && i->to_all() && i->len == 1);
+    box.done();
+    box.done();  // nothing is in the air
+    CHECK(box.take(0) == nullptr && box.waiting() == 0);
+}
+
+TEST(radio_refuses_what_does_not_fit)
+{
+    static Outbox box;
+    box.clear();
+    static const uint8_t big[band::kMaxFrame + 1] = {};
+    CHECK(!box.add(kA, big, sizeof big));
+    CHECK(!box.add(kA, big, 0));
+    for (uint8_t n = 0; n < 3; n++) {  // so that the rounds start in the middle
+        box.add(kA, &n, 1);
+        box.take(0);
+        box.done();
+    }
+    for (int round = 0; round < 3; round++) {
+        for (uint8_t n = 0; n < Outbox::kRoom; n++) {
+            CHECK(box.add(kA, &n, 1));
+        }
+        const uint8_t more = 99;
+        CHECK(!box.add(kA, &more, 1));
+        for (int n = 0; n < Outbox::kRoom; n++) {
+            const Outbox::Item *i = box.take(0);
+            CHECK(i && i->frame[0] == n);
+            box.done();
+        }
+    }
+}
+
+TEST(radio_goes_on_when_nobody_says_how_it_went)
+{
+    static Outbox box;
+    box.clear();
+    const uint8_t x = 1;
+    box.add(kA, &x, 1);
+    box.add(kB, &x, 1);
+    CHECK(!box.overdue(0) && !box.about(kA));
+    box.take(1000);
+    CHECK(box.about(kA) && !box.about(kB));
+    CHECK(!box.overdue(1000 + Outbox::kOverdueUs - 1));
+    CHECK(box.overdue(1000 + Outbox::kOverdueUs));
+    box.done();
+    box.take(200000);
+    // The word about the first one comes after all, and is not about this one
+    CHECK(box.flying() && !box.about(kA) && box.about(kB));
+    CHECK(!box.overdue(200000));
+}
+
+TEST(radio_makes_room_for_a_new_peer)
+{
+    Peers peers;
+    uint8_t who[6] = {2, 0, 0, 0, 0, 0}, gone[6] = {};
+    bool full = true;
+    for (int i = 0; i < Peers::kRoom; i++) {
+        who[5] = static_cast<uint8_t>(i);
+        CHECK(!peers.use(who, gone, full) && !full);
+    }
+    who[5] = 0;
+    CHECK(peers.use(who, gone, full) && !full);  // just spoken to, so 1 is the oldest
+    who[5] = 100;
+    CHECK(!peers.use(who, gone, full) && full);
+    CHECK_EQ(gone[5], 1);
+    who[5] = 0;
+    CHECK(peers.use(who, gone, full));
+    who[5] = 1;
+    CHECK(!peers.use(who, gone, full) && full);
+    CHECK_EQ(gone[5], 2);
+    peers.forget(who);
+    CHECK(!peers.use(who, gone, full) && !full);
+}
+
+TEST(radio_tells_how_each_message_went)
+{
+    using namespace band_radio;
+    stop();
+    Event e;
+    const uint8_t x[3] = {1, 2, 3};
+    CHECK(!send(kA, x, 3));  // not started
+    CHECK(start(Role::Unit) && start(Role::Unit));
+    CHECK(send(kA, x, 3) && send(kEverybody, x, 1) == true && send(kB, x, 2));
+    CHECK(!next(e, 10));
+    CHECK(fake_now.sent.size() == 1 && fake_now.sent[0].to == text(kA) && fake_now.sent[0].data.size() == 3);
+    fake_now.told(kA, ESP_NOW_SEND_SUCCESS);
+    CHECK(next(e, 10) && e.kind == Event::Sent && e.arrived && memcmp(e.peer, kA, 6) == 0);
+    CHECK(!next(e, 10));
+    CHECK_EQ(fake_now.sent.size(), 2);
+    fake_now.told(kEverybody, ESP_NOW_SEND_SUCCESS);
+    CHECK(!next(e, 10));  // not told, nobody confirms what goes to all
+    CHECK_EQ(fake_now.sent.size(), 3);
+    fake_now.told(kB, ESP_NOW_SEND_FAIL);
+    CHECK(next(e, 10) && !e.arrived && memcmp(e.peer, kB, 6) == 0);
+    // The radio says nothing at all
+    CHECK(send(kA, x, 3) && send(kB, x, 3));
+    const int64_t from = esp_timer_get_time();
+    CHECK(next(e, 1000) == false || (e.kind == Event::Sent && !e.arrived));
+    while (esp_timer_get_time() - from < 300000) {
+        next(e, 10);
+    }
+    CHECK_EQ(figures().silent, 2);
+    // It does not take it
+    fake_now.refuses = true;
+    CHECK(send(kA, x, 3));
+    CHECK(next(e, 10) && e.kind == Event::Sent && !e.arrived && memcmp(e.peer, kA, 6) == 0);
+    fake_now.refuses = false;
+    // More partners than it has room for
+    for (uint8_t i = 0; i < 40; i++) {
+        const uint8_t who[6] = {2, 9, 9, 9, 9, i};
+        CHECK(send(who, x, 1));
+        next(e, 1);
+        fake_now.told(who, ESP_NOW_SEND_SUCCESS);
+        CHECK(next(e, 10) && e.arrived);
+    }
+    CHECK(fake_now.peers.size() <= 20);
+    stop();
+}
+
+TEST(radio_takes_what_comes_in)
+{
+    using namespace band_radio;
+    stop();
+    CHECK(start(Role::Main));
+    fake_tsf[WIFI_IF_AP] = 1234;
+    fake_tsf[WIFI_IF_STA] = 99;
+    CHECK_EQ(clock(), 1234);
+    Event e;
+    const uint32_t before = figures().received;
+    comes_in(kA, kB, frame(0));
+    comes_in(kA, kEverybody, frame(band::kMaxContent));
+    comes_in(kA, kB, frame(band::kMaxContent) + "x");
+    CHECK_EQ(figures().received - before, 2);
+    CHECK(next(e, 10) && e.kind == Event::Frame && !e.to_all && e.len == 12 && e.data[3] == 9 && e.rssi == -40);
+    CHECK(memcmp(e.peer, kA, 6) == 0);
+    CHECK(next(e, 10) && e.to_all && e.len == 250);
+    CHECK(!next(e, 10));
+    const uint32_t dropped = figures().dropped;
+    for (int i = 0; i < 100; i++) {
+        comes_in(kA, kB, frame(3));
+    }
+    CHECK(figures().dropped - dropped >= 50);  // counted, and nobody waited
+    stop();
+    CHECK_EQ(clock(), 0);
+}
+
+TEST(radio_leaves_what_others_say)
+{
+    using namespace band_radio;
+    stop();
+    CHECK(start(Role::Unit));
+    Event e;
+    const Figures before = figures();
+    std::string q = frame(3), b = q;
+    q[0] = 'q';
+    b[1] = 'b';
+    for (const std::string &other : {std::string(), std::string("Q"), std::string("QB"), std::string(200, 'x'),
+                                     frame(0).substr(0, 11), q, b}) {
+        for (int i = 0; i < 30; i++) {
+            comes_in(kA, kEverybody, other);
+        }
+    }
+    CHECK(!next(e, 0));
+    CHECK(figures().received == before.received && figures().dropped == before.dropped);
+    comes_in(kA, kB, frame(3));  // and they have not taken the room of this one
+    CHECK(next(e, 0) && e.kind == Event::Frame);
+    stop();
+}
+
+TEST(radio_hears_how_it_went_in_a_flood)
+{
+    using namespace band_radio;
+    stop();
+    CHECK(start(Role::Unit));
+    Event e;
+    const uint8_t x[3] = {1, 2, 3};
+    const uint32_t silent = figures().silent;
+    CHECK(send(kA, x, 3));
+    CHECK(!next(e, 1));
+    for (int i = 0; i < 100; i++) {
+        comes_in(kB, kA, frame(3));
+    }
+    fake_now.told(kA, ESP_NOW_SEND_SUCCESS);
+    int frames = 0;
+    while (next(e, 0) && e.kind == Event::Frame) {
+        frames++;
+    }
+    CHECK(e.kind == Event::Sent && e.arrived && frames >= 16);
+    CHECK_EQ(figures().silent, silent);
+    stop();
+}
+
+TEST(radio_wakes_its_owner)
+{
+    using namespace band_radio;
+    stop();
+    Event e;
+    wake();  // not on: nothing happens
+    CHECK(start(Role::Main));
+    const auto waits = [&] {  // how long next() took for nothing
+        const int64_t from = esp_timer_get_time();
+        CHECK(!next(e, 10));
+        return esp_timer_get_time() - from;
+    };
+    CHECK(waits() >= 10000);
+    wake();  // just before it waits
+    CHECK_EQ(waits(), 0);
+    CHECK(waits() >= 10000);
+    for (int i = 0; i < 100; i++) {  // many are one, and what comes in keeps its room
+        wake();
+    }
+    const uint32_t dropped = figures().dropped;
+    for (int i = 0; i < 18; i++) {
+        comes_in(kA, kB, frame(3));
+    }
+    CHECK_EQ(figures().dropped, dropped);
+    CHECK_EQ(waits(), 0);
+    for (int i = 0; i < 18; i++) {
+        CHECK(next(e, 10) && e.kind == Event::Frame);
+    }
+    CHECK(waits() >= 10000);
+    // Full: that one is left out, and the next one counts again
+    for (int i = 0; i < 100; i++) {
+        comes_in(kA, kB, frame(3));
+        fake_now.told(kA, ESP_NOW_SEND_SUCCESS);
+    }
+    wake();
+    while (next(e, 0)) {
+        CHECK(e.kind == Event::Frame);
+    }
+    CHECK(waits() >= 10000);
+    wake();
+    CHECK_EQ(waits(), 0);
+    // Not lost over a new start
+    wake();
+    stop();
+    CHECK(start(Role::Main));
+    CHECK(waits() >= 10000);
+    wake();
+    CHECK_EQ(waits(), 0);
+    stop();
+}

@@ -55,8 +55,9 @@ void start();
 // follows a PANIC: wherever that still fits, this does too.
 enum class Hurry : uint8_t { Key, CanWait, Must };
 
-// Notes and controllers. No reply, never waits for one. Safe from any task.
-void midi(uint8_t status, uint8_t data1, uint8_t data2, int64_t t0, Hurry hurry = Hurry::Key);
+// Notes and controllers. No reply, never waits for one. Safe from any task. False if the line was
+// too busy for it. CanWait never gives that, it waits for its turn instead.
+bool midi(uint8_t status, uint8_t data1, uint8_t data2, int64_t t0, Hurry hurry = Hurry::Key);
 void panic();
 
 // Sends one command and waits for its ACK. Tries three times, 200 ms each.

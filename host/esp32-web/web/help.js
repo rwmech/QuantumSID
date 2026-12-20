@@ -18,6 +18,9 @@
 // The settings of a sound go by their key in common/qsid_instrument.cpp. osc_ and step_ stand
 // for all three oscillators and all eight steps, and osc1_ is for the first one alone.
 const HELP = {
+  // Settings
+  'band': ['Solo or in a band', 'In a band a main board plays this instrument by radio. Everything here goes on working: your own keyboard, the tunes and this page, all at the same time. It is then on the network of the main board and not on your Wi-Fi. When the main board is away, it opens its own network again. On Solo a main board nearby can add it on its page, and this switch then moves by itself.'],
+
   // Near the top of Sounds
   'setups': ['What the keyboard plays', 'One sound uses all 3 voices of the chip. Split by key puts another sound on the low, the middle and the high keys. By MIDI channel gives each sound a channel of its own, for a sequencer or for pads. With three sounds each plays one note at a time.'],
   'save': ['Save, Save as and Duplicate', 'Save puts your changes into the sound that is loaded. A built-in sound cannot change, so Save asks for a name and makes one of your own. Save as and Duplicate always make a new one from what you hear now and leave the old one alone. Duplicate only suggests the name.'],

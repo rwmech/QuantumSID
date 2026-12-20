@@ -32,16 +32,17 @@ void random_text(test::Random &random, char (&out)[N]) {
 }
 
 // Encodes and reads it back. Every shorter length has to be refused, nothing may be
-// written outside, and encoding what was read has to give the same bytes again.
+// written outside, and encoding what was read has to give the same bytes again. The last
+// bytes may have come later: an older board sends the message without them.
 template <typename T>
-T there_and_back(T in) {
+T there_and_back(T in, size_t came_later = 0) {
   uint8_t buffer[kMaxContent + 64];
   memset(buffer, 0xA5, sizeof(buffer));
   const size_t len = encode(in, buffer + 32);
   CHECK(len <= kMaxContent);
   for (size_t i = 0; i < 32; i++) CHECK_EQ(buffer[i], 0xA5);
   for (size_t i = 32 + len; i < sizeof(buffer); i++) CHECK_EQ(buffer[i], 0xA5);
-  for (size_t shorter = 0; shorter < len; shorter++) {
+  for (size_t shorter = 0; shorter + came_later < len; shorter++) {
     Bytes part(buffer + 32, buffer + 32 + shorter);
     part.resize(kMaxContent + 64, 0);  // zeros behind it, which would pass as values
     T ignored = T();
@@ -50,7 +51,7 @@ T there_and_back(T in) {
   T longer = T();
   CHECK(decode(buffer + 32, len + 5, longer));  // a later version may add something
   T out;
-  memset(&out, 0xA5, sizeof(out));  // what is there before must not show
+  memset(static_cast<void *>(&out), 0xA5, sizeof(out));  // what is there before must not show
   CHECK(decode(buffer + 32, len, out));
   uint8_t again[kMaxContent] = {};
   CHECK_EQ(encode(out, again), len);
@@ -206,9 +207,9 @@ TEST(band_messages_there_and_back) {
     CHECK(memcmp(here2.ssid, here.ssid, sizeof(here.ssid)) == 0);
 
     Hello hello = {{1, 2, 3, 4, 5, random.byte()}, UNIT_SID, 8, {9, 8, random.byte()},
-                   16, 3, c, static_cast<uint16_t>(a), b, {}};
+                   16, 3, c, static_cast<uint16_t>(a), b, {}, random.byte()};
     random_text(random, hello.name);
-    const Hello hello2 = there_and_back(hello);
+    const Hello hello2 = there_and_back(hello, 1);
     CHECK(memcmp(hello2.id, hello.id, 6) == 0);
     CHECK_EQ(hello2.kind, UNIT_SID);
     CHECK_EQ(hello2.place, 8);
@@ -218,13 +219,24 @@ TEST(band_messages_there_and_back) {
     CHECK_EQ(hello2.sounds, c);
     CHECK_EQ(hello2.abilities, hello.abilities);
     CHECK_EQ(hello2.ip, b);
+    CHECK_EQ(hello2.flags, hello.flags);
     CHECK(memcmp(hello2.name, hello.name, sizeof(hello.name)) == 0);
 
-    const Welcome welcome = there_and_back(Welcome{3, clock, tempo, in_bar});
+    const Welcome welcome = there_and_back(Welcome{3, clock, tempo, in_bar, random.byte()}, 1);
     CHECK_EQ(welcome.place, 3);
     CHECK_EQ(welcome.clock, clock);
     CHECK_EQ(welcome.tempo, tempo);
     CHECK_EQ(welcome.beats_in_bar, in_bar);
+
+    const Call call = there_and_back(Call{"QuantumBand-12AF"});
+    CHECK(strcmp(call.ssid, "QuantumBand-12AF") == 0);
+    const Invite invite = {{2, 1, 2, 3, random.byte(), random.byte()},
+                           static_cast<uint8_t>(1 + random.below(14)), random.byte(), "QuantumBand-0000"};
+    const Invite invite2 = there_and_back(invite);
+    CHECK(memcmp(invite2.main, invite.main, 6) == 0);
+    CHECK_EQ(invite2.channel, invite.channel);
+    CHECK_EQ(invite2.flags, invite.flags);
+    CHECK(strcmp(invite2.ssid, invite.ssid) == 0);
 
     const Beat beat2 = there_and_back(Beat{round % 2 == 0, clock, b, tempo, in_bar});
     CHECK_EQ(beat2.running, round % 2 == 0);
@@ -371,12 +383,31 @@ TEST(band_fixed_numbers) {
   CHECK_EQ(SET_VOICE1, 3);
   CHECK_EQ(SET_VOICE3, 5);
   CHECK_EQ(SET_OWN, 16);
+  CHECK_EQ(MSG_CALL, 6);
+  CHECK_EQ(MSG_INVITE, 7);
+  CHECK_EQ(BYE_ELSEWHERE, 3);
   CHECK(is_main_hotspot("QuantumBand-12AF"));
   CHECK(!is_main_hotspot("QuantumBand-12af"));
   CHECK(!is_main_hotspot("QuantumBand-12A"));
   CHECK(!is_main_hotspot("QuantumBand-12AF0"));
   CHECK(!is_main_hotspot("QuantumSID-12AF"));
   CHECK(!is_main_hotspot(""));
+}
+
+TEST(band_flags_of_an_older_board) {
+  // It sends HELLO and WELCOME without the last byte, and that counts as nothing said
+  uint8_t content[kMaxContent];
+  Hello hello = {};
+  hello.flags = HELLO_FREE;
+  size_t len = encode(hello, content);
+  CHECK(decode(content, len, hello) && hello.flags == HELLO_FREE);
+  CHECK(decode(content, len - 1, hello) && hello.flags == 0);
+  CHECK(!decode(content, len - 2, hello));
+  Welcome welcome = {1, 0, 12000, 4, JOIN_FOR_NOW};
+  len = encode(welcome, content);
+  CHECK(decode(content, len, welcome) && welcome.flags == JOIN_FOR_NOW);
+  CHECK(decode(content, len - 1, welcome) && welcome.flags == 0);
+  CHECK(!decode(content, len - 2, welcome));
 }
 
 TEST(band_values_refused) {
@@ -392,6 +423,19 @@ TEST(band_values_refused) {
   CHECK(!accepted(Welcome{9, 0, 12000, 4}));
   CHECK(!accepted(Welcome{1, 0, 0, 4}));
   CHECK(!accepted(Tune{TUNE_RESUME + 1, 0, 0, 0}));
+  CHECK(!accepted(Call{"Somebody else"}));
+  CHECK(!accepted(Call{""}));
+  const Invite good = {{2, 0, 0, 0, 0, 1}, 6, 0, "QuantumBand-12AF"};
+  CHECK(accepted(good));
+  for (int wrong = 0; wrong < 5; wrong++) {
+    Invite invite = good;
+    if (wrong == 0) invite.channel = 0;
+    if (wrong == 1) invite.channel = 15;
+    if (wrong == 2) memset(invite.main, 0, 6);
+    if (wrong == 3) memset(invite.main, 0xFF, 6);  // everybody
+    if (wrong == 4) invite.ssid[0] = 'q';
+    CHECK(!accepted(invite));
+  }
 
   Midi midi = {};
   midi.count = 1;
@@ -438,7 +482,7 @@ TEST(band_values_refused) {
 TEST(band_fuzz) {
   // Whatever comes in, what decode() lets through is inside its limits.
   test::Random random(99);
-  unsigned through = 0;
+  unsigned through = 0, invites = 0;
   for (int round = 0; round < 200000; round++) {
     const size_t len = random.below(kMaxContent + 1);
     const bool small = random.below(2) == 0;
@@ -474,6 +518,13 @@ TEST(band_fuzz) {
       through++;
       for (int i = 0; i < values.count; i++) CHECK(values.at[i].value <= kFullValue);
     }
+    Invite invite;
+    if (len >= 25) memcpy(&exact[8], "QuantumBand-12AF", 17);
+    if (decode(p, len, invite)) {
+      invites++;
+      CHECK(invite.channel >= 1 && invite.channel <= 14);
+      CHECK(memchr(invite.ssid, 0, kSsidSize) != nullptr && is_main_hotspot(invite.ssid));
+    }
     Beat b;
     if (decode(p, len, b)) {
       through++;
@@ -497,6 +548,7 @@ TEST(band_fuzz) {
     CHECK(decode_frame(p, len, frame) != Bad::Nothing);
   }
   CHECK(through > 1000);
+  CHECK(invites > 1000);
 }
 
 TEST(band_sequence) {
@@ -569,6 +621,7 @@ TEST(band_keys_in_order) {
   CHECK(!sender.due(52999));
   CHECK(sender.due(53000));  // the key is down, so the list goes out again
   press(sender, 0x83, 60, 0, 54000);
+  press(sender, 0xE3, 0, 64, 54000);  // the wheel goes back by itself
   sender.make(54000, midi);
   sender.sent(true);
   receiver.message(midi, 54000, played);
@@ -667,6 +720,55 @@ TEST(band_keys_silence) {
   CHECK_EQ(played.gones, 1);
 }
 
+TEST(band_keys_wheel_is_held) {
+  // A pitch wheel off its middle is held by somebody, also without a key: it is said again and
+  // again, and a main board that is gone does not leave it there
+  KeySender sender;
+  KeyReceiver receiver;
+  Played played;
+  Midi midi;
+  press(sender, 0xE3, 0, 90, 0);
+  int said = 0;
+  for (int64_t now = 0; now < 2000000; now += 10000) {
+    if (sender.due(now)) {
+      sender.make(now, midi);
+      sender.sent(true);
+      receiver.message(midi, now, played);
+      said++;
+    }
+    receiver.tick(now, played);
+  }
+  CHECK(said >= 39 && said <= 41);
+  CHECK(sender.holding() && receiver.holding());
+  CHECK_EQ(played.rests, 0);
+  receiver.tick(2400000, played);
+  CHECK_EQ(played.rests, 1);
+  CHECK(!receiver.holding());
+  // In the middle again: nothing more to say. The other channel counts by itself
+  press(sender, 0xE4, 1, 64, 2500000);
+  press(sender, 0xE3, 0, 64, 2500000);
+  sender.make(2500000, midi);
+  sender.sent(true);
+  receiver.message(midi, 2500000, played);
+  CHECK(sender.holding() && receiver.holding());
+  press(sender, 0xE4, 0, 64, 2510000);
+  sender.make(2510000, midi);
+  sender.sent(true);
+  receiver.message(midi, 2510000, played);
+  CHECK(!sender.holding() && !receiver.holding());
+  CHECK(!sender.due(10000000));
+  // Both forget it with the rest
+  press(sender, 0xE0, 0, 0, 11000000);
+  sender.make(11000000, midi);
+  sender.sent(true);
+  receiver.message(midi, 11000000, played);
+  sender.let_go();
+  sender.make(11010000, midi);
+  sender.sent(true);
+  receiver.message(midi, 11010000, played);
+  CHECK(!sender.holding() && !receiver.holding());
+}
+
 TEST(band_keys_let_go) {
   // Another unit gets the keyboard. That message may get lost a few times.
   KeySender sender;
@@ -726,6 +828,54 @@ TEST(band_keys_failed_message) {
   sender.make(200000, midi);
   CHECK_EQ(midi.count, 0);
   CHECK(midi.key(70));
+}
+
+TEST(band_keys_unsure_message) {
+  // It did arrive and only the confirmation got lost, or it did not: the sender cannot tell.
+  // A key that is held sounds in both cases, and one that is up is silent.
+  for (int arrives = 0; arrives < 2; arrives++) {
+    KeySender sender;
+    KeyReceiver receiver;
+    Played played;
+    Midi midi;
+    const auto send = [&](int64_t now, bool gets_there, bool confirmed) {
+      sender.make(now, midi);
+      if (gets_there) receiver.message(midi, now, played);
+      sender.sent(confirmed);
+    };
+    press(sender, 0x90, 60, 100, 0);
+    press(sender, 0x90, 62, 100, 0);
+    press(sender, 0x91, 64, 100, 0);
+    press(sender, 0x91, 65, 100, 0);
+    send(0, true, true);
+    press(sender, 0x80, 60, 0, 1000);
+    press(sender, 0x90, 60, 100, 2000);  // down again
+    press(sender, 0x80, 62, 0, 2000);
+    press(sender, 0x90, 62, 100, 2100);
+    press(sender, 0x80, 62, 0, 2200);  // up in the end
+    press(sender, 0x81, 64, 0, 2300);
+    press(sender, 0x90, 64, 100, 2400);  // the same key, on another channel
+    press(sender, 0x81, 65, 0, 2500);
+    press(sender, 0x91, 65, 100, 2600);
+    press(sender, 0x81, 65, 0, 2700);  // up in the end, and down on another channel
+    press(sender, 0x90, 65, 100, 2800);
+    send(3000, arrives == 1, false);
+    send(9000, true, true);
+    CHECK(played.sounds[0][60]);
+    CHECK(!played.sounds[0][62]);
+    CHECK(!played.sounds[1][64]);
+    CHECK(!played.sounds[1][65]);
+    // The new press came after that message was made, so it still goes out, behind the release
+    press(sender, 0x80, 60, 0, 20000);
+    sender.make(20000, midi);
+    if (arrives) receiver.message(midi, 20000, played);
+    press(sender, 0x90, 60, 100, 21000);
+    sender.sent(false);
+    const size_t before = played.all.size();
+    send(30000, true, true);
+    CHECK_EQ(played.all.size() - before, 2);
+    CHECK(played.sounds[0][60]);
+  }
 }
 
 TEST(band_keys_over_a_bad_radio) {

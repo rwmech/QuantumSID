@@ -1,0 +1,16 @@
+# sdkconfig.defaults
+# Description: what the main board needs on top of ../sdkconfig.defaults, with the reason for each
+# Status: complete, not yet run on hardware
+# Required: ESP-IDF 5.4.0, read by the CMakeLists.txt of the project for the main board only
+# Copyright (C) 2026 Robert Mech
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Its own name on the home network
+CONFIG_LWIP_LOCAL_HOSTNAME="quantumband"
+
+# Addresses for everybody on the hotspot, which takes 15 devices. The default hands out 8
+CONFIG_LWIP_DHCPS_MAX_STATION_NUM=15
+
+# Keys for encrypted radio messages, which the band does not use. They take hardware
+# keys from the devices on the hotspot, and the default is 7
+CONFIG_ESP_WIFI_ESPNOW_MAX_ENCRYPT_NUM=0

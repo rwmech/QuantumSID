@@ -1,0 +1,48 @@
+/*
+ * stage.h
+ * Description: runs the band on the main board: the radio, the keyboard, the light and what is stored
+ * Status: complete for live playing, not yet run on hardware
+ * Required: band_json.h, main/band_radio.h, main/midi.h, main/usb_midi.h, ESP-IDF 5.4
+ *
+ * A key comes in on the task of the USB keyboard, goes through the Conductor there, and the task
+ * of the radio, which is next in line on the same core, sends it. The page and the Wi-Fi run on
+ * the other core.
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#pragma once
+
+#include <stdint.h>
+
+#include "cJSON.h"
+
+class Json;
+
+namespace stage {
+
+// Before the keyboard and after wifi::start(). Also does what midi.h asks for: input(),
+// release(), stalled() and drain()
+void start();
+void tick();          // housekeeping task, a few times a second
+void save_at_once();  // before a restart
+bool in_use();        // a unit is here, so the radio may not leave its channel by itself
+bool playing();       // one of them plays, so it may not even if somebody asks for it
+
+// For the web server, which is one task
+void state_json(Json &j);    // "band", "clock" and "midi"
+void knobs_json(Json &j);
+void targets_json(Json &j);
+bool unit_json(Json &j, int place);  // false if that unit has told nothing
+// The address of that unit on our hotspot, 0 if it has none. id: as in state_json()
+uint32_t address_of(int place, const char *id);
+void radio_json(Json &j);    // "bad" and "units"
+int slowest_key_us();        // from the keyboard to the radio, 0 before the first one
+uint8_t take_notes();        // a bit for each place that has started a note since
+
+// Null, or what is wrong in words. page: who asks, 1 and up, or band_json::kNobody
+const char *change_band(const cJSON *body);
+const char *change_clock(const cJSON *body);
+const char *change_knobs(const cJSON *body, int page);
+
+}  // namespace stage

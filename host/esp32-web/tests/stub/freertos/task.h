@@ -47,6 +47,7 @@ extern int64_t fake_time;  // us
 struct TaskStatus_t {
     uint32_t ulRunTimeCounter;
 };
+inline uint32_t uxTaskGetStackHighWaterMark(TaskHandle_t) { return 4321; }
 enum eTaskState { eReady };
 inline void vTaskGetInfo(TaskHandle_t, TaskStatus_t *s, int, eTaskState) { s->ulRunTimeCounter = static_cast<uint32_t>(fake_time); }
 inline void vTaskDelay(uint32_t ms) { fake_time += ms * 1000LL; }

@@ -15,16 +15,21 @@
 #include <string>
 #include <vector>
 
+#include "../main_board/conductor.h"
 #include "app.h"
+#include "band_unit.h"
 #include "cJSON.h"
 #include "demo.h"
 #include "esp_idf.h"
 #include "esp_timer.h"
 #include "freertos/task.h"
+#include "kept_room.h"
 #include "lengths.h"
 #include "library.h"
 #include "link.h"
 #include "midi.h"
+#include "mutes.h"
+#include "offers.h"
 #include "player.h"
 #include "profile.h"
 #include "profiles.h"
@@ -77,6 +82,8 @@ struct {
     std::set<int> down;  // notes that have begun and not ended
     int64_t fades_until;  // a sound off takes the module up to 80 ms
 } g_module[qsid::kPartCount];
+std::vector<player::Cmd> g_player;   // what was sent to it
+std::vector<std::string> g_configs;  // the module's settings as they came
 std::map<int, std::string> g_slot;  // what was written to its instrument slots
 bool g_module_there = true;
 int g_refuse = 0;        // so many commands from now get no answer
@@ -125,12 +132,14 @@ int fake_closedir(FakeDir *d)
 
 int fake_unlink(const char *path)
 {
+    fake_touch(path, 'w');
     file_changes();
     return fake_files.erase(path) ? 0 : -1;
 }
 
 int fake_rename(const char *from, const char *to)
 {
+    fake_touch(from, 'w');
     file_changes();
     const auto f = fake_files.find(from);
     if (f == fake_files.end()) {
@@ -150,6 +159,7 @@ size_t fake_strlcpy(char *to, const char *from, size_t size)
 
 bool write_file_atomic(const char *path, const void *data, size_t len)
 {
+    fake_touch(path, 'w');
     file_changes();
     if (!g_disk_full) {
         fake_files[path] = std::string(static_cast<const char *>(data), len);
@@ -159,6 +169,7 @@ bool write_file_atomic(const char *path, const void *data, size_t len)
 
 bool read_file(const char *path, std::string &out, size_t max)
 {
+    fake_touch(path, 'r');
     const auto f = fake_files.find(path);
     out = f == fake_files.end() ? "" : f->second;
     return f != fake_files.end() && out.size() <= max;
@@ -198,7 +209,11 @@ Info info() { return g_usb; }
 }  // namespace usb_midi
 
 namespace player {
-bool send(Cmd, uint32_t, uint16_t) { return true; }
+bool send(Cmd cmd, uint32_t, uint16_t)
+{
+    g_player.push_back(cmd);
+    return true;
+}
 void chosen(uint32_t &id, uint16_t &song)
 {
     id = g_chosen;
@@ -210,6 +225,9 @@ namespace settings {
 int get(Set id) { return g_setting[static_cast<int>(id)]; }
 bool set(Set id, int value)
 {
+    if (id == Set::Transpose && (value < -36 || value > 36)) {
+        return false;
+    }
     g_setting[static_cast<int>(id)] = value;
     return true;
 }
@@ -235,10 +253,13 @@ void panic()
     g_volume = 127;  // silent, so this is not heard yet
 }
 
-int command(uint8_t type, const void *payload, size_t)
+int command(uint8_t type, const void *payload, size_t len)
 {
     const uint8_t *p = static_cast<const uint8_t *>(payload);
     g_commands++;
+    if (type == qsid::CMD_CONFIG) {
+        g_configs.emplace_back(static_cast<const char *>(payload), len);
+    }
     if (g_tune_at_command && --g_tune_at_command == 0) {
         sound::stop_demo();  // as player.cpp does before it starts one
         g_tune = true;
@@ -258,10 +279,10 @@ int command(uint8_t type, const void *payload, size_t)
     return kOk;
 }
 
-void midi(uint8_t status, uint8_t d1, uint8_t d2, int64_t, Hurry)
+bool midi(uint8_t status, uint8_t d1, uint8_t d2, int64_t, Hurry)
 {
     if (!g_module_there) {
-        return;
+        return true;
     }
     const bool rings = std::any_of(std::begin(g_module), std::end(g_module), [](const decltype(g_module[0]) &m) { return m.ringing; });
     const bool fades = std::any_of(std::begin(g_module), std::end(g_module),
@@ -307,6 +328,7 @@ void midi(uint8_t status, uint8_t d1, uint8_t d2, int64_t, Hurry)
             }
         }
     }
+    return true;
 }
 }  // namespace modlink
 
@@ -1826,6 +1848,11 @@ void no_tunes()
     }
     g_chosen = g_chosen_song = 0;
     g_disk_full = fake_no_memory = false;
+    fake_used = 0;
+    if (fake_reset != ESP_RST_POWERON) {
+        fake_reset = ESP_RST_POWERON;
+        lengths::start();
+    }
     const lengths::Hold hold;
     library::stop();
     CHECK(storage::erase());
@@ -1839,6 +1866,67 @@ void start_again()
     const lengths::Hold hold;
     library::stop();
     library::start();
+}
+
+// The same after a crash, or whatever else it was. What was in work has left its mark, but is
+// gone from memory, and so is what was worked out and not stored.
+void crash(esp_reset_reason_t why = ESP_RST_PANIC)
+{
+    const auto access = std::move(fake_access);
+    fake_access = nullptr;
+    fake_reset = why;
+    lengths::start();
+    {
+        const auto files = fake_files;
+        const lengths::Hold hold;  // this is what empties the memory here. It also stores something
+        fake_files = files;
+        library::stop();
+        library::start();
+    }
+    fake_access = access;
+}
+
+// A board that crashes whenever it does this with a file, until it comes to rest. Returns how
+// often it had to start again.
+struct Crash {};
+int crashes_at(std::function<bool(const std::string &, char)> bad)
+{
+    fake_access = [bad](const std::string &path, char how) {
+        if (bad(path, how)) {
+            throw Crash();
+        }
+    };
+    int crashes = 0;
+    for (bool rests = false; !rests && crashes < 10;) {
+        try {
+            rests = work();
+        } catch (const Crash &) {
+            crashes++;
+            crash();
+        }
+    }
+    fake_access = nullptr;
+    fake_tick = 0;
+    return crashes;
+}
+
+bool off() { return scan_stats().find("\"off\":true") != std::string::npos; }
+
+// A slow board, so that the time for a song is up before the tune is
+void work_slowly(int until_done)
+{
+    for (int turns = 0; stat_of("done") < until_done && turns < 2000000; turns++) {
+        fake_tick = 20000;
+        fake_time += lengths::turn() * 1000;
+    }
+    fake_tick = 0;
+}
+
+std::string songs_of(uint32_t id)
+{
+    Json j;
+    CHECK(lengths::songs_json(j, id));
+    return j.take();
 }
 
 bool near(const Length &l, int steps, Length::How how = Length::How::Known)
@@ -1943,6 +2031,24 @@ TEST(the_scan_waits_for_keys_and_demos)
     waits("a demo plays");
     sound::stop_demo();
     pass(1000);
+    goes_on();
+    // The same for who plays from the main board of a band
+    midi::shared(true);
+    fake_time += 5000000;
+    midi::input(midi::kBand, down, 3, fake_time);
+    fake_time += 5000000;
+    waits("a key that came by radio is held");
+    const uint8_t pedal[3] = {0xb0, 64, 127};
+    midi::input(midi::kBand, pedal, 3, fake_time);
+    midi::input(midi::kBand, up, 3, fake_time);
+    fake_time += 5000000;
+    waits("only the pedal of that keyboard holds the note");
+    midi::band_quiet();
+    goes_on();
+    midi::shared(false);
+    fake_time += 2000000;
+    lengths::stand_back();
+    waits("a tune waits for its time, or starts");
     goes_on();
 }
 
@@ -2159,6 +2265,464 @@ TEST(a_file_that_cannot_be_read_does_not_stop_the_others)
     CHECK(lengths::of(shrunk, 1).how != Length::How::Wait);
 }
 
+TEST(a_song_that_crashes_the_board_is_left_out)
+{
+    for (const auto why : {ESP_RST_PANIC, ESP_RST_INT_WDT, ESP_RST_TASK_WDT, ESP_RST_WDT, ESP_RST_CPU_LOCKUP}) {
+        no_tunes();
+        const uint32_t id = upload(looping(12, 3)), other = upload(looping(20));
+        work(3);
+        CHECK_EQ(stat_of("id"), id);
+        const int song = stat_of("song");
+        CHECK_EQ(song, 1);
+        crash(why);
+        CHECK_EQ(stat_of("crashedId"), id);
+        CHECK_EQ(stat_of("crashedSong"), 1);
+        CHECK_EQ(stat_of("crashes"), 1);
+        CHECK(work());
+        CHECK(lengths::of(id, 1).how == Length::How::None);
+        CHECK(near(lengths::of(id, 2), 12) && near(lengths::of(id, 3), 12));
+        CHECK(near(lengths::of(other, 1), 20));
+        // Also after the next start, and without another try
+        const int done = stat_of("done");
+        crash(ESP_RST_SW);
+        CHECK_EQ(stat_of("crashes"), 0);
+        CHECK(work());
+        CHECK(lengths::of(id, 1).how == Length::How::None);
+        CHECK_EQ(stat_of("done"), done);
+    }
+}
+
+// The files of a tune are read and written for its length. Whatever of that crashes the board, it
+// does so once, and the other tunes get their turn.
+TEST(a_crash_at_the_files_of_a_tune_does_not_repeat_itself)
+{
+    for (int i = 0; i < 4; i++) {
+        no_tunes();
+        const uint32_t id = upload(looping(12, 3), "Bad"), other = upload(looping(20));
+        start_again();
+        const std::string path = i == 0 ? "-Bad" : beside(id, i == 3 ? 't' : 'f');
+        const int crashes = crashes_at([&](const std::string &p, char how) {
+            return p.find(path) != std::string::npos && how == (i == 2 ? 'w' : 'r');
+        });
+        if (!CHECK_EQ(crashes, 1)) {
+            printf("    file %d\n", i);
+        }
+        CHECK_EQ(stat_of("crashedId"), id);
+        CHECK_EQ(stat_of("crashedSong"), 0);
+        CHECK(!off());
+        CHECK(lengths::of(id, 1).how == Length::How::None);
+        CHECK(near(lengths::of(other, 1), 20));
+        // It was the board and not the tune, so a normal start gives it another chance
+        crash(ESP_RST_SW);
+        CHECK(work());
+        CHECK(near(lengths::of(id, 3), 12));
+    }
+    // All of them crash it. Two are enough, then it touches none
+    for (const char how : {'r', 'w'}) {
+        no_tunes();
+        for (int i = 0; i < 4; i++) {
+            upload(looping(12 + i));
+        }
+        CHECK_EQ(crashes_at([&](const std::string &, char h) { return h == how; }), 2);
+        CHECK(off());
+    }
+    // So are two songs, and then only the files of the second one, to note that in them
+    no_tunes();
+    for (int i = 0; i < 4; i++) {
+        upload(looping(12 + i));
+    }
+    for (int i = 0; i < 2; i++) {
+        work(6);
+        crash();
+    }
+    CHECK(off());
+    CHECK_EQ(crashes_at([](const std::string &, char) { return true; }), 1);
+    CHECK(off());
+}
+
+TEST(a_result_is_marked_until_it_is_stored)
+{
+    no_tunes();
+    const uint32_t id = upload(looping(12));
+    for (const int done = stat_of("done"); stat_of("done") == done;) {
+        work(1);
+    }
+    CHECK_EQ(fake_files.count(beside(id, 'f')), 0);
+    crash();
+    CHECK_EQ(stat_of("crashes"), 1);
+    CHECK_EQ(stat_of("crashedId"), id);
+    // Once it is stored a crash is none of its business
+    crash(ESP_RST_SW);
+    CHECK(work());
+    CHECK_EQ(fake_files.count(beside(id, 'f')), 1);
+    crash();
+    CHECK_EQ(stat_of("crashes"), 0);
+    CHECK(near(lengths::of(id, 1), 12));
+}
+
+TEST(a_crash_while_a_key_is_held_is_not_the_songs_fault)
+{
+    no_tunes();
+    const uint32_t id = upload(looping(12));
+    const uint8_t down[3] = {0x90, 60, 100}, up[3] = {0x80, 60, 0};
+    work(3);
+    midi::input(1, down, 3, fake_time);
+    work(100);
+    CHECK(scan_stats().find("\"paused\":true") != std::string::npos);
+    midi::input(1, up, 3, fake_time);
+    crash();
+    CHECK_EQ(stat_of("crashes"), 0);
+    for (int by_radio = 0; by_radio < 2; by_radio++) {  // a key from there, and a tune it starts
+        fake_time += 5000000;
+        work(3);
+        CHECK_EQ(stat_of("id"), id);
+        if (by_radio) {
+            lengths::stand_back();
+        } else {
+            midi::input(midi::kBand, down, 3, fake_time);
+        }
+        work(40);  // 0.8 s
+        crash();
+        midi::input(midi::kBand, up, 3, fake_time);
+        CHECK_EQ(stat_of("crashes"), 0);
+    }
+    fake_time += 5000000;
+    work(3);
+    CHECK_EQ(stat_of("id"), id);
+    midi::input(1, down, 3, fake_time);
+    work(100);
+    midi::input(1, up, 3, fake_time);
+    fake_time += 5000000;
+    work(1);  // it goes on, so now it is the song again
+    crash();
+    CHECK_EQ(stat_of("crashes"), 1);
+    CHECK_EQ(stat_of("crashedSong"), 1);
+    CHECK(work());
+    CHECK(lengths::of(id, 1).how == Length::How::None);
+}
+
+TEST(another_try_for_a_song_that_crashed_the_board)
+{
+    no_tunes();
+    const uint32_t id = upload(looping(12, 3));
+    work(3);
+    crash();
+    CHECK(work());
+    CHECK(songs_of(id).find("[[\"none\",0,\"crash\",0],[\"known\"") != std::string::npos);
+    CHECK(lengths::type(id, 1, 60) == nullptr);
+    CHECK(lengths::type(id, 1, 0) == nullptr);
+    CHECK(lengths::of(id, 1).how == Length::How::Wait);
+    work(3);
+    crash();  // the same again, and it is left out again
+    CHECK(off());
+    work();
+    crash(ESP_RST_SW);
+    CHECK(work());
+    CHECK(songs_of(id).find("[[\"none\",0,\"crash\",0],[\"known\"") != std::string::npos);
+    CHECK(lengths::type(id, 1, 0) == nullptr);
+    CHECK(work());
+    CHECK(near(lengths::of(id, 1), 12));
+}
+
+TEST(a_normal_start_leaves_nothing_out)
+{
+    for (const auto why : {ESP_RST_POWERON, ESP_RST_SW, ESP_RST_BROWNOUT}) {
+        no_tunes();
+        const uint32_t id = upload(looping(12));
+        work(3);
+        CHECK_EQ(stat_of("id"), id);
+        crash(why);
+        CHECK_EQ(stat_of("crashedId"), 0);
+        CHECK(work());
+        CHECK(near(lengths::of(id, 1), 12));
+    }
+    // Nor does a crash while nothing was in work
+    const uint32_t id = upload(looping(12));
+    CHECK(work());
+    crash();
+    crash();
+    CHECK_EQ(stat_of("crashes"), 0);
+    CHECK(near(lengths::of(id, 1), 12));
+    upload(looping(13));
+    work(3);
+    { const lengths::Hold hold; }  // put away
+    crash();
+    CHECK_EQ(stat_of("crashes"), 0);
+}
+
+TEST(two_crashes_stop_it_until_a_normal_start)
+{
+    no_tunes();
+    const uint32_t known = upload(looping(12, 2));
+    CHECK(work());
+    const uint32_t half = upload(looping(12, 3));
+    for (const int from = stat_of("done"); stat_of("done") < from + 2;) {
+        work(1);
+    }
+    const uint32_t a = upload(looping(13)), b = upload(looping(14)), c = upload(looping(15));
+    CHECK(lengths::type(known, 2, 99) == nullptr);
+    work(3);
+    crash();
+    work(6);
+    CHECK_EQ(stat_of("id"), b);
+    crash();
+    CHECK(off());
+    CHECK(lengths::of(c, 1).how == Length::How::None);  // asked for before the scan has had a turn
+    const int done = stat_of("done");
+    CHECK(work());
+    CHECK_EQ(stat_of("done"), done);
+    CHECK_EQ(stat_of("waiting"), 0);
+    CHECK_EQ(fake_blocks, 0);
+    for (const uint32_t id : {a, b, c, upload(looping(16))}) {
+        work();
+        CHECK(lengths::of(id, 1).how == Length::How::None);  // and not "working out the length"
+        CHECK(songs_of(id).find("wait") == std::string::npos);
+        library::Tune t;
+        CHECK(library::get(id, t) && t.length.how == Length::How::None);
+    }
+    CHECK(near(lengths::of(known, 1), 12));  // what is known stays
+    CHECK(near(lengths::of(half, 2), 12));
+    CHECK(lengths::of(half, 3).how == Length::How::None);
+    CHECK(lengths::of(known, 2).how == Length::How::Typed);
+    CHECK(lengths::type(c, 1, 50) == nullptr);
+    CHECK(lengths::of(c, 1).how == Length::How::Typed);
+    CHECK(lengths::type(c, 1, 0) == nullptr);
+    CHECK(lengths::of(c, 1).how == Length::How::None);
+    crash();  // of something else. It does not start again because of that
+    CHECK(work());
+    CHECK_EQ(stat_of("done"), done);
+    crash(ESP_RST_SW);
+    CHECK(work());
+    CHECK(near(lengths::of(c, 1), 15));
+    CHECK(lengths::of(a, 1).how == Length::How::None);
+    CHECK(lengths::of(b, 1).how == Length::How::None);
+}
+
+TEST(lengths_leave_room_for_the_rest)
+{
+    no_tunes();
+    const uint32_t id = upload(looping(12));
+    fake_used = 12000000 - 32768 - 10;
+    CHECK(work());
+    CHECK(near(lengths::of(id, 1), 12));  // until the board restarts
+    CHECK_EQ(fake_files.count(beside(id, 'f')), 1);  // the old count says there is room
+    storage::count_after_change(1);
+    const uint32_t next = upload(looping(13, 2));
+    storage::written(12000000);  // now it counts again
+    CHECK(work());
+    CHECK_EQ(fake_files.count(beside(next, 'f')), 0);
+    CHECK(lengths::type(next, 1, 60) != nullptr);
+    CHECK_EQ(fake_files.count(beside(next, 't')), 0);
+    CHECK(lengths::of(next, 1).how != Length::How::Typed);
+    // Given up, so the dialog does not promise anything
+    CHECK(songs_of(next).find("wait") == std::string::npos);
+    // It may only have been the estimate
+    fake_used = 1000;
+    storage::written(12000000);
+    storage::drop("/fs/i/1000");
+    CHECK(lengths::type(next, 1, 60) == nullptr);
+    CHECK_EQ(fake_files.count(beside(next, 't')), 1);
+}
+
+TEST(the_space_is_counted_now_and_then)
+{
+    no_tunes();
+    uint32_t last = 0;
+    for (int i = 0; i < 40; i++) {
+        last = upload(looping(12));
+    }
+    const uint32_t before = lengths::files_serial();
+    size_t total = 0, used = 0, more = 0;
+    storage::usage(&total, &used);
+    CHECK(work());
+    storage::usage(&total, &more);
+    CHECK(more > used);
+    CHECK_EQ(lengths::files_serial() - before, 3);  // after 16, after 32 and at the end
+    CHECK(work());
+    CHECK_EQ(lengths::files_serial() - before, 3);
+    CHECK(lengths::type(last, 1, 60) == nullptr);
+    CHECK(work());
+    CHECK_EQ(lengths::files_serial() - before, 4);
+    CHECK_EQ(stat_of("stackFree"), 4321);
+}
+
+TEST(another_try_for_a_song_that_ran_out_of_time)
+{
+    no_tunes();
+    const uint32_t id = upload(endless(40)), other = upload(looping(12));
+    const int done = stat_of("done");
+    work_slowly(done + 16);  // 15 songs of 60 s use up what the file has
+    CHECK(lengths::of(id, 1).how == Length::How::None);
+    CHECK(songs_of(id).find("[\"none\",0,\"late\",0]") != std::string::npos);
+    CHECK(work());
+    // Only on request
+    start_again();
+    CHECK(work());
+    CHECK_EQ(stat_of("done"), done + 16);
+    CHECK(near(lengths::of(other, 1), 12));
+    CHECK(lengths::type(id, 3, 60) == nullptr);
+    CHECK(lengths::type(id, 2, 0) == nullptr);
+    CHECK(lengths::of(id, 2).how == Length::How::Wait);
+    start_again();  // it is remembered
+    CHECK(lengths::of(id, 2).how == Length::How::Wait);
+    CHECK(lengths::type(id, 3, 0) == nullptr);  // the same when a typed one is cleared
+    const int64_t from = fake_time;
+    work_slowly(done + 17);
+    CHECK(finishes(std::to_string(id) + "/2 ", 0));
+    CHECK_NEAR((fake_time - from) / 1e6, 300, 10);
+    CHECK(lengths::of(id, 2).how == Length::How::None);  // and no longer than that
+    CHECK(work());
+    CHECK_EQ(stat_of("done"), done + 18);
+    CHECK(lengths::of(id, 40).how == Length::How::None);
+}
+
+TEST(every_request_gets_its_try)
+{
+    no_tunes();
+    const uint32_t id = upload(endless(20));
+    const int done = stat_of("done");
+    work_slowly(done + 15);
+    CHECK(work());
+    for (const int song : {7, 8, 2}) {
+        CHECK(lengths::type(id, song, 0) == nullptr);
+        for (int i = 0; i < 100; i++) {  // the first of them is in work meanwhile
+            fake_tick = 20000;
+            fake_time += lengths::turn() * 1000;
+        }
+        fake_tick = 0;
+    }
+    start_again();
+    for (const int song : {7, 8, 2}) {
+        CHECK(lengths::of(id, song).how == Length::How::Wait);
+    }
+    const int64_t from = fake_time;
+    work_slowly(done + 18);
+    CHECK(finishes(std::to_string(id) + "/2 " + std::to_string(id) + "/7 " + std::to_string(id) + "/8 ", 0));
+    CHECK_NEAR((fake_time - from) / 1e6, 3 * 300, 30);  // each with the longer time
+    CHECK(work());
+    CHECK_EQ(stat_of("done"), done + 18);
+}
+
+TEST(another_try_does_not_use_up_the_time_of_the_file)
+{
+    no_tunes();
+    const uint32_t id = upload(endless(12));  // of 60 s each, so there are 3 minutes left
+    int done = stat_of("done");
+    work_slowly(done + 1);
+    CHECK(lengths::type(id, 1, 0) == nullptr);
+    for (int i = 0; i < 100000 && !(stat_of("song") == 1 && stat_of("workMs") > 250000); i++) {
+        fake_tick = 20000;
+        fake_time += lengths::turn() * 1000;
+    }
+    upload(looping(12));  // it has to start over
+    work_slowly(done + 14);
+    CHECK(work());
+    CHECK_EQ(stat_of("done"), done + 14);  // every song once, the first one twice, and the new tune
+    // Nor is it dropped when that time is up
+    no_tunes();
+    const uint32_t other = upload(endless(20));
+    done = stat_of("done");
+    work_slowly(done + 14);
+    work(2);
+    CHECK_EQ(stat_of("song"), 15);
+    CHECK(lengths::type(other, 2, 0) == nullptr);
+    work_slowly(done + 15);
+    CHECK(lengths::of(other, 20).how == Length::How::None);
+    CHECK(lengths::of(other, 2).how == Length::How::Wait);
+    work_slowly(done + 16);
+    CHECK(finishes(std::to_string(other) + "/2 ", 0));
+}
+
+TEST(another_try_of_a_file_that_is_gone_comes_to_an_end)
+{
+    no_tunes();
+    const uint32_t id = upload(endless(20), "Gone");
+    work_slowly(stat_of("done") + 15);
+    CHECK(work());
+    for (const auto &file : fake_files) {
+        if (file.first.find("-Gone") != std::string::npos) {
+            fake_files.erase(file.first);
+            break;
+        }
+    }
+    CHECK(lengths::type(id, 7, 0) == nullptr);
+    CHECK(work(20000));
+    CHECK(lengths::of(id, 7).how == Length::How::None);
+    const uint32_t later = upload(looping(13));
+    CHECK(work());
+    CHECK(near(lengths::of(later, 1), 13));
+}
+
+TEST(a_typed_length_stays_if_another_try_cannot_be_stored)
+{
+    no_tunes();
+    const uint32_t id = upload(endless(20));
+    work_slowly(stat_of("done") + 15);
+    CHECK(work());
+    CHECK(lengths::type(id, 7, 60) == nullptr);
+    fake_used = 12000000 - 32768 - 10;
+    storage::written(12000000);
+    CHECK(lengths::type(id, 7, 0) != nullptr);
+    CHECK(lengths::of(id, 7).how == Length::How::Typed);
+    CHECK(songs_of(id).find("[\"typed\",60000,\"late\",0]") != std::string::npos);
+    start_again();
+    CHECK(lengths::of(id, 7).how == Length::How::Typed);
+    const int done = stat_of("done");
+    CHECK(work());
+    CHECK_EQ(stat_of("done"), done);
+}
+
+// It takes long, and the player waits for these locks
+TEST(the_space_is_counted_without_the_locks_of_the_lists)
+{
+    no_tunes();
+    upload(looping(12));
+    fake_used = 12000000 - 60000;
+    storage::written(12000000);
+    fake_counts = fake_held_then = 0;
+    const uint32_t id = upload(looping(13, 2));
+    CHECK_EQ(fake_counts, 1);
+    CHECK_EQ(fake_held_then, 1);  // the storage's own
+    fake_held_then = 0;
+    for (int i = 0; i < 3; i++) {
+        fake_used += 12000;
+        upload(looping(14 + i));
+        CHECK(work());
+    }
+    CHECK(fake_counts > 3);
+    CHECK_EQ(fake_held_then, 2);  // and the turn's
+    storage::written(12000000);
+    storage::drop("/fs/i/1000");
+    fake_counts = fake_held_then = 0;
+    lengths::type(id, 1, 60);
+    CHECK_EQ(fake_counts, 1);
+    CHECK_EQ(fake_held_then, 1);
+    // Not again while nothing has changed
+    CHECK(work());
+    fake_counts = 0;
+    CHECK(work());
+    CHECK_EQ(fake_counts, 0);
+}
+
+TEST(a_new_tune_interrupts_another_try)
+{
+    no_tunes();
+    const uint32_t id = upload(endless(20));
+    const int done = stat_of("done");
+    work_slowly(done + 15);
+    CHECK(work());
+    CHECK(lengths::type(id, 7, 0) == nullptr);
+    work(5);
+    CHECK_EQ(stat_of("song"), 7);
+    const uint32_t other = upload(looping(12));
+    work(2);
+    CHECK_EQ(stat_of("id"), other);
+    CHECK(lengths::of(id, 7).how == Length::How::Wait);  // the time it took is not held against it
+    CHECK(work());
+    CHECK(lengths::of(id, 7).how == Length::How::None);
+    CHECK_EQ(fake_files[beside(id, 'f')][16 + 6 * 9], Found::NotFound);
+}
+
 // The last one, because only a restart ends it
 TEST(after_an_update_nothing_is_worked_out)
 {
@@ -2170,4 +2734,619 @@ TEST(after_an_update_nothing_is_worked_out)
     }
     CHECK_EQ(lengths::turn(), 250);
     CHECK_EQ(fake_blocks, 0);
+}
+
+// What a main board sees and moves ----------------------------------------------------
+
+namespace {
+
+std::vector<band::SettingRow> rows()
+{
+    uint16_t now[BandUnit::kMostRows];
+    CHECK(offers::rows() <= BandUnit::kMostRows && offers::rows() <= Conductor::kMostRows);
+    offers::values(now);
+    std::vector<band::SettingRow> all(offers::rows());
+    for (size_t i = 0; i < all.size(); i++) {
+        offers::row(static_cast<int>(i), all[i]);
+        CHECK_EQ(now[i], all[i].kind == band::SETTING_PRESS ? 0xffff : all[i].value);
+    }
+    return all;
+}
+
+int sound_count()
+{
+    Json j;
+    sound::presets_json(j);
+    const std::string s = j.take();
+    int n = 0;
+    for (size_t at = 0; (at = s.find("{\"id\":", at)) != std::string::npos; at++) {
+        n++;
+    }
+    return n;
+}
+
+const band::SettingRow &row(const std::vector<band::SettingRow> &all, int number)
+{
+    return *std::find_if(all.begin(), all.end(), [&](const band::SettingRow &r) { return r.number == number; });
+}
+
+}  // namespace
+
+TEST(every_setting_fits_into_the_list_of_a_band)
+{
+    fresh();
+    offers::start();
+    const auto all = rows();
+    std::set<int> numbers;
+    std::set<std::string> names;
+    for (const band::SettingRow &r : all) {
+        numbers.insert(r.number);
+        names.insert(r.name);
+        CHECK(r.name[0] && r.number && r.low <= r.high && r.value <= r.high - r.low);
+        CHECK(r.kind != band::SETTING_SWITCH || (r.low == 0 && r.high == 1));
+        band::SettingsPage page = {}, back = {};
+        page.total = static_cast<uint16_t>(all.size());
+        page.count = 1;
+        page.row[0] = r;
+        uint8_t bytes[band::kMaxFrame];
+        const size_t n = band::encode(page, bytes);
+        CHECK(n && band::decode(bytes, n, back) && back.count == 1);
+        CHECK(strcmp(back.row[0].name, r.name) == 0 && back.row[0].value == r.value);
+    }
+    CHECK_EQ(numbers.size(), all.size());
+    CHECK_EQ(names.size(), all.size());
+    // Two of the fields have the longest names there are. None is cut
+    const qsid::FieldTable table = qsid::instrument_fields();
+    for (const qsid::Field &f : table) {
+        if (f.type != qsid::FIELD_TEXT) {
+            for (int part = 0; part < qsid::kPartCount; part++) {
+                const std::string name = row(all, 0x1000 + part * 0x100 + f.offset).name;
+                const std::string label = f.label;
+                CHECK(name.size() > label.size() && name[0] == '1' + part);
+                CHECK(strcasecmp(name.c_str() + name.size() - label.size(), label.c_str()) == 0);
+            }
+        }
+    }
+    // These are stored by main boards, so they never move
+    CHECK_EQ(all.size(), 253);
+    CHECK(row(all, 1).name == std::string("Volume") && row(all, 16).name == std::string("Chip model"));
+    CHECK_EQ(row(all, 22).high, sound_count() - 1);
+    CHECK_EQ(offers::sounds(), sound_count());
+}
+
+TEST(a_main_board_moves_every_setting)
+{
+    fresh();
+    settings::set(Set::Transpose, 0);
+    offers::start();
+    for (const band::SettingRow &r : rows()) {
+        if (r.kind == band::SETTING_PRESS) {
+            continue;
+        }
+        const int steps = r.high - r.low;
+        for (const int value : {steps, 0, steps / 2}) {
+            offers::set(r.number, static_cast<uint16_t>(value));
+            settle();
+            if (row(rows(), r.number).value != value) {
+                printf("%s is %d and not %d\n", r.name, row(rows(), r.number).value, value);
+                CHECK(false);
+            }
+        }
+        offers::set(r.number, static_cast<uint16_t>(steps + 1));  // nonsense changes nothing
+        settle();
+        CHECK_EQ(row(rows(), r.number).value, steps / 2);
+    }
+    offers::set(0, 1);
+    offers::set(60, 1);
+    offers::set(0x12fe, 1);
+    offers::set(static_cast<uint16_t>(0x1300 + offsetof(qsid::Instrument, resonance)), 1);
+    offers::set(0xffff, 1);
+    settle();
+    // The module has it too, and the page shows it
+    fresh();
+    const band::SettingRow cutoff = row(rows(), 0x1100 + offsetof(qsid::Instrument, resonance));
+    offers::set(cutoff.number, 3);
+    settle();
+    pass(1000);
+    CHECK_EQ(reinterpret_cast<const qsid::Instrument *>(g_slot[g_module[1].part.slot].data())->resonance, cutoff.low + 3);
+    // A voice of a tune that is on is one that is not muted
+    settings::set(Set::Mute, 0);
+    offers::set(band::SET_VOICE2, 0);
+    CHECK_EQ(settings::get(Set::Mute), 2);
+    offers::set(band::SET_VOICE2, 1);
+    CHECK_EQ(settings::get(Set::Mute), 0);
+    // Presses
+    g_player.clear();
+    offers::set(27, 1);
+    offers::set(28, 1);
+    offers::set(28, 0);
+    CHECK(g_player == (std::vector<player::Cmd>{player::Cmd::Stop, player::Cmd::Next}));
+    settings::set(Set::Transpose, 30);
+    offers::set(31, 1);
+    CHECK_EQ(settings::get(Set::Transpose), 30);
+    offers::set(32, 1);
+    CHECK_EQ(settings::get(Set::Transpose), 18);
+    settings::set(Set::Transpose, 0);
+}
+
+// What midi.cpp has to know to share the voices. Four notes with the pedal, in a band
+TEST(the_module_tells_how_many_notes_fit)
+{
+    fresh();
+    midi::shared(true);
+    const auto play = [](int part, int mode) {
+        offers::set(static_cast<uint16_t>(0x1000 + part * 0x100 + offsetof(qsid::Instrument, mode)), static_cast<uint16_t>(mode));
+        settle();
+    };
+    const auto ring = [&] {
+        key(0xb0, 64, 127);
+        for (const int n : {60, 62, 64, 65}) {
+            key(0x90, n, 100);
+            key(0x80, n, 0);
+        }
+        const size_t left = g_module[0].down.size();
+        key(0xb0, 64, 0);
+        return left;
+    };
+    offers::start();
+    play(0, qsid::MODE_POLY);
+    play(1, qsid::MODE_STACK3);  // off, so it ends nothing
+    CHECK_EQ(ring(), 3);
+    play(0, qsid::MODE_STACK2);
+    CHECK_EQ(ring(), 1);
+    midi::shared(false);
+    midi::release(midi::kKeyboard);
+    fresh();
+}
+
+TEST(a_new_sound_and_a_change_of_it_come_in_one_message)
+{
+    fresh();
+    offers::start();
+    const int field = 0x1000 + offsetof(qsid::Instrument, resonance);
+    const auto set = [](int number, int value) { offers::set(static_cast<uint16_t>(number), static_cast<uint16_t>(value)); };
+    const auto now = [&] {
+        settle();
+        const auto all = rows();
+        return std::pair<int, int>(row(all, 22).value, row(all, field).value);
+    };
+    set(22, 41);
+    const int own = now().second;  // as that sound has it
+    const int other = own ^ 1;
+    set(22, 40);
+    const int theirs = now().second;
+    CHECK(now().first == 40);
+    // The sound and then the knob
+    set(22, 41);
+    set(field, other);
+    CHECK(now() == std::make_pair(41, other));
+    // The knob and then the sound: it belonged to the one before, and the new one is as it was made
+    set(field, theirs ^ 2);
+    set(22, 40);
+    CHECK(now() == std::make_pair(40, theirs));
+    // The knob moves on over the change of the sound
+    set(field, theirs ^ 2);
+    set(22, 41);
+    set(field, other);
+    CHECK(now() == std::make_pair(41, other));
+    // The sound that plays already is not loaded once more, and loses nothing
+    set(field, own ^ 2);
+    set(22, 41);
+    CHECK(now() == std::make_pair(41, own ^ 2));
+    set(22, 40);
+    set(field, theirs ^ 2);
+    set(22, 40);
+    CHECK(now() == std::make_pair(40, theirs ^ 2));
+    // Another part is not touched by any of it
+    set(field + 0x100, 5);
+    set(22, 41);
+    settle();
+    CHECK_EQ(row(rows(), field + 0x100).value, 5);
+}
+
+TEST(the_band_does_not_wait_for_the_sounds)
+{
+    fresh();
+    offers::start();
+    const int field = 0x1000 + offsetof(qsid::Instrument, resonance);
+    const int before = row(rows(), field).value;
+    offers::set(static_cast<uint16_t>(field), static_cast<uint16_t>(before ^ 1));
+    settle();
+    fake_busy = true;  // somebody has every lock
+    uint16_t now[BandUnit::kMostRows];
+    const int locks = fake_locks;
+    offers::values(now);
+    CHECK_EQ(fake_locks, locks);
+    CHECK_EQ(row(rows(), field).value, before);
+    fake_busy = false;
+    CHECK_EQ(row(rows(), field).value, before ^ 1);
+}
+
+TEST(silence_from_a_main_board_ends_when_it_is_gone)
+{
+    fresh();
+    const auto minute = [](bool in, bool wanted) {
+        for (int i = 0; i < 301; i++) {
+            fake_time += 200000;
+            offers::tick(in, wanted);
+        }
+    };
+    offers::tick(true, true);
+    offers::set(band::SET_MUTE, 1);
+    minute(true, true);
+    CHECK_EQ(settings::get(Set::Silent), 1);
+    for (int i = 0; i < 250; i++) {  // a gap in the radio is not the end
+        fake_time += 200000;
+        offers::tick(false, true);
+    }
+    CHECK_EQ(settings::get(Set::Silent), 1);
+    offers::tick(true, true);
+    offers::tick(false, true);
+    CHECK_EQ(settings::get(Set::Silent), 1);
+    minute(false, true);
+    CHECK_EQ(settings::get(Set::Silent), 0);
+    offers::tick(true, true);
+    offers::set(band::SET_MUTE, 1);
+    offers::tick(false, false);  // back to Solo
+    CHECK_EQ(settings::get(Set::Silent), 0);
+    settings::set(Set::Silent, 1);  // by somebody here, who can see it on the page
+    minute(false, true);
+    offers::tick(false, false);
+    CHECK_EQ(settings::get(Set::Silent), 1);
+    settings::set(Set::Silent, 0);
+}
+
+TEST(the_keyboard_at_the_main_board_has_its_profile)
+{
+    fresh();
+    g_usb = {};
+    profiles::far_keyboard(true, 0x1111, 0x2222, "Far keys");
+    profiles::tick();
+    settle();
+    CHECK(shows("Far keys"));
+    settings::set(Set::Transpose, 5);
+    profiles::tick();
+    // One here goes first, and the other one's is as it was afterwards
+    g_usb.state = usb_midi::State::Ready;
+    g_usb.vid = 0x3333;
+    g_usb.pid = 0x4444;
+    strcpy(g_usb.name, "Near keys");
+    profiles::tick();
+    settle();
+    CHECK(shows("Near keys"));
+    settings::set(Set::Transpose, 7);
+    profiles::tick();
+    g_usb = {};
+    profiles::tick();
+    settle();
+    CHECK_EQ(settings::get(Set::Transpose), 5);
+    profiles::far_keyboard(false, 0, 0, "");
+    profiles::tick();
+    settle();
+    CHECK_EQ(settings::get(Set::Transpose), 5);  // gone, and nothing jumps
+    wait_for_the_save();
+    settings::set(Set::Transpose, 0);
+}
+
+// The tests before have left many. The one in use is the last of its keyboard and stays
+void few_profiles()
+{
+    const std::string all = list();
+    for (size_t at = 0; (at = all.find("\"id\":", at)) != std::string::npos; at++) {
+        on_profile("{\"do\":\"delete\",\"id\":" + std::to_string(atoi(all.c_str() + at + 5)) + "}");
+    }
+    settle();
+}
+
+// Anybody can send names over the radio, and what somebody has set up at this board stays
+TEST(names_from_the_radio_push_out_no_profile)
+{
+    fresh();
+    few_profiles();
+    const auto own = [](const char *name) {
+        g_usb = {};
+        g_usb.state = usb_midi::State::Ready;
+        g_usb.vid = 0x3333;
+        g_usb.pid = 0x4445;
+        strcpy(g_usb.name, name);
+        profiles::tick();
+        settle();
+    };
+    const auto files = [](const std::string &name) {
+        return std::count_if(fake_files.begin(), fake_files.end(), [&](const auto &f) {
+            return f.second.size() == sizeof(profile::Profile) && f.second.find(name) != std::string::npos;
+        });
+    };
+    const auto listed = [] {
+        const std::string all = list();
+        int n = 0;
+        for (size_t at = 0; (at = all.find("\"id\":", at)) != std::string::npos; at++) {
+            n++;
+        }
+        return n;
+    };
+    const auto far = [](int n) {
+        char name[16];
+        snprintf(name, sizeof name, "Forged %d", n);
+        profiles::far_keyboard(true, 1, static_cast<uint16_t>(n), name);
+        profiles::tick();
+        settle();
+    };
+    midi::shared(true);
+    own("Owner keys");
+    settings::set(Set::Transpose, 7);
+    profiles::tick();
+    wait_for_the_save();
+    CHECK_EQ(files("Owner keys"), 1);
+    g_usb = {};
+    profiles::tick();
+    // A new name five times a second. One of them gets a profile, and the rest play without
+    const int before = listed();
+    for (int i = 0; i < 300; i++) {
+        far(i);
+        fake_time += 200000;
+    }
+    CHECK(shows("has no profile here. What its knobs do is forgotten with the next keyboard. It gets one within a minute"));
+    fake_time += 60000000;
+    wait_for_the_save();
+    CHECK(shows("Forged 299") && !shows("has no profile here"));
+    const int made = files("Forged");
+    CHECK(made >= 2 && made <= 3 && listed() == before + made);
+    // For hours: the list fills up, and then it stays as it is
+    for (int i = 1000; i < 1100; i++) {
+        far(i);
+        fake_time += 61000000;
+        profiles::tick();
+        settle();
+    }
+    for (int i = 0; i < 4; i++) {
+        wait_for_the_save();
+    }
+    CHECK_EQ(listed(), 33);
+    CHECK_EQ(files("Forged"), 32 - before);
+    CHECK_EQ(files("Owner keys"), 1);
+    CHECK(shows("There is room for 32 profiles. Delete one to keep it") && shows("\"id\":0"));
+    // That one plays, and its knobs do what they were told to, until it goes
+    CHECK(on_midi("{\"do\":\"add\",\"map\":{\"source\":\"controller\",\"number\":77,\"target\":\"vibrato\"}}"));
+    const uint8_t knob[3] = {0xb0, 77, 90};
+    midi::input(midi::kBand, knob, 3, fake_time);
+    settle();
+    CHECK_EQ(g_module[0].vibrato, 90);
+    const int writes = g_file_changes;
+    wait_for_the_save();
+    CHECK(shows("\"number\":77") && g_file_changes == writes);
+    for (const char *what : {"rename", "duplicate", "copy", "delete", "use"}) {
+        CHECK(!on_profile(std::string("{\"do\":\"") + what + "\",\"id\":0,\"name\":\"x\",\"to\":0}"));
+    }
+    CHECK(on_profile("{\"do\":\"reset\"}") && !shows("\"number\":77"));
+    profiles::save_all();
+    profiles::save_at_once();
+    CHECK_EQ(files("Forged"), 32 - before);
+    // Room again: it is kept from now on, with what it has
+    CHECK(on_midi("{\"do\":\"add\",\"map\":{\"source\":\"controller\",\"number\":78,\"target\":\"vibrato\"}}"));
+    const size_t at = list().find("Forged 1005");
+    CHECK(at != std::string::npos);
+    const size_t id = list().rfind("\"id\":", at);
+    CHECK(on_profile("{\"do\":\"delete\",\"id\":" + std::to_string(atoi(list().c_str() + id + 5)) + "}"));
+    profiles::tick();
+    settle();
+    CHECK(shows("\"number\":78") && !shows("has no profile here") && !shows("\"id\":0"));
+    wait_for_the_save();
+    CHECK(files("Forged 1099") == 1 && files("Forged") == 32 - before && listed() == 32);
+    // The owner's keyboard is as it was. A new one at this board still gets a place
+    profiles::far_keyboard(false, 0, 0, "");
+    own("Owner keys");
+    CHECK_EQ(settings::get(Set::Transpose), 7);
+    own("New keys");
+    wait_for_the_save();
+    CHECK(files("New keys") == 1 && files("Owner keys") == 1 && listed() == 32);
+    settings::set(Set::Transpose, 0);
+    g_usb = {};
+    profiles::tick();
+    midi::shared(false);
+    few_profiles();
+}
+
+// What the owner did first: nothing in the port here, and a click on the icon of a knob
+TEST(the_keyboard_at_the_main_board_maps_its_knobs)
+{
+    fresh();
+    fake_time += 61000000;
+    midi::shared(true);
+    g_usb = {};
+    profiles::far_keyboard(true, 0x5678, 0x61, "Stage 61");
+    profiles::tick();
+    settle();
+    const auto far = [](int status, int d1, int d2) {
+        const uint8_t m[3] = {static_cast<uint8_t>(status), static_cast<uint8_t>(d1), static_cast<uint8_t>(d2)};
+        midi::input(midi::kBand, m, 3, fake_time);
+        settle();
+    };
+    CHECK(shows("\"connected\":true") && shows("Stage 61"));
+    CHECK(on_midi("{\"do\":\"learn\",\"target\":\"vibrato\"}"));
+    far(0xb0, 21, 10);
+    far(0xb0, 21, 40);
+    CHECK(shows("\"number\":21"));
+    far(0xb0, 21, 99);
+    CHECK_EQ(g_module[0].vibrato, 99);
+    CHECK(on_midi("{\"do\":\"learn\",\"target\":\"stop\"}"));
+    far(0x90, 61, 80);
+    far(0x80, 61, 0);
+    CHECK(shows("\"source\":\"key\"") && shows("\"number\":61"));
+    wait_for_the_save();
+    // After a restart it comes from this file
+    int found = 0;
+    for (const auto &f : fake_files) {
+        profile::Profile p;
+        if (f.second.size() != sizeof p) {
+            continue;
+        }
+        memcpy(&p, f.second.data(), sizeof p);
+        if (strcmp(p.device, "Stage 61") != 0 || !profile::clean(p)) {
+            continue;
+        }
+        found += std::count_if(p.maps, p.maps + p.count, [](const mapping::Map &m) {
+            return (m.source == mapping::Source::Controller && m.number == 21 && m.target == mapping::Target::Vibrato) ||
+                   (m.source == mapping::Source::Key && m.number == 61 && m.target == mapping::Target::Stop);
+        });
+    }
+    CHECK_EQ(found, 2);
+    midi::shared(false);
+    profiles::far_keyboard(false, 0, 0, "");
+    profiles::tick();
+    settle();
+}
+
+// The room for a message of the page is asked for once, and one moment without memory was enough
+// to close the line from the page for good
+TEST(room_that_was_not_there_is_asked_for_again)
+{
+    KeptRoom room;
+    const int before = fake_blocks;
+    fake_no_memory = true;
+    CHECK(room.get(100) == nullptr && room.get(100) == nullptr);
+    fake_no_memory = false;
+    uint8_t *const p = room.get(100);
+    CHECK(p != nullptr && room.get(100) == p && fake_blocks == before + 1);
+}
+
+// The voices of a tune that are off ------------------------------------------------------
+
+namespace {
+
+constexpr int kMuteChanged = 3;  // seconds
+
+uint32_t some_tune(int songs) { return upload(looping(2, songs)); }
+
+std::string mute_file(uint32_t id)
+{
+    const auto f = fake_files.find(beside(id, 'v'));
+    return f == fake_files.end() ? "" : f->second;
+}
+
+bool rest(int seconds = kMuteChanged)
+{
+    bool ok = true;
+    for (int i = 0; i < seconds * 10; i++) {
+        fake_time += 100000;
+        ok = mutes::tick() && ok;
+    }
+    return ok;
+}
+
+}  // namespace
+
+TEST(the_voices_of_a_tune_are_remembered)
+{
+    no_tunes();
+    const uint32_t a = some_tune(3), b = some_tune(1);
+    settings::set(Set::Mute, 0);
+    mutes::tune(a, 100);
+    mutes::song(2);
+    const int writes = g_file_changes;
+    for (int i = 0; i < 20; i++) {  // somebody plays with a pad
+        settings::set(Set::Mute, i % 2 ? 4 : 5);
+        fake_time += 500000;
+        CHECK(mutes::tick());
+    }
+    CHECK_EQ(g_file_changes, writes);
+    CHECK(rest());
+    CHECK_EQ(g_file_changes, writes + 1);
+    CHECK(mute_file(a) == std::string("\x64\0\0\0\0\4", 6));
+    // Another song of it, and back. The module hears of it before the first note
+    g_configs.clear();
+    mutes::song(3);
+    CHECK_EQ(settings::get(Set::Mute), 0);
+    CHECK(g_configs.back() == std::string("\5\0\0", 3));
+    mutes::song(2);
+    CHECK_EQ(settings::get(Set::Mute), 4);
+    CHECK(g_configs.back() == std::string("\5\4\0", 3));
+    // Changed, and at once another song
+    settings::set(Set::Mute, 5);
+    mutes::song(1);
+    CHECK_EQ(settings::get(Set::Mute), 0);
+    mutes::song(2);
+    CHECK_EQ(settings::get(Set::Mute), 5);
+    // Changed, and at once another tune. That one has all its voices
+    settings::set(Set::Mute, 1);
+    mutes::tune(b, 200);
+    mutes::song(1);
+    CHECK_EQ(settings::get(Set::Mute), 0);
+    CHECK(mute_file(a) == std::string("\x64\0\0\0\0\1", 6));
+    CHECK(mute_file(b).empty());
+    mutes::tune(a, 100);
+    mutes::song(2);
+    CHECK_EQ(settings::get(Set::Mute), 1);
+    // All on again: no file is left
+    settings::set(Set::Mute, 0);
+    CHECK(rest());
+    CHECK(mute_file(a).empty());
+    // The demo has all its voices, and what is off in it is not kept
+    settings::set(Set::Mute, 6);
+    mutes::tune(0, 0);
+    mutes::song(1);
+    CHECK_EQ(settings::get(Set::Mute), 0);
+    const size_t files = fake_files.size();
+    settings::set(Set::Mute, 3);
+    CHECK(rest() && fake_files.size() == files);
+    mutes::tune(a, 100);
+    mutes::song(2);
+    CHECK_EQ(settings::get(Set::Mute), 6);
+}
+
+TEST(the_voices_go_with_their_tune)
+{
+    no_tunes();
+    const uint32_t a = some_tune(1);
+    mutes::tune(a, 100);
+    mutes::song(1);
+    settings::set(Set::Mute, 2);
+    CHECK(rest());
+    CHECK(!mute_file(a).empty());
+    // Left over from a file that was another one
+    mutes::tune(0, 0);
+    mutes::tune(a, 101);
+    mutes::song(1);
+    CHECK_EQ(settings::get(Set::Mute), 0);
+    // A damaged one is none
+    mutes::tune(0, 0);
+    const std::string path = beside(a, 'v');
+    for (const std::string &bad : {std::string("\x64\0\0", 3), std::string("\x64\0\0\0", 4), std::string("\x64\0\0\0", 4) + std::string(400, '\7')}) {
+        fake_files[path] = bad;
+        mutes::tune(0, 0);
+        mutes::tune(a, 100);
+        mutes::song(1);
+        CHECK_EQ(settings::get(Set::Mute), 0);
+    }
+    fake_files[path] = std::string("\x64\0\0\0\xfa", 5);
+    mutes::tune(0, 0);
+    mutes::tune(a, 100);
+    mutes::song(1);
+    CHECK_EQ(settings::get(Set::Mute), 2);
+    CHECK(library::remove(a));
+    CHECK(mute_file(a).empty());
+    settings::set(Set::Mute, 1);
+    CHECK(rest());
+    CHECK(mute_file(a).empty());
+    settings::set(Set::Mute, 0);
+}
+
+TEST(voices_that_cannot_be_stored_are_told_once)
+{
+    no_tunes();
+    const uint32_t a = some_tune(1);
+    mutes::tune(a, 100);
+    mutes::song(1);
+    g_disk_full = true;
+    settings::set(Set::Mute, 2);
+    CHECK(!rest());
+    CHECK(rest());
+    g_disk_full = false;
+    mutes::song(1);  // it is still known
+    CHECK_EQ(settings::get(Set::Mute), 2);
+    settings::set(Set::Mute, 3);
+    CHECK(rest());
+    CHECK(!mute_file(a).empty());
+    settings::set(Set::Mute, 0);
+    CHECK(rest());
 }

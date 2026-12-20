@@ -104,6 +104,8 @@ struct Range {
 Kind kind(Target t);
 bool has_part(Target t);
 bool addable(Target t);  // aftertouch and wheels can add to it
+// The target, of the kind Direct, that the module hears with this message. Count if it is none
+Target direct_of(uint8_t status, uint8_t number);
 bool range_of(const Map &m, Range &r);  // false if the target has no value or the field is gone
 
 // Aftertouch, the modulation wheel and pitch bend have a rest position. They add to a value
@@ -242,6 +244,13 @@ public:
     void pay(Out &out);
     void pay_on(uint8_t channel, Out &out);  // for a part that is not one of ours
 
+    // For two players with a Mapper each, see midi.cpp. What this one wants a part on the channel
+    // to have, whether it says so, and which channels its pedal holds, a bit for each.
+    int wants(Target t, uint8_t channel) const { return value(t, at(t, channel)); }
+    void say(Target t, uint8_t channel, Out &out) { message(t, at(t, channel), wants(t, channel), out); }
+    uint16_t pedal() const;
+    void owe(bool due) { owed_ = due; }
+
     // The channels the parts play on, a bit for each, or 0 if they hear all of them, and those
     // of them with a part that is on. A pad often has a channel of its own that no part plays
     // on. What is tied to it then goes to all of the parts.
@@ -314,6 +323,10 @@ private:
     bool heard(uint8_t channel) const { return !parts_ || on_ >> channel & 1; }
     bool knob() const;
     int level(Target t, uint8_t channel) const;
+    uint8_t at(Target t, uint8_t channel) const  // where it counts, see now()
+    {
+        return parts_ && t != Target::KeyVolume ? channel : last_[static_cast<int>(t) - static_cast<int>(Target::Vibrato)];
+    }
     int volume() const { return value(Target::KeyVolume, last_[kVolume]); }  // what the module has
     void run(int i, uint8_t channel, int pos, Out &out);
     bool strays(Target t, uint8_t channel) const;

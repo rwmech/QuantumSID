@@ -58,6 +58,11 @@ int64_t limit(int64_t v, int64_t most) { return v > most ? most : v < -most ? -m
 
 bool starts_note(const uint8_t *msg) { return (msg[0] & 0xF0) == 0x90 && msg[2] != 0; }
 
+bool same_key(const uint8_t *a, const uint8_t *b) {
+  return (a[0] & 0xE0) == 0x80 && (b[0] & 0xE0) == 0x80 && (a[0] & 15) == (b[0] & 15) &&
+         a[1] == b[1];
+}
+
 // Messages where only the newest value counts. A controller may be a button, so a
 // press and its release both have to stay.
 bool replaces(const uint8_t *old, const uint8_t *now) {
@@ -76,9 +81,10 @@ bool replaces(const uint8_t *old, const uint8_t *now) {
   }
 }
 
-// What a message does to the keys that are down and to the pedal.
+// What a message does to the keys that are down, to the pedal, and to the pitch wheels: those
+// come back to the middle by themselves, so one that is elsewhere is being held.
 void apply(const uint8_t *msg, uint8_t (&down)[16][16], uint8_t &pedal,
-           uint8_t &pedal_channel) {
+           uint8_t &pedal_channel, uint16_t &bent) {
   const uint8_t channel = msg[0] & 15;
   const uint8_t bit = static_cast<uint8_t>(1 << (msg[1] & 7));
   uint8_t &byte = down[channel][msg[1] >> 3 & 15];
@@ -99,6 +105,12 @@ void apply(const uint8_t *msg, uint8_t (&down)[16][16], uint8_t &pedal,
         memset(down[channel], 0, sizeof(down[channel]));
       }
       break;
+    case 0xE0: {
+      const uint16_t wheel = static_cast<uint16_t>(1 << channel);
+      const bool middle = msg[1] == 0 && msg[2] == 64;
+      bent = static_cast<uint16_t>(middle ? bent & ~wheel : bent | wheel);
+      break;
+    }
     default:
       break;
   }
@@ -172,6 +184,8 @@ namespace {
 constexpr size_t kHereSize = 6 + kNameSize - 1 + kSsidSize - 1;
 constexpr size_t kHelloSize = 21 + kNameSize - 1;
 constexpr size_t kWelcomeSize = 12;
+constexpr size_t kCallSize = kSsidSize - 1;
+constexpr size_t kInviteSize = 8 + kSsidSize - 1;
 constexpr size_t kPingSize = 26;
 constexpr size_t kKeyboardSize = 5 + kKeyboardNameSize - 1;
 constexpr size_t kBeatSize = 16;
@@ -212,7 +226,8 @@ size_t encode(const Hello &in, uint8_t *out) {
   put_u16(out + 15, in.abilities);
   memcpy(out + 17, &in.ip, 4);
   put_text(out + 21, in.name);
-  return kHelloSize;
+  out[kHelloSize] = in.flags;
+  return kHelloSize + 1;
 }
 
 bool decode(const uint8_t *p, size_t len, Hello &out) {
@@ -227,6 +242,7 @@ bool decode(const uint8_t *p, size_t len, Hello &out) {
   out.abilities = get_u16(p + 15);
   memcpy(&out.ip, p + 17, 4);
   get_text(p + 21, out.name);
+  out.flags = len > kHelloSize ? p[kHelloSize] : 0;
   return out.place <= kMaxUnits;
 }
 
@@ -235,7 +251,8 @@ size_t encode(const Welcome &in, uint8_t *out) {
   put_u64(out + 1, in.clock);
   put_u16(out + 9, in.tempo);
   out[11] = in.beats_in_bar;
-  return kWelcomeSize;
+  out[kWelcomeSize] = in.flags;
+  return kWelcomeSize + 1;
 }
 
 bool decode(const uint8_t *p, size_t len, Welcome &out) {
@@ -244,8 +261,39 @@ bool decode(const uint8_t *p, size_t len, Welcome &out) {
   out.clock = get_u64(p + 1);
   out.tempo = get_u16(p + 9);
   out.beats_in_bar = p[11];
+  out.flags = len > kWelcomeSize ? p[kWelcomeSize] : 0;
   return out.place <= kMaxUnits && out.clock < kMaxClock &&
          tempo_is_fine(out.tempo, out.beats_in_bar);
+}
+
+size_t encode(const Call &in, uint8_t *out) {
+  put_text(out, in.ssid);
+  return kCallSize;
+}
+
+bool decode(const uint8_t *p, size_t len, Call &out) {
+  if (len < kCallSize) return false;
+  get_text(p, out.ssid);
+  return is_main_hotspot(out.ssid);
+}
+
+size_t encode(const Invite &in, uint8_t *out) {
+  memcpy(out, in.main, 6);
+  out[6] = in.channel;
+  out[7] = in.flags;
+  put_text(out + 8, in.ssid);
+  return kInviteSize;
+}
+
+bool decode(const uint8_t *p, size_t len, Invite &out) {
+  if (len < kInviteSize) return false;
+  memcpy(out.main, p, 6);
+  out.channel = p[6];
+  out.flags = p[7];
+  get_text(p + 8, out.ssid);
+  const uint8_t any = p[0] | p[1] | p[2] | p[3] | p[4] | p[5];
+  return any != 0 && (p[0] & 1) == 0 && out.channel >= 1 && out.channel <= 14 &&
+         is_main_hotspot(out.ssid);
 }
 
 size_t encode(const Bye &in, uint8_t *out) {
@@ -544,7 +592,7 @@ bool KeySender::add(const uint8_t *msg, size_t len, int64_t now_us) {
   const Waiting w = {{msg[0], static_cast<uint8_t>(len > 1 ? msg[1] & 127 : 0),
                       static_cast<uint8_t>(len > 2 ? msg[2] & 127 : 0)},
                      now_us};
-  apply(w.msg, down_, pedal_, pedal_channel_);
+  apply(w.msg, down_, pedal_, pedal_channel_, bent_);
   if (count_ > 0 && replaces(queue_[count_ - 1].msg, w.msg)) {
     queue_[count_ - 1] = w;
     return true;
@@ -561,10 +609,11 @@ void KeySender::let_go() {
   count_ = flying_count_ = 0;
   memset(down_, 0, sizeof(down_));
   pedal_ = 0;
+  bent_ = 0;
   rest_ = true;
 }
 
-bool KeySender::holding() const { return pedal_ != 0 || any_key(down_); }
+bool KeySender::holding() const { return pedal_ != 0 || bent_ != 0 || any_key(down_); }
 
 bool KeySender::due(int64_t now_us) const {
   const int64_t since = now_us - last_;
@@ -612,7 +661,13 @@ void KeySender::sent(bool arrived) {
   rest_ = rest_ || flying_rest_;
   int back = 0;
   for (int i = 0; i < flying_count_; i++) {
-    if (!starts_note(flying_[i].msg)) flying_[back++] = flying_[i];
+    // A press is not sent again, so the release before it must not be either: if the message
+    // did arrive, that would end a key that is held.
+    bool pressed = starts_note(flying_[i].msg);
+    for (int k = i + 1; k < flying_count_ && !pressed; k++) {
+      pressed = starts_note(flying_[k].msg) && same_key(flying_[i].msg, flying_[k].msg);
+    }
+    if (!pressed) flying_[back++] = flying_[i];
   }
   if (back > kRoom - count_) {
     dropped_ += static_cast<uint32_t>(back - (kRoom - count_));
@@ -629,6 +684,7 @@ void KeySender::sent(bool arrived) {
 void KeyReceiver::forget() {
   memset(down_, 0, sizeof(down_));
   pedal_ = 0;
+  bent_ = 0;
 }
 
 void KeyReceiver::message(const Midi &midi, int64_t now_us, Out &out) {
@@ -640,7 +696,7 @@ void KeyReceiver::message(const Midi &midi, int64_t now_us, Out &out) {
   }
   present_ = present_ || midi.count != 0 || !(midi.flags & MIDI_REST);
   for (int i = 0; i < midi.count && i < kMaxMidi; i++) {
-    apply(midi.event[i].msg, down_, pedal_, pedal_channel_);
+    apply(midi.event[i].msg, down_, pedal_, pedal_channel_, bent_);
     out.midi(midi.event[i].msg, midi.event[i].age);
   }
   for (int channel = 0; channel < 16; channel++) {
@@ -668,7 +724,7 @@ void KeyReceiver::message(const Midi &midi, int64_t now_us, Out &out) {
   }
 }
 
-bool KeyReceiver::holding() const { return pedal_ != 0 || any_key(down_); }
+bool KeyReceiver::holding() const { return pedal_ != 0 || bent_ != 0 || any_key(down_); }
 
 void KeyReceiver::tick(int64_t now_us, Out &out) {
   if (holding() && now_us - last_ > int64_t{kKeysGoneMs} * 1000) {

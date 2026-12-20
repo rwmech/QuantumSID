@@ -1,92 +1,71 @@
-# Build plan and queue
+# Plan and queue
 
-Applies to versions: before the first release. Updated 2026-12-20.
+Applies to versions: before the first release. Updated 2026-12-20. Open work first, in the order it is meant to be done. What the band is: [band.md](band.md).
 
-## Done: first build
+## The order of the band
 
-Written, builds and passes its PC tests. First run on real boards on 2026-12-19, see bring-up below.
+Set by the owner 2026-12-20. Each step is usable before the next one starts.
 
-- `common/` protocol framing, instrument and part tables, shared by both ends.
-- `engine/` portable engine: 6502, PSID player, SID register handling, instrument player, built-in demo tune. 112 factory sounds in `common/`.
-- `third_party/resid16` SID emulation imported from SIDKick-pico.
-- `firmware/` RP2350 image: I2S out, UART link, USB serial console, status LED.
-- `host/esp32-web/` ESP32-S3 image: Wi-Fi, web page, tune library, USB MIDI host, UART link.
-- `tests/` PC tests for `common/` and `engine/`. They need g++ on the PATH.
+- First: play this instrument. A keyboard at the main board plays the chosen instrument straight through, with its knob mappings. Works with the SID on real boards since 2026-12-20. Knob mappings and settings from there are still to be tried.
+- Second: a simple looper for each instrument. Record, play back, and edit. It is basically one track of the tracker.
+- Third: the full tracker. Arrange music across all instruments, load and save .mid files.
 
-## Done: MIDI mapping (asked for by the owner 2026-12-19)
+Proposed and put to the owner, who has not objected: a song is a standard MIDI file. What MIDI cannot say, such as which instrument, sound and pattern, is inside it as events that other programs skip.
 
-Part of `host/esp32-web/`. Passes its PC tests, not yet tried with a real keyboard. What it does, as it was asked for:
+## Being built now
 
-- Sources: controllers, keys and pads, aftertouch, pitch bend, mod wheel.
-- Targets: every sound setting of each part, output volume, chip model, 6581 filter curve, transpose, octave up and down, preset next, previous or a fixed one, part on and off, and the player: play, pause, stop, next, previous, next song.
-- Map from where the control is: click the knob icon beside any slider or button on the page, then move the knob. The Knobs tab and the MIDI page list all mappings and can edit them. Until 2026-12-19 there was a Learn mode for the whole page instead.
-- Each mapping has a lowest and highest value, and can run backwards. Buttons are press or toggle. A knob takes over only once it passes the current value, so a sound does not jump when a preset changes.
-- Mappings belong to a keyboard profile. A profile is found again by USB vendor and product number, and loads when that keyboard is plugged in. Name, duplicate, reset, export and import as a file. An unknown keyboard starts with the standard profile.
-- The goal in the owner's words: any MIDI keyboard becomes a SID synth. Plug it in and play, with no page open. The profile also keeps the sounds and the key split last used with that keyboard.
-- Standard profile: mod wheel and aftertouch give vibrato, pitch bend bends, pedal sustains, controllers 7, 71 and 74 as in the protocol.
-- Per-key aftertouch counts as whole-keyboard aftertouch for now: the hardest pressed key sets the value.
+- Adding instruments from the Live page of the main board: it scans by itself, Scan now, Add to the band, Always connect this instrument, Remove from the band, names. What was decided is in [band.md](band.md).
+- The looper, then the tracker, on the main board. One model for both: a loop and a tracker pattern are the same thing seen in two ways. Look at FOSS trackers, their formats and licenses first (GoatTracker, SID-Wizard, CheeseCutter).
+- The MIDI bridge, in `host/midi-unit`. The part that plays the gear is written and has not run on a board, joining the band comes next: an ESP32-S3 without a sound that passes the notes of the band on to other gear over USB, as host. USB only, decided by the owner 2026-12-20: gear with 5-pin sockets takes a bought USB MIDI adapter. The first gear to try is the owner's piano, which takes MIDI over USB. Its model is not known yet.
 
-## Done: Sounds page that is pleasant to use (asked for by the owner 2026-12-19)
+## Next on the main board, in this order
 
-Passes its PC tests, not yet tried on the boards.
+Asked for by the owner 2026-12-20. Adding instruments with one key press, above, comes first.
 
-- A list of all sounds with a search, filters for the kind and for chords, and the number of notes on every row. It replaces two drop-downs.
-- A demo on every row, played by the ESP32.
-- How many notes can sound together and why, in words, with the two settings that change it next to it.
-- The three live scopes of the Player, on this page too.
-- Eight poly synths, 112 factory sounds in all.
-- Help behind an i in a circle, and a line about what every built-in sound is like.
-- The list folds away as a whole, with a key on the page or B on the computer keyboard. The live view with the filter takes its room, and the page remembers it (2026-12-19).
-- A Filter tab beside the list: the filter as set and as it is now, with a point to drag (2026-12-19).
-- A Stats tab: load, temperature, memory and more of both boards, with what is wrong on top (2026-12-19). Needs new firmware on both. The temperatures and the loads of the ESP32's cores have not been read on a board yet.
-- The list is one tab of a panel now, and Knobs another: everything the keyboard does, with its value, lit while it moves (2026-12-19).
+- A list of the tunes on a SID, to pick one from the page of the main board.
+- Several MIDI devices through a USB hub, and a mapper for all that is not a key. Being designed, see [band.md](band.md#several-keyboards-pads-and-knobs). The owner has pads to try it with.
+- To find out for it: whether two devices on a hub work with the stock USB driver, as reading ESP-IDF 5.4.0 says, and whether the instruments should pass on what is plugged into them.
 
-Ideas from this job, not asked for yet:
+## On the board since 2026-12-20, to be tried out
 
-- Favourites, kept on the board.
-- Next and previous sound on a MIDI button go through all sounds. They could follow the filter on the page.
-- Compare: one key that switches between the changed sound and the saved one.
-- A demo of the sound with its unsaved changes.
-- Take away Duplicate. It does the same as Save as, only the suggested name differs.
-- Show on the piano which keys suit the loaded sound. The numbers are in `help.js` already.
+- The SID tells the main board 253 settings: volume, voices of the tune, chip and the whole sound editor.
+- The voices of a tune can be switched off, remembered for each song.
+- The keyboard at the main board gets its own profile on the SID.
+- On the main board's network each SID answers to a name of its own.
+- About 30 KB less internal memory in fixed use on the ESP32-S3 of the SID.
 
-## Done: the length of every tune (asked for by the owner 2026-12-20)
+## Next: the rest of the test with two boards
 
-Passes its PC tests, not yet on the boards. Needs new firmware on the ESP32 only.
+On 2026-12-20 the owner played the SID from a keyboard at the main board, over ESP-NOW. Firmware then: 7fece48 on the main board, e5c5b7e on the ESP32 of the SID. About 1,000 messages with the boards next to each other: none lost, 1.5 ms on average and 19.6 ms at worst until the radio confirms, 17 ms for the slowest key from USB to the radio. Still to do:
 
-- The board runs each tune silently in the background and finds out when it loops or stops. The deck and the list show the length.
-- The fixed time under Playlist is only for tunes without one. A length can be typed in for each song.
-- To measure on the board: how long a song and the whole library take (`/api/stats`, `lengths`), and "Slowest key" under Settings while it works.
+- Take the SID out of the band and add it again, and switch either board off and on while a key is held.
+- Measure the time from a key on the main board to the sound, average and worst, with the page open and with a tune uploading.
+- Count lost messages across a room, through a wall and at the distance of a stage.
+- Find out how many devices the hotspot of the main board takes.
+- Let the home Wi-Fi drop and come back while the band plays.
 
-## Next: bring-up on hardware
+## Next: the rest of the bring-up of the SID
 
-The steps and the numbers measured so far are in [firmware/README.md](../firmware/README.md), under "Flash and first sound".
+The steps and all numbers so far are in [firmware/README.md](../firmware/README.md), under "Flash and first sound". Still to do:
 
-Done 2026-12-19:
-
-- Both boards flashed and started. Test tone and demo tune heard from the speaker.
-- Load with the demo on the 8580, about 20 seconds: 31% on average, 54% at worst, no underruns. 150 MHz is enough for that.
-- The serial link works in both directions. ESP32 to Zero: 150 frames without an error.
-- The ESP32 starts its own network and has its tune storage ready.
-- Startup volume raised from 96 to 180, because 96 was very quiet.
-- The web page is in use. 24 tunes uploaded from it, kept through two firmware updates over USB, and they play.
-- The 8 poly synths with chords of 3 notes: 27 to 31% load on average, 36% at worst, on the 8580 and the 6581, no underruns.
-- Demos of sounds, started through the web requests, play, stop and leave the owner's setup as it was.
-- The hotspot is open and answers the test addresses of Android, Apple and Windows as designed, asked with curl. A PC on it with one adapter keeps its internet on another.
-
-Still to do, in this order:
-
-- Joining a Wi-Fi network from the page.
-- A MIDI keyboard.
 - Filter sweeps by ear, on the 8580 and the 6581.
 - Crash handling, the load of Reed Organ with three notes, and the demo timed over a full minute.
-- The synth unit prototype in [host/synth-unit](../host/synth-unit/README.md) (built 2026-12-20): hear its 16 sounds, and `load all` for how many notes each holds.
+- A real knob: mapping it, and the Filter and Knobs tabs while it moves.
+- Joining a Wi-Fi network from the page.
+- "Slowest key" under Settings while the lengths of tunes are worked out.
 
-## Next: try the Wi-Fi setup that opens by itself
+## Next: the synth on a board
 
-Asked for by the owner and built 2026-12-19, not tried with real phones. Joining the board's own network, which has no password, opens the Wi-Fi choice by itself (a captive portal). How it works is in [host/esp32-web/README.md](../host/esp32-web/README.md), under "First connection" and "Things learned the hard way".
+It is in [host/synth-unit](../host/synth-unit/README.md) and passes its PC tests. The wiring is in [hardware/README.md](../hardware/README.md#synth).
 
-To try on real devices: an iPhone, a Samsung, another Android phone, a tablet and a Windows PC. For each:
+- Hear its 15 sounds and the piano.
+- Measure how many notes each of them holds.
+
+## Next: the Wi-Fi setup that opens by itself, on real phones
+
+Joining the board's own network, which has no password, is to open the Wi-Fi choice by itself (a captive portal). How it works is in [host/esp32-web/README.md](../host/esp32-web/README.md), under "First connection" and "Things learned the hard way".
+
+To try: an iPhone, a Samsung, another Android phone, a tablet and a Windows PC. For each:
 
 - Does the page open by itself, and does the list of networks fill?
 - Does the page survive the moment the board joins, and can the new address be read?
@@ -96,12 +75,22 @@ To try on real devices: an iPhone, a Samsung, another Android phone, a tablet an
 
 Then play a tune and a keyboard while a phone joins, and look at "Slowest key" under Settings.
 
+## After the current round, in this order
+
+- The framework for instruments. What every instrument needs (joining, radio, keys, settings, page, light, updates) comes out of the firmware of the SID and becomes a part of its own. The synth and the MIDI bridge are its first two users. [make-an-instrument.md](make-an-instrument.md) has the proposal and what is in the way.
+- An example instrument as a template: the smallest one that makes a sound, to copy and change.
+- Finish [make-an-instrument.md](make-an-instrument.md) against the real thing.
+- A timing offset for each instrument, with a click to set it by. Gear behind the MIDI bridge answers later than our own boards.
+- Loops on the instruments themselves, so that they also loop without a main board, and loops that go both ways.
+- The WAV player with a drum kit, then with a piano, bass and so on.
+- Speed tests: SIDs on the RP2350 at 150 and 300 MHz, SID on an ESP32-S3 alone.
+- Line out with a PCM5102A, see "Hardware to settle" in [band.md](band.md).
+
 ## Queued, ask before starting
 
-- Drum loops started from a keyboard button, playing along with live notes. Needs a sequencer in the engine and a rule for sharing three voices.
-- Tracker support. Check FOSS trackers and their formats and licenses first (GoatTracker, SID-Wizard, CheeseCutter).
-- Per-key touch: polyphonic aftertouch and MPE moving one voice and not the whole sound. Needs engine work. Whole-keyboard aftertouch is in the MIDI mapping job above.
+- Per-key touch: polyphonic aftertouch and MPE moving one voice and not the whole sound. Needs engine work. Today the hardest pressed key sets the value for the whole keyboard.
 - Engine additions that would help the imitated instruments most: volume wobble (vibraphone, tremolo strings), oscillators that keep a fixed pitch (bagpipe drones), a level for each oscillator, attack steps on oscillators 2 and 3, vibrato that fades in. Noted 2026-12-19.
+- Drum loops started from a keyboard button on the SID alone, playing along with live notes. Needs a sequencer in the engine and a rule for sharing three voices. The looper of the band may cover it.
 - Sound effects over a playing tune. A stated goal, not in protocol 1. The plan is that an effect takes voice 3.
 - Second emulated SID for 6 voices. Measure CPU load with one first.
 - Chained modules for more voices. The protocol already carries a SID index.
@@ -110,7 +99,37 @@ Then play a tune and a keyboard while a phone joins, and look at "Slowest key" u
 - Keys borrowing voices from a running tune instead of stopping it. Offered 2026-12-19; the owner chose stopping.
 - Ready-made firmware files. Before any are offered: add a list of the third-party code in them with the licence texts, and settle how ESP-IDF's Wi-Fi libraries, which come as binaries without source, fit with the GPL.
 
+Ideas for the Sounds page, not asked for yet:
+
+- Favourites, kept on the board.
+- Next and previous sound on a MIDI button go through all sounds. They could follow the filter on the page.
+- Compare: one key that switches between the changed sound and the saved one.
+- A demo of the sound with its unsaved changes.
+- Take away Duplicate. It does the same as Save as, only the suggested name differs.
+- Show on the piano which keys suit the loaded sound. The numbers are in `help.js` already.
+
 ## For the final PCB
 
-- Series resistors on the UART and BUSY lines. Without them a powered board feeds current into an unpowered one through the signal pins (2026-12-19, inferred). On the test module, power both boards at about the same time once wires 7 to 9 are on.
+- Series resistors on the UART and BUSY lines. Without them a powered board feeds current into an unpowered one through the signal pins (2026-12-19, inferred). On the bench, power both boards at about the same time once wires 7 to 9 are on.
 - Keep tune storage out of the last 4 KB of flash. The errata RP2350-E10 block in the UF2 may overwrite it on A2 chips (inferred).
+
+## Done
+
+On real boards:
+
+- The SID, first sound 2026-12-19: engine, RP2350 firmware, serial link, web page, tune library.
+- MIDI keyboard on the USB port: it plays, and a key of it can be mapped (2026-12-20).
+- The length of every tune, worked out on the board in the background (2026-12-20).
+- Sounds page: a list with search, filters and one line for each sound, a demo of each, live scopes, help texts, 112 factory sounds. The Stats tab reads both boards.
+- The light on the ESP32 board, with a brightness from 0 to 100.
+- First version of the main board and of band mode on the SID: a keyboard at the main board plays the SID by radio (2026-12-20).
+
+Spec of the MIDI mapping (asked for by the owner 2026-12-19), for whoever changes it:
+
+- Sources: controllers, keys and pads, aftertouch, pitch bend, mod wheel.
+- Targets: every sound setting of each part, output volume, chip model, 6581 filter curve, transpose, octave up and down, preset next, previous or a fixed one, part on and off, and the player: play, pause, stop, next, previous, next song.
+- Map from where the control is, with the knob icon beside it. The Knobs tab and the MIDI page list all mappings and can edit them.
+- Each mapping has a lowest and highest value, and can run backwards. Buttons are press or toggle. A knob takes over only once it passes the current value, so a sound does not jump when a preset changes.
+- Mappings belong to a keyboard profile, found again by USB vendor and product number. Name, duplicate, reset, export and import as a file. An unknown keyboard starts with the standard profile.
+- The goal in the owner's words: any MIDI keyboard becomes a SID synth. Plug it in and play, with no page open. The profile also keeps the sounds and the key split last used with that keyboard.
+- Standard profile: mod wheel and aftertouch give vibrato, pitch bend bends, pedal sustains, controllers 7, 71 and 74 as in the protocol.

@@ -170,6 +170,7 @@ input[type="range"]::-moz-range-thumb { width: 14px; height: 20px; border: 0; bo
 .lane-wave { grid-column: 1; font-size: 14px; color: var(--quiet); white-space: nowrap; min-height: 20px; }
 .lane .mute { grid-column: 2; grid-row: 1 / 3; align-self: center; background: none; border: 0; color: var(--quiet); width: 44px; height: 44px; padding: 0; cursor: pointer; }
 .mute svg { width: 24px; height: 18px; display: block; margin: auto; }
+.volume .mute { flex: none; width: 32px; height: 44px; margin: 0 -4px; padding: 0; background: none; border: 0; color: inherit; cursor: pointer; }
 .mute[aria-pressed="true"] { color: var(--bad); }
 canvas { display: block; width: 100%; border-radius: 2px; box-shadow: var(--glass); background:
   linear-gradient(var(--axis), var(--axis)) 0 50% / 100% 1px no-repeat,
@@ -237,47 +238,68 @@ tbody tr.over { box-shadow: 0 -3px 0 var(--accent); }
 
 /* Sounds ------------------------------------------------------------ */
 /* The panel with its tabs on the left, the sound that is loaded on the right. The panel folds away,
-   then its key stands beside the name of the sound and the rest takes the whole width. */
+   then its key, which is small in the row of tabs, says what it does beside the name of the sound,
+   and the rest takes the whole width. */
 .bench { display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 28px; align-items: start; }
 #browser { position: sticky; top: 14px; }
 #browse { width: 100%; }
+#browse svg { display: none; }
+.bench:not(.folded) #browse { position: absolute; left: 1px; top: 1px; z-index: 1; width: 40px; min-height: 36px; padding: 0; border: 0; border-right: 1px solid var(--line); border-radius: var(--radius) 0 0 0; background: none; box-shadow: none; color: var(--quiet); }
+.bench:not(.folded) #browse:hover { background: var(--hover); color: var(--text); }
+.bench:not(.folded) #browse:focus-visible { outline-offset: -3px; }
+.bench:not(.folded) #browse svg { display: block; width: 20px; height: 15px; }
+.bench:not(.folded) #browse > :not(svg) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 #browse kbd { margin: 0 0 2px 4px; font-size: 12px; line-height: 16px; min-width: 18px; padding: 0 3px; }
-#browse-box { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; height: calc(100vh - 276px - var(--deck)); min-height: 380px; overflow: hidden; background: var(--face) var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--relief); }
-body:has(#piano[hidden]) #browse-box { height: calc(100vh - 156px - var(--deck)); }
-#panel-tabs { flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border-bottom: 1px solid var(--line); background: var(--well); }
-#panel-tabs button { min-height: 42px; padding: 3px 0 0; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--quiet); font: inherit; cursor: pointer; }
+#browse-box { display: flex; flex-direction: column; gap: 8px; height: calc(100vh - 232px - var(--deck)); min-height: 380px; overflow: hidden; background: var(--face) var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--relief); }
+body:has(#piano[hidden]) #browse-box { height: calc(100vh - 112px - var(--deck)); }
+#panel-tabs { flex: none; padding-left: 40px; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border-bottom: 1px solid var(--line); background: var(--well); }
+#panel-tabs button { min-height: 36px; padding: 3px 0 0; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--quiet); font: inherit; cursor: pointer; }
 #panel-tabs button:hover { color: var(--text); background: var(--hover); }
 #panel-tabs button:focus-visible { outline-offset: -3px; }
 #panel-tabs [aria-selected="true"] { color: var(--text); background: var(--panel); border-bottom-color: var(--accent); }
 .tabpage { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding-top: 4px; overflow-y: auto; scrollbar-color: var(--edge) var(--well); }
 .tabpage > * { flex: none; }
 .tabpage > :not(ul) { margin: 0 14px; }
-#tab-sounds { overflow: hidden; }
-#find-notes label { flex: 1 1 auto; text-align: center; }
-#find-notes span { padding: 4px 8px; }
-#kinds summary { cursor: pointer; color: var(--quiet); }
-#kinds summary b { color: var(--value); font-weight: 600; }
-#kind-list { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 8px; }
-.tag { border: 1px solid var(--edge); border-radius: 12px; background: var(--well); color: var(--text); font: inherit; font-size: 13px; line-height: 18px; padding: 2px 9px; cursor: pointer; }
-.tag small { margin-left: 5px; font-size: 12px; color: var(--quiet); }
-.tag:hover { background: var(--hover); }
-.tag[aria-pressed="true"], .tag[aria-pressed="true"] small { background: var(--accent); border-color: var(--lit-edge); color: var(--on-accent); }
-#find-count { font-size: 14px; }
+#tab-sounds { overflow: hidden; gap: 6px; padding-top: 0; }
+#tab-sounds > .find-row { display: flex; align-items: center; gap: 8px; margin: 0 8px; }
+#find { flex: 1; min-width: 0; min-height: 30px; padding: 2px 9px; font-size: 15px; }
+#find-count { font-size: 13px; white-space: nowrap; }
+#find-count.on { color: var(--value); }
+#find-all { min-height: 30px; padding: 0 9px; font-size: 14px; }
+#find-notes { flex: none; flex-wrap: nowrap; }
+#find-notes span { padding: 3px 8px; font-size: 14px; white-space: nowrap; }
+#kind-key { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 28px; padding: 0 6px 0 7px; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--sheen) var(--well); color: var(--text); font: inherit; font-size: 14px; cursor: pointer; }
+#kind-key::after { content: ""; flex: none; border: 4px solid transparent; border-top: 5px solid; border-bottom: 0; }
+#kind-key:hover { background-color: var(--hover); }
+#kind-key.lit { background-color: var(--accent); border-color: var(--lit-edge); color: var(--on-accent); box-shadow: var(--lit-glow); }
+#kind-now { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#kind-list { position: fixed; inset: auto; margin: 0; padding: 6px; overflow-y: auto; columns: 2; column-gap: 6px; background: var(--raised); border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: 0 8px 28px #000; color: inherit; }
+.tag { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 2px 8px; border: 0; border-radius: 3px; background: none; color: var(--text); font: inherit; font-size: 14px; text-align: left; break-inside: avoid; cursor: pointer; }
+.tag small { font-size: 13px; color: var(--quiet); }
+.tag:hover, .tag:hover small { background: var(--hover); color: var(--text); }
+.tag:focus-visible { outline-offset: -2px; }
+.tag[aria-pressed="true"], .tag[aria-pressed="true"] small { background: var(--accent); color: var(--on-accent); }
 #sound-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-top: 1px solid var(--line); scrollbar-color: var(--edge) var(--well); }
-.sound { display: flex; align-items: center; gap: 4px; padding-right: 8px; border-bottom: 1px solid var(--line); }
+.sound { display: flex; align-items: center; gap: 4px; height: 29px; padding-right: 6px; border-bottom: 1px solid var(--line); }
 .sound[hidden] { display: none; }
 .sound:hover { background: var(--raised); }
-.pick { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; padding: 6px 4px 6px 14px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.pick, .sound .demo { scroll-margin-top: 36px; }
+.pick { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: 8px; padding: 0 4px 0 12px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.pick, .sound .demo { scroll-margin-top: 26px; }
 .pick:focus-visible { outline-offset: -2px; }
-.pick b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pick .about { grid-column: 1 / -1; font-size: 13px; line-height: 17px; color: var(--quiet); }
-.kind-head { position: sticky; top: 0; z-index: 2; padding: 5px 14px 4px; background: var(--raised); border-bottom: 1px solid var(--line); color: var(--head); font-size: 14px; }
+.pick b { flex: 1; font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kind-head { position: sticky; top: 0; z-index: 2; padding: 2px 12px; background: var(--raised); border-bottom: 1px solid var(--line); color: var(--head); font-size: 13px; line-height: 17px; }
 .kind-head[hidden] { display: none; }
-.pick .notes { grid-row: 1; grid-column: 2; align-self: center; font-size: 13px; color: var(--quiet); }
+.pick .notes { flex: none; font-size: 13px; color: var(--quiet); }
 .pick .notes.many { color: var(--v1); }
 .sound:has([aria-current]) { background: var(--pick); color: var(--on-pick); box-shadow: inset 3px 0 0 var(--accent); }
-.sound .demo { flex: none; width: 40px; min-height: 34px; padding: 0; }
+.sound .demo { flex: none; width: 30px; min-height: 23px; padding: 0; }
+.sound .demo svg { width: 16px; height: 12px; }
+.sound .demo:not(:hover, :active, [aria-pressed="true"]) { border-color: transparent; background: none; box-shadow: none; }
+/* Beside the panel, for the row that the mouse or the keyboard is on */
+#sound-card { position: fixed; left: 0; top: 0; z-index: 6; width: min(300px, calc(100vw - 16px)); padding: 9px 13px 11px; background: var(--raised); border: 1px solid var(--edge); border-radius: var(--radius); box-shadow: 0 8px 28px #000; font-size: 15px; line-height: 1.4; pointer-events: none; }
+#sound-card b { font-weight: 600; color: var(--head); overflow-wrap: anywhere; }
+#sound-card .quiet { font-size: 13px; }
+#sound-card p + p { margin-top: 4px; }
 .patch { display: flex; gap: 12px 24px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .patch-pick { display: flex; gap: 6px; align-items: center; }
 .patch-pick .key { width: 44px; min-height: 44px; padding: 0; }
@@ -372,7 +394,7 @@ body:has(#piano[hidden]) #browse-box { height: calc(100vh - 156px - var(--deck))
 .group > * { grid-column: 1 / -1; }
 .group > .half, .pair-group > .field { grid-column: auto; }
 .half .named { gap: 4px; }
-@media (min-width: 1081px) and (max-width: 1299px) {  /* three narrow cards, the value goes below its name */
+@media (min-width: 1081px) and (max-width: 1439px), (min-width: 1081px) and (max-width: 1599px) and (pointer: coarse) {  /* three narrow cards, the value goes below its name */
   .group > .half > output { grid-column: 1 / -1; text-align: left; }
 }
 .toggles { display: grid; }
@@ -452,12 +474,14 @@ small:empty { display: none; }
 #monitor { min-height: 120px; }
 #others-box { width: 100%; }
 
+#band-part .bar, #band-now { margin-top: 10px; }
+
 /* First Wi-Fi setup: the Wi-Fi part of the settings, with nothing around it */
 #setup { display: grid; gap: 12px; }
 #setup-address { font-size: 26px; line-height: 1.2; font-weight: 600; color: var(--accent); overflow-wrap: anywhere; white-space: pre-line; }
 #setup-address:empty, #setup-more:empty { display: none; }
 #setup-leave { text-decoration: none; }
-[data-setup] :is(nav, .lamps, .deck, #settings-title, #wifi-title, #wifi-now, #wifi-forget, #fallback, .columns > div + div) { display: none; }
+[data-setup] :is(nav, .lamps, .deck, #settings-title, #wifi-title, #wifi-now, #wifi-forget, #fallback, #band-part, .columns > div + div) { display: none; }
 [data-setup] #settings-screen { width: 100%; max-width: 620px; margin: 0 auto; }
 [data-setup] .columns { grid-template-columns: minmax(0, 1fr); margin-top: 0; }
 [data-setup] .mark { pointer-events: none; }
@@ -528,12 +552,12 @@ button.tie { cursor: pointer; }
 /* Knobs, a tab of the panel */
 .lamp { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 7px rgba(255, 133, 38, .8); }
 .lamp.bad { background: none; border: 2px solid var(--bad); box-shadow: none; }
-#knob-from { display: flex; align-items: center; gap: 10px; padding-top: 8px; }
+#knob-from { display: flex; align-items: center; gap: 10px; }
 #knob-profile { flex: 1; }
 #knob-list li { display: flex; align-items: center; gap: 4px; padding-right: 8px; border-top: 1px solid var(--line); border-left: 3px solid transparent; }
 #knob-list li:hover { background: var(--raised); }
 #knob-list li.moved { background: var(--pick); border-left-color: var(--accent); }
-.go { flex: 1; min-width: 0; display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 0 8px; align-items: center; padding: 7px 2px 8px 11px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.go { flex: 1; min-width: 0; display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 0 8px; align-items: center; padding: 4px 2px 5px 11px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .go:disabled { cursor: default; }
 .go:focus-visible { outline-offset: -2px; }
 .go b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 400; }
@@ -605,9 +629,14 @@ dialog .bar { justify-content: flex-end; margin-top: 8px; }
   #browse kbd { display: none; }
   .key, .keys-tools .key, .buttons .key, .modes .key, select, input[type="text"], input[type="search"], input[type="password"] { min-height: 44px; }
   .choice span, .poly-set .choice span { padding: 10px 14px; }
+  #find { min-height: 40px; font-size: 16px; }
   #find-notes span { padding: 9px 8px; }
-  .tag { padding: 8px 12px; border-radius: 18px; }
-  .sound .demo { width: 48px; }
+  #kind-key, .tag { min-height: 40px; }
+  #find-all { min-height: 40px; }
+  .sound { height: 40px; }
+  .sound .demo { width: 48px; min-height: 38px; }
+  .bench:not(.folded) #browse { width: 44px; min-height: 48px; }
+  #panel-tabs { padding-left: 44px; }
   /* At least 44 pixels each way, beside the i as well. On a button there is no room for that, so there
      the icon stands above its button. */
   .map-key { min-width: 44px; height: 44px; justify-content: center; margin: -8px 0; }
@@ -618,7 +647,7 @@ dialog .bar { justify-content: flex-end; margin-top: 8px; }
   .map-key.waits span { border-style: dashed; background: none; }
   .field > .map-key { margin: -11px -6px -11px 0; }
   .field:has(> select) > .map-key { margin: -8px -6px -4px 0; }
-  .sound > .map-key { visibility: visible; margin: 0; }
+  .sound > .map-key { margin: -3px 0; }
   .map-frame { flex-direction: column-reverse; }
   .map-frame > .map-key, .map-frame > .map-key.on, .map-frame > .map-key.waits { position: static; height: 44px; margin: -6px 0 0; padding: 0; background: none; }
   .map-frame > .map-key .knob, .map-frame > .map-key.on .knob { width: 17px; height: 17px; }
@@ -637,7 +666,6 @@ dialog .bar { justify-content: flex-end; margin-top: 8px; }
   .info::after { inset: -11px; }
   .field .info, .toggles .info { margin: 0 8px 0 0; }
   .toggles { margin-right: -12px; }
-  .pick { padding-top: 9px; padding-bottom: 9px; }
   .check, .toggles .check { min-height: 44px; }
   input[type="checkbox"] { width: 24px; height: 24px; }
   input[type="range"] { height: 36px; }
@@ -656,9 +684,9 @@ dialog .bar { justify-content: flex-end; margin-top: 8px; }
   .chip > summary + h2 { margin-top: 20px; }
   .group, .group.pair-group { grid-column: 1 / -1; }
   .bench { grid-template-columns: minmax(0, 1fr); gap: 14px; }
-  #browser { position: static; }
+  #browser { position: relative; top: 0; }
   #browse-box, body:has(#piano[hidden]) #browse-box { height: 60vh; }
-  .folded #browser { position: sticky; }
+  .folded #browser { position: sticky; top: 14px; }
   .folded #sound-lanes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .folded #sound-lanes canvas { height: clamp(90px, 12vh, 180px); }
   .columns.maps-first { grid-template-columns: minmax(0, 1fr); gap: 28px; }
@@ -667,6 +695,11 @@ dialog .bar { justify-content: flex-end; margin-top: 8px; }
   .filter { flex-direction: row; align-items: center; }
   .filter canvas { height: 96px; width: 45%; flex: none; }
   .filter p { padding: 0 0 0 18px; min-height: 0; }
+}
+@media (max-width: 1260px) {
+  .deck { gap: 14px; }
+  .songs label { display: none; }
+  .volume { width: 130px; }
 }
 @media (max-width: 1120px) {
   .lamps li.on .word { display: none; }
@@ -686,7 +719,7 @@ dialog .bar { justify-content: flex-end; margin-top: 8px; }
   .songs label { display: none; }
   .volume { width: 120px; }
 }
-@media (min-width: 721px) and (max-width: 980px) {
+@media (min-width: 721px) and (max-width: 1080px) {
   .buttons .key { width: 42px; }
   .buttons #toggle { width: 60px; }
   .track { min-width: 116px; }

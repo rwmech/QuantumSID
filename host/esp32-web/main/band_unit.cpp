@@ -1,0 +1,505 @@
+/*
+ * band_unit.cpp
+ * Description: a unit's side of the band: finding its main board again, what it is asked and
+ *              told, and what it tells by itself. For every kind of unit
+ * Status: complete for live playing, without loops. Tested on a PC by tests/band_unit_test.cpp
+ * Required: common/band_protocol.h. No ESP-IDF, so that the PC can test it
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include "band_unit.h"
+
+#include <string.h>
+
+#include <algorithm>
+
+namespace {
+
+constexpr uint8_t kNobody[6] = {};
+
+bool same(const uint8_t a[6], const uint8_t b[6]) { return memcmp(a, b, 6) == 0; }
+
+// The same but for the time, which runs by itself
+bool same_tune(const band::TuneState &a, const band::TuneState &b)
+{
+    return a.phase == b.phase && a.song == b.song && a.songs == b.songs && a.voices == b.voices && a.id == b.id &&
+           a.length_ms == b.length_ms && strncmp(a.name, b.name, sizeof a.name) == 0;
+}
+
+}  // namespace
+
+bool BandUnit::good(const Home &h)
+{
+    return h.magic == Home::kMagic && memchr(h.ssid, 0, sizeof h.ssid) && memchr(h.name, 0, sizeof h.name) &&
+           band::is_main_hotspot(h.ssid) && !same(h.main, kNobody) && h.channel <= 14 && h.place <= band::kMaxUnits;
+}
+
+void BandUnit::start(const Home &home, uint32_t seed, int64_t now, const Home &former)
+{
+    stop();
+    home_ = kept_ = home;
+    kept_at_ = now - kKeepEvery;
+    on_ = true;
+    knows_run_ = changed_ = false;
+    over_ = Over::No;
+    started_ = waits_from_ = now;
+    free_.start(seed);
+    former_ = former;
+    telling_ = false;
+    told_news_ = news_;
+    heard_ = 0;
+    hurry_hello(now);
+    numbers_ = band::Numbers(static_cast<uint16_t>(seed));
+    ours_.restart();
+    all_.restart();
+    flights_ = 0;
+    flying_count_ = 0;
+}
+
+void BandUnit::stop()
+{
+    if (in_) {
+        const band::Bye bye = {band::BYE_LEAVING};
+        post(band::MSG_BYE, band::encode(bye, content()));
+        lose();
+    }
+    on_ = false;
+}
+
+void BandUnit::lose()
+{
+    in_ = false;
+    keys_.leave(host_);
+    host_.left();
+    bars_.stop();
+    order_.clock = 0;
+    std::fill_n(listed_, kMostRows, false);
+    knows_tune_ = false;
+}
+
+void BandUnit::end(Over why)
+{
+    if (in_) {
+        lose();
+    }
+    over_ = why;
+}
+
+BandUnit::State BandUnit::state(int64_t now) const
+{
+    if (!on_ || over_ != Over::No) {
+        return State::Off;
+    }
+    if (heard_ == 0 || now - heard_ >= band::kMainGoneMs * 1000LL) {
+        return State::Looking;
+    }
+    return in_ ? State::In : State::Waiting;
+}
+
+BandUnit::Figures BandUnit::figures() const
+{
+    return {ours_.good() + all_.good(),         bad_,
+            ours_.lost() + all_.lost(),         ours_.repeated() + all_.repeated(),
+            keys_.repaired(), keys_.timeouts()};
+}
+
+bool BandUnit::post(uint8_t type, size_t len)
+{
+    if (flights_ >= kFlights) {
+        return false;
+    }
+    const size_t n = band::encode_frame(type, home_.band, numbers_.next(), content(), len, frame_);
+    if (n == 0 || !host_.send(home_.main, frame_, n)) {
+        return false;
+    }
+    flight_[flights_++] = type;
+    return true;
+}
+
+bool BandUnit::flies(uint8_t type) const { return std::find(flight_, flight_ + flights_, type) != flight_ + flights_; }
+
+void BandUnit::sent(const uint8_t to[6], bool arrived)
+{
+    if (telling_ && same(to, former_.main)) {
+        telling_ = false;
+        if (arrived) {
+            former_ = {};
+        }
+        return;
+    }
+    if (!on_ || flights_ == 0 || !same(to, home_.main)) {
+        return;
+    }
+    const uint8_t type = flight_[0];
+    std::copy(flight_ + 1, flight_ + flights_, flight_);
+    flights_--;
+    // What did not arrive still differs from what was told, so it goes out again
+    if (type == band::MSG_CHANGED) {
+        for (int i = 0; arrived && i < flying_count_; i++) {
+            told_[flying_[i].row] = flying_[i].value;
+        }
+        flying_count_ = 0;
+    } else if (type == band::MSG_TUNE_STATE && arrived) {
+        tune_told_ = tune_flying_;
+        knows_tune_ = in_;
+    } else if (type == band::MSG_HELLO && arrived) {
+        told_news_ = said_news_;
+    }
+}
+
+void BandUnit::received(const uint8_t from[6], bool to_all, const uint8_t *data, size_t len, int64_t at, int64_t now)
+{
+    if (!on_ || over_ != Over::No) {
+        return;
+    }
+    band::Frame f;
+    const band::Bad bad = band::decode_frame(data, len, f);
+    if (bad != band::Bad::Nothing) {
+        bad_ += bad != band::Bad::Magic;  // other things use ESP-NOW too
+        return;
+    }
+    if (to_all && f.type == band::MSG_HERE) {
+        here(from, f, now);
+        return;
+    }
+    if (f.type == band::MSG_CALL || f.type == band::MSG_INVITE) {
+        // Ours is about to say HERE, and takes us back with that. If it has said so, it knows from
+        // our HELLO that we are there
+        const bool ours = home_.is(from, f.band);
+        if (free(now) && !(ours && (f.type == band::MSG_INVITE || heard_ != 0))) {
+            bad_ += !free_.received(from, to_all, f, now);
+        }
+        return;
+    }
+    if (same(from, kNobody) || !same(from, home_.main) || f.band == band::kNoBand || f.band != home_.band) {
+        return;
+    }
+    if (!(to_all ? all_ : ours_).take(f.seq)) {
+        return;
+    }
+    if (to_all != (f.type == band::MSG_BEAT)) {
+        bad_++;
+        return;
+    }
+    if (!to_all) {
+        spoken_ = now;
+        gap_ = kHelloEvery;
+    }
+    message(f, at, now);
+}
+
+void BandUnit::here(const uint8_t from[6], const band::Frame &f, int64_t now)
+{
+    band::Here h;
+    if (f.band == band::kNoBand || !band::decode(f.content, f.len, h)) {
+        bad_++;
+        return;
+    }
+    if (!same(from, home_.main)) {
+        if (former_.is(from, f.band)) {
+            tell_former();
+        }
+        return;  // another band, or somebody who took the name of ours
+    }
+    const bool other_band = f.band != home_.band;  // the first one, or it has forgotten everything
+    if (other_band || !knows_run_ || run_ != h.run) {
+        if (in_) {
+            lose();
+        }
+        if (knows_run_ && run_ != h.run && home_.for_now()) {
+            end(Over::Ended);
+            return;
+        }
+        knows_run_ = true;
+        run_ = h.run;
+        all_.restart();
+        ours_.restart();
+        hurry_hello(now);
+    }
+    if (!all_.take(f.seq)) {
+        return;
+    }
+    heard_ = now;
+    if (other_band) {
+        home_.band = f.band;
+        home_.place = 0;
+    }
+    home_.channel = h.channel;
+    memset(home_.name, 0, sizeof home_.name);  // so that two can be compared as they are
+    memcpy(home_.name, h.name, strnlen(h.name, sizeof home_.name - 1));
+}
+
+void BandUnit::message(const band::Frame &f, int64_t at, int64_t now)
+{
+    const uint8_t *p = f.content;
+    bool ok = true;
+    switch (f.type) {
+    case band::MSG_WELCOME: {
+        band::Welcome w;
+        ok = band::decode(p, f.len, w);
+        if (ok && w.place == 0 && in_) {
+            lose();
+        } else if (ok && w.place != 0) {
+            in_ = true;
+            home_.join(w.flags);
+            knows_tune_ = false;  // it may have forgotten that, and asks for settings by itself
+            home_.place = w.place;
+        }
+        break;
+    }
+    case band::MSG_BYE: {
+        band::Bye b;
+        ok = band::decode(p, f.len, b);
+        if (ok && b.reason == band::BYE_REMOVED) {
+            end(Over::Removed);
+        } else if (ok && in_) {
+            lose();  // tick() says HELLO again, once a second
+        }
+        break;
+    }
+    case band::MSG_PING: {
+        band::Ping ping;
+        ok = band::decode(p, f.len, ping);
+        if (ok && in_ && !ping.answer) {
+            uint16_t notes = 0;
+            uint8_t who = 0;
+            host_.played(notes, who);
+            const uint32_t held = static_cast<uint32_t>(std::max<int64_t>(now - at, 0));
+            post(band::MSG_PING, band::encode(band::answer(ping, held, host_.clock(), notes, who), content()));
+        }
+        break;
+    }
+    case band::MSG_MIDI: {
+        band::Midi m;
+        ok = band::decode(p, f.len, m);
+        if (ok && in_) {
+            keys_.message(m, now, host_);
+        }
+        break;
+    }
+    case band::MSG_KEYBOARD: {
+        band::Keyboard k;
+        ok = band::decode(p, f.len, k);
+        if (ok && in_) {
+            host_.keyboard(k);
+        }
+        break;
+    }
+    case band::MSG_SETTINGS: {
+        band::SettingsAsk a;
+        ok = band::is_settings_ask(p, f.len) && band::decode(p, f.len, a);
+        if (ok && in_) {
+            answer_settings(a.first);
+        }
+        break;
+    }
+    case band::MSG_SETTING: {
+        band::Values v;
+        ok = band::decode(p, f.len, v);
+        for (int i = 0; ok && in_ && i < v.count; i++) {
+            host_.set(v.at[i].number, v.at[i].value);
+        }
+        break;
+    }
+    case band::MSG_TUNE: {
+        band::Tune t;
+        ok = band::decode(p, f.len, t);
+        if (ok && in_) {
+            order_.clock = 0;  // the one that still waits
+            if (t.clock) {
+                order_ = t;
+                clock_at_ = now;
+                start_tune(now);
+            } else {
+                host_.tune(t);
+            }
+        }
+        break;
+    }
+    case band::MSG_BEAT: {
+        band::Beat b;
+        ok = band::decode(p, f.len, b);
+        if (ok) {
+            bars_.take(b);
+        }
+        break;
+    }
+    default:
+        break;  // from a later version, or not meant for a unit
+    }
+    bad_ += !ok;
+}
+
+void BandUnit::hurry_hello(int64_t now) { hello_at_ = now - kHelloEvery; }
+
+void BandUnit::hello(int64_t now)
+{
+    band::Hello h = {};
+    host_.describe(h);
+    h.place = home_.place;
+    hello_at_ = now;
+    said_news_ = news_;
+    post(band::MSG_HELLO, band::encode(h, content()));
+}
+
+// The main board that had us may come back any time later, with us still in its list
+void BandUnit::tell_former()
+{
+    if (telling_) {
+        return;
+    }
+    const size_t len = band::encode(band::Bye{band::BYE_ELSEWHERE}, content());
+    const size_t n = band::encode_frame(band::MSG_BYE, former_.band, numbers_.next(), content(), len, frame_);
+    telling_ = n != 0 && host_.send(former_.main, frame_, n);
+}
+
+void BandUnit::answer_call(int64_t now)
+{
+    uint8_t to[6];
+    uint32_t number;
+    if (free_.due(now, to, number)) {
+        band::Hello h = {};
+        host_.describe(h);
+        const uint8_t place = home_.is(to, number) && !home_.for_now() ? home_.place : 0;
+        const size_t n = FreeUnit::answer(h, place, numbers_.next(), frame_);
+        if (n) {
+            host_.send(to, frame_, n);  // it calls again if this one gets lost
+        }
+    }
+}
+
+void BandUnit::answer_settings(uint16_t first)
+{
+    const int total = std::min(host_.rows(), kMostRows);
+    page_.total = static_cast<uint16_t>(total);
+    page_.first = first;
+    page_.count = 0;
+    for (int i = first; i < total && page_.count < band::kMaxSettingRows; i++) {
+        host_.row(i, page_.row[page_.count++]);
+    }
+    if (!post(band::MSG_SETTINGS, band::encode(page_, content()))) {
+        return;  // the main board asks again
+    }
+    for (int i = 0; i < page_.count; i++) {  // encode() has put in how many fit
+        told_[first + i] = page_.row[i].value;
+        listed_[first + i] = true;
+    }
+}
+
+void BandUnit::tell_values()
+{
+    const int total = std::min(host_.rows(), kMostRows);
+    host_.values(now_);
+    band::Values v = {};
+    for (int i = 0; i < total && v.count < band::kMaxValues; i++) {
+        if (listed_[i] && now_[i] != kNoValue && now_[i] != told_[i]) {
+            band::SettingRow row;
+            host_.row(i, row);
+            v.at[v.count].number = row.number;
+            v.at[v.count].value = now_[i];
+            flying_[v.count].row = static_cast<uint16_t>(i);
+            flying_[v.count].value = now_[i];
+            v.count++;
+        }
+    }
+    flying_count_ = v.count;
+    if (v.count && !post(band::MSG_CHANGED, band::encode(v, content()))) {
+        flying_count_ = 0;
+    }
+}
+
+// As exactly as tick() is called. The shared clock is gone for as long as the radio has lost the
+// main board's network, and then nobody knows the time.
+void BandUnit::start_tune(int64_t now)
+{
+    const uint64_t clock = host_.clock();
+    if (!clock) {
+        order_.clock = now - clock_at_ < kNoClock ? order_.clock : 0;
+        return;
+    }
+    clock_at_ = now;
+    if (clock >= order_.clock) {
+        order_.clock = 0;
+        host_.tune(order_);
+    }
+}
+
+void BandUnit::keep(int64_t now)
+{
+    // Whether it belongs to this band, and for how long, cannot wait: without its place it would
+    // come back as a stranger. Only a forged message could change these all the time.
+    const bool urgent = home_.for_now() != kept_.for_now() || home_.place != kept_.place;
+    if (memcmp(&home_, &kept_, sizeof home_) != 0 && now - kept_at_ >= (urgent ? kKeepSoon : kKeepEvery)) {
+        kept_ = home_;
+        kept_at_ = now;
+        changed_ = true;
+    }
+}
+
+void BandUnit::tell_tune(int64_t now)
+{
+    band::TuneState t = {};
+    host_.tune_state(t);
+    if (order_.clock) {
+        t.phase = band::TUNE_WAITING;
+        t.id = order_.id;
+        t.song = order_.song;
+    }
+    const bool runs = t.phase == band::TUNE_PLAYING && now - tune_at_ >= band::kTuneStateEveryMs * 1000LL;
+    if (knows_tune_ && !runs && same_tune(t, tune_told_)) {
+        return;
+    }
+    tune_flying_ = t;
+    tune_at_ = now;
+    post(band::MSG_TUNE_STATE, band::encode(t, content()));
+}
+
+void BandUnit::tick(int64_t now)
+{
+    if (!on_ || over_ != Over::No) {
+        return;
+    }
+    keep(now);
+    keys_.tick(now, host_);
+    const State s = state(now);
+    waits_from_ = s == State::Waiting ? waits_from_ : now;
+    if (s == State::Looking) {
+        if (in_) {
+            lose();
+        }
+        answer_call(now);  // only a unit that is free has heard one
+        return;
+    }
+    if (s == State::Waiting) {
+        if (now - hello_at_ >= kHelloEvery && !flies(band::MSG_HELLO)) {
+            hello(now);
+        }
+        answer_call(now);
+        return;
+    }
+    if (order_.clock) {
+        start_tune(now);
+    }
+    // The main board shows a link to our page from this, so it goes out until it has arrived
+    const bool tried = said_news_ == news_;
+    if (told_news_ != news_ && now - hello_at_ >= (tried ? kHelloEvery : kSoonest) && !flies(band::MSG_HELLO)) {
+        hello(now);
+    }
+    // It drops a unit that was out of reach for some seconds and is silent from then on, which
+    // we only notice by this. Counted up to the last HERE, so that nothing is said into a gap.
+    if (heard_ - spoken_ >= kSilence && heard_ > hello_at_ && now - hello_at_ >= gap_ && !flies(band::MSG_HELLO)) {
+        gap_ = std::min(2 * gap_, kMostGap);
+        hello(now);
+    }
+    if (now - values_at_ < kValuesEvery) {
+        return;
+    }
+    values_at_ = now;
+    if (!flies(band::MSG_CHANGED)) {
+        tell_values();
+    }
+    if (!flies(band::MSG_TUNE_STATE)) {
+        tell_tune(now);
+    }
+}
