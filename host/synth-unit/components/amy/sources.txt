@@ -1,0 +1,28 @@
+# sources.txt
+# Description: the files of third_party/amy/src that are built, for the board and for the PC tests
+# Status: complete
+# Required: read by CMakeLists.txt beside it and by tests/run.py
+# Copyright (C) 2026 Robert Mech
+# SPDX-License-Identifier: GPL-3.0-or-later
+algorithms.c
+amy.c
+amy_midi.c
+api.c
+custom.c
+cv_trigger.c
+delay.c
+envelope.c
+filters.c
+instrument.c
+interp_partials.c
+libminiaudio-audio.c
+log2_exp2.c
+midi_mappings.c
+note_output.c
+oscillators.c
+parse.c
+patches.c
+pcm.c
+sequencer.c
+transfer.c
+i2s.c

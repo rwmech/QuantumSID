@@ -1,0 +1,44 @@
+# CMakeLists.txt
+# Description: sources and component requirements of the synth unit
+# Status: complete
+# Required: ESP-IDF 5.4.0, components/amy, main/ of host/esp32-web, common/ of this repo
+# Copyright (C) 2026 Robert Mech
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+get_filename_component(common "${CMAKE_CURRENT_LIST_DIR}/../../../common" ABSOLUTE)
+# The USB MIDI host and the light are used from where they are. They find their own headers
+# first, because they name them in quotes and they lie beside them. Ours find ours first for the
+# same reason, so board.h and demo.h may exist in both folders.
+get_filename_component(web "${CMAKE_CURRENT_LIST_DIR}/../../esp32-web/main" ABSOLUTE)
+
+idf_component_register(
+    SRCS
+        "audio.cpp"
+        "commands.cpp"
+        "console.cpp"
+        "demo.cpp"
+        "engine.cpp"
+        "main.cpp"
+        "midi_in.cpp"
+        "sound_table.cpp"
+        "synth.cpp"
+        "${web}/status_light.cpp"
+        "${web}/text.cpp"
+        "${web}/usb_midi.cpp"
+    INCLUDE_DIRS "." "${web}" "${common}"
+    REQUIRES
+        amy
+        esp_app_format
+        esp_driver_gpio
+        esp_driver_i2s
+        esp_driver_rmt
+        esp_driver_uart
+        esp_timer
+        nvs_flash
+        usb
+)
+
+target_compile_options(${COMPONENT_LIB} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17> -Wall -Wextra)
+if(QSID_UPSTREAM_SOUNDS)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE QSID_UPSTREAM_SOUNDS)
+endif()

@@ -80,6 +80,7 @@ Still to do, in this order:
 - A MIDI keyboard.
 - Filter sweeps by ear, on the 8580 and the 6581.
 - Crash handling, the load of Reed Organ with three notes, and the demo timed over a full minute.
+- The synth unit prototype in [host/synth-unit](../host/synth-unit/README.md) (built 2026-12-20): hear its 16 sounds, and `load all` for how many notes each holds.
 
 ## Next: try the Wi-Fi setup that opens by itself
 
