@@ -196,7 +196,7 @@ BUGS = [
     ("free_units_are_called_now_and_then_and_at_once", C, "    if (!calls_) {  // else it goes on already", "    {"),
     ("free_units_are_called_now_and_then_and_at_once", C, "        calls_ = kMostCalls;\n", ""),
     ("an_invitation_that_gets_lost_is_sent_again", C, "u.invited = u.invited || arrived;", "u.invited = true;"),
-    ("an_invitation_that_gets_lost_is_sent_again", C, "        u.invite_at = now + kInviteEvery;\n", ""),
+    ("an_invitation_that_gets_lost_is_sent_again", C, "        u.invite_at = now + u.invite_gap;\n", ""),
     ("a_confirmation_that_gets_lost_does_no_harm", C, "    u.come_until = u.free_at = u.invite_at = 0;\n", ""),
     ("a_unit_that_restarts_on_its_way_is_invited_again", C, "            u->invited = false;\n", ""),
     ("a_unit_that_restarts_on_its_way_is_invited_again", C, "            u->invite_until = u->come_until;\n", ""),

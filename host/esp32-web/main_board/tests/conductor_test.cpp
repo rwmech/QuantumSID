@@ -221,12 +221,19 @@ TEST(strangers_do_not_hide_a_real_unit)
     fake::Band b(1);
     uint8_t content[band::kMaxContent], frame[band::kMaxFrame];
     band::Hello h = {};
-    for (int i = 0; i <= Conductor::kMostFound; i++) {  // as many as fit, they are there first, and one speaks again
-        h.id[4] = static_cast<uint8_t>(1 + i % Conductor::kMostFound);
-        const size_t n = band::encode(h, content);
-        const size_t size = band::encode_frame(band::MSG_HELLO, 0, 9, content, n, frame);
-        b.main->received(h.id, frame, size, b.now + i);
+    b.units[0]->on = false;
+    // As many as fit are there first. They come slowly enough to be let in, and speak all the time
+    for (int round = 0; round < 10; round++) {
+        for (int i = 0; i <= Conductor::kMostFound; i++) {
+            h.id[4] = static_cast<uint8_t>(1 + i % Conductor::kMostFound);  // the first one speaks last, too
+            const size_t n = band::encode(h, content);
+            const size_t size = band::encode_frame(band::MSG_HELLO, 0, 9, content, n, frame);
+            b.main->received(h.id, frame, size, b.now + i);
+        }
+        b.pass(1000);
     }
+    CHECK_EQ(b.view().found_count, Conductor::kMostFound);
+    b.units[0]->on = true;
     b.pass(1200);
     CHECK(b.main->add(b.units[0]->id, b.now) == Result::Ok);
     CHECK(b.main->add(h.id, b.now) == Result::Ok);
