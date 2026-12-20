@@ -133,11 +133,13 @@
       && lengthOf(14) === '0:41' && rows().every((r) => /^((about )?\d+:\d\d|unknown|\.\.\.)$/.test(lengthOf(Number(r.dataset.id)))));
     const cut = () => $$('#tunes th, #tunes td.num').filter((c) => c.scrollWidth > c.clientWidth).map((c) => c.textContent);
     await test('every column has the room it needs', () => { if (cut().length) throw new Error(cut().join(', ')); }, () => true);
-    await test('the bar has room for a rough length and the name', async () => {
-      playRow(5);
-      await until(() => deckSays(/about 3:23$/));
-      const [track, time, title] = [document.querySelector('.track').clientWidth, $('deck-time').scrollWidth, $('deck-title').offsetWidth];
-      if (time > track || title < 80) throw new Error([track, time, title].join(' '));
+    await test('the bar has room for a rough length, for what stands in for one and for the name', async () => {
+      for (const [id, says] of [[10, /work/], [4, /unknown$/], [5, /about 3:23$/]]) {
+        playRow(id);
+        await until(() => state.player.id === id && deckSays(says));
+        const [track, time, title] = [document.querySelector('.track').clientWidth, $('deck-time').scrollWidth, $('deck-title').offsetWidth];
+        if (time > track || title < 80) throw new Error([id, track, time, title].join(' '));
+      }
     }, () => true);
     await test('the bar shows elapsed and length', () => playRow(14), () => state.player.id === 14 && deckSays(/^0:0\d \/ 0:41$/) && $('deck-time').checkVisibility());
     await test('a rough one says about', () => playRow(5), () => deckSays(/^0:0\d \/ about 3:23$/));

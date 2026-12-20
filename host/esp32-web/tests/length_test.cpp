@@ -164,6 +164,11 @@ TEST(lengths_of_another_file_are_not_taken)
     CHECK(refused([](Record &b) { b.songs = 2; }));
     CHECK(refused([](Record &b) { b.songs = 0; }));
     CHECK(refused([](Record &b) { b.songs = 257; }));
+    // A whole file of a tune without songs
+    const auto none = record(3);
+    none->songs = 0;
+    CHECK(!unpack_found(pack_found(*none), *none));
+    CHECK(!unpack_typed(pack_typed(*none), *none));
     const auto b = record(3);
     CHECK(!unpack_found(t, *b));
     CHECK(!unpack_typed(f, *b));
