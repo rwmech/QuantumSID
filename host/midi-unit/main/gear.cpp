@@ -229,15 +229,17 @@ struct Inwards : packets::Reader::Out {
             g_realtime_in++;
             return;
         }
+        bool wanted = false;
         {
             Guard g(g_lock);
             if (!g_played.came(d, length, at)) return;
+            wanted = g_played.on();
         }
         const bool note = (d[0] & 0xf0) == 0x90 && d[2];
         (note ? g_notes_in : g_others_in)++;
         g_last_in = d[0] | (length > 1 ? d[1] : 0) << 8 | (length > 2 ? d[2] : 0) << 16;
         g_glow_in = 255;
-        if (g_heard) g_heard();
+        if (g_heard && wanted) g_heard();  // nobody takes it otherwise
     }
     void identity(const uint8_t *d, int length) override
     {
@@ -398,12 +400,14 @@ void usb_gear::on_open(int cables)
 
 void usb_gear::on_close()
 {
+    bool wanted = false;
     {
         Guard g(gear::g_lock);
         gear::g_bridge.out.close();
         gear::g_played.gone();
+        wanted = gear::g_played.on();
     }
-    if (gear::g_heard) gear::g_heard();
+    if (gear::g_heard && wanted) gear::g_heard();
 }
 
 int usb_gear::on_room(uint8_t *out, int room)

@@ -292,6 +292,8 @@ struct Stage : Conductor::Radio {
     }
     std::vector<std::pair<int, int>> ons;
     int midis = 0, keyboards = 0;
+    int lets_go = 0;     // MIDI that says all was let go
+    bool holds = false;  // the last MIDI says a key or the pedal is down
     band::Keyboard keyboard = {};
     void send_all(const uint8_t *frame, size_t len) override { fly(kToAll, Bytes(frame, frame + len)); }
 
@@ -350,6 +352,9 @@ private:
                 band::Midi m;
                 if (f.type == band::MSG_MIDI && band::decode(f.content, f.len, m)) {
                     midis++;
+                    lets_go += (m.flags & band::MIDI_REST) != 0;
+                    holds = m.pedal >= 64;
+                    for (uint8_t k : m.keys) holds = holds || k;
                     for (int i = 0; i < m.count; i++) {
                         if ((m.event[i].msg[0] & 0xf0) == 0x90 && m.event[i].msg[2]) ons.push_back({m.event[i].msg[1], m.event[i].msg[2]});
                     }
@@ -522,19 +527,25 @@ void test_new_channel(FakeDevice &d)
 
 // What is played on the gear goes to the main board when it asks, without what the gear gives back of
 // the band's. An echo that is not recognised goes too, and must not come back to the gear
+int g_wakes_radio = 0;
+void wake_radio() { g_wakes_radio++; }
+
 void test_port(FakeDevice &d)
 {
     Stage s(d);
     if (!s.join()) return;
+    gear::listen(wake_radio);
     send(d, {0x09, 0x90, 64, 90, 0x08, 0x80, 64, 0});
     s.pass(200);
     check(s.midis == 0 && s.keyboards == 0, "what is played on the gear goes to the band before it asks");
+    check(g_wakes_radio == 0, "what is played on the gear wakes the radio before the band asks");
     s.port(band::PORT_SEND);
     s.pass(200);
     check(s.keyboards >= 1 && s.keyboard.plugged && !strcmp(s.keyboard.name, "Example Piano"), "the main board is not told who is on the port");
     send(d, {0x09, 0x90, 64, 90});
     s.pass(100);
     check(s.heard(64, 90) == 1, "what is played on the gear does not reach the main board");
+    check(g_wakes_radio > 0, "what is played on the gear does not wake the radio");
     send(d, {0x08, 0x80, 64, 0});
     s.pass(100);
 
@@ -561,9 +572,37 @@ void test_port(FakeDevice &d)
     s.port(band::PORT_KEEP);
     s.pass(200);
     const int midis = s.midis;
+    const int wakes = g_wakes_radio;
     send(d, {0x09, 0x90, 65, 90, 0x08, 0x80, 65, 0});
     s.pass(500);
     check(s.midis == midis, "what is played on the gear goes to the band after it asked for nothing");
+    check(g_wakes_radio == wakes, "what is played on the gear wakes the radio after the band asked for nothing");
+
+    // The main board asks for a copy while the bridge is the chosen instrument
+    s.port(band::PORT_COPY);
+    s.pass(200);
+    send(d, {0x09, 0x90, 66, 90, 0x08, 0x80, 66, 0});
+    s.pass(200);
+    check(s.heard(66, 90) == 1, "what is played on the gear does not reach the main board when it asks for a copy");
+
+    // A key is down on the gear when its messages break off: the main board has to hear that all is let go
+    send(d, {0x09, 0x90, 70, 90});
+    s.pass(100);
+    check(s.holds, "a key held on the gear is not held in the band");
+    const int lets_go = s.lets_go;
+    s.link_on = false;  // nothing is taken, so the queue fills
+    std::vector<uint8_t> more;
+    for (int key = 0; key < 96; key++) more.insert(more.end(), {0x09, 0x90, uint8_t(key), 1});
+    for (int key = 0; key < 48; key++) more.insert(more.end(), {0x08, 0x80, uint8_t(key), 0});
+    for (size_t at = 0; at < more.size(); at += 64) {
+        send(d, Bytes(more.begin() + at, more.begin() + std::min(more.size(), at + 64)));
+        s.pass(2);
+    }
+    s.link_on = true;
+    s.pass(500);
+    check(gear::state().played.broken > 0, "the test does not break off what the gear plays");
+    check(s.lets_go > lets_go && !s.holds, "a key held on the gear hangs in the band when its messages break off");
+    gear::listen(nullptr);
 }
 
 void test_out_of_reach(FakeDevice &d)

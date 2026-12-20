@@ -131,7 +131,7 @@ BUGS = [
     ("usb", "usb_gear.cpp", "        g_want_config = id | uint8_t(last + 1);\n        restart_port();\n        return;\n", "", "MIDI in the second configuration is not found"),
     ("usb", "usb_gear.cpp", "    on_open(g_target.out ? g_target.cables : 0);", "    on_open(g_target.cables);", "a keyboard that takes nothing keeps the USB task busy"),
     ("usb", "gear.cpp", "    if (d[0] >= 0xf8) {", "    if (d[0] >= 0xf0 && d[0] < 0xf8) {", "what comes in is counted wrong"),
-    ("usb", "gear.cpp", "        if (g_heard) g_heard();\n", "", "what the piano plays is not handed on"),
+    ("usb", "gear.cpp", "        if (g_heard && wanted) g_heard();  // nobody takes it otherwise\n", "", "what the piano plays is not handed on"),
     ("usb", "gear.cpp", "        g_asked_at = 0;\n        g_answer = {};\n        b.out", "        g_asked_at = 0;\n        b.out", "an answer from before counts again"),
     ("usb", "gear.cpp", "same >= (moved ? kKeepPlaceAfter : kKeepAfter)", "true", "every step of a setting is written to flash"),
     ("usb", "gear.cpp", "            keep(s);\n            kept = s;", "            keep(s);", "the settings are not kept, or more than once"),
@@ -172,6 +172,9 @@ BUGS = [
     ("band", "member.cpp", "    h.channels = who_.takes;\n", "    h.channels = 1;\n", "without gear it says that it takes notes"),
     ("band", "member.cpp", "        notes_ += m[2] != 0;\n", "", "the main board does not see who plays"),
     ("band", "member.cpp", " | (own != told_gear_ ? band::PLAYED_KEYBOARD : 0)", "", "playing on the piano itself is not seen"),
+    ("band", "member.cpp", "    case Played::Next::LetGo: return Next::LetGo;", "    case Played::Next::LetGo: return Next::Nothing;", "a key held on the gear hangs in the band when its messages break off"),
+    ("band", "member.cpp", "{ gear::pass_on(use != band::PORT_KEEP); }", "{ gear::pass_on(use == band::PORT_SEND); }", "when it asks for a copy"),
+    ("band", "gear.cpp", "g_heard && wanted) g_heard();  // nobody", "g_heard) g_heard();  // nobody", "wakes the radio before the band asks"),
     # What is played on the gear
     ("played", "played.cpp", "        if (Sent *const s = find(kOn, key, velocity)) {", "        if (Sent *const s = nullptr) {", "comes back as if somebody had played it"),
     ("played", "played.cpp", "    if (!(owed_[key] && end) && (down_[key] & channel)) {", "    if (down_[key] & channel) {", "the band lets go and ends what somebody holds"),

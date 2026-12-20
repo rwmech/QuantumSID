@@ -76,7 +76,7 @@ extern "C" void app_main()
     start_nvs();
     ESP_ERROR_CHECK(esp_event_loop_create_default());
 
-    gear::listen(band_radio::wake);  // what is played on the gear goes out at once, not with the next round
+    gear::listen(band_radio::wake);  // what the band asked for from the gear goes out at once, not with the next round
     gear::start();
     console::start();
     g_keeper.load();
