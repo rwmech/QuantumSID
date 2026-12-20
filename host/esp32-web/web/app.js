@@ -1750,7 +1750,7 @@ function buildStats() {
   };
   $('stat-module').append(row('link', 'Link to the web board'), row('load', 'Audio load', 'stat_load'), row('gaps', 'Gaps in the sound'),
     row('heat', 'Chip temperature', 'stat_heat'), row('chip', 'Chip'), row('up', 'Running for'), row('start', 'Last start'));
-  $('stat-board').append(row('core0', 'Load of core 0', 'stat_cores'), row('core1', 'Load of core 1', 'stat_cores'), row('key', 'Slowest key'),
+  $('stat-board').append(row('core0', 'Load of core 0', 'stat_cores'), row('core1', 'Load of core 1', 'stat_cores'), row('key', 'Slowest key'), row('radio', 'Gaps in the radio'),
     row('boardHeat', 'Chip temperature', 'stat_heat'), row('memory', 'Free memory'), row('psram', 'Free extra memory'), row('storage', 'Storage'), row('lengths', 'Lengths to work out', 'length'),
     row('hotspot', 'On the hotspot'), row('boardChip', 'Chip'), row('boardUp', 'Running for'), row('boardStart', 'Last start'));
   setInterval(askStats, 1000);
@@ -1827,6 +1827,9 @@ function showStats() {
   (board?.load || [undefined, undefined]).forEach((n, i) => show('core' + i, n === undefined ? n : n < 0 ? '...' : n + '%',
     ['Web page and Wi-Fi', 'Keyboard, and what comes from the module'][i], n >= 95 && 'The web board is very busy'));
   show('key', m.worstUs ? (m.worstUs / 1000).toFixed(1) + ' ms' : 'None yet', 'From your keyboard to the module', m.worstUs >= 10000 && 'A key took long to get through');
+  const air = fresh?.radio;
+  show('radio', air && String(air.gaps), !air ? '' : (air.gaps ? 'The main board was not heard for over a second. The longest took ' + (air.longestMs / 1000).toFixed(1) + ' s' : 'None since the start')
+    + (air.restarts ? '. Radio started again: ' + air.restarts : ''));
   heat('boardHeat', board?.temperature, 'The web board');
   show('memory', bytes(sys.heap), 'Never below ' + bytes(sys.heapLow), sys.heapLow < 20000 && 'The web board is short of memory');
   show('psram', board?.psramTotal ? bytes(board.psram) : undefined, board && 'Of ' + bytes(board.psramTotal) + ' PSRAM');

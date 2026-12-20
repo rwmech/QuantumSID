@@ -44,6 +44,8 @@ const char *TAG = "wifi";
 constexpr int64_t kJoinTimeMs = 20000;  // how long a join may take
 constexpr int64_t kGraceMs = 60000;     // hotspot stays after a join, so the page can show the address
 constexpr int kMaxNetworks = 24;
+constexpr uint16_t kHomeQuiet = 6;  // s without a beacon until a connection counts as lost. 6 is the usual
+constexpr uint16_t kBandQuiet = 3;  // and 3 the least
 
 struct Network {
     std::string ssid;
@@ -252,6 +254,7 @@ void begin_join()
     }
     c.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
     esp_wifi_disconnect();
+    esp_wifi_set_inactive_time(WIFI_IF_STA, kHomeQuiet);
     esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &c);
     if (err == ESP_OK) {
         err = esp_wifi_connect();
@@ -424,6 +427,7 @@ void join_band()
     c.sta.channel = g_band.channel;  // it looks there first
     c.sta.scan_method = WIFI_FAST_SCAN;
     c.sta.threshold.authmode = WIFI_AUTH_OPEN;
+    esp_wifi_set_inactive_time(WIFI_IF_STA, kBandQuiet);  // so that a main board that moves is found soon
     esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &c);
     if (err == ESP_OK) {
         err = esp_wifi_connect();
@@ -477,7 +481,7 @@ void band_tick()
     // A scan ends a try to join, and the other way round
     const bool dropped = g_dropped.exchange(false) && g_drop_reason != WIFI_REASON_ASSOC_LEAVE;  // that was us
     const BandNet::Out out =
-        g_band_net.step({now, g_associated, g_joined, dropped, g_band.heard, g_band.busy || scanning, search});
+        g_band_net.step({now, g_associated, g_joined, dropped, g_band.heard, g_band.busy || scanning, g_band.holding, search});
     if (out.leave) {
         esp_wifi_disconnect();
         g_search.failed(now);

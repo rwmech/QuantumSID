@@ -158,39 +158,4 @@ The rest is shared with the SID unit and lives in `../main/`: Wi-Fi, web server,
 
 ## Planned: several keyboards and pads
 
-Not built. Written down so that the parts made until then fit. The messages are in [docs/band-protocol.md](../../../docs/band-protocol.md), marked as planned.
-
-The main board passes MIDI on from any device to any instrument. Keys go through note for note. Everything else can be mapped.
-
-- Devices come from the USB port here, from a unit that passes on what is plugged into it, or through a USB hub. In this order: the hub comes last, as something to try out, because the chip has 8 USB channels and two keyboards with a hub may use all of them (read in ESP-IDF 5.4.0, not tried).
-- A device is known by maker, product and name, wherever it is plugged in. With two of the same plugged in at once, the serial number or the port decides which is which.
-- Each device plays the instrument that is chosen, or always the same one, or none. Any number of devices can play one instrument.
-- A knob, pad or key can have up to 8 targets, on any instruments: a setting, something on this board, or a note on an instrument, as loud as the pad was hit. A pad that is mapped plays only what it is mapped to.
-- A pad and a key that send the same note on the same channel of one device cannot be told apart.
-- What is not mapped here goes to the instrument and through the map it has for that keyboard.
-- Instruments are not told which device a note came from. This board joins them: a note ends when the last one who holds it lets go, the pedal is down while anybody's is, and of the wheels the last one moved counts.
-
-### The mapping as text
-
-Shown under each line of the Knobs page, and the whole list can be saved and loaded as a file. One line for each source:
-
-```
-quantumband 1
-device akai = 1234:5678 "Example 49"
-device pads = 1234:9abc "Example Pads"
-instrument sid = sid "SID"
-instrument drums = drums "Drums"
-
-akai:1:cc74   -> sid:1-filter-cutoff#4105 20..100%
-akai:*:touch  -> sid:volume 50..100%
-pads:10:note36 -> drums:note36
-pads:10:note37 -> drums:note38 sid:mute toggle   # two at once
-pads:10:note38 -> none
-```
-
-- Left: device, channel, control. The channel is 1 to 16, or `*` for any, with every kind of control. Controls: `keys`, `note36`, `cc74`, `bend`, `touch`.
-- Right: instrument and what it does there, then words for how: `20..100%`, `backwards`, `jump`, `toggle`, `hold`. Several targets stand one after the other. `none` switches a control off.
-- Fixed names: `volume`, `mute`, `voice1` to `voice3`. Other settings have the name the instrument gives them and their number, as in `1-filter-cutoff#4105`. The number counts.
-- `akai:*:keys -> sid` fixes a device to an instrument, and `-> chosen` goes to the one that is chosen, as without a line.
-- Short names have up to 12 letters a to z, digits or dashes. No address of a board is in the file, so it can be passed on.
-- Limits: 32 KB, 400 lines of 160 bytes, 256 mappings. A file with a mistake changes nothing, and the first 10 mistakes are shown with their line.
+Not built. The design, with the notation and the questions that are still open, is in [docs/mapper.md](../../../docs/mapper.md).

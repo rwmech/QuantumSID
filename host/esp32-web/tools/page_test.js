@@ -1276,6 +1276,7 @@
       await test('what is being worked out', () => stats({ lengths: { waiting: 12, id: 2, song: 1, workMs: 3400 } }), () => says('lengths', /^12 tunes$/, /^Copper Moon, song 1, for 3 s$/));
       await test('and that it waits', () => stats({ lengths: { waiting: 1, id: 2, song: 1, paused: true } }), () => says('lengths', /^1 tune$/, /^Waits while you play$/));
       await test('and that it has stopped for good', () => stats({ lengths: { off: true, crashes: 2 } }), () => says('lengths', /^Stopped$/, /^The board crashed twice/));
+      await test('no radio on Solo', null, () => !row('radio').checkVisibility());
       await test('and how long the last one took', () => stats(), () => says('lengths', /^None$/, /^The last song took 4.2 s$/));
       await test('all well again', () => stats(), () => head() === 'All is well' && !bad());
       await test('the tab folded away asks for nothing', async () => {
@@ -1436,6 +1437,21 @@
     const now = (words) => () => words.test($('band-now').textContent);
     await test('added on the page of the main board', () => server('/__band?added'), () => now(/^In the band of Rehearsal room.*until one of the two is switched off/)()
       && document.querySelector('input[name="band"][value="1"]').checked && seen('band-forget'));
+    await test('the Stats tab counts the gaps in the radio', async () => {
+      const gaps = (radio) => server('/__stats?' + encodeURIComponent(JSON.stringify({ radio })));
+      const row = $('tab-stats').querySelector('[data-stat="radio"]');
+      const says = (value, words) => until(() => row.checkVisibility() && row.querySelector('b').textContent === value && words.test(row.querySelector('small').textContent));
+      location.hash = '#sounds';
+      openBrowser(true);
+      tabKey('stats').click();
+      await says('0', /^None since the start$/);
+      await gaps({ gaps: 2, longestMs: 3140 });
+      await says('2', /The longest took 3.1 s$/);
+      await gaps({ gaps: 2, longestMs: 3140, restarts: 1 });
+      await says('2', /Radio started again: 1$/);
+      await gaps({});
+      location.hash = '#settings';
+    }, () => seen('band-part'));
     await test('its main board is gone, and another one may take it', () => server('/__band?away'), now(/Looking for Rehearsal room.*play here as always\. Until it is back, another main board/));
     await test('and taken out there', () => server('/__band?removed'), () => now(/taken out of the band of Rehearsal room/)() && !seen('band-more')
       && document.querySelector('input[name="band"][value="0"]').checked);
