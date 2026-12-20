@@ -31,16 +31,16 @@ constexpr int kSynth = 1;
 constexpr int kMaxOscs = 512;       // only pointers until a voice uses them
 #ifdef QSID_SMALL_MEMORY
 // Without PSRAM, as on an ESP32 WROOM, the oscillators share the 270 KB of the chip with the stacks
-// and the Wi-Fi. They get this much, on top of the 64 KB that AMY takes anyway, which leaves some
-// 140 KB for the rest. What an oscillator takes on the chip, worked out from AMY's alloc_osc():
-// 448 bytes of synthinfo and 96 of mod_synthinfo, each rounded to 32, and the breakpoints. Those
-// are 16 for most, 672 bytes in all, and 32 for a partial of the piano, which grows them at its
-// first key: 800 bytes. heap_caps_aligned_alloc() adds 4 bytes of header, and up to 32 can be
-// lost to the alignment. So 840 is the most, and a voice of the piano 24 * 836 + 708 bytes.
-// FM gets 9 voices, the piano 3. tests/memory_test.cpp holds these numbers
-constexpr int kOscBudget = 64 * 1024, kOscBytes = 840;
-// The plucked string has one oscillator and a buffer of 3212 bytes for each voice: 16 take 62.7 KB
-constexpr int kSmallVoices = 16;
+// and the Wi-Fi. They get this much, on top of the 64 KB that AMY takes anyway. That leaves some
+// 64 KB for the Wi-Fi, beside the 100 KB of stacks, see README.md. What an oscillator takes on the
+// chip, worked out from AMY's alloc_osc(): 448 bytes of synthinfo and 96 of mod_synthinfo, each
+// rounded to 32, and the breakpoints. Those are 16 for most, 672 bytes in all, and 32 for a partial
+// of the piano, which grows them at its first key: 800 bytes. heap_caps_aligned_alloc() adds 4
+// bytes of header, and up to 32 can be lost to the alignment. So 840 is the most, and a voice of
+// the piano 24 * 836 + 708 bytes. FM gets 6 voices, the piano 2. tests/memory_test.cpp holds these
+constexpr int kOscBudget = 42 * 1024, kOscBytes = 840;
+// The plucked string has one oscillator and a buffer of 3212 bytes for each voice: 10 take 39.6 KB
+constexpr int kSmallVoices = 10;
 #endif
 constexpr float kBendOctaves = 2.0f / 12;
 constexpr float kWheelVibrato = 0.04f;  // octaves each way with the wheel all the way up

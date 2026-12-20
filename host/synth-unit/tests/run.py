@@ -61,6 +61,12 @@ SYNTH_BUGS = {
     "held keys are struck again": ("if (n > 1) silence_now();", "", "strikes keys that are held"),
     "the load test ignores stop": ("if (g_stop) return false;", "", "stop does not end the load test"),
     "an overload goes on": ("percent(s.average_us) < kOverloadPercent", "true", "an overload does not let go"),
+    "held keys are not counted": ("        if (m.b) g_down[m.a >> 5] |= 1u << (m.a & 31);\n", "        if (m.b) g_down[0] |= 0;\n",
+                                  "a key that is held is not counted"),
+    "a release leaves keys held": ("    case What::Release:\n        let_go_all();\n", "    case What::Release:\n",
+                                   "a key that was let go counts as held"),
+    "mute is the volume": ("    g_muted = on;\n    audio::quiet(on);\n", "    g_muted = on;\n    audio::volume(on ? 0 : g_volume.load());\n",
+                           "mute does not mute"),
 }
 # The engine as it is built without PSRAM: the bug, what replaces it, and what has to be found
 MEMORY_BUGS = {
@@ -69,6 +75,54 @@ MEMORY_BUGS = {
                                      "if (!g_voices) return false;", "counts as done"),
     "the sound from before is not put back": ("if (old_voices && load(old, old_voices)) {", "if (false) {",
                                               "the sound from before is gone"),
+}
+
+# In the band, member.cpp and keeper.cpp against the real main board: the file, the bug, what
+# replaces it, and what has to be found
+BAND_BUGS = {
+    "the keys of the band are not kept": ("member.cpp", "            word |= key;\n", "",
+                                          "a note hangs after the synth was removed"),
+    "nothing is let go when the radio is gone": ("member.cpp", "void Member::rest() { let_go(false); }",
+                                                 "void Member::rest() {}", "a note hangs when the radio is gone"),
+    "nothing is let go for another unit": ("member.cpp", "void Member::gone() { let_go(false); }",
+                                           "void Member::gone() {}", "a note hangs after another unit was chosen"),
+    "the knobs stay after leaving": ("member.cpp", "void Member::release() { let_go(true); }",
+                                     "void Member::release() { let_go(false); }",
+                                     "a knob of the band stays where it was after the synth was removed"),
+    "a moment of silence puts the knobs back": ("member.cpp", "void Member::rest() { let_go(false); }",
+                                                "void Member::rest() { let_go(true); }",
+                                                "a knob of the band is put back when the radio is quiet"),
+    "the band lets go of everything": ("member.cpp",
+                                       "    for (int i = 0; i < 128; i++) {\n        if (down_[i >> 5] & 1u << (i & 31)) synth::note_off(i);\n    }\n",
+                                       "    synth::controller(123, 0);\n", "the band lets go of a key of the keyboard here"),
+    "the pedal of the band is not kept": ("member.cpp", "        if (a == 64) pedal_ = b >= 64;\n", "",
+                                          "a note hangs after the synth was removed"),
+    "the bend of the band is not kept": ("member.cpp", "        bent_ = a || b != 64;\n", "",
+                                         "a note hangs after the synth was removed"),
+    "odd bytes are played": ("member.cpp", "    if (a > 127 || b > 127) return;\n", "", "takes keys that no keyboard sends"),
+    "a value out of range is taken": ("member.cpp", " || steps > highest(r->number, r->high) - r->low) return;", ") return;",
+                                      "a value out of range is taken"),
+    "a number gets another meaning": ("member.cpp", "    kBrightness = 18,\n    kDemo = 19,", "    kBrightness = 19,\n    kDemo = 18,",
+                                      "a setting has another number than before"),
+    "the list of sounds has one": ("member.cpp", "number == kSound ? std::max(synth::count() - 1, 0) : high", "high",
+                                   "the last sound cannot be chosen"),
+    "the voices are not told": ("member.cpp", "        case kVoices: value = s.voices; break;\n", "",
+                                "shows another number of voices than it has"),
+    "mute is the volume": ("member.cpp", "    case kMute: synth::mute(value); break;",
+                           "    case kMute: synth::volume(value ? 0 : 64); break;", "mute does not arrive, or moves the volume"),
+    "it cannot mute": ("member.cpp", "band::CAN_VOLUME | band::CAN_MUTE | band::CAN_SOUNDS", "band::CAN_VOLUME | band::CAN_SOUNDS",
+                       "it says it can something else"),
+    "the radio is not seen to play": ("member.cpp", "            notes_++;\n", "", "the main board does not see who plays"),
+    "the keyboard here is not seen to play": ("member.cpp", " | (own != told_keyboard_ ? band::PLAYED_KEYBOARD : 0)", "",
+                                              "playing on the keyboard here is not seen"),
+    "new voices are not told": ("member.cpp", "    return voices_.exchange(voices) != voices;", "    return false;",
+                                "a new number of voices is not told"),
+    "Band is forgotten": ("keeper.cpp", "    band_ = stored_ = on == 1;", "    band_ = stored_ = false;",
+                          "Band is not kept over a restart"),
+    "flash is written every time": ("keeper.cpp", "        stored_ = band_;\n", "", "it writes flash without a change"),
+    "a held key is not seen": ("keeper.cpp", "bool Keeper::holding() { return synth::state().held > 0; }",
+                               "bool Keeper::holding() { return false; }", "a held key does not count"),
+    "a demo is not heard": ("keeper.cpp", "s.held > 0 || s.demo || s.testing", "s.held > 0 || s.testing", "a demo does not count"),
 }
 
 
@@ -215,6 +269,42 @@ def test_memory(out, bugs):
     return failed
 
 
+def test_band(out, bugs):
+    """member.cpp and keeper.cpp in a band with the real main board, and with bugs broken copies of them."""
+    place = os.path.join(out, "band")
+    os.makedirs(place, exist_ok=True)
+    board = os.path.join(UNIT, "..", "esp32-web", "main_board")
+    flags = ["-O1", "-std=gnu++17", "-Wall", "-Wextra"]
+    for folder in (os.path.join(HERE, "band_stub"), HERE, os.path.join(UNIT, "main"), WEB, board, COMMON):
+        flags += ["-I", folder]
+    # What no bug is planted in is built once
+    fixed = [os.path.join(WEB, "band_unit.cpp"), os.path.join(WEB, "mapping.cpp"), os.path.join(WEB, "text.cpp"),
+             os.path.join(board, "conductor.cpp"), os.path.join(board, "knobs.cpp"),
+             os.path.join(COMMON, "band_protocol.cpp"), os.path.join(COMMON, "qsid_crc.cpp"),
+             os.path.join(COMMON, "qsid_instrument.cpp"), os.path.join(HERE, "band_test.cpp")]
+    objects = []
+    for source in fixed:
+        target = os.path.join(place, os.path.basename(source) + ".o")
+        run(["g++", "-c", source, "-o", target] + flags)
+        objects.append(target)
+    own = {name: os.path.join(UNIT, "main", name) for name in ("member.cpp", "keeper.cpp")}
+    copies = [(None, own, None)]
+    if bugs:
+        for i, (name, (file, old, new, wanted)) in enumerate(BAND_BUGS.items()):
+            copies.append((name, dict(own, **{file: planted(os.path.join(place, str(i)), file, old, new)}), wanted))
+    program = os.path.join(place, "band_test.exe")
+    failed = False
+    for name, files, wanted in copies:
+        run(["g++", "-o", program] + objects + list(files.values()) + flags[:2] + (["-w"] if name else flags[2:4]) +
+            flags[4:] + ["-static"])
+        bad, output, found = findings(program, ["quick"] if name else [])
+        if name is None:
+            print("\n".join(found + output.splitlines()[-1:]))
+            failed = bad
+        else:
+            failed = report(name, found, [wanted]) or failed
+    return failed
+
 # The folder of the repository, what is in the image because of it, and what is there anyway
 IMAGE_CASES = [
     ("/src", b"/src/host/synth-unit/main/synth.cpp", b"/.build/xtensa-esp-elf/src/newlib/newlib/libc/stdlib/dtoa.c"),
@@ -295,6 +385,7 @@ def main():
     failed = test_commands(out, "--bugs" in options) or failed
     failed = test_synth(out, "--bugs" in options) or failed
     failed = test_memory(out, "--bugs" in options) or failed
+    failed = test_band(out, "--bugs" in options) or failed
     failed = test_image("--bugs" in options) or failed
     if "--levels" in options:
         even_out(result.stdout)

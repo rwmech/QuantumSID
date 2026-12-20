@@ -2,19 +2,17 @@
  * midi_in.cpp
  * Description: what the USB MIDI host of host/esp32-web calls, passed on to the synth
  * Status: complete, not yet run on hardware
- * Required: app.h and midi.h of host/esp32-web for the declarations, synth.h
+ * Required: midi.h of host/esp32-web for the declarations, synth.h, member.h
  *
- * usb_midi.cpp is built from host/esp32-web as it is. These are the four functions it needs from
- * the firmware around it. Every channel plays the same sound.
+ * usb_midi.cpp is built from host/esp32-web as it is. These are three of the four functions it needs
+ * from the firmware around it, app::changed() is in main.cpp. Every channel plays the same sound.
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
-#include "app.h"
+#include "member.h"
 #include "midi.h"
 #include "synth.h"
-
-void app::changed() {}
 
 void midi::input(int, const uint8_t *msg, int len, int64_t)
 {
@@ -31,6 +29,7 @@ void midi::input(int, const uint8_t *msg, int len, int64_t)
         break;
     case 0x90:
         synth::note_on(msg[1], msg[2]);
+        if (msg[2]) Member::keyboard_note();
         break;
     case 0xb0:
         synth::controller(msg[1], msg[2]);

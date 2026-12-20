@@ -28,7 +28,7 @@ void *__real_realloc(void *, size_t);
 namespace {
 
 // What engine.cpp allows for without PSRAM. If these change there, they change here, with a reason
-constexpr int kBudget = 64 * 1024, kMostPerOsc = 840, kMostVoices = 16;
+constexpr int kBudget = 42 * 1024, kMostPerOsc = 840, kMostVoices = 10;
 
 int g_failed = 0;
 long g_allow = -1;  // allocations that still work, -1 for all of them
@@ -86,14 +86,14 @@ void voices()
         const int v = engine::voices();
         printf("%-20s %2d oscillators, %2d voices, at most %5d bytes for them\n", s.name, s.oscs, v,
                v * s.oscs * kMostPerOsc);
-        if (v > kMostVoices) fail(s.name, " gets more than 16 voices");
+        if (v > kMostVoices) fail(s.name, " gets more than 10 voices");
         if (v > 1 && v * s.oscs * kMostPerOsc > kBudget) fail(s.name, " gets more voices than fit");
         if (v < 1) fail(s.name, " gets no voice");
     }
-    if (engine::choose(find("Grand Piano"), engine::kMaxVoices), engine::voices() != 3)
-        fail("the piano does not get 3 voices", "");
-    if (engine::choose(find("FM Brass"), engine::kMaxVoices), engine::voices() != 9)
-        fail("FM does not get 9 voices", "");
+    if (engine::choose(find("Grand Piano"), engine::kMaxVoices), engine::voices() != 2)
+        fail("the piano does not get 2 voices", "");
+    if (engine::choose(find("FM Brass"), engine::kMaxVoices), engine::voices() != 6)
+        fail("FM does not get 6 voices", "");
 }
 
 void out_of_memory()
