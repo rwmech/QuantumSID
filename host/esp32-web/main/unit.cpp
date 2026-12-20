@@ -31,6 +31,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "lengths.h"
 #include "midi.h"
 #include "nvs.h"
 #include "player.h"
@@ -147,6 +148,7 @@ struct : BandUnit::Host {
     void tune(const band::Tune &t) override
     {
         using player::Cmd;
+        lengths::stand_back();
         switch (t.action) {
         case band::TUNE_STOP: player::send(Cmd::Stop); break;
         case band::TUNE_PAUSE: player::send(Cmd::Pause); break;
@@ -267,6 +269,9 @@ void task(void *)
             hear(e);
         }
         g_unit.tick(esp_timer_get_time());
+        if (g_unit.waits()) {
+            lengths::stand_back();
+        }
         show(choice);
     }
 }

@@ -232,6 +232,42 @@ TEST(a_length_file_with_nonsense_is_refused)
     CHECK(!b->any_typed());
 }
 
+TEST(a_crash_leaves_a_mark)
+{
+    uint32_t id = 9;
+    int song = 9;
+    ScanMark m;
+    memset(&m, 0xa5, sizeof m);  // power-on
+    CHECK(!m.restart(false, id, song));
+    CHECK_EQ(id, 0);
+    memset(&m, 0xa5, sizeof m);  // the same, but the chip calls it a crash
+    CHECK(!m.restart(true, id, song) && !m.too_many());
+    m.magic = 0;  // written by something else
+    m.set(7, 3);
+    CHECK(!m.restart(true, id, song) && m.crashes == 0);
+    m.set(7, 3);
+    CHECK(m.restart(true, id, song));
+    CHECK_EQ(id, 7);
+    CHECK_EQ(song, 3);
+    CHECK(!m.too_many());
+    ScanMark again = m;
+    CHECK(again.restart(true, id, song) && again.too_many());  // it was not stored yet
+    CHECK(!again.restart(true, id, song) && again.too_many());  // and then it is let be
+    m.set(0, 0);
+    CHECK(!m.restart(true, id, song) && !m.too_many());  // a crash with nothing in work
+    m.set(8, 1);
+    ScanMark normal = m;
+    CHECK(!normal.restart(false, id, song));
+    CHECK_EQ(normal.crashes, 0);
+    CHECK(m.restart(true, id, song) && m.too_many());
+    for (size_t i = 0; i < sizeof m; i++) {  // any byte of it may be wrong
+        ScanMark bad = m;
+        bad.set(7, 3);
+        reinterpret_cast<uint8_t *>(&bad)[i] ^= 1;
+        CHECK(!bad.restart(true, id, song) && !bad.too_many());
+    }
+}
+
 TEST(goes_on_at_the_length)
 {
     SongEnd e;

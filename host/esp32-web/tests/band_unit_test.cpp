@@ -456,12 +456,14 @@ TEST(band_unit_starts_a_tune_at_its_time)
     says(band::TUNE_PLAY, 2000000);
     CHECK(orders.empty());
     CHECK(s->main.tune.phase == band::TUNE_WAITING && s->main.tune.id == 9 && s->main.tune.song == 2);
+    CHECK(s->unit.me.waits());
     s->unit.time = 1999999;
     s->run(50);
     CHECK(orders.empty());
     s->unit.time = 2000000;
     s->run(2);
     CHECK(orders.size() == 1 && orders[0].action == band::TUNE_PLAY && orders[0].id == 9 && orders[0].song == 2);
+    CHECK(!s->unit.me.waits());
     s->run(100);
     CHECK(orders.size() == 1 && s->main.tune.phase == band::TUNE_NONE);
     says(band::TUNE_PLAY, 1500000);  // too late is now

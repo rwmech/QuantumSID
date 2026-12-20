@@ -42,10 +42,23 @@ const char *how_name(Length::How how);  // for the page
 
 // What the scan said about one song
 struct Found {
-    enum End : uint8_t { NotYet, Loops, LoopsAbout, Stops, NotFound, Failed, OutOfTime, kEnds };
+    enum End : uint8_t {
+        NotYet,
+        Loops,
+        LoopsAbout,
+        Stops,
+        NotFound,
+        Failed,
+        OutOfTime,
+        Crashed,  // the board did, while this song was in work
+        Asked,    // not yet, and somebody asked for another try, so it gets more time
+        kEnds
+    };
     uint8_t end = NotYet;
     uint32_t ms = 0;
     uint32_t loop_ms = 0;
+
+    bool waits() const { return end == NotYet || end == Asked; }
 };
 const char *end_name(uint8_t end);  // for the log and /api/stats
 
@@ -64,7 +77,7 @@ struct Record {
     int next(int first) const;          // the song to work out next, `first` before all others, or 0
     bool any_typed() const;
     // After so much work. What is left then counts as not found, or a file made for it could
-    // keep the board busy for half a day.
+    // keep the board busy for half a day. What somebody asked for is left alone.
     void spend(uint32_t ms, uint32_t most);
 };
 
@@ -74,6 +87,20 @@ std::string pack_typed(const Record &r);
 // wrong. If it is refused, the part of r that it is for is empty afterwards.
 bool unpack_found(const std::string &file, Record &r);
 bool unpack_typed(const std::string &file, Record &r);
+
+// What is in work, for memory that a crash leaves as it was: a song that runs, or song 0 while the
+// files of a tune are read or written. After power-on that memory holds anything, so there is no
+// constructor, and restart() comes before everything else.
+struct ScanMark {
+    static constexpr uint32_t kMostCrashes = 2;
+    uint32_t magic, id, song, crashes, check;
+
+    void set(uint32_t id, int song);  // tune 0 for nothing
+    // The board has started, after a crash or normally. Returns whether a tune was in work at a
+    // crash. That one stays in here until the next set(), in case storing it is what crashes.
+    bool restart(bool crash, uint32_t &id, int &song);
+    bool too_many() const { return crashes >= kMostCrashes; }  // without a normal start in between
+};
 
 // When the player goes on to the next tune
 class SongEnd {

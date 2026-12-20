@@ -36,6 +36,7 @@
   <symbol id="i-chip" viewBox="0 0 12 9"><path d="M2 1h1v1h-1zM4 1h1v1h-1zM7 1h1v1h-1zM9 1h1v1h-1zM1 2h10v1h-10zM1 3h2v2h-2zM10 3h1v3h-1zM1 5h1v1h-1zM1 6h10v1h-10zM2 7h1v1h-1zM4 7h1v1h-1zM7 7h1v1h-1zM9 7h1v1h-1z"/></symbol>
   <symbol id="i-cartridge" viewBox="0 0 12 9"><path d="M1 0h10v1h-10zM1 1h1v3h-1zM3 1h6v2h-6zM10 1h1v3h-1zM1 4h10v1h-10zM3 5h1v2h-1zM8 5h1v2h-1zM5 6h2v1h-2zM3 7h6v1h-6z"/></symbol>
   <symbol id="i-aerial" viewBox="0 0 12 9"><path d="M1 0h1v1h-1zM10 0h1v1h-1zM0 1h1v3h-1zM3 1h1v1h-1zM8 1h1v1h-1zM11 1h1v3h-1zM2 2h1v1h-1zM5 2h2v5h-2zM9 2h1v1h-1zM3 3h1v1h-1zM8 3h1v1h-1zM1 4h1v1h-1zM10 4h1v1h-1zM4 7h4v1h-4z"/></symbol>
+  <symbol id="i-fold" viewBox="0 0 12 9"><path d="M0 0h12v1h-12zM0 1h1v7h-1zM3 1h1v7h-1zM11 1h1v7h-1zM0 8h12v1h-12zM8 2h1v1h-1zM7 3h1v1h-1zM6 4h1v1h-1zM7 5h1v1h-1zM8 6h1v1h-1z"/></symbol>
   <symbol id="i-knob" viewBox="0 0 14 14"><path d="M3.1 12A5.8 5.8 0 1 1 10.9 12" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M6.4 8.4L10 4.2" fill="none" stroke="currentColor" stroke-width="2.2"/></symbol>
   <symbol id="i-ready" viewBox="0 0 32 7"><path d="M0 0h4v1h-4zM6 0h5v1h-5zM13 0h3v1h-3zM18 0h4v1h-4zM24 0h1v2h-1zM28 0h1v2h-1zM0 1h1v2h-1zM4 1h1v2h-1zM6 1h1v2h-1zM12 1h1v2h-1zM16 1h1v2h-1zM18 1h1v5h-1zM22 1h1v5h-1zM25 2h1v1h-1zM27 2h1v1h-1zM0 3h4v1h-4zM6 3h4v1h-4zM12 3h5v1h-5zM26 3h1v4h-1zM0 4h1v3h-1zM2 4h1v1h-1zM6 4h1v2h-1zM12 4h1v3h-1zM16 4h1v3h-1zM3 5h1v1h-1zM30 5h2v2h-2zM4 6h1v1h-1zM6 6h5v1h-5zM18 6h4v1h-4z"/></symbol>
 </svg>
@@ -165,7 +166,7 @@
 <section id="sounds-screen" class="screen" aria-labelledby="sounds-title" hidden>
 <div class="bench" id="bench">
   <aside id="browser" aria-label="Panel">
-    <button class="key strong" id="browse" aria-expanded="true" aria-controls="browse-box" aria-keyshortcuts="B"><span id="browse-does">Close the panel</span><kbd aria-hidden="true">B</kbd></button>
+    <button class="key strong" id="browse" aria-expanded="true" aria-controls="browse-box" aria-keyshortcuts="B"><svg aria-hidden="true"><use href="#i-fold"/></svg><span id="browse-does">Close the panel</span><kbd aria-hidden="true">B</kbd></button>
     <div id="browse-box">
       <div id="panel-tabs" role="tablist" aria-label="Panel">
         <button role="tab" id="tab-key-sounds" aria-controls="tab-sounds">Sounds</button>
@@ -174,16 +175,21 @@
         <button role="tab" id="tab-key-knobs" aria-controls="tab-knobs">Knobs</button>
       </div>
       <div class="tabpage" id="tab-sounds" role="tabpanel" aria-labelledby="tab-key-sounds">
-        <h2 id="browse-title">Choose a sound</h2>
-        <input type="search" id="find" placeholder="Search name or kind" aria-label="Search sounds" autocomplete="off">
-        <fieldset class="choice" id="find-notes">
-          <legend class="sr">Show sounds that play</legend>
-          <label><input type="radio" name="find-notes" value="all" checked><span>All</span></label>
-          <label><input type="radio" name="find-notes" value="chords"><span>Plays chords</span></label>
-          <label><input type="radio" name="find-notes" value="one"><span>One note</span></label>
-        </fieldset>
-        <details id="kinds"><summary>Kind: <b id="kind-now">all</b></summary><div id="kind-list" role="group" aria-label="Kind of sound"></div></details>
-        <p id="find-count" class="quiet" role="status"></p>
+        <div class="find-row">
+          <input type="search" id="find" placeholder="Search" aria-label="Search sounds" autocomplete="off">
+          <p id="find-count" class="quiet" role="status"></p>
+          <button class="key strong" id="find-all" title="Show all sounds" hidden>Clear</button>
+        </div>
+        <div class="find-row">
+          <fieldset class="choice" id="find-notes">
+            <legend class="sr">Show sounds that play</legend>
+            <label><input type="radio" name="find-notes" value="all" checked><span>All</span></label>
+            <label><input type="radio" name="find-notes" value="chords"><span>Chords</span></label>
+            <label><input type="radio" name="find-notes" value="one"><span>One note</span></label>
+          </fieldset>
+          <button id="kind-key" popovertarget="kind-list"><span class="sr">Kind: </span><span id="kind-now">All kinds</span></button>
+        </div>
+        <div id="kind-list" role="group" aria-label="Kind of sound" popover></div>
         <ul id="sound-list"></ul>
         <p id="find-none" hidden>No sound matches. <button class="key" id="find-clear">Show all sounds</button></p>
       </div>
@@ -479,6 +485,7 @@
   <p id="mapper-said" class="sr" role="status"></p>
   <div id="mapper-body"></div>
 </div>
+<div id="sound-card" aria-hidden="true" hidden><b></b><p class="quiet"></p><p></p></div>
 <div id="help" role="note" hidden><b></b><p></p><p class="try"></p></div>
 <p id="help-said" class="sr" role="status"></p>
 <p id="toast" role="status"></p>

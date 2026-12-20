@@ -177,6 +177,18 @@
       await typeIt(1, '61:00');
     }, () => /0:01 to 60:00/.test($('toast').textContent) && lengthOf(13) === '10:05');
     await test('left empty, the worked out one is back', () => typeIt(1, ''), () => lengthOf(13) === before13);
+    await test('a song that ran out of time says so, and one at which the board crashed', () => document.querySelector('[data-pick="length"]').click(),
+      () => $('ask').open && $('ask-choice').options[62].textContent === 'Song 63, ran out of time' && $('ask-choice').options[61].textContent === 'Song 62, the board crashed at it');
+    $('ask').close('no');
+    await wait(100);
+    await test('both get another try', async () => {
+      await typeIt(63, '');
+      await wait(100);
+      await typeIt(62, '');
+      await wait(100);
+      if ((await songs(13)).slice(61).some((s) => s[2] !== 'wait')) throw new Error('not both');
+    }, () => true);
+    server('/__lengths');
     await test('only for one tune at a time', () => set(rows()[11].querySelector('input'), true), () => !document.querySelector('[data-pick="length"]').checkVisibility() && picked.size === 2);
     document.querySelector('[data-pick="clear"]').click();
     playRow(1);
@@ -219,9 +231,34 @@
     const tag = (name) => $$('#kind-list button').find((b) => b.dataset.kind === name);
     await test('every sound is in the list, with its notes and what it is like', null, () => same(shownSounds(), numbers(() => true))
       && presets.every((p) => {
-        const words = soundRows.get(p.id).pick.textContent;
-        return words.includes(p.name) && words.includes(p.mode ? '1 note, ' + (p.mode + 1) + ' voices' : '3 notes') && (p.saved || /\. Best (from [A-G]#?\d to [A-G]#?\d|around middle C)\.$/.test(words));
+        const { pick, row } = soundRows.get(p.id);
+        const words = $(pick.getAttribute('aria-describedby')).textContent;
+        return pick.firstChild.textContent === p.name && row.querySelector('.notes').textContent === (p.mode ? '1 note' : '3 notes')
+          && words.includes(p.mode ? '1 note at a time, with ' + (p.mode + 1) + ' voices' : 'chords of 3 notes') && (p.saved || /\. Best (from [A-G]#?\d to [A-G]#?\d|around middle C)\.$/.test(words));
       }));
+    const finger = matchMedia('(pointer: coarse)').matches;
+    const high = (node) => node.getBoundingClientRect().height;
+    await test('one line for each sound, however long its name', null, () => {
+      const { pick, demo } = soundRows.get(presets[1].id);
+      const name = pick.firstChild;
+      const was = name.textContent;
+      name.textContent = 'A very long name '.repeat(9);
+      const cut = name.scrollWidth > name.clientWidth && demo.getBoundingClientRect().right <= $('sound-list').getBoundingClientRect().right;
+      const all = [...soundRows.values()].map((r) => high(r.row));
+      name.textContent = was;
+      return cut && all.every((h) => h === all[0] && h >= (finger ? 40 : 28) && h <= (finger ? 44 : 30));
+    });
+    await test('two rows above the list, and no more', null, () => $('sound-list').getBoundingClientRect().top - $('panel-tabs').getBoundingClientRect().bottom <= (finger ? 104 : 80));
+    if (!finger && innerWidth > 1080 && innerHeight >= 950) {
+      await test('so many are in sight at once', null, () => $$('#sound-list .sound')
+        .filter((r) => r.getBoundingClientRect().bottom <= Math.min($('sound-list').getBoundingClientRect().bottom, floorOf())).length >= 15);
+    }
+    await test('the key that closes the panel is in the row of tabs', null, () => {
+      const at = $('browse').getBoundingClientRect();
+      const tabs = $$('#panel-tabs button').map((b) => b.getBoundingClientRect());
+      return at.width <= 44 && tabs.every((t) => Math.abs(t.top - at.top) < 2 && t.left >= at.right - 1) && /\(B\)/.test($('browse').title)
+        && $('browse').contains(document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2));
+    });
     const heads = () => $$('.kind-head').filter((h) => !h.hidden).map((h) => h.textContent);
     await test('under a heading for each kind, the own sounds first', null, () => same(heads(), presetGroups()) && heads()[0] === 'Your sounds');
     await test('the kinds start with the own sounds', null, () => presets.some((p) => p.saved) && $('kind-list').children[1].dataset.kind === 'Your sounds');
@@ -229,6 +266,37 @@
     await test('a filter for the kind', () => tag(kind).click(), () => same(heads(), [kind]) && same(shownSounds(), numbers((p) => p.group === kind)) && tag(kind).getAttribute('aria-pressed') === 'true');
     await test('and one for chords', () => set($('find-notes').querySelector('[value="chords"]'), true),
       () => same(shownSounds(), numbers((p) => p.group === kind && !p.mode)));
+    await test('it can be seen that a filter is on', null, () => $('kind-now').textContent === kind && $('kind-key').matches('.lit') && $('find-all').checkVisibility());
+    const menu = $('kind-list');
+    const listTop = () => $('sound-list').getBoundingClientRect().top;
+    await test('the kinds open over the list, at the one chosen', async () => {
+      const top = listTop();
+      if (menu.checkVisibility()) throw new Error('open already');
+      $('kind-key').click();
+      await until(() => document.activeElement === tag(kind));
+      const r = menu.getBoundingClientRect();
+      if (listTop() !== top || r.bottom <= top) throw new Error('not over the list');
+      if (r.left < 0 || r.right > innerWidth || r.bottom > innerHeight) throw new Error('off the screen');
+    }, () => menu.checkVisibility());
+    const inMenu = (name) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+    await test('arrow keys in there', () => ['Home', 'ArrowDown', 'ArrowDown', 'ArrowUp'].forEach(inMenu), () => document.activeElement === menu.children[1]);
+    menu.togglePopover(false);
+    $('kind-key').focus();
+    $('kind-key').click();
+    await until(() => document.activeElement === tag(kind));
+    inMenu('Home');
+    inMenu('ArrowDown');
+    await test('a choice closes it, back on its key', () => document.activeElement.click(), () => !menu.checkVisibility()
+      && document.activeElement === $('kind-key') && $('kind-now').textContent === 'Your sounds');
+    await test('folding closes it too', async () => {
+      $('kind-key').click();
+      await until(() => menu.checkVisibility());
+      openBrowser(false);
+      openBrowser(true);
+      await wait(50);
+    }, () => !menu.checkVisibility());
+    await test('one press shows all again', () => $('find-all').click(), () => shownSounds().length === presets.length && !$('find-all').checkVisibility()
+      && $('kind-now').textContent === 'All kinds' && !$('kind-key').matches('.lit') && $('find-notes').querySelector('input').checked);
     await test('one note', () => {
       tag('').click();
       set($('find-notes').querySelector('[value="one"]'), true);
@@ -277,6 +345,69 @@
     await test('search finds what a sound is like', () => set($('find'), 'suspense', 'input'), () => same(shownSounds().map((id) => presetOf(id).name), ['Tremolo Strings']));
     set($('find'), '', 'input');
     await test('what the loaded one is like', null, () => $('sound-about').textContent === SOUND_HELP[presetOf(1).name][0] + ' Best from C2 to C7.');
+
+    // The card with what a sound is like
+    const card = $('sound-card');
+    const over = (id, kind = 'mouse') => soundRows.get(id).pick.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: kind }));
+    const leave = () => $('sound-list').dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
+    const about = (id) => !card.hidden && card.firstChild.textContent === presetOf(id).name && card.textContent.includes(SOUND_HELP[presetOf(id).name][0]);
+    const [one, two] = numbers((p) => !p.saved);
+    document.activeElement.blur();
+    $('sound-list').scrollTop = 0;
+    await wait(100);
+    await test('the mouse on a row brings its card, after a moment', () => {
+      over(one);
+      if (!card.hidden) throw new Error('at once');
+    }, () => about(one));
+    await test('beside the panel, on the screen, and out of the way of clicks', null, () => {
+      const c = card.getBoundingClientRect();
+      const words = document.createRange();
+      words.selectNodeContents(soundRows.get(one).pick.firstChild);
+      const free = (innerWidth > 1080 ? $('browse-box') : words).getBoundingClientRect().right;
+      return c.left >= free && c.right <= innerWidth && c.top >= 0 && c.bottom <= floorOf()
+        && !card.contains(document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2));
+    });
+    await test('the next row has its own', () => over(two), () => about(two));
+    await test('gone at once on leaving', () => {
+      leave();
+      if (!card.hidden) throw new Error('still there');
+    }, () => card.hidden);
+    const drawn = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));  // scrolling is told with the next picture
+    const gone = async (how) => {
+      over(one);
+      await until(() => about(one));
+      how();
+      await drawn();
+      await wait(400);
+      const left = card.hidden;
+      leave();
+      if (!left) throw new Error('still there after ' + how);
+    };
+    await test('with Escape', () => gone(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))), () => true);
+    await test('with scrolling', () => gone(() => { $('sound-list').scrollTop = 60; }), () => true);
+    await test('with folding, with a filter and with another tab', async () => {
+      await gone(() => { openBrowser(false); openBrowser(true); });
+      $('sound-list').scrollTop = 0;  // or going back to the top would hide it
+      await drawn();
+      await gone(() => { set($('find'), 'a', 'input'); set($('find'), '', 'input'); });
+      await gone(() => { showTab('filter'); showTab('sounds'); });
+    }, () => true);
+    await test('a finger gets none', async () => {
+      over(one, 'touch');
+      await wait(400);
+    }, () => card.hidden);
+    const lowest = () => shownSounds().filter((id) => soundRows.get(id).row.getBoundingClientRect().bottom <= Math.min($('sound-list').getBoundingClientRect().bottom, floorOf())).pop();
+    await test('at the lower end it stays above the keys', () => over(lowest()), () => !card.hidden && card.getBoundingClientRect().bottom <= floorOf());
+    leave();
+    await test('the keyboard brings it too, also where the list scrolls along', async () => {
+      $('find').focus();
+      typedIn('ArrowDown');
+      await until(() => !card.hidden && card.firstChild.textContent === presetOf(shownSounds()[0]).name);
+      typedIn('End');
+      await wait(400);
+    }, () => !card.hidden && card.firstChild.textContent === presetOf(shownSounds().pop()).name);
+    await test('until it goes elsewhere', () => $('find').focus(), () => card.hidden);
+    $('sound-list').scrollTop = 0;
 
     // Help
     const help = $('help');
@@ -426,6 +557,12 @@
     };
     const pictures = () => [...soundLanes.map((l) => l.canvas), $('filter-edit')].map((c) => [c.clientWidth, c.clientHeight]);
     const small = pictures();
+    await test('filters leave the demo alone', async () => {
+      tag(kind).click();
+      set($('find'), 'a', 'input');
+      $('find-all').click();
+      await wait(150);
+    }, () => state.sound.demo === 40);
     await test('the panel folds away, and the demo goes on', async () => {
       $('browse').click();
       await wait(300);
@@ -463,6 +600,11 @@
     }, () => shows(true));
     await test('what is held goes on', async () => {
       press('test', 60);
+      $('kind-key').click();
+      await until(() => menu.checkVisibility());
+      tag(kind).click();
+      set($('find'), 'a', 'input');
+      $('find-all').click();
       $('find').focus();
       $('browse').click();
       await wait(100);
@@ -495,6 +637,16 @@
       }
       if (bad.length) throw new Error(bad.join(', '));
     }, () => true);
+    await test('the tabs and the key fit on the smallest screen', async () => {
+      frame.style.border = '0';
+      frame.style.width = '320px';
+      await wait(200);  // a new width can fold it
+      frame.contentWindow.openBrowser(true);
+    }, () => [...inside('panel-tabs').children].every((b) => {
+      const words = frame.contentDocument.createRange();
+      words.selectNodeContents(b);
+      return b.offsetWidth - words.getBoundingClientRect().width >= 4;
+    }) && inside('browse').offsetWidth >= 40);
     frame.remove();
     await test('also where nothing can be stored', () => {
       const stored = { getItem: Storage.prototype.getItem, setItem: Storage.prototype.setItem };
@@ -573,6 +725,7 @@
     await test('its own sound', () => pick(21), () => sound.parts[1].preset === 21 && sound.parts[0].preset !== 21 && currentSound() === 21);
     await test('one note for each part, and why', null, () => says('Part 2: You can play 1 note at a time')
       && /share the 3 voices/.test($('poly-why').textContent) && /1 note/.test($('part-tabs').children[2].textContent) && !$('poly-chords').hidden);
+    await test('the list says which part it is for', null, () => $('find').placeholder === 'Search for part 2' && $('find').getAttribute('aria-label') === 'Search sounds for part 2');
     await test('split point', () => set($('split-2'), '50'), () => sound.setup.split[0] === 50);
     await test('three sounds by channel', () => set(document.querySelector('input[name="mode"][value="channels"]'), true), () => !$('setup-channel').hidden);
     await test('channel of part 2', () => set($('part-channel'), '9'), () => sound.setup.channels[1] === 9);
@@ -1114,6 +1267,7 @@
       await test('its sound off is said', () => stats({ module: { soundOff: true } }), () => says('load', /^Off$/, /Unplug/) && head() === 'The sound is off' && !row('gaps').checkVisibility());
       await test('what is being worked out', () => stats({ lengths: { waiting: 12, id: 2, song: 1, workMs: 3400 } }), () => says('lengths', /^12 tunes$/, /^Copper Moon, song 1, for 3 s$/));
       await test('and that it waits', () => stats({ lengths: { waiting: 1, id: 2, song: 1, paused: true } }), () => says('lengths', /^1 tune$/, /^Waits while you play$/));
+      await test('and that it has stopped for good', () => stats({ lengths: { off: true, crashes: 2 } }), () => says('lengths', /^Stopped$/, /^The board crashed twice/));
       await test('and how long the last one took', () => stats(), () => says('lengths', /^None$/, /^The last song took 4.2 s$/));
       await test('all well again', () => stats(), () => head() === 'All is well' && !bad());
       await test('the tab folded away asks for nothing', async () => {
