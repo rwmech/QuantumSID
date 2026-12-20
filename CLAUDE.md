@@ -85,6 +85,7 @@ Only after these does the full device design get carved out.
 - 2026-12-19: The panel beside the sound gets tabs: Sounds, Filter, Stats, Knobs. It folds as a whole, and the browser remembers the tab.
 - 2026-12-19: The Filter tab is built after all, next to the Filter box in the editor, which stays. Both curves have a name, now and as set, and the point to drag keeps clear of the corner. The 6581 filter curve in it is marked as a setting of the whole board.
 - 2026-12-19: The Stats tab shows both boards without the list of notes: load, gaps, link, chip temperature, memory, clock and chip. Only measured values, Celsius first. The module's own figures come from a new command, BOARD, and the protocol stays version 1. An older module says it does not know it, and the page then shows fewer rows.
+- 2026-12-20: The Sounds list has one line per sound, with the description on hover, asked for by the owner: the panel took too much of a 1920x1080 screen. The card stands beside the panel, and comes with the arrow keys too. Search and filters take two rows, the kinds are a menu, and the key that closes the panel is in the row of tabs. 16 sounds are in sight at 1920x965 with the keys shown, 2 before.
 
 ## Hardware v0.1 draft board (see hardware/README.md)
 

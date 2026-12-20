@@ -1354,7 +1354,7 @@ const soundRows = new Map();  // by number: { row, pick, demo }
 let soundShown = -1;
 
 const presetGroups = () => [...new Set(presets.map((p) => p.group))].sort((a, b) => (b === MINE) - (a === MINE));
-const notesOf = (p) => (p.mode ? '1 note, ' + (p.mode + 1) + ' voices' : '3 notes');
+const notesOf = (p) => (p.mode ? '1 note' : '3 notes');
 
 // The one a part was loaded from, unless it holds another sound since: one from a file, or one
 // that was deleted from the list
@@ -1371,6 +1371,10 @@ function bestKeys(p) {
   return !about ? '' : about.length > 1 ? 'Best from ' + noteName(about[1]) + ' to ' + noteName(about[2]) + '.' : 'Best around middle C.';
 }
 
+// What the row itself has no room for: the card shows it, and a screen reader says it after the name
+const kindOf = (p) => p.group + '. ' + (p.mode ? '1 note at a time, with ' + (p.mode + 1) + ' voices' : 'Plays chords of 3 notes');
+const wordsOf = (p) => (aboutSound(p) ? aboutSound(p)[0] + ' ' + bestKeys(p) : '');
+
 function foundSounds() {
   const words = finding.words.toLowerCase().split(/\s+/).filter(Boolean);
   return presets.filter((p) => (!finding.kind || p.group === finding.kind)
@@ -1379,10 +1383,9 @@ function foundSounds() {
 }
 
 function buildRow(p) {
-  const pick = el('button', { className: 'pick', tabIndex: -1, onclick: () => chooseSound(p.id) },
-    el('b', {}, p.name), el('span', { className: p.mode ? 'notes' : 'notes many' }, notesOf(p)));
-  const about = aboutSound(p);
-  if (about) pick.append(el('span', { className: 'about' }, about[0] + ' ' + bestKeys(p)));
+  const pick = el('button', { className: 'pick', tabIndex: -1, 'aria-describedby': 'about-' + p.id, onclick: () => chooseSound(p.id) },
+    el('b', {}, p.name), el('span', { className: p.mode ? 'notes' : 'notes many' }, notesOf(p)),
+    el('span', { id: 'about-' + p.id, hidden: true }, kindOf(p) + '. ' + wordsOf(p)));
   const demo = el('button', { className: 'key demo', tabIndex: -1, onclick: () => playDemo(p.id) }, icon('play'));
   const row = el('li', { className: 'sound', data: { map: 'sound', sound: p.id } }, pick, demo);
   const mark = addMark(row);
@@ -1406,8 +1409,8 @@ function fillPresets() {
   if (!groups.includes(finding.kind)) finding.kind = '';
   $('kind-list').replaceChildren(...['', ...groups].map((g) => el('button', {
     className: 'tag', 'aria-pressed': 'false', data: { kind: g },
-    onclick: () => { finding.kind = g; showFound(); },
-  }, g || 'All', g ? el('small', {}, String(presets.filter((p) => p.group === g).length)) : '')));
+    onclick: () => { finding.kind = g; $('kind-list').togglePopover(false); showFound(); },
+  }, g || 'All kinds', g ? el('small', {}, String(presets.filter((p) => p.group === g).length)) : '')));
   soundShown = -1;
   showFound();
   $('sound-list').scrollTop = at;
@@ -1420,8 +1423,13 @@ function showFound() {
   for (const [id, r] of soundRows) r.row.hidden = !ids.has(id);
   for (const head of $$('.kind-head', $('sound-list'))) head.hidden = !found.some((p) => p.group === head.dataset.kind);
   for (const tag of $('kind-list').children) tag.setAttribute('aria-pressed', tag.dataset.kind === finding.kind);
-  text($('kind-now'), finding.kind || 'all');
-  text($('find-count'), found.length === presets.length ? presets.length + ' sounds' : found.length + ' of ' + presets.length + ' sounds');
+  text($('kind-now'), finding.kind || 'All kinds');
+  $('kind-key').classList.toggle('lit', !!finding.kind);
+  const off = !finding.kind && finding.notes === 'all' && !finding.words.trim();
+  $('find-count').classList.toggle('on', !off);
+  $('find-count').replaceChildren(off ? presets.length + ' sounds' : found.length + ' of ' + presets.length, off ? '' : el('span', { className: 'sr' }, ' sounds'));
+  $('find-all').hidden = off;
+  hideCard();
   $('find-none').hidden = found.length > 0;
   $('sound-list').scrollTop = 0;
   rove();
@@ -1438,7 +1446,8 @@ function listKey(e) {
   const open = [...soundRows.values()].filter((r) => !r.row.hidden);
   const at = open.findIndex((r) => r.row.contains(e.target));
   const last = open.length - 1;
-  const to = { ArrowDown: at + 1, ArrowUp: at - 1, PageDown: Math.min(at + 8, last), PageUp: Math.max(at - 8, 0), Home: 0, End: last }[e.key];
+  const page = open.length ? Math.max(1, Math.floor($('sound-list').clientHeight / open[0].row.offsetHeight) - 2) : 1;
+  const to = { ArrowDown: at + 1, ArrowUp: at - 1, PageDown: Math.min(at + page, last), PageUp: Math.max(at - page, 0), Home: 0, End: last }[e.key];
   const across = ['pick', 'mark', 'demo'];
   const held = Math.max(0, across.findIndex((name) => open[at]?.[name] === e.target));
   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
@@ -1464,8 +1473,97 @@ function showPreset(id) {
   // Only the list moves, not the page
   const list = $('sound-list');
   const top = now.row.offsetTop - list.offsetTop;
-  const head = 32;  // the name of the kind stays on top of the list
+  const head = 24;  // the name of the kind stays on top of the list
   if (top < list.scrollTop + head || top + now.row.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = top - list.clientHeight / 3;
+}
+
+// What a sound is like, in a card beside the panel while the mouse or the keyboard is on its row.
+// A finger has no such thing: it taps the sound, and the page says it under the name.
+let cardRow = null;  // the row it is about, also before it comes and after Escape
+let cardTimer = 0;
+
+function hideCard() {
+  clearTimeout(cardTimer);
+  $('sound-card').hidden = true;
+}
+
+function leaveCard() {
+  hideCard();
+  cardRow = null;
+}
+
+function showCard() {
+  const p = cardRow?.isConnected && !cardRow.hidden && presetOf(Number(cardRow.dataset.sound));
+  if (!p || !$('mapper').hidden) return hideCard();
+  const card = $('sound-card');
+  const [name, kind, words] = card.children;
+  text(name, p.name);
+  text(kind, kindOf(p));
+  text(words, wordsOf(p));
+  words.hidden = !words.textContent;
+  card.hidden = false;
+  const row = cardRow.getBoundingClientRect();
+  const list = $('sound-list').getBoundingClientRect();
+  if (row.bottom <= list.top || row.top >= Math.min(list.bottom, floorOf())) return hideCard();
+  // Where the panel takes the whole width: between the names and the notes, else below or above the row
+  const w = card.offsetWidth;
+  const h = card.offsetHeight;
+  const low = Math.max(floorOf() - h - 8, 8);
+  const between = cardRow.querySelector('.notes').getBoundingClientRect().left - w - 12;
+  const beside = [$('browse-box').getBoundingClientRect().right + 8, between].find((x, i) => x + w <= innerWidth - 8 && (!i || x >= row.left + 180));
+  card.style.left = (beside ?? clamp(between, 8, innerWidth - w - 8)) + 'px';
+  card.style.top = clamp(beside !== undefined ? row.top - 4 : row.bottom + 6 <= low ? row.bottom + 6 : row.top - h - 6, 8, low) + 'px';
+}
+
+// After a moment, or at once from one row to the next
+function cardFor(row, again = false) {
+  if (!row) return leaveCard();
+  if (row === cardRow && !again) return;
+  const open = !$('sound-card').hidden;
+  hideCard();
+  cardRow = row;
+  if (open && !again) showCard();
+  else cardTimer = setTimeout(showCard, 250);
+}
+
+function buildCard() {
+  const list = $('sound-list');
+  list.addEventListener('pointerover', (e) => { if (e.pointerType === 'mouse') cardFor(e.target.closest('.sound')); });
+  list.addEventListener('pointerleave', leaveCard);
+  list.addEventListener('pointerdown', hideCard);
+  list.addEventListener('focusin', (e) => { if (e.target.matches(':focus-visible')) cardFor(e.target.closest('.sound')); });
+  list.addEventListener('focusout', (e) => { if (!list.contains(e.relatedTarget)) leaveCard(); });
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') hideCard(); }, true);
+  addEventListener('scroll', (e) => {
+    if (!$('kind-list').contains(e.target)) $('kind-list').togglePopover(false);
+    // It comes back for the row that is then under the mouse, or that the arrow keys went to
+    if (cardRow) cardFor(cardRow.matches(':has(:focus-visible)') ? cardRow : list.querySelector('.sound:hover'), true);
+  }, { capture: true, passive: true });
+  addEventListener('resize', () => { leaveCard(); $('kind-list').togglePopover(false); });
+}
+
+// The kinds open over the list. The browser closes them on Escape and on a press elsewhere.
+function buildKinds() {
+  const menu = $('kind-list');
+  menu.addEventListener('beforetoggle', () => {
+    const key = $('kind-key').getBoundingClientRect();
+    const panel = $('browse-box').getBoundingClientRect();
+    const width = Math.min(panel.width, 420);
+    menu.style.width = width + 'px';
+    menu.style.left = Math.min(key.left, panel.right - width) + 'px';
+    menu.style.top = key.bottom + 5 + 'px';
+    menu.style.maxHeight = Math.max(innerHeight - key.bottom - 13, 120) + 'px';
+  });
+  menu.addEventListener('toggle', (e) => { if (e.newState === 'open') menu.querySelector('[aria-pressed="true"]').focus(); });
+  menu.addEventListener('keydown', (e) => {
+    const all = [...menu.children];
+    const at = all.indexOf(document.activeElement);
+    const half = Math.ceil(all.length / 2);
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, ArrowRight: at + half, ArrowLeft: at - half, Home: 0, End: all.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    all[to]?.focus();
+  });
 }
 
 // The panel beside the sound has tabs, and goes away as a whole. The live view and the settings
@@ -1487,6 +1585,7 @@ function showTab(name) {
     $('tab-key-' + n).tabIndex = n === name ? 0 : -1;
   }
   TABS[name]();
+  leaveCard();
   placeHelp();
   placeMapper();
 }
@@ -1625,6 +1724,9 @@ function openBrowser(open) {
   $('bench').classList.toggle('folded', !open);
   $('browse').setAttribute('aria-expanded', open);
   text($('browse-does'), open ? 'Close the panel' : 'Open the panel');
+  $('browse').title = open ? 'Close the panel (B)' : '';
+  $('kind-list').togglePopover(false);
+  leaveCard();
   if (open) TABS[tab]();
   drawEditor();
   registersAt++;  // draws the live view once more, in its new size
@@ -1714,7 +1816,8 @@ function showSound() {
   $('split-3').value = setup.split[1];
   $('part-channel').value = setup.channels[part];
   $('part-transpose').value = setup.transpose[part];
-  text($('browse-title'), single ? 'Choose a sound' : 'Choose a sound for part ' + (part + 1));
+  $('find').placeholder = single ? 'Search' : 'Search for part ' + (part + 1);
+  $('find').setAttribute('aria-label', single ? 'Search sounds' : 'Search sounds for part ' + (part + 1));
   const tabs = $('part-tabs');
   tabs.hidden = single;
   const hadFocus = tabs.contains(document.activeElement);
@@ -1806,14 +1909,15 @@ function buildSounds() {
     first.pick.focus();
   });
   $('find-notes').addEventListener('change', (e) => { finding.notes = e.target.value; showFound(); });
-  $('find-clear').addEventListener('click', () => {
+  for (const id of ['find-clear', 'find-all']) $(id).addEventListener('click', () => {
     Object.assign(finding, { words: '', notes: 'all', kind: '' });
     $('find').value = '';
     $('find-notes').querySelector('input').checked = true;
     showFound();
     $('find').focus();
   });
-  $('kinds').open = innerHeight >= (matchMedia('(pointer: coarse)').matches ? 1100 : 900) || innerWidth <= 1080;
+  buildCard();
+  buildKinds();
   $('sound-list').addEventListener('keydown', listKey);
   $('browse').addEventListener('click', turnBrowser);
   addEventListener('keydown', (e) => {
