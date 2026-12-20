@@ -120,7 +120,10 @@ What a tune may cost:
 
 A .sid file does not say how long it plays. `TuneLengthScan` runs the tune without reSID, as fast as it goes, and writes down what can be heard after every call of the play routine. Prototype, not used by the firmware or the host yet.
 
-- Loops: the length is the intro and one pass. Found when the C64's memory is the same again, or when the registers that can be heard repeat for 90 seconds and for a whole pass.
+- Loops: the length is the intro and one pass. Found when the whole state is the same again and the next pass then sounds the same, or when the registers that can be heard repeat for 90 seconds and for a whole pass.
+- The state is all 64 KB, the SID's registers, and what a tune can keep in the VIC and the CIAs. A tune that keeps the number of its pass in page 1 or in $D020 is not taken for a shorter one. Timers that count cycles are not in it, since they are in another place every time.
+- A play routine that does not return is looked at once a frame, like a tune with its own interrupts.
+- `advance()` counts everything it does as C64 cycles, also the comparisons, and stops within one piece of work after what it was asked for. No piece is larger than 20,000 cycles.
 - Loops, rough: the same from the notes alone, for tunes where the pulse width or a vibrato runs on for ever. Looked for only when the time is up.
 - Stops: the length is up to the last sound, if 20 seconds of silence follow.
 - Not found: none of these in the time given. Failed: the file was refused, or the tune crashed.

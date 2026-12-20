@@ -80,6 +80,16 @@ class C64 : public Cpu6502<C64> {
 
   uint8_t *ram() { return ram_; }
 
+  // What a tune can have left in the chips apart from the SID, for a comparison
+  // of two moments. Left out is what only tells the time: the timers that count
+  // cycles, the raster line and the interrupt flags. All bytes, without gaps.
+  struct ChipState {
+    uint8_t vic[0x40];
+    uint8_t vic_mask;
+    uint8_t cia[2][27];
+  };
+  void chip_state(ChipState &out);
+
   // For the CPU core.
   uint8_t read(uint16_t address) {
     if (address < 0xD000) return ram_[address];  // also where BASIC would be
