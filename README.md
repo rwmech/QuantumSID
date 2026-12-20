@@ -18,7 +18,7 @@ State of 2026-12-20:
 | Main board | ESP32-S3 without a sound of its own. Keyboard, knobs and clock for the whole band | First version. It starts on a real board and its page answers. It has played a SID only in tests on a PC |
 | Synth | FM, analog and piano sounds on one ESP32-S3, with the [AMY](https://github.com/shorepine/amy) engine | Passes its tests on a PC, has never run on a board. The code is not in this branch yet |
 | MIDI bridge | An ESP32-S3 without a sound. It is to pass the notes of the band on to other gear, such as a digital piano in another room | Being built |
-| Drums and samples, looper, tracker, line out | | Planned, not started |
+| Looper, tracker, drums and samples, line out | | Planned |
 
 So the SID is the one to build now, and the band is for those who want to try unfinished things. How long a key takes by radio has not been measured yet. You would be among the first, so expect to find faults.
 

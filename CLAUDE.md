@@ -48,12 +48,10 @@ The synth (AMY): on lane/synth at 93a123d, not on main. 15 sounds of our own and
 
 Being built, not finished:
 - adding instruments from the Live page, with "Always connect this instrument" and names
-- mutes for the voices of a tune
-- the settings of the SID on the main board
-- lower use of internal memory
+- looper and tracker on the main board, on lane/tracker, with one model for both: a loop and a tracker pattern are the same thing seen in two ways
 - the MIDI bridge, on lane/midi in host/midi-unit: an ESP32-S3 that passes the notes of the band on to other MIDI gear over USB (as host) and over a 5-pin socket, and receives what is played on it
 
-Not started: a framework for other instruments, looper, drums and samples, tracker, line out with a PCM5102A.
+Not started: a framework for other instruments, drums and samples, a looper on each instrument, line out with a PCM5102A.
 
 Not tested on hardware:
 - filter sweeps by ear, crash handling, the load of Reed Organ, the demo timed over a full minute

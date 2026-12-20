@@ -1,8 +1,10 @@
 # How QuantumSID fits together
 
-Applies to versions: before the first release. Updated 2026-12-20. The first sound on real boards was heard that day. The web page and a MIDI keyboard are not tested on them yet.
+Applies to versions: before the first release. Updated 2026-12-20.
 
-Two chips do the work. The RP2350-Zero is the sound module: it makes every sound. The ESP32-S3 is an example host: it runs the web page, keeps the tunes and reads the keyboard. They talk over one serial link, and that link is the only thing between them.
+This page is about the inside of the boards: first the SID, then the main board. What the band is and how its boards work together is in [band.md](band.md).
+
+The SID has two chips. The RP2350-Zero is the sound module: it makes every sound. The ESP32-S3 is its host: it runs the web page, keeps the tunes and reads the keyboard. They talk over one serial link, and that link is the only thing between them. All of this runs on real boards, with the web page and a MIDI keyboard in use.
 
 A few words that come up:
 
@@ -13,13 +15,20 @@ A few words that come up:
 - I2S: three wires that carry finished sound, as numbers, to the amplifier.
 - Core: one of the two processors inside each chip. Both cores run at the same time.
 
-In the pictures a solid box is code that is in the repository. A dashed box with a pencil would be a part that is still being written; right now there are none. Click a picture for the sharp version.
+Click a picture for the sharp version. In the pictures a solid box is code that is in the repository. A dashed box with a pencil would be a part that is still being written; right now there are none.
+
+The pictures are from before the band. What they do not show yet:
+
+- The radio. The ESP32-S3 of the SID can be played by a main board over ESP-NOW, beside its own keyboard.
+- The light on the ESP32 board.
+- The main board, and the synth.
+- The line at the bottom, "On real boards only sound and link are tested", is out of date. The page, the tunes and a keyboard are in use on them.
 
 ## What runs where
 
 [![The host side on the left, the sound module on the right, and the serial link that joins them](architecture/overview.png)](architecture/overview.svg)
 
-- The orange frame is the product. Swap everything to its left for your own project and the module stays the same.
+- The orange frame is the sound module. Swap everything to its left for your own project and the module stays the same.
 - The module holds one tune at a time in its memory, plus the built-in demo. The tune library is on the ESP32.
 - There is one SID. A tune or the keyboard uses it, never both, and a key press stops the tune.
 
@@ -38,6 +47,7 @@ In the pictures a solid box is code that is in the repository. A dashed box with
 - Core 0 does the jobs that may take a moment: Wi-Fi, the web page, reading flash.
 - Core 1 carries keys from the USB port to the serial link, so a busy web page does not hold up a note.
 - A .sid file does not say how long it plays. Core 0 runs each tune silently, with the same small C64 the module has, and notes when it repeats or stops. It does that when there is nothing else to do, and waits while a key is held.
+- In a band, the radio is one more player beside the USB keyboard and the web pages. Its task runs on core 1 too, so a key from the main board does not wait for the web page either. It is in `band_radio.cpp`, `band_unit.cpp` and `unit.cpp` in `host/esp32-web/main/`.
 - What you teach a knob is kept in a profile for that keyboard, with its sounds and key split. It comes back when you plug the keyboard in.
 
 ## Follow the signal
@@ -117,20 +127,19 @@ Shared by both:
 
 ## The main board of a band
 
-A second ESP32-S3 with a firmware of its own, built from the same project with `pio run -e mainboard`. No picture yet. It plays other boards by radio and has no sound module. Tested on a PC, not measured on boards (2026-12-20).
+A second ESP32-S3 with a firmware of its own, built from the same project with `pio run -e mainboard`. No picture yet. It plays the instruments by radio and has no sound module. It starts on a real board and its page answers. It has played an instrument on a PC only (2026-12-20).
 
 - From `host/esp32-web/main/` it takes Wi-Fi, web server, USB keyboard, settings, updates, light and the radio. Its own part is in `host/esp32-web/main_board/` and its page in `host/esp32-web/web_main/`.
 - Core 1 reads the keyboard, decides which unit gets a key and gives it to the radio. Core 0 runs the Wi-Fi and the page, as on the SID unit.
-- The units are on its hotspot. Keys, knobs and beats go by ESP-NOW, the pages of the units over the same hotspot.
+- The instruments are on its hotspot. Keys, knobs and beats go by ESP-NOW, the pages of the instruments over the same hotspot.
 - More: [band.md](band.md), [band-protocol.md](band-protocol.md) and [its README](../host/esp32-web/main_board/README.md).
 
 ## Not in the pictures
 
-These are ideas in the queue. None has been started, and [plan.md](plan.md) has the details:
+Ideas for the SID that are in the queue. None has been started, and [plan.md](plan.md) has the details:
 
 - sound effects over a playing tune
 - drum loops
-- tracker files
 - a second SID for six voices
 - tunes in the module's own flash, copied over USB
 - commands over I2C
@@ -145,4 +154,4 @@ The pictures are drawn by a script. Do not edit the SVG or PNG files by hand.
 - Solid or dashed comes from git: a part is solid once all its files are committed on any local branch.
 - Pins, speeds, sizes, tasks and file names are compared with the code. If one no longer agrees, the script says which and draws nothing.
 - The parts and their files are listed in `docs/tools/repo_facts.py`. The layout is in `docs/tools/gen_architecture.py`.
-- After the first run on real hardware, change the `TESTED` line near the top of the script, and the first line of this page.
+- They stay dark until the owner decides otherwise (asked 2026-12-19). When they are drawn again, change the `TESTED` line near the top of the script, and take the list of what they do not show off this page.
