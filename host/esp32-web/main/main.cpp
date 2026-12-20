@@ -32,6 +32,7 @@
 #include "settings.h"
 #include "sound.h"
 #include "stats.h"
+#include "status_light.h"
 #include "storage.h"
 #include "usb_midi.h"
 #include "web.h"
@@ -70,6 +71,7 @@ extern "C" void app_main()
     const esp_app_desc_t *me = esp_app_get_description();
     ESP_LOGI(TAG, "QuantumSID web player %s, %u KB PSRAM", me->version,
              unsigned(heap_caps_get_total_size(MALLOC_CAP_SPIRAM) / 1024));
+    status_light::start(kPinLight);
     vTaskPrioritySet(nullptr, kPrioHouse);
     start_nvs();
     ESP_ERROR_CHECK(esp_event_loop_create_default());

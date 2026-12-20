@@ -502,6 +502,7 @@ function settingFader(box, key, label, id) {
   const range = {
     curve: { min: 0, max: 19, show: (v) => v + 1 + ' of 20' },
     transpose: { min: -36, max: 36, show: (v) => signed(v) + (Math.abs(v) === 1 ? ' semitone' : ' semitones') },
+    light: { min: 0, max: 100, show: (v) => (v ? v + '%' : 'Off') },
   }[key];
   (settingFaders[key] = settingFaders[key] || []).push(fader(box, { ...range, label, name: key, id, send: (v) => setSetting(key, v) }));
 }

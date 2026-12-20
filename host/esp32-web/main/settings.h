@@ -25,6 +25,7 @@ enum class Set : uint8_t {
     Repeat,      // 0 off, 1 whole list, 2 one tune
     MidiChannel, // 0 for all 16. This one and the next are kept in the keyboard's profile
     Transpose,   // semitones, USB keyboard only
+    Light,       // brightness of the light on this board in percent, 0 is off
     Count
 };
 
