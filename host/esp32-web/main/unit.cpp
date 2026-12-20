@@ -2,10 +2,11 @@
  * unit.cpp
  * Description: this board as a unit of a band: found, played and asked by a main board over radio
  * Status: complete for live playing, without loops. Not run between two boards
- * Required: band_unit.h, band_radio.h, offers.h, wifi.h, midi.h, player.h, profiles.h, ESP-IDF 5.4
+ * Required: band_unit.h, band_radio.h, band_ear.h, offers.h, wifi.h, midi.h, player.h, profiles.h, ESP-IDF 5.4
  *
  * The task in here owns the radio and the BandUnit. It runs on the core of the keys and never
  * waits for storage: what is slow to find out comes from tick(), and NVS is written there.
+ * On Solo it rests, and tick() listens for main boards that look for units.
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -19,6 +20,7 @@
 #include <atomic>
 
 #include "app.h"
+#include "band_ear.h"
 #include "band_radio.h"
 #include "band_unit.h"
 #include "board.h"
@@ -55,46 +57,48 @@ TaskHandle_t g_task = nullptr;
 
 // Between the tasks. Held for a copy only, never while anything waits.
 Lock g_lock;
-BandUnit::Home g_home = {};  // chosen or remembered, ssid empty for none
-uint32_t g_choice = 1;       // goes up when somebody chooses, forgets, or switches to Solo and back
+BandLife g_life;             // to which main board we belong
 bool g_wanted = false;       // Band, and a main board was chosen
+bool g_radio = false;        // the task has the radio, or is about to take it
 band::TuneState g_tune = {};
 uint32_t g_ip = 0;
 band::Keyboard g_keyboard = {};  // of the main board, while it plays this one
 struct {
     State state;
-    bool removed, holding;
-    int64_t heard;
+    bool holding, free;
+    int64_t heard, called;
 } g_shown = {};
-std::atomic<bool> g_save{false};
+std::atomic<bool> g_save{false};  // g_life has changed
+std::atomic<int> g_set_band{-1};  // what that setting is to be, for tick()
 
-bool ready(const BandUnit::Home &h) { return h.ssid[0] != 0; }
+BandKeep g_keep;  // only tick() uses it
+FreeUnit g_free;  // on Solo, where only tick() uses it
 
-void load()
+BandUnit::Home load()
 {
     BandUnit::Home h = {};
     size_t len = sizeof h;
     nvs_handle_t nvs;
     if (nvs_open("band", NVS_READONLY, &nvs) != ESP_OK) {
-        return;
+        return {};
     }
-    if (nvs_get_blob(nvs, "home", &h, &len) == ESP_OK && len == sizeof h && BandUnit::good(h)) {
-        g_home = h;
-    }
+    const bool found = nvs_get_blob(nvs, "home", &h, &len) == ESP_OK && len == sizeof h && BandUnit::good(h);
     nvs_close(nvs);
+    return found ? h : BandUnit::Home{};
 }
 
-void save()
+void store()
 {
+    settings::save_if_quiet(true);
     BandUnit::Home h;
     {
         Guard g(g_lock);
-        h = g_home;
+        h = g_life.home();
     }
     nvs_handle_t nvs;
     esp_err_t err = nvs_open("band", NVS_READWRITE, &nvs);
     if (err == ESP_OK) {
-        err = ready(h) ? nvs_set_blob(nvs, "home", &h, sizeof h) : nvs_erase_key(nvs, "home");
+        err = h.set() ? nvs_set_blob(nvs, "home", &h, sizeof h) : nvs_erase_key(nvs, "home");
         err = err == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : err;
         if (err == ESP_OK) {
             err = nvs_commit(nvs);
@@ -105,6 +109,21 @@ void save()
         ESP_LOGE(TAG, "the main board could not be stored: %s", esp_err_to_name(err));
     }
 }
+
+// All that a main board is told before it has us
+void introduce(band::Hello &h)
+{
+    esp_read_mac(h.id, ESP_MAC_WIFI_STA);
+    h.kind = band::UNIT_SID;
+    unsigned v[3] = {};
+    sscanf(esp_app_get_description()->version, "%u.%u.%u", &v[0], &v[1], &v[2]);
+    std::copy(v, v + 3, h.fw);
+    h.channels = h.voices = 3;
+    h.abilities = band::CAN_TUNES | band::CAN_VOLUME | band::CAN_MUTE | band::CAN_SOUNDS | band::CAN_SETTINGS;
+    strlcpy(h.name, wifi::hotspot_name().c_str(), sizeof h.name);
+}
+
+bool takes_files() { return web::use().answering; }
 
 // In the task of the radio --------------------------------------------------------------
 
@@ -119,15 +138,8 @@ struct : BandUnit::Host {
     uint64_t clock() override { return band_radio::clock(); }
     void describe(band::Hello &h) override
     {
-        esp_read_mac(h.id, ESP_MAC_WIFI_STA);
-        h.kind = band::UNIT_SID;
-        unsigned v[3] = {};
-        sscanf(esp_app_get_description()->version, "%u.%u.%u", &v[0], &v[1], &v[2]);
-        std::copy(v, v + 3, h.fw);
-        h.channels = h.voices = 3;
+        introduce(h);
         h.sounds = static_cast<uint16_t>(sounds = offers::sounds());
-        h.abilities = band::CAN_TUNES | band::CAN_VOLUME | band::CAN_MUTE | band::CAN_SOUNDS | band::CAN_SETTINGS;
-        strlcpy(h.name, wifi::hotspot_name().c_str(), sizeof h.name);
         Guard g(g_lock);
         h.ip = g_ip;
     }
@@ -219,20 +231,35 @@ void leave()
 // What the other tasks look at, and what is to be kept
 void show(uint32_t choice)
 {
-    const State state = g_unit.state(esp_timer_get_time());
+    const int64_t now = esp_timer_get_time();
+    const State state = g_unit.state(now);
     const bool kept = g_unit.take_changed();
+    const bool over = g_unit.on() && g_unit.over() != BandUnit::Over::No;
+    const bool is_free = g_unit.free(now);
+    BandUnit::Home other;
+    const bool invited = g_unit.take_invite(other) && !takes_files();  // or it comes again
     bool news;
     {
         Guard g(g_lock);
-        news = state != g_shown.state || g_unit.removed() != g_shown.removed;
-        g_shown = {state, g_unit.removed(), g_unit.holding(), g_unit.heard()};
-        // Somebody may have chosen another one just now
-        if (choice == g_choice && g_unit.on() && memcmp(&g_home, &g_unit.home(), sizeof g_home) != 0) {
-            g_home = g_unit.home();
-            news = true;
-        }
-        if (kept && choice == g_choice) {
-            g_save = true;
+        news = state != g_shown.state || is_free != g_shown.free;
+        g_shown = {state, g_unit.holding(), is_free, g_unit.heard(), g_unit.called()};
+        if (choice != g_life.choice() || !g_unit.on()) {
+            // Somebody has chosen another one just now
+        } else if (over) {
+            g_life.over(g_unit.removed());
+            g_set_band = 0;
+            g_save = news = true;
+        } else if (invited) {
+            g_life.invited(other);
+            g_save = news = true;
+        } else {
+            if (memcmp(&g_life.home(), &g_unit.home(), sizeof other) != 0) {
+                g_life.update(g_unit.home());
+                news = true;
+            }
+            if (kept) {
+                g_save = true;
+            }
         }
     }
     if (news) {
@@ -246,15 +273,17 @@ void task(void *)
     uint32_t ip = 0;
     uint32_t stops = 0;
     for (;;) {
-        BandUnit::Home home;
+        BandUnit::Home home, former;
         uint32_t now_choice, now_ip;
         bool wanted;
         {
             Guard g(g_lock);
-            now_choice = g_choice;
+            now_choice = g_life.choice();
             wanted = g_wanted;
             now_ip = g_ip;
-            home = g_home;
+            home = g_life.home();
+            former = g_life.former();
+            g_radio = wanted || g_unit.on();
         }
         if (now_choice != choice || wanted != g_unit.on()) {
             if (g_unit.on()) {
@@ -264,7 +293,7 @@ void task(void *)
             if (wanted && band_radio::start(band_radio::Role::Unit)) {
                 midi::shared(true);
                 offers::start();
-                g_unit.start(home, esp_random(), esp_timer_get_time());
+                g_unit.start(home, esp_random(), esp_timer_get_time(), former);
                 ip = now_ip;
             }
             show(choice);
@@ -297,12 +326,17 @@ void task(void *)
     }
 }
 
+bool has_home()
+{
+    Guard g(g_lock);
+    return g_life.home().set();
+}
+
 void choose(const BandUnit::Home &home)
 {
     {
         Guard g(g_lock);
-        g_home = home;
-        g_choice++;
+        g_life.choose(home);
     }
     g_save = true;
 }
@@ -312,13 +346,16 @@ wifi::Band plan()
 {
     wifi::Band b = {};
     if (g_wanted) {
-        memcpy(b.ssid, g_home.ssid, sizeof b.ssid);
-        memcpy(b.address, g_home.main, sizeof b.address);
-        b.channel = g_home.channel;
+        const BandUnit::Home &home = g_life.home();
+        memcpy(b.ssid, home.ssid, sizeof b.ssid);
+        memcpy(b.address, home.main, sizeof b.address);
+        b.channel = home.channel;
         b.busy = g_shown.holding;
-        b.choice = g_choice;
+        b.choice = g_life.choice();
         b.heard = g_shown.heard;
     }
+    b.free = !g_wanted || g_shown.free;
+    b.called = g_wanted ? g_shown.called : g_free.called();
     return b;
 }
 
@@ -335,18 +372,58 @@ bool address_from(const char *text, uint8_t out[6])
     return true;
 }
 
-bool takes_files() { return web::use().answering; }
+// On Solo, and with Band as long as no main board was chosen
+void listen()
+{
+    const int64_t now = esp_timer_get_time();
+    static uint32_t answers = 0;
+    static bool first = true;
+    if (first) {
+        first = false;
+        answers = esp_random();
+        g_free.start(esp_random());
+    }
+    if (!band_ear::open()) {
+        return;
+    }
+    band_ear::listen(g_free, now);
+    uint8_t to[6];
+    uint32_t number;
+    if (g_free.due(now, to, number)) {
+        band::Hello h = {};
+        introduce(h);
+        uint8_t frame[band::kMaxFrame];
+        // No place: somebody has set this unit to Solo, so no band takes it back by itself
+        const size_t len = FreeUnit::answer(h, 0, static_cast<uint16_t>(answers++), frame);
+        band_ear::say(to, frame, len);
+    }
+    BandUnit::Home h;
+    if (g_free.take_invite(h) && !takes_files()) {  // or it comes again
+        ESP_LOGI(TAG, "taken into a band by \"%s\"", h.ssid);
+        {
+            Guard g(g_lock);
+            g_life.invited(h);
+        }
+        g_save = true;
+        g_set_band = 1;
+        app::changed();
+    }
+}
 
 }  // namespace
 
 wifi::Band network()
 {
-    load();
-    g_wanted = settings::get(Set::Band) && ready(g_home);
+    g_life = BandLife(load());
+    if (!g_life.begin()) {  // it was there only until the power went off
+        settings::set(Set::Band, 0);
+        store();  // now, or it would be back after the power goes off again
+    }
+    g_wanted = settings::get(Set::Band) && g_life.home().set();
     return plan();
 }
 
-// On Solo there is none, and its memory stays free
+// On Solo there is none, and its memory stays free. listen() needs none
 void start()
 {
     if (!g_wanted || g_task) {
@@ -359,23 +436,33 @@ void start()
 
 void tick()
 {
-    if (g_save.exchange(false)) {
-        save();
-    }
     band::TuneState tune = {};
-    if (g_wanted) {  // only written in here
-        player::describe(tune);
+    player::describe(tune);
+    const bool quiet = midi::resting() && tune.phase == band::TUNE_NONE && sound::playing_demo() < 0;
+    const bool save = g_save.exchange(false);  // first, as the other task sets it last
+    if (const int to = g_set_band.exchange(-1); to >= 0) {
+        settings::set(Set::Band, to);
+        app::changed();
+    }
+    if (save) {
+        g_keep.want(esp_timer_get_time());
+    }
+    if (g_keep.due(esp_timer_get_time(), quiet)) {
+        store();
     }
     const uint32_t ip = wifi::band_address();
     wifi::Band net;
     band::Keyboard keyboard;
-    bool in;
+    bool in, alone;
+    if (settings::get(Set::Band) && has_home()) {
+        band_ear::close();  // before the task may start the other one
+    }
     {
         Guard g(g_lock);
         keyboard = g_keyboard;
         g_tune = tune;
         g_ip = ip;
-        const bool wanted = settings::get(Set::Band) && ready(g_home);
+        const bool wanted = settings::get(Set::Band) && g_life.home().set();
         if (wanted != g_wanted) {
             g_wanted = wanted;
             g_shown = {};
@@ -384,6 +471,7 @@ void tick()
             }
         }
         in = g_shown.state == State::In;
+        alone = !g_wanted && !g_radio;
         net = plan();
         status_light::looking(wanted && g_shown.state == State::Looking);
     }
@@ -393,6 +481,9 @@ void tick()
         profiles::far_keyboard(keyboard.plugged, keyboard.vendor, keyboard.product, keyboard.name);
     }
     offers::tick(in, g_wanted);
+    if (alone) {
+        listen();
+    }
     start();  // if this is the first time, or there was no memory for it
     net.busy = net.busy || !midi::resting() || tune.phase != band::TUNE_NONE || sound::playing_demo() >= 0 ||
                takes_files();
@@ -440,23 +531,24 @@ void to_json(Json &j, const char *key)
     const auto lately = [&](int64_t at) { return at && now - at < kPlaysUs; };
     BandUnit::Home home;
     decltype(g_shown) shown;
-    bool wanted;
+    bool wanted, removed;
     band::Keyboard keyboard;
     {
         Guard g(g_lock);
-        home = g_home;
+        home = g_life.home();
+        removed = g_life.removed();
         shown = g_shown;
         wanted = g_wanted;
         keyboard = g_keyboard;
     }
     j.obj(key).str("state", kNames[static_cast<int>(wanted ? shown.state : State::Off)]);
     char id[13] = "";
-    if (ready(home)) {
+    if (home.set()) {
         const uint8_t *a = home.main;
         snprintf(id, sizeof id, "%02X%02X%02X%02X%02X%02X", a[0], a[1], a[2], a[3], a[4], a[5]);
     }
     j.str("network", home.ssid).str("id", id).str("name", clean_utf8(home.name, sizeof home.name)).num("place", home.place);
-    j.flag("removed", wanted && shown.removed);
+    j.flag("removed", removed).flag("free", !wanted || shown.free).flag("forNow", home.for_now());
     j.str("keyboard", keyboard.plugged ? clean_utf8(keyboard.name, sizeof keyboard.name) : std::string());
     j.obj("plays").flag("keyboard", lately(p.keyboard)).flag("page", lately(p.page));
     j.flag("band", lately(p.band) || shown.holding).end_obj();

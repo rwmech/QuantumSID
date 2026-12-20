@@ -1431,7 +1431,16 @@
       await until(() => reloading);
       clearTimeout(reloading);
     }, () => /Installed.*brings the old one back/.test($('update-text').textContent));
-    await test('solo says nothing of a band', null, () => seen('band-part') && !seen('band-more'));
+    await test('solo: a main board can find it', null, () => seen('band-part') && !seen('band-more') && /add it to its band/.test($('band-now').textContent)
+      && state.wifi.joined && $('band-now').textContent.includes('on the Wi-Fi ' + state.wifi.network));
+    const now = (words) => () => words.test($('band-now').textContent);
+    await test('added on the page of the main board', () => server('/__band?added'), () => now(/^In the band of Rehearsal room.*until one of the two is switched off/)()
+      && document.querySelector('input[name="band"][value="1"]').checked && seen('band-forget'));
+    await test('its main board is gone, and another one may take it', () => server('/__band?away'), now(/Looking for Rehearsal room.*play here as always\. Until it is back, another main board/));
+    await test('and taken out there', () => server('/__band?removed'), () => now(/taken out of the band of Rehearsal room/)() && !seen('band-more')
+      && document.querySelector('input[name="band"][value="0"]').checked);
+    await act('/api/band', { do: 'forget' });
+    await until(() => !state.band.network);
     await test('in a band, before a main board is chosen', () => set(document.querySelector('input[name="band"][value="1"]'), true),
       () => state.settings.band === 1 && seen('band-more') && /works as in Solo/.test($('band-now').textContent) && !seen('band-forget'));
     await test('main boards nearby', () => $('band-look').click(), () => $('band-found').children.length === 3 && !$('band-look').disabled

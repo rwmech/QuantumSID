@@ -40,6 +40,8 @@ struct Band {
     bool busy;        // somebody plays: no change of network now
     uint32_t choice;  // another number when somebody has chosen again
     int64_t heard;    // when the radio last heard the main board, 0 for never
+    bool free;        // nobody has this unit, so that any main board may take it
+    int64_t called;   // when one last looked for units, 0 for never
 };
 void band(const Band &now);
 void start(const Band &first = {});  // what band() would get, so that no other network is tried first

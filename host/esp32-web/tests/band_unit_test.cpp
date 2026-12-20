@@ -300,9 +300,9 @@ TEST(band_unit_finds_its_main_board)
     s->main.allows = true;
     s->run(1500);
     CHECK(s->in());
+    CHECK(s->unit.me.take_changed());  // its place cannot wait, or it would come back as a stranger
+    s->run(61000);
     CHECK(!s->unit.me.take_changed());
-    s->run(60000);
-    CHECK(s->unit.me.take_changed() && !s->unit.me.take_changed());  // its place can wait
     const BandUnit::Home home = s->unit.me.home();
     CHECK(BandUnit::good(home) && home.place == 3 && home.band == s->main.band && home.channel == 6);
     CHECK(memcmp(home.main, kMain, 6) == 0 && strcmp(home.name, "The band") == 0);
@@ -399,6 +399,8 @@ TEST(band_unit_seldom_writes_to_flash)
     s->start();
     s->run(1500);
     CHECK(s->unit.me.take_changed());
+    s->run(2500);
+    CHECK(s->unit.me.take_changed());  // its place
     int stores = 0;
     const auto hears = [&](uint16_t seq, uint8_t channel) {
         uint8_t frame[band::kMaxFrame], content[band::kMaxContent];
@@ -437,6 +439,14 @@ TEST(band_unit_seldom_writes_to_flash)
     s->main.restart();
     s->run(300);
     CHECK(s->unit.me.take_changed() && s->unit.me.home().place == 0);
+    // Places that come and go all the time, from somebody who forges them
+    for (int i = 0; i < 1000; i++) {
+        s->main.say(band::MSG_WELCOME, band::Welcome{static_cast<uint8_t>(1 + i % 5), 0, 12000, 4});
+        s->run(10);
+        stores += s->unit.me.take_changed();
+    }
+    CHECK(stores >= 4 && stores <= 6);
+    stores = 0;
     // The number of the band costs no more than the channel, whoever makes it change
     s->main.on = false;
     for (int i = 0; i < 60; i++) {
@@ -610,11 +620,31 @@ TEST(band_unit_says_hello_to_a_main_board_that_does_not_know_it)
     s->run(60);             // at once
     CHECK(s->main.hellos == hellos + 1 && s->in());
     // Taken out by somebody: it can be let in again
+    s->key(60, true);
+    s->run(60);
+    const int held = s->unit.held(), left = s->unit.lefts;
     s->main.allows = s->main.knows = false;
     s->main.say(band::MSG_BYE, band::Bye{band::BYE_REMOVED});
     s->run(100);
-    CHECK(!s->in() && s->unit.me.removed());
+    CHECK(!s->in() && s->unit.me.removed() && held == 1 && s->unit.held() == 0 && s->unit.lefts == left + 1);
+    s->main.keys = band::KeySender();
+    // It says nothing more there, also when it would be let in. unit.cpp sets it to Solo, where
+    // it is free for anybody, see band_free_test.cpp
+    const int then = s->main.hellos, lefts = s->unit.lefts;
     s->main.allows = true;
+    s->run(3000);
+    // Nor does it listen
+    s->main.welcome();
+    s->run(50);
+    band::Midi m = {};
+    m.count = 1;
+    m.event[0] = {{0x90, 60, 100}, 0};
+    m.keys[60 >> 3] = 1 << (60 & 7);
+    s->main.say(band::MSG_MIDI, m);
+    s->run(50);
+    CHECK_EQ(s->unit.held(), 0);
+    CHECK(s->main.hellos == then && s->state() == BandUnit::State::Off && s->unit.lefts == lefts);
+    s->start();
     s->run(1500);
     CHECK(s->in() && !s->unit.me.removed());
     // A flood of them does not make a flood of answers

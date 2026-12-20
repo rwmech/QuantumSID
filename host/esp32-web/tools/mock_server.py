@@ -25,6 +25,7 @@
 #   /__full?1                    the profile in use cannot be saved, 0 for no longer
 #   /__far?1                     the keyboard at the main board plays this one, 0 for another one
 #   /__guest?1                   there is no room for a profile of the keyboard at the main board
+#   /__band?added                a main board adds this one, removed takes it out, away is gone for longer
 #
 # With the hotspot on, a request under a name that is not the board's gets the portal page:
 #   curl -H "Host: captive.apple.com" http://localhost:8080/hotspot-detect.html
@@ -300,7 +301,7 @@ class Board:
                          dict(name="Upstairs <b>guest</b>", signal=-67, secure=False),
                          dict(name="Neighbour 2.4", signal=-81, secure=True)]
         self.scanned = not args.first_start
-        self.band = dict(state="off", network="", id="", name="", place=0, removed=False,
+        self.band = dict(state="off", network="", id="", name="", place=0, removed=False, free=True, forNow=False,
                          plays=dict(keyboard=False, page=False, band=False), keyboard="", found=[])
         self.home = dict(self.wifi)
         self.notes = {}
@@ -834,7 +835,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, answer) if answer else self.reply(404, dict(error="That tune is no longer in the library"))
         if url.path == "/ws":
             return self.reply(403, {}) if args.no_live else self.websocket()
-        if url.path in ("/__midi", "/__plug", "/__refuse", "/__full", "/__far", "/__guest", "/__stats", "/__lengths"):
+        if url.path in ("/__midi", "/__plug", "/__refuse", "/__full", "/__far", "/__guest", "/__band", "/__stats", "/__lengths"):
             return self.reply(200, self.work(url.path, url.query))
         if url.path == "/__done":  # the page test is over
             tested.set()
@@ -940,6 +941,16 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/__full":
                 board.midi.unsaved = board.midi.active if query == "1" else None
                 board.midi.changed()
+            elif path == "/__band":
+                if query == "added":  # on the page of the main board
+                    board.settings["band"] = 1
+                    board.band.update(state="in", network="QuantumBand-12AB", id="0200000012AB", name="Rehearsal room", place=1,
+                                      removed=False, free=False, forNow=True)
+                elif query == "removed":
+                    board.settings["band"] = 0
+                    board.band.update(state="off", place=0, removed=True, free=True, forNow=False, keyboard="")
+                elif query == "away":
+                    board.band.update(state="looking", free=True)
             elif path == "/__guest":
                 board.midi.guest = query == "1"
                 board.midi.changed()
@@ -1031,10 +1042,10 @@ class Handler(BaseHTTPRequestHandler):
         if body["do"] == "look":
             board.wifi["scanning"] = True
         elif body["do"] == "forget":
-            board.band.update(state="off", network="", id="", name="", place=0, keyboard="")
+            board.band.update(state="off", network="", id="", name="", place=0, keyboard="", removed=False, free=True, forNow=False)
             board.wifi.update(board.home, resting=False)
         elif body["do"] == "choose" and re.fullmatch("QuantumBand-[0-9A-F]{4}", str(body.get("name"))) and re.fullmatch("[0-9A-F]{12}", str(body.get("id"))):
-            board.band.update(state="looking", network=body["name"], id=body["id"], place=0)
+            board.band.update(state="looking", network=body["name"], id=body["id"], place=0, removed=False, free=False)
             board.wifi.update(hotspot=True, joined=False, address="", signal=0, resting=True)
         else:
             return "That request makes no sense"
