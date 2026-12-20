@@ -7,7 +7,8 @@
  *
  * What it is for above all: nobody may be locked out. Either the board has an address on the
  * main board's network and hears the main board, or its own hotspot is on. The only exceptions
- * are the kJoin after power-up and the kSilent after it last heard the main board.
+ * are the kJoin after power-up, the kSilent after it last heard the main board, and kHeardAlone
+ * while it hears the main board without being on its network.
  *
  * Keys come by ESP-NOW and need no connection. A try to join that does not find the hotspot looks
  * on all channels and is deaf for about 2 s, so while the main board is heard the tries get rarer
@@ -36,6 +37,9 @@ public:
     static constexpr int64_t kRetry = 60000000;  // after joining failed though it is there
     static constexpr int64_t kMostRetry = 300000000;
     static constexpr int64_t kSteady = 60000000;  // in the band this long, and earlier failures do not count
+    // Without the network of a main board that is heard. Then the own one comes all the same, as
+    // nobody could open the page otherwise
+    static constexpr int64_t kHeardAlone = 45000000;
 
     enum class State : uint8_t { Off, Joining, Joined, Alone };
 
@@ -66,6 +70,8 @@ public:
         retry_ = kRetry;
         expect(now);
         lost_ = true;
+        tried_ = false;
+        linked_ = now;
     }
     void stop() { state_ = State::Off; }
     State state() const { return state_; }
@@ -93,9 +99,15 @@ public:
                 state_ = State::Joined;
                 since_ = linked_ = in.now;
             } else if (in.now - since_ >= kJoin || (in.dropped && !near && !patient_)) {
-                fail(in.now, near ? retry_ : 0);
-                retry_ = near ? std::min(2 * retry_, kMostRetry) : retry_;
-                out.leave = true;
+                if (!tried_ && near && in.now - linked_ + kJoin <= kHeardAlone) {
+                    since_ = in.now;  // a key was held all the time, so it was no try
+                } else {
+                    // Joining failed though the main board is there
+                    const bool refused = tried_ && near;
+                    fail(in.now, refused ? retry_ : 0);
+                    retry_ = refused ? std::min(2 * retry_, kMostRetry) : retry_;
+                    out.leave = true;
+                }
             } else {
                 out.connect = try_now(in, near);
             }
@@ -108,7 +120,7 @@ public:
             if (in.now - since_ >= kSteady) {
                 retry_ = kRetry;
             }
-            if (in.now - std::max(in.heard, since_) >= kSilent || in.now - linked_ >= kSilent) {
+            if (in.now - std::max(in.heard, since_) >= kSilent || in.now - linked_ >= (near ? kHeardAlone : kSilent)) {
                 fail(in.now, kSoon);
                 out.leave = true;
             } else {
@@ -120,6 +132,7 @@ public:
                 state_ = State::Joining;
                 since_ = in.now;
                 patient_ = false;
+                tried_ = false;
                 expect(in.now);
                 lost_ = true;
                 out.connect = try_now(in, near);
@@ -143,6 +156,7 @@ private:
             return false;
         }
         lost_ = false;
+        tried_ = tried_ || near;  // one that the main board could have taken
         return true;
     }
     void fail(int64_t now, int64_t wait)
@@ -156,8 +170,9 @@ private:
     bool hotspot_ = false;
     bool lost_ = false;     // no connection, and no try either
     bool patient_ = false;  // at power-up the main board may be slower than this one
+    bool tried_ = false;    // in this Joining, while the main board was heard
     int64_t since_ = 0;     // the state began
-    int64_t linked_ = 0;    // last time there was a connection
+    int64_t linked_ = 0;    // last time there was a connection, or the start
     int64_t next_ = 0;      // not before that, when alone
     int64_t try_at_ = 0;
     int64_t wait_ = 0;  // after the next one that fails

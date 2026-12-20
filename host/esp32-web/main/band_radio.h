@@ -74,7 +74,8 @@ bool send(const uint8_t to[6], const uint8_t *frame, size_t len);
 bool send_all(const uint8_t *frame, size_t len);
 
 // The clock that the main board's hotspot and all its stations share, in microseconds. 0 for a
-// unit that is not joined, and before the first beacon. From any task.
+// unit that is not joined, and before the first beacon. From any task. A unit reads it through
+// SharedClock in band_heal.h, which goes on without the network.
 uint64_t clock();
 
 Figures figures();  // from any task
