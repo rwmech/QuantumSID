@@ -25,6 +25,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "order.h"
+#include "qsid_crc.h"
 #include "storage.h"
 
 namespace library {
@@ -39,6 +40,7 @@ int g_count = 0;
 uint32_t g_next_id = 1;
 volatile bool g_ready = false;
 std::atomic<uint32_t> g_serial{0};
+std::atomic<uint32_t> g_length_serial{0};
 
 void list_changed()
 {
@@ -63,6 +65,21 @@ int find(uint32_t id)
         }
     }
     return -1;
+}
+
+// /fs/l is new since 2026-12-20. An older firmware does not look at it.
+std::string beside(uint32_t id, Beside kind)
+{
+    char path[32];
+    snprintf(path, sizeof path, "/fs/l/%x/%08x-%c", unsigned(id & 15), unsigned(id), static_cast<char>(kind));
+    return path;
+}
+
+void look_again(Tune &t)
+{
+    t.todo = kUnread | kFirst | (t.songs > 1 ? kRest : 0);
+    t.length = {};
+    t.length_serial = ++g_length_serial;
 }
 
 std::string file_name(const std::string &wanted)
@@ -198,13 +215,14 @@ void start()
                 continue;
             }
             Tune &t = g_tunes[g_count];
-            memset(&t, 0, sizeof t);
+            t = Tune();
             if (!read_header(std::string(dir) + "/" + e->d_name, t)) {
                 bad++;
                 continue;
             }
             t.id = id;
             strlcpy(t.name, end + 1, sizeof t.name);
+            look_again(t);
             g_next_id = std::max(g_next_id, id + 1);
             g_count++;
         }
@@ -248,6 +266,10 @@ const char *add(const std::string &name, const uint8_t *data, size_t len, uint32
     }
     t.id = g_next_id;
     strlcpy(t.name, file_name(name).c_str(), sizeof t.name);
+    look_again(t);
+    t.todo |= kFresh;
+    t.crc = qsid::crc32(data, len);
+    t.crc_known = true;
     if (!storage::save(path_of(t.id, t.name).c_str(), data, len)) {
         return "Writing to the tune storage failed";
     }
@@ -269,8 +291,15 @@ bool remove(uint32_t id)
         return false;
     }
     storage::removed(g_tunes[i].size);
+    storage::drop(beside(id, Beside::Found).c_str());
+    storage::drop(beside(id, Beside::Typed).c_str());
     memmove(g_tunes + i, g_tunes + i + 1, (g_count - i - 1) * sizeof(Tune));
     g_count--;
+    for (int k = 0; k < g_count; k++) {  // there may be room now
+        if (g_tunes[k].todo & kGivenUp) {
+            look_again(g_tunes[k]);
+        }
+    }
     list_changed();
     return true;
 }
@@ -347,6 +376,98 @@ size_t load(uint32_t id, uint8_t *buf, size_t max)
     fclose(f);
     return got == g_tunes[i].size ? got : 0;
 }
+
+bool identify(uint32_t id, Tune &t)
+{
+    Guard g(g_lock);
+    const int i = g_ready ? find(id) : -1;
+    if (i < 0) {
+        return false;
+    }
+    if (!g_tunes[i].crc_known) {
+        FILE *f = fopen(path_of(id, g_tunes[i].name).c_str(), "rb");
+        if (!f) {
+            return false;
+        }
+        uint8_t block[512];
+        uint32_t crc = 0;
+        size_t all = 0;
+        for (size_t n; (n = fread(block, 1, sizeof block, f)) > 0; all += n) {
+            crc = qsid::crc32(block, n, crc);
+        }
+        fclose(f);
+        if (all != g_tunes[i].size) {
+            return false;
+        }
+        g_tunes[i].crc = crc;
+        g_tunes[i].crc_known = true;
+    }
+    t = g_tunes[i];
+    return true;
+}
+
+bool save_beside(uint32_t id, Beside kind, const std::string &data)
+{
+    Guard g(g_lock);
+    if (!g_ready || find(id) < 0) {
+        return false;
+    }
+    const std::string path = beside(id, kind);
+    if (data.empty()) {
+        storage::drop(path.c_str());
+        return load_beside(id, kind).empty();
+    }
+    // Made only when needed, because a storage that is full must still open after an update
+    storage::make_folder("/fs/l");
+    storage::make_folder(path.substr(0, path.rfind('/')).c_str());
+    return storage::save(path.c_str(), data.data(), data.size());
+}
+
+std::string load_beside(uint32_t id, Beside kind)
+{
+    Guard g(g_lock);
+    std::string data;
+    if (!g_ready || !read_file(beside(id, kind).c_str(), data, kMaxLengthFile)) {
+        data.clear();
+    }
+    return data;
+}
+
+void note(uint32_t id, const Length &length, uint8_t todo)
+{
+    Guard g(g_lock);
+    const int i = g_ready ? find(id) : -1;
+    if (i < 0 || (g_tunes[i].length == length && g_tunes[i].todo == todo)) {
+        return;
+    }
+    g_tunes[i].length = length;
+    g_tunes[i].todo = todo;
+    g_tunes[i].length_serial = ++g_length_serial;
+    app::changed();
+}
+
+uint32_t waiting(uint8_t todo)
+{
+    Guard g(g_lock);
+    for (int i = 0; g_ready && i < g_count; i++) {
+        if ((g_tunes[i].todo & todo) == todo && !(g_tunes[i].todo & kGivenUp)) {
+            return g_tunes[i].id;
+        }
+    }
+    return 0;
+}
+
+int how_many(uint8_t todo)
+{
+    Guard g(g_lock);
+    int n = 0;
+    for (int i = 0; g_ready && i < g_count; i++) {
+        n += (g_tunes[i].todo & todo) != 0 && !(g_tunes[i].todo & kGivenUp);
+    }
+    return n;
+}
+
+uint32_t length_serial() { return g_length_serial; }
 
 void to_json(Json &j, const Tune &t)
 {

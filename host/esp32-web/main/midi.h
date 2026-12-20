@@ -59,6 +59,7 @@ void play_late(uint8_t channel, uint8_t note, uint8_t velocity);
 // control that is still tied to it.
 void panic();
 bool quiet();  // no key of the keyboard is down and nothing has moved for a second
+bool resting();  // the same, and no page holds a key
 
 size_t drain(Event *out, size_t max);  // monitor, called by the web task only
 

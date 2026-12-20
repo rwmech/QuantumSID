@@ -7,9 +7,21 @@
 
 get_filename_component(common "${CMAKE_CURRENT_LIST_DIR}/../../../common" ABSOLUTE)
 
+# The part of the engine that runs a tune without sound, for lengths.cpp. reSID stays out.
+get_filename_component(engine "${CMAKE_CURRENT_LIST_DIR}/../../../engine" ABSOLUTE)
+set(silent_engine
+    "${engine}/c64.cpp"
+    "${engine}/player.cpp"
+    "${engine}/psid.cpp"
+    "${engine}/silent_sid.cpp"
+    "${engine}/tune_length.cpp"
+)
+
 idf_component_register(
     SRCS
         "demo.cpp"
+        "length.cpp"
+        "lengths.cpp"
         "library.cpp"
         "link.cpp"
         "main.cpp"
@@ -35,7 +47,8 @@ idf_component_register(
         "${common}/qsid_instrument.cpp"
         "${common}/qsid_presets.cpp"
         "${common}/qsid_protocol.cpp"
-    INCLUDE_DIRS "." "${common}"
+        ${silent_engine}
+    INCLUDE_DIRS "." "${common}" "${engine}"  # in this order, engine/ has a player.h too
     REQUIRES
         app_update
         esp_app_format
@@ -56,3 +69,6 @@ idf_component_register(
 )
 
 target_compile_options(${COMPONENT_LIB} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17> -Wall -Wextra)
+target_compile_definitions(${COMPONENT_LIB} PRIVATE QSID_NO_RESID)
+# The rest of this firmware is built to be small to debug. Here the time is what counts.
+set_source_files_properties(${silent_engine} PROPERTIES COMPILE_OPTIONS "-O2")

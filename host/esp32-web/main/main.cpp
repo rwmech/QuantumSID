@@ -21,6 +21,7 @@
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "lengths.h"
 #include "library.h"
 #include "link.h"
 #include "midi.h"
@@ -87,6 +88,7 @@ extern "C" void app_main()
     sound::load_saved();
     profiles::start();  // before the tunes, reading 2000 of them takes a while
     library::start();
+    lengths::start();
 
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(200));

@@ -125,6 +125,60 @@
     await test('shuffle', () => $('shuffle').click(), () => $('shuffle').getAttribute('aria-pressed') === 'true');
     await test('repeat one', () => $('repeat').click(), () => state.settings.repeat === 2 && !$('repeat-one').hidden);
 
+    // How long the tunes are
+    const lengthOf = (id) => rows().find((r) => Number(r.dataset.id) === id)?.querySelector('.c-length').textContent;
+    const deckSays = (re) => re.test($('deck-time').textContent);
+    const playRow = (id) => rows().find((r) => Number(r.dataset.id) === id).querySelector('.tune').click();
+    await test('a length for each tune in the list, and none made up', null, () => lengthOf(5) === 'about 3:23' && lengthOf(4) === 'unknown' && lengthOf(10) === '...' && lengthOf(9) === '2:30'
+      && lengthOf(14) === '0:41' && rows().every((r) => /^((about )?\d+:\d\d|unknown|\.\.\.)$/.test(lengthOf(Number(r.dataset.id)))));
+    const cut = () => $$('#tunes th, #tunes td.num').filter((c) => c.scrollWidth > c.clientWidth).map((c) => c.textContent);
+    await test('every column has the room it needs', () => { if (cut().length) throw new Error(cut().join(', ')); }, () => true);
+    await test('the bar has room for a rough length and the name', async () => {
+      playRow(5);
+      await until(() => deckSays(/about 3:23$/));
+      const [track, time, title] = [document.querySelector('.track').clientWidth, $('deck-time').scrollWidth, $('deck-title').offsetWidth];
+      if (time > track || title < 80) throw new Error([track, time, title].join(' '));
+    }, () => true);
+    await test('the bar shows elapsed and length', () => playRow(14), () => state.player.id === 14 && deckSays(/^0:0\d \/ 0:41$/) && $('deck-time').checkVisibility());
+    await test('a rough one says about', () => playRow(5), () => deckSays(/^0:0\d \/ about 3:23$/));
+    await test('also when nothing goes on', () => set(document.querySelector('[data-setting="autonext"]'), false), () => !state.settings.autonext && deckSays(/^0:0\d \/ about 3:23$/));
+    await test('an unknown one says so and shows no bar', () => playRow(4), () => deckSays(/^(0:0\d, )?length unknown$/) && $('progress').offsetWidth === 0);
+    set(document.querySelector('[data-setting="autonext"]'), true);
+    await test('nor with the time for unknown ones', null, () => state.settings.autonext && deckSays(/^(0:0\d, )?length unknown$/) && $('progress').offsetWidth === 0);
+    await test('one that is being worked out', () => playRow(10), () => deckSays(/^(0:0\d, working out the length|working it out)$/) && $('progress').offsetWidth === 0);
+    await test('its length arrives while it plays', () => server('/__lengths'), () => deckSays(/^0:0\d \/ 1:23$/) && lengthOf(10) === '1:23');
+    await test('the demo has no length', () => player('demo'), () => state.player.demo && $('deck-time').textContent === '');
+    const typeIt = async (song, value) => {
+      document.querySelector('[data-pick="length"]').click();
+      await until(() => $('ask').open);
+      set($('ask-choice'), String(song));
+      await answer(value);
+      await until(() => !$('ask').open);
+    };
+    const songs = async (id) => (await server('/api/lengths?id=' + id)).songs;
+    const before13 = lengthOf(13);
+    await test('type the length of one song of 63', async () => {
+      set(rows()[12].querySelector('input'), true);
+      await typeIt(40, '4:37');
+      await wait(100);
+      const all = await songs(13);
+      if (all.length !== 63 || all[39][0] !== 'typed' || all[39][1] !== 277000 || all[0][0] !== 'known') throw new Error(JSON.stringify(all[39]));
+    }, () => lengthOf(13) === before13);
+    await test('type it for the first song', () => typeIt(1, '10:05'), () => lengthOf(13) === '10:05');
+    await test('what was typed is there again, and what was worked out in grey', () => document.querySelector('[data-pick="length"]').click(),
+      () => $('ask').open && $('ask-input').value === '10:05' && $('ask-input').placeholder === before13 && $('ask-choice').options.length === 63);
+    await test('nonsense is refused', async () => {
+      $('ask').close('no');
+      await wait(100);  // the page hears of it a little later
+      await typeIt(1, '61:00');
+    }, () => /0:01 to 60:00/.test($('toast').textContent) && lengthOf(13) === '10:05');
+    await test('left empty, the worked out one is back', () => typeIt(1, ''), () => lengthOf(13) === before13);
+    await test('only for one tune at a time', () => set(rows()[11].querySelector('input'), true), () => !document.querySelector('[data-pick="length"]').checkVisibility() && picked.size === 2);
+    document.querySelector('[data-pick="clear"]').click();
+    playRow(1);
+    await until(() => state.player.id === 1 && state.player.state === 'playing');
+    player('stop');
+
     await test('search', () => set($('search'), 'voss lark', 'input'), () => rows().length === 3);
     await test('search without a match', () => set($('search'), 'zzz', 'input'), () => !$('no-match').hidden);
     set($('search'), '', 'input');
@@ -141,9 +195,13 @@
       await answer();
     }, () => tunes.length === 15 && $('selection').hidden);
     await test('sort by author', () => set($('sort'), 'author'), () => tunes[0].author === 'D. Faulkner');
+    await test('sort by length, unknown ones last', () => set($('sort'), 'length'), () => tunes[0].id === 14 && tunes.at(-1).id === 4
+      && tunes.every((t, i) => !i || (lengths.get(tunes[i - 1].id)[0] || 1e9) <= (lengths.get(t.id)[0] || 1e9)));
     const nasty = '<img src=x onerror=1> \u00e9';
     await test('upload, title shown as plain text', () => upload([tune(nasty)]), () => tunes.length === 16
       && rows().some((r) => r.querySelector('.tune').textContent === nasty) && !document.querySelector('#tunes img'));
+    await test('a new tune waits for its length', null, () => lengthOf(tunes.at(-1).id) === '...');
+    await test('and gets it', () => server('/__lengths'), () => lengthOf(tunes.at(-1).id) === '1:23');
     await test('upload refuses another file', () => upload([new File(['hello'], 'notes.txt')]), () => /notes.txt: This is not a SID tune/.test($('uploads').textContent));
 
     location.hash = '#sounds';
@@ -1036,6 +1094,9 @@
         await stats({ module: { connected: false } });
       }, () => says('link', /^Off$/) && /does not answer/.test(head()) && ['load', 'gaps', 'heat', 'chip', 'up'].every((n) => !row(n).checkVisibility()));
       await test('its sound off is said', () => stats({ module: { soundOff: true } }), () => says('load', /^Off$/, /Unplug/) && head() === 'The sound is off' && !row('gaps').checkVisibility());
+      await test('what is being worked out', () => stats({ lengths: { waiting: 12, id: 2, song: 1, workMs: 3400 } }), () => says('lengths', /^12 tunes$/, /^Copper Moon, song 1, for 3 s$/));
+      await test('and that it waits', () => stats({ lengths: { waiting: 1, id: 2, song: 1, paused: true } }), () => says('lengths', /^1 tune$/, /^Waits while you play$/));
+      await test('and how long the last one took', () => stats(), () => says('lengths', /^None$/, /^The last song took 4.2 s$/));
       await test('all well again', () => stats(), () => head() === 'All is well' && !bad());
       await test('the tab folded away asks for nothing', async () => {
         openBrowser(false);

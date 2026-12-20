@@ -32,6 +32,7 @@
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "esp_timer.h"
+#include "lengths.h"
 #include "library.h"
 #include "link.h"
 #include "lwip/sockets.h"
@@ -334,6 +335,7 @@ std::string state_json()
     wifi::to_json(j, "wifi", false);
     j.obj("library").flag("ok", !storage::failed()).flag("ready", library::ready());
     j.num("count", library::count()).num("serial", library::serial());
+    j.num("lengths", library::length_serial());
     j.num("total", total).num("used", used).end_obj();
     j.obj("sound").num("presets", sound::presets_serial()).num("demo", sound::playing_demo()).end_obj();
     j.obj("system").str("version", esp_app_get_description()->version);
@@ -729,6 +731,59 @@ esp_err_t get_tunes(httpd_req_t *req)
     return httpd_resp_send_chunk(req, nullptr, 0);
 }
 
+// A number in the query of a request, or fallback
+uint32_t query_number(httpd_req_t *req, const char *key, uint32_t fallback)
+{
+    char query[64], value[16];
+    if (httpd_req_get_url_query_str(req, query, sizeof query) != ESP_OK ||
+        httpd_query_key_value(query, key, value, sizeof value) != ESP_OK) {
+        return fallback;
+    }
+    char *end = nullptr;
+    const unsigned long long n = strtoull(value, &end, 10);
+    return end != value && *end == 0 && n <= UINT32_MAX ? static_cast<uint32_t>(n) : fallback;
+}
+
+// ?id= gives every song of one tune. Otherwise the song that starts first, of each tune where
+// something is newer than ?since=, so that a page does not ask for 2000 of them each time.
+esp_err_t get_lengths(httpd_req_t *req)
+{
+    if (const uint32_t id = query_number(req, "id", 0)) {
+        Json j;
+        return lengths::songs_json(j, id) ? send_json(req, j.text())
+                                          : refuse(req, "404 Not Found", "That tune is no longer in the library");
+    }
+    const uint32_t since = query_number(req, "since", 0);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
+    // The number is read first. What changes meanwhile then comes once more with the next request
+    std::string out = "{\"serial\":" + std::to_string(library::length_serial()) + ",\"tunes\":[";
+    library::Tune t;
+    bool first = true;
+    for (int i = 0; library::at(i, t); i++) {
+        if (t.length_serial <= since) {
+            continue;
+        }
+        Json j;
+        j.arr().num(t.id).num(t.length.ms).str(how_name(t.length.how)).end_arr();
+        out += first ? "" : ",";
+        out += j.text();
+        first = false;
+        if (out.size() > 4000) {
+            if (httpd_resp_send_chunk(req, out.data(), out.size()) != ESP_OK) {
+                return ESP_FAIL;
+            }
+            out.clear();
+        }
+    }
+    out += "]}";
+    if (httpd_resp_send_chunk(req, out.data(), out.size()) != ESP_OK) {
+        return ESP_FAIL;
+    }
+    return httpd_resp_send_chunk(req, nullptr, 0);
+}
+
 esp_err_t post_tune(httpd_req_t *req)
 {
     if (!library::ready()) {
@@ -775,6 +830,7 @@ const char *edit_tunes(const cJSON *body)
             return "The board is still starting. Try again in a moment";
         }
         player::send(player::Cmd::Stop);
+        const lengths::Hold hold;
         library::stop();
         const bool done = storage::erase();
         library::start();
@@ -784,6 +840,14 @@ const char *edit_tunes(const cJSON *body)
     }
     if (!library::ready()) {
         return "The tune storage is not ready";
+    }
+    if (what == "length") {
+        int id, song, seconds;
+        if (!number(body, "id", 1, INT32_MAX, id) || !number(body, "song", 1, kMaxSongs, song) ||
+            !number(body, "seconds", 0, kLongestTyped, seconds)) {
+            return kNonsense;
+        }
+        return lengths::type(id, song, seconds);
     }
     if (what == "rename") {
         int id;
@@ -927,6 +991,7 @@ esp_err_t post_update(httpd_req_t *req)
     if (const char *problem = check_image(block.get(), kBlock)) {
         return bad_request(req, problem);
     }
+    lengths::Hold hold;  // it writes to the same flash, and would be cut off by the restart
     esp_ota_handle_t ota = 0;
     esp_err_t err = esp_ota_begin(slot, OTA_WITH_SEQUENTIAL_WRITES, &ota);
     if (err == ESP_ERR_OTA_ROLLBACK_INVALID_STATE) {
@@ -964,6 +1029,7 @@ esp_err_t post_update(httpd_req_t *req)
     }
     ESP_LOGI(TAG, "update of %u bytes installed", unsigned(done));
     send_json(req, "{}");
+    hold.keep();
     g_restart_at = esp_timer_get_time() + 1000000;
     return ESP_OK;
 }
@@ -986,6 +1052,7 @@ const Route kRoutes[] = {
     {"/api/presets", HTTP_GET, get_presets, nullptr},
     {"/api/midi", HTTP_GET, get_midi, nullptr},
     {"/api/tunes", HTTP_GET, get_tunes, nullptr},
+    {"/api/lengths", HTTP_GET, get_lengths, nullptr},
     {"/api/wifi", HTTP_GET, get_wifi, nullptr},
     {"/api/tunes", HTTP_POST, post_tune, nullptr},
     {"/api/update", HTTP_POST, post_update, nullptr},

@@ -176,6 +176,16 @@ bool move(const char *from, const char *to)
     return g_ok && ::rename(from, to) == 0;
 }
 
+bool make_folder(const char *path)
+{
+    if (!g_tried) {
+        return false;
+    }
+    Guard g(g_lock);
+    struct stat st;
+    return g_ok && (mkdir(path, 0775) == 0 || stat(path, &st) == 0);
+}
+
 bool erase()
 {
     Guard g(g_lock);

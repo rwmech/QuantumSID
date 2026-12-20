@@ -1,7 +1,7 @@
 /*
  * stats_test.cpp
- * Description: PC tests for stats.h: when the module is asked for its figures, and the load of
- *              a core
+ * Description: PC tests for stats.h: when the module is asked for its figures, the load of a core,
+ *              and which faults of the link count
  * Status: complete
  * Required: tests/test.h and tests/main.cpp from the top of the repo
  *
@@ -94,4 +94,61 @@ TEST(the_load_goes_on_when_the_counter_comes_round)
     CoreLoad c;
     c.percent(kSecond, 0xffffff00u);
     CHECK_EQ(c.percent(2 * kSecond, 600000 - 256), 40);
+}
+
+TEST(the_noise_of_a_start_is_no_fault)
+{
+    LinkErrors e;
+    e.bad_frames(40);  // both boards start, and the module has not said a word yet
+    CHECK_EQ(e.frames(), 0);
+    e.answered();
+    CHECK_EQ(e.frames(), 0);
+    // Only the module starts again. Three tries of a command first, as on the real boards
+    e.timeout();
+    e.timeout();
+    e.timeout();
+    e.lost();
+    e.bad_frames(352);
+    CHECK_EQ(e.frames(), 0);  // nor for the moment until it is known
+    CHECK_EQ(e.timeouts(), 0);
+    e.restarted();
+    e.answered();
+    CHECK_EQ(e.frames(), 0);
+    CHECK_EQ(e.timeouts(), 0);
+    // So quick that no answer was missed
+    e.bad_frames(360);
+    e.restarted();
+    e.bad_frames(365);
+    e.answered();
+    CHECK_EQ(e.frames(), 0);
+    e.bad_frames(366);  // and this is one
+    CHECK_EQ(e.frames(), 1);
+}
+
+TEST(a_bad_wire_still_counts)
+{
+    LinkErrors e;
+    e.answered();
+    e.bad_frames(3);
+    e.timeout();
+    CHECK_EQ(e.frames(), 3);
+    CHECK_EQ(e.timeouts(), 1);
+    e.answered();
+    e.timeout();
+    e.timeout();
+    e.timeout();
+    e.lost();
+    e.bad_frames(20);
+    e.answered();  // it is back, and has not been away
+    CHECK_EQ(e.frames(), 20);
+    CHECK_EQ(e.timeouts(), 4);
+    e.restarted();  // what was there before stays
+    e.bad_frames(400);
+    e.answered();
+    CHECK_EQ(e.frames(), 20);
+    CHECK_EQ(e.timeouts(), 4);
+    e.lost();
+    e.bad_frames(405);
+    e.answered();
+    CHECK_EQ(e.frames(), 25);
 }

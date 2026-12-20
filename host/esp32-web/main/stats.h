@@ -88,6 +88,36 @@ private:
     int percent_ = -1;
 };
 
+// What went wrong on the wire, without what a module sends while it starts: its pins float
+// then, and the last bytes before that are cut off. Those are no sign of bad wires.
+class LinkErrors {
+public:
+    void bad_frames(uint32_t total) { total_.frames = total; }  // as the decoder counts them
+    void timeout() { total_.timeouts++; }
+    void lost() { open_ = true; }                  // no answer. Nobody knows yet why
+    void restarted() { open_ = starting_ = true; }  // so that is why
+    void answered()
+    {
+        if (starting_) {  // everything since the last answer was the start
+            excused_.frames += total_.frames - settled_.frames;
+            excused_.timeouts += total_.timeouts - settled_.timeouts;
+        }
+        settled_ = total_;
+        open_ = starting_ = false;
+    }
+    uint32_t frames() const { return now().frames - excused_.frames; }
+    uint32_t timeouts() const { return now().timeouts - excused_.timeouts; }
+
+private:
+    struct Count {
+        uint32_t frames = 0, timeouts = 0;
+    };
+    const Count &now() const { return open_ ? settled_ : total_; }
+    Count total_, settled_, excused_;  // settled_ is total_ at the last answer
+    bool open_ = true;
+    bool starting_ = true;  // both boards usually get their power together
+};
+
 namespace stats {
 
 void start();

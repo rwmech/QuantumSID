@@ -23,7 +23,9 @@ extern bool fake_timeout;    // that time is over
 inline int xTaskCreatePinnedToCore(void (*run)(void *), const char *, int, void *, int, TaskHandle_t *task, int)
 {
     static int handle;
-    fake_task = run;
+    if (!fake_task) {  // the sound task is the first. Of any other the tests call what it calls
+        fake_task = run;
+    }
     *task = &handle;
     return pdTRUE;
 }
@@ -42,4 +44,9 @@ inline uint32_t ulTaskNotifyTake(int, uint32_t ticks)
     return 1;
 }
 extern int64_t fake_time;  // us
+struct TaskStatus_t {
+    uint32_t ulRunTimeCounter;
+};
+enum eTaskState { eReady };
+inline void vTaskGetInfo(TaskHandle_t, TaskStatus_t *s, int, eTaskState) { s->ulRunTimeCounter = static_cast<uint32_t>(fake_time); }
 inline void vTaskDelay(uint32_t ms) { fake_time += ms * 1000LL; }

@@ -22,6 +22,7 @@
 
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "lengths.h"
 #include "library.h"
 #include "link.h"
 #include "qsid_crc.h"
@@ -64,6 +65,7 @@ std::vector<uint32_t> g_history;
 std::vector<uint32_t> g_bag;
 uint32_t g_status_serial = 0;
 int g_idle_seen = 0;
+SongEnd g_end;
 
 void set(State s, const char *notice = "")
 {
@@ -132,6 +134,7 @@ bool start_song(uint16_t song)
         g_song = song;
     }
     g_idle_seen = 0;
+    g_end.start();
     g_status_serial = modlink::status().serial + 1;  // skip an answer already on its way
     set(State::Playing);
     modlink::poll_now();
@@ -388,8 +391,9 @@ void follow_module()
         return;
     }
     g_idle_seen = 0;
-    if (now == State::Playing && !g_demo && settings::get(Set::AutoNext) &&
-        s.ms >= uint32_t(settings::get(Set::SongLength)) * 1000) {
+    if (now == State::Playing && !g_demo &&
+        g_end.reached(s.ms, lengths::of(g_tune.id, g_song), settings::get(Set::AutoNext),
+                      settings::get(Set::SongLength) * 1000u)) {
         if (settings::get(Set::Repeat) == 2) {
             start_song(g_song);
         } else {
@@ -441,9 +445,20 @@ void forget(uint32_t id)
     }
 }
 
+void chosen(uint32_t &id, uint16_t &song)
+{
+    Guard g(g_lock);
+    id = g_tune.id;
+    song = g_song;
+}
+
 void to_json(Json &j, const char *key)
 {
     const modlink::Status s = modlink::status();
+    uint32_t id;
+    uint16_t song;
+    chosen(id, song);
+    const Length length = lengths::of(id, song);  // not with our lock held, see lengths.cpp
     Guard g(g_lock);
     j.obj(key);
     j.str("state", kStateNames[static_cast<int>(g_state)]);
@@ -454,6 +469,7 @@ void to_json(Json &j, const char *key)
     j.str("year", latin1_to_utf8(g_tune.year, 32));
     j.str("name", g_tune.name);
     j.num("ms", g_state == State::Playing || g_state == State::Paused ? s.ms : 0);
+    j.num("length", length.ms).str("lengthIs", how_name(length.how));
     j.num("chip", s.chip).num("clock", g_demo ? 0 : g_tune.clock).str("notice", g_notice);
     j.end_obj();
 }

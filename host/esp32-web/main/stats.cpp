@@ -15,6 +15,7 @@
 
 #include <math.h>
 
+#include "board.h"
 #include "driver/temperature_sensor.h"
 #include "esp_chip_info.h"
 #include "esp_flash.h"
@@ -25,6 +26,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "lengths.h"
 #include "link.h"
 #include "util.h"
 #include "wifi.h"
@@ -132,7 +134,8 @@ void to_json(Json &j)
     static CoreLoad load[portNUM_PROCESSORS];
     j.arr("load");
     for (int core = 0; core < portNUM_PROCESSORS; core++) {
-        j.num(load[core].percent(esp_timer_get_time(), ulTaskGetIdleRunTimeCounterForCore(core)));
+        const uint32_t spare = ulTaskGetIdleRunTimeCounterForCore(core) + (core == kCoreWeb ? lengths::run_time() : 0);
+        j.num(load[core].percent(esp_timer_get_time(), spare));
     }
     j.end_arr();
     float celsius = 0;
@@ -144,7 +147,9 @@ void to_json(Json &j)
     j.num("psramTotal", heap_caps_get_total_size(MALLOC_CAP_SPIRAM));
     j.num("uptime", esp_timer_get_time() / 1000000).str("restart", restart_reason());
     j.num("hotspotDevices", wifi::hotspot_devices());  // -1 while it is off
-    j.end_obj().end_obj();
+    j.end_obj();
+    lengths::stats_json(j, "lengths");
+    j.end_obj();
 }
 
 }  // namespace stats

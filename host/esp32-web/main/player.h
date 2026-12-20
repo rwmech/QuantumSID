@@ -34,6 +34,7 @@ enum class Cmd : uint8_t {
 void start();
 bool send(Cmd cmd, uint32_t id = 0, uint16_t song = 0);  // never waits, false if there was no room
 void forget(uint32_t id);  // the tune was deleted
+void chosen(uint32_t &id, uint16_t &song);  // what plays or played last, 0 for nothing or the demo
 void to_json(Json &j, const char *key);
 
 }  // namespace player

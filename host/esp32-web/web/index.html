@@ -103,6 +103,7 @@
         <button class="key" data-pick="up">Move up</button>
         <button class="key" data-pick="down">Move down</button>
         <button class="key" data-pick="rename">Rename</button>
+        <button class="key" data-pick="length">Length</button>
         <button class="key" data-pick="delete">Delete</button>
         <button class="key" data-pick="clear">Clear selection</button>
       </div>
@@ -111,7 +112,7 @@
       <table id="tunes">
         <thead><tr>
           <th class="c-pick"><input type="checkbox" id="pick-all" aria-label="Select every tune shown"></th>
-          <th>Title</th><th>Author</th><th>Released</th><th class="num">Songs</th><th>Chip</th><th><span class="named">Clock<button class="info" data-help="clock"></button></span></th>
+          <th>Title</th><th>Author</th><th>Released</th><th class="num">Songs</th><th class="num c-length"><span class="named">Length<button class="info" data-help="length"></button></span></th><th>Chip</th><th><span class="named">Clock<button class="info" data-help="clock"></button></span></th>
         </tr></thead>
         <tbody></tbody>
       </table>
@@ -141,8 +142,8 @@
       <span class="named"><label class="check"><input type="checkbox" data-setting="digiboost"><span>Louder samples on the 8580</span></label><button class="info" data-help="digiboost"></button></span>
       <h2>Playlist</h2>
       <label class="check"><input type="checkbox" data-setting="autonext"><span>Go on to the next tune</span></label>
-      <div class="pair">
-        <label for="songlength">After</label>
+      <div class="pair after">
+        <span class="named"><label for="songlength">With no known length, go on after</label><button class="info" data-help="songlength"></button></span>
         <input type="text" id="songlength" inputmode="numeric" size="5" aria-describedby="songlength-help">
         <span id="songlength-help" class="quiet">min:sec</span>
       </div>
@@ -150,7 +151,7 @@
         <label for="sort">Sort the list by</label>
         <select id="sort">
           <option value="">Choose</option><option value="title">Title</option>
-          <option value="author">Author</option><option value="year">Year</option>
+          <option value="author">Author</option><option value="year">Year</option><option value="length">Length</option>
           <option value="name">File name</option>
         </select>
       </div>
@@ -440,8 +441,8 @@
   <form method="dialog">
     <h2 id="ask-title"></h2>
     <p id="ask-text"></p>
-    <input type="text" id="ask-input" hidden autocomplete="off">
     <select id="ask-choice" aria-labelledby="ask-title" hidden></select>
+    <input type="text" id="ask-input" hidden autocomplete="off">
     <div class="bar">
       <button class="key" value="no" formnovalidate>Cancel</button>
       <button class="key strong" id="ask-yes" value="yes">OK</button>

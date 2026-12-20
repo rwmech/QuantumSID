@@ -22,11 +22,13 @@ PROJECT = os.path.dirname(HERE)
 TOP = os.path.dirname(os.path.dirname(PROJECT))
 WORK = os.path.join(PROJECT, ".pio", "tests")
 MAIN = os.path.join(PROJECT, "main")
-SOURCES = ["demo.cpp", "mapping.cpp", "midi.cpp", "portal.cpp", "profile.cpp", "text.cpp"]
+SOURCES = ["demo.cpp", "length.cpp", "mapping.cpp", "midi.cpp", "portal.cpp", "profile.cpp", "text.cpp"]
 # A second program for this test, with more of the board in it and files in memory
 BOARD_TEST = "board_test.cpp"
-BOARD_SOURCES = SOURCES + ["library.cpp", "profiles.cpp", "sound.cpp", "storage.cpp"]
-FLAGS = ["-std=c++17", "-O1"]
+BOARD_SOURCES = SOURCES + ["lengths.cpp", "library.cpp", "profiles.cpp", "sound.cpp", "storage.cpp"]
+# The real thing, as main/CMakeLists.txt builds it: without reSID
+ENGINE = ["c64.cpp", "player.cpp", "psid.cpp", "silent_sid.cpp", "tune_length.cpp"]
+FLAGS = ["-std=c++17", "-O1", "-DQSID_NO_RESID"]
 
 # (test that must fail, file in main/, original text, text with the bug)
 BUGS = [
@@ -298,7 +300,7 @@ def main():
         """Compiles one file. `first` are folders searched before main/."""
         out = os.path.join(WORK, name + ".o")
         folders = list(first) + [MAIN, os.path.join(HERE, "stub"), os.path.join(TOP, "common"),
-                                 os.path.join(TOP, "tests"), args.cjson]
+                                 os.path.join(TOP, "tests"), args.cjson, os.path.join(TOP, "engine")]
         language = ["-x", "c", "-w"] if source.endswith(".c") else FLAGS + (["-Wall", "-Wextra"] if warn else ["-w"])
         if board:
             language += ["-include", os.path.join(HERE, "stub", "fake_files.h")]
@@ -321,12 +323,13 @@ def main():
     fixed = [os.path.join(args.cjson, "cJSON.c"), os.path.join(TOP, "tests", "main.cpp")]
     fixed += sorted(glob.glob(os.path.join(TOP, "common", "*.cpp")))
     shared = {f: build(f, os.path.basename(f)) for f in fixed}
+    engine = {f: build(f, "engine_" + os.path.basename(f)) for f in [os.path.join(TOP, "engine", s) for s in ENGINE]}
     all_tests = sorted(glob.glob(os.path.join(HERE, "*_test.cpp")))
     programs = []
     for name, board, sources, test_files in (
             ("tests", False, SOURCES, [f for f in all_tests if os.path.basename(f) != BOARD_TEST]),
             ("board", True, BOARD_SOURCES, [os.path.join(HERE, BOARD_TEST)])):
-        objects = dict(shared)
+        objects = dict(shared, **engine) if board else dict(shared)
         for f in [os.path.join(MAIN, s) for s in sources] + test_files:
             objects[f] = build(f, name + "_" + os.path.basename(f), board=board)
         if None in objects.values():

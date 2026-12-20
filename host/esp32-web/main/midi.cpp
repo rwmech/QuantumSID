@@ -437,6 +437,18 @@ bool quiet()
     return esp_timer_get_time() - g_last_at > kQuietUs;
 }
 
+bool resting()
+{
+    for (const auto &channel : g_sounding) {
+        for (const auto &n : channel) {
+            if (n != 0) {
+                return false;
+            }
+        }
+    }
+    return quiet();
+}
+
 size_t drain(Event *out, size_t max)
 {
     size_t n = 0;

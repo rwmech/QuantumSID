@@ -28,6 +28,7 @@ bool failed();  // it was tried and does not open. Not the same as !ok(), which 
 bool save(const char *path, const void *data, size_t len);
 bool drop(const char *path);
 bool move(const char *from, const char *to);
+bool make_folder(const char *path);  // true if it is there afterwards
 
 bool erase();  // formats after the user confirmed it on the page. Stop the library first
 

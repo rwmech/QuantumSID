@@ -29,6 +29,18 @@ void no_log(const T &...) {}
 
 #define MALLOC_CAP_SPIRAM 0
 inline void *heap_caps_calloc(size_t n, size_t size, int) { return calloc(n, size); }
+inline int fake_blocks = 0;        // taken with heap_caps_malloc() and not given back
+inline bool fake_no_memory = false;
+inline void *heap_caps_malloc(size_t size, int)
+{
+    fake_blocks += !fake_no_memory;
+    return fake_no_memory ? nullptr : malloc(size);
+}
+inline void heap_caps_free(void *p)
+{
+    fake_blocks -= p != nullptr;
+    free(p);
+}
 
 // Settings memory that is always empty
 using nvs_handle_t = int;

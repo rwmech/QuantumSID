@@ -194,11 +194,13 @@ table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 th { text-align: left; font-weight: 400; color: var(--quiet); padding: 5px 12px 5px 0; }
 td { padding: 0 12px 0 0; border-top: 1px solid var(--line); height: 34px; color: var(--quiet); }
 td:nth-child(n+2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-th:nth-child(3) { width: 24%; }
-th:nth-child(4) { width: 21%; }
-th:nth-child(5) { width: 84px; }
-th:nth-child(6), th:nth-child(7) { width: 68px; }
-.num { text-align: right; padding-right: 24px; }
+th:nth-child(3) { width: 21%; }
+th:nth-child(4) { width: 17%; }
+th:nth-child(5) { width: 66px; }
+th.c-length { width: 102px; }
+th:nth-child(7) { width: 64px; }
+th:nth-child(8) { width: 86px; }
+.num { text-align: right; padding-right: 16px; }
 td.num { color: var(--value); }
 .c-pick { width: 38px; padding-left: 10px; }
 .c-pick input { display: block; }
@@ -230,6 +232,8 @@ tbody tr.over { box-shadow: 0 -3px 0 var(--accent); }
 .dip circle { fill: var(--edge); }
 .dip text { fill: var(--quiet); font-size: 22px; font-weight: 600; letter-spacing: 3px; text-anchor: middle; }
 #sort { flex: 1; }
+.pair.after { flex-wrap: wrap; }
+.pair.after .named { flex-basis: 100%; justify-content: space-between; }
 
 /* Sounds ------------------------------------------------------------ */
 /* The panel with its tabs on the left, the sound that is loaded on the right. The panel folds away,
@@ -667,16 +671,27 @@ dialog .bar { justify-content: flex-end; margin-top: 8px; }
   .lamps li.on .word { display: none; }
 }
 @media (max-width: 980px) {
-  th:nth-child(7), td:nth-child(7) { display: none; }
+  th:nth-child(8), td:nth-child(8) { display: none; }
+  th:nth-child(3) { width: 22%; }
+  th:nth-child(4) { width: 16%; }
   .keys-tools p { display: none; }
-  .top, .deck { gap: 14px; }
+  .top { gap: 14px; }
+  .deck { gap: 11px; }
   nav a { padding: 0 8px; }
   .lamps { gap: 14px; }
-  .stripes, #deck-time { display: none; }
+  .stripes { display: none; }
   #counter { font-size: 18px; }
   #counter i { width: 16px; }
   .songs label { display: none; }
   .volume { width: 120px; }
+}
+@media (min-width: 721px) and (max-width: 980px) {
+  .buttons .key { width: 42px; }
+  .buttons #toggle { width: 60px; }
+  .track { min-width: 116px; }
+  .track p { display: block; }
+  .track b { display: block; line-height: 18px; }
+  #deck-time { display: block; font-size: 14px; line-height: 17px; }
 }
 @media (max-width: 720px) {
   :root { --deck: 108px; }
@@ -684,7 +699,6 @@ dialog .bar { justify-content: flex-end; margin-top: 8px; }
   .mark { font-size: 17px; }
   nav { order: 3; width: 100%; gap: 0; }
   nav a { flex: 1; justify-content: center; gap: 6px; padding: 9px 0; }
-  #deck-time { display: inline; }
   .lamps { gap: 14px; font-size: 14px; }
   .notice { padding: 8px 14px; }
   #keys { padding: 8px 8px 0; }
@@ -707,7 +721,7 @@ dialog .bar { justify-content: flex-end; margin-top: 8px; }
   td:nth-child(1) { grid-row: 1 / 3; padding-left: 10px; }
   td:nth-child(2) { grid-column: 2 / 4; }
   td:nth-child(3) { grid-column: 2; font-size: 14px; }
-  td:nth-child(4), td:nth-child(5) { display: none; }
+  td:nth-child(4), td:nth-child(5), td:nth-child(7) { display: none; }
   td:nth-child(6) { font-size: 14px; }
   .tune { min-height: 30px; }
   .patch { align-items: stretch; flex-direction: column; gap: 8px; }

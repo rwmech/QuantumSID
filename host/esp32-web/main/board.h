@@ -32,3 +32,6 @@ constexpr int kPrioSound = 7;
 constexpr int kPrioPlayer = 6;
 constexpr int kPrioWeb = 5;
 constexpr int kPrioHouse = 3;
+// Working out how long tunes are takes whatever time is left over. On the core of the web
+// page, where everything else goes first, and not on the one that carries the keys.
+constexpr int kPrioLengths = 1;

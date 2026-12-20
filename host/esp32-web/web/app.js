@@ -49,10 +49,17 @@ const minutes = (ms) => {
   const s = Math.floor(ms / 1000);
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 };
+// What somebody types for a time, "4:37" or "277". 0 if it is none.
+const typedSeconds = (value) => {
+  const match = /^\s*(?:(\d{1,2}):)?(\d{1,4})\s*$/.exec(value);
+  return match ? Number(match[1] || 0) * 60 + Number(match[2]) : 0;
+};
 const bytes = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.round(n / 1024) + ' KB');
 
 let state = null;     // last state message
 let tunes = [];       // library in playlist order
+let lengths = new Map();  // by tune, [ms, how] of the song that starts first. See how_name() in main/length.cpp
+let lengthsAt = 0;    // the board's number for that list
 let fields = [];      // instrument field table from the firmware
 let targets = [];     // what else a knob can move, from the firmware
 let presets = [];
@@ -71,8 +78,10 @@ function toast(message) {
   toastTimer = setTimeout(() => $('toast').classList.remove('show'), 4500);
 }
 
-// Resolves to the text typed, the value chosen, true without either, or null on cancel.
-function ask(title, { message = '', value = null, yes = 'OK', max = 100, choices = null } = {}) {
+// Resolves to the text typed, the value chosen, true without either, or null on cancel. With
+// both it is { choice, value }: `chosen` is told of each choice and may set the input, which can
+// then be left empty.
+function ask(title, { message = '', value = null, yes = 'OK', max = 100, choices = null, chosen = null } = {}) {
   const dialog = $('ask');
   const input = $('ask-input');
   text($('ask-title'), title);
@@ -80,18 +89,22 @@ function ask(title, { message = '', value = null, yes = 'OK', max = 100, choices
   text($('ask-yes'), yes);
   input.hidden = value === null;
   input.maxLength = max;
-  input.required = value !== null;
+  input.required = value !== null && !chosen;
+  input.placeholder = '';
   input.value = value || '';
   input.setAttribute('aria-labelledby', 'ask-title');
   const choice = $('ask-choice');
   choice.hidden = !choices;
   choice.replaceChildren(...(choices || []).map(([id, name]) => el('option', { value: id }, name)));
+  choice.onchange = chosen && (() => chosen(choice.value, input));
+  if (chosen) chosen(choice.value, input);
   dialog.returnValue = '';
   dialog.showModal();
   if (value !== null) input.select();
   return new Promise((resolve) => {
     dialog.addEventListener('close', () => {
       if (dialog.returnValue !== 'yes') resolve(null);
+      else if (chosen) resolve({ choice: choice.value, value: input.value.trim() });
       else if (choices) resolve(choice.value);
       else resolve(value === null ? true : input.value.trim() || null);
     }, { once: true });
@@ -117,6 +130,7 @@ function recall(name) {
 }
 
 const narrow = matchMedia('(max-width: 1080px)');  // the same as in app.css
+const tight = matchMedia('(min-width: 721px) and (max-width: 980px)');  // little room in the playback bar
 
 // Server ----------------------------------------------------------------
 
@@ -197,6 +211,7 @@ function onText(message) {
     if (!plugged() || before?.usb.name !== state.usb.name) lastIn.clear();  // its wheel is back at rest
     showState();
     if (all || before.library.serial !== state.library.serial) loadTunes();
+    if (all || lengthsAt !== state.library.lengths) loadLengths(all);
     if (all || before.sound.presets !== state.sound.presets) loadPresets();
     if (all || before.midi.serial !== state.midi.serial) loadMidi();
   } else if (message.type === 'sound') {
@@ -238,6 +253,25 @@ async function loadTunes() {
   }
   for (const id of picked) if (!tunes.some((t) => t.id === id)) picked.delete(id);
   showTunes();
+}
+
+// Only what is new since the last time, or everything after the board may have restarted
+let lengthsAsked = false;
+async function loadLengths(all) {
+  if (all) lengthsAt = 0;
+  if (lengthsAsked) return;  // the next state message comes soon
+  lengthsAsked = true;
+  const since = lengthsAt;
+  try {
+    const news = await request('/api/lengths?since=' + since);
+    if (lengthsAt === since) {
+      if (!since) lengths = new Map();
+      for (const [id, ms, how] of news.tunes) lengths.set(id, [ms, how]);
+      lengthsAt = news.serial;
+    }
+  } catch (e) { /* the same */ }
+  lengthsAsked = false;
+  showLengths();
 }
 
 async function loadPresets() {
@@ -473,8 +507,7 @@ function buildSettings() {
     setSetting('volume', Number(volume.value));
   });
   $('songlength').addEventListener('change', () => {
-    const match = /^\s*(?:(\d{1,2}):)?(\d{1,4})\s*$/.exec($('songlength').value);
-    const seconds = match ? Number(match[1] || 0) * 60 + Number(match[2]) : 0;
+    const seconds = typedSeconds($('songlength').value);
     if (seconds < 5 || seconds > 3600) toast('Enter a time from 0:05 to 60:00');
     else setSetting('songlength', seconds);
     showSettings();
@@ -579,13 +612,14 @@ function turnCounter(ms) {
 function showTime() {
   if (!state) return;
   const p = state.player;
-  const total = state.settings.songlength * 1000;
   const running = p.state === 'playing' ? performance.now() - playedAt : 0;
   const now = p.state === 'stopped' ? 0 : p.ms + running;
-  const automatic = state.settings.autonext && !p.demo;
   turnCounter(now);
-  text($('deck-time'), p.state === 'loading' ? 'Loading' : p.state === 'stopped' || !automatic ? '' : 'until ' + minutes(total));
-  $('progress').style.width = automatic ? clamp((now / total) * 100, 0, 100) + '%' : '0';
+  text($('deck-time'), p.state === 'loading' ? 'Loading' : !p.id || p.demo ? ''
+    : p.length ? minutes(now) + ' / ' + lengthWords(p.length, p.lengthIs)
+      : tight.matches ? (p.lengthIs === 'wait' ? 'working it out' : 'length unknown')  // the counter has the time
+        : minutes(now) + ', ' + lengthWords(0, p.lengthIs));
+  $('progress').style.width = p.length && !p.demo ? clamp((now / p.length) * 100, 0, 100) + '%' : '0';
 }
 
 function showConnections() {
@@ -607,6 +641,20 @@ function showConnections() {
 const CHIPS = ['', '6581', '8580', 'Either'];
 const CLOCKS = ['', 'PAL', 'NTSC', 'Either'];
 
+// Never a number that the board has not worked out or somebody has not typed
+const lengthWords = (ms, how) => (ms ? (how === 'about' ? 'about ' : '') + minutes(ms) : how === 'wait' ? 'working out the length' : 'length unknown');
+
+// A cell of the list has less room, so it says more when you point at it
+function showLength(cell, id) {
+  const [ms, how] = lengths.get(id) || [0, 'wait'];
+  text(cell, ms ? lengthWords(ms, how) : how === 'wait' ? '...' : 'unknown');
+  cell.title = { wait: 'Working out the length', about: 'The notes repeat after this time, the sound not quite', none: 'The board found no length. You can type one', typed: 'Typed in' }[how] || '';
+}
+
+function showLengths() {
+  for (const row of $('tunes').tBodies[0].rows) showLength(row.querySelector('.c-length'), Number(row.dataset.id));
+}
+
 function shownTunes() {
   const words = $('search').value.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return tunes;
@@ -623,10 +671,11 @@ function showTunes() {
     return el('tr', { data: { id: t.id }, draggable: true },
       el('td', { className: 'c-pick' }, el('input', { type: 'checkbox', checked: picked.has(t.id), 'aria-label': 'Select ' + title })),
       el('td', {}, el('button', { className: 'tune', title: title + ' (' + t.name + ')' }, title)),
-      el('td', { title: t.author }, t.author), el('td', { title: t.year }, t.year), el('td', { className: 'num' }, String(t.songs)),
+      el('td', { title: t.author }, t.author), el('td', { title: t.year }, t.year), el('td', { className: 'num' }, String(t.songs)), el('td', { className: 'num c-length' }),
       el('td', {}, CHIPS[t.chip] + (t.sids > 1 ? ', ' + t.sids + ' chips' : '')), el('td', {}, CLOCKS[t.clock]));
   });
   $('tunes').tBodies[0].replaceChildren(...rows);
+  showLengths();
   $('tunes').hidden = !list.length;
   $('empty').hidden = tunes.length > 0 || !state || !state.library.ready;
   $('no-match').hidden = list.length > 0 || !tunes.length;
@@ -654,7 +703,7 @@ function showPlayingRow() {
 function showPicked() {
   $('selection').hidden = !picked.size;
   text($('picked-count'), picked.size === 1 ? '1 tune selected' : picked.size + ' tunes selected');
-  $('selection').querySelector('[data-pick="rename"]').hidden = picked.size !== 1;
+  for (const what of ['rename', 'length']) $('selection').querySelector('[data-pick="' + what + '"]').hidden = picked.size !== 1;
   const list = shownTunes();
   $('pick-all').checked = list.length > 0 && list.every((t) => picked.has(t.id));
 }
@@ -671,6 +720,31 @@ function saveOrder(list) {
   act('/api/tunes/edit', { do: 'order', ids: tunes.map((t) => t.id) });
 }
 
+async function typeLength(t) {
+  let data;
+  try {
+    data = await request('/api/lengths?id=' + t.id);
+  } catch (e) {
+    return toast(e.message);
+  }
+  const songs = data.songs.map(([how, ms, foundHow, foundMs], i) => ({ typed: how === 'typed' ? minutes(ms) : '', found: lengthWords(foundMs, foundHow), song: i + 1 }));
+  songs.unshift(...songs.splice(data.first - 1, 1));  // the one that starts first
+  const given = await ask('Length of ' + (t.title || t.name), {
+    message: 'Minutes and seconds, such as 4:37. Leave it empty to use what the board worked out, shown in grey.',
+    value: '', yes: 'Save', max: 5,
+    choices: songs.map((s) => [s.song, 'Song ' + s.song + ', ' + (s.typed ? s.typed + ' typed in' : s.found)]),
+    chosen: (song, input) => {
+      const s = songs.find((x) => x.song === Number(song));
+      input.value = s.typed;
+      input.placeholder = s.found;
+    },
+  });
+  if (!given) return;
+  const seconds = typedSeconds(given.value);
+  if (given.value && (seconds < 1 || seconds > 3600)) return toast('Enter a time from 0:01 to 60:00');
+  act('/api/tunes/edit', { do: 'length', id: t.id, song: Number(given.choice), seconds });
+}
+
 async function pickAction(what) {
   if (what === 'clear') {
     picked.clear();
@@ -679,6 +753,8 @@ async function pickAction(what) {
     const t = tunes.find((x) => picked.has(x.id));
     const name = await ask('Rename the file', { value: t.name, yes: 'Rename' });
     if (name) act('/api/tunes/edit', { do: 'rename', id: t.id, name });
+  } else if (what === 'length') {
+    typeLength(tunes.find((x) => picked.has(x.id)));
   } else if (what === 'delete') {
     const n = picked.size;
     const one = tunes.find((x) => picked.has(x.id));
@@ -741,7 +817,9 @@ function buildLibrary() {
   $('demo').addEventListener('click', () => player('demo'));
   $('sort').addEventListener('change', () => {
     const key = $('sort').value;
-    if (key) saveOrder([...tunes].sort((a, b) => (a[key] || a.name).localeCompare(b[key] || b.name, undefined, { numeric: true })));
+    const ms = (t) => lengths.get(t.id)?.[0] || 1e9;  // unknown ones last
+    if (key === 'length') saveOrder([...tunes].sort((a, b) => ms(a) - ms(b)));
+    else if (key) saveOrder([...tunes].sort((a, b) => (a[key] || a.name).localeCompare(b[key] || b.name, undefined, { numeric: true })));
     $('sort').value = '';
   });
   const body = $('tunes').tBodies[0];
@@ -1527,7 +1605,7 @@ function buildStats() {
   $('stat-module').append(row('link', 'Link to the web board'), row('load', 'Audio load', 'stat_load'), row('gaps', 'Gaps in the sound'),
     row('heat', 'Chip temperature', 'stat_heat'), row('chip', 'Chip'), row('up', 'Running for'), row('start', 'Last start'));
   $('stat-board').append(row('core0', 'Load of core 0', 'stat_cores'), row('core1', 'Load of core 1', 'stat_cores'), row('key', 'Slowest key'),
-    row('boardHeat', 'Chip temperature', 'stat_heat'), row('memory', 'Free memory'), row('psram', 'Free extra memory'), row('storage', 'Storage'),
+    row('boardHeat', 'Chip temperature', 'stat_heat'), row('memory', 'Free memory'), row('psram', 'Free extra memory'), row('storage', 'Storage'), row('lengths', 'Lengths to work out', 'length'),
     row('hotspot', 'On the hotspot'), row('boardChip', 'Chip'), row('boardUp', 'Running for'), row('boardStart', 'Last start'));
   setInterval(askStats, 1000);
 }
@@ -1609,6 +1687,11 @@ function showStats() {
   const full = lib.total ? (lib.used / lib.total) * 100 : 0;
   show('storage', lib.ok ? percent(full) : 'Off', lib.ok ? bytes(lib.used) + ' of ' + bytes(lib.total) + ' used' : 'Tunes and sounds cannot be saved',
     lib.ok ? full >= 95 && 'The storage is almost full' : 'The storage does not work');
+  const scan = fresh?.lengths;
+  const last = scan?.last[0];
+  const name = (id) => { const t = tunes.find((x) => x.id === id); return t ? t.title || t.name : 'a tune'; };
+  show('lengths', scan && (scan.waiting ? scan.waiting + (scan.waiting === 1 ? ' tune' : ' tunes') : 'None'),
+    scan?.paused ? 'Waits while you play' : scan?.id ? name(scan.id) + ', song ' + scan.song + ', for ' + Math.round(scan.workMs / 1000) + ' s' : last ? 'The last song took ' + (last.workMs / 1000).toFixed(1) + ' s' : '');
   show('hotspot', board && board.hotspotDevices >= 0 ? board.hotspotDevices + (board.hotspotDevices === 1 ? ' device' : ' devices') : undefined, 'Joined to the board\u2019s own network');
   chip('boardChip', 'ESP32-S3', board, board?.flash, board && Math.floor(board.revision / 100) + '.' + (board.revision % 100));
   show('boardUp', running(board ? board.uptime : sys.uptime));
