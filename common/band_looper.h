@@ -95,11 +95,11 @@ class Part {
   // Everything that sounds ends now, with pedal and bend
   void silence(uint64_t now, Out &out);
 
-  // Plays nothing any more, and forgets every tick it knows: the clock may start from 0 again.
-  // After silence()
+  // Plays nothing any more, and forgets what it did a moment ago. The clock may run on, so tick()
+  // stays. After silence()
   void drop();
   // The clock was started, or jumped: goes on from this tick, whatever was before. After silence().
-  // Up to `late` it catches up: what should be over by now is left out
+  // Up to `late` it catches up: a note that comes late keeps its length
   void set_tick(int64_t tick, int64_t late = INT64_MIN);
   int64_t horizon(const BarClock &clock, uint64_t now) const;  // the tick up to which it is time to send
   // The same clock, but what it should have played since that tick comes now

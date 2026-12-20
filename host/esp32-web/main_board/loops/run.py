@@ -1,0 +1,122 @@
+# run.py
+# Description: builds and runs the PC tests of what is between the looper and the page, or proves
+#              that they can fail. Also builds the program behind tools/mock_loops.py
+# Status: complete, add a line to BUGS with every new test
+# Required: Python 3.7 or later, a C++17 g++, and cJSON from ESP-IDF, found where PlatformIO put it
+# Usage: python main_board/loops/run.py [--bugs] [--cxx g++] [name filter]
+#
+# --bugs plants one bug at a time in a copy and checks that the named test goes red. Work files
+# go to .pio/loop_tests. The looper itself is tested in tests/ at the top.
+#
+# Copyright (C) 2026 Robert Mech
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+import argparse
+import glob
+import os
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROJECT = os.path.dirname(os.path.dirname(HERE))
+TOP = os.path.dirname(os.path.dirname(PROJECT))
+WORK = os.path.join(PROJECT, ".pio", "loop_tests")
+OTHERS = [os.path.join(PROJECT, "main", "text.cpp")] + [os.path.join(TOP, "common", f) for f in
+          ("band_looper.cpp", "band_pattern.cpp", "band_protocol.cpp", "qsid_crc.cpp")]
+
+# (test that must fail, original text in loop_json.cpp, text with the bug)
+BUGS = [
+    ("the_page_hears_all_about_the_loops", "part.origin(), s.early", "1, s.early"),
+    ("the_page_hears_all_about_the_loops", "starts ? part.change_at()", "false ? part.change_at()"),
+    ("the_page_hears_all_about_the_loops", "    l.stay = stay;\n", ""),
+    ("the_page_hears_all_about_the_loops", '"armed", "recording"', '"recording", "armed"'),
+    ("a_pattern_in_bytes", "    if (size > room) {", "    if (false) {"),
+    ("a_pattern_in_bytes", "p.count() >> 8", "0"),
+    ("a_pattern_in_bytes", "l.changed(track, slot);", "0;"),
+    ("the_page_works_the_looper", 'is("mute") ? l.mute(', 'true ? l.mute('),
+    ("the_page_works_the_looper", "l.stop(track, now);", "l.stop_at_once(track, now, host);"),
+    ("the_page_works_the_looper", 'l.copy_bars(track, slot, a, b, c)', 'l.copy_bars(track, slot, b, a, c)'),
+    ("nonsense_about_loops_is_refused", " || v->valuedouble != v->valueint", ""),
+    ("nonsense_about_loops_is_refused", "    return cJSON_IsBool(v);", "    return v;"),
+    ("nonsense_about_loops_is_refused", '(has("newBars") && !whole(body, "newBars", 0, band::kMaxPatternBars, new_bars)) ||', ""),
+    ("nonsense_about_loops_is_refused", "    if (!cJSON_IsString(word)) {", "    if (!word) {"),
+    ("events_from_the_page", "size != kEditHead + static_cast<size_t>(count) * kEditSize", "false"),
+    ("events_from_the_page", " || size > kMostEditBytes", ""),
+    ("events_from_the_page", "p[0] == 0 || p[0] > 3", "p[0] == 0"),
+    ("events_from_the_page", "!Looper::valid(track, slot) || size", "size"),
+]
+
+
+def find_cjson():
+    home = os.path.expanduser("~").replace("\\", "/")
+    found = glob.glob(home + "/.platformio/packages/framework-espidf*/components/json/cJSON")
+    return found[0] if found else ""
+
+
+def build(cxx, sources, exe, warn=True):
+    """The program, or the words of the compiler. Built afresh each time, it takes a few seconds."""
+    os.makedirs(WORK, exist_ok=True)
+    cjson = find_cjson()
+    if not cjson:
+        return "cJSON was not found. It comes with ESP-IDF, which PlatformIO installs"
+    folders = [HERE, os.path.join(PROJECT, "main"), os.path.join(TOP, "common"), os.path.join(TOP, "tests"), cjson]
+    c = os.path.join(WORK, "cjson.o")
+    flags = ["-std=c++17", "-O1", "-static", "-ftrapv", "-D_GLIBCXX_ASSERTIONS"] + (["-Wall", "-Wextra"] if warn else ["-w"]) + ["-I" + f for f in folders]
+    env = dict(os.environ, TMP=WORK, TEMP=WORK)
+    for command in ([cxx, "-x", "c", "-w", "-O1", "-c", os.path.join(cjson, "cJSON.c"), "-o", c], [cxx] + flags + sources + OTHERS + [c, "-o", exe]):
+        done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, env=env)
+        if done.returncode or done.stdout:
+            return done.stdout or "the compiler failed"
+    return ""
+
+
+def build_host(cxx="g++"):
+    exe = os.path.join(WORK, "loop_host.exe")
+    problem = build(cxx, [os.path.join(HERE, "loop_host.cpp"), os.path.join(HERE, "loop_json.cpp")], exe)
+    if problem:
+        sys.exit(problem)
+    return exe
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--cxx", default="g++")
+    parser.add_argument("--bugs", action="store_true")
+    parser.add_argument("filter", nargs="?", default="")
+    args = parser.parse_args()
+    tests = [os.path.join(HERE, "loop_json_test.cpp"), os.path.join(TOP, "tests", "main.cpp")]
+    own = os.path.join(HERE, "loop_json.cpp")
+
+    def run(source, name, what):
+        exe = os.path.join(WORK, name + ".exe")
+        problem = build(args.cxx, tests + [source], exe, source == own)
+        if problem:
+            sys.exit(problem)
+        done = subprocess.run([exe] + ([what] if what else []), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=60)
+        return done.returncode, done.stdout
+
+    code, text = run(own, "tests", args.filter if not args.bugs else "")
+    if not args.bugs or code:
+        print(text.rstrip())
+        return code
+    with open(own, encoding="utf-8") as f:
+        source = f.read()
+    missed = tried = 0
+    for number, (test, original, bug) in enumerate(BUGS):
+        if args.filter not in test:
+            continue
+        tried += 1
+        if source.count(original) != 1:
+            sys.exit("bug %d (%s): found %d times: %s" % (number, test, source.count(original), original))
+        planted = os.path.join(WORK, "bug.cpp")
+        with open(planted, "w", encoding="utf-8") as f:
+            f.write(source.replace(original, bug))
+        code, text = run(planted, "bug%d" % number, test)
+        missed += code == 0
+        print("%s  %s: %s" % ("caught" if code else "MISSED", test, original.strip().splitlines()[0][:70]), flush=True)
+    print("%d bugs planted, %d caught, %d missed" % (tried, tried - missed, missed))
+    return 1 if missed or not tried else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

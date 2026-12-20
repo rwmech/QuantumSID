@@ -1,0 +1,57 @@
+/*
+ * loop_json.h
+ * Description: the loops of the main board as the page gets them, and what the page asks for
+ * Status: complete for loops, not joined to the firmware yet. Scenes and songs are not in here
+ * Required: common/band_looper.h, main/text.h, cJSON
+ *
+ * No hardware and no lock in here, as in band_json.h. Whoever calls what takes a Looper holds
+ * its lock. state() works on a copy, because building text takes too long to hold up a note.
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "band_looper.h"
+#include "cJSON.h"
+#include "text.h"
+
+namespace loop_json {
+
+struct View {
+    struct Track {
+        band::Looper::State state;
+        uint8_t slot, bars, voices;
+        bool mute, solo, taken, lost;
+        int events, undos, redos;
+        uint32_t changed;  // another number whenever the page has to ask for the pattern again
+        int64_t origin;    // the tick of the band at which the loop started
+        int32_t early;
+    };
+    Track track[band::kTracks];
+    bool first_key, stay;
+    uint8_t count_in, new_bars;
+};
+
+void look(const band::Looper &l, uint64_t now, View &v);
+void state(Json &j, const char *key, const View &v);
+
+// A pattern as bytes: changed (4), events (2), bars (1), beats in a bar (1), then 8 for each
+// event, see put_event(). Little endian. 0 if there is no such pattern or no room for it.
+constexpr size_t kHead = 8;
+constexpr size_t kMostBytes = kHead + band::kMaxEvents * band::kEventSize;
+size_t pattern(const band::Looper &l, int track, int slot, uint8_t *out, size_t room);
+
+// What the page asks for. Null, or what is wrong in words
+const char *change(band::Looper &l, band::Looper::Host &host, const cJSON *body, uint64_t now);
+
+// Events to take out and to put in, all of them or none: track (1), slot (1), how many (2), then
+// for each one flags (1: takes one out, 2: puts one in) and both events (8 and 8).
+constexpr size_t kEditHead = 4, kEditSize = 1 + 2 * band::kEventSize;
+constexpr size_t kMostEditBytes = kEditHead + band::kMostEdits * kEditSize;
+const char *edit(band::Looper &l, const uint8_t *data, size_t size);
+
+}  // namespace loop_json

@@ -1,0 +1,236 @@
+/*
+ * loop_json_test.cpp
+ * Description: PC tests of loop_json.cpp: what the page is told about the loops, what it may ask for
+ * Status: complete, every test has a planted bug in run.py
+ * Required: loop_json.h, cJSON, tests/test.h
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include "loop_json.h"
+
+#include <string.h>
+
+#include <memory>
+#include <vector>
+
+#include "test.h"
+
+namespace {
+
+using band::Event;
+using band::Looper;
+
+struct Rig : Looper::Host {
+    std::unique_ptr<band::LoopStore> store{new band::LoopStore};
+    Looper l{*store};
+    band::Beat beat = {};
+    uint64_t now = 1000000;
+    int sent = 0;
+
+    Rig()
+    {
+        beat.tempo = 12000;
+        beat.beats_in_bar = 4;
+        l.beat(beat, now, *this);
+    }
+    void send(int, const uint8_t *, uint64_t) override { sent++; }
+    void run_clock(uint64_t beat_0) override
+    {
+        beat.running = true;
+        beat.clock = beat_0;
+        l.beat(beat, now, *this);
+    }
+    const char *ask(const std::string &json)
+    {
+        cJSON *const body = cJSON_Parse(json.c_str());
+        const char *const wrong = loop_json::change(l, *this, body, now);
+        cJSON_Delete(body);
+        return wrong;
+    }
+    void until(uint64_t to)
+    {
+        for (; now < to; now += 1000) l.tick(now, *this);
+    }
+    std::string state()
+    {
+        loop_json::View v;
+        loop_json::look(l, now, v);
+        Json j;
+        j.obj();
+        loop_json::state(j, "loops", v);
+        j.end_obj();
+        return j.take();
+    }
+};
+
+// What the page sends for one event out, one in
+std::vector<uint8_t> edits(int track, int slot, const std::vector<band::Edit> &list)
+{
+    std::vector<uint8_t> out = {static_cast<uint8_t>(track), static_cast<uint8_t>(slot), static_cast<uint8_t>(list.size()), static_cast<uint8_t>(list.size() >> 8)};
+    for (const band::Edit &e : list) {
+        uint8_t raw[17] = {static_cast<uint8_t>((e.takes ? 1 : 0) | (e.puts ? 2 : 0))};
+        if (e.takes) put_event(e.out, raw + 1);
+        if (e.puts) put_event(e.in, raw + 9);
+        out.insert(out.end(), raw, raw + 17);
+    }
+    return out;
+}
+const char *give(Looper &l, const std::vector<uint8_t> &data) { return loop_json::edit(l, data.data(), data.size()); }
+
+}  // namespace
+
+TEST(the_page_hears_all_about_the_loops)
+{
+    Rig r;
+    r.store->pattern[2][5].insert(band::make_note(0, 100, 60, 90));
+    r.store->pattern[2][5].set_bars(3);
+    CHECK(!r.ask(R"({"do":"play","track":2,"slot":5})"));
+    r.run_clock(r.now + 1000);
+    r.until(r.now + 100000);
+    CHECK(!r.ask(R"({"do":"mute","track":2,"on":true})"));
+    CHECK(!r.ask(R"({"do":"sound","track":2,"voices":3,"early":-120})"));
+    CHECK(!r.ask(R"({"do":"options","countIn":2,"newBars":8,"firstKey":true,"stay":false})"));
+    const std::string s = r.state();
+    CHECK(s.find(R"({"loops":{"firstKey":true,"stay":false,"countIn":2,"newBars":8,"tracks":[{"state":"empty","slot":0,"bars":1,)") == 0);
+    CHECK(s.find(R"({"state":"playing","slot":5,"bars":3,"events":1,"changed":0,"origin":0,"mute":true,"solo":false,"taken":false,"lost":false,"undos":0,"redos":0,"voices":3,"early":-120})") != std::string::npos);
+    CHECK(!r.ask(R"({"do":"record","track":4})"));
+    CHECK(r.state().find(R"("state":"armed")") != std::string::npos);
+    // With two bars to count in, the page hears when it begins
+    CHECK(!r.ask(R"({"do":"options","firstKey":false})"));
+    CHECK(!r.ask(R"({"do":"record","track":6})"));
+    CHECK(r.state().find(R"({"state":"armed","slot":0,"bars":8,"events":0,"changed":1,"origin":7680,)") != std::string::npos);
+}
+
+TEST(a_pattern_in_bytes)
+{
+    Rig r;
+    band::Pattern &p = r.store->pattern[1][2];
+    for (int i = 0; i < 300; i++) p.insert(band::make_note(static_cast<uint32_t>(i * 7), 5, i % 128, 1 + i % 127));
+    p.set_bars(2);
+    CHECK(!r.ask(R"({"do":"quantise","track":1,"slot":2,"step":7})"));  // all on it
+    CHECK(!r.ask(R"({"do":"transpose","track":1,"slot":2,"by":0})"));
+    std::vector<uint8_t> raw(loop_json::kMostBytes);
+    CHECK_EQ(loop_json::pattern(r.l, 1, 2, raw.data(), raw.size()), 8 + 300 * 8);
+    CHECK_EQ(raw[4] | raw[5] << 8, 300);
+    CHECK_EQ(raw[6], 2);
+    CHECK_EQ(raw[7], 4);
+    Event e;
+    CHECK(band::get_event(&raw[8 + 299 * 8], e) && same(e, p.at(299)));
+    CHECK_EQ(loop_json::pattern(r.l, 1, 2, raw.data(), 8 + 300 * 8 - 1), 0);
+    CHECK_EQ(loop_json::pattern(r.l, 12, 2, raw.data(), raw.size()), 0);
+    CHECK_EQ(loop_json::pattern(r.l, 0, -1, raw.data(), raw.size()), 0);
+    // The number changes with the pattern
+    const uint8_t before = raw[0];
+    CHECK(!r.ask(R"({"do":"length","track":1,"slot":2,"bars":4})"));
+    loop_json::pattern(r.l, 1, 2, raw.data(), raw.size());
+    CHECK(raw[0] != before);
+    CHECK_EQ(raw[6], 4);
+}
+
+TEST(the_page_works_the_looper)
+{
+    Rig r;
+    band::Pattern &p = r.store->pattern[0][0];
+    p.insert(band::make_note(10, 100, 60, 90));
+    CHECK(!r.ask(R"({"do":"quantise","track":0,"step":240})"));
+    CHECK_EQ(p.at(0).at, 0);
+    CHECK(!r.ask(R"({"do":"transpose","track":0,"by":-12})"));
+    CHECK_EQ(p.at(0).a, 48);
+    CHECK(r.ask(R"({"do":"transpose","track":0,"by":100})") != nullptr);
+    CHECK(!r.ask(R"({"do":"twice","track":0})"));
+    CHECK_EQ(p.count(), 2);
+    CHECK(!r.ask(R"({"do":"length","track":0,"bars":4})"));
+    CHECK(!r.ask(R"({"do":"copy","track":0,"from":0,"to":2,"bars":2})"));
+    CHECK_EQ(p.count(), 4);
+    CHECK(!r.ask(R"({"do":"undo","track":0})"));
+    CHECK_EQ(p.count(), 2);
+    CHECK(!r.ask(R"({"do":"redo","track":0})"));
+    CHECK(r.ask(R"({"do":"redo","track":0})") != nullptr);
+    CHECK(r.ask(R"({"do":"undo","track":3})") != nullptr);
+    CHECK(!r.ask(R"({"do":"play","track":0})"));
+    r.run_clock(r.now + 1000);
+    r.until(r.now + 50000);
+    CHECK_EQ(r.l.part(0).sounding(), 1);
+    CHECK(!r.ask(R"({"do":"take","track":0,"on":true})"));
+    CHECK(r.l.taken(0));
+    CHECK_EQ(r.l.part(0).sounding(), 0);
+    CHECK(!r.ask(R"({"do":"take","track":0,"on":false})"));
+    CHECK(!r.ask(R"({"do":"solo","track":1,"on":true})"));
+    CHECK(r.l.soloed(1) && !r.l.muted(1));
+    CHECK(!r.ask(R"({"do":"stop","track":0})"));
+    CHECK(r.l.part(0).changes());
+    CHECK(!r.ask(R"({"do":"cut","track":0})"));
+    CHECK(!r.l.part(0).playing());
+    CHECK(!r.ask(R"({"do":"record","track":1})"));
+    CHECK(r.l.recording(1));
+    CHECK(!r.ask(R"({"do":"clear","track":0})"));
+    CHECK(p.empty());
+}
+
+TEST(nonsense_about_loops_is_refused)
+{
+    Rig r;
+    r.store->pattern[0][0].insert(band::make_note(0, 100, 60, 90));
+    const std::string before = r.state();
+    for (const char *bad : {
+             "", "[]", "7", "{}", R"({"do":7})", R"({"do":"dance","track":0})", R"({"do":"play"})", R"({"do":"play","track":12})",
+             R"({"do":"play","track":-1})", R"({"do":"play","track":0.5})", R"({"do":"play","track":"0"})", R"({"do":"play","track":0,"slot":16})",
+             R"({"do":"play","track":0,"slot":"x"})", R"({"do":"mute","track":0})", R"({"do":"mute","track":0,"on":1})",
+             R"({"do":"quantise","track":0,"step":0})", R"({"do":"quantise","track":0,"step":1e300})", R"({"do":"length","track":0,"bars":65})",
+             R"({"do":"length","track":0,"bars":0})", R"({"do":"copy","track":0,"from":0,"to":0,"bars":1})", R"({"do":"copy","track":0,"from":0,"to":63,"bars":64})",
+             R"({"do":"transpose","track":0,"by":1000})", R"({"do":"sound","track":0,"voices":99,"early":0})", R"({"do":"sound","track":0,"voices":0,"early":501})",
+             R"({"do":"options","countIn":0})", R"({"do":"options","firstKey":true,"newBars":65})", R"({"do":"options","stay":"yes"})"}) {
+        CHECK(r.ask(bad) != nullptr);
+        CHECK(r.state() == before);
+    }
+}
+
+TEST(events_from_the_page)
+{
+    Rig r;
+    const Event a = band::make_note(0, 100, 60, 90), b = band::make_note(480, 100, 62, 90), late = band::make_note(3840, 100, 62, 90);
+    const band::Pattern &p = r.l.pattern(5, 1);
+    CHECK(!give(r.l, edits(5, 1, {{false, true, {}, a}})));
+    CHECK(!give(r.l, edits(5, 1, {{true, true, a, b}})));
+    CHECK_EQ(p.count(), 1);
+    CHECK(same(p.at(0), b));
+    const char *const stale = give(r.l, edits(5, 1, {{true, false, a, {}}}));  // somebody was faster
+    CHECK(stale && strstr(stale, "changed meanwhile"));
+    CHECK(give(r.l, edits(5, 1, {{false, true, {}, late}})) != nullptr);
+    // Told apart from what the looper itself refuses, so that each check here is seen to work
+    const auto nonsense = [&](const char *words) { return words && strstr(words, "makes no sense"); };
+    std::vector<uint8_t> two = edits(5, 1, {{false, true, {}, a}, {false, true, {}, a}});
+    CHECK(nonsense(loop_json::edit(r.l, two.data(), two.size() - 17)));  // says two, and brings one
+    CHECK(nonsense(give(r.l, edits(12, 1, {{false, true, {}, a}}))));
+    CHECK(nonsense(give(r.l, edits(5, 1, std::vector<band::Edit>(257, {false, true, {}, a})))));
+    CHECK_EQ(p.count(), 1);
+    std::vector<uint8_t> raw = edits(5, 1, {{false, true, {}, a}});
+    raw.pop_back();
+    CHECK(give(r.l, raw) != nullptr);
+    CHECK(loop_json::edit(r.l, raw.data(), 0) != nullptr);
+    raw = edits(12, 1, {{false, true, {}, a}});
+    CHECK(give(r.l, raw) != nullptr);
+    raw = edits(5, 16, {{false, true, {}, a}});
+    CHECK(give(r.l, raw) != nullptr);
+    raw = edits(5, 1, {{false, true, {}, a}});
+    raw[2] = 2;
+    CHECK(give(r.l, raw) != nullptr);
+    raw[2] = 1;
+    raw[4] = 4;
+    CHECK(give(r.l, raw) != nullptr);
+    CHECK(give(r.l, edits(5, 1, std::vector<band::Edit>(257, {false, true, {}, a}))) != nullptr);
+    CHECK_EQ(p.count(), 1);
+    CHECK(!give(r.l, edits(5, 1, std::vector<band::Edit>(256, {false, true, {}, a}))));
+    CHECK_EQ(p.count(), 257);
+    // Any bytes at all
+    test::Random random(3);
+    for (int i = 0; i < 100000; i++) {
+        raw = edits(static_cast<int>(random.below(3)), 0, {{random.below(2) != 0, true, a, b}, {random.below(2) != 0, true, b, a}});
+        for (uint32_t k = random.below(4); k; k--) raw[random.below(static_cast<uint32_t>(raw.size()))] = random.byte();
+        give(r.l, raw);
+    }
+    for (int t = 0; t < 3; t++) {
+        for (int i = 0; i < r.l.pattern(t, 0).count(); i++) CHECK(is_good(r.l.pattern(t, 0).at(i)) && r.l.pattern(t, 0).at(i).at < 3840);
+    }
+}

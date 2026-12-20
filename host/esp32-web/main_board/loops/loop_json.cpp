@@ -1,0 +1,216 @@
+/*
+ * loop_json.cpp
+ * Description: the loops of the main board as the page gets them, and what the page asks for
+ * Status: complete for loops, not joined to the firmware yet. Scenes and songs are not in here
+ * Required: loop_json.h
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include "loop_json.h"
+
+#include <string.h>
+
+namespace loop_json {
+namespace {
+
+using band::Looper;
+
+const char *const kNonsense = "That request makes no sense";
+const char *const kStale = "The loop has changed meanwhile, so nothing was changed. Try again";
+
+bool whole(const cJSON *body, const char *key, int min, int max, int &out)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(body, key);
+    if (!cJSON_IsNumber(v) || !(v->valuedouble >= min && v->valuedouble <= max) || v->valuedouble != v->valueint) {
+        return false;
+    }
+    out = v->valueint;
+    return true;
+}
+
+bool flag(const cJSON *body, const char *key, bool &out)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(body, key);
+    out = cJSON_IsTrue(v);
+    return cJSON_IsBool(v);
+}
+
+const char *options(Looper &l, const cJSON *body)
+{
+    // All of it has to be right before any of it is taken
+    int count_in = l.count_in, new_bars = l.new_bars;
+    bool first_key = l.start == Looper::Start::FirstKey, stay = l.stay;
+    const auto has = [&](const char *key) { return cJSON_GetObjectItemCaseSensitive(body, key) != nullptr; };
+    if ((has("countIn") && !whole(body, "countIn", 1, 4, count_in)) ||
+        (has("newBars") && !whole(body, "newBars", 0, band::kMaxPatternBars, new_bars)) ||
+        (has("firstKey") && !flag(body, "firstKey", first_key)) || (has("stay") && !flag(body, "stay", stay))) {
+        return kNonsense;
+    }
+    l.count_in = static_cast<uint8_t>(count_in);
+    l.new_bars = static_cast<uint8_t>(new_bars);
+    l.start = first_key ? Looper::Start::FirstKey : Looper::Start::CountIn;
+    l.stay = stay;
+    return nullptr;
+}
+
+}  // namespace
+
+void look(const Looper &l, uint64_t now, View &v)
+{
+    for (int i = 0; i < band::kTracks; i++) {
+        const int slot = l.slot(i);
+        const band::Pattern &p = l.pattern(i, slot);
+        const Looper::Settings s = l.settings(i);
+        const Looper::State state = l.state(i, now);
+        const band::Part &part = l.part(i);
+        // The page counts down to a start that is still to come
+        const bool starts = part.coming() && (state == Looper::State::Armed || state == Looper::State::Waiting);
+        v.track[i] = {state, static_cast<uint8_t>(slot), static_cast<uint8_t>(p.bars()), s.voices,
+                      l.muted(i), l.soloed(i), l.taken(i), l.lost_some(i), p.count(), l.undos(i), l.redos(i),
+                      l.changed(i, slot), starts ? part.change_at() : part.origin(), s.early};
+    }
+    v.first_key = l.start == Looper::Start::FirstKey;
+    v.stay = l.stay;
+    v.count_in = l.count_in;
+    v.new_bars = l.new_bars;
+}
+
+void state(Json &j, const char *key, const View &v)
+{
+    static const char *const kStates[] = {"empty", "stopped", "waiting", "playing", "armed", "recording", "over", "taken"};
+    j.obj(key);
+    j.flag("firstKey", v.first_key).flag("stay", v.stay).num("countIn", v.count_in).num("newBars", v.new_bars);
+    j.arr("tracks");
+    for (const View::Track &t : v.track) {
+        j.obj().str("state", kStates[static_cast<int>(t.state)]).num("slot", t.slot).num("bars", t.bars);
+        j.num("events", t.events).num("changed", t.changed).num("origin", t.origin);
+        j.flag("mute", t.mute).flag("solo", t.solo).flag("taken", t.taken).flag("lost", t.lost);
+        j.num("undos", t.undos).num("redos", t.redos).num("voices", t.voices).num("early", t.early / 1000).end_obj();
+    }
+    j.end_arr().end_obj();
+}
+
+size_t pattern(const Looper &l, int track, int slot, uint8_t *out, size_t room)
+{
+    if (!Looper::valid(track, slot)) {
+        return 0;
+    }
+    const band::Pattern &p = l.pattern(track, slot);
+    const size_t size = kHead + static_cast<size_t>(p.count()) * band::kEventSize;
+    if (size > room) {
+        return 0;
+    }
+    const uint32_t changed = l.changed(track, slot);
+    for (int i = 0; i < 4; i++) {
+        out[i] = static_cast<uint8_t>(changed >> (8 * i));
+    }
+    out[4] = static_cast<uint8_t>(p.count());
+    out[5] = static_cast<uint8_t>(p.count() >> 8);
+    out[6] = static_cast<uint8_t>(p.bars());
+    out[7] = static_cast<uint8_t>(l.clock().ticks_in_bar() / band::kTicks);
+    for (int i = 0; i < p.count(); i++) {
+        put_event(p.at(i), out + kHead + static_cast<size_t>(i) * band::kEventSize);
+    }
+    return size;
+}
+
+const char *change(Looper &l, Looper::Host &host, const cJSON *body, uint64_t now)
+{
+    const cJSON *const word = cJSON_GetObjectItemCaseSensitive(body, "do");
+    if (!cJSON_IsString(word)) {
+        return kNonsense;
+    }
+    const auto is = [&](const char *s) { return strcmp(word->valuestring, s) == 0; };
+    if (is("options")) {
+        return options(l, body);
+    }
+    int track, slot, a, b, c;
+    if (!whole(body, "track", 0, band::kTracks - 1, track)) {
+        return kNonsense;
+    }
+    slot = l.slot(track);
+    if (cJSON_GetObjectItemCaseSensitive(body, "slot") && !whole(body, "slot", 0, band::kSlots - 1, slot)) {
+        return kNonsense;
+    }
+    bool on;
+    const char *const kNoRoom = "There is no room for that in a loop";
+    if (is("record")) {
+        l.record(track, now, host);
+    } else if (is("play")) {
+        l.play(track, slot, now);
+    } else if (is("stop")) {
+        l.stop(track, now);
+    } else if (is("cut")) {
+        l.stop_at_once(track, now, host);
+    } else if (is("take") || is("mute") || is("solo")) {
+        if (!flag(body, "on", on)) {
+            return kNonsense;
+        }
+        is("take") ? l.take_over(track, on, now, host) : is("mute") ? l.mute(track, on, now, host) : l.solo(track, on, now, host);
+    } else if (is("undo")) {
+        return l.undo(track) ? nullptr : "There is nothing to take back";
+    } else if (is("redo")) {
+        return l.redo(track) ? nullptr : "There is nothing to bring back";
+    } else if (is("clear")) {
+        l.clear(track, slot, now, host);
+    } else if (is("quantise")) {
+        return whole(body, "step", 1, 4 * band::kTicks, a) && l.quantise(track, slot, static_cast<uint32_t>(a)) >= 0 ? nullptr : kNonsense;
+    } else if (is("transpose")) {
+        if (!whole(body, "by", -127, 127, a)) {
+            return kNonsense;
+        }
+        return l.transpose(track, slot, a) >= 0 ? nullptr : "One of the notes would leave the keyboard, so none was moved";
+    } else if (is("length")) {
+        if (!whole(body, "bars", 1, band::kMaxPatternBars, a)) {
+            return kNonsense;
+        }
+        return l.set_length(track, slot, a) ? nullptr : "The length is fixed while a new loop is recorded";
+    } else if (is("twice")) {
+        return l.twice(track, slot) ? nullptr : kNoRoom;
+    } else if (is("copy")) {
+        if (!whole(body, "from", 0, band::kMaxPatternBars - 1, a) || !whole(body, "to", 0, band::kMaxPatternBars - 1, b) ||
+            !whole(body, "bars", 1, band::kMaxPatternBars, c)) {
+            return kNonsense;
+        }
+        return l.copy_bars(track, slot, a, b, c) >= 0 ? nullptr : kNoRoom;
+    } else if (is("sound")) {
+        Looper::Settings s = l.settings(track);
+        if (!whole(body, "voices", 0, band::Part::kSounding, a) || !whole(body, "early", -500, 500, b)) {
+            return kNonsense;
+        }
+        s.voices = static_cast<uint8_t>(a);
+        s.early = b * 1000;
+        l.set(track, s, now, host);
+    } else {
+        return kNonsense;
+    }
+    return nullptr;
+}
+
+const char *edit(Looper &l, const uint8_t *data, size_t size)
+{
+    if (size < kEditHead + kEditSize || size > kMostEditBytes) {
+        return kNonsense;
+    }
+    const int track = data[0], slot = data[1], count = data[2] | data[3] << 8;
+    if (!Looper::valid(track, slot) || size != kEditHead + static_cast<size_t>(count) * kEditSize) {
+        return kNonsense;
+    }
+    // 6 KB, too much for the stack of the web server. It is one task, so one list will do
+    static band::Edit list[band::kMostEdits];
+    for (int i = 0; i < count; i++) {
+        const uint8_t *const p = data + kEditHead + static_cast<size_t>(i) * kEditSize;
+        band::Edit &e = list[i];
+        e = band::Edit();
+        e.takes = p[0] & 1;
+        e.puts = p[0] & 2;
+        if (p[0] == 0 || p[0] > 3 || (e.takes && !band::get_event(p + 1, e.out)) ||
+            (e.puts && !band::get_event(p + 1 + band::kEventSize, e.in))) {
+            return kNonsense;
+        }
+    }
+    return l.edit(track, slot, list, count) ? nullptr : kStale;
+}
+
+}  // namespace loop_json

@@ -837,8 +837,8 @@ TEST(looper_open_length) {
     const uint64_t zero = static_cast<uint64_t>(rig.clock.at);
     rig.until(zero);
     rig.press(60, 90, zero);
-    rig.until(zero + 200000);
-    rig.let_go(60, zero + 200000);
+    rig.until(zero + 100000);
+    rig.let_go(60, zero + 100000);
     const uint64_t stop = zero + static_cast<uint64_t>(c.beats * 500000);
     rig.until(stop);
     CHECK_EQ(rig.count_on(0), 0);  // it does not start over by itself
@@ -848,15 +848,8 @@ TEST(looper_open_length) {
     rig.until(zero + 2000000 * static_cast<uint64_t>(c.bars) + 1900000);
     CHECK(!rig.looper.recording(0));
     CHECK_EQ(rig.looper.pattern(0, 0).count(), 1);
-    // Heard in the first repeat either way. If that has begun already, late and at once, but not
-    // if it would be over by now
-    if (c.beats == 8.9) {
-      CHECK_EQ(rig.count_on(0), 0);
-      rig.until(zero + 8100000);
-      CHECK_EQ(rig.count_on(0), 1);
-      continue;
-    }
-    if (!CHECK_EQ(rig.count_on(0), 1)) continue;
+    // Heard in the first repeat either way. If that has begun already, late and at once
+    CHECK_EQ(rig.count_on(0), 1);
     CHECK_EQ(rig.sent[0].clock, zero + 2000000 * static_cast<uint64_t>(c.bars));
     CHECK(rig.sent[0].now <= (c.at_once ? stop + 1000 : rig.sent[0].clock + 1000));
   }
@@ -1097,15 +1090,11 @@ TEST(looper_open_end_loses_nothing) {
       const int notes = 8;
       CHECK_EQ(p.bars(), 2);
       CHECK_EQ(p.count(), notes);  // what was played after the line is the next round, held or not
-      // But for those that should be over when it stops: at best they would be a click
-      const auto due_of = [&](int i) { return zero + 4000000 + static_cast<uint64_t>(i) * 500000 - static_cast<uint64_t>(int64_t{early}); };
+      if (!CHECK(rig.count_on(0) >= notes)) continue;
       int n = 0;
-      while (due_of(n) + 200000 <= end) n++;
-      CHECK(n <= 2);
-      if (!CHECK(rig.count_on(0) >= notes - n)) continue;
       for (const Sent &m : rig.sent) {
         if (!m.on() || n == notes) continue;
-        const uint64_t due = due_of(n);
+        const uint64_t due = zero + 4000000 + static_cast<uint64_t>(n) * 500000 - static_cast<uint64_t>(int64_t{early});
         CHECK_EQ(m.msg[1], 60 + n);
         CHECK_EQ(m.clock, due);
         CHECK(m.now <= std::max(due, end) + 1000);
@@ -1787,25 +1776,59 @@ TEST(looper_shared_clock_goes_back_with_the_beats) {
 }
 
 TEST(looper_starts_late) {
-  // A first key is handed over late, so beat 1 is 60 ms ago: what should be over is left out
-  for (const int32_t early : {0, 100000}) {
-    Rig rig;
-    Looper::Settings s;
-    s.early = early;
-    rig.looper.set(0, s, rig.now, rig);
-    rig.pattern(0).insert(make_note(0, 100, 60, 90));  // 52 ms
-    rig.pattern(0).insert(make_note(0, 960, 61, 90));
-    rig.pattern(0).insert(make_note(200, 50, 63, 90));   // from 104 to 130 ms: over for the one that is early
-    rig.pattern(0).insert(make_note(960, 100, 62, 90));
-    rig.looper.play(0, 0, rig.now);
-    const uint64_t zero = rig.now - 60000;
-    rig.run_clock(zero);
-    rig.until(zero + 1500000);
-    const int first = early ? 2 : 3;
-    if (!CHECK_EQ(rig.count_on(0), first)) continue;
-    CHECK(rig.sent[0].on() && rig.sent[0].msg[1] == 61);
-    rig.until(zero + 2200000);
-    CHECK_EQ(rig.count_on(0), first + 3);  // the next round has them all
+  // Beat 1 is 60 ms ago, as after a first key, or the instrument needs its notes earlier than the
+  // clock gives time for. Whatever is late comes at once and is as long as it should be
+  for (const int32_t early : {0, 30000, 100000, 200000}) {
+    for (const int64_t start : {-60000, -5000, 50000}) {
+      Rig rig;
+      Looper::Settings s;
+      s.early = early;
+      rig.looper.set(0, s, rig.now, rig);
+      const Event notes[] = {make_note(0, 8, 60, 90), make_note(0, 960, 61, 90), make_note(200, 48, 62, 90), make_note(1920, 48, 63, 90)};
+      for (const Event &e : notes) rig.pattern(0).insert(e);
+      rig.looper.play(0, 0, rig.now);
+      const uint64_t from = rig.now, zero = from + static_cast<uint64_t>(start);
+      rig.run_clock(zero);
+      rig.until(zero + 1700000);
+      if (!CHECK_EQ(rig.sent.size(), 8)) continue;
+      for (const Event &e : notes) {
+        const auto find = [&](bool on) {
+          return *std::find_if(rig.sent.begin(), rig.sent.end(), [&](const Sent &m) { return m.msg[1] == e.a && m.on() == on; });
+        };
+        const Sent on = find(true), off = find(false);
+        const uint64_t due = zero + e.at * 3125 / 6 - static_cast<uint64_t>(int64_t{early});
+        CHECK(on.now <= std::max(from, due) + 1001);
+        CHECK_NEAR(static_cast<double>(off.clock - std::max(on.clock, due < from ? on.now : 0)), e.length * 3125 / 6.0, 600);
+      }
+    }
+  }
+}
+
+TEST(looper_stopped_at_once_and_played) {
+  // Right before the bar line: beat 1 is there, and nothing looks like a jump of the clock
+  for (const bool playing : {true, false}) {
+    for (const int32_t early : {0, 100000}) {
+      for (const uint64_t ms : {300, 100, 20}) {
+        Rig rig;
+        Looper::Settings s;
+        s.early = early;
+        rig.looper.set(0, s, rig.now, rig);
+        for (int i = 0; i < 4; i++) rig.pattern(0).insert(make_note(static_cast<uint32_t>(i) * 960, 200, 60 + i, 90));
+        const uint64_t zero = rig.now + 50000;
+        rig.run_clock(zero);
+        if (playing) rig.looper.play(0, 0, rig.now);
+        rig.until(zero + 20000000 - ms * 1000);
+        rig.sent.clear();
+        if (playing) rig.looper.stop_at_once(0, rig.now, rig); else rig.looper.stop(0, rig.now);
+        rig.looper.play(0, 0, rig.now);
+        rig.until(zero + 23000000);
+        const auto first = std::find_if(rig.sent.begin(), rig.sent.end(), [](const Sent &m) { return m.on(); });
+        if (!CHECK(first != rig.sent.end())) continue;
+        CHECK_EQ(first->msg[1], 60);
+        CHECK_EQ(first->clock, zero + (ms * 1000 > static_cast<uint64_t>(early) ? 20000000 : 22000000) - static_cast<uint64_t>(early));
+        CHECK_EQ(rig.looper.part(0).jumps(), 0);
+      }
+    }
   }
 }
 

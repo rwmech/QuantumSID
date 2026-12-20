@@ -52,7 +52,7 @@ void Part::drop() {
   pattern_ = next_ = nullptr;
   change_ = Change::None;
   if (wakes_) silent_ = wakes_ = false;  // the tick it waited for may never come
-  set_tick(0);
+  set_tick(done_);
 }
 
 void Part::set_tick(int64_t tick, int64_t late) {
@@ -128,8 +128,6 @@ bool Part::just_heard(int key, int64_t tick) const {
 void Part::start(const BarClock &clock, const Event &e, int64_t tick, Out &out) {
   if (e.kind == EVENT_NOTE && just_heard(static_cast<int>(e.a), tick)) return;
   const uint64_t when = time_of(clock, tick);
-  // Catching up: one that should be over by now would be a click at best
-  if (e.kind == EVENT_NOTE && tick < lately_.late && time_of(clock, tick + static_cast<int64_t>(e.length)) <= now_) return;
   uint8_t msg[3];
   message_of(e, msg);
   if (e.kind == EVENT_NOTE) {
@@ -141,7 +139,9 @@ void Part::start(const BarClock &clock, const Event &e, int64_t tick, Out &out) 
     }
     const int most = voices && voices < kSounding ? voices : kSounding;
     while (sounding_ >= most) end(0, when, out);
-    note_[sounding_++] = {tick, tick + static_cast<int64_t>(e.length), static_cast<uint8_t>(e.a)};
+    // Catching up, it starts only now. The end moves with it, so that it keeps its length
+    const int64_t delay = tick < lately_.late && when < now_ ? clock.ticks_at(now_ + static_cast<uint64_t>(int64_t{early})) - tick : 0;
+    note_[sounding_++] = {tick, tick + static_cast<int64_t>(e.length) + std::max<int64_t>(delay, 0), static_cast<uint8_t>(e.a)};
     lately_.heard[lately_.next++ % Lately::kHeard] = {tick, 1, static_cast<uint8_t>(e.a)};
   } else if (e.kind == EVENT_CONTROL && e.a == kPedal) {
     pedal_ = e.b != 0;
