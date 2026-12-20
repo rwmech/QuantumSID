@@ -41,8 +41,8 @@ void take_slowest();
 void wake();  // there is something to send. From any task
 
 // What gear.cpp provides. All of it is called from the USB task
-void on_open(int cables);  // ready to be sent to. Not called for a device that takes nothing
-void on_close();           // not any more, and what was on its way may not have arrived
+void on_open(int cables);  // ready. 0 cables for a device that takes nothing
+void on_close();           // not any more, and what was on its way may not have arrived, both ways
 int on_room(uint8_t *packets, int room);  // fills in what is to be sent, returns the bytes
 uint32_t on_pause();  // microseconds until on_room() has something, 0xffffffff for nothing at all
 void on_packets(const uint8_t *packets, int length, int64_t at);

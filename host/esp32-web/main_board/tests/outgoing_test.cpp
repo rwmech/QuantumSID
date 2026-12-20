@@ -53,25 +53,26 @@ TEST(keys_go_first)
     }
 }
 
-TEST(keys_that_would_be_late_can_be_taken_out)
+TEST(what_waits_can_be_given_up)
 {
     Queue q;
     q.put(1, band::MSG_PING, 1);
     q.put(2, band::MSG_MIDI, 2);
     q.put(0, band::MSG_HERE, 3);
+    q.out->take(q.item);
     q.put(2, band::MSG_SETTING, 4);
-    q.put(3, band::MSG_MIDI, 5);
-    for (const int wanted : {2, 5}) {
-        CHECK(q.out->take_keys(q.item));
-        CHECK_EQ(q.item.frame[8] | q.item.frame[9] << 8, wanted);
+    q.out->clear();
+    CHECK_EQ(q.out->waiting(), 0);
+    CHECK_EQ(q.next(), -1);
+    for (int i = 0; i < Outgoing::kRoom; i++) {  // all the room is free again
+        CHECK(q.put(1 + i % 3, band::MSG_MIDI, static_cast<uint16_t>(10 + i)));
     }
-    CHECK(!q.out->take_keys(q.item));
-    CHECK_EQ(q.out->waiting(), 3);
-    CHECK(q.put(2, band::MSG_MIDI, 6));  // their room is free again, and nothing else is overwritten
-    CHECK(q.put(4, band::MSG_MIDI, 7));
-    for (const int wanted : {4, 6, 7, 1, 3, -1}) {
-        CHECK_EQ(q.next(), wanted);
+    CHECK(!q.put(1, band::MSG_MIDI, 99));
+    int n = 0;
+    while (q.next() >= 0) {
+        n++;
     }
+    CHECK_EQ(n, Outgoing::kRoom);
 }
 
 TEST(keys_always_find_room)

@@ -72,21 +72,13 @@ public:
     }
     int waiting() const { return count_; }
 
-    // The oldest message with keys. While the radio cannot start they get old, and a late
-    // start of a note is worse than a lost one
-    bool take_keys(Item &out)
+    // Nothing that waits goes out any more. See radio_gone()
+    void clear()
     {
-        for (int n = 0; n < count_; n++) {
-            const uint8_t slot = order_[n];
-            if (item_[slot].keys()) {
-                out = item_[slot];
-                count_--;
-                memmove(order_ + n, order_ + n + 1, static_cast<size_t>(count_ - n));
-                order_[count_] = slot;
-                return true;
-            }
+        count_ = 0;
+        for (int i = 0; i < kRoom; i++) {
+            order_[i] = static_cast<uint8_t>(i);
         }
-        return false;
     }
 
     int64_t key_at = 0;  // the key that is being worked on
@@ -116,3 +108,13 @@ private:
     uint8_t order_[kRoom];  // slots of item_: those in use, the oldest first, then the free ones
     int count_ = 0;
 };
+
+// The radio was stopped, or could not be started, or has just started after that. Nothing that
+// was in the air is told about any more, and what waits here would go out late: a start of a
+// note later than it was played is worse than a lost one. So all of it counts as lost, at once
+// and for every unit, and the Conductor sends again what it sends again.
+inline void radio_gone(Outgoing &out, Conductor &band, int64_t now)
+{
+    out.clear();
+    band.radio_lost(now);
+}

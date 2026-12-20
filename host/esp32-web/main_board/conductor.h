@@ -208,6 +208,7 @@ public:
     void received(const uint8_t from[6], const uint8_t *frame, size_t len, int64_t now);
     void sent(const uint8_t to[6], bool arrived, int64_t now);
     void tick(int64_t now);  // every 10 ms or more often
+    void radio_lost(int64_t now);  // nothing on its way will be told about. See outgoing.h
     // How far the clock of the hotspot, which all units share, is ahead of our timer
     void shared_clock(int64_t ahead) { shared_ = ahead; }
 
@@ -447,6 +448,7 @@ private:
         return u.failures < kBad ? u.flights < kFlights : !u.flights && now >= u.pause_until;
     }
     void heard(Unit &u, int64_t now);
+    void lose_flights(Unit &u, int64_t now);  // none of them will be told about
     void missed_some(Unit &u, int64_t now);
     void give_keyboard(int place);  // the hands are empty there until a key is pressed
     // Where a key of a device goes now, with the key it is there. Returns how many

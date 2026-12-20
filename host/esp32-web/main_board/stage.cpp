@@ -195,6 +195,10 @@ void heal_radio(int64_t now, bool &up)
     if (watch.sick(now, f.sent + f.to_all, f.confirmed + f.failed, f.refused + f.silent)) {
         ESP_LOGW(TAG, "the radio does not send any more, starting it again");
         band_radio::stop();
+        {
+            Guard g(g_lock);
+            radio_gone(*g_out, *g_band, now);  // what was in the air is never told about
+        }
         up = false;  // run() starts it
         g_in_radio = 0;
         g_restarts++;
@@ -210,16 +214,12 @@ void run(void *)
         int64_t now = now_us();
         if (!up && wifi::hotspot_run()) {
             up = band_radio::start(band_radio::Role::Main);
+            {
+                Guard g(g_lock);
+                radio_gone(*g_out, *g_band, now_us());  // what waited would go out late
+            }
             if (!up) {
                 status_light::error(2000);
-                {
-                    // Counted as lost: KeySender leaves out the starts of notes, the rest goes again
-                    static Outgoing::Item late;
-                    Guard g(g_lock);
-                    for (int i = 0; i < Outgoing::kRoom && g_out->take_keys(late); i++) {
-                        g_band->sent(late.to, false, now_us());
-                    }
-                }
                 vTaskDelay(pdMS_TO_TICKS(1000));
                 continue;
             }
