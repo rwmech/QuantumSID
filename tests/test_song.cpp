@@ -1,0 +1,926 @@
+/*
+ * File: test_song.cpp
+ * Description: Songs and MIDI files: the order of scenes, the looper playing a song against the
+ *   same song written out, files written and read again, files from elsewhere, broken files
+ * Status: complete
+ * Required libraries: none, test.h
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include <string.h>
+
+#include <algorithm>
+#include <memory>
+#include <string>
+#include <tuple>
+#include <vector>
+
+#include "band_looper.h"
+#include "band_midi_file.h"
+#include "band_song.h"
+#include "test.h"
+
+using band::Event;
+using band::Looper;
+using band::LoopStore;
+using band::make_note;
+using band::MidiReader;
+using band::Pattern;
+using band::Song;
+
+namespace {
+
+constexpr int kTempo = 12000;
+
+// Tick, status, and what follows it
+using Note = std::tuple<int64_t, int, int, int>;
+
+struct Heard : band::MidiOut {
+  std::vector<Note> all;
+  bool send(uint32_t tick, const uint8_t msg[3]) override {
+    all.push_back({tick, msg[0] & 0xF0, msg[1], msg[2]});
+    return true;
+  }
+};
+
+struct Rig : Looper::Host {
+  std::unique_ptr<LoopStore> store{new LoopStore};
+  Looper looper{*store};
+  Song song;
+  uint64_t now = 1000000, zero = 0;
+  bool running = false;
+  int beats = 4;
+  std::vector<std::pair<int, Note>> sent;
+
+  Rig() {
+    band::make_empty(song);
+    tell();
+  }
+  void send(int track, const uint8_t msg[3], uint64_t at) override {
+    const int64_t early = looper.settings(track).early;
+    const double tick = (static_cast<double>(at) + static_cast<double>(early) - static_cast<double>(zero)) * 960 / 500000;
+    sent.push_back({track, {static_cast<int64_t>(tick + 0.01), msg[0] & 0xF0, msg[1], msg[2]}});
+  }
+  void run_clock(uint64_t beat_0) override {
+    zero = beat_0;
+    running = true;
+    tell();
+  }
+  void tell() {
+    const uint64_t n = running && now > zero ? (now - zero) / 500000 : 0;
+    looper.beat({running, zero + n * 500000, static_cast<uint32_t>(n), kTempo, static_cast<uint8_t>(beats)}, now, *this);
+  }
+  void halt() {
+    running = false;
+    tell();
+  }
+  void until(uint64_t to, uint64_t step = 4000) {
+    while (now < to) {
+      now = std::min(now + step, to);
+      looper.tick(now, *this);
+    }
+  }
+  std::vector<Note> of(int track) const {
+    std::vector<Note> v;
+    for (const auto &s : sent) {
+      if (s.first == track) v.push_back(s.second);
+    }
+    return v;
+  }
+};
+
+void fill(Pattern &p, test::Random &random, int notes, int bars, int beats) {
+  const uint32_t length = static_cast<uint32_t>(bars * beats * 960);
+  p.clear();
+  p.set_bars(bars);
+  for (int i = 0; i < notes; i++) {
+    const uint32_t long_one = random.below(6) ? 900 : length;
+    p.insert(make_note(random.below(length), 1 + random.below(long_one), 36 + static_cast<int>(random.below(48)), 1 + static_cast<int>(random.below(127))));
+  }
+  for (int i = 0; i < notes / 3; i++) {
+    const uint8_t kinds[4][3] = {{0xB0, 64, static_cast<uint8_t>(random.below(2) * 127)}, {0xE0, static_cast<uint8_t>(random.below(128)), static_cast<uint8_t>(random.below(128))},
+                                 {0xB0, 74, static_cast<uint8_t>(random.below(128))}, {0xD0, static_cast<uint8_t>(random.below(128)), 0}};
+    Event e;
+    band::make_event(kinds[random.below(4)], random.below(4) ? random.below(length) : 0, e);
+    p.insert(e);
+  }
+  p.give_columns();
+}
+
+void random_song(Rig &rig, test::Random &random, int tracks, int entries) {
+  Song &s = rig.song;
+  band::make_empty(s);
+  s.beats = static_cast<uint8_t>(rig.beats);
+  s.scenes = static_cast<uint8_t>(1 + random.below(5));
+  s.entries = static_cast<uint8_t>(entries);
+  for (int t = 0; t < tracks; t++) {
+    for (int slot = 0; slot < 4; slot++) fill(rig.store->pattern[t][slot], random, 6 + static_cast<int>(random.below(14)), 1 + static_cast<int>(random.below(4)), rig.beats);
+    for (int i = 0; i < s.scenes; i++) {
+      const uint32_t what = random.below(6);
+      s.scene[i][t] = what < 4 ? static_cast<uint8_t>(what) : what == 4 ? band::kNothing : band::kGoesOn;
+    }
+  }
+  for (int i = 0; i < entries; i++) s.order[i] = {static_cast<uint8_t>(random.below(s.scenes)), static_cast<uint8_t>(1 + random.below(5))};
+}
+
+// In the order of time, and what is on one tick in an order that does not matter
+void sort_ticks(std::vector<Note> &v) { std::sort(v.begin(), v.end()); }
+
+}  // namespace
+
+TEST(song_finds_its_place) {
+  // Against a walk from bar to bar
+  for (uint32_t seed = 1; seed <= 200; seed++) {
+    test::Random random(seed);
+    Song s;
+    band::make_empty(s);
+    s.scenes = 4;
+    s.repeat = random.below(2);
+    s.entries = static_cast<uint8_t>(1 + random.below(6));
+    for (int i = 0; i < 4; i++) s.scene[i][0] = random.below(2) ? static_cast<uint8_t>(random.below(16)) : random.below(3) ? band::kGoesOn : band::kNothing;
+    for (int i = 0; i < s.entries; i++) s.order[i] = {static_cast<uint8_t>(random.below(4)), static_cast<uint8_t>(1 + random.below(3))};
+    const int first = static_cast<int>(random.below(s.entries));
+    struct Step {
+      int entry;
+      int64_t began;
+    };
+    std::vector<Step> bars;  // for each bar
+    for (int e = first; bars.size() < 100;) {
+      if (e == s.entries) {
+        if (!s.repeat) break;
+        e = 0;
+      }
+      const int64_t began = static_cast<int64_t>(bars.size());
+      for (int i = 0; i < s.order[e].bars; i++) bars.push_back({e, began});
+      e++;
+    }
+    const int64_t all = static_cast<int64_t>(bars.size());
+    const auto slot_of = [&](int e) { return s.scene[s.order[e].scene][0]; };
+    band::Cue holds;
+    int64_t back = 0;
+    for (int e = first - 1; e >= 0 && holds.entry < 0; e--) {
+      back -= s.order[e].bars;
+      if (slot_of(e) != band::kGoesOn) holds = {e, back, slot_of(e)};
+    }
+    int64_t began = 0;
+    CHECK_EQ(band::entry_at(s, first, -1, began), -1);
+    for (int64_t b = 0; b < (s.repeat ? 60 : all + 3); b++) {
+      const bool there = b < all;
+      if (there && bars[static_cast<size_t>(b)].began == b && slot_of(bars[static_cast<size_t>(b)].entry) != band::kGoesOn) {
+        holds = {bars[static_cast<size_t>(b)].entry, b, slot_of(bars[static_cast<size_t>(b)].entry)};
+      }
+      if (b == all) holds = {s.entries, b, band::kNothing};
+      const band::Cue got = band::cue_at(s, first, 0, b);
+      CHECK(got.entry == holds.entry && (got.entry < 0 || (got.bar == holds.bar && got.slot == holds.slot)));
+      CHECK_EQ(band::entry_at(s, first, b, began), there ? bars[static_cast<size_t>(b)].entry : -1);
+      if (there) CHECK_EQ(began, bars[static_cast<size_t>(b)].began);
+      band::Cue next;
+      for (int64_t k = b + 1; k < all && next.entry < 0; k++) {
+        const Step &x = bars[static_cast<size_t>(k)];
+        if (x.began == k && slot_of(x.entry) != band::kGoesOn) next = {x.entry, k, slot_of(x.entry)};
+      }
+      if (next.entry < 0 && !s.repeat && b < all) next = {s.entries, all, band::kNothing};
+      const band::Cue after = band::cue_after(s, first, 0, b);
+      CHECK(after.entry == next.entry && (after.entry < 0 || (after.bar == next.bar && after.slot == next.slot)));
+    }
+  }
+}
+
+TEST(song_names_from_outside) {
+  char name[8];
+  const auto is = [&](const char *from, const char *wanted) {
+    band::copy_text(name, sizeof(name), from, static_cast<int>(strlen(from)));
+    return strcmp(name, wanted) == 0;
+  };
+  CHECK(is("Bass", "Bass"));
+  CHECK(is("A longer one", "A longe"));
+  CHECK(is("B\xC3\xA4\xC3\xA4\xC3\xA4\xC3\xA4", "B\xC3\xA4\xC3\xA4\xC3\xA4"));  // no half of one at the end
+  CHECK(is("\x01" "a\x7F" "b\n  ", "ab"));
+  CHECK(is("a\xE4" "b\xC3", "ab"));          // not UTF-8
+  CHECK(is("a\xC0\xAF" "b\xED\xA0\x80" "c", "abc"));  // a second way to write /, and half of a pair
+  band::copy_text(name, sizeof(name), "ab\0cd", 5);
+  CHECK(strcmp(name, "ab") == 0);
+}
+
+TEST(song_plays_as_it_is_written) {
+  // The looper against play_through(), which has no clock, no lead and no limits
+  for (uint32_t seed = 1; seed <= 40; seed++) {
+    test::Random random(seed * 77);
+    Rig rig;
+    rig.beats = seed % 3 == 0 ? 3 : 4;
+    rig.tell();
+    random_song(rig, random, 4, 1 + static_cast<int>(random.below(8)));
+    const int32_t early[4] = {0, 120000, -90000, 500000};
+    for (int t = 0; t < 4; t++) {
+      Looper::Settings s;
+      s.early = early[t];
+      s.lead = t * 10000;
+      rig.looper.set(t, s, rig.now, rig);
+    }
+    rig.looper.play_song(&rig.song, 0, rig.now);
+    rig.run_clock(rig.now + 700000);
+    const int bars = band::bars_of(rig.song);
+    rig.until(rig.zero + static_cast<uint64_t>(bars * rig.beats) * 500000 - 1000000, 3000 + random.below(9000));
+    CHECK(rig.looper.song() != nullptr);
+    rig.until(rig.zero + static_cast<uint64_t>(bars * rig.beats) * 500000 + 1000000);
+    CHECK(rig.looper.song() == nullptr);
+    for (int t = 0; t < 4; t++) {
+      Heard want;
+      band::play_through(rig.looper, rig.song, t, bars, want);
+      std::vector<Note> got = rig.of(t);
+      sort_ticks(got);
+      sort_ticks(want.all);
+      CHECK_EQ(got.size(), want.all.size());
+      CHECK(got == want.all);
+      CHECK_EQ(rig.looper.part(t).sounding(), 0);
+      CHECK_EQ(rig.looper.part(t).jumps(), 0);
+    }
+  }
+}
+
+TEST(song_rings_over_the_line) {
+  // A note that is longer than its scene ends where it should, and a pattern cut off leaves nothing
+  for (const int bars : {1, 2, 3}) {
+    Rig rig;
+    rig.store->pattern[0][0].set_bars(2);
+    rig.store->pattern[0][0].insert(make_note(0, 100, 50, 90));
+    rig.store->pattern[0][0].insert(make_note(2880, 2880, 60, 90));
+    rig.store->pattern[0][0].insert(make_note(7200, 1440, 62, 90));
+    Song &s = rig.song;
+    s.scenes = 2;
+    s.entries = 2;
+    s.scene[0][0] = 0;
+    s.order[0] = {0, static_cast<uint8_t>(bars)};
+    s.order[1] = {1, 2};
+    rig.looper.play_song(&s, 0, rig.now);
+    rig.run_clock(rig.now + 50000);
+    rig.until(rig.zero + 12000000);
+    const std::vector<Note> got = rig.of(0);
+    const Note end = got.back();
+    if (bars == 2) CHECK(end == Note(8640, 0x80, 62, 0)); else CHECK(std::get<0>(end) == bars * 3840 && std::get<2>(end) == 60);
+  }
+}
+
+TEST(song_keeps_the_pedal_only_if_asked) {
+  for (const bool asked : {true, false}) {
+    Rig rig;
+    const uint8_t down[3] = {0xB0, 64, 127};
+    Event e;
+    band::make_event(down, 0, e);
+    rig.store->pattern[0][0].insert(e);
+    rig.store->pattern[0][1].insert(make_note(960, 100, 60, 90));
+    if (asked) rig.store->pattern[0][1].insert(e);
+    Song &s = rig.song;
+    s.scenes = s.entries = 2;
+    s.scene[0][0] = 0;
+    s.scene[1][0] = 1;
+    s.order[0] = {0, 1};
+    s.order[1] = {1, 1};
+    rig.looper.play_song(&s, 0, rig.now);
+    rig.run_clock(rig.now + 50000);
+    rig.until(rig.zero + 3000000);
+    int ups = 0;
+    for (const Note &n : rig.of(0)) ups += n == Note(3840, 0xB0, 64, 0);
+    CHECK_EQ(ups, asked ? 0 : 1);
+  }
+}
+
+TEST(song_starts_anywhere) {
+  // At entry 2, where track 0 goes on with what began in entry 0, in the second of its two bars
+  Rig rig;
+  for (int b = 0; b < 2; b++) rig.store->pattern[0][3].insert(make_note(static_cast<uint32_t>(b) * 3840, 100, 60 + b, 90));
+  rig.store->pattern[0][3].set_bars(2);
+  rig.store->pattern[1][0].insert(make_note(0, 100, 70, 90));
+  Song &s = rig.song;
+  s.scenes = 2;
+  s.entries = 3;
+  s.scene[0][0] = 3;
+  s.scene[1][0] = band::kGoesOn;
+  s.scene[1][1] = 0;
+  s.order[0] = {0, 1};
+  s.order[1] = {1, 2};
+  s.order[2] = {1, 2};
+  rig.looper.play_song(&s, 2, rig.now);
+  rig.run_clock(rig.now + 50000);
+  rig.until(rig.zero + 1000000);
+  CHECK(rig.of(0)[0] == Note(0, 0x90, 61, 90));
+  CHECK(rig.of(1)[0] == Note(0, 0x90, 70, 90));
+  CHECK_EQ(rig.looper.song_place(rig.now).entry, 2);
+  CHECK_EQ(rig.looper.slot(0), 3);
+  // Stopped and started: from that entry again
+  rig.halt();
+  rig.now += 300000;
+  rig.sent.clear();
+  rig.run_clock(rig.now + 50000);
+  rig.until(rig.zero + 1000000);
+  CHECK(rig.of(0)[0] == Note(0, 0x90, 61, 90));
+  // Started while the band plays: on the next bar line, all together
+  rig.sent.clear();
+  rig.looper.play_song(&s, 0, rig.now);
+  rig.until(rig.zero + 3900000);
+  CHECK(rig.of(0).size() == 2 && rig.of(0)[0] == Note(3840, 0x90, 60, 90));
+  CHECK_EQ(rig.looper.song_place(rig.now).entry, 0);
+  CHECK_EQ(rig.looper.song_place(rig.now).began, 3840);
+}
+
+TEST(song_repeats_for_long) {
+  Rig rig;
+  test::Random random(5);
+  random_song(rig, random, 2, 5);
+  rig.song.repeat = true;
+  const int bars = band::bars_of(rig.song);
+  rig.looper.play_song(&rig.song, 0, rig.now);
+  rig.run_clock(rig.now + 50000);
+  rig.until(rig.zero + static_cast<uint64_t>(bars) * 2000000 * 50);
+  CHECK(rig.looper.song() != nullptr);
+  // From the second round on they are all alike
+  for (int t = 0; t < 2; t++) {
+    std::vector<Note> round[2];
+    for (const Note &n : rig.of(t)) {
+      const int64_t length = bars * 3840, r = std::get<0>(n) / length;
+      for (int i = 0; i < 2; i++) {
+        if (r == (i ? 47 : 1)) round[i].push_back({std::get<0>(n) % length, std::get<1>(n), std::get<2>(n), std::get<3>(n)});
+      }
+    }
+    sort_ticks(round[0]);
+    sort_ticks(round[1]);
+    CHECK(round[0] == round[1]);
+  }
+}
+
+TEST(song_gives_a_track_to_whoever_takes_it) {
+  Rig rig;
+  for (int slot = 0; slot < 3; slot++) rig.store->pattern[0][slot].insert(make_note(0, 100, 60 + slot, 90));
+  Song &s = rig.song;
+  s.scenes = s.entries = 2;
+  s.scene[0][0] = 0;
+  s.scene[1][0] = 1;
+  s.order[0] = {0, 4};
+  s.order[1] = {1, 2};
+  const auto bar = [&](double b) { return rig.zero + static_cast<uint64_t>(b * 2000000); };
+  const auto played = [&](int64_t b) {
+    int key = 0;
+    for (const Note &n : rig.of(0)) {
+      if (std::get<1>(n) == 0x90 && std::get<0>(n) == b * 3840) key = std::get<2>(n);
+    }
+    return key;
+  };
+  rig.looper.play_song(&s, 0, rig.now);
+  rig.run_clock(rig.now + 50000);
+  rig.until(bar(0.5));
+  rig.looper.play(0, 2, rig.now);
+  rig.until(bar(2.5));
+  rig.looper.stop(0, rig.now);
+  rig.until(bar(7));
+  const int wanted[] = {60, 62, 62, 0, 61, 61};
+  for (int b = 0; b < 6; b++) CHECK_EQ(played(b), wanted[b]);
+  CHECK(rig.looper.song() == nullptr);
+  // Recording keeps the track over the line between two scenes
+  rig.sent.clear();
+  rig.looper.play_song(&s, 0, rig.now);  // from bar 7 or 8
+  rig.until(rig.now + 2100000);
+  const int64_t from = rig.looper.song_place(rig.now).began / 3840;
+  rig.looper.record(0, rig.now, rig);
+  rig.until(bar(static_cast<double>(from) + 4.5));
+  CHECK(rig.looper.recording(0));
+  CHECK_EQ(played(from + 4), 60);
+  rig.looper.leave_song();
+  rig.until(bar(static_cast<double>(from) + 8.5));
+  CHECK_EQ(played(from + 8), 60);  // it goes on as a loop
+}
+
+TEST(song_changed_while_it_plays) {
+  // The order is changed at random all the time. What plays is always what the song says by then
+  for (uint32_t seed = 1; seed <= 20; seed++) {
+    test::Random random(seed * 13);
+    Rig rig;
+    random_song(rig, random, 3, 6);
+    rig.song.repeat = true;
+    rig.looper.play_song(&rig.song, 0, rig.now);
+    rig.run_clock(rig.now + 50000);
+    for (int i = 0; i < 60; i++) {
+      rig.until(rig.now + 100000 + random.below(1500000));
+      const Looper::Place was = rig.looper.song_place(rig.now);
+      CHECK(was.entry >= 0);
+      Song &s = rig.song;
+      const uint32_t what = random.below(3);
+      if (what == 0) s.entries = static_cast<uint8_t>(1 + random.below(8));
+      for (int k = 0; k < s.entries; k++) {
+        if (what == 0 || random.below(4) == 0) s.order[k] = {static_cast<uint8_t>(random.below(s.scenes)), static_cast<uint8_t>(1 + random.below(4))};
+      }
+      if (what == 2) s.scene[random.below(s.scenes)][random.below(3)] = static_cast<uint8_t>(random.below(4));
+      rig.looper.song_changed(was, rig.now);
+      rig.until(rig.now + 20000);
+      const int64_t bar = static_cast<int64_t>((rig.now - rig.zero) / 2000000);
+      const Looper::Place is = rig.looper.song_place(rig.now);
+      for (int t = 0; t < 3; t++) {
+        const uint8_t slot = s.scene[s.order[is.entry].scene][t];
+        const band::Pattern *const wanted = slot < band::kSlots ? &rig.store->pattern[t][slot] : nullptr;
+        if (slot == band::kGoesOn || is.began > bar * 3840) continue;
+        CHECK(rig.looper.part(t).pattern() == wanted);
+        if (wanted) CHECK_EQ(rig.looper.part(t).origin(), is.began);
+      }
+    }
+    rig.halt();
+    for (int t = 0; t < 3; t++) CHECK_EQ(rig.looper.part(t).sounding(), 0);
+  }
+}
+
+// Files -------------------------------------------------------------------------------------
+
+namespace {
+
+struct File {
+  std::vector<uint8_t> bytes = std::vector<uint8_t>(band::kMostFile);
+  std::unique_ptr<MidiReader> reader{new MidiReader};
+  std::unique_ptr<MidiReader::Work> work{new MidiReader::Work};
+  int bars = 0;
+
+  bool write(const Looper &l, const Song &s, size_t room = band::kMostFile) {
+    bytes.resize(room);
+    const size_t size = band::write_midi(l, s, *reader, bytes.data(), room, bars);
+    bytes.resize(size);
+    return size > 0;
+  }
+  const char *open() { return reader->open(bytes.data(), bytes.size()); }
+};
+
+bool same_song(const Song &a, const Song &b) {
+  bool same = strcmp(a.title, b.title) == 0 && a.date == b.date && a.tempo == b.tempo && a.beats == b.beats && a.repeat == b.repeat &&
+              a.scenes == b.scenes && a.entries == b.entries && memcmp(a.scene, b.scene, size_t{a.scenes} * band::kTracks) == 0;
+  for (int i = 0; i < a.entries; i++) same = same && a.order[i].scene == b.order[i].scene && a.order[i].bars == b.order[i].bars;
+  for (int i = 0; i < band::kTracks; i++) {
+    const Song::Track &x = a.track[i], &y = b.track[i];
+    same = same && strcmp(x.name, y.name) == 0 && x.voices == y.voices && x.early == y.early && x.slot == y.slot && x.drums == y.drums;
+  }
+  return same;
+}
+
+bool same_patterns(const LoopStore &a, const LoopStore &b) {
+  for (int t = 0; t < band::kTracks; t++) {
+    for (int slot = 0; slot < band::kSlots; slot++) {
+      const Pattern &p = a.pattern[t][slot], &q = b.pattern[t][slot];
+      if (p.count() != q.count() || (p.count() && p.bars() != q.bars())) return false;
+      for (int i = 0; i < p.count(); i++) {
+        if (!band::same(p.at(i), q.at(i))) return false;
+      }
+    }
+  }
+  return true;
+}
+
+// A file by hand
+struct Made {
+  std::vector<uint8_t> all;
+  size_t from = 0;
+
+  Made(int type, int chunks, int division) {
+    text("MThd");
+    number(6, 4);
+    number(static_cast<uint32_t>(type), 2);
+    number(static_cast<uint32_t>(chunks), 2);
+    number(static_cast<uint32_t>(division), 2);
+  }
+  void byte(int v) { all.push_back(static_cast<uint8_t>(v)); }
+  void text(const char *s) {
+    while (*s) byte(*s++);
+  }
+  void number(uint32_t v, int bytes) {
+    while (bytes--) byte(static_cast<int>(v >> (8 * bytes) & 255));
+  }
+  void length(uint32_t v) {
+    for (int i = 4; i > 0; i--) {
+      if (v >> (7 * i)) byte(static_cast<int>((v >> (7 * i) & 127) | 128));
+    }
+    byte(static_cast<int>(v & 127));
+  }
+  void begin() {
+    text("MTrk");
+    number(0, 4);
+    from = all.size();
+  }
+  void add(uint32_t wait, std::vector<int> what) {
+    length(wait);
+    for (const int v : what) byte(v);
+  }
+  void name(const char *s) {
+    add(0, {0xFF, 3, static_cast<int>(strlen(s))});
+    text(s);
+  }
+  void end() {
+    add(0, {0xFF, 0x2F, 0});
+    const size_t n = all.size() - from;
+    for (size_t i = 0; i < 4; i++) all[from - 4 + i] = static_cast<uint8_t>(n >> (24 - 8 * i));
+  }
+};
+
+// All notes of a track of a loaded song: start, length, key and velocity
+std::vector<Note> notes_of(const Looper &l, const Song &s, int track) {
+  Heard heard;
+  band::play_through(l, s, track, band::bars_of(s), heard);
+  std::vector<Note> v;
+  for (size_t i = 0; i < heard.all.size(); i++) {
+    const auto [at, status, a, b] = heard.all[i];
+    if (status != 0x90) continue;
+    size_t k = i + 1;
+    while (k < heard.all.size() && !(std::get<1>(heard.all[k]) == 0x80 && std::get<2>(heard.all[k]) == a)) k++;
+    v.push_back({at, static_cast<int>(std::get<0>(heard.all[k]) - at), a, b});
+  }
+  std::sort(v.begin(), v.end());
+  return v;
+}
+
+int count_notes(const Looper &l, const Song &s) {
+  size_t n = 0;
+  for (int t = 0; t < band::kTracks; t++) n += notes_of(l, s, t).size();
+  return static_cast<int>(n);
+}
+
+void everything_to(int8_t to[MidiReader::kParts], const MidiReader &r) {
+  std::fill(to, to + MidiReader::kParts, int8_t{-1});
+  for (int i = 0; i < r.parts(); i++) to[i] = static_cast<int8_t>(i % band::kTracks);
+}
+
+const uint8_t kAnyVoices[band::kTracks] = {};
+
+}  // namespace
+
+TEST(midi_file_round_trip) {
+  for (uint32_t seed = 1; seed <= 25; seed++) {
+    test::Random random(seed * 31);
+    Rig rig;
+    rig.beats = 1 + static_cast<int>(random.below(9));
+    rig.tell();
+    random_song(rig, random, 1 + static_cast<int>(random.below(12)), static_cast<int>(random.below(10)));
+    Song &s = rig.song;
+    s.tempo = static_cast<uint16_t>(3000 + random.below(27001));
+    s.repeat = random.below(2);
+    s.date = 1797724800 + static_cast<int64_t>(random.below(100000));
+    strcpy(s.title, "S\xC3\xA4ntis 3");
+    for (int t = 0; t < band::kTracks; t++) {
+      snprintf(s.track[t].name, Song::kName, "Instrument %d", t);
+      s.track[t].early = static_cast<int16_t>(static_cast<int>(random.below(1001)) - 500);
+      s.track[t].voices = static_cast<uint8_t>(random.below(9));
+      s.track[t].slot = static_cast<uint8_t>(random.below(4));
+      s.track[t].drums = random.below(4) == 0;
+    }
+    File f;
+    if (!CHECK(f.write(rig.looper, s))) continue;
+    CHECK_EQ(f.bars, band::bars_to_play(rig.looper, s));
+    CHECK(f.open() == nullptr);
+    CHECK(f.reader->ours() && !f.reader->changed() && !f.reader->cut_short());
+    CHECK_EQ(f.reader->date(), s.date);
+    CHECK_EQ(f.reader->beats(), s.beats);
+    Rig other;
+    MidiReader::Left left;
+    f.reader->load(other.looper, other, other.now, other.song, left);
+    CHECK(same_song(s, other.song));
+    CHECK(same_patterns(*rig.store, *other.store));
+    CHECK_EQ(left.notes + left.values + left.bars + left.parts, 0);
+
+    // Other programs do not know our events. Read as they do, the same is heard
+    std::vector<uint8_t> plain = f.bytes;
+    for (size_t i = 0; i + 5 < plain.size(); i++) {
+      if (memcmp(&plain[i], "QBand", 5) == 0) plain[i] = 'q';
+    }
+    CHECK(f.reader->open(plain.data(), plain.size()) == nullptr || f.reader->parts() == 0);
+    CHECK(!f.reader->ours());
+    for (int p = 0; p < f.reader->parts(); p++) {
+      CHECK(std::abs(f.reader->tempo() - s.tempo) <= 1);
+      int track = 0;
+      while (track < band::kTracks && strcmp(f.reader->part(p).name, s.track[track].name) != 0) track++;
+      if (!CHECK(track < band::kTracks)) continue;
+      CHECK_EQ(f.reader->part(p).channel == 9, s.track[track].drums);
+      Heard want;
+      band::play_through(rig.looper, s, track, f.bars, want);
+      CHECK_EQ(f.reader->part(p).notes, static_cast<uint32_t>(std::count_if(want.all.begin(), want.all.end(), [](const Note &n) { return std::get<1>(n) == 0x90; })));
+    }
+  }
+}
+
+TEST(midi_file_changed_elsewhere) {
+  // One note has another pitch. Then the notes of the file count, and each track finds its place
+  Rig rig;
+  for (int t : {2, 5}) {
+    for (int i = 0; i < 4; i++) rig.store->pattern[t][0].insert(make_note(static_cast<uint32_t>(i) * 960, 480, 60 + i, 100));
+  }
+  rig.song.track[2].slot = rig.song.track[5].slot = 0;
+  strcpy(rig.song.track[2].name, "Lead");
+  File f;
+  CHECK(f.write(rig.looper, rig.song));
+  size_t at = f.bytes.size() - 1;
+  while (!(f.bytes[at] == 62 && f.bytes[at + 1] == 100)) at--;
+  f.bytes[at] = 50;
+  while (!(f.bytes[at] == 62 && f.bytes[at + 1] == 0)) at++;
+  f.bytes[at] = 50;
+  CHECK(f.open() == nullptr);
+  CHECK(!f.reader->ours() && f.reader->changed());
+  const MidiReader::Instrument have[] = {{0, false, "Other"}, {2, false, "Lead"}, {5, false, "More"}};
+  int8_t to[MidiReader::kParts];
+  f.reader->propose(have, 3, to);
+  CHECK_EQ(f.reader->parts(), 2);
+  CHECK_EQ(to[0], 2);
+  CHECK_EQ(to[1], 5);
+  Rig other;
+  MidiReader::Left left;
+  f.reader->load(to, false, kAnyVoices, *f.work, other.looper, other, other.now, other.song, left);
+  CHECK_EQ(notes_of(other.looper, other.song, 2).size(), 4);
+  CHECK(notes_of(other.looper, other.song, 5)[2] == Note(1920, 480, 50, 100));
+  // A broken pattern of ours is no reason not to play the notes
+  Rig third;
+  CHECK(f.write(rig.looper, rig.song));
+  for (size_t i = 0; i + 6 < f.bytes.size(); i++) {
+    if (memcmp(&f.bytes[i], "QBand\x01P", 7) == 0) f.bytes[i + 14] ^= 1;
+  }
+  CHECK(f.open() == nullptr);
+  CHECK(!f.reader->ours() && !f.reader->changed());
+  CHECK_EQ(f.reader->parts(), 2);
+}
+
+TEST(midi_file_too_long_to_write_out) {
+  // The loops are short and the song is very long: what others hear is cut, here nothing is
+  Rig rig;
+  for (int t = 0; t < 12; t++) {
+    for (int i = 0; i < 200; i++) rig.store->pattern[t][0].insert(make_note(static_cast<uint32_t>(i) * 19, 10, 40 + i % 50, 100));
+    rig.song.scene[0][t] = 0;
+  }
+  rig.song.scenes = 1;
+  rig.song.entries = 4;
+  for (int i = 0; i < 4; i++) rig.song.order[i] = {0, 255};
+  File f;
+  CHECK(f.write(rig.looper, rig.song));
+  CHECK(f.bars > 10 && f.bars < 1020);
+  CHECK(f.open() == nullptr && f.reader->ours());
+  Rig other;
+  MidiReader::Left left;
+  f.reader->load(other.looper, other, other.now, other.song, left);
+  CHECK(same_song(rig.song, other.song) && same_patterns(*rig.store, *other.store));
+  CHECK(!f.write(rig.looper, rig.song, 10000));  // not even the patterns fit
+}
+
+TEST(midi_file_from_elsewhere) {
+  // Type 1, 480 in a beat, names, running status, ends as starts with 0, sysex in between
+  Made m(1, 4, 480);
+  m.begin();
+  m.name("A Song");
+  m.add(0, {0xFF, 0x51, 3, 0x06, 0x1A, 0x80});  // 150 beats a minute
+  m.add(0, {0xFF, 0x58, 4, 3, 2, 24, 8});       // 3/4
+  m.add(5000, {0xFF, 0x51, 3, 0x07, 0xA1, 0x20});
+  m.add(0, {0xFF, 0x58, 4, 4, 2, 24, 8});
+  m.end();
+  m.begin();
+  m.name("Bass");
+  m.add(0, {0xC0, 33});
+  m.add(0, {0xB0, 7, 100});
+  m.add(0, {0x90, 40, 90});
+  m.add(240, {40, 0});
+  m.add(0, {0xF0, 3, 1, 2, 0xF7});
+  m.add(80, {0x90, 43, 91});
+  m.add(160, {43, 0});
+  m.end();
+  m.text("XFIH");
+  m.number(3, 4);
+  m.text("abc");
+  m.begin();
+  m.name("Kit");
+  m.add(480, {0x99, 36, 120});
+  m.add(0, {0x99, 42, 80});
+  m.add(60, {0x89, 36, 64});
+  m.add(0, {0x89, 42, 64});
+  m.end();
+  m.begin();
+  m.name("Chords");
+  m.add(0, {0x92, 60, 70});
+  m.add(0, {64, 70});
+  m.add(0, {67, 70});
+  m.add(1440, {60, 0});
+  m.add(0, {64, 0});
+  m.add(0, {67, 0});
+  m.end();
+  std::unique_ptr<MidiReader> r(new MidiReader);
+  CHECK(r->open(m.all.data(), m.all.size()) == nullptr);
+  CHECK(strcmp(r->title(), "A Song") == 0);
+  CHECK_EQ(r->tempo(), 15000);
+  CHECK_EQ(r->beats(), 3);
+  CHECK(!r->cut_short());
+  if (!CHECK_EQ(r->parts(), 3)) return;
+  CHECK(strcmp(r->part(0).name, "Bass") == 0 && r->part(0).program == 33 && r->part(0).notes == 2 && r->part(0).at_once == 1);
+  CHECK(r->part(1).channel == 9 && r->part(1).at_once == 2);
+  CHECK(r->part(2).at_once == 3 && r->part(2).lowest == 60 && r->part(2).highest == 67);
+
+  const MidiReader::Instrument have[] = {{0, false, "SID"}, {1, true, "Drums"}, {3, false, "bass"}};
+  int8_t to[MidiReader::kParts];
+  r->propose(have, 3, to);
+  CHECK_EQ(to[0], 3);  // by its name
+  CHECK_EQ(to[1], 1);
+  CHECK_EQ(to[2], 0);
+  Rig rig;
+  std::unique_ptr<MidiReader::Work> work(new MidiReader::Work);
+  MidiReader::Left left;
+  const uint8_t voices[band::kTracks] = {2};
+  r->load(to, false, voices, *work, rig.looper, rig, rig.now, rig.song, left);
+  CHECK(band::is_good(rig.song));
+  CHECK_EQ(rig.song.tempo, 15000);
+  CHECK_EQ(left.tempos, 1);
+  CHECK_EQ(left.beats, 1);
+  CHECK(left.programs);
+  CHECK_EQ(left.crowded, 1);
+  CHECK(notes_of(rig.looper, rig.song, 3) == (std::vector<Note>{{0, 480, 40, 90}, {640, 320, 43, 91}}));
+  CHECK(notes_of(rig.looper, rig.song, 1) == (std::vector<Note>{{960, 120, 36, 120}, {960, 120, 42, 80}}));
+  CHECK(notes_of(rig.looper, rig.song, 0) == (std::vector<Note>{{0, 2880, 60, 70}, {0, 2880, 64, 70}, {0, 2880, 67, 70}}));
+  bool volume = false, program = false;
+  const auto look = [&] {
+    for (int i = 0; i < rig.store->pattern[3][0].count(); i++) {
+      const Event &e = rig.store->pattern[3][0].at(i);
+      volume = volume || (e.kind == band::EVENT_CONTROL && e.a == 7 && e.b == 100);
+      program = program || (e.kind == band::EVENT_PROGRAM && e.a == 33);
+    }
+  };
+  look();
+  CHECK(volume && !program);
+  r->load(to, true, voices, *work, rig.looper, rig, rig.now, rig.song, left);
+  look();
+  CHECK(program && !left.programs);
+}
+
+TEST(midi_file_of_type_0_and_film) {
+  // All channels in one track
+  Made m(0, 1, 96);
+  m.begin();
+  m.add(0, {0x90, 60, 70});
+  m.add(0, {0x91, 48, 71});
+  m.add(96, {0x80, 60, 0});
+  m.add(96, {0x81, 48, 0});
+  m.end();
+  std::unique_ptr<MidiReader> r(new MidiReader);
+  CHECK(r->open(m.all.data(), m.all.size()) == nullptr);
+  CHECK_EQ(r->parts(), 2);
+  CHECK_EQ(r->part(1).notes, 1);
+  // 25 pictures a second with 40 parts: a thousandth of a second, 1.92 ticks at 120
+  Made film(1, 1, 0xE728);
+  film.begin();
+  film.add(1000, {0x90, 60, 70});
+  film.add(500, {0x80, 60, 0});
+  film.end();
+  CHECK(r->open(film.all.data(), film.all.size()) == nullptr);
+  int8_t to[MidiReader::kParts];
+  everything_to(to, *r);
+  Rig rig;
+  std::unique_ptr<MidiReader::Work> work(new MidiReader::Work);
+  MidiReader::Left left;
+  r->load(to, false, kAnyVoices, *work, rig.looper, rig, rig.now, rig.song, left);
+  CHECK(notes_of(rig.looper, rig.song, 0) == (std::vector<Note>{{1920, 960, 60, 70}}));
+  // What is refused
+  CHECK(r->open(m.all.data(), 13) != nullptr);
+  for (const auto &[place, value] : {std::pair<size_t, int>{0, 'X'}, {9, 2}, {13, 0}}) {
+    std::vector<uint8_t> bad = m.all;
+    bad[place] = static_cast<uint8_t>(value);
+    CHECK(r->open(bad.data(), bad.size()) != nullptr);
+  }
+  Made silent(1, 1, 96);
+  silent.begin();
+  silent.end();
+  CHECK(r->open(silent.all.data(), silent.all.size()) != nullptr);
+}
+
+TEST(midi_file_bars_of_all_kinds) {
+  const int table[][3] = {{4, 2, 4}, {6, 3, 3}, {7, 3, 7}, {12, 3, 6}, {2, 1, 4}, {12, 2, 6}, {5, 4, 5}, {0, 2, 4}, {1, 7, 4}};
+  for (const auto &t : table) {
+    Made m(1, 1, 96);
+    m.begin();
+    m.add(0, {0xFF, 0x58, 4, t[0], t[1], 24, 8});
+    m.add(0, {0x90, 60, 70});
+    m.add(96, {0x80, 60, 0});
+    m.end();
+    std::unique_ptr<MidiReader> r(new MidiReader);
+    CHECK(r->open(m.all.data(), m.all.size()) == nullptr);
+    CHECK_EQ(r->beats(), t[2]);
+  }
+}
+
+TEST(midi_file_long_and_full) {
+  // Songs of any length and density from elsewhere: each note is there, or counted
+  struct Case {
+    int bars, every, at_once, differ;  // bars, ticks between notes, how many together, when they repeat
+  };
+  for (const Case c : {Case{90, 240, 3, 8}, Case{300, 120, 1, 4}, Case{700, 960, 2, 1000}, Case{1500, 3840, 1, 5000}, Case{40, 240, 30, 2},
+                       Case{60, 30, 4, 100}, Case{300, 60, 5, 1000}}) {
+    Made m(1, 1, 960);
+    m.begin();
+    int notes = 0;
+    uint32_t wait = 0;
+    for (int t = 0; t < c.bars * 3840; t += c.every) {
+      for (int k = 0; k < c.at_once; k++) {
+        m.add(wait, {0x90, 20 + (t / 3840 % c.differ * 7 + k) % 100, 90});
+        wait = 0;
+        notes++;
+      }
+      for (int k = 0; k < c.at_once; k++) m.add(k ? 0 : static_cast<uint32_t>(c.every - 5), {0x80, 20 + (t / 3840 % c.differ * 7 + k) % 100, 0});
+      wait = 5;
+    }
+    m.end();
+    std::unique_ptr<MidiReader> r(new MidiReader);
+    if (m.all.size() > band::kMostFile) {
+      CHECK(r->open(m.all.data(), m.all.size()) != nullptr);
+      continue;
+    }
+    CHECK(r->open(m.all.data(), m.all.size()) == nullptr);
+    CHECK_EQ(r->bars(), c.bars);
+    int8_t to[MidiReader::kParts];
+    everything_to(to, *r);
+    Rig rig;
+    std::unique_ptr<MidiReader::Work> work(new MidiReader::Work);
+    MidiReader::Left left;
+    r->load(to, false, kAnyVoices, *work, rig.looper, rig, rig.now, rig.song, left);
+    CHECK(band::is_good(rig.song));
+    CHECK_EQ(band::bars_of(rig.song) + static_cast<int>(left.bars), c.bars);
+    CHECK_EQ(count_notes(rig.looper, rig.song) + static_cast<int>(left.notes), notes);
+    if (c.bars <= 700 && c.at_once <= 24 && c.every >= 120) CHECK_EQ(left.notes, 0);
+    if (c.at_once > 24) CHECK_EQ(left.notes, notes / c.at_once * (c.at_once - 24));
+  }
+}
+
+TEST(midi_file_knows_the_knobs_before) {
+  // A knob that is moved once at the start holds in each scene, also when the song starts there
+  Made m(1, 1, 960);
+  m.begin();
+  m.add(0, {0xB0, 74, 33});
+  m.add(0, {0xE0, 0, 80});
+  for (int b = 0; b < 16; b++) {
+    m.add(0, {0x90, 40 + b, 90});
+    m.add(3840, {0x80, 40 + b, 0});
+  }
+  m.end();
+  std::unique_ptr<MidiReader> r(new MidiReader);
+  CHECK(r->open(m.all.data(), m.all.size()) == nullptr);
+  int8_t to[MidiReader::kParts];
+  everything_to(to, *r);
+  Rig rig;
+  std::unique_ptr<MidiReader::Work> work(new MidiReader::Work);
+  MidiReader::Left left;
+  r->load(to, false, kAnyVoices, *work, rig.looper, rig, rig.now, rig.song, left);
+  if (!CHECK(rig.song.entries > 1)) return;
+  for (int i = 0; i < rig.song.entries; i++) {
+    const Pattern &p = rig.store->pattern[0][rig.song.scene[rig.song.order[i].scene][0]];
+    bool filter = false, bend = false;
+    for (int k = 0; k < p.count() && p.at(k).at == 0; k++) {
+      filter = filter || (p.at(k).kind == band::EVENT_CONTROL && p.at(k).a == 74 && p.at(k).b == 33);
+      bend = bend || (p.at(k).kind == band::EVENT_BEND && p.at(k).b == 80);
+    }
+    CHECK(filter && bend);
+  }
+}
+
+TEST(midi_file_that_is_broken) {
+  // Cut off, and with bytes that are not what they were. Whatever comes out is in range
+  test::Random random(99);
+  Rig rig;
+  random_song(rig, random, 5, 6);
+  File good;
+  CHECK(good.write(rig.looper, rig.song));
+  Made small(1, 2, 480);
+  small.begin();
+  small.name("x");
+  small.add(0, {0xFF, 0x51, 3, 0x06, 0x1A, 0x80});
+  small.end();
+  small.begin();
+  for (int i = 0; i < 40; i++) {
+    small.add(0, {0x90, 40 + i, 90});
+    small.add(100, {0xB0, 64, i});
+    small.add(0, {0x80, 40 + i, 0});
+  }
+  small.end();
+  File f;
+  Rig other;
+  int opened = 0, ours = 0;
+  for (int i = 0; i < 1500; i++) {
+    f.bytes = i % 2 ? small.all : good.bytes;
+    if (random.below(3) == 0) f.bytes.resize(random.below(static_cast<uint32_t>(f.bytes.size()) + 1));
+    for (uint32_t k = random.below(12); k > 0 && !f.bytes.empty(); k--) {
+      f.bytes[random.below(random.below(2) ? 600 : static_cast<uint32_t>(f.bytes.size())) % f.bytes.size()] = static_cast<uint8_t>(random.below(4) ? random.below(256) : 255);
+    }
+    if (f.open()) continue;
+    opened++;
+    MidiReader::Left left;
+    if (f.reader->ours()) {
+      ours++;
+      f.reader->load(other.looper, other, other.now, other.song, left);
+    } else {
+      int8_t to[MidiReader::kParts];
+      for (int8_t &t : to) t = static_cast<int8_t>(random.below(256));
+      f.reader->load(to, random.below(2), kAnyVoices, *f.work, other.looper, other, other.now, other.song, left);
+    }
+    CHECK(band::is_good(other.song));
+    for (int t = 0; t < band::kTracks; t++) {
+      for (int slot = 0; slot < band::kSlots; slot++) {
+        const Pattern &p = other.store->pattern[t][slot];
+        for (int k = 0; k < p.count(); k++) {
+          if (!band::is_good(p.at(k)) || (k && p.at(k).at < p.at(k - 1).at)) CHECK(false);
+        }
+      }
+    }
+  }
+  CHECK(opened > 300);
+  CHECK(ours > 5);
+}
