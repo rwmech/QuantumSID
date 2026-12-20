@@ -8,7 +8,6 @@ Each has a pick. Without an answer the pick gets built.
 
 - One mapping, or several to switch between on the board, such as one for each gig? Pick: one on the board. Others are files on the phone or PC, and loading one takes a few presses. Several on the board need a page to manage them and a name for each.
 - A keyboard that is plugged into an instrument: does the band get it without asking? Pick: no, it plays that instrument until somebody sends it elsewhere on the main board's page.
-- A split usually wants the lower part an octave or two away. Pick: a transpose for each part, `+12` or `-24` behind the instrument. It is one more word in the notation.
 
 Answered by the owner 2026-12-20:
 
@@ -25,6 +24,7 @@ From the decisions log in [CLAUDE.md](../CLAUDE.md), all 2026-12-20:
 - Everything else is mapped n to n, to targets on any instrument or on the band.
 - The notation is `device:channel:control -> instrument:target`, and a setup can be saved as text.
 - The MIDI bridge goes both ways and comes before the USB hub, which is only tried at the end.
+- Each part of a split can have a transpose, `+12` or `-24` behind the instrument, because the lower part usually wants to be an octave or two away. Decided by the coordinator under the 70 % rule, open for the owner to change.
 - A knob that is not mapped on the main board goes through the map of the chosen instrument. This stays.
 
 ## Where a message goes
@@ -64,6 +64,8 @@ quantumband 1
 device akai = 1234:5678 "Example 49"
 device pads = 1234:9abc "Example Pads"
 instrument sid = sid "SID"
+instrument bass = synth "Synth"
+instrument flute = synth "Synth 2"
 instrument drums = drums "Drums"
 instrument piano = midi "Example Piano"
 
