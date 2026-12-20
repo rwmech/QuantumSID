@@ -1258,13 +1258,22 @@
     await test('solo says nothing of a band', null, () => seen('band-part') && !seen('band-more'));
     await test('in a band, before a main board is chosen', () => set(document.querySelector('input[name="band"][value="1"]'), true),
       () => state.settings.band === 1 && seen('band-more') && /works as in Solo/.test($('band-now').textContent) && !seen('band-forget'));
-    await test('main boards nearby', () => $('band-look').click(), () => $('band-found').children.length === 2 && !$('band-look').disabled);
+    await test('main boards nearby', () => $('band-look').click(), () => $('band-found').children.length === 3 && !$('band-look').disabled
+      && /02:00:00:00:99:AB/.test($('band-found').children[1].textContent));
     await test('choose one', async () => {
       $('band-found').querySelector('button').click();
       await answer();
     }, () => /waiting to be let in by Rehearsal room/i.test($('band-now').textContent) || state.band.state === 'in');
     await test('in its band', null, () => state.band.state === 'in' && /In the band of Rehearsal room \(QuantumBand-12AB\)/.test($('band-now').textContent)
       && /192\.168\.4\.3/.test($('band-now').textContent) && /in a band/.test($('wifi-now').textContent) && !seen('fallback'));
+    await test('only the one with that address is chosen', null, () => state.band.id === '0200000012AB'
+      && [...$('band-found').children].map((li) => /chosen/.test(li.textContent)).join() === 'true,false,false');
+    await test('choose it again to start over', async () => {
+      $('band-found').querySelector('button').click();
+      await until(() => $('ask').open && /Start over/.test($('ask').textContent));
+      await answer();
+      await until(() => state.band.state !== 'in');
+    }, () => state.band.state === 'in');
     await test('who plays', null, () => /the main board/.test($('band-plays').textContent));
     await test('what the main board plays is in the list', null, () => {
       received(2, 0x90, 61, 99);

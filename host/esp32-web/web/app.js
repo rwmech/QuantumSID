@@ -2922,19 +2922,25 @@ function showBand() {
   $('band-forget').hidden = !b.network;
   $('band-look').disabled = w.scanning;
   text($('band-look'), w.scanning ? 'Looking' : 'Look for main boards');
-  const key = JSON.stringify([b.found, b.network]);
+  const key = JSON.stringify([b.found, b.id]);
   if (key === foundShown) return;
   foundShown = key;
   $('band-found').replaceChildren(...b.found.map((n) => el('li', {},
-    el('button', { className: 'plain', onclick: () => chooseBand(n.name) }, n.name),
-    el('span', { className: 'quiet' }, n.name === b.network ? 'chosen' : n.signal > -60 ? 'strong' : n.signal > -75 ? 'fair' : 'weak'))));
+    el('button', { className: 'plain', onclick: () => chooseBand(n) }, n.name),
+    el('span', { className: 'quiet' }, n.id.match(/../g).join(':') + ', ' + (n.id === b.id ? 'chosen' : n.signal > -60 ? 'strong' : n.signal > -75 ? 'fair' : 'weak')))));
 }
 
-async function chooseBand(name) {
-  if (name === state.band.network) return;
+// The name is only for people: anybody can open a network with it. The board goes by the address.
+async function chooseBand({ name, id }) {
+  if (id === state.band.id) {
+    if (await ask('Start over with ' + name + '?', { message: 'This board forgets its place in that band and asks to be let in again.', yes: 'Start over' })) {
+      act('/api/band', { do: 'choose', name, id });
+    }
+    return;
+  }
   if (await ask('Join the band of ' + name + '?', { message: 'This board moves to that network, and its own network goes off. Connect this device to ' + name
     + ' too. The main board\u2019s page has a link back to this one. If the main board goes away, the network ' + state.wifi.hotspotName + ' comes back.', yes: 'Join' })) {
-    act('/api/band', { do: 'choose', name });
+    act('/api/band', { do: 'choose', name, id });
   }
 }
 

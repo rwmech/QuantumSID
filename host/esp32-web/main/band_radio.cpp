@@ -33,6 +33,7 @@ namespace {
 
 const char *TAG = "radio";
 constexpr int kQueue = 24;
+constexpr int kKept = 4;  // places in it that frames leave free, for Sent and Wake
 
 QueueHandle_t g_queue = nullptr;
 Outbox *g_out = nullptr;
@@ -52,6 +53,15 @@ void received(const esp_now_recv_info_t *info, const uint8_t *data, int len)
     if (!info || !data || len <= 0 || len > static_cast<int>(band::kMaxFrame)) {
         return;
     }
+    // Everything that uses ESP-NOW nearby comes by here, and only what may be ours gets a place
+    if (static_cast<size_t>(len) < band::kHeaderSize + 2 || data[0] != 'Q' || data[1] != 'B') {
+        return;
+    }
+    g_count.received++;
+    if (uxQueueSpacesAvailable(g_queue) <= kKept) {
+        g_count.dropped++;
+        return;
+    }
     Event e;
     e.kind = Event::Frame;
     e.to_all = memcmp(info->des_addr, kEverybody, 6) == 0;
@@ -61,7 +71,6 @@ void received(const esp_now_recv_info_t *info, const uint8_t *data, int len)
     e.rssi = info->rx_ctrl ? static_cast<int8_t>(info->rx_ctrl->rssi) : 0;
     e.at = esp_timer_get_time();
     memcpy(e.data, data, len);
-    g_count.received++;
     if (xQueueSend(g_queue, &e, 0) != pdTRUE) {
         g_count.dropped++;
     }

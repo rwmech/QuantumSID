@@ -50,6 +50,12 @@ struct Network {
     bool secure;
 };
 
+struct MainBoard {
+    std::string name;
+    std::string id;  // the address of its hotspot, 12 hex digits
+    int8_t rssi;
+};
+
 Lock g_lock;
 std::atomic<uint32_t> g_hotspot_run{0};
 esp_netif_t *g_ap_if = nullptr;
@@ -59,7 +65,7 @@ std::string g_ssid, g_password;          // stored network
 std::string g_new_ssid, g_new_password;  // being tried
 std::string g_problem;
 std::vector<Network> g_networks;
-std::vector<Network> g_main_boards;
+std::vector<MainBoard> g_main_boards;
 bool g_hotspot = false;
 bool g_trying_new = false;
 bool g_wants_join = false;
@@ -223,7 +229,8 @@ void collect_scan()
 {
     uint16_t n = 40;
     std::vector<wifi_ap_record_t> found(n);
-    std::vector<Network> list, mains;
+    std::vector<Network> list;
+    std::vector<MainBoard> mains;
     if (esp_wifi_scan_get_ap_records(&n, found.data()) == ESP_OK) {
         for (int i = 0; i < n && list.size() < kMaxNetworks; i++) {
             const wifi_ap_record_t &r = found[i];
@@ -231,7 +238,9 @@ void collect_scan()
             strlcpy(raw, reinterpret_cast<const char *>(r.ssid), sizeof raw);
             if (band::is_main_hotspot(raw)) {  // not a home network
                 if (r.authmode == WIFI_AUTH_OPEN && mains.size() < kMaxNetworks) {
-                    mains.push_back({raw, r.rssi, false});
+                    char id[13];
+                    snprintf(id, sizeof id, "%02X%02X%02X%02X%02X%02X", r.bssid[0], r.bssid[1], r.bssid[2], r.bssid[3], r.bssid[4], r.bssid[5]);
+                    mains.push_back({raw, id, r.rssi});
                 }
                 continue;
             }
@@ -366,6 +375,8 @@ void join_band()
 {
     wifi_config_t c = {};
     strlcpy(reinterpret_cast<char *>(c.sta.ssid), g_band.ssid, sizeof c.sta.ssid);
+    memcpy(c.sta.bssid, g_band.address, sizeof c.sta.bssid);
+    c.sta.bssid_set = true;
     c.sta.channel = g_band.channel;  // it looks there first
     c.sta.scan_method = WIFI_FAST_SCAN;
     c.sta.threshold.authmode = WIFI_AUTH_OPEN;
@@ -545,8 +556,8 @@ void main_boards_json(Json &j, const char *key)
 {
     Guard g(g_lock);
     j.arr(key);
-    for (const Network &n : g_main_boards) {
-        j.obj().str("name", n.ssid).num("signal", n.rssi).end_obj();
+    for (const MainBoard &m : g_main_boards) {
+        j.obj().str("name", m.name).str("id", m.id).num("signal", m.rssi).end_obj();
     }
     j.end_arr();
 }

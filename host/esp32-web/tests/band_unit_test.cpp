@@ -19,141 +19,12 @@
 #include <string>
 #include <vector>
 
-#include "band_unit.h"
+#include "band_air.h"
 #include "test.h"
 
 namespace {
 
-constexpr uint8_t kMain[6] = {2, 0, 0, 0, 1, 1};
-constexpr uint8_t kUnit[6] = {2, 0, 0, 0, 2, 2};
-constexpr uint8_t kOther[6] = {2, 0, 0, 0, 3, 3};
-constexpr int64_t kMs = 1000;
-
-struct Packet {
-    int64_t at;
-    bool to_unit, to_all;
-    std::string data;
-};
-
-struct Report {
-    int64_t at;
-    bool to_unit, arrived;
-};
-
-// What is in the air between the two
-struct Air {
-    std::mt19937 random{1};
-    int loss = 0, repeat = 0, delay_ms = 1;  // percent, percent, at most
-    std::vector<Packet> packets;
-    std::vector<Report> reports;
-    int64_t unit_order = 0, main_order = 0;
-    int64_t unit_last = 0, main_last = 0;
-    int64_t now = kMs;
-
-    bool maybe(int percent) { return static_cast<int>(random() % 100) < percent; }
-    void put(bool to_unit, bool to_all, const uint8_t *frame, size_t len)
-    {
-        const std::string data(reinterpret_cast<const char *>(frame), len);
-        // Late, but never past the one before: band_radio has one in the air at a time
-        int64_t &last = to_unit ? main_last : unit_last;
-        const int64_t at = std::max(last + 1, now + 500 + static_cast<int64_t>(random() % (delay_ms * kMs)));
-        last = at + (repeat ? 701 : 0);
-        const bool arrives = !maybe(loss);
-        if (arrives) {
-            packets.push_back({at, to_unit, to_all, data});
-            if (maybe(repeat)) {
-                packets.push_back({at + 700, to_unit, to_all, data});
-            }
-        }
-        if (!to_all) {
-            // The confirmation can get lost too. Then it arrived and the sender thinks it did not
-            int64_t &order = to_unit ? main_order : unit_order;
-            order = std::max(order + 1, at + 100);
-            reports.push_back({order, to_unit, arrives && !maybe(loss / 2)});
-        }
-    }
-};
-
-struct Unit : BandUnit::Host {
-    explicit Unit(Air &a) : air(a), me(*this) {}
-    Air &air;
-    BandUnit me;
-
-    std::vector<int> value = std::vector<int>(90, 0);
-    bool down[128] = {};
-    uint32_t address = 0;
-    int rests = 0, gones = 0, lefts = 0, begun = 0;
-    band::Keyboard plugged = {};
-    band::TuneState state = {};
-    std::vector<band::Tune> orders;
-
-    bool send(const uint8_t to[6], const uint8_t *frame, size_t len) override
-    {
-        CHECK(memcmp(to, kMain, 6) == 0);
-        air.put(false, false, frame, len);
-        return true;
-    }
-    uint64_t clock() override { return 777; }
-    void describe(band::Hello &h) override
-    {
-        memcpy(h.id, kUnit, 6);
-        h.kind = band::UNIT_SID;
-        h.ip = address;
-        h.channels = 3;
-        strcpy(h.name, "A unit");
-    }
-    void keyboard(const band::Keyboard &k) override { plugged = k; }
-    void left() override { lefts++; }
-    int rows() override { return static_cast<int>(value.size()); }
-    void row(int i, band::SettingRow &r) override
-    {
-        r = {};
-        r.number = static_cast<uint16_t>(100 + 3 * i);
-        r.kind = i == 5 ? band::SETTING_PRESS : band::SETTING_VALUE;
-        r.low = -10;
-        r.high = 300;
-        r.value = i == 5 ? 0 : static_cast<uint16_t>(value[i]);
-        snprintf(r.name, sizeof r.name, "Setting %d of it", i % 1000);
-    }
-    void values(uint16_t *out) override
-    {
-        for (size_t i = 0; i < value.size(); i++) {
-            out[i] = i == 5 ? BandUnit::kNoValue : static_cast<uint16_t>(value[i]);
-        }
-    }
-    void set(uint16_t number, uint16_t v) override
-    {
-        if (number >= 100 && (number - 100) % 3 == 0 && (number - 100) / 3 < rows() && v <= 310) {
-            value[(number - 100) / 3] = v;
-        }
-    }
-    void tune(const band::Tune &t) override { orders.push_back(t); }
-    void tune_state(band::TuneState &t) override { t = state; }
-    void played(uint16_t &notes, uint8_t &who) override
-    {
-        notes = static_cast<uint16_t>(begun);
-        who = band::PLAYED_PAGE;
-    }
-    void midi(const uint8_t m[3], uint16_t) override
-    {
-        const bool on = (m[0] & 0xf0) == 0x90 && m[2];
-        if (on || (m[0] & 0xe0) == 0x80) {
-            down[m[1]] = on;
-            begun += on;
-        }
-    }
-    void rest() override
-    {
-        rests++;
-        std::fill_n(down, 128, false);
-    }
-    void gone() override
-    {
-        gones++;
-        std::fill_n(down, 128, false);
-    }
-    int held() const { return static_cast<int>(std::count(down, down + 128, true)); }
-};
+using namespace air;
 
 // Only as much of a main board as a unit needs to see
 struct Main {
@@ -161,14 +32,16 @@ struct Main {
     Air &air;
     uint32_t band = 0x12345678, run = 1;
     bool on = true, allows = true, knows = false;
+    bool deaf = false;  // says HERE and nothing else
     int place = 3;
-    int64_t here_at = 0, ping_at = 0, ask_at = 0;
+    int64_t here_at = 0, ping_at = 0, ask_at = 0, heard_at = 0;
     band::Numbers to_all{60000}, to_unit{65000};
     band::Arrivals from_unit;
     band::KeySender keys;
     std::deque<uint8_t> flights;
     band::Hello hello = {};
     int hellos = 0;
+    std::vector<int64_t> hello_times;
     std::map<int, std::string> names;
     std::map<int, int> values;  // by number
     int total = -1, have = 0;
@@ -204,16 +77,21 @@ struct Main {
         const size_t n = band::encode_frame(type, band, to_all.next(), content(), len, buffer);
         air.put(true, true, buffer, n);
     }
-    void restart()
+    void forget()
     {
-        run++;
         knows = false;
+        tune = {};
         total = -1;
         have = 0;
         values.clear();
         names.clear();
         keys = band::KeySender();
         flights.clear();
+    }
+    void restart()
+    {
+        run++;
+        forget();
         to_unit = band::Numbers(static_cast<uint16_t>(air.random()));
         to_all = band::Numbers(static_cast<uint16_t>(air.random()));
         from_unit.restart();
@@ -243,8 +121,13 @@ struct Main {
         if (f.type == band::MSG_HELLO) {
             CHECK(band::decode(f.content, f.len, hello));
             hellos++;
+            hello_times.push_back(air.now);
+            heard_at = air.now;
             from_unit.restart();
             from_unit.take(f.seq);
+            if (deaf) {
+                return;
+            }
             knows = allows;
             welcome();
             return;
@@ -252,6 +135,7 @@ struct Main {
         if (!from_unit.take(f.seq)) {
             return;
         }
+        heard_at = air.now;
         if (!knows) {
             say(band::MSG_BYE, band::Bye{band::BYE_UNKNOWN});
             return;
@@ -302,7 +186,10 @@ struct Main {
             here_at = air.now;
             say_all(band::MSG_HERE, here());
         }
-        if (!knows) {
+        if (knows && air.now - heard_at > band::kUnitGoneMs * kMs) {
+            forget();  // and says nothing to it any more
+        }
+        if (!knows || deaf) {
             return;
         }
         if (flights.size() < 4 && keys.due(air.now)) {
@@ -334,6 +221,7 @@ struct Stage {
         BandUnit::Home h = {};
         h.magic = BandUnit::Home::kMagic;
         strcpy(h.ssid, "QuantumBand-12AB");
+        memcpy(h.main, kMain, 6);
         return h;
     }
     void start() { unit.me.start(chosen(), 1234, air.now); }
@@ -400,8 +288,13 @@ TEST(band_unit_finds_its_main_board)
     CHECK(s->state() == BandUnit::State::Looking);
     s->main.on = true;
     s->main.allows = false;
-    s->run(3500);
-    CHECK(s->state() == BandUnit::State::Waiting);
+    s->run(400);
+    for (int i = 0; i < 62; i++) {
+        s->run(50);
+        CHECK(s->state() == BandUnit::State::Waiting);
+    }
+    CHECK_EQ(s->unit.lefts, 0);  // it was never in, not even for a moment
+    CHECK(s->unit.me.take_changed());  // it knows the band by now
     CHECK(s->main.hellos >= 3 && s->main.hellos <= 5);  // once a second until somebody lets it in
     CHECK_EQ(s->main.hello.place, 0);
     s->main.allows = true;
@@ -438,6 +331,26 @@ TEST(band_unit_says_hello_again_with_its_address)
     CHECK_EQ(s->main.hellos, hellos + 1);
     CHECK_EQ(s->main.hello.ip, 0x0304a8c0);
     CHECK(s->in() && s->unit.held() == 1 && s->unit.lefts == 0);
+    // It gets lost: again until it has arrived, or the main board would never have a link to us
+    s->air.loss = 100;
+    s->unit.address = 0x0404a8c0;
+    s->unit.me.introduce();
+    s->run(200);
+    s->air.loss = 0;
+    s->run(1100);
+    CHECK_EQ(s->main.hello.ip, 0x0404a8c0);
+    const int then = s->main.hellos;
+    s->run(3000);
+    CHECK_EQ(s->main.hellos, then);
+    // Another address while the one before is still on its way
+    s->air.delay_ms = 20;
+    s->unit.address = 5;
+    s->unit.me.introduce();
+    s->run(1);
+    s->unit.address = 6;
+    s->unit.me.introduce();
+    s->run(1500);
+    CHECK_EQ(s->main.hello.ip, 6);
 }
 
 TEST(band_unit_listens_to_its_own_main_board_only)
@@ -468,6 +381,108 @@ TEST(band_unit_listens_to_its_own_main_board_only)
     // A copy of our main board's hotspot name does not take the unit over
     hears(kOther, true, band::MSG_HERE, 9, band::encode(s->main.here(), content));
     CHECK(s->in() && s->unit.me.home().band == s->main.band);
+    // Not at the first start either, when nothing of it is known but what somebody has picked
+    const auto t = std::make_unique<Stage>();
+    t->start();
+    const size_t n = band::encode_frame(band::MSG_HERE, 9, 1, content, band::encode(t->main.here(), content), frame);
+    t->unit.me.received(kOther, true, frame, n, t->air.now, t->air.now);
+    CHECK(t->state() == BandUnit::State::Looking && t->unit.me.home().band == 0);
+    t->run(1500);
+    CHECK(t->in() && memcmp(t->unit.me.home().main, kMain, 6) == 0);
+}
+
+TEST(band_unit_seldom_writes_to_flash)
+{
+    const auto s = std::make_unique<Stage>();
+    s->start();
+    s->run(1500);
+    CHECK(s->unit.me.take_changed());
+    int stores = 0;
+    const auto hears = [&](uint16_t seq, uint8_t channel) {
+        uint8_t frame[band::kMaxFrame], content[band::kMaxContent];
+        band::Here h = s->main.here();
+        h.channel = channel;
+        const size_t n = band::encode_frame(band::MSG_HERE, s->main.band, seq, content, band::encode(h, content), frame);
+        s->unit.me.received(kMain, true, frame, n, s->air.now, s->air.now);
+        s->air.now += kMs;
+        s->unit.me.tick(s->air.now);
+        stores += s->unit.me.take_changed();
+    };
+    // The same frame again and again, but for the channel
+    const uint16_t old = static_cast<uint16_t>(s->main.to_all.next());
+    for (int i = 0; i < 100; i++) {
+        hears(old, static_cast<uint8_t>(1 + i % 13));
+    }
+    CHECK_EQ(stores, 0);
+    CHECK_EQ(s->unit.me.home().channel, 1);  // what was here before says nothing new
+    // And with numbers of their own: in use at once, in flash once a minute
+    for (int i = 1; i <= 1000; i++) {
+        hears(static_cast<uint16_t>(old + i), static_cast<uint8_t>(1 + i % 13));
+        CHECK_EQ(s->unit.me.home().channel, 1 + i % 13);
+    }
+    CHECK_EQ(stores, 0);
+    s->main.on = false;
+    s->run(56000);
+    CHECK(!s->unit.me.take_changed());
+    s->run(4000);
+    CHECK(s->unit.me.take_changed());
+    s->run(70000);
+    CHECK(!s->unit.me.take_changed());  // it has not changed since
+    // Another band at the same address is kept at once, without the place in the one before
+    s->main.band++;
+    s->main.allows = false;
+    s->main.on = true;
+    s->main.restart();
+    s->run(300);
+    CHECK(s->unit.me.take_changed() && s->unit.me.home().place == 0);
+}
+
+TEST(band_unit_starts_a_tune_at_its_time)
+{
+    const auto s = std::make_unique<Stage>();
+    s->start();
+    s->run(1500);
+    const auto says = [&](uint8_t action, uint64_t clock) {
+        band::Tune t = {};
+        t.action = action;
+        t.song = 2;
+        t.id = 9;
+        t.clock = clock;
+        s->main.say(band::MSG_TUNE, t);
+        s->run(100);
+    };
+    const auto &orders = s->unit.orders;
+    s->unit.time = 1000000;
+    says(band::TUNE_PLAY, 2000000);
+    CHECK(orders.empty());
+    CHECK(s->main.tune.phase == band::TUNE_WAITING && s->main.tune.id == 9 && s->main.tune.song == 2);
+    s->unit.time = 1999999;
+    s->run(50);
+    CHECK(orders.empty());
+    s->unit.time = 2000000;
+    s->run(2);
+    CHECK(orders.size() == 1 && orders[0].action == band::TUNE_PLAY && orders[0].id == 9 && orders[0].song == 2);
+    s->run(100);
+    CHECK(orders.size() == 1 && s->main.tune.phase == band::TUNE_NONE);
+    says(band::TUNE_PLAY, 1500000);  // too late is now
+    CHECK_EQ(orders.size(), 2);
+    says(band::TUNE_PLAY, 3000000);
+    says(band::TUNE_STOP, 0);  // in place of that one
+    s->unit.time = 4000000;
+    s->run(50);
+    CHECK(orders.size() == 3 && orders[2].action == band::TUNE_STOP);
+    // Out of the band nothing starts by itself any more
+    says(band::TUNE_PLAY, 5000000);
+    s->main.on = false;
+    s->run(11000);
+    s->main.on = true;
+    s->unit.time = 6000000;
+    s->run(2000);
+    CHECK(s->in() && orders.size() == 3);
+    // Without the shared clock it is now
+    s->unit.time = 0;
+    says(band::TUNE_PLAY, 7000000);
+    CHECK_EQ(orders.size(), 4);
 }
 
 TEST(band_unit_is_played_over_a_bad_radio)
@@ -544,7 +559,7 @@ TEST(band_unit_says_hello_to_a_main_board_that_does_not_know_it)
     const int hellos = s->main.hellos;
     s->main.knows = false;  // it lost track, for example while the unit was far away
     s->unit.state.song++;   // makes the unit say something
-    s->run(400);
+    s->run(60);             // at once
     CHECK(s->main.hellos == hellos + 1 && s->in());
     // Taken out by somebody: it can be let in again
     s->main.allows = s->main.knows = false;
@@ -562,6 +577,65 @@ TEST(band_unit_says_hello_to_a_main_board_that_does_not_know_it)
         s->run(1);
     }
     CHECK(s->main.hellos - before <= 3);
+}
+
+TEST(band_unit_comes_back_after_a_gap)
+{
+    // Out of reach for so long that the main board has dropped it, but not so long that the
+    // unit has noticed. Nothing says so: the main board is silent and still says HERE to all.
+    for (const int gap : {1000, 4000, 5500, 7000, 9500, 12000}) {
+        const auto s = std::make_unique<Stage>();
+        s->start();
+        s->unit.state.phase = band::TUNE_PAUSED;
+        s->unit.state.id = 7;
+        s->run(2500);
+        const int hellos = s->main.hellos;
+        CHECK(s->in() && s->main.knows && s->agree());
+        s->air.loss = 100;
+        s->run(gap);
+        CHECK_EQ(s->main.knows, gap < 5000);
+        s->air.loss = 0;
+        s->run(1600);
+        CHECK(s->in() && s->main.knows && s->main.hellos <= hellos + 2);
+        s->run(500);
+        CHECK(s->agree() && s->main.tune.id == 7);  // the main board had forgotten these too
+        s->key(60, true);
+        s->run(50);
+        CHECK_EQ(s->unit.held(), 1);
+        const int then = s->main.hellos;
+        s->run(5000);
+        CHECK_EQ(s->main.hellos, then);
+    }
+}
+
+TEST(band_unit_asks_less_and_less)
+{
+    // A main board that says HERE and nothing else, whatever it is told
+    const auto s = std::make_unique<Stage>();
+    s->start();
+    s->run(2500);
+    CHECK(s->in());
+    s->main.deaf = true;
+    s->main.hello_times.clear();
+    const int64_t from = s->air.now;
+    s->run(60000);
+    const std::vector<int64_t> &t = s->main.hello_times;
+    CHECK(t.size() >= 6 && t.size() <= 9);
+    CHECK(t[0] - from >= 2700 * kMs && t[0] - from <= 3500 * kMs);
+    for (size_t i = 1; i < t.size(); i++) {
+        const int64_t gap = t[i] - t[i - 1];
+        CHECK(gap >= 1000 * kMs && gap <= 10500 * kMs);
+        CHECK(i == 1 || gap + 500 * kMs >= t[i - 1] - t[i - 2]);
+    }
+    CHECK(t.back() - t[t.size() - 2] >= 9500 * kMs);
+    // It speaks again, so the next silence starts from the beginning
+    s->main.deaf = false;
+    s->run(11000);
+    CHECK(s->in() && s->main.pongs > 0);
+    s->main.deaf = true;
+    s->main.hello_times.clear();
+    s->run(6000);
+    CHECK_EQ(s->main.hello_times.size(), 2);
 }
 
 TEST(band_unit_tells_its_settings_and_every_change)
@@ -623,6 +697,18 @@ TEST(band_unit_tells_about_its_tune)
     s->unit.state.voices = 5;
     s->run(100);
     CHECK_EQ(s->main.tune.voices, 5);
+    // Nothing runs, so only what got lost makes it say that again
+    s->unit.state.phase = band::TUNE_PAUSED;
+    s->run(100);
+    s->air.loss = 100;
+    s->unit.state.voices = 3;
+    s->run(100);
+    CHECK_EQ(s->main.tune.voices, 5);
+    s->air.loss = 0;
+    s->run(100);
+    CHECK_EQ(s->main.tune.voices, 3);
+    s->unit.state.phase = band::TUNE_PLAYING;
+    s->run(100);
     const int before = s->main.tunes;
     for (int i = 0; i < 10; i++) {
         s->unit.state.position_ms += 1000;
@@ -701,6 +787,9 @@ TEST(band_unit_checks_what_was_stored)
     CHECK(!BandUnit::good(h));
     h = Stage::chosen();
     memset(h.name, 'x', sizeof h.name);
+    CHECK(!BandUnit::good(h));
+    h = Stage::chosen();
+    memset(h.main, 0, 6);
     CHECK(!BandUnit::good(h));
     h = Stage::chosen();
     h.magic = 0;

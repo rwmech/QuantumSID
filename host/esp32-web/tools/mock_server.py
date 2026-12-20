@@ -293,7 +293,7 @@ class Board:
                          dict(name="Upstairs <b>guest</b>", signal=-67, secure=False),
                          dict(name="Neighbour 2.4", signal=-81, secure=True)]
         self.scanned = not args.first_start
-        self.band = dict(state="off", network="", name="", place=0, removed=False,
+        self.band = dict(state="off", network="", id="", name="", place=0, removed=False,
                          plays=dict(keyboard=False, page=False, band=False), found=[])
         self.home = dict(self.wifi)
         self.notes = {}
@@ -1008,10 +1008,10 @@ class Handler(BaseHTTPRequestHandler):
         if body["do"] == "look":
             board.wifi["scanning"] = True
         elif body["do"] == "forget":
-            board.band.update(state="off", network="", name="", place=0)
+            board.band.update(state="off", network="", id="", name="", place=0)
             board.wifi.update(board.home, resting=False)
-        elif body["do"] == "choose" and re.fullmatch("QuantumBand-[0-9A-F]{4}", str(body.get("name"))):
-            board.band.update(state="looking", network=body["name"])
+        elif body["do"] == "choose" and re.fullmatch("QuantumBand-[0-9A-F]{4}", str(body.get("name"))) and re.fullmatch("[0-9A-F]{12}", str(body.get("id"))):
+            board.band.update(state="looking", network=body["name"], id=body["id"], place=0)
             board.wifi.update(hotspot=True, joined=False, address="", signal=0, resting=True)
         else:
             return "That request makes no sense"
@@ -1020,7 +1020,9 @@ class Handler(BaseHTTPRequestHandler):
             with board.lock:
                 if body["do"] == "look":
                     board.wifi["scanning"] = False
-                    board.band["found"] = [dict(name="QuantumBand-12AB", signal=-48), dict(name="QuantumBand-90EF", signal=-80)]
+                    board.band["found"] = [dict(name="QuantumBand-12AB", id="0200000012AB", signal=-48),
+                                           dict(name="QuantumBand-12AB", id="0200000099AB", signal=-60),
+                                           dict(name="QuantumBand-90EF", id="0200000090EF", signal=-80)]
                 elif board.band["state"] != "off" and step == 1:
                     board.band.update(state="waiting", name="Rehearsal room")
                 elif board.band["state"] != "off":

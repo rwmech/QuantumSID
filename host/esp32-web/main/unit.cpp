@@ -37,7 +37,6 @@
 #include "settings.h"
 #include "sound.h"
 #include "status_light.h"
-#include "usb_midi.h"
 #include "web.h"
 #include "wifi.h"
 
@@ -140,13 +139,7 @@ struct : BandUnit::Host {
     {
         ESP_LOGI(TAG, "the keyboard of the main board %s", k.plugged ? "plays here" : "is gone");
     }
-    void left() override
-    {
-        // The volume goes back to normal too, unless a keyboard here may have set it
-        if (usb_midi::info().state != usb_midi::State::Ready) {
-            midi::release(midi::kBand);
-        }
-    }
+    void left() override { midi::release(midi::kBand); }
     int rows() override { return 0; }
     void row(int, band::SettingRow &out) override { out = {}; }
     void values(uint16_t *) override {}
@@ -207,6 +200,7 @@ void leave()
         band_radio::next(e, 10);  // what still comes is for nobody
     }
     band_radio::stop();
+    midi::shared(false);
 }
 
 // What the other tasks look at, and what is to be kept
@@ -217,11 +211,14 @@ void show(uint32_t choice)
     bool news;
     {
         Guard g(g_lock);
-        news = kept || state != g_shown.state || g_unit.removed() != g_shown.removed;
+        news = state != g_shown.state || g_unit.removed() != g_shown.removed;
         g_shown = {state, g_unit.removed(), g_unit.holding(), g_unit.heard()};
         // Somebody may have chosen another one just now
-        if (kept && choice == g_choice) {
+        if (choice == g_choice && g_unit.on() && memcmp(&g_home, &g_unit.home(), sizeof g_home) != 0) {
             g_home = g_unit.home();
+            news = true;
+        }
+        if (kept && choice == g_choice) {
             g_save = true;
         }
     }
@@ -251,6 +248,7 @@ void task(void *)
             }
             choice = now_choice;
             if (wanted && band_radio::start(band_radio::Role::Unit)) {
+                midi::shared(true);
                 g_unit.start(home, esp_random(), esp_timer_get_time());
                 ip = now_ip;
             }
@@ -289,12 +287,26 @@ wifi::Band plan()
     wifi::Band b = {};
     if (g_wanted) {
         memcpy(b.ssid, g_home.ssid, sizeof b.ssid);
+        memcpy(b.address, g_home.main, sizeof b.address);
         b.channel = g_home.channel;
         b.busy = g_shown.holding;
         b.choice = g_choice;
         b.heard = g_shown.heard;
     }
     return b;
+}
+
+// 12 hex digits, as main_boards_json() writes them
+bool address_from(const char *text, uint8_t out[6])
+{
+    unsigned v[6];
+    int end = 0;
+    if (strlen(text) != 12 || strspn(text, "0123456789ABCDEF") != 12 ||
+        sscanf(text, "%2X%2X%2X%2X%2X%2X%n", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &end) != 6 || end != 12) {
+        return false;
+    }
+    std::copy(v, v + 6, out);
+    return true;
 }
 
 bool takes_files() { return web::use().answering; }
@@ -350,6 +362,7 @@ const char *action(const cJSON *body)
 {
     const cJSON *what = cJSON_GetObjectItemCaseSensitive(body, "do");
     const cJSON *name = cJSON_GetObjectItemCaseSensitive(body, "name");
+    const cJSON *id = cJSON_GetObjectItemCaseSensitive(body, "id");
     if (cJSON_IsString(what) && strcmp(what->valuestring, "look") == 0) {
         wifi::scan();
         return nullptr;
@@ -360,11 +373,14 @@ const char *action(const cJSON *body)
         return nullptr;
     }
     if (!cJSON_IsString(what) || strcmp(what->valuestring, "choose") != 0 || !cJSON_IsString(name) ||
-        !band::is_main_hotspot(name->valuestring)) {
+        !cJSON_IsString(id)) {
         return "That request makes no sense";
     }
     h.magic = BandUnit::Home::kMagic;
     strlcpy(h.ssid, name->valuestring, sizeof h.ssid);
+    if (!address_from(id->valuestring, h.main) || !BandUnit::good(h)) {
+        return "That request makes no sense";
+    }
     choose(h);
     return nullptr;
 }
@@ -391,7 +407,12 @@ void to_json(Json &j, const char *key)
         wanted = g_wanted;
     }
     j.obj(key).str("state", kNames[static_cast<int>(wanted ? shown.state : State::Off)]);
-    j.str("network", home.ssid).str("name", clean_utf8(home.name, sizeof home.name)).num("place", home.place);
+    char id[13] = "";
+    if (ready(home)) {
+        const uint8_t *a = home.main;
+        snprintf(id, sizeof id, "%02X%02X%02X%02X%02X%02X", a[0], a[1], a[2], a[3], a[4], a[5]);
+    }
+    j.str("network", home.ssid).str("id", id).str("name", clean_utf8(home.name, sizeof home.name)).num("place", home.place);
     j.flag("removed", wanted && shown.removed);
     j.obj("plays").flag("keyboard", lately(p.keyboard)).flag("page", lately(p.page));
     j.flag("band", lately(p.band) || shown.holding).end_obj();

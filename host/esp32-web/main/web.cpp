@@ -76,7 +76,7 @@ const char *kCsp =
     "default-src 'self'; connect-src 'self' ws:; img-src 'self' data:; "
     "style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const char *kNonsense = "That request makes no sense";
-const char *kBusy = "The player is still busy with the last ones. Try again in a moment";
+[[maybe_unused]] const char *kBusy = "The player is still busy with the last ones. Try again in a moment";
 
 struct FreeDeleter {
     void operator()(void *p) const { heap_caps_free(p); }

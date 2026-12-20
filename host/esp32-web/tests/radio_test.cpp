@@ -36,6 +36,17 @@ void comes_in(const uint8_t from[6], const uint8_t to[6], const uint8_t *data, i
     fake_now.receive(&info, data, len);
 }
 
+// A frame of the band that brings len bytes
+std::string frame(size_t len, uint8_t first = 7)
+{
+    uint8_t content[band::kMaxContent] = {first}, out[band::kMaxFrame];
+    return std::string(reinterpret_cast<char *>(out), band::encode_frame(9, 1, 1, content, len, out));
+}
+void comes_in(const uint8_t from[6], const uint8_t to[6], const std::string &f)
+{
+    comes_in(from, to, reinterpret_cast<const uint8_t *>(f.data()), static_cast<int>(f.size()));
+}
+
 }  // namespace
 
 TEST(radio_sends_one_at_a_time_and_in_order)
@@ -179,28 +190,72 @@ TEST(radio_takes_what_comes_in)
     using namespace band_radio;
     stop();
     CHECK(start(Role::Main));
-    static uint8_t data[400] = {7, 8, 9};
     fake_tsf[WIFI_IF_AP] = 1234;
     fake_tsf[WIFI_IF_STA] = 99;
     CHECK_EQ(clock(), 1234);
     Event e;
     const uint32_t before = figures().received;
-    comes_in(kA, kB, data, 3);
-    comes_in(kA, kEverybody, data, 250);
-    comes_in(kA, kB, data, 251);
-    comes_in(kA, kB, data, 0);
+    comes_in(kA, kB, frame(0));
+    comes_in(kA, kEverybody, frame(band::kMaxContent));
+    comes_in(kA, kB, frame(band::kMaxContent) + "x");
     CHECK_EQ(figures().received - before, 2);
-    CHECK(next(e, 10) && e.kind == Event::Frame && !e.to_all && e.len == 3 && e.data[2] == 9 && e.rssi == -40);
+    CHECK(next(e, 10) && e.kind == Event::Frame && !e.to_all && e.len == 12 && e.data[3] == 9 && e.rssi == -40);
     CHECK(memcmp(e.peer, kA, 6) == 0);
     CHECK(next(e, 10) && e.to_all && e.len == 250);
     CHECK(!next(e, 10));
     const uint32_t dropped = figures().dropped;
     for (int i = 0; i < 100; i++) {
-        comes_in(kA, kB, data, 3);
+        comes_in(kA, kB, frame(3));
     }
     CHECK(figures().dropped - dropped >= 50);  // counted, and nobody waited
     stop();
     CHECK_EQ(clock(), 0);
+}
+
+TEST(radio_leaves_what_others_say)
+{
+    using namespace band_radio;
+    stop();
+    CHECK(start(Role::Unit));
+    Event e;
+    const Figures before = figures();
+    std::string q = frame(3), b = q;
+    q[0] = 'q';
+    b[1] = 'b';
+    for (const std::string &other : {std::string(), std::string("Q"), std::string("QB"), std::string(200, 'x'),
+                                     frame(0).substr(0, 11), q, b}) {
+        for (int i = 0; i < 30; i++) {
+            comes_in(kA, kEverybody, other);
+        }
+    }
+    CHECK(!next(e, 0));
+    CHECK(figures().received == before.received && figures().dropped == before.dropped);
+    comes_in(kA, kB, frame(3));  // and they have not taken the room of this one
+    CHECK(next(e, 0) && e.kind == Event::Frame);
+    stop();
+}
+
+TEST(radio_hears_how_it_went_in_a_flood)
+{
+    using namespace band_radio;
+    stop();
+    CHECK(start(Role::Unit));
+    Event e;
+    const uint8_t x[3] = {1, 2, 3};
+    const uint32_t silent = figures().silent;
+    CHECK(send(kA, x, 3));
+    CHECK(!next(e, 1));
+    for (int i = 0; i < 100; i++) {
+        comes_in(kB, kA, frame(3));
+    }
+    fake_now.told(kA, ESP_NOW_SEND_SUCCESS);
+    int frames = 0;
+    while (next(e, 0) && e.kind == Event::Frame) {
+        frames++;
+    }
+    CHECK(e.kind == Event::Sent && e.arrived && frames >= 16);
+    CHECK_EQ(figures().silent, silent);
+    stop();
 }
 
 TEST(radio_wakes_its_owner)
@@ -223,19 +278,19 @@ TEST(radio_wakes_its_owner)
         wake();
     }
     const uint32_t dropped = figures().dropped;
-    const uint8_t x = 5;
-    for (int i = 0; i < 20; i++) {
-        comes_in(kA, kB, &x, 1);
+    for (int i = 0; i < 18; i++) {
+        comes_in(kA, kB, frame(3));
     }
     CHECK_EQ(figures().dropped, dropped);
     CHECK_EQ(waits(), 0);
-    for (int i = 0; i < 20; i++) {
+    for (int i = 0; i < 18; i++) {
         CHECK(next(e, 10) && e.kind == Event::Frame);
     }
     CHECK(waits() >= 10000);
     // Full: that one is left out, and the next one counts again
     for (int i = 0; i < 100; i++) {
-        comes_in(kA, kB, &x, 1);
+        comes_in(kA, kB, frame(3));
+        fake_now.told(kA, ESP_NOW_SEND_SUCCESS);
     }
     wake();
     while (next(e, 0)) {

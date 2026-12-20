@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <memory>
 #include <new>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -120,6 +121,7 @@ void fresh()
     for (int &v : g_setting) {
         v = 0;
     }
+    midi::shared(false);
     midi::start();
     key(0x80, 0, 0);  // the channel of the test before may have been another one
     midi::release(midi::kKeyboard);  // forgets where its controls were
@@ -291,6 +293,7 @@ TEST(closing_one_page_leaves_the_other)
 TEST(the_main_board_plays_beside_everybody)
 {
     fresh();
+    midi::shared(true);
     key(0x90, 60, 100);
     key(0x90, 60, 90, midi::kBand);
     key(0x90, 64, 90, midi::kBand);
@@ -305,7 +308,7 @@ TEST(the_main_board_plays_beside_everybody)
     // The radio is quiet: what came from there ends, pedal and all, and nothing else does
     g_sent.clear();
     midi::band_quiet();
-    CHECK(g_sent == (List{{0x80, 64, 0}, {0xb0, 64, 0}}));
+    CHECK(g_sent == (List{{0x80, 64, 0}}));
     g_sent.clear();
     key(0x80, 64, 0, midi::kBand);  // its end comes late
     CHECK(g_sent.empty());
@@ -317,8 +320,10 @@ TEST(the_main_board_plays_beside_everybody)
     g_sent.clear();
     key(0x90, 60, 90, midi::kBand);
     key(0x80, 60, 0, midi::kBand);
+    key(0x90, 62, 90, midi::kBand);
     key(0xb0, 1, 127, midi::kBand);
-    CHECK(g_sent == (List{{0x90, 72, 90}, {0x80, 72, 0}, {0xb0, 1, 127}}));
+    CHECK(g_sent == (List{{0x90, 72, 90}, {0x80, 72, 0}, {0x90, 74, 90}, {0xb0, 1, 127}}));
+    key(0x80, 62, 0, midi::kBand);
     // quiet() waits for its keys too
     fake_time += 5000000;
     CHECK(midi::quiet());
@@ -326,6 +331,313 @@ TEST(the_main_board_plays_beside_everybody)
     fake_time += 5000000;
     CHECK(!midi::quiet());
     key(0x80, 60, 0, midi::kBand);
+}
+
+TEST(a_pedal_holds_the_keys_of_its_own_keyboard)
+{
+    for (const int me : {midi::kKeyboard, midi::kBand}) {
+        const int other = me == midi::kBand ? midi::kKeyboard : midi::kBand;
+        fresh();
+        midi::shared(true);
+        key(0xb0, 64, 127, me);
+        key(0x90, 60, 100, me);
+        key(0x90, 64, 100, me);
+        key(0x90, 62, 100, other);
+        key(0x90, 64, 100, other);
+        g_sent.clear();
+        key(0x80, 60, 0, me);
+        key(0x80, 64, 0, me);
+        CHECK(g_sent.empty());
+        key(0x80, 62, 0, other);
+        key(0x80, 64, 0, other);
+        CHECK(g_sent == (List{{0x80, 62, 0}}));  // 64 still rings for the one with the pedal
+        g_sent.clear();
+        key(0x90, 60, 80, me);  // once more while it rings
+        key(0x80, 60, 0, me);
+        CHECK(g_sent == (List{{0x90, 60, 80}}));
+        g_sent.clear();
+        key(0xb0, 64, 0, other);
+        CHECK(g_sent.empty());
+        key(0xb0, 64, 0, me);
+        CHECK(g_sent == (List{{0x80, 64, 0}, {0x80, 60, 0}}));  // the newest note goes last
+        // Notes off is for the own ones too
+        key(0xb0, 64, 127, me);
+        key(0x90, 60, 100, me);
+        key(0x80, 60, 0, me);
+        key(0x90, 61, 100, me);
+        key(0x90, 62, 100, other);
+        g_sent.clear();
+        key(0xb0, 123, 0, me);
+        CHECK(g_sent == (List{{0x80, 61, 0}, {0x80, 60, 0}}));
+        // With one keyboard the module does it, as ever
+        midi::shared(false);
+        g_sent.clear();
+        key(0xb0, 64, 127);
+        CHECK(g_sent == (List{{0xb0, 64, 127}}));
+    }
+}
+
+TEST(letting_go_touches_only_the_own_side)
+{
+    for (const int me : {midi::kKeyboard, midi::kBand}) {
+        const int other = me == midi::kBand ? midi::kKeyboard : midi::kBand;
+        const auto rest = [&](int who) { who == midi::kBand ? midi::band_quiet() : midi::stalled(); };
+        fresh();
+        midi::shared(true);
+        key(0xb0, 64, 127, me);
+        key(0x90, 60, 100, me);
+        key(0x80, 60, 0, me);  // it rings
+        key(0x90, 67, 100, other);
+        key(0xb0, 1, 30, other);
+        key(0xe0, 0, 96, other);
+        key(0xb0, 1, 100, me);  // the newest
+        g_sent.clear();
+        rest(other);
+        CHECK(g_sent == (List{{0x80, 67, 0}, {0xe0, 0, 64}}));
+        key(0xb0, 64, 0, me);
+        CHECK(g_sent.back() == (Sent{0x80, 60, 0}));
+        // What I moved last goes to where the other one has it, and that is his from then on
+        key(0xb0, 1, 30, other);
+        key(0xb0, 1, 100, me);
+        g_sent.clear();
+        rest(me);
+        CHECK(g_sent == (List{{0xb0, 1, 30}}));
+        g_sent.clear();
+        rest(me);
+        CHECK(g_sent.empty());
+        rest(other);
+        CHECK(g_sent == (List{{0xb0, 1, 0}}));
+        // A knob of one is not taken for the one of the other
+        g_sent.clear();
+        key(0xd0, 90, 0, me);  // pressure is vibrato too
+        key(0xb0, 1, 20, other);
+        key(0xd0, 0, 0, me);
+        CHECK(g_sent == (List{{0xb0, 1, 90}, {0xb0, 1, 20}, {0xb0, 1, 0}}));
+    }
+}
+
+TEST(parts_on_channels_have_wheels_of_their_own)
+{
+    fresh();
+    midi::shared(true);
+    midi::parts(3, 3, 0);
+    key(0xb0, 1, 100);
+    key(0xb1, 1, 60, midi::kBand);
+    g_sent.clear();
+    midi::band_quiet();
+    CHECK(g_sent == (List{{0xb1, 1, 0}}));
+    key(0xb1, 1, 60, midi::kBand);
+    g_sent.clear();
+    midi::stalled();
+    CHECK(g_sent == (List{{0xb0, 1, 0}}));
+    midi::band_quiet();
+    // The pedal too
+    key(0xb0, 64, 127, midi::kBand);
+    key(0x90, 60, 100, midi::kBand);
+    key(0x91, 61, 100, midi::kBand);
+    g_sent.clear();
+    key(0x80, 60, 0, midi::kBand);
+    key(0x81, 61, 0, midi::kBand);
+    CHECK(g_sent == (List{{0x81, 61, 0}}));
+    g_sent.clear();
+    midi::parts(0, 0, 0);  // all hear all again, and so the pedal holds for all
+    CHECK(g_sent.empty());
+    key(0xb0, 1, 90, midi::kBand);
+    g_sent.clear();
+    midi::band_quiet();
+    CHECK(g_sent == (List{{0x80, 60, 0}, {0xb0, 1, 0}}));
+    // Each was the last to move one of two, and then all parts hear all: one of them counts
+    midi::parts(3, 3, 0);
+    key(0xb0, 1, 70);
+    key(0xb1, 1, 70);
+    g_sent.clear();
+    key(0xb1, 1, 20, midi::kBand);  // his was on the other channel before
+    CHECK(g_sent == (List{{0xb1, 1, 20}}));
+    g_sent.clear();
+    midi::parts(0, 0, 0);
+    midi::band_quiet();
+    CHECK(!g_sent.empty() && (g_sent.back() == (Sent{0xb1, 1, 70})));
+    fresh();
+    midi::shared(true);
+    midi::parts(3, 3, 0);
+    key(0xb0, 74, 70);
+    key(0xb1, 74, 70);
+    key(0xb1, 74, 20, midi::kBand);
+    g_sent.clear();
+    midi::parts(0, 0, 0);
+    CHECK(g_sent == (List{{0xb1, 74, 70}}));
+    // A slider on a channel that no part hears moves all of them
+    mapping::Map maps[mapping::kMaxMaps];
+    const int n = mapping::standard(maps);
+    maps[0].number = 40;
+    maps[0].channel = 10;
+    midi::use(maps, n);
+    midi::parts(3, 3, 0);
+    key(0xb9, 40, 50);
+    g_sent.clear();
+    key(0xb9, 40, 60, midi::kBand);
+    CHECK(g_sent == (List{{0xb0, 1, 60}, {0xb1, 1, 60}}));
+    midi::parts(0, 0, 0);
+}
+
+TEST(leaving_gives_the_volume_back)
+{
+    for (const int me : {midi::kKeyboard, midi::kBand}) {
+        const int other = me == midi::kBand ? midi::kKeyboard : midi::kBand;
+        fresh();
+        midi::shared(true);
+        key(0x90, 60, 100, other);
+        key(0xb0, 7, 20, me);
+        g_sent.clear();
+        midi::release(me);
+        CHECK(g_sent.empty());  // nothing of the other one is cut off
+        CHECK(midi::owes_volume());
+        key(0x90, 62, 100, other);
+        CHECK(g_sent == (List{{0xb0, 7, 127}, {0x90, 62, 100}}));
+        CHECK(!midi::owes_volume());
+        // The other one has moved it since
+        key(0xb0, 7, 20, me);
+        key(0xb0, 7, 90, other);
+        g_sent.clear();
+        midi::release(me);
+        CHECK(!midi::owes_volume());  // that would end a demo
+        key(0x90, 64, 100, other);
+        CHECK(g_sent == (List{{0x90, 64, 100}}));
+        // Softer than it was: at once
+        key(0xb0, 7, 110, me);
+        g_sent.clear();
+        midi::release(me);
+        CHECK(g_sent == (List{{0xb0, 7, 90}}));
+        // A moment of silence leaves it alone
+        key(0xb0, 7, 10, me);
+        g_sent.clear();
+        me == midi::kBand ? midi::band_quiet() : midi::stalled();
+        CHECK(g_sent.empty() && !midi::owes_volume());
+    }
+    // Back to one keyboard
+    fresh();
+    midi::shared(true);
+    key(0xb0, 7, 0, midi::kBand);
+    g_sent.clear();
+    midi::shared(false);
+    key(0x90, 60, 100);
+    CHECK(g_sent == (List{{0xb0, 7, 127}, {0x90, 60, 100}}));
+}
+
+TEST(a_knob_of_either_keyboard_is_learned)
+{
+    for (const int who : {midi::kKeyboard, midi::kBand}) {
+        const int other = who == midi::kBand ? midi::kKeyboard : midi::kBand;
+        fresh();
+        midi::shared(true);
+        const int before = count();
+        CHECK(ok("{\"do\":\"learn\",\"target\":\"resonance\"}", 1));
+        key(0xb0, 33, 10, who);
+        CHECK(!learning());
+        CHECK_EQ(count(), before);  // in place of the standard one
+        CHECK(state().find("\"problem\":\"\"") != std::string::npos);
+        key(0x90, 60, 100, other);
+        key(0x80, 60, 0, other);
+        g_sent.clear();
+        key(0xb0, 33, 100, other);
+        CHECK(g_sent == (List{{0xb0, 71, 100}}));
+        CHECK(ok("{\"do\":\"remove\"," + at(before - 1)));
+        g_sent.clear();
+        key(0xb0, 33, 50, who);
+        key(0xb0, 33, 50, other);
+        CHECK(g_sent.empty());
+    }
+    // The radio going quiet for good is no reason to stop
+    CHECK(ok("{\"do\":\"learn\",\"target\":\"volume\"}", 1));
+    midi::release(midi::kBand);
+    CHECK(learning());
+    midi::release(midi::kKeyboard);
+    CHECK(!learning());
+    CHECK(ok("{\"do\":\"learn\",\"target\":\"volume\"}"));  // by a page that gave no number
+    midi::release(midi::kBand);
+    CHECK(learning());
+    midi::release(midi::kKeyboard);
+    CHECK(!learning());
+}
+
+// Two people do anything at all. Every note sounds as long as one of them holds it, with a key or
+// with the pedal, and whatever the module has one of is where who moved it last has it.
+TEST(two_people_at_one_unit)
+{
+    fresh();
+    midi::shared(true);
+    const int who[2] = {midi::kKeyboard, midi::kBand};
+    std::mt19937 random(5);
+    bool down[2][128] = {}, rings[2][128] = {}, pedal[2] = {}, sounds[128] = {};
+    int wheel[2] = {}, bend[2] = {64, 64}, has_wheel = 0, has_bend = 64, wheel_by = 0, bend_by = 0;
+    size_t seen = 0;
+    g_sent.clear();
+    for (int i = 0; i < 60000; i++) {
+        const int p = random() % 2, n = 50 + random() % 12;
+        const int other = 1 - p;
+        switch (random() % 12) {
+        case 0:
+            pedal[p] = !pedal[p];
+            key(0xb0, 64, pedal[p] ? 127 : 0, who[p]);
+            for (bool &r : rings[p]) {
+                r = r && pedal[p];
+            }
+            break;
+        case 1:
+            wheel[p] = random() % 128;
+            wheel_by = p;
+            key(0xb0 | random() % 3, 1, wheel[p], who[p]);  // all parts hear every channel
+            break;
+        case 2:
+            bend[p] = random() % 128;
+            bend_by = p;
+            key(0xe0 | random() % 3, 0, bend[p], who[p]);
+            break;
+        case 3:
+            if (random() % 4 == 0) {
+                if (random() % 2) {
+                    midi::release(who[p]);
+                } else {
+                    p ? midi::band_quiet() : midi::stalled();
+                }
+                std::fill_n(down[p], 128, false);
+                std::fill_n(rings[p], 128, false);
+                pedal[p] = false;
+                wheel[p] = 0;
+                bend[p] = 64;
+                wheel_by = wheel_by == p ? other : wheel_by;
+                bend_by = bend_by == p ? other : bend_by;
+            }
+            break;
+        default:
+            down[p][n] = !down[p][n];
+            key(down[p][n] ? 0x90 : 0x80, n, 100, who[p]);
+            rings[p][n] = !down[p][n] && pedal[p];
+            break;
+        }
+        for (; seen < g_sent.size(); seen++) {
+            const Sent &s = g_sent[seen];
+            if (s.status == 0x90 || s.status == 0x80) {
+                sounds[s.d1] = s.status == 0x90;
+            } else if ((s.status & 0xf0) == 0xe0) {
+                has_bend = s.d2;
+            } else {
+                CHECK((s.status & 0xf0) == 0xb0 && s.d1 == 1);
+                has_wheel = s.d2;
+            }
+        }
+        bool right = has_wheel == wheel[wheel_by] && has_bend == bend[bend_by];
+        for (int k = 0; k < 128; k++) {
+            right = right && sounds[k] == (down[0][k] || down[1][k] || rings[0][k] || rings[1][k]);
+        }
+        if (!CHECK(right)) {
+            break;
+        }
+    }
+    midi::release(midi::kKeyboard);
+    midi::shared(false);
+    fake_time += 2000000;
+    CHECK(midi::resting());
 }
 
 TEST(who_has_played)

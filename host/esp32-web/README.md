@@ -91,10 +91,13 @@ Not tried with real phones yet. If a step goes differently on yours, that is wor
 A main board can play this one by radio, beside whoever plays it here. Built and tested on a PC, not tried between two boards yet (2026-12-20).
 
 - Settings has Solo and In a band. It is on Solo until you change it, and in Solo nothing is different from before.
-- In a band: press Look for main boards and choose yours. Its network is named `QuantumBand-` and four characters. Then let this board in on the page of the main board.
+- In a band: press Look for main boards and choose yours. Its network is named `QuantumBand-` and four characters, and the list shows its address too. This board then goes by that address, so another network with the same name does not get it. If the address of your main board has changed, for example with a new board, choose it in the list again. Then let this board in on the page of the main board.
 - This board then is on the network of the main board, and its own network goes off. Its page is the same, at the address that the page of the main board links to.
 - A saved home Wi-Fi rests as long as a main board is chosen, and comes back with Solo or Leave this band. A board cannot be on two networks at once.
 - The keyboard here, every open page and the main board each have their own held keys, so all of them can play at the same time. When the radio goes quiet for 0.3 s only its keys end.
+- The keyboard here and the one at the main board have their own pedal, wheels and pressure as well. A pedal holds the notes of its own keyboard. Where the sound has one value for both, such as the bend of a part or the volume, the one who moved it last sets it. When a player leaves, what he moved goes back, unless the other one moved it since. A volume that gets louder that way does so with the next note.
+- A SID still has 3 voices for everybody. With more notes than that the oldest one ends, and in a band a note held by a pedal counts like one held by a key.
+- A tune that the main board starts for a certain moment waits here for it, by the clock both boards share, to about 10 ms. The time the sound module needs to load the tune comes on top.
 
 Nobody gets locked out. After power-up the board looks for the main board for 15 s at most, and then opens its own network. It also does that when it has not heard the main board for 10 s, for example because that was switched off. It goes back by itself, but not while a key is held, a tune or a demo plays or a file comes in. If the main board is there and joining still fails, it tries again after 1, 2, 4 and then every 5 minutes, and its own network is on in between.
 
