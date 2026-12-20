@@ -44,7 +44,7 @@
 <rect x="436" y="172" width="358" height="50" rx="5" fill="#2d2824" stroke="#564d45" stroke-width="1"/>
 <path transform="translate(447 188) scale(2)" d="M0 1h12v1h-12zM0 2h1v6h-1zM2 2h8v1h-8zM11 2h1v6h-1zM2 3h1v2h-1zM5 3h2v2h-2zM9 3h1v2h-1zM2 5h8v1h-8zM3 7h6v1h-6zM0 8h12v1h-12z" fill="#ff8526" shape-rendering="crispEdges"/>
 <text x="482" y="194" font-size="17" fill="#e2d8cb" font-weight="600">Tune library</text>
-<text x="482" y="213" font-size="15" fill="#a3988b">your .sid files</text>
+<text x="482" y="213" font-size="15" fill="#a3988b">your .sid files, and how long they are</text>
 <rect x="436" y="228" width="358" height="50" rx="5" fill="#2d2824" stroke="#564d45" stroke-width="1"/>
 <path transform="translate(447 244) scale(2)" d="M0 0h2v1h-2zM3 0h8v1h-8zM0 2h2v1h-2zM3 2h8v1h-8zM0 4h2v1h-2zM3 4h6v1h-6zM0 6h2v1h-2zM3 6h8v1h-8zM0 8h2v1h-2zM3 8h4v1h-4z" fill="#ff8526" shape-rendering="crispEdges"/>
 <text x="482" y="250" font-size="17" fill="#e2d8cb" font-weight="600">Playlist</text>

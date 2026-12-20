@@ -87,7 +87,12 @@ Not tried with real phones yet. If a step goes differently on yours, that is wor
 - Drop .sid files on the page or use Add tunes. Up to 2000 tunes, 11.9 MB.
 - A file that is no SID tune, is damaged or does not fit in C64 memory is refused, and the page says why.
 - PSID tunes are what the module is made for. RSID tunes are accepted and tried, but many need a whole C64 and stay silent.
-- SID files do not say how long they last, so a tune moves on after the length set under Playlist.
+- SID files do not say how long they last. The board works it out by running each tune silently, in the background, while you use it. The deck then shows the time and the length, such as 1:12 / 4:37, and the list has a column for the song that starts first. Tunes that were there before an update are worked out once.
+- The length of a tune that loops is the intro and one pass. "About" means that the notes repeat after that time but the sound does not quite.
+- About one tune in ten gets no length (measured on a PC). The page then says "length unknown", and while a tune still has its turn to come "working out the length".
+- To type one in, tick the tune and press Length. Choose the song and enter minutes and seconds, from 0:01 to 60:00. What you typed always wins. Leave it empty to go back to what the board worked out.
+- With Go on to the next tune, a tune ends at its length. The time under With no known length, go on after is only for tunes without one. If a length arrives when the tune is already past it, the pass that is playing is finished first. Without Go on nothing stops a tune.
+- The work waits while you hold a key, for a second after the last key or knob, and while the demo of a sound plays. How long it takes for a whole library on the board has not been measured. The Stats tab says how many tunes are left.
 
 ## Sounds
 
@@ -166,7 +171,7 @@ python tools/mock_server.py
 - Then open `http://localhost:8080`. It behaves like a board with made-up tunes and the real sounds and settings from `common/`.
 - `/?find=pad,chords` opens the page with the list filtered, `/?chord=48,55,60` with keys held, `/?help=cutoff` with a help text open, `/?fold` without the panel, `/?tab=knobs#sounds` with another tab. `/?map=field%20cutoff&turn=b0,22,60#sounds` clicks the knob beside Cutoff and turns one, which shows the window for it.
 - `--no-module`, `--old-module`, `--sound-off`, `--no-keyboard`, `--empty`, `--setup split` and `--sounds 125` show the other states. `--first-start` shows the first Wi-Fi setup and `--wifi-away` the page while your Wi-Fi is gone. `--no-live` refuses live connections. `--common` takes the sounds and the field table of another checkout.
-- The made-up keyboard has knobs, pads and aftertouch. `/__midi?b0,74,64` sends a message as if it had, `/__plug?2` swaps it for another one, `/__refuse?1` makes the module refuse sounds, `/__full?1` fills the storage. `/__stats?{"module":{"underruns":4}}` makes up trouble for the Stats tab.
+- The made-up keyboard has knobs, pads and aftertouch. `/__midi?b0,74,64` sends a message as if it had, `/__plug?2` swaps it for another one, `/__refuse?1` makes the module refuse sounds, `/__full?1` fills the storage. `/__stats?{"module":{"underruns":4}}` makes up trouble for the Stats tab. `/__lengths` works out the lengths that are still missing.
 - `http://localhost:8080/?test` clicks through the page and lists what passed. Restart the server before every run: the test changes its data. Run it at 1280 and 820 wide, and once with a coarse pointer, which also checks that a finger can hit the icons, the point in the Filter tab and the buttons in the window for a knob. Chromium takes `--blink-settings=primaryPointerType=2,availablePointerTypes=2` for that. With `--first-start` or `--wifi-away` it runs the checks for those instead.
 - The field table in `common/` builds the sound editor. A new setting there shows up by itself, with its map icon.
 - `data-map="target"` on an element is all it takes to give it a map icon, see `addMark` in `app.js`. The page test fails if a target of the board has none. Six have none on purpose, because they have no control on the page: the wheel, the bend, the pedal, the keyboard volume, brightness and resonance.
@@ -182,8 +187,8 @@ python tests/run.py
 python tests/run.py --bugs
 ```
 
-- They cover the help texts, the demos, the DNS answers, the choice who gets the portal page, when a home network that was away is tried again, what each knob does, profiles and the files people import, the note handling, the timing of the serial link and of slow requests, when an update is kept, the order of the tune list, when the module is asked for its figures, and the load of a core.
-- There are two programs. `board_test.cpp` runs the real MIDI, sound, profile, library and storage code together, with files in memory and a stand-in for the module. One of its tests does 300,000 random things, from turning a knob to another profile, and works out by itself what the module should have after each. It also fails if the volume goes up by itself, above all while something still rings, or if the module is silent though no control was left at 0. `tests/stub/` holds what it needs of ESP-IDF.
+- They cover the help texts, the demos, the DNS answers, the choice who gets the portal page, when a home network that was away is tried again, what each knob does, profiles and the files people import, the note handling, the timing of the serial link and of slow requests, when an update is kept, the order of the tune list, when the module is asked for its figures, which errors of the link count, how long a tune plays and the files that keep it, and the load of a core.
+- There are two programs. `board_test.cpp` runs the real MIDI, sound, profile, library and storage code together, with files in memory and a stand-in for the module. It also works out the lengths of small made-up tunes with the real 6502. One of its tests does 300,000 random things, from turning a knob to another profile, and works out by itself what the module should have after each. It also fails if the volume goes up by itself, above all while something still rings, or if the module is silent though no control was left at 0. `tests/stub/` holds what it needs of ESP-IDF.
 - They do not cover `web.cpp`, `usb_midi.cpp`, `link.cpp`, `player.cpp`, `settings.cpp`, `stats.cpp`, `wifi.cpp` and `name_service.cpp`. So nothing checks that the web server passes on which page asked for a knob, or that it tells `Proof` when an update is installed. The parts behind both are tested.
 - Needs a C++17 g++ on the path, or `--cxx`, and the cJSON that came with ESP-IDF.
 - `--bugs` plants one bug after another in a copy and checks that the right test goes red. A new test gets a bug there.
@@ -269,6 +274,18 @@ What this means for a Windows PC with the internet on another adapter:
 - A button cannot hold another button, so a map icon next to a play key or the like shares a frame with it. Inside a `label` it would work the control as well, as with the i above.
 - While the window waits, the first knob that moves is taken. The board maps it and then says what else it moves. Asking first would mean turning the knob twice.
 - HELLO is answered even when the module has its sound off. Only STATUS tells, with result 7.
+- A module that restarts puts noise on the line: 312 damaged frames and 3 timeouts, seen once on the real boards. `LinkErrors` in `stats.h` leaves those out, but only if the module really has restarted: it says so itself, or after a gap its uptime is shorter than the time since its last answer. Errors of a bad wire, gaps included, still count.
+
+How the lengths are worked out:
+
+- `lengths.cpp` runs `engine/tune_length.h` in a task of its own, on core 0 with the lowest priority above idle. Core 1 stays free for keys. It works for 8 ms, in slices of 20,000 C64 cycles, then sleeps for 2 ms so that the idle task and its watchdog get their turn.
+- Order: a new upload, the song that is selected or playing, the first song of every tune, all other songs.
+- Limits: 60 s of work for a song, 15 minutes for a file with all its songs, 15 minutes of music. What runs into one counts as unknown and is not tried again, because the time a file has used is stored with it. Raising `kScanVersion` in `length.h` does everything again, except what was typed.
+- It takes 1.2 MB of PSRAM and a buffer for the file, only while there is work. It holds no lock while it calculates. Installing an update and erasing the storage stop it first and free that memory.
+- Results are in `/l` next to the tunes, up to two small files for each: one for what was worked out and one for what was typed. Both name the size and checksum of the .sid file, so a replaced file starts over and a renamed one does not. They are written when the board is done with a tune, or every 5 minutes, so a power cut costs at most that much work. A firmware from before this ignores the folder.
+- `GET /api/lengths?since=0` gives all tunes, `?id=` all songs of one. `/api/stats` has the last 16 songs with the time each took (`workMs`) and how much of the tune was run (`ranMs`), and the console prints a line for each. Use these to measure on the board: so far all times on the ESP32 are estimates.
+- Core 0 would look busy on the Stats tab for as long as this runs, though it gives way to everything else. So the load shown leaves this task out.
+- The emulator for the 6502 is built with -O2, which costs about 30 KB of firmware. The SID's sound is left out with `QSID_NO_RESID` in `engine/sid_chip.h`, or the linker would pull in reSID for another 38 KB.
 
 ## Files
 
@@ -284,6 +301,8 @@ What this means for a Windows PC with the internet on another adapter:
 | `main/demo.cpp` | the phrase that shows what a sound is like |
 | `main/player.cpp` | play, next, shuffle, repeat |
 | `main/library.cpp`, `main/storage.cpp` | tune files in LittleFS |
+| `main/lengths.cpp` | works out how long the tunes are, in the background |
+| `main/length.cpp` | the length files and when a tune is over, without ESP-IDF |
 | `main/web.cpp` | page, requests, live view, updates |
 | `main/wifi.cpp`, `main/name_service.cpp` | networks, `quantumsid.local` and DNS on the hotspot |
 | `main/stats.h`, `main/stats.cpp` | figures for the Stats tab: what the PC can test, and the reading |

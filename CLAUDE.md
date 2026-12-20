@@ -12,7 +12,7 @@ Goals, in priority order:
 - Standalone player: play, pause, resume, stop, sound effects over music, volume
 - FOSS: firmware and host code GPLv3, hardware CERN-OHL-S-2.0
 
-## Status (2026-12-19)
+## Status (2026-12-20)
 
 - First step is the test module: RP2350-Zero, MAX98357A breakout and an ESP32-S3 as host, joined by jumper wires without a breadboard (hardware/test_module/README.md).
 - The full device is not carved out yet. The v0.1 board in `hardware/` is a draft starting point, generated and checked but not routed or fabricated; expect it to change after the test module.
@@ -23,7 +23,7 @@ Goals, in priority order:
 - The 8 poly synths with 3-note chords: 27 to 31% load on average, 36% at worst, on 8580 and 6581, no underruns. Demos started through the web requests work, stop and leave the owner's setup as it was.
 - The hotspot is open and answers the test addresses of Android, Apple and Windows as designed (asked with curl). A PC on it with one adapter keeps its internet on another.
 - Checked on the boards through the web requests, with the volume at 0: the figures of the Stats tab come in from both boards (36 degrees in the module, 45 in the ESP32), the demos of the poly synths start and stop, and 22 of the owner's 24 tunes play, each for 7 s, with 76% load at most (worst block 79%) and no underruns. The other two are RSID files, which v1 does not promise.
-- Known fault: when only the module restarts, the ESP32 counts the noise on the line as bad frames (312 once, then no more), and Stats says to check the wires until the ESP32 restarts too.
+- The length of every tune is worked out on the ESP32 (2026-12-20). Passes its PC tests, not on the boards yet. The ESP32 needs new firmware for it, the module does not: `engine/` has changed, but nothing the module does with it. The same build no longer counts the noise of a module restart as link errors.
 - Not tested on hardware: the map icons and the Filter and Knobs tabs with a real keyboard, joining a Wi-Fi network from the page, a MIDI keyboard, filter sweeps by ear, crash handling, Reed Organ load, the demo timed over a full minute.
 - The Wi-Fi setup portal is built and passes its PC tests, not tried with real phones.
 - Next: the rest of the bring-up, and the portal on real phones, both in docs/plan.md. The steps for the bench are in firmware/README.md under "Flash and first sound".
@@ -87,6 +87,9 @@ Only after these does the full device design get carved out.
 - 2026-12-19: The panel beside the sound gets tabs: Sounds, Filter, Stats, Knobs. It folds as a whole, and the browser remembers the tab.
 - 2026-12-19: The Filter tab is built after all, next to the Filter box in the editor, which stays. Both curves have a name, now and as set, and the point to drag keeps clear of the corner. The 6581 filter curve in it is marked as a setting of the whole board.
 - 2026-12-19: The Stats tab shows both boards without the list of notes: load, gaps, link, chip temperature, memory, clock and chip. Only measured values, Celsius first. The module's own figures come from a new command, BOARD, and the protocol stays version 1. An older module says it does not know it, and the page then shows fewer rows.
+- 2026-12-20: The length of a tune is worked out on the board, by running the tune silently in the background, also for tunes that were there before. The fixed time under Playlist is only for tunes whose length is unknown. The page never shows a length that was not worked out or typed.
+- 2026-12-20: A typed length always wins. The length of a tune that loops is the intro and one pass.
+- 2026-12-20: Limits for that work: 60 s for a song, 15 minutes for a file. What runs into one counts as unknown and is not tried again until `kScanVersion` goes up. It waits while a key is held.
 
 ## Hardware v0.1 draft board (see hardware/README.md)
 
