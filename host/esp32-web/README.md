@@ -89,10 +89,16 @@ Not tried with real phones yet. If a step goes differently on yours, that is wor
 
 ## In a band
 
-A main board can play this one by radio, beside whoever plays it here. Built and tested on a PC, not tried between two boards yet (2026-12-20).
+A main board can play this one by radio, beside whoever plays it here. It runs between two boards since 2026-12-20. Tested on a PC only so far: being found and added by the main board, only for now, and looking on other channels.
 
-- Settings has Solo and In a band. It is on Solo until you change it, and in Solo nothing is different from before.
-- In a band: press Look for main boards and choose yours. Its network is named `QuantumBand-` and four characters, and the list shows its address too. This board then goes by that address, so another network with the same name does not get it. If the address of your main board has changed, for example with a new board, choose it in the list again. Then let this board in on the page of the main board.
+- Settings has Solo and In a band. It starts on Solo, and there everything is as it was before.
+- The easy way in: switch this instrument on and open the page of the main board. It looks for instruments nearby, lists this one within a few seconds, and one key adds it. The switch here moves by itself then.
+- While this instrument is on your home Wi-Fi its radio has to stay on the channel of that network. A main board on the same Wi-Fi finds it. One that is somewhere else does not, unless it happens to be on the same channel. Then set it to In a band here and choose the main board, or use Forget this network.
+- On its own network it looks around: with no CALL from a main board for 10 s, nobody on its network and nothing playing, it scans for main boards on the other channels, every 30 s for 5 minutes and then every 2 minutes. If there is one it moves its own network to that channel for 10 s to listen. A scan takes 2 to 3 s by calculation. A key ends it, and does not wait for it: keys go from USB to the module without the radio. Slowest key on the Stats tab shows that on the board.
+- A main board can add it only for now or always. Always: it comes back by itself after each start. For now: it is free again as soon as either of the two starts again. Out of reach for a while is not the end in either case.
+- As long as it is in a band, no other main board can take it, also while its own is away. After a start it looks for its own for 15 s, and from then on any main board can add it until its own is back.
+- Taken out of the band, it goes to Solo and its own network, or to your Wi-Fi, and is free at once.
+- The other way in, from here: set it to In a band, press Look for main boards and choose yours. Its network is named `QuantumBand-` and four characters, and the list shows its address too. This board then goes by that address, so another network with the same name does not get it. If the address of your main board has changed, for example with a new board, choose it in the list again. Then let this board in on the page of the main board.
 - This board then is on the network of the main board, and its own network goes off. Its page is the same, at the address that the page of the main board links to.
 - On that network it answers only to a name of its own: `quantumsid-` and the four characters of its hotspot, for example `quantumsid-12ab.local`. Several units can be there, and with one name for all you would never know which one opens. Everywhere else it answers to `quantumsid.local` as well.
 - A saved home Wi-Fi rests as long as a main board is chosen, and comes back with Solo or Leave this band. A board cannot be on two networks at once.
@@ -353,6 +359,9 @@ How the lengths are worked out:
 | `main/offers.cpp` | the settings that a main board can see and move |
 | `main/band_unit.cpp` | what a unit answers and tells by itself, for any kind of unit |
 | `main/band_net.h` | which network a unit is on: the main board's, or its own |
+| `main/band_free.h` | to which band a unit belongs, and how a main board finds and takes one that is free |
+| `main/band_ear.cpp` | the radio of a unit that plays alone: hears main boards that look for units |
+| `main/band_search.h` | when to look for main boards on other channels |
 | `main/status_light.cpp`, `main/light_mix.h` | the light on the board: its task, and which colour it has when |
 | `main/text.cpp`, `main/timing.h`, `main/order.h`, `main/kept_room.h` | small parts without ESP-IDF, so a PC can test them |
 | `web/help.js` | all help texts of the page |

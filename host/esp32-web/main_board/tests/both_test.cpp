@@ -266,7 +266,7 @@ TEST(a_real_unit_joins_and_plays)
     CHECK(b.unit.me->removed());
     b.pass(1500);
     b.here();
-    CHECK_EQ(b.view.found_count, 1);  // and may come back
+    CHECK_EQ(b.view.found_count, 0);  // it says nothing more here. unit.cpp sets it to Solo, and there a CALL finds it
 }
 
 // One that says so in its HELLO, and one that answers with an empty list

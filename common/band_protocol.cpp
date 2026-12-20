@@ -81,9 +81,10 @@ bool replaces(const uint8_t *old, const uint8_t *now) {
   }
 }
 
-// What a message does to the keys that are down and to the pedal.
+// What a message does to the keys that are down, to the pedal, and to the pitch wheels: those
+// come back to the middle by themselves, so one that is elsewhere is being held.
 void apply(const uint8_t *msg, uint8_t (&down)[16][16], uint8_t &pedal,
-           uint8_t &pedal_channel) {
+           uint8_t &pedal_channel, uint16_t &bent) {
   const uint8_t channel = msg[0] & 15;
   const uint8_t bit = static_cast<uint8_t>(1 << (msg[1] & 7));
   uint8_t &byte = down[channel][msg[1] >> 3 & 15];
@@ -104,6 +105,12 @@ void apply(const uint8_t *msg, uint8_t (&down)[16][16], uint8_t &pedal,
         memset(down[channel], 0, sizeof(down[channel]));
       }
       break;
+    case 0xE0: {
+      const uint16_t wheel = static_cast<uint16_t>(1 << channel);
+      const bool middle = msg[1] == 0 && msg[2] == 64;
+      bent = static_cast<uint16_t>(middle ? bent & ~wheel : bent | wheel);
+      break;
+    }
     default:
       break;
   }
@@ -585,7 +592,7 @@ bool KeySender::add(const uint8_t *msg, size_t len, int64_t now_us) {
   const Waiting w = {{msg[0], static_cast<uint8_t>(len > 1 ? msg[1] & 127 : 0),
                       static_cast<uint8_t>(len > 2 ? msg[2] & 127 : 0)},
                      now_us};
-  apply(w.msg, down_, pedal_, pedal_channel_);
+  apply(w.msg, down_, pedal_, pedal_channel_, bent_);
   if (count_ > 0 && replaces(queue_[count_ - 1].msg, w.msg)) {
     queue_[count_ - 1] = w;
     return true;
@@ -602,10 +609,11 @@ void KeySender::let_go() {
   count_ = flying_count_ = 0;
   memset(down_, 0, sizeof(down_));
   pedal_ = 0;
+  bent_ = 0;
   rest_ = true;
 }
 
-bool KeySender::holding() const { return pedal_ != 0 || any_key(down_); }
+bool KeySender::holding() const { return pedal_ != 0 || bent_ != 0 || any_key(down_); }
 
 bool KeySender::due(int64_t now_us) const {
   const int64_t since = now_us - last_;
@@ -676,6 +684,7 @@ void KeySender::sent(bool arrived) {
 void KeyReceiver::forget() {
   memset(down_, 0, sizeof(down_));
   pedal_ = 0;
+  bent_ = 0;
 }
 
 void KeyReceiver::message(const Midi &midi, int64_t now_us, Out &out) {
@@ -687,7 +696,7 @@ void KeyReceiver::message(const Midi &midi, int64_t now_us, Out &out) {
   }
   present_ = present_ || midi.count != 0 || !(midi.flags & MIDI_REST);
   for (int i = 0; i < midi.count && i < kMaxMidi; i++) {
-    apply(midi.event[i].msg, down_, pedal_, pedal_channel_);
+    apply(midi.event[i].msg, down_, pedal_, pedal_channel_, bent_);
     out.midi(midi.event[i].msg, midi.event[i].age);
   }
   for (int channel = 0; channel < 16; channel++) {
@@ -715,7 +724,7 @@ void KeyReceiver::message(const Midi &midi, int64_t now_us, Out &out) {
   }
 }
 
-bool KeyReceiver::holding() const { return pedal_ != 0 || any_key(down_); }
+bool KeyReceiver::holding() const { return pedal_ != 0 || bent_ != 0 || any_key(down_); }
 
 void KeyReceiver::tick(int64_t now_us, Out &out) {
   if (holding() && now_us - last_ > int64_t{kKeysGoneMs} * 1000) {
