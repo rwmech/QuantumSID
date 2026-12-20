@@ -48,6 +48,7 @@ struct Network {
     std::string ssid;
     int8_t rssi;
     bool secure;
+    uint8_t channel;
 };
 
 struct MainBoard {
@@ -98,9 +99,11 @@ int64_t now_ms() { return esp_timer_get_time() / 1000; }
 #ifdef QSID_MAIN_BOARD
 bool units_here() { return stage::in_use(); }
 bool units_playing() { return stage::playing(); }
+bool units_told(uint8_t channel) { return stage::move_to(channel); }  // where the hotspot goes next
 #else
 bool units_here() { return false; }
 bool units_playing() { return false; }
+bool units_told(uint8_t) { return true; }
 #endif
 
 bool nvs_text(const char *key, std::string &out)
@@ -194,6 +197,7 @@ esp_err_t set_up_hotspot()
     c.ap.channel = g_band.ssid[0] && g_band.channel ? g_band.channel : 6;
     c.ap.max_connection = kMostDevices;
     c.ap.authmode = WIFI_AUTH_OPEN;  // setting up needs no password, see README.md
+    c.ap.csa_count = 3;  // beacons that say so before it goes to another channel. What ESP-IDF calls its default
     const esp_err_t err = esp_wifi_set_config(WIFI_IF_AP, &c);
     if (err == ESP_OK && esp_wifi_get_config(WIFI_IF_AP, &c) == ESP_OK) {
         g_hotspot_room = c.ap.max_connection;  // may be less than asked for
@@ -220,6 +224,13 @@ void hotspot(bool on)
     ESP_LOGI(TAG, "hotspot on: join \"%s\", then open http://192.168.4.1", g_ap_ssid.c_str());
 }
 
+// As of the last scan, 0 if it was not there
+uint8_t channel_of(const std::string &ssid)
+{
+    const auto n = std::find_if(g_networks.begin(), g_networks.end(), [&](const Network &k) { return k.ssid == ssid; });
+    return n == g_networks.end() ? 0 : n->channel;
+}
+
 void begin_join()
 {
     esp_netif_set_hostname(g_sta_if, kHostName);
@@ -231,6 +242,10 @@ void begin_join()
     memcpy(c.sta.password, password.data(), std::min(password.size(), sizeof c.sta.password));
     c.sta.threshold.authmode = password.empty() ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA_PSK;
     c.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    if (units_here() && channel_of(ssid)) {  // they hear nothing while the radio looks elsewhere
+        c.sta.channel = channel_of(ssid);
+        c.sta.scan_method = WIFI_FAST_SCAN;
+    }
     c.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
     esp_wifi_disconnect();
     esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &c);
@@ -277,7 +292,7 @@ void collect_scan()
                 r.authmode == WIFI_AUTH_WEP) {
                 continue;
             }
-            list.push_back({name, r.rssi, r.authmode != WIFI_AUTH_OPEN});
+            list.push_back({name, r.rssi, r.authmode != WIFI_AUTH_OPEN, r.primary});
         }
     }
     esp_wifi_clear_ap_list();
@@ -342,7 +357,7 @@ void forget_network()
 void home_tick()
 {
     const int64_t now = now_ms();
-    if (g_start_join) {
+    if (g_start_join && units_told(channel_of(g_new_ssid))) {
         g_start_join = false;
         g_trying_new = true;
         g_problem.clear();
@@ -351,7 +366,7 @@ void home_tick()
         begin_join();
         app::changed();
     }
-    if (g_start_again && !g_scanning) {
+    if (g_start_again && !g_scanning && units_told(channel_of(g_ssid))) {
         g_start_again = false;
         if (!g_wants_join && !g_ssid.empty()) {
             g_asked = true;

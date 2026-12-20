@@ -349,7 +349,9 @@
 
   async function settings() {
     go('#settings');
-    await test('the radio in numbers', null, () => $$('#stat-radio li').length === units().length * 2 && /1\.1 ms/.test($('stat-radio').textContent));
+    await test('the radio in numbers', null, () => $$('#stat-radio li').length === units().length * 3 && /1\.1 ms/.test($('stat-radio').textContent));
+    await test('drops and the longest one', null, () => /drops.*0.*Always in reach/.test($('stat-radio').textContent) && /Longest 12\.3 s/.test($('stat-radio').textContent));
+    await test('a radio that was started again', () => server('/__radio?3').then(askStats), () => shown($('stat-board').querySelector('[data-stat="restarts"]')));
     await test('the board in numbers', null, () => /Slowest key.*0\.7 ms/.test(said($('stat-board'))) && / of 14/.test($('stat-board').textContent));
     await test('the light shows its setting', null, () => /25%/.test(said($('light'))));
     const light = $('light').querySelector('input');
@@ -396,6 +398,12 @@
     }, () => !helpOpen);
     await test('a lost connection is said', () => socket.close(), () => shown($('offline')));
     await test('and comes back', null, () => !shown($('offline')) && socket);
+    const dead = socket;
+    await test('a connection that is dead without a word is noticed', async () => {
+      await server('/__freeze');
+      await comes(() => socket !== dead, 9000);
+    }, () => socket !== dead);
+    await test('and another one takes over', null, () => !shown($('offline')) && socket && socket !== dead);
   }
 
   // Another unit at place 1 while the settings of the first are shown

@@ -757,6 +757,7 @@ async function askStats() {
   showStats();
 }
 
+const inTime = (ms) => (ms < 59950 ? (ms / 1000).toFixed(1) + ' s' : minutes(ms) + ' min');
 const inMs = (us) => (us / 1000).toFixed(1) + ' ms';
 
 function showStats() {
@@ -776,6 +777,7 @@ function showStats() {
     statRow(radio, 'delay ' + r.place, name + ', delay', 'stat_delay', !here ? 'Away' : r.delay ? inMs(r.delay) : '...', r.worst ? 'Worst ' + inMs(r.worst) : '', !here || r.delay > 10000);
     statRow(radio, 'lost ' + r.place, name + ', lost', 'stat_lost', r.sent ? lost.toFixed(lost && lost < 1 ? 2 : 1) + '%' : undefined,
       r.lost + ' of ' + r.sent + ' sent. From the instrument ' + r.missed + ' were missed, ' + r.repeated + ' came twice', lost > 2);
+    statRow(radio, 'drops ' + r.place, name + ', drops', 'stat_drops', String(r.drops), r.drops ? 'Longest ' + inTime(r.longest) : 'Always in reach');
   }
   const b = figures?.board;
   if (!b) return;
@@ -786,6 +788,7 @@ function showStats() {
   statRow(board, 'heat', 'Chip temperature', 'stat_heat', typeof b.temperature === 'number' ? Math.round(b.temperature / 10) + ' \u00b0C (' + Math.round(b.temperature * 0.18 + 32) + ' \u00b0F)' : undefined, hot ? 'Hot. Give it some air' : '', hot);
   statRow(board, 'memory', 'Free memory', '', bytes(b.heap), 'Never below ' + bytes(b.heapLow), b.heapLow < 20000);
   statRow(board, 'bad', 'Damaged messages', '', String(figures.bad), 'Dropped, whoever sent them', figures.bad > 100);
+  statRow(board, 'restarts', 'Radio started again', 'stat_restarts', figures.restarts ? String(figures.restarts) : undefined, 'It did not send any more', true);
   statRow(board, 'devices', 'On the hotspot', '', b.hotspotDevices < 0 ? 'Off' : b.hotspotDevices + (b.hotspotRoom ? ' of ' + b.hotspotRoom : ''), 'Instruments, phones and computers', b.hotspotDevices < 0 || (b.hotspotRoom > 0 && b.hotspotDevices >= b.hotspotRoom));
   const start = { crash: 'After a crash', hang: 'After it got stuck', power: 'After a power dip' }[b.restart];
   statRow(board, 'up', 'Running for', '', Math.floor(b.uptime / 3600) + ' h ' + (Math.floor(b.uptime / 60) % 60) + ' min', start || '', !!start);

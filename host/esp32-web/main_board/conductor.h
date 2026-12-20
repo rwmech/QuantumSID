@@ -3,7 +3,7 @@
  * Description: the main board's side of the band: who is in it, who has the keyboard, what is
  *              sent to whom and again, and what the units have told about themselves
  * Status: complete for live playing, without loops. Tested on a PC by main_board/tests
- * Required: common/band_protocol.h, knobs.h, clock.h. No ESP-IDF, so that the PC can test it
+ * Required: common/band_protocol.h, knobs.h, clock.h, hands.h. No ESP-IDF, so that the PC can test it
  *
  * Nothing in here waits, locks or allocates. stage.cpp owns the one Conductor, its lock and the
  * radio. Times are in microseconds of this board's own timer.
@@ -18,6 +18,7 @@
 
 #include "band_protocol.h"
 #include "clock.h"
+#include "hands.h"
 #include "knobs.h"
 
 class Conductor : private knobs::Out {
@@ -148,6 +149,7 @@ public:
         uint8_t place;
         uint32_t sent, lost, missed, repeated;
         uint32_t delay_us, worst_us;
+        uint32_t drops, longest_ms;  // times it was not heard for a second or longer, and the longest one
     };
 
     // For the light on the board
@@ -165,7 +167,10 @@ public:
     // band and run are random, run another one with every start
     // address: the one of the hotspot, which the radio sends from
     void begin(uint32_t band, uint32_t run, const uint8_t address[6], const char *name, const char *hotspot, uint8_t channel);
-    void channel(uint8_t channel) { here_.channel = channel; }
+    void channel(uint8_t channel);
+    // The hotspot is about to go to another channel, so everybody is told. True once they have been.
+    // To be called until then, and again for another channel
+    bool move_to(uint8_t channel, int64_t now);
     void restore(const Kept &kept, const More &more);  // more: all 0 if there is none
     void keep(Kept &kept, More &more) const;
     uint32_t changes() const { return changes_; }  // goes up when keep() has something new
@@ -211,7 +216,7 @@ public:
     }
 
     void view(View &out, int64_t now) const;
-    int figures(Figures out[kPlaces]) const;
+    int figures(Figures out[kPlaces], int64_t now) const;
     uint32_t bad_frames() const { return bad_; }
     // The settings of one unit. Null while it has told nothing. list: as in View
     const Row *settings(int place, int &count, uint32_t &list, uint8_t *id = nullptr) const;
@@ -256,6 +261,14 @@ private:
     static constexpr int64_t kComeUs = 30000000;       // from the first INVITE to the HELLO
     static constexpr int64_t kInviteRest = 60000000;   // after one that nobody has pressed for
     static constexpr int64_t kReallyFree = 1000000;    // silent that long before it can be free again
+    static constexpr int64_t kDropUs = 1000000;  // not heard for that long is a drop. Each answers a PING every 250 ms
+    // After so many messages in a row that did not arrive it gets one at a time, with a pause. Each
+    // of them keeps the radio busy for longest, and the keys of all the others wait for that
+    static constexpr int kBad = 3;
+    static constexpr int64_t kBadPause = 250000, kBadPauseChosen = 50000;
+    static constexpr int kContinues = 200;  // numbers that a HELLO may be ahead, else the unit has started again
+    static constexpr int64_t kMoveUs = 300000, kMoveEvery = 40000;  // HERE with the new channel, in a row
+    static constexpr int64_t kMovedUs = 5000000;                    // and after that long it has not moved
     static constexpr int64_t kTellUs = 2000000;  // a removed unit is told so that long, then when it speaks
 
     enum KeptAs : uint8_t { kUsed = 1, kOut = 2, kElsewhere = 4, kNew = 8, kOnce = 16 };
@@ -269,6 +282,7 @@ private:
         bool always;     // in the band also after a restart
         bool invited;    // the INVITE has arrived
         bool tell_welcome;
+        bool fresh;  // it knows of no keys until the WELCOME has arrived
         int64_t welcome_at;
         int64_t come_until;  // it is expected, up to then. 0: it is not
         int64_t invite_at, invite_until, invite_gap;
@@ -286,6 +300,16 @@ private:
         band::Numbers numbers;
         band::Arrivals arrivals;
         band::KeySender keys;
+        int64_t keys_at;  // when the MIDI that is under way was made
+        int64_t sure_at;  // it has them all since then
+        bool given;       // the next MIDI, or the one under way, gives back what is held
+        uint16_t last_number;  // of its last HELLO or other message
+        bool knows_last;
+        int failures;  // in a row, since failing_since
+        int64_t failing_since;
+        int64_t pause_until;
+        uint32_t drops;
+        int64_t longest;
 
         uint8_t flight[kFlights];  // types, the oldest first
         int flights;
@@ -381,6 +405,13 @@ private:
     bool post(Unit &u, uint8_t type, size_t len, int64_t now);
     void post_all(uint8_t type, size_t len);
     bool flies(const Unit &u, uint8_t type) const;
+    bool room(const Unit &u, int64_t now) const  // to send it something
+    {
+        return u.failures < kBad ? u.flights < kFlights : !u.flights && now >= u.pause_until;
+    }
+    void heard(Unit &u, int64_t now);
+    void missed_some(Unit &u, int64_t now);
+    void give_keyboard(int place);  // the hands are empty there until a key is pressed
     void landed(Unit &u, uint8_t type, bool arrived, int64_t now);
     void pump(Unit &u, int64_t now);
     void send_values(Unit &u, int64_t now);
@@ -404,13 +435,16 @@ private:
     uint32_t seed_ = 1;
     band::Numbers to_all_;
     int64_t here_at_ = 0;
+    uint8_t moving_ = 0;  // to that channel
+    int64_t moving_at_ = 0;
     int64_t call_at_ = 0;
     int calls_ = 0;  // still to come soon
     int64_t shared_ = 0;
     int64_t now_ = 0;  // of the call that is being worked on, for what knobs_ makes happen
     int chosen_ = 0;
     band::Keyboard keyboard_ = {};
-    uint8_t owned_[16][16] = {};  // keys whose start went to the chosen unit
+    uint8_t owned_[16][16] = {};  // keys whose start went to the chosen unit, or would have
+    Hands hands_;                 // and what it needs to know of them when it was away
     uint8_t lights_ = 0;
     uint32_t lists_ = 0;
     uint32_t changes_ = 0;

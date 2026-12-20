@@ -35,6 +35,7 @@ struct Unit : BandUnit::Host {
     uint8_t id[6];
     std::unique_ptr<BandUnit> me{new BandUnit(*this)};
     bool on = true;
+    bool deaf = false;  // what is sent to it gets lost
     bool settings = false;
     uint16_t abilities = band::CAN_TUNES;
     int value[3] = {180, 0, 900};
@@ -264,7 +265,7 @@ private:
     void fly(Unit &u, What what, Bytes data)
     {
         last_ = std::max(last_, now + 300 + static_cast<int64_t>(random.below(static_cast<uint32_t>(delay))));  // in order
-        const bool arrives = u.on && !hit(lost);
+        const bool arrives = u.on && !(u.deaf && (what == kToUnit || what == kToAll)) && !hit(lost);
         for (int n = arrives ? 1 + hit(twice) : 0; n > 0; n--) {
             air_.push_back({last_, &u, what, true, data});
         }
@@ -361,9 +362,9 @@ TEST(a_real_unit_without_settings)
         CHECK(b.main->change(1, 1, 5, b.now) == Result::Refused);
         // It is asked once, and not again and again
         Conductor::Figures before[Conductor::kPlaces], after[Conductor::kPlaces];
-        b.main->figures(before);
+        b.main->figures(before, b.now);
         b.pass(5000);
-        b.main->figures(after);
+        b.main->figures(after, b.now);
         CHECK(after[0].sent - before[0].sent <= 22);  // the pings
     }
 }
@@ -644,4 +645,91 @@ TEST(a_real_unit_out_of_reach_for_a_moment_comes_back)
     b.play(0x90, 60, 100);
     b.pass(20);
     CHECK_EQ(b.unit.sounds(), 1);
+}
+
+// What is lost comes back by itself ------------------------------------------------------------
+
+// Out of reach, or off and on again, for so many seconds and over a bad radio. The place, the
+// settings, the keyboard and the keys that are held are to be as before
+TEST(a_real_unit_that_drops_out_gets_everything_back)
+{
+    for (const int seconds : {0, 1, 5, 20, 60}) {
+        for (const bool off : {false, true}) {
+            for (const int lost : {0, 15}) {
+                Both b(true);
+                b.unit.settings = true;
+                b.unit.abilities |= band::CAN_SETTINGS;
+                band::Keyboard k = {};
+                k.plugged = true;
+                k.vendor = 7;
+                b.main->keyboard(k, b.now);
+                if (!b.join()) {
+                    return;
+                }
+                CHECK(b.main->choose(1, b.now) == Result::Ok);
+                b.pass(100);
+                b.play(0xb0, 64, 127);
+                b.play(0xe0, 0, 96);
+                b.play(0x93, 64, 90);
+                CHECK(b.holds(60) || b.unit.sounds() == 2);
+                b.nothing_arrives(seconds * 1000, [&] {
+                    b.play(0x83, 64, 0);  // while it is away
+                    b.play(0x92, 67, 80);
+                });
+                if (off) {
+                    b.unit.quiet();
+                    b.unit.keyboard_is = {};
+                    b.unit_starts(b.unit);
+                }
+                b.lost = lost;
+                b.pass(6000);
+                CHECK(b.here());
+                CHECK_EQ(b.view.chosen, 1);
+                CHECK(b.unit.me->state(b.now) == BandUnit::State::In);
+                CHECK_EQ(b.view.unit[0].fixed[1].value, 180);
+                CHECK_EQ(b.unit.keyboard_is.vendor, 7);
+                CHECK(b.unit.down[0][60]);
+                CHECK(b.unit.down[2][67] || (seconds == 0 && !off));  // a start that gets lost is not made up for at once
+                CHECK(!b.unit.down[3][64]);
+                CHECK_EQ(b.unit.controller[0][64], 127);
+                CHECK_EQ(b.other.sounds(), 0);
+                b.lost = 0;
+                b.play(0x80, 60, 0);
+                b.play(0x82, 67, 0);
+                b.play(0xb0, 64, 0);
+                b.pass(400);
+                CHECK_EQ(b.unit.sounds(), 0);
+                CHECK_EQ(b.unit.controller[0][64], 0);
+            }
+        }
+    }
+}
+
+// The messages to it all get lost, its own do not. The other one is played as if nothing were wrong
+TEST(a_real_unit_that_hears_nothing_is_not_spoken_to_all_the_time)
+{
+    Both b(true);
+    if (!b.join()) {
+        return;
+    }
+    CHECK(b.main->choose(1, b.now) == Result::Ok);
+    b.pass(100);
+    b.other.deaf = true;
+    Conductor::Figures before[Conductor::kPlaces], after[Conductor::kPlaces];
+    b.main->figures(before, b.now);
+    for (int i = 0; i < 50; i++) {
+        b.play(0x90, 60, 100);
+        b.pass(50);
+        CHECK(b.unit.down[0][60]);
+        b.main->tune(2, Conductor::TuneAction::Toggle, b.now);
+        b.play(0x80, 60, 0);
+        b.pass(50);
+        CHECK(!b.unit.down[0][60]);
+    }
+    b.main->figures(after, b.now);
+    CHECK(after[1].sent - before[1].sent <= 24);  // in 5 s
+    b.other.deaf = false;
+    b.pass(6000);
+    b.here();
+    CHECK(b.view.unit[1].here);
 }
