@@ -8,6 +8,8 @@ Code both ends of the link share: the RP2350 module and any host. Plain C++17, n
 - `qsid_instrument.h`: the 100 byte instrument blob, the 8 byte part blob, their field tables, checks and defaults.
 - `qsid_presets.h`: the factory sounds. The module boots with preset N in instrument slot N, so MIDI program change N plays it. There are 128 slots and at most 112 presets, so 12 stay free. A host may use the last 4 slots, for the sounds it edits and for a demo. New presets go to the end: the numbers of the others are stored on boards and in keyboards. A new preset or a new setting also needs its text in `host/esp32-web/web/help.js`, a test there checks it.
 - `band_protocol.h`: what a main board and its units say to each other by radio. Frames, all messages, lost and repeated ones, `KeySender` and `KeyReceiver` for held keys, `BarClock` for bars and beats. It needs `qsid_crc.cpp` and nothing else. Spec: [docs/band-protocol.md](../docs/band-protocol.md).
+- `band_pattern.h`: a pattern, at most 1024 notes, knob and wheel values with times in 1/960 of a beat, 1 to 64 bars long, 8 KB. Quantise, transpose, cut, copy and double. The looper and the tracker use the same ones.
+- `band_looper.h`: plays and records patterns. `Part` plays one track and needs only `band_protocol.h` and `band_pattern.h`, so an instrument can use it to play its own loops. `Looper` has 12 tracks of 16 patterns, recording, undo, mute and solo. See below.
 
 The spec is [docs/protocol.md](../docs/protocol.md).
 
@@ -43,3 +45,13 @@ Learned while building the presets, all measured on the emulated chips:
 - A voice an octave below the key with a triangle has nothing at the key's own pitch.
 - The table's pitch steps are whole semitones: 12 is twice the frequency, 19 three times, 24 four times, 32 is 6.3 times.
 
+## Playing and recording loops
+
+- `Looper` has no clock, radio or memory of its own. Give it a `LoopStore` (1.9 MB, so PSRAM on an ESP32) and a `Host` that sends messages and starts the clock. Call `beat()` for each BEAT and every change of the clock, `tick()` at the time `next()` says, `key()` for what is played by hand.
+- All calls have to come from one task, or behind one lock. A web request that edits a pattern while it plays is fine between two calls of `tick()`.
+- Times are microseconds of the clock that all boards share. `send()` gets the time at which a message is to sound, `lead` microseconds ahead at most. `early` is how much earlier an instrument needs its notes, and is already in that time.
+- Where a loop is comes from the clock each time and is never added up, so it does not drift. A change of tempo moves what is still to come and nothing else. If the clock moves by more than 8 beats at once, all notes end and it goes on from there.
+- A note is one event with a length. Its end is remembered by the track and not looked up in the pattern, so editing, deleting or changing the pattern never leaves a note hanging.
+- Each track has a recording of its own, so several people can record at the same time. `key()` wants to know the track and not the device.
+- What is recorded goes into the pattern once the track has played past it. Otherwise an instrument that needs its notes early would play a key again right behind the finger.
+- Every round with a new note is one step for undo. All tracks share 40 steps, and the oldest goes first.

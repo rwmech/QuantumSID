@@ -18,6 +18,7 @@ What is where:
 
 - `test_common.cpp`: frames, CRCs, field tables, names of presets.
 - `test_band.cpp`: the messages between boards, hostile input, held keys over a radio that loses and repeats, bars and beats.
+- `test_looper.cpp`: patterns and loops. An hour of playing against a slow and simple reference, random edits and keys while it plays, recording to the tick, two people at once, undo.
 - `test_cpu.cpp`: every 6502 opcode.
 - `test_player.cpp`: files that must be refused, call rates, interrupts, broken tunes.
 - `test_length.cpp`: the length of tunes that loop, stop, crash or never repeat.
