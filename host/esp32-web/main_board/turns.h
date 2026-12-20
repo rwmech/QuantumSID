@@ -45,10 +45,11 @@ public:
         return false;
     }
 
+    // Its work that was begun is the first in the list, because it is taken in this order
     void done(uint32_t who)
     {
         for (int i = 0; i < count_; i++) {
-            if (item_[i].begun && item_[i].who == who) {
+            if (item_[i].who == who) {
                 for (count_--; i < count_; i++) {
                     item_[i] = item_[i + 1];
                 }

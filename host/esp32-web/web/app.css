@@ -474,7 +474,7 @@ small:empty { display: none; }
 #monitor { min-height: 120px; }
 #others-box { width: 100%; }
 
-#band-part .bar { margin-top: 10px; }
+#band-part .bar, #band-now { margin-top: 10px; }
 
 /* First Wi-Fi setup: the Wi-Fi part of the settings, with nothing around it */
 #setup { display: grid; gap: 12px; }

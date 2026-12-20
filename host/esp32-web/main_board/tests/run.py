@@ -278,7 +278,6 @@ BUGS = [
     ("a_slow_instrument_holds_up_only_its_own_lists", U, "if (!item_[i].begun && !served(item_[i].who)) {", "if (!item_[i].begun) {"),
     ("a_slow_instrument_holds_up_only_its_own_lists", U, "                item_[i].begun = true;\n", ""),
     ("one_instrument_does_not_take_all_the_room", U, " || his >= kRoom / 2) {", ") {"),
-    ("one_instrument_does_not_take_all_the_room", U, "            if (item_[i].begun && item_[i].who == who) {\n                for", "            if (item_[i].who == who) {\n                for"),
     ("one_instrument_does_not_take_all_the_room", U, "if (count_ == kRoom || ", "if ("),
     ("who_is_in_the_band_is_written_at_once", V, "rested || at_once", "rested"),
     ("who_is_in_the_band_is_written_at_once", V, "        waits_ = hurry_ = false;\n", ""),
@@ -290,6 +289,13 @@ BUGS = [
     ("add_remove_and_always_are_urgent", C, "            give_keyboard(place);\n        }\n        changes_++;\n        urgent_++;\n", "            give_keyboard(place);\n        }\n        changes_++;\n"),
     ("add_remove_and_always_are_urgent", C, "        give_keyboard(0);\n    }\n    changes_++;\n    urgent_++;\n", "        give_keyboard(0);\n    }\n    changes_++;\n"),
     ("add_remove_and_always_are_urgent", C, "        u->welcome_at = now;\n        changes_++;\n        urgent_++;\n", "        u->welcome_at = now;\n        changes_++;\n"),
+    ("an_invitation_that_gets_lost_comes_again", C, "        u.invite_at = now + u.invite_gap;\n", "        u.invite_at = u.come_until;\n"),
+    ("the_main_board_restarts_right_after_add", C, "        u.late = !u.been;\n", ""),
+    ("another_band_takes_a_real_unit", C, "        u->out = u->elsewhere = true;\n", ""),
+    ("a_real_unit_that_is_in_only_for_now", C, "    w.flags = u.always ? 0 : band::JOIN_FOR_NOW;", "    w.flags = 0;"),
+    ("a_real_unit_is_removed_while_it_is_off", C, "            if (now >= r->tell_at) {\n                tell_removed(*r, now);\n            }\n            return;\n", ""),
+    ("a_real_unit_restarts_on_its_way_into_the_band", C, "u->invited && now - u->invite_at >= kReallyFree", "false"),
+    ("a_real_unit_is_removed_while_it_plays", C, "        r->tell_until = now + kTellUs;\n        tell_removed(*r, now);\n", ""),
 ]
 
 

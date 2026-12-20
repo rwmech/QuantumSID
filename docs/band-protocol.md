@@ -141,7 +141,7 @@ MIDI, main board to the unit that has the keyboard:
 
 - The keys that are down repair what was lost: a key that sounds and is not in the list is let go. A key in the list that does not sound is not started because of the list. The list has no channel: a key counts as down while it is down on any.
 - The pedal is put right both ways, down and up.
-- While a key or the pedal is down the list is sent again every 50 ms. When a unit gets no MIDI for 300 ms it lets go of every key, wheel and pedal that came by radio.
+- While a key or the pedal is down, or a pitch wheel is off its middle, the list is sent again every 50 ms. When a unit gets no MIDI for 300 ms it lets go of every key, wheel and pedal that came by radio.
 - What was not confirmed is sent again in front of newer messages, except the start of a note. One that waited for 100 ms is not sent at all. After a failure the main board waits 5 ms, then 10, 20 and so on up to 320 ms.
 - Positions of a wheel, or of a knob that stays on its half and off 0, replace each other while they wait to be sent. A press and its release never do.
 - A unit that was out of reach for 300 ms or longer, or has started again, has let go of everything. When its messages are confirmed again, or with its WELCOME, the main board sends the keys that are held at that moment as new notes, with their velocity, and the pedal, wheels and pressure where they are. So here a note does start late, and that is meant: the player still holds it. If that message gets lost the keys are sent once more.

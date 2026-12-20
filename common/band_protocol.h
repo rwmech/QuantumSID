@@ -448,7 +448,7 @@ class KeySender {
   // note, because late is worse than never.
   void sent(bool arrived);
 
-  bool holding() const;  // a key or the pedal is down
+  bool holding() const;  // a key or the pedal is down, or a pitch wheel off its middle
   uint32_t dropped() const { return dropped_; }
 
  private:
@@ -472,6 +472,7 @@ class KeySender {
   int failures_ = 0;  // in a row
   uint8_t down_[16][16] = {};
   uint8_t pedal_ = 0, pedal_channel_ = 0;
+  uint16_t bent_ = 0;  // a bit for each channel whose pitch wheel is off the middle
   int64_t last_ = 0;
   uint32_t dropped_ = 0;
 };
@@ -490,7 +491,7 @@ class KeyReceiver {
   void message(const Midi &midi, int64_t now_us, Out &out);
   void tick(int64_t now_us, Out &out);  // every 50 ms or more often
   void leave(Out &out);                 // the unit leaves the band
-  bool holding() const;  // a key or the pedal is down
+  bool holding() const;  // a key or the pedal is down, or a pitch wheel off its middle
   uint32_t repaired() const { return repaired_; }
   uint32_t timeouts() const { return timeouts_; }
 
@@ -500,6 +501,7 @@ class KeyReceiver {
 
   uint8_t down_[16][16] = {};
   uint8_t pedal_ = 0, pedal_channel_ = 0;
+  uint16_t bent_ = 0;  // a bit for each channel whose pitch wheel is off the middle
   bool present_ = false;  // a keyboard over there plays this unit
   int64_t last_ = 0;
   uint32_t repaired_ = 0, timeouts_ = 0;

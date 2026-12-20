@@ -621,6 +621,7 @@ TEST(band_keys_in_order) {
   CHECK(!sender.due(52999));
   CHECK(sender.due(53000));  // the key is down, so the list goes out again
   press(sender, 0x83, 60, 0, 54000);
+  press(sender, 0xE3, 0, 64, 54000);  // the wheel goes back by itself
   sender.make(54000, midi);
   sender.sent(true);
   receiver.message(midi, 54000, played);
@@ -717,6 +718,55 @@ TEST(band_keys_silence) {
   receiver.leave(played);
   receiver.leave(played);
   CHECK_EQ(played.gones, 1);
+}
+
+TEST(band_keys_wheel_is_held) {
+  // A pitch wheel off its middle is held by somebody, also without a key: it is said again and
+  // again, and a main board that is gone does not leave it there
+  KeySender sender;
+  KeyReceiver receiver;
+  Played played;
+  Midi midi;
+  press(sender, 0xE3, 0, 90, 0);
+  int said = 0;
+  for (int64_t now = 0; now < 2000000; now += 10000) {
+    if (sender.due(now)) {
+      sender.make(now, midi);
+      sender.sent(true);
+      receiver.message(midi, now, played);
+      said++;
+    }
+    receiver.tick(now, played);
+  }
+  CHECK(said >= 39 && said <= 41);
+  CHECK(sender.holding() && receiver.holding());
+  CHECK_EQ(played.rests, 0);
+  receiver.tick(2400000, played);
+  CHECK_EQ(played.rests, 1);
+  CHECK(!receiver.holding());
+  // In the middle again: nothing more to say. The other channel counts by itself
+  press(sender, 0xE4, 1, 64, 2500000);
+  press(sender, 0xE3, 0, 64, 2500000);
+  sender.make(2500000, midi);
+  sender.sent(true);
+  receiver.message(midi, 2500000, played);
+  CHECK(sender.holding() && receiver.holding());
+  press(sender, 0xE4, 0, 64, 2510000);
+  sender.make(2510000, midi);
+  sender.sent(true);
+  receiver.message(midi, 2510000, played);
+  CHECK(!sender.holding() && !receiver.holding());
+  CHECK(!sender.due(10000000));
+  // Both forget it with the rest
+  press(sender, 0xE0, 0, 0, 11000000);
+  sender.make(11000000, midi);
+  sender.sent(true);
+  receiver.message(midi, 11000000, played);
+  sender.let_go();
+  sender.make(11010000, midi);
+  sender.sent(true);
+  receiver.message(midi, 11010000, played);
+  CHECK(!sender.holding() && !receiver.holding());
 }
 
 TEST(band_keys_let_go) {

@@ -52,6 +52,7 @@ if(QSID_MAIN_BOARD)
 else()
     set(main_board)
     set(own
+        "band_ear.cpp"
         "band_unit.cpp"
         "demo.cpp"
         "length.cpp"

@@ -22,6 +22,7 @@
 #include "app.h"
 #include "band_net.h"
 #include "band_protocol.h"
+#include "band_search.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -55,6 +56,7 @@ struct MainBoard {
     std::string name;
     std::string id;  // the address of its hotspot, 12 hex digits
     int8_t rssi;
+    uint8_t channel;
 };
 
 Lock g_lock;
@@ -83,6 +85,8 @@ int64_t g_hotspot_off_at = 0;
 char g_own_name[24];  // set once, before anybody asks
 Band g_band = {};
 BandNet g_band_net;
+BandSearch g_look;     // for a main board, while nobody has this unit
+uint8_t g_listen = 0;  // the channel it wants the hotspot on, 0 for the usual one
 
 std::atomic<bool> g_associated{false};
 std::atomic<bool> g_joined{false};
@@ -194,7 +198,7 @@ esp_err_t set_up_hotspot()
     strlcpy(reinterpret_cast<char *>(c.ap.ssid), g_ap_ssid.c_str(), sizeof c.ap.ssid);
     c.ap.ssid_len = g_ap_ssid.size();
     // Where the main board of the band was last, so that it is heard when it comes back
-    c.ap.channel = g_band.ssid[0] && g_band.channel ? g_band.channel : 6;
+    c.ap.channel = g_listen ? g_listen : g_band.ssid[0] && g_band.channel ? g_band.channel : 6;
     c.ap.max_connection = kMostDevices;
     c.ap.authmode = WIFI_AUTH_OPEN;  // setting up needs no password, see README.md
     c.ap.csa_count = 3;  // beacons that say so before it goes to another channel. What ESP-IDF calls its default
@@ -275,7 +279,7 @@ void collect_scan()
                 if (r.authmode == WIFI_AUTH_OPEN && mains.size() < kMaxNetworks) {
                     char id[13];
                     snprintf(id, sizeof id, "%02X%02X%02X%02X%02X%02X", r.bssid[0], r.bssid[1], r.bssid[2], r.bssid[3], r.bssid[4], r.bssid[5]);
-                    mains.push_back({raw, id, r.rssi});
+                    mains.push_back({raw, id, r.rssi, r.primary});
                 }
                 continue;
             }
@@ -432,6 +436,8 @@ void change_band(const Band &to)
 {
     const bool was = g_band.ssid[0] != 0;
     g_band = to;
+    g_look = BandSearch();
+    g_listen = 0;
     g_start_join = g_wants_join = g_trying_new = g_start_again = g_asked = false;
     g_new_password.clear();
     g_hotspot_off_at = 0;
@@ -488,6 +494,48 @@ void band_tick()
         ESP_LOGI(TAG, "band: %s", kNames[static_cast<int>(g_band_net.state())]);
         app::changed();
     }
+}
+
+// The radio leaves the hotspot for this, 2 to 3 s in all, and is back on it in between. So only
+// while nobody is there, and not when a home network decides about the channel.
+void look_for_bands()
+{
+    const BandNet::State net = g_band_net.state();
+    wifi_sta_list_t devices = {};
+    const bool may = g_band.free && !g_band.busy && g_hotspot && !g_associated && !g_wants_join && !g_start_join &&
+                     !g_start_scan && (!g_scanning || g_look.scans()) &&
+                     (net == BandNet::State::Off || net == BandNet::State::Alone) &&
+                     esp_wifi_ap_get_sta_list(&devices) == ESP_OK && devices.num == 0;
+    const BandSearch::Out out = g_look.step(esp_timer_get_time(), may, g_band.called);
+    if (out.stop) {
+        esp_wifi_scan_stop();
+        esp_wifi_clear_ap_list();
+        g_scanning = false;
+    }
+    if (out.scan) {
+        g_scan_done = false;
+        g_scanning = esp_wifi_scan_start(nullptr, false) == ESP_OK;
+        if (!g_scanning) {
+            g_look.found(nullptr, 0, 0);
+        }
+    }
+    if (out.listen != g_listen) {
+        g_listen = out.listen;
+        ESP_LOGI(TAG, "listening for a main board on %s %d", g_listen ? "channel" : "the usual channel", g_listen);
+        set_up_hotspot();
+    }
+}
+
+void found_bands()
+{
+    uint8_t here = 0;
+    wifi_second_chan_t second;
+    esp_wifi_get_channel(&here, &second);
+    std::vector<BandSearch::Found> list;
+    for (const MainBoard &m : g_main_boards) {
+        list.push_back({m.channel, m.rssi});
+    }
+    g_look.found(list.data(), static_cast<int>(list.size()), here);
 }
 
 Address address_of(esp_netif_t *netif)
@@ -581,8 +629,10 @@ void tick()
     if (g_scan_done.exchange(false) && g_scanning) {
         collect_scan();
         g_scanning = false;
+        found_bands();
         app::changed();
     }
+    look_for_bands();
 }
 
 void band(const Band &now)
