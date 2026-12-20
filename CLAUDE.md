@@ -24,6 +24,7 @@ Goals, in priority order:
 - The hotspot is open and answers the test addresses of Android, Apple and Windows as designed (asked with curl). A PC on it with one adapter keeps its internet on another.
 - Checked on the boards through the web requests, with the volume at 0: the figures of the Stats tab come in from both boards (36 degrees in the module, 45 in the ESP32), the demos of the poly synths start and stop, and 22 of the owner's 24 tunes play, each for 7 s, with 76% load at most (worst block 79%) and no underruns. The other two are RSID files, which v1 does not promise.
 - The length of every tune is worked out on the ESP32 (2026-12-20). Passes its PC tests, not on the boards yet. The ESP32 needs new firmware for it, the module does not: `engine/` has changed, but nothing the module does with it. The same build no longer counts the noise of a module restart as link errors.
+- Known fault: when only the module restarts, the ESP32 counts the noise on the line as bad frames (312 once, then no more), and Stats says to check the wires until the ESP32 restarts too.
 - Not tested on hardware: the map icons and the Filter and Knobs tabs with a real keyboard, joining a Wi-Fi network from the page, a MIDI keyboard, filter sweeps by ear, crash handling, Reed Organ load, the demo timed over a full minute.
 - The Wi-Fi setup portal is built and passes its PC tests, not tried with real phones.
 - Next: the rest of the bring-up, and the portal on real phones, both in docs/plan.md. The steps for the bench are in firmware/README.md under "Flash and first sound".
@@ -90,6 +91,13 @@ Only after these does the full device design get carved out.
 - 2026-12-20: The length of a tune is worked out on the board, by running the tune silently in the background, also for tunes that were there before. The fixed time under Playlist is only for tunes whose length is unknown. The page never shows a length that was not worked out or typed.
 - 2026-12-20: A typed length always wins. The length of a tune that loops is the intro and one pass.
 - 2026-12-20: Limits for that work: 60 s for a song, 15 minutes for a file. What runs into one counts as unknown and is not tried again until `kScanVersion` goes up. It waits while a key is held.
+- 2026-12-20: The project becomes a band: a main board without sound, with the MIDI keyboard, looper, clock and tracker, plays units by radio. Each unit is an instrument with its own ESP32-S3, page, looper, speaker and line out, and also works alone. Today's test module becomes the SID unit and loses nothing: direct playing, sounds, its own keyboard, SID tunes. Plan in docs/band.md, messages in docs/band-protocol.md.
+- 2026-12-20: Notes, knobs and clock go over ESP-NOW. The main board's hotspot carries web pages and updates.
+- 2026-12-20: A knob on the main board acts on the chosen unit, through the map that unit has for that keyboard. Knobs can also be fixed to one unit or to the main board. There is no mode to switch.
+- 2026-12-20: A unit's own keyboard stays live while it is in the band, so that a second person can play.
+- 2026-12-20: Voices of a SID tune can be switched off and the choice is remembered with the tune, so that other units can play those parts.
+- 2026-12-20: The owner adds a second ESP32-S3 as main board and gives full control of it for flashing. It counts as a board of this bench once it has been identified when plugged in.
+- 2026-12-20: An ESP32-P4 with touch display was set aside, the web page covers it. Wanted later: WAV drums, samples, and a DX7 style synth unit with full sound design, AMY (MIT) to be tried first.
 
 ## Hardware v0.1 draft board (see hardware/README.md)
 

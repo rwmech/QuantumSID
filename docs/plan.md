@@ -76,6 +76,7 @@ Done 2026-12-19:
 
 Still to do, in this order:
 
+- Do not count what comes over the link while the module restarts as errors, see the known fault in CLAUDE.md.
 - Joining a Wi-Fi network from the page.
 - A MIDI keyboard.
 - Filter sweeps by ear, on the 8580 and the 6581.
