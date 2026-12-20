@@ -28,7 +28,7 @@ void start();  // after nvs_flash_init(). Reads the settings, starts the USB por
 
 void note_on(int key, int velocity);  // 0 to 127 each, velocity 0 is a key up
 void note_off(int key, int velocity = 64);
-void controller(int number, int value);  // 122 and 124 to 127 are not passed on, see README.md
+void controller(int number, int value);  // 6, 38, 96 to 101, 122 and 124 to 127 are not passed on, see README.md
 void sustain(bool down);
 void bend(int value);      // -8192 to 8191
 void pressure(int value);  // of the channel

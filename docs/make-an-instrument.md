@@ -582,7 +582,7 @@ Rules for everybody on this radio: never send from a made-up address, send to al
 
 ## An example of use: other MIDI gear
 
-A digital piano in another room can be an instrument of the band. An ESP32-S3 beside it gets the notes by radio and passes them on. Such a MIDI bridge is being built in this project, in `host/midi-unit`. It is not in this branch yet. What it has to solve shows up in others too:
+A digital piano in another room can be an instrument of the band. An ESP32-S3 beside it gets the notes by radio and passes them on. Such a MIDI bridge is being built in this project, in [host/midi-unit](../host/midi-unit/README.md). It plays the gear from a test console, has not run on a board, and does not join the band yet. What it has to solve shows up in others too:
 
 - The way out is USB. The ESP32-S3 is the host and the piano the device, so the piano needs a USB port that takes MIDI. Power for such a port is often the hard part. See [the USB port](../hardware/test_module/README.md#midi-keyboard).
 - Gear with 5-pin sockets only: put a bought USB MIDI adapter into the same port. It has to be class compliant, which means it works on a computer without a driver. The wire behind it still runs at 31250 baud, one note takes about 1 ms. The bridge cannot see whether anything is connected behind the adapter, it only knows the adapter. An adapter may report two ports (cables) and have one socket.
@@ -596,6 +596,8 @@ Gear remembers, and it has no idea of our radio. What it holds when you lose it,
 - Keep room for the ends in the queue to the gear. When it is full refuse a new note, never an end.
 - A note that waited for long is better left out. Its end never is.
 - Of a wheel send only the newest position, or it fills the line.
+- Do not pass on controllers 6, 38 and 96 to 101. They can detune the gear, and it stays that way.
+- A program change without a bank is picked out of the bank that was chosen last. Send bank 0/0 before it.
 - Do not pass on controllers 122 and 124 to 127. They switch off the gear's own keys, or change how it takes channels and how many notes it plays, and it stays that way.
 - The sound comes later than from the other instruments, because the piano takes its own time. The protocol has a timing offset of up to 500 ms for loops. No firmware has it yet, and for live playing nothing can help.
 - The other way round, from the keys of the piano to the main board, the protocol has no message yet.
