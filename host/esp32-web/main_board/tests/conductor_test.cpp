@@ -124,12 +124,15 @@ TEST(away_and_back)
     b.pass(1500);
     CHECK(!b.view().unit[0].here);
     b.play(0x90, 60, 100);  // goes nowhere, and must not come out later
+    b.play(0x80, 60, 0);
+    b.play(0x90, 62, 100);  // but this one is still held then
     b.units[0]->keyboards = 0;
     b.units[0]->on = true;  // and still believes that it is in the band
     b.pass(5000);
     CHECK(b.view().unit[0].here);
     CHECK(b.units[0]->keyboards > 0);
-    CHECK_EQ(b.units[0]->sounds(), 0);
+    CHECK_EQ(b.units[0]->sounds(), 1);
+    CHECK(b.units[0]->sounding[0][62]);
 }
 
 TEST(one_that_says_bye_is_away_at_once)
@@ -401,9 +404,13 @@ TEST(somebody_says_that_a_unit_that_is_off_is_free)
             b.pass(1000);
         }
         u.on = true;
-        b.pass(5000);
+        int alone = 0;  // it never hears that it was taken out, not even to be fetched again
+        for (int i = 0; i < 500; i++) {
+            b.pass(10);
+            alone += u.solo;
+        }
         CHECK(b.view().unit[0].here);
-        CHECK(!u.solo);
+        CHECK_EQ(alone, 0);
         CHECK_EQ(u.place, 1);
         CHECK(strcmp(b.view().unit[0].called, "Bass") == 0);
         CHECK_EQ(b.view().found_count, 0);
@@ -632,6 +639,7 @@ TEST(one_that_was_set_to_solo_by_hand_stays_so)
     u.say(band::MSG_BYE, band::Bye{band::BYE_LEAVING});
     b.pass(5);
     u.alone();
+    u.home = 0;  // somebody chose that
     const int invites = u.invites;
     b.pass(20000);
     CHECK_EQ(u.invites, invites);
@@ -773,6 +781,8 @@ TEST(a_unit_is_removed_while_it_plays)
     b.pass(50);
     CHECK_EQ(u.sounds(), 1);
     b.lost = 70;
+    b.lose_type = band::MSG_BYE;  // and the first goodbyes for certain, so that it must be told again
+    b.lose_next = 3;
     CHECK(b.main->remove(1, b.now) == Result::Ok);
     b.pass(3000);
     CHECK_EQ(u.sounds(), 0);
@@ -1394,7 +1404,7 @@ TEST(who_plays_is_shown_for_a_moment)
     b.pass(1500);
     CHECK_EQ(b.view().unit[0].played, 0);
     Conductor::Figures f[Conductor::kPlaces];
-    CHECK_EQ(b.main->figures(f), 1);
+    CHECK_EQ(b.main->figures(f, b.now), 1);
     CHECK(f[0].delay_us > 500 && f[0].delay_us < 2500);
     CHECK_EQ(f[0].lost, 0);
 }
@@ -1431,7 +1441,7 @@ TEST(nothing_hangs_after_playing_over_a_bad_radio)
             }
         }
         b.play(0xb0, 64, 0);
-        b.pass(700);
+        b.pass(1500);
         const Conductor::View &v = b.view();
         for (int i = 0; i < 3; i++) {
             CHECK_EQ(b.units[i]->sounds(), 0);

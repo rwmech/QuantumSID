@@ -35,6 +35,8 @@
 #include "midi.h"
 #include "nvs.h"
 #include "outgoing.h"
+#include "radio_watch.h"
+#include "save_when.h"
 #include "shelf.h"
 #include "status_light.h"
 #include "usb_midi.h"
@@ -46,7 +48,6 @@ namespace {
 
 const char *TAG = "stage";
 constexpr uint32_t kTickMs = 10;
-constexpr int64_t kQuietUs = 2000000;  // a change is stored once there was no other for this long
 constexpr int64_t kGlowUs = 220000;    // how long a note is seen on the light
 constexpr uint32_t kKnobsMagic = 0x32424e4b;  // another one when Knob changes
 constexpr uint32_t kBeforeMagic = 0x31424e4b;  // KnobBefore
@@ -54,6 +55,7 @@ constexpr uint32_t kBeforeMagic = 0x31424e4b;  // KnobBefore
 Lock g_lock;
 QueueHandle_t g_monitor = nullptr;
 std::atomic<int> g_slowest{0};
+std::atomic<uint32_t> g_restarts{0};  // of the radio, because it did not send any more
 std::atomic<bool> g_in_use{false};
 std::atomic<int64_t> g_lit_at{0};
 std::atomic<uint8_t> g_lit_kind{0};
@@ -185,6 +187,24 @@ void flush()
     }
 }
 
+// Without the hotspot, whose devices notice nothing of it
+void heal_radio(int64_t now, bool &up)
+{
+    static RadioWatch watch;
+    const band_radio::Figures f = band_radio::figures();
+    if (watch.sick(now, f.sent + f.to_all, f.confirmed + f.failed, f.refused + f.silent)) {
+        ESP_LOGW(TAG, "the radio does not send any more, starting it again");
+        band_radio::stop();
+        {
+            Guard g(g_lock);
+            radio_gone(*g_out, *g_band, now);  // what was in the air is never told about
+        }
+        up = false;  // run() starts it
+        g_in_radio = 0;
+        g_restarts++;
+    }
+}
+
 void run(void *)
 {
     static band_radio::Event e;
@@ -194,6 +214,10 @@ void run(void *)
         int64_t now = now_us();
         if (!up && wifi::hotspot_run()) {
             up = band_radio::start(band_radio::Role::Main);
+            {
+                Guard g(g_lock);
+                radio_gone(*g_out, *g_band, now_us());  // what waited would go out late
+            }
             if (!up) {
                 status_light::error(2000);
                 vTaskDelay(pdMS_TO_TICKS(1000));
@@ -234,6 +258,7 @@ void run(void *)
             tell_page();
         }
         flush();
+        heal_radio(now, up);
         if (ticked) {
             show_beat(shown);
             glow(now);
@@ -255,10 +280,8 @@ Shelf g_shelf;
 uint32_t g_knobs_of = 0;  // whose knobs are in use, 0 for nobody's
 char g_knobs_name[band::kKeyboardNameSize] = "";
 band::Keyboard g_keyboard = {};
-uint32_t g_kept = 0;         // Conductor::changes() as stored
-uint32_t g_seen = 0;         // and as of the last look
-uint32_t g_serial_seen = 0;  // of the knobs
-int64_t g_changed_at = 0;
+uint32_t g_kept = 0;  // Conductor::changes() as stored
+SaveWhen g_save_when;
 
 // "knobs0" to "knobs7" are from older firmware and stay for it
 void place_key(int place, char (&key)[8]) { snprintf(key, sizeof key, "map%d", place); }
@@ -474,7 +497,7 @@ void start()
     } else {
         kept = {};
     }
-    g_kept = g_seen = g_band->changes();
+    g_kept = g_band->changes();
     if (!fetch("shelf", &g_shelf, sizeof g_shelf, sizeof g_shelf) || !g_shelf.good()) {
         g_shelf = Shelf();
     }
@@ -484,7 +507,7 @@ void start()
         memcpy(g_knobs_name, workroom()->name, sizeof g_knobs_name);
         g_knobs_name[sizeof g_knobs_name - 1] = 0;
     }
-    g_serial_seen = g_book.serial;
+    g_save_when.start(g_band->changes() + g_book.serial, g_band->urgent());
     if (xTaskCreatePinnedToCore(run, "radio", 6144, nullptr, kPrioLinkRx, nullptr, kCoreMidi) != pdPASS) {
         ESP_LOGE(TAG, "the task of the radio did not start");
         status_light::error(INT32_MAX);
@@ -494,20 +517,13 @@ void start()
 void tick()
 {
     follow_keyboard();
-    const int64_t now = now_us();
-    uint32_t changes, serial;
+    bool due;
     {
         Guard g(g_lock);
-        changes = g_band->changes();
-        serial = g_book.serial;
+        const int64_t now = now_us();
+        due = g_save_when.due(now, g_band->changes() + g_book.serial, g_band->urgent(), g_band->playing(now));
     }
-    if (changes != g_seen || serial != g_serial_seen) {
-        g_seen = changes;
-        g_serial_seen = serial;
-        g_changed_at = now;
-    }
-    if (g_changed_at && now - g_changed_at > kQuietUs) {
-        g_changed_at = 0;
+    if (due) {
         save_at_once();
     }
 }
@@ -519,6 +535,11 @@ void save_at_once()
 }
 
 bool in_use() { return g_in_use; }
+
+bool move_to(uint8_t channel)
+{
+    return with_band([&](Conductor &c) { return c.move_to(channel, now_us()); });
+}
 
 bool playing()
 {
@@ -587,10 +608,10 @@ void radio_json(Json &j)
     uint32_t bad;
     {
         Guard g(g_lock);
-        count = g_band->figures(f);
+        count = g_band->figures(f, now_us());
         bad = g_band->bad_frames();
     }
-    j.num("bad", bad);
+    j.num("bad", bad).num("restarts", g_restarts.load());
     band_json::radio(j, "units", f, count);
 }
 

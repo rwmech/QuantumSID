@@ -72,6 +72,15 @@ public:
     }
     int waiting() const { return count_; }
 
+    // Nothing that waits goes out any more. See radio_gone()
+    void clear()
+    {
+        count_ = 0;
+        for (int i = 0; i < kRoom; i++) {
+            order_[i] = static_cast<uint8_t>(i);
+        }
+    }
+
     int64_t key_at = 0;  // the key that is being worked on
 
 private:
@@ -99,3 +108,13 @@ private:
     uint8_t order_[kRoom];  // slots of item_: those in use, the oldest first, then the free ones
     int count_ = 0;
 };
+
+// The radio was stopped, or could not be started, or has just started after that. Nothing that
+// was in the air is told about any more, and what waits here would go out late: a start of a
+// note later than it was played is worse than a lost one. So all of it counts as lost, at once
+// and for every unit, and the Conductor sends again what it sends again.
+inline void radio_gone(Outgoing &out, Conductor &band, int64_t now)
+{
+    out.clear();
+    band.radio_lost(now);
+}

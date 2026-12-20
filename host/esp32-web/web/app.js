@@ -143,12 +143,17 @@ const tight = matchMedia('(min-width: 721px) and (max-width: 1080px)');  // litt
 
 // Server ----------------------------------------------------------------
 
+let requests = 0;  // the board has one task for the page, so a long answer keeps the live view waiting
+
 async function request(path, options = {}) {
   let reply;
+  requests++;
   try {
     reply = await fetch(path, options);
   } catch (e) {
     throw new Error('The board does not answer');
+  } finally {
+    requests--;
   }
   const data = await reply.json().catch(() => ({}));
   if (!reply.ok) throw new Error(data.error || 'The board could not do that');
@@ -187,7 +192,18 @@ let reload = true;  // the board may have restarted since, and its list numbers 
 function connect() {
   const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
   ws.binaryType = 'arraybuffer';
+  // The board says something every second. A browser whose Wi-Fi was gone for a moment does not
+  // notice for minutes that a connection is dead
+  let heard = performance.now();
+  let looked = heard;
+  const watch = setInterval(() => {
+    const now = performance.now();
+    if (now - looked > 3000) heard = now;  // this page was asleep
+    looked = now;
+    if (now - heard > (requests ? 60000 : socket === ws ? 5000 : 15000)) over();
+  }, 1000);
   ws.onopen = () => {
+    heard = performance.now();
     socket = ws;
     retry = 500;
     reload = true;
@@ -195,10 +211,14 @@ function connect() {
     $('offline').hidden = true;
   };
   ws.onmessage = (e) => {
+    heard = performance.now();
     if (typeof e.data === 'string') onText(JSON.parse(e.data));
     else onBinary(new Uint8Array(e.data));
   };
-  ws.onclose = () => {
+  const over = () => {
+    clearInterval(watch);
+    ws.onopen = ws.onmessage = ws.onclose = null;
+    ws.close();
     socket = null;
     heldKeys.clear();
     // The small browser a phone opens for a new network may not have live connections, so
@@ -211,6 +231,7 @@ function connect() {
     setTimeout(connect, retry);
     retry = Math.min(retry * 2, 4000);
   };
+  ws.onclose = over;
 }
 // shared: off
 
