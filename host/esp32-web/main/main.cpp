@@ -72,6 +72,10 @@ extern "C" void app_main()
     const esp_app_desc_t *me = esp_app_get_description();
     ESP_LOGI(TAG, "QuantumSID web player %s, %u KB PSRAM", me->version,
              unsigned(heap_caps_get_total_size(MALLOC_CAP_SPIRAM) / 1024));
+    // What is larger goes to the external memory, 16 KB is the rule of ESP-IDF. An answer that grows
+    // to 100 KB takes 8 and then 16 of the internal memory on its way there, for a moment both.
+    // Stacks, the radio and DMA ask for internal memory by name.
+    heap_caps_malloc_extmem_enable(2048);
     status_light::start(kPinLight);
     vTaskPrioritySet(nullptr, kPrioHouse);
     start_nvs();

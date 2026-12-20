@@ -1,78 +1,143 @@
 # The band: one main board, many instruments
 
-Status: approved by the owner 2026-12-20, being built. Started with the SID unit on the network and the main board. How the boards talk: [band-protocol.md](band-protocol.md). Today's test module becomes the SID unit.
+Updated 2026-12-20. The plan was approved by the owner that day and is being built. Each part below says whether it exists.
 
-![The main board, the units and how they connect](band.png)
+New here? [How the band works](../README.md#how-the-band-works) in the README says which hotspot to join, how a key gets to the sound, and where knobs are set up.
+
+An instrument is called a unit in the code, in file names and in [band-protocol.md](band-protocol.md), which says how the boards talk. Both words mean the same.
+
+![The main board, the instruments and how they connect](band.png)
 
 ## The idea
 
-- Each unit is an instrument with its own ESP32-S3, its own web page, its own looper, a speaker and a line out.
-- The main board is the one man band: one keyboard, plugged in there, plays and records every unit by radio. It makes no sound.
-- A unit also works alone, with its own keyboard or pads. A second person can play it while the band runs.
-- The main board knows nothing about SID voices or samples. It sends MIDI to an instrument. A new kind of unit does not change the main board.
+- Each instrument has its own ESP32-S3, its own web page and a speaker. Later also a looper and a line out.
+- The main board is the one man band: one keyboard, plugged in there, plays every instrument by radio. Later it also records them. It makes no sound.
+- An instrument also works alone, with its own keyboard or pads. A second person can play it while the band runs.
+- The main board knows nothing about SID voices or samples. It sends MIDI to an instrument, and the instrument tells which settings it has. A new kind of instrument does not change the main board.
+- So anybody can build one: [make-an-instrument.md](make-an-instrument.md).
+
+## How an instrument gets into the band
+
+Decided 2026-12-20, being built:
+
+- Power up the instrument.
+- Open the Live page of the main board. It scans by itself, and Scan now scans at once. An instrument that is free shows up as what it is: SID, Synth, or SID 2 for a second one.
+- Press Add to the band. No dialog, no password, and nothing to set on the instrument.
+
+After that:
+
+- It can be given a name on the main board's page.
+- Always connect this instrument is a switch on its card, on from the start. On: the instrument comes back by itself after every power-up, in any order. Off: it belongs to the band only until it or the main board is powered off or restarts. Then it is free again.
+- Remove from the band puts it back on Solo, with its own hotspot.
+- Another band can claim it only after it was removed or restarted. After a power-up it looks for its own main board for 15 seconds. If that is not there, any main board may add it. Until one does, it still returns to its own.
+- Little security is wanted here. Anyone with a main board in range can add an instrument that is free.
+
+What the firmware on the boards does today is the first version. On the page of the instrument, under Settings, choose In a band, press Look for main boards and pick one. Then press Add to the band on the page of the main board. This way stays possible.
 
 ## What happens when you play
 
 ![Six activities on the same map](activities.png)
 
-## Units
+A and B work with the SID on real boards, B since 2026-12-20. C, E and F come with the looper and the tracker, which are being built. D is planned for after that.
 
-| Unit | Sound | Notes |
+## The instruments
+
+| Instrument | Sound | State |
 |---|---|---|
-| Main board | none | Picks the instrument, records and loops, takes over, holds the tracker and the clock, runs the hotspot |
-| SID unit | SID emulation | Today's tunes, sounds and filter. Tunes stay a feature of this unit only |
-| Drum unit | WAV player with a drum kit | One sound for each key or pad |
-| Sample unit | WAV player with a piano, bass and so on | Same firmware as the drum unit, samples pitched across the keys |
-| Synth unit | DX7 style FM, Juno style analog and more, with the AMY engine (MIT) | Wanted by the owner, with full control of the sound on its page. Try AMY on an ESP32-S3 first: how many notes |
+| Main board | none. Picks the instrument, has the knobs and the clock, runs the hotspot. Later loops, taking over and the tracker | First version, plays the SID on real boards |
+| SID | SID emulation, with tunes, sounds and filter. Tunes stay a feature of this one only | Works on real boards, by itself and in the band |
+| Synth | DX7 style FM, analog style sounds and a piano, with the AMY engine (MIT). Wanted: full control of the sound on its page | 15 sounds of our own and the piano pass their PC tests. Never ran on a board, has no radio and no page yet |
+| MIDI bridge | none. Passes the notes on to other MIDI gear over USB. Gear with 5-pin sockets takes a bought USB MIDI adapter | Being built |
+| Drums | WAV player with a drum kit, one sound for each key or pad | Not started |
+| Samples | WAV player with a piano, bass and so on. Same firmware as the drums, samples pitched across the keys | Not started |
 
-All units share one base: radio, clock, looper, USB MIDI, web page, updates, settings. Only the sound part differs. The SID unit is today's build. The drum and sample units need no RP2350: their ESP32-S3 plays the samples itself.
+All are to share one base: radio, clock, USB MIDI, web page, updates, settings, light, later the looper. Only the sound part differs. Today that base is part of the firmware of the SID. It gets split out after the current round, see [plan.md](plan.md).
+
+The SID has an RP2350 for its sound. The others need none: their ESP32-S3 makes the sound itself.
 
 ## Solo and Band
 
-A slide switch on each unit, read by the firmware.
+- Solo: own hotspot, or your home Wi-Fi. The instrument is one by itself. This is how it leaves the factory.
+- Band: on the main board's hotspot. The main board can play it, and later record it and run its loops.
+- The instrument's own USB keyboard works in both, so that a second person can play (decided 2026-12-20).
+- Both players have their own keys, pedal, wheels and pressure. Where the sound has one value for both, the last one moved wins. Who leaves puts back only what he moved last.
+- If both play one instrument at once, both are heard until its voices run out. Then the oldest note ends.
+- The first plan had a slide switch for Solo and Band on every instrument. With Add and Remove on the main board nothing has to be set there. Whether a case still gets one is open.
 
-- Solo: own hotspot, own clock. The unit is an instrument by itself.
-- Band: joins the main board's hotspot and follows its clock. The main board can play it, record it and run its loops.
-- The unit's own USB keyboard works in both. Proposed, because switching it off in Band would stop a drummer from joining in.
-- If both play one unit at once, both are heard until its voices run out, then the newest note wins. Proposed.
+## Several keyboards, pads and knobs
 
-## Looper
+Wanted by the owner 2026-12-20 and being designed. It comes after adding instruments with one key press and after the list of tunes. Today the main board takes one keyboard.
 
-- Every unit has one: record, play over it, undo, stop, clear. It works alone and from the main board.
-- A loop is MIDI events, not sound, so the sound can be changed afterwards.
-- The main board keeps the song and every loop in it. Each unit plays its own copy of its part, so the band goes on if the radio drops out for a moment.
-- Loops go both ways. One recorded on the main board is copied to a unit. One recorded on a unit, with the keys or pads plugged into it, is offered to the main board.
-- Lengths are whole bars. In Band all loops start on the main board's bar line.
-- Taking over: a pad or key pauses the loop so that the part can be played live. The same pad brings it back on the next bar.
-- A loop and live playing on one SID unit share its 3 voices. More emulated SIDs in the unit would give each its own.
+- Several MIDI devices at once at the main board, through a USB hub: keyboards, pads, boxes with knobs. The main board becomes a mapper that translates MIDI.
+- Keys are not mapped one by one. A keyboard plays one instrument, note for note. From the start that is the selected one.
+- All the rest can be mapped: knobs, buttons, wheels and pads, each to any number of targets, and several to one target. A target is on any instrument or on the band itself. So one box of pads can play drums on one instrument and start a tune on another.
+- A notation for it, the owner's idea. Proposed: `device:channel:control -> instrument:target`, for example `pads:10:note36 -> drums:note36`. The page shows mappings this way, and a whole setup can be saved as text.
+- How many devices: from reading ESP-IDF 5.4.0, not tested. The ESP32-S3 has 8 USB host channels. A hub takes 2 and a MIDI device with both directions 3, so two such devices fit on a hub. More could be plugged into the instruments, if those pass on what is played there. The protocol has no message for that yet.
 
 ## Radio and time
 
-- ESP-NOW carries notes and clock. The hotspot carries web pages and updates. Both run on the same radio and channel.
-- Limits from ESP-IDF 5.4: 20 paired units for ESP-NOW, 15 devices on a hotspot. Ours is set to 4 today.
-- Each note message also says which keys are down, so the next one repairs a lost one.
+- ESP-NOW carries notes, knobs and clock. The hotspot of the main board carries web pages and updates. Both run on the same radio and channel.
+- A band has room for 8 instruments. ESP-IDF 5.4 allows 20 paired devices for ESP-NOW and 15 on a hotspot. The main board asks for all 15, so some are left for phones and tablets.
 - The main board sends the time again and again, since the clocks of two boards drift apart.
-- Each unit has a timing offset in milliseconds, set by ear against a click. Loops start that much early. It cannot help live playing, or a delay that changes from one note to the next.
+- Each instrument has a timing offset in milliseconds, set by ear against a click. Loops start that much early. It cannot help live playing, or a delay that changes from one note to the next. It is in the protocol, but not in the firmware yet.
+
+The radio heals itself. All of this is built and passes its PC tests, with a made-up radio that loses, repeats and delays messages. Nobody has tried it on purpose with real boards yet:
+
+- Each note message also says which keys are down, so the next one repairs a lost one. While a key is held that comes every 50 ms.
+- The start of a note that got lost is not sent later, because late is worse than never.
+- When nothing comes for 0.3 seconds, an instrument lets go of all keys that came by radio. No note hangs.
+- An instrument that the main board does not hear for 5 seconds counts as away. Its card stays, and it comes back by itself.
+- An instrument that does not hear the main board for 10 seconds opens its own hotspot and works alone. It returns by itself, but not while somebody plays it.
+- If your home Wi-Fi drops, the band goes on. The main board does not look for it while an instrument is there, because looking takes the radio away from the notes.
+
+## SID tunes with a band
+
+- A SID tune can play beside the other instruments. Each of its 3 voices can be switched off, so that the lead or the drums of a tune can be played by another instrument. Remembered with the tune, for each of its songs.
+- The main board is to show a list of the tunes on a SID, to pick one there (asked for by the owner 2026-12-20). Not built yet.
+- Knobs on the main board act on the instrument that is chosen, with the map that instrument has for that keyboard. Some can be fixed to one instrument or to the main board. No mode to switch.
+- The SID tells the main board 253 settings: volume, voices of the tune, chip and the whole sound editor.
+
+All of this is built and passes its PC tests (2026-12-20). The switches for the voices and the 253 settings have not been tried on a board.
+
+## Looper and tracker
+
+Being built, on the main board first. The order is the owner's (2026-12-20):
+
+- First a simple looper for each instrument: record, play back, edit. It is basically one track of the tracker.
+- Then the full tracker: arrange music across all instruments, load and save .mid files.
+- Both share one model: a loop and a tracker pattern are the same thing seen in two ways.
+- Proposed, not decided: a song is a standard MIDI file. What MIDI cannot say, such as which instrument, sound and pattern, is inside it as events that other programs skip.
+
+How loops are to work:
+
+- Record, play over it, undo, stop, clear. Later an instrument can also loop by itself, without a main board.
+- A loop is MIDI events, not sound, so the sound can be changed afterwards.
+- The main board keeps the song and every loop in it. Each instrument plays its own copy of its part, so the band goes on if the radio drops out for a moment.
+- Loops go both ways. One recorded on the main board is copied to an instrument. One recorded on an instrument, with the keys or pads plugged into it, is offered to the main board.
+- Lengths are whole bars. In Band all loops start on the main board's bar line.
+- Taking over: a pad or key pauses the loop so that the part can be played live. The same pad brings it back on the next bar.
+- A loop and live playing on one SID share its 3 voices. More emulated SIDs in it would give each its own.
 
 ## Hardware to settle
 
 - A board with one USB-C port cannot take its power and a keyboard on that port without more parts. Either two ports, or a separate 5 V input that also feeds the keyboard.
 - Line out: a DAC such as the PCM5102A on the same three I2S wires as the amp. The MAX98357A drives a speaker and must not go into a mixer. The jack tells the board that a plug is in, and the speaker goes off.
-- Flash: 16-bit mono samples at 44.1 kHz take 88 KB a second. About 2 MB free on a 4 MB board is 24 seconds, enough for a drum kit. Melodic samples want 16 MB.
+- Flash for samples: 16-bit mono at 44.1 kHz takes 88 KB a second. About 2 MB free on a 4 MB board is 24 seconds, enough for a drum kit. Melodic samples want 16 MB.
 - One inner board for every shell, with the ports, speaker and screw holes in fixed places.
-- Several units on one supply and one mixer may hum. Audio isolation transformers are the known cure.
+- Several instruments on one supply and one mixer may hum. Audio isolation transformers are the known cure.
 
-## To measure before anything is bought
+## To measure
 
-- Can an ESP32-S3 make SID sound alone, and how many SIDs? If not, the SID unit keeps its RP2350.
-- How many SIDs the RP2350 manages at 150 and 300 MHz.
-- Time from a key on the main board to the sound of a unit, average and worst, with the web page in use.
+Measured 2026-12-20 with the main board and the SID next to each other, about 1,000 messages: none lost, 1.5 ms on average and 19.6 ms at worst until the radio confirms. The slowest key took 17 ms from USB to the radio.
+
+Not measured yet:
+
+- Time from a key on the main board to the sound of an instrument, average and worst, with the web page in use.
+- How many messages get lost across a room, through a wall and at the distance of a stage.
 - How far two loops are apart after 10 minutes.
-
-## SID tunes with a band
-
-- A SID tune can play beside the other units. Each of its 3 voices can be switched off, so that the lead or the drums of a tune can be played by another unit. Remembered with the tune.
-- Knobs on the main board act on the unit that is chosen, with the map that unit has for that keyboard. Some can be fixed to one unit or to the main board. No mode to switch.
+- Can an ESP32-S3 make SID sound alone, and how many SIDs? If not, the SID keeps its RP2350.
+- How many SIDs the RP2350 manages at 150 and 300 MHz.
+- How many notes AMY holds on an ESP32-S3.
 
 ## Set aside
 
@@ -80,9 +145,4 @@ A slide switch on each unit, read by the firmware.
 
 ## Order
 
-- SID unit on the network, main board with live playing, knobs, unit choice and volumes. Measure delay and loss.
-- Clock, then the looper, on units and main board.
-- WAV player with a drum kit.
-- Speed tests: SIDs on the RP2350 at 150 and 300 MHz, SID and AMY on an ESP32-S3.
-- Synth unit.
-- Tracker on the main board.
+[plan.md](plan.md) has the order of the work and what is done.

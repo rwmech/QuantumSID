@@ -101,5 +101,13 @@ int take(mapping::Job *out, int max);
 void settle(const mapping::Job *jobs, int count);
 void lift(int part, bool single, qsid::Instrument &instrument);
 void parts(uint16_t channels, uint16_t on, uint16_t came);  // see Mapper::parts()
+// What a part hears and how many notes it plays at once, 0 while it is off. With shared() the
+// module does not know which notes only a pedal holds, so in here those are ended first.
+struct Room {
+    uint8_t channel;    // 1 to 16, 0 for all
+    uint8_t low, high;  // keys
+    uint8_t notes;
+};
+void room(int part, const Room &r);
 
 }  // namespace midi

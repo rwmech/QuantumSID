@@ -33,6 +33,7 @@
 #include "esp_ota_ops.h"
 #include "esp_timer.h"
 #include "lwip/sockets.h"
+#include "kept_room.h"
 #include "midi.h"
 #include "portal.h"
 #include "settings.h"
@@ -170,7 +171,10 @@ std::string header(httpd_req_t *req, const char *name)
     return v;
 }
 
-bool known_host(const std::string &host) { return portal::host_ok(host, wifi::kHostName); }
+bool known_host(const std::string &host)
+{
+    return portal::host_ok(host, wifi::kHostName) || portal::host_ok(host, wifi::own_name());
+}
 
 // True if the request came in on this board's address on the hotspot
 bool on_hotspot(httpd_req_t *req)
@@ -626,7 +630,11 @@ esp_err_t on_live(httpd_req_t *req)
     if (f.len == 0) {
         return ESP_OK;
     }
-    static uint8_t data[kMaxMessage];
+    static KeptRoom room;  // one task, and one message at a time
+    uint8_t *const data = room.get(kMaxMessage);
+    if (!data) {
+        return ESP_ERR_NO_MEM;  // ends this connection. The page opens the next one, and that asks again
+    }
     f.payload = data;
     if (httpd_ws_recv_frame(req, &f, f.len) != ESP_OK) {
         return ESP_FAIL;

@@ -1,6 +1,6 @@
 # common
 
-Code both ends of the link share: the RP2350 module and any host. Plain C++17, no libraries, no heap, no exceptions, no RTTI. Compile every `.cpp` here into your firmware and add this folder to the include path.
+Code that several boards share. The `qsid_` files are for both ends of the serial link: the RP2350 module of the SID and any host. The `band_` files are for the radio between a main board and its units. Plain C++17, no libraries, no heap, no exceptions, no RTTI. Compile every `.cpp` here into your firmware and add this folder to the include path.
 
 - `qsid_protocol.h`: command, reply, result, state, event and CONFIG numbers, the limits, and encode/decode helpers for INFO, STATUS and MONITOR.
 - `qsid_crc.h`: CRC-16/CCITT-FALSE for frames, CRC-32 for tune files. Both can be continued over several buffers.
@@ -9,7 +9,7 @@ Code both ends of the link share: the RP2350 module and any host. Plain C++17, n
 - `qsid_presets.h`: the factory sounds. The module boots with preset N in instrument slot N, so MIDI program change N plays it. There are 128 slots and at most 112 presets, so 12 stay free. A host may use the last 4 slots, for the sounds it edits and for a demo. New presets go to the end: the numbers of the others are stored on boards and in keyboards. A new preset or a new setting also needs its text in `host/esp32-web/web/help.js`, a test there checks it.
 - `band_protocol.h`: what a main board and its units say to each other by radio. Frames, all messages, lost and repeated ones, `KeySender` and `KeyReceiver` for held keys, `BarClock` for bars and beats. It needs `qsid_crc.cpp` and nothing else. Spec: [docs/band-protocol.md](../docs/band-protocol.md).
 
-The spec is [docs/protocol.md](../docs/protocol.md).
+The spec of the serial link is [docs/protocol.md](../docs/protocol.md).
 
 ## Building an editor from the field table
 

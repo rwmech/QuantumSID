@@ -290,8 +290,9 @@ bool remove(uint32_t id)
         return false;
     }
     storage::removed(g_tunes[i].size);
-    storage::drop(beside(id, Beside::Found).c_str());
-    storage::drop(beside(id, Beside::Typed).c_str());
+    for (const Beside kind : {Beside::Found, Beside::Typed, Beside::Muted}) {
+        storage::drop(beside(id, kind).c_str());
+    }
     memmove(g_tunes + i, g_tunes + i + 1, (g_count - i - 1) * sizeof(Tune));
     g_count--;
     for (int k = 0; k < g_count; k++) {  // there may be room now

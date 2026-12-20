@@ -76,7 +76,8 @@ public:
 
     State state(int64_t now) const;
     const Home &home() const { return home_; }
-    // home() is to be kept. At once for a new place or band, else at most once a minute
+    // home() is to be kept. The first change after the start at once, then at most once a minute.
+    // What is lost with the power in between, the main board says again
     bool take_changed()
     {
         const bool c = changed_;
@@ -86,6 +87,7 @@ public:
     int64_t heard() const { return heard_; }  // the last HERE, 0 for never
     bool holding() const { return keys_.holding(); }  // a key that came by radio is down
     bool waits() const { return order_.clock != 0; }  // for the time to start a tune
+    void cancel_tune() { order_.clock = 0; }  // somebody here does not want that one
     bool removed() const { return removed_; }  // somebody took this unit out of the band
     const band::BarClock &bars() const { return bars_; }
 
@@ -101,6 +103,7 @@ private:
     static constexpr int64_t kKeepEvery = 60000000;  // each time is a write to flash
     static constexpr int64_t kSilence = 3000000;   // HERE and nothing else for so long: it has dropped us
     static constexpr int64_t kMostGap = 10000000;  // between two HELLOs about that
+    static constexpr int64_t kNoClock = 5000000;   // a tune waits so long for the shared clock to come back
     static constexpr int kFlights = 12;
 
     void here(const uint8_t from[6], const band::Frame &f, int64_t now);
@@ -111,7 +114,7 @@ private:
     void answer_settings(uint16_t first);
     void tell_values();
     void tell_tune(int64_t now);
-    void start_tune();
+    void start_tune(int64_t now);
     void keep(int64_t now);
     uint8_t *content() { return frame_ + band::kHeaderSize; }
     bool post(uint8_t type, size_t len);
@@ -121,7 +124,7 @@ private:
     Home home_ = {};
     Home kept_ = {};
     int64_t kept_at_ = 0;
-    bool on_ = false, in_ = false, removed_ = false, changed_ = false, at_once_ = false;
+    bool on_ = false, in_ = false, removed_ = false, changed_ = false;
     // For HELLO: goes up with introduce(), what the last one said, and what has arrived
     uint8_t news_ = 0, said_news_ = 0, told_news_ = 0;
     bool knows_run_ = false;
@@ -151,6 +154,7 @@ private:
     bool knows_tune_ = false;
 
     band::Tune order_ = {};  // waits for its time, with a clock of 0 for none
+    int64_t clock_at_ = 0;   // when the shared clock was last there meanwhile
 
     band::SettingsPage page_ = {};
     uint8_t frame_[band::kMaxFrame] = {};

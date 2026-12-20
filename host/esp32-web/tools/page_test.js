@@ -119,6 +119,14 @@
     await test('another song of the tune', () => set($('song'), '3'), () => state.player.song === 3);
     await test('stop', () => $('stop').click(), () => state.player.state === 'stopped');
     await test('mute voice 2', () => lanes[1].mute.click(), () => state.settings.mute === 2 && lanes[1].mute.getAttribute('aria-pressed') === 'true');
+    await test('another song has all its voices', () => $('next').click(), () => state.player.id === 2 && state.settings.mute === 0);
+    await test('and the first one is as it was left', () => $('prev').click(), () => state.player.id === 1 && state.player.song === 1 && state.settings.mute === 0);
+    await test('a voice that is off comes back with its song', () => act('/api/player', { do: 'song', song: 3 }), () => state.settings.mute === 2
+      && lanes[1].mute.getAttribute('aria-pressed') === 'true');
+    await test('stop again', () => $('stop').click(), () => state.player.state === 'stopped');
+    await test('silent', () => $('silent').click(), () => state.settings.silent === 1 && $('silent').getAttribute('aria-pressed') === 'true'
+      && $('silent').querySelector('use').getAttribute('href') === '#i-mute' && state.settings.volume > 0);
+    await test('and heard again', () => $('silent').click(), () => state.settings.silent === 0 && $('silent').getAttribute('aria-pressed') === 'false');
     await test('volume', () => set($('volume'), '77', 'input'), () => state.settings.volume === 77);
     await test('chip model', () => set(document.querySelector('input[name="chip"][value="2"]'), true), () => state.settings.chip === 2);
     await test('the light on the board', () => set($('f-light'), '60', 'input'), () => state.settings.light === 60);
@@ -1433,7 +1441,7 @@
       await answer();
     }, () => /waiting to be let in by Rehearsal room/i.test($('band-now').textContent) || state.band.state === 'in');
     await test('in its band', null, () => state.band.state === 'in' && /In the band of Rehearsal room \(QuantumBand-12AB\)/.test($('band-now').textContent)
-      && /192\.168\.4\.3/.test($('band-now').textContent) && /in a band/.test($('wifi-now').textContent) && !seen('fallback'));
+      && /192\.168\.4\.3 and http:\/\/quantumsid-ab12\.local/.test($('band-now').textContent) && /in a band/.test($('wifi-now').textContent) && !seen('fallback'));
     await test('only the one with that address is chosen', null, () => state.band.id === '0200000012AB'
       && [...$('band-found').children].map((li) => /chosen/.test(li.textContent)).join() === 'true,false,false');
     await test('choose it again to start over', async () => {
@@ -1448,6 +1456,49 @@
       received(2, 0x80, 61, 0);
       return /main board/.test($('monitor').firstChild.textContent);
     });
+    await test('its keyboard counts while none is plugged in here', () => server('/__plug?0'), () => plugged()
+      && $('midi-title').textContent === 'Stage 61, at the main board' && keysName() === 'Stage 61');
+    const asksFor = () => mapper?.step === 'wait' && mapper.asked < Infinity && state.midi.learning && sameTarget(state.midi.learning, mapper.what);
+    const far = (messages) => server('/__midi?' + messages);
+    const iconOf = (target) => marks.get(mapped(target));
+    location.hash = '#sounds';
+    await until(() => !$('sounds-screen').hidden);
+    await test('a knob icon waits for the keyboard at the main board', () => iconOf('field filter_release').click(), () => asksFor()
+      && /Turn a knob/.test($('mapper-body').textContent) && !/No keyboard/.test($('mapper-body').textContent));
+    await test('its knob is mapped', () => far('b0,21,10;b0,21,40'), () => mapper?.step === 'set'
+      && midi.maps.some((m) => m.source === 'controller' && m.number === 21 && m.name === 'filter_release'));
+    await test('and a key of it', async () => {
+      closeMapper();
+      await until(() => !state.midi.learning);
+      iconOf('field osc1_filter').click();
+      await until(asksFor);
+      await far('90,61,80;80,61,0');
+    }, () => mapper?.step === 'set' && midi.maps.some((m) => m.source === 'key' && m.number === 61 && m.name === 'osc1_filter'));
+    await test('both are in the profile of that keyboard', null, () => activeProfile().device === 'Stage 61');
+    await test('the keyboard goes to another instrument while the dialog waits', async () => {
+      closeMapper();
+      iconOf('field glide').click();
+      await until(asksFor);
+      await server('/__far?0');
+    }, () => mapper?.step === 'none' && /does not play this one now/.test($('mapper-body').textContent) && /page of the main board/.test($('mapper-body').textContent)
+      && /does not play this one now/.test($('mapper-said').textContent));
+    await test('and comes back', () => server('/__far?1'), asksFor);
+    closeMapper();
+    await test('without room for its profile', async () => {
+      await server('/__guest?1');
+      location.hash = '#midi';
+      await until(() => !$('midi-screen').hidden);
+    }, () => /has no profile here/.test($('profile-problem').textContent) && !$('profile-problem').hidden
+      && ['rename', 'duplicate', 'copy', 'delete'].every((what) => document.querySelector('[data-profile="' + what + '"]').disabled));
+    await server('/__guest?0');
+    location.hash = '#settings';
+    await until(() => seen('band-part'));
+    await test('and the own one goes first', () => server('/__plug?1'), () => plugged() && keysName() === 'Mini Keys 25'
+      && !midi.maps.some((m) => m.name === 'osc1_filter' && m.source === 'key'));
+    await test('the one at the main board has its knobs again', () => server('/__plug?0'), () => activeProfile().device === 'Stage 61'
+      && midi.maps.some((m) => m.source === 'controller' && m.number === 21 && m.name === 'filter_release')
+      && midi.maps.some((m) => m.source === 'key' && m.number === 61 && m.name === 'osc1_filter'));
+    await server('/__plug?1');
     await test('leave the band', async () => {
       $('band-forget').click();
       await answer();
