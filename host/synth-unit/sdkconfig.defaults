@@ -1,0 +1,24 @@
+# sdkconfig.defaults
+# Description: ESP-IDF options of both chips that differ from the defaults, with the reason for each.
+#              What only one of them needs is in sdkconfig.defaults.esp32s3 and sdkconfig.defaults.esp32
+# Status: complete
+# Required: ESP-IDF 5.4.0
+# Copyright (C) 2026 Robert Mech
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+
+# Rendering sound is what this unit does, so build for speed. Tulip does the same
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+
+# On the S3 the USB port is the MIDI host, so the console must not claim its pins
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+
+# 1 ms tick: the demos and the pause of the audio task count in it
+CONFIG_FREERTOS_HZ=1000
+
+# Loading the first sound happens on the main task
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384

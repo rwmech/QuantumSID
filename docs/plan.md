@@ -56,7 +56,7 @@ The steps and all numbers so far are in [firmware/README.md](../firmware/README.
 
 ## Next: the synth on a board
 
-It is on its own branch and passes its PC tests. The wiring is in [hardware/README.md](../hardware/README.md#synth).
+It is in [host/synth-unit](../host/synth-unit/README.md) and passes its PC tests. The wiring is in [hardware/README.md](../hardware/README.md#synth).
 
 - Hear its 15 sounds and the piano.
 - Measure how many notes each of them holds.

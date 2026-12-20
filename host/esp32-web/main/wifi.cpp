@@ -218,6 +218,8 @@ void hotspot(bool on)
     }
     g_hotspot = on;
     if (!on) {
+        // What it starts with when it comes again, as that can only be written while it is on
+        set_up_hotspot();
         esp_wifi_set_mode(WIFI_MODE_STA);
         ESP_LOGI(TAG, "hotspot off");
         return;
@@ -492,6 +494,9 @@ void band_tick()
     hotspot(out.hotspot);
     if (out.connect) {
         join_band();
+    } else if (dropped && !g_hotspot && !scanning && g_band.channel) {
+        // A try that found nothing may leave the radio on the last channel it looked at
+        esp_wifi_set_channel(g_band.channel, WIFI_SECOND_CHAN_NONE);
     }
     if (g_band_net.state() != before) {
         static const char *const kNames[] = {"off", "joining", "joined", "alone"};

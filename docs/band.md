@@ -46,7 +46,7 @@ A and B work with the SID on real boards, B since 2026-12-20. C, E and F come wi
 |---|---|---|
 | Main board | none. Picks the instrument, has the knobs and the clock, runs the hotspot. Later loops, taking over and the tracker | First version, plays the SID on real boards |
 | SID | SID emulation, with tunes, sounds and filter. Tunes stay a feature of this one only | Works on real boards, by itself and in the band |
-| Synth | DX7 style FM, analog style sounds and a piano, with the AMY engine (MIT). Wanted: full control of the sound on its page | 15 sounds of our own and the piano pass their PC tests. Never ran on a board, has no radio and no page yet |
+| Synth | DX7 style FM, analog style sounds and a piano, with the AMY engine (MIT). Wanted: full control of the sound on its page | 15 sounds of our own and the piano pass their PC tests. Builds for an original ESP32 too. Never ran on a board, has no radio and no page yet |
 | MIDI bridge | none. Passes the notes on to other MIDI gear over USB. Gear with 5-pin sockets takes a bought USB MIDI adapter | Being built |
 | Drums | WAV player with a drum kit, one sound for each key or pad | Not started |
 | Samples | WAV player with a piano, bass and so on. Same firmware as the drums, samples pitched across the keys | Not started |

@@ -426,8 +426,8 @@ void BandUnit::tell_values()
     }
 }
 
-// As exactly as tick() is called. The shared clock is gone for as long as the radio has lost the
-// main board's network, and then nobody knows the time.
+// As exactly as tick() is called. Without the main board's network the shared clock goes on by
+// itself for a while, see SharedClock, and after that nobody knows the time.
 void BandUnit::start_tune(int64_t now)
 {
     const uint64_t clock = host_.clock();
