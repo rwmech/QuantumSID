@@ -1,7 +1,7 @@
 /*
  * main.cpp
  * Description: starts every part of the main board of the band, then does the slow chores
- * Status: complete for live playing, not yet run on hardware
+ * Status: complete for live playing. It has started on a board, its page was not tried there yet
  * Required: ESP-IDF 5.4
  *
  * The light comes first, because it keeps its last colour through a restart and may be bright.
@@ -44,6 +44,10 @@ void wake_sound() {}  // there is none on this board
 extern "C" void app_main()
 {
     static const char *const TAG = "main";
+    // What is larger goes to the external memory, 16 KB is the rule of ESP-IDF. Web answers would
+    // take the internal memory while they grow. Stacks, queues, the conductor and the buffers of
+    // USB ask for internal memory by name, and what they allocate without it is smaller than this.
+    heap_caps_malloc_extmem_enable(2048);
     status_light::start(kPinLight);
     ESP_LOGI(TAG, "QuantumBand main board %s, %u KB PSRAM", esp_app_get_description()->version,
              unsigned(heap_caps_get_total_size(MALLOC_CAP_SPIRAM) / 1024));

@@ -105,6 +105,7 @@ The rest is shared with the SID unit and lives in `../main/`: Wi-Fi, web server,
 - The band's time is the clock of the hotspot, which every unit can read. `stage.cpp` reads it between two looks at its own timer and throws the pair away if something got in between.
 - ESP-NOW reserves hardware keys for encrypted peers, 7 by default, and the hotspot has to do with what is left. The band sends nothing encrypted, so `sdkconfig.defaults` sets that to 0. How many devices the driver then allows is read back from it and shown.
 - A unit may announce up to 512 settings. More are cut off, and a test plants that case. The SID unit has about 255.
+- What is larger than 2 KB goes to the external memory, see `main.cpp`. Whatever an interrupt, USB or DMA touches has to ask for internal memory with `heap_caps_malloc`, however small it is today.
 - `Knob` is stored as it is. Change `kKnobsMagic` in `stage.cpp` with it, and what was stored before is left out.
 - What is stored is written 2 seconds after the last change, or a fader would wear out the flash.
 - Everything from the radio and from the page is checked in one place each: the decoders of `common/band_protocol.h` as the conductor calls them, and `band_json.cpp`. Do not read fields anywhere else.
