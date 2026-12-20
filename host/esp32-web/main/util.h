@@ -1,6 +1,6 @@
 /*
  * util.h
- * Description: power-loss-safe file writing, small lock helper
+ * Description: power-loss-safe file writing, small lock helper, objects in the external memory
  * Status: complete
  * Required: ESP-IDF 5.4 (FreeRTOS)
  *
@@ -11,10 +11,14 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 
+#include <new>
 #include <string>
 #include <vector>
 
+#include "esp_err.h"
+#include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "text.h"
@@ -42,6 +46,20 @@ public:
 private:
     Lock &lock_;
 };
+
+// For what is large and no radio, DMA or interrupt touches: built in the external memory, and in
+// the internal one only if there is no other. It stays for good. For globals too: the external
+// memory is there before they are built.
+template <typename T, typename... Args>
+T &in_psram(Args &&...args)
+{
+    void *room = heap_caps_calloc(1, sizeof(T), MALLOC_CAP_SPIRAM);
+    if (!room) {
+        room = calloc(1, sizeof(T));
+        ESP_ERROR_CHECK(room ? ESP_OK : ESP_ERR_NO_MEM);
+    }
+    return *new (room) T{static_cast<Args &&>(args)...};
+}
 
 // Writes to a temporary name on the same file system, then renames. After a power
 // loss the old file or the new file is there, never half of one.

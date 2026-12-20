@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <atomic>
 #include <vector>
 
 #include "app.h"
@@ -52,6 +53,7 @@ struct Message {
 };
 
 QueueHandle_t g_queue = nullptr;
+std::atomic<uint32_t> g_stops{0};
 uint8_t *g_buffer = nullptr;
 
 Lock g_lock;  // guards what to_json() reads
@@ -82,6 +84,12 @@ State state()
 {
     Guard g(g_lock);
     return g_state;
+}
+
+bool post(Cmd cmd, uint32_t id = 0, uint16_t song = 0)
+{
+    const Message m = {cmd, song, id};
+    return g_queue && xQueueSend(g_queue, &m, 0) == pdTRUE;
 }
 
 // Stops a load early if the user has already asked for something else. A pause waits until
@@ -430,9 +438,11 @@ void start()
 
 bool send(Cmd cmd, uint32_t id, uint16_t song)
 {
-    const Message m = {cmd, song, id};
-    return g_queue && xQueueSend(g_queue, &m, 0) == pdTRUE;
+    g_stops += cmd == Cmd::Stop;
+    return post(cmd, id, song);
 }
+
+uint32_t stops() { return g_stops; }
 
 void forget(uint32_t id)
 {
@@ -442,7 +452,7 @@ void forget(uint32_t id)
         current = g_tune.id == id;
     }
     if (current) {
-        send(Cmd::Stop);
+        post(Cmd::Stop);
     }
 }
 

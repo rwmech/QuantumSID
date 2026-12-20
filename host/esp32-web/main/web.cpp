@@ -626,7 +626,10 @@ esp_err_t on_live(httpd_req_t *req)
     if (f.len == 0) {
         return ESP_OK;
     }
-    static uint8_t data[kMaxMessage];
+    static uint8_t *const data = big_buffer(kMaxMessage).release();
+    if (!data) {
+        return ESP_ERR_NO_MEM;
+    }
     f.payload = data;
     if (httpd_ws_recv_frame(req, &f, f.len) != ESP_OK) {
         return ESP_FAIL;

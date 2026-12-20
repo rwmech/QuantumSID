@@ -529,7 +529,10 @@ const char *action(const cJSON *body)
 
 void to_json(Json &j)
 {
-    static mapping::Map maps[mapping::kMaxMaps];  // web server task only
+    struct List {
+        mapping::Map at[mapping::kMaxMaps];
+    };
+    static auto &maps = in_psram<List>().at;  // web server task only
     j.obj().num("serial", midi::serial()).num("limit", mapping::kMaxMaps);
     {
         Guard g(g_lock);

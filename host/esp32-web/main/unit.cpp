@@ -182,7 +182,7 @@ struct : BandUnit::Host {
     }
 } g_host;
 
-BandUnit g_unit(g_host);
+BandUnit &g_unit = in_psram<BandUnit>(g_host);
 
 void hear(const band_radio::Event &e)
 {
@@ -233,6 +233,7 @@ void task(void *)
 {
     uint32_t choice = 0;
     uint32_t ip = 0;
+    uint32_t stops = 0;
     for (;;) {
         BandUnit::Home home;
         uint32_t now_choice, now_ip;
@@ -267,6 +268,10 @@ void task(void *)
         band_radio::Event e;
         if (band_radio::next(e, 10)) {
             hear(e);
+        }
+        if (stops != player::stops()) {  // before tick(), or the tune could start just now
+            stops = player::stops();
+            g_unit.cancel_tune();
         }
         g_unit.tick(esp_timer_get_time());
         if (g_unit.waits()) {
@@ -325,8 +330,12 @@ wifi::Band network()
     return plan();
 }
 
+// On Solo there is none, and its memory stays free
 void start()
 {
+    if (!g_wanted || g_task) {
+        return;
+    }
     if (xTaskCreatePinnedToCore(task, "band", 5120, nullptr, kPrioBand, &g_task, kCoreMidi) != pdPASS) {
         ESP_LOGE(TAG, "no memory for the task of the band");
     }
@@ -358,6 +367,7 @@ void tick()
         net = plan();
         status_light::looking(wanted && g_shown.state == State::Looking);
     }
+    start();  // if this is the first time, or there was no memory for it
     net.busy = net.busy || !midi::resting() || tune.phase != band::TUNE_NONE || sound::playing_demo() >= 0 ||
                takes_files();
     wifi::band(net);

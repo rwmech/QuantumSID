@@ -476,10 +476,10 @@ void start()
     xTaskCreatePinnedToCore(receive_task, "link_rx", 4096, nullptr, kPrioLinkRx, nullptr, kCoreMidi);
 }
 
-void midi(uint8_t status, uint8_t data1, uint8_t data2, int64_t t0, Hurry hurry)
+bool midi(uint8_t status, uint8_t data1, uint8_t data2, int64_t t0, Hurry hurry)
 {
     if (!ready()) {
-        return;
+        return true;  // nobody is there to miss it
     }
     const uint8_t payload[4] = {0, status, data1, data2};  // SID 0
     const bool can_wait = hurry == Hurry::CanWait;
@@ -495,6 +495,7 @@ void midi(uint8_t status, uint8_t data1, uint8_t data2, int64_t t0, Hurry hurry)
         g_stats.worst_us = std::max(g_stats.worst_us, took);
         portEXIT_CRITICAL(&g_mux);
     }
+    return done != 0;
 }
 
 void panic()

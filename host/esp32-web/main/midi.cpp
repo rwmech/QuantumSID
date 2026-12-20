@@ -56,15 +56,21 @@ QueueHandle_t g_monitor = nullptr;
 // What was sent for each key the keyboard holds, so that the end of a note always matches
 // even if transpose changed in between.
 enum Side { kOwn, kFar, kSides };  // the keyboard at this board, and the one at the main board
-uint8_t g_held[kSides][16][128];
-uint8_t g_page_held[kMaxPages][16][16];  // one bit for each note
-// How many of those sound each note. Two keys can be the same note after a change of
-// transpose, or on two pages. The module gets the end with the last one.
-std::atomic<uint8_t> g_sounding[16][128];
-
-// Notes whose key is up and that the pedal of that side holds, with shared() only. Any task may
-// end them, so a bit belongs to whoever has taken it out.
-std::atomic<uint32_t> g_rings[kSides][16][4];
+struct Keys {
+    uint8_t held[kSides][16][128];
+    uint8_t page_held[kMaxPages][16][16];  // one bit for each note
+    // How many of those sound each note. Two keys can be the same note after a change of
+    // transpose, or on two pages. The module gets the end with the last one.
+    std::atomic<uint8_t> sounding[16][128];
+    // Notes whose key is up and that the pedal of that side holds, with shared() only. Any task
+    // may end them, so a bit belongs to whoever has taken it out.
+    std::atomic<uint32_t> rings[kSides][16][4];
+};
+Keys &g_keys = in_psram<Keys>();
+auto &g_held = g_keys.held;
+auto &g_page_held = g_keys.page_held;
+auto &g_sounding = g_keys.sounding;
+auto &g_rings = g_keys.rings;
 std::atomic<uint16_t> g_pedal[kSides];  // channels on which it is down
 uint8_t g_latest[kSides][16];           // the newest note
 std::atomic<bool> g_shared{false};
@@ -84,8 +90,10 @@ void end(uint8_t channel, uint8_t note, uint8_t velocity, int64_t t0, Hurry hurr
     uint8_t n = g_sounding[channel][note];
     while (n > 0 && !g_sounding[channel][note].compare_exchange_weak(n, n - 1)) {
     }
-    if (n <= 1) {
-        modlink::midi(0x80 | channel, note, velocity, t0, hurry);
+    // A pedal can end more notes at once than the line takes. One that stays on is worse than a
+    // few milliseconds of waiting
+    if (n <= 1 && !modlink::midi(0x80 | channel, note, velocity, t0, hurry)) {
+        modlink::midi(0x80 | channel, note, velocity, 0, Hurry::CanWait);
     }
 }
 
@@ -146,7 +154,10 @@ void forget_channel(uint8_t channel)
 // Controls ------------------------------------------------------------------------
 
 Lock g_lock;  // the Mappers, who moved what last, and everything about learning
-mapping::Mapper g_mapper[kSides];  // the same list in both
+struct Both {
+    mapping::Mapper at[kSides];
+};
+auto &g_mapper = in_psram<Both>().at;  // the same list in both
 uint16_t g_channels = 0;           // what the parts play on, 0 if they hear all
 struct {
     uint32_t count;
@@ -392,6 +403,9 @@ void let_go(int who, bool unplugged = false)
         } else {
             g_mapper[side].rest(g_out[side]);
         }
+    }
+    if (has_keyboard(who) && g_shared) {
+        update_pedals();  // the other keyboard may have put the pedal back before it came to rest
     }
     if (unplugged && owes_volume()) {
         sound::stop_demo();  // the volume cannot come back while it sounds

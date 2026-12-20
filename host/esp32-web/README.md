@@ -98,7 +98,7 @@ A main board can play this one by radio, beside whoever plays it here. Built and
 - The keyboard here, every open page and the main board each have their own held keys, so all of them can play at the same time. When the radio goes quiet for 0.3 s only its keys end.
 - The keyboard here and the one at the main board have their own pedal, wheels and pressure as well. A pedal holds the notes of its own keyboard. Where the sound has one value for both, such as the bend of a part or the volume, the one who moved it last sets it. When a player leaves, what he moved goes back, unless the other one moved it since. A volume that gets louder that way does so with the next note.
 - A SID still has 3 voices for everybody. With more notes than that the oldest one ends, and in a band a note held by a pedal counts like one held by a key.
-- A tune that the main board starts for a certain moment waits here for it, by the clock both boards share, to about 10 ms. The time the sound module needs to load the tune comes on top.
+- A tune that the main board starts for a certain moment waits here for it, by the clock both boards share, to about 10 ms. The time the sound module needs to load the tune comes on top. If the shared clock is gone meanwhile the tune keeps waiting, and it is given up after 5 s without one. Stop on this page cancels it too.
 
 Nobody gets locked out. After power-up the board looks for the main board for 15 s at most, and then opens its own network. It also does that when it has not heard the main board for 10 s, for example because that was switched off. It goes back by itself, but not while a key is held, a tune or a demo plays or a file comes in. If the main board is there and joining still fails, it tries again after 1, 2, 4 and then every 5 minutes, and its own network is on in between.
 
@@ -247,6 +247,7 @@ What this means for a Windows PC with the internet on another adapter:
 
 ## Things learned the hard way
 
+- Internal memory is the scarce one: stacks, the radio and DMA need it. So everything above 2 KB that a program part asks for without saying which goes to the PSRAM (`heap_caps_malloc_extmem_enable` in `main/main.cpp`; ESP-IDF starts at 16 KB, and an answer of 100 KB took 24 KB of the internal memory for a moment while it grew). The held keys, the knob maps and the state of the band are there too (`in_psram` in `main/util.h`), and the task of the band only exists once a main board was chosen. Memory on the Stats tab has the lowest point since the start.
 - Flash writes normally stop all code that runs from flash, and that would hold up notes during an upload. `CONFIG_SPIRAM_XIP_FROM_PSRAM` copies the code into PSRAM at boot so it keeps running, and `CONFIG_UART_ISR_IN_IRAM` does the same for the serial interrupt. By the ESP-IDF documentation this is enough. It has not been measured: play during an upload and read "Slowest key" under Settings.
 - The live view and the keys on the page pause during an upload, because one task serves all requests. The USB keyboard has its own tasks and does not wait for them.
 - ESP-IDF 5.4 marks its USB hub support as experimental, so it is off.

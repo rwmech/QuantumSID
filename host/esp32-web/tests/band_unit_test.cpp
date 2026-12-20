@@ -300,7 +300,9 @@ TEST(band_unit_finds_its_main_board)
     s->main.allows = true;
     s->run(1500);
     CHECK(s->in());
-    CHECK(s->unit.me.take_changed() && !s->unit.me.take_changed());
+    CHECK(!s->unit.me.take_changed());
+    s->run(60000);
+    CHECK(s->unit.me.take_changed() && !s->unit.me.take_changed());  // its place can wait
     const BandUnit::Home home = s->unit.me.home();
     CHECK(BandUnit::good(home) && home.place == 3 && home.band == s->main.band && home.channel == 6);
     CHECK(memcmp(home.main, kMain, 6) == 0 && strcmp(home.name, "The band") == 0);
@@ -428,13 +430,25 @@ TEST(band_unit_seldom_writes_to_flash)
     CHECK(s->unit.me.take_changed());
     s->run(70000);
     CHECK(!s->unit.me.take_changed());  // it has not changed since
-    // Another band at the same address is kept at once, without the place in the one before
+    // Another band at the same address, without the place in the one before
     s->main.band++;
     s->main.allows = false;
     s->main.on = true;
     s->main.restart();
     s->run(300);
     CHECK(s->unit.me.take_changed() && s->unit.me.home().place == 0);
+    // The number of the band costs no more than the channel, whoever makes it change
+    s->main.on = false;
+    for (int i = 0; i < 60; i++) {
+        s->main.band++;
+        for (int k = 0; k < 5; k++) {
+            hears(static_cast<uint16_t>(i), 6);
+        }
+        s->run(995);
+    }
+    CHECK(stores <= 1);
+    s->run(60000);
+    CHECK(s->unit.me.home().band == s->main.band);
 }
 
 TEST(band_unit_starts_a_tune_at_its_time)
@@ -481,10 +495,42 @@ TEST(band_unit_starts_a_tune_at_its_time)
     s->unit.time = 6000000;
     s->run(2000);
     CHECK(s->in() && orders.size() == 3);
-    // Without the shared clock it is now
-    s->unit.time = 0;
+    // The shared clock is gone for a moment, which is no reason to start early
     says(band::TUNE_PLAY, 7000000);
+    s->unit.time = 0;
+    s->run(3000);
+    CHECK(orders.size() == 3 && s->unit.me.waits() && s->main.tune.phase == band::TUNE_WAITING);
+    s->unit.time = 6900000;
+    s->run(3000);
+    CHECK(orders.size() == 3 && s->unit.me.waits());
+    s->unit.time = 0;
+    s->run(3000);
+    s->unit.time = 7000000;
+    s->run(2);
     CHECK_EQ(orders.size(), 4);
+    // It does not come back. The time may be long over by then, so the tune is given up
+    s->unit.time = 0;
+    says(band::TUNE_PLAY, 8000000);
+    s->run(4700);
+    CHECK(s->unit.me.waits());
+    s->run(500);
+    CHECK(!s->unit.me.waits() && s->main.tune.phase == band::TUNE_NONE);
+    s->unit.time = 9000000;
+    s->run(100);
+    CHECK_EQ(orders.size(), 4);
+    // One without a time needs no clock
+    s->unit.time = 0;
+    says(band::TUNE_PLAY, 0);
+    CHECK_EQ(orders.size(), 5);
+    // Somebody presses Stop at this board
+    s->unit.time = 9000000;
+    says(band::TUNE_PLAY, 10000000);
+    s->unit.me.cancel_tune();
+    s->run(100);
+    CHECK_EQ(s->main.tune.phase, band::TUNE_NONE);
+    s->unit.time = 11000000;
+    s->run(100);
+    CHECK_EQ(orders.size(), 5);
 }
 
 TEST(band_unit_is_played_over_a_bad_radio)

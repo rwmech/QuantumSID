@@ -262,10 +262,10 @@ int command(uint8_t type, const void *payload, size_t)
     return kOk;
 }
 
-void midi(uint8_t status, uint8_t d1, uint8_t d2, int64_t, Hurry)
+bool midi(uint8_t status, uint8_t d1, uint8_t d2, int64_t, Hurry)
 {
     if (!g_module_there) {
-        return;
+        return true;
     }
     const bool rings = std::any_of(std::begin(g_module), std::end(g_module), [](const decltype(g_module[0]) &m) { return m.ringing; });
     const bool fades = std::any_of(std::begin(g_module), std::end(g_module),
@@ -311,6 +311,7 @@ void midi(uint8_t status, uint8_t d1, uint8_t d2, int64_t, Hurry)
             }
         }
     }
+    return true;
 }
 }  // namespace modlink
 

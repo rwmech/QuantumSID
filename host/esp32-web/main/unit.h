@@ -21,7 +21,7 @@ struct cJSON;
 namespace unit {
 
 wifi::Band network();  // what was stored, for wifi::start()
-void start();          // after that, midi and player
+void start();          // after that, midi and player. The task runs once there is a main board
 void tick();           // housekeeping task, before wifi::tick()
 
 // What /api/band takes. Returns null, or what is wrong in words.

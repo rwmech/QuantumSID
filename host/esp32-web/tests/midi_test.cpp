@@ -53,6 +53,9 @@ int g_setting[kSettingCount];
 int g_lifted_volume = 0;
 int g_panics = 0;
 int g_locks_at_note = -1;
+int g_room = 0;  // the end of a note in a hurry is refused after so many, 0 for never
+int g_refused = 0;
+void (*g_meanwhile)() = nullptr;  // what another task does while the next message goes out
 bool g_all_must = true;  // each message since fresh() that was no note goes out even if the line is busy
 
 using List = std::vector<Sent>;
@@ -66,11 +69,22 @@ void changed() {}
 }  // namespace app
 
 namespace modlink {
-void midi(uint8_t status, uint8_t d1, uint8_t d2, int64_t, Hurry hurry)
+bool midi(uint8_t status, uint8_t d1, uint8_t d2, int64_t, Hurry hurry)
 {
+    static int in_front = 0;
+    in_front = hurry == Hurry::CanWait ? 0 : in_front + 1;
+    if (g_room && in_front > g_room) {
+        g_refused++;
+        return false;
+    }
     g_all_must = g_all_must && (status < 0xb0 || hurry == Hurry::Must);
     g_sent.push_back({status, d1, d2});
     g_locks_at_note = fake_locks;
+    if (const auto meanwhile = g_meanwhile) {
+        g_meanwhile = nullptr;
+        meanwhile();
+    }
+    return true;
 }
 void panic() { g_panics++; }
 }  // namespace modlink
@@ -288,6 +302,46 @@ TEST(closing_one_page_leaves_the_other)
     key(0xb0, 64, 127, 1);
     key(0x90, 64, 100, midi::kBand + 1);
     CHECK(g_sent.empty());
+}
+
+TEST(a_pedal_can_let_go_of_more_than_the_line_takes)
+{
+    fresh();
+    midi::shared(true);
+    key(0xb0, 64, 127, midi::kBand);
+    for (int n = 21; n < 109; n++) {
+        key(0x90, n, 100, midi::kBand);
+        key(0x80, n, 0, midi::kBand);
+    }
+    key(0x90, 60, 100);  // held here, so it goes on
+    g_sent.clear();
+    g_room = 80;
+    g_refused = 0;
+    key(0xb0, 64, 0, midi::kBand);
+    g_room = 0;
+    CHECK(g_refused > 0);
+    CHECK_EQ(g_sent.size(), 87);
+    CHECK(std::count(g_sent.begin(), g_sent.end(), Sent{0x80, 60, 0}) == 0);
+    CHECK(g_sent.back() == (Sent{0x80, 108, 0}));
+    midi::shared(false);
+}
+
+TEST(a_pedal_is_up_after_the_radio_was_quiet)
+{
+    fresh();
+    midi::shared(true);
+    key(0xb0, 64, 127, midi::kBand);
+    key(0x90, 60, 100, midi::kBand);
+    key(0x80, 60, 0, midi::kBand);
+    // Somebody here moves a wheel while the notes of the radio end
+    g_meanwhile = [] { key(0xb0, 1, 50); };
+    midi::band_quiet();
+    CHECK(!g_meanwhile);
+    key(0x90, 62, 100, midi::kBand);
+    g_sent.clear();
+    key(0x80, 62, 0, midi::kBand);
+    CHECK(g_sent == (List{{0x80, 62, 0}}));
+    midi::shared(false);
 }
 
 TEST(the_main_board_plays_beside_everybody)
