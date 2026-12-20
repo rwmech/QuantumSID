@@ -109,6 +109,20 @@ struct PageUse {
     int64_t last;    // when the last one was done
 };
 
+// The home network has gone, or did not answer: until when to go on trying. Each try goes
+// through all the channels. So with units here that need the radio there is none, except for
+// a network that somebody has just chosen.
+inline int64_t try_home_until(int64_t now, int64_t deadline, int64_t time, bool chosen, bool units_here)
+{
+    if (chosen) {
+        return deadline;
+    }
+    if (units_here) {
+        return now;
+    }
+    return now < deadline ? deadline : now + time;  // one that worked gets the same time to come back
+}
+
 // When to look for a home network that was away, while the board's own network is on. A try
 // moves the radio to other channels for a while, so nobody who uses the page gets one. But a
 // device can rejoin an open network by itself, and must not keep the board away for ever.

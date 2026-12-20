@@ -1,0 +1,316 @@
+/*
+ * conductor.h
+ * Description: the main board's side of the band: who is in it, who has the keyboard, what is
+ *              sent to whom and again, and what the units have told about themselves
+ * Status: complete for live playing, without loops. Tested on a PC by main_board/tests
+ * Required: common/band_protocol.h, knobs.h, clock.h. No ESP-IDF, so that the PC can test it
+ *
+ * Nothing in here waits, locks or allocates. stage.cpp owns the one Conductor, its lock and the
+ * radio. Times are in microseconds of this board's own timer.
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "band_protocol.h"
+#include "clock.h"
+#include "knobs.h"
+
+class Conductor : private knobs::Out {
+public:
+    static constexpr int kPlaces = band::kMaxUnits;
+    static constexpr int kMostRows = 512;  // settings of one unit that are kept. The SID unit has about 255
+    static constexpr int kMostFound = 16;  // units nearby that are not in the band
+    static constexpr int kMostChanged = 128;  // values in one View, see there
+
+    class Radio {
+    public:
+        virtual ~Radio() = default;
+        // False if it could not even be tried. If true, sent() has to follow once the other
+        // side has confirmed it or not, in the order of sending.
+        virtual bool send(const uint8_t to[6], const uint8_t *frame, size_t len) = 0;
+        virtual void send_all(const uint8_t *frame, size_t len) = 0;
+    };
+
+    // A setting of a unit. They need a lot of room, so whoever owns the Conductor finds it. That is
+    // slow memory on the board, so nothing that happens often goes through all of them.
+    struct Row {
+        uint16_t number;
+        uint8_t kind;  // band::SettingKind
+        int16_t low;
+        uint16_t steps;  // above low
+        uint16_t value;
+        uint16_t told;       // by the unit, while ours is still on its way
+        int64_t held_until;  // it is, up to then
+        int64_t changed_at;
+        bool has_told, dirty;
+        uint8_t presses;
+        char name[band::kSettingNameSize];
+    };
+    struct Rows {
+        Row row[kPlaces][kMostRows];
+    };
+
+    // What is kept over a restart
+    struct Kept {
+        static constexpr uint32_t kMagic = 0x31424d51;  // "QMB1"
+        uint32_t magic;
+        uint32_t band;
+        uint16_t tempo;
+        uint8_t beats;
+        uint8_t chosen;
+        struct {
+            uint8_t used;
+            uint8_t kind;
+            uint8_t id[6];
+            uint16_t abilities;
+            char name[band::kNameSize];
+        } unit[kPlaces];
+    };
+
+    // A copy for the page
+    struct View {
+        struct Unit {
+            uint8_t place;  // 0 for a place that is free
+            bool here;
+            uint8_t id[6];
+            uint8_t kind;
+            uint8_t fw[3];
+            uint32_t ip;
+            char name[band::kNameSize];
+            uint8_t played;  // band::Player bits of the last second
+            uint32_t list;   // another number for every new list of settings. 0: none
+            struct {
+                bool known;
+                int16_t low;
+                uint16_t steps, value;
+            } fixed[6];  // volume, mute and the three voices, by number
+            bool knows_tune;
+            band::TuneState tune;  // the position is the one of this moment
+            int changed;
+            struct {
+                uint16_t number, value;
+            } change[kMostChanged];  // of the last seconds. With more than fit, list is another one
+        } unit[kPlaces];
+        struct Found {
+            uint8_t id[6];
+            uint8_t kind;
+            uint8_t fw[3];
+            char name[band::kNameSize];
+        } found[kMostFound];
+        int found_count;
+        uint8_t chosen;
+        bool full;
+        bool running;
+        int tempo, beats;
+        uint32_t beat;
+        int32_t beat_us;  // since it started, negative before beat 0
+    };
+
+    struct Figures {
+        uint8_t place;
+        uint32_t sent, lost, missed, repeated;
+        uint32_t delay_us, worst_us;
+    };
+
+    // For the light on the board
+    struct Shown {
+        bool running, started;  // started: beat 0 has been
+        uint32_t beat;
+        int beats;  // in a bar
+    };
+    Shown shown(int64_t now) const;
+
+    enum class Result : uint8_t { Ok, NoUnit, Gone, Full, Refused };
+
+    Conductor(Radio &radio, Rows &rows) : radio_(radio), rows_(rows), unit_(), found_() {}
+
+    // band and run are random, run another one with every start
+    void begin(uint32_t band, uint32_t run, const char *name, const char *hotspot, uint8_t channel);
+    void channel(uint8_t channel) { here_.channel = channel; }
+    void restore(const Kept &kept);
+    void keep(Kept &out) const;
+    uint32_t changes() const { return changes_; }  // goes up when keep() has something new
+    uint32_t news() const { return news_; }        // the same for view(), so that the page hears of it at once
+
+    // From the radio task
+    void received(const uint8_t from[6], const uint8_t *frame, size_t len, int64_t now);
+    void sent(const uint8_t to[6], bool arrived, int64_t now);
+    void tick(int64_t now);  // every 10 ms or more often
+    // How far the clock of the hotspot, which all units share, is ahead of our timer
+    void shared_clock(int64_t ahead) { shared_ = ahead; }
+
+    // The keyboard
+    void keyboard(const band::Keyboard &k, int64_t now);  // plugged in, unplugged or another one
+    void key(const uint8_t *msg, size_t len, int64_t now);
+    void let_go(int64_t now);  // it went silent or was unplugged: nothing is held any more
+
+    // From the page
+    Result choose(int place, int64_t now);
+    void step(int by, int64_t now);
+    Result add(const uint8_t id[6], int64_t now);
+    Result forget(int place, int64_t now);
+    Result change(int place, uint16_t setting, int value, int64_t now);  // in steps above the lowest
+    enum class TuneAction : uint8_t { Toggle, Stop };
+    Result tune(int place, TuneAction what, int64_t now);
+    void panic(int64_t now);
+
+    Clock &clock() { return clock_; }
+    void clock_kept() { changes_++; }  // its tempo or bar was changed, so keep() has something new
+    knobs::Knobs &knobs() { return knobs_; }
+
+    void view(View &out, int64_t now) const;
+    int figures(Figures out[kPlaces]) const;
+    uint32_t bad_frames() const { return bad_; }
+    // The settings of one unit. Null while it has told nothing. list: as in View
+    const Row *settings(int place, int &count, uint32_t &list, uint8_t *id = nullptr) const;
+    uint8_t take_notes();  // a bit for each place that has started a note since
+    bool keys_held() const;
+    int chosen() const { return chosen_; }
+    bool chosen_here() const { return chosen_ && unit_[chosen_ - 1].here; }
+    bool anybody_here() const;
+    bool playing(int64_t now) const;  // something sounds, or did a moment ago
+    bool is(int place, const uint8_t id[6]) const;  // that unit is at that place
+    uint8_t chosen_kind() const { return chosen_ ? unit_[chosen_ - 1].kind : uint8_t{band::UNIT_OTHER}; }
+
+private:
+    static constexpr int kFlights = 4;  // sent to one unit and not confirmed yet
+    static constexpr int64_t kFlightUs = 250000;  // longer than that and nobody will tell any more
+    static constexpr int64_t kValuesEvery = 10000;  // between two SETTINGs to one unit
+    static constexpr int64_t kHoldUs = 300000;  // how long what we set goes before what the unit tells
+    static constexpr int64_t kPressUs = 200000;  // a press that comes later than that is none
+    static constexpr int64_t kAskUs = 300000;   // for a page of settings that did not come
+    static constexpr int kMostAsks = 8;         // in a row, then a longer rest
+    static constexpr int64_t kRestUs = 5000000;
+    static constexpr int64_t kRetryUs = 30000;
+    static constexpr int64_t kTuneUs = 2000000;  // an order for a tune is tried that long
+    static constexpr int64_t kShowUs = 3000000;  // how long a changed value is in View
+    static constexpr int kPlayers = 5;
+    static constexpr int64_t kPlayingUs = 5000000;  // between two notes of the same song
+    static constexpr int64_t kAwayEvery = 200000;  // between two answers to a unit that counts as away
+    // Strangers get so many answers a second in all. Anybody can send us something, from any address
+    static constexpr int kMostAnswers = 5;
+    static constexpr int64_t kAnswerEvery = 200000;
+
+    struct Unit {
+        bool used, here;
+        uint8_t id[6];  // its hardware address, which is also where it sends from
+        uint8_t kind;
+        uint8_t fw[3];
+        uint16_t abilities;
+        uint32_t ip;
+        char name[band::kNameSize];
+        int64_t heard;
+        int64_t answered;  // when it was last told that we count it as away
+        band::Numbers numbers;
+        band::Arrivals arrivals;
+        band::KeySender keys;
+
+        uint8_t flight[kFlights];  // types, the oldest first
+        int flights;
+        int64_t flight_at;
+        uint32_t sent, lost;
+
+        bool tell_keyboard;
+        int64_t tell_at;
+
+        // The list of settings, a page at a time
+        uint16_t total, have;
+        uint16_t number[kMostRows];  // of each row, to find one fast
+        int16_t fixed[6];            // the rows of volume, mute and the three voices, or -1
+        uint16_t flying[band::kMaxValues];  // rows in the SETTING that is under way
+        int flyers;
+        uint16_t first_dirty, last_dirty;  // all that are dirty are from here to there
+        int64_t changed_at;                // when the newest change of any row was
+        bool asking;
+        int asks;
+        int64_t ask_at;
+        uint32_t list;
+        bool dirty, holding;  // some row is
+        int64_t values_at, pressed_at;
+
+        bool knows_tune;
+        band::TuneState tune;
+        int64_t tune_at;
+        bool order;  // for the tune, not confirmed yet
+        band::Tune order_is;
+        int64_t order_at, order_until;
+
+        uint16_t ping;
+        int64_t ping_at;
+        uint32_t delay_us, worst_us;
+        bool knows_notes;
+        uint16_t notes;
+        int64_t played_at[kPlayers];
+    };
+    struct Found {
+        bool used;
+        band::Hello hello;
+        int64_t heard;
+        band::Numbers numbers;
+    };
+
+    // knobs::Out
+    void press(const knobs::Knob &k) override;
+    bool about(int place, uint16_t setting, Setting &s) override;
+    void set(int place, uint16_t setting, uint16_t value) override;
+    int tempo() override { return (clock_.tempo() + 50) / 100; }
+    void set_tempo(int tempo) override;
+
+    uint16_t random();
+    Unit *at(int place) { return place >= 1 && place <= kPlaces && unit_[place - 1].used ? &unit_[place - 1] : nullptr; }
+    int place_of(const Unit &u) const { return static_cast<int>(&u - unit_) + 1; }
+    Unit *find(const uint8_t id[6]);
+    int free_place(int wanted) const;
+    Row *row(Unit &u, uint16_t number);
+
+    void hello(const uint8_t from[6], const band::Frame &f, int64_t now);
+    bool may_answer(int64_t now);  // a stranger. Uses up one of the answers
+    void welcome(Unit &u, int64_t now);
+    void arrives(Unit &u, int64_t now);
+    void leaves(Unit &u);
+    void settings_page(Unit &u, const band::SettingsPage &page, int64_t now);
+    void values(Unit &u, const band::Values &v, int64_t now);
+    void pong(Unit &u, const band::Ping &p, int64_t now);
+
+    uint8_t *content() { return frame_ + band::kHeaderSize; }
+    bool post(Unit &u, uint8_t type, size_t len, int64_t now);
+    void post_all(uint8_t type, size_t len);
+    bool flies(const Unit &u, uint8_t type) const;
+    void landed(Unit &u, uint8_t type, bool arrived, int64_t now);
+    void pump(Unit &u, int64_t now);
+    void send_values(Unit &u, int64_t now);
+    void settle(Unit &u, int64_t now);
+    void soil(Unit &u, int row);  // it has something to send
+
+    bool owned(uint8_t channel, uint8_t note) const { return owned_[channel][note >> 3] >> (note & 7) & 1; }
+
+    Radio &radio_;
+    Rows &rows_;
+    Unit unit_[kPlaces];
+    Found found_[kMostFound];
+    Clock clock_;
+    knobs::Knobs knobs_;
+    band::Here here_ = {};
+    uint32_t band_ = band::kNoBand;
+    uint32_t seed_ = 1;
+    band::Numbers to_all_;
+    int64_t here_at_ = 0;
+    int64_t shared_ = 0;
+    int64_t now_ = 0;  // of the call that is being worked on, for what knobs_ makes happen
+    int chosen_ = 0;
+    band::Keyboard keyboard_ = {};
+    uint8_t owned_[16][16] = {};  // keys whose start went to the chosen unit
+    uint8_t lights_ = 0;
+    uint32_t lists_ = 0;
+    uint32_t changes_ = 0;
+    uint32_t news_ = 0;
+    uint32_t bad_ = 0;
+    int answers_ = kMostAnswers;
+    int64_t answers_at_ = 0;
+    uint8_t frame_[band::kMaxFrame] = {};
+};

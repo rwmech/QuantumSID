@@ -30,6 +30,8 @@ PARTS = {
     "web": ("Web server", "serves the page and passes on what you click", ESP, [ESP + "web.cpp"]),
     "library": ("Tune library", "keeps your .sid files in the ESP32's flash", ESP, [
         ESP + "library.cpp", ESP + "storage.cpp"]),
+    "lengths": ("Tune lengths", "runs each tune silently to find out how long it is", ESP, [
+        ESP + "lengths.cpp", ESP + "length.cpp", "engine/tune_length.cpp", "engine/silent_sid.cpp"]),
     "playlist": ("Playlist", "sends a tune to the module, next, shuffle, repeat", ESP, [ESP + "player.cpp"]),
     "bank": ("Sound bank", "ready-made sounds and your own, sent to the module", ESP, [ESP + "sound.cpp"]),
     "usb": ("USB keyboard driver", "finds the MIDI keyboard and reads it", ESP, [ESP + "usb_midi.cpp"]),
@@ -66,7 +68,7 @@ PARTS = {
 }
 
 SILOS = [
-    ("On the ESP32-S3, the example host", "page wifi web library playlist bank usb midi profiles settings link start"),
+    ("On the ESP32-S3, the example host", "page wifi web library lengths playlist bank usb midi profiles settings link start"),
     ("On the RP2350, the sound module",
      "reader console led fault desk tune demo synth sid mixer output"),
     ("Shared by both", "messages frames tables presets"),
@@ -85,7 +87,7 @@ PINS = [
 ]
 
 # ESP32 tasks drawn in the pictures, and the core each runs on
-TASKS = {"player": 0, "name": 0, "link": 0, "link_rx": 1, "sound": 0, "usb_lib": 1, "usb_midi": 1}
+TASKS = {"player": 0, "name": 0, "link": 0, "link_rx": 1, "sound": 0, "lengths": 0, "usb_lib": 1, "usb_midi": 1}
 
 # Numbers that appear in the pictures, always taken from the code
 NUMBERS = {

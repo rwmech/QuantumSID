@@ -29,6 +29,7 @@
 #include "qsid_frame.h"
 #include "qsid_instrument.h"
 #include "sound.h"
+#include "status_light.h"
 #include "timing.h"
 
 static_assert(kModuleBaud == qsid::kUartBaud, "board.h and the protocol disagree");
@@ -45,6 +46,7 @@ constexpr int kHelloMs = 500;
 constexpr int kHelloAgainMs = 5000;  // to a module that answers but does not match
 constexpr int kStatusBusyMs = 250;
 constexpr int kStatusIdleMs = 1000;
+constexpr uint32_t kErrorLightMs = 3000;
 const char *kSoundOffText =
     "The sound module is connected, but its sound is off. Unplug the module to start it again";
 
@@ -65,6 +67,8 @@ struct {
 Module g_module = {};
 Status g_status = {};
 Stats g_stats = {};
+LinkErrors g_errors;
+int64_t g_answered_at = 0;  // the last STATUS, link task only
 uint8_t g_monitor[qsid::kMonitorSize];
 bool g_monitor_new = false;
 ModuleFigures g_figures;
@@ -129,7 +133,7 @@ int exchange(uint8_t type, const void *payload, size_t len, uint8_t want, uint8_
         portENTER_CRITICAL(&g_mux);
         g_reply.active = false;
         if (g_module.connected) {
-            g_stats.timeouts++;
+            g_errors.timeout();
         }
         portEXIT_CRITICAL(&g_mux);
     }
@@ -144,6 +148,8 @@ void handle_frame(const qsid::Frame &f)
             memcpy(g_monitor, f.payload, sizeof g_monitor);
             g_monitor_new = true;
             portEXIT_CRITICAL(&g_mux);
+            const uint8_t *voice = f.payload + 1 + qsid::kSidRegisters;
+            status_light::levels(voice[0], voice[1], voice[2]);
         }
         return;
     }
@@ -154,6 +160,7 @@ void handle_frame(const qsid::Frame &f)
             break;
         case qsid::EVT_TUNE_ERROR:
             player::send(player::Cmd::Error);
+            status_light::error(kErrorLightMs);
             break;
         case qsid::EVT_MODULE_STARTED:
             g_module_started = true;
@@ -204,14 +211,19 @@ void receive_task(void *)
             const int got = uart_read_bytes(kModuleUart, buf + 1, std::min(more, sizeof buf - 1), 0);
             n += std::max(got, 0);
         }
+        // The count comes before the frame, which may say that the module has just started
+        const auto count = [] {
+            portENTER_CRITICAL(&g_mux);
+            g_errors.bad_frames(decoder.dropped());
+            portEXIT_CRITICAL(&g_mux);
+        };
         for (int i = 0; i < n; i++) {
             if (decoder.feed(buf[i])) {
+                count();
                 handle_frame(decoder.frame());
             }
         }
-        portENTER_CRITICAL(&g_mux);
-        g_stats.bad_frames = decoder.dropped();
-        portEXIT_CRITICAL(&g_mux);
+        count();
     }
 }
 
@@ -261,10 +273,12 @@ void lost(const char *why)
     g_module.connected = false;
     g_status = {0, 0, 0, 0, 0, 0, 0, 0, g_status.serial + 1};
     g_figures.forget();
+    g_errors.lost();
     portEXIT_CRITICAL(&g_mux);
     if (was) {
         ESP_LOGW(TAG, "%s", why);
         player::send(player::Cmd::Lost);
+        status_light::error(kErrorLightMs);
         app::changed();
     }
 }
@@ -314,6 +328,30 @@ Answer ask_status()
     return Answer::Ok;
 }
 
+int read_board(qsid::Board &b)
+{
+    uint8_t raw[qsid::kMaxPayload];
+    size_t len = sizeof raw;
+    const int result = exchange(qsid::CMD_BOARD, nullptr, 0, qsid::MSG_BOARD, raw, len, 1);
+    return result == kOk && !qsid::decode_board(raw, len, b) ? kBadReply : result;
+}
+
+void restarted()
+{
+    portENTER_CRITICAL(&g_mux);
+    g_stats.restarts++;
+    g_errors.restarted();
+    portEXIT_CRITICAL(&g_mux);
+}
+
+// The message that it has started is often lost in the noise of the start itself. How long it
+// has been running tells the same. Firmware from before 2026-12-19 does not say.
+bool started_since(int64_t at)
+{
+    qsid::Board b = {};
+    return read_board(b) == kOk && b.uptime_s * 1000000LL < esp_timer_get_time() - at;
+}
+
 // One try only. It asks again a second later anyway, and STATUS finds out if the module is gone.
 void ask_board()
 {
@@ -327,13 +365,10 @@ void ask_board()
     if (!due) {
         return;
     }
-    uint8_t raw[qsid::kMaxPayload];
-    size_t len = sizeof raw;
     qsid::Board b = {};
-    const int result = exchange(qsid::CMD_BOARD, nullptr, 0, qsid::MSG_BOARD, raw, len, 1);
-    const bool good = result == kOk && qsid::decode_board(raw, len, b);
+    const int result = read_board(b);
     portENTER_CRITICAL(&g_mux);
-    if (good) {
+    if (result == kOk) {
         g_figures.board(esp_timer_get_time(), b);
     } else if (result != kTimeout) {
         g_figures.refused();
@@ -356,13 +391,15 @@ void link_task(void *)
 
     bool monitor_on = false;
     bool greet = false;  // it has none of our sounds yet
+    bool told = false;  // of a restart, since the last answer
     int wait_ms = 0;
     for (;;) {
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait_ms));
-        if (g_module_started.exchange(false) && module().connected) {
-            portENTER_CRITICAL(&g_mux);
-            g_stats.restarts++;
-            portEXIT_CRITICAL(&g_mux);
+        if (g_module_started.exchange(false) && g_answered_at) {
+            if (!told) {
+                restarted();
+            }
+            told = true;
             lost("the module restarted");
         }
         Module m = module();
@@ -380,6 +417,9 @@ void link_task(void *)
                 continue;
             }
             greet = true;
+            if (g_answered_at && !told && started_since(g_answered_at)) {
+                restarted();
+            }
         }
         // HELLO is answered even with the sound off, so STATUS is what tells
         const Answer answer = ask_status();
@@ -389,10 +429,16 @@ void link_task(void *)
             continue;
         }
         set_sound_off(answer == Answer::SoundOff);
+        g_answered_at = esp_timer_get_time();
+        told = false;
+        portENTER_CRITICAL(&g_mux);
+        g_errors.answered();
+        portEXIT_CRITICAL(&g_mux);
         ask_board();
         if (answer == Answer::SoundOff) {
             monitor_on = false;
             greet = true;
+            status_light::error(kErrorLightMs);
             wait_ms = kStatusIdleMs;
             continue;
         }
@@ -402,8 +448,8 @@ void link_task(void *)
             send_frame(qsid::CMD_PANIC, 0, nullptr, 0, Wire::kCanWait, true);
             sound::push_all();
         }
-        if (g_want_monitor != monitor_on) {
-            const bool want = g_want_monitor;
+        const bool want = g_want_monitor || status_light::on();  // the levels are in there
+        if (want != monitor_on) {
             const uint8_t rate = want ? kMonitorHz : 0;
             if (command(qsid::CMD_MONITOR, &rate, 1) == kOk) {
                 monitor_on = want;
@@ -535,7 +581,9 @@ Status status()
 Stats stats()
 {
     portENTER_CRITICAL(&g_mux);
-    const Stats s = g_stats;
+    Stats s = g_stats;
+    s.bad_frames = g_errors.frames();
+    s.timeouts = g_errors.timeouts();
     portEXIT_CRITICAL(&g_mux);
     return s;
 }

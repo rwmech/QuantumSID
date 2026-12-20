@@ -21,6 +21,7 @@
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "lengths.h"
 #include "library.h"
 #include "link.h"
 #include "midi.h"
@@ -31,7 +32,9 @@
 #include "settings.h"
 #include "sound.h"
 #include "stats.h"
+#include "status_light.h"
 #include "storage.h"
+#include "unit.h"
 #include "usb_midi.h"
 #include "web.h"
 #include "wifi.h"
@@ -69,6 +72,7 @@ extern "C" void app_main()
     const esp_app_desc_t *me = esp_app_get_description();
     ESP_LOGI(TAG, "QuantumSID web player %s, %u KB PSRAM", me->version,
              unsigned(heap_caps_get_total_size(MALLOC_CAP_SPIRAM) / 1024));
+    status_light::start(kPinLight);
     vTaskPrioritySet(nullptr, kPrioHouse);
     start_nvs();
     ESP_ERROR_CHECK(esp_event_loop_create_default());
@@ -79,7 +83,8 @@ extern "C" void app_main()
     player::start();
     modlink::start();
     usb_midi::start();
-    wifi::start();
+    wifi::start(unit::network());
+    unit::start();
     name_service::start();
     stats::start();
     const bool web_up = web::start();
@@ -87,15 +92,17 @@ extern "C" void app_main()
     sound::load_saved();
     profiles::start();  // before the tunes, reading 2000 of them takes a while
     library::start();
+    lengths::start();
 
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(200));
+        unit::tick();
         wifi::tick();
         settings::save_if_quiet();
         midi::tick();
         profiles::tick();
         usb_midi::save_if_needed();
-        storage::count_after_change(library::serial() + sound::presets_serial());
+        storage::count_after_change(library::serial() + sound::presets_serial() + lengths::files_serial());
         if (web_up) {
             web::keep_if_proven();
         }

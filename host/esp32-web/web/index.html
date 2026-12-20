@@ -17,6 +17,7 @@
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
+<!-- shared: drawings -->
 <svg class="sprites" aria-hidden="true">
   <symbol id="i-play" viewBox="0 0 12 9"><path d="M2 0h2v1h-2zM2 1h4v1h-4zM2 2h6v1h-6zM2 3h8v1h-8zM2 4h10v1h-10zM2 5h8v1h-8zM2 6h6v1h-6zM2 7h4v1h-4zM2 8h2v1h-2z"/></symbol>
   <symbol id="i-pause" viewBox="0 0 12 9"><path d="M2 0h3v9h-3zM7 0h3v9h-3z"/></symbol>
@@ -35,6 +36,7 @@
   <symbol id="i-chip" viewBox="0 0 12 9"><path d="M2 1h1v1h-1zM4 1h1v1h-1zM7 1h1v1h-1zM9 1h1v1h-1zM1 2h10v1h-10zM1 3h2v2h-2zM10 3h1v3h-1zM1 5h1v1h-1zM1 6h10v1h-10zM2 7h1v1h-1zM4 7h1v1h-1zM7 7h1v1h-1zM9 7h1v1h-1z"/></symbol>
   <symbol id="i-cartridge" viewBox="0 0 12 9"><path d="M1 0h10v1h-10zM1 1h1v3h-1zM3 1h6v2h-6zM10 1h1v3h-1zM1 4h10v1h-10zM3 5h1v2h-1zM8 5h1v2h-1zM5 6h2v1h-2zM3 7h6v1h-6z"/></symbol>
   <symbol id="i-aerial" viewBox="0 0 12 9"><path d="M1 0h1v1h-1zM10 0h1v1h-1zM0 1h1v3h-1zM3 1h1v1h-1zM8 1h1v1h-1zM11 1h1v3h-1zM2 2h1v1h-1zM5 2h2v5h-2zM9 2h1v1h-1zM3 3h1v1h-1zM8 3h1v1h-1zM1 4h1v1h-1zM10 4h1v1h-1zM4 7h4v1h-4z"/></symbol>
+  <symbol id="i-fold" viewBox="0 0 12 9"><path d="M0 0h12v1h-12zM0 1h1v7h-1zM3 1h1v7h-1zM11 1h1v7h-1zM0 8h12v1h-12zM8 2h1v1h-1zM7 3h1v1h-1zM6 4h1v1h-1zM7 5h1v1h-1zM8 6h1v1h-1z"/></symbol>
   <symbol id="i-knob" viewBox="0 0 14 14"><path d="M3.1 12A5.8 5.8 0 1 1 10.9 12" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M6.4 8.4L10 4.2" fill="none" stroke="currentColor" stroke-width="2.2"/></symbol>
   <symbol id="i-ready" viewBox="0 0 32 7"><path d="M0 0h4v1h-4zM6 0h5v1h-5zM13 0h3v1h-3zM18 0h4v1h-4zM24 0h1v2h-1zM28 0h1v2h-1zM0 1h1v2h-1zM4 1h1v2h-1zM6 1h1v2h-1zM12 1h1v2h-1zM16 1h1v2h-1zM18 1h1v5h-1zM22 1h1v5h-1zM25 2h1v1h-1zM27 2h1v1h-1zM0 3h4v1h-4zM6 3h4v1h-4zM12 3h5v1h-5zM26 3h1v4h-1zM0 4h1v3h-1zM2 4h1v1h-1zM6 4h1v2h-1zM12 4h1v3h-1zM16 4h1v3h-1zM3 5h1v1h-1zM30 5h2v2h-2zM4 6h1v1h-1zM6 6h5v1h-5zM18 6h4v1h-4z"/></symbol>
 </svg>
@@ -44,6 +46,7 @@
   <path d="M535 90q4 4-1 7-5 3-8 5-2 2-4 4-3 3-4 6-1 2-2 7-1 5 0 13 1 8-4 10-5 1-10-4-5-5-8-1-3 4-8 3-4 0-8-1-5-1-7-5-3-3-4-7-1-3-11 0-10 3-3-7 7-9 6-13-1-3 0-6 0-4 1-6 1-2 0-5 0-3-4-8-3-6-3-9 1-4 1-6 0-3 3-6 2-2 3-11 1-9 8-5 8 4 11 3 3-2 7-1 4 1 7 4 2 3 5 5 3 3 7 4 3 0 6 2 4 2 6 3 2 1 3 4 2 3 8 4 6 1 4 7-2 6 3 10zM462 100q3 14-7 12-9-1-21 0-12 0-26 2-15 2-18 4-3 1-6 1-4 0-5-7-1-6 2-6 3 0 7 1 4 2 18 1 15-2 26-7 11-5 20-9 8-5 10 8zM464 104q3 8-7 9-10 1-28 6-18 6-34 11-16 6-35 14-20 7-38 16-19 10-26 13-7 3-7 2-1-1 6-5 6-4 25-13 19-9 38-17 19-9 35-15 16-6 33-13 18-7 26-12 9-5 12 4zM261 188q0 0-1 1-1 0-2 1-1 0-2 1-1 0-1-1 0-1 0-1 1-1 2-1 1 0 2 0 2-1 2 0zM207 210q0 1 0 1-1 0-1 0-1 1-1 1-1 0-1 0-1-1 0-1 0-1 1-1 1 0 1 0 1 0 1 0zM157 231q1 1-1 1-1 1-3 2-1 0-2 1-2 1-2 0 0-1 1-2 1-1 2-1 2 0 4-1 1 0 1 0zM203 183q1 1 0 3-1 2-3 1-2-1-2-3 0-2 2-2 2-1 3 1zM226 285q1 1-2 3-2 3-4 6-2 3-5 5-2 2-4 0-1-2 0-4 2-3 6-5 3-1 6-3 3-2 3-2zM280 94q1 2-2 3-2 2-4-1-2-2 0-3 1-2 3-1 3 0 3 2zM352 169q0 0-6 3-6 4-12 8-5 5-11 7-5 3-7-2-2-4 2-9 5-5 12-5 8-1 15-2 7-1 7 0zM373 106q-3 1-4 0-2-2-2-4 1-2 3-3 3 0 4 3 1 2-1 4zM113 193q1-1 2 0 2 0 2 1 0 2-1 2-1 0-2-1-2 0-1-2zM194 59q-1 1-3 0-1-1 0-3 1-1 2-1 2 1 3 2 0 2-2 2zM251 101q-2 2-5 0-2-3 0-5 1-3 4-2 4 1 4 3-1 3-3 4z"/>
   <path d="M427 139q-1 3-2 5-2 2-4 4-2 2-2 5 1 3 0 5 0 2-2 4-2 1-5 4-3 3-6 5-4 3-8 9-5 6-6-1-1-8-2-14-1-6-5-5-4 0-2-4 3-4 4-7 1-4 0-6 0-1-3-3-3-2-2-5 0-3 1-6 1-3 4-5 2-1 4-4 1-2 4-4 2-1 5 0 3 2 6 3 3 1 6 2 2 0 5 1 2 1 4 4 2 2 2 4 1 2 3 4 2 2 1 5zM388 148q3 9-3 8-6-1-14 0-8 1-16 5-8 4-9 6-1 2-3 3-2 2-3-3-2-4 0-5 1-2 3-2 3 1 11-3 8-4 15-7 6-3 11-7 5-3 8 5zM390 152q4 5-2 9-6 4-17 14-11 11-21 20-10 9-23 18-13 10-27 19-13 10-18 13-5 3-6 2 0 0 5-4 5-3 18-12 14-10 26-20 12-11 22-20 10-9 20-20 11-11 15-17 4-7 8-2zM260 260q0 0-1 1-1 1-2 2-1 1-2 2-1 0-2 0 0-1 1-2 0-1 2-1 1-1 2-2 1-1 2 0zM216 295q1 0 0 1-1 0-1 1-1 1-1 1-1 0-1 0-1 0 0-1 0 0 1-1 1 0 2-1 0-1 0 0zM102 273q0-1 1-1 1 0 1 1 0 1 0 1-1 1-2 1-1-1 0-2zM210 245q-1 3-3 2-3 0-3-3 0-2 2-3 2 0 4 1 2 1 0 3zM232 213q1 3-1 3-2 1-3 0-1-2 0-4 1-2 2-2 2 1 2 3zM287 143q2-2 5-1 2 1 2 4 0 4-2 4-3 1-5-2-1-2 0-5zM126 62q1 2 0 4 0 1-2 1-1-1-1-2 0-2 1-3 2-1 2 0zM325 251q1-1 2 0 1 1 0 2-1 1-2 1-1 0-1-1 0-2 1-2zM365 308q-2 1-3-1 0-2 1-3 1 0 3 0 1 1 1 3 0 1-2 1z"/>
 </svg>
+<!-- /shared -->
 
 <a class="skip" href="#main">Skip to the page</a>
 
@@ -103,6 +106,7 @@
         <button class="key" data-pick="up">Move up</button>
         <button class="key" data-pick="down">Move down</button>
         <button class="key" data-pick="rename">Rename</button>
+        <button class="key" data-pick="length">Length</button>
         <button class="key" data-pick="delete">Delete</button>
         <button class="key" data-pick="clear">Clear selection</button>
       </div>
@@ -111,7 +115,7 @@
       <table id="tunes">
         <thead><tr>
           <th class="c-pick"><input type="checkbox" id="pick-all" aria-label="Select every tune shown"></th>
-          <th>Title</th><th>Author</th><th>Released</th><th class="num">Songs</th><th>Chip</th><th><span class="named">Clock<button class="info" data-help="clock"></button></span></th>
+          <th>Title</th><th>Author</th><th>Released</th><th class="num">Songs</th><th class="num c-length"><span class="named">Length<button class="info" data-help="length"></button></span></th><th>Chip</th><th><span class="named">Clock<button class="info" data-help="clock"></button></span></th>
         </tr></thead>
         <tbody></tbody>
       </table>
@@ -141,8 +145,8 @@
       <span class="named"><label class="check"><input type="checkbox" data-setting="digiboost"><span>Louder samples on the 8580</span></label><button class="info" data-help="digiboost"></button></span>
       <h2>Playlist</h2>
       <label class="check"><input type="checkbox" data-setting="autonext"><span>Go on to the next tune</span></label>
-      <div class="pair">
-        <label for="songlength">After</label>
+      <div class="pair after">
+        <span class="named"><label for="songlength">With no known length, go on after</label><button class="info" data-help="songlength"></button></span>
         <input type="text" id="songlength" inputmode="numeric" size="5" aria-describedby="songlength-help">
         <span id="songlength-help" class="quiet">min:sec</span>
       </div>
@@ -150,7 +154,7 @@
         <label for="sort">Sort the list by</label>
         <select id="sort">
           <option value="">Choose</option><option value="title">Title</option>
-          <option value="author">Author</option><option value="year">Year</option>
+          <option value="author">Author</option><option value="year">Year</option><option value="length">Length</option>
           <option value="name">File name</option>
         </select>
       </div>
@@ -162,7 +166,7 @@
 <section id="sounds-screen" class="screen" aria-labelledby="sounds-title" hidden>
 <div class="bench" id="bench">
   <aside id="browser" aria-label="Panel">
-    <button class="key strong" id="browse" aria-expanded="true" aria-controls="browse-box" aria-keyshortcuts="B"><span id="browse-does">Close the panel</span><kbd aria-hidden="true">B</kbd></button>
+    <button class="key strong" id="browse" aria-expanded="true" aria-controls="browse-box" aria-keyshortcuts="B"><svg aria-hidden="true"><use href="#i-fold"/></svg><span id="browse-does">Close the panel</span><kbd aria-hidden="true">B</kbd></button>
     <div id="browse-box">
       <div id="panel-tabs" role="tablist" aria-label="Panel">
         <button role="tab" id="tab-key-sounds" aria-controls="tab-sounds">Sounds</button>
@@ -171,16 +175,21 @@
         <button role="tab" id="tab-key-knobs" aria-controls="tab-knobs">Knobs</button>
       </div>
       <div class="tabpage" id="tab-sounds" role="tabpanel" aria-labelledby="tab-key-sounds">
-        <h2 id="browse-title">Choose a sound</h2>
-        <input type="search" id="find" placeholder="Search name or kind" aria-label="Search sounds" autocomplete="off">
-        <fieldset class="choice" id="find-notes">
-          <legend class="sr">Show sounds that play</legend>
-          <label><input type="radio" name="find-notes" value="all" checked><span>All</span></label>
-          <label><input type="radio" name="find-notes" value="chords"><span>Plays chords</span></label>
-          <label><input type="radio" name="find-notes" value="one"><span>One note</span></label>
-        </fieldset>
-        <details id="kinds"><summary>Kind: <b id="kind-now">all</b></summary><div id="kind-list" role="group" aria-label="Kind of sound"></div></details>
-        <p id="find-count" class="quiet" role="status"></p>
+        <div class="find-row">
+          <input type="search" id="find" placeholder="Search" aria-label="Search sounds" autocomplete="off">
+          <p id="find-count" class="quiet" role="status"></p>
+          <button class="key strong" id="find-all" title="Show all sounds" hidden>Clear</button>
+        </div>
+        <div class="find-row">
+          <fieldset class="choice" id="find-notes">
+            <legend class="sr">Show sounds that play</legend>
+            <label><input type="radio" name="find-notes" value="all" checked><span>All</span></label>
+            <label><input type="radio" name="find-notes" value="chords"><span>Chords</span></label>
+            <label><input type="radio" name="find-notes" value="one"><span>One note</span></label>
+          </fieldset>
+          <button id="kind-key" popovertarget="kind-list"><span class="sr">Kind: </span><span id="kind-now">All kinds</span></button>
+        </div>
+        <div id="kind-list" role="group" aria-label="Kind of sound" popover></div>
         <ul id="sound-list"></ul>
         <p id="find-none" hidden>No sound matches. <button class="key" id="find-clear">Show all sounds</button></p>
       </div>
@@ -358,6 +367,7 @@
   <h1 id="settings-title">Settings</h1>
   <div class="columns">
     <div>
+<!-- shared: wifi -->
       <div id="setup" role="status" hidden>
         <h1 id="setup-title"></h1>
         <p id="setup-text"></p>
@@ -380,10 +390,31 @@
         <button class="key strong">Join</button>
       </form>
       <a class="key" id="setup-leave" href="#play" hidden></a>
+<!-- /shared -->
+      <div id="band-part">
+        <h2><svg aria-hidden="true"><use href="#i-aerial"/></svg>Band</h2>
+        <fieldset class="choice" data-setting="band" aria-label="This board plays">
+          <legend><span class="named">This board plays<button class="info" data-help="band"></button></span></legend>
+          <label><input type="radio" name="band" value="0"><span>Solo</span></label>
+          <label><input type="radio" name="band" value="1"><span>In a band</span></label>
+        </fieldset>
+        <div id="band-more" hidden>
+          <p id="band-now" role="status"></p>
+          <p id="band-plays" class="quiet"></p>
+          <div class="bar">
+            <button class="key" id="band-look">Look for main boards</button>
+            <button class="key" id="band-forget">Leave this band</button>
+          </div>
+          <ul id="band-found" class="rows" aria-label="Main boards found"></ul>
+        </div>
+      </div>
     </div>
     <div>
       <h2><svg aria-hidden="true"><use href="#i-chip"/></svg>Sound module</h2>
       <dl id="module-facts"></dl>
+      <h2><svg aria-hidden="true"><use href="#i-chip"/></svg>Light on the board</h2>
+      <div class="field" data-slider="light" data-label="Brightness"></div>
+      <p class="quiet">Blue while nothing plays, green, blue and amber for the three voices, red when something is wrong.</p>
       <h2><svg aria-hidden="true"><use href="#i-floppy"/></svg>Storage</h2>
       <p id="storage-text"></p>
       <div class="meter" aria-hidden="true"><i id="storage-fill"></i></div>
@@ -436,12 +467,13 @@
 
 <div id="drop" hidden><p>Drop .sid files to add them</p></div>
 
+<!-- shared: windows -->
 <dialog id="ask">
   <form method="dialog">
     <h2 id="ask-title"></h2>
     <p id="ask-text"></p>
-    <input type="text" id="ask-input" hidden autocomplete="off">
     <select id="ask-choice" aria-labelledby="ask-title" hidden></select>
+    <input type="text" id="ask-input" hidden autocomplete="off">
     <div class="bar">
       <button class="key" value="no" formnovalidate>Cancel</button>
       <button class="key strong" id="ask-yes" value="yes">OK</button>
@@ -453,9 +485,11 @@
   <p id="mapper-said" class="sr" role="status"></p>
   <div id="mapper-body"></div>
 </div>
+<div id="sound-card" aria-hidden="true" hidden><b></b><p class="quiet"></p><p></p></div>
 <div id="help" role="note" hidden><b></b><p></p><p class="try"></p></div>
 <p id="help-said" class="sr" role="status"></p>
 <p id="toast" role="status"></p>
+<!-- /shared -->
 <script src="/help.js"></script>
 <script src="/app.js"></script>
 </body>

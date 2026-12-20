@@ -1,7 +1,7 @@
 /*
  * board_test.cpp
- * Description: PC tests for midi.cpp, sound.cpp, profiles.cpp, library.cpp and storage.cpp working
- *              together, with files in memory and a module that hears controllers as the real one does
+ * Description: PC tests for midi.cpp, sound.cpp, profiles.cpp, library.cpp, lengths.cpp and storage.cpp
+ *              working together, with files in memory and a module that hears controllers as the real one does
  * Status: complete
  * Required: tests/stub, tests/test.h and tests/main.cpp from the top of the repo, common/, cJSON
  *
@@ -19,7 +19,9 @@
 #include "cJSON.h"
 #include "demo.h"
 #include "esp_idf.h"
+#include "esp_timer.h"
 #include "freertos/task.h"
+#include "lengths.h"
 #include "library.h"
 #include "link.h"
 #include "midi.h"
@@ -33,6 +35,7 @@
 #include "sound.h"
 #include "storage.h"
 #include "test.h"
+#include "tune_builder.h"
 #include "usb_midi.h"
 
 int64_t fake_time = 1000000;
@@ -48,6 +51,8 @@ namespace {
 
 int g_setting[kSettingCount];
 usb_midi::Info g_usb = {};
+uint32_t g_chosen = 0;  // what the player has
+uint16_t g_chosen_song = 0;
 bool g_disk_full = false;
 bool g_disk_broken = false;
 SemaphoreHandle_t g_storage_lock = nullptr;  // the one held while the file system is replaced
@@ -120,12 +125,14 @@ int fake_closedir(FakeDir *d)
 
 int fake_unlink(const char *path)
 {
+    fake_touch(path, 'w');
     file_changes();
     return fake_files.erase(path) ? 0 : -1;
 }
 
 int fake_rename(const char *from, const char *to)
 {
+    fake_touch(from, 'w');
     file_changes();
     const auto f = fake_files.find(from);
     if (f == fake_files.end()) {
@@ -145,6 +152,7 @@ size_t fake_strlcpy(char *to, const char *from, size_t size)
 
 bool write_file_atomic(const char *path, const void *data, size_t len)
 {
+    fake_touch(path, 'w');
     file_changes();
     if (!g_disk_full) {
         fake_files[path] = std::string(static_cast<const char *>(data), len);
@@ -154,6 +162,7 @@ bool write_file_atomic(const char *path, const void *data, size_t len)
 
 bool read_file(const char *path, std::string &out, size_t max)
 {
+    fake_touch(path, 'r');
     const auto f = fake_files.find(path);
     out = f == fake_files.end() ? "" : f->second;
     return f != fake_files.end() && out.size() <= max;
@@ -194,6 +203,11 @@ Info info() { return g_usb; }
 
 namespace player {
 bool send(Cmd, uint32_t, uint16_t) { return true; }
+void chosen(uint32_t &id, uint16_t &song)
+{
+    id = g_chosen;
+    song = g_chosen_song;
+}
 }  // namespace player
 
 namespace settings {
@@ -1717,4 +1731,989 @@ TEST(only_the_player_makes_it_louder)
     }
     // It did look at something
     CHECK(sure > 50000 && silences > 1000);
+}
+
+// How long the tunes are --------------------------------------------------------------
+
+namespace {
+
+using test::TuneFile;
+constexpr double kFrameMs = 63 * 312 / 985.248;
+
+// One voice that plays `steps` notes of 8 frames each, over and over
+TuneFile looping(int steps, int songs = 1, int first = 1)
+{
+    TuneFile f;
+    f.at(0x1000, {0xA9, 0x0F, 0x8D, 0x18, 0xD4, 0xA9, 0xF0, 0x8D, 0x06, 0xD4, 0xA9, 0x11, 0x8D, 0x04, 0xD4,
+                  0xA9, 0x08, 0x85, 0x03, 0xA9, 0x10, 0x8D, 0x01, 0xD4, 0x60});
+    f.at(0x1040, {0xC6, 0x03, 0xD0, 0x17, 0xA9, 0x08, 0x85, 0x03, 0xE6, 0x02, 0xA5, 0x02, 0xC9, steps, 0xD0, 0x04,
+                  0xA9, 0x00, 0x85, 0x02, 0x0A, 0x18, 0x69, 0x10, 0x8D, 0x01, 0xD4, 0x60, 0x60});
+    f.set16(14, songs);
+    f.set16(16, first);
+    return f;
+}
+
+// Counts up in 16 bits and plays that as the pitch, which takes 22 minutes to come again
+TuneFile endless(int songs = 1)
+{
+    TuneFile f = looping(10, songs);
+    f.at(0x1040, {0xE6, 0x10, 0xD0, 0x02, 0xE6, 0x11, 0xA5, 0x10, 0x8D, 0x00, 0xD4, 0xA5, 0x11, 0x8D, 0x01, 0xD4, 0x60});
+    return f;
+}
+
+uint32_t upload(const TuneFile &f, const char *name = "Tune")
+{
+    uint32_t id = 0;
+    CHECK(library::add(name, f.bytes, f.size, &id) == nullptr);
+    return id;
+}
+
+std::string beside(uint32_t id, char kind)
+{
+    char path[32];
+    snprintf(path, sizeof path, "/fs/l/%x/%08x-%c", unsigned(id & 15), unsigned(id), kind);
+    return path;
+}
+
+std::string scan_stats()
+{
+    Json j;
+    j.obj();
+    lengths::stats_json(j, "x");
+    j.end_obj();
+    return j.take();
+}
+
+int stat_of(const std::string &key)
+{
+    const std::string s = scan_stats();
+    const size_t at = s.find("\"" + key + "\":");
+    return at == std::string::npos ? -1 : atoi(s.c_str() + at + key.size() + 3);
+}
+
+// Whether these were the last ones, as "tune/song ", the oldest first. Tunes count from `base`
+bool finishes(const std::string &expected, int base)
+{
+    const std::string s = scan_stats();
+    std::string all;
+    for (size_t at = s.find("\"last\":"); all.size() < expected.size() && (at = s.find("{\"id\":", at)) != std::string::npos;) {
+        at += 6;
+        all = std::to_string(atoi(s.c_str() + at) - base) + "/" + std::to_string(atoi(s.c_str() + s.find("\"song\":", at) + 7)) + " " + all;
+    }
+    if (all != expected) {
+        printf("    finished %s\n", all.c_str());
+    }
+    return all == expected;
+}
+
+// The scan has the board for itself until it has nothing left to do, or this many turns
+bool work(int turns = 2000000)
+{
+    fake_tick = 100;
+    int idle = 0;
+    for (int i = 0; i < turns && idle < 3; i++) {
+        const int ms = lengths::turn();
+        fake_time += ms * 1000LL;
+        idle = ms == 250 ? idle + 1 : 0;
+    }
+    fake_tick = 0;
+    return idle == 3;
+}
+
+void no_tunes()
+{
+    fresh();
+    static bool started = false;
+    if (!started) {
+        lengths::start();
+        started = true;
+    }
+    g_chosen = g_chosen_song = 0;
+    g_disk_full = fake_no_memory = false;
+    fake_used = 0;
+    if (fake_reset != ESP_RST_POWERON) {
+        fake_reset = ESP_RST_POWERON;
+        lengths::start();
+    }
+    const lengths::Hold hold;
+    library::stop();
+    CHECK(storage::erase());
+    library::start();
+    fake_time += 5000000;  // no key has been touched for a while
+}
+
+// The board starts again with the same files. The erase that no_tunes() does is left out.
+void start_again()
+{
+    const lengths::Hold hold;
+    library::stop();
+    library::start();
+}
+
+// The same after a crash, or whatever else it was. What was in work has left its mark, but is
+// gone from memory, and so is what was worked out and not stored.
+void crash(esp_reset_reason_t why = ESP_RST_PANIC)
+{
+    const auto access = std::move(fake_access);
+    fake_access = nullptr;
+    fake_reset = why;
+    lengths::start();
+    {
+        const auto files = fake_files;
+        const lengths::Hold hold;  // this is what empties the memory here. It also stores something
+        fake_files = files;
+        library::stop();
+        library::start();
+    }
+    fake_access = access;
+}
+
+// A board that crashes whenever it does this with a file, until it comes to rest. Returns how
+// often it had to start again.
+struct Crash {};
+int crashes_at(std::function<bool(const std::string &, char)> bad)
+{
+    fake_access = [bad](const std::string &path, char how) {
+        if (bad(path, how)) {
+            throw Crash();
+        }
+    };
+    int crashes = 0;
+    for (bool rests = false; !rests && crashes < 10;) {
+        try {
+            rests = work();
+        } catch (const Crash &) {
+            crashes++;
+            crash();
+        }
+    }
+    fake_access = nullptr;
+    fake_tick = 0;
+    return crashes;
+}
+
+bool off() { return scan_stats().find("\"off\":true") != std::string::npos; }
+
+// A slow board, so that the time for a song is up before the tune is
+void work_slowly(int until_done)
+{
+    for (int turns = 0; stat_of("done") < until_done && turns < 2000000; turns++) {
+        fake_tick = 20000;
+        fake_time += lengths::turn() * 1000;
+    }
+    fake_tick = 0;
+}
+
+std::string songs_of(uint32_t id)
+{
+    Json j;
+    CHECK(lengths::songs_json(j, id));
+    return j.take();
+}
+
+bool near(const Length &l, int steps, Length::How how = Length::How::Known)
+{
+    return l.how == how && std::abs(l.ms - steps * 8 * kFrameMs) < 200;
+}
+
+}  // namespace
+
+TEST(lengths_of_all_songs_with_few_writes)
+{
+    no_tunes();
+    const uint32_t id = upload(looping(12, 63, 5));
+    CHECK(lengths::of(id, 5).how == Length::How::Wait);
+    g_file_changes = 0;
+    CHECK(work());
+    library::Tune t;
+    CHECK(library::get(id, t));
+    CHECK(near(t.length, 12));
+    CHECK_EQ(t.todo, 0);
+    for (int song = 1; song <= 63; song++) {
+        if (!CHECK(near(lengths::of(id, song), 12))) return;
+    }
+    CHECK(lengths::of(id, 64).how == Length::How::None);
+    CHECK(g_file_changes >= 1 && g_file_changes <= 2);
+    CHECK_EQ(fake_blocks, 0);  // the memory is free again
+    // After a restart nothing is worked out again, and nothing written
+    const int done = stat_of("done");
+    g_file_changes = 0;
+    start_again();
+    CHECK(near(lengths::of(id, 63), 12));
+    CHECK(work());
+    CHECK(library::get(id, t));
+    CHECK(near(t.length, 12));
+    CHECK_EQ(stat_of("done"), done);
+    CHECK_EQ(g_file_changes, 0);
+}
+
+TEST(a_new_tune_goes_first_then_the_one_that_is_chosen)
+{
+    no_tunes();
+    const int a = upload(looping(11, 3));
+    upload(looping(12, 3, 2));
+    upload(looping(13, 2));
+    start_again();  // so that none of them is new
+    CHECK(work());
+    CHECK(finishes("1/1 2/2 3/1 1/2 1/3 2/1 2/3 3/2 ", a - 1));
+    no_tunes();
+    const uint32_t second = upload(looping(11, 3)) + 1;
+    upload(looping(12, 3, 2));
+    upload(looping(13, 2));
+    start_again();
+    g_chosen = second;
+    g_chosen_song = 3;
+    work(4);
+    CHECK_EQ(stat_of("id"), second);
+    CHECK_EQ(stat_of("song"), 3);
+    upload(looping(14, 2));  // meanwhile
+    CHECK(work());
+    CHECK(finishes("4/1 2/3 1/1 2/2 3/1 1/2 1/3 2/1 3/2 4/2 ", second - 2));
+}
+
+TEST(the_scan_waits_for_keys_and_demos)
+{
+    no_tunes();
+    const uint32_t id = upload(endless());
+    work(50);
+    CHECK_EQ(stat_of("id"), id);
+    const auto waits = [](const char *why) {
+        const int before = stat_of("workMs");
+        for (int i = 0; i < 20; i++) {
+            fake_tick = 100;
+            const int ms = lengths::turn();
+            fake_tick = 0;
+            if (!CHECK(ms == 20 && stat_of("workMs") == before)) {
+                printf("    while %s\n", why);
+                return;
+            }
+        }
+        CHECK(scan_stats().find("\"paused\":true") != std::string::npos);
+    };
+    const auto goes_on = [] {
+        fake_time += 2000000;
+        const int before = stat_of("workMs");
+        work(5);
+        CHECK(stat_of("workMs") > before);
+    };
+    key(0x90, 60, 100);
+    fake_time += 5000000;
+    waits("a key is held");
+    key(0x80, 60, 0);
+    waits("the key was just let go");
+    goes_on();
+    const uint8_t down[3] = {0x90, 60, 100}, up[3] = {0x80, 60, 0};
+    midi::input(1, down, 3, fake_time);
+    fake_time += 5000000;
+    waits("a page holds a key");
+    midi::input(1, up, 3, fake_time);
+    goes_on();
+    CHECK(on_sound(demo_of(0)));
+    fake_time += 2000000;
+    waits("a demo plays");
+    sound::stop_demo();
+    pass(1000);
+    goes_on();
+    // The same for who plays from the main board of a band
+    midi::shared(true);
+    fake_time += 5000000;
+    midi::input(midi::kBand, down, 3, fake_time);
+    fake_time += 5000000;
+    waits("a key that came by radio is held");
+    const uint8_t pedal[3] = {0xb0, 64, 127};
+    midi::input(midi::kBand, pedal, 3, fake_time);
+    midi::input(midi::kBand, up, 3, fake_time);
+    fake_time += 5000000;
+    waits("only the pedal of that keyboard holds the note");
+    midi::band_quiet();
+    goes_on();
+    midi::shared(false);
+    fake_time += 2000000;
+    lengths::stand_back();
+    waits("a tune waits for its time, or starts");
+    goes_on();
+}
+
+TEST(the_scan_holds_no_lock_while_it_rests)
+{
+    no_tunes();
+    upload(endless());
+    for (int i = 0; i < 40; i++) {
+        work(1);
+        if (!CHECK_EQ(fake_held, 0)) return;
+    }
+}
+
+TEST(an_update_stops_the_scan_and_frees_its_memory)
+{
+    no_tunes();
+    const uint32_t a = upload(looping(12, 40));
+    upload(endless());
+    while (stat_of("firstSongs") > 1 && work(20) == false) {
+    }
+    work(200);  // into the other one
+    CHECK(fake_blocks > 0);
+    {
+        const lengths::Hold hold;
+        CHECK_EQ(fake_blocks, 0);
+        CHECK_EQ(fake_files.count(beside(a, 'f')), 1);  // saved before
+        const int changes = g_file_changes;
+        for (int i = 0; i < 10; i++) {
+            CHECK_EQ(lengths::turn(), 250);
+        }
+        CHECK_EQ(fake_blocks, 0);
+        CHECK_EQ(g_file_changes, changes);
+    }
+    work(20);
+    CHECK(fake_blocks > 0);
+    CHECK(stat_of("id") > 0);
+}
+
+TEST(lengths_belong_to_what_is_in_the_file)
+{
+    no_tunes();
+    const uint32_t id = upload(looping(12)), other = upload(looping(20));
+    CHECK(lengths::type(other, 1, 99) == nullptr);
+    CHECK(work());
+    const int done = stat_of("done");
+    CHECK(library::rename(id, "Another name"));
+    CHECK(library::reorder({other, id}));
+    start_again();
+    CHECK(work());
+    CHECK_EQ(stat_of("done"), done);
+    CHECK(near(lengths::of(id, 1), 12));
+    // Another tune is there under the same number, and one file is damaged
+    const TuneFile f = looping(25);
+    for (auto &file : fake_files) {
+        if (file.first.find("Another name") != std::string::npos) {
+            file.second.assign(reinterpret_cast<const char *>(f.bytes), f.size);
+        }
+    }
+    fake_files[beside(other, 'f')][20] ^= 1;
+    start_again();
+    CHECK(lengths::of(id, 1).how == Length::How::Wait);
+    CHECK(work());
+    CHECK_EQ(stat_of("done"), done + 2);
+    CHECK(near(lengths::of(id, 1), 25));
+    CHECK_EQ(lengths::of(other, 1).ms, 99000);
+}
+
+TEST(a_typed_length_wins_until_it_is_cleared)
+{
+    no_tunes();
+    const uint32_t id = upload(looping(12, 2));
+    CHECK(lengths::type(id, 1, 75) == nullptr);  // before anything was worked out
+    CHECK(work());
+    library::Tune t;
+    CHECK(library::get(id, t));
+    CHECK(t.length.how == Length::How::Typed);
+    CHECK_EQ(t.length.ms, 75000);
+    CHECK(near(lengths::of(id, 2), 12));
+    start_again();
+    CHECK(work());
+    CHECK_EQ(lengths::of(id, 1).ms, 75000);
+    g_disk_full = true;
+    CHECK(lengths::type(id, 1, 76) != nullptr);
+    CHECK_EQ(lengths::of(id, 1).ms, 75000);
+    g_disk_full = false;
+    const uint32_t serial = library::length_serial();
+    CHECK(lengths::type(id, 1, 0) == nullptr);
+    CHECK(near(lengths::of(id, 1), 12));
+    CHECK(library::length_serial() > serial);  // so the page asks for it
+    CHECK_EQ(fake_files.count(beside(id, 't')), 0);
+    for (const int bad : {-1, 3601}) {
+        CHECK(lengths::type(id, 1, bad) != nullptr);
+    }
+    CHECK(lengths::type(id, 0, 5) != nullptr);
+    CHECK(lengths::type(id, 3, 5) != nullptr);
+    CHECK(lengths::type(99, 1, 5) != nullptr);
+    Json j;
+    CHECK(lengths::type(id, 2, 3600) == nullptr);
+    CHECK(lengths::songs_json(j, id));
+    CHECK(j.text().find("[\"typed\",3600000,\"known\",") != std::string::npos);
+    CHECK(!lengths::songs_json(j, 99));
+}
+
+TEST(the_lengths_go_with_the_tune)
+{
+    no_tunes();
+    const uint32_t id = upload(looping(12));
+    CHECK(work());
+    CHECK(lengths::type(id, 1, 75) == nullptr);
+    CHECK_EQ(fake_files.count(beside(id, 'f')) + fake_files.count(beside(id, 't')), 2);
+    CHECK(library::remove(id));
+    CHECK_EQ(fake_files.count(beside(id, 'f')) + fake_files.count(beside(id, 't')), 0);
+    CHECK(lengths::of(id, 1).how == Length::How::None);
+    CHECK(work());
+    CHECK_EQ(fake_files.count(beside(id, 'f')), 0);
+}
+
+TEST(a_tune_deleted_in_the_middle_is_left)
+{
+    no_tunes();
+    const uint32_t id = upload(endless());
+    work(50);
+    CHECK_EQ(stat_of("id"), id);
+    CHECK(library::remove(id));
+    work(1);
+    CHECK_EQ(stat_of("id"), 0);
+    const uint32_t next = upload(looping(12));
+    CHECK(work());
+    CHECK(near(lengths::of(next, 1), 12));
+    CHECK_EQ(fake_files.count(beside(id, 'f')), 0);
+}
+
+TEST(one_song_and_one_file_have_their_limits)
+{
+    no_tunes();
+    const uint32_t id = upload(endless(40));
+    const int before = stat_of("done");
+    const int64_t from = fake_time;
+    int turns = 0;
+    for (; stat_of("done") == before && turns < 100000; turns++) {
+        fake_tick = 20000;  // a slow board, so that the time is up before the tune is
+        fake_time += lengths::turn() * 1000;
+    }
+    CHECK(scan_stats().find("\"end\":\"out of time\"") != std::string::npos);
+    CHECK_NEAR((fake_time - from) / 1e6, 60, 10);
+    CHECK(lengths::of(id, 1).how == Length::How::None);
+    CHECK(lengths::of(id, 40).how == Length::How::Wait);
+    for (; turns < 2000000 && (stat_of("firstSongs") || stat_of("otherSongs")); turns++) {
+        fake_tick = 20000;
+        fake_time += lengths::turn() * 1000;
+    }
+    fake_tick = 0;
+    CHECK_NEAR(stat_of("done") - before, 15, 1);
+    CHECK(lengths::of(id, 40).how == Length::How::None);
+    const int done = stat_of("done");
+    CHECK(work());
+    start_again();
+    CHECK(work());
+    CHECK_EQ(stat_of("done"), done);  // and it is not tried again
+    CHECK(lengths::of(id, 40).how == Length::How::None);
+}
+
+TEST(no_memory_and_no_room)
+{
+    no_tunes();
+    const uint32_t id = upload(looping(12));
+    fake_no_memory = true;
+    CHECK(work());
+    CHECK(lengths::of(id, 1).how == Length::How::Wait);
+    fake_no_memory = false;
+    CHECK(work());
+    CHECK(lengths::of(id, 1).how == Length::How::Wait);
+    fake_time += 61000000;
+    g_disk_full = true;
+    CHECK(work());
+    library::Tune t;
+    CHECK(library::get(id, t));
+    CHECK(near(t.length, 12));  // known until the board restarts
+    CHECK(near(lengths::of(id, 1), 12));
+    const int done = stat_of("done");
+    CHECK(work());
+    CHECK_EQ(stat_of("done"), done);  // not over and over
+    g_disk_full = false;
+    const uint32_t other = upload(looping(20));
+    CHECK(library::remove(other));  // now there may be room
+    CHECK(work());
+    CHECK_EQ(fake_files.count(beside(id, 'f')), 1);
+}
+
+TEST(a_file_that_cannot_be_read_does_not_stop_the_others)
+{
+    no_tunes();
+    const uint32_t id = upload(looping(12), "Broken"), other = upload(looping(20));
+    for (auto &file : fake_files) {
+        if (file.first.find("Broken") != std::string::npos) {
+            file.second.resize(200);
+        }
+    }
+    start_again();
+    CHECK(work());
+    CHECK(near(lengths::of(other, 1), 20));
+    CHECK(lengths::of(id, 1).how != Length::How::Wait);
+    // Shorter than it was when the board started
+    no_tunes();
+    const uint32_t shrunk = upload(looping(12), "Broken"), next = upload(looping(20));
+    start_again();
+    for (auto &file : fake_files) {
+        if (file.first.find("Broken") != std::string::npos) {
+            file.second.resize(200);
+        }
+    }
+    CHECK(work());
+    CHECK(near(lengths::of(next, 1), 20));
+    CHECK(lengths::of(shrunk, 1).how != Length::How::Wait);
+}
+
+TEST(a_song_that_crashes_the_board_is_left_out)
+{
+    for (const auto why : {ESP_RST_PANIC, ESP_RST_INT_WDT, ESP_RST_TASK_WDT, ESP_RST_WDT, ESP_RST_CPU_LOCKUP}) {
+        no_tunes();
+        const uint32_t id = upload(looping(12, 3)), other = upload(looping(20));
+        work(3);
+        CHECK_EQ(stat_of("id"), id);
+        const int song = stat_of("song");
+        CHECK_EQ(song, 1);
+        crash(why);
+        CHECK_EQ(stat_of("crashedId"), id);
+        CHECK_EQ(stat_of("crashedSong"), 1);
+        CHECK_EQ(stat_of("crashes"), 1);
+        CHECK(work());
+        CHECK(lengths::of(id, 1).how == Length::How::None);
+        CHECK(near(lengths::of(id, 2), 12) && near(lengths::of(id, 3), 12));
+        CHECK(near(lengths::of(other, 1), 20));
+        // Also after the next start, and without another try
+        const int done = stat_of("done");
+        crash(ESP_RST_SW);
+        CHECK_EQ(stat_of("crashes"), 0);
+        CHECK(work());
+        CHECK(lengths::of(id, 1).how == Length::How::None);
+        CHECK_EQ(stat_of("done"), done);
+    }
+}
+
+// The files of a tune are read and written for its length. Whatever of that crashes the board, it
+// does so once, and the other tunes get their turn.
+TEST(a_crash_at_the_files_of_a_tune_does_not_repeat_itself)
+{
+    for (int i = 0; i < 4; i++) {
+        no_tunes();
+        const uint32_t id = upload(looping(12, 3), "Bad"), other = upload(looping(20));
+        start_again();
+        const std::string path = i == 0 ? "-Bad" : beside(id, i == 3 ? 't' : 'f');
+        const int crashes = crashes_at([&](const std::string &p, char how) {
+            return p.find(path) != std::string::npos && how == (i == 2 ? 'w' : 'r');
+        });
+        if (!CHECK_EQ(crashes, 1)) {
+            printf("    file %d\n", i);
+        }
+        CHECK_EQ(stat_of("crashedId"), id);
+        CHECK_EQ(stat_of("crashedSong"), 0);
+        CHECK(!off());
+        CHECK(lengths::of(id, 1).how == Length::How::None);
+        CHECK(near(lengths::of(other, 1), 20));
+        // It was the board and not the tune, so a normal start gives it another chance
+        crash(ESP_RST_SW);
+        CHECK(work());
+        CHECK(near(lengths::of(id, 3), 12));
+    }
+    // All of them crash it. Two are enough, then it touches none
+    for (const char how : {'r', 'w'}) {
+        no_tunes();
+        for (int i = 0; i < 4; i++) {
+            upload(looping(12 + i));
+        }
+        CHECK_EQ(crashes_at([&](const std::string &, char h) { return h == how; }), 2);
+        CHECK(off());
+    }
+    // So are two songs, and then only the files of the second one, to note that in them
+    no_tunes();
+    for (int i = 0; i < 4; i++) {
+        upload(looping(12 + i));
+    }
+    for (int i = 0; i < 2; i++) {
+        work(6);
+        crash();
+    }
+    CHECK(off());
+    CHECK_EQ(crashes_at([](const std::string &, char) { return true; }), 1);
+    CHECK(off());
+}
+
+TEST(a_result_is_marked_until_it_is_stored)
+{
+    no_tunes();
+    const uint32_t id = upload(looping(12));
+    for (const int done = stat_of("done"); stat_of("done") == done;) {
+        work(1);
+    }
+    CHECK_EQ(fake_files.count(beside(id, 'f')), 0);
+    crash();
+    CHECK_EQ(stat_of("crashes"), 1);
+    CHECK_EQ(stat_of("crashedId"), id);
+    // Once it is stored a crash is none of its business
+    crash(ESP_RST_SW);
+    CHECK(work());
+    CHECK_EQ(fake_files.count(beside(id, 'f')), 1);
+    crash();
+    CHECK_EQ(stat_of("crashes"), 0);
+    CHECK(near(lengths::of(id, 1), 12));
+}
+
+TEST(a_crash_while_a_key_is_held_is_not_the_songs_fault)
+{
+    no_tunes();
+    const uint32_t id = upload(looping(12));
+    const uint8_t down[3] = {0x90, 60, 100}, up[3] = {0x80, 60, 0};
+    work(3);
+    midi::input(1, down, 3, fake_time);
+    work(100);
+    CHECK(scan_stats().find("\"paused\":true") != std::string::npos);
+    midi::input(1, up, 3, fake_time);
+    crash();
+    CHECK_EQ(stat_of("crashes"), 0);
+    for (int by_radio = 0; by_radio < 2; by_radio++) {  // a key from there, and a tune it starts
+        fake_time += 5000000;
+        work(3);
+        CHECK_EQ(stat_of("id"), id);
+        if (by_radio) {
+            lengths::stand_back();
+        } else {
+            midi::input(midi::kBand, down, 3, fake_time);
+        }
+        work(40);  // 0.8 s
+        crash();
+        midi::input(midi::kBand, up, 3, fake_time);
+        CHECK_EQ(stat_of("crashes"), 0);
+    }
+    fake_time += 5000000;
+    work(3);
+    CHECK_EQ(stat_of("id"), id);
+    midi::input(1, down, 3, fake_time);
+    work(100);
+    midi::input(1, up, 3, fake_time);
+    fake_time += 5000000;
+    work(1);  // it goes on, so now it is the song again
+    crash();
+    CHECK_EQ(stat_of("crashes"), 1);
+    CHECK_EQ(stat_of("crashedSong"), 1);
+    CHECK(work());
+    CHECK(lengths::of(id, 1).how == Length::How::None);
+}
+
+TEST(another_try_for_a_song_that_crashed_the_board)
+{
+    no_tunes();
+    const uint32_t id = upload(looping(12, 3));
+    work(3);
+    crash();
+    CHECK(work());
+    CHECK(songs_of(id).find("[[\"none\",0,\"crash\",0],[\"known\"") != std::string::npos);
+    CHECK(lengths::type(id, 1, 60) == nullptr);
+    CHECK(lengths::type(id, 1, 0) == nullptr);
+    CHECK(lengths::of(id, 1).how == Length::How::Wait);
+    work(3);
+    crash();  // the same again, and it is left out again
+    CHECK(off());
+    work();
+    crash(ESP_RST_SW);
+    CHECK(work());
+    CHECK(songs_of(id).find("[[\"none\",0,\"crash\",0],[\"known\"") != std::string::npos);
+    CHECK(lengths::type(id, 1, 0) == nullptr);
+    CHECK(work());
+    CHECK(near(lengths::of(id, 1), 12));
+}
+
+TEST(a_normal_start_leaves_nothing_out)
+{
+    for (const auto why : {ESP_RST_POWERON, ESP_RST_SW, ESP_RST_BROWNOUT}) {
+        no_tunes();
+        const uint32_t id = upload(looping(12));
+        work(3);
+        CHECK_EQ(stat_of("id"), id);
+        crash(why);
+        CHECK_EQ(stat_of("crashedId"), 0);
+        CHECK(work());
+        CHECK(near(lengths::of(id, 1), 12));
+    }
+    // Nor does a crash while nothing was in work
+    const uint32_t id = upload(looping(12));
+    CHECK(work());
+    crash();
+    crash();
+    CHECK_EQ(stat_of("crashes"), 0);
+    CHECK(near(lengths::of(id, 1), 12));
+    upload(looping(13));
+    work(3);
+    { const lengths::Hold hold; }  // put away
+    crash();
+    CHECK_EQ(stat_of("crashes"), 0);
+}
+
+TEST(two_crashes_stop_it_until_a_normal_start)
+{
+    no_tunes();
+    const uint32_t known = upload(looping(12, 2));
+    CHECK(work());
+    const uint32_t half = upload(looping(12, 3));
+    for (const int from = stat_of("done"); stat_of("done") < from + 2;) {
+        work(1);
+    }
+    const uint32_t a = upload(looping(13)), b = upload(looping(14)), c = upload(looping(15));
+    CHECK(lengths::type(known, 2, 99) == nullptr);
+    work(3);
+    crash();
+    work(6);
+    CHECK_EQ(stat_of("id"), b);
+    crash();
+    CHECK(off());
+    CHECK(lengths::of(c, 1).how == Length::How::None);  // asked for before the scan has had a turn
+    const int done = stat_of("done");
+    CHECK(work());
+    CHECK_EQ(stat_of("done"), done);
+    CHECK_EQ(stat_of("waiting"), 0);
+    CHECK_EQ(fake_blocks, 0);
+    for (const uint32_t id : {a, b, c, upload(looping(16))}) {
+        work();
+        CHECK(lengths::of(id, 1).how == Length::How::None);  // and not "working out the length"
+        CHECK(songs_of(id).find("wait") == std::string::npos);
+        library::Tune t;
+        CHECK(library::get(id, t) && t.length.how == Length::How::None);
+    }
+    CHECK(near(lengths::of(known, 1), 12));  // what is known stays
+    CHECK(near(lengths::of(half, 2), 12));
+    CHECK(lengths::of(half, 3).how == Length::How::None);
+    CHECK(lengths::of(known, 2).how == Length::How::Typed);
+    CHECK(lengths::type(c, 1, 50) == nullptr);
+    CHECK(lengths::of(c, 1).how == Length::How::Typed);
+    CHECK(lengths::type(c, 1, 0) == nullptr);
+    CHECK(lengths::of(c, 1).how == Length::How::None);
+    crash();  // of something else. It does not start again because of that
+    CHECK(work());
+    CHECK_EQ(stat_of("done"), done);
+    crash(ESP_RST_SW);
+    CHECK(work());
+    CHECK(near(lengths::of(c, 1), 15));
+    CHECK(lengths::of(a, 1).how == Length::How::None);
+    CHECK(lengths::of(b, 1).how == Length::How::None);
+}
+
+TEST(lengths_leave_room_for_the_rest)
+{
+    no_tunes();
+    const uint32_t id = upload(looping(12));
+    fake_used = 12000000 - 32768 - 10;
+    CHECK(work());
+    CHECK(near(lengths::of(id, 1), 12));  // until the board restarts
+    CHECK_EQ(fake_files.count(beside(id, 'f')), 1);  // the old count says there is room
+    storage::count_after_change(1);
+    const uint32_t next = upload(looping(13, 2));
+    storage::written(12000000);  // now it counts again
+    CHECK(work());
+    CHECK_EQ(fake_files.count(beside(next, 'f')), 0);
+    CHECK(lengths::type(next, 1, 60) != nullptr);
+    CHECK_EQ(fake_files.count(beside(next, 't')), 0);
+    CHECK(lengths::of(next, 1).how != Length::How::Typed);
+    // Given up, so the dialog does not promise anything
+    CHECK(songs_of(next).find("wait") == std::string::npos);
+    // It may only have been the estimate
+    fake_used = 1000;
+    storage::written(12000000);
+    storage::drop("/fs/i/1000");
+    CHECK(lengths::type(next, 1, 60) == nullptr);
+    CHECK_EQ(fake_files.count(beside(next, 't')), 1);
+}
+
+TEST(the_space_is_counted_now_and_then)
+{
+    no_tunes();
+    uint32_t last = 0;
+    for (int i = 0; i < 40; i++) {
+        last = upload(looping(12));
+    }
+    const uint32_t before = lengths::files_serial();
+    size_t total = 0, used = 0, more = 0;
+    storage::usage(&total, &used);
+    CHECK(work());
+    storage::usage(&total, &more);
+    CHECK(more > used);
+    CHECK_EQ(lengths::files_serial() - before, 3);  // after 16, after 32 and at the end
+    CHECK(work());
+    CHECK_EQ(lengths::files_serial() - before, 3);
+    CHECK(lengths::type(last, 1, 60) == nullptr);
+    CHECK(work());
+    CHECK_EQ(lengths::files_serial() - before, 4);
+    CHECK_EQ(stat_of("stackFree"), 4321);
+}
+
+TEST(another_try_for_a_song_that_ran_out_of_time)
+{
+    no_tunes();
+    const uint32_t id = upload(endless(40)), other = upload(looping(12));
+    const int done = stat_of("done");
+    work_slowly(done + 16);  // 15 songs of 60 s use up what the file has
+    CHECK(lengths::of(id, 1).how == Length::How::None);
+    CHECK(songs_of(id).find("[\"none\",0,\"late\",0]") != std::string::npos);
+    CHECK(work());
+    // Only on request
+    start_again();
+    CHECK(work());
+    CHECK_EQ(stat_of("done"), done + 16);
+    CHECK(near(lengths::of(other, 1), 12));
+    CHECK(lengths::type(id, 3, 60) == nullptr);
+    CHECK(lengths::type(id, 2, 0) == nullptr);
+    CHECK(lengths::of(id, 2).how == Length::How::Wait);
+    start_again();  // it is remembered
+    CHECK(lengths::of(id, 2).how == Length::How::Wait);
+    CHECK(lengths::type(id, 3, 0) == nullptr);  // the same when a typed one is cleared
+    const int64_t from = fake_time;
+    work_slowly(done + 17);
+    CHECK(finishes(std::to_string(id) + "/2 ", 0));
+    CHECK_NEAR((fake_time - from) / 1e6, 300, 10);
+    CHECK(lengths::of(id, 2).how == Length::How::None);  // and no longer than that
+    CHECK(work());
+    CHECK_EQ(stat_of("done"), done + 18);
+    CHECK(lengths::of(id, 40).how == Length::How::None);
+}
+
+TEST(every_request_gets_its_try)
+{
+    no_tunes();
+    const uint32_t id = upload(endless(20));
+    const int done = stat_of("done");
+    work_slowly(done + 15);
+    CHECK(work());
+    for (const int song : {7, 8, 2}) {
+        CHECK(lengths::type(id, song, 0) == nullptr);
+        for (int i = 0; i < 100; i++) {  // the first of them is in work meanwhile
+            fake_tick = 20000;
+            fake_time += lengths::turn() * 1000;
+        }
+        fake_tick = 0;
+    }
+    start_again();
+    for (const int song : {7, 8, 2}) {
+        CHECK(lengths::of(id, song).how == Length::How::Wait);
+    }
+    const int64_t from = fake_time;
+    work_slowly(done + 18);
+    CHECK(finishes(std::to_string(id) + "/2 " + std::to_string(id) + "/7 " + std::to_string(id) + "/8 ", 0));
+    CHECK_NEAR((fake_time - from) / 1e6, 3 * 300, 30);  // each with the longer time
+    CHECK(work());
+    CHECK_EQ(stat_of("done"), done + 18);
+}
+
+TEST(another_try_does_not_use_up_the_time_of_the_file)
+{
+    no_tunes();
+    const uint32_t id = upload(endless(12));  // of 60 s each, so there are 3 minutes left
+    int done = stat_of("done");
+    work_slowly(done + 1);
+    CHECK(lengths::type(id, 1, 0) == nullptr);
+    for (int i = 0; i < 100000 && !(stat_of("song") == 1 && stat_of("workMs") > 250000); i++) {
+        fake_tick = 20000;
+        fake_time += lengths::turn() * 1000;
+    }
+    upload(looping(12));  // it has to start over
+    work_slowly(done + 14);
+    CHECK(work());
+    CHECK_EQ(stat_of("done"), done + 14);  // every song once, the first one twice, and the new tune
+    // Nor is it dropped when that time is up
+    no_tunes();
+    const uint32_t other = upload(endless(20));
+    done = stat_of("done");
+    work_slowly(done + 14);
+    work(2);
+    CHECK_EQ(stat_of("song"), 15);
+    CHECK(lengths::type(other, 2, 0) == nullptr);
+    work_slowly(done + 15);
+    CHECK(lengths::of(other, 20).how == Length::How::None);
+    CHECK(lengths::of(other, 2).how == Length::How::Wait);
+    work_slowly(done + 16);
+    CHECK(finishes(std::to_string(other) + "/2 ", 0));
+}
+
+TEST(another_try_of_a_file_that_is_gone_comes_to_an_end)
+{
+    no_tunes();
+    const uint32_t id = upload(endless(20), "Gone");
+    work_slowly(stat_of("done") + 15);
+    CHECK(work());
+    for (const auto &file : fake_files) {
+        if (file.first.find("-Gone") != std::string::npos) {
+            fake_files.erase(file.first);
+            break;
+        }
+    }
+    CHECK(lengths::type(id, 7, 0) == nullptr);
+    CHECK(work(20000));
+    CHECK(lengths::of(id, 7).how == Length::How::None);
+    const uint32_t later = upload(looping(13));
+    CHECK(work());
+    CHECK(near(lengths::of(later, 1), 13));
+}
+
+TEST(a_typed_length_stays_if_another_try_cannot_be_stored)
+{
+    no_tunes();
+    const uint32_t id = upload(endless(20));
+    work_slowly(stat_of("done") + 15);
+    CHECK(work());
+    CHECK(lengths::type(id, 7, 60) == nullptr);
+    fake_used = 12000000 - 32768 - 10;
+    storage::written(12000000);
+    CHECK(lengths::type(id, 7, 0) != nullptr);
+    CHECK(lengths::of(id, 7).how == Length::How::Typed);
+    CHECK(songs_of(id).find("[\"typed\",60000,\"late\",0]") != std::string::npos);
+    start_again();
+    CHECK(lengths::of(id, 7).how == Length::How::Typed);
+    const int done = stat_of("done");
+    CHECK(work());
+    CHECK_EQ(stat_of("done"), done);
+}
+
+// It takes long, and the player waits for these locks
+TEST(the_space_is_counted_without_the_locks_of_the_lists)
+{
+    no_tunes();
+    upload(looping(12));
+    fake_used = 12000000 - 60000;
+    storage::written(12000000);
+    fake_counts = fake_held_then = 0;
+    const uint32_t id = upload(looping(13, 2));
+    CHECK_EQ(fake_counts, 1);
+    CHECK_EQ(fake_held_then, 1);  // the storage's own
+    fake_held_then = 0;
+    for (int i = 0; i < 3; i++) {
+        fake_used += 12000;
+        upload(looping(14 + i));
+        CHECK(work());
+    }
+    CHECK(fake_counts > 3);
+    CHECK_EQ(fake_held_then, 2);  // and the turn's
+    storage::written(12000000);
+    storage::drop("/fs/i/1000");
+    fake_counts = fake_held_then = 0;
+    lengths::type(id, 1, 60);
+    CHECK_EQ(fake_counts, 1);
+    CHECK_EQ(fake_held_then, 1);
+    // Not again while nothing has changed
+    CHECK(work());
+    fake_counts = 0;
+    CHECK(work());
+    CHECK_EQ(fake_counts, 0);
+}
+
+TEST(a_new_tune_interrupts_another_try)
+{
+    no_tunes();
+    const uint32_t id = upload(endless(20));
+    const int done = stat_of("done");
+    work_slowly(done + 15);
+    CHECK(work());
+    CHECK(lengths::type(id, 7, 0) == nullptr);
+    work(5);
+    CHECK_EQ(stat_of("song"), 7);
+    const uint32_t other = upload(looping(12));
+    work(2);
+    CHECK_EQ(stat_of("id"), other);
+    CHECK(lengths::of(id, 7).how == Length::How::Wait);  // the time it took is not held against it
+    CHECK(work());
+    CHECK(lengths::of(id, 7).how == Length::How::None);
+    CHECK_EQ(fake_files[beside(id, 'f')][16 + 6 * 9], Found::NotFound);
+}
+
+// The last one, because only a restart ends it
+TEST(after_an_update_nothing_is_worked_out)
+{
+    no_tunes();
+    upload(endless());
+    {
+        lengths::Hold hold;
+        hold.keep();
+    }
+    CHECK_EQ(lengths::turn(), 250);
+    CHECK_EQ(fake_blocks, 0);
 }

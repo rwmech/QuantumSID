@@ -7,6 +7,8 @@ Build every `.cpp` here, every `.cpp` in `common/` and every `.cc` in `third_par
 - `engine.h`, `engine.cpp`: the API, the commands, volume, and who owns the SID.
 - `synth.h`, `synth.cpp`: parts, voices, modulation and the filter for keyboard playing.
 - `player.h`, `player.cpp`: loads a tune into the C64 and calls its routines.
+- `tune_length.h`, `tune_length.cpp`: finds out how long a tune is, without sound. Prototype, see below.
+- `silent_sid.h`, `silent_sid.cpp`: stands in for the SID during that.
 - `psid.h`, `psid.cpp`: checks a file and reads its header. `file_fault.h` has the reasons for refusing one.
 - `c64.h`, `c64.cpp`: memory, timers, raster, interrupts, and the SID's place in the time line.
 - `cpu6502.h`: the 6502 with its undocumented opcodes.
@@ -113,6 +115,23 @@ What a tune may cost:
 - The limit is one number, `kExactPer64Samples` in `c64.h`. Once the load on a board is known it can go up: 35 makes pulse width samples exact at 8 kHz, and 48 at 11 kHz. The most a tune can cost then goes from 1.5 SID clocks a sample to 1.55 or 1.75.
 - Timers cost nothing unless they interrupt or call the play routine. Others are worked out when the tune reads them.
 - A play routine is started once per sample at most.
+
+## The length of a tune
+
+A .sid file does not say how long it plays. `TuneLengthScan` runs the tune without reSID, as fast as it goes, and writes down what can be heard after every call of the play routine. The ESP32 uses it for the lengths in the tune list. The module does not.
+
+- Loops: the length is the intro and one pass. Found when the whole state is the same again and the next pass then sounds the same, or when the registers that can be heard repeat for 90 seconds and for a whole pass.
+- The state is all 64 KB, the SID's registers, and what a tune can keep in the VIC and the CIAs. A tune that keeps the number of its pass in page 1 or in $D020 is not taken for a shorter one. Timers that count cycles are not in it, since they are in another place every time.
+- A play routine that does not return is looked at once a frame, like a tune with its own interrupts.
+- `advance()` counts everything it does as C64 cycles, also the comparisons, and stops within one piece of work after what it was asked for. No piece is larger than 20,000 cycles.
+- Loops, rough: the same from the notes alone, for tunes where the pulse width or a vibrato runs on for ever. Looked for only when the time is up.
+- Stops: the length is up to the last sound, if 20 seconds of silence follow.
+- Not found: none of these in the time given. Failed: the file was refused, or the tune crashed.
+- Tunes that play samples through the volume have no frames their repeats line up with. Their writes to $D418 are cut into chunks where the values themselves say so, and the chunks are compared.
+- If the same notes come several times within a loop, the shorter loop is the one given.
+- Known to go wrong: a tune that plays the same part three times and then stops or goes on is given as one pass. An intro is too long if the first pass differs from the later ones in its notes.
+- The work area for 900 seconds is 1.2 MB, and nothing else is allocated.
+- `tools/tune_length_tool.cpp` prints the lengths for .sid files. Build it with the same files and include paths as the tests, without `tests/*.cpp`.
 
 ## The demo tune
 

@@ -18,6 +18,9 @@
 // The settings of a sound go by their key in common/qsid_instrument.cpp. osc_ and step_ stand
 // for all three oscillators and all eight steps, and osc1_ is for the first one alone.
 const HELP = {
+  // Settings
+  'band': ['Solo or in a band', 'In a band a main board plays this one by radio. Everything here goes on working: your own keyboard, the tunes and this page, all at the same time. The board is then on the network of the main board and not on your Wi-Fi. When the main board is away, this board opens its own network again.'],
+
   // Near the top of Sounds
   'setups': ['What the keyboard plays', 'One sound uses all 3 voices of the chip. Split by key puts another sound on the low, the middle and the high keys. By MIDI channel gives each sound a channel of its own, for a sequencer or for pads. With three sounds each plays one note at a time.'],
   'save': ['Save, Save as and Duplicate', 'Save puts your changes into the sound that is loaded. A built-in sound cannot change, so Save asks for a name and makes one of your own. Save as and Duplicate always make a new one from what you hear now and leave the old one alone. Duplicate only suggests the name.'],
@@ -62,6 +65,8 @@ const HELP = {
   'chip': ['Two kinds of SID', 'The 6581 sat in the first C64s and sounds darker and rougher. The 8580 came later and is cleaner and brighter. From tune takes the one each tune asks for, the 6581 for tunes that do not say, and the 8580 for the keyboard.'],
   'curve': ['6581 filter curve', 'Hardly two 6581 chips filter alike, so one may be dull where another is bright. These are 20 of them, measured. Only heard while the 6581 plays.', 'Play a tune with filter sweeps and go through them.'],
   'digiboost': ['Louder samples', 'Some tunes play recorded drums or speech. A 6581 plays them loud, an 8580 hardly at all. This brings them back on the 8580.'],
+  'length': ['Length', 'A .sid file does not say how long it plays, so the board runs each tune once without sound and finds out. Most tunes go round for ever: the length is then one pass, up to where they start again. With about, the notes come back but the sound is not quite the same.', 'Select a tune and press Length to type your own. The list shows the song that starts first.'],
+  'songlength': ['Tunes of unknown length', 'For some tunes the board finds no length. After this time it goes on to the next one. A tune whose length is known plays to the end of it, however long that is.'],
   'clock': ['Clock', 'The TV system a tune was written for. PAL is European and runs at 50 pictures a second, NTSC is American and runs at 60. Each tune plays at its own speed, so there is nothing to set.'],
 
   // MIDI

@@ -106,6 +106,20 @@ Kind kind(Target t) { return info(t).kind; }
 bool has_part(Target t) { return info(t).part; }
 bool addable(Target t) { return info(t).addable; }
 
+Target direct_of(uint8_t status, uint8_t number)
+{
+    if ((status & 0xf0) == 0xe0) {
+        return Target::Bend;
+    }
+    for (int i = direct_index(Target::Vibrato); (status & 0xf0) == 0xb0 && i <= direct_index(Target::Resonance); i++) {
+        const Target t = direct_target(i);
+        if (t != Target::Bend && info(t).controller == number) {
+            return t;
+        }
+    }
+    return Target::Count;
+}
+
 bool range_of(const Map &m, Range &r)
 {
     if (m.target == Target::Field) {
@@ -847,6 +861,15 @@ int Mapper::value(Target t, uint8_t channel) const
         }
     }
     return std::clamp<int>(v, d.low, t == Target::KeyVolume ? top_ : d.high);
+}
+
+uint16_t Mapper::pedal() const
+{
+    uint16_t down = 0;
+    for (uint8_t c = 0; c < 16; c++) {
+        down |= plays(c) && wants(Target::Sustain, c) >= 64 ? 1 << c : 0;
+    }
+    return down;
 }
 
 void Mapper::message(Target t, uint8_t channel, int v, Out &out)

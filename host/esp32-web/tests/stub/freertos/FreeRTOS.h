@@ -14,4 +14,5 @@
 
 #define portMAX_DELAY 0xffffffffu
 #define pdTRUE 1
+#define pdFALSE 0
 using TickType_t = uint32_t;

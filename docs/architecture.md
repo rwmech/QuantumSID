@@ -1,6 +1,6 @@
 # How QuantumSID fits together
 
-Applies to versions: before the first release. Updated 2026-12-19. The first sound on real boards was heard that day. The web page and a MIDI keyboard are not tested on them yet.
+Applies to versions: before the first release. Updated 2026-12-20. The first sound on real boards was heard that day. The web page and a MIDI keyboard are not tested on them yet.
 
 Two chips do the work. The RP2350-Zero is the sound module: it makes every sound. The ESP32-S3 is an example host: it runs the web page, keeps the tunes and reads the keyboard. They talk over one serial link, and that link is the only thing between them.
 
@@ -37,6 +37,7 @@ In the pictures a solid box is code that is in the repository. A dashed box with
 
 - Core 0 does the jobs that may take a moment: Wi-Fi, the web page, reading flash.
 - Core 1 carries keys from the USB port to the serial link, so a busy web page does not hold up a note.
+- A .sid file does not say how long it plays. Core 0 runs each tune silently, with the same small C64 the module has, and notes when it repeats or stops. It does that when there is nothing else to do, and waits while a key is held.
 - What you teach a knob is kept in a profile for that keyboard, with its sounds and key split. It comes back when you plug the keyboard in.
 
 ## Follow the signal
@@ -77,6 +78,7 @@ On the ESP32-S3, the example host:
 | Wi-Fi | its own hotspot, or joins your network | `host/esp32-web/main/` | in the repo |
 | Web server | serves the page and passes on what you click | `host/esp32-web/main/` | in the repo |
 | Tune library | keeps your .sid files in the ESP32's flash | `host/esp32-web/main/` | in the repo |
+| Tune lengths | runs each tune silently to find out how long it is | `host/esp32-web/main/` | in the repo |
 | Playlist | sends a tune to the module, next, shuffle, repeat | `host/esp32-web/main/` | in the repo |
 | Sound bank | ready-made sounds and your own, sent to the module | `host/esp32-web/main/` | in the repo |
 | USB keyboard driver | finds the MIDI keyboard and reads it | `host/esp32-web/main/` | in the repo |
@@ -112,6 +114,15 @@ Shared by both:
 | Factory sounds | piano, brass, bass and the others | `common/` | in the repo |
 
 <!-- end of parts -->
+
+## The main board of a band
+
+A second ESP32-S3 with a firmware of its own, built from the same project with `pio run -e mainboard`. No picture yet. It plays other boards by radio and has no sound module. Tested on a PC, not measured on boards (2026-12-20).
+
+- From `host/esp32-web/main/` it takes Wi-Fi, web server, USB keyboard, settings, updates, light and the radio. Its own part is in `host/esp32-web/main_board/` and its page in `host/esp32-web/web_main/`.
+- Core 1 reads the keyboard, decides which unit gets a key and gives it to the radio. Core 0 runs the Wi-Fi and the page, as on the SID unit.
+- The units are on its hotspot. Keys, knobs and beats go by ESP-NOW, the pages of the units over the same hotspot.
+- More: [band.md](band.md), [band-protocol.md](band-protocol.md) and [its README](../host/esp32-web/main_board/README.md).
 
 ## Not in the pictures
 

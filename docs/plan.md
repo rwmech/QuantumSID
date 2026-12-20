@@ -1,6 +1,6 @@
 # Build plan and queue
 
-Applies to versions: before the first release. Updated 2026-12-19.
+Applies to versions: before the first release. Updated 2026-12-20.
 
 ## Done: first build
 
@@ -50,6 +50,23 @@ Ideas from this job, not asked for yet:
 - Take away Duplicate. It does the same as Save as, only the suggested name differs.
 - Show on the piano which keys suit the loaded sound. The numbers are in `help.js` already.
 
+## Started: the band (approved by the owner 2026-12-20)
+
+What it is: [band.md](band.md). First version of the main board, passes its PC tests, also against the real code of the SID unit. Not measured between two boards.
+
+- Works on the PC: units join, are remembered, go away and come back. The keyboard plays the chosen one, and knobs can stay put on any. Clock, tempo, tap and bar counter. Tunes, volume and mute where a unit tells them.
+- To measure: delay and lost messages at the distance of a stage, the slowest key with the page open, and how many devices the hotspot takes.
+- The SID unit tells no settings yet, so its volume, mute and filter cannot be moved from the main board.
+- Not started: looper, tracker, other kinds of units.
+
+## Done: the length of every tune (asked for by the owner 2026-12-20)
+
+Passes its PC tests, not yet on the boards. Needs new firmware on the ESP32 only.
+
+- The board runs each tune silently in the background and finds out when it loops or stops. The deck and the list show the length.
+- The fixed time under Playlist is only for tunes without one. A length can be typed in for each song.
+- To measure on the board: how long a song and the whole library take (`/api/stats`, `lengths`), and "Slowest key" under Settings while it works.
+
 ## Next: bring-up on hardware
 
 The steps and the numbers measured so far are in [firmware/README.md](../firmware/README.md), under "Flash and first sound".
@@ -68,7 +85,6 @@ Done 2026-12-19:
 
 Still to do, in this order:
 
-- Do not count what comes over the link while the module restarts as errors, see the known fault in CLAUDE.md.
 - Joining a Wi-Fi network from the page.
 - A MIDI keyboard.
 - Filter sweeps by ear, on the 8580 and the 6581.

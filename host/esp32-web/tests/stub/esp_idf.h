@@ -29,6 +29,18 @@ void no_log(const T &...) {}
 
 #define MALLOC_CAP_SPIRAM 0
 inline void *heap_caps_calloc(size_t n, size_t size, int) { return calloc(n, size); }
+inline int fake_blocks = 0;        // taken with heap_caps_malloc() and not given back
+inline bool fake_no_memory = false;
+inline void *heap_caps_malloc(size_t size, int)
+{
+    fake_blocks += !fake_no_memory;
+    return fake_no_memory ? nullptr : malloc(size);
+}
+inline void heap_caps_free(void *p)
+{
+    fake_blocks -= p != nullptr;
+    free(p);
+}
 
 // Settings memory that is always empty
 using nvs_handle_t = int;
@@ -52,12 +64,33 @@ esp_err_t esp_vfs_littlefs_register(const esp_vfs_littlefs_conf_t *);
 esp_err_t esp_vfs_littlefs_unregister(const char *);
 bool esp_littlefs_mounted(const char *);
 esp_err_t esp_littlefs_format(const char *);
+inline size_t fake_used = 0;  // of 12000000
+inline int fake_counts = 0;   // how often somebody asked
+extern int fake_held;         // of freertos/semphr.h
+inline int fake_held_then = 0;  // locks held by whoever asked, the most since a test set it to 0
 inline esp_err_t esp_littlefs_info(const char *, size_t *total, size_t *used)
 {
     *total = 12000000;
-    *used = 0;
+    *used = fake_used;
+    fake_counts++;
+    fake_held_then = fake_held > fake_held_then ? fake_held : fake_held_then;
     return ESP_OK;
 }
+
+// Why the board started
+enum esp_reset_reason_t {
+    ESP_RST_POWERON = 1,
+    ESP_RST_SW = 3,
+    ESP_RST_PANIC,
+    ESP_RST_INT_WDT,
+    ESP_RST_TASK_WDT,
+    ESP_RST_WDT,
+    ESP_RST_BROWNOUT = 9,
+    ESP_RST_CPU_LOCKUP = 15
+};
+inline esp_reset_reason_t fake_reset = ESP_RST_POWERON;
+inline esp_reset_reason_t esp_reset_reason() { return fake_reset; }
+#define RTC_NOINIT_ATTR
 
 // Pins and ports, only their names
 enum gpio_num_t { GPIO_NUM_16 = 16, GPIO_NUM_17, GPIO_NUM_18 };

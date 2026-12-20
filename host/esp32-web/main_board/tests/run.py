@@ -1,0 +1,296 @@
+# run.py
+# Description: builds and runs the PC tests of the main board, or proves that they can fail
+# Status: complete, add a line to BUGS with every new test
+# Required: Python 3.7 or later, a C++17 g++, and cJSON from ESP-IDF, found where PlatformIO put it
+# Usage: python main_board/tests/run.py [--bugs] [--cxx g++] [name filter]
+#
+# --bugs plants one bug at a time in a copy and checks that the named test goes red. Nothing
+# in the source tree is changed. Work files go to .pio/main_tests.
+#
+# Copyright (C) 2026 Robert Mech
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+import argparse
+import glob
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MINE = os.path.dirname(HERE)
+PROJECT = os.path.dirname(MINE)
+TOP = os.path.dirname(os.path.dirname(PROJECT))
+WORK = os.path.join(PROJECT, ".pio", "main_tests")
+SOURCES = ["band_json.cpp", "conductor.cpp", "knobs.cpp"]
+OTHERS = [os.path.join(PROJECT, "main", s) for s in ("band_unit.cpp", "mapping.cpp", "text.cpp")] + [os.path.join(TOP, "tests", "main.cpp")]
+
+C, K, T, J, B, S, O = "conductor.cpp", "knobs.cpp", "clock.h", "band_json.cpp", "band_json.h", "shelf.h", "outgoing.h"
+# (test that must fail, file in main_board/, original text, text with the bug)
+BUGS = [
+    ("a_new_unit_waits_until_somebody_adds_it", C, "const band::Welcome later = {0,", "const band::Welcome later = {1,"),
+    ("one_that_is_quiet_is_no_longer_found", C, "f.used = f.used && now - f.heard < ms(kUnitGoneMs);", ""),
+    ("a_band_has_eight_places", C, "            return Result::Full;", "            return Result::Ok;"),
+    ("units_are_known_again_after_a_restart", C, "if (kept.magic != Kept::kMagic) {", "if (false) {"),
+    ("a_unit_that_restarts_is_back_at_once", C, "        u->arrivals.restart();\n", ""),
+    ("away_and_back", C, "if (now - u.heard > ms(kUnitGoneMs)) {", "if (false) {"),
+    ("one_that_says_bye_is_away_at_once", C, "        if (decode(f.content, f.len, bye)) {",
+     "        if (!decode(f.content, f.len, bye)) {"),
+    ("one_that_counts_as_away_is_told_when_it_speaks", C, "if (f.type != MSG_BYE && now - u->answered >= kAwayEvery) {", "if (false) {"),
+    ("a_forged_goodbye_does_not_last", C, "if (f.type != MSG_BYE && now - u->answered >= kAwayEvery) {", "if (false) {"),
+    ("strangers_get_few_answers", C, "        if (may_answer(now)) {", "        if (true) {"),
+    ("strangers_get_few_answers", C, "    if (!may_answer(now)) {", "    if (false) {"),
+    ("strangers_get_few_answers", C, "answers_ = std::min(answers_ + static_cast<int>(more), kMostAnswers);", "answers_ = 0;"),
+    ("strangers_do_not_hide_a_real_unit", C, "(!one.used || one.heard < place->heard)", "!one.used"),
+    ("strangers_do_not_hide_a_real_unit", C, "        if (!place || (place->used && (!one.used || one.heard < place->heard))) {\n            place = &one;\n        }\n    }\n",
+     "        if (!place && !one.used) {\n            place = &one;\n        }\n    }\n    if (!place) {\n        return;\n    }\n"),
+    ("playing_means_that_something_sounds", C, "at && now - at < kPlayingUs", "at"),
+    ("playing_means_that_something_sounds", C, "(u.knows_tune && u.tune.phase == band::TUNE_PLAYING)", "false"),
+    ("a_change_for_a_unit_that_has_gone_does_not_reach_another", J, "    if (!c.is(place, id)) {", "    if (false) {"),
+    ("a_pad_that_was_held_is_let_go_with_the_keyboard", K, "            run(s, 0, out);  // as", "            // as"),
+    ("keys_go_first", O, "while (n < count_ && !item_[order_[n]].keys()) {", "while (false) {"),
+    ("keys_go_first", O, "            n = 0;\n            while (item_", "            while (item_"),
+    ("keys_always_find_room", O, "(keys ? kRoom : kRoom - kForKeys)", "kRoom"),
+    ("the_room_is_used_again", O, "        order_[count_] = slot;\n", ""),
+    ("a_real_unit_joins_and_plays", C, "welcome(Unit &u, int64_t now)\n{\n    const band::Welcome w = {static_cast<uint8_t>(place_of(u)),",
+     "welcome(Unit &u, int64_t now)\n{\n    const band::Welcome w = {0 * static_cast<uint8_t>(place_of(u)),"),
+    ("a_real_unit_without_settings", C, "    if (u.have >= most) {\n        u.asking = false;", "    if (u.have >= most && most) {\n        u.asking = false;"),
+    ("a_real_unit_never_hangs_over_a_bad_radio", C, "    u->keys.add(msg, len, now);\n    pump(*u, now);\n", "    if (d2) {\n        u->keys.add(msg, len, now);\n    }\n    pump(*u, now);\n"),
+    ("the_main_board_restarts_while_a_real_unit_holds_a_key", C, "    here_.run = run;\n", "    here_.run = 1;\n"),
+    ("a_real_unit_restarts_and_plays_on", C, "    u.ping_at = now;\n    welcome(u, now);\n", "    u.ping_at = now;\n"),
+    ("a_stranger_with_our_number_is_told_so", C, "size_t size = encode(Bye{BYE_UNKNOWN}, content())", "size_t size = encode(Bye{BYE_LEAVING}, content())"),
+    ("forgetting_a_unit_tells_it", C, "band::Bye{band::BYE_REMOVED}", "band::Bye{band::BYE_UNKNOWN}"),
+    ("a_band_next_door_is_left_alone", C, "    if (f.band != band_) {", "    if (false) {"),
+    ("a_key_goes_out_at_once", C, "    u->keys.add(msg, len, now);\n    pump(*u, now);", "    u->keys.add(msg, len, now);"),
+    ("a_key_goes_out_at_once", C, " && (p.played & ~band::PLAYED_RADIO)", ""),
+    ("choosing_another_lets_go_of_everything", C, "        before->keys.let_go();\n", ""),
+    ("choosing_another_lets_go_of_everything", C, "        if (!owned(channel, d1)) {", "        if (false) {"),
+    ("next_skips_those_who_are_away", C, "if (unit_[n].used && unit_[n].here) {", "if (unit_[n].used) {"),
+    ("a_key_that_became_a_knob_still_ends", C, "if (!owned(channel, d1)) {", "if (used || !owned(channel, d1)) {"),
+    ("an_unplugged_keyboard_holds_nothing", C, "    if (u && u->here) {\n        u->keys.let_go();", "    if (u && u->here) {"),
+    ("everything_off_reaches_everybody", C, "            u.keys.add(off, sizeof off, now);", "            (void)off;"),
+    ("a_page_that_comes_late_is_not_taken_twice", C, "page.first != u.have", "false"),
+    ("the_list_of_settings_comes_in_pages", C, "(u.asks % kMostAsks ? kAskUs : kRestUs)", "1000000000"),
+    ("a_list_that_never_ends_is_cut_off", C, "std::min<int>(u.total, kMostRows);", "std::min<int>(u.total, 200);"),
+    ("a_list_that_never_ends_is_cut_off", C, "std::min<int>(u.total, kMostRows);", "u.total;"),
+    ("the_list_of_the_sid_unit_fits", "conductor.h", "kMostRows = 512;", "kMostRows = 256;"),
+    ("the_list_of_the_sid_unit_fits", C, "            soil(u, last);\n", ""),
+    ("the_page_sets_a_value", C, "value < 0 || value > r->steps", "value < 0"),
+    ("a_lost_value_is_sent_again", C, "                r.dirty = true;\n", ""),
+    ("a_press_counts_once_and_never_late", C, "r.presses += now - u.pressed_at < kPressUs;", "r.presses += 1;"),
+    ("what_the_unit_changes_is_shown", C, "            r->value = value;\n            r->changed_at = now;",
+     "            r->value = value;"),
+    ("a_whole_other_sound_makes_the_page_ask_again", C, "if (recent > kMostChanged) {", "if (false) {"),
+    ("a_knob_is_not_dropped_by_the_answers_to_itself", C, "if (now < r->held_until) {", "if (false) {"),
+    ("a_knob_for_one_unit_works_while_another_plays", C, "    } else if (used) {\n        return;\n    }", "    }"),
+    ("a_tune_starts_pauses_and_stops", C, "phase == band::TUNE_PAUSED ? band::TUNE_RESUME", "false ? band::TUNE_RESUME"),
+    ("an_order_for_a_tune_is_sent_until_it_arrives", C, "u.order = u.order && !arrived;", "u.order = false;"),
+    ("an_order_for_a_tune_is_sent_until_it_arrives", C, "if (u.order && now > u.order_until) {", "if (false) {"),
+    ("all_units_hear_the_same_beat", T, "b.number = running_ ? beat(now, start) : 0;", "b.number = running_ ? beat(now, start) + 1 : 0;"),
+    ("who_plays_is_shown_for_a_moment", C, "now - u.played_at[k] < 1000000", "true"),
+    ("a_lost_controller_is_sent_again", C, "        u.keys.sent(arrived);", "        u.keys.sent(true);"),
+    ("nothing_hangs_after_playing_over_a_bad_radio", C, "                r.dirty = true;\n", ""),
+    ("a_radio_that_never_confirms_does_not_block", C, "now - u.flight_at > kFlightUs", "false"),
+    ("a_unit_may_not_speak_for_another", C, "|| memcmp(h.id, from, sizeof h.id) != 0", ""),
+    ("half_a_message_counts_as_bad", C, "    bad_ += !good;\n", ""),
+    ("nonsense_from_the_radio_does_no_harm", C, "    bad_ += !good;\n", ""),
+    ("the_page_hears_all_about_a_unit", J, "band::PLAYED_RADIO, \"here\"", "band::PLAYED_PAGE, \"here\""),
+    ("the_page_hears_all_about_a_unit", J, "voice[0].known && voice[1].known && voice[2].known", "voice[0].known"),
+    ("an_address_elsewhere_is_not_a_link", J, "u.ip && hotspot && (u.ip & mask) == (hotspot & mask)", "u.ip"),
+    ("names_from_outside_cannot_break_the_text", J, "const std::string clean = clean_utf8(name, size - 1);",
+     "const std::string clean(name, strnlen(name, size));"),
+    ("names_from_outside_cannot_break_the_text", J, "const std::string name = clean_utf8(r.name, sizeof r.name - 1);",
+     "const std::string name = r.name;"),
+    ("the_page_runs_the_band", J, "        c.step(n, now);\n", ""),
+    ("nonsense_from_the_page_is_refused", J, " || v->valuedouble != v->valueint", ""),
+    ("the_page_runs_the_band", J, "    if (strlen(s) != 12) {", "    if (false) {"),
+    ("nonsense_from_the_page_is_refused", J, "whole(body, \"index\", 0, list.count() - 1, index)",
+     "whole(body, \"index\", -1, 99, index)"),
+    ("a_knob_is_learned_changed_and_removed", J, "serial->valuedouble != book.serial", "false"),
+    ("a_knob_is_learned_changed_and_removed", J, "        learned = k.learned();\n", ""),
+    ("learning_ends_with_the_page_that_asked", J, "(page != kNobody && learner != kNobody && page != learner)", "false"),
+    ("learning_ends_with_the_page_that_asked", J, "page == kNobody || book.learner == kNobody || page == book.learner", "true"),
+    ("learning_ends_with_the_page_that_asked", J, "k.learning() && now > learn_until", "false"),
+    ("the_page_and_the_clock", J, "    c.clock_kept();\n", ""),
+    ("the_page_and_the_clock", J, "v.beat_us / 1000", "v.beat_us"),
+    ("what_a_knob_can_do", J, "press ? 0 : tempo ? knobs::kFastest : knobs::kFull", "knobs::kFull"),
+    ("eight_keyboards_have_a_place", S, "at = used_[i] < used_[at] ? i : at;", "at = 0;"),
+    ("eight_keyboards_have_a_place", S, "if (id && id_[i] == id) {", "if (id_[i] == id) {"),
+    ("only_what_is_new_calls_the_page", C, "            u.changed_at = now;\n            news_++;\n        }\n    }\n    if (!u.list",
+     "            u.changed_at = now;\n        }\n    }\n    if (!u.list"),
+    ("only_what_is_new_calls_the_page", C, "void Conductor::leaves(Unit &u)\n{\n    news_++;", "void Conductor::leaves(Unit &u)\n{"),
+    ("beats_come_at_their_time", T, "start = at_ + n * 6000000000LL / tempo_;", "start = at_ + n * (6000000000LL / tempo_);"),
+    ("another_tempo_does_not_jump", T, "now - (now - start) * tempo_ / tempo", "start"),
+    ("another_tempo_before_the_first_beat_keeps_it", T, "now >= start ? now - (now - start) * tempo_ / tempo : start",
+     "now - (now - start) * tempo_ / tempo"),
+    ("taps_make_a_tempo", T, "if (taps_ && now - tap_[taps_ - 1] > kTapGap) {", "if (false) {"),
+    ("taps_make_a_tempo", T, "std::copy(tap_ + 1, tap_ + kTaps, tap_);", ""),
+    ("limits", T, "if (running_ || beats < 1", "if (beats < 1"),
+    ("a_beat_is_told_often_enough", T, "again_ = kAgain + 1;", "again_ = 0;"),
+    ("the_message_is_on_the_shared_clock", T, "static_cast<uint64_t>(start + shared)", "static_cast<uint64_t>(start + shared * 0)"),
+    ("what_is_not_in_the_list_passes", K, "(k.channel == 0 || k.channel == channel)", "true"),
+    ("a_button_acts_when_it_goes_down", K, "const bool pressed = down && changed;", "const bool pressed = down;"),
+    ("a_knob_for_the_tempo", K, "bool jump = false;", "bool jump = true;"),
+    ("a_knob_picks_the_value_up", K, "jump = s.kind == band::SETTING_LEVEL;", "jump = true;"),
+    ("ranges_backwards_and_jumps", K, "    m.flags = k.flags;\n", ""),
+    ("a_pad_switches_back_and_forth", K, "k.mode == Mode::Hold ? !changed : !pressed", "!pressed"),
+    ("a_setting_can_be_a_press_or_a_wheel", K, "if (s.kind == band::SETTING_PRESS) {", "if (false) {"),
+    ("a_setting_can_be_a_press_or_a_wheel", K, "jump = s.kind == band::SETTING_LEVEL;", ""),
+    ("a_unit_that_is_away_is_left_alone", K, "if (!out.about(k.place, k.setting, s)) {", "if (!out.about(k.place, k.setting, s) && false) {"),
+    ("a_knob_for_the_tempo", K, "k.target == Target::Tempo ? 60 : 0", "k.target == Target::Tempo ? 90 : 0"),
+    ("learning_takes_the_next_thing", K, "if (candidate_ != number || candidate_channel_ != channel) {", "if (false) {"),
+    ("learning_takes_the_next_thing", K, "run(slot, pos, out, true);", "(void)slot;"),
+    ("one_knob_can_move_several_things", K, "    if (of_source >= kMaxPerSource) {\n        return Added::TooMany;\n    }\n    if (stays",
+     "    if (stays"),
+    ("there_is_room_for_64", K, "if (stays >= kMaxKnobs) {", "if (count_ >= kMaxKnobs) {"),
+    ("stored_nonsense_is_put_right_or_left_out", K, "|| k.low >= k.high", ""),
+    ("names_of_targets", K, "t = static_cast<Target>(i);", "t = Target::Unit;"),
+]
+
+
+def remove(path):
+    """A virus scanner can hold a fresh file for a moment, and Windows then refuses to delete it."""
+    for _ in range(50):
+        try:
+            return os.remove(path)
+        except PermissionError:
+            time.sleep(0.1)
+    os.remove(path)
+
+
+def copy(path, folder):
+    """A virus scanner may still hold the file of the bug before."""
+    for left in range(20, -1, -1):
+        try:
+            shutil.copy(path, folder)
+            return
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(0.1)
+
+
+# Where main.js makes an i: named(label, 'x'), a fader with its name, a row of the figures
+MADE = (r"\bnamed\(.*?, '(\w+)'\)", r"\bfader\(.*?\bname: '(\w+)'", r"statRow\(\w+, [^,]+, [^,]+(?:, delay'|, lost')?, '(\w+)'")
+NO_HELP = {"unit"}  # what a unit tells about itself, this board has no words for it
+
+
+def help_problems(files):
+    """An i without a text, and a text without an i."""
+    texts = set(re.findall(r"^  '(\w+)': \['", files["help.js"], re.M))
+    asked = set(re.findall(r'data-help="(\w+)"', files["index.html"]))
+    for made in MADE:
+        asked |= set(re.findall(made, files["main.js"]))
+    return ["no help text: " + name for name in sorted(asked - texts - NO_HELP)] + \
+           ["a help text that nothing shows: " + name for name in sorted(texts - asked)]
+
+
+def check_help(bugs):
+    sys.path.insert(0, os.path.join(PROJECT, "tools"))
+    import web_parts
+    files = web_parts.page(PROJECT, True)
+    found = help_problems(files)
+    if not bugs or found:
+        return found
+    planted = [("help.js", "  'voices': ['", "  'loud': ['"), ("index.html", 'data-help="beats"', 'data-help="meter"'),
+               ("main.js", "named('Voices', 'voices')", "named('Voices', 'parts')"), ("main.js", "'stat_lost'", "'stat_gone'")]
+    for name, original, bug in planted:
+        if files[name].count(original) != 1 or not help_problems(dict(files, **{name: files[name].replace(original, bug)})):
+            found.append("not noticed in %s: %s" % (name, bug))
+    return found
+
+
+def find_cjson():
+    home = os.path.expanduser("~").replace("\\", "/")
+    found = glob.glob(home + "/.platformio/packages/framework-espidf*/components/json/cJSON")
+    return found[0] if found else ""
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--cxx", default="g++")
+    parser.add_argument("--bugs", action="store_true")
+    parser.add_argument("filter", nargs="?", default="")
+    parser.add_argument("--cjson", default=find_cjson())
+    args = parser.parse_args()
+    if not os.path.isfile(os.path.join(args.cjson, "cJSON.c")):
+        sys.exit("cJSON.c not found, name its folder with --cjson")
+    os.makedirs(WORK, exist_ok=True)
+    problems = check_help(args.bugs)
+    if problems:
+        sys.exit("\n".join(problems))
+
+    def run(command, limit=None):
+        try:
+            done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=limit)
+        except subprocess.TimeoutExpired:
+            return 1, "took too long"
+        return done.returncode, done.stdout
+
+    def build(source, name, mine=MINE, warn=True):
+        out = os.path.join(WORK, name + ".o")
+        language = ["-x", "c", "-w"] if source.endswith(".c") else ["-std=c++17", "-O1"] + (["-Wall", "-Wextra"] if warn else ["-w"])
+        folders = [mine, HERE, os.path.join(PROJECT, "main"), os.path.join(TOP, "common"),
+                   os.path.join(TOP, "tests"), args.cjson]
+        code, text = run([args.cxx] + language + ["-I" + f for f in folders] + ["-c", source, "-o", out])
+        if code or text:
+            print(text)
+        return None if code else out
+
+    def link(objects, name):
+        exe = os.path.join(WORK, name + ".exe")
+        code, text = run([args.cxx, "-static"] + objects + ["-o", exe])
+        if code:
+            sys.exit(text)
+        return exe
+
+    cjson = os.path.join(args.cjson, "cJSON.c")
+    tests = sorted(glob.glob(os.path.join(HERE, "*_test.cpp")))
+    mine = [os.path.join(MINE, s) for s in SOURCES]
+    common = [os.path.join(TOP, "common", s) for s in ("band_protocol.cpp", "qsid_crc.cpp", "qsid_instrument.cpp")]
+    objects = {f: build(f, "t_" + os.path.basename(f)) for f in mine + OTHERS + common + [cjson] + tests}
+    if None in objects.values():
+        return 1
+    exe = link(list(objects.values()), "tests")
+    if not args.bugs:
+        code, text = run([exe] + ([args.filter] if args.filter else []))
+        print(text.rstrip())
+        return code
+
+    missed = tried = 0
+    for number, (test, name, original, bug) in enumerate(BUGS):
+        if args.filter not in test and args.filter not in name:
+            continue
+        tried += 1
+        code, text = run([exe, test])
+        if code:
+            sys.exit("%s must pass without a bug first:\n%s" % (test, text))
+        with open(os.path.join(MINE, name), encoding="utf-8") as f:
+            source = f.read()
+        if source.count(original) != 1:
+            sys.exit("bug %d (%s): found %d times in %s: %s" % (number, test, source.count(original), name, original))
+        # A header next to a source is found first, so all of them go along
+        folder = os.path.join(WORK, "bug")
+        os.makedirs(folder, exist_ok=True)
+        for f in glob.glob(os.path.join(MINE, "*.h")) + mine:
+            copy(f, folder)
+        with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
+            f.write(source.replace(original, bug))
+        swapped = dict(objects)
+        for f in mine + tests if name.endswith(".h") else [os.path.join(MINE, name)]:
+            planted = os.path.join(folder, os.path.basename(f)) if f in mine else f
+            swapped[f] = build(planted, "bug_" + os.path.basename(f), folder, False)
+        if None in swapped.values():
+            sys.exit("bug %d (%s) does not build" % (number, test))
+        code, text = run([link(list(swapped.values()), "bug%d" % number), test], 60)
+        remove(os.path.join(WORK, "bug%d.exe" % number))
+        missed += code == 0
+        print("%s  %s: %s" % ("caught" if code else "MISSED", test, original.strip().splitlines()[0][:70]), flush=True)
+    print("%d bugs planted, %d caught, %d missed" % (tried, tried - missed, missed))
+    return 1 if missed or not tried else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

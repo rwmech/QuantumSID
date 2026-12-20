@@ -37,6 +37,7 @@ volatile bool g_tried = false;
 Lock g_lock;  // nobody counts or writes while the file system is being replaced
 std::atomic<uint32_t> g_total{0};
 std::atomic<uint32_t> g_used{0};
+std::atomic<bool> g_exact{false};  // nothing was written or removed since the last count
 
 // Whole blocks, and one more for the directory entry. Too much rather than too little.
 uint32_t on_disk(size_t bytes) { return (bytes / kBlock + 2) * kBlock; }
@@ -44,6 +45,7 @@ uint32_t on_disk(size_t bytes) { return (bytes / kBlock + 2) * kBlock; }
 void count()
 {
     Guard g(g_lock);
+    g_exact = true;
     size_t total = 0, used = 0;
     if (g_ok && esp_littlefs_info(kLabel, &total, &used) == ESP_OK) {
         g_total = total;
@@ -155,6 +157,7 @@ bool save(const char *path, const void *data, size_t len)
         return false;
     }
     Guard g(g_lock);
+    g_exact = false;
     return g_ok && write_file_atomic(path, data, len);
 }
 
@@ -164,6 +167,7 @@ bool drop(const char *path)
         return false;
     }
     Guard g(g_lock);
+    g_exact = false;
     return g_ok && unlink(path) == 0;
 }
 
@@ -174,6 +178,16 @@ bool move(const char *from, const char *to)
     }
     Guard g(g_lock);
     return g_ok && ::rename(from, to) == 0;
+}
+
+bool make_folder(const char *path)
+{
+    if (!g_tried) {
+        return false;
+    }
+    Guard g(g_lock);
+    struct stat st;
+    return g_ok && (mkdir(path, 0775) == 0 || stat(path, &st) == 0);
 }
 
 bool erase()
@@ -196,6 +210,15 @@ void usage(size_t *total, size_t *used)
 {
     *total = g_total;
     *used = g_used;
+}
+
+bool room(size_t bytes) { return g_used + bytes + kReserve <= g_total; }
+
+void count_if_tight(size_t bytes)
+{
+    if (g_ok && !g_exact && !room(bytes)) {
+        count();
+    }
 }
 
 void written(size_t bytes) { g_used += on_disk(bytes); }

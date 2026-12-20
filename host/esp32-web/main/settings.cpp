@@ -17,7 +17,9 @@
 #include "app.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "light_mix.h"
 #include "nvs.h"
+#include "status_light.h"
 
 namespace settings {
 namespace {
@@ -43,6 +45,8 @@ const Def kDefs[kSettingCount] = {
     {"repeat", 0, 2, 1, true, 0},
     {"midichannel", 0, 16, 0, false, 0},
     {"transpose", -36, 36, 0, false, 0},
+    {"light", 0, 100, light::kStartPercent, true, 0},
+    {"band", 0, 1, 0, true, 0},
 };
 
 std::atomic<int16_t> g_value[kSettingCount];
@@ -73,6 +77,7 @@ void start()
     if (open) {
         nvs_close(h);
     }
+    status_light::brightness(get(Set::Light));
     mark_all_for_module();
 }
 
@@ -89,6 +94,9 @@ bool set(Set id, int value)
     }
     if (id == Set::Volume) {
         g_volume_chosen = true;
+    }
+    if (id == Set::Light) {
+        status_light::brightness(value);
     }
     if (kDefs[i].keep) {
         g_changed_at = esp_timer_get_time();

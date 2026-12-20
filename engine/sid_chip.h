@@ -3,7 +3,9 @@
  * Description: One emulated SID: reSID 0.16 as SIDKick-pico changed it, with a
  *   register shadow, voice muting and a clean reset.
  * Status: complete
- * Required libraries: third_party/resid16
+ * Required libraries: third_party/resid16. None with QSID_NO_RESID, for a program
+ *   that only runs tunes without sound: SidChip is then an empty shell that must
+ *   not be given to a Player. It saves the ESP32 38 KB of flash
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -14,12 +16,26 @@
 #include <stdint.h>
 
 #include "qsid_protocol.h"
+#ifndef QSID_NO_RESID
 #include "sid.h"
+#endif
 
 namespace qsid {
 
 constexpr uint32_t kPalClock = 985248;
 constexpr uint32_t kNtscClock = 1022727;
+
+#ifdef QSID_NO_RESID
+
+class SidChip {
+ public:
+  uint8_t model() const { return CHIP_8580; }
+  void write(uint8_t, uint8_t) {}
+  uint8_t read(uint8_t) { return 0; }
+  void clock(int) {}
+};
+
+#else
 
 class SidChip {
  public:
@@ -75,6 +91,8 @@ class SidChip {
   bool voice_offset_ = false;
   bool digi_boost_ = false;
 };
+
+#endif  // QSID_NO_RESID
 
 }  // namespace qsid
 

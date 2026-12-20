@@ -1,0 +1,650 @@
+/*
+ * main.js
+ * Description: the page of the main board: the clock, the units, the knobs that stay put, settings
+ * Status: complete for live playing, without looper and tracker
+ * Required: index.html, help.js, base.js (cut out of web/app.js by tools/web_parts.py), the
+ *           HTTP and WebSocket interface in main_board/web_band.inc
+ *
+ * Names of units, settings, tunes and keyboards come from outside. They are only ever put on
+ * the page with textContent, never as HTML.
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+'use strict';
+
+// What base.js wants to know ----------------------------------------------
+
+const US = { name: 'QuantumBand', keeps: 'Units, knobs and settings stay.', start: 'Open the band', hotspotStays: true, looks: false };
+const heldKeys = new Map();  // this page has no keys to play
+const tab = 'knobs';
+
+let state = null;    // last state message
+let targets = [];    // what a knob can do here, from the firmware
+let midi = null;     // the knobs that stay put, from /api/midi
+const lists = new Map();  // by the id of a unit: the settings it has told, { serial, rows }
+
+const units = () => state.band.units;
+const unitAt = (place) => state?.band.units.find((u) => u.place === place);
+const unitName = (place) => unitAt(place)?.name || 'Unit ' + place;
+const band = (what, more = {}) => act('/api/band', { do: what, ...more });
+// With its id, so that nothing reaches another unit that has its place by now
+const tell = (u, what, more = {}) => band(what, { place: u.place, id: u.id, ...more });
+const clock = (what, more = {}) => act('/api/clock', { do: what, ...more });
+
+// The numbers that mean the same on every unit, see common/band_protocol.h
+const VOLUME = 1;
+const MUTE = 2;
+const VOICES = [3, 4, 5];
+const FULL = 16383;
+
+// Messages from the board ---------------------------------------------------
+
+function onText(message) {
+  if (message.type !== 'state') return;
+  const all = reload;
+  const before = state;
+  state = message;
+  cameAt = performance.now();
+  reload = false;
+  if (!plugged() || before?.usb.name !== state.usb.name) lastIn.clear();
+  if (all) lists.clear();
+  showState();
+  if (all || before.midi.serial !== state.midi.serial) loadMidi();
+}
+
+function onBinary(data) {
+  if (data[0] === 3) {
+    for (let i = 1; i + 3 < data.length; i += 4) received(data[i + 1], data[i + 2], data[i + 3]);
+  } else if (data[0] === 4) {  // a bit for each unit that has started a note
+    for (const card of $('units').children) if (data[1] >> (card.dataset.place - 1) & 1) flash(card);
+  }
+}
+
+async function loadMidi() {
+  try {
+    midi = await request('/api/midi');
+  } catch (e) {
+    return;
+  }
+  knobsShown = '';
+  showMarks();
+  followMapper();
+}
+
+// The settings a unit has told the board about. Asked for when its card shows them or a knob
+// is mapped to one.
+const asking = new Set();
+async function loadSettings(u) {
+  if (!u.settings || lists.get(u.id)?.serial === u.settings || asking.has(u.id)) return;
+  asking.add(u.id);
+  try {
+    const list = await request('/api/unit?place=' + u.place);
+    lists.set(list.id, { serial: list.serial, rows: list.rows });  // whoever is there by now
+    drawSettings(u.place);
+    knobsShown = '';
+    showMarks();
+  } catch (e) { /* the next state message tries again */ }
+  asking.delete(u.id);
+}
+
+function showState() {
+  showClock();
+  showUnits();
+  showFound();
+  showConnections();
+  showMarks();
+  followMapper();
+  showWifi();
+  showSetup();
+  showStats();
+  lightFader.show(state.settings.light);
+  text($('version'), state.system.version);
+}
+
+function showConnections() {
+  const here = units().filter((u) => u.here).length;
+  const all = units().length;
+  const keyboard = state.usb.state === 'ready';
+  for (const [id, on, words] of [
+    ['lamp-units', here > 0, !all ? 'No units' : here === all ? here + (here === 1 ? ' unit' : ' units') : here + ' of ' + all + ' units'],
+    ['lamp-midi', keyboard, keyboard ? 'Keyboard' : 'No keyboard'],
+  ]) {
+    $(id).classList.toggle('on', on);
+    text($(id), words);
+  }
+  const problem = {
+    empty: 'No keyboard connected. Plug a USB MIDI keyboard into the main board', other: 'What is plugged in is not a MIDI keyboard',
+    retrying: state.usb.name + ' does not answer, trying again', stuck: state.usb.name + ' has stopped. Unplug it and plug it in again',
+    failed: 'The USB port did not start. Unplug the board and plug it in again',
+  }[state.usb.state];
+  text($('knob-from').querySelector('b'), problem || state.usb.name);
+  $('knob-from').querySelector('.lamp').classList.toggle('bad', !keyboard);
+}
+
+// The clock -------------------------------------------------------------------
+
+let beatZero = 0;  // when beat 0 was, on the clock of this browser
+let ticking = '';
+let beatShown = '';
+let tempoFader;
+
+const beatMs = () => 6e6 / state.clock.tempo;
+
+function showClock() {
+  const c = state.clock;
+  const zero = performance.now() - c.ms - c.beat * beatMs();
+  // A message can be late, the beat is not. So small differences are left alone
+  const kind = [c.running, c.tempo].join(' ');
+  if (kind !== ticking || Math.abs(zero - beatZero) > 60) beatZero = zero;
+  ticking = kind;
+  $('run').classList.toggle('lit', c.running);
+  $('run').setAttribute('aria-pressed', c.running);
+  $('halt').disabled = !c.running;
+  tempoFader.show(Math.round(c.tempo / 100));
+  if (document.activeElement !== $('tempo-type')) $('tempo-type').value = (c.tempo / 100).toFixed(c.tempo % 100 ? 2 : 0);
+  $('beats-in-bar').value = c.beats;
+  $('beats-in-bar').disabled = c.running;
+  if ($('beats').children.length !== c.beats) $('beats').replaceChildren(...Array.from({ length: c.beats }, () => el('li')));
+  drawBeat();
+}
+
+function drawBeat() {
+  if (!state) return;
+  const c = state.clock;
+  const beat = c.running ? Math.floor((performance.now() - beatZero) / beatMs()) : 0;
+  const at = Math.max(beat, 0);
+  const on = c.running && beat >= 0;
+  const bar = Math.floor(at / c.beats) + 1;
+  const inBar = (at % c.beats) + 1;
+  const key = [on, bar, inBar, c.beats].join(' ');
+  if (key === beatShown) return;
+  beatShown = key;
+  const digits = String(bar % 1000).padStart(3, '0') + (inBar % 10);
+  $$('#counter span').forEach((drum, i) => text(drum, digits[i]));
+  $('counter').setAttribute('aria-label', 'Bar ' + bar + ', beat ' + inBar);
+  [...$('beats').children].forEach((lamp, i) => lamp.classList.toggle('now', on && i === inBar - 1));
+}
+
+function typedTempo() {
+  const value = Number($('tempo-type').value.trim().replace(',', '.'));
+  if (value >= 30 && value <= 300) clock('tempo', { tempo: Math.round(value * 100) });
+  else {
+    toast('Enter a tempo from 30 to 300 beats a minute');
+    $('tempo-type').value = state.clock.tempo / 100;
+  }
+}
+
+function buildClock() {
+  let due = 0;
+  let last = 0;
+  const send = (tempo) => {  // a slider sends faster than the board wants to hear
+    last = tempo;
+    due = due || setTimeout(() => { due = 0; clock('tempo', { tempo: last }); }, 60);
+  };
+  tempoFader = fader($('tempo-fader'), { label: 'Tempo', name: 'tempo', id: 'tempo', min: 30, max: 300, show: (v) => v + ' a minute', send: (v) => send(v * 100) });
+  $('run').addEventListener('click', () => clock('run'));
+  $('halt').addEventListener('click', () => clock('stop'));
+  // On the way down, or the time between two taps would depend on how long the finger stays
+  $('tap').addEventListener('pointerdown', (e) => { if (e.button === 0) clock('tap'); });
+  $('tap').addEventListener('keydown', (e) => { if (!e.repeat && (e.key === 'Enter' || e.key === ' ')) clock('tap'); });
+  const step = (by) => clock('tempo', { tempo: clamp(Math.round(state.clock.tempo / 100) + by, 30, 300) * 100 });
+  $('slower').addEventListener('click', () => step(-1));
+  $('faster').addEventListener('click', () => step(1));
+  $('tempo-type').addEventListener('change', typedTempo);
+  $('beats-in-bar').append(...Array.from({ length: 9 }, (_, i) => el('option', { value: i + 1 }, String(i + 1))));
+  $('beats-in-bar').addEventListener('change', () => clock('beats', { beats: Number($('beats-in-bar').value) }));
+  const frame = () => { drawBeat(); requestAnimationFrame(frame); };
+  requestAnimationFrame(frame);
+}
+
+// Units -----------------------------------------------------------------------
+
+const KINDS = { sid: 'SID', sampler: 'Samples', synth: 'Synth', other: 'Instrument' };
+const PLAYERS = { here: 'You, from here', keyboard: 'Its own keyboard', page: 'Its own page', tune: 'A tune', demo: 'The demo' };
+const cards = new Map();  // by place: the parts of the card that change
+const unfolded = new Set();  // ids of the units whose settings are shown
+let unitsShown = '';
+
+// A slider sends faster than the radio should
+const moved = new Map();
+let movedTimer = 0;
+
+function setValue(u, number, value) {
+  moved.set(u.id + ' ' + number, { u, number, value });
+  movedTimer = movedTimer || setTimeout(() => {
+    movedTimer = 0;
+    const all = [...moved.values()];
+    moved.clear();
+    for (const one of all) tell(one.u, 'set', { number: one.number, value: one.value });
+  }, 50);
+}
+
+function flash(card) {
+  const lamp = card.querySelector('.notes');
+  lamp.classList.add('on');
+  clearTimeout(lamp.timer);
+  lamp.timer = setTimeout(() => lamp.classList.remove('on'), 130);
+}
+
+// A button that shows whether a setting with two values is on
+function switchKey(u, number, className, label) {
+  const key = el('button', { className: 'key ' + className, data: { map: 'setting ' + u.place + ' ' + number } }, label);
+  key.addEventListener('click', () => tell(u, 'set', { number, value: key.getAttribute('aria-pressed') === 'true' ? 0 : 1 }));
+  return key;
+}
+
+function buildCard({ place, id }) {
+  const u = { place, id };
+  const c = { u, rows: new Map() };
+  c.pick = el('button', { className: 'key number', data: { map: 'unit ' + place }, onclick: () => band('choose', { place }) }, String(place));
+  c.name = el('h2');
+  c.about = el('p', { className: 'quiet' });
+  c.who = el('p', { className: 'who' });
+  c.play = el('button', { className: 'key', data: { map: 'tune ' + place }, onclick: () => tell(u, 'tune', { what: 'toggle' }) }, icon('play'));
+  c.halt = el('button', { className: 'key', data: { map: 'tunestop ' + place }, onclick: () => tell(u, 'tune', { what: 'stop' }) }, icon('stop'));
+  c.title = el('b');
+  c.time = el('span', { className: 'time' });
+  c.progress = el('i');
+  c.voices = VOICES.map((number, i) => {
+    const key = switchKey(u, number, 'voice', String(i + 1));
+    key.style.setProperty('--c', 'var(--v' + (i + 1) + ')');
+    return key;
+  });
+  c.voiceBox = el('div', { className: 'pair voices', role: 'group', 'aria-label': 'Voices of the tune' }, named('Voices', 'voices'), ...c.voices);
+  c.tune = el('div', { className: 'tune-box' },
+    el('div', { className: 'pair' }, c.play, c.halt, el('div', { className: 'track' }, el('p', {}, c.title, c.time), el('div', { className: 'raster', 'aria-hidden': 'true' }, c.progress))),
+    c.voiceBox);
+  c.volumeBox = el('div', { className: 'field', data: { map: 'setting ' + place + ' ' + VOLUME } });
+  c.mute = switchKey(u, MUTE, 'mute-key', 'Mute');
+  c.page = el('a', { className: 'key', target: '_blank', rel: 'noopener' }, 'Open its page');
+  c.more = el('button', { className: 'key', onclick: () => { if (!unfolded.delete(id)) unfolded.add(id); showUnits(); } }, 'Settings');
+  c.forget = el('button', { className: 'key', onclick: () => forget(u) }, 'Forget');
+  c.settings = el('div', { className: 'unit-settings', hidden: true });
+  c.card = el('li', { className: 'unit', data: { place } },
+    c.pick, el('div', { className: 'who-box' }, el('div', { className: 'named' }, el('i', { className: 'notes', 'aria-hidden': 'true' }), c.name), c.about, c.who),
+    c.tune, el('div', { className: 'level-box' }, c.volumeBox, c.mute), el('div', { className: 'links' }, c.page, c.more, c.forget), c.settings);
+  return c;
+}
+
+async function forget(u) {
+  const { place } = u;
+  if (await ask('Take ' + unitName(place) + ' out of the band?', { message: 'This board forgets it and its place. As long as it is set to this band it shows up under Wants to join again. Knobs mapped to place ' + place + ' stay for the next unit there.', yes: 'Forget' })) {
+    unfolded.delete(u.id);
+    tell(u, 'forget');
+  }
+}
+
+function showUnits() {
+  const key = JSON.stringify(units().map((u) => [u.place, u.id, u.volume && u.volume.high - u.volume.low]));
+  if (key !== unitsShown) {
+    unitsShown = key;
+    cards.clear();
+    $('units').replaceChildren(...units().map((u) => {
+      const c = buildCard(u);
+      cards.set(u.place, c);
+      if (u.volume) {
+        const steps = u.volume.high - u.volume.low;
+        c.volume = fader(c.volumeBox, { name: 'volume', id: 'volume-' + u.place, label: 'Volume', min: 0, max: steps, show: (v) => Math.round((v / steps) * 100) + '%', send: (v) => setValue(c.u, VOLUME, v) });
+      }
+      return c.card;
+    }));
+  }
+  for (const u of units()) showUnit(u, cards.get(u.place));
+  const chosen = unitAt(state.band.chosen);
+  text($('plays'), chosen ? 'Your keyboard plays ' + chosen.name + (chosen.here ? '' : ', which is away') : units().length ? 'Choose who your keyboard plays' : 'The band');
+  text($('own-name'), state.wifi.hotspotName);
+  $('no-units').hidden = units().length > 0 || state.band.found.length > 0;
+  for (const id of ['unit-prev', 'unit-next']) $(id).disabled = units().length < 2;
+}
+
+function showTune(u, c) {
+  const t = u.tune;
+  const none = t.phase === 'none';
+  const playing = ['playing', 'loading', 'waiting'].includes(t.phase);
+  c.play.querySelector('use').setAttribute('href', playing ? '#i-pause' : '#i-play');
+  c.play.classList.toggle('lit', playing);
+  c.play.setAttribute('aria-label', (playing ? 'Pause' : 'Play') + ' the tune on ' + u.name);
+  c.halt.setAttribute('aria-label', 'Stop the tune on ' + u.name);
+  c.play.disabled = !u.here;
+  c.halt.disabled = !u.here || none;
+  text(c.title, t.name || (none ? 'No tune plays' : 'A tune'));
+  const ms = t.ms + (t.phase === 'playing' && u.here ? performance.now() - cameAt : 0);
+  text(c.time, none ? '' : t.phase === 'loading' ? 'Loading' : minutes(t.length ? Math.min(ms, t.length) : ms) + (t.length ? ' / ' + minutes(t.length) : ''));
+  c.progress.style.width = t.length && !none ? clamp((ms / t.length) * 100, 0, 100) + '%' : '0';
+  c.voiceBox.hidden = !u.voices;
+  (u.voices || []).forEach((on, i) => {
+    c.voices[i].setAttribute('aria-pressed', !!on);
+    c.voices[i].setAttribute('aria-label', 'Voice ' + (i + 1) + ' of the tune on ' + u.name);
+    c.voices[i].disabled = !u.here;
+  });
+}
+
+let cameAt = 0;  // when the state that is shown arrived
+
+function showUnit(u, c) {
+  const chosen = state.band.chosen === u.place;
+  c.card.classList.toggle('chosen-unit', chosen);
+  c.card.classList.toggle('away', !u.here);
+  c.pick.setAttribute('aria-pressed', chosen);
+  c.pick.setAttribute('aria-label', chosen ? 'Your keyboard plays ' + u.name : 'Play ' + u.name + ' with your keyboard');
+  text(c.name, u.name);
+  text(c.about, KINDS[u.kind] + ', ' + (u.here ? 'in the band' : 'away'));
+  text(c.who, u.here ? u.players.map((p) => PLAYERS[p]).join(', ') || (chosen ? 'Waits for you' : 'Nobody plays it') : 'It comes back by itself when it is on and in this band');
+  c.tune.hidden = !u.tune;
+  if (u.tune) showTune(u, c);
+  c.volumeBox.hidden = !u.volume;
+  if (u.volume) {
+    c.volume.show(u.volume.value);
+    c.volume.input.disabled = !u.here;
+  }
+  (c.mute.closest('.map-frame') || c.mute).hidden = u.mute === null;
+  c.mute.disabled = !u.here;
+  c.mute.setAttribute('aria-pressed', !!u.mute);
+
+  // A unit is on the network of this board, and nothing passes its page on from another one
+  const near = location.hostname === '192.168.4.1';
+  c.page.hidden = !u.address || !u.here;
+  c.page.href = near ? 'http://' + u.address + '/' : '#live';
+  c.page.target = near ? '_blank' : '';
+  c.page.classList.toggle('far', !near);
+  c.page.onclick = near ? null : (e) => {
+    e.preventDefault();
+    toast('Join the network ' + state.wifi.hotspotName + ' with this device, open http://192.168.4.1 and press this again. The page of a unit is only there.');
+  };
+  const shown = unfolded.has(u.id) && !!u.settings;  // some units have none to tell
+  c.more.hidden = !u.settings;
+  c.more.setAttribute('aria-expanded', shown);
+  c.more.classList.toggle('lit', shown);
+  c.settings.hidden = !shown;
+  if (shown || (midi?.maps || []).some((m) => m.target === 'setting' && m.part === u.place)) loadSettings(u);
+  if (shown && !c.settings.children.length) drawSettings(u.place);
+  for (const [number, value] of u.changed || []) {
+    const row = settingOf(u.place, number);
+    if (row) row.value = value;
+    c.rows.get(number)?.(value);
+  }
+}
+
+// The settings of one unit, without those that are on its card already
+const listOf = (place) => lists.get(unitAt(place)?.id);
+const settingOf = (place, number) => listOf(place)?.rows.find((r) => r.number === number);
+const onCard = (number) => number === VOLUME || number === MUTE || VOICES.includes(number);
+const settingWords = (r, value) => (r.kind === 'switch' ? (value ? 'on' : 'off') : String(r.low + value));
+
+function settingRow(place, r) {
+  const { number } = r;
+  const c = cards.get(place);
+  const map = 'setting ' + place + ' ' + number;
+  if (r.kind === 'press') return el('div', {}, el('button', { className: 'key', data: { map }, onclick: () => tell(c.u, 'set', { number, value: 1 }) }, r.name));
+  if (r.kind === 'switch') {
+    const input = el('input', { type: 'checkbox', checked: !!r.value });
+    input.addEventListener('change', () => tell(c.u, 'set', { number, value: input.checked ? 1 : 0 }));
+    c.rows.set(number, (v) => { input.checked = !!v; });
+    return el('div', { className: 'named', data: { map } }, el('label', { className: 'check' }, input, el('span', {}, r.name)));
+  }
+  const box = el('div', { className: 'field', data: { map } });
+  const f = fader(box, { name: 'unit', id: 'set-' + place + '-' + number, label: r.name, min: 0, max: Math.max(1, r.high - r.low), show: (v) => settingWords(r, v), send: (v) => setValue(c.u, number, v) });
+  f.show(r.value);
+  c.rows.set(number, f.show);
+  return box;
+}
+
+function drawSettings(place) {
+  const c = cards.get(place);
+  if (!c) return;
+  c.rows.clear();
+  const rows = listOf(place)?.rows.filter((r) => !onCard(r.number));
+  c.settings.replaceChildren(named(el('h3', {}, 'Settings of ' + unitName(place)), 'unit_settings'),
+    rows ? el('div', { className: 'setting-list' }, ...rows.map((r) => settingRow(place, r))) : el('p', { className: 'quiet' }, 'Asking the unit'));
+  showMarks();
+}
+
+let foundShown = '';
+function showFound() {
+  const { found, full } = state.band;
+  $('found-box').hidden = !found.length;
+  const key = JSON.stringify([found, full]);
+  if (key === foundShown) return;
+  foundShown = key;
+  $('found').replaceChildren(...found.map((f) => el('li', {},
+    el('span', {}, el('b', {}, f.name), el('small', { className: 'quiet' }, KINDS[f.kind] + ', firmware ' + f.version)),
+    full ? el('span', { className: 'quiet' }, 'The band is full. Forget a unit first')
+      : el('button', { className: 'key strong', 'aria-label': 'Add ' + f.name + ' to the band', onclick: () => band('add', { id: f.id }) }, 'Add to the band'))));
+}
+
+function buildUnits() {
+  $('unit-prev').addEventListener('click', () => band('step', { by: -1 }));
+  $('unit-next').addEventListener('click', () => band('step', { by: 1 }));
+  addEventListener('keydown', (e) => {  // 1 to 8 on the computer keyboard
+    if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || $('live-screen').hidden || $('ask').open || !$('mapper').hidden) return;
+    if (e.target.closest?.('select, input:not([type="range"], [type="checkbox"])')) return;
+    const place = Number(e.key);
+    if (place && unitAt(place)) band('choose', { place });
+  });
+  setInterval(() => {  // the time of a tune goes on between two messages
+    for (const u of state ? units() : []) if (u.tune?.phase === 'playing') showTune(u, cards.get(u.place));
+  }, 250);
+}
+
+// Knobs that stay put -----------------------------------------------------------
+
+const TARGET_NAMES = {
+  nextunit: 'Next unit', previousunit: 'Previous unit', tune: 'Play or pause the tune', tunestop: 'Stop the tune',
+  tempo: 'Tempo', tap: 'Tap the tempo', run: 'Run or stop the clock', stop: 'Stop the clock',
+};
+
+const targetOf = (m) => {
+  const t = targets.find((x) => x.name === m.target);
+  return t && m.target === 'setting' && settingOf(m.part, m.sound)?.kind === 'press' ? { ...t, kind: 'press' } : t;
+};
+const plainName = (m) => ({ 1: 'volume', 2: 'mute', 3: 'voice 1 of the tune', 4: 'voice 2 of the tune', 5: 'voice 3 of the tune' }[m.sound]
+  || settingOf(m.part, m.sound)?.name || m.name || 'setting ' + m.sound);
+
+function targetText(m) {
+  if (m.target === 'unit') return 'Play ' + unitName(m.part);
+  if (m.target === 'setting') return unitName(m.part) + ', ' + plainName(m);
+  return TARGET_NAMES[m.target] + (m.part ? ', ' + unitName(m.part) : '');
+}
+
+const rangeOf = (m) => [targetOf(m).low, targetOf(m).high];
+
+// The board keeps the ends of a knob as positions, so that they also fit a unit that is away
+function mapValue(m, v) {
+  if (m.target === 'tempo') return String(v);
+  if ([MUTE, ...VOICES].includes(m.sound)) return v > FULL / 2 ? 'on' : 'off';
+  const r = settingOf(m.part, m.sound);
+  if (m.sound === VOLUME || !r) return Math.round((v / FULL) * 100) + '%';
+  return settingWords(r, Math.round((v / FULL) * (r.high - r.low)));
+}
+
+// "setting 2 17": what, which unit, which of its settings
+function mapTarget(box) {
+  const [target, place = 0, number = 0] = box.dataset.map.split(' ');
+  return { target, part: Number(place), sound: Number(number), name: settingOf(Number(place), Number(number))?.name || '' };
+}
+
+const sameTarget = (m, t) => m.target === t.target && m.part === t.part && m.sound === t.sound;
+
+const knobsSoon = () => { knobsDue = knobsDue || requestAnimationFrame(showKnobs); };
+
+function showKnobs() {
+  knobsDue = 0;
+  if (!midi || !state || !targets.length || $('knobs-screen').hidden) return;
+  const chosen = unitAt(state.band.chosen);
+  text($('others-go'), 'What is not in the list goes to ' + (chosen ? chosen.name : 'the unit you choose') + ', along with the keys. There it does what is set on that unit for this keyboard.');
+  const key = JSON.stringify([midi.serial, units().map((u) => [u.place, u.name]), [...lists].map(([id, l]) => [id, l.serial])]);
+  if (key !== knobsShown) {
+    knobsShown = key;
+    $('knob-list').replaceChildren(...sortedMaps().map(knobRow));
+    $('knob-none').hidden = midi.maps.length > 0;
+  }
+  for (const row of $('knob-list').children) {
+    const seen = lastIn.get(row.dataset.source);
+    row.querySelector('.level i').style.width = clamp(seen?.at || 0, 0, 1) * 100 + '%';
+    row.classList.toggle('moved', !!seen && performance.now() - seen.when < MOVED);
+  }
+}
+
+function knobRow({ m, i }) {
+  const name = targetText(m);
+  const label = (what) => what + ' ' + sourceText(m) + ', ' + name;
+  const change = el('button', { className: 'mini', 'aria-label': label('Change'), title: 'Change' }, knob());
+  const row = el('li', { data: { key: sourceKey(m) + ' ' + name, source: sourceKey(m) } },
+    el('div', { className: 'go' }, el('span', { className: 'tie', title: sourceText(m) }, sourceMark(m)),
+      el('span', {}, el('b', {}, name), el('small', { className: 'quiet' }, mapDetails(m))), el('span'), el('span', { className: 'level' }, el('i'))),
+    change,
+    el('button', { className: 'mini', 'aria-label': label('Remove'), title: 'Remove', onclick: () => act('/api/midi', { do: 'remove', index: i, serial: midi.serial }) }, '\u00d7'));
+  change.addEventListener('click', () => openMapper(
+    (now) => [...$('knob-list').children].find((r) => r.dataset.key === sourceKey(now.from) + ' ' + targetText(now.what)), change,
+    { target: m.target, name: m.name, part: m.part, sound: m.sound }, m));
+  marks.set(row, change);
+  return row;
+}
+
+function received(status, a, b) {
+  cameIn(status, a, b);
+  const kind = status & 0xf0;
+  if (mapper?.step === 'wait' && kind !== 0x80 && (kind !== 0x90 || b)) {
+    mapper.came = kind === 0xb0 && ![1, 7, 64].includes(a) ? 'Knob ' + a + ' at ' + b : describe(status, a, b);
+    drawMapper();
+  }
+  const list = $('monitor');
+  list.prepend(el('li', {}, el('span', {}, describe(status, a, b)), el('span', {}, 'Channel ' + ((status & 15) + 1))));
+  while (list.children.length > 100) list.lastChild.remove();
+  $('monitor-empty').hidden = true;
+}
+
+function buildKnobs() {
+  $('panic').addEventListener('click', () => band('panic'));
+  $('monitor-clear').addEventListener('click', () => {
+    $('monitor').replaceChildren();
+    $('monitor-empty').hidden = false;
+  });
+  buildMapper();
+}
+
+// Settings ------------------------------------------------------------------------
+
+let lightFader;
+
+function buildLight() {
+  let due = 0;
+  let last = 0;
+  lightFader = fader($('light'), { label: 'Brightness', name: 'light', min: 0, max: 100, show: (v) => (v ? v + '%' : 'Off'), send: (v) => {
+    last = v;
+    due = due || setTimeout(() => { due = 0; act('/api/settings', { light: last }); }, 60);
+  } });
+}
+
+let figures = null;  // the last answer of /api/stats, asked for only while Settings is open
+let figuresAsked = false;
+
+function statRow(list, name, label, help, value, words = '', bad = false) {
+  let row = $$('li', list).find((r) => r.dataset.stat === name);
+  if (!row) {
+    row = el('li', { data: { stat: name } }, el('i', { className: 'lamp' }), el('span', {}, help ? named(label, help) : label), el('b'), el('small'));
+    list.append(row);
+  }
+  row.hidden = value === undefined || value === null;
+  if (row.hidden) return;
+  row.querySelector('.lamp').classList.toggle('bad', !!bad);
+  text(row.querySelector('b'), value);
+  text(row.querySelector('small'), words);
+}
+
+async function askStats() {
+  if (figuresAsked || document.hidden || $('settings-screen').hidden || document.body.dataset.setup) return;
+  figuresAsked = true;
+  try {
+    figures = await request('/api/stats', { signal: AbortSignal.timeout(4000) });
+  } catch (e) {
+    figures = null;
+  }
+  figuresAsked = false;
+  showStats();
+}
+
+const inMs = (us) => (us / 1000).toFixed(1) + ' ms';
+
+function showStats() {
+  if (!state || $('settings-screen').hidden) return;
+  const radio = $('stat-radio');
+  const rows = figures?.units || [];
+  $('stat-none').hidden = units().length > 0;
+  const names = JSON.stringify(rows.map((r) => [r.place, unitName(r.place)]));
+  if (radio.dataset.names !== names) {
+    radio.dataset.names = names;
+    radio.replaceChildren();
+  }
+  for (const r of rows) {
+    const here = unitAt(r.place)?.here;
+    const lost = r.sent ? (r.lost / r.sent) * 100 : 0;
+    const name = unitName(r.place);
+    statRow(radio, 'delay ' + r.place, name + ', delay', 'stat_delay', !here ? 'Away' : r.delay ? inMs(r.delay) : '...', r.worst ? 'Worst ' + inMs(r.worst) : '', !here || r.delay > 10000);
+    statRow(radio, 'lost ' + r.place, name + ', lost', 'stat_lost', r.sent ? lost.toFixed(lost && lost < 1 ? 2 : 1) + '%' : undefined,
+      r.lost + ' of ' + r.sent + ' sent. From the unit ' + r.missed + ' were missed, ' + r.repeated + ' came twice', lost > 2);
+  }
+  const b = figures?.board;
+  if (!b) return;
+  const board = $('stat-board');
+  (b.load || []).forEach((n, i) => statRow(board, 'core' + i, 'Load of core ' + i, 'stat_cores', n < 0 ? '...' : n + '%', ['Page and Wi-Fi', 'Keyboard and radio'][i], n >= 95));
+  statRow(board, 'key', 'Slowest key', '', b.slowestKey ? inMs(b.slowestKey) : 'None yet', 'From your keyboard to the radio', b.slowestKey >= 5000);
+  const hot = b.temperature >= 800;
+  statRow(board, 'heat', 'Chip temperature', 'stat_heat', typeof b.temperature === 'number' ? Math.round(b.temperature / 10) + ' \u00b0C (' + Math.round(b.temperature * 0.18 + 32) + ' \u00b0F)' : undefined, hot ? 'Hot. Give it some air' : '', hot);
+  statRow(board, 'memory', 'Free memory', '', bytes(b.heap), 'Never below ' + bytes(b.heapLow), b.heapLow < 20000);
+  statRow(board, 'bad', 'Damaged messages', '', String(figures.bad), 'Dropped, whoever sent them', figures.bad > 100);
+  statRow(board, 'devices', 'On the hotspot', '', b.hotspotDevices < 0 ? 'Off' : b.hotspotDevices + (b.hotspotRoom ? ' of ' + b.hotspotRoom : ''), 'Units, phones and computers', b.hotspotDevices < 0 || (b.hotspotRoom > 0 && b.hotspotDevices >= b.hotspotRoom));
+  const start = { crash: 'After a crash', hang: 'After it got stuck', power: 'After a power dip' }[b.restart];
+  statRow(board, 'up', 'Running for', '', Math.floor(b.uptime / 3600) + ' h ' + (Math.floor(b.uptime / 60) % 60) + ' min', start || '', !!start);
+}
+
+// Navigation ------------------------------------------------------------------------
+
+const SCREENS = ['live', 'knobs', 'settings'];
+
+function showScreen() {
+  hideHelp();
+  const now = SCREENS.find((s) => !$(s + '-screen').hidden);
+  const wanted = location.hash === '#setup' ? 'settings' : location.hash.slice(1);
+  const name = SCREENS.includes(wanted) ? wanted : now || 'live';
+  if (state) showSetup();
+  if (name === now) return;
+  closeMapper();
+  for (const s of SCREENS) $(s + '-screen').hidden = s !== name;
+  for (const link of $$('nav a')) {
+    if (link.hash === '#' + name) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  document.body.dataset.screen = name;
+  if (name === 'settings') {
+    showNetworks();
+    askStats();
+  }
+  knobsSoon();
+  scrollTo(0, 0);
+}
+
+async function start() {
+  $('setup-leave').href = '#live';
+  buildHelp();
+  buildClock();
+  buildUnits();
+  buildKnobs();
+  buildSystem();
+  buildLight();
+  setInterval(askStats, 1000);
+  addEventListener('hashchange', showScreen);
+  showScreen();
+  connect();
+  while (!targets.length) {
+    try {
+      ({ targets } = await request('/api/fields'));
+    } catch (e) {
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
+  showMarks();
+}
+
+start();

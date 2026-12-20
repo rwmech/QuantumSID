@@ -21,6 +21,10 @@ Three signal wires and ground, see [the test module](../../hardware/test_module/
 - The port marked USB is for the keyboard. It can flash the board too, see "Flashing over the port marked USB".
 - GPIO19 and 20 are that USB port and GPIO33 to 37 belong to the PSRAM. Leave them alone.
 
+### The light on the board
+
+The RGB light of the dev board, on GPIO 48, shows what the module plays: voice 1 green, voice 2 blue, voice 3 amber, like the light on the module. Dim blue means nothing is playing. Red for 3 seconds means a tune that would not play, a module that stopped answering, or sound that is off. Its brightness is on the Settings page, from 0 (off) to 100. It starts at 25, which is 15 of the 255 steps the light has. The pin is `kPinLight` in `main/board.h`. Not tried on a board yet.
+
 ## Build and flash
 
 Once, from the top folder of the repository:
@@ -39,6 +43,7 @@ pio device monitor --port PORT
 ```
 
 - With wires 7 to 9 fitted, power the Zero and this board at about the same time, so both are plugged in while you flash.
+- `pio run` builds this firmware. The same project holds a second one for another board, the main board of a band: `pio run -e mainboard`, see [its README](main_board/README.md). Each refuses the update file of the other.
 - Put the ESP32's port in place of PORT, such as COM5 or /dev/ttyUSB0. `pio device list` shows all ports: the one with `VID:PID=2E8A:0009` is the Zero, do not use that one. Without a port PlatformIO picks one itself and may get the Zero.
 - Needs PlatformIO with platform espressif32 6.10.0 (ESP-IDF 5.4.0). The first build on a new PC lets PlatformIO fetch that platform. The build script itself downloads nothing: ESP-IDF's component manager and pip's index are switched off, so a missing part is an error and not a surprise.
 - On Windows set `PYTHONUTF8=1` and `PYTHONIOENCODING=utf-8` first, or ESP-IDF's scripts can stop on a character the console does not know.
@@ -82,17 +87,38 @@ Not tried with real phones yet. If a step goes differently on yours, that is wor
 - It is on at the first start, and again each time your Wi-Fi cannot be reached, for example while the router restarts.
 - The password of your Wi-Fi goes through the air unencrypted when you type it on that network. Somebody nearby who records it at that moment has it.
 
+## In a band
+
+A main board can play this one by radio, beside whoever plays it here. Built and tested on a PC, not tried between two boards yet (2026-12-20).
+
+- Settings has Solo and In a band. It is on Solo until you change it, and in Solo nothing is different from before.
+- In a band: press Look for main boards and choose yours. Its network is named `QuantumBand-` and four characters, and the list shows its address too. This board then goes by that address, so another network with the same name does not get it. If the address of your main board has changed, for example with a new board, choose it in the list again. Then let this board in on the page of the main board.
+- This board then is on the network of the main board, and its own network goes off. Its page is the same, at the address that the page of the main board links to.
+- A saved home Wi-Fi rests as long as a main board is chosen, and comes back with Solo or Leave this band. A board cannot be on two networks at once.
+- The keyboard here, every open page and the main board each have their own held keys, so all of them can play at the same time. When the radio goes quiet for 0.3 s only its keys end.
+- The keyboard here and the one at the main board have their own pedal, wheels and pressure as well. A pedal holds the notes of its own keyboard. Where the sound has one value for both, such as the bend of a part or the volume, the one who moved it last sets it. When a player leaves, what he moved goes back, unless the other one moved it since. A volume that gets louder that way does so with the next note.
+- A SID still has 3 voices for everybody. With more notes than that the oldest one ends, and in a band a note held by a pedal counts like one held by a key.
+- A tune that the main board starts for a certain moment waits here for it, by the clock both boards share, to about 10 ms. The time the sound module needs to load the tune comes on top.
+
+Nobody gets locked out. After power-up the board looks for the main board for 15 s at most, and then opens its own network. It also does that when it has not heard the main board for 10 s, for example because that was switched off. It goes back by itself, but not while a key is held, a tune or a demo plays or a file comes in. If the main board is there and joining still fails, it tries again after 1, 2, 4 and then every 5 minutes, and its own network is on in between.
+
 ## Tunes
 
 - Drop .sid files on the page or use Add tunes. Up to 2000 tunes, 11.9 MB.
 - A file that is no SID tune, is damaged or does not fit in C64 memory is refused, and the page says why.
 - PSID tunes are what the module is made for. RSID tunes are accepted and tried, but many need a whole C64 and stay silent.
-- SID files do not say how long they last, so a tune moves on after the length set under Playlist.
+- SID files do not say how long they last. The board works it out by running each tune silently, in the background, while you use it. The deck then shows the time and the length, such as 1:12 / 4:37, and the list has a column for the song that starts first. Tunes that were there before an update are worked out once.
+- The length of a tune that loops is the intro and one pass. "About" means that the notes repeat after that time but the sound does not quite.
+- About one tune in ten gets no length (measured on a PC). The page then says "length unknown", and while a tune still has its turn to come "working out the length".
+- To type one in, tick the tune and press Length. Choose the song and enter minutes and seconds, from 0:01 to 60:00. What you typed always wins. Leave it empty to go back to what the board worked out. For a song that says "ran out of time" or "the board crashed at it" there, saving it empty lets the board try once more, for up to 5 minutes of work. Ask for as many songs as you like, each gets its turn, also after a restart.
+- With Go on to the next tune, a tune ends at its length. The time under With no known length, go on after is only for tunes without one. If a length arrives when the tune is already past it, the pass that is playing is finished first. Without Go on nothing stops a tune.
+- The work waits while you hold a key, for a second after the last key or knob, and while the demo of a sound plays. How long it takes for a whole library on the board has not been measured. The Stats tab says how many tunes are left.
 
 ## Sounds
 
-- The list shows every sound before you load it: its name, what it is like, which keys suit it, and whether it plays chords (3 notes) or one note with 2 or 3 voices. Your own sounds come first. Search by any of these words, and narrow it down to a kind, to chords or to one note. The keys beside the name, previous and next, go through what is left.
-- The list is in a panel with tabs: Sounds, Filter, Stats, and Knobs for what your keyboard's knobs do. The panel goes away with Close the panel and comes back with Open the panel, at every width, or with B on your computer keyboard. With it away the live scopes are larger, the filter joins them as a fourth, and the name with previous and next stays on top while you scroll. On a phone only the panel goes. Nothing you hold or hear stops, not with another tab either. Your browser remembers the tab, and whether the panel is open, for wide and for narrow windows apart.
+- The list has one line for each sound: its name and how many notes it plays at once. Point at it, or go there with the arrow keys, and a card beside the panel says what it is like, which keys suit it and how many voices a note takes. On a touch screen tap the sound, the same words are then under its name.
+- Your own sounds come first. Search by name, kind or any word of the description, and narrow it down to chords, to one note or to a kind. The number beside the search says how many are left, and Clear shows all again. The keys beside the name, previous and next, go through what is left.
+- The list is in a panel with tabs: Sounds, Filter, Stats, and Knobs for what your keyboard's knobs do. The small key left of the tabs closes the panel, and Open the panel in the same place brings it back, at every width. B on your computer keyboard does both. With it away the live scopes are larger, the filter joins them as a fourth, and the name with previous and next stays on top while you scroll. On a phone only the panel goes. Nothing you hold or hear stops, not with another tab either. Your browser remembers the tab, and whether the panel is open, for wide and for narrow windows apart.
 - The small play key on a row plays a short phrase with that sound. Your own sound and its unsaved changes stay as they are. It ends by itself, with a second press, with a key on any keyboard, with a tune, or when the page that started it closes.
 - A SID has 3 voices. A sound with 1 voice in each note plays up to 3 notes, one with 2 or 3 voices in each note sounds fuller and plays one. With three sounds at once each has one voice and so one note. The page says which it is and why.
 - The scopes at the top are live. The pictures under each oscillator and the filter are drawn from the settings and stand still.
@@ -144,6 +170,7 @@ Many keyboards have no aftertouch. Watch Incoming while you lean on a key: if no
 - No network to join: look at the console. No text at all means the cable is in the wrong port, or it only charges.
 - The page does not open by itself: type in `http://192.168.4.1`. That is also the way for a phone that tests networks with a name the board does not know, see "Names the hotspot answers". If that fails too, switch off mobile data for the moment, the phone may be using that instead.
 - An Android phone only says "no internet access" and offers no page: its Private DNS setting with a fixed provider keeps it from asking the board. Open `http://192.168.4.1`, or set Private DNS to automatic.
+- The page stops answering at `http://192.168.4.1`, or the address on your Wi-Fi leads nowhere: your router may use 192.168.4.x too. The board's own network has these addresses, so with both on, nobody can tell which side an address is on. Give the router another range, such as 192.168.1.x. The main board of a band always has its own network on, so there this matters at all times.
 - `quantumsid.local` does not open: some Android phones and company PCs do not look up such names. Use the address shown on the page and on the console.
 - The page answers "Open this board by its address or as quantumsid.local": it was opened under another name. Allowed are an IPv4 address and `quantumsid` alone or with `.local`, `.lan`, `.home`, `.home.arpa`, `.internal`, `.fritz.box` or `.localdomain`. This keeps other web sites from reaching the board through your browser.
 - Your Wi-Fi is not in the list: the board only sees 2.4 GHz. Networks with WEP or with a user name (company networks) are left out because it cannot join them.
@@ -159,6 +186,8 @@ Many keyboards have no aftertouch. Watch Incoming while you lean on a key: if no
 
 `web/` holds four files: `index.html`, `app.css`, `app.js` and `help.js`. The build packs them into the firmware, 71 KB in all.
 
+The page of the main board takes parts of them: `app.css`, what stands in `app.js` between `// shared: on` and `// shared: off`, and what stands in `index.html` between `<!-- shared: NAME -->` and `<!-- /shared -->`. `tools/web_parts.py` cuts them out. Keep what only this board has outside of these marks, and run the page tests of both after a change inside.
+
 ```
 python tools/mock_server.py
 ```
@@ -166,7 +195,7 @@ python tools/mock_server.py
 - Then open `http://localhost:8080`. It behaves like a board with made-up tunes and the real sounds and settings from `common/`.
 - `/?find=pad,chords` opens the page with the list filtered, `/?chord=48,55,60` with keys held, `/?help=cutoff` with a help text open, `/?fold` without the panel, `/?tab=knobs#sounds` with another tab. `/?map=field%20cutoff&turn=b0,22,60#sounds` clicks the knob beside Cutoff and turns one, which shows the window for it.
 - `--no-module`, `--old-module`, `--sound-off`, `--no-keyboard`, `--empty`, `--setup split` and `--sounds 125` show the other states. `--first-start` shows the first Wi-Fi setup and `--wifi-away` the page while your Wi-Fi is gone. `--no-live` refuses live connections. `--common` takes the sounds and the field table of another checkout.
-- The made-up keyboard has knobs, pads and aftertouch. `/__midi?b0,74,64` sends a message as if it had, `/__plug?2` swaps it for another one, `/__refuse?1` makes the module refuse sounds, `/__full?1` fills the storage. `/__stats?{"module":{"underruns":4}}` makes up trouble for the Stats tab.
+- The made-up keyboard has knobs, pads and aftertouch. `/__midi?b0,74,64` sends a message as if it had, `/__plug?2` swaps it for another one, `/__refuse?1` makes the module refuse sounds, `/__full?1` fills the storage. `/__stats?{"module":{"underruns":4}}` makes up trouble for the Stats tab. `/__lengths` works out the lengths that are still missing.
 - `http://localhost:8080/?test` clicks through the page and lists what passed. Restart the server before every run: the test changes its data. Run it at 1280 and 820 wide, and once with a coarse pointer, which also checks that a finger can hit the icons, the point in the Filter tab and the buttons in the window for a knob. Chromium takes `--blink-settings=primaryPointerType=2,availablePointerTypes=2` for that. With `--first-start` or `--wifi-away` it runs the checks for those instead.
 - The field table in `common/` builds the sound editor. A new setting there shows up by itself, with its map icon.
 - `data-map="target"` on an element is all it takes to give it a map icon, see `addMark` in `app.js`. The page test fails if a target of the board has none. Six have none on purpose, because they have no control on the page: the wheel, the bend, the pedal, the keyboard volume, brightness and resonance.
@@ -182,8 +211,8 @@ python tests/run.py
 python tests/run.py --bugs
 ```
 
-- They cover the help texts, the demos, the DNS answers, the choice who gets the portal page, when a home network that was away is tried again, what each knob does, profiles and the files people import, the note handling, the timing of the serial link and of slow requests, when an update is kept, the order of the tune list, when the module is asked for its figures, and the load of a core.
-- There are two programs. `board_test.cpp` runs the real MIDI, sound, profile, library and storage code together, with files in memory and a stand-in for the module. One of its tests does 300,000 random things, from turning a knob to another profile, and works out by itself what the module should have after each. It also fails if the volume goes up by itself, above all while something still rings, or if the module is silent though no control was left at 0. `tests/stub/` holds what it needs of ESP-IDF.
+- They cover the help texts, the demos, the DNS answers, the choice who gets the portal page, when a home network that was away is tried again, what each knob does, profiles and the files people import, the note handling, the timing of the serial link and of slow requests, when an update is kept, the colours of the light, the order of the tune list, when the module is asked for its figures, which errors of the link count, how long a tune plays and the files that keep it, and the load of a core.
+- There are two programs. `board_test.cpp` runs the real MIDI, sound, profile, library and storage code together, with files in memory and a stand-in for the module. It also works out the lengths of small made-up tunes with the real 6502. One of its tests does 300,000 random things, from turning a knob to another profile, and works out by itself what the module should have after each. It also fails if the volume goes up by itself, above all while something still rings, or if the module is silent though no control was left at 0. `tests/stub/` holds what it needs of ESP-IDF.
 - They do not cover `web.cpp`, `usb_midi.cpp`, `link.cpp`, `player.cpp`, `settings.cpp`, `stats.cpp`, `wifi.cpp` and `name_service.cpp`. So nothing checks that the web server passes on which page asked for a knob, or that it tells `Proof` when an update is installed. The parts behind both are tested.
 - Needs a C++17 g++ on the path, or `--cxx`, and the cJSON that came with ESP-IDF.
 - `--bugs` plants one bug after another in a copy and checks that the right test goes red. A new test gets a bug there.
@@ -268,7 +297,26 @@ What this means for a Windows PC with the internet on another adapter:
 - The Stats tab is asked for with `/api/stats`, once a second while somebody sees it. It is not in `/api/state`, which goes to every page. The question to the module is 6 bytes, sent only when the wire is almost free as STATUS is, so a key finds at most 60 us more in front of it. Worked out, not measured.
 - A button cannot hold another button, so a map icon next to a play key or the like shares a frame with it. Inside a `label` it would work the control as well, as with the i above.
 - While the window waits, the first knob that moves is taken. The board maps it and then says what else it moves. Asking first would mean turning the knob twice.
+- A list that gets shorter sends its scroll event only after the next click. So the menu of kinds closes when something scrolls that its key is in, and not for every scroll.
 - HELLO is answered even when the module has its sound off. Only STATUS tells, with result 7.
+- A module that restarts puts noise on the line: 312 damaged frames and 3 timeouts, seen once on the real boards. `LinkErrors` in `stats.h` leaves those out, but only if the module really has restarted: it says so itself, or after a gap its uptime is shorter than the time since its last answer. Errors of a bad wire, gaps included, still count.
+
+How the lengths are worked out:
+
+- `lengths.cpp` runs `engine/tune_length.h` in a task of its own, on core 0 with the lowest priority above idle. Core 1 stays free for keys. It works for 8 ms, in slices of 20,000 C64 cycles, then sleeps for 2 ms so that the idle task and its watchdog get their turn.
+- Order: a new upload, the song that is selected or playing, the first song of every tune, all other songs.
+- Limits: 60 s of work for a song, 15 minutes for a file with all its songs, 15 minutes of music. What runs into one counts as unknown and is not tried again by itself, because the time a file has used is stored with it. Somebody can ask for another try of a song, see Tunes. The request is stored with the results (`Found::Asked` in `length.h`), comes after the first song of every tune, and gets 5 minutes, outside the 15. If the file cannot be read any more it is dropped until the next start. Raising `kScanVersion` in `length.h` does everything again, except what was typed.
+- A tune that crashed the board here would do so again at every start, and after the first 30 seconds no older firmware comes back. So what is in work is noted in RTC memory, which a crash leaves alone (`ScanMark` in `length.h`): the song while it runs, and the tune with song 0 from the first look at its files until its results are stored.
+- After a restart by a panic or a watchdog, a song in that note is stored as crashed and only tried again if somebody asks. With song 0 the tune is left alone until the next normal start, or until a tune is deleted.
+- After two such restarts nothing is worked out until the board starts normally, by power, the reset button or an update, and no file is read for it either, except to store the second crash. The list then says "length unknown" for all tunes. A length that is stored comes back once its tune is played or its Length window is opened.
+- The note is empty while the work waits for a key or a demo, so a crash by playing is not held against a tune. A crash of another part of the board while a song runs does count, since nobody can tell them apart. None of this was tried with a real crash on the board.
+- Lesson: the note was once cleared when a song was done and not when its result was stored, so a crash while storing it repeated itself without end. The tests did not see it, because their crash stored everything first. `crash()` in `tests/board_test.cpp` now loses what a real one loses.
+- The length files leave the same 32 KB free as the tunes do, for sounds, knob maps and the order of the list. Counting the space reads the whole partition, so it is done after every 16 files and at the end, with an estimate that is too high in between. When that says the storage is full, it is counted once more before anything is refused (`storage::count_if_tight()`). Do that before taking a lock: the player waits for the locks of the list and of the lengths.
+- It takes 1.2 MB of PSRAM and a buffer for the file, only while there is work. It holds no lock while it calculates. Installing an update and erasing the storage stop it first and free that memory.
+- Results are in `/l` next to the tunes, up to two small files for each: one for what was worked out and one for what was typed. Both name the size and checksum of the .sid file, so a replaced file starts over and a renamed one does not. They are written when the board is done with a tune, or every 5 minutes, so a power cut costs at most that much work. A firmware from before this ignores the folder.
+- `GET /api/lengths?since=0` gives all tunes, `?id=` all songs of one. `/api/stats` has the last 16 songs with the time each took (`workMs`) and how much of the tune was run (`ranMs`), and the console prints a line for each. `stackFree` is what the task's stack of 6144 bytes always had left since the start. The task stores the results itself, so this covers that once `waiting` is 0 and `done` is not. `off`, `crashes`, `crashedId` and `crashedSong` tell about crashes, with song 0 for the files of a tune. Use these to measure on the board: so far all times on the ESP32 are estimates.
+- Core 0 would look busy on the Stats tab for as long as this runs, though it gives way to everything else. So the load shown leaves this task out.
+- The emulator for the 6502 is built with -O2, which costs about 30 KB of firmware. The SID's sound is left out with `QSID_NO_RESID` in `engine/sid_chip.h`, or the linker would pull in reSID for another 38 KB.
 
 ## Files
 
@@ -284,13 +332,22 @@ What this means for a Windows PC with the internet on another adapter:
 | `main/demo.cpp` | the phrase that shows what a sound is like |
 | `main/player.cpp` | play, next, shuffle, repeat |
 | `main/library.cpp`, `main/storage.cpp` | tune files in LittleFS |
+| `main/lengths.cpp` | works out how long the tunes are, in the background |
+| `main/length.cpp` | the length files and when a tune is over, without ESP-IDF |
 | `main/web.cpp` | page, requests, live view, updates |
 | `main/wifi.cpp`, `main/name_service.cpp` | networks, `quantumsid.local` and DNS on the hotspot |
 | `main/stats.h`, `main/stats.cpp` | figures for the Stats tab: what the PC can test, and the reading |
 | `main/portal.cpp` | what makes the page open by itself on the hotspot |
 | `main/settings.cpp` | settings that survive a restart |
+| `main/band_radio.cpp`, `main/band_outbox.h` | ESP-NOW for the band: the queue from the Wi-Fi task, and one message in the air at a time |
+| `main/unit.cpp` | this board as a unit of a band: its task, the radio, and what it knows of the main board |
+| `main/band_unit.cpp` | what a unit answers and tells by itself, for any kind of unit |
+| `main/band_net.h` | which network a unit is on: the main board's, or its own |
+| `main/status_light.cpp`, `main/light_mix.h` | the light on the board: its task, and which colour it has when |
 | `main/text.cpp`, `main/timing.h`, `main/order.h` | small parts without ESP-IDF, so a PC can test them |
 | `web/help.js` | all help texts of the page |
+| `main_board/`, `web_main/` | the firmware and the page of the main board, see [its README](main_board/README.md) |
+| `tools/web_parts.py` | puts the files of either page together |
 | `tests/` | PC tests |
 | `tools/build_web.py` | packs `web/` during the build |
 | `tools/mock_server.py`, `tools/mock_midi.py` | a made-up board and keyboard |

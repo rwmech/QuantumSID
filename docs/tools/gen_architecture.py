@@ -382,7 +382,7 @@ def esp32():
     pad(p, "web", 200, 172, 190, 128, None, None, ("sends the page,", "takes your clicks,", "shows what plays"))
     pad(p, "wifi", 200, 312, 190, 126, None, None, ("its own hotspot,", "or joins your", "network"))
     for i, (part, icon, sub) in enumerate((
-            ("library", "cassette", "your .sid files"),
+            ("library", "cassette", "your .sid files, and how long they are"),
             ("playlist", "list", "picks a tune and sends it over"),
             ("bank", "faders", "ready-made sounds and your own"),
             ("profiles", "piano", "knobs, sounds and split of each one"),

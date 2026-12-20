@@ -21,6 +21,7 @@
 #   /__midi?b0,74,64;90,60,100   sends these messages, as if it had
 #   /__plug?2                    0 unplugs it, 1 to 3 plug in different ones
 #   /__refuse?1                  the module refuses sounds from now on, 0 for no longer
+#   /__lengths                   the lengths that are waiting are worked out
 #   /__full?1                    the profile in use cannot be saved, 0 for no longer
 #
 # With the hotspot on, a request under a name that is not the board's gets the portal page:
@@ -195,11 +196,24 @@ TUNES = [
     ("Low Orbit Picnic", "Juno Halloran", "2019 Juno Halloran", 1, 2, 1),
     ("Furnace Level 2", "Owen Tarrant", "1988 Larkfield", 4, 1, 1),
     ("Magnolia Drive", "Elsie Marlowe", "2005 Quietwave", 1, 3, 3),
-    ("Sixteen Doors", "Petra Voss", "1990 Larkfield", 16, 1, 1),
+    ("Sixty Three Doors", "Petra Voss", "1990 Larkfield", 63, 1, 1),
     ("Tin Robot Theme", "D. Faulkner", "1985 Tin Robot", 1, 0, 0),
     ("Velvet Static", "Nils Okafor", "2021 Quietwave", 1, 2, 1),
     ("Last Tram Home", "Mika Solberg", "1990 Northpier", 2, 1, 1),
 ]
+
+
+# How long the songs are, by tune: how, length and loop in ms. What is not here is "known" with a
+# length made up from its number. "wait" comes out when the test or somebody asks for /__lengths
+LENGTHS = {5: [("about", 203000, 198000)], 4: [("none", 0, 0)], 10: [("wait", 0, 0)], 14: [("known", 41000, 0)]}
+
+
+def make_lengths(tune):
+    made = [("known", 1000 * (95 + 37 * (tune["id"] * 5 + n) % 320), 1000 * (60 + 11 * n)) for n in range(tune["songs"])]
+    made[:1] = LENGTHS.get(tune["id"], made[:1])
+    if len(made) == 63:
+        made[-2:] = [("crash", 0, 0), ("late", 0, 0)]  # only for /api/lengths?id=, as in songs_json() in main/lengths.cpp
+    return made
 
 
 def make_tune(i, row):
@@ -212,7 +226,7 @@ def make_tune(i, row):
 # Keyboards that can be plugged in: name, vendor, product. The first two share their numbers.
 KEYBOARDS = [None, ("Mini Keys 25", 0x1234, 0x0001), ("Mini Keys 49", 0x1234, 0x0001), ("Pocket Pads 16", 0x4321, 0x0042)]
 RANGES = dict(volume=(0, 255), chip=(0, 2), curve=(0, 19), digiboost=(0, 1), mute=(0, 7), songlength=(5, 3600),
-              autonext=(0, 1), shuffle=(0, 1), repeat=(0, 2), midichannel=(0, 16), transpose=(-36, 36))
+              autonext=(0, 1), shuffle=(0, 1), repeat=(0, 2), midichannel=(0, 16), transpose=(-36, 36), light=(0, 100), band=(0, 1))
 SETUP_ERROR = "That setup does not work"
 
 
@@ -225,13 +239,19 @@ class Board:
         self.tunes = [] if args.empty else [make_tune(i, t) for i, t in enumerate(TUNES)]
         self.next_id = 100
         self.library_serial = 1
+        self.lengths_serial = len(self.tunes)
+        self.lengths = {t["id"]: dict(found=make_lengths(t), typed={}, serial=i + 1) for i, t in enumerate(self.tunes)}
+        if not args.empty:
+            self.lengths[9]["typed"][1] = 150
+        self.song_end = None
+        self.scanned_last = []
         self.presets = list(PRESETS) + [
             dict(id=1000, name="Harbour Keys", group="Your sounds", saved=True,
                  values=dict(PRESETS[2]["values"], name="Harbour Keys"))]
         self.next_preset = 1001
         self.presets_serial = 1
         self.settings = dict(volume=180, chip=0, curve=0, digiboost=0, mute=0, songlength=180,
-                             autonext=1, shuffle=0, repeat=1, midichannel=0, transpose=0)
+                             autonext=1, shuffle=0, repeat=1, midichannel=0, transpose=0, light=25, band=0)
         self.setup = dict(mode=args.setup, voices=3, split=[48, 72], channels=[1, 2, 3],
                           transpose=[0, 0, 0], on=[1, 1, 1])
         start = {"single": [9, 0, 0], "split": [16, 0, 21], "channels": [2, 9, 21]}[args.setup]
@@ -266,7 +286,7 @@ class Board:
                 self.midi.add(self.midi.make(m), True)
         self.wifi = dict(hotspot=False, hotspotName="QuantumSID-4C7A", joined=True, joining=False,
                          network="Example network", address="192.168.1.50", host="quantumsid",
-                         signal=-52, problem="", scanning=False)
+                         signal=-52, problem="", scanning=False, resting=False)
         if args.first_start or args.wifi_away:
             self.wifi.update(hotspot=True, joined=False, address="", signal=0)
         if args.first_start:
@@ -275,6 +295,9 @@ class Board:
                          dict(name="Upstairs <b>guest</b>", signal=-67, secure=False),
                          dict(name="Neighbour 2.4", signal=-81, secure=True)]
         self.scanned = not args.first_start
+        self.band = dict(state="off", network="", id="", name="", place=0, removed=False,
+                         plays=dict(keyboard=False, page=False, band=False), found=[])
+        self.home = dict(self.wifi)
         self.notes = {}
         if self.tunes:
             self.play(5, 3)
@@ -310,6 +333,69 @@ class Board:
             if self.state == "loading" and self.loads == number:
                 self.state, self.started = "playing", time.time()
                 self.tell(self.state_json())
+
+    # The length of tunes
+
+    def length_of(self, tune_id, song):
+        """How, length and loop, as Record::of() in main/length.cpp has it."""
+        own = self.lengths.get(tune_id)
+        if not own or not 1 <= song <= len(own["found"]):
+            return ("none", 0, 0)
+        how, ms, loop = own["found"][song - 1]
+        typed = own["typed"].get(song, 0) * 1000
+        return ("typed", typed, loop if ms else typed) if typed else ("none" if how in ("late", "crash") else how, ms, loop)
+
+    def lengths_changed(self, tune_id):
+        self.lengths_serial += 1
+        self.lengths[tune_id]["serial"] = self.lengths_serial
+
+    def lengths_json(self, query):
+        """None if there is no such tune."""
+        first = {t["id"]: t["first"] for t in self.tunes}
+        if "id" in query:
+            number = int(query["id"][0])
+            if number not in first:
+                return None
+            own = self.lengths[number]
+            songs = [self.length_of(number, n + 1)[:2] + own["found"][n][:2] for n in range(len(own["found"]))]
+            return dict(id=number, first=first[number], songs=songs)
+        since = int(query.get("since", ["0"])[0])
+        news = [i for i in first if self.lengths[i]["serial"] > since]
+        return dict(serial=self.lengths_serial, tunes=[[i, self.length_of(i, first[i])[1], self.length_of(i, first[i])[0]] for i in news])
+
+    def scan(self):
+        """What was waiting is worked out."""
+        for number, own in self.lengths.items():
+            for n, (how, _, _) in enumerate(own["found"]):
+                if how == "wait":
+                    own["found"][n] = ("known", 83000 + 1000 * n, 80000)
+                    self.scanned_last.insert(0, dict(id=number, song=n + 1, end="loops", ms=83000, loopMs=80000, workMs=4200, ranMs=166000))
+                    self.lengths_changed(number)
+
+    def type_length(self, body):
+        number, song, seconds = body["id"], body["song"], body["seconds"]
+        if number not in self.lengths:
+            return "That tune is no longer in the library"
+        if not 1 <= song <= len(self.lengths[number]["found"]) or not 0 <= seconds <= 3600:
+            return "Enter a time from 0:01 to 60:00"
+        self.lengths[number]["typed"][song] = seconds
+        if not seconds and self.lengths[number]["found"][song - 1][0] in ("late", "crash"):
+            self.lengths[number]["found"][song - 1] = ("wait", 0, 0)
+        self.lengths_changed(number)
+        return None
+
+    def song_over(self):
+        """The same as SongEnd in main/length.cpp."""
+        how, length, loop = self.length_of(self.tune["id"], self.song) if self.tune else ("none", 0, 0)
+        ms = self.ms()
+        if self.state != "playing" or self.demo or not self.settings["autonext"] or not length:
+            self.song_end = None
+            return self.state == "playing" and not self.demo and bool(self.settings["autonext"]) and ms >= self.settings["songlength"] * 1000
+        now = (self.tune["id"], self.song, self.started, how, length, loop)
+        if not self.song_end or self.song_end[0] != now:
+            end = length if ms <= length else length + -(-(ms - length) // loop) * loop if loop else ms
+            self.song_end = (now, end)
+        return ms >= max(self.song_end[1], 1000)
 
     def step(self, by):
         if not self.tunes:
@@ -469,13 +555,14 @@ class Board:
         t = self.tune or {}
         module = not args.no_module
         size = sum(x["size"] for x in self.tunes)
+        how, length, _ = self.length_of(t.get("id", 0), self.song)
         return dict(
             type="state",
             player=dict(state=self.state, id=t.get("id", 0), demo=self.demo, song=self.song,
                         songs=1 if self.demo else t.get("songs", 0),
                         title="Built-in demo" if self.demo else t.get("title", ""),
                         author=t.get("author", ""), year=t.get("year", ""), name=t.get("name", ""),
-                        ms=self.ms(), notice=self.notice, clock=0 if self.demo else t.get("clock", 0),
+                        ms=self.ms(), length=length, lengthIs=how, notice=self.notice, clock=0 if self.demo else t.get("clock", 0),
                         chip=self.settings["chip"] or (2 if t.get("chip") == 2 else 1)),
             settings=self.settings,
             module=dict(dict(connected=module, matches=module, soundOff=args.sound_off, version="0.1.0", protocol=1, sids=1,
@@ -486,7 +573,9 @@ class Board:
                      name=self.keyboard[0] if self.keyboard else "", errors=0, recoveries=0),
             midi=self.midi.state_json(),
             wifi=self.wifi,
+            band=self.band,
             library=dict(ok=True, ready=True, count=len(self.tunes), serial=self.library_serial,
+                         lengths=self.lengths_serial,
                          total=12451840, used=262144 + size),
             sound=dict(presets=self.presets_serial, demo=self.sound_demo),
             system=dict(version="0.1.0", uptime=4211, heap=182000, heapLow=151000))
@@ -503,7 +592,12 @@ class Board:
                    hotspotDevices=1 if self.wifi["hotspot"] else -1)
         module.update(self.trouble.get("figures", {}) if known else {})
         own.update(self.trouble.get("board", {}))
-        return dict(module=module, board=own)
+        jobs = [(number, n + 1) for number, one in self.lengths.items() for n, f in enumerate(one["found"]) if f[0] == "wait"]
+        number, song = jobs[0] if jobs else (0, 0)
+        scan = dict(waiting=len({j[0] for j in jobs}), paused=False, off=False, crashes=0, crashedId=0, crashedSong=0, stackFree=3100, id=number, song=song, workMs=2600 if jobs else 0,
+                    done=len(self.scanned_last), last=self.scanned_last[:16])
+        scan.update(self.trouble.get("lengths", {}))
+        return dict(module=module, board=own, lengths=scan)
 
     def sound_json(self):
         refused = "The module refused this sound: Value out of range" if self.refuse else ""
@@ -590,9 +684,11 @@ class Board:
                     self.tell_binary([3, 0, 0x80, riff[(tick // 12 - 1) % len(riff)], 0,
                                       0, 0x90, n, random.randint(60, 118)])
                 if tick % 25 == 0:
-                    length = self.settings["songlength"] * 1000
-                    if self.state == "playing" and self.settings["autonext"] and self.ms() > length:
-                        self.step(1)
+                    if self.song_over():
+                        if self.settings["repeat"] == 2:
+                            self.play(self.tune["id"], self.song)
+                        else:
+                            self.step(1)
                     self.tell(self.state_json())
 
 
@@ -721,9 +817,13 @@ class Handler(BaseHTTPRequestHandler):
             answer = lists[url.path]() if url.path in lists else None
         if answer is not None:
             return self.reply(200, answer)
+        if url.path == "/api/lengths":
+            with board.lock:
+                answer = board.lengths_json(parse_qs(url.query))
+            return self.reply(200, answer) if answer else self.reply(404, dict(error="That tune is no longer in the library"))
         if url.path == "/ws":
             return self.reply(403, {}) if args.no_live else self.websocket()
-        if url.path in ("/__midi", "/__plug", "/__refuse", "/__full", "/__stats"):
+        if url.path in ("/__midi", "/__plug", "/__refuse", "/__full", "/__stats", "/__lengths"):
             return self.reply(200, self.work(url.path, url.query))
         if url.path == "/__done":  # the page test is over
             tested.set()
@@ -822,6 +922,8 @@ class Handler(BaseHTTPRequestHandler):
                 board.trouble = json.loads(unquote(query) or "{}")
                 board.tell(board.state_json())
                 return dict(asked=board.stats_asked)
+            elif path == "/__lengths":
+                board.scan()
             elif path == "/__refuse":
                 board.refuse = query == "1"
             elif path == "/__full":
@@ -896,12 +998,45 @@ class Handler(BaseHTTPRequestHandler):
                 board.tell(board.sound_json())
             elif url.path == "/api/wifi":
                 self.wifi(body)
+            elif url.path == "/api/band":
+                problem = self.band(body)
             elif url.path == "/api/tunes/edit":
-                self.edit_tunes(body)
+                problem = self.edit_tunes(body)
             else:
                 return self.reply(404, dict(error="No such page"))
             board.tell(board.state_json())
         return self.reply(400, dict(error=problem)) if problem else self.reply(200, {})
+
+    def band(self, body):
+        """The main board is heard after a moment, and lets this one in a little later."""
+        if body["do"] == "look":
+            board.wifi["scanning"] = True
+        elif body["do"] == "forget":
+            board.band.update(state="off", network="", id="", name="", place=0)
+            board.wifi.update(board.home, resting=False)
+        elif body["do"] == "choose" and re.fullmatch("QuantumBand-[0-9A-F]{4}", str(body.get("name"))) and re.fullmatch("[0-9A-F]{12}", str(body.get("id"))):
+            board.band.update(state="looking", network=body["name"], id=body["id"], place=0)
+            board.wifi.update(hotspot=True, joined=False, address="", signal=0, resting=True)
+        else:
+            return "That request makes no sense"
+
+        def later(step):
+            with board.lock:
+                if body["do"] == "look":
+                    board.wifi["scanning"] = False
+                    board.band["found"] = [dict(name="QuantumBand-12AB", id="0200000012AB", signal=-48),
+                                           dict(name="QuantumBand-12AB", id="0200000099AB", signal=-60),
+                                           dict(name="QuantumBand-90EF", id="0200000090EF", signal=-80)]
+                elif board.band["state"] != "off" and step == 1:
+                    board.band.update(state="waiting", name="Rehearsal room")
+                elif board.band["state"] != "off":
+                    board.band.update(state="in", place=1, plays=dict(keyboard=False, page=False, band=True))
+                    board.wifi.update(hotspot=False, address="192.168.4.3")
+                board.tell(board.state_json())
+
+        for step in (1, 2) if body["do"] == "choose" else (1,) if body["do"] == "look" else ():
+            threading.Timer(0.6 * step, later, [step]).start()
+        return None
 
     def wifi(self, body):
         """Both take a moment. With the password "wrong password" joining fails."""
@@ -933,7 +1068,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def edit_tunes(self, body):
         what = body["do"]
+        if what == "length":
+            return board.type_length(body)
         if what == "delete":
+            for number in body["ids"]:
+                board.lengths.pop(number, None)
             board.tunes = [t for t in board.tunes if t["id"] not in body["ids"]]
         elif what == "rename":
             for t in board.tunes:
@@ -943,7 +1082,9 @@ class Handler(BaseHTTPRequestHandler):
             board.tunes.sort(key=lambda t: body["ids"].index(t["id"]))
         elif what == "erase":
             board.tunes = []
+            board.lengths = {}
         board.library_serial += 1
+        return None
 
     def add_tune(self, name, data):
         if len(data) < 124 or data[:4] not in (b"PSID", b"RSID"):
@@ -958,6 +1099,8 @@ class Handler(BaseHTTPRequestHandler):
         board.tunes.append(dict(id=board.next_id, name=name, title=words(22), author=words(54),
                                 year=words(86), songs=songs, first=first, size=len(data),
                                 chip=flags >> 4 & 3, clock=flags >> 2 & 3, sids=1, rsid=data[:1] == b"R"))
+        board.lengths[board.next_id] = dict(found=[("wait", 0, 0)] * songs, typed={}, serial=0)
+        board.lengths_changed(board.next_id)
         board.next_id += 1
         board.library_serial += 1
         board.tell(board.state_json())

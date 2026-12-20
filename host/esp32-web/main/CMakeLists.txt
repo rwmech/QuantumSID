@@ -7,39 +7,80 @@
 
 get_filename_component(common "${CMAKE_CURRENT_LIST_DIR}/../../../common" ABSOLUTE)
 
-idf_component_register(
-    SRCS
+# The part of the engine that runs a tune without sound, for lengths.cpp. reSID stays out.
+get_filename_component(engine "${CMAKE_CURRENT_LIST_DIR}/../../../engine" ABSOLUTE)
+set(silent_engine
+    "${engine}/c64.cpp"
+    "${engine}/player.cpp"
+    "${engine}/psid.cpp"
+    "${engine}/silent_sid.cpp"
+    "${engine}/tune_length.cpp"
+)
+
+set(shared
+    "band_radio.cpp"
+    "mapping.cpp"
+    "name_service.cpp"
+    "portal.cpp"
+    "settings.cpp"
+    "stats.cpp"
+    "status_light.cpp"
+    "text.cpp"
+    "usb_midi.cpp"
+    "util.cpp"
+    "web.cpp"
+    "wifi.cpp"
+    "${common}/band_protocol.cpp"
+    "${common}/qsid_crc.cpp"
+    "${common}/qsid_instrument.cpp"
+)
+
+# One of two firmwares, see platformio.ini. The requirements are the same for both, because
+# ESP-IDF reads them at a time when it does not know this variable yet.
+if(QSID_MAIN_BOARD)
+    set(main_board "${CMAKE_CURRENT_LIST_DIR}/../main_board")
+    set(silent_engine)
+    set(own
+        "${main_board}/band_json.cpp"
+        "${main_board}/conductor.cpp"
+        "${main_board}/knobs.cpp"
+        "${main_board}/main.cpp"
+        "${main_board}/stage.cpp"
+        "${main_board}/generated/web_files.cpp"
+    )
+else()
+    set(main_board)
+    set(own
+        "band_unit.cpp"
         "demo.cpp"
+        "length.cpp"
+        "lengths.cpp"
         "library.cpp"
         "link.cpp"
         "main.cpp"
-        "mapping.cpp"
         "midi.cpp"
-        "name_service.cpp"
         "player.cpp"
-        "portal.cpp"
         "profile.cpp"
         "profiles.cpp"
-        "settings.cpp"
         "sound.cpp"
-        "stats.cpp"
         "storage.cpp"
-        "text.cpp"
-        "usb_midi.cpp"
-        "util.cpp"
-        "web.cpp"
-        "wifi.cpp"
+        "unit.cpp"
         "generated/web_files.cpp"
-        "${common}/qsid_crc.cpp"
         "${common}/qsid_frame.cpp"
-        "${common}/qsid_instrument.cpp"
         "${common}/qsid_presets.cpp"
         "${common}/qsid_protocol.cpp"
-    INCLUDE_DIRS "." "${common}"
+        ${silent_engine}
+    )
+endif()
+
+idf_component_register(
+    SRCS ${shared} ${own}
+    INCLUDE_DIRS "." "${common}" "${engine}" ${main_board}  # in this order, engine/ has a player.h too
     REQUIRES
         app_update
         esp_app_format
         esp_driver_gpio
+        esp_driver_rmt
         esp_driver_tsens
         esp_driver_uart
         esp_event
@@ -56,3 +97,10 @@ idf_component_register(
 )
 
 target_compile_options(${COMPONENT_LIB} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17> -Wall -Wextra)
+target_compile_definitions(${COMPONENT_LIB} PRIVATE QSID_NO_RESID)
+if(QSID_MAIN_BOARD)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE QSID_MAIN_BOARD)
+else()
+    # The rest of this firmware is built to be small to debug. Here the time is what counts.
+    set_source_files_properties(${silent_engine} PROPERTIES COMPILE_OPTIONS "-O2")
+endif()
