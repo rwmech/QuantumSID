@@ -46,6 +46,7 @@
 
 // The main board of the band has the same server with other things to ask for, see main_board/
 #ifdef QSID_MAIN_BOARD
+#include "errand.h"
 #include "stage.h"
 #else
 #include "lengths.h"
@@ -1000,13 +1001,16 @@ const char *change_wifi(const cJSON *body)
 {
     const std::string what = text(body, "do");
 #ifdef QSID_MAIN_BOARD
-    if ((what == "scan" || what == "join") && stage::playing()) {
-        return "A unit is playing, and this would take the radio away from it for a few seconds. Stop it first";
+    if ((what == "scan" || what == "join" || what == "again") && stage::playing()) {
+        return "An instrument is playing, and this would take the radio away from it for a few seconds. Stop it first";
     }
 #endif
     if (what == "scan") {
         wifi::scan();
         return nullptr;
+    }
+    if (what == "again") {
+        return wifi::again() ? nullptr : kNonsense;
     }
     if (what == "forget") {
         wifi::forget();
@@ -1045,7 +1049,7 @@ const char *check_image(const uint8_t *data, size_t len)
     // The name of the project in CMakeLists.txt
 #ifdef QSID_MAIN_BOARD
     if (strncmp(desc.project_name, "quantumsid-web", sizeof desc.project_name) == 0) {
-        return "This is firmware for the SID unit. This board is the main board";
+        return "This is firmware for the SID. This board is the main board";
     }
 #else
     if (strncmp(desc.project_name, "quantumsid-main", sizeof desc.project_name) == 0) {
@@ -1144,6 +1148,8 @@ const Route kRoutes[] = {
     {"/api/wifi", HTTP_POST, nullptr, change_wifi},
 #ifdef QSID_MAIN_BOARD
     {"/api/unit", HTTP_GET, get_unit, nullptr},
+    {"/api/unit/tunes", HTTP_GET, get_tunes, nullptr},
+    {"/api/unit/lengths", HTTP_GET, get_lengths, nullptr},
     {"/api/band", HTTP_POST, nullptr, change_band},
     {"/api/clock", HTTP_POST, nullptr, change_clock},
 #else

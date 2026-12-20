@@ -84,6 +84,7 @@ Not tried with real phones yet. If a step goes differently on yours, that is wor
 ### What an open network means
 
 - While the board's own network is on, anyone in range can join it, use the page and install firmware. Such firmware could read the Wi-Fi password saved on the board.
+- On Solo anyone in radio range can also take this board into a band with a made-up main board, and it then leaves your Wi-Fi until you set it back to Solo. Nothing is lost by that.
 - It is on at the first start, and again each time your Wi-Fi cannot be reached, for example while the router restarts.
 - The password of your Wi-Fi goes through the air unencrypted when you type it on that network. Somebody nearby who records it at that moment has it.
 
@@ -96,7 +97,7 @@ A main board can play this one by radio, beside whoever plays it here. It runs b
 - While this instrument is on your home Wi-Fi its radio has to stay on the channel of that network. A main board on the same Wi-Fi finds it. One that is somewhere else does not, unless it happens to be on the same channel. Then set it to In a band here and choose the main board, or use Forget this network.
 - On its own network it looks around: with no CALL from a main board for 10 s, nobody on its network and nothing playing, it scans for main boards on the other channels, every 30 s for 5 minutes and then every 2 minutes. If there is one it moves its own network to that channel for 10 s to listen. A scan takes 2 to 3 s by calculation. A key ends it, and does not wait for it: keys go from USB to the module without the radio. Slowest key on the Stats tab shows that on the board.
 - A main board can add it only for now or always. Always: it comes back by itself after each start. For now: it is free again as soon as either of the two starts again. Out of reach for a while is not the end in either case.
-- As long as it is in a band, no other main board can take it, also while its own is away. After a start it looks for its own for 15 s, and from then on any main board can add it until its own is back.
+- As long as it is in a band, no other main board can take it, also while its own is away. After a start it looks for its own for 15 s, and from then on any main board can add it until its own is back. The same goes when its own main board is there and has not let it in for 15 s, for example because that one has forgotten it.
 - Taken out of the band, it goes to Solo and its own network, or to your Wi-Fi, and is free at once.
 - The other way in, from here: set it to In a band, press Look for main boards and choose yours. Its network is named `QuantumBand-` and four characters, and the list shows its address too. This board then goes by that address, so another network with the same name does not get it. If the address of your main board has changed, for example with a new board, choose it in the list again. Then let this board in on the page of the main board.
 - This board then is on the network of the main board, and its own network goes off. Its page is the same, at the address that the page of the main board links to.

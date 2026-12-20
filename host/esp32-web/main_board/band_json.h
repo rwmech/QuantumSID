@@ -45,6 +45,11 @@ struct Book {
     bool gone(knobs::Knobs &k, int page);
 };
 
+// Whether a unit with that address has joined the hotspot of this board. Nothing else is asked for
+// anything, whatever a message by radio says
+bool on_hotspot(uint32_t ip, uint32_t hotspot, uint32_t mask);
+// Where to ask the unit at that place. 0 if it is another one by now, away, or not on that network
+uint32_t address_of(const Conductor &c, int place, const char *id, uint32_t hotspot, uint32_t mask);
 // hotspot and mask: the network of this board. The address of a unit on any other is not shown
 void band(Json &j, const char *key, const Conductor::View &v, uint32_t hotspot, uint32_t mask);
 void clock(Json &j, const char *key, const Conductor::View &v);

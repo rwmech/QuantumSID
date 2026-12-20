@@ -71,9 +71,10 @@ struct {
     int64_t heard, called;
     uint32_t gaps, longest_ms, restarts;
 } g_shown = {};
-std::atomic<bool> g_save{false};
+std::atomic<bool> g_save{false};  // g_life has changed
 std::atomic<int> g_set_band{-1};  // what that setting is to be, for tick()
 
+BandKeep g_keep;  // only tick() uses it
 FreeUnit g_free;  // on Solo, where only tick() uses it
 
 BandUnit::Home load()
@@ -89,8 +90,9 @@ BandUnit::Home load()
     return found ? h : BandUnit::Home{};
 }
 
-void save()
+void store()
 {
+    settings::save_if_quiet(true);
     BandUnit::Home h;
     {
         Guard g(g_lock);
@@ -284,7 +286,9 @@ void show(uint32_t choice)
                 g_life.update(g_unit.home());
                 news = true;
             }
-            g_save = g_save || kept;
+            if (kept) {
+                g_save = true;
+            }
         }
     }
     if (news) {
@@ -449,8 +453,8 @@ wifi::Band network()
 {
     g_life = BandLife(load());
     if (!g_life.begin()) {  // it was there only until the power went off
-        g_save = true;
         settings::set(Set::Band, 0);
+        store();  // now, or it would be back after the power goes off again
     }
     g_wanted = settings::get(Set::Band) && g_life.home().set();
     return plan();
@@ -469,16 +473,19 @@ void start()
 
 void tick()
 {
+    band::TuneState tune = {};
+    player::describe(tune);
+    const bool quiet = midi::resting() && tune.phase == band::TUNE_NONE && sound::playing_demo() < 0;
+    const bool save = g_save.exchange(false);  // first, as the other task sets it last
     if (const int to = g_set_band.exchange(-1); to >= 0) {
         settings::set(Set::Band, to);
         app::changed();
     }
-    if (g_save.exchange(false)) {
-        save();
+    if (save) {
+        g_keep.want(esp_timer_get_time());
     }
-    band::TuneState tune = {};
-    if (g_wanted) {  // only written in here
-        player::describe(tune);
+    if (g_keep.due(esp_timer_get_time(), quiet)) {
+        store();
     }
     const uint32_t ip = wifi::band_address();
     wifi::Band net;

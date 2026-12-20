@@ -1,6 +1,8 @@
-# QuantumSID test module wiring
+# Wiring of the SID
 
 Copyright (C) 2026 Robert Mech. Licensed CERN-OHL-S-2.0, see `../LICENSE`.
+
+The first instrument of the band, and the one that works today. It began as the test module, and the picture still has that name.
 
 ![Wiring diagram](wiring.png)
 
@@ -47,6 +49,7 @@ The keyboard plugs into the ESP32 port marked USB, through a USB-C to USB-A OTG 
 - Or use an OTG Y-cable with its own 5V input. This follows from the schematic and has not been tested.
 - If your board has no such pads, stop and check its schematic first.
 - Either way, measure about 5V on the keyboard side before plugging it in.
+- The main board of the band takes its keyboard in the same way, so all of this goes for it too.
 - Plug the keyboard in directly. Keyboards with a built-in hub, or a hub in between, are not supported yet.
 
 ## Why UART

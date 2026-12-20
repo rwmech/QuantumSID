@@ -633,6 +633,16 @@ TEST(band_unit_says_hello_to_a_main_board_that_does_not_know_it)
     const int then = s->main.hellos, lefts = s->unit.lefts;
     s->main.allows = true;
     s->run(3000);
+    // Nor does it listen
+    s->main.welcome();
+    s->run(50);
+    band::Midi m = {};
+    m.count = 1;
+    m.event[0] = {{0x90, 60, 100}, 0};
+    m.keys[60 >> 3] = 1 << (60 & 7);
+    s->main.say(band::MSG_MIDI, m);
+    s->run(50);
+    CHECK_EQ(s->unit.held(), 0);
     CHECK(s->main.hellos == then && s->state() == BandUnit::State::Off && s->unit.lefts == lefts);
     s->start();
     s->run(1500);

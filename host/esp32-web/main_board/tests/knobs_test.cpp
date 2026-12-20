@@ -32,12 +32,12 @@ struct World : knobs::Out {
     int sets = 0;
     int bpm = 120;
     void press(const Knob &k) override { pressed.push_back(k.target); }
-    bool about(int, uint16_t, Setting &s) override
+    bool about(const uint8_t *, uint16_t, Setting &s) override
     {
         s = setting;
         return known;
     }
-    void set(int, uint16_t, uint16_t value) override
+    void set(const uint8_t *, uint16_t, uint16_t value) override
     {
         setting.value = value;
         sets++;
@@ -46,14 +46,14 @@ struct World : knobs::Out {
     void set_tempo(int tempo) override { bpm = tempo; }
 };
 
-Knob make(Source s, int number, Target t, int place = 0, int setting = 0)
+Knob make(Source s, int number, Target t, int unit = 0, int setting = 0)
 {
     Knob k = {};
     k.source = s;
     k.number = static_cast<uint8_t>(number);
     k.channel = 1;
     k.target = t;
-    k.place = static_cast<uint8_t>(place);
+    k.unit[5] = static_cast<uint8_t>(unit);
     k.setting = static_cast<uint16_t>(setting);
     knobs::set_defaults(k);
     return k;
@@ -88,6 +88,50 @@ TEST(a_pad_that_was_held_is_let_go_with_the_keyboard)
         k.released(w);
         CHECK_EQ(w.setting.value, 1 - rest);  // that one was meant to stay
     }
+}
+
+// Its knob is removed, becomes another kind or goes to another control while it is held
+TEST(a_pad_that_loses_its_knob_lets_go)
+{
+    for (int way = 0; way < 4; way++) {
+        Knobs k;
+        World w;
+        w.setting = {band::SETTING_SWITCH, 1, 0};
+        Knob hold = make(Source::Key, 36, Target::Setting, 1, 2);
+        hold.mode = Mode::Hold;
+        k.add(make(Source::Key, 36, Target::Run), false);
+        k.add(hold, false);
+        k.feed(0x90, 36, 100, w);
+        CHECK_EQ(w.setting.value, 1);
+        if (way == 0) {
+            CHECK(k.remove(1, w));
+        } else if (way == 1) {
+            k.only(0, w);
+        } else if (way == 2) {
+            hold.mode = Mode::Toggle;
+            CHECK(k.replace(1, hold, w) == Added::Ok);
+        } else {
+            k.learn(make(Source::Controller, 0, Target::Setting, 1, 2));
+            k.feed(0xb0, 20, 127, w);
+            k.feed(0xb0, 20, 0, w);
+        }
+        CHECK_EQ(w.setting.value, 0);
+        const int sets = w.sets;
+        k.feed(0x80, 36, 0, w);
+        CHECK_EQ(w.sets, sets);
+    }
+    // Another end while it is held is no reason
+    Knobs k;
+    World w;
+    Knob hold = make(Source::Key, 36, Target::Setting, 1, 16);
+    hold.mode = Mode::Hold;
+    k.add(hold, false);
+    k.feed(0x90, 36, 100, w);
+    hold.low = knobs::kFull / 4;
+    CHECK(k.replace(0, hold, w) == Added::Ok);
+    CHECK_EQ(w.setting.value, 100);
+    k.feed(0x80, 36, 0, w);
+    CHECK_EQ(w.setting.value, 25);
 }
 
 TEST(what_is_not_in_the_list_passes)
@@ -175,7 +219,7 @@ TEST(a_pad_switches_back_and_forth)
     Knob hold = k.at(0);
     hold.mode = Mode::Hold;
     k.feed(0x80, 36, 0, w);
-    CHECK(k.replace(0, hold) == Added::Ok);
+    CHECK(k.replace(0, hold, w) == Added::Ok);
     k.feed(0x90, 36, 100, w);
     CHECK_EQ(w.setting.value, 1);
     k.feed(0x80, 36, 0, w);
@@ -265,30 +309,32 @@ TEST(learning_takes_the_next_thing)
 TEST(one_knob_can_move_several_things)
 {
     Knobs k;
+    World w;
     for (int i = 0; i < knobs::kMaxPerSource; i++) {
         CHECK(k.add(make(Source::Controller, 20, Target::Setting, 1, 16 + i), true) == Added::Ok);
     }
     CHECK(k.add(make(Source::Controller, 20, Target::Setting, 1, 99), true) == Added::TooMany);
-    k.only(3);
+    k.only(3, w);
     CHECK_EQ(k.count(), 1);
     CHECK_EQ(k.at(0).setting, 19);
-    CHECK(!k.remove(1));
-    CHECK(!k.remove(-1));
-    k.only(5);
-    CHECK(k.remove(0));
+    CHECK(!k.remove(1, w));
+    CHECK(!k.remove(-1, w));
+    k.only(5, w);
+    CHECK(k.remove(0, w));
     CHECK_EQ(k.count(), 0);
 }
 
 TEST(there_is_room_for_64)
 {
     Knobs k;
+    World w;
     for (int i = 0; i < knobs::kMaxKnobs; i++) {
         CHECK(k.add(make(Source::Controller, i, Target::Setting, 1, 16 + i), true) == Added::Ok);
     }
     CHECK(k.add(make(Source::Controller, 100, Target::Tempo), true) == Added::Full);
     CHECK(k.add(make(Source::Controller, 100, Target::Setting, 1, 16), true) == Added::Ok);  // takes its place
     CHECK_EQ(k.count(), knobs::kMaxKnobs);
-    CHECK(k.replace(0, k.at(1)) == Added::Useless);  // twice the same
+    CHECK(k.replace(0, k.at(1), w) == Added::Useless);  // twice the same
 }
 
 TEST(stored_nonsense_is_put_right_or_left_out)
@@ -310,7 +356,7 @@ TEST(stored_nonsense_is_put_right_or_left_out)
         kept += k.count();
         for (int i = 0; i < k.count(); i++) {
             const Knob &one = k.at(i);
-            CHECK(one.target < Target::Count && one.place <= 8 && one.number < 128);
+            CHECK(one.target < Target::Count && one.number < 128);
             CHECK(one.target != Target::Tempo || (one.low >= knobs::kSlowest && one.high <= knobs::kFastest));
             CHECK(one.low >= 0 && one.low <= one.high);
             CHECK(memchr(one.name, 0, sizeof one.name) != nullptr);
@@ -320,8 +366,8 @@ TEST(stored_nonsense_is_put_right_or_left_out)
     CHECK(kept > 100);
     Knob none = make(Source::Controller, 1, Target::Unit, 0);
     CHECK(!knobs::clean(none));
-    none.place = 9;
-    CHECK(!knobs::clean(none));
+    none.unit[0] = 1;
+    CHECK(knobs::clean(none));
     none = make(Source::Bend, 0, Target::Tempo);
     CHECK(!knobs::clean(none));
 }

@@ -43,6 +43,7 @@ if(QSID_MAIN_BOARD)
     set(own
         "${main_board}/band_json.cpp"
         "${main_board}/conductor.cpp"
+        "${main_board}/errand.cpp"
         "${main_board}/knobs.cpp"
         "${main_board}/main.cpp"
         "${main_board}/stage.cpp"

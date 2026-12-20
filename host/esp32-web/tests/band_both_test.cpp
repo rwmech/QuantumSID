@@ -29,12 +29,13 @@ struct Both : Conductor::Radio {
     std::unique_ptr<Conductor::Rows> rows = std::make_unique<Conductor::Rows>();
     std::unique_ptr<Conductor> main;
     uint32_t run_number = 1;
+    uint32_t calls = 0;  // a unit that does not know CALL yet counts each as bad, and that is all
 
     Both() { new_main(); }
     void new_main()
     {
         main = std::make_unique<Conductor>(*this, *rows);
-        main->begin(0x1234567, run_number++, "The band", "QuantumBand-12AB", 6);
+        main->begin(0x1234567, run_number++, kMain, "The band", "QuantumBand-12AB", 6);
     }
     bool send(const uint8_t to[6], const uint8_t *frame, size_t len) override
     {
@@ -42,7 +43,11 @@ struct Both : Conductor::Radio {
         air.put(true, false, frame, len);
         return true;
     }
-    void send_all(const uint8_t *frame, size_t len) override { air.put(true, true, frame, len); }
+    void send_all(const uint8_t *frame, size_t len) override
+    {
+        calls += frame[3] == band::MSG_CALL;
+        air.put(true, true, frame, len);
+    }
 
     void run(int ms)
     {
@@ -151,7 +156,7 @@ TEST(both_play_together)
     b->run(50);
     CHECK(b->unit.orders.size() == 1 && b->unit.orders[0].action == band::TUNE_PAUSE);
     CHECK_EQ(b->main->bad_frames(), 0);
-    CHECK_EQ(b->unit.me.figures().bad, 0);
+    CHECK(b->unit.me.figures().bad <= b->calls);
 }
 
 TEST(both_know_a_list_as_long_as_the_real_one)
@@ -196,11 +201,12 @@ TEST(both_survive_a_restart_of_the_other)
     const auto b = std::make_unique<Both>();
     b->gather();
     Conductor::Kept kept;
-    b->main->keep(kept);
+    Conductor::More more;
+    b->main->keep(kept, more);
     b->key(60, true);
     b->run(20);
     b->new_main();  // at once, so that nobody noticed it was away
-    b->main->restore(kept);
+    b->main->restore(kept, more);
     b->run(3000);
     CHECK(b->together() && b->unit.held() == 0);
     const BandUnit::Home home = b->unit.me.home();
@@ -234,5 +240,6 @@ TEST(both_play_over_a_bad_radio)
     b->air.loss = 0;
     b->run(6000);
     CHECK(b->together());
-    CHECK_EQ(b->main->bad_frames() + b->unit.me.figures().bad, 0);
+    CHECK_EQ(b->main->bad_frames(), 0);
+    CHECK(b->unit.me.figures().bad <= 2 * b->calls);  // some came twice
 }

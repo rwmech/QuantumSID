@@ -68,6 +68,7 @@ std::string g_ap_ssid;
 std::string g_ssid, g_password;          // stored network
 std::string g_new_ssid, g_new_password;  // being tried
 std::string g_problem;
+std::string g_called_off;  // a scan that was asked for and did not take place
 std::vector<Network> g_networks;
 std::vector<MainBoard> g_main_boards;
 bool g_hotspot = false;
@@ -77,6 +78,8 @@ bool g_scanning = false;
 bool g_start_join = false;  // set by the web task, acted on in tick()
 bool g_start_scan = false;
 bool g_start_forget = false;
+bool g_start_again = false;
+bool g_asked = false;  // somebody waits for this try of the stored network
 int64_t g_join_deadline = 0;
 HomeSearch g_search;
 int64_t g_hotspot_off_at = 0;
@@ -295,6 +298,7 @@ void joined()
     esp_netif_get_ip_info(g_sta_if, &ip);
     g_problem.clear();
     g_wants_join = true;
+    g_asked = false;
     if (g_trying_new) {
         g_ssid = g_new_ssid;
         g_password = g_new_password;
@@ -315,7 +319,7 @@ void join_failed()
     g_problem = reason_text(g_drop_reason);
     ESP_LOGW(TAG, "could not join: %s (reason %d)", g_problem.c_str(), g_drop_reason.load());
     g_wants_join = false;
-    g_trying_new = false;
+    g_trying_new = g_asked = false;
     g_new_password.clear();
     esp_wifi_disconnect();
     g_hotspot_off_at = 0;
@@ -330,8 +334,8 @@ void forget_network()
     nvs_save("ssid", "");
     nvs_save("password", "");
     g_wants_join = false;
-    g_trying_new = false;
-    g_start_join = false;
+    g_trying_new = g_asked = false;
+    g_start_join = g_start_again = false;
     g_problem.clear();
     g_hotspot_off_at = 0;
     if (g_band.ssid[0]) {
@@ -354,13 +358,22 @@ void home_tick()
         begin_join();
         app::changed();
     }
+    if (g_start_again && !g_scanning) {
+        g_start_again = false;
+        if (!g_wants_join && !g_ssid.empty()) {
+            g_asked = true;
+            g_problem.clear();
+            begin_join();
+        }
+        app::changed();
+    }
     if (g_got_address.exchange(false)) {
         joined();
         app::changed();
     }
     if (g_dropped.exchange(false) && g_wants_join) {
         app::changed();
-        g_join_deadline = try_home_until(now, g_join_deadline, kJoinTimeMs, g_trying_new, units_here());
+        g_join_deadline = try_home_until(now, g_join_deadline, kJoinTimeMs, g_trying_new || g_asked, units_here());
         if (now < g_join_deadline) {
             ESP_LOGW(TAG, "no network, trying again");
             esp_wifi_connect();
@@ -414,7 +427,7 @@ void change_band(const Band &to)
     g_band = to;
     g_look = BandSearch();
     g_listen = 0;
-    g_start_join = g_wants_join = g_trying_new = false;
+    g_start_join = g_wants_join = g_trying_new = g_start_again = g_asked = false;
     g_new_password.clear();
     g_hotspot_off_at = 0;
     if (to.ssid[0]) {
@@ -482,6 +495,9 @@ void look_for_bands()
                      !g_start_scan && (!g_scanning || g_look.scans()) &&
                      (net == BandNet::State::Off || net == BandNet::State::Alone) &&
                      esp_wifi_ap_get_sta_list(&devices) == ESP_OK && devices.num == 0;
+    if (net == BandNet::State::Joined) {
+        g_look.home();  // or the hotspot would come back on the channel it was listening on
+    }
     const BandSearch::Out out = g_look.step(esp_timer_get_time(), may, g_band.called);
     if (out.stop) {
         esp_wifi_scan_stop();
@@ -497,8 +513,10 @@ void look_for_bands()
     }
     if (out.listen != g_listen) {
         g_listen = out.listen;
-        ESP_LOGI(TAG, "listening for a main board on %s %d", g_listen ? "channel" : "the usual channel", g_listen);
-        set_up_hotspot();
+        if (g_hotspot) {  // otherwise it gets this when it starts
+            ESP_LOGI(TAG, "listening for a main board on %s %d", g_listen ? "channel" : "the usual channel", g_listen);
+            set_up_hotspot();
+        }
     }
 }
 
@@ -592,6 +610,7 @@ void tick()
     }
     if (g_start_scan && units_playing()) {  // it waited, and by now somebody plays
         g_start_scan = false;
+        g_called_off = "The board did not look for networks, because an instrument started playing. Look again when nobody plays";
         app::changed();
     }
     if (g_start_scan && !g_scanning && !(g_wants_join && !g_joined) &&
@@ -642,6 +661,7 @@ void scan()
 {
     Guard g(g_lock);
     g_start_scan = true;
+    g_called_off.clear();
 }
 
 bool join(const std::string &ssid, const std::string &password)
@@ -654,7 +674,16 @@ bool join(const std::string &ssid, const std::string &password)
     g_new_ssid = ssid;
     g_new_password = password;
     g_start_join = true;
+    g_called_off.clear();
     return true;
+}
+
+bool again()
+{
+    Guard g(g_lock);
+    g_start_again = !g_ssid.empty() && !g_band.ssid[0];
+    g_called_off.clear();
+    return g_start_again;
 }
 
 void forget()
@@ -701,11 +730,13 @@ void to_json(Json &j, const char *key, bool with_networks)
     Guard g(g_lock);
     j.obj(key);
     j.flag("hotspot", g_hotspot).str("hotspotName", g_ap_ssid);
-    j.flag("joined", is_joined).flag("joining", g_start_join || (g_wants_join && !is_joined));
+    j.flag("joined", is_joined).flag("joining", g_start_join || g_start_again || (g_wants_join && !is_joined));
     j.str("network", g_trying_new || g_start_join ? g_new_ssid : g_ssid);
     j.str("address", ip).str("host", g_band.ssid[0] ? g_own_name : kHostName).num("signal", have_signal ? ap.rssi : 0);
     j.flag("resting", g_band.ssid[0] != 0);  // the home network, because of the band
-    j.str("problem", g_problem).flag("scanning", g_scanning || g_start_scan);
+    // It was away, and home_tick() does not look for it because of the units
+    j.flag("waits", g_hotspot && !g_wants_join && !g_start_again && !g_ssid.empty() && !g_band.ssid[0] && units_here());
+    j.str("problem", g_problem + (g_problem.empty() || g_called_off.empty() ? "" : ". ") + g_called_off).flag("scanning", g_scanning || g_start_scan);
     if (with_networks) {
         j.arr("networks");
         for (const Network &n : g_networks) {

@@ -13,13 +13,13 @@ using Result = Conductor::Result;
 
 namespace {
 
-knobs::Knob knob(uint8_t number, uint8_t place, uint16_t setting, uint8_t flags = 0)
+knobs::Knob knob(uint8_t number, const fake::Unit &unit, uint16_t setting, uint8_t flags = 0)
 {
     knobs::Knob k = {};
     k.source = knobs::Source::Controller;
     k.number = number;
     k.target = knobs::Target::Setting;
-    k.place = place;
+    memcpy(k.unit, unit.id, sizeof k.unit);
     k.setting = setting;
     k.flags = flags;
     k.high = knobs::kFull;
@@ -44,7 +44,8 @@ TEST(a_new_unit_waits_until_somebody_adds_it)
     CHECK(b.view().unit[0].here);
     CHECK_EQ(b.main->chosen(), 1);
     CHECK(b.main->changes() != changes);
-    CHECK(b.main->add(b.units[0]->id, b.now) == Result::NoUnit);
+    const uint8_t nobody[6] = {1, 2, 3, 4, 5, 6};
+    CHECK(b.main->add(nobody, b.now) == Result::NoUnit);
 }
 
 TEST(one_that_is_quiet_is_no_longer_found)
@@ -85,9 +86,10 @@ TEST(units_are_known_again_after_a_restart)
     b.main->choose(3, b.now);
     const int third = b.units[2]->place;
     Conductor::Kept kept;
-    b.main->keep(kept);
+    Conductor::More more;
+    b.main->keep(kept, more);
     b.start(78);
-    b.main->restore(kept);
+    b.main->restore(kept, more);
     CHECK_EQ(b.main->chosen(), 3);
     CHECK(b.view().unit[2].place == 3 && !b.view().unit[2].here);
     b.pass(1500);
@@ -95,7 +97,7 @@ TEST(units_are_known_again_after_a_restart)
     CHECK_EQ(b.units[2]->place, third);
     kept.magic++;
     b.start(79);
-    b.main->restore(kept);
+    b.main->restore(kept, more);
     CHECK_EQ(b.view().unit[0].place, 0);
 }
 
@@ -197,7 +199,7 @@ TEST(strangers_get_few_answers)
     Counting radio;
     auto rows = std::make_unique<Conductor::Rows>();
     auto c = std::make_unique<Conductor>(radio, *rows);
-    c->begin(5, 7, "a", "b", 6);
+    c->begin(5, 7, fake::kMain, "a", "b", 6);
     uint8_t content[band::kMaxContent], frame[band::kMaxFrame];
     for (int second = 1; second <= 10; second++) {
         radio.one = 0;
@@ -219,12 +221,19 @@ TEST(strangers_do_not_hide_a_real_unit)
     fake::Band b(1);
     uint8_t content[band::kMaxContent], frame[band::kMaxFrame];
     band::Hello h = {};
-    for (int i = 0; i <= Conductor::kMostFound; i++) {  // as many as fit, they are there first, and one speaks again
-        h.id[4] = static_cast<uint8_t>(1 + i % Conductor::kMostFound);
-        const size_t n = band::encode(h, content);
-        const size_t size = band::encode_frame(band::MSG_HELLO, 0, 9, content, n, frame);
-        b.main->received(h.id, frame, size, b.now + i);
+    b.units[0]->on = false;
+    // As many as fit are there first. They come slowly enough to be let in, and speak all the time
+    for (int round = 0; round < 10; round++) {
+        for (int i = 0; i <= Conductor::kMostFound; i++) {
+            h.id[4] = static_cast<uint8_t>(1 + i % Conductor::kMostFound);  // the first one speaks last, too
+            const size_t n = band::encode(h, content);
+            const size_t size = band::encode_frame(band::MSG_HELLO, 0, 9, content, n, frame);
+            b.main->received(h.id, frame, size, b.now + i);
+        }
+        b.pass(1000);
     }
+    CHECK_EQ(b.view().found_count, Conductor::kMostFound);
+    b.units[0]->on = true;
     b.pass(1200);
     CHECK(b.main->add(b.units[0]->id, b.now) == Result::Ok);
     CHECK(b.main->add(h.id, b.now) == Result::Ok);
@@ -266,15 +275,621 @@ TEST(forgetting_a_unit_tells_it)
 {
     fake::Band b(2);
     b.gather();
-    CHECK(b.main->forget(1, b.now) == Result::Ok);
+    CHECK(b.main->remove(1, b.now) == Result::Ok);
     b.pass(50);
     CHECK_EQ(b.units[0]->last_bye, band::BYE_REMOVED);
     CHECK_EQ(b.view().unit[0].place, 0);
-    CHECK_EQ(b.main->chosen(), 0);
-    CHECK(b.main->forget(1, b.now) == Result::NoUnit);
+    CHECK(b.main->remove(1, b.now) == Result::NoUnit);
     CHECK(b.main->choose(1, b.now) == Result::NoUnit);
     CHECK(b.main->choose(0, b.now) == Result::NoUnit);
     CHECK(b.main->choose(99, b.now) == Result::NoUnit);
+}
+
+// Units that are in no band, and the way in ------------------------------------------------
+
+namespace {
+
+using Is = Conductor::Is;
+
+// A unit that is switched on and in no band
+fake::Unit &free_one(fake::Band &b, int i = 0)
+{
+    b.units[i]->solo = true;
+    return *b.units[i];
+}
+
+// One press on the page, and it is in
+bool added(fake::Band &b, int i = 0)
+{
+    CHECK(b.main->add(b.units[i]->id, b.now) == Result::Ok);
+    b.pass(3500);
+    return CHECK(b.units[i]->place > 0 && !b.units[i]->solo);
+}
+
+void restarts(fake::Band &b, uint32_t run)
+{
+    Conductor::Kept kept;
+    Conductor::More more;
+    b.main->keep(kept, more);
+    b.start(run);
+    b.main->restore(kept, more);
+}
+
+}  // namespace
+
+TEST(a_free_unit_is_added_with_one_press)
+{
+    fake::Band b(1);
+    fake::Unit &u = free_one(b);
+    b.pass(3500);
+    CHECK_EQ(b.view().found_count, 1);
+    CHECK(b.view().found[0].free);
+    CHECK_EQ(b.view().unit[0].place, 0);
+    CHECK_EQ(u.place, 0);
+    CHECK(!b.main->anybody_here());
+    const uint32_t changes = b.main->changes(), news = b.main->news();
+    CHECK(b.main->add(u.id, b.now) == Result::Ok);
+    CHECK(b.main->changes() != changes && b.main->news() != news);
+    CHECK_EQ(b.view().found_count, 0);
+    CHECK(b.view().unit[0].is == Is::Joining && !b.view().unit[0].here);
+    CHECK(b.main->anybody_here());  // the radio has to stay where it is
+    CHECK(b.main->add(u.id, b.now) == Result::Ok);  // a second press does no harm
+    b.pass(1000);
+    CHECK(b.view().unit[0].is == Is::Joining);
+    b.pass(1500);
+    CHECK(b.view().unit[0].is == Is::Here && b.view().unit[0].here);
+    CHECK_EQ(u.place, 1);
+    CHECK(u.always);
+    CHECK_EQ(u.invites, 1);
+    CHECK_EQ(b.main->chosen(), 1);
+    b.play(0x90, 60, 100);
+    b.pass(10);
+    CHECK_EQ(u.sounds(), 1);
+}
+
+// Anybody can say that he is free, in any name
+TEST(made_up_free_ones_do_not_hide_a_real_one)
+{
+    fake::Band b(1);
+    free_one(b);
+    b.pass(3500);
+    CHECK_EQ(b.view().found_count, 1);
+    uint8_t content[band::kMaxContent], frame[band::kMaxFrame];
+    const uint32_t news = b.main->news();
+    int hidden = 0;
+    for (int i = 0; i < 3000; i++) {  // 100 a second
+        band::Hello h = {};
+        h.flags = i & 1 ? band::HELLO_FREE : 0;
+        h.id[0] = 4;
+        h.id[4] = static_cast<uint8_t>(i >> 8);
+        h.id[5] = static_cast<uint8_t>(i);
+        const size_t n = band::encode(h, content);
+        const size_t size = band::encode_frame(band::MSG_HELLO, 0, 9, content, n, frame);
+        b.main->received(h.id, frame, size, b.now);
+        b.pass(10);
+        const Conductor::View &v = b.view();
+        hidden += std::none_of(v.found, v.found + v.found_count,
+                               [&](const auto &f) { return memcmp(f.id, b.units[0]->id, 6) == 0; });
+    }
+    CHECK_EQ(hidden, 0);
+    CHECK(b.main->news() - news < 200);  // each one goes to every page that is open
+    added(b);
+}
+
+// One message in the name of a unit that is off must not throw it out for good
+TEST(somebody_says_that_a_unit_that_is_off_is_free)
+{
+    for (const int how : {0, 1, 2}) {
+        fake::Band b(1);
+        fake::Unit &u = free_one(b);
+        b.pass(3500);
+        added(b);
+        b.main->rename(1, "Bass");
+        u.tune.phase = band::TUNE_PLAYING;  // it has something to tell all the time
+        u.on = false;
+        b.pass(how == 2 ? 1100 : 3000);
+        band::Hello h = {};
+        h.flags = band::HELLO_FREE;
+        memcpy(h.id, u.id, sizeof h.id);
+        uint8_t content[band::kMaxContent], frame[band::kMaxFrame];
+        const size_t size = band::encode_frame(band::MSG_HELLO, 0, 9, content, band::encode(h, content), frame);
+        b.main->received(u.id, frame, size, b.now);
+        b.pass(how == 2 ? 10 : 1000);
+        CHECK_EQ(b.view().unit[0].place, 0);  // it may be true
+        if (how == 1) {
+            restarts(b, 78);
+            b.pass(1000);
+        }
+        u.on = true;
+        b.pass(5000);
+        CHECK(b.view().unit[0].here);
+        CHECK(!u.solo);
+        CHECK_EQ(u.place, 1);
+        CHECK(strcmp(b.view().unit[0].called, "Bass") == 0);
+        CHECK_EQ(b.view().found_count, 0);
+    }
+}
+
+TEST(the_only_one_in_the_band_is_played)
+{
+    fake::Band b(3);
+    b.gather();
+    CHECK_EQ(b.main->chosen(), 1);
+    CHECK(b.main->remove(1, b.now) == Result::Ok);
+    b.pass(20);
+    CHECK_EQ(b.main->chosen(), 0);  // two are left, and only somebody who plays knows which
+    b.units[1]->keyboards = 0;
+    CHECK(b.main->remove(3, b.now) == Result::Ok);
+    b.pass(50);
+    CHECK_EQ(b.main->chosen(), 2);
+    CHECK_EQ(b.view().chosen, 2);
+    CHECK_EQ(b.units[1]->keyboards, 1);
+    b.play(0x90, 60, 100);
+    b.pass(10);
+    CHECK_EQ(b.units[1]->sounds(), 1);
+}
+
+TEST(a_free_unit_that_is_switched_off_is_no_longer_shown)
+{
+    fake::Band b(1);
+    fake::Unit &u = free_one(b);
+    b.pass(3500);
+    u.on = false;
+    b.pass(6000);
+    CHECK_EQ(b.view().found_count, 1);  // two answers may get lost
+    const uint32_t news = b.main->news();
+    b.pass(5000);
+    CHECK_EQ(b.view().found_count, 0);
+    CHECK(b.main->news() != news);
+}
+
+TEST(free_units_are_called_now_and_then_and_at_once)
+{
+    fake::Band b(1);
+    fake::Unit &u = free_one(b);
+    b.pass(3500);
+    u.calls = 0;
+    b.pass(30000);
+    CHECK_EQ(u.calls, 10);
+    b.pass(1000);
+    u.calls = 0;
+    for (int i = 0; i < 20; i++) {  // somebody is impatient
+        b.main->scan(b.now);
+        b.pass(10);
+    }
+    CHECK_EQ(u.calls, 1);
+    b.pass(1500);
+    CHECK(u.calls >= 3 && u.calls <= 4);
+}
+
+TEST(an_invitation_that_gets_lost_is_sent_again)
+{
+    fake::Band b(1);
+    fake::Unit &u = free_one(b);
+    b.pass(3500);
+    b.lost = 100;
+    const uint32_t before = b.sent;
+    CHECK(b.main->add(u.id, b.now) == Result::Ok);
+    b.pass(1000);
+    CHECK_EQ(b.sent - before, 3);  // soon
+    b.pass(4000);
+    CHECK_EQ(u.invites, 0);
+    CHECK_EQ(b.sent - before, 5);  // and then not in the way of the keys
+    b.lost = 0;
+    b.pass(5000);
+    CHECK_EQ(u.place, 1);
+    b.pass(10000);
+    CHECK_EQ(u.invites, 1);  // and no more once it has come
+}
+
+// One that fails keeps the radio busy for a while, and the key behind it waits
+TEST(invitations_wait_for_the_keys)
+{
+    fake::Band b(2);
+    fake::Unit &u = *b.units[1];
+    u.solo = true;
+    b.pass(3500);
+    CHECK(b.main->add(b.units[0]->id, b.now) == Result::Ok);
+    b.pass(500);
+    u.on = false;  // just after it was seen
+    b.play(0x90, 60, 100);
+    b.pass(20);
+    const int first = b.invites;
+    CHECK(b.main->add(u.id, b.now) == Result::Ok);
+    b.pass(12000);
+    CHECK_EQ(b.invites - first, 1);  // somebody has just pressed for this one
+    CHECK_EQ(b.units[0]->sounds(), 1);
+    u.on = true;
+    b.play(0x80, 60, 0);
+    b.pass(3500);
+    CHECK_EQ(u.place, 2);
+}
+
+TEST(a_tune_is_chosen_by_its_number)
+{
+    fake::Band b(2);
+    b.units[1]->abilities = 0;
+    b.gather();
+    CHECK(b.main->play(1, 0xfffffff0, 3, b.now) == Result::Ok);
+    b.pass(50);
+    const fake::Unit &u = *b.units[0];
+    CHECK_EQ(u.tune_order.action, band::TUNE_PLAY);
+    CHECK_EQ(u.tune_order.id, 0xfffffff0u);
+    CHECK_EQ(u.tune_order.song, 3);
+    CHECK(b.main->play(1, 0, 1, b.now) == Result::Refused);  // that would be the one chosen last
+    CHECK(b.main->play(1, 7, 256, b.now) == Result::Refused);
+    CHECK(b.main->play(1, 7, -1, b.now) == Result::Refused);
+    CHECK(b.main->play(2, 7, 0, b.now) == Result::Refused);
+    CHECK(b.main->play(3, 7, 0, b.now) == Result::NoUnit);
+    b.pass(50);
+    CHECK_EQ(u.tune_order.id, 0xfffffff0u);
+}
+
+TEST(a_confirmation_that_gets_lost_does_no_harm)
+{
+    for (const bool deaf : {false, true}) {
+        fake::Band b(1);
+        fake::Unit &u = free_one(b);
+        b.pass(3500);
+        b.unsure = 100;
+        b.deaf = deaf;
+        CHECK(b.main->add(u.id, b.now) == Result::Ok);
+        b.pass(2500);
+        CHECK(u.invites > 1);
+        b.unsure = 0;
+        b.deaf = false;
+        b.pass(1500);
+        CHECK_EQ(u.place, 1);
+        CHECK_EQ(b.view().unit[1].place, 0);
+        const int invites = u.invites;
+        b.pass(10000);
+        CHECK_EQ(u.invites, invites);
+        CHECK(b.view().unit[0].here);
+        u.on = false;  // and what it was waiting for is over
+        b.pass(6000);
+        CHECK(b.view().unit[0].is == Conductor::Is::Away);
+    }
+}
+
+TEST(a_unit_that_restarts_on_its_way_is_invited_again)
+{
+    for (const int when : {1000, 15000}) {
+        fake::Band b(1);
+        fake::Unit &u = free_one(b);
+        b.pass(3500);
+        u.travel = 20000000;
+        CHECK(b.main->add(u.id, b.now) == Result::Ok);
+        b.pass(when);
+        CHECK_EQ(u.invites, 1);
+        u.alone();  // and it has forgotten that somebody invited it
+        u.travel = 2000000;
+        b.pass(7000);
+        CHECK_EQ(u.place, 1);
+        CHECK(u.invites > 1);
+    }
+}
+
+TEST(one_that_does_not_come_is_said_and_can_be_tried_again)
+{
+    fake::Band b(1);
+    fake::Unit &u = free_one(b);
+    b.pass(3500);
+    u.accepts = false;
+    CHECK(b.main->add(u.id, b.now) == Result::Ok);
+    b.pass(29000);
+    CHECK(b.view().unit[0].is == Is::Joining);
+    const uint32_t news = b.main->news();
+    b.pass(1500);
+    CHECK(b.view().unit[0].is == Is::Late);
+    CHECK(b.main->news() != news);
+    CHECK(!b.main->anybody_here());
+    CHECK_EQ(b.view().found_count, 0);  // not in two places at once
+    const int invites = u.invites;
+    u.accepts = true;
+    b.pass(90000);
+    CHECK_EQ(u.invites, invites);  // it never was in the band, so nobody calls it ours
+    restarts(b, 78);
+    b.pass(3500);
+    CHECK(b.view().unit[0].is == Is::Late);
+    CHECK_EQ(u.invites, invites);
+    added(b);
+    CHECK(b.view().unit[0].is == Is::Here);
+}
+
+// Whichever of the two is switched on first, see also both_test.cpp
+TEST(one_of_ours_that_gave_up_waiting_comes_back_by_itself)
+{
+    fake::Band b(1);
+    fake::Unit &u = free_one(b);
+    b.pass(3500);
+    added(b);
+    u.home = u.place;
+    restarts(b, 78);
+    u.alone();
+    b.pass(7000);
+    CHECK_EQ(u.place, 1);
+    CHECK(b.view().unit[0].is == Is::Here);
+    // Now it cannot come. It is tried again, but not all the time
+    u.alone();
+    u.accepts = false;
+    b.pass(40000);
+    CHECK(b.view().unit[0].is == Is::Late);
+    const int invites = u.invites;
+    b.pass(30000);
+    CHECK_EQ(u.invites, invites);
+    u.accepts = true;
+    b.pass(40000);
+    CHECK(b.view().unit[0].is == Is::Here);
+}
+
+TEST(one_that_was_set_to_solo_by_hand_stays_so)
+{
+    fake::Band b(1);
+    fake::Unit &u = free_one(b);
+    b.pass(3500);
+    added(b);
+    b.main->rename(1, "Bass");
+    u.say(band::MSG_BYE, band::Bye{band::BYE_LEAVING});
+    b.pass(5);
+    u.alone();
+    const int invites = u.invites;
+    b.pass(20000);
+    CHECK_EQ(u.invites, invites);
+    CHECK_EQ(b.view().unit[0].place, 0);
+    CHECK_EQ(b.view().found_count, 1);
+    CHECK(strcmp(b.view().found[0].called, "Bass") == 0);
+    CHECK_EQ(b.view().known_count, 1);
+    CHECK_EQ(b.view().chosen, 0);
+    added(b);
+    CHECK(strcmp(b.view().unit[0].called, "Bass") == 0);
+    CHECK_EQ(b.view().chosen, 1);
+}
+
+TEST(one_that_another_band_has_taken_is_left_there)
+{
+    fake::Band b(2);
+    free_one(b, 0);
+    free_one(b, 1);
+    b.pass(3500);
+    added(b, 0);
+    added(b, 1);
+    fake::Unit &u = *b.units[0];
+    const uint32_t changes = b.main->changes();
+    u.say(band::MSG_BYE, band::Bye{band::BYE_ELSEWHERE});
+    b.pass(5);
+    u.on = false;  // it hears the other one now
+    CHECK(b.view().unit[0].is == Is::Elsewhere);
+    CHECK(b.main->changes() != changes);
+    CHECK(b.main->add(u.id, b.now) == Result::Elsewhere);
+    restarts(b, 78);
+    b.pass(5000);
+    CHECK(b.view().unit[0].is == Is::Elsewhere);
+    const int invites = u.invites;
+    // The other band has let it go
+    u.on = true;
+    u.alone();
+    u.home = 1;
+    b.pass(20000);
+    CHECK_EQ(u.invites, invites);
+    CHECK_EQ(b.view().unit[0].place, 0);
+    CHECK_EQ(b.view().found_count, 1);
+    added(b, 0);
+    CHECK_EQ(u.place, 1);
+    // Gone again, and somebody clears its place. Nobody has to tell it anything
+    u.say(band::MSG_BYE, band::Bye{band::BYE_ELSEWHERE});
+    b.pass(5);
+    u.last_bye = 0xff;
+    CHECK(b.main->remove(1, b.now) == Result::Ok);
+    b.pass(100);
+    CHECK_EQ(u.last_bye, 0xff);
+    CHECK_EQ(b.view().unit[0].place, 0);
+}
+
+TEST(one_that_is_not_always_connected_stays_until_a_restart)
+{
+    fake::Band b(1);
+    fake::Unit &u = free_one(b);
+    b.pass(3500);
+    added(b);
+    b.lost = 100;  // and the switch has to get there all the same
+    CHECK(b.main->always(1, false, b.now) == Result::Ok);
+    b.pass(100);
+    b.lost = 0;
+    b.pass(100);
+    CHECK(!u.always);
+    CHECK(!b.view().unit[0].always);
+    b.main->rename(1, "Bass");
+    // Out of reach for a while is no restart
+    u.on = false;
+    b.pass(60000);
+    CHECK(b.view().unit[0].is == Is::Away);
+    u.on = true;
+    b.pass(5000);
+    CHECK(b.view().unit[0].here);
+
+    // The main board restarts, and the unit has not noticed yet
+    restarts(b, 78);
+    CHECK_EQ(b.view().unit[0].place, 0);
+    CHECK_EQ(b.view().found_count, 0);
+    CHECK_EQ(b.view().known_count, 1);
+    b.pass(5000);
+    CHECK(u.solo);
+    CHECK_EQ(b.view().found_count, 1);
+    CHECK(b.view().found[0].free);
+    added(b);
+    CHECK_EQ(u.place, 1);
+    CHECK(strcmp(b.view().unit[0].called, "Bass") == 0);
+    CHECK(!u.always);
+
+    // And the unit
+    u.alone();
+    const int invites = u.invites;
+    b.pass(10000);
+    CHECK_EQ(u.invites, invites);
+    CHECK_EQ(b.view().unit[0].place, 0);
+    CHECK_EQ(b.view().found_count, 1);
+    added(b);
+    CHECK(b.main->always(1, true, b.now) == Result::Ok);
+    b.pass(100);
+    CHECK(u.always);
+    CHECK(b.main->always(2, true, b.now) == Result::NoUnit);
+}
+
+TEST(a_removed_unit_hears_of_it_whenever_it_comes)
+{
+    for (const bool restart : {false, true}) {
+        fake::Band b(1);
+        fake::Unit &u = free_one(b);
+        b.pass(3500);
+        added(b);
+        u.on = false;
+        CHECK(b.main->remove(1, b.now) == Result::Ok);
+        b.pass(20000);
+        if (restart) {
+            restarts(b, 78);
+        }
+        u.on = true;
+        b.pass(8000);
+        CHECK_EQ(u.last_bye, band::BYE_REMOVED);
+        CHECK(u.solo);
+        CHECK_EQ(b.view().unit[0].place, 0);
+        CHECK_EQ(b.view().found_count, 1);
+        CHECK(b.view().found[0].free);
+        Conductor::Kept kept;
+        Conductor::More more;
+        b.main->keep(kept, more);
+        CHECK_EQ(more.removed[0][0], 0);  // done with
+        added(b);
+    }
+}
+
+TEST(a_unit_is_removed_while_it_plays)
+{
+    fake::Band b(1);
+    fake::Unit &u = free_one(b);
+    b.pass(3500);
+    added(b);
+    b.play(0x90, 60, 100);
+    b.pass(50);
+    CHECK_EQ(u.sounds(), 1);
+    b.lost = 70;
+    CHECK(b.main->remove(1, b.now) == Result::Ok);
+    b.pass(3000);
+    CHECK_EQ(u.sounds(), 0);
+    CHECK(u.solo);
+    b.play(0x80, 60, 0);
+    b.lost = 0;
+    b.pass(3500);
+    CHECK_EQ(b.view().found_count, 1);
+}
+
+TEST(the_list_of_removed_units_is_short)
+{
+    fake::Band b(1);
+    free_one(b).accepts = false;
+    for (int i = 0; i < 3 * Conductor::kMostRemoved; i++) {
+        b.units[0]->id[4] = static_cast<uint8_t>(i + 1);
+        b.pass(1200);
+        b.main->scan(b.now);
+        b.pass(100);
+        CHECK(b.main->add(b.units[0]->id, b.now) == Result::Ok);
+        CHECK(b.main->remove(1, b.now) == Result::Ok);
+    }
+    Conductor::Kept kept;
+    Conductor::More more;
+    b.main->keep(kept, more);
+    bool last = false;
+    for (const auto &id : more.removed) {
+        last |= id[4] == 3 * Conductor::kMostRemoved;
+        CHECK(id[4] > 2 * Conductor::kMostRemoved);  // the newest ones
+    }
+    CHECK(last);
+}
+
+TEST(somebody_speaks_for_a_unit_that_plays)
+{
+    fake::Band b(1);
+    fake::Unit &u = free_one(b);
+    b.pass(3500);
+    added(b);
+    b.play(0x90, 60, 100);
+    b.pass(20);
+    band::Hello h = u.describe();
+    h.flags = band::HELLO_FREE;
+    uint8_t content[band::kMaxContent], frame[band::kMaxFrame];
+    const size_t n = band::encode(h, content);
+    for (int i = 0; i < 50; i++) {
+        const size_t size = band::encode_frame(band::MSG_HELLO, 0, static_cast<uint16_t>(i), content, n, frame);
+        b.main->received(u.id, frame, size, b.now);
+        b.pass(20);
+        CHECK(b.view().unit[0].here);
+        CHECK_EQ(u.sounds(), 1);
+    }
+}
+
+TEST(each_gets_a_name_by_its_kind)
+{
+    fake::Band b(4);
+    const uint8_t kinds[] = {band::UNIT_SID, band::UNIT_SID, band::UNIT_SAMPLER, 99};
+    for (int i = 0; i < 4; i++) {
+        free_one(b, i).kind = kinds[i];
+    }
+    b.pass(3500);
+    for (int i = 0; i < 4; i++) {
+        added(b, i);
+    }
+    const auto called = [&](int place) { return std::string(b.view().unit[place - 1].called); };
+    CHECK(called(1) == "SID" && called(2) == "SID 2" && called(3) == "Drums" && called(4) == "Instrument");
+    CHECK(b.main->rename(2, "A name that is longer than there is room") == Result::Ok);
+    CHECK_EQ(called(2).size(), band::kNameSize - 1);
+    CHECK(b.main->rename(1, "Lead") == Result::Ok);
+    CHECK(b.main->rename(2, "") == Result::Ok);
+    CHECK(called(1) == "Lead" && called(2) == "SID");
+    CHECK(b.main->rename(5, "x") == Result::NoUnit);
+    CHECK(b.main->rename(0, "x") == Result::NoUnit);
+    Conductor::Kept kept;
+    Conductor::More more;
+    b.main->keep(kept, more);
+    b.start(78);
+    b.main->restore(kept, more);
+    CHECK(called(1) == "Lead" && called(3) == "Drums");
+    // As it was stored before there were names
+    more = {};
+    b.start(79);
+    b.main->restore(kept, more);
+    CHECK(called(1) == "SID" && called(2) == "SID 2" && called(3) == "Drums");
+    b.pass(1500);
+    CHECK(b.view().unit[0].here);
+}
+
+TEST(one_that_is_not_in_the_band_gives_its_place_when_it_is_full)
+{
+    fake::Band b(9);
+    for (int i = 0; i < 9; i++) {
+        free_one(b, i);
+    }
+    b.pass(3500);
+    for (int i = 0; i < 8; i++) {
+        CHECK(b.main->add(b.units[i]->id, b.now) == Result::Ok);
+    }
+    b.pass(3500);
+    CHECK(b.view().full);
+    CHECK(b.main->add(b.units[8]->id, b.now) == Result::Full);
+    b.main->always(3, false, b.now);
+    b.main->always(6, false, b.now);
+    b.pass(100);
+    b.units[2]->alone();
+    b.units[5]->alone();
+    b.pass(7000);
+    b.units[5]->on = false;
+    b.pass(11000);
+    CHECK(!b.view().full);
+    CHECK_EQ(b.view().known_count, 2);
+    added(b, 8);
+    CHECK_EQ(b.units[8]->place, 6);  // better that of one that is off
+    CHECK_EQ(b.view().known_count, 1);
+    CHECK(b.main->add(b.units[2]->id, b.now) == Result::Ok);
+    CHECK(b.view().full);
 }
 
 TEST(a_band_next_door_is_left_alone)
@@ -629,7 +1244,7 @@ TEST(a_knob_is_not_dropped_by_the_answers_to_itself)
     b.gather();
     b.pass(1000);
     b.units[0]->heard.clear();
-    CHECK(b.main->knobs().add(knob(20, 1, 16), true) == knobs::Added::Ok);
+    CHECK(b.main->knobs().add(knob(20, *b.units[0], 16), true) == knobs::Added::Ok);
     for (int v = 0; v <= 127; v++) {  // through 900, and then on
         b.play(0xb0, 20, static_cast<uint8_t>(v));
         b.pass(7);
@@ -645,13 +1260,56 @@ TEST(a_knob_for_one_unit_works_while_another_plays)
     fake::Band b(2);
     b.gather();
     b.main->choose(2, b.now);
-    b.main->knobs().add(knob(20, 1, 16, knobs::kJump), true);
+    b.main->knobs().add(knob(20, *b.units[0], 16, knobs::kJump), true);
     b.play(0xb0, 20, 127);
     b.play(0xb0, 21, 5);
     b.pass(10);
     CHECK_EQ(b.units[0]->value(16), 2047);
     CHECK_EQ(b.units[1]->value(16), 900);
     CHECK_EQ(b.units[1]->heard.size(), 1);
+}
+
+// Its place goes to another one, and it comes back at a place of its own
+TEST(a_knob_belongs_to_its_unit_and_not_to_the_place)
+{
+    fake::Band b(2);
+    b.gather();
+    b.main->knobs().add(knob(20, *b.units[0], 16, knobs::kJump), true);
+    const std::pair<uint8_t, knobs::Target> pads[] = {{21, knobs::Target::Unit}, {22, knobs::Target::Tune}, {23, knobs::Target::TuneStop}};
+    for (const auto &pad : pads) {
+        knobs::Knob k = knob(pad.first, *b.units[0], 0);
+        k.target = pad.second;
+        CHECK(b.main->knobs().add(k, true) == knobs::Added::Ok);
+    }
+    const auto turn = [&] {
+        for (const uint8_t n : {20, 21, 22, 23}) {
+            b.play(0xb0, n, 127);
+            b.pass(20);
+            b.play(0xb0, n, 0);
+            b.pass(20);
+        }
+    };
+    CHECK(b.main->remove(1, b.now) == Result::Ok);
+    CHECK(b.main->remove(2, b.now) == Result::Ok);
+    b.pass(3500);
+    CHECK(b.main->add(b.units[1]->id, b.now) == Result::Ok);
+    b.pass(3500);
+    CHECK_EQ(b.units[1]->place, 1);
+    turn();
+    CHECK_EQ(b.units[1]->value(16), 900);
+    CHECK_EQ(b.units[1]->orders.size(), size_t{0});
+    CHECK(b.main->add(b.units[0]->id, b.now) == Result::Ok);
+    b.pass(3500);
+    CHECK_EQ(b.units[0]->place, 2);
+    CHECK_EQ(b.main->chosen(), 1);
+    b.play(0xb0, 20, 127);
+    b.pass(20);
+    CHECK_EQ(b.units[0]->value(16), 2047);
+    turn();
+    CHECK_EQ(b.main->chosen(), 2);
+    const std::vector<uint8_t> want = {band::TUNE_PLAY, band::TUNE_STOP};
+    CHECK(b.units[0]->orders == want);
+    CHECK_EQ(b.units[1]->value(16), 900);
 }
 
 // Tunes and the clock --------------------------------------------------------------------
