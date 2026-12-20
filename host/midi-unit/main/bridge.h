@@ -19,6 +19,7 @@ enum class Curve : uint8_t { AsPlayed, Soft, Hard, Fixed, Count };
 
 struct Settings {
     static constexpr uint8_t kNone = 0xff;
+    static constexpr int kUsualVolume = 100;  // what General MIDI starts with
     uint8_t channel = 0;             // 0 to 15, shown as 1 to 16
     uint8_t low = 0, high = 127;     // keys it takes, before transpose
     int8_t transpose = 0;            // -48 to 48
@@ -26,6 +27,7 @@ struct Settings {
     uint8_t cable = 0;               // 0 to 15, an adapter can have several ports in one
     bool clock = false;              // pass on clock, start and stop
     uint8_t bank_high = kNone, bank_low = kNone, program = kNone;  // the sound, 0 to 127 each
+    uint8_t volume = kNone;  // controller 7. Nobody has moved it: it stays as the gear has it
 
     bool good() const;  // for what comes from storage
     bool operator==(const Settings &o) const;
@@ -58,6 +60,7 @@ public:
 private:
     void aim(uint32_t now);
     void choose(uint32_t now);
+    void set_volume(uint32_t now);
     void forget();
 
     Settings settings_;

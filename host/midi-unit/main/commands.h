@@ -18,7 +18,7 @@ constexpr int kMostNumbers = 3;
 
 enum class Verb {
     Nothing, Help, Status, Scale, Chord, Hold, Pedal, Release, Panic, Channel, Transpose, Range, Curve, Sound,
-    Cable, Clock, Tempo, Ping
+    Volume, Cable, Clock, Tempo, Ping
 };
 
 // Numbers are as typed, so channels, programs and cables count from 1

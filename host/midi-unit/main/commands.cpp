@@ -68,6 +68,7 @@ const Entry kEntries[] = {
     {"range", Verb::Range, 2, 2, {kMidi, kMidi}, {}, "range LOWEST HIGHEST, 0 to 127"},
     {"curve", Verb::Curve, 1, 1, {}, {"played", "soft", "hard", "fixed"}, "curve played, soft, hard or fixed"},
     {"sound", Verb::Sound, 1, 3, {{0, 128}, kMidi, kMidi}, {}, "sound PROGRAM [BANK MSB] [BANK LSB], program 1 to 128, 0 for none"},
+    {"volume", Verb::Volume, 1, 1, {kMidi}, {}, "volume 0 to 127"},
     {"cable", Verb::Cable, 1, 1, {{1, 16}}, {}, "cable 1 to 16"},
     {"clock", Verb::Clock, 1, 1, {}, {"off", "on"}, "clock on or off"},
     {"tempo", Verb::Tempo, 1, 1, {{0, 300}}, {}, "tempo 20 to 300, 0 stops"},
@@ -89,6 +90,7 @@ const char *const kHelp =
     "range LOW HIGH         the keys it takes, before transpose\n"
     "curve NAME             played, soft, hard or fixed\n"
     "sound P [MSB] [LSB]    program 1 to 128, bank 0 0 if left out. sound 0: none\n"
+    "volume N               0 to 127, of the gear\n"
     "cable N                1 to 16, for an adapter with several ports\n"
     "clock on|off           pass on MIDI clock, start and stop\n"
     "tempo N                a clock to try it with, 20 to 300, 0 stops\n"

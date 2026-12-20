@@ -162,6 +162,9 @@ void print_status()
     printf("in: %u notes, %u others, %u realtime, last %02x %02x %02x\n", static_cast<unsigned>(s.notes_in),
            static_cast<unsigned>(s.others_in), static_cast<unsigned>(s.realtime_in), s.last_in[0], s.last_in[1],
            s.last_in[2]);
+    printf("in: %u came back of what was sent, %u without room, %u times let go for that\n",
+           static_cast<unsigned>(s.played.echoes), static_cast<unsigned>(s.played.refused),
+           static_cast<unsigned>(s.played.broken));
     printf("USB trouble: %u failed, %u of them not taken in time, %u times set up anew\n",
            static_cast<unsigned>(s.usb.errors), static_cast<unsigned>(s.usb.timeouts),
            static_cast<unsigned>(s.usb.recoveries));
@@ -169,6 +172,8 @@ void print_status()
     gear::take_slowest();
     printf("channel %d, keys %d to %d, transpose %d, curve %s, cable %d, clock %s, ", set.channel + 1, set.low,
            set.high, set.transpose, kCurves[static_cast<int>(set.curve)], set.cable + 1, set.clock ? "on" : "off");
+    if (set.volume == Settings::kNone) printf("volume as the gear has it, ");
+    else printf("volume %d, ", set.volume);
     if (set.program == Settings::kNone) {
         printf("no sound chosen\n");
     } else {
@@ -217,6 +222,7 @@ void run(const char *line, size_t length)
         s.bank_high = n && c.count > 1 ? c.number[1] : Settings::kNone;
         s.bank_low = n && c.count > 2 ? c.number[2] : Settings::kNone;
         break;
+    case Verb::Volume: s.volume = n; break;
     case Verb::Cable: s.cable = n - 1; break;
     case Verb::Clock: s.clock = n != commands::kOff; break;
     case Verb::Tempo:

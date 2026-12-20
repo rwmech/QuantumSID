@@ -2,7 +2,7 @@
  * gear.h
  * Description: the interface of the bridge. The radio, a page or a looper only need this file
  * Status: complete, tested on a PC, not yet run on hardware
- * Required: bridge.h for Settings, usb_gear.h for Info
+ * Required: bridge.h for Settings, played.h, usb_gear.h for Info
  *
  * Every call is safe from any task, not from an interrupt, and returns at once. Values out of range
  * are ignored.
@@ -20,6 +20,7 @@
 #include <stdint.h>
 
 #include "bridge.h"
+#include "played.h"
 #include "usb_gear.h"
 
 namespace gear {
@@ -44,10 +45,14 @@ void run(Run what);
 Settings settings();
 bool use(const Settings &s);  // false if not good(). Kept over a restart
 
-// What is played on the USB gear, whole messages, also realtime ones. Called from the USB task, so
-// it has to be quick and must not wait. Set it before start()
-using Listener = void (*)(const uint8_t *message, int length, int64_t at);
-void listen(Listener listener);
+// What is played on the USB gear, without what it only gives back of ours. Channel messages as they
+// come, with the channels of the gear. For one task that takes them, see played.h. A change of
+// pass_on() and a pulled plug let go of everything: next() then says so once
+void pass_on(bool on);  // off from the start
+Played::Next next(Played::Message &out);
+// Called from the USB task when next() has something, so it has to be quick and must not wait. Set
+// it before start()
+void listen(void (*heard)());
 
 // Asks the gear who it is, which makes no sound. Some gear answers, and how long that takes is a
 // round trip. Through an adapter it only works with both of its cables plugged in
@@ -65,7 +70,8 @@ struct State {
     Port::Figures out;
     int waiting, sounding;
     int cable;  // the one in use, from 0. Another one than chosen if it has not got that many
-    uint32_t notes_in, others_in, realtime_in;  // from the gear
+    uint32_t notes_in, others_in, realtime_in;  // played on the gear
+    Played::Figures played;
     uint8_t last_in[3];
 };
 State state();
