@@ -607,6 +607,7 @@ function showState() {
   showMaps();
   followMapper();
   showWifi();
+  showBand();
   showSetup();
   showModule();
   showStats();
@@ -2846,10 +2847,10 @@ function describe(status, a, b) {
 // shared: off
 
 function received(source, status, a, b) {
-  if (source === 0 && (status & 0xe0) === 0x80) {
+  if (source !== 1 && (status & 0xe0) === 0x80) {
     keyOf.get(a)?.classList.toggle('down', (status & 0x10) !== 0 && b > 0);
   }
-  if (source !== 0) return;
+  if (source === 1) return;
   cameIn(status, a, b);
   const kind = status & 0xf0;
   if (mapper?.step === 'wait' && kind !== 0x80 && (kind !== 0x90 || b)) {
@@ -2857,7 +2858,7 @@ function received(source, status, a, b) {
     drawMapper();
   }
   const list = $('monitor');
-  list.prepend(el('li', {}, el('span', {}, describe(status, a, b)), el('span', {}, 'Channel ' + ((status & 15) + 1))));
+  list.prepend(el('li', {}, el('span', {}, describe(status, a, b)), el('span', {}, 'Channel ' + ((status & 15) + 1) + (source === 2 ? ', main board' : ''))));
   while (list.children.length > 100) list.lastChild.remove();
   $('monitor-empty').hidden = true;
 }
@@ -2891,6 +2892,7 @@ function showWifi() {
   const parts = [];
   if (w.joined) parts.push('Connected to ' + w.network + '. This page is at http://' + w.address + ' and http://' + w.host + '.local.');
   else if (w.joining) parts.push('Joining ' + w.network + '.');
+  else if (w.resting) parts.push('This board is in a band and on the network of its main board' + (w.network ? '. It goes back to ' + w.network + ' when you set it to Solo.' : '.'));
   if (w.hotspot) parts.push('The board\'s own network ' + w.hotspotName + ' is on, without a password, at http://192.168.4.1.');
   text($('wifi-now'), parts.join(' '));
   $('wifi-problem').hidden = !w.problem;
@@ -2898,8 +2900,42 @@ function showWifi() {
   $('wifi-forget').hidden = !w.network;
   $('wifi-scan').disabled = w.scanning;
   text($('wifi-scan'), w.scanning ? 'Looking' : 'Look for networks');
-  $('fallback').hidden = !(w.hotspot && w.network && !w.joined && !w.joining);
+  $('fallback').hidden = w.resting || !(w.hotspot && w.network && !w.joined && !w.joining);
   text($('fallback-text'), 'The board cannot reach ' + w.network + '.');
+}
+
+// A main board plays this one by radio, next to whoever plays it here
+let foundShown = '';
+
+function showBand() {
+  const b = state.band;
+  const w = state.wifi;
+  $('band-more').hidden = !state.settings.band;
+  const name = b.name && b.name !== b.network ? b.name + ' (' + b.network + ')' : b.network;
+  text($('band-now'), !b.network ? 'Choose the main board of your band. Until then this board works as in Solo.'
+    : b.state === 'in' ? 'In the band of ' + name + (w.address ? '. This page is at http://' + w.address + ' on its network.' : '.')
+    : b.state === 'waiting' ? (b.removed ? 'This board was taken out of the band of ' : 'Waiting to be let in by ') + name + '. Add it on the page of the main board.'
+    : 'Looking for ' + name + '. You can play here as always.');
+  const plays = [[b.plays.band, 'the main board'], [b.plays.keyboard, 'the keyboard here'], [b.plays.page, 'this page or another one'],
+    [state.player.state === 'playing', 'a tune']].filter((p) => p[0]).map((p) => p[1]);
+  text($('band-plays'), plays.length ? 'Playing now: ' + plays.join(', ') + '.' : 'Nobody plays right now.');
+  $('band-forget').hidden = !b.network;
+  $('band-look').disabled = w.scanning;
+  text($('band-look'), w.scanning ? 'Looking' : 'Look for main boards');
+  const key = JSON.stringify([b.found, b.network]);
+  if (key === foundShown) return;
+  foundShown = key;
+  $('band-found').replaceChildren(...b.found.map((n) => el('li', {},
+    el('button', { className: 'plain', onclick: () => chooseBand(n.name) }, n.name),
+    el('span', { className: 'quiet' }, n.name === b.network ? 'chosen' : n.signal > -60 ? 'strong' : n.signal > -75 ? 'fair' : 'weak'))));
+}
+
+async function chooseBand(name) {
+  if (name === state.band.network) return;
+  if (await ask('Join the band of ' + name + '?', { message: 'This board moves to that network, and its own network goes off. Connect this device to ' + name
+    + ' too. The main board\u2019s page has a link back to this one. If the main board goes away, the network ' + state.wifi.hotspotName + ' comes back.', yes: 'Join' })) {
+    act('/api/band', { do: 'choose', name });
+  }
 }
 
 // First setup: #setup shows the Wi-Fi part of the settings alone. The address says it, so
@@ -2914,7 +2950,7 @@ function showSetup() {
   const onHotspot = location.hostname === '192.168.4.1';
   const opening = !opened;
   opened = true;
-  if (opening && !location.hash && w.hotspot && (!w.network || (onHotspot && (w.joining || w.joined)))) {
+  if (opening && !location.hash && w.hotspot && !w.resting && (!w.network || (onHotspot && (w.joining || w.joined)))) {
     location.replace('#setup');
     showScreen();
   }
@@ -3012,6 +3048,10 @@ async function installUpdate(file) {
 
 function buildSystem() {
   $('wifi-scan').addEventListener('click', () => act('/api/wifi', { do: 'scan' }));
+  $('band-look').addEventListener('click', () => act('/api/band', { do: 'look' }));
+  $('band-forget').addEventListener('click', async () => {
+    if (await ask('Leave the band?', { message: 'This board goes back to ' + (state.wifi.network || 'its own network') + '.', yes: 'Leave' })) act('/api/band', { do: 'forget' });
+  });
   $('wifi-forget').addEventListener('click', async () => {
     if (await ask('Forget ' + state.wifi.network + '?', { message: 'The board goes back to its own network. Connect to that one to reach this page.', yes: 'Forget' })) {
       act('/api/wifi', { do: 'forget' });

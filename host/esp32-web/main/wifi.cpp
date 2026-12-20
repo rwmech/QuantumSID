@@ -20,6 +20,8 @@
 #include <vector>
 
 #include "app.h"
+#include "band_net.h"
+#include "band_protocol.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -57,6 +59,7 @@ std::string g_ssid, g_password;          // stored network
 std::string g_new_ssid, g_new_password;  // being tried
 std::string g_problem;
 std::vector<Network> g_networks;
+std::vector<Network> g_main_boards;
 bool g_hotspot = false;
 bool g_trying_new = false;
 bool g_wants_join = false;
@@ -67,7 +70,10 @@ bool g_start_forget = false;
 int64_t g_join_deadline = 0;
 HomeSearch g_search;
 int64_t g_hotspot_off_at = 0;
+Band g_band = {};
+BandNet g_band_net;
 
+std::atomic<bool> g_associated{false};
 std::atomic<bool> g_joined{false};
 std::atomic<bool> g_got_address{false};
 std::atomic<int> g_drop_reason{0};
@@ -143,7 +149,10 @@ void on_event(void *, esp_event_base_t base, int32_t id, void *data)
     if (base == WIFI_EVENT && (id == WIFI_EVENT_AP_START || id == WIFI_EVENT_AP_STOP)) {
         static uint32_t starts = 0;
         g_hotspot_run = id == WIFI_EVENT_AP_START ? ++starts : 0;
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) {
+        g_associated = true;
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        g_associated = false;
         g_drop_reason = static_cast<wifi_event_sta_disconnected_t *>(data)->reason;
         g_joined = false;
         g_dropped = true;
@@ -160,7 +169,8 @@ esp_err_t set_up_hotspot()
     wifi_config_t c = {};
     strlcpy(reinterpret_cast<char *>(c.ap.ssid), g_ap_ssid.c_str(), sizeof c.ap.ssid);
     c.ap.ssid_len = g_ap_ssid.size();
-    c.ap.channel = 6;
+    // Where the main board of the band was last, so that it is heard when it comes back
+    c.ap.channel = g_band.ssid[0] && g_band.channel ? g_band.channel : 6;
     c.ap.max_connection = kMostDevices;
     c.ap.authmode = WIFI_AUTH_OPEN;  // setting up needs no password, see README.md
     return esp_wifi_set_config(WIFI_IF_AP, &c);
@@ -213,12 +223,18 @@ void collect_scan()
 {
     uint16_t n = 40;
     std::vector<wifi_ap_record_t> found(n);
-    std::vector<Network> list;
+    std::vector<Network> list, mains;
     if (esp_wifi_scan_get_ap_records(&n, found.data()) == ESP_OK) {
         for (int i = 0; i < n && list.size() < kMaxNetworks; i++) {
             const wifi_ap_record_t &r = found[i];
             char raw[33];
             strlcpy(raw, reinterpret_cast<const char *>(r.ssid), sizeof raw);
+            if (band::is_main_hotspot(raw)) {  // not a home network
+                if (r.authmode == WIFI_AUTH_OPEN && mains.size() < kMaxNetworks) {
+                    mains.push_back({raw, r.rssi, false});
+                }
+                continue;
+            }
             // A name that is not clean UTF-8 could not be sent back unchanged
             const std::string name = clean_utf8(raw, 32);
             if (name.empty() || name != raw ||
@@ -237,6 +253,7 @@ void collect_scan()
     }
     esp_wifi_clear_ap_list();
     g_networks = list;
+    g_main_boards = mains;
 }
 
 void joined()
@@ -284,74 +301,17 @@ void forget_network()
     g_start_join = false;
     g_problem.clear();
     g_hotspot_off_at = 0;
+    if (g_band.ssid[0]) {
+        return;  // it rests anyway
+    }
     esp_wifi_disconnect();
     hotspot(true);
 }
 
-Address address_of(esp_netif_t *netif)
+// Out of a band: the hotspot, or the home network
+void home_tick()
 {
-    esp_netif_ip_info_t ip = {};
-    if (!netif || esp_netif_get_ip_info(netif, &ip) != ESP_OK) {
-        return {0, 0};
-    }
-    return {ip.ip.addr, ip.netmask.addr};
-}
-
-}  // namespace
-
-void start()
-{
-    uint8_t mac[6];
-    ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP));
-    char name[24];
-    snprintf(name, sizeof name, "%s%02X%02X", kHotspotPrefix, mac[4], mac[5]);
-    g_ap_ssid = name;
-    drop_old_password();
-
-    ESP_ERROR_CHECK(esp_netif_init());
-    g_ap_if = esp_netif_create_default_wifi_ap();
-    g_sta_if = esp_netif_create_default_wifi_sta();
-    esp_netif_set_hostname(g_sta_if, kHostName);
-    const wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
-    ESP_ERROR_CHECK(esp_wifi_init(&init));
-    ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
-    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, nullptr));
-    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, nullptr));
-    // The hotspot gets its name while the radio is still off. Its settings only go in while
-    // its mode is on, and without them it would have another name for a moment.
-    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
-    ESP_ERROR_CHECK(set_up_hotspot());
-    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
-    ESP_ERROR_CHECK(esp_wifi_start());
-    esp_wifi_set_ps(WIFI_PS_NONE);  // the board has its own supply, and power saving adds key delay
-
-    printf("\n"
-           "  Hotspot:             %s, no password\n"
-           "  Page on the hotspot: http://192.168.4.1, should open by itself\n\n",
-           g_ap_ssid.c_str());
-
-    Guard g(g_lock);
-    if (nvs_text("ssid", g_ssid) && !g_ssid.empty()) {
-        nvs_text("password", g_password);
-        if (kStaysOn) {
-            hotspot(true);
-        }
-        begin_join();
-    } else {
-        hotspot(true);
-    }
-}
-
-void tick()
-{
-    Guard g(g_lock);
     const int64_t now = now_ms();
-
-    if (g_start_forget) {
-        g_start_forget = false;
-        forget_network();
-        app::changed();
-    }
     if (g_start_join) {
         g_start_join = false;
         g_trying_new = true;
@@ -398,7 +358,161 @@ void tick()
             begin_join();
         }
     }
-    if (g_start_scan && !g_scanning && !(g_wants_join && !g_joined)) {
+}
+
+// In a band -----------------------------------------------------------------------------
+
+void join_band()
+{
+    wifi_config_t c = {};
+    strlcpy(reinterpret_cast<char *>(c.sta.ssid), g_band.ssid, sizeof c.sta.ssid);
+    c.sta.channel = g_band.channel;  // it looks there first
+    c.sta.scan_method = WIFI_FAST_SCAN;
+    c.sta.threshold.authmode = WIFI_AUTH_OPEN;
+    esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &c);
+    if (err == ESP_OK) {
+        err = esp_wifi_connect();
+    }
+    ESP_LOGI(TAG, "joining the band on \"%s\": %s", g_band.ssid, esp_err_to_name(err));
+}
+
+// Into a band, out of it, or to another one
+void change_band(const Band &to)
+{
+    const bool was = g_band.ssid[0] != 0;
+    g_band = to;
+    g_start_join = g_wants_join = g_trying_new = false;
+    g_new_password.clear();
+    g_hotspot_off_at = 0;
+    if (to.ssid[0]) {
+        g_problem.clear();
+        esp_wifi_disconnect();
+        // Of the network before. What its end still says comes with ASSOC_LEAVE
+        g_associated = g_joined = g_got_address = g_dropped = false;
+        g_band_net.start(esp_timer_get_time(), g_hotspot);
+        return;
+    }
+    g_band_net.stop();
+    if (!was) {
+        return;
+    }
+    if (g_ssid.empty()) {
+        esp_wifi_disconnect();
+        hotspot(true);
+    } else {
+        g_joined = false;
+        begin_join();
+    }
+}
+
+void band_tick()
+{
+    const int64_t now = esp_timer_get_time();
+    const bool scanning = g_scanning || g_start_scan;
+    g_got_address = false;
+    const BandNet::State before = g_band_net.state();
+    bool search = false;
+    if (before == BandNet::State::Alone && !g_band.busy && g_search.due(now)) {
+        wifi_sta_list_t devices = {};
+        esp_wifi_ap_get_sta_list(&devices);
+        search = g_search.go(now, devices.num, web::use(), scanning);
+    }
+    // A scan ends a try to join, and the other way round
+    const bool dropped = g_dropped.exchange(false) && g_drop_reason != WIFI_REASON_ASSOC_LEAVE;  // that was us
+    const BandNet::Out out =
+        g_band_net.step({now, g_associated, g_joined, dropped, g_band.heard, g_band.busy || scanning, search});
+    if (out.leave) {
+        esp_wifi_disconnect();
+        g_search.failed(now);
+    }
+    if (out.leave && g_hotspot) {
+        set_up_hotspot();  // it goes to the channel of the main board
+    }
+    hotspot(out.hotspot);
+    if (out.connect) {
+        join_band();
+    }
+    if (g_band_net.state() != before) {
+        static const char *const kNames[] = {"off", "joining", "joined", "alone"};
+        ESP_LOGI(TAG, "band: %s", kNames[static_cast<int>(g_band_net.state())]);
+        app::changed();
+    }
+}
+
+Address address_of(esp_netif_t *netif)
+{
+    esp_netif_ip_info_t ip = {};
+    if (!netif || esp_netif_get_ip_info(netif, &ip) != ESP_OK) {
+        return {0, 0};
+    }
+    return {ip.ip.addr, ip.netmask.addr};
+}
+
+}  // namespace
+
+void start(const Band &first)
+{
+    uint8_t mac[6];
+    ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP));
+    char name[24];
+    snprintf(name, sizeof name, "%s%02X%02X", kHotspotPrefix, mac[4], mac[5]);
+    g_ap_ssid = name;
+    drop_old_password();
+
+    ESP_ERROR_CHECK(esp_netif_init());
+    g_ap_if = esp_netif_create_default_wifi_ap();
+    g_sta_if = esp_netif_create_default_wifi_sta();
+    esp_netif_set_hostname(g_sta_if, kHostName);
+    const wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_wifi_init(&init));
+    ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, nullptr));
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, nullptr));
+    // The hotspot gets its name while the radio is still off. Its settings only go in while
+    // its mode is on, and without them it would have another name for a moment.
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
+    ESP_ERROR_CHECK(set_up_hotspot());
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+    ESP_ERROR_CHECK(esp_wifi_start());
+    esp_wifi_set_ps(WIFI_PS_NONE);  // the board has its own supply, and power saving adds key delay
+
+    printf("\n"
+           "  Hotspot:             %s, no password\n"
+           "  Page on the hotspot: http://192.168.4.1, should open by itself\n\n",
+           g_ap_ssid.c_str());
+
+    Guard g(g_lock);
+    if (nvs_text("ssid", g_ssid) && !g_ssid.empty()) {
+        nvs_text("password", g_password);
+    }
+    if (first.ssid[0]) {
+        change_band(first);
+        band_tick();
+    } else if (!g_ssid.empty()) {
+        if (kStaysOn) {
+            hotspot(true);
+        }
+        begin_join();
+    } else {
+        hotspot(true);
+    }
+}
+
+void tick()
+{
+    Guard g(g_lock);
+    if (g_start_forget) {
+        g_start_forget = false;
+        forget_network();
+        app::changed();
+    }
+    if (g_band.ssid[0]) {
+        band_tick();
+    } else {
+        home_tick();
+    }
+    if (g_start_scan && !g_scanning && !(g_wants_join && !g_joined) &&
+        g_band_net.state() != BandNet::State::Joining) {
         g_start_scan = false;
         g_scan_done = false;
         g_scanning = esp_wifi_scan_start(nullptr, false) == ESP_OK;
@@ -409,6 +523,32 @@ void tick()
         g_scanning = false;
         app::changed();
     }
+}
+
+void band(const Band &now)
+{
+    Guard g(g_lock);
+    if (strcmp(now.ssid, g_band.ssid) != 0 || (now.ssid[0] && now.choice != g_band.choice)) {
+        change_band(now);
+        app::changed();
+    }
+    g_band = now;
+}
+
+uint32_t band_address()
+{
+    Guard g(g_lock);
+    return g_band.ssid[0] ? home_address().ip : 0;
+}
+
+void main_boards_json(Json &j, const char *key)
+{
+    Guard g(g_lock);
+    j.arr(key);
+    for (const Network &n : g_main_boards) {
+        j.obj().str("name", n.ssid).num("signal", n.rssi).end_obj();
+    }
+    j.end_arr();
 }
 
 bool reachable() { return g_hotspot_run || g_joined; }
@@ -461,7 +601,8 @@ int hotspot_devices()
 void to_json(Json &j, const char *key, bool with_networks)
 {
     wifi_ap_record_t ap = {};
-    const bool is_joined = g_joined;
+    const bool in_band = band_address() != 0;
+    const bool is_joined = g_joined && !in_band;
     const bool have_signal = is_joined && esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
     char ip[16] = "";
     const Address a = home_address();
@@ -475,6 +616,7 @@ void to_json(Json &j, const char *key, bool with_networks)
     j.flag("joined", is_joined).flag("joining", g_start_join || (g_wants_join && !is_joined));
     j.str("network", g_trying_new || g_start_join ? g_new_ssid : g_ssid);
     j.str("address", ip).str("host", kHostName).num("signal", have_signal ? ap.rssi : 0);
+    j.flag("resting", g_band.ssid[0] != 0);  // the home network, because of the band
     j.str("problem", g_problem).flag("scanning", g_scanning || g_start_scan);
     if (with_networks) {
         j.arr("networks");

@@ -284,8 +284,69 @@ TEST(closing_one_page_leaves_the_other)
     g_sent.clear();
     key(0x80, 64, 0, 1);  // nothing held, nothing sent
     key(0xb0, 64, 127, 1);
-    key(0x90, 64, 100, midi::kMaxPages + 1);
+    key(0x90, 64, 100, midi::kBand + 1);
     CHECK(g_sent.empty());
+}
+
+TEST(the_main_board_plays_beside_everybody)
+{
+    fresh();
+    key(0x90, 60, 100);
+    key(0x90, 60, 90, midi::kBand);
+    key(0x90, 64, 90, midi::kBand);
+    key(0x90, 67, 100, 1);
+    key(0xb0, 64, 127, midi::kBand);
+    CHECK(!midi::quiet());
+    // A key counts for who pressed it
+    g_sent.clear();
+    key(0x80, 60, 0);
+    CHECK(g_sent.empty());
+    key(0x90, 60, 100);
+    // The radio is quiet: what came from there ends, pedal and all, and nothing else does
+    g_sent.clear();
+    midi::band_quiet();
+    CHECK(g_sent == (List{{0x80, 64, 0}, {0xb0, 64, 0}}));
+    g_sent.clear();
+    key(0x80, 64, 0, midi::kBand);  // its end comes late
+    CHECK(g_sent.empty());
+    key(0x80, 60, 0);
+    key(0x80, 67, 0, 1);
+    CHECK(g_sent == (List{{0x80, 60, 0}, {0x80, 67, 0}}));
+    // Transposed like the keyboard here, and its knobs reach what they are tied to
+    settings::set(Set::Transpose, 12);
+    g_sent.clear();
+    key(0x90, 60, 90, midi::kBand);
+    key(0x80, 60, 0, midi::kBand);
+    key(0xb0, 1, 127, midi::kBand);
+    CHECK(g_sent == (List{{0x90, 72, 90}, {0x80, 72, 0}, {0xb0, 1, 127}}));
+    // quiet() waits for its keys too
+    fake_time += 5000000;
+    CHECK(midi::quiet());
+    key(0x90, 60, 90, midi::kBand);
+    fake_time += 5000000;
+    CHECK(!midi::quiet());
+    key(0x80, 60, 0, midi::kBand);
+}
+
+TEST(who_has_played)
+{
+    fresh();
+    const midi::Played before = midi::played();
+    fake_time += 1000;
+    key(0x90, 60, 100);
+    key(0x90, 60, 0);
+    fake_time += 1000;
+    key(0x90, 60, 100, 3);
+    fake_time += 1000;
+    key(0x90, 62, 100, midi::kBand);
+    const midi::Played p = midi::played();
+    CHECK_EQ(static_cast<uint16_t>(p.notes - before.notes), 3);
+    CHECK(p.keyboard == fake_time - 2000 && p.page == fake_time - 1000 && p.band == fake_time);
+    midi::Event e[32];
+    size_t n;
+    while ((n = midi::drain(e, 32)) == 32) {
+    }
+    CHECK(n >= 4 && e[n - 1].source == 2 && e[n - 2].source == 1 && e[n - 3].source == 0);
 }
 
 TEST(a_tied_pad_is_not_played)

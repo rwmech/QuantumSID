@@ -34,6 +34,7 @@
 #include "stats.h"
 #include "status_light.h"
 #include "storage.h"
+#include "unit.h"
 #include "usb_midi.h"
 #include "web.h"
 #include "wifi.h"
@@ -82,7 +83,8 @@ extern "C" void app_main()
     player::start();
     modlink::start();
     usb_midi::start();
-    wifi::start();
+    wifi::start(unit::network());
+    unit::start();
     name_service::start();
     stats::start();
     const bool web_up = web::start();
@@ -94,6 +96,7 @@ extern "C" void app_main()
 
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(200));
+        unit::tick();
         wifi::tick();
         settings::save_if_quiet();
         midi::tick();

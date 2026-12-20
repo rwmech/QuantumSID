@@ -27,8 +27,22 @@ constexpr int kMostDevices = 4;
 constexpr bool kStaysOn = false;  // the hotspot goes off once the home network is joined
 #endif
 
-void start();
 void tick();  // housekeeping task, a few times a second
+
+// This board as a unit of a band. While ssid is set it belongs on the hotspot of that main
+// board, and the home network rests. From the task that calls tick(), each time before it.
+struct Band {
+    char ssid[33];
+    uint8_t channel;  // where the main board was last, 0 for not known
+    bool busy;        // somebody plays: no change of network now
+    uint32_t choice;  // another number when somebody has chosen again
+    int64_t heard;    // when the radio last heard the main board, 0 for never
+};
+void band(const Band &now);
+void start(const Band &first = {});  // what band() would get, so that no other network is tried first
+uint32_t band_address();  // this board's on that hotspot, 0 for none yet
+void main_boards_json(Json &j, const char *key);  // what the last scan found
+
 bool reachable();  // the hotspot is up, or the home network has given an address
 
 void scan();  // starts a scan, results appear in to_json()

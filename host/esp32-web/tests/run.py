@@ -22,7 +22,7 @@ PROJECT = os.path.dirname(HERE)
 TOP = os.path.dirname(os.path.dirname(PROJECT))
 WORK = os.path.join(PROJECT, ".pio", "tests")
 MAIN = os.path.join(PROJECT, "main")
-SOURCES = ["band_radio.cpp", "demo.cpp", "length.cpp", "mapping.cpp", "midi.cpp", "portal.cpp", "profile.cpp", "text.cpp"]
+SOURCES = ["band_radio.cpp", "band_unit.cpp", "demo.cpp", "length.cpp", "mapping.cpp", "midi.cpp", "portal.cpp", "profile.cpp", "text.cpp"]
 # A second program for this test, with more of the board in it and files in memory
 BOARD_TEST = "board_test.cpp"
 BOARD_SOURCES = SOURCES + ["lengths.cpp", "library.cpp", "profiles.cpp", "sound.cpp", "storage.cpp"]
@@ -32,6 +32,43 @@ FLAGS = ["-std=c++17", "-O1", "-DQSID_NO_RESID"]
 
 # (test that must fail, file in main/, original text, text with the bug)
 BUGS = [
+    ("band_net_keeps_the_hotspot_of_who_chose", "band_net.h", "hotspot_ = hotspot_ && !in.associated;", ""),
+    ("band_net_joins_the_main_board", "band_net.h", "            } else if (in.dropped) {\n                out.connect = true;\n", "            } else if (false) {\n"),
+    ("band_net_opens_its_own_hotspot_without_a_main_board", "band_net.h", "        hotspot_ = true;\n", ""),
+    ("band_net_opens_its_own_hotspot_without_a_main_board", "band_net.h", "(there || in.search)", "there"),
+    ("band_net_does_not_leave_while_somebody_plays", "band_net.h", "!in.busy && ", ""),
+    ("band_net_is_reachable_when_the_main_board_does_not_work", "band_net.h", "in.now - since_ >= kJoin || ", ""),
+    ("band_net_is_reachable_when_the_main_board_does_not_work", "band_net.h", "in.now - std::max(in.heard, since_) >= kSilent || ", ""),
+    ("band_net_is_reachable_when_the_main_board_does_not_work", "band_net.h", "fail(in.now, there ? retry_ : 0);", "fail(in.now, 0);"),
+    ("band_net_never_locks_anybody_out", "band_net.h", " || in.now - linked_ >= kSilent", ""),
+    ("band_net_keeps_the_hotspot_of_who_chose", "band_net.h", "        hotspot_ = hotspot;\n", "        hotspot_ = false;\n"),
+    ("band_unit_finds_its_main_board", "band_unit.cpp", "            changed_ = changed_ || home_.place != w.place;\n", ""),
+    ("band_unit_finds_its_main_board", "band_unit.cpp", "        post(band::MSG_BYE, band::encode(bye, content()));\n", ""),
+    ("band_unit_finds_its_main_board", "band_unit.cpp", "ok && w.place != 0", "ok"),
+    ("band_unit_says_hello_again_with_its_address", "band_unit.cpp", "if (renew_ && ", "if (false && "),
+    ("band_unit_listens_to_its_own_main_board_only", "band_unit.cpp", " || !same(from, home_.main) || f.band", " || f.band"),
+    ("band_unit_listens_to_its_own_main_board_only", "band_unit.cpp", " || f.band != home_.band) {", ") {"),
+    ("band_unit_listens_to_its_own_main_board_only", "band_unit.cpp", "known ? !same(from, home_.main) : strcmp(h.ssid, home_.ssid) != 0", "strcmp(h.ssid, home_.ssid) != 0"),
+    ("band_unit_listens_to_its_own_main_board_only", "band_unit.cpp", "if (to_all != (f.type == band::MSG_BEAT))", "if (false)"),
+    ("band_unit_is_played_over_a_bad_radio", "band_unit.cpp", "if (!(to_all ? all_ : ours_).take(f.seq)) {", "if (false) {"),
+    ("band_unit_lets_go_when_the_radio_goes_quiet", "band_unit.cpp", "    keys_.tick(now, host_);\n", ""),
+    ("band_unit_lets_go_when_the_radio_goes_quiet", "band_unit.cpp", " || run_ != h.run", ""),
+    ("band_unit_lets_go_when_the_radio_goes_quiet", "band_unit.cpp", "    host_.left();\n", ""),
+    ("band_unit_says_hello_to_a_main_board_that_does_not_know_it", "band_unit.cpp", " && now - hello_at_ >= kSoonest) {\n                hurry", ") {\n                hurry"),
+    ("band_unit_says_hello_to_a_main_board_that_does_not_know_it", "band_unit.cpp", "                hurry_hello(now);\n            }\n        }", "            }\n        }"),
+    ("band_unit_tells_its_settings_and_every_change", "band_unit.cpp", "arrived && i < flying_count_", "i < flying_count_"),
+    ("band_unit_tells_its_settings_and_every_change", "band_unit.cpp", "        listed_[first + i] = true;\n", ""),
+    ("band_unit_tells_about_its_tune", "band_unit.cpp", "band::MSG_TUNE_STATE && arrived", "band::MSG_TUNE_STATE"),
+    ("band_unit_tells_about_its_tune", "band_unit.cpp", "knows_tune_ && !runs && ", "knows_tune_ && "),
+    ("band_unit_passes_on_the_keyboard_and_the_beat", "band_unit.cpp", "    bars_.stop();\n", ""),
+    ("band_unit_survives_anything_on_the_radio", "band_unit.cpp", "            home_.place = 0;\n", "            home_.place = h.channel;\n"),
+    ("band_unit_checks_what_was_stored", "band_unit.cpp", " && memchr(h.name, 0, sizeof h.name)", ""),
+    ("band_unit_checks_what_was_stored", "band_unit.cpp", "band::is_main_hotspot(h.ssid) && ", ""),
+    ("the_main_board_plays_beside_everybody", "midi.cpp", "return who == kBand ? kFar : kOwn;", "return kOwn;"),
+    ("the_main_board_plays_beside_everybody", "midi.cpp", "void band_quiet() { let_go(kBand); }", "void band_quiet() {}"),
+    ("the_main_board_plays_beside_everybody", "midi.cpp", "    for (const auto &side : g_held) {", "    for (const auto &side : {g_held[kOwn]}) {"),
+    ("who_has_played", "midi.cpp", "        g_notes++;\n", ""),
+    ("who_has_played", "midi.cpp", "who == kKeyboard ? 0 : who == kBand ? 2 : 1", "who == kKeyboard ? 0 : 1"),
     ("the_light_keeps_to_its_brightness", "light_mix.h", "(std::min(c[i], kFull) * top", "(c[i] * top"),
     ("the_light_keeps_to_its_brightness", "light_mix.h", "out[strongest] = std::max(out[strongest], 1);", ""),
     ("the_light_keeps_to_its_brightness", "light_mix.h", "percent <= 0 ? 0 : ", ""),
@@ -61,7 +98,7 @@ BUGS = [
      "            for (size_t k = 0; k < n; k++) list[at] = list[next];\n            from[at] = static_cast<uint16_t>(at);\n"
      "            at = next;"),
     ("a_key_takes_no_lock", "midi.cpp", "g_mapper.listens(status, d1) && feed(", "feed("),
-    ("pedal_ends_when_the_channel_changes", "midi.cpp", "        g_only = only;\n        let_go(kKeyboard);", "        g_only = only;"),
+    ("pedal_ends_when_the_channel_changes", "midi.cpp", "        g_only[side] = only;\n        let_go(who);", "        g_only[side] = only;"),
     ("a_removed_keyboard_leaves_nothing_on", "midi.cpp", "            surely([] { g_mapper.unplugged(g_out); });\n", ""),
     ("two_keys_on_one_note", "midi.cpp", "    if (n <= 1) {", "    {"),
     ("the_end_matches_after_a_transpose", "midi.cpp", "end(channel, held, kind == 0x80 ? d2 : 0, t0, Hurry::Key);",
@@ -106,10 +143,10 @@ BUGS = [
     ("the_volume_gets_through_wherever_a_panic_does", "timing.h", "kMust = kKeyUp + 40;", "kMust = kKeyUp;"),
     ("learning_ends_with_the_page_that_asked", "midi.cpp", "who == kKeyboard || who == g_learner ||", "who == kKeyboard ||"),
     ("learning_ends_with_the_page_that_asked", "midi.cpp", "|| g_learner == kNobody)", ")"),
-    ("learning_goes_on_after_a_change_of_channel", "midi.cpp", "        let_go(kKeyboard);\n    }\n    const bool heard",
-     "        release(kKeyboard);\n    }\n    const bool heard"),
+    ("learning_goes_on_after_a_change_of_channel", "midi.cpp", "        let_go(who);\n    }\n    const bool heard",
+     "        release(who);\n    }\n    const bool heard"),
     ("the_page_never_holds_up_a_knob", "midi.cpp", "    {\n        Guard g(g_lock);\n        now = {", "    Guard g(g_lock);\n    {\n        now = {"),
-    ("quiet_waits_for_the_player", "midi.cpp", "            if (note != kNone) {\n                return false;", "            if (note != kNone) {\n                return true;"),
+    ("quiet_waits_for_the_player", "midi.cpp", "                if (note != kNone) {\n                    return false;", "                if (note != kNone) {\n                    return true;"),
     ("requests_with_nonsense", "midi.cpp", "!whole(body, \"index\", 0, g_mapper.count() - 1, index)", "!whole(body, \"index\", -1, g_mapper.count() - 1, index)"),
     ("only_this_one", "mapping.cpp", "if (i != keep && same_source", "if (same_source"),
     ("standard_profile", "mapping.cpp", "d.controller, v - d.low);", "d.controller, v);"),

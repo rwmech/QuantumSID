@@ -13,6 +13,10 @@
 
 #include "util.h"
 
+namespace band {
+struct TuneState;
+}
+
 namespace player {
 
 enum class Cmd : uint8_t {
@@ -36,5 +40,6 @@ bool send(Cmd cmd, uint32_t id = 0, uint16_t song = 0);  // never waits, false i
 void forget(uint32_t id);  // the tune was deleted
 void chosen(uint32_t &id, uint16_t &song);  // what plays or played last, 0 for nothing or the demo
 void to_json(Json &j, const char *key);
+void describe(band::TuneState &out);  // the same for the main board of a band. May wait for storage
 
 }  // namespace player
