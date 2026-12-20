@@ -24,7 +24,8 @@ Goals, in priority order:
 - The hotspot is open and answers the test addresses of Android, Apple and Windows as designed (asked with curl). A PC on it with one adapter keeps its internet on another.
 - Checked on the boards through the web requests, with the volume at 0: the figures of the Stats tab come in from both boards (36 degrees in the module, 45 in the ESP32), the demos of the poly synths start and stop, and 22 of the owner's 24 tunes play, each for 7 s, with 76% load at most (worst block 79%) and no underruns. The other two are RSID files, which v1 does not promise.
 - The length of every tune is worked out on the ESP32 (2026-12-20). Passes its PC tests, not on the boards yet. The ESP32 needs new firmware for it, the module does not: `engine/` has changed, but nothing the module does with it. The same build no longer counts the noise of a module restart as link errors.
-- Not tested on hardware: the map icons and the Filter and Knobs tabs with a real keyboard, joining a Wi-Fi network from the page, a MIDI keyboard, filter sweeps by ear, crash handling, Reed Organ load, the demo timed over a full minute.
+- A MIDI keyboard on the USB port works: it plays, and a key of it can be mapped with the map icons (owner, 2026-12-20).
+- Not tested on hardware: the Filter and Knobs tabs with a real knob, joining a Wi-Fi network from the page, mapping with a real knob, filter sweeps by ear, crash handling, Reed Organ load, the demo timed over a full minute.
 - The Wi-Fi setup portal is built and passes its PC tests, not tried with real phones.
 - Next: the rest of the bring-up, and the portal on real phones, both in docs/plan.md. The steps for the bench are in firmware/README.md under "Flash and first sound".
 - Protocol 1, the spec for both sides: docs/protocol.md. Done and queued work: docs/plan.md. How the parts fit: docs/architecture.md.
@@ -90,6 +91,7 @@ Only after these does the full device design get carved out.
 - 2026-12-20: The length of a tune is worked out on the board, by running the tune silently in the background, also for tunes that were there before. The fixed time under Playlist is only for tunes whose length is unknown. The page never shows a length that was not worked out or typed.
 - 2026-12-20: A typed length always wins. The length of a tune that loops is the intro and one pass.
 - 2026-12-20: Limits for that work: 60 s for a song, 15 minutes for a file. What runs into one counts as unknown and is not tried again until `kScanVersion` goes up. It waits while a key is held.
+- 2026-12-20: The Sounds list has one line per sound, with the description on hover, asked for by the owner: the panel took too much of a 1920x1080 screen. The card stands beside the panel, and comes with the arrow keys too. Search and filters take two rows, the kinds are a menu, and the key that closes the panel is in the row of tabs. 16 sounds are in sight at 1920x965 with the keys shown, 2 before.
 
 ## Hardware v0.1 draft board (see hardware/README.md)
 
