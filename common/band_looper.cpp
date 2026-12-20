@@ -36,6 +36,13 @@ void Part::play(const Pattern *pattern, int64_t at) {
   change_at_ = at;
 }
 
+void Part::put_back(const Later &l, int64_t earliest) {
+  change_ = Change::None;
+  if (!l.any) return;
+  const int64_t at = std::max(l.at, earliest);
+  if (l.pattern) play(l.pattern, at); else stop(at);
+}
+
 void Part::stop(int64_t at) {
   change_ = Change::Stop;
   change_at_ = at;
@@ -44,6 +51,7 @@ void Part::stop(int64_t at) {
 void Part::drop() {
   pattern_ = next_ = nullptr;
   change_ = Change::None;
+  if (wakes_) silent_ = wakes_ = false;  // the tick it waited for may never come
 }
 
 void Part::stop_now(uint64_t now, Out &out) {
@@ -69,6 +77,7 @@ void Part::silence(uint64_t now, Out &out) { rest(now, out); }
 void Part::hand_out(uint8_t status, uint8_t a, uint8_t b, uint64_t when, Out &out) {
   sent_until_ = std::max(sent_until_, when);
   const uint8_t msg[3] = {static_cast<uint8_t>(status | (channel & 15)), a, b};
+  messages_++;
   out.send(msg, sent_until_);
 }
 
@@ -93,7 +102,15 @@ int Part::first_end() const {
   return first;
 }
 
+bool Part::just_heard(int key, int64_t tick) const {
+  if (edited_at_ == INT64_MIN || tick - edited_at_ >= kSoon) return false;
+  return std::any_of(heard_, heard_ + kHeard, [&](const Note &n) {
+    return n.end && n.key == key && n.start < edited_at_ && tick - n.start < kSoon;
+  });
+}
+
 void Part::start(const BarClock &clock, const Event &e, int64_t tick, Out &out) {
+  if (e.kind == EVENT_NOTE && just_heard(static_cast<int>(e.a), tick)) return;
   const uint64_t when = time_of(clock, tick);
   uint8_t msg[3];
   message_of(e, msg);
@@ -107,6 +124,7 @@ void Part::start(const BarClock &clock, const Event &e, int64_t tick, Out &out) 
     const int most = voices && voices < kSounding ? voices : kSounding;
     while (sounding_ >= most) end(0, when, out);
     note_[sounding_++] = {tick, tick + static_cast<int64_t>(e.length), static_cast<uint8_t>(e.a)};
+    heard_[heard_at_++ % kHeard] = {tick, 1, static_cast<uint8_t>(e.a)};
   } else if (e.kind == EVENT_CONTROL && e.a == kPedal) {
     pedal_ = e.b != 0;
   } else if (e.kind == EVENT_BEND) {
@@ -125,9 +143,11 @@ uint64_t Part::time_of(const BarClock &clock, int64_t tick) const {
 }
 
 // All that is due in [done_, until), in the order of time. An end comes before a start.
-void Part::window(const BarClock &clock, int64_t until, Out &out) {
-  if (done_ >= until) return;
-  int count = 0, i = 0;
+// False if it was too much for one go. Then done_ says how far it came.
+bool Part::window(const BarClock &clock, int64_t until, Out &out) {
+  if (done_ >= until) return true;
+  int count = 0, i = 0, notes = 0, values = 0;
+  int64_t last = done_;
   int64_t round = origin_, length = 0;
   if (pattern_ && !silent_) {
     length = pattern_->bars() * clock.ticks_in_bar();
@@ -144,20 +164,32 @@ void Part::window(const BarClock &clock, int64_t until, Out &out) {
     }
     const int64_t starts = count ? round + static_cast<int64_t>(pattern_->at(i).at) : kFar;
     const int e = first_end();
-    if (e >= 0 && note_[e].end <= starts && note_[e].end < until) {
-      end(e, time_of(clock, note_[e].end), out);
+    const bool ends = e >= 0 && note_[e].end <= starts;
+    const int64_t tick = ends ? note_[e].end : starts;
+    if (tick >= until) break;
+    if (tick > last) {
+      if (messages_ >= kMostMessages) {
+        done_ = tick;
+        return false;
+      }
+      last = tick;
+      notes = values = 0;
+    }
+    if (ends) {
+      end(e, time_of(clock, tick), out);
       continue;
     }
-    if (starts >= until) break;
-    start(clock, pattern_->at(i), starts, out);
-    i++;
+    const Event &event = pattern_->at(i++);
+    if (event.kind == EVENT_NOTE ? notes++ < kMostNotes : values++ < kMostValues) start(clock, event, tick, out);
   }
   done_ = until;
+  return true;
 }
 
 void Part::run(const BarClock &clock, uint64_t now, Out &out) {
   if (!clock.running()) return;
   sent_until_ = std::min(sent_until_, now + kMostLead);
+  messages_ = 0;
   const int64_t until = horizon(clock, now);
   if (until - done_ > kJump || done_ - until > kJump) {
     silence(now, out);
@@ -169,14 +201,14 @@ void Part::run(const BarClock &clock, uint64_t now, Out &out) {
     const int64_t waking = wakes_ ? wake_at_ : kFar;
     const int64_t at = std::min(change, waking);
     if (at >= until) break;
-    window(clock, at, out);
+    if (!window(clock, at, out)) return;
     if (waking == at) {
       silent_ = wakes_ = false;
       continue;
     }
     rest(time_of(clock, at), out);
     pattern_ = change_ == Change::Play ? next_ : nullptr;
-    origin_ = change_at_;
+    origin_ = at;
     next_ = nullptr;
     change_ = Change::None;
   }
@@ -212,7 +244,8 @@ uint64_t Part::next(const BarClock &clock, uint64_t latest) const {
 
 void Looper::beat(const Beat &beat, uint64_t now, Host &host) {
   const bool was = clock_.running();
-  const int64_t before = clock_.ticks_at(now);
+  const int64_t before = clock_.ticks_at(std::max(now, seen_));  // the shared time itself can go back
+  seen_ = now;
   const auto put_down = [&] {
     for (int i = 0; i < kTracks; i++) {
       if (recording(i)) finish(i, before);
@@ -232,10 +265,12 @@ void Looper::beat(const Beat &beat, uint64_t now, Host &host) {
   if (again) put_down();
   clock_.take(beat);
   if (!beat.running || (was && !again)) return;
-  // It starts, or we come in later: every loop is where it would be if it ran since beat 0
+  // It starts, or we come in later: every loop is where it would be if it ran since beat 0.
+  // So after a stop all of them begin at their own start, together
   if (tick >= 0 && tick < kTicks) tick = 0;
   for (Track &t : track_) {
-    const Pattern *const p = t.part.coming() ? t.part.coming() : t.part.changes() ? nullptr : t.part.pattern();
+    const Pattern *const coming = t.part.coming();
+    const Pattern *const p = coming ? coming : t.part.changes() ? nullptr : t.part.pattern();
     t.part.drop();
     t.part.set_tick(tick);
     if (p) t.part.play(p, 0);
@@ -244,6 +279,7 @@ void Looper::beat(const Beat &beat, uint64_t now, Host &host) {
 
 void Looper::tick(uint64_t now, Host &host) {
   if (!clock_.running()) return;
+  seen_ = now;
   const int64_t tick = clock_.ticks_at(now), bar = clock_.ticks_in_bar();
   for (int i = 0; i < kTracks; i++) {
     Take &take = store_.take[i];
@@ -257,7 +293,10 @@ void Looper::tick(uint64_t now, Host &host) {
           p.set_bars(static_cast<int>(std::min<int64_t>(bars, kMaxPatternBars)));
           change(i, track_[i].slot);
         }
-        if (bars > kMaxPatternBars) take.open = false;
+        if (bars > kMaxPatternBars) {  // that is as long as it gets
+          take.open = false;
+          if (!stay) take.until = take.origin + ticks(p);
+        }
       }
       if (!take.open && !take.over && tick >= take.origin + ticks(p)) take.over = true;
       if (tick >= take.until) finish(i, take.until);
@@ -276,9 +315,8 @@ uint64_t Looper::next(uint64_t now) const {
   return std::max(at, now);
 }
 
-int64_t Looper::next_bar(uint64_t now) const {
-  int64_t tick = clock_.ticks_at(now);
-  for (const Track &t : track_) tick = std::max(tick, t.part.tick());
+int64_t Looper::next_bar(int track, uint64_t now) const {
+  const int64_t tick = std::max(clock_.ticks_at(now), track_[real(track)].part.tick());
   const int64_t bar = clock_.ticks_in_bar();
   return -floor_div(-tick, bar) * bar;
 }
@@ -294,6 +332,7 @@ void Looper::begin(int track, int64_t origin, bool over) {
   take.from = origin - kTicks / 2;
   take.over = over;
   if (!over && !take.open && !stay) take.until = origin + ticks(p);
+  take.before = t.part.later();
   t.part.play(&p, origin);
 }
 
@@ -311,6 +350,7 @@ void Looper::record(int track, uint64_t now, Host &host) {
   take = Take();
   take.on = true;
   take.over = over;
+  take.fresh = !over;
   take.open = !over && new_bars == 0;
   std::fill(take.moved, take.moved + Take::kMoving, Take::kNever);
   if (!over) {
@@ -326,7 +366,7 @@ void Looper::record(int track, uint64_t now, Host &host) {
     } else if (start == Start::FirstKey) {
       take.armed = true;
     } else {
-      int64_t at = next_bar(now);
+      int64_t at = next_bar(track, now);
       if (at - tick < kTicks) at += bar;  // too soon to get ready
       begin(track, at + std::max(count_in - 1, 0) * bar, over);
     }
@@ -352,7 +392,7 @@ void Looper::stop_recording(int track, uint64_t now) {
   Take &take = store_.take[track];
   const int64_t tick = clock_.ticks_at(now);
   if (take.armed || !clock_.running() || tick < take.from) {
-    if (!take.armed) track_[track].part.cancel();
+    if (!take.armed) track_[track].part.put_back(take.before, next_bar(track, now));
     call_off(track);
   } else if (take.open) {
     close(track, tick);
@@ -373,17 +413,32 @@ void Looper::close(int track, int64_t tick) {
   Pattern &p = mine(track, t.slot);
   const int64_t bar = clock_.ticks_in_bar();
   const int64_t played = std::max<int64_t>(tick - take.origin, 0);
-  const int64_t bars = played / bar;
+  const bool late = played >= bar && played % bar * 4 < bar;
+  const int64_t bars = played / bar + !late, end = take.origin + bars * bar;
+  if (late) {
+    // It has started over already. What was played since is the next round and not in here
+    settle(track, true);
+    for (Finger &f : take.finger) {
+      if (!f.used || f.start < end) continue;
+      f.used = false;
+      take.fingers--;
+    }
+    p.cut(static_cast<int>(bars), static_cast<uint32_t>(bars * bar));
+    take.pedal_down = take.bent = false;  // as they are at the end that it has now
+    for (int i = 0; i < p.count(); i++) {
+      const Event &e = p.at(i);
+      if (e.kind == EVENT_CONTROL && e.a == kPedal) take.pedal_down = e.b != 0;
+      if (e.kind == EVENT_BEND) take.bent = e.a != 0 || e.b != 64;
+    }
+    finish(track, end);
+  } else {
+    p.set_bars(static_cast<int>(bars));
+    take.until = end;
+  }
   take.open = false;
   change(track, t.slot);
-  if (bars >= 1 && played % bar * 4 < bar) {  // a little late. It has started over already
-    p.set_bars(static_cast<int>(bars));
-    t.part.set_tick(std::min(t.part.tick(), tick));  // nothing of that has been played yet
-    finish(track, tick);
-  } else {
-    p.set_bars(static_cast<int>(bars + 1));
-    take.until = take.origin + (bars + 1) * bar;
-  }
+  // The track may have run past that end, with nothing to play there. Late is better than never
+  t.part.set_tick(std::min(t.part.tick(), end));
 }
 
 void Looper::finish(int track, int64_t at) {
@@ -473,18 +528,22 @@ void Looper::settle(int track, bool all) {
       if (f.used && f.ready && (!first || f.start < first->start)) first = &f;
     }
     if (!first) return;
-    // Before the start of a loop whose length is not known, nobody can say where that is
-    if (take.open && first->start < take.origin && !all) return;
-    if (!all && clock_.running() && first->start >= track_[track].part.tick()) return;
+    const int64_t at = take.fresh ? std::max(first->start, take.origin) : first->start;  // as put() does
+    if (!all && clock_.running() && at >= track_[track].part.tick()) return;
     put(track, *first);
     first->used = false;
     take.fingers--;
   }
 }
 
-void Looper::put(int track, const Finger &f) {
+void Looper::put(int track, const Finger &finger) {
   const int slot = track_[track].slot;
   Take &take = store_.take[track];
+  Finger f = finger;
+  if (take.fresh && f.start < take.origin) {  // a little early for the first beat, not at the very end
+    f.start = take.origin;
+    f.end = std::max(f.end, f.start + 1);
+  }
   Pattern &p = mine(track, slot);
   const int64_t length = ticks(p);
   const int64_t round = std::max<int64_t>(floor_div(f.start - take.origin, length), 0);
@@ -544,7 +603,7 @@ void Looper::play(int track, int slot, uint64_t now) {
   end_recording(track, now);
   settle(track, true);
   Track &t = track_[track];
-  const int64_t at = clock_.running() ? next_bar(now) : 0;
+  const int64_t at = clock_.running() ? next_bar(track, now) : 0;
   t.slot = static_cast<uint8_t>(slot);
   t.part.play(&mine(track, slot), at);
   if (t.taken) {
@@ -560,7 +619,7 @@ void Looper::stop(int track, uint64_t now) {
   if (!clock_.running() || !p.playing()) {
     p.drop();  // nothing of it sounds
   } else {
-    p.stop(next_bar(now));
+    p.stop(next_bar(track, now));
   }
 }
 
@@ -592,7 +651,7 @@ void Looper::take_over(int track, bool on, uint64_t now, Host &host) {
   if (!valid(track) || track_[track].taken == on) return;
   Track &t = track_[track];
   t.taken = on;
-  if (!on && clock_.running() && audible(track)) t.part.wake(next_bar(now));
+  if (!on && clock_.running() && audible(track)) t.part.wake(next_bar(track, now));
   refresh(now, host);
 }
 
@@ -620,7 +679,7 @@ void Looper::set(int track, const Settings &s, uint64_t now, Host &host) {
 }
 
 Looper::Settings Looper::settings(int track) const {
-  const Part &p = track_[track].part;
+  const Part &p = part(track);
   Settings s;
   s.channel = p.channel;
   s.voices = p.voices;
@@ -637,6 +696,7 @@ void Looper::silence(uint64_t now, Host &host) {
 }
 
 Looper::State Looper::state(int track, uint64_t now) const {
+  if (!valid(track)) return State::Empty;
   const Track &t = track_[track];
   if (recording(track)) {
     const Take &take = store_.take[track];
@@ -649,37 +709,18 @@ Looper::State Looper::state(int track, uint64_t now) const {
   return clock_.running() && t.part.playing() ? State::Playing : State::Waiting;
 }
 
-int64_t Looper::ticks_of(int track, int slot) const { return ticks(store_.pattern[track][slot]); }
+int64_t Looper::ticks_of(int track, int slot) const { return ticks(pattern(track, slot)); }
 
 // Editing ----------------------------------------------------------------------------------------
 
 bool Looper::edit(int track, int slot, const Edit *list, int count) {
-  if (!valid(track, slot) || count < 1 || count > kMostEdits) return false;
+  if (!valid(track, slot)) return false;
   Pattern &p = mine(track, slot);
-  // First see that all of it can be done, so that a refusal costs no step of the past
-  int events = p.count();
-  for (int i = 0; i < count; i++) {
-    if (list[i].puts) {
-      if (!is_good(list[i].in) || static_cast<int64_t>(list[i].in.at) >= ticks(p)) return false;
-      events++;
-    }
-    if (list[i].takes) {
-      int like = 1;
-      for (int k = 0; k < i; k++) like += list[k].takes && same(list[k].out, list[i].out);
-      if (p.count(list[i].out) < like) return false;
-      events--;
-    }
-  }
-  if (events > kMaxEvents) return false;
+  const uint32_t length = static_cast<uint32_t>(ticks(p));
+  if (!p.can(list, count, length)) return false;  // before keep(), so that a refusal costs no step of the past
   keep(track, slot);
-  for (int i = 0; i < count; i++) {
-    if (list[i].takes) p.remove(list[i].out);
-  }
-  for (int i = 0; i < count; i++) {
-    if (list[i].puts) p.insert(list[i].in);
-  }
-  change(track, slot);
-  return true;
+  moved(track, slot);
+  return p.edit(list, count, length);
 }
 
 int Looper::quantise(int track, int slot, uint32_t step) {
@@ -688,7 +729,7 @@ int Looper::quantise(int track, int slot, uint32_t step) {
   const uint32_t length = static_cast<uint32_t>(ticks(p));
   if (p.off_step(step, length) == 0) return 0;
   keep(track, slot);
-  change(track, slot);
+  moved(track, slot);
   return p.quantise(step, length);
 }
 
@@ -698,7 +739,7 @@ int Looper::transpose(int track, int slot, int by) {
   if (by == 0 || p.empty()) return 0;
   for (int i = 0; i < p.count(); i++) {
     const int key = static_cast<int>(p.at(i).a) + by;
-    if (p.at(i).kind == EVENT_NOTE && (key < 0 || key > 127)) return -1;
+    if ((p.at(i).kind == EVENT_NOTE || p.at(i).kind == EVENT_KEY_PRESSURE) && (key < 0 || key > 127)) return -1;
   }
   keep(track, slot);
   change(track, slot);
@@ -762,6 +803,11 @@ void Looper::clear(int track, int slot, uint64_t now, Host &host) {
   change(track, slot);
 }
 
+void Looper::moved(int track, int slot) {
+  change(track, slot);
+  if (slot == track_[track].slot) track_[track].part.edited();
+}
+
 // The past --------------------------------------------------------------------------------------
 
 // The change of this track that undo or redo has to take next, or -1
@@ -786,16 +832,24 @@ int Looper::redos(int track) const { return count_past(track, true); }
 
 void Looper::keep(int track, int slot) {
   if (!valid(track, slot)) return;
-  int place = -1;
+  int place = -1, steps[kTracks] = {}, most = 0;
   for (int i = 0; i < LoopStore::kPast; i++) {
     Past &p = past_[i];
     if (p.used && p.undone && p.track == track) p.used = false;  // another future begins
     if (!p.used) {
       place = i;
-    } else if (place < 0 || (past_[place].used && p.order < past_[place].order)) {
-      place = i;
+    } else if (++steps[p.track] > steps[most]) {
+      most = p.track;
     }
   }
+  for (int i = 0; place < 0 || past_[place].used; i++) {
+    // The oldest of the track that has the most. If it has only taken back, the furthest of that
+    if (i == LoopStore::kPast) break;
+    const Past &p = past_[i];
+    if (p.track != most) continue;
+    if (place < 0 || (p.undone == past_[place].undone ? (p.order < past_[place].order) != p.undone : !p.undone)) place = i;
+  }
+  store_.take[track].kept_round = Take::kNever;  // the next note is a step of its own
   store_.past[place].copy_from(mine(track, slot));
   Past &p = past_[place];
   p.used = true;

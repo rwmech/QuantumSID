@@ -11,6 +11,19 @@
  * Where a loop is follows from the clock each time: the tick of now, less the tick it
  * started at, modulo its length. Nothing is added up, so nothing drifts.
  *
+ * When the clock was stopped and starts again, all loops begin at their own start, together.
+ * That is how it is meant (decided by the owner): a loop that had begun in the middle of a longer
+ * one is not put back there.
+ *
+ * Rules for whoever runs a Looper. They matter, because editing a full pattern in slow memory
+ * takes milliseconds, and a key must never wait for that:
+ *   - All calls for one Looper come from one task, or from several behind one lock.
+ *   - The task that gets the live keys never takes that lock, not even to ask recording(). It
+ *     puts each key, with the time it was pressed, into a queue, and the task that calls tick()
+ *     hands it to key() from there. A few ms later does no harm, the time is in the message.
+ *   - send() and run_clock() are called inside the lock, so they must not wait for anything.
+ *   - Copy what a page wants to know inside the lock, and make text of it outside.
+ *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -42,6 +55,10 @@ class Part {
   static constexpr int kSounding = 24;                  // notes at once
   static constexpr int32_t kMostEarly = 500000;         // microseconds, and as much late
   static constexpr int32_t kMostLead = 100000;
+  // What one pattern can ask for at once. A hostile one has 1024 notes on the same tick
+  static constexpr int kMostNotes = kSounding;  // that start on one tick. The rest is left out
+  static constexpr int kMostValues = 32;        // of knobs, the same
+  static constexpr int kMostMessages = 64;      // in one run(), then it goes on with the next one
 
   // How it is sent. Change them only after silence()
   uint8_t channel = 0;  // 0 to 15
@@ -52,7 +69,14 @@ class Part {
   // At that tick, in place of what plays. The pattern has to stay where it is
   void play(const Pattern *pattern, int64_t at);
   void stop(int64_t at);
-  void cancel() { change_ = Change::None; }  // what one of those two has asked for
+  // What one of those two has asked for and is still to come, to put it back later
+  struct Later {
+    const Pattern *pattern = nullptr;
+    int64_t at = 0;
+    bool any = false;
+  };
+  Later later() const { return {coming(), change_at_, changes()}; }
+  void put_back(const Later &l, int64_t earliest);
   void stop_now(uint64_t now, Out &out);
 
   // Not heard, but it goes on counting. At once, or heard again from that tick on
@@ -67,6 +91,7 @@ class Part {
   void set_tick(int64_t tick) { done_ = tick; }
   void drop();  // plays nothing any more. After silence()
   int64_t tick() const { return done_; }  // everything before it has been sent
+  void edited() { edited_at_ = done_; }    // notes have moved: one that was just heard is not played again
 
   void run(const BarClock &clock, uint64_t now, Out &out);
   // When run() has something to do, or `latest`. An earlier call does no harm
@@ -94,7 +119,8 @@ class Part {
 
   int64_t horizon(const BarClock &clock, uint64_t now) const;
   uint64_t time_of(const BarClock &clock, int64_t tick) const;
-  void window(const BarClock &clock, int64_t until, Out &out);
+  bool window(const BarClock &clock, int64_t until, Out &out);
+  bool just_heard(int key, int64_t tick) const;
   void start(const BarClock &clock, const Event &e, int64_t tick, Out &out);
   void end(int i, uint64_t when, Out &out);
   void hand_out(uint8_t status, uint8_t a, uint8_t b, uint64_t when, Out &out);
@@ -113,6 +139,12 @@ class Part {
   bool pedal_ = false, bent_ = false;
   int sounding_ = 0;
   uint32_t jumps_ = 0;
+  int messages_ = 0;  // in this run()
+  int64_t edited_at_ = INT64_MIN;
+  static constexpr int kHeard = 8;
+  static constexpr int64_t kSoon = kTicks / 8;
+  Note heard_[kHeard] = {};  // the last ones that started
+  uint8_t heard_at_ = 0;
   Note note_[kSounding] = {};
 };
 
@@ -131,6 +163,7 @@ struct Take {
   bool armed = false;  // waits for the first key
   bool open = false;   // the length is not known yet
   bool over = false;
+  bool fresh = false;  // there was nothing before it
   bool pedal_down = false, bent = false;
   bool lost = false;        // the pattern was full
   int fingers = 0;          // how many are used
@@ -140,13 +173,14 @@ struct Take {
   int64_t kept_round = kNever;  // the round whose state before is in the past
   Finger finger[kFingers] = {};
   int64_t moved[kMoving] = {};  // when each knob was last recorded, as a tick
+  Part::Later before;           // what the track was about to do
 };
 
 // All patterns, what they were before the last changes, and what is being recorded. About
 // 1.9 MB, so whoever owns the Looper finds the room. On the board that is slow memory: nothing
 // here goes through all of it.
 struct LoopStore {
-  static constexpr int kPast = 40;
+  static constexpr int kPast = 40;  // for all tracks. If it is full, the one with the most gives up its oldest
   Pattern pattern[kTracks][kSlots];
   Pattern past[kPast];
   Take take[kTracks];
@@ -200,11 +234,11 @@ class Looper {
   // Starts, or ends if this track records. Any number of tracks can, each for its own player
   void record(int track, uint64_t now, Host &host);
   void stop_recording(int track, uint64_t now);
-  bool recording(int track) const { return store_.take[track].on; }
+  bool recording(int track) const { return valid(track) && store_.take[track].on; }
   // What is played on the instrument of that track, by whoever. Only counts while it records.
   // at: when the key was pressed
   void key(int track, const uint8_t msg[3], uint64_t at, Host &host);
-  bool lost_some(int track) const { return store_.take[track].lost; }  // the pattern was full
+  bool lost_some(int track) const { return store_.take[real(track)].lost; }  // the pattern was full
 
   // Playing --------------------------------------------------------------------------
   void play(int track, int slot, uint64_t now);  // on the next bar line
@@ -217,11 +251,6 @@ class Looper {
   void silence(uint64_t now, Host &host);  // all tracks
 
   // Editing, each can be taken back ----------------------------------------------------
-  struct Edit {
-    bool takes, puts;
-    Event out, in;
-  };
-  static constexpr int kMostEdits = 256;
   // All of it or nothing. False: an event is not there any more, or there is no room
   bool edit(int track, int slot, const Edit *list, int count);
   int quantise(int track, int slot, uint32_t step);
@@ -237,19 +266,19 @@ class Looper {
   void keep(int track, int slot);  // as it is now, for undo. Before a change from outside
   void forget_past();
 
-  // What is there ----------------------------------------------------------------------
+  // What is there. With a track or slot that does not exist it is that of the first --------
   State state(int track, uint64_t now) const;
-  bool muted(int track) const { return track_[track].mute; }
-  bool soloed(int track) const { return track_[track].solo; }
-  bool taken(int track) const { return track_[track].taken; }
-  int slot(int track) const { return track_[track].slot; }
+  bool muted(int track) const { return track_[real(track)].mute; }
+  bool soloed(int track) const { return track_[real(track)].solo; }
+  bool taken(int track) const { return track_[real(track)].taken; }
+  int slot(int track) const { return track_[real(track)].slot; }
   Settings settings(int track) const;
-  const Part &part(int track) const { return track_[track].part; }
-  const Pattern &pattern(int track, int slot) const { return store_.pattern[track][slot]; }
-  uint32_t changed(int track, int slot) const { return changed_[track][slot]; }  // another number each time
+  const Part &part(int track) const { return track_[real(track)].part; }
+  const Pattern &pattern(int track, int slot) const { return store_.pattern[real(track)][valid(0, slot) ? slot : 0]; }
+  uint32_t changed(int track, int slot) const { return changed_[real(track)][valid(0, slot) ? slot : 0]; }  // another number each time
   int64_t ticks_of(int track, int slot) const;  // how long a pattern is
-  // The tick from which a change can still be heard in full
-  int64_t next_bar(uint64_t now) const;
+  // The tick from which a change of this track can still be heard in full
+  int64_t next_bar(int track, uint64_t now) const;
   static bool valid(int track, int slot = 0) {
     return track >= 0 && track < kTracks && slot >= 0 && slot < kSlots;
   }
@@ -276,6 +305,7 @@ class Looper {
     int track_;
   };
 
+  static int real(int track) { return valid(track) ? track : 0; }
   Pattern &mine(int track, int slot) { return store_.pattern[track][slot]; }
   int64_t ticks(const Pattern &p) const { return p.bars() * clock_.ticks_in_bar(); }
   bool audible(int track) const;
@@ -290,12 +320,14 @@ class Looper {
   void put_control(int track, const Finger &f, uint32_t at, int64_t length);
   Finger &new_finger(int track);
   void change(int track, int slot) { changed_[track][slot]++; }
+  void moved(int track, int slot);  // the same, and notes have another time
   bool step(int track, bool forward);
   int find_past(int track, bool undone) const;
   int count_past(int track, bool undone) const;
 
   LoopStore &store_;
   BarClock clock_;
+  uint64_t seen_ = 0;  // the time at the last call
   Track track_[kTracks];
   Past past_[LoopStore::kPast];
   uint32_t order_ = 0;

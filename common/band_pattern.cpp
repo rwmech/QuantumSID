@@ -145,10 +145,56 @@ bool Pattern::remove(const Event &e) {
   return false;
 }
 
-int Pattern::count(const Event &e) const {
-  int n = 0;
-  for (int i = lower(static_cast<uint32_t>(e.at)); i < count_ && event_[i].at == e.at; i++) n += same(event_[i], e);
-  return n;
+bool Pattern::check(const Edit *list, int count, uint32_t ticks, Gone &gone) const {
+  if (count < 1 || count > kMostEdits) return false;
+  int left = count_;
+  for (int k = 0; k < count; k++) {
+    if (list[k].puts) {
+      if (!is_good(list[k].in) || list[k].in.at >= ticks) return false;
+      left++;
+    }
+    if (!list[k].takes) continue;
+    const Event &e = list[k].out;
+    int i = lower(static_cast<uint32_t>(e.at));
+    while (i < count_ && event_[i].at == e.at && ((gone.bit[i / 32] >> (i % 32) & 1) || !same(event_[i], e))) i++;
+    if (i >= count_ || event_[i].at != e.at) return false;
+    gone.bit[i / 32] |= 1u << (i % 32);
+    left--;
+  }
+  return left <= kMaxEvents;
+}
+
+bool Pattern::can(const Edit *list, int count, uint32_t ticks) const {
+  Gone gone;
+  return check(list, count, ticks, gone);
+}
+
+bool Pattern::edit(const Edit *list, int count, uint32_t ticks) {
+  Gone gone;
+  if (!check(list, count, ticks, gone)) return false;
+  int kept = 0;
+  for (int i = 0; i < count_; i++) {
+    if (!(gone.bit[i / 32] >> (i % 32) & 1)) event_[kept++] = event_[i];
+  }
+  uint8_t order[kMostEdits];  // of the new ones, by time
+  int fresh = 0;
+  for (int k = 0; k < count; k++) {
+    if (!list[k].puts) continue;
+    int to = fresh++;
+    for (; to > 0 && list[order[to - 1]].in.at > list[k].in.at; to--) order[to] = order[to - 1];
+    order[to] = static_cast<uint8_t>(k);
+  }
+  count_ = static_cast<uint16_t>(kept + fresh);
+  for (int to = count_ - 1; fresh; to--) {  // from the end, so that none is overwritten
+    const Event &e = list[order[fresh - 1]].in;
+    if (kept && event_[kept - 1].at > e.at) {
+      event_[to] = event_[--kept];
+    } else {
+      event_[to] = e;
+      fresh--;
+    }
+  }
+  return true;
 }
 
 void Pattern::clear() {
@@ -236,14 +282,15 @@ int Pattern::quantise(uint32_t step, uint32_t ticks) {
 
 int Pattern::transpose(int by) {
   int n = 0;
+  const auto has_key = [](const Event &e) { return e.kind == EVENT_NOTE || e.kind == EVENT_KEY_PRESSURE; };
   for (int i = 0; i < count_; i++) {
-    if (event_[i].kind != EVENT_NOTE) continue;
+    if (!has_key(event_[i])) continue;
     const int key = static_cast<int>(event_[i].a) + by;
     if (key < 0 || key > 127) return -1;
-    n++;
+    n += event_[i].kind == EVENT_NOTE;
   }
   for (int i = 0; i < count_; i++) {
-    if (event_[i].kind == EVENT_NOTE) {
+    if (has_key(event_[i])) {
       event_[i].a = static_cast<unsigned>(static_cast<int>(event_[i].a) + by) & 127;
     }
   }

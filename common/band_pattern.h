@@ -65,6 +65,13 @@ void message_of(const Event &e, uint8_t msg[3]);
 // Two that set the same thing, so that the later one counts
 bool same_control(const Event &x, const Event &y);
 
+// One event out, one in, or both
+struct Edit {
+  bool takes, puts;
+  Event out, in;
+};
+constexpr int kMostEdits = 256;  // at once
+
 class Pattern {
  public:
   int count() const { return count_; }
@@ -79,7 +86,10 @@ class Pattern {
   int insert(const Event &e);
   void remove(int i);
   bool remove(const Event &e);  // exactly this one. False if it is not there
-  int count(const Event &e) const;  // how many are exactly like it
+  // All of it or nothing, in one pass. False: an event is not there, makes no sense or lies
+  // at or behind `ticks`, or there is no room
+  bool can(const Edit *list, int count, uint32_t ticks) const;
+  bool edit(const Edit *list, int count, uint32_t ticks);
   void set_value(int i, uint8_t a, uint8_t b) {
     event_[i].a = a & 127;
     event_[i].b = b & 127;
@@ -97,13 +107,17 @@ class Pattern {
   // Every note that is not on a step to the nearest one
   int quantise(uint32_t step, uint32_t ticks);
   int off_step(uint32_t step, uint32_t ticks) const;  // how many that would move
-  int transpose(int by);               // not if one would leave 0 to 127
+  int transpose(int by);               // with the pressure on its keys. Not if one would leave 0 to 127
   int repeat(uint32_t ticks);          // twice as long, the second half like the first
   int cut(int bars, uint32_t ticks);   // ticks: of the new, shorter length
   // What is in [from, from + length) goes to `to`, in place of what is there
   int copy(uint32_t from, uint32_t to, uint32_t length);
 
  private:
+  struct Gone {  // a bit for each event
+    uint32_t bit[kMaxEvents / 32] = {};
+  };
+  bool check(const Edit *list, int count, uint32_t ticks, Gone &gone) const;
   void sort();
 
   uint16_t count_ = 0;
