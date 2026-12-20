@@ -25,7 +25,7 @@ constexpr uint32_t kLoadRuns = 256;          // Player fills the memory first
 constexpr uint32_t kSilenceMs = 20000;       // quiet for this long: it has ended
 constexpr uint32_t kNoSoundMs = 40000;       // the same before the first sound
 constexpr uint32_t kRepeatMs = 90000;        // a repeat must hold for this long
-constexpr uint32_t kStateRepeatMs = 5000;    // the same if the memory repeats too
+constexpr uint32_t kStateRepeatMs = 5000;    // the same if the whole state does too
 constexpr uint8_t kQuietLevel = 6;           // an envelope that is as good as over
 constexpr uint32_t kSampleWrites = 24;       // volume writes in a moment
 constexpr uint32_t kSampleTestMs = 8000;     // when to look for a sample player
@@ -35,6 +35,9 @@ constexpr uint32_t kLeastPartMs = 5000;      // the shortest loop in a longer on
 constexpr uint32_t kNearbyMs = 1500;
 constexpr uint32_t kMostParts = 8;
 constexpr uint32_t kCompareCost = 10;        // in C64 cycles, for advance()
+constexpr uint32_t kBytesPerCycle = 4;       // the same for memory
+constexpr uint32_t kPiece = 256;             // moments looked at in one go
+constexpr uint32_t kLongCallFrames = 8;
 
 uint32_t mix(uint32_t hash, uint32_t value) {
   hash = (hash ^ value) * 0x9E3779B1u;
@@ -123,6 +126,9 @@ void TuneLengthScan::start() {
   by_calls_ = false;
   limit_ = capacity_ / kMomentsPerSecond * player_->clock();
   search_left_ = limit_;
+  compare_left_ = limit_ / 4;
+  state_period_ = 0;
+  stuck_ = false;
   next_search_ = static_cast<uint32_t>(uint64_t{kRepeatMs} * player_->clock() / 1000);
   snapshot_taken_ = false;
   snapshot_next_ = ticks(1000);
@@ -171,17 +177,20 @@ void TuneLengthScan::stop(uint32_t last) {
   }
 }
 
-// From moment `from` on everything comes again after `period` moments.
+// From moment `from` on everything comes again after `period` moments, and this
+// has been seen for at least one period.
 void TuneLengthScan::found(uint32_t from, uint32_t period) {
   if (last_heard_ <= from + period) {
     stop(last_heard_);
     return;
   }
-  from = first_alike(from, period);
-  from_ = from;
+  from_ = cursor_ = from;
   period_ = period;
   parts_ = kMostParts;
-  phase_ = DIVIDING;
+  wrong_ = 0;
+  exact_so_far_ = true;
+  in_pass_ = false;
+  phase_ = GOING_BACK;
 }
 
 bool TuneLengthScan::heard(const Moment &m) const {
@@ -194,29 +203,47 @@ bool TuneLengthScan::heard(const Moment &m) const {
 
 // A moment is one call of the play routine, or several if they come faster than
 // frames. So a tune that changes its own tempo still repeats exactly. A tune
-// with its own interrupts is looked at once a frame.
+// with its own interrupts is looked at once a frame, and so is one with a play
+// routine that does not return, for as long as it does not.
 bool TuneLengthScan::moment_over() {
   if (!by_calls_) {
     if (now_ - moment_start_ < frame_) return false;
-    if (tune_.play != 0 && player_->init_done()) {
-      by_calls_ = true;
-      first_call_ = now_;
-      last_calls_ = player_->play_calls();
-    }
+    if (tune_.play == 0 || !player_->init_done()) return true;
+    const uint32_t so_far = player_->play_calls();
+    if (stuck_ && (so_far == last_calls_ || !player_->c64().idle())) return true;
+    by_calls_ = true;
+    first_call_ = now_;
+    last_calls_ = so_far;
+    calls_before_ = stuck_ ? so_far : 0;
+    stuck_ = false;
     return true;
   }
   const uint32_t calls = player_->play_calls() - last_calls_;
-  // A routine that never returns has its player inside.
-  if (calls < calls_each_) return now_ - moment_start_ > 8 * frame_;
-  if (calls == calls_each_ && !player_->c64().idle()) return false;
+  const bool idle = player_->c64().idle();
+  if (calls < calls_each_ || (calls == calls_each_ && !idle)) {
+    if (now_ - moment_start_ <= kLongCallFrames * frame_) return false;
+    if (!idle) {
+      by_calls_ = false;
+      stuck_ = true;
+      last_calls_ += calls;
+    }
+    return true;
+  }
   last_calls_ += calls;
-  if (calls_each_ == 1 && last_calls_ >= 32 && first_call_ != 0) {
-    const uint32_t each = (now_ - first_call_) / last_calls_;
+  if (calls_each_ == 1 && last_calls_ - calls_before_ >= 32 && first_call_ != 0) {
+    const uint32_t each = (now_ - first_call_) / (last_calls_ - calls_before_);
     calls_each_ = each == 0 ? frame_ : (frame_ * 8 / 10 + each - 1) / each;
     if (calls_each_ == 0) calls_each_ = 1;
     first_call_ = 0;
   }
   return true;
+}
+
+// The only place that writes to the log. One that is full ends the run soon after.
+void TuneLengthScan::add(const Moment &m) {
+  if (count_ >= capacity_) return;
+  log_[count_++] = m;
+  if (heard(m)) last_heard_ = count_;
 }
 
 void TuneLengthScan::note_moment() {
@@ -254,65 +281,104 @@ void TuneLengthScan::note_moment() {
                          static_cast<uint32_t>(r[22]) << 8 | r[23]);
   }
   m.exact = mix(hash, m.samples);
-  log_[count_++] = m;
-  if (heard(m)) last_heard_ = count_;
+  add(m);
 }
 
-// The memory and the SID as they were at an earlier call: from here on the tune
-// can only do the same again. The stack is left out, since it holds old bytes.
-void TuneLengthScan::check_state() {
-  if (!by_calls_ || !player_->c64().idle()) return;
-  const uint8_t *const ram = const_cast<C64 &>(player_->c64()).ram();
-  const uint32_t at = count_ - 1;
-  if (snapshot_taken_ && log_[at].exact == log_[snapshot_at_].exact &&
-      ram[differs_at_] == snapshot_[differs_at_]) {
-    uint32_t i = 0;
-    while (i < kMemory && (ram[i] == snapshot_[i] || i >> 8 == 1)) i++;
-    if (i < kMemory) {
-      differs_at_ = i;
-    } else {
-      // Only the first time counts. Later ones are several loops in one.
-      if (state_period_ == 0) state_period_ = at - snapshot_at_;
-      const uint32_t period = state_period_;
-      uint32_t from = snapshot_at_;
-      while (from > 0 && log_[from - 1].exact == log_[from - 1 + period].exact) {
-        from--;
-      }
-      if (at - from >= ticks(kStateRepeatMs)) {
-        found(from, period);
-        return;
-      }
-    }
-  }
-  if (at >= snapshot_next_) {
-    memcpy(snapshot_, ram, kMemory);
-    snapshot_taken_ = true;
-    snapshot_at_ = at;
+// Everything the tune can have left anywhere, as it was at an earlier call: from
+// here on it can only do the same again. What is not compared are the timers that
+// count cycles and the phase of voice 3, so the loop must also be heard twice. Not
+// to the last register: a note may fade out on either side of a moment's edge. For
+// a very short loop that would let a fading note pass, so there it is.
+// Returns the work done, as the two below do.
+uint32_t TuneLengthScan::check_state() {
+  if (!by_calls_) {
     state_period_ = 0;
-    snapshot_next_ = 2 * at;
-    differs_at_ = 0;
+    return 0;
   }
+  const uint32_t at = count_ - 1;
+  if (state_period_ != 0) {
+    const uint32_t least = ticks(kStateRepeatMs);
+    const uint32_t need = state_period_ > least ? state_period_ : least;
+    const uint32_t before = at - state_period_;
+    const bool brief = state_period_ < ticks(kLeastAlikeMs);
+    if (brief ? log_[at].exact != log_[before].exact
+              : !alike_about(at, before) && ++state_wrong_ > need / 100 * 3) {
+      state_period_ = 0;
+      return 0;
+    }
+    if (at - state_from_ - state_period_ >= need) found(state_from_, state_period_);
+    return 0;
+  }
+  if (!player_->c64().idle()) return 0;
+  uint32_t work = 0;
+  if (snapshot_taken_ && log_[at].exact == log_[snapshot_at_].exact) {
+    work = compare_state();
+    if (state_period_ != 0) return work;
+  }
+  // Not on top of a long comparison. The next moment will do.
+  if (at >= snapshot_next_ && work <= kPiece) work += take_snapshot();
+  return work;
+}
+
+uint32_t TuneLengthScan::compare_state() {
+  constexpr uint32_t kBlock = 1024;
+  C64 &c64 = const_cast<C64 &>(player_->c64());
+  const uint8_t *const ram = c64.ram();
+  // The byte that was different last time nearly always is again.
+  if (ram[differs_at_] != snapshot_[differs_at_]) return 0;
+  if (memcmp(sid_.regs(), snapshot_sid_, sizeof(snapshot_sid_)) != 0) return 0;
+  C64::ChipState chips;
+  c64.chip_state(chips);
+  if (memcmp(&chips, &snapshot_chips_, sizeof(chips)) != 0) return 0;
+  // The proof is only there to be quick. A tune that makes it slow goes without.
+  if (compare_left_ < kMemory / kBytesPerCycle) return 0;
+  uint32_t i = 0;
+  while (i < kMemory && memcmp(ram + i, snapshot_ + i, kBlock) == 0) i += kBlock;
+  const uint32_t work = (i < kMemory ? i + kBlock : i) / kBytesPerCycle;
+  compare_left_ -= work;
+  if (i < kMemory) {
+    while (ram[i] == snapshot_[i]) i++;
+    differs_at_ = i;
+  } else {
+    state_from_ = snapshot_at_;
+    state_period_ = count_ - 1 - snapshot_at_;
+    state_wrong_ = 0;
+  }
+  return work;
+}
+
+uint32_t TuneLengthScan::take_snapshot() {
+  C64 &c64 = const_cast<C64 &>(player_->c64());
+  memcpy(snapshot_, c64.ram(), kMemory);
+  c64.chip_state(snapshot_chips_);
+  memcpy(snapshot_sid_, sid_.regs(), sizeof(snapshot_sid_));
+  snapshot_taken_ = true;
+  snapshot_at_ = count_ - 1;
+  snapshot_next_ = 2 * snapshot_at_;
+  differs_at_ = 0;
+  return kMemory / kBytesPerCycle;
 }
 
 void TuneLengthScan::note_chunks() {
   SilentSid::Chunk chunk;
-  while (count_ < capacity_ && sid_.take_chunk(chunk)) {
+  while (sid_.take_chunk(chunk)) {
     Moment m = {};
     m.time = moment_start_;
     m.exact = chunk.hash;
     m.samples = loudness(chunk.travel);
     moment_start_ = now_;
-    log_[count_++] = m;
-    if (heard(m)) last_heard_ = count_;
+    add(m);
   }
 }
 
-void TuneLengthScan::run_slice() {
+// Returns the work done.
+uint32_t TuneLengthScan::run_slice() {
+  uint32_t work = slice_;
   const bool alive = player_->run(static_cast<int>(slice_));
   now_ += slice_;
   if (!alive) {
     finish(TUNE_FAILED, 0, 0);
-    return;
+    return work;
   }
   const uint32_t before = count_;
   if (by_chunks_) {
@@ -324,11 +390,11 @@ void TuneLengthScan::run_slice() {
       by_chunks_ = only_samples();
       if (by_chunks_) {
         start();
-        return;
+        return work + kMemory / kBytesPerCycle;
       }
     }
-    check_state();
-    if (phase_ == DONE) return;
+    work += check_state();
+    if (phase_ != RUNNING) return work;
   }
   if (count_ != before || by_chunks_) {
     uint32_t quiet = now_;
@@ -339,25 +405,26 @@ void TuneLengthScan::run_slice() {
     }
     if (to_ms(quiet) >= (last_heard_ == 0 ? kNoSoundMs : kSilenceMs)) {
       stop(last_heard_);
-      return;
+      return work;
     }
     if (now_ >= next_search_) {
       next_search_ = now_ + now_ / 8;
       period_ = 1;
       phase_ = SEARCHING;
-      return;
+      return work;
     }
   }
   if (now_ >= limit_ || count_ >= capacity_) {
     // Nothing repeats exactly. Maybe the notes do. Samples have none.
     if (by_chunks_) {
       finish(TUNE_NOT_FOUND, 0, 0);
-      return;
+      return work;
     }
     result_.rough = true;
     period_ = ticks(kLeastPartMs);
     phase_ = SEARCHING;
   }
+  return work;
 }
 
 // ---------------------------------------------------------------------------
@@ -379,111 +446,171 @@ bool TuneLengthScan::alike_about(uint32_t i, uint32_t j) const {
   return (j > 0 && alike(a, log_[j - 1])) || (j + 1 < count_ && alike(a, log_[j + 1]));
 }
 
-// Goes back from a repeat that is certain, as long as the notes are the same.
-// The first pass often differs in registers that nobody hears the difference of.
-uint32_t TuneLengthScan::first_alike(uint32_t from, uint32_t period) const {
-  const int32_t allowed = static_cast<int32_t>(ticks(kPatienceMs)) * 4;
-  int32_t wrong = 0;
-  uint32_t best = from;
-  // A slow sweep or a held note is like itself a moment later, which says nothing.
-  if (period < ticks(kLeastAlikeMs)) return from;
-  for (uint32_t i = from; i > 0; i--) {
-    if (alike_about(i - 1, i - 1 + period)) {
-      if (wrong > 0) wrong--;
-      if (wrong == 0) best = i - 1;
-    } else {
-      wrong += 4;
-      if (wrong > allowed) break;
-    }
-  }
-  return best;
+void TuneLengthScan::next_period() {
+  period_++;
+  in_pass_ = false;
 }
 
-// Returns the work done. Calls found() if this period fits.
-uint32_t TuneLengthScan::search(uint32_t period) {
+// A pass over the log can be long, so all of these do one piece of it and go on
+// there the next time. They return the number of moments they compared.
+
+// Looks if everything up to now was the same `period_` moments earlier, for long
+// enough.
+uint32_t TuneLengthScan::search() {
+  if (!in_pass_) cursor_ = count_ - period_;  // compares the one before it
+  in_pass_ = true;
+  uint32_t done = 1;
+  while (cursor_ > 0 && log_[cursor_ - 1].exact == log_[cursor_ - 1 + period_].exact) {
+    cursor_--;
+    if (++done > kPiece) return done;
+  }
   const uint32_t least = ticks(kRepeatMs);
-  const uint32_t need = period > least ? period : least;
-  uint32_t i = count_ - period;  // compares i - 1 with i - 1 + period
-  while (i > 0 && log_[i - 1].exact == log_[i - 1 + period].exact) i--;
-  const uint32_t same = count_ - period - i;
-  if (same >= need) found(i, period);
-  return same + 1;
+  const uint32_t need = period_ > least ? period_ : least;
+  if (count_ - period_ - cursor_ >= need) {
+    found(cursor_, period_);
+  } else {
+    next_period();
+  }
+  return done;
 }
 
 // For tunes in which something runs on for ever, such as the pulse width. Looks at
 // some moments of the last two thirds, so an intro does not matter. A sound that
 // hardly changes is like itself after any time, and is no loop.
-uint32_t TuneLengthScan::search_notes(uint32_t period) {
+uint32_t TuneLengthScan::search_notes() {
   constexpr uint32_t kStep = 13;
   const uint32_t start = count_ / 3;
-  // Periods that are nearly right fit as well, so the best one nearby is taken.
-  if (period_found_ != 0 && period > period_found_ + ticks(kNearbyMs)) {
-    found(start, period_found_);
-    return 1;
+  if (!in_pass_) {
+    // Periods that are nearly right fit as well, so the best one nearby is taken.
+    if (start + period_ + ticks(kRepeatMs) > count_ ||
+        (period_found_ != 0 && period_ > period_found_ + ticks(kNearbyMs))) {
+      end_search();
+      return 1;
+    }
+    cursor_ = start;
+    wrong_ = uneven_ = other_ = 0;
+    in_pass_ = true;
   }
-  const uint32_t pairs = (count_ - period - start) / kStep;
-  uint32_t wrong = 0;
-  uint32_t uneven = 0;
-  uint32_t other = 0;
+  const uint32_t pairs = (count_ - period_ - start) / kStep;
   uint32_t done = 1;
-  for (uint32_t i = start; i + period < count_; i += kStep, done++) {
-    if (!alike_about(i, i + period) && ++wrong > pairs / 100 * 3) return done * 3;
-    if (!alike(log_[i], log_[i + period])) uneven++;
-    if (!alike_about(i, i + period * 3 / 8)) other++;
+  for (; cursor_ + period_ < count_; cursor_ += kStep) {
+    if (!alike_about(cursor_, cursor_ + period_) && ++wrong_ > pairs / 100 * 3) {
+      next_period();
+      return done;
+    }
+    if (!alike(log_[cursor_], log_[cursor_ + period_])) uneven_++;
+    if (!alike_about(cursor_, cursor_ + period_ * 3 / 8)) other_++;
+    done += 6;
+    if (done > kPiece) {
+      cursor_ += kStep;
+      return done;
+    }
   }
-  if (other > pairs / 4 && (period_found_ == 0 || uneven < least_uneven_)) {
-    period_found_ = period;
-    least_uneven_ = uneven;
+  if (other_ > pairs / 4 && (period_found_ == 0 || uneven_ < least_uneven_)) {
+    period_found_ = period_;
+    least_uneven_ = uneven_;
   }
-  return done * 6;
+  next_period();
+  return done;
+}
+
+// No period is left to try.
+void TuneLengthScan::end_search() {
+  if (period_found_ != 0) {
+    found(count_ / 3, period_found_);
+  } else if (result_.rough) {
+    finish(TUNE_NOT_FOUND, 0, 0);
+  } else {
+    phase_ = RUNNING;
+  }
+}
+
+// Goes back from a repeat that is certain, as long as the notes are the same.
+// The first pass often differs in registers that nobody hears the difference of.
+uint32_t TuneLengthScan::go_back() {
+  const uint32_t allowed = ticks(kPatienceMs) * 4;
+  uint32_t done = 1;
+  bool over = false;
+  while (cursor_ > 0 && !over) {
+    if (done > kPiece) return done;
+    const uint32_t i = cursor_ - 1;
+    if (exact_so_far_) {
+      done++;
+      if (log_[i].exact == log_[i + period_].exact) {
+        from_ = cursor_ = i;
+        continue;
+      }
+      exact_so_far_ = false;
+      // A slow sweep or a held note is like itself a moment later, which says
+      // nothing.
+      if (period_ < ticks(kLeastAlikeMs)) break;
+    }
+    done += 3;
+    if (alike_about(i, i + period_)) {
+      if (wrong_ > 0) wrong_--;
+      if (wrong_ == 0) from_ = i;
+    } else {
+      wrong_ += 4;
+      over = wrong_ > allowed;
+    }
+    cursor_ = i;
+  }
+  phase_ = DIVIDING;
+  return done;
 }
 
 // Many tunes play the same notes several times before every register is the same
 // again, because the pulse width or a vibrato runs on. What one hears then is the
 // shorter loop. The notes must fit nearly everywhere: a verse with another ending
-// is not the same. Returns the work done.
-uint32_t TuneLengthScan::divide(uint32_t parts) {
-  uint32_t part = period_;
+// is not the same.
+uint32_t TuneLengthScan::divide() {
+  const uint32_t part = period_ / parts_;
   uint32_t done = 1;
-  if (parts > 1) {
-    part = period_ / parts;
-    if (period_ % parts != 0 || part < ticks(kLeastPartMs)) return 1;
+  if (parts_ > 1) {
+    if (period_ % parts_ != 0 || part < ticks(kLeastPartMs)) {
+      parts_--;
+      return done;
+    }
+    if (!in_pass_) {
+      cursor_ = from_;
+      wrong_ = 0;
+      in_pass_ = true;
+    }
     const uint32_t pairs = count_ - from_ - part;
-    uint32_t wrong = 0;
-    for (uint32_t i = from_; i + part < count_; i++, done++) {
-      if (!alike_about(i, i + part) && ++wrong > pairs / 100 * 3) return done * 3;
+    for (; cursor_ + part < count_; cursor_++) {
+      if (done > kPiece) return done;
+      done += 3;
+      if (!alike_about(cursor_, cursor_ + part) && ++wrong_ > pairs / 100 * 3) {
+        parts_--;
+        in_pass_ = false;
+        return done;
+      }
     }
   }
   // The loop is measured at its last pass, since the first moments of a tune have
   // init in them.
   finish(TUNE_LOOPS, log_[from_ + part].time,
          log_[count_ - 1].time - log_[count_ - 1 - part].time);
-  return done * 3;
+  return done;
 }
 
 bool TuneLengthScan::advance(uint32_t cycles) {
   uint32_t done = 0;
   while (phase_ != DONE && done < cycles) {
-    uint32_t work = 0;
+    uint32_t work = kCompareCost;
     if (phase_ == RUNNING) {
-      run_slice();
-      work = slice_;
+      work = run_slice();
+    } else if (phase_ == GOING_BACK) {
+      work = kCompareCost * go_back();
     } else if (phase_ == DIVIDING) {
-      work = kCompareCost * divide(parts_--);
+      work = kCompareCost * divide();
     } else if (period_ + ticks(kRepeatMs) > count_ || period_ * 2 > count_) {
-      phase_ = RUNNING;
-      if (period_found_ != 0) {
-        found(count_ / 3, period_found_);
-      } else if (result_.rough) {
-        finish(TUNE_NOT_FOUND, 0, 0);
-      }
+      end_search();
     } else {
-      // Counted up first, since a find puts its own period there.
-      period_++;
-      work = kCompareCost * (result_.rough ? search_notes(period_ - 1)
-                                           : search(period_ - 1));
+      work = kCompareCost * (result_.rough ? search_notes() : search());
     }
     done += work;
+    if (work > largest_piece_) largest_piece_ = work;
     if (phase_ == SEARCHING) {
       // A log made to look alike nearly everywhere could keep this busy for long.
       if (work > search_left_) {

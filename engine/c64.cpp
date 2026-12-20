@@ -11,6 +11,8 @@
 
 #include <string.h>
 
+#include <initializer_list>
+
 namespace qsid {
 
 namespace {
@@ -442,6 +444,31 @@ void C64::write_cia(Cia &cia, uint8_t reg, uint8_t value) {
     default:
       cia.regs[reg] = value;
       break;
+  }
+}
+
+void C64::chip_state(ChipState &out) {
+  service();
+  memcpy(out.vic, vic_, sizeof(out.vic));
+  out.vic_mask = vic_mask_;
+  const Cia *const cias[] = {&cia1_, &cia2_};
+  for (int i = 0; i < 2; i++) {
+    const Cia &cia = *cias[i];
+    uint8_t *to = out.cia[i];
+    memcpy(to, cia.regs, sizeof(cia.regs));
+    to += sizeof(cia.regs);
+    *to++ = cia.mask;
+    for (const Timer *timer : {&cia.a, &cia.b}) {
+      // A counter that stands still or counts the other timer can hold a number
+      // for the tune. One that counts cycles is in another place every time.
+      const uint16_t counter = timer->counting ? 0 : timer->counter;
+      *to++ = static_cast<uint8_t>(timer->latch);
+      *to++ = static_cast<uint8_t>(timer->latch >> 8);
+      *to++ = static_cast<uint8_t>(counter);
+      *to++ = static_cast<uint8_t>(counter >> 8);
+      *to++ = static_cast<uint8_t>(timer->counting | timer->one_shot << 1 |
+                                   timer->chained << 2);
+    }
   }
 }
 

@@ -20,6 +20,7 @@
 
 using namespace qsid;
 using test::TuneFile;
+using Moment = TuneLengthScan::Moment;
 
 namespace {
 
@@ -206,6 +207,20 @@ TEST(length_until_silence) {
   CHECK_NEAR(v.length_ms, 400 * kFrame, 50);
 }
 
+TEST(length_of_a_fading_note) {
+  // After 50 calls the gate closes and the tune does nothing any more, while the
+  // note takes another second or so to fade. Its memory says it loops from there.
+  TuneFile file;
+  melody(file, 99, 0);
+  file.at(0x1005, {0xA9, 0xFA});
+  file.at(0x1040, {0xA5, 0x10, 0xC9, 0x32, 0xF0, 0x07, 0xE6, 0x10, 0xA9, 0x11,
+                   0x8D, 0x04, 0xD4, 0xC9, 0x32, 0xD0, 0x05, 0xA9, 0x10, 0x8D, 0x04,
+                   0xD4, 0x60});
+  const TuneLength r = length_of(file);
+  CHECK_EQ(r.end, TUNE_STOPS);
+  CHECK_NEAR(r.length_ms, 50 * kFrame + 1100, 300);
+}
+
 TEST(length_not_found) {
   // The pitch comes from a 24 bit counter of calls, so nothing repeats.
   TuneFile file;
@@ -371,6 +386,135 @@ TEST(length_stays_in_its_area) {
     }
   }
   CHECK(ran > 100);
+}
+
+TEST(length_log_cannot_overflow) {
+  // The pitch is a counter, so nothing repeats. After 72 seconds the timer gets so
+  // fast that the log fills up, in the very slice in which a search is due.
+  TuneFile file;
+  file.cia();
+  file.at(0x1000, {0xA9, 0x0F, 0x8D, 0x18, 0xD4, 0xA9, 0xF0, 0x8D, 0x06, 0xD4,
+                   0xA9, 0x11, 0x8D, 0x04, 0xD4,
+                   0xA9, 0xC7, 0x8D, 0x04, 0xDC, 0xA9, 0x4C, 0x8D, 0x05, 0xDC, 0x60});
+  constexpr int kCalls = 3623;
+  constexpr int kSlowCalls = 22;
+  file.at(0x1040, {0xE6, 0x10, 0xD0, 0x02, 0xE6, 0x11,
+                   0xA5, 0x10, 0x8D, 0x00, 0xD4, 0xA5, 0x11, 0x8D, 0x01, 0xD4,
+                   0xA5, 0x12, 0xD0, 0x1C,                    // fast already
+                   0xA5, 0x11, 0xC9, kCalls >> 8, 0xD0, 0x15,
+                   0xA5, 0x10, 0xC9, kCalls & 255, 0xD0, 0x0F,
+                   0xE6, 0x12, 0xA9, 0x50, 0x8D, 0x04, 0xDC,
+                   0xA9, 0x00, 0x8D, 0x05, 0xDC, 0xEA, 0xEA, 0xEA, 0x60,
+                   0xA5, 0x13, 0xC9, kSlowCalls, 0xF0, 0x07,  // some slow calls
+                   0xE6, 0x13, 0xA2, 55, 0xCA, 0xD0, 0xFD, 0x60});
+  constexpr unsigned kSeconds = 900;
+  const size_t size = TuneLengthScan::area_size(kSeconds);
+  area.assign(size + 64, 0x5C);
+  if (!CHECK(scan.begin(area.data(), size, kSeconds, file.bytes, file.size, 1))) return;
+  while (!scan.advance(20000)) {
+  }
+  CHECK_EQ(scan.moments(), kSeconds * 75);  // it did fill up
+  // Where the log ends inside the area depends on its alignment.
+  const Moment *const end = &scan.moment(scan.moments());
+  const uint8_t *const bytes = reinterpret_cast<const uint8_t *>(end);
+  for (const uint8_t *b = bytes; b < area.data() + size + 64; b++) {
+    if (!CHECK_EQ(*b, 0x5C)) return;
+  }
+}
+
+TEST(length_looks_at_all_of_the_state) {
+  // Steps 0 to 49 come three times and then once higher, 4 * 8 seconds. The number
+  // of the pass is kept where it is easy to forget: in page 1, in the VIC and in
+  // a timer that stands still.
+  for (int at : {0x0004, 0x0150, 0xD020, 0xDD06}) {
+    const int low = at & 255;
+    const int high = at >> 8;
+    TuneFile file;
+    melody(file, 49, 0);
+    file.at(0x1018, {0xA9, 0, 0x8D, low, high, 0xA9, 0, 0x8D, 0x07, 0xDD, 0x60});
+    file.at(0x1040, {0xC6, 0x03, 0xF0, 0x01, 0x60, 0xA9, 8, 0x85, 0x03,
+                     0xE6, 0x02, 0xA5, 0x02, 0xC9, 50, 0xD0, 0x11,
+                     0xA9, 0, 0x85, 0x02,                      // the next pass
+                     0xAD, low, high, 0x18, 0x69, 1, 0x29, 3, 0x8D, low, high,
+                     0xEA, 0xEA,
+                     0xAD, low, high, 0x29, 3, 0xC9, 3, 0xF0, 0x08,
+                     0xA5, 0x02, 0x0A, 0x18, 0x69, 0x10, 0xD0, 0x05,
+                     0xA5, 0x02, 0x09, 0x80, 0xEA, 0x8D, 0x01, 0xD4, 0x60});
+    if (at == 0xDD06) {
+      // The counter holds the number. The latch only gets it there, and is 0 again.
+      file.at(0x1018, {0xA9, 0, 0x8D, 0x07, 0xDD, 0x8D, 0x06, 0xDD,
+                       0xA9, 0x10, 0x8D, 0x0F, 0xDD, 0x60});
+      file.at(0x1055, {0x4C, 0x90, 0x10});
+      file.at(0x1090, {0xAD, 0x06, 0xDD, 0x18, 0x69, 1, 0x29, 3, 0x8D, 0x06, 0xDD,
+                       0xA9, 0x10, 0x8D, 0x0F, 0xDD, 0xA9, 0, 0x8D, 0x06, 0xDD,
+                       0x4C, 0x60, 0x10});
+    }
+    const TuneLength r = length_of(file);
+    CHECK_EQ(r.end, TUNE_LOOPS);
+    CHECK_NEAR(r.loop_ms, 4 * 400 * kFrame, 50);
+    CHECK_NEAR(r.length_ms, 4 * 400 * kFrame, 100);
+  }
+}
+
+TEST(length_of_a_play_routine_that_stays) {
+  // It never returns, but waits for a raster line and then plays.
+  TuneFile file;
+  melody(file, 99, 0);
+  file.at(0x1080, {0xAD, 0x12, 0xD0, 0xC9, 0x40, 0xD0, 0xF9,
+                   0xAD, 0x12, 0xD0, 0xC9, 0x40, 0xF0, 0xF9,
+                   0x20, 0x40, 0x10, 0x4C, 0x80, 0x10});
+  file.play(0x1080);
+  const TuneLength r = length_of(file);
+  CHECK_EQ(r.end, TUNE_LOOPS);
+  CHECK_NEAR(r.loop_ms, 800 * kFrame, 1);
+  CHECK_NEAR(r.length_ms, 800 * kFrame, 200);
+
+  // Only the first call takes long, about 26 frames. After it, calls count again,
+  // which the memory needs to prove a loop of 1.6 seconds early.
+  TuneFile late;
+  melody(late, 9, 0);
+  late.at(0x1080, {0xA5, 0x20, 0xD0, 0x11, 0xE6, 0x20, 0xA0, 0x00, 0xA2, 0x00,
+                   0xE8, 0xD0, 0xFD, 0xEE, 0x20, 0xD0, 0xC8, 0xD0, 0xF5, 0xEA, 0xEA,
+                   0x4C, 0x40, 0x10});
+  late.play(0x1080);
+  const TuneLength b = length_of(late);
+  CHECK_EQ(b.end, TUNE_LOOPS);
+  CHECK_NEAR(b.loop_ms, 80 * kFrame, 1);
+  CHECK(b.emulated_ms < 20000);
+}
+
+TEST(length_work_is_counted) {
+  // A one moves down from $BFFF, a byte a call. So the byte that made the last
+  // comparison of the memory stop is the same again in the next, which goes on to
+  // the one after it. The code changes its own addresses at $C000 and is never the
+  // same. After 40 calls the timer gets fast, which gives a moment, and with it a
+  // comparison, in every slice.
+  static TuneFile file;
+  melody(file, 99, 0);
+  file.cia();
+  file.at(0xC000, {0xCE, 0xFF, 0xBF,                           // DEC the old place
+                   0xAD, 0x01, 0xC0, 0xD0, 0x03, 0xCE, 0x02, 0xC0, 0xCE, 0x01, 0xC0,
+                   0xAD, 0x01, 0xC0, 0x8D, 0x1B, 0xC0,
+                   0xAD, 0x02, 0xC0, 0x8D, 0x1C, 0xC0,
+                   0xEE, 0xFF, 0xBF,                           // INC the new one
+                   0xAD, 0x01, 0xC0, 0xC9, 0xD7, 0xD0, 0x0A,
+                   0xA9, 0xA0, 0x8D, 0x04, 0xDC, 0xA9, 0x00, 0x8D, 0x05, 0xDC, 0x60});
+  file.play(0xC000);
+  constexpr unsigned kSeconds = 60;
+  area.assign(TuneLengthScan::area_size(kSeconds), 0);
+  if (!CHECK(scan.begin(area.data(), area.size(), kSeconds, file.bytes, file.size, 1))) {
+    return;
+  }
+  uint64_t asked = 0;
+  while (!scan.advance(20000)) asked += 20000;
+  CHECK(asked > 3 * uint64_t{scan.result().emulated_ms} * 985);
+
+  // However long the log, one piece of work stays below a typical slice.
+  CHECK(scan.largest_piece() < 20000);
+  TuneFile longer;
+  melody(longer, 99, 40);
+  length_of(longer, 900);
+  CHECK(scan.largest_piece() < 20000);
 }
 
 TEST(silent_sid_follows_the_envelope) {

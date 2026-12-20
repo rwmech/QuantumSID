@@ -64,29 +64,37 @@ class TuneLengthScan {
   // For tools.
   uint32_t moments() const { return count_; }
   const Moment &moment(uint32_t i) const { return log_[i]; }
+  // The most work in one piece so far, in C64 cycles. advance() can take longer
+  // than it was asked to by this much.
+  uint32_t largest_piece() const { return largest_piece_; }
 
  private:
-  enum Phase : uint8_t { RUNNING, SEARCHING, DIVIDING, DONE };
+  enum Phase : uint8_t { RUNNING, SEARCHING, GOING_BACK, DIVIDING, DONE };
 
   uint32_t ticks(uint32_t ms) const;
   uint32_t to_ms(uint32_t cycles) const;
   bool heard(const Moment &m) const;
   void start();
-  void run_slice();
+  uint32_t run_slice();
+  void add(const Moment &m);
   void note_chunks();
   bool only_samples() const;
   bool moment_over();
   void note_moment();
-  void check_state();
+  uint32_t check_state();
+  uint32_t compare_state();
+  uint32_t take_snapshot();
   void stop(uint32_t last);
   void finish(TuneEnd end, uint32_t length, uint32_t loop);
   void found(uint32_t from, uint32_t period);
   bool alike(const Moment &a, const Moment &b) const;
   bool alike_about(uint32_t i, uint32_t j) const;
-  uint32_t search(uint32_t period);
-  uint32_t search_notes(uint32_t period);
-  uint32_t divide(uint32_t parts);
-  uint32_t first_alike(uint32_t from, uint32_t period) const;
+  uint32_t search();
+  uint32_t search_notes();
+  uint32_t go_back();
+  uint32_t divide();
+  void next_period();
+  void end_search();
 
   Player *player_ = nullptr;
   uint8_t *snapshot_ = nullptr;  // the C64's memory at moment snapshot_at_
@@ -108,21 +116,36 @@ class TuneLengthScan {
   uint32_t moment_start_ = 0;
   uint32_t last_calls_ = 0;
   uint32_t calls_each_ = 1;
-  uint32_t first_call_ = 0;
+  uint32_t first_call_ = 0;    // when, and how many there had been
+  uint32_t calls_before_ = 0;
   uint32_t last_heard_ = 0;  // a moment, plus 1
   uint32_t next_search_ = 0;  // in cycles
   uint32_t period_ = 0;
   uint32_t from_ = 0;
   uint32_t period_found_ = 0;  // by search_notes()
   uint32_t least_uneven_ = 0;
+  // A pass over the log that is done in pieces.
+  uint32_t cursor_ = 0;
+  uint32_t wrong_ = 0;
+  uint32_t uneven_ = 0;
+  uint32_t other_ = 0;
+  bool in_pass_ = false;
+  bool exact_so_far_ = false;
+  uint32_t largest_piece_ = 0;
   uint32_t parts_ = 0;
   uint32_t search_left_ = 0;
   uint32_t snapshot_at_ = 0;
   uint32_t snapshot_next_ = 0;
+  uint32_t state_from_ = 0;  // a loop that the state speaks for
   uint32_t state_period_ = 0;
+  uint32_t state_wrong_ = 0;
+  uint32_t compare_left_ = 0;
+  C64::ChipState snapshot_chips_ = {};
+  uint8_t snapshot_sid_[SilentSid::kRegisters] = {};
   uint32_t differs_at_ = 0;
   bool snapshot_taken_ = false;
   bool samples_tested_ = false;
+  bool stuck_ = false;
 };
 
 }  // namespace qsid
