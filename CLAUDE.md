@@ -176,6 +176,7 @@ Gates:
 - The main session may flash the test module's two boards, the RP2350-Zero and the ESP32-S3, without asking each time (owner, 2026-12-19). Only these two, and only committed and reviewed code. Any other hardware needs the owner's OK. Lanes never flash.
 - Before any flash, identify the board by its USB ID, and the ESP32 also by its chip and flash size. The bench PC has other ESP32 boards on it. Never open a port that has not been identified, and do not list those other devices in the repo.
 - Builds and PC-side tests run without asking.
+- Page tests run in Brave, never Edge (owner, 2026-12-20): headless, with its own profile in `.claude/scratch/`, against a mock server on the same PC. Close only the browser you started, by its own process, and leave the owner's own windows alone.
 - A new check must be seen to fail against the bug it is for.
 
 Refusals:
