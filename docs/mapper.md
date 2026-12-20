@@ -6,18 +6,22 @@ Design of 2026-12-20, nothing in here is built. It comes after the looper is joi
 
 Each has a pick. Without an answer the pick gets built.
 
-- What does a pad do before anybody has mapped it? Pick: it plays the chosen instrument like a key, so that a new device makes a sound at once. Or it stays silent until mapped, then nothing plays by accident.
-- May one keyboard play two instruments, split at a key or both at once? Pick: no, as decided so far: one keyboard, one instrument. A second one is a small addition later, since the file format has room for it. It costs radio time twice for each key.
-- Two devices play the same instrument. What do the knobs of the second one do? Pick: only what is mapped on the main board, because an instrument has one knob map at a time, that of the first device. Its keys, wheels, pedal and pressure always work. The other way is a map for each device inside the instrument. That needs a new message format and new firmware in every instrument.
 - One mapping, or several to switch between on the board, such as one for each gig? Pick: one on the board. Others are files on the phone or PC, and loading one takes a few presses. Several on the board need a page to manage them and a name for each.
 - A keyboard that is plugged into an instrument: does the band get it without asking? Pick: no, it plays that instrument until somebody sends it elsewhere on the main board's page.
+- A split usually wants the lower part an octave or two away. Pick: a transpose for each part, `+12` or `-24` behind the instrument. It is one more word in the notation.
+
+Answered by the owner 2026-12-20:
+
+- A pad that nobody has mapped plays the chosen instrument like a key.
+- One keyboard can play several instruments, split at a key and layered both.
+- Every device has a map of its own. One source can go to several instruments at once, keys too, for example a flute and a piano playing the same notes, and one knob, such as a volume, can drive several instruments.
 
 ## What is decided
 
 From the decisions log in [CLAUDE.md](../CLAUDE.md), all 2026-12-20:
 
 - The main board takes several MIDI devices at once and translates MIDI.
-- Keys are not mapped one by one. A keyboard plays one instrument note for note, the chosen one from the start.
+- Keys are not mapped one by one. A keyboard plays note for note, the chosen instrument from the start. Its keys can be split into parts, and each part can play one or several instruments (owner, same day).
 - Everything else is mapped n to n, to targets on any instrument or on the band.
 - The notation is `device:channel:control -> instrument:target`, and a setup can be saved as text.
 - The MIDI bridge goes both ways and comes before the USB hub, which is only tried at the end.
@@ -27,12 +31,29 @@ From the decisions log in [CLAUDE.md](../CLAUDE.md), all 2026-12-20:
 
 - A source is a device, a MIDI channel and a control. A device is known by maker, product and name, wherever it is plugged in. Two of the same are told apart by serial number, or by the port if they have none.
 - First the mapping. If the source is in it, the message does what is mapped, all of it, and nothing else.
-- Then, for keys and what belongs to them (wheels, pedal, pressure), the instrument of that device: the chosen one, a fixed one, or none.
-- Then the knobs, to the same instrument, if the device is the first one there. Otherwise they end here.
+- Then, for keys and what belongs to them (wheels, pedal, pressure), the instruments of that device and of that part of the keyboard: the chosen one, fixed ones, or none. Wheels, pedal and pressure go to every instrument that a part of the keyboard plays.
+- Then the knobs, to the first instrument of that device, through that instrument's own map, if the device is the first one there. Otherwise they end here, and the page offers to map them. See "Where the maps live".
 - A source can have up to 8 targets. Several sources can have the same target, and the last one moved counts.
 - The end of a note goes where its start went, whatever has been chosen, mapped or unplugged in between.
-- A note on an instrument has owners: each device and each loop. It ends when the last one lets go. The pedal is down while anybody's is, and of wheels the last one moved counts. The looper brings the owners, see the branch lane/tracker.
+- A note on an instrument has owners: each device and each loop. It ends when the last one lets go. A layered key is a note on each instrument, with the same owner. The pedal is down while anybody's is, and of wheels the last one moved counts. The looper brings the owners, see the branch lane/tracker.
 - A pad and a key that send the same note on the same channel of one device cannot be told apart. The page says so when somebody maps such a key.
+
+## Where the maps live
+
+- Every map is on the main board, one for each device. The instruments stay as they are: no new message, no new firmware.
+- That works because a map on the main board reaches every setting that an instrument lists. On the SID those are 253: volume, voices of the tune, chip, which sound, octave, the tune keys and the whole sound editor, see `host/esp32-web/main/offers.cpp`.
+- The map inside an instrument stays for the first device, as today: KEYBOARD names that one, and the SID loads the profile it keeps for that keyboard. A second device has no profile there.
+- What a profile holds beyond knobs (the split inside the SID, its MIDI channel and transpose) applies to the keys of all devices that play it. The instrument cannot tell them apart.
+- The other way was a profile for each device inside the instrument. MIDI would need a device number for each event, 1 byte, so 16 more per message, HELLO a bit for it, KEYBOARD one for each device, and every instrument new firmware. That gains nothing that the main board cannot do already, so it is left out. The protocol leaves room for it at the end of MIDI.
+
+## What a key to several instruments costs
+
+- Each instrument gets a message of its own. The radio sends one frame at a time and waits for its confirmation, so the second one goes out after the first one is confirmed.
+- Measured 2026-12-20, SID next to the main board, about 1,000 messages: 1.5 ms on average and 19.6 ms at worst until a confirmation. So by calculation the third of three instruments hears a key about 3 ms after the first on average, and up to about 40 ms if both before it are slow. Not measured with three.
+- A held key repeats every 50 ms, to each instrument. With the 1.5 ms measured for each, three instruments keep the radio busy for 4.5 ms of every 50 ms, 9 %, while a key is held. By calculation a frame of this size is about 0.3 ms in the air at 6 Mbit/s, so most of that time is waiting for the confirmation. Not measured.
+- An instrument out of reach gets one message every 250 ms, and does not slow down the others, as since a9b61af.
+- One message to all would save the time, but each instrument would then have to know which keys are meant for it. That is a new format and new firmware, and it is left out.
+- A knob that drives several instruments is the same: one SETTING to each, with the same rules.
 
 ## The notation
 
@@ -46,7 +67,8 @@ instrument sid = sid "SID"
 instrument drums = drums "Drums"
 instrument piano = midi "Example Piano"
 
-akai:*:keys    -> chosen
+akai:*:keys0..59   -> bass -12      # a split, the lower part an octave down
+akai:*:keys60..127 -> flute piano   # and two layered above
 akai:1:cc74    -> sid:1-filter-cutoff#4105 20..100%
 akai:*:touch   -> sid:volume 50..100%
 pads:10:note36 -> drums:note36
@@ -57,8 +79,9 @@ pads:*:cc21    -> piano:2:cc7 backwards
 ```
 
 - Left: device, channel 1 to 16 or `*` for any, control. Controls: `keys`, `note0` to `note127`, `cc0` to `cc119`, `bend`, `touch`.
-- `keys` is everything that is played: notes, wheels, pedal, pressure. It goes to `chosen`, to one instrument or to `none`. It has no target and no words behind it. Without such a line it is `chosen`.
+- `keys` is everything that is played: notes, wheels, pedal, pressure. `keys0..59` is a part of the keyboard, by MIDI note number. It goes to `chosen`, to one or several instruments, or to `none`. Behind an instrument only a transpose such as `+12`. Without such a line it is `chosen`. Parts may not overlap, the page says where they do.
 - A line with a channel goes before the same one with `*`. Otherwise the order of the lines does not matter.
+- A pad that has no line plays like a key, so with `keys`.
 - Right: an instrument or `band`, then what it does there. Several targets stand one after the other.
   - The same in every instrument: `volume`, `mute`, `voice1` to `voice3`, `choose`, `tune`, `tunestop`
   - A setting of its own: the name the instrument gives it and its number, as in `1-filter-cutoff#4105`. The number counts, the name is for people.
@@ -98,7 +121,7 @@ pads:*:cc21    -> piano:2:cc7 backwards
 ## What it changes in the code
 
 - `knobs.h`: a source gets its device, and a target can be a note or a controller on an instrument.
-- `conductor`: `key()` gets the device. What is held is kept for each device, not once as in `hands.h` today.
+- `conductor`: `key()` gets the device. What is held is kept for each device and each instrument it plays, not once as in `hands.h` today. A split or layered key is sent to each instrument, one after the other.
 - `stage`: one list of devices from USB, from instruments and later from the hub.
 - New and without ESP-IDF, so that a PC can test it: the mapping, and reading and writing the text.
 - Page: a list of devices with "plays", then the mappings of each. Learning shows the device that moved.
