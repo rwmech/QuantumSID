@@ -19,6 +19,7 @@ constexpr gpio_num_t kPinModuleRx = GPIO_NUM_16;
 constexpr gpio_num_t kPinModuleTx = GPIO_NUM_17;
 constexpr gpio_num_t kPinModuleBusy = GPIO_NUM_18;
 constexpr int kModuleBaud = 1000000;
+constexpr int kPinLight = 48;  // the RGB light on the board
 
 // Task placement. Wi-Fi and the web server stay on core 0, the key-to-module
 // path has core 1 to itself.

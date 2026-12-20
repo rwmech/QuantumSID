@@ -17,6 +17,7 @@ g++ -std=c++17 -O2 -static -Icommon -Iengine -Ithird_party/resid16 tests/*.cpp c
 What is where:
 
 - `test_common.cpp`: frames, CRCs, field tables, names of presets.
+- `test_band.cpp`: the messages between boards, hostile input, held keys over a radio that loses and repeats, bars and beats.
 - `test_cpu.cpp`: every 6502 opcode.
 - `test_player.cpp`: files that must be refused, call rates, interrupts, broken tunes.
 - `test_length.cpp`: the length of tunes that loop, stop, crash or never repeat.

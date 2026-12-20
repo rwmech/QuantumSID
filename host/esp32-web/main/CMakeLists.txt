@@ -35,6 +35,7 @@ idf_component_register(
         "settings.cpp"
         "sound.cpp"
         "stats.cpp"
+        "status_light.cpp"
         "storage.cpp"
         "text.cpp"
         "usb_midi.cpp"
@@ -53,6 +54,7 @@ idf_component_register(
         app_update
         esp_app_format
         esp_driver_gpio
+        esp_driver_rmt
         esp_driver_tsens
         esp_driver_uart
         esp_event

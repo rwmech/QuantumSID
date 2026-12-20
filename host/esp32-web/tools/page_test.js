@@ -120,6 +120,7 @@
     await test('mute voice 2', () => lanes[1].mute.click(), () => state.settings.mute === 2 && lanes[1].mute.getAttribute('aria-pressed') === 'true');
     await test('volume', () => set($('volume'), '77', 'input'), () => state.settings.volume === 77);
     await test('chip model', () => set(document.querySelector('input[name="chip"][value="2"]'), true), () => state.settings.chip === 2);
+    await test('the light on the board', () => set($('f-light'), '60', 'input'), () => state.settings.light === 60);
     await test('song length', () => set($('songlength'), '2:30'), () => state.settings.songlength === 150);
     await test('song length refuses nonsense', () => set($('songlength'), 'abc'), () => $('songlength').value === '2:30');
     await test('shuffle', () => $('shuffle').click(), () => $('shuffle').getAttribute('aria-pressed') === 'true');

@@ -21,6 +21,10 @@ Three signal wires and ground, see [the test module](../../hardware/test_module/
 - The port marked USB is for the keyboard. It can flash the board too, see "Flashing over the port marked USB".
 - GPIO19 and 20 are that USB port and GPIO33 to 37 belong to the PSRAM. Leave them alone.
 
+### The light on the board
+
+The RGB light of the dev board, on GPIO 48, shows what the module plays: voice 1 green, voice 2 blue, voice 3 amber, like the light on the module. Dim blue means nothing is playing. Red for 3 seconds means a tune that would not play, a module that stopped answering, or sound that is off. Its brightness is on the Settings page, from 0 (off) to 100. It starts at 25, which is 15 of the 255 steps the light has. The pin is `kPinLight` in `main/board.h`. Not tried on a board yet.
+
 ## Build and flash
 
 Once, from the top folder of the repository:
@@ -187,7 +191,7 @@ python tests/run.py
 python tests/run.py --bugs
 ```
 
-- They cover the help texts, the demos, the DNS answers, the choice who gets the portal page, when a home network that was away is tried again, what each knob does, profiles and the files people import, the note handling, the timing of the serial link and of slow requests, when an update is kept, the order of the tune list, when the module is asked for its figures, which errors of the link count, how long a tune plays and the files that keep it, and the load of a core.
+- They cover the help texts, the demos, the DNS answers, the choice who gets the portal page, when a home network that was away is tried again, what each knob does, profiles and the files people import, the note handling, the timing of the serial link and of slow requests, when an update is kept, the colours of the light, the order of the tune list, when the module is asked for its figures, which errors of the link count, how long a tune plays and the files that keep it, and the load of a core.
 - There are two programs. `board_test.cpp` runs the real MIDI, sound, profile, library and storage code together, with files in memory and a stand-in for the module. It also works out the lengths of small made-up tunes with the real 6502. One of its tests does 300,000 random things, from turning a knob to another profile, and works out by itself what the module should have after each. It also fails if the volume goes up by itself, above all while something still rings, or if the module is silent though no control was left at 0. `tests/stub/` holds what it needs of ESP-IDF.
 - They do not cover `web.cpp`, `usb_midi.cpp`, `link.cpp`, `player.cpp`, `settings.cpp`, `stats.cpp`, `wifi.cpp` and `name_service.cpp`. So nothing checks that the web server passes on which page asked for a knob, or that it tells `Proof` when an update is installed. The parts behind both are tested.
 - Needs a C++17 g++ on the path, or `--cxx`, and the cJSON that came with ESP-IDF.
@@ -308,6 +312,7 @@ How the lengths are worked out:
 | `main/stats.h`, `main/stats.cpp` | figures for the Stats tab: what the PC can test, and the reading |
 | `main/portal.cpp` | what makes the page open by itself on the hotspot |
 | `main/settings.cpp` | settings that survive a restart |
+| `main/status_light.cpp`, `main/light_mix.h` | the light on the board: its task, and which colour it has when |
 | `main/text.cpp`, `main/timing.h`, `main/order.h` | small parts without ESP-IDF, so a PC can test them |
 | `web/help.js` | all help texts of the page |
 | `tests/` | PC tests |
