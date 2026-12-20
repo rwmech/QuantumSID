@@ -259,6 +259,8 @@ BUGS = [
     ("all_notes_off_is_not_taken_back_after_a_drop", H, "} else if (kind == 0xb0 && (msg[1] == 120 || msg[1] == 123)) {", "} else if (false) {"),
     ("all_notes_off_is_not_taken_back_after_a_drop", H, "(msg[1] == 120 || msg[1] == 123)", "msg[1] == 120"),
     ("all_notes_off_is_not_taken_back_after_a_drop", H, "(msg[1] == 120 || msg[1] == 123)", "msg[1] == 123"),
+    ("a_midi_bridge_is_called_by_its_gear", C, ": gear                         ? u.name\n", ""),
+    ("a_midi_bridge_is_called_by_its_gear", C, ": u.kind == band::UNIT_GEAR    ? \"MIDI bridge\"\n", ""),
     ("a_key_pressed_as_a_drop_ends_is_struck_once", H, "            if (key_[i].at > before) {\n                continue;\n            }\n", ""),
     ("a_key_pressed_as_a_drop_ends_is_struck_once", C, "std::max(u.keys_at - kLateUs - 1, u.failed_at)", "std::max(u.keys_at, u.failed_at)"),
     ("a_key_pressed_as_a_drop_ends_is_struck_once", C, "std::max(u.keys_at - kLateUs - 1, u.failed_at)", "std::max(u.keys_at - kLateUs, u.failed_at)"),

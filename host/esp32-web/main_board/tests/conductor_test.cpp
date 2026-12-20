@@ -837,6 +837,21 @@ TEST(somebody_speaks_for_a_unit_that_plays)
     }
 }
 
+TEST(a_midi_bridge_is_called_by_its_gear)
+{
+    fake::Band b(2);
+    for (int i = 0; i < 2; i++) {
+        free_one(b, i).kind = band::UNIT_GEAR;
+    }
+    b.units[0]->name = "Example Piano";
+    b.units[1]->name = "";
+    b.pass(3500);
+    added(b, 0);
+    added(b, 1);
+    CHECK(std::string(b.view().unit[0].called) == "Example Piano");
+    CHECK(std::string(b.view().unit[1].called) == "MIDI bridge");
+}
+
 TEST(each_gets_a_name_by_its_kind)
 {
     fake::Band b(4);

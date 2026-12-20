@@ -18,6 +18,7 @@
 #   /__here?2,0                  the unit at place 2 goes away, 1 brings it back
 #   /__is?2,elsewhere            how it is: away, here, joining, late or elsewhere
 #   /__near                      another unit wants to join
+#   /__gear                      a free MIDI bridge is nearby, with the name of its gear
 #   /__free                      another free unit is nearby, /__free?0 takes all of them away
 #   /__deaf?1                    units that are added do not come, 0 and they do
 #   /__known?A0B0C0000001        that one was here before, by the name Old friend
@@ -68,7 +69,7 @@ MAX_UNITS = 8
 MAX_MAPS = 64
 MAX_PER_SOURCE = 8
 NONSENSE = "That request makes no sense"
-KINDS = dict(sid="SID", sampler="Drums", synth="Synth", other="Instrument")
+KINDS = dict(sid="SID", sampler="Drums", synth="Synth", gear="MIDI bridge", other="Instrument")
 TARGETS = [
     dict(name="unit", kind="press", unit=True), dict(name="nextunit", kind="press", unit=False),
     dict(name="previousunit", kind="press", unit=False),
@@ -690,6 +691,8 @@ class Handler(BaseHTTPRequestHandler):
             return band.scans
         elif what == "away":  # the home network does not answer
             band.wifi.update(network="Example network", joined=False, joining=False, problem="The network was not found. This board only sees 2.4 GHz networks")
+        elif what == "gear":
+            band.found.append(band.nearby("A0B0C00002%02X" % random.randint(0, 200), "gear", True, "Example Piano"))
         elif what == "near":
             band.found.append(band.nearby("A0B0C00000%02X" % random.randint(0, 200), "other", False, "<b>New</b> one"))
         elif what == "swap":

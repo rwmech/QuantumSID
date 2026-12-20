@@ -88,7 +88,7 @@ std::string mark_of(const uint8_t id[6], const char *name, size_t size)
 // What every unit tells about itself. called: what it is called here, empty if it was never here
 void who(Json &j, const uint8_t id[6], const char *name, size_t size, const char *called, uint8_t kind, const uint8_t fw[3])
 {
-    static const char *const kKinds[] = {"other", "sid", "sampler", "synth"};
+    static const char *const kKinds[] = {"other", "sid", "sampler", "synth", "gear"};
     char hex[13], version[12];
     id_text(id, hex);
     snprintf(version, sizeof version, "%u.%u.%u", fw[0], fw[1], fw[2]);

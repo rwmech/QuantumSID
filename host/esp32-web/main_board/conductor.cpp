@@ -661,12 +661,16 @@ void Conductor::free_unit(const band::Hello &h, int64_t now)
     }
 }
 
-// What it is called until somebody types a name: by its kind, the second one with a 2
+// What it is called until somebody types a name: by its kind, the second one with a 2. A MIDI
+// bridge by the name of its gear, which it sends
 void Conductor::call_by_kind(Unit &u)
 {
+    const bool gear = u.kind == band::UNIT_GEAR && u.name[0];
     const char *const kind = u.kind == band::UNIT_SID       ? "SID"
                              : u.kind == band::UNIT_SAMPLER ? "Drums"
                              : u.kind == band::UNIT_SYNTH   ? "Synth"
+                             : gear                         ? u.name
+                             : u.kind == band::UNIT_GEAR    ? "MIDI bridge"
                                                             : "Instrument";
     u.called[0] = 0;
     for (int n = 1; n <= kPlaces; n++) {

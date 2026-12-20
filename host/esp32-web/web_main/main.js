@@ -204,7 +204,7 @@ function buildClock() {
 
 // Instruments -------------------------------------------------------------------
 
-const KINDS = { sid: 'SID', sampler: 'Drums', synth: 'Synth', other: 'Instrument' };
+const KINDS = { sid: 'SID', sampler: 'Drums', synth: 'Synth', gear: 'MIDI bridge', other: 'Instrument' };
 const NAME_BYTES = 23;
 const KNOB_PAGE = '#midi';  // where an instrument shows what the knobs of a keyboard do
 // How an instrument is, and what comes next. Here it says who plays it instead

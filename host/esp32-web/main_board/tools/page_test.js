@@ -309,6 +309,10 @@
     await until(() => !units().some((u) => u.id === extra.id));
     await fetch('/__free?0');
     await until(() => !$('near').children.length);
+    await test('a MIDI bridge is shown as one, with the name of its gear', () => fetch('/__gear'),
+      () => $('near').children.length === 1 && /^Example Piano ?MIDI bridge 02/.test(said(row())));
+    await fetch('/__free?0');
+    await until(() => !$('near').children.length);
   }
 
   async function knobs() {
