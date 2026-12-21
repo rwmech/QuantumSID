@@ -330,5 +330,23 @@ TEST(a_place_without_an_instrument_takes_no_room)
     j.end_obj();
     const std::string s = j.take();
     CHECK(s.find(R"("kept":false)") != std::string::npos);
-    CHECK(s.find(R"("ready":false},null,null,null,null,null,null,null,null,null,null,null]}})") != std::string::npos);
+    CHECK(s.find(R"("ready":false},null,null,null,null,null,null,null,null,null,null,null],"song":)") != std::string::npos);
+}
+
+TEST(the_page_hears_about_the_song)
+{
+    Rig r;
+    loop_json::View v;
+    loop_json::look(r.l, r.now, v);
+    v.song.playing = true;
+    v.song.entries = 3;
+    v.song.bars = 24;
+    v.song.entry = 1;
+    v.song.began = 7680;
+    strcpy(v.song.title, "Jam \"live\"");
+    Json j;
+    j.obj();
+    loop_json::state(j, "loops", v);
+    j.end_obj();
+    CHECK(j.text().find(R"(],"song":{"title":"Jam \"live\"","entries":3,"bars":24,"playing":true,"entry":1,"began":7680}}})") != std::string::npos);
 }

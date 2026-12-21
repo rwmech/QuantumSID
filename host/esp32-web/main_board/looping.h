@@ -28,6 +28,7 @@
 #include "conductor.h"
 #include "inbox.h"
 #include "loops/loop_json.h"
+#include "loops/song_json.h"
 
 class Looping : private band::Looper::Host {
 public:
@@ -66,10 +67,12 @@ public:
         band::LoopStore store;
         band::Pattern pattern;
         uint8_t file[kMostFile];
+        song_json::Room song;
+        Conductor::View band;  // who is where, for a song
     };
 
     Looping(Room &room, Conductor &band, Inbox &inbox, Gate &loops, Gate &conductor)
-        : room_(room), band_(band), inbox_(inbox), loops_(loops), conductor_(conductor), looper_(room.store)
+        : room_(room), band_(band), inbox_(inbox), loops_(loops), conductor_(conductor), looper_(room.store), songs_(room.song)
     {
     }
 
@@ -82,6 +85,14 @@ public:
     const char *change(const cJSON *body, int64_t now, uint32_t &changed);
     const char *edit(const uint8_t *data, size_t size, int64_t now, uint32_t &changed);
     void look(loop_json::View &v, int64_t now);
+
+    // A song as a MIDI file. All of these only from the task of the web server, because the file
+    // in both ways is in one place. The page puts a file that comes in at song_file(), then
+    // open_song() says what is in it and load_song() takes it. Null, or what is wrong in words
+    uint8_t *song_file() { return songs_.file(); }
+    const char *open_song(size_t size, int64_t now, Json &offer);
+    const char *load_song(const cJSON *body, int64_t now, Json &left);
+    size_t write_song(int64_t date, int64_t now);  // into song_file(). 0 if it does not fit
     size_t pattern(int track, int slot, uint8_t *out, size_t room);
     // The page has something new to show. To be asked many times a second. Notes that were added
     // can wait a moment, because the page gets the whole loop then, over the radio that has the keys
@@ -165,6 +176,7 @@ private:
         return false;
     }
     Mark mark(int track) const { return {looper_.changes(track), looper_.settings(track)}; }
+    int instruments(band::MidiReader::Instrument *list, const char *names[band::kTracks], int64_t now);
     Options options() const;
     void set_options(const Options &o);
 
@@ -179,6 +191,7 @@ private:
     Gate &loops_;
     Gate &conductor_;
     band::Looper looper_;
+    song_json::Songs songs_;
     Owner owner_[kPlaces];
     Inbox::Item item_[Inbox::kRoom];
     Out out_[kOut];
