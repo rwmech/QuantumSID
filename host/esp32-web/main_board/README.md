@@ -132,6 +132,7 @@ python main_board/tools/mock_main.py
 |---|---|
 | `conductor.h`, `conductor.cpp` | who is in the band, who has the keyboard, what is sent to whom and again |
 | `knobs.h`, `knobs.cpp` | the knobs that belong to this board |
+| `notation.h`, `notation.cpp` | the setup of the mapper as text, read all or nothing and written back. Tested on the PC, not used on the board yet |
 | `clock.h` | tempo, beats, tap |
 | `devices.h` | what the keys of a device play: parts, instruments and transpose, and what fits |
 | `hands.h` | what is held on each device and where it went, to end it there and give it back to a unit that was away, and what a loop holds on an instrument |

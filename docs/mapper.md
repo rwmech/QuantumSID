@@ -112,6 +112,11 @@ pads:*:cc21    -> piano:2:cc7 backwards
 - Words behind a target: a range `20..100%`, or `60..180` for the tempo, `backwards`, `jump` (does not wait until the knob has reached the value), `toggle`, `hold`.
 - A `#` starts a comment only at the start of a line or after a space.
 - Short names have 1 to 12 letters a to z, digits or dashes. `chosen`, `band` and `none` are taken.
+- Picks of the main-board lane, open for the owner (2026-12-20):
+  - A short name starts with a letter. The words behind a target, `backwards`, `jump`, `toggle` and `hold`, are taken too, so that a line reads only one way.
+  - The board writes no channel 1 in front of a MIDI target: `piano:note36`, not `piano:1:note36`. Both are read.
+  - A line that would be longer than 160 bytes is written without the names of the settings, `sid:#4105` for `sid:1-filter-cutoff#4105`, since only the number counts. If it is too long even so, the file is not written and the page says so.
+  - Lines may end in CR LF, as files from Windows do. Outside quotes, bytes below 32, delete and bytes from 128 up are refused. Inside quotes UTF-8 is kept and cut where a letter ends.
 
 ## Saving and loading
 

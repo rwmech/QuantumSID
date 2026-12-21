@@ -24,7 +24,7 @@ MINE = os.path.dirname(HERE)
 PROJECT = os.path.dirname(MINE)
 TOP = os.path.dirname(os.path.dirname(PROJECT))
 WORK = os.path.join(PROJECT, ".pio", "main_tests")
-SOURCES = ["band_json.cpp", "conductor.cpp", "knobs.cpp", "looping.cpp"]
+SOURCES = ["band_json.cpp", "conductor.cpp", "knobs.cpp", "looping.cpp", "notation.cpp"]
 OTHERS = [os.path.join(PROJECT, "main", s) for s in ("band_unit.cpp", "mapping.cpp", "text.cpp")] + \
          [os.path.join(MINE, "loops", s) for s in ("loop_json.cpp", "song_json.cpp")] + [os.path.join(TOP, "tests", "main.cpp")]
 
@@ -469,6 +469,32 @@ BUGS = [
     ("a_song_goes_out_and_comes_back_as_a_midi_file", G, "    room_.out = s;\n", ""),
     ("a_song_waits_for_the_loops_being_read", L, "        if (i >= kPlaces || owner_[i].is != Owner::Is::Ready) {", "        if (i >= kPlaces) {"),
     ("a_hostile_midi_file_changes_nothing", G, "        if (!cJSON_IsNumber(one) || ", "        if ("),
+    # The notation
+    ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "    if (s.n == 0 || s.n > 5 || (s.n > 1 && s.p[0] == '0')) {", "    if (s.n == 0 || s.n > 5) {"),
+    ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "if (s.n < 1 || s.n > static_cast<size_t>(kKeyLen) || s.p[0] < 'a' || s.p[0] > 'z') {", "if (s.n < 1 || s.n > static_cast<size_t>(kKeyLen)) {"),
+    ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "\"none\", \"backwards\", \"jump\"", "\"none\", \"backwards\""),
+    ("names_are_cut_where_a_letter_ends", "notation.cpp", "    while (n < s.n && n > 0 && (static_cast<uint8_t>(s.p[n]) & 0xc0) == 0x80) {", "    while (false) {"),
+    ("a_doc_that_does_not_fit_is_not_written", "notation.cpp", "        if (c < 0x20 || c == 0x7f || c == '\"') {\n            return false;", "        if (c < 0x20 || c == 0x7f) {\n            return false;"),
+    ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "    if (keys != keys_target(x.does) && x.does != Does::None) {", "    if (false) {"),
+    ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "    if ((!moved && x.transpose) ||", "    if ((false) ||"),
+    ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "x.low >= x.high", "x.low > x.high"),
+    ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "        if (none && line.count != 1) {", "        if (false) {"),
+    ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "b.low <= s.high && s.low <= b.high;", "b.low < s.high && s.low < b.high;"),
+    ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "            if (same_source(b, s) || overlap) {", "            if (overlap) {"),
+    ("a_doc_that_does_not_fit_is_not_written", "notation.cpp", "    if (next != doc.targets) {", "    if (false) {"),
+    ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "                if (c == '\"') {\n                    return \"a quote inside a word\";", "                if (false) {\n                    return \"a quote inside a word\";"),
+    ("bytes_that_are_not_text_are_refused", "notation.cpp", "                if (c < 0x20 || c >= 0x7f) {", "                if (c < 0x20 || c == 0x7f) {"),
+    ("the_limits_of_a_file", "notation.cpp", "        if (line.n > kMostLine) {", "        if (line.n > kMostLine + 1) {"),
+    ("the_limits_of_a_file", "notation.cpp", "        if (no > kMostLines) {\n            if", "        if (no > kMostLines + 1) {\n            if"),
+    ("a_line_too_long_to_write_loses_the_names_of_its_settings", "notation.cpp", "        if (!o.full && o.n - start > kMostLine) {", "        if (false) {"),
+    ("each_target_and_word", "notation.cpp", "        o.add(\" %+d\", t.transpose);", "        o.add(\" %d\", t.transpose);"),
+    ("each_target_and_word", "notation.cpp", "        if (t.channel != 1) {", "        if (true) {"),
+    ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "        } else if (version != kVersion) {", "        } else if (false) {"),
+    ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "        if (find_key(out, key, true) >= 0 || find_key(out, key, false) >= 0) {", "        if (find_key(out, key, true) >= 0) {"),
+    ("the_first_ten_mistakes_are_kept", "notation.cpp", "    if (m.count < kMostMistakes) {", "    if (m.count < kMostMistakes - 1) {"),
+    ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "(words & (kToggle | kHold)) != (kToggle | kHold)", "true"),
+    ("lines_may_come_in_any_order_and_with_windows_ends", "notation.cpp", "        if (n && text[start + n - 1] == '\\r') {", "        if (false) {"),
+    ("the_limits_of_a_file", "notation.cpp", "    if (!text || len > kMostBytes) {", "    if (!text) {"),
 ]
 
 
