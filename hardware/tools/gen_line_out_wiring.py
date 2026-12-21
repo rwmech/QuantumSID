@@ -54,7 +54,7 @@ def sid():
     s.column(Z, ["5V", "GND", "3V3", "GP29", "GP28", "GP27", "GP26", "GP15", "GP14"], 40, 78, 3.2, "r")
     s.column(Z, ["GP0", "GP1", "GP2", "GP3", "GP4", "GP5", "GP6", "GP7", "GP8"], 62, 78, 3.2, "l")
     s.row(Z, ["GP13", "GP12", "GP11", "GP10", "GP9"], 44.6, 43.5, 3.2, "u")
-    s.board(38, 41.5, 26, 39.5, "#1d3a5f", "RP2350-\nZero", 51, 67, "USB-C at top")
+    s.board(38, 41.5, 26, 39.5, "#1d3a5f", "RP2350-\nZero", 51.2, 66, "", size=9)
     s.box(47.5, 79.5, 7, 4, "USB-C", 51, 81.5)
     s.column(A, AMP_PINS, 20, 48, 3.2, "l")
     s.board(5, 26.5, 17, 24, "#5b2a6e", "MAX98357A", 8.5, 38.5, rotation=90)

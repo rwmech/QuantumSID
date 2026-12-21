@@ -29,6 +29,8 @@ This is a plain summary, not legal advice. The license text in `LICENSE` is what
 
 - The SID on jumper wires, three boards: [its wiring page](test_module/README.md). This is what works today.
 - The synth on jumper wires, two boards: [below](#synth). Its firmware has not run on a board yet.
+- The recorder on jumper wires, an ESP32-S3 with an ADC and a DAC: [its wiring page](recorder/README.md). A design, not built.
+- Line outs with a PCM5102A for the SID and the synth: [their wiring page](line_out/README.md). Not built.
 - A draft of a circuit board for the sound module of the SID. Not routed and never made, so do not order it.
 
 Every other instrument with a MAX98357A on an ESP32-S3 can be wired like the synth.
@@ -66,6 +68,9 @@ The firmware of the synth is not in this branch yet, see [docs/plan.md](../docs/
 - `quantumsid_v0_1_schematic.png` and `quantumsid_v0_1_preview.png` rendered previews
 - `test_module/` jumper wiring of the SID, drawn by `tools/gen_test_wiring.py`
 - `synth_unit/` jumper wiring of the synth, drawn by `tools/gen_synth_wiring.py`
+- `recorder/` jumper wiring and parts of the recorder, drawn by `tools/gen_recorder_wiring.py`
+- `line_out/` line outs for the SID and the synth, drawn by `tools/gen_line_out_wiring.py`
+- `tools/wiring_kit.py` shared drawing code of the two generators above
 - `tools/gen_quantumsid.py` generator for the schematic, board, library and BOM above, the editable source of the design
 - `tools/sch_preview.py` and `tools/preview.py` render the previews
 
