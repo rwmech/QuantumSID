@@ -273,7 +273,7 @@ Gates:
 - Each finished step goes onto the bench boards as soon as it is reviewed (owner, 2026-12-20). Before a flash, look whether a board is being played. Afterwards say what is new and what to try.
 - Builds and PC-side tests run without asking.
 - The bench PC has 16 cores, 32 logical processors and 128 GB of RAM (owner, 2026-12-21). Run the image builds, the suites and the planted bugs in parallel, each in a folder of its own, since a plant changes the source it runs on. One full plant run took 9 hours one at a time.
-- Never run the PC at 100% (owner, 2026-12-21). All sessions and lanes together stay at about half: at most 12 test or plant processes at once, at most 2 image builds at once with `pio run --jobs 6`, fuzzers on at most 8 processes. Where data is needed that a command here cannot get, write a script for the owner to run.
+- Never run the PC at 100% (owner, 2026-12-21: "youre fine to use what I have but you have to save some for me"). All sessions and lanes together use at most 75%, 24 logical processors. The main session splits that among the lanes that run, 4 each with six running: at most 4 test, plant or fuzzer processes at once, and one image build at a time with `pio run --jobs 4`. Where data is needed that a command here cannot get, write a script for the owner to run.
 - Page tests run in Brave, never Edge (owner, 2026-12-20): headless, with its own profile in `.claude/scratch/`, against a mock server on the same PC. Close only the browser you started, by its own process, and leave the owner's own windows alone.
 - A new check must be seen to fail against the bug it is for.
 
