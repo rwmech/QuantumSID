@@ -522,8 +522,12 @@ void MidiReader::own_chunks() {
         }
         const uint8_t *const r = p + k + 4;
         if (r[0] == kTrack) {
+          if (length != 4) {  // before the rest is read: a shorter one can be the last bytes of the file
+            odd_ = true;
+            return;
+          }
           const uint32_t chunk = big(r + 1, 2);
-          if (length != 4 || chunk >= kMostChunks || r[3] >= kTracks) {
+          if (chunk >= kMostChunks || r[3] >= kTracks) {
             odd_ = true;
             return;
           }

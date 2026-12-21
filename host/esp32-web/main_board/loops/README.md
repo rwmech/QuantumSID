@@ -21,6 +21,8 @@ python main_board/tools/mock_loops.py --demo
 
 - The tests need g++ and the cJSON of ESP-IDF, as those of the main board do.
 - The mock serves `http://localhost:8082/#loops`. For the page test start it without `--demo` and open `/?test#loops`. Start it again before each run. Run it at 1920 and 1180 wide, the second one also with a coarse pointer.
+- The page test takes 3 to 4 minutes and writes its result into the page at the end, in `<pre id="test-results">`, with `N of M passed` as the last line. `window.loopTestResults` has the lines so far. A browser started with `--dump-dom` does not wait for that and gives an empty or unfinished page. Instead start headless Brave with `--remote-debugging-port=PORT`, a `--user-data-dir` of its own and `--window-size=1920,1080`, open the page, and ask every half second over the DevTools protocol, with `Runtime.evaluate` of `document.getElementById('test-results')?.textContent`, until it answers, for up to 8 minutes. A coarse pointer: `--blink-settings=primaryPointerType=2,availablePointerTypes=2,primaryHoverType=1,availableHoverTypes=1`.
+- Several mocks can run from one tree at once: each builds its program as one of 8 `loop_host-N.exe` in `.pio/loop_tests`, held by a lock file while it runs. Before that, a second mock could not write over the program of the first one, which Windows does not allow, and stopped, so its page never got a result.
 
 ## Good to know before changing something
 

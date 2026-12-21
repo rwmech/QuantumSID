@@ -443,7 +443,7 @@ function moveTo(to, select = false) {
   anchor = select ? anchor || cursor : null;
   cursor = to;
   keepInside(p);
-  follow = follow && inWindow(barNow());  // gone elsewhere by hand
+  if (headOf(trackNow()) >= 0) follow = follow && inWindow(barNow());  // gone elsewhere by hand while it plays
   showCursor();
 }
 
@@ -934,10 +934,12 @@ let rowLit = -1;
 const lastFirst = (p) => Math.max(0, p.bars - page.bars);
 const windowAt = (bar, p) => clamp(bar - Math.max(0, page.bars - 2), 0, lastFirst(p));
 const inWindow = (bar) => bar >= page.first && bar < page.first + page.bars;
+const chasing = () => follow && headOf(trackNow()) >= 0;  // the window goes with the loop
+let chased = false;  // what chasing() was at the last frame
 
 function turnPage(by) {
   const p = copyNow();
-  if (!p) return;
+  if (!p || chasing()) return;
   page.first = clamp(page.first + by * page.bars, 0, lastFirst(p));
   cursor = { row: page.first * perBar() + (cursor.row % perBar()), field: cursor.field };
   anchor = null;
@@ -1040,8 +1042,8 @@ function showPager(p) {
   }
   const last = Math.min(page.first + page.bars, p.bars);
   text(pager.children[1], (last - page.first > 1 ? 'Bars ' + (page.first + 1) + ' to ' + last : 'Bar ' + last) + ' of ' + p.bars);
-  pager.children[0].disabled = page.first === 0;
-  pager.children[2].disabled = last >= p.bars;
+  pager.children[0].disabled = page.first === 0 || chasing();
+  pager.children[2].disabled = last >= p.bars || chasing();
 }
 
 function markCursor() {
@@ -1143,6 +1145,17 @@ function drawFrame() {
   for (const n of $$('[data-show="word"]', looper())) if (loopAt(trackOf(n))?.state === 'armed') text(n, wordOf(trackOf(n)));
   const p = copyNow();
   const head = headOf(trackNow());
+  if (chasing() !== chased && p) {
+    chased = !chased;
+    if (!chased && !inWindow(barNow())) {
+      cursor = { row: page.first * perBar() + (cursor.row % perBar()), field: cursor.field };
+      anchor = null;
+      keepInside(p);
+      markCursor();
+      showEditor();
+    }
+    showPager(p);
+  }
   const row = head < 0 || !p ? -1 : Math.floor(head / step);
   if (row === rowLit) return;
   if (follow && row >= 0 && row < rowsOf(p) && windowAt(Math.floor(row / perBar()), p) !== page.first) showSheet();

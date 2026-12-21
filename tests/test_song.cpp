@@ -3,7 +3,7 @@
  * Description: Songs and MIDI files: the order of scenes, the looper playing a song against the
  *   same song written out, files written and read again, files from elsewhere, broken files
  * Status: complete
- * Required libraries: none, test.h
+ * Required libraries: none, test.h. The Windows API or POSIX mmap, for memory that cannot be read
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -22,6 +22,17 @@
 #include "band_song.h"
 #include "qsid_crc.h"
 #include "test.h"
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 using band::Event;
 using band::Looper;
@@ -1210,6 +1221,91 @@ TEST(midi_file_with_a_track_past_the_chunks) {
     CHECK(std::all_of(g->after, g->after + sizeof(g->after), [](uint8_t v) { return v == 0x5A; }));
   }
   CHECK(g->reader.open(f.bytes.data(), f.bytes.size()) == nullptr && g->reader.ours());
+}
+
+// A copy of the bytes that ends where memory begins that cannot be read, so that a read past the
+// end of a file stops the tests at once. The bytes themselves cannot be written either
+class Fenced {
+ public:
+  explicit Fenced(const std::vector<uint8_t> &bytes) {
+#ifdef _WIN32
+    SYSTEM_INFO info;
+    GetSystemInfo(&info);
+    const size_t page = info.dwPageSize;
+#else
+    const size_t page = static_cast<size_t>(sysconf(_SC_PAGESIZE));
+#endif
+    const size_t pages = (bytes.size() + page - 1) / page + 1;
+    total_ = (pages + 1) * page;
+#ifdef _WIN32
+    base_ = static_cast<uint8_t *>(VirtualAlloc(nullptr, total_, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+#else
+    void *m = mmap(nullptr, total_, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    base_ = m == MAP_FAILED ? nullptr : static_cast<uint8_t *>(m);
+#endif
+    if (!base_) return;
+    uint8_t *const at = base_ + pages * page - bytes.size();
+    if (!bytes.empty()) memcpy(at, bytes.data(), bytes.size());
+#ifdef _WIN32
+    DWORD was;
+    ok_ = VirtualProtect(base_ + pages * page, page, PAGE_NOACCESS, &was) && VirtualProtect(base_, pages * page, PAGE_READONLY, &was);
+#else
+    ok_ = mprotect(base_ + pages * page, page, PROT_NONE) == 0 && mprotect(base_, pages * page, PROT_READ) == 0;
+#endif
+    at_ = at;
+  }
+  ~Fenced() {
+#ifdef _WIN32
+    if (base_) VirtualFree(base_, 0, MEM_RELEASE);
+#else
+    if (base_) munmap(base_, total_);
+#endif
+  }
+  Fenced(const Fenced &) = delete;
+  Fenced &operator=(const Fenced &) = delete;
+  bool ok() const { return ok_; }
+  const uint8_t *data() const { return at_; }
+
+ private:
+  uint8_t *base_ = nullptr;
+  size_t total_ = 0;
+  const uint8_t *at_ = nullptr;
+  bool ok_ = false;
+};
+
+TEST(midi_file_with_a_record_cut_at_the_end) {
+  // A file from outside whose last bytes are a record of a track, 1 to 3 bytes long, at the end of
+  // our chunk. Nothing past the file is read. With a letter that we do not know in place of the T it is still ours
+  test::Random random(47);
+  Rig rig;
+  random_song(rig, random, 3, 3);
+  File f;
+  if (!CHECK(f.write(rig.looper, rig.song))) return;
+  const std::vector<uint8_t> &good = f.bytes;
+  size_t own = 0;
+  for (size_t i = 14; i + 8 <= good.size(); i++) {
+    if (memcmp(&good[i], "QBnd", 4) == 0) own = i;
+  }
+  if (!CHECK(own > 0)) return;
+  const uint32_t n = static_cast<uint32_t>(good[own + 4]) << 24 | good[own + 5] << 16 | good[own + 6] << 8 | good[own + 7];
+  if (!CHECK_EQ(own + 8 + n, good.size())) return;  // ours is the last chunk
+  std::unique_ptr<MidiReader> reader(new MidiReader);
+  for (const char letter : {'T', 'Z'}) {
+    for (uint8_t length = 1; length <= 3; length++) {
+      std::vector<uint8_t> b = good;
+      const uint8_t record[5] = {0, 0, 0, length, static_cast<uint8_t>(letter)};
+      b.insert(b.end(), record, record + 5);
+      b.resize(b.size() + length - 1, 0);
+      const uint32_t m = n + 4 + length;
+      for (int i = 0; i < 4; i++) b[own + 4 + i] = static_cast<uint8_t>(m >> (24 - 8 * i));
+      const Fenced fenced(b);
+      if (!CHECK(fenced.ok())) return;
+      CHECK(reader->open(fenced.data(), b.size()) == nullptr);
+      CHECK_EQ(reader->ours(), letter != 'T');  // a record that we do not know is passed over
+    }
+  }
+  const Fenced fenced(good);
+  CHECK(reader->open(fenced.data(), good.size()) == nullptr && reader->ours());
 }
 
 TEST(midi_file_signed_again_after_a_change) {

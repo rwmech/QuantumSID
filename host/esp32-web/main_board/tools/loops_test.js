@@ -19,8 +19,19 @@
   addEventListener('securitypolicyviolation', (e) => problems.push('CSP ' + e.violatedDirective + ' ' + e.blockedURI));
 
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  // A check that cannot be made yet, such as of a part of the page that is still being drawn, is
+  // tried again. Only if it never comes is what went wrong said
   async function comes(check, ms = 5000) {
-    for (const end = performance.now() + ms; performance.now() < end; await wait(20)) if (await check()) return true;
+    let wrong = null;
+    for (const end = performance.now() + ms; performance.now() < end; await wait(20)) {
+      try {
+        if (await check()) return true;
+        wrong = null;
+      } catch (e) {
+        wrong = e;
+      }
+    }
+    if (wrong) throw wrong;
     return false;
   }
   async function until(check, ms) {
@@ -121,7 +132,11 @@
     }, () => has(['0 240 0 1 72 100', '0 480 0 0 73 79']));
     await test('Alt with an arrow takes a note to another step', () => { at(0, 0); type('ArrowDown', { altKey: true }); }, async () => cursor.row === 1 && await has(['0 240 0 1 72 100', '240 480 0 0 73 79']));
     await test('the cursor goes round', () => { at(0, 0); type('ArrowUp'); }, () => cursor.row === rowsOf(copyNow()) - 1);
-    await test('a click on a step goes there', () => all.querySelector('[data-row="1"] [data-field="1"]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), () => cursor.row === 1 && cursor.field === 1 && shows('pitch') === 'C#5' && shows('where') === 'Bar 1, step 1.2');
+    await test('a click on a step goes there', async () => {
+      at(0, 0);
+      await until(() => all.querySelector('[data-row="1"] [data-field="1"]'));
+      all.querySelector('[data-row="1"] [data-field="1"]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    }, () => cursor.row === 1 && cursor.field === 1 && shows('pitch') === 'C#5' && shows('where') === 'Bar 1, step 1.2');
     await test('Delete', () => type('Delete'), async () => sheetHas(1, '.2') && await has(['0 240 0 1 72 100']));
     let fetched = -1;
     await test('what the page changes itself it does not fetch again', async () => {
@@ -460,7 +475,8 @@
   }
 
   // The steps and the roll above them are one window over a long loop, which goes with it
-  async function following() {
+  // A loop of `bars` that plays, with a loop of 3 bars on the second instrument beside it if `other`
+  async function following(bars, other) {
     if (state.clock.running) {
       up('halt').click();
       await until(() => !state.clock.running);
@@ -469,27 +485,39 @@
       type('F1');
       await until(() => trackNow() === 0);
     }
-    await cmd({ do: 'clear', track: 0 });
-    await until(() => loopAt(0).state === 'empty');
-    await cmd({ do: 'length', track: 0, bars: 8 });
-    await until(() => loopAt(0).bars === 8 && copyNow()?.bars === 8);
-    await putNotes(0, 1);
-    await until(() => loopAt(0).events === 1);
+    for (const [track, length] of other ? [[0, bars], [1, 3]] : [[0, bars]]) {
+      await cmd({ do: 'clear', track });
+      await until(() => loopAt(track).state === 'empty');
+      await cmd({ do: 'length', track, bars: length });
+      await until(() => loopAt(track).bars === length);
+      await putNotes(track, 1);
+      await until(() => loopAt(track).events === 1);
+    }
+    await until(() => copyNow()?.bars === bars);
     pick(up('tempo'), '240');
     await until(() => state.clock.tempo === 24000);
     const shown = () => [...all.querySelectorAll('.loop-one .loop-bar > p')].map((n) => Number(n.textContent.replace('Bar ', '')));
     const band = () => all.querySelector('.loop-one .loop-window');
-    const k = Math.min(page.bars, 8);
+    const k = Math.min(page.bars, bars);
+    const of = ' (' + bars + ' bars, ' + k + ' shown' + (other ? ', two loops play' : '') + ')';
     const from = (first) => Array.from({ length: k }, (_, i) => first + i + 1).join();
-    await test('a long loop shows a window of its bars, marked on the roll', () => at(0, 0), () => shown().join() === from(0) && band().hidden === (k >= 8) && band().dataset.from === '1' && band().dataset.to === String(k));
-    await cmd({ do: 'play', track: 0 });
-    await until(() => loopAt(0).state === 'waiting');
+    await test('a long loop shows a window of its bars, marked on the roll' + of, () => at(0, 0), () => shown().join() === from(0) && band().hidden === (k >= bars) && band().dataset.from === '1' && band().dataset.to === String(k));
+    // Stopped, the window goes with the cursor. That does not turn Follow off
+    const down = Math.min(4, bars - 1);
+    await test('stopped, the cursor takes the window along and Follow stays on' + of, () => { for (let i = 0; i < down; i++) type('PageDown'); },
+      () => follow && cursor.row === down * perBar() && shown().includes(down + 1));
+    for (const [track] of other ? [[1], [0]] : [[0]]) {
+      await cmd({ do: 'play', track });
+      await until(() => loopAt(track).state === 'waiting');
+    }
     up('run').click();
     // At bar 5 of 8 with 4 shown: 3 to 6. Never back while it plays, and at the end bar 1 again
     const bar = () => { const h = headOf(0); return h < 0 ? -1 : Math.floor(h / barTicks()); };
-    const firstAt = (b) => Math.min(Math.max(b - Math.max(0, k - 2), 0), 8 - k);
+    const firstAt = (b) => Math.min(Math.max(b - Math.max(0, k - 2), 0), bars - k);
     const wrong = [];
-    for (const b of [0, 1, 2, 3, 4, 5, 6, 7, 0, 1]) {
+    const order = [...Array(bars).keys(), 0, 1];
+    let slower = false, otherPlayed = false;
+    for (const [i, b] of order.entries()) {
       if (!await comes(() => bar() === b, 4000)) {
         wrong.push('bar ' + (b + 1) + ' never came');
         break;
@@ -497,19 +525,38 @@
       const agree = await comes(() => {
         const s = shown(), lit = all.querySelector('.loop-one .loop-row.playing')?.closest('.loop-bar')?.firstChild.textContent;
         return s.join() === from(firstAt(b)) && lit === 'Bar ' + (b + 1) && band().dataset.from === String(s[0]) && band().dataset.to === String(s[s.length - 1])
-          && Math.abs(parseFloat(band().style.left) - ((s[0] - 1) / 8) * 100) < 0.01 && Math.abs(parseFloat(band().style.width) - (k / 8) * 100) < 0.01;
+          && Math.abs(parseFloat(band().style.left) - ((s[0] - 1) / bars) * 100) < 0.01 && Math.abs(parseFloat(band().style.width) - (k / bars) * 100) < 0.01;
       }, 300);
       if (!agree) wrong.push('at bar ' + (b + 1) + ' shown ' + shown().join(' ') + ', marked ' + band().dataset.from + ' to ' + band().dataset.to);
+      if (k < bars && !(inOne('previousBars').disabled && inOne('nextBars').disabled)) wrong.push('at bar ' + (b + 1) + ' the window can be moved by hand');
+      otherPlayed = otherPlayed || headOf(1) >= 0;
+      if (i === Math.floor(bars / 2)) {  // a slower tempo in the middle of a bar
+        pick(up('tempo'), '180');
+        slower = true;
+      }
     }
-    results.push((wrong.length ? 'FAIL  ' : 'ok    ') + 'the steps and the roll go with the loop bar by bar, and start again at bar 1' + (wrong.length ? ': ' + wrong.join('; ') : ''));
+    if (other && !otherPlayed) wrong.push('the other loop never played');
+    if (slower && state.clock.tempo !== 18000) wrong.push('the tempo did not change');
+    results.push((wrong.length ? 'FAIL  ' : 'ok    ') + 'the steps and the roll go with the loop bar by bar, and start again at bar 1' + of + (wrong.length ? ': ' + wrong.join('; ') : ''));
     up('halt').click();
     await until(() => !state.clock.running);
-    const stoppedAt = shown()[0] - 1, later = Math.min(stoppedAt + k, 8 - k), earlier = Math.max(0, later - k);
-    await test('stopped, the window moves by hand', () => inOne('nextBars').click(), () => later > stoppedAt && shown().join() === from(later) && band().dataset.from === String(later + 1));
-    await test('and back', () => inOne('previousBars').click(), () => shown().join() === from(earlier) && band().dataset.from === String(earlier + 1));
+    // Where it stopped the window stays, also when the page draws it again
+    await wait(100);
+    const there = shown().join();
+    await test('stopped, the cursor is in the window and nothing jumps when it is drawn again' + of, async () => { size = ''; await wait(200); },
+      () => shown().join() === there && inWindow(barNow()));
+    if (k < bars) {
+      const stoppedAt = shown()[0] - 1, later = Math.min(stoppedAt + k, bars - k), earlier = Math.max(0, later - k);
+      await test('stopped, the window moves by hand' + of, () => inOne('nextBars').click(), () => later > stoppedAt && shown().join() === from(later) && band().dataset.from === String(later + 1));
+      await test('and back' + of, () => inOne('previousBars').click(), () => shown().join() === from(earlier) && band().dataset.from === String(earlier + 1));
+    }
+    if (other) {
+      await cmd({ do: 'clear', track: 1 });
+      await until(() => loopAt(1).state === 'empty');
+    }
     pick(up('tempo'), '120');
     await until(() => state.clock.tempo === 12000);
-    await test('still no errors, after the window', null, () => !problems.length);
+    await test('still no errors, after the window' + of, null, () => !problems.length);
   }
 
   async function run() {
@@ -518,6 +565,11 @@
       type('F1');
       await until(() => trackNow() === 0);
     }
+    let tries = 0;
+    await test('a check that cannot be made yet is tried again', null, () => {
+      if (++tries < 4) throw new Error('not yet');
+      return true;
+    });
     await test('a line for each instrument, and the free places', null, () => $$('.loop-list [data-track]', all).length === units().length && $$('.loop-list li', all).length === 8);
     await test('the loops of all of them are there', null, () => units().every((u) => copies.has(u.place - 1)));
     await writing();
@@ -528,7 +580,8 @@
     await recording();
     await rest();
     await songs();
-    await following();
+    await following(8, true);
+    await following(5, false);
   }
 
   run().catch((e) => results.push('FAIL  the test itself: ' + e.message)).then(() => {
