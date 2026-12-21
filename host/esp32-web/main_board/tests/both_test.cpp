@@ -322,7 +322,7 @@ TEST(a_port_without_room_stays_with_its_unit)
 // comes back. The numbers are printed
 TEST(what_a_copy_costs_the_radio)
 {
-    int midi[2] = {}, idle[2] = {}, hello[2] = {}, welcome[2] = {}, port[2] = {}, keyboard[2] = {};
+    int midi[2] = {}, idle[2] = {}, hello[2] = {}, welcome[2] = {}, port[2] = {}, keyboard[2] = {}, pedal = 0, lossy = 0;
     for (const bool copy : {false, true}) {
         Both b(true);
         if (copy) {
@@ -341,6 +341,28 @@ TEST(what_a_copy_costs_the_radio)
             b.pass(31);
         }
         midi[copy] = b.unit.from_type[band::MSG_MIDI] - m;
+        if (copy) {  // the same with the pedal down all the time
+            b.unit.press(b.now, 0xb0, 64, 127);
+            const int before = b.unit.from_type[band::MSG_MIDI];
+            for (int i = 0; i < 80; i++) {
+                b.unit.press(b.now, 0x90, static_cast<uint8_t>(60 + i % 12), 100);
+                b.pass(31);
+                b.unit.press(b.now, 0x80, static_cast<uint8_t>(60 + i % 12), 0);
+                b.pass(31);
+            }
+            pedal = b.unit.from_type[band::MSG_MIDI] - before;
+            b.lost = 20;  // and over a radio that loses a fifth
+            const int then = b.unit.from_type[band::MSG_MIDI];
+            for (int i = 0; i < 80; i++) {
+                b.unit.press(b.now, 0x90, static_cast<uint8_t>(60 + i % 12), 100);
+                b.pass(31);
+                b.unit.press(b.now, 0x80, static_cast<uint8_t>(60 + i % 12), 0);
+                b.pass(31);
+            }
+            lossy = b.unit.from_type[band::MSG_MIDI] - then;
+            b.lost = 0;
+            b.unit.press(b.now, 0xb0, 64, 0);
+        }
         b.pass(1000);
         const int quiet = b.unit.from_type[band::MSG_HELLO] + b.unit.to_type[band::MSG_PORT] + b.unit.from_type[band::MSG_KEYBOARD];
         b.pass(60000);
@@ -357,11 +379,13 @@ TEST(what_a_copy_costs_the_radio)
         CHECK_EQ(b.unit.sounds(), 0);
     }
     printf("own keyboard, 16 keys a second: %.1f MIDI a second from the unit on keep, %.1f on copy\n", midi[0] / 4.96, midi[1] / 4.96);
+    printf("the same on copy with the pedal held down: %.1f MIDI a second, %.1f when a fifth is lost\n", pedal / 4.96, lossy / 4.96);
     printf("60 s without playing: %d HELLO, PORT and KEYBOARD on keep, %d on copy\n", idle[0], idle[1]);
     printf("a restart: keep %d HELLO, %d WELCOME, %d PORT, %d KEYBOARD; copy %d, %d, %d, %d\n", hello[0], welcome[0], port[0],
            keyboard[0], hello[1], welcome[1], port[1], keyboard[1]);
     CHECK_EQ(midi[0], 0);
     CHECK(midi[1] <= 2 * 80 + 5 * 20);  // each key and its end, and what is held again every 50 ms
+    CHECK(pedal <= 2 * 80 + 5 * 20);
     CHECK_EQ(idle[0] + idle[1], 0);
     CHECK_EQ(port[0], 0);
     CHECK_EQ(keyboard[0], 0);

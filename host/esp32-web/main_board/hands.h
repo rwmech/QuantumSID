@@ -88,6 +88,20 @@ public:
         }
         return false;
     }
+    // A key still holds that note there, also one that the unit it is plugged into plays itself
+    bool plays(uint8_t place, uint8_t channel, uint8_t note) const
+    {
+        if (sounds(place, channel, note)) {
+            return true;
+        }
+        for (int i = 0; i < count_; i++) {
+            const Note &n = note_[i];
+            if (n.own_place == place && n.channel == channel && n.own_note == note) {
+                return true;
+            }
+        }
+        return false;
+    }
     bool holds(uint8_t place) const  // a key that went there is down
     {
         for (int i = 0; i < count_; i++) {

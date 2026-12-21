@@ -228,6 +228,41 @@ void pad(Stage &s, const Unit &u, int track, uint8_t note)
     CHECK(!s.ask("play", &u, track));
 }
 
+// A second keyboard at the main board, as device d
+void plug(Stage &s, int d)
+{
+    band::Keyboard k = {true, 0x0123, static_cast<uint16_t>(0x100 + d), {}};
+    snprintf(k.name, sizeof k.name, "Example Keys %d", d);
+    s.main->device(d, k, s.now);
+}
+
+void on(Stage &s, int d, uint8_t status, uint8_t d1, uint8_t d2)  // a key of device d
+{
+    const uint8_t msg[3] = {status, d1, d2};
+    s.main->key(d, msg, sizeof msg, s.now);
+    s.woken = true;
+}
+
+// Record is pressed for that track, four bars, and the clock is counted in
+void recording(Stage &s, const Unit &u, int track)
+{
+    CHECK(!s.set("\"newBars\":4"));
+    CHECK(!s.ask("record", &u, track, ",\"on\":true"));
+    s.begun(1);
+    s.until(1);
+    s.pass(2);
+    SAME(s.is(track), "recording");
+}
+
+void port_keys(Unit &u)
+{
+    u.abilities |= band::CAN_PORT;
+    u.on_port = {true, 0x0abc, 0x0def, {}};
+    strcpy(u.on_port.name, "Example Keys");
+}
+
+int64_t ticks(int ms) { return static_cast<int64_t>(ms) * 3840 * 1000 / kBar; }
+
 void run_clock(Stage &s)
 {
     s.main->clock().run(s.now);
@@ -351,6 +386,153 @@ TEST(a_loop_records_the_keyboard_on_its_instrument)
     CHECK(s.unit.own[0][60] == false);
     s.until(5.5);
     CHECK_EQ(starts(s.unit, 60), 1);  // and now the loop
+}
+
+// The review of 4b29af8: a loop records a second keyboard at the main board just as the first
+TEST(a_loop_records_a_second_device)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    plug(s, 1);
+    recording(s, s.unit, 0);
+    for (int i = 0; i < 4; i++) {
+        s.until(1 + i + 0.001);
+        on(s, 1, 0x90, static_cast<uint8_t>(60 + i), 100);
+        s.pass(100);
+        on(s, 1, 0x80, static_cast<uint8_t>(60 + i), 0);
+    }
+    s.until(4.99);
+    const std::vector<band::Event> all = s.notes();
+    CHECK_EQ(all.size(), 4u);
+    for (size_t i = 0; i < all.size(); i++) {
+        CHECK_EQ(all[i].a, 60 + i);
+        CHECK(all[i].length < ticks(200));
+    }
+}
+
+// The review of 4b29af8: the loop is on the one that is not chosen, and a split and a layer play it
+TEST(a_loop_on_the_one_not_chosen_records_a_split_and_a_layer)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    recording(s, s.unit, 0);
+    CHECK(s.main->choose(2, s.now) == Result::Ok);
+    devices::Setup split = {};
+    split.parts = 2;
+    split.part[0] = {0, 59, 1, {}};
+    memcpy(split.part[0].target[0].id, s.unit.id, 6);
+    split.part[1] = {60, 127, 2, {}};
+    split.part[1].target[0].chosen = 1;
+    memcpy(split.part[1].target[1].id, s.unit.id, 6);
+    split.part[1].target[1].transpose = 12;
+    CHECK(s.main->plays(0, split, s.now) == Result::Ok);
+    s.pass(50);
+    SAME(s.is(0), "recording");
+    s.until(1.001);
+    s.tap(48, 100);  // the lower part, to the loop's instrument alone
+    s.until(2.001);
+    s.tap(64, 100);  // the upper part: the chosen one, and the loop's an octave up
+    s.until(4.99);
+    const std::vector<band::Event> all = s.notes();
+    CHECK_EQ(all.size(), 2u);
+    CHECK(all.size() == 2 && all[0].a == 48 && all[1].a == 76);
+    CHECK(s.notes(1).empty());
+    CHECK_EQ(starts(s.other, 64), 1);
+}
+
+// The review of 4b29af8: the pedal and the wheel of the keyboard on the instrument's own port go
+// into its loop, and so does the end of a key when that keyboard is pulled out
+TEST(a_loop_records_the_wheels_and_the_pulled_out_keyboard_of_its_instrument)
+{
+    Stage s;
+    port_keys(s.unit);
+    if (!s.join()) {
+        return;
+    }
+    s.pass(500);
+    CHECK_EQ(s.unit.port_use, band::PORT_COPY);
+    recording(s, s.unit, 0);
+    s.until(1.001);
+    s.unit.press(s.now, 0xb0, 64, 127);
+    s.unit.press(s.now, 0xe0, 0, 80);
+    s.unit.press(s.now, 0x90, 60, 100);
+    s.woken = true;
+    s.pass(300);
+    s.unit.on_port = {};  // pulled out with the key down
+    s.woken = true;
+    s.pass(400);
+    s.until(4.99);
+    bool pedal = false, bend = false;
+    int keys = 0;
+    for (const band::Event &e : s.notes()) {
+        pedal |= e.kind == band::EVENT_CONTROL && e.a == 64 && e.b == 127;
+        bend |= e.kind == band::EVENT_BEND && e.b == 80;
+        if (e.kind == band::EVENT_NOTE && e.a == 60) {
+            keys++;
+            CHECK(e.length < ticks(1000));  // not until the end of the recording
+        }
+    }
+    CHECK(pedal);
+    CHECK(bend);
+    CHECK_EQ(keys, 1);
+}
+
+// The review of 4b29af8: two keyboards on one note are two starts and one end, the end of the
+// last key, as the instrument hears them. Also when one of them is on the instrument's own port,
+// and whichever lets go first
+TEST(two_keys_on_one_note_end_in_the_loop_with_the_last)
+{
+    for (int round = 0; round < 4; round++) {
+        const bool own = round & 1, second_first = round & 2;
+        Stage s;
+        if (own) {
+            port_keys(s.unit);
+        }
+        if (!s.join()) {
+            return;
+        }
+        s.pass(500);
+        if (!own) {
+            plug(s, 1);
+        }
+        recording(s, s.unit, 0);
+        s.until(1.001);
+        const auto second = [&](uint8_t status, uint8_t velocity) {
+            if (own) {
+                s.unit.press(s.now, status, 60, velocity);
+                s.woken = true;
+            } else {
+                on(s, 1, status, 60, velocity);
+            }
+        };
+        second(0x90, 100);
+        s.pass(50);
+        s.key(0x90, 60, 100);
+        s.pass(100);
+        // One lets go, the other key holds it
+        if (second_first) {
+            second(0x80, 0);
+        } else {
+            s.key(0x80, 60, 0);
+        }
+        s.pass(300);
+        if (second_first) {
+            s.key(0x80, 60, 0);
+        } else {
+            second(0x80, 0);
+        }
+        s.until(4.99);
+        const std::vector<band::Event> all = s.notes();
+        CHECK_EQ(all.size(), 2u);
+        if (all.size() == 2) {
+            const int64_t from = all[0].at, to = all[1].at + all[1].length;
+            CHECK(to - from >= ticks(420) && to - from <= ticks(480));
+        }
+    }
 }
 
 // The first key is beat 1, and starts the clock. It was pressed before the task of the loops heard

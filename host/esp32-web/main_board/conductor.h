@@ -507,11 +507,20 @@ private:
     // plays it itself
     uint32_t places_of(int d, bool own = false) const;
     int own_note(int d, uint8_t note) const;  // that key on the unit it is plugged into, or -1
-    void hear(int place, const uint8_t msg[3], int64_t at) const  // for the loops
+    // For the loops. An end that another key still holds there is not heard: the instrument plays
+    // on, so the loop waits for the last one. Two devices on one note are two starts and one end,
+    // the end of the last key, as the instrument hears them
+    void hear(int place, const uint8_t msg[3], int64_t at) const
     {
-        if (ear_ && place >= 1 && place <= kPlaces) {
-            ear_->key(place, msg, at);
+        if (!ear_ || place < 1 || place > kPlaces) {
+            return;
         }
+        const uint8_t kind = msg[0] & 0xf0;
+        if ((kind == 0x80 || (kind == 0x90 && !msg[2])) &&
+            hands_.plays(static_cast<uint8_t>(place), msg[0] & 15, msg[1])) {
+            return;
+        }
+        ear_->key(place, msg, at);
     }
     uint32_t devices_of(int place) const;  // a bit for each device that plays that place now
     int place_by_id(const uint8_t id[6]) const;

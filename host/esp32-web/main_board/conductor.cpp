@@ -1991,7 +1991,7 @@ Conductor::Result Conductor::remove(int place, int64_t now)
     // What was held there ends for the loops too, they would wait for it
     const auto off = [&](uint8_t channel, uint8_t note) {
         const uint8_t end[3] = {static_cast<uint8_t>(0x80 | channel), note, 0};
-        hear(place, end, now);
+        hear(place, end, now);  // what its port held is gone already, see leaves()
     };
     hands_.forget(static_cast<uint8_t>(place), false, off);
     *u = Unit();
