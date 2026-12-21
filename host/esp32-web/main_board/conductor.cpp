@@ -683,6 +683,9 @@ void Conductor::hello(const uint8_t from[6], const band::Frame &f, int64_t now)
         u->arrivals.restart();
         u->arrivals.take(f.seq);
         changes_ += u->kind != h.kind || u->abilities != h.abilities || strcmp(u->name, h.name) != 0;
+        if (!(h.abilities & band::CAN_PORT)) {
+            unplug_port(*u, now);  // another firmware, without a port: its device goes, and its place is free
+        }
         u->kind = h.kind;
         u->abilities = h.abilities;
         u->ip = h.ip;
@@ -1358,7 +1361,9 @@ uint8_t Conductor::port_use(const Unit &u) const
     }
     const int d = u.port_device;
     if (!d) {
-        return band::PORT_COPY;  // so that it says what is plugged in, and plays it as before
+        // So that it says what is plugged in, and plays it as before. With no room for another
+        // device it keeps it, and sends nothing that would be dropped here
+        return free_device() ? band::PORT_COPY : band::PORT_KEEP;
     }
     // It plays its keys itself if any of them are for it, and sends them all
     const devices::Setup &s = plays_[d];
@@ -1383,10 +1388,7 @@ void Conductor::port_keyboard(Unit &u, const band::Keyboard &k, int64_t now)
         unplug_port(u, now);
         return;
     }
-    int d = u.port_device;
-    for (int i = 1; !d && i < kDevices; i++) {
-        d = !device_[i].plugged && !homed_[i] ? i : 0;
-    }
+    const int d = u.port_device ? u.port_device : free_device();
     if (!d) {
         return;  // no room for another device. It plays its unit there as before
     }
@@ -1420,6 +1422,16 @@ void Conductor::unplug_port(Unit &u, int64_t now)
     port_keys_[d] = band::KeyReceiver();
     u.port_device = 0;
     news_++;
+}
+
+int Conductor::free_device() const
+{
+    for (int d = 1; d < kDevices; d++) {
+        if (!device_[d].plugged && !homed_[d]) {
+            return d;
+        }
+    }
+    return 0;
 }
 
 int Conductor::place_by_id(const uint8_t id[6]) const

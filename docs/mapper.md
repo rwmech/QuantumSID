@@ -124,10 +124,12 @@ pads:*:cc21    -> piano:2:cc7 backwards
 
 ## A device on the port of an instrument
 
-- The main board sends PORT for it, worked out from the setup. Nobody sets it by hand:
-  - 0, the instrument keeps it: nobody has sent the device elsewhere. The start.
-  - 1, it plays and sends a copy: its keys play the instrument it is plugged into, and the main board needs them too, for a loop or a mapped knob.
+- The main board sends PORT for it, worked out from the setup, after every WELCOME and to units with CAN_PORT in HELLO only. Nobody sets it by hand:
+  - 0, the instrument keeps it and sends nothing. For a unit that the main board has no room for: 3 devices besides its own keyboard (`kDevices` 4). It is told 1 once there is room. An instrument without a main board, or after it has left, keeps it too.
+  - 1, it plays and sends a copy: its keys play the instrument it is plugged into, and the main board needs them too, for a loop or a mapped knob. The start, while the main board knows nothing of the device yet, so that the instrument says what is plugged in and plays it as before. A loop on that instrument records those keys too.
   - 2, it only sends: its keys play another instrument, the chosen one, or none.
+- What 1 costs the radio, measured in a PC test (`what_a_copy_costs_the_radio`): 32.3 MIDI messages a second from the instrument while somebody plays 16 keys a second on its own keyboard, none on 0. Nothing while nobody plays: an instrument in the band sends no HELLO then. When it starts again, one PORT to it and one KEYBOARD back come with its HELLO and WELCOME, against none on 0.
+- One that comes back without CAN_PORT, as with older firmware, has no port any more: its device goes and frees its place.
 - With 1 a mapped knob does both, what is mapped here and what it does in the instrument itself. To avoid that, the knob has to be taken off the map there. The page says so.
 - With 2 and `chosen`, the keys go back over the radio to the instrument they came from when that one is chosen. The protocol forbids that for gear that would play each key twice. So the board changes to 1 for as long as that instrument is chosen.
 - Keys then take two trips over the radio. How long that takes is not measured.

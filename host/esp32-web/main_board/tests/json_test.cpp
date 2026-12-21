@@ -25,6 +25,9 @@ struct Parsed {
 const cJSON *at(const cJSON *j, const char *key) { return cJSON_GetObjectItemCaseSensitive(j, key); }
 int number(const cJSON *j, const char *key) { return cJSON_IsNumber(at(j, key)) ? at(j, key)->valueint : -9999; }
 std::string text(const cJSON *j, const char *key) { return cJSON_IsString(at(j, key)) ? at(j, key)->valuestring : "?"; }
+// An item of a list, -9999 or "?" when it is not there, so that a missing one fails by name
+int number_at(const cJSON *list, int i) { return cJSON_IsNumber(cJSON_GetArrayItem(list, i)) ? cJSON_GetArrayItem(list, i)->valueint : -9999; }
+std::string text_at(const cJSON *list, int i) { return cJSON_IsString(cJSON_GetArrayItem(list, i)) ? cJSON_GetArrayItem(list, i)->valuestring : "?"; }
 
 // 192.168.4.200 as it lies in memory. The fake units have 192.168.4.1 and up
 const uint32_t kHotspot = 0xc804a8c0, kMask = 0x00ffffff;
@@ -98,12 +101,12 @@ TEST(the_page_hears_all_about_a_unit)
     CHECK_EQ(number(at(u, "volume"), "high"), 255);
     CHECK_EQ(number(u, "mute"), 0);
     CHECK_EQ(cJSON_GetArraySize(at(u, "voices")), 3);
-    CHECK_EQ(cJSON_GetArrayItem(at(u, "voices"), 1)->valueint, 0);
+    CHECK_EQ(number_at(at(u, "voices"), 1), 0);
     CHECK(text(at(u, "tune"), "phase") == "playing");
     CHECK(text(at(u, "tune"), "name") == "Harbour \"Lights\"");
     CHECK_EQ(number(at(u, "tune"), "length"), 90000);
     CHECK_EQ(cJSON_GetArraySize(at(u, "players")), 1);
-    CHECK(std::string(cJSON_GetArrayItem(at(u, "players"), 0)->valuestring) == "here");
+    CHECK(text_at(at(u, "players"), 0) == "here");
     // The other one has one voice, which is not what a SID tune has
     CHECK(cJSON_IsNull(at(unit_of(p, 1), "voices")));
     CHECK_EQ(cJSON_GetArraySize(at(unit_of(p, 1), "players")), 0);
@@ -112,7 +115,7 @@ TEST(the_page_hears_all_about_a_unit)
     const Parsed after(band_text(b));
     const cJSON *changed = at(unit_of(after, 0), "changed");
     CHECK_EQ(cJSON_GetArraySize(changed), 1);
-    CHECK_EQ(cJSON_GetArrayItem(cJSON_GetArrayItem(changed, 0), 1)->valueint, 1000);
+    CHECK_EQ(number_at(cJSON_GetArrayItem(changed, 0), 1), 1000);
 }
 
 TEST(an_address_elsewhere_is_not_a_link)

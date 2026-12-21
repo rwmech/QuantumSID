@@ -84,7 +84,13 @@ TEST(a_setup_that_does_not_fit_is_refused)
     s = good;
     s.part[0].high = 128;
     bad.push_back(s);
-    s = good;
+    s = good;  // full, and then one more that is not there
+    s.part[0].count = devices::kTargets;
+    for (int t = 1; t < devices::kTargets; t++) {
+        s.part[0].target[t] = {0, {0xa0, 0xb0, 0xc0, 0, 9, static_cast<uint8_t>(t)}, 0};
+    }
+    devices::Setup full = s;
+    CHECK(devices::clean(full));
     s.part[0].count = devices::kTargets + 1;
     bad.push_back(s);
     s = good;

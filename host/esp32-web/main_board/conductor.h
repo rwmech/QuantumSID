@@ -515,6 +515,7 @@ private:
     }
     uint32_t devices_of(int place) const;  // a bit for each device that plays that place now
     int place_by_id(const uint8_t id[6]) const;
+    int free_device() const;  // a place for a device on the port of a unit, 0 if none
     bool send_key(int place, const uint8_t *msg, size_t len, int64_t now);  // false if it cannot take it now
     // What is held there, by the players and the loops, see Hands::give() and Held::give()
     void give(Unit &u, int64_t now, int64_t before)

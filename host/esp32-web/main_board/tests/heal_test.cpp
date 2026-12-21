@@ -530,6 +530,7 @@ public:
         books_ = true;  // all are in, so every message to them is waited for
     }
     int waiting_to(const uint8_t id[6]) const { return out.waiting_to(id); }
+    uint16_t in_air() const { return Conductor::number_of(item_.frame, item_.len); }  // the number of the last one
     void key(uint8_t status, uint8_t note)
     {
         const uint8_t msg[3] = {status, note, 100};
@@ -658,7 +659,8 @@ TEST(one_bad_instrument_does_not_slow_down_the_others)
             a.key(i % 2 ? 0x80 : 0x90, 60);
             a.pass(13);
         }
-        worst[bad] = *std::max_element(a.waited.begin(), a.waited.end());
+        CHECK(!a.waited.empty());
+        worst[bad] = a.waited.empty() ? 0 : *std::max_element(a.waited.begin(), a.waited.end());
         const int slow = static_cast<int>(std::count_if(a.waited.begin(), a.waited.end(), [](int us) { return us > 2000; }));
         printf("%s: %d keys, worst wait %d us, %d over 2 ms, %d messages to it in 5.2 s\n", bad ? "bad one" : "all good",
                static_cast<int>(a.waited.size()), worst[bad], slow, a.to[2]);
@@ -688,9 +690,10 @@ TEST(a_key_waits_for_the_one_message_in_the_air)
     }
     a.pass(100);
     CHECK_EQ(static_cast<int>(a.waited.size()), 1);  // they go out together
-    CHECK(a.waited[0] >= 54000 && a.waited[0] <= 56000);
+    const int waited = a.waited.empty() ? -1 : a.waited[0];
+    CHECK(waited >= 54000 && waited <= 56000);
     CHECK_EQ(a.units[0]->sounds(), 5);
-    printf("a key behind a confirmation of 56 ms waits %d us\n", a.waited[0]);
+    printf("a key behind a confirmation of 56 ms waits %d us\n", waited);
     CHECK_EQ(a.off_books, 0);
 }
 
@@ -867,7 +870,7 @@ TEST(words_that_never_come_for_a_while)
         CHECK_EQ(u.value(16), 700);
         CHECK_EQ(u.sounds(), 0);
         CHECK_EQ(static_cast<int>(a.waited.size()), 20);
-        CHECK(*std::max_element(a.waited.begin(), a.waited.end()) < 5000);
+        CHECK(!a.waited.empty() && *std::max_element(a.waited.begin(), a.waited.end()) < 5000);
         CHECK_EQ(a.off_books, 0);
     }
 }
@@ -887,6 +890,66 @@ TEST(a_radio_that_stops_after_a_late_word_owes_nothing)
     a.pass(1500);
     CHECK_EQ(u.value(16), 5);
     CHECK_EQ(a.off_books, 0);
+}
+
+// The review of d9b4362: a unit that is sent to all the time, and the word on each message takes
+// 100 ms. Words keep coming, so nothing is given up after the 250 ms of kFlightUs
+TEST(a_busy_instrument_with_slow_words_loses_nothing)
+{
+    OnAir a(1);
+    fake::Unit &u = *a.units[0];
+    a.main.choose(1, a.now);
+    a.pass(500);
+    Conductor::Figures f[Conductor::kPlaces];
+    a.main.figures(f, a.now);
+    const uint32_t lost = f[0].lost;
+    a.good_us = 100000;
+    for (int i = 0; i < 40; i++) {  // a knob and a key every 25 ms for 1 s
+        a.main.change(1, 16, 100 + i, a.now);
+        a.key(i % 2 ? 0x80 : 0x90, 60);
+        a.pass(25);
+    }
+    a.good_us = 900;
+    a.pass(1500);
+    a.main.figures(f, a.now);
+    CHECK_EQ(f[0].lost, lost);
+    CHECK_EQ(u.value(16), 139);
+    CHECK_EQ(u.sounds(), 0);
+    CHECK_EQ(a.off_books, 0);
+}
+
+// The review of d9b4362: a word with a number that is not on the books, as from a radio that has
+// mixed something up, changes nothing. The real one still counts
+TEST(a_stray_word_changes_nothing)
+{
+    for (const bool arrived : {false, true}) {
+        OnAir a(1);
+        fake::Unit &u = *a.units[0];
+        a.main.choose(1, a.now);
+        a.pass(500);
+        a.slow_next = 30000;
+        a.main.change(1, 16, 5, a.now);
+        a.pass(1);
+        a.main.change(1, 16, 600, a.now);  // waits behind it
+        a.key(0x90, 60);
+        Conductor::Figures f[Conductor::kPlaces];
+        a.main.figures(f, a.now);
+        const uint32_t lost = f[0].lost;
+        const int flying = a.main.flying(u.id);
+        CHECK(flying >= 2);
+        for (const int off : {0x4000, 0x8000, 0xc000}) {
+            a.main.sent(u.id, static_cast<uint16_t>(a.in_air() + off), arrived, a.now);
+        }
+        a.main.figures(f, a.now);
+        CHECK_EQ(f[0].lost, lost);
+        CHECK_EQ(a.main.flying(u.id), flying);
+        a.pass(100);
+        CHECK_EQ(u.value(16), 600);
+        CHECK(u.sounding[0][60]);
+        a.main.figures(f, a.now);
+        CHECK_EQ(f[0].lost, lost);
+        CHECK_EQ(a.off_books, 0);
+    }
 }
 
 // The review of 255e9bc: the BYE to one that was removed was thrown away with what waited for

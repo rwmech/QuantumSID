@@ -1039,6 +1039,25 @@ TEST(a_unit_without_a_port_is_not_told_about_it)
     CHECK_EQ(b.ports, 0);
 }
 
+// The review of c233895: PORT goes once, and again only after a WELCOME, not with every pump
+TEST(port_is_told_once)
+{
+    fake::Band b(1);
+    b.units[0]->abilities |= band::CAN_PORT;
+    b.gather();
+    b.pass(500);
+    const int first = b.ports;
+    CHECK(first >= 1);
+    for (int i = 0; i < 20; i++) {
+        b.play(0x90, 60, 100);
+        b.pass(50);
+        b.play(0x80, 60, 0);
+        b.pass(50);
+    }
+    b.pass(2000);
+    CHECK_EQ(b.ports, first);
+}
+
 TEST(an_unplugged_keyboard_holds_nothing)
 {
     fake::Band b(1);

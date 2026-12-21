@@ -70,7 +70,7 @@ inline bool clean(Setup &s)
         Part &part = s.part[p];
         ok = part.low <= part.high && part.high <= 127 && part.count <= kTargets &&
              (p == 0 || part.low > s.part[p - 1].high);
-        for (int t = 0; ok && t < part.count; t++) {
+        for (int t = 0; ok && t < part.count && t < kTargets; t++) {
             Target &target = part.target[t];
             static const uint8_t kNone[6] = {};
             const bool none = memcmp(target.id, kNone, sizeof kNone) == 0;

@@ -205,6 +205,9 @@ struct Stage : Both {
     }
 };
 
+// What it heard last, nothing if it heard nothing, so that a bug that sends nothing fails by name
+Bytes last(const Unit &u) { return u.all.empty() ? Bytes() : u.all.back(); }
+
 int starts(const Unit &u, uint8_t note)
 {
     return static_cast<int>(std::count_if(u.all.begin(), u.all.end(), [&](const Bytes &m) { return (m[0] & 0xf0) == 0x90 && m[1] == note && m[2]; }));
@@ -310,6 +313,42 @@ TEST(somebody_plays_with_a_loop)
     CHECK_EQ(s.unit.sounds(), 0);
 }
 
+// The review of c233895: a loop on the SID records what is played on the keyboard plugged into it,
+// which the SID plays itself and which never comes back to it while that is played
+TEST(a_loop_records_the_keyboard_on_its_instrument)
+{
+    Stage s;
+    s.unit.abilities |= band::CAN_PORT;
+    s.unit.on_port = {true, 0x0abc, 0x0def, {}};
+    strcpy(s.unit.on_port.name, "Example Keys");
+    if (!s.join()) {
+        return;
+    }
+    s.pass(500);
+    CHECK_EQ(s.unit.port_use, band::PORT_COPY);
+    CHECK(!s.set("\"newBars\":4"));
+    CHECK(!s.ask("record", nullptr, 0, ",\"on\":true"));
+    s.begun(1);
+    s.until(1);  // counted in
+    s.pass(2);
+    SAME(s.is(), "recording");
+    s.unit.all.clear();
+    for (int i = 0; i < 4; i++) {
+        s.until(1 + i + 0.001);
+        s.unit.press(s.now, 0x90, static_cast<uint8_t>(60 + i), 100);
+        s.woken = true;
+        s.pass(100);
+        s.unit.press(s.now, 0x80, static_cast<uint8_t>(60 + i), 0);
+        s.woken = true;
+    }
+    s.until(4.99);
+    CHECK_EQ(s.notes().size(), 4u);
+    CHECK_EQ(starts(s.unit, 60), 0);  // it played them itself
+    CHECK(s.unit.own[0][60] == false);
+    s.until(5.5);
+    CHECK_EQ(starts(s.unit, 60), 1);  // and now the loop
+}
+
 // The first key is beat 1, and starts the clock. It was pressed before the task of the loops heard
 // of it, and that does not show
 TEST(the_first_key_starts_the_band)
@@ -401,12 +440,12 @@ TEST(what_one_holds_the_other_does_not_end)
     loop(0xe0, 5, 70);
     finger(0xe0, 0, 100);
     finger(0xe0, 0, 64);
-    CHECK(s.unit.all.back() == (Bytes{0xe0, 5, 70}));
+    CHECK(last(s.unit) == (Bytes{0xe0, 5, 70}));
     loop(0xd0, 44, 0);
     finger(0xd0, 99, 0);
     finger(0xd0, 0, 0);
-    CHECK_EQ(s.unit.all.back()[0], 0xd0);
-    CHECK_EQ(s.unit.all.back()[1], 44);
+    const Bytes pressure = last(s.unit);
+    CHECK(pressure.size() >= 2 && pressure[0] == 0xd0 && pressure[1] == 44);
     // Away from the keyboard: the finger lets go of everything, the loop does not
     finger(0x90, 70, 100);
     loop(0x90, 72, 90);

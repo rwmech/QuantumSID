@@ -246,6 +246,12 @@ void run(void *)
         }
         const bool came = band_radio::next(e, kTickMs);
         now = now_us();
+        // The number of the frame is not in a Sent event, so it is taken from g_in_air. That is
+        // right only while band_radio gives exactly one Sent for each frame that send() took, in
+        // the order they were sent, with one in the air at a time (kMostInRadio). A Sent with
+        // nothing in the air is dropped here. One that comes late, after band_radio has landed the
+        // frame as overdue, is taken for the next frame: see docs/plan.md. stage.cpp needs
+        // ESP-IDF, so this part has no PC test; the Conductor's side is in main_board/tests.
         uint16_t number = 0;
         const bool told = came && e.kind == band_radio::Event::Sent && g_in_radio;
         if (told) {
