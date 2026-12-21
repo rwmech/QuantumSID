@@ -35,7 +35,7 @@ public:
         Message
     };
 
-    // Whether the band wants it. Off from the start, and a change lets go
+    // Whether the band wants it. Off from the start, and a change lets go. While off next() gives nothing
     void pass_on(bool on);
     bool on() const { return on_; }
     Next next(Message &out);
