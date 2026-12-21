@@ -30,8 +30,8 @@ What runs on the boards:
 | Board | Firmware |
 |---|---|
 | RP2350-Zero of the SID | 81975e3. Nothing in later commits changes what it does |
-| ESP32-S3 of the SID | 1229761: its own keyboard can play the band, and the web server reads no body at the sender's pace. Tunes, sounds, lengths and mappings stayed. Lowest free heap 117 KB after 12 h in the band, 152 KB free then. 187 gaps in the radio in those 12 h, the longest 1.8 s, with 3 restarts of the main board for flashing among them |
-| ESP32-S3 main board | adfdecb: the looper per instrument with its review fixes, a click that can be switched on, and songs on the Looper page: open, load, play, stop and save a .mid file. 1242 KB of PSRAM left after the looper and songs, read from its log. The owner tried the looper on 2026-12-21: works to a degree, his requests are in the decisions log |
+| ESP32-S3 of the SID | cb68b07: a skipped word of the radio heals on one peer, sound off clears only the keys of the keyboard it came from, page files go out in pieces with a time limit. Flashed 2026-12-21, rejoined the main board 6.8 s after its restart. Its data after the flash not checked yet, since the bench PC did not rejoin the hotspot. Before: 1229761, lowest free heap 117 KB after 12 h in the band |
+| ESP32-S3 main board | cb68b07: adfdecb (looper, click, songs on the Looper page) plus QBnd in .mid files and the radio fix of the SID, which it shares. Boot log: 1242 KB of PSRAM left after loops and songs, keyboard recognised after 2 s. The owner tried the looper on 2026-12-21: works to a degree, his requests are in the decisions log |
 | ESP32-S3 of the MIDI bridge, a camera board | e710302: joins the band, passes on what the gear plays under every PORT setting, and has a page for updates. Boots on Solo with 196 KB free, read from its console. No gear plugged in yet. Added once from the main board in 0.3 s with a19e445, then removed again |
 
 The SID works and the owner uses it:
