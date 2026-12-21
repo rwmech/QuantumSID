@@ -468,6 +468,8 @@
       await test('and the lamp says so', null, () => $('lamp-units').textContent === 'No instruments' && $('plays').textContent === 'Nobody is in the band yet');
     }
     await everywhere();
+    await test('the header names the firmware and its build', null, () => $('fw-tag').textContent === state.system.version + ' ' + state.system.build
+      && /-dirty$/.test($('fw-tag').textContent) && $('version').textContent === $('fw-tag').textContent);
     if (!plugged()) {
       await test('no keyboard is said', null, () => $('lamp-midi').textContent === 'No keyboard');
       await test('and an icon says it too', () => mark('run').click(), () => /No keyboard is connected/.test(dialog().textContent));

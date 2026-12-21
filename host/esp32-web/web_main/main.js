@@ -105,7 +105,7 @@ function showState() {
   showSetup();
   showStats();
   lightFader.show(state.settings.light);
-  text($('version'), state.system.version);
+  showFirmware(state.system);
 }
 
 function showConnections() {

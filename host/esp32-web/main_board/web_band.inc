@@ -16,7 +16,7 @@ std::string state_json()
     j.obj("settings").num("light", settings::get(Set::Light)).end_obj();
     usb_json(j);
     wifi::to_json(j, "wifi", false);
-    j.obj("system").str("version", esp_app_get_description()->version);
+    j.obj("system").str("version", esp_app_get_description()->version).str("build", QSID_BUILD_ID);
     j.num("uptime", esp_timer_get_time() / 1000000).end_obj();
     j.end_obj();
     return j.take();

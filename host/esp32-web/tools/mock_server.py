@@ -590,7 +590,7 @@ class Board:
                          lengths=self.lengths_serial,
                          total=12451840, used=262144 + size),
             sound=dict(presets=self.presets_serial, demo=self.sound_demo),
-            system=dict(version="0.1.0", uptime=4211, heap=182000, heapLow=151000))
+            system=dict(version="0.1.0", build="1a2b3c4", uptime=4211, heap=182000, heapLow=151000))
 
     def stats_json(self):
         self.stats_asked += 1

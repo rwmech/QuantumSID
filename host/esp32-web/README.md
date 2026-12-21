@@ -33,6 +33,8 @@ Once, from the top folder of the repository:
 git submodule update --init --recursive host/esp32-web/components/esp_littlefs
 ```
 
+A new `git worktree` has no submodules of its own, and the build then stops at CMake with `Failed to resolve component 'esp_littlefs'`, the synth with `third_party/amy/src is not a directory`. A worktree or checkout on the same PC that has them can fill it without the internet: `git -c protocol.file.allow=always -c submodule.host/esp32-web/components/esp_littlefs.url=FOLDER submodule update --init host/esp32-web/components/esp_littlefs`, where FOLDER is that submodule's git folder (`.git/modules/...`, or `.git/worktrees/NAME/modules/...` for a worktree). littlefs inside it is named `main/littlefs`, and AMY `third_party/amy`.
+
 Then in this folder:
 
 ```
@@ -57,6 +59,15 @@ Later updates do not need the cable. In the page open Settings, Install an updat
 Anyone on the same network can install firmware. There is no password. This goes for the board's own network too, see "What an open network means".
 
 Flashing over the cable always starts the first of the two slots. After an update from the page the newest firmware may be in the second one, so flash again if the version under Settings is not what you expect.
+
+### Version and build
+
+The header of the page shows the firmware under the name, such as `0.1.0 1229761`, and so does Settings. The synth and the MIDI bridge show theirs the same way.
+
+- The first part is `PROJECT_VER` in `CMakeLists.txt`. The band reads its three numbers too.
+- The second is the commit that it was built from, 7 characters of its hash. A build from a tree with changes that are not committed, new files included, ends in `-dirty`. One without git, such as from a copy of the files, says `unknown`.
+- `tools/build_id.py` writes it into `main/generated/build_id.h` at the start of every build, and only when it changed, so nothing is compiled again for nothing. It runs every time because PlatformIO runs CMake only when a `CMakeLists.txt` or the `sdkconfig` changes: a version from `git describe`, which ESP-IDF can make by itself, would stay at the commit of the first build. `python tools/build_id.py` prints the id of the checkout.
+- No date or time goes into the id, so two builds of the same commit have the same one. ESP-IDF still puts the time of the build into the image (`CONFIG_APP_COMPILE_TIME_DATE`), and the images differ in their order too, see above. The page shows neither.
 
 ### Flashing over the port marked USB
 
@@ -385,6 +396,7 @@ How the lengths are worked out:
 | `tools/web_parts.py` | puts the files of either page together |
 | `tests/` | PC tests |
 | `tools/build_web.py` | packs `web/` during the build |
+| `tools/build_id.py` | the commit of the build, for the header of the page. The synth and the MIDI bridge use it too |
 | `tools/check_config.py` | stops a build or an upload with an `sdkconfig` that is too old |
 | `tools/mock_server.py`, `tools/mock_midi.py` | a made-up board and keyboard |
 | `tools/page_test.js` | clicks through the page |

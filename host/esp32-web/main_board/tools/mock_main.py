@@ -490,7 +490,7 @@ class Band:
             usb=dict(state="ready" if self.keyboard else "empty", name="Example MPK 49" if self.keyboard else "", ever=True, errors=0, recoveries=0),
             midi=dict(serial=self.serial, learning=learning, key=self.key, learned=self.learned, index=self.index,
                       problem=self.problem, waiting=sorted(self.waiting)),
-            settings=dict(light=self.light), wifi=self.wifi_json(), system=dict(version="0.1.0", uptime=int(time.time() - self.started)))
+            settings=dict(light=self.light), wifi=self.wifi_json(), system=dict(version="0.1.0", build="1a2b3c4-dirty", uptime=int(time.time() - self.started)))
 
     def wifi_json(self):
         w = self.wifi

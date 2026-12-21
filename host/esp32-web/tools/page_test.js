@@ -1532,6 +1532,8 @@
     await test('module facts', null, () => /1\.2 ms/.test($('module-facts').textContent));
     await test('lost connection is shown', () => socket.close(), () => !$('offline').hidden);
     await test('and comes back', null, () => $('offline').hidden && socket);
+    await test('the header names the firmware and its build', null, () => $('fw-tag').textContent === state.system.version + ' ' + state.system.build
+      && $('version').textContent === $('fw-tag').textContent && seen('fw-tag'));
     await test('no errors and no blocked requests', null, () => !problems.length);
   }
 

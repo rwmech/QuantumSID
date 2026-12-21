@@ -3198,10 +3198,18 @@ function showModule() {
   const lib = state.library;
   text($('storage-text'), bytes(lib.used) + ' of ' + bytes(lib.total) + ' used, ' + lib.count + (lib.count === 1 ? ' tune' : ' tunes'));
   $('storage-fill').style.width = (lib.total ? (lib.used / lib.total) * 100 : 0) + '%';
-  text($('version'), state.system.version);
+  showFirmware(state.system);
 }
 
 // shared: on
+// The firmware, in the header and under Settings: its version and the build, such as 0.1.0 1229761.
+// A build from a tree with changes that were not committed ends in -dirty
+function showFirmware(system) {
+  const said = system.version + (system.build ? ' ' + system.build : '');
+  text($('version'), said);
+  text($('fw-tag'), said);
+}
+
 let reloading = 0;
 
 async function installUpdate(file) {

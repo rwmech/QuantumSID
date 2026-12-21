@@ -31,6 +31,7 @@
 
 #include "board.h"
 #include "esp_app_desc.h"
+#include "generated/build_id.h"
 #include "esp_app_format.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
@@ -63,11 +64,11 @@ const char kPage[] = R"(<!DOCTYPE html>
 <title>Synth</title>
 <style>
 body{background:#1b1917;color:#e8e2d8;font:16px/1.5 system-ui,sans-serif;max-width:40em;margin:2em auto;padding:0 1em}
-h1{color:#ff9a3c;font-size:1.4em}td{padding:.2em 1em .2em 0;vertical-align:top}td:first-child{color:#a89f92}
+h1{color:#ff9a3c;font-size:1.4em}h1 small{display:block;font-size:.5em;font-weight:400;color:#a89f92}td{padding:.2em 1em .2em 0;vertical-align:top}td:first-child{color:#a89f92}
 button,input{font:inherit}button{background:#ff9a3c;color:#1b1917;border:0;padding:.4em 1em;border-radius:4px}
 #said{min-height:1.5em}
 </style></head><body>
-<h1>Synth</h1>
+<h1>Synth<small id="tag"></small></h1>
 <table>
 <tr><td>Sound</td><td id="sound">...</td></tr>
 <tr><td>Voices</td><td id="voices">...</td></tr>
@@ -91,7 +92,8 @@ async function look(){
   $('volume').textContent=s.muted?'muted':s.volume+' %';
   const b=s.band||{};
   $('band').textContent=(kinds[b.state]||b.state||'')+(b.network&&b.state!=='off'?', '+(b.name||b.network):'');
-  $('fw').textContent=s.version+', '+s.chip;
+  const fw=s.version+(s.build?' '+s.build:'');
+  $('tag').textContent=fw;$('fw').textContent=fw+', '+s.chip;
  }catch(e){}
 }
 $('go').onclick=async()=>{
@@ -155,7 +157,7 @@ esp_err_t get_state(httpd_req_t *req)
     const synth::State s = synth::state();
     const char *const sound = synth::name(s.sound);
     Json j;
-    j.obj().str("version", esp_app_get_description()->version).str("chip", CONFIG_IDF_TARGET);
+    j.obj().str("version", esp_app_get_description()->version).str("build", QSID_BUILD_ID).str("chip", CONFIG_IDF_TARGET);
     j.str("sound", sound ? sound : "").num("voices", s.voices).num("most", s.max_voices).num("short", s.held_back);
     j.num("volume", s.volume).flag("muted", s.muted);
     unit::to_json(j, "band");

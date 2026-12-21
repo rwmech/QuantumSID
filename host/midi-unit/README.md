@@ -65,6 +65,8 @@ Needs [PlatformIO](https://platformio.org). The first build downloads ESP-IDF 5.
     pio run -t upload --upload-port PORT        over the port marked COM
     pio device monitor --port PORT
 
+Every build starts with `host/esp32-web/tools/build_id.py`, which writes the commit into `main/generated/build_id.h`. The page shows it beside the version in its header, such as `0.1.0 1229761`, with `-dirty` for a build with changes that are not committed. Its head says more.
+
 Every build ends with `tools/check_image.py`, which fails it if a path of your computer is in the image. Such a path has your user name in it. The `.elf` file beside the image still has some, so do not publish that one.
 
 `tools/check_config.py` compares `sdkconfig.esp32s3`, which the build writes, with `sdkconfig.defaults`, at the start of every `pio run`, after the image and before an upload. ESP-IDF takes a value from `sdkconfig.defaults` only if `sdkconfig.esp32s3` does not have it yet. So after a change of `sdkconfig.defaults`, or in a folder that has been built before, the old values stay and the image has, for example, a smaller main stack or no rollback of updates. The check names every such value and fails the build. Then delete `sdkconfig.esp32s3` and build again.
@@ -119,7 +121,7 @@ Settings are kept over a restart, two seconds after the last change, channel and
 
 - Power up the bridge, open the Live page of the main board and press "Add to the band". Nothing has to be set on the bridge. The rest is in [docs/band.md](../../docs/band.md).
 - On its own, on Solo, the bridge opens an open Wi-Fi network named QuantumMIDI- and four characters. Its page is at http://192.168.4.1 there. In a band it is on the network of the main board, as quantummidi- and four characters .local.
-- The page shows the gear, the band and the firmware, and takes a new firmware as a `.bin` file. A new one that does not come up is rolled back by itself.
+- The page shows the gear, the band and the firmware with its build, and takes a new firmware as a `.bin` file. A new one that does not come up is rolled back by itself.
 - Anyone on that network can install firmware, without a password, as on the SID. The bridge stores no Wi-Fi password that such firmware could read.
 - An update has to come at 20 KB/s or faster, 15 s allowed on top, or it is broken off: while one comes in the bridge takes no invitation into a band. Somebody on the network can still keep it out of one by sending slow updates one after the other. A request whose body is not read to its end, after an error or to another address, ends the connection, so that no such body is read at any speed. The head of a request has no limit of time in ESP-IDF's web server: sent a byte at a time, it holds the page for hours, but not the band. Once an update is installed, a second one is refused until the bridge has restarted. A refused update ends the connection with data still unread, so the browser may show a network error in place of the reason that the bridge sent.
 

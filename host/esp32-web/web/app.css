@@ -76,6 +76,9 @@ a { color: inherit; }
 .top { display: flex; align-items: stretch; gap: 32px; padding: 0 32px; min-height: 48px; background: var(--top); border-bottom: 1px solid var(--line); }
 .mark { display: flex; align-items: center; gap: 10px; text-decoration: none; font-size: 18px; font-weight: 600; }
 .mark svg { width: 47px; height: 22px; fill: none; stroke: var(--accent); stroke-width: 2; shape-rendering: auto; }
+/* The firmware under the name: version and build, such as 0.1.0 1229761 */
+.mark > span { display: grid; }
+.fw { font-size: 11px; line-height: 13px; font-weight: 400; color: var(--quiet); white-space: nowrap; }
 .stripes { width: 37px; background: var(--stripes); transform: skewX(-18deg); }
 nav { display: flex; gap: 4px; }
 nav a { display: flex; align-items: center; gap: 9px; padding: 0 14px; text-decoration: none; color: var(--quiet); border-top: 3px solid transparent; border-bottom: 3px solid transparent; }
