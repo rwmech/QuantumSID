@@ -508,7 +508,9 @@ void test_restarts(FakeDevice &d)
     }
 }
 
-// Another channel, and the power goes a moment later. Only the channel that was kept is swept
+// Another channel, and the power goes a moment later. The new channel is not kept yet, but its note
+// is swept. The key is still held at the main board, which gives it again once the bridge is back,
+// now on the old channel
 void test_new_channel(FakeDevice &d)
 {
     Stage s(d);
@@ -519,8 +521,12 @@ void test_new_channel(FakeDevice &d)
     check(d.piano.down[6][60] == 1, "it does not play on another channel");
     s.bridge_restarts();
     s.pass(4000);
-    check(d.piano.rests(), "a note hangs on a channel that was new when the power went");
+    int left = 0;
+    for (int key = 0; key < 128; key++) left += d.piano.down[6][key];
+    check(left == 0, "a note hangs on a channel that was new when the power went");
     s.play(0x80, 60, 0);
+    s.pass(1500);
+    check(d.piano.rests(), "a key held over a restart of the bridge hangs once it is let go");
     s.set(16, 0);
     s.pass(3000);
 }
