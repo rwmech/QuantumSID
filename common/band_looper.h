@@ -204,13 +204,17 @@ struct Take {
 };
 
 // All patterns, what they were before the last changes, and what is being recorded. About
-// 1.9 MB, so whoever owns the Looper finds the room. On the board that is slow memory: nothing
+// 2.6 MB, so whoever owns the Looper finds the room. On the board that is slow memory: nothing
 // here goes through all of it.
 struct LoopStore {
-  static constexpr int kPast = 40;  // for all tracks. If it is full, the one with the most gives up its oldest
+  // Copies for undo, of a loop or of the head of the song, about 1 MB. A step of the past has one
+  // or more. When they are all used, the oldest step goes
+  static constexpr int kPast = 127;
+  static constexpr size_t kHeadBytes = 512;  // of the head, see Looper::Keeper
   Pattern pattern[kTracks][kSlots];
   Pattern past[kPast];
   Take take[kTracks];
+  uint8_t head[kHeadBytes];  // the head as it is, while one from the past goes in
 };
 
 class Looper {
@@ -241,6 +245,22 @@ class Looper {
     uint8_t channel = 0;
     uint8_t voices = 0;
     int32_t early = 0, lead = 0;
+  };
+
+  // What a step of the past is, for the page
+  enum class What : uint8_t { Take, Edit, Quantise, Transpose, Length, Twice, Copy, Clear, Mute, Solo, Tempo, Beats, Title };
+  // What the owner keeps of the song for undo, beside the loops, mute and solo, such as the tempo
+  // and the name. At most LoopStore::kHeadBytes - 8. restore() gets what keep() gave, and what
+  // the step is about: only that goes back, so that what changed without a step since stays
+  class Keeper {
+   public:
+    virtual ~Keeper() = default;
+    virtual size_t keep(uint8_t *out, size_t room) = 0;
+    virtual void restore(const uint8_t *in, size_t size, What what, uint64_t now) = 0;
+  };
+  struct Step {
+    What what = What::Edit;
+    int track = -1;  // -1: the song
   };
 
   explicit Looper(LoopStore &store) : store_(store) {}
@@ -312,11 +332,20 @@ class Looper {
   bool twice(int track, int slot);
   int copy_bars(int track, int slot, int from, int to, int bars);
   void clear(int track, int slot, uint64_t now, Host &host);
-  bool undo(int track) { return step(track, false); }
-  bool redo(int track) { return step(track, true); }
-  int undos(int track) const;
-  int redos(int track) const;
-  void keep(int track, int slot);  // as it is now, for undo. Before a change from outside
+
+  // The past: one for the whole song, at most kSteps steps, the oldest go first. Undo takes back
+  // the newest step of any track, redo brings back the one taken back last
+  static constexpr int kSteps = 100;
+  bool undo(uint64_t now, Host &host) { return step(false, now, host); }
+  bool redo(uint64_t now, Host &host) { return step(true, now, host); }
+  int undos() const { return count_steps(false); }
+  int redos() const { return count_steps(true); }
+  bool next_undo(Step &out) const { return about(newest_done(), out); }
+  bool next_redo(Step &out) const { return about(oldest_undone(), out); }
+  uint32_t past_changes() const { return past_changes_; }  // another number after each change of the past
+  void keep(int track, int slot, What what = What::Edit);  // as it is now, a step. Before a change from outside
+  void keep_song(What what, int track = -1);               // the head as it is now, a step. Before it changes
+  void set_keeper(Keeper *k) { keeper_ = k; }
   void forget_past();
   // For another instrument: everything on that track stops, it is empty and as it was at the start,
   // and nothing of it can be taken back. For a song that is loaded the same for all tracks. Then
@@ -354,10 +383,13 @@ class Looper {
     bool aim = false;   // the song has begun or changed, so what plays now may be wrong
   };
   using Finger = Take::Finger;
-  struct Past {
+  struct Past {  // one copy in LoopStore::past
     bool used = false, undone = false;
-    uint8_t track = 0, slot = 0;
-    uint32_t order = 0;
+    bool head = false;  // of the head, not of a loop
+    What what = What::Edit;
+    int8_t track = 0;  // -1: the song
+    uint8_t slot = 0;
+    uint32_t order = 0;  // of its step
   };
   class Wire : public Part::Out {
    public:
@@ -391,9 +423,15 @@ class Looper {
   }
   void moved(int track, int slot);  // the same, and notes have another time
   void keep_once(int track, int slot, bool more);  // keep(), but not if the last edit goes on
-  bool step(int track, bool forward);
-  int find_past(int track, bool undone) const;
-  int count_past(int track, bool undone) const;
+  bool step(bool forward, uint64_t now, Host &host);
+  uint32_t newest_done() const;    // the step undo takes back, 0 if none
+  uint32_t oldest_undone() const;  // the step redo brings back, 0 if none
+  int count_steps(bool undone) const;
+  bool about(uint32_t order, Step &out) const;
+  int new_step(What what, int track);  // a free copy of a new step, -1 if there is none
+  void drop_oldest();
+  size_t head(uint8_t *out) const;  // as it is now, at most LoopStore::kHeadBytes
+  void set_head(const uint8_t *in, const Past &p, uint64_t now, Host &host);
   bool wants_click() const;
   uint64_t click_send_at() const;  // when the next one goes out, if it is wanted
   void run_click(uint64_t now, Host &host);
@@ -405,15 +443,17 @@ class Looper {
   Track track_[kTracks];
   Past past_[LoopStore::kPast];
   uint32_t order_ = 0;
+  uint32_t past_changes_ = 0;
+  Keeper *keeper_ = nullptr;
   uint32_t changed_[kTracks][kSlots] = {};
   bool click_on_ = false;  // a note of the click sounds
   int click_track_ = 0;    // that one goes to
   uint8_t click_key_ = 0;
   uint64_t click_at_ = 0, click_off_ = 0;
   int64_t click_beat_ = INT64_MIN;  // the last beat that had one
-  struct Edited {  // the last edit of a track, and changed() after it
+  struct Edited {  // the last edit of a track, changed() after it, and its step
     int slot = -1;
-    uint32_t changed = 0;
+    uint32_t changed = 0, order = 0;
   } edited_[kTracks];
   uint32_t changes_ = 0;
   const Song *song_ = nullptr;

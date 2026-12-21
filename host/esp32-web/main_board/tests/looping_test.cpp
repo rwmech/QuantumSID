@@ -150,7 +150,8 @@ struct Stage : Both {
     const char *ask(const std::string &what, const Unit *u = nullptr, int track = 0, const std::string &more = "", int slot = -1)
     {
         const uint32_t as_of = slot >= 0 ? changed_of(track, slot) : track >= 0 && track < band::kTracks ? shown(track).changed : 0;
-        const std::string text = "{\"do\":\"" + what + "\",\"track\":" + std::to_string(track) + ",\"unit\":\"" + hex(u ? u->id : unit.id) +
+        const std::string past = what == "undo" || what == "redo" ? ",\"past\":" + std::to_string((shown(), seen.past.changes)) : "";
+        const std::string text = "{\"do\":\"" + what + "\"" + past + ",\"track\":" + std::to_string(track) + ",\"unit\":\"" + hex(u ? u->id : unit.id) +
                                  "\",\"changed\":" + std::to_string(as_of) + (slot >= 0 ? ",\"slot\":" + std::to_string(slot) : "") + more + "}";
         cJSON *const body = cJSON_Parse(text.c_str());
         CHECK(body != nullptr);
@@ -291,7 +292,7 @@ TEST(somebody_plays_with_a_loop)
     CHECK_EQ(starts(s.unit, 40), 2);
     CHECK(!s.ask("undo"));
     CHECK_EQ(s.notes().size(), 16u);
-    // A note of the page: an octave higher
+    // A note of the page: an octave higher, on the number that undo gave for the loop it names
     band::Edit e = {true, true, s.first(), s.first()};
     e.in.a = 84;
     CHECK(!s.edit(s.unit, 0, e, s.changed));
@@ -641,7 +642,7 @@ TEST(loops_belong_to_the_instrument)
     CHECK_EQ(s.shown(1).bars, 4);
     CHECK_EQ(s.shown(1).voices, 2);
     CHECK_EQ(s.shown(1).early, -30000);
-    CHECK_EQ(s.shown(1).undos, 0);
+    CHECK_EQ(s.seen.past.undos, 0);
     SAME(s.is(1), "stopped");
     SAYS(s.ask("clear", &s.other, 1), "not at this place");  // a page that has not noticed
     CHECK_EQ(s.notes(1).size(), 1u);
@@ -1012,6 +1013,10 @@ TEST(pads_work_the_loops)
     press(21);
     s.until(4.1);
     SAME(s.is(0), "playing");
+    press(24);  // undo is of the whole song: the newest step was the mute that was taken off
+    CHECK(s.shown(0).mute);
+    press(24);
+    CHECK(!s.shown(0).mute);
     press(24);
     CHECK(s.notes(0).empty());
     // One that names an instrument works whoever is played. To record it you have to play it
@@ -1767,4 +1772,80 @@ TEST(a_song_waits_for_the_loops_being_read)
     };
     SAYS(load_song(s, "{\"to\":[0,1]}", left), "still being read");
     CHECK(!s.gates.of_loops.then);
+}
+
+// Undo takes back the tempo, the beats in a bar and the name of the song, as steps of the song.
+// A knob that turns the tempo is no step, and undo waits while the loops of an instrument are read
+void turn_clock(Stage &s, const std::string &text, int tempo, int beats)
+{
+    cJSON *const body = cJSON_Parse(text.c_str());
+    CHECK(body != nullptr);
+    s.loops->keep_clock(body, s.now);  // as stage.cpp does it, before the band changes the clock
+    cJSON_Delete(body);
+    s.main->clock().set_tempo(tempo, s.now);
+    s.main->clock().set_beats(beats);
+    s.woken = true;
+    s.pass(10);
+}
+
+TEST(undo_takes_back_the_tempo_and_the_name)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    const int tempo = s.main->clock().tempo(), beats = s.main->clock().beats();
+    CHECK(tempo != 18000 && beats != 3);
+    s.loops->look(s.seen, s.now);
+    const std::string title = s.seen.song.title;
+    turn_clock(s, "{\"do\":\"tempo\",\"tempo\":18000}", 18000, beats);
+    turn_clock(s, "{\"do\":\"tempo\",\"tempo\":18000}", 18000, beats);  // the same again is no step
+    turn_clock(s, "{\"do\":\"beats\",\"beats\":3}", 18000, 3);
+    s.main->clock().set_tempo(20000, s.now);  // a knob
+    s.pass(10);
+    CHECK(!song(s, ",\"title\":\"Other\""));
+    s.loops->look(s.seen, s.now);
+    CHECK_EQ(s.seen.past.undos, 3);
+    CHECK(strcmp(s.seen.song.title, "Other") == 0);
+    CHECK(!s.ask("undo"));
+    s.pass(10);
+    s.loops->look(s.seen, s.now);
+    CHECK(title == s.seen.song.title);
+    CHECK_EQ(s.main->clock().tempo(), 20000);  // as the knob left it: only the name goes back
+    CHECK(!s.ask("undo"));
+    s.pass(10);
+    CHECK_EQ(s.main->clock().beats(), beats);
+    CHECK_EQ(s.main->clock().tempo(), 20000);
+    CHECK(!s.ask("undo"));
+    s.pass(10);
+    CHECK_EQ(s.main->clock().tempo(), tempo);
+    CHECK_EQ(s.main->clock().beats(), beats);
+    SAYS(s.ask("undo"), "nothing to take back");
+    CHECK(!s.ask("redo"));
+    s.pass(10);
+    CHECK_EQ(s.main->clock().tempo(), 20000);  // redo brings back what undo found
+    CHECK(!s.ask("redo"));
+    CHECK(!s.ask("redo"));
+    s.pass(10);
+    s.loops->look(s.seen, s.now);
+    CHECK(strcmp(s.seen.song.title, "Other") == 0);
+    CHECK_EQ(s.main->clock().beats(), 3);
+    CHECK_EQ(s.seen.past.redos, 0);
+}
+
+TEST(undo_waits_while_loops_are_read)
+{
+    Stage s(true);
+    s.disk.ready = false;
+    if (!s.join()) {
+        return;
+    }
+    turn_clock(s, "{\"do\":\"tempo\",\"tempo\":18000}", 18000, s.main->clock().beats());
+    SAYS(s.ask("undo"), "still being read or stored");
+    CHECK_EQ(s.main->clock().tempo(), 18000);
+    s.disk.ready = true;
+    s.pass(500);
+    CHECK(!s.ask("undo"));
+    s.pass(10);
+    CHECK(s.main->clock().tempo() != 18000);
 }

@@ -72,7 +72,7 @@ void look(const Looper &l, uint64_t now, View &v)
         // The page counts down to a start that is still to come
         const bool starts = part.coming() && (state == Looper::State::Armed || state == Looper::State::Waiting);
         v.track[i] = {state, static_cast<uint8_t>(slot), static_cast<uint8_t>(p.bars()), s.voices,
-                      l.muted(i), l.soloed(i), l.taken(i), l.lost_some(i), p.count(), l.undos(i), l.redos(i),
+                      l.muted(i), l.soloed(i), l.taken(i), l.lost_some(i), p.count(),
                       l.changed(i, slot), starts ? part.change_at() : part.origin(), s.early, true, true};
     }
     v.first_key = l.start == Looper::Start::FirstKey;
@@ -80,6 +80,11 @@ void look(const Looper &l, uint64_t now, View &v)
     v.count_in = l.count_in;
     v.new_bars = l.new_bars;
     v.click = static_cast<int8_t>(l.click);
+    v.past.undos = l.undos();
+    v.past.redos = l.redos();
+    v.past.changes = l.past_changes();
+    v.past.has_undo = l.next_undo(v.past.undo);
+    v.past.has_redo = l.next_redo(v.past.redo);
 }
 
 void state(Json &j, const char *key, const View &v)
@@ -97,10 +102,24 @@ void state(Json &j, const char *key, const View &v)
         j.obj().str("state", kStates[static_cast<int>(t.state)]).num("slot", t.slot).num("bars", t.bars);
         j.num("events", t.events).num("changed", t.changed).num("origin", t.origin);
         j.flag("mute", t.mute).flag("solo", t.solo).flag("taken", t.taken).flag("lost", t.lost);
-        j.num("undos", t.undos).num("redos", t.redos).num("voices", t.voices).num("early", t.early / 1000);
+        j.num("voices", t.voices).num("early", t.early / 1000);
         j.flag("ready", t.ready).end_obj();
     }
     j.end_arr();
+    static const char *const kWhat[] = {"take", "edit", "quantise", "transpose", "length", "twice", "copy",
+                                        "clear", "mute", "solo", "tempo", "beats", "title"};
+    const auto step = [&](const char *key, bool has, const Looper::Step &s) {
+        if (!has) {
+            j.null(key);
+            return;
+        }
+        const size_t what = static_cast<size_t>(s.what);
+        j.obj(key).str("what", what < sizeof kWhat / sizeof *kWhat ? kWhat[what] : "edit").num("track", s.track).end_obj();
+    };
+    j.obj("past").num("undos", v.past.undos).num("redos", v.past.redos).num("changes", v.past.changes);
+    step("undo", v.past.has_undo, v.past.undo);
+    step("redo", v.past.has_redo, v.past.redo);
+    j.end_obj();
     j.obj("song").str("title", v.song.title).num("entries", v.song.entries).num("bars", v.song.bars);
     j.flag("playing", v.song.playing).num("entry", v.song.entry).num("began", v.song.began).end_obj();
     j.end_obj();
@@ -140,6 +159,19 @@ const char *change(Looper &l, Looper::Host &host, const cJSON *body, uint64_t no
     if (is("options")) {
         return options(l, body);
     }
+    if (is("undo") || is("redo")) {
+        const cJSON *const past = cJSON_GetObjectItemCaseSensitive(body, "past");
+        if (!cJSON_IsNumber(past)) {
+            return kNonsense;
+        }
+        if (past->valuedouble != l.past_changes()) {
+            return "The song has changed meanwhile, so nothing was taken back. Look and try again";
+        }
+        if (is("undo")) {
+            return l.undo(now, host) ? nullptr : "There is nothing to take back";
+        }
+        return l.redo(now, host) ? nullptr : "There is nothing to bring back";
+    }
     int track, slot, a, b, c;
     if (!whole(body, "track", 0, band::kTracks - 1, track)) {
         return kNonsense;
@@ -148,7 +180,7 @@ const char *change(Looper &l, Looper::Host &host, const cJSON *body, uint64_t no
     if (cJSON_GetObjectItemCaseSensitive(body, "slot") && !whole(body, "slot", 0, band::kSlots - 1, slot)) {
         return kNonsense;
     }
-    for (const char *const s : {"undo", "redo", "clear", "quantise", "transpose", "length", "twice", "copy"}) {
+    for (const char *const s : {"clear", "quantise", "transpose", "length", "twice", "copy"}) {
         if (is(s)) {
             const cJSON *const changed = cJSON_GetObjectItemCaseSensitive(body, "changed");
             if (!cJSON_IsNumber(changed)) {
@@ -179,10 +211,6 @@ const char *change(Looper &l, Looper::Host &host, const cJSON *body, uint64_t no
             return kNonsense;
         }
         is("take") ? l.take_over(track, on, now, host) : is("mute") ? l.mute(track, on, now, host) : l.solo(track, on, now, host);
-    } else if (is("undo")) {
-        return l.undo(track) ? nullptr : "There is nothing to take back";
-    } else if (is("redo")) {
-        return l.redo(track) ? nullptr : "There is nothing to bring back";
     } else if (is("clear")) {
         l.clear(track, slot, now, host);
     } else if (is("quantise")) {

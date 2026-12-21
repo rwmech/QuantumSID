@@ -655,6 +655,7 @@ const char *change_band(const cJSON *body)
 
 const char *change_clock(const cJSON *body)
 {
+    loops::keep_clock(body);  // before the lock of the band, which the loops take after their own
     const char *problem = with_band([&](Conductor &c) { return band_json::change_clock(c, body, now_us()); });
     app::changed();
     return problem;

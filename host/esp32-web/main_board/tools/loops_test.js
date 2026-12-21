@@ -37,12 +37,14 @@
   async function until(check, ms) {
     if (!await comes(check, ms)) throw new Error('waited in vain for ' + check);
   }
+  // What the page said last, with a check that failed
+  const told = () => ($('toast').classList.contains('show') ? ' (it said: ' + $('toast').textContent + ')' : '');
   async function test(name, act_, check, ms) {
     try {
       if (act_) await act_();
-      results.push((await comes(check, ms) ? 'ok    ' : 'FAIL  ') + name);
+      results.push((await comes(check, ms) ? 'ok    ' : 'FAIL  ') + name + told());
     } catch (e) {
-      results.push('FAIL  ' + name + ': ' + e.message);
+      results.push('FAIL  ' + name + ': ' + e.message + told());
     }
   }
   const all = $('loops-screen');
@@ -122,6 +124,22 @@
     await test('and says when there is nothing to do', null, () => inOne('quantise').disabled && inOne('quantise').textContent === 'All on a step');
     await test('undo goes back one by one', () => { type('KeyZ', { ctrlKey: true }); type('KeyZ', { ctrlKey: true }); }, () => has(['0 480 0 0 73 79', '0 240 0 1 72 100']));
     await test('and redo forward', () => { type('KeyY', { ctrlKey: true }); type('KeyY', { ctrlKey: true }); }, () => has(['0 240 0 1 72 100', '0 480 0 0 73 79']));
+    await test('undo is of the song, and says what it takes back', () => inOne('mute').click(),
+      () => state.loops.past.undo?.what === 'mute' && inOne('undo').title === 'Undo Mute of ' + nameOf(0) && !inOne('undo').disabled && inOne('redo').disabled);
+    await test('and takes back a mute', () => inOne('undo').click(), () => !loopAt(0).mute && inOne('redo').title === 'Redo Mute of ' + nameOf(0));
+    await test('a page that is behind is told so', () => send(0, '/api/loops', JSON.stringify({ do: 'undo', past: state.loops.past.changes + 1 })),
+      () => toastIs(/changed meanwhile/) && !loopAt(0).mute);
+    await test('undo waits for the state after the last answer', async () => {
+      const real = state;  // as if the board had answered and not yet told what it did, and a state
+      state = { ...real, loops: { ...real.loops, past: { ...real.loops.past, changes: real.loops.past.changes + 5 } } };
+      pushesAtReply = pushes;  // had come meanwhile with the past as it was
+      pushesAtSend = pushes - 1;
+      pastAtSend = state.loops.past.changes;
+      repliedAt = performance.now();
+      const back = backOrForth('undo');
+      await cmd({ do: 'solo', track: 0, on: true });
+      await back;
+    }, () => !loopAt(0).solo);
     await test('undo never overtakes the edit it is for', () => {
       const real = window.fetch;
       window.fetch = (url, more) => (url === '/api/loop' && more ? wait(200).then(() => real(url, more)) : real(url, more));
@@ -243,7 +261,7 @@
     }, async () => { const b = await board(); return b.length === 300 && Math.min(...b.map((e) => e.a)) === 41 && Math.max(...b.map((e) => e.a)) === 70; });
     await test('but only all of them', () => { at(0, 0); for (let i = 0; i < 14; i++) type('ArrowDown', { shiftKey: true }); type('ArrowUp', { ctrlKey: true }); },
       async () => toastIs(/move only all together/) && Math.min(...(await board()).map((e) => e.a)) === 41);
-    for (let i = 0; i < 4; i++) await cmd({ do: 'undo', track: 0 });  // the transposing, the notes in two, the clearing
+    for (let i = 0; i < 4; i++) await backOrForth('undo');  // the transposing, the notes in two, the clearing
     await until(async () => (await board()).length > 5 && (await board()).length < 20);
   }
 

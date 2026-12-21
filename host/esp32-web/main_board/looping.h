@@ -30,7 +30,7 @@
 #include "loops/loop_json.h"
 #include "loops/song_json.h"
 
-class Looping : private band::Looper::Host {
+class Looping : private band::Looper::Host, private band::Looper::Keeper {
 public:
     static constexpr int kPlaces = Conductor::kPlaces;
     static_assert(kPlaces <= band::kTracks, "a place of the band is a track of the looper");
@@ -74,6 +74,7 @@ public:
     Looping(Room &room, Conductor &band, Inbox &inbox, Gate &loops, Gate &conductor)
         : room_(room), band_(band), inbox_(inbox), loops_(loops), conductor_(conductor), looper_(room.store), songs_(room.song)
     {
+        looper_.set_keeper(this);
     }
 
     // All that is due. To be called at the time that comes back, and whenever something was played
@@ -85,6 +86,10 @@ public:
     const char *change(const cJSON *body, int64_t now, uint32_t &changed);
     const char *edit(const uint8_t *data, size_t size, int64_t now, uint32_t &changed);
     void look(loop_json::View &v, int64_t now);
+    // Before a change of the clock from the page, so that undo can take it back: {"do": "tempo",
+    // "tempo": n} or {"do": "beats", "beats": n}. Anything else is no step. To be called before the
+    // change, and not with the lock of the band, which this takes after its own
+    void keep_clock(const cJSON *body, int64_t now);
 
     // A song as a MIDI file. All of these only from the task of the web server, because what
     // they work in is there once. The page puts a file that comes in at song_file(), then
@@ -159,6 +164,20 @@ private:
     // band::Looper::Host
     void send(int track, const uint8_t msg[3], uint64_t clock) override;
     void run_clock(uint64_t beat_0) override;
+    // band::Looper::Keeper: the tempo (4), the beats in a bar (1) and the name of the song. A step
+    // sets back only its own: a step of the name leaves the tempo as a knob turned it since
+    size_t keep(uint8_t *out, size_t room) override;
+    void restore(const uint8_t *in, size_t size, band::Looper::What what, uint64_t now) override;
+    // While the loops of an instrument are being read or stored, undo waits
+    bool busy() const
+    {
+        for (const Owner &o : owner_) {
+            if (o.is == Owner::Is::Loading || o.is == Owner::Is::Leaving) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     void catch_up(int64_t now);  // what came in, before anything else
     void follow(int track, bool there, const uint8_t id[6]);
@@ -200,6 +219,7 @@ private:
     int outs_ = 0;
     int64_t now_ = 0;  // of the call that is being worked on
     uint32_t clock_changes_ = 0;
+    int tempo_ = 12000, beats_ = 4;  // of the band, as catch_up() saw them
     bool clock_known_ = false;
     int64_t beat_at_ = 0;
     int64_t due_ = 0;

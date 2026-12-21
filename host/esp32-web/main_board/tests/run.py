@@ -319,7 +319,7 @@ BUGS = [
     # The loops
     ("somebody_plays_with_a_loop", C, "    if (ear_) {\n        ear_->key(chosen_, whole, at_us);\n    }\n", ""),
     ("somebody_plays_with_a_loop", C, "            u.looped = false;\n            pump(u, now);", "            u.looped = false;"),
-    ("somebody_plays_with_a_loop", L, "    changed = problem || options ? 0 : looper_", "    changed = problem || options ? 0 : 1 + looper_"),
+    ("somebody_plays_with_a_loop", L, "(past && !named) ? 0 : looper_", "(past && !named) ? 0 : 1 + looper_"),
     ("the_first_key_starts_the_band", L, "    band_.start_clock(static_cast<int64_t>(beat_0));", "    band_.start_clock(now_);"),
     ("the_first_key_starts_the_band", L, "            s.channel = i.msg[0] & 15;\n", ""),
     ("the_first_key_starts_the_band", L, "owner_[i].channel_open || !looper_.recording(i);", "owner_[i].channel_open;"),
@@ -411,6 +411,17 @@ BUGS = [
     ("the_page_hears_what_the_song_does", L, "    for (const char *c = v.song.title; *c; c++) {", "    for (const char *c = v.song.title; false; c++) {"),
     ("the_page_hears_what_the_song_does", L, "v.song.playing | v.song.entries << 1 | (v.song.entry & 0xFF) << 9", "v.song.playing | v.song.entries << 1"),
     ("a_song_waits_for_the_loops_being_read", L, "        if (i >= kPlaces || owner_[i].is != Owner::Is::Ready) {", "        if (i >= kPlaces) {"),
+    ("undo_takes_back_the_tempo_and_the_name", L, "        looper_.keep_song(band::Looper::What::Tempo);\n", ""),
+    ("undo_takes_back_the_tempo_and_the_name", L, " &&\n        static_cast<int>(tempo->valuedouble) != tempo_) {", ") {"),
+    ("undo_takes_back_the_tempo_and_the_name", L, "        looper_.keep_song(band::Looper::What::Beats);\n", ""),
+    ("undo_takes_back_the_tempo_and_the_name", L, "            looper_.keep_song(band::Looper::What::Title);\n", ""),
+    ("undo_takes_back_the_tempo_and_the_name", L, "    if (what == What::Title) {", "    if (false) {"),
+    ("undo_takes_back_the_tempo_and_the_name", L, "        tempo_ = band_.clock().tempo();\n", ""),
+    ("undo_takes_back_the_tempo_and_the_name", L, "    put32(out, static_cast<uint32_t>(tempo_));", "    put32(out, 0);"),
+    ("undo_waits_while_loops_are_read", L, "past ? (busy() ?", "past ? (false ?"),
+    ("undo_waits_while_loops_are_read", "looping.h", "if (o.is == Owner::Is::Loading || o.is == Owner::Is::Leaving) {\n                return true;",
+     "if (o.is == Owner::Is::Leaving) {\n                return true;"),
+    ("pads_work_the_loops", L, "            looper_.undo(static_cast<uint64_t>(now_), *this);  // of the whole song, as on the page\n", ""),
     ("a_hostile_midi_file_changes_nothing", G, "        if (!cJSON_IsNumber(one) || ", "        if ("),
 ]
 

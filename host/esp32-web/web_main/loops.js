@@ -33,6 +33,7 @@ const TICKS = 960;        // of a beat, as in common/band_pattern.h
 const MOST_EDITS = 256;   // in one request, the same
 const LIMIT_MS = 5000;    // an answer that takes longer does not come
 const FETCH_MS = 250;     // between two loops fetched, it shares the radio with the keys
+const PUSH_MS = 400;      // the board tells what a change did within this time
 const COLUMNS = 8;
 const NOTE = 0;
 const CONTROL = 1;
@@ -130,6 +131,7 @@ function offline() {
 
 // With a time limit, or one that never answers would hold up all that come after it
 async function send(track, path, body, type = 'application/json') {
+  const sent = pushes, past = state.loops?.past?.changes;
   try {
     const reply = await request(path, { method: 'POST', headers: { 'X-QuantumSID': '1', 'Content-Type': type }, body, signal: AbortSignal.timeout(LIMIT_MS) });
     if (typeof reply.changed === 'number' && reply.changed) answered.set(track, reply.changed);
@@ -138,6 +140,11 @@ async function send(track, path, body, type = 'application/json') {
     toast(e.message);
     stale(track);  // what the page shows may not have happened
     return null;
+  } finally {
+    pushesAtReply = pushes;
+    repliedAt = performance.now();
+    pushesAtSend = sent;
+    pastAtSend = past;
   }
 }
 
@@ -163,6 +170,35 @@ function command(what, track, more = {}, content = false) {
   return asked;
 }
 const after = (what, more = {}) => command(what, trackNow(), more, true);
+
+// Undo and redo are of the whole song, for every page and knob. They go after what is on its
+// way and name how many changes the past had as the board told it after that, so that the board
+// refuses them when somebody else changed the song meanwhile. A state is fresh when it came after
+// the last answer, or after the last request and with another past than before it
+let pushes = 0, pushed = null, pushesAtReply = 0, repliedAt = 0, pushesAtSend = 0, pastAtSend = 0;
+const fresh = () => pushes > pushesAtReply || (pushes > pushesAtSend && state.loops.past?.changes !== pastAtSend);
+function backOrForth(what) {
+  if (offline()) return Promise.resolve(null);
+  const asked = inLine.then(async () => {
+    while (!fresh() && performance.now() < repliedAt + PUSH_MS) await new Promise((done) => setTimeout(done, 20));
+    const track = trackNow();
+    const reply = await send(track, '/api/loops', JSON.stringify({ do: what, past: state.loops.past?.changes ?? 0, track }));
+    if (reply) stale(track);  // with the number of its loop as the board answered
+    return reply;
+  });
+  inLine = asked;
+  return asked;
+}
+const PAST_WORDS = { take: 'the take', edit: 'the edit', quantise: 'Quantise', transpose: 'the change of pitch', length: 'the length', twice: 'Double',
+  copy: 'the copy', clear: 'Clear', mute: 'Mute', solo: 'Only', tempo: 'the tempo', beats: 'the beats in a bar', title: 'the name of the song' };
+function showPast(n, way) {
+  const p = state.loops.past || {}, s = p[way];
+  const coming = [...unsent.values()].some(Boolean);  // an edit on its way is undone too
+  n.disabled = way === 'undo' ? !p.undos && !coming : !p.redos;
+  const words = (way === 'undo' ? 'Undo' : 'Redo') + (s ? ' ' + (PAST_WORDS[s.what] || 'a change') + (s.track >= 0 && unitAt(s.track + 1) ? ' of ' + nameOf(s.track) : '') : '');
+  n.title = words;
+  n.setAttribute('aria-label', words);
+}
 const options = (more) => (offline() ? null : act('/api/loops', { do: 'options', ...more }));
 
 // Record, mute, solo and take over say on or off. The page may be behind, so a second press
@@ -506,8 +542,8 @@ const DO = {
     showCursor();
     paintLoops();
   },
-  undo: () => after('undo'),
-  redo: () => after('redo'),
+  undo: () => backOrForth('undo'),
+  redo: () => backOrForth('redo'),
   quantise: () => after('quantise', { step }),
   clear: async () => { if (await after('clear')) toast('The loop is empty. Undo brings it back'); },
   previousBars: () => turnPage(-1),
@@ -735,8 +771,8 @@ const SHOW = {
   },
   mute: (n, track) => { press(n, loopAt(track).mute); n.setAttribute('aria-label', 'Mute ' + nameOf(track)); },
   solo: (n, track) => { press(n, loopAt(track).solo); n.setAttribute('aria-label', 'Only ' + nameOf(track)); },
-  undo: (n, track) => { n.disabled = !loopAt(track).undos && !unsent.get(track); },
-  redo: (n, track) => { n.disabled = !loopAt(track).redos; },
+  undo: (n) => showPast(n, 'undo'),
+  redo: (n) => showPast(n, 'redo'),
   stop: (n, track) => {
     n.disabled = !['playing', 'over', 'recording', 'taken', 'waiting'].includes(loopAt(track).state);
     n.classList.toggle('loop-gone', n.disabled && !!n.closest('.loop-pads'));  // on a row only while it plays
@@ -795,6 +831,10 @@ let shownTrack = -1;
 let size = '';  // of the window, when all was drawn
 
 function showLoops() {
+  if (state !== pushed) {
+    pushed = state;
+    pushes++;
+  }
   if (!state?.loops || looper().hidden) return;
   if (socket !== linked) {  // the board may have restarted, and counts its changes from 0 again
     linked = socket;

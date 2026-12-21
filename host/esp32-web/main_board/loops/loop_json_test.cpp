@@ -46,7 +46,11 @@ struct Rig : Looper::Host {
     {
         cJSON *const body = cJSON_Parse(json.c_str());
         const cJSON *const track = cJSON_GetObjectItemCaseSensitive(body, "track"), *const slot = cJSON_GetObjectItemCaseSensitive(body, "slot");
-        if (cJSON_IsNumber(track) && !cJSON_HasObjectItem(body, "changed")) {
+        const cJSON *const word = cJSON_GetObjectItemCaseSensitive(body, "do");
+        const bool past = cJSON_IsString(word) && (strcmp(word->valuestring, "undo") == 0 || strcmp(word->valuestring, "redo") == 0);
+        if (past && !cJSON_HasObjectItem(body, "past")) {  // of the whole song, as the page says it
+            cJSON_AddNumberToObject(body, "past", number >= 0 ? number : l.past_changes());
+        } else if (cJSON_IsNumber(track) && !cJSON_HasObjectItem(body, "changed")) {
             cJSON_AddNumberToObject(body, "changed", number >= 0 ? number : l.changed(track->valueint, slot ? slot->valueint : l.slot(track->valueint)));
         }
         const char *const wrong = loop_json::change(l, *this, body, now);
@@ -117,7 +121,10 @@ TEST(the_page_hears_all_about_the_loops)
     CHECK_EQ(r.l.click, -1);
     const std::string s = r.state();
     CHECK(s.find(R"({"loops":{"firstKey":true,"stay":false,"countIn":2,"newBars":8,"click":-1,"kept":true,"tracks":[{"state":"empty","slot":0,"bars":1,)") == 0);
-    CHECK(s.find(R"({"state":"playing","slot":5,"bars":3,"events":1,"changed":0,"origin":0,"mute":true,"solo":false,"taken":false,"lost":false,"undos":0,"redos":0,"voices":3,"early":-120,"ready":true})") != std::string::npos);
+    CHECK(s.find(R"({"state":"playing","slot":5,"bars":3,"events":1,"changed":0,"origin":0,"mute":true,"solo":false,"taken":false,"lost":false,"voices":3,"early":-120,"ready":true})") != std::string::npos);
+    CHECK(r.l.past_changes() != 0);
+    CHECK(s.find(R"("past":{"undos":1,"redos":0,"changes":)" + std::to_string(r.l.past_changes()) + ",") != std::string::npos);
+    CHECK(s.find(R"("undo":{"what":"mute","track":2},"redo":null})") != std::string::npos);
     CHECK(!r.ask(R"({"do":"record","track":4,"on":true})"));
     CHECK(r.state().find(R"("state":"armed")") != std::string::npos);
     // With two bars to count in, the page hears when it begins
@@ -167,11 +174,14 @@ TEST(the_page_works_the_looper)
     CHECK(!r.ask(R"({"do":"length","track":0,"bars":4})"));
     CHECK(!r.ask(R"({"do":"copy","track":0,"from":0,"to":2,"bars":2})"));
     CHECK_EQ(p.count(), 4);
-    CHECK(!r.ask(R"({"do":"undo","track":0})"));
+    CHECK(!r.ask(R"({"do":"undo"})"));
     CHECK_EQ(p.count(), 2);
-    CHECK(!r.ask(R"({"do":"redo","track":0})"));
-    CHECK(r.ask(R"({"do":"redo","track":0})") != nullptr);
-    CHECK(r.ask(R"({"do":"undo","track":3})") != nullptr);
+    CHECK(!r.ask(R"({"do":"redo"})"));
+    CHECK(r.ask(R"({"do":"redo"})") != nullptr);
+    // Of the whole song, and only on what the page has seen
+    const char *const stale = r.ask(R"({"do":"undo"})", static_cast<int>(r.l.past_changes() + 1));
+    CHECK(stale && strstr(stale, "changed meanwhile"));
+    CHECK_EQ(p.count(), 4);
     CHECK(!r.ask(R"({"do":"play","track":0})"));
     r.run_clock(r.now + 1000);
     r.until(r.now + 50000);
@@ -204,13 +214,18 @@ TEST(nonsense_about_loops_is_refused)
     for (const char *bad : {
              "", "[]", "7", "{}", R"({"do":7})", R"({"do":"dance","track":0})", R"({"do":"play"})", R"({"do":"play","track":12})",
              R"({"do":"play","track":-1})", R"({"do":"play","track":0.5})", R"({"do":"play","track":"0"})", R"({"do":"play","track":0,"slot":16})",
-             R"({"do":"play","track":0,"slot":"x"})", R"({"do":"mute","track":0})", R"({"do":"record","track":0})", R"({"do":"undo","track":0,"changed":"0"})", R"({"do":"mute","track":0,"on":1})",
+             R"({"do":"play","track":0,"slot":"x"})", R"({"do":"mute","track":0})", R"({"do":"record","track":0})", R"({"do":"undo","past":"0"})", R"({"do":"redo","past":null})", R"({"do":"mute","track":0,"on":1})",
              R"({"do":"quantise","track":0,"step":0})", R"({"do":"quantise","track":0,"step":1e300})", R"({"do":"length","track":0,"bars":65})",
              R"({"do":"length","track":0,"bars":0})", R"({"do":"copy","track":0,"from":0,"to":0,"bars":1})", R"({"do":"copy","track":0,"from":0,"to":63,"bars":64})",
              R"({"do":"transpose","track":0,"by":1000})", R"({"do":"sound","track":0,"voices":99,"early":0})", R"({"do":"sound","track":0,"voices":0,"early":501})",
              R"({"do":"options","countIn":0})", R"({"do":"options","firstKey":true,"newBars":65})", R"({"do":"options","stay":"yes"})", R"({"do":"options","click":12})", R"({"do":"options","click":-2})"}) {
         CHECK(r.ask(bad) != nullptr);
         CHECK(r.state() == before);
+    }
+    // A past that is no number is nonsense, also where its value would be that of the board
+    for (const char *bad : {R"({"do":"undo","past":"0"})", R"({"do":"redo","past":null})", R"({"do":"undo","past":[0]})"}) {
+        const char *const said = r.ask(bad);
+        CHECK(said && strstr(said, "makes no sense"));
     }
 }
 
@@ -290,7 +305,7 @@ TEST(a_change_is_for_the_loop_that_was_shown)
     r.run_clock(r.now + 1000);
     r.until(r.now + 50000);
     CHECK(!r.ask(R"({"do":"record","track":0,"on":true})"));
-    CHECK(!r.ask(R"({"do":"undo","track":0})", 0));
+    CHECK(!r.ask(R"({"do":"undo"})"));
     CHECK_EQ(p.count(), 1);
 }
 
@@ -304,17 +319,17 @@ TEST(a_key_that_is_held_down_is_one_step_back)
     for (int key = 61; key < 90; key++) CHECK(!give(r.l, edits(0, 0, {{true, true, note(key), note(key + 1)}}, 0, true)));
     for (int i = 0; i < 20; i++) CHECK(!r.ask(R"({"do":"transpose","track":0,"by":1,"more":true})"));
     CHECK_EQ(p.at(0).a, 110);
-    CHECK_EQ(r.l.undos(0), 2);
-    CHECK(!r.ask(R"({"do":"undo","track":0})"));
+    CHECK_EQ(r.l.undos(), 2);
+    CHECK(!r.ask(R"({"do":"undo"})"));
     CHECK_EQ(p.at(0).a, 60);
     // Something else has happened since, so it is another step
     CHECK(!give(r.l, edits(0, 0, {{true, true, note(60), note(61)}}, 0, true)));
-    CHECK_EQ(r.l.undos(0), 2);
+    CHECK_EQ(r.l.undos(), 2);
     CHECK(!r.ask(R"({"do":"twice","track":0})"));
     CHECK(!r.ask(R"({"do":"transpose","track":0,"by":1,"more":true})"));
-    CHECK_EQ(r.l.undos(0), 4);
+    CHECK_EQ(r.l.undos(), 4);
     CHECK(!r.ask(R"({"do":"transpose","track":0,"by":1})"));
-    CHECK_EQ(r.l.undos(0), 5);
+    CHECK_EQ(r.l.undos(), 5);
 }
 
 TEST(a_place_without_an_instrument_takes_no_room)
@@ -330,7 +345,7 @@ TEST(a_place_without_an_instrument_takes_no_room)
     j.end_obj();
     const std::string s = j.take();
     CHECK(s.find(R"("kept":false)") != std::string::npos);
-    CHECK(s.find(R"("ready":false},null,null,null,null,null,null,null,null,null,null,null],"song":)") != std::string::npos);
+    CHECK(s.find(R"("ready":false},null,null,null,null,null,null,null,null,null,null,null],"past":)") != std::string::npos);
 }
 
 TEST(the_page_hears_about_the_song)
@@ -348,5 +363,5 @@ TEST(the_page_hears_about_the_song)
     j.obj();
     loop_json::state(j, "loops", v);
     j.end_obj();
-    CHECK(j.text().find(R"(],"song":{"title":"Jam \"live\"","entries":3,"bars":24,"playing":true,"entry":1,"began":7680}}})") != std::string::npos);
+    CHECK(j.text().find(R"("song":{"title":"Jam \"live\"","entries":3,"bars":24,"playing":true,"entry":1,"began":7680}}})") != std::string::npos);
 }

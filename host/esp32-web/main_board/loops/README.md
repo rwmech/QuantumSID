@@ -35,6 +35,7 @@ python main_board/tools/mock_loops.py --demo
 - Record, mute, solo and take over say on or off, never toggle. A second press does nothing until the board has answered.
 - A request has 5 seconds. One that never answers then counts as failed, and the loop is fetched again.
 - A key of the computer that is held down is one step for undo, however often it repeats.
+- Undo and redo are of the whole song. The page sends them after what is on its way, with `past`, the number of changes of the past as the last state said it. Before that it waits, up to 400 ms after the last answer, for a state that is fresh: one that came after the last answer, or one that came after the last request with another `past` than before it. The board tells the state a moment after it answers, the mock just before. A state that comes during a request is not enough by itself, since on the board it may be one that is told 4 times a second while something records. A check plants a state that is behind to see this. Undo and redo also send the track that the page shows and get the number of its loop back, as an edit does. Another number means another page or a knob changed the song meanwhile, and the board refuses. The state has `past` with `undos`, `redos`, `changes` and the next `undo` and `redo` as `what` and `track` (-1 for the song), which the keys show in their title.
 - More than 256 notes are moved up or down only all together, by the board.
 - A key typed on the computer writes a note and does not play it.
 

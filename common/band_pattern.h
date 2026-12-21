@@ -97,6 +97,10 @@ class Pattern {
   void clear();  // and one bar long
   void copy_from(const Pattern &other);
   void swap(Pattern &other);
+  // The room of the events as bytes, for a copy in the past that is not a pattern. Its events
+  // are then never looked at, and count() is 0
+  static constexpr size_t kRawBytes = sizeof(Event) * kMaxEvents;
+  uint8_t *raw() { return reinterpret_cast<uint8_t *>(event_); }
 
   // Editing --------------------------------------------------------------------
   // `ticks` is the length of the whole pattern. All return how many notes changed,

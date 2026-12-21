@@ -86,6 +86,7 @@ public:
     const char *change(const cJSON *body, band::Looper &l, uint64_t now);
 
     void look(const band::Looper &l, uint64_t now, loop_json::View &v) const;
+    char *title() { return room_.song.title; }  // of band::Song::kTitle bytes
 
 private:
     Room &room_;
