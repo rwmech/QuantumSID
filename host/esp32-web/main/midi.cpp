@@ -212,11 +212,11 @@ void key_ends(Side side, uint8_t channel, uint8_t note, uint8_t velocity, int64_
     end(channel, note, velocity, t0, Hurry::Key);
 }
 
-void forget_channel(uint8_t channel)
+// Nothing sounds on the channel any more, after sound off or notes off. From any task, so only
+// what all tasks share is changed: the keys held stay held, and their ends go to notes that are
+// silent already.
+void silence(uint8_t channel)
 {
-    for (auto &side : g_held) {
-        memset(side[channel], kNone, sizeof side[channel]);
-    }
     for (auto &side : g_rings) {
         for (auto &notes : side[channel]) {
             notes = 0;
@@ -225,12 +225,17 @@ void forget_channel(uint8_t channel)
     for (auto &pressed : g_pressed[channel]) {
         pressed = 0;
     }
-    for (auto &page : g_page_held) {
-        memset(page[channel], 0, sizeof page[channel]);
-    }
     for (auto &n : g_sounding[channel]) {
         n = 0;
     }
+}
+
+// Sound off or notes off from a keyboard. It forgets the keys it holds there, in its own task.
+// What the other keyboard and the pages hold is theirs.
+void forget_channel(Side side, uint8_t channel)
+{
+    memset(g_held[side][channel], kNone, sizeof g_held[side][channel]);
+    silence(channel);
 }
 
 // Controls ------------------------------------------------------------------------
@@ -617,7 +622,7 @@ void from_keyboard(int who, uint8_t status, uint8_t d1, uint8_t d2, int64_t t0)
         }
         end_rings(side, 1 << channel);
     } else if (kind == 0xb0 && (d1 == 120 || d1 == 123)) {  // sound off, notes off
-        forget_channel(channel);
+        forget_channel(side, channel);
         modlink::midi(status, d1, d2, t0);
     } else if (kind == 0xc0) {
         // The list of sounds lives on this board, so the module never sees this one
@@ -859,8 +864,12 @@ void play_late(uint8_t channel, uint8_t note, uint8_t velocity)
 void panic()
 {
     sound::stop_demo();
+    // Every key held is forgotten here, also those of other tasks. That is a race: each task
+    // should let go of its own keys, as shared() has it done. Not done yet
+    memset(g_held, kNone, sizeof g_held);
+    memset(g_page_held, 0, sizeof g_page_held);
     for (uint8_t channel = 0; channel < 16; channel++) {
-        forget_channel(channel);
+        silence(channel);
     }
     // It puts the module's volume to full, so the right one follows at once
     Guard g(g_lock);

@@ -716,7 +716,18 @@ esp_err_t get_file(httpd_req_t *req)
         }
         httpd_resp_set_type(req, f.type);
         httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
-        return httpd_resp_send(req, reinterpret_cast<const char *>(f.data), f.size);
+        // In pieces with a time limit for the whole, see send_in_pieces() in timing.h
+        const bool sent = send_in_pieces(
+            reinterpret_cast<const char *>(f.data), f.size,
+            [req](const char *piece, size_t n) {
+                return httpd_resp_send_chunk(req, piece, static_cast<ssize_t>(n)) == ESP_OK;
+            },
+            [] { return esp_timer_get_time(); });
+        if (!sent) {
+            ESP_LOGW(TAG, "%s was read too slowly, or not at all", f.path);
+            return ESP_FAIL;  // the connection is closed
+        }
+        return httpd_resp_send_chunk(req, nullptr, 0);
     }
     return refuse(req, "404 Not Found", "No such page");
 }

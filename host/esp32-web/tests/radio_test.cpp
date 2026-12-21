@@ -177,6 +177,111 @@ TEST(radio_leaves_out_a_late_word_to_the_same_peer)
     CHECK(box.about(1, kB));
 }
 
+// The radio skips the word about one frame. A word that lands a frame must be the one about it,
+// and only so many frames may go unheard. Returns how many did.
+static int skipped(const uint8_t *const *to, int kinds, int frames, int skip, bool &wrong)
+{
+    static Outbox box;
+    box.clear();
+    const uint8_t x = 1;
+    uint32_t word = 0;
+    int unheard = 0;
+    wrong = false;
+    for (int f = 1; f <= frames; f++) {
+        const uint8_t *peer = to[(f - 1) % kinds];
+        box.add(peer, &x, 1);
+        box.take(0);
+        box.took();
+        if (f != skip) {
+            word++;  // about frame f, though the radio's count is one behind after the skip
+            if (!box.about(word, peer)) {
+                unheard++;
+            }
+        } else {
+            unheard++;
+        }
+        box.done();  // landed, or given up after 100 ms
+    }
+    // Afterwards every word lands its own frame again
+    for (int f = 0; f < 3; f++) {
+        const uint8_t *peer = to[f % kinds];
+        box.add(peer, &x, 1);
+        box.take(0);
+        box.took();
+        wrong = wrong || !box.about(++word, peer);
+        box.done();
+    }
+    return unheard;
+}
+
+TEST(radio_heals_a_skipped_word_on_one_peer)
+{
+    // A unit sends to its main board only (the case of the review of 3f130a5)
+    const uint8_t *const unit[] = {kA};
+    bool wrong;
+    CHECK_EQ(skipped(unit, 1, 200, 5, wrong), 2);  // the skipped one, and the one after it
+    CHECK(!wrong);
+    for (int skip = 1; skip < 12; skip++) {
+        CHECK_EQ(skipped(unit, 1, 40, skip, wrong), 2);
+        CHECK(!wrong);
+    }
+    // A main board between messages to all, to one unit and to two
+    const uint8_t *const one[] = {kA, kEverybody};
+    const uint8_t *const two[] = {kA, kA, kEverybody, kB, kEverybody, kB, kA};
+    for (int skip = 1; skip < 16; skip++) {
+        CHECK(skipped(one, 2, 60, skip, wrong) <= 2 && !wrong);
+        CHECK(skipped(two, 7, 60, skip, wrong) <= 2 && !wrong);
+    }
+}
+
+TEST(radio_puts_right_a_wrong_guess_about_a_skip)
+{
+    static Outbox box;
+    box.clear();
+    const uint8_t x = 1;
+    const auto goes = [&] {
+        CHECK(box.add(kA, &x, 1) && box.take(0));
+        box.took();
+    };
+    // The radio really is that slow with two frames in a row, and skips nothing
+    goes();
+    box.done();                // 1, given up
+    goes();                    // 2
+    CHECK(!box.about(1, kA));  // late
+    box.done();                // 2, given up: taken for a skip
+    goes();                    // 3
+    CHECK(box.about(2, kA));   // so this one lands the frame after its own
+    box.done();
+    CHECK(!box.about(3, kA));  // after it, while nothing is in the air
+    goes();                    // 4: its word looks like one about the frame after it
+    CHECK(box.about(4, kA));
+    box.done();
+    goes();
+    CHECK(!box.about(4, kA) && box.about(5, kA));
+    box.done();
+    // Three frames in a row that slow: a word two late is no sign of a skip
+    goes();
+    box.done();  // 6, given up
+    goes();
+    box.done();  // 7, given up
+    goes();      // 8
+    CHECK(!box.about(6, kA));
+    box.done();  // given up
+    goes();      // 9
+    CHECK(!box.about(7, kA) && !box.about(8, kA) && box.about(9, kA));
+    box.done();
+    // Nor is a word one late after one two late
+    goes();
+    box.done();  // 10
+    goes();
+    box.done();  // 11
+    goes();      // 12
+    CHECK(!box.about(10, kA) && !box.about(11, kA));
+    box.done();  // given up
+    goes();      // 13
+    CHECK(!box.about(12, kA) && box.about(13, kA));
+}
+
 TEST(radio_tells_once_for_each_in_order_when_a_word_comes_late)
 {
     using namespace band_radio;
@@ -195,8 +300,7 @@ TEST(radio_tells_once_for_each_in_order_when_a_word_comes_late)
     CHECK_EQ(fake_now.sent.size(), 1);
     // The radio is slow with the first one, so that is given up
     const int64_t from = esp_timer_get_time();
-    while (!next(e, 10)) {
-        CHECK(esp_timer_get_time() - from < 1000000);
+    while (!next(e, 10) && CHECK(esp_timer_get_time() - from < 1000000)) {
     }
     CHECK(e.kind == Event::Sent && !e.arrived && memcmp(e.peer, kA, 6) == 0);
     CHECK_EQ(figures().silent - silent, 1);
@@ -215,6 +319,17 @@ TEST(radio_tells_once_for_each_in_order_when_a_word_comes_late)
     CHECK(next(e, 10) && e.kind == Event::Sent && e.arrived && memcmp(e.peer, kB, 6) == 0);
     CHECK(!next(e, 10));
     CHECK_EQ(figures().silent - silent, 1);
+    // A word without a peer still counts
+    CHECK(send(kA, x, 3) && send(kA, x, 2));
+    CHECK(!next(e, 1));
+    fake_now.told(nullptr, ESP_NOW_SEND_SUCCESS);
+    const int64_t again = esp_timer_get_time();
+    while (!next(e, 10) && CHECK(esp_timer_get_time() - again < 1000000)) {
+    }
+    CHECK(e.kind == Event::Sent && !e.arrived);  // given up
+    CHECK(!next(e, 1));
+    fake_now.told(kA, ESP_NOW_SEND_SUCCESS);
+    CHECK(next(e, 10) && e.kind == Event::Sent && e.arrived && memcmp(e.peer, kA, 6) == 0);
     stop();
 }
 

@@ -341,7 +341,7 @@ struct Delete {
 // The sound task, until it has nothing left to do
 void settle()
 {
-    while ((fake_notes || fake_timeout) && !g_busy) {
+    for (int i = 0; i < 1000000 && (fake_notes || fake_timeout) && !g_busy; i++) {  // a bug fails, it does not hang
         try {
             fake_task(nullptr);
         } catch (const Waits &) {
@@ -1824,17 +1824,22 @@ bool finishes(const std::string &expected, int base)
     return all == expected;
 }
 
-// The scan has the board for itself until it has nothing left to do, or this many turns
+// The scan has the board for itself until it has nothing left to do, or this many turns. A scan
+// that waits for 10 s in a row, for a key that a bug left held, fails instead of hanging.
 bool work(int turns = 2000000)
 {
     fake_tick = 100;
-    int idle = 0;
-    for (int i = 0; i < turns && idle < 3; i++) {
+    int idle = 0, paused = 0;
+    for (int i = 0; i < turns && idle < 3 && paused < 500; i++) {
         const int ms = lengths::turn();
         fake_time += ms * 1000LL;
         idle = ms == 250 ? idle + 1 : 0;
+        paused = ms == 20 ? paused + 1 : 0;
     }
     fake_tick = 0;
+    if (paused >= 500) {
+        printf("    the scan waited for 10 s: %s\n", scan_stats().c_str());
+    }
     return idle == 3;
 }
 
@@ -1897,7 +1902,8 @@ int crashes_at(std::function<bool(const std::string &, char)> bad)
         }
     };
     int crashes = 0;
-    for (bool rests = false; !rests && crashes < 10;) {
+    int tries = 0;  // a scan that waits for ever fails instead of hanging
+    for (bool rests = false; !rests && crashes < 10 && ++tries <= 20;) {
         try {
             rests = work();
         } catch (const Crash &) {
@@ -2067,8 +2073,11 @@ TEST(an_update_stops_the_scan_and_frees_its_memory)
     no_tunes();
     const uint32_t a = upload(looping(12, 40));
     upload(endless());
-    while (stat_of("firstSongs") > 1 && work(20) == false) {
+    // Bounded, so that a key left held by a bug fails the test instead of pausing the scan for ever
+    int rounds = 0;
+    while (stat_of("firstSongs") > 1 && work(20) == false && ++rounds < 5000) {
     }
+    CHECK(rounds < 5000);
     work(200);  // into the other one
     CHECK(fake_blocks > 0);
     {
@@ -2344,7 +2353,7 @@ TEST(a_result_is_marked_until_it_is_stored)
 {
     no_tunes();
     const uint32_t id = upload(looping(12));
-    for (const int done = stat_of("done"); stat_of("done") == done;) {
+    for (int done = stat_of("done"), turns = 0; stat_of("done") == done && CHECK(++turns < 100000);) {
         work(1);
     }
     CHECK_EQ(fake_files.count(beside(id, 'f')), 0);
@@ -2456,7 +2465,7 @@ TEST(two_crashes_stop_it_until_a_normal_start)
     const uint32_t known = upload(looping(12, 2));
     CHECK(work());
     const uint32_t half = upload(looping(12, 3));
-    for (const int from = stat_of("done"); stat_of("done") < from + 2;) {
+    for (int from = stat_of("done"), turns = 0; stat_of("done") < from + 2 && CHECK(++turns < 100000);) {
         work(1);
     }
     const uint32_t a = upload(looping(13)), b = upload(looping(14)), c = upload(looping(15));

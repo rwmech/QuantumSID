@@ -79,11 +79,12 @@ void received(const esp_now_recv_info_t *info, const uint8_t *data, int len)
 
 void sent(const uint8_t *to, esp_now_send_status_t status)
 {
+    const uint32_t word = ++g_words;  // counted before anything can be lost, see Outbox::about()
     if (!to) {
         return;
     }
     Event e;
-    e.word = ++g_words;  // counted before anything can be lost, see Outbox::about()
+    e.word = word;
     e.kind = Event::Sent;
     e.to_all = memcmp(to, kEverybody, 6) == 0;
     e.arrived = status == ESP_NOW_SEND_SUCCESS;

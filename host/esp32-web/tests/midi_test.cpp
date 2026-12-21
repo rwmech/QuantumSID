@@ -922,6 +922,40 @@ TEST(untied_controllers_stay_here)
     CHECK(g_sent == (List{{0x90, 60, 100}, {0xb0, 123, 0}}));
 }
 
+TEST(sound_off_forgets_only_the_keys_of_the_keyboard_it_came_from)
+{
+    const uint8_t band = midi::kBand, here = midi::kKeyboard;
+    for (const bool two : {true, false}) {
+        for (const uint8_t off : {120, 123}) {
+            if (off == 123 && two) {
+                continue;  // in the band 123 ends the notes of that keyboard, see untied_controllers_stay_here
+            }
+            fresh();
+            midi::shared(two);
+            midi::keyboard_round();
+            key(0x90, 60, 100, band);
+            key(0x90, 62, 100, here);
+            key(0xb0, off, 0, here);  // from the USB task: the keys of the radio's task stay
+            g_sent.clear();
+            key(0x80, 62, 0, here);
+            CHECK(g_sent.empty());  // forgotten
+            key(0x80, 60, 0, band);
+            CHECK(g_sent == (List{{0x80, 60, 0}}));
+            // And the other way round
+            key(0x90, 64, 100, band);
+            key(0x90, 65, 100, here);
+            key(0xb0, off, 0, band);
+            g_sent.clear();
+            key(0x80, 64, 0, band);
+            CHECK(g_sent.empty());
+            key(0x80, 65, 0, here);
+            CHECK(g_sent == (List{{0x80, 65, 0}}));
+            midi::shared(false);
+            midi::keyboard_round();
+        }
+    }
+}
+
 TEST(panic_from_a_button)
 {
     fresh();
