@@ -86,13 +86,15 @@ public:
     const char *edit(const uint8_t *data, size_t size, int64_t now, uint32_t &changed);
     void look(loop_json::View &v, int64_t now);
 
-    // A song as a MIDI file. All of these only from the task of the web server, because the file
-    // in both ways is in one place. The page puts a file that comes in at song_file(), then
-    // open_song() says what is in it and load_song() takes it. Null, or what is wrong in words
+    // A song as a MIDI file. All of these only from the task of the web server, because what
+    // they work in is there once. The page puts a file that comes in at song_file(), then
+    // open_song() says what is in it and load_song() takes it. Null, or what is wrong in words.
+    // The long part of a load is done outside the lock of the loops, and so is reading a file
     uint8_t *song_file() { return songs_.file(); }
     const char *open_song(size_t size, int64_t now, Json &offer);
     const char *load_song(const cJSON *body, int64_t now, Json &left);
-    size_t write_song(int64_t date, int64_t now);  // into song_file(). 0 if it does not fit
+    size_t write_song(int64_t date, int64_t now);  // into song_written(). 0 if it does not fit
+    const uint8_t *song_written() const { return songs_.written(); }
     size_t pattern(int track, int slot, uint8_t *out, size_t room);
     // The page has something new to show. To be asked many times a second. Notes that were added
     // can wait a moment, because the page gets the whole loop then, over the radio that has the keys

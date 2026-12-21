@@ -15,7 +15,8 @@
  *   C now json               what the page asks for. Answers with nothing, or what is wrong
  *   O now hex json           a MIDI file. json: the instruments, [[track, drums, "name"], ...].
  *                            Answers with what is in it, or ! and what is wrong
- *   L now json               which part goes where. Answers as C does, with what was left out
+ *   L now ready json         which part goes where. ready: a bit for each track with an instrument.
+ *                            Answers as C does, with what was left out
  *   W now date json          the song as a MIDI file in hex. json: the name of each track or null
  *   E now bytes              the same for events, in hex
  *   P now track slot         the pattern in hex
@@ -187,14 +188,20 @@ int main()
             cJSON_Delete(body);
             p.out = problem ? std::string("!") + problem : j.take();
         } else if (what == 'L') {
+            int ready = 0;
             std::string json;
+            in >> ready;
             std::getline(in, json);
             cJSON *const body = cJSON_Parse(json.c_str());
             uint8_t voices[band::kTracks];
             for (int i = 0; i < band::kTracks; i++) {
                 voices[i] = p.looper.settings(i).voices;
             }
-            wrong = body ? p.songs.load(body, voices, p.looper, p, p.now) : "That request makes no sense";
+            const uint16_t there = static_cast<uint16_t>(ready);
+            wrong = body ? p.songs.stage(body, voices, there) : "That request makes no sense";
+            if (!wrong) {
+                p.songs.swap_in(there, p.looper, p, p.now);
+            }
             cJSON_Delete(body);
             Json j;
             if (!wrong) {
@@ -221,7 +228,7 @@ int main()
             }
             const size_t size = p.songs.write();
             cJSON_Delete(body);
-            p.out = hex_of(p.songs.file(), size);
+            p.out = hex_of(p.songs.written(), size);
         } else if (what == 'P') {
             int track = 0, slot = 0;
             in >> track >> slot;

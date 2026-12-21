@@ -323,23 +323,50 @@ const char *Looping::open_song(size_t size, int64_t now, Json &offer)
     return problem;
 }
 
+// Before and after it is read, inside the lock: who is there and how many voices each has. The
+// file is read outside it, which can take half a second, and then put in place at once
 const char *Looping::load_song(const cJSON *body, int64_t now, Json &left)
 {
+    const char *const kLoading = "The loops of an instrument are still being read. Try again in a moment";
+    static_assert(band::kTracks <= 16, "a bit for each track");
+    uint8_t voices[band::kTracks];
+    const auto ready = [&](bool &loading) {
+        uint16_t bits = 0;
+        loading = false;
+        for (int i = 0; i < kPlaces; i++) {
+            loading = loading || owner_[i].is == Owner::Is::Loading;
+            bits = static_cast<uint16_t>(bits | (owner_[i].is == Owner::Is::Ready ? 1u << i : 0u));
+        }
+        return bits;
+    };
+    bool loading;
+    uint16_t there;
+    {
+        Held g(loops_);
+        catch_up(now);
+        there = ready(loading);
+        for (int i = 0; i < band::kTracks; i++) {
+            voices[i] = looper_.settings(i).voices;
+        }
+        deliver();
+    }
+    if (loading) {
+        return kLoading;
+    }
+    if (const char *problem = songs_.stage(body, voices, there)) {
+        return problem;
+    }
     Held g(loops_);
     catch_up(now);
-    uint8_t voices[band::kTracks];
-    for (int i = 0; i < band::kTracks; i++) {
-        if (i < kPlaces && owner_[i].is == Owner::Is::Loading) {
-            return "The loops of an instrument are still being read. Try again in a moment";
-        }
-        voices[i] = looper_.settings(i).voices;
+    there = ready(loading);
+    if (loading) {  // somebody came meanwhile. The file stays, and can be loaded again
+        deliver();
+        return kLoading;
     }
-    const char *const problem = songs_.load(body, voices, looper_, *this, static_cast<uint64_t>(now_));
+    songs_.swap_in(there, looper_, *this, static_cast<uint64_t>(now_));
     deliver();
-    if (!problem) {
-        songs_.left(left);
-    }
-    return problem;
+    songs_.left(left);
+    return nullptr;
 }
 
 // Pattern by pattern into a copy, as store() does, and the file is made from that
@@ -384,6 +411,10 @@ bool Looping::news(int64_t now)
         add(static_cast<uint32_t>(t.early));
     }
     add(static_cast<uint32_t>(v.first_key | v.stay << 1 | v.kept << 2 | v.count_in << 8 | v.new_bars << 16 | static_cast<uint8_t>(v.click) << 24));
+    add(static_cast<uint32_t>(v.song.playing | v.song.entries << 1 | (v.song.entry & 0xFF) << 9 | (v.song.bars & 0x7FFF) << 17));
+    for (const char *c = v.song.title; *c; c++) {
+        add(static_cast<uint8_t>(*c));
+    }
     if (sum == shown_ && (notes == shown_notes_ || now - notes_at_ < kNotesUs)) {
         return false;
     }

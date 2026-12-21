@@ -169,7 +169,13 @@ esp_err_t post_song_load(httpd_req_t *req)
     return problem ? bad_request(req, problem) : send_json(req, j.text());
 }
 
-// The song with all loops as a MIDI file. date: seconds since 1970, as the page knows it
+// The song with all loops as a MIDI file. date: seconds since 1970, as the page knows it. It
+// changes nothing on the board, so it needs no header. Sent in pieces with a time limit for the
+// whole of it: each piece may wait for the socket as long as the server lets it, and a client
+// that reads a little now and then would hold the only task of the server for minutes
+constexpr size_t kSongPiece = 4096;
+constexpr int64_t kSongSendUs = 20000000;
+
 esp_err_t get_song(httpd_req_t *req)
 {
     const size_t size = loops::write_song(query_number(req, "date", 0));
@@ -180,7 +186,18 @@ esp_err_t get_song(httpd_req_t *req)
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
     httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"song.mid\"");
-    return httpd_resp_send(req, reinterpret_cast<const char *>(loops::song_file()), static_cast<ssize_t>(size));
+    const char *const data = reinterpret_cast<const char *>(loops::song_written());
+    const int64_t until = esp_timer_get_time() + kSongSendUs;
+    for (size_t at = 0; at < size; at += kSongPiece) {
+        if (esp_timer_get_time() > until) {
+            ESP_LOGW(TAG, "a song was read too slowly");
+            return ESP_FAIL;  // the connection is closed
+        }
+        if (httpd_resp_send_chunk(req, data + at, static_cast<ssize_t>(std::min(kSongPiece, size - at))) != ESP_OK) {
+            return ESP_FAIL;
+        }
+    }
+    return httpd_resp_send_chunk(req, nullptr, 0);
 }
 
 const char *change_band(const cJSON *body) { return stage::change_band(body); }

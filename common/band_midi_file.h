@@ -126,6 +126,17 @@ class MidiReader {
   void load(const int8_t to[kParts], bool programs, const uint8_t voices[kTracks], Work &work, Looper &l,
             Looper::Host &host, uint64_t now, Song &s, Left &left);
 
+  // The same in two steps, so that the long one needs no lock of the looper that plays. stage()
+  // reads the file and puts its patterns into `into`, which nothing plays, and says which slots of
+  // each track it used. Patterns of `into` that are not used stay as they were. Then swap_in(),
+  // inside the lock, stops all, takes those patterns and the song. Tracks not in `ready` (a bit
+  // for each) are left out and counted as parts
+  bool stage(Looper &into, Song &s, Left &left, uint16_t used[kTracks]);
+  void stage(const int8_t to[kParts], bool programs, const uint8_t voices[kTracks], Work &work, Looper &into, Song &s,
+             Left &left, uint16_t used[kTracks]);
+  static void swap_in(const Looper &from, const uint16_t used[kTracks], uint16_t ready, const Song &staged, Looper &l,
+                      Looper::Host &host, uint64_t now, Song &s, Left &left);
+
  private:
   friend size_t write_midi(const Looper &, const Song &, MidiReader &, uint8_t *, size_t, int &);
   struct Found {  // one event, with the time in our ticks

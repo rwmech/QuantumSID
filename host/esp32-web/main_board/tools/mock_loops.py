@@ -2,7 +2,7 @@
 # mock_loops.py
 # Description: the page of the main board on this PC with the looper in it. The band is the made-up
 #              one of mock_main.py, the looper and its clock are the real ones, compiled for the PC
-# Status: complete for loops and a song as a MIDI file. The firmware has them too, in main_board/looping.cpp. That part, which
+# Status: complete for loops and a song as a MIDI file, as the board answers. The firmware has them too, in main_board/looping.cpp. That part, which
 #         gives the keyboard to the instrument that records, is not in here
 # Required: Python 3.7 or later, mock_main.py, main_board/loops/run.py with a g++ and cJSON
 #
@@ -216,7 +216,8 @@ class LoopHandler(Handler):  # noqa: F821
                 body = json.dumps(json.loads(data.decode()))
             except ValueError:
                 return self.reply(400, dict(error="That request makes no sense"))
-            sent, wrong, left = engine.ask("L", body).split("\t")
+            ready = sum(1 << track for track, _, _ in instruments()[0])
+            sent, wrong, left = engine.ask("L", ready, body).split("\t")
             engine.take(sent)
             band.tell()
         return self.reply(400, dict(error=wrong)) if wrong else self.reply(200, json.loads(left))

@@ -611,7 +611,7 @@ function showOffer() {
 
 async function loadSong() {
   if (!offer || offline()) return;
-  const left = await act('/api/song/load', { to: offer.ours ? [] : offer.parts.map((p) => p.to), programs: !!offer.programs });
+  const left = await act('/api/song/load', { serial: offer.serial, to: offer.ours ? [] : offer.parts.map((p) => p.to), programs: !!offer.programs });
   if (!left) return;  // what was wrong is said, and the file can be loaded again
   offer = null;
   showOffer();
