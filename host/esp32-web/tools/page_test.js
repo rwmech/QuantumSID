@@ -1532,6 +1532,14 @@
     await test('module facts', null, () => /1\.2 ms/.test($('module-facts').textContent));
     await test('lost connection is shown', () => socket.close(), () => !$('offline').hidden);
     await test('and comes back', null, () => $('offline').hidden && socket);
+    await test('the Skin key opens a sheet with every skin', () => $('skin-key').click(), () => $('skins')?.open && $$('#skins .skin-card').length === SKIN.list.length
+      && $('skin-key').getAttribute('aria-expanded') === 'true');
+    await test('a pick changes the page and this browser keeps it', () => document.querySelector('#skins [data-pick="light"]').click(),
+      () => document.documentElement.dataset.skin === 'light' && localStorage.getItem('qsid-skin') === 'light' && getComputedStyle(document.body).color === 'rgb(34, 28, 23)');
+    await test('the skin of the band goes first, and cannot be changed here', () => act('/api/settings', { skin: 4 }),
+      () => document.documentElement.dataset.skin === 'amber' && $$('#skins .skin-card').every((b) => b.disabled) && /Amber CRT/.test($('skins-about').textContent));
+    await test('without it the own pick is back', () => act('/api/settings', { skin: 0 }), () => document.documentElement.dataset.skin === 'light' && !$$('#skins .skin-card')[0].disabled);
+    await test('the sheet closes', () => $('skins-close').click(), () => !$('skins').open && $('skin-key').getAttribute('aria-expanded') === 'false');
     await test('the header names the firmware and its build', null, () => $('fw-tag').textContent === state.system.version + ' ' + state.system.build
       && $('version').textContent === $('fw-tag').textContent && seen('fw-tag'));
     await test('no errors and no blocked requests', null, () => !problems.length);

@@ -1,0 +1,367 @@
+/*
+ * skins.css
+ * Description: the skins of the page, and the sheet that picks one. Default is the look of app.css
+ * Status: complete
+ * Required: app.css before it, skin.js, which sets data-skin on the page and has the names
+ *
+ * A skin is a block of the variables of app.css, and a few shapes where its look needs them. It
+ * never moves or hides a control: what a skin changes is colour, corners, lines and glow.
+ * Each block is found by data-skin, also on the small previews in the sheet, so a skin can be shown
+ * inside a page in another one. The ids are the names in skin.js. Their numbers are there too.
+ *
+ * tools/check_skins.py reads this file and fails the build if a text is too faint on its ground in
+ * any skin: 4.5 to 1 in all, 7 to 1 in High contrast, 3 to 1 for the voices on the scope and other
+ * marks that are not text, and the three voices apart from each other. A line
+ *   pairs: --a on --b, --c on --d
+ * in a block adds pairs that only that skin has.
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/* Light: paper and ink, the keys still lit orange. The scopes are light glass, the voices deeper */
+[data-skin="light"] {
+  --scheme: light;
+  --ground: #f3f0eb; --top: #fbfaf8; --panel: #ffffff; --well: #ece7e0;
+  --line: #d9d1c7; --edge: #a99d90; --raised: #f3eee8; --hover: #e6dfd6;
+  --text: #221c17; --quiet: #5d5349; --head: #15110d; --value: #9a4300; --off: #8f857b; --map-quiet: #6b6056;
+  --accent: #e06200; --accent-ink: #a84600; --lit-edge: #a84600; --on-accent: #1d0c00; --glow: 224, 98, 0;
+  --strong: #ffe4cc; --strong-edge: #d9782e; --fill: #c0601c; --bad: #b3261a;
+  --pick: #ffe9d6; --pick-edge: #e9a46a; --on-pick: #2b1300;
+  --shade: rgba(60, 40, 20, .3); --soft-shade: rgba(60, 40, 20, .15); --shine: 255, 255, 255; --backdrop: rgba(40, 30, 20, .45);
+  --cap-metal: #b3a89c; --cap-top: linear-gradient(#ffffff, #ebe5dd); --cap-side: #a99d90;
+  --ivory: #ffffff; --ivory-edge: #b9aea2; --ivory-text: #4b4239; --ebony: #2d2723; --ebony-edge: #14110e; --ebony-text: #d9d0c6;
+  --v1: #00799a; --v2: #c8106c; --v3: #8f6a00; --on-voice: #ffffff; --trace: #3d6f76;
+  --scope: #fbfaf6; --grid: #e2ecee; --axis: #b2ccd1; --glass-line: #c9d9dc;
+  --tray: #d8d0c6; --tray-lip: #a99d90; --tray-edge: #c4b9ad; --drum: linear-gradient(#d9d2c9, #ffffff 40%, #ffffff 60%, #d9d2c9);
+  --dip-pin: #8f8377; --dip-body: #2d2723; --dip-text: #cbbfb2; --label-back: rgba(255, 255, 255, .85); --drop-back: rgba(243, 240, 235, .94);
+  --splat-alpha: .16;
+  --row-line: #e4ecee; --row-num: #6b6056; --row-beat: #f1f6f6; --row-first: #e0eef0; --row-playing: #ffe2c4; --row-vel: #4f6a6d; --row-none: #9db8bc; --row-picked: #cfe6ea; --row-cursor: #e6f1f2;
+  --rec: #cc2a1a; --rec-glow: 204, 42, 26; --on-rec: #ffffff; --rec-text: #b3261a; --rec-edge: #e09088; --bright: #15110d;
+}
+
+/* Dark: a deeper, colder room. Neutral greys, keys lit blue */
+[data-skin="dark"] {
+  --ground: #070708; --top: #121214; --panel: #151517; --well: #050506;
+  --line: #2c2c31; --edge: #4a4a52; --raised: #222226; --hover: #303036;
+  --text: #dcdce2; --quiet: #9a9aa6; --head: #ececf2; --value: #9cc2ff; --off: #6c6c76; --map-quiet: #8a8a96;
+  --accent: #4f8fff; --lit-edge: #8fb6ff; --on-accent: #000b1f; --glow: 79, 143, 255;
+  --strong: #14254a; --strong-edge: #3f6fd0; --fill: #4a7ae0; --bad: #ff8a8a;
+  --pick: #16213a; --pick-edge: #34508a; --on-pick: #e2ebff;
+  --shine: 220, 230, 255;
+  --cap-metal: #4d4d56; --cap-top: linear-gradient(#45454d, #36363d); --cap-side: #0e0e11;
+  --ivory: #303036; --ivory-edge: #5c5c66; --ivory-text: #c8c8d2; --ebony: #08080a; --ebony-edge: #1b1b20;
+  --trace: #a4c4d6; --grid: #0a1d26; --axis: #1d4c5e; --glass-line: #12323f;
+  --tray: #040405; --tray-lip: #1f1f24; --tray-edge: #34343b; --drum: linear-gradient(#08080a, #2e2e34 40%, #2e2e34 60%, #08080a);
+  --dip-pin: #7a7a86; --dip-body: #101013;
+  --stripe-5: #3a3a42; --splat-alpha: .22;
+  --rec: #cc2a1a; --rec-glow: 204, 42, 26;
+}
+
+/* Amber CRT: one phosphor, glowing a little. The three voices are its pale, middle and deep tones */
+[data-skin="amber"] {
+  --ground: #0a0600; --top: #130b01; --panel: #120a01; --well: #050300;
+  --line: #3a2604; --edge: #6b4508; --raised: #1f1303; --hover: #2c1b05;
+  --text: #ffb84a; --quiet: #d08f2a; --head: #ffcc66; --value: #ffe0a0; --off: #8a5c12; --map-quiet: #c48526;
+  --accent: #ffb000; --lit-edge: #ffd060; --on-accent: #1a0f00; --glow: 255, 176, 0;
+  --strong: #3a2300; --strong-edge: #a86c00; --fill: #c07e00; --bad: #ff7a40;
+  --pick: #2e1d03; --pick-edge: #8a5a08; --on-pick: #ffe0a0;
+  --shine: 255, 200, 120;
+  --cap-metal: #6b4a12; --cap-top: linear-gradient(#4a3008, #3a2506); --cap-side: #120a01;
+  --ivory: #2c1b05; --ivory-edge: #6b4508; --ivory-text: #ffb84a; --ebony: #050300; --ebony-edge: #1f1303; --ebony-text: #d08f2a;
+  --v1: #fff0c8; --v2: #ff6a1f; --v3: #ffb000; --trace: #ffb84a;
+  --scope: #000; --grid: #2a1800; --axis: #5a3800; --glass-line: #3a2604;
+  --tray: #050300; --tray-lip: #2c1b05; --tray-edge: #4a3008; --drum: linear-gradient(#050300, #3a2506 40%, #3a2506 60%, #050300);
+  --dip-pin: #a8701a; --dip-body: #0a0600;
+  --stripe-1: #ff6a1f; --stripe-2: #ff9a00; --stripe-3: #ffc23a; --stripe-4: #ffe08a; --stripe-5: #4a3008; --splat-3: #ffc23a; --splat-alpha: .14;
+  --row-line: #1a0f00; --row-num: #b07a22; --row-beat: #160d00; --row-first: #2a1800; --row-playing: #4a2c00; --row-vel: #e0a040; --row-none: #6b4508; --row-picked: #3a2604; --row-cursor: #2c1b05;
+  --rec: #c43a00; --rec-glow: 196, 58, 0; --rec-text: #ff9a5a; --rec-edge: #8a3a10; --bright: #fff0c8;
+}
+[data-skin="amber"] body { text-shadow: 0 0 5px rgba(255, 176, 0, .35); }
+
+/* Synthwave: a purple night, hot pink keys, a sunset in the stripes */
+[data-skin="synthwave"] {
+  --ground: #0e0522; --top: #190a38; --panel: #1b0d3d; --well: #0a031c;
+  --line: #3a2470; --edge: #6040a8; --raised: #2a1658; --hover: #3a2172;
+  --text: #f3e8ff; --quiet: #b8a2e6; --head: #ffffff; --value: #ffa0e6; --off: #7a64a8; --map-quiet: #a890da;
+  --accent: #ff2fa8; --lit-edge: #ff86cf; --on-accent: #1a0010; --glow: 255, 47, 168;
+  --strong: #4a1046; --strong-edge: #c2288a; --fill: #b0207e; --bad: #ff8070;
+  --pick: #3c1262; --pick-edge: #8a3ab8; --on-pick: #ffe6f7;
+  --shine: 230, 200, 255;
+  --cap-metal: #5a3c96; --cap-top: linear-gradient(#4a2e86, #3a2170); --cap-side: #0a031c;
+  --ivory: #2a1658; --ivory-edge: #6040a8; --ivory-text: #e0d0ff; --ebony: #07021a; --ebony-edge: #1b0d3d;
+  --v1: #2de2ff; --v2: #ff4fd8; --v3: #ffd23f; --trace: #a88cff;
+  --scope: #06001a; --grid: #1d0b48; --axis: #4b2a90; --glass-line: #3a2470;
+  --tray: #07021a; --tray-lip: #2a1658; --tray-edge: #4a2e86; --drum: linear-gradient(#07021a, #3a2170 40%, #3a2170 60%, #07021a);
+  --dip-pin: #8a70c8; --dip-body: #0a031c;
+  --stripe-1: #ff2fa8; --stripe-2: #ff6b3d; --stripe-3: #ffd23f; --stripe-4: #2de2ff; --stripe-5: #3a2472; --splat-3: #ffd23f; --splat-alpha: .26;
+  --rec: #cc2a1a; --rec-glow: 204, 42, 26;
+  --row-line: #12063a; --row-num: #9a84cc; --row-beat: #100536; --row-first: #1d0b48; --row-playing: #4a1046; --row-vel: #c8b8f0; --row-none: #4b2a90; --row-picked: #3a2472; --row-cursor: #2a1658;
+  --bright: #ffffff;
+}
+[data-skin="synthwave"] .top { box-shadow: inset 0 -2px 0 var(--accent), 0 2px 14px rgba(255, 47, 168, .35); }
+
+/* High contrast: white and yellow on black, no shading, a thick yellow ring on what has the focus.
+   Every text 7 to 1 or more (WCAG AAA) */
+[data-skin="contrast"] {
+  --ground: #000; --top: #000; --panel: #000; --well: #000;
+  --line: #8c8c8c; --edge: #ffffff; --raised: #000; --hover: #262626;
+  --text: #ffffff; --quiet: #e6e6e6; --head: #ffffff; --value: #ffe24a; --off: #b0b0b0; --map-quiet: #e6e6e6;
+  --accent: #ffe24a; --accent-ink: #ffe24a; --lit-edge: #ffffff; --on-accent: #000; --glow: 255, 226, 74; --lit-glow: none;
+  --strong: #000; --strong-edge: #ffe24a; --fill: #ffe24a; --bad: #ff9e9e;
+  --pick: #002b52; --pick-edge: #7fc8ff; --on-pick: #ffffff;
+  --focus: #ffe24a; --shade: #000; --soft-shade: transparent;
+  --sheen: none; --face: none; --relief: none; --inset: none;
+  --cap-metal: #ffffff; --cap-edge: 0 0 0 1px #000; --cap-top: linear-gradient(#000, #000); --cap-side: #ffffff;
+  --ivory: #ffffff; --ivory-edge: #000; --ivory-text: #000; --ebony: #000; --ebony-edge: #ffffff; --ebony-text: #ffffff;
+  --v1: #00ffff; --v2: #ff70ff; --v3: #ffff00; --on-voice: #000; --trace: #ffffff;
+  --scope: #000; --grid: #262626; --axis: #6e6e6e; --glass-line: #ffffff;
+  --tray: #000; --tray-lip: #ffffff; --tray-edge: #ffffff; --drum: linear-gradient(#000, #000);
+  --dip-pin: #ffffff; --dip-body: #000; --label-back: #000; --drop-back: rgba(0, 0, 0, .96); --backdrop: rgba(0, 0, 0, .85);
+  --stripe-1: #ff70ff; --stripe-2: #ffe24a; --stripe-3: #ffffff; --stripe-4: #00ffff; --stripe-5: #000; --splat-alpha: 0;
+  --row-line: #333; --row-num: #e6e6e6; --row-beat: #141414; --row-first: #262626; --row-playing: #4d3d00; --row-vel: #ffffff; --row-none: #8c8c8c; --row-picked: #002b52; --row-cursor: #262626;
+  --rec: #ff9e9e; --rec-glow: 255, 158, 158; --on-rec: #000; --rec-text: #ff9e9e; --rec-edge: #ff9e9e; --bright: #ffffff;
+}
+[data-skin="contrast"] :focus-visible, [data-skin="contrast"] .choice input:focus-visible + span { outline: 3px solid var(--focus); outline-offset: 2px; }
+[data-skin="contrast"] .key:disabled { border-style: dashed; }
+[data-skin="contrast"] nav a[aria-current] { border-bottom-color: var(--accent); text-decoration: underline; text-underline-offset: 6px; }
+
+/* C64 blue: the blue screen and its light blue frame, keys lit in its yellow */
+[data-skin="c64"] {
+  --ground: #2a1f6e; --top: #3a2d94; --panel: #34278a; --well: #221860;
+  --line: #4b3da8; --edge: #7869c4; --raised: #43369e; --hover: #5244b2;
+  --text: #dcd6ff; --quiet: #bcb5f7; --head: #ffffff; --value: #a8f2f6; --off: #8a7ed4; --map-quiet: #b0a8f2;
+  --accent: #eef172; --lit-edge: #fffbb8; --on-accent: #221860; --glow: 238, 241, 114;
+  --strong: #4b3da8; --strong-edge: #eef172; --fill: #a8a6f0; --bad: #ffa0b4;
+  --pick: #5244b2; --pick-edge: #a8a6f0; --on-pick: #ffffff;
+  --radius: 0;
+  --shine: 220, 214, 255;
+  --cap-metal: #7869c4; --cap-top: linear-gradient(#5244b2, #43369e); --cap-side: #221860;
+  --ivory: #7869c4; --ivory-edge: #a8a6f0; --ivory-text: #ffffff; --ebony: #221860; --ebony-edge: #1a1250; --ebony-text: #dcd6ff;
+  --v1: #78e6ee; --v2: #ff8aa8; --v3: #b8f27a; --trace: #c8c0ff;
+  --scope: #1a1250; --grid: #2a1f6e; --axis: #5a4cc0; --glass-line: #7869c4;
+  --tray: #1a1250; --tray-lip: #34278a; --tray-edge: #5244b2; --drum: linear-gradient(#1a1250, #43369e 40%, #43369e 60%, #1a1250);
+  --dip-pin: #a8a6f0; --dip-body: #221860;
+  --stripe-1: #ff8aa8; --stripe-2: #eef172; --stripe-3: #b8f27a; --stripe-4: #78e6ee; --stripe-5: #7869c4; --splat-3: #b8f27a; --splat-alpha: .2;
+  --rec: #cc2a1a; --rec-glow: 204, 42, 26;
+  --row-line: #221860; --row-num: #a8a6f0; --row-beat: #20175e; --row-first: #2a1f6e; --row-playing: #4b3da8; --row-vel: #dcd6ff; --row-none: #5a4cc0; --row-picked: #43369e; --row-cursor: #34278a;
+  --bright: #ffffff;
+}
+[data-skin="c64"] .top { box-shadow: inset 0 -4px 0 var(--edge); }
+
+/* Dune: sand by day, a spice orange, deep blue and rust for the voices */
+[data-skin="dune"] {
+  --scheme: light;
+  --ground: #e8d8b9; --top: #dcc59a; --panel: #f3e7cf; --well: #e4d2ae;
+  --line: #cbb38a; --edge: #9e8560; --raised: #ecdcbc; --hover: #dfc8a0;
+  --text: #2c2012; --quiet: #634c2e; --head: #20160a; --value: #8a3510; --off: #8f7a5a; --map-quiet: #6e5636;
+  --accent: #9c4a0e; --accent-ink: #8a3510; --lit-edge: #6e3006; --on-accent: #fff8ec; --glow: 156, 74, 14;
+  --strong: #f1d0a8; --strong-edge: #c07a40; --fill: #9c4a0e; --bad: #9e1f14;
+  --pick: #f4d6b0; --pick-edge: #c88a4a; --on-pick: #2a1600;
+  --shade: rgba(70, 45, 15, .3); --soft-shade: rgba(70, 45, 15, .15); --shine: 255, 250, 235; --backdrop: rgba(60, 40, 15, .45);
+  --cap-metal: #a89068; --cap-top: linear-gradient(#fbf3e2, #e6d3b0); --cap-side: #9e8560;
+  --ivory: #fbf3e2; --ivory-edge: #b39a70; --ivory-text: #4a3a24; --ebony: #3a2a18; --ebony-edge: #24180c; --ebony-text: #ead6b4;
+  --v1: #00708a; --v2: #b0105a; --v3: #865c00; --on-voice: #ffffff; --trace: #6a5030;
+  --scope: #faf1de; --grid: #efe2c6; --axis: #d4bd92; --glass-line: #cbb38a;
+  --tray: #cdb78e; --tray-lip: #9e8560; --tray-edge: #b9a27a; --drum: linear-gradient(#d8c39c, #fbf3e2 40%, #fbf3e2 60%, #d8c39c);
+  --dip-pin: #9e8560; --dip-body: #3a2a18; --dip-text: #e3cfa8; --label-back: rgba(250, 241, 222, .88); --drop-back: rgba(232, 216, 185, .94);
+  --stripe-1: #a8401a; --stripe-2: #db7a32; --stripe-3: #c8a040; --stripe-4: #2a6a80; --stripe-5: #9e8560; --splat-1: #a8401a; --splat-3: #c8a040; --splat-alpha: .2;
+  --row-line: #efe2c6; --row-num: #6e5636; --row-beat: #f6ebd4; --row-first: #efe0c2; --row-playing: #f4cfa2; --row-vel: #5a4630; --row-none: #c2a87c; --row-picked: #ead6b0; --row-cursor: #f1e4ca;
+  --rec: #c8321e; --rec-glow: 200, 50, 30; --on-rec: #ffffff; --rec-text: #9e1f14; --rec-edge: #d88a7a; --bright: #20160a;
+}
+
+/* Engage: a starship console. Black, rounded bars in peach, lilac and blue, dark words on them */
+[data-skin="engage"] {
+  --ground: #000; --top: #000; --panel: #0a0a0c; --well: #000;
+  --line: #2a2630; --edge: #6a6488; --raised: #141418; --hover: #24222c;
+  --text: #f6d6a8; --quiet: #b4acd8; --head: #f7a35c; --value: #9fb0f0; --off: #6a6488; --map-quiet: #b4acd8;
+  --accent: #f7a35c; --lit-edge: #ffd0a0; --on-accent: #000; --glow: 247, 163, 92; --lit-glow: none;
+  --strong: #2a1a0a; --strong-edge: #f7a35c; --fill: #c79bd6; --bad: #ff8a8a;
+  --pick: #1e1a2e; --pick-edge: #8f9fe0; --on-pick: #f6d6a8;
+  --radius: 16px; --sheen: none; --face: none; --relief: none; --inset: none;
+  --cap-metal: #c79bd6; --cap-top: linear-gradient(#24222c, #24222c); --cap-side: #000;
+  --ivory: #24222c; --ivory-edge: #6a6488; --ivory-text: #f6d6a8; --ebony: #000; --ebony-edge: #24222c;
+  --v1: #7fd4ff; --v2: #e87aa8; --v3: #f5d08a; --trace: #c79bd6;
+  --scope: #000; --grid: #14142a; --axis: #34346a; --glass-line: #34346a;
+  --tray: #000; --tray-lip: #000; --tray-edge: #000; --drum: linear-gradient(#000, #000);
+  --dip-pin: #c79bd6; --dip-body: #0a0a0c;
+  --stripe-1: #f7a35c; --stripe-2: #c79bd6; --stripe-3: #8f9fe0; --stripe-4: #f5d08a; --stripe-5: #d9707a; --splat-alpha: 0;
+  --rec: #cc2a1a; --rec-glow: 204, 42, 26;
+  --row-line: #101018; --row-num: #b4acd8; --row-beat: #0c0c16; --row-first: #18182c; --row-playing: #3a2410; --row-vel: #f6d6a8; --row-none: #34346a; --row-picked: #24243e; --row-cursor: #1e1a2e;
+  --bright: #ffffff;
+  --e-bar: #c79bd6; --e-bar-2: #8f9fe0; --e-key: #c79bd6; --e-key-hover: #dcb8e8; --e-key-ink: #000; --e-nav: #8f9fe0; --e-nav-hover: #b4c0f2;
+  /* pairs: --e-key-ink on --e-key, --e-key-ink on --e-key-hover, --e-key-ink on --e-nav, --e-key-ink on --e-nav-hover, --e-key-ink on --accent */
+}
+[data-skin="engage"] .top { border-bottom: 0; box-shadow: inset 0 -6px 0 var(--e-bar); border-radius: 0 0 0 26px; }
+[data-skin="engage"] .mark { margin: 0 -14px 0 -32px; padding: 0 14px 0 32px; background: var(--accent); color: var(--e-key-ink); border-radius: 0 0 0 26px; }
+[data-skin="engage"] .mark svg { stroke: var(--e-key-ink); }
+[data-skin="engage"] nav a { margin: 8px 0 12px; border: 0; border-radius: 999px; background: var(--e-nav); color: var(--e-key-ink); }
+[data-skin="engage"] nav a:hover { background: var(--e-nav-hover); color: var(--e-key-ink); }
+[data-skin="engage"] nav a[aria-current] { background: var(--accent); color: var(--e-key-ink); }
+[data-skin="engage"] nav a[aria-current] svg { color: var(--e-key-ink); }
+[data-skin="engage"] .key:not(.voice) { background: var(--e-key); border-color: var(--e-key); color: var(--e-key-ink); }
+[data-skin="engage"] .key:not(.voice):hover { background: var(--e-key-hover); }
+[data-skin="engage"] .key:not(.voice).strong { background: var(--accent); border-color: var(--accent); }
+[data-skin="engage"] .key:active, [data-skin="engage"] .key.lit, [data-skin="engage"] .key[aria-pressed="true"] { background: var(--accent); border-color: var(--lit-edge); color: var(--e-key-ink); }
+[data-skin="engage"] .key:disabled { background: var(--hover); border-color: var(--hover); color: var(--off); }
+[data-skin="engage"] :is(.live, .group, .unit, .now-playing, .profile, #browse-box, .loop-edit, .loop-keys) { border-color: transparent; box-shadow: inset 8px 0 0 var(--e-bar); border-radius: 20px 6px 6px 20px; }
+[data-skin="engage"] :is(.group.osc1, .group.osc2, .group.osc3) { box-shadow: inset 8px 0 0 var(--c); }
+[data-skin="engage"] .stripes { transform: none; border-radius: 0 0 10px 10px; }
+
+/* Tendo: the grey plastic of a game console, red keys, a dark screen in the middle */
+[data-skin="tendo"] {
+  --scheme: light;
+  --ground: #e4e4e0; --top: #c9c9c4; --panel: #f4f4f1; --well: #dcdcd7;
+  --line: #c0c0ba; --edge: #8a8a84; --raised: #e6e6e1; --hover: #d4d4ce;
+  --text: #1d1d20; --quiet: #54545a; --head: #111114; --value: #a8102a; --off: #8a8a90; --map-quiet: #5e5e64;
+  --accent: #d6202e; --accent-ink: #a8102a; --lit-edge: #8f0f19; --on-accent: #ffffff; --glow: 214, 32, 46;
+  --strong: #f6d4d6; --strong-edge: #c9404a; --fill: #d6202e; --bad: #9c0018;
+  --pick: #ddd8f2; --pick-edge: #7a6fc0; --on-pick: #1d1640;
+  --radius: 10px;
+  --shade: rgba(30, 30, 40, .3); --soft-shade: rgba(30, 30, 40, .15); --shine: 255, 255, 255; --backdrop: rgba(30, 30, 40, .45);
+  --cap-metal: #6a6a72; --cap-top: linear-gradient(#5a5a62, #45454c); --cap-side: #26262b;
+  --ivory: #ffffff; --ivory-edge: #a8a8a2; --ivory-text: #45454c; --ebony: #2c2c32; --ebony-edge: #141418; --ebony-text: #d8d8de;
+  --v1: #005f9e; --v2: #b0106a; --v3: #7a5a00; --on-voice: #ffffff; --trace: #3a4a2a;
+  --scope: #e6e9dc; --grid: #d6dbc8; --axis: #a8b096; --glass-line: #8a8a84;
+  --tray: #45454c; --tray-lip: #26262b; --tray-edge: #8a8a84; --drum: linear-gradient(#26262b, #5a5a62 40%, #5a5a62 60%, #26262b);
+  --dip-pin: #8a8a84; --dip-body: #2c2c32; --dip-text: #c8c8cc; --label-back: rgba(255, 255, 255, .85); --drop-back: rgba(228, 228, 224, .94);
+  --stripe-1: #d6202e; --stripe-2: #6a5ad0; --stripe-3: #2e8a4a; --stripe-4: #1f9fe0; --stripe-5: #45454c; --splat-1: #d6202e; --splat-3: #e8c21a; --splat-alpha: .1;
+  --row-line: #d6dbc8; --row-num: #54545a; --row-beat: #eef0e6; --row-first: #dde2cf; --row-playing: #f6d4d6; --row-vel: #3a3a40; --row-none: #a8b096; --row-picked: #d4d8ee; --row-cursor: #e0e4d4;
+  --rec: #c8203a; --rec-glow: 200, 32, 58; --on-rec: #ffffff; --rec-text: #a8102a; --rec-edge: #e08a96; --bright: #111114;
+}
+[data-skin="tendo"] .top { box-shadow: inset 0 -4px 0 var(--accent); }
+[data-skin="tendo"] .key.strong { border-radius: 999px; }
+[data-skin="tendo"] .buttons .key { border-radius: 999px; }
+
+/* Bleton: flat greys of a studio program, square corners, a yellow-orange for what is on */
+[data-skin="bleton"] {
+  --ground: #262626; --top: #1d1d1d; --panel: #333333; --well: #1e1e1e;
+  --line: #464646; --edge: #5c5c5c; --raised: #424242; --hover: #4e4e4e;
+  --text: #e8e8e8; --quiet: #b0b0b0; --head: #f4f4f4; --value: #ffc861; --off: #808080; --map-quiet: #b0b0b0;
+  --accent: #ffb32e; --lit-edge: #ffd27a; --on-accent: #1a1200; --glow: 255, 179, 46; --lit-glow: none;
+  --strong: #4a3a1a; --strong-edge: #c28a20; --fill: #c98c1e; --bad: #ff8080;
+  --pick: #3b4a5e; --pick-edge: #6a8fbf; --on-pick: #f0f5ff;
+  --radius: 2px; --sheen: none; --face: none; --relief: none; --inset: none;
+  --shine: 255, 255, 255;
+  --cap-metal: #8a8a8a; --cap-edge: 0 0 0 1px #1e1e1e; --cap-top: linear-gradient(#555, #555); --cap-side: #1e1e1e;
+  --ivory: #5a5a5a; --ivory-edge: #6e6e6e; --ivory-text: #e8e8e8; --ebony: #1a1a1a; --ebony-edge: #2a2a2a;
+  --v1: #52d8ea; --v2: #ff70b4; --v3: #ffe14d; --trace: #a0d2da;
+  --scope: #181818; --grid: #242424; --axis: #3e3e3e; --glass-line: #464646;
+  --tray: #1a1a1a; --tray-lip: #1a1a1a; --tray-edge: #3a3a3a; --drum: linear-gradient(#1e1e1e, #1e1e1e);
+  --dip-pin: #8a8a8a; --dip-body: #1e1e1e;
+  --stripe-1: #ff70b4; --stripe-2: #ffb32e; --stripe-3: #ffe14d; --stripe-4: #52d8ea; --stripe-5: #5c5c5c; --splat-alpha: 0;
+  --rec: #cc2a1a; --rec-glow: 204, 42, 26;
+  --row-line: #222; --row-num: #9a9a9a; --row-beat: #1f1f1f; --row-first: #2a2a2a; --row-playing: #4a3a1a; --row-vel: #d0d0d0; --row-none: #4a4a4a; --row-picked: #3b4a5e; --row-cursor: #303030;
+  --bright: #ffffff;
+}
+[data-skin="bleton"] .buttons .key { box-shadow: none; }
+[data-skin="bleton"] canvas { box-shadow: 0 0 0 1px var(--line); }
+
+/* Fruit Fun: slate blue grey, orange keys, green lights */
+[data-skin="fruitfun"] {
+  --ground: #1c2226; --top: #283035; --panel: #2e373d; --well: #192024;
+  --line: #414c53; --edge: #5a6870; --raised: #39444b; --hover: #465259;
+  --text: #e0e7eb; --quiet: #a2b2bc; --head: #ffffff; --value: #ffb860; --off: #718089; --map-quiet: #a2b2bc;
+  --accent: #ff8f1f; --lit-edge: #ffb867; --on-accent: #1a0d00; --glow: 255, 143, 31;
+  --strong: #4a3420; --strong-edge: #c9762a; --fill: #d0781f; --bad: #ff7f70;
+  --pick: #34502a; --pick-edge: #7fbf3f; --on-pick: #eaffd6;
+  --radius: 3px;
+  --shine: 220, 240, 255;
+  --cap-metal: #6a7880; --cap-top: linear-gradient(#56636b, #46525a); --cap-side: #12171a;
+  --ivory: #46525a; --ivory-edge: #6a7880; --ivory-text: #e0e7eb; --ebony: #12171a; --ebony-edge: #283035;
+  --v1: #5ee6ff; --v2: #ff6ad5; --v3: #b6ff3c; --trace: #8fd18a;
+  --scope: #0e1316; --grid: #1a262b; --axis: #2f444c; --glass-line: #2f444c;
+  --tray: #12171a; --tray-lip: #2e373d; --tray-edge: #465259; --drum: linear-gradient(#12171a, #3a454c 40%, #3a454c 60%, #12171a);
+  --dip-pin: #8a98a0; --dip-body: #192024;
+  --stripe-1: #ff6ad5; --stripe-2: #ff8f1f; --stripe-3: #b6ff3c; --stripe-4: #5ee6ff; --stripe-5: #465259; --splat-3: #b6ff3c; --splat-alpha: .18;
+  --rec: #cc2a1a; --rec-glow: 204, 42, 26;
+  --row-line: #151c20; --row-num: #8a9aa4; --row-beat: #131a1e; --row-first: #1a262b; --row-playing: #4a3420; --row-vel: #c8d6de; --row-none: #2f444c; --row-picked: #34502a; --row-cursor: #243036;
+  --bright: #ffffff;
+}
+[data-skin="fruitfun"] .lamps li.on::before { background: #7fe03f; box-shadow: 0 0 9px rgba(127, 224, 63, .9); }
+
+/* Quantum: thin blue lines in the dark, like the screens of a film about the future. Corners are
+   marked, not drawn, and what is on glows */
+[data-skin="quantum"] {
+  --ground: #02060d; --top: #030a14; --panel: #040c18; --well: #01040a;
+  --line: #0f3a5a; --edge: #1f78b0; --raised: #061428; --hover: #0a2242;
+  --text: #cfefff; --quiet: #86b8d6; --head: #ffffff; --value: #6fdcff; --off: #3a6a8a; --map-quiet: #86b8d6;
+  --accent: #29b6ff; --lit-edge: #a0e2ff; --on-accent: #00121f; --glow: 41, 182, 255;
+  --strong: #062038; --strong-edge: #29b6ff; --fill: #1e8fd0; --bad: #ff7a96;
+  --pick: #071f38; --pick-edge: #29b6ff; --on-pick: #e6f7ff;
+  --radius: 0; --sheen: none; --inset: none;
+  --face: linear-gradient(var(--accent), var(--accent)) 0 0 / 14px 1px no-repeat, linear-gradient(var(--accent), var(--accent)) 0 0 / 1px 14px no-repeat,
+    linear-gradient(var(--accent), var(--accent)) 100% 100% / 14px 1px no-repeat, linear-gradient(var(--accent), var(--accent)) 100% 100% / 1px 14px no-repeat;
+  --relief: 0 0 18px rgba(41, 182, 255, .07);
+  --shine: 160, 220, 255;
+  --cap-metal: #0f3a5a; --cap-edge: 0 0 0 1px #1f78b0; --cap-top: linear-gradient(#061428, #061428); --cap-side: #1f78b0;
+  --ivory: #061428; --ivory-edge: #1f78b0; --ivory-text: #cfefff; --ebony: #01040a; --ebony-edge: #0f3a5a;
+  --v1: #4ff0ff; --v2: #ff5fd6; --v3: #ffe05a; --trace: #6fdcff;
+  --scope: #000307; --grid: #061c2a; --axis: #0c4a66; --glass-line: #1f78b0;
+  --tray: #01040a; --tray-lip: #0f3a5a; --tray-edge: #0f3a5a; --drum: linear-gradient(#01040a, #061428 40%, #061428 60%, #01040a);
+  --dip-pin: #1f78b0; --dip-body: #01040a;
+  --stripe-1: #0c4a66; --stripe-2: #1f78b0; --stripe-3: #29b6ff; --stripe-4: #a0e2ff; --stripe-5: #0f3a5a; --splat-alpha: 0;
+  --rec: #cc2a1a; --rec-glow: 204, 42, 26;
+  --row-line: #041420; --row-num: #6a9ab8; --row-beat: #031018; --row-first: #061c2a; --row-playing: #0a3050; --row-vel: #a8d8f0; --row-none: #0c4a66; --row-picked: #0a2a48; --row-cursor: #061c2a;
+  --bright: #ffffff;
+}
+[data-skin="quantum"] .top { box-shadow: inset 0 -1px 0 var(--accent), 0 1px 12px rgba(41, 182, 255, .25); border-bottom-color: transparent; }
+[data-skin="quantum"] .key:not(.lit, :active, [aria-pressed="true"]) { background-color: transparent; }
+[data-skin="quantum"] .key:not(.lit, :active, [aria-pressed="true"]):hover { background-color: var(--hover); }
+[data-skin="quantum"] h1 { font-weight: 300; letter-spacing: .02em; }
+
+/* The key in the header, and the sheet it opens ------------------------------------------------ */
+.tool { display: flex; align-items: center; gap: 8px; padding: 0 12px; border: 0; border-top: 3px solid transparent; border-bottom: 3px solid transparent; background: none; color: var(--quiet); font: inherit; cursor: pointer; white-space: nowrap; }
+.tool:hover { color: var(--text); background: var(--hover); }
+.tool[aria-expanded="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.tool svg { width: 24px; height: 18px; flex: none; }
+.fw { display: block; font-size: 11px; line-height: 13px; font-weight: 400; color: var(--quiet); white-space: nowrap; }
+#skins { width: min(1000px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; }
+#skins > div { display: grid; gap: 14px; padding: 20px 24px 24px; }
+#skins h2 { margin-right: auto; }
+#skins .bar { flex-wrap: nowrap; }
+.skin-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+.skin-card { display: grid; gap: 6px; padding: 6px 6px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--well); color: var(--text); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
+.skin-card:hover { border-color: var(--edge); background: var(--hover); }
+.skin-card[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.skin-card:disabled { cursor: default; opacity: .55; }
+.skin-card small { display: block; font-size: 13px; color: var(--quiet); line-height: 1.3; }
+.skin-card b { font-weight: 600; }
+/* A small picture of the page in that skin: header, a key, a lit key, a scope with the three voices */
+.skin-look { position: relative; display: block; height: 84px; overflow: hidden; border-radius: min(var(--radius), 6px); background: var(--ground); color: var(--text); text-shadow: none; }
+.skin-look i { position: absolute; display: block; }
+.skin-look .h { left: 0; right: 0; top: 0; height: 16px; background: var(--top); box-shadow: inset 0 -1px 0 var(--line); }
+.skin-look .h::before { content: ""; position: absolute; left: 6px; top: 5px; width: 22px; height: 6px; background: var(--accent); border-radius: 1px; }
+.skin-look .h::after { content: ""; position: absolute; left: 34px; top: 0; width: 16px; height: 16px; background: var(--stripes); background-size: 16px 16px; transform: skewX(-18deg); }
+.skin-look .p { left: 6px; right: 6px; top: 22px; bottom: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: min(var(--radius), 4px); }
+.skin-look .k { left: 12px; top: 30px; width: 34px; height: 14px; background: var(--raised); border: 1px solid var(--edge); border-radius: min(var(--radius), 4px); }
+.skin-look .l { left: 52px; top: 30px; width: 34px; height: 14px; background: var(--accent); border-radius: min(var(--radius), 4px); }
+.skin-look .t { left: 12px; top: 52px; width: 74px; height: 4px; background: var(--text); border-radius: 2px; }
+.skin-look .q { left: 12px; top: 61px; width: 50px; height: 4px; background: var(--quiet); border-radius: 2px; }
+.skin-look .s { right: 12px; top: 28px; width: 62px; height: 42px; background: var(--scope); box-shadow: inset 0 0 0 1px var(--glass-line); border-radius: 2px; }
+.skin-look .s::before { content: ""; position: absolute; inset: 7px 6px; background:
+  linear-gradient(var(--v1), var(--v1)) 0 0 / 100% 2px no-repeat, linear-gradient(var(--v2), var(--v2)) 0 50% / 100% 2px no-repeat,
+  linear-gradient(var(--v3), var(--v3)) 0 100% / 100% 2px no-repeat; }
+.skin-band { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.skin-band p { max-width: 70ch; }
+@media (pointer: coarse) {
+  .tool { padding: 0 14px; }
+  .skin-card { min-height: 44px; }
+}
+@media (min-width: 721px) and (max-width: 820px) {
+  .tool { padding: 0 6px; }
+}
+@media (max-height: 820px) {  /* a tablet held across: the whole sheet in sight */
+  .skin-look { height: 62px; }
+  .skin-look .k, .skin-look .l { top: 26px; height: 12px; }
+  .skin-look .t { top: 43px; }
+  .skin-look .q { top: 49px; }
+  .skin-look .s { top: 25px; height: 30px; }
+}
+@media (max-width: 1279px) {
+  .tool .word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (max-width: 720px) {
+  .tool { padding: 0 8px; }
+  .skin-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

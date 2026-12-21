@@ -200,6 +200,12 @@ If a profile cannot be saved, because the storage is full or damaged, the MIDI p
 
 Many keyboards have no aftertouch. Watch Incoming while you lean on a key: if no pressure shows up there, yours sends none, or it has to be switched on in the keyboard.
 
+## Skins
+
+Skin, at the top right of the page, opens a sheet with a small picture of each look: Default, which is the look the page always had, Light, Dark, Amber CRT, Synthwave, High contrast, C64 blue, Dune, Engage, Tendo, Bleton, Fruit Fun and Quantum. Click one and the page takes it at once. Each browser keeps its own pick. A skin changes colours and a few shapes, never where things are, and every one keeps the three voices apart. High contrast has text at 7 to 1 or more and a thick yellow ring around what has the focus.
+
+The main board can give the band one skin, see its README. While it does, the page of an instrument shows that one and the sheet says so. It is the setting `skin` of the board, in `settings.skin` of `/api/state`.
+
 ## When something does not work
 
 - No network to join: look at the console. No text at all means the cable is in the wrong port, or it only charges.
@@ -219,9 +225,9 @@ Many keyboards have no aftertouch. Watch Incoming while you lean on a key: if no
 
 ## Working on the page
 
-`web/` holds four files: `index.html`, `app.css`, `app.js` and `help.js`. The build packs them into the firmware, 71 KB in all.
+`web/` holds six files: `index.html`, `app.css`, `skins.css`, `app.js`, `skin.js` and `help.js`. The build packs them into the firmware, 88 KB in all.
 
-The page of the main board takes parts of them: `app.css`, what stands in `app.js` between `// shared: on` and `// shared: off`, and what stands in `index.html` between `<!-- shared: NAME -->` and `<!-- /shared -->`. `tools/web_parts.py` cuts them out. Keep what only this board has outside of these marks, and run the page tests of both after a change inside.
+The page of the main board takes parts of them: `app.css`, what stands in `app.js` between `// shared: on` and `// shared: off`, and what stands in `index.html` between `<!-- shared: NAME -->` and `<!-- /shared -->`. `tools/web_parts.py` cuts them out. `skins.css` and `skin.js` go in whole. Keep what only this board has outside of these marks, and run the page tests of both after a change inside.
 
 ```
 python tools/mock_server.py
@@ -235,6 +241,12 @@ python tools/mock_server.py
 - The field table in `common/` builds the sound editor. A new setting there shows up by itself, with its map icon.
 - `data-map="target"` on an element is all it takes to give it a map icon, see `addMark` in `app.js`. The page test fails if a target of the board has none. Six have none on purpose, because they have no control on the page: the wheel, the bend, the pedal, the keyboard volume, brightness and resonance.
 - `help.js` holds all help texts and a line for each built-in sound, and nothing else. Its head says how to write them. A setting or a sound without one fails `tests/help_test.cpp`. To put help anywhere, add `<button class="info" data-help="name"></button>` and a text with that name.
+- Colours are variables, in the block `:root, [data-skin]` at the top of `app.css`. No colour is written anywhere else in `app.css`, `web_main/main.css` or `web_main/loops.css`: take a variable, or add one there and give it a value in every skin. `tools/check_skins.py` stops the build on a colour written anywhere else.
+- `skins.css` sets those variables for each skin, and a few shapes. A skin never moves or hides a control. `skin.js` has the list of skins with their numbers, which never change because boards store them, and the Skin sheet. The pick is kept in the browser under `qsid-skin`.
+- `tools/check_skins.py` runs with every build and stops it when a text in any skin has less than 4.5 to 1 against its ground (7 to 1 in High contrast), a mark less than 3 to 1, or two voices are less than 30 apart in CIELAB. Alone it lists the lowest text pair and mark of each skin, `--all` every pair. A new pair of colours goes into its lists, one that only a skin has into a comment `pairs:` in its block.
+- The header is full on a tablet. From 721 to 1100 px the menu goes without its icons and the gaps get smaller, so that the Skin key fits. A new key in the header needs its own room: go through the widths from 721 to 1300 on both pages, fine and coarse pointer, and look that nothing ends past the right edge.
+- Canvases (scopes, the filter curve, the loops) read their colours when they draw, and draw again on the event `skin` that `skin.js` sends on `window`.
+- `--skin 4` makes the mock a SID whose main board has given the band a skin, Amber CRT here.
 - Everything must come from the board. The page has to work on the hotspot, without internet.
 - The pixel icons are drawn on a grid of 12 by 9.
 - The paint in the corner is one drawing of 800 by 800 with its centre at the top right. The header hides the top 60, and on the Player screen the panel covers everything below 190, so what matters sits between the two.
@@ -286,6 +298,7 @@ What this means for a Windows PC with the internet on another adapter:
 - Flash writes normally stop all code that runs from flash, and that would hold up notes during an upload. `CONFIG_SPIRAM_XIP_FROM_PSRAM` copies the code into PSRAM at boot so it keeps running, and `CONFIG_UART_ISR_IN_IRAM` does the same for the serial interrupt. By the ESP-IDF documentation this is enough. It has not been measured: play during an upload and read "Slowest key" under Settings.
 - The live view and the keys on the page pause during an upload, because one task serves all requests. The USB keyboard has its own tasks and does not wait for them.
 - ESP-IDF 5.4 marks its USB hub support as experimental, so it is off.
+- A CSS variable whose value uses `var()` is worked out on the element that declares it, and its children inherit the result. Declared only on `:root`, `--glass: var(--panel)` stays the default panel even under `html[data-skin="light"]`, which sets its own `--panel`. So the default block is declared on `:root, [data-skin]`, and every derived variable is worked out again where a skin is set.
 - A stalled MIDI endpoint needs more than a clear: after CLEAR_FEATURE the interface is released and claimed again, or the two ends disagree on the next packet.
 - The web server calls a WebSocket handler once right after the handshake, and that is where the Origin check sits that keeps other web sites out. ESP-IDF is pinned to 5.4.0: a newer one skips that call, so the check would have to move before an upgrade. The close callback has to close the socket itself.
 - A handler that returns ESP_OK without reading the whole body makes the web server read the rest (`httpd_req_delete` in ESP-IDF 5.4.0), with only the 5 s wait of each read, so as slowly as the sender likes while everybody else waits. Returning ESP_FAIL skips that and closes the connection, and the answer then says `Connection: close`. A GET with a body, a request that is turned away and a body above 3 MB go that way. What a refused upload still sends is read, so that the browser shows why, and that reading has a deadline like the rest.
@@ -392,10 +405,12 @@ How the lengths are worked out:
 | `main/status_light.cpp`, `main/light_mix.h` | the light on the board: its task, and which colour it has when |
 | `main/text.cpp`, `main/timing.h`, `main/order.h`, `main/kept_room.h` | small parts without ESP-IDF, so a PC can test them |
 | `web/help.js` | all help texts of the page |
+| `web/skins.css`, `web/skin.js` | the skins and the Skin sheet, for both pages |
 | `main_board/`, `web_main/` | the firmware and the page of the main board, see [its README](main_board/README.md) |
 | `tools/web_parts.py` | puts the files of either page together |
 | `tests/` | PC tests |
 | `tools/build_web.py` | packs `web/` during the build |
+| `tools/check_skins.py` | contrast of every skin, run by the build |
 | `tools/build_id.py` | the commit of the build, for the header of the page. The synth and the MIDI bridge use it too |
 | `tools/check_config.py` | stops a build or an upload with an `sdkconfig` that is too old |
 | `tools/mock_server.py`, `tools/mock_midi.py` | a made-up board and keyboard |

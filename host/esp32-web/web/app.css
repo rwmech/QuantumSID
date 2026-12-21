@@ -6,7 +6,9 @@
  *
  * Every colour is a variable in the block below, also those of main.css and loops.css. Each SID
  * voice has one colour everywhere, and app.js takes the colour of a drawing from --c on its canvas.
- * The skins in skins.css set these variables again, nothing else of the layout.
+ * The skins in skins.css set these variables again, nothing else of the layout. The block is
+ * also for every element with data-skin, so that what is made of other variables, like --cap,
+ * is made again of the skin's own on the previews in the sheet of skins.
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -14,7 +16,7 @@
 
 /* The page is milled charcoal with pads that light up orange. The pictures of sound are
    oscilloscope screens set into it: black glass, cyan grid, one colour for each voice. */
-:root {
+:root, [data-skin] {
   --scheme: dark;
   --ground: #0d0b0a; --top: #1b1816; --panel: #1e1b18; --well: #0a0908;
   --line: #38322d; --edge: #564d45; --raised: #2d2824; --hover: #3c3630;
@@ -45,7 +47,7 @@
     var(--stripe-3) 16px 21px, transparent 21px 24px, var(--stripe-4) 24px 29px, transparent 29px 32px, var(--stripe-5) 32px 37px);
   --splat-1: var(--stripe-1); --splat-2: var(--stripe-2); --splat-3: #a0841a; --splat-4: var(--stripe-4); --splat-alpha: .3;
   --cap-top: linear-gradient(#5a5047, #473f38); --cap-side: #15120f;
-  --dip-pin: #85796d; --dip-body: #14110f; --bright: #fff; --label-back: rgba(0, 0, 0, .78); --drop-back: rgba(0, 0, 0, .92);
+  --dip-pin: #85796d; --dip-body: #14110f; --dip-text: var(--quiet); --bright: #fff; --label-back: rgba(0, 0, 0, .78); --drop-back: rgba(0, 0, 0, .92);
 
   /* The Looper of the main board: recording, and the rows of steps, which sit on the scope */
   --rec: #e8412f; --rec-glow: 232, 65, 47; --on-rec: var(--bright); --rec-text: #ff9a8c; --rec-edge: #8c332a;
@@ -249,7 +251,7 @@ tbody tr.over { box-shadow: 0 -3px 0 var(--accent); }
 .dip rect { fill: var(--dip-body); stroke: var(--edge); }
 .dip .notch { fill: var(--ground); stroke: var(--edge); stroke-width: 1; stroke-dasharray: none; }
 .dip circle { fill: var(--edge); }
-.dip text { fill: var(--quiet); font-size: 22px; font-weight: 600; letter-spacing: 3px; text-anchor: middle; }
+.dip text { fill: var(--dip-text); font-size: 22px; font-weight: 600; letter-spacing: 3px; text-anchor: middle; }
 #sort { flex: 1; }
 .pair.after { flex-wrap: wrap; }
 .pair.after .named { flex-basis: 100%; justify-content: space-between; }
@@ -722,6 +724,14 @@ dialog .bar { justify-content: flex-end; margin-top: 8px; }
 @media (max-width: 1120px) {
   .lamps li.on .word { display: none; }
 }
+/* The keys at the right of the header (Skin) need room on a tablet: the menu goes without its icons,
+ * the gaps get smaller, and on a tablet held upright the sides too */
+@media (min-width: 721px) and (max-width: 1100px) {
+  nav svg { display: none; }
+}
+@media (min-width: 981px) and (max-width: 1200px) {
+  .top { gap: 20px; }
+}
 @media (max-width: 980px) {
   th:nth-child(8), td:nth-child(8) { display: none; }
   th:nth-child(3) { width: 22%; }
@@ -736,6 +746,11 @@ dialog .bar { justify-content: flex-end; margin-top: 8px; }
   #counter i { width: 16px; }
   .songs label { display: none; }
   .volume { width: 120px; }
+}
+@media (min-width: 721px) and (max-width: 820px) {
+  .top { gap: 10px; padding: 0 16px; }
+  nav a { padding: 0 6px; }
+  .lamps { gap: 10px; font-size: 14px; }
 }
 @media (min-width: 721px) and (max-width: 1080px) {
   .buttons .key { width: 42px; }

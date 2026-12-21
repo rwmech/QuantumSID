@@ -65,6 +65,8 @@ Needs [PlatformIO](https://platformio.org). The first build downloads ESP-IDF 5.
     pio run -t upload --upload-port PORT        over the port marked COM
     pio device monitor --port PORT
 
+Skin, at the foot of the page, opens to the same skins as on the SID, by their names. Each browser keeps its own pick. A skin of the band from `skin` in `/api/state` goes first, once the firmware has that setting. The colours of the page are the same as in `host/esp32-web/web/skins.css`, and `check_skins.py` stops the build of the SID when they are not.
+
 Every build starts with `host/esp32-web/tools/build_id.py`, which writes the commit into `main/generated/build_id.h`. The page shows it beside the version in its header, such as `0.1.0 1229761`, with `-dirty` for a build with changes that are not committed. Its head says more.
 
 Every build ends with `tools/check_image.py`, which fails it if a path of your computer is in the image. Such a path has your user name in it. The `.elf` file beside the image still has some, so do not publish that one.

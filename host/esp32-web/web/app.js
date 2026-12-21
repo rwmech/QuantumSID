@@ -568,6 +568,7 @@ function buildSettings() {
 
 function showSettings() {
   const s = state.settings;
+  SKIN.band(s.skin);  // what the band shows on every instrument, see skin.js
   for (const key of Object.keys(settingFaders)) for (const f of settingFaders[key]) f.show(s[key]);
   showPadChip();
   for (const set of $$('fieldset[data-setting]')) {
@@ -2233,6 +2234,7 @@ function buildKeys() {
   $('keys-fold').addEventListener('click', () => fold(!piano.hidden));
   if (matchMedia('(max-width: 720px)').matches) fold(true);  // a phone has no room for them
   addEventListener('resize', () => { releaseAll(); buildPiano(); drawEditor(); registersAt++; });
+  addEventListener('skin', () => { drawEditor(); registersAt++; });  // the drawings take the colours of the new skin
 }
 
 // MIDI ------------------------------------------------------------------

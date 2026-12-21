@@ -48,6 +48,7 @@ const Def kDefs[kSettingCount] = {
     {"light", 0, 100, light::kStartPercent, true, 0},
     {"band", 0, 1, 0, true, 0},
     {"silent", 0, 1, 0, false, 0},
+    {"skin", 0, 63, 0, true, 0},
 };
 
 std::atomic<int16_t> g_value[kSettingCount];

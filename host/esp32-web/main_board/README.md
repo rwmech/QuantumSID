@@ -72,6 +72,7 @@ The board has one radio. While it looks for other networks it is away from the c
 - A knob belongs to its unit, not to the place. Remove the unit, and another one at that place gets none of its knobs. They stay in the list as not in the band, and work again when it comes back at any place.
 - Remove the knob of a pad while you hold the pad, and what it held goes back as if you had let go.
 - Settings: Wi-Fi, light, update, and the radio in numbers: delay, lost messages and drops for each unit.
+- Skin, at the top right, picks the look of this page, kept by the browser, as on the SID. "Use this skin on every instrument" in the same sheet makes it the skin of the band, and "Let each instrument keep its own" ends that. It is the setting `skin` of this board, 0 for none. The radio does not carry it yet: docs/band-protocol.md says under Skin what the message has to be.
 
 ### The looper
 

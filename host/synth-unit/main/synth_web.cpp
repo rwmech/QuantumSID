@@ -64,11 +64,28 @@ const char kPage[] = R"(<!DOCTYPE html>
 <title>Synth</title>
 <style>
 :root{--top:#1b1917;--text:#e8e2d8;--quiet:#a89f92;--accent:#ff9a3c;--accent-ink:#ff9a3c;--on-accent:#1b1917}
+[data-skin=light]{--top:#fbfaf8;--text:#221c17;--quiet:#5d5349;--accent:#e06200;--accent-ink:#a84600;--on-accent:#1d0c00}
+[data-skin=dark]{--top:#121214;--text:#dcdce2;--quiet:#9a9aa6;--accent:#4f8fff;--accent-ink:#4f8fff;--on-accent:#000b1f}
+[data-skin=amber]{--top:#130b01;--text:#ffb84a;--quiet:#d08f2a;--accent:#ffb000;--accent-ink:#ffb000;--on-accent:#1a0f00}
+[data-skin=synthwave]{--top:#190a38;--text:#f3e8ff;--quiet:#b8a2e6;--accent:#ff2fa8;--accent-ink:#ff2fa8;--on-accent:#1a0010}
+[data-skin=contrast]{--top:#000;--text:#ffffff;--quiet:#e6e6e6;--accent:#ffe24a;--accent-ink:#ffe24a;--on-accent:#000}
+[data-skin=c64]{--top:#3a2d94;--text:#dcd6ff;--quiet:#bcb5f7;--accent:#eef172;--accent-ink:#eef172;--on-accent:#221860}
+[data-skin=dune]{--top:#dcc59a;--text:#2c2012;--quiet:#634c2e;--accent:#9c4a0e;--accent-ink:#8a3510;--on-accent:#fff8ec}
+[data-skin=engage]{--top:#000;--text:#f6d6a8;--quiet:#b4acd8;--accent:#f7a35c;--accent-ink:#f7a35c;--on-accent:#000}
+[data-skin=tendo]{--top:#c9c9c4;--text:#1d1d20;--quiet:#54545a;--accent:#d6202e;--accent-ink:#a8102a;--on-accent:#ffffff}
+[data-skin=bleton]{--top:#1d1d1d;--text:#e8e8e8;--quiet:#b0b0b0;--accent:#ffb32e;--accent-ink:#ffb32e;--on-accent:#1a1200}
+[data-skin=fruitfun]{--top:#283035;--text:#e0e7eb;--quiet:#a2b2bc;--accent:#ff8f1f;--accent-ink:#ff8f1f;--on-accent:#1a0d00}
+[data-skin=quantum]{--top:#030a14;--text:#cfefff;--quiet:#86b8d6;--accent:#29b6ff;--accent-ink:#29b6ff;--on-accent:#00121f}
 body{background:var(--top);color:var(--text);font:16px/1.5 system-ui,sans-serif;max-width:40em;margin:2em auto;padding:0 1em}
 h1{color:var(--accent-ink);font-size:1.4em}h1 small{display:block;font-size:.5em;font-weight:400;color:var(--quiet)}td{padding:.2em 1em .2em 0;vertical-align:top}td:first-child{color:var(--quiet)}
 button,input{font:inherit}button{background:var(--accent);color:var(--on-accent);border:0;padding:.4em 1em;border-radius:4px}
 #said{min-height:1.5em}
-</style></head><body>
+#skins button{background:none;color:var(--text);border:1px solid var(--quiet);margin:0 .4em .4em 0;min-height:44px}
+#skins button[aria-pressed=true]{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+summary{cursor:pointer;min-height:44px;color:var(--quiet)}
+</style>
+<script>try{document.documentElement.dataset.skin=localStorage.getItem('qsid-skin')||'default'}catch(e){}</script>
+</head><body>
 <h1>Synth<small id="tag"></small></h1>
 <table>
 <tr><td>Sound</td><td id="sound">...</td></tr>
@@ -81,6 +98,7 @@ button,input{font:inherit}button{background:var(--accent);color:var(--on-accent)
 <p>A .bin file built for this synth and its chip. The synth restarts with it, and goes back to the one it has now if the new one does not come up.</p>
 <p><input type="file" id="file" accept=".bin"> <button id="go">Install</button></p>
 <p id="said"></p>
+<details><summary>Skin</summary><p id="skins" role="group" aria-label="Skins"></p><p>This browser keeps its pick. A band can choose one for every instrument on its main board.</p></details>
 <script>
 const $=id=>document.getElementById(id);
 const say=t=>{$('said').textContent=t};
@@ -91,6 +109,7 @@ async function look(){
   $('sound').textContent=s.sound||'none';
   $('voices').textContent=s.voices+' of at most '+s.most+(s.short?', memory is short':'');
   $('volume').textContent=s.muted?'muted':s.volume+' %';
+  if((s.skin||0)!==band){band=s.skin||0;skin()}
   const b=s.band||{};
   $('band').textContent=(kinds[b.state]||b.state||'')+(b.network&&b.state!=='off'?', '+(b.name||b.network):'');
   const fw=s.version+(s.build?' '+s.build:'');
@@ -107,6 +126,13 @@ $('go').onclick=async()=>{
   say(r.ok?'Installed. The synth restarts now.':(j.error||'That did not work'));
  }catch(e){say('The synth did not answer')}
 };
+const SKINS=[['default','Default'],['light','Light'],['dark','Dark'],['amber','Amber CRT'],['synthwave','Synthwave'],['contrast','High contrast'],['c64','C64 blue'],['dune','Dune'],['engage','Engage'],['tendo','Tendo'],['bleton','Bleton'],['fruitfun','Fruit Fun'],['quantum','Quantum']];
+let own='default',band=0;try{own=localStorage.getItem('qsid-skin')||'default'}catch(e){}
+function skin(){const id=band&&SKINS[band-1]?SKINS[band-1][0]:own;document.documentElement.dataset.skin=id;
+ for(const b of $('skins').children){b.setAttribute('aria-pressed',b.dataset.id===id);b.disabled=!!(band&&SKINS[band-1])}}
+for(const [id,name] of SKINS){const b=document.createElement('button');b.dataset.id=id;b.textContent=name;
+ b.onclick=()=>{own=id;try{localStorage.setItem('qsid-skin',id)}catch(e){}skin()};$('skins').append(b)}
+skin();
 look();setInterval(look,2000);
 </script></body></html>
 )";

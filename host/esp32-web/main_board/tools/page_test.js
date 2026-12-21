@@ -468,6 +468,12 @@
       await test('and the lamp says so', null, () => $('lamp-units').textContent === 'No instruments' && $('plays').textContent === 'Nobody is in the band yet');
     }
     await everywhere();
+    await test('the Skin sheet has the key for every instrument', () => $('skin-key').click(), () => $('skins')?.open && shown($('skins-band-use')) && $('skins-band-free').disabled);
+    await test('which sets the skin of the band', async () => { document.querySelector('#skins [data-pick="quantum"]').click(); await wait(50); $('skins-band-use').click(); },
+      () => state.settings.skin === 13 && /Quantum/.test($('skins-band-now').textContent) && $('skins-band-use').disabled);
+    await test('and this page shows its own pick', null, () => document.documentElement.dataset.skin === 'quantum' && !$$('#skins .skin-card')[0].disabled);
+    await test('each instrument can keep its own again', () => $('skins-band-free').click(), () => state.settings.skin === 0 && /own page/.test($('skins-band-now').textContent));
+    await test('the sheet closes', () => $('skins-close').click(), () => !$('skins').open);
     await test('the header names the firmware and its build', null, () => $('fw-tag').textContent === state.system.version + ' ' + state.system.build
       && /-dirty$/.test($('fw-tag').textContent) && $('version').textContent === $('fw-tag').textContent);
     if (!plugged()) {

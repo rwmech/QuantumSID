@@ -845,6 +845,7 @@ function colour(name) {
   if (!ink.has(name)) ink.set(name, getComputedStyle(document.documentElement).getPropertyValue(name).trim());
   return ink.get(name);
 }
+addEventListener('skin', () => { ink.clear(); showAllLoops(); });  // see skin.js
 const silent = (track) => ['stopped', 'waiting', 'taken', 'empty'].includes(loopAt(track)?.state) || loopAt(track)?.mute;
 
 let keysShown = null;  // where the keys are on the big picture, for a click on a note

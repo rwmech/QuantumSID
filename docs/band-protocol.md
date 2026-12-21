@@ -208,10 +208,35 @@ Several devices that play one unit are one player for it. The main board puts th
 | 1 | volume |
 | 2 | mute, 1 is silent |
 | 3 to 5 | voices 1 to 3 of a SID tune, 1 is heard |
-| 6 to 15 | reserved |
+| 6 | skin of the web pages, see Skin |
+| 7 to 15 | reserved |
 | 16 and up | the unit's own |
 
 A unit lists only those it has. Those of the SID unit are in host/esp32-web/main/offers.cpp: 16 to 32 for the whole board, and from 4096 on the sound editor, 256 numbers for each of the three sounds.
+
+
+## Skin
+
+Planned 2026-12-21, not built: nothing sends or reads it yet. The page side is built: the main board keeps the band's skin in its setting `skin` and shows it in its state, and the page of the SID shows the skin in `settings.skin` of its own state.
+
+- The band's skin is the look of the web page of every instrument, picked on the page of the main board with "Use this skin on every instrument". 0 is none: then each instrument's page shows what its browser picked.
+- It travels as a SETTING (0x22) of the common list, number 6, from the main board to each unit: 2 bytes number 6, 2 bytes value, the skin's number from the table below. No new type of message.
+- The main board sends it after WELCOME, and to every unit in the band whenever it changes. A lost one is sent again like any SETTING: the unit answers with CHANGED, and the main board sends it again until that comes.
+- The unit keeps it in its setting `skin` (0 to 63, stored, 0 from the factory) and shows it in `settings.skin` of `/api/state`. While it is not 0, the unit's page shows that skin and not what the browser picked. Removed from the band, the unit sets it back to 0.
+- A unit that does not know a skin number shows its default. Number 6 is not offered in the unit's SETTINGS list, so no knob is mapped to it.
+- The synth and the MIDI bridge are to get the same setting and show it as `skin` in their `/api/state`. Their pages already read it from there and take 0 while it is missing.
+
+| Number | Skin | Number | Skin |
+|---|---|---|---|
+| 0 | none, the browser's pick | 7 | C64 blue |
+| 1 | Default | 8 | Dune |
+| 2 | Light | 9 | Engage |
+| 3 | Dark | 10 | Tendo |
+| 4 | Amber CRT | 11 | Bleton |
+| 5 | Synthwave | 12 | Fruit Fun |
+| 6 | High contrast | 13 | Quantum |
+
+The numbers never change, because boards store them. A new skin takes the next one. The list is in host/esp32-web/web/skin.js.
 
 ## Time
 

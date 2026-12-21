@@ -70,6 +70,7 @@ parser.add_argument("--empty", action="store_true")
 parser.add_argument("--first-start", action="store_true")
 parser.add_argument("--wifi-away", action="store_true")
 parser.add_argument("--no-live", action="store_true")
+parser.add_argument("--skin", type=int, default=0, help="the skin that the band shows on this instrument, by its number in web/skin.js")
 parser.add_argument("--setup", choices=["single", "split", "channels"], default="single")
 parser.add_argument("--sound", default="", help="name of the sound that part 1 starts with")
 parser.add_argument("--sounds", type=int, default=0, help="make up factory sounds until there are this many")
@@ -231,7 +232,7 @@ KEYBOARDS = [None, ("Mini Keys 25", 0x1234, 0x0001), ("Mini Keys 49", 0x1234, 0x
 FAR_KEYBOARD = ("Stage 61", 0x5678, 0x0061)  # at the main board of the band
 RANGES = dict(volume=(0, 255), chip=(0, 2), curve=(0, 19), digiboost=(0, 1), mute=(0, 7), songlength=(5, 3600),
               autonext=(0, 1), shuffle=(0, 1), repeat=(0, 2), midichannel=(0, 16), transpose=(-36, 36), light=(0, 100), band=(0, 1),
-              silent=(0, 1))
+              silent=(0, 1), skin=(0, 63))
 SETUP_ERROR = "That setup does not work"
 
 
@@ -256,7 +257,7 @@ class Board:
         self.next_preset = 1001
         self.presets_serial = 1
         self.settings = dict(volume=180, chip=0, curve=0, digiboost=0, mute=0, songlength=180,
-                             autonext=1, shuffle=0, repeat=1, midichannel=0, transpose=0, light=25, band=0, silent=0)
+                             autonext=1, shuffle=0, repeat=1, midichannel=0, transpose=0, light=25, band=0, silent=0, skin=args.skin)
         self.setup = dict(mode=args.setup, voices=3, split=[48, 72], channels=[1, 2, 3],
                           transpose=[0, 0, 0], on=[1, 1, 1])
         start = {"single": [9, 0, 0], "split": [16, 0, 21], "channels": [2, 9, 21]}[args.setup]

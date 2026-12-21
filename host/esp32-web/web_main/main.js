@@ -105,6 +105,7 @@ function showState() {
   showSetup();
   showStats();
   lightFader.show(state.settings.light);
+  SKIN.band(state.settings.skin);
   showFirmware(state.system);
 }
 
@@ -734,6 +735,7 @@ function buildLight() {
     last = v;
     due = due || setTimeout(() => { due = 0; act('/api/settings', { light: last }); }, 60);
   } });
+  SKIN.mainBoard((number) => act('/api/settings', { skin: number }));  // Use this skin on every instrument
 }
 
 let figures = null;  // the last answer of /api/stats, asked for only while Settings is open
