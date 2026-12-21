@@ -59,7 +59,7 @@ Being built, not finished:
 Not started: a framework for other instruments, drums and samples, a looper on each instrument, line out with a PCM5102A.
 
 Not tested on hardware:
-- filter sweeps by ear, crash handling, the load of Reed Organ, the demo timed over a full minute
+- crash handling, the load of Reed Organ, the demo timed over a full minute
 - mapping with a real knob, the Filter and Knobs tabs with one, the slowest key during the length work
 - joining a Wi-Fi network from the page, and the Wi-Fi setup that opens by itself on real phones
 - after the main board restarts, the bench PC does not join its hotspot again by itself (seen twice on 2026-12-20), so checks over Wi-Fi wait until somebody reconnects it
@@ -69,7 +69,7 @@ Not tested on hardware:
 The v0.1 board in `hardware/` is a draft of the sound module: generated and checked, not routed or fabricated. The full device gets carved out only after these four have been heard on the hardware:
 
 - Bring-up, a clean I2S test tone from the Zero through the amp: heard 2026-12-19.
-- SID engine making sound (single emulated SID, 6581 and 8580 modes, filter sweeps audible and right): the demo was heard, the sweeps are still to be judged by ear.
+- SID engine making sound (single emulated SID, 6581 and 8580 modes, filter sweeps audible and right): heard and tested by the owner, filter sweeps included (2026-12-21).
 - 6502 PSID player, a .sid tune sent by the host plays start to finish: tunes play, nobody noted a whole one yet.
 - Host control, a command over UART starts and stops a tune: works.
 
@@ -277,6 +277,7 @@ Gates:
 - Before any flash, identify the board by its USB ID, and the ESP32 also by its chip and flash size. The bench PC has other ESP32 boards on it. Never open a port that has not been identified, and do not list those other devices in the repo.
 - Each finished step goes onto the bench boards as soon as it is reviewed (owner, 2026-12-20). Before a flash, look whether a board is being played. Afterwards say what is new and what to try.
 - Builds and PC-side tests run without asking.
+- Small checks on the boards go into a test script that the owner runs in his browser (owner, 2026-12-21). It asks him what it cannot measure, records the answers and the measured values, and the main session reads the results afterwards. He answers questions there.
 - The bench PC has 16 cores, 32 logical processors and 128 GB of RAM (owner, 2026-12-21). Run the image builds, the suites and the planted bugs in parallel, each in a folder of its own, since a plant changes the source it runs on. One full plant run took 9 hours one at a time.
 - Never run the PC at 100% (owner, 2026-12-21: "youre fine to use what I have but you have to save some for me"). All sessions and lanes together use at most 75%, 24 logical processors. The main session splits that among the lanes that run, 4 each with six running: at most 4 test, plant or fuzzer processes at once, and one image build at a time with `pio run --jobs 4`. Where data is needed that a command here cannot get, write a script for the owner to run.
 - Page tests run in Brave, never Edge (owner, 2026-12-20): headless, with its own profile in `.claude/scratch/`, against a mock server on the same PC. Close only the browser you started, by its own process, and leave the owner's own windows alone.
