@@ -465,6 +465,7 @@ BUGS += [
     ("band_frame_refuses", "common/band_protocol.cpp", " || len > kMaxFrame) return Bad::Length",
      ") return Bad::Length"),
     ("band_messages", "common/band_protocol.cpp", "if (len < kHelloSize) return false;", ""),
+    ("band_messages", "common/band_protocol.cpp", "if (len < 1 || p[0] > PORT_SEND) return false;", "if (len < 1) return false;"),
     ("band_flags", "common/band_protocol.cpp", "len > kHelloSize ? p[kHelloSize] : 0", "p[kHelloSize]"),
     ("band_flags", "common/band_protocol.cpp", "len > kWelcomeSize ? p[kWelcomeSize] : 0", "p[kWelcomeSize]"),
     ("band_values_refused", "common/band_protocol.cpp", "any != 0 && ", ""),

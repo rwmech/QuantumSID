@@ -29,7 +29,9 @@ public:
     virtual void about(band::Hello &h) = 0;
 
     // midi(), rest() and gone() come from BandUnit::Host, as do rows(), row(), values(), set() and
-    // played(). An instrument with nothing to set says 0 rows and leaves the other three empty
+    // played(). An instrument with nothing to set says 0 rows and leaves the other three empty.
+    // For one with CAN_PORT also port(), next() and plugged(): what is played on its own USB port,
+    // for the main board when it asks for that. Call band_radio::wake() when something waits
 
     virtual void begins(bool) {}  // the band has this instrument now, or not any more
     virtual void release() = 0;   // it is out of the band: let go of every key it has from there

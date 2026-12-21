@@ -246,6 +246,12 @@ TEST(band_messages_there_and_back) {
     CHECK_EQ(beat2.beats_in_bar, in_bar);
 
     CHECK_EQ(there_and_back(Bye{2}).reason, 2);
+    const uint8_t use = static_cast<uint8_t>(random.below(3));
+    CHECK_EQ(there_and_back(Port{use}).use, use);
+    CHECK_EQ(there_and_back(Port{PORT_SEND}).use, PORT_SEND);
+    Port port = {};
+    const uint8_t unknown = 3;
+    CHECK(!decode(&unknown, 1, port));
 
     const Ping ping = there_and_back(Ping{true, c, clock, b, clock + 5, 60000, 21});
     CHECK(ping.answer);
@@ -386,6 +392,10 @@ TEST(band_fixed_numbers) {
   CHECK_EQ(MSG_CALL, 6);
   CHECK_EQ(MSG_INVITE, 7);
   CHECK_EQ(BYE_ELSEWHERE, 3);
+  CHECK_EQ(MSG_PORT, 0x12);
+  CHECK_EQ(CAN_PORT, 64);
+  CHECK_EQ(PORT_COPY, 1);
+  CHECK_EQ(PORT_SEND, 2);
   CHECK(is_main_hotspot("QuantumBand-12AF"));
   CHECK(!is_main_hotspot("QuantumBand-12af"));
   CHECK(!is_main_hotspot("QuantumBand-12A"));

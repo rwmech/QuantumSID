@@ -194,17 +194,26 @@ void on_event(void *, esp_event_base_t base, int32_t id, void *data)
     }
 }
 
+// 14 is only for 802.11b in Japan, and the driver may refuse it. A main board there is looked for
+// on all channels
+bool usable(int channel) { return channel >= 1 && channel <= 13; }
+
+// Where the main board of the band was last, so that it is heard when it comes back
+uint8_t hotspot_channel() { return g_listen ? g_listen : g_band.ssid[0] && usable(g_band.channel) ? g_band.channel : 6; }
+
+uint8_t g_ap_channel = 0;  // as the driver has it
+
 esp_err_t set_up_hotspot()
 {
     wifi_config_t c = {};
     strlcpy(reinterpret_cast<char *>(c.ap.ssid), g_ap_ssid.c_str(), sizeof c.ap.ssid);
     c.ap.ssid_len = g_ap_ssid.size();
-    // Where the main board of the band was last, so that it is heard when it comes back
-    c.ap.channel = g_listen ? g_listen : g_band.ssid[0] && g_band.channel ? g_band.channel : 6;
+    c.ap.channel = hotspot_channel();
     c.ap.max_connection = kMostDevices;
     c.ap.authmode = WIFI_AUTH_OPEN;  // setting up needs no password, see README.md
     c.ap.csa_count = 3;  // beacons that say so before it goes to another channel. What ESP-IDF calls its default
     const esp_err_t err = esp_wifi_set_config(WIFI_IF_AP, &c);
+    g_ap_channel = err == ESP_OK ? c.ap.channel : 0;
     if (err == ESP_OK && esp_wifi_get_config(WIFI_IF_AP, &c) == ESP_OK) {
         g_hotspot_room = c.ap.max_connection;  // may be less than asked for
     }
@@ -218,8 +227,11 @@ void hotspot(bool on)
     }
     g_hotspot = on;
     if (!on) {
-        // What it starts with when it comes again, as that can only be written while it is on
-        set_up_hotspot();
+        // What it starts with when it comes again, as that can only be written while it is on.
+        // Not without need: the driver starts the hotspot anew for it, which takes memory
+        if (g_ap_channel != hotspot_channel()) {
+            set_up_hotspot();
+        }
         esp_wifi_set_mode(WIFI_MODE_STA);
         ESP_LOGI(TAG, "hotspot off");
         return;
@@ -426,7 +438,7 @@ void join_band()
     strlcpy(reinterpret_cast<char *>(c.sta.ssid), g_band.ssid, sizeof c.sta.ssid);
     memcpy(c.sta.bssid, g_band.address, sizeof c.sta.bssid);
     c.sta.bssid_set = true;
-    c.sta.channel = g_band.channel;  // it looks there first
+    c.sta.channel = usable(g_band.channel) ? g_band.channel : 0;  // it looks there first
     c.sta.scan_method = WIFI_FAST_SCAN;
     c.sta.threshold.authmode = WIFI_AUTH_OPEN;
     esp_wifi_set_inactive_time(WIFI_IF_STA, kBandQuiet);  // so that a main board that moves is found soon
@@ -494,9 +506,12 @@ void band_tick()
     hotspot(out.hotspot);
     if (out.connect) {
         join_band();
-    } else if (dropped && !g_hotspot && !scanning && g_band.channel) {
+    } else if (dropped && !g_hotspot && !scanning && usable(g_band.channel)) {
         // A try that found nothing may leave the radio on the last channel it looked at
-        esp_wifi_set_channel(g_band.channel, WIFI_SECOND_CHAN_NONE);
+        const esp_err_t err = esp_wifi_set_channel(g_band.channel, WIFI_SECOND_CHAN_NONE);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "back to channel %d: %s", g_band.channel, esp_err_to_name(err));
+        }
     }
     if (g_band_net.state() != before) {
         static const char *const kNames[] = {"off", "joining", "joined", "alone"};
