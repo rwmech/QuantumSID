@@ -324,44 +324,49 @@ const char *Looping::open_song(size_t size, int64_t now, Json &offer)
 }
 
 // Before and after it is read, inside the lock: who is there and how many voices each has. The
-// file is read outside it, which can take half a second, and then put in place at once
+// file is read outside it, which can take half a second, and then put in place at once. Not
+// while the loops of an instrument are being read, they would come over the song, nor while
+// those of one that leaves are still to be stored, the song would empty them first
 const char *Looping::load_song(const cJSON *body, int64_t now, Json &left)
 {
     const char *const kLoading = "The loops of an instrument are still being read. Try again in a moment";
+    const char *const kLeaving = "The loops of an instrument that left are still being stored. Try again in a moment";
+    const char *const kChanged = "An instrument came or went meanwhile. Load it again";
     static_assert(band::kTracks <= 16, "a bit for each track");
     uint8_t voices[band::kTracks];
-    const auto ready = [&](bool &loading) {
+    const auto ready = [&](const char *&busy) {
         uint16_t bits = 0;
-        loading = false;
+        busy = nullptr;
         for (int i = 0; i < kPlaces; i++) {
-            loading = loading || owner_[i].is == Owner::Is::Loading;
+            busy = owner_[i].is == Owner::Is::Loading ? kLoading : owner_[i].is == Owner::Is::Leaving && !busy ? kLeaving : busy;
             bits = static_cast<uint16_t>(bits | (owner_[i].is == Owner::Is::Ready ? 1u << i : 0u));
         }
         return bits;
     };
-    bool loading;
+    const char *busy;
     uint16_t there;
     {
         Held g(loops_);
         catch_up(now);
-        there = ready(loading);
+        there = ready(busy);
         for (int i = 0; i < band::kTracks; i++) {
             voices[i] = looper_.settings(i).voices;
         }
         deliver();
     }
-    if (loading) {
-        return kLoading;
+    if (busy) {
+        return busy;
     }
     if (const char *problem = songs_.stage(body, voices, there)) {
         return problem;
     }
     Held g(loops_);
     catch_up(now);
-    there = ready(loading);
-    if (loading) {  // somebody came meanwhile. The file stays, and can be loaded again
+    const uint16_t staged_for = there;
+    there = ready(busy);
+    if (busy || there != staged_for) {  // somebody came or went meanwhile. The file stays, and can be loaded again
         deliver();
-        return kLoading;
+        return busy ? busy : kChanged;
     }
     songs_.swap_in(there, looper_, *this, static_cast<uint64_t>(now_));
     deliver();

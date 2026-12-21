@@ -334,6 +334,9 @@ size_t write_midi(const Looper &l, const Song &s, MidiReader &reader, uint8_t *o
   size_t size = 0;
   for (bars = bars_to_play(l, s);; bars /= 2) {
     Bytes b{out, room};
+    // The number of tracks counts the MTrk chunks only, and ours comes after all of them: a strict
+    // reader takes exactly that many chunks and may refuse one of another type among them (mido
+    // does, as the reviewer remembers it, not checked). Any other reader skips ours, as SMF 1.1 asks
     b.put("MThd\0\0\0\6\0\1", 10);
     b.big(static_cast<uint32_t>(tracks + 1), 2);
     b.big(kTicks, 2);
@@ -519,8 +522,12 @@ void MidiReader::own_chunks() {
         }
         const uint8_t *const r = p + k + 4;
         if (r[0] == kTrack) {
+          if (length != 4) {  // before the rest is read: a shorter one can be the last bytes of the file
+            odd_ = true;
+            return;
+          }
           const uint32_t chunk = big(r + 1, 2);
-          if (length != 4 || chunk >= kMostChunks || r[3] >= kTracks) {
+          if (chunk >= kMostChunks || r[3] >= kTracks) {
             odd_ = true;
             return;
           }

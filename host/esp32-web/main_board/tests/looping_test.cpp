@@ -34,7 +34,16 @@ struct Gates {
     struct Loops : Looping::Gate {
         explicit Loops(Gates &g) : all(g) {}
         void take() override { CHECK(!all.band && !all.loops), all.loops = true; }  // never the other way round
-        void give(bool) override { all.loops = false; }
+        void give(bool) override
+        {
+            all.loops = false;
+            if (then) {  // once, as if another task took its turn just now
+                const std::function<void()> f = std::move(then);
+                then = nullptr;
+                f();
+            }
+        }
+        std::function<void()> then;
         Gates &all;
     } of_loops{*this};
 };
@@ -138,11 +147,11 @@ struct Stage : Both {
 
     // As the page does it, see loops.js
     uint32_t changed = 0;
-    const char *ask(const std::string &what, const Unit *u = nullptr, int track = 0, const std::string &more = "")
+    const char *ask(const std::string &what, const Unit *u = nullptr, int track = 0, const std::string &more = "", int slot = -1)
     {
-        const uint32_t as_of = track >= 0 && track < band::kTracks ? shown(track).changed : 0;
+        const uint32_t as_of = slot >= 0 ? changed_of(track, slot) : track >= 0 && track < band::kTracks ? shown(track).changed : 0;
         const std::string text = "{\"do\":\"" + what + "\",\"track\":" + std::to_string(track) + ",\"unit\":\"" + hex(u ? u->id : unit.id) +
-                                 "\",\"changed\":" + std::to_string(as_of) + more + "}";
+                                 "\",\"changed\":" + std::to_string(as_of) + (slot >= 0 ? ",\"slot\":" + std::to_string(slot) : "") + more + "}";
         cJSON *const body = cJSON_Parse(text.c_str());
         CHECK(body != nullptr);
         const char *const wrong = loops->change(body, now, changed);
@@ -157,9 +166,9 @@ struct Stage : Both {
         cJSON_Delete(body);
         return wrong;
     }
-    const char *edit(const Unit &u, int track, const band::Edit &e, uint32_t as_of)
+    const char *edit(const Unit &u, int track, const band::Edit &e, uint32_t as_of, int slot = 0)
     {
-        uint8_t raw[loop_json::kEditHead + loop_json::kEditSize] = {static_cast<uint8_t>(track), 0, 1, 0};
+        uint8_t raw[loop_json::kEditHead + loop_json::kEditSize] = {static_cast<uint8_t>(track), static_cast<uint8_t>(slot), 1, 0};
         for (int i = 0; i < 4; i++) {
             raw[4 + i] = static_cast<uint8_t>(as_of >> (8 * i));
         }
@@ -169,6 +178,12 @@ struct Stage : Both {
         band::put_event(e.in, raw + loop_json::kEditHead + 9);
         woken = true;
         return loops->edit(raw, sizeof raw, now, changed);
+    }
+    uint32_t changed_of(int track, int slot)  // as the page has it with the pattern
+    {
+        static uint8_t raw[loop_json::kMostBytes];
+        CHECK(loops->pattern(track, slot, raw, sizeof raw) >= 4);
+        return raw[0] | raw[1] << 8 | raw[2] << 16 | static_cast<uint32_t>(raw[3]) << 24;
     }
     loop_json::View seen;
     const loop_json::View::Track &shown(int track = 0)
@@ -181,10 +196,10 @@ struct Stage : Both {
         static const char *const kStates[] = {"empty", "stopped", "waiting", "playing", "armed", "recording", "over", "taken"};
         return kStates[static_cast<int>(shown(track).state)];
     }
-    std::vector<band::Event> notes(int track = 0)
+    std::vector<band::Event> notes(int track = 0, int slot = 0)
     {
         static uint8_t raw[loop_json::kMostBytes];
-        const size_t size = loops->pattern(track, 0, raw, sizeof raw);
+        const size_t size = loops->pattern(track, slot, raw, sizeof raw);
         std::vector<band::Event> all;
         for (size_t i = loop_json::kHead; i < size; i += band::kEventSize) {
             band::Event e;
@@ -1646,6 +1661,82 @@ TEST(a_hostile_midi_file_changes_nothing)
     CHECK(s.unit.down[0][50]);
 }
 
+// A song that is loaded takes the place of all loops: what sounds ends, the song before is left,
+// and slots that the file does not use are empty
+TEST(a_song_takes_the_place_of_all_loops)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    pad(s, s.unit, 0, 60);
+    const Bytes file = save_song(s, 0);  // that loop in slot 0 and nothing else
+    std::string offer, left;
+    CHECK(!open_song(s, foreign_song(8), offer));
+    CHECK(!load_song(s, "{\"to\":[-1,-1]}", left));  // only its order of scenes
+    CHECK(!song(s, ",\"play\":0"));
+    CHECK(!s.ask("length", &s.unit, 0, ",\"bars\":4", 3));
+    const band::Edit e = {false, true, {}, band::make_note(0, 4 * 3840, 50, 90)};
+    CHECK(!s.edit(s.unit, 0, e, s.changed_of(0, 3), 3));
+    run_clock(s);
+    s.until(0.25);
+    CHECK(!s.ask("play", &s.unit, 0, "", 3));
+    s.until(1.5);
+    s.loops->look(s.seen, s.now);
+    CHECK(s.unit.down[0][50] && s.seen.song.playing);
+    CHECK_EQ(s.notes(0, 3).size(), 1u);
+    CHECK(!open_song(s, file, offer));
+    CHECK(!load_song(s, "{}", left));
+    s.pass(100);
+    CHECK(!s.unit.down[0][50]);
+    s.loops->look(s.seen, s.now);
+    CHECK(!s.seen.song.playing && s.seen.song.entry == -1);
+    CHECK(s.notes(0, 3).empty());
+    CHECK_EQ(s.notes(0).size(), 1u);
+    CHECK_EQ(s.first(0).a, 60);
+}
+
+// An instrument that leaves while the file is read: its loops are stored as they were, and not
+// emptied by the song. One that leaves for good, or comes, changes where the parts can go
+TEST(a_song_waits_for_the_loops_of_one_that_leaves)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    pad(s, s.unit, 0, 50);
+    pad(s, s.other, 1, 70);
+    s.loops->keep(s.disk, s.now, true);
+    const Bytes id(s.unit.id, s.unit.id + 6);
+    CHECK(s.disk.file.count(id) == 1);
+    const Bytes kept = s.disk.file[id];
+    std::string offer, left;
+    CHECK(!open_song(s, foreign_song(4), offer));
+    s.keep_at = INT64_MAX;
+    s.gates.of_loops.then = [&] {
+        CHECK(s.main->remove(1, s.now) == Result::Ok);
+        s.woken = true;
+        s.pass(3000);
+    };
+    SAYS(load_song(s, "{\"to\":[1,0]}", left), "still being stored");
+    s.keep_at = s.now;
+    s.pass(3000);
+    CHECK(s.disk.file[id] == kept);
+    CHECK(s.notes(1).size() == 1u && s.first(1).a == 70);  // and the other was left as it was
+    CHECK(!s.gates.of_loops.then);
+    const Bytes other(s.other.id, s.other.id + 6);
+    const Bytes kept_other = s.disk.file[other];
+    s.gates.of_loops.then = [&] {
+        CHECK(s.main->remove(2, s.now) == Result::Ok);
+        s.woken = true;
+        s.pass(3000);
+    };
+    const char *const said = load_song(s, "{\"to\":[-1,1]}", left);
+    SAYS(said, "came or went");
+    s.pass(3000);
+    CHECK(!kept_other.empty() && s.disk.file[other] == kept_other);
+}
+
 // Not while the loops of an instrument are still being read: they would come over the song
 TEST(a_song_waits_for_the_loops_being_read)
 {
@@ -1662,4 +1753,18 @@ TEST(a_song_waits_for_the_loops_being_read)
     s.pass(500);
     CHECK(!load_song(s, "{\"to\":[0,1]}", left));
     CHECK(!s.notes(0).empty() && !s.notes(1).empty());
+    // And one that goes and comes back while the file is read
+    CHECK(!open_song(s, foreign_song(4), offer));
+    s.gates.of_loops.then = [&] {
+        s.disk.ready = false;
+        CHECK(s.main->remove(1, s.now) == Result::Ok);
+        s.woken = true;
+        s.pass(12000);
+        s.unit_starts(s.unit);
+        s.pass(1500);
+        CHECK(s.main->add(s.unit.id, s.now) == Result::Ok);
+        s.pass(2500);
+    };
+    SAYS(load_song(s, "{\"to\":[0,1]}", left), "still being read");
+    CHECK(!s.gates.of_loops.then);
 }
