@@ -1,6 +1,6 @@
 # Synth
 
-<!-- manual name="Synth" logo-of=band subtitle="FM, analog, a piano, a plucked string and drums, from a USB MIDI keyboard or the band" date=2026-12-21 print="All of this and more is in the manual to print, docs/manuals/synth.pdf in the project." colophon="QuantumSID is free software and open hardware by Robert Mech. Firmware and pages: GPL-3.0-or-later. Hardware: CERN-OHL-S-2.0. The sound comes from AMY by shorepine, under the MIT license. The screenshots show the page against a stand-in for the board on a PC, with made-up names and addresses. This manual and the guide on the page are made from one text, docs/manuals/synth.md." -->
+<!-- manual name="Synth" logo="h1 svg" logo-of=band subtitle="FM, analog, a piano, a plucked string and drums, from a USB MIDI keyboard or the band" date=2026-12-21 print="All of this and more is in the manual to print, docs/manuals/synth.pdf in the project." colophon="QuantumSID is free software and open hardware by Robert Mech. Firmware and pages: GPL-3.0-or-later. Hardware: CERN-OHL-S-2.0. The sound comes from AMY by shorepine, under the MIT license. The screenshots show the page against a stand-in for the board on a PC, with made-up names and addresses. This manual and the guide on the page are made from one text, docs/manuals/synth.md." -->
 
 <!--
   The source of the manual of the synth and of the guided tour on its page. How to write it:

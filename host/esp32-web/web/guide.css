@@ -8,13 +8,16 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-/* For a page without app.css, such as the small pages of the synth and the MIDI bridge. :where()
-   weighs nothing, so the :root of app.css and of every skin wins over these */
+/* For a page without app.css, such as the small pages of the synth and the MIDI bridge. Those set
+   --top, --text, --quiet, --accent, --accent-ink and --on-accent for each skin, and the tour takes
+   all its grounds from --top, so that it is as readable as the page in every skin. :where()
+   weighs nothing, so the :root of app.css and of every skin wins over these on the other pages.
+   tools/check_skins.py checks the tour on the small pages with these */
 :where(:root) {
-  --panel: #1e1b18; --well: #0a0908; --edge: #564d45; --raised: #2d2824; --hover: #3c3630;
-  --text: #dad1c6; --quiet: #a3988b; --head: #e2d8cb; --accent: #ff8526; --lit-edge: #ffa660;
-  --sheen: linear-gradient(rgba(255, 236, 214, .09), rgba(0, 0, 0, .14));
-  --relief: inset 0 1px 0 rgba(255, 236, 214, .08), 0 1px 3px #000; --radius: 5px; --deck: 0px;
+  --panel: var(--top); --well: var(--top); --raised: var(--top); --hover: var(--top);
+  --edge: var(--quiet); --head: var(--text); --lit-edge: var(--accent);
+  --sheen: none; --relief: none; --radius: 5px; --deck: 0px;
+  --shade: rgba(0, 0, 0, .5); --backdrop: rgba(0, 0, 0, .58);
 }
 
 /* app.css fills every icon with the colour of its text. Without it an icon would be black */
@@ -27,12 +30,12 @@
 .guide-key { display: flex; align-items: center; gap: 8px; align-self: center; margin-left: auto; min-height: 34px; padding: 0 12px;
   border: 1px solid var(--edge); border-radius: var(--radius); background: var(--sheen) var(--raised); color: var(--text); font: inherit; font-size: 15px; cursor: pointer; white-space: nowrap; box-shadow: var(--relief); }
 .guide-key:hover { background-color: var(--hover); }
-.guide-key svg { width: 20px; height: 15px; color: var(--accent); }
+.guide-key svg { width: 20px; height: 15px; color: var(--accent-ink); }
 .guide-key + .lamps { margin-left: 0; }
 
 /* The mark of an area */
 .guide-go { flex: none; display: inline-grid; place-items: center; width: 26px; height: 22px; padding: 0; border: 1px solid var(--edge); border-radius: 4px;
-  background: var(--well); color: var(--accent); cursor: pointer; vertical-align: middle; }
+  background: var(--well); color: var(--accent-ink); cursor: pointer; vertical-align: middle; }
 .guide-go svg { width: 16px; height: 12px; }
 .guide-go:hover { border-color: var(--lit-edge); background: var(--hover); }
 .guide-go.beside { margin: 0 6px; align-self: center; }
@@ -45,8 +48,8 @@ body[data-guide] .guide-go[data-tour] { border-color: var(--edge); }
 
 /* All tours, on a sheet that a finger can work */
 #guide-sheet { width: min(680px, calc(100vw - 24px)); max-height: min(86vh, 900px); overflow: auto; margin: auto; padding: 16px 20px 20px;
-  background: var(--panel); color: var(--text); border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: 0 12px 40px #000; }
-#guide-sheet::backdrop { background: rgba(0, 0, 0, .45); }
+  background: var(--panel); color: var(--text); border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: 0 12px 40px var(--shade); }
+#guide-sheet::backdrop { background: var(--backdrop); }
 #guide-sheet h3 { margin: 16px 0 6px; color: var(--quiet); font-size: 14px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
 #guide-sheet ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px; }
 #guide-sheet > p { margin-top: 6px; }
@@ -58,10 +61,10 @@ body[data-guide] .guide-go[data-tour] { border-color: var(--edge); }
 
 /* The dark around the control lets every pointer through, the card alone takes them */
 #guide-spot { position: fixed; z-index: 30; pointer-events: none; border-radius: var(--radius);
-  box-shadow: 0 0 0 3px var(--accent), 0 0 18px 4px rgba(255, 133, 38, .45), 0 0 0 200vmax rgba(0, 0, 0, .58); transition: left .18s, top .18s, width .18s, height .18s; }
-#guide-spot.none { box-shadow: 0 0 0 200vmax rgba(0, 0, 0, .58); }
+  box-shadow: 0 0 0 3px var(--accent), 0 0 18px 4px color-mix(in srgb, var(--accent) 45%, transparent), 0 0 0 200vmax var(--backdrop); transition: left .18s, top .18s, width .18s, height .18s; }
+#guide-spot.none { box-shadow: 0 0 0 200vmax var(--backdrop); }
 #guide-card { position: fixed; z-index: 31; width: min(360px, calc(100vw - 16px)); padding: 10px 14px 14px;
-  background: var(--raised); color: var(--text); border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: 0 10px 32px #000; font-size: 15px; line-height: 1.45; }
+  background: var(--raised); color: var(--text); border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: 0 10px 32px var(--shade); font-size: 15px; line-height: 1.45; }
 .guide-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 #guide-count { color: var(--quiet); font-size: 13px; }
 #guide-title { margin-top: 2px; color: var(--head); font-size: 18px; }
@@ -72,7 +75,7 @@ body[data-guide] .guide-go[data-tour] { border-color: var(--edge); }
 
 /* The offer on the first visit, beside everything and over nothing that matters */
 #guide-offer { position: fixed; right: 16px; bottom: calc(var(--deck) + 16px); z-index: 29; width: min(340px, calc(100vw - 32px)); padding: 12px 16px 14px;
-  background: var(--raised); color: var(--text); border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: 0 10px 32px #000; font-size: 15px; line-height: 1.45; }
+  background: var(--raised); color: var(--text); border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: 0 10px 32px var(--shade); font-size: 15px; line-height: 1.45; }
 #guide-offer b { color: var(--head); font-weight: 600; }
 #guide-offer p + p { margin-top: 4px; }
 
@@ -86,19 +89,19 @@ body[data-guide] .guide-go[data-tour] { border-color: var(--edge); }
   .guide-keys .key { min-height: 46px; padding: 2px 20px; }
   .guide-x { min-width: 44px; min-height: 44px; }
 }
-/* A full header has no room for the word. The small pages always have. The band's header, with
-   its longer lamps, also has none for the mark of the header below 1240 px: that tour is still on
-   the sheet of the Guide key, at the top */
-@media (max-width: 1240px) {
+/* A header with the Guide key and the Skin key is full up to 1400 px on both pages: the mark of the
+   header goes there (its tour is still on the sheet of the Guide key, at the top) and so do the
+   stripes. The small pages have room for everything. Below 1180 px the key shows only its icon */
+@media (max-width: 1400px) {
   header.top > .guide-go.beside { display: none; }
+  .top:has(> .guide-key) > .stripes { display: none; }
+}
+@media (min-width: 981px) and (max-width: 1240px) {
+  .top:has(> .guide-key) { gap: 16px; }
 }
 @media (max-width: 1180px) {
   :not([data-guide-key]) > .guide-key span { display: none; }
   :not([data-guide-key]) > .guide-key { padding: 0 9px; }
-}
-@media (max-width: 1120px) {
-  .top:has(> .guide-key) { gap: 16px; }
-  .top:has(> .guide-key) > .stripes { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   #guide-spot { transition: none; }

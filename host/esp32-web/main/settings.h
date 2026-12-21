@@ -13,6 +13,8 @@
 
 #include "util.h"
 
+struct cJSON;
+
 enum class Set : uint8_t {
     Volume,      // CONFIG 1
     Chip,        // CONFIG 2
@@ -45,6 +47,9 @@ void start();                    // loads from NVS, call after nvs_flash_init
 int get(Set id);
 bool set(Set id, int value);     // false if out of range
 int find(const char *key);       // index or -1
+// Sets those of `allowed` that the JSON object names, all or none: each must be one of them, a
+// whole number and in range, and one at least must be there. nullptr when they are set, else why not
+const char *change(const cJSON *body, const Set *allowed, int count);
 void to_json(Json &j, const char *key);
 
 // Called by the housekeeping task: writes changed values to NVS once they have

@@ -208,8 +208,9 @@ Several devices that play one unit are one player for it. The main board puts th
 | 1 | volume |
 | 2 | mute, 1 is silent |
 | 3 to 5 | voices 1 to 3 of a SID tune, 1 is heard |
-| 6 | skin of the web pages, see Skin |
-| 7 to 15 | reserved |
+| 6 | the keyboard on the unit's own USB port plays for the band too, 1 yes. Only from units with CAN_PORT, see "The switch of the instrument" |
+| 7 | skin of the web pages, see Skin |
+| 8 to 15 | reserved |
 | 16 and up | the unit's own |
 
 A unit lists only those it has. Those of the SID unit are in host/esp32-web/main/offers.cpp: 16 to 32 for the whole board, and from 4096 on the sound editor, 256 numbers for each of the three sounds.
@@ -220,10 +221,10 @@ A unit lists only those it has. Those of the SID unit are in host/esp32-web/main
 Planned 2026-12-21, not built: nothing sends or reads it yet. The page side is built: the main board keeps the band's skin in its setting `skin` and shows it in its state, and the page of the SID shows the skin in `settings.skin` of its own state.
 
 - The band's skin is the look of the web page of every instrument, picked on the page of the main board with "Use this skin on every instrument". 0 is none: then each instrument's page shows what its browser picked.
-- It travels as a SETTING (0x22) of the common list, number 6, from the main board to each unit: 2 bytes number 6, 2 bytes value, the skin's number from the table below. No new type of message.
+- It travels as a SETTING (0x22) of the common list, number 7 (`SET_SKIN` in common/band_protocol.h), from the main board to each unit: 2 bytes number 7, 2 bytes value, the skin's number from the table below. No new type of message. Number 6 was planned first, and is the switch of the instrument's keyboard.
 - The main board sends it after WELCOME, and to every unit in the band whenever it changes. A lost one is sent again like any SETTING: the unit answers with CHANGED, and the main board sends it again until that comes.
 - The unit keeps it in its setting `skin` (0 to 63, stored, 0 from the factory) and shows it in `settings.skin` of `/api/state`. While it is not 0, the unit's page shows that skin and not what the browser picked. Removed from the band, the unit sets it back to 0.
-- A unit that does not know a skin number shows its default. Number 6 is not offered in the unit's SETTINGS list, so no knob is mapped to it.
+- A unit or a page that does not know a skin number, one that came in a later firmware, does as with 0: each page shows what its browser picked. The main board's sheet says so. Number 7 is not offered in the unit's SETTINGS list, so no knob is mapped to it.
 - The synth and the MIDI bridge are to get the same setting and show it as `skin` in their `/api/state`. Their pages already read it from there and take 0 while it is missing.
 
 | Number | Skin | Number | Skin |

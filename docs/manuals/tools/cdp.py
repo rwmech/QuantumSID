@@ -1,8 +1,9 @@
 # cdp.py
-# Description: drives a headless Brave, Chrome or Chromium over its DevTools protocol, for the
-#              screenshots and the PDF of the manuals
+# Description: drives a headless Brave over its DevTools protocol, for the screenshots and the
+#              PDF of the manuals
 # Status: complete
-# Required: Python 3.7 or later, standard library only, an installed Brave, Chrome or Chromium
+# Required: Python 3.7 or later, standard library only, an installed Brave. Page work on this project
+#           is done in Brave only (CLAUDE.md, Gates), so no other browser is taken in its place
 #
 # The browser gets a profile and a temp folder of its own under the scratch folder that it is
 # given, and is stopped by its own process when the work is done. Nothing is downloaded.
@@ -21,18 +22,21 @@ import time
 import urllib.request
 
 
+NO_BRAVE = ("Brave was not found. The screenshots and PDFs are made with Brave only, as the rules of the "
+            "project want: install it, or set QSID_BROWSER to its brave.exe")
+
+
 def find_browser():
-    """Brave first, as the owner's rules want for page work. QSID_BROWSER overrides it."""
+    """Brave, or what QSID_BROWSER names, which has to be a Brave too. None without one."""
     wanted = os.environ.get("QSID_BROWSER")
     if wanted:
-        return wanted
+        return wanted if "brave" in os.path.basename(wanted).lower() and os.path.isfile(wanted) else None
     for folder in (os.environ.get("ProgramFiles", ""), os.environ.get("ProgramFiles(x86)", ""),
                    os.environ.get("LOCALAPPDATA", "")):
-        for path in ("BraveSoftware/Brave-Browser/Application/brave.exe",
-                     "Google/Chrome/Application/chrome.exe", "Chromium/Application/chrome.exe"):
-            if folder and os.path.isfile(os.path.join(folder, path)):
-                return os.path.join(folder, path)
-    for name in ("brave-browser", "brave", "chromium", "chromium-browser", "google-chrome"):
+        path = os.path.join(folder, "BraveSoftware", "Brave-Browser", "Application", "brave.exe")
+        if folder and os.path.isfile(path):
+            return path
+    for name in ("brave-browser", "brave"):
         if shutil.which(name):
             return shutil.which(name)
     return None
@@ -125,7 +129,7 @@ class Browser:
     def __enter__(self):
         browser = find_browser()
         if not browser:
-            raise SystemExit("no browser found: set QSID_BROWSER to Brave, Chrome or Chromium")
+            raise SystemExit(NO_BRAVE)
         profile = os.path.join(self.scratch, "browser-coarse" if self.coarse else "browser")
         temp = os.path.join(self.scratch, "tmp")
         os.makedirs(profile, exist_ok=True)

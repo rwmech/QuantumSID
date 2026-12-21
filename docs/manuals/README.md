@@ -49,7 +49,8 @@ A source is Markdown that GitHub shows as it is. What the tools need is in HTML 
   - `mm=120` sets the width on paper. Without it a picture is as wide as the text, but never higher than 190 mm, and a narrow part of the page is printed at about its size on a screen.
 - `> Tip:`, `> Note:`, `> Careful:` and `> Not tried on a board:` are boxes beside the text.
 - `<!-- index term="Term" -->` adds a line to the index of controls. Every step is in it by its title.
-- `<!-- manual name=... logo=SELECTOR subtitle="..." date=... print="..." colophon="..." -->` sets the cover. The logo is cut from the page itself, so a new logo comes with the next build. A page without a logo of its own, such as those of the bridge and the synth, takes the logo of another manual with `logo-of=band`. That one has to be built first.
+- `<!-- manual name=... logo=SELECTOR subtitle="..." date=... print="..." colophon="..." -->` sets the cover. The logo is cut from the page itself, with 2 px around the drawing, so a new logo comes with the next build. `logo-of=band` puts the band's logo, the patch matrix of 3 by 3, in front of the instrument's own icon. The band's manual has to be built first, or the build stops and says so.
+- `date` is the date of the edition. It is also the date of the PDF's metadata, so a rebuild of an unchanged source gives the same file.
 
 Style as in the rest of the repo: no em dashes, no bold. Every claim is checked against the code or a measurement, and what has not been tried on a board says so in a box.
 
@@ -57,18 +58,22 @@ Style as in the rest of the repo: no em dashes, no bold. Every claim is checked 
 
 ```
 python docs/manuals/tools/manual.py tours            the tours.js of every page, quick
-python docs/manuals/tools/manual.py build sid        screenshots, HTML and the PDF
+python docs/manuals/tools/manual.py build band       screenshots, HTML and the PDF; band before the others
 python docs/manuals/tools/manual.py check            the PC check, see below
 ```
 
 - `tours` has to run after every change of a source. The page loads the result.
-- `build` starts the mock server of the page on a free port and a headless Brave, Chrome or Chromium with a profile under `docs/manuals/build/`, which git ignores. It takes every screenshot again, so a new skin or a new logo is one run. `--keep-shots` reuses them while only the text changes.
+- `build` starts the mock server of the page on a free port and a headless Brave with a profile under `docs/manuals/build/`, which git ignores. It takes every screenshot again, so a new skin or a new logo is one run. `--keep-shots` reuses them while only the text changes.
+- Before it prints, `build` looks up the area and the target of every tour and step on the page, screen by screen, and stops with the names of those that are not there.
+- After it prints, it writes `stamps.json`: a sha256 of the source, `manual.css` and the page files the tours point into, one of the screenshots and the logos, and one of the PDF. Commit it with the PDF.
 - The PDF is printed by the browser itself. The page numbers in the contents and the index come from a first print: the tool reads on which page each heading landed, from the named destinations of the PDF, and prints again until the numbers stay.
-- It needs Python 3.7 or later and nothing else that is not on a PC with a browser. `QSID_BROWSER` points at another browser.
+- It needs Python 3.7 or later and Brave. Without Brave it stops and says so: page work on this project is done in Brave only, so it takes no Chrome, Chromium or Edge in its place. `QSID_BROWSER` points at a Brave in another folder.
 
 ## Checks
 
 - `manual.py check` fails when a `tours.js` was not made from its source, a source breaks a rule above, or a PDF lacks a step. Each step has an anchor in the PDF, so a step that is missing there is found by its name.
+- It also fails when a PDF is stale: its stamp is missing, the PDF is not the one that was stamped, or the source, `manual.css` or a page file changed since. Then build that manual again.
+- It does not open the page, so it does not look up the targets itself. That is enough: `build` looked them up against the very page files that the stamp holds, and the page test of the SID and the band checks every target on each change.
 - The page test of each page (`?test` on the mock) fails when a step points at nothing on the page, a tour does not start from the sheet or its mark, a step that is not optional is not shown, the card leaves the screen, a tour sends anything to the board, or a held key or a running demo does not survive a tour.
 
 ## Sizes
@@ -96,6 +101,9 @@ The PDFs: sid.pdf 4.7 MB with 39 pages, band.pdf 3.1 MB with 29, bridge.pdf 306 
 - Brave's PDF viewer paints pictures a few seconds after the text. A page looked at too early shows black frames with the numbers on them, which looks like a broken picture and is not one.
 - The numbers on a picture are placed in millimetres on paper, not in pixels of the page: a narrow picture is printed larger than a wide one, and in pixels the numbers of two steps side by side overlapped.
 - app.css fills every icon with the colour of its text. The small pages of the synth and the bridge have no app.css, so guide.css says it for its own icons, which were black on black before.
-- The band's header is full. With the Guide key and the mark of the header it grew 140 px past the window at 1024 px wide, which the page test caught as "is not wider than the window" at 820 and 1024. Below 1240 px the mark of the header goes, its tour stays on the sheet, and below 1180 px the key shows only its icon.
+- The small pages set only `--top`, `--text`, `--quiet` and the accents for each skin. With fixed dark colours of its own for the card, the guide was dark text on a dark card in Light, Dune and Tendo. So the fallback block of `guide.css` makes its panel, edge and heading colours from those variables, and `check_skins.py` checks the card of the small pages in every skin.
+- A loop of `requestAnimationFrame` that asks for the next frame from more than one place doubles with every tour. The guide keeps one, asks for a frame only when none is pending, and cancels it at the end. The page test counts the frames after ten tours.
+- The band's header is full. With the Guide key and the mark of the header it grew 140 px past the window at 1024 px wide, which the page test caught as "is not wider than the window" at 820 and 1024. Below 1240 px the mark of the header goes, its tour stays on the sheet, and below 1180 px the key shows only its icon. With the Skin key beside them the header ended up to 101 px past the window on the SID between 1121 and 1380 px, and on the band between 721 and 850 and 1241 and 1300, between the breakpoints of the two lanes. The SID's page test did not look at the width of its page, now it does on every screen. Now the mark of the header and the stripes go below 1401 px when the Guide key is in the header, and the band tightens its header from 721 to 860 px. After a change of the header, go through the widths in steps of 20 px with a fresh load each, fine and coarse, on both pages.
 - The first letter of a table row sits on the edge of its ring, so a number on the corner covered it. `dots=left` puts the numbers before the rows.
+- Chromium writes the time of the print into /CreationDate and /ModDate, so every rebuild was a new file of 3 to 5 MB in git. The tool puts the date of the edition there, with the same number of characters, so the offsets of the PDF stay right.
 - Chromium writes no object streams into its PDFs, so the page of each named destination can be read with a few regular expressions. Only headings and controls that a link points at become destinations, which is why the contents and the index link to all of them.

@@ -112,8 +112,12 @@
   // The first visit offers them once, before anything else changes the page
   async function runGuideOffer() {
     await test('a first visit offers the guide', () => comes(() => !guide.offer.hidden, 6000), () => !guide.offer.hidden);
-    await test('and No is remembered', () => [...guide.offer.querySelectorAll('button')].find((b) => /No/.test(b.textContent)).click(),
-      () => guide.offer.hidden && localStorage.getItem('quantumsid-guide-offered') === 'no');
+    // The band's page test answers with No. Here a tour is started from its mark instead
+    await test('a tour started from a mark answers the offer too', () => {
+      document.querySelector('.guide-go[data-tour="top"]').click();
+      guide.end();
+    }, () => guide.offer.hidden && localStorage.getItem('quantumsid-guide-offered') === 'took');
+    await test('so it does not come again', () => guide.maybeOffer(), () => guide.offer.hidden);
   }
 
   async function runGuide() {
@@ -188,6 +192,9 @@
         $('search').focus();
         $('search').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
       }, () => step() === 'tunes');
+      await test('nor in the menu of the kinds of sound', async () => {
+        $('kind-list').querySelector('button').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      }, () => step() === 'tunes');
       await test('the dark lets clicks through to the page', null, () => {
         const r = $('add').getBoundingClientRect();
         return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === $('add');
@@ -223,14 +230,79 @@
       }, () => state.sound.demo === playing);
       demo.click();
       await until(() => state.sound.demo < 0);
-      sent.length = 0;
-      await test('the tours send nothing to the board', async () => {
+      await test('the tours send nothing to the board, on every screen', async () => {
+        const bad = [];
         for (const t of guide.tours) {
-          if (!visible(document.querySelector(t.area))) continue;  // a change of screen tells the board
+          // A change of screen tells the board, so the tour starts on its own screen
+          if (!visible(document.querySelector(t.area)) && t.go) {
+            location.hash = t.go;
+            await until(() => visible(document.querySelector(t.area)));
+            await wait(300);
+          }
+          sent.length = 0;
           guide.start(t);
           await walk(t);
+          if (sent.length) bad.push(t.id + ': ' + sent.join(', '));
         }
-        if (sent.length) throw new Error(sent.join(', '));
+        if (bad.length) throw new Error(bad.join('; '));
+      }, () => true);
+      await test('a tour puts back what it opened, with what the page stores of it', async () => {
+        location.hash = '#sounds';
+        await until(() => !$('sounds-screen').hidden);
+        const bad = [];
+        for (const closed of [true, false]) {
+          // Once with the panel folded and a tab of its own, once open
+          if (($('browse').getAttribute('aria-expanded') === 'true') === closed) $('browse').click();
+          $('tab-key-knobs').click();
+          await wait(100);
+          const kept = () => JSON.stringify(Object.entries(localStorage).filter(([k]) => k !== 'quantumsid-guide-offered').sort());
+          const before = [kept(), $('browse').getAttribute('aria-expanded'), $('tab-key-knobs').getAttribute('aria-selected'), $('chip').open];
+          for (const t of guide.tours.filter((t) => t.go === '#sounds' || t.id === 'chip')) {
+            if (!visible(document.querySelector(t.area)) && t.go) {
+              location.hash = t.go;
+              await until(() => visible(document.querySelector(t.area)));
+            }
+            guide.start(t);
+            await walk(t);
+            location.hash = '#sounds';
+            await until(() => !$('sounds-screen').hidden);
+            const after = [kept(), $('browse').getAttribute('aria-expanded'), $('tab-key-knobs').getAttribute('aria-selected'), $('chip').open];
+            if (!same(before, after)) bad.push(t.id + (closed ? ' (folded)' : '') + ': ' + JSON.stringify(after.slice(1)) + ' not ' + JSON.stringify(before.slice(1)));
+          }
+        }
+        if (bad.length) throw new Error(bad.join('; '));
+      }, () => true);
+      await test('one frame loop for the card, however many steps and tours', async () => {
+        location.hash = '#play';
+        await until(() => !$('play-screen').hidden);
+        const real = window.requestAnimationFrame;
+        let ours = 0;
+        window.requestAnimationFrame = (f) => {
+          if (f.name === 'follow' || f.name === 'place') ours++;
+          return real.call(window, f);
+        };
+        try {
+          const here = guide.tours.filter((t) => visible(document.querySelector(t.area)) && t.steps.length > 2);
+          for (let i = 0; i < 10; i++) {
+            guide.start(here[i % here.length]);
+            for (let k = 0; k < 3; k++) card.querySelector('button.strong').click();
+            await wait(30);
+            if (i < 9) guide.end();
+          }
+          let frames = 0;
+          await new Promise((done) => real.call(window, function count() {
+            if (++frames === 1) ours = 0;
+            if (frames < 31) real.call(window, count);
+            else done();
+          }));
+          const during = ours;
+          guide.end();
+          ours = 0;
+          await wait(400);
+          if (during > 32 || ours > 1) throw new Error(during + ' frames asked for in 30, and ' + ours + ' after the end');
+        } finally {
+          window.requestAnimationFrame = real;
+        }
       }, () => true);
       if (matchMedia('(pointer: coarse)').matches) {
         await test('a finger can hit the marks and the keys of the guide', async () => {
@@ -262,6 +334,57 @@
       WebSocket.prototype.send = send;
       guide.end();
     }
+  }
+
+  // A skin changes colours and shapes, never where a control is or how large: every control of
+  // every screen stands where it does in Default, to half a pixel, and with a finger none that
+  // has 44 px gets less. Once more in Default after each skin, so that what moves by itself, such
+  // as a clock or a list that fills, is left out
+  async function skinsKeepTheLayout(screens) {
+    const controls = () => [...document.querySelectorAll('button, a[href], input, select, textarea, summary, [role="tab"], [role="slider"], [tabindex="0"]')]
+      .filter((n) => n.getClientRects().length && n.checkVisibility());
+    const shape = () => new Map(controls().map((n) => {
+      const r = n.getBoundingClientRect();
+      return [n, [r.left, r.top, r.width, r.height]];
+    }));
+    const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const coarse = matchMedia('(pointer: coarse)').matches;
+    const kept = localStorage.getItem('qsid-skin');
+    const was = location.hash;
+    const bad = [];
+    const named = (n) => n.id || n.getAttribute('aria-label') || n.textContent.trim().slice(0, 20) || n.className || n.tagName;
+    try {
+      for (const screen of screens) {
+        location.hash = '#' + screen;
+        await wait(500);
+        for (const [, id] of SKIN.list) {
+          if (id === 'default') continue;
+          SKIN.pick('default');
+          await frame();
+          const base = shape();
+          SKIN.pick(id);
+          await frame();
+          const now = shape();
+          SKIN.pick('default');
+          await frame();
+          const again = shape();
+          for (const [n, r] of base) {
+            const still = again.get(n);
+            if (!still || still.some((v, i) => Math.abs(v - r[i]) > 0.5)) continue;  // it moves by itself
+            const m = now.get(n);
+            if (!m) bad.push(id + ' hides ' + named(n) + ' on ' + screen);
+            else if (m.some((v, i) => Math.abs(v - r[i]) > 0.5)) bad.push(id + ' moves ' + named(n) + ' on ' + screen + ' to ' + m.map(Math.round));
+            else if (coarse && Math.min(r[2], r[3]) >= 44 && Math.min(m[2], m[3]) < 44) bad.push(id + ' makes ' + named(n) + ' smaller than 44 px');
+          }
+        }
+      }
+    } finally {
+      SKIN.pick(kept || 'default');
+      location.hash = was;
+      await wait(300);
+      if (!kept) localStorage.removeItem('qsid-skin');
+    }
+    if (bad.length) throw new Error(bad.length + ': ' + bad.slice(0, 12).join('; '));
   }
 
   async function run() {
@@ -1569,7 +1692,10 @@
     await test('the setup on the home network speaks of no other network', null, () => document.body.dataset.setup === 'done'
       && /192\.168\.1\./.test($('setup-address').textContent) && !/goes off|connect this device/.test($('setup').textContent));
     location.hash = '#settings';
-    await test('networks, names as plain text', null, () => /<b>guest<\/b>/.test($('networks').textContent));
+    await test('networks, names as plain text', async () => { await server('/__odd?1'); await showNetworks(); },
+      () => /<b>guest<\/b><img src=x/.test($('networks').textContent) && !$('networks').querySelector('b, img') && document.title !== 'hit');
+    await server('/__odd?0');
+    await showNetworks();
     await test('join refuses a short password', () => {
       $('networks').querySelector('button').click();
       $('join-pass').value = 'short';
@@ -1701,6 +1827,12 @@
     await test('the sheet closes', () => $('skins-close').click(), () => !$('skins').open && $('skin-key').getAttribute('aria-expanded') === 'false');
     await test('the header names the firmware and its build', null, () => $('fw-tag').textContent === state.system.version + ' ' + state.system.build
       && $('version').textContent === $('fw-tag').textContent && seen('fw-tag'));
+    for (const screen of ['play', 'sounds', 'midi', 'settings']) {
+      await test(screen + ' is not wider than the window', async () => { location.hash = '#' + screen; await wait(400); },
+        () => document.documentElement.scrollWidth <= innerWidth);
+    }
+    location.hash = '#play';
+    await test('no skin moves a control or makes it smaller', () => skinsKeepTheLayout(['play', 'sounds', 'midi', 'settings']), () => true);
     await test('no errors and no blocked requests', null, () => !problems.length);
   }
 

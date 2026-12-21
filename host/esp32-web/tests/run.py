@@ -39,6 +39,7 @@ FLAGS = ["-std=c++17", "-O1", "-DQSID_NO_RESID"]
 
 # (test that must fail, file in main/, original text, text with the bug)
 BUGS = [
+    ("settings_change_is_all_or_nothing", "settings.cpp", "        any = true;\n    }\n    if (!any) {", "        any = true;\n        set(static_cast<Set>(id), v->valueint);\n    }\n    if (!any) {"),
     ("band_net_keeps_the_hotspot_of_who_chose", "band_net.h", "hotspot_ = hotspot_ && !in.associated;", ""),
     ("band_net_joins_the_main_board", "band_net.h", "            lost_ = true;\n            try_at_", "            try_at_"),
     ("band_net_joins_again_while_the_main_board_is_heard", "band_net.h", " || in.now < try_at_", ""),
@@ -715,6 +716,12 @@ def main():
     if not os.path.isfile(os.path.join(args.cjson, "cJSON.c")):
         sys.exit("cJSON.c not found, name its folder with --cjson")
     os.makedirs(WORK, exist_ok=True)
+    if not args.bugs and not args.filter:
+        # The Python tools of the pages first: build id, skins, numbers of the band's settings
+        done = subprocess.run([sys.executable, os.path.join(PROJECT, "tools", "tools_test.py")], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+        print(done.stdout.rstrip())
+        if done.returncode:
+            return 1
 
     def run(command):
         done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)

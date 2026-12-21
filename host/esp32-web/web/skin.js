@@ -118,8 +118,12 @@ const SKIN = (() => {
     const part = sheet.querySelector('.skin-band');
     part.hidden = !mainBoard;
     if (mainBoard) {
+      // A number this page does not know came from a later firmware. An instrument that does not
+      // know it either does as with none, see Skin in docs/band-protocol.md
       sheet.querySelector('#skins-band-now').textContent = byNumber.has(band)
-        ? 'Every instrument shows ' + byNumber.get(band)[2] + '.' : 'Each instrument shows what its own page picked.';
+        ? 'Every instrument shows ' + byNumber.get(band)[2] + '.'
+        : band ? 'The band has skin number ' + band + ', which this page does not know. An instrument that does not know it either shows what its own page picked.'
+          : 'Each instrument shows what its own page picked.';
       const use = sheet.querySelector('#skins-band-use');
       use.textContent = 'Use ' + byId.get(own)[2] + ' on every instrument';
       use.disabled = band === byId.get(own)[0];

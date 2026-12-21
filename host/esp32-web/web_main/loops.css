@@ -62,7 +62,7 @@
 .loop-dot { width: 14px; height: 14px; border-radius: 50%; background: currentColor; }
 .key.loop-rec { color: var(--rec-text); border-color: var(--rec-edge); }
 .key.loop-rec[aria-pressed="true"] { background: var(--rec); border-color: var(--bad); color: var(--on-rec); box-shadow: 0 0 14px rgba(var(--rec-glow), .6); }
-.key.loop-yours { background: var(--head); color: var(--on-accent); border-color: var(--bright); }
+.key.loop-yours { background: var(--head); color: var(--panel); border-color: var(--bright); }  /* --head on --panel is checked, so this is too */
 .key.loop-mute[aria-pressed="true"] { background: none; border-color: var(--bad); color: var(--bad); box-shadow: none; }
 
 .loop-keys { margin-top: 8px; padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; }

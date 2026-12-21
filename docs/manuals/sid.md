@@ -1,6 +1,6 @@
 # QuantumSID
 
-<!-- manual name=QuantumSID logo=".mark" subtitle="The SID instrument: C64 sound, tunes and a synth on one small board" date=2026-12-21 print="All of this and more is in the manual to print, docs/manuals/sid.pdf in the project." colophon="QuantumSID is free software and open hardware by Robert Mech. Firmware and pages: GPL-3.0-or-later. Hardware: CERN-OHL-S-2.0. The screenshots show the page against a stand-in for the boards on a PC, with made-up tunes, names and addresses. This manual and the guide on the page are made from one text, docs/manuals/sid.md." -->
+<!-- manual name=QuantumSID logo=".mark svg" logo-of=band subtitle="The SID instrument: C64 sound, tunes and a synth on one small board" date=2026-12-21 print="All of this and more is in the manual to print, docs/manuals/sid.pdf in the project." colophon="QuantumSID is free software and open hardware by Robert Mech. Firmware and pages: GPL-3.0-or-later. Hardware: CERN-OHL-S-2.0. The screenshots show the page against a stand-in for the boards on a PC, with made-up tunes, names and addresses. This manual and the guide on the page are made from one text, docs/manuals/sid.md." -->
 
 <!--
   The source of the manual of the SID and of the guided tours on its page. How to write it:

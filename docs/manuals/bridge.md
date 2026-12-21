@@ -1,6 +1,6 @@
 # MIDI bridge
 
-<!-- manual name="MIDI bridge" logo-of=band subtitle="Plays your own MIDI gear in the band: a digital piano, a synth, a drum module" date=2026-12-21 print="All of this and more is in the manual to print, docs/manuals/bridge.pdf in the project." colophon="QuantumSID is free software and open hardware by Robert Mech. Firmware and pages: GPL-3.0-or-later. Hardware: CERN-OHL-S-2.0. The screenshots show the page against a stand-in for the board on a PC, with a made-up piano, names and addresses. This manual and the guide on the page are made from one text, docs/manuals/bridge.md." -->
+<!-- manual name="MIDI bridge" logo="h1 svg" logo-of=band subtitle="Plays your own MIDI gear in the band: a digital piano, a synth, a drum module" date=2026-12-21 print="All of this and more is in the manual to print, docs/manuals/bridge.pdf in the project." colophon="QuantumSID is free software and open hardware by Robert Mech. Firmware and pages: GPL-3.0-or-later. Hardware: CERN-OHL-S-2.0. The screenshots show the page against a stand-in for the board on a PC, with a made-up piano, names and addresses. This manual and the guide on the page are made from one text, docs/manuals/bridge.md." -->
 
 <!--
   The source of the manual of the MIDI bridge and of the guided tour on its page. How to write

@@ -63,6 +63,7 @@ Proof g_proof;
 const char kPage[] = R"(<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Synth</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -9 34 34'%3E%3Crect x='0' y='-9' width='34' height='34' fill='%231b1816'/%3E%3Cg fill='none' stroke='%23d23f8a' stroke-width='2'%3E%3Cpath d='M1 8q4-10 8 0t8 0 8 0 8 0'/%3E%3C/g%3E%3C/svg%3E">
 <style>
 :root{--top:#1b1917;--text:#e8e2d8;--quiet:#a89f92;--accent:#ff9a3c;--accent-ink:#ff9a3c;--on-accent:#1b1917}
 [data-skin=light]{--top:#fbfaf8;--text:#221c17;--quiet:#5d5349;--accent:#e06200;--accent-ink:#a84600;--on-accent:#1d0c00}
@@ -78,7 +79,7 @@ const char kPage[] = R"(<!DOCTYPE html>
 [data-skin=fruitfun]{--top:#283035;--text:#e0e7eb;--quiet:#a2b2bc;--accent:#ff8f1f;--accent-ink:#ff8f1f;--on-accent:#1a0d00}
 [data-skin=quantum]{--top:#030a14;--text:#cfefff;--quiet:#86b8d6;--accent:#29b6ff;--accent-ink:#29b6ff;--on-accent:#00121f}
 body{background:var(--top);color:var(--text);font:16px/1.5 system-ui,sans-serif;max-width:40em;margin:2em auto;padding:0 1em}
-h1{color:var(--accent-ink);font-size:1.4em}h1 small{display:block;font-size:.5em;font-weight:400;color:var(--quiet)}td{padding:.2em 1em .2em 0;vertical-align:top}td:first-child{color:var(--quiet)}
+h1{color:var(--accent-ink);font-size:1.4em}h1 .icon{display:block;width:47px;height:22px;margin-bottom:.3em;fill:none;stroke:currentColor;stroke-width:2}h1 small{display:block;font-size:.5em;font-weight:400;color:var(--quiet)}td{padding:.2em 1em .2em 0;vertical-align:top}td:first-child{color:var(--quiet)}
 button,input{font:inherit}button{background:var(--accent);color:var(--on-accent);border:0;padding:.4em 1em;border-radius:4px}
 #said{min-height:1.5em}
 #skins button{background:none;color:var(--text);border:1px solid var(--quiet);margin:0 .4em .4em 0;min-height:44px}
@@ -88,7 +89,7 @@ summary{cursor:pointer;min-height:44px;color:var(--quiet)}
 <link rel="stylesheet" href="/guide.css">
 <script>try{document.documentElement.dataset.skin=localStorage.getItem('qsid-skin')||'default'}catch(e){}</script>
 </head><body>
-<h1 data-guide-key>Synth<small id="tag"></small></h1>
+<h1 data-guide-key><svg class="icon" viewBox="0 0 34 16" aria-hidden="true"><path d="M1 8q4-10 8 0t8 0 8 0 8 0"/></svg>Synth<small id="tag"></small></h1>
 <table data-guide="state">
 <tr><td>Sound</td><td id="sound">...</td></tr>
 <tr><td>Voices</td><td id="voices">...</td></tr>

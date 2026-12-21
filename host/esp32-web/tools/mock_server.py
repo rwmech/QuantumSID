@@ -26,6 +26,7 @@
 #   /__far?1                     the keyboard at the main board plays this one, 0 for another one
 #   /__guest?1                   there is no room for a profile of the keyboard at the main board
 #   /__band?added                a main board adds this one, removed takes it out, away is gone for longer
+#   /__odd?1                     a network nearby has markup in its name, 0 for a plain name again
 #
 # With the hotspot on, a request under a name that is not the board's gets the portal page:
 #   curl -H "Host: captive.apple.com" http://localhost:8080/hotspot-detect.html
@@ -299,7 +300,7 @@ class Board:
         if args.first_start:
             self.wifi["network"] = ""
         self.networks = [dict(name="Example network", signal=-52, secure=True),
-                         dict(name="Upstairs <b>guest</b>", signal=-67, secure=False),
+                         dict(name="Upstairs guest", signal=-67, secure=False),
                          dict(name="Neighbour 2.4", signal=-81, secure=True)]
         self.scanned = not args.first_start
         self.band = dict(state="off", network="", id="", name="", place=0, removed=False, free=True, forNow=False,
@@ -839,7 +840,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, answer) if answer else self.reply(404, dict(error="That tune is no longer in the library"))
         if url.path == "/ws":
             return self.reply(403, {}) if args.no_live else self.websocket()
-        if url.path in ("/__midi", "/__plug", "/__refuse", "/__full", "/__far", "/__guest", "/__band", "/__stats", "/__lengths"):
+        if url.path in ("/__midi", "/__plug", "/__refuse", "/__full", "/__far", "/__guest", "/__band", "/__stats", "/__lengths", "/__odd"):
             return self.reply(200, self.work(url.path, url.query))
         if url.path == "/__done":  # the page test is over
             tested.set()
@@ -958,6 +959,9 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/__guest":
                 board.midi.guest = query == "1"
                 board.midi.changed()
+            elif path == "/__odd":
+                # Markup that a page must show as it is. Never in the screenshots of the manual
+                board.networks[1]["name"] = "Upstairs <b>guest</b><img src=x onerror=\"document.title='hit'\">" if query == "1" else "Upstairs guest"
             else:
                 if path == "/__far":
                     board.band["keyboard"] = FAR_KEYBOARD[0] if query == "1" else ""

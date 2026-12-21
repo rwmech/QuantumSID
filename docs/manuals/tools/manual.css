@@ -50,7 +50,10 @@ li::marker { color: var(--orange); }
 /* Cover: the dark of the page, its stripes and its logo */
 .cover { page: cover; position: relative; height: 297mm; padding: 62mm 22mm 0; background: var(--char); color: #e2d8cb; overflow: hidden; break-after: page; }
 .cover .stripes { position: absolute; left: 22mm; top: 0; width: 26mm; height: 44mm; background: var(--stripes); transform: skewX(-18deg); transform-origin: top left; }
-.cover .logo { display: block; height: 30mm; margin: 0 0 14mm -2mm; }
+.cover .logos { display: flex; align-items: center; gap: 10mm; margin: 0 0 14mm -1mm; }
+.cover .family { height: 30mm; }
+.cover .own { height: 16mm; }
+.cover .logos .own:only-child { height: 30mm; }
 .cover h1 { margin: 0; font-size: 46pt; line-height: 1; font-weight: 600; color: #ff8526; letter-spacing: -.01em; }
 .cover .sub { margin-top: 6mm; font-size: 20pt; color: #e2d8cb; }
 .cover .edition { position: absolute; left: 22mm; bottom: 30mm; margin: 0; font-size: 11pt; color: #a3988b; }

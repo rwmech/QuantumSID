@@ -326,6 +326,9 @@ enum SettingNumber : uint16_t {
   SET_VOICE1 = 3,  // of a SID tune, 1 is heard
   SET_VOICE2 = 4,
   SET_VOICE3 = 5,
+  // The skin of the web pages, from the main board to each unit, by its number in
+  // host/esp32-web/web/skin.js. 0 is none. Never in a unit's SETTINGS list. See Skin
+  SET_SKIN = 7,
   SET_OWN = 16,
 };
 

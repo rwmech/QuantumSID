@@ -205,19 +205,9 @@ const char *change_clock(const cJSON *body) { return stage::change_clock(body); 
 const char *change_midi(const cJSON *body) { return stage::change_knobs(body, page_of(body)); }
 
 // The two settings of this board: brightness of its light, and the band's skin. Each that is
-// there must fit, and one at least must be
+// there must fit, and one at least must be. One that does not fit changes none of them
 const char *change_settings(const cJSON *body)
 {
-    bool any = false;
-    const cJSON *v;
-    cJSON_ArrayForEach(v, body)
-    {
-        const int id = v->string ? settings::find(v->string) : -1;
-        const bool ours = id == static_cast<int>(Set::Light) || id == static_cast<int>(Set::Skin);
-        if (!ours || !cJSON_IsNumber(v) || v->valuedouble != v->valueint || !settings::set(static_cast<Set>(id), v->valueint)) {
-            return "That setting does not take this value";
-        }
-        any = true;
-    }
-    return any ? nullptr : "That setting does not take this value";
+    static constexpr Set kOurs[] = {Set::Light, Set::Skin};
+    return settings::change(body, kOurs, 2);
 }

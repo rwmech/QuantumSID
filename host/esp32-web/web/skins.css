@@ -129,15 +129,15 @@
 /* C64 blue: the blue screen and its light blue frame, keys lit in its yellow */
 [data-skin="c64"] {
   --ground: #2a1f6e; --top: #3a2d94; --panel: #34278a; --well: #221860;
-  --line: #4b3da8; --edge: #7869c4; --raised: #43369e; --hover: #5244b2;
+  --line: #4b3da8; --edge: #7869c4; --raised: #43369e; --hover: #4d3fac;
   --text: #dcd6ff; --quiet: #bcb5f7; --head: #ffffff; --value: #a8f2f6; --off: #8a7ed4; --map-quiet: #b0a8f2;
   --accent: #eef172; --lit-edge: #fffbb8; --on-accent: #221860; --glow: 238, 241, 114;
   --strong: #4b3da8; --strong-edge: #eef172; --fill: #a8a6f0; --bad: #ffa0b4;
-  --pick: #5244b2; --pick-edge: #a8a6f0; --on-pick: #ffffff;
+  --pick: #3e3196; --pick-edge: #a8a6f0; --on-pick: #ffffff;
   --radius: 0;
   --shine: 220, 214, 255;
   --cap-metal: #7869c4; --cap-top: linear-gradient(#5244b2, #43369e); --cap-side: #221860;
-  --ivory: #7869c4; --ivory-edge: #a8a6f0; --ivory-text: #ffffff; --ebony: #221860; --ebony-edge: #1a1250; --ebony-text: #dcd6ff;
+  --ivory: #6a5cb8; --ivory-edge: #a8a6f0; --ivory-text: #ffffff; --ebony: #221860; --ebony-edge: #1a1250; --ebony-text: #dcd6ff;
   --v1: #78e6ee; --v2: #ff8aa8; --v3: #b8f27a; --trace: #c8c0ff;
   --scope: #1a1250; --grid: #2a1f6e; --axis: #5a4cc0; --glass-line: #7869c4;
   --tray: #1a1250; --tray-lip: #34278a; --tray-edge: #5244b2; --drum: linear-gradient(#1a1250, #43369e 40%, #43369e 60%, #1a1250);
@@ -190,20 +190,24 @@
   --row-line: #101018; --row-num: #b4acd8; --row-beat: #0c0c16; --row-first: #18182c; --row-playing: #3a2410; --row-vel: #f6d6a8; --row-none: #34346a; --row-picked: #24243e; --row-cursor: #1e1a2e;
   --bright: #ffffff;
   --e-bar: #c79bd6; --e-bar-2: #8f9fe0; --e-key: #c79bd6; --e-key-hover: #dcb8e8; --e-key-ink: #000; --e-nav: #8f9fe0; --e-nav-hover: #b4c0f2;
+  --key: var(--e-key); --key-ink: var(--e-key-ink); --key-edge: var(--e-key); --key-hover: var(--e-key-hover);
+  --key-strong: var(--accent); --key-strong-ink: var(--e-key-ink); --key-strong-edge: var(--accent);
   /* pairs: --e-key-ink on --e-key, --e-key-ink on --e-key-hover, --e-key-ink on --e-nav, --e-key-ink on --e-nav-hover, --e-key-ink on --accent */
 }
-[data-skin="engage"] .top { border-bottom: 0; box-shadow: inset 0 -6px 0 var(--e-bar); border-radius: 0 0 0 26px; }
-[data-skin="engage"] .mark { margin: 0 -14px 0 -32px; padding: 0 14px 0 32px; background: var(--accent); color: var(--e-key-ink); border-radius: 0 0 0 26px; }
-[data-skin="engage"] .mark svg { stroke: var(--e-key-ink); }
-[data-skin="engage"] nav a { margin: 8px 0 12px; border: 0; border-radius: 999px; background: var(--e-nav); color: var(--e-key-ink); }
-[data-skin="engage"] nav a:hover { background: var(--e-nav-hover); color: var(--e-key-ink); }
-[data-skin="engage"] nav a[aria-current] { background: var(--accent); color: var(--e-key-ink); }
+/* The bars and pills are drawn behind the header's parts, so that nothing in it moves or shrinks */
+[data-skin="engage"] .top { border-bottom-color: transparent; box-shadow: inset 0 -6px 0 var(--e-bar); border-radius: 0 0 0 26px; }
+[data-skin="engage"] .mark { position: relative; isolation: isolate; color: var(--e-key-ink); }
+[data-skin="engage"] .mark::before { content: ""; position: absolute; inset: 0 -14px 0 -32px; z-index: -1; background: var(--accent); border-radius: 0 0 0 26px; }
+[data-skin="engage"] .mark svg { stroke: var(--e-key-ink); --l0: var(--e-key-ink); --l1: var(--e-key-ink); --l2: var(--e-key-ink); --l3: var(--e-key-ink); --l4: var(--e-key-ink); --l-ink: var(--accent); }
+[data-skin="engage"] .mark .fw { color: var(--e-key-ink); }
+[data-skin="engage"] nav a { position: relative; isolation: isolate; color: var(--e-key-ink); --hover: transparent; }
+[data-skin="engage"] nav a::before { content: ""; position: absolute; inset: 5px 0 9px; z-index: -1; border-radius: 999px; background: var(--e-nav); }
+[data-skin="engage"] nav a:hover { color: var(--e-key-ink); }
+[data-skin="engage"] nav a:hover::before { background: var(--e-nav-hover); }
+[data-skin="engage"] nav a[aria-current] { color: var(--e-key-ink); border-bottom-color: transparent; }
+[data-skin="engage"] nav a[aria-current]::before { background: var(--accent); }
 [data-skin="engage"] nav a[aria-current] svg { color: var(--e-key-ink); }
-[data-skin="engage"] .key:not(.voice) { background: var(--e-key); border-color: var(--e-key); color: var(--e-key-ink); }
-[data-skin="engage"] .key:not(.voice):hover { background: var(--e-key-hover); }
-[data-skin="engage"] .key:not(.voice).strong { background: var(--accent); border-color: var(--accent); }
-[data-skin="engage"] .key:active, [data-skin="engage"] .key.lit, [data-skin="engage"] .key[aria-pressed="true"] { background: var(--accent); border-color: var(--lit-edge); color: var(--e-key-ink); }
-[data-skin="engage"] .key:disabled { background: var(--hover); border-color: var(--hover); color: var(--off); }
+[data-skin="engage"] .key.voice { --key: var(--raised); --key-hover: var(--hover); }
 [data-skin="engage"] :is(.live, .group, .unit, .now-playing, .profile, #browse-box, .loop-edit, .loop-keys) { border-color: transparent; box-shadow: inset 8px 0 0 var(--e-bar); border-radius: 20px 6px 6px 20px; }
 [data-skin="engage"] :is(.group.osc1, .group.osc2, .group.osc3) { box-shadow: inset 8px 0 0 var(--c); }
 [data-skin="engage"] .stripes { transform: none; border-radius: 0 0 10px 10px; }
@@ -219,11 +223,11 @@
   --pick: #ddd8f2; --pick-edge: #7a6fc0; --on-pick: #1d1640;
   --radius: 10px;
   --shade: rgba(30, 30, 40, .3); --soft-shade: rgba(30, 30, 40, .15); --shine: 255, 255, 255; --backdrop: rgba(30, 30, 40, .45);
-  --cap-metal: #6a6a72; --cap-top: linear-gradient(#5a5a62, #45454c); --cap-side: #26262b;
+  --cap-metal: #6a6a72; --cap-top: linear-gradient(#f4f4f1, #dcdcd7); --cap-side: #8a8a84;
   --ivory: #ffffff; --ivory-edge: #a8a8a2; --ivory-text: #45454c; --ebony: #2c2c32; --ebony-edge: #141418; --ebony-text: #d8d8de;
   --v1: #005f9e; --v2: #b0106a; --v3: #7a5a00; --on-voice: #ffffff; --trace: #3a4a2a;
   --scope: #e6e9dc; --grid: #d6dbc8; --axis: #a8b096; --glass-line: #8a8a84;
-  --tray: #45454c; --tray-lip: #26262b; --tray-edge: #8a8a84; --drum: linear-gradient(#26262b, #5a5a62 40%, #5a5a62 60%, #26262b);
+  --tray: #45454c; --tray-lip: #26262b; --tray-edge: #8a8a84; --drum: linear-gradient(#c9c9c4, #f4f4f1 40%, #f4f4f1 60%, #c9c9c4);
   --dip-pin: #8a8a84; --dip-body: #2c2c32; --dip-text: #c8c8cc; --label-back: rgba(255, 255, 255, .85); --drop-back: rgba(228, 228, 224, .94);
   --stripe-1: #d6202e; --stripe-2: #6a5ad0; --stripe-3: #2e8a4a; --stripe-4: #1f9fe0; --stripe-5: #45454c; --splat-1: #d6202e; --splat-3: #e8c21a; --splat-alpha: .1;
   --row-line: #d6dbc8; --row-num: #54545a; --row-beat: #eef0e6; --row-first: #dde2cf; --row-playing: #f6d4d6; --row-vel: #3a3a40; --row-none: #a8b096; --row-picked: #d4d8ee; --row-cursor: #e0e4d4;
@@ -240,7 +244,7 @@
   --text: #e8e8e8; --quiet: #b0b0b0; --head: #f4f4f4; --value: #ffc861; --off: #808080; --map-quiet: #b0b0b0;
   --accent: #ffb32e; --lit-edge: #ffd27a; --on-accent: #1a1200; --glow: 255, 179, 46; --lit-glow: none;
   --strong: #4a3a1a; --strong-edge: #c28a20; --fill: #c98c1e; --bad: #ff8080;
-  --pick: #3b4a5e; --pick-edge: #6a8fbf; --on-pick: #f0f5ff;
+  --pick: #2f3b49; --pick-edge: #6a8fbf; --on-pick: #f0f5ff;
   --radius: 2px; --sheen: none; --face: none; --relief: none; --inset: none;
   --shine: 255, 255, 255;
   --cap-metal: #8a8a8a; --cap-edge: 0 0 0 1px #1e1e1e; --cap-top: linear-gradient(#555, #555); --cap-side: #1e1e1e;
@@ -264,7 +268,7 @@
   --text: #e0e7eb; --quiet: #a2b2bc; --head: #ffffff; --value: #ffb860; --off: #718089; --map-quiet: #a2b2bc;
   --accent: #ff8f1f; --lit-edge: #ffb867; --on-accent: #1a0d00; --glow: 255, 143, 31;
   --strong: #4a3420; --strong-edge: #c9762a; --fill: #d0781f; --bad: #ff7f70;
-  --pick: #34502a; --pick-edge: #7fbf3f; --on-pick: #eaffd6;
+  --pick: #2a4022; --pick-edge: #7fbf3f; --on-pick: #eaffd6;
   --radius: 3px;
   --shine: 220, 240, 255;
   --cap-metal: #6a7880; --cap-top: linear-gradient(#56636b, #46525a); --cap-side: #12171a;
@@ -290,6 +294,7 @@
   --strong: #062038; --strong-edge: #29b6ff; --fill: #1e8fd0; --bad: #ff7a96;
   --pick: #071f38; --pick-edge: #29b6ff; --on-pick: #e6f7ff;
   --radius: 0; --sheen: none; --inset: none;
+  --key: transparent;
   --face: linear-gradient(var(--accent), var(--accent)) 0 0 / 14px 1px no-repeat, linear-gradient(var(--accent), var(--accent)) 0 0 / 1px 14px no-repeat,
     linear-gradient(var(--accent), var(--accent)) 100% 100% / 14px 1px no-repeat, linear-gradient(var(--accent), var(--accent)) 100% 100% / 1px 14px no-repeat;
   --relief: 0 0 18px rgba(41, 182, 255, .07);
@@ -306,9 +311,6 @@
   --bright: #ffffff;
 }
 [data-skin="quantum"] .top { box-shadow: inset 0 -1px 0 var(--accent), 0 1px 12px rgba(41, 182, 255, .25); border-bottom-color: transparent; }
-[data-skin="quantum"] .key:not(.lit, :active, [aria-pressed="true"]) { background-color: transparent; }
-[data-skin="quantum"] .key:not(.lit, :active, [aria-pressed="true"]):hover { background-color: var(--hover); }
-[data-skin="quantum"] h1 { font-weight: 300; letter-spacing: .02em; }
 
 /* The key in the header, and the sheet it opens ------------------------------------------------ */
 .tool { display: flex; align-items: center; gap: 8px; padding: 0 12px; border: 0; border-top: 3px solid transparent; border-bottom: 3px solid transparent; background: none; color: var(--quiet); font: inherit; cursor: pointer; white-space: nowrap; }

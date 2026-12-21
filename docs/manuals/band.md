@@ -1,6 +1,6 @@
 # QuantumBand
 
-<!-- manual name=QuantumBand logo=".mark" subtitle="The main board: one keyboard, the clock and every instrument of the band" date=2026-12-21 print="All of this and more is in the manual to print, docs/manuals/band.pdf in the project." colophon="QuantumSID is free software and open hardware by Robert Mech. Firmware and pages: GPL-3.0-or-later. Hardware: CERN-OHL-S-2.0. The screenshots show the page against a stand-in for the boards on a PC, with made-up instruments, names and addresses. This manual and the guide on the page are made from one text, docs/manuals/band.md." -->
+<!-- manual name=QuantumBand logo=".mark svg" subtitle="The main board: one keyboard, the clock and every instrument of the band" date=2026-12-21 print="All of this and more is in the manual to print, docs/manuals/band.pdf in the project." colophon="QuantumSID is free software and open hardware by Robert Mech. Firmware and pages: GPL-3.0-or-later. Hardware: CERN-OHL-S-2.0. The screenshots show the page against a stand-in for the boards on a PC, with made-up instruments, names and addresses. This manual and the guide on the page are made from one text, docs/manuals/band.md." -->
 
 <!--
   The source of the manual of the main board and of the guided tours on its page. How to write

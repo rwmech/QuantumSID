@@ -24,6 +24,12 @@
   --accent: #ff8526; --accent-ink: var(--accent); --lit-edge: #ffa660; --on-accent: #1a0b00;
   --glow: 255, 133, 38; --lit-glow: 0 0 14px rgba(var(--glow), .5); --focus: var(--text);
   --strong: #42240f; --strong-edge: #c2631d; --fill: #b55f20; --bad: #ff8d7a;
+  /* A key at rest and a strong one. A skin that draws keys its own way sets these, never a rule
+     on .key, so that the states of a key (lit, pressed, record, taken, muted) keep their colours */
+  --key: var(--raised); --key-ink: var(--text); --key-edge: var(--edge); --key-hover: var(--hover);
+  --key-strong: var(--strong); --key-strong-ink: var(--value); --key-strong-edge: var(--strong-edge);
+  /* The band logo, main.css: the cells around it and the main board in the middle */
+  --l1: var(--accent); --l2: var(--v2); --l3: var(--v1); --l4: var(--v3); --l0: var(--head); --l-ink: var(--top);
   --pick: #30200f; --pick-edge: #7a451c; --on-pick: #f1ddc8;
   --shade: #000; --soft-shade: rgba(0, 0, 0, .5); --shine: 255, 236, 214; --backdrop: rgba(0, 0, 0, .7);
   --cap-metal: #5b5148;
@@ -117,12 +123,12 @@ main { flex: 1; outline: none; }
 .key {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   min-height: 36px; padding: 2px 14px;
-  border: 1px solid var(--edge); border-radius: var(--radius);
-  background: var(--sheen) var(--raised); color: var(--text); font: inherit; cursor: pointer; white-space: nowrap;
+  border: 1px solid var(--key-edge); border-radius: var(--radius);
+  background: var(--sheen) var(--key); color: var(--key-ink); font: inherit; cursor: pointer; white-space: nowrap;
   box-shadow: var(--relief);
 }
-.key:hover { background-color: var(--hover); }
-.key.strong { background-color: var(--strong); border-color: var(--strong-edge); color: var(--value); }
+.key:hover { background-color: var(--key-hover); }
+.key.strong { background-color: var(--key-strong); border-color: var(--key-strong-edge); color: var(--key-strong-ink); }
 .key:active, .key.lit, .key[aria-pressed="true"] { background-color: var(--accent); border-color: var(--lit-edge); color: var(--on-accent); box-shadow: var(--lit-glow); }
 .key.strong:hover { filter: brightness(1.12); }
 .key:disabled { cursor: default; background: var(--well); border-color: var(--line); color: var(--off); filter: none; box-shadow: none; }

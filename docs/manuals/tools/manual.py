@@ -3,12 +3,13 @@
 # Description: makes the printed manuals and the guided tours of the pages from one source text
 #              per manual, and checks that the two agree
 # Status: complete
-# Required: Python 3.7 or later, standard library only. For build: an installed Brave, Chrome or
-#           Chromium (cdp.py), and the mock servers of host/esp32-web
+# Required: Python 3.7 or later, standard library only. For build: an installed Brave (cdp.py
+#           takes no other browser), and the mock servers of host/esp32-web
 #
 #   python docs/manuals/tools/manual.py tours          writes the tours.js of every page
 #   python docs/manuals/tools/manual.py check          fails if a tours.js is out of date, a source
-#                                                      is wrong, or a PDF lacks a step
+#                                                      is wrong, a PDF lacks a step, or a PDF was
+#                                                      not built from the source and page there are
 #   python docs/manuals/tools/manual.py build sid      screenshots, HTML and PDF of one manual
 #       --out DIR        where the screenshots and the HTML go, docs/manuals/build/ by default
 #       --keep-shots     use the screenshots of the last run
@@ -21,6 +22,7 @@
 
 import argparse
 import datetime
+import hashlib
 import html
 import json
 import os
@@ -397,14 +399,82 @@ def pdf_objects(data):
     return found
 
 
-def clean_info(data):
+def clean_info(data, date):
     """The browser writes its user agent, with the system of the PC, as the creator of the PDF.
-    It is replaced by the name of this tool, padded to the same length so that no offset moves."""
+    It is replaced by the name of this tool, padded to the same length so that no offset moves.
+    The times of the print become the date of the manual at midnight, so that a build with no
+    change gives the same file, byte for byte."""
     def swap(m):
         room = len(m.group(1))
         name = b"QuantumSID manual.py"[:room]
         return b"/Creator (" + name + b" " * (room - len(name)) + b")"
-    return re.sub(rb"/Creator \(((?:[^()\\]|\\.)*)\)", swap, data, count=1)
+    data = re.sub(rb"/Creator \(((?:[^()\\]|\\.)*)\)", swap, data, count=1)
+    day = re.sub(r"[^0-9]", "", date)[:8].encode("ascii")
+
+    def fixed(m):
+        zone = m.group(3)
+        zone = b"+00'00'" if len(zone) == 7 else b"Z" + b" " * (len(zone) - 1) if zone else b""
+        return b"/" + m.group(1) + b" (D:" + day + b"000000" + zone + b")"
+    return re.sub(rb"/(CreationDate|ModDate) \(D:(\d{14})([^)]*)\)", fixed, data)
+
+
+# What a manual is made from, so that check can tell a PDF that is behind them ----
+
+STAMPS = os.path.join(MANUALS_DIR, "stamps.json")
+
+
+def page_files(manual):
+    """The files of the page that the screenshots of a manual show, as the firmware serves them."""
+    page = manual.config["page"]
+    if manual.config.get("embed"):
+        with open(page, encoding="utf-8") as f:
+            found = re.search(r'kPage\[\] = R"\((.*?)\)";', f.read(), re.S)
+        files = {"page": found.group(1) if found else ""}
+        for name in ("guide.js", "guide.css"):
+            with open(os.path.join(WEB, "web", name), encoding="utf-8") as f:
+                files[name] = f.read()
+        return files
+    sys.path.insert(0, os.path.join(WEB, "tools"))
+    import web_parts
+    return web_parts.page(WEB, manual.name == "band")
+
+
+def inputs_hash(manual, seen=()):
+    """sha256 of the source, manual.css and the page files, and of a manual whose logo is borrowed."""
+    h = hashlib.sha256()
+    h.update(manual.text.encode("utf-8"))
+    with open(os.path.join(HERE, "manual.css"), encoding="utf-8") as f:
+        h.update(f.read().replace("\r\n", "\n").encode("utf-8"))
+    for name, text in sorted(page_files(manual).items()):
+        h.update(name.encode("utf-8") + b"\0" + text.replace("\r\n", "\n").encode("utf-8") + b"\0")
+    borrow = manual.meta.get("logo-of")
+    if borrow and borrow not in seen:
+        h.update(inputs_hash(Manual(borrow), seen + (manual.name,)).encode("ascii"))
+    return h.hexdigest()
+
+
+def file_hash(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def stamps():
+    if not os.path.exists(STAMPS):
+        return {}
+    with open(STAMPS, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def write_stamp(manual, pdf_path, out, shots, logos):
+    found = stamps()
+    h = hashlib.sha256()
+    for name in sorted(s["file"] for s in shots.values()) + logos:
+        with open(os.path.join(out, name), "rb") as f:
+            h.update(name.encode("utf-8") + b"\0" + f.read())
+    found[manual.name] = dict(inputs=inputs_hash(manual), shots=h.hexdigest(), pdf=file_hash(pdf_path))
+    with open(STAMPS, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(dict(sorted(found.items())), f, indent=1)
+        f.write("\n")
 
 
 def pdf_pages_and_dests(path):
@@ -444,7 +514,7 @@ def name_of(raw):
 
 # HTML of the manual ------------------------------------------------------
 
-def render(manual, shots, pages=None, logo=None):
+def render(manual, shots, pages=None, logos=()):
     """The whole manual as one HTML page for print. `pages` has the page of every anchor, from
     the run before, for the contents and the index."""
     pages = pages or {}
@@ -521,7 +591,9 @@ def render(manual, shots, pages=None, logo=None):
             last = first
         letters.append('<li><a href="#%s"><span>%s</span>%s</a></li>' % (ident, inline(term), page_no(ident)))
 
-    logo_html = '<img class="logo" src="%s" alt="">' % logo if logo else ""
+    # The band's logo first, then the instrument's own icon
+    logo_html = "".join('<img class="%s" src="%s" alt="">' % ("family" if name == "family.png" else "own", name) for name in logos)
+    logo_html = '<div class="logos">%s</div>' % logo_html if logo_html else ""
     out.append("<!DOCTYPE html>")
     out.append('<html lang="en"><head><meta charset="utf-8"><title>%s</title>' % html.escape(meta.get("title", "")))
     out.append('<link rel="stylesheet" href="manual.css">')
@@ -789,14 +861,46 @@ def shot_clip(browser, path, clip, scale):
         f.write(base64.b64decode(data))
 
 
+# Run in the page: the steps and areas of the tours of one screen that are not on the page
+MISSING = r"""
+((wanted) => wanted.filter((w) => { try { return !document.querySelector(w.target); } catch (e) { return true; } }).map((w) => w.id + ' ' + w.target))
+"""
+
+
+def verify_targets(manual, scratch):
+    """Every step and area of every tour has to be on the page that the mock serves, as the page
+    tests of the SID and the band check it too. For the small pages this is the only check."""
+    sys.path.insert(0, HERE)
+    import cdp
+    missing = []
+    with Mock(manual, scratch) as mock, cdp.Browser(scratch) as browser:
+        browser.size(1440, 900, 1)
+        base = "http://localhost:%d" % mock.port
+        browser.go(base + "/#", settle=1.0)
+        browser.js("localStorage.setItem('quantumsid-guide-offered', 'shot')")
+        screens = {}
+        for t in manual.tours:
+            screens.setdefault(t.get("go") or "", []).append(t)
+        for go, tours in screens.items():
+            browser.go(base + "/?targets" + (go or "#"), settle=2.0)
+            wanted = []
+            for t in tours:
+                wanted.append(dict(id=t["id"], target=t["area"]))
+                wanted += [dict(id=t["id"] + "/" + st["id"], target=st["target"]) for st in t["steps"]]
+            missing += browser.js("%s(%s)" % (MISSING, json.dumps(wanted))) or []
+    if missing:
+        raise Problem("%s: not on the page: %s" % (manual.name, ", ".join(missing)))
+
+
 def take_logo(browser, out, selector):
     import base64
     browser.size(1280, 400, 6)
     browser.js("scrollTo(0, 0)")
     time.sleep(0.3)
     r = browser.js("(() => { const r = document.querySelector(%s).getBoundingClientRect(); return [r.left + scrollX, r.top + scrollY, r.width, r.height]; })()" % json.dumps(selector))
+    # A drawing with 2 px around it, on the ground of the page, which is that of the cover too
     data = browser.call("Page.captureScreenshot", format="png", captureBeyondViewport=False,
-                        clip=dict(x=r[0] - 6, y=r[1] + 4, width=r[2] + 12, height=r[3] - 8, scale=1))["data"]
+                        clip=dict(x=r[0] - 2, y=r[1] - 2, width=r[2] + 4, height=r[3] + 4, scale=1))["data"]
     with open(os.path.join(out, "logo.png"), "wb") as f:
         f.write(base64.b64decode(data))
     return "logo.png"
@@ -815,24 +919,27 @@ def build(name, out, keep, pdf_path, scale):
         shots, logo = kept["shots"], kept["logo"]
     else:
         shots, logo = take_shots(manual, out, scale)
-    # A page without a logo of its own, such as that of the MIDI bridge, borrows the band's
+    # Every instrument's cover carries the band's logo too, taken from the band's manual
+    logos = []
     borrow = manual.meta.get("logo-of")
-    if logo is None and borrow:
+    if borrow:
         theirs = os.path.join(os.path.dirname(out), borrow, "logo.png")
-        if os.path.exists(theirs):
-            shutil.copy(theirs, os.path.join(out, "logo.png"))
-            logo = "logo.png"
-        else:
-            print("no logo on the cover: build the manual of %s first" % borrow)
+        if not os.path.exists(theirs):
+            raise SystemExit("no logo of %s for the cover: build the manual of %s first" % (borrow, borrow))
+        shutil.copy(theirs, os.path.join(out, "family.png"))
+        logos.append("family.png")
+    if logo:
+        logos.append(logo)
     page = os.path.join(out, "manual.html")
     scratch = os.path.join(out, "run")
     os.makedirs(scratch, exist_ok=True)
+    verify_targets(manual, scratch)
     pages = {}
     draft = os.path.join(scratch, "draft.pdf")
     with cdp.Browser(scratch) as browser:
         for attempt in range(4):
             with open(page, "w", encoding="utf-8") as f:
-                f.write(render(manual, shots, pages, logo))
+                f.write(render(manual, shots, pages, logos))
             browser.go("file:///" + page.replace("\\", "/"), settle=0.8)
             browser.pdf(draft)
             count, found = pdf_pages_and_dests(draft)
@@ -841,9 +948,11 @@ def build(name, out, keep, pdf_path, scale):
             pages = found
     os.makedirs(os.path.dirname(pdf_path), exist_ok=True)
     with open(draft, "rb") as f:
-        data = clean_info(f.read())
+        data = clean_info(f.read(), manual.meta.get("date") or datetime.date.today().isoformat())
     with open(pdf_path, "wb") as f:
         f.write(data)
+    if os.path.abspath(pdf_path) == os.path.abspath(os.path.join(MANUALS_DIR, name + ".pdf")):
+        write_stamp(manual, pdf_path, out, shots, logos)
     missing = check_pdf(manual, pdf_path)
     size = os.path.getsize(pdf_path)
     print("%s: %d pages, %d KB, %d tours with %d steps" % (os.path.relpath(pdf_path, ROOT), count, size // 1024,
@@ -883,6 +992,13 @@ def check(names):
                 bad.append("%s: the area of the tour %s is not marked in %s" % (name, t["id"], os.path.relpath(manual.config["page"], ROOT)))
         pdf = os.path.join(MANUALS_DIR, name + ".pdf")
         missing = check_pdf(manual, pdf)
+        stamp = stamps().get(name)
+        if not stamp:
+            bad.append("%s has no stamp in %s: run manual.py build %s" % (os.path.relpath(pdf, ROOT), os.path.relpath(STAMPS, ROOT), name))
+        elif os.path.exists(pdf) and stamp.get("pdf") != file_hash(pdf):
+            bad.append("%s is not the file that manual.py built: run manual.py build %s" % (os.path.relpath(pdf, ROOT), name))
+        elif stamp.get("inputs") != inputs_hash(manual):
+            bad.append("%s was built from another %s, manual.css or page: run manual.py build %s" % (os.path.relpath(pdf, ROOT), manual.config["source"], name))
         if missing:
             bad.append("%s lacks the steps %s: run manual.py build %s" % (os.path.relpath(pdf, ROOT), ", ".join(missing), name))
         else:

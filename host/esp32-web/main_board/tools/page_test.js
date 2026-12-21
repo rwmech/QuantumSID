@@ -544,6 +544,57 @@
     }
   }
 
+  // A skin changes colours and shapes, never where a control is or how large: every control of
+  // every screen stands where it does in Default, to half a pixel, and with a finger none that
+  // has 44 px gets less. Once more in Default after each skin, so that what moves by itself, such
+  // as a clock or a list that fills, is left out
+  async function skinsKeepTheLayout(screens) {
+    const controls = () => [...document.querySelectorAll('button, a[href], input, select, textarea, summary, [role="tab"], [role="slider"], [tabindex="0"]')]
+      .filter((n) => n.getClientRects().length && n.checkVisibility());
+    const shape = () => new Map(controls().map((n) => {
+      const r = n.getBoundingClientRect();
+      return [n, [r.left, r.top, r.width, r.height]];
+    }));
+    const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const coarse = matchMedia('(pointer: coarse)').matches;
+    const kept = localStorage.getItem('qsid-skin');
+    const was = location.hash;
+    const bad = [];
+    const named = (n) => n.id || n.getAttribute('aria-label') || n.textContent.trim().slice(0, 20) || n.className || n.tagName;
+    try {
+      for (const screen of screens) {
+        location.hash = '#' + screen;
+        await wait(500);
+        for (const [, id] of SKIN.list) {
+          if (id === 'default') continue;
+          SKIN.pick('default');
+          await frame();
+          const base = shape();
+          SKIN.pick(id);
+          await frame();
+          const now = shape();
+          SKIN.pick('default');
+          await frame();
+          const again = shape();
+          for (const [n, r] of base) {
+            const still = again.get(n);
+            if (!still || still.some((v, i) => Math.abs(v - r[i]) > 0.5)) continue;  // it moves by itself
+            const m = now.get(n);
+            if (!m) bad.push(id + ' hides ' + named(n) + ' on ' + screen);
+            else if (m.some((v, i) => Math.abs(v - r[i]) > 0.5)) bad.push(id + ' moves ' + named(n) + ' on ' + screen + ' to ' + m.map(Math.round));
+            else if (coarse && Math.min(r[2], r[3]) >= 44 && Math.min(m[2], m[3]) < 44) bad.push(id + ' makes ' + named(n) + ' smaller than 44 px');
+          }
+        }
+      }
+    } finally {
+      SKIN.pick(kept || 'default');
+      location.hash = was;
+      await wait(300);
+      if (!kept) localStorage.removeItem('qsid-skin');
+    }
+    if (bad.length) throw new Error(bad.length + ': ' + bad.slice(0, 12).join('; '));
+  }
+
   async function run() {
     await until(() => state && midi && targets.length);
     if (document.body.dataset.setup) {  // --first-start
@@ -568,6 +619,7 @@
     await test('and this page shows its own pick', null, () => document.documentElement.dataset.skin === 'quantum' && !$$('#skins .skin-card')[0].disabled);
     await test('each instrument can keep its own again', () => $('skins-band-free').click(), () => state.settings.skin === 0 && /own page/.test($('skins-band-now').textContent));
     await test('the sheet closes', () => $('skins-close').click(), () => !$('skins').open);
+    await test('no skin moves a control or makes it smaller', () => skinsKeepTheLayout(['live', 'loops', 'knobs', 'settings']), () => true);
     await test('the header names the firmware and its build', null, () => $('fw-tag').textContent === state.system.version + ' ' + state.system.build
       && /-dirty$/.test($('fw-tag').textContent) && $('version').textContent === $('fw-tag').textContent);
     if (!plugged()) {

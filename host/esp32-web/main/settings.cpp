@@ -15,6 +15,7 @@
 #include <atomic>
 
 #include "app.h"
+#include "cJSON.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "light_mix.h"
@@ -111,6 +112,31 @@ bool set(Set id, int value)
     }
     app::changed();
     return true;
+}
+
+const char *change(const cJSON *body, const Set *allowed, int count)
+{
+    constexpr const char *kNo = "That setting does not take this value";
+    // First all of them are looked at, then set, so that a bad one changes nothing
+    bool any = false;
+    const cJSON *v;
+    cJSON_ArrayForEach(v, body)
+    {
+        const int id = v->string ? find(v->string) : -1;
+        const bool ours = id >= 0 && std::find(allowed, allowed + count, static_cast<Set>(id)) != allowed + count;
+        if (!ours || !cJSON_IsNumber(v) || v->valuedouble != v->valueint || v->valueint < kDefs[id].min || v->valueint > kDefs[id].max) {
+            return kNo;
+        }
+        any = true;
+    }
+    if (!any) {
+        return kNo;
+    }
+    cJSON_ArrayForEach(v, body)
+    {
+        set(static_cast<Set>(find(v->string)), v->valueint);
+    }
+    return nullptr;
 }
 
 int find(const char *key)

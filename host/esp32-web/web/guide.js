@@ -88,7 +88,9 @@ const guide = (() => {
   let target = null;    // what the step points at
   let cameFrom = null;  // focus before the tour, gets it back afterwards
   let tabsBefore = [];  // tabs that were chosen, chosen again afterwards
+  let opened = [];      // what the tour opened to show a control, closed again afterwards
   let drawn = '';       // where spot and card are, so that a frame with no change costs nothing
+  let frame = 0;        // the one frame asked for, 0 while none is: one loop, whatever happens
   const spot = make('div', { id: 'guide-spot', hidden: true });
   const card = make('div', { id: 'guide-card', role: 'dialog', 'aria-labelledby': 'guide-title', 'aria-describedby': 'guide-text', hidden: true });
   const count = make('p', { id: 'guide-count' });
@@ -114,7 +116,10 @@ const guide = (() => {
         if (shown(node)) break;
         const opener = find(way);
         // A key that opens and closes is pressed only to open
-        if (opener && shown(opener) && opener.getAttribute('aria-expanded') !== 'true' && !opener.closest('details[open] > summary')) opener.click();
+        if (opener && shown(opener) && opener.getAttribute('aria-expanded') !== 'true' && !opener.closest('details[open] > summary')) {
+          if (!opened.includes(opener)) opened.push(opener);
+          opener.click();
+        }
         node = find(s.target);
       }
       if (shown(node) || !s.optional) break;
@@ -136,7 +141,16 @@ const guide = (() => {
     if (into && !inView(rectOf(target))) into.scrollIntoView({ block: 'center', inline: 'nearest' });
     drawn = '';
     place();
+    if (!frame) frame = requestAnimationFrame(follow);
     next.focus({ preventScroll: true });
+  }
+
+  // Spot and card follow their control while the page moves under them, once a frame
+  function follow() {
+    frame = 0;
+    if (!tour) return;
+    place();
+    frame = requestAnimationFrame(follow);
   }
 
   // Not under the header that stays on top, nor under the bars at the bottom
@@ -202,7 +216,6 @@ const guide = (() => {
       card.style.left = Math.round(x) + 'px';
       card.style.top = Math.round(y) + 'px';
     }
-    requestAnimationFrame(place);
   }
 
   function start(chosen, from = -1) {
@@ -224,10 +237,12 @@ const guide = (() => {
       return true;
     }
     offer.hidden = true;
+    if (!offered()) answer('took');  // a tour started any way is an answer to the offer
     tour = chosen;
     at = from;
     cameFrom = document.activeElement;
     tabsBefore = [...document.querySelectorAll('[role="tab"][aria-selected="true"]')];
+    opened = [];
     document.body.append(spot, card);
     document.body.dataset.guide = chosen.id;
     show(from);
@@ -238,11 +253,20 @@ const guide = (() => {
     if (!tour) return;
     tour = null;
     target = null;
+    cancelAnimationFrame(frame);
+    frame = 0;
     spot.hidden = true;
     card.hidden = true;
     delete document.body.dataset.guide;
-    // The tabs the tour opened go back to those that were open, as a click would
+    // All as it was, as clicks would put it, so that the page keeps what it stores of them: first
+    // the tabs, while what holds them is still open, then what the tour opened, the last first
     for (const tab of tabsBefore) if (tab.isConnected && tab.getAttribute('aria-selected') !== 'true' && shown(tab)) tab.click();
+    for (const opener of opened.reverse()) {
+      if (!opener.isConnected || !shown(opener)) continue;
+      const fold = opener.closest('details > summary') && opener.closest('details');
+      if (fold ? fold.open : opener.getAttribute('aria-expanded') === 'true') opener.click();
+    }
+    opened = [];
     if (!quiet && cameFrom && cameFrom.isConnected && cameFrom !== document.body) cameFrom.focus({ preventScroll: true });
   }
 
@@ -251,7 +275,7 @@ const guide = (() => {
   close.addEventListener('click', () => end());
 
   // Only the arrows and Escape, and the arrows only where they do nothing else
-  const busy = (t) => t.closest?.('input, select, textarea, [role="slider"], [role="tablist"], [role="listbox"], #sound-list, #piano, [contenteditable="true"], dialog');
+  const busy = (t) => t.closest?.('input, select, textarea, [role="slider"], [role="tablist"], [role="listbox"], [role="menu"], [role="radiogroup"], [popover]:not(#guide-sheet), #sound-list, #piano, [contenteditable="true"], dialog');
   addEventListener('keydown', (e) => {
     if (!tour || e.ctrlKey || e.altKey || e.metaKey) return;
     if (e.key === 'Escape') {
@@ -386,5 +410,5 @@ const guide = (() => {
   }
 
   init();
-  return { start, end, tours, open: () => tour, step: () => at, offer, sheet, card, maybeOffer };
+  return { start, end, tours, open: () => tour, step: () => at, offer, sheet, card, maybeOffer, frames: () => frame };
 })();

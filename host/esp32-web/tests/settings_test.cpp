@@ -10,6 +10,7 @@
 #include "settings.h"
 
 #include "app.h"
+#include "cJSON.h"
 #include "qsid_protocol.h"
 #include "status_light.h"
 #include "test.h"
@@ -51,4 +52,33 @@ TEST(silent_is_heard_and_leaves_the_volume)
     CHECK_EQ(settings::take_module_changes(), kVolume);
     CHECK_EQ(volume(), 90);
     CHECK(!settings::set(Set::Silent, 2));
+}
+
+TEST(settings_change_is_all_or_nothing)
+{
+    // The main board's /api/settings: a bad skin beside a good light must change neither
+    settings::start();
+    const Set ours[] = {Set::Light, Set::Skin};
+    const int light = settings::get(Set::Light);
+    const int skin = settings::get(Set::Skin);
+    const auto change = [&](const char *json) {
+        cJSON *body = cJSON_Parse(json);
+        const char *said = settings::change(body, ours, 2);
+        cJSON_Delete(body);
+        return said;
+    };
+    CHECK(change("{\"light\":50,\"skin\":99}") != nullptr);
+    CHECK(change("{\"skin\":3,\"light\":-1}") != nullptr);
+    CHECK(change("{\"light\":50,\"volume\":10}") != nullptr);
+    CHECK(change("{\"light\":50,\"skin\":2.5}") != nullptr);
+    CHECK(change("{\"light\":50,\"skin\":\"3\"}") != nullptr);
+    CHECK(change("{}") != nullptr);
+    CHECK_EQ(settings::get(Set::Light), light);
+    CHECK_EQ(settings::get(Set::Skin), skin);
+    CHECK(change("{\"light\":50,\"skin\":3}") == nullptr);
+    CHECK_EQ(settings::get(Set::Light), 50);
+    CHECK_EQ(settings::get(Set::Skin), 3);
+    CHECK(change("{\"skin\":0}") == nullptr);
+    CHECK_EQ(settings::get(Set::Skin), 0);
+    CHECK_EQ(settings::get(Set::Light), 50);
 }

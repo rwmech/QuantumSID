@@ -23,7 +23,9 @@ import subprocess
 
 def _git(folder, *args):
     try:
-        done = subprocess.run(["git", "-C", folder, *args], capture_output=True, text=True, timeout=20)
+        # --no-optional-locks: status would refresh the index and take its lock, and a commit or a
+        # second build at the same moment then fails with "index.lock exists"
+        done = subprocess.run(["git", "--no-optional-locks", "-C", folder, *args], capture_output=True, text=True, timeout=20)
     except (OSError, subprocess.SubprocessError):
         return None
     return done.stdout.strip() if done.returncode == 0 else None

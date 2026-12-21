@@ -8,6 +8,23 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+/* The band logo, a patch matrix of 3 by 3: the colours come from app.css, so that every skin can set them */
+.mark svg.logo { width: 30px; height: 30px; stroke-width: 1; }
+.mark svg.logo .l1 { stroke: var(--l1); }
+.mark svg.logo .l2 { stroke: var(--l2); }
+.mark svg.logo .l3 { stroke: var(--l3); }
+.mark svg.logo .l4 { stroke: var(--l4); }
+.mark svg.logo .l0 { fill: var(--l0); stroke: none; }
+.mark svg.logo .li { stroke: var(--l-ink); }
+
+/* The band's lamps say more than those of the SID, so its header needs a little more room on a tablet */
+@media (min-width: 721px) and (max-width: 860px) {
+  .top { gap: 8px; }
+  nav a { padding: 0 4px; }
+  .lamps { gap: 6px; }
+  .mark { gap: 6px; }
+}
+
 /* Transport: on top of the live page, and stays there while it scrolls */
 .transport { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 16px 30px; flex-wrap: wrap; margin: -22px -32px 22px; padding: 12px 32px 14px; background: var(--top); border-bottom: 1px solid var(--line); box-shadow: 0 6px 14px var(--soft-shade); }
 .transport .buttons { gap: 5px; padding: 5px 5px 9px; margin: 0; }
