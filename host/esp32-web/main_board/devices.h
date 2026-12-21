@@ -52,13 +52,17 @@ inline Setup start()  // all keys to the chosen one
     return s;
 }
 
+// The same instrument with the same transpose. One instrument may be in a part twice an octave
+// apart, as a layer with itself
 inline bool same(const Target &a, const Target &b)
 {
-    return a.chosen == b.chosen && memcmp(a.id, b.id, sizeof a.id) == 0;
+    return a.chosen == b.chosen && memcmp(a.id, b.id, sizeof a.id) == 0 && a.transpose == b.transpose;
 }
 
 // Makes a setup fit to use, whatever it came from. False if it was not: then it is start().
-// Parts are sorted by their lowest key and may not overlap. A target twice in one part is once.
+// Parts are sorted by their lowest key and may not overlap. The same target twice in one part
+// is refused. "The one you play" and an instrument by name may still be the same one at times:
+// the Conductor then plays the key there once.
 inline bool clean(Setup &s)
 {
     bool ok = s.parts >= 1 && s.parts <= kParts;

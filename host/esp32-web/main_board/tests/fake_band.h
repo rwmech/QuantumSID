@@ -442,7 +442,7 @@ public:
                 air_.push_back({at(), kToUnit, static_cast<int>(i), true, Bytes(frame, frame + len)});
             }
             if (!deaf) {
-                air_.push_back({at(), kConfirm, static_cast<int>(i), arrives && !hit(unsure) && !doubt, {}});
+                air_.push_back({at(), kConfirm, static_cast<int>(i), arrives && !hit(unsure) && !doubt, Bytes(frame, frame + len)});
             }
         }
         return true;
@@ -464,7 +464,7 @@ public:
                 air_.pop_front();
                 Unit &u = *units[e.unit];
                 if (e.what == kConfirm) {
-                    main->sent(u.id, e.good, now);
+                    main->sent(u.id, Conductor::number_of(e.data.data(), e.data.size()), e.good, now);
                 } else if (e.what == kToMain) {
                     main->received(e.data.data(), e.data.data() + 6, e.data.size() - 6, now);
                 } else if (u.on) {

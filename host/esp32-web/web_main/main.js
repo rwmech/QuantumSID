@@ -664,14 +664,19 @@ function targetPick(parts, p, t, send) {
     el('option', { value: 'chosen' }, 'The one you play'),
     ...units().map((u) => el('option', { value: u.id }, u.name)));
   if (t.id !== 'chosen' && !units().some((u) => u.id === t.id)) pick.append(el('option', { value: t.id }, 'One that is not in the band'));
-  for (const o of pick.options) o.disabled = o.value !== t.id && p.to.some((other) => other.id === o.value);
+  for (const o of pick.options) o.disabled = o.value !== t.id && takenIn(p, t, o.value, t.transpose);
   pick.value = t.id;
   return pick;
 }
 
-function transposePick(t, send) {
+// The same instrument may be in a part twice, but not with the same transpose
+const takenIn = (p, t, id, move) => p.to.some((other) => other !== t && other.id === id && other.transpose === move);
+
+function transposePick(p, t, send) {
   const pick = el('select', { 'aria-label': 'Transpose', onchange: () => { t.transpose = Number(pick.value); send(); } });
-  for (let n = MOST_TRANSPOSE; n >= -MOST_TRANSPOSE; n--) pick.append(el('option', { value: String(n) }, n > 0 ? '+' + n : n < 0 ? '\u2212' + -n : 'Not moved'));
+  for (let n = MOST_TRANSPOSE; n >= -MOST_TRANSPOSE; n--) {
+    pick.append(el('option', { value: String(n), disabled: n !== t.transpose && takenIn(p, t, t.id, n) }, n > 0 ? '+' + n : n < 0 ? '\u2212' + -n : 'Not moved'));
+  }
   pick.value = String(t.transpose);
   return pick;
 }
@@ -695,7 +700,7 @@ function partRow(d, parts, i) {
   const free = ['chosen', ...units().map((u) => u.id)].find((id) => !p.to.some((t) => t.id === id));
   const add = el('button', { className: 'key', disabled: p.to.length >= MOST_TO || !free, onclick: () => { p.to.push({ id: free, transpose: 0 }); send(); } }, 'Add an instrument');
   return el('div', { className: 'part' }, el('div', { className: 'pair' }, ...head),
-    ...(p.to.length ? p.to.map((t, n) => el('div', { className: 'pair to' }, targetPick(parts, p, t, send), transposePick(t, send),
+    ...(p.to.length ? p.to.map((t, n) => el('div', { className: 'pair to' }, targetPick(parts, p, t, send), transposePick(p, t, send),
       el('button', { className: 'key', 'aria-label': 'Remove', onclick: () => { p.to.splice(n, 1); send(); } }, 'Remove'))) : [el('p', { className: 'quiet' }, 'These keys play nothing')]),
     el('div', { className: 'pair' }, add));
 }

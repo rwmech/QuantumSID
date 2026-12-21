@@ -339,10 +339,18 @@
       () => /C3 to G9/.test(said(partsOf(0)[1])) && /C-1 to B2/.test(said(partsOf(0)[0])));
     await test('a second instrument on the same keys', board(() => keyIn(partsOf(0)[1], 'Add an instrument').click(), (p) => p[1].to.length === 2 && p[1].to[1].id === unitAt(1).id && p[1].to[1].transpose === 0),
       () => $$('.to', partsOf(0)[1]).length === 2);
-    await test('one that plays there already cannot be picked twice', null, () => {
+    const option = (pick, value) => [...pick.options].find((o) => o.value === value);
+    await test('one that plays there with the same transpose cannot be picked twice', board(() => set(pickIn(partsOf(0)[1], 'Transpose', 1), '12'), (p) => p[1].to[1].transpose === 12), () => {
       const second = pickIn(partsOf(0)[1], 'Plays', 1);
-      return !!second && [...second.options].find((o) => o.value === 'chosen').disabled && ![...second.options].find((o) => o.value === unitAt(2).id).disabled;
+      return !!second && option(second, 'chosen').disabled && !option(second, unitAt(2).id).disabled;
     });
+    await test('and the same transpose cannot be picked for the same one', board(() => set(pickIn(partsOf(0)[1], 'Transpose', 1), '0'), (p) => p[1].to[1].transpose === 0), () => {
+      const first = pickIn(partsOf(0)[1], 'Transpose', 0);
+      return !option(first, '0').disabled && !option(pickIn(partsOf(0)[1], 'Plays', 1), 'chosen').disabled;
+    });
+    await test('an instrument layered with itself an octave apart', board(() => set(pickIn(partsOf(0)[1], 'Plays', 1), 'chosen'),
+      (p) => p[1].to.length === 2 && p[1].to[0].id === 'chosen' && p[1].to[1].id === 'chosen' && p[1].to[1].transpose === 0),
+      () => option(pickIn(partsOf(0)[1], 'Transpose', 0), '0').disabled && option(pickIn(partsOf(0)[1], 'Transpose', 1), '12').disabled);
     await test('and it can be removed', board(() => $$('.to', partsOf(0)[1])[1].querySelector('button').click(), (p) => p[1].to.length === 1),
       () => $$('.to', partsOf(0)[1]).length === 1);
     await test('nonsense is refused, and nothing changes', async () => {

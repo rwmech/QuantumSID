@@ -366,7 +366,7 @@ struct Both {
                 } else if (e.what == kToMain) {
                     e.board->me->received(e.unit->id, e.data.data(), e.data.size(), now);
                 } else {
-                    e.board->me->sent(e.unit->id, e.good, now);
+                    e.board->me->sent(e.unit->id, Conductor::number_of(e.data.data(), e.data.size()), e.good, now);
                 }
             }
             if (now % 10000 == 0) {
@@ -421,7 +421,7 @@ private:
             air_.push_back({last_, &b, &u, what, true, data});
         }
         if (what != kToAll) {  // a confirmation gets lost too
-            air_.push_back({last_, &b, &u, what == kToUnit ? kMainHears : kUnitHears, arrives && !silent && !hit(lost / 2), {}});
+            air_.push_back({last_, &b, &u, what == kToUnit ? kMainHears : kUnitHears, arrives && !silent && !hit(lost / 2), data});
         }
     }
 

@@ -502,6 +502,8 @@ public:
     int64_t now = 1000000;
     int good_us = 900, bad_us = 12000;  // until it is said how it went. Assumed for the second one
     int slow_next = 0;                  // the next one takes that long instead
+    bool mute_next = false;             // the word on the next one never comes, which band_radio never does
+    bool mute_all = false;              // nor on any
     std::vector<std::unique_ptr<fake::Unit>> units;
     std::vector<int> waited;  // of each key
     int off_books = 0;        // moments in which the Conductor waits for another number of words than are owed
@@ -527,6 +529,7 @@ public:
         std::fill(std::begin(to), std::end(to), 0);
         books_ = true;  // all are in, so every message to them is waited for
     }
+    int waiting_to(const uint8_t id[6]) const { return out.waiting_to(id); }
     void key(uint8_t status, uint8_t note)
     {
         const uint8_t msg[3] = {status, note, 100};
@@ -577,8 +580,8 @@ public:
                         if (u.hears) {
                             u.frame(item_.frame, item_.len, item_.to_all, now);
                         }
-                        if (!item_.to_all) {
-                            main.sent(u.id, u.hears, now);
+                        if (!item_.to_all && !muted_) {
+                            main.sent(u.id, Conductor::number_of(item_.frame, item_.len), u.hears, now);
                         }
                     }
                 }
@@ -594,6 +597,8 @@ public:
                 }
                 lands_ = now + (slow_next ? slow_next : hears ? good_us : bad_us);
                 slow_next = 0;
+                muted_ = (mute_next || mute_all) && !item_.to_all;
+                mute_next = mute_next && !muted_;
                 if (item_.key_at) {
                     waited.push_back(static_cast<int>(now - item_.key_at));
                 }
@@ -621,7 +626,7 @@ private:
     std::unique_ptr<Conductor::Rows> rows{new Conductor::Rows()};
     Outgoing out;
     Outgoing::Item item_;
-    bool flying_ = false;
+    bool flying_ = false, muted_ = false;
     int64_t lands_ = 0, down_until_ = 0, try_at_ = 0;
     bool books_ = false;
 
@@ -755,6 +760,9 @@ TEST(a_late_word_from_the_radio_is_not_taken_for_another_message)
             a.key(0x90, 60);
             a.pass(20);
             a.now += n * 1100;  // against the ticks every 10 ms
+            Conductor::Figures f[Conductor::kPlaces];
+            a.main.figures(f, a.now);
+            const uint32_t lost = f[0].lost;
             a.slow_next = slow * 1000;
             a.main.change(1, 16, 5, a.now);
             a.pass(1);
@@ -772,8 +780,159 @@ TEST(a_late_word_from_the_radio_is_not_taken_for_another_message)
             CHECK_EQ(u.value(16), 700);
             CHECK(u.again <= 1);
             CHECK_EQ(a.off_books, 0);
+            a.main.figures(f, a.now);
+            CHECK(f[0].lost - lost <= static_cast<uint32_t>(slow / 100));  // 3 and 6 as built
         }
     }
+}
+
+// The review of 255e9bc: a word that never comes was taken as late. The next real word went to
+// it, so that message timed out too and was taken as late, and so on while somebody played: one
+// message in 250 ms to that instrument, and every one counted as lost
+TEST(a_word_that_never_comes_costs_one_message)
+{
+    for (int n = 0; n < 10; n++) {
+        OnAir a(1);
+        fake::Unit &u = *a.units[0];
+        a.main.choose(1, a.now);
+        a.pass(500);
+        a.now += n * 1100;  // against the ticks every 10 ms
+        a.mute_next = true;
+        a.key(0x90, 60);
+        a.pass(20);
+        Conductor::Figures f[Conductor::kPlaces];
+        a.main.figures(f, a.now);
+        const uint32_t lost = f[0].lost;
+        for (int i = 0; i < 30; i++) {  // a key every 100 ms for 3 s
+            a.key(0x90, static_cast<uint8_t>(62 + i % 2));
+            a.pass(50);
+            a.key(0x80, static_cast<uint8_t>(62 + i % 2));
+            a.pass(50);
+        }
+        a.main.figures(f, a.now);
+        CHECK(f[0].lost <= lost + 2);
+        const size_t keys = a.waited.size();
+        CHECK(keys >= 60);
+        int worst = 0;
+        for (size_t k = keys - 40; k < keys; k++) {  // the last 2 s
+            worst = std::max(worst, a.waited[k]);
+        }
+        CHECK(worst < 5000);
+        a.off_books = 0;  // the Conductor cannot know about a word that does not come, until then
+        a.key(0x80, 60);
+        a.pass(300);
+        CHECK_EQ(u.sounds(), 0);
+        CHECK_EQ(a.off_books, 0);
+    }
+}
+
+// For a while no word comes at all, while somebody plays and turns a knob. Nothing grows without
+// end, and once the words come again everything is as it should be within a moment
+TEST(words_that_never_come_for_a_while)
+{
+    for (int n = 0; n < 10; n++) {
+        OnAir a(1);
+        fake::Unit &u = *a.units[0];
+        a.main.choose(1, a.now);
+        a.pass(500);
+        a.now += n * 1100;
+        a.mute_all = true;
+        int most = 0;
+        for (int i = 0; i < 20; i++) {
+            a.key(0x90, static_cast<uint8_t>(60 + i % 2));
+            a.main.change(1, 16, 100 + i, a.now);
+            a.pass(50);
+            a.key(0x80, static_cast<uint8_t>(60 + i % 2));
+            a.pass(50);
+            most = std::max(most, a.main.flying(u.id));
+        }
+        CHECK(most <= 8);
+        a.mute_all = false;
+        a.pass(300);
+        a.waited.clear();
+        a.off_books = 0;
+        Conductor::Figures f[Conductor::kPlaces];
+        a.main.figures(f, a.now);
+        const uint32_t lost = f[0].lost;
+        a.main.change(1, 16, 700, a.now);
+        for (int i = 0; i < 10; i++) {
+            a.key(0x90, 64);
+            a.pass(30);
+            a.key(0x80, 64);
+            a.pass(30);
+        }
+        a.pass(300);
+        a.main.figures(f, a.now);
+        CHECK_EQ(f[0].lost, lost);
+        CHECK_EQ(u.value(16), 700);
+        CHECK_EQ(u.sounds(), 0);
+        CHECK_EQ(static_cast<int>(a.waited.size()), 20);
+        CHECK(*std::max_element(a.waited.begin(), a.waited.end()) < 5000);
+        CHECK_EQ(a.off_books, 0);
+    }
+}
+
+// A message given up while in the air, and then the radio stops: nothing is owed any more
+TEST(a_radio_that_stops_after_a_late_word_owes_nothing)
+{
+    OnAir a(1);
+    fake::Unit &u = *a.units[0];
+    a.main.choose(1, a.now);
+    a.pass(500);
+    a.slow_next = 400000;
+    a.main.change(1, 16, 5, a.now);
+    a.pass(300);  // given up, and its word is still to come
+    CHECK(a.main.flying(u.id) > a.waiting_to(u.id));
+    a.radio_stops(500);
+    a.pass(1500);
+    CHECK_EQ(u.value(16), 5);
+    CHECK_EQ(a.off_books, 0);
+}
+
+// The review of 255e9bc: the BYE to one that was removed was thrown away with what waited for
+// it, and went out only when it spoke again
+TEST(one_that_is_removed_hears_it_at_once)
+{
+    OnAir a(1);
+    fake::Unit &u = *a.units[0];
+    a.main.choose(1, a.now);
+    a.pass(500);
+    a.slow_next = 30000;
+    a.main.change(1, 16, 5, a.now);
+    a.pass(1);
+    a.main.change(1, 16, 600, a.now);  // waits behind it
+    CHECK_EQ(a.waiting_to(u.id), 1);
+    CHECK(a.main.remove(1, a.now) == Conductor::Result::Ok);
+    CHECK_EQ(a.waiting_to(u.id), 1);  // the BYE, and only that
+    a.pass(40);
+    CHECK_EQ(u.last_bye, band::BYE_REMOVED);
+    CHECK_EQ(u.place, 0);
+}
+
+// The review of 255e9bc: what waits for one that goes away is not sent after it is gone
+TEST(what_waits_for_one_that_goes_away_is_dropped)
+{
+    OnAir a(1);
+    fake::Unit &u = *a.units[0];
+    a.main.choose(1, a.now);
+    a.pass(500);
+    u.solo = true;  // it is switched off, and says nothing more
+    u.hears = false;
+    int most = 0;
+    Conductor::View v;
+    const auto here = [&] {
+        a.main.view(v, a.now);
+        return v.unit[0].is == Conductor::Is::Here;
+    };
+    for (int i = 0; i < 80 && here(); i++) {
+        a.slow_next = 200000;  // and the radio takes its time to say so
+        a.main.change(1, 16, 100 + i, a.now);
+        a.pass(100);
+        most = std::max(most, a.waiting_to(u.id));
+    }
+    CHECK(most >= 1);
+    CHECK(!here());
+    CHECK_EQ(a.waiting_to(u.id), 0);
 }
 
 // ESP-NOW itself ------------------------------------------------------------------------------

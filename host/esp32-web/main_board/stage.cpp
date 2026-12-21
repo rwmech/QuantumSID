@@ -63,6 +63,7 @@ std::atomic<uint8_t> g_lit_kind{0};
 // Handed over and not told about yet. One at a time, so that a key only waits for the one in the air
 constexpr int kMostInRadio = 1;
 int g_in_radio = 0;  // of the task of the radio
+uint16_t g_in_air[kMostInRadio];  // the numbers of those frames, the oldest first. The word on each tells only who it went to
 
 Outgoing *g_out = nullptr;
 Conductor *g_band = nullptr;  // none of these three goes away again
@@ -177,9 +178,9 @@ void flush()
             band_radio::send_all(i.frame, i.len);
         } else if (!band_radio::send(i.to, i.frame, i.len)) {
             Guard g(g_lock);
-            g_band->sent(i.to, false, now_us());
+            g_band->sent(i.to, Conductor::number_of(i.frame, i.len), false, now_us());
         } else {
-            g_in_radio++;
+            g_in_air[g_in_radio++] = Conductor::number_of(i.frame, i.len);
             if (i.key_at) {
                 g_slowest = std::max(g_slowest.load(), static_cast<int>(std::min<int64_t>(now_us() - i.key_at, 1000000)));
             }
@@ -227,7 +228,11 @@ void run(void *)
         }
         const bool came = band_radio::next(e, kTickMs);
         now = now_us();
-        if (came && e.kind == band_radio::Event::Sent && g_in_radio) {
+        uint16_t number = 0;
+        const bool told = came && e.kind == band_radio::Event::Sent && g_in_radio;
+        if (told) {
+            number = g_in_air[0];
+            memmove(g_in_air, g_in_air + 1, sizeof g_in_air - sizeof g_in_air[0]);
             g_in_radio--;
         }
         Conductor::Shown shown = {};
@@ -236,8 +241,8 @@ void run(void *)
             Guard g(g_lock);
             if (came && e.kind == band_radio::Event::Frame) {
                 g_band->received(e.peer, e.data, e.len, e.at);
-            } else if (came) {
-                g_band->sent(e.peer, e.arrived, e.at);
+            } else if (told) {
+                g_band->sent(e.peer, number, e.arrived, e.at);
             }
             if (now >= tick_at) {
                 tick_at = now + kTickMs * 1000;

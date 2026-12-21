@@ -52,6 +52,12 @@ int starts(const fake::Unit &u, uint8_t note)
                                           [&](const fake::Bytes &m) { return (m[0] & 0xf0) == 0x90 && m[1] == note && m[2]; }));
 }
 
+void plug(fake::Band &b, int d)
+{
+    const band::Keyboard pads = {true, 0x1234, static_cast<uint16_t>(0x9abc + d), "Example Pads"};
+    b.main->device(d, pads, b.now);
+}
+
 bool came(const fake::Unit &u, fake::Bytes m) { return std::find(u.heard.begin(), u.heard.end(), m) != u.heard.end(); }
 
 }  // namespace
@@ -178,6 +184,115 @@ TEST(a_layered_key_plays_both_and_ends_on_both)
     CHECK_EQ(flute.sounds() + piano.sounds(), 0);
 }
 
+// The review of 255e9bc: a key pressed again while it sounds goes where it went first, also when
+// the setup has changed in between. Else the first one never gets its end
+TEST(a_key_pressed_again_after_a_change_ends_where_it_began)
+{
+    fake::Band b(2);
+    b.gather();
+    fake::Unit &first = *b.units[0], &second = *b.units[1];
+    CHECK(b.main->plays(0, one({to(first)}), b.now) == Conductor::Result::Ok);
+    b.play(0x90, 60, 100);
+    b.pass(50);
+    CHECK(first.sounding[0][60]);
+    CHECK(b.main->plays(0, one({to(second)}), b.now) == Conductor::Result::Ok);
+    b.play(0x90, 60, 90);  // without letting go, as some pads do
+    b.pass(50);
+    b.play(0x80, 60, 0);
+    b.pass(100);
+    CHECK_EQ(first.sounds(), 0);
+    CHECK_EQ(second.sounds(), 0);
+}
+
+// Pressure on one key goes where the key goes, moved as the key is
+TEST(pressure_on_a_key_is_moved_with_the_key)
+{
+    fake::Band b(3);
+    b.gather();
+    fake::Unit &flute = *b.units[0], &piano = *b.units[1];
+    CHECK(b.main->plays(0, one({to(flute, 12), to(piano)}), b.now) == Conductor::Result::Ok);
+    b.play(0x90, 60, 100);
+    b.play(0xa0, 60, 50);
+    b.pass(100);
+    CHECK(came(flute, {0xa0, 72, 50}));
+    CHECK(came(piano, {0xa0, 60, 50}));
+    CHECK(!came(flute, {0xa0, 60, 50}));
+    CHECK(b.units[2]->heard.empty());
+    b.play(0x80, 60, 0);
+    b.pass(100);
+}
+
+// The one you play and the same one by name in one part: one note, and it is not cut when
+// another one is chosen, since the fixed one still plays it
+TEST(the_chosen_one_and_the_same_one_fixed_are_one_note)
+{
+    for (const bool chosen_first : {true, false}) {
+        fake::Band b(2);
+        b.gather();
+        fake::Unit &first = *b.units[0], &second = *b.units[1];
+        b.main->choose(first.place, b.now);
+        const devices::Setup s = chosen_first ? one({chosen(), to(first)}) : one({to(first), chosen()});
+        CHECK(b.main->plays(0, s, b.now) == Conductor::Result::Ok);
+        b.play(0x90, 60, 100);
+        b.pass(50);
+        CHECK_EQ(starts(first, 60), 1);
+        b.main->choose(second.place, b.now);
+        b.pass(100);
+        CHECK(first.sounding[0][60]);
+        b.play(0x80, 60, 0);
+        b.pass(100);
+        CHECK_EQ(first.sounds() + second.sounds(), 0);
+    }
+}
+
+// The same instrument twice, an octave apart, is a layer like any other
+TEST(an_instrument_can_be_layered_with_itself)
+{
+    fake::Band b(1);
+    b.gather();
+    fake::Unit &u = *b.units[0];
+    CHECK(b.main->plays(0, one({to(u), to(u, 12)}), b.now) == Conductor::Result::Ok);
+    CHECK(b.main->plays(0, one({to(u), to(u)}), b.now) == Conductor::Result::Refused);  // that is the same twice
+    CHECK(b.main->plays(0, one({to(u), to(u, 12)}), b.now) == Conductor::Result::Ok);
+    b.play(0x90, 60, 100);
+    b.pass(50);
+    CHECK(u.sounding[0][60]);
+    CHECK(u.sounding[0][72]);
+    b.play(0x80, 60, 0);
+    b.pass(100);
+    CHECK_EQ(u.sounds(), 0);
+}
+
+// Unplugged before it was let go: what it held ends all the same, the bend too
+TEST(a_device_told_unplugged_first_lets_go_too)
+{
+    for (const bool let_go_first : {false, true}) {
+        fake::Band b(2);
+        b.gather();
+        fake::Unit &first = *b.units[0], &second = *b.units[1];
+        b.main->choose(first.place, b.now);
+        const band::Keyboard pads = {true, 0x1234, 0x9abc, "Example Pads"};
+        b.main->device(1, pads, b.now);
+        CHECK(b.main->plays(1, one({to(second)}), b.now) == Conductor::Result::Ok);
+        b.play_on(1, 0x90, 36, 120);
+        b.play_on(1, 0xe0, 0, 100);
+        b.pass(50);
+        CHECK(second.sounding[0][36]);
+        const int gones = second.gones;
+        if (let_go_first) {
+            b.main->let_go(1, b.now);
+        }
+        b.main->device(1, band::Keyboard(), b.now);  // and else nobody lets go
+        b.pass(100);
+        CHECK_EQ(second.sounds(), 0);
+        CHECK(second.gones > gones);
+        CHECK(!second.keys.holding());
+        b.play_on(1, 0x90, 38, 120);  // nothing is plugged in there now
+        b.pass(50);
+        CHECK_EQ(second.sounds() + first.sounds(), 0);
+    }
+}
+
 TEST(a_second_device_plays_its_own_instrument)
 {
     fake::Band b(2);
@@ -240,6 +355,7 @@ TEST(a_note_ends_when_the_last_device_lets_go_of_it)
     fake::Band b(1);
     b.gather();
     fake::Unit &u = *b.units[0];
+    plug(b, 1);
     b.main->plays(1, one({chosen()}), b.now);
     b.play(0x90, 60, 100);
     b.play_on(1, 0x90, 60, 90);
@@ -257,6 +373,7 @@ TEST(a_device_that_goes_leaves_the_keys_of_the_others)
     fake::Band b(1);
     b.gather();
     fake::Unit &u = *b.units[0];
+    plug(b, 1);
     b.main->plays(1, one({chosen()}), b.now);
     b.play(0x90, 60, 100);
     b.play_on(1, 0x90, 64, 90);
@@ -279,6 +396,8 @@ TEST(knobs_of_a_second_device_go_only_where_it_is_the_first)
     b.gather();
     fake::Unit &first = *b.units[0], &second = *b.units[1];
     b.main->choose(first.place, b.now);
+    const band::Keyboard pads = {true, 0x1234, 0x9abc, "Example Pads"};
+    b.main->device(1, pads, b.now);
     b.main->plays(1, one({chosen()}), b.now);
     b.play_on(1, 0xb0, 74, 33);
     b.play_on(1, 0xe0, 0, 80);
@@ -329,6 +448,7 @@ TEST(choosing_another_leaves_what_another_device_plays_there)
     b.gather();
     fake::Unit &first = *b.units[0], &second = *b.units[1];
     b.main->choose(first.place, b.now);
+    plug(b, 1);
     b.main->plays(1, one({to(first)}), b.now);
     b.play(0x90, 60, 100);
     b.play_on(1, 0x90, 64, 100);
@@ -366,6 +486,7 @@ TEST(keys_of_one_that_is_removed_are_forgotten)
     b.gather();
     fake::Unit &first = *b.units[0], &second = *b.units[1];
     b.main->choose(first.place, b.now);
+    plug(b, 1);
     b.main->plays(1, one({to(second)}), b.now);
     b.play_on(1, 0x90, 60, 100);
     b.pass(100);

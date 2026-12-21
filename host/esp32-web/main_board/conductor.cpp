@@ -141,7 +141,7 @@ void Conductor::keep(Kept &out, More &more) const
 
 bool Conductor::flies(const Unit &u, uint8_t type) const
 {
-    return std::find(u.flight, u.flight + u.flights, type) != u.flight + u.flights;
+    return std::find(u.flight + u.dead, u.flight + u.flights, type) != u.flight + u.flights;
 }
 
 // The content is in its place already, see content()
@@ -150,16 +150,18 @@ bool Conductor::post(Unit &u, uint8_t type, size_t len, int64_t now)
     if (!room(u, now)) {
         return false;
     }
-    const size_t n = band::encode_frame(type, band_, u.numbers.next(), content(), len, frame_);
+    const uint16_t number = u.numbers.next();
+    const size_t n = band::encode_frame(type, band_, number, content(), len, frame_);
     u.sent++;
     if (n == 0 || !radio_.send(u.id, frame_, n)) {
         u.lost++;
         return false;
     }
-    if (u.flights == 0) {
+    if (u.flights == u.dead) {
         u.flight_at = now;
     }
-    u.flight[u.flights++] = type;
+    u.flight[u.flights] = type;
+    u.flight_number[u.flights++] = number;
     return true;
 }
 
@@ -171,9 +173,18 @@ void Conductor::post_all(uint8_t type, size_t len)
     }
 }
 
+void Conductor::drop_oldest(Unit &u, int n)
+{
+    n = std::max(std::min(n, u.flights), 0);
+    u.flights -= n;
+    memmove(u.flight, u.flight + n, static_cast<size_t>(u.flights));
+    memmove(u.flight_number, u.flight_number + n, static_cast<size_t>(u.flights) * sizeof u.flight_number[0]);
+    u.dead = std::max(u.dead - n, 0);
+}
+
 void Conductor::lose_flights(Unit &u, int64_t now)
 {
-    while (u.flights) {
+    while (u.flights > u.dead) {
         u.lost++;
         landed(u, u.flight[--u.flights], false, now);
     }
@@ -183,45 +194,68 @@ int Conductor::flying(const uint8_t id[6]) const
 {
     int n = 0;
     for (const Unit &u : unit_) {
-        n += u.used && (!id || memcmp(u.id, id, 6) == 0) ? u.flights + u.orphans : 0;
+        n += u.used && (!id || memcmp(u.id, id, 6) == 0) ? u.flights : 0;
     }
     return n;
 }
 
-// What is not sent yet is not sent at all, and the word on what is in the air already, which
-// comes later, is not taken for a newer message. They are in order, so that is the oldest
-void Conductor::give_up(Unit &u, int64_t now)
+// What is not sent yet is not sent at all. What is in the air already stays on the books as
+// given up, so that its word, which comes later, is known by its number and taken for nothing.
+// A word that never comes stays until the next one comes, which shows that it was skipped
+void Conductor::give_up(Unit &u, bool land, int64_t now)
 {
-    const int waiting = radio_.forget(u.id);
-    u.orphans = std::min(u.orphans + std::max(u.flights - waiting, 0), kFlights);
-    u.orphan_at = now;
+    const int waiting = std::min(radio_.forget(u.id), u.flights - u.dead);
+    const int keep = u.flights - waiting;
+    for (int i = u.flights - 1; i >= u.dead; i--) {
+        u.lost += land;
+        if (land) {
+            landed(u, u.flight[i], false, now);
+        }
+    }
+    u.flights = u.dead = keep;
+    drop_oldest(u, u.dead - kFlights);  // the oldest of them are the least likely to come
 }
 
 void Conductor::radio_lost(int64_t now)
 {
     now_ = now;
     for (Unit &u : unit_) {
-        u.orphans = 0;  // a radio that stops tells nothing more
-        if (u.used && u.flights) {  // as when the radio forgets to tell, in tick()
+        if (u.used) {  // as when the radio forgets to tell, in tick()
             lose_flights(u, now);
         }
+        u.flights = u.dead = 0;  // a radio that stops tells nothing more
     }
 }
 
-void Conductor::sent(const uint8_t to[6], bool arrived, int64_t now)
+// The word on each message comes in the order they were sent, with its number. One that has
+// none before it never comes: band_radio always gives one, but the Conductor does not count on it
+void Conductor::sent(const uint8_t to[6], uint16_t number, bool arrived, int64_t now)
 {
     now_ = now;
     Unit *const u = find(to);
-    if (u && u->orphans) {
-        u->orphans--;
+    if (!u) {
         return;
     }
-    if (!u || u->flights == 0) {
+    int k = 0;
+    while (k < u->flights && u->flight_number[k] != number) {
+        k++;
+    }
+    if (k == u->flights) {
+        return;  // given up so long ago that it is off the books, or never ours
+    }
+    if (k < u->dead) {
+        drop_oldest(*u, k + 1);  // late, and given up already
         return;
+    }
+    drop_oldest(*u, u->dead);
+    while (u->flights > 1 && u->flight_number[0] != number) {
+        const uint8_t skipped = u->flight[0];
+        drop_oldest(*u, 1);
+        u->lost++;
+        landed(*u, skipped, false, now);
     }
     const uint8_t type = u->flight[0];
-    u->flights--;
-    memmove(u->flight, u->flight + 1, static_cast<size_t>(u->flights));
+    drop_oldest(*u, 1);
     u->flight_at = now;
     u->lost += !arrived;
     if (!arrived && !u->failures) {
@@ -372,12 +406,8 @@ void Conductor::tick(int64_t now)
             leaves(u);
             continue;
         }
-        if (u.flights && now - u.flight_at > kFlightUs) {  // the radio has forgotten to tell
-            give_up(u, now);
-            lose_flights(u, now);
-        }
-        if (u.orphans && now - u.orphan_at > kOrphanUs) {
-            u.orphans = 0;
+        if (u.flights > u.dead && now - u.flight_at > kFlightUs) {  // the radio has forgotten to tell
+            give_up(u, true, now);
         }
         if (!u.here) {
             expect(u, now);
@@ -488,8 +518,7 @@ void Conductor::received(const uint8_t from[6], const uint8_t *data, size_t len,
         // It was out of reach, or somebody said BYE in its name. Only with HELLO both start afresh
         if (f.type != MSG_BYE && now - u->answered >= kAwayEvery) {
             u->answered = now;
-            give_up(*u, now);
-            u->flights = 0;
+            give_up(*u, false, now);
             post(*u, MSG_BYE, encode(Bye{ghost(*u) && !u->always ? BYE_REMOVED : BYE_UNKNOWN}, content()), now);
         }
         return;
@@ -582,8 +611,7 @@ void Conductor::hello(const uint8_t from[6], const band::Frame &f, int64_t now)
         // It was to stay until one of us restarts. This board has, and it has not noticed
         if (now - u->answered >= kAwayEvery) {
             u->answered = now;
-            give_up(*u, now);
-            u->flights = 0;
+            give_up(*u, false, now);
             if (before) {
                 post(*u, band::MSG_WELCOME, not_now(now), now);
             } else {
@@ -858,8 +886,8 @@ void Conductor::leaves(Unit &u)
 {
     news_++;
     u.here = false;
-    give_up(u, now_);
-    u.flights = u.failures = 0;
+    give_up(u, false, now_);
+    u.failures = 0;
     u.keys = band::KeySender();
     u.knows_tune = u.order = u.dirty = u.holding = u.asking = u.tell_keyboard = u.tell_welcome = false;
     u.delay_us = 0;
@@ -1168,6 +1196,9 @@ void Conductor::device(int d, const band::Keyboard &k, int64_t now)
     }
     const bool again = k.plugged && device_[d].plugged && k.vendor == device_[d].vendor && k.product == device_[d].product &&
                        strncmp(k.name, device_[d].name, sizeof k.name) == 0;
+    if (device_[d].plugged && !again) {
+        let_go(d, now);  // what the one before held ends where it went, also if it is told the other way round
+    }
     device_[d] = k;
     device_[d].name[sizeof device_[d].name - 1] = 0;
     if (k.plugged && !again) {  // another one plays what it played last time, or all to the chosen one
@@ -1260,7 +1291,11 @@ int Conductor::targets(int d, uint8_t note, Hands::To (&out)[devices::kTargets])
         const int key = devices::moved(note, target);
         bool twice = false;
         for (int i = 0; i < n; i++) {
-            twice = twice || (out[i].place == place && out[i].note == key);
+            if (out[i].place == place && out[i].note == key) {
+                // The one you play is also there by name: one note, which stays when another is chosen
+                twice = true;
+                out[i].chosen = out[i].chosen && target.chosen == 1;
+            }
         }
         if (place && key >= 0 && !twice) {
             out[n++] = {static_cast<uint8_t>(place), static_cast<uint8_t>(key), target.chosen == 1};
@@ -1272,6 +1307,9 @@ int Conductor::targets(int d, uint8_t note, Hands::To (&out)[devices::kTargets])
 uint32_t Conductor::places_of(int d) const
 {
     uint32_t places = 0;
+    if (d != 0 && !device_[d].plugged) {
+        return 0;  // nothing there plays anybody. The keyboard counts also before it is seen
+    }
     const devices::Setup &s = plays_[d];
     for (int p = 0; p < s.parts && p < devices::kParts; p++) {
         for (int t = 0; t < s.part[p].count && t < devices::kTargets; t++) {
@@ -1336,6 +1374,9 @@ void Conductor::key(int d, const uint8_t *msg, size_t len, int64_t now)
     if (d < 0 || d >= kDevices || status < 0x80 || status >= 0xf0) {
         return;  // clock, active sensing and other system messages
     }
+    if (d != 0 && !device_[d].plugged) {
+        return;  // late from one that is gone
+    }
     const uint8_t d1 = len > 1 ? msg[1] & 127 : 0;
     const uint8_t d2 = len > 2 ? msg[2] & 127 : 0;
     const uint8_t kind = status & 0xf0;
@@ -1382,10 +1423,19 @@ void Conductor::key(int d, const uint8_t *msg, size_t len, int64_t now)
         }
         return;
     }
+    if (kind == 0xa0) {
+        // Pressure on one key goes where that key went, moved as the key was
+        Hands::Note n;
+        for (int t = 0; len > 2 && hands_.find(static_cast<uint8_t>(d), channel, d1, n) && t < n.count; t++) {
+            const uint8_t pressure[3] = {status, n.to[t].note, d2};
+            send_key(n.to[t].place, pressure, sizeof pressure, now);
+        }
+        return;
+    }
     const uint8_t whole[3] = {status, d1, d2};
     hands_.control(static_cast<uint8_t>(d), whole);
     // Wheels, pedal and pressure go to all it plays, the rest only where it is the first device
-    const bool played = kind == 0xe0 || kind == 0xd0 || kind == 0xa0 ||
+    const bool played = kind == 0xe0 || kind == 0xd0 ||
                         (kind == 0xb0 && (d1 == 1 || d1 == 64 || d1 == 120 || d1 == 123));
     const uint32_t places = places_of(d);
     for (int place = 1; place <= kPlaces; place++) {
@@ -1616,6 +1666,7 @@ Conductor::Result Conductor::remove(int place, int64_t now)
     if (!u) {
         return Result::NoUnit;
     }
+    leaves(*u);  // first, as that drops what waits for it
     if (!u->elsewhere) {
         // It is told when it speaks, until it says that it is free. With too many the oldest goes
         Removed *r = removed_;
@@ -1627,7 +1678,6 @@ Conductor::Result Conductor::remove(int place, int64_t now)
         r->tell_until = now + kTellUs;
         tell_removed(*r, now);
     }
-    leaves(*u);
     hands_.forget(static_cast<uint8_t>(place), false, [](uint8_t, uint8_t) {});
     *u = Unit();
     u->numbers = band::Numbers(random());

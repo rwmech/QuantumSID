@@ -383,7 +383,7 @@ class Band:
                 tid, move = t.get("id") if isinstance(t, dict) else None, t.get("transpose") if isinstance(t, dict) else None
                 if not isinstance(move, int) or isinstance(move, bool) or not -48 <= move <= 48:
                     return NONSENSE
-                if not isinstance(tid, str) or not (tid == "chosen" or (re.fullmatch("[0-9A-F]{12}", tid) and tid != "0" * 12)) or any(x["id"] == tid for x in to):
+                if not isinstance(tid, str) or not (tid == "chosen" or (re.fullmatch("[0-9A-F]{12}", tid) and tid != "0" * 12)) or any(x["id"] == tid and x["transpose"] == move for x in to):
                     return NONSENSE
                 to.append(dict(id=tid, transpose=move))
             clean.append(dict(low=low, high=high, to=to))

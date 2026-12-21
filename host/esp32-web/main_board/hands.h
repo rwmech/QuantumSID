@@ -60,6 +60,18 @@ public:
         }
         return false;
     }
+    // Where a key that is down went, false if it is not down
+    bool find(uint8_t device, uint8_t channel, uint8_t note, Note &out) const
+    {
+        for (int i = 0; i < count_; i++) {
+            const Note &n = note_[i];
+            if (n.device == device && n.channel == channel && n.note == note) {
+                out = n;
+                return true;
+            }
+        }
+        return false;
+    }
     // Some other key still holds that note there
     bool sounds(uint8_t place, uint8_t channel, uint8_t note) const
     {

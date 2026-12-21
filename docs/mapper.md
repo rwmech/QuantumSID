@@ -34,11 +34,15 @@ On lane/main-board, 2026-12-20: `devices.h`, `hands.h` and `key(device, ...)` in
 - A device has up to 4 parts of its keys, side by side and not overlapping, and each part up to 4 instruments: the one you play, or a fixed one by its id, each with a transpose of up to 48 semitones either way. Anything else is refused as a whole by `devices::clean()`, on the board and in the mock.
 - What a device plays is kept on the board for up to 8 devices by maker, product and name, and comes back when one of them is plugged in again.
 - A note that goes out of MIDI by its transpose plays nothing there.
+- The same instrument may be in one part twice with different transposes, as a layer with itself an octave apart. The same one with the same transpose twice is refused.
+- "The one you play" and the same instrument by its id in one part play a key there once. Choosing another instrument does not end it, as the fixed one still plays it.
+- Pressure on one key (polyphonic aftertouch) goes where that key went, moved by the same transpose. Pressure on a key that is not down goes nowhere.
+- A device other than the keyboard plays only while it is plugged in. When it is pulled out, what it held ends where it went, wheels and pedal included, also when nobody tells the Conductor to let go of it.
 
 Picks of the mapper lane, open for the owner to change. Each is the smallest that works, so none of them makes later work harder:
 
 - The split and the transpose are set for a part, not for each key, and the page splits at C4, or in the middle of a part that does not hold C4. The split point can then be moved to any key.
-- Knobs, pads that send controllers and buttons go from device 0 only, to the instrument you play, through its own map. Of the other devices only keys, wheels, pressure, the pedal and all notes off go anywhere. The page says so on their row. Mapping them comes with the notation.
+- Knobs, pads that send controllers and buttons go from device 0 only, to the instrument you play, through its own map. Of the other devices only keys, wheels, pressure, the pedal and all notes off go anywhere. The page says so on their row. This holds for this first part only: the owner has decided that every device gets a map of its own (2026-12-20), so the knobs of the other devices come with the notation, in the next part.
 - With more than 32 notes held, which is more than fingers and a pedal, the oldest is ended so that none hangs.
 - A key that is pressed again while it sounds keeps the instruments of its first press, so that its end goes to the same place.
 - Choosing another instrument ends the notes that the old one played as the chosen one. Notes that a device plays on it as a fixed one go on. Wheels and pedal are not put back for the others.

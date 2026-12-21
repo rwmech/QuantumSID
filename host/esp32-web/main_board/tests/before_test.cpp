@@ -76,7 +76,7 @@ struct Stage : Conductor::Radio {
         if (his) {
             air_.push_back({now + 800, kOne, false, {}, Bytes(frame, frame + len)});
         }
-        Air e = {now + 900, kMainSent, his, {}, {}};
+        Air e = {now + 900, kMainSent, his, {}, Bytes(frame, frame + len)};
         memcpy(e.who, to, 6);
         air_.push_back(e);
         return true;
@@ -96,7 +96,7 @@ struct Stage : Conductor::Radio {
                 switch (e.what) {
                 case kOne:
                 case kAll: sid->received(e.what == kAll, e.frame, now); break;
-                case kMainSent: main->sent(e.who, e.arrived, now); break;
+                case kMainSent: main->sent(e.who, Conductor::number_of(e.frame.data(), e.frame.size()), e.arrived, now); break;
                 case kToMain: main->received(kSid, e.frame.data(), e.frame.size(), now); break;
                 case kSidSent: sid->sent(true); break;
                 }

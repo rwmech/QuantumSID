@@ -1031,12 +1031,16 @@ TEST(an_unplugged_keyboard_holds_nothing)
     fake::Band b(1);
     b.gather();
     b.play(0x90, 60, 100);
+    b.play(0xe0, 0, 100);  // and a bend, which holds as a key does
     b.pass(10);
+    const int gones = b.units[0]->gones;
     b.main->let_go(b.now);
     b.main->keyboard(band::Keyboard(), b.now);
     b.pass(10);
     CHECK_EQ(b.units[0]->sounds(), 0);
     CHECK(!b.units[0]->keyboard.plugged);
+    CHECK(b.units[0]->gones > gones);  // everything to rest, the bend too
+    CHECK(!b.units[0]->keys.holding());
 }
 
 TEST(everything_off_reaches_everybody)

@@ -212,7 +212,11 @@ public:
 
     // From the radio task
     void received(const uint8_t from[6], const uint8_t *frame, size_t len, int64_t now);
-    void sent(const uint8_t to[6], bool arrived, int64_t now);
+    void sent(const uint8_t to[6], uint16_t number, bool arrived, int64_t now);  // number: of the frame, see number_of()
+    static uint16_t number_of(const uint8_t *frame, size_t len)  // as band::Frame has it
+    {
+        return len >= band::kHeaderSize ? static_cast<uint16_t>(frame[8] | frame[9] << 8) : 0;
+    }
     void tick(int64_t now);  // every 10 ms or more often
     void radio_lost(int64_t now);  // nothing on its way will be told about. See outgoing.h
     int flying(const uint8_t id[6] = nullptr) const;  // words the radio owes on messages to units, or to that one. For tests
@@ -277,7 +281,6 @@ public:
 private:
     static constexpr int kFlights = 4;  // sent to one unit and not confirmed yet
     static constexpr int64_t kFlightUs = 250000;  // longer than that and nobody will tell any more
-    static constexpr int64_t kOrphanUs = 1000000;  // a word of the radio that is that late never comes
     static constexpr int64_t kValuesEvery = 10000;  // between two SETTINGs to one unit
     static constexpr int64_t kHoldUs = 300000;  // how long what we set goes before what the unit tells
     static constexpr int64_t kPressUs = 200000;  // a press that comes later than that is none
@@ -357,11 +360,11 @@ private:
         uint32_t drops;
         int64_t longest;
 
-        uint8_t flight[kFlights];  // types, the oldest first
+        uint8_t flight[2 * kFlights];  // types, the oldest first
+        uint16_t flight_number[2 * kFlights];
         int flights;
         int64_t flight_at;
-        int orphans;  // given up while in the air: the word on them comes, and belongs to none
-        int64_t orphan_at;
+        int dead;  // the oldest flights were given up while in the air: their words come, and are for nothing
         uint32_t sent, lost;
 
         bool tell_keyboard;
@@ -455,11 +458,13 @@ private:
     bool flies(const Unit &u, uint8_t type) const;
     bool room(const Unit &u, int64_t now) const  // to send it something
     {
-        return u.failures < kBad ? u.flights < kFlights : !u.flights && now >= u.pause_until;
+        const int live = u.flights - u.dead;
+        return u.failures < kBad ? live < kFlights : !live && now >= u.pause_until;
     }
     void heard(Unit &u, int64_t now);
     void lose_flights(Unit &u, int64_t now);  // none of them will be told about
-    void give_up(Unit &u, int64_t now);       // before its flights are dropped
+    void give_up(Unit &u, bool land, int64_t now);  // on all flights. land: each is said to be lost
+    void drop_oldest(Unit &u, int n);
     void missed_some(Unit &u, int64_t now);
     void give_keyboard(int place);  // the hands are empty there until a key is pressed
     // Where a key of a device goes now, with the key it is there. Returns how many
