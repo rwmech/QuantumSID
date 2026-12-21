@@ -28,7 +28,8 @@ struct Stats {
 
 bool start();
 void volume(int percent);  // 0 to 100, 0 is true silence
-void mute(bool on);        // fades within one block
+void mute(bool on);        // fades within one block. For a moment, while a sound loads
+void quiet(bool on);       // the same, for as long as somebody wants. Apart from mute()
 Stats take();              // one caller only
 int level();               // how loud it is now, before the volume, 0 to 255
 

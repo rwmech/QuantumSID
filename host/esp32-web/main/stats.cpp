@@ -30,6 +30,7 @@
 #include "wifi.h"
 
 #ifdef QSID_MAIN_BOARD
+#include "loop_task.h"
 #include "stage.h"
 #else
 #include "lengths.h"
@@ -168,6 +169,7 @@ void to_json(Json &j)
 #ifdef QSID_MAIN_BOARD
     j.num("hotspotRoom", wifi::hotspot_room());
     j.num("slowestKey", stage::slowest_key_us());
+    j.num("latestLoop", loops::latest_us()).num("loopStack", loops::stack_left());
     j.end_obj();
 #else
     j.end_obj();

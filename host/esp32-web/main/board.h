@@ -29,6 +29,7 @@ constexpr int kPrioUsbLib = 20;
 constexpr int kPrioUsbClient = 21;
 constexpr int kPrioLinkRx = 19;
 constexpr int kPrioBand = 18;
+constexpr int kPrioLoops = 17;  // of the main board, after its radio
 constexpr int kPrioLink = 8;
 constexpr int kPrioSound = 7;
 constexpr int kPrioPlayer = 6;

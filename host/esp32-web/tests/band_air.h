@@ -3,7 +3,7 @@
  * Description: for the tests of the band: a radio that loses, repeats and delays messages, and
  *              what a BandUnit needs around it
  * Status: complete
- * Required: band_unit.h, common/band_protocol.h, tests/test.h from the top of the repo
+ * Required: band_unit.h, port_copy.h, common/band_protocol.h, tests/test.h from the top of the repo
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "band_unit.h"
+#include "port_copy.h"
 #include "test.h"
 
 namespace air {
@@ -158,31 +159,32 @@ struct Unit : BandUnit::Host {
     }
     int held() const { return static_cast<int>(std::count(down, down + 128, true)); }
 
-    // Its own port
-    struct Played {
-        bool let_go;
-        uint8_t msg[3];
-        int64_t at;
-    };
-    std::deque<Played> port_queue;
+    // Its own port, with the same PortCopy as the SID
+    PortCopy copy;
     std::vector<int> uses;  // port(), as it came
     band::Keyboard gear = {};
-    void port(uint8_t use) override { uses.push_back(use); }
+    bool learning = false;  // the page waits for a knob
+    int stalls = 0;         // what the keyboard holds here was let go
+    void port(uint8_t use) override
+    {
+        uses.push_back(use);
+        copy.use(use);
+    }
     Next next(uint8_t msg[3], int64_t &at) override
     {
-        if (port_queue.empty()) {
-            return Next::Nothing;
+        switch (copy.next(msg, at)) {
+        case PortCopy::Next::Message: return Next::Message;
+        case PortCopy::Next::LetGo: return Next::LetGo;
+        default: return Next::Nothing;
         }
-        const Played p = port_queue.front();
-        port_queue.pop_front();
-        memcpy(msg, p.msg, 3);
-        at = p.at;
-        return p.let_go ? Next::LetGo : Next::Message;
     }
     void plugged(band::Keyboard &k) override { k = gear; }
-    void play(uint8_t status, uint8_t note, uint8_t velocity)
+    // What the USB task does, as in sid_unit.cpp. True if it is played here
+    bool play(uint8_t status, uint8_t note, uint8_t velocity)
     {
-        port_queue.push_back({false, {status, note, velocity}, air.now});
+        stalls += copy.changed();
+        const uint8_t m[3] = {status, note, velocity};
+        return copy.heard(m, 3, air.now, [this] { return learning; });
     }
 };
 

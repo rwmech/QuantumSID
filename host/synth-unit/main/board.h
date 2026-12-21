@@ -33,8 +33,13 @@ constexpr int kPinLight = 48;  // the RGB light on the board
 constexpr uart_port_t kConsole = UART_NUM_0;
 
 // The two audio tasks go before everything, like AMY's own. The USB tasks of the keyboard run
-// on core 1 with priority 20 and 21, set in host/esp32-web/main/board.h.
+// on core 1 with priority 20 and 21, and the task of the band with 18, all set in
+// host/esp32-web/main/board.h, which the files from there find beside them. The page and the
+// housekeeping are on core 0 with the Wi-Fi.
 constexpr int kPrioAudio = 24;
 constexpr int kPrioPlayer = 12;
+constexpr int kPrioWeb = 5;
 constexpr int kPrioConsole = 3;
+constexpr int kPrioHouse = 2;
 constexpr int kCorePlayer = 0;
+constexpr int kCoreRest = 0;

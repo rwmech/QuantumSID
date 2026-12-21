@@ -16,6 +16,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' /%3E%3Cpath d='M1 13V7h3v6zM6 13V3h3v10zM11 13V9h3v4z' fill='%23ff8526'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/app.css">
 <link rel="stylesheet" href="/main.css">
+<link rel="stylesheet" href="/loops.css">
 </head>
 <body>
 <!-- use: drawings -->
@@ -33,6 +34,7 @@
   <i class="stripes" aria-hidden="true"></i>
   <nav aria-label="Main">
     <a href="#live"><svg aria-hidden="true"><use href="#i-band"/></svg>Live</a>
+    <a href="#loops"><svg aria-hidden="true"><use href="#i-repeat"/></svg>Looper</a>
     <a href="#knobs" id="tab-key-knobs"><svg aria-hidden="true"><use href="#i-din"/></svg>Knobs</a>
     <a href="#settings"><svg aria-hidden="true"><use href="#i-faders"/></svg>Settings</a>
   </nav>
@@ -105,6 +107,8 @@
   </div>
 </section>
 
+<section id="loops-screen" class="screen" aria-label="Looper" hidden></section>
+
 <!-- Knobs ------------------------------------------------------------- -->
 <section id="knobs-screen" class="screen" aria-labelledby="knobs-title" hidden>
   <h1 id="knobs-title">Knobs of the main board</h1>
@@ -163,6 +167,8 @@
 <!-- use: windows -->
 <script src="/help.js"></script>
 <script src="/base.js"></script>
+<script src="/loops_look.js"></script>
+<script src="/loops.js"></script>
 <script src="/main.js"></script>
 </body>
 </html>

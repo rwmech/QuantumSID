@@ -54,7 +54,7 @@ struct Main {
     struct Port : band::KeyReceiver::Out {
         bool down[128] = {};
         int knob[128] = {};  // the last value of each controller
-        int gones = 0, notes = 0;
+        int gones = 0, notes = 0, rests = 0;
         void midi(const uint8_t m[3], uint16_t) override
         {
             if ((m[0] & 0xf0) == 0xb0) {
@@ -66,7 +66,11 @@ struct Main {
                 notes += on;
             }
         }
-        void rest() override { std::fill_n(down, 128, false); }
+        void rest() override
+        {
+            rests++;
+            std::fill_n(down, 128, false);
+        }
         void gone() override
         {
             gones++;
@@ -918,8 +922,9 @@ TEST(band_unit_passes_on_its_own_port)
     s->unit.gear = {true, 0x0499, 0x1234, "Piano"};
     s->start();
     s->run(1500);
-    // Nothing goes out before the main board asks for it
-    s->unit.play(0x90, 60, 100);
+    // Nothing goes out before the main board asks for it, and it plays here
+    CHECK(s->unit.play(0x90, 60, 100));
+    CHECK(s->unit.play(0x80, 60, 0));
     s->run(100);
     CHECK(s->main.midis == 0 && s->main.gears == 0 && s->unit.uses.empty());
     s->main.say(band::MSG_PORT, band::Port{band::PORT_SEND});
@@ -927,12 +932,20 @@ TEST(band_unit_passes_on_its_own_port)
     CHECK(s->unit.uses == std::vector<int>{band::PORT_SEND});
     CHECK(s->main.gears == 1 && s->main.gear.plugged && s->main.gear.vendor == 0x0499 && strcmp(s->main.gear.name, "Piano") == 0);
     CHECK_EQ(s->unit.me.port(), band::PORT_SEND);
-    s->unit.play(0x90, 62, 90);
+    CHECK(s->main.port.rests == 0 && s->main.port.gones == 0);  // there was nothing to let go of
+    // Sent, and not played here apart from the end of a note, or while the page learns a knob
+    CHECK(!s->unit.play(0x90, 62, 90));
+    CHECK_EQ(s->unit.stalls, 1);  // what it held here was let go once
     s->run(20);
     CHECK(s->main.port.down[62] && s->main.port.held() == 1);
-    s->unit.play(0x80, 62, 0);
+    CHECK(s->unit.play(0x80, 62, 0));
+    CHECK(!s->unit.play(0xb0, 74, 1));
+    s->unit.learning = true;
+    CHECK(s->unit.play(0xb0, 74, 0));
+    s->unit.learning = false;
     s->run(20);
     CHECK_EQ(s->main.port.held(), 0);
+    CHECK_EQ(s->unit.stalls, 1);
     // Over a bad radio, as the other way round
     s->air.loss = 20;
     s->air.repeat = 10;
@@ -1035,6 +1048,70 @@ TEST(band_unit_gives_back_its_port)
     s->unit.play(0x90, 63, 100);
     s->run(200);
     CHECK_EQ(s->main.midis, later);  // until it asks again
+}
+
+TEST(band_unit_lets_go_when_its_port_overflows)
+{
+    const auto s = std::make_unique<Stage>();
+    s->start();
+    s->run(1500);
+    s->main.say(band::MSG_PORT, band::Port{band::PORT_SEND});
+    s->run(20);
+    // The radio task is held up, by a write to flash say, while a knob turns. The end of the note
+    // finds no room
+    for (int i = 0; i < PortCopy::kRoom - 1; i++) {
+        s->unit.play(0xb0, 1, static_cast<uint8_t>(i & 127));
+    }
+    s->unit.play(0x90, 60, 100);
+    s->unit.play(0x80, 60, 0);
+    s->run(2000);
+    CHECK_EQ(s->main.port.held(), 0);
+    // And it goes on
+    s->unit.play(0x90, 62, 100);
+    s->run(20);
+    CHECK(s->main.port.down[62]);
+    s->unit.play(0x80, 62, 0);
+    s->run(20);
+    CHECK_EQ(s->main.port.held(), 0);
+}
+
+TEST(band_unit_lets_go_of_a_keyboard_that_is_plugged_in_again)
+{
+    const auto s = std::make_unique<Stage>();
+    s->unit.gear = {true, 1, 2, "Keys"};
+    s->start();
+    s->run(1500);
+    s->main.say(band::MSG_PORT, band::Port{band::PORT_COPY});
+    s->run(20);
+    s->unit.play(0x90, 64, 100);
+    s->unit.play(0xb0, 64, 127);  // the pedal
+    s->run(20);
+    CHECK(s->main.port.down[64]);
+    // Out and in again within one round of the housekeeping: the same keyboard as before
+    s->unit.copy.let_go();
+    s->unit.play(0x90, 65, 100);
+    s->run(200);
+    CHECK(!s->main.port.down[64] && s->main.port.down[65]);
+    s->unit.play(0x80, 65, 0);
+    s->run(20);
+    CHECK_EQ(s->main.port.held(), 0);
+}
+
+TEST(band_unit_takes_no_port_outside_the_band)
+{
+    const auto s = std::make_unique<Stage>();
+    s->start();
+    s->run(1500);
+    CHECK(s->in());
+    // The main board started again and has not taken it back yet
+    s->main.restart();
+    s->main.deaf = true;
+    s->run(1500);
+    CHECK(!s->in());
+    s->main.say(band::MSG_PORT, band::Port{band::PORT_SEND});
+    s->run(50);
+    CHECK(s->unit.uses.empty() && s->unit.me.port() == band::PORT_KEEP);
+    CHECK(s->unit.play(0x90, 60, 100));  // the keyboard here goes on playing here
 }
 
 TEST(band_unit_survives_anything_on_the_radio)

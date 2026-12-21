@@ -84,22 +84,68 @@ TEST(a_full_port_lets_go)
     uint8_t m[3] = {};
     int64_t at = 0;
     p.use(band::PORT_COPY);
-    for (int i = 0; i < PortCopy::kRoom + 5; i++) {
-        hear(p, 0x90, static_cast<uint8_t>(i & 127), 100, i);
+    // As the review found it: a knob, a note, and its end finds no room
+    for (int i = 0; i < PortCopy::kRoom - 1; i++) {
+        hear(p, 0xb0, 1, static_cast<uint8_t>(i & 127), i);
     }
-    int n = 0;
-    Next next;
-    while ((next = p.next(m, at)) == Next::Message) {
-        CHECK_EQ(at, n);
-        n++;
+    hear(p, 0x90, 60, 100);
+    hear(p, 0x80, 60, 0);
+    // What waits goes too, as the note would start again after the let-go and hang
+    CHECK(p.next(m, at) == Next::LetGo);
+    CHECK(p.next(m, at) == Next::Nothing);
+    // And it goes on
+    hear(p, 0x90, 61, 100, 7);
+    CHECK(p.next(m, at) == Next::Message);
+    CHECK(m[1] == 61 && at == 7);
+    // Another use starts afresh, without a let-go: BandUnit has let go of it all
+    for (int i = 0; i <= PortCopy::kRoom; i++) {
+        hear(p, 0x90, 60, 100);
     }
-    CHECK(next == Next::LetGo);
-    CHECK_EQ(n, 0);  // it says so first: what is lost came after these
-    while ((next = p.next(m, at)) == Next::Message) {
-        n++;
-    }
-    CHECK_EQ(n, PortCopy::kRoom);
-    CHECK(next == Next::Nothing);
+    p.use(band::PORT_SEND);
+    CHECK(p.next(m, at) == Next::Nothing);
+}
+
+TEST(a_keyboard_that_goes_lets_go_in_its_place)
+{
+    PortCopy p;
+    uint8_t m[3] = {};
+    int64_t at = 0;
+    p.let_go();  // kept here: nothing to tell
+    CHECK(p.next(m, at) == Next::Nothing);
+    p.use(band::PORT_SEND);
+    hear(p, 0x90, 60, 100, 1);
+    p.let_go();
+    hear(p, 0x90, 61, 100, 2);
+    CHECK(p.next(m, at) == Next::Message && m[1] == 60);
+    CHECK(p.next(m, at) == Next::LetGo);
+    CHECK(p.next(m, at) == Next::Message && m[1] == 61);
+    CHECK(p.next(m, at) == Next::Nothing);
+}
+
+TEST(the_usb_task_hears_of_each_new_use_once)
+{
+    PortCopy p;
+    CHECK(!p.changed());
+    p.use(band::PORT_SEND);
+    CHECK(p.changed());
+    CHECK(!p.changed());
+    p.use(band::PORT_SEND);
+    CHECK(!p.changed());
+    p.use(band::PORT_COPY);
+    p.use(band::PORT_SEND);
+    CHECK(!p.changed());  // back where it was before the USB task looked
+    p.use(band::PORT_COPY);
+    CHECK(p.changed());
+    // It asks whether the page learns a knob only where that decides it
+    int asked = 0;
+    const uint8_t on[3] = {0x90, 60, 100}, off[3] = {0x80, 60, 0};
+    CHECK(p.heard(on, 3, 0, [&] { return ++asked, false; }));
+    p.use(band::PORT_SEND);
+    CHECK(p.heard(off, 3, 0, [&] { return ++asked, false; }));
+    CHECK_EQ(asked, 0);
+    CHECK(!p.heard(on, 3, 0, [&] { return ++asked, false; }));
+    CHECK(p.heard(on, 3, 0, [&] { return ++asked, true; }));
+    CHECK_EQ(asked, 2);
 }
 
 TEST(the_port_works_between_two_tasks)
@@ -122,6 +168,7 @@ TEST(the_port_works_between_two_tasks)
     uint8_t m[3] = {};
     int64_t at = 0;
     for (;;) {
+        const bool finished = done;  // before the look: what came until then is in it
         const Next next = p.next(m, at);
         if (next == Next::Message) {
             CHECK(at > last && m[1] == (at & 127));  // in order, and whole
@@ -129,11 +176,8 @@ TEST(the_port_works_between_two_tasks)
             got++;
         } else if (next == Next::LetGo) {
             let_go++;
-        } else if (done) {
-            if (p.next(m, at) == Next::Nothing) {
-                break;  // it was all there before done
-            }
-            CHECK(false);
+        } else if (finished) {
+            break;
         } else {
             std::this_thread::yield();
         }
@@ -141,4 +185,5 @@ TEST(the_port_works_between_two_tasks)
     usb.join();
     CHECK(got + let_go > 0 && got <= kMessages);
     CHECK(let_go > 0 || got == kMessages);
+    CHECK(let_go > 0 || last == kMessages - 1);
 }

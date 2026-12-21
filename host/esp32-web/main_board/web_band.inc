@@ -1,8 +1,8 @@
 /*
  * web_band.inc
  * Description: the part of main/web.cpp that only the main board has: what its page is told and asks
- * Status: complete for live playing, not yet run on hardware
- * Required: included by main/web.cpp, stage.h
+ * Status: complete for live playing and loops
+ * Required: included by main/web.cpp, stage.h, loop_task.h
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -60,6 +60,71 @@ esp_err_t fetch(httpd_req_t *req, const char *path)
 
 esp_err_t get_tunes(httpd_req_t *req) { return fetch(req, "/api/tunes"); }
 esp_err_t get_lengths(httpd_req_t *req) { return fetch(req, "/api/lengths"); }
+
+// A loop as it is, for the bytes see loops/loop_json.h
+esp_err_t get_loop(httpd_req_t *req)
+{
+    const Buffer data = big_buffer(loop_json::kMostBytes);
+    if (!data) {
+        return refuse(req, "503 Service Unavailable", "The board is out of memory. Try again");
+    }
+    const size_t size = loops::pattern(static_cast<int>(query_number(req, "track", 255) & 0xff),
+                                       static_cast<int>(query_number(req, "slot", 0) & 0xff), data.get(), loop_json::kMostBytes);
+    if (!size) {
+        return refuse(req, "404 Not Found", "There is no such loop");
+    }
+    httpd_resp_set_type(req, "application/octet-stream");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
+    return httpd_resp_send(req, reinterpret_cast<const char *>(data.get()), static_cast<ssize_t>(size));
+}
+
+// The page gets the number the loop has now, so that it knows its own changes from those of others
+esp_err_t loop_changed(httpd_req_t *req, const char *problem, uint32_t changed)
+{
+    if (problem) {
+        return bad_request(req, problem);
+    }
+    Json j;
+    j.obj().num("changed", changed).end_obj();
+    return send_json(req, j.text());
+}
+
+// Notes to put in and to take out, as bytes
+esp_err_t post_loop(httpd_req_t *req)
+{
+    if (req->content_len == 0 || req->content_len > loop_json::kMostEditBytes) {
+        return bad_request(req, kNonsense);
+    }
+    const Buffer data = big_buffer(req->content_len);
+    if (!data) {
+        return refuse(req, "503 Service Unavailable", "The board is out of memory. Try again");
+    }
+    if (!read_body(req, data.get(), req->content_len)) {
+        return ESP_FAIL;
+    }
+    uint32_t changed = 0;
+    const char *const problem = loops::edit(data.get(), req->content_len, changed);
+    return loop_changed(req, problem, changed);
+}
+
+esp_err_t post_loops(httpd_req_t *req)
+{
+    if (req->content_len == 0 || req->content_len > kMaxBody) {
+        return bad_request(req, kNonsense);
+    }
+    const Buffer data = big_buffer(req->content_len);
+    if (!data) {
+        return refuse(req, "503 Service Unavailable", "The board is out of memory. Try again");
+    }
+    if (!read_body(req, data.get(), req->content_len)) {
+        return ESP_FAIL;
+    }
+    const Parsed body = parse(data.get(), req->content_len);
+    uint32_t changed = 0;
+    const char *const problem = body ? loops::change(body.get(), changed) : kNonsense;
+    return loop_changed(req, problem, changed);
+}
 
 const char *change_band(const cJSON *body) { return stage::change_band(body); }
 const char *change_clock(const cJSON *body) { return stage::change_clock(body); }

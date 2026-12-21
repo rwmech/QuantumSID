@@ -1,7 +1,7 @@
 /*
  * stage.cpp
  * Description: runs the band on the main board: the radio, the keyboard, the light and what is stored
- * Status: complete for live playing, not yet run on hardware
+ * Status: complete for live playing. The loops are in loop_task.cpp
  * Required: stage.h
  *
  * Every call of the Conductor holds g_lock. What it sends goes into Outgoing first, because only
@@ -32,6 +32,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "loop_task.h"
 #include "midi.h"
 #include "nvs.h"
 #include "outgoing.h"
@@ -110,13 +111,30 @@ template <typename F>
 auto with_band(F f)
 {
     struct Wake {
-        ~Wake() { band_radio::wake(); }  // after the lock is open again
+        ~Wake()  // after the lock is open again
+        {
+            band_radio::wake();
+            loops::wake();
+        }
     } wake;
     Guard g(g_lock);
     const auto result = f(*g_band);
     tell_page();
     return result;
 }
+
+// For the loops, which call the Conductor from their own task
+struct LoopGate : Looping::Gate {
+    void take() override { g_lock.take(); }
+    void give(bool sent) override
+    {
+        tell_page();
+        g_lock.give();
+        if (sent) {
+            band_radio::wake();
+        }
+    }
+} g_loop_gate;
 
 // The light ------------------------------------------------------------------------------------
 
@@ -519,6 +537,7 @@ void start()
         g_knobs_name[sizeof g_knobs_name - 1] = 0;
     }
     g_save_when.start(g_band->changes() + g_book.serial, g_band->urgent());
+    loops::start(*g_band, g_loop_gate);
     if (xTaskCreatePinnedToCore(run, "radio", 6144, nullptr, kPrioLinkRx, nullptr, kCoreMidi) != pdPASS) {
         ESP_LOGE(TAG, "the task of the radio did not start");
         status_light::error(INT32_MAX);
@@ -528,6 +547,7 @@ void start()
 void tick()
 {
     follow_keyboard();
+    loops::tick();
     bool due;
     {
         Guard g(g_lock);
@@ -543,6 +563,7 @@ void save_at_once()
 {
     save_band();
     save_knobs();
+    loops::save_at_once();
 }
 
 bool in_use() { return g_in_use; }
@@ -554,6 +575,9 @@ bool move_to(uint8_t channel)
 
 bool playing()
 {
+    if (loops::playing()) {
+        return true;  // also between two of their notes
+    }
     Guard g(g_lock);
     return g_band->playing(now_us());
 }
@@ -573,6 +597,7 @@ void state_json(Json &j)
     band_json::band(j, "band", g_copy->view, a.ip, a.mask);
     band_json::clock(j, "clock", g_copy->view);
     band_json::knobs_state(j, "midi", g_copy->knobs, book);
+    loops::state_json(j);
 }
 
 void knobs_json(Json &j)
@@ -671,7 +696,7 @@ void input(int who, const uint8_t *msg, int len, int64_t t0)
     int kind = -1;
     with_band([&](Conductor &c) {
         g_out->key_at = t0;
-        c.key(msg, static_cast<size_t>(len), now_us());
+        c.key(msg, static_cast<size_t>(len), now_us(), t0);
         g_out->key_at = 0;
         kind = c.chosen_here() ? c.chosen_kind() : -1;
         return 0;

@@ -148,3 +148,8 @@
   .level-box, .links, .tune-box { grid-column: 1 / -1; }
   .tune-box { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Four places in the menu: on a tablet held upright the icons make room for the lamps */
+@media (min-width: 721px) and (max-width: 1000px) {
+  nav svg { display: none; }
+}

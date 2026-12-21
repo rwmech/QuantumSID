@@ -1,7 +1,7 @@
 /*
  * stage.h
  * Description: runs the band on the main board: the radio, the keyboard, the light and what is stored
- * Status: complete for live playing, not yet run on hardware
+ * Status: complete for live playing. The loops are in loop_task.h
  * Required: band_json.h, main/band_radio.h, main/midi.h, main/usb_midi.h, ESP-IDF 5.4
  *
  * A key comes in on the task of the USB keyboard, goes through the Conductor there, and the task

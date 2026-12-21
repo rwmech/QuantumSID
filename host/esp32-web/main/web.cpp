@@ -47,6 +47,7 @@
 // The main board of the band has the same server with other things to ask for, see main_board/
 #ifdef QSID_MAIN_BOARD
 #include "errand.h"
+#include "loop_task.h"
 #include "stage.h"
 #else
 #include "lengths.h"
@@ -216,7 +217,13 @@ bool read_body(httpd_req_t *req, uint8_t *to, size_t len)
 }
 
 // Takes in what a refused request still sends, because a browser that is cut off while it
-// sends never shows the answer. False if it is too much or takes too long.
+// sends never shows the answer. False if it is too much or takes too long: timed_recv() gives
+// it as long as the whole request, at the slowest Wi-Fi.
+//
+// A handler that returns ESP_OK with a body still unread makes the server read and throw away
+// the rest (httpd_req_delete), with no time limit of its own. Here that reading would go through
+// timed_recv() as well, but nothing relies on it: a body that is not read here gets
+// "Connection: close" and ESP_FAIL, which skips that reading.
 bool read_leftover(httpd_req_t *req)
 {
     if (req->content_len > kMaxLeftover) {
@@ -584,6 +591,9 @@ void ask_for_push(void *)
 
 esp_err_t open_page(httpd_req_t *req)
 {
+    if (req->content_len) {
+        return ESP_FAIL;  // a handshake has no body, so it is not read
+    }
     const std::string host = header(req, "Host");
     if (strcasecmp(header(req, "Upgrade").c_str(), "websocket") != 0) {
         return ESP_FAIL;  // a plain request, there was no handshake
@@ -1150,6 +1160,9 @@ const Route kRoutes[] = {
     {"/api/unit", HTTP_GET, get_unit, nullptr},
     {"/api/unit/tunes", HTTP_GET, get_tunes, nullptr},
     {"/api/unit/lengths", HTTP_GET, get_lengths, nullptr},
+    {"/api/loop", HTTP_GET, get_loop, nullptr},
+    {"/api/loop", HTTP_POST, post_loop, nullptr},
+    {"/api/loops", HTTP_POST, post_loops, nullptr},
     {"/api/band", HTTP_POST, nullptr, change_band},
     {"/api/clock", HTTP_POST, nullptr, change_clock},
 #else
@@ -1170,6 +1183,9 @@ const Route kRoutes[] = {
 // connection is closed.
 esp_err_t turn_away(httpd_req_t *req, const char *why)
 {
+    if (req->content_len) {
+        httpd_resp_set_hdr(req, "Connection", "close");
+    }
     const esp_err_t err = refuse(req, "403 Forbidden", why);
     return req->content_len ? ESP_FAIL : err;
 }
@@ -1218,6 +1234,15 @@ esp_err_t on_request(httpd_req_t *req)
     // A form on another web site can send a POST here but cannot add a header to it
     if (route.method == HTTP_POST && httpd_req_get_hdr_value_len(req, "X-QuantumSID") == 0) {
         return turn_away(req, "This request did not come from the page");
+    }
+    // Nothing that the page asks for carries a body, and nobody needs to see this answer
+    if (route.method == HTTP_GET && req->content_len) {
+        httpd_resp_set_hdr(req, "Connection", "close");
+        bad_request(req, kNonsense);
+        return ESP_FAIL;
+    }
+    if (req->content_len > kMaxLeftover) {
+        httpd_resp_set_hdr(req, "Connection", "close");  // too large for anything here, see read_leftover()
     }
     Patience &time = patience(httpd_req_to_sockfd(req));
     time.expect(esp_timer_get_time(), req->content_len);

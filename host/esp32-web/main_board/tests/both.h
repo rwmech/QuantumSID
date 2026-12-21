@@ -2,7 +2,7 @@
  * both.h
  * Description: main boards and units with their real code, main/band_unit.cpp and main/band_free.h,
  *              and between them a radio that loses, repeats and delays. For the tests with both
- * Status: complete for live playing
+ * Status: complete for live playing and loops
  * Required: conductor.h, main/band_unit.h, common/band_protocol.h, tests/test.h from the top of the repo
  *
  * Copyright (C) 2026 Robert Mech
@@ -273,7 +273,11 @@ struct Both {
         {
             Unit &u = memcmp(to, both.other.id, 6) == 0 ? both.other : both.unit;
             CHECK(memcmp(to, u.id, 6) == 0);
-            both.fly(*this, u, kToUnit, Bytes(frame, frame + len));
+            const Bytes data(frame, frame + len);
+            const int lost = both.lost;
+            both.lost = both.loses ? both.loses(u, data) : lost;
+            both.fly(*this, u, kToUnit, data);
+            both.lost = lost;
             return true;
         }
         void send_all(const uint8_t *frame, size_t len) override
@@ -395,6 +399,9 @@ struct Both {
     void pass(int ms)
     {
         for (const int64_t end = now + ms * 1000LL; now < end; now += 500) {
+            if (each) {
+                each();
+            }
             while (!air_.empty() && air_.front().at <= now) {
                 const Event e = air_.front();
                 air_.pop_front();
@@ -445,6 +452,9 @@ struct Both {
         return unit.sounds() == 1 && unit.down[0][note];
     }
     Conductor::View view;
+    std::function<void()> each;  // called twice a millisecond
+    // If set: what of a hundred get lost of what a main board sends to that unit, this one included
+    std::function<int(const Unit &, const Bytes &)> loses;
 
 private:
     struct Event {

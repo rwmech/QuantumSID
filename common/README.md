@@ -8,6 +8,8 @@ Code that several boards share. The `qsid_` files are for both ends of the seria
 - `qsid_instrument.h`: the 100 byte instrument blob, the 8 byte part blob, their field tables, checks and defaults.
 - `qsid_presets.h`: the factory sounds. The module boots with preset N in instrument slot N, so MIDI program change N plays it. There are 128 slots and at most 112 presets, so 12 stay free. A host may use the last 4 slots, for the sounds it edits and for a demo. New presets go to the end: the numbers of the others are stored on boards and in keyboards. A new preset or a new setting also needs its text in `host/esp32-web/web/help.js`, a test there checks it.
 - `band_protocol.h`: what a main board and its units say to each other by radio. Frames, all messages, lost and repeated ones, `KeySender` and `KeyReceiver` for held keys, `BarClock` for bars and beats. It needs `qsid_crc.cpp` and nothing else. Spec: [docs/band-protocol.md](../docs/band-protocol.md).
+- `band_pattern.h`: a pattern, at most 1024 notes, knob and wheel values with times in 1/960 of a beat, 1 to 64 bars long, 8 KB. Quantise, transpose, cut, copy and double. The looper and the tracker use the same ones.
+- `band_looper.h`: plays and records patterns. `Part` plays one track and needs only `band_protocol.h` and `band_pattern.h`, so an instrument can use it to play its own loops. `Looper` has 12 tracks of 16 patterns, recording, undo, mute and solo. See below.
 
 The spec of the serial link is [docs/protocol.md](../docs/protocol.md).
 
@@ -43,3 +45,24 @@ Learned while building the presets, all measured on the emulated chips:
 - A voice an octave below the key with a triangle has nothing at the key's own pitch.
 - The table's pitch steps are whole semitones: 12 is twice the frequency, 19 three times, 24 four times, 32 is 6.3 times.
 
+## Playing and recording loops
+
+- `Looper` has no clock, radio or memory of its own. Give it a `LoopStore` (1.9 MB, so PSRAM on an ESP32) and a `Host` that sends messages and starts the clock. Call `beat()` for each BEAT and every change of the clock, `tick()` at the time `next()` says, `key()` for what is played by hand.
+- All calls have to come from one task, or behind one lock. A web request that edits a pattern while it plays is fine between two calls of `tick()`.
+- The task that gets the live keys never takes that lock, not even to ask `recording()`. It puts each key with the time it was pressed into a queue and wakes the task that calls `tick()`, which hands it to `key()`. An edit of a full pattern in PSRAM takes milliseconds, and no key may wait for that.
+- The queue is emptied before anything else that somebody asks for, so that keys played before Stop are in the loop. If it is full, the end of a note is never what gets lost, and the live key goes to its instrument in any case.
+- After a change of the clock or of the shared time, `beat()` comes before any other call.
+- `send()` and `run_clock()` are called inside the lock and must not wait for anything. Copy what a page wants to know inside the lock, and make text of it outside.
+- When the clock was stopped and starts again, all loops begin at their own start, together. That is how it is meant: a loop that had begun at bar 2 of a longer one is not put back there.
+- One call of `tick()` sends about 64 messages per track at most and goes on with the next call. At most 24 notes and 32 knob values of a track can start on the same tick, the rest is left out, but a pedal always comes up. One `edit()` has at most 256 changes. A pattern from a file can ask for more than that.
+- Times are microseconds of the clock that all boards share. `send()` gets the time at which a message is to sound, `lead` microseconds ahead at most. `early` is how much earlier an instrument needs its notes, and is already in that time.
+- Where a loop is comes from the clock each time and is never added up, so it does not drift. A change of tempo moves what is still to come and nothing else. If the clock moves by more than 8 beats at once, all notes end and it goes on from there.
+- A note is one event with a length. Its end is remembered by the track and not looked up in the pattern, so editing, deleting or changing the pattern never leaves a note hanging.
+- Each track has a recording of its own, so several people can record at the same time. `key()` wants to know the track and not the device.
+- What is recorded goes into the pattern once the track has played past it. Otherwise an instrument that needs its notes early would play a key again right behind the finger.
+- A loop without a set length ends at the nearest bar line. Stop a little late, and what was played after the line is left out. What the first repeat has missed by then is played at once, late and with its full length, but only what is less than a sixteenth late: more of them would come as one chord. The same goes for beat 1, where nothing is left out, when the clock has started a moment ago, as it does with a first key, or when the instrument needs its notes early.
+- A key just before beat 1 of a new loop counts as beat 1. When playing over a loop it stays where it was played, at the end of the round.
+- `stop_at_once()` ends the recording and puts what was played into the loop at once. `empty()` stops a track and gives it to another instrument without its past. `put()` loads a pattern from a file without a step for undo, and `changes()` is a number that is another one whenever any pattern of the track changes.
+- `click` is the track whose instrument plays a click on each beat while any track records or counts in: `kClickFirstKey` on the first beat of a bar, `kClickKey` on the others, `kClickUs` long. It goes out through `send()` as a note of that track and never into a pattern, and it ends when the clock stops or nothing records any more.
+- `edit()` and `transpose()` with `more` go on with the last step for undo, if nothing else changed in between, so that a key held down on a page is one step.
+- Every round with a new note is one step for undo. All tracks share 40 steps. If they are used up, the track that has the most loses its oldest, so one busy player does not take them from the others.

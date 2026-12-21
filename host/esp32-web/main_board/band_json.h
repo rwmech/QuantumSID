@@ -45,6 +45,9 @@ struct Book {
     bool gone(knobs::Knobs &k, int page);
 };
 
+// Twelve hex digits, as the page names a unit
+bool id_from(const char *s, uint8_t id[6]);
+
 // Whether a unit with that address has joined the hotspot of this board. Nothing else is asked for
 // anything, whatever a message by radio says
 bool on_hotspot(uint32_t ip, uint32_t hotspot, uint32_t mask);

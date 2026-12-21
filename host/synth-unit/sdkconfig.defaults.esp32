@@ -8,6 +8,10 @@
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_4mb.csv"
 
+# No PSRAM on a WROOM-32: what engine.cpp and the README count is for internal memory only. Here so
+# that tools/check_config.py sees a generated file that has it on
+# CONFIG_SPIRAM is not set
+
 # A flash write stops the cache, and with it the interrupt of I2S. Without this the DMA would play
 # its last 17 ms again and again for as long as the write takes, with it the amplifier gets silence
 CONFIG_I2S_ISR_IRAM_SAFE=y
