@@ -159,6 +159,11 @@ The v0.1 board in `hardware/` is a draft of the sound module: generated and chec
 - 2026-12-20: Loops can be recorded to a click (owner). It can be switched on and off, is off from the start, is played by an instrument chosen on the looper page and is never recorded. On a SID it takes one of the three voices.
 - 2026-12-20: Mapper, answered by the owner: a pad that nobody has mapped plays the chosen instrument like a key. One keyboard can play two instruments, split at a key or layered, and this is part of the first version. Every device has a map of its own, and one source, keys too, can go to several instruments at once, such as a flute and a piano playing the same notes, or one knob for the volume of several. Still open, with the picks of docs/mapper.md standing: several mappings on the board, and whether the band takes a keyboard plugged into an instrument.
 - 2026-12-20: The looper page gets look B (owner): the loops of all instruments on the left, the chosen one on the right. After stop and play every loop starts at its own beginning, also one that was started bars later than another.
+- 2026-12-21: After trying the looper on the board, the owner asked for (answers to a pop-up):
+  - Lead-in record beside record: 1 to 4 bars of count-in, picked next to the key and remembered, so the player is in the beat when the take starts. The click always sounds during the lead-in.
+  - A metronome: one switch on the Looper page, on means it clicks whenever the clock runs, recording or not. Played by the instrument picked there, never recorded. It replaces "click only while something records".
+  - Retry: ends the take, throws it away so the loop is as before, and records again at the same bar, with the lead-in again if one was used.
+  - Recorded bars can be dragged and dropped on any bar on the screen. Clicking one shows how to quantize it, make it shorter or longer, and move it earlier or later than the exact beat. Taken to include the bars of other instruments, not asked.
 
 ## Hardware v0.1 draft board (see hardware/README.md)
 
