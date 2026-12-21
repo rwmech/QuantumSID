@@ -59,7 +59,7 @@ Being built, not finished:
 Not started: a framework for other instruments, drums and samples, a looper on each instrument, line out with a PCM5102A.
 
 Not tested on hardware:
-- filter sweeps by ear, crash handling, the load of Reed Organ, the demo timed over a full minute
+- crash handling, the load of Reed Organ, the demo timed over a full minute
 - mapping with a real knob, the Filter and Knobs tabs with one, the slowest key during the length work
 - joining a Wi-Fi network from the page, and the Wi-Fi setup that opens by itself on real phones
 - after the main board restarts, the bench PC does not join its hotspot again by itself (seen twice on 2026-12-20), so checks over Wi-Fi wait until somebody reconnects it
@@ -69,7 +69,7 @@ Not tested on hardware:
 The v0.1 board in `hardware/` is a draft of the sound module: generated and checked, not routed or fabricated. The full device gets carved out only after these four have been heard on the hardware:
 
 - Bring-up, a clean I2S test tone from the Zero through the amp: heard 2026-12-19.
-- SID engine making sound (single emulated SID, 6581 and 8580 modes, filter sweeps audible and right): the demo was heard, the sweeps are still to be judged by ear.
+- SID engine making sound (single emulated SID, 6581 and 8580 modes, filter sweeps audible and right): heard and tested by the owner, filter sweeps included (2026-12-21).
 - 6502 PSID player, a .sid tune sent by the host plays start to finish: tunes play, nobody noted a whole one yet.
 - Host control, a command over UART starts and stops a tune: works.
 
@@ -180,7 +180,10 @@ The v0.1 board in `hardware/` is a draft of the sound module: generated and chec
 - 2026-12-21: Before another song is opened, a new one started or the page closed with unsaved changes, the page asks Save, Don't save or Cancel. The board also keeps a recovery copy of the open song every 30 s (owner).
 - 2026-12-21: Every page shows the firmware version in its header (owner).
 - 2026-12-21: The band gets a logo of its own (owner): the SID's waveform icon is the SID's, not the band's. The band's logo shows a family of instruments and their inputs and outputs, in the spirit of the Partridge Family, and keeps the coloured stripes and the 80s feel. Proofs go to the owner before one is used.
-- 2026-12-21: Skins for every page, main board and instruments alike (owner). Today's look stays the default. Wanted: light, dark, Amber CRT, Synthwave neon, High contrast (WCAG AAA), C64 blue, Dune (sand), a starship console look after TNG's LCARS, one after Nintendo, one after Ableton, one after FL Studio, and Quantum (thin blue lines, high tech, film style, the owner's maker brand). His working names: tng, tendo, Bleton, Fruit Fun, quantum. Each browser remembers its pick, and a key on the main board can push the pick to every instrument in the band. "Inspired" means own colours and shapes only: no logos, fonts, artwork or names of those products.
+- 2026-12-21: Skins for every page, main board and instruments alike (owner). Today's look stays the default. Wanted: light, dark, Amber CRT, Synthwave neon, High contrast (WCAG AAA), C64 blue, Dune (sand), a starship console look, a handheld games console look, two looks after music production programs, and Quantum (thin blue lines, high tech, film style, the owner's maker brand). Names, settled with the owner the same day (close enough to tell what inspired them, not the products' names): Engage (starship console), Tendo (games console), Bleton and Fruit Fun (music programs), Quantum. The products themselves are not named in the repo. Each browser remembers its pick, and a key on the main board can push the pick to every instrument in the band. "Inspired" means own colours and shapes only: no logos, fonts, artwork or names of those products.
+- 2026-12-21: The band's logo is the patch matrix (owner picked g2 of the grid proofs, after turning down a first round): a 3 by 3 grid of framed cells in thin lines, the main board in the middle and the family around it.
+- 2026-12-21: The PDF manuals are rebuilt and committed with every change, not only at releases (owner, after being told each rebuild adds about 6.5 MB to the history).
+- 2026-12-21: Picks of the lanes, taken by the main session and open for the owner: a tempo turned by a knob or tapped is no undo step, set on the page it is; undo of a step sets back only what that step is about; the title box of a song is gone, its name is the name it is saved under; a recovery copy from before a restart is kept until Open or Throw away; Upload asks Save or Don't save at Load, since browsers open the file picker only straight from a click; the band skin wins over the browser's pick on instrument pages, the main board's page keeps its own; the PDFs stay off the boards, a page names its manual; the lead-in is a pick of 1 to 4 bars next to Record and takes the place of the old count-in.
 - 2026-12-21: A guided tour on every page (owner): a guide icon in the corner of each area starts that area's walk-through, and a Guide button in the header opens a sheet with all tours. On a first visit the page offers the tour once and never again after a No.
 - 2026-12-21: A printed manual per board, book quality, with screenshots and call-out boxes (owner): one PDF each for the band, the SID, the synth, the MIDI bridge and every instrument after them. The tour and the PDF come from one source text so that they agree. Kept in the repo and attached to releases. On the boards too only if they fit once made; quality and completeness come first. A website for them may come later.
 
@@ -277,6 +280,7 @@ Gates:
 - Before any flash, identify the board by its USB ID, and the ESP32 also by its chip and flash size. The bench PC has other ESP32 boards on it. Never open a port that has not been identified, and do not list those other devices in the repo.
 - Each finished step goes onto the bench boards as soon as it is reviewed (owner, 2026-12-20). Before a flash, look whether a board is being played. Afterwards say what is new and what to try.
 - Builds and PC-side tests run without asking.
+- Small checks on the boards go into a test script that the owner runs in his browser (owner, 2026-12-21). It asks him what it cannot measure, records the answers and the measured values, and the main session reads the results afterwards. He answers questions there.
 - The bench PC has 16 cores, 32 logical processors and 128 GB of RAM (owner, 2026-12-21). Run the image builds, the suites and the planted bugs in parallel, each in a folder of its own, since a plant changes the source it runs on. One full plant run took 9 hours one at a time.
 - Never run the PC at 100% (owner, 2026-12-21: "youre fine to use what I have but you have to save some for me"). All sessions and lanes together use at most 75%, 24 logical processors. The main session splits that among the lanes that run, 4 each with six running: at most 4 test, plant or fuzzer processes at once, and one image build at a time with `pio run --jobs 4`. Where data is needed that a command here cannot get, write a script for the owner to run.
 - Page tests run in Brave, never Edge (owner, 2026-12-20): headless, with its own profile in `.claude/scratch/`, against a mock server on the same PC. Close only the browser you started, by its own process, and leave the owner's own windows alone.

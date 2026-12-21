@@ -235,7 +235,7 @@ function change(list) {
 
 let step = STEPS.some(([n]) => n === Number(recall('loop-step'))) ? Number(recall('loop-step')) : 240;
 let octave = 4;
-let follow = false;
+let follow = true;  // the bars shown go with the loop while it plays
 let cursor = { row: 0, field: 0 };  // fields of a row: note and velocity of each column, then the value
 let anchor = null;                  // the other end of what is selected
 let velocity = 100;                 // of the next note that is typed
@@ -443,7 +443,7 @@ function moveTo(to, select = false) {
   anchor = select ? anchor || cursor : null;
   cursor = to;
   keepInside(p);
-  follow = false;
+  if (headOf(trackNow()) >= 0) follow = follow && inWindow(barNow());  // gone elsewhere by hand while it plays
   showCursor();
 }
 
@@ -625,7 +625,7 @@ async function saveSong() {
   try {
     const reply = await fetch('/api/song.mid?date=' + Math.floor(Date.now() / 1000), { signal: AbortSignal.timeout(SONG_MS) });
     if (!reply.ok) throw new Error((await reply.json().catch(() => ({}))).error || 'The board could not do that');
-    const link = el('a', { href: URL.createObjectURL(await reply.blob()), download: (state.loops.song?.title || 'Song').replace(/[^\w .-]+/g, '').trim() + '.mid' });
+    const link = el('a', { href: URL.createObjectURL(await reply.blob()), download: ((state.loops.song?.title || '').replace(/[^\w .-]+/g, '').trim() || 'Song') + '.mid' });
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 60000);
   } catch (e) {
@@ -811,7 +811,7 @@ function showLoops() {
   if (trackNow() !== shownTrack) {
     shownTrack = trackNow();
     anchor = null;
-    follow = false;
+    follow = true;
     showAllLoops();
   }
   for (const u of units()) loadLoop(u.place - 1);
@@ -926,14 +926,27 @@ function clickRoll(node, e) {
 
 // The steps ------------------------------------------------------------------------------------
 
+// The bars shown are a window over the loop. While it plays the window goes with it a bar at a
+// time, with the bar that plays the last but one, so that the next one is in sight too. At the
+// end of the loop it starts again at bar 1. By hand it moves a window at a time
 let page = { first: 0, bars: 1 };
 let rowLit = -1;
 
-const pageOf = (bar) => Math.floor(bar / page.bars) * page.bars;
+const lastFirst = (p) => Math.max(0, p.bars - page.bars);
+const windowAt = (bar, p) => clamp(bar - Math.max(0, page.bars - 2), 0, lastFirst(p));
+const inWindow = (bar) => bar >= page.first && bar < page.first + page.bars;
+const chasing = () => follow && headOf(trackNow()) >= 0;  // the window goes with the loop
+let chased = false;  // what chasing() was at the last frame
 
 function turnPage(by) {
   const p = copyNow();
-  if (p) moveTo({ row: pageOf(clamp(page.first + by * page.bars, 0, p.bars - 1)) * perBar(), field: cursor.field });
+  if (!p || chasing()) return;
+  page.first = clamp(page.first + by * page.bars, 0, lastFirst(p));
+  cursor = { row: page.first * perBar() + (cursor.row % perBar()), field: cursor.field };
+  anchor = null;
+  keepInside(p);
+  showSheet();  // the cursor is inside the new window, so showCursor alone would not draw it
+  showCursor();
 }
 
 function valueText(e) {
@@ -986,7 +999,10 @@ function showSheet() {
   const room = sheet.clientWidth / (columns * 64 + 130);
   page.bars = room >= 4 ? 4 : room >= 2 ? 2 : 1;
   const head = follow ? headOf(trackNow()) : -1;
-  page.first = pageOf(head >= 0 ? Math.min(Math.floor(head / barTicks()), p.bars - 1) : barNow());
+  if (head >= 0) page.first = windowAt(Math.min(Math.floor(head / barTicks()), p.bars - 1), p);
+  else if (barNow() < page.first) page.first = barNow();
+  else if (barNow() >= page.first + page.bars) page.first = barNow() - page.bars + 1;
+  page.first = clamp(page.first, 0, lastFirst(p));
   const cells = cellsOf(p);
   const bars = [];
   for (let b = page.first; b < Math.min(page.first + page.bars, p.bars); b++) {
@@ -998,9 +1014,23 @@ function showSheet() {
   sheet.style.setProperty('--rows', perBar());
   sheet.replaceChildren(...bars);
   rowLit = -1;
+  showWindow(p);
   showPager(p);
   markCursor();
   showEditor();
+}
+
+// The same bars, marked on the roll above
+function showWindow(p) {
+  const last = Math.min(page.first + page.bars, p.bars);
+  for (const r of $$('[data-draw="roll"]', looper())) {
+    const band = r.querySelector('.loop-window');
+    band.hidden = p.bars <= page.bars;
+    band.dataset.from = page.first + 1;
+    band.dataset.to = last;
+    band.style.left = (page.first / p.bars) * 100 + '%';
+    band.style.width = ((last - page.first) / p.bars) * 100 + '%';
+  }
 }
 
 function showPager(p) {
@@ -1013,8 +1043,8 @@ function showPager(p) {
   }
   const last = Math.min(page.first + page.bars, p.bars);
   text(pager.children[1], (last - page.first > 1 ? 'Bars ' + (page.first + 1) + ' to ' + last : 'Bar ' + last) + ' of ' + p.bars);
-  pager.children[0].disabled = page.first === 0;
-  pager.children[2].disabled = last >= p.bars;
+  pager.children[0].disabled = page.first === 0 || chasing();
+  pager.children[2].disabled = last >= p.bars || chasing();
 }
 
 function markCursor() {
@@ -1032,7 +1062,7 @@ function markCursor() {
 function showCursor() {
   const p = copyNow();
   if (!p) return;
-  if (pageOf(barNow()) !== page.first) showSheet();
+  if (!inWindow(barNow())) showSheet();
   else {
     markCursor();
     showEditor();
@@ -1116,9 +1146,20 @@ function drawFrame() {
   for (const n of $$('[data-show="word"]', looper())) if (loopAt(trackOf(n))?.state === 'armed') text(n, wordOf(trackOf(n)));
   const p = copyNow();
   const head = headOf(trackNow());
+  if (chasing() !== chased && p) {
+    chased = !chased;
+    if (!chased && !inWindow(barNow())) {
+      cursor = { row: page.first * perBar() + (cursor.row % perBar()), field: cursor.field };
+      anchor = null;
+      keepInside(p);
+      markCursor();
+      showEditor();
+    }
+    showPager(p);
+  }
   const row = head < 0 || !p ? -1 : Math.floor(head / step);
   if (row === rowLit) return;
-  if (follow && row >= 0 && row < rowsOf(p) && pageOf(Math.floor(row / perBar())) !== page.first) showSheet();
+  if (follow && row >= 0 && row < rowsOf(p) && windowAt(Math.floor(row / perBar()), p) !== page.first) showSheet();
   for (const n of $$('.loop-row.playing', boxOf('rows'))) n.classList.remove('playing');
   boxOf('rows').querySelector('[data-row="' + row + '"]')?.classList.add('playing');
   rowLit = row;
