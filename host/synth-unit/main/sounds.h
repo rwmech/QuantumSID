@@ -28,6 +28,9 @@ struct Sound {
     uint16_t cutoff;       // Hz, for the brightness controller. 0: the sound has no filter for it
     uint8_t lowest;        // lowest key it can play
     demo::Style demo;
+    // Without PSRAM, what the sound takes on the chip: fixed_bytes, and voice_bytes for each voice.
+    // Measured by tests/memory_test.cpp, from tools/sizes.txt. 0: not known
+    uint16_t fixed_bytes, voice_bytes;
 };
 
 extern const Sound kTable[];

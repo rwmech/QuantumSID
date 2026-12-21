@@ -16,7 +16,7 @@ get_filename_component(web "${CMAKE_CURRENT_LIST_DIR}/../../esp32-web/main" ABSO
 set(keyboard "")
 set(keyboard_needs "")
 if(IDF_TARGET STREQUAL "esp32s3")
-    set(keyboard "midi_in.cpp" "${web}/usb_midi.cpp")
+    set(keyboard "midi_in.cpp" "port.cpp" "${web}/usb_midi.cpp")
     set(keyboard_needs usb)
 endif()
 
