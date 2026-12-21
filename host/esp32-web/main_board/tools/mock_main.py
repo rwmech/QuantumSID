@@ -19,7 +19,7 @@
 #   /__is?2,elsewhere            how it is: away, here, joining, late or elsewhere
 #   /__near                      another unit wants to join
 #   /__gear                      a free MIDI bridge is nearby, with the name of its gear
-#   /__pads?1                    a second MIDI device is plugged in, 0 takes it out again
+#   /__pads?1                    pads are plugged into the port of the SID, 0 takes them out again
 #   /__free                      another free unit is nearby, /__free?0 takes all of them away
 #   /__deaf?1                    units that are added do not come, 0 and they do
 #   /__known?A0B0C0000001        that one was here before, by the name Old friend
@@ -144,6 +144,8 @@ class Band:
         self.taps = []
         self.keyboard = not args.no_keyboard
         self.plays = {d: [dict(low=0, high=127, to=[dict(id="chosen", transpose=0)])] for d in range(4)}
+        if self.units:  # pads on a unit play that one at first
+            self.plays[1] = [dict(low=0, high=127, to=[dict(id=self.units[0]["id"], transpose=0)])]
         self.pads = False
         self.plays_sent = 0
         ids = [u["id"] for u in self.units]
@@ -519,8 +521,8 @@ class Band:
             type="state",
             band=dict(chosen=self.chosen, full=len(self.units) >= MAX_UNITS, found=self.found,
                       known=[dict(id=i, name=n) for i, n in self.known.items()], units=[self.unit_json(u) for u in self.units],
-                      devices=[dict(device=d, name=n, parts=self.plays[d]) for d, n, on in
-                               ((0, "Example MPK 49", self.keyboard), (1, "Example Pads", self.pads)) if on]),
+                      devices=[dict(device=d, home=h, name=n, parts=self.plays[d]) for d, h, n, on in
+                               ((0, 0, "Example MPK 49", self.keyboard), (1, 1, "Example Pads", self.pads)) if on]),
             clock=dict(running=self.running, tempo=self.tempo, beats=self.beats, beat=whole, ms=round((beat - whole) * 6e6 / self.tempo)),
             usb=dict(state="ready" if self.keyboard else "empty", name="Example MPK 49" if self.keyboard else "", ever=True, errors=0, recoveries=0),
             midi=dict(serial=self.serial, learning=learning, key=self.key, learned=self.learned, index=self.index,

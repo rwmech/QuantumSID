@@ -654,7 +654,8 @@ function deviceRow(d) {
   } }, 'Split the keys');
   return el('li', { className: 'device', data: { device: d.device } },
     el('span', {}, el('b', {}, d.name || 'A MIDI device'),
-      el('small', { className: 'quiet' }, d.device === 0 ? 'Its knobs go to the instrument you play' : 'Keys, wheels and pedal. Its knobs do nothing yet')),
+      el('small', { className: 'quiet' }, d.device === 0 ? 'On this board. Its knobs go to the instrument you play'
+        : d.home ? 'Plugged into ' + unitName(d.home) + '. Its knobs work there while its keys play it' : 'Keys, wheels and pedal. Its knobs do nothing yet')),
     ...parts.map((p, i) => partRow(d, parts, i)),
     el('div', { className: 'pair' }, split));
 }

@@ -145,6 +145,22 @@ bool Conductor::flies(const Unit &u, uint8_t type) const
 }
 
 // The content is in its place already, see content()
+namespace {
+
+// What comes from the port of a unit plays here as one more device
+struct PortOut : band::KeyReceiver::Out {
+    PortOut(Conductor &c, int d, int64_t now) : c(c), d(d), now(now) {}
+    // Played now, as it is here. Its age only counts for the looper, which will want the time
+    void midi(const uint8_t msg[3], uint16_t) override { c.key(d, msg, 3, now); }
+    void rest() override { c.let_go(d, now); }
+    void gone() override { c.let_go(d, now); }
+    Conductor &c;
+    int d;
+    int64_t now;
+};
+
+}  // namespace
+
 bool Conductor::post(Unit &u, uint8_t type, size_t len, int64_t now)
 {
     if (!room(u, now)) {
@@ -291,6 +307,9 @@ void Conductor::landed(Unit &u, uint8_t type, bool arrived, int64_t now)
         break;
     case band::MSG_WELCOME:
         u.tell_welcome = u.tell_welcome || !arrived;
+        if (arrived) {
+            u.port_told = kPortUnknown;  // it is told again after each WELCOME
+        }
         if (arrived && u.fresh) {
             u.fresh = false;
             u.sure_at = now;
@@ -303,6 +322,14 @@ void Conductor::landed(Unit &u, uint8_t type, bool arrived, int64_t now)
         break;
     case band::MSG_INVITE:
         u.invited = u.invited || arrived;
+        break;
+    case band::MSG_PORT:
+        if (arrived && u.port_told != u.port_flying) {
+            if (u.port_flying == band::PORT_KEEP) {
+                unplug_port(u, now);  // it keeps it to itself now
+            }
+            u.port_told = u.port_flying;
+        }
         break;
     case band::MSG_SETTING: {
         Row *const rows = rows_.row[&u - unit_];
@@ -336,6 +363,12 @@ void Conductor::pump(Unit &u, int64_t now)
     }
     if (u.tell_welcome && now >= u.welcome_at && room(u, now) && !flies(u, MSG_WELCOME)) {
         welcome(u, now);
+    }
+    const uint8_t use = port_use(u);
+    const bool can = u.abilities & band::CAN_PORT;  // one without it would not know the message
+    if (can && !u.fresh && use != u.port_told && room(u, now) && !flies(u, MSG_PORT)) {
+        u.port_flying = use;
+        post(u, MSG_PORT, encode(Port{use}, content()), now);
     }
     if (u.tell_keyboard && now >= u.tell_at && room(u, now) && !flies(u, MSG_KEYBOARD)) {
         // In front of the keys, because the unit loads its knobs for this keyboard with it
@@ -417,6 +450,12 @@ void Conductor::tick(int64_t now)
             settle(u, now);
         }
         pump(u, now);
+    }
+    for (int d = 1; d < kDevices; d++) {
+        if (homed_[d]) {
+            PortOut out(*this, d, now);
+            port_keys_[d].tick(now, out);
+        }
     }
     choose_the_only_one(now);
     for (Found &f : found_) {
@@ -556,6 +595,22 @@ void Conductor::received(const uint8_t from[6], const uint8_t *data, size_t len,
         good = decode(f.content, f.len, v);
         if (good) {
             values(*u, v, now);
+        }
+        break;
+    }
+    case MSG_KEYBOARD: {
+        Keyboard k;
+        good = decode(f.content, f.len, k);
+        if (good) {
+            port_keyboard(*u, k, now);
+        }
+        break;
+    }
+    case MSG_MIDI: {
+        Midi m;
+        good = decode(f.content, f.len, m);
+        if (good) {
+            port_keys(*u, m, now);
         }
         break;
     }
@@ -886,6 +941,8 @@ void Conductor::leaves(Unit &u)
 {
     news_++;
     u.here = false;
+    unplug_port(u, now_);
+    u.port_told = kPortUnknown;
     give_up(u, false, now_);
     u.failures = 0;
     u.keys = band::KeySender();
@@ -1202,8 +1259,12 @@ void Conductor::device(int d, const band::Keyboard &k, int64_t now)
     device_[d] = k;
     device_[d].name[sizeof device_[d].name - 1] = 0;
     if (k.plugged && !again) {  // another one plays what it played last time, or all to the chosen one
-        const uint32_t id = Shelf::id_of(k.vendor, k.product, device_[d].name);
+        const uint32_t id = device_id(d);
         plays_[d] = devices::start();
+        if (homed_[d]) {  // or the unit it is plugged into, as without a band
+            plays_[d].part[0].target[0].chosen = 0;
+            memcpy(plays_[d].part[0].target[0].id, home_[d], 6);
+        }
         for (const auto &known : plays_known_.known) {
             if (known.id == id) {
                 plays_[d] = known.setup;
@@ -1241,7 +1302,7 @@ void Conductor::remember(int d)
     if (!device_[d].plugged) {
         return;
     }
-    const uint32_t id = Shelf::id_of(device_[d].vendor, device_[d].product, device_[d].name);
+    const uint32_t id = device_id(d);
     int at = Plays::kKnown - 1;  // the oldest makes room
     for (int i = 0; i < Plays::kKnown; i++) {
         if (plays_known_.known[i].id == id) {
@@ -1270,6 +1331,98 @@ void Conductor::restore(const Plays &plays)
     }
 }
 
+// The same keyboard on another unit is another device here
+uint32_t Conductor::device_id(int d) const
+{
+    uint32_t id = Shelf::id_of(device_[d].vendor, device_[d].product, device_[d].name);
+    for (int i = 0; homed_[d] && i < 6; i++) {
+        id = (id ^ home_[d][i]) * 16777619u;
+    }
+    return id ? id : 1;
+}
+
+int Conductor::home_of(int d) const
+{
+    return d > 0 && d < kDevices && homed_[d] ? place_by_id(home_[d]) : 0;
+}
+
+// What it was told last, or is being told. Its word can come before the radio says it arrived
+uint8_t Conductor::asked(const Unit &u) const
+{
+    return flies(u, band::MSG_PORT) ? u.port_flying : u.port_told;
+}
+
+uint8_t Conductor::port_use(const Unit &u) const
+{
+    if (!(u.abilities & band::CAN_PORT)) {
+        return band::PORT_KEEP;
+    }
+    const int d = u.port_device;
+    if (!d) {
+        return band::PORT_COPY;  // so that it says what is plugged in, and plays it as before
+    }
+    // It plays its keys itself if any of them are for it, and sends them all
+    const devices::Setup &s = plays_[d];
+    const int place = place_of(u);
+    for (int p = 0; p < s.parts && p < devices::kParts; p++) {
+        for (int t = 0; t < s.part[p].count && t < devices::kTargets; t++) {
+            const devices::Target &target = s.part[p].target[t];
+            if (target.chosen ? chosen_ == place : memcmp(target.id, u.id, 6) == 0) {
+                return band::PORT_COPY;
+            }
+        }
+    }
+    return band::PORT_SEND;
+}
+
+void Conductor::port_keyboard(Unit &u, const band::Keyboard &k, int64_t now)
+{
+    if (!(u.abilities & band::CAN_PORT) || asked(u) == band::PORT_KEEP) {
+        return;  // it was not asked for it
+    }
+    if (!k.plugged) {
+        unplug_port(u, now);
+        return;
+    }
+    int d = u.port_device;
+    for (int i = 1; !d && i < kDevices; i++) {
+        d = !device_[i].plugged && !homed_[i] ? i : 0;
+    }
+    if (!d) {
+        return;  // no room for another device. It plays its unit there as before
+    }
+    if (u.port_device != d) {
+        u.port_device = static_cast<uint8_t>(d);
+        homed_[d] = true;
+        memcpy(home_[d], u.id, 6);
+        port_keys_[d] = band::KeyReceiver();
+    }
+    device(d, k, now);
+}
+
+void Conductor::port_keys(Unit &u, const band::Midi &m, int64_t now)
+{
+    const int d = u.port_device;
+    if (d && asked(u) != band::PORT_KEEP) {
+        PortOut out(*this, d, now);
+        port_keys_[d].message(m, now, out);
+    }
+}
+
+void Conductor::unplug_port(Unit &u, int64_t now)
+{
+    const int d = u.port_device;
+    if (!d) {
+        return;
+    }
+    let_go(d, now);
+    device(d, band::Keyboard{}, now);
+    homed_[d] = false;
+    port_keys_[d] = band::KeyReceiver();
+    u.port_device = 0;
+    news_++;
+}
+
 int Conductor::place_by_id(const uint8_t id[6]) const
 {
     for (const Unit &u : unit_) {
@@ -1289,6 +1442,9 @@ int Conductor::targets(int d, uint8_t note, Hands::To (&out)[devices::kTargets])
         const devices::Target &target = s.part[p].target[t];
         const int place = target.chosen ? (in_band(chosen_) ? chosen_ : 0) : place_by_id(target.id);
         const int key = devices::moved(note, target);
+        if (place && place == home_of(d)) {
+            continue;  // it plays them itself, and gear would play them twice
+        }
         bool twice = false;
         for (int i = 0; i < n; i++) {
             if (out[i].place == place && out[i].note == key) {
@@ -1318,7 +1474,8 @@ uint32_t Conductor::places_of(int d) const
             places |= place ? 1u << (place - 1) : 0;
         }
     }
-    return places;
+    const int home = home_of(d);
+    return home ? places & ~(1u << (home - 1)) : places;
 }
 
 uint32_t Conductor::devices_of(int place) const
@@ -1939,6 +2096,7 @@ void Conductor::view(View &out, int64_t now) const
         v.product = device_[d].product;
         memcpy(v.name, device_[d].name, sizeof v.name);
         v.plays = plays_[d];
+        v.home = static_cast<uint8_t>(home_of(d));
     }
     out.running = clock_.running();
     out.tempo = clock_.tempo();

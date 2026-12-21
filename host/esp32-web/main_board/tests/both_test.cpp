@@ -67,6 +67,175 @@ TEST(the_whole_keyboard_goes_through_to_a_real_unit)
 }
 
 // One that says so in its HELLO, and one that answers with an empty list
+// PORT ---------------------------------------------------------------------------------------
+
+namespace {
+
+devices::Setup all_to(const uint8_t id[6])
+{
+    devices::Setup s = devices::start();
+    s.part[0].target[0].chosen = 0;
+    memcpy(s.part[0].target[0].id, id, 6);
+    return s;
+}
+
+// Has the main board heard of the pads on the port of the first unit
+bool pads_are_in(Both &b)
+{
+    b.main->view(b.view, b.now);
+    const auto &d = b.view.device[1];
+    return d.plugged && d.home == 1 && strcmp(d.name, "Example Pads") == 0;
+}
+
+bool heard(const Unit &u, uint8_t note)
+{
+    return std::any_of(u.all.begin(), u.all.end(), [&](const Bytes &m) { return m[1] == note && (m[0] & 0xf0) == 0x90; });
+}
+
+}  // namespace
+
+// Pads on the port of the SID: they play the SID as before, and the main board knows them
+TEST(what_is_plugged_into_a_unit_is_a_device_of_the_band)
+{
+    Both b(true);
+    b.unit.abilities |= band::CAN_PORT;
+    b.unit.on_port = {true, 0x0abc, 0x0def, {}};
+    strcpy(b.unit.on_port.name, "Example Pads");
+    if (!b.join()) {
+        return;
+    }
+    b.pass(500);
+    CHECK_EQ(b.unit.port_use, band::PORT_COPY);
+    CHECK(pads_are_in(b));
+    CHECK(b.other.port_use == band::PORT_KEEP && b.other.ports == 0);  // it cannot
+    b.main->view(b.view, b.now);
+    const devices::Target &first = b.view.device[1].plays.part[0].target[0];
+    CHECK(!first.chosen && memcmp(first.id, b.unit.id, 6) == 0);  // its own unit by name, not the one you play
+    b.unit.all.clear();
+    b.unit.press(b.now, 0x99, 36, 100);
+    b.pass(50);
+    CHECK(b.unit.own[9][36]);
+    CHECK(!heard(b.unit, 36));  // never back to where it came from
+    CHECK(!heard(b.other, 36));
+    b.unit.press(b.now, 0x89, 36, 0);
+    b.pass(50);
+
+    // To the other one: then it sends them and does not play them
+    CHECK(b.main->plays(1, all_to(b.other.id), b.now) == Result::Ok);
+    b.pass(200);
+    CHECK_EQ(b.unit.port_use, band::PORT_SEND);
+    b.unit.press(b.now, 0x99, 38, 90);
+    b.pass(50);
+    CHECK(!b.unit.own[9][38]);
+    CHECK(b.other.down[9][38]);
+    CHECK(!heard(b.unit, 38));
+    b.unit.press(b.now, 0x89, 38, 0);
+    b.pass(50);
+    CHECK_EQ(b.other.sounds(), 0);
+
+    // A held pad ends on the other one when the pads are unplugged
+    b.unit.press(b.now, 0x99, 40, 90);
+    b.pass(50);
+    CHECK(b.other.down[9][40]);
+    b.unit.on_port = {};
+    b.pass(400);
+    CHECK_EQ(b.other.sounds(), 0);
+    b.main->view(b.view, b.now);
+    CHECK(!b.view.device[1].plugged);
+}
+
+// With "the one you play": when that is the unit itself, it plays them itself, and nothing comes back
+TEST(keys_from_a_unit_never_come_back_to_it)
+{
+    Both b(true);
+    b.unit.abilities |= band::CAN_PORT;
+    b.unit.on_port = {true, 0x0abc, 0x0def, {}};
+    strcpy(b.unit.on_port.name, "Example Pads");
+    if (!b.join()) {
+        return;
+    }
+    b.pass(500);
+    CHECK(b.main->plays(1, devices::start(), b.now) == Result::Ok);
+    CHECK(b.main->choose(1, b.now) == Result::Ok);
+    b.pass(200);
+    CHECK_EQ(b.unit.port_use, band::PORT_COPY);
+    b.unit.all.clear();
+    b.unit.press(b.now, 0x90, 60, 100);
+    b.unit.press(b.now, 0xb0, 64, 127);  // and the pedal
+    b.pass(50);
+    CHECK(b.unit.own[0][60]);
+    CHECK(!heard(b.unit, 60));
+    CHECK(!heard(b.other, 60));
+    CHECK(std::none_of(b.unit.all.begin(), b.unit.all.end(), [](const Bytes &m) { return m[0] == 0xb0 && m[1] == 64; }));
+    b.unit.press(b.now, 0x80, 60, 0);
+    b.unit.press(b.now, 0xb0, 64, 0);
+    b.pass(50);
+
+    CHECK(b.main->choose(2, b.now) == Result::Ok);
+    b.pass(200);
+    CHECK_EQ(b.unit.port_use, band::PORT_SEND);
+    b.unit.press(b.now, 0x90, 62, 100);
+    b.pass(50);
+    CHECK(b.other.down[0][62]);
+    CHECK(!b.unit.own[0][62]);
+    CHECK(!heard(b.unit, 62));
+    b.unit.press(b.now, 0x80, 62, 0);
+    b.pass(50);
+    CHECK_EQ(b.other.sounds(), 0);
+    CHECK_EQ(b.unit.sounds(), 0);
+}
+
+// It leaves the band with a pad held on the other one: that ends, and the device is gone
+TEST(the_device_of_a_unit_that_leaves_lets_go)
+{
+    Both b(true);
+    b.unit.abilities |= band::CAN_PORT;
+    b.unit.on_port = {true, 0x0abc, 0x0def, {}};
+    strcpy(b.unit.on_port.name, "Example Pads");
+    if (!b.join()) {
+        return;
+    }
+    b.pass(500);
+    CHECK(b.main->plays(1, all_to(b.other.id), b.now) == Result::Ok);
+    b.pass(200);
+    b.unit.press(b.now, 0x99, 36, 100);
+    b.pass(50);
+    CHECK(b.other.down[9][36]);
+    CHECK(b.main->remove(1, b.now) == Result::Ok);
+    b.pass(100);  // at once, not after the 300 ms of silence
+    CHECK_EQ(b.other.sounds(), 0);
+    b.main->view(b.view, b.now);
+    CHECK(!b.view.device[1].plugged);
+    b.pass(300);
+    CHECK_EQ(b.unit.port_use, band::PORT_KEEP);  // it keeps them to itself again
+}
+
+// It starts again by itself and keeps its port to itself, until the main board tells it again
+TEST(a_unit_that_restarts_is_asked_for_its_port_again)
+{
+    Both b(true);
+    b.unit.abilities |= band::CAN_PORT;
+    b.unit.on_port = {true, 0x0abc, 0x0def, {}};
+    strcpy(b.unit.on_port.name, "Example Pads");
+    if (!b.join()) {
+        return;
+    }
+    b.pass(500);
+    CHECK(b.main->plays(1, all_to(b.other.id), b.now) == Result::Ok);
+    b.pass(200);
+    CHECK_EQ(b.unit.port_use, band::PORT_SEND);
+    b.unit_starts(b.unit);
+    CHECK_EQ(b.unit.port_use, band::PORT_SEND);  // the test unit does not forget it by itself
+    b.unit.port_use = band::PORT_KEEP;            // a real one does
+    b.pass(3000);
+    CHECK(b.unit.in(b.now));
+    CHECK_EQ(b.unit.port_use, band::PORT_SEND);
+    CHECK(pads_are_in(b));
+    b.unit.press(b.now, 0x99, 36, 100);
+    b.pass(50);
+    CHECK(b.other.down[9][36]);
+}
+
 TEST(a_real_unit_without_settings)
 {
     for (const uint16_t more : {0, band::CAN_SETTINGS | band::CAN_VOLUME}) {

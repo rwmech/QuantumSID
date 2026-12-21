@@ -1026,6 +1026,19 @@ TEST(a_key_that_became_a_knob_still_ends)
     CHECK_EQ(b.units[0]->sounds(), 0);
 }
 
+// PORT is only for units that say they know it
+TEST(a_unit_without_a_port_is_not_told_about_it)
+{
+    fake::Band b(2);
+    b.gather();
+    b.main->choose(b.units[0]->place, b.now);
+    b.play(0x90, 60, 100);
+    b.pass(500);
+    b.play(0x80, 60, 0);
+    b.pass(500);
+    CHECK_EQ(b.ports, 0);
+}
+
 TEST(an_unplugged_keyboard_holds_nothing)
 {
     fake::Band b(1);

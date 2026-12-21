@@ -380,7 +380,7 @@ public:
     std::unique_ptr<Conductor::Rows> rows{new Conductor::Rows()};
     std::unique_ptr<Conductor> main;
     uint32_t sent = 0;
-    int invites = 0;
+    int invites = 0, ports = 0;
     uint8_t lose_type = 0;  // the next messages of this type do not arrive
     int lose_next = 0;
     int lose_skip = 0;   // of that type that still arrive first
@@ -428,6 +428,7 @@ public:
         CHECK(len > 0 && len <= band::kMaxFrame);
         sent++;
         invites += frame[3] == band::MSG_INVITE;
+        ports += frame[3] == band::MSG_PORT;
         for (size_t i = 0; i < units.size(); i++) {
             if (memcmp(units[i]->id, to, 6) != 0) {
                 continue;

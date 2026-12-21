@@ -297,7 +297,7 @@ void band(Json &j, const char *key, const Conductor::View &v, uint32_t hotspot, 
         if (!dev.plugged) {
             continue;  // what it plays stays, and shows again when it is back
         }
-        j.obj().num("device", d).str("name", clean_utf8(dev.name, band::kKeyboardNameSize - 1)).arr("parts");
+        j.obj().num("device", d).num("home", dev.home).str("name", clean_utf8(dev.name, band::kKeyboardNameSize - 1)).arr("parts");
         for (int p = 0; p < dev.plays.parts && p < devices::kParts; p++) {
             const devices::Part &part = dev.plays.part[p];
             j.obj().num("low", part.low).num("high", part.high).arr("to");

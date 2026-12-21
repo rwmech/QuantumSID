@@ -366,8 +366,8 @@
     }, () => partsOf(0).length === 2);
     await test('the keys are joined again', board(() => keyIn(partsOf(0)[1], 'Join with the keys below').click(), (p) => p.length === 1 && p[0].low === 0 && p[0].high === 127 && p[0].to[0].id === unitAt(2).id),
       () => partsOf(0).length === 1 && /All keys/.test(said(partsOf(0)[0])));
-    await test('pads are a device of their own', () => fetch('/__pads?1'),
-      () => $('devices').children.length === 2 && /Example Pads/.test(said(dev(1))) && /Its knobs do nothing yet/.test(said(dev(1))) && pickIn(partsOf(1)[0], 'Plays').value === 'chosen');
+    await test('pads on the SID are a device of their own, and play the SID', () => fetch('/__pads?1'),
+      () => $('devices').children.length === 2 && /Example Pads/.test(said(dev(1))) && /Plugged into SID\. Its knobs work there/.test(said(dev(1))) && pickIn(partsOf(1)[0], 'Plays').value === unitAt(1).id);
     await test('and go when they are unplugged', () => fetch('/__pads?0'), () => $('devices').children.length === 1);
     await act('/api/band', { do: 'plays', device: 0, parts: [{ low: 0, high: 127, to: [{ id: 'chosen', transpose: 0 }] }] });
     await until(() => pickIn(partsOf(0)[0], 'Plays').value === 'chosen');

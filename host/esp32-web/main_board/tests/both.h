@@ -59,6 +59,12 @@ struct Unit : BandUnit::Host {
     band::TuneState tune_now = {};
     std::vector<uint8_t> orders;
     std::vector<std::pair<const uint8_t *, Bytes>> out;
+    // Its own USB port, with CAN_PORT
+    band::Keyboard on_port = {};
+    uint8_t port_use = band::PORT_KEEP;
+    int ports = 0;                // PORT that changed something
+    bool own[16][128] = {};       // what it plays from its port itself
+    std::deque<std::pair<Bytes, int64_t>> port_in;  // what the port has played and when, for BandUnit
 
     int sounds() const
     {
@@ -125,6 +131,43 @@ struct Unit : BandUnit::Host {
     {
         memset(down, 0, sizeof down);
         memset(controller, 0, sizeof controller);
+    }
+    void port(uint8_t use) override
+    {
+        ports++;
+        port_use = use;
+        memset(own, 0, sizeof own);  // a change lets go of everything the port holds
+        port_in.clear();
+    }
+    Next next(uint8_t msg[3], int64_t &at) override
+    {
+        if (port_in.empty()) {
+            return Next::Nothing;
+        }
+        memcpy(msg, port_in.front().first.data(), 3);
+        at = port_in.front().second;
+        port_in.pop_front();
+        return Next::Message;
+    }
+    void plugged(band::Keyboard &k) override { k = on_port; }
+    // A key on what is plugged into its port, as sid_unit.cpp takes it
+    void press(int64_t now, uint8_t status, uint8_t note, uint8_t velocity)
+    {
+        const int kind = status & 0xf0;
+        if (port_use != band::PORT_SEND && (kind == 0x80 || kind == 0x90)) {
+            own[status & 15][note] = kind == 0x90 && velocity;
+        }
+        if (port_use != band::PORT_KEEP) {
+            port_in.push_back({Bytes{status, note, velocity}, now});
+        }
+    }
+    int own_sounds() const
+    {
+        int n = 0;
+        for (const auto &channel : own) {
+            n += static_cast<int>(std::count(std::begin(channel), std::end(channel), true));
+        }
+        return n;
     }
     void rest() override { rests++, quiet(); }
     void gone() override { gones++, quiet(); }

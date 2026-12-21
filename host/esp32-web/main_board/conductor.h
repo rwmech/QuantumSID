@@ -163,6 +163,7 @@ public:
             uint16_t vendor, product;
             char name[band::kKeyboardNameSize];
             devices::Setup plays;
+            uint8_t home;  // the place of the unit it is plugged into, 0 for the USB of this board
         } device[devices::kDevices];
         bool full;
         bool running;
@@ -225,7 +226,7 @@ public:
 
     // The keyboard and other MIDI devices. Device 0 is the keyboard on the USB port of the main board,
     // and the chosen instrument loads its knobs for that one
-    void keyboard(const band::Keyboard &k, int64_t now) { device(0, k, now); }
+    void keyboard(const band::Keyboard &k, int64_t now) { device(0, k, now); }  // from its USB port
     void key(const uint8_t *msg, size_t len, int64_t now) { key(0, msg, len, now); }
     void let_go(int64_t now) { let_go(0, now); }
     void device(int d, const band::Keyboard &k, int64_t now);  // plugged in, unplugged or another one
@@ -342,6 +343,9 @@ private:
         uint16_t abilities;
         uint32_t ip;
         char name[band::kNameSize];
+        // Its own USB port, with CAN_PORT: what it has been told to do with it, see band::PortUse
+        uint8_t port_told, port_flying;
+        uint8_t port_device;  // the device here that is plugged into it, 0 for none
         int64_t heard;
         int64_t answered;  // when it was last told that we count it as away
         band::Numbers numbers;
@@ -509,6 +513,18 @@ private:
     int chosen_ = 0;
     band::Keyboard device_[devices::kDevices] = {};
     devices::Setup plays_[devices::kDevices];
+    // Devices 1 and up are on the port of a unit: which one, and what comes from there
+    uint8_t home_[devices::kDevices][6] = {};
+    bool homed_[devices::kDevices] = {};
+    band::KeyReceiver port_keys_[devices::kDevices];
+    static constexpr uint8_t kPortUnknown = 0xff;
+    int home_of(int d) const;              // the place, 0 for none or one not in the band
+    uint8_t port_use(const Unit &u) const;  // band::PortUse, as worked out from what its device plays
+    uint8_t asked(const Unit &u) const;
+    void port_keyboard(Unit &u, const band::Keyboard &k, int64_t now);
+    void port_keys(Unit &u, const band::Midi &m, int64_t now);
+    void unplug_port(Unit &u, int64_t now);
+    uint32_t device_id(int d) const;  // what it plays is remembered by this
     Plays plays_known_ = {Plays::kMagic, {}};
     void remember(int d);  // what that device plays, for the next time it is plugged in
     Hands hands_;  // what is held, where it went, and what an instrument needs to know of it when it was away
