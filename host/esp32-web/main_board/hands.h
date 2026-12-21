@@ -114,8 +114,11 @@ public:
         return false;
     }
 
-    // Wheels, pedal, pressure and all notes off of one device
-    void control(uint8_t device, const uint8_t msg[3])
+    // Wheels, pedal, pressure and all notes off of one device. ended(note) for each key that all
+    // notes off or all sound off takes away, after it is gone, so that its end can go where its
+    // start went: the loops do not end notes on 120 and 123 themselves
+    template <class Ended>
+    void control(uint8_t device, const uint8_t msg[3], Ended ended)
     {
         if (device >= devices::kDevices) {
             return;
@@ -135,7 +138,9 @@ public:
             // All sound off and all notes off end the keys of that channel, as in KeyReceiver
             for (int i = count_ - 1; i >= 0; i--) {
                 if (note_[i].device == device && note_[i].channel == channel) {
+                    const Note n = note_[i];
                     remove(i);
+                    ended(n);
                 }
             }
         }
@@ -241,7 +246,9 @@ public:
     }
 
     // Takes one instrument out of every key, or only where it was the chosen one. ended(channel,
-    // note) for each it held, once
+    // note) for each it held, once. A key that the instrument it is plugged into plays itself stays
+    // while that one is in the band, also when no other plays it: its end goes to the loop there.
+    // Only when that instrument goes, chosen_only false, it ends with ended() too
     template <class Ended>
     void forget(uint8_t place, bool chosen_only, Ended ended)
     {
@@ -258,7 +265,11 @@ public:
                     ended(n.channel, note);
                 }
             }
-            if (!n.count) {
+            if (!chosen_only && n.own_place == place) {
+                n.own_place = 0;
+                ended(n.channel, n.own_note);
+            }
+            if (!n.count && !n.own_place) {
                 remove(i);
             }
         }

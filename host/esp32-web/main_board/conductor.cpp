@@ -1688,7 +1688,20 @@ void Conductor::key(int d, const uint8_t *msg, size_t len, int64_t now, int64_t 
         return;
     }
     const uint8_t whole[3] = {status, d1, d2};
-    hands_.control(static_cast<uint8_t>(d), whole);
+    // The loops hear the end of each key that all notes off takes away. The instruments get no note
+    // off for them over the radio: the 120 or 123 itself goes there next, and a note off for each
+    // held key would only hold it up
+    const auto heard_end = [&](const Hands::Note &n) {
+        for (int t = 0; t < n.count; t++) {
+            const uint8_t end[3] = {static_cast<uint8_t>(0x80 | n.channel), n.to[t].note, 0};
+            hear(n.to[t].place, end, at_ ? at_ : now);
+        }
+        if (n.own_place) {
+            const uint8_t end[3] = {static_cast<uint8_t>(0x80 | n.channel), n.own_note, 0};
+            hear(n.own_place, end, at_ ? at_ : now);
+        }
+    };
+    hands_.control(static_cast<uint8_t>(d), whole, heard_end);
     // Wheels, pedal and pressure go to all it plays, the rest only where it is the first device
     const bool played = kind == 0xe0 || kind == 0xd0 ||
                         (kind == 0xb0 && (d1 == 1 || d1 == 64 || d1 == 120 || d1 == 123));

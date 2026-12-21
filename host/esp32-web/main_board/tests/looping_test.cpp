@@ -716,6 +716,107 @@ TEST(a_recording_ends_what_the_fingers_held)
     CHECK_EQ(std::count_if(is.begin(), is.end(), [](const band::Event &e) { return e.kind == band::EVENT_CONTROL && e.b == 0; }), 1);
 }
 
+// The review of e638b75: a key held on the port of the instrument that records sounds there
+// itself. Choosing another instrument does not take it away, so its end still reaches the take
+TEST(a_key_on_the_port_ends_in_the_take_when_another_is_chosen)
+{
+    Stage s(true);
+    s.unit.abilities |= band::CAN_PORT;
+    s.unit.on_port = {true, 0x0abc, 0x0def, {}};
+    strcpy(s.unit.on_port.name, "Example Keys");
+    if (!s.join()) {
+        return;
+    }
+    s.pass(500);
+    CHECK_EQ(s.unit.port_use, band::PORT_COPY);
+    CHECK(!s.set("\"newBars\":2"));
+    CHECK(!s.ask("record", nullptr, 0, ",\"on\":true"));
+    s.begun(1);
+    s.until(1.25);
+    s.unit.press(s.now, 0x90, 60, 100);
+    s.woken = true;
+    s.until(1.5);
+    CHECK(s.main->choose(2, s.now) == Result::Ok);
+    s.woken = true;
+    s.until(1.75);
+    s.unit.press(s.now, 0x80, 60, 0);
+    s.woken = true;
+    s.until(2.9);
+    const std::vector<band::Event> is = s.notes();
+    const auto note = std::find_if(is.begin(), is.end(), [](const band::Event &e) { return e.kind == band::EVENT_NOTE; });
+    CHECK(note != is.end());
+    if (note != is.end() && !CHECK(note->length > ticks(900) && note->length < ticks(1100))) {
+        printf("    length %d\n", static_cast<int>(note->length));
+    }
+}
+
+// The review of e638b75: all notes off and all sound off end the keys in the take as well, as
+// the looper itself does not end notes on them
+TEST(all_notes_off_ends_the_keys_in_the_take)
+{
+    for (const uint8_t cc : {120, 123}) {
+        Stage s;
+        if (!s.join()) {
+            return;
+        }
+        CHECK(!s.set("\"newBars\":2"));
+        CHECK(!s.ask("record", nullptr, 0, ",\"on\":true"));
+        s.begun(1);
+        s.until(1.25);
+        s.key(0x90, 60, 100);
+        s.until(1.5);
+        s.key(0xb0, cc, 0);
+        s.until(1.75);
+        s.key(0x80, 60, 0);  // ends nothing any more
+        s.until(2.9);
+        const std::vector<band::Event> is = s.notes();
+        const long notes = std::count_if(is.begin(), is.end(), [](const band::Event &e) { return e.kind == band::EVENT_NOTE; });
+        CHECK_EQ(notes, 1);
+        for (const band::Event &e : is) {
+            if (e.kind == band::EVENT_NOTE && !CHECK(e.length > ticks(400) && e.length < ticks(600))) {
+                printf("    cc %d: length %d\n", cc, static_cast<int>(e.length));
+            }
+        }
+    }
+}
+
+// The same for a key on the port of the instrument that records, which it plays itself
+TEST(all_notes_off_on_the_port_ends_the_keys_in_the_take)
+{
+    for (const uint8_t cc : {120, 123}) {
+        Stage s(true);
+        s.unit.abilities |= band::CAN_PORT;
+        s.unit.on_port = {true, 0x0abc, 0x0def, {}};
+        strcpy(s.unit.on_port.name, "Example Keys");
+        if (!s.join()) {
+            return;
+        }
+        s.pass(500);
+        CHECK_EQ(s.unit.port_use, band::PORT_COPY);
+        CHECK(!s.set("\"newBars\":2"));
+        CHECK(!s.ask("record", nullptr, 0, ",\"on\":true"));
+        s.begun(1);
+        s.until(1.25);
+        s.unit.press(s.now, 0x90, 60, 100);
+        s.woken = true;
+        s.until(1.5);
+        s.unit.press(s.now, 0xb0, cc, 0);
+        s.woken = true;
+        s.until(1.75);
+        s.unit.press(s.now, 0x80, 60, 0);  // ends nothing any more
+        s.woken = true;
+        s.until(2.9);
+        const std::vector<band::Event> is = s.notes();
+        const long notes = std::count_if(is.begin(), is.end(), [](const band::Event &e) { return e.kind == band::EVENT_NOTE; });
+        CHECK_EQ(notes, 1);
+        for (const band::Event &e : is) {
+            if (e.kind == band::EVENT_NOTE && !CHECK(e.length > ticks(400) && e.length < ticks(600))) {
+                printf("    cc %d: length %d\n", cc, static_cast<int>(e.length));
+            }
+        }
+    }
+}
+
 TEST(a_real_unit_that_drops_out_gets_its_loop_back)
 {
     for (const bool off : {false, true}) {

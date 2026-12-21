@@ -477,6 +477,11 @@ BUGS = [
     ("the_page_hears_what_the_song_does", L, "v.song.playing | v.song.entries << 1 | (v.song.entry & 0xFF) << 9", "v.song.playing | v.song.entries << 1"),
     ("a_song_waits_for_the_loops_being_read", L, "        if (i >= kPlaces || owner_[i].is != Owner::Is::Ready) {", "        if (i >= kPlaces) {"),
     ("a_hostile_midi_file_changes_nothing", G, "        if (!cJSON_IsNumber(one) || ", "        if ("),
+    ("a_key_on_the_port_ends_in_the_take_when_another_is_chosen", H, "            if (!n.count && !n.own_place) {", "            if (!n.count) {"),
+    ("all_notes_off_ends_the_keys_in_the_take", H, "                    remove(i);\n                    ended(n);", "                    remove(i);"),
+    ("all_notes_off_ends_the_keys_in_the_take", C, "hands_.control(static_cast<uint8_t>(d), whole, heard_end);", "hands_.control(static_cast<uint8_t>(d), whole, [](const Hands::Note &) {});"),
+    ("all_notes_off_ends_the_keys_in_the_take", C, "            hear(n.to[t].place, end, at_ ? at_ : now);\n", ""),
+    ("all_notes_off_on_the_port_ends_the_keys_in_the_take", C, "            hear(n.own_place, end, at_ ? at_ : now);\n", ""),
     # The notation
     ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "    if (s.n == 0 || s.n > 5 || (s.n > 1 && s.p[0] == '0')) {", "    if (s.n == 0 || s.n > 5) {"),
     ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "if (s.n < 1 || s.n > static_cast<size_t>(kKeyLen) || s.p[0] < 'a' || s.p[0] > 'z') {", "if (s.n < 1 || s.n > static_cast<size_t>(kKeyLen)) {"),
