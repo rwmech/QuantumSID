@@ -30,8 +30,8 @@ What runs on the boards:
 | Board | Firmware |
 |---|---|
 | RP2350-Zero of the SID | 81975e3. Nothing in later commits changes what it does |
-| ESP32-S3 of the SID | 9b1b2e7: the radio that looks after itself, with its review fixes, and the code of a unit shared with other instruments |
-| ESP32-S3 main board | 3272175: the radio that looks after itself, with the review fixes |
+| ESP32-S3 of the SID | 1229761: its own keyboard can play the band, and the web server reads no body at the sender's pace. Whether tunes, sounds and mappings stayed is not checked yet, the bench PC was off the hotspot |
+| ESP32-S3 main board | 7a62247: a simple looper for each instrument, with a click that can be switched on. Boots, keyboard found after 1.7 s, the SID back on its network after 6.0 s, read from its log. Nothing played on it yet |
 | ESP32-S3 of the MIDI bridge, a camera board | a19e445: joins the band and has a page for updates. No gear plugged in yet. Added once from the main board in 0.3 s, then removed again |
 
 The SID works and the owner uses it:
@@ -52,7 +52,7 @@ Adding an instrument works on the boards since 2026-12-20 (27c6a19 on the SID, 9
 
 Being built, not finished:
 - a radio that looks after itself when the connection drops. The side of the SID is on main and on the board since 2026-12-20 (9b1b2e7), not tried out with real drops yet. The side of the main board is on the board since 2026-12-20 (3272175): after a restart of the main board the SID was back on its network after 11 s and the keyboard was recognised after 1.5 s, read from its log. Real drops not tried yet
-- the looper and then the tracker on the main board, on lane/tracker, with one model for both: a loop and a tracker pattern are the same thing seen in two ways
+- the tracker on the main board, on lane/tracker, with one model for loops and patterns: a loop and a tracker pattern are the same thing seen in two ways. The looper is on main and on the board since 2026-12-20 (7a62247). Reading and writing .mid files is built and reviewed, not safe for uploads yet, being fixed; upload, download and play come next
 - the MIDI bridge, in host/midi-unit: an ESP32-S3 that passes the notes of the band on to other MIDI gear over USB, as host. The part that plays the gear is on main and passes its PC tests. On a board since 2026-12-20: it starts and its console answers, no gear has been tried. Joining the band and the way back from the gear are on lane/midi, not done
 - designed, comes after the adding and the tune picker: several MIDI devices in the band, and the mapper for them
 
@@ -248,7 +248,7 @@ Who does the work:
 
 Gates:
 - Nothing is committed to main without a review of the diff by someone other than its author. Reviews are timeboxed to 20 minutes or 150K tokens and then report what they have.
-- The exact set is built from a clean worktree before it is committed. A half-landed set compiles fine in the tree that wrote it.
+- The exact set is built from a clean worktree before it is committed. A half-landed set compiles fine in the tree that wrote it. Every image is built, not only the ones the change is for: host/esp32-web (esp32s3, mainboard), host/synth-unit (esp32, esp32s3) and host/midi-unit, since they share code. On 2026-12-20 a change to the shared usb_midi.cpp broke the synth's esp32s3 image on main, unseen, because only host/esp32-web was built.
 - The main session may flash the test module's two boards, the RP2350-Zero and the ESP32-S3, without asking each time (owner, 2026-12-19). Only these two, and the second ESP32-S3 that the owner added as main board on 2026-12-20, once it has been identified when plugged in, and the ESP32-S3 camera board he added for the MIDI bridge the same day. Only committed and reviewed code. Any other hardware needs the owner's OK. Lanes never flash.
 - Before any flash, identify the board by its USB ID, and the ESP32 also by its chip and flash size. The bench PC has other ESP32 boards on it. Never open a port that has not been identified, and do not list those other devices in the repo.
 - Each finished step goes onto the bench boards as soon as it is reviewed (owner, 2026-12-20). Before a flash, look whether a board is being played. Afterwards say what is new and what to try.
