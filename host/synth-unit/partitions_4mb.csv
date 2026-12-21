@@ -1,5 +1,6 @@
 # partitions_4mb.csv
-# Description: 4 MB flash layout of the ESP32: two app slots of 1920 KB for updates, 128 KB for settings
+# Description: 4 MB flash layout of the ESP32: two app slots of 1920 KB for updates and 64 KB of
+#              settings. The last 128 KB are left free
 # Status: complete
 # Required: ESP-IDF partition table tool
 # Copyright (C) 2026 Robert Mech
@@ -11,4 +12,3 @@ otadata,  data, ota,      0x19000,  0x2000
 phy_init, data, phy,      0x1b000,  0x1000
 ota_0,    app,  ota_0,    0x20000,  0x1E0000
 ota_1,    app,  ota_1,    0x200000, 0x1E0000
-storage,  data, spiffs,   0x3E0000, 0x20000

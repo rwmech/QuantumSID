@@ -31,8 +31,8 @@ What runs on the boards:
 |---|---|
 | RP2350-Zero of the SID | 81975e3. Nothing in later commits changes what it does |
 | ESP32-S3 of the SID | 9b1b2e7: the radio that looks after itself, with its review fixes, and the code of a unit shared with other instruments |
-| ESP32-S3 main board | 974bec2 |
-| ESP32-S3 of the MIDI bridge, a camera board | 85b4ad8, no gear plugged in yet |
+| ESP32-S3 main board | 3272175: the radio that looks after itself, with the review fixes |
+| ESP32-S3 of the MIDI bridge, a camera board | a19e445: joins the band and has a page for updates. No gear plugged in yet. Added once from the main board in 0.3 s, then removed again |
 
 The SID works and the owner uses it:
 - Test tone, demo tune and tunes sent by the host play. The web page is in use. A MIDI keyboard plays, and a key of it can be mapped with the map icons (owner, 2026-12-20).
@@ -44,14 +44,14 @@ The SID works and the owner uses it:
 
 The band works between two boards: on 2026-12-20 the owner played the SID from a keyboard plugged into the main board, over ESP-NOW. Measured over about 1,000 messages with the boards next to each other: none lost, 1.5 ms on average and 19.6 ms at worst until the radio confirms, 17 ms for the slowest key from USB to the radio. After 12,752 messages: still none lost, 0.9 ms on average, one took 56 ms. What holds those up is not known yet. The time from key to sound is not measured.
 
-The synth (AMY): on main since 2026-12-20, in host/synth-unit. 15 sounds of our own and a piano, for the ESP32-S3 and for a stock ESP32 (WROOM-32, 4 MB, no PSRAM, no keyboard of its own, 3 piano voices). Passes its PC tests, both images build without warnings, never ran on a board, not in the band yet.
+The synth (AMY): on main since 2026-12-20, in host/synth-unit. 15 sounds of our own and a piano, for the ESP32-S3 and for a stock ESP32 (WROOM-32, 4 MB, no PSRAM, no keyboard of its own). It joins the band by radio like the MIDI bridge and has a small page for firmware updates. Passes its PC tests, both images build without warnings, never ran on a board. Before the stock ESP32 image goes on a board: two memory fixes from its review (the guard misses the plucked string's buffer, and AMY can stay silent after six failed loads in a row).
 
 On the board since 2026-12-20 with 4789d1a: the SID tells the main board its 253 settings, voices of a tune can be switched off for each song, the keyboard at the main board gets a profile on the SID, each SID has a name of its own on that network, and fixed use of internal memory is 30 KB lower. The owner confirmed that a knob of the keyboard at the main board can be mapped on the SID's page. The rest is not tried out by hand yet.
 
 Adding an instrument works on the boards since 2026-12-20 (27c6a19 on the SID, 974bec2 on the main board). Measured once through the main board's web interface: after Remove from the band the SID was found within 1.1 s, and 0.7 s after Add to the band it was back. Tunes, lengths, sounds and mappings stayed. Not tried yet: the same by hand on the page, the switch "Always connect this instrument" set to off, names, and playing a tune from the list on the main board.
 
 Being built, not finished:
-- a radio that looks after itself when the connection drops. The side of the SID is on main and on the board since 2026-12-20 (9b1b2e7), not tried out with real drops yet. The side of the main board is reviewed, a fix for a note that could sound again after a drop comes first
+- a radio that looks after itself when the connection drops. The side of the SID is on main and on the board since 2026-12-20 (9b1b2e7), not tried out with real drops yet. The side of the main board is on the board since 2026-12-20 (3272175): after a restart of the main board the SID was back on its network after 11 s and the keyboard was recognised after 1.5 s, read from its log. Real drops not tried yet
 - the looper and then the tracker on the main board, on lane/tracker, with one model for both: a loop and a tracker pattern are the same thing seen in two ways
 - the MIDI bridge, in host/midi-unit: an ESP32-S3 that passes the notes of the band on to other MIDI gear over USB, as host. The part that plays the gear is on main and passes its PC tests. On a board since 2026-12-20: it starts and its console answers, no gear has been tried. Joining the band and the way back from the gear are on lane/midi, not done
 - designed, comes after the adding and the tune picker: several MIDI devices in the band, and the mapper for them
@@ -62,6 +62,7 @@ Not tested on hardware:
 - filter sweeps by ear, crash handling, the load of Reed Organ, the demo timed over a full minute
 - mapping with a real knob, the Filter and Knobs tabs with one, the slowest key during the length work
 - joining a Wi-Fi network from the page, and the Wi-Fi setup that opens by itself on real phones
+- after the main board restarts, the bench PC does not join its hotspot again by itself (seen twice on 2026-12-20), so checks over Wi-Fi wait until somebody reconnects it
 
 ## The circuit board
 

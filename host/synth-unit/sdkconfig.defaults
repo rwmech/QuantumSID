@@ -22,3 +22,15 @@ CONFIG_FREERTOS_HZ=1000
 
 # Loading the first sound happens on the main task
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
+# It goes on with the housekeeping of the unit and the Wi-Fi, as on the SID and the MIDI bridge
+
+# The small page and updates. Browsers send long headers
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=2048
+CONFIG_LWIP_MAX_SOCKETS=16
+CONFIG_LWIP_LOCAL_HOSTNAME="quantumsynth"
+# Whoever joins the hotspot is told to ask this board for names
+CONFIG_LWIP_DHCPS_ADD_DNS=y
+# Updates: a new image that does not start is rolled back
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+# Not used here: no outgoing TLS
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=n

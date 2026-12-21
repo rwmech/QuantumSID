@@ -19,6 +19,17 @@
 #define QSID_SMALL_MEMORY
 #endif
 #endif
+#ifdef QSID_SMALL_MEMORY
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#else
+#include <stdio.h>
+// tests/memory_test.cpp says how much internal memory there is
+size_t qsid_free_internal();
+size_t qsid_largest_internal();
+#endif
+#endif
 
 extern "C" {
 #include "amy.h"  // last, it defines true and false
@@ -30,10 +41,27 @@ namespace {
 constexpr int kSynth = 1;
 constexpr int kMaxOscs = 512;       // only pointers until a voice uses them
 #ifdef QSID_SMALL_MEMORY
-// Without PSRAM, as on an ESP32 WROOM, the oscillators share the 270 KB of the chip with the stacks
-// and the Wi-Fi. This many bytes for them, about 800 each, leave the 64 KB that AMY takes anyway and
-// some 140 KB for the rest. Measured on a PC, see README.md
-constexpr int kOscBudget = 60 * 1024, kOscBytes = 800, kSmallVoices = 16;
+// Without PSRAM, as on an ESP32 WROOM, everything shares the 270 KB of internal memory of the chip:
+// the stacks, ESP-IDF, the Wi-Fi, the 64 KB that AMY takes at the start whatever plays, and the
+// oscillators of the sound. kOscBudget, 42 KB, is the most for those oscillators alone, worked out
+// from what was left on paper (README.md, "On an original ESP32"). That this leaves enough for the
+// Wi-Fi is not measured yet, so load() also looks at what is free when it loads, see kKeepFree.
+// What an oscillator takes on the chip, worked out from AMY's alloc_osc(): 448 bytes of synthinfo
+// and 96 of mod_synthinfo, each rounded to 32, and the breakpoints. Those are 16 for most, 672
+// bytes in all, and 32 for a partial of the piano, which grows them at its first key: 800 bytes.
+// heap_caps_aligned_alloc() adds 4 bytes of header, and up to 32 can be lost to the alignment. So
+// 840 is the most, and a voice of the piano 24 * 836 + 708 bytes. FM gets 6 voices, the piano 2.
+// tests/memory_test.cpp holds these, and sums what each sound really allocates: 41.2 KB at most
+constexpr int kOscBudget = 42 * 1024, kOscBytes = 840;
+// The plucked string has one oscillator and a buffer of 3212 bytes for each voice: 10 take 39.6 KB
+constexpr int kSmallVoices = 10;
+// What a sound leaves free in internal memory, for what grows while the board runs: the dynamic
+// buffers of the Wi-Fi (up to 32 for sending, 1.6 KB each), lwIP (about 11 KB for each TCP
+// connection that is busy, as during an update), the web server with its 4 KB block of an update
+// and the text of /api/state, ESP-NOW and mDNS. And one block that large, for a buffer of the
+// Wi-Fi and that 4 KB block. Both are a reasoned guess until heap_caps_get_minimum_free_size() is
+// read on a board in use
+constexpr size_t kKeepFree = 32 * 1024, kKeepLargest = 8 * 1024;
 #endif
 constexpr float kBendOctaves = 2.0f / 12;
 constexpr float kWheelVibrato = 0.04f;  // octaves each way with the wheel all the way up
@@ -48,6 +76,7 @@ struct Source {  // what was loaded last, for silence()
 Source g_source;
 int g_sound = -1;
 int g_voices = 0;
+int g_held_back = 0;  // voices left out at the last load, as the memory was short
 
 // Where the keyboard's controllers stand. A sound change keeps them
 int g_volume = 127, g_expression = 127, g_wheel = 0, g_bright = 64;
@@ -60,6 +89,22 @@ amy_event event()
     return e;
 }
 
+#ifdef QSID_SMALL_MEMORY
+#ifdef ESP_PLATFORM
+size_t free_internal() { return heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
+size_t largest_internal() { return heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
+void say_short(int wanted, int most, size_t free, size_t largest)
+{
+    ESP_LOGW("engine", "memory is short: %d of %d voices, %u bytes free, the largest block %u", most, wanted,
+             unsigned(free), unsigned(largest));
+}
+#else
+size_t free_internal() { return qsid_free_internal(); }
+size_t largest_internal() { return qsid_largest_internal(); }
+void say_short(int, int, size_t, size_t) {}
+#endif
+#endif
+
 int fitting(int oscs)
 {
     // Each voice lies in one half of the oscillators, so the halves are counted apart
@@ -67,7 +112,7 @@ int fitting(int oscs)
 #ifdef QSID_SMALL_MEMORY
     const int room = oscs > 0 ? kOscBudget / (oscs * kOscBytes) : 1;
     if (fit > room) fit = room > 0 ? room : 1;
-    if (fit > kSmallVoices) fit = kSmallVoices;  // the plucked string has a buffer of 3 KB for each
+    if (fit > kSmallVoices) fit = kSmallVoices;
 #endif
     return fit < kMaxVoices ? fit : kMaxVoices;
 }
@@ -119,6 +164,21 @@ bool load(const Source &source, int voices)
     const uint32_t before = amy_get_oom_count();
     const int fit = fitting(source.oscs);
     if (voices > fit) voices = fit;
+    g_held_back = 0;
+#ifdef QSID_SMALL_MEMORY
+    // The sound from before is gone now (AMY frees the oscillators of a voice it lets go of), so
+    // what is free is what the new one may take, less what has to stay free
+    amy_settle_deltas();
+    const size_t spare = free_internal(), largest = largest_internal();
+    const long room = largest < kKeepLargest ? 0 : static_cast<long>(spare) - static_cast<long>(kKeepFree);
+    const int most = room <= 0 ? 0 : static_cast<int>(room / (source.oscs > 0 ? source.oscs * kOscBytes : kOscBytes));
+    if (most < voices) {
+        g_held_back = voices - most;
+        say_short(voices, most, spare, largest);
+        voices = most;
+        if (!voices) return false;
+    }
+#endif
     e = event();
     e.num_voices = voices;
     if (source.patch)
@@ -128,9 +188,18 @@ bool load(const Source &source, int voices)
     amy_add_event(&e);
     amy_settle_deltas();
     g_voices = instrument_get_num_voices(kSynth, nullptr);  // 0 if AMY refused
-    if (!g_voices) return false;
+    if (!g_voices || amy_get_oom_count() != before) return false;
     g_source = source;
-    return amy_get_oom_count() == before;
+    return true;
+}
+
+void unload()
+{
+    amy_event e = event();
+    e.num_voices = 0;
+    amy_add_event(&e);
+    amy_settle_deltas();
+    g_voices = 0;
 }
 
 void send_pedal()
@@ -148,6 +217,28 @@ void send_controllers()
     if (g_wheel) send_vibrato();
     if (g_bright != 64) send_brightness();
     if (g_pedal) send_pedal();
+}
+
+// Half a sound, with oscillators that got no memory, would play wrong. So a load that fails puts
+// back the sound from before, and if that fails too, leaves nothing that plays
+bool replace(const Source &source, int voices, int index)
+{
+    const Source old = g_source;
+    const int old_sound = g_sound, old_voices = g_voices;
+    g_sound = -1;
+    if (load(source, voices)) {
+        g_sound = index;
+        send_controllers();
+        return true;
+    }
+    unload();
+    if (old_voices && load(old, old_voices)) {
+        g_sound = old_sound;
+        send_controllers();
+    } else {
+        unload();
+    }
+    return false;
 }
 
 // AMY's plucked string is silent below its lowest pitch, so those keys play octaves up
@@ -202,11 +293,7 @@ bool choose(int index, int voices)
     if (index < 0 || index >= sounds::kCount) return false;
     const sounds::Sound &s = sounds::kTable[index];
     if (voices <= 0 || s.voices == 1) voices = s.voices;  // a drum kit is one voice
-    g_sound = -1;
-    if (!load({s.patch, s.amy_patch, s.oscs, s.level}, voices)) return false;
-    g_sound = index;
-    send_controllers();
-    return true;
+    return replace({s.patch, s.amy_patch, s.oscs, s.level}, voices, index);
 }
 
 #ifdef QSID_UPSTREAM_SOUNDS
@@ -214,16 +301,14 @@ bool choose_amy_patch(int number)
 {
     if (number < 0 || number > 256) return false;
     const int oscs = number < 128 ? 6 : number < 256 ? 8 : 25;
-    g_sound = -1;
-    if (!load({nullptr, number, oscs, 1.0f}, 8)) return false;
-    send_controllers();
-    return true;
+    return replace({nullptr, number, oscs, 1.0f}, 8, -1);
 }
 #endif
 
 int chosen() { return g_sound; }
 int voices() { return g_voices; }
 uint32_t refused() { return amy_get_oom_count(); }
+int held_back() { return g_held_back; }
 
 int max_voices() { return g_sound < 0 || g_voices == 1 ? g_voices : fitting(sounds::kTable[g_sound].oscs); }
 
@@ -308,7 +393,11 @@ bool silence()
     // Loading the sound again is the sure way. AMY's RESET_ALL_NOTES is quicker, but after it the
     // piano and the plucked string stay silent on the voices that were cut off.
     if (!g_voices) return true;
-    if (!load(g_source, g_voices)) return false;
+    if (!load(g_source, g_voices)) {
+        unload();  // no half a sound
+        g_sound = -1;
+        return false;
+    }
     send_controllers();
     return true;
 }
