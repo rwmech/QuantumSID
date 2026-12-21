@@ -121,6 +121,7 @@ class Part {
   int64_t change_at() const { return change_at_; }
   int64_t origin() const { return origin_; }  // the tick at which the pattern started
   int sounding() const { return sounding_; }
+  bool holds(uint8_t key) const;  // a note of the pattern on that key has been handed out and not ended
   uint32_t jumps() const { return jumps_; }
 
  private:

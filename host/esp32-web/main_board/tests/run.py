@@ -377,6 +377,9 @@ BUGS = [
     ("loops_follow_the_clock_of_the_band", T, "        changes_++;\n", ""),
     ("the_page_is_told_at_a_measured_pace", L, " || now - notes_at_ < kNotesUs)) {", ")) {"),
     ("the_page_is_told_at_a_measured_pace", L, "(notes == shown_notes_ || now", "(now"),
+    ("a_loop_note_as_a_drop_ends_is_struck_once", C, "u.loop.give(u.keys, now, before, room", "u.loop.give(u.keys, now, now, room"),
+    ("all_sound_off_ends_the_notes_of_the_loops_for_good", C, "        u->loop.take(whole, now);", ""),
+    ("loops_that_move_are_read_once_they_are_stored", L, " && !leaving(owner_[i].id);", ";"),
 ]
 
 

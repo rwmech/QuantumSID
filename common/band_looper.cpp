@@ -143,6 +143,13 @@ int Part::first_end() const {
   return first;
 }
 
+bool Part::holds(uint8_t key) const {
+  for (int i = 0; i < sounding_; i++) {
+    if (note_[i].key == key) return true;
+  }
+  return false;
+}
+
 bool Part::just_heard(int key, int64_t tick) const {
   const auto soon = [&](int64_t after) { return tick >= after && tick - after < kSoon; };
   if (lately_.edited == INT64_MIN || !soon(lately_.edited)) return false;
@@ -373,7 +380,7 @@ void Looper::tick(uint64_t now, Host &host) {
 uint64_t Looper::next(uint64_t now) const {
   uint64_t at = now + 10000;
   for (const Track &t : track_) at = t.part.next(clock_, at);
-  if (click_on_) at = std::min(at, click_off_);
+  if (click_on_) at = std::min(at, click_off_ - std::min<uint64_t>(click_off_, static_cast<uint64_t>(int64_t{track_[click_track_].part.lead})));
   if (wants_click()) at = std::min(at, click_send_at());
   return std::max(at, now);
 }
@@ -395,16 +402,21 @@ uint64_t Looper::click_send_at() const {
   return at;
 }
 
+// The click keeps its own record: a note of a loop on the same key is not ended by it, and is
+// not struck again by it either
 void Looper::end_click(uint64_t now, Host &host) {
   if (!click_on_) return;
   click_on_ = false;
+  if (track_[click_track_].part.holds(click_key_)) return;  // the loop has it now, and ends it
   const uint8_t off[3] = {static_cast<uint8_t>(0x80 | track_[click_track_].part.channel), click_key_, 0};
   host.send(click_track_, off, std::max(now, click_at_ + 1));  // never before it began
 }
 
 void Looper::run_click(uint64_t now, Host &host) {
   const bool wanted = wants_click();
-  if (click_on_ && (!wanted || click != click_track_ || now >= click_off_)) end_click(std::min(now, click_off_), host);
+  // Its end is handed over as early as its start was
+  const bool over = click_on_ && now + static_cast<uint64_t>(int64_t{track_[click_track_].part.lead}) >= click_off_;
+  if (click_on_ && (!wanted || click != click_track_ || over)) end_click(over ? click_off_ : now, host);
   if (!wanted) return;
   const Part &p = track_[click].part;
   const int64_t early = p.early, lead = p.lead;
@@ -421,6 +433,7 @@ void Looper::run_click(uint64_t now, Host &host) {
   click_key_ = first ? kClickFirstKey : kClickKey;
   click_at_ = sounds - static_cast<uint64_t>(early);
   click_off_ = click_at_ + kClickUs;
+  if (p.holds(click_key_)) return;  // a loop plays that key now, so this beat has no click
   click_on_ = true;
   const uint8_t on[3] = {static_cast<uint8_t>(0x90 | p.channel), click_key_, first ? kClickFirstVelocity : kClickVelocity};
   host.send(click, on, click_at_);

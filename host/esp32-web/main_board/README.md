@@ -177,6 +177,8 @@ The rest is shared with the SID unit and lives in `../main/`: Wi-Fi, web server,
 - The loops take 1.94 MB of the external memory, and about 140 KB more for a file being read or written. About 15 KB of internal memory: the looper, the inbox and a stack of 5 KB. The figures of the board carry the stack that was never used as `loopStack`, and the longest round of the looper as `latestLoop`. The page does not show them yet.
 - Loop files are in `/fs/b/`, one for each instrument, named by its address in hex, and `000000000000` for the options of the page. Each has a sum. A file that makes no sense is taken for empty from the place it stops making sense.
 - A note of a loop goes out at once, not with the next tick of the conductor.
+- The conductor keeps what the loops hold on each instrument apart from what the fingers hold, to give it back after a drop. All sound off or all notes off from the player ends both on that channel, so nothing of it comes back.
+- An instrument that comes back at another place while its loops are still being stored from the old one waits for that, and is read only once they are stored.
 
 ## Planned: several keyboards and pads
 

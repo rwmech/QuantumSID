@@ -1955,6 +1955,66 @@ TEST(looper_another_instrument) {
 }
 
 // The click: on the beats of the shared clock while anything records, by the instrument picked
+TEST(looper_click_ends_where_it_began) {
+  // Its end is handed over as early as its start, and goes to the instrument that struck it, also
+  // when another is picked within the 30 ms. A loop on the same key is not ended by it
+  Rig rig;
+  Looper::Settings a, b;
+  a.channel = 3;
+  a.lead = 20000;
+  b.channel = 5;
+  rig.looper.set(1, a, rig.now, rig);
+  rig.looper.set(2, b, rig.now, rig);
+  rig.looper.click = 1;
+  rig.looper.record(0, rig.now, rig);
+  for (int i = 0; i < 5000 && !rig.looper.clicking(); i++) rig.wait(1000);
+  CHECK(rig.looper.clicking());
+  rig.looper.click = 2;
+  rig.wait(100000);
+  CHECK_EQ(rig.sounding(1), 0);
+  for (const Sent &m : rig.sent) {
+    if (m.msg[1] >= Looper::kClickKey) CHECK_EQ(m.msg[0] & 15, m.track == 1 ? 3 : 5);
+  }
+  rig.looper.click = 1;
+  rig.sent.clear();
+  rig.wait(3000000);
+  int offs = 0;
+  for (const Sent &m : rig.sent) {
+    if (m.track != 1 || !m.off() || m.msg[1] < Looper::kClickKey) continue;
+    offs++;
+    CHECK(m.clock >= m.now + 19000);
+  }
+  CHECK(offs >= 5);
+  CHECK_EQ(rig.sounding(1), 0);
+  // A loop on track 1 that holds the key of the click from just after beat 1 for a while
+  rig.looper.record(0, rig.now, rig);
+  rig.halt();
+  rig.sent.clear();
+  rig.pattern(1).insert(make_note(kTicks + 10, 2000, Looper::kClickKey, 90));
+  rig.looper.play(1, 0, rig.now);
+  rig.looper.record(0, rig.now, rig);
+  rig.wait(6000000);
+  rig.looper.record(0, rig.now, rig);
+  rig.wait(100000);
+  const uint64_t bar = 4 * 500000;
+  int loops = 0;
+  for (size_t i = 0; i < rig.sent.size(); i++) {
+    const Sent &on = rig.sent[i];
+    if (on.track != 1 || !on.on() || on.msg[1] != Looper::kClickKey || on.msg[2] != 90) continue;
+    loops++;
+    // The next end of that key is the one of the loop, 2000 ticks later
+    for (size_t k = i + 1; k < rig.sent.size(); k++) {
+      const Sent &m = rig.sent[k];
+      if (m.track == 1 && m.msg[1] == Looper::kClickKey && (m.off() || m.on())) {
+        CHECK(m.off());
+        CHECK(m.clock + 1000 >= on.clock + 2000 * bar / (4 * kTicks));
+        break;
+      }
+    }
+  }
+  CHECK(loops >= 2);
+}
+
 TEST(looper_click) {
   for (const int32_t early : {0, 40000}) {
     Rig rig;

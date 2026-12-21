@@ -21,6 +21,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "band_looper.h"
 #include "cJSON.h"
@@ -153,6 +154,16 @@ private:
     void deliver();
     void choose(int track);  // whoever records a loop or takes it over plays that instrument
     const char *ready(int track, const uint8_t id[6]) const;
+    // Its loops are still at another place, to be stored. Then they can be read here
+    bool leaving(const uint8_t id[6]) const
+    {
+        for (const Owner &o : owner_) {
+            if (o.is == Owner::Is::Leaving && memcmp(o.id, id, sizeof o.id) == 0) {
+                return true;
+            }
+        }
+        return false;
+    }
     Mark mark(int track) const { return {looper_.changes(track), looper_.settings(track)}; }
     Options options() const;
     void set_options(const Options &o);
