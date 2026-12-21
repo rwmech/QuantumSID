@@ -23,6 +23,20 @@
 .loop-set input { text-align: center; color: var(--value); font-weight: 600; }
 .loop-value { font: 600 14px/30px var(--mono); color: var(--value); background: var(--well); border: 1px solid var(--edge); border-radius: 4px; padding: 0 8px; white-space: pre; text-align: center; min-width: 4ch; }
 
+.loop-songbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin: 0 0 8px; }
+.loop-songbar input[type="text"] { text-align: left; }
+.loop-offer { margin: 0 0 10px; padding: 8px 12px; background: var(--panel); border: 1px solid var(--accent); border-radius: 5px; }
+.loop-offer h2 { font-size: 15px; margin-bottom: 4px; }
+.loop-offer p { margin: 2px 0; }
+.loop-offer table { width: auto; border-collapse: collapse; margin: 6px 0; }
+.loop-offer :is(th, td) { padding: 3px 12px 3px 0; text-align: left; white-space: nowrap; }
+.loop-offer th { color: var(--quiet); font-weight: normal; font-size: 13px; border: 0; }
+.loop-offer td { border: 0; border-top: 1px solid var(--line); }
+.loop-offer .num { text-align: right; }
+.loop-offer td.num { font-family: var(--mono); color: var(--value); }
+.loop-offer label { display: inline-flex; align-items: center; gap: 6px; margin-right: 18px; }
+.loop-offer .loop-set { margin-top: 6px; }
+
 .loop-lay { display: grid; grid-template-columns: 480px minmax(0, 1fr); gap: 10px; }
 
 /* The list */

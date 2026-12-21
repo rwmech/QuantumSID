@@ -17,6 +17,7 @@ Proposed and put to the owner, who has not objected: a song is a standard MIDI f
 - A radio that looks after itself when the connection drops, on both sides.
 - `main/band_radio.cpp`, found in the review of d9b4362, owned by lane/unit: when the ESP-NOW callback comes after `next()` has landed a frame as overdue (100 ms), `about(peer)` takes it as the word on the next frame to that peer. The status can then be one frame behind, the count stays exact. Suggested: number the sends and the callbacks in `sent()`, and drop a callback whose number is older than that of the frame in the air, and one that comes with nothing in the air.
 - The looper, then the tracker, on the main board. One model for both: a loop and a tracker pattern are the same thing seen in two ways. Look at FOSS trackers, their formats and licenses first (GoatTracker, SID-Wizard, CheeseCutter).
+- The recorder, an instrument that records loops from a guitar or a microphone and plays them in the band: designed in [recorder.md](recorder.md), wiring drawings and parts being made for the owner. Asked for by the owner 2026-12-21. Nothing built. The band as one file is a recording of the mixer, so a line out on each instrument comes first.
 - The MIDI bridge, in `host/midi-unit`. The part that plays the gear is written and starts on a board, no gear has been tried yet. Joining the band comes next: an ESP32-S3 without a sound that passes the notes of the band on to other gear over USB, as host. USB only, decided by the owner 2026-12-20: gear with 5-pin sockets takes a bought USB MIDI adapter. The first gear to try is the owner's piano, which takes MIDI over USB. Its model is not known yet.
 
 ## Next on the looper, asked for by the owner 2026-12-21
@@ -27,6 +28,10 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 - A metronome that clicks whenever the clock runs, switched on the Looper page.
 - Retry: throw the take away and record again at the same bar.
 - Drag and drop of recorded bars to any bar on the screen, and a panel on click to quantize, shorten, lengthen and move it off the beat.
+- The click and the metronome sound in the browser, as a sound file played in time with the band's clock, not on an instrument (owner 2026-12-21). The looper is used from the page anyway.
+- Songs keep the settings and sounds of each instrument and set them again on load and play.
+- Later: "Record the band", a key that writes every note, setting change and tune start into the song while it is on (owner 2026-12-21: yes, later).
+- Later, not designed: controls for the looper without a page, such as keys and lights on the main board.
 
 ## Next on the main board, in this order
 

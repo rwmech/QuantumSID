@@ -40,7 +40,8 @@ const char *edit(const uint8_t *data, size_t size, uint32_t &changed);
 uint8_t *song_file();
 const char *open_song(size_t size, Json &offer);
 const char *load_song(const cJSON *body, Json &left);
-size_t write_song(int64_t date);  // into song_file(), 0 if it does not fit
+size_t write_song(int64_t date);  // into song_written(), 0 if it does not fit
+const uint8_t *song_written();
 int latest_us();   // the longest time a note of a loop was late so far
 int stack_left();  // of its task, at the tightest moment so far
 

@@ -22,6 +22,7 @@ namespace {
 constexpr uint8_t kPedal = 64;
 constexpr int kDrums = 9;                  // the channel, from 0
 constexpr uint32_t kLastTick = 1u << 30;   // nothing in a file is later
+static_assert(kSlots <= 16, "stage() keeps the slots of a track in 16 bits");
 constexpr int kMostChunks = 256;            // tracks in a file, the rest is left out
 constexpr int kBend = 120, kPressure = 121, kProgram = 122;  // in last_, behind the controllers
 
@@ -179,11 +180,7 @@ void put_head(Bytes &out, const Song &s, int patterns) {
     memcpy(p + 5, t.name, Song::kName);
   }
   const size_t scenes = size_t{s.scenes} * kTracks, entries = size_t{s.entries} * 2;
-  out.byte(0);
-  out.byte(0xFF);
-  out.byte(0x7F);
-  out.length(static_cast<uint32_t>(kMark + sizeof(h) + scenes + entries));
-  out.put(kOwnMark, kMark);
+  out.big(static_cast<uint32_t>(sizeof(h) + scenes + entries), 4);
   out.put(h, sizeof(h));
   out.put(s.scene, scenes);
   for (int i = 0; i < s.entries; i++) {
@@ -194,11 +191,7 @@ void put_head(Bytes &out, const Song &s, int patterns) {
 
 void put_pattern(Bytes &out, const Pattern &p, int track, int slot) {
   const int count = p.count();
-  out.byte(0);
-  out.byte(0xFF);
-  out.byte(0x7F);
-  out.length(static_cast<uint32_t>(kMark + 6 + static_cast<size_t>(count) * kEventSize));
-  out.put(kOwnMark, kMark);
+  out.big(static_cast<uint32_t>(6 + static_cast<size_t>(count) * kEventSize), 4);
   const uint8_t h[6] = {kPattern, static_cast<uint8_t>(track), static_cast<uint8_t>(slot), static_cast<uint8_t>(p.bars()),
                         static_cast<uint8_t>(count), static_cast<uint8_t>(count >> 8)};
   out.put(h, sizeof(h));
@@ -351,30 +344,42 @@ size_t write_midi(const Looper &l, const Song &s, MidiReader &reader, uint8_t *o
     b.meta(0x03, s.title, strlen(s.title));
     b.meta(0x51, tempo, 3);
     b.meta(0x58, beats, 4);
+    b.end_chunk(first, all);
+    int chunk = 1;
+    uint8_t whose[kTracks][4] = {};  // which chunk has which track
+    for (int i = 0; i < kTracks && !b.full(); i++) {
+      if (!used[i]) continue;
+      whose[i][0] = kTrack;
+      whose[i][1] = static_cast<uint8_t>(chunk >> 8);
+      whose[i][2] = static_cast<uint8_t>(chunk++);
+      whose[i][3] = static_cast<uint8_t>(i);
+      const size_t from = b.begin_chunk();
+      b.meta(0x03, s.track[i].name, strlen(s.track[i].name));
+      Writer w(b, channel_of(s, i));
+      play_through(l, s, i, bars, w);
+      b.end_chunk(from, all - w.last());
+    }
+    // Ours, after all that others read
+    b.put(kOwnChunk, 4);
+    b.put("\0\0\0", 4);
+    const size_t own = b.size;
+    b.byte(kOwnVersion);
     put_head(b, s, patterns);
     for (int i = 0; i < kTracks; i++) {
       for (int slot = 0; slot < kSlots; slot++) {
         if (!l.pattern(i, slot).empty()) put_pattern(b, l.pattern(i, slot), i, slot);
       }
+      if (used[i]) {
+        b.big(4, 4);
+        b.put(whose[i], 4);
+      }
     }
-    uint8_t end[kMark + 5] = {};
-    memcpy(end, kOwnMark, kMark);
-    end[kMark] = kEnd;
-    b.meta(0x7F, end, sizeof(end));
-    b.end_chunk(first, all);
-    if (b.full()) return 0;
-    for (int i = 0; i < kTracks && !b.full(); i++) {
-      if (!used[i]) continue;
-      const size_t from = b.begin_chunk();
-      b.meta(0x03, s.track[i].name, strlen(s.track[i].name));
-      uint8_t whose[kMark + 2];
-      memcpy(whose, kOwnMark, kMark);
-      whose[kMark] = kTrack;
-      whose[kMark + 1] = static_cast<uint8_t>(i);
-      b.meta(0x7F, whose, sizeof(whose));
-      Writer w(b, channel_of(s, i));
-      play_through(l, s, i, bars, w);
-      b.end_chunk(from, all - w.last());
+    const uint8_t end[5] = {kEnd};
+    b.big(sizeof(end), 4);
+    b.put(end, sizeof(end));
+    if (!b.full()) {
+      const uint32_t n = static_cast<uint32_t>(b.size - own);
+      for (int i = 0; i < 4; i++) b.data[own - 4 + static_cast<size_t>(i)] = static_cast<uint8_t>(n >> (24 - 8 * i));
     }
     if (!b.full()) {
       size = b.size;
@@ -393,7 +398,9 @@ size_t write_midi(const Looper &l, const Song &s, MidiReader &reader, uint8_t *o
 
 template <typename OnEvent, typename OnMeta>
 void MidiReader::walk(OnEvent &&on_event, OnMeta &&on_meta) {
-  memset(down_, 0, sizeof(down_));  // each chunk lets go of its own. This is for whatever else
+  // Never needed today: walk_chunk() lets go of all it held at its end, so both are clear here.
+  // Kept so that a change there cannot carry a key into the next file. No test can see them
+  memset(down_, 0, sizeof(down_));
   memset(held_, 0, sizeof(held_));
   int chunk = 0;
   for (size_t at = first_chunk_; at < size_;) {
@@ -486,8 +493,49 @@ int MidiReader::find_part(int chunk, int channel) const {
 
 void MidiReader::own_event(const uint8_t *p, size_t size) {
   if (size <= kMark || memcmp(p, kOwnMark, kMark) != 0) return;
-  p += kMark;
-  size -= kMark;
+  own_record(p + kMark, size - kMark);
+}
+
+// Every chunk of our type, wherever it is. Each record has to fit, or none of it counts
+void MidiReader::own_chunks() {
+  for (size_t at = first_chunk_; size_ - at >= 8;) {
+    const uint8_t *const c = data_ + at;
+    const size_t n = big(c + 4, 4);
+    if (n > size_ - at - 8) {
+      if (memcmp(c, kOwnChunk, 4) == 0) odd_ = true;
+      return;
+    }
+    if (memcmp(c, kOwnChunk, 4) == 0) {
+      const uint8_t *const p = c + 8;
+      if (n == 0 || p[0] != kOwnVersion) {
+        odd_ = true;  // a version that comes later is read as a file of another program
+        return;
+      }
+      for (size_t k = 1; k < n;) {
+        const size_t length = n - k < 4 ? 0 : big(p + k, 4);
+        if (length == 0 || length > n - k - 4) {
+          odd_ = true;
+          return;
+        }
+        const uint8_t *const r = p + k + 4;
+        if (r[0] == kTrack) {
+          const uint32_t chunk = big(r + 1, 2);
+          if (length != 4 || chunk >= kMostChunks || r[3] >= kTracks) {
+            odd_ = true;
+            return;
+          }
+          chunk_track_[chunk] = static_cast<int8_t>(r[3]);
+        } else {
+          own_record(r, length);
+        }
+        k += 4 + length;
+      }
+    }
+    at += 8 + n;
+  }
+}
+
+void MidiReader::own_record(const uint8_t *p, size_t size) {
   const size_t at = static_cast<size_t>(p - data_);
   if (p[0] == kHead) {
     odd_ = odd_ || head_;
@@ -584,6 +632,7 @@ const char *MidiReader::open(const uint8_t *data, size_t size) {
   sum_ = 0;
   head_ = head_size_ = end_ = 0;
   memset(title_, 0, sizeof(title_));
+  memset(chunk_track_, -1, sizeof(chunk_track_));
   if (size > kMostFile) return "The file is larger than 512 KB";
   if (size < 14 || memcmp(data, "MThd", 4) != 0 || big(data + 4, 4) < 6 || big(data + 4, 4) > size - 8) return "This is not a MIDI file";
   const uint32_t type = big(data + 8, 2), division = big(data + 12, 2);
@@ -638,6 +687,7 @@ const char *MidiReader::open(const uint8_t *data, size_t size) {
       [&](int, uint32_t, uint8_t kind, const uint8_t *p, size_t n) {
         if (kind == 0x7F) own_event(p, n);
       });
+  own_chunks();
   more_parts_ = lost_notes ? 1 : 0;
   // Without those that have no notes
   const auto empty = [](const Part &p) { return p.notes == 0; };
@@ -677,6 +727,9 @@ const char *MidiReader::open(const uint8_t *data, size_t size) {
            }
          }
        });
+  for (int i = 0; i < parts_; i++) {
+    if (part_[i].chunk < kMostChunks && chunk_track_[part_[i].chunk] >= 0) part_[i].own = chunk_track_[part_[i].chunk];
+  }
   const int tempo = tempo_, beats = beats_;
   walk([](const Found &) {},
        [&](int, uint32_t at, uint8_t kind, const uint8_t *p, size_t n) {
@@ -737,16 +790,46 @@ void MidiReader::propose(const Instrument *list, int count, int8_t to[kParts]) c
   }
 }
 
-bool MidiReader::load(Looper &l, Looper::Host &host, uint64_t now, Song &s, Left &left) {
+bool MidiReader::stage(Looper &into, Song &s, Left &left, uint16_t used[kTracks]) {
   left = Left{};
+  std::fill(used, used + kTracks, uint16_t{0});
   if (!ours_) return false;
   s = head_song_;
   memcpy(s.title, title_, sizeof(s.title));
-  l.clear_all(now, host);
   for (int i = 0; i < patterns_; i++) {
     int track, slot;
-    if (read_pattern(i, track, slot)) l.put(track, slot, piece_);
+    if (read_pattern(i, track, slot)) {
+      into.put(track, slot, piece_);
+      used[track] = static_cast<uint16_t>(used[track] | 1u << slot);
+    }
   }
+  return true;
+}
+
+void MidiReader::swap_in(const Looper &from, const uint16_t used[kTracks], uint16_t ready, const Song &staged, Looper &l, Looper::Host &host,
+                         uint64_t now, Song &s, Left &left) {
+  l.clear_all(now, host);
+  for (int track = 0; track < kTracks; track++) {
+    if (used[track] && !(ready >> track & 1)) {
+      left.parts++;
+      continue;
+    }
+    for (int slot = 0; slot < kSlots; slot++) {
+      if (used[track] >> slot & 1) l.put(track, slot, from.pattern(track, slot));
+    }
+  }
+  s = staged;
+  for (int i = 0; i < kTracks; i++) l.open(i, s.track[i].slot);
+}
+
+bool MidiReader::load(Looper &l, Looper::Host &host, uint64_t now, Song &s, Left &left) {
+  uint16_t used[kTracks];
+  if (!ours_) {
+    left = Left{};
+    return false;
+  }
+  l.clear_all(now, host);
+  stage(l, s, left, used);
   for (int i = 0; i < kTracks; i++) l.open(i, s.track[i].slot);
   return true;
 }
@@ -858,7 +941,15 @@ bool MidiReader::cut_up(Work &w, int bars, int sections, Left &left, Looper *l) 
 
 void MidiReader::load(const int8_t to[kParts], bool programs, const uint8_t voices[kTracks], Work &w, Looper &l, Looper::Host &host,
                       uint64_t now, Song &s, Left &left) {
+  uint16_t used[kTracks];
+  l.clear_all(now, host);  // the patterns go straight in
+  stage(to, programs, voices, w, l, s, left, used);
+}
+
+void MidiReader::stage(const int8_t to[kParts], bool programs, const uint8_t voices[kTracks], Work &w, Looper &into, Song &s, Left &left,
+                       uint16_t used[kTracks]) {
   left = Left{};
+  std::fill(used, used + kTracks, uint16_t{0});
   w.count = 0;
   const auto track_of = [&](int part) { return to[part] >= 0 && to[part] < kTracks ? int{to[part]} : -1; };
   walk(
@@ -924,9 +1015,11 @@ void MidiReader::load(const int8_t to[kParts], bool programs, const uint8_t voic
     sections = kSlots;
     left.bars = static_cast<uint32_t>(bars_ - bars * sections);
   }
-  l.clear_all(now, host);
-  cut_up(w, bars, sections, left, &l);
+  cut_up(w, bars, sections, left, &into);
   for (int i = 0; i < sections; i++) {
+    for (int track = 0; track < kTracks; track++) {
+      if (w.row[i][track] < kSlots) used[track] = static_cast<uint16_t>(used[track] | 1u << w.row[i][track]);
+    }
     int scene = 0;
     while (scene < s.scenes && memcmp(s.scene[scene], w.row[i], kTracks) != 0) scene++;
     if (scene == s.scenes) memcpy(s.scene[s.scenes++], w.row[i], kTracks);

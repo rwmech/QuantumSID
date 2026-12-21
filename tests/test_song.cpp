@@ -601,6 +601,68 @@ void everything_to(int8_t to[MidiReader::kParts], const MidiReader &r) {
 
 const uint8_t kAnyVoices[band::kTracks] = {};
 
+uint32_t big4(const std::vector<uint8_t> &b, size_t at) { return uint32_t{b[at]} << 24 | uint32_t{b[at + 1]} << 16 | uint32_t{b[at + 2]} << 8 | b[at + 3]; }
+
+// Where our own records are in one of ours, as write_midi() puts them in the chunk QBnd
+struct Own {
+  size_t head = 0, head_size = 0, end = 0;
+  std::vector<std::pair<size_t, size_t>> patterns, tracks, all;  // all: each record with its length in front
+};
+Own find_own(const std::vector<uint8_t> &b) {
+  Own o;
+  for (size_t at = 14; at + 8 <= b.size(); at += 8 + big4(b, at + 4)) {
+    if (memcmp(&b[at], "QBnd", 4) != 0) continue;
+    const size_t end = at + 8 + big4(b, at + 4);
+    for (size_t r = at + 9; r + 4 < end; r += 4 + big4(b, r)) {
+      const size_t p = r + 4, size = big4(b, r);
+      o.all.push_back({r, 4 + size});
+      if (b[p] == 'H') o.head = p, o.head_size = size;
+      if (b[p] == 'P') o.patterns.push_back({p, size});
+      if (b[p] == 'T') o.tracks.push_back({p, size});
+      if (b[p] == 'E') o.end = p;
+    }
+  }
+  return o;
+}
+
+// One of ours as it was written before 2026-12-21: the records as FF 7F events behind 7D QBand 1,
+// those of the tracks in their chunks, the rest in the first one, and no chunk of our own
+std::vector<uint8_t> old_style(const std::vector<uint8_t> &b) {
+  const Own o = find_own(b);
+  const auto meta = [&](const uint8_t *data, size_t size) {
+    std::vector<uint8_t> m = {0, 0xFF, 0x7F};
+    const size_t n = size + sizeof(band::kOwnMark);
+    for (int shift = 21; shift > 0; shift -= 7) {
+      if (n >> shift) m.push_back(static_cast<uint8_t>((n >> shift & 127) | 128));
+    }
+    m.push_back(static_cast<uint8_t>(n & 127));
+    m.insert(m.end(), band::kOwnMark, band::kOwnMark + sizeof(band::kOwnMark));
+    m.insert(m.end(), data, data + size);
+    return m;
+  };
+  std::vector<uint8_t> out(b.begin(), b.begin() + 14);
+  int chunk = 0;
+  for (size_t at = 14; at + 8 <= b.size(); at += 8 + big4(b, at + 4)) {
+    if (memcmp(&b[at], "MTrk", 4) != 0) continue;
+    std::vector<uint8_t> body;
+    for (const auto &r : o.all) {
+      const size_t p = r.first + 4, size = r.second - 4;
+      const bool mine = b[p] == 'T' ? (b[p + 1] << 8 | b[p + 2]) == chunk : chunk == 0;
+      if (!mine) continue;
+      const uint8_t whose[2] = {'T', b[p + 3]};  // without the number of the chunk
+      const std::vector<uint8_t> m = b[p] == 'T' ? meta(whose, 2) : meta(&b[p], size);
+      body.insert(body.end(), m.begin(), m.end());
+    }
+    body.insert(body.end(), b.begin() + static_cast<long>(at + 8), b.begin() + static_cast<long>(at + 8 + big4(b, at + 4)));
+    out.insert(out.end(), {'M', 'T', 'r', 'k'});
+    for (int i = 3; i >= 0; i--) out.push_back(static_cast<uint8_t>(body.size() >> (8 * i)));
+    out.insert(out.end(), body.begin(), body.end());
+    chunk++;
+  }
+  return out;
+}
+
+
 }  // namespace
 
 TEST(midi_file_round_trip) {
@@ -638,8 +700,8 @@ TEST(midi_file_round_trip) {
 
     // Other programs do not know our events. Read as they do, the same is heard
     std::vector<uint8_t> plain = f.bytes;
-    for (size_t i = 0; i + 5 < plain.size(); i++) {
-      if (memcmp(&plain[i], "QBand", 5) == 0) plain[i] = 'q';
+    for (size_t i = 0; i + 4 < plain.size(); i++) {
+      if (memcmp(&plain[i], "QBnd", 4) == 0) plain[i] = 'q';  // a chunk they do not know
     }
     CHECK(f.reader->open(plain.data(), plain.size()) == nullptr || f.reader->parts() == 0);
     CHECK(!f.reader->ours());
@@ -654,6 +716,58 @@ TEST(midi_file_round_trip) {
       CHECK_EQ(f.reader->part(p).notes, static_cast<uint32_t>(std::count_if(want.all.begin(), want.all.end(), [](const Note &n) { return std::get<1>(n) == 0x90; })));
     }
   }
+}
+
+TEST(midi_file_staged_while_the_loops_play) {
+  // Read into a looper that nothing plays, then taken over at once: the same as load(). Tracks
+  // without an instrument are left out and counted
+  test::Random random(77);
+  Rig rig;
+  random_song(rig, random, 12, 4);
+  for (int t = 0; t < band::kTracks; t++) rig.store->pattern[t][1].insert(make_note(0, 100, 40 + t, 90));
+  File f;
+  if (!CHECK(f.write(rig.looper, rig.song)) || !CHECK(f.open() == nullptr && f.reader->ours())) return;
+  Rig playing, staging;
+  playing.store->pattern[3][0].insert(make_note(0, 100, 30, 90));
+  MidiReader::Left left;
+  Song staged;
+  uint16_t used[band::kTracks];
+  CHECK(f.reader->stage(staging.looper, staged, left, used));
+  CHECK_EQ(playing.store->pattern[3][0].count(), 1);  // nothing changed yet
+  CHECK(playing.sent.empty());
+  for (int t = 0; t < band::kTracks; t++) CHECK(used[t] >> 1 & 1);
+  const uint16_t all = (1u << band::kTracks) - 1;
+  MidiReader::swap_in(staging.looper, used, all, staged, playing.looper, playing, playing.now, playing.song, left);
+  CHECK(same_song(rig.song, playing.song) && same_patterns(*rig.store, *playing.store));
+  CHECK_EQ(left.parts, 0);
+  // Without the instruments of tracks 2 and 9
+  Rig some;
+  CHECK(f.reader->stage(staging.looper, staged, left, used));
+  MidiReader::swap_in(staging.looper, used, static_cast<uint16_t>(all & ~(1u << 2) & ~(1u << 9)), staged, some.looper, some, some.now, some.song, left);
+  CHECK_EQ(left.parts, 2);
+  for (int t = 0; t < band::kTracks; t++) {
+    for (int slot = 0; slot < band::kSlots; slot++) {
+      const bool gone = t == 2 || t == 9;
+      CHECK_EQ(some.store->pattern[t][slot].count(), gone ? 0 : rig.store->pattern[t][slot].count());
+    }
+  }
+  // From another program, as load() does it
+  std::vector<uint8_t> plain = f.bytes;
+  for (size_t i = 0; i + 4 < plain.size(); i++) {
+    if (memcmp(&plain[i], "QBnd", 4) == 0) plain[i] = 'q';
+  }
+  if (!CHECK(f.reader->open(plain.data(), plain.size()) == nullptr && !f.reader->ours())) return;
+  int8_t to[MidiReader::kParts];
+  for (int p = 0; p < MidiReader::kParts; p++) to[p] = static_cast<int8_t>(p < f.reader->parts() ? p % band::kTracks : -1);
+  Rig loaded, swapped;
+  MidiReader::Left by_load, by_swap;
+  f.reader->load(to, false, kAnyVoices, *f.work, loaded.looper, loaded, loaded.now, loaded.song, by_load);
+  Rig fresh;  // a stage with patterns of before in it, which must not come along
+  for (int t = 0; t < band::kTracks; t++) fresh.store->pattern[t][15].insert(make_note(0, 100, 99, 90));
+  f.reader->stage(to, false, kAnyVoices, *f.work, fresh.looper, staged, by_swap, used);
+  MidiReader::swap_in(fresh.looper, used, all, staged, swapped.looper, swapped, swapped.now, swapped.song, by_swap);
+  CHECK(same_song(loaded.song, swapped.song) && same_patterns(*loaded.store, *swapped.store));
+  CHECK_EQ(by_load.notes + by_load.values + by_load.parts, by_swap.notes + by_swap.values + by_swap.parts);
 }
 
 TEST(midi_file_changed_elsewhere) {
@@ -687,9 +801,7 @@ TEST(midi_file_changed_elsewhere) {
   // A broken pattern of ours is no reason not to play the notes
   Rig third;
   CHECK(f.write(rig.looper, rig.song));
-  for (size_t i = 0; i + 6 < f.bytes.size(); i++) {
-    if (memcmp(&f.bytes[i], "QBand\x01P", 7) == 0) f.bytes[i + 14] ^= 1;
-  }
+  f.bytes[find_own(f.bytes).patterns.at(0).first + 8] ^= 1;
   CHECK(f.open() == nullptr);
   CHECK(!f.reader->ours() && !f.reader->changed());
   CHECK_EQ(f.reader->parts(), 2);
@@ -1016,34 +1128,6 @@ TEST(midi_file_that_is_broken) {
 
 namespace {
 
-// Where our own events are in one of ours, as write_midi() puts them in the first chunk
-struct Own {
-  size_t head = 0, head_size = 0, end = 0;
-  std::vector<std::pair<size_t, size_t>> patterns;
-};
-Own find_own(const std::vector<uint8_t> &b) {
-  Own o;
-  size_t p = 22;
-  const size_t stop = 22 + (size_t{b[18]} << 24 | size_t{b[19]} << 16 | size_t{b[20]} << 8 | b[21]);
-  while (p < stop) {
-    while (b[p] & 0x80) p++;
-    p++;
-    if (b[p] != 0xFF) break;  // there are only meta events in it
-    const int type = b[p + 1];
-    p += 2;
-    uint32_t n = 0;
-    while (b[p] & 0x80) n = n << 7 | (b[p++] & 127);
-    n = n << 7 | b[p++];
-    if (type == 0x7F && n > sizeof(band::kOwnMark) && memcmp(&b[p], band::kOwnMark, sizeof(band::kOwnMark)) == 0) {
-      const size_t at = p + sizeof(band::kOwnMark), size = n - sizeof(band::kOwnMark);
-      if (b[at] == 'H') o.head = at, o.head_size = size;
-      if (b[at] == 'P') o.patterns.push_back({at, size});
-      if (b[at] == 'E') o.end = at;
-    }
-    p += n;
-  }
-  return o;
-}
 // Its sum made right again, as somebody who knows how would do it
 void sign(std::vector<uint8_t> &b, const Own &o) {
   uint32_t crc = qsid::crc32(&b[o.head], o.head_size);
@@ -1062,6 +1146,42 @@ struct Enough : band::MidiOut {  // says it is enough after so many
 };
 
 }  // namespace
+
+TEST(midi_file_of_ours_in_the_old_way) {
+  // Written before our data had a chunk of its own: still ours, and loaded the same
+  test::Random random(41);
+  Rig rig;
+  random_song(rig, random, 6, 5);
+  File f;
+  if (!CHECK(f.write(rig.looper, rig.song))) return;
+  const Own own = find_own(f.bytes);
+  CHECK(own.head && own.end && !own.patterns.empty() && !own.tracks.empty());
+  CHECK_EQ(f.bytes[8] << 8 | f.bytes[9], 1);
+  CHECK_EQ(static_cast<int>(f.bytes[10] << 8 | f.bytes[11]), static_cast<int>(own.tracks.size()) + 1);  // MTrk only
+  CHECK(f.open() == nullptr && f.reader->ours());
+  for (int p = 0; p < f.reader->parts(); p++) CHECK(f.reader->part(p).own >= 0);
+  f.bytes = old_style(f.bytes);
+  CHECK(find_own(f.bytes).all.empty());
+  CHECK(f.open() == nullptr);
+  CHECK(f.reader->ours() && !f.reader->changed());
+  Rig other;
+  MidiReader::Left left;
+  CHECK(f.reader->load(other.looper, other, other.now, other.song, left));
+  CHECK(same_song(rig.song, other.song) && same_patterns(*rig.store, *other.store));
+  for (int p = 0; p < f.reader->parts(); p++) CHECK(f.reader->part(p).own >= 0);
+  // A record that does not fit, or a version that comes later: read as a file of another program
+  File g;
+  CHECK(g.write(rig.looper, rig.song));
+  const Own mine = find_own(g.bytes);
+  std::vector<uint8_t> good = g.bytes;
+  g.bytes[mine.all.back().first + 3] ^= 0x40;
+  CHECK(g.open() == nullptr && !g.reader->ours());
+  g.bytes = good;
+  g.bytes[mine.all.front().first - 1] = band::kOwnVersion + 1;
+  CHECK(g.open() == nullptr && !g.reader->ours());
+  g.bytes = good;
+  CHECK(g.open() == nullptr && g.reader->ours());
+}
 
 TEST(midi_file_signed_again_after_a_change) {
   // The head of one of ours is changed and its sum made right: it is ours only if all of the head

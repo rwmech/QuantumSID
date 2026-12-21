@@ -1541,12 +1541,15 @@ TEST(loops_that_move_are_read_once_they_are_stored)
 
 namespace {
 
+double number_in(const std::string &json, const char *path0, int index = -1, const char *path1 = nullptr);
+int g_serial = -1;  // of the last offer, for a load that names none
+
 // As the web server does it, see web_band.inc
 Bytes save_song(Stage &s, int64_t date)
 {
     const size_t size = s.loops->write_song(date, s.now);
     s.woken = true;
-    return Bytes(s.loops->song_file(), s.loops->song_file() + size);
+    return Bytes(s.loops->song_written(), s.loops->song_written() + size);
 }
 const char *open_song(Stage &s, const Bytes &file, std::string &offer)
 {
@@ -1554,10 +1557,16 @@ const char *open_song(Stage &s, const Bytes &file, std::string &offer)
     Json j;
     const char *const problem = s.loops->open_song(file.size(), s.now, j);
     offer = j.text();
+    if (!problem) {
+        g_serial = static_cast<int>(number_in(offer, "serial"));
+    }
     return problem;
 }
-const char *load_song(Stage &s, const std::string &text, std::string &left)
+const char *load_song(Stage &s, std::string text, std::string &left)
 {
+    if (text.find("serial") == std::string::npos && text.size() > 1 && text[0] == '{') {
+        text.insert(1, "\"serial\":" + std::to_string(g_serial) + (text == "{}" ? "" : ","));
+    }
     cJSON *const body = cJSON_Parse(text.c_str());
     CHECK(body != nullptr);
     Json j;
@@ -1582,7 +1591,7 @@ bool has(const Bytes &b, const char *text)
 {
     return std::search(b.begin(), b.end(), text, text + strlen(text)) != b.end();
 }
-double number_in(const std::string &json, const char *path0, int index = -1, const char *path1 = nullptr)
+double number_in(const std::string &json, const char *path0, int index, const char *path1)
 {
     cJSON *const all = cJSON_Parse(json.c_str());
     const cJSON *v = cJSON_GetObjectItemCaseSensitive(all, path0);
@@ -1667,6 +1676,99 @@ TEST(a_song_goes_out_and_comes_back_as_a_midi_file)
     SAYS(song(s, ",\"play\":0"), "no order of scenes");
     s.loops->look(s.seen, s.now);
     CHECK(!s.seen.song.playing && s.seen.song.entries == 0);
+}
+
+// Fetching the file changes nothing on the board: not the song, and not a file that was sent
+// and is not loaded yet. Another site can make a browser fetch it, without the header of the page
+TEST(a_download_changes_nothing)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    pad(s, s.unit, 0, 50);
+    s.pass(100);
+    const Bytes first = save_song(s, 1767225600);
+    const Bytes second = save_song(s, 0);
+    CHECK(first != second);  // the date was only for the first one
+    CHECK(save_song(s, 0) == second);
+    std::string offer, left;
+    CHECK(!open_song(s, foreign_song(4), offer));
+    save_song(s, 1767225600);
+    CHECK(!load_song(s, "{\"to\":[1,0]}", left));  // the file that was sent, not the one fetched
+    s.loops->look(s.seen, s.now);
+    CHECK(strcmp(s.seen.song.title, "Jam!") == 0);
+    CHECK(s.seen.song.entries > 0);
+}
+
+// Two people send a file each. Neither loads the file of the other
+TEST(a_song_is_loaded_by_its_serial)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    std::string mine, theirs, left;
+    CHECK(!open_song(s, foreign_song(4), mine));
+    CHECK(!open_song(s, foreign_song(8), theirs));
+    const int a = static_cast<int>(number_in(mine, "serial")), b = static_cast<int>(number_in(theirs, "serial"));
+    CHECK(a != b);
+    SAYS(load_song(s, "{\"serial\":" + std::to_string(a) + ",\"to\":[1,0]}", left), "another file");
+    SAYS(load_song(s, "{\"serial\":\"1\",\"to\":[1,0]}", left), "makes no sense");
+    CHECK(!load_song(s, "{\"serial\":" + std::to_string(b) + ",\"to\":[1,0]}", left));
+    s.loops->look(s.seen, s.now);
+    CHECK_EQ(s.seen.song.bars, 8);
+}
+
+// A part goes only to an instrument that is in the band now
+TEST(a_song_goes_only_to_instruments_that_are_there)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    pad(s, s.unit, 0, 50);
+    std::string offer, left;
+    CHECK(!open_song(s, foreign_song(4), offer));
+    for (const char *nowhere : {"{\"to\":[5,0]}", "{\"to\":[1,7]}", "{\"to\":[11]}"}) {
+        SAYS(load_song(s, nowhere, left), "not in the band");
+    }
+    CHECK_EQ(s.notes(0).size(), 1u);  // nothing was taken
+    CHECK(!load_song(s, "{\"to\":[1,-1]}", left));
+    CHECK_EQ(number_in(left, "parts"), 1);
+}
+
+// The page hears of a song that is renamed, or that moves on to its next entry
+TEST(the_page_hears_what_the_song_does)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    s.loops->news(s.now);
+    CHECK(!s.loops->news(s.now));
+    CHECK(!song(s, ",\"title\":\"Other\""));
+    CHECK(s.loops->news(s.now));
+    CHECK(!s.loops->news(s.now));
+    std::string offer, left;
+    CHECK(!open_song(s, foreign_song(8), offer));
+    CHECK(!load_song(s, "{\"to\":[-1,-1]}", left));  // silent, so that only the entry tells
+    CHECK(s.loops->news(s.now));
+    CHECK(!song(s, ",\"play\":0"));
+    CHECK(s.loops->news(s.now));
+    run_clock(s);
+    int entry = -1, told = 0;
+    for (int i = 0; i < 1000 && entry < 1; i++) {  // 4 bars of 2 s
+        s.pass(20);
+        s.loops->look(s.seen, s.now);
+        const bool news = s.loops->news(s.now);
+        if (s.seen.song.entry != entry) {
+            told += news;
+            entry = s.seen.song.entry;
+        }
+    }
+    CHECK_EQ(entry, 1);
+    CHECK_EQ(told, 2);  // when it began, and when it moved on
 }
 
 // A file from another program: what is in it, which part goes where, and it plays as a song

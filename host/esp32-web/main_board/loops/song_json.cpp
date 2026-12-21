@@ -9,6 +9,7 @@
  */
 #include "song_json.h"
 
+#include <stdint.h>
 #include <string.h>
 
 #include <algorithm>
@@ -32,13 +33,13 @@ bool whole(const cJSON *body, const char *key, int min, int max, int &out)
 
 uint8_t *Songs::file()
 {
-    open_ = false;
+    open_ = staged_ = false;
     return room_.file;
 }
 
 const char *Songs::open(size_t size, const Instrument *list, int count)
 {
-    open_ = false;
+    open_ = staged_ = false;
     if (size == 0 || size > band::kMostFile) {
         return "This is not a MIDI file, or it is larger than 512 KB";
     }
@@ -47,13 +48,14 @@ const char *Songs::open(size_t size, const Instrument *list, int count)
     }
     room_.reader.propose(list, std::max(0, std::min(count, static_cast<int>(band::kTracks))), to_);
     open_ = true;
+    serial_++;
     return nullptr;
 }
 
 void Songs::offer(Json &j) const
 {
     const band::MidiReader &r = room_.reader;
-    j.obj().str("title", r.title()).num("tempo", r.tempo()).num("beats", r.beats()).num("bars", r.bars());
+    j.obj().num("serial", serial_).str("title", r.title()).num("tempo", r.tempo()).num("beats", r.beats()).num("bars", r.bars());
     j.flag("ours", r.ours()).flag("changed", r.changed()).flag("cut", r.cut_short());
     j.arr("parts");
     for (int i = 0; i < r.parts(); i++) {
@@ -64,17 +66,28 @@ void Songs::offer(Json &j) const
     j.end_arr().end_obj();
 }
 
-const char *Songs::load(const cJSON *body, const uint8_t voices[band::kTracks], band::Looper &l, band::Looper::Host &host,
-                        uint64_t now)
+const char *Songs::stage(const cJSON *body, const uint8_t voices[band::kTracks], uint16_t ready)
 {
+    staged_ = false;
     if (!open_) {
         return "Send the file first";
+    }
+    int serial;
+    if (!whole(body, "serial", 0, INT32_MAX, serial)) {
+        return kNonsense;
+    }
+    if (static_cast<uint32_t>(serial) != serial_) {
+        return "Somebody has sent another file since. Send yours again";
     }
     band::MidiReader &r = room_.reader;
     left_ = {};
     if (r.ours()) {
-        open_ = false;
-        return r.load(l, host, now, room_.song, left_) ? nullptr : "This file could not be read. Send it again";
+        if (!r.stage(room_.copy, room_.staged, left_, used_)) {
+            open_ = false;
+            return "This file could not be read. Send it again";
+        }
+        staged_ = true;
+        return nullptr;
     }
     // All of it has to be right before anything is stopped
     int8_t to[band::MidiReader::kParts];
@@ -90,10 +103,22 @@ const char *Songs::load(const cJSON *body, const uint8_t voices[band::kTracks], 
             return kNonsense;
         }
         to[i] = static_cast<int8_t>(one->valueint);
+        if (to[i] >= 0 && !(ready >> to[i] & 1)) {
+            return "That instrument is not in the band now. Choose another";
+        }
     }
-    r.load(to, cJSON_IsTrue(programs), voices, room_.work, l, host, now, room_.song, left_);
-    open_ = false;
+    r.stage(to, cJSON_IsTrue(programs), voices, room_.work, room_.copy, room_.staged, left_, used_);
+    staged_ = true;
     return nullptr;
+}
+
+void Songs::swap_in(uint16_t ready, band::Looper &l, band::Looper::Host &host, uint64_t now)
+{
+    if (!staged_) {
+        return;
+    }
+    band::MidiReader::swap_in(room_.copy, used_, ready, room_.staged, l, host, now, room_.song, left_);
+    open_ = staged_ = false;  // once for each file that was sent
 }
 
 void Songs::left(Json &j) const
@@ -105,8 +130,9 @@ void Songs::left(Json &j) const
 
 void Songs::prepare(const band::Looper &l, int64_t date, const char *const names[band::kTracks])
 {
-    open_ = false;  // the reader is used to check what is written
-    band::Song &s = room_.song;
+    staged_ = false;  // the copy is used for this now. A load sent later stages again
+    band::Song &s = room_.out;
+    s = room_.song;
     if (date > 0) {
         s.date = date;
     }
@@ -122,7 +148,6 @@ void Songs::prepare(const band::Looper &l, int64_t date, const char *const names
     if (!s.title[0]) {
         strcpy(s.title, "Song");
     }
-    room_.out = s;
 }
 
 void Songs::copy(const band::Looper &l, int track, int slot) { room_.copy.put(track, slot, l.pattern(track, slot)); }
@@ -130,7 +155,7 @@ void Songs::copy(const band::Looper &l, int track, int slot) { room_.copy.put(tr
 size_t Songs::write()
 {
     int bars = 0;
-    return band::write_midi(room_.copy, room_.out, room_.reader, room_.file, band::kMostFile, bars);
+    return band::write_midi(room_.copy, room_.out, room_.check, room_.written, band::kMostFile, bars);
 }
 
 const char *Songs::change(const cJSON *body, band::Looper &l, uint64_t now)

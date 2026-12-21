@@ -180,6 +180,7 @@ const char *load_song(const cJSON *body, Json &left)
 }
 
 size_t write_song(int64_t date) { return g_loops->write_song(date, now_us()); }
+const uint8_t *song_written() { return g_loops->song_written(); }
 
 int latest_us() { return g_loops->latest_us(); }
 int stack_left() { return g_task ? static_cast<int>(uxTaskGetStackHighWaterMark(g_task)) : 0; }
