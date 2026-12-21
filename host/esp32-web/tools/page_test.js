@@ -93,6 +93,7 @@
     await test('and then in large, as a name and as a number', null, () => document.body.dataset.setup === 'done' && seen('setup-address')
       && $('setup-address').textContent === 'http://quantumsid.local\nhttp://192.168.1.50');
     await test('with a word about the network that goes off', null, () => /goes off in a minute/.test($('setup-more').textContent));
+    await test('no guide over the setup', () => wait(3500), () => guide.offer.hidden && !guide.open());
     await test('the player is one click away', () => $('setup-leave').click(), () => seen('play-screen') && seen('toggle') && !seen('setup'));
     await test('no errors and no blocked requests', null, () => !problems.length);
   }
@@ -107,9 +108,166 @@
     await test('no errors and no blocked requests', null, () => !problems.length);
   }
 
+  // The guided tours of web/guide.js and tours.js -------------------------
+  // The first visit offers them once, before anything else changes the page
+  async function runGuideOffer() {
+    await test('a first visit offers the guide', () => comes(() => !guide.offer.hidden, 6000), () => !guide.offer.hidden);
+    await test('and No is remembered', () => [...guide.offer.querySelectorAll('button')].find((b) => /No/.test(b.textContent)).click(),
+      () => guide.offer.hidden && localStorage.getItem('quantumsid-guide-offered') === 'no');
+  }
+
+  async function runGuide() {
+    const sent = [];
+    const fetched = window.fetch;
+    const send = WebSocket.prototype.send;
+    window.fetch = (path, options = {}) => {
+      if ((options.method || 'GET') !== 'GET') sent.push(String(path));
+      return fetched(path, options);
+    };
+    WebSocket.prototype.send = function (data) {
+      sent.push(typeof data === 'string' ? data.slice(0, 40) : 'binary ' + data.byteLength);
+      return send.call(this, data);
+    };
+    const card = guide.card;
+    const step = () => card.dataset.step;
+    const tourOf = (id) => guide.tours.find((t) => t.id === id);
+    const visible = (n) => !!n && (n.getClientRects().length ? n.checkVisibility() : [...n.children].some((c) => c.checkVisibility()));
+    const walk = async (tour) => {  // with Next from the start to the end, and what it showed
+      const seen = [];
+      for (let i = 0; i < 80 && guide.open() === tour; i++) {
+        seen.push(step());
+        [...card.querySelectorAll('button')].find((b) => /^(Start|Next|Done)$/.test(b.textContent)).click();
+        await wait(20);
+      }
+      return seen;
+    };
+    try {
+      await test('every step of every tour points at a control on the page', () => {
+        const bad = [];
+        for (const t of guide.tours) {
+          for (const s of t.steps) {
+            let n = null;
+            try { n = document.querySelector(s.target); } catch (e) { /* a selector that is none */ }
+            if (!n) bad.push(t.id + '/' + s.id + ' ' + s.target);
+          }
+          if (!document.querySelector(t.area)) bad.push(t.id + ' ' + t.area);
+        }
+        if (bad.length) throw new Error(bad.join(', '));
+      }, () => guide.tours.length > 10);
+      await test('every area has its mark', null, () => guide.tours.every((t) => document.querySelector('.guide-go[data-tour="' + t.id + '"]')));
+      await test('every tour starts from the sheet, on its screen, and shows every step that is not optional', async () => {
+        const bad = [];
+        for (const t of guide.tours) {
+          $('guide-key').click();
+          await until(() => guide.sheet.matches(':popover-open'));
+          guide.sheet.querySelector('[data-tour="' + t.id + '"]').click();
+          if (!await comes(() => guide.open() === t)) {
+            bad.push(t.id + ' did not start');
+            continue;
+          }
+          if (!visible(document.querySelector(t.area))) bad.push(t.id + ' has no area in sight');
+          const seen = await walk(t);
+          for (const s of t.steps) if (!s.optional && !seen.includes(s.id)) bad.push(t.id + '/' + s.id + ' not shown');
+          if (guide.open()) bad.push(t.id + ' did not end with Done');
+        }
+        if (bad.length) throw new Error(bad.join(', '));
+      }, () => !guide.open() && $('guide-spot').hidden && $('guide-card').hidden);
+      location.hash = '#play';
+      await until(() => !$('play-screen').hidden);
+      await test('the mark of an area starts its tour', () => document.querySelector('.guide-go[data-tour="tunes"]').click(),
+        () => guide.open()?.id === 'tunes' && step() === 'tunes');
+      await test('the arrow to the right goes on', () => card.querySelector('button.strong').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })),
+        () => step() === tourOf('tunes').steps[0].id);
+      await test('and the light is on its control', null, () => {
+        const r = document.querySelector(tourOf('tunes').steps[0].target).getBoundingClientRect();
+        const spot = $('guide-spot').getBoundingClientRect();
+        return spot.left <= r.left && spot.right >= r.right && spot.top <= r.top && spot.bottom >= r.bottom;
+      });
+      await test('the arrow to the left goes back', () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })), () => step() === 'tunes');
+      await test('but not while a field has it', async () => {
+        $('search').focus();
+        $('search').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      }, () => step() === 'tunes');
+      await test('the dark lets clicks through to the page', null, () => {
+        const r = $('add').getBoundingClientRect();
+        return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === $('add');
+      });
+      await test('Escape closes it', () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), () => !guide.open() && $('guide-card').hidden);
+
+      // Never over a held key or a demo
+      location.hash = '#sounds';
+      await until(() => !$('sounds-screen').hidden && !$('keys').hidden);
+      press('test', 60);
+      await test('a held key stays held through a whole tour', async () => {
+        guide.start(tourOf('panel'));
+        await walk(guide.open());
+        guide.start(tourOf('editor'));
+        await walk(guide.open());
+      }, () => heldKeys.get('test')?.note === 60 && keyOf.get(60).classList.contains('down'));
+      await test('a tour of another screen waits while a key is held', async () => {
+        $('guide-key').click();
+        await until(() => guide.sheet.matches(':popover-open'));
+        guide.sheet.querySelector('[data-tour="tunes"]').click();
+        await wait(300);
+      }, () => !guide.open() && !$('sounds-screen').hidden && heldKeys.has('test'));
+      release('test');
+      const demo = $$('#sound-list .sound').find((r) => !r.hidden).querySelector('.demo');
+      demo.click();
+      await until(() => state.sound.demo >= 0);
+      const playing = state.sound.demo;
+      await test('a demo plays on through a whole tour', async () => {
+        guide.start(tourOf('voices'));
+        await walk(guide.open());
+        guide.start(tourOf('panel'));
+        await walk(guide.open());
+      }, () => state.sound.demo === playing);
+      demo.click();
+      await until(() => state.sound.demo < 0);
+      sent.length = 0;
+      await test('the tours send nothing to the board', async () => {
+        for (const t of guide.tours) {
+          if (!visible(document.querySelector(t.area))) continue;  // a change of screen tells the board
+          guide.start(t);
+          await walk(t);
+        }
+        if (sent.length) throw new Error(sent.join(', '));
+      }, () => true);
+      if (matchMedia('(pointer: coarse)').matches) {
+        await test('a finger can hit the marks and the keys of the guide', async () => {
+          guide.start(tourOf('keys'), 0);
+          await wait(50);
+        }, () => {
+          const small = [...$$('.guide-go:not(.sample)'), $('guide-key'), ...card.querySelectorAll('button')]
+            .filter((b) => b.checkVisibility()).filter((b) => Math.min(b.offsetWidth, b.offsetHeight) < 26 || Math.max(b.offsetWidth, b.offsetHeight) < 40);
+          guide.end();
+          return !small.length;
+        });
+      }
+      await test('the card stays on the screen at every step', async () => {
+        const off = [];
+        for (const t of guide.tours) {
+          if (!visible(document.querySelector(t.area))) continue;
+          guide.start(t);
+          for (let i = 0; i < 80 && guide.open() === t; i++) {
+            await wait(40);
+            const c = card.getBoundingClientRect();
+            if (c.left < 0 || c.top < 0 || c.right > innerWidth || c.bottom > innerHeight) off.push(step());
+            card.querySelector('button.strong').click();
+          }
+        }
+        if (off.length) throw new Error(off.join(', '));
+      }, () => true);
+    } finally {
+      window.fetch = fetched;
+      WebSocket.prototype.send = send;
+      guide.end();
+    }
+  }
+
   async function run() {
     await comes(() => state, 9000);
     if (state.wifi.hotspot) return state.wifi.network ? runAway() : runSetup();
+    await runGuideOffer();
     await test('page fills', null, () => rows().length === 16 && presets.length > 100 && midi?.maps.length === 10 && controls.size > 60 && registers);
     await test('play a tune', () => rows()[0].querySelector('.tune').click(), () => state.player.id === 1 && $('deck-title').textContent === 'Harbour Lights');
     await test('pause', () => $('toggle').click(), () => state.player.state === 'paused');
@@ -1530,6 +1688,7 @@
     }, () => !state.band.network && state.wifi.joined && !seen('band-forget'));
     await test('and solo again', () => set(document.querySelector('input[name="band"][value="0"]'), true), () => state.settings.band === 0 && !seen('band-more'));
     await test('module facts', null, () => /1\.2 ms/.test($('module-facts').textContent));
+    await runGuide();
     await test('lost connection is shown', () => socket.close(), () => !$('offline').hidden);
     await test('and comes back', null, () => $('offline').hidden && socket);
     await test('the Skin key opens a sheet with every skin', () => $('skin-key').click(), () => $('skins')?.open && $$('#skins .skin-card').length === SKIN.list.length

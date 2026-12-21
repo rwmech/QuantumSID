@@ -225,7 +225,7 @@ The main board can give the band one skin, see its README. While it does, the pa
 
 ## Working on the page
 
-`web/` holds six files: `index.html`, `app.css`, `skins.css`, `app.js`, `skin.js` and `help.js`. The build packs them into the firmware, 88 KB in all.
+`web/` holds `index.html`, `app.css`, `app.js` and `help.js`, for the skins `skins.css` and `skin.js`, and for the guided tours `guide.js`, `guide.css` and `tours.js`. The build packs them into the firmware, 91 KB in all, of which the tours take 15 KB.
 
 The page of the main board takes parts of them: `app.css`, what stands in `app.js` between `// shared: on` and `// shared: off`, and what stands in `index.html` between `<!-- shared: NAME -->` and `<!-- /shared -->`. `tools/web_parts.py` cuts them out. `skins.css` and `skin.js` go in whole. Keep what only this board has outside of these marks, and run the page tests of both after a change inside.
 
@@ -247,6 +247,7 @@ python tools/mock_server.py
 - The header is full on a tablet. From 721 to 1100 px the menu goes without its icons and the gaps get smaller, so that the Skin key fits. A new key in the header needs its own room: go through the widths from 721 to 1300 on both pages, fine and coarse pointer, and look that nothing ends past the right edge.
 - Canvases (scopes, the filter curve, the loops) read their colours when they draw, and draw again on the event `skin` that `skin.js` sends on `window`.
 - `--skin 4` makes the mock a SID whose main board has given the band a skin, Amber CRT here.
+- The guided tours: `guide.js` and `guide.css` are the engine, the same on every page. `tours.js` is made from `docs/manuals/sid.md` by `python docs/manuals/tools/manual.py tours`, never by hand, and the printed manual comes from the same text. The page only carries hooks: `data-guide="name"` on a part that a tour is about, and the Guide key, which `guide.js` puts into the header itself. How to write a tour: [docs/manuals/README.md](../../docs/manuals/README.md). A tour never presses anything that sounds or changes a setting, and the page test checks that it sends nothing to the board.
 - Everything must come from the board. The page has to work on the hotspot, without internet.
 - The pixel icons are drawn on a grid of 12 by 9.
 - The paint in the corner is one drawing of 800 by 800 with its centre at the top right. The header hides the top 60, and on the Player screen the panel covers everything below 190, so what matters sits between the two.
@@ -406,6 +407,7 @@ How the lengths are worked out:
 | `main/text.cpp`, `main/timing.h`, `main/order.h`, `main/kept_room.h` | small parts without ESP-IDF, so a PC can test them |
 | `web/help.js` | all help texts of the page |
 | `web/skins.css`, `web/skin.js` | the skins and the Skin sheet, for both pages |
+| `web/guide.js`, `web/guide.css`, `web/tours.js` | the guided tours, `tours.js` made from `docs/manuals/sid.md` |
 | `main_board/`, `web_main/` | the firmware and the page of the main board, see [its README](main_board/README.md) |
 | `tools/web_parts.py` | puts the files of either page together |
 | `tests/` | PC tests |

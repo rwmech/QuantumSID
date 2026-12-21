@@ -586,6 +586,9 @@ CSP = ("default-src 'self'; connect-src 'self' ws:; img-src 'self' data:; "
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8"}
 
 
+tested = threading.Event()  # set by the page test when it is over, see /__wait
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -606,6 +609,12 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if url.path == "/ws":
             return self.websocket()
+        if url.path == "/__done":  # the page test is over
+            tested.set()
+            return self.reply(200, {})
+        if url.path == "/__wait":  # holds back the load event of the page until the test is over
+            tested.wait(900)
+            return self.reply(200, b"<svg xmlns='http://www.w3.org/2000/svg'/>", "image/svg+xml")
         if url.path.startswith("/__"):
             with band.lock:
                 answer = self.work(url.path[3:], url.query)
@@ -652,7 +661,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(404, dict(error="No such page"))
         text = files[name]
         if name == "index.html" and url.query == "test":
-            text = text.replace("</body>", '<script src="/page_test.js"></script>\n</body>')
+            text = text.replace("</body>", '<script src="/page_test.js"></script>\n'
+                                "<img src='/__wait' alt='' style='display:none'>\n</body>")
         return self.reply(200, text.encode(), TYPES[os.path.splitext(name)[1]])
 
     def work(self, what, query):

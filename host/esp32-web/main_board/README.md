@@ -122,7 +122,7 @@ python main_board/tools/mock_main.py
 
 - The tests need g++ and the cJSON of ESP-IDF, as in [the README above](../README.md). They run the real code for units, knobs, clock and page requests over a radio that loses, repeats and delays messages, against made-up units and, in `both_test.cpp` and `join_test.cpp`, against the real code of a unit. `join_test.cpp` is about getting in and out: invitations and confirmations that get lost, either board starting again in between, two main boards that want the same unit, and one that is in only for now. `heal_test.cpp` and `both_test.cpp` let units drop out for 1, 5, 20 and 60 seconds, the made-up ones in the first. In `both_test.cpp` each way that ends a lost key is tested without the help of the others: sent again, list of keys, 300 ms of silence. `heal_test.cpp` also presses a key in the last 120 ms of a drop and after a long rest, and sends all notes off before one: each key is struck once, and nothing that was let go comes back. `--bugs` plants one bug at a time, also in `common/band_protocol.cpp`, and checks that the right test goes red. A planted bug that does not build stops the list. `--from` with its number goes on from there once it is fixed. A test that needs a message to be lost loses it for certain, with `lose_next`: with a loss at random, an unrelated change once moved the dice and a planted bug got through.
 - They do not cover `stage.cpp`, `main.cpp` and `web_band.inc`, nor `main/unit.cpp`, which joins the code of a unit to its sounds.
-- The mock serves the page at `http://localhost:8081` with a made-up band. The head of `mock_main.py` lists its options and how to press its keys. `/?test` clicks through the page and lists what passed. Run it at 1280 and 820 wide, both with a mouse and with a coarse pointer, which makes the icons wider, and with `--empty`, `--alone`, `--no-keyboard`, `--first-start` and `--old-units`. Start the mock again before each run.
+- The mock serves the page at `http://localhost:8081` with a made-up band. The head of `mock_main.py` lists its options and how to press its keys. `/?test` clicks through the page and lists what passed. Run it at 1280 and 820 wide, both with a mouse and with a coarse pointer, which makes the icons wider, and with `--empty`, `--alone`, `--no-keyboard`, `--first-start` and `--old-units`. Start the mock again before each run. With `?test` the mock holds the load event of the page until the test is done, so that a headless Brave with `--dump-dom` waits for the results.
 
 | File | What it does |
 |---|---|
@@ -144,7 +144,7 @@ python main_board/tools/mock_main.py
 | `stage.h`, `stage.cpp` | tasks, lock, radio, light and storage. All that needs ESP-IDF |
 | `web_band.inc` | the part of `main/web.cpp` that only this board has |
 | `main.cpp` | starts everything |
-| `../web_main/` | the page. `tools/web_parts.py` adds the parts it shares with `web/` |
+| `../web_main/` | the page. `tools/web_parts.py` adds the parts it shares with `web/`, the engine of the guided tours (`guide.js`, `guide.css`) among them. `tours.js` is generated from [docs/manuals/band.md](../../../docs/manuals/band.md) by `docs/manuals/tools/manual.py tours`, together with the manual to print |
 
 The rest is shared with the SID unit and lives in `../main/`: Wi-Fi, web server, USB keyboard, settings, updates, light and the radio. Where the two differ, the code asks for `QSID_MAIN_BOARD`.
 

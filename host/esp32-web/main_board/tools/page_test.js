@@ -451,6 +451,99 @@
     }, () => midi.maps.some((m) => m.unit === unitAt(5).id));
   }
 
+  // The guided tours of guide.js and web_main/tours.js ---------------------------------------
+  async function guideOffer() {
+    await test('a first visit offers the guide', null, () => !guide.offer.hidden);
+    await test('and No is remembered', () => [...guide.offer.querySelectorAll('button')].find((b) => /No/.test(b.textContent)).click(),
+      () => guide.offer.hidden && localStorage.getItem('quantumsid-guide-offered') === 'no');
+  }
+
+  async function guideTours() {
+    const sent = [];
+    const fetched = window.fetch;
+    window.fetch = (path, options = {}) => {
+      if ((options.method || 'GET') !== 'GET') sent.push(String(path));
+      return fetched(path, options);
+    };
+    const card = guide.card;
+    const step = () => card.dataset.step;
+    const visible = (n) => !!n && (n.getClientRects().length ? n.checkVisibility() : [...n.children].some((c) => c.checkVisibility()));
+    const walk = async (tour) => {
+      const seen = [];
+      const off = [];
+      for (let i = 0; i < 80 && guide.open() === tour; i++) {
+        seen.push(step());
+        await wait(30);
+        const c = card.getBoundingClientRect();
+        if (c.left < 0 || c.top < 0 || c.right > innerWidth || c.bottom > innerHeight) off.push(step());
+        [...card.querySelectorAll('button')].find((b) => /^(Start|Next|Done)$/.test(b.textContent)).click();
+      }
+      return { seen, off };
+    };
+    try {
+      await test('every area has its mark', null, () => guide.tours.every((t) => document.querySelector('.guide-go[data-tour="' + t.id + '"]')));
+      sent.length = 0;
+      await test('every tour starts from the sheet, shows every step that is not optional, keeps its card on the screen and sends nothing', async () => {
+        const bad = [];
+        for (const t of guide.tours) {
+          $('guide-key').click();
+          await until(() => guide.sheet.matches(':popover-open'));
+          guide.sheet.querySelector('[data-tour="' + t.id + '"]').click();
+          if (!await comes(() => guide.open() === t)) {
+            bad.push(t.id + ' did not start');
+            continue;
+          }
+          if (!visible(document.querySelector(t.area))) bad.push(t.id + ' has no area in sight');
+          const { seen, off } = await walk(t);
+          for (const s of t.steps) if (!s.optional && !seen.includes(s.id)) bad.push(t.id + '/' + s.id + ' not shown');
+          for (const o of off) bad.push(t.id + '/' + o + ' off the screen');
+          if (guide.open()) bad.push(t.id + ' did not end with Done');
+        }
+        // A change of screen is no message to the board, so nothing at all may have gone out
+        for (const p of sent) bad.push('sent ' + p);
+        if (bad.length) throw new Error(bad.join(', '));
+      }, () => !guide.open() && $('guide-card').hidden);
+      // After the walk, so that every screen has been built once
+      await test('every step of every tour points at a control on the page', () => {
+        const bad = [];
+        // The Looper has lines only where the looper runs, as with mock_loops.py
+        for (const t of guide.tours.filter((t) => state.loops || t.group !== 'Looper')) {
+          for (const s of t.steps) {
+            let n = null;
+            try { n = document.querySelector(s.target); } catch (e) { /* a selector that is none */ }
+            if (!n) bad.push(t.id + '/' + s.id + ' ' + s.target);
+          }
+          if (!document.querySelector(t.area)) bad.push(t.id + ' ' + t.area);
+        }
+        if (bad.length) throw new Error(bad.join(', '));
+      }, () => guide.tours.length >= 10);
+      go('#live');
+      await until(() => shown($('live-screen')));
+      await test('the mark of an area starts its tour', () => document.querySelector('.guide-go[data-tour="clock"]').click(), () => guide.open()?.id === 'clock');
+      await test('the dark lets clicks through to the page', null, () => {
+        const r = $('tap').getBoundingClientRect();
+        return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === $('tap');
+      });
+      await test('Escape closes it', () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), () => !guide.open());
+      heldKeys.set('guide test', 60);
+      await test('a tour of another screen waits while a key is held', async () => {
+        $('guide-key').click();
+        await until(() => guide.sheet.matches(':popover-open'));
+        guide.sheet.querySelector('[data-tour="radio"]').click();
+        await wait(300);
+      }, () => !guide.open() && shown($('live-screen')));
+      heldKeys.delete('guide test');
+      if (matchMedia('(pointer: coarse)').matches) {
+        await test('a finger can hit the marks and the keys of the guide', null, () => ![...document.querySelectorAll('.guide-go'), $('guide-key')]
+          .filter((b) => b.checkVisibility()).some((b) => b.offsetWidth < 40 || b.offsetHeight < 34));
+      }
+    } finally {
+      window.fetch = fetched;
+      guide.end();
+      go('#live');
+    }
+  }
+
   async function run() {
     await until(() => state && midi && targets.length);
     if (document.body.dataset.setup) {  // --first-start
@@ -462,6 +555,7 @@
       await test('the setup is not wider than the window', null, () => document.documentElement.scrollWidth <= innerWidth);
       await test('it can be left', () => $('setup-leave').click(), () => !document.body.dataset.setup && shown($('live-screen')));
     }
+    if (!document.body.dataset.setup) await guideOffer();
     const none = !units().length;
     if (none) {
       await test('an empty band says what to do', null, () => shown($('near-box')) && shown($('near-none')) === !state.band.found.length && /Switch an instrument on/.test($('near-none').textContent) && shown($('found-box')) === !!state.band.found.length && $('unit-next').disabled);
@@ -492,6 +586,7 @@
         await swapped();
       }
     }
+    if (units().length && plugged()) await guideTours();
     await test('no errors and no blocked requests', null, () => !problems.length);
   }
 
@@ -502,5 +597,6 @@
     pre.textContent = results.concat(problems).join('\n') + '\n' + (results.length - failed) + ' of ' + results.length + ' passed';
     document.body.prepend(pre);
     localStorage.clear();  // the next run starts as a first visit
+    fetch('/__done');
   });
 })();
