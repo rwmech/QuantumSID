@@ -2,7 +2,7 @@
 # Description: builds and runs the PC tests of the main board, or proves that they can fail
 # Status: complete, add a line to BUGS with every new test
 # Required: Python 3.7 or later, a C++17 g++, and cJSON from ESP-IDF, found where PlatformIO put it
-# Usage: python main_board/tests/run.py [--bugs] [--cxx g++] [name filter]
+# Usage: python main_board/tests/run.py [--bugs] [--from number] [--cxx g++] [name filter]
 #
 # --bugs plants one bug at a time in a copy and checks that the named test goes red. Nothing
 # in the source tree is changed. Work files go to .pio/main_tests.
@@ -271,7 +271,7 @@ BUGS = [
     ("what_waits_while_the_radio_cannot_start_ends_right", O, "    out.clear();\n    band.radio_lost(now);", "    band.radio_lost(now);"),
     ("what_waits_while_the_radio_cannot_start_ends_right", O, "    out.clear();\n    band.radio_lost(now);", "    out.clear();"),
     ("what_waits_while_the_radio_cannot_start_ends_right", C, "        if (u.used && u.flights) {  // as when the radio forgets to tell, in tick()", "        if (false) {"),
-    ("a_key_at_the_end_of_a_drop_whose_message_is_doubted_is_struck_twice_at_most", C, "            u.given = false;\n            missed_some(u, now);", "            u.given = false;\n            hands_.give(u.keys, now, u.keys_at);\n            missed_some(u, now);"),
+    ("a_key_at_the_end_of_a_drop_whose_message_is_doubted_is_struck_twice_at_most", C, "            u.given = false;\n            missed_some(u, now);", "            u.given = false;\n            give_back(u, now, u.keys_at);\n            missed_some(u, now);"),
     ("a_key_at_the_end_of_a_drop_whose_message_is_doubted_is_struck_twice_at_most", C, "        give_back(u, now, u.given_before);\n        u.given = true;\n    }", "        give_back(u, now, u.given_before);\n        u.given = true;\n    }\n    give_back(u, now, u.failed_at);"),
     ("a_key_after_a_rest_is_struck_once", C, "        u->sure_at = now;  // until here there was nothing it could have lost\n", ""),
     ("a_bad_radio_does_not_strike_the_keys_again", C, "now - since >= ms(band::kKeysGoneMs)) {", "now - since >= ms(1)) {"),
@@ -458,6 +458,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--cxx", default="g++")
     parser.add_argument("--bugs", action="store_true")
+    parser.add_argument("--from", dest="first", type=int, default=0, help="with --bugs: begin at this bug, after one that stopped the list")
     parser.add_argument("filter", nargs="?", default="")
     parser.add_argument("--cjson", default=find_cjson())
     args = parser.parse_args()
@@ -524,7 +525,7 @@ def main():
 
     missed = tried = 0
     for number, (test, name, original, bug) in enumerate(BUGS):
-        if args.filter not in test and args.filter not in name:
+        if number < args.first or (args.filter not in test and args.filter not in name):
             continue
         tried += 1
         code, text = run([exe, test])
