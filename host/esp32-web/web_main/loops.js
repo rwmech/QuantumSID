@@ -1,0 +1,1136 @@
+/*
+ * loops.js
+ * Description: the Looper page: records, plays and edits one loop for each instrument
+ * Status: complete for loops, without scenes and songs
+ * Required: base.js, help.js, loops_look.js (the layout), main.js (state, units(), clock(), band(),
+ *           beatZero, beatMs()), and /api/loop and /api/loops as main_board/loops/loop_json.h has them
+ *
+ * The board has the loops and plays them. This page shows a copy, changes it at once when
+ * somebody edits, sends the same change, and takes what the board has after that. Every change
+ * names the instrument and the number the loop had when it was made, so that it never lands in
+ * another loop or on what another page has done meanwhile: the board refuses it then.
+ *
+ * Names of units come from outside. They are only ever put on the page with textContent.
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+'use strict';
+
+Object.assign(HELP, {
+  'loop_tempo': ['Tempo', 'Beats in a minute, for the whole band. All loops follow it at once, also while they play.', 'Record slowly, then play it faster.'],
+  'loop_start': ['Recording starts', 'After one or more bars in which you get ready, or with the first key you press. The first key is beat 1 then, and it starts the band if it stands still.', 'Use the first key for a part that you know by heart.'],
+  'loop_new': ['Length of a new loop', 'How many bars a loop gets that has nothing in it yet. Until I stop makes it as long as you play, to the nearest bar. When it is full it starts over, and what you play then is added to it, or recording ends there.', 'Take 4 bars for chords and 1 for drums.'],
+  'loop_step': ['Step', 'How fine the rows are, and what Quantise moves notes to. A sixteenth fits most music. Notes between two rows keep their exact time and have a small orange mark: above the middle is early, below is late.'],
+  'loop_voices': ['Notes at once', 'How many notes of this loop may sound together. With 1 a new note ends the one before, so the loop leaves the other voices of a SID free for you or for a tune.'],
+  'loop_click': ['Click', 'A short high note on every beat while something is recorded, and during the count-in. The first beat of a bar is higher and louder. It is never recorded. Pick the instrument that plays it.', 'On a SID it takes one of its three voices.'],
+  'loop_early': ['Earlier', 'Some sounds need time before you hear them. Set how many milliseconds earlier the notes of this loop leave. Less than 0 makes them later.', 'Raise it until a slow pad sits on the beat.'],
+});
+
+const TICKS = 960;        // of a beat, as in common/band_pattern.h
+const MOST_EDITS = 256;   // in one request, the same
+const LIMIT_MS = 5000;    // an answer that takes longer does not come
+const FETCH_MS = 250;     // between two loops fetched, it shares the radio with the keys
+const COLUMNS = 8;
+const NOTE = 0;
+const CONTROL = 1;
+const ONE_BYTE = [3, 4];  // pressure and program
+const STEPS = [[480, '1/8'], [320, '1/8 triplet'], [240, '1/16'], [160, '1/16 triplet'], [120, '1/32']];
+const VALUE_NAMES = { 2: 'BND', 3: 'PRS', 4: 'PRG', 5: 'KPR' };
+const CONTROLLERS = { 1: 'Mod wheel', 7: 'Volume', 10: 'Pan', 11: 'Expression', 64: 'Pedal', 71: 'Resonance', 72: 'Release', 73: 'Attack', 74: 'Filter' };
+
+const hex = (v) => v.toString(16).toUpperCase().padStart(2, '0');
+const mod = (a, b) => ((a % b) + b) % b;
+const many = (n, what) => n + ' ' + what + (n === 1 ? '' : 's');
+const trackerNote = (n) => noteName(n).replace(/^(.)(?!#)/, '$1-');  // C-4 and C#4
+
+// What the board has --------------------------------------------------------------
+
+const loopAt = (track) => state?.loops?.tracks[track] || null;  // null where nobody is
+const unitOf = (track) => unitAt(track + 1)?.id || '';
+const trackNow = () => (state.band.chosen || units()[0]?.place || 1) - 1;
+const barTicks = () => state.clock.beats * TICKS;
+
+// By track: { slot, changed, asked, bars, events }. An event is { at, length, kind, column, a, b }
+const copies = new Map();
+const copyNow = () => copies.get(trackNow());
+const ticksOf = (p) => p.bars * barTicks();
+const alike = (x, y) => ['at', 'length', 'kind', 'column', 'a', 'b'].every((k) => x[k] === y[k]);
+
+// Eight bytes, see put_event() in common/band_pattern.cpp
+function readEvent(view, at) {
+  const low = view.getUint32(at, true);
+  const high = view.getUint32(at + 4, true);
+  return { at: low & 0x1fffff, length: (low >>> 21) | ((high & 0x3ff) << 11), kind: (high >>> 10) & 7, column: (high >>> 13) & 7, a: (high >>> 16) & 127, b: (high >>> 23) & 127 };
+}
+
+function writeEvent(view, at, e) {
+  view.setUint32(at, (e.at | (e.length << 21)) >>> 0, true);
+  view.setUint32(at + 4, ((e.length >>> 11) | (e.kind << 10) | (e.column << 13) | (e.a << 16) | (e.b << 23)) >>> 0, true);
+}
+
+const unsent = new Map();  // by track: edits on their way
+const fetching = new Set();
+const answered = new Map();  // by track: the number the board gave in its last answer
+let fetchedAt = 0;
+let fetchLater = 0;
+
+// The number of the loop as this page knows it. The board counts up with every change
+function numberOf(track) {
+  const p = copies.get(track);
+  return p && p.changed >= 0 ? p.changed : Math.max(answered.get(track) ?? 0, loopAt(track)?.changed ?? 0);
+}
+
+// The copy is not what the board has any more
+function stale(track) {
+  const p = copies.get(track);
+  if (p) p.changed = p.asked = -1;
+  loadLoop(track);
+}
+
+async function loadLoop(track) {
+  const l = loopAt(track);
+  const have = copies.get(track);
+  if (!l || fetching.has(track) || unsent.get(track)) return;
+  if (have && have.slot === l.slot && have.changed >= 0 && l.changed <= Math.max(have.changed, have.asked)) return;
+  const wait = fetchedAt + FETCH_MS - performance.now();
+  if (wait > 0) {
+    fetchLater = fetchLater || setTimeout(() => { fetchLater = 0; for (const u of units()) loadLoop(u.place - 1); }, wait);
+    return;
+  }
+  fetchedAt = performance.now();
+  fetching.add(track);
+  const asked = l.changed;
+  let came = false;
+  try {
+    const reply = await fetch('/api/loop?track=' + track + '&slot=' + l.slot, { signal: AbortSignal.timeout(LIMIT_MS) });
+    if (!reply.ok) throw new Error();
+    const view = new DataView(await reply.arrayBuffer());
+    const p = { slot: l.slot, asked, changed: view.getUint32(0, true), bars: view.getUint8(6), events: [] };
+    for (let i = 0; i < view.getUint16(4, true); i++) p.events.push(readEvent(view, 8 + i * 8));
+    came = true;
+    if (!unsent.get(track)) {  // or it is older than what is on the page
+      copies.set(track, p);
+      drawLoop(track);
+    }
+  } catch (e) { /* the next state message tries again */ }
+  fetching.delete(track);
+  if (came && loopAt(track)?.changed > asked) loadLoop(track);  // while recording there is always more
+}
+
+// Requests ----------------------------------------------------------------------------
+
+function offline() {
+  if (socket) return false;
+  toast('The board is not connected, so nothing was changed');
+  return true;
+}
+
+// With a time limit, or one that never answers would hold up all that come after it
+async function send(track, path, body, type = 'application/json') {
+  try {
+    const reply = await request(path, { method: 'POST', headers: { 'X-QuantumSID': '1', 'Content-Type': type }, body, signal: AbortSignal.timeout(LIMIT_MS) });
+    if (typeof reply.changed === 'number' && reply.changed) answered.set(track, reply.changed);
+    return reply;
+  } catch (e) {
+    toast(e.message);
+    stale(track);  // what the page shows may not have happened
+    return null;
+  }
+}
+
+// One after the other, so that an undo never comes before the change it is for. content: it
+// changes the notes, so it names the number of the loop it was made on, and the notes come again
+let inLine = Promise.resolve();
+let repeating = false;  // a key of the computer is held down, so this goes on with the last change
+function command(what, track, more = {}, content = false) {
+  const l = loopAt(track);
+  if (offline() || !l) return Promise.resolve(null);
+  if (!l.ready) {
+    toast('The loops of this instrument are still being read. Try again in a moment');
+    return Promise.resolve(null);
+  }
+  const body = { do: what, track, unit: unitOf(track), ...more };
+  const asked = inLine.then(async () => {
+    if (content) body.changed = numberOf(track);
+    const reply = await send(track, '/api/loops', JSON.stringify(body));
+    if (reply && content) stale(track);
+    return reply;
+  });
+  inLine = asked;
+  return asked;
+}
+const after = (what, more = {}) => command(what, trackNow(), more, true);
+const options = (more) => (offline() ? null : act('/api/loops', { do: 'options', ...more }));
+
+// Record, mute, solo and take over say on or off. The page may be behind, so a second press
+// does nothing until the board has said what it did with the first
+const waits = new Map();
+const isOn = {
+  record: (l) => ['armed', 'recording', 'over'].includes(l.state),
+  take: (l) => l.state === 'taken',
+  mute: (l) => l.mute,
+  solo: (l) => l.solo,
+};
+function toggle(what, track) {
+  const l = loopAt(track);
+  if (!l) return;
+  const key = what + track, w = waits.get(key), was = isOn[what](l);
+  if (w && w.was === was && performance.now() < w.until) return;
+  const until = { was, until: Infinity };
+  waits.set(key, until);
+  command(what, track, { on: !was }).then(() => { until.until = performance.now() + 600; });
+}
+
+// A list of { out, in }: takes one event out, puts one in, or both. All of it is one step for undo
+function change(list) {
+  const track = trackNow();
+  const p = copies.get(track);
+  if (!p || !list.length || offline()) return false;
+  if (list.length > MOST_EDITS) {
+    toast('That is more than ' + MOST_EDITS + ' at once. Select less');
+    return false;
+  }
+  if (!loopAt(track)?.ready) {
+    toast('The loops of this instrument are still being read. Try again in a moment');
+    return false;
+  }
+  // track, slot, how many, the number of the loop, the instrument, 1 if it goes on, 0
+  const data = new DataView(new ArrayBuffer(16 + list.length * 17));
+  data.setUint8(0, track);
+  data.setUint8(1, p.slot);
+  data.setUint16(2, list.length, true);
+  const id = unitOf(track);
+  for (let i = 0; i < 6; i++) data.setUint8(8 + i, parseInt(id.slice(2 * i, 2 * i + 2), 16) || 0);
+  data.setUint8(14, repeating ? 1 : 0);
+  list.forEach((e, i) => {
+    const at = 16 + i * 17;
+    data.setUint8(at, (e.out ? 1 : 0) | (e.in ? 2 : 0));
+    if (e.out) {
+      writeEvent(data, at + 1, e.out);
+      p.events.splice(p.events.findIndex((x) => alike(x, e.out)), 1);
+    }
+    if (e.in) writeEvent(data, at + 9, e.in);
+  });
+  for (const e of list) {
+    if (!e.in) continue;
+    const behind = p.events.findIndex((x) => x.at > e.in.at);
+    p.events.splice(behind < 0 ? p.events.length : behind, 0, { ...e.in });
+  }
+  unsent.set(track, (unsent.get(track) || 0) + 1);
+  inLine = inLine.then(async () => {
+    data.setUint32(4, numberOf(track), true);  // after the change before it
+    const reply = await send(track, '/api/loop', data.buffer, 'application/octet-stream');
+    unsent.set(track, unsent.get(track) - 1);
+    const now = copies.get(track);
+    if (reply && now && now.changed >= 0) now.changed = now.asked = reply.changed;  // it has this now, no need to ask
+  });
+  drawLoop(track);
+  return true;
+}
+
+// Where things are ------------------------------------------------------------------
+
+let step = STEPS.some(([n]) => n === Number(recall('loop-step'))) ? Number(recall('loop-step')) : 240;
+let octave = 4;
+let follow = false;
+let cursor = { row: 0, field: 0 };  // fields of a row: note and velocity of each column, then the value
+let anchor = null;                  // the other end of what is selected
+let velocity = 100;                 // of the next note that is typed
+let picking = false;                // a touch or click selects, as Shift does with the keys
+let clip = null;
+
+const perBar = () => barTicks() / step;
+const rowsOf = (p) => p.bars * perBar();
+
+// The row of an event, and how far it is from it. The last half step belongs to the first row, as
+// it does when the board quantises
+function placeOf(p, e) {
+  const row = Math.floor((e.at + step / 2) / step);
+  return row >= rowsOf(p) ? { row: 0, off: e.at - ticksOf(p) } : { row, off: e.at - row * step };
+}
+
+const isNote = (e) => e.kind === NOTE;
+const columnsOf = (p) => p.events.reduce((n, e) => (isNote(e) ? Math.max(n, e.column + 1) : n), 3);
+const valueField = (p) => columnsOf(p) * 2;
+
+function cellsOf(p) {
+  const rows = Array.from({ length: rowsOf(p) }, () => ({ notes: [], held: [], values: [] }));
+  const all = ticksOf(p);
+  for (const e of p.events) {
+    if (e.at >= all) continue;
+    const { row } = placeOf(p, e);
+    if (!isNote(e)) {
+      rows[row].values.push(e);
+      continue;
+    }
+    (rows[row].notes[e.column] ||= []).push(e);
+    const end = row + Math.round(Math.min(e.length, all) / step);
+    for (let r = row + 1; r < end; r++) rows[r % rows.length].held[e.column] = true;
+  }
+  return rows;
+}
+
+function selection() {
+  if (!anchor) return null;
+  return { from: Math.min(anchor.row, cursor.row), to: Math.max(anchor.row, cursor.row), left: Math.min(anchor.field, cursor.field), right: Math.max(anchor.field, cursor.field) };
+}
+
+function within(p, e, s) {
+  if (e.at >= ticksOf(p)) return false;
+  const { row } = placeOf(p, e);
+  const field = isNote(e) ? e.column * 2 : valueField(p);
+  return row >= s.from && row <= s.to && field + (isNote(e) ? 1 : 0) >= s.left && field <= s.right;
+}
+
+// What a command is for: all that is selected, or the one event under the cursor
+function targetsNow(p = copyNow()) {
+  if (!p) return [];
+  const s = selection();
+  const found = p.events.filter((e) => within(p, e, s || { from: cursor.row, to: cursor.row, left: cursor.field, right: cursor.field }));
+  return s ? found : found.slice(0, 1);
+}
+
+function keepInside(p) {
+  const limit = (c) => c && { row: clamp(c.row, 0, rowsOf(p) - 1), field: clamp(c.field, 0, valueField(p)) };
+  cursor = limit(cursor);
+  anchor = limit(anchor);
+}
+
+// Editing ---------------------------------------------------------------------------
+
+const each = (make, only = () => true) => {
+  const list = targetsNow().filter(only).map((e) => ({ out: e, in: { ...e, ...make(e) } }));
+  return change(list.filter((x) => !alike(x.out, x.in)));
+};
+
+function moveTime(by) {
+  const p = copyNow();
+  if (!p) return;
+  const all = ticksOf(p);
+  each((e) => ({ at: mod(e.at + by, all) }));
+}
+
+function moveRows(by) {
+  const p = copyNow();
+  if (!p || !targetsNow().length) return;
+  const rows = rowsOf(p);
+  const last = anchor && { ...anchor, row: anchor.row + by };
+  moveTime(by * step);
+  moveTo({ row: mod(cursor.row + by, rows), field: cursor.field });
+  if (last && last.row >= 0 && last.row < rows && Math.abs(last.row - cursor.row) < rows) {
+    anchor = last;
+    showCursor();
+  }
+}
+
+function movePitch(by) {
+  const p = copyNow();
+  const notes = targetsNow().filter(isNote);
+  const keys = notes.map((e) => e.a + by);
+  if (keys.some((k) => k < 0 || k > 127)) toast('One of the notes would leave the keyboard, so none was moved');
+  else if (notes.length <= MOST_EDITS) each((e) => ({ a: e.a + by }), isNote);
+  // That many the board moves itself, but only all of them
+  else if (p && notes.length === p.events.filter((e) => isNote(e) && e.at < ticksOf(p)).length) after('transpose', { by, more: repeating });
+  else toast('More than ' + MOST_EDITS + ' notes move only all together. Select all of the loop with Ctrl A');
+}
+
+function moveLength(by) {
+  const p = copyNow();
+  if (!p) return;
+  // To whole steps. Shorter than one it goes by halves
+  const longer = (n) => (n < step ? Math.min(n * 2, step) : (Math.floor(n / step) + 1) * step);
+  const shorter = (n) => (n > step ? (Math.ceil(n / step) - 1) * step : Math.max(10, n >> 1));
+  each((e) => ({ length: Math.min((by > 0 ? longer : shorter)(e.length), ticksOf(p)) }), isNote);
+}
+
+const valueOf = (e) => (ONE_BYTE.includes(e.kind) ? e.a : e.b);
+const withValue = (e, v) => (ONE_BYTE.includes(e.kind) ? { a: v } : { b: clamp(v, isNote(e) ? 1 : 0, 127) });
+
+function moveValue(by) {
+  const only = targetsNow().some(isNote) ? isNote : () => true;
+  each((e) => withValue(e, clamp(valueOf(e) + by, 0, 127)), only);
+  const one = targetsNow()[0];
+  if (one && isNote(one)) velocity = one.b;
+}
+
+const removeNotes = () => change(targetsNow().map((e) => ({ out: e })));
+
+function putNote(key, more) {
+  const p = copyNow();
+  if (!p || key < 0 || key > 127) return;
+  const cell = cellsOf(p)[cursor.row];
+  let column = cursor.field === valueField(p) ? 0 : cursor.field >> 1;
+  if (more) {
+    column = Array.from({ length: COLUMNS }, (_, c) => c).find((c) => !cell.notes[c] && !cell.held[c]);
+    if (column === undefined) {
+      toast('There is room for ' + COLUMNS + ' notes beside each other');
+      return;
+    }
+  }
+  const there = cell.notes[column]?.[0];
+  const note = { at: cursor.row * step, length: step, kind: NOTE, column, a: key, b: velocity };
+  if (there?.a === key || change([there ? { out: there, in: { ...there, a: key } } : { in: note }])) {
+    moveTo({ row: more ? cursor.row : (cursor.row + 1) % rowsOf(p), field: column * 2 });
+  }
+}
+
+function putValue() {
+  const p = copyNow();
+  if (!p) return;
+  const last = p.events.filter((e) => e.kind === CONTROL && e.at <= cursor.row * step).pop();
+  change([{ in: { at: cursor.row * step, length: 0, kind: CONTROL, column: 0, a: last ? last.a : 74, b: last ? last.b : 64 } }]);
+  moveTo({ row: cursor.row, field: valueField(p) });
+}
+
+// Two digits after each other, as the numbers are shown
+function typeDigit(digit) {
+  anchor = null;
+  const e = targetsNow()[0];
+  if (!e) return;
+  const v = ((valueOf(e) << 4) | digit) & 127;
+  each(() => withValue(e, v));
+  if (isNote(e)) velocity = Math.max(v, 1);
+}
+
+function copySelected(s = selection()) {
+  const p = copyNow();
+  if (!p) return false;
+  const area = s || { from: cursor.row, to: cursor.row, left: cursor.field & ~1, right: cursor.field | 1 };
+  const events = p.events.filter((e) => within(p, e, area));
+  if (!events.length) {
+    toast('There is nothing to copy here');
+    return false;
+  }
+  const from = area.from * step;
+  clip = { ticks: (area.to - area.from + 1) * step, left: Math.min(area.left >> 1, COLUMNS - 1), right: Math.min(area.right >> 1, columnsOf(p) - 1), values: area.right >= valueField(p),
+    events: events.map((e) => { const { row, off } = placeOf(p, e); return { ...e, at: row * step + off - from }; }) };
+  toast(events.length + ' copied');
+  return true;
+}
+
+// What was there goes, in the same columns
+function paste(row = cursor.row, left = cursor.field >> 1) {
+  const p = copyNow();
+  if (!p) return;
+  if (!clip) {
+    toast('Copy something first');
+    return;
+  }
+  const all = ticksOf(p);
+  const from = row * step, until = from + clip.ticks;
+  const shift = clamp(left - clip.left, -clip.left, COLUMNS - 1 - Math.max(clip.right, clip.left));
+  const gone = p.events.filter((e) => {
+    const at = placeOf(p, e).row * step;
+    return e.at < all && at >= from && at < until && (isNote(e) ? e.column >= clip.left + shift && e.column <= clip.right + shift : clip.values);
+  });
+  const fresh = clip.events.filter((e) => from + e.at < all)
+    .map((e) => ({ ...e, at: mod(from + e.at, all), column: isNote(e) ? e.column + shift : 0, length: Math.min(e.length, all) }));
+  const list = Array.from({ length: Math.max(gone.length, fresh.length) }, (_, i) => ({ out: gone[i], in: fresh[i] }));
+  if (change(list) && fresh.length < clip.events.length) toast('The loop ends there, so ' + (clip.events.length - fresh.length) + ' did not fit');
+}
+
+const barNow = () => Math.floor(cursor.row / perBar());
+const wholeBar = (b) => ({ from: b * perBar(), to: (b + 1) * perBar() - 1, left: 0, right: copyNow() ? valueField(copyNow()) : 0 });
+
+// Moving the cursor -------------------------------------------------------------------
+
+function moveTo(to, select = false) {
+  const p = copyNow();
+  if (!p) return;
+  anchor = select ? anchor || cursor : null;
+  cursor = to;
+  keepInside(p);
+  follow = false;
+  showCursor();
+}
+
+function moveBy(rows, fields, select) {
+  const p = copyNow();
+  if (!p) return;
+  const row = select ? cursor.row + rows : mod(cursor.row + rows, rowsOf(p));
+  moveTo({ row, field: cursor.field + fields }, select);
+}
+
+// What a key does ------------------------------------------------------------------------
+
+const tempoTo = (bpm) => clock('tempo', { tempo: Math.round(clamp(bpm, 30, 300) * 100) });
+let stopped = { track: -1, when: 0 };
+
+const DO = {
+  run: () => clock('run'),
+  halt: () => clock('stop'),
+  slower: () => tempoTo(Math.ceil(state.clock.tempo / 100) - 1),
+  faster: () => tempoTo(Math.floor(state.clock.tempo / 100) + 1),
+  tap: () => clock('tap'),
+  tempo: (track, node) => {
+    const value = Number(node.value.trim().replace(',', '.'));
+    if (value >= 30 && value <= 300) tempoTo(value);
+    else toast('Enter a tempo from 30 to 300 beats a minute');
+  },
+  beatsInBar: (track, node) => clock('beats', { beats: Number(node.value) }),
+  countIn: (track, node) => options(node.value === 'key' ? { firstKey: true } : { firstKey: false, countIn: Number(node.value) }),
+  newBars: (track, node) => options({ newBars: Number(node.value) }),
+  stay: (track, node) => options({ stay: node.value === 'over' }),
+  click: (track, node) => options({ click: Number(node.value) }),
+  step: (track, node) => {
+    const at = cursor.row * step;
+    step = Number(node.value);
+    remember('loop-step', step);
+    cursor.row = Math.floor(at / step);
+    anchor = null;
+    showAllLoops();
+  },
+  choose: (track) => band('choose', { place: track + 1 }),
+  // The board gives the keyboard to that instrument too
+  record: (track) => toggle('record', track),
+  main: (track) => {
+    const now = loopAt(track).state;
+    if (now === 'taken' || now === 'playing' || now === 'over') toggle('take', track);
+    else if (now === 'armed') toggle('record', track);
+    else command(now === 'waiting' ? 'stop' : 'play', track);
+  },
+  mute: (track) => toggle('mute', track),
+  solo: (track) => toggle('solo', track),
+  // On the bar line. Pressed again within a bar: at once
+  stop: (track) => {
+    const again = stopped.track === track && performance.now() - stopped.when < state.clock.beats * beatMs();
+    stopped = { track, when: performance.now() };
+    command(again ? 'cut' : 'stop', track);
+  },
+  pick: () => {
+    picking = !picking;
+    if (!picking) anchor = null;
+    showCursor();
+    paintLoops();
+  },
+  undo: () => after('undo'),
+  redo: () => after('redo'),
+  quantise: () => after('quantise', { step }),
+  clear: async () => { if (await after('clear')) toast('The loop is empty. Undo brings it back'); },
+  previousBars: () => turnPage(-1),
+  nextBars: () => turnPage(1),
+  follow: () => { follow = !follow; showSheet(); },
+  lower: () => movePitch(-1),
+  higher: () => movePitch(1),
+  softer: () => moveValue(-4),
+  louder: () => moveValue(4),
+  earlier: () => moveTime(-10),
+  later: () => moveTime(10),
+  shorter: () => moveLength(-1),
+  longer: () => moveLength(1),
+  remove: () => removeNotes(),
+  add: () => putNote(12 * (octave + 1), false),
+  addValue: () => putValue(),
+  controller: (track, node) => each(() => ({ a: Number(node.value) }), (e) => e.kind === CONTROL),
+  lessBars: (track) => after('length', { bars: Math.max(1, loopAt(track).bars - 1) }),
+  moreBars: (track) => after('length', { bars: Math.min(64, loopAt(track).bars + 1) }),
+  twice: () => after('twice'),
+  half: (track) => after('length', { bars: Math.max(1, loopAt(track).bars >> 1) }),
+  copyBar: () => copySelected(wholeBar(barNow())),
+  pasteBar: () => paste(barNow() * perBar(), 0),
+  voices: (track, node) => command('sound', track, { voices: Number(node.value), early: loopAt(track).early }),
+  early: (track, node) => {
+    const early = Number(node.value.trim());
+    if (Number.isInteger(early) && Math.abs(early) <= 500) command('sound', track, { voices: loopAt(track).voices, early });
+    else toast('Enter milliseconds from -500 to 500');
+  },
+  octaveDown: () => { octave = Math.max(0, octave - 1); paintLoops(); },
+  octaveUp: () => { octave = Math.min(8, octave + 1); paintLoops(); },
+};
+
+// What is shown --------------------------------------------------------------------------
+
+const WORDS = { empty: 'Empty', stopped: 'Stopped', waiting: 'Starts next bar', playing: 'Playing', armed: 'Get ready', recording: 'Recording', over: 'Playing over', taken: 'You play it' };
+
+function fillSelect(node, options, value) {
+  if (!node.options.length) node.append(...options.map(([v, words]) => el('option', { value: v }, String(words))));
+  const wanted = String(value);
+  if (![...node.options].some((o) => o.value === wanted)) node.append(el('option', { value: wanted }, wanted));
+  if (node.value !== wanted) node.value = wanted;
+}
+const press = (node, on) => node.setAttribute('aria-pressed', !!on);
+const fillInput = (node, value) => { if (document.activeElement !== node) node.value = value; };
+const nameOf = (track) => unitName(track + 1);
+// These work without a loop. The rest wait until the board has one for the instrument
+const FREE = new Set(['run', 'halt', 'counter', 'beats', 'tempo', 'beatsInBar', 'countIn', 'newBars', 'stay', 'click', 'clickNote', 'step', 'follow', 'octave', 'kept', 'slower', 'faster', 'tap', 'octaveDown', 'octaveUp', 'pick']);
+
+function wordOf(track) {
+  const l = loopAt(track);
+  if (l.state === 'armed') {
+    const beats = Math.ceil((l.origin - bandTick()) / TICKS);
+    return state.loops.firstKey || !state.clock.running || beats <= 0 ? 'Waits for your first key' : 'Starts in ' + beats;
+  }
+  if (l.lost && (l.state === 'over' || l.state === 'recording')) return 'Full, notes are lost';
+  if (!l.ready) return 'Its loops are being read';
+  const word = l.state === 'waiting' && !state.clock.running ? 'Starts with the band' : WORDS[l.state];
+  return (unitAt(track + 1)?.here ? word : 'Away, ' + word.toLowerCase()) + (l.mute && l.state !== 'empty' ? ', muted' : '');
+}
+
+const agree = (all, what, show) => {
+  const first = all.length ? what(all[0]) : null;
+  return all.length && all.every((e) => what(e) === first) ? show(first) : '...';
+};
+const notesNow = () => targetsNow().filter(isNote);
+const twoWays = (v) => hex(v) + ' ' + String(v).padStart(3);
+
+const SHOW = {
+  run: (n) => { n.classList.toggle('lit', state.clock.running); press(n, state.clock.running); },
+  halt: (n) => { n.disabled = !state.clock.running; },
+  counter: () => {},  // in every frame, see drawFrame()
+  beats: (n) => { if (n.children.length !== state.clock.beats) n.replaceChildren(...Array.from({ length: state.clock.beats }, () => el('i'))); },
+  tempo: (n) => fillInput(n, (state.clock.tempo / 100).toFixed(state.clock.tempo % 100 ? 2 : 0)),
+  beatsInBar: (n) => { fillSelect(n, Array.from({ length: 9 }, (_, i) => [i + 1, i + 1]), state.clock.beats); n.disabled = state.clock.running; },
+  countIn: (n) => fillSelect(n, [[1, 'After 1 bar'], [2, 'After 2 bars'], [4, 'After 4 bars'], ['key', 'With the first key']], state.loops.firstKey ? 'key' : state.loops.countIn),
+  newBars: (n) => fillSelect(n, [...[1, 2, 3, 4, 6, 8, 12, 16, 32].map((b) => [b, many(b, 'bar')]), [0, 'Until I stop']], state.loops.newBars),
+  stay: (n) => fillSelect(n, [['over', 'then play over it'], ['once', 'then stop recording']], state.loops.stay ? 'over' : 'once'),
+  click: (n) => {
+    const all = [[-1, 'Off'], ...units().map((u) => [u.place - 1, unitName(u.place)])];
+    const click = state.loops.click ?? -1;
+    if (click >= 0 && !all.some(([v]) => v === click)) all.push([click, unitName(click + 1)]);  // picked, and away for now
+    if (n.dataset.list !== JSON.stringify(all)) {
+      n.dataset.list = JSON.stringify(all);
+      n.replaceChildren();
+    }
+    fillSelect(n, all, click);
+  },
+  clickNote: (n) => { n.hidden = (state.loops.click ?? -1) < 0; },
+  step: (n) => fillSelect(n, STEPS, step),
+  choose: (n, track) => {
+    press(n, track === trackNow());
+    n.setAttribute('aria-label', 'Choose ' + nameOf(track));
+    n.closest('[data-track]').classList.toggle('loop-mine', track === trackNow());
+  },
+  name: (n, track) => text(n, unitAt(track + 1) ? nameOf(track) : 'No instrument yet'),
+  about: (n, track) => {
+    const l = loopAt(track);
+    const p = copies.get(track);
+    const notes = p ? p.events.filter((e) => isNote(e) && e.at < ticksOf(p)).length : 0;
+    const values = p ? p.events.filter((e) => !isNote(e) && e.at < ticksOf(p)).length : 0;
+    const words = [many(l.bars, 'bar'), many(notes, 'note'), values && many(values, 'knob value'), l.voices && many(l.voices, 'note') + ' at once'];
+    text(n, !unitAt(track + 1) ? 'Add one on the Live page, then record here' : notes + values ? words.filter(Boolean).join(', ')
+      : 'Nothing recorded yet. Press Record and play on the keyboard of the main board');
+  },
+  short: (n, track) => text(n, loopAt(track).events ? many(loopAt(track).bars, 'bar') : 'No loop yet'),
+  word: (n, track) => {
+    text(n, wordOf(track));
+    n.closest('[data-track]').dataset.state = loopAt(track).mute ? 'muted' : loopAt(track).state;
+  },
+  record: (n, track) => {
+    const on = ['armed', 'recording', 'over'].includes(loopAt(track).state);
+    press(n, on);
+    n.setAttribute('aria-label', (on ? 'Stop recording ' : 'Record ') + nameOf(track));
+    n.title = on ? 'Stop recording' : 'Record what you play on the keyboard of the main board';
+  },
+  main: (n, track) => {
+    const now = loopAt(track).state;
+    const words = { playing: 'Take over', over: 'Take over', recording: 'Take over', taken: 'Give back', waiting: 'Cancel', armed: 'Cancel' }[now] || 'Play';
+    text(n, words);
+    n.setAttribute('aria-label', words + ', ' + nameOf(track));
+    n.title = { 'Take over': 'The loop goes silent, you play', 'Give back': 'The loop plays again' }[words] || '';
+    n.disabled = now === 'empty' || now === 'recording';
+    n.classList.toggle('lit', now === 'playing' || now === 'over');
+    n.classList.toggle('loop-yours', now === 'taken');
+  },
+  mute: (n, track) => { press(n, loopAt(track).mute); n.setAttribute('aria-label', 'Mute ' + nameOf(track)); },
+  solo: (n, track) => { press(n, loopAt(track).solo); n.setAttribute('aria-label', 'Only ' + nameOf(track)); },
+  undo: (n, track) => { n.disabled = !loopAt(track).undos && !unsent.get(track); },
+  redo: (n, track) => { n.disabled = !loopAt(track).redos; },
+  stop: (n, track) => {
+    n.disabled = !['playing', 'over', 'recording', 'taken', 'waiting'].includes(loopAt(track).state);
+    n.classList.toggle('loop-gone', n.disabled && !!n.closest('.loop-pads'));  // on a row only while it plays
+    n.setAttribute('aria-label', 'Stop ' + nameOf(track));
+  },
+  kept: (n) => { n.hidden = state.loops.kept; },
+  pick: (n) => press(n, picking),
+  quantise: (n) => {
+    const p = copyNow();
+    const off = p ? p.events.filter((e) => isNote(e) && e.at < ticksOf(p) && placeOf(p, e).off !== 0).length : 0;
+    text(n, off ? 'Quantise ' + many(off, 'note') + ' to ' + STEPS.find(([s]) => s === step)[1] : 'All on a step');
+    n.disabled = !off;
+  },
+  clear: (n, track) => { n.disabled = !loopAt(track).events; },
+  follow: (n) => press(n, follow),
+  where: (n) => {
+    const at = cursor.row % perBar(), beat = TICKS / step;
+    text(n, anchor ? targetsNow().length + ' selected' : 'Bar ' + (barNow() + 1) + ', step ' + (Math.floor(at / beat) + 1) + '.' + (at % beat + 1));
+  },
+  pitch: (n) => text(n, agree(notesNow(), (e) => e.a, trackerNote)),
+  velocity: (n) => text(n, agree(notesNow(), (e) => e.b, twoWays)),
+  time: (n) => text(n, agree(targetsNow(), (e) => placeOf(copyNow(), e).off, (off) => (off ? many(Math.abs(off), 'tick') + (off < 0 ? ' early' : ' late') : 'on the step'))),
+  length: (n) => text(n, agree(notesNow(), (e) => e.length, (l) => (l % step ? (l / step).toFixed(2) + ' steps' : many(l / step, 'step')))),
+  value: (n) => text(n, agree(targetsNow(), valueOf, twoWays)),
+  controller: (n) => {
+    const one = targetsNow()[0];
+    n.disabled = one?.kind !== CONTROL;
+    if (n.disabled) n.replaceChildren(el('option', {}, { 2: 'Bend wheel', 3: 'Pressure', 4: 'Sound number', 5: 'Pressure of a key' }[one?.kind] || ''));
+    else {
+      if (n.options.length < 120) n.replaceChildren(...Array.from({ length: 120 }, (_, i) => el('option', { value: i }, i + (CONTROLLERS[i] ? ' ' + CONTROLLERS[i] : ''))));
+      n.value = one.a;
+    }
+  },
+  bars: (n, track) => text(n, many(loopAt(track).bars, 'bar')),
+  voices: (n, track) => fillSelect(n, [[0, 'all'], ...Array.from({ length: 8 }, (_, i) => [i + 1, i + 1])], loopAt(track).voices),
+  early: (n, track) => fillInput(n, loopAt(track).early),
+  octave: (n) => text(n, String(octave)),
+  half: (n, track) => { n.disabled = loopAt(track).bars < 2; },
+};
+
+const looper = () => $('loops-screen');
+const boxOf = (name) => looper().querySelector('[data-box="' + name + '"]');
+const trackOf = (node) => Number(node.closest('[data-track]')?.dataset.track ?? trackNow());
+
+function paintLoops() {
+  if (!state?.loops || looper().hidden) return;
+  for (const n of $$('[data-show]', looper())) {
+    const track = trackOf(n);
+    if (loopAt(track) || FREE.has(n.dataset.show)) SHOW[n.dataset.show](n, track);
+  }
+}
+
+let listed = '';
+let linked = null;
+let shownTrack = -1;
+let size = '';  // of the window, when all was drawn
+
+function showLoops() {
+  if (!state?.loops || looper().hidden) return;
+  if (socket !== linked) {  // the board may have restarted, and counts its changes from 0 again
+    linked = socket;
+    copies.clear();
+  }
+  const key = JSON.stringify(units().map((u) => [u.place, u.id]));
+  if (key !== listed) {
+    listed = key;
+    copies.clear();  // another instrument has the loops of a place now
+    const most = Math.max(8, ...units().map((u) => u.place));
+    boxOf('list').replaceChildren(...Array.from({ length: most }, (_, i) => (unitAt(i + 1) ? LOOK.track(i) : LOOK.free(i))));
+    size = '';
+  }
+  if (trackNow() !== shownTrack) {
+    shownTrack = trackNow();
+    anchor = null;
+    follow = false;
+    showAllLoops();
+  }
+  for (const u of units()) loadLoop(u.place - 1);
+  if (!units().length) loadLoop(0);
+  paintLoops();
+}
+
+function drawLoop(track) {
+  if (looper().hidden) return;
+  const p = copies.get(track);
+  if (track === trackNow()) {
+    keepInside(p);
+    showSheet();
+  }
+  for (const r of $$('[data-draw]', looper())) if (trackOf(r) === track) drawRoll(r, p);
+  paintLoops();
+}
+
+function showAllLoops() {
+  if (looper().hidden) return;
+  for (const track of copies.keys()) drawLoop(track);
+  if (copyNow()) return;
+  for (const name of ['rows', 'pager', 'editor']) boxOf(name).replaceChildren();
+  for (const r of $$('[data-draw="roll"]', looper())) drawRoll(r, null);
+}
+
+// The notes of a loop as a picture ---------------------------------------------------------
+
+const ink = new Map();
+function colour(name) {
+  if (!ink.has(name)) ink.set(name, getComputedStyle(document.documentElement).getPropertyValue(name).trim());
+  return ink.get(name);
+}
+const silent = (track) => ['stopped', 'waiting', 'taken', 'empty'].includes(loopAt(track)?.state) || loopAt(track)?.mute;
+
+let keysShown = null;  // where the keys are on the big picture, for a click on a note
+
+function drawRoll(node, p) {
+  const canvas = node.querySelector('canvas');
+  const big = node.dataset.draw === 'roll';
+  const w = node.clientWidth, h = node.clientHeight, sharp = devicePixelRatio || 1;
+  if (!w || !h) return;
+  canvas.width = Math.round(w * sharp);
+  canvas.height = Math.round(h * sharp);
+  const g = canvas.getContext('2d');
+  g.scale(sharp, sharp);
+  g.fillStyle = colour('--scope');
+  g.fillRect(0, 0, w, h);
+  if (big) keysShown = null;
+  if (!p) return;
+  const all = ticksOf(p), inBar = state.clock.beats;
+  const x = (t) => (t / all) * w;
+  const under = big ? 44 : 0, top = big ? 16 : 2, tall = h - under - top - 2;
+  for (let b = 0; b < p.bars * inBar; b++) {
+    const first = b % inBar === 0;
+    if (!first && w / (p.bars * inBar) < 4) continue;
+    g.fillStyle = colour(first ? '--axis' : '--grid');
+    g.fillRect(Math.round(x(b * TICKS)), big ? top : 0, 1, h);
+  }
+  if (big) {
+    g.font = '12px ' + getComputedStyle(document.body).fontFamily;
+    g.fillStyle = colour('--quiet');
+    for (let b = 0, skip = Math.ceil(48 / (w / p.bars)); b < p.bars; b += skip) g.fillText('Bar ' + (b + 1), x(b * barTicks()) + 5, 12);
+    g.fillStyle = colour('--axis');
+    g.fillRect(0, h - under, w, 1);
+  }
+  const notes = p.events.filter((e) => isNote(e) && e.at < all);
+  if (!notes.length) return;
+  const lowest = Math.min(...notes.map((e) => e.a)), highest = Math.max(...notes.map((e) => e.a));
+  const span = Math.max(highest - lowest + 3, big ? 15 : 10);
+  const high = (lowest + highest + span) / 2;
+  const thick = clamp(tall / span - 1, big ? 4 : 2, big ? 12 : 3);
+  const y = (key) => top + ((high - key) / span) * (tall - thick);
+  const octaves = [];
+  for (let k = 0; k < 128; k += 12) if (k > high - span && k < high) octaves.push(k);
+  if (big) {
+    keysShown = { key: (at) => high - ((at - top - thick / 2) / (tall - thick)) * span };
+    g.fillStyle = colour('--grid');
+    for (const k of octaves) g.fillRect(0, Math.round(y(k) + thick), w, 1);
+  }
+  const grey = !big && silent(trackOf(node));
+  const marked = big ? targetsNow(p) : [];
+  for (const e of notes) {
+    g.fillStyle = grey ? colour('--axis') : colour('--v' + (e.column % 3 + 1));
+    g.globalAlpha = big ? 0.45 + e.b / 230 : 1;
+    const left = x(e.at), wide = Math.max(2, x(Math.min(e.length, all)) - 1);
+    g.fillRect(left, y(e.a), wide, thick);
+    if (left + wide > w + 1) g.fillRect(0, y(e.a), left + wide - w, thick);  // goes on into the next round
+    if (big) g.fillRect(left, h - (e.b / 127) * (under - 5), 3, (e.b / 127) * (under - 5));
+    g.globalAlpha = 1;
+    if (!marked.includes(e)) continue;
+    g.strokeStyle = colour('--head');
+    g.lineWidth = 2;
+    g.strokeRect(left - 1, y(e.a) - 2, wide + 2, thick + 4);
+  }
+  if (!big) return;
+  g.fillStyle = colour('--quiet');
+  for (const k of octaves) g.fillText(noteName(k), 4, y(k) + thick - 2);
+}
+
+function clickRoll(node, e) {
+  const p = copyNow();
+  if (!p) return;
+  const r = node.getBoundingClientRect();
+  const at = clamp((e.clientX - r.left) / r.width, 0, 0.9999) * ticksOf(p);
+  const key = keysShown ? keysShown.key(e.clientY - r.top) : -9;
+  const far = (n) => Math.abs(n.a - key);
+  const near = p.events.filter((n) => isNote(n) && at >= n.at - 60 && at <= n.at + n.length + 60 && far(n) < 1.5).sort((a, b) => far(a) - far(b))[0];
+  moveTo(near ? { row: placeOf(p, near).row, field: near.column * 2 } : { row: Math.floor(at / step), field: cursor.field });
+}
+
+// The steps ------------------------------------------------------------------------------------
+
+let page = { first: 0, bars: 1 };
+let rowLit = -1;
+
+const pageOf = (bar) => Math.floor(bar / page.bars) * page.bars;
+
+function turnPage(by) {
+  const p = copyNow();
+  if (p) moveTo({ row: pageOf(clamp(page.first + by * page.bars, 0, p.bars - 1)) * perBar(), field: cursor.field });
+}
+
+function valueText(e) {
+  if (!e) return '\u00b7\u00b7\u00b7 \u00b7\u00b7';
+  return (e.kind === CONTROL ? 'C' + String(e.a).padStart(2, '0') : VALUE_NAMES[e.kind]).padEnd(3) + ' ' + hex(valueOf(e));
+}
+
+function rowNode(p, r, cell, columns) {
+  const beat = TICKS / step;
+  const at = r % perBar();
+  const row = el('div', { className: 'loop-row' + (at === 0 ? ' first' : at % beat === 0 ? ' beat' : ''), data: { row: r } });
+  row.append(el('b', {}, at % beat === 0 ? String(at / beat + 1) : '.' + (at % beat + 1)));
+  for (let c = 0; c < columns; c++) {
+    const there = cell.notes[c] || [];
+    const e = there[0];
+    const note = el('span', { className: 'note', data: { field: c * 2 } }, e ? trackerNote(e.a) : cell.held[c] ? ' \u2502 ' : '\u00b7\u00b7\u00b7');
+    if (!e) note.classList.add('none');
+    else {
+      note.style.color = 'var(--v' + (c % 3 + 1) + ')';
+      const { off } = placeOf(p, e);
+      if (off) {
+        const mark = el('u');
+        mark.style.top = 50 + (off / step) * 100 + '%';
+        note.append(mark);
+        note.title = many(Math.abs(off), 'tick') + (off < 0 ? ' early' : ' late');
+      }
+    }
+    const vel = el('span', { className: e ? 'vel' : 'vel none', data: { field: c * 2 + 1 } }, e ? hex(e.b) : '\u00b7\u00b7');
+    if (there.length > 1) {
+      vel.classList.add('more');
+      vel.title = many(there.length, 'note') + ' in this step. A finer step shows them';
+    }
+    row.append(note, vel);
+  }
+  const v = cell.values;
+  const value = el('span', { className: v.length ? 'value' : 'value none', data: { field: columns * 2 } }, valueText(v[0]));
+  if (v.length > 1) {
+    value.classList.add('more');
+    value.title = v.map(valueText).join(', ');
+  }
+  row.append(value);
+  return row;
+}
+
+function showSheet() {
+  const p = copyNow();
+  const sheet = boxOf('rows');
+  if (!p || looper().hidden) return;
+  const columns = columnsOf(p);
+  const room = sheet.clientWidth / (columns * 64 + 130);
+  page.bars = room >= 4 ? 4 : room >= 2 ? 2 : 1;
+  const head = follow ? headOf(trackNow()) : -1;
+  page.first = pageOf(head >= 0 ? Math.min(Math.floor(head / barTicks()), p.bars - 1) : barNow());
+  const cells = cellsOf(p);
+  const bars = [];
+  for (let b = page.first; b < Math.min(page.first + page.bars, p.bars); b++) {
+    const rows = el('div', { className: 'loop-rows' });
+    for (let r = b * perBar(); r < (b + 1) * perBar(); r++) rows.append(rowNode(p, r, cells[r], columns));
+    bars.push(el('div', { className: 'loop-bar' }, el('p', {}, 'Bar ' + (b + 1)), rows));
+  }
+  sheet.style.setProperty('--bars', page.bars);
+  sheet.style.setProperty('--rows', perBar());
+  sheet.replaceChildren(...bars);
+  rowLit = -1;
+  showPager(p);
+  markCursor();
+  showEditor();
+}
+
+function showPager(p) {
+  const pager = boxOf('pager');
+  pager.hidden = p.bars <= page.bars;
+  if (pager.hidden) return;
+  const { key } = LOOK.editor;
+  if (!pager.children.length) {
+    pager.append(key('previousBars', 'Earlier bars'), el('span', { className: 'loop-label' }), key('nextBars', 'Later bars'), key('follow', 'Follow the loop', { show: 'follow' }));
+  }
+  const last = Math.min(page.first + page.bars, p.bars);
+  text(pager.children[1], (last - page.first > 1 ? 'Bars ' + (page.first + 1) + ' to ' + last : 'Bar ' + last) + ' of ' + p.bars);
+  pager.children[0].disabled = page.first === 0;
+  pager.children[2].disabled = last >= p.bars;
+}
+
+function markCursor() {
+  const s = selection();
+  for (const row of $$('.loop-row', boxOf('rows'))) {
+    const r = Number(row.dataset.row);
+    for (const cell of row.querySelectorAll('[data-field]')) {
+      const f = Number(cell.dataset.field);
+      cell.classList.toggle('cursor', r === cursor.row && f === cursor.field);
+      cell.classList.toggle('picked', !!s && r >= s.from && r <= s.to && f >= s.left && f <= s.right);
+    }
+  }
+}
+
+function showCursor() {
+  const p = copyNow();
+  if (!p) return;
+  if (pageOf(barNow()) !== page.first) showSheet();
+  else {
+    markCursor();
+    showEditor();
+  }
+  for (const r of $$('[data-draw="roll"]', looper())) drawRoll(r, p);
+  boxOf('rows').querySelector('.cursor')?.scrollIntoView({ block: 'nearest' });
+}
+
+const SPOKEN = { slower: 'A beat a minute slower', faster: 'A beat a minute faster', lower: 'A semitone lower', higher: 'A semitone higher', softer: 'Less', louder: 'More', earlier: 'A little earlier', later: 'A little later', shorter: 'Shorter', longer: 'Longer', lessBars: 'A bar less', moreBars: 'A bar more', octaveDown: 'An octave lower', octaveUp: 'An octave higher' };
+
+function nameKeys(box) {
+  for (const k of $$('button[data-do]', box)) if (SPOKEN[k.dataset.do]) k.setAttribute('aria-label', SPOKEN[k.dataset.do]);
+}
+
+// The line for the cursor has other keys for a note, for a knob and for nothing
+let editorFor = '';
+function showEditor() {
+  const p = copyNow();
+  const all = targetsNow(p);
+  const what = all.length ? (all.some(isNote) ? 'notes' : 'value') : anchor ? 'nothing' : cursor.field === valueField(p) ? 'no value' : 'no note';
+  if (what !== editorFor || !boxOf('editor').children.length) {
+    editorFor = what;
+    const { set, small, key, pick, show } = LOOK.editor;
+    const row = (label, less, shown, more) => set(small(label), key(less, '\u2212'), show(shown, 'output', 'loop-value'), key(more, '+'));
+    const parts = {
+      notes: () => [row('Note', 'lower', 'pitch', 'higher'), row('Velocity', 'softer', 'velocity', 'louder'), row('Time', 'earlier', 'time', 'later'), row('Length', 'shorter', 'length', 'longer'), key('remove', 'Delete')],
+      value: () => [set(small('Knob'), pick('controller', 'Which knob')), row('Value', 'softer', 'value', 'louder'), row('Time', 'earlier', 'time', 'later'), key('remove', 'Delete')],
+      nothing: () => [],
+      'no note': () => [key('add', 'Put a note here')],
+      'no value': () => [key('addValue', 'Put a knob value here')],
+    }[what]();
+    boxOf('editor').replaceChildren(
+      el('h2', { role: 'status', data: { show: 'where' } }), ...parts,
+      row('Loop', 'lessBars', 'bars', 'moreBars'), set(key('twice', 'Double'), key('half', 'Halve', { show: 'half' })),
+      set(small('Bar'), key('copyBar', 'Copy'), key('pasteBar', 'Paste')),
+      row('Octave of the keys', 'octaveDown', 'octave', 'octaveUp'),
+      set(small('Notes at once', 'loop_voices'), pick('voices', 'Notes at once')),
+      set(small('Earlier', 'loop_early'), el('input', { type: 'text', inputMode: 'numeric', size: 4, 'aria-label': 'Milliseconds earlier', data: { do: 'early', show: 'early' } }), el('span', { className: 'loop-label' }, 'ms')));
+    nameKeys(boxOf('editor'));
+  }
+  paintLoops();
+}
+
+// In every frame ----------------------------------------------------------------------------
+
+const bandTick = () => (state.clock.running ? ((performance.now() - beatZero) / beatMs()) * TICKS : -1);
+
+// Where a loop is, in ticks, or -1 while it does not play
+function headOf(track) {
+  const l = loopAt(track);
+  if (!l || !state.clock.running || !['playing', 'over', 'recording', 'taken'].includes(l.state)) return -1;
+  const at = bandTick() - l.origin;
+  return at < 0 ? -1 : at % (l.bars * barTicks());
+}
+
+let wasAway = true;
+function drawFrame() {
+  requestAnimationFrame(drawFrame);
+  const away = !state?.loops || looper().hidden;
+  if (!away && wasAway) {  // opened just now
+    size = '';
+    showLoops();
+  }
+  wasAway = away;
+  if (away) return;
+  const now = innerWidth + ' ' + innerHeight + ' ' + devicePixelRatio;
+  if (now !== size) {
+    size = now;
+    showAllLoops();
+  }
+  const tick = bandTick(), at = Math.max(tick, 0), beat = Math.floor(at / TICKS), { beats } = state.clock;
+  for (const n of $$('[data-show="counter"]', looper())) {
+    text(n, String(Math.floor(beat / beats) % 999 + 1).padStart(3, '0') + '.' + (beat % beats + 1) + '.' + (Math.floor((at % TICKS) / 240) + 1));
+  }
+  for (const n of $$('[data-show="beats"]', looper())) [...n.children].forEach((lamp, i) => lamp.classList.toggle('on', tick >= 0 && i === beat % beats));
+  for (const r of $$('[data-draw]', looper())) {
+    const track = trackOf(r), head = headOf(track), hand = r.lastElementChild;
+    hand.hidden = head < 0;
+    if (head >= 0) hand.style.transform = 'translateX(' + (head / (loopAt(track).bars * barTicks())) * r.clientWidth + 'px)';
+  }
+  for (const n of $$('[data-show="word"]', looper())) if (loopAt(trackOf(n))?.state === 'armed') text(n, wordOf(trackOf(n)));
+  const p = copyNow();
+  const head = headOf(trackNow());
+  const row = head < 0 || !p ? -1 : Math.floor(head / step);
+  if (row === rowLit) return;
+  if (follow && row >= 0 && row < rowsOf(p) && pageOf(Math.floor(row / perBar())) !== page.first) showSheet();
+  for (const n of $$('.loop-row.playing', boxOf('rows'))) n.classList.remove('playing');
+  boxOf('rows').querySelector('[data-row="' + row + '"]')?.classList.add('playing');
+  rowLit = row;
+}
+
+// Keys of the computer, and the mouse ----------------------------------------------------------
+
+const LOW_KEYS = ['KeyZ', 'KeyS', 'KeyX', 'KeyD', 'KeyC', 'KeyV', 'KeyG', 'KeyB', 'KeyH', 'KeyN', 'KeyJ', 'KeyM'];
+const HIGH_KEYS = ['KeyQ', 'Digit2', 'KeyW', 'Digit3', 'KeyE', 'KeyR', 'Digit5', 'KeyT', 'Digit6', 'KeyY', 'Digit7', 'KeyU', 'KeyI', 'Digit9', 'KeyO', 'Digit0', 'KeyP'];
+
+function selectAll() {
+  const p = copyNow();
+  if (!p) return;
+  moveTo({ row: 0, field: 0 });
+  moveTo({ row: rowsOf(p) - 1, field: valueField(p) }, true);
+}
+
+// With Ctrl, with Alt, and alone. Those in ONCE do nothing while the key is held down
+const CTRL = {
+  ArrowUp: (e) => movePitch(e.shiftKey ? 12 : 1), ArrowDown: (e) => movePitch(e.shiftKey ? -12 : -1), ArrowRight: () => moveLength(1), ArrowLeft: () => moveLength(-1),
+  z: (e) => (e.shiftKey ? DO.redo : DO.undo)(), y: () => DO.redo(), k: () => DO.quantise(), c: () => copySelected(), x: () => { if (copySelected()) removeNotes(); }, v: () => paste(), a: selectAll,
+};
+const ALT = { ArrowUp: () => moveRows(-1), ArrowDown: () => moveRows(1), ArrowLeft: () => moveTime(-10), ArrowRight: () => moveTime(10) };
+const ALONE = {
+  ArrowUp: (e) => moveBy(-1, 0, e.shiftKey), ArrowDown: (e) => moveBy(1, 0, e.shiftKey), ArrowLeft: (e) => moveBy(0, -1, e.shiftKey), ArrowRight: (e) => moveBy(0, 1, e.shiftKey),
+  PageUp: (e) => moveBy(-perBar(), 0, e.shiftKey), PageDown: (e) => moveBy(perBar(), 0, e.shiftKey),
+  Home: (e) => moveTo({ row: 0, field: cursor.field }, e.shiftKey), End: (e) => moveTo({ row: 1e6, field: cursor.field }, e.shiftKey),
+  Delete: () => removeNotes(), Backspace: () => removeNotes(), '-': () => DO.octaveDown(), '=': () => DO.octaveUp(),
+  Escape: () => { picking = false; moveTo(cursor); },
+  ' ': () => (state.clock.running ? DO.halt() : DO.run()),
+  Enter: () => (['stopped', 'empty'].includes(loopAt(trackNow()).state) ? command('play', trackNow()) : DO.stop(trackNow())),
+  F9: () => DO.record(trackNow()),
+  F10: () => { if (!['empty', 'recording'].includes(loopAt(trackNow()).state)) DO.main(trackNow()); },
+  F11: () => DO.mute(trackNow()),
+};
+for (let n = 1; n <= 8; n++) ALONE['F' + n] = () => { if (unitAt(n)) DO.choose(n - 1); };
+const ONCE = [' ', 'Enter', 'k', 'c', 'x', 'v', 'a', 'F9', 'F10', 'F11'];
+
+// True if the key was for the loops
+function loopKey(e) {
+  const name = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  const command = e.ctrlKey || e.metaKey;
+  const run = (command && e.altKey ? {} : command ? CTRL : e.altKey ? ALT : ALONE)[name];
+  if (run && !loopAt(trackNow()) && name !== ' ') return true;  // the board has no loop for it yet
+  if (run) {
+    repeating = e.repeat;  // a held key is one step for undo, however often it comes
+    if (!e.repeat || !ONCE.includes(name)) run(e);
+    repeating = false;
+    return true;
+  }
+  const p = copyNow();
+  if (command || e.altKey || !p) return false;
+  if (cursor.field % 2 || cursor.field === valueField(p)) {  // a number
+    if (!/^[0-9a-f]$/.test(name)) return false;
+    if (!e.repeat) typeDigit(parseInt(name, 16));
+    return true;
+  }
+  const low = LOW_KEYS.indexOf(e.code), high = HIGH_KEYS.indexOf(e.code);
+  if (low < 0 && high < 0) return false;
+  if (!e.repeat) putNote(12 * (octave + 1) + (low >= 0 ? low : 12 + high), e.shiftKey);
+  return true;
+}
+
+// A finger can select too: with Select, or by dragging with the mouse
+let dragging = false;
+function cellAt(e) {
+  const cell = (e.type === 'pointerdown' ? e.target : document.elementFromPoint(e.clientX, e.clientY))?.closest?.('[data-field]');
+  return cell && boxOf('rows').contains(cell) ? { row: Number(cell.closest('.loop-row').dataset.row), field: Number(cell.dataset.field) } : null;
+}
+
+function buildLoops() {
+  const all = looper();
+  all.append(...LOOK.page());
+  for (const b of $$('.info', all)) dress(b);
+  nameKeys(all);
+  const run = (e) => {
+    const node = e.target.closest('[data-do]');
+    if (!node || node.disabled || !state?.loops) return;
+    if (!loopAt(trackOf(node)) && !FREE.has(node.dataset.do)) return;
+    const field = node.matches('select, input');
+    if (field !== (e.type === 'change') || node.dataset.do === 'tap') return;
+    // So that the keys of the computer work again. With Tab, what was pressed keeps the focus
+    if (e.detail > 0 || field) boxOf('rows').focus({ preventScroll: true });
+    DO[node.dataset.do](trackOf(node), node);
+  };
+  all.addEventListener('click', run);
+  all.addEventListener('change', run);
+  // On the way down, or the time between two taps would depend on how long the finger stays
+  for (const tap of $$('[data-do="tap"]', all)) {
+    tap.addEventListener('pointerdown', (e) => { if (e.button === 0) DO.tap(); });
+    tap.addEventListener('keydown', (e) => { if (!e.repeat && (e.key === 'Enter' || e.key === ' ')) DO.tap(); });
+  }
+  boxOf('rows').addEventListener('pointerdown', (e) => {
+    const to = cellAt(e);
+    if (!to) return;
+    if (picking && !anchor) {  // the first touch is where it begins
+      moveTo(to);
+      anchor = { ...cursor };
+      showCursor();
+    } else moveTo(to, e.shiftKey || picking);
+    dragging = e.pointerType === 'mouse' && e.button === 0;
+  });
+  boxOf('rows').addEventListener('pointermove', (e) => {
+    if (!dragging || !(e.buttons & 1)) return;
+    const to = cellAt(e);
+    if (to && (to.row !== cursor.row || to.field !== cursor.field)) moveTo(to, true);
+  });
+  addEventListener('pointerup', () => { dragging = false; });
+  for (const roll of $$('[data-draw="roll"]', all)) roll.addEventListener('pointerdown', (e) => clickRoll(roll, e));
+  addEventListener('keydown', (e) => {
+    if (all.hidden || !state?.loops || $('ask').open || !$('mapper').hidden) return;
+    if (e.target.closest?.('input, select') && !/^F\d+$/.test(e.key)) return;
+    if (e.target.closest?.('button, a') && (e.key === ' ' || e.key === 'Enter')) return;
+    if (loopKey(e)) e.preventDefault();
+  });
+  requestAnimationFrame(drawFrame);
+}

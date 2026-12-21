@@ -1,0 +1,174 @@
+/*
+ * loop_task.cpp
+ * Description: runs the loops on the main board: their task, their memory and their files
+ * Status: complete for loops, not yet run on hardware
+ * Required: loop_task.h
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include "loop_task.h"
+
+#include <errno.h>
+#include <stdio.h>
+
+#include <algorithm>
+#include <new>
+
+#include "app.h"
+#include "board.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "status_light.h"
+#include "storage.h"
+#include "util.h"
+
+namespace loops {
+namespace {
+
+const char *TAG = "loops";
+constexpr int64_t kLongestUs = 20000;  // an instrument that comes or goes is noticed after this
+constexpr int64_t kShortestUs = 100;   // and whoever is next in line gets this much
+constexpr int64_t kNewsUs = 50000;
+
+Lock g_lock;
+TaskHandle_t g_task = nullptr;
+esp_timer_handle_t g_timer = nullptr;
+Looping *g_loops = nullptr;  // neither goes away again
+Inbox *g_inbox = nullptr;
+
+struct Own : Looping::Gate {
+    void take() override { g_lock.take(); }
+    void give(bool) override { g_lock.give(); }
+} g_gate;
+
+// One file for each instrument, named by its id. The partition is the one that a SID keeps its
+// tunes in
+struct Disk : Looping::Files {
+    Is read(const uint8_t id[6], uint8_t *to, size_t room, size_t &size) override
+    {
+        if (storage::starting()) {
+            return Is::NotYet;
+        }
+        if (!storage::ok()) {
+            return Is::Broken;
+        }
+        char path[32];
+        FILE *const f = fopen(name(id, path), "rb");
+        if (!f) {
+            return errno == ENOENT ? Is::None : Is::Broken;
+        }
+        size = fread(to, 1, room, f);
+        const bool good = !ferror(f);
+        fclose(f);
+        return good ? Is::There : Is::Broken;
+    }
+    bool write(const uint8_t id[6], const uint8_t *data, size_t size) override
+    {
+        char path[32];
+        const bool ok = storage::make_folder("/fs/b") && storage::save(name(id, path), data, size);
+        if (!ok) {
+            ESP_LOGE(TAG, "could not store %s", path);
+        }
+        return ok;
+    }
+    static const char *name(const uint8_t id[6], char (&path)[32])
+    {
+        snprintf(path, sizeof path, "/fs/b/%02x%02x%02x%02x%02x%02x", id[0], id[1], id[2], id[3], id[4], id[5]);
+        return path;
+    }
+} g_disk;
+
+int64_t now_us() { return esp_timer_get_time(); }
+
+void run(void *)
+{
+    int64_t news_at = 0;
+    for (;;) {
+        const int64_t due = g_loops->run(now_us());
+        const int64_t now = now_us();
+        if (now >= news_at) {
+            news_at = now + kNewsUs;
+            if (g_loops->news(now)) {
+                app::changed();
+            }
+        }
+        // FreeRTOS counts in whole milliseconds, which can be heard
+        esp_timer_start_once(g_timer, static_cast<uint64_t>(std::clamp(due - now_us(), kShortestUs, kLongestUs)));
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(2 * kLongestUs / 1000));
+        esp_timer_stop(g_timer);
+    }
+}
+
+}  // namespace
+
+void start(Conductor &band, Looping::Gate &gate)
+{
+    Looping::Room &room = in_psram<Looping::Room>();
+    void *const own = heap_caps_calloc(1, sizeof(Looping), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    void *const box = heap_caps_calloc(1, sizeof(Inbox), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    ESP_ERROR_CHECK(own && box ? ESP_OK : ESP_ERR_NO_MEM);
+    g_inbox = new (box) Inbox();
+    g_loops = new (own) Looping(room, band, *g_inbox, g_gate, gate);
+    band.listen(g_inbox);
+    esp_timer_create_args_t args = {};
+    args.callback = [](void *) { wake(); };
+    args.name = "loops";
+    ESP_ERROR_CHECK(esp_timer_create(&args, &g_timer));
+    if (xTaskCreatePinnedToCore(run, "loops", 5120, nullptr, kPrioLoops, &g_task, kCoreMidi) != pdPASS) {
+        ESP_LOGE(TAG, "the task of the loops did not start");
+        status_light::error(INT32_MAX);
+    }
+    ESP_LOGI(TAG, "%u KB outside, %u bytes inside", unsigned(sizeof room / 1024), unsigned(sizeof(Looping) + sizeof(Inbox)));
+}
+
+void wake()
+{
+    if (g_task) {
+        xTaskNotifyGive(g_task);
+    }
+}
+
+void tick() { g_loops->keep(g_disk, now_us()); }
+void save_at_once() { g_loops->keep(g_disk, now_us(), true); }
+
+bool playing()
+{
+    loop_json::View v;
+    g_loops->look(v, now_us());
+    return std::any_of(std::begin(v.track), std::end(v.track), [](const loop_json::View::Track &t) {
+        using State = band::Looper::State;
+        return t.state == State::Playing || t.state == State::Recording || t.state == State::Over;
+    });
+}
+
+void state_json(Json &j)
+{
+    static loop_json::View v;  // the web server is one task
+    g_loops->look(v, now_us());
+    loop_json::state(j, "loops", v);
+}
+
+size_t pattern(int track, int slot, uint8_t *out, size_t room) { return g_loops->pattern(track, slot, out, room); }
+
+const char *change(const cJSON *body, uint32_t &changed)
+{
+    const char *const problem = g_loops->change(body, now_us(), changed);
+    wake();
+    return problem;
+}
+
+const char *edit(const uint8_t *data, size_t size, uint32_t &changed)
+{
+    const char *const problem = g_loops->edit(data, size, now_us(), changed);
+    wake();
+    return problem;
+}
+
+int latest_us() { return g_loops->latest_us(); }
+int stack_left() { return g_task ? static_cast<int>(uxTaskGetStackHighWaterMark(g_task)) : 0; }
+
+}  // namespace loops

@@ -28,6 +28,7 @@ public:
     static constexpr int64_t kAgainEvery = 30000;
 
     bool running() const { return running_; }
+    uint32_t changes() const { return changes_; }  // another number when it was started, stopped or set
     int tempo() const { return tempo_; }
     int beats() const { return beats_; }
 
@@ -37,11 +38,12 @@ public:
         beats_ = std::clamp(beats, 1, kMostBeats);
     }
 
-    void run(int64_t now)
+    void run(int64_t now) { start(now + kLead); }
+    void start(int64_t beat_0)  // that can be a moment ago, if a key that was pressed then starts it
     {
         running_ = true;
         number_ = 0;
-        at_ = now + kLead;
+        at_ = beat_0;
         changed();
     }
     void stop()
@@ -128,6 +130,7 @@ public:
 private:
     void changed()
     {
+        changes_++;
         next_ = 0;  // at once
         again_ = kAgain + 1;
     }
@@ -139,6 +142,7 @@ private:
     int64_t at_ = 0;
     int64_t next_ = 0, said_ = 0;
     int again_ = 0;
+    uint32_t changes_ = 0;
     int64_t tap_[kTaps] = {};
     int taps_ = 0;
 };
