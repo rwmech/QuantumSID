@@ -497,7 +497,12 @@ void BandUnit::answer_settings(uint16_t first)
 
 void BandUnit::tell_values()
 {
-    const int total = std::min(host_.rows(), kMostRows);
+    // values() writes one for each row, and there is room for kMostRows. One with more offers the
+    // first of them only, see answer_settings(), and tells no change: docs/band-protocol.md
+    const int total = host_.rows();
+    if (total > kMostRows) {
+        return;
+    }
     host_.values(now_);
     band::Values v = {};
     for (int i = 0; i < total && v.count < band::kMaxValues; i++) {

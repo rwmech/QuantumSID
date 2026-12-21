@@ -2781,6 +2781,16 @@ const band::SettingRow &row(const std::vector<band::SettingRow> &all, int number
 
 }  // namespace
 
+// A unit offers kMostRows settings at most, and values() of the SID writes one for each of them
+// into the room of the BandUnit. 254 of 256 are taken (the review of d14251f)
+TEST(the_settings_of_the_sid_fit_into_a_unit)
+{
+    fresh();
+    offers::start();
+    CHECK(offers::rows() <= BandUnit::kMostRows);
+    CHECK(offers::rows() <= Conductor::kMostRows);
+}
+
 TEST(every_setting_fits_into_the_list_of_a_band)
 {
     fresh();

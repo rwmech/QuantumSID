@@ -21,7 +21,9 @@
 
 class BandUnit {
 public:
-    static constexpr int kMostRows = 256;         // settings a main board keeps of one unit
+    // Settings a unit offers at most. One with more offers the first of them and tells no change
+    // by itself, see tell_values(). The SID offers 254, which a test holds
+    static constexpr int kMostRows = 256;
     static constexpr uint16_t kNoValue = 0xffff;  // of a press, or of something that is not kept
 
     static constexpr int64_t kGap = 1000000;

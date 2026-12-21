@@ -296,6 +296,14 @@ TEST(radio_heals_a_run_of_skipped_words)
             CHECK(skipped(both, 2, 60, skip, wrong, run) <= run + 2 && !wrong);
         }
     }
+    // Runs so long that nobody knows any more whom the first word after them was for (the review
+    // of d14251f: from 32 on every word was given up, for ever)
+    for (const int run : {31, 32, 33, 40, 100}) {
+        CHECK_EQ(skipped(unit, 1, 200, 5, wrong, run), run + 2);
+        CHECK(!wrong);
+        CHECK(skipped(both, 2, 200, 5, wrong, run) <= run + 2 && !wrong);
+        CHECK(skipped(two, 7, 200, 5, wrong, run) <= run + 2 && !wrong);
+    }
     // Two runs, one soon after the other
     static Outbox box;
     box.clear();
@@ -386,6 +394,62 @@ TEST(radio_puts_right_a_wrong_guess_about_a_skip)
     box.done();                // 3, given up
     to(kA);                    // 4
     CHECK(!box.about(3, kA) && box.about(4, kA));
+    // Nor two words in a row from another peer, so late that nobody knows whom they were for
+    box.clear();
+    to(kB);
+    box.done();  // 1, given up
+    to(kB);
+    box.done();  // 2, given up
+    for (uint32_t f = 3; f <= 42; f++) {
+        to(kA);
+        CHECK(box.about(f, kA));
+        box.done();
+    }
+    to(kA);                    // 43
+    CHECK(!box.about(1, kB));  // 42 late
+    box.done();                // given up
+    to(kA);                    // 44
+    CHECK(!box.about(2, kB));  // 42 late as well
+    box.done();                // given up
+    to(kA);
+    box.done();  // 45, given up
+    to(kA);      // 46
+    CHECK(!box.about(43, kA) && !box.about(44, kA) && !box.about(45, kA) && box.about(46, kA));
+}
+
+// A frame that goes as after a run of skips is only a suspect, and one that lands in between
+// clears it: two such frames with frames that land between them are no run (the review of d14251f)
+TEST(radio_forgets_a_suspect_once_a_frame_lands)
+{
+    static Outbox box;
+    box.clear();
+    const uint8_t x = 1;
+    const auto goes = [&] {
+        CHECK(box.add(kA, &x, 1) && box.take(0));
+        box.took();
+    };
+    // The radio is slow at times and skips nothing
+    goes();
+    box.done();                // 1, given up
+    goes();
+    box.done();                // 2, given up
+    goes();                    // 3
+    CHECK(!box.about(1, kA));  // two late, the only word: a suspect
+    box.done();                // given up
+    goes();                    // 4
+    CHECK(!box.about(2, kA) && !box.about(3, kA));
+    CHECK(box.about(4, kA));   // lands, and the suspect is gone
+    box.done();
+    goes();
+    box.done();                // 5, given up
+    goes();
+    box.done();                // 6, given up
+    goes();                    // 7
+    CHECK(!box.about(5, kA));  // two late again: a suspect, not the second of a run
+    box.done();                // given up
+    goes();                    // 8
+    CHECK(!box.about(6, kA) && !box.about(7, kA) && box.about(8, kA));
+    box.done();
 }
 
 TEST(radio_tells_once_for_each_in_order_when_a_word_comes_late)

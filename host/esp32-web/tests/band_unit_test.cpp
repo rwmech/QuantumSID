@@ -854,6 +854,32 @@ TEST(band_unit_tells_its_settings_and_every_change)
     CHECK(s->main.from_unit.good() - before <= static_cast<uint32_t>(s->main.pongs) + 1);
 }
 
+// The SID offers 254 (the review of d14251f). One with more than kMostRows offers the first of
+// them and tells no changes by itself, since values() would write past the room for them
+TEST(band_unit_offers_no_more_settings_than_it_has_room_for)
+{
+    const auto s = std::make_unique<Stage>();
+    s->unit.value.assign(BandUnit::kMostRows + 40, 7);
+    s->start();
+    s->run(3000);
+    CHECK_EQ(s->main.total, BandUnit::kMostRows);
+    CHECK_EQ(s->main.have, BandUnit::kMostRows);
+    CHECK(s->main.names.count(100 + 3 * (BandUnit::kMostRows - 1)) && !s->main.names.count(100 + 3 * BandUnit::kMostRows));
+    s->unit.value[3] = 9;
+    s->run(500);
+    CHECK_EQ(s->main.values[109], 7);
+    CHECK(!s->unit.too_many);
+    // Up to the room it all goes as before
+    const auto full = std::make_unique<Stage>();
+    full->unit.value.assign(BandUnit::kMostRows, 7);
+    full->start();
+    full->run(3000);
+    CHECK_EQ(full->main.have, BandUnit::kMostRows);
+    full->unit.value[BandUnit::kMostRows - 1] = 9;
+    full->run(500);
+    CHECK(full->agree() && !full->unit.too_many);
+}
+
 TEST(band_unit_tells_about_its_tune)
 {
     const auto s = std::make_unique<Stage>();

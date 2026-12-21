@@ -94,7 +94,8 @@ public:
     //   meanwhile came from that peer and was k frames late. After one skip (k is 1) that word
     //   was the one about the frame in the air, and the count moves by 1 at once. A word k late
     //   for k of 2 or more moves it only when the frame before it went the same way, see done().
-    //   So a run of k skips costs k + 1 frames that wait 100 ms, k + 2 from 2 on.
+    //   So a run of k skips costs k + 1 frames that wait 100 ms, k + 2 from 2 on. Also for k of
+    //   kRemembered and more, when nobody knows any more whom the word was for.
     // The guess is wrong if the radio was really that slow: with two frames in a row for k of 1,
     // and for more with k + 1 frames in a row and then one more whose word is just as late. Then
     // the count is ahead, and each word lands a
@@ -123,11 +124,21 @@ public:
             }
             return false;  // late: that one was given up
         }
+        if (older < UINT32_MAX / 2 && older >= kRemembered) {
+            // So late that it is not known whom it was for. From the peer in the air it counts as
+            // late all the same, so that a run of kRemembered skips or more heals as well, by the
+            // rule for k of 2 or more in done(). Else every word would be given up as this late,
+            // for ever: the review of d14251f
+            if (from_air) {
+                late_++;
+                lag_ = older;
+            } else if (air) {
+                others_++;
+            }
+            return false;
+        }
         if (air) {
             others_++;
-        }
-        if (older < UINT32_MAX / 2 && older >= kRemembered) {
-            return false;  // so late that it is not known whom it was for
         }
         if (from_air) {
             skew_ = air_ - n;

@@ -1,7 +1,7 @@
 /*
  * timing_test.cpp
  * Description: PC tests for timing.h: the queue in front of the wire, slow requests, answers in
- *              pieces, and when the home network is tried again
+ *              pieces and at a pace, and when the home network is tried again
  * Status: complete
  * Required: tests/test.h and tests/main.cpp from the top of the repo
  *
@@ -10,6 +10,9 @@
  */
 #include "timing.h"
 
+#include <stdint.h>
+
+#include <algorithm>
 #include <string>
 
 #include "test.h"
@@ -220,12 +223,13 @@ TEST(an_answer_goes_in_pieces_and_not_for_ever)
     };
     CHECK(send_in_pieces(page, sizeof page, reader(1000), clock));
     CHECK(got == std::string(page, sizeof page) && sends == 3);
-    // A client that takes 2.9 s for each piece: given up after 20 s, not after the whole page
+    // A client that takes 2.9 s for each piece of 4096 bytes, 1.4 KB/s: each piece buys 1.02 s,
+    // so it falls behind by 1.88 s a piece and is given up after 11, not after the whole page
     static char big[200000];
     got.clear();
     sends = 0;
     CHECK(!send_in_pieces(big, sizeof big, reader(2900000), clock));
-    CHECK_EQ(sends, 7);  // those begun within the 20 s
+    CHECK_EQ(sends, 11);
     // A piece that fails ends it
     sends = 0;
     CHECK(!send_in_pieces(page, sizeof page, [&](const char *, size_t) { return ++sends < 2; }, clock));
@@ -234,36 +238,59 @@ TEST(an_answer_goes_in_pieces_and_not_for_ever)
     CHECK(send_in_pieces(page, 0, [](const char *, size_t) { return false; }, clock));
 }
 
-// The web server's loop over send() (httpd_send_all in ESP-IDF 5.4.0) and lwIP under it, as
-// timed_send() in web.cpp drives them, against a client that reads one byte every 2.9 s
-TEST(a_slow_reader_holds_the_server_for_the_limit_only)
-{
-    static char page[200000];
-    int64_t now = 1000;
-    int64_t next_read = now + 2900000;
-    AnswerTime time;
-    CHECK_EQ(time.wait(now), AnswerTime::kSendWait);  // no answer under way
-    // One send(): it waits at most as long as wait() says, and lwIP sees that only at its poll,
-    // once a second from the start of the send, or when a byte is read
-    const auto send = [&](size_t len) -> int {
+namespace {
+
+// A client of the web server, as timed_send() in web.cpp, the server's loop over send()
+// (httpd_send_all in ESP-IDF 5.4.0) and lwIP under them see it. It reads `chunk` bytes every
+// `gap`, and from `slow_at` on `slow_chunk` bytes every `slow_gap`, 0 for nothing more at all.
+// One send() waits at most as long as wait() says, and lwIP sees that only at its poll, once a
+// second from the start of the send, or when bytes are read.
+struct Client {
+    AnswerTime &time;
+    int64_t &now;
+    int64_t gap;
+    size_t chunk;
+    int64_t slow_at = INT64_MAX;
+    int64_t slow_gap = 0;
+    size_t slow_chunk = 0;
+    int64_t next_read = 0;
+    size_t spare = 0;  // room that the last read made, not filled yet
+    size_t got = 0;
+
+    int send(size_t len)  // timed_send()
+    {
         const int64_t wait = time.wait(now);
         if (wait <= 0) {
-            return -1;  // timed_send() sends nothing
+            return -1;  // it sends nothing
         }
         CHECK(wait % 1000 == 0 && wait >= 1000 && wait <= AnswerTime::kSendWait);
         const int64_t start = now, until = start + wait;
-        int bytes = 0;
-        while (static_cast<size_t>(bytes) < len && next_read < until) {
-            now = next_read;
-            next_read += 2900000;
-            bytes++;
+        size_t bytes = 0;
+        while (bytes < len) {
+            if (spare == 0) {  // a read makes room
+                const bool slow = next_read >= slow_at;
+                if (next_read >= until || (slow && slow_gap == 0)) {
+                    break;  // not in time, or it reads no more
+                }
+                now = std::max(now, next_read);
+                next_read += slow ? slow_gap : gap;
+                spare = slow ? slow_chunk : chunk;
+            }
+            const size_t n = std::min(spare, len - bytes);
+            bytes += n;
+            spare -= n;
         }
-        if (static_cast<size_t>(bytes) < len) {
+        if (bytes < len) {
             now = std::max(now, start + (wait + 999999) / 1000000 * 1000000);  // the poll after the time
         }
-        return bytes > 0 ? bytes : -1;
-    };
-    const auto send_all = [&](const char *, size_t len) {  // httpd_send_all
+        if (bytes > 0) {
+            time.sent(now, static_cast<int>(bytes));
+        }
+        got += bytes;
+        return bytes > 0 ? static_cast<int>(bytes) : -1;
+    }
+    bool send_all(size_t len)  // httpd_send_all
+    {
         while (len > 0) {
             const int n = send(len);
             if (n < 0) {
@@ -272,11 +299,38 @@ TEST(a_slow_reader_holds_the_server_for_the_limit_only)
             len -= static_cast<size_t>(n);
         }
         return true;
-    };
+    }
+    // An answer of `size` bytes, sent as the files of the page are, from now on
+    bool answer(size_t size)
+    {
+        static char data[500000];
+        CHECK(size <= sizeof data);
+        next_read = now;
+        spare = 0;
+        got = 0;
+        time.begin(kAnswerUs);
+        return send_in_pieces(data, size, [&](const char *, size_t n) { return send_all(n); }, [&] { return now; });
+    }
+};
+
+int64_t bought(size_t bytes) { return static_cast<int64_t>(bytes) * 1000000 / Pace::kBytesPerSecond; }
+
+}  // namespace
+
+// A client that reads one byte every 2.9 s
+TEST(a_slow_reader_holds_the_server_for_the_limit_only)
+{
+    int64_t now = 1000;
+    AnswerTime time;
+    CHECK_EQ(time.wait(now), AnswerTime::kSendWait);  // no answer under way
+    Client c = {time, now, 2900000, 1};
     const int64_t from = now;
+    c.next_read = now + 2900000;
     time.begin(kAnswerUs);
-    CHECK(!send_in_pieces(page, sizeof page, send_all, [&] { return now; }));
-    CHECK(now - from <= kAnswerUs + 1000000);
+    static char page[200000];
+    CHECK(!send_in_pieces(page, sizeof page, [&](const char *, size_t n) { return c.send_all(n); }, [&] { return now; }));
+    CHECK(c.got > 0 && c.got < 10);
+    CHECK(now - from <= kAnswerUs + 1000000 + bought(c.got));
     CHECK(now - from >= kAnswerUs - 3000000);  // and it had its time
     // The next answer has its own time, from its first send on
     now += 60000000;
@@ -286,4 +340,74 @@ TEST(a_slow_reader_holds_the_server_for_the_limit_only)
     CHECK_EQ(time.wait(now + kAnswerUs), 0);
     time.begin(0);
     CHECK_EQ(time.wait(now + kAnswerUs), AnswerTime::kSendWait);
+}
+
+// The review of d14251f: with 20 s for the whole answer, a phone below about 20 KB/s did not get
+// the list of 2000 tunes, about 400 KB
+TEST(a_slow_but_steady_reader_gets_a_long_answer)
+{
+    int64_t now = 1000;
+    AnswerTime time;
+    Client steady = {time, now, 100000, 500};  // 5 KB/s
+    const int64_t from = now;
+    CHECK(steady.answer(400000));
+    CHECK_EQ(steady.got, 400000);
+    CHECK(now - from >= 79000000 && now - from <= 81000000);
+    // Just above the floor as well, for an answer of the files of the page
+    Client floor = {time, now, 100000, Pace::kBytesPerSecond / 10 + 10};
+    CHECK(floor.answer(150000));
+    // Below it the reader falls behind, and is given up once it is `ahead` behind: 3 KB/s loses
+    // 0.25 s each second, so after about 80 s
+    Client below = {time, now, 100000, 300};
+    const int64_t at = now;
+    CHECK(!below.answer(400000));
+    CHECK(below.got > 200000 && below.got < 260000);
+    CHECK(now - at <= 4 * kAnswerUs + 2000000);
+    // The answer bought nothing for the next one
+    now += 1000;
+    time.begin(kAnswerUs);
+    CHECK_EQ(time.wait(now), AnswerTime::kSendWait);
+    CHECK_EQ(time.wait(now + kAnswerUs), 0);
+}
+
+TEST(a_reader_that_stops_after_a_fast_start_is_given_up_soon)
+{
+    int64_t now = 1000;
+    AnswerTime time;
+    // 1 MB/s for 300 KB, then nothing at all: the send() under way ends after its time with what
+    // it got out, the next one gets nothing, each kSendWait at most and lwIP's poll after it
+    Client stops = {time, now, 1000, 1000};
+    stops.slow_at = now + 300000;
+    CHECK(!stops.answer(400000));
+    CHECK(stops.got >= 299000 && stops.got <= 301000);
+    CHECK(now - stops.slow_at <= 2 * (AnswerTime::kSendWait + 1000000));
+    // The same, then a byte every 2.9 s: the fast start buys no more than `ahead`
+    Client drips = {time, now, 1000, 1000};
+    drips.slow_at = now + 300000;
+    drips.slow_gap = 2900000;
+    drips.slow_chunk = 1;
+    CHECK(!drips.answer(400000));
+    CHECK(now - drips.slow_at <= kAnswerUs + 1000000 + bought(10));
+    CHECK(now - drips.slow_at >= kAnswerUs - AnswerTime::kSendWait);
+}
+
+// The review of d14251f: errands of the main board send from tasks of their own, and took the
+// deadline of whatever answer the server task was making
+TEST(each_task_has_a_clock_of_its_own)
+{
+    int server = 0, errand = 0, other = 0, more = 0;
+    AnswerClocks<3> clocks;
+    AnswerTime *const a = clocks.of(&server);
+    AnswerTime *const b = clocks.of(&errand);
+    CHECK(a && b && a != b);
+    CHECK(clocks.of(&server) == a && clocks.of(&errand) == b);
+    a->begin(kAnswerUs);
+    CHECK_EQ(a->wait(1000), AnswerTime::kSendWait);
+    CHECK_EQ(b->wait(1000 + kAnswerUs), AnswerTime::kSendWait);  // none of its own under way
+    b->begin(2000000);
+    CHECK_EQ(a->wait(1000 + kAnswerUs - 1500), 2000);
+    CHECK_EQ(b->wait(1000 + kAnswerUs), 2000000);
+    CHECK(clocks.of(&other) && clocks.of(&other) != a && clocks.of(&other) != b);
+    CHECK(!clocks.of(&more));  // all places taken: sends then wait as the server says
+    CHECK(clocks.of(&server) == a);
 }

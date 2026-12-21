@@ -32,6 +32,8 @@
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "lwip/sockets.h"
 #include "kept_room.h"
 #include "midi.h"
@@ -138,18 +140,21 @@ int timed_recv(httpd_handle_t, int fd, char *buf, size_t len, int flags)
     return errno == EAGAIN || errno == EINTR ? HTTPD_SOCK_ERR_TIMEOUT : HTTPD_SOCK_ERR_FAIL;
 }
 
-// Every send of the server, answers and live frames, goes through here. Only the server task
-// sends, so one clock is enough: see AnswerTime in timing.h
-AnswerTime g_answer_time;
+// Every send of the server, answers and live frames, goes through here, with the clock of the
+// task that sends: the server task, or on the main board an errand. See AnswerTime in timing.h
+AnswerClocks<4> g_answer_clocks;  // the server task, the two errands of the main board, one spare
+
+AnswerTime *answer_time() { return g_answer_clocks.of(xTaskGetCurrentTaskHandle()); }
 
 int timed_send(httpd_handle_t, int fd, const char *buf, size_t len, int flags)
 {
     if (!buf) {
         return HTTPD_SOCK_ERR_INVALID;
     }
-    const int64_t wait = g_answer_time.wait(esp_timer_get_time());
+    AnswerTime *const time = answer_time();
+    const int64_t wait = time ? time->wait(esp_timer_get_time()) : AnswerTime::kSendWait;
     if (wait <= 0) {
-        ESP_LOGW(TAG, "an answer took too long to be read");
+        ESP_LOGW(TAG, "an answer was read too slowly");
         return HTTPD_SOCK_ERR_TIMEOUT;
     }
     timeval tv = {};
@@ -158,19 +163,13 @@ int timed_send(httpd_handle_t, int fd, const char *buf, size_t len, int flags)
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
     const int n = send(fd, buf, len, flags);
     if (n >= 0) {
+        if (time) {
+            time->sent(esp_timer_get_time(), n);
+        }
         return n;
     }
     return errno == EAGAIN || errno == EINTR ? HTTPD_SOCK_ERR_TIMEOUT : HTTPD_SOCK_ERR_FAIL;
 }
-
-// For the length of one answer or frame. What was before comes back afterwards
-struct AnswerLimit {
-    const AnswerTime before = g_answer_time;
-    explicit AnswerLimit(int64_t limit) { g_answer_time.begin(limit); }
-    ~AnswerLimit() { g_answer_time = before; }
-    AnswerLimit(const AnswerLimit &) = delete;
-    AnswerLimit &operator=(const AnswerLimit &) = delete;
-};
 
 // Answers ------------------------------------------------------------------
 
@@ -1314,6 +1313,21 @@ esp_err_t on_request(httpd_req_t *req)
 void *json_alloc(size_t size) { return heap_caps_malloc(size, MALLOC_CAP_SPIRAM); }
 
 }  // namespace
+
+AnswerLimit::AnswerLimit(int64_t ahead) : time_(answer_time())
+{
+    if (time_) {
+        before_ = *time_;
+        time_->begin(ahead);
+    }
+}
+
+AnswerLimit::~AnswerLimit()
+{
+    if (time_) {
+        *time_ = before_;
+    }
+}
 
 bool start()
 {

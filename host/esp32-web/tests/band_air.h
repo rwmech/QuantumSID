@@ -120,9 +120,11 @@ struct Unit : BandUnit::Host {
         r.value = i == 5 ? 0 : static_cast<uint16_t>(value[i]);
         snprintf(r.name, sizeof r.name, "Setting %d of it", i % 1000);
     }
+    bool too_many = false;  // values() was asked for more than a BandUnit has room for
     void values(uint16_t *out) override
     {
-        for (size_t i = 0; i < value.size(); i++) {
+        too_many = too_many || value.size() > BandUnit::kMostRows;
+        for (size_t i = 0; i < value.size() && i < BandUnit::kMostRows; i++) {
             out[i] = i == 5 ? BandUnit::kNoValue : static_cast<uint16_t>(value[i]);
         }
     }

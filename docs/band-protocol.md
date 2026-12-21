@@ -239,6 +239,8 @@ Several devices that play one unit are one player for it. The main board puts th
 
 A unit lists only those it has. Those of the SID unit are in host/esp32-web/main/offers.cpp, 254 of them: 1 to 6, 16 to 32 for the whole board, and from 4096 on the sound editor, 256 numbers for each of the three sounds.
 
+A unit offers 256 settings at most (`BandUnit::kMostRows` in host/esp32-web/main/band_unit.h), and a main board keeps 512 of one unit (`Conductor::kMostRows`). A unit with more than 256 gives 256 as the length of the list and only the first 256 in it, and sends no CHANGED at all, since it has room for no more values than that. SETTING still reaches all of its own. The SID has 2 to spare: a test fails once its list grows past 256 (`the_settings_of_the_sid_fit_into_a_unit` in host/esp32-web/tests/board_test.cpp), so a new setting of the SID needs that limit raised first, on the unit, which costs 5 bytes of RAM for each setting.
+
 ## Time
 
 - The clock is the hotspot's own (TSF): every station keeps a copy in step with the beacons, in microseconds. ESP-IDF reads it with esp_wifi_get_tsf_time(). How exact it is has to be measured on the boards.

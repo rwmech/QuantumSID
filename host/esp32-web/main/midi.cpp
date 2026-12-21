@@ -256,16 +256,20 @@ void panic_round(Side side)
     }
 }
 
-void pages_round()  // the web task
+// The web task. Returns the count it has seen, for stopped_meanwhile()
+uint32_t pages_round()
 {
     const uint32_t panics = g_panics;
     if (g_pages_seen.exchange(panics) != panics) {
         memset(g_page_held, 0, sizeof g_page_held);
     }
+    return panics;
 }
 
 // A key that began while Stop all sound came from another task may have reached the module after
-// its PANIC. Then it ends here, before the round would forget it. `panics` is from before it began
+// its PANIC. Then it ends here, before the round would forget it. `panics` is the count that the
+// round of its task saw, g_seen[side] or what pages_round() gave, and never g_panics read later:
+// a PANIC between the round and that read would be missed, and the key ring until the next one
 bool stopped_meanwhile(uint32_t panics, uint8_t channel, uint8_t note)
 {
     if (g_panics == panics) {
@@ -637,7 +641,7 @@ void from_keyboard(int who, uint8_t status, uint8_t d1, uint8_t d2, int64_t t0)
         if (note < 0 || note > 127) {
             return;
         }
-        const uint32_t panics = g_panics;
+        const uint32_t panics = g_seen[side];  // what the round saw, see stopped_meanwhile()
         uint8_t &held = g_held[side][channel][d1];
         if (held != note && held != kNone) {
             end(channel, held, 0, t0, Hurry::Key);
@@ -677,8 +681,7 @@ void from_keyboard(int who, uint8_t status, uint8_t d1, uint8_t d2, int64_t t0)
 
 void from_page(int page, uint8_t status, uint8_t note, uint8_t velocity, int64_t t0)
 {
-    pages_round();
-    const uint32_t panics = g_panics;
+    const uint32_t panics = pages_round();
     const uint8_t kind = status & 0xf0;
     const uint8_t channel = status & 0x0f;
     uint8_t &bits = g_page_held[page][channel][note / 8];
