@@ -46,7 +46,13 @@ enum class Target : uint8_t {
     Tap,
     Run,  // or stop, if it runs
     Stop,
-    Count
+    // Of one unit, or of the one that has the keyboard if none is named
+    LoopRecord,  // or end it, if it records
+    LoopStop,    // or play, if it does not
+    LoopMute,
+    LoopTake,
+    LoopUndo,
+    Count  // what is stored depends on these numbers, so new ones come right before this one
 };
 
 // Stored in NVS as it is
@@ -85,7 +91,8 @@ int from_before(const KnobBefore *in, int count, const uint8_t (*id)[6], int pla
 
 const char *name_of(Target t);
 bool from_name(const char *name, Target &t);
-bool has_unit(Target t);
+bool has_unit(Target t);    // it needs one
+bool takes_unit(Target t);  // or can have one
 bool is_press(Target t);  // a press does it once. A Setting can also be one, the unit knows
 
 // Makes a knob fit to use, whatever it came from. False if there is nothing to save.

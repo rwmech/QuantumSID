@@ -45,9 +45,15 @@ if(QSID_MAIN_BOARD)
         "${main_board}/conductor.cpp"
         "${main_board}/errand.cpp"
         "${main_board}/knobs.cpp"
+        "${main_board}/loop_task.cpp"
+        "${main_board}/looping.cpp"
+        "${main_board}/loops/loop_json.cpp"
         "${main_board}/main.cpp"
         "${main_board}/stage.cpp"
         "${main_board}/generated/web_files.cpp"
+        "storage.cpp"
+        "${common}/band_looper.cpp"
+        "${common}/band_pattern.cpp"
     )
 else()
     set(main_board)

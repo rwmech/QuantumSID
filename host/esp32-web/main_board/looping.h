@@ -1,0 +1,187 @@
+/*
+ * looping.h
+ * Description: joins the loops to the band: hands them what is played on the keyboard, sends what
+ *              they play to the instruments, and keeps the loops of every instrument
+ * Status: complete for loops, one for each instrument. Scenes and songs are not in here
+ * Required: conductor.h, inbox.h, common/band_looper.h, loops/loop_json.h. No ESP-IDF, so that the
+ *           PC can test it
+ *
+ * Two locks. The one of the loops can be held for milliseconds, while a full loop is edited in
+ * slow memory. The one of the Conductor never is, because a live key waits for it. So whoever
+ * has that of the Conductor never asks for the other one, and here it is only taken for moments.
+ *
+ * The track of an instrument is its place in the band, counted from 0. The loops belong to the
+ * instrument and not to the place: one that is taken out of the band gets them back when it is
+ * added again, wherever that is. One that is only out of reach keeps its loops running.
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "band_looper.h"
+#include "cJSON.h"
+#include "conductor.h"
+#include "inbox.h"
+#include "loops/loop_json.h"
+
+class Looping : private band::Looper::Host {
+public:
+    static constexpr int kPlaces = Conductor::kPlaces;
+    static_assert(kPlaces <= band::kTracks, "a place of the band is a track of the looper");
+    static constexpr int64_t kQuietUs = 2000000;   // a loop is stored once nobody changed it for this long
+    static constexpr int64_t kLatestUs = 10000000;  // and after this long in any case
+    static constexpr int64_t kAgainUs = 10000000;   // a store that failed is tried again
+    static constexpr int64_t kNotesUs = 250000;     // so often the page is told of new notes
+
+    class Gate {
+    public:
+        virtual ~Gate() = default;
+        virtual void take() = 0;
+        virtual void give(bool sent) = 0;  // sent: there may be something for the radio
+    };
+
+    // Where loops are kept. Only called by keep(), without any lock
+    class Files {
+    public:
+        enum class Is : uint8_t { There, None, NotYet, Broken };
+        virtual ~Files() = default;
+        // id: of an instrument, or all 0 for the options of the page
+        virtual Is read(const uint8_t id[6], uint8_t *to, size_t room, size_t &size) = 0;
+        virtual bool write(const uint8_t id[6], const uint8_t *data, size_t size) = 0;
+    };
+
+    // A file: "QLP1", id (6), channel, voices, microseconds early (4), how many patterns, 3 zeros.
+    // For each pattern: slot, bars, events (2) and 8 for each event. CRC-32 of it all at the end
+    static constexpr size_t kFileHead = 20, kPatternHead = 4, kFileEnd = 4;
+    static constexpr size_t kMostFile =
+        kFileHead + band::kSlots * (kPatternHead + band::kMaxEvents * band::kEventSize) + kFileEnd;
+
+    // All of it is large, so whoever owns this finds the room
+    struct Room {
+        band::LoopStore store;
+        band::Pattern pattern;
+        uint8_t file[kMostFile];
+    };
+
+    Looping(Room &room, Conductor &band, Inbox &inbox, Gate &loops, Gate &conductor)
+        : room_(room), band_(band), inbox_(inbox), loops_(loops), conductor_(conductor), looper_(room.store)
+    {
+    }
+
+    // All that is due. To be called at the time that comes back, and whenever something was played
+    // or the clock was changed
+    int64_t run(int64_t now);
+
+    // From the page. Null, or what is wrong in words. changed: the number the loop has now, see
+    // loop_json.h. What comes in next is for that one
+    const char *change(const cJSON *body, int64_t now, uint32_t &changed);
+    const char *edit(const uint8_t *data, size_t size, int64_t now, uint32_t &changed);
+    void look(loop_json::View &v, int64_t now);
+    size_t pattern(int track, int slot, uint8_t *out, size_t room);
+    // The page has something new to show. To be asked many times a second. Notes that were added
+    // can wait a moment, because the page gets the whole loop then, over the radio that has the keys
+    bool news(int64_t now);
+
+    // From a task that has time. at_once: before a restart
+    void keep(Files &files, int64_t now, bool at_once = false);
+
+    int latest_us() const { return latest_; }  // the longest time that run() came after it was due
+
+private:
+    static constexpr int kOut = 64;  // messages that go together
+    static constexpr int64_t kBeatUs = 1000000;  // so often the clock is set by that of the band
+
+    // What is stored is compared with this
+    struct Mark {
+        uint32_t changes = 0;
+        band::Looper::Settings sound;
+        bool operator==(const Mark &o) const
+        {
+            return changes == o.changes && sound.channel == o.sound.channel && sound.voices == o.sound.voices &&
+                   sound.early == o.sound.early;
+        }
+    };
+    struct Owner {  // of a track
+        enum class Is : uint8_t {
+            Nobody,
+            Loading,  // what is kept of it is still to be read
+            Ready,
+            Leaving,  // it is in the band no more. Its loops are to be stored and to go
+        } is = Is::Nobody;
+        uint8_t id[6] = {};
+        bool whole = false;         // all its loops are here, so they may be stored
+        bool channel_open = false;  // the next key that is recorded says which channel it plays on
+        Mark stored, seen;
+        int64_t changed_at = 0, since = 0;  // the last change, and the first one that is not stored
+        int64_t again_at = 0;
+    };
+    struct Options {
+        uint8_t count_in, new_bars;
+        bool first_key, stay;
+        int8_t click;
+        bool operator==(const Options &o) const
+        {
+            return count_in == o.count_in && new_bars == o.new_bars && first_key == o.first_key && stay == o.stay && click == o.click;
+        }
+    };
+    struct Out {
+        uint8_t track;
+        uint8_t msg[3];
+    };
+    class Held {
+    public:
+        explicit Held(Gate &g) : gate_(g) { g.take(); }
+        ~Held() { gate_.give(sent); }
+        bool sent = false;
+
+    private:
+        Gate &gate_;
+    };
+
+    // band::Looper::Host
+    void send(int track, const uint8_t msg[3], uint64_t clock) override;
+    void run_clock(uint64_t beat_0) override;
+
+    void catch_up(int64_t now);  // what came in, before anything else
+    void follow(int track, bool there, const uint8_t id[6]);
+    void hear(const Inbox::Item &i);
+    void order(const Inbox::Item &i);
+    void deliver();
+    void choose(int track);  // whoever records a loop or takes it over plays that instrument
+    const char *ready(int track, const uint8_t id[6]) const;
+    Mark mark(int track) const { return {looper_.changes(track), looper_.settings(track)}; }
+    Options options() const;
+    void set_options(const Options &o);
+
+    bool store(int track, Files &files);
+    void load(int track, Files &files);
+    bool load_options(Files &files);
+    static bool is_ours(const uint8_t *file, size_t size, const char *magic, size_t least);
+
+    Room &room_;
+    Conductor &band_;
+    Inbox &inbox_;
+    Gate &loops_;
+    Gate &conductor_;
+    band::Looper looper_;
+    Owner owner_[kPlaces];
+    Inbox::Item item_[Inbox::kRoom];
+    Out out_[kOut];
+    int outs_ = 0;
+    int64_t now_ = 0;  // of the call that is being worked on
+    uint32_t clock_changes_ = 0;
+    bool clock_known_ = false;
+    int64_t beat_at_ = 0;
+    int64_t due_ = 0;
+    int latest_ = 0;
+    uint32_t shown_ = 0, shown_notes_ = 0;
+    int64_t notes_at_ = 0;
+    bool kept_ = true;
+    Options stored_options_ = {};
+    bool knows_options_ = false;
+    int64_t options_again_ = 0;
+};

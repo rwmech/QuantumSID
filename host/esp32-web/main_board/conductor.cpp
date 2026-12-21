@@ -1,7 +1,7 @@
 /*
  * conductor.cpp
  * Description: the main board's side of the band, see conductor.h
- * Status: complete for live playing, without loops. Tested on a PC by main_board/tests
+ * Status: complete. Tested on a PC by main_board/tests
  * Required: conductor.h. No ESP-IDF
  *
  * Copyright (C) 2026 Robert Mech
@@ -222,7 +222,7 @@ void Conductor::landed(Unit &u, uint8_t type, bool arrived, int64_t now)
         } else {
             u.failed_at = u.keys_at;
             if (u.given) {  // KeySender sends no start of a note again
-                hands_.give(u.keys, now, u.given_before);
+                give_back(u, now, u.given_before);
             }
         }
         break;
@@ -237,8 +237,8 @@ void Conductor::landed(Unit &u, uint8_t type, bool arrived, int64_t now)
         if (arrived && u.fresh) {
             u.fresh = false;
             u.sure_at = now;
-            if (place_of(u) == chosen_) {
-                hands_.give(u.keys, now, now);
+            if (place_of(u) == chosen_ || u.loop.any()) {
+                give_back(u, now, now);
                 u.given = true;
                 u.given_before = now;
             }
@@ -837,11 +837,21 @@ void Conductor::leaves(Unit &u)
 void Conductor::missed_some(Unit &u, int64_t now)
 {
     const int64_t since = u.failures ? std::min(u.sure_at, u.failing_since) : u.sure_at;
-    if (place_of(u) == chosen_ && now - since >= ms(band::kKeysGoneMs)) {
+    if ((place_of(u) == chosen_ || u.loop.any()) && now - since >= ms(band::kKeysGoneMs)) {
         // KeySender still sends a start that is exactly kLateUs old
         u.given_before = std::max(u.keys_at - kLateUs - 1, u.failed_at);
-        hands_.give(u.keys, now, u.given_before);
+        give_back(u, now, u.given_before);
         u.given = true;
+    }
+}
+
+void Conductor::give_back(Unit &u, int64_t now, int64_t before)
+{
+    const bool chosen = place_of(u) == chosen_;
+    int room = Hands::kMost;
+    u.loop.give(u.keys, now, before, room, chosen ? &hands_ : nullptr);
+    if (chosen) {
+        hands_.give(u.keys, now, before, room);
     }
 }
 
@@ -1136,7 +1146,7 @@ void Conductor::keyboard(const band::Keyboard &k, int64_t now)
     }
 }
 
-void Conductor::key(const uint8_t *msg, size_t len, int64_t now)
+void Conductor::key(const uint8_t *msg, size_t len, int64_t now, int64_t at_us)
 {
     now_ = now;
     const uint8_t status = len ? msg[0] : 0;
@@ -1158,7 +1168,7 @@ void Conductor::key(const uint8_t *msg, size_t len, int64_t now)
     } else if (used) {
         return;
     }
-    const uint8_t whole[3] = {status, d1, d2};
+    uint8_t whole[3] = {status, d1, d2};
     hands_.take(whole, now);
     Unit *const u = at(chosen_);
     if (u && kind == 0x90 && d2) {
@@ -1167,6 +1177,9 @@ void Conductor::key(const uint8_t *msg, size_t len, int64_t now)
     if (!u) {
         hands_.empty();
         return;
+    }
+    if (ear_) {
+        ear_->key(chosen_, whole, at_us);
     }
     if (!u->here) {
         return;  // one that is away for a moment gets what is still held when it comes back
@@ -1177,23 +1190,94 @@ void Conductor::key(const uint8_t *msg, size_t len, int64_t now)
     if (u->fresh) {
         return;  // it gets what is held then
     }
+    if (!u->loop.share(whole)) {
+        return;  // a loop holds it too, and ends it
+    }
     if (!u->keys.holding()) {
         u->sure_at = now;  // until here there was nothing it could have lost
     }
-    u->keys.add(msg, len, now);
+    u->keys.add(whole, sizeof whole, now);
     pump(*u, now);
+}
+
+void Conductor::lift(int64_t now)
+{
+    Unit *const u = at(chosen_);
+    const bool plays_on = u && u->loop.any();  // a loop does, and that must not end
+    const auto up = [&](int status, int d1, int d2) {
+        uint8_t msg[3] = {static_cast<uint8_t>(status), static_cast<uint8_t>(d1), static_cast<uint8_t>(d2)};
+        if (u && ear_) {
+            ear_->key(chosen_, msg, now);
+        }
+        if (plays_on && u->here && !u->fresh && u->loop.share(msg)) {
+            u->keys.add(msg, sizeof msg, now);
+        }
+    };
+    for (int i = 0; i < 16 * 128; i++) {
+        if (owned_[i >> 7][(i & 127) >> 3] >> (i & 7) & 1) {
+            up(0x80 | i >> 7, i & 127, 0);
+        }
+    }
+    hands_.rest(up);
+    if (u && u->here && !plays_on) {
+        u->keys.let_go();
+    }
 }
 
 void Conductor::let_go(int64_t now)
 {
     now_ = now;
+    lift(now);
     give_keyboard(chosen_);
     knobs_.released(*this);
     Unit *const u = at(chosen_);
     if (u && u->here) {
-        u->keys.let_go();
         pump(*u, now);
     }
+}
+
+void Conductor::loop(int place, const uint8_t id[6], const uint8_t msg[3], int64_t now)
+{
+    if (!is(place, id)) {
+        return;
+    }
+    Unit &u = unit_[place - 1];
+    u.loop.take(msg, now);
+    if (!u.here || u.fresh) {
+        return;  // it gets what is held when it is back
+    }
+    uint8_t out[3] = {msg[0], msg[1], msg[2]};
+    if (place == chosen_ && !hands_.share(out)) {
+        return;
+    }
+    if ((msg[0] & 0xf0) == 0x90 && msg[2]) {
+        lights_ |= 1 << (place - 1);
+    }
+    if (!u.keys.holding()) {
+        u.sure_at = now;
+    }
+    u.keys.add(out, sizeof out, now);
+    u.looped = true;
+}
+
+void Conductor::send_loops(int64_t now)
+{
+    now_ = now;
+    for (Unit &u : unit_) {
+        if (u.looped) {
+            u.looped = false;
+            pump(u, now);
+        }
+    }
+}
+
+bool Conductor::who(int place, uint8_t id[6]) const
+{
+    if (!in_band(place)) {
+        return false;
+    }
+    memcpy(id, unit_[place - 1].id, 6);
+    return true;
 }
 
 bool Conductor::is(int place, const uint8_t id[6]) const
@@ -1205,7 +1289,8 @@ bool Conductor::playing(int64_t now) const
 {
     return std::any_of(std::begin(unit_), std::end(unit_), [&](const Unit &u) {
         return u.used && u.here && ((u.knows_tune && u.tune.phase == band::TUNE_PLAYING) ||
-            std::any_of(u.played_at, u.played_at + kPlayers, [&](int64_t at) { return at && now - at < kPlayingUs; }));
+            std::any_of(u.played_at, u.played_at + kPlayers, [&](int64_t at) { return at && now - at < kPlayingUs; }) ||
+            u.loop.holding());
     }) || (chosen_here() && keys_held());
 }
 
@@ -1214,7 +1299,7 @@ bool Conductor::anybody_here() const
     return std::any_of(std::begin(unit_), std::end(unit_), [](const Unit &u) { return u.used && (u.here || u.come_until); });
 }
 
-bool Conductor::keys_held() const { return chosen_ && unit_[chosen_ - 1].keys.holding(); }
+bool Conductor::keys_held() const { return chosen_ && hands_.holding(); }
 
 void Conductor::give_keyboard(int place)
 {
@@ -1222,7 +1307,7 @@ void Conductor::give_keyboard(int place)
     hands_.empty();
     memset(owned_, 0, sizeof owned_);
     for (Unit &u : unit_) {
-        u.given = false;
+        u.given = u.given && u.loop.any();
     }
     if (Unit *const u = at(place)) {
         u->pause_until = 0;
@@ -1242,12 +1327,12 @@ Conductor::Result Conductor::choose(int place, int64_t now)
         return Result::Ok;
     }
     Unit *const before = at(chosen_);
+    lift(now);
     give_keyboard(place);
     changes_++;
     news_++;
     if (before && before->here) {
         before->tell_keyboard = false;
-        before->keys.let_go();
         pump(*before, now);
     }
     next->tell_keyboard = true;
@@ -1375,6 +1460,9 @@ Conductor::Result Conductor::remove(int place, int64_t now)
         r->tell_until = now + kTellUs;
         tell_removed(*r, now);
     }
+    if (chosen_ == place) {
+        lift(now);  // what the fingers hold ends for the loops too, they would wait for it
+    }
     leaves(*u);
     *u = Unit();
     u->numbers = band::Numbers(random());
@@ -1496,6 +1584,17 @@ void Conductor::press(const knobs::Knob &k)
         }
         break;
     case Target::Stop: clock_.stop(); break;
+    case Target::LoopRecord:
+    case Target::LoopStop:
+    case Target::LoopMute:
+    case Target::LoopTake:
+    case Target::LoopUndo: {
+        const int meant = memcmp(k.unit, kNobody, sizeof kNobody) == 0 ? chosen_ : place;
+        if (ear_ && in_band(meant)) {
+            ear_->order(k.target, meant);
+        }
+        break;
+    }
     default: break;
     }
 }
@@ -1510,8 +1609,15 @@ void Conductor::set_tempo(int tempo)
 void Conductor::panic(int64_t now)
 {
     now_ = now;
+    lift(now);
     give_keyboard(chosen_);
+    if (ear_) {
+        ear_->panic();
+    }
     for (Unit &u : unit_) {
+        // The panic stops the loops too, but only once their task has got it. Until then nothing
+        // that they held may be given back after the CC 120 below
+        u.loop.empty();
         if (!u.used || !u.here) {
             continue;
         }
