@@ -1,7 +1,7 @@
 /*
  * timing_test.cpp
- * Description: PC tests for timing.h: the queue in front of the wire, slow requests, and when the
- *              home network is tried again
+ * Description: PC tests for timing.h: the queue in front of the wire, slow requests, answers in
+ *              pieces, and when the home network is tried again
  * Status: complete
  * Required: tests/test.h and tests/main.cpp from the top of the repo
  *
@@ -9,6 +9,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "timing.h"
+
+#include <string>
 
 #include "test.h"
 
@@ -195,4 +197,39 @@ TEST(home_waits_for_an_upload_an_update_and_a_scan)
         CHECK(s.go(t, devices, kNoPage, false));  // and goes on right after
         CHECK(!s.go(t, devices, kNoPage, false));
     }
+}
+
+TEST(an_answer_goes_in_pieces_and_not_for_ever)
+{
+    static char page[10000];
+    for (size_t i = 0; i < sizeof page; i++) {
+        page[i] = static_cast<char>(i * 7);
+    }
+    int64_t now = 1000;
+    std::string got;
+    int sends = 0;
+    const auto clock = [&] { return now; };
+    const auto reader = [&](int64_t each) {
+        return [&, each](const char *p, size_t n) {
+            sends++;
+            CHECK(n <= kAnswerPiece);
+            got.append(p, n);
+            now += each;  // how long the client takes for it
+            return true;
+        };
+    };
+    CHECK(send_in_pieces(page, sizeof page, reader(1000), clock));
+    CHECK(got == std::string(page, sizeof page) && sends == 3);
+    // A client that takes 2.9 s for each piece: given up after 20 s, not after the whole page
+    static char big[200000];
+    got.clear();
+    sends = 0;
+    CHECK(!send_in_pieces(big, sizeof big, reader(2900000), clock));
+    CHECK_EQ(sends, 7);  // those begun within the 20 s
+    // A piece that fails ends it
+    sends = 0;
+    CHECK(!send_in_pieces(page, sizeof page, [&](const char *, size_t) { return ++sends < 2; }, clock));
+    CHECK_EQ(sends, 2);
+    // Nothing to send is sent
+    CHECK(send_in_pieces(page, 0, [](const char *, size_t) { return false; }, clock));
 }

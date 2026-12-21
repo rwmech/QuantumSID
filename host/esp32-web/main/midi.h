@@ -55,6 +55,8 @@ void release(int who);
 // holds, but the volume stays, and learning goes on.
 void stalled();
 void band_quiet();  // the same for what came by radio
+// The task of the USB keyboard, on each of its rounds: what shared() left to it
+void keyboard_round();
 bool learning();    // the page waits for a knob to map
 
 // How many notes anybody has started, and when each kind of player last did, 0 for never

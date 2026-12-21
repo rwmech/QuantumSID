@@ -1066,6 +1066,16 @@ TEST(band_unit_lets_go_when_its_port_overflows)
     s->unit.play(0x80, 60, 0);
     s->run(2000);
     CHECK_EQ(s->main.port.held(), 0);
+    // The note went out before, and only its end finds no room
+    s->unit.play(0x90, 64, 100);
+    s->run(20);
+    CHECK(s->main.port.down[64]);
+    for (int i = 0; i < PortCopy::kRoom; i++) {
+        s->unit.play(0xb0, 1, static_cast<uint8_t>(i & 127));
+    }
+    s->unit.play(0x80, 64, 0);
+    s->run(2000);
+    CHECK_EQ(s->main.port.held(), 0);
     // And it goes on
     s->unit.play(0x90, 62, 100);
     s->run(20);

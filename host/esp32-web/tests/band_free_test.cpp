@@ -603,7 +603,7 @@ TEST(every_band_that_calls_gets_its_answer)
         uint8_t to[6];
         uint32_t number;
         int64_t at = 1000000;
-        while (!g.due(at, to, number)) {
+        while (!g.due(at, to, number) && at < 2000000) {  // a bug fails, it does not hang
             at += 1000;
         }
         CHECK(at <= 1101000 && number == 5 && id(to) == a.me);
@@ -1165,7 +1165,7 @@ TEST(a_scan_may_find_any_number_of_main_boards)
 {
     BandSearch look;
     int64_t now = 0;
-    while (!look.step(now += 200000, true, 0).scan) {
+    while (!look.step(now += 200000, true, 0).scan && now < 3600000000LL) {  // a bug fails, it does not hang
     }
     BandSearch::Found all[13];
     for (uint8_t i = 0; i < 13; i++) {
@@ -1189,7 +1189,7 @@ TEST(the_hotspot_is_not_left_on_a_channel_where_it_listened)
 {
     BandSearch look;
     int64_t now = 0;
-    while (!look.step(now += 200000, true, 0).scan) {
+    while (!look.step(now += 200000, true, 0).scan && now < 3600000000LL) {  // a bug fails, it does not hang
     }
     const BandSearch::Found one[] = {{11, -60}};
     look.found(one, 1, 6);
@@ -1205,7 +1205,7 @@ TEST(a_stopped_scan_is_stopped_once)
 {
     BandSearch look;
     int64_t now = 0;
-    while (!look.step(now += 200000, true, 0).scan) {
+    while (!look.step(now += 200000, true, 0).scan && now < 3600000000LL) {  // a bug fails, it does not hang
     }
     CHECK(look.step(now += 200000, false, 0).stop);
     CHECK(!look.step(now += 200000, false, 0).stop);

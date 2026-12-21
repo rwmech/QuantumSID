@@ -31,6 +31,16 @@ struct Info {
     uint32_t recoveries;  // times the stream was rebuilt after a failure
 };
 
+// An instrument whose keyboard here can also play the band, when the main board asks for it with
+// PORT (sid_unit.cpp does it). Each may be empty, and without this call every message is played
+// here. All three come from the USB task
+struct Port {
+    bool (*heard)(const uint8_t *msg, int len, int64_t at);  // false if it is not to be played here
+    void (*round)();  // on each round of the USB task
+    void (*lost)();   // the keyboard went, or what it sent was lost
+};
+void use_port(const Port &port);  // before start()
+
 void start();
 Info info();
 void wake();  // from any task: the USB task looks at once what has changed, see sid_unit::port_round()

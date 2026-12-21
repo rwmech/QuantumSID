@@ -81,6 +81,8 @@ std::atomic<uint32_t> g_room[mapping::kParts];  // of Room, a byte for each
 std::atomic<uint16_t> g_pedal[kSides];  // channels on which it is down
 uint8_t g_latest[kSides][16];           // the newest note
 std::atomic<bool> g_shared{false};
+// The keys that the keyboard here holds are its own task's, see shared() and keyboard_round()
+std::atomic<bool> g_own_keys_go{false};
 
 int g_only[kSides] = {};  // channel heard when the last message came, only its own task uses it
 std::atomic<int64_t> g_last_at{0};
@@ -210,11 +212,11 @@ void key_ends(Side side, uint8_t channel, uint8_t note, uint8_t velocity, int64_
     end(channel, note, velocity, t0, Hurry::Key);
 }
 
-void forget_channel(uint8_t channel)
+// Nothing sounds on the channel any more, after sound off or notes off. From any task, so only
+// what all tasks share is changed: the keys held stay held, and their ends go to notes that are
+// silent already.
+void silence(uint8_t channel)
 {
-    for (auto &side : g_held) {
-        memset(side[channel], kNone, sizeof side[channel]);
-    }
     for (auto &side : g_rings) {
         for (auto &notes : side[channel]) {
             notes = 0;
@@ -223,12 +225,17 @@ void forget_channel(uint8_t channel)
     for (auto &pressed : g_pressed[channel]) {
         pressed = 0;
     }
-    for (auto &page : g_page_held) {
-        memset(page[channel], 0, sizeof page[channel]);
-    }
     for (auto &n : g_sounding[channel]) {
         n = 0;
     }
+}
+
+// Sound off or notes off from a keyboard. It forgets the keys it holds there, in its own task.
+// What the other keyboard and the pages hold is theirs.
+void forget_channel(Side side, uint8_t channel)
+{
+    memset(g_held[side][channel], kNone, sizeof g_held[side][channel]);
+    silence(channel);
 }
 
 // Controls ------------------------------------------------------------------------
@@ -453,19 +460,30 @@ void maps_changed()
     list_changed();
 }
 
-// Ends every note `who` holds, and for the keyboard whatever it has raised
-void let_go(int who, bool unplugged = false)
+// The keys a keyboard holds. Only from the task that plays it
+void end_keys(Side side)
+{
+    for (uint8_t channel = 0; channel < 16; channel++) {
+        for (uint8_t &held : g_held[side][channel]) {
+            if (held != kNone) {
+                end(channel, held, 0, 0, Hurry::CanWait);  // not a key, so no latency figure
+                held = kNone;
+            }
+        }
+    }
+}
+
+// Ends every note `who` holds, and for the keyboard whatever it has raised. keys false leaves
+// the held keys of a keyboard to the task that plays it
+void let_go(int who, bool unplugged = false, bool keys = true)
 {
     const int64_t t0 = 0;  // not a key, so it does not count for the latency figure
-    for (uint8_t channel = 0; channel < 16; channel++) {
+    if (has_keyboard(who) && keys) {
+        end_keys(side_of(who));
+    }
+    for (uint8_t channel = 0; channel < 16 && !has_keyboard(who) && who <= kMaxPages; channel++) {
         for (int n = 0; n < 128; n++) {
-            if (has_keyboard(who)) {
-                uint8_t &held = g_held[side_of(who)][channel][n];
-                if (held != kNone) {
-                    end(channel, held, 0, t0, Hurry::CanWait);
-                    held = kNone;
-                }
-            } else if (who <= kMaxPages && (g_page_held[who - 1][channel][n / 8] >> n % 8 & 1)) {
+            if (g_page_held[who - 1][channel][n / 8] >> n % 8 & 1) {
                 g_page_held[who - 1][channel][n / 8] &= ~(1 << n % 8);
                 end(channel, n, 0, t0, Hurry::CanWait);
             }
@@ -604,7 +622,7 @@ void from_keyboard(int who, uint8_t status, uint8_t d1, uint8_t d2, int64_t t0)
         }
         end_rings(side, 1 << channel);
     } else if (kind == 0xb0 && (d1 == 120 || d1 == 123)) {  // sound off, notes off
-        forget_channel(channel);
+        forget_channel(side, channel);
         modlink::midi(status, d1, d2, t0);
     } else if (kind == 0xc0) {
         // The list of sounds lives on this board, so the module never sees this one
@@ -762,6 +780,9 @@ void input(int who, const uint8_t *msg, int len, int64_t t0)
         g_notes++;
         g_played_at[kind] = t0;
     }
+    if (who == kKeyboard) {
+        keyboard_round();  // its task
+    }
     if (has_keyboard(who)) {
         from_keyboard(who, status, d1, d2, t0);
         g_last_at = t0;
@@ -789,9 +810,12 @@ void shared(bool two)
     if (two == g_shared) {
         return;
     }
-    // Whoever worked out the pedals forgets them. The volume is the one of this keyboard again
+    // Whoever worked out the pedals forgets them. The volume is the one of this keyboard again.
+    // This is the task of the radio: the keys of the keyboard here go in its own task, which
+    // keyboard_round() does there
     let_go(kBand, !two);
-    let_go(kKeyboard);
+    let_go(kKeyboard, false, false);
+    g_own_keys_go = true;
     Guard g(g_lock);
     for (auto &row : g_mover) {
         std::fill_n(row, 16, kOwn);
@@ -800,6 +824,13 @@ void shared(bool two)
 }
 
 void stalled() { let_go(kKeyboard); }
+
+void keyboard_round()
+{
+    if (g_own_keys_go.exchange(false)) {
+        end_keys(kOwn);
+    }
+}
 void band_quiet() { let_go(kBand); }
 
 bool learning()
@@ -833,8 +864,12 @@ void play_late(uint8_t channel, uint8_t note, uint8_t velocity)
 void panic()
 {
     sound::stop_demo();
+    // Every key held is forgotten here, also those of other tasks. That is a race: each task
+    // should let go of its own keys, as shared() has it done. Not done yet
+    memset(g_held, kNone, sizeof g_held);
+    memset(g_page_held, 0, sizeof g_page_held);
     for (uint8_t channel = 0; channel < 16; channel++) {
-        forget_channel(channel);
+        silence(channel);
     }
     // It puts the module's volume to full, so the right one follows at once
     Guard g(g_lock);
