@@ -66,6 +66,9 @@ BUGS = [
     ("songs_are_renamed_copied_and_deleted", "            keep--;  // not in the middle of a character\n", "", "song_list.cpp"),
     ("songs_are_renamed_copied_and_deleted", "    store_->drop(file);  // if it stays", "    // if it stays", "song_list.cpp"),
     ("a_recovery_copy", "    put_name(copy_name_, name);\n    return true;\n}", "    return true;\n}", "song_list.cpp"),
+    ("a_bad_entry_does_not_hide_a_good_one", "return o.used && o.place == e.place;", "return o.place == e.place;", "song_list.cpp"),
+    ("a_broken_list_of_songs", "        if (++tries_ < kTries) {", "        if (true) {", "song_list.cpp"),
+    ("a_broken_list_of_songs", "    if (unread_ || lost_) {\n        j.str(", "    if (lost_) {\n        j.str(", "song_list.cpp"),
     ("a_broken_list_of_songs", "        lost_ = true;\n        return true;\n    }\n    const int count", "        return true;\n    }\n    const int count", "song_list.cpp"),
 ]
 

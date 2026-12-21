@@ -549,3 +549,118 @@ TEST(all_notes_off_after_a_change_ends_where_the_key_began)
         CHECK_EQ(second.sounds(), 0);
     }
 }
+
+// What was worked out from a view outside the lock goes only to the device the view had
+TEST(a_device_is_known_by_what_it_is)
+{
+    fake::Band b(1);
+    b.gather();
+    plug(b, 1);
+    Conductor::View v;
+    b.main->view(v, b.now);
+    CHECK(b.main->still(1, v.device[1]) && b.main->still(0, v.device[0]) && b.main->still(2, v.device[2]));
+    const band::Keyboard other = {true, 0x1234, 0x0042, "Example Pads"};  // another product
+    b.main->device(1, other, b.now);
+    CHECK(!b.main->still(1, v.device[1]));
+    plug(b, 1);
+    CHECK(b.main->still(1, v.device[1]));
+    Conductor::View::Device gone = v.device[1];  // seen when the place was empty
+    gone.plugged = false;
+    CHECK(!b.main->still(1, gone));
+    band::Keyboard renamed = {true, 0x1234, static_cast<uint16_t>(0x9abc + 1), "Example Keys"};
+    b.main->device(1, renamed, b.now);
+    CHECK(!b.main->still(1, v.device[1]));
+    b.main->device(1, band::Keyboard{}, b.now);  // unplugged
+    CHECK(!b.main->still(1, v.device[1]));
+    CHECK(!b.main->still(-1, v.device[0]) && !b.main->still(Conductor::kDevices, v.device[0]));
+}
+
+// All notes off from a device that plays elsewhere now leaves a note that another device still
+// holds where the key began: no note off goes there for it
+TEST(all_notes_off_after_a_change_leaves_the_note_another_device_holds)
+{
+    for (const uint8_t cc : {120, 123}) {
+        fake::Band b(2);
+        b.gather();
+        fake::Unit &first = *b.units[0], &second = *b.units[1];
+        plug(b, 1);
+        CHECK(b.main->plays(0, one({to(first)}), b.now) == Conductor::Result::Ok);
+        CHECK(b.main->plays(1, one({to(first)}), b.now) == Conductor::Result::Ok);
+        b.play(0x90, 60, 100);
+        b.play_on(1, 0x90, 60, 90);
+        b.pass(50);
+        CHECK(b.main->plays(0, one({to(second)}), b.now) == Conductor::Result::Ok);
+        b.play(0xb0, cc, 0);
+        b.pass(100);
+        CHECK(first.sounding[0][60]);
+        b.play_on(1, 0x80, 60, 0);
+        b.pass(100);
+        CHECK_EQ(first.sounds(), 0);
+    }
+}
+
+namespace {
+
+// The last value of a control that came to u: status without the channel, and d1 for a CC
+int last_of(const fake::Unit &u, uint8_t kind, uint8_t d1 = 0)
+{
+    int value = -1;
+    for (const fake::Bytes &m : u.heard) {
+        if ((m[0] & 0xf0) != kind || (kind == 0xb0 && m[1] != d1)) {
+            continue;
+        }
+        value = kind == 0xe0 ? (m[1] | m[2] << 7) : kind == 0xd0 ? m[1] : m[2];
+    }
+    return value;
+}
+
+}  // namespace
+
+// A setup changes what a device plays while its pedal, wheels and pressure are held: they are put
+// back where it no longer plays, also while a key of it still sounds there. Where another device
+// plays only the pedal and the wheel go back, and the pedal not while that one holds its own
+TEST(what_a_device_holds_goes_back_where_it_plays_no_more)
+{
+    {
+        fake::Band b(2);
+        b.gather();
+        fake::Unit &first = *b.units[0], &second = *b.units[1];
+        CHECK(b.main->plays(0, one({to(first)}), b.now) == Conductor::Result::Ok);
+        b.play(0xb0, 64, 127);
+        b.play(0xe0, 0, 100);
+        b.play(0xb0, 1, 80);
+        b.play(0xd0, 70, 0);
+        b.play(0x90, 60, 100);
+        b.pass(50);
+        CHECK(b.main->plays(0, one({to(second)}), b.now) == Conductor::Result::Ok);
+        b.pass(50);
+        CHECK(first.sounding[0][60]);  // the key goes on where it went
+        CHECK_EQ(last_of(first, 0xb0, 64), 0);
+        CHECK_EQ(last_of(first, 0xe0), 0x2000);
+        CHECK_EQ(last_of(first, 0xb0, 1), 0);
+        CHECK_EQ(last_of(first, 0xd0), 0);
+        b.play(0x80, 60, 0);
+        b.play(0xb0, 64, 0);
+        b.pass(200);
+        CHECK_EQ(first.sounds(), 0);
+        CHECK_EQ(last_of(second, 0xb0, 64), 0);
+    }
+    {
+        fake::Band b(2);
+        b.gather();
+        fake::Unit &first = *b.units[0], &second = *b.units[1];
+        plug(b, 1);
+        CHECK(b.main->plays(0, one({to(first)}), b.now) == Conductor::Result::Ok);
+        CHECK(b.main->plays(1, one({to(first)}), b.now) == Conductor::Result::Ok);
+        b.play_on(1, 0xb0, 64, 127);
+        b.play(0xb0, 64, 127);
+        b.play(0xe0, 0, 100);
+        b.play(0xb0, 1, 80);
+        b.pass(50);
+        CHECK(b.main->plays(0, one({to(second)}), b.now) == Conductor::Result::Ok);
+        b.pass(50);
+        CHECK_EQ(last_of(first, 0xb0, 64), 127);  // the pedal of the other stays down
+        CHECK_EQ(last_of(first, 0xe0), 100 << 7);  // with another player there the bend stays
+        CHECK_EQ(last_of(first, 0xb0, 1), 0);
+    }
+}

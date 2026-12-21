@@ -755,7 +755,8 @@ function showSetups() {
     text($('setups-text'), setups.active + ' has mistakes, so nothing of it plays. Load it again without them, or use another one.');
     lines.splice(0, lines.length, ...setups.mistakes.map((m) => el('li', { className: 'setup-line notbuilt' }, (m.line ? 'Line ' + m.line + ': ' : '') + m.what)));
   } else {
-    text($('setups-text'), setups.lines.length ? 'The lines below are kept in the file and do not play yet.' : 'Every line of it plays.');
+    text($('setups-text'), (setups.lines.length ? 'The lines below are kept in the file and do not play yet.' : 'Every line of it plays.')
+      + (setups.unstored ? ' The last change plays, but the board could not store it yet. It tries again, and a restart before that loses it.' : ''));
   }
   $('setups-lines').replaceChildren(...lines);
 }
@@ -772,7 +773,9 @@ async function loadSetupFile(file) {
     toast('A setup is 32 KB at most');
     return;
   }
-  const body = await file.text();
+  // Byte for byte, as docs/mapper.md says, only without a byte order mark at the start
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const body = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? bytes.subarray(3) : bytes;
   const name = setupName(file.name);
   if (setups.names.some((n) => n.toLowerCase() === name.toLowerCase())
     && !await ask('Replace ' + name + '?', { message: 'The setup of that name on the board is replaced by this file.', yes: 'Replace' })) return;

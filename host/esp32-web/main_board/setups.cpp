@@ -781,7 +781,7 @@ void Setups::start()
 
 void Setups::load()
 {
-    broken_ = false;
+    broken_ = unstored_ = false;  // a change of the one before that could not be stored is lost
     len_ = 0;
     memset(&room_.mistakes, 0, sizeof room_.mistakes);
     memset(&room_.doc, 0, sizeof room_.doc);
@@ -861,15 +861,31 @@ const char *Setups::change(const Conductor::View &v, int d, const devices::Setup
 bool Setups::commit()
 {
     if (!pending_) {
-        return true;
+        return !unstored_;
     }
     pending_ = false;
-    if (!files_.write(active_, room_.work, pending_len_)) {
-        return false;
+    if (pending_len_ == len_ && memcmp(room_.work, room_.text, len_) == 0) {
+        return store_again();  // the text says so already: nothing to write, unless it waits
     }
+    // The band plays it already, so the text in use is the new one, stored or not. Else the next
+    // apply() would put back what the old one says without a word
     memcpy(room_.text, room_.work, pending_len_ + 1);
     len_ = pending_len_;
     room_.doc = room_.check;
+    serial_++;
+    unstored_ = true;
+    return store_again();
+}
+
+bool Setups::store_again()
+{
+    if (!unstored_) {
+        return true;
+    }
+    if (!files_.write(active_, room_.text, len_)) {
+        return false;
+    }
+    unstored_ = false;
     serial_++;
     return true;
 }
@@ -880,6 +896,7 @@ const char *Setups::use(const char *name)
     if (!ok_ || i < 0) {
         return "There is no setup with that name";
     }
+    store_again();  // a change of the one in use that waits, before it is left
     if (!files_.keep_in_use(names_[i])) {
         return "The setup could not be stored";
     }
@@ -980,7 +997,7 @@ size_t Setups::get(const char *name, char *out, size_t room)
 
 void Setups::json(Json &j) const
 {
-    j.num("serial", serial_).flag("ok", ok_).str("active", in_use()).flag("broken", ok_ && broken_);
+    j.num("serial", serial_).flag("ok", ok_).str("active", in_use()).flag("broken", ok_ && broken_).flag("unstored", ok_ && unstored_);
     j.arr("names");
     for (int i = 0; ok_ && i < count_; i++) {
         j.str(names_[i]);

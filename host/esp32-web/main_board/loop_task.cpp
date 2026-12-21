@@ -201,7 +201,7 @@ const char *change(const cJSON *body, uint32_t &changed)
     return problem;
 }
 
-void keep_clock(const cJSON *body) { g_loops->keep_clock(body, now_us()); }
+void keep_clock(const cJSON *body, int tempo, int beats) { g_loops->keep_clock(body, now_us(), tempo, beats); }
 
 const char *edit(const uint8_t *data, size_t size, uint32_t &changed)
 {

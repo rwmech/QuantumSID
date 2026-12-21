@@ -103,10 +103,13 @@ bool List::load()
         e = Entry();
     }
     if (is == Store::Is::Broken) {
-        return false;  // not there yet
+        if (++tries_ < kTries) {
+            return false;  // not there yet
+        }
+        unread_ = true;  // it starts empty, and the files stay
     }
     loaded_ = true;
-    if (is == Store::Is::None) {
+    if (is != Store::Is::There) {
         return true;
     }
     if (size < 9 || memcmp(raw, "QSL1", 4) != 0 || qsid::crc32(raw, size - 4) != get32(raw + size - 4)) {
@@ -128,7 +131,7 @@ bool List::load()
         e.name[raw[at + 9]] = 0;
         at += 10 + raw[at + 9];
         if (bad_name(e.name) || find(e.name) >= 0 ||
-            std::any_of(entry_, entry_ + i, [&](const Entry &o) { return o.place == e.place; })) {
+            std::any_of(entry_, entry_ + i, [&](const Entry &o) { return o.used && o.place == e.place; })) {
             e = Entry();
             continue;  // one that is not right is left out, the others stay
         }
@@ -344,6 +347,10 @@ void List::list(Json &j)
     }
     j.end_arr();
     j.num("free", static_cast<long long>(store_->free_bytes()));
+    if (unread_ || lost_) {
+        j.str("error", unread_ ? "The list of songs on the board could not be read, so it starts empty. Their files stay until songs are saved in their places"
+                               : "The list of songs on the board was broken, so it starts empty. Their files stay until songs are saved in their places");
+    }
 }
 
 }  // namespace song_list

@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "qsid_crc.h"
 #include "song_list.h"
 #include "test.h"
 
@@ -203,6 +204,48 @@ TEST(a_broken_list_of_songs)
     List e(&not_yet);
     CHECK(!e.load() && !e.loaded());
     SAYS_IN(e.save("Jam", kSong, sizeof kSong, 1, true), "still being read");
+    CHECK(listed(e).find("error") == std::string::npos);
+    // One that never can be read is given up after a while, and the page hears why
+    int tries = 1;
+    do {
+        tries++;
+    } while (!e.load() && tries < 100);
+    CHECK_EQ(tries, List::kTries);
+    CHECK(e.loaded() && e.unread() && e.find("Jam") < 0);
+    CHECK(listed(e).find("could not be read") != std::string::npos);
+    CHECK(!e.save("Jam", kSong, sizeof kSong, 1, true));
+    CHECK(listed(e).find("Jam") != std::string::npos);
+}
+
+// An entry that is left out leaves nothing behind: a good one at place 0 after it stays, and its
+// file is not written over by the next save
+TEST(a_bad_entry_does_not_hide_a_good_one)
+{
+    Memory m;
+    std::vector<uint8_t> raw = {'Q', 'S', 'L', '1', 2};
+    const auto entry = [&](uint8_t place, const char *name) {
+        raw.push_back(place);
+        const uint8_t numbers[8] = {sizeof kSong, 0, 0, 0, 1, 0, 0, 0};  // size and date
+        raw.insert(raw.end(), numbers, numbers + 8);
+        raw.push_back(static_cast<uint8_t>(strlen(name)));
+        raw.insert(raw.end(), name, name + strlen(name));
+    };
+    entry(3, " Bad");  // no name begins with a space
+    entry(0, "Jam");
+    const uint32_t crc = qsid::crc32(raw.data(), raw.size());
+    for (int i = 0; i < 4; i++) {
+        raw.push_back(static_cast<uint8_t>(crc >> (8 * i)));
+    }
+    m.files[List::kList] = raw;
+    const std::vector<uint8_t> jam(kSong, kSong + sizeof kSong);
+    m.files["/fs/s/0.mid"] = jam;
+    List l(&m);
+    CHECK(l.load() && !l.lost() && l.find("Jam") >= 0 && l.find(" Bad") < 0);
+    const uint8_t other[] = {'M', 'T', 'h', 'd', 9, 9};
+    CHECK(!l.save("Other", other, sizeof other, 1, true));
+    CHECK(m.files["/fs/s/0.mid"] == jam);
+    List after(&m);
+    CHECK(after.load() && after.find("Jam") >= 0 && after.find("Other") >= 0);
 }
 
 TEST(a_recovery_copy)

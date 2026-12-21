@@ -13,6 +13,7 @@
 #include <map>
 #include <set>
 
+#include "band_json.h"
 #include "both.h"
 #include "looping.h"
 #include "qsid_crc.h"
@@ -2129,16 +2130,19 @@ TEST(a_song_waits_for_the_loops_being_read)
 
 // Undo takes back the tempo, the beats in a bar and the name of the song, as steps of the song.
 // A knob that turns the tempo is no step, and undo waits while the loops of an instrument are read
-void turn_clock(Stage &s, const std::string &text, int tempo, int beats)
+const char *turn_clock(Stage &s, const std::string &text)
 {
     cJSON *const body = cJSON_Parse(text.c_str());
     CHECK(body != nullptr);
-    s.loops->keep_clock(body, s.now);  // as stage.cpp does it, before the band changes the clock
+    const int tempo = s.main->clock().tempo(), beats = s.main->clock().beats();  // as stage.cpp does it
+    const char *const problem = band_json::change_clock(*s.main, body, s.now);
+    if (!problem) {
+        s.loops->keep_clock(body, s.now, tempo, beats);
+    }
     cJSON_Delete(body);
-    s.main->clock().set_tempo(tempo, s.now);
-    s.main->clock().set_beats(beats);
     s.woken = true;
     s.pass(10);
+    return problem;
 }
 
 TEST(undo_takes_back_the_tempo_and_the_name)
@@ -2151,9 +2155,14 @@ TEST(undo_takes_back_the_tempo_and_the_name)
     CHECK(tempo != 18000 && beats != 3);
     s.loops->look(s.seen, s.now);
     const std::string title = s.seen.song.title;
-    turn_clock(s, "{\"do\":\"tempo\",\"tempo\":18000}", 18000, beats);
-    turn_clock(s, "{\"do\":\"tempo\",\"tempo\":18000}", 18000, beats);  // the same again is no step
-    turn_clock(s, "{\"do\":\"beats\",\"beats\":3}", 18000, 3);
+    CHECK(!turn_clock(s, "{\"do\":\"tempo\",\"tempo\":18000}"));
+    CHECK(!turn_clock(s, "{\"do\":\"tempo\",\"tempo\":18000}"));  // the same again is no step
+    CHECK(turn_clock(s, "{\"do\":\"tempo\",\"tempo\":18000.5}"));  // nor one that is refused
+    CHECK(!turn_clock(s, "{\"do\":\"beats\",\"beats\":3}"));
+    s.main->clock().run(s.now);
+    SAYS(turn_clock(s, "{\"do\":\"beats\",\"beats\":5}"), "Stop the clock");
+    s.main->clock().stop();
+    CHECK(s.main->clock().tempo() == 18000 && s.main->clock().beats() == 3);
     s.main->clock().set_tempo(20000, s.now);  // a knob
     s.pass(10);
     CHECK(!song(s, ",\"title\":\"Other\""));
@@ -2193,7 +2202,7 @@ TEST(undo_waits_while_loops_are_read)
     if (!s.join()) {
         return;
     }
-    turn_clock(s, "{\"do\":\"tempo\",\"tempo\":18000}", 18000, s.main->clock().beats());
+    CHECK(!turn_clock(s, "{\"do\":\"tempo\",\"tempo\":18000}"));
     SAYS(s.ask("undo"), "still being read or stored");
     CHECK_EQ(s.main->clock().tempo(), 18000);
     s.disk.ready = true;
@@ -2286,6 +2295,63 @@ TEST(songs_are_saved_opened_and_new)
     CHECK(j.text().find(R"("songs":[{"name":"Blues 2",)") != std::string::npos && j.text().find("\"Jam\"") != std::string::npos);
 }
 
+// Not saved is all that the MIDI file of the song would hold and not only the steps of undo: the
+// notes of a round after its first, the sound of a track, a tempo turned by a knob. The loops an
+// instrument brings along after a restart are none of it
+TEST(every_change_the_file_holds_makes_the_song_unsaved)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    s.pass(100);
+    CHECK(!song_now(s).unsaved);  // a board that starts has nothing to save
+    recording(s, s.unit, 0);
+    s.until(1.1);
+    s.tap(62, 100);
+    s.pass(10);
+    CHECK(song_now(s).unsaved);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+    CHECK(!song_now(s).unsaved);
+    const uint32_t past = s.seen.past.changes;
+    s.until(1.6);
+    s.tap(64, 100);
+    s.pass(10);
+    CHECK_EQ(s.notes().size(), 2u);
+    CHECK(song_now(s).unsaved);
+    CHECK_EQ(s.seen.past.changes, past);  // the same round, no step of its own
+    CHECK(!s.ask("record", &s.unit, 0, ",\"on\":false"));
+    s.until(6);
+    CHECK(!shelf(s, R"({"do":"save"})"));
+    CHECK(!song_now(s).unsaved);
+    // The sound of a track
+    CHECK(!s.ask("sound", &s.unit, 0, ",\"voices\":2,\"early\":10"));
+    CHECK(song_now(s).unsaved);
+    CHECK(!shelf(s, R"({"do":"save"})"));
+    CHECK(!s.ask("sound", &s.unit, 0, ",\"voices\":2,\"early\":10"));  // the same again changes nothing
+    CHECK(!song_now(s).unsaved);
+    // A tempo turned by a knob is no step, but the file has it, and a recovery copy is made
+    const int undos = s.seen.past.undos;
+    s.main->clock().set_tempo(15000, s.now);
+    s.pass(100);
+    CHECK(song_now(s).unsaved);
+    CHECK_EQ(s.seen.past.undos, undos);
+    s.pass(31000);
+    CHECK(s.shelf.file.count(song_list::List::kCopy));
+    CHECK(!shelf(s, R"({"do":"save"})"));
+    CHECK(!song_now(s).unsaved);
+    std::string offer;
+    CHECK(s.shelf.file.count("/fs/s/0.mid"));
+    CHECK(!open_song(s, s.shelf.file["/fs/s/0.mid"], offer));
+    CHECK_EQ(number_in(offer, "tempo"), 15000);  // the tempo of the band, not the one of the song before
+    // After a restart the loops come back with the instrument, and the song counts as saved
+    s.restart();
+    s.pass(3000);
+    CHECK(s.here());
+    CHECK_EQ(s.notes().size(), 2u);
+    CHECK(!song_now(s).unsaved);
+}
+
 TEST(a_recovery_copy_of_a_song_that_was_not_saved)
 {
     Stage s(true);
@@ -2337,15 +2403,22 @@ TEST(a_recovery_copy_of_a_song_that_was_not_saved)
     CHECK(!s.edit(s.unit, 0, more, s.shown().changed));  // it is not written over until it is answered
     s.pass(31000);
     CHECK(s.shelf.file[song_list::List::kCopy] == old && song_now(s).copy);
+    // New, save and open leave it: after a restart the song counts as saved, so the page asks
+    // nothing before them, and only Open or Throw away of the copy answer it
     CHECK(!shelf(s, R"({"do":"new"})"));
     CHECK(!s.edit(s.unit, 0, one, s.shown().changed));
-    CHECK(!shelf(s, R"({"do":"saveAs","name":"Other"})"));  // drops the copy too
-    CHECK(!song_now(s).copy);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Other"})"));
+    CHECK(song_now(s).copy && s.shelf.file[song_list::List::kCopy] == old);
     CHECK(!s.edit(s.unit, 0, more, s.shown().changed));
+    CHECK(!shelf(s, R"({"do":"save"})"));
+    CHECK(song_now(s).copy && s.shelf.file[song_list::List::kCopy] == old);
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));
+    CHECK(song_now(s).copy && s.shelf.file[song_list::List::kCopy] == old);
+    CHECK(!s.edit(s.unit, 0, third, s.shown().changed));
     s.pass(31000);
-    CHECK(s.shelf.file.count(song_list::List::kCopy) && !song_now(s).copy);
+    CHECK(song_now(s).copy && s.shelf.file[song_list::List::kCopy] == old);  // not written over either
     CHECK(!shelf(s, R"({"do":"forget"})"));
-    CHECK(!s.shelf.file.count(song_list::List::kCopy));
+    CHECK(!s.shelf.file.count(song_list::List::kCopy) && !song_now(s).copy);
     s.pass(31000);
     CHECK(!s.shelf.file.count(song_list::List::kCopy));  // nothing changed since
     CHECK(!s.edit(s.unit, 0, third, s.shown().changed));

@@ -1284,6 +1284,16 @@ void Conductor::device(int d, const band::Keyboard &k, int64_t now)
     }
 }
 
+bool Conductor::still(int d, const View::Device &v) const
+{
+    if (d < 0 || d >= kDevices) {
+        return false;
+    }
+    const band::Keyboard &k = device_[d];
+    return k.plugged == v.plugged && k.vendor == v.vendor && k.product == v.product && memcmp(k.name, v.name, sizeof v.name) == 0 &&
+           home_of(d) == v.home;
+}
+
 Conductor::Result Conductor::plays(int d, const devices::Setup &s, int64_t now)
 {
     now_ = now;
@@ -1291,11 +1301,36 @@ Conductor::Result Conductor::plays(int d, const devices::Setup &s, int64_t now)
     if (d < 0 || d >= kDevices || !devices::clean(clean)) {
         return Result::Refused;
     }
-    // What is held goes on where it went, and ends there
+    // What is held goes on where it went, and ends there. The pedal, wheels and pressure it holds
+    // are put back where it does not play any more, as choose() does: all of them where nobody
+    // else plays, else only the pedal and the wheel, and the pedal not if another holds its own
+    const uint32_t before = places_of(d);
     plays_[d] = clean;
     remember(d);
     changes_++;
     news_++;
+    const uint32_t left = before & ~places_of(d);
+    Rest rest;
+    if (left) {
+        rest.of(hands_, 1u << d);
+    }
+    for (int place = 1; place <= kPlaces && rest.count; place++) {
+        if (!(left >> (place - 1) & 1)) {
+            continue;
+        }
+        const uint32_t others = devices_of(place);
+        for (int i = 0; i < rest.count; i++) {
+            const uint8_t *const m = rest.msg[i];
+            bool pedal_held = false;
+            for (int o = 0; o < kDevices && m[1] == 64 && (m[0] & 0xf0) == 0xb0; o++) {
+                pedal_held = pedal_held || (others >> o & 1 && hands_.pedal_down(static_cast<uint8_t>(o)) &&
+                                            hands_.pedal_channel(static_cast<uint8_t>(o)) == (m[0] & 15));
+            }
+            if ((!others || (m[0] & 0xf0) == 0xb0) && !pedal_held) {
+                send_key(place, m, sizeof rest.msg[i], now);
+            }
+        }
+    }
     return Result::Ok;
 }
 

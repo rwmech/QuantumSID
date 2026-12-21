@@ -203,18 +203,22 @@ struct Take {
   Part::Later before;           // what the track was about to do
 };
 
-// All patterns, what they were before the last changes, and what is being recorded. About
-// 2.6 MB, so whoever owns the Looper finds the room. On the board that is slow memory: nothing
-// here goes through all of it.
-struct LoopStore {
+// All patterns and what is being recorded, without the past: about 1.6 MB. A Looper on this
+// alone has no undo, as one that only reads and writes files. Whoever owns the Looper finds the
+// room. On the board that is slow memory: nothing here goes through all of it.
+struct LoopRoom {
+  static constexpr size_t kHeadBytes = 512;  // of the head, see Looper::Keeper
+  Pattern pattern[kTracks][kSlots];
+  Take take[kTracks];
+  uint8_t head[kHeadBytes];  // the head as it is, while one from the past goes in
+};
+
+// The same with what the patterns were before the last changes: about 2.6 MB
+struct LoopStore : LoopRoom {
   // Copies for undo, of a loop or of the head of the song, about 1 MB. A step of the past has one
   // or more. When they are all used, the oldest step goes
   static constexpr int kPast = 127;
-  static constexpr size_t kHeadBytes = 512;  // of the head, see Looper::Keeper
-  Pattern pattern[kTracks][kSlots];
   Pattern past[kPast];
-  Take take[kTracks];
-  uint8_t head[kHeadBytes];  // the head as it is, while one from the past goes in
 };
 
 class Looper {
@@ -263,7 +267,9 @@ class Looper {
     int track = -1;  // -1: the song
   };
 
-  explicit Looper(LoopStore &store) : store_(store) {}
+  explicit Looper(LoopStore &store) : store_(store), copies_(store.past), copies_n_(LoopStore::kPast) {}
+  // Without undo: nothing is kept for it, undo and redo do nothing
+  explicit Looper(LoopRoom &store) : store_(store) {}
 
   // The clock ----------------------------------------------------------------------
   void beat(const Beat &beat, uint64_t now, Host &host);  // for each BEAT, and after every change
@@ -437,7 +443,9 @@ class Looper {
   void run_click(uint64_t now, Host &host);
   void end_click(uint64_t now, Host &host);
 
-  LoopStore &store_;
+  LoopRoom &store_;
+  Pattern *copies_ = nullptr;  // LoopStore::past, or none
+  int copies_n_ = 0;
   BarClock clock_;
   uint64_t seen_ = 0;  // the time at the last call
   Track track_[kTracks];

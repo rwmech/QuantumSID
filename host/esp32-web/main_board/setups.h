@@ -143,8 +143,12 @@ public:
     // The page changes what device d plays. Null if the band may take it: then commit() once it
     // has, or cancel()
     const char *change(const Conductor::View &v, int d, const devices::Setup &plays);
-    bool commit();  // false if the text could not be stored. The band keeps what it took
+    // False if the text could not be stored. The band keeps what it took, and so does the text in
+    // use: unstored() says so until store_again() or a later commit() could store it
+    bool commit();
     void cancel() { pending_ = false; }
+    bool unstored() const { return unstored_; }
+    bool store_again();  // true once the text in use is stored
 
     // From the page. Null, or what is wrong in words
     const char *use(const char *name);
@@ -167,7 +171,7 @@ private:
 
     Room &room_;
     Files &files_;
-    bool ok_ = false, broken_ = false, pending_ = false, again_ = false;
+    bool ok_ = false, broken_ = false, pending_ = false, again_ = false, unstored_ = false;
     size_t len_ = 0, pending_len_ = 0;
     Name names_[kMost] = {};
     int count_ = 0;

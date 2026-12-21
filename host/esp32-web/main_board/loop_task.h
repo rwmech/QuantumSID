@@ -34,9 +34,9 @@ void state_json(Json &j);  // "loops"
 size_t pattern(int track, int slot, uint8_t *out, size_t room);  // as in loops/loop_json.h
 // Null, or what is wrong in words. changed: the number the loop has now
 const char *change(const cJSON *body, uint32_t &changed);
-// Before a change of the clock from the page, so that undo can take it back. Not with the lock of
-// the band
-void keep_clock(const cJSON *body);
+// After a change of the clock from the page that was accepted, with the tempo and beats from
+// before it, so that undo can take it back. Not with the lock of the band
+void keep_clock(const cJSON *body, int tempo, int beats);
 const char *edit(const uint8_t *data, size_t size, uint32_t &changed);
 // A song as a MIDI file, see loops/song_json.h. A file that comes in is put at song_file(), which
 // forgets the one before

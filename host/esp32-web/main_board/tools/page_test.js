@@ -541,6 +541,15 @@
       () => /mistakes.*line 1: the first line has to be: quantumband 1/.test($('toast').textContent) && !names().includes('Bad-one') && setups.active === 'Gig');
     await test('a good file is stored and used, its name made fit', () => loadSetupFile(new File(['quantumband 1\n'], 'My stage (2).txt')),
       () => setups.active === 'My-stage-2' && names().includes('My-stage-2') && !$('setups-lines').children.length);
+    let used = '';
+    await test('a file goes to the board byte for byte, without a byte order mark', async () => {
+      await loadSetupFile(new File([new Uint8Array([0xef, 0xbb, 0xbf]), 'quantumband 1\n# caf', new Uint8Array([0xe9, 0x0a])], 'Bytes.txt'));
+      await until(() => setups.active === 'Bytes');  // the list follows the answer of the board
+      used = setups.active;
+      file = new Uint8Array(await fetch('/api/setup.txt?name=Bytes').then((r) => r.arrayBuffer()));
+      await setupAction('use', 'My-stage-2');
+      await act('/api/setups', { do: 'delete', name: 'Bytes' });
+    }, () => used === 'Bytes' && file.length === 21 && file[0] === 0x71 && file[19] === 0xe9 && file[20] === 0x0a && setups.active === 'My-stage-2');
     await test('a file of a name that is there is only stored when asked', async () => {
       const done = loadSetupFile(new File(['quantumband 1\n# new\n'], 'Gig.txt'));
       await until(() => $('ask').open && /Replace Gig/.test(said($('ask'))));
@@ -560,6 +569,8 @@
       if ([...$('ask-choice').options].some((o) => o.value === 'Copy_1')) throw new Error('the one in use is offered');
       await asked(undefined, 'My-stage-2');
     }, () => names().join() === 'Copy_1,Gig,Main');
+    await test('a change that could not be stored says so', () => fetch('/__setups?unstored'),
+      () => /could not store it yet/.test(said($('setups-text'))));
     await test('a broken one in use says so and plays nothing', () => fetch('/__setups?broken'),
       () => /has mistakes, so nothing of it plays/.test(said($('setups-text'))) && /could not be read/.test(lines().join()));
     await test('another one can still be used', () => set($('setups-pick'), 'Main'),

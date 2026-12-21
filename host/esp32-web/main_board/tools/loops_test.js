@@ -652,6 +652,10 @@
       if (!agree) wrong.push('at bar ' + (b + 1) + ' shown ' + shown().join(' ') + ', marked ' + band().dataset.from + ' to ' + band().dataset.to);
       if (k < bars && !(inOne('previousBars').disabled && inOne('nextBars').disabled)) wrong.push('at bar ' + (b + 1) + ' the window can be moved by hand');
       otherPlayed = otherPlayed || headOf(1) >= 0;
+      if (i === 1) {  // Escape while it plays leaves Follow on, also with the cursor out of the window
+        type('Escape');
+        if (!follow) wrong.push('Escape at bar ' + (b + 1) + ' turned Follow off');
+      }
       if (i === Math.floor(bars / 2)) {  // a slower tempo in the middle of a bar
         pick(up('tempo'), '180');
         slower = true;

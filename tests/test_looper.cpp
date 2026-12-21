@@ -1360,9 +1360,9 @@ TEST(looper_undo_for_the_song) {
   keeper.name = "three";
   CHECK(rig.looper.undo(rig.now, rig));
   CHECK_EQ(keeper.name.size(), LoopStore::kHeadBytes - 8);
-  // Emptied, a track loses the past of its loops, the head keeps its own
+  // Emptied, a track loses the past of its loops and its mute, the rest of the head stays
   const int before = rig.looper.undos();
-  int of_one = 0;
+  int of_one = 1;  // the first mute of track 1
   for (int i = 150 - (before - 3); i < 150; i++) of_one += i % 3 == 1;
   rig.looper.empty(1, rig.now, rig);
   CHECK_EQ(rig.looper.undos(), before - of_one);
@@ -1378,6 +1378,22 @@ TEST(looper_undo_for_the_song) {
   CHECK(rig.looper.undo(rig.now, rig) && !rig.looper.muted(2) && !rig.looper.muted(3) && keeper.name == "six");
   CHECK(rig.looper.redo(rig.now, rig) && rig.looper.muted(2) && !rig.looper.muted(3));
   rig.looper.set_keeper(nullptr);
+}
+
+TEST(looper_an_emptied_track_takes_its_mute_and_solo_along) {
+  // An instrument leaves and another one takes its place: undo never sets the mute or solo of
+  // the new one from steps of the one before
+  Rig rig;
+  rig.looper.mute(1, true, rig.now, rig);
+  rig.looper.mute(1, false, rig.now, rig);
+  rig.looper.solo(1, true, rig.now, rig);
+  rig.looper.solo(1, false, rig.now, rig);
+  rig.looper.mute(2, true, rig.now, rig);
+  rig.looper.empty(1, rig.now, rig);
+  CHECK_EQ(rig.looper.undos(), 1);
+  CHECK(rig.looper.undo(rig.now, rig) && !rig.looper.muted(2));
+  CHECK(!rig.looper.undo(rig.now, rig));
+  CHECK(!rig.looper.muted(1) && !rig.looper.soloed(1));
 }
 
 TEST(looper_undo_after_another_length) {
@@ -2018,9 +2034,9 @@ TEST(looper_another_instrument) {
   CHECK(rig.looper.state(3, rig.now) == Looper::State::Empty);
   CHECK(rig.looper.pattern(3, 0).empty() && rig.looper.pattern(3, 9).empty());
   CHECK(rig.looper.changes(3) != before);
-  CHECK_EQ(rig.looper.undos(), 2);  // the transposed loop of 4 and the solo of 3
+  CHECK_EQ(rig.looper.undos(), 1);  // the transposed loop of 4. The solo of 3 went with it
   Looper::Step step;
-  CHECK(rig.looper.next_undo(step) && step.track == 3 && step.what == Looper::What::Solo);
+  CHECK(rig.looper.next_undo(step) && step.track == 4 && step.what == Looper::What::Edit);
   CHECK_EQ(rig.looper.settings(3).channel, 0);
   CHECK_EQ(rig.looper.settings(3).voices, 0);
   rig.wait(100000);

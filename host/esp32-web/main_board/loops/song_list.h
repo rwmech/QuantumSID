@@ -49,9 +49,13 @@ public:
     void use(Store &store) { store_ = &store; }
 
     // Reads the list once the files are there: false if they are not yet. A list that is broken
-    // counts as empty and lost() says so. Its files stay until songs are saved in their place
+    // counts as empty and lost() says so. Its files stay until songs are saved in their place.
+    // One that can not be read kTries times, which the board tries 5 s apart, counts as empty too,
+    // and unread() says so, so that the songs do not wait for it for ever
+    static constexpr int kTries = 12;
     bool load();
     bool lost() const { return lost_; }
+    bool unread() const { return unread_; }
     bool loaded() const { return loaded_; }
 
     // Null if the name may be used: 1 to 47 bytes of UTF-8, no control characters, no space or dot
@@ -75,7 +79,8 @@ public:
     bool read_copy(uint8_t *to, size_t room, size_t &size);
     void drop_copy();
 
-    // "songs": [{"name", "size", "date"}, ...] by name, "free": bytes
+    // "songs": [{"name", "size", "date"}, ...] by name, "free": bytes, and "error" in words if the
+    // list was lost or could not be read
     void list(Json &j);
 
     static constexpr const char *kList = "/fs/s/list";
@@ -90,7 +95,8 @@ private:
 
     Store *store_;
     Entry entry_[kMost];
-    bool loaded_ = false, lost_ = false;
+    bool loaded_ = false, lost_ = false, unread_ = false;
+    int tries_ = 0;
     bool has_copy_ = false;
     char copy_name_[kName] = {};
     uint8_t raw_[kListBytes];  // the list as it is stored

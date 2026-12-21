@@ -32,6 +32,7 @@
 #   /__log                       what the main board has sent to the units, and forgets it
 #   /__setups                    the setups as the mock has them: their texts, the one in use
 #   /__setups?broken             the one in use is broken, as if its file was damaged
+#   /__setups?unstored           the last change of the one in use could not be stored, until the next change
 #
 # http://localhost:8081/?test clicks through the page and lists what passed. Start the server
 # again before a second run, the test changes the made-up data.
@@ -177,7 +178,7 @@ class Band:
             self.wifi.update(joined=True, network="Example network", address="192.168.1.51", signal=-52)
         self.scanned = False
         self.setups = {"Main": "quantumband 1\n", "Gig": EXAMPLE_SETUP}
-        self.setup_in_use, self.setup_serial, self.setup_broken = "Main", 1, False
+        self.setup_in_use, self.setup_serial, self.setup_broken, self.setup_unstored = "Main", 1, False, False
         self.started = time.time()
         self.lights = 0
 
@@ -401,7 +402,7 @@ class Band:
         for l in lines:
             l["is"] = l.pop("is_")
         broken = self.setup_broken
-        return dict(serial=self.setup_serial, ok=True, active=self.setup_in_use, broken=broken, names=sorted(self.setups),
+        return dict(serial=self.setup_serial, ok=True, active=self.setup_in_use, broken=broken, unstored=self.setup_unstored, names=sorted(self.setups),
                     mistakes=[dict(line=0, what="the file could not be read")] if broken else [], lines=[] if broken else lines, more=0)
 
     def setup_action(self, body):
@@ -412,7 +413,7 @@ class Band:
         if what == "use":
             if not found:
                 return "There is no setup with that name"
-            self.setup_in_use, self.setup_broken = found, False
+            self.setup_in_use, self.setup_broken, self.setup_unstored = found, False, False
         elif what == "new":
             if found:
                 return "There is a setup with that name already"
@@ -437,7 +438,7 @@ class Band:
             return 400, dict(error="A name has 1 to 24 letters A to Z, digits, - and _")
         if len(data) > 32768:
             return 413, dict(error="A setup is 32 KB at most")
-        text = data.decode("utf-8", "replace")
+        text = data.decode("utf-8", "surrogateescape")  # as it came, byte for byte
         if text.split("\n")[0].strip() != "quantumband 1":
             return 400, dict(error="The setup has mistakes. Nothing was changed", mistakes=[dict(line=1, what="the first line has to be: quantumband 1")], count=1)
         found = next((n for n in self.setups if n.lower() == name.lower()), None)
@@ -748,7 +749,7 @@ class Handler(BaseHTTPRequestHandler):
                 name = parse_qs(url.query).get("name", [""])[0]
                 if name not in band.setups:
                     return self.reply(404, dict(error="There is no setup with that name"))
-                return self.reply(200, band.setups[name].encode(), "text/plain; charset=utf-8")
+                return self.reply(200, band.setups[name].encode("utf-8", "surrogateescape"), "text/plain; charset=utf-8")
             if url.path == "/api/unit":
                 u = band.unit(int(parse_qs(url.query).get("place", ["0"])[0]))
                 return self.reply(200, dict(serial=u["serial"], id=u["id"], rows=u["rows"])) if u else self.reply(404, dict(error="No such unit"))
@@ -835,8 +836,8 @@ class Handler(BaseHTTPRequestHandler):
             log, band.log = band.log, []
             return log
         elif what == "setups":
-            if query == "broken":
-                band.setup_broken = True
+            if query in ("broken", "unstored"):
+                setattr(band, "setup_" + query, True)
                 band.setup_serial += 1
                 band.tell()
             return dict(setups=band.setups, inUse=band.setup_in_use, serial=band.setup_serial)

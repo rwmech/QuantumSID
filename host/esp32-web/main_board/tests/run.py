@@ -481,9 +481,29 @@ BUGS = [
     ("the_page_hears_what_the_song_does", L, "    for (const char *c = v.song.title; *c; c++) {", "    for (const char *c = v.song.title; false; c++) {"),
     ("the_page_hears_what_the_song_does", L, "v.song.playing | v.song.entries << 1 | (v.song.entry & 0xFF) << 9", "v.song.playing | v.song.entries << 1"),
     ("a_song_waits_for_the_loops_being_read", L, "        if (i >= kPlaces || owner_[i].is != Owner::Is::Ready) {", "        if (i >= kPlaces) {"),
-    ("undo_takes_back_the_tempo_and_the_name", L, "        looper_.keep_song(band::Looper::What::Tempo);\n", ""),
-    ("undo_takes_back_the_tempo_and_the_name", L, " &&\n        static_cast<int>(tempo->valuedouble) != tempo_) {", ") {"),
-    ("undo_takes_back_the_tempo_and_the_name", L, "        looper_.keep_song(band::Looper::What::Beats);\n", ""),
+    ("every_change_the_file_holds_makes_the_song_unsaved", L, "    add(looper_.changes() - brought_);\n", ""),
+    ("every_change_the_file_holds_makes_the_song_unsaved", L, "    add(static_cast<uint32_t>(tempo_));\n", ""),
+    ("every_change_the_file_holds_makes_the_song_unsaved", L, "        settings_changes_ += settings_sum() != sounds;", "        (void)sounds;"),
+    ("every_change_the_file_holds_makes_the_song_unsaved", L, "            brought_ += looper_.changes() - was;", "            (void)was;"),
+    ("every_change_the_file_holds_makes_the_song_unsaved", L, "        saved_ = copied_ = song_state();  // as the board starts", "        // as the board starts"),
+    ("every_change_the_file_holds_makes_the_song_unsaved", G, "        s.tempo = static_cast<uint16_t>(tempo);\n", ""),
+    ("songs_are_saved_opened_and_new", L, "                saved_ = copied_ = song_state();  // the name only", "                // the name only"),
+    ("all_notes_off_after_a_change_leaves_the_note_another_device_holds", C, "            } else if (!hands_.sounds(n.to[t].place, n.channel, n.to[t].note)) {", "            } else {"),
+    ("what_a_device_holds_goes_back_where_it_plays_no_more", C, "    const uint32_t left = before & ~places_of(d);", "    const uint32_t left = 0;"),
+    ("what_a_device_holds_goes_back_where_it_plays_no_more", C, "            if ((!others || (m[0] & 0xf0) == 0xb0) && !pedal_held) {", "            if ((m[0] & 0xf0) == 0xb0 && !pedal_held) {"),
+    ("what_a_device_holds_goes_back_where_it_plays_no_more", C, "            if ((!others || (m[0] & 0xf0) == 0xb0) && !pedal_held) {", "            if (true) {"),
+    ("a_device_is_known_by_what_it_is", C, "k.product == v.product && ", ""),
+    ("a_device_is_known_by_what_it_is", C, "memcmp(k.name, v.name, sizeof v.name) == 0 &&\n", "\n"),
+    ("a_device_is_known_by_what_it_is", C, "    return k.plugged == v.plugged && ", "    return "),
+    ("setups_on_the_board", "setups.cpp", "    if (pending_len_ == len_ && memcmp(room_.work, room_.text, len_) == 0) {", "    if (false) {"),
+    ("setups_on_the_board", "setups.cpp", "    memcpy(room_.text, room_.work, pending_len_ + 1);\n    len_ = pending_len_;\n    room_.doc = room_.check;\n    serial_++;\n    unstored_ = true;", "    unstored_ = true;"),
+    ("setups_on_the_board", "setups.cpp", "    unstored_ = false;\n    serial_++;\n    return true;", "    serial_++;\n    return true;"),
+    ("setups_on_the_board", "setups.cpp", ".flag(\"unstored\", ok_ && unstored_)", ""),
+    ("the_rooms_fit_in_the_external_memory", "loops/song_json.h", "    band::LoopRoom store;", "    band::LoopStore store;"),
+    ("undo_takes_back_the_tempo_and_the_name", L, "is(\"tempo\") ? band::Looper::What::Tempo : band::Looper::What::Beats", "band::Looper::What::Beats"),
+    ("undo_takes_back_the_tempo_and_the_name", L, "(is(\"tempo\") && tempo != tempo_now) || (is(\"beats\") && beats != beats_now)", "is(\"tempo\") || is(\"beats\")"),
+    ("undo_takes_back_the_tempo_and_the_name", L, "        tempo_ = tempo;  // what the step keeps is from before\n", ""),
+    ("undo_takes_back_the_tempo_and_the_name", L, "        looper_.keep_song(is(\"tempo\") ?", "        if (false) looper_.keep_song(is(\"tempo\") ?"),
     ("undo_takes_back_the_tempo_and_the_name", L, "            looper_.keep_song(band::Looper::What::Title);\n", ""),
     ("undo_takes_back_the_tempo_and_the_name", L, "    if (what == What::Title) {", "    if (false) {"),
     ("undo_takes_back_the_tempo_and_the_name", L, "        tempo_ = band_.clock().tempo();\n", ""),
@@ -494,10 +514,12 @@ BUGS = [
     ("pads_work_the_loops", L, "            looper_.undo(static_cast<uint64_t>(now_), *this);  // of the whole song, as on the page\n", ""),
     ("a_hostile_midi_file_changes_nothing", G, "        if (!cJSON_IsNumber(one) || ", "        if ("),
     ("songs_are_saved_opened_and_new", L, "        saved_ = copied_ = changes;  // what changed", "        copied_ = changes;  // what changed"),
-    ("songs_are_saved_opened_and_new", L, "            songs_.title()[0] = 0;\n            dirty_ = true;\n", "            songs_.title()[0] = 0;\n"),
+    ("songs_are_saved_opened_and_new", L, "            songs_.title()[0] = 0;\n            dirty_ = true;\n", ""),
     ("a_recovery_copy_of_a_song_that_was_not_saved", L, "|| changes == copied_) {", ") {"),
     ("a_recovery_copy_of_a_song_that_was_not_saved", L, "    if (!take_file()) {\n        return;  // the web server has it, next time", "    if (false) {\n        return;  // the web server has it, next time"),
-    ("a_recovery_copy_of_a_song_that_was_not_saved", L, "        list.drop_copy();\n        settle(\"\", false);", "        settle(\"\", false);"),
+    ("a_recovery_copy_of_a_song_that_was_not_saved", L, "        drop_own_copy();\n        settle(\"\", false);", "        settle(\"\", false);"),
+    ("a_recovery_copy_of_a_song_that_was_not_saved", L, "    if (own_copy_) {\n        room_.songs.drop_copy();", "    if (true) {\n        room_.songs.drop_copy();"),
+    ("a_recovery_copy_of_a_song_that_was_not_saved", L, "            drop_own_copy();\n        } else {\n            own_copy_ = true;", "            drop_own_copy();\n        }\n        {\n            own_copy_ = true;"),
     ("a_recovery_copy_of_a_song_that_was_not_saved", L, "        own_copy_ = true;  // a recovered copy", "        // a recovered copy"),
     ("a_recovery_copy_of_a_song_that_was_not_saved", L, "    if (list.copy_of() && !own_copy_) {", "    if (false) {"),
     ("a_recovery_copy_of_a_song_that_was_not_saved", L, "own_copy_ ? nullptr : room_.songs.copy_of()", "room_.songs.copy_of()"),
@@ -573,7 +595,6 @@ BUGS = [
     ("names_of_setups_are_hostile", "setups.cpp", "    if (n < 1 || n > static_cast<size_t>(kNameLen)) {\n        return false;", "    if (n < 1) {\n        return false;"),
     ("setups_on_the_board", "setups.cpp", "    if (strcmp(names_[i], active_) == 0) {\n        return \"This setup is in use", "    if (false) {\n        return \"This setup is in use"),
     ("setups_on_the_board", "setups.cpp", "    if (i < 0 && count_ == kMost) {", "    if (false) {"),
-    ("setups_on_the_board", "setups.cpp", "    memcpy(room_.text, room_.work, pending_len_ + 1);\n    len_ = pending_len_;", "    len_ = pending_len_;"),
     ("a_broken_file_never_stops_the_board", "setups.cpp", "        broken_ = true;\n        room_.mistakes.count = 1;", "        room_.mistakes.count = 1;"),
     ("setups_on_the_board", "setups.cpp", "    if (count_ == 0) {\n        if (!files_.write(kFirst", "    if (false) {\n        if (!files_.write(kFirst"),
     ("random_setups_go_into_the_text_and_come_back", "setups.cpp", "Control::Keys && l.source.channel == 0; }", "Control::Keys; }"),
@@ -740,10 +761,20 @@ def main():
         # A header next to a source is found first, so all of them go along
         folder = os.path.join(WORK, "bug")
         os.makedirs(folder, exist_ok=True)
+        for f in glob.glob(os.path.join(folder, "*", "")):
+            shutil.rmtree(f)  # the headers below of a bug before
         for f in glob.glob(os.path.join(MINE, "*.h")) + glob.glob(os.path.join(home, "*.h")) + mine:
             copy(f, folder)
         with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
             f.write(source.replace(original, bug))
+        # A header in a folder below, as loops/song_json.h, is included by that path
+        below = os.path.relpath(home, MINE)
+        if name.endswith(".h") and below != "." and not below.startswith(".."):
+            os.makedirs(os.path.join(folder, below), exist_ok=True)
+            for f in glob.glob(os.path.join(home, "*.h")):
+                copy(f, os.path.join(folder, below))
+            with open(os.path.join(folder, below, name), "w", encoding="utf-8") as f:
+                f.write(source.replace(original, bug))
         swapped = dict(objects)
         for f in mine + tests if name.endswith(".h") else [os.path.join(home, name)]:
             planted = f if f in tests else os.path.join(folder, os.path.basename(f))

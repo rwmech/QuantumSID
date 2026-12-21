@@ -622,7 +622,9 @@ void apply_setup(bool anyway)
     if (g_setups->apply(*g_setup_view, plays, set)) {
         with_band([&](Conductor &c) {
             for (int d = 0; d < devices::kDevices; d++) {
-                if (set[d]) {
+                // Another device in that slot meanwhile gets nothing of the one before. Its own
+                // news brings the next apply
+                if (set[d] && c.still(d, g_setup_view->device[d])) {
                     c.plays(d, plays[d], now_us());
                 }
             }
@@ -647,6 +649,13 @@ void follow_setups()
         g_setups->start();
         ESP_LOGI(TAG, "setup in use: %s, read in %lld us", g_setups->ok() ? g_setups->in_use() : "none, the storage does not work",
                  static_cast<long long>(now_us() - t));
+    }
+    static int64_t store_at = 0;  // a change that could not be stored is tried again every 5 s
+    if (g_setups->unstored() && now_us() >= store_at) {
+        store_at = now_us() + 5000000;
+        if (g_setups->store_again()) {
+            app::changed();
+        }
     }
     uint32_t now_news;
     {
@@ -859,13 +868,16 @@ const char *change_band(const cJSON *body)
     if (const char *problem = g_setups->change(*g_setup_view, d, s)) {
         return problem;
     }
-    const char *const problem = with_band([&](Conductor &c) { return band_json::change_band(c, body, now_us()); });
+    const char *const problem = with_band([&](Conductor &c) {
+        return c.still(d, g_setup_view->device[d]) ? band_json::change_band(c, body, now_us())
+                                                   : "Another device came in that place meanwhile. Try again";
+    });
     if (problem) {
         g_setups->cancel();
         return problem;
     }
     app::changed();
-    return g_setups->commit() ? nullptr : "It plays so now, but the setup could not be stored";
+    return g_setups->commit() ? nullptr : "It plays so now, but the setup could not be stored yet. The board tries again";
 }
 
 void setups_json(Json &j)
@@ -933,8 +945,15 @@ size_t get_setup(const char *name, char *out, size_t room)
 
 const char *change_clock(const cJSON *body)
 {
-    loops::keep_clock(body);  // before the lock of the band, which the loops take after their own
-    const char *problem = with_band([&](Conductor &c) { return band_json::change_clock(c, body, now_us()); });
+    int tempo = 0, beats = 0;  // as they were before
+    const char *problem = with_band([&](Conductor &c) {
+        tempo = c.clock().tempo();
+        beats = c.clock().beats();
+        return band_json::change_clock(c, body, now_us());
+    });
+    if (!problem) {
+        loops::keep_clock(body, tempo, beats);  // after the lock of the band, which the loops take after their own
+    }
     app::changed();
     return problem;
 }

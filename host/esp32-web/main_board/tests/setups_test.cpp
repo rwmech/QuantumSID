@@ -537,6 +537,10 @@ TEST(setups_on_the_board)
     CHECK(s.change(v, 1, split(60, 2, -12, 3)) == nullptr);
     s.cancel();
     CHECK(s.commit() && f.files["Gig"].find("keys0..63") != std::string::npos && s.serial() == serial);
+    // A change to what the text says already writes nothing
+    const int same = f.writes;
+    CHECK(s.change(v, 1, split(64, 2, -12, 3)) == nullptr);
+    CHECK(s.commit() && f.writes == same);
     // A file with a mistake changes nothing, and says where
     const std::string bad = std::string(kExample) + "akai:*:keys0..10 -> nobody\n";
     const int writes = f.writes;
@@ -587,6 +591,21 @@ TEST(setups_on_the_board)
     CHECK(again.put("Copy", kEmpty, strlen(kEmpty)) != nullptr);
     char text[notation::kMostBytes + 1];
     CHECK(again.get("Copy", text, sizeof text) && strstr(text, "keys0..29") == nullptr);
+    // but the band plays it, and so does the text in use: the next apply does not put the old one
+    // back, and the page hears that it waits to be stored until it is
+    v.device[1].plays = split(30, 2, 0, 3);
+    CHECK_EQ(again.apply(v, plays, set), 0);
+    CHECK(again.unstored());
+    Json k;
+    again.json(k);
+    CHECK(k.text().find("\"unstored\":true") != std::string::npos);
+    CHECK(!again.store_again() && !again.commit());
+    f.full = false;
+    CHECK(again.store_again() && !again.unstored());
+    CHECK(f.files["Copy"].find("keys0..29") != std::string::npos);
+    Json l;
+    again.json(l);
+    CHECK(l.text().find("\"unstored\":false") != std::string::npos);
 }
 
 TEST(a_broken_file_never_stops_the_board)

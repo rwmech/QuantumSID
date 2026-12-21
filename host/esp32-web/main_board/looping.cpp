@@ -112,6 +112,9 @@ void Looping::catch_up(int64_t now)
         clock_changes_ = changes;
         beat = band_.clock().message(now_, 0);
     }
+    if (!clock_known_) {
+        saved_ = copied_ = song_state();  // as the board starts: saved, with the tempo of the band
+    }
     if (set) {
         clock_known_ = true;
         beat_at_ = now_ + kBeatUs;
@@ -261,7 +264,9 @@ const char *Looping::change(const cJSON *body, int64_t now, uint32_t &changed)
         choose(track->valueint);
     }
     if (!problem) {
+        const uint32_t sounds = settings_sum();
         problem = loop_json::change(looper_, *this, body, static_cast<uint64_t>(now_));
+        settings_changes_ += settings_sum() != sounds;  // they go into the file of the song
     }
     deliver();
     // Undo and redo may name the loop the page shows, which may have changed with the song
@@ -270,21 +275,22 @@ const char *Looping::change(const cJSON *body, int64_t now, uint32_t &changed)
     return problem;
 }
 
-void Looping::keep_clock(const cJSON *body, int64_t now)
+void Looping::keep_clock(const cJSON *body, int64_t now, int tempo, int beats)
 {
     const cJSON *const word = cJSON_GetObjectItemCaseSensitive(body, "do");
     const auto is = [&](const char *s) { return cJSON_IsString(word) && strcmp(word->valuestring, s) == 0; };
-    const cJSON *const tempo = cJSON_GetObjectItemCaseSensitive(body, "tempo");
-    const cJSON *const beats = cJSON_GetObjectItemCaseSensitive(body, "beats");
     Held g(loops_);
-    catch_up(now);
-    if (is("tempo") && cJSON_IsNumber(tempo) && tempo->valuedouble >= Clock::kSlowest && tempo->valuedouble <= Clock::kFastest &&
-        static_cast<int>(tempo->valuedouble) != tempo_) {
-        looper_.keep_song(band::Looper::What::Tempo);
-    } else if (is("beats") && cJSON_IsNumber(beats) && beats->valuedouble >= 1 && beats->valuedouble <= Clock::kMostBeats &&
-               static_cast<int>(beats->valuedouble) != beats_ && !looper_.clock().running()) {
-        looper_.keep_song(band::Looper::What::Beats);
+    catch_up(now);  // the clock as it is now
+    const int tempo_now = tempo_, beats_now = beats_;
+    const bool took = (is("tempo") && tempo != tempo_now) || (is("beats") && beats != beats_now);
+    if (took && tempo >= Clock::kSlowest && tempo <= Clock::kFastest && beats >= 1 && beats <= Clock::kMostBeats) {
+        tempo_ = tempo;  // what the step keeps is from before
+        beats_ = beats;
+        looper_.keep_song(is("tempo") ? band::Looper::What::Tempo : band::Looper::What::Beats);
+        tempo_ = tempo_now;
+        beats_ = beats_now;
     }
+    deliver();
 }
 
 size_t Looping::keep(uint8_t *out, size_t room)
@@ -355,7 +361,7 @@ void Looping::look(loop_json::View &v, int64_t now)
     songs_.look(looper_, static_cast<uint64_t>(now), v);
     if (take_file()) {  // or it stays as the last look saw it
         strncpy(v.song.name, name_, sizeof v.song.name - 1);
-        v.song.unsaved = dirty_ || looper_.past_changes() != saved_;
+        v.song.unsaved = dirty_ || song_state() != saved_;
         const char *const copy = own_copy_ ? nullptr : room_.songs.copy_of();
         v.song.copy = copy != nullptr;
         strncpy(v.song.copy_of, copy ? copy : "", sizeof v.song.copy_of - 1);
@@ -491,7 +497,7 @@ const char *Looping::shelf(const cJSON *body, int64_t now, Json &out)
         catch_up(now);
         snprintf(name_, sizeof name_, "%s", as);
         snprintf(songs_.title(), band::Song::kTitle, "%s", as);
-        saved_ = copied_ = looper_.past_changes();
+        saved_ = copied_ = song_state();
         dirty_ = unsaved;
         deliver();
     };
@@ -518,7 +524,7 @@ const char *Looping::shelf(const cJSON *body, int64_t now, Json &out)
             catch_up(now);
             memcpy(was, songs_.title(), sizeof was);
             snprintf(songs_.title(), band::Song::kTitle, "%s", to);  // the file has the name
-            changes = looper_.past_changes();
+            changes = song_state();
             deliver();
         }
         const size_t size = write_song(when, now);
@@ -532,7 +538,7 @@ const char *Looping::shelf(const cJSON *body, int64_t now, Json &out)
         snprintf(name_, sizeof name_, "%s", to);
         saved_ = copied_ = changes;  // what changed while it was written is not saved
         dirty_ = false;
-        list.drop_copy();
+        drop_own_copy();
         out.str("name", name_);
         return nullptr;
     }
@@ -546,9 +552,10 @@ const char *Looping::shelf(const cJSON *body, int64_t now, Json &out)
             return problem;
         }
         if (is("open")) {
-            list.drop_copy();
+            drop_own_copy();
+        } else {
+            own_copy_ = true;  // a recovered copy is of what is open now, and stays until it is saved
         }
-        own_copy_ = true;  // a recovered copy is of what is open now, and stays until it is saved
         settle(as, is("recover"));
         out.str("name", name_);
         return nullptr;
@@ -561,7 +568,7 @@ const char *Looping::shelf(const cJSON *body, int64_t now, Json &out)
             songs_.clear();
             deliver();
         }
-        list.drop_copy();
+        drop_own_copy();
         settle("", false);
         return nullptr;
     }
@@ -573,8 +580,12 @@ const char *Looping::shelf(const cJSON *body, int64_t now, Json &out)
         }
         if (open) {
             Held g(loops_);
+            const bool saved = !dirty_ && song_state() == saved_;
             snprintf(name_, sizeof name_, "%s", to);
             snprintf(songs_.title(), band::Song::kTitle, "%s", to);
+            if (saved) {
+                saved_ = copied_ = song_state();  // the name only, as it is kept
+            }
         }
         return nullptr;
     }
@@ -605,10 +616,49 @@ const char *Looping::shelf(const cJSON *body, int64_t now, Json &out)
     if (is("forget")) {
         list.drop_copy();
         Held g(loops_);
-        copied_ = looper_.past_changes();
+        copied_ = song_state();
         return nullptr;
     }
     return "That request makes no sense";
+}
+
+// All that a MIDI file of the song holds, as a number that changes with it: the notes of every
+// pattern, the past, tempo, beats, the settings of each track and the title. A tempo turned by a
+// knob is no step of the past, and the notes of a round after its first are none either, but both
+// go into the file. The loops an instrument brings along when it joins do not count, so that the
+// song is still saved after a restart. Under the lock
+uint32_t Looping::song_state() const
+{
+    uint32_t sum = 2166136261u;
+    const auto add = [&](uint32_t n) { sum = (sum ^ n) * 16777619u; };
+    add(looper_.changes() - brought_);
+    add(looper_.past_changes());
+    add(static_cast<uint32_t>(tempo_));
+    add(static_cast<uint32_t>(beats_));
+    add(settings_changes_);  // the open pattern is left out: a song that plays changes it
+    for (const char *c = songs_.title(); *c; c++) {
+        add(static_cast<uint8_t>(*c));
+    }
+    return sum;
+}
+
+uint32_t Looping::settings_sum() const
+{
+    uint32_t sum = 2166136261u;
+    for (int i = 0; i < band::kTracks; i++) {
+        const band::Looper::Settings t = looper_.settings(i);
+        sum = (sum ^ t.voices) * 16777619u;
+        sum = (sum ^ static_cast<uint32_t>(t.early)) * 16777619u;
+    }
+    return sum;
+}
+
+// A copy from before the restart waits for Open or Throw away, see own_copy_
+void Looping::drop_own_copy()
+{
+    if (own_copy_) {
+        room_.songs.drop_copy();
+    }
 }
 
 void Looping::keep_copy(int64_t now)
@@ -628,7 +678,7 @@ void Looping::keep_copy(int64_t now)
     uint32_t changes;
     {
         Held g(loops_);
-        changes = looper_.past_changes();
+        changes = song_state();
         if (!(dirty_ || changes != saved_) || changes == copied_) {
             return;
         }
@@ -658,7 +708,7 @@ size_t Looping::write_song(int64_t date, int64_t now)
         band::MidiReader::Instrument list[band::kTracks];
         const char *names[band::kTracks];
         instruments(list, names, now_);
-        songs_.prepare(looper_, date, names);
+        songs_.prepare(looper_, date, names, tempo_, beats_);
         deliver();
     }
     for (int track = 0; track < band::kTracks; track++) {
@@ -898,7 +948,9 @@ void Looping::load(int track, Files &files)
         }
         Held g(loops_);
         if (o.is == Owner::Is::Loading) {
+            const uint32_t was = looper_.changes();
             looper_.put(track, slot, p);
+            brought_ += looper_.changes() - was;  // what an instrument brings along changes no song
         }
     }
     Held g(loops_);

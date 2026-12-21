@@ -90,10 +90,11 @@ public:
     const char *change(const cJSON *body, int64_t now, uint32_t &changed);
     const char *edit(const uint8_t *data, size_t size, int64_t now, uint32_t &changed);
     void look(loop_json::View &v, int64_t now);
-    // Before a change of the clock from the page, so that undo can take it back: {"do": "tempo",
-    // "tempo": n} or {"do": "beats", "beats": n}. Anything else is no step. To be called before the
-    // change, and not with the lock of the band, which this takes after its own
-    void keep_clock(const cJSON *body, int64_t now);
+    // After a change of the clock from the page, so that undo can take it back: {"do": "tempo"} or
+    // {"do": "beats"}, with the tempo and beats from before it. Only a change that the clock took is
+    // a step, so one that was refused is none. Anything else is no step. Not with the lock of the
+    // band, which this takes after its own
+    void keep_clock(const cJSON *body, int64_t now, int tempo, int beats);
 
     // A song as a MIDI file. All of these only from the task of the web server, because what
     // they work in is there once. The page puts a file that comes in at song_file(), then
@@ -269,4 +270,8 @@ private:
     std::atomic<int> file_user_{0};
     size_t read_size_ = 0;
     const char *take_in(size_t size, int64_t now);  // a file at song_file() onto the instruments
+    void drop_own_copy();  // the recovery copy, if it is one made since the start
+    uint32_t song_state() const;  // another number when what a MIDI file of the song holds changes
+    uint32_t settings_sum() const;  // of the sounds of all tracks, see Looper::Settings
+    uint32_t settings_changes_ = 0, brought_ = 0;  // for song_state()
 };

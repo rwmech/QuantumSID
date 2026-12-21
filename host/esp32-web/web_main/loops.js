@@ -811,6 +811,7 @@ function showShelf() {
     el('td', { className: 'num' }, (song.size / 1024).toFixed(1) + ' KB'), el('td', {}, when(song.date)),
     el('td', {}, set(k('shelfRename', 'Rename', { name: song.name }), k('shelfDuplicate', 'Duplicate', { name: song.name }),
       k('shelfDownload', 'Download', { name: song.name }), k('shelfDelete', 'Delete', { name: song.name }))));
+  if (shelfList?.error) parts.push(el('p', { className: 'quiet' }, String(shelfList.error)));
   if (shelfList && !list.length) parts.push(el('p', { className: 'quiet' }, 'No songs on the board yet. Save keeps the one you have.'));
   if (list.length) {
     parts.push(el('table', { className: 'loop-songs' }, el('tr', {}, ...['Song', 'Size', 'Saved', ''].map((h, i) => el('th', { className: i === 1 ? 'num' : '' }, h))),
@@ -1401,7 +1402,7 @@ const ALONE = {
   PageUp: (e) => moveBy(-perBar(), 0, e.shiftKey), PageDown: (e) => moveBy(perBar(), 0, e.shiftKey),
   Home: (e) => moveTo({ row: 0, field: cursor.field }, e.shiftKey), End: (e) => moveTo({ row: 1e6, field: cursor.field }, e.shiftKey),
   Delete: () => removeNotes(), Backspace: () => removeNotes(), '-': () => DO.octaveDown(), '=': () => DO.octaveUp(),
-  Escape: () => { picking = false; moveTo(cursor); },
+  Escape: () => { picking = false; anchor = null; showCursor(); },  // not moveTo(), which may turn Follow off while it plays
   ' ': () => (state.clock.running ? DO.halt() : DO.run()),
   Enter: () => (['stopped', 'empty'].includes(loopAt(trackNow()).state) ? command('play', trackNow()) : DO.stop(trackNow())),
   F9: () => DO.record(trackNow()),

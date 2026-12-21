@@ -292,6 +292,9 @@ public:
     }
 
     void view(View &out, int64_t now) const;
+    // Device d is still the one the view has: plugged or not, maker, product, name and the unit
+    // it is plugged into. For what was worked out from a view outside the lock
+    bool still(int d, const View::Device &v) const;
     int figures(Figures out[kPlaces], int64_t now) const;
     uint32_t bad_frames() const { return bad_; }
     // The settings of one unit. Null while it has told nothing. list: as in View
