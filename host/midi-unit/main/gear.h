@@ -50,8 +50,8 @@ bool use(const Settings &s);  // false if not good(). Kept over a restart
 // pass_on() and a pulled plug let go of everything: next() then says so once
 void pass_on(bool on);  // off from the start
 Played::Next next(Played::Message &out);
-// Called from the USB task when next() has something, so it has to be quick and must not wait. Set
-// it before start()
+// Called from the USB task when next() has something, only while pass_on() is on, so it has to be
+// quick and must not wait. Set it before start()
 void listen(void (*heard)());
 
 // Asks the gear who it is, which makes no sound. Some gear answers, and how long that takes is a

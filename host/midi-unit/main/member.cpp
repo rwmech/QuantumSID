@@ -87,6 +87,17 @@ Member::Who Member::nobody()
 bool Member::look(int64_t now)
 {
     const usb_gear::Info usb = gear::state().usb;
+    band::Keyboard gives = {};
+    if (usb.state == usb_gear::State::Ready && usb.gives) {
+        gives.plugged = true;
+        gives.vendor = usb.vid;
+        gives.product = usb.pid;
+        snprintf(gives.name, sizeof gives.name, "%s", clean_utf8(usb.name, sizeof gives.name - 1).c_str());
+    }
+    {
+        Guard g(lock_);
+        gives_ = gives;
+    }
     Who is = nobody();
     switch (usb.state) {
     case usb_gear::State::Empty:
@@ -109,7 +120,7 @@ void Member::about(band::Hello &h)
 {
     h.kind = kKind;
     h.voices = 0;  // nobody knows
-    h.abilities = band::CAN_VOLUME | band::CAN_SETTINGS;
+    h.abilities = band::CAN_VOLUME | band::CAN_SETTINGS | band::CAN_PORT;
     Guard g(lock_);
     h.channels = who_.takes;
     memcpy(h.name, who_.name, sizeof h.name);
@@ -137,6 +148,27 @@ void Member::release()
 {
     gear::release();
     gear::pass_on(false);
+}
+
+void Member::port(uint8_t use) { gear::pass_on(use != band::PORT_KEEP); }
+
+Member::Next Member::next(uint8_t msg[3], int64_t &at)
+{
+    Played::Message m;
+    switch (gear::next(m)) {
+    case Played::Next::Message:
+        memcpy(msg, m.data, 3);
+        at = m.at;
+        return Next::Message;
+    case Played::Next::LetGo: return Next::LetGo;
+    default: return Next::Nothing;
+    }
+}
+
+void Member::plugged(band::Keyboard &k)
+{
+    Guard g(lock_);
+    k = gives_;
 }
 
 int Member::rows() { return kCount; }
