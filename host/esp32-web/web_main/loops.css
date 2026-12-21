@@ -79,6 +79,8 @@
 .loop-roll { position: relative; overflow: hidden; background: var(--scope); border-radius: 3px; box-shadow: 0 0 0 1px #123c42; }
 .loop-roll canvas { display: block; width: 100%; height: 100%; }
 .loop-roll > i { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: var(--accent); }
+.loop-roll > .loop-window { position: absolute; top: 0; bottom: 0; background: rgba(255, 255, 255, 0.07); box-shadow: inset 0 0 0 1px var(--axis); pointer-events: none; }
+.loop-roll > .loop-window[hidden] { display: none; }
 :is([data-state="recording"], [data-state="armed"]) .loop-roll > i { background: var(--rec); }
 .loop-one .loop-roll { height: 190px; margin: 1px; cursor: pointer; }
 .loop-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
