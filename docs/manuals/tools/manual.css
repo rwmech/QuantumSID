@@ -1,0 +1,122 @@
+/*
+ * manual.css
+ * Description: print look of the manuals: A4 pages, cover, contents, chapters, screenshots with
+ *              call-outs, boxes, index
+ * Status: complete
+ * Required: the HTML that manual.py makes. Chromium 131 or later for the page numbers in the margin
+ *
+ * The colours are the stripes of the pages: magenta, orange, ochre and teal on warm charcoal.
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+:root {
+  --ink: #231f1c; --soft: #5d554d; --rule: #d9d1c7; --paper: #fff; --tint: #f7f1ea;
+  --orange: #c2631d; --lit: #ff8526; --magenta: #a2306c; --ochre: #9a7d12; --teal: #157f88; --char: #1b1816;
+  --stripes: linear-gradient(90deg, #a2306c 0 5mm, transparent 5mm 7mm, #c2631d 7mm 12mm, transparent 12mm 14mm,
+    #b5961d 14mm 19mm, transparent 19mm 21mm, #157f88 21mm 26mm);
+}
+
+@page {
+  size: A4;
+  margin: 20mm 19mm 22mm 19mm;
+  @bottom-left { content: ""; font: 8.5pt Bahnschrift, "Segoe UI", Arial, sans-serif; color: #8a8076; vertical-align: top; padding-top: 6mm; }
+  @bottom-right { content: counter(page); font: 600 9pt Bahnschrift, "Segoe UI", Arial, sans-serif; color: #5d554d; vertical-align: top; padding-top: 6mm; }
+}
+@page cover {
+  margin: 0;
+  @bottom-left { content: none; }
+  @bottom-right { content: none; }
+}
+@page front {
+  @bottom-left { content: none; }
+}
+
+* { box-sizing: border-box; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { margin: 0; color: var(--ink); background: var(--paper); font: 10.2pt/1.5 Cambria, Georgia, "Times New Roman", serif; font-variant-numeric: lining-nums; hyphens: auto; }
+h1, h2, h3, h4, .no, .dot, th, figcaption, .box b, .toc, .index, .cover { font-family: Bahnschrift, "DIN Alternate", "Segoe UI", Roboto, Arial, sans-serif; }
+p { margin: 0 0 2.6mm; orphans: 3; widows: 3; }
+a { color: inherit; text-decoration: none; }
+main a[href^="http"] { color: var(--orange); }
+code, pre { font: 9pt Consolas, "Cascadia Mono", monospace; }
+code { background: var(--tint); padding: 0 1mm; border-radius: 1mm; }
+pre { background: var(--tint); padding: 3mm 4mm; border-left: 1.2mm solid var(--teal); white-space: pre-wrap; break-inside: avoid; }
+ul { margin: 0 0 3mm; padding-left: 5mm; }
+li { margin-bottom: 1mm; }
+li::marker { color: var(--orange); }
+
+/* Cover: the dark of the page, its stripes and its logo */
+.cover { page: cover; position: relative; height: 297mm; padding: 62mm 22mm 0; background: var(--char); color: #e2d8cb; overflow: hidden; break-after: page; }
+.cover .stripes { position: absolute; left: 22mm; top: 0; width: 26mm; height: 44mm; background: var(--stripes); transform: skewX(-18deg); transform-origin: top left; }
+.cover .logo { display: block; height: 30mm; margin: 0 0 14mm -2mm; }
+.cover h1 { margin: 0; font-size: 46pt; line-height: 1; font-weight: 600; color: #ff8526; letter-spacing: -.01em; }
+.cover .sub { margin-top: 6mm; font-size: 20pt; color: #e2d8cb; }
+.cover .edition { position: absolute; left: 22mm; bottom: 30mm; margin: 0; font-size: 11pt; color: #a3988b; }
+.cover .by { position: absolute; left: 22mm; bottom: 22mm; margin: 0; font-size: 11pt; color: #a3988b; }
+.cover::after { content: ""; position: absolute; right: -40mm; bottom: -40mm; width: 150mm; height: 150mm; border-radius: 50%;
+  background: radial-gradient(circle at 40% 40%, rgba(162, 48, 108, .45), transparent 60%), radial-gradient(circle at 70% 30%, rgba(194, 99, 29, .4), transparent 55%),
+  radial-gradient(circle at 35% 75%, rgba(21, 127, 136, .4), transparent 55%); }
+
+/* Contents */
+.toc { page: front; break-after: page; }
+h2.plain { margin: 0 0 8mm; font-size: 22pt; font-weight: 600; }
+.toc ol { list-style: none; margin: 0; padding: 0; }
+.toc li { margin: 0; }
+.toc a, .index a { display: flex; align-items: baseline; gap: 2mm; }
+.toc a span:first-child, .index a span:first-child { flex: none; max-width: 85%; }
+.toc a::after, .index a::after { content: ""; order: 1; flex: 1; border-bottom: .3mm dotted #b9afa4; margin: 0 1mm; }
+.pno { order: 2; min-width: 7mm; text-align: right; font-variant-numeric: tabular-nums; }
+.toc li { padding: .8mm 0 .8mm 7mm; font-size: 10.5pt; color: var(--soft); }
+.toc li.ch { padding: 3.2mm 0 .8mm; font-size: 12.5pt; font-weight: 600; color: var(--ink); }
+
+/* Chapters, numbered, each on a page of its own */
+main { counter-reset: chapter; }
+main h2, .index h2 { break-before: page; position: relative; margin: 0 0 7mm; padding-top: 16mm; font-size: 24pt; line-height: 1.1; font-weight: 600; }
+main h2 { counter-increment: chapter; }
+main h2::before { content: counter(chapter); position: absolute; left: 0; top: 0; font-size: 11pt; font-weight: 600; color: #fff; background: var(--orange); padding: 1mm 3mm; border-radius: 1mm; }
+main h2::after, .index h2::after { content: ""; position: absolute; left: 14mm; top: .8mm; width: 26mm; height: 5mm; background: var(--stripes); transform: skewX(-18deg); background-size: 26mm 5mm; }
+.index h2::before { content: ""; }
+h3 { margin: 8mm 0 2.5mm; font-size: 14.5pt; font-weight: 600; color: var(--ink); break-after: avoid; }
+h3 .tourmark { display: inline-block; vertical-align: .2mm; margin-left: 2mm; }
+h3 .tourmark svg, .said svg { width: 5mm; height: 3.75mm; fill: var(--orange); shape-rendering: crispEdges; }
+h4 { margin: 5mm 0 1.5mm; font-size: 11.5pt; font-weight: 600; break-after: avoid; }
+h4.step { display: flex; align-items: center; gap: 2.4mm; }
+.no, .dot { display: inline-grid; place-items: center; flex: none; width: 5.6mm; height: 5.6mm; border-radius: 50%; background: var(--lit); color: #1a0b00; font-size: 8.5pt; font-weight: 700; line-height: 1; }
+.intro { font-size: 11pt; color: var(--soft); break-after: avoid; }
+.lead { position: relative; padding: 1.6mm 3mm 1.6mm 9mm; background: var(--tint); border-radius: 1mm; break-inside: avoid; }
+.said { position: absolute; left: 2.4mm; top: 2.5mm; }
+
+/* Screenshots with their call-outs */
+figure { margin: 3mm auto 5mm; break-inside: avoid; }
+.shot .frame { position: relative; border: .3mm solid #b9afa4; border-radius: 1mm; overflow: hidden; background: var(--char); }
+.shot img { display: block; width: 100%; }
+.shot .ring { position: absolute; border: .6mm solid var(--lit); border-radius: 1mm; box-shadow: 0 0 0 .4mm rgba(0, 0, 0, .55); }
+.shot .dot { position: absolute; transform: translate(-50%, -50%); box-shadow: 0 0 0 .5mm #1b1816; }
+figcaption { margin-top: 1.6mm; font-size: 8.8pt; color: var(--soft); }
+figcaption .key { display: inline-flex; align-items: center; gap: 1.4mm; margin: 1mm 4mm 0 0; white-space: nowrap; color: var(--ink); }
+figcaption .key .dot { position: static; transform: none; box-shadow: none; width: 4.6mm; height: 4.6mm; font-size: 7.5pt; }
+figure.image img { max-width: 100%; }
+.missing { padding: 10mm; border: .5mm dashed var(--magenta); color: var(--magenta); }
+
+/* Boxes beside the text */
+.box { display: block; margin: 3mm 0 4mm; padding: 2.4mm 4mm 2.6mm; border-left: 1.4mm solid var(--teal); background: #eef6f6; break-inside: avoid; }
+.box b { display: block; margin-bottom: .6mm; font-size: 8.8pt; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--teal); }
+.box.note { border-color: var(--ochre); background: #f8f3e1; }
+.box.note b { color: var(--ochre); }
+.box.careful { border-color: var(--magenta); background: #f8ecf2; }
+.box.careful b { color: var(--magenta); }
+
+table { width: 100%; border-collapse: collapse; margin: 2mm 0 5mm; font-size: 9.4pt; break-inside: auto; }
+thead { display: table-header-group; }
+th { text-align: left; font-size: 8.8pt; font-weight: 600; color: var(--soft); border-bottom: .5mm solid var(--orange); padding: 1.2mm 2mm; }
+td { border-bottom: .25mm solid var(--rule); padding: 1.4mm 2mm; vertical-align: top; }
+tr { break-inside: avoid; }
+.pagebreak { break-after: page; }
+
+/* Index of controls */
+.index ul { list-style: none; margin: 0; padding: 0; columns: 2; column-gap: 10mm; font-size: 9.6pt; }
+.index li { break-inside: avoid; margin: 0 0 .6mm; }
+.index li.letter { margin-top: 3mm; font-weight: 700; color: var(--orange); break-after: avoid; }
+.colophon { margin-top: 12mm; font-size: 8.6pt; color: var(--soft); }

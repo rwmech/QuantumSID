@@ -208,7 +208,7 @@ Many keyboards have no aftertouch. Watch Incoming while you lean on a key: if no
 
 ## Working on the page
 
-`web/` holds four files: `index.html`, `app.css`, `app.js` and `help.js`. The build packs them into the firmware, 71 KB in all.
+`web/` holds `index.html`, `app.css`, `app.js` and `help.js`, and for the guided tours `guide.js`, `guide.css` and `tours.js`. The build packs them into the firmware, 91 KB in all, of which the tours take 15 KB.
 
 The page of the main board takes parts of them: `app.css`, what stands in `app.js` between `// shared: on` and `// shared: off`, and what stands in `index.html` between `<!-- shared: NAME -->` and `<!-- /shared -->`. `tools/web_parts.py` cuts them out. Keep what only this board has outside of these marks, and run the page tests of both after a change inside.
 
@@ -224,6 +224,7 @@ python tools/mock_server.py
 - The field table in `common/` builds the sound editor. A new setting there shows up by itself, with its map icon.
 - `data-map="target"` on an element is all it takes to give it a map icon, see `addMark` in `app.js`. The page test fails if a target of the board has none. Six have none on purpose, because they have no control on the page: the wheel, the bend, the pedal, the keyboard volume, brightness and resonance.
 - `help.js` holds all help texts and a line for each built-in sound, and nothing else. Its head says how to write them. A setting or a sound without one fails `tests/help_test.cpp`. To put help anywhere, add `<button class="info" data-help="name"></button>` and a text with that name.
+- The guided tours: `guide.js` and `guide.css` are the engine, the same on every page. `tours.js` is made from `docs/manuals/sid.md` by `python docs/manuals/tools/manual.py tours`, never by hand, and the printed manual comes from the same text. The page only carries hooks: `data-guide="name"` on a part that a tour is about, and the Guide key, which `guide.js` puts into the header itself. How to write a tour: [docs/manuals/README.md](../../docs/manuals/README.md). A tour never presses anything that sounds or changes a setting, and the page test checks that it sends nothing to the board.
 - Everything must come from the board. The page has to work on the hotspot, without internet.
 - The pixel icons are drawn on a grid of 12 by 9.
 - The paint in the corner is one drawing of 800 by 800 with its centre at the top right. The header hides the top 60, and on the Player screen the panel covers everything below 190, so what matters sits between the two.
@@ -381,6 +382,7 @@ How the lengths are worked out:
 | `main/status_light.cpp`, `main/light_mix.h` | the light on the board: its task, and which colour it has when |
 | `main/text.cpp`, `main/timing.h`, `main/order.h`, `main/kept_room.h` | small parts without ESP-IDF, so a PC can test them |
 | `web/help.js` | all help texts of the page |
+| `web/guide.js`, `web/guide.css`, `web/tours.js` | the guided tours, `tours.js` made from `docs/manuals/sid.md` |
 | `main_board/`, `web_main/` | the firmware and the page of the main board, see [its README](main_board/README.md) |
 | `tools/web_parts.py` | puts the files of either page together |
 | `tests/` | PC tests |
