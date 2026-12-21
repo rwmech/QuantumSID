@@ -31,7 +31,7 @@ What runs on the boards:
 |---|---|
 | RP2350-Zero of the SID | 81975e3. Nothing in later commits changes what it does |
 | ESP32-S3 of the SID | 1229761: its own keyboard can play the band, and the web server reads no body at the sender's pace. Whether tunes, sounds and mappings stayed is not checked yet, the bench PC was off the hotspot |
-| ESP32-S3 main board | 7a62247: a simple looper for each instrument, with a click that can be switched on. Boots, keyboard found after 1.7 s, the SID back on its network after 6.0 s, read from its log. Nothing played on it yet |
+| ESP32-S3 main board | bcfa5dd: a simple looper for each instrument with its review fixes, a click that can be switched on, and the reader of .mid files, not called yet. Boots, keyboard found after 1.7 s, the SID back on its network after 16.2 s (6.0 s with 7a62247), read from its log. Nothing played on it yet |
 | ESP32-S3 of the MIDI bridge, a camera board | a19e445: joins the band and has a page for updates. No gear plugged in yet. Added once from the main board in 0.3 s, then removed again |
 
 The SID works and the owner uses it:
@@ -52,7 +52,7 @@ Adding an instrument works on the boards since 2026-12-20 (27c6a19 on the SID, 9
 
 Being built, not finished:
 - a radio that looks after itself when the connection drops. The side of the SID is on main and on the board since 2026-12-20 (9b1b2e7), not tried out with real drops yet. The side of the main board is on the board since 2026-12-20 (3272175): after a restart of the main board the SID was back on its network after 11 s and the keyboard was recognised after 1.5 s, read from its log. Real drops not tried yet
-- the tracker on the main board, on lane/tracker, with one model for loops and patterns: a loop and a tracker pattern are the same thing seen in two ways. The looper is on main and on the board since 2026-12-20 (7a62247). Reading and writing .mid files is built and reviewed, not safe for uploads yet, being fixed; upload, download and play come next
+- the tracker on the main board, on lane/tracker, with one model for loops and patterns: a loop and a tracker pattern are the same thing seen in two ways. The looper is on main and on the board since 2026-12-20 (7a62247). Reading and writing .mid files is on main and reviewed as safe for files from outside, a fuzzer ran 1.5 million of them; upload, download and play come next
 - the MIDI bridge, in host/midi-unit: an ESP32-S3 that passes the notes of the band on to other MIDI gear over USB, as host. The part that plays the gear is on main and passes its PC tests. On a board since 2026-12-20: it starts and its console answers, no gear has been tried. Joining the band and the way back from the gear are on lane/midi, not done
 - designed, comes after the adding and the tune picker: several MIDI devices in the band, and the mapper for them
 
