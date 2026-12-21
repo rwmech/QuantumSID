@@ -178,6 +178,7 @@ bool load(const Source &source, int voices)
     char plain[] = "x0,0,0k0h0M0Z";  // effects belong to the sound
     amy_add_message(plain);
     g_voices = 0;
+    g_short_of_voices = false;  // also for the returns before AMY is asked
     const uint32_t before = amy_get_oom_count();
     const int fit = fitting(source.oscs, source.fixed, source.bytes);
     if (voices > fit) voices = fit;
@@ -314,6 +315,13 @@ bool start(bool balance)
 #endif
 #endif
     amy_start(c);
+    // AMY allocates the delay lines of its chorus at the first sound that has one, about 5.2 KB, and
+    // frees them only when it stops, not at a reset (config_chorus() and oscs_deinit() in amy.c of
+    // AMY 1.2.226, read). So they come here, always, and no load and no guard has to count them
+    char chorus_on[] = "k0.01Z", chorus_off[] = "k0Z";
+    amy_add_message(chorus_on);
+    amy_add_message(chorus_off);
+    amy_settle_deltas();
     // Only read when voices are handed out: one to each half in turn
     amy_global.config.platform.multicore = balance;
     return amy_get_oom_count() == 0;
