@@ -164,6 +164,7 @@ The v0.1 board in `hardware/` is a draft of the sound module: generated and chec
   - A metronome: one switch on the Looper page, on means it clicks whenever the clock runs, recording or not. Played by the instrument picked there, never recorded. It replaces "click only while something records".
   - Retry: ends the take, throws it away so the loop is as before, and records again at the same bar, with the lead-in again if one was used.
   - Recorded bars can be dragged and dropped on any bar on the screen. Clicking one shows how to quantize it, make it shorter or longer, and move it earlier or later than the exact beat. Taken to include the bars of other instruments, not asked.
+- 2026-12-21: A recording instrument is wanted (owner): it records a loop from a guitar, a microphone and so on, and plays it back as part of the band, vocals included. Also wanted: a rendered file of everything the band plays. Being designed on lane/recorder, in docs/recorder.md, for the owner to decide.
 
 ## Hardware v0.1 draft board (see hardware/README.md)
 
