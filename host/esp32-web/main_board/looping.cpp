@@ -230,15 +230,21 @@ const char *Looping::change(const cJSON *body, int64_t now, uint32_t &changed)
 {
     const cJSON *const word = cJSON_GetObjectItemCaseSensitive(body, "do");
     const auto is = [&](const char *s) { return cJSON_IsString(word) && strcmp(word->valuestring, s) == 0; };
-    const bool options = is("options"), plays = (is("record") || is("take")) && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "on"));
+    const bool options = is("options"), song = is("song"), plays = (is("record") || is("take")) && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "on"));
     const cJSON *const track = cJSON_GetObjectItemCaseSensitive(body, "track");
     const cJSON *const unit = cJSON_GetObjectItemCaseSensitive(body, "unit");
     uint8_t id[6];
-    if (!options && (!cJSON_IsNumber(track) || !cJSON_IsString(unit) || !band_json::id_from(unit->valuestring, id))) {
+    if (!options && !song && (!cJSON_IsNumber(track) || !cJSON_IsString(unit) || !band_json::id_from(unit->valuestring, id))) {
         return kNonsense;
     }
     Held g(loops_);
     catch_up(now);  // what was played before this was asked for
+    if (song) {
+        const char *const problem = songs_.change(body, looper_, static_cast<uint64_t>(now_));
+        deliver();
+        changed = 0;
+        return problem;
+    }
     const char *problem = options ? nullptr : ready(track->valueint, id);
     if (!problem && plays) {
         choose(track->valueint);
@@ -274,6 +280,87 @@ void Looping::look(loop_json::View &v, int64_t now)
         v.track[i].there = i == 0 || (i < kPlaces && owner_[i].is != Owner::Is::Nobody);  // the page always shows one
     }
     v.kept = kept_;
+    songs_.look(looper_, static_cast<uint64_t>(now), v);
+}
+
+// The instruments of the band, as a song sees them: names and whether they play drums. names
+// point into room_.band until the next call
+int Looping::instruments(band::MidiReader::Instrument *list, const char *names[band::kTracks], int64_t now)
+{
+    {
+        Held g(conductor_);
+        band_.view(room_.band, now);
+    }
+    int count = 0;
+    for (int i = 0; i < band::kTracks; i++) {
+        names[i] = nullptr;
+        if (i >= kPlaces || owner_[i].is != Owner::Is::Ready) {
+            continue;
+        }
+        const Conductor::View::Unit &u = room_.band.unit[i];
+        names[i] = u.called[0] ? u.called : u.name;
+        list[count++] = {static_cast<uint8_t>(i), u.kind == band::UNIT_SAMPLER, names[i]};
+    }
+    return count;
+}
+
+// The file is read outside the lock, it can take a while. Only the task of the web server uses it
+const char *Looping::open_song(size_t size, int64_t now, Json &offer)
+{
+    band::MidiReader::Instrument list[band::kTracks];
+    const char *names[band::kTracks];
+    int count;
+    {
+        Held g(loops_);
+        catch_up(now);
+        count = instruments(list, names, now_);
+        deliver();
+    }
+    const char *const problem = songs_.open(size, list, count);
+    if (!problem) {
+        songs_.offer(offer);
+    }
+    return problem;
+}
+
+const char *Looping::load_song(const cJSON *body, int64_t now, Json &left)
+{
+    Held g(loops_);
+    catch_up(now);
+    uint8_t voices[band::kTracks];
+    for (int i = 0; i < band::kTracks; i++) {
+        if (i < kPlaces && owner_[i].is == Owner::Is::Loading) {
+            return "The loops of an instrument are still being read. Try again in a moment";
+        }
+        voices[i] = looper_.settings(i).voices;
+    }
+    const char *const problem = songs_.load(body, voices, looper_, *this, static_cast<uint64_t>(now_));
+    deliver();
+    if (!problem) {
+        songs_.left(left);
+    }
+    return problem;
+}
+
+// Pattern by pattern into a copy, as store() does, and the file is made from that
+size_t Looping::write_song(int64_t date, int64_t now)
+{
+    {
+        Held g(loops_);
+        catch_up(now);
+        band::MidiReader::Instrument list[band::kTracks];
+        const char *names[band::kTracks];
+        instruments(list, names, now_);
+        songs_.prepare(looper_, date, names);
+        deliver();
+    }
+    for (int track = 0; track < band::kTracks; track++) {
+        for (int slot = 0; slot < band::kSlots; slot++) {
+            Held g(loops_);
+            songs_.copy(looper_, track, slot);
+        }
+    }
+    return songs_.write();
 }
 
 size_t Looping::pattern(int track, int slot, uint8_t *out, size_t room)
@@ -363,7 +450,7 @@ void Looping::keep(Files &files, int64_t now, bool at_once)
         bool wanted;
         {
             Held g(loops_);
-            wanted = owner_[i].is == Owner::Is::Loading;
+            wanted = owner_[i].is == Owner::Is::Loading && !leaving(owner_[i].id);
         }
         if (wanted) {
             load(i, files);

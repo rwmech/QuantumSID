@@ -1,0 +1,184 @@
+/*
+ * File: band_midi_file.h
+ * Description: A song as a standard MIDI file, and any other MIDI file as a song
+ * Status: complete
+ * Required libraries: none, band_looper.h and band_song.h
+ *
+ * What is written is a file of type 1 with 960 ticks in a beat: one track with the tempo, then
+ * one for each instrument with all that it plays from the first bar to the last. Any program can
+ * open it. What MIDI has no words for, the patterns, scenes and their order, goes into the first
+ * track as events that other programs skip (FF 7F). There is no second format, the board keeps
+ * its songs like this too.
+ *
+ * Read again, the patterns come back as they were, if the notes are still those that were
+ * written. A number made from all notes tells. If another program has changed them, the notes
+ * count, and the file is read like one from anywhere else.
+ *
+ * A file from anywhere else is a list of parts, one for each channel of each of its tracks.
+ * Somebody says which part goes to which instrument, or takes what propose() says. It is cut
+ * into pieces of 4 to 64 bars, and pieces that are the same become one pattern. What does not
+ * fit is counted, so that it can be said.
+ *
+ * Nothing in a file is trusted. Nothing in here allocates. The large pieces are handed in.
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#ifndef BAND_MIDI_FILE_H
+#define BAND_MIDI_FILE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "band_looper.h"
+#include "band_song.h"
+
+namespace band {
+
+// FF 7F wants the number of a manufacturer first. This project has none. 7D is the one for
+// "non-commercial use", and the name behind it tells whose it is.
+constexpr uint8_t kOwnMark[] = {0x7D, 'Q', 'B', 'a', 'n', 'd', 1};  // the last one is the version
+
+constexpr size_t kMostFile = 512 * 1024;
+
+// What a track sends from the start of a song to its end, in order, an end before a start. The
+// same that the looper plays, but for its limits on one tick and on notes at once. A song without
+// an order is the loops that are open, once as long as the longest.
+class MidiOut {
+ public:
+  virtual ~MidiOut() = default;
+  virtual bool send(uint32_t tick, const uint8_t msg[3]) = 0;  // false: enough
+};
+int bars_to_play(const Looper &l, const Song &s);
+void play_through(const Looper &l, const Song &s, int track, int bars, MidiOut &out);
+
+// The size, or 0 if the patterns alone are more than fits. If there is no room for all the song
+// written out, other programs get the first `bars` of it, and here nothing is lost.
+size_t write_midi(const Looper &l, const Song &s, class MidiReader &reader, uint8_t *out, size_t room, int &bars);
+
+class MidiReader {
+ public:
+  static constexpr int kParts = 48;
+  struct Part {
+    char name[Song::kName];
+    uint16_t chunk;
+    uint8_t channel;    // from 0. 9 are drums
+    int8_t own;         // the track it was written for, if we wrote it. -1 if not
+    uint32_t notes;
+    uint8_t lowest, highest;
+    uint8_t at_once;    // notes
+    int16_t program;    // the first one, -1 if none
+  };
+
+  // What was left out, or is played in another way
+  struct Left {
+    uint32_t notes;     // no room for them
+    uint32_t values;    // of knobs, the same
+    uint32_t bars;      // at the end
+    uint32_t parts;     // with notes, that went to no instrument
+    uint32_t crowded;   // notes that end early because the instrument has only so many voices
+    uint32_t tempos;    // changes of tempo. The whole song has the one of its first note
+    uint32_t beats;     // changes of the beats in a bar, the same
+    bool programs;      // the file chooses sounds, and they were not asked for
+  };
+
+  // An instrument that a part can go to
+  struct Instrument {
+    uint8_t track;
+    bool drums;
+    const char *name;
+  };
+
+  // Room for load(), 481 KB
+  struct Work {
+    static constexpr int kMostRaw = 40000;
+    struct Raw {
+      uint32_t at, length;
+      uint8_t track, kind, a, b;
+    };
+    Raw raw[kMostRaw];
+    int count;
+    uint8_t row[kMostEntries][kTracks];  // which piece each track plays in each section
+  };
+
+  // The data has to stay until the last call. Null, or what is wrong in words
+  const char *open(const uint8_t *data, size_t size);
+
+  bool ours() const { return ours_; }        // as it was written here, with all patterns
+  bool changed() const { return changed_; }  // written here, but the notes are others now
+  bool cut_short() const { return cut_; }    // the file ends in the middle, or a part of it makes no sense
+  int parts() const { return parts_; }
+  const Part &part(int i) const { return part_[i]; }
+  const char *title() const { return title_; }
+  int tempo() const { return tempo_; }  // 1/100 of a beat a minute
+  int beats() const { return beats_; }
+  int bars() const { return bars_; }
+  int64_t date() const { return date_; }  // only of our own ones, 0 if it is not known
+
+  // Which part goes where: -1 for nowhere. One of ours to its own track, channel 10 to the drums,
+  // then by name, then the parts with the most notes first
+  void propose(const Instrument *list, int count, int8_t to[kParts]) const;
+
+  // Stops all that plays and replaces all patterns and the song. Only after open() went well.
+  // voices: how many each instrument can play at once, 0 if that is enough for anything
+  // If ours(). False, and nothing is changed, if it is not
+  bool load(Looper &l, Looper::Host &host, uint64_t now, Song &s, Left &left);
+  void load(const int8_t to[kParts], bool programs, const uint8_t voices[kTracks], Work &work, Looper &l,
+            Looper::Host &host, uint64_t now, Song &s, Left &left);
+
+ private:
+  friend size_t write_midi(const Looper &, const Song &, MidiReader &, uint8_t *, size_t, int &);
+  struct Found {  // one event, with the time in our ticks
+    uint16_t chunk;
+    uint8_t channel, kind, a, b;
+    uint32_t at, length;
+  };
+  template <typename OnEvent, typename OnMeta>
+  void walk(OnEvent &&on_event, OnMeta &&on_meta);
+  template <typename OnEvent, typename OnMeta>
+  void walk_chunk(const uint8_t *p, const uint8_t *end, int chunk, OnEvent &&on_event, OnMeta &&on_meta);
+  int find_part(int chunk, int channel) const;
+  void own_event(const uint8_t *p, size_t size);
+  uint32_t own_crc() const;
+  bool own_is_whole();
+  bool read_head(Song &s) const;
+  bool read_pattern(int i, int &track, int &slot);
+  uint64_t piece(const Work &w, int track, uint32_t from, uint32_t until, int bars, int &next, Left &left);
+  bool cut_up(Work &w, int bars, int sections, Left &left, Looper *l);
+
+  const uint8_t *data_ = nullptr;
+  size_t size_ = 0;
+  size_t first_chunk_ = 0;
+  int64_t mul_ = 1, div_ = 1;  // from ticks of the file to ours
+  bool ours_ = false, changed_ = false, cut_ = false;
+  int parts_ = 0, tempo_ = 12000, beats_ = 4, bars_ = 0;
+  uint32_t tempos_ = 0, beat_changes_ = 0, more_parts_ = 0;
+  int64_t date_ = 0;
+  uint64_t sum_ = 0;  // of all notes and knobs
+  char title_[Song::kTitle] = {};
+  Part part_[kParts] = {};
+
+  // Our own events
+  size_t head_ = 0, head_size_ = 0, end_ = 0;  // where in the file, 0 if not there
+  int patterns_ = 0;
+  struct Place {
+    size_t at, size;
+  } place_[kTracks * kSlots] = {};
+  bool odd_ = false;  // one of them makes no sense
+  uint32_t crc_ = 0;  // as the file says
+
+  // While a chunk is read: the keys that are down
+  struct Down {
+    uint32_t at;
+    uint8_t velocity;
+    bool on;
+  } down_[16][128] = {};
+  int16_t last_[128] = {};  // the value each knob had, while a song is put together
+  Pattern piece_;
+  Song head_song_;  // our own head as open() found it, for load()
+  uint64_t held_[16][2] = {};  // a bit for each key of down_ that was struck in this chunk
+};
+
+}  // namespace band
+
+#endif  // BAND_MIDI_FILE_H

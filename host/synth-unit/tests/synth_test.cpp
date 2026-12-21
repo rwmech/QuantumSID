@@ -121,6 +121,7 @@ void error(uint32_t) { g_errors++; }
 
 namespace engine {
 uint32_t refused() { return 0; }
+int held_back() { return 0; }
 bool start(bool)
 {
     g_controllers[7] = g_controllers[11] = 127;

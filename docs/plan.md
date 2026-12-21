@@ -19,6 +19,15 @@ Proposed and put to the owner, who has not objected: a song is a standard MIDI f
 - The looper, then the tracker, on the main board. One model for both: a loop and a tracker pattern are the same thing seen in two ways. Look at FOSS trackers, their formats and licenses first (GoatTracker, SID-Wizard, CheeseCutter).
 - The MIDI bridge, in `host/midi-unit`. The part that plays the gear is written and starts on a board, no gear has been tried yet. Joining the band comes next: an ESP32-S3 without a sound that passes the notes of the band on to other gear over USB, as host. USB only, decided by the owner 2026-12-20: gear with 5-pin sockets takes a bought USB MIDI adapter. The first gear to try is the owner's piano, which takes MIDI over USB. Its model is not known yet.
 
+## Next on the looper, asked for by the owner 2026-12-21
+
+After he tried it on the board. Details in CLAUDE.md, decisions log.
+
+- Lead-in record of 1 to 4 bars, with the click during the lead-in.
+- A metronome that clicks whenever the clock runs, switched on the Looper page.
+- Retry: throw the take away and record again at the same bar.
+- Drag and drop of recorded bars to any bar on the screen, and a panel on click to quantize, shorten, lengthen and move it off the beat.
+
 ## Next on the main board, in this order
 
 Asked for by the owner 2026-12-20. Adding instruments with one key press came first and is on the boards.

@@ -34,6 +34,7 @@ namespace {
 const char *TAG = "gear";
 constexpr uint32_t kHouseMs = 50;
 constexpr int kKeepAfter = 2000 / kHouseMs;  // most settings are written once they stay the same that long
+constexpr int kKeepPlaceAfter = 1000 / kHouseMs;  // a new channel or cable, sooner
 
 Lock g_lock;
 Bridge g_bridge;  // under g_lock, like the three below
@@ -119,6 +120,47 @@ void keep(const Settings &s)
     nvs_close(h);
 }
 
+// Where the gear may hold a note, kept in flash as soon as a note goes to a channel that is not in it
+// yet. So a power cut leaves nothing hanging, also while a channel slider is dragged and its new place
+// is not kept yet. One bit for each channel of a cable
+using Places = Port::Places;
+constexpr size_t kPlaceBytes = 32;
+
+Places marked_in_flash()
+{
+    Places p;
+    uint8_t bytes[kPlaceBytes] = {};
+    size_t size = sizeof bytes;
+    nvs_handle_t h;
+    if (nvs_open("gear", NVS_READONLY, &h) != ESP_OK) return p;
+    const bool there = nvs_get_blob(h, "sweep", bytes, &size) == ESP_OK && size == sizeof bytes;
+    nvs_close(h);
+    for (size_t i = 0; there && i < 256; i++) p[i] = bytes[i / 8] >> (i % 8) & 1;
+    return p;
+}
+
+void mark(const Places &p)
+{
+    uint8_t bytes[kPlaceBytes] = {};
+    for (size_t i = 0; i < 256; i++) bytes[i / 8] |= p[i] << (i % 8);
+    nvs_handle_t h;
+    if (nvs_open("gear", NVS_READWRITE, &h) != ESP_OK) return;
+    if (nvs_set_blob(h, "sweep", bytes, sizeof bytes) != ESP_OK || nvs_commit(h) != ESP_OK) {
+        ESP_LOGW(TAG, "where to sweep was not kept");
+    }
+    nvs_close(h);
+}
+
+// As after a power cut: the settings, and everything that may still sound swept once the gear is there
+void from_flash()
+{
+    const Settings s = stored();
+    const Places p = marked_in_flash();
+    Guard g(g_lock);
+    g_bridge.use(s, now());
+    g_bridge.out.may_hold(p);
+}
+
 // --------------------------------------------------------------------------------------------------
 
 // Green for what goes out, amber for what the gear plays, white flashes for notes, red for trouble
@@ -145,18 +187,35 @@ void light()
 void house_task(void *)
 {
     Settings kept = settings(), seen = kept;
+    Places marked = marked_in_flash();
     int same = 0;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(kHouseMs));
         light();
         const Settings s = settings();
+        Places sounded, used;
+        {
+            Guard g(g_lock);
+            sounded = g_bridge.out.sounded();
+            used = g_bridge.out.used();
+        }
+        if ((sounded & ~marked).any()) {
+            marked |= sounded;
+            mark(marked);
+        }
         same = s == seen ? same + 1 : 0;
         seen = s;
-        // Where the notes go is kept at once: after a power cut only that channel is swept
         const bool moved = s.channel != kept.channel || s.cable != kept.cable;
-        if ((moved || same >= kKeepAfter) && !(s == kept)) {
+        if (same >= (moved ? kKeepPlaceAfter : kKeepAfter) && !(s == kept)) {
             keep(s);
             kept = s;
+            // What has been swept since goes. What came from flash stays until it is swept, which
+            // it is only once the gear is there
+            const Places now_marked = sounded | (marked & used);
+            if (moved && marked != now_marked) {
+                marked = now_marked;
+                mark(marked);
+            }
         }
     }
 }
@@ -170,15 +229,17 @@ struct Inwards : packets::Reader::Out {
             g_realtime_in++;
             return;
         }
+        bool wanted = false;
         {
             Guard g(g_lock);
             if (!g_played.came(d, length, at)) return;
+            wanted = g_played.on();
         }
         const bool note = (d[0] & 0xf0) == 0x90 && d[2];
         (note ? g_notes_in : g_others_in)++;
         g_last_in = d[0] | (length > 1 ? d[1] : 0) << 8 | (length > 2 ? d[2] : 0) << 16;
         g_glow_in = 255;
-        if (g_heard) g_heard();
+        if (g_heard && wanted) g_heard();  // nobody takes it otherwise
     }
     void identity(const uint8_t *d, int length) override
     {
@@ -198,11 +259,7 @@ packets::Reader g_reader;
 
 void start()
 {
-    const Settings s = stored();
-    {
-        Guard g(g_lock);
-        g_bridge.use(s, now());
-    }
+    from_flash();
     usb_gear::start();
     xTaskCreatePinnedToCore(house_task, "house", 4096, nullptr, kPrioHouse, nullptr, kCoreRest);
 }
@@ -343,12 +400,14 @@ void usb_gear::on_open(int cables)
 
 void usb_gear::on_close()
 {
+    bool wanted = false;
     {
         Guard g(gear::g_lock);
         gear::g_bridge.out.close();
         gear::g_played.gone();
+        wanted = gear::g_played.on();
     }
-    if (gear::g_heard) gear::g_heard();
+    if (gear::g_heard && wanted) gear::g_heard();
 }
 
 int usb_gear::on_room(uint8_t *out, int room)

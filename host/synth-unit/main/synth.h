@@ -45,6 +45,7 @@ struct State {
     int sound;  // -1: one of AMY's own, or nothing
     int voices;
     int max_voices;
+    int held_back;      // voices that the sound did not get, as the memory was short. Without PSRAM only
     int volume;
     bool demo, testing, muted;
     int held;           // keys and the pedal that are down, of a keyboard here and of the band. Not of a demo

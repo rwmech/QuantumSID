@@ -36,6 +36,11 @@ public:
     void values(uint16_t *out) override;
     void set(uint16_t number, uint16_t value) override;
     void played(uint16_t &notes, uint8_t &who) override;
+    // What is played on the gear, for the main board while it wants that. The bridge plays nothing
+    // itself, so a copy and sending alone are the same here
+    void port(uint8_t use) override;
+    Next next(uint8_t msg[3], int64_t &at) override;
+    void plugged(band::Keyboard &k) override;  // the gear, if it gives notes
 
     // A few times a second. True if describe() says something else since the last call
     bool look(int64_t now);
@@ -50,6 +55,7 @@ private:
 
     Lock lock_;
     Who who_ = nobody();  // under lock_
+    band::Keyboard gives_ = {};  // under lock_
     int64_t seen_ = 0;    // the gear, by look()
     uint16_t notes_ = 0;  // that came by radio
     uint16_t told_radio_ = 0;

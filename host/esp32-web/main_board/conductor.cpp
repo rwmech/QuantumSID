@@ -1521,6 +1521,9 @@ bool Conductor::send_key(int place, const uint8_t *msg, size_t len, int64_t now)
         return false;
     }
     uint8_t whole[3] = {msg[0], static_cast<uint8_t>(len > 1 ? msg[1] & 127 : 0), static_cast<uint8_t>(len > 2 ? msg[2] & 127 : 0)};
+    if ((whole[0] & 0xf0) == 0xb0 && (whole[1] == 120 || whole[1] == 123)) {
+        u->loop.take(whole, now);  // the notes of the loops on that channel end too, none is given back
+    }
     hear(place, whole, at_ ? at_ : now);
     if (!u->here) {
         return false;  // one that is away for a moment gets what is still held when it comes back

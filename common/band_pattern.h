@@ -112,6 +112,7 @@ class Pattern {
   int cut(int bars, uint32_t ticks);   // ticks: of the new, shorter length
   // What is in [from, from + length) goes to `to`, in place of what is there
   int copy(uint32_t from, uint32_t to, uint32_t length);
+  void give_columns();  // to all notes, for a pattern that comes from elsewhere
 
  private:
   struct Gone {  // a bit for each event

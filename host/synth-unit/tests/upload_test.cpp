@@ -4,8 +4,8 @@
  * Status: complete
  * Required: built and started by run.py. upload.h
  *
- * The same test as host/midi-unit/tests/upload_test.cpp of the MIDI bridge, but test_silent() ends
- * when the limit is gone too.
+ * Taken from host/midi-unit/tests/upload_test.cpp of the MIDI bridge, but test_silent() ends when
+ * the limit is gone too.
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
