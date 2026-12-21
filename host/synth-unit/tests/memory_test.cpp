@@ -37,6 +37,8 @@ constexpr size_t kKeepFree = 32 * 1024, kKeepLargest = 8 * 1024;
 
 // What the chip says is free, for engine.cpp. Plenty, unless a test says otherwise
 size_t g_free = 200 * 1024, g_largest = 100 * 1024;
+long g_asked = 0;  // how often engine.cpp looked at what is free: once for each load
+long g_rich = -1;  // so many looks see g_free, those after it nothing. -1 for all of them
 
 // Every block that is allocated now, with its size, and their sum as the chip would count it
 struct Block {
@@ -361,6 +363,29 @@ void out_of_memory()
         peak(57, 0.3f) < -60)
         fail("a load gets fewer voices than asked for when AMY has no more", "");
     peak(0, 0.3f);
+    // The same shortfall, and then no room for the second try nor for the sound from before. The
+    // load after it, which finds no room either, is tried once and not again for that shortfall
+    engine::choose(fm, engine::kMaxVoices);
+    take = static_cast<int>(amy_global.config.max_voices) - engine::voices();
+    for (const int other : {2, 3}) {
+        amy_event e = amy_default_event();
+        e.synth = static_cast<uint8_t>(other);
+        e.num_voices = static_cast<uint16_t>(take > 32 ? 32 : take);
+        e.oscs_per_voice = 1;
+        amy_add_event(&e);
+        amy_settle_deltas();
+        take -= instrument_get_num_voices(other, nullptr);
+    }
+    g_rich = 1;
+    if (engine::choose(before, engine::kMaxVoices) || engine::voices() != 0)
+        fail("a load without room for its second try counts as done", "");
+    g_rich = -1;
+    const size_t plenty = g_free;
+    g_free = 0, g_asked = 0;
+    engine::choose(fm, engine::kMaxVoices);
+    g_free = plenty;
+    if (g_asked != 1) printf("FAIL memory: a load without room is tried %ld times, for a shortfall of the load before\n", g_asked), g_failed++;
+    if (!engine::choose(fm, engine::kMaxVoices) || engine::voices() != 6) fail("FM Brass does not load afterwards", "");
 }
 
 // Without PSRAM a sound leaves memory to the Wi-Fi: fewer voices, or none. Every sound, with room
@@ -413,7 +438,13 @@ void room_for_wifi()
 
 }  // namespace
 
-size_t qsid_free_internal() { return g_free; }
+size_t qsid_free_internal()
+{
+    g_asked++;
+    if (g_rich == 0) return 0;
+    if (g_rich > 0) g_rich--;
+    return g_free;
+}
 size_t qsid_largest_internal() { return g_largest; }
 
 extern "C" void *__wrap_malloc(size_t n)
