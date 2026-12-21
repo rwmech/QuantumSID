@@ -35,8 +35,17 @@
 
 namespace band {
 
-// FF 7F wants the number of a manufacturer first. This project has none. 7D is the one for
-// "non-commercial use", and the name behind it tells whose it is.
+// Our own data is in a chunk of its own type at the end of the file: QBnd, a version byte, then
+// records of a length in 4 bytes (big end first) and as many bytes, the first of them a letter.
+// The Standard MIDI File text says readers must skip chunk types they do not know: "Your programs
+// should EXPECT alien chunks and treat them as if they weren't there." Checked in a transcription
+// of it (David Back's SMF 1.1 text, midimusic.github.io/tech/midispec.html), because the original
+// of the MIDI Association is behind a login.
+constexpr uint8_t kOwnChunk[4] = {'Q', 'B', 'n', 'd'};
+constexpr uint8_t kOwnVersion = 1;
+// Files written before 2026-12-21 had the same records as FF 7F events, which want the number of
+// a manufacturer first. 7D is meant for non-commercial use that is not made public, so it is only
+// read now, never written
 constexpr uint8_t kOwnMark[] = {0x7D, 'Q', 'B', 'a', 'n', 'd', 1};  // the last one is the version
 
 constexpr size_t kMostFile = 512 * 1024;
@@ -149,7 +158,9 @@ class MidiReader {
   template <typename OnEvent, typename OnMeta>
   void walk_chunk(const uint8_t *p, const uint8_t *end, int chunk, OnEvent &&on_event, OnMeta &&on_meta);
   int find_part(int chunk, int channel) const;
-  void own_event(const uint8_t *p, size_t size);
+  void own_event(const uint8_t *p, size_t size);   // FF 7F, as files before 2026-12-21 have them
+  void own_record(const uint8_t *p, size_t size);  // without the mark, from its letter on
+  void own_chunks();
   uint32_t own_crc() const;
   bool own_is_whole();
   bool read_head(Song &s) const;
@@ -171,6 +182,7 @@ class MidiReader {
 
   // Our own events
   size_t head_ = 0, head_size_ = 0, end_ = 0;  // where in the file, 0 if not there
+  int8_t chunk_track_[256] = {};  // for each MTrk chunk, as kMostChunks: the track it was written for, -1 if none
   int patterns_ = 0;
   struct Place {
     size_t at, size;
