@@ -4,8 +4,9 @@
  * Status: complete
  * Required: index.html
  *
- * Every colour is a variable in the block below. Each SID voice has one colour
- * everywhere, and app.js takes the colour of a drawing from --c on its canvas.
+ * Every colour is a variable in the block below, also those of main.css and loops.css. Each SID
+ * voice has one colour everywhere, and app.js takes the colour of a drawing from --c on its canvas.
+ * The skins in skins.css set these variables again, nothing else of the layout.
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -14,32 +15,46 @@
 /* The page is milled charcoal with pads that light up orange. The pictures of sound are
    oscilloscope screens set into it: black glass, cyan grid, one colour for each voice. */
 :root {
+  --scheme: dark;
   --ground: #0d0b0a; --top: #1b1816; --panel: #1e1b18; --well: #0a0908;
   --line: #38322d; --edge: #564d45; --raised: #2d2824; --hover: #3c3630;
-  --text: #dad1c6; --quiet: #a3988b; --head: #e2d8cb; --value: #ffb27a;
-  --accent: #ff8526; --lit-edge: #ffa660; --on-accent: #1a0b00; --lit-glow: 0 0 14px rgba(255, 133, 38, .5);
+  --text: #dad1c6; --quiet: #a3988b; --head: #e2d8cb; --value: #ffb27a; --off: #766c62; --map-quiet: #8d8175;
+  --accent: #ff8526; --accent-ink: var(--accent); --lit-edge: #ffa660; --on-accent: #1a0b00;
+  --glow: 255, 133, 38; --lit-glow: 0 0 14px rgba(var(--glow), .5); --focus: var(--text);
   --strong: #42240f; --strong-edge: #c2631d; --fill: #b55f20; --bad: #ff8d7a;
   --pick: #30200f; --pick-edge: #7a451c; --on-pick: #f1ddc8;
-  --cap: linear-gradient(90deg, #5b5148 calc(50% - 2px), #ff8526 calc(50% - 2px) calc(50% + 2px), #5b5148 calc(50% + 2px));
-  --cap-edge: 0 0 0 1px #0a0908, 0 2px 4px #000;
-  --sheen: linear-gradient(rgba(255, 236, 214, .09), rgba(0, 0, 0, .14));
-  --face: linear-gradient(rgba(255, 236, 214, .04), transparent 90px);
-  --relief: inset 0 1px 0 rgba(255, 236, 214, .08), 0 1px 3px #000; --inset: inset 0 1px 4px #000;
-  --ivory: #3d3731; --ivory-edge: #6f645a; --ivory-text: #cabfb2; --ebony: #0b0a09; --ebony-edge: #201c18;
+  --shade: #000; --soft-shade: rgba(0, 0, 0, .5); --shine: 255, 236, 214; --backdrop: rgba(0, 0, 0, .7);
+  --cap-metal: #5b5148;
+  --cap: linear-gradient(90deg, var(--cap-metal) calc(50% - 2px), var(--accent) calc(50% - 2px) calc(50% + 2px), var(--cap-metal) calc(50% + 2px));
+  --cap-edge: 0 0 0 1px var(--well), 0 2px 4px var(--shade);
+  --sheen: linear-gradient(rgba(var(--shine), .09), rgba(0, 0, 0, .14));
+  --face: linear-gradient(rgba(var(--shine), .04), transparent 90px);
+  --relief: inset 0 1px 0 rgba(var(--shine), .08), 0 1px 3px var(--shade); --inset: inset 0 1px 4px var(--shade);
+  --ivory: #3d3731; --ivory-edge: #6f645a; --ivory-text: #cabfb2; --ebony: #0b0a09; --ebony-edge: #201c18; --ebony-text: var(--quiet);
   --radius: 5px; --gap: 6px;
   --deck: 64px;  /* the playback bar is this high, the keys stand on it */
 
-  --v1: #00f0ff; --v2: #ff3399; --v3: #ffe81a; --trace: #9fc6c9;
-  --scope: #000; --grid: #0b2529; --axis: #1d5a61;
-  --glass: inset 0 0 0 1px #123c42, 0 0 0 3px #060505, 0 4px 0 #453d36;
+  --v1: #00f0ff; --v2: #ff3399; --v3: #ffe81a; --on-voice: #000; --trace: #9fc6c9;
+  --scope: #000; --grid: #0b2529; --axis: #1d5a61; --glass-line: #123c42;
+  --tray: #060505; --tray-lip: #2b2520; --tray-edge: #453d36;  /* under the tape deck keys and the counter */
+  --glass: inset 0 0 0 1px var(--glass-line), 0 0 0 3px var(--tray), 0 4px 0 var(--tray-edge);
+  --drum: linear-gradient(#0c0a09, #3a332d 40%, #3a332d 60%, #0c0a09);
 
-  --stripes: linear-gradient(90deg, #a2306c 0 5px, transparent 5px 8px, #c2631d 8px 13px, transparent 13px 16px,
-    #b5961d 16px 21px, transparent 21px 24px, #157f88 24px 29px, transparent 29px 32px, #4a423b 32px 37px);
+  --stripe-1: #a2306c; --stripe-2: #c2631d; --stripe-3: #b5961d; --stripe-4: #157f88; --stripe-5: #4a423b;
+  --stripes: linear-gradient(90deg, var(--stripe-1) 0 5px, transparent 5px 8px, var(--stripe-2) 8px 13px, transparent 13px 16px,
+    var(--stripe-3) 16px 21px, transparent 21px 24px, var(--stripe-4) 24px 29px, transparent 29px 32px, var(--stripe-5) 32px 37px);
+  --splat-1: var(--stripe-1); --splat-2: var(--stripe-2); --splat-3: #a0841a; --splat-4: var(--stripe-4); --splat-alpha: .3;
   --cap-top: linear-gradient(#5a5047, #473f38); --cap-side: #15120f;
+  --dip-pin: #85796d; --dip-body: #14110f; --bright: #fff; --label-back: rgba(0, 0, 0, .78); --drop-back: rgba(0, 0, 0, .92);
+
+  /* The Looper of the main board: recording, and the rows of steps, which sit on the scope */
+  --rec: #e8412f; --rec-glow: 232, 65, 47; --on-rec: var(--bright); --rec-text: #ff9a8c; --rec-edge: #8c332a;
+  --row-line: #07181a; --row-num: #857a6e; --row-beat: #07191c; --row-first: #0c2a2f; --row-playing: #4a2509;
+  --row-vel: #a9b9b6; --row-none: #2b565c; --row-picked: #1c4950; --row-cursor: #1d3034;
 }
 
 * { box-sizing: border-box; }
-html { background: var(--ground); color-scheme: dark; }
+html { background: var(--ground); color-scheme: var(--scheme); }
 body {
   margin: 0;
   min-height: 100vh;
@@ -51,10 +66,10 @@ body {
 }
 [hidden] { display: none !important; }
 /* Paint thrown at the top right corner. Stays put while the page scrolls. */
-.splat { position: fixed; top: 0; right: 0; z-index: -1; width: clamp(400px, 50vw, 780px); shape-rendering: auto; fill: #a2306c; opacity: .3; }
-.splat path:nth-child(2) { fill: #c2631d; }
-.splat path:nth-child(3) { fill: #a0841a; }
-.splat path:nth-child(4) { fill: #157f88; }
+.splat { position: fixed; top: 0; right: 0; z-index: -1; width: clamp(400px, 50vw, 780px); shape-rendering: auto; fill: var(--splat-1); opacity: var(--splat-alpha); }
+.splat path:nth-child(2) { fill: var(--splat-2); }
+.splat path:nth-child(3) { fill: var(--splat-3); }
+.splat path:nth-child(4) { fill: var(--splat-4); }
 svg { shape-rendering: crispEdges; fill: currentColor; }
 .sprites { position: absolute; width: 0; height: 0; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -68,7 +83,7 @@ h2 svg, nav svg { width: 24px; height: 18px; flex: none; }
 h2 svg { color: var(--accent); }
 .quiet { color: var(--quiet); }
 a { color: inherit; }
-:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .skip { position: absolute; left: -999px; }
 .skip:focus { left: 12px; top: 12px; z-index: 9; background: var(--text); color: var(--ground); padding: 8px 12px; }
 
@@ -90,7 +105,7 @@ nav a[aria-current] svg { color: var(--accent); }
 .lamps li { display: flex; align-items: center; gap: 8px; color: var(--bad); white-space: nowrap; }
 .lamps li::before { content: ""; flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; background: linear-gradient(45deg, transparent 43%, currentColor 43% 57%, transparent 57%); }
 .lamps li.on { color: var(--text); }
-.lamps li.on::before { width: 12px; height: 12px; border: 0; background: var(--accent); box-shadow: 0 0 9px rgba(255, 133, 38, .9); }
+.lamps li.on::before { width: 12px; height: 12px; border: 0; background: var(--accent); box-shadow: 0 0 9px rgba(var(--glow), .9); }
 .notice { padding: 9px 32px; background: var(--raised); color: var(--text); border-bottom: 1px solid var(--accent); }
 
 main { flex: 1; outline: none; }
@@ -108,7 +123,7 @@ main { flex: 1; outline: none; }
 .key.strong { background-color: var(--strong); border-color: var(--strong-edge); color: var(--value); }
 .key:active, .key.lit, .key[aria-pressed="true"] { background-color: var(--accent); border-color: var(--lit-edge); color: var(--on-accent); box-shadow: var(--lit-glow); }
 .key.strong:hover { filter: brightness(1.12); }
-.key:disabled { cursor: default; background: var(--well); border-color: var(--line); color: #766c62; filter: none; box-shadow: none; }
+.key:disabled { cursor: default; background: var(--well); border-color: var(--line); color: var(--off); filter: none; box-shadow: none; }
 .key svg { width: 24px; height: 18px; }
 input[type="text"], input[type="search"], input[type="password"], select {
   min-height: 36px; padding: 4px 10px; border: 1px solid var(--edge); border-radius: var(--radius);
@@ -130,7 +145,7 @@ input[type="checkbox"]:checked::before { content: ""; display: block; height: 10
 .choice label:last-child span { border-radius: 0 var(--radius) var(--radius) 0; }
 .choice input:hover + span { background-color: var(--hover); }
 .choice input:checked + span { background-color: var(--accent); border-color: var(--lit-edge); color: var(--on-accent); box-shadow: var(--lit-glow); position: relative; }
-.choice input:focus-visible + span { outline: 2px solid var(--text); outline-offset: 2px; position: relative; z-index: 1; }
+.choice input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 2px; position: relative; z-index: 1; }
 .bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .pair { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .problem { color: var(--bad); border-left: 3px solid var(--bad); padding: 4px 12px; }
@@ -230,8 +245,8 @@ tbody tr.over { box-shadow: 0 -3px 0 var(--accent); }
 .chip .pair label { min-width: 0; }
 /* A 28 pin chip, marked with the model in use */
 .dip { display: block; width: 100%; max-width: 268px; shape-rendering: auto; }
-.dip path { stroke: #85796d; stroke-width: 13; stroke-dasharray: 8 10.15; }
-.dip rect { fill: #14110f; stroke: var(--edge); }
+.dip path { stroke: var(--dip-pin); stroke-width: 13; stroke-dasharray: 8 10.15; }
+.dip rect { fill: var(--dip-body); stroke: var(--edge); }
 .dip .notch { fill: var(--ground); stroke: var(--edge); stroke-width: 1; stroke-dasharray: none; }
 .dip circle { fill: var(--edge); }
 .dip text { fill: var(--quiet); font-size: 22px; font-weight: 600; letter-spacing: 3px; text-anchor: middle; }
@@ -276,7 +291,7 @@ body:has(#piano[hidden]) #browse-box { height: calc(100vh - 112px - var(--deck))
 #kind-key:hover { background-color: var(--hover); }
 #kind-key.lit { background-color: var(--accent); border-color: var(--lit-edge); color: var(--on-accent); box-shadow: var(--lit-glow); }
 #kind-now { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#kind-list { position: fixed; inset: auto; margin: 0; padding: 6px; overflow-y: auto; columns: 2; column-gap: 6px; background: var(--raised); border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: 0 8px 28px #000; color: inherit; }
+#kind-list { position: fixed; inset: auto; margin: 0; padding: 6px; overflow-y: auto; columns: 2; column-gap: 6px; background: var(--raised); border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: 0 8px 28px var(--shade); color: inherit; }
 .tag { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 2px 8px; border: 0; border-radius: 3px; background: none; color: var(--text); font: inherit; font-size: 14px; text-align: left; break-inside: avoid; cursor: pointer; }
 .tag small { font-size: 13px; color: var(--quiet); }
 .tag:hover, .tag:hover small { background: var(--hover); color: var(--text); }
@@ -299,7 +314,7 @@ body:has(#piano[hidden]) #browse-box { height: calc(100vh - 112px - var(--deck))
 .sound .demo svg { width: 16px; height: 12px; }
 .sound .demo:not(:hover, :active, [aria-pressed="true"]) { border-color: transparent; background: none; box-shadow: none; }
 /* Beside the panel, for the row that the mouse or the keyboard is on */
-#sound-card { position: fixed; left: 0; top: 0; z-index: 6; width: min(300px, calc(100vw - 16px)); padding: 9px 13px 11px; background: var(--raised); border: 1px solid var(--edge); border-radius: var(--radius); box-shadow: 0 8px 28px #000; font-size: 15px; line-height: 1.4; pointer-events: none; }
+#sound-card { position: fixed; left: 0; top: 0; z-index: 6; width: min(300px, calc(100vw - 16px)); padding: 9px 13px 11px; background: var(--raised); border: 1px solid var(--edge); border-radius: var(--radius); box-shadow: 0 8px 28px var(--shade); font-size: 15px; line-height: 1.4; pointer-events: none; }
 #sound-card b { font-weight: 600; color: var(--head); overflow-wrap: anywhere; }
 #sound-card .quiet { font-size: 13px; }
 #sound-card p + p { margin-top: 4px; }
@@ -345,11 +360,11 @@ body:has(#piano[hidden]) #browse-box { height: calc(100vh - 112px - var(--deck))
 #pad-box { position: relative; --c: var(--trace); user-select: none; -webkit-user-select: none; }
 #pad { height: 168px; width: calc(100% - 6px); margin: 3px; cursor: crosshair; }
 #pad-grip, .pad-name { position: absolute; left: 3px; top: 3px; }
-#pad-grip { width: 24px; height: 24px; margin: -12px; border-radius: 50%; border: 2px solid #fff; background: var(--accent); box-shadow: 0 0 0 2px #000, var(--lit-glow); cursor: grab; touch-action: none; }
+#pad-grip { width: 24px; height: 24px; margin: -12px; border-radius: 50%; border: 2px solid var(--bright); background: var(--accent); box-shadow: 0 0 0 2px var(--shade), var(--lit-glow); cursor: grab; touch-action: none; }
 #pad-grip::after { content: ""; position: absolute; inset: -12px; border-radius: 50%; }  /* 44 pixels to hold it by */
 #pad-grip:active { cursor: grabbing; }
-#pad-grip:focus-visible { outline: 2px solid var(--text); outline-offset: 4px; }
-.pad-name { width: 46px; height: 18px; border-radius: 3px; background: rgba(0, 0, 0, .78); color: var(--trace); font-size: 13px; line-height: 17px; text-align: center; pointer-events: none; }
+#pad-grip:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; }
+.pad-name { width: 46px; height: 18px; border-radius: 3px; background: var(--label-back); color: var(--trace); font-size: 13px; line-height: 17px; text-align: center; pointer-events: none; }
 #pad-set { color: var(--value); }
 .shows.ends { justify-content: space-between; margin: -4px 17px 0; }
 .shows.ends > span:first-child:not(:last-child) { flex: none; }
@@ -430,12 +445,12 @@ body:has(#piano[hidden]) #browse-box { height: calc(100vh - 112px - var(--deck))
 #oct-text { min-width: 76px; text-align: center; }
 #piano { position: relative; height: 112px; display: flex; touch-action: none; user-select: none; -webkit-user-select: none; gap: 2px; }
 .white { flex: 1; background: var(--sheen) var(--ivory); border: 1px solid var(--ivory-edge); color: var(--ivory-text); border-radius: 0 0 3px 3px; display: flex; align-items: end; justify-content: center; font-size: 13px; padding-bottom: 4px; }
-.black { position: absolute; top: 0; height: 66px; background: var(--ebony); border-radius: 0 0 3px 3px; border: solid var(--ebony-edge); border-width: 0 2px; color: var(--quiet); display: flex; align-items: end; justify-content: center; font-size: 12px; padding-bottom: 3px; }
+.black { position: absolute; top: 0; height: 66px; background: var(--ebony); border-radius: 0 0 3px 3px; border: solid var(--ebony-edge); border-width: 0 2px; color: var(--ebony-text); display: flex; align-items: end; justify-content: center; font-size: 12px; padding-bottom: 3px; }
 .white, .black { border-bottom: 5px solid var(--c, transparent); cursor: pointer; }
 .black { border-bottom-color: var(--c, var(--ebony-edge)); }
 /* The letter of the computer key that plays it */
-kbd { min-width: 23px; padding: 1px 4px 2px; margin-bottom: 3px; border-radius: 3px; background: var(--cap-top); color: var(--text); font: inherit; text-align: center; box-shadow: inset 0 1px 0 rgba(255, 236, 214, .22), 0 0 0 1px var(--cap-side), 0 3px 0 1px var(--cap-side); }
-.down kbd { transform: translateY(2px); box-shadow: inset 0 1px 0 rgba(255, 236, 214, .22), 0 0 0 1px var(--cap-side), 0 1px 0 1px var(--cap-side); }
+kbd { min-width: 23px; padding: 1px 4px 2px; margin-bottom: 3px; border-radius: 3px; background: var(--cap-top); color: var(--text); font: inherit; text-align: center; box-shadow: inset 0 1px 0 rgba(var(--shine), .22), 0 0 0 1px var(--cap-side), 0 3px 0 1px var(--cap-side); }
+.down kbd { transform: translateY(2px); box-shadow: inset 0 1px 0 rgba(var(--shine), .22), 0 0 0 1px var(--cap-side), 0 1px 0 1px var(--cap-side); }
 .white.down, .black.down { background: var(--accent); border-color: var(--lit-edge); border-bottom-color: var(--c, var(--accent)); color: var(--on-accent); box-shadow: 0 0 16px 1px var(--accent); }
 
 /* MIDI and settings ------------------------------------------------- */
@@ -467,7 +482,7 @@ dt, dd { border-top: 1px solid var(--line); padding: 7px 0; }
 #maps li:not(.editing) > b { flex: 0 0 154px; color: var(--value); font-weight: 600; }
 #maps li > span { flex: 1; min-width: 0; }
 .rows small { display: block; font-size: 14px; }
-small.waits { color: var(--accent); }
+small.waits { color: var(--accent-ink); }
 small:empty { display: none; }
 #maps li > .key, #others .key { min-height: 32px; padding: 2px 10px; }
 #maps .editing { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 18px; align-items: end; padding: 14px 16px 16px; margin: 6px 0; background: var(--face) var(--panel); border: 1px solid var(--strong-edge); border-radius: var(--radius); }
@@ -481,7 +496,7 @@ small:empty { display: none; }
 
 /* First Wi-Fi setup: the Wi-Fi part of the settings, with nothing around it */
 #setup { display: grid; gap: 12px; }
-#setup-address { font-size: 26px; line-height: 1.2; font-weight: 600; color: var(--accent); overflow-wrap: anywhere; white-space: pre-line; }
+#setup-address { font-size: 26px; line-height: 1.2; font-weight: 600; color: var(--accent-ink); overflow-wrap: anywhere; white-space: pre-line; }
 #setup-address:empty, #setup-more:empty { display: none; }
 #setup-leave { text-decoration: none; }
 [data-setup] :is(nav, .lamps, .deck, #settings-title, #wifi-title, #wifi-now, #wifi-forget, #fallback, #band-part, .columns > div + div) { display: none; }
@@ -493,7 +508,7 @@ small:empty { display: none; }
 
 /* The icon beside everything a knob can move: quiet, and lit with the knob's short name ---- */
 .knob { flex: none; width: 15px; height: 15px; shape-rendering: auto; }
-.map-key { position: relative; flex: none; display: inline-flex; align-items: center; gap: 4px; height: 19px; padding: 0 2px; border: 1px solid transparent; border-radius: 3px; background: none; color: #8d8175; font-family: inherit; font-size: 13px; line-height: 17px; font-weight: 400; white-space: nowrap; cursor: pointer; }
+.map-key { position: relative; flex: none; display: inline-flex; align-items: center; gap: 4px; height: 19px; padding: 0 2px; border: 1px solid transparent; border-radius: 3px; background: none; color: var(--map-quiet); font-family: inherit; font-size: 13px; line-height: 17px; font-weight: 400; white-space: nowrap; cursor: pointer; }
 .map-key::after { content: ""; position: absolute; inset: -4px -3px; }
 .map-key .knob { width: 13px; height: 13px; }
 .map-key span:empty { display: none; }
@@ -517,10 +532,10 @@ small:empty { display: none; }
 .map-frame > .map-key.waits { background: var(--ground); }
 
 /* The dialog beside the control, which stays lit meanwhile */
-.chosen { position: relative; z-index: 1; outline: 2px solid var(--accent); outline-offset: 5px; border-radius: 3px; box-shadow: 0 0 0 5px var(--strong), 0 0 22px 6px rgba(255, 133, 38, .35); background-color: var(--strong); }
+.chosen { position: relative; z-index: 1; outline: 2px solid var(--accent); outline-offset: 5px; border-radius: 3px; box-shadow: 0 0 0 5px var(--strong), 0 0 22px 6px rgba(var(--glow), .35); background-color: var(--strong); }
 li.chosen { outline-offset: -2px; box-shadow: none; }
 .found { outline: 2px solid var(--accent); outline-offset: 5px; border-radius: 3px; }
-#mapper { position: fixed; left: 0; top: 0; z-index: 7; width: min(330px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow-y: auto; padding: 14px 16px 16px; background: var(--raised); border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: 0 10px 34px #000; font-size: 15px; line-height: 1.4; }
+#mapper { position: fixed; left: 0; top: 0; z-index: 7; width: min(330px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow-y: auto; padding: 14px 16px 16px; background: var(--raised); border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: 0 10px 34px var(--shade); font-size: 15px; line-height: 1.4; }
 #mapper:focus { outline: none; }
 #mapper-body { display: grid; gap: 12px; margin-top: 10px; }
 .mapper-head { display: flex; align-items: center; gap: 10px; }
@@ -553,7 +568,7 @@ button.tie { cursor: pointer; }
 #tab-stats b { color: var(--value); font-weight: 600; white-space: nowrap; }
 
 /* Knobs, a tab of the panel */
-.lamp { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 7px rgba(255, 133, 38, .8); }
+.lamp { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 7px rgba(var(--glow), .8); }
 .lamp.bad { background: none; border: 2px solid var(--bad); box-shadow: none; }
 #knob-from { display: flex; align-items: center; gap: 10px; }
 #knob-profile { flex: 1; }
@@ -582,11 +597,11 @@ button.tie { cursor: pointer; }
 .buttons .key, .modes .key { width: 46px; min-height: 40px; padding: 0; }
 .buttons #toggle { width: 70px; }
 /* Tape deck: long keys that stay down while they are on, and a counter on drums */
-.buttons { gap: 2px; padding: 3px 3px 7px; margin: 0 0 -2px -3px; background: #060505; border-radius: 6px; }
-.buttons .key { border-radius: 3px 3px 5px 5px; border-color: var(--cap-side); box-shadow: inset 0 1px 0 rgba(255, 236, 214, .18), 0 4px 0 #2b2520; }
-.buttons .key:active, .buttons .key.lit { transform: translateY(3px); border-color: var(--lit-edge); box-shadow: var(--lit-glow), 0 1px 0 #2b2520; }
-#counter { display: flex; align-items: center; gap: 2px; padding: 4px; background: #060505; border-radius: 4px; box-shadow: 0 1px 0 #453d36; font-size: 23px; }
-#counter i { width: 21px; height: 32px; overflow: hidden; font-style: normal; font-weight: 600; line-height: 32px; text-align: center; color: var(--head); background: linear-gradient(#0c0a09, #3a332d 40%, #3a332d 60%, #0c0a09); }
+.buttons { gap: 2px; padding: 3px 3px 7px; margin: 0 0 -2px -3px; background: var(--tray); border-radius: 6px; }
+.buttons .key { border-radius: 3px 3px 5px 5px; border-color: var(--cap-side); box-shadow: inset 0 1px 0 rgba(var(--shine), .18), 0 4px 0 var(--tray-lip); }
+.buttons .key:active, .buttons .key.lit { transform: translateY(3px); border-color: var(--lit-edge); box-shadow: var(--lit-glow), 0 1px 0 var(--tray-lip); }
+#counter { display: flex; align-items: center; gap: 2px; padding: 4px; background: var(--tray); border-radius: 4px; box-shadow: 0 1px 0 var(--tray-edge); font-size: 23px; }
+#counter i { width: 21px; height: 32px; overflow: hidden; font-style: normal; font-weight: 600; line-height: 32px; text-align: center; color: var(--head); background: var(--drum); }
 #counter span { display: block; }
 #counter b { width: 4px; height: 16px; margin: 0 2px; background: linear-gradient(var(--accent) 4px, transparent 4px 12px, var(--accent) 12px); }
 
@@ -595,16 +610,16 @@ button.tie { cursor: pointer; }
 .track b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #deck-time { white-space: nowrap; color: var(--value); }
 .raster { height: 8px; background: var(--well); outline: 1px solid var(--line); border-radius: var(--radius); margin-top: 5px; overflow: hidden; }
-.raster i { display: block; height: 100%; width: 0; background: var(--accent); box-shadow: 0 0 10px rgba(255, 133, 38, .6); }
+.raster i { display: block; height: 100%; width: 0; background: var(--accent); box-shadow: 0 0 10px rgba(var(--glow), .6); }
 .songs { display: flex; align-items: center; gap: 8px; }
 .volume { display: flex; align-items: center; gap: 8px; width: 200px; }
 .volume svg { width: 24px; height: 18px; flex: none; }
 #repeat-one { font-size: 14px; font-weight: 600; }
 
 /* Overlays ----------------------------------------------------------- */
-#drop { position: fixed; inset: 16px; z-index: 8; display: grid; place-items: center; background: rgba(0, 0, 0, .92); border: 3px dashed var(--accent); font-size: 28px; pointer-events: none; }
+#drop { position: fixed; inset: 16px; z-index: 8; display: grid; place-items: center; background: var(--drop-back); border: 3px dashed var(--accent); font-size: 28px; pointer-events: none; }
 dialog { border: 1px solid var(--edge); border-radius: var(--radius); padding: 0; background: var(--panel); color: var(--text); width: min(440px, calc(100vw - 32px)); }
-dialog::backdrop { background: rgba(0, 0, 0, .7); }
+dialog::backdrop { background: var(--backdrop); }
 dialog form { background: none; border: 0; padding: 24px; justify-items: stretch; }
 dialog .bar { justify-content: flex-end; margin-top: 8px; }
 #toast { position: fixed; left: 50%; bottom: 88px; transform: translateX(-50%); background: var(--raised); color: var(--text); border: 1px solid var(--accent); border-radius: var(--radius); padding: 11px 20px; z-index: 9; max-width: calc(100vw - 32px); visibility: hidden; }
@@ -619,7 +634,7 @@ dialog .bar { justify-content: flex-end; margin-top: 8px; }
 .info[aria-expanded="true"] { background: var(--accent); border-color: var(--lit-edge); color: var(--on-accent); }
 .patch-do .info { align-self: center; margin: 0 6px; }
 .bar > .named { margin-right: auto; }
-#help { position: fixed; left: 0; top: 0; z-index: 7; width: min(310px, calc(100vw - 16px)); padding: 11px 14px 13px; background: var(--raised); border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: 0 8px 28px #000; font-size: 15px; line-height: 1.4; }
+#help { position: fixed; left: 0; top: 0; z-index: 7; width: min(310px, calc(100vw - 16px)); padding: 11px 14px 13px; background: var(--raised); border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: 0 8px 28px var(--shade); font-size: 15px; line-height: 1.4; }
 #help b { font-weight: 600; color: var(--head); }
 #help p { margin-top: 4px; }
 #help .try { color: var(--value); }

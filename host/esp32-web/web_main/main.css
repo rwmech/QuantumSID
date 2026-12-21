@@ -9,7 +9,7 @@
  */
 
 /* Transport: on top of the live page, and stays there while it scrolls */
-.transport { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 16px 30px; flex-wrap: wrap; margin: -22px -32px 22px; padding: 12px 32px 14px; background: var(--top); border-bottom: 1px solid var(--line); box-shadow: 0 6px 14px rgba(0, 0, 0, .5); }
+.transport { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 16px 30px; flex-wrap: wrap; margin: -22px -32px 22px; padding: 12px 32px 14px; background: var(--top); border-bottom: 1px solid var(--line); box-shadow: 0 6px 14px var(--soft-shade); }
 .transport .buttons { gap: 5px; padding: 5px 5px 9px; margin: 0; }
 .transport .buttons .key { width: auto; min-width: 92px; min-height: 48px; padding: 2px 14px; }
 .where, .meter-pick { display: grid; gap: 4px; }
@@ -48,7 +48,7 @@
 .away :is(.tune-box, .level-box) { opacity: .45; }
 /* Lights up when the unit starts a note */
 .notes { flex: none; width: 13px; height: 13px; border-radius: 50%; background: var(--well); border: 1px solid var(--edge); box-shadow: var(--inset); }
-.notes.on { background: var(--accent); border-color: var(--lit-edge); box-shadow: 0 0 10px rgba(255, 133, 38, .9); }
+.notes.on { background: var(--accent); border-color: var(--lit-edge); box-shadow: 0 0 10px rgba(var(--glow), .9); }
 .tune-box { display: grid; gap: 9px; min-width: 0; grid-column: 3; }
 .tune-box > .pair:first-child { flex-wrap: nowrap; gap: 6px; }
 .tune-box .track { margin-left: 8px; }
@@ -58,7 +58,7 @@
 .voices { gap: 8px; }
 .voices > .named { color: var(--quiet); font-size: 14px; margin-right: 4px; }
 .key.voice { min-height: 32px; color: var(--c); border-color: var(--c); font-weight: 600; }
-.key.voice[aria-pressed="true"] { background: var(--c); border-color: var(--c); color: #000; box-shadow: none; }
+.key.voice[aria-pressed="true"] { background: var(--c); border-color: var(--c); color: var(--on-voice); box-shadow: none; }
 .key.voice[aria-pressed="false"] { opacity: .6; text-decoration: line-through; }
 .level-box { display: flex; align-items: end; gap: 14px; grid-column: 4; }
 .level-box .field { flex: 1; min-width: 0; }
@@ -72,7 +72,7 @@
 
 /* The name of the tune opens the list of all that are on that instrument */
 .tune-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 0; background: none; border: 0; color: inherit; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
-.tune-name::after { content: ' \25BE'; color: var(--accent); }
+.tune-name::after { content: ' \25BE'; color: var(--accent-ink); }
 .tune-name[aria-expanded="true"]::after { content: ' \25B4'; }
 .tune-name:hover { text-decoration: underline; }
 .under { gap: 8px 22px; }

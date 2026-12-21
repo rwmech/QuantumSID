@@ -63,9 +63,10 @@ const char kPage[] = R"(<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Synth</title>
 <style>
-body{background:#1b1917;color:#e8e2d8;font:16px/1.5 system-ui,sans-serif;max-width:40em;margin:2em auto;padding:0 1em}
-h1{color:#ff9a3c;font-size:1.4em}h1 small{display:block;font-size:.5em;font-weight:400;color:#a89f92}td{padding:.2em 1em .2em 0;vertical-align:top}td:first-child{color:#a89f92}
-button,input{font:inherit}button{background:#ff9a3c;color:#1b1917;border:0;padding:.4em 1em;border-radius:4px}
+:root{--top:#1b1917;--text:#e8e2d8;--quiet:#a89f92;--accent:#ff9a3c;--accent-ink:#ff9a3c;--on-accent:#1b1917}
+body{background:var(--top);color:var(--text);font:16px/1.5 system-ui,sans-serif;max-width:40em;margin:2em auto;padding:0 1em}
+h1{color:var(--accent-ink);font-size:1.4em}h1 small{display:block;font-size:.5em;font-weight:400;color:var(--quiet)}td{padding:.2em 1em .2em 0;vertical-align:top}td:first-child{color:var(--quiet)}
+button,input{font:inherit}button{background:var(--accent);color:var(--on-accent);border:0;padding:.4em 1em;border-radius:4px}
 #said{min-height:1.5em}
 </style></head><body>
 <h1>Synth<small id="tag"></small></h1>
