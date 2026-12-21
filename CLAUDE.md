@@ -31,7 +31,7 @@ What runs on the boards:
 |---|---|
 | RP2350-Zero of the SID | 81975e3. Nothing in later commits changes what it does |
 | ESP32-S3 of the SID | 1229761: its own keyboard can play the band, and the web server reads no body at the sender's pace. Tunes, sounds, lengths and mappings stayed. Lowest free heap 117 KB after 12 h in the band, 152 KB free then. 187 gaps in the radio in those 12 h, the longest 1.8 s, with 3 restarts of the main board for flashing among them |
-| ESP32-S3 main board | ef26a20: the looper per instrument with its review fixes, a click that can be switched on, and songs as .mid files that can be uploaded, loaded and downloaded, with no keys on the page yet. The owner tried the looper on 2026-12-21: works to a degree, his requests are in the decisions log |
+| ESP32-S3 main board | adfdecb: the looper per instrument with its review fixes, a click that can be switched on, and songs on the Looper page: open, load, play, stop and save a .mid file. 1242 KB of PSRAM left after the looper and songs, read from its log. The owner tried the looper on 2026-12-21: works to a degree, his requests are in the decisions log |
 | ESP32-S3 of the MIDI bridge, a camera board | e710302: joins the band, passes on what the gear plays under every PORT setting, and has a page for updates. Boots on Solo with 196 KB free, read from its console. No gear plugged in yet. Added once from the main board in 0.3 s with a19e445, then removed again |
 
 The SID works and the owner uses it:
@@ -164,7 +164,7 @@ The v0.1 board in `hardware/` is a draft of the sound module: generated and chec
   - A metronome: one switch on the Looper page, on means it clicks whenever the clock runs, recording or not. Played by the instrument picked there, never recorded. It replaces "click only while something records".
   - Retry: ends the take, throws it away so the loop is as before, and records again at the same bar, with the lead-in again if one was used.
   - Recorded bars can be dragged and dropped on any bar on the screen. Clicking one shows how to quantize it, make it shorter or longer, and move it earlier or later than the exact beat. Taken to include the bars of other instruments, not asked.
-- 2026-12-21: A recording instrument is wanted (owner): it records a loop from a guitar, a microphone and so on, and plays it back as part of the band, vocals included. Also wanted: a rendered file of everything the band plays. Being designed on lane/recorder, in docs/recorder.md, for the owner to decide.
+- 2026-12-21: A recording instrument is wanted (owner): it records a loop from a guitar, a microphone and so on, and plays it back as part of the band, vocals included. Also wanted: a rendered file of everything the band plays. Designed in docs/recorder.md (on main since 2026-12-21), with open questions for the owner. Nothing built.
 
 ## Hardware v0.1 draft board (see hardware/README.md)
 
