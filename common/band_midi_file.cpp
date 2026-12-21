@@ -393,6 +393,8 @@ size_t write_midi(const Looper &l, const Song &s, MidiReader &reader, uint8_t *o
 
 template <typename OnEvent, typename OnMeta>
 void MidiReader::walk(OnEvent &&on_event, OnMeta &&on_meta) {
+  memset(down_, 0, sizeof(down_));  // each chunk lets go of its own. This is for whatever else
+  memset(held_, 0, sizeof(held_));
   int chunk = 0;
   for (size_t at = first_chunk_; at < size_;) {
     if (size_ - at < 8) {

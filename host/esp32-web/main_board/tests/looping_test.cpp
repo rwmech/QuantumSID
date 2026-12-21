@@ -1315,3 +1315,249 @@ TEST(loops_that_move_are_read_once_they_are_stored)
     }
     CHECK(keys == std::set<int>({50, 55, 57}));
 }
+
+// A song as a MIDI file ------------------------------------------------------------------
+
+namespace {
+
+// As the web server does it, see web_band.inc
+Bytes save_song(Stage &s, int64_t date)
+{
+    const size_t size = s.loops->write_song(date, s.now);
+    s.woken = true;
+    return Bytes(s.loops->song_file(), s.loops->song_file() + size);
+}
+const char *open_song(Stage &s, const Bytes &file, std::string &offer)
+{
+    std::copy(file.begin(), file.end(), s.loops->song_file());
+    Json j;
+    const char *const problem = s.loops->open_song(file.size(), s.now, j);
+    offer = j.text();
+    return problem;
+}
+const char *load_song(Stage &s, const std::string &text, std::string &left)
+{
+    cJSON *const body = cJSON_Parse(text.c_str());
+    CHECK(body != nullptr);
+    Json j;
+    const char *const problem = s.loops->load_song(body, s.now, j);
+    cJSON_Delete(body);
+    left = j.text();
+    s.woken = true;
+    return problem;
+}
+const char *song(Stage &s, const std::string &more)
+{
+    cJSON *const body = cJSON_Parse(("{\"do\":\"song\"" + more + "}").c_str());
+    CHECK(body != nullptr);
+    uint32_t changed = 7;
+    const char *const problem = s.loops->change(body, s.now, changed);
+    cJSON_Delete(body);
+    CHECK_EQ(changed, 0u);
+    s.woken = true;
+    return problem;
+}
+bool has(const Bytes &b, const char *text)
+{
+    return std::search(b.begin(), b.end(), text, text + strlen(text)) != b.end();
+}
+double number_in(const std::string &json, const char *path0, int index = -1, const char *path1 = nullptr)
+{
+    cJSON *const all = cJSON_Parse(json.c_str());
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(all, path0);
+    if (index >= 0) {
+        v = cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(v, index), path1);
+    }
+    const double n = cJSON_IsNumber(v) ? v->valuedouble : cJSON_IsBool(v) ? cJSON_IsTrue(v) : -999;
+    cJSON_Delete(all);
+    return n;
+}
+
+// A type 1 file as another program writes it: 480 in a beat, a bass on channel 1 and a kit on 10
+Bytes foreign_song(int bars)
+{
+    Bytes f = {'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 1, 0, 3, 0x01, 0xE0};
+    const auto chunk = [&](const Bytes &events) {
+        const Bytes head = {'M', 'T', 'r', 'k', 0, 0, static_cast<uint8_t>((events.size() + 4) >> 8), static_cast<uint8_t>(events.size() + 4)};
+        f.insert(f.end(), head.begin(), head.end());
+        f.insert(f.end(), events.begin(), events.end());
+        f.insert(f.end(), {0, 0xFF, 0x2F, 0});
+    };
+    chunk({0, 0xFF, 0x03, 4, 'J', 'a', 'm', '!', 0, 0xFF, 0x51, 3, 0x07, 0xA1, 0x20});
+    Bytes bass = {0, 0xFF, 0x03, 4, 'B', 'a', 's', 's'}, kit = {0, 0xFF, 0x03, 3, 'K', 'i', 't'};
+    for (int beat = 0; beat < bars * 4; beat++) {  // a quarter note on each beat, 480 ticks
+        if (beat) {
+            bass.push_back(0x78);  // the rest of the beat before
+            kit.insert(kit.end(), {0x83, 0x00});
+        } else {
+            bass.push_back(0);
+            kit.push_back(0);
+        }
+        bass.insert(bass.end(), {0x90, 40, 90, 0x82, 0x68, 0x80, 40, 0});  // 360 ticks long
+        kit.insert(kit.end(), {0x99, 36, 100, 0x60, 0x89, 36, 0});
+    }
+    chunk(bass);
+    chunk(kit);
+    return f;
+}
+
+}  // namespace
+
+// Saved as a MIDI file, with the names of the instruments, and loaded again as it was. The loops
+// stop when it is loaded, and are stored for each instrument as usual
+TEST(a_song_goes_out_and_comes_back_as_a_midi_file)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    pad(s, s.unit, 0, 50);
+    pad(s, s.other, 1, 70);
+    run_clock(s);
+    s.until(0.5);
+    CHECK(s.unit.down[0][50] && s.other.down[0][70]);
+    const Bytes file = save_song(s, 1767225600);
+    CHECK(file.size() > 14 && memcmp(file.data(), "MThd", 4) == 0);
+    CHECK(has(file, "SID") && has(file, "SID 2"));  // as the main board calls them
+    s.until(1.5);
+    CHECK(s.unit.down[0][50]);  // nothing stopped for it
+    CHECK(!s.ask("clear", &s.unit, 0));
+    CHECK(!s.ask("clear", &s.other, 1));
+    s.pass(100);
+    CHECK(s.notes(0).empty() && s.notes(1).empty());
+    std::string offer, left;
+    CHECK(!open_song(s, file, offer));
+    CHECK_EQ(number_in(offer, "ours"), 1);
+    CHECK_EQ(number_in(offer, "changed"), 0);
+    CHECK(!load_song(s, "{}", left));
+    CHECK_EQ(number_in(left, "notes"), 0);
+    CHECK_EQ(s.notes(0).size(), 1u);
+    CHECK_EQ(s.first(0).a, 50);
+    CHECK_EQ(s.notes(1).size(), 1u);
+    CHECK_EQ(s.first(1).a, 70);
+    SAYS(load_song(s, "{}", left), "Send the file first");  // once
+    s.pass(3000);
+    CHECK(s.disk.file.count(Bytes(s.unit.id, s.unit.id + 6)) == 1);
+    CHECK(s.disk.file.count(Bytes(s.other.id, s.other.id + 6)) == 1);
+    // The same file again is the same file, but for the date that was not given
+    s.pass(5000);
+    const Bytes again = save_song(s, 0);
+    CHECK(again == file);
+    SAYS(song(s, ",\"play\":0"), "no order of scenes");
+    s.loops->look(s.seen, s.now);
+    CHECK(!s.seen.song.playing && s.seen.song.entries == 0);
+}
+
+// A file from another program: what is in it, which part goes where, and it plays as a song
+TEST(a_midi_file_from_elsewhere_plays_on_the_instruments)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    pad(s, s.unit, 0, 50);
+    std::string offer, left;
+    CHECK(!open_song(s, foreign_song(8), offer));
+    CHECK_EQ(number_in(offer, "ours"), 0);
+    CHECK_EQ(number_in(offer, "tempo"), 12000);
+    CHECK_EQ(number_in(offer, "bars"), 8);
+    CHECK_EQ(number_in(offer, "parts", 0, "channel"), 1);
+    CHECK_EQ(number_in(offer, "parts", 0, "notes"), 32);
+    CHECK_EQ(number_in(offer, "parts", 1, "channel"), 10);
+    CHECK(number_in(offer, "parts", 0, "to") >= 0);  // there are instruments, so it goes somewhere
+    CHECK(!load_song(s, "{\"to\":[1,0]}", left));
+    CHECK_EQ(number_in(left, "notes"), 0);
+    s.pass(100);
+    CHECK(!s.unit.down[0][50]);  // what played has stopped
+    s.loops->look(s.seen, s.now);
+    CHECK(s.seen.song.entries > 0 && !s.seen.song.playing);
+    CHECK(strcmp(s.seen.song.title, "Jam!") == 0);
+    SAYS(song(s, ",\"play\":" + std::to_string(s.seen.song.entries)), "makes no sense");
+    CHECK(!song(s, ",\"play\":0"));
+    run_clock(s);
+    s.unit.all.clear();
+    s.other.all.clear();
+    s.until(2);
+    CHECK_EQ(starts(s.other, 40), 8);  // the bass on the second
+    CHECK_EQ(starts(s.unit, 36), 8);   // the kit on the first
+    CHECK_EQ(starts(s.unit, 50), 0);
+    s.loops->look(s.seen, s.now);
+    CHECK(s.seen.song.playing && s.seen.song.entry >= 0);
+    CHECK(!song(s, ",\"stop\":true"));
+    s.until(2.99);
+    s.unit.all.clear();
+    s.other.all.clear();
+    s.until(5);
+    CHECK(s.unit.all.empty() && s.other.all.empty());
+    CHECK_EQ(s.unit.sounds() + s.other.sounds(), 0);
+    s.loops->look(s.seen, s.now);
+    CHECK(!s.seen.song.playing && s.seen.song.entry == -1);
+    CHECK(!song(s, ",\"title\":\"Another\""));
+    s.loops->look(s.seen, s.now);
+    CHECK(strcmp(s.seen.song.title, "Another") == 0);
+}
+
+// Whatever comes in, nothing breaks, and what is wrong is said before anything is stopped
+TEST(a_hostile_midi_file_changes_nothing)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    pad(s, s.unit, 0, 50);
+    run_clock(s);
+    std::string offer, left;
+    CHECK(open_song(s, Bytes(), offer) != nullptr);
+    Json ignored;
+    CHECK(s.loops->open_song(band::kMostFile + 1, s.now, ignored) != nullptr);
+    test::Random random(5);
+    const Bytes good = foreign_song(4);
+    for (int i = 0; i < 300; i++) {
+        Bytes bad = good;
+        if (i % 3 == 0) {
+            bad.resize(random.below(static_cast<uint32_t>(good.size())));
+        }
+        for (int k = 0; k < 1 + i % 8; k++) {
+            if (!bad.empty()) {
+                bad[random.below(static_cast<uint32_t>(bad.size()))] ^= static_cast<uint8_t>(1 + random.below(255));
+            }
+        }
+        if (bad.empty() || open_song(s, bad, offer)) {
+            SAYS(load_song(s, "{\"to\":[0]}", left), "Send the file first");
+        }
+    }
+    CHECK(open_song(s, Bytes(good.begin(), good.begin() + 30), offer) != nullptr);
+    SAYS(load_song(s, "{\"to\":[0]}", left), "Send the file first");
+    CHECK(!open_song(s, good, offer));
+    for (const char *wrong : {"{}", "{\"to\":5}", "{\"to\":[0,0,0]}", "{\"to\":[12]}", "{\"to\":[-2]}", "{\"to\":[0.5]}",
+                              "{\"to\":[\"0\"]}", "{\"to\":[0],\"programs\":1}"}) {
+        SAYS(load_song(s, wrong, left), "makes no sense");
+    }
+    s.until(4.5);
+    CHECK(s.unit.down[0][50]);  // still playing, nothing was taken
+    CHECK_EQ(s.notes(0).size(), 1u);
+    s.loops->song_file();  // a new file is on its way
+    SAYS(load_song(s, "{\"to\":[0,1]}", left), "Send the file first");
+    for (const char *wrong : {"", ",\"play\":-1", ",\"play\":\"0\"", ",\"stop\":false", ",\"title\":5"}) {
+        CHECK(song(s, wrong) != nullptr);
+    }
+    CHECK(s.unit.down[0][50]);
+}
+
+// Not while the loops of an instrument are still being read: they would come over the song
+TEST(a_song_waits_for_the_loops_being_read)
+{
+    Stage s(true);
+    s.disk.ready = false;
+    if (!s.join()) {
+        return;
+    }
+    std::string offer, left;
+    CHECK(!open_song(s, foreign_song(4), offer));
+    CHECK_EQ(number_in(offer, "parts", 0, "to"), -1);  // nobody to give it to yet
+    SAYS(load_song(s, "{\"to\":[0,1]}", left), "still being read");
+    s.disk.ready = true;
+    s.pass(500);
+    CHECK(!load_song(s, "{\"to\":[0,1]}", left));
+    CHECK(!s.notes(0).empty() && !s.notes(1).empty());
+}

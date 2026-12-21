@@ -5,6 +5,7 @@ The looper itself is `common/band_looper.h`, with its rules in the head of that 
 | File | What it does |
 |---|---|
 | `loop_json.h`, `loop_json.cpp` | what the page is told about the loops, a loop as bytes, and the check of everything the page asks for |
+| `song_json.h`, `song_json.cpp` | the song for the page: a MIDI file that comes in, what is in it and where each part would go, loading it, the file that goes out, play and stop |
 | `loop_json_test.cpp`, `run.py` | the PC tests of it. `run.py` also builds the next one |
 | `loop_host.cpp` | the looper as a program for the PC, one question and one answer in a line |
 | `../tools/mock_loops.py` | the page with that program behind it, and the made-up band of `mock_main.py` |
@@ -34,3 +35,16 @@ python main_board/tools/mock_loops.py --demo
 - A key of the computer that is held down is one step for undo, however often it repeats.
 - More than 256 notes are moved up or down only all together, by the board.
 - A key typed on the computer writes a note and does not play it.
+
+## A song as a MIDI file
+
+The page talks to the board like this, all in `../web_band.inc`:
+
+- `POST /api/song` with the file as its body, 512 KB at most. The answer says what is in it: title, tempo, beats, bars, whether it is one of ours (`ours`) and whether another program has changed its notes (`changed`), and its parts with channel (1 to 16), notes, lowest and highest key, notes at once, program, and `to`, the track it would go to, -1 for none.
+- `POST /api/song/load` with `{"to": [track for each part], "programs": true}`. For one of ours `to` is not looked at. It stops all that plays and puts the song in place of all loops, which are then stored for each instrument as usual. The answer says what was left out, see `Left` in `common/band_midi_file.h`. Not while the loops of an instrument are still being read, and only once for each file that was sent.
+- `GET /api/song.mid?date=N` makes the file of all loops and the song, N in seconds since 1970 as the page knows it, 0 to keep the date the song has.
+- Play and stop go with the loops: `POST /api/loops` with `{"do":"song","play":entry}`, `{"do":"song","stop":true}` or `{"do":"song","title":"..."}`. The state has `"song"` beside `"tracks"`: title, entries, bars, playing, entry and the tick it began.
+- A file that is too large or empty is answered before its body is read, and the connection is closed, so that nobody holds the board with a slow body. Every request has the time of `Patience` in `main/web.cpp`.
+- The file is read in the task of the web server, outside the lock of the loops: only the instruments are asked for inside it. Loading is inside it, because it puts the patterns in the looper. All that plays stops then anyway. Making a file copies the patterns one by one inside the lock, as storing them does, and writes the file from the copy outside it, so that no note of a loop waits for it. Measured on the PC for 8 tracks of 1,800 notes: 1.6 ms to read the file, 1.4 ms to load it, 7.4 ms to make one.
+- Decided here and open for the owner: loading a song replaces the loops of all instruments, like opening a project. The scenes and the order are kept only until the board restarts. A sampler counts as drums when parts are given out.
+- All of it takes about 3 MB of the external memory: 512 KB for the file, 481 KB to load one from another program, 1.94 MB for the copy a file is made from.

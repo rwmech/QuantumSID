@@ -100,7 +100,10 @@ void state(Json &j, const char *key, const View &v)
         j.num("undos", t.undos).num("redos", t.redos).num("voices", t.voices).num("early", t.early / 1000);
         j.flag("ready", t.ready).end_obj();
     }
-    j.end_arr().end_obj();
+    j.end_arr();
+    j.obj("song").str("title", v.song.title).num("entries", v.song.entries).num("bars", v.song.bars);
+    j.flag("playing", v.song.playing).num("entry", v.song.entry).num("began", v.song.began).end_obj();
+    j.end_obj();
 }
 
 size_t pattern(const Looper &l, int track, int slot, uint8_t *out, size_t room)

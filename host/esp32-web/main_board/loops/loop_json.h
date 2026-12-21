@@ -1,7 +1,7 @@
 /*
  * loop_json.h
  * Description: the loops of the main board as the page gets them, and what the page asks for
- * Status: complete for loops, not joined to the firmware yet. Scenes and songs are not in here
+ * Status: complete for loops. The song is in song_json.h, which fills in View::song
  * Required: common/band_looper.h, main/text.h, cJSON
  *
  * No hardware and no lock in here, as in band_json.h. Whoever calls what takes a Looper holds
@@ -16,6 +16,7 @@
 #include <stdint.h>
 
 #include "band_looper.h"
+#include "band_song.h"
 #include "cJSON.h"
 #include "text.h"
 
@@ -38,6 +39,13 @@ struct View {
     uint8_t count_in, new_bars;
     int8_t click = -1;  // the track that plays it, -1: none
     bool kept = true;   // over a restart
+    struct Song {       // filled in by song_json.h
+        bool playing = false;
+        int entries = 0, bars = 0;
+        int entry = -1;      // that plays now, -1 for none
+        int64_t began = 0;   // the tick of the band at which that entry began
+        char title[band::Song::kTitle] = {};
+    } song;
 };
 
 void look(const band::Looper &l, uint64_t now, View &v);

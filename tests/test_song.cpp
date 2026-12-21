@@ -1156,30 +1156,47 @@ TEST(midi_file_running_status_over_meta_and_sysex) {
 }
 
 TEST(midi_file_with_many_tracks) {
-  // A key held at the end of a track is let go there, and not by the next one. Tracks after 256
-  // are left out, and said to be
+  // A key held at the end of a track is let go there, and not by the next track or file. Tracks
+  // after 256 are left out, and said to be
   Made m(1, 300, 480);
   m.begin();
-  m.add(0, {0x90, 60, 90});  // never let go
+  m.add(0, {0x90, 60, 90});  // never let go, below 64 and above
+  m.add(0, {0x90, 100, 90});
   m.end();
   m.begin();
-  m.add(100, {0x80, 60, 0});  // an end without a start
+  m.add(100, {0x80, 60, 0});  // ends without a start
+  m.add(0, {0x80, 100, 0});
   m.add(0, {0x90, 62, 90});
   m.add(100, {0x80, 62, 0});
   m.end();
   for (int i = 2; i < 300; i++) {
     m.begin();
-    m.add(0, {0x90 | (i & 7), 30 + i % 90, 90});
-    m.add(100, {0x80 | (i & 7), 30 + i % 90, 0});
+    if (i == 256) {  // the first that is left out
+      m.add(0, {0x93, 70, 90});
+      m.add(100, {0x83, 70, 0});
+    }
     m.end();
   }
   std::unique_ptr<MidiReader> r(new MidiReader);
   CHECK(r->open(m.all.data(), m.all.size()) == nullptr);
   CHECK(r->cut_short());
-  if (!CHECK(r->parts() >= 2)) return;
-  CHECK(r->part(0).chunk == 0 && r->part(0).notes == 1 && r->part(0).lowest == 60);
+  if (!CHECK_EQ(r->parts(), 2)) return;
+  CHECK(r->part(0).chunk == 0 && r->part(0).notes == 2 && r->part(0).lowest == 60 && r->part(0).highest == 100);
   CHECK(r->part(1).chunk == 1 && r->part(1).notes == 1 && r->part(1).lowest == 62);
-  for (int i = 0; i < r->parts(); i++) CHECK(r->part(i).chunk < 256);
+  // A file whose track stops without an end, with a key held
+  Made cut(1, 1, 480);
+  cut.begin();
+  cut.add(0, {0x90, 101, 90});
+  cut.all[cut.from - 1] = static_cast<uint8_t>(cut.all.size() - cut.from);
+  CHECK(r->open(cut.all.data(), cut.all.size()) == nullptr);
+  Made next(1, 1, 480);
+  next.begin();
+  next.add(100, {0x80, 101, 0});
+  next.add(0, {0x90, 50, 90});
+  next.add(100, {0x80, 50, 0});
+  next.end();
+  CHECK(r->open(next.all.data(), next.all.size()) == nullptr);
+  if (CHECK_EQ(r->parts(), 1)) CHECK(r->part(0).notes == 1 && r->part(0).lowest == 50);
 }
 
 TEST(midi_file_with_a_long_silence) {
@@ -1248,6 +1265,9 @@ TEST(midi_file_play_through_that_is_told_it_is_enough) {
     for (int t = 0; t < 3; t++) {
       Enough out(1 + random.below(40));
       band::play_through(rig.looper, rig.song, t, band::bars_of(rig.song), out);
+      for (size_t i = out.most; i < out.all.size(); i++) {  // what ends it, where it stopped
+        CHECK_EQ(std::get<0>(out.all[i]), std::get<0>(out.all[out.most - 1]));
+      }
       int down[128] = {};
       bool pedal = false, bent = false;
       for (const auto &[at, status, a, b] : out.all) {
