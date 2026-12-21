@@ -30,6 +30,8 @@
 #   /__nolist?1                  the tunes cannot be asked for, 2: half of the list, 3: with entries that are none
 #   /__slow?0.5                  the list takes that long. The answer is how often it was asked for
 #   /__log                       what the main board has sent to the units, and forgets it
+#   /__setups                    the setups as the mock has them: their texts, the one in use
+#   /__setups?broken             the one in use is broken, as if its file was damaged
 #
 # http://localhost:8081/?test clicks through the page and lists what passed. Start the server
 # again before a second run, the test changes the made-up data.
@@ -56,6 +58,19 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(PROJECT, "tools"))
 import web_parts  # noqa: E402
+
+SETUP_NAME = re.compile(r"^[A-Za-z0-9_-]{1,24}$")
+# The example of docs/mapper.md, as a setup that is on the board
+EXAMPLE_SETUP = """quantumband 1
+device akai = 1234:5678 "Example 49"
+instrument sid = sid "SID"
+instrument bass = synth "Synth"
+
+akai:*:keys0..59   -> bass -12      # a split, the lower part an octave down
+akai:*:keys60..127 -> sid
+akai:1:cc74    -> sid:1-filter-cutoff#4105 20..100%
+akai:2:keys -> sid
+"""
 
 parser = argparse.ArgumentParser(description="Serves the page of the main board with a made-up band")
 parser.add_argument("--port", type=int, default=8081)
@@ -161,6 +176,8 @@ class Band:
         if not args.first_start:
             self.wifi.update(joined=True, network="Example network", address="192.168.1.51", signal=-52)
         self.scanned = False
+        self.setups = {"Main": "quantumband 1\n", "Gig": EXAMPLE_SETUP}
+        self.setup_in_use, self.setup_serial, self.setup_broken = "Main", 1, False
         self.started = time.time()
         self.lights = 0
 
@@ -368,6 +385,70 @@ class Band:
             return NONSENSE
         return None
 
+    def setups_json(self):
+        """As setups.cpp has it, roughly: lines that are not keys of all channels are not built yet."""
+        text = self.setups[self.setup_in_use]
+        lines = []
+        for at, line in enumerate(text.split("\n"), 1):
+            words = line.split("#")[0].split()
+            if len(words) < 3 or words[1] != "->":
+                continue
+            source = words[0].split(":")
+            if len(source) == 3 and not source[2].startswith("keys"):
+                lines.append(dict(at=at, is_="notbuilt", why="Not built yet: knobs, pads, bend and touch of a setup. The knob icons on the page work as before", text=line))
+            elif len(source) == 3 and source[1] != "*":
+                lines.append(dict(at=at, is_="notbuilt", why="Not built yet: keys of one MIDI channel. Keys of all channels, with *, play", text=line))
+        for l in lines:
+            l["is"] = l.pop("is_")
+        broken = self.setup_broken
+        return dict(serial=self.setup_serial, ok=True, active=self.setup_in_use, broken=broken, names=sorted(self.setups),
+                    mistakes=[dict(line=0, what="the file could not be read")] if broken else [], lines=[] if broken else lines, more=0)
+
+    def setup_action(self, body):
+        what, name = body.get("do"), body.get("name")
+        if not isinstance(name, str) or not SETUP_NAME.match(name):
+            return "A name has 1 to 24 letters A to Z, digits, - and _"
+        found = next((n for n in self.setups if n.lower() == name.lower()), None)
+        if what == "use":
+            if not found:
+                return "There is no setup with that name"
+            self.setup_in_use, self.setup_broken = found, False
+        elif what == "new":
+            if found:
+                return "There is a setup with that name already"
+            if len(self.setups) == 16:
+                return "There are 16 setups. Delete one first"
+            self.setups[name] = self.setups[self.setup_in_use]
+            self.setup_in_use = name
+        elif what == "delete":
+            if not found:
+                return "There is no setup with that name"
+            if found == self.setup_in_use:
+                return "This setup is in use. Use another one first"
+            del self.setups[found]
+        else:
+            return NONSENSE
+        self.setup_serial += 1
+        return None
+
+    def put_setup(self, name, data):
+        """Read all or nothing. Only the first line is checked here, the board checks everything."""
+        if not SETUP_NAME.match(name or ""):
+            return 400, dict(error="A name has 1 to 24 letters A to Z, digits, - and _")
+        if len(data) > 32768:
+            return 413, dict(error="A setup is 32 KB at most")
+        text = data.decode("utf-8", "replace")
+        if text.split("\n")[0].strip() != "quantumband 1":
+            return 400, dict(error="The setup has mistakes. Nothing was changed", mistakes=[dict(line=1, what="the first line has to be: quantumband 1")], count=1)
+        found = next((n for n in self.setups if n.lower() == name.lower()), None)
+        if not found and len(self.setups) == 16:
+            return 400, dict(error="There are 16 setups. Delete one first", mistakes=[], count=0)
+        self.setups[found or name] = text
+        if (found or name) == self.setup_in_use:
+            self.setup_broken = False
+        self.setup_serial += 1
+        return 200, dict(mistakes=[], count=0)
+
     def set_plays(self, body):
         """As devices::clean() on the board: anything that does not fit is refused as a whole."""
         d, parts = body.get("device"), body.get("parts")
@@ -389,8 +470,11 @@ class Band:
                     return NONSENSE
                 to.append(dict(id=tid, transpose=move))
             clean.append(dict(low=low, high=high, to=to))
+        if self.setup_broken:
+            return "The setup in use has mistakes. Load it again without them, or use another one"
         self.plays[d] = clean
         self.plays_sent += 1
+        self.setup_serial += 1  # the board writes the keys lines into the text in use, the mock only says so
         return None
 
     # The knobs
@@ -525,6 +609,7 @@ class Band:
                                ((0, 0, "Example MPK 49", self.keyboard), (1, 1, "Example Pads", self.pads)) if on]),
             clock=dict(running=self.running, tempo=self.tempo, beats=self.beats, beat=whole, ms=round((beat - whole) * 6e6 / self.tempo)),
             usb=dict(state="ready" if self.keyboard else "empty", name="Example MPK 49" if self.keyboard else "", ever=True, errors=0, recoveries=0),
+            setups=dict(serial=self.setup_serial),
             midi=dict(serial=self.serial, learning=learning, key=self.key, learned=self.learned, index=self.index,
                       problem=self.problem, waiting=sorted(self.waiting)),
             settings=dict(light=self.light), wifi=self.wifi_json(), system=dict(version="0.1.0", uptime=int(time.time() - self.started)))
@@ -657,6 +742,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, dict(serial=band.serial, maps=band.maps))
             if url.path == "/api/stats":
                 return self.reply(200, band.stats_json())
+            if url.path == "/api/setups":
+                return self.reply(200, band.setups_json())
+            if url.path == "/api/setup.txt":
+                name = parse_qs(url.query).get("name", [""])[0]
+                if name not in band.setups:
+                    return self.reply(404, dict(error="There is no setup with that name"))
+                return self.reply(200, band.setups[name].encode(), "text/plain; charset=utf-8")
             if url.path == "/api/unit":
                 u = band.unit(int(parse_qs(url.query).get("place", ["0"])[0]))
                 return self.reply(200, dict(serial=u["serial"], id=u["id"], rows=u["rows"])) if u else self.reply(404, dict(error="No such unit"))
@@ -742,6 +834,12 @@ class Handler(BaseHTTPRequestHandler):
         elif what == "log":
             log, band.log = band.log, []
             return log
+        elif what == "setups":
+            if query == "broken":
+                band.setup_broken = True
+                band.setup_serial += 1
+                band.tell()
+            return dict(setups=band.setups, inUse=band.setup_in_use, serial=band.setup_serial)
         elif what == "passed":
             print(query, flush=True)
         return {}
@@ -778,8 +876,13 @@ class Handler(BaseHTTPRequestHandler):
         with band.lock:
             if self.path == "/api/update":
                 return self.reply(400, dict(error="This is firmware for the SID. This board is the main board"))
+            if urlparse(self.path).path == "/api/setup":
+                code, answer = band.put_setup(parse_qs(urlparse(self.path).query).get("name", [""])[0], data)
+                band.tell()
+                return self.reply(code, answer)
             body = json.loads(data.decode())
-            change = {"/api/band": band.act, "/api/clock": band.clock, "/api/midi": band.midi_action, "/api/wifi": self.wifi, "/api/settings": band.set_light}.get(self.path)
+            change = {"/api/band": band.act, "/api/clock": band.clock, "/api/midi": band.midi_action, "/api/wifi": self.wifi, "/api/settings": band.set_light,
+                      "/api/setups": band.setup_action}.get(self.path)
             if not change:
                 return self.reply(404, dict(error="No such page"))
             problem = change(body)

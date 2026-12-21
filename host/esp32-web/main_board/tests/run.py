@@ -24,7 +24,7 @@ MINE = os.path.dirname(HERE)
 PROJECT = os.path.dirname(MINE)
 TOP = os.path.dirname(os.path.dirname(PROJECT))
 WORK = os.path.join(PROJECT, ".pio", "main_tests")
-SOURCES = ["band_json.cpp", "conductor.cpp", "knobs.cpp", "looping.cpp", "notation.cpp"]
+SOURCES = ["band_json.cpp", "conductor.cpp", "knobs.cpp", "looping.cpp", "notation.cpp", "setups.cpp"]
 OTHERS = [os.path.join(PROJECT, "main", s) for s in ("band_unit.cpp", "mapping.cpp", "text.cpp")] + \
          [os.path.join(MINE, "loops", s) for s in ("loop_json.cpp", "song_json.cpp")] + [os.path.join(TOP, "tests", "main.cpp")]
 
@@ -488,7 +488,9 @@ BUGS = [
     ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "    if (s.n == 0 || s.n > 5 || (s.n > 1 && s.p[0] == '0')) {", "    if (s.n == 0 || s.n > 5) {"),
     ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "if (s.n < 1 || s.n > static_cast<size_t>(kKeyLen) || s.p[0] < 'a' || s.p[0] > 'z') {", "if (s.n < 1 || s.n > static_cast<size_t>(kKeyLen)) {"),
     ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "\"none\", \"backwards\", \"jump\"", "\"none\", \"backwards\""),
-    ("names_are_cut_where_a_letter_ends", "notation.cpp", "    while (n < s.n && n > 0 && (static_cast<uint8_t>(s.p[n]) & 0xc0) == 0x80) {", "    while (false) {"),
+    ("names_are_cut_where_a_letter_ends", "notation.cpp", "    const std::string clean = clean_utf8(std::string(s.p, s.n).c_str(), N - 1);", "    const std::string clean(s.p, s.n);"),
+    ("names_in_quotes_are_cleaned", "notation.cpp", "    copy(to, Piece{clean.data(), clean.size()});", "    copy(to, s);"),
+    ("a_doc_that_does_not_fit_is_not_written", "notation.cpp", "    return clean_utf8(s, size - 1) == s;  // as read() makes them", "    return true;  // as read() makes them"),
     ("a_doc_that_does_not_fit_is_not_written", "notation.cpp", "        if (c < 0x20 || c == 0x7f || c == '\"') {\n            return false;", "        if (c < 0x20 || c == 0x7f) {\n            return false;"),
     ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "    if (keys != keys_target(x.does) && x.does != Does::None) {", "    if (false) {"),
     ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "    if ((!moved && x.transpose) ||", "    if ((false) ||"),
@@ -501,15 +503,56 @@ BUGS = [
     ("bytes_that_are_not_text_are_refused", "notation.cpp", "                if (c < 0x20 || c >= 0x7f) {", "                if (c < 0x20 || c == 0x7f) {"),
     ("the_limits_of_a_file", "notation.cpp", "        if (line.n > kMostLine) {", "        if (line.n > kMostLine + 1) {"),
     ("the_limits_of_a_file", "notation.cpp", "        if (no > kMostLines) {\n            if", "        if (no > kMostLines + 1) {\n            if"),
-    ("a_line_too_long_to_write_loses_the_names_of_its_settings", "notation.cpp", "        if (!o.full && o.n - start > kMostLine) {", "        if (false) {"),
+    ("a_line_too_long_to_write_loses_the_names_of_its_settings", "notation.cpp", "        if (o.full || o.n - start <= kMostLine) {", "        if (true) {"),
     ("each_target_and_word", "notation.cpp", "        o.add(\" %+d\", t.transpose);", "        o.add(\" %d\", t.transpose);"),
     ("each_target_and_word", "notation.cpp", "        if (t.channel != 1) {", "        if (true) {"),
     ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "        } else if (version != kVersion) {", "        } else if (false) {"),
-    ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "        if (find_key(out, key, true) >= 0 || find_key(out, key, false) >= 0) {", "        if (find_key(out, key, true) >= 0) {"),
+    ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "        if (find_key(out, key, true) >= 0 || find_key(out, key, false) >= 0 || later.has(key)) {", "        if (find_key(out, key, true) >= 0 || later.has(key)) {"),
     ("the_first_ten_mistakes_are_kept", "notation.cpp", "    if (m.count < kMostMistakes) {", "    if (m.count < kMostMistakes - 1) {"),
     ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "(words & (kToggle | kHold)) != (kToggle | kHold)", "true"),
     ("lines_may_come_in_any_order_and_with_windows_ends", "notation.cpp", "        if (n && text[start + n - 1] == '\\r') {", "        if (false) {"),
     ("the_limits_of_a_file", "notation.cpp", "    if (!text || len > kMostBytes) {", "    if (!text) {"),
+    # Lines kept for later, CR alone
+    ("lines_not_built_yet_are_kept", "notation.cpp", "        return later.has(s);\n    }\n    const Piece head", "        return false;\n    }\n    const Piece head"),
+    ("lines_not_built_yet_are_kept", "notation.cpp", "    while (i > 0 && doc.later_line[i - 1].at > at) {", "    while (false) {"),
+    ("lines_not_built_yet_are_kept", "notation.cpp", "                        out.targets = l.first;  // nothing of it runs", "                        (void)l;"),
+    ("lines_not_built_yet_are_kept", "notation.cpp", "                        if (rest_fits(i + 1)) {", "                        if (true) {"),
+    ("lines_not_built_yet_are_kept", "notation.cpp", "        if (find_key(out, key, true) >= 0 || find_key(out, key, false) >= 0 || later.has(key)) {", "        if (find_key(out, key, true) >= 0 || find_key(out, key, false) >= 0) {"),
+    ("lines_not_built_yet_are_kept", "notation.cpp", "                    copy(later.key[later.n++], tk.t[1]);", "                    later.n++;"),
+    ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "    return find_key(doc, dev, true) >= 0 && !what.starts(\"keys\") &&", "    return find_key(doc, dev, true) >= 0 &&"),
+    ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "    return (head.is(\"band\") || find_key(doc, head, false) >= 0) && !what.starts(\"voice\") &&", "    return !what.starts(\"voice\") &&"),
+    ("lines_that_end_in_cr_alone_are_said_once", "notation.cpp", "            mistake(m, no, bad);\n            header = true;", "            mistake(m, no, bad);"),
+    ("lines_that_end_in_cr_alone_are_said_once", "notation.cpp", "                if (c == '\\r') {\n                    return kLoneCr;\n                }\n                if (c < 0x20 || c >= 0x7f) {", "                if (c < 0x20 || c >= 0x7f) {"),
+    ("lines_kept_for_later_are_shown_and_stay", "setups.cpp", "(l >= doc.lines || doc.later_line[k].at < doc.line[l].at)", "true"),
+    ("lines_kept_for_later_are_shown_and_stay", "setups.cpp", "    case Why::Later:\n", "    case Why::Later: break;\n"),
+    ("a_change_on_the_page_goes_into_the_text", "setups.cpp", "(line.source.low != ns.low && line.source.high != ns.high)", "true"),
+    ("a_change_on_the_page_goes_into_the_text", "setups.cpp", "                    commented[old] = true;\n", "\n"),
+    ("devices_are_found_by_maker_and_product", "setups.cpp", "    const std::string clean = clean_utf8(std::string(from, strnlen(from, size)).c_str(), N - 1);", "    const std::string clean(from, strnlen(from, size) < N - 1 ? strnlen(from, size) : N - 1);"),
+    # The setups on the board
+    ("the_keys_lines_of_a_setup_play", "setups.cpp", "                memcpy(to.id, u->id, sizeof to.id);", "                (void)u;"),
+    ("keys_without_a_line_play_the_chosen_one_and_what_does_not_fit", "setups.cpp", "        if (line.source.low > next) {\n            gap(next, line.source.low - 1);", "        if (false) {\n            gap(next, line.source.low - 1);"),
+    ("instruments_are_found_by_kind_and_name_then_by_kind", "setups.cpp", "            if (count == 1) {\n                a.place_of[i]", "            if (count >= 1) {\n                a.place_of[i]"),
+    ("instruments_are_found_by_kind_and_name_then_by_kind", "setups.cpp", "if (strcmp(called, doc.instrument[i].name) == 0 || strcmp(own, doc.instrument[i].name) == 0) {", "if (strcmp(called, doc.instrument[i].name) == 0) {"),
+    ("devices_are_found_by_maker_and_product", "setups.cpp", "(pass == 1 || strcmp(name, want.name) == 0)", "(true)"),
+    ("devices_are_found_by_maker_and_product", "setups.cpp", "if (dev.plugged && !taken[d] &&", "if (dev.plugged &&"),
+    ("keys_without_a_line_play_the_chosen_one_and_what_does_not_fit", "setups.cpp", "                mark(state, Is::NotBuilt, Why::Targets, 0);", "                (void)state;"),
+    ("keys_without_a_line_play_the_chosen_one_and_what_does_not_fit", "setups.cpp", "            a.line[keep[kept]] = State{Is::NotBuilt, Why::Parts, 0};", "            a.line[keep[kept]] = State{};"),
+    ("keys_without_a_line_play_the_chosen_one_and_what_does_not_fit", "setups.cpp", "            mark(a.line[l], Is::NotBuilt, Why::Channel, 0);", "            (void)l;"),
+    ("a_change_on_the_page_goes_into_the_text", "setups.cpp", "                if (j != k || memcmp(buf, mine, k) != 0) {", "                if (true) {"),
+    ("a_change_on_the_page_goes_into_the_text", "setups.cpp", "        if (number == first_gone) {\n            mappings();", "        if (false) {\n            mappings();"),
+    ("a_change_on_the_page_goes_into_the_text", "setups.cpp", "!(plain && carried == 0) && p < plays.parts", "p < plays.parts"),
+    ("what_the_text_does_not_have_is_declared", "setups.cpp", "    const int after = last_declared ? last_declared : header;", "    const int after = header;"),
+    ("what_the_text_does_not_have_is_declared", "setups.cpp", "        snprintf(key, sizeof key, \"%.*s-%s\", static_cast<int>(room), base, end);", "        snprintf(key, sizeof key, \"%.*s\", static_cast<int>(room), base);"),
+    ("an_instrument_that_waits_keeps_its_place", "setups.cpp", "            if (high - low + 1 >= most && high >= low) {", "            if (most == 0) {"),
+    ("names_of_setups_are_hostile", "setups.cpp", "c == '-' || c == '_')) {", "c == '-' || c == '_' || c == '.' || c == '/')) {"),
+    ("names_of_setups_are_hostile", "setups.cpp", "    if (n < 1 || n > static_cast<size_t>(kNameLen)) {\n        return false;", "    if (n < 1) {\n        return false;"),
+    ("setups_on_the_board", "setups.cpp", "    if (strcmp(names_[i], active_) == 0) {\n        return \"This setup is in use", "    if (false) {\n        return \"This setup is in use"),
+    ("setups_on_the_board", "setups.cpp", "    if (i < 0 && count_ == kMost) {", "    if (false) {"),
+    ("setups_on_the_board", "setups.cpp", "    memcpy(room_.text, room_.work, pending_len_ + 1);\n    len_ = pending_len_;", "    len_ = pending_len_;"),
+    ("a_broken_file_never_stops_the_board", "setups.cpp", "        broken_ = true;\n        room_.mistakes.count = 1;", "        room_.mistakes.count = 1;"),
+    ("setups_on_the_board", "setups.cpp", "    if (count_ == 0) {\n        if (!files_.write(kFirst", "    if (false) {\n        if (!files_.write(kFirst"),
+    ("random_setups_go_into_the_text_and_come_back", "setups.cpp", "Control::Keys && l.source.channel == 0; }", "Control::Keys; }"),
+    ("random_setups_go_into_the_text_and_come_back", "setups.cpp", "            to.transpose = x.transpose;", "            to.transpose = 0;"),
 ]
 
 

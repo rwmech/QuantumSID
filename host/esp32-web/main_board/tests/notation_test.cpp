@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "test.h"
+#include "text.h"
 
 using namespace notation;
 
@@ -30,8 +31,8 @@ const char kExample[] =
     "instrument sid = sid \"SID\"\n"
     "instrument bass = synth \"Synth\"\n"
     "instrument flute = synth \"Synth 2\"\n"
-    "instrument drums = drums \"Drums\"\n"
-    "instrument piano = midi \"Example Piano\"\n"
+    "instrument drums = sampler \"Drums\"\n"
+    "instrument piano = gear \"Example Piano\"\n"
     "\n"
     "akai:*:keys0..59   -> bass -12      # a split, the lower part an octave down\n"
     "akai:*:keys60..127 -> flute piano   # and two layered above\n"
@@ -45,7 +46,8 @@ const char kExample[] =
 
 Doc doc, again;  // too big for the stack
 
-// The same setup. Where a line came from is not written, so it is not compared
+// The same setup. Where a line came from, and the lines kept for later, are not written by
+// write(), so they are not compared
 bool same(const Doc &a, const Doc &b)
 {
     static Doc x, y;
@@ -54,6 +56,9 @@ bool same(const Doc &a, const Doc &b)
     for (int l = 0; l < kMostLines; l++) {
         x.line[l].at = y.line[l].at = 0;
     }
+    x.later = y.later = 0;
+    memset(x.later_line, 0, sizeof x.later_line);
+    memset(y.later_line, 0, sizeof y.later_line);
     return memcmp(&x, &y, sizeof x) == 0;
 }
 Mistakes why;
@@ -127,7 +132,7 @@ TEST(the_example_of_the_doc_reads)
     CHECK_EQ(doc.device[1].vendor, 0x1234);
     CHECK_EQ(doc.device[1].product, 0x9abc);
     CHECK_EQ(strcmp(doc.device[1].name, "Example Pads"), 0);
-    CHECK_EQ(strcmp(doc.instrument[4].kind, "midi"), 0);
+    CHECK_EQ(strcmp(doc.instrument[4].kind, "gear"), 0);
     const Line &split = doc.line[0];
     CHECK(split.source.control == Control::Keys && split.source.low == 0 && split.source.high == 59 && split.source.channel == 0);
     CHECK(doc.target[0].does == Does::Play && doc.target[0].instrument == 1 && doc.target[0].transpose == -12);
@@ -245,7 +250,6 @@ TEST(a_file_with_a_mistake_is_refused_as_a_whole)
     bad_line("akai:*:note128 -> sid:choose");
     bad_line("akai:*:cc120 -> sid:volume");
     bad_line("akai:*:cc-1 -> sid:volume");
-    bad_line("akai:*:knob1 -> sid:volume");
     bad_line("akai:*:cc1");
     bad_line("akai:*:cc1 ->");
     bad_line("akai:*:cc1 -> 50..100%");
@@ -287,9 +291,13 @@ TEST(a_file_with_a_mistake_is_refused_as_a_whole)
     bad_line("akai:*:cc1 -> sid:1:volume");
     bad_line("akai:*:cc1 -> sid:voice4");
     bad_line("akai:*:cc1 -> sid:voice0");
-    bad_line("akai:*:cc1 -> sid:dance");
-    bad_line("akai:*:cc1 -> band:dance");
-    bad_line("akai:*:cc1 -> band:volume");
+    bad_line("akai:*:cc1 -> nosuch:pan");
+    bad_line("akai:*:cc1 -> sid:Pan");
+    bad_line("akai:*:cc1 -> band:pan sid:voice4");
+    bad_line("akai:*:knob1 -> sid:volume nosuch");
+    bad_line("pads:*:program -> sid");
+    bad_line("akai:17:program -> sid");
+    bad_line("akai:*:keysplit -> sid");
     bad_line("akai:*:cc1 -> sid:Cutoff#5");
     bad_line("akai:*:cc1 -> sid:cutoff#65536");
     bad_line("akai:*:cc1 -> sid:cutoff#");
@@ -316,6 +324,54 @@ TEST(bytes_that_are_not_text_are_refused)
     refused(kHead + "device x = 1234:5678 \"a\x7f\"\n", 5, "delete in a name");
     refused(kHead + "device x = 1234:5678 \"a\tb\"\n", 5, "a tab in a name");
     refused(kHead + "akai:*:keys -> sid\r\r\n", 5, "two returns");
+}
+
+// The owner's decision of 2026-12-21: the board keeps what it cannot run yet and shows it.
+// Only what is not the notation at all, or breaks a limit, is a mistake
+TEST(lines_not_built_yet_are_kept)
+{
+    const std::string text = kHead +
+                             "akai:*:cc20 -> band:loop1\n"           // 5, a target on the band
+                             "akai:*:cc21 -> sid:pan 0..100% jump\n"  // 6, on an instrument, words behind it
+                             "group live = akai \"Live\"\n"           // 7, a declaration
+                             "live:*:keys -> sid\n"                  // 8, with that declaration
+                             "akai:*:program -> sid:choose\n"        // 9, a control
+                             "akai:*:cc22 -> sid:volume live\n"      // 10, a known target and one of the declaration
+                             "akai:*:keys -> sid\n";                 // 11 runs
+    CHECK(reads(text));
+    CHECK_EQ(doc.lines, 1);
+    CHECK_EQ(doc.line[0].at, 11);
+    CHECK_EQ(doc.targets, 1);
+    CHECK_EQ(doc.later, 6);
+    const int at[] = {5, 6, 7, 8, 9, 10};
+    const Later kinds[] = {Later::Target, Later::Target, Later::Declaration, Later::Source, Later::Source, Later::Target};
+    for (int i = 0; i < 6 && i < doc.later; i++) {
+        CHECK_EQ(doc.later_line[i].at, at[i]);
+        CHECK(doc.later_line[i].why == kinds[i]);
+    }
+    // The short name of a declaration is taken, and a mistake in a kept line is one
+    refused(kHead + "group live = akai\ndevice live = 1234:5678 \"X\"\n", 6, "a declaration's name twice", "a short name is used twice: live");
+    refused(kHead + "akai:*:cc20 -> band:loop1 nosuch\n", 5, "a mistake after a target for later", "not a target: nosuch");
+    refused(kHead + "group 1live = akai\n", 5, "not a short name");
+    // A line with a channel goes first on its channel, so it does not overlap one with *
+    CHECK(reads(kHead + "akai:*:keys0..59 -> sid\nakai:1:keys30..90 -> bass\n"));
+}
+
+TEST(names_in_quotes_are_cleaned)
+{
+    CHECK(reads("quantumband 1\ndevice a = 1234:5678 \"  Bad \xff\xfe name \xc3  \"\ninstrument b = sid \"\xe2\x82 SID\"\n"));
+    CHECK_EQ(strcmp(doc.device[0].name, "Bad  name"), 0);
+    CHECK_EQ(strcmp(doc.instrument[0].name, "SID"), 0);
+    CHECK(clean_utf8(doc.device[0].name, 100) == doc.device[0].name);  // as the page needs it
+}
+
+TEST(lines_that_end_in_cr_alone_are_said_once)
+{
+    const std::string text = "quantumband 1\rdevice akai = 1234:5678 \"A\"\r";
+    CHECK(!reads(text));
+    CHECK_EQ(why.count, 1);
+    CHECK_EQ(why.list[0].line, 1);
+    CHECK_EQ(strcmp(why.list[0].what, "a line ends in CR alone. Lines end in LF or CR LF"), 0);
 }
 
 TEST(names_are_cut_where_a_letter_ends)
@@ -474,6 +530,12 @@ TEST(a_doc_that_does_not_fit_is_not_written)
     bad.push_back(d);
     d = good;
     d.target[doc.line[2].first].setting_name[0] = 'A';
+    bad.push_back(d);
+    d = good;
+    d.device[0].name[3] = '\xb7';  // not UTF-8, which read() would drop: found by the fuzzer
+    bad.push_back(d);
+    d = good;
+    d.instrument[0].name[0] = ' ';  // read() would trim it
     bad.push_back(d);
     for (const Doc &b : bad) {
         CHECK(!fit(b));

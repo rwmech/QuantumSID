@@ -1,7 +1,7 @@
 /*
  * stage.cpp
  * Description: runs the band on the main board: the radio, the keyboard, the light and what is stored
- * Status: complete for live playing. The loops are in loop_task.cpp
+ * Status: complete for live playing and the setups of the mapper. The loops are in loop_task.cpp
  * Required: stage.h
  *
  * Every call of the Conductor holds g_lock. What it sends goes into Outgoing first, because only
@@ -12,6 +12,8 @@
  */
 #include "stage.h"
 
+#include <dirent.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <algorithm>
@@ -38,8 +40,10 @@
 #include "outgoing.h"
 #include "radio_watch.h"
 #include "save_when.h"
+#include "setups.h"
 #include "shelf.h"
 #include "status_light.h"
+#include "storage.h"
 #include "usb_midi.h"
 #include "util.h"
 #include "wifi.h"
@@ -493,6 +497,175 @@ void follow_keyboard()
     app::changed();
 }
 
+// The setups of the mapper ------------------------------------------------------------------------
+// Each is a file /fs/b/setups/NAME.txt, written to a new name and then renamed by storage::save().
+// Which one is in use is in NVS. setups.h has checked every name before it gets here.
+
+constexpr const char *kSetupFolder = "/fs/b/setups";
+
+struct SetupFiles : setups::Files {
+    static void path(const char *name, char (&p)[48]) { snprintf(p, sizeof p, "%s/%.24s.txt", kSetupFolder, name); }
+    int list(setups::Name *names, int most) override
+    {
+        if (!storage::ok() || !storage::make_folder("/fs/b") || !storage::make_folder(kSetupFolder)) {
+            return -1;
+        }
+        DIR *const dir = opendir(kSetupFolder);
+        if (!dir) {
+            return -1;
+        }
+        int n = 0;
+        while (const dirent *e = readdir(dir)) {
+            const size_t len = strnlen(e->d_name, sizeof e->d_name);
+            if (n < most && len > 4 && len - 4 <= static_cast<size_t>(setups::kNameLen) && strcmp(e->d_name + len - 4, ".txt") == 0) {
+                memcpy(names[n], e->d_name, len - 4);
+                names[n][len - 4] = 0;
+                n += setups::name_ok(names[n]);  // anything else in there is left alone
+            }
+        }
+        closedir(dir);
+        return n;
+    }
+    long read(const char *name, char *to, size_t room) override
+    {
+        char p[48];
+        path(name, p);
+        FILE *const f = fopen(p, "rb");
+        if (!f) {
+            return -1;
+        }
+        size_t got = fread(to, 1, room, f);
+        char more;
+        if (got == room && fread(&more, 1, 1, f) == 1) {
+            got = room + 1;  // larger than it may be: not read at all
+        }
+        const bool bad = ferror(f);
+        fclose(f);
+        return bad ? -1 : static_cast<long>(got);
+    }
+    bool write(const char *name, const char *text, size_t len) override
+    {
+        char p[48];
+        path(name, p);
+        const bool ok = storage::make_folder("/fs/b") && storage::make_folder(kSetupFolder) && storage::save(p, text, len);
+        if (!ok) {
+            ESP_LOGE(TAG, "could not store %s", p);
+        }
+        return ok;
+    }
+    bool remove(const char *name) override
+    {
+        char p[48];
+        path(name, p);
+        return storage::drop(p);
+    }
+    bool in_use(setups::Name &name) override
+    {
+        if (!fetch("setup", name, 1, sizeof name)) {
+            return false;
+        }
+        name[sizeof name - 1] = 0;
+        return true;
+    }
+    bool keep_in_use(const char *name) override { return store("setup", name, strlen(name) + 1); }
+} g_setup_files;
+
+// Taken before g_lock and never inside it. The web server and the housekeeping task use the setups
+Lock g_setup_lock;
+setups::Setups *g_setups = nullptr;
+Conductor::View *g_setup_view = nullptr;  // a copy, for the work outside g_lock
+uint32_t g_setup_band = 0;                // what the band was when the setup was last applied
+
+// Who is plugged in and who is in the band, for a sum that says when to apply the setup again
+uint32_t band_sum(const Conductor::View &v)
+{
+    uint32_t sum = 2166136261u;
+    const auto add = [&](const void *p, size_t n) {
+        for (size_t i = 0; i < n; i++) {
+            sum = (sum ^ static_cast<const uint8_t *>(p)[i]) * 16777619u;
+        }
+    };
+    for (const auto &d : v.device) {
+        add(&d.plugged, 1);
+        if (d.plugged) {
+            add(&d.vendor, 2);
+            add(&d.product, 2);
+            add(d.name, strnlen(d.name, sizeof d.name));
+        }
+    }
+    for (const auto &u : v.unit) {
+        add(&u.place, 1);
+        if (u.place) {
+            add(u.id, 6);
+            add(&u.kind, 1);
+            add(u.called, strnlen(u.called, sizeof u.called));
+            add(u.name, strnlen(u.name, sizeof u.name));
+        }
+    }
+    return sum;
+}
+
+// With g_setup_lock. What the setup in use asks of the devices, given to the band
+void apply_setup(bool anyway)
+{
+    {
+        Guard g(g_lock);
+        g_band->view(*g_setup_view, now_us());
+    }
+    const uint32_t sum = band_sum(*g_setup_view);
+    if (!anyway && sum == g_setup_band) {
+        return;
+    }
+    g_setup_band = sum;
+    devices::Setup plays[devices::kDevices];
+    bool set[devices::kDevices];
+    if (g_setups->apply(*g_setup_view, plays, set)) {
+        with_band([&](Conductor &c) {
+            for (int d = 0; d < devices::kDevices; d++) {
+                if (set[d]) {
+                    c.plays(d, plays[d], now_us());
+                }
+            }
+            return 0;
+        });
+    }
+    app::changed();
+}
+
+// Once the storage is up, and then whenever a device or an instrument comes or goes
+void follow_setups()
+{
+    static bool started = false;
+    static uint32_t news = 0;
+    if (!started && storage::starting()) {
+        return;
+    }
+    Guard g(g_setup_lock);
+    if (!started) {
+        started = true;
+        const int64_t t = now_us();
+        g_setups->start();
+        ESP_LOGI(TAG, "setup in use: %s, read in %lld us", g_setups->ok() ? g_setups->in_use() : "none, the storage does not work",
+                 static_cast<long long>(now_us() - t));
+    }
+    uint32_t now_news;
+    {
+        Guard b(g_lock);
+        now_news = g_band->news();
+    }
+    const bool again = g_setups->changed_use();
+    if (again || now_news != news) {
+        news = now_news;
+        static int64_t slowest = 0;
+        const int64_t t = now_us();
+        apply_setup(again);
+        if (now_us() - t > slowest) {
+            slowest = now_us() - t;
+            ESP_LOGI(TAG, "setup applied in %lld us, the slowest so far", static_cast<long long>(slowest));
+        }
+    }
+}
+
 uint32_t fresh_number()
 {
     uint32_t n = 0;
@@ -509,6 +682,8 @@ void start()
     g_monitor = xQueueCreate(64, sizeof(midi::Event));
     g_copy = make<Copies>(false);
     g_out = make<Outgoing>(false);
+    g_setups = make<setups::Setups>(false, in_psram<setups::Setups::Room>(), g_setup_files);
+    g_setup_view = make<Conductor::View>(false);
     g_band = make<Conductor>(true, *g_out, *make<Conductor::Rows>(false));
 
     if (!fetch("id", &g_id, sizeof g_id, sizeof g_id) || g_id == band::kNoBand) {
@@ -554,6 +729,7 @@ void start()
 void tick()
 {
     follow_keyboard();
+    follow_setups();
     loops::tick();
     bool due;
     {
@@ -604,6 +780,7 @@ void state_json(Json &j)
     band_json::band(j, "band", g_copy->view, a.ip, a.mask);
     band_json::clock(j, "clock", g_copy->view);
     band_json::knobs_state(j, "midi", g_copy->knobs, book);
+    j.obj("setups").num("serial", setups_serial()).end_obj();
     loops::state_json(j);
 }
 
@@ -668,7 +845,90 @@ uint8_t take_notes()
 
 const char *change_band(const cJSON *body)
 {
-    return with_band([&](Conductor &c) { return band_json::change_band(c, body, now_us()); });
+    int d;
+    devices::Setup s;
+    if (!band_json::plays_of(body, d, s)) {
+        return with_band([&](Conductor &c) { return band_json::change_band(c, body, now_us()); });
+    }
+    // What a device plays goes into the setup in use first, and is refused there if it does not fit
+    Guard g(g_setup_lock);
+    {
+        Guard b(g_lock);
+        g_band->view(*g_setup_view, now_us());
+    }
+    if (const char *problem = g_setups->change(*g_setup_view, d, s)) {
+        return problem;
+    }
+    const char *const problem = with_band([&](Conductor &c) { return band_json::change_band(c, body, now_us()); });
+    if (problem) {
+        g_setups->cancel();
+        return problem;
+    }
+    app::changed();
+    return g_setups->commit() ? nullptr : "It plays so now, but the setup could not be stored";
+}
+
+void setups_json(Json &j)
+{
+    Guard g(g_setup_lock);
+    g_setups->json(j);
+}
+
+uint32_t setups_serial()
+{
+    Guard g(g_setup_lock);
+    return g_setups->serial();
+}
+
+const char *change_setups(const cJSON *body)
+{
+    const cJSON *const what = cJSON_GetObjectItemCaseSensitive(body, "do");
+    const cJSON *const name = cJSON_GetObjectItemCaseSensitive(body, "name");
+    if (!cJSON_IsString(what) || !cJSON_IsString(name) || !setups::name_ok(name->valuestring)) {
+        return "A name has 1 to 24 letters A to Z, digits, - and _";
+    }
+    Guard g(g_setup_lock);
+    const char *problem = "The board does not know that";
+    if (strcmp(what->valuestring, "use") == 0) {
+        problem = g_setups->use(name->valuestring);
+    } else if (strcmp(what->valuestring, "new") == 0) {
+        problem = g_setups->make(name->valuestring);
+    } else if (strcmp(what->valuestring, "delete") == 0) {
+        problem = g_setups->drop(name->valuestring);
+    }
+    if (g_setups->changed_use()) {
+        apply_setup(true);
+    }
+    app::changed();
+    return problem;
+}
+
+const char *put_setup(const char *name, const char *text, size_t len, Json &mistakes)
+{
+    Guard g(g_setup_lock);
+    const int64_t t = now_us();
+    const char *const problem = g_setups->put(name, text, len);
+    const int64_t put = now_us() - t;
+    const notation::Mistakes &m = g_setups->refused();
+    mistakes.arr("mistakes");
+    for (int i = 0; problem && i < m.count && i < notation::kMostMistakes; i++) {
+        mistakes.obj().num("line", m.list[i].line).str("what", clean_utf8(m.list[i].what, 80)).end_obj();
+    }
+    mistakes.end_arr().num("count", problem ? m.count : 0).num("putUs", put);
+    if (g_setups->changed_use()) {
+        const int64_t a = now_us();
+        apply_setup(true);
+        mistakes.num("applyUs", now_us() - a);
+    }
+    ESP_LOGI(TAG, "setup %s of %u bytes read and stored in %lld us", name ? name : "", static_cast<unsigned>(len), static_cast<long long>(put));
+    app::changed();
+    return problem;
+}
+
+size_t get_setup(const char *name, char *out, size_t room)
+{
+    Guard g(g_setup_lock);
+    return g_setups->get(name, out, room);
 }
 
 const char *change_clock(const cJSON *body)

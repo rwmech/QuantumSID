@@ -13,6 +13,7 @@
  */
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "cJSON.h"
@@ -47,5 +48,14 @@ uint8_t take_notes();        // a bit for each place that has started a note sin
 const char *change_band(const cJSON *body);
 const char *change_clock(const cJSON *body);
 const char *change_knobs(const cJSON *body, int page);
+
+// The setups of the mapper, see setups.h. setups_json() is for /api/setups, setups_serial() goes
+// with every state. change_setups() takes {"do":"use"|"new"|"delete","name":...}. put_setup() a
+// whole text, and `mistakes` gets "mistakes" and "count" for the page
+void setups_json(Json &j);
+uint32_t setups_serial();
+const char *change_setups(const cJSON *body);
+const char *put_setup(const char *name, const char *text, size_t len, Json &mistakes);
+size_t get_setup(const char *name, char *out, size_t room);  // 0 if there is none
 
 }  // namespace stage

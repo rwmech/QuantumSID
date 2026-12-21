@@ -513,6 +513,60 @@
     }, () => midi.maps.some((m) => m.unit === unitAt(5).id));
   }
 
+  // The setups on the board: the mock has Main, empty, and Gig, the example of docs/mapper.md
+  async function setupsWork() {
+    go('#live');
+    const lines = () => $$('#setups-lines li').map(said);
+    const names = () => [...$('setups-pick').options].map((o) => o.value);
+    const asked = async (value, choice) => {
+      await until(() => $('ask').open);
+      if (value !== undefined) $('ask-input').value = value;
+      if (choice !== undefined) set($('ask-choice'), choice);
+      $('ask-yes').click();
+    };
+    await test('no id is there twice', null, () => {
+      const ids = $$('[id]').map((n) => n.id);
+      return new Set(ids).size === ids.length;
+    });
+    await test('the setups are listed with the one in use', null, () => shown($('setups-box')) && names().join() === 'Gig,Main' && $('setups-pick').value === 'Main' && /Every line of it plays/.test(said($('setups-text'))));
+    await test('another one is used', () => set($('setups-pick'), 'Gig'), () => setups.active === 'Gig' && $('setups-pick').value === 'Gig');
+    await test('what it cannot run yet is said with its line', null, () => lines().length === 2
+      && /^Line 8: Not built yet: knobs.*akai:1:cc74 -> sid:1-filter-cutoff#4105 20\.\.100%$/.test(lines()[0])
+      && /^Line 9: Not built yet: keys of one MIDI channel.*akai:2:keys -> sid$/.test(lines()[1])
+      && $$('#setups-lines li.notbuilt').length === 2 && /do not play yet/.test(said($('setups-text'))));
+    let file = '';
+    await test('it can be downloaded', async () => { file = await fetch($('setups-get').href).then((r) => r.text()); },
+      () => /\/api\/setup\.txt\?name=Gig$/.test($('setups-get').href) && $('setups-get').hasAttribute('download') && /^quantumband 1\ndevice akai/.test(file));
+    await test('a file with mistakes changes nothing', () => loadSetupFile(new File(['hello\n'], 'Bad one.txt')),
+      () => /mistakes.*line 1: the first line has to be: quantumband 1/.test($('toast').textContent) && !names().includes('Bad-one') && setups.active === 'Gig');
+    await test('a good file is stored and used, its name made fit', () => loadSetupFile(new File(['quantumband 1\n'], 'My stage (2).txt')),
+      () => setups.active === 'My-stage-2' && names().includes('My-stage-2') && !$('setups-lines').children.length);
+    await test('a file of a name that is there is only stored when asked', async () => {
+      const done = loadSetupFile(new File(['quantumband 1\n# new\n'], 'Gig.txt'));
+      await until(() => $('ask').open && /Replace Gig/.test(said($('ask'))));
+      $('ask').close();
+      await done;
+      file = await fetch('/api/setup.txt?name=Gig').then((r) => r.text());
+    }, () => /^quantumband 1\ndevice akai/.test(file) && setups.active === 'My-stage-2');
+    await test('one is saved as new and used', async () => { $('setups-new').click(); await asked('Copy_1'); },
+      () => setups.active === 'Copy_1' && names().length === 4);
+    await test('a name with path characters is refused', async () => { $('setups-new').click(); await asked('../boot'); },
+      () => /A name has 1 to 24 letters/.test($('toast').textContent) && names().length === 4);
+    await test('and by the board too', () => act('/api/setups', { do: 'use', name: '../boot' }),
+      () => /A name has 1 to 24 letters/.test($('toast').textContent) && setups.active === 'Copy_1');
+    await test('one is deleted, never the one in use', async () => {
+      $('setups-drop').click();
+      await until(() => $('ask').open);
+      if ([...$('ask-choice').options].some((o) => o.value === 'Copy_1')) throw new Error('the one in use is offered');
+      await asked(undefined, 'My-stage-2');
+    }, () => names().join() === 'Copy_1,Gig,Main');
+    await test('a broken one in use says so and plays nothing', () => fetch('/__setups?broken'),
+      () => /has mistakes, so nothing of it plays/.test(said($('setups-text'))) && /could not be read/.test(lines().join()));
+    await test('another one can still be used', () => set($('setups-pick'), 'Main'),
+      () => setups.active === 'Main' && !setups.broken && /Every line of it plays/.test(said($('setups-text'))));
+    await test('the box fits the window', null, () => $('setups-box').scrollWidth <= $('setups-box').clientWidth + 1);
+  }
+
   async function run() {
     await until(() => state && midi && targets.length);
     if (document.body.dataset.setup) {  // --first-start
@@ -530,6 +584,7 @@
       await test('and the lamp says so', null, () => $('lamp-units').textContent === 'No instruments' && $('plays').textContent === 'Nobody is in the band yet');
     }
     await everywhere();
+    await setupsWork();
     if (!plugged()) {
       await test('no keyboard is said', null, () => $('lamp-midi').textContent === 'No keyboard');
       await test('and an icon says it too', () => mark('run').click(), () => /No keyboard is connected/.test(dialog().textContent));

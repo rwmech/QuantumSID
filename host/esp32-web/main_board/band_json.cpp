@@ -358,6 +358,12 @@ static bool setup_from(const cJSON *body, devices::Setup &s)
     return devices::clean(s);
 }
 
+bool plays_of(const cJSON *body, int &device, devices::Setup &s)
+{
+    const char *const what = text(body, "do");
+    return strcmp(what, "plays") == 0 && whole(body, "device", 0, devices::kDevices - 1, device) && setup_from(body, s);
+}
+
 void clock(Json &j, const char *key, const Conductor::View &v)
 {
     j.obj(key).flag("running", v.running).num("tempo", v.tempo).num("beats", v.beats);
@@ -461,8 +467,7 @@ const char *change_band(Conductor &c, const cJSON *body, int64_t now)
     if (is("plays")) {
         devices::Setup s;
         int d;
-        return whole(body, "device", 0, devices::kDevices - 1, d) && setup_from(body, s) ? words(c.plays(d, s, now))
-                                                                                       : kNonsense;
+        return plays_of(body, d, s) ? words(c.plays(d, s, now)) : kNonsense;
     }
     if (is("add")) {
         uint8_t id[6];

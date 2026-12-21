@@ -55,6 +55,7 @@ function onText(message) {
   if (all) lists.clear();
   showState();
   if (all || before.midi.serial !== state.midi.serial) loadMidi();
+  if (all || before.setups?.serial !== state.setups?.serial) loadSetups();
 }
 
 function onBinary(data) {
@@ -708,6 +709,110 @@ function partRow(d, parts, i) {
     el('div', { className: 'pair' }, add));
 }
 
+// Setups ------------------------------------------------------------------------
+// Several texts of the mapper on the board, one in use. The board checks names and texts again,
+// see main_board/setups.h. A text that comes back with mistakes changes nothing there
+
+const SETUP_NAME = /^[A-Za-z0-9_-]{1,24}$/;
+const SETUP_BYTES = 32768;
+let setups = null;  // from /api/setups
+
+async function loadSetups() {
+  try {
+    setups = await request('/api/setups');
+  } catch (e) {
+    return;
+  }
+  showSetups();
+}
+
+// A name the board takes, made from the name of a file
+function setupName(file) {
+  const name = file.replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24);
+  return name || 'Loaded';
+}
+
+function setupLine(l) {
+  return el('li', { className: 'setup-line ' + l.is },
+    el('span', {}, 'Line ' + l.at + ': ' + l.why), el('code', {}, l.text));
+}
+
+function showSetups() {
+  if (!setups) return;
+  const pick = $('setups-pick');
+  pick.replaceChildren(...setups.names.map((n) => el('option', { value: n }, n)));
+  pick.value = setups.active;
+  pick.disabled = !setups.ok;
+  for (const id of ['setups-new', 'setups-load']) $(id).disabled = !setups.ok;
+  $('setups-drop').disabled = !setups.ok || setups.names.length < 2;
+  $('setups-get').href = setups.ok ? '/api/setup.txt?name=' + encodeURIComponent(setups.active) : '#';
+  $('setups-get').hidden = !setups.ok;
+  const lines = setups.lines.map(setupLine);
+  if (setups.more) lines.push(el('li', { className: 'quiet' }, 'And ' + setups.more + ' more lines'));
+  if (!setups.ok) {
+    text($('setups-text'), 'The storage of this board does not work, so it keeps no setups. Keyboards and pads play as you set them until it is switched off.');
+  } else if (setups.broken) {
+    text($('setups-text'), setups.active + ' has mistakes, so nothing of it plays. Load it again without them, or use another one.');
+    lines.splice(0, lines.length, ...setups.mistakes.map((m) => el('li', { className: 'setup-line notbuilt' }, (m.line ? 'Line ' + m.line + ': ' : '') + m.what)));
+  } else {
+    text($('setups-text'), setups.lines.length ? 'The lines below are kept in the file and do not play yet.' : 'Every line of it plays.');
+  }
+  $('setups-lines').replaceChildren(...lines);
+}
+
+const setupAction = (what, name) => act('/api/setups', { do: what, name });
+
+// What a file does not do, said as the board says it: the first mistakes with their lines
+function mistakesOf(answer) {
+  return (answer.mistakes || []).map((m) => (m.line ? 'line ' + m.line + ': ' : '') + m.what).join('; ');
+}
+
+async function loadSetupFile(file) {
+  if (file.size > SETUP_BYTES) {
+    toast('A setup is 32 KB at most');
+    return;
+  }
+  const body = await file.text();
+  const name = setupName(file.name);
+  if (setups.names.some((n) => n.toLowerCase() === name.toLowerCase())
+    && !await ask('Replace ' + name + '?', { message: 'The setup of that name on the board is replaced by this file.', yes: 'Replace' })) return;
+  let answer = {};
+  let ok = false;
+  try {
+    const reply = await fetch('/api/setup?name=' + encodeURIComponent(name), { method: 'POST', headers: { 'X-QuantumSID': '1', 'Content-Type': 'text/plain' }, body });
+    answer = await reply.json().catch(() => ({}));
+    ok = reply.ok;
+  } catch (e) {
+    answer = { error: 'The board does not answer' };
+  }
+  if (!ok) {
+    toast((answer.error || 'The board could not do that') + (answer.count ? ': ' + mistakesOf(answer) : ''));
+    return;
+  }
+  await setupAction('use', name);
+}
+
+function buildSetups() {
+  $('setups-pick').onchange = () => setupAction('use', $('setups-pick').value);
+  $('setups-new').onclick = async () => {
+    const name = await ask('Save as a new setup', { message: 'A copy of ' + setups.active + ', which is used from then on. 1 to 24 letters A to Z, digits, - and _.', value: '', yes: 'Save', max: 24 });
+    if (name === null) return;
+    if (!SETUP_NAME.test(name)) toast('A name has 1 to 24 letters A to Z, digits, - and _');
+    else setupAction('new', name);
+  };
+  $('setups-drop').onclick = async () => {
+    const others = setups.names.filter((n) => n !== setups.active);
+    const name = await ask('Delete a setup', { message: 'It is gone from the board for good. ' + setups.active + ' is in use and cannot be deleted.', choices: others.map((n) => [n, n]), yes: 'Delete' });
+    if (name) setupAction('delete', name);
+  };
+  $('setups-load').onclick = () => $('setups-file').click();
+  $('setups-file').onchange = () => {
+    const file = $('setups-file').files[0];
+    $('setups-file').value = '';
+    if (file) loadSetupFile(file);
+  };
+}
+
 // Knobs that stay put -----------------------------------------------------------
 
 const TARGET_NAMES = {
@@ -924,6 +1029,7 @@ async function start() {
   buildClock();
   buildUnits();
   buildKnobs();
+  buildSetups();
   buildSystem();
   buildLight();
   buildLoops();

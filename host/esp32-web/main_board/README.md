@@ -132,7 +132,8 @@ python main_board/tools/mock_main.py
 |---|---|
 | `conductor.h`, `conductor.cpp` | who is in the band, who has the keyboard, what is sent to whom and again |
 | `knobs.h`, `knobs.cpp` | the knobs that belong to this board |
-| `notation.h`, `notation.cpp` | the setup of the mapper as text, read all or nothing and written back. Tested on the PC, not used on the board yet |
+| `notation.h`, `notation.cpp` | the setup of the mapper as text, read all or nothing. Lines the board cannot run yet are kept, with their place in the file |
+| `setups.h`, `setups.cpp` | the named setups in `/fs/b/setups/`: which one is in use, what of it runs on the devices of this board, and the keys lines written back into its text when the page changes them, comments kept |
 | `clock.h` | tempo, beats, tap |
 | `devices.h` | what the keys of a device play: parts, instruments and transpose, and what fits |
 | `hands.h` | what is held on each device and where it went, to end it there and give it back to a unit that was away, and what a loop holds on an instrument |
@@ -191,3 +192,16 @@ The rest is shared with the SID unit and lives in `../main/`: Wi-Fi, web server,
 ## Several keyboards and pads
 
 The first part is built: up to 4 devices inside this board, each with parts and instruments of its own. Only the keyboard on the USB comes in on a board yet, the others come with PORT. What is built, the picks that are still open for the owner, and the design of the rest with the notation are in [docs/mapper.md](../../../docs/mapper.md).
+
+- The board keeps several named setups as text, in `/fs/b/setups/NAME.txt`, and one of them is in use. The Setup box on the main board's page, under Keyboards and pads, picks the one in use, saves it as a new one, downloads it, loads a file and deletes one.
+- A setup is applied again when a device is plugged in or an instrument joins. Devices are matched by vendor and product, instruments by name and kind, then by kind alone.
+- Lines the board cannot run yet stay in the text and the page shows them as not built yet, with their line. A file from the page with a mistake is refused as a whole and the page shows the mistakes. A stored file that is broken stays listed and in use, and nothing of it runs.
+- A change of the keys on the page writes the keys lines back into the text of the setup in use, the rest of the text and its comments stay.
+- Memory: 140,724 bytes of PSRAM, taken once at the start. Fixed internal RAM 144 bytes more and flash 30 KB more than without it. Reading a setup takes about 1.3 KB of stack. Details in docs/mapper.md under "Setups on the board".
+
+Learned the hard way while building them:
+
+- The band tests of the synth and of the MIDI bridge call the conductor too. A change of `Conductor::sent()` was fixed in the one of the bridge and the one of the synth no longer built, unseen, because only the suites of the main board were run. Run every suite after a change of `conductor.h`.
+- Both pages of this board are put together from parts, and an id of the Setup box (`setup-text`) was the id of the Wi-Fi setup already. `getElementById` found the other one and two first-start tests failed. `tools/page_test.js` now checks that no id is there twice.
+- The fuzzer of the notation found that `fit()` took a name with a byte that `read()` cleans away, so a name the page stored could not be read back the same. `name_ok()` now takes only a name that is already clean.
+- A static table inside a function of the notation (`line_of`) cost 1.6 KB of internal RAM for good and was not safe with two callers. It is gone. The main task has 8 KB of stack, and reading a setup takes about 1.3 KB of it, measured with `-fstack-usage` at the board's `-Og`.

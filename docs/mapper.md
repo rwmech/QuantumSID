@@ -1,13 +1,13 @@
 # The mapper: several keyboards, pads and knobs
 
-Design of 2026-12-20. The first part, several devices inside the main board, is built and tested on the PC, see "Built". The rest is not built. The wire format is in [band-protocol.md](band-protocol.md), under "Keys from the port of a unit" and "Time".
+Design of 2026-12-20. The first part, several devices inside the main board, is built and tested on the PC, see "Built". The setups on the board run the keys lines of the notation, see "Setups on the board". The rest is not built. The wire format is in [band-protocol.md](band-protocol.md), under "Keys from the port of a unit" and "Time".
 
 ## Open questions for the owner
 
-Each has a pick. Without an answer the pick gets built.
+None open. Answered by the owner 2026-12-21:
 
-- One mapping, or several to switch between on the board, such as one for each gig? Pick: one on the board. Others are files on the phone or PC, and loading one takes a few presses. Several on the board need a page to manage them and a name for each.
-- A keyboard that is plugged into an instrument: does the band get it without asking? Pick: no, it plays that instrument until somebody sends it elsewhere on the main board's page.
+- Several setups on the board, switched on the page, one in use. The board keeps the whole text of each, runs what it can and keeps the lines it cannot run yet, which the page shows as "not built yet" with their line. A change on the page writes the keys lines back into the text.
+- A keyboard plugged into an instrument is used by the band by default, and the instrument's page or its card on the main board can switch that off. Not built, see docs/plan.md.
 
 Answered by the owner 2026-12-20:
 
@@ -77,7 +77,7 @@ Picks of the mapper lane, open for the owner to change. Each is the smallest tha
 
 ## The notation
 
-Shown under each line on the Knobs page. The whole setup as a file:
+The whole setup as a file, as the board keeps it and the page downloads it:
 
 ```
 quantumband 1
@@ -86,8 +86,8 @@ device pads = 1234:9abc "Example Pads"
 instrument sid = sid "SID"
 instrument bass = synth "Synth"
 instrument flute = synth "Synth 2"
-instrument drums = drums "Drums"
-instrument piano = midi "Example Piano"
+instrument drums = sampler "Drums"
+instrument piano = gear "Example Piano"
 
 akai:*:keys0..59   -> bass -12      # a split, the lower part an octave down
 akai:*:keys60..127 -> flute piano   # and two layered above
@@ -111,6 +111,7 @@ pads:*:cc21    -> piano:2:cc7 backwards
   - `band`: `next`, `previous`, `tempo`, `tap`, `run`, `stop`. Those of the looper get their names with it.
 - Words behind a target: a range `20..100%`, or `60..180` for the tempo, `backwards`, `jump` (does not wait until the knob has reached the value), `toggle`, `hold`.
 - A `#` starts a comment only at the start of a line or after a space.
+- The kinds are those the board knows: `other`, `sid`, `sampler`, `synth` and `gear`. Another word is read, and that instrument is then never found.
 - Short names have 1 to 12 letters a to z, digits or dashes. `chosen`, `band` and `none` are taken.
 - Picks of the main-board lane, open for the owner (2026-12-20):
   - A short name starts with a letter. The words behind a target, `backwards`, `jump`, `toggle` and `hold`, are taken too, so that a line reads only one way.
@@ -123,9 +124,32 @@ pads:*:cc21    -> piano:2:cc7 backwards
 - The file names no address of a board, so it can be passed on. The instrument is looked up by name and kind, then by kind alone if only one fits. One that is not there keeps its lines, and they wait for it.
 - The same for a device that is not plugged in.
 - Reading is all or nothing. A file with a mistake changes nothing, and the first 10 mistakes are shown with their line.
-- Limits: 32 KB, 400 lines of 160 bytes, 16 devices, 8 instruments, 256 targets in all. Names in quotes are cleaned like names from the radio. The file is hostile until it has been read.
+- What the board cannot run yet is no mistake (owner, 2026-12-21). The line between the two, as notation.cpp draws it:
+  - Kept for later, shown as not built yet with its line, and nothing of it runs: a declaration of another kind, a word, a short name and `=`, as `group live = akai`, whose short name is then taken. A control of a declared device that is a plain word and none of `keys`, `note`, `cc`, `bend` and `touch`, as `akai:*:program`. A target that is a plain word on `band` or on a declared instrument, as `band:loop1` or `sid:pan`. Any source or target with the short name of such a declaration. The words behind such a target are not checked.
+  - A mistake: a line that is not a declaration and has no `->`, an unknown short name, a channel other than `*` or 1 to 16, a known control or target out of its limits (`cc120`, `note128`, `voice4`, `sid:17:note1`, `sid:cutoff#`), a capital letter or another character in a word, and every limit of size.
+  - A line with one target for later and others known is kept as a whole, so that it never half runs.
+- A line with a channel goes before the one with `*` on that channel, so `akai:*:keys0..59` and `akai:1:keys30..90` do not overlap: keys of channel 1 go by the second line, the others by the first. Two lines of the same channel, or both with `*`, may not overlap. Decided by the mapper lane, open for the owner.
+- Lines end in LF or CR LF. A CR alone is one mistake on the line where it is, and the header is not said to be missing as well.
+- Limits: 32 KB, 400 lines of 160 bytes, 16 devices, 8 instruments, 256 targets in all, 16 declarations not built yet. Names in quotes are cleaned like names from the radio: what is not UTF-8 and control characters go, spaces at both ends too, and they are cut at 31 bytes where a letter ends. The file is hostile until it has been read.
 - Today each of 8 keyboards has a list of its own with 64 knobs. With the mapper there is one list for all devices. The stored ones are taken over once, and the old ones stay for going back.
 - 256 targets are about 14 KB by calculation. How long writing that stops the cores has to be measured. It waits until nobody plays, as `save_when.h` does it for the band.
+
+## Setups on the board
+
+Built on lane/mapper-link, 2026-12-21, tested on the PC (`setups_test.cpp`) and in Brave against the mock. Not tried on a board. Of the lines only the keys of all channels run, as `akai:*:keys0..59 -> bass -12`. All others are kept in the text and shown as not built yet.
+
+- Each setup is a file `/fs/b/setups/NAME.txt`, written to a new name and renamed, as all files of the board. The one in use is kept in NVS. The first start makes an empty one, Main.
+- A name has 1 to 24 letters A to Z, digits, `-` and `_`, so no path, no space and no dot. Two names that differ only in capitals are the same. At most 16 setups, each 32 KB at most, the limit of the notation.
+- A file that cannot be read, is too large or has a mistake is listed, can be in use and plays nothing. The board starts as usual, and the page says what is wrong with it and offers another one. Without storage the band plays as before the setups.
+- Devices are matched by maker, product and name, then by maker and product. Instruments by kind and name, either the name given on the main board or the instrument's own, then by kind if only one of that kind is left. Each is taken once.
+- The setup in use is applied again when a device is plugged in, an instrument joins, leaves or is named, and when another setup is used. A device the setup does not name keeps what it played.
+- What a device plays is built from its keys lines, sorted by their lowest key. Keys between the lines play the chosen one, as without a line. More than 4 parts: the highest lines are left out and shown as not built yet. More than 4 targets in a line: the first 4 play, the line is shown. A line whose instrument is not in the band waits for it, and so does a device that is not plugged in.
+- A change of "plays" on the page goes into the text before it plays. The keys lines of that device are replaced where the first of them was, a line that says what an old one said keeps the old one with its comment, and new devices and instruments are declared after the last declaration. An instrument that waits stays in the part where most of its keys are. An instrument that is not in the band cannot be named and is left out. If the text would not read again, or would be larger than 32 KB, nothing changes and the page says why. A setup in use with mistakes takes no change.
+- A change keeps every line it does not replace as it is, comments and lines of their own included, and the lines kept for later. A new keys line takes the comment of an old one of that device that began or ended on the same key, once, if the line stays within 160 bytes. notation::write() makes a text from nothing and keeps no comment, so the board does not save with it.
+- On the Live page: the setup in use, Save as new (a copy, used from then on), Download, Load a file (stored under its file name, used from then on, asked first if that name is there) and Delete one (never the one in use).
+- API: `GET /api/setups`, `GET /api/setup.txt?name=`, `POST /api/setup?name=` with the text as the body, `POST /api/setups` with `do` `use`, `new` or `delete` and a `name`. `state.setups.serial` says when to ask again.
+- Memory: 140,724 bytes of PSRAM by sizeof on the chip (132,132 for two texts of 32 KB, two read setups, the work of a change and the mistakes, 8,132 for a copy of the band's view, 460 for the list), allocated once at the start. A Doc is 19,460 bytes on the PC and on the chip. Stack: read() and what it calls about 1.3 KB, write_back() about 0.9 KB, added up from -fstack-usage with the board's -Og, on the httpd task of 10 KB and the main task of 8 KB. Fixed internal RAM 144 bytes more (54,072 B) and flash 30 KB more (1,224,836 B), from the build of the mainboard image. Not measured on a board.
+- Time: reading 32 KB with 280 lines and 256 targets takes 150 us on the PC. On the board the log says how long reading and applying took, and `POST /api/setup` answers `putUs`, the time of reading and storing it, and `applyUs` when it is in use. Not measured on a board yet.
 
 ## A device on the port of an instrument
 
@@ -159,7 +183,7 @@ pads:*:cc21    -> piano:2:cc7 backwards
 
 - Several devices inside the main board, with made-up ones in the PC tests, and the new list. Built
 - PORT in the SID and the MIDI bridge, so that real second devices come in
-- The text
+- The text. Read and written on the PC, and on the board with the setups, keys lines only
 - Time of day, small and at any point
 - The USB hub, as an experiment
 

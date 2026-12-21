@@ -2,7 +2,7 @@
  * notation.cpp
  * Description: reads and writes the mapper setup as text, see notation.h and docs/mapper.md
  * Status: complete, tested on a PC by main_board/tests/notation_test.cpp
- * Required: notation.h
+ * Required: notation.h, text.h
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -12,6 +12,10 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+
+#include <string>
+
+#include "text.h"
 
 namespace notation {
 
@@ -155,16 +159,13 @@ void copy(char (&to)[N], Piece s)
     to[n] = 0;
 }
 
-// A name in quotes, cut at kNameLen bytes, not inside a character of UTF-8
+// A name in quotes, cleaned as names from the radio are: what is not UTF-8 and control characters
+// go, spaces at both ends too, and it is cut at kNameLen bytes where a letter ends
 template <size_t N>
 void copy_name(char (&to)[N], Piece s)
 {
-    size_t n = s.n < N - 1 ? s.n : N - 1;
-    while (n < s.n && n > 0 && (static_cast<uint8_t>(s.p[n]) & 0xc0) == 0x80) {
-        n--;  // the cut would be inside a character
-    }
-    memcpy(to, s.p, n);
-    to[n] = 0;
+    const std::string clean = clean_utf8(std::string(s.p, s.n).c_str(), N - 1);
+    copy(to, Piece{clean.data(), clean.size()});
 }
 
 bool name_ok(const char *s, size_t size)
@@ -179,7 +180,7 @@ bool name_ok(const char *s, size_t size)
             return false;
         }
     }
-    return true;
+    return clean_utf8(s, size - 1) == s;  // as read() makes them, so that write() and read() agree
 }
 
 // Mistakes --------------------------------------------------------------------------------
@@ -301,12 +302,13 @@ bool target_fits(const Doc &doc, const Target &x, bool keys, Mistakes &m, int at
     return true;
 }
 
-// The rules that do not depend on how it was written, for read() and fit(). line_of: the line of
-// each Line in the file, or null
-void check(const Doc &doc, const int *line_of, Mistakes &m)
+// The rules that do not depend on how it was written, for read() and fit(). With lines, a mistake
+// names the line of the file that Line::at has, else none: fit() is given what was not read
+void check(const Doc &doc, bool lines, Mistakes &m)
 {
     if (doc.devices < 0 || doc.devices > kMostDevices || doc.instruments < 0 || doc.instruments > kMostInstruments ||
-        doc.lines < 0 || doc.lines > kMostLines || doc.targets < 0 || doc.targets > kMostTargets) {
+        doc.lines < 0 || doc.lines > kMostLines || doc.targets < 0 || doc.targets > kMostTargets || doc.later < 0 ||
+        doc.later > kMostLines) {
         mistake(m, 0, "too many lines or targets");
         return;
     }
@@ -337,7 +339,7 @@ void check(const Doc &doc, const int *line_of, Mistakes &m)
     for (int l = 0; l < doc.lines; l++) {
         const Line &line = doc.line[l];
         const Source &s = line.source;
-        const int at = line_of ? line_of[l] : 0;
+        const int at = lines ? line.at : 0;
         if (line.first != next || line.count < 1 || line.count > kMostPerLine || line.first + line.count > doc.targets) {
             mistake(m, at, "too many targets, or none");
             return;  // the rest cannot be looked at
@@ -394,6 +396,8 @@ void check(const Doc &doc, const int *line_of, Mistakes &m)
 // Reading ---------------------------------------------------------------------------------
 
 constexpr int kMostTokens = 48;
+constexpr int kMostLaterKeys = 16;  // short names of declarations not built yet
+const char *const kLoneCr = "a line ends in CR alone. Lines end in LF or CR LF";
 
 struct Tokens {
     Piece t[kMostTokens];
@@ -423,6 +427,9 @@ const char *tokenize(Piece line, Tokens &out)
             end = i + 1;
             while (end < line.n && line.p[end] != '"') {
                 const uint8_t c = static_cast<uint8_t>(line.p[end]);
+                if (c == '\r') {
+                    return kLoneCr;
+                }
                 if (c < 0x20 || c == 0x7f) {
                     return "a byte that is not text";
                 }
@@ -441,6 +448,9 @@ const char *tokenize(Piece line, Tokens &out)
                 const uint8_t c = static_cast<uint8_t>(line.p[end]);
                 if (c == '"') {
                     return "a quote inside a word";
+                }
+                if (c == '\r') {
+                    return kLoneCr;
                 }
                 if (c < 0x20 || c >= 0x7f) {
                     return c >= 0x80 ? "only names in quotes may have such letters" : "a byte that is not text";
@@ -651,6 +661,81 @@ void each_line(const char *text, size_t len, Fn fn)
     }
 }
 
+// The short names of declarations that are not built yet. Lines with them are kept, not run
+struct LaterKeys {
+    char key[kMostLaterKeys][kKeyLen + 1];
+    int n;
+    bool has(Piece s) const
+    {
+        for (int i = 0; i < n; i++) {
+            if (s.is(key[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
+// The line between kept for later and a mistake. Kept: a control of a declared device that is a
+// plain word and none of keys, note, cc, bend and touch, or anything on a declaration not built
+// yet. A known control out of its limits, an unknown device or a bad channel is a mistake
+bool later_source(const Doc &doc, const LaterKeys &later, Piece s)
+{
+    const int a = s.find(':');
+    if (a < 0) {
+        return false;
+    }
+    const Piece rest = s.after(static_cast<size_t>(a) + 1);
+    const int b = rest.find(':');
+    if (b < 0) {
+        return false;
+    }
+    const Piece dev = s.first(static_cast<size_t>(a)), ch = rest.first(static_cast<size_t>(b)), what = rest.after(static_cast<size_t>(b) + 1);
+    int channel = 0;
+    if (!(ch.is("*") || (number(ch, 16, channel) && channel >= 1)) || !key_chars(what)) {
+        return false;
+    }
+    if (later.has(dev)) {
+        return true;
+    }
+    return find_key(doc, dev, true) >= 0 && !what.starts("keys") && !what.starts("note") && !what.starts("cc") &&
+           !what.is("bend") && !what.is("touch");
+}
+
+// Kept: a plain word on the band or on a declared instrument that is not known yet, as band:loop1
+// or sid:pan, or a declaration not built yet. A voice, note, cc, MIDI channel or setting out of its
+// limits, and an unknown short name, are mistakes
+bool later_target(const Doc &doc, const LaterKeys &later, Piece s)
+{
+    const int a = s.find(':');
+    if (a < 0) {
+        return later.has(s);
+    }
+    const Piece head = s.first(static_cast<size_t>(a)), what = s.after(static_cast<size_t>(a) + 1);
+    if (!key_chars(what)) {
+        return false;
+    }
+    if (later.has(head)) {
+        return true;
+    }
+    return (head.is("band") || find_key(doc, head, false) >= 0) && !what.starts("voice") && !what.starts("note") &&
+           !what.starts("cc");
+}
+
+// Keeps line `at` for later, in the order of the file
+void keep(Doc &doc, int at, Later why)
+{
+    if (doc.later >= kMostLines) {
+        return;  // cannot be: each line of the file is one
+    }
+    int i = doc.later++;
+    while (i > 0 && doc.later_line[i - 1].at > at) {
+        doc.later_line[i] = doc.later_line[i - 1];
+        i--;
+    }
+    doc.later_line[i] = Kept{static_cast<uint16_t>(at), why};
+}
+
 }  // namespace
 
 bool key_ok(const char *key) { return key && strnlen(key, kKeyLen + 1) <= static_cast<size_t>(kKeyLen) && key_fits(piece(key)); }
@@ -663,10 +748,11 @@ bool read(const char *text, size_t len, Doc &out, Mistakes &m)
         mistake(m, 0, "the file is larger than 32 KB");
         return false;
     }
-    static int line_of[kMostLines];
     Tokens tk;
+    LaterKeys later = {};
     bool header = false;
-    // First the header and who is in it, then the mappings, which may come before them
+    // First the header and who is in it, then the mappings, which may come before them. A line
+    // with a mistake before the header counts as the header, so that it is not said twice
     each_line(text, len, [&](int no, Piece line) {
         if (no > kMostLines) {
             if (no == kMostLines + 1) {
@@ -676,19 +762,23 @@ bool read(const char *text, size_t len, Doc &out, Mistakes &m)
         }
         if (line.n > kMostLine) {
             mistake(m, no, "a line longer than 160 bytes");
+            header = true;
             return;
         }
         if (const char *bad = tokenize(line, tk)) {
             mistake(m, no, bad);
+            header = true;
             return;
         }
         if (tk.n == 0) {
             return;
         }
+        const bool declares = tk.n >= 3 && tk.t[2].is("=");
         for (int i = 0; i < tk.n; i++) {
-            const bool name = tk.quoted[i] && i == tk.n - 1 && (tk.t[0].is("device") || tk.t[0].is("instrument"));
+            const bool name = tk.quoted[i] && i == tk.n - 1 && i >= 3 && declares;
             if (tk.quoted[i] != name) {
                 mistake(m, no, "a name in quotes only at the end of a device or an instrument");
+                header = true;
                 return;
             }
         }
@@ -704,6 +794,20 @@ bool read(const char *text, size_t len, Doc &out, Mistakes &m)
         }
         const bool device = tk.t[0].is("device");
         if (!device && !tk.t[0].is("instrument")) {
+            if (declares && key_chars(tk.t[0]) && key_chars(tk.t[1])) {
+                // a declaration of a kind not built yet, as `group live = akai`
+                if (!key_fits(tk.t[1])) {
+                    mistake(m, no, "a short name has 1 to 12 of a to z, 0 to 9 and -, from a letter", tk.t[1]);
+                } else if (find_key(out, tk.t[1], true) >= 0 || find_key(out, tk.t[1], false) >= 0 || later.has(tk.t[1])) {
+                    mistake(m, no, "a short name is used twice", tk.t[1]);
+                } else if (later.n == kMostLaterKeys) {
+                    mistake(m, no, "more than 16 declarations that are not built yet");
+                } else {
+                    copy(later.key[later.n++], tk.t[1]);
+                    keep(out, no, Later::Declaration);
+                }
+                return;
+            }
             if (tk.n < 2 || !tk.t[1].is("->")) {
                 mistake(m, no, "not a device, an instrument or a mapping");
             }
@@ -718,7 +822,7 @@ bool read(const char *text, size_t len, Doc &out, Mistakes &m)
             mistake(m, no, "a short name has 1 to 12 of a to z, 0 to 9 and -, from a letter", key);
             return;
         }
-        if (find_key(out, key, true) >= 0 || find_key(out, key, false) >= 0) {
+        if (find_key(out, key, true) >= 0 || find_key(out, key, false) >= 0 || later.has(key)) {
             mistake(m, no, "a short name is used twice", key);
             return;
         }
@@ -761,8 +865,29 @@ bool read(const char *text, size_t len, Doc &out, Mistakes &m)
             if (no > kMostLines || tokenize(line, tk) || tk.n < 2 || !tk.t[1].is("->")) {
                 return;  // looked at already
             }
+            if (tk.n == 2) {
+                mistake(m, no, "nothing after ->");
+                return;
+            }
+            // The rest of a line kept for later: every target known or for later too
+            const auto rest_fits = [&](int from) {
+                for (int i = from; i < tk.n; i++) {
+                    Target x;
+                    if (!is_word(tk.t[i]) && !parse_target(out, tk.t[i], x) && !later_target(out, later, tk.t[i])) {
+                        mistake(m, no, "not a target", tk.t[i]);
+                        return false;
+                    }
+                }
+                return true;
+            };
             Source s;
             if (!parse_source(out, tk.t[0], s)) {
+                if (later_source(out, later, tk.t[0])) {
+                    if (rest_fits(2)) {
+                        keep(out, no, Later::Source);
+                    }
+                    return;
+                }
                 mistake(m, no, "a source is device:channel:what, as akai:*:cc74", tk.t[0]);
                 return;
             }
@@ -777,10 +902,6 @@ bool read(const char *text, size_t len, Doc &out, Mistakes &m)
             l.at = static_cast<uint16_t>(no);
             Target *t = nullptr;
             bool moved = false;
-            if (tk.n == 2) {
-                mistake(m, no, "nothing after ->");
-                return;
-            }
             for (int i = 2; i < tk.n; i++) {
                 const Piece w = tk.t[i];
                 if (is_word(w)) {
@@ -805,17 +926,24 @@ bool read(const char *text, size_t len, Doc &out, Mistakes &m)
                 t = &out.target[out.targets];
                 moved = false;
                 if (!parse_target(out, w, *t)) {
+                    if (later_target(out, later, w)) {
+                        out.targets = l.first;  // nothing of it runs
+                        if (rest_fits(i + 1)) {
+                            keep(out, no, Later::Target);
+                        }
+                        return;
+                    }
                     mistake(m, no, "not a target", w);
                     return;
                 }
                 out.targets++;
                 l.count++;
             }
-            line_of[out.lines++] = no;
+            out.lines++;
         });
     }
     if (m.count == 0) {
-        check(out, line_of, m);
+        check(out, true, m);
     }
     if (m.count) {
         memset(&out, 0, sizeof out);
@@ -828,7 +956,7 @@ bool fit(const Doc &doc)
 {
     Mistakes m;
     memset(&m, 0, sizeof m);
-    check(doc, nullptr, m);
+    check(doc, false, m);
     return m.count == 0;
 }
 
@@ -897,27 +1025,15 @@ void write_target(const Doc &doc, const Target &t, bool names, Out &o)
     }
 }
 
-}  // namespace
-
-size_t write(const Doc &doc, char *text, size_t room)
+// One mapping line into o, without its end. False if it is longer than a line may be, even
+// without the names of the settings, which are only for people
+bool line_into(const Doc &doc, int l, Out &o)
 {
-    if (!text || room == 0 || !fit(doc)) {
-        return 0;
-    }
-    Out o = {text, room, 0, false};
-    o.add("quantumband %d\n", kVersion);
-    for (int i = 0; i < doc.devices; i++) {
-        const Device &d = doc.device[i];
-        o.add("device %s = %04x:%04x \"%s\"\n", d.key, d.vendor, d.product, d.name);
-    }
-    for (int i = 0; i < doc.instruments; i++) {
-        const Instrument &in = doc.instrument[i];
-        o.add("instrument %s = %s \"%s\"\n", in.key, in.kind, in.name);
-    }
-    for (int l = 0, names = 1; l < doc.lines; l++) {
-        const Line &line = doc.line[l];
-        const Source &s = line.source;
-        const size_t start = o.n;
+    const Line &line = doc.line[l];
+    const Source &s = line.source;
+    const size_t start = o.n;
+    for (int names = 1; names >= 0; names--) {
+        o.n = start;
         o.add("%s:", doc.device[s.device].key);
         if (s.channel) {
             o.add("%d:", s.channel);
@@ -941,20 +1057,51 @@ size_t write(const Doc &doc, char *text, size_t room)
         for (int t = line.first; t < line.first + line.count; t++) {
             write_target(doc, doc.target[t], names, o);
         }
-        if (!o.full && o.n - start > kMostLine) {
-            if (!names) {
-                text[0] = 0;
-                return 0;  // too long even so
-            }
-            o.n = start;  // again without the names of the settings, which are only for people
-            names = 0;
-            l--;
-            continue;
+        if (o.full || o.n - start <= kMostLine) {
+            return !o.full;
         }
-        names = 1;
+    }
+    return false;
+}
+
+}  // namespace
+
+size_t write(const Doc &doc, char *text, size_t room)
+{
+    if (!text || room == 0 || !fit(doc)) {
+        return 0;
+    }
+    Out o = {text, room, 0, false};
+    o.add("quantumband %d\n", kVersion);
+    for (int i = 0; i < doc.devices; i++) {
+        const Device &d = doc.device[i];
+        o.add("device %s = %04x:%04x \"%s\"\n", d.key, d.vendor, d.product, d.name);
+    }
+    for (int i = 0; i < doc.instruments; i++) {
+        const Instrument &in = doc.instrument[i];
+        o.add("instrument %s = %s \"%s\"\n", in.key, in.kind, in.name);
+    }
+    for (int l = 0; l < doc.lines; l++) {
+        if (!line_into(doc, l, o)) {
+            text[0] = 0;
+            return 0;  // too long even so
+        }
         o.add("\n");
     }
     if (o.full || o.n > kMostBytes) {
+        text[0] = 0;
+        return 0;
+    }
+    return o.n;
+}
+
+size_t write_line(const Doc &doc, int line, char *text, size_t room)
+{
+    if (!text || room == 0 || line < 0 || line >= doc.lines || !fit(doc)) {
+        return 0;
+    }
+    Out o = {text, room, 0, false};
+    if (!line_into(doc, line, o)) {
         text[0] = 0;
         return 0;
     }
