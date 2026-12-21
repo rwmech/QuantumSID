@@ -1178,6 +1178,9 @@ void Conductor::key(const uint8_t *msg, size_t len, int64_t now, int64_t at_us)
         hands_.empty();
         return;
     }
+    if (kind == 0xb0 && (d1 == 120 || d1 == 123)) {
+        u->loop.take(whole, now);  // the notes of the loops on that channel end too, none is given back
+    }
     if (ear_) {
         ear_->key(chosen_, whole, at_us);
     }

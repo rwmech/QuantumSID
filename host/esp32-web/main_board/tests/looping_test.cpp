@@ -46,6 +46,7 @@ struct Disk : Looping::Files {
     std::set<Bytes> later;  // files that are not there yet, while the others are
     bool ready = true, broken = false;
     int writes = 0;
+    std::function<void(const uint8_t *id)> wrote;  // before it is stored
     Is read(const uint8_t id[6], uint8_t *to, size_t room, size_t &size) override
     {
         CHECK(!gates->band && !gates->loops);  // it takes long, and a note must not wait for it
@@ -62,6 +63,9 @@ struct Disk : Looping::Files {
     {
         CHECK(!gates->band && !gates->loops);
         writes++;
+        if (wrote) {
+            wrote(id);
+        }
         if (!broken) {
             file[Bytes(id, id + 6)] = Bytes(data, data + size);
         }
@@ -1197,4 +1201,117 @@ TEST(the_page_is_told_at_a_measured_pace)
     s.loops->news(s.now);
     s.pass(300);
     CHECK(!s.loops->news(s.now));
+}
+
+// The twin of a_key_pressed_as_a_drop_ends_is_struck_once for the loops: a note of a loop that
+// starts just before the instrument is back is struck once
+TEST(a_loop_note_as_a_drop_ends_is_struck_once)
+{
+    for (const int drop : {400, 1000}) {
+        for (int before = 0; before <= 120; before += 20) {
+            Stage s;
+            if (!s.join()) {
+                return;
+            }
+            CHECK(!s.ask("length", &s.unit, 0, ",\"bars\":4"));
+            band::Edit e = {false, true, {}, band::make_note(0, 4 * 3840, 50, 90)};  // so that it has missed some
+            CHECK(!s.edit(s.unit, 0, e, s.shown(0).changed));
+            e.in = band::make_note(3840, 3 * 3840 - 100, 55, 90);
+            CHECK(!s.edit(s.unit, 0, e, s.shown(0).changed));
+            CHECK(!s.ask("play", &s.unit, 0));
+            run_clock(s);
+            s.until(1 - (drop - before) / 2000.0);
+            s.unit.deaf = true;
+            s.until(1 + before / 2000.0);
+            s.unit.deaf = false;
+            s.until(2.5);
+            CHECK(s.unit.down[0][55]);
+            CHECK(s.unit.down[0][50]);
+            CHECK_EQ(starts(s.unit, 55), 1);
+            CHECK(!s.ask("stop", &s.unit, 0));
+            s.until(4.2);
+            CHECK_EQ(s.unit.sounds(), 0);
+        }
+    }
+}
+
+// All sound off from the player ends the notes of the loops there too, so none comes back after
+// a drop. The loop strikes them again when it starts over
+TEST(all_sound_off_ends_the_notes_of_the_loops_for_good)
+{
+    for (const uint8_t cc : {120, 123}) {
+        Stage s;
+        if (!s.join()) {
+            return;
+        }
+        pad(s, s.unit, 0, 50);
+        run_clock(s);
+        s.until(0.3);
+        CHECK(s.unit.down[0][50]);
+        s.key(0xb0, cc, 0);
+        s.pass(50);
+        CHECK(!s.unit.down[0][50]);
+        s.unit.deaf = true;
+        s.pass(100);
+        s.key(0x90, 60, 100);  // lost, so it is given again, with what else is held
+        s.pass(500);
+        s.unit.deaf = false;
+        s.until(3.9);
+        CHECK(s.unit.down[0][60]);
+        s.key(0x80, 60, 0);
+        CHECK(!s.unit.down[0][50]);
+        CHECK_EQ(starts(s.unit, 50), 1);
+        s.until(4.2);
+        CHECK(s.unit.down[0][50]);
+    }
+}
+
+// An instrument comes at another place while its loops are still being stored from where it was:
+// they are read there only once they are stored, with all that changed at the end
+TEST(loops_that_move_are_read_once_they_are_stored)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    pad(s, s.unit, 0, 50);
+    s.pass(3000);
+    CHECK(s.main->remove(2, s.now) == Result::Ok);  // the other place is free
+    s.woken = true;
+    s.pass(3000);
+    band::Edit e = {false, true, {}, band::make_note(100, 200, 55, 90)};
+    CHECK(!s.edit(s.unit, 0, e, s.shown(0).changed));
+    bool once = false;
+    s.disk.wrote = [&](const uint8_t *id) {
+        if (once || memcmp(id, s.unit.id, 6) != 0) {
+            return;
+        }
+        once = true;
+        // As if writing took long. Meanwhile one more note, and the instrument goes and comes back
+        // at the other place, while the one that was not there takes its own
+        s.keep_at = INT64_MAX;
+        band::Edit last = {false, true, {}, band::make_note(300, 200, 57, 90)};
+        CHECK(!s.edit(s.unit, 0, last, s.shown(0).changed));
+        CHECK(s.main->remove(1, s.now) == Result::Ok);
+        s.woken = true;
+        s.pass(12000);
+        s.unit_starts(s.unit);
+        s.unit_starts(s.other);
+        s.pass(1500);
+        CHECK(s.main->add(s.other.id, s.now) == Result::Ok);
+        s.pass(1500);
+        CHECK(s.main->add(s.unit.id, s.now) == Result::Ok);
+        s.pass(2500);
+        uint8_t at_2[6];
+        CHECK(s.main->who(2, at_2) && memcmp(at_2, s.unit.id, 6) == 0);
+        s.keep_at = s.now;
+    };
+    s.pass(5000);
+    CHECK(once);
+    s.pass(3000);
+    std::set<int> keys;
+    for (const band::Event &n : s.notes(1)) {
+        keys.insert(n.a);
+    }
+    CHECK(keys == std::set<int>({50, 55, 57}));
 }

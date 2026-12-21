@@ -363,7 +363,7 @@ void Looping::keep(Files &files, int64_t now, bool at_once)
         bool wanted;
         {
             Held g(loops_);
-            wanted = owner_[i].is == Owner::Is::Loading;
+            wanted = owner_[i].is == Owner::Is::Loading && !leaving(owner_[i].id);
         }
         if (wanted) {
             load(i, files);
