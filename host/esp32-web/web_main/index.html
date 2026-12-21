@@ -86,6 +86,25 @@
   </div>
   <ol id="units" aria-label="Instruments of the band"></ol>
 
+  <div id="devices-box" class="nearby" hidden>
+    <span class="named"><h2>Keyboards and pads</h2><button class="info" data-help="devices"></button></span>
+    <ul id="devices" class="rows"></ul>
+  </div>
+
+  <div id="setups-box" class="nearby">
+    <div class="bar">
+      <span class="named"><h2>Setup</h2><button class="info" data-help="setups"></button></span>
+      <select id="setups-pick" aria-label="Setup in use"></select>
+      <button class="key" id="setups-new">Save as new</button>
+      <a class="key" id="setups-get" download>Download</a>
+      <button class="key" id="setups-load">Load a file</button>
+      <button class="key" id="setups-drop">Delete one</button>
+      <input type="file" id="setups-file" accept=".txt,text/plain" hidden>
+    </div>
+    <p id="setups-text" class="quiet" role="status"></p>
+    <ul id="setups-lines" class="rows"></ul>
+  </div>
+
   <div id="near-box" class="nearby">
     <div class="bar">
       <span class="named"><h2>Instruments nearby</h2><button class="info" data-help="nearby"></button></span>

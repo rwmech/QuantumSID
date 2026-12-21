@@ -3,7 +3,7 @@
  * Description: the main board's side of the band: who is in it, who has the keyboard, what is
  *              sent to whom and again, and what the units have told about themselves
  * Status: complete. What the loops play comes from looping.h. Tested on a PC by main_board/tests
- * Required: common/band_protocol.h, knobs.h, clock.h, hands.h. No ESP-IDF, so that the PC can test it
+ * Required: common/band_protocol.h, knobs.h, clock.h, hands.h, devices.h. No ESP-IDF, so that the PC can test it
  *
  * Nothing in here waits, locks or allocates. stage.cpp owns the one Conductor, its lock and the
  * radio. Times are in microseconds of this board's own timer.
@@ -18,8 +18,10 @@
 
 #include "band_protocol.h"
 #include "clock.h"
+#include "devices.h"
 #include "hands.h"
 #include "knobs.h"
+#include "shelf.h"
 
 class Conductor : private knobs::Out {
 public:
@@ -28,6 +30,7 @@ public:
     static constexpr int kMostFound = 16;  // units nearby that are not in the band
     static constexpr int kMostChanged = 128;  // values in one View, see there
     static constexpr int kMostRemoved = 8;    // taken out of the band and not heard since
+    static constexpr int kDevices = devices::kDevices;  // MIDI devices at the main board. 0 is the one on its USB port
 
     class Radio {
     public:
@@ -36,15 +39,22 @@ public:
         // side has confirmed it or not, in the order of sending.
         virtual bool send(const uint8_t to[6], const uint8_t *frame, size_t len) = 0;
         virtual void send_all(const uint8_t *frame, size_t len) = 0;
+        // What still waits for that unit is not sent: how many. One that waits nowhere gives 0
+        virtual int forget(const uint8_t to[6])
+        {
+            (void)to;
+            return 0;
+        }
     };
 
-    // Hears what is played on the keyboard, for the loops. Called inside every lock, so it must not
+    // Hears what is played on the keyboards, for the loops. Called inside every lock, so it must not
     // wait for anything
     class Ear {
     public:
         virtual ~Ear() = default;
-        // On its way to the instrument at that place. at: when it was pressed. Also the end of what
-        // is held when the keyboard goes to another instrument or is unplugged
+        // On its way to the instrument at that place, also to the one that a device is plugged into
+        // and that plays it itself. at: when it was pressed. Also the end of what is held when the
+        // keyboard goes to another instrument or is unplugged
         virtual void key(int place, const uint8_t msg[3], int64_t at) = 0;
         virtual void order(knobs::Target what, int place) = 0;  // by a knob or pad: one for loops
         virtual void panic() = 0;                               // all notes off
@@ -96,6 +106,17 @@ public:
             char called[band::kNameSize];
         } unit[kPlaces];
         uint8_t removed[kMostRemoved][6];  // all 0 for none
+    };
+
+    // What the keys of each device play, for the last devices that were plugged in
+    struct Plays {
+        static constexpr uint32_t kMagic = 0x31504d51;  // "QMP1"
+        static constexpr int kKnown = 8;
+        uint32_t magic;
+        struct {
+            uint32_t id;  // Shelf::id_of, 0 for none
+            devices::Setup setup;
+        } known[kKnown];  // the newest first
     };
 
     // A unit that has a place. One that is in no band keeps its place too, but is shown with
@@ -150,6 +171,13 @@ public:
         } known[kPlaces];  // they have a place and are not in the band
         int known_count;
         uint8_t chosen;
+        struct Device {
+            bool plugged;
+            uint16_t vendor, product;
+            char name[band::kKeyboardNameSize];
+            devices::Setup plays;
+            uint8_t home;  // the place of the unit it is plugged into, 0 for the USB of this board
+        } device[devices::kDevices];
         bool full;
         bool running;
         int tempo, beats;
@@ -174,7 +202,12 @@ public:
 
     enum class Result : uint8_t { Ok, NoUnit, Gone, Full, Refused, Elsewhere };
 
-    Conductor(Radio &radio, Rows &rows) : radio_(radio), rows_(rows), unit_(), found_() {}
+    Conductor(Radio &radio, Rows &rows) : radio_(radio), rows_(rows), unit_(), found_()
+    {
+        for (devices::Setup &s : plays_) {
+            s = devices::start();
+        }
+    }
 
     // band and run are random, run another one with every start
     // address: the one of the hotspot, which the radio sends from
@@ -185,23 +218,38 @@ public:
     bool move_to(uint8_t channel, int64_t now);
     void restore(const Kept &kept, const More &more);  // more: all 0 if there is none
     void keep(Kept &kept, More &more) const;
+    void keep(Plays &plays) const { plays = plays_known_; }
+    void restore(const Plays &plays);  // takes what is fit of it
     uint32_t changes() const { return changes_; }  // goes up when keep() has something new
     uint32_t urgent() const { return urgent_; }    // and this one too if somebody changed who is in the band
     uint32_t news() const { return news_; }        // the same for view(), so that the page hears of it at once
 
     // From the radio task
     void received(const uint8_t from[6], const uint8_t *frame, size_t len, int64_t now);
-    void sent(const uint8_t to[6], bool arrived, int64_t now);
+    void sent(const uint8_t to[6], uint16_t number, bool arrived, int64_t now);  // number: of the frame, see number_of()
+    static uint16_t number_of(const uint8_t *frame, size_t len)  // as band::Frame has it
+    {
+        return len >= band::kHeaderSize ? static_cast<uint16_t>(frame[8] | frame[9] << 8) : 0;
+    }
     void tick(int64_t now);  // every 10 ms or more often
     void radio_lost(int64_t now);  // nothing on its way will be told about. See outgoing.h
+    int flying(const uint8_t id[6] = nullptr) const;  // words the radio owes on messages to units, or to that one. For tests
     // How far the clock of the hotspot, which all units share, is ahead of our timer
     void shared_clock(int64_t ahead) { shared_ = ahead; }
 
-    // The keyboard
-    void keyboard(const band::Keyboard &k, int64_t now);  // plugged in, unplugged or another one
-    void key(const uint8_t *msg, size_t len, int64_t now) { key(msg, len, now, now); }
-    void key(const uint8_t *msg, size_t len, int64_t now, int64_t at);  // at: when it was pressed
-    void let_go(int64_t now);  // it went silent or was unplugged: nothing is held any more
+    // The keyboard and other MIDI devices. Device 0 is the keyboard on the USB port of the main board,
+    // and the chosen instrument loads its knobs for that one. at: when it was pressed, for the loops
+    void keyboard(const band::Keyboard &k, int64_t now) { device(0, k, now); }  // from its USB port
+    void key(const uint8_t *msg, size_t len, int64_t now) { key(0, msg, len, now, now); }
+    void key(const uint8_t *msg, size_t len, int64_t now, int64_t at) { key(0, msg, len, now, at); }
+    void let_go(int64_t now) { let_go(0, now); }
+    void device(int d, const band::Keyboard &k, int64_t now);  // plugged in, unplugged or another one
+    void key(int d, const uint8_t *msg, size_t len, int64_t now) { key(d, msg, len, now, now); }
+    void key(int d, const uint8_t *msg, size_t len, int64_t now, int64_t at);
+    void let_go(int d, int64_t now);  // it went silent or was unplugged: nothing is held any more
+    // What its keys play. Refused for one that is not fit, see devices::clean()
+    Result plays(int d, const devices::Setup &s, int64_t now);
+    const devices::Setup &plays(int d) const { return plays_[d >= 0 && d < kDevices ? d : 0]; }
 
     // The loops
     void listen(Ear *ear) { ear_ = ear; }
@@ -323,12 +371,15 @@ private:
         uint16_t abilities;
         uint32_t ip;
         char name[band::kNameSize];
+        // Its own USB port, with CAN_PORT: what it has been told to do with it, see band::PortUse
+        uint8_t port_told, port_flying;
+        uint8_t port_device;  // the device here that is plugged into it, 0 for none
         int64_t heard;
         int64_t answered;  // when it was last told that we count it as away
         band::Numbers numbers;
         band::Arrivals arrivals;
         band::KeySender keys;  // of the player and of the loops
-        Hands loop;            // what the loops hold
+        Held loop;             // what the loops hold
         bool looped;           // they have something in keys that was not tried yet
         int64_t keys_at;  // when the MIDI that is under way was made
         int64_t sure_at;  // it has them all since then
@@ -343,9 +394,11 @@ private:
         uint32_t drops;
         int64_t longest;
 
-        uint8_t flight[kFlights];  // types, the oldest first
+        uint8_t flight[2 * kFlights];  // types, the oldest first
+        uint16_t flight_number[2 * kFlights];
         int flights;
         int64_t flight_at;
+        int dead;  // the oldest flights were given up while in the air: their words come, and are for nothing
         uint32_t sent, lost;
 
         bool tell_keyboard;
@@ -439,14 +492,67 @@ private:
     bool flies(const Unit &u, uint8_t type) const;
     bool room(const Unit &u, int64_t now) const  // to send it something
     {
-        return u.failures < kBad ? u.flights < kFlights : !u.flights && now >= u.pause_until;
+        const int live = u.flights - u.dead;
+        return u.failures < kBad ? live < kFlights : !live && now >= u.pause_until;
     }
     void heard(Unit &u, int64_t now);
     void lose_flights(Unit &u, int64_t now);  // none of them will be told about
+    void give_up(Unit &u, bool land, int64_t now);  // on all flights. land: each is said to be lost
+    void drop_oldest(Unit &u, int n);
     void missed_some(Unit &u, int64_t now);
-    void give_back(Unit &u, int64_t now, int64_t before);  // what is held, see Hands::give()
-    void lift(int64_t now);         // the player lets go of everything
     void give_keyboard(int place);  // the hands are empty there until a key is pressed
+    // Where a key of a device goes now, with the key it is there. Returns how many
+    int targets(int d, uint8_t note, Hands::To (&out)[devices::kTargets]) const;
+    // A bit for each place that a device plays now. own: also the unit it is plugged into, which
+    // plays it itself
+    uint32_t places_of(int d, bool own = false) const;
+    int own_note(int d, uint8_t note) const;  // that key on the unit it is plugged into, or -1
+    // For the loops. An end that another key still holds there is not heard: the instrument plays
+    // on, so the loop waits for the last one. Two devices on one note are two starts and one end,
+    // the end of the last key, as the instrument hears them. A key on the port that the instrument
+    // plays itself stays held here until its note off comes from there, and while it does no take
+    // there hears an end of that pitch from another device. A lost note off is not left alone: the
+    // unit's KeySender sends it again, the KeyReceiver of the port repairs what got lost and calls
+    // rest() when the port goes quiet, which lets go of all its keys (PortOut, let_go)
+    void hear(int place, const uint8_t msg[3], int64_t at) const
+    {
+        if (!ear_ || place < 1 || place > kPlaces) {
+            return;
+        }
+        const uint8_t kind = msg[0] & 0xf0;
+        if ((kind == 0x80 || (kind == 0x90 && !msg[2])) &&
+            hands_.plays(static_cast<uint8_t>(place), msg[0] & 15, msg[1])) {
+            return;
+        }
+        ear_->key(place, msg, at);
+    }
+    uint32_t devices_of(int place) const;  // a bit for each device that plays that place now
+    int place_by_id(const uint8_t id[6]) const;
+    int free_device() const;  // a place for a device on the port of a unit, 0 if none
+    bool send_key(int place, const uint8_t *msg, size_t len, int64_t now);  // false if it cannot take it now
+    // What is held there, by the players and the loops, see Hands::give() and Held::give()
+    void give(Unit &u, int64_t now, int64_t before)
+    {
+        const uint8_t place = static_cast<uint8_t>(place_of(u));
+        int room = Hands::kMost;
+        u.loop.give(u.keys, now, before, room, [&](uint8_t channel, uint8_t note) { return hands_.sounds(place, channel, note); });
+        hands_.give(place, devices_of(place), u.keys, now, before, room);
+    }
+    bool played(const Unit &u) const  // by a player or a loop
+    {
+        const int place = place_of(u);
+        return devices_of(place) || hands_.holds(static_cast<uint8_t>(place)) || u.loop.any();
+    }
+    // What puts back the pedal, wheels and pressure of some devices
+    struct Rest {
+        static constexpr int kMost = 64;  // more are left out. Alone there they go anyway with let_go()
+        uint8_t msg[kMost][3];
+        int count = 0;
+        void of(const Hands &hands, uint32_t devices);
+    };
+    // The keys that went to a place end there, and what rest has. alone: nobody plays there any
+    // more, so it may let go of everything at once
+    void end_there(int place, const uint8_t (*notes)[2], int count, const Rest &rest, bool alone, int64_t now);
     void landed(Unit &u, uint8_t type, bool arrived, int64_t now);
     void pump(Unit &u, int64_t now);
     void send_values(Unit &u, int64_t now);
@@ -454,8 +560,6 @@ private:
     void order(Unit &u, const band::Tune &t, int64_t now);
     void settle(Unit &u, int64_t now);
     void soil(Unit &u, int row);  // it has something to send
-
-    bool owned(uint8_t channel, uint8_t note) const { return owned_[channel][note >> 3] >> (note & 7) & 1; }
 
     Radio &radio_;
     Rows &rows_;
@@ -477,10 +581,25 @@ private:
     int calls_ = 0;  // still to come soon
     int64_t shared_ = 0;
     int64_t now_ = 0;  // of the call that is being worked on, for what knobs_ makes happen
+    int64_t at_ = 0;   // when the key that is being worked on was pressed, 0 if none is
     int chosen_ = 0;
-    band::Keyboard keyboard_ = {};
-    uint8_t owned_[16][16] = {};  // keys whose start went to the chosen unit, or would have
-    Hands hands_;                 // and what it needs to know of them when it was away
+    band::Keyboard device_[devices::kDevices] = {};
+    devices::Setup plays_[devices::kDevices];
+    // Devices 1 and up are on the port of a unit: which one, and what comes from there
+    uint8_t home_[devices::kDevices][6] = {};
+    bool homed_[devices::kDevices] = {};
+    band::KeyReceiver port_keys_[devices::kDevices];
+    static constexpr uint8_t kPortUnknown = 0xff;
+    int home_of(int d) const;              // the place, 0 for none or one not in the band
+    uint8_t port_use(const Unit &u) const;  // band::PortUse, as worked out from what its device plays
+    uint8_t asked(const Unit &u) const;
+    void port_keyboard(Unit &u, const band::Keyboard &k, int64_t now);
+    void port_keys(Unit &u, const band::Midi &m, int64_t now);
+    void unplug_port(Unit &u, int64_t now);
+    uint32_t device_id(int d) const;  // what it plays is remembered by this
+    Plays plays_known_ = {Plays::kMagic, {}};
+    void remember(int d);  // what that device plays, for the next time it is plugged in
+    Hands hands_;  // what is held, where it went, and what an instrument needs to know of it when it was away
     uint8_t lights_ = 0;
     uint32_t lists_ = 0;
     uint32_t urgent_ = 0;

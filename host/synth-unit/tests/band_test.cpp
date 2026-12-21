@@ -392,12 +392,18 @@ struct Stage : Conductor::Radio {
     bool send(const uint8_t to[6], const uint8_t *frame, size_t len) override
     {
         if (memcmp(to, kOther, 6) == 0) {
-            air_.push_back({last_, kOtherGot, true, boots_, {}});
+            air_.push_back({last_, kOtherGot, true, boots_, number(frame, len)});
             return true;
         }
         if (memcmp(to, link.id, 6) != 0) return false;
-        fly(kToUnit, Bytes(frame, frame + len));
+        fly(kToUnit, Bytes(frame, frame + len), number(frame, len));
         return true;
+    }
+    // The confirmation of a frame says which one it is, as the radio of the board does
+    static Bytes number(const uint8_t *frame, size_t len)
+    {
+        const uint16_t n = Conductor::number_of(frame, len);
+        return Bytes{static_cast<uint8_t>(n), static_cast<uint8_t>(n >> 8)};
     }
     void send_all(const uint8_t *frame, size_t len) override { fly(kToAll, Bytes(frame, frame + len)); }
 
@@ -457,7 +463,8 @@ private:
         if (e.what == kToMain) {
             main->received(link.id, e.data.data(), e.data.size(), now);
         } else if (e.what == kMainHears || e.what == kOtherGot) {
-            main->sent(e.what == kOtherGot ? kOther : link.id, e.good, now);
+            const uint16_t number = e.data.size() == 2 ? static_cast<uint16_t>(e.data[0] | e.data[1] << 8) : 0;
+            main->sent(e.what == kOtherGot ? kOther : link.id, number, e.good, now);
         } else if (!link_on) {
             return;
         } else if (e.what == kUnitHears) {
@@ -472,13 +479,13 @@ private:
         }
     }
     static bool hit(int percent) { return static_cast<int>(random(100)) < percent; }
-    void fly(What what, Bytes data)
+    void fly(What what, Bytes data, Bytes number = {})
     {
         last_ = std::max<int64_t>(last_, sim::g_now + 300 + random(delay));  // in order
         const bool arrives = link_on && !hit(lost);
         for (int n = arrives ? 1 + hit(twice) : 0; n > 0; n--) air_.push_back({last_, what, true, boots_, data});
         if (what != kToAll) {  // a confirmation gets lost too
-            air_.push_back({last_, what == kToUnit ? kMainHears : kUnitHears, arrives && !hit(lost / 2), boots_, {}});
+            air_.push_back({last_, what == kToUnit ? kMainHears : kUnitHears, arrives && !hit(lost / 2), boots_, number});
         }
     }
 

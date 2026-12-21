@@ -73,7 +73,7 @@ struct Both : Conductor::Radio {
                 if (r.at > air.now) {
                     air.reports.push_back(r);
                 } else if (r.to_unit) {
-                    main->sent(kUnit, r.arrived, air.now);
+                    main->sent(kUnit, r.number, r.arrived, air.now);
                 } else {
                     unit.me.sent(kMain, r.arrived);
                 }

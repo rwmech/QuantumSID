@@ -1,7 +1,7 @@
 /*
  * web_band.inc
  * Description: the part of main/web.cpp that only the main board has: what its page is told and asks
- * Status: complete for live playing, loops and a song as a MIDI file
+ * Status: complete for live playing, loops, a song as a MIDI file and the setups of the mapper
  * Required: included by main/web.cpp, stage.h, loop_task.h
  *
  * Copyright (C) 2026 Robert Mech
@@ -284,6 +284,78 @@ esp_err_t get_songs_file(httpd_req_t *req)
     return httpd_resp_send_chunk(req, nullptr, 0);
 }
 
+// The setups of the mapper, see main_board/setups.h ------------------------------------------------
+
+esp_err_t get_setups(httpd_req_t *req)
+{
+    Json j;
+    j.obj();
+    stage::setups_json(j);
+    j.end_obj();
+    return send_json(req, j.text());
+}
+
+// The name in the query, as setups.h takes it, or empty
+std::string setup_name(httpd_req_t *req)
+{
+    char query[64], name[setups::kNameLen + 1];
+    if (httpd_req_get_url_query_str(req, query, sizeof query) != ESP_OK ||
+        httpd_query_key_value(query, "name", name, sizeof name) != ESP_OK || !setups::name_ok(name)) {
+        return "";
+    }
+    return name;
+}
+
+// The text of a setup as a file. It changes nothing, so it needs no header
+esp_err_t get_setup_text(httpd_req_t *req)
+{
+    const std::string name = setup_name(req);
+    const Buffer data = big_buffer(notation::kMostBytes + 1);
+    if (!data) {
+        return refuse(req, "503 Service Unavailable", "The board is out of memory. Try again");
+    }
+    const size_t size = name.empty() ? 0 : stage::get_setup(name.c_str(), reinterpret_cast<char *>(data.get()), notation::kMostBytes + 1);
+    if (!size) {
+        return refuse(req, "404 Not Found", "There is no setup with that name");
+    }
+    char disposition[64];
+    snprintf(disposition, sizeof disposition, "attachment; filename=\"%s.txt\"", name.c_str());  // only letters, digits, - and _
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
+    httpd_resp_set_hdr(req, "Content-Disposition", disposition);
+    return httpd_resp_send(req, reinterpret_cast<const char *>(data.get()), static_cast<ssize_t>(size));
+}
+
+// A whole text under the name in the query. Read all or nothing: the answer has its first mistakes
+esp_err_t post_setup(httpd_req_t *req)
+{
+    const std::string name = setup_name(req);
+    if (name.empty()) {
+        return refuse_unread(req, "400 Bad Request", "A name has 1 to 24 letters A to Z, digits, - and _");
+    }
+    if (req->content_len > notation::kMostBytes) {
+        return refuse_unread(req, "413 Payload Too Large", "A setup is 32 KB at most");
+    }
+    const Buffer data = big_buffer(req->content_len + 1);
+    if (!data) {
+        return refuse_unread(req, "503 Service Unavailable", "The board is out of memory. Try again");
+    }
+    if (req->content_len && !read_body(req, data.get(), req->content_len)) {
+        return ESP_FAIL;
+    }
+    Json j;
+    j.obj();
+    const char *const problem = stage::put_setup(name.c_str(), reinterpret_cast<const char *>(data.get()), req->content_len, j);
+    if (problem) {
+        j.str("error", problem);
+        httpd_resp_set_status(req, "400 Bad Request");
+    }
+    j.end_obj();
+    return send_json(req, j.text());
+}
+
+const char *change_setups(const cJSON *body) { return stage::change_setups(body); }
 const char *change_band(const cJSON *body) { return stage::change_band(body); }
 const char *change_clock(const cJSON *body) { return stage::change_clock(body); }
 const char *change_midi(const cJSON *body) { return stage::change_knobs(body, page_of(body)); }

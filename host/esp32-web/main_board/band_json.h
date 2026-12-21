@@ -62,6 +62,10 @@ void targets(Json &j);
 void settings(Json &j, const uint8_t id[6], const Conductor::Row *rows, int count, uint32_t list);
 void radio(Json &j, const char *key, const Conductor::Figures *f, int count);
 
+// A request to change what the keys of a device play: {"do":"plays","device":d,"parts":[...]}.
+// False if it is not one, or does not fit. stage.cpp writes it into the setup in use first
+bool plays_of(const cJSON *body, int &device, devices::Setup &s);
+
 // What the page asks for. Null, or what is wrong in words
 const char *change_band(Conductor &c, const cJSON *body, int64_t now);
 const char *change_clock(Conductor &c, const cJSON *body, int64_t now);

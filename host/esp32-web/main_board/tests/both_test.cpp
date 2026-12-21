@@ -67,6 +67,358 @@ TEST(the_whole_keyboard_goes_through_to_a_real_unit)
 }
 
 // One that says so in its HELLO, and one that answers with an empty list
+// PORT ---------------------------------------------------------------------------------------
+
+namespace {
+
+devices::Setup all_to(const uint8_t id[6])
+{
+    devices::Setup s = devices::start();
+    s.part[0].target[0].chosen = 0;
+    memcpy(s.part[0].target[0].id, id, 6);
+    return s;
+}
+
+// Has the main board heard of the pads on the port of the first unit
+bool pads_are_in(Both &b)
+{
+    b.main->view(b.view, b.now);
+    const auto &d = b.view.device[1];
+    return d.plugged && d.home == 1 && strcmp(d.name, "Example Pads") == 0;
+}
+
+bool heard(const Unit &u, uint8_t note)
+{
+    return std::any_of(u.all.begin(), u.all.end(), [&](const Bytes &m) { return m[1] == note && (m[0] & 0xf0) == 0x90; });
+}
+
+}  // namespace
+
+// Pads on the port of the SID: they play the SID as before, and the main board knows them
+TEST(what_is_plugged_into_a_unit_is_a_device_of_the_band)
+{
+    Both b(true);
+    b.unit.abilities |= band::CAN_PORT;
+    b.unit.on_port = {true, 0x0abc, 0x0def, {}};
+    strcpy(b.unit.on_port.name, "Example Pads");
+    if (!b.join()) {
+        return;
+    }
+    b.pass(500);
+    CHECK_EQ(b.unit.port_use, band::PORT_COPY);
+    CHECK(pads_are_in(b));
+    CHECK(b.other.port_use == band::PORT_KEEP && b.other.ports == 0);  // it cannot
+    b.main->view(b.view, b.now);
+    const devices::Target &first = b.view.device[1].plays.part[0].target[0];
+    CHECK(!first.chosen && memcmp(first.id, b.unit.id, 6) == 0);  // its own unit by name, not the one you play
+    b.unit.all.clear();
+    b.unit.press(b.now, 0x99, 36, 100);
+    b.pass(50);
+    CHECK(b.unit.own[9][36]);
+    CHECK(!heard(b.unit, 36));  // never back to where it came from
+    CHECK(!heard(b.other, 36));
+    b.unit.press(b.now, 0x89, 36, 0);
+    b.pass(50);
+
+    // To the other one: then it sends them and does not play them
+    CHECK(b.main->plays(1, all_to(b.other.id), b.now) == Result::Ok);
+    b.pass(200);
+    CHECK_EQ(b.unit.port_use, band::PORT_SEND);
+    b.unit.press(b.now, 0x99, 38, 90);
+    b.pass(50);
+    CHECK(!b.unit.own[9][38]);
+    CHECK(b.other.down[9][38]);
+    CHECK(!heard(b.unit, 38));
+    b.unit.press(b.now, 0x89, 38, 0);
+    b.pass(50);
+    CHECK_EQ(b.other.sounds(), 0);
+
+    // A held pad ends on the other one when the pads are unplugged
+    b.unit.press(b.now, 0x99, 40, 90);
+    b.pass(50);
+    CHECK(b.other.down[9][40]);
+    b.unit.on_port = {};
+    b.pass(400);
+    CHECK_EQ(b.other.sounds(), 0);
+    b.main->view(b.view, b.now);
+    CHECK(!b.view.device[1].plugged);
+}
+
+// With "the one you play": when that is the unit itself, it plays them itself, and nothing comes back
+TEST(keys_from_a_unit_never_come_back_to_it)
+{
+    Both b(true);
+    b.unit.abilities |= band::CAN_PORT;
+    b.unit.on_port = {true, 0x0abc, 0x0def, {}};
+    strcpy(b.unit.on_port.name, "Example Pads");
+    if (!b.join()) {
+        return;
+    }
+    b.pass(500);
+    CHECK(b.main->plays(1, devices::start(), b.now) == Result::Ok);
+    CHECK(b.main->choose(1, b.now) == Result::Ok);
+    b.pass(200);
+    CHECK_EQ(b.unit.port_use, band::PORT_COPY);
+    b.unit.all.clear();
+    b.unit.press(b.now, 0x90, 60, 100);
+    b.unit.press(b.now, 0xb0, 64, 127);  // and the pedal
+    b.pass(50);
+    CHECK(b.unit.own[0][60]);
+    CHECK(!heard(b.unit, 60));
+    CHECK(!heard(b.other, 60));
+    CHECK(std::none_of(b.unit.all.begin(), b.unit.all.end(), [](const Bytes &m) { return m[0] == 0xb0 && m[1] == 64; }));
+    b.unit.press(b.now, 0x80, 60, 0);
+    b.unit.press(b.now, 0xb0, 64, 0);
+    b.pass(50);
+
+    CHECK(b.main->choose(2, b.now) == Result::Ok);
+    b.pass(200);
+    CHECK_EQ(b.unit.port_use, band::PORT_SEND);
+    b.unit.press(b.now, 0x90, 62, 100);
+    b.pass(50);
+    CHECK(b.other.down[0][62]);
+    CHECK(!b.unit.own[0][62]);
+    CHECK(!heard(b.unit, 62));
+    b.unit.press(b.now, 0x80, 62, 0);
+    b.pass(50);
+    CHECK_EQ(b.other.sounds(), 0);
+    CHECK_EQ(b.unit.sounds(), 0);
+}
+
+// It leaves the band with a pad held on the other one: that ends, and the device is gone
+TEST(the_device_of_a_unit_that_leaves_lets_go)
+{
+    Both b(true);
+    b.unit.abilities |= band::CAN_PORT;
+    b.unit.on_port = {true, 0x0abc, 0x0def, {}};
+    strcpy(b.unit.on_port.name, "Example Pads");
+    if (!b.join()) {
+        return;
+    }
+    b.pass(500);
+    CHECK(b.main->plays(1, all_to(b.other.id), b.now) == Result::Ok);
+    b.pass(200);
+    b.unit.press(b.now, 0x99, 36, 100);
+    b.pass(50);
+    CHECK(b.other.down[9][36]);
+    CHECK(b.main->remove(1, b.now) == Result::Ok);
+    b.pass(100);  // at once, not after the 300 ms of silence
+    CHECK_EQ(b.other.sounds(), 0);
+    b.main->view(b.view, b.now);
+    CHECK(!b.view.device[1].plugged);
+    b.pass(300);
+    CHECK_EQ(b.unit.port_use, band::PORT_KEEP);  // it keeps them to itself again
+}
+
+namespace {
+
+void pads_on(Unit &u, const char *name = "Example Pads")
+{
+    u.abilities |= band::CAN_PORT;
+    u.on_port = {true, 0x0abc, 0x0def, {}};
+    strcpy(u.on_port.name, name);
+}
+
+int plugged(Both &b)  // devices besides the keyboard of the main board
+{
+    b.main->view(b.view, b.now);
+    int n = 0;
+    for (int d = 1; d < Conductor::kDevices; d++) {
+        n += b.view.device[d].plugged;
+    }
+    return n;
+}
+
+}  // namespace
+
+// The review of c233895: one that comes back without CAN_PORT, as with older firmware, has no port
+// any more. Its device goes, and the place for it is free for another one
+TEST(a_unit_that_comes_back_without_a_port_gives_up_its_device)
+{
+    Both b(true);
+    pads_on(b.unit);
+    if (!b.join()) {
+        return;
+    }
+    b.pass(500);
+    CHECK(pads_are_in(b));
+    b.unit.abilities = static_cast<uint16_t>(b.unit.abilities & ~band::CAN_PORT);
+    b.unit_starts(b.unit);
+    b.pass(3000);
+    CHECK(b.unit.in(b.now));
+    CHECK_EQ(plugged(b), 0);
+    pads_on(b.other, "Example Keys");
+    b.unit_starts(b.other);
+    b.pass(3000);
+    CHECK_EQ(plugged(b), 1);
+    CHECK(b.view.device[1].plugged && b.view.device[1].home == 2);
+}
+
+// The review of c233895: a pad held on the other one ends within the 300 ms in which a unit lets go,
+// when its unit starts again, or when nothing comes from it for a while
+TEST(a_pad_held_on_another_ends_when_its_unit_goes_quiet)
+{
+    for (const bool restarts : {true, false}) {
+        Both b(true);
+        pads_on(b.unit);
+        if (!b.join()) {
+            return;
+        }
+        b.pass(500);
+        CHECK(b.main->plays(1, all_to(b.other.id), b.now) == Result::Ok);
+        b.pass(200);
+        CHECK_EQ(b.unit.port_use, band::PORT_SEND);
+        b.unit.press(b.now, 0x99, 36, 100);
+        b.pass(50);
+        CHECK(b.other.down[9][36]);
+        if (restarts) {
+            b.unit_starts(b.unit);
+        } else {
+            b.unit.mute = true;
+        }
+        const int ms = b.until(1000, [&] { return b.other.sounds() == 0; });
+        CHECK(ms >= 0 && ms <= static_cast<int>(band::kKeysGoneMs) + 100);
+        b.unit.mute = false;
+        b.pass(3000);
+        CHECK(b.unit.in(b.now));
+        b.unit.press(b.now, 0x89, 36, 0);
+        b.pass(50);
+        CHECK_EQ(b.other.sounds(), 0);
+    }
+}
+
+// The review of c233895: with every place for a device taken, a unit with a port keeps it to
+// itself, and sends nothing that the main board would drop. Once there is room it is taken in
+TEST(a_port_without_room_stays_with_its_unit)
+{
+    Both b(true);
+    for (int d = 1; d < Conductor::kDevices; d++) {
+        band::Keyboard k = {true, static_cast<uint16_t>(0x100 + d), 1, {}};
+        snprintf(k.name, sizeof k.name, "Example Hub %d", d);
+        b.main->device(d, k, b.now);
+    }
+    pads_on(b.unit);
+    if (!b.join()) {
+        return;
+    }
+    b.pass(500);
+    CHECK_EQ(b.unit.port_use, band::PORT_KEEP);
+    const int midi = b.unit.from_type[band::MSG_MIDI];
+    b.unit.press(b.now, 0x99, 36, 100);
+    b.pass(50);
+    CHECK(b.unit.own[9][36]);
+    b.unit.press(b.now, 0x89, 36, 0);
+    b.pass(500);
+    CHECK_EQ(b.unit.from_type[band::MSG_MIDI], midi);
+    b.main->device(3, band::Keyboard{}, b.now);  // unplugged
+    b.pass(500);
+    CHECK_EQ(b.unit.port_use, band::PORT_COPY);
+    b.main->view(b.view, b.now);
+    CHECK(b.view.device[3].plugged && b.view.device[3].home == 1);
+}
+
+// What a copy costs the radio: the messages from a unit while somebody plays fast on its own
+// keyboard, and what comes with each HELLO, which a unit in the band sends only when it starts or
+// comes back. The numbers are printed
+TEST(what_a_copy_costs_the_radio)
+{
+    int midi[2] = {}, idle[2] = {}, hello[2] = {}, welcome[2] = {}, port[2] = {}, keyboard[2] = {}, pedal = 0, lossy = 0;
+    for (const bool copy : {false, true}) {
+        Both b(true);
+        if (copy) {
+            pads_on(b.unit);
+        }
+        if (!b.join()) {
+            return;
+        }
+        b.pass(1000);
+        CHECK_EQ(b.unit.port_use, copy ? band::PORT_COPY : band::PORT_KEEP);
+        const int m = b.unit.from_type[band::MSG_MIDI];
+        for (int i = 0; i < 80; i++) {  // 16 keys a second for 5 s, each held for half its time
+            b.unit.press(b.now, 0x90, static_cast<uint8_t>(60 + i % 12), 100);
+            b.pass(31);
+            b.unit.press(b.now, 0x80, static_cast<uint8_t>(60 + i % 12), 0);
+            b.pass(31);
+        }
+        midi[copy] = b.unit.from_type[band::MSG_MIDI] - m;
+        if (copy) {  // the same with the pedal down all the time
+            b.unit.press(b.now, 0xb0, 64, 127);
+            const int before = b.unit.from_type[band::MSG_MIDI];
+            for (int i = 0; i < 80; i++) {
+                b.unit.press(b.now, 0x90, static_cast<uint8_t>(60 + i % 12), 100);
+                b.pass(31);
+                b.unit.press(b.now, 0x80, static_cast<uint8_t>(60 + i % 12), 0);
+                b.pass(31);
+            }
+            pedal = b.unit.from_type[band::MSG_MIDI] - before;
+            b.lost = 20;  // and over a radio that loses a fifth
+            const int then = b.unit.from_type[band::MSG_MIDI];
+            for (int i = 0; i < 80; i++) {
+                b.unit.press(b.now, 0x90, static_cast<uint8_t>(60 + i % 12), 100);
+                b.pass(31);
+                b.unit.press(b.now, 0x80, static_cast<uint8_t>(60 + i % 12), 0);
+                b.pass(31);
+            }
+            lossy = b.unit.from_type[band::MSG_MIDI] - then;
+            b.lost = 0;
+            b.unit.press(b.now, 0xb0, 64, 0);
+        }
+        b.pass(1000);
+        const int quiet = b.unit.from_type[band::MSG_HELLO] + b.unit.to_type[band::MSG_PORT] + b.unit.from_type[band::MSG_KEYBOARD];
+        b.pass(60000);
+        idle[copy] = b.unit.from_type[band::MSG_HELLO] + b.unit.to_type[band::MSG_PORT] + b.unit.from_type[band::MSG_KEYBOARD] - quiet;
+        const int h = b.unit.from_type[band::MSG_HELLO], w = b.unit.to_type[band::MSG_WELCOME];
+        const int p = b.unit.to_type[band::MSG_PORT], k = b.unit.from_type[band::MSG_KEYBOARD];
+        b.unit_starts(b.unit);
+        b.pass(5000);
+        CHECK(b.unit.in(b.now));
+        hello[copy] = b.unit.from_type[band::MSG_HELLO] - h;
+        welcome[copy] = b.unit.to_type[band::MSG_WELCOME] - w;
+        port[copy] = b.unit.to_type[band::MSG_PORT] - p;
+        keyboard[copy] = b.unit.from_type[band::MSG_KEYBOARD] - k;
+        CHECK_EQ(b.unit.sounds(), 0);
+    }
+    printf("own keyboard, 16 keys a second: %.1f MIDI a second from the unit on keep, %.1f on copy\n", midi[0] / 4.96, midi[1] / 4.96);
+    printf("the same on copy with the pedal held down: %.1f MIDI a second, %.1f when a fifth is lost\n", pedal / 4.96, lossy / 4.96);
+    printf("60 s without playing: %d HELLO, PORT and KEYBOARD on keep, %d on copy\n", idle[0], idle[1]);
+    printf("a restart: keep %d HELLO, %d WELCOME, %d PORT, %d KEYBOARD; copy %d, %d, %d, %d\n", hello[0], welcome[0], port[0],
+           keyboard[0], hello[1], welcome[1], port[1], keyboard[1]);
+    CHECK_EQ(midi[0], 0);
+    CHECK(midi[1] <= 2 * 80 + 5 * 20);  // each key and its end, and what is held again every 50 ms
+    CHECK(pedal <= 2 * 80 + 5 * 20);
+    CHECK_EQ(idle[0] + idle[1], 0);
+    CHECK_EQ(port[0], 0);
+    CHECK_EQ(keyboard[0], 0);
+    CHECK(port[1] >= 1 && port[1] <= welcome[1]);
+    CHECK(keyboard[1] >= 1 && keyboard[1] <= port[1] + 1);
+}
+
+// It starts again by itself and keeps its port to itself, until the main board tells it again
+TEST(a_unit_that_restarts_is_asked_for_its_port_again)
+{
+    Both b(true);
+    b.unit.abilities |= band::CAN_PORT;
+    b.unit.on_port = {true, 0x0abc, 0x0def, {}};
+    strcpy(b.unit.on_port.name, "Example Pads");
+    if (!b.join()) {
+        return;
+    }
+    b.pass(500);
+    CHECK(b.main->plays(1, all_to(b.other.id), b.now) == Result::Ok);
+    b.pass(200);
+    CHECK_EQ(b.unit.port_use, band::PORT_SEND);
+    b.unit_starts(b.unit);
+    CHECK_EQ(b.unit.port_use, band::PORT_SEND);  // the test unit does not forget it by itself
+    b.unit.port_use = band::PORT_KEEP;            // a real one does
+    b.pass(3000);
+    CHECK(b.unit.in(b.now));
+    CHECK_EQ(b.unit.port_use, band::PORT_SEND);
+    CHECK(pads_are_in(b));
+    b.unit.press(b.now, 0x99, 36, 100);
+    b.pass(50);
+    CHECK(b.other.down[9][36]);
+}
+
 TEST(a_real_unit_without_settings)
 {
     for (const uint16_t more : {0, band::CAN_SETTINGS | band::CAN_VOLUME}) {

@@ -837,6 +837,21 @@ TEST(somebody_speaks_for_a_unit_that_plays)
     }
 }
 
+TEST(a_midi_bridge_is_called_by_its_gear)
+{
+    fake::Band b(2);
+    for (int i = 0; i < 2; i++) {
+        free_one(b, i).kind = band::UNIT_GEAR;
+    }
+    b.units[0]->name = "Example Piano";
+    b.units[1]->name = "";
+    b.pass(3500);
+    added(b, 0);
+    added(b, 1);
+    CHECK(std::string(b.view().unit[0].called) == "Example Piano");
+    CHECK(std::string(b.view().unit[1].called) == "MIDI bridge");
+}
+
 TEST(each_gets_a_name_by_its_kind)
 {
     fake::Band b(4);
@@ -1011,17 +1026,53 @@ TEST(a_key_that_became_a_knob_still_ends)
     CHECK_EQ(b.units[0]->sounds(), 0);
 }
 
+// PORT is only for units that say they know it
+TEST(a_unit_without_a_port_is_not_told_about_it)
+{
+    fake::Band b(2);
+    b.gather();
+    b.main->choose(b.units[0]->place, b.now);
+    b.play(0x90, 60, 100);
+    b.pass(500);
+    b.play(0x80, 60, 0);
+    b.pass(500);
+    CHECK_EQ(b.ports, 0);
+}
+
+// The review of c233895: PORT goes once, and again only after a WELCOME, not with every pump
+TEST(port_is_told_once)
+{
+    fake::Band b(1);
+    b.units[0]->abilities |= band::CAN_PORT;
+    b.gather();
+    b.pass(500);
+    const int first = b.ports;
+    CHECK(first >= 1);
+    for (int i = 0; i < 20; i++) {
+        b.play(0x90, 60, 100);
+        b.pass(50);
+        b.play(0x80, 60, 0);
+        b.pass(50);
+    }
+    b.pass(2000);
+    CHECK_EQ(b.ports, first);
+}
+
 TEST(an_unplugged_keyboard_holds_nothing)
 {
     fake::Band b(1);
     b.gather();
     b.play(0x90, 60, 100);
+    b.play(0xe0, 0, 100);  // and a bend, which holds as a key does
     b.pass(10);
+    const int gones = b.units[0]->gones;
     b.main->let_go(b.now);
     b.main->keyboard(band::Keyboard(), b.now);
     b.pass(10);
     CHECK_EQ(b.units[0]->sounds(), 0);
     CHECK(!b.units[0]->keyboard.plugged);
+    CHECK(b.units[0]->gones > gones);  // everything to rest, the bend too
+    CHECK(!b.units[0]->keys.holding());
 }
 
 TEST(everything_off_reaches_everybody)
