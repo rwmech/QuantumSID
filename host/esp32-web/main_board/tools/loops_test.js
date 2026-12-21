@@ -415,6 +415,59 @@
     await test('still no errors', null, () => !problems.length);
   }
 
+  // The steps and the roll above them are one window over a long loop, which goes with it
+  async function following() {
+    if (state.clock.running) {
+      up('halt').click();
+      await until(() => !state.clock.running);
+    }
+    if (trackNow()) {
+      type('F1');
+      await until(() => trackNow() === 0);
+    }
+    await cmd({ do: 'clear', track: 0 });
+    await until(() => loopAt(0).state === 'empty');
+    await cmd({ do: 'length', track: 0, bars: 8 });
+    await until(() => loopAt(0).bars === 8 && copyNow()?.bars === 8);
+    await putNotes(0, 1);
+    await until(() => loopAt(0).events === 1);
+    pick(up('tempo'), '240');
+    await until(() => state.clock.tempo === 24000);
+    const shown = () => [...all.querySelectorAll('.loop-one .loop-bar > p')].map((n) => Number(n.textContent.replace('Bar ', '')));
+    const band = () => all.querySelector('.loop-one .loop-window');
+    const k = Math.min(page.bars, 8);
+    const from = (first) => Array.from({ length: k }, (_, i) => first + i + 1).join();
+    await test('a long loop shows a window of its bars, marked on the roll', () => at(0, 0), () => shown().join() === from(0) && band().hidden === (k >= 8) && band().dataset.from === '1' && band().dataset.to === String(k));
+    await cmd({ do: 'play', track: 0 });
+    await until(() => loopAt(0).state === 'waiting');
+    up('run').click();
+    // At bar 5 of 8 with 4 shown: 3 to 6. Never back while it plays, and at the end bar 1 again
+    const bar = () => { const h = headOf(0); return h < 0 ? -1 : Math.floor(h / barTicks()); };
+    const firstAt = (b) => Math.min(Math.max(b - Math.max(0, k - 2), 0), 8 - k);
+    const wrong = [];
+    for (const b of [0, 1, 2, 3, 4, 5, 6, 7, 0, 1]) {
+      if (!await comes(() => bar() === b, 4000)) {
+        wrong.push('bar ' + (b + 1) + ' never came');
+        break;
+      }
+      const agree = await comes(() => {
+        const s = shown(), lit = all.querySelector('.loop-one .loop-row.playing')?.closest('.loop-bar')?.firstChild.textContent;
+        return s.join() === from(firstAt(b)) && lit === 'Bar ' + (b + 1) && band().dataset.from === String(s[0]) && band().dataset.to === String(s[s.length - 1])
+          && Math.abs(parseFloat(band().style.left) - ((s[0] - 1) / 8) * 100) < 0.01 && Math.abs(parseFloat(band().style.width) - (k / 8) * 100) < 0.01;
+      }, 300);
+      if (!agree) wrong.push('at bar ' + (b + 1) + ' shown ' + shown().join(' ') + ', marked ' + band().dataset.from + ' to ' + band().dataset.to);
+    }
+    results.push((wrong.length ? 'FAIL  ' : 'ok    ') + 'the steps and the roll go with the loop bar by bar, and start again at bar 1' + (wrong.length ? ': ' + wrong.join('; ') : ''));
+    up('halt').click();
+    await until(() => !state.clock.running);
+    const stoppedAt = shown()[0] - 1, later = Math.min(stoppedAt + k, 8 - k), earlier = Math.max(0, later - k);
+    await test('stopped, the window moves by hand', () => inOne('nextBars').click(), () => later > stoppedAt && shown().join() === from(later) && band().dataset.from === String(later + 1));
+    await test('and back', () => inOne('previousBars').click(), () => shown().join() === from(earlier) && band().dataset.from === String(earlier + 1));
+    pick(up('tempo'), '120');
+    await until(() => state.clock.tempo === 12000);
+    await test('still no errors, after the window', null, () => !problems.length);
+  }
+
   async function run() {
     await until(() => state?.loops && copyNow() && units().length > 1 && all.querySelector('.loop-row'));
     if (trackNow()) {
@@ -431,6 +484,7 @@
     await recording();
     await rest();
     await songs();
+    await following();
   }
 
   run().catch((e) => results.push('FAIL  the test itself: ' + e.message)).then(() => {
