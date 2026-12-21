@@ -248,7 +248,7 @@ Who does the work:
 
 Gates:
 - Nothing is committed to main without a review of the diff by someone other than its author. Reviews are timeboxed to 20 minutes or 150K tokens and then report what they have.
-- The exact set is built from a clean worktree before it is committed. A half-landed set compiles fine in the tree that wrote it.
+- The exact set is built from a clean worktree before it is committed. A half-landed set compiles fine in the tree that wrote it. Every image is built, not only the ones the change is for: host/esp32-web (esp32s3, mainboard), host/synth-unit (esp32, esp32s3) and host/midi-unit, since they share code. On 2026-12-20 a change to the shared usb_midi.cpp broke the synth's esp32s3 image on main, unseen, because only host/esp32-web was built.
 - The main session may flash the test module's two boards, the RP2350-Zero and the ESP32-S3, without asking each time (owner, 2026-12-19). Only these two, and the second ESP32-S3 that the owner added as main board on 2026-12-20, once it has been identified when plugged in, and the ESP32-S3 camera board he added for the MIDI bridge the same day. Only committed and reviewed code. Any other hardware needs the owner's OK. Lanes never flash.
 - Before any flash, identify the board by its USB ID, and the ESP32 also by its chip and flash size. The bench PC has other ESP32 boards on it. Never open a port that has not been identified, and do not list those other devices in the repo.
 - Each finished step goes onto the bench boards as soon as it is reviewed (owner, 2026-12-20). Before a flash, look whether a board is being played. Afterwards say what is new and what to try.
