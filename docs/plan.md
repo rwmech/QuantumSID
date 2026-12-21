@@ -29,6 +29,8 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 - Drag and drop of recorded bars to any bar on the screen, and a panel on click to quantize, shorten, lengthen and move it off the beat.
 - The click and the metronome sound in the browser, as a sound file played in time with the band's clock, not on an instrument (owner 2026-12-21). The looper is used from the page anyway.
 - Songs keep the settings and sounds of each instrument and set them again on load and play.
+- File handling for songs: a Song button at the top that drops a sheet with the songs, New, Save, Save as new, Upload, Rename, Duplicate, Download and Delete, ask before unsaved changes are lost, and a recovery copy every 30 s (owner 2026-12-21).
+- Undo and redo of everything in the song, 100 steps in PSRAM (owner 2026-12-21).
 - Later: "Record the band", a key that writes every note, setting change and tune start into the song while it is on (owner 2026-12-21: yes, later).
 - Later, not designed: controls for the looper without a page, such as keys and lights on the main board.
 

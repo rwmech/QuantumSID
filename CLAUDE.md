@@ -175,6 +175,9 @@ The v0.1 board in `hardware/` is a draft of the sound module: generated and chec
 - 2026-12-21: Play song starts the band's clock if it is stopped (owner).
 - 2026-12-21: The synth goes on a stock ESP32 WROOM-32 devkit with a spare MAX98357A (owner). It is flashed once it has been identified when plugged in.
 - 2026-12-21: Recorder picks confirmed by the owner: a clip made longer than its audio repeats, one track per recorder with up to 8 clips at once, mono takes at 44.1 kHz and 16 bits.
+- 2026-12-21: Songs get full file handling on the Looper page, in place of the open and save row (owner: not a fan of how it is laid out, a drop-down does not work on tablets). A Song button at the top with the song's name drops a sheet over the page: the songs on the board as large rows, New, Save, Save as new, Upload, and per song Rename, Duplicate, Download and Delete. A * marks unsaved changes.
+- 2026-12-21: Undo and redo on the Looper page for everything in the song (owner): each take (a retry is one step), clear, drag and drop, clip edits, tempo, bars, mute and the instrument of a loop. Not changes made on an instrument's own page. 100 steps, held in PSRAM, lost on restart or when another song is opened, not cleared by saving.
+- 2026-12-21: Before another song is opened, a new one started or the page closed with unsaved changes, the page asks Save, Don't save or Cancel. The board also keeps a recovery copy of the open song every 30 s (owner).
 
 ## Hardware v0.1 draft board (see hardware/README.md)
 
