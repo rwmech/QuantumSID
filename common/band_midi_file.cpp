@@ -22,6 +22,7 @@ namespace {
 constexpr uint8_t kPedal = 64;
 constexpr int kDrums = 9;                  // the channel, from 0
 constexpr uint32_t kLastTick = 1u << 30;   // nothing in a file is later
+static_assert(kSlots <= 16, "stage() keeps the slots of a track in 16 bits");
 constexpr int kMostChunks = 256;            // tracks in a file, the rest is left out
 constexpr int kBend = 120, kPressure = 121, kProgram = 122;  // in last_, behind the controllers
 
@@ -393,7 +394,9 @@ size_t write_midi(const Looper &l, const Song &s, MidiReader &reader, uint8_t *o
 
 template <typename OnEvent, typename OnMeta>
 void MidiReader::walk(OnEvent &&on_event, OnMeta &&on_meta) {
-  memset(down_, 0, sizeof(down_));  // each chunk lets go of its own. This is for whatever else
+  // Never needed today: walk_chunk() lets go of all it held at its end, so both are clear here.
+  // Kept so that a change there cannot carry a key into the next file. No test can see them
+  memset(down_, 0, sizeof(down_));
   memset(held_, 0, sizeof(held_));
   int chunk = 0;
   for (size_t at = first_chunk_; at < size_;) {
@@ -737,16 +740,46 @@ void MidiReader::propose(const Instrument *list, int count, int8_t to[kParts]) c
   }
 }
 
-bool MidiReader::load(Looper &l, Looper::Host &host, uint64_t now, Song &s, Left &left) {
+bool MidiReader::stage(Looper &into, Song &s, Left &left, uint16_t used[kTracks]) {
   left = Left{};
+  std::fill(used, used + kTracks, uint16_t{0});
   if (!ours_) return false;
   s = head_song_;
   memcpy(s.title, title_, sizeof(s.title));
-  l.clear_all(now, host);
   for (int i = 0; i < patterns_; i++) {
     int track, slot;
-    if (read_pattern(i, track, slot)) l.put(track, slot, piece_);
+    if (read_pattern(i, track, slot)) {
+      into.put(track, slot, piece_);
+      used[track] = static_cast<uint16_t>(used[track] | 1u << slot);
+    }
   }
+  return true;
+}
+
+void MidiReader::swap_in(const Looper &from, const uint16_t used[kTracks], uint16_t ready, const Song &staged, Looper &l, Looper::Host &host,
+                         uint64_t now, Song &s, Left &left) {
+  l.clear_all(now, host);
+  for (int track = 0; track < kTracks; track++) {
+    if (used[track] && !(ready >> track & 1)) {
+      left.parts++;
+      continue;
+    }
+    for (int slot = 0; slot < kSlots; slot++) {
+      if (used[track] >> slot & 1) l.put(track, slot, from.pattern(track, slot));
+    }
+  }
+  s = staged;
+  for (int i = 0; i < kTracks; i++) l.open(i, s.track[i].slot);
+}
+
+bool MidiReader::load(Looper &l, Looper::Host &host, uint64_t now, Song &s, Left &left) {
+  uint16_t used[kTracks];
+  if (!ours_) {
+    left = Left{};
+    return false;
+  }
+  l.clear_all(now, host);
+  stage(l, s, left, used);
   for (int i = 0; i < kTracks; i++) l.open(i, s.track[i].slot);
   return true;
 }
@@ -858,7 +891,15 @@ bool MidiReader::cut_up(Work &w, int bars, int sections, Left &left, Looper *l) 
 
 void MidiReader::load(const int8_t to[kParts], bool programs, const uint8_t voices[kTracks], Work &w, Looper &l, Looper::Host &host,
                       uint64_t now, Song &s, Left &left) {
+  uint16_t used[kTracks];
+  l.clear_all(now, host);  // the patterns go straight in
+  stage(to, programs, voices, w, l, s, left, used);
+}
+
+void MidiReader::stage(const int8_t to[kParts], bool programs, const uint8_t voices[kTracks], Work &w, Looper &into, Song &s, Left &left,
+                       uint16_t used[kTracks]) {
   left = Left{};
+  std::fill(used, used + kTracks, uint16_t{0});
   w.count = 0;
   const auto track_of = [&](int part) { return to[part] >= 0 && to[part] < kTracks ? int{to[part]} : -1; };
   walk(
@@ -924,9 +965,11 @@ void MidiReader::load(const int8_t to[kParts], bool programs, const uint8_t voic
     sections = kSlots;
     left.bars = static_cast<uint32_t>(bars_ - bars * sections);
   }
-  l.clear_all(now, host);
-  cut_up(w, bars, sections, left, &l);
+  cut_up(w, bars, sections, left, &into);
   for (int i = 0; i < sections; i++) {
+    for (int track = 0; track < kTracks; track++) {
+      if (w.row[i][track] < kSlots) used[track] = static_cast<uint16_t>(used[track] | 1u << w.row[i][track]);
+    }
     int scene = 0;
     while (scene < s.scenes && memcmp(s.scene[scene], w.row[i], kTracks) != 0) scene++;
     if (scene == s.scenes) memcpy(s.scene[s.scenes++], w.row[i], kTracks);

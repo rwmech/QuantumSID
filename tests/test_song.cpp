@@ -656,6 +656,58 @@ TEST(midi_file_round_trip) {
   }
 }
 
+TEST(midi_file_staged_while_the_loops_play) {
+  // Read into a looper that nothing plays, then taken over at once: the same as load(). Tracks
+  // without an instrument are left out and counted
+  test::Random random(77);
+  Rig rig;
+  random_song(rig, random, 12, 4);
+  for (int t = 0; t < band::kTracks; t++) rig.store->pattern[t][1].insert(make_note(0, 100, 40 + t, 90));
+  File f;
+  if (!CHECK(f.write(rig.looper, rig.song)) || !CHECK(f.open() == nullptr && f.reader->ours())) return;
+  Rig playing, staging;
+  playing.store->pattern[3][0].insert(make_note(0, 100, 30, 90));
+  MidiReader::Left left;
+  Song staged;
+  uint16_t used[band::kTracks];
+  CHECK(f.reader->stage(staging.looper, staged, left, used));
+  CHECK_EQ(playing.store->pattern[3][0].count(), 1);  // nothing changed yet
+  CHECK(playing.sent.empty());
+  for (int t = 0; t < band::kTracks; t++) CHECK(used[t] >> 1 & 1);
+  const uint16_t all = (1u << band::kTracks) - 1;
+  MidiReader::swap_in(staging.looper, used, all, staged, playing.looper, playing, playing.now, playing.song, left);
+  CHECK(same_song(rig.song, playing.song) && same_patterns(*rig.store, *playing.store));
+  CHECK_EQ(left.parts, 0);
+  // Without the instruments of tracks 2 and 9
+  Rig some;
+  CHECK(f.reader->stage(staging.looper, staged, left, used));
+  MidiReader::swap_in(staging.looper, used, static_cast<uint16_t>(all & ~(1u << 2) & ~(1u << 9)), staged, some.looper, some, some.now, some.song, left);
+  CHECK_EQ(left.parts, 2);
+  for (int t = 0; t < band::kTracks; t++) {
+    for (int slot = 0; slot < band::kSlots; slot++) {
+      const bool gone = t == 2 || t == 9;
+      CHECK_EQ(some.store->pattern[t][slot].count(), gone ? 0 : rig.store->pattern[t][slot].count());
+    }
+  }
+  // From another program, as load() does it
+  std::vector<uint8_t> plain = f.bytes;
+  for (size_t i = 0; i + 5 < plain.size(); i++) {
+    if (memcmp(&plain[i], "QBand", 5) == 0) plain[i] = 'q';
+  }
+  if (!CHECK(f.reader->open(plain.data(), plain.size()) == nullptr && !f.reader->ours())) return;
+  int8_t to[MidiReader::kParts];
+  for (int p = 0; p < MidiReader::kParts; p++) to[p] = static_cast<int8_t>(p < f.reader->parts() ? p % band::kTracks : -1);
+  Rig loaded, swapped;
+  MidiReader::Left by_load, by_swap;
+  f.reader->load(to, false, kAnyVoices, *f.work, loaded.looper, loaded, loaded.now, loaded.song, by_load);
+  Rig fresh;  // a stage with patterns of before in it, which must not come along
+  for (int t = 0; t < band::kTracks; t++) fresh.store->pattern[t][15].insert(make_note(0, 100, 99, 90));
+  f.reader->stage(to, false, kAnyVoices, *f.work, fresh.looper, staged, by_swap, used);
+  MidiReader::swap_in(fresh.looper, used, all, staged, swapped.looper, swapped, swapped.now, swapped.song, by_swap);
+  CHECK(same_song(loaded.song, swapped.song) && same_patterns(*loaded.store, *swapped.store));
+  CHECK_EQ(by_load.notes + by_load.values + by_load.parts, by_swap.notes + by_swap.values + by_swap.parts);
+}
+
 TEST(midi_file_changed_elsewhere) {
   // One note has another pitch. Then the notes of the file count, and each track finds its place
   Rig rig;
