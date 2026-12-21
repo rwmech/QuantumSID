@@ -30,8 +30,8 @@ What runs on the boards:
 | Board | Firmware |
 |---|---|
 | RP2350-Zero of the SID | 81975e3. Nothing in later commits changes what it does |
-| ESP32-S3 of the SID | 1229761: its own keyboard can play the band, and the web server reads no body at the sender's pace. Whether tunes, sounds and mappings stayed is not checked yet, the bench PC was off the hotspot |
-| ESP32-S3 main board | bcfa5dd: a simple looper for each instrument with its review fixes, a click that can be switched on, and the reader of .mid files, not called yet. Boots, keyboard found after 1.7 s, the SID back on its network after 16.2 s (6.0 s with 7a62247), read from its log. Nothing played on it yet |
+| ESP32-S3 of the SID | 1229761: its own keyboard can play the band, and the web server reads no body at the sender's pace. Tunes, sounds, lengths and mappings stayed. Lowest free heap 117 KB after 12 h in the band, 152 KB free then. 187 gaps in the radio in those 12 h, the longest 1.8 s, with 3 restarts of the main board for flashing among them |
+| ESP32-S3 main board | ef26a20: the looper per instrument with its review fixes, a click that can be switched on, and songs as .mid files that can be uploaded, loaded and downloaded, with no keys on the page yet. The owner tried the looper on 2026-12-21: works to a degree, his requests are in the decisions log |
 | ESP32-S3 of the MIDI bridge, a camera board | e710302: joins the band, passes on what the gear plays under every PORT setting, and has a page for updates. Boots on Solo with 196 KB free, read from its console. No gear plugged in yet. Added once from the main board in 0.3 s with a19e445, then removed again |
 
 The SID works and the owner uses it:
