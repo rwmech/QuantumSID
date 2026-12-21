@@ -104,7 +104,7 @@ What the filter of the chip does now: low notes on the left, high ones on the ri
 
 The SID has one filter for all three voices. A tune moves it all the time, and the sweeps of the cutoff are much of what C64 music sounds like. The picture follows the chip, so you see a sweep as it happens.
 
-> Not tried on a board: The sweeps have been heard on the board, but not yet judged by ear against a real C64.
+> Note: The sound of the chip, the filter sweeps included, has been heard and tested on the board (2026-12-21).
 
 ### Tunes
 

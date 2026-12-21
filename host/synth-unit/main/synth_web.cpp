@@ -3,7 +3,7 @@
  * Description: the small web page of the synth: what it is, which sound it plays, where it
  *              belongs, and a new firmware from a file
  * Status: complete, not yet run on hardware
- * Required: web.h, wifi.h, unit.h and text.h of host/esp32-web, synth.h, upload.h, ESP-IDF 5.4
+ * Required: web.h, wifi.h, unit.h and text.h of host/esp32-web, synth.h, upload.h, guide_files.h (made by docs/manuals/tools/manual.py), ESP-IDF 5.4
  *
  * The same as bridge_web.cpp of the MIDI bridge, with the sound in place of the gear: the answer
  * of web::use() for wifi.cpp and unit.cpp, and updates that roll back by themselves when the new
@@ -36,6 +36,7 @@
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "esp_timer.h"
+#include "guide_files.h"
 #include "sdkconfig.h"
 #include "synth.h"
 #include "text.h"
@@ -57,7 +58,7 @@ Upload g_upload;     // under g_upload_lock, except read(), which only the serve
 Lock g_proof_lock;  // the mark goes to whatever starts next, so that must not change meanwhile
 Proof g_proof;
 
-// One page, no files to keep. It asks for the state every 2 s while it is open
+// One page, no files to keep but the guide in guide_files.h. It asks for the state every 2 s while it is open
 const char kPage[] = R"(<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Synth</title>
@@ -66,19 +67,21 @@ body{background:#1b1917;color:#e8e2d8;font:16px/1.5 system-ui,sans-serif;max-wid
 h1{color:#ff9a3c;font-size:1.4em}td{padding:.2em 1em .2em 0;vertical-align:top}td:first-child{color:#a89f92}
 button,input{font:inherit}button{background:#ff9a3c;color:#1b1917;border:0;padding:.4em 1em;border-radius:4px}
 #said{min-height:1.5em}
-</style></head><body>
-<h1>Synth</h1>
-<table>
+</style><link rel="stylesheet" href="/guide.css"></head><body>
+<h1 data-guide-key>Synth</h1>
+<table data-guide="state">
 <tr><td>Sound</td><td id="sound">...</td></tr>
 <tr><td>Voices</td><td id="voices">...</td></tr>
 <tr><td>Volume</td><td id="volume">...</td></tr>
 <tr><td>Band</td><td id="band">...</td></tr>
 <tr><td>Firmware</td><td id="fw">...</td></tr>
 </table>
+<div data-guide="update">
 <h2>New firmware</h2>
 <p>A .bin file built for this synth and its chip. The synth restarts with it, and goes back to the one it has now if the new one does not come up.</p>
 <p><input type="file" id="file" accept=".bin"> <button id="go">Install</button></p>
 <p id="said"></p>
+</div>
 <script>
 const $=id=>document.getElementById(id);
 const say=t=>{$('said').textContent=t};
@@ -105,7 +108,8 @@ $('go').onclick=async()=>{
  }catch(e){say('The synth did not answer')}
 };
 look();setInterval(look,2000);
-</script></body></html>
+</script>
+<script src="/tours.js"></script><script src="/guide.js"></script></body></html>
 )";
 
 esp_err_t send_json(httpd_req_t *req, const std::string &body)
@@ -148,6 +152,20 @@ esp_err_t get_page(httpd_req_t *req)
     httpd_resp_set_type(req, "text/html");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     return httpd_resp_send(req, kPage, sizeof kPage - 1);
+}
+
+// The guided tours: guide.js, guide.css and tours.js, kept gzipped in guide_files.h
+esp_err_t get_guide(httpd_req_t *req)
+{
+    for (const guide_files::File &f : guide_files::kFiles) {
+        if (strcmp(req->uri, f.path) == 0) {
+            httpd_resp_set_type(req, f.type);
+            httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+            httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
+            return httpd_resp_send(req, reinterpret_cast<const char *>(f.data), f.size);
+        }
+    }
+    return get_page(req);
 }
 
 esp_err_t get_state(httpd_req_t *req)
@@ -270,6 +288,9 @@ struct Route {
 const Route kRoutes[] = {
     {"/api/state", HTTP_GET, get_state},
     {"/api/update", HTTP_POST, post_update},
+    {"/guide.js", HTTP_GET, get_guide},
+    {"/guide.css", HTTP_GET, get_guide},
+    {"/tours.js", HTTP_GET, get_guide},
     {"/*", HTTP_GET, get_page},
 };
 

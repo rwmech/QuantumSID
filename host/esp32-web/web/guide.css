@@ -8,6 +8,21 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+/* For a page without app.css, such as the small pages of the synth and the MIDI bridge. :where()
+   weighs nothing, so the :root of app.css and of every skin wins over these */
+:where(:root) {
+  --panel: #1e1b18; --well: #0a0908; --edge: #564d45; --raised: #2d2824; --hover: #3c3630;
+  --text: #dad1c6; --quiet: #a3988b; --head: #e2d8cb; --accent: #ff8526; --lit-edge: #ffa660;
+  --sheen: linear-gradient(rgba(255, 236, 214, .09), rgba(0, 0, 0, .14));
+  --relief: inset 0 1px 0 rgba(255, 236, 214, .08), 0 1px 3px #000; --radius: 5px; --deck: 0px;
+}
+
+/* app.css fills every icon with the colour of its text. Without it an icon would be black */
+.guide-key svg, .guide-go svg { fill: currentColor; shape-rendering: crispEdges; }
+
+/* A page without the header of the SID marks where the key goes */
+[data-guide-key] { display: flex; align-items: center; gap: 12px; }
+
 /* The key in the header, between the screens and the lamps */
 .guide-key { display: flex; align-items: center; gap: 8px; align-self: center; margin-left: auto; min-height: 34px; padding: 0 12px;
   border: 1px solid var(--edge); border-radius: var(--radius); background: var(--sheen) var(--raised); color: var(--text); font: inherit; font-size: 15px; cursor: pointer; white-space: nowrap; box-shadow: var(--relief); }
@@ -71,9 +86,19 @@ body[data-guide] .guide-go[data-tour] { border-color: var(--edge); }
   .guide-keys .key { min-height: 46px; padding: 2px 20px; }
   .guide-x { min-width: 44px; min-height: 44px; }
 }
+/* A full header has no room for the word. The small pages always have. The band's header, with
+   its longer lamps, also has none for the mark of the header below 1240 px: that tour is still on
+   the sheet of the Guide key, at the top */
+@media (max-width: 1240px) {
+  header.top > .guide-go.beside { display: none; }
+}
+@media (max-width: 1180px) {
+  :not([data-guide-key]) > .guide-key span { display: none; }
+  :not([data-guide-key]) > .guide-key { padding: 0 9px; }
+}
 @media (max-width: 1120px) {
-  .guide-key span { display: none; }
-  .guide-key { padding: 0 9px; }
+  .top:has(> .guide-key) { gap: 16px; }
+  .top:has(> .guide-key) > .stripes { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   #guide-spot { transition: none; }

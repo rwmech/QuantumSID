@@ -106,6 +106,8 @@ A change made here, at the console or by a key, is told to the main board.
 
 The page, at the address of the hotspot or at `quantumsynth.local`, shows the sound, the voices, the volume, where the synth belongs and its firmware, and installs a new firmware from a `.bin` file. An image for the other chip or another project is refused. A new firmware is kept once it has run for 30 s with the Wi-Fi up. Until then a restart goes back to the one before. As on the SID, anybody on the network may install firmware, with no password.
 
+A guided tour explains the page: Guide at the top, or the signpost beside each part. Its text and the manual to print, [docs/manuals/synth.pdf](../../docs/manuals/synth.pdf), come from one source, [docs/manuals/synth.md](../../docs/manuals/synth.md). `docs/manuals/tools/manual.py tours` writes `main/guide_files.h` from it, with the engine of the SID's page (`host/esp32-web/web/guide.js` and `guide.css`), gzipped. Change the source and run it, never the header.
+
 The page has one server task, so nothing may hold it long. An update gets 15 s and 1 s for every 20 KB of it, which a slow Wi-Fi passes easily, and once one is installed no second one is taken until the restart. An answer that leaves part of a request unread closes the connection, since ESP-IDF would otherwise read the rest without any limit. One hole stays: a request whose head comes one byte at a time holds the task for up to some hours, because ESP-IDF gives each read 5 s and has no limit for the whole head. The page is gone for that long, but the sound and the band are not, they run on other tasks.
 
 ## On an original ESP32

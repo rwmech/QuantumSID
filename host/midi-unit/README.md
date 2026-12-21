@@ -120,6 +120,7 @@ Settings are kept over a restart, two seconds after the last change, channel and
 - Power up the bridge, open the Live page of the main board and press "Add to the band". Nothing has to be set on the bridge. The rest is in [docs/band.md](../../docs/band.md).
 - On its own, on Solo, the bridge opens an open Wi-Fi network named QuantumMIDI- and four characters. Its page is at http://192.168.4.1 there. In a band it is on the network of the main board, as quantummidi- and four characters .local.
 - The page shows the gear, the band and the firmware, and takes a new firmware as a `.bin` file. A new one that does not come up is rolled back by itself.
+- A guided tour explains the page: Guide at the top, or the signpost beside each part. Its text and the manual to print, [docs/manuals/bridge.pdf](../../docs/manuals/bridge.pdf), come from one source, [docs/manuals/bridge.md](../../docs/manuals/bridge.md). `docs/manuals/tools/manual.py tours` writes `main/guide_files.h` from it, with the engine of the SID's page (`host/esp32-web/web/guide.js` and `guide.css`), gzipped. Change the source and run it, never the header.
 - Anyone on that network can install firmware, without a password, as on the SID. The bridge stores no Wi-Fi password that such firmware could read.
 - An update has to come at 20 KB/s or faster, 15 s allowed on top, or it is broken off: while one comes in the bridge takes no invitation into a band. Somebody on the network can still keep it out of one by sending slow updates one after the other. A request whose body is not read to its end, after an error or to another address, ends the connection, so that no such body is read at any speed. The head of a request has no limit of time in ESP-IDF's web server: sent a byte at a time, it holds the page for hours, but not the band. Once an update is installed, a second one is refused until the bridge has restarted. A refused update ends the connection with data still unread, so the browser may show a network error in place of the reason that the bridge sent.
 
@@ -219,6 +220,7 @@ Everything inwards goes through [main/gear.h](main/gear.h): notes, controllers, 
 | `member.cpp` | the bridge in a band: its name, its settings on the main board, and from there to the gear |
 | `keeper.cpp` | Solo or Band, kept in flash, and whether the band holds a key on the gear |
 | `bridge_web.cpp` | the small page and the firmware update |
+| `guide_files.h` | the guided tour of the page, generated from docs/manuals/bridge.md |
 | `upload.h` | the time limit of an update, and no second one before the restart |
 | `commands.cpp`, `console.cpp` | the console |
 

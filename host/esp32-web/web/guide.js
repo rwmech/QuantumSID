@@ -353,10 +353,13 @@ const guide = (() => {
 
   function init() {
     if (!tours.length) return;
-    const key = make('button', { type: 'button', id: 'guide-key', className: 'guide-key', popoverTargetElement: sheet, 'aria-haspopup': 'dialog' }, mark(), make('span', { textContent: 'Guide' }));
+    const key = make('button', { type: 'button', id: 'guide-key', className: 'guide-key', title: 'Guide: all tours of this page', 'aria-label': 'Guide', popoverTargetElement: sheet, 'aria-haspopup': 'dialog' }, mark(), make('span', { textContent: 'Guide' }));
+    // In the header, before the lamps. A page without them marks a place with data-guide-key
+    const home = document.querySelector('[data-guide-key]');
     const header = document.querySelector('header.top');
     const lamps = header?.querySelector('.lamps');
-    if (lamps) lamps.before(key);
+    if (home) home.append(key);
+    else if (lamps) lamps.before(key);
     else header?.append(key);
     buildSheet();
     document.body.append(sheet);

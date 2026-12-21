@@ -5,8 +5,11 @@ One manual to print for each board, and a guided tour on its page, made from one
 | Board | Source | Manual | Tours on the page |
 |---|---|---|---|
 | SID | [sid.md](sid.md) | [sid.pdf](sid.pdf) | `host/esp32-web/web/tours.js` |
+| Band, the main board | [band.md](band.md) | [band.pdf](band.pdf) | `host/esp32-web/web_main/tours.js` |
+| MIDI bridge | [bridge.md](bridge.md) | [bridge.pdf](bridge.pdf) | `host/midi-unit/main/guide_files.h` |
+| Synth | [synth.md](synth.md) | [synth.pdf](synth.pdf) | `host/synth-unit/main/guide_files.h` |
 
-The band (main board), the synth and the MIDI bridge follow, and every new instrument gets one.
+Every new instrument gets one: a source here, an entry in `MANUALS` of `tools/manual.py`, and the hooks on its page.
 
 ## On the page
 
@@ -17,7 +20,11 @@ The band (main board), the synth and the MIDI bridge follow, and every new instr
 - The dark lets every click through to the page, and the tour presses nothing that sounds. It never changes the screen while a key is held, because a change of screen lets go of the keys of the screen piano.
 - A step whose control is not on the screen now, such as a part that only a split shows, is left out if the source marks it optional. A step can open the way to its control first: the panel, a tab, a folded part.
 
-The code is `host/esp32-web/web/guide.js` and `guide.css`. Both pages load them, the main board through `tools/web_parts.py`. The colours come from the variables of `app.css`, so a skin changes the tour too.
+The code is `host/esp32-web/web/guide.js` and `guide.css`. The SID's page loads them from `web/`, the main board's through `tools/web_parts.py`. The colours come from the variables of `app.css`, so a skin changes the tour too. A page without `app.css` gets the default colours from `guide.css` itself.
+
+The synth and the MIDI bridge keep their page as a string in the firmware. For them `manual.py tours` writes `guide_files.h`, with `guide.js`, `guide.css` and the tours gzipped, which the web server sends under `/guide.js`, `/guide.css` and `/tours.js`. Run it after every change of `guide.js` or `guide.css` too: the check compares what is in the header, unpacked, with the files.
+
+Hooks on a page: `data-guide="name"` on a part that a tour is about, and `data-guide-key` on the element that gets the Guide key, where a page has no header with lamps.
 
 ## Writing a source
 
@@ -36,12 +43,13 @@ A source is Markdown that GitHub shows as it is. What the tools need is in HTML 
   - `go="#screen"` or `url="/?query#screen"`, `size=1440x900`, `do="click:SELECTOR; wait:300"`.
   - In a tour it is cut to the area and gets the number of each step on its control. `clip="SELECTOR"` cuts it to something else, `clip=none` keeps the whole window.
   - `areas` on a whole screen numbers the tours of the chapter instead, with a key under it.
-  - `caption="..."`, `margin=14`, `mock="--empty"` for options of the mock, `touch` for a finger.
+  - `caption="..."`, `margin=14` or `margin="44,10"` across and down in CSS pixels, `mock="--empty"` for options of the mock, `touch` for a finger.
+  - `dots=left` puts each number before its ring and not on its corner, for the rows of a table, where the corner covers the first letter. It needs a margin across of about 40.
   - `hide="SELECTOR, SELECTOR"` hides bars fixed to the window, such as the playback bar, where they would cover the part in the picture. The page itself is not changed.
   - `mm=120` sets the width on paper. Without it a picture is as wide as the text, but never higher than 190 mm, and a narrow part of the page is printed at about its size on a screen.
 - `> Tip:`, `> Note:`, `> Careful:` and `> Not tried on a board:` are boxes beside the text.
 - `<!-- index term="Term" -->` adds a line to the index of controls. Every step is in it by its title.
-- `<!-- manual name=... logo=SELECTOR subtitle="..." date=... print="..." colophon="..." -->` sets the cover. The logo is cut from the page itself, so a new logo comes with the next build.
+- `<!-- manual name=... logo=SELECTOR subtitle="..." date=... print="..." colophon="..." -->` sets the cover. The logo is cut from the page itself, so a new logo comes with the next build. A page without a logo of its own, such as those of the bridge and the synth, takes the logo of another manual with `logo-of=band`. That one has to be built first.
 
 Style as in the rest of the repo: no em dashes, no bold. Every claim is checked against the code or a measurement, and what has not been tried on a board says so in a box.
 
@@ -75,4 +83,7 @@ Measured with `pio run` on 2026-12-21, gzipped as they go into the firmware: see
 - The clip of `Page.captureScreenshot` is in coordinates of the page, `getBoundingClientRect()` in those of the window. Once the page has scrolled, the two differ by the scroll position, and the picture shows the wrong part, or black where nothing was painted.
 - Brave's PDF viewer paints pictures a few seconds after the text. A page looked at too early shows black frames with the numbers on them, which looks like a broken picture and is not one.
 - The numbers on a picture are placed in millimetres on paper, not in pixels of the page: a narrow picture is printed larger than a wide one, and in pixels the numbers of two steps side by side overlapped.
+- app.css fills every icon with the colour of its text. The small pages of the synth and the bridge have no app.css, so guide.css says it for its own icons, which were black on black before.
+- The band's header is full. With the Guide key and the mark of the header it grew 140 px past the window at 1024 px wide, which the page test caught as "is not wider than the window" at 820 and 1024. Below 1240 px the mark of the header goes, its tour stays on the sheet, and below 1180 px the key shows only its icon.
+- The first letter of a table row sits on the edge of its ring, so a number on the corner covered it. `dots=left` puts the numbers before the rows.
 - Chromium writes no object streams into its PDFs, so the page of each named destination can be read with a few regular expressions. Only headings and controls that a link points at become destinations, which is why the contents and the index link to all of them.
