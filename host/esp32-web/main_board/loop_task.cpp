@@ -1,7 +1,7 @@
 /*
  * loop_task.cpp
  * Description: runs the loops on the main board: their task, their memory and their files
- * Status: complete for loops, not yet run on hardware
+ * Status: complete for loops and for a song as a MIDI file, not yet run on hardware
  * Required: loop_task.h
  *
  * Copyright (C) 2026 Robert Mech
@@ -122,7 +122,8 @@ void start(Conductor &band, Looping::Gate &gate)
         ESP_LOGE(TAG, "the task of the loops did not start");
         status_light::error(INT32_MAX);
     }
-    ESP_LOGI(TAG, "%u KB outside, %u bytes inside", unsigned(sizeof room / 1024), unsigned(sizeof(Looping) + sizeof(Inbox)));
+    ESP_LOGI(TAG, "%u KB outside, %u bytes inside, %u KB left outside", unsigned(sizeof room / 1024),
+             unsigned(sizeof(Looping) + sizeof(Inbox)), unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
 }
 
 void wake()
@@ -167,6 +168,19 @@ const char *edit(const uint8_t *data, size_t size, uint32_t &changed)
     wake();
     return problem;
 }
+
+uint8_t *song_file() { return g_loops->song_file(); }
+const char *open_song(size_t size, Json &offer) { return g_loops->open_song(size, now_us(), offer); }
+
+const char *load_song(const cJSON *body, Json &left)
+{
+    const char *const problem = g_loops->load_song(body, now_us(), left);
+    wake();
+    return problem;
+}
+
+size_t write_song(int64_t date) { return g_loops->write_song(date, now_us()); }
+const uint8_t *song_written() { return g_loops->song_written(); }
 
 int latest_us() { return g_loops->latest_us(); }
 int stack_left() { return g_task ? static_cast<int>(uxTaskGetStackHighWaterMark(g_task)) : 0; }

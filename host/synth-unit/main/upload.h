@@ -10,7 +10,8 @@
  * main board. So a request gets a time limit from its length, as on the SID (Patience in
  * host/esp32-web/main/timing.h). Anyone on the network can still start one request after the other.
  *
- * The same file as host/midi-unit/main/upload.h of the MIDI bridge. A change goes into both.
+ * Taken from host/midi-unit/main/upload.h of the MIDI bridge. One of the two copies should go,
+ * with the framework of docs/plan.md.
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later

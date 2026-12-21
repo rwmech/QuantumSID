@@ -87,7 +87,7 @@ async function look(){
  try{
   const s=await (await fetch('/api/state')).json();
   $('sound').textContent=s.sound||'none';
-  $('voices').textContent=s.voices+' of at most '+s.most;
+  $('voices').textContent=s.voices+' of at most '+s.most+(s.short?', memory is short':'');
   $('volume').textContent=s.muted?'muted':s.volume+' %';
   const b=s.band||{};
   $('band').textContent=(kinds[b.state]||b.state||'')+(b.network&&b.state!=='off'?', '+(b.name||b.network):'');
@@ -156,7 +156,7 @@ esp_err_t get_state(httpd_req_t *req)
     const char *const sound = synth::name(s.sound);
     Json j;
     j.obj().str("version", esp_app_get_description()->version).str("chip", CONFIG_IDF_TARGET);
-    j.str("sound", sound ? sound : "").num("voices", s.voices).num("most", s.max_voices);
+    j.str("sound", sound ? sound : "").num("voices", s.voices).num("most", s.max_voices).num("short", s.held_back);
     j.num("volume", s.volume).flag("muted", s.muted);
     unit::to_json(j, "band");
     j.end_obj();

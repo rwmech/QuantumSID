@@ -3,7 +3,7 @@
  * Description: the small web page of the MIDI bridge: what it is, what is plugged in, where it
  *              belongs, and a new firmware from a file
  * Status: complete, not yet run on hardware
- * Required: web.h, wifi.h, unit.h and text.h of host/esp32-web, gear.h, ESP-IDF 5.4
+ * Required: web.h, wifi.h, unit.h and text.h of host/esp32-web, gear.h, upload.h, ESP-IDF 5.4
  *
  * The SID's web.cpp does much more, and needs its player. This is the part of it that every
  * instrument needs: the answer of web::use() for wifi.cpp and unit.cpp, and updates that roll back
@@ -32,6 +32,7 @@
 #include "gear.h"
 #include "text.h"
 #include "unit.h"
+#include "upload.h"
 #include "util.h"
 #include "wifi.h"
 
@@ -43,7 +44,8 @@ const char *TAG = "web";
 httpd_handle_t g_server = nullptr;
 std::atomic<bool> g_answering{false};
 std::atomic<int64_t> g_last_request{0};
-std::atomic<int64_t> g_restart_at{0};
+Lock g_upload_lock;  // for a copy only. The server task reads, the housekeeping asks for the restart
+Upload g_upload;     // under g_upload_lock, except read(), which only the server task calls
 Lock g_proof_lock;  // the mark goes to whatever starts next, so that must not change meanwhile
 Proof g_proof;
 
@@ -109,22 +111,32 @@ esp_err_t bad_request(httpd_req_t *req, const char *problem)
     return send_json(req, j.text());
 }
 
-// The whole length, or false if the other end went away or took too long
+static_assert(Upload::kTimeout == HTTPD_SOCK_ERR_TIMEOUT, "upload.h has another number for a read that waited too long");
+
+// For a request whose body is not read to the end. After ESP_OK the server would read the rest and
+// throw it away, with no limit of time (httpd_req_delete in esp_http_server/src/httpd_parse.c of
+// ESP-IDF 5.4.0), so a sender that drips would hold its only task. ESP_FAIL closes the connection
+esp_err_t refuse(httpd_req_t *req, const char *problem)
+{
+    httpd_resp_set_hdr(req, "Connection", "close");
+    bad_request(req, problem);
+    return ESP_FAIL;
+}
+
+// The same for what the server answers by itself: an address it does not know, or a method that
+// an address does not take
+esp_err_t refuse_error(httpd_req_t *req, httpd_err_code_t error)
+{
+    httpd_resp_set_hdr(req, "Connection", "close");
+    httpd_resp_send_err(req, error, nullptr);
+    return ESP_FAIL;
+}
+
+// The whole length, or false if the other end went away or took longer than g_upload allows
 bool read_body(httpd_req_t *req, uint8_t *to, size_t len)
 {
-    size_t got = 0;
-    int timeouts = 0;
-    while (got < len) {
-        const int n = httpd_req_recv(req, reinterpret_cast<char *>(to + got), len - got);
-        if (n == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < 3) {
-            continue;
-        }
-        if (n <= 0) {
-            return false;
-        }
-        got += n;
-    }
-    return true;
+    return g_upload.read([req](uint8_t *p, size_t n) { return httpd_req_recv(req, reinterpret_cast<char *>(p), n); },
+                         [] { return esp_timer_get_time(); }, to, len);
 }
 
 esp_err_t get_page(httpd_req_t *req)
@@ -174,29 +186,37 @@ esp_err_t post_update(httpd_req_t *req)
     constexpr size_t kBlock = 4096;
     // A form on another web site can send a POST here but cannot add a header to it
     if (httpd_req_get_hdr_value_len(req, "X-QuantumSID") == 0) {
-        return bad_request(req, "This request did not come from the page");
+        return refuse(req, "This request did not come from the page");
     }
     const esp_partition_t *slot = esp_ota_get_next_update_partition(nullptr);
     if (!slot) {
-        return bad_request(req, "This board has no room for an update");
+        return refuse(req, "This board has no room for an update");
     }
     if (req->content_len < kBlock || req->content_len > slot->size) {
-        return bad_request(req, "This is not firmware for the MIDI bridge");
+        return refuse(req, "This is not firmware for the MIDI bridge");
+    }
+    bool may;
+    {
+        Guard g(g_upload_lock);
+        may = g_upload.begin(esp_timer_get_time(), req->content_len);
+    }
+    if (!may) {
+        return refuse(req, "An update is installed already, and the bridge restarts into it now");
     }
     const std::unique_ptr<uint8_t[]> block(new (std::nothrow) uint8_t[kBlock]);
     if (!block) {
-        return bad_request(req, "The bridge has no memory for that now");
+        return refuse(req, "The bridge has no memory for that now");
     }
     if (!read_body(req, block.get(), kBlock)) {
         return ESP_FAIL;
     }
     if (const char *problem = check_image(block.get(), kBlock)) {
-        return bad_request(req, problem);
+        return refuse(req, problem);
     }
     esp_ota_handle_t ota = 0;
     esp_err_t err = esp_ota_begin(slot, OTA_WITH_SEQUENTIAL_WRITES, &ota);
     if (err == ESP_ERR_OTA_ROLLBACK_INVALID_STATE) {
-        return bad_request(req, "The last update is still being checked. Try again in a minute");
+        return refuse(req, "The last update is still being checked. Try again in a minute");
     }
     const bool begun = err == ESP_OK;
     size_t done = 0;
@@ -224,13 +244,14 @@ esp_err_t post_update(httpd_req_t *req)
     }
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "update: %s", esp_err_to_name(err));
-        return bad_request(req, err == ESP_ERR_OTA_VALIDATE_FAILED
+        return refuse(req, err == ESP_ERR_OTA_VALIDATE_FAILED
                                     ? "The file is damaged. The bridge keeps its present firmware"
                                     : "The update could not be written. The bridge keeps its present firmware");
     }
     ESP_LOGI(TAG, "update of %u bytes installed", unsigned(done));
     send_json(req, "{}");
-    g_restart_at = esp_timer_get_time() + 1000000;
+    Guard g(g_upload_lock);
+    g_upload.installed(esp_timer_get_time());
     return ESP_OK;
 }
 
@@ -250,11 +271,16 @@ const Route kRoutes[] = {
 esp_err_t on_request(httpd_req_t *req)
 {
     const Route &route = *static_cast<const Route *>(req->user_ctx);
+    // A GET reads no body. One that comes with a body would be read after the answer, see refuse()
+    const bool left = route.method == HTTP_GET && req->content_len > 0;
+    if (left) {
+        httpd_resp_set_hdr(req, "Connection", "close");
+    }
     g_answering = true;
     const esp_err_t err = route.answer(req);
     g_last_request = esp_timer_get_time();
     g_answering = false;
-    return err;
+    return left ? ESP_FAIL : err;
 }
 
 }  // namespace
@@ -283,6 +309,12 @@ bool start()
             err = httpd_register_uri_handler(g_server, &uri);
         }
     }
+    if (err == ESP_OK) {
+        err = httpd_register_err_handler(g_server, HTTPD_404_NOT_FOUND, refuse_error);
+    }
+    if (err == ESP_OK) {
+        err = httpd_register_err_handler(g_server, HTTPD_405_METHOD_NOT_ALLOWED, refuse_error);
+    }
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "the web server did not start: %s", esp_err_to_name(err));
     }
@@ -302,8 +334,8 @@ PageUse use() { return {0, g_answering, g_last_request}; }
 
 bool restart_due()
 {
-    const int64_t at = g_restart_at;
-    return at && esp_timer_get_time() >= at;
+    Guard g(g_upload_lock);
+    return g_upload.restart_due(esp_timer_get_time());
 }
 
 }  // namespace web

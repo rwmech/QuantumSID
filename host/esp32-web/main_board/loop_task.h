@@ -1,7 +1,7 @@
 /*
  * loop_task.h
  * Description: runs the loops on the main board: their task, their memory and their files
- * Status: complete for loops, not yet run on hardware
+ * Status: complete for loops and for a song as a MIDI file, not yet run on hardware
  * Required: looping.h, main/storage.h, ESP-IDF 5.4
  *
  * Their task is next in line after the one of the radio, on the same core. It sleeps until a note
@@ -35,6 +35,13 @@ size_t pattern(int track, int slot, uint8_t *out, size_t room);  // as in loops/
 // Null, or what is wrong in words. changed: the number the loop has now
 const char *change(const cJSON *body, uint32_t &changed);
 const char *edit(const uint8_t *data, size_t size, uint32_t &changed);
+// A song as a MIDI file, see loops/song_json.h. A file that comes in is put at song_file(), which
+// forgets the one before
+uint8_t *song_file();
+const char *open_song(size_t size, Json &offer);
+const char *load_song(const cJSON *body, Json &left);
+size_t write_song(int64_t date);  // into song_written(), 0 if it does not fit
+const uint8_t *song_written();
 int latest_us();   // the longest time a note of a loop was late so far
 int stack_left();  // of its task, at the tightest moment so far
 

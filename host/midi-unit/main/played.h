@@ -37,6 +37,7 @@ public:
 
     // Whether the band wants it. Off from the start, and a change lets go
     void pass_on(bool on);
+    bool on() const { return on_; }
     Next next(Message &out);
 
     void sent(const uint8_t *data, int length, uint32_t now);  // to the gear

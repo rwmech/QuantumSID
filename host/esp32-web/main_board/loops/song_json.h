@@ -1,0 +1,100 @@
+/*
+ * song_json.h
+ * Description: the song of the main board for the page: a MIDI file that comes in, which part
+ *              goes to which instrument, what was left out, the file that goes out, play and stop
+ * Status: complete for loading, saving, playing and stopping a song. The scenes and the order
+ *         are not edited here yet
+ * Required: common/band_midi_file.h, common/band_song.h, main/text.h, cJSON
+ *
+ * No hardware and no lock in here, as in loop_json.h. Every call that takes a Looper is made
+ * inside its lock, and all of them only from one task, because what they work in is there once.
+ * open() and stage() take no Looper and are made outside the lock, they can take a while.
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "band_looper.h"
+#include "band_midi_file.h"
+#include "band_song.h"
+#include "cJSON.h"
+#include "loop_json.h"
+#include "text.h"
+
+namespace song_json {
+
+// About 3.5 MB, so PSRAM on an ESP32
+struct Room {
+    Room() : copy(store) {}
+    band::Song song;
+    band::MidiReader reader;  // of the file that came in
+    band::MidiReader::Work work;
+    uint8_t file[band::kMostFile];
+    // What a file is written from, and what one that comes in is read into, so that the loops do
+    // not wait for either. Nothing in there plays, and only its patterns are used. Each request
+    // uses it from start to end, and the web server has one task
+    band::LoopStore store;
+    band::Looper copy;
+    band::Song out, staged;
+    // The file that goes out apart from the one that came in, so that a download between sending
+    // a file and loading it changes nothing
+    band::MidiReader check;
+    uint8_t written[band::kMostFile];
+};
+
+class Songs {
+public:
+    using Instrument = band::MidiReader::Instrument;
+
+    explicit Songs(Room &room) : room_(room) { band::make_empty(room_.song); }
+
+    // Where a file that comes in is put. What was there is forgotten, it is written over now
+    uint8_t *file();
+
+    // A file of `size` bytes is in file(). Null, or what is wrong in words. Then offer() says what
+    // is in it, which part would go to which of those instruments, and its "serial", which load
+    // has to name, so that two people who send a file each never load the other one's
+    const char *open(size_t size, const Instrument *list, int count);
+    void offer(Json &j) const;
+
+    // {"serial": n, "to": [the track for each part, -1 for none], "programs": true to take its
+    // sounds too}. Our own files go back where they were, and "to" is not looked at. In two steps:
+    // stage() outside the lock of the looper reads it all, swap_in() inside it stops all that
+    // plays and replaces all patterns and the song. voices: of each track, 0 for as many as it
+    // likes. ready: a bit for each track that has an instrument now. A part can only go to one of
+    // those, and what a file of ours has for the others is left out, so that it never mixes with
+    // the loops an instrument brings along when it comes
+    const char *stage(const cJSON *body, const uint8_t voices[band::kTracks], uint16_t ready);
+    void swap_in(uint16_t ready, band::Looper &l, band::Looper::Host &host, uint64_t now);
+    void left(Json &j) const;  // what was left out
+
+    // The song as a MIDI file in written(), in three steps. The first two inside the lock of the
+    // looper, the second once for each pattern, so that a note waits for no more than one of them.
+    // The last outside it. date: seconds since 1970, 0 to keep the one it has. names: of the
+    // instrument of each track, null for none. 0 if not even the patterns fit. Only the file
+    // changes: the song keeps its date, names and settings
+    void prepare(const band::Looper &l, int64_t date, const char *const names[band::kTracks]);
+    void copy(const band::Looper &l, int track, int slot);
+    size_t write();
+    const uint8_t *written() const { return room_.written; }
+
+    // {"do": "song", "play": entry} or {"do": "song", "stop": true} or {"do": "song", "title": "..."}
+    const char *change(const cJSON *body, band::Looper &l, uint64_t now);
+
+    void look(const band::Looper &l, uint64_t now, loop_json::View &v) const;
+
+private:
+    Room &room_;
+    bool open_ = false;    // file() holds a file that open() has read, and stage() may take it
+    bool staged_ = false;  // and stage() has made it ready for swap_in()
+    uint32_t serial_ = 0;  // of the last file that was opened
+    uint16_t used_[band::kTracks] = {};
+    band::MidiReader::Left left_ = {};
+    int8_t to_[band::MidiReader::kParts] = {};
+};
+
+}  // namespace song_json

@@ -1,7 +1,7 @@
 /*
  * loops_test.js
  * Description: clicks and types through the Looper page against mock_loops.py and lists what passed
- * Status: complete for loops
+ * Status: complete for loops and a song as a MIDI file
  * Required: mock_loops.py without --demo, opened as http://localhost:8082/?test#loops (never part of
  *           the firmware). The looper behind it is the real one
  *
@@ -317,6 +317,104 @@
     await test('no errors and no blocked requests', null, () => !problems.length);
   }
 
+  // A MIDI file of type 1. tracks: lists of [wait, ...bytes]
+  function midiFile(tracks, division = 480) {
+    const out = [];
+    const word = (v, n) => { for (let i = n - 1; i >= 0; i--) out.push((v >> (8 * i)) & 255); };
+    const chars = (s) => out.push(...[...s].map((c) => c.charCodeAt(0)));
+    chars('MThd');
+    word(6, 4);
+    word(1, 2);
+    word(tracks.length, 2);
+    word(division, 2);
+    for (const events of tracks) {
+      const body = [];
+      for (const [wait, ...bytes] of [...events, [0, 0xFF, 0x2F, 0]]) {
+        const v = [wait & 127];
+        for (let w = wait >> 7; w; w >>= 7) v.unshift((w & 127) | 128);
+        body.push(...v, ...bytes);
+      }
+      chars('MTrk');
+      word(body.length, 4);
+      out.push(...body);
+    }
+    return new Uint8Array(out);
+  }
+  const named = (s) => [0, 0xFF, 3, s.length, ...[...s].map((c) => c.charCodeAt(0))];
+  const songBar = (what) => all.querySelector('.loop-songbar [data-do="' + what + '"]');
+  const offerBox = () => all.querySelector('[data-box="song"]');
+  // As a person does it: the file goes into the input, which says it changed
+  function choose(bytes, name = 'song.mid') {
+    const files = new DataTransfer();
+    files.items.add(new File([bytes], name, { type: 'audio/midi' }));
+    const input = songBar('songFile');
+    input.files = files.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  const inOffer = (what) => offerBox().querySelector('[data-do="' + what + '"]');
+
+  async function songs() {
+    const before = (await board(0)).map((e) => JSON.stringify(e)).sort().join();
+    await test('a song without an order of scenes can not be played', null, () => songBar('songPlay').disabled && songBar('songStop').disabled
+      && /No order of scenes/.test(all.querySelector('[data-show="songPlace"]').textContent));
+    await test('it can be named', () => { songBar('songTitle').value = 'First set'; songBar('songTitle').dispatchEvent(new Event('change', { bubbles: true })); },
+      () => state.loops.song.title === 'First set');
+    // What would be downloaded. The page may not fetch a blob: back, its rules allow no such thing
+    let saved = null, blob = null;
+    const click = HTMLAnchorElement.prototype.click, made = URL.createObjectURL;
+    HTMLAnchorElement.prototype.click = function () { saved = { href: this.href, name: this.download }; };
+    URL.createObjectURL = (b) => { blob = b; return made(b); };
+    await test('all loops go out as one MIDI file with its name', () => songBar('songSave').click(), () => saved?.name === 'First set.mid' && blob, 8000);
+    HTMLAnchorElement.prototype.click = click;
+    URL.createObjectURL = made;
+    const ours = blob ? new Uint8Array(await blob.arrayBuffer()) : new Uint8Array();
+    await test('and it is one', null, () => String.fromCharCode(...ours.slice(0, 4)) === 'MThd' && ours.length > 100);
+
+    const other = midiFile([
+      [named('<b>Lead</b>'), [0, 0x90, 60, 100], [240, 0x80, 60, 0], [0, 0x90, 64, 90], [240, 0x80, 64, 0], [1440, 0xB0, 7, 100]],
+      [named('Kit'), [0, 0x99, 36, 120], [120, 0x89, 36, 0], [840, 0x99, 38, 110], [120, 0x89, 38, 0]],
+    ]);
+    await test('a file from elsewhere shows its parts', () => choose(other, 'other.mid'),
+      () => !offerBox().hidden && offerBox().querySelectorAll('tr').length === 3 && /other\.mid/.test(offerBox().textContent), 8000);
+    await test('names from the file are only text', null, () => !offerBox().querySelector('b') && offerBox().textContent.includes('<b>Lead</b>'));
+    await test('each part can go to an instrument or be left out', () => {
+      pick(offerBox().querySelector('[data-part="0"]'), '1');
+      pick(offerBox().querySelector('[data-part="1"]'), '-1');
+    }, () => offer.parts[0].to === 1 && offer.parts[1].to === -1 && [...offerBox().querySelector('[data-part="0"]').options].some((o) => o.textContent === unitName(2)));
+    await test('loaded, it is in place of all loops', () => inOffer('songLoad').click(),
+      () => offerBox().hidden && loopAt(0).state === 'empty' && loopAt(1).state !== 'empty' && toastIs(/Loaded/), 8000);
+    await test('the notes are those of the file', null, async () => {
+      const keys = (await (async () => { await inLine; const v = new DataView(await (await fetch('/api/loop?track=1&slot=' + loopAt(1).slot)).arrayBuffer()); return Array.from({ length: v.getUint16(4, true) }, (_, i) => readEvent(v, 8 + i * 8)); })())
+        .filter((e) => e.kind === 0).map((e) => e.a).sort().join();
+      return keys === '60,64';
+    });
+    if (state.clock.running) await post('/api/clock', { do: 'stop' });
+    await test('with an order of scenes it can be played and stopped', async () => {
+      await until(() => !songBar('songPlay').disabled);
+      songBar('songPlay').click();
+    }, () => state.loops.song.playing && state.clock.running && /Scene 1 of/.test(all.querySelector('[data-show="songPlace"]').textContent) && !songBar('songStop').disabled, 8000);
+    await test('stop', () => songBar('songStop').click(), () => !state.loops.song.playing && songBar('songStop').disabled, 8000);
+
+    await test('our own file goes back as it was', () => choose(ours), () => !offerBox().hidden && /Saved by a band/.test(offerBox().textContent) && !offerBox().querySelector('table'), 8000);
+    await test('loaded', () => inOffer('songLoad').click(), async () => offerBox().hidden && loopAt(0).state !== 'empty'
+      && (await board(0)).map((e) => JSON.stringify(e)).sort().join() === before, 8000);
+    await test('with its name', null, () => state.loops.song.title === 'First set' && songBar('songTitle').value === 'First set');
+
+    await test('what is not a MIDI file is refused by the board', () => choose(new TextEncoder().encode('hello, not music')), () => offerBox().hidden && $('toast').classList.contains('show')
+      && !/Loaded/.test($('toast').textContent), 8000);
+    let asked = 0;
+    const real = window.fetch;
+    window.fetch = (url, more) => { asked += String(url).startsWith('/api/song'); return real(url, more); };
+    await test('one too large is not even sent', () => choose(new Uint8Array(512 * 1024 + 1)), () => toastIs(/larger than 512 KB/) && asked === 0);
+    window.fetch = real;
+    // The board answers before it reads and closes the connection, so the browser may not even see the answer
+    await test('nor is one by another way', async () => {
+      asked = await fetch('/api/song', { method: 'POST', headers: { 'X-QuantumSID': '1' }, body: new Uint8Array(512 * 1024 + 1) }).then((r) => r.status, () => 'cut');
+    }, () => asked === 413 || asked === 'cut');
+    await test('Cancel forgets the file', async () => { choose(other); await until(() => !offerBox().hidden); inOffer('songCancel').click(); }, () => offerBox().hidden && offer === null);
+    await test('still no errors', null, () => !problems.length);
+  }
+
   async function run() {
     await until(() => state?.loops && copyNow() && units().length > 1 && all.querySelector('.loop-row'));
     if (trackNow()) {
@@ -332,6 +430,7 @@
     await sounds();
     await recording();
     await rest();
+    await songs();
   }
 
   run().catch((e) => results.push('FAIL  the test itself: ' + e.message)).then(() => {

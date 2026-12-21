@@ -159,6 +159,8 @@ struct Stage : Conductor::Radio {
         main.reset(new Conductor(*this, *rows));
         main->begin(kBand, run, kMain, "QuantumBand", "QuantumBand-1A2B", 6);
         if (again) main->restore(kept, more);
+        injected_.clear();
+        last_seq_ = sent_seq_ = 0;
         // What is in the air arrives, and the bridge hears about what it has sent, as it always does
         const auto gone = [](const Event &e) { return e.what != kToUnit && e.what != kToAll && e.what != kUnitHears; };
         air_.erase(std::remove_if(air_.begin(), air_.end(), gone), air_.end());
@@ -171,8 +173,8 @@ struct Stage : Conductor::Radio {
         {
             Guard g(gear::g_lock);
             gear::g_bridge = Bridge();
-            gear::g_bridge.use(gear::stored(), gear::now());
         }
+        gear::from_flash();
         boots_++;
         link_on = false;
         pass(300);
@@ -253,9 +255,46 @@ struct Stage : Conductor::Radio {
             return true;
         }
         if (memcmp(to, link.id, 6) != 0) return false;
-        fly(kToUnit, Bytes(frame, frame + len));
+        band::Frame f;
+        if (band::decode_frame(frame, len, f) != band::Bad::Nothing) {
+            fly(kToUnit, Bytes(frame, frame + len));
+            return true;
+        }
+        // After a PORT of ours the main board's numbers move up, as if it had sent that one itself
+        uint16_t seq = f.seq;
+        for (const uint16_t after : injected_) seq += f.seq > after;
+        last_seq_ = std::max(last_seq_, f.seq);
+        sent_seq_ = std::max(sent_seq_, seq);
+        uint8_t out[band::kMaxFrame];
+        const size_t size = band::encode_frame(f.type, f.band, seq, f.content, f.len, out);
+        fly(kToUnit, Bytes(out, out + size));
         return true;
     }
+
+    // The main board of today sends no PORT, so the test does, in between its frames. It arrives
+    void port(uint8_t use)
+    {
+        const band::Port p = {use};
+        uint8_t content[8];
+        const size_t len = band::encode(p, content);
+        uint8_t out[band::kMaxFrame];
+        const size_t size = band::encode_frame(band::MSG_PORT, kBand, ++sent_seq_, content, len, out);
+        injected_.push_back(last_seq_);
+        air_.push_back({std::max<int64_t>(last_, sim::g_now + 300), kToUnit, true, boots_, Bytes(out, out + size)});
+        pass(100);
+    }
+    // What came from the gear to the main board: note-ons and who is on the port
+    int heard(int key, int velocity) const
+    {
+        int n = 0;
+        for (const auto &k : ons) n += k.first == key && k.second == velocity;
+        return n;
+    }
+    std::vector<std::pair<int, int>> ons;
+    int midis = 0, keyboards = 0;
+    int lets_go = 0;     // MIDI that says all was let go
+    bool holds = false;  // the last MIDI says a key or the pedal is down
+    band::Keyboard keyboard = {};
     void send_all(const uint8_t *frame, size_t len) override { fly(kToAll, Bytes(frame, frame + len)); }
 
     void nothing_arrives(int ms)
@@ -308,6 +347,21 @@ private:
     {
         const int64_t now = sim::g_now;
         if (e.what == kToMain) {
+            band::Frame f;
+            if (band::decode_frame(e.data.data(), e.data.size(), f) == band::Bad::Nothing) {
+                band::Midi m;
+                if (f.type == band::MSG_MIDI && band::decode(f.content, f.len, m)) {
+                    midis++;
+                    lets_go += (m.flags & band::MIDI_REST) != 0;
+                    holds = m.pedal >= 64;
+                    for (uint8_t k : m.keys) holds = holds || k;
+                    for (int i = 0; i < m.count; i++) {
+                        if ((m.event[i].msg[0] & 0xf0) == 0x90 && m.event[i].msg[2]) ons.push_back({m.event[i].msg[1], m.event[i].msg[2]});
+                    }
+                } else if (f.type == band::MSG_KEYBOARD && band::decode(f.content, f.len, keyboard)) {
+                    keyboards++;
+                }
+            }
             main->received(link.id, e.data.data(), e.data.size(), now);
         } else if (e.what == kMainHears || e.what == kOtherGot) {
             main->sent(e.what == kOtherGot ? kOther : link.id, e.good, now);
@@ -336,6 +390,9 @@ private:
     }
 
     std::deque<Event> air_;
+    std::vector<uint16_t> injected_;  // numbers of the main board after which one of ours came
+    uint16_t last_seq_ = 0;           // the highest of the main board
+    uint16_t sent_seq_ = 0;           // the highest that went out
     int64_t last_ = 0, tick_at_ = 0, look_at_ = 0;
     int boots_ = 0;
 };
@@ -391,10 +448,16 @@ void test_removed(FakeDevice &d)
     s.play(0xb0, 64, 127);
     s.pass(100);
     check(!d.piano.rests(), "nothing sounds");
+    gear::pass_on(true);  // as the band asks for what is played on the gear
     check(s.main->remove(1, sim::g_now) == Result::Ok, "it cannot be removed");
     s.pass(500);
     check(d.piano.rests(), "a note hangs after the bridge was removed");
     check(s.link.solo && s.link.lefts > 0, "it does not know that it was removed");
+    Played::Message m;
+    while (gear::next(m) != Played::Next::Nothing) {}
+    send(d, {0x09, 0x90, 60, 100, 0x08, 0x80, 60, 0});
+    s.pass(100);
+    check(gear::next(m) == Played::Next::Nothing, "what is played on the gear still goes to a band that removed the bridge");
     s.play(0x80, 60, 0);
     s.play(0xb0, 64, 0);
     s.pass(3000);
@@ -445,7 +508,9 @@ void test_restarts(FakeDevice &d)
     }
 }
 
-// Another channel, and the power goes a moment later. Only the channel that was kept is swept
+// Another channel, and the power goes a moment later. The new channel is not kept yet, but its note
+// is swept. The key is still held at the main board, which gives it again once the bridge is back,
+// now on the old channel
 void test_new_channel(FakeDevice &d)
 {
     Stage s(d);
@@ -456,10 +521,94 @@ void test_new_channel(FakeDevice &d)
     check(d.piano.down[6][60] == 1, "it does not play on another channel");
     s.bridge_restarts();
     s.pass(4000);
-    check(d.piano.rests(), "a note hangs on a channel that was new when the power went");
+    int left = 0;
+    for (int key = 0; key < 128; key++) left += d.piano.down[6][key];
+    check(left == 0, "a note hangs on a channel that was new when the power went");
     s.play(0x80, 60, 0);
+    s.pass(1500);
+    check(d.piano.rests(), "a key held over a restart of the bridge hangs once it is let go");
     s.set(16, 0);
     s.pass(3000);
+}
+
+// What is played on the gear goes to the main board when it asks, without what the gear gives back of
+// the band's. An echo that is not recognised goes too, and must not come back to the gear
+int g_wakes_radio = 0;
+void wake_radio() { g_wakes_radio++; }
+
+void test_port(FakeDevice &d)
+{
+    Stage s(d);
+    if (!s.join()) return;
+    gear::listen(wake_radio);
+    send(d, {0x09, 0x90, 64, 90, 0x08, 0x80, 64, 0});
+    s.pass(200);
+    check(s.midis == 0 && s.keyboards == 0, "what is played on the gear goes to the band before it asks");
+    check(g_wakes_radio == 0, "what is played on the gear wakes the radio before the band asks");
+    s.port(band::PORT_SEND);
+    s.pass(200);
+    check(s.keyboards >= 1 && s.keyboard.plugged && !strcmp(s.keyboard.name, "Example Piano"), "the main board is not told who is on the port");
+    send(d, {0x09, 0x90, 64, 90});
+    s.pass(100);
+    check(s.heard(64, 90) == 1, "what is played on the gear does not reach the main board");
+    check(g_wakes_radio > 0, "what is played on the gear does not wake the radio");
+    send(d, {0x08, 0x80, 64, 0});
+    s.pass(100);
+
+    // The gear gives back what it gets, at once: that is no player
+    d.gives_back = 20 * kMs;
+    s.play(0x90, 60, 100);
+    s.pass(200);
+    s.play(0x80, 60, 0);
+    s.pass(200);
+    check(s.heard(60, 100) == 0, "what the band plays comes back from the gear as played");
+
+    // Late, so that it counts as played. It goes to the main board, which does not play it again
+    d.gives_back = 500 * kMs;
+    const int before = d.piano.notes;
+    s.play(0x90, 62, 100);
+    s.pass(100);
+    s.play(0x80, 62, 0);
+    s.pass(3000);
+    check(s.heard(62, 100) == 1, "an echo that comes late is not passed on as played");
+    check(d.piano.notes == before + 1, "an echo that comes late loops back into the band");
+    d.gives_back = 0;
+
+    // Nothing more once it asks for nothing
+    s.port(band::PORT_KEEP);
+    s.pass(200);
+    const int midis = s.midis;
+    const int wakes = g_wakes_radio;
+    send(d, {0x09, 0x90, 65, 90, 0x08, 0x80, 65, 0});
+    s.pass(500);
+    check(s.midis == midis, "what is played on the gear goes to the band after it asked for nothing");
+    check(g_wakes_radio == wakes, "what is played on the gear wakes the radio after the band asked for nothing");
+
+    // The main board asks for a copy while the bridge is the chosen instrument
+    s.port(band::PORT_COPY);
+    s.pass(200);
+    send(d, {0x09, 0x90, 66, 90, 0x08, 0x80, 66, 0});
+    s.pass(200);
+    check(s.heard(66, 90) == 1, "what is played on the gear does not reach the main board when it asks for a copy");
+
+    // A key is down on the gear when its messages break off: the main board has to hear that all is let go
+    send(d, {0x09, 0x90, 70, 90});
+    s.pass(100);
+    check(s.holds, "a key held on the gear is not held in the band");
+    const int lets_go = s.lets_go;
+    s.link_on = false;  // nothing is taken, so the queue fills
+    std::vector<uint8_t> more;
+    for (int key = 0; key < 96; key++) more.insert(more.end(), {0x09, 0x90, uint8_t(key), 1});
+    for (int key = 0; key < 48; key++) more.insert(more.end(), {0x08, 0x80, uint8_t(key), 0});
+    for (size_t at = 0; at < more.size(); at += 64) {
+        send(d, Bytes(more.begin() + at, more.begin() + std::min(more.size(), at + 64)));
+        s.pass(2);
+    }
+    s.link_on = true;
+    s.pass(500);
+    check(gear::state().played.broken > 0, "the test does not break off what the gear plays");
+    check(s.lets_go > lets_go && !s.holds, "a key held on the gear hangs in the band when its messages break off");
+    gear::listen(nullptr);
 }
 
 void test_out_of_reach(FakeDevice &d)
@@ -694,6 +843,7 @@ int main(int count, char **)  // with any argument with a shorter random part, f
     test_removed(piano);
     test_restarts(piano);
     test_new_channel(piano);
+    test_port(piano);
     test_out_of_reach(piano);
     test_settings(piano);
     test_gear_goes(piano);

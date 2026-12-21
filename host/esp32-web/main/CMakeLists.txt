@@ -48,12 +48,15 @@ if(QSID_MAIN_BOARD)
         "${main_board}/loop_task.cpp"
         "${main_board}/looping.cpp"
         "${main_board}/loops/loop_json.cpp"
+        "${main_board}/loops/song_json.cpp"
         "${main_board}/main.cpp"
         "${main_board}/stage.cpp"
         "${main_board}/generated/web_files.cpp"
         "storage.cpp"
         "${common}/band_looper.cpp"
         "${common}/band_pattern.cpp"
+        "${common}/band_song.cpp"
+        "${common}/band_midi_file.cpp"
     )
 else()
     set(main_board)

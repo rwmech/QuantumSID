@@ -88,6 +88,7 @@ void publish()
     g_state.sound = sound;
     g_state.voices = voices;
     g_state.max_voices = most;
+    g_state.held_back = engine::held_back();
     g_state.refused = engine::refused();
     g_state.demo = g_player.playing();
     g_state.held = held();

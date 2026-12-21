@@ -296,6 +296,17 @@ if os.path.exists(levels_file):
             number, name = line.split(None, 1)
             LEVELS[name] = float(number)
 
+# What each sound takes on a chip without PSRAM, fixed and for each voice, measured by tests/memory_test.cpp and
+# written by tests/run.py --sizes. engine.cpp leaves memory to the Wi-Fi with it
+SIZES = {}
+sizes_file = os.path.join(HERE, "sizes.txt")
+if os.path.exists(sizes_file):
+    for line in open(sizes_file, encoding="utf-8"):
+        line = line.split("#")[0].strip()
+        if line:
+            fixed, voice, name = line.split(None, 2)
+            SIZES[name] = (int(fixed), int(voice))
+
 # Only in the bench image, for comparison. They are in AMY's own table, nothing of them is here.
 UPSTREAM = [
     ("AMY DX E.Piano 1", "Electric piano", 138, 8, 8, "Chords", (0,)),
@@ -349,20 +360,21 @@ namespace sounds {
 
 const Sound kTable[] = {
     // name, group, patch, AMY's patch number, oscillators, voices, level, oscillators with
-    // vibrato, its depth, cutoff, lowest key, demo"""]
+    // vibrato, its depth, cutoff, lowest key, demo, bytes without PSRAM fixed and for each voice"""]
     for name, group, patch, voices, level, style, vibrato, cutoff, oscs, lowest in SOUNDS:
         mask = sum(1 << o for o in vibrato)
         level = LEVELS.get(name, level)
         lines.append('    {"%s", "%s",' % (name, group))
         for at in range(0, len(patch), 96):
             lines.append('     "%s"' % patch[at:at + 96])
-        lines.append("     , 0, %d, %d, %.3ff, 0x%02x, %.6ff, %d, %d, demo::Style::%s},"
-                     % (oscs or osc_count(patch), voices, level, mask,
-                        base_vibrato(patch, min(vibrato, default=0)) + 0.0, cutoff, lowest, style))
+        lines.append("     , 0, %d, %d, %.3ff, 0x%02x, %.6ff, %d, %d, demo::Style::%s, %d, %d},"
+                     % ((oscs or osc_count(patch), voices, level, mask,
+                         base_vibrato(patch, min(vibrato, default=0)) + 0.0, cutoff, lowest, style)
+                        + SIZES.get(name, (0, 0))))
     lines.append("#ifdef QSID_UPSTREAM_SOUNDS")
     for name, group, number, oscs, voices, style, vibrato in UPSTREAM:
         mask = sum(1 << o for o in vibrato)
-        lines.append('    {"%s", "%s", nullptr, %d, %d, %d, %.3ff, 0x%02x, 0, 0, 0, demo::Style::%s},'
+        lines.append('    {"%s", "%s", nullptr, %d, %d, %d, %.3ff, 0x%02x, 0, 0, 0, demo::Style::%s, 0, 0},'
                      % (name, group, number, oscs, voices, LEVELS.get(name, 1.0), mask, style))
     lines.append("#endif")
     lines.append("};\nconst int kCount = sizeof kTable / sizeof kTable[0];\n\n}  // namespace sounds\n")

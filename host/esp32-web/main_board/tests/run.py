@@ -26,7 +26,7 @@ TOP = os.path.dirname(os.path.dirname(PROJECT))
 WORK = os.path.join(PROJECT, ".pio", "main_tests")
 SOURCES = ["band_json.cpp", "conductor.cpp", "knobs.cpp", "looping.cpp"]
 OTHERS = [os.path.join(PROJECT, "main", s) for s in ("band_unit.cpp", "mapping.cpp", "text.cpp")] + \
-         [os.path.join(MINE, "loops", "loop_json.cpp"), os.path.join(TOP, "tests", "main.cpp")]
+         [os.path.join(MINE, "loops", s) for s in ("loop_json.cpp", "song_json.cpp")] + [os.path.join(TOP, "tests", "main.cpp")]
 
 # Firmware that is on boards already, see tests/before.h. Out of git, and with other names, because
 # the code of today is in the same program
@@ -40,7 +40,7 @@ BEFORE = {
              ["band", "Conductor", "Clock", "mapping", "knobs"]),
 }
 
-L, I = "looping.cpp", "inbox.h"
+L, I, G = "looping.cpp", "inbox.h", "loops/song_json.cpp"
 C, N, H, W, U, V, K, T, J, B, S, O, P = "conductor.cpp", "conductor.h", "hands.h", "radio_watch.h", "turns.h", "save_when.h", "knobs.cpp", "clock.h", "band_json.cpp", "band_json.h", "shelf.h", "outgoing.h", "common/band_protocol.cpp"
 # (test that must fail, file in main_board/ or in common/, original text, text with the bug)
 BUGS = [
@@ -377,6 +377,36 @@ BUGS = [
     ("loops_follow_the_clock_of_the_band", T, "        changes_++;\n", ""),
     ("the_page_is_told_at_a_measured_pace", L, " || now - notes_at_ < kNotesUs)) {", ")) {"),
     ("the_page_is_told_at_a_measured_pace", L, "(notes == shown_notes_ || now", "(now"),
+    ("a_loop_note_as_a_drop_ends_is_struck_once", C, "u.loop.give(u.keys, now, before, room", "u.loop.give(u.keys, now, now, room"),
+    ("all_sound_off_ends_the_notes_of_the_loops_for_good", C, "        u->loop.take(whole, now);", ""),
+    ("loops_that_move_are_read_once_they_are_stored", L, " && !leaving(owner_[i].id);", ";"),
+    # A song as a MIDI file
+    ("a_song_goes_out_and_comes_back_as_a_midi_file", G, "    open_ = true;\n    serial_++;", "    serial_++;"),
+    ("a_hostile_midi_file_changes_nothing", G, "{\n    open_ = staged_ = false;\n    return room_.file;", "{\n    return room_.file;"),
+    ("a_hostile_midi_file_changes_nothing", G, " || cJSON_GetArraySize(list) > r.parts()", ""),
+    ("a_hostile_midi_file_changes_nothing", G, "one->valuedouble < band::kTracks)", "one->valuedouble <= band::kTracks)"),
+    ("a_hostile_midi_file_changes_nothing", G, " || (programs && !cJSON_IsBool(programs))", ""),
+    ("a_hostile_midi_file_changes_nothing", G, " || one->valuedouble != one->valueint", ""),
+    ("a_song_goes_out_and_comes_back_as_a_midi_file", G, "    open_ = staged_ = false;  // once", "    staged_ = false;  // once"),
+    ("a_song_waits_for_the_loops_being_read", L, "loading = loading || owner_[i].is == Owner::Is::Loading;", "loading = loading || false;"),
+    ("a_song_goes_out_and_comes_back_as_a_midi_file", G, "        if (s.entries == 0) {", "        if (false) {"),
+    ("a_midi_file_from_elsewhere_plays_on_the_instruments", G, "whole(body, \"play\", 0, s.entries - 1, entry)", "whole(body, \"play\", 0, s.entries, entry)"),
+    ("a_midi_file_from_elsewhere_plays_on_the_instruments", G, "        l.stop_song(now);", "        ;"),
+    ("a_midi_file_from_elsewhere_plays_on_the_instruments", G, "        l.play_song(&room_.song, entry, now);", "        ;"),
+    ("a_song_goes_out_and_comes_back_as_a_midi_file", G, "    if (date > 0) {\n        s.date = date;\n    }", "    s.date = date;"),
+    ("a_song_goes_out_and_comes_back_as_a_midi_file", L, "names[i] = u.called[0] ? u.called : u.name;", "names[i] = u.name;"),
+    ("a_song_goes_out_and_comes_back_as_a_midi_file", L, "            songs_.copy(looper_, track, slot);\n", ""),
+    ("a_song_goes_out_and_comes_back_as_a_midi_file", G, "    band::Song &s = room_.out;\n    s = room_.song;", "    band::Song &s = room_.song;\n    room_.out = s;"),
+    ("a_download_changes_nothing", G, "    band::Song &s = room_.out;\n    s = room_.song;", "    band::Song &s = room_.out;\n    s = room_.song;\n    room_.song.date = date ? date : room_.song.date;"),
+    ("a_download_changes_nothing", G, "room_.check, room_.written,", "room_.reader, room_.written,"),
+    ("a_song_is_loaded_by_its_serial", G, "    if (static_cast<uint32_t>(serial) != serial_) {", "    if (false) {"),
+    ("a_song_is_loaded_by_its_serial", G, "    serial_++;\n", ""),
+    ("a_song_goes_only_to_instruments_that_are_there", G, "        if (to[i] >= 0 && !(ready >> to[i] & 1)) {", "        if (false) {"),
+    ("a_song_goes_only_to_instruments_that_are_there", L, "(owner_[i].is == Owner::Is::Ready ? 1u << i : 0u)", "(1u << i)"),
+    ("the_page_hears_what_the_song_does", L, "    for (const char *c = v.song.title; *c; c++) {", "    for (const char *c = v.song.title; false; c++) {"),
+    ("the_page_hears_what_the_song_does", L, "v.song.playing | v.song.entries << 1 | (v.song.entry & 0xFF) << 9", "v.song.playing | v.song.entries << 1"),
+    ("a_song_waits_for_the_loops_being_read", L, "        if (i >= kPlaces || owner_[i].is != Owner::Is::Ready) {", "        if (i >= kPlaces) {"),
+    ("a_hostile_midi_file_changes_nothing", G, "        if (!cJSON_IsNumber(one) || ", "        if ("),
 ]
 
 
@@ -496,7 +526,7 @@ def main():
     cjson = os.path.join(args.cjson, "cJSON.c")
     tests = sorted(glob.glob(os.path.join(HERE, "*_test.cpp")))
     mine = [os.path.join(MINE, s) for s in SOURCES]
-    common = [os.path.join(TOP, "common", s) for s in ("band_looper.cpp", "band_pattern.cpp", "band_protocol.cpp",
+    common = [os.path.join(TOP, "common", s) for s in ("band_looper.cpp", "band_midi_file.cpp", "band_pattern.cpp", "band_protocol.cpp", "band_song.cpp",
                                                          "qsid_crc.cpp", "qsid_instrument.cpp")]
     objects = {f: build(f, "t_" + os.path.basename(f)) for f in mine + OTHERS + common + [cjson] + tests}
     for name, (commit, files, names) in BEFORE.items():
@@ -531,14 +561,15 @@ def main():
         code, text = run([exe, test])
         if code:
             sys.exit("%s must pass without a bug first:\n%s" % (test, text))
-        home = os.path.join(TOP, "common") if name.startswith("common/") else MINE
-        name = os.path.basename(name)
+        # Also in a folder below, as loops/song_json.cpp
+        path = os.path.normpath(os.path.join(TOP if name.startswith("common/") else MINE, name))
+        home, name = os.path.dirname(path), os.path.basename(path)
         with open(os.path.join(home, name), encoding="utf-8") as f:
             source = f.read()
         # A header next to a source is found first, so all of them go along
         folder = os.path.join(WORK, "bug")
         os.makedirs(folder, exist_ok=True)
-        for f in glob.glob(os.path.join(MINE, "*.h")) + mine:
+        for f in glob.glob(os.path.join(MINE, "*.h")) + glob.glob(os.path.join(home, "*.h")) + mine:
             copy(f, folder)
         with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
             f.write(source.replace(original, bug))

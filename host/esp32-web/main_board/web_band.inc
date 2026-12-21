@@ -1,7 +1,7 @@
 /*
  * web_band.inc
  * Description: the part of main/web.cpp that only the main board has: what its page is told and asks
- * Status: complete for live playing and loops
+ * Status: complete for live playing, loops and a song as a MIDI file
  * Required: included by main/web.cpp, stage.h, loop_task.h
  *
  * Copyright (C) 2026 Robert Mech
@@ -124,6 +124,80 @@ esp_err_t post_loops(httpd_req_t *req)
     uint32_t changed = 0;
     const char *const problem = body ? loops::change(body.get(), changed) : kNonsense;
     return loop_changed(req, problem, changed);
+}
+
+// Refused before the body was read. It is not read at all: the connection closes, so that nobody
+// can hold it with a slow body
+esp_err_t refuse_unread(httpd_req_t *req, const char *status, const char *why)
+{
+    httpd_resp_set_hdr(req, "Connection", "close");
+    const esp_err_t err = refuse(req, status, why);
+    return req->content_len ? ESP_FAIL : err;
+}
+
+// A MIDI file that comes in. The answer says what is in it and where each part would go, see
+// loops/song_json.h. The time it may take is that of every request, see Patience
+esp_err_t post_song(httpd_req_t *req)
+{
+    if (req->content_len == 0 || req->content_len > band::kMostFile) {
+        return refuse_unread(req, "413 Payload Too Large", "This is not a MIDI file, or it is larger than 512 KB");
+    }
+    if (!read_body(req, loops::song_file(), req->content_len)) {
+        return ESP_FAIL;
+    }
+    Json j;
+    const char *const problem = loops::open_song(req->content_len, j);
+    return problem ? bad_request(req, problem) : send_json(req, j.text());
+}
+
+// Which part goes where. The answer says what had to be left out
+esp_err_t post_song_load(httpd_req_t *req)
+{
+    if (req->content_len == 0 || req->content_len > kMaxBody) {
+        return refuse_unread(req, "400 Bad Request", kNonsense);
+    }
+    const Buffer data = big_buffer(req->content_len);
+    if (!data) {
+        return refuse_unread(req, "503 Service Unavailable", "The board is out of memory. Try again");
+    }
+    if (!read_body(req, data.get(), req->content_len)) {
+        return ESP_FAIL;
+    }
+    const Parsed body = parse(data.get(), req->content_len);
+    Json j;
+    const char *const problem = body ? loops::load_song(body.get(), j) : kNonsense;
+    return problem ? bad_request(req, problem) : send_json(req, j.text());
+}
+
+// The song with all loops as a MIDI file. date: seconds since 1970, as the page knows it. It
+// changes nothing on the board, so it needs no header. Sent in pieces with a time limit for the
+// whole of it: each piece may wait for the socket as long as the server lets it, and a client
+// that reads a little now and then would hold the only task of the server for minutes
+constexpr size_t kSongPiece = 4096;
+constexpr int64_t kSongSendUs = 20000000;
+
+esp_err_t get_song(httpd_req_t *req)
+{
+    const size_t size = loops::write_song(query_number(req, "date", 0));
+    if (!size) {
+        return refuse(req, "507 Insufficient Storage", "The loops are more than fits in a MIDI file of 512 KB");
+    }
+    httpd_resp_set_type(req, "audio/midi");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
+    httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"song.mid\"");
+    const char *const data = reinterpret_cast<const char *>(loops::song_written());
+    const int64_t until = esp_timer_get_time() + kSongSendUs;
+    for (size_t at = 0; at < size; at += kSongPiece) {
+        if (esp_timer_get_time() > until) {
+            ESP_LOGW(TAG, "a song was read too slowly");
+            return ESP_FAIL;  // the connection is closed
+        }
+        if (httpd_resp_send_chunk(req, data + at, static_cast<ssize_t>(std::min(kSongPiece, size - at))) != ESP_OK) {
+            return ESP_FAIL;
+        }
+    }
+    return httpd_resp_send_chunk(req, nullptr, 0);
 }
 
 const char *change_band(const cJSON *body) { return stage::change_band(body); }

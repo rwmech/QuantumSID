@@ -30,9 +30,9 @@ What runs on the boards:
 | Board | Firmware |
 |---|---|
 | RP2350-Zero of the SID | 81975e3. Nothing in later commits changes what it does |
-| ESP32-S3 of the SID | 1229761: its own keyboard can play the band, and the web server reads no body at the sender's pace. Whether tunes, sounds and mappings stayed is not checked yet, the bench PC was off the hotspot |
-| ESP32-S3 main board | 7a62247: a simple looper for each instrument, with a click that can be switched on. Boots, keyboard found after 1.7 s, the SID back on its network after 6.0 s, read from its log. Nothing played on it yet |
-| ESP32-S3 of the MIDI bridge, a camera board | a19e445: joins the band and has a page for updates. No gear plugged in yet. Added once from the main board in 0.3 s, then removed again |
+| ESP32-S3 of the SID | 1229761: its own keyboard can play the band, and the web server reads no body at the sender's pace. Tunes, sounds, lengths and mappings stayed. Lowest free heap 117 KB after 12 h in the band, 152 KB free then. 187 gaps in the radio in those 12 h, the longest 1.8 s, with 3 restarts of the main board for flashing among them |
+| ESP32-S3 main board | adfdecb: the looper per instrument with its review fixes, a click that can be switched on, and songs on the Looper page: open, load, play, stop and save a .mid file. 1242 KB of PSRAM left after the looper and songs, read from its log. The owner tried the looper on 2026-12-21: works to a degree, his requests are in the decisions log |
+| ESP32-S3 of the MIDI bridge, a camera board | e710302: joins the band, passes on what the gear plays under every PORT setting, and has a page for updates. Boots on Solo with 196 KB free, read from its console. No gear plugged in yet. Added once from the main board in 0.3 s with a19e445, then removed again |
 
 The SID works and the owner uses it:
 - Test tone, demo tune and tunes sent by the host play. The web page is in use. A MIDI keyboard plays, and a key of it can be mapped with the map icons (owner, 2026-12-20).
@@ -44,7 +44,7 @@ The SID works and the owner uses it:
 
 The band works between two boards: on 2026-12-20 the owner played the SID from a keyboard plugged into the main board, over ESP-NOW. Measured over about 1,000 messages with the boards next to each other: none lost, 1.5 ms on average and 19.6 ms at worst until the radio confirms, 17 ms for the slowest key from USB to the radio. After 12,752 messages: still none lost, 0.9 ms on average, one took 56 ms. What holds those up is not known yet. The time from key to sound is not measured.
 
-The synth (AMY): on main since 2026-12-20, in host/synth-unit. 15 sounds of our own and a piano, for the ESP32-S3 and for a stock ESP32 (WROOM-32, 4 MB, no PSRAM, no keyboard of its own). It joins the band by radio like the MIDI bridge and has a small page for firmware updates. Passes its PC tests, both images build without warnings, never ran on a board. Before the stock ESP32 image goes on a board: two memory fixes from its review (the guard misses the plucked string's buffer, and AMY can stay silent after six failed loads in a row).
+The synth (AMY): on main since 2026-12-20, in host/synth-unit. 15 sounds of our own and a piano, for the ESP32-S3 and for a stock ESP32 (WROOM-32, 4 MB, no PSRAM, no keyboard of its own). It joins the band by radio like the MIDI bridge and has a small page for firmware updates. Passes its PC tests, both images build without warnings, never ran on a board. The two memory fixes of its review are on main since 2026-12-20 (7c44600): the guard counts each sound's voices and AMY's chorus lines, with a margin, and the synth recovers after failed loads. Before the stock ESP32 image goes on a board, the owner names the board and a spare MAX98357A.
 
 On the board since 2026-12-20 with 4789d1a: the SID tells the main board its 253 settings, voices of a tune can be switched off for each song, the keyboard at the main board gets a profile on the SID, each SID has a name of its own on that network, and fixed use of internal memory is 30 KB lower. The owner confirmed that a knob of the keyboard at the main board can be mapped on the SID's page. The rest is not tried out by hand yet.
 
@@ -52,7 +52,7 @@ Adding an instrument works on the boards since 2026-12-20 (27c6a19 on the SID, 9
 
 Being built, not finished:
 - a radio that looks after itself when the connection drops. The side of the SID is on main and on the board since 2026-12-20 (9b1b2e7), not tried out with real drops yet. The side of the main board is on the board since 2026-12-20 (3272175): after a restart of the main board the SID was back on its network after 11 s and the keyboard was recognised after 1.5 s, read from its log. Real drops not tried yet
-- the tracker on the main board, on lane/tracker, with one model for loops and patterns: a loop and a tracker pattern are the same thing seen in two ways. The looper is on main and on the board since 2026-12-20 (7a62247). Reading and writing .mid files is built and reviewed, not safe for uploads yet, being fixed; upload, download and play come next
+- the tracker on the main board, on lane/tracker, with one model for loops and patterns: a loop and a tracker pattern are the same thing seen in two ways. The looper is on main and on the board since 2026-12-20 (7a62247). Reading and writing .mid files is on main and reviewed as safe for files from outside, a fuzzer ran 1.5 million of them; upload, download and play come next
 - the MIDI bridge, in host/midi-unit: an ESP32-S3 that passes the notes of the band on to other MIDI gear over USB, as host. The part that plays the gear is on main and passes its PC tests. On a board since 2026-12-20: it starts and its console answers, no gear has been tried. Joining the band and the way back from the gear are on lane/midi, not done
 - designed, comes after the adding and the tune picker: several MIDI devices in the band, and the mapper for them
 
@@ -157,8 +157,24 @@ The v0.1 board in `hardware/` is a draft of the sound module: generated and chec
 - 2026-12-20: The boards get the time of day from the phone or PC that opens the page, and the main board sets all instruments (owner). No internet, no NTP, no RTC. The beat never depends on it.
 - 2026-12-20: The MIDI bridge runs on an ESP32-S3 camera board of the owner. No ESP32-S3 is left for the synth. Whether it runs on a stock ESP32, which he has, is being checked.
 - 2026-12-20: Loops can be recorded to a click (owner). It can be switched on and off, is off from the start, is played by an instrument chosen on the looper page and is never recorded. On a SID it takes one of the three voices.
-- 2026-12-20: Mapper, answered by the owner: a pad that nobody has mapped plays the chosen instrument like a key. One keyboard can play two instruments, split at a key or layered, and this is part of the first version. Every device has a map of its own, and one source, keys too, can go to several instruments at once, such as a flute and a piano playing the same notes, or one knob for the volume of several. Still open, with the picks of docs/mapper.md standing: several mappings on the board, and whether the band takes a keyboard plugged into an instrument.
+- 2026-12-20: Mapper, answered by the owner: a pad that nobody has mapped plays the chosen instrument like a key. One keyboard can play two instruments, split at a key or layered, and this is part of the first version. Every device has a map of its own, and one source, keys too, can go to several instruments at once, such as a flute and a piano playing the same notes, or one knob for the volume of several. Several mappings on the board and a keyboard plugged into an instrument were answered on 2026-12-21, below.
 - 2026-12-20: The looper page gets look B (owner): the loops of all instruments on the left, the chosen one on the right. After stop and play every loop starts at its own beginning, also one that was started bars later than another.
+- 2026-12-21: After trying the looper on the board, the owner asked for (answers to a pop-up):
+  - Lead-in record beside record: 1 to 4 bars of count-in, picked next to the key and remembered, so the player is in the beat when the take starts. The click always sounds during the lead-in.
+  - A metronome: one switch on the Looper page, on means it clicks whenever the clock runs, recording or not. Played by the instrument picked there, never recorded. It replaces "click only while something records".
+  - Retry: ends the take, throws it away so the loop is as before, and records again at the same bar, with the lead-in again if one was used.
+  - Recorded bars can be dragged and dropped on any bar on the screen. Clicking one shows how to quantize it, make it shorter or longer, and move it earlier or later than the exact beat. Taken to include the bars of other instruments, not asked.
+- 2026-12-21: A recording instrument is wanted (owner): it records a loop from a guitar, a microphone and so on, and plays it back as part of the band, vocals included. Also wanted: a rendered file of everything the band plays. Designed in docs/recorder.md (on main since 2026-12-21), with open questions for the owner. Nothing built.
+- 2026-12-21: The rendered file of the band is a recording of the mixer's output (owner): every instrument's line out into a mixer, recorded. No render from notes for now. What has to be reproducible is the song: a .mid keeps the settings and sounds of each instrument, the SID's included, so that the looper can call them up and play the song again the same way.
+- 2026-12-21: The looper's click and metronome sound in the browser, as a sound file played in time with the band's clock (owner): "You can't use the looper without a display", so no instrument gives up a voice for it. Controls without a page (keys, lights) are a possible later idea, not designed.
+- 2026-12-21: "Record the band" is wanted, later (owner): while it is on, every note, setting change and tune start of every instrument goes into the song.
+- 2026-12-21: A mapping file keeps lines the board cannot run yet and shows them as "not built yet" (owner), as docs/mapper.md says.
+- 2026-12-21: Before choosing the recorder's hardware, the owner wants wiring drawings in the repo and links to the products.
+- 2026-12-21: The main board keeps several setups of mappings, switched on the page (owner).
+- 2026-12-21: A keyboard plugged into an instrument is used by the band by default, as a device of the mapper, and the instrument's page or its card on the main board can switch that off so it only plays its own instrument, its MIDI to the band then dropped (owner: "as long as it has both options"). Picked by the main session: on means PORT 1 (copy), so the instrument still sounds at once without the radio in between; off means 0 (keep).
+- 2026-12-21: Play song starts the band's clock if it is stopped (owner).
+- 2026-12-21: The synth goes on a stock ESP32 WROOM-32 devkit with a spare MAX98357A (owner). It is flashed once it has been identified when plugged in.
+- 2026-12-21: Recorder picks confirmed by the owner: a clip made longer than its audio repeats, one track per recorder with up to 8 clips at once, mono takes at 44.1 kHz and 16 bits.
 
 ## Hardware v0.1 draft board (see hardware/README.md)
 

@@ -22,7 +22,7 @@ PROJECT = os.path.dirname(os.path.dirname(HERE))
 TOP = os.path.dirname(os.path.dirname(PROJECT))
 WORK = os.path.join(PROJECT, ".pio", "loop_tests")
 OTHERS = [os.path.join(PROJECT, "main", "text.cpp")] + [os.path.join(TOP, "common", f) for f in
-          ("band_looper.cpp", "band_pattern.cpp", "band_protocol.cpp", "qsid_crc.cpp")]
+          ("band_looper.cpp", "band_midi_file.cpp", "band_pattern.cpp", "band_protocol.cpp", "band_song.cpp", "qsid_crc.cpp")]
 
 # (test that must fail, original text in loop_json.cpp, text with the bug)
 BUGS = [
@@ -54,6 +54,8 @@ BUGS = [
     ("events_from_the_page", " || size > kMostEditBytes", ""),
     ("events_from_the_page", "p[0] == 0 || p[0] > 3", "p[0] == 0"),
     ("events_from_the_page", "!Looper::valid(track, slot) || size", "size"),
+    ("the_page_hears_about_the_song", ".num(\"entry\", v.song.entry)", ".num(\"entry\", 0)"),
+    ("the_page_hears_about_the_song", ".flag(\"playing\", v.song.playing)", ".flag(\"playing\", false)"),
 ]
 
 
@@ -82,7 +84,7 @@ def build(cxx, sources, exe, warn=True):
 
 def build_host(cxx="g++"):
     exe = os.path.join(WORK, "loop_host.exe")
-    problem = build(cxx, [os.path.join(HERE, "loop_host.cpp"), os.path.join(HERE, "loop_json.cpp")], exe)
+    problem = build(cxx, [os.path.join(HERE, f) for f in ("loop_host.cpp", "loop_json.cpp", "song_json.cpp")], exe)
     if problem:
         sys.exit(problem)
     return exe
