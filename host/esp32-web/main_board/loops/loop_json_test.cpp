@@ -307,6 +307,8 @@ TEST(a_change_is_for_the_loop_that_was_shown)
     CHECK(!r.ask(R"({"do":"record","track":0,"on":true})"));
     CHECK(!r.ask(R"({"do":"undo"})"));
     CHECK_EQ(p.count(), 1);
+    CHECK(r.l.recording(0));
+    CHECK(!r.ask(R"({"do":"transpose","track":0,"by":2})", 0));  // undo is of the whole song, so it does not show this
 }
 
 TEST(a_key_that_is_held_down_is_one_step_back)
@@ -363,5 +365,5 @@ TEST(the_page_hears_about_the_song)
     j.obj();
     loop_json::state(j, "loops", v);
     j.end_obj();
-    CHECK(j.text().find(R"("song":{"title":"Jam \"live\"","entries":3,"bars":24,"playing":true,"entry":1,"began":7680}}})") != std::string::npos);
+    CHECK(j.text().find(R"("song":{"title":"Jam \"live\"","entries":3,"bars":24,"playing":true,"entry":1,"began":7680,"name":"","unsaved":false,"copy":null}}})") != std::string::npos);
 }

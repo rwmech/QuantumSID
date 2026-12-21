@@ -2,7 +2,7 @@
 # mock_loops.py
 # Description: the page of the main board on this PC with the looper in it. The band is the made-up
 #              one of mock_main.py, the looper and its clock are the real ones, compiled for the PC
-# Status: complete for loops and a song as a MIDI file, as the board answers. The firmware has them too, in main_board/looping.cpp. That part, which
+# Status: complete for loops, songs kept on the board and a song as a MIDI file, as the board answers. The firmware has them too, in main_board/looping.cpp. That part, which
 #         gives the keyboard to the instrument that records, is not in here
 # Required: Python 3.7 or later, mock_main.py, main_board/loops/run.py with a g++ and cJSON
 #
@@ -15,6 +15,9 @@
 # From the address bar or a script, besides what mock_main.py has:
 #   /__key?2,60,100,30           a key of the instrument at place 2, pressed 30 ms ago. Velocity 0 lets go
 #   /__played                    what the looper has sent to the instruments since: time, place, 3 bytes
+#   /__restart                   as if the board had restarted: a recovery copy of what is not saved
+#                                stays, and the song is new
+#   /__room?bytes                how much the partition of the songs holds, 12451840 as on the board
 #
 # mock_main.py is not changed. What this file would put into the page while it serves is in
 # PATCHES, empty since the page has the looper itself.
@@ -105,6 +108,7 @@ class LoopBand(Band):  # noqa: F821, it comes from mock_main.py
         out = Band.state_json(self)  # noqa: F821
         out["clock"] = dict(running=s["running"], tempo=s["tempo"], beats=s["beats"], beat=whole, ms=round((beat - whole) * 6e6 / s["tempo"]))
         out["loops"] = s["loops"]
+        shelf.look(s["loops"])
         return out
 
     def set_tempo(self, tempo):
@@ -139,9 +143,188 @@ class LoopBand(Band):  # noqa: F821, it comes from mock_main.py
                 if now != told:  # what a round of the loop changes by itself, and notes that came in
                     told = now
                     self.tell()
+                shelf.keep_copy()
 
 
 MOST_FILE = 512 * 1024  # as band::kMostFile
+LIST_BYTES = 5 + 64 * (10 + 48) + 4  # as song_list::kListBytes
+
+
+def bad_name(name):
+    """As song_list::List::bad_name()."""
+    if not isinstance(name, str) or not name:
+        return "A song needs a name"
+    if len(name.encode()) >= 48:
+        return "That name is too long"
+    if any(ord(c) < 32 or ord(c) == 127 for c in name) or name != name.strip(" "):
+        return "A name can not have control characters, or a space at either end"
+    if name[0] == "." or name[-1] == ".":
+        return "A name can not begin or end with a dot"
+    return None
+
+
+class Shelf:
+    """The songs kept on the board, as main_board/loops/song_list.h and Looping::shelf() keep them,
+    in memory. Called with the lock of the band."""
+
+    def __init__(self):
+        self.songs = {}  # name in small letters: [name, data, date]
+        self.room = 12451840
+        self.name, self.dirty, self.saved = "", False, 0
+        self.copy = None  # [name, data], and whether it was made since the start
+        self.own = False
+        self.copied, self.copy_at, self.look_at = -1, 0, 0
+
+    def changes(self):
+        return json.loads(engine.ask("S"))["loops"]["past"]["changes"]
+
+    def unsaved(self):
+        return self.dirty or self.changes() != self.saved
+
+    def look(self, loops):
+        song = loops["song"]
+        song["name"], song["unsaved"] = self.name, self.dirty or loops["past"]["changes"] != self.saved
+        song["copy"] = self.copy[0] if self.copy and not self.own else None
+
+    def free(self):
+        return self.room - LIST_BYTES - sum(len(s[1]) for s in self.songs.values()) - (len(self.copy[1]) if self.copy else 0)
+
+    def listing(self):
+        songs = sorted(self.songs.values(), key=lambda s: s[0].lower())
+        return dict(songs=[dict(name=n, size=len(d), date=t) for n, d, t in songs], free=self.free())
+
+    def title(self, to):
+        """As the board sets it: without a step of undo, so what was saved stays saved."""
+        was = self.unsaved()
+        engine.request("C", json.dumps({"do": "song", "title": to}))
+        if not was:
+            self.saved = self.changes()
+
+    def written(self, date=0):
+        return bytes.fromhex(engine.ask("W", date, json.dumps(instruments()[1])))
+
+    def take_in(self, data):
+        answer = engine.ask("O", data.hex(), json.dumps(instruments()[0]))
+        if answer.startswith("!"):
+            return answer[1:]
+        ready = sum(1 << track for track, _, _ in instruments()[0])
+        sent, wrong, _ = engine.ask("L", ready, json.dumps(dict(serial=json.loads(answer)["serial"], to=[]))).split("\t")
+        engine.take(sent)
+        return wrong or None
+
+    def settle(self, name, unsaved):
+        self.title(name)
+        self.name, self.saved, self.dirty = name, self.changes(), unsaved
+        self.copied = self.saved
+
+    def act(self, body):
+        """What is wrong, or the answer."""
+        what, name = body.get("do"), body.get("name")
+        date = body.get("date") if isinstance(body.get("date"), int) else 0
+        if what in ("save", "saveAs"):
+            new = what == "saveAs" or not self.name
+            to = name if new else self.name
+            problem = bad_name(to)
+            if problem:
+                return problem
+            if new and to.lower() in self.songs:
+                return "There is a song of that name already"
+            if new and len(self.songs) >= 64:
+                return "The board keeps 64 songs. Delete one first"
+            if not self.written():
+                return "A song without notes, or one larger than a MIDI file of 512 KB, can not be written"
+            was = engine.ask("S")
+            self.title(to)
+            data = self.written(date)
+            old = self.songs.get(to.lower())
+            if self.free() + (len(old[1]) if old else 0) < 3 * len(data):
+                engine.request("C", json.dumps({"do": "song", "title": json.loads(was)["loops"]["song"]["title"]}))
+                return "The board is full. Delete a song first"
+            self.songs[to.lower()] = [to, data, date or (old[2] if old else 0)]
+            self.name, self.saved, self.dirty = to, self.changes(), False
+            self.copy = None
+            return dict(name=to)
+        if what in ("open", "recover"):
+            if what == "open":
+                song = self.songs.get(name.lower()) if isinstance(name, str) else None
+                if not song:
+                    return "There is no song of that name"
+                as_, data = song[0], song[1]
+            elif not self.copy:
+                return "There is no copy to open"
+            else:
+                as_, data = self.copy
+            problem = self.take_in(data)
+            if problem:
+                return problem
+            if what == "open":
+                self.copy = None
+            self.own = True
+            self.settle(as_, what == "recover")
+            return dict(name=as_)
+        if what == "new":
+            engine.tell("N")
+            self.copy = None
+            self.settle("", False)
+            return {}
+        if what == "rename":
+            to = body.get("to")
+            song = self.songs.get(name.lower()) if isinstance(name, str) else None
+            if not song:
+                return "There is no song of that name"
+            problem = bad_name(to)
+            if problem:
+                return problem
+            if to.lower() in self.songs and to.lower() != name.lower():
+                return "There is a song of that name already"
+            open_ = self.name and self.name.lower() == name.lower()
+            del self.songs[name.lower()]
+            self.songs[to.lower()] = [to, song[1], song[2]]
+            if open_:
+                self.name = to
+                self.title(to)
+            return {}
+        if what == "duplicate":
+            song = self.songs.get(name.lower()) if isinstance(name, str) else None
+            if not song:
+                return "There is no song of that name"
+            for n in range(2, 100):
+                made = "%s %d" % (song[0], n)
+                if made.lower() not in self.songs:
+                    break
+            self.songs[made.lower()] = [made, song[1], song[2]]
+            return dict(name=made)
+        if what == "delete":
+            if not isinstance(name, str) or name.lower() not in self.songs:
+                return "There is no song of that name"
+            del self.songs[name.lower()]
+            if self.name and self.name.lower() == name.lower():
+                self.title("")
+                self.name, self.dirty = "", True
+            return {}
+        if what == "forget":
+            self.copy = None
+            self.copied = self.changes()
+            return {}
+        return "That request makes no sense"
+
+    def keep_copy(self):
+        if time.monotonic() < max(self.copy_at, self.look_at):
+            return
+        self.look_at = time.monotonic() + 0.5
+        if not self.unsaved() or self.changes() == self.copied or (self.copy and not self.own):
+            return
+        self.copy_at = time.monotonic() + 30
+        data = self.written()
+        if data:
+            self.copy, self.own, self.copied = [self.name, data], True, self.changes()
+
+    def restart(self):
+        if self.unsaved():
+            self.copy = [self.name, self.written()]
+        self.own = False
+        engine.tell("N")
+        self.name, self.dirty, self.saved, self.copied = "", False, self.changes(), self.changes()
 
 
 def instruments():
@@ -160,8 +343,16 @@ class LoopHandler(Handler):  # noqa: F821
             with band.lock:
                 data = bytes.fromhex(engine.ask("W", date, json.dumps(instruments()[1])))
             if not data:
-                return self.reply(507, dict(error="The loops are more than fits in a MIDI file of 512 KB"))
+                return self.reply(507, dict(error="A song without notes, or one larger than a MIDI file of 512 KB, can not be written"))
             return self.reply(200, data, "audio/midi")
+        if url.path == "/api/songs":
+            with band.lock:
+                return self.reply(200, shelf.listing())
+        if url.path == "/api/songs/file":
+            name = (parse_qs(url.query).get("name") or [""])[0]
+            with band.lock:
+                song = shelf.songs.get(name.lower())
+            return self.reply(200, song[1], "audio/midi") if song else self.reply(404, dict(error="There is no song of that name"))
         if url.path == "/api/loop":
             q = parse_qs(url.query)
             with band.lock:
@@ -186,6 +377,19 @@ class LoopHandler(Handler):  # noqa: F821
     def do_POST(self):
         if self.path in ("/api/song", "/api/song/load"):
             return self.song()
+        if self.path == "/api/songs":
+            data = self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 1 << 16))
+            if self.headers.get("X-QuantumSID") is None:
+                return self.reply(403, dict(error="This request did not come from the page"))
+            try:
+                body = json.loads(data.decode())
+                assert isinstance(body, dict)
+            except (ValueError, AssertionError):
+                return self.reply(400, dict(error="That request makes no sense"))
+            with band.lock:
+                answer = shelf.act(body)
+                band.tell()
+            return self.reply(400, dict(error=answer)) if isinstance(answer, str) else self.reply(200, answer)
         if not self.path.startswith("/api/loop"):
             return Handler.do_POST(self)  # noqa: F821
         data = self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 1 << 16))
@@ -219,6 +423,8 @@ class LoopHandler(Handler):  # noqa: F821
             ready = sum(1 << track for track, _, _ in instruments()[0])
             sent, wrong, left = engine.ask("L", ready, body).split("\t")
             engine.take(sent)
+            if not wrong:
+                shelf.name, shelf.dirty = "", True  # from elsewhere: a new song that is not saved
             band.tell()
         return self.reply(400, dict(error=wrong)) if wrong else self.reply(200, json.loads(left))
 
@@ -230,6 +436,14 @@ class LoopHandler(Handler):  # noqa: F821
         if what == "played":
             sent, engine.sent = engine.sent, []
             return sent
+        if what == "restart":
+            with band.lock:
+                shelf.restart()
+                band.tell()
+            return {}
+        if what == "room":
+            shelf.room = int(query)
+            return {}
         return Handler.work(self, what, query)  # noqa: F821
 
 
@@ -276,6 +490,7 @@ def demo():
 
 
 engine = Engine()
+shelf = Shelf()
 band = LoopBand()
 band.state_json()
 if band.units:
@@ -287,6 +502,7 @@ if band.units:
         band.unit(4)["name"] = "Synth"
         band.unit(1)["tune"].update(phase="none", name="", ms=0)
         demo()
+shelf.saved = shelf.copied = shelf.changes()  # what the board had when it started counts as saved
 for work in (band.run, band.listen):
     threading.Thread(target=work, daemon=True).start()
 print("http://localhost:%d/#loops" % mine.port, flush=True)

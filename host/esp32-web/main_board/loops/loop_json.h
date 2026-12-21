@@ -51,6 +51,12 @@ struct View {
         int entry = -1;      // that plays now, -1 for none
         int64_t began = 0;   // the tick of the band at which that entry began
         char title[band::Song::kTitle] = {};
+        // Of the songs kept on the board: the name of the one that is open, "" for a new one, and
+        // that of a recovery copy from before the restart, with copy false if there is none. The
+        // copies made since are not shown, since they are of what is open
+        char name[band::Song::kTitle] = {};
+        bool unsaved = false, copy = false;
+        char copy_of[band::Song::kTitle] = {};
     } song;
 };
 

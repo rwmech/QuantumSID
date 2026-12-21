@@ -21,6 +21,8 @@
 
 #include <stddef.h>
 #include <stdint.h>
+
+#include <atomic>
 #include <string.h>
 
 #include "band_looper.h"
@@ -29,6 +31,7 @@
 #include "inbox.h"
 #include "loops/loop_json.h"
 #include "loops/song_json.h"
+#include "loops/song_list.h"
 
 class Looping : private band::Looper::Host, private band::Looper::Keeper {
 public:
@@ -68,6 +71,7 @@ public:
         band::Pattern pattern;
         uint8_t file[kMostFile];
         song_json::Room song;
+        song_list::List songs;  // kept on the board
         Conductor::View band;  // who is where, for a song
     };
 
@@ -100,6 +104,29 @@ public:
     const char *load_song(const cJSON *body, int64_t now, Json &left);
     size_t write_song(int64_t date, int64_t now);  // into song_written(). 0 if it does not fit
     const uint8_t *song_written() const { return songs_.written(); }
+
+    // Songs kept on this board, see loops/song_list.h. From the task of the web server, holding the
+    // file (below) for the whole call. {"do": "save"} into the open song, or as "saveAs" with
+    // "name" when it has none; "saveAs", "open", "duplicate" and "delete" with "name"; "rename"
+    // with "name" and "to"; "read" with "name" puts it at song_file(); "new"; "recover" opens the recovery copy, "forget" drops it. "date":
+    // seconds since 1970, as the page knows it. Null, or what is wrong in words. out: "name" of
+    // the song that was made or opened
+    void use_shelf(song_list::Store &store) { room_.songs.use(store); }
+    const char *shelf(const cJSON *body, int64_t now, Json &out);
+    void shelf_list(Json &j) { room_.songs.list(j); }
+    size_t read_size() const { return read_size_; }  // of the file that "read" put at song_file()
+    // The song as it is written, and the list, belong to the web server or to the recovery copy,
+    // to one at a time. The web server waits for it, the copy does not
+    bool take_file()
+    {
+        int free = 0;
+        return file_user_.compare_exchange_strong(free, 1);
+    }
+    void give_file() { file_user_ = 0; }
+    // Housekeeping, holding nothing: reads the list once the files are there, and keeps a recovery
+    // copy every 30 s while the song has changes that are not saved
+    void keep_copy(int64_t now);
+    static constexpr int64_t kCopyUs = 30000000;
     size_t pattern(int track, int slot, uint8_t *out, size_t room);
     // The page has something new to show. To be asked many times a second. Notes that were added
     // can wait a moment, because the page gets the whole loop then, over the radio that has the keys
@@ -230,4 +257,16 @@ private:
     Options stored_options_ = {};
     bool knows_options_ = false;
     int64_t options_again_ = 0;
+    // The song kept on the board that is open: its name, "" for a new one. It is not saved while
+    // the past has changed since saved_, or it was taken from elsewhere (dirty_). With the file
+    char name_[song_list::kName] = {};
+    bool dirty_ = false;
+    uint32_t saved_ = 0, copied_ = 0;
+    int64_t copy_at_ = 0, list_at_ = 0;
+    // The recovery copy on the board is one made since the start. One from before waits for an
+    // answer, Open or Throw away, and is not written over until then
+    bool own_copy_ = false;
+    std::atomic<int> file_user_{0};
+    size_t read_size_ = 0;
+    const char *take_in(size_t size, int64_t now);  // a file at song_file() onto the instruments
 };

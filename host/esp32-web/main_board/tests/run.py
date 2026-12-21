@@ -26,7 +26,7 @@ TOP = os.path.dirname(os.path.dirname(PROJECT))
 WORK = os.path.join(PROJECT, ".pio", "main_tests")
 SOURCES = ["band_json.cpp", "conductor.cpp", "knobs.cpp", "looping.cpp"]
 OTHERS = [os.path.join(PROJECT, "main", s) for s in ("band_unit.cpp", "mapping.cpp", "text.cpp")] + \
-         [os.path.join(MINE, "loops", s) for s in ("loop_json.cpp", "song_json.cpp")] + [os.path.join(TOP, "tests", "main.cpp")]
+         [os.path.join(MINE, "loops", s) for s in ("loop_json.cpp", "song_json.cpp", "song_list.cpp")] + [os.path.join(TOP, "tests", "main.cpp")]
 
 # Firmware that is on boards already, see tests/before.h. Out of git, and with other names, because
 # the code of today is in the same program
@@ -423,6 +423,15 @@ BUGS = [
      "if (o.is == Owner::Is::Leaving) {\n                return true;"),
     ("pads_work_the_loops", L, "            looper_.undo(static_cast<uint64_t>(now_), *this);  // of the whole song, as on the page\n", ""),
     ("a_hostile_midi_file_changes_nothing", G, "        if (!cJSON_IsNumber(one) || ", "        if ("),
+    ("songs_are_saved_opened_and_new", L, "        saved_ = copied_ = changes;  // what changed", "        copied_ = changes;  // what changed"),
+    ("songs_are_saved_opened_and_new", L, "            songs_.title()[0] = 0;\n            dirty_ = true;\n", "            songs_.title()[0] = 0;\n"),
+    ("a_recovery_copy_of_a_song_that_was_not_saved", L, "|| changes == copied_) {", ") {"),
+    ("a_recovery_copy_of_a_song_that_was_not_saved", L, "    if (!take_file()) {\n        return;  // the web server has it, next time", "    if (false) {\n        return;  // the web server has it, next time"),
+    ("a_recovery_copy_of_a_song_that_was_not_saved", L, "        list.drop_copy();\n        settle(\"\", false);", "        settle(\"\", false);"),
+    ("a_recovery_copy_of_a_song_that_was_not_saved", L, "        own_copy_ = true;  // a recovered copy", "        // a recovered copy"),
+    ("a_recovery_copy_of_a_song_that_was_not_saved", L, "    if (list.copy_of() && !own_copy_) {", "    if (false) {"),
+    ("a_recovery_copy_of_a_song_that_was_not_saved", L, "own_copy_ ? nullptr : room_.songs.copy_of()", "room_.songs.copy_of()"),
+    ("a_recovery_copy_of_a_song_that_was_not_saved", L, "        copied_ = changes;\n        own_copy_ = true;\n", "        copied_ = changes;\n"),
 ]
 
 

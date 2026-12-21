@@ -82,6 +82,34 @@ struct Disk : Looping::Files {
     }
 };
 
+// The songs kept on the board, in memory. With the gates checked, as the disk does it
+struct Shelf : song_list::Store {
+    explicit Shelf(Gates &g) : gates(&g) {}
+    Gates *gates;
+    std::map<std::string, Bytes> file;
+    int saves = 0;
+    Is read(const char *path, uint8_t *to, size_t room, size_t &size) override
+    {
+        CHECK(!gates->band && !gates->loops);
+        const auto f = file.find(path);
+        if (f == file.end()) {
+            return Is::None;
+        }
+        size = std::min(room, f->second.size());
+        std::copy(f->second.begin(), f->second.begin() + static_cast<long>(size), to);
+        return Is::There;
+    }
+    bool save(const char *path, const void *data, size_t size) override
+    {
+        CHECK(!gates->band && !gates->loops);
+        saves++;
+        file[path] = Bytes(static_cast<const uint8_t *>(data), static_cast<const uint8_t *>(data) + size);
+        return true;
+    }
+    bool drop(const char *path) override { return file.erase(path) == 1; }
+    size_t free_bytes() override { return 8 << 20; }
+};
+
 std::string hex(const uint8_t id[6])
 {
     char text[13];
@@ -92,6 +120,7 @@ std::string hex(const uint8_t id[6])
 struct Stage : Both {
     Gates gates;
     Disk disk{gates};
+    Shelf shelf{gates};
     std::unique_ptr<Looping::Room> room;
     std::unique_ptr<Inbox> inbox;
     std::unique_ptr<Looping> loops;
@@ -110,6 +139,7 @@ struct Stage : Both {
         inbox.reset(new Inbox());
         main->listen(inbox.get());
         loops.reset(new Looping(*room, *main, *inbox, gates.of_loops, gates.of_band));
+        loops->use_shelf(shelf);
         due = 0;
     }
     // As the task of the loops and the one that has time do it
@@ -122,6 +152,7 @@ struct Stage : Both {
         if (now >= keep_at) {
             keep_at = now + 100000;
             loops->keep(disk, now);
+            loops->keep_copy(now);
         }
     }
     void key(uint8_t status, uint8_t d1, uint8_t d2)
@@ -1848,4 +1879,177 @@ TEST(undo_waits_while_loops_are_read)
     CHECK(!s.ask("undo"));
     s.pass(10);
     CHECK(s.main->clock().tempo() != 18000);
+}
+
+
+// Songs kept on the board, as the page asks for them: the web server holds the file meanwhile
+const char *shelf(Stage &s, const std::string &body, std::string *name = nullptr)
+{
+    cJSON *const b = cJSON_Parse(body.c_str());
+    CHECK(b != nullptr);
+    while (!s.loops->take_file()) {
+        s.pass(1);  // a recovery copy is being written
+    }
+    Json j;
+    j.obj();
+    const char *const problem = s.loops->shelf(b, s.now, j);
+    j.end_obj();
+    s.loops->give_file();
+    cJSON_Delete(b);
+    if (name && !problem) {
+        cJSON *const out = cJSON_Parse(j.text().c_str());
+        const cJSON *const n = cJSON_GetObjectItemCaseSensitive(out, "name");
+        *name = cJSON_IsString(n) ? n->valuestring : "";
+        cJSON_Delete(out);
+    }
+    s.woken = true;
+    return problem;
+}
+
+const loop_json::View::Song &song_now(Stage &s)
+{
+    s.loops->look(s.seen, s.now);
+    return s.seen.song;
+}
+
+TEST(songs_are_saved_opened_and_new)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    s.pass(100);  // the list is read
+    const band::Edit e = {false, true, {}, band::make_note(0, 480, 60, 90)};
+    CHECK(!s.edit(s.unit, 0, e, s.shown().changed));
+    CHECK(song_now(s).unsaved && !song_now(s).name[0]);
+    SAYS(shelf(s, R"({"do":"save"})"), "needs a name");
+    std::string name;
+    CHECK(!shelf(s, R"({"do":"save","name":"Jam","date":1700000000})", &name));
+    CHECK(name == "Jam");
+    CHECK(!song_now(s).unsaved && strcmp(song_now(s).name, "Jam") == 0 && strcmp(song_now(s).title, "Jam") == 0);
+    SAYS(shelf(s, R"({"do":"saveAs","name":"jam"})"), "already");
+    const band::Edit more = {false, true, {}, band::make_note(960, 480, 64, 90)};
+    CHECK(!s.edit(s.unit, 0, more, s.shown().changed));
+    CHECK(song_now(s).unsaved);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam two"})"));
+    CHECK_EQ(s.notes(0).size(), 2u);
+    CHECK(!shelf(s, R"({"do":"open","name":"JAM"})", &name));
+    CHECK(name == "Jam");
+    CHECK_EQ(s.notes(0).size(), 1u);  // as it was saved
+    CHECK(!song_now(s).unsaved && strcmp(song_now(s).name, "Jam") == 0);
+    CHECK(!shelf(s, R"({"do":"save"})"));  // into its own place
+    CHECK(!shelf(s, R"({"do":"new"})"));
+    CHECK(s.notes(0).empty() && !song_now(s).unsaved && !song_now(s).name[0] && !song_now(s).title[0]);
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam two"})"));
+    CHECK_EQ(s.notes(0).size(), 2u);
+    SAYS(shelf(s, R"({"do":"open","name":"Nothing"})"), "no song");
+    std::string offer, left;  // a file from elsewhere is a new song that is not saved
+    CHECK(!open_song(s, foreign_song(4), offer));
+    CHECK(!load_song(s, "{\"to\":[0,1]}", left));
+    CHECK(song_now(s).unsaved && !song_now(s).name[0]);
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam two"})"));
+    SAYS(shelf(s, R"({"do":"dance"})"), "no sense");
+    // Rename and delete the open one
+    CHECK(!shelf(s, R"({"do":"rename","name":"jam TWO","to":"Blues"})"));
+    CHECK(strcmp(song_now(s).name, "Blues") == 0 && strcmp(song_now(s).title, "Blues") == 0 && !song_now(s).unsaved);
+    CHECK(!shelf(s, R"({"do":"duplicate","name":"Blues"})", &name));
+    CHECK(name == "Blues 2");
+    CHECK(!shelf(s, R"({"do":"delete","name":"blues"})"));
+    CHECK(song_now(s).unsaved && !song_now(s).name[0]);
+    CHECK_EQ(s.notes(0).size(), 2u);  // what plays stays
+    Json j;
+    j.obj();
+    s.loops->shelf_list(j);
+    j.end_obj();
+    CHECK(j.text().find(R"("songs":[{"name":"Blues 2",)") != std::string::npos && j.text().find("\"Jam\"") != std::string::npos);
+}
+
+TEST(a_recovery_copy_of_a_song_that_was_not_saved)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    s.pass(100);
+    SAYS(shelf(s, R"({"do":"saveAs","name":"Jam"})"), "without notes");
+    const band::Edit one = {false, true, {}, band::make_note(2880, 480, 50, 90)};
+    CHECK(!s.edit(s.unit, 0, one, s.shown().changed));
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+    s.pass(40000);
+    CHECK(!s.shelf.file.count(song_list::List::kCopy));  // saved, nothing to copy
+    const band::Edit e = {false, true, {}, band::make_note(0, 480, 60, 90)};
+    CHECK(!s.edit(s.unit, 0, e, s.shown().changed));
+    s.pass(1000);
+    CHECK(s.shelf.file.count(song_list::List::kCopy));
+    CHECK(!song_now(s).copy);  // only one from before a restart is offered
+    const int saves = s.shelf.saves;
+    const band::Edit more = {false, true, {}, band::make_note(960, 480, 64, 90)};
+    CHECK(!s.edit(s.unit, 0, more, s.shown().changed));
+    s.pass(1000);
+    CHECK_EQ(s.shelf.saves, saves);  // not before 30 s
+    s.pass(30000);
+    CHECK(s.shelf.saves > saves);
+    const int copied = s.shelf.saves;
+    s.pass(40000);
+    CHECK_EQ(s.shelf.saves, copied);  // nothing changed since
+    // The web server has the file: the copy waits
+    CHECK(s.loops->take_file());
+    const band::Edit third = {false, true, {}, band::make_note(1920, 480, 67, 90)};
+    CHECK(!s.edit(s.unit, 0, third, s.shown().changed));
+    const int before = s.shelf.saves;
+    s.pass(31000);
+    CHECK_EQ(s.shelf.saves, before);
+    s.loops->give_file();
+    s.pass(1000);
+    CHECK(s.shelf.saves > before);
+    // After a restart it is offered, and opens as a song that is not saved
+    CHECK(!shelf(s, R"({"do":"new"})"));
+    CHECK(!s.shelf.file.count(song_list::List::kCopy));  // new drops it
+    CHECK(!s.edit(s.unit, 0, e, s.shown().changed));
+    s.pass(31000);
+    CHECK(s.shelf.file.count(song_list::List::kCopy));
+    s.begin();
+    s.pass(6000);
+    CHECK(song_now(s).copy && !song_now(s).copy_of[0]);
+    const Bytes old = s.shelf.file[song_list::List::kCopy];
+    CHECK(!s.edit(s.unit, 0, more, s.shown().changed));  // it is not written over until it is answered
+    s.pass(31000);
+    CHECK(s.shelf.file[song_list::List::kCopy] == old && song_now(s).copy);
+    CHECK(!shelf(s, R"({"do":"new"})"));
+    CHECK(!s.edit(s.unit, 0, one, s.shown().changed));
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Other"})"));  // drops the copy too
+    CHECK(!song_now(s).copy);
+    CHECK(!s.edit(s.unit, 0, more, s.shown().changed));
+    s.pass(31000);
+    CHECK(s.shelf.file.count(song_list::List::kCopy) && !song_now(s).copy);
+    CHECK(!shelf(s, R"({"do":"forget"})"));
+    CHECK(!s.shelf.file.count(song_list::List::kCopy));
+    s.pass(31000);
+    CHECK(!s.shelf.file.count(song_list::List::kCopy));  // nothing changed since
+    CHECK(!s.edit(s.unit, 0, third, s.shown().changed));
+    s.pass(31000);
+    CHECK(!shelf(s, R"({"do":"new"})") && s.notes(0).empty());
+    SAYS(shelf(s, R"({"do":"recover"})"), "no copy");
+    CHECK(!s.edit(s.unit, 0, third, s.shown().changed));
+    s.pass(31000);
+    CHECK(!shelf(s, R"({"do":"new"})"));
+    CHECK(!s.edit(s.unit, 0, e, s.shown().changed));
+    s.pass(31000);
+    CHECK(!shelf(s, R"({"do":"recover"})"));
+    CHECK_EQ(s.notes(0).size(), 1u);
+    CHECK(song_now(s).unsaved && !song_now(s).name[0] && !song_now(s).copy);
+    CHECK(s.shelf.file.count(song_list::List::kCopy));  // until it is saved
+    // After a restart: opened, it is no longer offered, and copies are made of it again
+    CHECK(!s.edit(s.unit, 0, more, s.shown().changed));
+    s.pass(31000);
+    s.begin();
+    s.pass(6000);
+    CHECK(song_now(s).copy);
+    CHECK(!shelf(s, R"({"do":"recover"})"));
+    CHECK_EQ(s.notes(0).size(), 2u);
+    CHECK(!song_now(s).copy && song_now(s).unsaved);
+    const int last = s.shelf.saves;
+    CHECK(!s.edit(s.unit, 0, third, s.shown().changed));
+    s.pass(31000);
+    CHECK(s.shelf.saves > last);
 }

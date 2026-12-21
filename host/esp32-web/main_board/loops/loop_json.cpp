@@ -121,7 +121,14 @@ void state(Json &j, const char *key, const View &v)
     step("redo", v.past.has_redo, v.past.redo);
     j.end_obj();
     j.obj("song").str("title", v.song.title).num("entries", v.song.entries).num("bars", v.song.bars);
-    j.flag("playing", v.song.playing).num("entry", v.song.entry).num("began", v.song.began).end_obj();
+    j.flag("playing", v.song.playing).num("entry", v.song.entry).num("began", v.song.began);
+    j.str("name", v.song.name).flag("unsaved", v.song.unsaved);
+    if (v.song.copy) {
+        j.str("copy", v.song.copy_of);
+    } else {
+        j.null("copy");
+    }
+    j.end_obj();
     j.end_obj();
 }
 

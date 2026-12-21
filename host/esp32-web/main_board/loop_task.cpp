@@ -82,6 +82,40 @@ struct Disk : Looping::Files {
     }
 } g_disk;
 
+// The songs kept on the board, in the same partition, see loops/song_list.h
+struct Shelf : song_list::Store {
+    Is read(const char *path, uint8_t *to, size_t room, size_t &size) override
+    {
+        if (!storage::ok()) {
+            return Is::Broken;
+        }
+        FILE *const f = fopen(path, "rb");
+        if (!f) {
+            return errno == ENOENT ? Is::None : Is::Broken;
+        }
+        size = fread(to, 1, room, f);
+        const bool good = !ferror(f);
+        fclose(f);
+        return good ? Is::There : Is::Broken;
+    }
+    bool save(const char *path, const void *data, size_t size) override
+    {
+        storage::count_if_tight(size);
+        const bool ok = storage::make_folder("/fs/s") && storage::save(path, data, size);
+        if (!ok) {
+            ESP_LOGE(TAG, "could not store %s", path);
+        }
+        return ok;
+    }
+    bool drop(const char *path) override { return storage::drop(path); }
+    size_t free_bytes() override
+    {
+        size_t total = 0, used = 0;
+        storage::usage(&total, &used);
+        return used < total ? total - used : 0;
+    }
+} g_shelf;
+
 int64_t now_us() { return esp_timer_get_time(); }
 
 void run(void *)
@@ -113,6 +147,7 @@ void start(Conductor &band, Looping::Gate &gate)
     ESP_ERROR_CHECK(own && box ? ESP_OK : ESP_ERR_NO_MEM);
     g_inbox = new (box) Inbox();
     g_loops = new (own) Looping(room, band, *g_inbox, g_gate, gate);
+    g_loops->use_shelf(g_shelf);
     band.listen(g_inbox);
     esp_timer_create_args_t args = {};
     args.callback = [](void *) { wake(); };
@@ -133,7 +168,11 @@ void wake()
     }
 }
 
-void tick() { g_loops->keep(g_disk, now_us()); }
+void tick()
+{
+    g_loops->keep(g_disk, now_us());
+    g_loops->keep_copy(now_us());
+}
 void save_at_once() { g_loops->keep(g_disk, now_us(), true); }
 
 bool playing()
@@ -182,6 +221,17 @@ const char *load_song(const cJSON *body, Json &left)
 }
 
 size_t write_song(int64_t date) { return g_loops->write_song(date, now_us()); }
+
+void hold_file()
+{
+    while (!g_loops->take_file()) {
+        vTaskDelay(1);  // a recovery copy is being written, which takes a moment
+    }
+}
+void let_file() { g_loops->give_file(); }
+const char *shelf(const cJSON *body, Json &out) { return g_loops->shelf(body, now_us(), out); }
+void shelf_list(Json &j) { g_loops->shelf_list(j); }
+size_t read_size() { return g_loops->read_size(); }
 const uint8_t *song_written() { return g_loops->song_written(); }
 
 int latest_us() { return g_loops->latest_us(); }

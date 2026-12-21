@@ -44,6 +44,13 @@ uint8_t *song_file();
 const char *open_song(size_t size, Json &offer);
 const char *load_song(const cJSON *body, Json &left);
 size_t write_song(int64_t date);  // into song_written(), 0 if it does not fit
+// Songs kept on the board, see Looping::shelf(). All of the songs above and these only between
+// hold_file() and let_file(), which a recovery copy may keep for a moment
+void hold_file();
+void let_file();
+const char *shelf(const cJSON *body, Json &out);
+void shelf_list(Json &j);  // "songs", "free"
+size_t read_size();        // of the song that {"do": "read"} put at song_file()
 const uint8_t *song_written();
 int latest_us();   // the longest time a note of a loop was late so far
 int stack_left();  // of its task, at the tightest moment so far

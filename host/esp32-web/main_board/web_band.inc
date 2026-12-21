@@ -137,6 +137,12 @@ esp_err_t refuse_unread(httpd_req_t *req, const char *status, const char *why)
 
 // A MIDI file that comes in. The answer says what is in it and where each part would go, see
 // loops/song_json.h. The time it may take is that of every request, see Patience
+// The song as it is written and the songs kept on the board, for the length of one request
+struct FileHeld {
+    FileHeld() { loops::hold_file(); }
+    ~FileHeld() { loops::let_file(); }
+};
+
 esp_err_t post_song(httpd_req_t *req)
 {
     if (req->content_len == 0 || req->content_len > band::kMostFile) {
@@ -146,6 +152,7 @@ esp_err_t post_song(httpd_req_t *req)
         return ESP_FAIL;
     }
     Json j;
+    const FileHeld held;
     const char *const problem = loops::open_song(req->content_len, j);
     return problem ? bad_request(req, problem) : send_json(req, j.text());
 }
@@ -165,6 +172,7 @@ esp_err_t post_song_load(httpd_req_t *req)
     }
     const Parsed body = parse(data.get(), req->content_len);
     Json j;
+    const FileHeld held;
     const char *const problem = body ? loops::load_song(body.get(), j) : kNonsense;
     return problem ? bad_request(req, problem) : send_json(req, j.text());
 }
@@ -178,9 +186,10 @@ constexpr int64_t kSongSendUs = 20000000;
 
 esp_err_t get_song(httpd_req_t *req)
 {
+    const FileHeld held;
     const size_t size = loops::write_song(query_number(req, "date", 0));
     if (!size) {
-        return refuse(req, "507 Insufficient Storage", "The loops are more than fits in a MIDI file of 512 KB");
+        return refuse(req, "507 Insufficient Storage", "A song without notes, or one larger than a MIDI file of 512 KB, can not be written");
     }
     httpd_resp_set_type(req, "audio/midi");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
@@ -194,6 +203,81 @@ esp_err_t get_song(httpd_req_t *req)
             return ESP_FAIL;  // the connection is closed
         }
         if (httpd_resp_send_chunk(req, data + at, static_cast<ssize_t>(std::min(kSongPiece, size - at))) != ESP_OK) {
+            return ESP_FAIL;
+        }
+    }
+    return httpd_resp_send_chunk(req, nullptr, 0);
+}
+
+// The songs kept on the board: {"songs": [{"name", "size", "date"}, ...], "free": bytes}
+esp_err_t get_songs(httpd_req_t *req)
+{
+    Json j;
+    {
+        const FileHeld held;
+        j.obj();
+        loops::shelf_list(j);
+        j.end_obj();
+    }
+    return send_json(req, j.text());
+}
+
+// Save, open, rename and so on, see Looping::shelf()
+esp_err_t post_songs(httpd_req_t *req)
+{
+    if (req->content_len == 0 || req->content_len > kMaxBody) {
+        return refuse_unread(req, "400 Bad Request", kNonsense);
+    }
+    const Buffer data = big_buffer(req->content_len);
+    if (!data) {
+        return refuse_unread(req, "503 Service Unavailable", "The board is out of memory. Try again");
+    }
+    if (!read_body(req, data.get(), req->content_len)) {
+        return ESP_FAIL;
+    }
+    const Parsed body = parse(data.get(), req->content_len);
+    Json j;
+    j.obj();
+    const FileHeld held;
+    const char *const problem = body ? loops::shelf(body.get(), j) : kNonsense;
+    j.end_obj();
+    return problem ? bad_request(req, problem) : send_json(req, j.text());
+}
+
+// A song kept on the board as a MIDI file: ?name=, as in the list
+esp_err_t get_songs_file(httpd_req_t *req)
+{
+    char query[160] = {}, value[160] = {};
+    if (httpd_req_get_url_query_str(req, query, sizeof query) != ESP_OK ||
+        httpd_query_key_value(query, "name", value, sizeof value) != ESP_OK) {
+        return bad_request(req, kNonsense);
+    }
+    const std::string name = url_decode(value);
+    cJSON *const body = cJSON_CreateObject();
+    if (!body) {
+        return refuse(req, "503 Service Unavailable", "The board is out of memory. Try again");
+    }
+    cJSON_AddStringToObject(body, "do", "read");
+    cJSON_AddStringToObject(body, "name", name.c_str());
+    const FileHeld held;
+    Json j;
+    const char *const problem = loops::shelf(body, j);
+    cJSON_Delete(body);
+    if (problem) {
+        return refuse(req, "404 Not Found", problem);
+    }
+    const size_t size = loops::read_size();
+    httpd_resp_set_type(req, "audio/midi");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
+    httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"song.mid\"");
+    const char *const file = reinterpret_cast<const char *>(loops::song_file());
+    const int64_t until = esp_timer_get_time() + kSongSendUs;
+    for (size_t at = 0; at < size; at += kSongPiece) {
+        if (esp_timer_get_time() > until) {
+            return ESP_FAIL;
+        }
+        if (httpd_resp_send_chunk(req, file + at, static_cast<ssize_t>(std::min(kSongPiece, size - at))) != ESP_OK) {
             return ESP_FAIL;
         }
     }

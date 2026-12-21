@@ -353,6 +353,14 @@ void Looping::look(loop_json::View &v, int64_t now)
     }
     v.kept = kept_;
     songs_.look(looper_, static_cast<uint64_t>(now), v);
+    if (take_file()) {  // or it stays as the last look saw it
+        strncpy(v.song.name, name_, sizeof v.song.name - 1);
+        v.song.unsaved = dirty_ || looper_.past_changes() != saved_;
+        const char *const copy = own_copy_ ? nullptr : room_.songs.copy_of();
+        v.song.copy = copy != nullptr;
+        strncpy(v.song.copy_of, copy ? copy : "", sizeof v.song.copy_of - 1);
+        give_file();
+    }
 }
 
 // The instruments of the band, as a song sees them: names and whether they play drums. names
@@ -443,7 +451,202 @@ const char *Looping::load_song(const cJSON *body, int64_t now, Json &left)
     songs_.swap_in(there, looper_, *this, static_cast<uint64_t>(now_));
     deliver();
     songs_.left(left);
+    name_[0] = 0;  // from elsewhere: a new song that is not saved
+    dirty_ = true;
     return nullptr;
+}
+
+const char *Looping::take_in(size_t size, int64_t now)
+{
+    Json offer, left;
+    if (const char *problem = open_song(size, now, offer)) {
+        return problem;
+    }
+    cJSON *const body = cJSON_CreateObject();
+    if (!body) {
+        return "The board is out of memory. Try again";
+    }
+    cJSON_AddNumberToObject(body, "serial", songs_.serial());
+    cJSON_AddItemToObject(body, "to", cJSON_CreateArray());
+    const char *const problem = load_song(body, now, left);
+    cJSON_Delete(body);
+    return problem;
+}
+
+const char *Looping::shelf(const cJSON *body, int64_t now, Json &out)
+{
+    song_list::List &list = room_.songs;
+    const cJSON *const word = cJSON_GetObjectItemCaseSensitive(body, "do");
+    const auto is = [&](const char *s) { return cJSON_IsString(word) && strcmp(word->valuestring, s) == 0; };
+    const auto text = [&](const char *key) -> const char * {
+        const cJSON *const v = cJSON_GetObjectItemCaseSensitive(body, key);
+        return cJSON_IsString(v) ? v->valuestring : nullptr;
+    };
+    const char *const name = text("name");
+    const cJSON *const date = cJSON_GetObjectItemCaseSensitive(body, "date");
+    const int64_t when = cJSON_IsNumber(date) && date->valuedouble >= 0 && date->valuedouble < 4e9 ? static_cast<int64_t>(date->valuedouble) : 0;
+    const auto open_is = [&](const char *n) { return n && name_[0] && list.find(n) >= 0 && list.find(n) == list.find(name_); };
+    const auto settle = [&](const char *as, bool unsaved) {  // what is open now, under the lock
+        Held g(loops_);
+        catch_up(now);
+        snprintf(name_, sizeof name_, "%s", as);
+        snprintf(songs_.title(), band::Song::kTitle, "%s", as);
+        saved_ = copied_ = looper_.past_changes();
+        dirty_ = unsaved;
+        deliver();
+    };
+    if (!list.loaded()) {
+        return "The songs on the board are still being read. Try again in a moment";
+    }
+    if (is("save") || is("saveAs")) {
+        const bool as_new = is("saveAs") || !name_[0];
+        char to[song_list::kName];
+        if (!(as_new ? name : name_)) {
+            return "A song needs a name";
+        }
+        snprintf(to, sizeof to, "%s", as_new ? name : name_);
+        if (const char *bad = song_list::List::bad_name(as_new ? name : name_)) {
+            return bad;
+        }
+        if (as_new && list.find(to) >= 0) {
+            return "There is a song of that name already";
+        }
+        char was[band::Song::kTitle];
+        uint32_t changes;
+        {
+            Held g(loops_);
+            catch_up(now);
+            memcpy(was, songs_.title(), sizeof was);
+            snprintf(songs_.title(), band::Song::kTitle, "%s", to);  // the file has the name
+            changes = looper_.past_changes();
+            deliver();
+        }
+        const size_t size = write_song(when, now);
+        const char *const problem = size ? list.save(to, songs_.written(), size, static_cast<uint32_t>(when), as_new)
+                                         : "A song without notes, or one larger than a MIDI file of 512 KB, can not be written";
+        Held g(loops_);
+        if (problem) {
+            memcpy(songs_.title(), was, sizeof was);
+            return problem;
+        }
+        snprintf(name_, sizeof name_, "%s", to);
+        saved_ = copied_ = changes;  // what changed while it was written is not saved
+        dirty_ = false;
+        list.drop_copy();
+        out.str("name", name_);
+        return nullptr;
+    }
+    if (is("open") || is("recover")) {
+        size_t size = 0;
+        const char *problem = is("open") ? list.read(name ? name : "", songs_.file(), band::kMostFile, size)
+                                         : list.read_copy(songs_.file(), band::kMostFile, size) ? nullptr : "There is no copy to open";
+        char as[song_list::kName];
+        snprintf(as, sizeof as, "%s", is("open") ? (problem ? "" : list.entry(list.find(name)).name) : list.copy_of() ? list.copy_of() : "");
+        if (problem || (problem = take_in(size, now))) {
+            return problem;
+        }
+        if (is("open")) {
+            list.drop_copy();
+        }
+        own_copy_ = true;  // a recovered copy is of what is open now, and stays until it is saved
+        settle(as, is("recover"));
+        out.str("name", name_);
+        return nullptr;
+    }
+    if (is("new")) {
+        {
+            Held g(loops_);
+            catch_up(now);
+            looper_.clear_all(static_cast<uint64_t>(now_), *this);
+            songs_.clear();
+            deliver();
+        }
+        list.drop_copy();
+        settle("", false);
+        return nullptr;
+    }
+    if (is("rename")) {
+        const bool open = open_is(name);
+        const char *const to = text("to");
+        if (const char *problem = list.rename(name ? name : "", to ? to : "")) {
+            return problem;
+        }
+        if (open) {
+            Held g(loops_);
+            snprintf(name_, sizeof name_, "%s", to);
+            snprintf(songs_.title(), band::Song::kTitle, "%s", to);
+        }
+        return nullptr;
+    }
+    if (is("read")) {  // into song_file(), for a download
+        return list.read(name ? name : "", songs_.file(), band::kMostFile, read_size_);
+    }
+    if (is("duplicate")) {
+        char made[song_list::kName];
+        if (const char *problem = list.duplicate(name ? name : "", made, songs_.file(), band::kMostFile)) {
+            return problem;
+        }
+        out.str("name", made);
+        return nullptr;
+    }
+    if (is("delete")) {
+        const bool open = open_is(name);
+        if (const char *problem = list.remove(name ? name : "")) {
+            return problem;
+        }
+        if (open) {
+            Held g(loops_);
+            name_[0] = 0;
+            songs_.title()[0] = 0;
+            dirty_ = true;
+        }
+        return nullptr;
+    }
+    if (is("forget")) {
+        list.drop_copy();
+        Held g(loops_);
+        copied_ = looper_.past_changes();
+        return nullptr;
+    }
+    return "That request makes no sense";
+}
+
+void Looping::keep_copy(int64_t now)
+{
+    song_list::List &list = room_.songs;
+    if (!list.loaded()) {
+        if (now >= list_at_ && take_file()) {
+            list_at_ = now + 5000000;
+            list.load();
+            give_file();
+        }
+        return;
+    }
+    if (now < copy_at_) {
+        return;
+    }
+    uint32_t changes;
+    {
+        Held g(loops_);
+        changes = looper_.past_changes();
+        if (!(dirty_ || changes != saved_) || changes == copied_) {
+            return;
+        }
+    }
+    if (!take_file()) {
+        return;  // the web server has it, next time
+    }
+    if (list.copy_of() && !own_copy_) {
+        give_file();  // from before the restart: it waits for an answer
+        return;
+    }
+    copy_at_ = now + kCopyUs;
+    const size_t size = write_song(0, now);
+    if (size && list.keep_copy(name_, songs_.written(), size)) {
+        copied_ = changes;
+        own_copy_ = true;
+    }
+    give_file();
 }
 
 // Pattern by pattern into a copy, as store() does, and the file is made from that

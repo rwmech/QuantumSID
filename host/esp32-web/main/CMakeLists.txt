@@ -49,6 +49,7 @@ if(QSID_MAIN_BOARD)
         "${main_board}/looping.cpp"
         "${main_board}/loops/loop_json.cpp"
         "${main_board}/loops/song_json.cpp"
+        "${main_board}/loops/song_list.cpp"
         "${main_board}/main.cpp"
         "${main_board}/stage.cpp"
         "${main_board}/generated/web_files.cpp"
