@@ -40,6 +40,12 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 - collector.py:52, 55, 213-216: `$` in HOTSPOT and API_PATH also matches before a trailing newline. Use re.fullmatch.
 - runner.js:83 and :85: the MAC and suffix patterns miss forms next to `_`, letters or digits. The firmware sends none of those today.
 
+## Answers at a pace, left from the review of 46a7688 (2026-12-21)
+
+- Each request on a kept-alive socket starts a fresh pace, so one client that keeps asking for the tune list at exactly 4 KB/s holds the only server task about 121 s each time. With 14 sockets a real page can wait about 26 minutes per turn (4.5 with the old 20 s cap). On the main board an errand can be held about 283 s. A limit per client, not per request, would close it. The 4 KB/s floor is an open question for the owner anyway.
+- web.cpp:147: a fifth task that sends gets no clock and falls back to the old wait without a pace. None exists today. Log it once so a new task does not lose the limit unseen.
+- midi_test.cpp:1045: the comment names Transpose, but the hook fires on MidiChannel, the first settings::get. The page path of the panic fix has no test.
+
 ## Pages and manuals, asked for by the owner 2026-12-21
 
 Details in CLAUDE.md, decisions log.
