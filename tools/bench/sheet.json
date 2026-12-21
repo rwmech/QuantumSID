@@ -1,0 +1,510 @@
+{
+  "name": "bench-2026-12-21",
+  "about": "First sheet: what CLAUDE.md lists as not tried on the boards on 2026-12-21. Checks that restart a board come last. Format: tools/bench/README.md",
+  "checks": [
+    {
+      "id": "boards",
+      "title": "The boards and what they run",
+      "tests": "main board adfdecb, SID ESP32 1229761, SID RP2350 81975e3",
+      "why": "Reads both boards once, so that every later result can be set against this. Changes nothing.",
+      "steps": [
+        {
+          "say": "Both boards on, the SID in the band, this PC on the main board's network.",
+          "do": { "run": "snapshot", "take": ["main.state", "main.stats", "sid.state", "sid.stats", "sid.sound", "sid.midi"],
+                  "remember": { "sidName": "main.state:band.units[kind=sid].name", "tunesAtStart": "sid.state:library.count" } },
+          "ask": "Where is a USB keyboard plugged in?",
+          "answer": "choice",
+          "options": ["Into the main board", "Into the SID", "One into each", "None"]
+        }
+      ]
+    },
+    {
+      "id": "demo",
+      "title": "The demo tune timed over a full minute",
+      "tests": "SID RP2350 81975e3, SID ESP32 1229761",
+      "why": "Only about 20 s of the demo were ever measured. This measures 65 s: how fast it runs against this PC's clock, the load of the module and underruns.",
+      "changes": "Plays the built-in demo for 65 s and stops it afterwards. A tune that plays now stops. Do not touch a key meanwhile, a key stops the demo.",
+      "steps": [
+        {
+          "say": "Turn the speaker up so you can hear it, then press Start and listen.",
+          "do": { "run": "watch", "seconds": 65, "every": 500,
+                  "start": { "post": { "board": "sid", "path": "/api/player", "body": { "do": "demo" } } },
+                  "end": { "post": { "board": "sid", "path": "/api/player", "body": { "do": "stop" } } },
+                  "snap": ["sid.stats"],
+                  "fields": ["sid.state:player.state", "sid.state:player.demo"],
+                  "series": { "ms": "sid.state:player.ms", "cpu": "sid.state:module.cpu", "underruns": "sid.state:module.underruns", "dropped": "sid.state:module.dropped" },
+                  "summary": { "ms": ["rate", "last"], "cpu": ["avg", "max"], "underruns": ["delta"], "dropped": ["delta"] } },
+          "ask": "Did the demo play the whole time, without a dropout, a crackle or a change of speed?"
+        }
+      ]
+    },
+    {
+      "id": "reed",
+      "title": "Reed Organ with three notes held for a minute",
+      "tests": "SID RP2350 81975e3, SID ESP32 1229761",
+      "why": "Reed Organ is the costliest factory sound. On a PC three of its notes cost 1.3 times the demo. This measures the load on the module while you hold them.",
+      "changes": "You choose Reed Organ for part 1 on the SID's page. The sound it has now is noted, and you choose it again at the end.",
+      "steps": [
+        {
+          "say": "This notes the sound of part 1. If the SID's page shows that sound as changed and not saved, save it first under a name: choosing another sound drops those changes.",
+          "do": { "run": "snapshot", "take": ["sid.sound"], "remember": { "part1": "sid.sound:parts.0.values.name", "part1Preset": "sid.sound:parts.0.preset" } }
+        },
+        {
+          "say": "On the SID's page choose Reed Organ for part 1. Then hold C5, E5 and G5 (MIDI keys 72, 76 and 79) and keep them down for the whole minute; a book on the keys works too. Press Start once all three sound.",
+          "do": { "run": "watch", "seconds": 60, "every": 500,
+                  "snap": ["sid.sound", "sid.stats"],
+                  "series": { "cpu": "sid.state:module.cpu", "underruns": "sid.state:module.underruns", "dropped": "sid.state:module.dropped" },
+                  "summary": { "cpu": ["avg", "max"], "underruns": ["delta"], "dropped": ["delta"] },
+                  "ratio": { "cpu.avg": "demo.cpu.avg" } },
+          "ask": "Did the chord sound steady for the whole minute, without a crackle or a note dropping out?"
+        },
+        {
+          "say": "Let go of the keys and choose {part1} for part 1 again.",
+          "do": { "run": "expect", "label": "Check", "items": [ { "label": "Sound of part 1", "path": "sid.sound:parts.0.values.name", "equals": "{part1}" } ] }
+        }
+      ]
+    },
+    {
+      "id": "knob",
+      "title": "Mapping a real knob, and the Filter and Knobs tabs with it",
+      "tests": "SID ESP32 1229761",
+      "why": "Mapping and the two tabs were only ever tried with the mock keyboard.",
+      "changes": "You map a knob to Cutoff. Remove the mapping at the end unless you want to keep it.",
+      "steps": [
+        {
+          "say": "This notes the mappings there are now.",
+          "do": { "run": "snapshot", "take": ["sid.midi", "main.midi"], "remember": { "sidMaps": "sid.midi:maps.length", "mainMaps": "main.midi:maps.length" } },
+          "ask": "Which keyboard has the knob you will use?",
+          "answer": "choice",
+          "options": ["The keyboard at the SID", "The keyboard at the main board"]
+        },
+        {
+          "say": "Press Start. Then on the SID's page click the small knob icon beside Cutoff in part 1's Filter box, and turn a knob on the keyboard. Press Done once the window shows the knob.",
+          "do": { "run": "watch", "every": 1000, "max": 600,
+                  "fields": ["sid.state:midi.learning", "sid.state:midi.learned", "sid.state:midi.problem", "sid.midi:maps.length", "sid.midi:serial"] },
+          "ask": "Did the window beside Cutoff show the name of the knob once you turned it?"
+        },
+        {
+          "say": "Hold a note and turn the knob slowly from one end to the other and back.",
+          "ask": "Did Cutoff follow the knob smoothly, and did you hear the filter move?"
+        },
+        {
+          "say": "Open the Filter tab in the panel beside the sound and turn the knob again.",
+          "ask": "Did the curve on the Filter tab move with the knob?"
+        },
+        {
+          "say": "Open the Knobs tab and turn the knob again.",
+          "ask": "Did the Knobs tab show the knob and its mapping as it moved?"
+        },
+        {
+          "say": "In the mapping window try From, To, Backwards and Do not jump, if you like.",
+          "ask": "Did they do what they say?",
+          "answer": "choice",
+          "options": ["Yes", "No, see the note", "Did not try"]
+        },
+        {
+          "say": "Remove the mapping with Remove in its window, unless you want to keep it. Then press Check.",
+          "do": { "run": "expect", "label": "Check", "items": [ { "label": "Mappings on the SID", "path": "sid.midi:maps.length", "equals": "{sidMaps}" } ] },
+          "ask": "Did you keep the mapping?"
+        }
+      ]
+    },
+    {
+      "id": "tune",
+      "title": "Playing a tune from the list on the main board",
+      "tests": "main board adfdecb (tune list since 974bec2), SID ESP32 1229761",
+      "why": "The tune picker on the main board was never used by hand.",
+      "changes": "Plays a tune on the SID. You stop it again at the end.",
+      "steps": [
+        {
+          "say": "Press Start. Then on the main board's Live page open the SID's list of tunes, choose one and play it. Stop it there after a few seconds, then press Done.",
+          "do": { "run": "watch", "every": 500, "max": 600,
+                  "fields": ["main.state:band.units[kind=sid].tune.phase", "main.state:band.units[kind=sid].tune.name", "main.state:band.units[kind=sid].tune.song",
+                             "sid.state:player.state", "sid.state:player.title", "sid.state:player.song"] },
+          "ask": "Did the tune you chose play on the SID?"
+        },
+        {
+          "ask": "Did Stop on the main board stop it?"
+        },
+        {
+          "ask": "How long did the list take to fill?",
+          "answer": "choice",
+          "options": ["At once", "A few seconds", "Longer", "It did not fill"]
+        },
+        {
+          "say": "Try another song of a tune that has several, and Next, if you like.",
+          "ask": "Did that work?",
+          "answer": "choice",
+          "options": ["Yes", "No, see the note", "Did not try"]
+        }
+      ]
+    },
+    {
+      "id": "names",
+      "title": "Names",
+      "tests": "main board adfdecb, SID ESP32 1229761 (own name on the network since 4789d1a)",
+      "why": "Giving an instrument a name on the main board, and the SID's own name on this network, were never tried by hand.",
+      "changes": "You give the SID another name on the main board, and its old name back at the end.",
+      "steps": [
+        {
+          "say": "This notes the names there are now.",
+          "do": { "run": "snapshot", "take": ["main.state", "sid.state"], "remember": { "sidName": "main.state:band.units[kind=sid].name", "sidHost": "sid.state:wifi.host" } }
+        },
+        {
+          "say": "The SID is called {sidName} on the main board. Press Start, then give it the name Bench test on its card on the Live page. Press Done when you see it.",
+          "do": { "run": "watch", "every": 500, "max": 300,
+                  "fields": ["main.state:band.units[kind=sid].name", "sid.state:band.name", "sid.state:wifi.host"] },
+          "ask": "Did the card show Bench test at once?"
+        },
+        {
+          "ask": "Does the SID's own page show its new name?",
+          "answer": "choice",
+          "options": ["Yes", "No", "It shows no name there"]
+        },
+        {
+          "say": "On this network the SID's own name is {sidHost}.local. Start asks this PC for it.",
+          "do": { "run": "resolve", "name": "{sidHost}.local" },
+          "ask": "Open http://{sidHost}.local/ in a new tab. Did the SID's page open?"
+        },
+        {
+          "say": "Give the SID its old name {sidName} again on the main board, then press Check.",
+          "do": { "run": "expect", "label": "Check", "items": [ { "label": "Name on the main board", "path": "main.state:band.units[kind=sid].name", "equals": "{sidName}" } ] }
+        }
+      ]
+    },
+    {
+      "id": "song",
+      "title": "Songs on the Looper page: save, open, load, play, stop",
+      "tests": "main board adfdecb",
+      "why": "Songs on the Looper page are on the board since adfdecb and were never used by hand.",
+      "changes": "Loading a song replaces the loops on the main board. The first step saves them, so you have them as a file.",
+      "steps": [
+        {
+          "say": "On the main board's Looper page press Save. The browser downloads the loops as a .mid file. Then press Start: it reads the same file from the board, to check it.",
+          "do": { "run": "song" },
+          "ask": "Did the browser download a .mid file?"
+        },
+        {
+          "say": "Press Open and choose a .mid file: the one you just saved, or one of your own. The page lists what is in it and where each part would go.",
+          "ask": "Did it list the parts of the file and where they would go?"
+        },
+        {
+          "say": "Press Start, then Load on the Looper page. Press Done when the loops are there.",
+          "do": { "run": "watch", "every": 500, "max": 300, "fields": ["main.state:clock.running", "main.state:clock.tempo", "main.state:clock.beats"] },
+          "ask": "Did the loops of the song appear on the page?"
+        },
+        {
+          "say": "Press Start, then Play song. Listen for a few bars, then press Stop on the page, then Done here.",
+          "do": { "run": "watch", "every": 250, "max": 300, "fields": ["main.state:clock.running", "main.state:clock.tempo"],
+                  "series": { "beat": "main.state:clock.beat" }, "summary": { "beat": ["max", "count"] } },
+          "ask": "Did the song play on the right instruments and in time?"
+        },
+        {
+          "ask": "Did Stop stop it, and did it start again from the beginning when you played it once more?",
+          "answer": "choice",
+          "options": ["Yes", "No, see the note", "Did not try it again"]
+        },
+        {
+          "say": "Press Save once more, then Start to read that file too.",
+          "do": { "run": "song" },
+          "ask": "Does the new file hold what you loaded, as far as you can tell?",
+          "answer": "choice",
+          "options": ["Yes", "No, see the note", "Cannot tell"]
+        }
+      ]
+    },
+    {
+      "id": "lengthkey",
+      "title": "The slowest key while lengths of tunes are worked out",
+      "tests": "SID ESP32 1229761",
+      "why": "Working out lengths runs a tune silently on the ESP32 of the SID. A key must not wait for it. Slowest key is the longest time from a keyboard to the module since the SID started, so this notes it before and after.",
+      "changes": "Needs lengths to be worked out. If none are waiting you upload one tune that is not on the SID yet. It stays in the library; delete it afterwards if you like.",
+      "steps": [
+        {
+          "say": "This notes how many songs wait to be worked out, and the slowest key so far.",
+          "do": { "run": "snapshot", "take": ["sid.stats", "sid.state", "main.stats"],
+                  "remember": { "waiting": "sid.stats:lengths.waiting", "slowestSid": "sid.state:module.worstUs", "slowestMain": "main.stats:board.slowestKey" } }
+        },
+        {
+          "say": "{waiting} songs are waiting. If that is 0, upload one .sid file that is not on the SID yet on its page, under Tunes. Then press Start and play keys and chords: half a minute on the keyboard at the SID, half a minute on the one at the main board. Press Done when you are through, or when the work is over.",
+          "do": { "run": "watch", "every": 500, "max": 300,
+                  "fields": ["sid.stats:lengths.id", "sid.stats:lengths.song", "sid.stats:lengths.waiting", "sid.stats:lengths.paused"],
+                  "series": { "slowestSid": "sid.state:module.worstUs", "slowestMain": "main.stats:board.slowestKey", "core0": "sid.stats:board.load.0", "core1": "sid.stats:board.load.1", "working": "sid.stats:lengths.workMs" },
+                  "summary": { "slowestSid": ["first", "last"], "slowestMain": ["first", "last"], "core0": ["avg", "max"], "core1": ["avg", "max"], "working": ["max", "count"] } },
+          "ask": "Did any key feel late, or get lost, while the work ran?"
+        }
+      ]
+    },
+    {
+      "id": "wifi",
+      "title": "Joining a Wi-Fi network from the page",
+      "tests": "main board adfdecb",
+      "optional": true,
+      "why": "Joining a network from the page was never tried on a board. Done on the main board, since the SID only joins one when it is not in a band.",
+      "changes": "Saves a Wi-Fi network on the main board. Forget it at the end if none was saved before. A scan takes the radio from the band for a few seconds, so nothing may play.",
+      "steps": [
+        {
+          "say": "Look at the main board's Settings: is a network saved there now?",
+          "ask": "Was a network saved before?"
+        },
+        {
+          "say": "Press Start. Then on the main board's Settings scan, choose your network, type its password and join. Press Done when it has joined or given up.",
+          "do": { "run": "watch", "every": 500, "max": 300,
+                  "fields": ["main.state:wifi.scanning", "main.state:wifi.joining", "main.state:wifi.joined", "main.state:wifi.problem", "main.state:wifi.address", "main.state:band.units[kind=sid].is"] },
+          "ask": "Did it join, and did the page show its address on that network?"
+        },
+        {
+          "ask": "Did the SID stay in the band meanwhile?"
+        },
+        {
+          "say": "If no network was saved before, press Forget on the main board's Settings.",
+          "do": { "run": "snapshot", "take": ["main.state"] }
+        }
+      ]
+    },
+    {
+      "id": "phone",
+      "title": "The Wi-Fi setup on a real phone",
+      "tests": "main board adfdecb",
+      "optional": true,
+      "why": "The page that opens by itself when a device joins the board's network was only tried with curl.",
+      "steps": [
+        {
+          "say": "Press Start, then join the main board's network with a phone. It has no password. Press Done when you have the answers below.",
+          "do": { "run": "watch", "every": 1000, "max": 600, "fields": ["main.stats:board.hotspotDevices"] },
+          "ask": "Which phone, and which system version?",
+          "answer": "text"
+        },
+        {
+          "ask": "Did a page open on the phone by itself?"
+        },
+        {
+          "ask": "Did the main board's page open from there?"
+        },
+        {
+          "ask": "Did the phone keep its internet over mobile data meanwhile?",
+          "answer": "choice",
+          "options": ["Yes", "No", "Did not look"]
+        }
+      ]
+    },
+    {
+      "id": "removeadd",
+      "title": "Remove from the band and Add to the band, by hand",
+      "tests": "main board adfdecb (adding since 974bec2), SID ESP32 1229761 (since 27c6a19)",
+      "why": "This was measured once through the API. Done by hand on the page it was never tried.",
+      "changes": "The SID leaves the band and comes back. It does not restart. While it is out it is on its own network, so only the main board can be read from here.",
+      "steps": [
+        {
+          "say": "This notes what the SID has now.",
+          "do": { "run": "snapshot", "take": ["sid.state", "sid.midi", "main.state"],
+                  "remember": { "tunes": "sid.state:library.count", "sidMaps": "sid.midi:maps.length", "volume": "sid.state:settings.volume" } }
+        },
+        {
+          "say": "Press Start, then Remove from the band on the SID's card on the main board's Live page.",
+          "do": { "run": "watch", "every": 250, "max": 120,
+                  "until": { "path": "main.state:band.found[kind=sid].free", "is": true },
+                  "fields": ["main.state:band.units[kind=sid].is", "main.state:band.found[kind=sid].free", "sid.state:band.state"] },
+          "ask": "Did the card go, and did the SID show up as nearby and free?"
+        },
+        {
+          "say": "Press Start, then Add to the band on it.",
+          "do": { "run": "watch", "every": 250, "max": 120,
+                  "until": { "path": "main.state:band.units[kind=sid].is", "is": "here" },
+                  "fields": ["main.state:band.units[kind=sid].is", "main.state:band.found[kind=sid].free", "sid.state:band.state"] },
+          "ask": "Did it come back with nothing else to do?"
+        },
+        {
+          "say": "Press Check.",
+          "do": { "run": "expect", "label": "Check", "items": [
+            { "label": "Tunes on the SID", "path": "sid.state:library.count", "equals": "{tunes}" },
+            { "label": "Mappings on the SID", "path": "sid.midi:maps.length", "equals": "{sidMaps}" },
+            { "label": "Volume of the SID", "path": "sid.state:settings.volume", "equals": "{volume}" } ] },
+          "ask": "Does the keyboard at the main board play the SID again?"
+        }
+      ]
+    },
+    {
+      "id": "crash",
+      "title": "Crash handling of the sound module",
+      "tests": "SID RP2350 81975e3",
+      "optional": true,
+      "why": "The four ways the module can fail, as firmware/README.md describes them. Needs a serial terminal on the RP2350-Zero's USB port, such as pio device monitor at 115200.",
+      "restarts": "The RP2350-Zero restarts four times, the ESP32 does not. After three bad starts in a row its sound stays off until it is unplugged, so this waits 10 s between them.",
+      "steps": [
+        {
+          "say": "Open the serial terminal on the RP2350-Zero. Press Start: it plays the demo. Then type  break core1  and Enter. This waits until the ESP32 sees the module start again.",
+          "do": { "run": "watch", "every": 500, "max": 60, "start": { "post": { "board": "sid", "path": "/api/player", "body": { "do": "demo" } } },
+                  "until": { "path": "sid.state:module.restarts", "rises": true },
+                  "fields": ["sid.state:module.connected", "sid.state:module.restarts", "sid.state:player.state"] },
+          "ask": "What happened?",
+          "answer": "choice",
+          "options": ["Sound stopped at once, red LED, restart with red LED, no buzz", "There was a buzz", "Something else, see the note"]
+        },
+        {
+          "say": "Type  start  and then  status  in the terminal.",
+          "do": { "run": "snapshot", "take": ["sid.stats"] },
+          "ask": "What does the line of status about the last start say?",
+          "answer": "text"
+        },
+        { "do": { "run": "wait", "seconds": 10, "label": "Wait 10 s" } },
+        {
+          "say": "Press Start for the demo, then type  break core0  and Enter.",
+          "do": { "run": "watch", "every": 500, "max": 60, "start": { "post": { "board": "sid", "path": "/api/player", "body": { "do": "demo" } } },
+                  "until": { "path": "sid.state:module.restarts", "rises": true },
+                  "fields": ["sid.state:module.connected", "sid.state:module.restarts", "sid.state:player.state"] },
+          "ask": "What happened?",
+          "answer": "choice",
+          "options": ["Sound stopped at once, red LED, restart with red LED, no buzz", "There was a buzz", "Something else, see the note"]
+        },
+        {
+          "say": "Type  start  and then  status.",
+          "do": { "run": "snapshot", "take": ["sid.stats"] },
+          "ask": "What does status say about the last start?",
+          "answer": "text"
+        },
+        { "do": { "run": "wait", "seconds": 10, "label": "Wait 10 s" } },
+        {
+          "say": "Press Start for the demo, then type  break stack  and Enter.",
+          "do": { "run": "watch", "every": 500, "max": 60, "start": { "post": { "board": "sid", "path": "/api/player", "body": { "do": "demo" } } },
+                  "until": { "path": "sid.state:module.restarts", "rises": true },
+                  "fields": ["sid.state:module.connected", "sid.state:module.restarts", "sid.state:player.state"] },
+          "ask": "What happened?",
+          "answer": "choice",
+          "options": ["Sound stopped at once, red LED, restart with red LED, no buzz", "There was a buzz", "Something else, see the note"]
+        },
+        {
+          "say": "Type  start  and then  status.",
+          "do": { "run": "snapshot", "take": ["sid.stats"] },
+          "ask": "What does status say about the last start?",
+          "answer": "text"
+        },
+        { "do": { "run": "wait", "seconds": 10, "label": "Wait 10 s" } },
+        {
+          "say": "Press Start for the demo, then type  break hang  and Enter. Here the sound stops first and the red LED follows a second later.",
+          "do": { "run": "watch", "every": 500, "max": 60, "start": { "post": { "board": "sid", "path": "/api/player", "body": { "do": "demo" } } },
+                  "until": { "path": "sid.state:module.restarts", "rises": true },
+                  "fields": ["sid.state:module.connected", "sid.state:module.restarts", "sid.state:player.state"] },
+          "ask": "What happened?",
+          "answer": "choice",
+          "options": ["Sound stopped, red LED a second later, restart, no buzz", "There was a buzz", "Something else, see the note"]
+        },
+        {
+          "say": "Type  start  and then  status.",
+          "do": { "run": "snapshot", "take": ["sid.stats", "sid.state"] },
+          "ask": "What does status say about the last start?",
+          "answer": "text"
+        },
+        {
+          "say": "Play a few keys on the SID.",
+          "ask": "Does it sound as before?"
+        }
+      ]
+    },
+    {
+      "id": "siddrop",
+      "title": "The SID switched off and on, with a key held",
+      "tests": "SID ESP32 1229761 (radio that looks after itself since 9b1b2e7), main board adfdecb",
+      "why": "Real drops of the radio were never tried: how the SID comes back, and whether a held note hangs.",
+      "restarts": "The SID is switched off for about 10 s.",
+      "steps": [
+        {
+          "say": "This notes what the SID has now, and the main board's figures of its radio.",
+          "do": { "run": "snapshot", "take": ["sid.state", "sid.stats", "main.stats"],
+                  "remember": { "tunes": "sid.state:library.count", "volume": "sid.state:settings.volume" } }
+        },
+        {
+          "say": "Hold a key on the keyboard at the main board, so the SID plays a note. Press Start, then pull both USB cables of the SID while you hold the key. Then let go of the key.",
+          "do": { "run": "watch", "every": 250, "max": 120,
+                  "until": { "path": "main.state:band.units[kind=sid].is", "not": "here" },
+                  "fields": ["main.state:band.units[kind=sid].is", "sid"] }
+        },
+        {
+          "say": "Wait about 10 s. Press Start and plug the SID in again.",
+          "do": { "run": "watch", "every": 250, "max": 180,
+                  "until": { "path": "main.state:band.units[kind=sid].is", "is": "here" },
+                  "fields": ["main.state:band.units[kind=sid].is", "sid", "sid.state:band.state"],
+                  "series": { "sidUptime": "sid.state:system.uptime" }, "summary": { "sidUptime": ["first", "last"] } },
+          "ask": "Did the SID come back into the band by itself?"
+        },
+        {
+          "say": "Play a few keys at the main board.",
+          "ask": "Does the SID play them, with no note left hanging?"
+        },
+        {
+          "say": "Press Check.",
+          "do": { "run": "expect", "label": "Check", "items": [
+            { "label": "Tunes on the SID", "path": "sid.state:library.count", "equals": "{tunes}" },
+            { "label": "Volume of the SID", "path": "sid.state:settings.volume", "equals": "{volume}" } ] }
+        },
+        {
+          "do": { "run": "snapshot", "take": ["main.stats", "sid.stats"], "label": "Read the radio's figures" }
+        }
+      ]
+    },
+    {
+      "id": "alwaysoff",
+      "title": "Always connect this instrument switched off",
+      "tests": "main board adfdecb, SID ESP32 1229761",
+      "why": "Off means the SID belongs to the band only until it restarts. Never tried.",
+      "changes": "You switch Always connect this instrument off, and on again at the end.",
+      "restarts": "The SID is restarted once.",
+      "steps": [
+        {
+          "say": "Press Start, then switch Always connect this instrument off on the SID's card on the main board.",
+          "do": { "run": "watch", "every": 250, "max": 120,
+                  "until": { "path": "main.state:band.units[kind=sid].always", "is": false },
+                  "fields": ["main.state:band.units[kind=sid].always", "sid.state:band.forNow"] }
+        },
+        {
+          "say": "Pull the SID's power, wait about 10 s, press Start and plug it in again. This watches for 60 s: it should stay out of the band.",
+          "do": { "run": "watch", "every": 250, "seconds": 60,
+                  "fields": ["main.state:band.units[kind=sid].is", "main.state:band.found[kind=sid].free", "sid", "sid.state:band.state", "sid.state:band.free"] },
+          "ask": "Did it stay out of the band, shown as nearby and free on the main board?"
+        },
+        {
+          "say": "Press Start, then Add to the band on it, and switch Always connect this instrument on again.",
+          "do": { "run": "watch", "every": 250, "max": 180,
+                  "until": { "all": [ { "path": "main.state:band.units[kind=sid].is", "is": "here" }, { "path": "main.state:band.units[kind=sid].always", "is": true } ] },
+                  "fields": ["main.state:band.units[kind=sid].is", "main.state:band.units[kind=sid].always"] },
+          "ask": "Is it back in the band, with the switch on?"
+        }
+      ]
+    },
+    {
+      "id": "maindrop",
+      "title": "The main board switched off and on, with a key held",
+      "tests": "main board adfdecb (since 3272175), SID ESP32 1229761 (since 9b1b2e7)",
+      "why": "How the SID copes when the main board goes, and how fast the band is whole again.",
+      "restarts": "The main board is switched off for about 10 s. This PC loses its network and may have to be joined to it again by hand. This page keeps running meanwhile.",
+      "steps": [
+        {
+          "say": "This notes the SID's figures of its radio.",
+          "do": { "run": "snapshot", "take": ["sid.stats", "main.stats", "sid.state"] }
+        },
+        {
+          "say": "Hold a key on the keyboard at the SID, so it plays. Press Start, then pull the main board's power. Let go of the key a few seconds later.",
+          "do": { "run": "watch", "every": 250, "max": 120,
+                  "until": { "board": "main", "answers": false },
+                  "fields": ["main", "sid"] },
+          "ask": "Did the SID play your key on while the main board went off, with no note hanging after you let go?"
+        },
+        {
+          "say": "Wait about 10 s, then press Start and plug the main board in again. Join this PC to its network again if it does not by itself. This waits until the SID is back in the band.",
+          "do": { "run": "watch", "every": 500, "max": 600,
+                  "until": { "path": "main.state:band.units[kind=sid].is", "is": "here" },
+                  "fields": ["main", "sid", "main.state:band.units[kind=sid].is", "sid.state:band.state"],
+                  "series": { "mainUptime": "main.state:system.uptime" }, "summary": { "mainUptime": ["first", "last"] } },
+          "ask": "Did this PC join the main board's network again by itself?"
+        },
+        {
+          "say": "Play a few keys at the main board.",
+          "ask": "Does it play the SID again?"
+        },
+        {
+          "do": { "run": "snapshot", "take": ["sid.stats", "main.stats", "main.state"], "label": "Read the radio's figures" }
+        }
+      ]
+    }
+  ]
+}
