@@ -32,7 +32,7 @@ What runs on the boards:
 | RP2350-Zero of the SID | 81975e3. Nothing in later commits changes what it does |
 | ESP32-S3 of the SID | 1229761: its own keyboard can play the band, and the web server reads no body at the sender's pace. Whether tunes, sounds and mappings stayed is not checked yet, the bench PC was off the hotspot |
 | ESP32-S3 main board | bcfa5dd: a simple looper for each instrument with its review fixes, a click that can be switched on, and the reader of .mid files, not called yet. Boots, keyboard found after 1.7 s, the SID back on its network after 16.2 s (6.0 s with 7a62247), read from its log. Nothing played on it yet |
-| ESP32-S3 of the MIDI bridge, a camera board | a19e445: joins the band and has a page for updates. No gear plugged in yet. Added once from the main board in 0.3 s, then removed again |
+| ESP32-S3 of the MIDI bridge, a camera board | e710302: joins the band, passes on what the gear plays under every PORT setting, and has a page for updates. Boots on Solo with 196 KB free, read from its console. No gear plugged in yet. Added once from the main board in 0.3 s with a19e445, then removed again |
 
 The SID works and the owner uses it:
 - Test tone, demo tune and tunes sent by the host play. The web page is in use. A MIDI keyboard plays, and a key of it can be mapped with the map icons (owner, 2026-12-20).
@@ -44,7 +44,7 @@ The SID works and the owner uses it:
 
 The band works between two boards: on 2026-12-20 the owner played the SID from a keyboard plugged into the main board, over ESP-NOW. Measured over about 1,000 messages with the boards next to each other: none lost, 1.5 ms on average and 19.6 ms at worst until the radio confirms, 17 ms for the slowest key from USB to the radio. After 12,752 messages: still none lost, 0.9 ms on average, one took 56 ms. What holds those up is not known yet. The time from key to sound is not measured.
 
-The synth (AMY): on main since 2026-12-20, in host/synth-unit. 15 sounds of our own and a piano, for the ESP32-S3 and for a stock ESP32 (WROOM-32, 4 MB, no PSRAM, no keyboard of its own). It joins the band by radio like the MIDI bridge and has a small page for firmware updates. Passes its PC tests, both images build without warnings, never ran on a board. Before the stock ESP32 image goes on a board: two memory fixes from its review (the guard misses the plucked string's buffer, and AMY can stay silent after six failed loads in a row).
+The synth (AMY): on main since 2026-12-20, in host/synth-unit. 15 sounds of our own and a piano, for the ESP32-S3 and for a stock ESP32 (WROOM-32, 4 MB, no PSRAM, no keyboard of its own). It joins the band by radio like the MIDI bridge and has a small page for firmware updates. Passes its PC tests, both images build without warnings, never ran on a board. The two memory fixes of its review are on main since 2026-12-20 (7c44600): the guard counts each sound's voices and AMY's chorus lines, with a margin, and the synth recovers after failed loads. Before the stock ESP32 image goes on a board, the owner names the board and a spare MAX98357A.
 
 On the board since 2026-12-20 with 4789d1a: the SID tells the main board its 253 settings, voices of a tune can be switched off for each song, the keyboard at the main board gets a profile on the SID, each SID has a name of its own on that network, and fixed use of internal memory is 30 KB lower. The owner confirmed that a knob of the keyboard at the main board can be mapped on the SID's page. The rest is not tried out by hand yet.
 
