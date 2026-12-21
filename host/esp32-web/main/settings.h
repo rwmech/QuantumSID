@@ -30,6 +30,7 @@ enum class Set : uint8_t {
     Light,       // brightness of the light on this board in percent, 0 is off
     Band,        // 0 Solo, 1 a unit of the main board that was chosen
     Silent,      // 1: nothing is heard, whatever the volume is. Not kept over a restart
+    BandKeys,    // 1: the band may have what the keyboard in the USB port here plays. band::SET_SHARES_PORT
     Skin,        // the look of the pages of the band, by its number in web/skin.js. 0 is none
     Count
 };

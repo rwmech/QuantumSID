@@ -34,6 +34,12 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 - Later: "Record the band", a key that writes every note, setting change and tune start into the song while it is on (owner 2026-12-21: yes, later).
 - Later, not designed: controls for the looper without a page, such as keys and lights on the main board.
 
+## Bench tool, small fixes left from its review (2026-12-21)
+
+- collector.py:98: a "do" that is a list or object raises TypeError and drops the connection. Check that it is a string first.
+- collector.py:52, 55, 213-216: `$` in HOTSPOT and API_PATH also matches before a trailing newline. Use re.fullmatch.
+- runner.js:83 and :85: the MAC and suffix patterns miss forms next to `_`, letters or digits. The firmware sends none of those today.
+
 ## Pages and manuals, asked for by the owner 2026-12-21
 
 Details in CLAUDE.md, decisions log.
@@ -49,6 +55,8 @@ Asked for by the owner 2026-12-20. Adding instruments with one key press came fi
 
 - A list of the tunes on a SID, to pick one from the page of the main board.
 - Several MIDI devices through a USB hub, and a mapper for all that is not a key. Designed, see [mapper.md](mapper.md). The owner has pads to try it with.
+- The main board's side of the switch "The band uses the keyboard plugged in here" (owner 2026-12-21): show setting 6 on the card of an instrument, send PORT 1, 2 or 0 by it, and let go at once when it goes off. The instrument's side is done, what the main board has to do is in [band-protocol.md](band-protocol.md), "The switch of the instrument". The `fixed[6]` list of the conductor would need a 7th place to show it among the fixed settings.
+- `get_song` in `main_board/web_band.inc` sends a whole song in one go. It could use `send_in_pieces` of `timing.h`, as the SID's pages do. Its time is bounded anyway now, by the deadline of every answer.
 - To find out for it: whether two devices on a hub work with the stock USB driver, as reading ESP-IDF 5.4.0 says, and whether the instruments should pass on what is plugged into them.
 
 ## On the board since 2026-12-20, to be tried out

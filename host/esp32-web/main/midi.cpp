@@ -83,6 +83,12 @@ uint8_t g_latest[kSides][16];           // the newest note
 std::atomic<bool> g_shared{false};
 // The keys that the keyboard here holds are its own task's, see shared() and keyboard_round()
 std::atomic<bool> g_own_keys_go{false};
+// Stop all sound goes up by one. Each task that holds keys forgets its own once it sees that, in
+// its next round: the USB task for the keyboard here, the radio task for the one at the main
+// board, the web task for the pages. See panic()
+std::atomic<uint32_t> g_panics{0};
+std::atomic<uint32_t> g_seen[kSides];
+std::atomic<uint32_t> g_pages_seen{0};
 
 int g_only[kSides] = {};  // channel heard when the last message came, only its own task uses it
 std::atomic<int64_t> g_last_at{0};
@@ -231,11 +237,46 @@ void silence(uint8_t channel)
 }
 
 // Sound off or notes off from a keyboard. It forgets the keys it holds there, in its own task.
-// What the other keyboard and the pages hold is theirs.
+// What the other keyboard and the pages hold is theirs. Accepted: a key that the other one still
+// holds on that channel sends its end later all the same, and that can cut a new note of the
+// same pitch that somebody started in between (docs/band.md, "Solo and Band").
 void forget_channel(Side side, uint8_t channel)
 {
     memset(g_held[side][channel], kNone, sizeof g_held[side][channel]);
     silence(channel);
+}
+
+// After Stop all sound, from the task of that side only. The module had its PANIC, so nothing
+// sounds and nothing needs an end: the keys are forgotten
+void panic_round(Side side)
+{
+    const uint32_t panics = g_panics;
+    if (g_seen[side].exchange(panics) != panics) {
+        memset(g_held[side], kNone, sizeof g_held[side]);
+    }
+}
+
+// The web task. Returns the count it has seen, for stopped_meanwhile()
+uint32_t pages_round()
+{
+    const uint32_t panics = g_panics;
+    if (g_pages_seen.exchange(panics) != panics) {
+        memset(g_page_held, 0, sizeof g_page_held);
+    }
+    return panics;
+}
+
+// A key that began while Stop all sound came from another task may have reached the module after
+// its PANIC. Then it ends here, before the round would forget it. `panics` is the count that the
+// round of its task saw, g_seen[side] or what pages_round() gave, and never g_panics read later:
+// a PANIC between the round and that read would be missed, and the key ring until the next one
+bool stopped_meanwhile(uint32_t panics, uint8_t channel, uint8_t note)
+{
+    if (g_panics == panics) {
+        return false;  // or the PANIC goes out after it, and silences it
+    }
+    end(channel, note, 0, 0, Hurry::Must);
+    return true;
 }
 
 // Controls ------------------------------------------------------------------------
@@ -479,7 +520,11 @@ void let_go(int who, bool unplugged = false, bool keys = true)
 {
     const int64_t t0 = 0;  // not a key, so it does not count for the latency figure
     if (has_keyboard(who) && keys) {
+        panic_round(side_of(who));  // it is that side's task
         end_keys(side_of(who));
+    }
+    if (!has_keyboard(who)) {
+        pages_round();
     }
     for (uint8_t channel = 0; channel < 16 && !has_keyboard(who) && who <= kMaxPages; channel++) {
         for (int n = 0; n < 128; n++) {
@@ -596,6 +641,7 @@ void from_keyboard(int who, uint8_t status, uint8_t d1, uint8_t d2, int64_t t0)
         if (note < 0 || note > 127) {
             return;
         }
+        const uint32_t panics = g_seen[side];  // what the round saw, see stopped_meanwhile()
         uint8_t &held = g_held[side][channel][d1];
         if (held != note && held != kNone) {
             end(channel, held, 0, t0, Hurry::Key);
@@ -612,6 +658,9 @@ void from_keyboard(int who, uint8_t status, uint8_t d1, uint8_t d2, int64_t t0)
         if (!sound::key_waits(channel, note, d2)) {
             before_note();
             modlink::midi(status, note, d2, t0);
+        }
+        if (stopped_meanwhile(panics, channel, note)) {
+            held = kNone;
         }
     } else if (kind == 0xb0 && d1 == 123 && g_shared) {  // the notes of this keyboard
         for (uint8_t &held : g_held[side][channel]) {
@@ -632,6 +681,7 @@ void from_keyboard(int who, uint8_t status, uint8_t d1, uint8_t d2, int64_t t0)
 
 void from_page(int page, uint8_t status, uint8_t note, uint8_t velocity, int64_t t0)
 {
+    const uint32_t panics = pages_round();
     const uint8_t kind = status & 0xf0;
     const uint8_t channel = status & 0x0f;
     uint8_t &bits = g_page_held[page][channel][note / 8];
@@ -645,6 +695,9 @@ void from_page(int page, uint8_t status, uint8_t note, uint8_t velocity, int64_t
         if (!sound::key_waits(channel, note, velocity)) {
             before_note();
             modlink::midi(status, note, velocity, t0, Hurry::CanWait);
+        }
+        if (stopped_meanwhile(panics, channel, note)) {
+            bits &= ~bit;
         }
     } else if ((kind == 0x80 || kind == 0x90) && (bits & bit)) {
         bits &= ~bit;
@@ -782,6 +835,8 @@ void input(int who, const uint8_t *msg, int len, int64_t t0)
     }
     if (who == kKeyboard) {
         keyboard_round();  // its task
+    } else if (who == kBand) {
+        panic_round(kFar);  // the radio task
     }
     if (has_keyboard(who)) {
         from_keyboard(who, status, d1, d2, t0);
@@ -827,6 +882,7 @@ void stalled() { let_go(kKeyboard); }
 
 void keyboard_round()
 {
+    panic_round(kOwn);
     if (g_own_keys_go.exchange(false)) {
         end_keys(kOwn);
     }
@@ -864,10 +920,12 @@ void play_late(uint8_t channel, uint8_t note, uint8_t velocity)
 void panic()
 {
     sound::stop_demo();
-    // Every key held is forgotten here, also those of other tasks. That is a race: each task
-    // should let go of its own keys, as shared() has it done. Not done yet
-    memset(g_held, kNone, sizeof g_held);
-    memset(g_page_held, 0, sizeof g_page_held);
+    // From any task. The held keys belong to the tasks that play them, and each forgets its own
+    // in its next round (panic_round(), pages_round()). Until then quiet() leaves them out. What
+    // all of them share is put to rest here, so the module is silent at once. In that order: a
+    // key that begins meanwhile sees the count go up before the PANIC goes out, see
+    // stopped_meanwhile()
+    g_panics++;
     for (uint8_t channel = 0; channel < 16; channel++) {
         silence(channel);
     }
@@ -884,8 +942,11 @@ void panic()
 
 bool quiet()
 {
-    for (const auto &side : g_held) {
-        for (const auto &channel : side) {
+    for (const Side side : {kOwn, kFar}) {
+        if (g_seen[side] != g_panics) {
+            continue;  // forgotten, only its task has not done so yet
+        }
+        for (const auto &channel : g_held[side]) {
             for (const uint8_t note : channel) {
                 if (note != kNone) {
                     return false;

@@ -854,6 +854,32 @@ TEST(band_unit_tells_its_settings_and_every_change)
     CHECK(s->main.from_unit.good() - before <= static_cast<uint32_t>(s->main.pongs) + 1);
 }
 
+// The SID offers 254 (the review of d14251f). One with more than kMostRows offers the first of
+// them and tells no changes by itself, since values() would write past the room for them
+TEST(band_unit_offers_no_more_settings_than_it_has_room_for)
+{
+    const auto s = std::make_unique<Stage>();
+    s->unit.value.assign(BandUnit::kMostRows + 40, 7);
+    s->start();
+    s->run(3000);
+    CHECK_EQ(s->main.total, BandUnit::kMostRows);
+    CHECK_EQ(s->main.have, BandUnit::kMostRows);
+    CHECK(s->main.names.count(100 + 3 * (BandUnit::kMostRows - 1)) && !s->main.names.count(100 + 3 * BandUnit::kMostRows));
+    s->unit.value[3] = 9;
+    s->run(500);
+    CHECK_EQ(s->main.values[109], 7);
+    CHECK(!s->unit.too_many);
+    // Up to the room it all goes as before
+    const auto full = std::make_unique<Stage>();
+    full->unit.value.assign(BandUnit::kMostRows, 7);
+    full->start();
+    full->run(3000);
+    CHECK_EQ(full->main.have, BandUnit::kMostRows);
+    full->unit.value[BandUnit::kMostRows - 1] = 9;
+    full->run(500);
+    CHECK(full->agree() && !full->unit.too_many);
+}
+
 TEST(band_unit_tells_about_its_tune)
 {
     const auto s = std::make_unique<Stage>();
@@ -994,6 +1020,61 @@ TEST(band_unit_passes_on_its_own_port)
     CHECK_EQ(s->main.gears, gears + 2);
 }
 
+// The switch on the page of the instrument, or SETTING 6 from the main board (owner, 2026-12-21)
+TEST(the_switch_of_the_instrument_keeps_its_port)
+{
+    const auto s = std::make_unique<Stage>();
+    s->unit.gear = {true, 1, 2, "Pads"};
+    s->unit.share = false;
+    s->start();
+    s->run(1500);
+    s->main.say(band::MSG_PORT, band::Port{band::PORT_SEND});
+    s->run(20);
+    // Off: it plays here, and the band gets nothing of it
+    CHECK(s->unit.uses.empty() && s->unit.me.port() == band::PORT_KEEP);
+    CHECK(s->unit.play(0x90, 60, 100));
+    s->run(50);
+    CHECK(s->unit.play(0x80, 60, 0));
+    s->run(50);
+    CHECK(s->main.midis == 0 && s->main.gears == 0);
+    // On: what the main board asked for counts at once, and KEYBOARD comes with it
+    s->unit.share = true;
+    s->run(20);
+    CHECK(s->unit.uses == std::vector<int>{band::PORT_SEND});
+    CHECK_EQ(s->main.gears, 1);
+    CHECK(!s->unit.play(0x90, 62, 90));
+    s->run(20);
+    CHECK(s->main.port.down[62]);
+    // Off while a key is down: it plays here again, and the main board lets go of it
+    s->unit.share = false;
+    s->run(20);
+    CHECK(s->unit.uses.back() == band::PORT_KEEP && s->unit.me.port() == band::PORT_KEEP);
+    const int midis = s->main.midis;
+    CHECK(s->unit.play(0x90, 64, 90));
+    CHECK(s->unit.play(0x80, 62, 0));
+    s->run(400);
+    CHECK_EQ(s->main.midis, midis);
+    CHECK_EQ(s->main.port.held(), 0);  // 300 ms without MIDI from the port
+    // A PORT that comes while it is off waits for the switch
+    s->main.say(band::MSG_PORT, band::Port{band::PORT_COPY});
+    s->run(20);
+    CHECK_EQ(s->unit.me.port(), band::PORT_KEEP);
+    s->unit.share = true;
+    s->run(20);
+    CHECK_EQ(s->unit.me.port(), band::PORT_COPY);
+    CHECK_EQ(s->main.gears, 2);
+    // Out of the band, what was asked for is gone with it. The main board asks again
+    s->main.on = false;
+    s->run(11000);
+    CHECK_EQ(s->unit.me.port(), band::PORT_KEEP);
+    s->main.on = true;
+    s->run(3000);
+    CHECK_EQ(s->unit.me.port(), band::PORT_KEEP);
+    s->main.say(band::MSG_PORT, band::Port{band::PORT_COPY});
+    s->run(20);
+    CHECK_EQ(s->unit.me.port(), band::PORT_COPY);
+}
+
 TEST(band_unit_gives_back_its_port)
 {
     const auto s = std::make_unique<Stage>();
@@ -1048,6 +1129,12 @@ TEST(band_unit_gives_back_its_port)
     s->unit.play(0x90, 63, 100);
     s->run(200);
     CHECK_EQ(s->main.midis, later);  // until it asks again
+    // Lost again while the port is 0: the port hears nothing new
+    const size_t uses = s->unit.uses.size();
+    s->main.on = false;
+    s->run(11000);
+    CHECK(!s->in());
+    CHECK_EQ(s->unit.uses.size(), uses);
 }
 
 TEST(band_unit_lets_go_when_its_port_overflows)

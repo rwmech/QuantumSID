@@ -91,7 +91,15 @@ void panic() { g_panics++; }
 }  // namespace modlink
 
 namespace settings {
-int get(Set id) { return g_setting[static_cast<int>(id)]; }
+void (*g_in_get)() = nullptr;  // what another task does while the next setting is read
+int get(Set id)
+{
+    if (const auto meanwhile = g_in_get) {
+        g_in_get = nullptr;
+        meanwhile();
+    }
+    return g_setting[static_cast<int>(id)];
+}
 bool set(Set id, int value)
 {
     if (id == Set::Transpose && (value < -36 || value > 36)) {
@@ -972,6 +980,82 @@ TEST(panic_from_a_button)
     key(0xb0, 30, 0);
     key(0xb0, 30, 127);
     CHECK(g_sent == (List{{0xb0, 7, 20}}));  // but its volume to full
+}
+
+// Stop all sound can come from any task: a button of either keyboard, a page or the main board.
+// The module is silent at once, and each task forgets its own keys in its next round
+TEST(stop_all_sound_leaves_each_task_its_own_keys)
+{
+    fresh();
+    midi::shared(true);
+    key(0x90, 60, 100);
+    key(0x90, 64, 100, midi::kBand);
+    key(0x90, 67, 100, 1);
+    g_sent.clear();
+    midi::panic();
+    CHECK_EQ(g_panics, 1);
+    CHECK(g_sent.empty());  // no ends one by one
+    fake_time += 5000000;
+    CHECK(midi::quiet());  // the keys are held no longer, though no task has had its round yet
+    g_sent.clear();
+    key(0x80, 60, 0);
+    key(0x80, 64, 0, midi::kBand);
+    key(0x80, 67, 0, 1);
+    CHECK(g_sent.empty());
+    // A key that begins in its task while another task stops all sound may reach the module
+    // after the PANIC, so it ends at once
+    for (const int who : {midi::kKeyboard, midi::kBand, 1}) {
+        g_meanwhile = [] { midi::panic(); };
+        key(0x90, 62, 100, who);
+        CHECK(g_sent.size() >= 2 && g_sent[0] == (Sent{0x90, 62, 100}) && g_sent[1] == (Sent{0x80, 62, 0}));
+        g_sent.clear();
+        key(0x80, 62, 0, who);
+        CHECK(g_sent.empty());
+        // and after that everything plays as before, and is not ended at once
+        key(0x90, 65, 100, who);
+        CHECK(g_sent == (List{{0x90, 65, 100}}));
+        key(0x80, 65, 0, who);
+        CHECK(g_sent == (List{{0x90, 65, 100}, {0x80, 65, 0}}));
+        g_sent.clear();
+    }
+    // A player who goes after it has nothing left to end either
+    key(0x90, 60, 100);
+    key(0x90, 64, 100, midi::kBand);
+    key(0x90, 67, 100, 1);
+    midi::panic();
+    g_sent.clear();
+    midi::stalled();
+    midi::band_quiet();
+    midi::release(1);
+    for (const Sent &m : g_sent) {
+        CHECK((m.status & 0xf0) != 0x80 && (m.status & 0xf0) != 0x90);
+    }
+    midi::shared(false);
+}
+
+// Stop all sound from another task after the round of the key's own task, but before the key
+// begins: the note that goes out after the PANIC ends at once (the review of d14251f)
+TEST(stop_all_sound_between_the_round_and_the_key)
+{
+    for (const int who : {midi::kKeyboard, midi::kBand}) {
+        fresh();
+        midi::shared(true);
+        key(0x90, 60, 100, who);  // its round is done
+        g_sent.clear();
+        settings::g_in_get = [] { midi::panic(); };  // Transpose is read after the round
+        key(0x90, 62, 100, who);
+        CHECK(!settings::g_in_get);
+        const auto on = std::find(g_sent.begin(), g_sent.end(), Sent{0x90, 62, 100});
+        CHECK(on != g_sent.end() && std::find(on, g_sent.end(), Sent{0x80, 62, 0}) != g_sent.end());
+        g_sent.clear();
+        key(0x80, 62, 0, who);
+        CHECK(g_sent.empty());  // ended already
+        key(0x90, 64, 100, who);
+        CHECK(g_sent == (List{{0x90, 64, 100}}));  // and everything plays as before
+        key(0x80, 64, 0, who);
+        CHECK(g_sent == (List{{0x90, 64, 100}, {0x80, 64, 0}}));
+        midi::shared(false);
+    }
 }
 
 TEST(unplugged_at_zero_is_not_silent_for_ever)

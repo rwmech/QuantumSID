@@ -65,7 +65,7 @@ python docs/manuals/tools/manual.py check            the PC check, see below
 - `tours` has to run after every change of a source. The page loads the result.
 - `build` starts the mock server of the page on a free port and a headless Brave with a profile under `docs/manuals/build/`, which git ignores. It takes every screenshot again, so a new skin or a new logo is one run. `--keep-shots` reuses them while only the text changes.
 - Before it prints, `build` looks up the area and the target of every tour and step on the page, screen by screen, and stops with the names of those that are not there.
-- After it prints, it writes `stamps.json`: a sha256 of the source, `manual.css` and the page files the tours point into, one of the screenshots and the logos, and one of the PDF. Commit it with the PDF.
+- After it prints, it writes `stamps.json`: a sha256 of the source, `manual.css`, the page files the tours point into, `manual.py`, `cdp.py` and every .py beside the mock script, so the mocks and their made-up data, one of the screenshots and the logos, and one of the PDF. Commit it with the PDF.
 - The PDF is printed by the browser itself. The page numbers in the contents and the index come from a first print: the tool reads on which page each heading landed, from the named destinations of the PDF, and prints again until the numbers stay.
 - It needs Python 3.7 or later and Brave. Without Brave it stops and says so: page work on this project is done in Brave only, so it takes no Chrome, Chromium or Edge in its place. `QSID_BROWSER` points at a Brave in another folder.
 

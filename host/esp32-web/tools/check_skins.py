@@ -49,6 +49,7 @@ TEXT = [(fg, "var(%s)" % bg) for fg, bg in [
     ("--text", "--ground"), ("--text", "--top"), ("--text", "--panel"), ("--text", "--raised"), ("--text", "--well"), ("--text", "--hover"),
     ("--quiet", "--ground"), ("--quiet", "--top"), ("--quiet", "--panel"), ("--quiet", "--raised"), ("--quiet", "--well"),
     ("--head", "--panel"), ("--head", "--ground"), ("--head", "--raised"),
+    ("--bright", "--pick"), ("--bright", "--panel"),  # loops.css: the word of a taken loop, in the chosen row too
     ("--value", "--panel"), ("--value", "--well"), ("--value", "--strong"), ("--value", "--ground"),
     ("--accent-ink", "--ground"), ("--accent-ink", "--panel"), ("--accent-ink", "--top"),
     ("--on-accent", "--accent"), ("--on-pick", "--pick"),

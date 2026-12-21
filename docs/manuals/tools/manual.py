@@ -440,13 +440,21 @@ def page_files(manual):
 
 
 def inputs_hash(manual, seen=()):
-    """sha256 of the source, manual.css and the page files, and of a manual whose logo is borrowed."""
+    """sha256 of the source, manual.css, the page files, the tools and mocks, and of a manual whose logo is borrowed."""
     h = hashlib.sha256()
     h.update(manual.text.encode("utf-8"))
     with open(os.path.join(HERE, "manual.css"), encoding="utf-8") as f:
         h.update(f.read().replace("\r\n", "\n").encode("utf-8"))
     for name, text in sorted(page_files(manual).items()):
         h.update(name.encode("utf-8") + b"\0" + text.replace("\r\n", "\n").encode("utf-8") + b"\0")
+    # The tools that make the pictures and the print, and the made-up data of the mock: every .py
+    # beside the mock script, which takes in the mocks it imports
+    tools = [os.path.join(HERE, "manual.py"), os.path.join(HERE, "cdp.py")]
+    there = os.path.dirname(manual.config["mock"][0])
+    tools += sorted(os.path.join(there, n) for n in os.listdir(there) if n.endswith(".py"))
+    for path in sorted(set(tools)):
+        with open(path, encoding="utf-8") as f:
+            h.update(os.path.basename(path).encode("utf-8") + b"\0" + f.read().replace("\r\n", "\n").encode("utf-8") + b"\0")
     borrow = manual.meta.get("logo-of")
     if borrow and borrow not in seen:
         h.update(inputs_hash(Manual(borrow), seen + (manual.name,)).encode("ascii"))
@@ -998,7 +1006,7 @@ def check(names):
         elif os.path.exists(pdf) and stamp.get("pdf") != file_hash(pdf):
             bad.append("%s is not the file that manual.py built: run manual.py build %s" % (os.path.relpath(pdf, ROOT), name))
         elif stamp.get("inputs") != inputs_hash(manual):
-            bad.append("%s was built from another %s, manual.css or page: run manual.py build %s" % (os.path.relpath(pdf, ROOT), manual.config["source"], name))
+            bad.append("%s was built from another %s, manual.css, page, tool or mock: run manual.py build %s" % (os.path.relpath(pdf, ROOT), manual.config["source"], name))
         if missing:
             bad.append("%s lacks the steps %s: run manual.py build %s" % (os.path.relpath(pdf, ROOT), ", ".join(missing), name))
         else:

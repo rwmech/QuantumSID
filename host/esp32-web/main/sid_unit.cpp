@@ -79,6 +79,7 @@ struct : unit::Instrument {
     void rest() override { midi::band_quiet(); }
     void gone() override { midi::band_quiet(); }
     void release() override { midi::release(midi::kBand); }
+    bool shares_port() override { return settings::get(Set::BandKeys) != 0; }
     void port(uint8_t use) override
     {
         const uint8_t before = the_port().use();

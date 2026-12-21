@@ -31,7 +31,7 @@ What runs on the boards:
 |---|---|
 | RP2350-Zero of the SID | 81975e3. Nothing in later commits changes what it does |
 | ESP32-S3 of the SID | cb68b07: a skipped word of the radio heals on one peer, sound off clears only the keys of the keyboard it came from, page files go out in pieces with a time limit. Flashed 2026-12-21, rejoined the main board 6.8 s after its restart. Tunes, sounds, lengths and mappings stayed, compared before and after the flash. Lowest free heap 110 KB after 39 minutes, 150 KB free then. Before: 1229761, lowest free heap 117 KB after 12 h in the band |
-| ESP32-S3 main board | cb68b07: adfdecb (looper, click, songs on the Looper page) plus QBnd in .mid files and the radio fix of the SID, which it shares. Boot log: 1242 KB of PSRAM left after loops and songs, keyboard recognised after 2 s. The owner tried the looper on 2026-12-21: works to a degree, his requests are in the decisions log |
+| ESP32-S3 main board | 34391c9: cb68b07 plus the Looper scroll fix (the bars under the timeline follow a loop that plays, Follow the loop), songs not loaded over loops still to be stored, and a closed over-read in .mid files. Flashed 2026-12-21: 1242 KB of PSRAM left, the SID back after 1.6 s and the keyboard after 2 s, read from its log. The owner tried the looper on 2026-12-21: works to a degree, his requests are in the decisions log |
 | ESP32-S3 of the MIDI bridge, a camera board | e710302: joins the band, passes on what the gear plays under every PORT setting, and has a page for updates. Boots on Solo with 196 KB free, read from its console. No gear plugged in yet. Added once from the main board in 0.3 s with a19e445, then removed again |
 
 The SID works and the owner uses it:

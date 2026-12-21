@@ -2,7 +2,8 @@
  * errand.cpp
  * Description: see errand.h
  * Status: complete, not yet run on hardware
- * Required: board.h, turns.h, util.h, ESP-IDF 5.4 (http_parser, lwip, esp_http_server, FreeRTOS)
+ * Required: board.h, timing.h, turns.h, util.h, web.h, ESP-IDF 5.4 (http_parser, lwip, esp_http_server,
+ *           FreeRTOS)
  *
  * A unit is not trusted: its answer goes to the page as JSON whatever it calls itself, and how
  * much it may send and how long it may take have a limit. Not esp_http_client: that brings all
@@ -30,15 +31,18 @@
 #include "freertos/task.h"
 #include "http_parser.h"
 #include "lwip/sockets.h"
+#include "timing.h"
 #include "turns.h"
 #include "util.h"
+#include "web.h"
 
 namespace errand {
 namespace {
 
 constexpr char TAG[] = "errand";
 constexpr int kMost = 1024 * 1024;        // bytes. The list of 2000 tunes is about half of that
-constexpr int64_t kLongest = 20000000;    // us, for all of it
+// us. All of it keeps to a Pace (timing.h) with this ahead, so a slow phone gets a long list
+constexpr int64_t kLongest = kAnswerUs;
 constexpr int64_t kSilent = 4000000;      // us without a word
 constexpr int kTasks = 2;                 // each has a socket open, and the web server leaves room for two
 constexpr int kWaiting = 6;               // with those that are being worked on
@@ -148,20 +152,26 @@ void pass_on(const Errand &e, uint32_t ip, const char *host, Answer &a, Room &ro
     http_parser_init(&parser, HTTP_RESPONSE);
     parser.data = &a;
 
-    const int64_t until = esp_timer_get_time() + kLongest;
-    const int s = call(ip, until);
+    // What comes in goes out to the page at once, so the slower of the two sets the pace
+    Pace pace;
+    int64_t now = esp_timer_get_time();
+    pace.begin(now, kLongest);
+    const int s = call(ip, now + kLongest);
     if (s < 0) {
         return;
     }
     const int len = snprintf(data, sizeof data, "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", e.path, host);
     int n = send(s, data, static_cast<size_t>(len), 0) == len ? 1 : 0;
-    while (n > 0 && !a.done && esp_timer_get_time() < until) {
-        const timeval wait = left(until);
+    while (n > 0 && !a.done && pace.left(now = esp_timer_get_time()) > 0) {
+        const timeval wait = left(now + pace.left(now));
         setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
         n = recv(s, data, sizeof data, 0);
         // The end of the connection is not told to the parser: an answer says itself how long it is
         if (n > 0 && http_parser_execute(&parser, &on, data, static_cast<size_t>(n)) != static_cast<size_t>(n)) {
             break;
+        }
+        if (n > 0) {
+            pace.went(esp_timer_get_time(), static_cast<size_t>(n));
         }
     }
     close(s);
@@ -173,6 +183,8 @@ void run(const Errand &e, uint32_t ip, Room &room)
     const uint8_t *const b = reinterpret_cast<const uint8_t *>(&ip);
     snprintf(host, sizeof host, "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
     Answer a = {e.req, 0, false, false};
+    // This task sends to the page, with a clock of its own, see AnswerClocks in timing.h
+    const web::AnswerLimit limit(kAnswerUs);
     pass_on(e, ip, host, a, room);
     bool whole = true;
     if (!a.begun) {

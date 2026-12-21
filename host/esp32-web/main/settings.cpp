@@ -49,6 +49,7 @@ const Def kDefs[kSettingCount] = {
     {"light", 0, 100, light::kStartPercent, true, 0},
     {"band", 0, 1, 0, true, 0},
     {"silent", 0, 1, 0, false, 0},
+    {"bandkeys", 0, 1, 1, true, 0},  // the owner, 2026-12-21: the band has it from the start
     {"skin", 0, 63, 0, true, 0},
 };
 

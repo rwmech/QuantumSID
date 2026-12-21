@@ -1,0 +1,36 @@
+<!doctype html>
+<!--
+  runner.html
+  Description: the bench test page: one check at a time, answers and measured values go to collector.py
+  Status: complete
+  Required: collector.py, which serves it with runner.js, runner.css and sheet.json
+  Copyright (C) 2026 Robert Mech
+  SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QuantumSID bench test</title>
+<link rel="stylesheet" href="runner.css">
+</head>
+<body>
+<header>
+  <div class="row">
+    <h1>Bench test</h1>
+    <button id="small" type="button" title="Open this page in a small window, to keep beside the boards' pages">Small window</button>
+    <button id="download" type="button" title="All results of this run as a file, in case the collector was not running">Download</button>
+  </div>
+  <div id="boards" class="boards"></div>
+  <div id="saving" class="saving"></div>
+  <label class="pick">Check <select id="pick"></select></label>
+</header>
+<main id="check"></main>
+<footer>
+  <button id="restart" type="button" class="quiet">Start a new run</button>
+  <span id="runid"></span>
+</footer>
+<pre id="selftest" hidden></pre>
+<script src="runner.js"></script>
+</body>
+</html>
