@@ -73,7 +73,19 @@ python docs/manuals/tools/manual.py check            the PC check, see below
 
 ## Sizes
 
-Measured with `pio run` on 2026-12-21, gzipped as they go into the firmware: see the table in the commit that adds each manual, and the PDFs here for their size on disk. Whether the PDFs go onto the boards is decided once all are made.
+Measured on 2026-12-21 with `pio run` from a clean worktree, flash of the image before the guide (edb2482) and with it (bd81161). RAM did not change in any image.
+
+| Image | Before | With the guide | More |
+|---|---|---|---|
+| SID, esp32s3 | 1,284,624 B | 1,300,432 B | 15.4 KB |
+| Main board | 1,182,312 B | 1,195,608 B | 13.0 KB |
+| Synth, esp32 | 1,126,058 B | 1,135,682 B | 9.4 KB |
+| Synth, esp32s3 | 1,188,066 B | 1,197,646 B | 9.4 KB |
+| MIDI bridge | 1,008,764 B | 1,018,224 B | 9.2 KB |
+
+The pages, gzipped as they go into the firmware: the SID's 77,982 B before and 93,639 B with the guide, the main board's 75,483 B and 88,624 B. Of that guide.js is 5,739 B, guide.css 2,364 B, the tours 7,489 B on the SID and 5,007 B on the main board. The small pages add 5,739 + 2,364 B and their tours, 841 B on the bridge and 972 B on the synth.
+
+The PDFs: sid.pdf 4.7 MB with 39 pages, band.pdf 3.1 MB with 29, bridge.pdf 306 KB and synth.pdf 316 KB with 11 each. The screenshots make most of it. None goes onto a board for now: an image has about 0.8 MB of its 2 MB slot left, the stock ESP32 of the synth has 4 MB of flash in all, and on the SID and the main board a PDF would take space of the tunes and loops. Each page names the file of its manual in the project instead.
 
 ## Things learned the hard way
 
