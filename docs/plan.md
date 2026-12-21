@@ -34,6 +34,15 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 - Later: "Record the band", a key that writes every note, setting change and tune start into the song while it is on (owner 2026-12-21: yes, later).
 - Later, not designed: controls for the looper without a page, such as keys and lights on the main board.
 
+## Pages and manuals, asked for by the owner 2026-12-21
+
+Details in CLAUDE.md, decisions log.
+
+- The version in the header of every page.
+- A logo of the band's own, proofs first.
+- Skins for every page, pushed from the main board to the band.
+- A guided tour per area, and a printed manual per board from the same text.
+
 ## Next on the main board, in this order
 
 Asked for by the owner 2026-12-20. Adding instruments with one key press came first and is on the boards.
