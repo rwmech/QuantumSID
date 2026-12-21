@@ -173,6 +173,8 @@ The v0.1 board in `hardware/` is a draft of the sound module: generated and chec
 - 2026-12-21: The main board keeps several setups of mappings, switched on the page (owner).
 - 2026-12-21: A keyboard plugged into an instrument is used by the band by default, as a device of the mapper, and the instrument's page or its card on the main board can switch that off so it only plays its own instrument, its MIDI to the band then dropped (owner: "as long as it has both options"). Picked by the main session: on means PORT 1 (copy), so the instrument still sounds at once without the radio in between; off means 0 (keep).
 - 2026-12-21: Play song starts the band's clock if it is stopped (owner).
+- 2026-12-21: The synth goes on a stock ESP32 WROOM-32 devkit with a spare MAX98357A (owner). It is flashed once it has been identified when plugged in.
+- 2026-12-21: Recorder picks confirmed by the owner: a clip made longer than its audio repeats, one track per recorder with up to 8 clips at once, mono takes at 44.1 kHz and 16 bits.
 
 ## Hardware v0.1 draft board (see hardware/README.md)
 
