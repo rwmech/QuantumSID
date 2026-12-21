@@ -2,11 +2,11 @@
 # Description: builds and runs the PC tests of the web player, or proves that they can fail
 # Status: complete, add a line to BUGS with every new test
 # Required: Python 3.7 or later, a C++17 g++, and cJSON from ESP-IDF, found where PlatformIO put it
-# Usage: python tests/run.py [--bugs] [--cxx g++] [--cjson folder] [name filter]
+# Usage: python tests/run.py [--bugs] [--jobs 3] [--part K/N] [--cxx g++] [--cjson folder] [name filter]
 #
 # --bugs plants one bug at a time in a copy and checks that the named test goes red. Nothing
-# in the source tree is changed. Work files go to .pio/tests. All 591 took 35 minutes on a PC
-# with 32 threads: each line is printed as soon as it is known.
+# in the source tree is changed. Work files go to .pio/tests. All 646 took 15 minutes in three
+# copies of the tree with --jobs 1 --part K/3 each: each line is printed as soon as it is known.
 #
 # Copyright (C) 2026 Robert Mech
 # SPDX-License-Identifier: GPL-3.0-or-later
@@ -102,9 +102,15 @@ BUGS = [
     ("band_unit_passes_on_its_own_port", "band_unit.cpp", "    tell_plugged_ = port_ != band::PORT_KEEP;\n}", "}"),
     ("band_unit_passes_on_its_own_port", "band_unit.cpp", "    } else if (type == band::MSG_MIDI) {\n        out_.sent(arrived);\n", "    } else if (type == band::MSG_MIDI) {\n"),
     ("band_unit_gives_back_its_port", "band_unit.cpp", "        out_.let_go();  // as the port does here\n", ""),
+    ("the_switch_of_the_instrument_keeps_its_port", "band_unit.cpp", "host_.shares_port() ? asked_ :", "true ? asked_ :"),
+    ("the_switch_of_the_instrument_keeps_its_port", "band_unit.cpp", "    allow_port();  // the switch may have moved on the page\n", ""),
+    ("the_switch_of_the_instrument_keeps_its_port", "band_unit.cpp", "        tell_plugged_ = tell_plugged_ || opens;", "        tell_plugged_ = tell_plugged_;"),
+    ("the_switch_of_the_instrument_keeps_its_port", "band_unit.cpp", "    in_ = false;\n    asked_ = band::PORT_KEEP;\n", "    in_ = false;\n"),
+    ("the_switch_of_the_instrument_keeps_its_port", "band_unit.cpp", "            asked_ = port.use;\n", ""),
+    ("every_setting_fits_into_the_list_of_a_band", "offers.cpp", "    {band::SET_SHARES_PORT, band::SETTING_SWITCH, 0, 1, \"Band uses the keyboard here\", What::Setting, of(Set::BandKeys)},\n", ""),
     ("band_unit_gives_back_its_port", "band_unit.cpp", "    use_port(band::PORT_KEEP);\n", ""),
     ("band_unit_gives_back_its_port", "band_unit.cpp", "    if (port_ == band::PORT_KEEP) {\n        return;\n    }\n    band::Keyboard k", "    band::Keyboard k"),
-    ("band_unit_gives_back_its_port", "band_unit.cpp", "tell_plugged_ = port.use != band::PORT_KEEP;  // after each one", "tell_plugged_ = tell_plugged_;  // after each one"),
+    ("band_unit_gives_back_its_port", "band_unit.cpp", "tell_plugged_ = port_ != band::PORT_KEEP;  // after each one", "tell_plugged_ = tell_plugged_;  // after each one"),
     ("band_unit_gives_back_its_port", "band_unit.cpp", "    if (use == port_) {\n        return;\n    }\n", ""),
     ("the_port_is_kept_until_the_main_board_asks", "port_copy.h", "return use == band::PORT_COPY || ends || learning();", "return true;"),
     ("the_port_is_kept_until_the_main_board_asks", "port_copy.h", " || ends || learning();", " || ends;"),
@@ -125,7 +131,7 @@ BUGS = [
     ("band_unit_lets_go_when_its_port_overflows", "band_unit.cpp", "        if (next == Host::Next::LetGo) {\n            out_.let_go();\n", "        if (next == Host::Next::LetGo) {\n"),
     ("band_unit_lets_go_when_its_port_overflows", "port_copy.h", "            out_.store(in_.load(std::memory_order_acquire), std::memory_order_release);\n            return Next::LetGo;", "            return Next::LetGo;"),
     ("band_unit_lets_go_of_a_keyboard_that_is_plugged_in_again", "port_copy.h", "            put(m, 0);\n", ""),
-    ("band_unit_takes_no_port_outside_the_band", "band_unit.cpp", "        if (ok && in_) {\n            use_port", "        if (ok) {\n            use_port"),
+    ("band_unit_takes_no_port_outside_the_band", "band_unit.cpp", "        if (ok && in_) {\n            asked_", "        if (ok) {\n            asked_"),
     ("band_unit_passes_on_its_own_port", "band_unit.cpp", "        host_.plugged(plugged_);\n    } else {", "    } else {"),
     ("band_unit_comes_back_after_a_gap", "band_unit.cpp", "            knows_tune_ = false;  // it may have forgotten that, and asks for settings by itself\n", ""),
     ("band_unit_comes_back_after_a_gap", "band_unit.cpp", "heard_ - spoken_ >= kSilence && heard_ > hello_at_", "now - spoken_ >= kSilence"),
@@ -157,6 +163,9 @@ BUGS = [
     ("band_unit_starts_a_tune_at_its_time", "band_unit.cpp", "now - clock_at_ < kNoClock ? order_.clock : 0", "order_.clock"),
     ("band_unit_starts_a_tune_at_its_time", "band_unit.cpp", "    clock_at_ = now;\n    if", "    if"),
     ("band_unit_starts_a_tune_at_its_time", "band_unit.h", "{ order_.clock = 0; }", "{}"),
+    ("band_unit_offers_no_more_settings_than_it_has_room_for", "band_unit.cpp", "    if (total > kMostRows) {\n        return;\n    }\n    host_.values(now_);", "    host_.values(now_);"),
+    ("band_unit_offers_no_more_settings_than_it_has_room_for", "band_unit.cpp", "    const int total = std::min(host_.rows(), kMostRows);\n    page_.total", "    const int total = host_.rows();\n    page_.total"),
+    ("the_settings_of_the_sid_fit_into_a_unit", "offers.cpp", "int rows() { return kFixedRows + profile::kParts * places().count; }", "int rows() { return kFixedRows + profile::kParts * places().count + 3; }"),
     ("band_unit_starts_a_tune_at_its_time", "band_unit.cpp", "        order_.clock = 0;\n        host_.tune", "        host_.tune"),
     ("band_unit_starts_a_tune_at_its_time", "band_unit.cpp", "    bars_.stop();\n    order_.clock = 0;\n", "    bars_.stop();\n"),
     ("band_unit_checks_what_was_stored", "band_unit.cpp", "band::is_main_hotspot(h.ssid) && ", ""),
@@ -194,7 +203,7 @@ BUGS = [
     ("a_pedal_can_let_go_of_more_than_the_line_takes", "midi.cpp", "        modlink::midi(0x80 | channel, note, velocity, 0, Hurry::CanWait);\n", ""),
     ("a_pedal_is_up_after_the_radio_was_quiet", "midi.cpp", "        update_pedals();  // the other", "        // the other"),
     ("the_main_board_plays_beside_everybody", "midi.cpp", "void band_quiet() { let_go(kBand); }", "void band_quiet() {}"),
-    ("the_main_board_plays_beside_everybody", "midi.cpp", "    for (const auto &side : g_held) {", "    for (int i = 0; i < 1; i++) {\n        const auto &side = g_held[i];"),
+    ("the_main_board_plays_beside_everybody", "midi.cpp", "    for (const Side side : {kOwn, kFar}) {\n        if (g_seen[side] != g_panics) {", "    for (const Side side : {kOwn}) {\n        if (g_seen[side] != g_panics) {"),
     ("who_has_played", "midi.cpp", "        g_notes++;\n", ""),
     ("who_has_played", "midi.cpp", "who == kKeyboard ? 0 : who == kBand ? 2 : 1", "who == kKeyboard ? 0 : 1"),
     ("the_light_keeps_to_its_brightness", "light_mix.h", "(std::min(c[i], kFull) * top", "(c[i] * top"),
@@ -243,6 +252,18 @@ BUGS = [
     ("a_tied_pad_is_not_played", "midi.cpp", "    if (used || !heard) {", "    if (!heard) {"),
     ("untied_controllers_stay_here", "midi.cpp", "kind == 0xb0 && (d1 == 120 || d1 == 123)", "kind == 0xb0"),
     ("panic_from_a_button", "midi.cpp", "        case Target::Panic: panic(); break;\n", ""),
+    ("stop_all_sound_leaves_each_task_its_own_keys", "midi.cpp", "        if (stopped_meanwhile(panics, channel, note)) {\n            held = kNone;", "        if (false) {\n            held = kNone;"),
+    ("stop_all_sound_leaves_each_task_its_own_keys", "midi.cpp", "        if (stopped_meanwhile(panics, channel, note)) {\n            bits &= ~bit;", "        if (false) {\n            bits &= ~bit;"),
+    ("stop_all_sound_leaves_each_task_its_own_keys", "midi.cpp", "    if (g_panics == panics) {\n        return false;", "    if (true) {\n        return false;"),
+    ("stop_all_sound_leaves_each_task_its_own_keys", "midi.cpp", "        panic_round(kFar);  // the radio task", "        ;  // the radio task"),
+    ("stop_all_sound_leaves_each_task_its_own_keys", "midi.cpp", "    panic_round(kOwn);\n    if (g_own_keys_go", "    if (g_own_keys_go"),
+    ("stop_all_sound_leaves_each_task_its_own_keys", "midi.cpp", "    const uint32_t panics = pages_round();", "    const uint32_t panics = g_panics;"),
+    ("stop_all_sound_between_the_round_and_the_key", "midi.cpp", "const uint32_t panics = g_seen[side];", "const uint32_t panics = g_panics;"),
+    ("stop_all_sound_leaves_each_task_its_own_keys", "midi.cpp", "        panic_round(side_of(who));  // it is that side's task\n", ""),
+    ("stop_all_sound_leaves_each_task_its_own_keys", "midi.cpp", "    if (!has_keyboard(who)) {\n        pages_round();\n    }\n", ""),
+    ("stop_all_sound_leaves_each_task_its_own_keys", "midi.cpp", "        if (g_seen[side] != g_panics) {\n            continue;", "        if (false) {\n            continue;"),
+    ("stop_all_sound_leaves_each_task_its_own_keys", "midi.cpp", "    g_panics++;\n", ""),
+    ("stop_all_sound_leaves_each_task_its_own_keys", "midi.cpp", "    if (g_seen[side].exchange(panics) != panics) {", "    if (g_seen[side].exchange(panics) == panics) {"),
     ("learning_ends_by_itself", "midi.cpp", "> g_learn_until) {\n        stop_learning();", "> g_learn_until) {"),
     ("learning_ends_with_the_keyboard", "midi.cpp", "(who == kKeyboard || who == g_learner", "(who == g_learner"),
     ("learning_goes_on_after_a_stall", "midi.cpp", "void stalled() { let_go(kKeyboard); }", "void stalled() { release(kKeyboard); }"),
@@ -546,7 +567,7 @@ BUGS = [
     ("radio_refuses_what_does_not_fit", "band_outbox.h", "count_ >= kRoom || ", ""),
     ("radio_refuses_what_does_not_fit", "band_outbox.h", "len > band::kMaxFrame", "len > band::kMaxFrame + 1"),
     ("radio_goes_on_when_nobody_says_how_it_went", "band_outbox.h", "        since_ = now;\n", ""),
-    ("radio_goes_on_when_nobody_says_how_it_went", "band_outbox.h", "if (air && at == air_ && memcmp(item_[first_].to, to, 6) == 0) {", "if (air && at == air_) {"),
+    ("radio_goes_on_when_nobody_says_how_it_went", "band_outbox.h", "if (from_air && at == air_) {", "if (air && at == air_) {"),
     ("radio_leaves_out_a_late_word_to_the_same_peer", "band_outbox.h", "if (older < kRemembered && memcmp(to_[at % kRemembered], to, 6) == 0) {", "if (false) {"),
     ("radio_leaves_out_a_late_word_to_the_same_peer", "band_outbox.h", "if (older < UINT32_MAX / 2 && older >= kRemembered) {", "if (false) {"),
     ("radio_leaves_out_a_late_word_to_the_same_peer", "band_outbox.h", "            skew_ = air_ - n;\n", ""),
@@ -557,13 +578,42 @@ BUGS = [
     ("radio_tells_once_for_each_in_order_when_a_word_comes_late", "band_radio.cpp", "            g_out->took();  // its word", "            // its word"),
     ("radio_tells_once_for_each_in_order_when_a_word_comes_late", "band_radio.cpp", "const uint32_t word = ++g_words;", "const uint32_t word = g_words;"),
     ("radio_tells_once_for_each_in_order_when_a_word_comes_late", "band_radio.cpp", "    const uint32_t word = ++g_words;  // counted before anything can be lost, see Outbox::about()\n    if (!to) {\n        return;\n    }\n", "    if (!to) {\n        return;\n    }\n    const uint32_t word = ++g_words;\n"),
-    ("radio_heals_a_skipped_word_on_one_peer", "band_outbox.h", "if (took_ && !landed_ && late_by_one_ == 1 && others_ == 0) {", "if (false) {"),
-    ("radio_puts_right_a_wrong_guess_about_a_skip", "band_outbox.h", " && others_ == 0) {", ") {"),
-    ("radio_puts_right_a_wrong_guess_about_a_skip", "band_outbox.h", "(older == 1 ? late_by_one_ : others_)++;", "late_by_one_++;"),
-    ("radio_puts_right_a_wrong_guess_about_a_skip", "band_outbox.h", "        if (air && memcmp(item_[first_].to, to, 6) == 0) {\n            skew_ = air_ - n;", "        if (air && memcmp(item_[first_].to, to, 6) == 0) {\n            skew_ = skew_;"),
-    ("an_answer_goes_in_pieces_and_not_for_ever", "timing.h", "if (now() > until || !send(", "if (!send("),
+    ("radio_heals_a_skipped_word_on_one_peer", "band_outbox.h", "if (lag != 0 && (lag == 1 || lag == suspect_)) {", "if (false) {"),
+    ("radio_heals_a_skipped_word_on_one_peer", "band_outbox.h", "(lag == 1 || lag == suspect_)", "(lag == suspect_)"),
+    ("radio_heals_a_skipped_word_on_one_peer", "band_outbox.h", "skew_ += lag;  // the radio", "skew_ += lag + 1;  // the radio"),
+    ("radio_heals_a_run_of_skipped_words", "band_outbox.h", "skew_ += lag;  // the radio", "skew_ += 1;  // the radio"),
+    ("radio_heals_a_run_of_skipped_words", "band_outbox.h", "                suspect_ = lag;\n", "                suspect_ = 0;\n"),
+    ("radio_heals_a_run_of_skipped_words", "band_outbox.h", "            if (from_air) {\n                late_++;\n                lag_ = older;\n            } else if (air) {\n                others_++;\n            }\n            return false;", "            if (air) {\n                others_++;\n            }\n            return false;"),
+    ("radio_heals_a_run_of_skipped_words", "band_outbox.h", "            if (from_air) {\n                late_++;\n                lag_ = older;\n            } else if (air) {\n                others_++;\n            }\n            return false;", "            if (from_air) {\n                late_++;\n            } else if (air) {\n                others_++;\n            }\n            return false;"),
+    ("radio_forgets_a_suspect_once_a_frame_lands", "band_outbox.h", "            } else {\n                suspect_ = lag;\n            }", "            } else if (lag != 0) {\n                suspect_ = lag;\n            }"),
+    ("radio_heals_a_run_of_skipped_words", "band_outbox.h", "                lag_ = older;\n            } else if (air) {\n                others_++;  // about", "            } else if (air) {\n                others_++;  // about"),
+    ("radio_puts_right_a_wrong_guess_about_a_skip", "band_outbox.h", "late_ == 1 && others_ == 0 ? lag_ : 0", "late_ == 1 ? lag_ : 0"),
+    ("radio_puts_right_a_wrong_guess_about_a_skip", "band_outbox.h", "late_ == 1 && others_ == 0 ? lag_ : 0", "late_ >= 1 && others_ == 0 ? lag_ : 0"),
+    ("radio_puts_right_a_wrong_guess_about_a_skip", "band_outbox.h", "(lag == 1 || lag == suspect_)", "(lag == 1 || true)"),
+    ("radio_puts_right_a_wrong_guess_about_a_skip", "band_outbox.h", "            if (from_air) {\n                late_++;\n                lag_ = older;\n            } else if (air) {\n                others_++;  // about", "            if (air) {\n                late_++;\n                lag_ = older;\n            } else if (air) {\n                others_++;  // about"),
+    ("radio_puts_right_a_wrong_guess_about_a_skip", "band_outbox.h", "            if (from_air) {\n                late_++;\n                lag_ = older;\n            } else if (air) {\n                others_++;\n            }\n            return false;", "            if (air) {\n                late_++;\n                lag_ = older;\n            } else if (air) {\n                others_++;\n            }\n            return false;"),
+    ("radio_puts_right_a_wrong_guess_about_a_skip", "band_outbox.h", "        if (from_air) {\n            skew_ = air_ - n;", "        if (from_air) {\n            skew_ = skew_;"),
+    # landed_ = true in the first branch of about() is seen by two tests. The one in the branch
+    # that starts the count again cannot be: others_ is counted before it, see the comment there
+    ("radio_leaves_out_a_late_word_to_the_same_peer", "band_outbox.h", "            // radio_puts_right_a_wrong_guess_about_a_skip\n            landed_ = true;\n", "            // radio_puts_right_a_wrong_guess_about_a_skip\n"),
+    ("radio_puts_right_a_wrong_guess_about_a_skip", "band_outbox.h", "            // radio_puts_right_a_wrong_guess_about_a_skip\n            landed_ = true;\n", "            // radio_puts_right_a_wrong_guess_about_a_skip\n"),
+    ("an_answer_goes_in_pieces_and_not_for_ever", "timing.h", "if (pace.left(now()) < 0 || !send(", "if (!send("),
     ("an_answer_goes_in_pieces_and_not_for_ever", "timing.h", "std::min(piece, size - at)", "size - at"),
     ("an_answer_goes_in_pieces_and_not_for_ever", "timing.h", "|| !send(data + at,", "|| send(data + at,"),
+    ("a_slow_reader_holds_the_server_for_the_limit_only", "timing.h", "        if (!started_) {", "        if (true) {"),
+    ("a_slow_reader_holds_the_server_for_the_limit_only", "timing.h", "        started_ = false;\n", ""),
+    ("a_slow_reader_holds_the_server_for_the_limit_only", "timing.h", "(left + 999) / 1000 * 1000", "left"),
+    ("a_slow_reader_holds_the_server_for_the_limit_only", "timing.h", "std::min(kSendWait, (left", "std::max(kSendWait, (left"),
+    ("a_slow_reader_holds_the_server_for_the_limit_only", "timing.h", "        if (ahead_ <= 0) {\n            return kSendWait;", "        if (ahead_ < 0) {\n            return kSendWait;"),
+    ("a_slow_reader_holds_the_server_for_the_limit_only", "timing.h", "        if (ahead_ <= 0) {\n            return kSendWait;", "        if (true) {\n            return kSendWait;"),
+    ("a_slow_but_steady_reader_gets_a_long_answer", "timing.h", "until_ = std::min(until_ + bought, now + ahead_);", "until_ = std::min(until_, now + ahead_);"),
+    ("a_slow_but_steady_reader_gets_a_long_answer", "timing.h", "        pace.went(now(), n);\n", ""),
+    ("a_slow_but_steady_reader_gets_a_long_answer", "timing.h", "            pace_.went(now, static_cast<size_t>(bytes));\n", ""),
+    ("a_slow_but_steady_reader_gets_a_long_answer", "timing.h", "1 << 20)) * 1000000 / kBytesPerSecond;", "1 << 20)) * 1000000 / kBytesPerSecond / 2;"),
+    ("a_reader_that_stops_after_a_fast_start_is_given_up_soon", "timing.h", "until_ = std::min(until_ + bought, now + ahead_);", "until_ = until_ + bought;"),
+    ("each_task_has_a_clock_of_its_own", "timing.h", "            if (who == task) {\n", "            if (who != nullptr) {\n"),
+    ("each_task_has_a_clock_of_its_own", "timing.h", "who == nullptr && task_[i].compare_exchange_strong(who, task)", "who == nullptr"),
+    ("each_task_has_a_clock_of_its_own", "timing.h", "        return nullptr;\n    }\n\nprivate:\n    std::atomic", "        return &time_[0];\n    }\n\nprivate:\n    std::atomic"),
     ("radio_tells_once_for_each_in_order_when_a_word_comes_late", "band_radio.cpp", "    g_words = 0;  // the callback is not registered yet\n", ""),
     ("radio_tells_once_for_each_in_order_when_a_word_comes_late", "band_radio.cpp", "g_out->about(e.word, e.peer) && ", "g_out->flying() && memcmp(g_out->current().to, e.peer, 6) == 0 && "),
     ("radio_makes_room_for_a_new_peer", "band_outbox.h", "        memmove(peer_[1], peer_[0], static_cast<size_t>(at) * 6);\n        memcpy(peer_[0], to, 6);\n", "        memcpy(peer_[at], to, 6);\n"),
@@ -673,6 +723,7 @@ BUGS = [
     ("the_ear_hears_calls_and_nothing_else", "band_ear.cpp", " || (data[3] != band::MSG_CALL && data[3] != band::MSG_INVITE)", ""),
     ("the_ear_hears_calls_and_nothing_else", "band_ear.cpp", "in - g_out.load() >= kPlaces", "false"),
     ("the_ear_hears_calls_and_nothing_else", "band_ear.cpp", "            esp_now_del_peer(g_peer);\n", ""),
+    ("radio_puts_right_a_wrong_guess_about_a_skip", "band_outbox.h", "                others_++;  // about a frame to another peer, given up\n", ""),
 ]
 
 
@@ -710,6 +761,10 @@ def main():
     parser.add_argument("--cxx", default="g++")
     parser.add_argument("--cjson", default=find_cjson())
     parser.add_argument("--bugs", action="store_true")
+    # The bench PC is shared: the owner wants it nowhere near 100 % (2026-12-21)
+    parser.add_argument("--jobs", type=int, default=3, help="compilers at once, 3 unless told")
+    # Several copies of the tree can share the bugs: 2/3 is every third one from the second on
+    parser.add_argument("--part", default="1/1", help="with --bugs: K/N, every Nth bug from the Kth")
     parser.add_argument("filter", nargs="?", default="")
     args = parser.parse_args()
     if not os.path.isfile(os.path.join(args.cjson, "cJSON.c")):
@@ -740,7 +795,7 @@ def main():
             sys.exit(text)
         return exe
 
-    pool = concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count() or 4)
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs))
 
     def build_all(jobs):
         """{key: (build arguments)} to {key: object}, all at once"""
@@ -775,8 +830,11 @@ def main():
         return 1 if failed or all(code for code, _ in results) else 0
 
     missed = tried = 0
+    part, parts = (int(x) for x in args.part.split("/"))
     for number, (test, name, original, bug) in enumerate(BUGS):
         if args.filter not in test and args.filter not in name:
+            continue
+        if number % parts != part - 1:
             continue
         tried += 1
         exe, board, objects, test_files = next(p for p in programs if any(has_test(f, test) for f in p[3]))

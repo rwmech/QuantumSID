@@ -326,6 +326,9 @@ enum SettingNumber : uint16_t {
   SET_VOICE1 = 3,  // of a SID tune, 1 is heard
   SET_VOICE2 = 4,
   SET_VOICE3 = 5,
+  // The keyboard on the unit's own USB port plays for the band too, 1 yes. From units with
+  // CAN_PORT, which then never pass on what is played there with 0. See Port
+  SET_SHARES_PORT = 6,
   SET_OWN = 16,
 };
 
