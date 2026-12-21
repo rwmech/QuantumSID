@@ -525,3 +525,27 @@ TEST(more_keys_than_anybody_holds_hang_nowhere)
     b.pass(300);
     CHECK_EQ(u.sounds(), 0);
 }
+
+// The review of 88a6300: a key held since before a change of the setup sounds on an instrument
+// that the 120 or 123 no longer goes to. All notes off ends it there with a note off
+TEST(all_notes_off_after_a_change_ends_where_the_key_began)
+{
+    for (const uint8_t cc : {120, 123}) {
+        fake::Band b(2);
+        b.gather();
+        fake::Unit &first = *b.units[0], &second = *b.units[1];
+        CHECK(b.main->plays(0, one({to(first)}), b.now) == Conductor::Result::Ok);
+        b.play(0x90, 60, 100);
+        b.pass(50);
+        CHECK(first.sounding[0][60]);
+        CHECK(b.main->plays(0, one({to(second)}), b.now) == Conductor::Result::Ok);
+        b.play(0xb0, cc, 0);
+        b.pass(100);
+        b.play(0x80, 60, 0);  // ends nothing any more
+        b.pass(100);
+        if (!CHECK_EQ(first.sounds(), 0)) {
+            printf("    cc %d: 60 hangs on the first\n", cc);
+        }
+        CHECK_EQ(second.sounds(), 0);
+    }
+}

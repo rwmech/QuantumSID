@@ -1688,13 +1688,19 @@ void Conductor::key(int d, const uint8_t *msg, size_t len, int64_t now, int64_t 
         return;
     }
     const uint8_t whole[3] = {status, d1, d2};
-    // The loops hear the end of each key that all notes off takes away. The instruments get no note
-    // off for them over the radio: the 120 or 123 itself goes there next, and a note off for each
-    // held key would only hold it up
+    // The loops hear the end of each key that all notes off takes away. Where the device plays now
+    // the 120 or 123 itself goes next, so those instruments get no note off over the radio: one
+    // for each held key would only hold it up. A key held since before a change of the setup or of
+    // the chosen one may sound where the 120 or 123 does not go, so there it ends with a note off
+    const uint32_t places = places_of(d);
     const auto heard_end = [&](const Hands::Note &n) {
         for (int t = 0; t < n.count; t++) {
             const uint8_t end[3] = {static_cast<uint8_t>(0x80 | n.channel), n.to[t].note, 0};
-            hear(n.to[t].place, end, at_ ? at_ : now);
+            if (places >> (n.to[t].place - 1) & 1) {
+                hear(n.to[t].place, end, at_ ? at_ : now);
+            } else if (!hands_.sounds(n.to[t].place, n.channel, n.to[t].note)) {
+                send_key(n.to[t].place, end, sizeof end, now);  // the loop hears it there too
+            }
         }
         if (n.own_place) {
             const uint8_t end[3] = {static_cast<uint8_t>(0x80 | n.channel), n.own_note, 0};
@@ -1705,7 +1711,6 @@ void Conductor::key(int d, const uint8_t *msg, size_t len, int64_t now, int64_t 
     // Wheels, pedal and pressure go to all it plays, the rest only where it is the first device
     const bool played = kind == 0xe0 || kind == 0xd0 ||
                         (kind == 0xb0 && (d1 == 1 || d1 == 64 || d1 == 120 || d1 == 123));
-    const uint32_t places = places_of(d);
     for (int place = 1; place <= kPlaces; place++) {
         if (places >> (place - 1) & 1 && (played || (devices_of(place) & ((1u << d) - 1)) == 0)) {
             send_key(place, whole, sizeof whole, now);

@@ -482,6 +482,8 @@ BUGS = [
     ("all_notes_off_ends_the_keys_in_the_take", C, "hands_.control(static_cast<uint8_t>(d), whole, heard_end);", "hands_.control(static_cast<uint8_t>(d), whole, [](const Hands::Note &) {});"),
     ("all_notes_off_ends_the_keys_in_the_take", C, "            hear(n.to[t].place, end, at_ ? at_ : now);\n", ""),
     ("all_notes_off_on_the_port_ends_the_keys_in_the_take", C, "            hear(n.own_place, end, at_ ? at_ : now);\n", ""),
+    ("all_notes_off_after_a_change_ends_where_the_key_began", C, "                send_key(n.to[t].place, end, sizeof end, now);  // the loop hears it there too\n", ""),
+    ("all_notes_off_after_a_change_ends_where_the_key_began", C, "            if (places >> (n.to[t].place - 1) & 1) {\n                hear(", "            if (true) {\n                hear("),
     # The notation
     ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "    if (s.n == 0 || s.n > 5 || (s.n > 1 && s.p[0] == '0')) {", "    if (s.n == 0 || s.n > 5) {"),
     ("a_file_with_a_mistake_is_refused_as_a_whole", "notation.cpp", "if (s.n < 1 || s.n > static_cast<size_t>(kKeyLen) || s.p[0] < 'a' || s.p[0] > 'z') {", "if (s.n < 1 || s.n > static_cast<size_t>(kKeyLen)) {"),

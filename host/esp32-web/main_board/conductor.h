@@ -509,7 +509,11 @@ private:
     int own_note(int d, uint8_t note) const;  // that key on the unit it is plugged into, or -1
     // For the loops. An end that another key still holds there is not heard: the instrument plays
     // on, so the loop waits for the last one. Two devices on one note are two starts and one end,
-    // the end of the last key, as the instrument hears them
+    // the end of the last key, as the instrument hears them. A key on the port that the instrument
+    // plays itself stays held here until its note off comes from there, and while it does no take
+    // there hears an end of that pitch from another device. A lost note off is not left alone: the
+    // unit's KeySender sends it again, the KeyReceiver of the port repairs what got lost and calls
+    // rest() when the port goes quiet, which lets go of all its keys (PortOut, let_go)
     void hear(int place, const uint8_t msg[3], int64_t at) const
     {
         if (!ear_ || place < 1 || place > kPlaces) {
