@@ -121,7 +121,8 @@ class MidiReader {
 
   // Stops all that plays and replaces all patterns and the song. Only after open() went well.
   // voices: how many each instrument can play at once, 0 if that is enough for anything
-  void load(Looper &l, Looper::Host &host, uint64_t now, Song &s, Left &left);  // if ours()
+  // If ours(). False, and nothing is changed, if it is not
+  bool load(Looper &l, Looper::Host &host, uint64_t now, Song &s, Left &left);
   void load(const int8_t to[kParts], bool programs, const uint8_t voices[kTracks], Work &work, Looper &l,
             Looper::Host &host, uint64_t now, Song &s, Left &left);
 
@@ -174,6 +175,8 @@ class MidiReader {
   } down_[16][128] = {};
   int16_t last_[128] = {};  // the value each knob had, while a song is put together
   Pattern piece_;
+  Song head_song_;  // our own head as open() found it, for load()
+  uint64_t held_[16][2] = {};  // a bit for each key of down_ that was struck in this chunk
 };
 
 }  // namespace band

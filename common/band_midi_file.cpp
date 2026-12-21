@@ -22,6 +22,7 @@ namespace {
 constexpr uint8_t kPedal = 64;
 constexpr int kDrums = 9;                  // the channel, from 0
 constexpr uint32_t kLastTick = 1u << 30;   // nothing in a file is later
+constexpr int kMostChunks = 256;            // tracks in a file, the rest is left out
 constexpr int kBend = 120, kPressure = 121, kProgram = 122;  // in last_, behind the controllers
 
 // The events of our own, by the letter behind the mark
@@ -85,11 +86,26 @@ struct Bytes {
   void big(uint32_t v, int bytes) {
     for (int i = bytes - 1; i >= 0; i--) byte(static_cast<int>(v >> (8 * i) & 255));
   }
+  static constexpr uint32_t kMostLength = (1u << 28) - 1;  // what the 4 bytes of a length can say
   void length(uint32_t v) {
+    if (v > kMostLength) {  // never a wrong number: there is no room for it
+      size = room + 1;
+      return;
+    }
     for (int i = 3; i > 0; i--) {
       if (v >> (7 * i)) byte(static_cast<int>((v >> (7 * i) & 127) | 128));
     }
     byte(static_cast<int>(v & 127));
+  }
+  // A wait longer than that goes as several, with an empty text between them. True if so
+  bool wait(uint32_t v) {
+    bool split = false;
+    for (; v > kMostLength; v -= kMostLength, split = true) {
+      length(kMostLength);
+      put("\xFF\x01\x00", 3);
+    }
+    length(v);
+    return split;
   }
   void meta(int type, const void *p, size_t n) {
     byte(0);
@@ -103,7 +119,7 @@ struct Bytes {
     return size;
   }
   void end_chunk(size_t from, uint32_t after) {
-    length(after);
+    wait(after);
     byte(0xFF);
     byte(0x2F);
     byte(0);
@@ -117,7 +133,7 @@ class Writer : public MidiOut {
  public:
   Writer(Bytes &out, int channel) : out_(out), channel_(channel) {}
   bool send(uint32_t tick, const uint8_t msg[3]) override {
-    out_.length(tick - last_);
+    if (out_.wait(tick - last_)) running_ = 0;  // a meta event came between
     last_ = tick;
     const int status = (msg[0] & 0xF0) | channel_;
     if (status != running_) out_.byte(status);
@@ -212,8 +228,10 @@ void play_through(const Looper &l, const Song &s, int track, int bars, MidiOut &
   int sounding = 0;
   bool pedal = false, bent = false, more = true;
 
+  uint32_t last = 0;  // the tick of what went out last
   const auto send = [&](uint32_t tick, int status, int a, int b) {
     const uint8_t msg[3] = {static_cast<uint8_t>(status), static_cast<uint8_t>(a), static_cast<uint8_t>(b)};
+    last = tick;
     more = more && out.send(tick, msg);
   };
   // What ends up to that tick, or is cut off there
@@ -229,11 +247,15 @@ void play_through(const Looper &l, const Song &s, int track, int bars, MidiOut &
       sounding--;
     }
   };
-  const auto lift = [&](uint32_t tick, bool keep_pedal, bool keep_bend) {
-    if (pedal && !keep_pedal) send(tick, 0xB0, kPedal, 0);
-    if (bent && !keep_bend) send(tick, 0xE0, 0, 64);
-    pedal = pedal && keep_pedal;
-    bent = bent && keep_bend;
+  const auto lift = [&](uint32_t tick, bool keep_pedal, bool keep_bend) {  // only what goes out is let go
+    if (pedal && !keep_pedal && more) {
+      send(tick, 0xB0, kPedal, 0);
+      pedal = false;
+    }
+    if (bent && !keep_bend && more) {
+      send(tick, 0xE0, 0, 64);
+      bent = false;
+    }
   };
 
   const Pattern *p = nullptr;
@@ -269,12 +291,15 @@ void play_through(const Looper &l, const Song &s, int track, int bars, MidiOut &
         const Event &e = p->at(i);
         const uint32_t at = start + static_cast<uint32_t>(e.at);
         end_notes(at, false);
+        if (!more) break;  // what this event would change is not heard
         uint8_t msg[3];
         message_of(e, msg);
         if (e.kind == EVENT_NOTE) {
           if (until[e.a] >= 0) {
             send(at, 0x80, e.a, 0);
+            until[e.a] = -1;
             sounding--;
+            if (!more) break;
           }
           until[e.a] = int64_t{at} + static_cast<int64_t>(e.length);
           sounding++;
@@ -288,6 +313,16 @@ void play_through(const Looper &l, const Song &s, int track, int bars, MidiOut &
       round = start + length;
     }
     begin = stop;
+  }
+  if (!more) {  // enough, but what was struck still ends, where it stopped
+    for (int k = 0; k < 128; k++) {
+      const uint8_t off[3] = {0x80, static_cast<uint8_t>(k), 0};
+      if (until[k] >= 0) out.send(last, off);
+    }
+    const uint8_t up[3] = {0xB0, kPedal, 0}, middle[3] = {0xE0, 0, 64};
+    if (pedal) out.send(last, up);
+    if (bent) out.send(last, middle);
+    return;
   }
   end_notes(all, true);
   lift(all, false, false);
@@ -367,14 +402,20 @@ void MidiReader::walk(OnEvent &&on_event, OnMeta &&on_meta) {
     const uint8_t *const p = data_ + at;
     const size_t says = big(p + 4, 4), is = std::min(says, size_ - at - 8);
     if (is < says) cut_ = true;
-    if (memcmp(p, "MTrk", 4) == 0 && chunk < 0xFFFF) walk_chunk(p + 8, p + 8 + is, chunk++, on_event, on_meta);
+    if (memcmp(p, "MTrk", 4) == 0) {
+      if (chunk == kMostChunks) {  // more than any song has, and each takes time
+        cut_ = true;
+        return;
+      }
+      walk_chunk(p + 8, p + 8 + is, chunk++, on_event, on_meta);
+    }
     at += 8 + is;
   }
 }
 
 template <typename OnEvent, typename OnMeta>
 void MidiReader::walk_chunk(const uint8_t *p, const uint8_t *end, int chunk, OnEvent &&on_event, OnMeta &&on_meta) {
-  memset(down_, 0, sizeof(down_));
+  // down_ is all off here: each chunk lets go of what it held, and only of that
   int64_t time = 0;
   uint32_t at = 0;
   uint8_t running = 0;
@@ -396,7 +437,7 @@ void MidiReader::walk_chunk(const uint8_t *p, const uint8_t *end, int chunk, OnE
     at = static_cast<uint32_t>(scaled(time));
     const uint8_t status = *p & 0x80 ? *p++ : running;
     if (status == 0xFF || status == 0xF0 || status == 0xF7) {
-      running = 0;
+      if (status != 0xFF) running = 0;  // a sysex ends it. Many files go on with it after a meta event
       good = status != 0xFF || p < end;
       const uint8_t type = status == 0xFF && good ? *p++ : 0;
       good = good && get_length(p, end, n) && n <= static_cast<size_t>(end - p);
@@ -417,6 +458,7 @@ void MidiReader::walk_chunk(const uint8_t *p, const uint8_t *end, int chunk, OnE
     if ((status & 0xF0) == 0x90 && msg[2]) {
       let_go(channel, msg[1], true);
       down_[channel][msg[1]] = {at, msg[2], true};
+      held_[channel][msg[1] >> 6] |= uint64_t{1} << (msg[1] & 63);
     } else if ((status & 0xE0) == 0x80) {
       let_go(channel, msg[1], false);
     } else if (make_event(msg, 0, e)) {
@@ -426,7 +468,10 @@ void MidiReader::walk_chunk(const uint8_t *p, const uint8_t *end, int chunk, OnE
   }
   if (!good) cut_ = true;
   for (int channel = 0; channel < 16; channel++) {
-    for (int key = 0; key < 128; key++) let_go(channel, key, false);
+    for (uint64_t &word : held_[channel]) {
+      for (uint64_t bits = word; bits; bits &= bits - 1) let_go(channel, static_cast<int>(&word - held_[channel]) * 64 + __builtin_ctzll(bits), false);
+      word = 0;
+    }
   }
 }
 
@@ -644,7 +689,7 @@ const char *MidiReader::open(const uint8_t *data, size_t size) {
   const uint32_t bar = static_cast<uint32_t>(beats_) * kTicks;
   bars_ = static_cast<int>((last_end + bar - 1) / bar);
 
-  if (own_is_whole()) {
+  if (own_is_whole() && read_head(head_song_)) {
     changed_ = get_number(data_ + head_ + kSumAt, 8) != sum_;
     ours_ = !changed_;
     date_ = static_cast<int64_t>(get_number(data_ + head_ + 1, 8));
@@ -690,9 +735,10 @@ void MidiReader::propose(const Instrument *list, int count, int8_t to[kParts]) c
   }
 }
 
-void MidiReader::load(Looper &l, Looper::Host &host, uint64_t now, Song &s, Left &left) {
+bool MidiReader::load(Looper &l, Looper::Host &host, uint64_t now, Song &s, Left &left) {
   left = Left{};
-  if (!ours_ || !read_head(s)) return;
+  if (!ours_) return false;
+  s = head_song_;
   memcpy(s.title, title_, sizeof(s.title));
   l.clear_all(now, host);
   for (int i = 0; i < patterns_; i++) {
@@ -700,6 +746,7 @@ void MidiReader::load(Looper &l, Looper::Host &host, uint64_t now, Song &s, Left
     if (read_pattern(i, track, slot)) l.put(track, slot, piece_);
   }
   for (int i = 0; i < kTracks; i++) l.open(i, s.track[i].slot);
+  return true;
 }
 
 // What one track plays in [from, until), as a pattern in piece_. It begins with the values that
