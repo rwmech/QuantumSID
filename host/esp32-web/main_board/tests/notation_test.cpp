@@ -44,6 +44,18 @@ const char kExample[] =
     "pads:*:cc21    -> piano:2:cc7 backwards\n";
 
 Doc doc, again;  // too big for the stack
+
+// The same setup. Where a line came from is not written, so it is not compared
+bool same(const Doc &a, const Doc &b)
+{
+    static Doc x, y;
+    x = a;
+    y = b;
+    for (int l = 0; l < kMostLines; l++) {
+        x.line[l].at = y.line[l].at = 0;
+    }
+    return memcmp(&x, &y, sizeof x) == 0;
+}
 Mistakes why;
 char text[kMostBytes + 1], text2[kMostBytes + 1];
 
@@ -90,7 +102,7 @@ void good_line(const std::string &line)
     const size_t n = write(doc, text, sizeof text);  // and it comes back the same
     CHECK(n > 0);
     CHECK(read(text, n, again, why));
-    CHECK_EQ(memcmp(&doc, &again, sizeof doc), 0);
+    CHECK(same(doc, again));
 }
 
 uint32_t seed = 12345;
@@ -143,7 +155,7 @@ TEST(what_is_written_reads_back_the_same)
     CHECK(n > 0);
     CHECK_EQ(strlen(text), n);
     CHECK(read(text, n, again, why));
-    CHECK_EQ(memcmp(&doc, &again, sizeof doc), 0);
+    CHECK(same(doc, again));
     const size_t n2 = write(again, text2, sizeof text2);
     CHECK_EQ(n, n2);
     CHECK_EQ(strcmp(text, text2), 0);
@@ -314,7 +326,7 @@ TEST(names_are_cut_where_a_letter_ends)
     CHECK_EQ(strlen(doc.device[0].name), 31u);
     CHECK(write(doc, text, sizeof text) > 0);
     CHECK(read(text, strlen(text), again, why));
-    CHECK_EQ(memcmp(&doc, &again, sizeof doc), 0);
+    CHECK(same(doc, again));
 }
 
 TEST(the_limits_of_a_file)
@@ -496,7 +508,7 @@ TEST(random_damage_does_no_harm)
         const size_t n = write(doc, text, sizeof text);
         CHECK(n > 0);
         CHECK(read(text, n, again, why));
-        CHECK_EQ(memcmp(&doc, &again, sizeof doc), 0);
+        CHECK(same(doc, again));
         CHECK_EQ(write(again, text2, sizeof text2), n);
         CHECK_EQ(strcmp(text, text2), 0);
     }

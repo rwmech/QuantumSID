@@ -109,6 +109,7 @@ struct Line {
     Source source;
     uint16_t first;  // into Doc::target
     uint8_t count;
+    uint16_t at;  // the line of the file that read() had it from, for people. write() and fit() skip it
 };
 
 struct Doc {

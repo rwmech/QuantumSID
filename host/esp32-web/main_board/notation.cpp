@@ -774,6 +774,7 @@ bool read(const char *text, size_t len, Doc &out, Mistakes &m)
             l.source = s;
             l.first = static_cast<uint16_t>(out.targets);
             l.count = 0;
+            l.at = static_cast<uint16_t>(no);
             Target *t = nullptr;
             bool moved = false;
             if (tk.n == 2) {
