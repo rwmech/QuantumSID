@@ -532,6 +532,39 @@ TEST(the_main_board_plays_beside_everybody)
     key(0x80, 60, 0, midi::kBand);
 }
 
+TEST(the_keys_here_end_in_their_own_task_when_the_band_comes_or_goes)
+{
+    for (const bool band : {true, false}) {
+        fresh();
+        midi::shared(!band);
+        midi::keyboard_round();
+        key(0x90, 60, 100);
+        key(0x90, 62, 100, midi::kBand);
+        g_sent.clear();
+        // The task of the radio does this, and the USB task may be playing the keys here
+        midi::shared(band);
+        CHECK(std::count(g_sent.begin(), g_sent.end(), Sent{0x80, 60, 0}) == 0);
+        CHECK(std::count(g_sent.begin(), g_sent.end(), Sent{0x80, 62, 0}) == 1);
+        g_sent.clear();
+        midi::keyboard_round();
+        CHECK(g_sent == (List{{0x80, 60, 0}}));
+        key(0x90, 65, 100);
+        g_sent.clear();
+        midi::keyboard_round();  // once: a key pressed since then goes on
+        key(0x80, 60, 0);
+        CHECK(g_sent.empty());
+        key(0x80, 65, 0);
+        // Or with the next message of this keyboard, which comes first
+        key(0x90, 61, 100);
+        midi::shared(!band);
+        g_sent.clear();
+        key(0x90, 63, 100);
+        CHECK(g_sent.size() >= 2 && g_sent[0] == (Sent{0x80, 61, 0}));
+        midi::shared(false);
+        midi::keyboard_round();
+    }
+}
+
 TEST(a_pedal_holds_the_keys_of_its_own_keyboard)
 {
     for (const int me : {midi::kKeyboard, midi::kBand}) {
@@ -570,6 +603,7 @@ TEST(a_pedal_holds_the_keys_of_its_own_keyboard)
         CHECK(g_sent == (List{{0x80, 61, 0}, {0x80, 60, 0}}));
         // With one keyboard the module does it, as ever
         midi::shared(false);
+        midi::keyboard_round();  // the USB task, woken for it
         g_sent.clear();
         key(0xb0, 64, 127);
         CHECK(g_sent == (List{{0xb0, 64, 127}}));

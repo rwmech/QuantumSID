@@ -34,7 +34,9 @@ public:
     // for the main board when it asks for that. Call band_radio::wake() when something waits
 
     virtual void begins(bool) {}  // the band has this instrument now, or not any more
-    virtual void release() = 0;   // it is out of the band: let go of every key it has from there
+    // It is out of the band, or the main board has not been heard for 10 s (band::kMainGoneMs):
+    // let go of every key it has from there
+    virtual void release() = 0;
 
     // For instruments with sounds to choose from. Another number than before is told by itself,
     // for everything else there is introduce() in unit.h
