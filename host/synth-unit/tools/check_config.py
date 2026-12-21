@@ -17,8 +17,8 @@ difference. The cure: delete the generated file and build again.
 A change only to sdkconfig.defaults rebuilds nothing, so a check after the build alone would not
 see it. That is why PlatformIO runs this at the start of every run as well, and before an upload.
 
-Taken from check_config.py of the MIDI bridge, on its branch lane/midi and not on main yet, with
-the file of the chip added.
+Taken from host/midi-unit/tools/check_config.py of the MIDI bridge, with the file of the chip
+added.
 """
 import os
 import re
