@@ -72,7 +72,7 @@ def build(cxx, sources, exe, warn=True):
     if not cjson:
         return "cJSON was not found. It comes with ESP-IDF, which PlatformIO installs"
     folders = [HERE, os.path.join(PROJECT, "main"), os.path.join(TOP, "common"), os.path.join(TOP, "tests"), cjson]
-    c = os.path.join(WORK, "cjson.o")
+    c = exe + ".cjson.o"  # one for each program, since several may be built at once
     flags = ["-std=c++17", "-O1", "-static", "-ftrapv", "-D_GLIBCXX_ASSERTIONS"] + (["-Wall", "-Wextra"] if warn else ["-w"]) + ["-I" + f for f in folders]
     env = dict(os.environ, TMP=WORK, TEMP=WORK)
     for command in ([cxx, "-x", "c", "-w", "-O1", "-c", os.path.join(cjson, "cJSON.c"), "-o", c], [cxx] + flags + sources + OTHERS + [c, "-o", exe]):
@@ -82,12 +82,40 @@ def build(cxx, sources, exe, warn=True):
     return ""
 
 
+def hold(path):
+    """A lock on the file for as long as this process runs, or None if another one has it"""
+    held = open(path, "a")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(held.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        held.close()
+        return None
+    return held
+
+
+HELD = []
+
+
 def build_host(cxx="g++"):
-    exe = os.path.join(WORK, "loop_host.exe")
-    problem = build(cxx, [os.path.join(HERE, f) for f in ("loop_host.cpp", "loop_json.cpp", "song_json.cpp")], exe)
-    if problem:
-        sys.exit(problem)
-    return exe
+    """Several mocks can run from one tree at once. Windows cannot write over a program that runs,
+    so each takes one of 8 places, held for as long as it runs"""
+    os.makedirs(WORK, exist_ok=True)
+    for n in range(8):
+        held = hold(os.path.join(WORK, "loop_host-%d.lock" % n))
+        if not held:
+            continue
+        HELD.append(held)
+        exe = os.path.join(WORK, "loop_host-%d.exe" % n)
+        problem = build(cxx, [os.path.join(HERE, f) for f in ("loop_host.cpp", "loop_json.cpp", "song_json.cpp")], exe)
+        if problem:
+            sys.exit(problem)
+        return exe
+    sys.exit("8 mocks run from this tree already")
 
 
 def main():

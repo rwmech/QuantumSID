@@ -29,7 +29,8 @@ const LOOK = (() => {
   const set = (...parts) => el('div', { className: 'loop-set' }, ...parts);
   const small = (words, help) => el('span', { className: 'loop-label' }, named(words, help || ''));
   const pick = (what, label) => el('select', { 'aria-label': label, data: { do: what, show: what } });
-  const roll = (what) => el('div', { className: 'loop-roll', data: { draw: what } }, el('canvas', { 'aria-hidden': 'true' }), el('i'));
+  // The <b> marks the bars that are shown below it, the <i> runs over it and comes last
+  const roll = (what) => el('div', { className: 'loop-roll', data: { draw: what } }, el('canvas', { 'aria-hidden': 'true' }), el('b', { className: 'loop-window', hidden: true }), el('i'));
 
   // The clock of the band, and how loops are recorded
   const transport = () => el('div', { className: 'loop-transport', role: 'group', 'aria-label': 'Clock and recording' },
