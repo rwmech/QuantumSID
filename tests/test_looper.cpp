@@ -94,6 +94,14 @@ struct Rig : Looper::Host {
     }
   }
   void wait(uint64_t us, uint64_t step = 1000) { until(now + us, step); }
+  // As the task of the loops does it: it sleeps until next() says
+  void sleep(uint64_t us) {
+    const uint64_t to = now + us;
+    while (now < to) {
+      now = std::min(std::max(looper.next(now), now + 1), to);
+      looper.tick(now, *this);
+    }
+  }
   void press(int key, int velocity, uint64_t at) {
     const uint8_t msg[3] = {0x90, static_cast<uint8_t>(key), static_cast<uint8_t>(velocity)};
     looper.key(hands, msg, at, *this);
@@ -1954,14 +1962,13 @@ TEST(looper_another_instrument) {
   CHECK_EQ(rig.looper.pattern(4, 0).count(), 2);
 }
 
-// The click: on the beats of the shared clock while anything records, by the instrument picked
 TEST(looper_click_ends_where_it_began) {
   // Its end is handed over as early as its start, and goes to the instrument that struck it, also
   // when another is picked within the 30 ms. A loop on the same key is not ended by it
   Rig rig;
   Looper::Settings a, b;
   a.channel = 3;
-  a.lead = 20000;
+  a.lead = 3000;  // less than the 10 ms that next() looks ahead at most
   b.channel = 5;
   rig.looper.set(1, a, rig.now, rig);
   rig.looper.set(2, b, rig.now, rig);
@@ -1977,12 +1984,12 @@ TEST(looper_click_ends_where_it_began) {
   }
   rig.looper.click = 1;
   rig.sent.clear();
-  rig.wait(3000000);
+  rig.sleep(3000000);
   int offs = 0;
   for (const Sent &m : rig.sent) {
     if (m.track != 1 || !m.off() || m.msg[1] < Looper::kClickKey) continue;
     offs++;
-    CHECK(m.clock >= m.now + 19000);
+    CHECK(m.clock >= m.now + 3000);
   }
   CHECK(offs >= 5);
   CHECK_EQ(rig.sounding(1), 0);
@@ -2015,6 +2022,7 @@ TEST(looper_click_ends_where_it_began) {
   CHECK(loops >= 2);
 }
 
+// The click: on the beats of the shared clock while anything records, by the instrument picked
 TEST(looper_click) {
   for (const int32_t early : {0, 40000}) {
     Rig rig;

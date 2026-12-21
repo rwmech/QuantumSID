@@ -20,6 +20,7 @@
 #include "band_looper.h"
 #include "band_midi_file.h"
 #include "band_song.h"
+#include "qsid_crc.h"
 #include "test.h"
 
 using band::Event;
@@ -1011,4 +1012,255 @@ TEST(midi_file_that_is_broken) {
   }
   CHECK(opened > 300);
   CHECK(ours > 5);
+}
+
+namespace {
+
+// Where our own events are in one of ours, as write_midi() puts them in the first chunk
+struct Own {
+  size_t head = 0, head_size = 0, end = 0;
+  std::vector<std::pair<size_t, size_t>> patterns;
+};
+Own find_own(const std::vector<uint8_t> &b) {
+  Own o;
+  size_t p = 22;
+  const size_t stop = 22 + (size_t{b[18]} << 24 | size_t{b[19]} << 16 | size_t{b[20]} << 8 | b[21]);
+  while (p < stop) {
+    while (b[p] & 0x80) p++;
+    p++;
+    if (b[p] != 0xFF) break;  // there are only meta events in it
+    const int type = b[p + 1];
+    p += 2;
+    uint32_t n = 0;
+    while (b[p] & 0x80) n = n << 7 | (b[p++] & 127);
+    n = n << 7 | b[p++];
+    if (type == 0x7F && n > sizeof(band::kOwnMark) && memcmp(&b[p], band::kOwnMark, sizeof(band::kOwnMark)) == 0) {
+      const size_t at = p + sizeof(band::kOwnMark), size = n - sizeof(band::kOwnMark);
+      if (b[at] == 'H') o.head = at, o.head_size = size;
+      if (b[at] == 'P') o.patterns.push_back({at, size});
+      if (b[at] == 'E') o.end = at;
+    }
+    p += n;
+  }
+  return o;
+}
+// Its sum made right again, as somebody who knows how would do it
+void sign(std::vector<uint8_t> &b, const Own &o) {
+  uint32_t crc = qsid::crc32(&b[o.head], o.head_size);
+  for (const auto &p : o.patterns) crc = qsid::crc32(&b[p.first], p.second, crc);
+  for (int i = 0; i < 4; i++) b[o.end + 1 + i] = static_cast<uint8_t>(crc >> (8 * i));
+}
+
+struct Enough : band::MidiOut {  // says it is enough after so many
+  size_t most;
+  std::vector<Note> all;
+  explicit Enough(size_t most) : most(most) {}
+  bool send(uint32_t tick, const uint8_t msg[3]) override {
+    all.push_back({tick, msg[0] & 0xF0, msg[1], msg[2]});
+    return all.size() < most;
+  }
+};
+
+}  // namespace
+
+TEST(midi_file_signed_again_after_a_change) {
+  // The head of one of ours is changed and its sum made right: it is ours only if all of the head
+  // is in range, and a load that is refused changes nothing
+  test::Random random(31);
+  Rig rig;
+  random_song(rig, random, 5, 6);
+  File good;
+  CHECK(good.write(rig.looper, rig.song));
+  const Own own = find_own(good.bytes);
+  if (!CHECK(own.head && own.end && !own.patterns.empty())) return;
+  File f;
+  Rig other;
+  int ours = 0, not_ours = 0;
+  for (int i = 0; i < 3000; i++) {
+    f.bytes = good.bytes;
+    for (uint32_t k = 1 + random.below(3); k > 0; k--) {
+      // Mostly what says how much is in it: tempo, beats, repeat, scenes, entries, patterns
+      const size_t at = random.below(2) ? 9 + random.below(7) : 24 + random.below(static_cast<uint32_t>(own.head_size - 24));
+      f.bytes[own.head + at] = static_cast<uint8_t>(random.below(4) ? random.below(256) : f.bytes[own.head + at] + 1);
+    }
+    if (i == 0) f.bytes[own.head + 14] = 199;  // the entries of the review
+    sign(f.bytes, own);
+    if (f.open()) continue;
+    other.song.tempo = 777;  // not a tempo a song can have
+    const Song before = other.song;
+    MidiReader::Left left;
+    const bool loaded = f.reader->load(other.looper, other, other.now, other.song, left);
+    CHECK_EQ(loaded, f.reader->ours());
+    if (loaded) {
+      ours++;
+      CHECK(band::is_good(other.song));
+      CHECK(band::bars_of(other.song) >= 0);
+    } else {
+      not_ours++;
+      CHECK(memcmp(&before, &other.song, sizeof(Song)) == 0);
+    }
+    if (i == 0) CHECK(!loaded);
+  }
+  CHECK(ours > 20);
+  CHECK(not_ours > 20);
+}
+
+TEST(midi_file_running_status_over_meta_and_sysex) {
+  // It goes on over a meta event, as in many files, but not over a sysex. And a meta event that
+  // says it is longer than its chunk ends the chunk there
+  {
+    Made m(1, 1, 480);
+    m.begin();
+    m.add(0, {0x90, 60, 90});
+    m.add(0, {0xFF, 0x01, 1, 'x'});
+    m.add(240, {60, 0});
+    m.add(0, {62, 90});
+    m.add(240, {62, 0});
+    m.end();
+    std::unique_ptr<MidiReader> r(new MidiReader);
+    CHECK(r->open(m.all.data(), m.all.size()) == nullptr);
+    CHECK(!r->cut_short());
+    if (CHECK_EQ(r->parts(), 1)) CHECK_EQ(r->part(0).notes, 2);
+  }
+  {
+    Made m(1, 1, 480);
+    m.begin();
+    m.add(0, {0x90, 60, 90});
+    m.add(0, {0xF0, 1, 0xF7});
+    m.add(240, {60, 0});
+    m.add(0, {62, 90});
+    m.end();
+    std::unique_ptr<MidiReader> r(new MidiReader);
+    CHECK(r->open(m.all.data(), m.all.size()) == nullptr);
+    CHECK(r->cut_short());
+    if (CHECK_EQ(r->parts(), 1)) CHECK_EQ(r->part(0).notes, 1);
+  }
+  {
+    Made m(1, 2, 480);
+    m.begin();
+    m.add(0, {0xFF, 0x03, 100, 'A', 'B'});
+    m.end();
+    m.begin();
+    m.name("Real");
+    for (int i = 0; i < 40; i++) {
+      m.add(0, {0x90, 40 + i, 90});
+      m.add(100, {0x80, 40 + i, 0});
+    }
+    m.end();
+    std::unique_ptr<MidiReader> r(new MidiReader);
+    CHECK(r->open(m.all.data(), m.all.size()) == nullptr);
+    CHECK(r->cut_short());
+    CHECK_EQ(strlen(r->title()), 0u);
+    if (CHECK_EQ(r->parts(), 1)) CHECK_EQ(r->part(0).notes, 40);
+  }
+}
+
+TEST(midi_file_with_many_tracks) {
+  // A key held at the end of a track is let go there, and not by the next one. Tracks after 256
+  // are left out, and said to be
+  Made m(1, 300, 480);
+  m.begin();
+  m.add(0, {0x90, 60, 90});  // never let go
+  m.end();
+  m.begin();
+  m.add(100, {0x80, 60, 0});  // an end without a start
+  m.add(0, {0x90, 62, 90});
+  m.add(100, {0x80, 62, 0});
+  m.end();
+  for (int i = 2; i < 300; i++) {
+    m.begin();
+    m.add(0, {0x90 | (i & 7), 30 + i % 90, 90});
+    m.add(100, {0x80 | (i & 7), 30 + i % 90, 0});
+    m.end();
+  }
+  std::unique_ptr<MidiReader> r(new MidiReader);
+  CHECK(r->open(m.all.data(), m.all.size()) == nullptr);
+  CHECK(r->cut_short());
+  if (!CHECK(r->parts() >= 2)) return;
+  CHECK(r->part(0).chunk == 0 && r->part(0).notes == 1 && r->part(0).lowest == 60);
+  CHECK(r->part(1).chunk == 1 && r->part(1).notes == 1 && r->part(1).lowest == 62);
+  for (int i = 0; i < r->parts(); i++) CHECK(r->part(i).chunk < 256);
+}
+
+TEST(midi_file_with_a_long_silence) {
+  // Longer than the 4 bytes of a wait can say: it goes as several, and every time is right
+  Rig rig;
+  rig.beats = 9;
+  rig.tell();
+  Song &s = rig.song;
+  s.beats = 9;
+  s.scenes = 2;
+  for (int t = 0; t < band::kTracks; t++) s.scene[0][t] = s.scene[1][t] = band::kNothing;
+  s.scene[0][0] = 0;
+  s.entries = band::kMostEntries;
+  for (int i = 0; i < s.entries; i++) s.order[i] = {1, 255};
+  s.order[0] = {0, 1};
+  s.order[s.entries - 1] = {0, 1};
+  rig.store->pattern[0][0].insert(make_note(0, 100, 64, 90));
+  s.scene[0][1] = 0;  // and a knob alone, the same message on both sides of the silence
+  Event knob = {};
+  knob.kind = band::EVENT_CONTROL;
+  knob.a = 7;
+  knob.b = 100;
+  rig.store->pattern[1][0].insert(knob);
+  CHECK(band::is_good(s));
+  const int bars = band::bars_of(s);
+  CHECK(int64_t{bars} * 9 * 960 > (1 << 28));
+  File f;
+  if (!CHECK(f.write(rig.looper, s))) return;
+  CHECK_EQ(f.bars, bars);
+  CHECK(f.open() == nullptr);
+  CHECK(f.reader->ours());
+  CHECK(!f.reader->cut_short());
+  CHECK_EQ(f.reader->bars(), bars);
+  if (CHECK_EQ(f.reader->parts(), 1)) CHECK_EQ(f.reader->part(0).notes, 2);
+  // Other programs end running status at a meta event, so there is a status after each
+  int splits = 0;
+  for (size_t i = 0; i + 4 < f.bytes.size(); i++) {
+    if (f.bytes[i] != 0xFF || f.bytes[i + 1] != 0x01 || f.bytes[i + 2] != 0) continue;
+    splits++;
+    size_t k = i + 3;
+    while (f.bytes[k] & 0x80) k++;
+    CHECK(f.bytes[k + 1] & 0x80);
+  }
+  CHECK(splits >= 2);
+}
+
+TEST(midi_file_play_through_that_is_told_it_is_enough) {
+  // What was struck still ends, with the pedal and the bend
+  test::Random random(12);
+  for (int round = 0; round < 40; round++) {
+    Rig rig;
+    random_song(rig, random, 3, 4);
+    for (int t = 0; t < 3; t++) {
+      Pattern &p = rig.store->pattern[t][rig.song.track[t].slot];
+      Event pedal = {};
+      pedal.kind = band::EVENT_CONTROL;
+      pedal.a = 64;
+      pedal.b = 127;
+      p.insert(pedal);
+      Event bend = {};
+      bend.kind = band::EVENT_BEND;
+      bend.a = 10;
+      bend.b = 80;
+      p.insert(bend);
+    }
+    for (int t = 0; t < 3; t++) {
+      Enough out(1 + random.below(40));
+      band::play_through(rig.looper, rig.song, t, band::bars_of(rig.song), out);
+      int down[128] = {};
+      bool pedal = false, bent = false;
+      for (const auto &[at, status, a, b] : out.all) {
+        if (status == 0x90 && b) down[a]++;
+        if (status == 0x80 || (status == 0x90 && !b)) {
+          CHECK(down[a] > 0);  // only what was struck
+          down[a] = 0;
+        }
+        if (status == 0xB0 && a == 64) pedal = b != 0;
+        if (status == 0xE0) bent = a != 0 || b != 64;
+      }
+      CHECK(std::all_of(down, down + 128, [](int n) { return n == 0; }));
+      CHECK(!pedal && !bent);
+    }
+  }
 }
