@@ -34,7 +34,8 @@ enum class Role : uint8_t {
 struct Event {
     enum Kind : uint8_t {
         Frame,  // something came in. Nothing in it is checked but the length
-        Sent,   // how the oldest send() went that has not been told yet. None for send_all()
+        Sent,   // how the oldest send() went that has not been told yet. Exactly one for each
+                // send(), in order, see Outbox::about(). None for send_all()
         Wake    // never leaves next()
     };
     Kind kind;
@@ -45,6 +46,7 @@ struct Event {
     int8_t rssi;
     int64_t at;  // esp_timer_get_time() of when it happened
     uint8_t data[band::kMaxFrame];
+    uint32_t word;  // inside band_radio.cpp only: which word of the radio a Sent was, from 1
 };
 
 struct Figures {

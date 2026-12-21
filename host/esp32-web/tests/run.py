@@ -5,12 +5,14 @@
 # Usage: python tests/run.py [--bugs] [--cxx g++] [--cjson folder] [name filter]
 #
 # --bugs plants one bug at a time in a copy and checks that the named test goes red. Nothing
-# in the source tree is changed. Work files go to .pio/tests.
+# in the source tree is changed. Work files go to .pio/tests. All 591 took 35 minutes on a PC
+# with 32 threads: each line is printed as soon as it is known.
 #
 # Copyright (C) 2026 Robert Mech
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import argparse
+import concurrent.futures
 import glob
 import os
 import re
@@ -120,6 +122,7 @@ BUGS = [
     ("the_usb_task_hears_of_each_new_use_once", "port_copy.h", "        seen_ = use;\n", ""),
     ("the_usb_task_hears_of_each_new_use_once", "port_copy.h", "if (use == seen_) {", "if (false) {"),
     ("the_usb_task_hears_of_each_new_use_once", "port_copy.h", " || ends || learning();", " || learning() || ends;"),
+    ("band_unit_lets_go_when_its_port_overflows", "band_unit.cpp", "        if (next == Host::Next::LetGo) {\n            out_.let_go();\n", "        if (next == Host::Next::LetGo) {\n"),
     ("band_unit_lets_go_when_its_port_overflows", "port_copy.h", "            out_.store(in_.load(std::memory_order_acquire), std::memory_order_release);\n            return Next::LetGo;", "            return Next::LetGo;"),
     ("band_unit_lets_go_of_a_keyboard_that_is_plugged_in_again", "port_copy.h", "            put(m, 0);\n", ""),
     ("band_unit_takes_no_port_outside_the_band", "band_unit.cpp", "        if (ok && in_) {\n            use_port", "        if (ok) {\n            use_port"),
@@ -159,6 +162,14 @@ BUGS = [
     ("band_unit_checks_what_was_stored", "band_unit.cpp", "band::is_main_hotspot(h.ssid) && ", ""),
     ("the_main_board_plays_beside_everybody", "midi.cpp", "return who == kBand ? kFar : kOwn;", "return kOwn;"),
     ("a_pedal_holds_the_keys_of_its_own_keyboard", "midi.cpp", "            key_ends(side, channel, held,", "            key_ends(kOwn, channel, held,"),
+    ("sound_off_forgets_only_the_keys_of_the_keyboard_it_came_from", "midi.cpp", "    memset(g_held[side][channel], kNone, sizeof g_held[side][channel]);\n", "    memset(g_held, kNone, sizeof g_held);\n"),
+    ("sound_off_forgets_only_the_keys_of_the_keyboard_it_came_from", "midi.cpp", "forget_channel(side, channel);", "forget_channel(kOwn, channel);"),
+    ("letting_go_touches_only_the_own_side", "midi.cpp", "if (has_keyboard(who) && keys) {", "if (who == kBand && keys) {"),
+    ("the_keys_here_end_in_their_own_task_when_the_band_comes_or_goes", "midi.cpp", "    let_go(kKeyboard, false, false);", "    let_go(kKeyboard);"),
+    ("the_keys_here_end_in_their_own_task_when_the_band_comes_or_goes", "midi.cpp", "        end_keys(kOwn);\n", ""),
+    ("the_keys_here_end_in_their_own_task_when_the_band_comes_or_goes", "midi.cpp", "    g_own_keys_go = true;\n", ""),
+    ("the_keys_here_end_in_their_own_task_when_the_band_comes_or_goes", "midi.cpp", "        keyboard_round();  // its task\n", ""),
+    ("the_keys_here_end_in_their_own_task_when_the_band_comes_or_goes", "midi.cpp", "g_own_keys_go.exchange(false)", "g_own_keys_go.load()"),
     ("a_pedal_holds_the_keys_of_its_own_keyboard", "midi.cpp", "if (!take_ring(side, channel, note)) {", "{"),
     ("a_pedal_holds_the_keys_of_its_own_keyboard", "midi.cpp", "if (n != latest && take_ring(side, c, n)) {", "if (take_ring(side, c, n)) {"),
     ("a_pedal_holds_the_keys_of_its_own_keyboard", "midi.cpp", "kind == 0xb0 && d1 == 123 && g_shared", "false"),
@@ -224,8 +235,8 @@ BUGS = [
      "end(channel, d1 + settings::get(Set::Transpose), 0, t0, Hurry::Key);"),
     ("pedal_let_go_while_learning", "mapping.cpp", "if (slot_[i].down && slot_[i].map.source == s", "if (false && slot_[i].map.source == s"),
     ("a_full_list_says_so", "mapping.cpp", "    if (left >= kMaxMaps) {\n        return Added::Full;", "    if (left >= kMaxMaps) {\n        return Added::Ok;"),
-    ("closing_one_page_leaves_the_other", "midi.cpp", "} else if (who <= kMaxPages && (g_page_held[who - 1][channel][n / 8] >> n % 8 & 1)) {",
-     "} else if (g_sounding[channel][n]) {"),
+    ("closing_one_page_leaves_the_other", "midi.cpp", "            if (g_page_held[who - 1][channel][n / 8] >> n % 8 & 1) {",
+     "            if (g_sounding[channel][n]) {"),
     ("a_late_cancel_leaves_the_next_learner_alone", "midi.cpp", "if (page != kNobody && g_learner != kNobody && page != g_learner) {", "if (false) {"),
     ("a_late_cancel_leaves_the_next_learner_alone", "midi.cpp", "if (page != kNobody && g_learner", "if (g_learner"),
     ("a_page_that_lost_its_connection_for_a_moment_can_cancel", "midi.cpp", "page != kNobody && g_learner != kNobody && page", "page != kNobody && page"),
@@ -535,7 +546,26 @@ BUGS = [
     ("radio_refuses_what_does_not_fit", "band_outbox.h", "count_ >= kRoom || ", ""),
     ("radio_refuses_what_does_not_fit", "band_outbox.h", "len > band::kMaxFrame", "len > band::kMaxFrame + 1"),
     ("radio_goes_on_when_nobody_says_how_it_went", "band_outbox.h", "        since_ = now;\n", ""),
-    ("radio_goes_on_when_nobody_says_how_it_went", "band_outbox.h", "return flying_ && memcmp(item_[first_].to, to, 6) == 0;", "return flying_ || to == nullptr;"),
+    ("radio_goes_on_when_nobody_says_how_it_went", "band_outbox.h", "if (air && at == air_ && memcmp(item_[first_].to, to, 6) == 0) {", "if (air && at == air_) {"),
+    ("radio_leaves_out_a_late_word_to_the_same_peer", "band_outbox.h", "if (older < kRemembered && memcmp(to_[at % kRemembered], to, 6) == 0) {", "if (false) {"),
+    ("radio_leaves_out_a_late_word_to_the_same_peer", "band_outbox.h", "if (older < UINT32_MAX / 2 && older >= kRemembered) {", "if (false) {"),
+    ("radio_leaves_out_a_late_word_to_the_same_peer", "band_outbox.h", "            skew_ = air_ - n;\n", ""),
+    ("radio_leaves_out_a_late_word_to_the_same_peer", "band_outbox.h", "const uint32_t at = n + skew_;", "const uint32_t at = n;"),
+    ("radio_leaves_out_a_late_word_to_the_same_peer", "band_outbox.h", "        taken_ = 0;\n", ""),
+    ("radio_leaves_out_a_late_word_to_the_same_peer", "band_outbox.h", "            memcpy(to_[air_ % kRemembered], item_[first_].to, 6);\n", ""),
+    ("radio_leaves_out_a_late_word_to_the_same_peer", "band_outbox.h", "            flying_ = false;\n            took_ = false;\n", "            flying_ = false;\n"),
+    ("radio_tells_once_for_each_in_order_when_a_word_comes_late", "band_radio.cpp", "            g_out->took();  // its word", "            // its word"),
+    ("radio_tells_once_for_each_in_order_when_a_word_comes_late", "band_radio.cpp", "const uint32_t word = ++g_words;", "const uint32_t word = g_words;"),
+    ("radio_tells_once_for_each_in_order_when_a_word_comes_late", "band_radio.cpp", "    const uint32_t word = ++g_words;  // counted before anything can be lost, see Outbox::about()\n    if (!to) {\n        return;\n    }\n", "    if (!to) {\n        return;\n    }\n    const uint32_t word = ++g_words;\n"),
+    ("radio_heals_a_skipped_word_on_one_peer", "band_outbox.h", "if (took_ && !landed_ && late_by_one_ == 1 && others_ == 0) {", "if (false) {"),
+    ("radio_puts_right_a_wrong_guess_about_a_skip", "band_outbox.h", " && others_ == 0) {", ") {"),
+    ("radio_puts_right_a_wrong_guess_about_a_skip", "band_outbox.h", "(older == 1 ? late_by_one_ : others_)++;", "late_by_one_++;"),
+    ("radio_puts_right_a_wrong_guess_about_a_skip", "band_outbox.h", "        if (air && memcmp(item_[first_].to, to, 6) == 0) {\n            skew_ = air_ - n;", "        if (air && memcmp(item_[first_].to, to, 6) == 0) {\n            skew_ = skew_;"),
+    ("an_answer_goes_in_pieces_and_not_for_ever", "timing.h", "if (now() > until || !send(", "if (!send("),
+    ("an_answer_goes_in_pieces_and_not_for_ever", "timing.h", "std::min(piece, size - at)", "size - at"),
+    ("an_answer_goes_in_pieces_and_not_for_ever", "timing.h", "|| !send(data + at,", "|| send(data + at,"),
+    ("radio_tells_once_for_each_in_order_when_a_word_comes_late", "band_radio.cpp", "    g_words = 0;  // the callback is not registered yet\n", ""),
+    ("radio_tells_once_for_each_in_order_when_a_word_comes_late", "band_radio.cpp", "g_out->about(e.word, e.peer) && ", "g_out->flying() && memcmp(g_out->current().to, e.peer, 6) == 0 && "),
     ("radio_makes_room_for_a_new_peer", "band_outbox.h", "        memmove(peer_[1], peer_[0], static_cast<size_t>(at) * 6);\n        memcpy(peer_[0], to, 6);\n", "        memcpy(peer_[at], to, 6);\n"),
     ("radio_makes_room_for_a_new_peer", "band_outbox.h", "                count_--;\n                return;", "                return;"),
     ("radio_wakes_its_owner", "band_radio.cpp", "g_on && !g_awake.exchange(true) &&", "g_on &&"),
@@ -657,13 +687,15 @@ def remove(path):
 
 
 def includes(path, seen=None):
-    """The headers of main/ that a file there uses, also through another one."""
+    """The headers of main/ that a file there or a test uses, also through another one, such as a
+    header of the tests."""
     seen = set() if seen is None else seen
     with open(path, encoding="utf-8") as f:
         for h in re.findall(r'#include "([\w.]+)"', f.read()):
-            if h not in seen and os.path.isfile(os.path.join(MAIN, h)):
-                seen.add(h)
-                includes(os.path.join(MAIN, h), seen)
+            for folder in (MAIN, HERE):
+                if h not in seen and os.path.isfile(os.path.join(folder, h)):
+                    seen.add(h)
+                    includes(os.path.join(folder, h), seen)
     return seen
 
 
@@ -708,14 +740,21 @@ def main():
             sys.exit(text)
         return exe
 
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count() or 4)
+
+    def build_all(jobs):
+        """{key: (build arguments)} to {key: object}, all at once"""
+        futures = {key: pool.submit(build, *arguments) for key, arguments in jobs.items()}
+        return {key: future.result() for key, future in futures.items()}
+
     def has_test(path, name):
         with open(path, encoding="utf-8") as f:
             return "TEST(%s)" % name in f.read()
 
     fixed = [os.path.join(args.cjson, "cJSON.c"), os.path.join(TOP, "tests", "main.cpp")]
     fixed += sorted(glob.glob(os.path.join(TOP, "common", "*.cpp")))
-    shared = {f: build(f, os.path.basename(f)) for f in fixed}
-    engine = {f: build(f, "engine_" + os.path.basename(f)) for f in [os.path.join(TOP, "engine", s) for s in ENGINE]}
+    shared = build_all({f: (f, os.path.basename(f)) for f in fixed})
+    engine = build_all({f: (f, "engine_" + os.path.basename(f)) for f in [os.path.join(TOP, "engine", s) for s in ENGINE]})
     all_tests = sorted(glob.glob(os.path.join(HERE, "*_test.cpp")))
     programs = []
     for name, board, sources, test_files in (
@@ -723,8 +762,8 @@ def main():
             ("settings", False, ["settings.cpp", "text.cpp"], [os.path.join(HERE, SETTINGS_TEST)]),
             ("board", True, BOARD_SOURCES, [os.path.join(HERE, BOARD_TEST)])):
         objects = dict(shared, **engine) if board else dict(shared)
-        for f in [os.path.join(MAIN, s) for s in sources] + test_files:
-            objects[f] = build(f, name + "_" + os.path.basename(f), board=board)
+        objects.update(build_all({f: (f, name + "_" + os.path.basename(f), (), True, board)
+                                  for f in [os.path.join(MAIN, s) for s in sources] + test_files}))
         if None in objects.values():
             return 1
         programs.append((link(list(objects.values()), name), board, objects, test_files))
@@ -762,7 +801,8 @@ def main():
             for h in glob.glob(os.path.join(MAIN, "*.h")):
                 if os.path.basename(h) != name:
                     shutil.copy(h, folder)
-            touched = test_files + [f for f in objects if os.path.dirname(f) == MAIN and name in includes(f)]
+            touched = [f for f in objects if os.path.dirname(f) in (MAIN, HERE) and name in includes(f)]
+        jobs = {}
         for f in touched:
             if f in test_files:
                 source = f
@@ -770,14 +810,15 @@ def main():
                 source = os.path.join(folder, os.path.basename(f))
                 if source != planted:
                     shutil.copy(f, source)
-            swapped[f] = build(source, "bug_" + os.path.basename(f), [folder], False, board)
+            jobs[f] = (source, "bug_" + os.path.basename(f), [folder], False, board)
+        swapped.update(build_all(jobs))
         if None in swapped.values():
             sys.exit("bug %d (%s) does not build" % (number, test))
         code, text = run([link(list(swapped.values()), "bug%d" % number), test])
         remove(os.path.join(WORK, "bug%d.exe" % number))
         missed += code == 0
-        print("%s  %s: %s" % ("caught" if code else "MISSED", test, original.strip().splitlines()[0][:70]))
-    print("%d bugs planted, %d caught, %d missed" % (tried, tried - missed, missed))
+        print("%s  %s: %s" % ("caught" if code else "MISSED", test, original.strip().splitlines()[0][:70]), flush=True)
+    print("%d bugs planted, %d caught, %d missed" % (tried, tried - missed, missed), flush=True)
     return 1 if missed or not tried else 0
 
 

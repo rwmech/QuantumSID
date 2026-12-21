@@ -30,9 +30,6 @@
 #include "freertos/task.h"
 #include "midi.h"
 #include "nvs.h"
-#ifndef QSID_MAIN_BOARD
-#include "sid_unit.h"
-#endif
 #include "usb/usb_host.h"
 #include "util.h"
 
@@ -63,6 +60,7 @@ enum class Phase : uint8_t {
 };
 
 usb_host_client_handle_t g_client = nullptr;
+Port g_port = {};  // set before start(), only read after it
 std::atomic<usb_host_client_handle_t> g_woken{nullptr};  // g_client, for other tasks once it is there
 usb_device_handle_t g_dev = nullptr;
 usb_transfer_t *g_in[kTransfers] = {};
@@ -170,13 +168,9 @@ void parse_packets(const uint8_t *p, int len, int64_t t0)
     for (int i = 0; i + 4 <= len; i += 4) {
         const uint8_t n = kLen[p[i] & 0x0f];
         if (n && (p[i + 1] & 0x80)) {
-#ifdef QSID_MAIN_BOARD
-            midi::input(midi::kKeyboard, p + i + 1, n, t0);
-#else
-            if (sid_unit::from_port(p + i + 1, n, t0)) {  // the main board may want it elsewhere
+            if (!g_port.heard || g_port.heard(p + i + 1, n, t0)) {  // the main board may want it elsewhere
                 midi::input(midi::kKeyboard, p + i + 1, n, t0);
             }
-#endif
         }
     }
 }
@@ -321,9 +315,9 @@ void give_up_or_restart()
 void fail_stream()
 {
     midi::stalled();  // close_device() follows if it was pulled out
-#ifndef QSID_MAIN_BOARD
-    sid_unit::port_lost();  // and at the main board
-#endif
+    if (g_port.lost) {
+        g_port.lost();  // and at the main board
+    }
     if (g_claimed) {
         usb_host_endpoint_halt(g_dev, g_target.endpoint);
         usb_host_endpoint_flush(g_dev, g_target.endpoint);
@@ -446,9 +440,9 @@ void close_device()
     g_dev = nullptr;
     g_gone = false;
     midi::release(midi::kKeyboard);
-#ifndef QSID_MAIN_BOARD
-    sid_unit::port_lost();  // a keyboard plugged in again at once looks the same to the main board
-#endif
+    if (g_port.lost) {
+        g_port.lost();  // a keyboard plugged in again at once looks the same to the main board
+    }
     if (g_phase != Phase::PortOff) {
         g_phase = Phase::Idle;
         g_restarts = 0;
@@ -495,9 +489,9 @@ void client_task(void *)
         const bool busy = g_phase == Phase::Draining || g_phase == Phase::Waiting ||
                           g_phase == Phase::PortOff || g_gone;
         usb_host_client_handle_events(g_client, busy ? pdMS_TO_TICKS(5) : portMAX_DELAY);
-#ifndef QSID_MAIN_BOARD
-        sid_unit::port_round();
-#endif
+        if (g_port.round) {
+            g_port.round();
+        }
 
         if (g_gone && g_dev) {
             // The library returns every transfer of a removed device
@@ -558,6 +552,8 @@ void library_task(void *parent)
 }
 
 }  // namespace
+
+void use_port(const Port &port) { g_port = port; }
 
 void wake()
 {

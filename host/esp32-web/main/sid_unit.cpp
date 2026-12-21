@@ -64,6 +64,7 @@ struct : unit::Instrument {
     void begins(bool on) override
     {
         midi::shared(on);
+        usb_midi::wake();  // for what the keyboard here holds, see midi::keyboard_round()
         if (on) {
             offers::start();
         }
@@ -200,6 +201,7 @@ void port_round()
     if (the_port().changed()) {
         midi::stalled();
     }
+    midi::keyboard_round();
 }
 
 void port_lost()

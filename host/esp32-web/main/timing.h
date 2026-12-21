@@ -1,7 +1,8 @@
 /*
  * timing.h
  * Description: small clocks: how much is still waiting for the serial wire, how long a request
- *              may take to arrive, when an update is kept, and when the home network is tried again
+ *              may take to arrive, and an answer to be read, when an update is kept, and when the
+ *              home network is tried again
  * Status: complete, tested on a PC by tests/timing_test.cpp
  * Required: none. No ESP-IDF, so that the PC can test it. Times are in microseconds
  *
@@ -153,3 +154,24 @@ private:
     int64_t tried_ = 0;
     int64_t next_ = 0;
 };
+
+// An answer in pieces with a time limit for the whole of it. One send may wait for the socket as
+// long as the server lets it (send_wait_timeout, 3 s), so a client that reads a little every
+// 2.9 s would hold the only task of the server for minutes with one big send. send(data, n) is
+// true if the piece went out, now() is the time. False if a piece failed or time ran out: then
+// the connection has to be closed.
+constexpr size_t kAnswerPiece = 4096;
+constexpr int64_t kAnswerUs = 20000000;
+
+template <typename Send, typename Now>
+bool send_in_pieces(const char *data, size_t size, Send send, Now now, size_t piece = kAnswerPiece,
+                    int64_t limit = kAnswerUs)
+{
+    const int64_t until = now() + limit;
+    for (size_t at = 0; at < size; at += piece) {
+        if (now() > until || !send(data + at, std::min(piece, size - at))) {
+            return false;
+        }
+    }
+    return true;
+}
