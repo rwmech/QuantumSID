@@ -100,6 +100,8 @@ MEMORY_BUGS = {
     "fewer voices than asked count": ("    if (g_short_of_voices) return false;\n", "", "fewer voices than asked for"),
     "no second try after the reset": ("loaded = g_short_of_voices && load(source, voices);", "loaded = false;",
                                       "fewer voices than asked for"),
+    "a shortfall is remembered": ("    g_short_of_voices = false;  // also for the returns before AMY is asked\n", "",
+                                  "is tried 2 times"),
     "the chorus comes with the first sound": ("    amy_add_message(chorus_on);\n", "", "delay lines after the start"),
     # In sound_table.cpp: the piano without the margin of run.py --sizes
     "the table has no margin": ("sound_table.cpp", "demo::Style::Chords, 2048, 20384}", "demo::Style::Chords, 1920, 19968}",
