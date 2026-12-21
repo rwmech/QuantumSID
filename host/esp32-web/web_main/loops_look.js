@@ -1,7 +1,7 @@
 /*
  * loops_look.js
  * Description: how the Looper page is laid out: all loops on the left, the chosen one on the right
- * Status: complete for loops, without scenes and songs
+ * Status: complete for loops and a song as a MIDI file, without editing scenes
  * Required: base.js, loops.css. loops.js fills it and does what its keys say
  *
  * Nothing in here knows what a loop is. Another layout is another LOOK and other styles, and
@@ -9,7 +9,8 @@
  *   data-do="record"     a key. What it does is DO.record in loops.js
  *   data-show="name"     its text, or its state, comes from SHOW.name
  *   data-draw="roll"     a canvas with the notes of a loop, and an <i> that runs over it
- *   data-box="rows"      a place that loops.js fills with the steps, or the line for the cursor
+ *   data-box="rows"      a place that loops.js fills with the steps, or the line for the cursor,
+ *                        or with what is in a MIDI file (data-box="song")
  *   data-track="2"       all of these inside belong to that track. Without it: to the chosen one
  *
  * Copyright (C) 2026 Robert Mech
@@ -42,6 +43,13 @@ const LOOK = (() => {
       el('span', { className: 'loop-label', data: { show: 'clickNote' } }, 'On a SID it takes one of its 3 voices')),
     set(small('Step', 'loop_step'), pick('step', 'Length of a step')));
 
+  // The song: all loops as one MIDI file, and one from elsewhere onto the instruments
+  const song = () => el('div', { className: 'loop-songbar', role: 'group', 'aria-label': 'Song' },
+    set(small('Song', 'loop_song'), el('input', { type: 'text', size: 18, maxLength: 40, placeholder: 'Song', 'aria-label': 'Name of the song', data: { do: 'songTitle', show: 'songTitle' } })),
+    set(key('songOpen', 'Open MIDI file'), el('input', { type: 'file', accept: '.mid,.midi,audio/midi', hidden: true, 'aria-label': 'MIDI file', data: { do: 'songFile' } }),
+      key('songSave', 'Save as MIDI file')),
+    set(key('songPlay', 'Play song', { show: 'songPlay' }), key('songStop', 'Stop song', { show: 'songStop' }), show('songPlace', 'span', 'loop-label')));
+
   // map: what a pad or knob can do with it, see main_board/knobs.h. Without a place: with the
   // instrument that is played
   const pads = (place) => [
@@ -59,6 +67,8 @@ const LOOK = (() => {
   return {
     page: () => [
       transport(),
+      song(),
+      el('div', { className: 'loop-offer', hidden: true, role: 'region', 'aria-label': 'What is in the MIDI file', data: { box: 'song' } }),
       show('kept', 'p', 'notice loop-notice'),
       el('div', { className: 'loop-lay' },
         el('div', {},

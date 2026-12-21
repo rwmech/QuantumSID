@@ -2,7 +2,7 @@
 # mock_loops.py
 # Description: the page of the main board on this PC with the looper in it. The band is the made-up
 #              one of mock_main.py, the looper and its clock are the real ones, compiled for the PC
-# Status: complete for loops. The firmware has them too, in main_board/looping.cpp. That part, which
+# Status: complete for loops and a song as a MIDI file. The firmware has them too, in main_board/looping.cpp. That part, which
 #         gives the keyboard to the instrument that records, is not in here
 # Required: Python 3.7 or later, mock_main.py, main_board/loops/run.py with a g++ and cJSON
 #
@@ -141,9 +141,27 @@ class LoopBand(Band):  # noqa: F821, it comes from mock_main.py
                     self.tell()
 
 
+MOST_FILE = 512 * 1024  # as band::kMostFile
+
+
+def instruments():
+    """As Looping::instruments() has them: [track, drums, name] and the name of each track."""
+    names = [None] * 12
+    for u in band.units:
+        names[u["place"] - 1] = u["name"]
+    return [[u["place"] - 1, u["kind"] == "sampler", u["name"]] for u in band.units], names
+
+
 class LoopHandler(Handler):  # noqa: F821
     def do_GET(self):
         url = urlparse(self.path)
+        if url.path == "/api/song.mid":
+            date = int((parse_qs(url.query).get("date") or ["0"])[0] or 0)
+            with band.lock:
+                data = bytes.fromhex(engine.ask("W", date, json.dumps(instruments()[1])))
+            if not data:
+                return self.reply(507, dict(error="The loops are more than fits in a MIDI file of 512 KB"))
+            return self.reply(200, data, "audio/midi")
         if url.path == "/api/loop":
             q = parse_qs(url.query)
             with band.lock:
@@ -166,6 +184,8 @@ class LoopHandler(Handler):  # noqa: F821
         return Handler.do_GET(self)  # noqa: F821
 
     def do_POST(self):
+        if self.path in ("/api/song", "/api/song/load"):
+            return self.song()
         if not self.path.startswith("/api/loop"):
             return Handler.do_POST(self)  # noqa: F821
         data = self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 1 << 16))
@@ -178,6 +198,28 @@ class LoopHandler(Handler):  # noqa: F821
                 problem, changed = engine.request("C", json.dumps(json.loads(data.decode())))
             band.tell()
         return self.reply(400, dict(error=problem)) if problem else self.reply(200, dict(changed=changed))
+
+    def song(self):
+        size = int(self.headers.get("Content-Length", 0))
+        most = MOST_FILE if self.path == "/api/song" else 1 << 16
+        if self.headers.get("X-QuantumSID") is None or not 0 < size <= most:
+            self.close_connection = True  # as the board does: what was not read is not waited for
+            if self.headers.get("X-QuantumSID") is None:
+                return self.reply(403, dict(error="This request did not come from the page"))
+            return self.reply(413, dict(error="This is not a MIDI file, or it is larger than 512 KB"))
+        data = self.rfile.read(size)
+        with band.lock:
+            if self.path == "/api/song":
+                answer = engine.ask("O", data.hex(), json.dumps(instruments()[0]))
+                return self.reply(400, dict(error=answer[1:])) if answer.startswith("!") else self.reply(200, json.loads(answer))
+            try:
+                body = json.dumps(json.loads(data.decode()))
+            except ValueError:
+                return self.reply(400, dict(error="That request makes no sense"))
+            sent, wrong, left = engine.ask("L", body).split("\t")
+            engine.take(sent)
+            band.tell()
+        return self.reply(400, dict(error=wrong)) if wrong else self.reply(200, json.loads(left))
 
     def work(self, what, query):
         if what == "key":

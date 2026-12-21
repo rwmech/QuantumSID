@@ -2,8 +2,8 @@
  * loop_host.cpp
  * Description: the looper of the main board as a program on a PC, for the mock of the page and
  *              to try it without boards. Not part of the firmware
- * Status: complete for loops
- * Required: loop_json.h, cJSON
+ * Status: complete for loops and a song as a MIDI file
+ * Required: loop_json.h, song_json.h, cJSON
  *
  * Reads a line, does it, answers with one line. Times are microseconds. Started and spoken to by
  * tools/mock_loops.py:
@@ -13,6 +13,10 @@
  *   M now tempo beats        tempo in 1/100 beats a minute, beats in a bar
  *   K now track s a b at     a key, pressed at that time
  *   C now json               what the page asks for. Answers with nothing, or what is wrong
+ *   O now hex json           a MIDI file. json: the instruments, [[track, drums, "name"], ...].
+ *                            Answers with what is in it, or ! and what is wrong
+ *   L now json               which part goes where. Answers as C does, with what was left out
+ *   W now date json          the song as a MIDI file in hex. json: the name of each track or null
  *   E now bytes              the same for events, in hex
  *   P now track slot         the pattern in hex
  *   S now                    the state as JSON, with the clock
@@ -21,6 +25,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include <stdio.h>
+#include <string.h>
 
 #include <algorithm>
 #include <iostream>
@@ -29,12 +34,15 @@
 #include <vector>
 
 #include "loop_json.h"
+#include "song_json.h"
 
 namespace {
 
 struct Program : band::Looper::Host {
     std::unique_ptr<band::LoopStore> store{new band::LoopStore};
     band::Looper looper{*store};
+    std::unique_ptr<song_json::Room> room{new song_json::Room};
+    song_json::Songs songs{*room};
     band::Beat beat = {};
     uint64_t now = 0;
     std::string out;
@@ -81,6 +89,23 @@ struct Program : band::Looper::Host {
 
 int digit(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : 0; }
 
+std::string hex_of(const uint8_t *data, size_t size)
+{
+    static const char kDigits[] = "0123456789abcdef";
+    std::string out(size * 2, '0');
+    for (size_t i = 0; i < size; i++) {
+        out[2 * i] = kDigits[data[i] >> 4];
+        out[2 * i + 1] = kDigits[data[i] & 15];
+    }
+    return out;
+}
+
+bool is_song(const cJSON *body)
+{
+    const cJSON *const word = cJSON_GetObjectItemCaseSensitive(body, "do");
+    return cJSON_IsString(word) && strcmp(word->valuestring, "song") == 0;
+}
+
 }  // namespace
 
 int main()
@@ -119,7 +144,7 @@ int main()
             std::string json;
             std::getline(in, json);
             cJSON *const body = cJSON_Parse(json.c_str());
-            wrong = loop_json::change(p.looper, p, body, p.now);
+            wrong = is_song(body) ? p.songs.change(body, p.looper, p.now) : loop_json::change(p.looper, p, body, p.now);
             const cJSON *const track = cJSON_GetObjectItemCaseSensitive(body, "track");
             if (!wrong && cJSON_IsNumber(track) && band::Looper::valid(track->valueint)) {
                 changed = p.looper.changed(track->valueint, p.looper.slot(track->valueint));
@@ -136,6 +161,67 @@ int main()
             if (!wrong) {
                 changed = p.looper.changed(data[0], data[1]);
             }
+        } else if (what == 'O') {
+            std::string hex, json;
+            in >> hex;
+            std::getline(in, json);
+            const size_t size = std::min(hex.size() / 2, band::kMostFile);
+            uint8_t *const file = p.songs.file();
+            for (size_t i = 0; i < size; i++) {
+                file[i] = static_cast<uint8_t>(digit(hex[2 * i]) << 4 | digit(hex[2 * i + 1]));
+            }
+            cJSON *const body = cJSON_Parse(json.c_str());
+            band::MidiReader::Instrument list[band::kTracks];
+            int count = 0;
+            for (const cJSON *one = cJSON_IsArray(body) ? body->child : nullptr; one && count < band::kTracks; one = one->next) {
+                const cJSON *const track = cJSON_GetArrayItem(one, 0), *const name = cJSON_GetArrayItem(one, 2);
+                if (cJSON_IsNumber(track) && band::Looper::valid(track->valueint) && cJSON_IsString(name)) {
+                    list[count++] = {static_cast<uint8_t>(track->valueint), cJSON_IsTrue(cJSON_GetArrayItem(one, 1)) != 0, name->valuestring};
+                }
+            }
+            const char *const problem = p.songs.open(hex.size() / 2, list, count);  // too large is its to say
+            Json j;
+            if (!problem) {
+                p.songs.offer(j);
+            }
+            cJSON_Delete(body);
+            p.out = problem ? std::string("!") + problem : j.take();
+        } else if (what == 'L') {
+            std::string json;
+            std::getline(in, json);
+            cJSON *const body = cJSON_Parse(json.c_str());
+            uint8_t voices[band::kTracks];
+            for (int i = 0; i < band::kTracks; i++) {
+                voices[i] = p.looper.settings(i).voices;
+            }
+            wrong = body ? p.songs.load(body, voices, p.looper, p, p.now) : "That request makes no sense";
+            cJSON_Delete(body);
+            Json j;
+            if (!wrong) {
+                p.songs.left(j);
+            }
+            std::cout << p.out << "\t" << (wrong ? wrong : "") << "\t" << (wrong ? "" : j.take()) << std::endl;
+            continue;
+        } else if (what == 'W') {
+            long long date = 0;
+            std::string json;
+            in >> date;
+            std::getline(in, json);
+            cJSON *const body = cJSON_Parse(json.c_str());
+            const char *names[band::kTracks] = {};
+            for (int i = 0; i < band::kTracks; i++) {
+                const cJSON *const name = cJSON_GetArrayItem(body, i);
+                names[i] = cJSON_IsString(name) ? name->valuestring : nullptr;
+            }
+            p.songs.prepare(p.looper, date, names);
+            for (int track = 0; track < band::kTracks; track++) {
+                for (int slot = 0; slot < band::kSlots; slot++) {
+                    p.songs.copy(p.looper, track, slot);
+                }
+            }
+            const size_t size = p.songs.write();
+            cJSON_Delete(body);
+            p.out = hex_of(p.songs.file(), size);
         } else if (what == 'P') {
             int track = 0, slot = 0;
             in >> track >> slot;
@@ -149,6 +235,7 @@ int main()
         } else if (what == 'S') {
             loop_json::View v;
             loop_json::look(p.looper, p.now, v);
+            p.songs.look(p.looper, p.now, v);
             Json j;
             j.obj().flag("running", p.beat.running).num("tempo", p.beat.tempo).num("beats", p.beat.beats_in_bar).num("beat", p.beat.number);
             j.num("since", p.beat.running ? static_cast<long long>(p.now - p.beat.clock) : 0);

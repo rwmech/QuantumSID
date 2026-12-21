@@ -7,7 +7,7 @@ The looper itself is `common/band_looper.h`, with its rules in the head of that 
 | `loop_json.h`, `loop_json.cpp` | what the page is told about the loops, a loop as bytes, and the check of everything the page asks for |
 | `song_json.h`, `song_json.cpp` | the song for the page: a MIDI file that comes in, what is in it and where each part would go, loading it, the file that goes out, play and stop |
 | `loop_json_test.cpp`, `run.py` | the PC tests of it. `run.py` also builds the next one |
-| `loop_host.cpp` | the looper as a program for the PC, one question and one answer in a line |
+| `loop_host.cpp` | the looper and the song as a program for the PC, one question and one answer in a line |
 | `../tools/mock_loops.py` | the page with that program behind it, and the made-up band of `mock_main.py` |
 | `../tools/loops_test.js` | clicks and types through the page |
 | `../../web_main/loops.js` | what the page does: copies of the loops, edits, keys, pictures |
@@ -48,3 +48,8 @@ The page talks to the board like this, all in `../web_band.inc`:
 - The file is read in the task of the web server, outside the lock of the loops: only the instruments are asked for inside it. Loading is inside it, because it puts the patterns in the looper. All that plays stops then anyway. Making a file copies the patterns one by one inside the lock, as storing them does, and writes the file from the copy outside it, so that no note of a loop waits for it. Measured on the PC for 8 tracks of 1,800 notes: 1.6 ms to read the file, 1.4 ms to load it, 7.4 ms to make one.
 - Decided here and open for the owner: loading a song replaces the loops of all instruments, like opening a project. The scenes and the order are kept only until the board restarts. A sampler counts as drums when parts are given out.
 - All of it takes about 3 MB of the external memory: 512 KB for the file, 481 KB to load one from another program, 1.94 MB for the copy a file is made from.
+
+On the Looper page a line under the clock has the name of the song, Open MIDI file, Save as MIDI file, Play song and Stop song. An opened file shows its parts in a box above the loops, each with the instrument it goes to, and Load. A file of ours shows no parts, it goes back where it came from. The page refuses a file over 512 KB itself, before it is sent. Names from a file are only put on the page as text.
+
+- Decided here and open for the owner: Play song starts the clock of the band if it stands still, and the song from its first scene. "Take its sounds too" is off from the start, so the instruments keep their sounds. Loading asks nothing more than the Load key in that box.
+- The page tests are in `../tools/loops_test.js`, the part about songs at its end. Every check of it was seen to fail against a bug planted in `web_main/loops.js`.

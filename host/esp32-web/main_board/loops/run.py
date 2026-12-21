@@ -84,7 +84,7 @@ def build(cxx, sources, exe, warn=True):
 
 def build_host(cxx="g++"):
     exe = os.path.join(WORK, "loop_host.exe")
-    problem = build(cxx, [os.path.join(HERE, "loop_host.cpp"), os.path.join(HERE, "loop_json.cpp")], exe)
+    problem = build(cxx, [os.path.join(HERE, f) for f in ("loop_host.cpp", "loop_json.cpp", "song_json.cpp")], exe)
     if problem:
         sys.exit(problem)
     return exe

@@ -1,9 +1,10 @@
 /*
  * loops.js
  * Description: the Looper page: records, plays and edits one loop for each instrument
- * Status: complete for loops, without scenes and songs
+ * Status: complete for loops and a song as a MIDI file, without editing scenes
  * Required: base.js, help.js, loops_look.js (the layout), main.js (state, units(), clock(), band(),
- *           beatZero, beatMs()), and /api/loop and /api/loops as main_board/loops/loop_json.h has them
+ *           beatZero, beatMs()), and /api/loop and /api/loops as main_board/loops/loop_json.h has them,
+ *           /api/song and /api/song.mid as main_board/loops/song_json.h
  *
  * The board has the loops and plays them. This page shows a copy, changes it at once when
  * somebody edits, sends the same change, and takes what the board has after that. Every change
@@ -24,6 +25,7 @@ Object.assign(HELP, {
   'loop_step': ['Step', 'How fine the rows are, and what Quantise moves notes to. A sixteenth fits most music. Notes between two rows keep their exact time and have a small orange mark: above the middle is early, below is late.'],
   'loop_voices': ['Notes at once', 'How many notes of this loop may sound together. With 1 a new note ends the one before, so the loop leaves the other voices of a SID free for you or for a tune.'],
   'loop_click': ['Click', 'A short high note on every beat while something is recorded, and during the count-in. The first beat of a bar is higher and louder. It is never recorded. Pick the instrument that plays it.', 'On a SID it takes one of its three voices.'],
+  'loop_song': ['Song', 'All loops of all instruments as one MIDI file, to keep or to open in another program. A MIDI file from elsewhere puts its parts on the instruments you choose, in place of their loops.', 'A file saved here comes back exactly as it was, on the instruments it came from.'],
   'loop_early': ['Earlier', 'Some sounds need time before you hear them. Set how many milliseconds earlier the notes of this loop leave. Less than 0 makes them later.', 'Raise it until a slow pad sits on the beat.'],
 });
 
@@ -535,9 +537,101 @@ const DO = {
     if (Number.isInteger(early) && Math.abs(early) <= 500) command('sound', track, { voices: loopAt(track).voices, early });
     else toast('Enter milliseconds from -500 to 500');
   },
+  songTitle: (track, node) => act('/api/loops', { do: 'song', title: node.value.trim() || 'Song' }),
+  songOpen: () => looper().querySelector('[data-do="songFile"]').click(),
+  songFile: (track, node) => { const file = node.files[0]; node.value = ''; sendSong(file); },
+  songSave: () => saveSong(),
+  // From its beginning, and the band runs if it stands still (decided by the lane, open for the owner)
+  songPlay: async () => { if (await act('/api/loops', { do: 'song', play: 0 }) && !state.clock.running) clock('run'); },
+  songStop: () => act('/api/loops', { do: 'song', stop: true }),
+  songTo: (track, node) => { if (offer) offer.parts[Number(node.dataset.part)].to = Number(node.value); },
+  songPrograms: (track, node) => { if (offer) offer.programs = node.checked; },
+  songLoad: () => loadSong(),
+  songCancel: () => { offer = null; showOffer(); },
   octaveDown: () => { octave = Math.max(0, octave - 1); paintLoops(); },
   octaveUp: () => { octave = Math.min(8, octave + 1); paintLoops(); },
 };
+
+// A song as a MIDI file ---------------------------------------------------------------------
+
+const MOST_FILE = 512 * 1024;  // as band::kMostFile
+const SONG_MS = 30000;         // half a megabyte over a weak radio, and the board reads it
+let offer = null;              // what the board found in the file that was sent, until it is loaded
+
+async function sendSong(file) {
+  if (!file || offline()) return;
+  if (!file.size || file.size > MOST_FILE) {
+    toast('This is not a MIDI file, or it is larger than 512 KB');
+    return;
+  }
+  offer = null;
+  try {
+    const body = await file.arrayBuffer();
+    offer = await request('/api/song', { method: 'POST', headers: { 'X-QuantumSID': '1', 'Content-Type': 'audio/midi' }, body, signal: AbortSignal.timeout(SONG_MS) });
+    offer.file = file.name;
+    offer.programs = false;
+  } catch (e) {
+    toast(e.message);
+  }
+  showOffer();
+}
+
+// The parts of the file, and where each goes. Names come from the file, so only as text
+function showOffer() {
+  const box = boxOf('song');
+  box.hidden = !offer;
+  if (!offer) {
+    box.replaceChildren();
+    return;
+  }
+  const o = offer;
+  const facts = [(o.tempo / 100).toFixed(o.tempo % 100 ? 2 : 0) + ' beats a minute', o.beats + ' beats in a bar', many(o.bars, 'bar')];
+  const lines = [el('h2', {}, o.file + (o.title ? ': ' + o.title : '')), el('p', { className: 'quiet' }, facts.join(', '))];
+  if (o.ours) lines.push(el('p', {}, 'Saved by a band like this one. Its loops go back to the places they came from, with their scenes and order.'));
+  if (o.changed) lines.push(el('p', {}, 'Saved here, but its notes were changed elsewhere since, so its parts are chosen here like those of any file.'));
+  if (o.cut) lines.push(el('p', {}, 'Part of the file could not be read or is more than fits. What was read can be loaded.'));
+  if (!o.ours) {
+    const choices = [[-1, 'Leave out'], ...units().map((u) => [u.place - 1, unitName(u.place)])];
+    const row = (p, i) => {
+      const to = el('select', { 'aria-label': 'Instrument for ' + (p.name || 'part ' + (i + 1)), data: { do: 'songTo', part: i } });
+      fillSelect(to, choices, choices.some(([v]) => v === p.to) ? p.to : -1);
+      p.to = Number(to.value);
+      const range = p.notes ? noteName(p.lowest) + ' to ' + noteName(p.highest) : '';
+      return el('tr', {}, el('td', {}, p.name || 'Part ' + (i + 1)), el('td', { className: 'num' }, String(p.channel)), el('td', { className: 'num' }, String(p.notes)),
+        el('td', {}, range), el('td', { className: 'num' }, String(p.atOnce)), el('td', {}, to));
+    };
+    lines.push(el('table', {}, el('tr', {}, ...['Part', 'Channel', 'Notes', 'Range', 'At once', 'Goes to'].map((h, i) => el('th', { className: [1, 2, 4].includes(i) ? 'num' : '' }, h))), ...o.parts.map(row)));
+    const programs = el('input', { type: 'checkbox', checked: o.programs, 'aria-label': 'Take its sounds too', data: { do: 'songPrograms' } });
+    lines.push(el('label', {}, programs, 'Take its sounds too'));
+  }
+  lines.push(el('p', { className: 'quiet' }, 'Loading stops what plays and puts the song in place of all loops.'),
+    LOOK.editor.set(LOOK.editor.key('songLoad', 'Load', {}, 'lit'), LOOK.editor.key('songCancel', 'Cancel')));
+  box.replaceChildren(...lines);
+}
+
+async function loadSong() {
+  if (!offer || offline()) return;
+  const left = await act('/api/song/load', { to: offer.ours ? [] : offer.parts.map((p) => p.to), programs: !!offer.programs });
+  if (!left) return;  // what was wrong is said, and the file can be loaded again
+  offer = null;
+  showOffer();
+  const out = [[left.notes, 'note'], [left.values, 'knob value'], [left.bars, 'bar at the end'], [left.parts, 'part with notes'], [left.crowded, 'note cut short for want of voices'],
+    [left.tempos, 'change of tempo'], [left.beats, 'change of beats in a bar']].filter(([n]) => n > 0).map(([n, what]) => many(n, what));
+  if (left.programs) out.push('its sounds');
+  toast(out.length ? 'Loaded. Left out: ' + out.join(', ') : 'Loaded');
+}
+
+async function saveSong() {
+  try {
+    const reply = await fetch('/api/song.mid?date=' + Math.floor(Date.now() / 1000), { signal: AbortSignal.timeout(SONG_MS) });
+    if (!reply.ok) throw new Error((await reply.json().catch(() => ({}))).error || 'The board could not do that');
+    const link = el('a', { href: URL.createObjectURL(await reply.blob()), download: (state.loops.song?.title || 'Song').replace(/[^\w .-]+/g, '').trim() + '.mid' });
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  } catch (e) {
+    toast(e.name === 'TimeoutError' ? 'The board does not answer' : e.message);
+  }
+}
 
 // What is shown --------------------------------------------------------------------------
 
@@ -553,7 +647,7 @@ const press = (node, on) => node.setAttribute('aria-pressed', !!on);
 const fillInput = (node, value) => { if (document.activeElement !== node) node.value = value; };
 const nameOf = (track) => unitName(track + 1);
 // These work without a loop. The rest wait until the board has one for the instrument
-const FREE = new Set(['run', 'halt', 'counter', 'beats', 'tempo', 'beatsInBar', 'countIn', 'newBars', 'stay', 'click', 'clickNote', 'step', 'follow', 'octave', 'kept', 'slower', 'faster', 'tap', 'octaveDown', 'octaveUp', 'pick']);
+const FREE = new Set(['songTitle', 'songOpen', 'songFile', 'songSave', 'songPlay', 'songStop', 'songPlace', 'songTo', 'songPrograms', 'songLoad', 'songCancel', 'run', 'halt', 'counter', 'beats', 'tempo', 'beatsInBar', 'countIn', 'newBars', 'stay', 'click', 'clickNote', 'step', 'follow', 'octave', 'kept', 'slower', 'faster', 'tap', 'octaveDown', 'octaveUp', 'pick']);
 
 function wordOf(track) {
   const l = loopAt(track);
@@ -575,6 +669,13 @@ const notesNow = () => targetsNow().filter(isNote);
 const twoWays = (v) => hex(v) + ' ' + String(v).padStart(3);
 
 const SHOW = {
+  songTitle: (n) => fillInput(n, state.loops.song?.title || ''),
+  songPlay: (n) => { const s = state.loops.song; n.disabled = !s?.entries; press(n, s?.playing); n.classList.toggle('lit', !!s?.playing); },
+  songStop: (n) => { n.disabled = !state.loops.song?.playing; },
+  songPlace: (n) => {
+    const s = state.loops.song;
+    text(n, !s?.entries ? 'No order of scenes yet' : !s.playing ? many(s.bars, 'bar') : s.entry < 0 ? 'Starts with the clock' : 'Scene ' + (s.entry + 1) + ' of ' + s.entries);
+  },
   run: (n) => { n.classList.toggle('lit', state.clock.running); press(n, state.clock.running); },
   halt: (n) => { n.disabled = !state.clock.running; },
   counter: () => {},  // in every frame, see drawFrame()
@@ -1098,8 +1199,9 @@ function buildLoops() {
     if (!loopAt(trackOf(node)) && !FREE.has(node.dataset.do)) return;
     const field = node.matches('select, input');
     if (field !== (e.type === 'change') || node.dataset.do === 'tap') return;
-    // So that the keys of the computer work again. With Tab, what was pressed keeps the focus
-    if (e.detail > 0 || field) boxOf('rows').focus({ preventScroll: true });
+    // So that the keys of the computer work again. With Tab, what was pressed keeps the focus, and
+    // in the song, where there are no notes to type, it stays where it is
+    if ((e.detail > 0 || field) && !node.closest('.loop-songbar, .loop-offer')) boxOf('rows').focus({ preventScroll: true });
     DO[node.dataset.do](trackOf(node), node);
   };
   all.addEventListener('click', run);
