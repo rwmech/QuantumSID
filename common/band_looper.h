@@ -1,9 +1,9 @@
 /*
  * File: band_looper.h
  * Description: Plays patterns on the clock of the band, records what is played
- *   into them, and takes changes back
- * Status: complete for loops. Scenes and songs are not in here
- * Required libraries: none, band_pattern.h and band_protocol.h
+ *   into them, takes changes back, and goes through a song
+ * Status: complete
+ * Required libraries: none, band_pattern.h, band_protocol.h and band_song.h
  *
  * Nothing in here allocates, waits or knows about a radio. Times are microseconds of the
  * clock all boards share, see BEAT in docs/band-protocol.md, and are passed in.
@@ -43,11 +43,9 @@
 
 #include "band_pattern.h"
 #include "band_protocol.h"
+#include "band_song.h"
 
 namespace band {
-
-constexpr int kTracks = 12;
-constexpr int kSlots = 16;  // patterns of each track
 
 // One track: plays a pattern. An instrument that plays its own loops needs one for each,
 // and nothing else from this file.
@@ -77,6 +75,10 @@ class Part {
   // At that tick, in place of what plays. The pattern has to stay where it is
   void play(const Pattern *pattern, int64_t at);
   void stop(int64_t at);
+  // As a song goes from scene to scene. The pattern counts from `origin`. If the one before has
+  // come to its end there, what still sounds rings on to its own end, as it does when a loop starts
+  // over. Pedal and bend go on if the new pattern begins with them. Null: silence, the same way
+  void cue(const Pattern *pattern, int64_t at, int64_t origin);
   // What one of those two has asked for and is still to come, to put it back later
   struct Later {
     const Pattern *pattern = nullptr;
@@ -139,16 +141,19 @@ class Part {
   void end(int i, uint64_t when, Out &out);
   void hand_out(uint8_t status, uint8_t a, uint8_t b, uint64_t when, Out &out);
   void rest(uint64_t when, Out &out);
+  void carry_on(uint64_t when, Out &out);  // as cue() says
   int first_end() const;
 
   const Pattern *pattern_ = nullptr;
   const Pattern *next_ = nullptr;
   int64_t origin_ = 0;
   int64_t change_at_ = 0;
+  int64_t cue_origin_ = 0;
   int64_t wake_at_ = 0;
   int64_t done_ = 0;
   uint64_t sent_until_ = 0;  // the latest time that was handed out
   Change change_ = Change::None;
+  bool rings_ = false;  // the change is one of cue()
   bool silent_ = false, wakes_ = false;
   bool pedal_ = false, bent_ = false;
   int sounding_ = 0;
@@ -279,6 +284,22 @@ class Looper {
   void set(int track, const Settings &s, uint64_t now, Host &host);
   void silence(uint64_t now, Host &host);  // all tracks
 
+  // A song ------------------------------------------------------------------------------
+  // It belongs to the caller and has to stay where it is. Starts with that entry on the next bar
+  // line, or with the clock. Whoever plays, stops or records a track meanwhile has it until the
+  // next entry that says something about that track, and recording keeps it until it ends
+  void play_song(const Song *song, int entry, uint64_t now);
+  void leave_song();             // every track goes on with the loop it plays
+  void stop_song(uint64_t now);  // and stops, on the next bar line
+  const Song *song() const { return song_; }
+  struct Place {
+    int entry = -1;     // -1: it has not begun, or is over
+    int64_t began = 0;  // the tick of the band
+  };
+  Place song_place(uint64_t now) const;
+  // After a change of its scenes or its order. `was`: song_place() before that
+  void song_changed(const Place &was, uint64_t now);
+
   // Editing, each can be taken back ----------------------------------------------------
   // more: the last edit or transpose() of this loop goes on, as while a key is held down. If
   // nothing else has changed the loop since, all of them together are one step to take back
@@ -297,9 +318,12 @@ class Looper {
   void keep(int track, int slot);  // as it is now, for undo. Before a change from outside
   void forget_past();
   // For another instrument: everything on that track stops, it is empty and as it was at the start,
-  // and nothing of it can be taken back. Then put() for each pattern there is
+  // and nothing of it can be taken back. For a song that is loaded the same for all tracks. Then
+  // put() for each pattern there is
   void empty(int track, uint64_t now, Host &host);
+  void clear_all(uint64_t now, Host &host);
   void put(int track, int slot, const Pattern &p);
+  void open(int track, int slot);  // which one is recorded and edited. Not while the track plays
 
   // What is there. With a track or slot that does not exist it is that of the first --------
   State state(int track, uint64_t now) const;
@@ -311,6 +335,7 @@ class Looper {
   const Part &part(int track) const { return track_[real(track)].part; }
   const Pattern &pattern(int track, int slot) const { return store_.pattern[real(track)][valid(0, slot) ? slot : 0]; }
   uint32_t changed(int track, int slot) const { return changed_[real(track)][valid(0, slot) ? slot : 0]; }  // another number each time
+  uint32_t changes() const { return changes_; }  // the same for all patterns together
   int64_t ticks_of(int track, int slot) const;  // how long a pattern is
   uint32_t changes(int track) const;  // the same for all patterns of a track together
   // The tick from which a change of this track can still be heard in full
@@ -324,6 +349,8 @@ class Looper {
     Part part;
     uint8_t slot = 0;
     bool mute = false, solo = false, taken = false;
+    bool cued = false;  // the change to come is one of the song
+    bool aim = false;   // the song has begun or changed, so what plays now may be wrong
   };
   using Finger = Take::Finger;
   struct Past {
@@ -351,11 +378,16 @@ class Looper {
   void finish(int track, int64_t at);
   void end_recording(int track, uint64_t now);  // without waiting for a bar line
   void call_off(int track);
+  void arrange(uint64_t now);  // what the song wants next
+  void uncue(int track);
   void settle(int track, bool all);  // what is ready goes into the pattern
   void put(int track, const Finger &f);
   void put_control(int track, const Finger &f, uint32_t at, int64_t length);
   Finger &new_finger(int track);
-  void change(int track, int slot) { changed_[track][slot]++; }
+  void change(int track, int slot) {
+    changed_[track][slot]++;
+    changes_++;
+  }
   void moved(int track, int slot);  // the same, and notes have another time
   void keep_once(int track, int slot, bool more);  // keep(), but not if the last edit goes on
   bool step(int track, bool forward);
@@ -382,6 +414,11 @@ class Looper {
     int slot = -1;
     uint32_t changed = 0;
   } edited_[kTracks];
+  uint32_t changes_ = 0;
+  const Song *song_ = nullptr;
+  int song_start_ = 0;     // the entry it begins with when the clock starts again
+  int song_first_ = 0;     // the one that began at this tick:
+  int64_t song_from_ = 0;
 };
 
 }  // namespace band

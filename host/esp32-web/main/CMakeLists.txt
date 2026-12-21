@@ -54,6 +54,7 @@ if(QSID_MAIN_BOARD)
         "storage.cpp"
         "${common}/band_looper.cpp"
         "${common}/band_pattern.cpp"
+        "${common}/band_song.cpp"
     )
 else()
     set(main_board)

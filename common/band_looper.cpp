@@ -33,7 +33,14 @@ bool ends_note(const uint8_t msg[3]) {
 void Part::play(const Pattern *pattern, int64_t at) {
   next_ = pattern;
   change_ = pattern ? Change::Play : Change::Stop;
-  change_at_ = at;
+  change_at_ = cue_origin_ = at;
+  rings_ = false;
+}
+
+void Part::cue(const Pattern *pattern, int64_t at, int64_t origin) {
+  play(pattern, at);
+  cue_origin_ = origin;
+  rings_ = true;
 }
 
 void Part::put_back(const Later &l, int64_t earliest) {
@@ -46,6 +53,7 @@ void Part::put_back(const Later &l, int64_t earliest) {
 void Part::stop(int64_t at) {
   change_ = Change::Stop;
   change_at_ = at;
+  rings_ = false;
 }
 
 void Part::drop() {
@@ -102,6 +110,23 @@ void Part::rest(uint64_t when, Out &out) {
   if (pedal_) hand_out(0xB0, kPedal, 0, when, out);
   if (bent_) hand_out(0xE0, 0, 64, when, out);
   pedal_ = bent_ = false;
+}
+
+void Part::carry_on(uint64_t when, Out &out) {
+  bool pedal = false, bend = false;
+  for (int i = 0; next_ && change_at_ == cue_origin_ && i < next_->count() && next_->at(i).at == 0; i++) {
+    const Event &e = next_->at(i);
+    pedal = pedal || (e.kind == EVENT_CONTROL && e.a == kPedal);
+    bend = bend || e.kind == EVENT_BEND;
+  }
+  if (pedal_ && !pedal) {
+    hand_out(0xB0, kPedal, 0, when, out);
+    pedal_ = false;
+  }
+  if (bent_ && !bend) {
+    hand_out(0xE0, 0, 64, when, out);
+    bent_ = false;
+  }
 }
 
 void Part::end(int i, uint64_t when, Out &out) {
@@ -229,9 +254,11 @@ void Part::run(const BarClock &clock, uint64_t now, Out &out) {
       silent_ = wakes_ = false;
       continue;
     }
-    rest(time_of(clock, at), out);
+    // A pattern that is cut off in the middle leaves nothing behind
+    const bool whole = !pattern_ || floor_mod(at - origin_, pattern_->bars() * clock.ticks_in_bar()) == 0;
+    if (rings_ && whole) carry_on(time_of(clock, at), out); else rest(time_of(clock, at), out);
     pattern_ = change_ == Change::Play ? next_ : nullptr;
-    origin_ = at;
+    origin_ = change_ == Change::Play ? cue_origin_ : at;
     next_ = nullptr;
     change_ = Change::None;
   }
@@ -298,7 +325,11 @@ void Looper::beat(const Beat &beat, uint64_t now, Host &host) {
     t.part.drop();
     t.part.set_tick(tick, t.part.horizon(clock_, now));
     if (p) t.part.play(p, 0);
+    t.cued = false;
+    t.aim = song_ != nullptr;
   }
+  song_first_ = song_start_;
+  song_from_ = 0;
 }
 
 void Looper::tick(uint64_t now, Host &host) {
@@ -328,9 +359,14 @@ void Looper::tick(uint64_t now, Host &host) {
     }
     settle(i, false);
   }
+  arrange(now);
   for (int i = 0; i < kTracks; i++) {
+    Track &t = track_[i];
     Wire wire(host, i);
-    track_[i].part.run(clock_, now, wire);
+    t.part.run(clock_, now, wire);
+    if (!t.cued || t.part.changes()) continue;
+    t.cued = false;
+    if (t.part.pattern()) t.slot = static_cast<uint8_t>(t.part.pattern() - store_.pattern[i]);
   }
 }
 
@@ -418,6 +454,7 @@ void Looper::record(int track, uint64_t now, Host &host) {
     return;
   }
   settle(track, true);
+  uncue(track);
   Track &t = track_[track];
   Take &take = store_.take[track];
   Pattern &p = mine(track, t.slot);
@@ -680,6 +717,7 @@ void Looper::play(int track, int slot, uint64_t now) {
   Track &t = track_[track];
   const int64_t at = clock_.running() ? next_bar(track, now) : 0;
   t.slot = static_cast<uint8_t>(slot);
+  t.cued = false;
   t.part.play(&mine(track, slot), at);
   if (t.taken) {
     t.taken = false;
@@ -690,9 +728,10 @@ void Looper::play(int track, int slot, uint64_t now) {
 void Looper::stop(int track, uint64_t now) {
   if (!valid(track)) return;
   end_recording(track, now);
+  uncue(track);
   Part &p = track_[track].part;
-  if (!clock_.running() || !p.playing()) {
-    p.drop();  // nothing of it sounds
+  if (!clock_.running() || (!p.playing() && !p.sounding())) {
+    p.drop();
   } else {
     p.stop(next_bar(track, now));
   }
@@ -701,6 +740,7 @@ void Looper::stop(int track, uint64_t now) {
 void Looper::stop_at_once(int track, uint64_t now, Host &host) {
   if (!valid(track)) return;
   end_recording(track, now);
+  uncue(track);
   Wire wire(host, track);
   track_[track].part.stop_now(now, wire);
   settle(track, true);  // nothing plays that it could be heard twice in
@@ -788,6 +828,99 @@ Looper::State Looper::state(int track, uint64_t now) const {
 
 int64_t Looper::ticks_of(int track, int slot) const { return ticks(pattern(track, slot)); }
 
+// A song -------------------------------------------------------------------------------------------
+
+void Looper::uncue(int track) {
+  Track &t = track_[track];
+  if (t.cued) t.part.put_back(Part::Later(), 0);
+  t.cued = false;
+}
+
+void Looper::arrange(uint64_t now) {
+  if (!song_) return;
+  const int64_t bar = clock_.ticks_in_bar();
+  bool over = !song_->repeat && clock_.ticks_at(now) >= song_from_;
+  for (int i = 0; i < kTracks; i++) {
+    Track &t = track_[i];
+    if (recording(i) || (t.part.changes() && !t.aim)) {
+      over = false;
+      continue;
+    }
+    const int64_t done = t.part.tick() - song_from_;  // what is at that tick is still to come
+    Cue c;
+    if (t.aim) {
+      t.aim = false;
+      c = cue_at(*song_, song_first_, i, std::max<int64_t>(floor_div(done, bar), 0));
+      const Pattern *const wanted = c.slot < kSlots ? &mine(i, c.slot) : nullptr;
+      const bool same = wanted == t.part.pattern() && (!wanted || t.part.origin() == song_from_ + c.bar * bar);
+      if (same && !t.part.changes()) c = Cue();
+    }
+    if (c.entry < 0) c = cue_after(*song_, song_first_, i, -floor_div(-done, bar) - 1);
+    if (c.entry < 0) continue;
+    over = false;
+    const int64_t origin = song_from_ + c.bar * bar, at = std::max(origin, song_from_);
+    if (c.entry == song_->entries) {
+      t.part.stop(at);
+    } else {
+      t.part.cue(c.slot < kSlots ? &mine(i, c.slot) : nullptr, at, origin);
+    }
+    t.cued = true;
+  }
+  if (over) song_ = nullptr;
+}
+
+void Looper::play_song(const Song *song, int entry, uint64_t now) {
+  if (!song || entry < 0 || entry >= song->entries) return;
+  leave_song();
+  song_ = song;
+  song_start_ = song_first_ = entry;
+  song_from_ = 0;
+  for (int i = 0; i < kTracks; i++) {
+    end_recording(i, now);
+    track_[i].aim = true;
+    if (clock_.running()) song_from_ = std::max(song_from_, next_bar(i, now));  // the same for all
+  }
+}
+
+void Looper::leave_song() {
+  song_ = nullptr;
+  for (int i = 0; i < kTracks; i++) {
+    uncue(i);
+    track_[i].aim = false;
+  }
+}
+
+void Looper::stop_song(uint64_t now) {
+  if (!song_) return;
+  leave_song();
+  for (int i = 0; i < kTracks; i++) stop(i, now);
+}
+
+Looper::Place Looper::song_place(uint64_t now) const {
+  Place p;
+  if (!song_ || !clock_.running()) return p;
+  const int64_t bar = clock_.ticks_in_bar();
+  int64_t began = 0;
+  p.entry = entry_at(*song_, song_first_, floor_div(clock_.ticks_at(now) - song_from_, bar), began);
+  p.began = song_from_ + began * bar;
+  return p;
+}
+
+void Looper::song_changed(const Place &was, uint64_t now) {
+  if (!song_) return;
+  if (song_->entries == 0) {
+    stop_song(now);
+    return;
+  }
+  song_start_ = std::min<int>(song_start_, song_->entries - 1);
+  song_first_ = std::min<int>(was.entry < 0 ? song_first_ : was.entry, song_->entries - 1);
+  if (was.entry >= 0) song_from_ = was.began;
+  for (int i = 0; i < kTracks; i++) {
+    uncue(i);
+    track_[i].aim = !recording(i);
+  }
+}
+
 // Editing ----------------------------------------------------------------------------------------
 
 bool Looper::edit(int track, int slot, const Edit *list, int count, bool more) {
@@ -872,14 +1005,39 @@ void Looper::clear(int track, int slot, uint64_t now, Host &host) {
   if (!valid(track, slot)) return;
   if (slot == track_[track].slot) {
     call_off(track);
-    Wire wire(host, track);
-    track_[track].part.stop_now(now, wire);
+    stop_at_once(track, now, host);
   }
   Pattern &p = mine(track, slot);
   if (p.empty()) return;
   keep(track, slot);
   p.clear();
   change(track, slot);
+}
+
+void Looper::clear_all(uint64_t now, Host &host) {
+  leave_song();
+  for (int i = 0; i < kTracks; i++) {
+    call_off(i);
+    stop_at_once(i, now, host);
+    track_[i].slot = 0;
+    for (int slot = 0; slot < kSlots; slot++) {
+      mine(i, slot).clear();
+      change(i, slot);
+    }
+  }
+  forget_past();
+}
+
+void Looper::put(int track, int slot, const Pattern &p) {
+  if (!valid(track, slot)) return;
+  mine(track, slot).copy_from(p);
+  change(track, slot);
+}
+
+void Looper::open(int track, int slot) {
+  if (!valid(track, slot) || recording(track)) return;
+  Track &t = track_[track];
+  if (!t.part.playing() && !t.part.coming()) t.slot = static_cast<uint8_t>(slot);
 }
 
 void Looper::moved(int track, int slot) {
@@ -961,12 +1119,6 @@ void Looper::empty(int track, uint64_t now, Host &host) {
   track_[track].mute = track_[track].solo = track_[track].taken = false;
   refresh(now, host);
   set(track, Settings(), now, host);
-}
-
-void Looper::put(int track, int slot, const Pattern &p) {
-  if (!valid(track, slot)) return;
-  mine(track, slot).copy_from(p);
-  change(track, slot);
 }
 
 uint32_t Looper::changes(int track) const {

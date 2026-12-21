@@ -496,7 +496,7 @@ def main():
     cjson = os.path.join(args.cjson, "cJSON.c")
     tests = sorted(glob.glob(os.path.join(HERE, "*_test.cpp")))
     mine = [os.path.join(MINE, s) for s in SOURCES]
-    common = [os.path.join(TOP, "common", s) for s in ("band_looper.cpp", "band_pattern.cpp", "band_protocol.cpp",
+    common = [os.path.join(TOP, "common", s) for s in ("band_looper.cpp", "band_pattern.cpp", "band_protocol.cpp", "band_song.cpp",
                                                          "qsid_crc.cpp", "qsid_instrument.cpp")]
     objects = {f: build(f, "t_" + os.path.basename(f)) for f in mine + OTHERS + common + [cjson] + tests}
     for name, (commit, files, names) in BEFORE.items():

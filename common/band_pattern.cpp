@@ -257,6 +257,21 @@ int Pattern::free_column(const Event &note, uint32_t ticks) const {
   return kColumns - 1;
 }
 
+void Pattern::give_columns() {
+  uint32_t until[kColumns] = {};
+  for (int i = 0; i < count_; i++) {
+    Event &e = event_[i];
+    if (e.kind != EVENT_NOTE) continue;
+    int best = 0;
+    for (int c = 0; c < kColumns && until[best] > e.at; c++) {
+      if (until[c] < until[best]) best = c;
+      if (until[c] <= e.at) best = c;
+    }
+    e.column = static_cast<unsigned>(best) & 7;
+    until[best] = static_cast<uint32_t>(e.at + e.length);
+  }
+}
+
 int Pattern::off_step(uint32_t step, uint32_t ticks) const {
   int n = 0;
   for (int i = 0; step && i < count_; i++) {

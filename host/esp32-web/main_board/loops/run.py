@@ -22,7 +22,7 @@ PROJECT = os.path.dirname(os.path.dirname(HERE))
 TOP = os.path.dirname(os.path.dirname(PROJECT))
 WORK = os.path.join(PROJECT, ".pio", "loop_tests")
 OTHERS = [os.path.join(PROJECT, "main", "text.cpp")] + [os.path.join(TOP, "common", f) for f in
-          ("band_looper.cpp", "band_pattern.cpp", "band_protocol.cpp", "qsid_crc.cpp")]
+          ("band_looper.cpp", "band_pattern.cpp", "band_protocol.cpp", "band_song.cpp", "qsid_crc.cpp")]
 
 # (test that must fail, original text in loop_json.cpp, text with the bug)
 BUGS = [
