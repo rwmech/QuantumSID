@@ -157,7 +157,7 @@ The v0.1 board in `hardware/` is a draft of the sound module: generated and chec
 - 2026-12-20: The boards get the time of day from the phone or PC that opens the page, and the main board sets all instruments (owner). No internet, no NTP, no RTC. The beat never depends on it.
 - 2026-12-20: The MIDI bridge runs on an ESP32-S3 camera board of the owner. No ESP32-S3 is left for the synth. Whether it runs on a stock ESP32, which he has, is being checked.
 - 2026-12-20: Loops can be recorded to a click (owner). It can be switched on and off, is off from the start, is played by an instrument chosen on the looper page and is never recorded. On a SID it takes one of the three voices.
-- 2026-12-20: Mapper, answered by the owner: a pad that nobody has mapped plays the chosen instrument like a key. One keyboard can play two instruments, split at a key or layered, and this is part of the first version. Every device has a map of its own, and one source, keys too, can go to several instruments at once, such as a flute and a piano playing the same notes, or one knob for the volume of several. Still open, with the picks of docs/mapper.md standing: several mappings on the board, and whether the band takes a keyboard plugged into an instrument.
+- 2026-12-20: Mapper, answered by the owner: a pad that nobody has mapped plays the chosen instrument like a key. One keyboard can play two instruments, split at a key or layered, and this is part of the first version. Every device has a map of its own, and one source, keys too, can go to several instruments at once, such as a flute and a piano playing the same notes, or one knob for the volume of several. Several mappings on the board and a keyboard plugged into an instrument were answered on 2026-12-21, below.
 - 2026-12-20: The looper page gets look B (owner): the loops of all instruments on the left, the chosen one on the right. After stop and play every loop starts at its own beginning, also one that was started bars later than another.
 - 2026-12-21: After trying the looper on the board, the owner asked for (answers to a pop-up):
   - Lead-in record beside record: 1 to 4 bars of count-in, picked next to the key and remembered, so the player is in the beat when the take starts. The click always sounds during the lead-in.
@@ -170,6 +170,9 @@ The v0.1 board in `hardware/` is a draft of the sound module: generated and chec
 - 2026-12-21: "Record the band" is wanted, later (owner): while it is on, every note, setting change and tune start of every instrument goes into the song.
 - 2026-12-21: A mapping file keeps lines the board cannot run yet and shows them as "not built yet" (owner), as docs/mapper.md says.
 - 2026-12-21: Before choosing the recorder's hardware, the owner wants wiring drawings in the repo and links to the products.
+- 2026-12-21: The main board keeps several setups of mappings, switched on the page (owner).
+- 2026-12-21: A keyboard plugged into an instrument is used by the band by default, as a device of the mapper, and the instrument's page or its card on the main board can switch that off so it only plays its own instrument, its MIDI to the band then dropped (owner: "as long as it has both options"). Picked by the main session: on means PORT 1 (copy), so the instrument still sounds at once without the radio in between; off means 0 (keep).
+- 2026-12-21: Play song starts the band's clock if it is stopped (owner).
 
 ## Hardware v0.1 draft board (see hardware/README.md)
 
