@@ -1,13 +1,15 @@
 # The recorder: audio loops from a guitar or a voice, and the band as one file
 
-Design of 2026-12-21, nothing in here is built. Asked for by the owner that day: an instrument that records a loop from a guitar or a microphone and plays it back as part of the band, and a way to get the whole band into one rendered file. Prices were looked up on 2026-12-21 in public shops and change often. What was not checked against a primary source says so.
+Design of 2026-12-21, nothing in here is built. Updated the same day: the band is recorded from the mixer. Asked for by the owner that day: an instrument that records a loop from a guitar or a microphone and plays it back as part of the band, and a way to get the whole band into one rendered file. Prices were looked up on 2026-12-21 in public shops and change often. What was not checked against a primary source says so.
 
 ## Bottom line
 
 - The recorder is one more instrument: an ESP32-S3 N16R8 with an I2S ADC (PCM1808) and the line out that every instrument is to get (PCM5102A). Parts about 30 USD. The owner has no spare ESP32-S3, so that board has to be bought.
 - To the main board it is a track like any other. Its "notes" are clips: a note on key n plays clip n from its start, for as long as the note lasts. So lead-in, metronome, retry, drag and drop, quantize, shorten, lengthen and nudge, all asked for on the Looper page on 2026-12-21, work on audio as they do on notes, with the same code.
 - Audio never goes over ESP-NOW. The recorder keeps its own clips and its own copy of where they are placed, and starts each one itself on the shared clock, to the sample. Clips move over the hotspot only when somebody saves or loads a song.
-- The rendered file of the whole band: render from the notes on a PC, with the same SID and AMY engines that already build there, plus the audio clips placed to the sample. One WAV of the mix and one for each track. No new hardware. Outside gear behind the MIDI bridge gets into it by recording it through the recorder like a guitar. A "Render" key in the page comes later, if the owner allows a WebAssembly compiler to be installed.
+- The rendered file of the whole band is a recording of the mixer's output (decided by the owner 2026-12-21): every instrument's line out into a mixer, and the mix recorded. It holds what was heard, outside gear behind the MIDI bridge, effects and a microphone included. That needs a line out on each instrument (a PCM5102A, about 8 USD each) and a mixer (about 70 to 100 USD), so they come first in the plan. The mix goes into a PC through the mixer's USB, with no code of ours.
+- What has to be reproducible is the song, not a rendered file: the .mid keeps the settings and sounds of each instrument, the SID's included, and the looper calls them up and plays the song again the same way. The tracker lane builds that. For the recorder it means that its clips are kept with the song, so that a song with audio plays again too.
+- So the recorder is for guitar and voice loops in the band. It can also record the mix itself, from the mixer into its stereo line in, starting and stopping with the song. That needs an SD card: 3 minutes of stereo are 32 MB, and the board has 8 MB of PSRAM and about 10 MB of flash for takes.
 - A side effect worth having: with a cable from an instrument's line out, the recorder measures the time from the band's clock to the sound of that instrument, and how far its crystal drifts. Both are on the list of what has not been measured yet.
 
 ## Open questions for the owner
@@ -18,14 +20,13 @@ Each has a pick. Without an answer the pick gets built.
   - ESP32-S3 N16R8 with a PCM1808 ADC and a PCM5102A DAC, wired on the bench. About 12 + 9 + 8 USD. 8 MB PSRAM, about 80 s of mono audio in memory and about 2 minutes in flash, the same board and firmware base as every other instrument. Pick.
   - AI-Thinker ESP32-Audio-Kit (ESP32-A1S, ES8388 codec, microphones, SD slot), about 17 to 25 USD, no wiring. Classic ESP32: 4 MB of PSRAM usable (sources disagree on 4 or 8 MB on the module), about 45 s in memory, no USB host. Whether it has a line in jack was not confirmed. A choice if the owner wants to start before an S3 arrives.
   - A class-compliant USB audio interface on the S3's USB port. Solves guitar and microphone in one box, but the driver is untried here and works only with USB Audio 1.0 at full speed. See "Audio in". Later, not first.
-- Where takes are kept: in the 16 MB flash only, about 2 minutes in all (pick), or a microSD card as well, a breakout of about 1 to 3 USD (not looked up) and 6 pins, for hours. The SID has no SD card by decision. The recorder may differ, and needs one only if a whole band mix is ever recorded on it.
-- Mono or stereo takes: mono, 44.1 kHz, 16 bits (pick). Stereo halves every time given here, and a guitar or a voice is mono.
+- Where takes are kept: in the 16 MB flash only, about 2 minutes in all (pick for the first version), or a microSD card as well, a breakout of about 1 to 3 USD (not looked up) and 6 pins, for hours. The SID has no SD card by decision. The recorder may differ. It needs one if it is to record the mix, see "The rendered file".
+- The mix: into a PC through the mixer's USB (pick, now), or onto the recorder's SD card, so that it starts and ends with the song and goes into the song's file. The second comes after the recorder works, if the owner wants it.
+- Mono or stereo takes: mono, 44.1 kHz, 16 bits (pick). Stereo halves every time given here, and a guitar or a voice is mono. The mix, if the recorder takes it, is stereo.
 - A clip made longer than its audio: it repeats (pick), as a loop does, or silence follows.
 - One recorder, how many tracks: one track that plays up to 8 clips at once (pick). Several tracks on one board, such as guitar and voice, need the main board to give one instrument several tracks. Possible later.
 - The click while a microphone records: only on the recorder's headphone out (pick), so that the microphone does not hear it. Today the click is played by an instrument chosen on the Looper page, which a microphone in the same room would record.
-- "Record the band": a key on the main board that writes every note, setting and tune start of every instrument into the song while it is on, so that live playing can be rendered too, and not only loops. Pick: yes. It changes what the product does, so it is asked.
 - How a song with audio is kept: one .zip without compression that holds song.mid and the clips as WAV files (pick), a folder of loose files, or the audio inside the .mid as exclusive messages (no: other programs choke on 100 MB of SysEx, and the board's limit for a .mid is 512 KB).
-- Where the render runs: on a PC now (pick), in the browser once a WebAssembly compiler may be installed, or on the main board itself (no install, but speed unknown and the main board plays nothing meanwhile).
 
 ## Audio in
 
@@ -58,7 +59,7 @@ The front end, so that guitar and voice reach line level:
 
 - Guitar: any buffered pedal, a DI box, the line or headphone out of a guitar amp or modeller, or a small board of our own with a rail-to-rail op amp on 5 V, 1 MOhm in and a gain of about 2 to 10. Parts under 5 USD (estimate, not looked up). Active pickups usually drive a line input directly (general knowledge).
 - Microphone: a small mixer or interface used for its preamp and phantom power, with its analog out into the recorder. A Xenyx 802S has two microphone preamps with phantom power, about 70 to 100 USD (retailers, 2026-12-21). A 48 V supply on a 5 V instrument board is not worth it.
-- Pick: the recorder takes line level only, at first. Guitar and voice come through what the player already has, or a small mixer. The mixer is also the cheapest monitoring and the base of render option (a) below.
+- Pick: the recorder takes line level only, at first. Guitar and voice come through what the player already has, or a small mixer. The mixer is also the cheapest monitoring, and the band is recorded from it, see "The rendered file".
 
 Monitoring, so that the player hears himself:
 
@@ -70,7 +71,7 @@ Monitoring, so that the player hears himself:
 
 - Board: ESP32-S3 N16R8, as every instrument, about 12 USD (marketplace, 2026-12-21). The PCM1808 and PCM5102A share one I2S port in full-duplex mode, with BCLK, WS, MCLK, data in and data out: 5 GPIOs. ESP-IDF 5.4 says that in full-duplex mode TX and RX share the clocks but are not started in step. So every DMA block gets a time stamp, and the delay through the board is measured, not assumed.
 - The speaker amp (MAX98357A) can stay for playing alone, on the same data line as the PCM5102A, as band.md plans for line out.
-- Sample rate 44.1 kHz, like every engine of the band and the MAX98357A, so nothing is resampled on the way to a render. Kept as 16 bits, recorded as 24 so that a quiet guitar keeps its bits until the level is set.
+- Sample rate 44.1 kHz, like every engine of the band and the MAX98357A, so a clip plays on any instrument board without being resampled. Kept as 16 bits, recorded as 24 so that a quiet guitar keeps its bits until the level is set.
 - Memory, by calculation: mono 16 bits at 44.1 kHz is 88.2 KB a second, 5.3 MB a minute. Of 8 MB of PSRAM about 7 MB are for audio, so about 80 s at once. An 8-bar loop at 120 BPM in 4/4 is 16 s and 1.41 MB, so about 5 of them, with room for the take in progress.
 - Over a restart: a take is written to flash once it is done, while nobody records. Of 16 MB about 10 MB can be a partition for takes, about 2 minutes. How long writing 1.4 MB takes was not measured. Writing stops the caches, so the firmware runs from PSRAM as the SID's does (`CONFIG_SPIRAM_XIP_FROM_PSRAM`), and the DMA buffers and their interrupt stay in internal memory. A take that is not yet written is lost at power off, and the page says so.
 - A stock ESP32 (WROOM-32, no PSRAM): about 100 KB of RAM left for audio (guess), so about 1 s. Not a looper. With an SD card it could record and play one or two clips from the card, and its APLL can follow the band's clock exactly, which the S3 cannot (ESP-IDF 5.4: S3 I2S clocks are PLL_F160M, XTAL or external, no APLL). Different memory model, SD delays that need buffers, a second code path. Pick: not worth it, buy the S3.
@@ -116,51 +117,46 @@ The messages that are new, numbers to be given in band-protocol.md, perhaps 0x50
 
 ## The rendered file
 
-The owner's "bigger issue". Five ways:
+The owner's "bigger issue". Decided by the owner 2026-12-21: the rendered file is a recording of the mixer's output, way a below. No render from notes for now. What has to be reproducible is the song, and that is the .mid with each instrument's settings and sounds, which the looper calls up (the tracker lane builds it). The five ways that were looked at:
 
 | | How | Exact to the sample | Misses | Hardware | Work |
 |---|---|---|---|---|---|
-| a | Every line out into a mixer, the mix into a PC or the recorder | no, it is what was heard | stems, unless the interface records many channels | a line out on each instrument (PCM5102A, about 8 USD each), a mixer (about 70 to 100 USD). On the recorder also an SD card: 3 minutes of stereo are 32 MB | none, into a PC |
-| b | Render from the notes on a PC: the song's .mid, each instrument's sounds and settings, through the same SID and AMY engines, plus the clips | yes | the room, outside gear unless it was recorded as a clip, what nobody recorded as notes | none | a renderer of about the size of the synth's render.cpp, plus the snapshot of sounds |
-| b2 | The same in the browser, compiled to WebAssembly, a "Render" key on the page | yes | the same as b | none | b, plus a build with a WebAssembly compiler, which is an install that the owner decides |
-| c | Each instrument records its own output on the shared clock and sends it afterwards | yes, if the drift is corrected as above | outside gear, the room. Instruments without PSRAM | PSRAM on each instrument. The SID: three wires | in every instrument |
-| d | Each instrument streams its sound live over the hotspot | no, Wi-Fi delays vary | everything when a packet is lost | none | high, and it takes the radio from the keys |
+| a | Every line out into a mixer, the mix into a PC or the recorder. Chosen | no, it is what was heard | stems, unless the interface records many channels | a line out on each instrument (PCM5102A, about 8 USD each), a mixer (about 70 to 100 USD). On the recorder also an SD card: 3 minutes of stereo are 32 MB | none, into a PC |
+| b | Render from the notes on a PC: the song's .mid, each instrument's sounds and settings, through the same SID and AMY engines, plus the clips. Not now | yes | the room, outside gear unless it was recorded as a clip, what nobody recorded as notes | none | a renderer of about the size of the synth's render.cpp, plus the snapshot of sounds |
+| b2 | The same in the browser, compiled to WebAssembly, a "Render" key on the page. Not now | yes | the same as b | none | b, plus a build with a WebAssembly compiler, which is an install that the owner decides |
+| c | Each instrument records its own output on the shared clock and sends it afterwards. No | yes, if the drift is corrected as above | outside gear, the room. Instruments without PSRAM | PSRAM on each instrument. The SID: three wires | in every instrument |
+| d | Each instrument streams its sound live over the hotspot. No | no, Wi-Fi delays vary | everything when a packet is lost | none | high, and it takes the radio from the keys |
 
 Notes on each:
 
-- a: needs no code, and catches all: the piano behind the MIDI bridge, a guitar amp's sound, effects pedals, the room with a microphone. One stereo file. Several supplies and one mixer may hum, band.md names isolation transformers as the cure.
-- b: the engines already build and run on a PC for the tests, and the synth's tests already write WAV files with the firmware's own engine (host/synth-unit/tests/render.cpp). The SID's 6502 player builds there too, so SID tunes can be rendered as well. What a render needs that the song does not hold yet:
-  - The sounds and settings of each instrument at the start: the main board asks SETTINGS of each when "Record the band" starts, and keeps the values in the QBnd chunk. Own sounds of the SID live on the SID and come along as a file from its page.
-  - Every change during the song: CHANGED already reports every change of a setting, whoever made it, so the main board can log those, and knob moves as well.
-  - Tune starts: TUNE carries a clock time, the .sid file comes from the SID.
-  - Live keys: the main board sees those it sends. Keys played on an instrument's own keyboard come only with PORT 1, which is planned.
-  - The result is the band as it was meant, every note on its tick, without the radio's jitter.
-- b2: the same C++ with no operating system in it, so one source for both. Size and speed of the WebAssembly build were not measured. AMY's own project is said to have a web build, not checked here.
-- c: for the SID, the UART link of 1,000,000 baud carries 100,000 bytes a second, and mono audio needs 88,200. That leaves too little for the notes, and the RP2350's 520 KB hold 6 s. But the SID's ESP32-S3 can listen on the same three I2S wires that go to the amp, as an I2S slave (ESP-IDF 5.4 has that role), and record into its PSRAM. No change on the RP2350. 8 MB of PSRAM still limit it to about 80 s, so a whole song needs an SD card or lossy packing. The synth on a stock ESP32 has no PSRAM at all.
-- d: one mono stream is 0.7 Mbit/s, eight are 5.6 Mbit/s through the main board's radio, which also carries ESP-NOW. What that does to the keys is not measured, and the plan already lists "with a tune uploading" as a test still to do. Left out.
-- Also possible: rendering on the main board itself, streamed into a download. Nothing to install anywhere, but nobody knows yet whether the SID engine runs in real time on an ESP32-S3, and offline it may take several times the song's length while the board plays nothing.
+- a, chosen: needs no code, and catches all: the piano behind the MIDI bridge, a guitar amp's sound, effects pedals, the room with a microphone. One stereo file. Several supplies and one mixer may hum, band.md names isolation transformers as the cure. Where the mix goes:
+  - Into a PC through the mixer's USB. The Xenyx 802S streams 48 kHz, 16 bits, stereo, as UAC2 (a retailer's page), which a PC takes without a driver. No code of ours. Now.
+  - Into the recorder, from the mixer's main or record out into its stereo line in. Then it starts and ends with the song on the band's clock, gets the song's name and can go into the song's .zip. What that needs: the PCM1808 is stereo already, but 3 minutes of stereo at 44.1 kHz and 16 bits are 32 MB, and the board has 8 MB of PSRAM and about 10 MB of flash for takes. So an SD card, written as the mix comes in. SD write delays need a buffer in PSRAM, how large is not measured. And no loop of the recorder can play from the same card meanwhile without being tried. After the recorder works, if the owner wants it.
+  - Into the page over the hotspot: 1.4 Mbit/s through the main board's radio, which also carries the keys. Not measured, left out.
+- b, not now: rejected for now by the owner's choice of a, because the mix holds what was heard and a render would not. What stays true if it comes back: the engines already build and run on a PC for the tests, and the synth's tests already write WAV files with the firmware's own engine (host/synth-unit/tests/render.cpp). The SID's 6502 player builds there too. It would need the same snapshot of settings and sounds that makes the song reproducible, plus every setting change (CHANGED reports each one), tune starts with their clock time, and keys from an instrument's own keyboard, which come only with PORT 1, planned.
+- b2, not now: the same as b, and an install of a WebAssembly compiler on top. Size and speed of such a build were not measured. AMY's own project is said to have a web build, not checked here.
+- c, no: for the SID, the UART link of 1,000,000 baud carries 100,000 bytes a second, and mono audio needs 88,200. That leaves too little for the notes, and the RP2350's 520 KB hold 6 s. The SID's ESP32-S3 could listen on the same three I2S wires that go to the amp, as an I2S slave (ESP-IDF 5.4 has that role), but 8 MB of PSRAM hold about 80 s, and the synth on a stock ESP32 has no PSRAM at all.
+- d, no: one mono stream is 0.7 Mbit/s, eight are 5.6 Mbit/s through the main board's radio, which also carries ESP-NOW. What that does to the keys is not measured.
 
-Pick: b now, on the PC, since it costs nothing and is exact. Clips from the recorder are placed in it to the sample. The piano behind the MIDI bridge gets in by recording its audio out through the recorder while the band plays its part. b2 once the owner allows the compiler. a for those who want the room.
+How audio is kept with a song, so that a song with clips plays again the same way:
 
-How audio is kept with a song:
-
-- MIDI cannot hold audio, and the board takes .mid files up to 512 KB. So song.mid keeps a table of clips in the QBnd chunk: number, file name, frames, sample rate, CRC-32, the delay that was taken off, the bar it was recorded at, the date.
+- MIDI cannot hold audio, and the board takes .mid files up to 512 KB. So song.mid keeps a table of clips in the QBnd chunk: number, file name, frames, sample rate, CRC-32, the delay that was taken off, the bar it was recorded at, the date. The settings and sounds of the instruments are in the same chunk, from the tracker lane.
 - The song with audio is one .zip without compression: song.mid, clips/001.wav and so on, and the sound files of instruments. A .zip opens anywhere. Audio hardly gets smaller with the usual compression (general knowledge), and a zip without compression is easy to write in the page and on a board.
 - The page builds it: song.mid from the main board, the clips from the recorder, the zip in the browser, then the download. Loading goes the other way. The main board never holds audio.
-- The rendered file: song.wav, the mix, 44.1 kHz stereo, 24 bits, mixed in floating point so that nothing clips inside, with the peak reported. And stems/01-sid.wav and so on, one for each track, all of the same length from bar 1, so that any recording program lines them up. Instruments are mono today, so the mix needs a pan for each track, a new setting in QBnd, centred from the start.
+- A mix recorded on the recorder can go into the same .zip as mix.wav, 44.1 kHz stereo, 16 bits. A mix recorded on a PC is whatever that program writes.
 
 ## In this order
 
-Each step is something to try on the bench.
+Each step is something to try on the bench. The first is how the band gets recorded, so it comes before the recorder.
 
-- Render from the notes on the PC (b). Parts: none. Try: download song.mid from the Looper page, run the renderer, listen to the mix and the stems. First with factory sounds and the programs in the file, then with the snapshot of settings.
+- A line out on each instrument and a mixer. Parts: a PCM5102A on the SID and on the synth, about 8 USD each, on the I2S wires of the amp as band.md plans, the jack switching the speaker off. The digital piano behind the MIDI bridge has its own out. A mixer with USB, about 70 to 100 USD. Try: play a song from the Looper page, record the mix on a PC, listen for hum.
 - The recorder alone, on Solo. Parts: ESP32-S3 N16R8, PCM1808 and PCM5102A modules, about 30 USD. Try: a phone into line in, record 4 bars against the recorder's own clock, play them back, the loopback test with a cable.
 - The recorder in the band: TAKE on bars, lead-in, metronome, retry, clips as notes on the Looper page with drag, nudge, shorten, lengthen and quantize, and the drift correction. Needs LOOP OFFER and LOOP PART. Parts: none more. Try: record 4 bars of guitar over a SID loop, let it run for 10 minutes, listen whether it stays on the beat.
-- Measuring the band: each instrument's delay and drift, and setting the timing offsets from it. Parts: a PCM5102A for the instrument to be measured, about 8 USD each, or a microphone.
-- A song with audio: the .zip, saved and loaded, and the renderer taking the clips.
-- Guitar and voice: a guitar buffer of our own for under 5 USD of parts, or the player's pedal, amp or a small mixer for the microphone.
-- "Render" on the page (b2), after the owner's yes for the compiler.
-- Later, if asked: the USB interface on the recorder, an SD card, the SID recording itself through the I2S wires (c), several tracks on one recorder.
+- Measuring the band: each instrument's delay and drift, from its line out into the recorder, and setting the timing offsets from it. Parts: none more, the line outs are there from the first step.
+- A song with audio: the .zip, saved and loaded, with the settings and sounds of the instruments from the tracker lane, so that the whole song plays again the same way.
+- Guitar and voice: a guitar buffer of our own for under 5 USD of parts, or the player's pedal or amp, and the mixer's microphone preamps.
+- The mix on the recorder, if the owner wants it: an SD card, about 1 to 3 USD for the breakout (not looked up) and a card, recording from the mixer and starting with the song.
+- Later, if asked: the USB interface on the recorder, several tracks on one recorder.
 
 ## Not known yet
 
