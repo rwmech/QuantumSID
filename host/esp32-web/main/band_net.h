@@ -156,7 +156,7 @@ private:
             return false;
         }
         lost_ = false;
-        tried_ = true;
+        tried_ = tried_ || near;  // one that the main board could have taken
         return true;
     }
     void fail(int64_t now, int64_t wait)
@@ -170,7 +170,7 @@ private:
     bool hotspot_ = false;
     bool lost_ = false;     // no connection, and no try either
     bool patient_ = false;  // at power-up the main board may be slower than this one
-    bool tried_ = false;    // in this Joining
+    bool tried_ = false;    // in this Joining, while the main board was heard
     int64_t since_ = 0;     // the state began
     int64_t linked_ = 0;    // last time there was a connection, or the start
     int64_t next_ = 0;      // not before that, when alone

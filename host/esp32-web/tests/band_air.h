@@ -3,7 +3,7 @@
  * Description: for the tests of the band: a radio that loses, repeats and delays messages, and
  *              what a BandUnit needs around it
  * Status: complete
- * Required: band_unit.h, common/band_protocol.h, tests/test.h from the top of the repo
+ * Required: band_unit.h, port_copy.h, common/band_protocol.h, tests/test.h from the top of the repo
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -14,11 +14,13 @@
 #include <string.h>
 
 #include <algorithm>
+#include <deque>
 #include <random>
 #include <string>
 #include <vector>
 
 #include "band_unit.h"
+#include "port_copy.h"
 #include "test.h"
 
 namespace air {
@@ -82,7 +84,7 @@ struct Unit : BandUnit::Host {
     bool down[128] = {};
     uint32_t address = 0;
     int rests = 0, gones = 0, lefts = 0, begun = 0;
-    band::Keyboard plugged = {};
+    band::Keyboard far = {};  // the keyboard at the main board
     band::TuneState state = {};
     std::vector<band::Tune> orders;
 
@@ -105,7 +107,7 @@ struct Unit : BandUnit::Host {
         h.abilities = band::CAN_TUNES | band::CAN_SETTINGS;
         strcpy(h.name, "A unit");
     }
-    void keyboard(const band::Keyboard &k) override { plugged = k; }
+    void keyboard(const band::Keyboard &k) override { far = k; }
     void left() override { lefts++; }
     int rows() override { return static_cast<int>(value.size()); }
     void row(int i, band::SettingRow &r) override
@@ -156,6 +158,34 @@ struct Unit : BandUnit::Host {
         std::fill_n(down, 128, false);
     }
     int held() const { return static_cast<int>(std::count(down, down + 128, true)); }
+
+    // Its own port, with the same PortCopy as the SID
+    PortCopy copy;
+    std::vector<int> uses;  // port(), as it came
+    band::Keyboard gear = {};
+    bool learning = false;  // the page waits for a knob
+    int stalls = 0;         // what the keyboard holds here was let go
+    void port(uint8_t use) override
+    {
+        uses.push_back(use);
+        copy.use(use);
+    }
+    Next next(uint8_t msg[3], int64_t &at) override
+    {
+        switch (copy.next(msg, at)) {
+        case PortCopy::Next::Message: return Next::Message;
+        case PortCopy::Next::LetGo: return Next::LetGo;
+        default: return Next::Nothing;
+        }
+    }
+    void plugged(band::Keyboard &k) override { k = gear; }
+    // What the USB task does, as in sid_unit.cpp. True if it is played here
+    bool play(uint8_t status, uint8_t note, uint8_t velocity)
+    {
+        stalls += copy.changed();
+        const uint8_t m[3] = {status, note, velocity};
+        return copy.heard(m, 3, air.now, [this] { return learning; });
+    }
 };
 
 }  // namespace air

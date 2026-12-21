@@ -46,6 +46,7 @@ std::atomic<bool> g_lost_release{false};  // it was a release()
 std::atomic<bool> g_stop{false};
 std::atomic<bool> g_testing{false};
 std::atomic<int> g_volume{kFirstVolume};
+std::atomic<bool> g_muted{false};
 
 portMUX_TYPE g_lock = portMUX_INITIALIZER_UNLOCKED;
 State g_state = {};  // what state() gives out, under g_lock
@@ -53,6 +54,21 @@ State g_state = {};  // what state() gives out, under g_lock
 // Only the player task uses these
 demo::Player g_player;
 uint8_t g_last_key = 60;
+uint32_t g_down[4] = {};  // the keys that are held, as the messages say
+bool g_pedal = false;
+
+void let_go_all()
+{
+    for (uint32_t &w : g_down) w = 0;
+    g_pedal = false;
+}
+
+int held()
+{
+    int n = g_pedal;
+    for (const uint32_t w : g_down) n += __builtin_popcount(w);
+    return n;
+}
 
 uint32_t now_ms() { return esp_timer_get_time() / 1000; }
 
@@ -72,8 +88,10 @@ void publish()
     g_state.sound = sound;
     g_state.voices = voices;
     g_state.max_voices = most;
+    g_state.held_back = engine::held_back();
     g_state.refused = engine::refused();
     g_state.demo = g_player.playing();
+    g_state.held = held();
     portEXIT_CRITICAL(&g_lock);
 }
 
@@ -101,6 +119,7 @@ bool choose_now(int sound, int voices = 0)
 
 void silence_now()
 {
+    let_go_all();
     quietly(engine::silence);
 }
 
@@ -216,15 +235,24 @@ void handle(const Message &m)
     if (ends_demo && g_player.playing()) g_player.stop(key);
     switch (m.what) {
     case What::Note:
+        if (m.b) g_down[m.a >> 5] |= 1u << (m.a & 31);
+        else g_down[m.a >> 5] &= ~(1u << (m.a & 31));
         key(m.a, m.b);
         break;
     case What::Bend:
         engine::bend(m.a);
         break;
     case What::Controller:
+        // As the engine does it: 123 lets go of the pedal too, 120 does not
+        if (m.a == 64) g_pedal = m.b >= 64;
+        if (m.a == 121 || m.a == 123) g_pedal = false;
+        if (m.a == 120 || m.a == 123) {
+            for (uint32_t &w : g_down) w = 0;
+        }
         engine::controller(m.a, m.b);
         break;
     case What::Release:
+        let_go_all();
         put_back();
         break;
     case What::Choose:
@@ -263,6 +291,7 @@ void catch_up()
     }
     engine::bend(0);
     engine::all_off();
+    let_go_all();
     if (released) put_back();
 }
 
@@ -365,6 +394,12 @@ void volume(int percent)
     audio::volume(percent);
 }
 
+void mute(bool on)
+{
+    g_muted = on;
+    audio::quiet(on);
+}
+
 void demo(int sound)
 {
     if (name(sound)) post(What::Demo, sound);
@@ -383,6 +418,7 @@ State state()
     portEXIT_CRITICAL(&g_lock);
     s.volume = g_volume;
     s.testing = g_testing;
+    s.muted = g_muted;
     return s;
 }
 

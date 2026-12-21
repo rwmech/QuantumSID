@@ -258,7 +258,7 @@ void Port::swept()
     sweep_ = -1;
     bool holds = sweep_where_ == where(channel_, cable_);
     for (const uint16_t h : held_) holds = holds || h == sweep_where_ + 1;
-    if (!holds) used_[sweep_where_] = false;
+    if (!holds) used_[sweep_where_] = sounded_[sweep_where_] = false;
     for (int w = 0; w < 256; w++) {
         if (todo_[w]) {
             sweep_at(w);
@@ -346,6 +346,9 @@ bool Port::next_of_sweep(Message &out, bool head)
 void Port::sent(const Item &i, uint32_t now)
 {
     used_[where(i.status, i.cable)] = true;
+    if (kind(i.status) == kOn || (kind(i.status) == kController && is_pedal(i.d1) && i.d2 >= 64)) {
+        sounded_[where(i.status, i.cable)] = true;
+    }
     const int rest = rest_of(i.status, i.d1);
     if (rest >= 0) wire_[rest] = position(i.status, i.d1, i.d2);
     if (kind(i.status) == kOn) {

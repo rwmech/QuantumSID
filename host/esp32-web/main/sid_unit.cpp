@@ -2,7 +2,8 @@
  * sid_unit.cpp
  * Description: the SID board as an instrument of the band: its keys, sounds, settings and tunes
  * Status: complete for live playing, without loops.
- * Required: instrument.h, offers.h, midi.h, player.h, sound.h, lengths.h, profiles.h, settings.h, ESP-IDF 5.4
+ * Required: instrument.h, port_copy.h, offers.h, midi.h, player.h, sound.h, lengths.h, profiles.h,
+ *           settings.h, usb_midi.h, ESP-IDF 5.4
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -12,14 +13,18 @@
 #include <string.h>
 
 #include "esp_timer.h"
+#include "band_radio.h"
 #include "lengths.h"
 #include "midi.h"
 #include "offers.h"
 #include "player.h"
+#include "port_copy.h"
 #include "profiles.h"
 #include "settings.h"
 #include "sound.h"
 #include "status_light.h"
+#include "usb_midi.h"
+#include "util.h"
 #include "wifi.h"
 
 namespace sid_unit {
@@ -30,6 +35,14 @@ constexpr int64_t kPlaysUs = 1500000;  // the page shows a player this long afte
 // The player takes its time to answer, so the housekeeping asks it. Held for a copy only.
 Lock g_lock;
 band::TuneState g_tune = {};
+band::Keyboard g_gear = {};  // on the USB port, as the housekeeping saw it last
+
+// 2 KB, so in PSRAM. Made at the first use, from either task
+PortCopy &the_port()
+{
+    static PortCopy &p = in_psram<PortCopy>();
+    return p;
+}
 
 band::TuneState tune_now()
 {
@@ -44,7 +57,8 @@ struct : unit::Instrument {
     {
         h.kind = band::UNIT_SID;
         h.channels = h.voices = 3;
-        h.abilities = band::CAN_TUNES | band::CAN_VOLUME | band::CAN_MUTE | band::CAN_SOUNDS | band::CAN_SETTINGS;
+        h.abilities = band::CAN_TUNES | band::CAN_VOLUME | band::CAN_MUTE | band::CAN_SOUNDS | band::CAN_SETTINGS |
+                      band::CAN_PORT;
         strlcpy(h.name, wifi::hotspot_name().c_str(), sizeof h.name);
     }
     void begins(bool on) override
@@ -64,6 +78,27 @@ struct : unit::Instrument {
     void rest() override { midi::band_quiet(); }
     void gone() override { midi::band_quiet(); }
     void release() override { midi::release(midi::kBand); }
+    void port(uint8_t use) override
+    {
+        const uint8_t before = the_port().use();
+        the_port().use(use);
+        if (before != use) {
+            usb_midi::wake();  // the USB task lets go of what the keyboard holds here, see port_round()
+        }
+    }
+    Next next(uint8_t msg[3], int64_t &at) override
+    {
+        switch (the_port().next(msg, at)) {
+        case PortCopy::Next::Message: return Next::Message;
+        case PortCopy::Next::LetGo: return Next::LetGo;
+        default: return Next::Nothing;
+        }
+    }
+    void plugged(band::Keyboard &k) override
+    {
+        Guard g(g_lock);
+        k = g_gear;
+    }
     int sounds() override { return offers::sounds(); }
     int rows() override { return offers::rows(); }
     void row(int i, band::SettingRow &out) override { offers::row(i, out); }
@@ -116,9 +151,18 @@ struct : unit::Keeper {
     {
         band::TuneState tune = {};
         player::describe(tune);
+        const usb_midi::Info usb = usb_midi::info();
+        band::Keyboard gear = {};
+        if (usb.state == usb_midi::State::Ready) {
+            gear.plugged = true;
+            gear.vendor = usb.vid;
+            gear.product = usb.pid;
+            strlcpy(gear.name, usb.name, sizeof gear.name);
+        }
         {
             Guard g(g_lock);
             g_tune = tune;
+            g_gear = gear;
         }
         offers::tick(in, wanted);
     }
@@ -139,6 +183,30 @@ struct : unit::Keeper {
 }  // namespace
 
 unit::Instrument &instrument() { return g_instrument; }
+
+bool from_port(const uint8_t *msg, int len, int64_t at)
+{
+    port_round();
+    const bool here = the_port().heard(msg, len, at, [] { return midi::learning(); });
+    if (the_port().use() != band::PORT_KEEP) {
+        band_radio::wake();  // so that it does not wait for the next round of the radio task
+    }
+    return here;
+}
+
+void port_round()
+{
+    // Only this task plays the keyboard here, so only this one may end what it holds
+    if (the_port().changed()) {
+        midi::stalled();
+    }
+}
+
+void port_lost()
+{
+    the_port().let_go();
+    band_radio::wake();
+}
 unit::Keeper &keeper() { return g_keeper; }
 
 }  // namespace sid_unit

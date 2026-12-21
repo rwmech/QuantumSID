@@ -35,6 +35,7 @@ void choose(int sound);
 void choose_patch(int number);  // bench image only: one of AMY's own, 0 to 256
 void voices(int number);        // 1 to 32, less if the sound does not fit that often
 void volume(int percent);       // 0 to 100
+void mute(bool on);             // silent, and the volume stays where it is
 void demo(int sound);           // chooses it and plays its piece
 
 constexpr int kAllSounds = -1;
@@ -44,8 +45,10 @@ struct State {
     int sound;  // -1: one of AMY's own, or nothing
     int voices;
     int max_voices;
+    int held_back;      // voices that the sound did not get, as the memory was short. Without PSRAM only
     int volume;
-    bool demo, testing;
+    bool demo, testing, muted;
+    int held;           // keys and the pedal that are down, of a keyboard here and of the band. Not of a demo
     uint32_t missed;    // since the start, without load tests
     uint32_t refused;   // times AMY got no memory since the start: a note or a sound is missing then
     audio::Stats load;  // of the last half second

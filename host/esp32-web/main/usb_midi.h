@@ -33,6 +33,7 @@ struct Info {
 
 void start();
 Info info();
+void wake();  // from any task: the USB task looks at once what has changed, see sid_unit::port_round()
 void save_if_needed();  // housekeeping task, keeps NVS writes off the USB task
 
 }  // namespace usb_midi
