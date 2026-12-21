@@ -10,7 +10,8 @@
  * addresses are taken out of what is recorded, so that results can be quoted in a public repo.
  *
  * ?selftest&speed=40 answers every question by itself and runs every timing that much faster.
- * It is for trying the page against the mock servers, never against the boards.
+ * It is for trying the page against the mock servers, never against the boards. ?unittest checks
+ * the redaction and rules of the sheet, with the SID's mock as --sid.
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -18,7 +19,8 @@
 'use strict';
 
 const params = new URLSearchParams(location.search);
-const SELFTEST = params.has('selftest');
+const UNITTEST = params.has('unittest');
+const SELFTEST = params.has('selftest') || UNITTEST;
 const SPEED = Math.max(1, Number(params.get('speed')) || 1);
 const STORE = SELFTEST ? 'bench.selftest' : 'bench';
 const SOURCES = { state: '/api/state', stats: '/api/stats', midi: '/api/midi', sound: '/api/sound' };
@@ -77,20 +79,33 @@ function alias(mac) {
   return known[mac];
 }
 
+const SECRET = /^(network|networks|ssid|password|psk)$/i;
+const MAC = /\b(?:[0-9A-F]{2}[:-]){5}[0-9A-F]{2}\b|\b[0-9A-F]{12}\b/gi;
+// The four characters in names such as quantumsid-12ab.local or QuantumSID-12AB
+const SUFFIX = /([A-Za-z])-[0-9a-f]{4}(?=$|\.local\b|[^0-9A-Za-z_-])/gi;
+
+// The key a value at this path is redacted by: a secret anywhere in it (sid.wifi:networks.0.name), else
+// its last part (sid.state:wifi.host is host)
+function keyOf(path) {
+  const parts = String(path || '').split(':').pop().split('.').map((p) => p.replace(/\[.*$/, ''));
+  return parts.find((p) => SECRET.test(p)) || parts[parts.length - 1];
+}
+
+// Every string, whatever its key, loses MAC addresses and name suffixes. Network names and passwords
+// go as a whole, also lists and objects of them
 function redact(v, key) {
+  if (v == null || v === '') return v;
+  if (SECRET.test(key || '')) return '(redacted)';
   if (Array.isArray(v)) return v.map((x) => redact(x, key));
-  if (v && typeof v === 'object') {
+  if (typeof v === 'object') {
     const o = {};
     for (const k of Object.keys(v)) o[k] = redact(v[k], k);
     return o;
   }
-  if (typeof v !== 'string' || !v) return v;
-  if (/^(network|ssid|password|networks)$/i.test(key || '')) return '(redacted)';
-  if (/^[0-9A-F]{12}$/i.test(v)) return alias(v.toUpperCase());
+  if (typeof v !== 'string') return v;
   if (key === 'address' || key === 'addresses') return HOTSPOT.test(v) || /^127\./.test(v) ? v : '(other network)';
   if (key === 'mark') return 'xxxx';
-  if (key === 'hotspotName' || key === 'host' || key === 'name') return v.replace(/-[0-9a-f]{4}(?=$|\.local$)/i, '-xxxx');
-  return v;
+  return v.replace(MAC, (m) => alias(m.replace(/[:-]/g, '').toUpperCase())).replace(SUFFIX, '$1-xxxx');
 }
 
 // The boards ---------------------------------------------------------------------------------
@@ -288,6 +303,14 @@ function trim(source, v) {
   return v;
 }
 
+// What a snapshot remembered, as it may be recorded: each by the key of the path it came from, since
+// sidHost says nothing about what it holds
+function rememberedOf(wanted, vars) {
+  const out = {};
+  for (const [name, path] of Object.entries(wanted || {})) out[name] = redact(vars[name], keyOf(path));
+  return out;
+}
+
 function remember(polled, wanted) {
   for (const [name, path] of Object.entries(wanted || {})) run.vars[name] = read(polled, path);
 }
@@ -299,9 +322,10 @@ const tools = {
     const values = {};
     for (const s of d.take) values[s] = redact(trim(s, polled.values[s]));
     const lines = Object.keys(polled.answers).map((b) => b + (polled.answers[b] ? ' answered' : ' did not answer'));
-    for (const name of Object.keys(d.remember || {})) lines.push(name + ': ' + JSON.stringify(redact(run.vars[name], name)));
+    const remembered = rememberedOf(d.remember, run.vars);
+    for (const name of Object.keys(remembered)) lines.push(name + ': ' + JSON.stringify(remembered[name]));
     ui.live(lines.join('\n'));
-    return { values, remembered: redact(pick(run.vars, Object.keys(d.remember || {}))) };
+    return { values, remembered };
   },
 
   async watch(d, ui) {
@@ -340,7 +364,7 @@ const tools = {
       const now = asked - t0;
       const watched = [...fields, ...[...new Set(sources.map((s) => s.split('.')[0]))]];
       for (const f of watched) {
-        const v = redact(read(polled, f), f.split('.').pop());
+        const v = redact(read(polled, f), keyOf(f));
         if (JSON.stringify(v) !== JSON.stringify(last[f]) && changes.length < 500) {
           changes.push([now, f, v === undefined ? null : v]);
           last[f] = v;
@@ -388,7 +412,7 @@ const tools = {
     const results = items.map((i) => {
       const now = read(polled, i.path);
       const want = typeof i.equals === 'string' ? fill(i.equals) : i.equals;
-      return { label: i.label, now: redact(now, i.path.split('.').pop()), want: redact(want, i.path.split('.').pop()), same: String(now) === String(want) };
+      return { label: i.label, now: redact(now, keyOf(i.path)), want: redact(want, keyOf(i.path)), same: String(now) === String(want) };
     });
     ui.live(results.map((r) => (r.same ? 'as before: ' : 'NOT as before: ') + r.label + ' is ' + JSON.stringify(r.now) + (r.same ? '' : ', was ' + JSON.stringify(r.want))).join('\n'));
     return { items: results, all: results.every((r) => r.same) };
@@ -680,7 +704,8 @@ async function runTool(s, live, start, done, stop, showAsk) {
   done.hidden = stop.hidden = true;
   start.disabled = false;
   start.textContent = 'Again';
-  record('measure', { tool: s.do.run, say: s.say || null, values: out });
+  // Again over the whole, so that what a tool did not redact itself (a board's answer to a POST) is too
+  record('measure', { tool: s.do.run, say: s.say || null, values: redact(out) });
   showAsk();
   if (SELFTEST) selftestAnswer(s);
 }
@@ -717,6 +742,40 @@ async function finishSelftest() {
   $('selftest').textContent = 'SELFTEST ' + JSON.stringify(report);
 }
 
+// ?unittest: what must never be recorded, and rules of the sheet. Needs the SID's mock as --sid.
+async function unittest() {
+  const failed = [];
+  const leaks = (what, value, secrets) => {
+    let text;
+    try { text = JSON.stringify(typeof value === 'function' ? value() : value); } catch (e) { failed.push(what + ': ' + e); return; }
+    for (const s of secrets) if (text.toLowerCase().includes(s.toLowerCase())) failed.push(what + ' keeps ' + s + ': ' + text.slice(0, 300));
+  };
+  const same = (what, value) => {
+    const got = JSON.stringify(redact(value));
+    if (got !== JSON.stringify(value)) failed.push(what + ' changed: ' + got);
+  };
+  leaks('remembered sidHost and sidName', () => rememberedOf({ sidHost: 'sid.state:wifi.host', sidName: 'main.state:band.units[kind=sid].name' },
+    { sidHost: 'quantumsid-12ab.local', sidName: 'SID-12ab' }), ['12ab']);
+  leaks('networks under any key', () => redact({ wifi: { networks: [{ name: 'Neighbour net', signal: -60 }] }, scan: { networks: ['Cafe net'] } }), ['Neighbour', 'Cafe']);
+  leaks('a name suffix in any string', () => redact({ note: 'joined QuantumSID-4C7A now', other: 'quantumsid-9f0e.local' }), ['4C7A', '9f0e']);
+  leaks('a MAC in any string', () => redact({ x: 'AA:BB:CC:DD:EE:FF', y: 'peer A0B0C0000001 seen', z: 'aa-bb-cc-dd-ee-0f' }), ['AA:BB', 'A0B0C0000001', 'aa-bb']);
+  leaks('a watched field inside networks', () => redact('Example network', keyOf('sid.wifi:networks.0.name')), ['Example']);
+  same('values that are no secret', { t: '2026-12-21T10:00:00.000Z', version: '0.1.0 edb2482', tune: 'Harbour Lights', address: '192.168.4.2', n: 12 });
+  const shot = await tools.snapshot({ take: ['sid.state', 'sid.wifi'], remember: { sidHost: 'sid.state:wifi.host', home: 'sid.state:wifi.network', near: 'sid.wifi:networks' } }, { live() {} });
+  if (!shot.values['sid.wifi']) failed.push('the SID mock did not answer /api/wifi');
+  leaks('a snapshot of the SID mock', shot, ['Example network', 'Neighbour', 'Upstairs', '4C7A', '192.168.1.50']);
+  // A check that plays the demo stops a tune that plays, so it has to say so before it starts
+  const posts = (d) => [d && d.post, d && d.start && d.start.post, d && d.end && d.end.post, d && d.run === 'post' ? d : null].filter(Boolean);
+  for (const c of sheet.checks) {
+    const demo = c.steps.some((s) => posts(s.do).some((p) => p.body && p.body.do === 'demo'));
+    if (demo && !/tune that plays now stops/i.test(c.changes || '')) failed.push('check ' + c.id + ' plays the demo but its changes do not say that a playing tune stops');
+  }
+  const report = { failed };
+  $('selftest').hidden = false;
+  $('selftest').textContent = 'UNITTEST ' + JSON.stringify(report);
+  await fetch('/result', { method: 'POST', headers: { 'X-Bench': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ v: 1, kind: 'unittest-done', selftest: true, report }) });
+}
+
 // Start ---------------------------------------------------------------------------------------------
 
 async function start() {
@@ -728,6 +787,7 @@ async function start() {
     $('check').replaceChildren(el('p', { className: 'fail' }, 'The collector does not answer. Start it with: python tools/bench/collector.py'));
     return;
   }
+  if (UNITTEST) return unittest();
   if (run.sheet && run.sheet !== sheet.name) run = fresh();
   run.sheet = sheet.name;
   // The SID's address the main board reported last time stays, the collector's is only the start

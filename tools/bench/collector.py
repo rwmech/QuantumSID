@@ -19,8 +19,10 @@
 # are one origin: the page asks /board/192.168.4.2/api/state and this server asks the board.
 #
 # What the page may do through here, and nothing else:
-#   GET  /api/... on 192.168.4.1 to .254 (port 80) and on the --allow addresses
-#   POST /api/player with {"do": "demo"} or {"do": "stop"}, the only change a check makes itself
+#   GET  /api/... on 192.168.4.1 to .254 (port 80) and on the --allow addresses, the path decoded
+#        once, with no "%" left and no part "." or ".."
+#   POST /api/player with {"do": "demo"} or {"do": "stop"}, the only change a check makes itself.
+#        No key twice, and the board gets the checked object written anew
 # Every request but the page's own files needs the header X-Bench: 1, which a page of another
 # site cannot send without asking first, and that is refused. Only 127.0.0.1 is listened on.
 #
@@ -37,7 +39,7 @@ import time
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -49,6 +51,8 @@ FILES = {
 CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 HOTSPOT = re.compile(r"^192\.168\.4\.([0-9]{1,3})$")
 LOCAL_NAME = re.compile(r"^[a-z0-9-]{1,40}\.local$")
+# What a path to a board may hold once decoded: no "%", "?", "#", backslash or anything else read twice
+API_PATH = re.compile(r"^/api/[A-Za-z0-9._~/-]*$")
 POSTS = {"/api/player": {"demo", "stop"}}
 MOST_RESULT = 64 * 1024
 MOST_ANSWER = 2 * 1024 * 1024
@@ -77,12 +81,31 @@ def allowed_board(where):
     return bool(m) and 1 <= int(m.group(1)) <= 254
 
 
+def no_twice(pairs):
+    """A key given twice is refused: Python keeps the last one, the board's cJSON the first."""
+    keys = [k for k, _ in pairs]
+    if len(set(keys)) != len(keys):
+        raise ValueError("a key is given twice")
+    return dict(pairs)
+
+
 def allowed_post(path, body):
+    """The body to send on, written anew from what was checked, or None."""
     try:
-        data = json.loads(body.decode("utf-8"))
+        data = json.loads(body.decode("utf-8"), object_pairs_hook=no_twice)
     except (UnicodeDecodeError, ValueError):
+        return None
+    if isinstance(data, dict) and set(data) == {"do"} and data["do"] in POSTS.get(path, ()):
+        return json.dumps({"do": data["do"]}).encode()
+    return None
+
+
+def api_path(path):
+    """True for a path to a board's API, already decoded once. A "%" left after that is refused, and
+    so is a part that is "." or "..", which a server could read as a step up."""
+    if "%" in path or not API_PATH.match(path):
         return False
-    return isinstance(data, dict) and set(data) == {"do"} and data["do"] in POSTS.get(path, ())
+    return not any(part in (".", "..") for part in path.split("/"))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -186,15 +209,20 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, {"saved": count})
 
     def board(self, method, url, body):
-        rest = url.path[len("/board/"):]
+        try:
+            rest = unquote(url.path[len("/board/"):], errors="strict")
+        except UnicodeDecodeError:
+            return self.refuse(400, "Not a path")
         where, _, path = rest.partition("/")
         path = "/" + path
         if not allowed_board(where):
             return self.refuse(403, "Only boards on the main board's network")
-        if not path.startswith("/api/") or ".." in path:
+        if not api_path(path):
             return self.refuse(403, "Only the boards' API")
-        if method == "POST" and not allowed_post(path, body):
-            return self.refuse(403, "The bench page changes nothing on a board but play and stop the demo")
+        if method == "POST":
+            body = allowed_post(path, body)
+            if body is None:
+                return self.refuse(403, "The bench page changes nothing on a board but play and stop the demo")
         target = "http://%s%s%s" % (where, path, "?" + url.query if url.query else "")
         headers = {"X-QuantumSID": "1"} if method == "POST" else {}
         if body:

@@ -19,8 +19,8 @@ Files:
 The boards send `Content-Security-Policy: connect-src 'self' ws:`, so a script on their page cannot send results to this PC, and their API sends no CORS headers, so a page from elsewhere cannot read it. The collector serves the page and asks the boards for it, so both are one origin.
 
 What the page can do through the collector, and nothing else:
-- GET any `/api/...` of a board at 192.168.4.1 to .254, port 80, or of an address given with `--allow` (for the mock servers).
-- POST `/api/player` with `{"do":"demo"}` or `{"do":"stop"}`: the only change a check makes by itself. Everything else that changes a board is pressed by the owner on the board's own page, and the check says so before it starts.
+- GET any `/api/...` of a board at 192.168.4.1 to .254, port 80, or of an address given with `--allow` (for the mock servers). The path is decoded once and then refused if a "%" is left, if a part of it is "." or "..", or if it holds anything but letters, digits and `._~/-`. Without that, `/api/%2e%2e/index.html` reached a page outside the API.
+- POST `/api/player` with `{"do":"demo"}` or `{"do":"stop"}`: the only change a check makes by itself. A key given twice is refused, since Python keeps the last one and the board's cJSON the first, and what goes to the board is the checked object written anew, never the body as sent. Everything else that changes a board is pressed by the owner on the board's own page, and the check says so before it starts.
 - Every request but the page's files needs the header `X-Bench: 1`, which another web site cannot send without asking first, and that is refused. Requests under another Host than 127.0.0.1 or localhost are refused, against DNS rebinding. Only 127.0.0.1 is listened on.
 
 ## The sheet
@@ -55,6 +55,8 @@ One JSON object per line: `run`, `sheet`, `check`, `tests`, `step`, `kind` (`che
 
 Network names, addresses outside 192.168.4.x, MAC addresses (as board-A, board-B) and the four characters in the boards' names are taken out before anything is recorded, so that results can be quoted in this public repo. A typed note is kept as typed.
 
+How: MAC addresses and name suffixes (`quantumsid-12ab.local`, `QuantumSID-12AB`) are taken out of every string, whatever its key. A value under `network`, `networks`, `ssid`, `password` or `psk` goes as a whole, lists and objects too, so a scan of `/api/wifi` keeps no neighbour's network. What a snapshot remembers is redacted by the path it came from, not by the name it is remembered as. A name such as "Dec-2026" in a tune or device would lose its last four characters too.
+
 ## Trying it without boards
 
 Start the two mock servers and point the collector at them:
@@ -66,3 +68,5 @@ python tools/bench/collector.py --port 18765 --main 127.0.0.1:18081 --sid 127.0.
 ```
 
 http://127.0.0.1:18765/?selftest&speed=40 then answers every question by itself, runs every timing 40 times faster, and ends with a line of kind `selftest-done` that counts the results and lists errors of the page. It starts a fresh run of its own and leaves the owner's run in the browser alone.
+
+http://127.0.0.1:18765/?unittest, with the SID's mock as `--sid`, checks the redaction (also of a snapshot of the mock's `/api/state` and `/api/wifi`) and that every check that plays the demo says that a playing tune stops. It ends with a line of kind `unittest-done` whose `failed` lists what did not hold, empty when all did.

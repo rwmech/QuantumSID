@@ -330,6 +330,7 @@
       "tests": "SID RP2350 81975e3",
       "optional": true,
       "why": "The four ways the module can fail, as firmware/README.md describes them. Needs a serial terminal on the RP2350-Zero's USB port, such as pio device monitor at 115200.",
+      "changes": "Plays the built-in demo four times, once for each way to fail. A tune that plays now stops.",
       "restarts": "The RP2350-Zero restarts four times, the ESP32 does not. After three bad starts in a row its sound stays off until it is unplugged, so this waits 10 s between them.",
       "steps": [
         {
