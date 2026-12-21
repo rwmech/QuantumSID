@@ -2817,8 +2817,9 @@ TEST(every_setting_fits_into_the_list_of_a_band)
         }
     }
     // These are stored by main boards, so they never move
-    CHECK_EQ(all.size(), 253);
+    CHECK_EQ(all.size(), 254);
     CHECK(row(all, 1).name == std::string("Volume") && row(all, 16).name == std::string("Chip model"));
+    CHECK(row(all, band::SET_SHARES_PORT).kind == band::SETTING_SWITCH);
     CHECK_EQ(row(all, 22).high, sound_count() - 1);
     CHECK_EQ(offers::sounds(), sound_count());
 }

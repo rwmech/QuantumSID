@@ -50,6 +50,7 @@ const Fixed kFixed[] = {
     {band::SET_VOICE1, band::SETTING_SWITCH, 0, 1, "Voice 1 of the tune", What::TuneVoice, 0},
     {band::SET_VOICE2, band::SETTING_SWITCH, 0, 1, "Voice 2 of the tune", What::TuneVoice, 1},
     {band::SET_VOICE3, band::SETTING_SWITCH, 0, 1, "Voice 3 of the tune", What::TuneVoice, 2},
+    {band::SET_SHARES_PORT, band::SETTING_SWITCH, 0, 1, "Band uses the keyboard here", What::Setting, of(Set::BandKeys)},
     {16, band::SETTING_CHOICE, 0, 2, "Chip model", What::Setting, of(Set::Chip)},
     {17, band::SETTING_CHOICE, 0, 19, "6581 filter curve", What::Setting, of(Set::Curve)},
     {18, band::SETTING_VALUE, -36, 36, "Transpose", What::Setting, of(Set::Transpose)},

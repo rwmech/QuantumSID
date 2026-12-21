@@ -70,6 +70,7 @@ void BandUnit::stop()
 void BandUnit::lose()
 {
     in_ = false;
+    asked_ = band::PORT_KEEP;
     use_port(band::PORT_KEEP);
     keys_.leave(host_);
     host_.left();
@@ -313,8 +314,9 @@ void BandUnit::message(const band::Frame &f, int64_t at, int64_t now)
         band::Port port;
         ok = band::decode(p, f.len, port);
         if (ok && in_) {
-            use_port(port.use);
-            tell_plugged_ = port.use != band::PORT_KEEP;  // after each one, so that it is not lost
+            asked_ = port.use;
+            allow_port();
+            tell_plugged_ = port_ != band::PORT_KEEP;  // after each one, so that it is not lost
         }
         break;
     }
@@ -364,6 +366,17 @@ void BandUnit::message(const band::Frame &f, int64_t at, int64_t now)
 }
 
 void BandUnit::hurry_hello(int64_t now) { hello_at_ = now - kHelloEvery; }
+
+// What the main board asked for, if the instrument lets the band have its port
+void BandUnit::allow_port()
+{
+    const uint8_t use = host_.shares_port() ? asked_ : static_cast<uint8_t>(band::PORT_KEEP);
+    if (use != port_) {
+        const bool opens = port_ == band::PORT_KEEP;
+        use_port(use);
+        tell_plugged_ = tell_plugged_ || opens;  // KEYBOARD after each PORT that is not 0
+    }
+}
 
 void BandUnit::use_port(uint8_t use)
 {
@@ -576,6 +589,7 @@ void BandUnit::tick(int64_t now)
     if (order_.clock) {
         start_tune(now);
     }
+    allow_port();  // the switch may have moved on the page
     pass_on(now);
     // The main board shows a link to our page from this, so it goes out until it has arrived
     const bool tried = said_news_ == news_;

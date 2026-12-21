@@ -165,6 +165,8 @@ struct Unit : BandUnit::Host {
     band::Keyboard gear = {};
     bool learning = false;  // the page waits for a knob
     int stalls = 0;         // what the keyboard holds here was let go
+    bool share = true;      // the switch of the instrument, band::SET_SHARES_PORT
+    bool shares_port() override { return share; }
     void port(uint8_t use) override
     {
         uses.push_back(use);

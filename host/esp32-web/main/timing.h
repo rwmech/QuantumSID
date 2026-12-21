@@ -155,11 +155,55 @@ private:
     int64_t next_ = 0;
 };
 
-// An answer in pieces with a time limit for the whole of it. One send may wait for the socket as
-// long as the server lets it (send_wait_timeout, 3 s), so a client that reads a little every
-// 2.9 s would hold the only task of the server for minutes with one big send. send(data, n) is
-// true if the piece went out, now() is the time. False if a piece failed or time ran out: then
-// the connection has to be closed.
+// How long one send() of a socket may wait, so that a whole answer keeps a time limit. The web
+// server sends everything through a loop of its own (httpd_send_all in ESP-IDF 5.4.0), which goes
+// on as long as each send() gets a byte out, and each send() may wait as long as SO_SNDTIMEO
+// says. So with the server's 3 s for each, a client that reads a byte every 2.9 s would hold the
+// only task of the server for 3 s a byte. timed_send() in web.cpp asks wait() before each send()
+// and sets SO_SNDTIMEO to it.
+//
+// The true worst case: lwIP looks at the time of a send() that waits only when the other side
+// confirms data or at its poll, every 1 s (NETCONN_TCP_POLL_INTERVAL of 2 times the TCP timer of
+// 500 ms, read in the lwIP of ESP-IDF 5.4.0, not measured). So one send() can take up to 1 s
+// more than it was given, and an answer its limit plus 1 s. Then the next send() fails at once.
+class AnswerTime {
+public:
+    static constexpr int64_t kSendWait = 3000000;  // conf.send_wait_timeout of the server
+
+    // An answer starts. Its time counts from its first send(), so that the time a request took
+    // to arrive, such as an upload, is not taken from its answer. A limit of 0: sends wait as the
+    // server says, kSendWait each
+    void begin(int64_t limit)
+    {
+        limit_ = limit;
+        started_ = false;
+    }
+    // Before each send(): how long it may wait, in microseconds. Whole milliseconds and at least
+    // 1, because lwIP counts in those and takes 0 for no limit at all. 0: the time is up, send
+    // nothing.
+    int64_t wait(int64_t now)
+    {
+        if (limit_ <= 0) {
+            return kSendWait;
+        }
+        if (!started_) {
+            started_ = true;
+            until_ = now + limit_;
+        }
+        const int64_t left = until_ - now;
+        return left > 0 ? std::min(kSendWait, (left + 999) / 1000 * 1000) : 0;
+    }
+
+private:
+    int64_t limit_ = 0;
+    int64_t until_ = 0;
+    bool started_ = false;
+};
+
+// An answer in pieces with a time limit for the whole of it. send(data, n) is true if the piece
+// went out, now() is the time. False if a piece failed or time ran out: then the connection has
+// to be closed. The limit is checked between pieces only, and one piece may take long, see
+// AnswerTime: that is what holds the limit within a piece, here it only ends sooner.
 constexpr size_t kAnswerPiece = 4096;
 constexpr int64_t kAnswerUs = 20000000;
 

@@ -86,29 +86,40 @@ public:
     // next() comes exactly one Sent for each frame to one peer, in the order of send(), and
     // only one of them is in the air at a time. main_board/stage.cpp counts on that.
     //
-    // Should the radio ever skip a word, against what ESP-IDF says, the numbers are one behind
-    // from then on. That heals by itself:
+    // Should the radio ever skip words, against what ESP-IDF says, the numbers are behind from
+    // then on, by as many as it skipped. That heals by itself:
     // - a word from another peer than the one its number says, from the peer in the air, is
     //   about the one in the air, and the count starts again from there
-    // - on one peer only, as on a unit: if the one in the air goes overdue and the only word
-    //   heard meanwhile was one frame late, from that peer, it was the word about the one in
-    //   the air, see done(). So a skip costs two frames that wait 100 ms.
-    // That second guess is wrong if the radio was really that slow with two frames in a row.
-    // Then the count is one ahead, and each word lands the frame after its own while frames
-    // follow back to back. After the first pause the word about the next frame is one about a
-    // frame that comes after the one in the air, and the count starts again from there.
+    // - on one peer only, as on a unit: the one in the air goes overdue, and the only word heard
+    //   meanwhile came from that peer and was k frames late. After one skip (k is 1) that word
+    //   was the one about the frame in the air, and the count moves by 1 at once. A word k late
+    //   for k of 2 or more moves it only when the frame before it went the same way, see done().
+    //   So a run of k skips costs k + 1 frames that wait 100 ms, k + 2 from 2 on.
+    // The guess is wrong if the radio was really that slow: with two frames in a row for k of 1,
+    // and for more with k + 1 frames in a row and then one more whose word is just as late. Then
+    // the count is ahead, and each word lands a
+    // frame after its own while frames follow back to back. After the first pause the word
+    // about the next frame is one about a frame that comes after the one in the air, and the
+    // count starts again from there.
     bool about(uint32_t n, const uint8_t to[6])
     {
         const uint32_t at = n + skew_;
         const bool air = flying_ && took_;
-        if (air && at == air_ && memcmp(item_[first_].to, to, 6) == 0) {
+        const bool from_air = air && memcmp(item_[first_].to, to, 6) == 0;
+        if (from_air && at == air_) {
+            // Without this, done() would take a late word heard before for a skip. Two tests see
+            // that: radio_leaves_out_a_late_word_to_the_same_peer and
+            // radio_puts_right_a_wrong_guess_about_a_skip
             landed_ = true;
             return true;
         }
         const uint32_t older = taken_ - at;  // 0 is the last one it took
         if (older < kRemembered && memcmp(to_[at % kRemembered], to, 6) == 0) {
-            if (air) {
-                (older == 1 ? late_by_one_ : others_)++;
+            if (from_air) {
+                late_++;
+                lag_ = older;
+            } else if (air) {
+                others_++;  // about a frame to another peer, given up
             }
             return false;  // late: that one was given up
         }
@@ -118,8 +129,10 @@ public:
         if (older < UINT32_MAX / 2 && older >= kRemembered) {
             return false;  // so late that it is not known whom it was for
         }
-        if (air && memcmp(item_[first_].to, to, 6) == 0) {
+        if (from_air) {
             skew_ = air_ - n;
+            // others_ is counted just above, so done() would not guess after this one anyway,
+            // and no test can see this line go. It stays so that done() never depends on that.
             landed_ = true;
             return true;
         }
@@ -129,13 +142,18 @@ public:
     void done()  // whatever became of it
     {
         if (flying_) {
-            if (took_ && !landed_ && late_by_one_ == 1 && others_ == 0) {
-                skew_++;  // the radio skipped a word, see about()
+            // One word only, from the peer in the air and late by lag_: see about()
+            const uint32_t lag = took_ && !landed_ && late_ == 1 && others_ == 0 ? lag_ : 0;
+            if (lag != 0 && (lag == 1 || lag == suspect_)) {
+                skew_ += lag;  // the radio skipped words
+                suspect_ = 0;
+            } else {
+                suspect_ = lag;
             }
             flying_ = false;
             took_ = false;
             landed_ = false;
-            late_by_one_ = others_ = 0;
+            late_ = others_ = 0;
             first_ = (first_ + 1) % kRoom;
             count_--;
         }
@@ -148,7 +166,8 @@ public:
         flying_ = false;
         took_ = false;
         landed_ = false;
-        late_by_one_ = others_ = 0;
+        late_ = others_ = 0;
+        suspect_ = 0;
         taken_ = 0;
         skew_ = 0;
         memset(to_, 0, sizeof to_);
@@ -158,7 +177,11 @@ private:
     Item item_[kRoom];
     int first_ = 0, count_ = 0;
     bool flying_ = false, took_ = false, landed_ = false;
-    int late_by_one_ = 0, others_ = 0;  // words heard while the one in the air was there
+    // Words heard while the one in the air was there: late ones from its peer, the last of
+    // them so many frames late, and all others
+    int late_ = 0, others_ = 0;
+    uint32_t lag_ = 0;
+    uint32_t suspect_ = 0;  // the frame before went as after a run of so many skips, 0 for not
     int64_t since_ = 0;
     uint32_t taken_ = 0, air_ = 0;  // how many the radio took since clear(), and which one is in the air
     uint32_t skew_ = 0;             // added to the number of a word, if the radio ever skipped one

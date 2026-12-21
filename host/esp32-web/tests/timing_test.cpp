@@ -233,3 +233,57 @@ TEST(an_answer_goes_in_pieces_and_not_for_ever)
     // Nothing to send is sent
     CHECK(send_in_pieces(page, 0, [](const char *, size_t) { return false; }, clock));
 }
+
+// The web server's loop over send() (httpd_send_all in ESP-IDF 5.4.0) and lwIP under it, as
+// timed_send() in web.cpp drives them, against a client that reads one byte every 2.9 s
+TEST(a_slow_reader_holds_the_server_for_the_limit_only)
+{
+    static char page[200000];
+    int64_t now = 1000;
+    int64_t next_read = now + 2900000;
+    AnswerTime time;
+    CHECK_EQ(time.wait(now), AnswerTime::kSendWait);  // no answer under way
+    // One send(): it waits at most as long as wait() says, and lwIP sees that only at its poll,
+    // once a second from the start of the send, or when a byte is read
+    const auto send = [&](size_t len) -> int {
+        const int64_t wait = time.wait(now);
+        if (wait <= 0) {
+            return -1;  // timed_send() sends nothing
+        }
+        CHECK(wait % 1000 == 0 && wait >= 1000 && wait <= AnswerTime::kSendWait);
+        const int64_t start = now, until = start + wait;
+        int bytes = 0;
+        while (static_cast<size_t>(bytes) < len && next_read < until) {
+            now = next_read;
+            next_read += 2900000;
+            bytes++;
+        }
+        if (static_cast<size_t>(bytes) < len) {
+            now = std::max(now, start + (wait + 999999) / 1000000 * 1000000);  // the poll after the time
+        }
+        return bytes > 0 ? bytes : -1;
+    };
+    const auto send_all = [&](const char *, size_t len) {  // httpd_send_all
+        while (len > 0) {
+            const int n = send(len);
+            if (n < 0) {
+                return false;
+            }
+            len -= static_cast<size_t>(n);
+        }
+        return true;
+    };
+    const int64_t from = now;
+    time.begin(kAnswerUs);
+    CHECK(!send_in_pieces(page, sizeof page, send_all, [&] { return now; }));
+    CHECK(now - from <= kAnswerUs + 1000000);
+    CHECK(now - from >= kAnswerUs - 3000000);  // and it had its time
+    // The next answer has its own time, from its first send on
+    now += 60000000;
+    time.begin(kAnswerUs);
+    CHECK_EQ(time.wait(now), AnswerTime::kSendWait);
+    CHECK_EQ(time.wait(now + kAnswerUs - 1500), 2000);  // whole milliseconds, rounded up
+    CHECK_EQ(time.wait(now + kAnswerUs), 0);
+    time.begin(0);
+    CHECK_EQ(time.wait(now + kAnswerUs), AnswerTime::kSendWait);
+}

@@ -974,6 +974,56 @@ TEST(panic_from_a_button)
     CHECK(g_sent == (List{{0xb0, 7, 20}}));  // but its volume to full
 }
 
+// Stop all sound can come from any task: a button of either keyboard, a page or the main board.
+// The module is silent at once, and each task forgets its own keys in its next round
+TEST(stop_all_sound_leaves_each_task_its_own_keys)
+{
+    fresh();
+    midi::shared(true);
+    key(0x90, 60, 100);
+    key(0x90, 64, 100, midi::kBand);
+    key(0x90, 67, 100, 1);
+    g_sent.clear();
+    midi::panic();
+    CHECK_EQ(g_panics, 1);
+    CHECK(g_sent.empty());  // no ends one by one
+    fake_time += 5000000;
+    CHECK(midi::quiet());  // the keys are held no longer, though no task has had its round yet
+    g_sent.clear();
+    key(0x80, 60, 0);
+    key(0x80, 64, 0, midi::kBand);
+    key(0x80, 67, 0, 1);
+    CHECK(g_sent.empty());
+    // A key that begins in its task while another task stops all sound may reach the module
+    // after the PANIC, so it ends at once
+    for (const int who : {midi::kKeyboard, midi::kBand, 1}) {
+        g_meanwhile = [] { midi::panic(); };
+        key(0x90, 62, 100, who);
+        CHECK(g_sent.size() >= 2 && g_sent[0] == (Sent{0x90, 62, 100}) && g_sent[1] == (Sent{0x80, 62, 0}));
+        g_sent.clear();
+        key(0x80, 62, 0, who);
+        CHECK(g_sent.empty());
+        // and after that everything plays as before
+        key(0x90, 65, 100, who);
+        key(0x80, 65, 0, who);
+        CHECK(g_sent == (List{{0x90, 65, 100}, {0x80, 65, 0}}));
+        g_sent.clear();
+    }
+    // A player who goes after it has nothing left to end either
+    key(0x90, 60, 100);
+    key(0x90, 64, 100, midi::kBand);
+    key(0x90, 67, 100, 1);
+    midi::panic();
+    g_sent.clear();
+    midi::stalled();
+    midi::band_quiet();
+    midi::release(1);
+    for (const Sent &m : g_sent) {
+        CHECK((m.status & 0xf0) != 0x80 && (m.status & 0xf0) != 0x90);
+    }
+    midi::shared(false);
+}
+
 TEST(unplugged_at_zero_is_not_silent_for_ever)
 {
     const List none, back = {{0xb0, 7, 127}, {0x90, 62, 100}};

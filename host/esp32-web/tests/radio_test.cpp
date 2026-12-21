@@ -177,9 +177,10 @@ TEST(radio_leaves_out_a_late_word_to_the_same_peer)
     CHECK(box.about(1, kB));
 }
 
-// The radio skips the word about one frame. A word that lands a frame must be the one about it,
-// and only so many frames may go unheard. Returns how many did.
-static int skipped(const uint8_t *const *to, int kinds, int frames, int skip, bool &wrong)
+// The radio skips the words about `run` frames in a row, from frame `skip` on. A word that lands
+// a frame must be the one about it, and only so many frames may go unheard. Returns how many
+// did. wrong: afterwards a word did not land its own frame, or a late one landed another
+static int skipped(const uint8_t *const *to, int kinds, int frames, int skip, bool &wrong, int run = 1)
 {
     static Outbox box;
     box.clear();
@@ -192,8 +193,8 @@ static int skipped(const uint8_t *const *to, int kinds, int frames, int skip, bo
         box.add(peer, &x, 1);
         box.take(0);
         box.took();
-        if (f != skip) {
-            word++;  // about frame f, though the radio's count is one behind after the skip
+        if (f < skip || f >= skip + run) {
+            word++;  // about frame f, though the radio's count is behind after the skips
             if (!box.about(word, peer)) {
                 unheard++;
             }
@@ -211,6 +212,18 @@ static int skipped(const uint8_t *const *to, int kinds, int frames, int skip, bo
         wrong = wrong || !box.about(++word, peer);
         box.done();
     }
+    // And the count is exact, not merely put right by the next word: a frame to the first peer
+    // is given up, and its late word must not land the next one to that peer
+    box.add(to[0], &x, 1);
+    box.take(0);
+    box.took();
+    box.done();
+    const uint32_t late = ++word;
+    box.add(to[0], &x, 1);
+    box.take(0);
+    box.took();
+    wrong = wrong || box.about(late, to[0]) || !box.about(++word, to[0]);
+    box.done();
     return unheard;
 }
 
@@ -232,6 +245,72 @@ TEST(radio_heals_a_skipped_word_on_one_peer)
         CHECK(skipped(one, 2, 60, skip, wrong) <= 2 && !wrong);
         CHECK(skipped(two, 7, 60, skip, wrong) <= 2 && !wrong);
     }
+    // The correction is one frame, not more: right after it a late word must not land the frame
+    // after its own. A count put too far would be healed by the next word, so only this sees it
+    static Outbox box;
+    box.clear();
+    const uint8_t x = 1;
+    const auto goes = [&] {
+        CHECK(box.add(kA, &x, 1) && box.take(0));
+        box.took();
+    };
+    for (uint32_t f = 1; f <= 4; f++) {
+        goes();
+        CHECK(box.about(f, kA));
+        box.done();
+    }
+    goes();  // 5: its word is skipped, so the radio counts it as 5 from here on
+    box.done();
+    goes();  // 6
+    CHECK(!box.about(5, kA));  // it looks late
+    box.done();                // taken for the skip
+    goes();                    // 7
+    box.done();                // given up
+    goes();                    // 8
+    CHECK(!box.about(6, kA));  // about 7, late
+    CHECK(box.about(7, kA));
+    box.done();
+}
+
+TEST(radio_heals_a_run_of_skipped_words)
+{
+    // The case of the review of 9435dc9: two in a row on a unit, which then stayed two behind
+    const uint8_t *const unit[] = {kA};
+    bool wrong;
+    CHECK_EQ(skipped(unit, 1, 58, 5, wrong, 2), 4);  // the two, and two more to be sure
+    CHECK(!wrong);
+    for (int run = 1; run <= 8; run++) {
+        for (int skip = 1; skip < 12; skip++) {
+            CHECK_EQ(skipped(unit, 1, 60, skip, wrong, run), run + (run == 1 ? 1 : 2));
+            CHECK(!wrong);
+        }
+    }
+    // A main board, with two units and messages to all in between
+    const uint8_t *const one[] = {kA, kEverybody};
+    const uint8_t *const two[] = {kA, kA, kEverybody, kB, kEverybody, kB, kA};
+    const uint8_t *const both[] = {kA, kB};
+    for (int run = 1; run <= 8; run++) {
+        for (int skip = 1; skip < 16; skip++) {
+            CHECK(skipped(one, 2, 60, skip, wrong, run) <= run + 2 && !wrong);
+            CHECK(skipped(two, 7, 60, skip, wrong, run) <= run + 2 && !wrong);
+            CHECK(skipped(both, 2, 60, skip, wrong, run) <= run + 2 && !wrong);
+        }
+    }
+    // Two runs, one soon after the other
+    static Outbox box;
+    box.clear();
+    const uint8_t x = 1;
+    uint32_t word = 0;
+    int unheard = 0;
+    for (int f = 1; f <= 40; f++) {
+        box.add(kA, &x, 1);
+        box.take(0);
+        box.took();
+        const bool skips = (f >= 5 && f < 8) || (f >= 11 && f < 13);
+        unheard += skips || !box.about(++word, kA);  // the radio counts only what it says
+        box.done();
+    }
+    CHECK_EQ(unheard, (3 + 2) + (2 + 2));
 }
 
 TEST(radio_puts_right_a_wrong_guess_about_a_skip)
@@ -280,6 +359,33 @@ TEST(radio_puts_right_a_wrong_guess_about_a_skip)
     box.done();  // given up
     goes();      // 13
     CHECK(!box.about(12, kA) && box.about(13, kA));
+    box.done();
+    // Nor is a late word from another peer (the review of 9435dc9)
+    box.clear();
+    const auto to = [&](const uint8_t peer[6]) {
+        CHECK(box.add(peer, &x, 1) && box.take(0));
+        box.took();
+    };
+    to(kB);
+    box.done();                // 1, given up
+    to(kA);                    // 2
+    CHECK(!box.about(1, kB));  // late, and not from the peer in the air
+    box.done();                // 2, given up as well
+    to(kA);                    // 3
+    CHECK(!box.about(2, kA) && box.about(3, kA));
+    box.done();
+    // Nor one late word from the peer in the air with a late one from another peer beside it
+    box.clear();
+    to(kB);
+    box.done();                // 1, given up
+    to(kA);
+    box.done();                // 2, given up
+    to(kA);                    // 3
+    CHECK(!box.about(2, kA));  // late, and from the peer in the air
+    CHECK(!box.about(1, kB));  // and this one as well: the radio is slow, it skipped nothing
+    box.done();                // 3, given up
+    to(kA);                    // 4
+    CHECK(!box.about(3, kA) && box.about(4, kA));
 }
 
 TEST(radio_tells_once_for_each_in_order_when_a_word_comes_late)

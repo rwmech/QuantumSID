@@ -52,6 +52,10 @@ public:
         // port() comes with each change, and with 0 when the band is gone. A change lets go of
         // everything the port holds, there and here
         virtual void port(uint8_t /*use*/) {}
+        // Whether the band may have what is played there at all: the switch of the instrument,
+        // setting band::SET_SHARES_PORT. Asked in every tick(), from the task of the radio. While it
+        // is false, port() is 0 whatever the main board asks for
+        virtual bool shares_port() { return true; }
         enum class Next : uint8_t {
             Nothing,
             Message,  // a channel message of 3 bytes, unused ones 0, and when it came in
@@ -118,7 +122,7 @@ public:
     bool take_invite(Home &out) { return free_.take_invite(out); }  // one did. start() follows
     int64_t called() const { return free_.called(); }                  // the last CALL of any, 0 for none
     const band::BarClock &bars() const { return bars_; }
-    uint8_t port() const { return port_; }  // band::PortUse, as the main board wants it
+    uint8_t port() const { return port_; }  // band::PortUse, as the main board wants it and shares_port() allows
 
     struct Figures {
         uint32_t received, bad, lost, repeated, repaired, timeouts;
@@ -158,6 +162,7 @@ private:
     bool post(uint8_t type, size_t len);
     bool flies(uint8_t type) const;
     void use_port(uint8_t use);
+    void allow_port();
     void pass_on(int64_t now);
 
     Host &host_;
@@ -204,7 +209,8 @@ private:
     band::Tune order_ = {};  // waits for its time, with a clock of 0 for none
     int64_t clock_at_ = 0;   // when the shared clock was last there meanwhile
 
-    // The own port, while the main board wants it
+    // The own port, while the main board wants it: what it asked for, and what is used
+    uint8_t asked_ = band::PORT_KEEP;
     uint8_t port_ = band::PORT_KEEP;
     band::KeySender out_;
     band::Keyboard plugged_ = {};  // as last seen

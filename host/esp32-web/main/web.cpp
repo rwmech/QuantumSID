@@ -72,6 +72,7 @@ constexpr int kPushMs = 40;
 constexpr int64_t kStateGapUs = 125000;
 constexpr int64_t kStateEveryUs = 1000000;
 constexpr int64_t kStalledUs = 10000000;
+constexpr int64_t kFrameUs = 2000000;  // to send one frame to a live page, see AnswerTime
 constexpr int kMaxSockets = 64;  // lwIP numbers its sockets below this
 constexpr size_t kMaxLeftover = 3 * 1024 * 1024;
 
@@ -136,6 +137,40 @@ int timed_recv(httpd_handle_t, int fd, char *buf, size_t len, int flags)
     }
     return errno == EAGAIN || errno == EINTR ? HTTPD_SOCK_ERR_TIMEOUT : HTTPD_SOCK_ERR_FAIL;
 }
+
+// Every send of the server, answers and live frames, goes through here. Only the server task
+// sends, so one clock is enough: see AnswerTime in timing.h
+AnswerTime g_answer_time;
+
+int timed_send(httpd_handle_t, int fd, const char *buf, size_t len, int flags)
+{
+    if (!buf) {
+        return HTTPD_SOCK_ERR_INVALID;
+    }
+    const int64_t wait = g_answer_time.wait(esp_timer_get_time());
+    if (wait <= 0) {
+        ESP_LOGW(TAG, "an answer took too long to be read");
+        return HTTPD_SOCK_ERR_TIMEOUT;
+    }
+    timeval tv = {};
+    tv.tv_sec = static_cast<time_t>(wait / 1000000);
+    tv.tv_usec = static_cast<suseconds_t>(wait % 1000000);
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    const int n = send(fd, buf, len, flags);
+    if (n >= 0) {
+        return n;
+    }
+    return errno == EAGAIN || errno == EINTR ? HTTPD_SOCK_ERR_TIMEOUT : HTTPD_SOCK_ERR_FAIL;
+}
+
+// For the length of one answer or frame. What was before comes back afterwards
+struct AnswerLimit {
+    const AnswerTime before = g_answer_time;
+    explicit AnswerLimit(int64_t limit) { g_answer_time.begin(limit); }
+    ~AnswerLimit() { g_answer_time = before; }
+    AnswerLimit(const AnswerLimit &) = delete;
+    AnswerLimit &operator=(const AnswerLimit &) = delete;
+};
 
 // Answers ------------------------------------------------------------------
 
@@ -465,6 +500,7 @@ bool send_frame(Page &p, const std::string &f)
         return false;
     }
     p.stalled_since = 0;
+    const AnswerLimit limit(kFrameUs);
     size_t sent = 0;
     while (sent < f.size()) {
         const int n = httpd_socket_send(g_server, p.fd, f.data() + sent, f.size() - sent, 0);
@@ -628,6 +664,7 @@ esp_err_t open_page(httpd_req_t *req)
 
 esp_err_t on_live(httpd_req_t *req)
 {
+    const AnswerLimit limit(kFrameUs);  // what the server sends by itself, such as a pong
     if (req->method == HTTP_GET) {
         return open_page(req);  // called once, right after the handshake
     }
@@ -682,7 +719,8 @@ esp_err_t on_open(httpd_handle_t server, int fd)
     const int yes = 1;
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof yes);
     patience(fd).done();
-    return httpd_sess_set_recv_override(server, fd, timed_recv);
+    const esp_err_t err = httpd_sess_set_send_override(server, fd, timed_send);
+    return err == ESP_OK ? httpd_sess_set_recv_override(server, fd, timed_recv) : err;
 }
 
 void on_close(httpd_handle_t, int fd)
@@ -716,7 +754,7 @@ esp_err_t get_file(httpd_req_t *req)
         }
         httpd_resp_set_type(req, f.type);
         httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
-        // In pieces with a time limit for the whole, see send_in_pieces() in timing.h
+        // In pieces with a time limit for the whole, see send_in_pieces() and AnswerTime in timing.h
         const bool sent = send_in_pieces(
             reinterpret_cast<const char *>(f.data), f.size,
             [req](const char *piece, size_t n) {
@@ -1236,6 +1274,7 @@ esp_err_t answer(httpd_req_t *req, const Route &route)
 
 esp_err_t on_request(httpd_req_t *req)
 {
+    const AnswerLimit limit(kAnswerUs);  // from the first byte of the answer on
     const Route &route = *static_cast<const Route *>(req->user_ctx);
     switch (portal::visit(known_host(header(req, "Host")), route.method == HTTP_GET, on_hotspot(req))) {
     case portal::Visit::Page:
@@ -1291,7 +1330,7 @@ bool start()
     conf.max_resp_headers = 8;
     conf.lru_purge_enable = true;
     conf.recv_wait_timeout = 5;
-    conf.send_wait_timeout = 3;
+    conf.send_wait_timeout = AnswerTime::kSendWait / 1000000;
     conf.keep_alive_enable = true;
     conf.keep_alive_idle = 10;
     conf.keep_alive_interval = 5;
