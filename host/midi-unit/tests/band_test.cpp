@@ -456,6 +456,9 @@ void test_removed(FakeDevice &d)
     s.play(0xb0, 64, 127);
     s.pass(100);
     check(!d.piano.rests(), "nothing sounds");
+    // The bridge is told 0 first, so that leaving the band has no port to put back to 0, and only
+    // being released can stop what is played on the gear
+    s.port(band::PORT_KEEP);
     gear::pass_on(true);  // as the band asks for what is played on the gear
     check(s.main->remove(1, sim::g_now) == Result::Ok, "it cannot be removed");
     s.pass(500);
