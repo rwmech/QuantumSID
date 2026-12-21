@@ -625,7 +625,7 @@ async function saveSong() {
   try {
     const reply = await fetch('/api/song.mid?date=' + Math.floor(Date.now() / 1000), { signal: AbortSignal.timeout(SONG_MS) });
     if (!reply.ok) throw new Error((await reply.json().catch(() => ({}))).error || 'The board could not do that');
-    const link = el('a', { href: URL.createObjectURL(await reply.blob()), download: (state.loops.song?.title || 'Song').replace(/[^\w .-]+/g, '').trim() + '.mid' });
+    const link = el('a', { href: URL.createObjectURL(await reply.blob()), download: ((state.loops.song?.title || '').replace(/[^\w .-]+/g, '').trim() || 'Song') + '.mid' });
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 60000);
   } catch (e) {

@@ -801,7 +801,9 @@ TEST(midi_file_changed_elsewhere) {
   // A broken pattern of ours is no reason not to play the notes
   Rig third;
   CHECK(f.write(rig.looper, rig.song));
-  f.bytes[find_own(f.bytes).patterns.at(0).first + 8] ^= 1;
+  const Own written = find_own(f.bytes);
+  if (!CHECK(!written.patterns.empty())) return;
+  f.bytes[written.patterns[0].first + 8] ^= 1;
   CHECK(f.open() == nullptr);
   CHECK(!f.reader->ours() && !f.reader->changed());
   CHECK_EQ(f.reader->parts(), 2);
@@ -1181,6 +1183,33 @@ TEST(midi_file_of_ours_in_the_old_way) {
   CHECK(g.open() == nullptr && !g.reader->ours());
   g.bytes = good;
   CHECK(g.open() == nullptr && g.reader->ours());
+}
+
+TEST(midi_file_with_a_track_past_the_chunks) {
+  // A record says that chunk 256 or 65535 has a track. No more chunks than 256 are kept, so the
+  // file is not taken as ours, and nothing is written past what the reader has
+  test::Random random(43);
+  Rig rig;
+  random_song(rig, random, 4, 4);
+  File f;
+  if (!CHECK(f.write(rig.looper, rig.song))) return;
+  const Own own = find_own(f.bytes);
+  if (!CHECK(!own.tracks.empty())) return;
+  struct Guarded {
+    MidiReader reader;
+    uint8_t after[1 << 17];
+  };
+  std::unique_ptr<Guarded> g(new Guarded);
+  for (const uint32_t chunk : {256u, 65535u}) {
+    std::vector<uint8_t> b = f.bytes;
+    b[own.tracks[0].first + 1] = static_cast<uint8_t>(chunk >> 8);
+    b[own.tracks[0].first + 2] = static_cast<uint8_t>(chunk);
+    memset(g->after, 0x5A, sizeof(g->after));
+    CHECK(g->reader.open(b.data(), b.size()) == nullptr);
+    CHECK(!g->reader.ours());
+    CHECK(std::all_of(g->after, g->after + sizeof(g->after), [](uint8_t v) { return v == 0x5A; }));
+  }
+  CHECK(g->reader.open(f.bytes.data(), f.bytes.size()) == nullptr && g->reader.ours());
 }
 
 TEST(midi_file_signed_again_after_a_change) {

@@ -569,6 +569,8 @@ BUGS = [
      "      used[track] = static_cast<uint16_t>(used[track] | 1u << slot);\n", ""),
     ("midi_file_with_many_tracks", "common/band_midi_file.cpp",
      "      if (chunk == kMostChunks) {", "      if (chunk > kMostChunks) {"),
+    ("midi_file_with_a_track_past_the_chunks", "common/band_midi_file.cpp",
+     "if (length != 4 || chunk >= kMostChunks || r[3] >= kTracks) {", "if (length != 4 || r[3] >= kTracks) {"),
     ("midi_file_with_a_long_silence", "common/band_midi_file.cpp",
      "    for (; v > kMostLength; v -= kMostLength, split = true) {", "    for (; false; v -= kMostLength, split = true) {"),
     ("midi_file_with_a_long_silence", "common/band_midi_file.cpp",

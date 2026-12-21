@@ -355,6 +355,12 @@
 
   async function songs() {
     const before = (await board(0)).map((e) => JSON.stringify(e)).sort().join();
+    const loads = [];  // what each Load told the board
+    const realFetch = window.fetch;
+    window.fetch = (url, more) => {
+      if (String(url).startsWith('/api/song/load')) loads.push(JSON.parse(more.body));
+      return realFetch(url, more);
+    };
     await test('a song without an order of scenes can not be played', null, () => songBar('songPlay').disabled && songBar('songStop').disabled
       && /No order of scenes/.test(all.querySelector('[data-show="songPlace"]').textContent));
     await test('it can be named', () => { songBar('songTitle').value = 'First set'; songBar('songTitle').dispatchEvent(new Event('change', { bubbles: true })); },
@@ -369,6 +375,15 @@
     URL.createObjectURL = made;
     const ours = blob ? new Uint8Array(await blob.arrayBuffer()) : new Uint8Array();
     await test('and it is one', null, () => String.fromCharCode(...ours.slice(0, 4)) === 'MThd' && ours.length > 100);
+    HTMLAnchorElement.prototype.click = function () { saved = { href: this.href, name: this.download }; };
+    saved = null;
+    await test('a name without letters still makes a name', async () => {
+      songBar('songTitle').value = '***';
+      songBar('songTitle').dispatchEvent(new Event('change', { bubbles: true }));
+      await until(() => state.loops.song.title === '***');
+      songBar('songSave').click();
+    }, () => saved?.name === 'Song.mid', 8000);
+    HTMLAnchorElement.prototype.click = click;
 
     const other = midiFile([
       [named('<b>Lead</b>'), [0, 0x90, 60, 100], [240, 0x80, 60, 0], [0, 0x90, 64, 90], [240, 0x80, 64, 0], [1440, 0xB0, 7, 100]],
@@ -381,8 +396,10 @@
       pick(offerBox().querySelector('[data-part="0"]'), '1');
       pick(offerBox().querySelector('[data-part="1"]'), '-1');
     }, () => offer.parts[0].to === 1 && offer.parts[1].to === -1 && [...offerBox().querySelector('[data-part="0"]').options].some((o) => o.textContent === unitName(2)));
+    await test('its sounds are not taken unless asked', null, () => !offerBox().querySelector('[data-do="songPrograms"]').checked && offer.programs === false);
     await test('loaded, it is in place of all loops', () => inOffer('songLoad').click(),
       () => offerBox().hidden && loopAt(0).state === 'empty' && loopAt(1).state !== 'empty' && toastIs(/Loaded/), 8000);
+    await test('and the board was told so', null, () => loads.length === 1 && loads[0].programs === false && loads[0].to.join() === '1,-1' && loads[0].serial >= 0);
     await test('the notes are those of the file', null, async () => {
       const keys = (await (async () => { await inLine; const v = new DataView(await (await fetch('/api/loop?track=1&slot=' + loopAt(1).slot)).arrayBuffer()); return Array.from({ length: v.getUint16(4, true) }, (_, i) => readEvent(v, 8 + i * 8)); })())
         .filter((e) => e.kind === 0).map((e) => e.a).sort().join();
@@ -394,11 +411,37 @@
       songBar('songPlay').click();
     }, () => state.loops.song.playing && state.clock.running && /Scene 1 of/.test(all.querySelector('[data-show="songPlace"]').textContent) && !songBar('songStop').disabled, 8000);
     await test('stop', () => songBar('songStop').click(), () => !state.loops.song.playing && songBar('songStop').disabled, 8000);
+    await test('its sounds too, when asked', async () => {
+      choose(other, 'other.mid');
+      await until(() => offer && !offerBox().hidden);
+      offerBox().querySelector('[data-do="songPrograms"]').click();
+      await until(() => offer.programs === true);
+      inOffer('songLoad').click();
+    }, () => offerBox().hidden && loads.length === 2 && loads[1].programs === true, 8000);
+    await test('a file that somebody else sent meanwhile is said, and nothing is loaded', async () => {
+      choose(other, 'other.mid');
+      await until(() => offer && !offerBox().hidden);
+      await realFetch('/api/song', { method: 'POST', headers: { 'X-QuantumSID': '1', 'Content-Type': 'audio/midi' }, body: other });
+      inOffer('songLoad').click();
+    }, () => toastIs(/another file since/) && !offerBox().hidden && loads.length === 3, 8000);
+    inOffer('songCancel').click();
 
     await test('our own file goes back as it was', () => choose(ours), () => !offerBox().hidden && /Saved by a band/.test(offerBox().textContent) && !offerBox().querySelector('table'), 8000);
     await test('loaded', () => inOffer('songLoad').click(), async () => offerBox().hidden && loopAt(0).state !== 'empty'
       && (await board(0)).map((e) => JSON.stringify(e)).sort().join() === before, 8000);
     await test('with its name', null, () => state.loops.song.title === 'First set' && songBar('songTitle').value === 'First set');
+    // One of ours with a note changed by another program, and one cut short
+    const first = (await board(0)).find((e) => e.kind === 0);
+    const changed = ours.slice();
+    let at = -1;
+    for (let i = 14; first && i + 2 < changed.length && at < 0; i++) if ((changed[i] & 0xF0) === 0x90 && changed[i + 1] === first.a && changed[i + 2] === first.b) at = i;
+    if (at >= 0) changed[at + 2] = first.b > 1 ? first.b - 1 : 2;
+    await test('one of ours changed elsewhere says so, and its parts are chosen here', () => choose(changed, 'changed.mid'),
+      () => at >= 0 && offer && !offer.ours && !offerBox().hidden && /changed elsewhere/.test(offerBox().textContent) && offerBox().querySelector('table'), 8000);
+    const own = String.fromCharCode(...ours).indexOf('QBnd');
+    await test('one that is cut short says so', () => choose(ours.slice(0, own - 6), 'cut.mid'),
+      () => own > 20 && offer && !offerBox().hidden && /could not be read/.test(offerBox().textContent), 8000);
+    inOffer('songCancel').click();
 
     await test('what is not a MIDI file is refused by the board', () => choose(new TextEncoder().encode('hello, not music')), () => offerBox().hidden && $('toast').classList.contains('show')
       && !/Loaded/.test($('toast').textContent), 8000);
@@ -412,6 +455,7 @@
       asked = await fetch('/api/song', { method: 'POST', headers: { 'X-QuantumSID': '1' }, body: new Uint8Array(512 * 1024 + 1) }).then((r) => r.status, () => 'cut');
     }, () => asked === 413 || asked === 'cut');
     await test('Cancel forgets the file', async () => { choose(other); await until(() => !offerBox().hidden); inOffer('songCancel').click(); }, () => offerBox().hidden && offer === null);
+    window.fetch = realFetch;
     await test('still no errors', null, () => !problems.length);
   }
 
