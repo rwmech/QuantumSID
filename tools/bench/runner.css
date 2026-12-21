@@ -1,0 +1,45 @@
+/*
+ * runner.css
+ * Description: the look of the bench test page, in the colours of the boards' pages
+ * Status: complete
+ * Required: runner.html
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+:root { --bg: #14110f; --panel: #1f1a17; --line: #3a322c; --text: #dad1c6; --dim: #9a8f84; --lit: #ff8526; --good: #7fd18b; --bad: #ff6b5b; --warn: #ffcf5a; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, sans-serif; max-width: 640px; }
+header, main, footer { padding: 10px 14px; }
+header { border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--bg); z-index: 1; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+h1 { font-size: 18px; margin: 0; flex: 1; color: var(--lit); letter-spacing: 0.04em; }
+h2 { font-size: 17px; margin: 4px 0 6px; }
+button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 6px 12px; font: inherit; cursor: pointer; }
+button:hover { border-color: var(--lit); }
+button.main { background: var(--lit); color: #1a1006; border-color: var(--lit); font-weight: 600; }
+button.yes { border-color: var(--good); }
+button.no { border-color: var(--bad); }
+button.quiet { color: var(--dim); }
+button:disabled { opacity: 0.4; cursor: default; }
+select, input, textarea { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 4px; font: inherit; padding: 4px 6px; }
+textarea { width: 100%; min-height: 3.2em; resize: vertical; }
+.boards, .saving { font-size: 13px; color: var(--dim); margin-top: 4px; }
+.boards b, .saving b { font-weight: normal; color: var(--text); }
+.off { color: var(--bad) !important; }
+.pick { display: block; margin-top: 6px; font-size: 13px; color: var(--dim); }
+.pick select { max-width: 100%; }
+.meta { font-size: 13px; color: var(--dim); }
+.box { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
+.box.warn { border-color: var(--warn); }
+.box.warn::before { content: "Changes something: "; color: var(--warn); }
+.box.restart { border-color: var(--bad); }
+.box.restart::before { content: "Restarts a board: "; color: var(--bad); }
+.say { margin: 8px 0; }
+.ask { margin: 10px 0 6px; font-weight: 600; }
+.buttons { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
+.live { font: 13px/1.4 ui-monospace, Consolas, monospace; white-space: pre-wrap; color: var(--text); }
+.pass { color: var(--good); }
+.fail { color: var(--bad); }
+.step { font-size: 13px; color: var(--dim); }
+footer { border-top: 1px solid var(--line); margin-top: 12px; font-size: 13px; color: var(--dim); display: flex; gap: 12px; align-items: center; }
