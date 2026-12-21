@@ -49,6 +49,7 @@ int32_t g_out[kBlock * 2];
 
 std::atomic<int> g_gain{0};  // 0 to 65535
 std::atomic<bool> g_mute{false};
+std::atomic<bool> g_quiet{false};
 std::atomic<int> g_level{0};
 std::atomic<uint32_t> g_missed{0};
 volatile bool g_sending = false;  // I2S0 has its clock
@@ -83,7 +84,7 @@ void helper_task(void *)
 void to_output(const int16_t *block)
 {
     static int gain = 0;
-    const int target = g_mute ? 0 : g_gain.load();
+    const int target = g_mute || g_quiet ? 0 : g_gain.load();
     const int from = gain, change = target - from;
     int peak = 0;
     for (int i = 0; i < kBlock; i++) {
@@ -188,6 +189,7 @@ void volume(int percent)
 }
 
 void mute(bool on) { g_mute = on; }
+void quiet(bool on) { g_quiet = on; }
 
 Stats take()
 {

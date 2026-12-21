@@ -1,7 +1,8 @@
 /*
  * synth_test.cpp
  * Description: main/synth.cpp with a stand-in for the engine that only keeps book of the keys: lost
- *              messages, the load test, demos, stop and the way out of an overload
+ *              messages, the load test, demos, stop, the way out of an overload, the keys that are
+ *              held as the band sees them, and mute
  * Status: complete
  * Required: built and started by run.py, stub/
  *
@@ -46,7 +47,7 @@ bool g_pedal = false;
 int g_controllers[128];
 int g_bend = 0, g_sound = -1, g_voices = 0;
 int g_restruck = 0, g_silenced = 0, g_errors = 0;
-bool g_muted = false, g_loud_load = false;
+bool g_muted = false, g_loud_load = false, g_quiet = false;
 std::function<void()> g_while_loading;  // once
 
 // What the stand-in for the audio says
@@ -99,6 +100,7 @@ namespace audio {
 bool start() { return true; }
 void volume(int) {}
 void mute(bool on) { g_muted = on; }
+void quiet(bool on) { g_quiet = on; }
 int level() { return 0; }
 Stats take()
 {
@@ -333,6 +335,33 @@ void test_rest()
     check(!g_loud_load, "loads a sound without muting");
 }
 
+// What the band asks: is a key held here, and mute
+void test_held()
+{
+    static int seen[8];
+    play(1000, {{100, [] { synth::note_on(60, 100), synth::note_on(62, 90), synth::sustain(true); }},
+                {200, [] { seen[0] = synth::state().held; }},
+                {300, [] { synth::note_off(60); }},
+                {400, [] { seen[1] = synth::state().held; }},
+                {500, [] { synth::controller(123, 0); }},
+                {600, [] { seen[2] = synth::state().held; }},
+                {700, [] { synth::note_on(64, 100), synth::sustain(true), synth::release(); }},
+                {800, [] { seen[3] = synth::state().held; }},
+                {850, [] { synth::note_on(65, 100); }},
+                {900, [] { synth::stop(); }},
+                {990, [] { seen[4] = synth::state().held; }}});  // a stop takes 35 ms, for the fade
+    check(seen[0] == 3 && seen[1] == 2, "a key that is held is not counted");
+    check(!seen[2] && !seen[3] && !seen[4], "a key that was let go counts as held");
+    play(5000, {{100, [] { synth::demo(0); }}, {3000, [] { seen[5] = synth::state().held; }}});
+    check(!seen[5], "the keys of a demo count as held");
+
+    synth::volume(40);
+    synth::mute(true);
+    check(synth::state().muted && g_quiet && synth::state().volume == 40, "mute does not mute, or moves the volume");
+    synth::mute(false);
+    check(!synth::state().muted && !g_quiet, "mute does not end");
+}
+
 }  // namespace
 
 int main()
@@ -342,6 +371,7 @@ int main()
     test_lost();
     test_load();
     test_rest();
+    test_held();
     printf("synth.cpp: %s\n", g_failed ? "FAILED" : "all passed");
     return g_failed != 0;
 }

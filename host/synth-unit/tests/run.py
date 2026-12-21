@@ -43,11 +43,11 @@ SOUND_BUGS = {
                  ("the demo is silent", " is silent", "the volume is not kept")),
     "too loud": ("engine.cpp", "e.synth_level = g_source.level", "e.synth_level = 8 * g_source.level",
                  ("the demo clips", " clips", "8 voices at full velocity clip")),
-    "stop does nothing": ("engine.cpp", "if (!load(g_source, g_voices)) return false;", "return true;",
+    "stop does nothing": ("engine.cpp", "if (!g_voices) return true;\n    if (!load(g_source", "return true;\n    if (!load(g_source",
                           ("stop does not stop it",)),
-    "a sound change forgets": ("engine.cpp", "    g_sound = index;\n    send_controllers();",
-                               "    g_sound = index;\n    g_volume = 127, g_wheel = 0, g_bright = 64, g_pedal = false;\n"
-                               "    send_controllers();",
+    "a sound change forgets": ("engine.cpp", "        g_sound = index;\n        send_controllers();",
+                               "        g_sound = index;\n        g_volume = 127, g_wheel = 0, g_bright = 64, g_pedal = false;\n"
+                               "        send_controllers();",
                                ("the volume is not kept", "the pedal is not kept", "the wheel is not kept",
                                 "the brightness is not kept")),
     "the voices of the piano overlap": ("sound_table.cpp", "p0Zv24w0Z", "p0Z", ("a key is lost in a chord",)),
@@ -61,6 +61,95 @@ SYNTH_BUGS = {
     "held keys are struck again": ("if (n > 1) silence_now();", "", "strikes keys that are held"),
     "the load test ignores stop": ("if (g_stop) return false;", "", "stop does not end the load test"),
     "an overload goes on": ("percent(s.average_us) < kOverloadPercent", "true", "an overload does not let go"),
+    "held keys are not counted": ("        if (m.b) g_down[m.a >> 5] |= 1u << (m.a & 31);\n", "        if (m.b) g_down[0] |= 0;\n",
+                                  "a key that is held is not counted"),
+    "a release leaves keys held": ("    case What::Release:\n        let_go_all();\n", "    case What::Release:\n",
+                                   "a key that was let go counts as held"),
+    "mute is the volume": ("    g_muted = on;\n    audio::quiet(on);\n", "    g_muted = on;\n    audio::volume(on ? 0 : g_volume.load());\n",
+                           "mute does not mute"),
+}
+# The engine as it is built without PSRAM: the bug, what replaces it, and what has to be found
+MEMORY_BUGS = {
+    "the cap is gone": ("    if (fit > room) fit = room > 0 ? room : 1;\n", "", "gets more voices than fit"),
+    "a load without memory counts": ("if (!g_voices || amy_get_oom_count() != before) return false;",
+                                     "if (!g_voices) return false;", "counts as done"),
+    "the sound from before is not put back": ("if (old_voices && load(old, old_voices)) {", "if (false) {",
+                                              "the sound from before is gone"),
+    "a stop without memory leaves half a sound": ("        unload();  // no half a sound\n", "",
+                                                  "half a sound is left after a stop that ran out of memory"),
+    "the Wi-Fi gets no room": ("static_cast<long>(spare) - static_cast<long>(kKeepFree)", "static_cast<long>(spare)",
+                               "a sound is loaded without room for the Wi-Fi"),
+    "the largest block is not looked at": ("largest < kKeepLargest ? 0 : ", "", "no large block is left"),
+    "a short memory takes all voices": ("        voices = most;\n", "", "does not take fewer voices"),
+}
+
+# In the band, member.cpp and keeper.cpp against the real main board: the file, the bug, what
+# replaces it, and what has to be found
+BAND_BUGS = {
+    "the keys of the band are not kept": ("member.cpp", "            word |= key;\n", "",
+                                          "a note hangs after the synth was removed"),
+    "nothing is let go when the radio is gone": ("member.cpp", "void Member::rest() { let_go(false); }",
+                                                 "void Member::rest() {}", "a note hangs when the radio is gone"),
+    "nothing is let go for another unit": ("member.cpp", "void Member::gone() { let_go(false); }",
+                                           "void Member::gone() {}", "a note hangs after another unit was chosen"),
+    "the knobs stay after leaving": ("member.cpp", "void Member::release() { let_go(true); }",
+                                     "void Member::release() { let_go(false); }",
+                                     "a knob of the band stays where it was after the synth was removed"),
+    "a moment of silence puts the knobs back": ("member.cpp", "void Member::rest() { let_go(false); }",
+                                                "void Member::rest() { let_go(true); }",
+                                                "a knob of the band is put back when the radio is quiet"),
+    "the band lets go of everything": ("member.cpp",
+                                       "    for (int i = 0; i < 128; i++) {\n        if (down_[i >> 5] & 1u << (i & 31)) synth::note_off(i);\n    }\n",
+                                       "    synth::controller(123, 0);\n", "the band lets go of a key of the keyboard here"),
+    "the pedal of the band is not kept": ("member.cpp", "        if (a == 64) pedal_ = b >= 64;\n", "",
+                                          "a note hangs after the synth was removed"),
+    "the bend of the band is not kept": ("member.cpp", "        bent_ = a || b != 64;\n", "",
+                                         "a note hangs after the synth was removed"),
+    "odd bytes are played": ("member.cpp", "    if (a > 127 || b > 127) return;\n", "", "takes keys that no keyboard sends"),
+    "a value out of range is taken": ("member.cpp", " || steps > highest(r->number, r->high) - r->low) return;", ") return;",
+                                      "a value out of range is taken"),
+    "a number gets another meaning": ("member.cpp", "    kBrightness = 18,\n    kDemo = 19,", "    kBrightness = 19,\n    kDemo = 18,",
+                                      "a setting has another number than before"),
+    "the list of sounds has one": ("member.cpp", "number == kSound ? std::max(synth::count() - 1, 0) : high", "high",
+                                   "the last sound cannot be chosen"),
+    "the voices are not told": ("member.cpp", "        case kVoices: value = s.voices; break;\n", "",
+                                "shows another number of voices than it has"),
+    "mute is the volume": ("member.cpp", "            synth::mute(true);\n",
+                           "            synth::volume(0);\n", "mute does not arrive, or moves the volume"),
+    "it cannot mute": ("member.cpp", "band::CAN_VOLUME | band::CAN_MUTE | band::CAN_SOUNDS", "band::CAN_VOLUME | band::CAN_SOUNDS",
+                       "it says it can something else"),
+    "the radio is not seen to play": ("member.cpp", "            notes_++;\n", "", "the main board does not see who plays"),
+    "the keyboard here is not seen to play": ("member.cpp", " | (own != told_keyboard_ ? band::PLAYED_KEYBOARD : 0)", "",
+                                              "playing on the keyboard here is not seen"),
+    "new voices are not told": ("member.cpp", "    return voices_.exchange(voices) != voices;", "    return false;",
+                                "a new number of voices is not told"),
+    "Band is forgotten": ("keeper.cpp", "    band_ = stored_ = on == 1;", "    band_ = stored_ = false;",
+                          "Band is not kept over a restart"),
+    "flash is written every time": ("keeper.cpp", "        stored_ = band_;\n", "", "it writes flash without a change"),
+    "a key let go long ago is let go again": ("member.cpp", "        word &= ~key;\n", "",
+                                              "the band lets go of a key that it let go long ago"),
+    "a mute of the band never ends": ("keeper.cpp", "    } else if (!wanted || now - in_at_ > kSilentFor) {\n        Member::hear_again();\n    }",
+                                      "    }", "a mute of the band lasts longer than a minute"),
+    "Solo waits a minute too": ("keeper.cpp", "!wanted || now - in_at_ > kSilentFor", "now - in_at_ > kSilentFor",
+                                "a mute of the band lasts on Solo"),
+    "the time in the band is not kept": ("keeper.cpp", "        in_at_ = now;\n", "",
+                                         "a mute of the band ends before the main board was gone"),
+    "a mute of the band is not marked": ("member.cpp", "            g_silenced = true;\n", "",
+                                         "a mute of the band lasts longer than a minute"),
+    "a held key is not seen": ("keeper.cpp", "bool Keeper::holding() { return synth::state().held > 0; }",
+                               "bool Keeper::holding() { return false; }", "a held key does not count"),
+    "a demo is not heard": ("keeper.cpp", "s.held > 0 || s.demo || s.testing", "s.held > 0 || s.testing", "a demo does not count"),
+}
+
+# The time limit of a firmware update, upload.h. The same four as for the MIDI bridge
+UPLOAD_BUGS = {
+    "no time limit": ("            if (!in_time(now())) {\n                return false;\n            }\n", "",
+                      "an update that drips holds the page for ever"),
+    "a second update is taken": ("        if (installed_) {\n            return false;\n        }\n", "",
+                                 "a second update is taken while the first waits for the restart"),
+    "it restarts at once": ("installed_ && now >= restart_at_", "installed_", "it restarts before the page has its answer"),
+    "the limit is not from the length": ("static_cast<int64_t>(bytes) * 1000000 / kBytesPerSecond", "0",
+                                         "an update that comes quickly is not taken whole"),
 }
 
 
@@ -83,8 +172,11 @@ def planted(place, name, old, new):
 
 def findings(program, arguments=()):
     """Runs a test. Returns whether it failed, its output and the lines that say why."""
-    result = subprocess.run([program] + list(arguments), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            universal_newlines=True)
+    try:
+        result = subprocess.run([program] + list(arguments), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                universal_newlines=True, timeout=1800)
+    except subprocess.TimeoutExpired:  # a planted bug can make a test loop for ever
+        return True, "", ["FAIL %s did not end within 30 minutes" % os.path.basename(program)]
     return result.returncode != 0, result.stdout, [l for l in result.stdout.splitlines() if l.startswith("FAIL")]
 
 
@@ -182,6 +274,89 @@ def test_synth(out, bugs):
     return failed
 
 
+def test_memory(out, bugs):
+    """The engine without PSRAM, with allocations that fail, and with bugs broken copies of it."""
+    place = os.path.join(out, "memory")
+    os.makedirs(place, exist_ok=True)
+    amy = [os.path.join(out, "own", name + ".o") for name in C_SOURCES]
+    copies = [(None, os.path.join(UNIT, "main", "engine.cpp"), None)]
+    if bugs:
+        for i, (name, (old, new, wanted)) in enumerate(MEMORY_BUGS.items()):
+            copies.append((name, planted(os.path.join(place, str(i)), "engine.cpp", old, new), wanted))
+    program = os.path.join(place, "memory_test.exe")
+    failed = False
+    for name, copy, wanted in copies:
+        run(["g++", "-O2", "-std=gnu++17", "-w" if name else "-Wall", "-DQSID_SMALL_MEMORY", "-I",
+             os.path.join(UNIT, "main"), "-isystem", AMY, copy, os.path.join(UNIT, "main", "sound_table.cpp"),
+             os.path.join(HERE, "memory_test.cpp")] + amy +
+            ["-o", program, "-static", "-lm", "-lpthread", "-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free"])
+        bad, output, found = findings(program)
+        if name is None:
+            print(output)
+            failed = bad
+        else:
+            failed = report(name, found, [wanted]) or failed
+    return failed
+
+
+def test_band(out, bugs):
+    """member.cpp and keeper.cpp in a band with the real main board, and with bugs broken copies of them."""
+    place = os.path.join(out, "band")
+    os.makedirs(place, exist_ok=True)
+    board = os.path.join(UNIT, "..", "esp32-web", "main_board")
+    flags = ["-O1", "-std=gnu++17", "-Wall", "-Wextra"]
+    for folder in (os.path.join(HERE, "band_stub"), HERE, os.path.join(UNIT, "main"), WEB, board, COMMON):
+        flags += ["-I", folder]
+    # What no bug is planted in is built once
+    fixed = [os.path.join(WEB, "band_unit.cpp"), os.path.join(WEB, "mapping.cpp"), os.path.join(WEB, "text.cpp"),
+             os.path.join(board, "conductor.cpp"), os.path.join(board, "knobs.cpp"),
+             os.path.join(COMMON, "band_protocol.cpp"), os.path.join(COMMON, "qsid_crc.cpp"),
+             os.path.join(COMMON, "qsid_instrument.cpp"), os.path.join(HERE, "band_test.cpp")]
+    objects = []
+    for source in fixed:
+        target = os.path.join(place, os.path.basename(source) + ".o")
+        run(["g++", "-c", source, "-o", target] + flags)
+        objects.append(target)
+    own = {name: os.path.join(UNIT, "main", name) for name in ("member.cpp", "keeper.cpp")}
+    copies = [(None, own, None)]
+    if bugs:
+        for i, (name, (file, old, new, wanted)) in enumerate(BAND_BUGS.items()):
+            copies.append((name, dict(own, **{file: planted(os.path.join(place, str(i)), file, old, new)}), wanted))
+    program = os.path.join(place, "band_test.exe")
+    failed = False
+    for name, files, wanted in copies:
+        run(["g++", "-o", program] + objects + list(files.values()) + flags[:2] + (["-w"] if name else flags[2:4]) +
+            flags[4:] + ["-static"])
+        bad, output, found = findings(program, ["quick"] if name else [])
+        if name is None:
+            print("\n".join(found + output.splitlines()[-1:]))
+            failed = bad
+        else:
+            failed = report(name, found, [wanted]) or failed
+    return failed
+
+def test_upload(out, bugs):
+    """upload.h, and with bugs broken copies of it."""
+    place = os.path.join(out, "upload")
+    os.makedirs(place, exist_ok=True)
+    copies = [(None, os.path.join(UNIT, "main"), None)]
+    if bugs:
+        for i, (name, (old, new, wanted)) in enumerate(UPLOAD_BUGS.items()):
+            copies.append((name, os.path.dirname(planted(os.path.join(place, str(i)), "upload.h", old, new)), wanted))
+    program = os.path.join(place, "upload_test.exe")
+    failed = False
+    for name, folder, wanted in copies:
+        run(["g++", "-O1", "-std=gnu++17", "-Wall" if name is None else "-w", "-I", folder,
+             os.path.join(HERE, "upload_test.cpp"), "-o", program, "-static"])
+        bad, output, found = findings(program)
+        if name is None:
+            print(output)
+            failed = bad
+        else:
+            failed = report(name, found, [wanted]) or failed
+    return failed
+
+
 # The folder of the repository, what is in the image because of it, and what is there anyway
 IMAGE_CASES = [
     ("/src", b"/src/host/synth-unit/main/synth.cpp", b"/.build/xtensa-esp-elf/src/newlib/newlib/libc/stdlib/dtoa.c"),
@@ -229,6 +404,76 @@ def test_image(bugs):
     return failed
 
 
+# A generated sdkconfig from an older build: the chip, what is changed in it, and whether that has to
+# be found. The defaults are the real ones, so they must name all of these
+CONFIG_CASES = [
+    ("esp32", {}, False),
+    ("esp32s3", {}, False),
+    ("esp32", {"CONFIG_ESP_MAIN_TASK_STACK_SIZE": "3584"}, True),
+    ("esp32s3", {"CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE": None}, True),
+    ("esp32", {"CONFIG_SPIRAM": "y"}, True),
+    ("esp32s3", {"CONFIG_SPIRAM": None}, True),
+    ("esp32", {"CONFIG_I2S_ISR_IRAM_SAFE": None}, True),
+    ("esp32s3", {"CONFIG_SPIRAM_XIP_FROM_PSRAM": "missing"}, True),
+    ("esp32", {"CONFIG_HTTPD_MAX_REQ_HDR_LEN": "512", "CONFIG_LWIP_MAX_SOCKETS": "10"}, True),
+    ("esp32", {"CONFIG_MBEDTLS_CERTIFICATE_BUNDLE": "y"}, True),
+    ("esp32", {"CONFIG_IDF_TARGET": "missing"}, True),
+]
+
+CONFIG_BUGS = [
+    ("the file of the chip is not read", "            want.update(read(own))", "            pass"),
+    ("not set is not checked", "            if have.get(name) is not None:", "            if False:"),
+    ("a missing value passes", "        elif name not in have:\n            found.append(", "        elif name not in have:\n            ("),
+    ("values are not compared", "        elif have[name] != value:", "        elif False:"),
+    ("=n counts as a value", 'None if m.group(2) == "n" else m.group(2)', "m.group(2)"),
+]
+
+
+def test_config(out, bugs):
+    """tools/check_config.py against made-up generated files, and with bugs broken copies of it."""
+    with open(os.path.join(UNIT, "tools", "check_config.py"), encoding="utf-8") as f:
+        source = f.read()
+    copies = [(None, source)]
+    if bugs:
+        for name, old, new in CONFIG_BUGS:
+            if source.count(old) != 1:
+                sys.exit("planted bug '%s' no longer fits check_config.py" % name)
+            copies.append((name, source.replace(old, new)))
+    place = os.path.join(out, "config")
+    os.makedirs(place, exist_ok=True)
+    defaults = os.path.join(UNIT, "sdkconfig.defaults")
+    failed = False
+    for name, text in copies:
+        tool = {"__name__": "check_config"}
+        exec(compile(text, "check_config.py", "exec"), tool)
+        found = []
+        for i, (chip, change, bad) in enumerate(CONFIG_CASES):
+            values = {"CONFIG_IDF_TARGET": '"%s"' % chip, "CONFIG_SOMETHING_ELSE": "y"}
+            for part in (defaults, defaults + "." + chip):
+                for line in open(part, encoding="utf-8"):
+                    m = re.match(r"^(CONFIG_\w+)=(.*)$|^# (CONFIG_\w+) is not set$", line.strip())
+                    if m:
+                        values[m.group(1) or m.group(3)] = None if m.group(3) or m.group(2) == "n" else m.group(2)
+            for key in change:
+                if key not in values:
+                    sys.exit("sdkconfig.defaults or the file of %s does not name %s" % (chip, key))
+            values.update(change)
+            generated = os.path.join(place, "sdkconfig.%d" % i)
+            with open(generated, "w", encoding="utf-8") as f:
+                for key, value in values.items():
+                    if value != "missing":
+                        f.write("# %s is not set\n" % key if value is None else "%s=%s\n" % (key, value))
+            if bool(tool["differences"](defaults, generated)) != bad:
+                found.append("FAIL config: %s %s is %s" % (chip, change or "as it should be",
+                                                           "not found" if bad else "found where it is not"))
+        if name is None:
+            print("\n".join(found + ["check_config.py: %s" % ("FAILED" if found else "all passed")]))
+            failed = bool(found)
+        else:
+            failed = report(name, found, ["FAIL config"]) or failed
+    return failed
+
+
 def even_out(table):
     """Loudness to TARGET, unless the peaks of the demo would pass HIGHEST or those of eight voices EIGHT."""
     place = os.path.join(UNIT, "tools", "levels.txt")
@@ -261,7 +506,11 @@ def main():
     failed = result.returncode != 0
     failed = test_commands(out, "--bugs" in options) or failed
     failed = test_synth(out, "--bugs" in options) or failed
+    failed = test_memory(out, "--bugs" in options) or failed
+    failed = test_band(out, "--bugs" in options) or failed
+    failed = test_upload(out, "--bugs" in options) or failed
     failed = test_image("--bugs" in options) or failed
+    failed = test_config(out, "--bugs" in options) or failed
     if "--levels" in options:
         even_out(result.stdout)
     if "--bugs" in options:
