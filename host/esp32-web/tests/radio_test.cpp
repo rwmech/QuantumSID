@@ -105,16 +105,117 @@ TEST(radio_goes_on_when_nobody_says_how_it_went)
     const uint8_t x = 1;
     box.add(kA, &x, 1);
     box.add(kB, &x, 1);
-    CHECK(!box.overdue(0) && !box.about(kA));
+    CHECK(!box.overdue(0) && !box.about(1, kA));
     box.take(1000);
-    CHECK(box.about(kA) && !box.about(kB));
+    box.took();
+    CHECK(box.about(1, kA) && !box.about(1, kB));
     CHECK(!box.overdue(1000 + Outbox::kOverdueUs - 1));
     CHECK(box.overdue(1000 + Outbox::kOverdueUs));
     box.done();
     box.take(200000);
+    box.took();
     // The word about the first one comes after all, and is not about this one
-    CHECK(box.flying() && !box.about(kA) && box.about(kB));
+    CHECK(box.flying() && !box.about(1, kA) && box.about(2, kB));
     CHECK(!box.overdue(200000));
+}
+
+TEST(radio_leaves_out_a_late_word_to_the_same_peer)
+{
+    static Outbox box;
+    box.clear();
+    const uint8_t x = 1;
+    const auto goes = [&](const uint8_t to[6]) {
+        CHECK(box.add(to, &x, 1) && box.take(0));
+        box.took();
+    };
+    goes(kA);
+    box.done();  // given up
+    goes(kA);
+    CHECK(!box.about(1, kA));  // the word about the first one
+    CHECK(box.about(2, kA));
+    box.done();
+    // Many given up while the radio said nothing, then all the words come
+    for (int i = 0; i < 10; i++) {
+        goes(i % 2 ? kA : kB);
+        box.done();
+    }
+    goes(kA);  // 13
+    for (uint32_t n = 3; n < 13; n++) {
+        CHECK(!box.about(n, n % 2 ? kB : kA));
+    }
+    CHECK(box.about(13, kA));
+    box.done();
+    // One from so long ago that nobody knows whom it was for
+    for (uint32_t i = 0; i < Outbox::kRemembered; i++) {
+        goes(kA);
+        box.done();
+    }
+    goes(kA);  // 46
+    CHECK(!box.about(13, kA) && !box.about(14, kA) && box.about(46, kA));
+    box.done();
+    // The radio skips a word: the next one from another peer shows it
+    goes(kA);  // 47, never told
+    box.done();
+    goes(kB);  // 48, its word comes as the 47th
+    CHECK(box.about(47, kB));
+    box.done();
+    goes(kA);  // 49
+    CHECK(box.about(48, kA));
+    box.done();
+    // Words about nothing at all count too
+    goes(kB);  // 50
+    CHECK(box.about(49, kB));
+    box.done();
+    goes(kA);  // 51, while the radio has said 20 more words about nothing
+    CHECK(box.about(70, kA));
+    box.done();
+    goes(kA);
+    CHECK(!box.about(70, kA) && box.about(71, kA));
+    // A new start counts from 1 again
+    box.clear();
+    goes(kB);
+    CHECK(box.about(1, kB));
+}
+
+TEST(radio_tells_once_for_each_in_order_when_a_word_comes_late)
+{
+    using namespace band_radio;
+    stop();
+    CHECK(start(Role::Unit));
+    for (int i = 0; i < 5; i++) {  // words from before a new start are not counted
+        fake_now.told(kA, ESP_NOW_SEND_SUCCESS);
+    }
+    stop();
+    CHECK(start(Role::Unit));
+    Event e;
+    const uint8_t x[3] = {1, 2, 3};
+    const uint32_t silent = figures().silent;
+    CHECK(send(kA, x, 3) && send(kA, x, 2) && send(kA, x, 1) && send(kB, x, 3));
+    CHECK(!next(e, 1));
+    CHECK_EQ(fake_now.sent.size(), 1);
+    // The radio is slow with the first one, so that is given up
+    const int64_t from = esp_timer_get_time();
+    while (!next(e, 10)) {
+        CHECK(esp_timer_get_time() - from < 1000000);
+    }
+    CHECK(e.kind == Event::Sent && !e.arrived && memcmp(e.peer, kA, 6) == 0);
+    CHECK_EQ(figures().silent - silent, 1);
+    fake_now.told(kA, ESP_NOW_SEND_SUCCESS);  // the word about the first one, late
+    CHECK(!next(e, 10));                      // and not about the second one
+    CHECK_EQ(fake_now.sent.size(), 2);        // which is still the one in the air
+    fake_now.told(kA, ESP_NOW_SEND_FAIL);
+    CHECK(next(e, 10) && e.kind == Event::Sent && !e.arrived && memcmp(e.peer, kA, 6) == 0);
+    CHECK(!next(e, 1));
+    CHECK(fake_now.sent.size() == 3 && fake_now.sent[2].data.size() == 1);
+    fake_now.told(kA, ESP_NOW_SEND_SUCCESS);
+    CHECK(next(e, 10) && e.kind == Event::Sent && e.arrived && memcmp(e.peer, kA, 6) == 0);
+    CHECK(!next(e, 1));
+    CHECK_EQ(fake_now.sent.size(), 4);
+    fake_now.told(kB, ESP_NOW_SEND_SUCCESS);
+    CHECK(next(e, 10) && e.kind == Event::Sent && e.arrived && memcmp(e.peer, kB, 6) == 0);
+    CHECK(!next(e, 10));
+    CHECK_EQ(figures().silent - silent, 1);
+    stop();
 }
 
 TEST(radio_makes_room_for_a_new_peer)
@@ -162,12 +263,13 @@ TEST(radio_tells_how_each_message_went)
     CHECK(next(e, 10) && !e.arrived && memcmp(e.peer, kB, 6) == 0);
     // The radio says nothing at all
     CHECK(send(kA, x, 3) && send(kB, x, 3));
+    const uint32_t silent = figures().silent;  // counted since the board started
     const int64_t from = esp_timer_get_time();
     CHECK(next(e, 1000) == false || (e.kind == Event::Sent && !e.arrived));
     while (esp_timer_get_time() - from < 300000) {
         next(e, 10);
     }
-    CHECK_EQ(figures().silent, 2);
+    CHECK_EQ(figures().silent - silent, 2);
     // It does not take it
     fake_now.refuses = true;
     CHECK(send(kA, x, 3));

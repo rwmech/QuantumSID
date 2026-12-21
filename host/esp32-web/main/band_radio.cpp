@@ -41,6 +41,7 @@ Peers g_peers;
 wifi_interface_t g_from = WIFI_IF_STA;
 std::atomic<bool> g_on{false};
 std::atomic<bool> g_awake{false};  // a Wake is in the queue, and one is enough
+std::atomic<uint32_t> g_words{0};  // how often the radio said how a frame went, since start()
 
 struct {
     std::atomic<uint32_t> sent, confirmed, failed, to_all, received, dropped, refused, silent;
@@ -82,6 +83,7 @@ void sent(const uint8_t *to, esp_now_send_status_t status)
         return;
     }
     Event e;
+    e.word = ++g_words;  // counted before anything can be lost, see Outbox::about()
     e.kind = Event::Sent;
     e.to_all = memcmp(to, kEverybody, 6) == 0;
     e.arrived = status == ESP_NOW_SEND_SUCCESS;
@@ -147,6 +149,7 @@ bool pump(Event &e)
 {
     while (const Outbox::Item *i = g_out->take(esp_timer_get_time())) {
         if (introduce(i->to) && esp_now_send(i->to, i->frame, i->len) == ESP_OK) {
+            g_out->took();  // its word may be in the queue already, which is read after this
             return false;
         }
         g_count.refused++;
@@ -178,6 +181,7 @@ bool start(Role role)
     }
     g_from = role == Role::Main ? WIFI_IF_AP : WIFI_IF_STA;
     g_out->clear();
+    g_words = 0;  // the callback is not registered yet
     g_peers.clear();
     xQueueReset(g_queue);
     g_awake = false;
@@ -239,7 +243,9 @@ bool next(Event &e, uint32_t wait_ms)
             if (e.kind == Event::Frame) {
                 return true;
             }
-            if (g_out->about(e.peer) && land(e.arrived, e)) {
+            // Only the word about the one in the air lands it. One about a frame given up as
+            // overdue can come after all, and is not about the next one (Outbox::about()).
+            if (g_out->about(e.word, e.peer) && land(e.arrived, e)) {
                 return true;
             }
         } else if (esp_timer_get_time() >= until) {
@@ -250,7 +256,7 @@ bool next(Event &e, uint32_t wait_ms)
 
 void wake()
 {
-    static const Event kWake = {Event::Wake, false, false, {}, 0, 0, 0, {}};
+    static const Event kWake = {Event::Wake, false, false, {}, 0, 0, 0, {}, 0};
     if (g_on && !g_awake.exchange(true) && xQueueSend(g_queue, &kWake, 0) != pdTRUE) {
         g_awake = false;  // the queue is full, so next() is about to return anyway
     }

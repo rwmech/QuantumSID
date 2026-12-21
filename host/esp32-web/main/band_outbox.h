@@ -27,6 +27,9 @@ public:
     // The radio always says how it went, says ESP-IDF. Should it not, nothing else would ever
     // go out, so after this long it counts as lost.
     static constexpr int64_t kOverdueUs = 100000;
+    // Of so many frames given to the radio it knows whom they were for, to know a late word.
+    // 32 are 3.2 s of a radio that says nothing.
+    static constexpr uint32_t kRemembered = 32;
 
     struct Item {
         uint8_t to[6];
@@ -63,14 +66,54 @@ public:
     const Item &current() const { return item_[first_]; }
     bool overdue(int64_t now) const { return flying_ && now - since_ >= kOverdueUs; }
 
-    // Whether what the radio says is about the one in the air. It is not if that one was given
-    // up and the word about it came after all.
-    bool about(const uint8_t to[6]) const { return flying_ && memcmp(item_[first_].to, to, 6) == 0; }
+    // The radio has taken the one in the air (esp_now_send() said ESP_OK)
+    void took()
+    {
+        if (flying_ && !took_) {
+            took_ = true;
+            air_ = ++taken_;
+            memcpy(to_[air_ % kRemembered], item_[first_].to, 6);
+        }
+    }
+
+    // Whether word n from the radio, which came from `to`, is about the one in the air.
+    //
+    // The rule: ESP-IDF says how each frame went that esp_now_send() took, exactly once and in
+    // the order it took them. sent() in band_radio.cpp numbers what it says, 1 for the first
+    // after start(), and took() numbers the frames the same way. So a word that comes after the
+    // frame it is about was given up as overdue is older than the one in the air, and is left
+    // out instead of being taken as the word about the next one to the same peer. Out of
+    // next() comes exactly one Sent for each frame to one peer, in the order of send(), and
+    // only one of them is in the air at a time. main_board/stage.cpp counts on that.
+    //
+    // Should the radio ever skip a word, against what ESP-IDF says, the numbers are off by one
+    // from then on. The next word from another peer than the one its number says shows it,
+    // and if that is the peer of the one in the air the count starts again from there.
+    bool about(uint32_t n, const uint8_t to[6])
+    {
+        const uint32_t at = n + skew_;
+        if (flying_ && took_ && at == air_ && memcmp(item_[first_].to, to, 6) == 0) {
+            return true;
+        }
+        const uint32_t older = taken_ - at;  // 0 is the last one it took
+        if (older < kRemembered && memcmp(to_[at % kRemembered], to, 6) == 0) {
+            return false;  // late: that one was given up
+        }
+        if (older < UINT32_MAX / 2 && older >= kRemembered) {
+            return false;  // so late that it is not known whom it was for
+        }
+        if (flying_ && took_ && memcmp(item_[first_].to, to, 6) == 0) {
+            skew_ = air_ - n;
+            return true;
+        }
+        return false;
+    }
 
     void done()  // whatever became of it
     {
         if (flying_) {
             flying_ = false;
+            took_ = false;
             first_ = (first_ + 1) % kRoom;
             count_--;
         }
@@ -81,13 +124,20 @@ public:
     {
         count_ = 0;
         flying_ = false;
+        took_ = false;
+        taken_ = 0;
+        skew_ = 0;
+        memset(to_, 0, sizeof to_);
     }
 
 private:
     Item item_[kRoom];
     int first_ = 0, count_ = 0;
-    bool flying_ = false;
+    bool flying_ = false, took_ = false;
     int64_t since_ = 0;
+    uint32_t taken_ = 0, air_ = 0;  // how many the radio took since clear(), and which one is in the air
+    uint32_t skew_ = 0;             // added to the number of a word, if the radio ever skipped one
+    uint8_t to_[kRemembered][6] = {};  // whom frame n went to, at n % kRemembered
 };
 
 // Whom the radio knows. ESP-NOW has room for 20 in all. Anybody can send us something that we

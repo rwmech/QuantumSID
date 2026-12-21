@@ -87,6 +87,7 @@ extern "C" void app_main()
     midi::start();
     player::start();
     modlink::start();
+    usb_midi::use_port({sid_unit::from_port, sid_unit::port_round, sid_unit::port_lost});
     usb_midi::start();
     wifi::start(unit::network(sid_unit::instrument(), sid_unit::keeper()));
     unit::start();
