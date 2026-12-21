@@ -187,7 +187,6 @@ void Played::put(const uint8_t *d, int length, int64_t at, bool ends)
 
 Played::Next Played::next(Message &out)
 {
-    if (!on_) return Next::Nothing;  // a let-go that waits goes once the band asks again
     if (let_go_) {
         let_go_ = false;
         return Next::LetGo;

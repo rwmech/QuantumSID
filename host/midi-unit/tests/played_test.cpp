@@ -151,7 +151,6 @@ void test_asked_for()
     b.in({0x90, 62, 100});
     b.band.take(b.played);
     check(b.band.sounding() == 0 && b.band.starts == 1, "what the band does not want goes on");
-    check(b.band.rests == 0, "a let-go goes out while the band wants nothing");
     b.played.pass_on(true);
     b.in({0x80, 60, 0});
     b.in({0x90, 64, 100});

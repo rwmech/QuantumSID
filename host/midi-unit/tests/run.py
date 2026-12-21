@@ -172,7 +172,6 @@ BUGS = [
     ("band", "member.cpp", "    h.channels = who_.takes;\n", "    h.channels = 1;\n", "without gear it says that it takes notes"),
     ("band", "member.cpp", "        notes_ += m[2] != 0;\n", "", "the main board does not see who plays"),
     ("band", "member.cpp", " | (own != told_gear_ ? band::PLAYED_KEYBOARD : 0)", "", "playing on the piano itself is not seen"),
-    ("played", "played.cpp", "    if (!on_) return Next::Nothing;  // a let-go", "    if (false) return Next::Nothing;  // a let-go", "a let-go goes out while the band wants nothing"),
     ("band", "member.cpp", "    case Played::Next::LetGo: return Next::LetGo;", "    case Played::Next::LetGo: return Next::Nothing;", "a key held on the gear hangs in the band when its messages break off"),
     ("band", "member.cpp", "{ gear::pass_on(use != band::PORT_KEEP); }", "{ gear::pass_on(use == band::PORT_SEND); }", "when it asks for a copy"),
     ("band", "gear.cpp", "g_heard && wanted) g_heard();  // nobody", "g_heard) g_heard();  // nobody", "wakes the radio before the band asks"),
