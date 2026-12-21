@@ -100,6 +100,10 @@ MEMORY_BUGS = {
     "fewer voices than asked count": ("    if (g_short_of_voices) return false;\n", "", "fewer voices than asked for"),
     "no second try after the reset": ("loaded = g_short_of_voices && load(source, voices);", "loaded = false;",
                                       "fewer voices than asked for"),
+    "the chorus comes with the first sound": ("    amy_add_message(chorus_on);\n", "", "delay lines after the start"),
+    # In sound_table.cpp: the piano without the margin of run.py --sizes
+    "the table has no margin": ("sound_table.cpp", "demo::Style::Chords, 2048, 20384}", "demo::Style::Chords, 1920, 19968}",
+                                "leaves no margin"),
 }
 
 # In the band, member.cpp and keeper.cpp against the real main board: the file, the bug, what
@@ -298,15 +302,19 @@ def test_memory(out, bugs):
     place = os.path.join(out, "memory")
     os.makedirs(place, exist_ok=True)
     amy = [os.path.join(out, "own", name + ".o") for name in C_SOURCES]
-    copies = [(None, os.path.join(UNIT, "main", "engine.cpp"), None)]
+    sources = {name: os.path.join(UNIT, "main", name) for name in ("engine.cpp", "sound_table.cpp")}
+    copies = [(None, sources, None)]
     if bugs:
-        for i, (name, (old, new, wanted)) in enumerate(MEMORY_BUGS.items()):
-            copies.append((name, planted(os.path.join(place, str(i)), "engine.cpp", old, new), wanted))
+        for i, (name, bug) in enumerate(MEMORY_BUGS.items()):
+            target, (old, new, wanted) = (bug[0], bug[1:]) if len(bug) == 4 else ("engine.cpp", bug)
+            copy = dict(sources)
+            copy[target] = planted(os.path.join(place, str(i)), target, old, new)
+            copies.append((name, copy, wanted))
     program = os.path.join(place, "memory_test.exe")
     failed = False
     for name, copy, wanted in copies:
         run(["g++", "-O2", "-std=gnu++17", "-w" if name else "-Wall", "-DQSID_SMALL_MEMORY", "-I",
-             os.path.join(UNIT, "main"), "-isystem", AMY, copy, os.path.join(UNIT, "main", "sound_table.cpp"),
+             os.path.join(UNIT, "main"), "-isystem", AMY, copy["engine.cpp"], copy["sound_table.cpp"],
              os.path.join(HERE, "memory_test.cpp")] + amy +
             ["-o", program, "-static", "-lm", "-lpthread", "-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free"])
         bad, output, found = findings(program)
@@ -320,12 +328,15 @@ def test_memory(out, bugs):
 
 
 def write_sizes():
-    """tools/sizes.txt from what memory_test measured, rounded up: fixed to 64 bytes, a voice to 32."""
+    """tools/sizes.txt from what memory_test measured, with a margin: 128 bytes more for the fixed part
+    and 2 % more for a voice, then rounded up, fixed to 64 bytes, a voice to 32. More would cost the
+    piano its second voice and the plucked string its tenth."""
     found = re.findall(r"^voice-bytes\t(-?\d+)\t(-?\d+)\t(.+)$", "".join(MEMORY_OUTPUT), re.M)
     if not found or any(int(v) <= 0 or int(f) < 0 for f, v, _ in found):
         sys.exit("memory_test measured no size for some sound, tools/sizes.txt stays as it is")
     with open(os.path.join(UNIT, "tools", "sizes.txt"), "w", encoding="utf-8", newline="\n") as f:
-        f.write(SIZES_HEADER + "".join("%d %d %s\n" % ((int(fx) + 63) // 64 * 64, (int(v) + 31) // 32 * 32, name)
+        f.write(SIZES_HEADER + "".join("%d %d %s\n" % ((int(fx) + 128 + 63) // 64 * 64,
+                                                      (int(v) * 102 // 100 + 1 + 31) // 32 * 32, name)
                                        for fx, v, name in found))
 
 
@@ -527,6 +538,8 @@ def main():
     places = [a for a in sys.argv[1:] if not a.startswith("--")]
     if len(places) != 1:
         sys.exit(__doc__)
+    if not os.path.isfile(os.path.join(AMY, "amy.h")):
+        sys.exit("third_party/amy is not checked out. Get it with: git submodule update --init third_party/amy")
     out = os.path.abspath(places[0])
     wav = os.path.join(out, "wav")
     os.makedirs(wav, exist_ok=True)

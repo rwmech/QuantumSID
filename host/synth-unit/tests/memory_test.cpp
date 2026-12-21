@@ -98,6 +98,15 @@ void untrack(void *p)
     }
 }
 
+// What a block that is allocated now takes on the chip, 0 if it is not one
+long tracked(const void *p)
+{
+    if (!p) return 0;
+    for (size_t i = slot(p), n = 0; g_blocks[i].at && n < kBlocks; i = (i + 1) % kBlocks, n++)
+        if (g_blocks[i].at == p) return on_chip(g_blocks[i].size);
+    return 0;
+}
+
 int g_failed = 0;
 long g_allow = -1;  // allocations that still work, -1 for all of them
 long g_refuse = 0;  // then this many fail
@@ -193,9 +202,10 @@ void voices()
         printf("voice-bytes\t%ld\t%ld\t%s\n", one > each ? one - each : 0, each, s.name);
         for (int n = 1; n <= v; n++) {
             const long takes = n == 1 ? one : n == v ? real : cost(i, n);
-            if (takes > s.fixed_bytes + n * s.voice_bytes) {
-                printf("FAIL memory: %s takes %ld bytes with %d voices, the table says %d. Run run.py --sizes, then "
-                       "tools/gen_sounds.py\n", s.name, takes, n, s.fixed_bytes + n * s.voice_bytes);
+            // With a margin of 1 % at least: AMY may take a little more on the chip than here
+            if (takes + takes / 100 > s.fixed_bytes + n * s.voice_bytes) {
+                printf("FAIL memory: %s takes %ld bytes with %d voices, the table says %d, which leaves no margin. "
+                       "Run run.py --sizes, then tools/gen_sounds.py\n", s.name, takes, n, s.fixed_bytes + n * s.voice_bytes);
                 g_failed++;
                 break;
             }
@@ -214,6 +224,40 @@ void voices()
         fail("the piano does not get 2 voices", "");
     if (engine::choose(find("FM Brass"), engine::kMaxVoices), engine::voices() != 6)
         fail("FM does not get 6 voices", "");
+}
+
+// What a sound holds may grow with the keys it gets: the piano sets the breakpoints of a key from
+// its pitch and velocity. Every key from 21 to 108, softly, half and hard, all voices at once, must
+// stay within the table
+void grows()
+{
+    for (int i = 0; i < sounds::kCount; i++) {
+        const sounds::Sound &s = sounds::kTable[i];
+        empty(i);
+        const long before = g_live + chip_less_here();
+        if (!engine::choose(i, engine::kMaxVoices)) continue;  // voices() says so
+        const int v = engine::voices();
+        long top = 0;
+        for (const int velocity : {1, 64, 127}) {
+            for (int low = 21; low <= 108; low += v) {
+                for (int k = 0; k < v && low + k <= 108; k++) engine::note_on(low + k, velocity);
+                peak(0, 0.05f);
+                const long now = g_live + chip_less_here() - before;
+                top = now > top ? now : top;
+                for (int k = 0; k < v && low + k <= 108; k++) engine::note_off(low + k);
+            }
+        }
+        peak(0, 0.3f);
+        const long held = g_live + chip_less_here() - before;
+        top = held > top ? held : top;
+        printf("%-20s holds at most %6ld bytes over all keys, the table says %d\n", s.name, top,
+               s.fixed_bytes + v * s.voice_bytes);
+        if (top > s.fixed_bytes + v * s.voice_bytes) {
+            printf("FAIL memory: %s holds %ld bytes after keys of every pitch and velocity, the table says %d\n",
+                   s.name, top, s.fixed_bytes + v * s.voice_bytes);
+            g_failed++;
+        }
+    }
 }
 
 void out_of_memory()
@@ -401,11 +445,21 @@ extern "C" void __wrap_free(void *p)
 int main()
 {
     if (!engine::start(true)) return printf("FAIL memory: the engine does not start\n"), 1;
+    // The delay lines of the chorus come with the start, so that the first sound with a chorus is
+    // not charged for them
+    long chorus = tracked(amy_global.bus[0]->chorus.delay_mod);
+    for (int c = 0; c < AMY_NCHANS; c++) chorus += tracked(amy_global.bus[0]->chorus.chorus_delay_lines[c]);
+    if (!amy_global.bus[0]->chorus.chorus_delay_lines[0] || !amy_global.bus[0]->chorus.delay_mod)
+        fail("the chorus has no delay lines after the start", "");
     // Once with memory first: the thread-local variables of AMY get theirs at the first use, and the
-    // runtime crashes when it gets none
-    engine::choose(0);
+    // runtime crashes when it gets none. With a sound without a chorus, so that the sizes are
+    // measured from a start without one
+    engine::choose(find("FM Bass"));
+    if (!amy_global.bus[0]->chorus.chorus_delay_lines[0]) fail("the chorus loses its delay lines at a load", "");
+    printf("the delay lines of the chorus take %ld bytes, from the start\n", chorus);
     peak(57, 0.1f);
     voices();
+    grows();
     out_of_memory();
     room_for_wifi();
     printf("memory: %s\n", g_failed ? "FAILED" : "all passed");
