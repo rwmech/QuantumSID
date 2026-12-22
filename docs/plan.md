@@ -47,6 +47,7 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 
 - Fixed on lane/listfix: the unit of tests/both.h with the SID's 254 settings that was never given its list again after 9 s away. It was the test radio, with a value above the span of its row, which `decode()` refused with the whole page. The boards were not affected, see host/esp32-web/main_board/README.md. A main board now takes such a value as the highest and keeps the rest of the page, for instruments of makers that have that bug.
 - Not done: a row whose span itself is wrong (highest below lowest, or above 16383) still makes its page bad, and the main board asks for it every 0.3 s, 8 times, then after 5 s again, as long as the unit is in the band. Taking the rest of the list without that row would need a way to skip a place in the list, which the message does not have.
+- Not done: a value above 16383 in CHANGED makes the main board refuse the whole message (docs/band-protocol.md, Settings). Taking it as the highest there as well is possible, in `decode()` of Values.
 
 ## Skins over the radio and undo, left from the reviews of lane/skinpush and lane/undofix (2026-12-22)
 

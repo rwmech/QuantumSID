@@ -133,6 +133,8 @@ BAND_BUGS = {
     "odd bytes are played": ("member.cpp", "    if (a > 127 || b > 127) return;\n", "", "takes keys that no keyboard sends"),
     "a value out of range is taken": ("member.cpp", " || steps > highest(r->number, r->high) - r->low) return;", ") return;",
                                       "a value out of range is taken"),
+    "a value is outside the span of its row": ("member.cpp", "        case kVolume: value = s.volume; break;", "        case kVolume: value = s.volume + 1; break;",
+                                               "a value in the list is outside the span of its row"),
     "a number gets another meaning": ("member.cpp", "    kBrightness = 18,\n    kDemo = 19,", "    kBrightness = 19,\n    kDemo = 18,",
                                       "a setting has another number than before"),
     "the list of sounds has one": ("member.cpp", "number == kSound ? std::max(synth::count() - 1, 0) : high", "high",

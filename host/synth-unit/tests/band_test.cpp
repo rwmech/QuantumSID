@@ -505,6 +505,34 @@ private:
 
 // The tests -------------------------------------------------------------------------------------------
 
+// Every value lies in the span of its row, in the list and in what is told later. A main board takes
+// one above it as the highest and says nothing, so a mistake here shows nowhere else
+void values_fit(Link &link)
+{
+    std::vector<uint16_t> now(link.rows());
+    link.values(now.data());
+    for (int i = 0; i < link.rows(); i++) {
+        band::SettingRow r;
+        link.row(i, r);
+        check(r.value <= r.high - r.low, "a value in the list is outside the span of its row");
+        check(now[i] == BandUnit::kNoValue || now[i] <= r.high - r.low, "a value that is told is outside the span of its row");
+    }
+}
+
+// From the start, and with each setting at both of its ends
+void values_fit_at_the_ends(Link &link)
+{
+    values_fit(link);
+    for (int i = 0; i < link.rows(); i++) {
+        band::SettingRow r;
+        link.row(i, r);
+        for (const int steps : {0, r.high - r.low}) {
+            if (r.kind != band::SETTING_PRESS) link.set(r.number, static_cast<uint16_t>(steps));
+            values_fit(link);
+        }
+    }
+}
+
 // The rows as main boards have stored them. A number never gets another meaning
 void test_numbers()
 {
@@ -538,6 +566,8 @@ void test_numbers()
     link.row(-1, r);
     check(r.number == 0, "a row before the start is not empty");
 
+    g_synth = Engine();
+    values_fit_at_the_ends(link);
     g_synth = Engine();
     link.look();
     check(!link.look(), "the same number of voices is told again and again");
