@@ -500,6 +500,7 @@ The example joins the strongest main board it hears and remembers nothing over a
 | `played(notes, who)` | Notes started since power-up, by anybody, and who played since the last call. The main board flashes a light from it. Without a sound of your own, count the notes you pass on |
 | `send(to, frame, len)` | Hand it to `band_radio::send()` |
 | `clock()` | Hand back `band_radio::clock()` |
+| `set_skin(n)`, `skin()` | The skin of the band's pages, 0 to 63, 0 for none. Keep it over a restart, show it on your page, and give it back in `skin()`. Return true and say `band::CAN_SKIN` in `describe()`, or leave both out: then the main board never sends it. With unit.cpp both are done for you |
 
 `voices` in `describe()` is how many notes sound at once. The main board only keeps it today and does nothing with it. Without a sound of your own, give the number of keys you can hold for the gear, 128 at most.
 
@@ -513,7 +514,7 @@ Messages of the MIDI kind that reach you: notes, pressure of keys, controllers, 
 
 Each one has a number, a kind, a lowest and highest value, and a name.
 
-- 1 is the volume and 2 is mute, where 1 is silent. 3 to 5 are for SID tunes, 6 is the switch for a keyboard in your own port (see `usb_midi.cpp` below), 7 is the skin of the page, and 8 to 15 are reserved. Yours start at 16 (`band::SET_OWN`).
+- 1 is the volume and 2 is mute, where 1 is silent. 3 to 5 are for SID tunes, 6 is the switch for a keyboard in your own port (see `usb_midi.cpp` below), 7 is the skin of the page, which never goes in your list (see `set_skin()`), and 8 to 15 are reserved. Yours start at 16 (`band::SET_OWN`).
 - A number never changes its meaning in a later version, because main boards store it with a knob. Add new ones, never reuse an old one.
 - Kinds: value, choice, switch, press (does something once) and level (like a wheel: not stored and not told back).
 - Lowest and highest are -32768 to 32767, and no more than 16383 steps apart.

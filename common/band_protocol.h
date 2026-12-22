@@ -159,6 +159,7 @@ enum Ability : uint16_t {
   CAN_SOUNDS = 16,    // a setting of kind Choice picks the sound
   CAN_SETTINGS = 32,  // answers SETTINGS
   CAN_PORT = 64,      // passes on what is played on its own USB port, see Port
+  CAN_SKIN = 128,     // takes the band's skin, setting SET_SKIN, and answers it with CHANGED
 };
 
 enum HelloFlag : uint8_t {
@@ -330,10 +331,13 @@ enum SettingNumber : uint16_t {
   // CAN_PORT, which then never pass on what is played there with 0. See Port
   SET_SHARES_PORT = 6,
   // The skin of the web pages, from the main board to each unit, by its number in
-  // host/esp32-web/web/skin.js. 0 is none. Never in a unit's SETTINGS list. See Skin
+  // host/esp32-web/web/skin.js. 0 is none. Never in a unit's SETTINGS list, and only to units
+  // with CAN_SKIN. See Skin
   SET_SKIN = 7,
   SET_OWN = 16,
 };
+
+constexpr int kMostSkin = 63;  // numbers of SET_SKIN that a unit keeps. A higher one counts as 0
 
 constexpr int kFullValue = 16383;
 constexpr size_t kSettingNameSize = 32;

@@ -76,7 +76,7 @@ Details in CLAUDE.md, decisions log.
 
 - The version in the header of every page.
 - A logo of the band's own, proofs first.
-- Skins for every page, pushed from the main board to the band.
+- Skins for every page, pushed from the main board to the band. Built on both sides, tested on a PC, not yet on the boards.
 - A guided tour per area, and a printed manual per board from the same text.
 
 ## Next on the main board, in this order

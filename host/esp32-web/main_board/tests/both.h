@@ -52,6 +52,10 @@ struct Unit : BandUnit::Host {
     bool has_switch = false;  // and setting 6 among them, the switch of its port as on the SID
     uint16_t abilities = band::CAN_TUNES;
     int value[4] = {180, 0, 900, 1};
+    // The skin of the band, with CAN_SKIN in abilities as unit.cpp says it
+    bool takes_skin = false;
+    uint8_t skin_is = 0;
+    int skins = 0;  // SETTINGs of it
     bool down[16][128] = {};
     uint8_t controller[16][128] = {};
     int rests = 0, gones = 0;
@@ -114,6 +118,14 @@ struct Unit : BandUnit::Host {
     }
     // As sid_unit.cpp: the switch counts also while it is not listed
     bool shares_port() override { return value[3] != 0; }
+    bool set_skin(uint8_t number) override
+    {
+        skins++;
+        CHECK(number <= band::kMostSkin);
+        skin_is = takes_skin ? number : skin_is;
+        return takes_skin;
+    }
+    uint8_t skin() override { return skin_is; }
     void tune(const band::Tune &t) override
     {
         orders.push_back(t.action);

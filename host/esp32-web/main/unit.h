@@ -33,6 +33,8 @@ void start();  // after that, and after what the instrument needs. The task runs
 void tick();   // housekeeping task, before wifi::tick()
 
 void introduce();  // Instrument::about() says something else now. From any task
+// The skin the band has given this instrument, for skin in /api/state. 0 for none. From any task
+uint8_t skin();
 
 // What /api/band takes. Returns null, or what is wrong in words.
 const char *action(const cJSON *body);

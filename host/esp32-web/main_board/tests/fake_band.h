@@ -49,6 +49,10 @@ public:
     std::vector<Setting> settings;
     int early = 0;    // "put everything to rest" before it was in, so it gets lost
     int presses = 0;  // of settings that are a press
+    // The skin of the band, band::SET_SKIN, which it gets only with CAN_SKIN
+    int skins = 0;              // SETTINGs of it
+    uint16_t skin = 0xffff;     // the last one, 0xffff for none
+    bool answers_skin = true;   // else it takes it and never says so
 
     uint32_t band = band::kNoBand, run = 0;
     bool minds = true;  // speaks up when it hears the main board and is not spoken to
@@ -335,6 +339,17 @@ public:
             Values v;
             CHECK(decode(f.content, f.len, v));
             for (int i = 0; i < v.count; i++) {
+                if (v.at[i].number == SET_SKIN) {
+                    CHECK(abilities & CAN_SKIN);
+                    CHECK(v.at[i].value <= kMostSkin);
+                    skins++;
+                    skin = v.at[i].value;
+                    if (!answers_skin) {
+                        v.at[i] = v.at[--v.count];
+                        i--;
+                    }
+                    continue;
+                }
                 for (Setting &s : settings) {
                     if (s.number == v.at[i].number) {
                         CHECK(v.at[i].value <= s.high - s.low);
@@ -343,7 +358,9 @@ public:
                     }
                 }
             }
-            say(MSG_CHANGED, v);
+            if (v.count) {
+                say(MSG_CHANGED, v);
+            }
             break;
         }
         case MSG_TUNE: {

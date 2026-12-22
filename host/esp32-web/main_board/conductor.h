@@ -280,6 +280,11 @@ public:
     // id: as the unit counts them. song: from 1, 0 for the first one of the file
     Result play(int place, uint32_t id, int song, int64_t now);
     void panic(int64_t now);
+    // The band's skin, setting band::SET_SKIN, by its number in web/skin.js: 0 for none, one that
+    // is out of range counts as 0. Goes to every unit with CAN_SKIN after each WELCOME and whenever
+    // it changes, again until its CHANGED says it, kSkinTries times at most
+    void skin(int number, int64_t now);
+    int skin() const { return skin_; }
 
     Clock &clock() { return clock_; }
     void clock_kept() { changes_++; }  // its tempo or bar was changed, so keep() has something new
@@ -349,6 +354,10 @@ private:
     static constexpr int64_t kMoveUs = 300000, kMoveEvery = 40000;  // HERE with the new channel, in a row
     static constexpr int64_t kMovedUs = 5000000;                    // and after that long it has not moved
     static constexpr int64_t kTellUs = 2000000;  // a removed unit is told so that long, then when it speaks
+    // SETTING of the skin without its CHANGED: again after so long, and so many times at most, then
+    // not until the next WELCOME or change. So a unit that never answers is not asked for ever
+    static constexpr int64_t kSkinAgainUs = 300000;
+    static constexpr int kSkinTries = 8;
 
     enum KeptAs : uint8_t { kUsed = 1, kOut = 2, kElsewhere = 4, kNew = 8, kOnce = 16 };
 
@@ -380,6 +389,10 @@ private:
         // Its switch, setting 6, is off: what is plugged into its port plays only there, and the band
         // has none of it. Known from its list of settings. Kept while that is asked for again
         bool keeps_port;
+        // The skin of the band is still to be told, with CAN_SKIN
+        bool skin_due;
+        uint8_t skin_tries;
+        int64_t skin_at;
         int64_t heard;
         int64_t answered;  // when it was last told that we count it as away
         band::Numbers numbers;
@@ -608,6 +621,8 @@ private:
     void remember(int d);  // what that device plays, for the next time it is plugged in
     Hands hands_;  // what is held, where it went, and what an instrument needs to know of it when it was away
     uint8_t lights_ = 0;
+    uint8_t skin_ = 0;  // of the band
+    void tell_skin(Unit &u, int64_t now);  // once more from the start
     uint32_t lists_ = 0;
     uint32_t urgent_ = 0;
     uint32_t changes_ = 0;

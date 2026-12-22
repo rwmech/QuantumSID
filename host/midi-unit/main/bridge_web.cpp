@@ -203,6 +203,7 @@ esp_err_t get_state(httpd_req_t *req)
     j.obj().str("version", esp_app_get_description()->version).str("build", QSID_BUILD_ID);
     j.obj("gear").str("name", ready ? clean_utf8(usb.name, sizeof usb.name) : std::string());
     j.flag("takes", ready && usb.takes).flag("gives", ready && usb.gives).end_obj();
+    j.num("skin", unit::skin());  // the band's, 0 for none
     unit::to_json(j, "band");
     j.end_obj();
     return send_json(req, j.text());

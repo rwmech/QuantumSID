@@ -950,3 +950,36 @@ TEST(a_real_unit_that_hears_nothing_is_not_spoken_to_all_the_time)
     b.here();
     CHECK(b.view.unit[1].here);
 }
+
+// The skin of the band with the real code of both sides, over a radio that loses some: it gets to
+// an instrument that keeps it, follows every change, and an older one without CAN_SKIN gets no
+// SETTING of it. Removed, the instrument has none again
+TEST(a_real_unit_takes_the_skin_of_the_band)
+{
+    Both b(true);
+    b.unit.abilities |= band::CAN_SKIN;
+    b.unit.takes_skin = true;
+    b.main->skin(4, b.now);
+    if (!b.join()) {
+        return;
+    }
+    b.pass(1000);
+    CHECK_EQ(b.unit.skin_is, 4);
+    CHECK_EQ(b.other.skins, 0);
+    b.lost = 30;
+    for (int skin = 1; skin <= 13; skin++) {
+        b.main->skin(skin, b.now);
+        b.pass(400);
+    }
+    b.lost = 0;
+    b.pass(3000);
+    CHECK_EQ(b.unit.skin_is, 13);
+    CHECK_EQ(b.other.skins, 0);
+    CHECK_EQ(b.other.to_type[band::MSG_SETTING], 0);
+    const int sent = b.unit.to_type[band::MSG_SETTING];
+    b.pass(3000);
+    CHECK_EQ(b.unit.to_type[band::MSG_SETTING], sent);  // it has said so, and nothing goes again
+    CHECK(b.main->remove(1, b.now) == Result::Ok);
+    b.pass(1000);
+    CHECK_EQ(b.unit.skin_is, 0);
+}

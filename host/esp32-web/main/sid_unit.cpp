@@ -80,6 +80,9 @@ struct : unit::Instrument {
     void gone() override { midi::band_quiet(); }
     void release() override { midi::release(midi::kBand); }
     bool shares_port() override { return settings::get(Set::BandKeys) != 0; }
+    // In its setting skin, which the page shows as settings.skin of /api/state
+    bool set_skin(uint8_t number) override { return settings::set(Set::Skin, number <= band::kMostSkin ? number : 0); }
+    uint8_t skin() override { return static_cast<uint8_t>(settings::get(Set::Skin)); }
     void port(uint8_t use) override
     {
         const uint8_t before = the_port().use();

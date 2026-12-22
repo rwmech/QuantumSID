@@ -40,6 +40,7 @@
 #include "outgoing.h"
 #include "radio_watch.h"
 #include "save_when.h"
+#include "settings.h"
 #include "setups.h"
 #include "shelf.h"
 #include "status_light.h"
@@ -285,6 +286,7 @@ void run(void *)
                     }
                     g_in_use = g_band->anybody_here();
                 }
+                g_band->skin(settings::get(Set::Skin), now);  // the page may have changed it
                 g_band->tick(now);
                 shown = g_band->shown(now);
                 ticked = true;

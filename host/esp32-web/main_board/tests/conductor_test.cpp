@@ -1075,6 +1075,66 @@ band::Midi pad(uint8_t note, bool down)
 
 }  // namespace
 
+// The skin of the band, setting 7: after each WELCOME and on every change, to units with
+// CAN_SKIN only, again until CHANGED says it, and to one that never answers 8 times at most
+TEST(the_skin_of_the_band_goes_to_every_unit_that_takes_it)
+{
+    fake::Band b(3);
+    fake::Unit &sid = *b.units[0], &mute = *b.units[1], &old = *b.units[2];
+    sid.abilities |= band::CAN_SKIN;
+    mute.abilities |= band::CAN_SKIN;
+    mute.answers_skin = false;
+    b.main->skin(4, b.now);
+    CHECK_EQ(b.main->skin(), 4);
+    b.gather();
+    b.pass(5000);
+    CHECK_EQ(sid.skin, 4);
+    CHECK_EQ(sid.skins, 1);  // it answered, so once is enough
+    CHECK_EQ(mute.skin, 4);
+    CHECK_EQ(mute.skins, 8);
+    CHECK_EQ(old.skins, 0);  // fake::Unit checks CAN_SKIN as well
+    b.pass(5000);
+    CHECK_EQ(mute.skins, 8);  // and then no more
+
+    b.main->skin(9, b.now);
+    b.pass(100);
+    CHECK_EQ(sid.skin, 9);
+    CHECK_EQ(sid.skins, 2);
+    b.main->skin(9, b.now);  // the same changes nothing
+    b.main->skin(band::kMostSkin + 1, b.now);  // and one out of range is none
+    CHECK_EQ(b.main->skin(), 0);
+    b.pass(100);
+    CHECK_EQ(sid.skin, 0);
+    b.main->skin(-3, b.now);
+    CHECK_EQ(b.main->skin(), 0);
+    b.pass(3000);
+    CHECK_EQ(mute.skins, 8 + 1 + 8);  // 9 had one try before 0 came
+    CHECK_EQ(old.skins, 0);
+
+    // A SETTING that gets lost is sent again
+    b.lose_type = band::MSG_SETTING;
+    b.lose_next = 2;
+    const int skins = sid.skins;
+    b.main->skin(5, b.now);
+    b.pass(1500);
+    CHECK_EQ(sid.skin, 5);
+    CHECK_EQ(sid.skins, skins + 1);
+    // And so is one whose CHANGED gets lost, over a bad radio
+    b.lost = 40;
+    b.main->skin(11, b.now);
+    b.pass(3000);
+    b.lost = 0;
+    b.pass(1000);
+    CHECK_EQ(sid.skin, 11);
+
+    // After a restart it is told again, with its WELCOME
+    sid.skin = 0xffff;
+    sid.start_again();
+    b.pass(3000);
+    CHECK(sid.place != 0);
+    CHECK_EQ(sid.skin, 11);
+}
+
 // The switch of the instrument goes off while its pads play another unit. What it sent before
 // the CHANGED and what is still on the way after it change nothing any more
 TEST(what_a_port_sends_after_its_switch_went_off_is_dropped)
