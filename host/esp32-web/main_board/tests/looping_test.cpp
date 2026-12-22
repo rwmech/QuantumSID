@@ -2605,7 +2605,8 @@ void put_value(uint8_t *record, int i, int number, int low, int value)  // the i
     }
 }
 
-// The SID's sounds and what goes with them, set on the SID itself
+// The SID's sounds and what goes with them, set on the SID itself. Each in its range, as the SID
+// keeps them: field up to 127, since the first setting of a sound goes from -64 to 63
 void sounds_on(Unit &u, int transpose, int sound, int field)
 {
     std::map<uint16_t, uint16_t> &v = u.sid_value;
@@ -2661,7 +2662,7 @@ TEST(a_song_keeps_the_sounds_of_its_instruments)
         }
     }
     // The player changes them on the instruments
-    sounds_on(s.unit, 0, 3, 200);
+    sounds_on(s.unit, 0, 3, 100);
     s.unit.sid_value[2] = 0;
     s.unit.sid_value[band::SET_SHARES_PORT] = 0;
     s.other.value[0] = 5;
@@ -2797,7 +2798,7 @@ TEST(a_hostile_song_sets_nothing_it_should_not)
     put_value(r, 10, kField, -100, 0);          // below its lowest
     put_value(r, 11, 0x1F00, 0, 1);             // a number it does not offer
     put_value(r, 12, band::SET_SHARES_PORT, 0, 1);
-    sounds_on(s.unit, 0, 3, 200);
+    sounds_on(s.unit, 0, 3, 100);
     s.unit.sid_value[17] = 4;
     s.pass(1000);
     s.unit.sets.clear();
@@ -2809,19 +2810,19 @@ TEST(a_hostile_song_sets_nothing_it_should_not)
     CHECK_EQ(s.unit.sid(2), 0);
     CHECK_EQ(s.unit.skin_is, 0);
     CHECK_EQ(s.unit.sid(band::SET_SHARES_PORT), 0);
-    CHECK(s.unit.sid(1) == 103 && s.unit.sid(16) == 0 && s.unit.sid(17) == 4 && s.unit.sid(18) == 36 && s.unit.sid(kField) == 200);
+    CHECK(s.unit.sid(1) == 103 && s.unit.sid(16) == 0 && s.unit.sid(17) == 4 && s.unit.sid(18) == 36 && s.unit.sid(kField) == 100);
     CHECK(s.unit.sid(22) == 40 && s.unit.sid(kField + 3) == 31);  // the rest is taken
     CHECK_EQ(s.unit.sets.size(), size_t{241 - 7});
     // Made with a synth: nothing for a SID
     file = good;
     set_record(file, 0)[2] = band::UNIT_SYNTH;
-    sounds_on(s.unit, 0, 3, 200);
+    sounds_on(s.unit, 0, 3, 100);
     s.pass(1000);
     s.unit.sets.clear();
     CHECK(!open_song(s, file, offer));
     CHECK(!load_song(s, "{}", left));
     s.pass(1000);
-    CHECK(s.unit.sets.empty() && sounds_are(s.unit, 0, 3, 200));
+    CHECK(s.unit.sets.empty() && sounds_are(s.unit, 0, 3, 100));
 }
 
 namespace {
@@ -2861,7 +2862,7 @@ TEST(a_song_reaches_an_instrument_that_starts_again_meanwhile)
     s.pass(2000);
     pad(s, s.unit, 0, 50);
     CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
-    sounds_on(s.unit, 0, 3, 200);
+    sounds_on(s.unit, 0, 3, 100);
     s.pass(1000);
     CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));
     s.pass(12);
@@ -2874,81 +2875,107 @@ TEST(a_song_reaches_an_instrument_that_starts_again_meanwhile)
     // Arrived: nothing goes again, also not after the next start
     s.pass(4000);  // past kSettledUs of Looping
     s.unit.sets.clear();
-    sounds_on(s.unit, 0, 3, 200);
+    sounds_on(s.unit, 0, 3, 100);
     s.unit_starts(s.unit);
     CHECK(within(s, 30000, [&] { return s.here(); }) >= 0);
     s.pass(5000);
-    CHECK(s.unit.sets.empty() && sounds_are(s.unit, 0, 3, 200));
+    CHECK(s.unit.sets.empty() && sounds_are(s.unit, 0, 3, 100));
 }
 
 // One that is switched off just before Open, while the board still counts it as here, gets them
-// once it is back. A list of one page: see host/esp32-web/main_board/README.md for why
+// once it is back. With a list of one page and with the SID's full list of 254, several of whose
+// values have changed since Save: the main board has to have the whole list again first
 TEST(a_song_reaches_an_instrument_that_was_off_at_open)
 {
-    Stage s;
-    s.unit.settings = true;
-    s.unit.abilities |= band::CAN_SETTINGS;
-    if (!s.join()) {
-        return;
+    for (const bool full : {false, true}) {
+        Stage s;
+        s.unit.settings = !full;
+        s.unit.sid_list = full;
+        s.unit.abilities |= band::CAN_SETTINGS;
+        if (!s.join()) {
+            return;
+        }
+        const auto saved = [&] { return full ? sounds_are(s.unit, 12, 40, 30) : s.unit.value[0] == 77 && s.unit.value[2] == 1234; };
+        const auto played = [&] { return full ? sounds_are(s.unit, 0, 3, 100) : s.unit.value[0] == 5 && s.unit.value[2] == 6; };
+        if (full) {
+            sounds_on(s.unit, 12, 40, 30);
+        } else {
+            s.unit.value[0] = 77;
+            s.unit.value[2] = 1234;
+        }
+        s.pass(2000);
+        pad(s, s.unit, 0, 50);
+        CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+        if (full) {
+            sounds_on(s.unit, 0, 3, 100);
+        } else {
+            s.unit.value[0] = 5;
+            s.unit.value[2] = 6;
+        }
+        s.pass(4000);
+        s.unit.on = false;
+        CHECK(s.here());
+        CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));
+        s.pass(9000);
+        CHECK(!s.here() && played());
+        s.unit.on = true;
+        s.unit_starts(s.unit);
+        const int back = within(s, 30000, [&] { return s.here() && saved(); });
+        int count = 0;
+        uint32_t list = 0;
+        CHECK(s.main->settings(1, count, list) && count == (full ? Unit::kSidRows : 3));
+        printf("  off at Open, a list of %d: all there %d ms after it was on again\n", count, back);
+        CHECK(back >= 0);
     }
-    s.unit.value[0] = 77;
-    s.unit.value[2] = 1234;
-    s.pass(2000);
-    pad(s, s.unit, 0, 50);
-    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
-    s.unit.value[0] = 5;
-    s.unit.value[2] = 6;
-    s.pass(4000);
-    s.unit.on = false;
-    CHECK(s.here());
-    CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));
-    s.pass(9000);
-    CHECK(!s.here() && s.unit.value[0] == 5 && s.unit.value[2] == 6);
-    s.unit.on = true;
-    s.unit_starts(s.unit);
-    const int back = within(s, 30000, [&] { return s.here() && s.unit.value[0] == 77 && s.unit.value[2] == 1234; });
-    printf("  off at Open: all there %d ms after it was on again\n", back);
-    CHECK(back >= 0);
 }
 
 // The sounds of a track are for the instrument that had it: not for another that takes its place.
-// Lists of one page, as in a_song_reaches_an_instrument_that_was_off_at_open
+// With lists of one page and with the SID's full list, as in a_song_reaches_an_instrument_that_was_off_at_open
 TEST(a_song_gives_no_sounds_to_another_instrument_at_that_place)
 {
-    Stage s(true);
-    s.unit.settings = s.other.settings = true;
-    s.unit.abilities |= band::CAN_SETTINGS;
-    s.other.abilities |= band::CAN_SETTINGS;
-    if (!s.join()) {
-        return;
+    for (const bool full : {false, true}) {
+        Stage s(true);
+        s.unit.settings = s.other.settings = !full;
+        s.unit.sid_list = s.other.sid_list = full;
+        s.unit.abilities |= band::CAN_SETTINGS;
+        s.other.abilities |= band::CAN_SETTINGS;
+        if (!s.join()) {
+            return;
+        }
+        if (full) {
+            sounds_on(s.unit, 12, 40, 30);
+            sounds_on(s.other, 0, 3, 100);
+        } else {
+            s.unit.value[0] = 77;
+            s.unit.value[2] = 1234;
+            s.other.value[0] = 5;
+            s.other.value[2] = 6;
+        }
+        s.pass(2000);
+        pad(s, s.unit, 0, 50);
+        CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+        CHECK(s.main->remove(2, s.now) == Result::Ok);
+        s.woken = true;
+        s.pass(12000);
+        s.unit_starts(s.other);
+        s.pass(1500);
+        s.unit.mute = true;  // away when the song is opened, so its sounds wait for it
+        s.pass(6000);
+        CHECK(!s.here());
+        CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));
+        s.pass(1000);
+        CHECK(s.main->remove(1, s.now) == Result::Ok);  // and in the same moment another one takes its place
+        CHECK(s.main->add(s.other.id, s.now) == Result::Ok);
+        uint8_t id[6];
+        CHECK(s.main->who(1, id) && memcmp(id, s.other.id, 6) == 0);
+        s.woken = true;
+        s.pass(5000);
+        int count = 0;
+        uint32_t list = 0;
+        // Its list is there, so it could have been set
+        CHECK(s.main->settings(1, count, list) && count == (full ? Unit::kSidRows : 3));
+        CHECK(full ? sounds_are(s.other, 0, 3, 100) : s.other.value[0] == 5 && s.other.value[2] == 6);
     }
-    s.unit.value[0] = 77;
-    s.unit.value[2] = 1234;
-    s.other.value[0] = 5;
-    s.other.value[2] = 6;
-    s.pass(2000);
-    pad(s, s.unit, 0, 50);
-    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
-    CHECK(s.main->remove(2, s.now) == Result::Ok);
-    s.woken = true;
-    s.pass(12000);
-    s.unit_starts(s.other);
-    s.pass(1500);
-    s.unit.mute = true;  // away when the song is opened, so its sounds wait for it
-    s.pass(6000);
-    CHECK(!s.here());
-    CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));
-    s.pass(1000);
-    CHECK(s.main->remove(1, s.now) == Result::Ok);  // and in the same moment another one takes its place
-    CHECK(s.main->add(s.other.id, s.now) == Result::Ok);
-    uint8_t id[6];
-    CHECK(s.main->who(1, id) && memcmp(id, s.other.id, 6) == 0);
-    s.woken = true;
-    s.pass(5000);
-    int count = 0;
-    uint32_t list = 0;
-    CHECK(s.main->settings(1, count, list) && count == 3);  // its list is there, so it could have been set
-    CHECK(s.other.value[0] == 5 && s.other.value[2] == 6);
 }
 
 // Played from its start, a song sets sounds only on the instruments that have its loops now: not
@@ -3001,7 +3028,7 @@ TEST(a_song_forgets_the_sounds_of_a_track_that_went_nowhere)
         return;
     }
     sounds_on(s.unit, 12, 40, 30);
-    sounds_on(s.other, 0, 3, 200);
+    sounds_on(s.other, 0, 3, 100);
     s.pass(2000);
     pad(s, s.unit, 0, 50);
     pad(s, s.other, 1, 60);

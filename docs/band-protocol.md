@@ -229,7 +229,8 @@ Several devices that play one unit are one player for it. The main board puts th
 - A value on the radio is steps above the lowest one, 0 to 16383. So it is never negative, and no step gets lost.
 - SETTINGS, question: a 0 and 2 bytes, the place in the list to start from.
 - SETTINGS, answer: a 1, 2 bytes length of the list, 2 bytes place of the first one, 1 byte how many are in here, then for each: 2 number, 1 kind, 2 lowest, 2 highest (both signed), 2 value now, 1 length of the name, the name with up to 31 bytes.
-- The main board asks for the next page from where this one ended, and asks again for one that does not come.
+- The main board asks for the next page from where this one ended, and asks again for one that does not come: every 0.3 s, 8 times in a row, then after a rest of 5 s, for as long as the unit is in the band.
+- A value must lie in its row's span, 0 to highest minus lowest. A page that breaks this is still taken whole: the main board reads such a value as the highest, and a CHANGED with one the same. A row whose highest is below its lowest, whose span is above 16383, or whose kind is not known makes the whole page bad, and the main board asks for it again as for one that did not come, so a unit with such a row has no list there. Before lane listfix (2026-12-22) a value above the span made the page bad too, so a unit with one, such as a test unit with a value nobody had kept in range, had no list for ever (`decode()` in common/band_protocol.cpp).
 - SETTING, main board to unit, and CHANGED, unit to main board: 1 byte how many, up to 56, then for each 2 bytes number and 2 bytes value. CHANGED is sent for every change, whoever made it, also for one made by SETTING.
 - Kinds: 0 value, 1 choice, 2 switch, 3 press (set it to 1 and it does something once), 4 level (like a wheel: not stored and not told back).
 - The number of a setting never changes in later firmware, because main boards store it.
