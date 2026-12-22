@@ -417,17 +417,23 @@
     const first = await off(from);
     console.log('click: ' + say(first));
     await test('on, it clicks on every beat of the band, the first of a bar higher: ' + say(first), null, () => first.n >= 15 && first.accents && first.most < 10);
-    const handed = CLICK.log.length;
-    await test('a track that arms meanwhile changes nothing: no click goes twice or is left out', async () => {
-      type('F9');
-      await until(() => isOn.record(loopAt(trackNow())));
+    const handed = CLICK.log.length, again = CLICK.again;
+    let planned = 0;  // a new plan would stop what is handed to the audio and not sounding yet
+    CLICK.again = () => { planned++; again(); };
+    const free = state.loops.tracks.findIndex((l, i) => l && l.state === 'empty' && loopAt(i)?.ready);  // so that it waits for the bar
+    await test('a track that arms meanwhile changes nothing: no new plan, no click twice or left out', async () => {
+      await cmd({ do: 'record', track: free, on: true });
+      await until(() => loopAt(free).state === 'armed');
       await wait(2500);
     }, () => {
       const beats = CLICK.log.slice(handed).map((c) => c.beat);
-      return beats.length >= 4 && beats.every((b, i) => !i || b === beats[i - 1] + 1);
-    }, 3000, () => JSON.stringify(CLICK.log.slice(handed).map((c) => c.beat)));
-    await cmd({ do: 'record', track: trackNow(), on: false });
-    await until(() => !isOn.record(loopAt(trackNow())));
+      return free >= 0 && !planned && beats.length >= 4 && beats.every((b, i) => !i || b === beats[i - 1] + 1);
+    }, 3000, () => free + ': ' + planned + ' plans, beats ' + JSON.stringify(CLICK.log.slice(handed).map((c) => c.beat)));
+    CLICK.again = again;
+    await cmd({ do: 'record', track: free, on: false });
+    await until(() => !isOn.record(loopAt(free)));
+    await cmd({ do: 'clear', track: free });
+    await until(() => loopAt(free).state === 'empty');
     pick(up('tempo'), '150');
     await until(() => state.clock.tempo === 15000);
     await wait(3000);
