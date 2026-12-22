@@ -51,10 +51,17 @@ private:
 // For what is large and no radio, DMA or interrupt touches: built in the external memory, and in
 // the internal one only if there is no other. It stays for good. For globals too: the external
 // memory is there before they are built.
+// The heap (TLSF in ESP-IDF 5.4) hands out a large block rounded up to 1/32 of its size class:
+// 6,205,784 bytes for the loops of the main board took 6,291,456. Asked again for the same size it
+// trims the block in place and gives the rest back, see host/esp32-web/main_board/README.md.
 template <typename T, typename... Args>
 T &in_psram(Args &&...args)
 {
     void *room = heap_caps_calloc(1, sizeof(T), MALLOC_CAP_SPIRAM);
+    if (room) {
+        void *const trimmed = heap_caps_realloc(room, sizeof(T), MALLOC_CAP_SPIRAM);
+        room = trimmed ? trimmed : room;  // the same place, as a smaller size never moves it
+    }
     if (!room) {
         room = calloc(1, sizeof(T));
         ESP_ERROR_CHECK(room ? ESP_OK : ESP_ERR_NO_MEM);

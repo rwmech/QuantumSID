@@ -357,6 +357,7 @@ What this means for a Windows PC with the internet on another adapter:
 - The temperature sensor belongs to the Wi-Fi as well, which reads it to calibrate itself. The driver of ESP-IDF 5.4 counts its users and lets one read at a time, so both can. Using the registers directly would not be safe.
 - The load of a core is what its idle task did not get, over about a second. FreeRTOS adds up a task's time when it makes way for another, so a core with nothing to do at all can be a few percent off. The counting (`CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS`) costs 4.9 KB of firmware and 0.5 KB of RAM, measured by building with and without it, and a look at the clock at every task switch, which is not measured.
 - The Stats tab is asked for with `/api/stats`, once a second while somebody sees it. It is not in `/api/state`, which goes to every page. The question to the module is 6 bytes, sent only when the wire is almost free as STATUS is, so a key finds at most 60 us more in front of it. Worked out, not measured.
+- For measuring, not shown on the page: `/api/stats` has under `board` the lowest free PSRAM since the start (`psramLow`) and `stacks`: each task of this firmware, and the busiest of ESP-IDF, with the bytes of its stack it never used since the start (`free`). They are looked up by name and measured one by one, because `uxTaskGetSystemState()` measures all stacks inside the kernel's critical section and would hold up the keys on both cores. A stack made smaller keeps a margin of 1 KB at least over what it was seen to use. On the main board also `keyLockWait` and `radioLockHold`, see main_board/README.md.
 - A button cannot hold another button, so a map icon next to a play key or the like shares a frame with it. Inside a `label` it would work the control as well, as with the i above.
 - While the window waits, the first knob that moves is taken. The board maps it and then says what else it moves. Asking first would mean turning the knob twice.
 - A list that gets shorter sends its scroll event only after the next click. So the menu of kinds closes when something scrolls that its key is in, and not for every scroll.
@@ -427,5 +428,6 @@ How the lengths are worked out:
 | `tools/tools_test.py` | tests of the tools, run by `tests/run.py` |
 | `tools/build_id.py` | the commit of the build, for the header of the page. The synth and the MIDI bridge use it too |
 | `tools/check_config.py` | stops a build or an upload with an `sdkconfig` that is too old |
+| `tools/psram_pages.py` | after a build of the main board: stops it when its image takes more pages of PSRAM than `main_board/tests/rooms_test.cpp` counts |
 | `tools/mock_server.py`, `tools/mock_midi.py` | a made-up board and keyboard |
 | `tools/page_test.js` | clicks through the page |

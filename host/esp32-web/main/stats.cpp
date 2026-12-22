@@ -46,6 +46,26 @@ namespace stats {
 namespace {
 
 const char *TAG = "stats";
+// The tasks of this firmware and the busiest of ESP-IDF, by name. Those a board does not have are
+// left out
+const char *const kTasks[] = {"main",  "usb_lib", "usb_midi", "radio",   "loops", "errand", "band",
+                              "link",  "link_rx", "sound",    "player",  "lengths", "name", "light",
+                              "httpd", "tiT",     "wifi",     "sys_evt"};
+
+// Each with what its stack never used since the start, in bytes, so that a stack can be made as
+// small as it may, with a margin of 1 KB at least. Not with uxTaskGetSystemState(), which measures
+// every stack inside the kernel's critical section and so holds up both cores, keys too. Here
+// only the look for the name is in there, and the measuring is not
+void stacks(Json &j)
+{
+    j.arr("stacks");
+    for (const char *name : kTasks) {
+        if (TaskHandle_t t = xTaskGetHandle(name)) {
+            j.obj().str("task", name).num("free", uxTaskGetStackHighWaterMark(t)).end_obj();
+        }
+    }
+    j.end_arr();
+}
 
 temperature_sensor_handle_t g_sensor = nullptr;
 
@@ -164,11 +184,14 @@ void to_json(Json &j)
     j.num("heapLow", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
     j.num("psram", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     j.num("psramTotal", heap_caps_get_total_size(MALLOC_CAP_SPIRAM));
+    j.num("psramLow", heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
+    stacks(j);
     j.num("uptime", esp_timer_get_time() / 1000000).str("restart", restart_reason());
     j.num("hotspotDevices", wifi::hotspot_devices());  // -1 while it is off
 #ifdef QSID_MAIN_BOARD
     j.num("hotspotRoom", wifi::hotspot_room());
     j.num("slowestKey", stage::slowest_key_us());
+    j.num("keyLockWait", stage::key_wait_us()).num("radioLockHold", stage::radio_hold_us());
     j.num("latestLoop", loops::latest_us()).num("loopStack", loops::stack_left());
     j.end_obj();
 #else
