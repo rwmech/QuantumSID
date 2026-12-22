@@ -1,8 +1,9 @@
 # helper.ps1
 # Owner-run helper for Claude sessions and lanes. It carries out requests dropped as JSON files in
-# .claude/scratch/helper/inbox under the dev folder and writes the answers to outbox. It stops only
-# brave.exe, python.exe or pythonw.exe processes whose command line points into the dev folder, by pid,
-# never by name, and joins only a QuantumBand- or QuantumSID- network that already has a saved profile.
+# .claude/scratch/helper/inbox under the dev folder and writes the answers to outbox. It stops, by pid and
+# never by name, only a headless brave.exe with its profile in the dev folder's scratch or manual build
+# folder, and a python.exe or pythonw.exe that runs a script of the dev folder. It joins only a
+# QuantumBand- or QuantumSID- network that already has a saved profile.
 # Status: complete.
 # Requires: Windows PowerShell 5.1 (netsh, CIM), nothing else.
 # Copyright Robert Mech
@@ -17,8 +18,12 @@ param([string]$DevRoot = '')
 Set-StrictMode -Version 2
 
 $script:Allowed = @('brave.exe', 'python.exe', 'pythonw.exe')
-$script:SsidRe = '^Quantum(Band|SID)-[0-9A-Fa-f]{4}$'
-$script:IdRe = '^[A-Za-z0-9_-]{1,64}$'
+$script:SsidRe = '^Quantum(Band|SID)-[0-9A-Fa-f]{4}\z'
+$script:IdRe = '^[A-Za-z0-9_-]{1,64}\z'
+$script:DeniedPython = @('debugpy', 'platformio', 'esptool')
+$script:DeniedModules = @('debugpy', 'platformio', 'pio', 'esptool')
+$script:MaxRounds = 0
+$script:MutexName = 'Local\QuantumSID-helper'
 $script:MaxRequestBytes = 65536
 $script:Utf8 = New-Object System.Text.UTF8Encoding $false
 $script:H = $null
@@ -40,8 +45,9 @@ function Get-HelperProcessTable {
         }
 }
 
-function Stop-HelperPid([int]$ProcId) {
-    Stop-Process -Id $ProcId -Force -ErrorAction Stop
+function Get-HelperLiveProcess([int]$ProcId) {
+    # The running process of that pid, as an object with StartTime and Kill().
+    return (Get-Process -Id $ProcId -ErrorAction Stop)
 }
 
 function Invoke-HelperNetsh([string]$Arguments) {
@@ -61,6 +67,17 @@ function Invoke-HelperNetsh([string]$Arguments) {
     return @($out -split "\r?\n")
 }
 
+function Stop-HelperPid([int]$ProcId, $Expected) {
+    # Kills the process object itself, and only if it is still the one the walk saw: same start time.
+    $p = Get-HelperLiveProcess $ProcId
+    if (-not ($Expected -is [datetime])) { throw 'its start time is not known, not stopped' }
+    $st = $p.StartTime
+    if (-not ($st -is [datetime]) -or [math]::Abs(($st - $Expected).TotalSeconds) -gt 1) {
+        throw 'the pid belongs to another process now, not stopped'
+    }
+    $p.Kill()
+}
+
 function Wait-HelperSeconds([int]$Seconds) {
     Start-Sleep -Seconds $Seconds
 }
@@ -77,15 +94,10 @@ function Initialize-Helper([string]$Root, [string]$StateDir) {
     $fwd = $norm.Replace('\', '/')
     $msys = ''
     if ($norm -match '^([A-Za-z]):\\(.*)$') { $msys = '/' + $Matches[1].ToLower() + '/' + $Matches[2].Replace('\', '/') }
-    # The path must end there: QuantumSID2 or QuantumSID-old do not count as the dev folder.
-    $end = '(?=[\\/"'' ]|$)'
-    $pats = @(([regex]::Escape($norm) + $end), ([regex]::Escape($fwd) + $end))
-    if ($msys) { $pats += ([regex]::Escape($msys) + $end) }
     $script:H = @{
         Dev      = $norm
         DevFwd   = $fwd
         DevMsys  = $msys
-        DevRe    = '(?i)(' + ($pats -join '|') + ')'
         State    = $StateDir
         Inbox    = Join-Path $StateDir 'inbox'
         Outbox   = Join-Path $StateDir 'outbox'
@@ -129,9 +141,129 @@ function Get-ReqValue($Req, [string]$Name) {
 # ---------------------------------------------------------------------------
 # Processes.
 
-function Test-HelperDevPath([string]$CommandLine) {
-    if ([string]::IsNullOrEmpty($CommandLine)) { return $false }
-    return [regex]::IsMatch($CommandLine, $script:H.DevRe)
+function Split-HelperCommandLine([string]$Line) {
+    # Splits a command line the way Windows programs do (CommandLineToArgvW): quotes group, and
+    # backslashes count only in front of a quote.
+    $out = New-Object System.Collections.Generic.List[string]
+    $sb = New-Object System.Text.StringBuilder
+    $inQ = $false
+    $have = $false
+    $i = 0
+    $n = $Line.Length
+    while ($i -lt $n) {
+        $ch = $Line[$i]
+        if ($ch -eq [char]'\') {
+            $j = $i
+            while ($j -lt $n -and $Line[$j] -eq [char]'\') { $j++ }
+            $count = $j - $i
+            if ($j -lt $n -and $Line[$j] -eq [char]'"') {
+                if ($count -ge 2) { [void]$sb.Append([char]'\', [int][math]::Floor($count / 2)) }
+                if ($count % 2 -eq 1) { [void]$sb.Append([char]'"'); $i = $j + 1 } else { $i = $j }
+            } else {
+                [void]$sb.Append([char]'\', $count)
+                $i = $j
+            }
+            $have = $true
+            continue
+        }
+        if ($ch -eq [char]'"') { $inQ = -not $inQ; $have = $true; $i++; continue }
+        if (-not $inQ -and ($ch -eq [char]' ' -or $ch -eq [char]"`t")) {
+            if ($have) { $out.Add($sb.ToString()); [void]$sb.Clear(); $have = $false }
+            $i++
+            continue
+        }
+        [void]$sb.Append($ch)
+        $have = $true
+        $i++
+    }
+    if ($have) { $out.Add($sb.ToString()) }
+    return $out.ToArray()
+}
+
+function Test-HelperUnder([string]$Path, [string]$Base) {
+    # True when the absolute path lies inside the folder Base. Relative paths never count.
+    if ([string]::IsNullOrEmpty($Path)) { return $false }
+    $q = $Path.Trim()
+    if ($q -match '^/([A-Za-z])/(.*)$') { $q = $Matches[1] + ':\' + $Matches[2] }
+    $q = $q.Replace('/', '\')
+    if (-not ($q -match '^[A-Za-z]:\\')) { return $false }
+    try { $full = [System.IO.Path]::GetFullPath($q) } catch { return $false }
+    $b = $Base.TrimEnd('\') + '\'
+    return $full.StartsWith($b, [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+function Get-HelperBraveRefusal($Argv) {
+    $headless = $false
+    $udd = $null
+    for ($i = 1; $i -lt $Argv.Count; $i++) {
+        $a = [string]$Argv[$i]
+        if ($a -eq '--headless' -or $a.StartsWith('--headless=')) { $headless = $true }
+        if ($a.StartsWith('--user-data-dir=', [System.StringComparison]::OrdinalIgnoreCase)) { $udd = $a.Substring(16) }
+    }
+    if (-not $headless) { return 'is a Brave with a window (no --headless)' }
+    if ($null -eq $udd) { return 'has no --user-data-dir' }
+    $scratch = Join-Path $script:H.Dev '.claude\scratch'
+    $manual = Join-Path $script:H.Dev 'docs\manuals\build'
+    if (-not ((Test-HelperUnder $udd $scratch) -or (Test-HelperUnder $udd $manual))) {
+        return 'its --user-data-dir is not under .claude\scratch or docs\manuals\build of the dev folder'
+    }
+    return $null
+}
+
+function Get-HelperPythonRefusal($Argv, [string]$CommandLine) {
+    $low = $CommandLine.ToLowerInvariant()
+    foreach ($bad in $script:DeniedPython) { if ($low.Contains($bad)) { return ('its command line names ' + $bad) } }
+    $scriptPath = $null
+    $module = $null
+    $rest = 0
+    $i = 1
+    $n = $Argv.Count
+    while ($i -lt $n) {
+        $a = [string]$Argv[$i]
+        if ($a -eq '--') { if ($i + 1 -lt $n) { $scriptPath = [string]$Argv[$i + 1] }; break }
+        if ($a.StartsWith('--')) {
+            if ($a -eq '--check-hash-based-pycs') { $i++ }
+            $i++
+            continue
+        }
+        if ($a.StartsWith('-') -and $a.Length -gt 1) {
+            $stop = $false
+            for ($k = 1; $k -lt $a.Length; $k++) {
+                $ch = $a[$k]
+                $tail = $a.Substring($k + 1)
+                if ($ch -ceq [char]'c') { return 'runs code given on the command line (-c)' }
+                if ($ch -ceq [char]'m') {
+                    if ($tail) { $module = $tail } elseif ($i + 1 -lt $n) { $i++; $module = [string]$Argv[$i] }
+                    $rest = $i + 1
+                    $stop = $true
+                    break
+                }
+                if ($ch -ceq [char]'W' -or $ch -ceq [char]'X') {
+                    if (-not $tail) { $i++ }
+                    break
+                }
+            }
+            if ($stop) { break }
+            $i++
+            continue
+        }
+        $scriptPath = $a
+        break
+    }
+    if ($null -ne $module) {
+        $root = $module.ToLowerInvariant().Split('.')[0]
+        if ($script:DeniedModules -contains $root) { return ('runs the module ' + $module) }
+        for ($j = $rest; $j -lt $n; $j++) {
+            $a = [string]$Argv[$j]
+            if (Test-HelperUnder $a $script:H.Dev) { return $null }
+            $eq = $a.IndexOf('=')
+            if ($eq -ge 0 -and (Test-HelperUnder $a.Substring($eq + 1) $script:H.Dev)) { return $null }
+        }
+        return 'runs a module with no path in the dev folder'
+    }
+    if ($null -eq $scriptPath) { return 'runs no script file' }
+    if (-not (Test-HelperUnder $scriptPath $script:H.Dev)) { return 'its script is not a file in the dev folder, given with its full path' }
+    return $null
 }
 
 function Get-HelperShortCommand([string]$CommandLine) {
@@ -143,6 +275,10 @@ function Get-HelperShortCommand([string]$CommandLine) {
     if ($userHome) {
         $c = [regex]::Replace($c, '(?i)' + [regex]::Escape($userHome), '<home>')
         $c = [regex]::Replace($c, '(?i)' + [regex]::Escape($userHome.Replace('\', '/')), '<home>')
+        if ($userHome -match '^([A-Za-z]):\\(.*)$') {
+            $m = '/' + $Matches[1].ToLower() + '/' + $Matches[2].Replace('\', '/')
+            $c = [regex]::Replace($c, '(?i)' + [regex]::Escape($m), '<home>')
+        }
     }
     return $c
 }
@@ -168,9 +304,11 @@ function Get-HelperRefusal($Proc, $Protected) {
     if ($Protected.Contains([int]$Proc.ProcessId)) { return 'is the helper itself or a process above it' }
     $name = ([string]$Proc.Name).ToLowerInvariant()
     if ($script:Allowed -notcontains $name) { return ('name ' + $Proc.Name + ' is not brave.exe, python.exe or pythonw.exe') }
-    if ([string]::IsNullOrEmpty([string]$Proc.CommandLine)) { return 'its command line cannot be read' }
-    if (-not (Test-HelperDevPath ([string]$Proc.CommandLine))) { return 'its command line does not point into the dev folder' }
-    return $null
+    $cmd = [string]$Proc.CommandLine
+    if ([string]::IsNullOrEmpty($cmd)) { return 'its command line cannot be read' }
+    $argv = @(Split-HelperCommandLine $cmd)
+    if ($name -eq 'brave.exe') { return (Get-HelperBraveRefusal $argv) }
+    return (Get-HelperPythonRefusal $argv $cmd)
 }
 
 function Get-HelperStartText($Proc) {
@@ -230,16 +368,19 @@ function Invoke-HelperStop($Req) {
         $c = $k.P
         $cwhy = Get-HelperRefusal $c $prot
         if ($cwhy) { $refused.Add([ordered]@{ pid = [int]$c.ProcessId; name = [string]$c.Name; why = $cwhy }); continue }
-        try { Stop-HelperPid ([int]$c.ProcessId); $stopped.Add([ordered]@{ pid = [int]$c.ProcessId; name = [string]$c.Name }) }
+        try { Stop-HelperPid ([int]$c.ProcessId) $c.CreationDate; $stopped.Add([ordered]@{ pid = [int]$c.ProcessId; name = [string]$c.Name }) }
         catch { $failed.Add([ordered]@{ pid = [int]$c.ProcessId; name = [string]$c.Name; why = $_.Exception.Message }) }
     }
     $ok = $true
-    try { Stop-HelperPid $target; $stopped.Add([ordered]@{ pid = $target; name = [string]$top.Name }) }
+    try { Stop-HelperPid $target $top.CreationDate; $stopped.Add([ordered]@{ pid = $target; name = [string]$top.Name }) }
     catch { $ok = $false; $failed.Add([ordered]@{ pid = $target; name = [string]$top.Name; why = $_.Exception.Message }) }
     $parts = @()
     if ($stopped.Count) { $parts += ('stopped ' + (($stopped | ForEach-Object { $_.name + ' ' + $_.pid }) -join ', ')) }
     if ($refused.Count) { $parts += ('left running ' + (($refused | ForEach-Object { $_.name + ' ' + $_.pid + ' (' + $_.why + ')' }) -join ', ')) }
     if ($failed.Count) { $parts += ('could not stop ' + (($failed | ForEach-Object { $_.name + ' ' + $_.pid + ' (' + $_.why + ')' }) -join ', ')) }
+    if ($ok -and ([string]$top.Name).ToLowerInvariant() -eq 'brave.exe') {
+        $parts += 'the child processes of a stopped Brave normally end with it within seconds; ask for a list to see what is left'
+    }
     $r = New-HelperResult $ok ($parts -join '; ')
     $r.stopped = @($stopped.ToArray())
     $r.refused = @($refused.ToArray())
@@ -252,10 +393,7 @@ function Invoke-HelperList {
     $prot = Get-HelperProtected $table
     $rows = New-Object System.Collections.Generic.List[object]
     foreach ($p in $table) {
-        $name = ([string]$p.Name).ToLowerInvariant()
-        if ($script:Allowed -notcontains $name) { continue }
-        if (-not (Test-HelperDevPath ([string]$p.CommandLine))) { continue }
-        if ($prot.Contains([int]$p.ProcessId)) { continue }
+        if ($null -ne (Get-HelperRefusal $p $prot)) { continue }
         $rows.Add([ordered]@{
                 pid     = [int]$p.ProcessId
                 parent  = [int]$p.ParentProcessId
@@ -317,6 +455,11 @@ function Test-HelperIsConnected($If) {
     return ($If.State -eq 'connected')
 }
 
+function Test-HelperIsFree($If) {
+    # Only a disconnected interface is free. Connecting, authenticating and the like count as busy.
+    return ($If.State -eq 'disconnected')
+}
+
 function Get-HelperIfaceView($If, [string]$Ssid) {
     # Only the state of that interface. Another network is never named.
     $net = ''
@@ -333,7 +476,8 @@ function Test-HelperIfaceName($Value) {
     return $true
 }
 
-function Invoke-HelperWifi([string]$Ssid, $Iface) {
+function Invoke-HelperWifi([string]$Ssid, $Iface, [bool]$NoSwitch = $false) {
+    # NoSwitch, for keep: never touch an interface that is not disconnected, even a named one.
     if (-not ($Ssid -cmatch $script:SsidRe)) { return (New-HelperResult $false 'refused: not a band network name') }
     if (-not (Test-HelperIfaceName $Iface)) { return (New-HelperResult $false 'refused: interface is not a plain name') }
     if ($Iface -eq '') { $Iface = $null }
@@ -356,12 +500,17 @@ function Invoke-HelperWifi([string]$Ssid, $Iface) {
         if (-not @($profiles | Where-Object { $_.Interface -eq $use.Name }).Count) {
             return (New-HelperResult $false "refused: no saved profile for $Ssid on that interface")
         }
+        if ($NoSwitch -and -not (Test-HelperIsFree $use)) {
+            $r = New-HelperResult $false 'refused: the interface is busy and keep never switches one'
+            $r.wifi = Get-HelperIfaceView $use $Ssid
+            return $r
+        }
     } else {
         $withProf = @($ifs | Where-Object { $n = $_.Name; @($profiles | Where-Object { $_.Interface -eq $n }).Count -gt 0 })
         if ($withProf.Count -eq 0) { return (New-HelperResult $false "refused: no interface has a saved profile for $Ssid") }
-        $free = @($withProf | Where-Object { -not (Test-HelperIsConnected $_) })
+        $free = @($withProf | Where-Object { Test-HelperIsFree $_ })
         if ($free.Count -eq 0) {
-            $r = New-HelperResult $false 'refused: every interface with that profile is on another network; name the interface to switch it'
+            $r = New-HelperResult $false 'refused: every interface with that profile is busy; a "wifi" request that names the interface can switch it'
             $r.interfaces = @($withProf | ForEach-Object { Get-HelperIfaceView $_ $Ssid })
             return $r
         }
@@ -446,7 +595,7 @@ function Invoke-HelperKeepTick {
         $script:H.KeepLast = 'away'
         return
     }
-    $r = Invoke-HelperWifi $k.ssid $k.interface
+    $r = Invoke-HelperWifi $k.ssid $k.interface $true
     Write-HelperLog ('keep ' + $k.ssid + ': ' + $r.said)
     if ($r.ok) { $script:H.KeepLast = 'connected' } else { $script:H.KeepLast = 'failed' }
 }
@@ -530,41 +679,55 @@ function Invoke-HelperInboxOnce {
 # Main.
 
 function Start-Helper([string]$Root) {
+    # Returns why it did not start, or 'stopped' after the loop ends.
     if (-not $Root) { $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot) }
     $Root = [System.IO.Path]::GetFullPath($Root).TrimEnd('\')
-    if (-not (Test-Path -LiteralPath (Join-Path $Root '.git')) -or -not (Test-Path -LiteralPath (Join-Path $Root 'CLAUDE.md'))) {
-        Write-Host "Not the QuantumSID checkout, no .git and CLAUDE.md in $Root. Stopping."
-        return
+    if (-not (Test-Path -LiteralPath (Join-Path $Root 'CLAUDE.md') -PathType Leaf)) {
+        $why = "Not the QuantumSID checkout, no CLAUDE.md in $Root. Stopping."
+        Write-Host $why
+        return $why
     }
-    if ($Root.Replace('/', '\') -match '\\\.claude\\worktrees\\') {
-        Write-Host "This is a worktree ($Root). Start the helper from the main checkout. Stopping."
-        return
+    if (-not (Test-Path -LiteralPath (Join-Path $Root '.git') -PathType Container)) {
+        $why = "No .git folder in ${Root}: a worktree or not a checkout. Start the helper from the main checkout. Stopping."
+        Write-Host $why
+        return $why
     }
     try { Remove-TypeData -TypeName System.Array -ErrorAction Stop } catch { }
-    $mutex = New-Object System.Threading.Mutex($false, 'Local\QuantumSID-helper')
-    if (-not $mutex.WaitOne(0)) { Write-Host 'Another helper is running already. Stopping.'; return }
+    $mutex = New-Object System.Threading.Mutex($false, $script:MutexName)
+    $own = $false
+    try { $own = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $own = $true }
+    if (-not $own) {
+        $mutex.Dispose()
+        $why = 'Another helper is running already. Stopping.'
+        Write-Host $why
+        return $why
+    }
     try {
         Initialize-Helper $Root (Join-Path $Root '.claude\scratch\helper')
         Read-HelperKeep
         Write-HelperLog ('helper started, pid ' + (Get-HelperSelfPid) + ', dev folder ' + $script:H.Dev)
         Write-HelperLog ('watching ' + $script:H.Inbox + ' every 2 s, answers in ' + $script:H.Outbox + ', Ctrl+C stops')
-        Write-HelperLog ('stops only ' + ($script:Allowed -join ', ') + ' whose command line points into the dev folder')
+        Write-HelperLog 'stops only a headless Brave with its profile in .claude\scratch or docs\manuals\build, and Python running a script of the dev folder'
         if ($null -ne $script:H.Keep -and $script:H.Keep.on) { Write-HelperLog ('keep is on for ' + $script:H.Keep.ssid) }
         $nextKeep = Get-Date
+        $rounds = 0
         while ($true) {
+            $rounds++
+            if ($script:MaxRounds -gt 0 -and $rounds -gt $script:MaxRounds) { break }
             try { Invoke-HelperInboxOnce } catch { Write-HelperLog ('inbox error: ' + $_.Exception.Message) }
             if ((Get-Date) -ge $nextKeep) {
                 try { Invoke-HelperKeepTick } catch { Write-HelperLog ('keep error: ' + $_.Exception.Message) }
                 $nextKeep = (Get-Date).AddSeconds(20)
             }
-            Start-Sleep -Seconds 2
+            Wait-HelperSeconds 2
         }
     } finally {
         if ($null -ne $script:H) { Write-HelperLog 'helper stopped' }
         try { $mutex.ReleaseMutex() } catch { }
         $mutex.Dispose()
     }
+    return 'stopped'
 }
 
 if ($MyInvocation.InvocationName -eq '.') { return }
-Start-Helper $DevRoot
+$null = Start-Helper $DevRoot
