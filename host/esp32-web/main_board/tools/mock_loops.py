@@ -113,6 +113,12 @@ class LoopBand(Band):  # noqa: F821, it comes from mock_main.py
         shelf.look(s["loops"])
         return out
 
+    def still_lights(self):
+        """With --frozen the looper sends no notes, so the lamps of the loops that would are lit here."""
+        tracks = json.loads(engine.ask("S"))["loops"]["tracks"]
+        return Band.still_lights(self) | sum(1 << i for i, t in enumerate(tracks)  # noqa: F821
+                                             if t["state"] in ("playing", "over") and not t["taken"] and not t["mute"])
+
     def set_tempo(self, tempo):
         engine.tell("M", tempo, self.beats)
 

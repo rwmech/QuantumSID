@@ -205,7 +205,9 @@ def tests():
     @test
     def check_reports_a_run_py_that_does_not_load():
         manual = load("manual", os.path.join(ROOT, "docs", "manuals", "tools", "manual.py"))
-        broken = os.path.join(ROOT, "host", "esp32-web", "tools", "zz_broken_run.py")
+        scratch = os.path.join(ROOT, ".claude", "scratch", "tools_test")  # git ignores it
+        os.makedirs(scratch, exist_ok=True)
+        broken = os.path.join(scratch, "broken_run.py")
         with open(broken, "w") as f:
             f.write("def build_host(:\n")
         import contextlib

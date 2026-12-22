@@ -32,11 +32,19 @@ NO_BRAVE = ("Brave was not found. The screenshots and PDFs are made with Brave o
 # runs: a page that waits between two requests (the loops are fetched 250 ms apart) gets on, and
 # what it draws afterwards is at the still time again. setInterval keeps the real time, the same
 # number of rounds does not come in every run. Math.random() gives the same numbers every time.
+# The still time moves on once, by 200 ms, when the page has been open for half a second and has
+# had 10 messages over its WebSocket. The SID's page writes the words of its live view (the waves
+# of the voices, the filter) only when 120 ms have passed since it last wrote them, and its first
+# frames come before the first registers: with a clock that never moved, the words stayed "Silent"
+# and "Filter off". On the SID the 10th message is about the 7th of its registers, which come
+# every 40 ms, on the band's page about the 7th of the lamps of the instruments that play. Both
+# mocks tell their state every second, so the counter, the beat and the play heads are anchored
+# at the new time again long before the shot, 2 s after the page loaded.
 # The page files are not changed, and the mocks run with --frozen, so their clocks stand still too.
 STILL = r"""
 (() => {
   const base = 100000, wall = %(wall)d;
-  let now = base;
+  let rest = base, now = base;
   performance.now = () => now;
   const RealDate = Date;
   window.Date = class extends RealDate {
@@ -48,10 +56,16 @@ STILL = r"""
     if (typeof fn !== 'function') return later(fn, delay, ...more);
     const due = now + Math.max(0, Number(delay) || 0);
     return later(() => {
-      const was = now;
-      now = Math.max(now, due);
-      try { fn(...more); } finally { now = was; }
+      now = Math.max(rest, due);
+      try { fn(...more); } finally { now = rest; }
     }, delay);
+  };
+  let messages = 0, early = true;
+  const step = () => { if (!early && messages >= 10 && rest === base) { rest += 200; now = rest; } };
+  later(() => { early = false; step(); }, 500);
+  const Socket = window.WebSocket;
+  window.WebSocket = class extends Socket {
+    constructor(...a) { super(...a); this.addEventListener('message', () => { messages++; step(); }); }
   };
   const frame = window.requestAnimationFrame.bind(window);
   window.requestAnimationFrame = (fn) => frame(() => fn(now));

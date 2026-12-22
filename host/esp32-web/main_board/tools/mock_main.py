@@ -654,6 +654,10 @@ class Band:
                     board=dict(load=[d.randint(18, 26), d.randint(4, 9)], temperature=d.randint(455, 470), heap=171000,
                                heapLow=152000, slowestKey=700, hotspotDevices=len(self.units) + 1, hotspotRoom=14, uptime=int(mock_time() - self.started), restart=""))
 
+    def still_lights(self):
+        """With --frozen: the lamps of those that play, which their notes keep lit on the board."""
+        return sum(1 << (u["place"] - 1) for u in self.units if u["here"] and u["tune"] and u["tune"]["phase"] == "playing")
+
     def tell(self):
         data = json.dumps(self.state_json()).encode()
         for c in list(self.clients):
@@ -678,6 +682,8 @@ class Band:
                         if int(now * 25) % 11 == 0:
                             self.lights |= 1 << (u["place"] - 1)
                 last = now
+                if args.frozen:
+                    self.lights |= self.still_lights()
                 if self.lights:
                     self.binary(bytes([4, self.lights]))
                     self.lights = 0
