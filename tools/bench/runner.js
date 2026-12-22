@@ -602,7 +602,8 @@ function render() {
     if (SELFTEST) finishSelftest();
     return;
   }
-  const head = [el('h2', {}, (run.check + 1) + '. ' + c.title), el('div', { className: 'meta' }, 'Tests ' + c.tests + (c.optional ? '. Optional.' : ''))];
+  const head = [el('h2', {}, (run.check + 1) + '. ' + c.title),
+    el('div', { className: 'meta' }, 'Tests ' + c.tests + (c.optional ? '. Optional' : '') + (c.minutes ? '. About ' + c.minutes + ' min' : '') + '.')];
   if (run.step < 0) {
     box.replaceChildren(...[...head,
       c.why ? el('p', { className: 'say' }, fill(c.why)) : null,
@@ -792,10 +793,104 @@ async function unittest() {
     const demo = c.steps.some((s) => posts(s.do).some((p) => p.body && p.body.do === 'demo'));
     if (demo && !/tune that plays now stops/i.test(c.changes || '')) failed.push('check ' + c.id + ' plays the demo but its changes do not say that a playing tune stops');
   }
-  const report = { failed };
+  // The rules of a sheet have to find each of these, or they would pass a sheet that cannot run
+  const bad = { name: 'bad', checks: [
+    { id: 'a', title: 'A', tests: 't', why: 'w', restarts: 'r', steps: [{ do: { run: 'dance' } }, { do: { run: 'snapshot', take: ['mian.state'] } }] },
+    { id: 'a', title: 'B', tests: 't', why: 'w', steps: [{ say: 'Is {nope} there?', ask: 'q', answer: 'choice' }, { answer: 'text' },
+      { do: { run: 'watch', series: { x: 'sid.state:x' }, summary: { y: ['avg'], x: ['mean'] }, until: { path: 'sid.state:x' } } },
+      { do: { run: 'post', board: 'sid', path: '/api/player', body: { do: 'reset' } } },
+      { do: { run: 'snapshot', take: ['main.state'], remember: { sidName: 'main.state:band.units[kind=sid].name' } } }, null] }, null] };
+  let found = '';
+  try { found = sheetRules(bad).join('\n'); } catch (e) { failed.push('the rules of a sheet throw on a bad sheet: ' + e); }
+  for (const want of ['no do dance', 'no such board in mian.state', 'given twice', 'comes after a', '{nope} is not remembered', 'a choice needs options',
+    'an answer without a question', 'a summary of y', 'no such summary mean', 'until what', 'a post the collector refuses',
+    'remembers sidName, which the page overwrites', 'is no step', 'check 3: is no check']) {
+    if (!found.includes(want)) failed.push('the rules of a sheet miss: ' + want);
+  }
+  failed.push(...sheetRules(sheet).map((p) => 'sheet ' + sheet.name + ': ' + p));
+  const report = { failed, sheet: sheet.name };
   $('selftest').hidden = false;
   $('selftest').textContent = 'UNITTEST ' + JSON.stringify(report);
   await fetch('/result', { method: 'POST', headers: { 'X-Bench': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ v: 1, kind: 'unittest-done', selftest: true, report }) });
+}
+
+// What the sheet served now must hold for the page to run every check of it: a "do" this page knows,
+// answers it can ask, paths of a known board, {names} that something remembered before, and checks
+// that restart a board after the others. Returns what does not hold
+function sheetRules(s) {
+  const out = [];
+  const ANSWERS = ['yesno', 'choice', 'text', 'number'];
+  const SUMMARY = ['avg', 'max', 'min', 'first', 'last', 'delta', 'count', 'rate'];
+  const LEARNED = ['sidName', 'sidHost'];  // learn() fills these from every poll
+  const known = new Set(LEARNED);
+  const ids = new Set();
+  let restarted = null;
+  const board = (where, p, needsSource) => {
+    const { board: b, source } = parsePath(String(p));
+    if (b !== 'main' && b !== 'sid') out.push(where + ': no such board in ' + p);
+    if (needsSource && !source) out.push(where + ': ' + p + ' names no source');
+    if (source && !/^[a-z]+$/.test(source)) out.push(where + ': odd source in ' + p);
+  };
+  const names = (where, text) => {
+    for (const m of String(text == null ? '' : text).matchAll(/\{([\w.]+)\}/g)) {
+      if (!known.has(m[1])) out.push(where + ': {' + m[1] + '} is not remembered before it is used');
+    }
+  };
+  if (!s || !Array.isArray(s.checks) || !s.checks.length || !s.name) return ['the sheet has no name or no checks'];
+  s.checks.forEach((c, ci) => {
+    const at = 'check ' + (c && c.id || ci + 1);
+    if (!c || typeof c !== 'object') { out.push(at + ': is no check'); return; }
+    if (!c.id || ids.has(c.id)) out.push(at + ': its id is missing or given twice');
+    ids.add(c && c.id);
+    if (!c.title || !c.tests || !c.why) out.push(at + ': title, tests or why is missing');
+    if (c.minutes != null && !(c.minutes > 0)) out.push(at + ': minutes is no number');
+    if (c.restarts && !restarted) restarted = c.id;
+    else if (!c.restarts && !c.optional && restarted) out.push(at + ': does not restart a board, comes after ' + restarted + ' that does');
+    for (const k of ['why', 'changes', 'restarts']) names(at, c[k]);
+    if (!Array.isArray(c.steps) || !c.steps.length) { out.push(at + ': no steps'); return; }
+    c.steps.forEach((st, si) => {
+      const where = at + ' step ' + (si + 1);
+      if (!st || typeof st !== 'object') { out.push(where + ': is no step'); return; }
+      if (!st.say && !st.do && !st.ask) out.push(where + ': says, does and asks nothing');
+      names(where, st.say);
+      names(where, st.ask);
+      if (st.answer && !ANSWERS.includes(st.answer)) out.push(where + ': no such answer ' + st.answer);
+      if (st.answer && !st.ask) out.push(where + ': an answer without a question');
+      if (st.answer === 'choice' && !(Array.isArray(st.options) && st.options.length > 1)) out.push(where + ': a choice needs options');
+      const d = st.do;
+      if (!d) return;
+      if (typeof d.run !== 'string' || !Object.prototype.hasOwnProperty.call(tools, d.run)) { out.push(where + ': this page has no do ' + d.run); return; }
+      if (d.run === 'snapshot' && !(Array.isArray(d.take) && d.take.length)) out.push(where + ': a snapshot takes nothing');
+      for (const p of d.take || []) board(where, p, true);
+      for (const p of d.snap || []) board(where, p, true);
+      for (const p of d.fields || []) board(where, p, false);
+      for (const p of Object.values(d.series || {})) board(where, p, true);
+      for (const p of Object.values(d.remember || {})) board(where, p, true);
+      for (const i of d.items || []) { board(where, i.path, true); names(where, i.equals); }
+      for (const u of conditions(d.until)) {
+        if (u.board) { if (!('answers' in u)) out.push(where + ': until a board, but not whether it answers'); board(where, u.board, false); }
+        else if (!u.path || !['is', 'not', 'in', 'rises', 'gone'].some((k) => k in u)) out.push(where + ': until what?');
+        else board(where, u.path, true);
+      }
+      for (const [name, fns] of Object.entries(d.summary || {})) {
+        if (!(name in (d.series || {}))) out.push(where + ': a summary of ' + name + ', which is no series');
+        for (const fn of fns) if (!SUMMARY.includes(fn)) out.push(where + ': no such summary ' + fn);
+      }
+      if (d.run === 'expect' && !(Array.isArray(d.items) && d.items.length)) out.push(where + ': expects nothing');
+      if (d.run === 'wait' && !(d.seconds > 0)) out.push(where + ': waits no seconds');
+      if (d.run === 'resolve') names(where, d.name);
+      for (const p of [d.post, d.start && d.start.post, d.end && d.end.post, d.run === 'post' ? d : null].filter(Boolean)) {
+        if (p.path !== '/api/player' || !p.body || !['demo', 'stop'].includes(p.body.do)) out.push(where + ': a post the collector refuses');
+      }
+      // learn() writes these anew on every poll, so a value remembered under them would not stay
+      for (const name of Object.keys(d.remember || {})) {
+        if (LEARNED.includes(name)) out.push(where + ': remembers ' + name + ', which the page overwrites on every poll');
+        known.add(name);
+      }
+      if (d.run === 'watch') for (const [name, fns] of Object.entries(d.summary || {})) for (const fn of fns) known.add(c.id + '.' + name + '.' + fn);
+    });
+  });
+  return out;
 }
 
 // Start ---------------------------------------------------------------------------------------------
