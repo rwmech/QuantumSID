@@ -2001,6 +2001,16 @@ TEST(looper_one_step_for_a_held_key) {
   CHECK(shift(1, true));
   CHECK_EQ(rig.looper.undos(), 3);
   CHECK(rig.looper.undo(rig.now, rig) && p.at(0).a == 61 && rig.looper.muted(1));
+  // The loop changed meanwhile without a step, as put() does: the key begins another step
+  Pattern loaded;
+  loaded.insert(make_note(0, 100, 70, 90));
+  CHECK(shift(1, true));
+  const int before = rig.looper.undos();
+  rig.looper.put(0, 0, loaded);
+  CHECK(shift(1, true));
+  CHECK_EQ(rig.looper.undos(), before + 1);
+  CHECK(rig.looper.undo(rig.now, rig));
+  CHECK_EQ(p.at(0).a, 70);
 }
 
 TEST(looper_another_instrument) {
