@@ -67,7 +67,7 @@ BUGS = [
     ("events_from_the_page", "!Looper::valid(track, slot) || size", "size"),
     ("the_page_hears_about_the_song", ".num(\"entry\", v.song.entry)", ".num(\"entry\", 0)"),
     ("the_page_hears_about_the_song", ".flag(\"playing\", v.song.playing)", ".flag(\"playing\", false)"),
-    ("the_page_moves_and_edits_bars", '"title", "move", "nudge"};', '"title", "nudge", "move"};'),
+    ("the_page_moves_and_edits_bars", '"title", "move", "nudge", "openPattern",', '"title", "nudge", "move", "openPattern",'),
     ("the_page_moves_and_edits_bars", "        if (!same_state(l, to_track, to_slot, changed->valuedouble)) {", "        if (false) {"),
     ("the_page_moves_and_edits_bars", "        if (l.recording(to_track)) {\n            return kRecords;", "        if (false) {\n            return kRecords;"),
     ("the_page_moves_and_edits_bars", 'count, by, cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "more")))', "count, by, false)"),
