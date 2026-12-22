@@ -1892,6 +1892,8 @@ TEST(a_song_goes_only_to_instruments_that_are_there)
 }
 
 // The page hears of a song that is renamed, or that moves on to its next entry
+const char *shelf(Stage &s, const std::string &body, std::string *name);  // below, with the shelf
+
 TEST(the_page_hears_what_the_song_does)
 {
     Stage s(true);
@@ -1901,6 +1903,13 @@ TEST(the_page_hears_what_the_song_does)
     s.loops->news(s.now);
     CHECK(!s.loops->news(s.now));
     CHECK(!song(s, ",\"title\":\"Other\""));
+    CHECK(s.loops->news(s.now));
+    CHECK(!s.loops->news(s.now));
+    pad(s, s.unit, 0, 50);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})", nullptr));
+    s.loops->news(s.now);
+    CHECK(!s.loops->news(s.now));
+    CHECK(!shelf(s, R"({"do":"rename","name":"Jam","to":"Blues"})", nullptr));  // no step of undo, only the title tells
     CHECK(s.loops->news(s.now));
     CHECK(!s.loops->news(s.now));
     std::string offer, left;
@@ -2340,10 +2349,13 @@ TEST(every_change_the_file_holds_makes_the_song_unsaved)
     CHECK(s.shelf.file.count(song_list::List::kCopy));
     CHECK(!shelf(s, R"({"do":"save"})"));
     CHECK(!song_now(s).unsaved);
+    s.main->clock().set_tempo(16000, s.now);  // and saved at once, before a recovery copy is made
+    s.pass(100);
+    CHECK(!shelf(s, R"({"do":"save"})"));
     std::string offer;
     CHECK(s.shelf.file.count("/fs/s/0.mid"));
     CHECK(!open_song(s, s.shelf.file["/fs/s/0.mid"], offer));
-    CHECK_EQ(number_in(offer, "tempo"), 15000);  // the tempo of the band, not the one of the song before
+    CHECK_EQ(number_in(offer, "tempo"), 16000);  // the tempo of the band, not the one of the song before
     // After a restart the loops come back with the instrument, and the song counts as saved
     s.restart();
     s.pass(3000);

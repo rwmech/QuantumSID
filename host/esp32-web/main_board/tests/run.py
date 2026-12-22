@@ -471,7 +471,7 @@ BUGS = [
     ("a_song_goes_out_and_comes_back_as_a_midi_file", G, "    if (date > 0) {\n        s.date = date;\n    }", "    s.date = date;"),
     ("a_song_goes_out_and_comes_back_as_a_midi_file", L, "names[i] = u.called[0] ? u.called : u.name;", "names[i] = u.name;"),
     ("a_song_goes_out_and_comes_back_as_a_midi_file", L, "            songs_.copy(looper_, track, slot);\n", ""),
-    ("a_song_goes_out_and_comes_back_as_a_midi_file", G, "    band::Song &s = room_.out;\n    s = room_.song;", "    band::Song &s = room_.song;\n    room_.out = s;"),
+    ("every_change_the_file_holds_makes_the_song_unsaved", G, "    band::Song &s = room_.out;\n    s = room_.song;", "    band::Song &s = room_.song;\n    room_.out = s;"),  # the file is one save behind
     ("a_download_changes_nothing", G, "    band::Song &s = room_.out;\n    s = room_.song;", "    band::Song &s = room_.out;\n    s = room_.song;\n    room_.song.date = date ? date : room_.song.date;"),
     ("a_download_changes_nothing", G, "room_.check, room_.written,", "room_.reader, room_.written,"),
     ("a_song_is_loaded_by_its_serial", G, "    if (static_cast<uint32_t>(serial) != serial_) {", "    if (false) {"),
