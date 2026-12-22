@@ -926,7 +926,7 @@
     const inPanel = (what, data = '') => panel().querySelector('[data-do="' + what + '"]' + data);
     const steps = () => state.loops.past.changes;
     const seen = (track) => () => JSON.stringify({ picked: bars, events: copies.get(track)?.events.map((e) => e.at + ' ' + e.a), said: $('toast').textContent,
-      under: (() => { const k = keyOf(track, 3), c = centre(k), n = document.elementFromPoint(c.clientX, c.clientY); return n === k ? 'the key' : n && [n.tagName, n.id, n.className].join(' '); })() });
+      under: (() => { const k = keyOf(track, 3); if (!k) return 'no key'; const c = centre(k), n = document.elementFromPoint(c.clientX, c.clientY); return n === k ? 'the key' : n && [n.tagName, n.id, n.className].join(' '); })() });
     const said = (what) => panel().querySelector('[data-show="' + what + '"]').textContent;
     scrollTo(0, 0);
     const offer = $('guide-offer');  // the offer of the guide on a first visit sits over the corner at 1024
@@ -967,6 +967,36 @@
       clickBar(keyOf(0, 3));
     }, () => bars?.from === 3 && bars.count === 1 && !panel().hidden);
     type('Escape');
+    await test('a finger that swipes over the small pictures scrolls, and moves no bars', async () => {
+      pointer('pointerdown', keyOf(0, 0, true), { pointerType: 'touch' });
+      pointer('pointermove', keyOf(1, 0, true), { pointerType: 'touch' });
+      pointer('pointerup', keyOf(1, 0, true), { pointerType: 'touch' });
+      await inLine;
+      await wait(300);
+    }, async () => !grab && !all.querySelector('.loop-ghost') && await hasOn(0, [A, N2, N3]) && await hasOn(1, [])
+      && getComputedStyle(keyOf(0, 0, true)).touchAction === 'pan-y' && getComputedStyle(keyOf(0, 0)).touchAction === 'none', 5000, seen(1));
+    let undosWere = state.loops.past.changes;
+    await test('after a long press the finger drags from there', async () => {
+      pointer('pointerdown', keyOf(0, 1, true), { pointerType: 'touch' });
+      await wait(LONG_MS + 150);
+      pointer('pointermove', keyOf(1, 0, true), { pointerType: 'touch' });
+      pointer('pointerup', keyOf(1, 0, true), { pointerType: 'touch' });
+      await inLine;
+    }, async () => await hasOn(0, [A, N3]) && await hasOn(1, [note(0, 62)]));
+    await until(() => state.loops.past.changes > undosWere);
+    inOne('undo').click();
+    await until(async () => await hasOn(0, [A, N2, N3]) && await hasOn(1, []));
+    const errorsWere = problems.length;
+    await test('Escape in the middle of a drag ends it, and the rest of it moves nothing', async () => {
+      pointer('pointerdown', keyOf(0, 0));
+      pointer('pointermove', keyOf(0, 2));
+      type('Escape');
+      pointer('pointermove', keyOf(0, 3));
+      pointer('pointerup', keyOf(0, 3));
+      await inLine;
+      await wait(300);
+    }, async () => problems.length === errorsWere && !grab && !bars && !all.querySelector('.loop-ghost, .loop-drop') && await hasOn(0, [A, N2, N3]), 5000,
+    () => problems.slice(errorsWere).join('; '));
     await test('while it is dragged, it shows where it goes, and a drag that is broken off moves nothing', async () => {
       pointer('pointerdown', keyOf(0, 0));
       pointer('pointermove', keyOf(0, 2));
@@ -1008,6 +1038,20 @@
     await test('and one undo takes back the move in both loops', async () => { await until(() => steps() === before + 2); inOne('undo').click(); },
       async () => await hasOn(0, [A, N3]) && await hasOn(1, [note(0, 62)]) && loopAt(1).bars === 2);
     await test('Undo says what it takes back', null, () => state.loops.past.undo?.what === 'move' && /move of bars/.test(inOne('undo').title));
+    await loopIs(0, 2, [note(100, 60)]);
+    await loopIs(1, 2, []);
+    await test('right after a drop into another loop, an edit there names the number it has now', async () => {
+      const was = loopAt(1).changed;
+      await drag(keyOf(0, 0), keyOf(1, 1, true));
+      // As if the state that says the new number had not come yet, which on the board it may not have
+      state = { ...state, loops: { ...state.loops, tracks: state.loops.tracks.map((l, i) => (i === 1 ? { ...l, changed: was } : l)) } };
+      inPanel('barGrid', '[data-grid="240"]').click();
+      inPanel('barStrength', '[data-strength="100"]').click();
+      inPanel('barQuantise').click();
+      await inLine;
+    }, async () => bars?.track === 1 && await hasOn(1, [note(B, 60)]) && !toastIs(/changed meanwhile/), 5000, seen(1));
+    await loopIs(0, 4, [A, N3]);
+    await loopIs(1, 2, [note(0, 62)]);
     await test('while an instrument records, its bars stay where they are', async () => {
       await cmd({ do: 'record', track: 1, on: true });
       await until(() => ['armed', 'recording'].includes(loopAt(1).state));

@@ -113,6 +113,7 @@
 .loop-one .loop-bars { bottom: auto; height: 24px; border-bottom: 1px solid var(--axis); }
 .loop-barkey { flex: 1 1 0; min-width: 0; margin: 0; padding: 0 0 0 5px; border: 0; border-left: 1px solid transparent; border-radius: 0; background: none; color: var(--quiet); font-family: inherit; font-size: 12px; line-height: 24px; text-align: left; white-space: nowrap; overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
 .loop-barkey:first-child { border-left-color: transparent; }
+.loop-list .loop-barkey { touch-action: pan-y; }  /* a swipe over the list scrolls it, a long press drags */
 .loop-one .loop-barkey { background: var(--well); border-left-color: var(--line); }
 .loop-barkey:hover { background: rgba(var(--shine), .10); }
 .loop-barkey[aria-pressed="true"] { background: rgba(var(--shine), .14); box-shadow: inset 0 0 0 2px var(--accent); }

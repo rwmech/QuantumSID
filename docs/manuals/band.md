@@ -345,7 +345,7 @@ All notes of the loop, high ones at the top, with a line that runs along while i
 
 #### Bars
 <!-- step one-bars target=".loop-one .loop-bars" -->
-A key for each bar, above the notes, and over the small roll of every loop on the left. Click one to pick it and open its panel. Drag it onto any bar of any loop to move it there.
+A key for each bar, above the notes, and over the small roll of every loop on the left. Click one to pick it and open its panel. Drag it onto any bar of any loop to move it there. On a touch screen a swipe over the small rolls scrolls the list: hold a finger on a bar there for half a second, then drag.
 
 Shift and a click, or a finger held on a bar and then a tap on another, picks the bars between. Enter on a bar key picks it too. What is dragged takes the place of what was in the bars where it lands. A loop that is too short for it gets longer, up to 64 bars. On the loop of another instrument the notes stay as they are, and that instrument plays them.
 

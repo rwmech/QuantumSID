@@ -1253,7 +1253,17 @@ function pickBars(track, one, other) {
   paintLoops();
 }
 
+// A press on a bar ends here, without a drop
+function letGo() {
+  if (!grab) return;
+  clearTimeout(grab.timer);
+  grab.ghost?.remove();
+  grab = null;
+  markDrop(null);
+}
+
 function dropBars() {
+  letGo();
   bars = stretch = null;
   barPanel().hidden = true;
   showAllBarKeys();
@@ -1300,12 +1310,26 @@ function barsCommand(what, s, more = {}) {
     const reply = await send(s.track, '/api/loops', JSON.stringify(body));
     if (reply) {
       stale(s.track);
-      if (to !== undefined && to !== s.track) stale(to);
+      if (to !== undefined && to !== s.track) {
+        stale(to);
+        await numberNow(to);  // the answer has only the number of the loop they came from
+      }
     }
     return reply;
   });
   inLine = asked;
   return asked;
+}
+
+// The number a loop has on the board now, from the head of the loop. What comes after this in
+// line names it, though the state that says it may not be here yet
+async function numberNow(track) {
+  const l = loopAt(track);
+  if (!l) return;
+  try {
+    const reply = await fetch('/api/loop?track=' + track + '&slot=' + l.slot, { signal: AbortSignal.timeout(LIMIT_MS) });
+    if (reply.ok) answered.set(track, new DataView(await reply.arrayBuffer()).getUint32(0, true));
+  } catch (e) { /* the next state brings it */ }
 }
 
 async function moveBars(to, copy) {
@@ -1360,37 +1384,59 @@ function barDown(e) {
   if (!k || e.button > 0 || (grab && grab.id === e.pointerId)) return;
   const track = trackOf(k), bar = Number(k.dataset.bar);
   if (!loopAt(track) || !copies.get(track)) return;
-  if (grab) {  // one whose end never came, or a second finger: this one counts
-    clearTimeout(grab.timer);
-    grab.ghost?.remove();
-    markDrop(null);
+  letGo();  // one whose end never came, or a second finger: this one counts
+  // A finger on a small picture may be scrolling the list: there it drags only after a long press
+  const scrolls = e.pointerType === 'touch' && !k.closest('.loop-one');
+  if (!scrolls) {
+    e.preventDefault();  // no text is selected, and the page does not scroll under the mouse
+    capture(k, e.pointerId);
   }
-  e.preventDefault();  // no text is selected, and the page does not scroll under the finger
-  try {
-    k.setPointerCapture(e.pointerId);  // the finger may leave the key while it drags
-  } catch (x) { /* a pointer that is not down, as in a test */ }
-  const mine = { track, bar, x: e.clientX, y: e.clientY, id: e.pointerId, key: k, drag: false, long: false, ghost: null };
+  const mine = { track, bar, x: e.clientX, y: e.clientY, id: e.pointerId, key: k, drag: false, long: false, ghost: null, scrolls };
   grab = mine;
   mine.timer = setTimeout(() => {
     if (grab !== mine || mine.drag) return;
     mine.long = true;
+    if (scrolls) capture(k, mine.id);
     stretch = { track, bar };
     pickBars(track, bar, bar);
   }, LONG_MS);
+}
+
+function capture(k, id) {
+  try {
+    k.setPointerCapture(id);  // the finger may leave the key while it drags
+  } catch (x) { /* a pointer that is not down, as in a test */ }
+}
+
+// Once a long press has taken a finger, the page does not scroll under it
+function holdStill(e) {
+  if (grab && (grab.long || grab.drag) && grab.scrolls && e.cancelable) e.preventDefault();
 }
 
 function barMove(e) {
   const g = grab;
   if (!g || e.pointerId !== g.id) return;
   if (!g.drag && Math.hypot(e.clientX - g.x, e.clientY - g.y) < DRAG_PX) return;
+  if (!g.drag && g.scrolls && !g.long) {  // a swipe over the list, which never edits a song
+    letGo();
+    return;
+  }
   if (!g.drag) {
     clearTimeout(g.timer);
     g.drag = true;
     stretch = null;
     if (!picked(g.track, g.bar)) pickBars(g.track, g.bar, g.bar);
+    if (!picked(g.track, g.bar)) {  // its loop is gone
+      letGo();
+      return;
+    }
     barPanel().hidden = true;
     g.ghost = el('div', { className: 'loop-ghost', 'aria-hidden': 'true' });
     looper().append(g.ghost);
+  }
+  if (!bars) {  // put away meanwhile, with Escape
+    letGo();
+    return;
   }
   const to = dropTarget(e);
   text(g.ghost, (copying(e) ? 'Copy ' : 'Move ') + barWords(bars).toLowerCase() + (to ? ' to bar ' + (to.bar + 1) + (to.track !== bars.track ? ' of ' + nameOf(to.track) : '') : ''));
@@ -1405,9 +1451,9 @@ function barUp(e) {
   grab = null;
   clearTimeout(g.timer);
   if (g.drag) {
-    g.ghost.remove();
+    g.ghost?.remove();
     markDrop(null);
-    const to = e.type === 'pointerup' ? dropTarget(e) : null;
+    const to = e.type === 'pointerup' && bars ? dropTarget(e) : null;
     if (to) moveBars(to, copying(e));
     return;
   }
@@ -1790,6 +1836,7 @@ function buildLoops() {
   addEventListener('pointermove', barMove);
   addEventListener('pointerup', barUp);
   addEventListener('pointercancel', barUp);
+  addEventListener('touchmove', holdStill, { passive: false });
   all.addEventListener('click', barClick);
   addEventListener('keydown', (e) => {
     if (all.hidden || !state?.loops || $('ask').open || !$('mapper').hidden) return;
