@@ -87,6 +87,6 @@ TEST(the_rooms_fit_in_the_external_memory) {
     printf("  rooms %zu bytes: loops %zu (song %zu, store %zu), setups %zu; image %d pages; free about %lld KB\n",
            loops + setups, loops, sizeof(song_json::Room), sizeof(band::LoopStore), setups, kImagePages, left / 1024);
     CHECK(left >= static_cast<long long>(kKeepFree));
-    // A page more of code or constants is 64 KB less, and two would leave too little now
+    // A page more of code or constants is 64 KB less. 3 more would still fit on 2026-12-22, 4 not
     CHECK(free_now(loops, setups, kImagePages + 1) == left - static_cast<long long>(kPage));
 }

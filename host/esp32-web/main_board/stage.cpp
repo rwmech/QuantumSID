@@ -183,7 +183,7 @@ void longest(std::atomic<int> &most, int64_t us)
 {
     const int v = static_cast<int>(std::min<int64_t>(us, 1000000));
     if (v > most.load()) {
-        most = v;  // only one task writes each
+        most = v;  // always with g_lock held, so no two tasks write at once
     }
 }
 

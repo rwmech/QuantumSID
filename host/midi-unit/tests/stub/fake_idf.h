@@ -116,6 +116,7 @@ void fake_log(const All &...)
 
 constexpr int MALLOC_CAP_SPIRAM = 1 << 10;
 inline void *heap_caps_calloc(size_t count, size_t size, uint32_t) { return calloc(count, size); }
+inline void *heap_caps_realloc(void *p, size_t size, uint32_t) { return realloc(p, size); }
 
 inline int64_t esp_timer_get_time() { return sim::g_now; }
 
