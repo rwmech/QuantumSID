@@ -49,10 +49,12 @@ FILES = {
     "/runner.css": ("runner.css", "text/css; charset=utf-8"),
 }
 CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-HOTSPOT = re.compile(r"^192\.168\.4\.([0-9]{1,3})$")
-LOCAL_NAME = re.compile(r"^[a-z0-9-]{1,40}\.local$")
+# Each of these is used with fullmatch: a "$" with match would also take a name or path that ends in a
+# newline, such as "/board/192.168.4.2%0A/api/state"
+HOTSPOT = re.compile(r"192\.168\.4\.([0-9]{1,3})")
+LOCAL_NAME = re.compile(r"[a-z0-9-]{1,40}\.local")
 # What a path to a board may hold once decoded: no "%", "?", "#", backslash or anything else read twice
-API_PATH = re.compile(r"^/api/[A-Za-z0-9._~/-]*$")
+API_PATH = re.compile(r"/api/[A-Za-z0-9._~/-]*")
 POSTS = {"/api/player": {"demo", "stop"}}
 MOST_RESULT = 64 * 1024
 MOST_ANSWER = 2 * 1024 * 1024
@@ -77,7 +79,7 @@ def allowed_board(where):
     """True for a board on the main board's network, or an address given with --allow."""
     if where in args.allow:
         return True
-    m = HOTSPOT.match(where)
+    m = HOTSPOT.fullmatch(where)
     return bool(m) and 1 <= int(m.group(1)) <= 254
 
 
@@ -95,7 +97,8 @@ def allowed_post(path, body):
         data = json.loads(body.decode("utf-8"), object_pairs_hook=no_twice)
     except (UnicodeDecodeError, ValueError):
         return None
-    if isinstance(data, dict) and set(data) == {"do"} and data["do"] in POSTS.get(path, ()):
+    # A "do" that is a list or an object cannot be looked up in a set, so its type is checked first
+    if isinstance(data, dict) and set(data) == {"do"} and isinstance(data["do"], str) and data["do"] in POSTS.get(path, ()):
         return json.dumps({"do": data["do"]}).encode()
     return None
 
@@ -103,7 +106,7 @@ def allowed_post(path, body):
 def api_path(path):
     """True for a path to a board's API, already decoded once. A "%" left after that is refused, and
     so is a part that is "." or "..", which a server could read as a step up."""
-    if "%" in path or not API_PATH.match(path):
+    if "%" in path or not API_PATH.fullmatch(path):
         return False
     return not any(part in (".", "..") for part in path.split("/"))
 
@@ -242,7 +245,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def resolve(self, name):
         """What this PC finds for a .local name. Asked in a thread, since the lookup has no time limit."""
-        if not LOCAL_NAME.match(name):
+        if not LOCAL_NAME.fullmatch(name):
             return self.refuse(400, "Only names like quantumsid-12ab.local")
         found = {}
 
