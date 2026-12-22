@@ -950,6 +950,62 @@ TEST(band_unit_keeps_the_skin_of_the_band_and_answers_it)
     CHECK_EQ(other->main.values[100], 9);
 }
 
+// Started again by the main board it has, as after an INVITE of it: the skin of the band stays and
+// is not set to none in between (the review of lane/skinpush). With another main board it is none
+TEST(band_unit_keeps_the_skin_when_its_main_board_starts_it_again)
+{
+    const auto s = std::make_unique<Stage>();
+    s->start();
+    s->run(2000);
+    CHECK(s->in());
+    band::Values v = {};
+    v.count = 1;
+    v.at[0] = {band::SET_SKIN, 6};
+    s->main.say(band::MSG_SETTING, v);
+    s->run(200);
+    CHECK_EQ(s->unit.skin_is, 6);
+    const int skins = s->unit.skins;
+    s->start();  // start() stops first, as it did before
+    CHECK_EQ(s->unit.skins, skins);
+    CHECK_EQ(s->unit.skin_is, 6);
+    s->unit.me.stop(true);  // and as unit.cpp does when it is invited again
+    CHECK_EQ(s->unit.skin_is, 6);
+    s->start();
+    s->run(2000);
+    CHECK(s->in());
+    CHECK_EQ(s->unit.skins, skins);
+    CHECK_EQ(s->unit.skin_is, 6);
+    BandUnit::Home other = Stage::chosen();
+    other.main[5] ^= 1;
+    s->unit.me.start(other, 99, s->air.now);
+    CHECK_EQ(s->unit.skin_is, 0);
+}
+
+// Set on the instrument's own page, the skin goes to the main board in a CHANGED too, which then
+// knows what the page shows (the review of lane/skinpush), and once only
+TEST(band_unit_tells_a_skin_set_on_its_own_page)
+{
+    const auto s = std::make_unique<Stage>();
+    s->unit.value.assign(4, 7);
+    s->start();
+    s->run(2000);
+    CHECK(s->in());
+    CHECK(!s->main.values.count(band::SET_SKIN));  // nothing to tell yet
+    s->unit.skin_is = 3;
+    s->run(200);
+    CHECK_EQ(s->main.values[band::SET_SKIN], 3);
+    s->main.values.erase(band::SET_SKIN);
+    s->run(1000);
+    CHECK(!s->main.values.count(band::SET_SKIN));
+    // A CHANGED that gets lost goes again
+    s->air.loss = 100;
+    s->unit.skin_is = 9;
+    s->run(100);
+    s->air.loss = 0;
+    s->run(300);
+    CHECK_EQ(s->main.values[band::SET_SKIN], 9);
+}
+
 // The SID offers 254 (the review of d14251f). One with more than kMostRows offers the first of
 // them and tells no changes by itself, since values() would write past the room for them
 TEST(band_unit_offers_no_more_settings_than_it_has_room_for)

@@ -57,6 +57,9 @@
 .who-box .name:hover { border-color: var(--strong-edge); }
 .who-box .name:focus { background: var(--well); border-color: var(--accent); }
 .who-box :is(.always, .shares) { font-size: 14px; margin-top: 4px; }
+/* Both as wide, so that their i stand one under the other where the long one wraps */
+.who-box .named:has(> :is(.always, .shares)) { width: 344px; }
+.who-box :is(.always, .shares) { flex: 1; min-width: 0; }
 #live-screen .far:not(.key), #others-link.far { color: var(--quiet); }
 .who-box p { font-size: 14px; line-height: 19px; }
 .who { color: var(--value); }
@@ -109,6 +112,7 @@
 .tune-songs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 12px 10px 16px; background: var(--pick); box-shadow: inset 4px 0 0 var(--accent); }
 .tune-songs > .named, .tune-songs > span { font-size: 14px; color: var(--quiet); margin-right: 4px; }
 .tune-songs .key { min-width: 34px; min-height: 32px; padding: 0 6px; }
+.tune-songs input { width: 6em; }
 
 /* What is not in the band. With nobody in it this is the main thing on the page */
 .nearby { margin-top: 28px; max-width: 760px; }
@@ -146,7 +150,7 @@
 .stats b { color: var(--value); font-weight: 600; white-space: nowrap; }
 
 @media (pointer: coarse) {
-  .links .key, .key.voice, .who-box .name, .tune-songs .key { min-height: 44px; }
+  .links .key, .key.voice, .who-box .name, .tune-songs .key, .tune-songs input { min-height: 44px; }
   .tune-songs .key { min-width: 44px; }
   .transport .buttons .key { min-height: 52px; }
   .tempo .field { flex-basis: 230px; }  /* the i and the knob are wider here */

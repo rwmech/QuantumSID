@@ -640,6 +640,10 @@ BUGS = [
     ("the_port_stays_shut_while_port_0_waits", C, "|| u.keeps_port || asked(u) == band::PORT_KEEP", "|| asked(u) == band::PORT_KEEP"),
     ("what_a_port_sends_after_its_switch_went_off_is_dropped", C, "(n != band::SET_SHARES_PORT || (u.abilities & band::CAN_PORT))", "true"),
     ("the_page_hears_all_about_a_unit", J, "        j.num(\"shares\", shares.value ? 1 : 0);", "        j.num(\"shares\", 1);"),
+    ("port_0_goes_at_once_when_the_switch_is_set_off_on_the_page", C, "        switched(*u, now);  // at once. From the page, so no device is in the middle of a message\n        pump(*u, now);\n",
+     "        switched(*u, now);  // at once. From the page, so no device is in the middle of a message\n"),
+    ("a_switch_that_is_back_before_the_next_look_is_told", "../main/band_unit.cpp", "                switch_answer_ = listed_row(band::SET_SHARES_PORT);\n", ""),
+    ("a_switch_that_is_back_before_the_next_look_is_told", "../main/band_unit.cpp", "(now_[i] != told_[i] || i == switch_answer_)", "now_[i] != told_[i]"),
 ]
 
 

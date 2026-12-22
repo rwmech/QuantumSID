@@ -917,6 +917,8 @@ def take_shots(manual, out, scale):
                 path, _, fragment = url.partition("#")
                 url = path + ("&" if "?" in path else "?") + "shot-" + d["id"] + ("#" + fragment if fragment else "")
                 browser.go(base + url, settle=float(a.get("settle", 2.0)))
+                if not browser.after_step():
+                    print("shot %s: the clock of the page made no step within 8 s, the picture may differ" % d["id"])
                 if a.get("do"):
                     act(browser, a["do"])
                     time.sleep(0.4)

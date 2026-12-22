@@ -519,6 +519,25 @@ TEST(the_last_move_of_the_switch_counts)
     CHECK(b.unit.port_use != band::PORT_KEEP);
 }
 
+// Switched off on the card, and on again on the instrument before it looked at its values once
+// more: the instrument answers the SETTING anyway, so the main board does not keep 0 while the
+// instrument has 1 (the review of lane/switch)
+TEST(a_switch_that_is_back_before_the_next_look_is_told)
+{
+    Both b(true);
+    pads_play_the_other(b);
+    CHECK(b.main->change(1, band::SET_SHARES_PORT, 0, b.now) == Result::Ok);
+    for (int ms = 0; ms < 200 && b.unit.value[3] != 0; ms++) {
+        b.pass(1);
+    }
+    CHECK_EQ(b.unit.value[3], 0);
+    b.unit.value[3] = 1;  // within the same 40 ms, so 1 is what it told last
+    b.pass(1000);
+    CHECK_EQ(switch_of(b), 1);
+    CHECK(pads_are_in(b));
+    CHECK(b.unit.port_use != band::PORT_KEEP);
+}
+
 // A unit with a port that does not list the switch counts as on, and its card shows none
 TEST(a_port_without_a_switch_counts_as_on)
 {

@@ -201,9 +201,10 @@ void hear(const band_radio::Event &e)
     }
 }
 
-void leave()
+// again: it starts with the same main board right after, see BandUnit::stop()
+void leave(bool again)
 {
-    g_unit->stop();
+    g_unit->stop(again);
     const int64_t until = esp_timer_get_time() + kGoodbyeMs * 1000;
     band_radio::Event e;
     while (esp_timer_get_time() < until) {
@@ -274,8 +275,10 @@ void task(void *)
             g_radio = wanted || g_unit->on();
         }
         if (now_choice != choice || wanted != g_unit->on()) {
+            // Invited again by the main board it has, which keeps the band's skin
+            const bool again = wanted && g_unit->on() && memcmp(home.main, g_unit->home().main, sizeof home.main) == 0;
             if (g_unit->on()) {
-                leave();
+                leave(again);
             }
             choice = now_choice;
             if (wanted && radio_on()) {
@@ -283,6 +286,8 @@ void task(void *)
                 g_instrument->begins(true);
                 g_unit->start(home, esp_random(), esp_timer_get_time(), former);
                 ip = now_ip;
+            } else if (again) {
+                g_instrument->set_skin(0);  // it did not get back after all
             }
             show(choice);
         }

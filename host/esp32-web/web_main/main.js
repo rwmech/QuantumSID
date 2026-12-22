@@ -390,6 +390,7 @@ function showTune(u, c) {
 // The tunes on an instrument. This board keeps none of it and asks the instrument each time
 
 const showsTunes = new Set();  // ids of the units whose tunes are shown
+const sharesKnown = new Map();  // by the id of a unit: the last switch of its keyboard it told, 0 or 1
 const tuneLists = new Map();  // by the id of a unit: { tunes, lengths, problem, asking }
 const MOST_TUNES = 200;  // shown at once
 
@@ -423,6 +424,7 @@ const LONGEST = 100 * 3600000;  // ms, more than any tune. What a unit says beyo
 const MOST_SONGS = 255;  // songs of one file, as TUNE carries them in a byte
 const listText = (v) => (typeof v === 'string' || typeof v === 'number' ? String(v) : '');
 const songsOf = (n) => (Number.isInteger(n) && n > 1 && n <= MOST_SONGS ? n : 1);
+const MOST_SONG_KEYS = 24;  // a file with more songs gets a field for the number: 255 keys took 1,400 px
 
 function tuneRow(u, t, [ms, how] = [0, '']) {
   const songs = songsOf(t.songs);
@@ -431,13 +433,32 @@ function tuneRow(u, t, [ms, how] = [0, '']) {
     el('span', { className: 'time' }, ms ? (how === 'about' ? 'about ' : '') + minutes(ms) : '')));
 }
 
-// Under the tune that plays, a key for each of its songs, the one that plays lit
+// Under the tune that plays, a key for each of its songs, the one that plays lit. With many songs
+// a field for the number of the song instead, which plays it once it is typed
 function songKeys(u, t, songs) {
-  const keys = Array.from({ length: songs }, (_, i) => el('button', {
-    className: 'key', 'aria-pressed': i + 1 === t.song, 'aria-label': 'Song ' + (i + 1) + ' of ' + songs + ' on ' + u.name,
-    onclick: () => tell(u, 'tune', { what: 'play', tune: t.id, song: i + 1 }),
-  }, String(i + 1)));
-  return el('div', { className: 'tune-songs', role: 'group', 'aria-label': 'Songs of the tune that plays' }, named('Song', 'tunesongs'), ...keys);
+  const box = el('div', { className: 'tune-songs', role: 'group', 'aria-label': 'Songs of the tune that plays' }, named('Song', 'tunesongs'));
+  if (songs <= MOST_SONG_KEYS) {
+    box.append(...Array.from({ length: songs }, (_, i) => el('button', {
+      className: 'key', data: { song: i + 1 }, 'aria-pressed': i + 1 === t.song, 'aria-label': 'Song ' + (i + 1) + ' of ' + songs + ' on ' + u.name,
+      onclick: () => tell(u, 'tune', { what: 'play', tune: t.id, song: i + 1 }),
+    }, String(i + 1))));
+    return box;
+  }
+  const field = el('input', { type: 'number', min: 1, max: songs, step: 1, value: t.song, inputMode: 'numeric', 'aria-label': 'Song of ' + songs + ' on ' + u.name });
+  field.addEventListener('change', () => {
+    const n = Number(field.value);
+    if (Number.isInteger(n) && n >= 1 && n <= songs) tell(u, 'tune', { what: 'play', tune: t.id, song: n });
+    else field.value = unitAt(u.place)?.tune?.song ?? t.song;
+  });
+  box.append(field, el('span', {}, 'of ' + songs));
+  return box;
+}
+
+// The song that plays now, in the keys or the field that are there, which keep the focus
+function lightSong(c, song) {
+  for (const k of c.tuneRows.querySelectorAll('.tune-songs .key')) k.setAttribute('aria-pressed', Number(k.dataset.song) === song);
+  const field = c.tuneRows.querySelector('.tune-songs input');
+  if (field && document.activeElement !== field) field.value = song;
 }
 
 function drawTunes(place) {
@@ -457,7 +478,7 @@ function drawTunes(place) {
   const words = c.find.value.toLowerCase().split(/\s+/).filter(Boolean);
   const all = why ? [] : list?.tunes || [];
   const fits = all.filter((t) => {
-    const about = [t.title, t.author, t.year, t.name].join(' ').toLowerCase();
+    const about = [t.title, t.author, t.year, t.name].map(listText).join(' ').toLowerCase();
     return words.every((w) => about.includes(w));
   });
   c.find.hidden = !all.length;
@@ -481,8 +502,11 @@ function followTunes(u, c) {
   const t = u.tune;
   const plays = t.phase === 'none' ? 0 : t.id;
   const songs = plays ? songsOf(t.songs) : 1;
-  const now = plays + ' ' + t.song + ' ' + songs;
-  if (now === c.plays) return;
+  const now = plays + ' ' + songs;
+  if (now === c.plays) {  // another song of the same tune: the keys stay, and the focus with them
+    lightSong(c, t.song);
+    return;
+  }
   c.plays = now;
   c.tuneRows.querySelector('.tune-songs')?.remove();
   for (const row of c.tuneRows.querySelectorAll('li > button')) {
@@ -521,9 +545,13 @@ function showUnit(u, c) {
   text(c.who, u.here ? u.players.map((p) => PLAYERS[p]).join(', ') || (chosen ? 'Waits for you' : 'Nobody plays it') : u.is === 'away' && !u.always ? 'Not always connected. If it was switched off, add it again' : next);
   c.card.dataset.is = u.is;
   c.always.checked = u.always;
-  c.sharesBox.hidden = u.shares === null || u.shares === undefined;  // only one with a port offers it
-  c.shares.checked = !!u.shares;
-  c.shares.disabled = !u.here;
+  // Only one with a port offers it. While its list is read again it shows the last it had
+  // (kept by its id, since the card is made again when its volume goes while the list is read)
+  if (u.shares === 0 || u.shares === 1) sharesKnown.set(u.id, u.shares);
+  else if (u.settings) sharesKnown.delete(u.id);  // its list is in, and has no switch
+  c.sharesBox.hidden = !sharesKnown.has(u.id);
+  c.shares.checked = sharesKnown.get(u.id) === 1;
+  c.shares.disabled = !u.here || u.shares === null || u.shares === undefined;
   c.again.hidden = u.is !== 'late';
   c.tune.hidden = !u.tune;
   if (u.tune) showTune(u, c);

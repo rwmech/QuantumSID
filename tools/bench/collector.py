@@ -91,12 +91,19 @@ def no_twice(pairs):
     return dict(pairs)
 
 
+class TooDeep(Exception):
+    """JSON nested so deep that Python gives up on it, which about 990 "[" do."""
+
+
 def allowed_post(path, body):
-    """The body to send on, written anew from what was checked, or None."""
+    """The body to send on, written anew from what was checked, or None. TooDeep for one that Python
+    cannot read, which would otherwise drop the connection."""
     try:
         data = json.loads(body.decode("utf-8"), object_pairs_hook=no_twice)
     except (UnicodeDecodeError, ValueError):
         return None
+    except RecursionError as e:
+        raise TooDeep() from e
     # A "do" that is a list or an object cannot be looked up in a set, so its type is checked first
     if isinstance(data, dict) and set(data) == {"do"} and isinstance(data["do"], str) and data["do"] in POSTS.get(path, ()):
         return json.dumps({"do": data["do"]}).encode()
@@ -197,7 +204,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.refuse(413, "A result is at most 64 KB")
         try:
             line = json.loads(body.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
+        except (UnicodeDecodeError, ValueError, RecursionError):
             return self.refuse(400, "Not JSON")
         if not isinstance(line, dict):
             return self.refuse(400, "Not a JSON object")
@@ -222,8 +229,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.refuse(403, "Only boards on the main board's network")
         if not api_path(path):
             return self.refuse(403, "Only the boards' API")
+        # What urllib refuses with InvalidURL, such as a raw \x01, which would drop the connection
+        if any(not 0x21 <= ord(c) <= 0x7E for c in url.query):
+            return self.refuse(400, "Not a query")
         if method == "POST":
-            body = allowed_post(path, body)
+            try:
+                body = allowed_post(path, body)
+            except TooDeep:
+                return self.refuse(400, "Nested too deep")
             if body is None:
                 return self.refuse(403, "The bench page changes nothing on a board but play and stop the demo")
         target = "http://%s%s%s" % (where, path, "?" + url.query if url.query else "")

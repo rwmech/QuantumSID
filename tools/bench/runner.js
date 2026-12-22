@@ -81,9 +81,9 @@ function alias(mac) {
 
 const SECRET = /^(network|networks|ssid|password|psk)$/i;
 // With colons or dashes wherever it stands, also next to "_", letters or digits. Without them a run of
-// exactly 12 hex digits, also next to "_" or other letters. A longer run of hex digits, such as a commit
-// hash, is not taken for a MAC
-const MAC = /(?:[0-9A-F]{2}[:-]){5}[0-9A-F]{2}|(?<![0-9A-F])[0-9A-F]{12}(?![0-9A-F])/gi;
+// 12 to 31 hex digits goes as a whole: one of 12 can stand next to other hex digits ("dev1AABBCCDDEEFF"),
+// and which 12 of them it is cannot be told. A run of 32 or more, such as a commit hash, stays
+const MAC = /(?:[0-9A-F]{2}[:-]){5}[0-9A-F]{2}|(?<![0-9A-F])[0-9A-F]{12,31}(?![0-9A-F])/gi;
 // The four characters in names such as quantumsid-12ab.local or QuantumSID-12AB, whatever follows them
 // and also after a digit or "_" (SID2-12ab, unit_-12ab). Taking too much is the safe side: Dec-2026 and
 // parts of a UUID go too
@@ -96,21 +96,29 @@ function keyOf(path) {
   return parts.find((p) => SECRET.test(p)) || parts[parts.length - 1];
 }
 
-// Every string, whatever its key, loses MAC addresses and name suffixes. Network names and passwords
-// go as a whole, also lists and objects of them
+// MAC addresses and name suffixes out of a text
+const scrub = (s) => s.replace(MAC, (m) => alias(m.replace(/[:-]/g, '').toUpperCase())).replace(SUFFIX, '$1-xxxx');
+
+// Every string, whatever its key, loses MAC addresses and name suffixes, and so does every key, as a
+// list by MAC would have them there. Network names and passwords go as a whole, also lists and objects
+// of them
 function redact(v, key) {
   if (v == null || v === '') return v;
   if (SECRET.test(key || '')) return '(redacted)';
   if (Array.isArray(v)) return v.map((x) => redact(x, key));
   if (typeof v === 'object') {
     const o = {};
-    for (const k of Object.keys(v)) o[k] = redact(v[k], k);
+    for (const k of Object.keys(v)) {
+      let name = scrub(k);
+      for (let n = 2; name in o; n++) name = scrub(k) + ' (' + n + ')';  // two that are the same once redacted
+      o[name] = redact(v[k], k);
+    }
     return o;
   }
   if (typeof v !== 'string') return v;
   if (key === 'address' || key === 'addresses') return HOTSPOT.test(v) || /^127\./.test(v) ? v : '(other network)';
   if (key === 'mark') return 'xxxx';
-  return v.replace(MAC, (m) => alias(m.replace(/[:-]/g, '').toUpperCase())).replace(SUFFIX, '$1-xxxx');
+  return scrub(v);
 }
 
 // The boards ---------------------------------------------------------------------------------
@@ -757,7 +765,7 @@ async function unittest() {
     for (const s of secrets) if (text.toLowerCase().includes(s.toLowerCase())) failed.push(what + ' keeps ' + s + ': ' + text.slice(0, 300));
   };
   const same = (what, value) => {
-    const got = JSON.stringify(redact(value));
+    const got = JSON.stringify(redact(value));  // keys included
     if (got !== JSON.stringify(value)) failed.push(what + ' changed: ' + got);
   };
   leaks('remembered sidHost and sidName', () => rememberedOf({ sidHost: 'sid.state:wifi.host', sidName: 'main.state:band.units[kind=sid].name' },
@@ -767,6 +775,9 @@ async function unittest() {
   leaks('a MAC in any string', () => redact({ x: 'AA:BB:CC:DD:EE:FF', y: 'peer A0B0C0000001 seen', z: 'aa-bb-cc-dd-ee-0f' }), ['AA:BB', 'A0B0C0000001', 'aa-bb']);
   leaks('a MAC next to _, letters or digits', () => redact({ a: 'mac_AA:BB:CC:DD:EE:01', b: 'peerAA:BB:CC:DD:EE:02x', c: '1AA-BB-CC-DD-EE-03_', d: 'mac_A0B0C0000004_', e: 'peerA0B0C0000005seen', f: 'id=A0B0C0000006z' }),
     ['EE:01', 'EE:02', 'EE-03', '0000004', '0000005', '0000006']);
+  leaks('a bare MAC next to more hex digits', () => redact({ a: 'dev1AABBCCDDEEFF', b: 'AABBCCDDEE10f', c: 'x0A0B0C0D0E0F1' }), ['BBCCDDEEFF', 'CCDDEE10', '0B0C0D0E0F']);
+  leaks('a MAC or a name suffix as a key', () => redact({ AABBCCDDEE20: { rssi: -50 }, 'aa:bb:cc:dd:ee:21': 1, 'QuantumSID-4C7B': 2, 'QuantumSID-1A2C': 3 }), ['EE20', 'ee:21', '4C7B', '1A2C']);
+  same('keys that are no MAC', { sid: { state: 1 }, 'main.state': { band: 2 }, version: '0.1.0 81975e3c0ffee1234567890abcdef1234567890' });
   leaks('a name suffix next to _, letters or digits', () => redact({ a: 'QuantumSID-4C7A_band', b: 'quantumsid-9f0exyz', c: 'SID2-71b3', d: 'x_QuantumSID-5d2e9' }), ['4C7A', '9f0e', '71b3', '5d2e']);
   same('a commit hash is no MAC', { v: '0.1.0 81975e3c0ffee1234567890abcdef1234567890' });
   leaks('a watched field inside networks', () => redact('Example network', keyOf('sid.wifi:networks.0.name')), ['Example']);
