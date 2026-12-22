@@ -39,6 +39,14 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 - Each request on a kept-alive socket starts a fresh pace, so one client that keeps asking for the tune list at exactly 4 KB/s holds the only server task about 121 s each time. With 14 sockets a real page can wait about 26 minutes per turn (4.5 with the old 20 s cap). On the main board an errand can be held about 283 s. A limit per client, not per request, would close it. The 4 KB/s floor is an open question for the owner anyway.
 - The page path of the panic fix (from_page using what pages_round() returns) has no test, and gets none without a hook inside pages_round(): the old code read g_panics on the line after that call, with nothing of ours in between. Noted in tests/midi_test.cpp. Take it up only if the firmware is to carry test hooks.
 
+## Skins over the radio and undo, left from the reviews of lane/skinpush and lane/undofix (2026-12-22)
+
+- For the owner: Clear, then record a new loop with a lead-in and an open length, then undo the Clear during the lead-in. The notes come back but the loop keeps the new take's 1 bar, so a note in bar 2 is past the end and is not heard. Retry keeps that. Suggested: undo puts back the old length too, and the take goes on as one recorded onto that loop. Not built, since it changes what the take does.
+- Undo while a key waits in the lead-in of another track takes back an older step, and when the key goes in it drops that redo. A tempo or mute step as the newest step does the same, since step() settles only the track of the step. Settling every recording track at undo could sound a key twice, once live and once from the loop.
+- band_unit.cpp:40: a re-invite by the same main board goes through stop(), which sets the skin to 0 until the next WELCOME. A short flicker of the page and one extra write.
+- The SID's /api/settings takes `skin` from any client, and the main board is not told: a unit sends CHANGED for 7 only as an answer.
+- The SID mock with `--skin 4` fails 2 page tests ("a pick changes the page and this browser keeps it", "without it the own pick is back"), as it did at 9f070cb. The page test is not written for that mode.
+
 ## Tune list and manual shots, left from their reviews (2026-12-21)
 
 - main.js:485-495: a song key changes t.song, so all keys are built again and the keyboard focus is lost after each song change. Set aria-pressed in place unless the tune or the number of songs changed.

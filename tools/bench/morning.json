@@ -1,6 +1,6 @@
 {
   "name": "morning-2026-12-22",
-  "about": "The morning session after the main board and the SID's ESP32 get the firmware with the looper of lane/looper2, the tune list of lane/tunes, the song sheet, undo, setups, skins, tours and the version in the header. Most important first, about 45 minutes without the optional checks at the end, which take about 15 more. Loop paths read track 0, the instrument at number 1, which is the SID on this bench. The band's skin does not reach the instruments yet, so the skin check looks at the main board only. Format: tools/bench/README.md",
+  "about": "The morning session after the main board and the SID's ESP32 get the firmware with the looper of lane/looper2, the tune list of lane/tunes, the song sheet, undo, setups, skins, tours and the version in the header. Most important first, about 45 minutes without the optional checks at the end, which take about 15 more. Loop paths read track 0, the instrument at number 1, which is the SID on this bench. The band's skin goes to the instruments over the radio since lane/skinpush, so the skin check looks at the SID too. Format: tools/bench/README.md",
   "checks": [
     {
       "id": "before",
@@ -284,17 +284,17 @@
       "title": "Skins: pushed to the band, the SID's page follows",
       "tests": "skins and the band's skin, main board and SID ESP32 morning firmware. First try on a board",
       "minutes": 3,
-      "why": "Use ... on every instrument stores the pick in the main board's setting skin. The message that would carry it to the instruments is not built yet, so the SID does not follow yet. This checks the pick, the setting and the look.",
-      "changes": "The main board's page and its setting skin show Amber CRT for a minute. You set it back at the end.",
+      "why": "Use ... on every instrument stores the pick in the main board's setting skin and sends it to every instrument by radio, SETTING 7. The SID keeps it in its setting skin and its page shows it in place of the browser's pick. This checks the pick, the radio, both settings and both looks.",
+      "changes": "The pages of the main board and the SID, and the setting skin on both, show Amber CRT for a minute. You set it back at the end.",
       "steps": [
         {
           "say": "This notes the skins now.",
           "do": {"run": "snapshot", "take": ["main.state", "sid.state"], "remember": {"mainSkin": "main.state:settings.skin", "sidSkin": "sid.state:settings.skin"}}
         },
         {
-          "say": "Press Start. On the main board's page press Skin at the top, choose Amber CRT, then Use Amber CRT on every instrument. This ends when the main board has stored it, or press Done.",
-          "do": {"run": "watch", "every": 250, "max": 120, "until": {"path": "main.state:settings.skin", "is": 4}, "fields": ["main.state:settings.skin", "sid.state:settings.skin"]},
-          "ask": "Did the main board's page turn Amber CRT, and does its Skin sheet say every instrument shows Amber CRT?"
+          "say": "Press Start. On the main board's page press Skin at the top, choose Amber CRT, then Use Amber CRT on every instrument. This ends when the SID has it too, a second or so after the main board, or press Done.",
+          "do": {"run": "watch", "every": 250, "max": 120, "until": {"path": "sid.state:settings.skin", "is": 4}, "fields": ["main.state:settings.skin", "sid.state:settings.skin"]},
+          "ask": "Did the main board's page turn Amber CRT, and does its Skin sheet say every instrument shows Amber CRT? Reload the SID's page: is it Amber CRT too?"
         },
         {
           "ask": "How does the main board's page look in Amber CRT?",
@@ -304,7 +304,7 @@
         {
           "say": "On the main board's Skin sheet press Let each instrument keep its own, then choose Default. Press Check.",
           "do": {"run": "expect", "label": "Check", "items": [{"label": "Skin of the band on the main board", "path": "main.state:settings.skin", "equals": "{mainSkin}"}, {"label": "Skin of the band on the SID", "path": "sid.state:settings.skin", "equals": "{sidSkin}"}]},
-          "ask": "Is the main board's page back to the look it had?"
+          "ask": "Are the main board's page and, after a reload, the SID's page back to the looks they had?"
         }
       ]
     },
