@@ -184,19 +184,28 @@
     await test('only a SID has voices and a tune', null, () => !shown(within(2, '.tune-box')));
     await test('the tune and its time', null, () => /Harbour Lights.*\d:\d\d \/ 3:23/.test(said(within(1, '.track'))));
     await test('pause', () => sends(() => within(1, '[data-map="tune 1"]').click(), ['tune', 1, 'toggle']), () => state.band.units[0].tune.phase === 'paused' && /^Play/.test(within(1, '[data-map="tune 1"]').getAttribute('aria-label')));
-    const list = () => $$('.tune-list button', card(1));
+    const list = () => $$('.tune-list li > button', card(1));
+    const songKeys = () => $$('.tune-songs .key', card(1));
+    const songLit = () => songKeys().filter((k) => k.getAttribute('aria-pressed') === 'true').map(said).join();
     const listed = () => $$('.tune-list b', card(1)).map((b) => b.textContent);
     const marked = () => $$('.tune-list [aria-current="true"]', card(1)).map(said);
     const search = (words) => set(within(1, '.unit-tunes input[type="search"]'), words, 'input');
     await test('a click on the name of the tune opens the list', () => within(1, '.tune-name').click(), () => list().length === 200 && listed()[0] === 'Night Ferry' && /The first 200 of 250/.test(said(card(1))) && shown(list()[0]));
     await test('the one that plays is marked', null, () => marked().length === 1 && marked()[0].includes('Harbour Lights'));
     await test('with lengths, and none where it is not known', null, () => /1:01/.test(said(list()[0])) && !/\d:\d\d/.test(said(list()[3])) && /3 songs/.test(said(list()[2])));
+    await test('a length about, one typed, none while it is worked out', null, () => /about 3:03/.test(said(list()[4])) && /1:35/.test(said(list()[5])) && !/\d:\d\d/.test(said(list()[6])));
+    await test('the author and the year', null, () => /Example Author, 1989/.test(said(list()[1])));
+    await test('the one that plays has a key for each song, its own lit', null, () => songKeys().length === 3 && songLit() === '1' && list()[2].nextElementSibling === songKeys()[0].closest('.tune-songs'));
+    await test('with a finger each song key is at least 44 px', null, () => !matchMedia('(pointer: coarse)').matches
+      || songKeys().every((k) => Math.min(k.getBoundingClientRect().width, k.getBoundingClientRect().height) >= 44));
+    await test('a song is chosen there',() => sends(() => songKeys()[2].click(), ['play', 1, 3, 3]), () => songLit() === '3' && /Song 3 of 3/.test(said(within(1, '.songs'))));
     await test('what a tune is called is text', null, () => listed()[1] === '<i>Not</i> markup' && !card(1).querySelector('.tune-list i'));
     await test('the search', () => search('SOMEBODY ferry'), () => listed().join() === 'Night Ferry');
     await test('finds what is not shown', () => search('filler 249'), () => listed().join() === 'Filler 249');
     await test('and nothing', () => search('nothing like it'), () => !list().length && /No tune matches/.test(said(card(1))));
     search('');
     await test('a click plays one', () => sends(() => list()[4].click(), ['play', 1, 5, 0]), () => /Slow Tram/.test(said(within(1, '.track'))) && marked().length === 1 && marked()[0].includes('Slow Tram'));
+    await test('one with a single song has no keys for songs in the list', null, () => !songKeys().length);
     await test('one with a single song has no keys for songs', null, () => !shown(within(1, '.songs')));
     await test('the next song', () => sends(async () => {
       list()[2].click();
@@ -217,6 +226,7 @@
     await test('what is no tune is left out', again, () => list().length === 200 && listed()[0] === 'Night Ferry' && !/Asking/.test(said(card(1))));
     await server('/__nolist?0');
     await test('asked again', again, () => list().length === 200);
+    await oldSid();
     within(1, '.tune-name').click();
     const before = await server('/__slow?0.3');
     await test('closed while it loads', async () => {
@@ -693,6 +703,20 @@
   // every screen stands where it does in Default, to half a pixel, and with a finger none that
   // has 44 px gets less. Once more in Default after each skin, so that what moves by itself, such
   // as a clock or a list that fills, is left out
+  // A second SID whose firmware cannot list its tunes: it says so once, and is not asked again by itself
+  async function oldSid() {
+    await server('/__oldsid?1');
+    await until(() => card(4));
+    const before = await server('/__slow?0');
+    await test('an instrument that cannot list its tunes says so', () => within(4, '.tune-name').click(),
+      () => /cannot list its tunes\. Play starts/.test(said(within(4, '.unit-tunes'))) && !$$('.tune-list li', card(4)).length);
+    await wait(1500);
+    const times = await server('/__slow?0') - before;
+    await test('and it is asked only once', null, () => times === 1);
+    await server('/__oldsid?0');
+    await until(() => !card(4));
+  }
+
   async function skinsKeepTheLayout(screens) {
     const controls = () => [...document.querySelectorAll('button, a[href], input, select, textarea, summary, [role="tab"], [role="slider"], [tabindex="0"]')]
       .filter((n) => n.getClientRects().length && n.checkVisibility());
@@ -768,7 +792,12 @@
     if (units().some((u) => u.shares !== null)) {  // so that the skins are tried on it too
       await test('the switch for the keyboard of an instrument is on the Live screen', () => go('#live'), () => shown($('units').querySelector('.shares input')));
     }
+    const tunesOpen = !!card(1)?.querySelector('.tune-name') && shown(within(1, '.tune-box'));
+    if (tunesOpen) {  // the list of tunes and the songs of the one that plays, so that the skins are tried on them too
+      await test('the list of tunes is open on the Live screen', () => { go('#live'); within(1, '.tune-name').click(); }, () => shown(within(1, '.tune-songs .key')));
+    }
     await test('no skin moves a control or makes it smaller', () => skinsKeepTheLayout(['live', 'loops', 'knobs', 'settings']), () => true);
+    if (tunesOpen) await test('and closed again', () => within(1, '.tune-name').click(), () => !shown(within(1, '.unit-tunes')));
     await test('the header names the firmware and its build', null, () => $('fw-tag').textContent === state.system.version + ' ' + state.system.build
       && /-dirty$/.test($('fw-tag').textContent) && $('version').textContent === $('fw-tag').textContent);
     if (!plugged()) {

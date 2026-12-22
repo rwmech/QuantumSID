@@ -28,6 +28,7 @@
 #   /__freeze                    the pages that are open hear nothing more, as if the Wi-Fi had gone
 #   /__radio?3                   the radio had to be started that often
 #   /__nolist?1                  the tunes cannot be asked for, 2: half of the list, 3: with entries that are none
+#   /__oldsid?1                  a second SID joins at place 4 that cannot list its tunes, 0 takes it out again
 #   /__slow?0.5                  the list takes that long. The answer is how often it was asked for
 #   /__log                       what the main board has sent to the units, and forgets it
 #   /__setups                    the setups as the mock has them: their texts, the one in use
@@ -121,6 +122,27 @@ def library():
     """The tunes on the SID, as its /api/tunes has them: (id, title, author, songs, length in ms)."""
     first = [(n + 1, name, "Example Author" if n % 2 else "Somebody Else", 3 if n == 2 else 1, 0 if n == 3 else 61000 + 30500 * n) for n, name in enumerate(TITLES)]
     return first + [(n, "Filler %d" % n, "Example Author", 1, 90000) for n in range(6, 251)]
+
+
+def how_long(number, ms):
+    """What the SID's /api/lengths says of a tune: ms and how. Some of each kind, and one that the
+    page must not show, a time while it is still worked out."""
+    if number == 5:
+        return ms, "about"
+    if number == 6:
+        return 95000, "typed"
+    if number == 7:
+        return 12000, "wait"
+    return ms, "known" if ms else "none"
+
+
+def old_sid(on):
+    """A SID whose firmware has no list of its tunes: the main board passes its 404 on."""
+    band.units = [u for u in band.units if u["place"] != 4]
+    if on:
+        u = make_unit(4, "SID 2", "sid", lists=False)
+        u["tune"] = dict(phase="none", id=0, name="", song=1, songs=1, ms=0, length=0)
+        band.units.append(u)
 
 
 def make_units():
@@ -782,8 +804,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(404, dict(error="That instrument is not on the network of this board"))
                 if band.no_list == 1:
                     return self.reply(502, dict(error="The instrument does not answer"))
+                if u.get("lists") is False:
+                    return self.reply(404, dict(error="This instrument cannot list its tunes"))
                 if url.path == "/api/unit/lengths":
-                    return self.reply(200, dict(serial=1, tunes=[[n, ms, "exact" if ms else "none"] for n, _, _, _, ms in library()]))
+                    return self.reply(200, dict(serial=1, tunes=[[n, *how_long(n, ms)] for n, _, _, _, ms in library()]))
                 tunes = [dict(id=n, name="%d.sid" % n, title=title, author=author, year="1989", songs=songs, first=1) for n, title, author, songs, _ in library()]
                 if band.no_list == 2:  # what came before it broke off
                     return self.reply(200, json.dumps(tunes)[:500].encode(), "application/json")
@@ -831,6 +855,8 @@ class Handler(BaseHTTPRequestHandler):
             band.deaf = query == "1"
         elif what == "nolist":
             band.no_list = int(query)
+        elif what == "oldsid":
+            old_sid(query == "1")
         elif what == "slow":
             band.slow = float(query)
             return band.lists

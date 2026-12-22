@@ -69,18 +69,29 @@ void failed(httpd_req_t *req)
     httpd_resp_sendstr(req, "{\"error\":\"The instrument does not answer\"}");
 }
 
+// It answers, but has no such list: firmware that does not know it, or an instrument of somebody
+// else that says it plays tunes. Said once, so that the page does not ask again by itself
+void missing(httpd_req_t *req)
+{
+    httpd_resp_set_status(req, "404 Not Found");
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_sendstr(req, "{\"error\":\"This instrument cannot list its tunes\"}");
+}
+
 // What has come of the answer so far
 struct Answer {
     httpd_req_t *req;
     int all;
     bool begun;  // the page is getting it
     bool done;
+    bool missing;  // the instrument has nothing at that address
 };
 
 int on_headers(http_parser *p)
 {
     Answer &a = *static_cast<Answer *>(p->data);
     if (p->status_code != 200) {
+        a.missing = p->status_code == 404;
         return -1;
     }
     httpd_resp_set_type(a.req, "application/json");
@@ -182,13 +193,13 @@ void run(const Errand &e, uint32_t ip, Room &room)
     char host[16];
     const uint8_t *const b = reinterpret_cast<const uint8_t *>(&ip);
     snprintf(host, sizeof host, "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
-    Answer a = {e.req, 0, false, false};
+    Answer a = {e.req, 0, false, false, false};
     // This task sends to the page, with a clock of its own, see AnswerClocks in timing.h
     const web::AnswerLimit limit(kAnswerUs);
     pass_on(e, ip, host, a, room);
     bool whole = true;
     if (!a.begun) {
-        failed(e.req);
+        (a.missing ? missing : failed)(e.req);
     } else {
         whole = a.done && httpd_resp_send_chunk(e.req, nullptr, 0) == ESP_OK;
     }

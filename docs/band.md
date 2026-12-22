@@ -90,7 +90,7 @@ The radio heals itself. All of this is built and passes its PC tests, with a mad
 ## SID tunes with a band
 
 - A SID tune can play beside the other instruments. Each of its 3 voices can be switched off, so that the lead or the drums of a tune can be played by another instrument. Remembered with the tune, for each of its songs.
-- The main board is to show a list of the tunes on a SID, to pick one there (asked for by the owner 2026-12-20). Not built yet.
+- The main board shows the list of the tunes on a SID, to pick one there (asked for by the owner 2026-12-20): title, author, year, songs and the length where the SID has worked it out or somebody typed it, with a search, and a key for each song of the tune that plays. The list comes over the hotspot through the main board, the choice goes out by radio with TUNE. Built 2026-12-20, song keys and year 2026-12-21. Not tried on boards.
 - Knobs on the main board act on the instrument that is chosen, with the map that instrument has for that keyboard. Some can be fixed to one instrument or to the main board. No mode to switch.
 - The SID tells the main board 253 settings: volume, voices of the tune, chip and the whole sound editor.
 
