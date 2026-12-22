@@ -382,7 +382,7 @@ class LoopHandler(Handler):  # noqa: F821
                     if text.count(old) != 1:
                         raise SystemExit("%s has changed, look at PATCHES: %s" % (name, old))
                     text = text.replace(old, new)
-            if name == "index.html" and url.query == "test":
+            if name == "index.html" and url.query.split("&")[0] == "test":  # ?test&only=bars runs only that part
                 text = text.replace("</body>", '<script src="/loops_test.js"></script>\n</body>')
             return self.reply(200, text.encode(), TYPES[os.path.splitext(name)[1]])  # noqa: F821
         if name == "loops_test.js":

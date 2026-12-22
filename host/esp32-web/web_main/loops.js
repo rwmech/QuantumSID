@@ -30,6 +30,10 @@ Object.assign(HELP, {
   'loop_metronome': ['Metronome', 'Clicks on every beat while the clock of the band runs, recording or not. The click sounds in this browser, from the speakers of this computer or tablet, and is never recorded. With it off, the page clicks only during a lead-in.', 'A browser sounds only after you have pressed something on the page.'],
   'loop_song': ['Song', 'All loops of all instruments, with their scenes and the order in which the scenes play. Play song goes through that order from the start.'],
   'loop_shelf': ['Songs on the board', 'Each song is all loops of all instruments, kept on the main board as a MIDI file. Save keeps what you have under its name, Save as new under another. Download gives you the file, to keep or to open in another program, and Upload puts the parts of a MIDI file from elsewhere on the instruments you choose.', 'Changes that are not saved are copied to the board every 30 seconds, so that a restart does not lose them.'],
+  'loop_bars': ['Bars', 'Click a bar above a loop to pick it. Shift-click another, or hold a finger on one and then tap another, to pick the bars between. Drag them onto any bar of any loop: they move there and take the place of what was there. A loop that is too short for them gets longer.', 'Hold Alt or Ctrl while you drag, or switch on Copy, and they stay where they were too. Undo takes back the move in both loops at once.'],
+  'loop_barquantise': ['Quantise the bars', 'Moves the start of every note in these bars to the nearest line of the grid. 50% moves it half the way, which keeps some of the feel. How long the notes are stays.'],
+  'loop_barlength': ['Length of the bars', 'Shorter takes the last bar off what is picked and empties it. Longer repeats what was picked into the bar after it. At the end of the loop the loop gets shorter or longer with them.'],
+  'loop_barnudge': ['Move the bars', 'Moves all that starts in these bars a little earlier or later, knob values too. What goes past the end of the loop comes in at its start. Presses within a second of each other are one step for Undo.'],
   'loop_early': ['Earlier', 'Some sounds need time before you hear them. Set how many milliseconds earlier the notes of this loop leave. Less than 0 makes them later.', 'Raise it until a slow pad sits on the beat.'],
 });
 
@@ -194,7 +198,8 @@ function backOrForth(what) {
   return asked;
 }
 const PAST_WORDS = { take: 'the take', edit: 'the edit', quantise: 'Quantise', transpose: 'the change of pitch', length: 'the length', twice: 'Double',
-  copy: 'the copy', clear: 'Clear', mute: 'Mute', solo: 'Only', tempo: 'the tempo', beats: 'the beats in a bar', title: 'the name of the song' };
+  copy: 'the copy', clear: 'Clear', mute: 'Mute', solo: 'Only', tempo: 'the tempo', beats: 'the beats in a bar', title: 'the name of the song',
+  move: 'the move of bars', nudge: 'the move of bars off the beat' };
 function showPast(n, way) {
   const p = state.loops.past || {}, s = p[way];
   const coming = [...unsent.values()].some(Boolean);  // an edit on its way is undone too
@@ -622,6 +627,16 @@ const DO = {
   songPrograms: (track, node) => { if (offer) offer.programs = node.checked; },
   songLoad: () => unlessUnsaved(loadSong),
   songCancel: () => { offer = null; showOffer(); },
+  barClose: () => dropBars(),
+  barGrid: (track, node) => { barGrid = Number(node.dataset.grid); remember('loop-bar-grid', barGrid); paintLoops(); },
+  barStrength: (track, node) => { barStrength = Number(node.dataset.strength); remember('loop-bar-strength', barStrength); paintLoops(); },
+  barBy: (track, node) => { barBy = Number(node.dataset.by); remember('loop-bar-by', barBy); paintLoops(); },
+  barCopy: () => { barCopy = !barCopy; remember('loop-bar-copy', barCopy ? '1' : '0'); paintLoops(); },
+  barQuantise: () => { if (bars) barsCommand('quantiseBars', bars, { step: barGrid, strength: barStrength }); },
+  barShorter: () => sizeBars(-1),
+  barLonger: () => sizeBars(1),
+  barEarlier: () => nudgeBars(-1),
+  barLater: () => nudgeBars(1),
   octaveDown: () => { octave = Math.max(0, octave - 1); paintLoops(); },
   octaveUp: () => { octave = Math.min(8, octave + 1); paintLoops(); },
 };
@@ -1017,6 +1032,18 @@ const SHOW = {
   early: (n, track) => fillInput(n, loopAt(track).early),
   octave: (n) => text(n, String(octave)),
   half: (n, track) => { n.disabled = loopAt(track).bars < 2; },
+  barsWhat: (n) => text(n, bars ? barWords(bars) + ' of ' + nameOf(bars.track) : ''),
+  barCount: (n) => text(n, bars ? many(bars.count, 'bar') : ''),
+  barShorter: (n) => { n.disabled = !bars || bars.count < 2; },
+  barLonger: (n) => { n.disabled = !bars || bars.from + bars.count >= MOST_BARS; },
+  barGrid: (n) => press(n, Number(n.dataset.grid) === barGrid),
+  barStrength: (n) => press(n, Number(n.dataset.strength) === barStrength),
+  barBy: (n) => {
+    press(n, Number(n.dataset.by) === barBy);
+    n.title = ((Number(n.dataset.by) / TICKS) * beatMs()).toFixed(1) + ' ms at this tempo';
+  },
+  barMs: (n) => text(n, ((barBy / TICKS) * beatMs()).toFixed(1) + ' ms at ' + Math.round(state.clock.tempo / 100) + ' bpm'),
+  barCopy: (n) => press(n, barCopy),
 };
 
 const looper = () => $('loops-screen');
@@ -1109,10 +1136,12 @@ function drawRoll(node, p) {
   g.fillStyle = colour('--scope');
   g.fillRect(0, 0, w, h);
   if (big) keysShown = null;
+  showBarKeys(node, p);
   if (!p) return;
   const all = ticksOf(p), inBar = state.clock.beats;
   const x = (t) => (t / all) * w;
-  const under = big ? 44 : 0, top = big ? 16 : 2, tall = h - under - top - 2;
+  const strip = big ? node.querySelector('.loop-bars').offsetHeight : 0;
+  const under = big ? 44 : 0, top = big ? strip + 4 : 2, tall = h - under - top - 2;
   for (let b = 0; b < p.bars * inBar; b++) {
     const first = b % inBar === 0;
     if (!first && w / (p.bars * inBar) < 4) continue;
@@ -1121,8 +1150,6 @@ function drawRoll(node, p) {
   }
   if (big) {
     g.font = '12px ' + getComputedStyle(document.body).fontFamily;
-    g.fillStyle = colour('--quiet');
-    for (let b = 0, skip = Math.ceil(48 / (w / p.bars)); b < p.bars; b += skip) g.fillText('Bar ' + (b + 1), x(b * barTicks()) + 5, 12);
     g.fillStyle = colour('--axis');
     g.fillRect(0, h - under, w, 1);
   }
@@ -1162,13 +1189,237 @@ function drawRoll(node, p) {
 
 function clickRoll(node, e) {
   const p = copyNow();
-  if (!p) return;
+  if (!p || e.target.closest('.loop-bars')) return;  // a bar, see below
   const r = node.getBoundingClientRect();
   const at = clamp((e.clientX - r.left) / r.width, 0, 0.9999) * ticksOf(p);
   const key = keysShown ? keysShown.key(e.clientY - r.top) : -9;
   const far = (n) => Math.abs(n.a - key);
   const near = p.events.filter((n) => isNote(n) && at >= n.at - 60 && at <= n.at + n.length + 60 && far(n) < 1.5).sort((a, b) => far(a) - far(b))[0];
   moveTo(near ? { row: placeOf(p, near).row, field: near.column * 2 } : { row: Math.floor(at / step), field: cursor.field });
+}
+
+// Bars: picked on a picture, dragged to any bar of any loop, and edited in a panel beside them ---
+
+const LONG_MS = 500;   // a finger held this long on a bar, and the next tap picks up to there
+const DRAG_PX = 8;     // a press that moves less is a click
+const MOST_BARS = 64;  // as band::kMaxPatternBars
+const GRID_TICKS = [960, 480, 240, 120, 320, 160];
+const BY_TICKS = [1, 10, 30];
+const recalled = (name, all, otherwise) => (all.includes(Number(recall(name))) ? Number(recall(name)) : otherwise);
+let bars = null;     // what is picked: { track, from, count, anchor, period }, period: the bars Longer repeats
+let stretch = null;  // { track, bar } after a long press
+let grab = null;     // a press on a bar, until it lets go
+let panelIn = '';    // the picture the panel was opened from: 'roll' or 'mini'
+let nudged = { what: '', at: 0 };
+let barGrid = recalled('loop-bar-grid', GRID_TICKS, 240);
+let barStrength = recalled('loop-bar-strength', [100, 50], 100);
+let barBy = recalled('loop-bar-by', BY_TICKS, 10);
+let barCopy = recall('loop-bar-copy') === '1';
+
+const barWords = (s) => (s.count > 1 ? 'Bars ' + (s.from + 1) + ' to ' + (s.from + s.count) : 'Bar ' + (s.from + 1));
+const picked = (track, bar) => !!bars && bars.track === track && bar >= bars.from && bar < bars.from + bars.count;
+const barPanel = () => boxOf('barpanel');
+
+// A key for each bar of the loop, over its picture. Made again only when the number of bars
+// changes, so that a key that is being dragged stays
+function showBarKeys(node, p) {
+  const box = node.querySelector('.loop-bars');
+  if (!box) return;
+  const track = trackOf(node), big = node.dataset.draw === 'roll', n = p ? p.bars : 0;
+  if (box.children.length !== n) box.replaceChildren(...Array.from({ length: n }, (_, b) => el('button', { type: 'button', className: 'loop-barkey', data: { bar: b } })));
+  const skip = big ? Math.max(1, Math.ceil(48 / (node.clientWidth / Math.max(n, 1)))) : 0;
+  for (const k of box.children) {
+    const b = Number(k.dataset.bar);
+    if (big) text(k, b % skip === 0 ? 'Bar ' + (b + 1) : '');
+    const words = 'Bar ' + (b + 1) + ' of ' + nameOf(track);
+    if (k.getAttribute('aria-label') !== words) k.setAttribute('aria-label', words);
+    k.setAttribute('aria-pressed', picked(track, b));
+    k.classList.toggle('loop-stretch', !!stretch && stretch.track === track && stretch.bar === b);
+  }
+}
+
+function showAllBarKeys() {
+  for (const r of $$('[data-draw]', looper())) showBarKeys(r, copies.get(trackOf(r)));
+  if (!barPanel().hidden) placePanel();
+}
+
+function pickBars(track, one, other) {
+  const p = copies.get(track);
+  if (!p || !loopAt(track)) return;
+  const a = clamp(one, 0, p.bars - 1), b = clamp(other, 0, p.bars - 1);
+  const count = Math.abs(a - b) + 1;
+  bars = { track, from: Math.min(a, b), count, anchor: a, period: count };
+  showAllBarKeys();
+  paintLoops();
+}
+
+function dropBars() {
+  bars = stretch = null;
+  barPanel().hidden = true;
+  showAllBarKeys();
+}
+
+// Beside the first bar that is picked, inside the window
+function placePanel() {
+  const panel = barPanel();
+  const roll = !bars ? null : panelIn === 'mini' ? looper().querySelector('.loop-list [data-track="' + bars.track + '"] [data-draw="mini"]') : looper().querySelector('[data-draw="roll"]');
+  const k = roll?.querySelector('.loop-barkey[data-bar="' + bars.from + '"]');
+  if (!k || !k.getClientRects().length) {
+    panel.hidden = true;
+    return;
+  }
+  panel.hidden = false;
+  const r = k.getBoundingClientRect(), base = looper().getBoundingClientRect();
+  const w = panel.offsetWidth, h = panel.offsetHeight;
+  const below = r.bottom + 6 + h <= innerHeight || r.top - 6 - h < 0;
+  panel.style.left = clamp(r.left, 8, Math.max(8, innerWidth - w - 8)) - base.left + 'px';
+  panel.style.top = (below ? r.bottom + 6 : r.top - 6 - h) - base.top + 'px';
+}
+
+function openPanel(node) {
+  panelIn = node.closest('[data-draw]')?.dataset.draw || 'roll';
+  barPanel().hidden = false;
+  paintLoops();
+  placePanel();
+}
+
+// The edits of bars go one after the other with the rest, each with the number of the loop it
+// was made on, and of the loop where they go
+function barsCommand(what, s, more = {}) {
+  const l = loopAt(s.track), to = more.toTrack;
+  if (offline() || !l) return Promise.resolve(null);
+  if (!l.ready || (to !== undefined && !loopAt(to)?.ready)) {
+    toast('The loops of this instrument are still being read. Try again in a moment');
+    return Promise.resolve(null);
+  }
+  const body = { do: what, track: s.track, unit: unitOf(s.track), from: s.from, bars: s.count, ...more };
+  if (to !== undefined) body.toUnit = unitOf(to);
+  const asked = inLine.then(async () => {
+    body.changed = numberOf(s.track);
+    if (to !== undefined) body.toChanged = numberOf(to);
+    const reply = await send(s.track, '/api/loops', JSON.stringify(body));
+    if (reply) {
+      stale(s.track);
+      if (to !== undefined && to !== s.track) stale(to);
+    }
+    return reply;
+  });
+  inLine = asked;
+  return asked;
+}
+
+async function moveBars(to, copy) {
+  const s = bars;
+  if (!s || (!copy && to.track === s.track && to.bar === s.from)) return;
+  if (!await barsCommand('moveBars', s, { toTrack: to.track, to: to.bar, copy })) return;
+  bars = { track: to.track, from: to.bar, count: s.count, anchor: to.bar, period: s.period };
+  showAllBarKeys();
+  paintLoops();
+}
+
+async function sizeBars(by) {
+  const s = bars;
+  if (!s) return;
+  const count = s.count + by;
+  if (count < 1 || s.from + count > MOST_BARS) return;
+  const period = Math.min(s.period, s.count);
+  if (!await barsCommand('sizeBars', s, { was: s.count, bars: count, period })) return;
+  if (bars === s) bars = { ...s, count, period: Math.min(period, count) };
+  showAllBarKeys();
+  paintLoops();
+}
+
+// Presses within a second are one step for undo
+function nudgeBars(way) {
+  const s = bars;
+  if (!s) return;
+  const what = [s.track, s.from, s.count].join(), now = performance.now();
+  const more = nudged.what === what && now - nudged.at < 1000;
+  nudged = { what, at: now };
+  barsCommand('nudgeBars', s, { by: way * barBy, more });
+}
+
+const copying = (e) => barCopy || e.altKey || e.ctrlKey || e.metaKey;
+function dropTarget(e) {
+  const k = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('.loop-barkey');
+  return k && looper().contains(k) && loopAt(trackOf(k)) ? { track: trackOf(k), bar: Number(k.dataset.bar) } : null;
+}
+
+// Where they would go: the key under the finger and those after it
+function markDrop(to) {
+  for (const k of $$('.loop-barkey.loop-drop', looper())) k.classList.remove('loop-drop');
+  if (!to || !bars) return;
+  for (const r of $$('[data-draw]', looper())) {
+    if (trackOf(r) !== to.track) continue;
+    for (const k of r.querySelectorAll('.loop-barkey')) if (Number(k.dataset.bar) >= to.bar && Number(k.dataset.bar) < to.bar + bars.count) k.classList.add('loop-drop');
+  }
+}
+
+function barDown(e) {
+  const k = e.target.closest?.('.loop-barkey');
+  if (!k || e.button > 0 || grab) return;
+  const track = trackOf(k), bar = Number(k.dataset.bar);
+  if (!loopAt(track) || !copies.get(track)) return;
+  e.preventDefault();  // no text is selected, and the page does not scroll under the finger
+  try {
+    k.setPointerCapture(e.pointerId);  // the finger may leave the key while it drags
+  } catch (x) { /* a pointer that is not down, as in a test */ }
+  const mine = { track, bar, x: e.clientX, y: e.clientY, id: e.pointerId, key: k, drag: false, long: false, ghost: null };
+  grab = mine;
+  mine.timer = setTimeout(() => {
+    if (grab !== mine || mine.drag) return;
+    mine.long = true;
+    stretch = { track, bar };
+    pickBars(track, bar, bar);
+  }, LONG_MS);
+}
+
+function barMove(e) {
+  const g = grab;
+  if (!g || e.pointerId !== g.id) return;
+  if (!g.drag && Math.hypot(e.clientX - g.x, e.clientY - g.y) < DRAG_PX) return;
+  if (!g.drag) {
+    clearTimeout(g.timer);
+    g.drag = true;
+    stretch = null;
+    if (!picked(g.track, g.bar)) pickBars(g.track, g.bar, g.bar);
+    barPanel().hidden = true;
+    g.ghost = el('div', { className: 'loop-ghost', 'aria-hidden': 'true' });
+    looper().append(g.ghost);
+  }
+  const to = dropTarget(e);
+  text(g.ghost, (copying(e) ? 'Copy ' : 'Move ') + barWords(bars).toLowerCase() + (to ? ' to bar ' + (to.bar + 1) + (to.track !== bars.track ? ' of ' + nameOf(to.track) : '') : ''));
+  g.ghost.style.left = e.clientX + 14 + 'px';
+  g.ghost.style.top = e.clientY + 14 + 'px';
+  markDrop(to);
+}
+
+function barUp(e) {
+  const g = grab;
+  if (!g || e.pointerId !== g.id) return;
+  grab = null;
+  clearTimeout(g.timer);
+  if (g.drag) {
+    g.ghost.remove();
+    markDrop(null);
+    const to = e.type === 'pointerup' ? dropTarget(e) : null;
+    if (to) moveBars(to, copying(e));
+    return;
+  }
+  if (e.type !== 'pointerup' || g.long) return;  // the long press has picked it
+  const from = stretch?.track === g.track ? stretch.bar : e.shiftKey && bars?.track === g.track ? bars.anchor : g.bar;
+  stretch = null;
+  pickBars(g.track, from, g.bar);
+  openPanel(g.key);
+}
+
+// Enter or Space on a bar key, with Shift too. A press of the mouse or a finger is done by then
+function barClick(e) {
+  const k = e.target.closest?.('.loop-barkey');
+  if (!k || e.detail > 0) return;
+  const track = trackOf(k), bar = Number(k.dataset.bar);
+  pickBars(track, e.shiftKey && bars?.track === track ? bars.anchor : bar, bar);
+  openPanel(k);
 }
 
 // The steps ------------------------------------------------------------------------------------
@@ -1379,6 +1630,7 @@ function drawFrame() {
   if (now !== size) {
     size = now;
     showAllLoops();
+    showAllBarKeys();
   }
   const tick = bandTick(), at = Math.max(tick, 0), beat = Math.floor(at / TICKS), { beats } = state.clock;
   for (const n of $$('[data-show="counter"]', looper())) {
@@ -1435,7 +1687,7 @@ const ALONE = {
   PageUp: (e) => moveBy(-perBar(), 0, e.shiftKey), PageDown: (e) => moveBy(perBar(), 0, e.shiftKey),
   Home: (e) => moveTo({ row: 0, field: cursor.field }, e.shiftKey), End: (e) => moveTo({ row: 1e6, field: cursor.field }, e.shiftKey),
   Delete: () => removeNotes(), Backspace: () => removeNotes(), '-': () => DO.octaveDown(), '=': () => DO.octaveUp(),
-  Escape: () => { picking = false; anchor = null; showCursor(); },  // not moveTo(), which may turn Follow off while it plays
+  Escape: () => { picking = false; anchor = null; if (bars) dropBars(); showCursor(); },  // not moveTo(), which may turn Follow off while it plays
   ' ': () => (state.clock.running ? DO.halt() : DO.run()),
   Enter: () => (['stopped', 'empty'].includes(loopAt(trackNow()).state) ? command('play', trackNow()) : DO.stop(trackNow())),
   F9: (e) => (e.shiftKey ? DO.lead : DO.record)(trackNow()),
@@ -1490,7 +1742,7 @@ function buildLoops() {
     if (field !== (e.type === 'change') || node.dataset.do === 'tap') return;
     // So that the keys of the computer work again. With Tab, what was pressed keeps the focus, and
     // in the song, where there are no notes to type, it stays where it is
-    if ((e.detail > 0 || field) && !node.closest('.loop-songbar, .loop-offer, .loop-shelf, .loop-recover, .loop-file')) boxOf('rows').focus({ preventScroll: true });
+    if ((e.detail > 0 || field) && !node.closest('.loop-songbar, .loop-offer, .loop-shelf, .loop-recover, .loop-file, .loop-barpanel')) boxOf('rows').focus({ preventScroll: true });
     DO[node.dataset.do](trackOf(node), node);
   };
   all.addEventListener('click', run);
@@ -1528,6 +1780,11 @@ function buildLoops() {
   });
   addEventListener('pointerup', () => { dragging = false; });
   for (const roll of $$('[data-draw="roll"]', all)) roll.addEventListener('pointerdown', (e) => clickRoll(roll, e));
+  all.addEventListener('pointerdown', barDown);
+  all.addEventListener('pointermove', barMove);
+  all.addEventListener('pointerup', barUp);
+  all.addEventListener('pointercancel', barUp);
+  all.addEventListener('click', barClick);
   addEventListener('keydown', (e) => {
     if (all.hidden || !state?.loops || $('ask').open || !$('mapper').hidden) return;
     if (e.target.closest?.('input, select') && !/^F\d+$/.test(e.key)) return;

@@ -2900,8 +2900,10 @@ TEST(looper_move_bars) {
   CHECK(same_loop(a, a0, 4));
   // To another loop, in place of what is there, which gets longer: one step for both
   const int undos = l.undos();
+  const uint32_t changes = l.past_changes();
   CHECK_EQ(l.move_bars(0, 0, 1, 2, 1, 0, 1, false), 4);
   CHECK_EQ(l.undos(), undos + 1);
+  CHECK_EQ(l.past_changes(), changes + 1);  // one step, so a page counts one
   CHECK_EQ(b.bars(), 3);
   CHECK(keys_of(b) == (std::vector<int>{61, 62, 70}));  // the one of bar 2 of b is gone
   CHECK_EQ(b.at(1).at, 2 * 3840 - 20);

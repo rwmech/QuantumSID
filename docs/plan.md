@@ -26,7 +26,7 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 - Lead-in record of 1 to 4 bars, with the click during the lead-in. Built on lane/looper2, not tried on a board.
 - A metronome that clicks whenever the clock runs, switched on the Looper page. Built on lane/looper2, not tried on a board.
 - Retry: throw the take away and record again at the same bar. Built on lane/looper2, not tried on a board.
-- Drag and drop of recorded bars to any bar on the screen, and a panel on click to quantize, shorten, lengthen and move it off the beat.
+- Drag and drop of recorded bars to any bar on the screen, and a panel on click to quantize, shorten, lengthen and move it off the beat. Built on lane/drag, not tried on a board. Not built: the same for clips of audio, which the recorder needs (docs/recorder.md); the edits are written for spans of time, so that they can take clips.
 - The click and the metronome sound in the browser, as a sound file played in time with the band's clock, not on an instrument (owner 2026-12-21). The looper is used from the page anyway. Built on lane/looper2: the page makes the sound itself, no file. Lead-in and Retry from a pad of a keyboard are not built, Record is.
 - Songs keep the settings and sounds of each instrument and set them again on load and play.
 - File handling for songs: a Song button at the top that drops a sheet with the songs, New, Save, Save as new, Upload, Rename, Duplicate, Download and Delete, ask before unsaved changes are lost, and a recovery copy every 30 s (owner 2026-12-21).

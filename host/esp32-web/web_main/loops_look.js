@@ -8,7 +8,8 @@
  * loops.js stays as it is. It finds its places by these marks, wherever they are and however often:
  *   data-do="record"     a key. What it does is DO.record in loops.js
  *   data-show="name"     its text, or its state, comes from SHOW.name
- *   data-draw="roll"     a canvas with the notes of a loop, and an <i> that runs over it
+ *   data-draw="roll"     a canvas with the notes of a loop, keys for its bars in a .loop-bars,
+ *                        and an <i> that runs over it
  *   data-box="rows"      a place that loops.js fills with the steps, or the line for the cursor,
  *                        or with what is in a MIDI file (data-box="song"), or with the songs on
  *                        the board (data-box="shelf")
@@ -30,8 +31,28 @@ const LOOK = (() => {
   const set = (...parts) => el('div', { className: 'loop-set' }, ...parts);
   const small = (words, help) => el('span', { className: 'loop-label' }, named(words, help || ''));
   const pick = (what, label) => el('select', { 'aria-label': label, data: { do: what, show: what } });
-  // The <b> marks the bars that are shown below it, the <i> runs over it and comes last
-  const roll = (what) => el('div', { className: 'loop-roll', data: { draw: what } }, el('canvas', { 'aria-hidden': 'true' }), el('b', { className: 'loop-window', hidden: true }), el('i'));
+  // loops.js puts a key for each bar into .loop-bars, to pick and drag. The <b> marks the bars
+  // that are shown below it, the <i> runs over it and comes last
+  const roll = (what) => el('div', { className: 'loop-roll', data: { draw: what } }, el('canvas', { 'aria-hidden': 'true' }),
+    el('div', { className: 'loop-bars', role: 'group', 'aria-label': 'Bars' }), el('b', { className: 'loop-window', hidden: true }), el('i'));
+
+  // What can be done with the bars that are picked. It opens beside them
+  const GRIDS = [[960, '1/4', '1/4 notes'], [480, '1/8', '1/8 notes'], [240, '1/16', '1/16 notes'], [120, '1/32', '1/32 notes'], [320, '1/8 T', '1/8 triplets'], [160, '1/16 T', '1/16 triplets']];
+  const BY = [[1, '1 tick'], [10, '10 ticks'], [30, '1/32 beat']];
+  const barPanel = () => el('div', { className: 'loop-barpanel', hidden: true, role: 'dialog', 'aria-label': 'Bars that are picked', data: { box: 'barpanel' } },
+    el('div', { className: 'loop-barhead' }, show('barsWhat', 'h2'), small('', 'loop_bars'), key('barClose', 'Close')),
+    set(small('Quantise', 'loop_barquantise'), ...GRIDS.map(([grid, words, long]) => {
+      const k = key('barGrid', words, { show: 'barGrid', grid });
+      k.setAttribute('aria-label', long);
+      return k;
+    }), ...[100, 50].map((strength) => {
+      const k = key('barStrength', strength + '%', { show: 'barStrength', strength });
+      k.setAttribute('aria-label', strength === 100 ? 'All the way' : 'Half the way');
+      return k;
+    }), key('barQuantise', 'Quantise', {}, 'lit')),
+    set(small('Length', 'loop_barlength'), key('barShorter', 'Shorter', { show: 'barShorter' }), show('barCount', 'output', 'loop-value'), key('barLonger', 'Longer', { show: 'barLonger' })),
+    set(small('Move', 'loop_barnudge'), key('barEarlier', 'Earlier'), ...BY.map(([by, words]) => key('barBy', words, { show: 'barBy', by })), key('barLater', 'Later'), show('barMs', 'span', 'loop-label')),
+    set(key('barCopy', 'Copy when dragged', { show: 'barCopy' }), small('Alt or Ctrl copies too')));
 
   // The clock of the band, and how loops are recorded
   const transport = () => el('div', { className: 'loop-transport', role: 'group', 'aria-label': 'Clock and recording' },
@@ -61,7 +82,7 @@ const LOOK = (() => {
   ];
 
   const KEYS = [['Space', 'run, stop'], ['Enter', 'play, stop the loop'], ['F1 to F8', 'instrument'], ['F9', 'record'], ['Shift F9', 'record after the lead-in'], ['Ctrl F9', 'retry'], ['F10', 'take over'], ['F11', 'mute'],
-    ['Arrows', 'move'], ['Shift arrows, drag', 'select'], ['Z to M, Q to P', 'type notes'], ['Shift Z', 'one more note here'], ['- and =', 'octave'], ['Del', 'delete'],
+    ['Arrows', 'move'], ['Shift arrows, drag', 'select'], ['Click a bar', 'pick it'], ['Drag a bar', 'move, with Alt copy'], ['Z to M, Q to P', 'type notes'], ['Shift Z', 'one more note here'], ['- and =', 'octave'], ['Del', 'delete'],
     ['Alt arrows', 'move a note'], ['Ctrl arrows', 'pitch, length'], ['Ctrl Z, Y', 'undo, redo'], ['Ctrl C, X, V', 'copy, cut, paste'], ['Ctrl K', 'quantise'], ['Ctrl A', 'select all']];
 
   return {
@@ -72,6 +93,7 @@ const LOOK = (() => {
       song(),
       el('div', { className: 'loop-offer', hidden: true, role: 'region', 'aria-label': 'What is in the MIDI file', data: { box: 'song' } }),
       show('kept', 'p', 'notice loop-notice'),
+      barPanel(),
       el('div', { className: 'loop-lay' },
         el('div', {},
           el('ol', { className: 'loop-list', 'aria-label': 'Loops', data: { box: 'list' } }),

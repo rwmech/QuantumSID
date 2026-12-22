@@ -941,6 +941,8 @@ BUGS += [
 
 # Bars, as the page drags and edits them.
 BUGS += [
+    ("looper_move_bars", "common/band_looper.cpp", "      past_[place].order = order_;  // the same step, so past_changes() stays\n",
+     "      past_[place].order = order_;\n      past_changes_++;\n"),
     ("pattern_spans", "common/band_pattern.cpp", "  if (pos >= ticks) pos -= ticks;\n", ""),
     ("pattern_spans", "common/band_pattern.cpp", "return pos >= s.from && pos - s.from < s.length;", "return pos >= s.from && pos - s.from <= s.length;"),
     ("pattern_spans", "common/band_pattern.cpp", "      shift_ = base - T;", "      shift_ = base;"),

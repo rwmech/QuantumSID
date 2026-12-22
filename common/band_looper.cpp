@@ -1294,8 +1294,7 @@ int Looper::keep_copy(int track, int slot, What what, bool same_step) {
       past_[place].used = true;
       past_[place].what = what;
       past_[place].track = static_cast<int8_t>(track);
-      past_[place].order = order_;
-      past_changes_++;
+      past_[place].order = order_;  // the same step, so past_changes() stays
     }
   }
   if (place < 0) return -1;

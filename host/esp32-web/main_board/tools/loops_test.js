@@ -876,6 +876,200 @@
     await test('still no errors, after the window' + of, null, () => !problems.length);
   }
 
+  // Bars picked on the pictures, dragged and edited in their panel
+  async function barsDragged() {
+    const B = barTicks();
+    const note = (at, a) => [at, 240, 0, 0, a, 100].join(' ');
+    // The loop of a track as given, straight to the board, and then on the page too
+    async function loopIs(track, bars, events) {
+      await cmd({ do: 'clear', track });
+      await until(() => !loopAt(track).events);
+      if (loopAt(track).bars !== bars) await cmd({ do: 'length', track, bars });
+      await until(() => loopAt(track).bars === bars);
+      if (events.length) {
+        const data = new DataView(new ArrayBuffer(16 + events.length * 17));
+        data.setUint8(0, track);
+        data.setUint16(2, events.length, true);
+        data.setUint32(4, loopAt(track).changed, true);
+        for (let i = 0; i < 6; i++) data.setUint8(8 + i, parseInt(unitOf(track).slice(2 * i, 2 * i + 2), 16) || 0);
+        events.forEach((e, i) => {
+          const [at_, length, kind, column, a, b] = e.split(' ').map(Number);
+          data.setUint8(16 + i * 17, 2);
+          writeEvent(data, 16 + i * 17 + 9, { at: at_, length, kind, column, a, b });
+        });
+        const reply = await request('/api/loop', { method: 'POST', headers: { 'X-QuantumSID': '1' }, body: data.buffer });
+        await until(() => loopAt(track).changed >= reply.changed);
+      }
+      await until(() => copies.get(track)?.changed === loopAt(track).changed && copies.get(track).bars === bars && keyOf(track, bars - 1, track !== trackNow()));
+    }
+    const hasOn = async (track, wanted) => {
+      const there = (await board(track)).map((e) => [e.at, e.length, e.kind, e.column, e.a, e.b].join(' '));
+      return there.sort().join(', ') === [...wanted].sort().join(', ');
+    };
+    const keyOf = (track, bar, mini = false) => all.querySelector((mini ? '.loop-list [data-track="' + track + '"] [data-draw="mini"]' : '.loop-one [data-draw="roll"]') + ' .loop-barkey[data-bar="' + bar + '"]');
+    const centre = (k) => {
+      const r = k.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) throw new Error('a bar is out of sight');
+      return { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+    };
+    const pointer = (type, k, more = {}) => k.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'mouse', button: 0,
+      buttons: type === 'pointerup' ? 0 : 1, isPrimary: true, ...centre(k), ...more }));
+    const clickBar = (k, more = {}) => { pointer('pointerdown', k, more); pointer('pointerup', k, more); };
+    async function drag(from, to, more = {}) {
+      pointer('pointerdown', from, more);
+      pointer('pointermove', from, { ...more, clientX: centre(from).clientX + DRAG_PX + 4 });
+      pointer('pointermove', to, more);
+      pointer('pointerup', to, more);
+      await inLine;
+    }
+    const panel = () => all.querySelector('.loop-barpanel');
+    const inPanel = (what, data = '') => panel().querySelector('[data-do="' + what + '"]' + data);
+    const steps = () => state.loops.past.changes;
+    const seen = (track) => () => JSON.stringify({ picked: bars, events: copies.get(track)?.events.map((e) => e.at + ' ' + e.a), said: $('toast').textContent,
+      under: (() => { const k = keyOf(track, 3), c = centre(k), n = document.elementFromPoint(c.clientX, c.clientY); return n === k ? 'the key' : n && [n.tagName, n.id, n.className].join(' '); })() });
+    const said = (what) => panel().querySelector('[data-show="' + what + '"]').textContent;
+    scrollTo(0, 0);
+    const offer = $('guide-offer');  // the offer of the guide on a first visit sits over the corner at 1024
+    if (offer) offer.style.visibility = 'hidden';
+    if (state.clock.running) DO.halt();
+    await until(() => !state.clock.running);
+    const A = note(0, 60), N2 = note(B, 62), N3 = note(2 * B, 64);
+    await loopIs(0, 4, [A, N2, N3]);
+    await loopIs(1, 2, []);
+    await test('a key for each bar over the pictures, the big one and the small ones', null, () => all.querySelectorAll('.loop-one .loop-barkey').length === 4
+      && all.querySelectorAll('.loop-list [data-track="1"] .loop-barkey').length === 2 && keyOf(0, 0).getAttribute('aria-label') === 'Bar 1 of ' + nameOf(0));
+    const cursorWas = JSON.stringify(cursor);
+    await test('a click on a bar picks it and opens its panel beside it', () => clickBar(keyOf(0, 1)), () => !panel().hidden && bars?.from === 1 && bars.count === 1
+      && JSON.stringify(cursor) === cursorWas
+      && keyOf(0, 1).getAttribute('aria-pressed') === 'true' && keyOf(0, 0).getAttribute('aria-pressed') === 'false' && said('barsWhat') === 'Bar 2 of ' + nameOf(0));
+    await test('the panel is in the window', null, () => {
+      const r = panel().getBoundingClientRect();
+      return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.width > 100;
+    });
+    const inWindow_ = () => {
+      const r = panel().getBoundingClientRect();
+      return !panel().hidden && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight;
+    };
+    await test('beside the last bar too, and still in the window', async () => { clickBar(keyOf(0, 3)); await wait(50); }, () => bars?.from === 3 && inWindow_());
+    clickBar(keyOf(0, 1));
+    await test('Shift and a click picks the bars between', () => clickBar(keyOf(0, 3), { shiftKey: true }), () => bars?.from === 1 && bars.count === 3 && said('barsWhat') === 'Bars 2 to 4 of ' + nameOf(0));
+    await test('a finger held on a bar and a tap on another pick the bars between', async () => {
+      pointer('pointerdown', keyOf(0, 2), { pointerType: 'touch' });
+      await wait(LONG_MS + 150);
+      pointer('pointerup', keyOf(0, 2), { pointerType: 'touch' });
+      await wait(50);
+      clickBar(keyOf(0, 0), { pointerType: 'touch' });
+    }, () => bars?.from === 0 && bars.count === 3 && !panel().hidden);
+    await test('Escape puts the panel away', () => type('Escape'), () => panel().hidden && !bars && keyOf(0, 0).getAttribute('aria-pressed') === 'false');
+    await test('Enter on a bar key picks it too, as the keys of the computer click it', () => keyOf(0, 2).click(), () => !panel().hidden && bars?.from === 2 && bars.count === 1);
+    type('Escape');
+    await test('while it is dragged, it shows where it goes, and a drag that is broken off moves nothing', async () => {
+      pointer('pointerdown', keyOf(0, 0));
+      pointer('pointermove', keyOf(0, 2));
+      await until(() => keyOf(0, 2).classList.contains('loop-drop') && /Move bar 1 to bar 3/.test(all.querySelector('.loop-ghost')?.textContent));
+      pointer('pointercancel', keyOf(0, 2));
+      await inLine;
+    }, async () => !all.querySelector('.loop-ghost') && !all.querySelector('.loop-drop') && await hasOn(0, [A, N2, N3]));
+    let before = steps();
+    await test('dragged, a bar moves and takes the place of what was there', () => drag(keyOf(0, 0), keyOf(0, 2)), () => hasOn(0, [N2, note(2 * B, 60)])
+      && bars?.from === 2 && keyOf(0, 2).getAttribute('aria-pressed') === 'true');
+    await test('in one step for undo, which takes it all back', async () => { await until(() => steps() === before + 1); inOne('undo').click(); }, () => hasOn(0, [A, N2, N3]));
+    before = steps();
+    let asked = 0;
+    await test('dropped where it is, nothing happens and nothing is sent', async () => {
+      const real = window.fetch;
+      window.fetch = (url, more) => { asked += String(url).startsWith('/api/loops'); return real(url, more); };
+      try { await drag(keyOf(0, 1), keyOf(0, 1)); } finally { window.fetch = real; }
+    }, async () => { await wait(300); return !asked && steps() === before && await hasOn(0, [A, N2, N3]); });
+    await test('with Alt it is copied', () => drag(keyOf(0, 1), keyOf(0, 3), { altKey: true }), () => hasOn(0, [A, N2, N3, note(3 * B, 62)]), 5000, seen(0));
+    await test('and with Ctrl', () => drag(keyOf(0, 0), keyOf(0, 3), { ctrlKey: true }), () => hasOn(0, [A, N2, N3, note(3 * B, 60)]));
+    await test('or with Copy in the panel, which the browser keeps', async () => {
+      clickBar(keyOf(0, 2));
+      inPanel('barCopy').click();
+      await until(() => inPanel('barCopy').getAttribute('aria-pressed') === 'true');
+      await drag(keyOf(0, 2), keyOf(0, 0));
+    }, async () => await hasOn(0, [note(0, 64), N2, N3, note(3 * B, 60)]) && String(recall('loop-bar-copy')) === '1');
+    await test('Copy off moves again', async () => {
+      clickBar(keyOf(0, 0));
+      inPanel('barCopy').click();
+      await until(() => inPanel('barCopy').getAttribute('aria-pressed') === 'false');
+      await drag(keyOf(0, 3), keyOf(0, 1));
+    }, () => hasOn(0, [note(0, 64), note(B, 60), N3]));
+    await loopIs(0, 4, [A, N2, N3]);
+    before = steps();
+    await test('onto the loop of another instrument the notes go there as they are', () => drag(keyOf(0, 1), keyOf(1, 0, true)),
+      async () => await hasOn(0, [A, N3]) && await hasOn(1, [note(0, 62)]) && bars?.track === 1 && bars.from === 0);
+    await test('a loop too short for them gets longer', async () => { clickBar(keyOf(0, 0)); clickBar(keyOf(0, 2), { shiftKey: true }); await drag(keyOf(0, 0), keyOf(1, 1, true)); },
+      async () => loopAt(1).bars === 4 && await hasOn(1, [note(0, 62), note(B, 60), note(3 * B, 64)]) && await hasOn(0, []));
+    await test('and one undo takes back the move in both loops', async () => { await until(() => steps() === before + 2); inOne('undo').click(); },
+      async () => await hasOn(0, [A, N3]) && await hasOn(1, [note(0, 62)]) && loopAt(1).bars === 2);
+    await test('Undo says what it takes back', null, () => state.loops.past.undo?.what === 'move' && /move of bars/.test(inOne('undo').title));
+    await test('while an instrument records, its bars stay where they are', async () => {
+      await cmd({ do: 'record', track: 1, on: true });
+      await until(() => ['armed', 'recording'].includes(loopAt(1).state));
+      before = steps();
+      await drag(keyOf(0, 0), keyOf(1, 1, true));
+    }, async () => toastIs(/Stop recording first/) && await hasOn(0, [A, N3]) && await hasOn(1, [note(0, 62)]) && steps() === before, 5000,
+    () => JSON.stringify({ said: $('toast').textContent, state: loopAt(1).state, steps: steps(), before, picked: bars }));
+    await cmd({ do: 'record', track: 1, on: false });
+    await until(() => !['armed', 'recording', 'over'].includes(loopAt(1).state));
+    if (state.clock.running) DO.halt();
+    await until(() => !state.clock.running);
+    await loopIs(0, 2, [note(50, 60), note(B + 100, 62), note(B + 700, 64)]);
+    await test('Quantise in the panel moves the starts of the bars picked to the grid', async () => {
+      clickBar(keyOf(0, 1));
+      inPanel('barGrid', '[data-grid="480"]').click();
+      inPanel('barStrength', '[data-strength="100"]').click();
+      await until(() => inPanel('barGrid', '[data-grid="480"]').getAttribute('aria-pressed') === 'true');
+      inPanel('barQuantise').click();
+    }, () => hasOn(0, [note(50, 60), note(B, 62), note(B + 480, 64)]));
+    await test('half way with 50%', async () => {
+      clickBar(keyOf(0, 0));
+      inPanel('barGrid', '[data-grid="240"]').click();
+      inPanel('barStrength', '[data-strength="50"]').click();
+      await until(() => inPanel('barStrength', '[data-strength="50"]').getAttribute('aria-pressed') === 'true');
+      inPanel('barQuantise').click();
+    }, () => hasOn(0, [note(25, 60), note(B, 62), note(B + 480, 64)]));
+    await test('the grid is kept', null, () => String(recall('loop-bar-grid')) === '240' && String(recall('loop-bar-strength')) === '50');
+    await test('triplets have their names', null, () => inPanel('barGrid', '[data-grid="320"]').getAttribute('aria-label') === '1/8 triplets' && inPanel('barGrid', '[data-grid="160"]'));
+    await loopIs(0, 2, [A, N2]);
+    await test('Longer repeats the bars picked into the bars after them', async () => {
+      clickBar(keyOf(0, 0));
+      clickBar(keyOf(0, 1), { shiftKey: true });
+      inPanel('barLonger').click();
+      await inLine;
+    }, async () => loopAt(0).bars === 3 && await hasOn(0, [A, N2, note(2 * B, 60)]) && said('barCount') === '3 bars');
+    await test('and goes on with them', async () => { await until(() => keyOf(0, 2)); inPanel('barLonger').click(); await inLine; },
+      async () => loopAt(0).bars === 4 && await hasOn(0, [A, N2, note(2 * B, 60), note(3 * B, 62)]));
+    await test('Shorter takes the last bar off', async () => { await until(() => keyOf(0, 3)); inPanel('barShorter').click(); await inLine; },
+      async () => loopAt(0).bars === 3 && await hasOn(0, [A, N2, note(2 * B, 60)]) && said('barCount') === '3 bars');
+    await test('down to one bar, no less', async () => { inPanel('barShorter').click(); await inLine; inPanel('barShorter').click(); await inLine; },
+      async () => loopAt(0).bars === 1 && await hasOn(0, [A]) && inPanel('barShorter').disabled && said('barCount') === '1 bar');
+    pick(up('tempo'), '120');
+    await until(() => state.clock.tempo === 12000);
+    await loopIs(0, 2, [note(100, 60), N2]);
+    before = steps();
+    await test('Later moves what starts in the bars picked, and says how much that is', async () => {
+      clickBar(keyOf(0, 0));
+      inPanel('barBy', '[data-by="10"]').click();
+      inPanel('barLater').click();
+      inPanel('barLater').click();
+      await inLine;
+    }, async () => await hasOn(0, [note(120, 60), N2]) && said('barMs') === '5.2 ms at 120 bpm');
+    await test('presses within a second are one step for undo', async () => { await until(() => steps() === before + 1); await wait(200); inOne('undo').click(); },
+      () => hasOn(0, [note(100, 60), N2]));
+    await test('Earlier by a tick, round the start of the loop', async () => {
+      clickBar(keyOf(0, 0));
+      inPanel('barBy', '[data-by="30"]').click();
+      for (let i = 0; i < 4; i++) inPanel('barEarlier').click();
+      await inLine;
+    }, () => hasOn(0, [note(2 * B - 20, 60), N2]));
+    await test('the panel closes with its key', () => inPanel('barClose').click(), () => panel().hidden && !bars);
+    await test('a finger finds the bars of the big picture', null, () => !matchMedia('(pointer: coarse)').matches || keyOf(0, 0).offsetHeight >= 34);
+    await test('still no errors, after the bars', null, () => !problems.length);
+    if (offer) offer.style.visibility = '';
+  }
+
   async function run() {
     await until(() => state?.loops && copyNow() && units().length > 1 && all.querySelector('.loop-row'));
     if (trackNow()) {
@@ -889,6 +1083,7 @@
     });
     await test('a line for each instrument, and the free places', null, () => $$('.loop-list [data-track]', all).length === units().length && $$('.loop-list li', all).length === 8);
     await test('the loops of all of them are there', null, () => units().every((u) => copies.has(u.place - 1)));
+    if (new URLSearchParams(location.search).get('only') === 'bars') return barsDragged();  // for a planted bug, quicker
     await writing();
     await values();
     await blocks();
@@ -897,6 +1092,7 @@
     await recording();
     await metronome();
     await rest();
+    await barsDragged();
     await songs();
     await skins();
     await following(8, true);
