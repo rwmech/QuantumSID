@@ -42,7 +42,7 @@ TEST(the_whole_keyboard_goes_through_to_a_real_unit)
 {
     Both b(true);
     band::Keyboard k = {true, 0x1234, 0x5678, {}};
-    strcpy(k.name, "Example MPK 49");
+    strcpy(k.name, "Example Keys 49");
     b.main->keyboard(k, b.now);
     if (!b.join()) {
         return;
@@ -59,11 +59,11 @@ TEST(the_whole_keyboard_goes_through_to_a_real_unit)
     }
     CHECK(b.unit.all == want);
     CHECK(b.unit.keyboard_is.plugged && b.unit.keyboard_is.vendor == 0x1234 && b.unit.keyboard_is.product == 0x5678);
-    CHECK(strcmp(b.unit.keyboard_is.name, "Example MPK 49") == 0);
+    CHECK(strcmp(b.unit.keyboard_is.name, "Example Keys 49") == 0);
     CHECK(!b.other.keyboard_is.plugged);  // it has nothing to look up before it is chosen
     b.main->choose(2, b.now);
     b.pass(20);
-    CHECK(strcmp(b.other.keyboard_is.name, "Example MPK 49") == 0);
+    CHECK(strcmp(b.other.keyboard_is.name, "Example Keys 49") == 0);
 }
 
 // One that says so in its HELLO, and one that answers with an empty list
@@ -391,6 +391,148 @@ TEST(what_a_copy_costs_the_radio)
     CHECK_EQ(keyboard[0], 0);
     CHECK(port[1] >= 1 && port[1] <= welcome[1]);
     CHECK(keyboard[1] >= 1 && keyboard[1] <= port[1] + 1);
+}
+
+// The switch of the instrument -----------------------------------------------------------------
+
+namespace {
+
+// Pads on its port that play the other unit, one of them held with the pedal down
+void pads_play_the_other(Both &b)
+{
+    pads_on(b.unit);
+    b.unit.settings = b.unit.has_switch = true;
+    b.unit.abilities |= band::CAN_SETTINGS;
+    if (!b.join()) {
+        return;
+    }
+    b.pass(1000);
+    CHECK(pads_are_in(b));
+    CHECK(b.main->plays(1, all_to(b.other.id), b.now) == Result::Ok);
+    b.pass(200);
+    CHECK_EQ(b.unit.port_use, band::PORT_SEND);
+    b.unit.press(b.now, 0xb9, 64, 127);
+    b.unit.press(b.now, 0x99, 36, 100);
+    b.pass(50);
+    CHECK(b.other.down[9][36]);
+    CHECK_EQ(b.other.controller[9][64], 127);
+}
+
+int switch_of(Both &b)  // as the page has it, -1 for none
+{
+    b.main->view(b.view, b.now);
+    const auto &s = b.view.unit[0].fixed[band::SET_SHARES_PORT];
+    return s.known ? s.value : -1;
+}
+
+}  // namespace
+
+// Off on the card: the instrument keeps its keyboard, and what it held elsewhere ends at once
+TEST(the_switch_on_the_card_keeps_the_keyboard_on_its_instrument)
+{
+    Both b(true);
+    pads_play_the_other(b);
+    CHECK_EQ(switch_of(b), 1);
+    const int sent = b.unit.to_type[band::MSG_SETTING], ports = b.unit.to_type[band::MSG_PORT];
+    CHECK(b.main->change(1, band::SET_SHARES_PORT, 0, b.now) == Result::Ok);
+    CHECK(!pads_are_in(b));  // at once, before the instrument has even heard of it
+    b.pass(30);  // and not after 300 ms without MIDI
+    CHECK_EQ(b.other.sounds(), 0);
+    CHECK_EQ(b.other.controller[9][64], 0);  // the pedal is up again
+    b.main->view(b.view, b.now);
+    CHECK(!b.view.device[1].plugged);
+    CHECK_EQ(b.unit.port_use, band::PORT_KEEP);
+    CHECK_EQ(b.unit.value[3], 0);
+    CHECK_EQ(switch_of(b), 0);
+    CHECK_EQ(b.unit.to_type[band::MSG_SETTING], sent + 1);
+    b.unit.press(b.now, 0x89, 36, 0);
+    b.unit.press(b.now, 0x99, 38, 90);
+    b.pass(100);
+    CHECK(b.unit.own[9][38]);  // it plays them itself, as without a band
+    CHECK(!b.other.down[9][38]);
+    CHECK(!pads_are_in(b));
+    CHECK_EQ(b.unit.to_type[band::MSG_PORT], ports + 2);  // 0, and again after the CHANGED
+    b.unit.press(b.now, 0x89, 38, 0);
+
+    // A restart of either side does not send it: the instrument keeps it
+    b.unit_starts(b.unit);
+    b.pass(3000);
+    b.main_restarts(78);
+    b.pass(3000);
+    CHECK(b.unit.in(b.now));
+    CHECK_EQ(b.unit.to_type[band::MSG_SETTING], sent + 1);
+    CHECK_EQ(b.unit.value[3], 0);
+    CHECK_EQ(switch_of(b), 0);
+    CHECK_EQ(b.unit.port_use, band::PORT_KEEP);
+    CHECK(!pads_are_in(b));
+
+    // On again: the band has it, and what it plays is as it was set up
+    CHECK(b.main->change(1, band::SET_SHARES_PORT, 1, b.now) == Result::Ok);
+    b.pass(500);
+    CHECK_EQ(b.unit.value[3], 1);
+    CHECK(pads_are_in(b));
+    CHECK(b.unit.port_use != band::PORT_KEEP);
+}
+
+// Off on the instrument's own page: the main board lets go as soon as the CHANGED comes
+TEST(the_switch_on_the_instrument_lets_go_at_once)
+{
+    Both b(true);
+    pads_play_the_other(b);
+    const int ports = b.unit.to_type[band::MSG_PORT];
+    b.unit.value[3] = 0;  // somebody switches it off on its page
+    const int ms = b.until(250, [&] { return b.other.sounds() == 0; });
+    CHECK(ms >= 0 && ms < 100);
+    CHECK_EQ(b.other.controller[9][64], 0);
+    b.pass(100);
+    CHECK_EQ(switch_of(b), 0);
+    CHECK(!pads_are_in(b));
+    CHECK(b.unit.to_type[band::MSG_PORT] > ports);  // PORT 0 again after the CHANGED
+    b.unit.press(b.now, 0x89, 36, 0);
+    b.unit.press(b.now, 0x99, 40, 90);
+    b.pass(100);
+    CHECK(b.unit.own[9][40]);
+    CHECK(!b.other.down[9][40]);
+    b.unit.press(b.now, 0x89, 40, 0);
+    b.unit.value[3] = 1;  // and on again there
+    b.pass(500);
+    CHECK_EQ(switch_of(b), 1);
+    CHECK(pads_are_in(b));
+    CHECK(b.unit.port_use != band::PORT_KEEP);
+}
+
+// Switched off on the card and on again on the instrument while the first is still on its way:
+// the last one counts, also on the main board
+TEST(the_last_move_of_the_switch_counts)
+{
+    Both b(true);
+    pads_play_the_other(b);
+    CHECK(b.main->change(1, band::SET_SHARES_PORT, 0, b.now) == Result::Ok);
+    b.pass(30);
+    CHECK_EQ(b.other.sounds(), 0);
+    b.unit.press(b.now, 0x89, 36, 0);
+    b.pass(70);           // the instrument has told it is off
+    b.unit.value[3] = 1;  // within the 300 ms in which the main board holds its own
+    b.pass(1000);
+    CHECK_EQ(switch_of(b), 1);
+    CHECK(pads_are_in(b));
+    CHECK(b.unit.port_use != band::PORT_KEEP);
+}
+
+// A unit with a port that does not list the switch counts as on, and its card shows none
+TEST(a_port_without_a_switch_counts_as_on)
+{
+    Both b(true);
+    pads_on(b.unit);
+    b.unit.settings = true;
+    b.unit.abilities |= band::CAN_SETTINGS;
+    if (!b.join()) {
+        return;
+    }
+    b.pass(1000);
+    CHECK_EQ(switch_of(b), -1);
+    CHECK(pads_are_in(b));
+    CHECK_EQ(b.unit.port_use, band::PORT_COPY);
 }
 
 // It starts again by itself and keeps its port to itself, until the main board tells it again

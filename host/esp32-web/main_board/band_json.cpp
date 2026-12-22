@@ -120,6 +120,13 @@ void unit(Json &j, const Conductor::View::Unit &u, uint32_t hotspot, uint32_t ma
     } else {
         j.null("voices");
     }
+    // The switch of its port, only from one that offers it, see "The switch of the instrument"
+    const auto &shares = u.fixed[band::SET_SHARES_PORT];
+    if (shares.known) {
+        j.num("shares", shares.value ? 1 : 0);
+    } else {
+        j.null("shares");
+    }
     if (u.knows_tune) {
         tune(j, u.tune);
     } else {

@@ -34,24 +34,22 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 - Later: "Record the band", a key that writes every note, setting change and tune start into the song while it is on (owner 2026-12-21: yes, later).
 - Later, not designed: controls for the looper without a page, such as keys and lights on the main board.
 
-## Bench tool, small fixes left from its review (2026-12-21)
-
-- collector.py:98: a "do" that is a list or object raises TypeError and drops the connection. Check that it is a string first.
-- collector.py:52, 55, 213-216: `$` in HOTSPOT and API_PATH also matches before a trailing newline. Use re.fullmatch.
-- runner.js:83 and :85: the MAC and suffix patterns miss forms next to `_`, letters or digits. The firmware sends none of those today.
-
 ## Answers at a pace, left from the review of 46a7688 (2026-12-21)
 
 - Each request on a kept-alive socket starts a fresh pace, so one client that keeps asking for the tune list at exactly 4 KB/s holds the only server task about 121 s each time. With 14 sockets a real page can wait about 26 minutes per turn (4.5 with the old 20 s cap). On the main board an errand can be held about 283 s. A limit per client, not per request, would close it. The 4 KB/s floor is an open question for the owner anyway.
-- web.cpp:147: a fifth task that sends gets no clock and falls back to the old wait without a pace. None exists today. Log it once so a new task does not lose the limit unseen.
-- midi_test.cpp:1045: the comment names Transpose, but the hook fires on MidiChannel, the first settings::get. The page path of the panic fix has no test.
+- The page path of the panic fix (from_page using what pages_round() returns) has no test, and gets none without a hook inside pages_round(): the old code read g_panics on the line after that call, with nothing of ours in between. Noted in tests/midi_test.cpp. Take it up only if the firmware is to carry test hooks.
 
-## Manual stamps, left from the review of d688e3a (2026-12-21)
+## Manual stamps (2026-12-21)
 
-- docs/manuals/tools/manual.py:450-457 hashes every .py in host/esp32-web/tools, so a change to check_skins.py or build_id.py makes sid.pdf stale and costs a 6.5 MB rebuild. Hash only what the mocks run.
-- The same hash misses what the mocks do run: for the band main_board/loops/run.py, the looper code it compiles and web_parts.py; for the SID the tables in common/ and main/portal.cpp. A stale PDF can pass `check`. docs/manuals/README.md:68 claims more than the code does.
-- os.listdir also takes untracked .py files, so `check` fails only on a machine that has one lying there. Use the files git tracks.
-- tests/test_band.cpp:391 holds SET_SKIN at 7, nothing holds SET_SHARES_PORT at 6.
+- The SID, bridge and synth manuals borrow the band's logo (`logo-of=band`), and inputs_hash then takes in all of the band's inputs. So a change to the looper code or main_board/loops/run.py makes all four PDFs stale, though only the band's pictures show it. Hashing only the band's page files for a borrowed logo would be exact. It changes manual.py, and with it every stamp, so do it together with the next change that rebuilds the manuals anyway. Rebuilds of band.pdf and sid.pdf are new bytes each time, since their mocks follow the clock.
+- Make the screenshots the same on every rebuild: the mocks use the wall clock (mock_server.py:313-439 play time, mock_main.py:160-230 beats) and unseeded random values (mock_main.py:627 load and temperature, mock_server.py:702 velocity). A fixed clock and seed while manual.py shoots would make a rebuild without a change of content the same bytes, and save about 6.5 MB of history each time.
+- manual.py:113: a syntax error in loops/run.py makes `check` crash with a traceback. Without git, tracked() falls back to isfile, so an include could be read from outside the repo.
+
+## Bench tool, left from the review of lane/tidy (2026-12-21)
+
+- runner.js:86: a bare 12-hex MAC right next to another hex character (0-9, a-f) is not redacted, for example "dev1AABBCCDDEEFF". The firmware sends none of those. README:58 says "next to _ or letters", which holds only for g-z.
+- runner.js:110: redact() keeps object keys as they are, so a MAC used as a key would pass. No API keys by MAC today.
+- collector.py: a POST body of about 990 "[" raises RecursionError, and a raw \x01 in the query raises InvalidURL. Both drop the connection. Only a local client can send them.
 
 ## Songs and undo, left from the reviews of lane/mb-fix (2026-12-21)
 
@@ -74,7 +72,6 @@ Asked for by the owner 2026-12-20. Adding instruments with one key press came fi
 
 - A list of the tunes on a SID, to pick one from the page of the main board.
 - Several MIDI devices through a USB hub, and a mapper for all that is not a key. Designed, see [mapper.md](mapper.md). The owner has pads to try it with. The notation and named setups on the board are built (lane/mapper-link, 2026-12-21).
-- The main board's side of the switch "The band uses the keyboard plugged in here" (owner 2026-12-21): show setting 6 on the card of an instrument, send PORT 1, 2 or 0 by it, and let go at once when it goes off. The instrument's side is done, what the main board has to do is in [band-protocol.md](band-protocol.md), "The switch of the instrument". The `fixed[6]` list of the conductor would need a 7th place to show it among the fixed settings.
 - To find out for it: whether two devices on a hub work with the stock USB driver, as reading ESP-IDF 5.4.0 says, and whether the instruments should pass on what is plugged into them.
 
 ## On the board since 2026-12-20, to be tried out

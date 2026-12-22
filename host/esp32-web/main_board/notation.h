@@ -121,8 +121,8 @@ struct Line {
 
 // Why a line of the file is kept but does not run
 enum class Later : uint8_t {
-    Declaration,  // `group live = akai`: a word, a short name and =, but not a device or an instrument
-    Source,       // a control of a device that is not built yet, as akai:*:program, or one of such a declaration
+    Declaration,  // `group live = kb49`: a word, a short name and =, but not a device or an instrument
+    Source,       // a control of a device that is not built yet, as kb49:*:program, or one of such a declaration
     Target,       // band:loop1, sid:pan: on the band or a declared instrument, but not known yet
 };
 

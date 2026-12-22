@@ -49,8 +49,9 @@ struct Unit : BandUnit::Host {
     int from_type[256] = {}, to_type[256] = {};  // frames it has sent and that were sent to it, by type
     bool fresh = false;  // nobody has chosen anything on its page
     bool settings = false;
+    bool has_switch = false;  // and setting 6 among them, the switch of its port as on the SID
     uint16_t abilities = band::CAN_TUNES;
-    int value[3] = {180, 0, 900};
+    int value[4] = {180, 0, 900, 1};
     bool down[16][128] = {};
     uint8_t controller[16][128] = {};
     int rests = 0, gones = 0;
@@ -94,20 +95,25 @@ struct Unit : BandUnit::Host {
     }
     void keyboard(const band::Keyboard &k) override { keyboards++, keyboard_is = k; }
     void left() override {}
-    int rows() override { return settings ? 3 : 0; }
+    int rows() override { return settings ? 3 + has_switch : 0; }
     void row(int i, band::SettingRow &r) override
     {
-        static const uint16_t kNumbers[] = {1, 2, 16};
-        static const int16_t kHigh[] = {255, 1, 2047};
+        static const uint16_t kNumbers[] = {1, 2, 16, band::SET_SHARES_PORT};
+        static const int16_t kHigh[] = {255, 1, 2047, 1};
         r = {};
         r.number = kNumbers[i];
-        r.kind = i == 1 ? band::SETTING_SWITCH : band::SETTING_VALUE;
+        r.kind = i == 1 || i == 3 ? band::SETTING_SWITCH : band::SETTING_VALUE;
         r.high = kHigh[i];
         r.value = static_cast<uint16_t>(value[i]);
         strcpy(r.name, "Setting");
     }
-    void values(uint16_t *to) override { std::copy(std::begin(value), std::end(value), to); }
-    void set(uint16_t number, uint16_t v) override { value[number == 1 ? 0 : number == 2 ? 1 : 2] = v; }
+    void values(uint16_t *to) override { std::copy(value, value + rows(), to); }
+    void set(uint16_t number, uint16_t v) override
+    {
+        value[number == 1 ? 0 : number == 2 ? 1 : number == band::SET_SHARES_PORT ? 3 : 2] = v;
+    }
+    // As sid_unit.cpp: the switch counts also while it is not listed
+    bool shares_port() override { return value[3] != 0; }
     void tune(const band::Tune &t) override
     {
         orders.push_back(t.action);

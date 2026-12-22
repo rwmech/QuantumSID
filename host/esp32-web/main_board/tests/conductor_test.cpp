@@ -1058,6 +1058,169 @@ TEST(port_is_told_once)
     CHECK_EQ(b.ports, first);
 }
 
+namespace {
+
+band::Midi pad(uint8_t note, bool down)
+{
+    band::Midi m = {};
+    m.count = 1;
+    m.event[0].msg[0] = down ? 0x99 : 0x89;
+    m.event[0].msg[1] = note;
+    m.event[0].msg[2] = down ? 100 : 0;
+    if (down) {
+        m.keys[note >> 3] = static_cast<uint8_t>(1 << (note & 7));
+    }
+    return m;
+}
+
+}  // namespace
+
+// The switch of the instrument goes off while its pads play another unit. What it sent before
+// the CHANGED and what is still on the way after it change nothing any more
+TEST(what_a_port_sends_after_its_switch_went_off_is_dropped)
+{
+    fake::Band b(2);
+    fake::Unit &sid = *b.units[0], &other = *b.units[1];
+    sid.abilities |= band::CAN_PORT;
+    sid.settings.push_back({band::SET_SHARES_PORT, band::SETTING_SWITCH, 0, 1, 1, "Band uses the keyboard here"});
+    other.settings.push_back({band::SET_SHARES_PORT, band::SETTING_SWITCH, 0, 1, 0, "Band uses the keyboard here"});
+    b.gather();
+    b.pass(1000);
+    CHECK_EQ(sid.port, band::PORT_COPY);
+    CHECK_EQ(other.port, 0xff);  // without CAN_PORT it gets no PORT, whatever it lists
+    band::Keyboard pads = {true, 0x0abc, 0x0def, {}};
+    strcpy(pads.name, "Example Pads");
+    sid.say(band::MSG_KEYBOARD, pads);
+    b.pass(50);
+    Conductor::View &v = *new Conductor::View;
+    std::unique_ptr<Conductor::View> keep(&v);
+    b.main->view(v, b.now);
+    CHECK(v.device[1].plugged && v.device[1].home == 1);
+    devices::Setup to_other = devices::start();
+    to_other.part[0].target[0].chosen = 0;
+    memcpy(to_other.part[0].target[0].id, other.id, 6);
+    CHECK(b.main->plays(1, to_other, b.now) == Conductor::Result::Ok);
+    b.pass(100);
+    CHECK_EQ(sid.port, band::PORT_SEND);
+    sid.say(band::MSG_MIDI, pad(36, true));
+    b.pass(50);
+    CHECK(other.sounding[9][36]);
+
+    sid.change(band::SET_SHARES_PORT, 0);
+    sid.say(band::MSG_MIDI, pad(38, true));
+    sid.say(band::MSG_KEYBOARD, pads);
+    b.pass(50);
+    CHECK_EQ(other.sounds(), 0);
+    b.main->view(v, b.now);
+    CHECK(!v.device[1].plugged);
+    CHECK_EQ(sid.port, band::PORT_KEEP);
+    CHECK(v.unit[0].fixed[band::SET_SHARES_PORT].known && v.unit[0].fixed[band::SET_SHARES_PORT].value == 0);
+    CHECK(!v.unit[1].fixed[band::SET_SHARES_PORT].known);  // no switch on its card
+    b.pass(1000);
+    CHECK_EQ(other.sounds(), 0);
+    CHECK_EQ(other.port, 0xff);
+}
+
+// Off on the page while the radio to it is full, so PORT 0 has to wait: what still comes from its
+// port does not plug its pads in again meanwhile
+TEST(the_port_stays_shut_while_port_0_waits)
+{
+    fake::Band b(1);
+    fake::Unit &sid = *b.units[0];
+    sid.abilities |= band::CAN_PORT;
+    sid.settings.push_back({band::SET_SHARES_PORT, band::SETTING_SWITCH, 0, 1, 1, "Band uses the keyboard here"});
+    b.gather();
+    b.pass(1000);
+    band::Keyboard pads = {true, 0x0abc, 0x0def, {}};
+    strcpy(pads.name, "Example Pads");
+    sid.say(band::MSG_KEYBOARD, pads);
+    b.pass(50);
+    std::unique_ptr<Conductor::View> v(new Conductor::View);
+    b.main->view(*v, b.now);
+    CHECK(v->device[1].plugged);
+    b.deaf = true;  // nothing is confirmed, so its flights stay up: four of other types
+    b.main->choose(1, b.now);
+    b.play(0x90, 60, 100);
+    b.main->change(1, 16, 500, b.now);
+    b.main->tune(1, Conductor::TuneAction::Toggle, b.now);
+    b.main->keyboard(band::Keyboard{true, 1, 2, {}}, b.now);
+    b.pass(2);
+    CHECK(b.main->flying(sid.id) >= 4);
+    const int ports = b.ports;
+    CHECK(b.main->change(1, band::SET_SHARES_PORT, 0, b.now) == Conductor::Result::Ok);
+    CHECK_EQ(b.ports, ports);  // it waits
+    sid.say(band::MSG_KEYBOARD, pads);
+    b.pass(5);
+    b.main->view(*v, b.now);
+    CHECK(!v->device[1].plugged);
+    b.deaf = false;
+    b.pass(1000);
+    CHECK_EQ(sid.port, band::PORT_KEEP);
+    b.main->view(*v, b.now);
+    CHECK(!v->device[1].plugged);
+}
+
+// It comes back with its switch off, and says something before its list is in: that does not open
+// its port for a moment
+TEST(the_switch_holds_while_its_list_is_read_again)
+{
+    fake::Band b(1);
+    fake::Unit &sid = *b.units[0];
+    sid.abilities |= band::CAN_PORT;
+    sid.settings.push_back({band::SET_SHARES_PORT, band::SETTING_SWITCH, 0, 1, 0, "Band uses the keyboard here"});
+    b.gather();
+    b.pass(1000);
+    CHECK_EQ(sid.port, band::PORT_KEEP);
+    const int opened = sid.opened;
+    b.lose_type = band::MSG_SETTINGS;  // the first question for its list gets lost, so it comes later
+    b.lose_next = 1;
+    sid.start_again();
+    for (int i = 0; i < 4000 && !sid.place; i++) {
+        b.pass(1);
+    }
+    CHECK(sid.place != 0);
+    sid.change(16, 5);  // somebody turns its filter
+    b.pass(1000);
+    CHECK_EQ(sid.opened, opened);
+    CHECK_EQ(sid.port, band::PORT_KEEP);
+}
+
+// Off from the start: PORT 0, and nothing of the port counts. Without settings on the next start
+// it can have no switch, so it counts as on again
+TEST(a_switch_that_is_off_keeps_the_port_from_the_start)
+{
+    fake::Band b(1);
+    fake::Unit &sid = *b.units[0];
+    sid.abilities |= band::CAN_PORT;
+    sid.settings.push_back({band::SET_SHARES_PORT, band::SETTING_SWITCH, 0, 1, 0, "Band uses the keyboard here"});
+    b.gather();
+    b.pass(1000);
+    CHECK_EQ(sid.port, band::PORT_KEEP);
+    band::Keyboard pads = {true, 0x0abc, 0x0def, {}};
+    strcpy(pads.name, "Example Pads");
+    sid.say(band::MSG_KEYBOARD, pads);
+    b.pass(50);
+    std::unique_ptr<Conductor::View> v(new Conductor::View);
+    b.main->view(*v, b.now);
+    CHECK(!v->device[1].plugged);
+    sid.change(band::SET_SHARES_PORT, 1);
+    b.pass(100);
+    CHECK_EQ(sid.port, band::PORT_COPY);
+    sid.say(band::MSG_KEYBOARD, pads);
+    b.pass(50);
+    b.main->view(*v, b.now);
+    CHECK(v->device[1].plugged);
+
+    sid.change(band::SET_SHARES_PORT, 0);
+    b.pass(100);
+    CHECK_EQ(sid.port, band::PORT_KEEP);
+    sid.abilities = static_cast<uint16_t>(sid.abilities & ~band::CAN_SETTINGS);
+    sid.start_again();
+    b.pass(3000);
+    CHECK(sid.place != 0);
+    CHECK_EQ(sid.port, band::PORT_COPY);
+}
+
 TEST(an_unplugged_keyboard_holds_nothing)
 {
     fake::Band b(1);

@@ -26,7 +26,7 @@ namespace {
 // As in docs/mapper.md, "The notation"
 const char kExample[] =
     "quantumband 1\n"
-    "device akai = 1234:5678 \"Example 49\"\n"
+    "device kb49 = 1234:5678 \"Example 49\"\n"
     "device pads = 1234:9abc \"Example Pads\"\n"
     "instrument sid = sid \"SID\"\n"
     "instrument bass = synth \"Synth\"\n"
@@ -34,10 +34,10 @@ const char kExample[] =
     "instrument drums = sampler \"Drums\"\n"
     "instrument piano = gear \"Example Piano\"\n"
     "\n"
-    "akai:*:keys0..59   -> bass -12      # a split, the lower part an octave down\n"
-    "akai:*:keys60..127 -> flute piano   # and two layered above\n"
-    "akai:1:cc74    -> sid:1-filter-cutoff#4105 20..100%\n"
-    "akai:*:touch   -> sid:volume 50..100%\n"
+    "kb49:*:keys0..59   -> bass -12      # a split, the lower part an octave down\n"
+    "kb49:*:keys60..127 -> flute piano   # and two layered above\n"
+    "kb49:1:cc74    -> sid:1-filter-cutoff#4105 20..100%\n"
+    "kb49:*:touch   -> sid:volume 50..100%\n"
     "pads:10:note36 -> drums:note36\n"
     "pads:10:note37 -> drums:note38 sid:mute toggle   # two at once\n"
     "pads:10:note38 -> none\n"
@@ -93,7 +93,7 @@ void refused(const std::string &s, int line, const char *what, const char *reaso
     }
 }
 
-const std::string kHead = "quantumband 1\ndevice akai = 1234:5678 \"Example 49\"\ninstrument sid = sid \"SID\"\ninstrument bass = synth \"Synth\"\n";
+const std::string kHead = "quantumband 1\ndevice kb49 = 1234:5678 \"Example 49\"\ninstrument sid = sid \"SID\"\ninstrument bass = synth \"Synth\"\n";
 
 // A line after the head, on line 5
 void bad_line(const std::string &line) { refused(kHead + line + "\n", 5, line.c_str()); }
@@ -164,7 +164,7 @@ TEST(what_is_written_reads_back_the_same)
     const size_t n2 = write(again, text2, sizeof text2);
     CHECK_EQ(n, n2);
     CHECK_EQ(strcmp(text, text2), 0);
-    CHECK(strstr(text, "akai:*:keys0..59 -> bass -12\n") != nullptr);
+    CHECK(strstr(text, "kb49:*:keys0..59 -> bass -12\n") != nullptr);
     CHECK(strstr(text, "pads:10:note37 -> drums:note38 sid:mute toggle\n") != nullptr);
     CHECK(strstr(text, "pads:*:cc21 -> piano:2:cc7 backwards\n") != nullptr);
     CHECK(strstr(text, "device pads = 1234:9abc \"Example Pads\"\n") != nullptr);
@@ -175,14 +175,14 @@ TEST(what_is_written_reads_back_the_same)
 
 TEST(lines_may_come_in_any_order_and_with_windows_ends)
 {
-    std::string s = "# a comment first\r\n\r\nquantumband 1\r\nakai:*:keys -> chosen +12\r\ndevice akai = ABCD:00ff \"A\"\r\n";
+    std::string s = "# a comment first\r\n\r\nquantumband 1\r\nkb49:*:keys -> chosen +12\r\ndevice kb49 = ABCD:00ff \"A\"\r\n";
     CHECK(reads(s));
     CHECK_EQ(doc.device[0].vendor, 0xabcd);
     CHECK_EQ(doc.device[0].product, 0x00ff);
     CHECK(doc.target[0].does == Does::Chosen && doc.target[0].transpose == 12);
-    CHECK(reads("quantumband 1\ndevice akai = 1234:5678 \"A # not a comment\"\n"));
+    CHECK(reads("quantumband 1\ndevice kb49 = 1234:5678 \"A # not a comment\"\n"));
     CHECK_EQ(strcmp(doc.device[0].name, "A # not a comment"), 0);
-    CHECK(reads("quantumband 1\ndevice akai = 1234:5678 \"\"\n\tdevice b = 1234:5678 \"Two\" # same maker, other name\n"));
+    CHECK(reads("quantumband 1\ndevice kb49 = 1234:5678 \"\"\n\tdevice b = 1234:5678 \"Two\" # same maker, other name\n"));
     CHECK_EQ(doc.devices, 2);
     CHECK_EQ(doc.device[0].name[0], 0);
     CHECK(reads("quantumband 1"));  // without an end on the last line
@@ -191,24 +191,24 @@ TEST(lines_may_come_in_any_order_and_with_windows_ends)
 
 TEST(each_target_and_word)
 {
-    good_line("akai:*:keys -> none");
-    good_line("akai:*:keys -> chosen -48");
-    good_line("akai:*:keys -> sid bass +7");
-    good_line("akai:*:keys -> sid sid +12");  // the same one an octave apart
-    good_line("akai:16:keys0..0 -> sid");
-    good_line("akai:*:note0 -> sid:choose");
-    good_line("akai:*:note127 -> sid:tune bass:tunestop band:next band:previous band:tap band:run band:stop");
-    good_line("akai:*:cc0 -> sid:voice1 sid:voice2 sid:voice3 hold");
-    good_line("akai:*:cc119 -> sid:volume 0..100% backwards jump");
-    good_line("akai:*:bend -> sid:#0 toggle");
-    good_line("akai:*:cc1 -> sid:mute hold");
-    good_line("akai:*:cc2 -> band:tempo 30..300 jump");
-    good_line("akai:*:cc3 -> sid:16:cc119 0..127 bass:note0 sid:1:note1");
-    good_line("akai:*:cc4 -> sid:x#65535 99..100%");
-    CHECK(reads(kHead + "akai:*:cc3 -> sid:16:cc119 0..127 bass:note0 sid:1:note1\n"));
+    good_line("kb49:*:keys -> none");
+    good_line("kb49:*:keys -> chosen -48");
+    good_line("kb49:*:keys -> sid bass +7");
+    good_line("kb49:*:keys -> sid sid +12");  // the same one an octave apart
+    good_line("kb49:16:keys0..0 -> sid");
+    good_line("kb49:*:note0 -> sid:choose");
+    good_line("kb49:*:note127 -> sid:tune bass:tunestop band:next band:previous band:tap band:run band:stop");
+    good_line("kb49:*:cc0 -> sid:voice1 sid:voice2 sid:voice3 hold");
+    good_line("kb49:*:cc119 -> sid:volume 0..100% backwards jump");
+    good_line("kb49:*:bend -> sid:#0 toggle");
+    good_line("kb49:*:cc1 -> sid:mute hold");
+    good_line("kb49:*:cc2 -> band:tempo 30..300 jump");
+    good_line("kb49:*:cc3 -> sid:16:cc119 0..127 bass:note0 sid:1:note1");
+    good_line("kb49:*:cc4 -> sid:x#65535 99..100%");
+    CHECK(reads(kHead + "kb49:*:cc3 -> sid:16:cc119 0..127 bass:note0 sid:1:note1\n"));
     CHECK(doc.target[0].channel == 16 && doc.target[1].channel == 1 && doc.target[2].channel == 1 && doc.target[2].number == 1);
     CHECK(write(doc, text, sizeof text) > 0);
-    CHECK(strstr(text, "akai:*:cc3 -> sid:16:cc119 0..127 bass:note0 sid:note1\n") != nullptr);  // channel 1 is said by nothing
+    CHECK(strstr(text, "kb49:*:cc3 -> sid:16:cc119 0..127 bass:note0 sid:note1\n") != nullptr);  // channel 1 is said by nothing
 }
 
 TEST(a_file_with_a_mistake_is_refused_as_a_whole)
@@ -217,9 +217,9 @@ TEST(a_file_with_a_mistake_is_refused_as_a_whole)
     refused("\n\n# only comments\n", 0, "only comments");
     refused("quantumband 2\n", 1, "a later version");
     refused("quantumband\n", 1, "no version");
-    refused("device akai = 1234:5678 \"A\"\n", 1, "no head");
+    refused("device kb49 = 1234:5678 \"A\"\n", 1, "no head");
     refused("quantumband 1 2\n", 1, "more in the head");
-    refused(kHead + "device akai = 1234:5678 \"B\"\n", 5, "a device twice");
+    refused(kHead + "device kb49 = 1234:5678 \"B\"\n", 5, "a device twice");
     refused(kHead + "device sid = 1234:5678 \"B\"\n", 5, "a device with the name of an instrument");
     refused(kHead + "device x = 12345:5678 \"B\"\n", 5, "five digits");
     refused(kHead + "device x = 12g4:5678 \"B\"\n", 5, "not hex");
@@ -227,7 +227,7 @@ TEST(a_file_with_a_mistake_is_refused_as_a_whole)
     refused(kHead + "device x = 1234:5678 B\n", 5, "no quotes");
     refused(kHead + "device x = 1234:5678 \"B\n", 5, "a quote without its end");
     refused(kHead + "device x = 1234:5678 \"B\"x\n", 5, "something right after the quote");
-    refused(kHead + "akai:*:keys -> s\"id\n", 5, "a quote inside a word", "a quote inside a word");
+    refused(kHead + "kb49:*:keys -> s\"id\n", 5, "a quote inside a word", "a quote inside a word");
     refused(kHead + "device x 1234:5678 \"B\"\n", 5, "no =");
     refused(kHead + "device x = 1234:5678 \"B\" more\n", 5, "more after the name");
     refused(kHead + "instrument x = SID \"B\"\n", 5, "a kind in capitals");
@@ -238,92 +238,92 @@ TEST(a_file_with_a_mistake_is_refused_as_a_whole)
     }
     CHECK(key_ok("abcdefghijkl") && key_ok("s-1") && key_ok("a"));
     CHECK(!key_ok("") && !key_ok(nullptr));
-    refused(kHead + "akai:*:keys -> sid\nakai:*:cc1 -> nobody:volume\n", 6, "an instrument that is not in it");
+    refused(kHead + "kb49:*:keys -> sid\nkb49:*:cc1 -> nobody:volume\n", 6, "an instrument that is not in it");
     bad_line("nobody:*:keys -> sid");
-    bad_line("akai:0:keys -> sid");
-    bad_line("akai:17:keys -> sid");
-    bad_line("akai:01:keys -> sid");
-    bad_line("akai::keys -> sid");
-    bad_line("akai:*:keys60..59 -> sid");
-    bad_line("akai:*:keys0..128 -> sid");
-    bad_line("akai:*:keys0..10% -> sid");
-    bad_line("akai:*:note128 -> sid:choose");
-    bad_line("akai:*:cc120 -> sid:volume");
-    bad_line("akai:*:cc-1 -> sid:volume");
-    bad_line("akai:*:cc1");
-    bad_line("akai:*:cc1 ->");
-    bad_line("akai:*:cc1 -> 50..100%");
-    bad_line("akai:*:cc1 => sid:volume");
-    bad_line("akai:*:keys -> sid:volume");
-    bad_line("akai:*:keys -> band:next");
-    bad_line("akai:*:keys -> sid 10..20%");
-    bad_line("akai:*:keys -> sid backwards");
-    bad_line("akai:*:keys -> sid +49");
-    bad_line("akai:*:keys -> sid +12 -12");
-    bad_line("akai:*:keys -> sid +1x");
-    bad_line("akai:*:keys -> none sid");
-    bad_line("akai:*:keys -> sid sid");
-    bad_line("akai:*:keys -> chosen chosen");
-    bad_line("akai:*:cc1 -> none sid:volume");
-    bad_line("akai:*:cc1 -> sid");
-    bad_line("akai:*:cc1 -> chosen");
-    bad_line("akai:*:cc1 -> sid:volume +12");
-    bad_line("akai:*:cc1 -> sid:volume 0..101%");
-    bad_line("akai:*:cc1 -> sid:volume 50..50%");
-    bad_line("akai:*:cc1 -> sid:volume 60..50%");
-    bad_line("akai:*:cc1 -> sid:volume 0..100");
-    bad_line("akai:*:cc1 -> sid:volume 0..50% 0..60%");
-    bad_line("akai:*:cc1 -> sid:volume toggle hold");
-    bad_line("akai:*:cc1 -> sid:volume jump jump");
-    bad_line("akai:*:cc1 -> band:tempo 60..180%");
-    bad_line("akai:*:cc1 -> band:tempo 29..180");
-    bad_line("akai:*:cc1 -> band:tempo 60..301");
-    bad_line("akai:*:cc1 -> band:tempo toggle");
-    bad_line("akai:*:cc1 -> band:next jump");
-    bad_line("akai:*:cc1 -> sid:mute 0..100%");
-    bad_line("akai:*:cc1 -> sid:mute backwards");
-    bad_line("akai:*:cc1 -> sid:choose toggle");
-    bad_line("akai:*:cc1 -> sid:cc1 0..128");
-    bad_line("akai:*:cc1 -> sid:cc120");
-    bad_line("akai:*:cc1 -> sid:note128");
-    bad_line("akai:*:cc1 -> sid:0:note1");
-    bad_line("akai:*:cc1 -> sid:17:note1");
-    bad_line("akai:*:cc1 -> sid:1:volume");
-    bad_line("akai:*:cc1 -> sid:voice4");
-    bad_line("akai:*:cc1 -> sid:voice0");
-    bad_line("akai:*:cc1 -> nosuch:pan");
-    bad_line("akai:*:cc1 -> sid:Pan");
-    bad_line("akai:*:cc1 -> band:pan sid:voice4");
-    bad_line("akai:*:knob1 -> sid:volume nosuch");
+    bad_line("kb49:0:keys -> sid");
+    bad_line("kb49:17:keys -> sid");
+    bad_line("kb49:01:keys -> sid");
+    bad_line("kb49::keys -> sid");
+    bad_line("kb49:*:keys60..59 -> sid");
+    bad_line("kb49:*:keys0..128 -> sid");
+    bad_line("kb49:*:keys0..10% -> sid");
+    bad_line("kb49:*:note128 -> sid:choose");
+    bad_line("kb49:*:cc120 -> sid:volume");
+    bad_line("kb49:*:cc-1 -> sid:volume");
+    bad_line("kb49:*:cc1");
+    bad_line("kb49:*:cc1 ->");
+    bad_line("kb49:*:cc1 -> 50..100%");
+    bad_line("kb49:*:cc1 => sid:volume");
+    bad_line("kb49:*:keys -> sid:volume");
+    bad_line("kb49:*:keys -> band:next");
+    bad_line("kb49:*:keys -> sid 10..20%");
+    bad_line("kb49:*:keys -> sid backwards");
+    bad_line("kb49:*:keys -> sid +49");
+    bad_line("kb49:*:keys -> sid +12 -12");
+    bad_line("kb49:*:keys -> sid +1x");
+    bad_line("kb49:*:keys -> none sid");
+    bad_line("kb49:*:keys -> sid sid");
+    bad_line("kb49:*:keys -> chosen chosen");
+    bad_line("kb49:*:cc1 -> none sid:volume");
+    bad_line("kb49:*:cc1 -> sid");
+    bad_line("kb49:*:cc1 -> chosen");
+    bad_line("kb49:*:cc1 -> sid:volume +12");
+    bad_line("kb49:*:cc1 -> sid:volume 0..101%");
+    bad_line("kb49:*:cc1 -> sid:volume 50..50%");
+    bad_line("kb49:*:cc1 -> sid:volume 60..50%");
+    bad_line("kb49:*:cc1 -> sid:volume 0..100");
+    bad_line("kb49:*:cc1 -> sid:volume 0..50% 0..60%");
+    bad_line("kb49:*:cc1 -> sid:volume toggle hold");
+    bad_line("kb49:*:cc1 -> sid:volume jump jump");
+    bad_line("kb49:*:cc1 -> band:tempo 60..180%");
+    bad_line("kb49:*:cc1 -> band:tempo 29..180");
+    bad_line("kb49:*:cc1 -> band:tempo 60..301");
+    bad_line("kb49:*:cc1 -> band:tempo toggle");
+    bad_line("kb49:*:cc1 -> band:next jump");
+    bad_line("kb49:*:cc1 -> sid:mute 0..100%");
+    bad_line("kb49:*:cc1 -> sid:mute backwards");
+    bad_line("kb49:*:cc1 -> sid:choose toggle");
+    bad_line("kb49:*:cc1 -> sid:cc1 0..128");
+    bad_line("kb49:*:cc1 -> sid:cc120");
+    bad_line("kb49:*:cc1 -> sid:note128");
+    bad_line("kb49:*:cc1 -> sid:0:note1");
+    bad_line("kb49:*:cc1 -> sid:17:note1");
+    bad_line("kb49:*:cc1 -> sid:1:volume");
+    bad_line("kb49:*:cc1 -> sid:voice4");
+    bad_line("kb49:*:cc1 -> sid:voice0");
+    bad_line("kb49:*:cc1 -> nosuch:pan");
+    bad_line("kb49:*:cc1 -> sid:Pan");
+    bad_line("kb49:*:cc1 -> band:pan sid:voice4");
+    bad_line("kb49:*:knob1 -> sid:volume nosuch");
     bad_line("pads:*:program -> sid");
-    bad_line("akai:17:program -> sid");
-    bad_line("akai:*:keysplit -> sid");
-    bad_line("akai:*:cc1 -> sid:Cutoff#5");
-    bad_line("akai:*:cc1 -> sid:cutoff#65536");
-    bad_line("akai:*:cc1 -> sid:cutoff#");
-    bad_line("akai:*:cc1 -> sid:cutoff#05");
-    bad_line("akai:*:cc1 -> sid:mute sid:mute");
-    bad_line("akai:*:cc1 -> sid:mute \"sid\"");
-    bad_line("akai:*:cc1 -> s\"id:mute");
-    bad_line("akai:*:cc1 -> sid:volume sid:mute bass:volume bass:mute sid:voice1 sid:voice2 sid:voice3 bass:voice1 bass:voice2");
-    good_line("akai:*:cc1 -> sid:volume sid:mute bass:volume bass:mute sid:voice1 sid:voice2 sid:voice3 bass:voice1");
-    refused(kHead + "akai:*:cc1 -> sid:mute\nakai:*:cc1 -> sid:volume\n", 6, "a source twice");
-    refused(kHead + "akai:*:keys0..60 -> sid\nakai:*:keys60..127 -> bass\n", 6, "parts that overlap");
-    good_line("akai:*:keys0..59 -> sid\nakai:*:keys60..127 -> bass\nakai:1:keys0..127 -> bass");  // a channel goes first
-    good_line("akai:*:cc1 -> sid:mute\nakai:1:cc1 -> sid:volume");
+    bad_line("kb49:17:program -> sid");
+    bad_line("kb49:*:keysplit -> sid");
+    bad_line("kb49:*:cc1 -> sid:Cutoff#5");
+    bad_line("kb49:*:cc1 -> sid:cutoff#65536");
+    bad_line("kb49:*:cc1 -> sid:cutoff#");
+    bad_line("kb49:*:cc1 -> sid:cutoff#05");
+    bad_line("kb49:*:cc1 -> sid:mute sid:mute");
+    bad_line("kb49:*:cc1 -> sid:mute \"sid\"");
+    bad_line("kb49:*:cc1 -> s\"id:mute");
+    bad_line("kb49:*:cc1 -> sid:volume sid:mute bass:volume bass:mute sid:voice1 sid:voice2 sid:voice3 bass:voice1 bass:voice2");
+    good_line("kb49:*:cc1 -> sid:volume sid:mute bass:volume bass:mute sid:voice1 sid:voice2 sid:voice3 bass:voice1");
+    refused(kHead + "kb49:*:cc1 -> sid:mute\nkb49:*:cc1 -> sid:volume\n", 6, "a source twice");
+    refused(kHead + "kb49:*:keys0..60 -> sid\nkb49:*:keys60..127 -> bass\n", 6, "parts that overlap");
+    good_line("kb49:*:keys0..59 -> sid\nkb49:*:keys60..127 -> bass\nkb49:1:keys0..127 -> bass");  // a channel goes first
+    good_line("kb49:*:cc1 -> sid:mute\nkb49:1:cc1 -> sid:volume");
 }
 
 TEST(bytes_that_are_not_text_are_refused)
 {
-    std::string nul = kHead + "akai:*:keys -> sid\n";
+    std::string nul = kHead + "kb49:*:keys -> sid\n";
     nul[nul.size() - 3] = 0;
     refused(nul, 5, "a 0 in a line");
-    refused(kHead + "akai:*:keys -> s\x01id\n", 5, "a control byte");
-    refused(kHead + "akai:*:keys -> s\xc3\xa9\n", 5, "other letters outside quotes", "only names in quotes may have such letters");
-    refused(kHead + "akai:*:keys -> s\x7fid\n", 5, "delete outside quotes", "a byte that is not text");
+    refused(kHead + "kb49:*:keys -> s\x01id\n", 5, "a control byte");
+    refused(kHead + "kb49:*:keys -> s\xc3\xa9\n", 5, "other letters outside quotes", "only names in quotes may have such letters");
+    refused(kHead + "kb49:*:keys -> s\x7fid\n", 5, "delete outside quotes", "a byte that is not text");
     refused(kHead + "device x = 1234:5678 \"a\x7f\"\n", 5, "delete in a name");
     refused(kHead + "device x = 1234:5678 \"a\tb\"\n", 5, "a tab in a name");
-    refused(kHead + "akai:*:keys -> sid\r\r\n", 5, "two returns");
+    refused(kHead + "kb49:*:keys -> sid\r\r\n", 5, "two returns");
 }
 
 // The owner's decision of 2026-12-21: the board keeps what it cannot run yet and shows it.
@@ -331,13 +331,13 @@ TEST(bytes_that_are_not_text_are_refused)
 TEST(lines_not_built_yet_are_kept)
 {
     const std::string text = kHead +
-                             "akai:*:cc20 -> band:loop1\n"           // 5, a target on the band
-                             "akai:*:cc21 -> sid:pan 0..100% jump\n"  // 6, on an instrument, words behind it
-                             "group live = akai \"Live\"\n"           // 7, a declaration
+                             "kb49:*:cc20 -> band:loop1\n"           // 5, a target on the band
+                             "kb49:*:cc21 -> sid:pan 0..100% jump\n"  // 6, on an instrument, words behind it
+                             "group live = kb49 \"Live\"\n"           // 7, a declaration
                              "live:*:keys -> sid\n"                  // 8, with that declaration
-                             "akai:*:program -> sid:choose\n"        // 9, a control
-                             "akai:*:cc22 -> sid:volume live\n"      // 10, a known target and one of the declaration
-                             "akai:*:keys -> sid\n";                 // 11 runs
+                             "kb49:*:program -> sid:choose\n"        // 9, a control
+                             "kb49:*:cc22 -> sid:volume live\n"      // 10, a known target and one of the declaration
+                             "kb49:*:keys -> sid\n";                 // 11 runs
     CHECK(reads(text));
     CHECK_EQ(doc.lines, 1);
     CHECK_EQ(doc.line[0].at, 11);
@@ -350,11 +350,11 @@ TEST(lines_not_built_yet_are_kept)
         CHECK(doc.later_line[i].why == kinds[i]);
     }
     // The short name of a declaration is taken, and a mistake in a kept line is one
-    refused(kHead + "group live = akai\ndevice live = 1234:5678 \"X\"\n", 6, "a declaration's name twice", "a short name is used twice: live");
-    refused(kHead + "akai:*:cc20 -> band:loop1 nosuch\n", 5, "a mistake after a target for later", "not a target: nosuch");
-    refused(kHead + "group 1live = akai\n", 5, "not a short name");
+    refused(kHead + "group live = kb49\ndevice live = 1234:5678 \"X\"\n", 6, "a declaration's name twice", "a short name is used twice: live");
+    refused(kHead + "kb49:*:cc20 -> band:loop1 nosuch\n", 5, "a mistake after a target for later", "not a target: nosuch");
+    refused(kHead + "group 1live = kb49\n", 5, "not a short name");
     // A line with a channel goes first on its channel, so it does not overlap one with *
-    CHECK(reads(kHead + "akai:*:keys0..59 -> sid\nakai:1:keys30..90 -> bass\n"));
+    CHECK(reads(kHead + "kb49:*:keys0..59 -> sid\nkb49:1:keys30..90 -> bass\n"));
 }
 
 TEST(names_in_quotes_are_cleaned)
@@ -367,7 +367,7 @@ TEST(names_in_quotes_are_cleaned)
 
 TEST(lines_that_end_in_cr_alone_are_said_once)
 {
-    const std::string text = "quantumband 1\rdevice akai = 1234:5678 \"A\"\r";
+    const std::string text = "quantumband 1\rdevice kb49 = 1234:5678 \"A\"\r";
     CHECK(!reads(text));
     CHECK_EQ(why.count, 1);
     CHECK_EQ(why.list[0].line, 1);
@@ -450,14 +450,14 @@ TEST(the_limits_of_a_file)
 
 TEST(a_line_too_long_to_write_loses_the_names_of_its_settings)
 {
-    std::string s = kHead + "akai:*:cc1 ->";
+    std::string s = kHead + "kb49:*:cc1 ->";
     for (int i = 0; i < 8; i++) {
         s += " sid:" + std::string(28, 'a' + static_cast<char>(i)) + "#" + std::to_string(i) + " 0..100%";
     }
     s += "\n";
     // Longer than 160 bytes is refused, so the Doc is made by hand
     CHECK(!reads(s));
-    CHECK(reads(kHead + "akai:*:cc1 -> sid:a#0\n"));
+    CHECK(reads(kHead + "kb49:*:cc1 -> sid:a#0\n"));
     Doc &d = doc;
     d.line[0].count = 8;
     for (int i = 0; i < 8; i++) {
@@ -473,7 +473,7 @@ TEST(a_line_too_long_to_write_loses_the_names_of_its_settings)
     CHECK(fit(d));
     const size_t n = write(d, text, sizeof text);
     CHECK(n > 0);
-    CHECK(strstr(text, "akai:*:cc1 -> sid:#0 0..100% sid:#1 0..100%") != nullptr);
+    CHECK(strstr(text, "kb49:*:cc1 -> sid:#0 0..100% sid:#1 0..100%") != nullptr);
     CHECK(read(text, n, again, why));
     CHECK_EQ(again.target[7].setting, 7);
     for (int i = 0; i < 8; i++) {
@@ -514,7 +514,7 @@ TEST(a_doc_that_does_not_fit_is_not_written)
     strcpy(d.instrument[0].key, "none");
     bad.push_back(d);
     d = good;
-    strcpy(d.instrument[0].key, "akai");
+    strcpy(d.instrument[0].key, "kb49");
     bad.push_back(d);
     d = good;
     d.target[0].does = static_cast<Does>(40);

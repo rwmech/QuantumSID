@@ -75,6 +75,10 @@ TEST(the_page_hears_all_about_a_unit)
     strcpy(tune.name, "Harbour \"Lights\"");
     b.units[0]->settings.push_back({4, band::SETTING_SWITCH, 0, 1, 0, "Voice 2"});
     b.units[0]->settings.push_back({5, band::SETTING_SWITCH, 0, 1, 1, "Voice 3"});
+    // The switch of the port: shown for the one with a port, and not for one that lists it without
+    b.units[0]->settings.push_back({6, band::SETTING_SWITCH, 0, 1, 0, "Band uses the keyboard here"});
+    b.units[0]->abilities |= band::CAN_PORT;
+    b.units[1]->settings.push_back({6, band::SETTING_SWITCH, 0, 1, 1, "Band uses the keyboard here"});
     b.gather();
     b.pass(2000);
     b.play(0x90, 60, 100);
@@ -109,6 +113,8 @@ TEST(the_page_hears_all_about_a_unit)
     CHECK(text_at(at(u, "players"), 0) == "here");
     // The other one has one voice, which is not what a SID tune has
     CHECK(cJSON_IsNull(at(unit_of(p, 1), "voices")));
+    CHECK(cJSON_IsNumber(at(u, "shares")) && number(u, "shares") == 0);
+    CHECK(cJSON_IsNull(at(unit_of(p, 1), "shares")));
     CHECK_EQ(cJSON_GetArraySize(at(unit_of(p, 1), "players")), 0);
     b.units[0]->change(16, 1000);
     b.pass(20);
@@ -539,9 +545,9 @@ TEST(eight_keyboards_have_a_place)
 {
     Shelf s;
     CHECK(s.good() && s.newest() == 0);
-    const uint32_t id = Shelf::id_of(0x1234, 1, "Example MPK 49");
-    CHECK(id != Shelf::id_of(0x1234, 2, "Example MPK 49") && id != Shelf::id_of(0x1234, 1, "Example MPK 61"));
-    CHECK(id == Shelf::id_of(0x1234, 1, "Example MPK 49"));
+    const uint32_t id = Shelf::id_of(0x1234, 1, "Example Keys 49");
+    CHECK(id != Shelf::id_of(0x1234, 2, "Example Keys 49") && id != Shelf::id_of(0x1234, 1, "Example Keys 61"));
+    CHECK(id == Shelf::id_of(0x1234, 1, "Example Keys 49"));
     bool seen[Shelf::kPlaces] = {};
     for (uint32_t i = 1; i <= 8; i++) {
         const int place = s.take(i);

@@ -63,14 +63,14 @@ import web_parts  # noqa: E402
 SETUP_NAME = re.compile(r"^[A-Za-z0-9_-]{1,24}$")
 # The example of docs/mapper.md, as a setup that is on the board
 EXAMPLE_SETUP = """quantumband 1
-device akai = 1234:5678 "Example 49"
+device kb49 = 1234:5678 "Example 49"
 instrument sid = sid "SID"
 instrument bass = synth "Synth"
 
-akai:*:keys0..59   -> bass -12      # a split, the lower part an octave down
-akai:*:keys60..127 -> sid
-akai:1:cc74    -> sid:1-filter-cutoff#4105 20..100%
-akai:2:keys -> sid
+kb49:*:keys0..59   -> bass -12      # a split, the lower part an octave down
+kb49:*:keys60..127 -> sid
+kb49:1:cc74    -> sid:1-filter-cutoff#4105 20..100%
+kb49:2:keys -> sid
 """
 
 parser = argparse.ArgumentParser(description="Serves the page of the main board with a made-up band")
@@ -126,7 +126,9 @@ def library():
 def make_units():
     sid = make_unit(1, "SID", "sid")
     sid["tune"] = dict(phase="playing", id=3, name="Harbour Lights", song=1, songs=3, ms=47000, length=203000)
+    # The switch of its port, setting 6: the SID offers it, the drums do not, so both cards are tested
     sid["rows"] += [row(3, "Voice 1", "switch", 0, 1, 1), row(4, "Voice 2", "switch", 0, 1, 1), row(5, "Voice 3", "switch", 0, 1, 0),
+                    row(6, "Band uses the keyboard here", "switch", 0, 1, 1),
                     row(16, "Filter cutoff", "value", 0, 2047, 900), row(17, "Filter resonance", "value", 0, 15, 8),
                     row(18, "Chip model", "choice", 0, 2, 1), row(19, "Transpose", "value", -36, 36, 36),
                     row(20, "Louder samples", "switch", 0, 1, 0), row(21, "Next sound", "press", 0, 1, 0),
@@ -595,11 +597,19 @@ class Band:
             players.append("tune")
         mute = self.setting(u, 2)
         voices = [self.setting(u, n) for n in (3, 4, 5)]
+        shares = self.setting(u, 6)
         out = {k: u[k] for k in ("place", "id", "name", "kind", "version", "here", "address", "tune", "always", "mark")}
         out["is"] = "here" if u["here"] else "joining" if u["coming"] else "late" if u["late"] else "elsewhere" if u["elsewhere"] else "away"
         out.update(settings=u["serial"], players=players, volume=pick(1), mute=mute["value"] if mute else None,
-                   voices=[v["value"] for v in voices] if all(voices) else None, changed=list(u.pop("changed", {}).items()))
+                   voices=[v["value"] for v in voices] if all(voices) else None, shares=shares["value"] if shares else None,
+                   changed=list(u.pop("changed", {}).items()))
         return out
+
+    def shares_pads(self):
+        """The pads are plugged into the SID at place 1: its switch, setting 6, lets the band have them."""
+        sid = self.unit(1)
+        r = sid and self.setting(sid, 6)
+        return not r or r["value"] == 1
 
     def state_json(self):
         beat = self.beat()
@@ -610,9 +620,9 @@ class Band:
             band=dict(chosen=self.chosen, full=len(self.units) >= MAX_UNITS, found=self.found,
                       known=[dict(id=i, name=n) for i, n in self.known.items()], units=[self.unit_json(u) for u in self.units],
                       devices=[dict(device=d, home=h, name=n, parts=self.plays[d]) for d, h, n, on in
-                               ((0, 0, "Example MPK 49", self.keyboard), (1, 1, "Example Pads", self.pads)) if on]),
+                               ((0, 0, "Example Keys 49", self.keyboard), (1, 1, "Example Pads", self.pads and self.shares_pads())) if on]),
             clock=dict(running=self.running, tempo=self.tempo, beats=self.beats, beat=whole, ms=round((beat - whole) * 6e6 / self.tempo)),
-            usb=dict(state="ready" if self.keyboard else "empty", name="Example MPK 49" if self.keyboard else "", ever=True, errors=0, recoveries=0),
+            usb=dict(state="ready" if self.keyboard else "empty", name="Example Keys 49" if self.keyboard else "", ever=True, errors=0, recoveries=0),
             setups=dict(serial=self.setup_serial),
             midi=dict(serial=self.serial, learning=learning, key=self.key, learned=self.learned, index=self.index,
                       problem=self.problem, waiting=sorted(self.waiting)),

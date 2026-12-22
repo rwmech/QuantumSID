@@ -1,6 +1,7 @@
 # tools_test.py
-# Description: PC tests of the Python tools of the pages: the build id, the skins check, and that
-#              the numbers of the band's settings and skins agree between code and docs
+# Description: PC tests of the Python tools of the pages: the build id, the skins check, the stamps
+#              of the manuals, and that the numbers of the band's settings and skins agree between
+#              code and docs
 # Status: complete
 # Required: Python 3.7 or later, standard library only. tests/run.py runs it first
 #
@@ -116,6 +117,52 @@ def tests():
             else:
                 os.environ["QSID_BROWSER"] = old
         assert not re.search(r"chrome\.exe|chromium|google-chrome|msedge", read("docs", "manuals", "tools", "cdp.py"), re.I), "cdp.py still looks for another browser"
+
+    @test
+    def the_stamp_of_a_manual_holds_what_its_mock_runs_and_no_more():
+        manual = load("manual", os.path.join(ROOT, "docs", "manuals", "tools", "manual.py"))
+        changed = []
+        real = open
+
+        def changing(path, mode="r", *rest, **named):  # the one file in `changed` reads as edited
+            f = real(path, mode, *rest, **named)
+            if changed and os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.join(ROOT, *changed[0].split("/"))):
+                import io
+                text = f.read()
+                f.close()
+                return io.BytesIO(text + b"\n// edited\n") if "b" in mode else io.StringIO(text + "\n// edited\n")
+            return f
+
+        manual.open = changing
+        books = {n: manual.Manual(n) for n in ("sid", "band")}
+        before = {n: manual.inputs_hash(b) for n, b in books.items()}
+
+        def after(name, path):
+            changed[:] = [path]
+            try:
+                return manual.inputs_hash(books[name])
+            finally:
+                changed.clear()
+
+        runs = {"sid": ["host/esp32-web/tools/mock_server.py", "common/qsid_presets.cpp", "common/qsid_instrument.cpp",
+                        "host/esp32-web/main/portal.cpp"],
+                "band": ["host/esp32-web/main_board/loops/run.py", "host/esp32-web/main_board/loops/loop_json.cpp",
+                         "common/band_looper.cpp", "host/esp32-web/main_board/tools/mock_main.py", "host/esp32-web/tools/web_parts.py"]}
+        for name, paths in runs.items():
+            for path in paths:
+                assert after(name, path) != before[name], "the %s manual is not stale after a change to %s" % (name, path)
+        for path in ("check_skins.py", "build_id.py", "build_web.py", "check_config.py", "tools_test.py"):
+            for name in books:
+                assert after(name, "host/esp32-web/tools/" + path) == before[name], "a change to %s makes the %s manual stale" % (path, name)
+        # A file that git does not track, left lying beside the mock
+        stray = os.path.join(ROOT, "host", "esp32-web", "tools", "zz_left_lying_here.py")
+        with real(stray, "w") as f:
+            f.write("# not in git\n")
+        try:
+            for name, book in books.items():
+                assert manual.inputs_hash(book) == before[name], "a file git does not track makes the %s manual stale" % name
+        finally:
+            os.remove(stray)
 
     @test
     def check_skins_takes_the_worst_stop_and_the_skins_own_ground():

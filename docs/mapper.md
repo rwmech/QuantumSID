@@ -7,7 +7,7 @@ Design of 2026-12-20. The first part, several devices inside the main board, is 
 None open. Answered by the owner 2026-12-21:
 
 - Several setups on the board, switched on the page, one in use. The board keeps the whole text of each, runs what it can and keeps the lines it cannot run yet, which the page shows as "not built yet" with their line. A change on the page writes the keys lines back into the text.
-- A keyboard plugged into an instrument is used by the band by default, and the instrument's page or its card on the main board can switch that off. Not built, see docs/plan.md.
+- A keyboard plugged into an instrument is used by the band by default, and the instrument's page or its card on the main board can switch that off. Built on both sides, see "The switch of the instrument" in band-protocol.md. Not tried on a board.
 
 Answered by the owner 2026-12-20:
 
@@ -81,7 +81,7 @@ The whole setup as a file, as the board keeps it and the page downloads it:
 
 ```
 quantumband 1
-device akai = 1234:5678 "Example 49"
+device kb49 = 1234:5678 "Example 49"
 device pads = 1234:9abc "Example Pads"
 instrument sid = sid "SID"
 instrument bass = synth "Synth"
@@ -89,10 +89,10 @@ instrument flute = synth "Synth 2"
 instrument drums = sampler "Drums"
 instrument piano = gear "Example Piano"
 
-akai:*:keys0..59   -> bass -12      # a split, the lower part an octave down
-akai:*:keys60..127 -> flute piano   # and two layered above
-akai:1:cc74    -> sid:1-filter-cutoff#4105 20..100%
-akai:*:touch   -> sid:volume 50..100%
+kb49:*:keys0..59   -> bass -12      # a split, the lower part an octave down
+kb49:*:keys60..127 -> flute piano   # and two layered above
+kb49:1:cc74    -> sid:1-filter-cutoff#4105 20..100%
+kb49:*:touch   -> sid:volume 50..100%
 pads:10:note36 -> drums:note36
 pads:10:note37 -> drums:note38 sid:mute toggle   # two at once
 pads:10:note38 -> none
@@ -125,10 +125,10 @@ pads:*:cc21    -> piano:2:cc7 backwards
 - The same for a device that is not plugged in.
 - Reading is all or nothing. A file with a mistake changes nothing, and the first 10 mistakes are shown with their line.
 - What the board cannot run yet is no mistake (owner, 2026-12-21). The line between the two, as notation.cpp draws it:
-  - Kept for later, shown as not built yet with its line, and nothing of it runs: a declaration of another kind, a word, a short name and `=`, as `group live = akai`, whose short name is then taken. A control of a declared device that is a plain word and none of `keys`, `note`, `cc`, `bend` and `touch`, as `akai:*:program`. A target that is a plain word on `band` or on a declared instrument, as `band:loop1` or `sid:pan`. Any source or target with the short name of such a declaration. The words behind such a target are not checked.
+  - Kept for later, shown as not built yet with its line, and nothing of it runs: a declaration of another kind, a word, a short name and `=`, as `group live = kb49`, whose short name is then taken. A control of a declared device that is a plain word and none of `keys`, `note`, `cc`, `bend` and `touch`, as `kb49:*:program`. A target that is a plain word on `band` or on a declared instrument, as `band:loop1` or `sid:pan`. Any source or target with the short name of such a declaration. The words behind such a target are not checked.
   - A mistake: a line that is not a declaration and has no `->`, an unknown short name, a channel other than `*` or 1 to 16, a known control or target out of its limits (`cc120`, `note128`, `voice4`, `sid:17:note1`, `sid:cutoff#`), a capital letter or another character in a word, and every limit of size.
   - A line with one target for later and others known is kept as a whole, so that it never half runs.
-- A line with a channel goes before the one with `*` on that channel, so `akai:*:keys0..59` and `akai:1:keys30..90` do not overlap: keys of channel 1 go by the second line, the others by the first. Two lines of the same channel, or both with `*`, may not overlap. Decided by the mapper lane, open for the owner.
+- A line with a channel goes before the one with `*` on that channel, so `kb49:*:keys0..59` and `kb49:1:keys30..90` do not overlap: keys of channel 1 go by the second line, the others by the first. Two lines of the same channel, or both with `*`, may not overlap. Decided by the mapper lane, open for the owner.
 - Lines end in LF or CR LF. A CR alone is one mistake on the line where it is, and the header is not said to be missing as well.
 - Limits: 32 KB, 400 lines of 160 bytes, 16 devices, 8 instruments, 256 targets in all, 16 declarations not built yet. Names in quotes are cleaned like names from the radio: what is not UTF-8 and control characters go, spaces at both ends too, and they are cut at 31 bytes where a letter ends. The file is hostile until it has been read.
 - Today each of 8 keyboards has a list of its own with 64 knobs. With the mapper there is one list for all devices. The stored ones are taken over once, and the old ones stay for going back.
@@ -136,7 +136,7 @@ pads:*:cc21    -> piano:2:cc7 backwards
 
 ## Setups on the board
 
-Built on lane/mapper-link, 2026-12-21, tested on the PC (`setups_test.cpp`) and in Brave against the mock. Not tried on a board. Of the lines only the keys of all channels run, as `akai:*:keys0..59 -> bass -12`. All others are kept in the text and shown as not built yet.
+Built on lane/mapper-link, 2026-12-21, tested on the PC (`setups_test.cpp`) and in Brave against the mock. Not tried on a board. Of the lines only the keys of all channels run, as `kb49:*:keys0..59 -> bass -12`. All others are kept in the text and shown as not built yet.
 
 - Each setup is a file `/fs/b/setups/NAME.txt`, written to a new name and renamed, as all files of the board. The one in use is kept in NVS. The first start makes an empty one, Main.
 - A name has 1 to 24 letters A to Z, digits, `-` and `_`, so no path, no space and no dot. Two names that differ only in capitals are the same. At most 16 setups, each 32 KB at most, the limit of the notation.
@@ -156,7 +156,7 @@ Built on lane/mapper-link, 2026-12-21, tested on the PC (`setups_test.cpp`) and 
 ## A device on the port of an instrument
 
 - The main board sends PORT for it, worked out from the setup, after every WELCOME and to units with CAN_PORT in HELLO only. Nobody sets it by hand:
-  - 0, the instrument keeps it and sends nothing. For a unit that the main board has no room for: 3 devices besides its own keyboard (`kDevices` 4). It is told 1 once there is room. An instrument without a main board, or after it has left, keeps it too.
+  - 0, the instrument keeps it and sends nothing. For a unit that the main board has no room for: 3 devices besides its own keyboard (`kDevices` 4). It is told 1 once there is room. An instrument without a main board, or after it has left, keeps it too. So does one whose switch, setting 6, is off.
   - 1, it plays and sends a copy: its keys play the instrument it is plugged into, and the main board needs them too, for a loop or a mapped knob. The start, while the main board knows nothing of the device yet, so that the instrument says what is plugged in and plays it as before. A loop on that instrument records those keys too.
   - 2, it only sends: its keys play another instrument, the chosen one, or none.
 - What 1 costs the radio, measured in a PC test (`what_a_copy_costs_the_radio`): 32.3 MIDI messages a second from the instrument while somebody plays 16 keys a second on its own keyboard, none on 0. The same with the pedal held down, and 38.1 when the radio loses a fifth, because what is held is sent again until it is confirmed. The test allows up to 52 a second: each key and its end, and what is held again every 50 ms. Nothing while nobody plays: an instrument in the band sends no HELLO then. When it starts again, one PORT to it and one KEYBOARD back come with its HELLO and WELCOME, against none on 0.

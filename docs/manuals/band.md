@@ -127,6 +127,14 @@ On: it comes back by itself whenever both boards are on, in any order. Off: it s
 
 Its place, its name and its knobs are kept either way.
 
+#### The band uses the keyboard plugged into it
+<!-- step unit-shares target="#units .unit .shares" optional -->
+On: a keyboard or pads in the USB port of this instrument still play it, and the band has them too, under Keyboards and pads. Off: they play this instrument only, and nothing of them goes to the band. The same switch is on the page of the instrument, and the last change on either side counts.
+
+Only an instrument that can pass on what is plugged into it has the switch, the SID for one. It is on from the factory. When you switch it off, whatever the keyboard there holds on other instruments ends at once, keys, pedal and bend. The instrument keeps the switch over a restart of either board, and it cannot be moved while the instrument is away.
+
+> Not tried on a board: The switch on the card has been tried against the mock server and in PC tests only.
+
 #### The tune of a SID
 <!-- step unit-tune target="#units .unit .tune-box" optional -->
 Play and stop the tune of a SID from here. Click its name for the list of tunes stored on that SID, with their lengths and a search. Click one and it plays from its start.
