@@ -42,6 +42,14 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 ## Manual stamps (2026-12-21)
 
 - The SID, bridge and synth manuals borrow the band's logo (`logo-of=band`), and inputs_hash then takes in all of the band's inputs. So a change to the looper code or main_board/loops/run.py makes all four PDFs stale, though only the band's pictures show it. Hashing only the band's page files for a borrowed logo would be exact. It changes manual.py, and with it every stamp, so do it together with the next change that rebuilds the manuals anyway. Rebuilds of band.pdf and sid.pdf are new bytes each time, since their mocks follow the clock.
+- Make the screenshots the same on every rebuild: the mocks use the wall clock (mock_server.py:313-439 play time, mock_main.py:160-230 beats) and unseeded random values (mock_main.py:627 load and temperature, mock_server.py:702 velocity). A fixed clock and seed while manual.py shoots would make a rebuild without a change of content the same bytes, and save about 6.5 MB of history each time.
+- manual.py:113: a syntax error in loops/run.py makes `check` crash with a traceback. Without git, tracked() falls back to isfile, so an include could be read from outside the repo.
+
+## Bench tool, left from the review of lane/tidy (2026-12-21)
+
+- runner.js:86: a bare 12-hex MAC right next to another hex character (0-9, a-f) is not redacted, for example "dev1AABBCCDDEEFF". The firmware sends none of those. README:58 says "next to _ or letters", which holds only for g-z.
+- runner.js:110: redact() keeps object keys as they are, so a MAC used as a key would pass. No API keys by MAC today.
+- collector.py: a POST body of about 990 "[" raises RecursionError, and a raw \x01 in the query raises InvalidURL. Both drop the connection. Only a local client can send them.
 
 ## Songs and undo, left from the reviews of lane/mb-fix (2026-12-21)
 
