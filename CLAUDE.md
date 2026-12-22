@@ -188,6 +188,7 @@ The v0.1 board in `hardware/` is a draft of the sound module: generated and chec
 - 2026-12-21: Picks of the lanes, taken by the main session and open for the owner: a tempo turned by a knob or tapped is no undo step, set on the page it is; undo of a step sets back only what that step is about; the title box of a song is gone, its name is the name it is saved under; a recovery copy from before a restart is kept until Open or Throw away; Upload asks Save or Don't save at Load, since browsers open the file picker only straight from a click; the band skin wins over the browser's pick on instrument pages, the main board's page keeps its own; the PDFs stay off the boards, a page names its manual; the lead-in is a pick of 1 to 4 bars next to Record and takes the place of the old count-in.
 - 2026-12-21: A guided tour on every page (owner): a guide icon in the corner of each area starts that area's walk-through, and a Guide button in the header opens a sheet with all tours. On a first visit the page offers the tour once and never again after a No.
 - 2026-12-21: A printed manual per board, book quality, with screenshots and call-out boxes (owner): one PDF each for the band, the SID, the synth, the MIDI bridge and every instrument after them. The tour and the PDF come from one source text so that they agree. Kept in the repo and attached to releases. On the boards too only if they fit once made; quality and completeness come first. A website for them may come later.
+- 2026-12-22: Picks of lane/songset and lane/tidy2, taken by the main session and open for the owner: a song keeps of each instrument what `band::in_song()` names, of the SID 241 of its 254 settings (sound, chip model, filter curve, transpose, volume; not silent, Shares port, skin, tune voices); taken at Save and Save as new, set again at Open, at a recovery copy or upload of our own file and at Play song from the first entry, not from another entry; an instrument away at Open gets them when it is back while that song is open, one of another kind or joining later gets nothing; a tune with more than 24 songs gets a number field "of N" in place of a key for each song; the guide's first-visit offer stands under the header up to 1100 px.
 
 ## Hardware v0.1 draft board (see hardware/README.md)
 
@@ -233,6 +234,7 @@ Not decided. Do not settle them in code.
 - The setup screen for Wi-Fi comes back on every visit without a saved network. Suggested: remember that it was skipped.
 - Does the case of an instrument still get a switch for Solo and Band, now that Add and Remove on the main board do it?
 - What are the goals of the band, in order? The list at the top is for the SID only.
+- Should a change of a sound or setting on an instrument mark the open song as not saved (*), so that Save, Don't save or Cancel is asked before it is lost? Built without it (lane/songset, 2026-12-22): a sound changed after Open is kept only by Save.
 
 ## Open items and unverified facts
 

@@ -48,6 +48,17 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 - For the owner: Clear, then record a new loop with a lead-in and an open length, then undo the Clear during the lead-in. The notes come back but the loop keeps the new take's 1 bar, so a note in bar 2 is past the end and is not heard. Retry keeps that. Suggested: undo puts back the old length too, and the take goes on as one recorded onto that loop. Not built, since it changes what the take does.
 - Undo while a key waits in the lead-in of another track takes back an older step, and when the key goes in it drops that redo. A tempo or mute step as the newest step does the same, since step() settles only the track of the step. Settling every recording track at undo could sound a key twice, once live and once from the loop.
 
+## Settings of a unit, songs and the bench tool, left from the reviews of lane/songset and lane/tidy2 (2026-12-22)
+
+- Found by lane/songset, older than it (seen at 5848235): in tests/both.h a unit with the SID's 254 settings that is deaf for 9 s, with several values changed, is never given its list again. The main board asks for page 13 for ever. If that is in BandUnit, a real SID that drops out like that shows no settings on the main board until it restarts, and a song's sounds wait for it. Details in host/esp32-web/main_board/README.md. Next to be fixed.
+- A unit whose list is half read is not saved from and gets no sounds until it is complete (conductor.cpp, `asking`). No test reaches that state yet.
+- The CRC plant of midi_file_that_is_broken was missed before lane/songset too.
+- A skin set through the SID's /api/settings after a WELCOME is set back to the band's skin within about 0.3 s, since the main board answers a CHANGED 7 that is not the band's skin by sending its own again, once. With the band's skin at 0 the SID's own pick goes back to 0. Fits "the band skin wins". No page sets it today.
+- tools/bench/runner.js: a MAC joined to 20 or more further hex digits makes a run of 32 or more, which is kept as a hash. Any 12 to 31 digit run, such as a time in ms as text, becomes an alias. No firmware string carries either.
+- main.js: `sharesKnown` is never pruned, a few bytes for each unit ever seen in a page's life.
+- No page test covers a "-dirty" build in the header since the mock's build is clean.
+- The first image build of lane/songset's last round died once with a gcc internal compiler error in an ESP-IDF file (esp_lcd_panel_rgb.c), and passed when built again. Watch for it again.
+
 ## Tune list and manual shots, left from their reviews (2026-12-21)
 
 - The 404 path of errand.cpp has no PC test, only the mock. It needs a check on the boards with an instrument that cannot list.
