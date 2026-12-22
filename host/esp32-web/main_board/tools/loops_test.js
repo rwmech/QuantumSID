@@ -39,14 +39,16 @@
   }
   // What the page said last, with a check that failed
   const told = () => ($('toast').classList.contains('show') ? ' (it said: ' + $('toast').textContent + ')' : '');
-  async function test(name, act_, check, ms) {
+  // about: what was seen, said with a failure
+  async function test(name, act_, check, ms, about = () => '') {
     try {
       if (act_) await act_();
-      results.push((await comes(check, ms) ? 'ok    ' : 'FAIL  ') + name + told());
+      results.push(await comes(check, ms) ? 'ok    ' + name : ('FAIL  ' + name + told() + ' ' + about()).trimEnd());
     } catch (e) {
-      results.push('FAIL  ' + name + ': ' + e.message + told());
+      results.push(('FAIL  ' + name + ': ' + e.message + told() + ' ' + about()).trimEnd());
     }
   }
+  const trackSays = (track) => () => JSON.stringify({ ...loopAt(track), clock: state.clock, now: trackNow(), clicks: CLICK.log.slice(-3) });
   const all = $('loops-screen');
   const inList = (track, what) => all.querySelector('.loop-list [data-track="' + track + '"] [data-do="' + what + '"]');
   const inOne = (what) => all.querySelector('.loop-one [data-do="' + what + '"]');
@@ -298,7 +300,10 @@
   async function recording() {
     pick(up('newBars'), '1');
     await until(() => state.loops.newBars === 1);
-    await test('recording counts in', () => type('F9'), () => loopAt(1).state === 'armed' && /Starts in \d/.test(inList(1, 'record').closest('li').textContent));
+    const clicked = CLICK.log.length;
+    await test('recording starts on the next bar', () => type('F9'), () => loopAt(1).state === 'armed' && !loopAt(1).lead && /Starts in \d/.test(inList(1, 'record').closest('li').textContent),
+      5000, trackSays(1));
+    await test('without a click, as the metronome is off', null, () => CLICK.log.length === clicked);
     await test('and begins', null, () => loopAt(1).state === 'recording', 9000);
     await test('what is played is in the loop, with its time', async () => {
       await until(() => headOf(1) > 900);
@@ -310,12 +315,113 @@
     await test('a round later it is heard', () => played(), async () => (await played()).some((m) => m[1] === 2 && m[2] === 0x90 && m[3] === 38), 5000);
     await test('a press ends it and the loop goes on', () => inList(1, 'record').click(), () => loopAt(1).state === 'playing');
     await test('Stop waits for the bar line, twice does not', async () => { inOne('stop').click(); await wait(60); inOne('stop').click(); }, () => loopAt(1).state === 'stopped', 400);
-    await test('with the first key', async () => { pick(up('countIn'), 'key'); await until(() => state.loops.firstKey); type('F1'); type(' ', { key: ' ' }); await until(() => !state.clock.running && trackNow() === 0); await cmd({ do: 'clear', track: 0 }); await until(() => loopAt(0).state === 'empty'); type('F9'); },
+    await test('with the first key', async () => { pick(up('start'), 'key'); await until(() => state.loops.firstKey); type('F1'); type(' ', { key: ' ' }); await until(() => !state.clock.running && trackNow() === 0); await cmd({ do: 'clear', track: 0 }); await until(() => loopAt(0).state === 'empty'); type('F9'); },
       () => loopAt(0).state === 'armed' && /Waits for your first key/.test(all.textContent));
     await test('which is beat 1 and starts the band', async () => { await key(1, 50, 90); await wait(100); await key(1, 50, 0); }, async () => state.clock.running && (await board(0)).some((e) => e.at === 0 && e.a === 50));
     await cmd({ do: 'record', track: 0, on: false });
     up('halt').click();
-    pick(up('countIn'), '1');
+    pick(up('start'), 'bar');
+    await until(() => !state.loops.firstKey && !state.clock.running && !isOn.record(loopAt(0)));
+    // A lead-in of two bars, and a retry
+    await cmd({ do: 'clear', track: 0 });
+    await until(() => loopAt(0).state === 'empty');
+    await test('the lead-in is picked beside the key', () => pick(inOne('leadBars'), '2'), () => state.loops.leadIn === 2 && inOne('leadBars').value === '2');
+    // Record of this track was pressed moments ago, and the page shows it off again as it was then:
+    // a press within 600 ms of that answer counts as the same press, and is let go
+    await wait(700);
+    let leadAt = 0;
+    await test('Lead-in records after it, and Retry waits for the take', () => inOne('lead').click(), () => {
+      const l = loopAt(0);
+      leadAt = l.origin;
+      return l.state === 'armed' && l.lead === 2 && !l.key && inOne('retry').disabled && inOne('lead').getAttribute('aria-pressed') === 'true'
+        && /Lead-in, starts in \d/.test(inList(0, 'record').closest('li').textContent);
+    }, 3000, trackSays(0));
+    await test('it clicks on the 8 beats of the lead-in', null, () => {
+      const at = leadAt / TICKS, got = CLICK.log.filter((c) => c.beat >= at - 8 && c.beat < at);
+      return got.length === 8 && got.every((c) => c.accent === (mod(c.beat, state.clock.beats) === 0));
+    }, 9000, trackSays(0));
+    await test('then records, and Retry can be pressed', null, () => loopAt(0).state === 'recording' && !inOne('retry').disabled, 9000, trackSays(0));
+    await test('Retry throws the take away and leads in again', async () => {
+      await key(1, 52, 90);
+      await wait(100);
+      await key(1, 52, 0);
+      await until(async () => (await board(0)).length === 1);
+      inOne('retry').click();
+    }, async () => loopAt(0).state === 'armed' && loopAt(0).lead === 2 && loopAt(0).origin > leadAt && !(await board(0)).length, 5000, trackSays(0));
+    await cmd({ do: 'record', track: 0, on: false });
+    await until(() => !isOn.record(loopAt(0)));
+    up('halt').click();
+    await until(() => !state.clock.running);
+    let ready = 0;  // where the bar to get ready ends
+    const before = CLICK.log.length;
+    await test('with the band standing still, Record gives a bar to get ready', () => type('F9'), () => {
+      const l = loopAt(0);
+      ready = l.origin;
+      return l.state === 'armed' && l.lead === 1 && state.clock.running && /Lead-in, starts in \d/.test(inList(0, 'record').closest('li').textContent);
+    }, 3000, trackSays(0));
+    await test('with a click on each of its beats, the first one higher', null, () => {
+      const at = ready / TICKS, got = CLICK.log.slice(before).filter((c) => c.beat >= at - 4 && c.beat < at);
+      return got.length === 4 && got.every((c) => c.accent === (mod(c.beat, state.clock.beats) === 0));
+    }, 6000, trackSays(0));
+    await cmd({ do: 'record', track: 0, on: false });
+    await until(() => !isOn.record(loopAt(0)));
+    await test('Shift F9 records after the lead-in too', () => type('F9', { shiftKey: true }), () => loopAt(0).state === 'armed' && loopAt(0).lead === 2);
+    await test('and Ctrl F9 is Retry', async () => { await until(() => loopAt(0).state === 'recording', 9000); type('F9', { ctrlKey: true }); }, () => loopAt(0).state === 'armed');
+    await cmd({ do: 'record', track: 0, on: false });
+    pick(inOne('leadBars'), '1');
+    up('halt').click();
+    await until(() => !state.clock.running && state.loops.leadIn === 1);
+    // The songs further down want notes in the first loop, as the first key left them before the
+    // lead-in took its place
+    await putNotes(0, 3);
+    await until(() => loopAt(0).state !== 'empty');
+  }
+
+  // The metronome sounds in this browser. How far its clicks are from the beats of the board is
+  // measured against the board's own clock, asked for with /__beat between two times of the page
+  async function metronome() {
+    const truth = async () => {
+      let best = null;
+      for (let i = 0; i < 15; i++) {
+        const t0 = performance.now(), b = await (await fetch('/__beat')).json(), t1 = performance.now();
+        if (b.running && (!best || t1 - t0 < best.rtt)) best = { rtt: t1 - t0, zero: b.zero / 1000 + (t0 + t1) / 2 - b.now / 1000, beat: 6e6 / b.tempo };
+      }
+      return best;
+    };
+    const off = async (from) => {
+      const t = await truth(), all = CLICK.log.filter((c) => c.at >= from);
+      const err = all.map((c) => c.at - (t.zero + c.beat * t.beat));
+      return { n: all.length, rtt: t.rtt, most: Math.max(...err.map(Math.abs)), mean: err.reduce((a, b) => a + b, 0) / (err.length || 1),
+        accents: all.every((c) => c.accent === (mod(c.beat, state.clock.beats) === 0)) };
+    };
+    const say = (m) => m.n + ' clicks, ' + m.most.toFixed(1) + ' ms at most, ' + m.mean.toFixed(1) + ' ms on average, asked within ' + m.rtt.toFixed(1) + ' ms';
+    await test('the metronome is off from the start', null, () => state.loops.metronome === false && up('metronome').getAttribute('aria-pressed') === 'false');
+    up('metronome').click();
+    await until(() => state.loops.metronome && up('metronome').getAttribute('aria-pressed') === 'true');
+    up('run').click();
+    await until(() => state.clock.running);
+    await wait(3000);  // beat 0 settles on the earliest of the states
+    let from = performance.now();
+    await wait(8000);
+    const first = await off(from);
+    console.log('click: ' + say(first));
+    await test('on, it clicks on every beat of the band, the first of a bar higher: ' + say(first), null, () => first.n >= 15 && first.accents && first.most < 10);
+    pick(up('tempo'), '150');
+    await until(() => state.clock.tempo === 15000);
+    await wait(3000);
+    from = performance.now();
+    await wait(6000);
+    const faster = await off(from);
+    console.log('click at 150: ' + say(faster));
+    await test('and follows another tempo: ' + say(faster), null, () => faster.n >= 13 && faster.accents && faster.most < 10);
+    up('metronome').click();
+    await until(() => !state.loops.metronome);
+    await wait(400);
+    const clicks = CLICK.log.length;
+    await test('off, it clicks no more', () => wait(1500), () => CLICK.log.length === clicks && up('metronome').getAttribute('aria-pressed') === 'false');
+    up('halt').click();
+    pick(up('tempo'), '120');
+    await until(() => !state.clock.running && state.clock.tempo === 12000);
   }
 
   async function rest() {
@@ -342,11 +448,6 @@
       || [inList(0, 'mute'), inList(0, 'solo'), inOne('lessBars'), inOne('moreBars'), up('slower'), up('faster')].every((n) => n.offsetWidth >= 40 && n.offsetHeight >= 40));
     await test('pads and knobs can record, stop, mute and take over', null, () => ['looprecord 1', 'loopstop 1', 'loopmute 1', 'looptake 1', 'looprecord', 'loopundo', 'loopstop', 'looptake', 'loopmute']
       .every((m) => all.querySelector('[data-map="' + m + '"]')));
-    const clickNote = () => all.querySelector('[data-show="clickNote"]');
-    await test('the click is off from the start', null, () => state.loops.click === -1 && up('click').value === '-1' && clickNote().hidden);
-    await test('an instrument plays it, and the page says what it costs a SID', () => pick(up('click'), '1'),
-      () => state.loops.click === 1 && !clickNote().hidden && /3 voices/.test(clickNote().textContent) && [...up('click').options].map((o) => o.textContent).includes(unitName(2)));
-    await test('and off again', () => pick(up('click'), '-1'), () => state.loops.click === -1 && clickNote().hidden);
     await test('no errors and no blocked requests', null, () => !problems.length);
   }
 
@@ -445,8 +546,11 @@
     URL.createObjectURL = (b) => { blob = b; return made(b); };
     HTMLAnchorElement.prototype.click = function () { saved = { href: this.href, name: this.download }; };
     saved = null;
+    // As it was saved: with the date of the Save, which the list has, and not that of the download
+    const kept = (await (await fetch('/api/songs')).json()).songs.find((one) => one.name === 'First set');
+    const asSaved = new Uint8Array(await (await fetch('/api/song.mid?date=' + kept?.date)).arrayBuffer());
     await test('one kept on the board comes down as it was saved', () => inSheet('shelfDownload', 'First set').click(),
-      async () => saved?.name === 'First set.mid' && blob && new Uint8Array(await blob.arrayBuffer()).join() === ours.join(), 8000);
+      async () => saved?.name === 'First set.mid' && blob && asSaved.length > 100 && new Uint8Array(await blob.arrayBuffer()).join() === asSaved.join(), 8000);
     saved = null;
     await test('renamed, it is the open song still, and Enter says yes', async () => {
       inSheet('shelfRename', 'First set').click();
@@ -564,8 +668,11 @@
     inOffer('songCancel').click();
 
     await test('our own file goes back as it was', () => choose(ours), () => !offerBox().hidden && /Saved by a band/.test(offerBox().textContent) && !offerBox().querySelector('table'), 8000);
-    await test('loaded', load, async () => offerBox().hidden && loopAt(0).state !== 'empty'
-      && (await board(0)).map((e) => JSON.stringify(e)).sort().join() === before, 8000);
+    let got = '';
+    await test('loaded', load, async () => {
+      got = (await board(0)).map((e) => JSON.stringify(e)).sort().join();
+      return offerBox().hidden && loopAt(0).state !== 'empty' && got === before;
+    }, 8000, () => JSON.stringify({ hidden: offerBox().hidden, state: loopAt(0).state, toast: $('toast').textContent, got: got.slice(0, 400), before: before.slice(0, 400) }));
     await test('with the name in the file, as a new song that is not saved', null, () => state.loops.song.title === 'First set' && songIs('', true));
     // One of ours with a note changed by another program, and one cut short
     const first = (await board(0)).find((e) => e.kind === 0);
@@ -760,6 +867,7 @@
     await steps();
     await sounds();
     await recording();
+    await metronome();
     await rest();
     await songs();
     await skins();

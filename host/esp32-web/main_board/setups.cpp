@@ -896,7 +896,9 @@ const char *Setups::use(const char *name)
     if (!ok_ || i < 0) {
         return "There is no setup with that name";
     }
-    store_again();  // a change of the one in use that waits, before it is left
+    if (!store_again()) {  // a change of the one in use that waits, before it is left, or it is lost
+        return "The last change of the setup in use could not be stored yet, so it stays in use. Try again in a moment";
+    }
     if (!files_.keep_in_use(names_[i])) {
         return "The setup could not be stored";
     }

@@ -25,7 +25,7 @@ Each has a pick. Without an answer the pick gets built.
 - Mono or stereo takes: mono, 44.1 kHz, 16 bits (pick). Stereo halves every time given here, and a guitar or a voice is mono. The mix, if the recorder takes it, is stereo.
 - A clip made longer than its audio: it repeats (pick), as a loop does, or silence follows.
 - One recorder, how many tracks: one track that plays up to 8 clips at once (pick). Several tracks on one board, such as guitar and voice, need the main board to give one instrument several tracks. Possible later.
-- The click while a microphone records: only on the recorder's headphone out (pick), so that the microphone does not hear it. Today the click is played by an instrument chosen on the Looper page, which a microphone in the same room would record.
+- The click while a microphone records: only on the recorder's headphone out (pick), so that the microphone does not hear it. Today the click sounds in the browser of the Looper page, from the speakers of that computer or tablet, which a microphone in the same room would record.
 - How a song with audio is kept: one .zip without compression that holds song.mid and the clips as WAV files (pick), a folder of loose files, or the audio inside the .mid as exclusive messages (no: other programs choke on 100 MB of SysEx, and the board's limit for a .mid is 512 KB).
 
 ## Audio in

@@ -600,6 +600,9 @@ TEST(setups_on_the_board)
     again.json(k);
     CHECK(k.text().find("\"unstored\":true") != std::string::npos);
     CHECK(!again.store_again() && !again.commit());
+    // Another one is not taken meanwhile, or the change would be lost with the switch
+    CHECK(again.use("Gig") != nullptr);
+    CHECK(strcmp(again.in_use(), "Copy") == 0 && again.unstored());
     f.full = false;
     CHECK(again.store_again() && !again.unstored());
     CHECK(f.files["Copy"].find("keys0..29") != std::string::npos);

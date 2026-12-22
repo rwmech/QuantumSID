@@ -23,11 +23,11 @@ Proposed and put to the owner, who has not objected: a song is a standard MIDI f
 
 After he tried it on the board. Details in CLAUDE.md, decisions log.
 
-- Lead-in record of 1 to 4 bars, with the click during the lead-in.
-- A metronome that clicks whenever the clock runs, switched on the Looper page.
-- Retry: throw the take away and record again at the same bar.
+- Lead-in record of 1 to 4 bars, with the click during the lead-in. Built on lane/looper2, not tried on a board.
+- A metronome that clicks whenever the clock runs, switched on the Looper page. Built on lane/looper2, not tried on a board.
+- Retry: throw the take away and record again at the same bar. Built on lane/looper2, not tried on a board.
 - Drag and drop of recorded bars to any bar on the screen, and a panel on click to quantize, shorten, lengthen and move it off the beat.
-- The click and the metronome sound in the browser, as a sound file played in time with the band's clock, not on an instrument (owner 2026-12-21). The looper is used from the page anyway.
+- The click and the metronome sound in the browser, as a sound file played in time with the band's clock, not on an instrument (owner 2026-12-21). The looper is used from the page anyway. Built on lane/looper2: the page makes the sound itself, no file. Lead-in and Retry from a pad of a keyboard are not built, Record is.
 - Songs keep the settings and sounds of each instrument and set them again on load and play.
 - File handling for songs: a Song button at the top that drops a sheet with the songs, New, Save, Save as new, Upload, Rename, Duplicate, Download and Delete, ask before unsaved changes are lost, and a recovery copy every 30 s (owner 2026-12-21).
 - Undo and redo of everything in the song, 100 steps in PSRAM (owner 2026-12-21).
@@ -55,14 +55,9 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 
 ## Songs and undo, left from the reviews of lane/mb-fix (2026-12-21)
 
-- loops_test.js, "one kept on the board comes down as it was saved": fails about once in four runs. Likely cause: Save stamps the file with the second of the Save (loops.js:735), Download with a later one (loops.js:676), and the date is in the file (common/band_midi_file.cpp:166). Download with date=0 or compare without those 8 bytes. The page is not at fault.
-- Loading a song does not set the band's tempo and beats, though the file carries them now.
-- Renaming an instrument does not make the song unsaved.
-- Removing an instrument and adding it again marks the song unsaved.
-- use() takes no notice of store_again().
+- Done on lane/looper2: the flaky check of a kept song (it compares with the file at the date of the Save now), loading a song sets the tempo of the band and its beats while the clock stands still, renaming an instrument makes the song unsaved, removing one and adding it again does not, and use() of setups refuses while a change of the one in use waits to be stored.
 - The wiring of still() and keep_clock in stage.cpp has no PC test, since stage.cpp is not in the PC build. The error line of the song sheet has no page test.
 - rooms_test.cpp:36: the free figure it prints underflows when the rooms are too big. The check itself holds.
-- docs/manuals/band.md: the tour "loop-song" sits on the Play song row but starts with the Song key outside it. "Undo and redo" names the instrument of a loop as a step of its own; the board records it as an edit.
 
 ## Pages and manuals, asked for by the owner 2026-12-21
 

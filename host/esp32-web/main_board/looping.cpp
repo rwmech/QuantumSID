@@ -22,7 +22,7 @@ using band::Looper;
 
 const char *const kNonsense = "That request makes no sense";
 constexpr uint8_t kPage[6] = {};  // its options are kept as if they were those of an instrument
-constexpr size_t kOptionsSize = 4 + 5 + 4;  // QLO2. QLO1 of before had no click
+constexpr size_t kOptionsSize = 4 + 5 + 4;  // QLO3, and QLO2 of before with its count-in and click. QLO1 had no click
 constexpr size_t kOptionsBefore = 4 + 4 + 4;
 
 void put32(uint8_t *to, uint32_t v)
@@ -94,6 +94,7 @@ int64_t Looping::run(int64_t now)
 void Looping::catch_up(int64_t now)
 {
     uint8_t id[kPlaces][6];
+    uint32_t name[kPlaces];
     bool there[kPlaces], set;
     int items;
     band::Beat beat = {};
@@ -104,6 +105,10 @@ void Looping::catch_up(int64_t now)
         items = inbox_.take(item_);
         for (int i = 0; i < kPlaces; i++) {
             there[i] = band_.who(i + 1, id[i]);
+            name[i] = 2166136261u;
+            for (const char *c = band_.called(i + 1); *c; c++) {
+                name[i] = (name[i] ^ static_cast<uint8_t>(*c)) * 16777619u;
+            }
         }
         const uint32_t changes = band_.clock().changes();
         tempo_ = band_.clock().tempo();
@@ -122,7 +127,13 @@ void Looping::catch_up(int64_t now)
     }
     for (int i = 0; i < kPlaces; i++) {
         follow(i, there[i], id[i]);
-        owner_[i].channel_open = owner_[i].channel_open || !looper_.recording(i);
+        Owner &o = owner_[i];
+        o.channel_open = o.channel_open || !looper_.recording(i);
+        if (o.is == Owner::Is::Ready && there[i]) {  // a new name goes into the song, one that comes along does not
+            renames_ += o.named && o.name != name[i];
+            o.name = name[i];
+            o.named = true;
+        }
     }
     for (int i = 0; i < items; i++) {
         now_ = std::max(now_, item_[i].at);  // it can have come after `now` was looked at
@@ -455,11 +466,31 @@ const char *Looping::load_song(const cJSON *body, int64_t now, Json &left)
         return busy ? busy : kChanged;
     }
     songs_.swap_in(there, looper_, *this, static_cast<uint64_t>(now_));
+    take_clock(songs_.song());
     deliver();
     songs_.left(left);
     name_[0] = 0;  // from elsewhere: a new song that is not saved
     dirty_ = true;
     return nullptr;
+}
+
+// The tempo and the bar of a song that was loaded go to the band. The bar only while the clock
+// stands still, as on the page: a bar that changes under a loop that plays would move it
+void Looping::take_clock(const band::Song &s)
+{
+    Held g(conductor_);  // after the lock of the loops, as everywhere
+    Clock &clock = band_.clock();
+    const bool tempo = s.tempo >= Clock::kSlowest && s.tempo <= Clock::kFastest && s.tempo != clock.tempo();
+    if (tempo) {
+        clock.set_tempo(s.tempo, now_);
+    }
+    // The beats in a bar only while the clock stands still, as set_beats() says, since the bars are
+    // counted from beat 0 and loops that play would jump
+    const bool beats = s.beats != clock.beats() && clock.set_beats(s.beats);
+    if (tempo || beats) {
+        band_.clock_kept();
+        g.sent = true;
+    }
 }
 
 const char *Looping::take_in(size_t size, int64_t now)
@@ -623,16 +654,18 @@ const char *Looping::shelf(const cJSON *body, int64_t now, Json &out)
 }
 
 // All that a MIDI file of the song holds, as a number that changes with it: the notes of every
-// pattern, the past, tempo, beats, the settings of each track and the title. A tempo turned by a
-// knob is no step of the past, and the notes of a round after its first are none either, but both
-// go into the file. The loops an instrument brings along when it joins do not count, so that the
-// song is still saved after a restart. Under the lock
+// pattern, the past, tempo, beats, the settings of each track, the names of the instruments and
+// the title. A tempo turned by a knob is no step of the past, and the notes of a round after its
+// first are none either, but both go into the file. The loops an instrument brings along when it
+// joins do not count, so that the song is still saved after a restart, and neither does what goes
+// with one that leaves, so that it is saved again once it is back. Under the lock
 uint32_t Looping::song_state() const
 {
     uint32_t sum = 2166136261u;
     const auto add = [&](uint32_t n) { sum = (sum ^ n) * 16777619u; };
     add(looper_.changes() - brought_);
-    add(looper_.past_changes());
+    add(looper_.past_changes() - past_brought_);
+    add(renames_);
     add(static_cast<uint32_t>(tempo_));
     add(static_cast<uint32_t>(beats_));
     add(settings_changes_);  // the open pattern is left out: a song that plays changes it
@@ -737,11 +770,12 @@ bool Looping::news(int64_t now)
         add(static_cast<uint32_t>(t.mute | t.solo << 1 | t.taken << 2 | t.lost << 3 | t.ready << 4 | t.there << 5) | static_cast<uint32_t>(t.voices) << 8);
         notes = (notes ^ t.changed) * 16777619u;
         add(static_cast<uint32_t>(t.origin));
+        add(static_cast<uint32_t>(t.lead | t.key << 8));
         add(static_cast<uint32_t>(t.early));
     }
     add(static_cast<uint32_t>(v.past.undos | v.past.redos << 16));
     add(v.past.changes);
-    add(static_cast<uint32_t>(v.first_key | v.stay << 1 | v.kept << 2 | v.count_in << 8 | v.new_bars << 16 | static_cast<uint8_t>(v.click) << 24));
+    add(static_cast<uint32_t>(v.first_key | v.stay << 1 | v.kept << 2 | v.metronome << 3 | v.lead_in << 8 | v.new_bars << 16));
     add(static_cast<uint32_t>(v.song.playing | v.song.entries << 1 | (v.song.entry & 0xFF) << 9 | (v.song.bars & 0x7FFF) << 17));
     for (const char *c = v.song.title; *c; c++) {
         add(static_cast<uint8_t>(*c));
@@ -759,16 +793,16 @@ bool Looping::news(int64_t now)
 
 Looping::Options Looping::options() const
 {
-    return {looper_.count_in, looper_.new_bars, looper_.start == Looper::Start::FirstKey, looper_.stay, static_cast<int8_t>(looper_.click)};
+    return {looper_.lead_in, looper_.new_bars, looper_.start == Looper::Start::FirstKey, looper_.stay, looper_.metronome};
 }
 
 void Looping::set_options(const Options &o)
 {
-    looper_.count_in = o.count_in;
+    looper_.lead_in = o.lead_in;
     looper_.new_bars = o.new_bars;
-    looper_.start = o.first_key ? Looper::Start::FirstKey : Looper::Start::CountIn;
+    looper_.start = o.first_key ? Looper::Start::FirstKey : Looper::Start::NextBar;
     looper_.stay = o.stay;
-    looper_.click = o.click;
+    looper_.metronome = o.metronome;
 }
 
 void Looping::keep(Files &files, int64_t now, bool at_once)
@@ -802,7 +836,10 @@ void Looping::keep(Files &files, int64_t now, bool at_once)
             if (gone && leaving) {
                 Held g(loops_);
                 now_ = std::max(now_, now);
+                const uint32_t was = looper_.changes(), past = looper_.past_changes();
                 looper_.empty(i, static_cast<uint64_t>(now_), *this);
+                brought_ += looper_.changes() - was;  // it takes along what it brought, and that changes no song either
+                past_brought_ += looper_.past_changes() - past;
                 outs_ = 0;  // there is nobody to hear it
                 o = Owner();
             }
@@ -825,12 +862,12 @@ void Looping::keep(Files &files, int64_t now, bool at_once)
     }
     if (!(o == stored_options_) && now >= options_again_) {
         uint8_t *const f = room_.file;
-        memcpy(f, "QLO2", 4);
-        f[4] = o.count_in;
+        memcpy(f, "QLO3", 4);
+        f[4] = o.lead_in;
         f[5] = o.new_bars;
         f[6] = o.first_key;
         f[7] = o.stay;
-        f[8] = static_cast<uint8_t>(o.click + 1);
+        f[8] = o.metronome;
         put32(f + 9, qsid::crc32(f, 9));
         kept_ = files.write(kPage, f, kOptionsSize);
         if (kept_) {
@@ -903,10 +940,13 @@ bool Looping::load_options(Files &files)
     stored_options_ = options();
     kept_ = is != Files::Is::Broken;
     const uint8_t *const f = room_.file;
-    const bool now = size == kOptionsSize && is_ours(f, size, "QLO2", kOptionsSize) && f[8] <= band::kTracks;
+    // QLO2 and QLO1 of before had a count-in of 1 to 4 bars where the lead-in is now, and the
+    // click of an instrument, which is gone. The metronome is off for them
+    const bool now = size == kOptionsSize && is_ours(f, size, "QLO3", kOptionsSize) && f[8] <= 1;
+    const bool two = size == kOptionsSize && is_ours(f, size, "QLO2", kOptionsSize) && f[8] <= band::kTracks;
     const bool before = size == kOptionsBefore && is_ours(f, size, "QLO1", kOptionsBefore);
-    if (is == Files::Is::There && (now || before) && f[4] >= 1 && f[4] <= 4 && f[5] <= band::kMaxPatternBars) {
-        stored_options_ = {f[4], f[5], f[6] != 0, f[7] != 0, static_cast<int8_t>(now ? f[8] - 1 : -1)};
+    if (is == Files::Is::There && (now || two || before) && f[4] >= 1 && f[4] <= Looper::kMostLeadIn && f[5] <= band::kMaxPatternBars) {
+        stored_options_ = {f[4], f[5], f[6] != 0, f[7] != 0, now && f[8] != 0};
         set_options(stored_options_);
     }
     return true;

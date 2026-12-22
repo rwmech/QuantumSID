@@ -2,7 +2,7 @@
  * loops.js
  * Description: the Looper page: records, plays and edits one loop for each instrument
  * Status: complete for loops, songs kept on the board and a song as a MIDI file, without editing scenes
- * Required: base.js, help.js, loops_look.js (the layout), main.js (state, units(), clock(), band(),
+ * Required: base.js, help.js, loops_look.js (the layout), click.js, main.js (state, units(), clock(), band(),
  *           beatZero, beatMs()), and /api/loop and /api/loops as main_board/loops/loop_json.h has them,
  *           /api/song and /api/song.mid as main_board/loops/song_json.h, /api/songs as
  *           main_board/loops/README.md
@@ -21,11 +21,13 @@
 
 Object.assign(HELP, {
   'loop_tempo': ['Tempo', 'Beats in a minute, for the whole band. All loops follow it at once, also while they play.', 'Record slowly, then play it faster.'],
-  'loop_start': ['Recording starts', 'After one or more bars in which you get ready, or with the first key you press. The first key is beat 1 then, and it starts the band if it stands still.', 'Use the first key for a part that you know by heart.'],
+  'loop_start': ['Recording starts', 'On the next bar line, at least a beat away, or with the first key you press. The first key is beat 1 then, and it starts the band if it stands still. If the band stands still, Record starts it and gives you one bar to get ready, with a click.', 'Use the first key for a part that you know by heart.'],
+  'loop_lead': ['Lead-in', 'Records after the bars you pick beside it, counted from the next bar line, and clicks on every beat of them, so that you are in the beat when the take starts. The first beat of a bar clicks higher. The board keeps the number of bars.', 'Shift F9 on the computer keyboard.'],
+  'loop_retry': ['Retry', 'Throws the take away, so that the loop is as it was before it, and records again from the same bar of the loop, with the lead-in again if it had one. A take and its retries are one step for Undo.', 'Ctrl F9 on the computer keyboard.'],
   'loop_new': ['Length of a new loop', 'How many bars a loop gets that has nothing in it yet. Until I stop makes it as long as you play, to the nearest bar. When it is full it starts over, and what you play then is added to it, or recording ends there.', 'Take 4 bars for chords and 1 for drums.'],
   'loop_step': ['Step', 'How fine the rows are, and what Quantise moves notes to. A sixteenth fits most music. Notes between two rows keep their exact time and have a small orange mark: above the middle is early, below is late.'],
   'loop_voices': ['Notes at once', 'How many notes of this loop may sound together. With 1 a new note ends the one before, so the loop leaves the other voices of a SID free for you or for a tune.'],
-  'loop_click': ['Click', 'A short high note on every beat while something is recorded, and during the count-in. The first beat of a bar is higher and louder. It is never recorded. Pick the instrument that plays it.', 'On a SID it takes one of its three voices.'],
+  'loop_metronome': ['Metronome', 'Clicks on every beat while the clock of the band runs, recording or not. The click sounds in this browser, from the speakers of this computer or tablet, and is never recorded. With it off, the page clicks only during a lead-in.', 'A browser sounds only after you have pressed something on the page.'],
   'loop_song': ['Song', 'All loops of all instruments, with their scenes and the order in which the scenes play. Play song goes through that order from the start.'],
   'loop_shelf': ['Songs on the board', 'Each song is all loops of all instruments, kept on the main board as a MIDI file. Save keeps what you have under its name, Save as new under another. Download gives you the file, to keep or to open in another program, and Upload puts the parts of a MIDI file from elsewhere on the instruments you choose.', 'Changes that are not saved are copied to the board every 30 seconds, so that a restart does not lose them.'],
   'loop_early': ['Earlier', 'Some sounds need time before you hear them. Set how many milliseconds earlier the notes of this loop leave. Less than 0 makes them later.', 'Raise it until a slow pad sits on the beat.'],
@@ -212,14 +214,31 @@ const isOn = {
   mute: (l) => l.mute,
   solo: (l) => l.solo,
 };
-function toggle(what, track) {
+function toggle(what, track, more = {}) {
   const l = loopAt(track);
   if (!l) return;
   const key = what + track, w = waits.get(key), was = isOn[what](l);
   if (w && w.was === was && performance.now() < w.until) return;
   const until = { was, until: Infinity };
   waits.set(key, until);
-  command(what, track, { on: !was }).then(() => { until.until = performance.now() + 600; });
+  command(what, track, { on: !was, ...(was ? {} : more) }).then(() => { until.until = performance.now() + 600; });
+}
+
+// The click of the page, see click.js: on every beat with the metronome, else in the bars of a
+// lead-in. A beat of the band is TICKS of its ticks, as the origin of a loop counts them
+function clickOf(beat) {
+  const c = state?.clock, loops = state?.loops;
+  if (!c?.running || !loops) return 0;
+  const kind = mod(beat, c.beats) === 0 ? 2 : 1;
+  if (loops.metronome) return kind;
+  const tick = beat * TICKS;
+  return loops.tracks.some((l) => l && l.state === 'armed' && l.lead > 0 && !l.key && tick < l.origin && tick >= l.origin - l.lead * barTicks()) ? kind : 0;
+}
+let clickPlan = '';
+function planClicks() {
+  const plan = JSON.stringify([state.loops.metronome, state.loops.tracks.map((l) => l && l.state === 'armed' && [l.origin, l.lead, l.key])]);
+  if (plan !== clickPlan) CLICK.again();
+  clickPlan = plan;
 }
 
 // A list of { out, in }: takes one event out, puts one in, or both. All of it is one step for undo
@@ -509,10 +528,11 @@ const DO = {
     else toast('Enter a tempo from 30 to 300 beats a minute');
   },
   beatsInBar: (track, node) => clock('beats', { beats: Number(node.value) }),
-  countIn: (track, node) => options(node.value === 'key' ? { firstKey: true } : { firstKey: false, countIn: Number(node.value) }),
+  start: (track, node) => options({ firstKey: node.value === 'key' }),
+  leadBars: (track, node) => options({ leadIn: Number(node.value) }),
+  metronome: () => options({ metronome: !state.loops.metronome }),
   newBars: (track, node) => options({ newBars: Number(node.value) }),
   stay: (track, node) => options({ stay: node.value === 'over' }),
-  click: (track, node) => options({ click: Number(node.value) }),
   step: (track, node) => {
     const at = cursor.row * step;
     step = Number(node.value);
@@ -524,6 +544,8 @@ const DO = {
   choose: (track) => band('choose', { place: track + 1 }),
   // The board gives the keyboard to that instrument too
   record: (track) => toggle('record', track),
+  lead: (track) => toggle('record', track, { lead: true }),
+  retry: (track) => command('retry', track),
   main: (track) => {
     const now = loopAt(track).state;
     if (now === 'taken' || now === 'playing' || now === 'over') toggle('take', track);
@@ -844,13 +866,14 @@ const fillInput = (node, value) => { if (document.activeElement !== node) node.v
 const nameOf = (track) => unitName(track + 1);
 // These work without a loop. The rest wait until the board has one for the instrument
 const FREE = new Set(['shelf', 'shelfClose', 'shelfNew', 'shelfSave', 'shelfSaveAs', 'shelfOpen', 'shelfRename', 'shelfDuplicate', 'shelfDownload', 'shelfDelete',
-  'shelfAnswer', 'recoverOpen', 'recoverDrop', 'songOpen', 'songFile', 'songSave', 'songPlay', 'songStop', 'songPlace', 'songTo', 'songPrograms', 'songLoad', 'songCancel', 'run', 'halt', 'counter', 'beats', 'tempo', 'beatsInBar', 'countIn', 'newBars', 'stay', 'click', 'clickNote', 'step', 'follow', 'octave', 'kept', 'slower', 'faster', 'tap', 'octaveDown', 'octaveUp', 'pick']);
+  'shelfAnswer', 'recoverOpen', 'recoverDrop', 'songOpen', 'songFile', 'songSave', 'songPlay', 'songStop', 'songPlace', 'songTo', 'songPrograms', 'songLoad', 'songCancel', 'run', 'halt', 'counter', 'beats', 'tempo', 'beatsInBar', 'start', 'leadBars', 'metronome', 'newBars', 'stay', 'step', 'follow', 'octave', 'kept', 'slower', 'faster', 'tap', 'octaveDown', 'octaveUp', 'pick']);
 
 function wordOf(track) {
   const l = loopAt(track);
   if (l.state === 'armed') {
     const beats = Math.ceil((l.origin - bandTick()) / TICKS);
-    return state.loops.firstKey || !state.clock.running || beats <= 0 ? 'Waits for your first key' : 'Starts in ' + beats;
+    if (l.key) return 'Waits for your first key';
+    return !state.clock.running || beats <= 0 ? 'Get ready' : (l.lead ? 'Lead-in, starts in ' : 'Starts in ') + beats;
   }
   if (l.lost && (l.state === 'over' || l.state === 'recording')) return 'Full, notes are lost';
   if (!l.ready) return 'Its loops are being read';
@@ -893,20 +916,16 @@ const SHOW = {
   beats: (n) => { if (n.children.length !== state.clock.beats) n.replaceChildren(...Array.from({ length: state.clock.beats }, () => el('i'))); },
   tempo: (n) => fillInput(n, (state.clock.tempo / 100).toFixed(state.clock.tempo % 100 ? 2 : 0)),
   beatsInBar: (n) => { fillSelect(n, Array.from({ length: 9 }, (_, i) => [i + 1, i + 1]), state.clock.beats); n.disabled = state.clock.running; },
-  countIn: (n) => fillSelect(n, [[1, 'After 1 bar'], [2, 'After 2 bars'], [4, 'After 4 bars'], ['key', 'With the first key']], state.loops.firstKey ? 'key' : state.loops.countIn),
+  start: (n) => fillSelect(n, [['bar', 'On the next bar'], ['key', 'With the first key']], state.loops.firstKey ? 'key' : 'bar'),
+  leadBars: (n) => fillSelect(n, [1, 2, 3, 4].map((b) => [b, many(b, 'bar')]), state.loops.leadIn),
+  metronome: (n) => {
+    const on = !!state.loops.metronome;
+    press(n, on);
+    n.classList.toggle('lit', on);
+    n.title = on && state.clock.running && !CLICK.sounds() ? 'The browser lets the page sound once you press something on it' : on ? 'Clicks on every beat' : 'Clicks only during a lead-in';
+  },
   newBars: (n) => fillSelect(n, [...[1, 2, 3, 4, 6, 8, 12, 16, 32].map((b) => [b, many(b, 'bar')]), [0, 'Until I stop']], state.loops.newBars),
   stay: (n) => fillSelect(n, [['over', 'then play over it'], ['once', 'then stop recording']], state.loops.stay ? 'over' : 'once'),
-  click: (n) => {
-    const all = [[-1, 'Off'], ...units().map((u) => [u.place - 1, unitName(u.place)])];
-    const click = state.loops.click ?? -1;
-    if (click >= 0 && !all.some(([v]) => v === click)) all.push([click, unitName(click + 1)]);  // picked, and away for now
-    if (n.dataset.list !== JSON.stringify(all)) {
-      n.dataset.list = JSON.stringify(all);
-      n.replaceChildren();
-    }
-    fillSelect(n, all, click);
-  },
-  clickNote: (n) => { n.hidden = (state.loops.click ?? -1) < 0; },
   step: (n) => fillSelect(n, STEPS, step),
   choose: (n, track) => {
     press(n, track === trackNow());
@@ -943,6 +962,17 @@ const SHOW = {
     n.disabled = now === 'empty' || now === 'recording';
     n.classList.toggle('lit', now === 'playing' || now === 'over');
     n.classList.toggle('loop-yours', now === 'taken');
+  },
+  lead: (n, track) => {
+    const l = loopAt(track), on = isOn.record(l);
+    press(n, on && l.lead > 0);
+    n.setAttribute('aria-label', (on ? 'Stop recording ' : 'Record after a lead-in, ') + nameOf(track));
+    n.title = on ? 'Stop recording' : 'Record after ' + many(state.loops.leadIn, 'bar') + ' of clicks';
+  },
+  retry: (n, track) => {
+    n.disabled = !['recording', 'over'].includes(loopAt(track).state);
+    n.setAttribute('aria-label', 'Retry ' + nameOf(track));
+    n.title = 'Throw this take away and record again from the same bar';
   },
   mute: (n, track) => { press(n, loopAt(track).mute); n.setAttribute('aria-label', 'Mute ' + nameOf(track)); },
   solo: (n, track) => { press(n, loopAt(track).solo); n.setAttribute('aria-label', 'Only ' + nameOf(track)); },
@@ -1010,6 +1040,7 @@ function showLoops() {
     pushed = state;
     pushes++;
   }
+  if (state?.loops) planClicks();  // also while another screen is shown
   if (!state?.loops || looper().hidden) return;
   if (socket !== linked) {  // the board may have restarted, and counts its changes from 0 again
     linked = socket;
@@ -1395,7 +1426,7 @@ function selectAll() {
 // With Ctrl, with Alt, and alone. Those in ONCE do nothing while the key is held down
 const CTRL = {
   ArrowUp: (e) => movePitch(e.shiftKey ? 12 : 1), ArrowDown: (e) => movePitch(e.shiftKey ? -12 : -1), ArrowRight: () => moveLength(1), ArrowLeft: () => moveLength(-1),
-  z: (e) => (e.shiftKey ? DO.redo : DO.undo)(), y: () => DO.redo(), k: () => DO.quantise(), c: () => copySelected(), x: () => { if (copySelected()) removeNotes(); }, v: () => paste(), a: selectAll,
+  z: (e) => (e.shiftKey ? DO.redo : DO.undo)(), y: () => DO.redo(), F9: () => DO.retry(trackNow()), k: () => DO.quantise(), c: () => copySelected(), x: () => { if (copySelected()) removeNotes(); }, v: () => paste(), a: selectAll,
 };
 const ALT = { ArrowUp: () => moveRows(-1), ArrowDown: () => moveRows(1), ArrowLeft: () => moveTime(-10), ArrowRight: () => moveTime(10) };
 const ALONE = {
@@ -1406,7 +1437,7 @@ const ALONE = {
   Escape: () => { picking = false; anchor = null; showCursor(); },  // not moveTo(), which may turn Follow off while it plays
   ' ': () => (state.clock.running ? DO.halt() : DO.run()),
   Enter: () => (['stopped', 'empty'].includes(loopAt(trackNow()).state) ? command('play', trackNow()) : DO.stop(trackNow())),
-  F9: () => DO.record(trackNow()),
+  F9: (e) => (e.shiftKey ? DO.lead : DO.record)(trackNow()),
   F10: () => { if (!['empty', 'recording'].includes(loopAt(trackNow()).state)) DO.main(trackNow()); },
   F11: () => DO.mute(trackNow()),
 };
@@ -1503,4 +1534,5 @@ function buildLoops() {
     if (loopKey(e)) e.preventDefault();
   });
   requestAnimationFrame(drawFrame);
+  CLICK.start(clickOf);
 }

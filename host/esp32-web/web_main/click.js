@@ -1,0 +1,143 @@
+/*
+ * click.js
+ * Description: the click of the Looper page, in this browser, on the beats of the band's clock
+ * Status: complete
+ * Required: main.js (state, cameAt, beatMs()), Web Audio. loops.js says which beats click
+ *
+ * The board says in every state where its clock is: beat, and ms since that beat. The time at
+ * which a state arrives is late by however long it took, never early, so beat 0 is placed at the
+ * earliest of the times the states of the last 10 s imply. That follows a clock that drifts and
+ * leaves out a message that was held up. A new tempo, a clock that starts or stops, or a beat 0
+ * that moves by more than half a beat starts afresh.
+ *
+ * Each click is handed to Web Audio up to 200 ms before it sounds, at the time of the sound
+ * card: getOutputTimestamp() says which time of the audio clock is heard at which moment of the
+ * page, so the latency of the output is taken off. The sounds are made here, two short sine
+ * pings, the first beat of a bar higher and louder. Nothing is fetched.
+ *
+ * A browser lets a page sound only after somebody has pressed something on it. Every press on
+ * the page tries, so the first press of Record, Play or the Metronome is enough.
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+'use strict';
+
+const CLICK = (() => {
+  const AHEAD_MS = 200;      // handed to the audio this far before it sounds
+  const EVERY_MS = 25;       // how often that is looked at
+  const WINDOW_MS = 10000;   // states that are looked at for beat 0
+  const IDLE_MS = 30000;     // without a click: the audio is suspended
+  let audio = null, pings = null, timer = 0;
+  let wants = () => 0;       // beat -> 0 for none, 1 for a click, 2 for the first beat of a bar
+  let seen = 0, kind = '', heard = [], zero = 0;  // the states, and beat 0 on the clock of this page
+  let next = null, playing = [], lastClick = 0;
+  const log = [];            // what was handed to the audio, for the tests: { beat, at, accent }
+
+  // A ping of ms, at hz, that dies away
+  function ping(hz, loud, ms) {
+    const rate = audio.sampleRate, n = Math.round((rate * ms) / 1000);
+    const b = audio.createBuffer(1, n, rate), d = b.getChannelData(0);
+    for (let i = 0; i < n; i++) {
+      const t = i / rate;
+      d[i] = loud * Math.min(1, t * 2000) * Math.exp(-t / 0.009) * (Math.sin(2 * Math.PI * hz * t) + 0.3 * Math.sin(4 * Math.PI * hz * t));
+    }
+    return b;
+  }
+
+  function wake() {
+    try {
+      if (!audio) {
+        audio = new AudioContext({ latencyHint: 'interactive' });
+        pings = [ping(1046.5, 0.35, 40), ping(1568, 0.6, 50)];
+      }
+      if (audio.state === 'suspended') audio.resume().catch(() => {});
+    } catch (e) {
+      audio = null;  // no Web Audio here: no click, the rest works
+    }
+  }
+
+  // The moment of the page at which a time of the audio is heard, and the other way round
+  function audioTime(pageMs) {
+    const t = audio.getOutputTimestamp ? audio.getOutputTimestamp() : {};
+    if (t.contextTime > 0 && t.performanceTime > 0) return t.contextTime + (pageMs - t.performanceTime) / 1000;
+    return audio.currentTime + (pageMs - performance.now()) / 1000 - (audio.outputLatency || audio.baseLatency || 0);
+  }
+
+  function silence() {
+    for (const p of playing) {
+      try { p.stop(); } catch (e) { /* it has ended */ }
+    }
+    playing = [];
+    next = null;
+  }
+
+  // Beat 0 from the states that came
+  function follow() {
+    const c = state?.clock;
+    if (!c) return false;
+    const now = [c.running, c.tempo, c.beats].join(' ');
+    if (now !== kind) {
+      kind = now;
+      heard = [];
+      silence();
+    }
+    if (!c.running) return false;
+    if (cameAt !== seen) {
+      seen = cameAt;
+      const implied = cameAt - c.ms - c.beat * beatMs();
+      if (heard.length && Math.abs(implied - zero) > beatMs() / 2) {  // the clock was set anew
+        heard = [];
+        silence();
+      }
+      heard.push({ at: cameAt, zero: implied });
+      heard = heard.filter((h) => h.at > cameAt - WINDOW_MS);
+      zero = Math.min(...heard.map((h) => h.zero));
+    }
+    return heard.length > 0;
+  }
+
+  function tick() {
+    const running = follow();
+    const now = performance.now();
+    if (audio && audio.state === 'running' && now - lastClick > IDLE_MS) audio.suspend().catch(() => {});
+    if (!running || document.hidden) {
+      silence();
+      return;
+    }
+    const ms = beatMs();
+    const until = Math.floor((now + AHEAD_MS - zero) / ms);
+    if (next === null || next > until + 1) next = Math.ceil((now - zero) / ms);
+    for (; next <= until; next++) {
+      const kindOf = wants(next);
+      if (!kindOf) continue;
+      lastClick = now;
+      wake();
+      if (!audio || audio.state !== 'running') break;  // until it runs, or until somebody presses something
+      const at = zero + next * ms;
+      if (at < now - 5) continue;
+      const source = audio.createBufferSource();
+      source.buffer = pings[kindOf - 1];
+      source.connect(audio.destination);
+      source.start(Math.max(audio.currentTime, audioTime(at)));
+      source.onended = () => { playing = playing.filter((p) => p !== source); };
+      playing.push(source);
+      log.push({ beat: next, at, accent: kindOf === 2 });
+      if (log.length > 500) log.splice(0, 100);
+    }
+  }
+
+  return {
+    // which: beat -> 0, 1 or 2, see wants
+    start(which) {
+      wants = which;
+      if (!timer) timer = setInterval(tick, EVERY_MS);
+      for (const kind of ['pointerdown', 'keydown']) addEventListener(kind, wake, { capture: true, passive: true });
+    },
+    // Beats of the plan changed: what is handed to the audio already goes, and is planned again
+    again() { silence(); },
+    zero: () => zero,
+    sounds: () => !!audio && audio.state === 'running',
+    log,
+  };
+})();

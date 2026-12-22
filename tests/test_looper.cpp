@@ -477,7 +477,7 @@ TEST(looper_random_everything) {
   for (uint32_t seed = 1; seed <= 25; seed++) {
     test::Random random(seed * 7919);
     Rig rig;
-    rig.looper.start = seed % 2 ? Looper::Start::CountIn : Looper::Start::FirstKey;
+    rig.looper.start = seed % 2 ? Looper::Start::NextBar : Looper::Start::FirstKey;
     rig.looper.new_bars = static_cast<uint8_t>(random.below(3));
     for (int t = 0; t < 4; t++) random_pattern(rig.pattern(t), random, 30, 1 + t, 3840);
     const auto any_time = [&] { return rig.now - random.below(20000); };
@@ -715,7 +715,7 @@ TEST(looper_records_exact_times) {
     rig.looper.record(0, rig.now, rig);
     CHECK(rig.looper.state(0, rig.now) == Looper::State::Armed);
     const uint64_t zero = static_cast<uint64_t>(rig.clock.at);
-    CHECK_EQ(zero, rig.now + 50000 + 2000000);  // one bar of 2 s ahead
+    CHECK_EQ(zero, rig.now + 300000 + 2000000);  // one bar of 2 s ahead, and time for a page to click it
     rig.until(zero - 1500000);
     rig.press(50, 90, rig.now);  // during the count-in, only to try
     rig.let_go(50, rig.now + 10000);
@@ -755,7 +755,7 @@ TEST(looper_two_players) {
       Rig &rig = rigs[r];
       test::Random random(seed);
       rig.looper.new_bars = static_cast<uint8_t>(seed % 3);
-      rig.looper.start = seed % 2 ? Looper::Start::CountIn : Looper::Start::FirstKey;
+      rig.looper.start = seed % 2 ? Looper::Start::NextBar : Looper::Start::FirstKey;
       rig.run_clock(rig.now + 50000);
       rig.wait(1000000);
       for (int i = 0; i < 3000; i++) {
@@ -1557,14 +1557,14 @@ TEST(looper_settings_of_recording) {
   CHECK_EQ(rig.looper.pattern(0, 0).at(0).at, 960);
   CHECK_EQ(rig.looper.pattern(0, 0).at(0).length, 192);
 
-  // Three bars of counting in, while the band plays
+  // Two bars of lead-in after the next bar line, while the band plays
   Rig in;
   in.looper.new_bars = 1;
-  in.looper.count_in = 3;
+  in.looper.lead_in = 2;
   zero = in.now + 50000;
   in.run_clock(zero);
   in.until(zero + 2500000);
-  in.looper.record(0, in.now, in);
+  in.looper.record(0, in.now, in, true);
   in.until(zero + 7900000);
   CHECK(in.looper.state(0, in.now) == Looper::State::Armed);
   in.until(zero + 8100000);
@@ -2050,142 +2050,204 @@ TEST(looper_another_instrument) {
   CHECK_EQ(rig.looper.pattern(4, 0).count(), 2);
 }
 
-TEST(looper_click_ends_where_it_began) {
-  // Its end is handed over as early as its start, and goes to the instrument that struck it, also
-  // when another is picked within the 30 ms. A loop on the same key is not ended by it
+// Lead-in record: whole bars after the next bar line, also over a loop that plays and with the
+// first key set, and with the clock stopped. Without one, a stopped clock gives a bar to get ready
+TEST(looper_lead_in) {
+  {
+    Rig rig;
+    rig.looper.lead_in = 2;
+    rig.looper.start = Looper::Start::FirstKey;  // not for a lead-in
+    rig.looper.record(0, rig.now, rig, true);
+    const uint64_t zero = static_cast<uint64_t>(rig.clock.at);
+    CHECK(rig.clock.running);
+    CHECK_EQ(zero, rig.now + 300000 + 4000000);  // two bars at 120, after time for a page to click the first
+    CHECK_EQ(rig.looper.take_lead(0), 2);
+    CHECK_EQ(rig.looper.take_starts(0), 0);
+    CHECK(!rig.looper.waits_for_key(0));
+    rig.until(zero - 10000);
+    CHECK(rig.looper.state(0, rig.now) == Looper::State::Armed);
+    rig.until(zero + 10000);
+    CHECK(rig.looper.state(0, rig.now) == Looper::State::Recording);
+  }
+  {
+    Rig rig;
+    rig.looper.record(0, rig.now, rig);
+    CHECK_EQ(rig.looper.take_lead(0), 1);
+    CHECK_EQ(static_cast<uint64_t>(rig.clock.at), rig.now + 300000 + 2000000);
+  }
+  {
+    Rig rig;
+    rig.looper.lead_in = 9;  // more is 4
+    const uint64_t zero = rig.now + 50000;
+    rig.run_clock(zero);
+    rig.until(zero + 2500000);
+    rig.looper.record(0, rig.now, rig, true);
+    CHECK_EQ(rig.looper.take_lead(0), 4);
+    CHECK_EQ(rig.looper.take_starts(0), 2 * 3840 + 4 * 3840);
+  }
+  // Over a loop that plays: it goes on as it is, keys before the start are not recorded
   Rig rig;
-  Looper::Settings a, b;
-  a.channel = 3;
-  a.lead = 3000;  // less than the 10 ms that next() looks ahead at most
-  b.channel = 5;
-  rig.looper.set(1, a, rig.now, rig);
-  rig.looper.set(2, b, rig.now, rig);
-  rig.looper.click = 1;
-  rig.looper.record(0, rig.now, rig);
-  for (int i = 0; i < 5000 && !rig.looper.clicking(); i++) rig.wait(1000);
-  CHECK(rig.looper.clicking());
-  rig.looper.click = 2;
-  rig.wait(100000);
-  CHECK_EQ(rig.sounding(1), 0);
-  for (const Sent &m : rig.sent) {
-    if (m.msg[1] >= Looper::kClickKey) CHECK_EQ(m.msg[0] & 15, m.track == 1 ? 3 : 5);
-  }
-  rig.looper.click = 1;
+  rig.pattern(0).insert(make_note(0, 100, 50, 90));
+  rig.looper.play(0, 0, rig.now);
+  rig.looper.lead_in = 1;
+  const uint64_t zero = rig.now + 50000;
+  rig.run_clock(zero);
+  rig.until(zero + 300000);
+  rig.looper.record(0, rig.now, rig, true);
+  CHECK_EQ(rig.looper.take_starts(0), 2 * 3840);
+  CHECK(rig.looper.state(0, rig.now) == Looper::State::Armed);
   rig.sent.clear();
-  rig.sleep(3000000);
-  int offs = 0;
-  for (const Sent &m : rig.sent) {
-    if (m.track != 1 || !m.off() || m.msg[1] < Looper::kClickKey) continue;
-    offs++;
-    CHECK(m.clock >= m.now + 3000);
-  }
-  CHECK(offs >= 5);
-  CHECK_EQ(rig.sounding(1), 0);
-  // A loop on track 1 that holds the key of the click from just after beat 1 for a while
-  rig.looper.record(0, rig.now, rig);
-  rig.halt();
-  rig.sent.clear();
-  rig.pattern(1).insert(make_note(kTicks + 10, 2000, Looper::kClickKey, 90));
-  rig.looper.play(1, 0, rig.now);
-  rig.looper.record(0, rig.now, rig);
-  rig.wait(6000000);
-  rig.looper.record(0, rig.now, rig);
+  rig.until(zero + 2700000);
+  rig.press(60, 90, rig.now);
   rig.wait(100000);
-  const uint64_t bar = 4 * 500000;
-  int loops = 0;
-  for (size_t i = 0; i < rig.sent.size(); i++) {
-    const Sent &on = rig.sent[i];
-    if (on.track != 1 || !on.on() || on.msg[1] != Looper::kClickKey || on.msg[2] != 90) continue;
-    loops++;
-    // The next end of that key is the one of the loop, 2000 ticks later
-    for (size_t k = i + 1; k < rig.sent.size(); k++) {
-      const Sent &m = rig.sent[k];
-      if (m.track == 1 && m.msg[1] == Looper::kClickKey && (m.off() || m.on())) {
-        CHECK(m.off());
-        CHECK(m.clock + 1000 >= on.clock + 2000 * bar / (4 * kTicks));
-        break;
-      }
-    }
-  }
-  CHECK(loops >= 2);
+  rig.let_go(60, rig.now);
+  rig.until(zero + 3990000);
+  CHECK(rig.looper.state(0, rig.now) == Looper::State::Armed);
+  CHECK(rig.count_on(0) >= 1);  // the loop played on
+  rig.until(zero + 4010000);
+  CHECK(rig.looper.state(0, rig.now) == Looper::State::Over);
+  rig.until(zero + 4500000);
+  rig.press(62, 90, rig.now);
+  rig.wait(100000);
+  rig.let_go(62, rig.now);
+  rig.looper.record(0, rig.now, rig);
+  rig.wait(10000);
+  CHECK_EQ(rig.pattern(0).count(), 2);
+  bool sixty = false;
+  for (int i = 0; i < rig.pattern(0).count(); i++) sixty = sixty || rig.pattern(0).at(i).a == 60;
+  CHECK(!sixty);
 }
 
-// The click: on the beats of the shared clock while anything records, by the instrument picked
-TEST(looper_click) {
-  for (const int32_t early : {0, 40000}) {
+std::vector<int> keys_of(const Pattern &p) {
+  std::vector<int> out;
+  for (int i = 0; i < p.count(); i++) {
+    if (p.at(i).kind == EVENT_NOTE) out.push_back(p.at(i).a);
+  }
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
+// Retry throws the take away, the loop is as it was, and it records again from the same bar of the
+// loop. Nothing of the take that was thrown away is in the past: a take and its retries are one step
+TEST(looper_retry) {
+  {  // a new loop of 2 bars
     Rig rig;
-    rig.pattern(1).insert(make_note(0, 100, 50, 90));
-    rig.looper.play(1, 0, rig.now);
-    Looper::Settings s;
-    s.channel = 3;
-    s.early = early;
-    rig.looper.set(1, s, rig.now, rig);
-    rig.looper.record(0, rig.now, rig);  // off from the start: nothing
-    rig.wait(3000000);
-    CHECK(!std::any_of(rig.sent.begin(), rig.sent.end(), [](const Sent &m) { return m.msg[1] >= Looper::kClickKey; }));
+    rig.looper.new_bars = 2;
+    const uint64_t zero = rig.now + 50000;
+    rig.run_clock(zero);
+    rig.until(zero + 100000);
+    CHECK(!rig.looper.retry(0, rig.now, rig));  // nothing records
     rig.looper.record(0, rig.now, rig);
-    rig.halt();
-    rig.sent.clear();
-    rig.looper.click = 1;
-    rig.looper.count_in = 1;
-    const uint64_t from = rig.now;
-    rig.looper.record(0, from, rig);  // a bar to count in, at 120: beat 0 comes 2 s later
-    rig.hands = 0;
-    rig.wait(2250000);
+    CHECK_EQ(rig.looper.take_starts(0), 3840);
+    CHECK(!rig.looper.retry(0, rig.now, rig));  // nothing is recorded yet
+    rig.until(zero + 2600000);
     rig.press(60, 90, rig.now);
     rig.wait(100000);
     rig.let_go(60, rig.now);
-    rig.wait(2650000);  // to beat 9 and a bit
-    std::vector<Sent> clicks;
-    for (const Sent &m : rig.sent) {
-      if (m.track == 1 && (m.msg[1] == Looper::kClickKey || m.msg[1] == Looper::kClickFirstKey)) clicks.push_back(m);
-    }
-    CHECK_EQ(clicks.size(), 2u * 10);  // 4 to count in, and beats 0 to 5
-    for (size_t i = 0; i + 1 < clicks.size(); i += 2) {
-      const int beat = static_cast<int>(i / 2) - 4;
-      const bool first = beat % 4 == 0;
-      CHECK(clicks[i].on() && clicks[i + 1].off() && clicks[i].msg[1] == clicks[i + 1].msg[1]);
-      CHECK_EQ(clicks[i].msg[0] & 15, 3);
-      CHECK_EQ(clicks[i].msg[1], first ? Looper::kClickFirstKey : Looper::kClickKey);
-      CHECK_EQ(clicks[i].msg[2], first ? Looper::kClickFirstVelocity : Looper::kClickVelocity);
-      CHECK_EQ(clicks[i].clock, rig.looper.clock().clock_at(beat * kTicks) - static_cast<uint64_t>(int64_t{early}));
-      CHECK(clicks[i].now <= clicks[i].clock && clicks[i].clock - clicks[i].now <= 1000);  // in time, not long before
-      CHECK_EQ(clicks[i + 1].clock, clicks[i].clock + Looper::kClickUs);
-    }
-    CHECK_EQ(rig.sounding(1), 0);
-    CHECK_EQ(rig.pattern(0).count(), 1);  // only what was played
-    CHECK_EQ(rig.pattern(0).at(0).a, 60);
-    // It sounds when the transport stops: it ends at once, and nothing comes after
-    rig.until(rig.looper.clock().clock_at(6 * kTicks) - static_cast<uint64_t>(int64_t{early}) + 10000);
-    CHECK(rig.looper.clicking());
-    rig.halt();
-    CHECK(!rig.looper.clicking());
-    CHECK_EQ(rig.sounding(1), 0);
-    const size_t after = rig.sent.size();
-    rig.wait(3000000);
-    CHECK_EQ(rig.sent.size(), after);
-    // Again from the start. Recording ends, and so does the click
+    rig.until(zero + 5000000);
+    CHECK_EQ(rig.looper.undos(), 1);
+    const uint32_t past = rig.looper.past_changes();
+    CHECK(rig.looper.retry(0, rig.now, rig));
+    CHECK(rig.looper.past_changes() != past);
+    CHECK(rig.pattern(0).empty());
+    CHECK_EQ(rig.pattern(0).bars(), 2);
+    CHECK_EQ(rig.looper.undos() + rig.looper.redos(), 0);
+    CHECK(rig.looper.recording(0));
+    CHECK(rig.looper.state(0, rig.now) == Looper::State::Armed);
+    CHECK_EQ(rig.looper.take_starts(0), 3840 + 7680);  // the same bar of the loop, 6 s
+    rig.until(zero + 6600000);
+    CHECK(rig.looper.state(0, rig.now) == Looper::State::Recording);
+    rig.press(62, 90, rig.now);
+    rig.wait(100000);
+    rig.let_go(62, rig.now);
+    rig.until(zero + 9000000);
     rig.looper.record(0, rig.now, rig);
-    rig.wait(3000000);
-    const size_t then = rig.sent.size();
-    CHECK(std::count_if(rig.sent.begin() + static_cast<long>(after), rig.sent.end(), [](const Sent &m) { return m.on() && m.msg[1] >= Looper::kClickKey; }) >= 5);
+    rig.wait(10000);
+    CHECK(keys_of(rig.pattern(0)) == std::vector<int>{62});
+    CHECK(rig.pattern(0).at(0).at > 1000 && rig.pattern(0).at(0).at < 1300);
+    while (rig.looper.undo(rig.now, rig)) {
+    }
+    CHECK(rig.pattern(0).empty());
+    while (rig.looper.redo(rig.now, rig)) {
+    }
+    CHECK(keys_of(rig.pattern(0)) == std::vector<int>{62});
+  }
+  {  // over a loop that plays, two rounds of it, a key still held, and Stop while it waits
+    Rig rig;
+    rig.pattern(0).insert(make_note(0, 100, 50, 90));
+    rig.looper.play(0, 0, rig.now);
+    const uint64_t zero = rig.now + 50000;
+    rig.run_clock(zero);
+    rig.until(zero + 300000);
+    rig.looper.record(0, rig.now, rig);
+    CHECK(rig.looper.state(0, rig.now) == Looper::State::Over);
+    rig.until(zero + 700000);
+    rig.press(64, 90, rig.now);
+    rig.wait(100000);
+    rig.let_go(64, rig.now);
+    rig.until(zero + 2700000);
+    rig.press(65, 90, rig.now);
+    rig.wait(100000);
+    rig.let_go(65, rig.now);
+    rig.until(zero + 3400000);
+    rig.press(67, 90, rig.now);
+    rig.until(zero + 3500000);
+    CHECK(keys_of(rig.pattern(0)) == (std::vector<int>{50, 64, 65}));
+    CHECK_EQ(rig.looper.undos(), 2);
+    CHECK(rig.looper.retry(0, rig.now, rig));
+    CHECK(keys_of(rig.pattern(0)) == std::vector<int>{50});
+    CHECK_EQ(rig.looper.undos(), 0);
+    CHECK_EQ(rig.looper.take_starts(0), 2 * 3840);
+    rig.let_go(67, rig.now);
+    rig.sent.clear();
+    rig.until(zero + 4100000);
+    CHECK(rig.count_on(0) >= 1);  // the loop goes on
+    CHECK(rig.looper.state(0, rig.now) == Looper::State::Over);
+    rig.until(zero + 4500000);
+    rig.press(66, 90, rig.now);
+    rig.wait(100000);
+    rig.let_go(66, rig.now);
+    rig.until(zero + 5500000);
+    rig.looper.record(0, rig.now, rig);
+    rig.wait(10000);
+    CHECK(keys_of(rig.pattern(0)) == (std::vector<int>{50, 66}));
+    CHECK(rig.looper.undo(rig.now, rig));
+    CHECK(keys_of(rig.pattern(0)) == std::vector<int>{50});
+    CHECK_EQ(rig.looper.undos(), 0);
+    CHECK_EQ(rig.sounding(0), 0);
+  }
+  {  // with a lead-in it has the lead-in again, and Stop while it waits leaves the loop as it was
+    Rig rig;
+    rig.looper.new_bars = 1;
+    rig.looper.lead_in = 2;
+    const uint64_t zero = rig.now + 50000;
+    rig.run_clock(zero);
+    rig.until(zero + 100000);
+    rig.looper.record(0, rig.now, rig, true);
+    CHECK_EQ(rig.looper.take_starts(0), 3 * 3840);
+    rig.until(zero + 6500000);
+    rig.press(60, 90, rig.now);
+    rig.wait(100000);
+    rig.let_go(60, rig.now);
+    rig.until(zero + 7500000);
+    CHECK(rig.looper.retry(0, rig.now, rig));
+    CHECK_EQ(rig.looper.take_lead(0), 2);
+    CHECK_EQ(rig.looper.take_starts(0), 4 * 3840 + 2 * 3840);
+    CHECK(rig.pattern(0).empty());
+    rig.until(zero + 9000000);
     rig.looper.stop_recording(0, rig.now);
-    rig.wait(1000);
-    const size_t ended = rig.sent.size();
-    rig.wait(3000000);
-    CHECK(ended <= then + 1);
-    CHECK(std::none_of(rig.sent.begin() + static_cast<long>(ended), rig.sent.end(), [](const Sent &m) { return m.on() && m.msg[1] >= Looper::kClickKey; }));
-    CHECK_EQ(rig.sounding(1), 0);
-    // Begun in the middle of a beat, the first click is on the next beat, not a late one now
-    const int64_t beat = rig.looper.clock().ticks_at(rig.now) / kTicks + 2;
-    rig.until(rig.looper.clock().clock_at(beat * kTicks) + 250000);
-    const size_t begun = rig.sent.size();
+    CHECK(!rig.looper.recording(0));
+    rig.until(zero + 13000000);
+    CHECK(rig.pattern(0).empty());
+    CHECK_EQ(rig.looper.undos(), 0);
+  }
+  {  // waiting for the first key there is nothing to throw away
+    Rig rig;
+    rig.looper.start = Looper::Start::FirstKey;
+    rig.run_clock(rig.now + 50000);
     rig.looper.record(0, rig.now, rig);
-    const uint64_t soon = rig.looper.clock().clock_at((beat + 1) * kTicks) - static_cast<uint64_t>(int64_t{early});
-    rig.until(soon - 5000);
-    CHECK(rig.looper.next(rig.now) <= soon);  // the task is woken for it
-    rig.until(soon + 1000);
-    const auto click = std::find_if(rig.sent.begin() + static_cast<long>(begun), rig.sent.end(), [](const Sent &m) { return m.on() && m.msg[1] >= Looper::kClickKey; });
-    if (CHECK(click != rig.sent.end())) CHECK_EQ(click->clock, soon);
+    CHECK(rig.looper.waits_for_key(0));
+    CHECK(!rig.looper.retry(0, rig.now, rig));
+    CHECK(rig.looper.waits_for_key(0));
   }
 }

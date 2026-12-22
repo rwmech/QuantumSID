@@ -18,6 +18,8 @@
 #   /__restart                   as if the board had restarted: a recovery copy of what is not saved
 #                                stays, and the song is new
 #   /__room?bytes                how much the partition of the songs holds, 12451840 as on the board
+#   /__beat                      where beat 0 of the clock is, in microseconds of now, for the
+#                                test of the click: {"now", "zero", "tempo", "running"}
 #
 # mock_main.py is not changed. What this file would put into the page while it serves is in
 # PATCHES, empty since the page has the looper itself.
@@ -353,6 +355,12 @@ class LoopHandler(Handler):  # noqa: F821
             with band.lock:
                 song = shelf.songs.get(name.lower())
             return self.reply(200, song[1], "audio/midi") if song else self.reply(404, dict(error="There is no song of that name"))
+        if url.path == "/__beat":
+            with band.lock:
+                now = engine.now()
+                s = json.loads(engine.ask("S"))
+            zero = now - s["since"] - s["beat"] * 6e9 / s["tempo"] if s["running"] else None
+            return self.reply(200, dict(now=now, zero=zero, tempo=s["tempo"], running=s["running"]))
         if url.path == "/api/loop":
             q = parse_qs(url.query)
             with band.lock:

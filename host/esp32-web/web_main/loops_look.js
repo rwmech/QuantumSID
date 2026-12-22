@@ -20,7 +20,7 @@
 'use strict';
 
 const LOOK = (() => {
-  const WORDLESS = { record: 'Record', main: 'Play', stop: 'Stop', quantise: 'Quantise' };  // until the state gives them more
+  const WORDLESS = { record: 'Record', main: 'Play', stop: 'Stop', quantise: 'Quantise', lead: 'Record after a lead-in', retry: 'Retry' };  // until the state gives them more
   const key = (what, label, more = {}, className = '') => {
     const b = el('button', { className: 'key ' + className, data: { do: what, ...more } }, label);
     if (!b.textContent.trim() && WORDLESS[what]) b.setAttribute('aria-label', WORDLESS[what]);
@@ -40,10 +40,9 @@ const LOOK = (() => {
     set(show('counter', 'span', 'loop-count'), el('span', { className: 'loop-beats', 'aria-hidden': 'true', data: { show: 'beats' } })),
     set(small('Tempo', 'loop_tempo'), key('slower', '\u2212', {}), el('input', { type: 'text', inputMode: 'decimal', size: 6, 'aria-label': 'Tempo in beats a minute', data: { do: 'tempo', show: 'tempo' } }), key('faster', '+'), key('tap', 'Tap')),
     set(small('Beats in a bar'), pick('beatsInBar', 'Beats in a bar')),
-    set(small('Recording starts', 'loop_start'), pick('countIn', 'Recording starts')),
+    set(small('Recording starts', 'loop_start'), pick('start', 'Recording starts')),
     set(small('New loop', 'loop_new'), pick('newBars', 'Length of a new loop'), pick('stay', 'What happens when a new loop is full')),
-    set(small('Click', 'loop_click'), pick('click', 'Instrument that plays the click'),
-      el('span', { className: 'loop-label', data: { show: 'clickNote' } }, 'On a SID it takes one of its 3 voices')),
+    set(key('metronome', 'Metronome', { show: 'metronome' }), small('', 'loop_metronome')),
     set(small('Step', 'loop_step'), pick('step', 'Length of a step')));
 
   // The song: its order of scenes. What is kept on the board is in the sheet that the Song key
@@ -61,7 +60,7 @@ const LOOK = (() => {
     key('solo', 'S', { show: 'solo' }),
   ];
 
-  const KEYS = [['Space', 'run, stop'], ['Enter', 'play, stop the loop'], ['F1 to F8', 'instrument'], ['F9', 'record'], ['F10', 'take over'], ['F11', 'mute'],
+  const KEYS = [['Space', 'run, stop'], ['Enter', 'play, stop the loop'], ['F1 to F8', 'instrument'], ['F9', 'record'], ['Shift F9', 'record after the lead-in'], ['Ctrl F9', 'retry'], ['F10', 'take over'], ['F11', 'mute'],
     ['Arrows', 'move'], ['Shift arrows, drag', 'select'], ['Z to M, Q to P', 'type notes'], ['Shift Z', 'one more note here'], ['- and =', 'octave'], ['Del', 'delete'],
     ['Alt arrows', 'move a note'], ['Ctrl arrows', 'pitch, length'], ['Ctrl Z, Y', 'undo, redo'], ['Ctrl C, X, V', 'copy, cut, paste'], ['Ctrl K', 'quantise'], ['Ctrl A', 'select all']];
 
@@ -81,6 +80,8 @@ const LOOK = (() => {
         el('div', { className: 'loop-one' },
           el('div', { className: 'loop-head' }, show('name', 'h1'), show('about', 'span', 'quiet'),
             el('div', { className: 'loop-push' }, key('record', el('span', { className: 'loop-dot' }), { show: 'record', map: 'looprecord' }, 'loop-rec'),
+              set(key('lead', 'Lead-in', { show: 'lead' }, 'loop-rec'), pick('leadBars', 'Bars of the lead-in'), small('', 'loop_lead')),
+              key('retry', 'Retry', { show: 'retry' }), small('', 'loop_retry'),
               key('main', '', { show: 'main', map: 'looptake' }, 'loop-main'), key('mute', 'M', { show: 'mute', map: 'loopmute' }, 'loop-mute'),
               key('undo', 'Undo', { show: 'undo', map: 'loopundo' }), key('redo', 'Redo', { show: 'redo' }), key('stop', 'Stop', { show: 'stop', map: 'loopstop' }),
               key('quantise', '', { show: 'quantise' }), key('clear', 'Clear', { show: 'clear' }), key('pick', 'Select', { show: 'pick' }))),
