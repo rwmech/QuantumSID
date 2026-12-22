@@ -137,9 +137,9 @@ Only an instrument that can pass on what is plugged into it has the switch, the 
 
 #### The tune of a SID
 <!-- step unit-tune target="#units .unit .tune-box" optional -->
-Play and stop the tune of a SID from here. Click its name for the list of tunes stored on that SID, with their lengths and a search. Click one and it plays from its start.
+Play and stop the tune of a SID from here. Click its name for the list of tunes stored on that SID, with author, year, lengths and a search. Click one and it plays from its start. Under the one that plays, a key for each of its songs.
 
-The list comes over Wi-Fi from the instrument, through this board. With more than one song in the file, two keys beside the voices go through them.
+The list comes over Wi-Fi from the instrument, through this board. A length shows once the SID has worked it out, or somebody typed it on its page. With more than one song in the file, two keys beside the voices go through them too. An instrument whose firmware has no list says that it cannot list its tunes, and Play still starts the one chosen last.
 
 > Not tried on a board: Playing a tune from the list on the main board has not been tried on boards yet.
 

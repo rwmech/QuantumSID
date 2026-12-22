@@ -81,9 +81,8 @@ Details in CLAUDE.md, decisions log.
 
 ## Next on the main board, in this order
 
-Asked for by the owner 2026-12-20. Adding instruments with one key press came first and is on the boards.
+Asked for by the owner 2026-12-20. Adding instruments with one key press came first and is on the boards. The list of the tunes on a SID is on main too (2026-12-20, song keys 2026-12-21), not tried on boards.
 
-- A list of the tunes on a SID, to pick one from the page of the main board.
 - Several MIDI devices through a USB hub, and a mapper for all that is not a key. Designed, see [mapper.md](mapper.md). The owner has pads to try it with. The notation and named setups on the board are built (lane/mapper-link, 2026-12-21).
 - To find out for it: whether two devices on a hub work with the stock USB driver, as reading ESP-IDF 5.4.0 says, and whether the instruments should pass on what is plugged into them.
 

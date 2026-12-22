@@ -410,17 +410,34 @@ async function loadTunes(u) {
   drawTunes(u.place);
   if (!list.tunes) return;
   try {  // without them the list is as good
-    for (const [tune, ms, how] of (await request('/api/unit/lengths' + where)).tunes) list.lengths.set(tune, [Number(ms) || 0, how]);
+    for (const [tune, ms, how] of (await request('/api/unit/lengths' + where)).tunes) list.lengths.set(tune, [KNOWN_LENGTH.has(how) ? clamp(Number(ms) || 0, 0, LONGEST) : 0, how]);
     if (wanted()) drawTunes(u.place);
   } catch { /* it is working them out, or too busy */ }
 }
 
 const tuneTitle = (t) => String(t.title || t.name || 'A tune');
+// A length the SID has worked out, about where only the notes repeat, or one somebody typed. Never
+// a guess: the page shows no other
+const KNOWN_LENGTH = new Set(['known', 'about', 'typed']);
+const LONGEST = 100 * 3600000;  // ms, more than any tune. What a unit says beyond it is cut there
+const MOST_SONGS = 255;  // songs of one file, as TUNE carries them in a byte
+const listText = (v) => (typeof v === 'string' || typeof v === 'number' ? String(v) : '');
+const songsOf = (n) => (Number.isInteger(n) && n > 1 && n <= MOST_SONGS ? n : 1);
 
 function tuneRow(u, t, [ms, how] = [0, '']) {
+  const songs = songsOf(t.songs);
   return el('li', {}, el('button', { data: { tune: t.id }, onclick: () => tell(u, 'tune', { what: 'play', tune: t.id, song: 0 }) },
-    el('span', {}, el('b', {}, tuneTitle(t)), el('small', { className: 'quiet' }, [t.author, t.songs > 1 ? t.songs + ' songs' : ''].filter(Boolean).join(', '))),
+    el('span', {}, el('b', {}, tuneTitle(t)), el('small', { className: 'quiet' }, [listText(t.author), listText(t.year), songs > 1 ? songs + ' songs' : ''].filter(Boolean).join(', '))),
     el('span', { className: 'time' }, ms ? (how === 'about' ? 'about ' : '') + minutes(ms) : '')));
+}
+
+// Under the tune that plays, a key for each of its songs, the one that plays lit
+function songKeys(u, t, songs) {
+  const keys = Array.from({ length: songs }, (_, i) => el('button', {
+    className: 'key', 'aria-pressed': i + 1 === t.song, 'aria-label': 'Song ' + (i + 1) + ' of ' + songs + ' on ' + u.name,
+    onclick: () => tell(u, 'tune', { what: 'play', tune: t.id, song: i + 1 }),
+  }, String(i + 1)));
+  return el('div', { className: 'tune-songs', role: 'group', 'aria-label': 'Songs of the tune that plays' }, named('Song', 'tunesongs'), ...keys);
 }
 
 function drawTunes(place) {
@@ -461,10 +478,18 @@ function followTunes(u, c) {
     if (near && !tuneLists.has(u.id)) loadTunes(c.u);
     drawTunes(u.place);
   }
-  const plays = u.tune.phase === 'none' ? 0 : u.tune.id;
-  if (plays === c.plays) return;
-  c.plays = plays;
-  for (const row of c.tuneRows.querySelectorAll('button')) row.setAttribute('aria-current', Number(row.dataset.tune) === plays);
+  const t = u.tune;
+  const plays = t.phase === 'none' ? 0 : t.id;
+  const songs = plays ? songsOf(t.songs) : 1;
+  const now = plays + ' ' + t.song + ' ' + songs;
+  if (now === c.plays) return;
+  c.plays = now;
+  c.tuneRows.querySelector('.tune-songs')?.remove();
+  for (const row of c.tuneRows.querySelectorAll('li > button')) {
+    const on = Number(row.dataset.tune) === plays;
+    row.setAttribute('aria-current', on);
+    if (on && songs > 1) row.after(songKeys(u, t, songs));
+  }
 }
 
 let cameAt = 0;  // when the state that is shown arrived

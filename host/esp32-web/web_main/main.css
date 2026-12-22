@@ -99,12 +99,16 @@
 .tune-list { max-height: 340px; overflow-y: auto; margin: 0; padding: 0; list-style: none; background: var(--well); border: 1px solid var(--line); border-radius: var(--radius); }
 .tune-list:empty { display: none; }
 .tune-list li + li { border-top: 1px solid var(--line); }
-.tune-list button { display: flex; justify-content: space-between; align-items: center; gap: 14px; width: 100%; min-height: 44px; padding: 6px 12px; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.tune-list button:hover { background: var(--pick); }
-.tune-list button[aria-current="true"] { box-shadow: inset 4px 0 0 var(--accent); background: var(--pick); }
-.tune-list button > span:first-child { display: grid; min-width: 0; }
+.tune-list li > button { display: flex; justify-content: space-between; align-items: center; gap: 14px; width: 100%; min-height: 44px; padding: 6px 12px; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.tune-list li > button:hover { background: var(--pick); }
+.tune-list li > button[aria-current="true"] { box-shadow: inset 4px 0 0 var(--accent); background: var(--pick); }
+.tune-list li > button > span:first-child { display: grid; min-width: 0; }
 .tune-list :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tune-list .time { color: var(--value); white-space: nowrap; }
+/* The songs of the tune that plays, under its row */
+.tune-songs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 12px 10px 16px; background: var(--pick); box-shadow: inset 4px 0 0 var(--accent); }
+.tune-songs > .named, .tune-songs > span { font-size: 14px; color: var(--quiet); margin-right: 4px; }
+.tune-songs .key { min-width: 34px; min-height: 32px; padding: 0 6px; }
 
 /* What is not in the band. With nobody in it this is the main thing on the page */
 .nearby { margin-top: 28px; max-width: 760px; }
@@ -142,7 +146,8 @@
 .stats b { color: var(--value); font-weight: 600; white-space: nowrap; }
 
 @media (pointer: coarse) {
-  .links .key, .key.voice, .who-box .name { min-height: 44px; }
+  .links .key, .key.voice, .who-box .name, .tune-songs .key { min-height: 44px; }
+  .tune-songs .key { min-width: 44px; }
   .transport .buttons .key { min-height: 52px; }
   .tempo .field { flex-basis: 230px; }  /* the i and the knob are wider here */
 }
