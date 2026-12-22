@@ -71,6 +71,8 @@ function Stop-HelperPid([int]$ProcId, $Expected) {
     # Kills the process object itself, and only if it is still the one the walk saw: same start time.
     $p = Get-HelperLiveProcess $ProcId
     if (-not ($Expected -is [datetime])) { throw 'its start time is not known, not stopped' }
+    # Open the handle first, so the start time and Kill() are of the same process.
+    $null = $p.Handle
     $st = $p.StartTime
     if (-not ($st -is [datetime]) -or [math]::Abs(($st - $Expected).TotalSeconds) -gt 1) {
         throw 'the pid belongs to another process now, not stopped'
@@ -193,13 +195,24 @@ function Test-HelperUnder([string]$Path, [string]$Base) {
 }
 
 function Get-HelperBraveRefusal($Argv) {
+    # Chromium on Windows takes switches with -, -- or /, the last value wins, and everything after a
+    # bare -- is a plain argument. So a line that could mean something else than it seems is refused.
     $headless = $false
     $udd = $null
+    $uddCount = 0
     for ($i = 1; $i -lt $Argv.Count; $i++) {
         $a = [string]$Argv[$i]
+        if ($a -eq '--') { return 'has a bare --, after which Brave reads plain arguments' }
+        if ($a -match '(?i)^(--|-|/)single-argument(=|$)') { return 'has --single-argument' }
+        if ($a -match '(?i)^(--|-|/)user-data-dir(=|$)') {
+            $uddCount++
+            if ($Matches[1] -ne '--') { return 'has a user-data-dir switch written with one dash or a slash' }
+            $udd = ''
+            if ($a.Length -gt 16) { $udd = $a.Substring(16) }
+        }
         if ($a -eq '--headless' -or $a.StartsWith('--headless=')) { $headless = $true }
-        if ($a.StartsWith('--user-data-dir=', [System.StringComparison]::OrdinalIgnoreCase)) { $udd = $a.Substring(16) }
     }
+    if ($uddCount -gt 1) { return 'has more than one user-data-dir switch' }
     if (-not $headless) { return 'is a Brave with a window (no --headless)' }
     if ($null -eq $udd) { return 'has no --user-data-dir' }
     $scratch = Join-Path $script:H.Dev '.claude\scratch'

@@ -36,8 +36,12 @@ function Get-HelperLiveProcess([int]$ProcId) {
     $st = $p.CreationDate
     if ($script:LiveShift.ContainsKey($ProcId)) { $st = $st.AddMinutes($script:LiveShift[$ProcId]) }
     $lst = $script:Stopped
-    $o = [pscustomobject]@{ Id = $ProcId; StartTime = $st }
-    $o | Add-Member -MemberType ScriptMethod -Name Kill -Value ({ $lst.Add([int]$this.Id) }.GetNewClosure())
+    # Like a Process object: StartTime is only right once Handle has been read.
+    $state = @{ Open = $false }
+    $o = [pscustomobject]@{ Id = $ProcId }
+    $o | Add-Member -MemberType ScriptProperty -Name Handle -Value ({ $state.Open = $true; 1 }.GetNewClosure())
+    $o | Add-Member -MemberType ScriptProperty -Name StartTime -Value ({ if ($state.Open) { $st } else { [datetime]::MinValue } }.GetNewClosure())
+    $o | Add-Member -MemberType ScriptMethod -Name Kill -Value ({ if ($state.Open) { $lst.Add([int]$this.Id) } }.GetNewClosure())
     return $o
 }
 function Wait-HelperSeconds([int]$Seconds) { }
@@ -90,6 +94,12 @@ $script:FakeProcs = @(
     (P 205 3000 'brave.exe' ($brave + ' --user-data-dir=C:\Dev\QuantumSID\.claude\scratch\brave-b') 6),
     (P 206 3000 'brave.exe' ($brave + ' --headless --user-data-dir=C:\Dev\QuantumSID\.claude\scratch\..\..\x') 6),
     (P 207 3000 'brave.exe' ($brave + ' file:///C:/Dev/QuantumSID/docs/index.html') 6),
+    (P 208 3000 'brave.exe' ($brave + ' --headless --user-data-dir=C:\Dev\QuantumSID\.claude\scratch\b --single-argument C:\Other\x.html') 6),
+    (P 209 3000 'brave.exe' ($brave + ' --headless --user-data-dir=C:\Dev\QuantumSID\.claude\scratch\b -- C:\Other\x.html') 6),
+    (P 210 3000 'brave.exe' ($brave + ' --headless --user-data-dir=C:\Dev\QuantumSID\.claude\scratch\b -user-data-dir=C:\Other\p') 6),
+    (P 211 3000 'brave.exe' ($brave + ' --headless /user-data-dir=C:\Other\p --user-data-dir=C:\Dev\QuantumSID\.claude\scratch\b') 6),
+    (P 212 3000 'brave.exe' ($brave + ' --headless --user-data-dir=C:\Dev\QuantumSID\.claude\scratch\b --USER-DATA-DIR=C:\Dev\QuantumSID\.claude\scratch\c') 6),
+    (P 213 3000 'brave.exe' ($brave + ' --headless /single-argument --user-data-dir=C:\Dev\QuantumSID\.claude\scratch\b') 6),
     (P 300 3000 'notepad.exe' 'notepad.exe C:\Dev\QuantumSID\README.md' 7),
     (P 400 3000 'python.exe' 'python.exe C:\Dev\QuantumSID2\x.py' 8),
     (P 401 3000 'python.exe' 'python.exe C:\Dev\QuantumSID-old\x.py' 8),
@@ -160,8 +170,9 @@ Check 'stop 800: pid reused since the walk, not killed' ($r.ok -eq $false -and $
 
 # --- stop, refused
 $cases = @(
-    @(200, 'no --headless'), @(202, 'no --headless'), @(203, 'user-data-dir'), @(205, 'no --headless'),
-    @(206, 'user-data-dir'), @(207, 'no --headless'), @(300, 'is not brave.exe'), @(400, 'not a file in the dev folder'),
+    @(200, 'no --headless'), @(202, '--single-argument'), @(203, 'user-data-dir'), @(205, 'no --headless'),
+    @(206, 'user-data-dir'), @(207, 'no --headless'), @(208, '--single-argument'), @(209, 'bare --'),
+    @(210, 'one dash or a slash'), @(211, 'one dash or a slash'), @(212, 'more than one'), @(213, '--single-argument'), @(300, 'is not brave.exe'), @(400, 'not a file in the dev folder'),
     @(401, 'not a file in the dev folder'), @(402, 'not a file in the dev folder'), @(403, 'debugpy'), @(404, 'debugpy'),
     @(405, 'platformio'), @(406, 'module pio'), @(407, 'esptool'), @(408, '-c'), @(411, 'no path'), @(412, 'not a file in the dev folder'),
     @(415, 'platformio'), @(4000, 'helper itself'), @(3990, 'helper itself'), @(700, 'cannot be read')

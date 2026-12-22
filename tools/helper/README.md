@@ -111,10 +111,12 @@ Wait up to 60 s: a "wifi" takes up to 15 s, and the helper may be busy with a "k
 A process is stopped only when all of these hold:
 - It is not the helper or a process above it.
 - Its name is brave.exe, python.exe or pythonw.exe, and its command line, read from Win32_Process, can be read. The command line is split the way Windows programs split it.
-- brave.exe: it has `--headless` (or `--headless=...`) and `--user-data-dir=` with a folder inside `<dev>\.claude\scratch\` or `<dev>\docs\manuals\build\`. So the owner's Brave, also one opened on a file of the repo, never passes.
+- brave.exe: it has `--headless` (or `--headless=...`) and exactly one `--user-data-dir=` with a folder inside `<dev>\.claude\scratch\` or `<dev>\docs\manuals\build\`. So the owner's Brave, also one opened on a file of the repo, never passes. Since Chromium on Windows takes switches with `-`, `--` or `/`, lets the last value win and reads everything after a bare `--` as plain arguments, a Brave line is refused if it has `--single-argument`, a bare `--`, a user-data-dir switch written with one dash or a slash, or more than one user-data-dir switch.
 - python.exe and pythonw.exe: the command line names none of debugpy, platformio and esptool (which covers everything under .platformio). No `-c`. Either the script, the first argument that is not an option, is a file inside the dev folder given with its full path, or it runs `-m <module>` with a later argument (or the part after `=` of one) that is a path inside the dev folder. The modules debugpy, platformio, pio and esptool are refused.
 - Inside means below the dev folder after `..` is resolved, in any case, with `\` or `/`, or in the Git Bash form `/c/...`. A folder QuantumSID2 next to it does not count, and a relative path never does.
-- Right before it is stopped, the process of that pid must still have the start time the walk saw, so a pid that was reused is not hit.
+- Right before it is stopped, the process of that pid must still have the start time the walk saw, read through the same open handle that is then used to kill it, so a pid that was reused is not hit.
+
+What the checks cannot tell: a Python that the owner starts himself on a script of the repo with its full path, such as Run Python File in VS Code (without the debugger) or pytest on a repo folder, passes them. Only the rule for sessions below keeps such a process safe: a session asks only for pids it started itself.
 
 Wi-Fi:
 - Joins only QuantumBand-xxxx and QuantumSID-xxxx, only with a profile that exists on that interface, only on an interface netsh lists.
@@ -125,7 +127,7 @@ Anyone who can write to the inbox can use it. That is every program running as t
 
 ## For Claude sessions and lanes
 
-Write a request only for a process you started yourself, or that the owner named. Never for anything else, not even one that the list shows. Start Python with the full path of its script, or the helper cannot stop it. Ask for a network only when the work needs the band's network. If a request is refused, report the answer word for word; do not try another way.
+Write a request only for a process you started yourself, or that the owner named. Never for anything else, not even one that the list shows: the owner's own Python runs on repo scripts pass the checks too, so this rule is what protects them. Start Python with the full path of its script, or the helper cannot stop it. Ask for a network only when the work needs the band's network. If a request is refused, report the answer word for word; do not try another way.
 
 ## Tests
 
