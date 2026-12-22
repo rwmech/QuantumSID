@@ -5,7 +5,8 @@ Checks on the real boards that need a person: the page walks the owner through o
 Files:
 - collector.py: serves the page on this PC at http://127.0.0.1:8765, passes its requests on to the boards and appends each result to a file, one JSON object per line. Standard library only, Python 3.7 or later.
 - runner.html, runner.js, runner.css: the page.
-- sheet.json: the checks. A new round of checks is a new sheet, `--sheet` picks it.
+- sheet.json: the checks of 2026-12-21. A new round of checks is a new sheet, `--sheet` picks it.
+- morning.json: the checks of the morning of 2026-12-22, after the main board and the SID's ESP32 get the looper of lane/looper2 and the tune list of lane/tunes: about 45 minutes, then 15 of optional ones. `python tools/bench/collector.py --sheet tools/bench/morning.json`. A sheet with another name starts a new run in the page; what the old one recorded stays in the results file.
 
 ## Running it
 
@@ -29,7 +30,7 @@ What the page can do through the collector, and nothing else:
 { "name": "bench-2026-12-21", "checks": [ check, ... ] }
 ```
 
-A check: `id`, `title`, `tests` (the commits it tests, in words), `why`, and optionally `changes` (what it changes, shown before it starts), `restarts` (which board it restarts), `optional`, then `steps`. Checks that restart a board go last.
+A check: `id`, `title`, `tests` (the commits it tests, in words), `why`, and optionally `changes` (what it changes, shown before it starts), `restarts` (which board it restarts), `optional`, `minutes` (about how long it takes, shown under the title), then `steps`. Checks that restart a board go last, only optional ones after them.
 
 A step has any of:
 - `say`: what to do, in plain words.
@@ -69,4 +70,4 @@ python tools/bench/collector.py --port 18765 --main 127.0.0.1:18081 --sid 127.0.
 
 http://127.0.0.1:18765/?selftest&speed=40 then answers every question by itself, runs every timing 40 times faster, and ends with a line of kind `selftest-done` that counts the results and lists errors of the page. It starts a fresh run of its own and leaves the owner's run in the browser alone.
 
-http://127.0.0.1:18765/?unittest, with the SID's mock as `--sid`, checks the redaction (also of a snapshot of the mock's `/api/state` and `/api/wifi`) that every check that plays the demo says that a playing tune stops, and that the collector refuses a `do` that is no string and a board, path or `.local` name that ends in a newline. It ends with a line of kind `unittest-done` whose `failed` lists what did not hold, empty when all did.
+http://127.0.0.1:18765/?unittest, with the SID's mock as `--sid`, checks the redaction (also of a snapshot of the mock's `/api/state` and `/api/wifi`) that every check that plays the demo says that a playing tune stops, and that the collector refuses a `do` that is no string and a board, path or `.local` name that ends in a newline. It also checks the sheet the collector serves: every `do` is one the page knows, answers and their options can be asked, every path names main or sid (and a source where one is needed), summaries are of series, posts are ones the collector lets through, every `{name}` was remembered by an earlier step, ids are given once, and no check that is not optional comes after one that restarts a board. A made-up sheet with one fault of each kind must be caught first. It ends with a line of kind `unittest-done` whose `failed` lists what did not hold, empty when all did, and the name of the sheet. Run it once with each sheet, `--sheet` on the collector.
