@@ -38,6 +38,7 @@ pio run -e mainboard -t upload --upload-port PORT
 - With this board on your home Wi-Fi it can take up to a minute until an instrument shows up, because it first has to find the channel. Scan now cannot speed that up.
 - One that does not come within 30 seconds says so on its card, with a key to try again.
 - Always connect this instrument, on each card: on, and it comes back by itself whenever both boards are on, in any order. Off, and it stays until one of the two is switched off, and then waits under Instruments nearby. Place, name and knobs are kept.
+- The band uses the keyboard plugged into it, on the card of an instrument that offers it (setting 6, the SID): on, a keyboard or pads in its USB port are a device of the band under Keyboards and pads, and still play the instrument. Off, they play only there, and what they held on other instruments ends at once. The instrument keeps it, and the last change on either side counts. Not tried on a board yet.
 - Remove from the band: the instrument plays on its own again and shows up as nearby. One that is off is told when it is back. The last 8 such are kept.
 - An instrument that is in another band does not show up here. Remove it there, or switch it off and on: it waits 15 seconds for its own band, and then any band can take it. The band it had shows it as in another band.
 - An instrument can also choose this band on its own page. Then it stands under Wants to join until you add it.

@@ -169,7 +169,7 @@ The list names a unit by the 6 bytes it has in its HELLO, never by its place. So
 
 ## Keys from the port of a unit
 
-Agreed 2026-12-20 for units and the MIDI bridge. The SID carries out PORT and the switch below, the MIDI bridge PORT alone, both tested on a PC. The main board sends PORT and takes MIDI and KEYBOARD from units (lane/main-board), tested on the PC only. It does not carry out the switch yet.
+Agreed 2026-12-20 for units and the MIDI bridge. The SID carries out PORT and the switch below, the MIDI bridge PORT alone, both tested on a PC. The main board sends PORT and takes MIDI and KEYBOARD from units (lane/main-board), and carries out the switch (lane/switch, 2026-12-21), tested on the PC and against the mock of its page only.
 
 Keyboards and pads can be plugged into the main board, into an instrument, or into a MIDI bridge. Wherever they are, the main board decides what they play. So a unit can pass on what is played on its own USB port.
 
@@ -200,12 +200,15 @@ The unit:
 - When 6 goes to 1 the last PORT counts at once, with KEYBOARD if that is not 0. When it goes to 0 the port is 0 at once, its MIDI stops, and the main board lets go of it after 300 ms without MIDI, as after any drop.
 - Out of the band the last PORT is forgotten, as before, and the switch stays as it is.
 
-What the main board does, for the mapper lane:
+What the main board does, built 2026-12-21 (`Conductor::switched()` in host/esp32-web/main_board/conductor.cpp):
 
 - Reads setting 6 from the SETTINGS of each unit with CAN_PORT. A unit that has CAN_PORT and does not list it, such as the MIDI bridge or a SID from before 2026-12-21, counts as on, and its card shows no switch.
 - Shows it as the switch on the card. A move sends SETTING 6 with 0 or 1, with the usual rules of SETTING. The main board stores it nowhere and never sends it by itself, also not after a WELCOME: the instrument keeps it, so whichever side moved it last counts. While the unit is not there the switch cannot be moved.
 - With 6 at 1 it sends PORT 1, or what the mapping works out: 2 when the keys of that keyboard play another instrument. With 6 at 0 it sends PORT 0. It sends PORT again after every CHANGED of 6, and after each WELCOME as before.
 - When 6 goes to 0 it lets go at once of what that port holds, instead of waiting the 300 ms, and drops MIDI and KEYBOARD from that unit that were still on their way.
+- A move on its card counts at once. A knob mapped to 6 counts when the unit has answered with CHANGED, because the knob comes in the middle of what a device sends, and letting go of that device there is not safe.
+- While the list of a unit is asked for again, after a restart of either side, the switch stays as it was known until the list is in.
+- A unit without CAN_PORT that lists 6 gets no switch on its card and no PORT.
 
 Older boards together:
 

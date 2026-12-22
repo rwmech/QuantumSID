@@ -795,7 +795,7 @@ bool read(const char *text, size_t len, Doc &out, Mistakes &m)
         const bool device = tk.t[0].is("device");
         if (!device && !tk.t[0].is("instrument")) {
             if (declares && key_chars(tk.t[0]) && key_chars(tk.t[1])) {
-                // a declaration of a kind not built yet, as `group live = akai`
+                // a declaration of a kind not built yet, as `group live = kb49`
                 if (!key_fits(tk.t[1])) {
                     mistake(m, no, "a short name has 1 to 12 of a to z, 0 to 9 and -, from a letter", tk.t[1]);
                 } else if (find_key(out, tk.t[1], true) >= 0 || find_key(out, tk.t[1], false) >= 0 || later.has(tk.t[1])) {
@@ -888,7 +888,7 @@ bool read(const char *text, size_t len, Doc &out, Mistakes &m)
                     }
                     return;
                 }
-                mistake(m, no, "a source is device:channel:what, as akai:*:cc74", tk.t[0]);
+                mistake(m, no, "a source is device:channel:what, as kb49:*:cc74", tk.t[0]);
                 return;
             }
             if (out.lines == kMostLines) {

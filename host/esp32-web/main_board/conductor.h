@@ -148,7 +148,7 @@ public:
                 bool known;
                 int16_t low;
                 uint16_t steps, value;
-            } fixed[6];  // volume, mute and the three voices, by number
+            } fixed[7];  // volume, mute, the three voices and the switch of its port, by number. 0 is none
             bool knows_tune;
             band::TuneState tune;  // the position is the one of this moment
             int changed;
@@ -377,6 +377,9 @@ private:
         // Its own USB port, with CAN_PORT: what it has been told to do with it, see band::PortUse
         uint8_t port_told, port_flying;
         uint8_t port_device;  // the device here that is plugged into it, 0 for none
+        // Its switch, setting 6, is off: what is plugged into its port plays only there, and the band
+        // has none of it. Known from its list of settings. Kept while that is asked for again
+        bool keeps_port;
         int64_t heard;
         int64_t answered;  // when it was last told that we count it as away
         band::Numbers numbers;
@@ -410,7 +413,7 @@ private:
         // The list of settings, a page at a time
         uint16_t total, have;
         uint16_t number[kMostRows];  // of each row, to find one fast
-        int16_t fixed[6];            // the rows of volume, mute and the three voices, or -1
+        int16_t fixed[7];            // the rows of volume, mute, the three voices and the switch, or -1
         uint16_t flying[band::kMaxValues];  // rows in the SETTING that is under way
         int flyers;
         uint16_t first_dirty, last_dirty;  // all that are dirty are from here to there
@@ -599,6 +602,7 @@ private:
     void port_keyboard(Unit &u, const band::Keyboard &k, int64_t now);
     void port_keys(Unit &u, const band::Midi &m, int64_t now);
     void unplug_port(Unit &u, int64_t now);
+    void switched(Unit &u, int64_t now);  // after anything that may have moved its switch
     uint32_t device_id(int d) const;  // what it plays is remembered by this
     Plays plays_known_ = {Plays::kMagic, {}};
     void remember(int d);  // what that device plays, for the next time it is plugged in
