@@ -39,6 +39,15 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 - Each request on a kept-alive socket starts a fresh pace, so one client that keeps asking for the tune list at exactly 4 KB/s holds the only server task about 121 s each time. With 14 sockets a real page can wait about 26 minutes per turn (4.5 with the old 20 s cap). On the main board an errand can be held about 283 s. A limit per client, not per request, would close it. The 4 KB/s floor is an open question for the owner anyway.
 - The page path of the panic fix (from_page using what pages_round() returns) has no test, and gets none without a hook inside pages_round(): the old code read g_panics on the line after that call, with nothing of ours in between. Noted in tests/midi_test.cpp. Take it up only if the firmware is to carry test hooks.
 
+## Drag and drop of bars, left from the reviews of lane/drag (2026-12-22)
+
+- loops.js holdStill: if a long-pressed finger never gets its pointerup or pointercancel, `grab` stays and touch scrolling of the whole page is blocked until a bar key is pressed. It does not check which finger touches.
+- A pen on a mini picture drags at once, as a mouse does, but the browser treats it like a finger for pan-y, so a vertical pen drag may scroll and cancel the drag.
+- The touchmove listener on the window is not passive, so all touch scrolling waits for the page's script.
+- A failed /api/loop read after a drop into another loop is swallowed: the next edit there may be refused as changed meanwhile and the page reloads. A board that hangs holds the line for up to LIMIT_MS.
+- The "loop gone" path of letGo() has no page test.
+- From the lane: the guide's first-visit offer covers the bottom-right bars at 1024 until it is answered; Quantise with nothing to do gives no message; at 64 bars a bar key is about 15 px wide; focus staying in the panel after a press is not tested.
+
 ## Skins over the radio and undo, left from the reviews of lane/skinpush and lane/undofix (2026-12-22)
 
 - For the owner: Clear, then record a new loop with a lead-in and an open length, then undo the Clear during the lead-in. The notes come back but the loop keeps the new take's 1 bar, so a note in bar 2 is past the end and is not heard. Retry keeps that. Suggested: undo puts back the old length too, and the take goes on as one recorded onto that loop. Not built, since it changes what the take does.
