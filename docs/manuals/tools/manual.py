@@ -461,17 +461,28 @@ MOCK_INPUTS = {
 _tracked = None
 
 
-def tracked(path):
-    """True for a file that git tracks. Without git, every file there counts."""
+NO_GIT = ("manual.py build and check need git and a checkout of the project: the stamps take in only files "
+          "that git tracks, so that a file left lying on one PC cannot change them")
+
+
+def tracked_files():
+    """The files that git tracks, by their full path. Stops with NO_GIT without git or a checkout."""
     global _tracked
     if _tracked is None:
         try:
             done = subprocess.run(["git", "--no-optional-locks", "-C", ROOT, "ls-files", "-z"], stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL, check=True)
-            _tracked = {os.path.normcase(os.path.join(ROOT, n)) for n in done.stdout.decode("utf-8").split("\0") if n}
         except (OSError, subprocess.CalledProcessError):
-            _tracked = False
-    return os.path.isfile(path) if _tracked is False else os.path.normcase(os.path.abspath(path)) in _tracked
+            raise SystemExit(NO_GIT)
+        _tracked = {os.path.normcase(os.path.join(ROOT, n)) for n in done.stdout.decode("utf-8").split("\0") if n}
+        if not _tracked:
+            raise SystemExit(NO_GIT)
+    return _tracked
+
+
+def tracked(path):
+    """True for a file that git tracks."""
+    return os.path.normcase(os.path.abspath(path)) in tracked_files()
 
 
 def looper_sources():
@@ -482,12 +493,17 @@ def looper_sources():
         text = f.read()
     found = re.search(r"def build_host\(.*?for f in \(([^)]*)\)", text, re.S)
     if not found:
-        raise SystemExit("main_board/loops/run.py builds the looper of the mock in another way: look at looper_sources() in manual.py")
+        raise Problem("main_board/loops/run.py builds the looper of the mock in another way: look at looper_sources() in manual.py")
     import importlib.util
     spec = importlib.util.spec_from_file_location("loops_run_of_manual", os.path.join(loops, "run.py"))
     run = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(run)
-    sources = [os.path.join(loops, n) for n in re.findall(r'"([^"]+)"', found.group(1))] + list(run.OTHERS)
+    try:
+        spec.loader.exec_module(run)
+        others = list(run.OTHERS)
+    except Exception as e:  # a syntax error, or anything else it raises while it loads
+        raise Problem("main_board/loops/run.py does not load, so the looper of the band's mock is not known: %s: %s"
+                      % (type(e).__name__, e))
+    sources = [os.path.join(loops, n) for n in re.findall(r'"([^"]+)"', found.group(1))] + others
     folders = [loops, os.path.join(WEB, "main"), os.path.join(ROOT, "common"), os.path.join(ROOT, "tests")]
     seen, todo = set(), list(sources)
     while todo:
@@ -519,8 +535,9 @@ def repo_name(path):
     return os.path.relpath(path, ROOT).replace(os.sep, "/")
 
 
-def inputs_hash(manual, seen=()):
-    """sha256 of the source, manual.css, the page files, the tools and what the mock runs, and of a manual whose logo is borrowed."""
+def inputs_hash(manual):
+    """sha256 of the source, manual.css, the page files, the tools and what the mock runs, and of the
+    page files of a manual whose logo is borrowed."""
     h = hashlib.sha256()
     h.update(manual.text.encode("utf-8"))
     with open(os.path.join(HERE, "manual.css"), encoding="utf-8") as f:
@@ -531,8 +548,9 @@ def inputs_hash(manual, seen=()):
         with open(path, encoding="utf-8") as f:
             h.update(repo_name(path).encode("utf-8") + b"\0" + f.read().replace("\r\n", "\n").encode("utf-8") + b"\0")
     borrow = manual.meta.get("logo-of")
-    if borrow and borrow not in seen:
-        h.update(inputs_hash(Manual(borrow), seen + (manual.name,)).encode("ascii"))
+    if borrow:  # the logo is cut from the page of that manual, so only its page files count
+        for name, text in sorted(page_files(Manual(borrow)).items()):
+            h.update(b"logo-of\0" + name.encode("utf-8") + b"\0" + text.replace("\r\n", "\n").encode("utf-8") + b"\0")
     return h.hexdigest()
 
 
@@ -878,8 +896,13 @@ def take_shots(manual, out, scale):
         key = (d["args"].get("mock", ""), bool(d["args"].get("touch")))
         groups.setdefault(key, []).append(d)
     logo = None
+    # The time of the pictures: noon of the day of the edition. The mocks and the page stand still
+    # there, so that a build without a change of content gives the same pictures, and the same PDF
+    day = datetime.date.fromisoformat(manual.meta.get("date") or datetime.date.today().isoformat())
+    wall = (datetime.datetime(day.year, day.month, day.day, 12) - datetime.datetime(1970, 1, 1)).total_seconds() * 1000
     for (options, touch), shots_here in groups.items():
-        with Mock(manual, scratch, options.split()) as mock, cdp.Browser(scratch, coarse=touch) as browser:
+        with Mock(manual, scratch, options.split() + ["--frozen"]) as mock, cdp.Browser(scratch, coarse=touch) as browser:
+            browser.still(wall)
             base = "http://localhost:%d" % mock.port
             # No offer of a tour in the pictures, unless a picture asks for it
             browser.size(1280, 800, 1)
@@ -1080,8 +1103,14 @@ def check(names):
             bad.append("%s has no stamp in %s: run manual.py build %s" % (os.path.relpath(pdf, ROOT), os.path.relpath(STAMPS, ROOT), name))
         elif os.path.exists(pdf) and stamp.get("pdf") != file_hash(pdf):
             bad.append("%s is not the file that manual.py built: run manual.py build %s" % (os.path.relpath(pdf, ROOT), name))
-        elif stamp.get("inputs") != inputs_hash(manual):
-            bad.append("%s was built from another %s, manual.css, page, tool or mock: run manual.py build %s" % (os.path.relpath(pdf, ROOT), manual.config["source"], name))
+        else:
+            try:  # a run.py that does not load, for one, is a FAIL line and not a traceback
+                inputs = inputs_hash(manual)
+            except Problem as e:
+                bad.append("%s: %s" % (name, e))
+                inputs = stamp.get("inputs")
+            if stamp.get("inputs") != inputs:
+                bad.append("%s was built from another %s, manual.css, page, tool or mock: run manual.py build %s" % (os.path.relpath(pdf, ROOT), manual.config["source"], name))
         if missing:
             bad.append("%s lacks the steps %s: run manual.py build %s" % (os.path.relpath(pdf, ROOT), ", ".join(missing), name))
         else:
@@ -1110,8 +1139,10 @@ def main():
         if args.what == "tours":
             write_tours(names)
         elif args.what == "check":
+            tracked_files()
             sys.exit(0 if check(names) else 1)
         else:
+            tracked_files()
             for n in names:
                 build(n, args.out, args.keep_shots, args.pdf or os.path.join(MANUALS_DIR, n + ".pdf"), args.scale)
     except Problem as e:

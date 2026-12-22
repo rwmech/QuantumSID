@@ -50,7 +50,7 @@ A source is Markdown that GitHub shows as it is. What the tools need is in HTML 
 - `> Tip:`, `> Note:`, `> Careful:` and `> Not tried on a board:` are boxes beside the text.
 - `<!-- index term="Term" -->` adds a line to the index of controls. Every step is in it by its title.
 - `<!-- manual name=... logo=SELECTOR subtitle="..." date=... print="..." colophon="..." -->` sets the cover. The logo is cut from the page itself, with 2 px around the drawing, so a new logo comes with the next build. `logo-of=band` puts the band's logo, the patch matrix of 3 by 3, in front of the instrument's own icon. The band's manual has to be built first, or the build stops and says so.
-- `date` is the date of the edition. It is also the date of the PDF's metadata, so a rebuild of an unchanged source gives the same file.
+- `date` is the date of the edition. It is also the date of the PDF's metadata, and noon of that day is the time the screenshots stand still at, so a rebuild of an unchanged source gives the same file.
 
 Style as in the rest of the repo: no em dashes, no bold. Every claim is checked against the code or a measurement, and what has not been tried on a board says so in a box.
 
@@ -69,14 +69,20 @@ python docs/manuals/tools/manual.py check            the PC check, see below
   - SID: `mock_server.py` and `mock_midi.py`, the tables of fields and factory sounds in `common/` that it reads, `main/portal.cpp` and `main/mapping.cpp`.
   - Band: `mock_loops.py`, `mock_main.py`, `web_parts.py`, `main_board/loops/run.py` and the looper code it compiles for the mock, with the headers of this repo that code includes. cJSON comes from ESP-IDF and is not in it.
   - Bridge and synth: `mock_small.py`.
-  - Only files that git tracks, so a file left lying on one PC cannot make `check` fail. The checks and build tools beside the mocks (`check_skins.py`, `build_id.py`, `build_web.py`, `check_config.py`, `tools_test.py`) are not in it: a change there changes no picture and makes no PDF stale.
+  - A manual that borrows a logo (`logo-of=band`) takes in the page files of the band, which the logo is cut from, and not what the band's mock runs. A change to the looper makes only band.pdf stale.
+  - Only files that git tracks, so a file left lying on one PC cannot make `check` fail. Without git or outside a checkout, `build` and `check` stop and say so. `tours` needs no git. The checks and build tools beside the mocks (`check_skins.py`, `build_id.py`, `build_web.py`, `check_config.py`, `tools_test.py`) are not in it: a change there changes no picture and makes no PDF stale.
 - The PDF is printed by the browser itself. The page numbers in the contents and the index come from a first print: the tool reads on which page each heading landed, from the named destinations of the PDF, and prints again until the numbers stay.
+- The screenshots stand still, so that a build without a change of content gives the same pictures and the same PDF, byte for byte:
+  - `build` starts the mock with `--frozen`. Its clock stands still, an hour into the band's looper and 1:14 into the SID's tune, and its made-up figures (load, temperature, the velocities of the keyboard) come from a fixed seed. The SID's mock sends its riff of keys at once when the page connects, not one key every half second. The band's mock keeps the lamps of the instruments that play lit, as their notes do on the board.
+  - In the browser `STILL` of `cdp.py` goes into every page before the page's own scripts: `performance.now()`, `Date` and the time of an animation frame stand still, and `Math.random()` gives the same numbers each time. While the callback of a `setTimeout` runs, the clock is moved on by its delay. Once, when the page has been open for half a second and has had 10 messages over its WebSocket, the still time moves on by 200 ms, see below. The time zone is UTC and the language en-US, whatever the PC has. The page files are not changed, and the page tests run the mocks as before.
+  - Measured on 2026-12-21: band and sid built twice in a row gave the same sha256 for both PDFs and for every screenshot. A build of band takes 85 to 112 s, its mock compiles the looper first, sid 70 to 75 s, bridge and synth 16 to 18 s each. bridge.pdf and synth.pdf came out with the bytes they had before.
 - It needs Python 3.7 or later and Brave. Without Brave it stops and says so: page work on this project is done in Brave only, so it takes no Chrome, Chromium or Edge in its place. `QSID_BROWSER` points at a Brave in another folder.
 
 ## Checks
 
 - `manual.py check` fails when a `tours.js` was not made from its source, a source breaks a rule above, or a PDF lacks a step. Each step has an anchor in the PDF, so a step that is missing there is found by its name.
 - It also fails when a PDF is stale: its stamp is missing, the PDF is not the one that was stamped, or one of its inputs changed since. Then build that manual again.
+- A `main_board/loops/run.py` that does not load, such as one with a syntax error, is a FAIL line that says so, since the inputs of the band cannot be worked out without it.
 - It does not open the page, so it does not look up the targets itself. That is enough: `build` looked them up against the very page files that the stamp holds, and the page test of the SID and the band checks every target on each change.
 - The page test of each page (`?test` on the mock) fails when a step points at nothing on the page, a tour does not start from the sheet or its mark, a step that is not optional is not shown, the card leaves the screen, a tour sends anything to the board, or a held key or a running demo does not survive a tour.
 
@@ -94,7 +100,7 @@ Measured on 2026-12-21 with `pio run` from a clean worktree, flash of the image 
 
 The pages, gzipped as they go into the firmware: the SID's 77,982 B before and 93,639 B with the guide, the main board's 75,483 B and 88,624 B. Of that guide.js is 5,739 B, guide.css 2,364 B, the tours 7,489 B on the SID and 5,007 B on the main board. The small pages add 5,739 + 2,364 B and their tours, 841 B on the bridge and 972 B on the synth.
 
-The PDFs: sid.pdf 4.7 MB with 39 pages, band.pdf 3.1 MB with 29, bridge.pdf 306 KB and synth.pdf 316 KB with 11 each. The screenshots make most of it. None goes onto a board for now: an image has about 0.8 MB of its 2 MB slot left, the stock ESP32 of the synth has 4 MB of flash in all, and on the SID and the main board a PDF would take space of the tunes and loops. Each page names the file of its manual in the project instead.
+The PDFs: sid.pdf 4.8 MB with 39 pages, band.pdf 3.3 MB with 31, bridge.pdf 306 KB and synth.pdf 316 KB with 11 each. The screenshots make most of it. None goes onto a board for now: an image has about 0.8 MB of its 2 MB slot left, the stock ESP32 of the synth has 4 MB of flash in all, and on the SID and the main board a PDF would take space of the tunes and loops. Each page names the file of its manual in the project instead.
 
 ## Things learned the hard way
 
@@ -111,4 +117,8 @@ The PDFs: sid.pdf 4.7 MB with 39 pages, band.pdf 3.1 MB with 29, bridge.pdf 306 
 - `build band` starts `mock_loops.py`, which compiles the looper with g++ first. Without g++ on the PATH it stops with "the mock server did not start", and only `docs/manuals/build/band/run/mock.log` says why: the compiler was not found.
 - The first letter of a table row sits on the edge of its ring, so a number on the corner covered it. `dots=left` puts the numbers before the rows.
 - Chromium writes the time of the print into /CreationDate and /ModDate, so every rebuild was a new file of 3 to 5 MB in git. The tool puts the date of the edition there, with the same number of characters, so the offsets of the PDF stay right.
+- Even so band.pdf and sid.pdf came out new on every build, 12 of the 21 pictures of the SID and 7 of the 17 of the band differed between two builds: the counter and bar of the tune, the keys and the list of what came in, the beat, the play heads, the load and the temperature. A mock with a clock that stands still is not enough. The pages draw the time a message came plus the time since, measured in the browser, so a picture taken a few ms later shows something else.
+- A page clock that stands still completely holds up the Looper page: it fetches the loops 250 ms apart and waits for that time to pass, so only the first loop came. Hence a timer moves the clock on by its delay while its callback runs, and afterwards it is back at the still time. `setInterval` is left alone, since it does not fire the same number of times in every run.
+- A clock that never moved at all left the words of the SID's live view at "Silent" and "Filter off" on all three voices, while the scopes drew and the counter ran. The page writes those words only when 120 ms have passed since it last wrote them, and its first frames come before the first registers. Hence the one step of 200 ms once the registers come. Both mocks tell their state every second, so the counter, the beat and the play heads are anchored at the new time again before the shot, 2 s after the page loaded.
+- In the pictures to compare with an old build, look at the words beside the scopes and at the lamps on the cards too, not only at what moves: the first frozen build had both wrong and was byte for byte stable.
 - Chromium writes no object streams into its PDFs, so the page of each named destination can be read with a few regular expressions. Only headings and controls that a link points at become destinations, which is why the contents and the index link to all of them.
