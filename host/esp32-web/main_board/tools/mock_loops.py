@@ -10,7 +10,7 @@
 #   --port 8090         another port
 #   --cxx g++           the compiler
 #   --demo              loops to look at, and the clock runs
-#   Everything else goes to mock_main.py
+#   Everything else goes to mock_main.py. With --frozen there the clock of the looper stands still too
 #
 # From the address bar or a script, besides what mock_main.py has:
 #   /__key?2,60,100,30           a key of the instrument at place 2, pressed 30 ms ago. Velocity 0 lets go
@@ -70,6 +70,8 @@ class Engine:
 
     @staticmethod
     def now():
+        if args.frozen:  # noqa: F821, from mock_main.py: an hour after the start, for the screenshots of the manual
+            return 3600000000
         return time.perf_counter_ns() // 1000 + 1000000
 
     def ask(self, what, *more):

@@ -16,6 +16,8 @@
 #   --setup split       start with three parts (single, split or channels)
 #   --sounds 125        a longer list of factory sounds
 #   --common PATH       the field table and the sounds of another checkout
+#   --frozen            a clock that stands still and made-up values that never change, so that
+#                       the screenshots of docs/manuals come out the same on every build
 #
 # The made-up keyboard can be worked from the address bar or a script:
 #   /__midi?b0,74,64;90,60,100   sends these messages, as if it had
@@ -76,8 +78,17 @@ parser.add_argument("--setup", choices=["single", "split", "channels"], default=
 parser.add_argument("--sound", default="", help="name of the sound that part 1 starts with")
 parser.add_argument("--sounds", type=int, default=0, help="make up factory sounds until there are this many")
 parser.add_argument("--common", default=os.path.join(HERE, "..", "..", "..", "common"))
+parser.add_argument("--frozen", action="store_true", help="a clock that stands still and fixed made-up values, for the manual")
 args = parser.parse_args()
 COMMON = args.common
+
+# --frozen: the time and the dice of the screenshots of the manual
+FROZEN_AT, FROZEN_SEED = 1798200000.0, 7
+
+
+def mock_time():
+    """The time of the player, the demo and the voices. It stands still with --frozen."""
+    return FROZEN_AT if args.frozen else time.time()
 
 
 # Field table and factory sounds from common/ ------------------------------
@@ -310,13 +321,13 @@ class Board:
         if self.tunes:
             self.play(5, 3)
             if self.state == "loading":
-                self.state, self.started = "playing", time.time() - 74
+                self.state, self.started = "playing", mock_time() - 74
 
     # Player
 
     def ms(self):
         if self.state == "playing":
-            return int((time.time() - self.started) * 1000)
+            return int((mock_time() - self.started) * 1000)
         return int(self.paused_at * 1000) if self.state == "paused" else 0
 
     def play(self, tune_id, song=0):
@@ -340,7 +351,7 @@ class Board:
     def loaded(self, number):
         with self.lock:
             if self.state == "loading" and self.loads == number:
-                self.state, self.started = "playing", time.time()
+                self.state, self.started = "playing", mock_time()
                 self.tell(self.state_json())
 
     # The length of tunes
@@ -420,11 +431,11 @@ class Board:
         elif what == "song" and self.tune:
             self.play(self.tune["id"], body["song"])
         elif what == "pause" and self.state in ("playing", "loading"):
-            self.paused_at = time.time() - self.started if self.state == "playing" else 0
+            self.paused_at = mock_time() - self.started if self.state == "playing" else 0
             self.state = "paused"
         elif what == "resume":
             if self.state == "paused":
-                self.started, self.state = time.time() - self.paused_at, "playing"
+                self.started, self.state = mock_time() - self.paused_at, "playing"
             elif self.tune:
                 self.play(self.tune["id"], self.song)
         elif what == "stop":
@@ -436,7 +447,7 @@ class Board:
         elif what == "demo":
             self.tune, self.demo, self.notice = None, True, ""
             self.settings["mute"] = 0
-            self.song, self.state, self.started = 1, "playing", time.time()
+            self.song, self.state, self.started = 1, "playing", mock_time()
 
     # Sounds
 
@@ -454,7 +465,7 @@ class Board:
                 return "That sound is no longer there"
             if args.no_module:
                 return "The module does not answer, so nothing would be heard"
-            self.sound_demo, self.demo_page, self.demo_from = found[0]["id"], body.get("page"), time.time()
+            self.sound_demo, self.demo_page, self.demo_from = found[0]["id"], body.get("page"), mock_time()
             if self.state != "stopped":
                 self.state, self.notice = "stopped", "Stopped by a key"
         elif what == "load" and found:
@@ -598,10 +609,11 @@ class Board:
         self.stats_asked += 1
         known = not args.no_module and not args.old_module and self.stats_asked > 1  # the first one only makes the board ask
         module = dict(tooOld=args.old_module, known=known)
+        asked = min(self.stats_asked, 2) if args.frozen else self.stats_asked
         if known:
-            module.update(chip=2350, revision=2, cores=2, hz=150000000, temperature=313 + self.stats_asked % 3, worst=543,
+            module.update(chip=2350, revision=2, cores=2, hz=150000000, temperature=313 + asked % 3, worst=543,
                           uptime=4205, restart="", lineErrors=0, lostBytes=0)
-        own = dict(revision=2, cores=2, hz=240000000, flash=16777216, load=[14, 3] if self.stats_asked > 1 else [-1, -1],
+        own = dict(revision=2, cores=2, hz=240000000, flash=16777216, load=[14, 3] if asked > 1 else [-1, -1],
                    temperature=446, heap=182000, heapLow=151000, psram=6100000, psramTotal=7340032, uptime=4211, restart="",
                    hotspotDevices=1 if self.wifi["hotspot"] else -1)
         module.update(self.trouble.get("figures", {}) if known else {})
@@ -636,7 +648,7 @@ class Board:
         regs = bytearray(25)
         voices = []
         if self.state == "playing":
-            t = time.time() - self.started
+            t = mock_time() - self.started
             beat = int(t * 7.5)
             into = t * 7.5 - beat
             chord = [[0, 3, 7, 12], [-4, 0, 3, 8], [3, 7, 10, 15], [-2, 2, 5, 10]][beat // 16 % 4]
@@ -652,7 +664,7 @@ class Board:
             regs[23], regs[24] = 0x93, 0x1F
         elif self.sound_demo >= 0:
             v = next((p["values"] for p in self.presets if p["id"] == self.sound_demo), self.parts[0]["values"])
-            step = int((time.time() - self.demo_from) / 0.6)
+            step = int((mock_time() - self.demo_from) / 0.6)
             chord = [(60, 64, 67), (57, 60, 64), (57, 60, 65), (59, 62, 67)][step % 4]
             for i in range(v["mode"] + 1 if v["mode"] else 3):  # not the board's phrase, only something that moves
                 n = i + 1 if v["mode"] else 1
@@ -695,7 +707,7 @@ class Board:
                 if not self.clients:
                     continue
                 self.tell_binary(self.registers())
-                if self.keyboard and tick % 12 == 0 and self.state == "playing":
+                if self.keyboard and tick % 12 == 0 and self.state == "playing" and not args.frozen:
                     # Only for the monitor. Real ones would stop the tune.
                     n = riff[tick // 12 % len(riff)]
                     self.tell_binary([3, 0, 0x80, riff[(tick // 12 - 1) % len(riff)], 0,
@@ -989,6 +1001,9 @@ class Handler(BaseHTTPRequestHandler):
         with board.lock:
             client.send(1, json.dumps(board.state_json()).encode())
             client.send(1, json.dumps(board.sound_json()).encode())
+            if args.frozen and board.keyboard and board.state == "playing":  # the riff of run() at once, the same each time
+                riff, dice = [60, 63, 67, 70, 72, 67], random.Random(FROZEN_SEED)
+                client.send(2, bytes([3] + [b for i, n in enumerate(riff) for b in (0, 0x80, riff[i - 1], 0, 0, 0x90, n, dice.randint(60, 118))]))
             board.clients.append(client)
         try:
             client.serve()

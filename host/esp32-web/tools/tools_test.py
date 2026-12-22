@@ -165,6 +165,121 @@ def tests():
             os.remove(stray)
 
     @test
+    def a_borrowed_logo_takes_only_the_page_of_its_manual():
+        manual = load("manual", os.path.join(ROOT, "docs", "manuals", "tools", "manual.py"))
+        changed = []
+        real = open
+
+        def changing(path, mode="r", *rest, **named):  # the one file in `changed` reads as edited
+            f = real(path, mode, *rest, **named)
+            if changed and "b" not in mode and os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.join(ROOT, *changed[0].split("/"))):
+                import io
+                text = f.read()
+                f.close()
+                return io.StringIO(text + "\n<!-- edited -->\n")
+            return f
+
+        manual.open = changing
+        sid = manual.Manual("sid")
+        assert sid.meta.get("logo-of") == "band", "the SID manual no longer borrows the band's logo"
+        before = manual.inputs_hash(sid)
+        for path in ("host/esp32-web/main_board/loops/run.py", "common/band_looper.cpp", "host/esp32-web/main_board/tools/mock_main.py"):
+            changed[:] = [path]
+            assert manual.inputs_hash(sid) == before, "a change to %s, which only the band's mock runs, makes the SID manual stale" % path
+        changed.clear()
+        parts = sys.modules["web_parts"]  # it puts the pages together, and manual.py has loaded it by now
+        real_page = parts.page
+
+        def edited(web, main_board, *rest, **named):  # the page of the band, which the logo is cut from
+            files = real_page(web, main_board, *rest, **named)
+            if main_board:
+                files = dict(files, **{"index.html": files["index.html"] + "\n<!-- edited -->\n"})
+            return files
+
+        parts.page = edited
+        try:
+            assert manual.inputs_hash(sid) != before, "a change to the band's page does not make the SID manual stale"
+        finally:
+            parts.page = real_page
+
+    @test
+    def check_reports_a_run_py_that_does_not_load():
+        manual = load("manual", os.path.join(ROOT, "docs", "manuals", "tools", "manual.py"))
+        broken = os.path.join(ROOT, "host", "esp32-web", "tools", "zz_broken_run.py")
+        with open(broken, "w") as f:
+            f.write("def build_host(:\n")
+        import contextlib
+        import importlib.util
+        import io
+        real = importlib.util.spec_from_file_location
+
+        def elsewhere(name, path, *rest, **named):  # run.py of the looper, with a syntax error
+            return real(name, broken if name == "loops_run_of_manual" else path, *rest, **named)
+
+        said = io.StringIO()
+        importlib.util.spec_from_file_location = elsewhere
+        try:
+            with contextlib.redirect_stdout(said):
+                passed = manual.check(["band"])
+        finally:
+            importlib.util.spec_from_file_location = real
+            os.remove(broken)
+        lines = said.getvalue().splitlines()
+        assert not passed, "check passed with a run.py that does not load"
+        assert any(line.startswith("FAIL") and "run.py does not load" in line for line in lines), "no FAIL line names run.py: %s" % lines
+
+    @test
+    def the_manuals_want_git():
+        manual = load("manual", os.path.join(ROOT, "docs", "manuals", "tools", "manual.py"))
+
+        def no_git(*a, **named):
+            raise OSError("git is not there")
+
+        manual.subprocess.run, real = no_git, manual.subprocess.run
+        try:
+            manual.tracked(os.path.join(ROOT, "docs", "manuals", "tools", "manual.py"))
+            raise AssertionError("without git, the files of the stamps are taken from the folder")
+        except SystemExit as e:
+            assert "git" in str(e), "the refusal does not say why: %s" % e
+        finally:
+            manual.subprocess.run = real
+
+    @test
+    def frozen_mocks_tell_the_same_twice():
+        """The screenshots of the manuals are taken against the mocks with --frozen: what they tell
+        then has to be the same a second later, or a build with no change makes a new PDF."""
+        import json
+        import socket
+        import time
+        import urllib.request
+        for script, path in (("tools/mock_server.py", "/api/state"), ("main_board/tools/mock_main.py", "/api/state")):
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                port = s.getsockname()[1]
+            mock = subprocess.Popen([sys.executable, os.path.join(ROOT, "host", "esp32-web", *script.split("/")), "--port", str(port), "--frozen"],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                base = "http://127.0.0.1:%d" % port
+                for _ in range(100):
+                    try:
+                        urllib.request.urlopen(base + path, timeout=1).read()
+                        break
+                    except OSError:
+                        assert mock.poll() is None, "%s --frozen did not start" % script
+                        time.sleep(0.1)
+                if "main_board" in script:  # the clock runs, as in the pictures of the looper
+                    urllib.request.urlopen(urllib.request.Request(base + "/api/clock", data=b'{"do": "run"}', headers={"X-QuantumSID": "1"}), timeout=2).read()
+                urllib.request.urlopen(base + "/api/stats", timeout=2).read()  # the first one only makes the SID ask its module
+                told = []
+                for _ in range(2):
+                    told.append([json.loads(urllib.request.urlopen(base + p, timeout=2).read()) for p in (path, "/api/stats", "/api/stats", "/api/stats")])
+                    time.sleep(1.1)
+                assert told[0] == told[1], "%s --frozen tells something else a second later" % script
+            finally:
+                mock.terminate()
+                mock.wait(10)
+
+    @test
     def check_skins_takes_the_worst_stop_and_the_skins_own_ground():
         check = load("check_skins", os.path.join(ROOT, "host", "esp32-web", "tools", "check_skins.py"))
         props = {"--ink": "#777777", "--drum": "linear-gradient(#000000, #ffffff 40%, #000000)", "--glass": "rgba(255, 255, 255, .5)"}

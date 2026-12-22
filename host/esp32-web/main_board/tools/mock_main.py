@@ -11,6 +11,8 @@
 #   --no-keyboard       nothing in the USB port
 #   --first-start       no Wi-Fi chosen yet: the setup opens by itself
 #   --old-units         units that tell neither volume, mute, voices nor who plays
+#   --frozen            a clock that stands still and made-up values that never change, so that
+#                       the screenshots of docs/manuals come out the same on every build
 #
 # The made-up keyboard and the units can be worked from the address bar or a script:
 #   /__midi?b0,74,64;90,60,100   sends these messages, as if it had
@@ -80,7 +82,21 @@ parser.add_argument("--alone", action="store_true")
 parser.add_argument("--no-keyboard", action="store_true")
 parser.add_argument("--first-start", action="store_true")
 parser.add_argument("--old-units", action="store_true")
+parser.add_argument("--frozen", action="store_true", help="a clock that stands still and fixed made-up values, for the manual")
 args = parser.parse_args()
+
+# --frozen: the time and the dice of the screenshots of the manual
+FROZEN_AT, FROZEN_SEED = 1798200000.0, 7
+
+
+def mock_time():
+    """The time of the beat, the tunes and the uptime. It stands still with --frozen."""
+    return FROZEN_AT if args.frozen else time.time()
+
+
+def mock_dice():
+    """Made-up figures, the same ones on every call with --frozen."""
+    return random.Random(FROZEN_SEED) if args.frozen else random
 
 FULL = 16383
 MAX_UNITS = 8
@@ -159,7 +175,7 @@ class Band:
         self.light = 25
         self.skin = 0
         self.running = False
-        self.tempo, self.beats, self.zero = 12000, 4, time.time()
+        self.tempo, self.beats, self.zero = 12000, 4, mock_time()
         self.taps = []
         self.keyboard = not args.no_keyboard
         self.plays = {d: [dict(low=0, high=127, to=[dict(id="chosen", transpose=0)])] for d in range(4)}
@@ -182,7 +198,7 @@ class Band:
         self.scanned = False
         self.setups = {"Main": "quantumband 1\n", "Gig": EXAMPLE_SETUP}
         self.setup_in_use, self.setup_serial, self.setup_broken, self.setup_unstored = "Main", 1, False, False
-        self.started = time.time()
+        self.started = mock_time() - (4211 if args.frozen else 0)
         self.lights = 0
 
     @staticmethod
@@ -210,10 +226,10 @@ class Band:
     # The clock
 
     def beat(self):
-        return (time.time() - self.zero) * self.tempo / 6000 if self.running else 0
+        return (mock_time() - self.zero) * self.tempo / 6000 if self.running else 0
 
     def set_tempo(self, tempo):
-        now, at = time.time(), self.beat()
+        now, at = mock_time(), self.beat()
         self.tempo = tempo
         self.zero = now - at * 6000 / tempo
 
@@ -221,7 +237,7 @@ class Band:
         what = body.get("do")
         if what == "run":
             self.running = not self.running
-            self.zero = time.time() + 0.05
+            self.zero = mock_time() + 0.05
         elif what == "stop":
             self.running = False
         elif what == "tempo":
@@ -626,16 +642,17 @@ class Band:
             setups=dict(serial=self.setup_serial),
             midi=dict(serial=self.serial, learning=learning, key=self.key, learned=self.learned, index=self.index,
                       problem=self.problem, waiting=sorted(self.waiting)),
-            settings=dict(light=self.light, skin=self.skin), wifi=self.wifi_json(), system=dict(version="0.1.0", build="1a2b3c4-dirty", uptime=int(time.time() - self.started)))
+            settings=dict(light=self.light, skin=self.skin), wifi=self.wifi_json(), system=dict(version="0.1.0", build="1a2b3c4-dirty", uptime=int(mock_time() - self.started)))
 
     def wifi_json(self):
         w = self.wifi
         return dict(w, waits=bool(w["network"]) and not w["joined"] and not w["joining"] and any(u["here"] for u in self.units))
 
     def stats_json(self):
+        d = mock_dice()
         return dict(bad=2, restarts=self.restarts, units=[{k: u[k] for k in ("place", "sent", "lost", "missed", "repeated", "delay", "worst", "drops", "longest")} for u in self.units],
-                    board=dict(load=[random.randint(18, 26), random.randint(4, 9)], temperature=random.randint(455, 470), heap=171000,
-                               heapLow=152000, slowestKey=700, hotspotDevices=len(self.units) + 1, hotspotRoom=14, uptime=int(time.time() - self.started), restart=""))
+                    board=dict(load=[d.randint(18, 26), d.randint(4, 9)], temperature=d.randint(455, 470), heap=171000,
+                               heapLow=152000, slowestKey=700, hotspotDevices=len(self.units) + 1, hotspotRoom=14, uptime=int(mock_time() - self.started), restart=""))
 
     def tell(self):
         data = json.dumps(self.state_json()).encode()
@@ -656,7 +673,7 @@ class Band:
                 self.arrive()
                 for u in self.units:
                     t = u["tune"]
-                    if t and t["phase"] == "playing" and u["here"]:
+                    if t and t["phase"] == "playing" and u["here"] and not args.frozen:
                         t["ms"] = int(t["ms"] + (now - last) * 1000) % t["length"]
                         if int(now * 25) % 11 == 0:
                             self.lights |= 1 << (u["place"] - 1)
