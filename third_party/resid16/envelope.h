@@ -17,6 +17,9 @@
 //  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 //  ---------------------------------------------------------------------------
 
+// Changed for QuantumSID by Robert Mech, 2026-12-22: short cuts in clock(delta_t).
+// Each change is marked QuantumSID, see README.md.
+
 // please note that modifications have been made to this source code 
 // for the use in the SIDKick pico firmware!
 
@@ -62,6 +65,7 @@ public:
 
 protected:
     void set_exponential_counter();
+    bool only_counts() const;  // QuantumSID
 
     void state_change();
 
@@ -234,6 +238,45 @@ void EnvelopeGenerator::clock( cycle_count delta_t )
     int rate_step = rate_period - rate_counter;
     if ( unlikely( rate_step <= 0 ) ) {
         rate_step += 0x7fff;
+    }
+
+    // QuantumSID: two short cuts, each with exactly the result of the loop
+    // below. Most calls take no envelope step, and most voices that take steps
+    // only count: frozen at zero, or held at a sustain level that changes
+    // nothing. The loop is left for the rest.
+    if ( delta_t > 0 ) {
+        if ( delta_t < rate_step ) {
+            env3 = envelope_counter;
+            int rc = rate_counter + delta_t;
+            if ( unlikely( rc & 0x8000 ) ) {
+                ++rc &= 0x7fff;
+            }
+            rate_counter = rc;
+            return;
+        }
+        if ( only_counts() ) {
+            int left = delta_t - rate_step;
+            const int period = rate_period;
+            reg8 steps = 1;
+            while ( left >= period ) {
+                left -= period;
+                steps++;
+            }
+            rate_counter = left;
+            env3 = envelope_counter;
+            // The exponential counter counts the steps up to its period. At
+            // period 1 it stays 0, and attack sets it to 0 at every step.
+            if ( state == ATTACK ) {
+                exponential_counter = 0;
+            } else if ( exponential_counter_period != 1 ) {
+                reg8 count = exponential_counter + steps;
+                while ( count >= exponential_counter_period ) {
+                    count -= exponential_counter_period;
+                }
+                exponential_counter = count;
+            }
+            return;
+        }
     }
 
     int rc = rate_counter;
@@ -448,6 +491,31 @@ void EnvelopeGenerator::set_exponential_counter()
         state_pipeline = 2;
         break;
     }
+}
+
+// QuantumSID: true if every envelope step would change nothing but the rate
+// counter and the exponential counter, see clock(delta_t).
+RESID_INLINE
+bool EnvelopeGenerator::only_counts() const
+{
+    if ( new_exponential_counter_period != 0
+         || exponential_counter >= exponential_counter_period ) {
+        return false;
+    }
+    // Frozen at zero: a step only moves the exponential counter.
+    if ( hold_zero ) {
+        return true;
+    }
+    if ( state != DECAY_SUSTAIN || envelope_counter != sustain_level[ sustain ] ) {
+        return false;
+    }
+    // Held at the sustain level. The levels 0x11 to 0xee are none of those at
+    // which set_exponential_counter() acts. At 0xff it sets the period to 1
+    // again, which changes nothing if the period is 1 and no freeze is due.
+    if ( envelope_counter != 0xff ) {
+        return envelope_counter != 0;
+    }
+    return exponential_counter_period == 1 && next_state != FREEZED;
 }
 
 #endif // RESID_INLINING || defined(__ENVELOPE_CC__)

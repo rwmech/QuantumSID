@@ -100,6 +100,8 @@ Last, read off the timing. Only about 20 seconds of the demo have been measured 
 - The costliest sound, Reed Organ, with three notes held: `play reed organ c4` to choose it, then `on 72`, `on 76`, `on 79`, `status reset`, wait a minute, `status`, `stop`.
 - A tune that the ESP32 has sent, timed like the demo.
 
+After an update of the engine also compare silence, which needs no keyboard: `stop`, `status reset`, wait 20 seconds, `status`. Nothing varies there: the average was 396 us and the worst block 402 us on 2026-12-19, so a small gain shows best.
+
 On a PC the worst tune that could be made costs twice as much as the demo, and Reed Organ with three notes 1.3 times as much. So the demo should stay below 50% on average, and Reed Organ below 65%. If Reed Organ costs much more than 1.3 times the demo, the board does not behave like the PC: then time `organ` and `church organ` the same way.
 
 ### Measured on a board

@@ -50,7 +50,8 @@ public:
   //PointPlotter<sound_sample> fc_plotter();
 
   void clock();
-  void clock(cycle_count delta_t);
+  // QuantumSID: noclone, or GCC makes a second one just for clock(1), 3 KB of RAM.
+  __attribute__((noclone)) void clock(cycle_count delta_t);
   int clock(cycle_count& delta_t, short* buf, int n, int interleave = 1);
   void reset();
   

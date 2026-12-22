@@ -24,7 +24,8 @@ What is where:
 - `test_cpu.cpp`: every 6502 opcode.
 - `test_player.cpp`: files that must be refused, call rates, interrupts, broken tunes.
 - `test_length.cpp`: the length of tunes that loop, stop, crash or never repeat.
-- `test_sid.cpp`: the changed filter, and the helpers added to reSID.
+- `test_sid.cpp`: the changed filter, the short cuts of the envelope against the loop they skip, and the helpers added to reSID.
+- `test_golden.cpp`: hashes of the sound itself, sample for sample: the demo tune, all factory sounds, filter sweeps on every curve, random registers and small tunes, about 5 seconds in all. The hashes are in `golden_hashes.inc`. A change for speed must leave them as they are. If a change of sound is meant, print the new ones with `QSID_GOLDEN_PRINT=1 ./build/qsid_tests golden_` and say in the commit why. `QSID_GOLDEN_SIDS=folder` prints hashes for `000.sid` to `999.sid` in a folder of your own, to compare before and after. Those stay out of the repo.
 - `test_synth.cpp`: the keyboard synth, read from the SID registers.
 - `test_presets.cpp`: level, soft keys, pitch, release and clipping of every factory sound, on both chips where it matters.
 - `test_engine.cpp`: the commands, and pitch, filter and clicks measured in the audio.

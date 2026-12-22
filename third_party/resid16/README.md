@@ -25,7 +25,29 @@ Each one is marked `QuantumSID` in the code.
 - `extfilt.h`: a 64 bit product, because a loud resonant signal could overflow 32 bits.
 - `sid.cc`, `sid.h`: the two resampling methods are removed. They were the only code that used the heap.
 - `voice.h`, `voice.cc`, `sid.cc`, `sid.h`: the DC offset of a 6581 voice can be switched off with `setVoiceOffset`, and each voice has a gain, `setVoiceGain`. With the offset on and full gain every sample is the same as without these.
+- `envelope.h`: two short cuts in `clock(delta_t)`, for a call without an envelope step and for a voice whose steps change nothing but counters. See below.
+- `sid.h`: `clock(delta_t)` is marked `noclone`. Without it GCC 14.2 makes a second copy of the whole function for the one `clock(1)` in `settleOutput`, 3 KB of RAM.
 - `sid.cc`, `sid.h`: added `envelopeLevel`, `waveformOn`, `prepareAttack`, `prepareRelease`, `startFresh` and `settleOutput`.
+
+## The short cuts of the envelope
+
+A voice that is silent or held at its sustain level still takes its envelope steps, two or three per sample at the fastest rates, and the loop in `clock(delta_t)` goes round once for each. Nothing comes of it but the rate counter and the exponential counter, so `only_counts()` finds these voices and both counters are worked out directly. A call that ends before the next step, usual at slow rates, returns before that.
+
+The state afterwards is the same as after the loop, for every state before, those that no tune can reach included. `sid_envelope_short_cuts` in `tests/test_sid.cpp` compares the two after every call, and `tests/test_golden.cpp` holds hashes of the sound made without the short cuts. Change nothing here without both.
+
+Counted, not timed on a board: the code that GCC 14.2 makes for the Cortex-M33 with the flags of the firmware but without its floating point unit, run in a simulator on the PC. `clock(delta_t)` has 1078 instructions in it and 1087 in the firmware. Cycles are an estimate of 1 per instruction, one more for a load that the next instruction needs, two more for a taken branch and six more for a division. At 150 MHz there are 3401 per sample.
+
+| Per sample, clock and output of the SID only | Instructions before, after | Cycles before, after, estimated |
+|---|---|---|
+| Idle, 8580 | 648, 531 | 863, 714 |
+| Demo tune, 8580 | 619, 585 | 816, 778 |
+| Reed Organ, three notes, 8580 | 697, 585 | 919, 774 |
+| Bright Piano, three notes, 8580 | 546, 527 | 717, 701 |
+| Six real tunes on both chips, average | 766, 655 | 1028, 884 |
+
+Of the six tunes the one that gains least goes from 880 to 848 cycles on the 6581, the one that gains most from 1345 to 1064. On a PC, old and new code in turn over 7 rounds, the same 12 cases took 9% less time in all, from 24% less to 3% more by the best round of each.
+
+What is left is spread evenly over oscillators, filter and mixing. No single place stands out any more.
 
 ## Why the filter step changed
 
