@@ -1,0 +1,412 @@
+# test_helper.ps1
+# Tests for helper.ps1 against made-up processes and made-up netsh output. Nothing real is read,
+# stopped or joined: the functions of helper.ps1 that touch the system are replaced before any test.
+# Status: complete.
+# Requires: Windows PowerShell 5.1.
+# Copyright Robert Mech
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Run: powershell -ExecutionPolicy Bypass -File tools\helper\test_helper.ps1 [-HelperPath x] [-StateDir y]
+# Exit code: the number of failed checks.
+
+param(
+    [string]$HelperPath = '',
+    [string]$StateDir = ''
+)
+
+$ErrorActionPreference = 'Stop'
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+if (-not $HelperPath) { $HelperPath = Join-Path $here 'helper.ps1' }
+if (-not $StateDir) { $StateDir = Join-Path (Split-Path -Parent (Split-Path -Parent $here)) '.claude\scratch\helper-test' }
+
+. $HelperPath
+
+# Replace everything that touches the system. From here on only fakes run.
+$script:FakeProcs = @()
+$script:Stopped = New-Object System.Collections.Generic.List[int]
+$script:NetshCalls = New-Object System.Collections.Generic.List[string]
+$script:Net = @{}
+$script:AfterConnect = $null
+
+function Get-HelperProcessTable { return $script:FakeProcs }
+function Stop-HelperPid([int]$ProcId) { $script:Stopped.Add($ProcId) }
+function Wait-HelperSeconds([int]$Seconds) { }
+function Get-HelperSelfPid { return 4000 }
+function Invoke-HelperNetsh([string]$Arguments) {
+    $script:NetshCalls.Add($Arguments)
+    if ($Arguments.StartsWith('wlan connect ')) {
+        if ($null -ne $script:AfterConnect) { $script:Net['wlan show interfaces'] = $script:AfterConnect }
+        return @('Connection request was completed successfully.')
+    }
+    if ($script:Net.ContainsKey($Arguments)) { return @($script:Net[$Arguments] -split "\r?\n") }
+    return @()
+}
+
+try { Remove-TypeData -TypeName System.Array -ErrorAction Stop } catch { }
+if (Test-Path -LiteralPath $StateDir) { Remove-Item -LiteralPath $StateDir -Recurse -Force }
+$dev = 'C:\Dev\QuantumSID'
+Initialize-Helper $dev $StateDir
+
+$script:Fails = 0
+$script:Passes = 0
+function Check([string]$Name, [bool]$Cond) {
+    if ($Cond) { $script:Passes++; Write-Host ('ok    ' + $Name) }
+    else { $script:Fails++; Write-Host ('FAIL  ' + $Name) }
+}
+
+function P([int]$ProcId, [int]$Parent, [string]$Name, [string]$Cmd, [int]$Minute) {
+    return [pscustomobject]@{
+        ProcessId = $ProcId; ParentProcessId = $Parent; Name = $Name; CommandLine = $Cmd
+        CreationDate = (Get-Date '2026-01-01T10:00:00').AddMinutes($Minute)
+    }
+}
+
+$brave = '"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe"'
+$script:FakeProcs = @(
+    (P 3000 1 'explorer.exe' 'C:\Windows\explorer.exe' 0),
+    (P 3990 3000 'python.exe' 'python.exe C:\Dev\QuantumSID\tools\start_helper.py' 1),
+    (P 4000 3990 'powershell.exe' 'powershell -File C:\Dev\QuantumSID\tools\helper\helper.ps1' 2),
+    (P 100 3000 'brave.exe' ($brave + ' --headless --user-data-dir=C:\Dev\QuantumSID\.claude\scratch\brave-a') 10),
+    (P 101 100 'brave.exe' ($brave + ' --type=renderer --user-data-dir=C:/Dev/QuantumSID/.claude/scratch/brave-a') 11),
+    (P 102 100 'brave.exe' ($brave + ' --type=gpu-process') 11),
+    (P 103 101 'python.exe' 'python C:\Dev\QuantumSID\tools\x.py' 12),
+    (P 104 102 'python.exe' 'python C:\Dev\QuantumSID\tools\y.py' 12),
+    (P 200 3000 'brave.exe' ($brave + ' --profile-directory=Default') 5),
+    (P 201 200 'brave.exe' ($brave + ' --type=renderer') 6),
+    (P 300 3000 'notepad.exe' 'notepad.exe C:\Dev\QuantumSID\README.md' 7),
+    (P 400 3000 'python.exe' 'python.exe C:\Dev\QuantumSID2\x.py' 8),
+    (P 401 3000 'python.exe' 'python.exe C:\Dev\QuantumSID-old\x.py' 8),
+    (P 500 3000 'Python.EXE' 'PYTHON.EXE C:\DEV\QUANTUMSID\tools\mock_server.py' 20),
+    (P 501 3000 'python.exe' 'python.exe /c/Dev/QuantumSID/tools/z.py' 20),
+    (P 600 3000 'python.exe' 'python C:\Dev\QuantumSID\a.py' 30),
+    (P 601 600 'python.exe' 'python C:\Dev\QuantumSID\b.py' 25),
+    (P 700 3000 'pythonw.exe' '' 31)
+)
+
+function StopReq([object]$ProcId) {
+    $script:Stopped.Clear()
+    return (Invoke-HelperStop ([pscustomobject]@{ do = 'stop'; pid = $ProcId; why = 'test' }))
+}
+
+# --- dev path check
+Check 'dev path, back slashes' (Test-HelperDevPath 'x C:\Dev\QuantumSID\a')
+Check 'dev path, forward slashes' (Test-HelperDevPath 'x C:/Dev/QuantumSID/a')
+Check 'dev path, other case' (Test-HelperDevPath 'X C:\DEV\quantumsid\A')
+Check 'dev path, quoted end' (Test-HelperDevPath 'x "C:\Dev\QuantumSID"')
+Check 'dev path, Git Bash form' (Test-HelperDevPath 'x /c/Dev/QuantumSID/a')
+Check 'not dev: QuantumSID2' (-not (Test-HelperDevPath 'x C:\Dev\QuantumSID2\a'))
+Check 'not dev: elsewhere' (-not (Test-HelperDevPath 'x C:\Other\a'))
+Check 'not dev: empty' (-not (Test-HelperDevPath ''))
+
+# --- stop, allowed, with the child walk
+$r = StopReq 100
+Check 'stop 100: ok' ($r.ok -eq $true)
+$st = @($script:Stopped)
+Check 'stop 100: stops 100, 101, 103 and 104' ((($st | Sort-Object) -join ',') -eq '100,101,103,104')
+Check 'stop 100: deepest first, 100 last' ($st.Count -eq 4 -and $st[3] -eq 100 -and $st[2] -eq 101)
+Check 'stop 100: child 102 outside the dev folder left running' (-not $script:Stopped.Contains(102))
+$r = StopReq 100
+$names = @($r.refused | ForEach-Object { $_.pid })
+Check 'stop 100: 102 reported as refused' ($names -contains 102)
+Check 'stop 100: said names what was left' ($r.said -match 'left running brave.exe 102')
+
+# --- stop, refused
+$r = StopReq 200
+Check 'stop 200 (owner brave): refused' ($r.ok -eq $false -and $script:Stopped.Count -eq 0)
+Check 'stop 200: reason is the dev folder' ($r.said -match 'does not point into the dev folder')
+$r = StopReq 300
+Check 'stop 300 (notepad in dev): refused by name' ($r.ok -eq $false -and $script:Stopped.Count -eq 0 -and $r.said -match 'is not brave.exe')
+$r = StopReq 400
+Check 'stop 400 (QuantumSID2): refused' ($r.ok -eq $false -and $script:Stopped.Count -eq 0)
+$r = StopReq 401
+Check 'stop 401 (QuantumSID-old): refused' ($r.ok -eq $false -and $script:Stopped.Count -eq 0)
+$r = StopReq 4000
+Check 'stop 4000 (the helper): refused' ($r.ok -eq $false -and $script:Stopped.Count -eq 0 -and $r.said -match 'helper itself')
+$r = StopReq 3990
+Check 'stop 3990 (parent of the helper, python in dev): refused' ($r.ok -eq $false -and $script:Stopped.Count -eq 0 -and $r.said -match 'helper itself')
+$r = StopReq 700
+Check 'stop 700 (no command line): refused' ($r.ok -eq $false -and $script:Stopped.Count -eq 0)
+$r = StopReq 9999
+Check 'stop 9999 (missing): not ok' ($r.ok -eq $false -and $script:Stopped.Count -eq 0)
+$r = StopReq 'abc'
+Check 'stop "abc": refused' ($r.ok -eq $false -and $script:Stopped.Count -eq 0)
+$r = StopReq '100'
+Check 'stop "100" as a string: refused' ($r.ok -eq $false -and $script:Stopped.Count -eq 0)
+$r = StopReq (-5)
+Check 'stop -5: refused' ($r.ok -eq $false -and $script:Stopped.Count -eq 0)
+$r = StopReq 500
+Check 'stop 500 (upper case name and path): ok' ($r.ok -eq $true -and ($script:Stopped -join ',') -eq '500')
+$r = StopReq 600
+Check 'stop 600: older 601 with a reused parent pid is not a child' ($r.ok -eq $true -and ($script:Stopped -join ',') -eq '600')
+
+# --- list
+$r = Invoke-HelperList
+$pids = @($r.list | ForEach-Object { $_.pid })
+Check 'list: has 100, 101, 103, 104, 500, 501, 600, 601' ((($pids | Sort-Object) -join ',') -eq '100,101,103,104,500,501,600,601')
+$json = ConvertTo-Json -InputObject $r -Depth 6
+$cmds = @($r.list | ForEach-Object { $_.cmd })
+Check 'list: dev path shortened' ($json -notmatch 'QuantumSID' -and @($cmds | Where-Object { $_.Contains('<dev>') }).Count -eq 8)
+Check 'list: owner brave not shown' ($json -notmatch 'profile-directory')
+
+# --- Wi-Fi fakes
+$ifDisc = @'
+There is 1 interface on the system:
+
+    Name                   : Wi-Fi
+    Description            : Some adapter
+    GUID                   : 00000000-0000-0000-0000-000000000000
+    Physical address       : 00:00:00:00:00:00
+    State                  : disconnected
+    Radio status           : Hardware On
+                             Software On
+
+    Hosted network status  : Not available
+'@
+$ifBand = @'
+There is 1 interface on the system:
+
+    Name                   : Wi-Fi
+    Physical address       : 00:00:00:00:00:00
+    State                  : connected
+    SSID                   : QuantumBand-1A2B
+    BSSID                  : 00:00:00:00:00:01
+    Profile                : QuantumBand-1A2B
+'@
+$ifHome = @'
+There are 2 interfaces on the system:
+
+    Name                   : Wi-Fi
+    State                  : connected
+    SSID                   : HomeNet
+    BSSID                  : 00:00:00:00:00:01
+    Profile                : HomeNet
+
+    Name                   : Wi-Fi 2
+    State                  : connected
+    SSID                   : HomeNet5
+    Profile                : HomeNet5
+'@
+$ifTwo = @'
+There are 2 interfaces on the system:
+
+    Name                   : Wi-Fi
+    State                  : connected
+    SSID                   : HomeNet
+    Profile                : HomeNet
+
+    Name                   : Wi-Fi 2
+    State                  : disconnected
+'@
+$ifTwoBand = @'
+There are 2 interfaces on the system:
+
+    Name                   : Wi-Fi
+    State                  : connected
+    SSID                   : HomeNet
+    Profile                : HomeNet
+
+    Name                   : Wi-Fi 2
+    State                  : connected
+    SSID                   : QuantumBand-1A2B
+    Profile                : QuantumBand-1A2B
+'@
+$profWith = @'
+
+Profiles on interface Wi-Fi:
+
+Group policy profiles (read only)
+---------------------------------
+    <None>
+
+User profiles
+-------------
+    All User Profile     : HomeNet
+    All User Profile     : QuantumBand-1A2B
+
+Profiles on interface Wi-Fi 2:
+
+User profiles
+-------------
+    All User Profile     : HomeNet5
+    All User Profile     : QuantumBand-1A2B
+'@
+$profWithout = @'
+
+Profiles on interface Wi-Fi:
+
+User profiles
+-------------
+    All User Profile     : HomeNet
+    All User Profile     : QuantumBand-9999
+'@
+$netsSeen = @'
+
+Interface name : Wi-Fi
+There are 2 networks currently visible.
+
+SSID 1 : HomeNet
+    Network type            : Infrastructure
+    Authentication          : WPA2-Personal
+
+SSID 2 : QuantumBand-1A2B
+    Network type            : Infrastructure
+    Authentication          : Open
+'@
+$netsNone = @'
+
+Interface name : Wi-Fi
+There is 1 network currently visible.
+
+SSID 1 : HomeNet
+    Network type            : Infrastructure
+'@
+
+function SetNet($Ifs, $Profs, $Nets, $After) {
+    $script:Net = @{ 'wlan show interfaces' = $Ifs; 'wlan show profiles' = $Profs; 'wlan show networks' = $Nets }
+    $script:AfterConnect = $After
+    $script:NetshCalls.Clear()
+}
+function Connects { return @($script:NetshCalls | Where-Object { $_.StartsWith('wlan connect') }) }
+
+# ssid pattern
+SetNet $ifDisc $profWith $netsSeen $ifBand
+foreach ($bad in @('HomeNet', 'QuantumBand-1A2', 'QuantumBand-1A2BC', 'QuantumBand-1A2G', 'quantumband-1A2B', 'QuantumBand-1A2B" interface="x', 'QuantumX-1A2B')) {
+    $r = Invoke-HelperWifi $bad $null
+    Check ('ssid refused: ' + $bad) ($r.ok -eq $false)
+}
+Check 'ssid refusals ran no netsh' ($script:NetshCalls.Count -eq 0)
+Check 'ssid QuantumSID-12ab accepted by the pattern' ('QuantumSID-12ab' -cmatch $script:SsidRe)
+
+# connect from disconnected
+SetNet $ifDisc $profWith $netsSeen $ifBand
+$r = Invoke-HelperWifi 'QuantumBand-1A2B' $null
+Check 'wifi: connects' ($r.ok -eq $true -and $r.said -eq 'connected')
+$c = @(Connects)
+Check 'wifi: one connect with name, ssid and interface' ($c.Count -eq 1 -and $c[0] -eq 'wlan connect name="QuantumBand-1A2B" ssid="QuantumBand-1A2B" interface="Wi-Fi"')
+
+# already connected
+SetNet $ifBand $profWith $netsSeen $null
+$r = Invoke-HelperWifi 'QuantumBand-1A2B' $null
+Check 'wifi: already' ($r.ok -eq $true -and $r.said -eq 'already' -and @(Connects).Count -eq 0)
+SetNet $ifTwoBand $profWith $netsSeen $null
+$r = Invoke-HelperWifi 'QuantumBand-1A2B' $null
+Check 'wifi: already on the second interface' ($r.ok -eq $true -and $r.said -eq 'already' -and $r.interface -eq 'Wi-Fi 2')
+
+# profile missing
+SetNet $ifDisc $profWithout $netsSeen $ifBand
+$r = Invoke-HelperWifi 'QuantumBand-1A2B' $null
+Check 'wifi: no profile refused, no connect' ($r.ok -eq $false -and $r.said -match 'no saved profile' -and @(Connects).Count -eq 0)
+
+# all interfaces with the profile on other networks
+SetNet $ifHome $profWith $netsSeen $null
+$r = Invoke-HelperWifi 'QuantumBand-1A2B' $null
+Check 'wifi: does not switch an interface on another network unless named' ($r.ok -eq $false -and @(Connects).Count -eq 0)
+$json = ConvertTo-Json -InputObject $r -Depth 6
+Check 'wifi: answer names no other network' ($json -notmatch 'HomeNet')
+
+# named interface on another network is switched
+$after = $ifHome -replace 'SSID                   : HomeNet\r?\n', "SSID                   : QuantumBand-1A2B`r`n"
+SetNet $ifHome $profWith $netsSeen $after
+$r = Invoke-HelperWifi 'QuantumBand-1A2B' 'Wi-Fi'
+$c = @(Connects)
+Check 'wifi: named interface is used' ($r.ok -eq $true -and $c.Count -eq 1 -and $c[0].EndsWith('interface="Wi-Fi"'))
+
+# two interfaces, the free one is picked
+$afterTwo = $ifTwo -replace '(?s)(Name\s+: Wi-Fi 2\s+State\s+: )disconnected', "`$1connected`r`n    SSID                   : QuantumBand-1A2B"
+SetNet $ifTwo $profWith $netsSeen $afterTwo
+$r = Invoke-HelperWifi 'QuantumBand-1A2B' $null
+$c = @(Connects)
+Check 'wifi: picks the free interface' ($r.ok -eq $true -and $c.Count -eq 1 -and $c[0].EndsWith('interface="Wi-Fi 2"'))
+
+# unknown or odd interface names
+SetNet $ifDisc $profWith $netsSeen $ifBand
+$r = Invoke-HelperWifi 'QuantumBand-1A2B' 'Ethernet'
+Check 'wifi: unknown interface refused' ($r.ok -eq $false -and @(Connects).Count -eq 0)
+$r = Invoke-HelperWifi 'QuantumBand-1A2B' 'Wi-Fi" name="x'
+Check 'wifi: interface with a quote refused' ($r.ok -eq $false -and @(Connects).Count -eq 0)
+
+# never connects
+SetNet $ifDisc $profWith $netsSeen $null
+$r = Invoke-HelperWifi 'QuantumBand-1A2B' $null
+Check 'wifi: not connected after 15 s reported' ($r.ok -eq $false -and $r.said -match 'not connected')
+
+# --- keep
+SetNet $ifDisc $profWith $netsSeen $ifBand
+$r = Invoke-HelperKeep ([pscustomobject]@{ do = 'keep'; ssid = 'QuantumBand-1A2B'; on = $true })
+Check 'keep on: ok' ($r.ok -eq $true)
+$script:H.Keep = $null
+Read-HelperKeep
+Check 'keep: remembered in keep.json' ($null -ne $script:H.Keep -and $script:H.Keep.ssid -eq 'QuantumBand-1A2B' -and $script:H.Keep.on)
+Invoke-HelperKeepTick
+Check 'keep tick: in sight, joins' (@(Connects).Count -eq 1)
+SetNet $ifBand $profWith $netsSeen $null
+Invoke-HelperKeepTick
+Check 'keep tick: connected, nothing done' (@(Connects).Count -eq 0)
+SetNet $ifDisc $profWith $netsNone $ifBand
+Invoke-HelperKeepTick
+Check 'keep tick: not in sight, no connect' (@(Connects).Count -eq 0)
+$r = Invoke-HelperKeep ([pscustomobject]@{ do = 'keep'; ssid = 'HomeNet'; on = $true })
+Check 'keep: other ssid refused' ($r.ok -eq $false)
+$r = Invoke-HelperKeep ([pscustomobject]@{ do = 'keep'; ssid = 'QuantumBand-1A2B'; on = 'yes' })
+Check 'keep: on must be a bool' ($r.ok -eq $false)
+$r = Invoke-HelperKeep ([pscustomobject]@{ do = 'keep'; on = $false })
+Read-HelperKeep
+Check 'keep off: stays off after a restart' ($r.ok -eq $true -and $null -eq $script:H.Keep)
+SetNet $ifDisc $profWith $netsSeen $ifBand
+Invoke-HelperKeepTick
+Check 'keep off: tick does nothing' ($script:NetshCalls.Count -eq 0)
+# keep.json as the quick version writes it
+[System.IO.File]::WriteAllText($script:H.KeepFile, '{"ssid":"QuantumSID-12ab","on":true,"interface":""}')
+Read-HelperKeep
+Check 'keep: reads keep.json of the quick version' ($null -ne $script:H.Keep -and $script:H.Keep.ssid -eq 'QuantumSID-12ab' -and $null -eq $script:H.Keep.interface)
+
+# --- inbox end to end
+function Drop([string]$Name, [string]$Text) {
+    $tmp = Join-Path $script:H.Inbox ($Name + '.tmp')
+    [System.IO.File]::WriteAllText($tmp, $Text)
+    Move-Item -LiteralPath $tmp -Destination (Join-Path $script:H.Inbox $Name)
+}
+function Answer([string]$Id) {
+    $p = Join-Path $script:H.Outbox ($Id + '.json')
+    if (-not (Test-Path -LiteralPath $p)) { return $null }
+    return ([System.IO.File]::ReadAllText($p) | ConvertFrom-Json)
+}
+$script:Stopped.Clear()
+Drop 'req-stop.json' '{"do":"stop","pid":100,"why":"test brave"}'
+Drop 'req-list.json' '{"do":"list"}'
+Drop 'bad id!.json' '{"do":"stop","pid":100}'
+Drop 'badjson.json' '{"do":"stop", pid: }'
+Drop 'notobj.json' '[1,2]'
+Drop 'unknown.json' '{"do":"format-disk"}'
+Drop 'waiting.tmp.part' '{"do":"list"}'
+Invoke-HelperInboxOnce
+$a = Answer 'req-stop'
+Check 'inbox: stop answered ok' ($null -ne $a -and $a.ok -eq $true -and $a.id -eq 'req-stop' -and $a.do -eq 'stop' -and $a.time)
+Check 'inbox: stop answer lists what was stopped' (@($a.stopped | ForEach-Object { $_.pid }) -contains 100)
+$a = Answer 'req-list'
+Check 'inbox: list answered' ($null -ne $a -and $a.ok -eq $true -and @($a.list).Count -eq 8)
+$a = Answer 'badjson'
+Check 'inbox: bad JSON refused' ($null -ne $a -and $a.ok -eq $false)
+$a = Answer 'notobj'
+Check 'inbox: JSON that is not an object refused' ($null -ne $a -and $a.ok -eq $false)
+$a = Answer 'unknown'
+Check 'inbox: unknown do refused' ($null -ne $a -and $a.ok -eq $false -and $a.said -match 'unknown')
+$bad = @(Get-ChildItem -LiteralPath $script:H.Outbox -Filter 'bad-id-*.json')
+Check 'inbox: bad id answered as bad-id-*' ($bad.Count -eq 1 -and ([System.IO.File]::ReadAllText($bad[0].FullName) | ConvertFrom-Json).ok -eq $false)
+Check 'inbox: bad id did not stop anything twice' ((@($script:Stopped | Where-Object { $_ -eq 100 })).Count -eq 1)
+$left = @(Get-ChildItem -LiteralPath $script:H.Inbox -File | ForEach-Object { $_.Name })
+Check 'inbox: handled files left the inbox, others stay' (($left -join ',') -eq 'waiting.tmp.part')
+Check 'inbox: handled files in done' ((Test-Path -LiteralPath (Join-Path $script:H.Done 'req-stop.json')) -and (Test-Path -LiteralPath (Join-Path $script:H.Done 'badjson.json')))
+Check 'inbox: no .tmp left in outbox' (@(Get-ChildItem -LiteralPath $script:H.Outbox -Filter '*.tmp').Count -eq 0)
+$logText = [System.IO.File]::ReadAllText($script:H.Log)
+Check 'inbox: log has a line per request' (([regex]::Matches($logText, '(?m)^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ')).Count -ge 6)
+$raw = [System.IO.File]::ReadAllBytes((Join-Path $script:H.Outbox 'req-list.json'))
+Check 'inbox: answers have no byte order mark' (-not ($raw[0] -eq 0xEF -and $raw[1] -eq 0xBB))
+# a second round finds nothing to do
+$before = $script:Stopped.Count
+Invoke-HelperInboxOnce
+Check 'inbox: second round does nothing' ($script:Stopped.Count -eq $before)
+
+Write-Host ''
+Write-Host ('{0} passed, {1} failed' -f $script:Passes, $script:Fails)
+exit $script:Fails
