@@ -271,6 +271,12 @@ const char *Looping::change(const cJSON *body, int64_t now, uint32_t &changed)
     }
     const char *problem = options ? nullptr : past ? (busy() ? "The loops of an instrument are still being read or stored. Try again in a moment" : nullptr)
                                                    : ready(track->valueint, id);
+    if (!problem && is("moveBars")) {  // the instrument where they go, too
+        const cJSON *const to = cJSON_GetObjectItemCaseSensitive(body, "toTrack");
+        const cJSON *const to_unit = cJSON_GetObjectItemCaseSensitive(body, "toUnit");
+        uint8_t to_id[6];
+        problem = cJSON_IsNumber(to) && cJSON_IsString(to_unit) && band_json::id_from(to_unit->valuestring, to_id) ? ready(to->valueint, to_id) : kNonsense;
+    }
     if (!problem && plays) {
         choose(track->valueint);
     }

@@ -7,7 +7,7 @@
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
-#loops-screen { --mono: "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace; padding: 0 14px 14px; font-size: 14px; }
+#loops-screen { position: relative; --mono: "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace; padding: 0 14px 14px; font-size: 14px; }
 #loops-screen .key { min-height: 32px; padding: 1px 10px; }
 #loops-screen :is(select, input[type="text"]) { min-height: 32px; padding: 2px 6px; }
 #loops-screen .info { flex: none; }
@@ -103,11 +103,30 @@
 .loop-push { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 .loop-roll { position: relative; overflow: hidden; background: var(--scope); border-radius: 3px; box-shadow: 0 0 0 1px var(--glass-line); }
 .loop-roll canvas { display: block; width: 100%; height: 100%; }
-.loop-roll > i { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: var(--accent); }
+.loop-roll > i { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: var(--accent); pointer-events: none; }
 .loop-roll > .loop-window { position: absolute; top: 0; bottom: 0; background: rgba(var(--shine), .07); box-shadow: inset 0 0 0 1px var(--axis); pointer-events: none; }
 .loop-roll > .loop-window[hidden] { display: none; }
 :is([data-state="recording"], [data-state="armed"]) .loop-roll > i { background: var(--rec); }
 .loop-one .loop-roll { height: 190px; margin: 1px; cursor: pointer; }
+/* A key for each bar: over all of a small picture, a strip at the top of the big one */
+.loop-bars { position: absolute; inset: 0; display: flex; }
+.loop-one .loop-bars { bottom: auto; height: 24px; border-bottom: 1px solid var(--axis); }
+.loop-barkey { flex: 1 1 0; min-width: 0; margin: 0; padding: 0 0 0 5px; border: 0; border-left: 1px solid transparent; border-radius: 0; background: none; color: var(--quiet); font-family: inherit; font-size: 12px; line-height: 24px; text-align: left; white-space: nowrap; overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
+.loop-barkey:first-child { border-left-color: transparent; }
+.loop-list .loop-barkey { touch-action: pan-y; }  /* a swipe over the list scrolls it, a long press drags */
+.loop-one .loop-barkey { background: var(--well); border-left-color: var(--line); }
+.loop-barkey:hover { background: rgba(var(--shine), .10); }
+.loop-barkey[aria-pressed="true"] { background: rgba(var(--shine), .14); box-shadow: inset 0 0 0 2px var(--accent); }
+.loop-one .loop-barkey[aria-pressed="true"] { background: var(--pick); color: var(--on-pick); }
+.loop-barkey.loop-stretch { outline: 2px dashed var(--accent); outline-offset: -2px; }
+.loop-barkey.loop-drop { box-shadow: inset 0 0 0 2px var(--bright); }
+.loop-barkey:focus-visible { outline: 2px solid var(--bright); outline-offset: -2px; }
+.loop-ghost { position: fixed; z-index: 20; pointer-events: none; padding: 4px 10px; background: var(--panel); border: 1px solid var(--accent); border-radius: 4px; color: var(--value); font-size: 13px; white-space: nowrap; box-shadow: 0 4px 12px var(--shade); }
+.loop-barpanel { position: absolute; z-index: 10; display: flex; flex-direction: column; gap: 8px; width: max-content; max-width: min(660px, calc(100vw - 16px)); padding: 10px 12px; background: var(--panel); border: 1px solid var(--accent); border-radius: 5px; box-shadow: 0 6px 18px var(--shade); }
+.loop-barpanel[hidden] { display: none; }
+.loop-barpanel .loop-set { flex-wrap: wrap; }
+.loop-barhead { display: flex; align-items: center; gap: 8px; }
+.loop-barhead h2 { font-size: 15px; margin-right: auto; }
 .loop-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
 /* Steps. 16 rows fill a screen of 1080 lines, 32 are half as high */
@@ -140,6 +159,8 @@
   .loop-pads { grid-template-columns: 44px 76px 44px 44px 44px; }
   .loop-keys { display: none; }
   .loop-row { height: clamp(26px, calc((100vh - 560px) / var(--rows)), 34px); }
+  .loop-one .loop-bars { height: 36px; }
+  .loop-one .loop-barkey { line-height: 36px; }
 }
 /* Tablet: the list is on top, two loops beside each other */
 @media (max-width: 1280px) {

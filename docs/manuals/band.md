@@ -343,6 +343,27 @@ While it is lit, a click or a touch on the steps selects, as Shift does with the
 <!-- step one-roll target=".loop-one .loop-roll" -->
 All notes of the loop, high ones at the top, with a line that runs along while it plays.
 
+#### Bars
+<!-- step one-bars target=".loop-one .loop-bars" -->
+A key for each bar, above the notes, and over the small roll of every loop on the left. Click one to pick it and open its panel. Drag it onto any bar of any loop to move it there. On a touch screen a swipe over the small rolls scrolls the list: hold a finger on a bar there for half a second, then drag.
+
+Shift and a click, or a finger held on a bar and then a tap on another, picks the bars between. Enter on a bar key picks it too. What is dragged takes the place of what was in the bars where it lands. A loop that is too short for it gets longer, up to 64 bars. On the loop of another instrument the notes stay as they are, and that instrument plays them.
+
+Hold Alt or Ctrl while you drag, or switch on Copy when dragged in the panel, and the bars stay where they were as well. The browser keeps that switch.
+
+A note belongs to the bar it starts in, or to the next one if it starts at most 1/8 of a beat before it, so that a note played a little early goes with its bar. Knob values go with the bars too.
+
+<!-- shot loop-bars go=#loops size=1440x1000 do="click:.loop-one .loop-bars > :nth-child(2); wait:300" clip=".loop-barpanel" margin=14 -->
+
+The panel of the bars that are picked:
+
+- Quantise moves the start of every note in them to the nearest line of the grid: quarter notes (1/4), 1/8, 1/16 or 1/32 notes, or triplets of 1/8 and 1/16. 50% moves each one half the way, which keeps some of the feel. How long the notes are stays.
+- Shorter takes the last bar off what is picked and empties it. Longer repeats what was picked into the bar after it, again and again. Where the bars picked end with the loop, the loop gets shorter or longer with them.
+- Earlier and Later move all that starts in the bars by 1 tick, 10 ticks or 1/32 of a beat, a tick being 1/960 of a beat. The panel says how many milliseconds that is at the tempo now. What goes past the end of the loop comes in at its start.
+- Each of them, and each drag, is one step for Undo. A move to another loop is one step for both loops. Presses of Earlier and Later within a second of each other are one step.
+- While an instrument records, or waits for its take to begin, its bars stay where they are, and the page says so.
+- Escape or Close puts the panel away.
+
 #### Steps
 <!-- step one-rows target=".loop-one .loop-sheet" -->
 The loop as rows of steps, as in a tracker: for each step its notes and knob values. Click a place, or move there with the arrows, and type notes with Z to M and Q to P.
@@ -355,7 +376,7 @@ What is at the cursor: note, velocity, time and length of a note, or the value o
 
 Earlier sends the notes of this loop a few milliseconds earlier, for a sound that takes time before you hear it. Less than 0 makes them later.
 
-> Note: The looper has been tried on the boards. Lead-in, the metronome and Retry are new and have not been tried on a board yet. Moving bars by drag and drop is being built and will change this screen.
+> Note: The looper has been tried on the boards. Lead-in, the metronome, Retry and the bars, with drag and drop and their panel, are new and have not been tried on a board yet.
 
 ## Knobs
 

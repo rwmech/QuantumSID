@@ -11,6 +11,7 @@
 
 #include <string.h>
 
+#include <algorithm>
 #include <utility>
 
 namespace band {
@@ -28,7 +29,144 @@ bool overlaps(uint32_t start, uint32_t length, uint32_t from, uint32_t until) {
   return start < until && start + length > from;
 }
 
+int64_t floor_mod(int64_t a, int64_t b) { return a % b + (a % b < 0 ? b : 0); }
+
+bool good_length(uint32_t ticks) { return ticks > 2 * kEarly && ticks <= kMaxPatternTicks; }
+
+// The events of the takes at their new times, in order: first those at 0 or later, then those
+// that come before 0 and go to the end. Those are at the end of the pattern, as the takes fit
+class Takes {
+ public:
+  explicit Takes(const Laying &l) : l_(l) { open(); }
+  bool next(Event &out) {
+    for (;;) {
+      if (take_ >= l_.takes) {
+        if (pass_ == 1 || l_.to >= kEarly) return false;  // nothing can come before 0
+        pass_ = 1;
+        take_ = part_ = 0;
+        offset_ = 0;
+        open();
+        continue;
+      }
+      if (i_ >= end_) {
+        if (part_ == 0) {
+          part_ = 1;
+        } else {
+          offset_ += l_.take[take_].length;
+          take_++;
+          part_ = 0;
+        }
+        open();
+        continue;
+      }
+      const Event &e = l_.from->at(i_++);
+      int64_t at = static_cast<int64_t>(e.at) + shift_;
+      if ((at < 0) != (pass_ == 1)) continue;
+      if (at < 0) at += l_.ticks;
+      out = e;
+      out.at = static_cast<uint32_t>(at) & 0x1FFFFF;
+      out.length = (e.length > l_.ticks ? l_.ticks : static_cast<uint32_t>(e.length)) & 0x1FFFFF;
+      return true;
+    }
+  }
+
+ private:
+  // Where the events of a span are: those that start a little before the end and belong to its
+  // start, then the others
+  void open() {
+    i_ = end_ = 0;
+    if (take_ >= l_.takes) return;
+    const Span &s = l_.take[take_];
+    const int64_t f = s.from, until = int64_t{s.from} + s.length, T = l_.from_ticks;
+    const int64_t base = int64_t{l_.to} + offset_ - f;
+    if (part_ == 0) {
+      if (f >= kEarly) return;
+      i_ = l_.from->lower(static_cast<uint32_t>(T + f - kEarly));
+      end_ = l_.from->lower(static_cast<uint32_t>(T + std::min<int64_t>(until, kEarly) - kEarly));
+      shift_ = base - T;
+    } else {
+      const int64_t a = std::max<int64_t>(f, kEarly) - kEarly, b = until - kEarly;
+      if (b <= a) return;
+      i_ = l_.from->lower(static_cast<uint32_t>(a));
+      end_ = l_.from->lower(static_cast<uint32_t>(b));
+      shift_ = base;
+    }
+  }
+
+  const Laying &l_;
+  int pass_ = 0, take_ = 0, part_ = 0, i_ = 0, end_ = 0;
+  int64_t offset_ = 0, shift_ = 0;
+};
+
+// Everything lay() puts in, in order but for what stays before the first beat when the length
+// changes: `moved` says if any of that came. False if it cannot be done
+template <class Put>
+bool walk(const Laying &l, Put &&put, bool &moved) {
+  moved = false;
+  if (!l.base || !l.from || !good_length(l.base_ticks) || !good_length(l.from_ticks) || !good_length(l.ticks) ||
+      l.gones < 0 || l.gones > kMostSpans || l.takes < 0 || l.takes > kMostSpans || (l.gones && !l.gone) || (l.takes && !l.take)) {
+    return false;
+  }
+  uint64_t total = 0;
+  for (int i = 0; i < l.takes; i++) {
+    if (!fits(l.take[i], l.from_ticks)) return false;
+    total += l.take[i].length;
+  }
+  if (uint64_t{l.to} + total > l.ticks) return false;
+  for (int i = 0; i < l.gones; i++) {
+    if (!fits(l.gone[i], l.base_ticks)) return false;
+  }
+  const bool resized = l.ticks != l.base_ticks;
+  const Pattern &base = *l.base;
+  Takes takes(l);
+  Event fresh;
+  bool has = takes.next(fresh);
+  int b = 0;
+  const auto next_base = [&](Event &out) {
+    for (; b < base.count(); b++) {
+      const Event &e = base.at(b);
+      const uint32_t at = static_cast<uint32_t>(e.at);
+      if (resized && at >= l.base_ticks) continue;  // behind the end
+      bool gone = false;
+      for (int k = 0; k < l.gones && !gone; k++) gone = in_span(at, l.gone[k], l.base_ticks);
+      if (gone) continue;
+      out = e;
+      if (resized && at >= l.base_ticks - kEarly) {  // before the first beat, at the new end
+        out.at = (at - l.base_ticks + l.ticks) & 0x1FFFFF;
+        moved = true;
+      } else if (resized && at >= l.ticks) {
+        continue;
+      }
+      if (out.length > l.ticks) out.length = l.ticks & 0x1FFFFF;
+      return true;
+    }
+    return false;
+  };
+  Event old;
+  bool has_old = next_base(old);
+  while (has_old || has) {
+    if (has_old && (!has || old.at <= fresh.at)) {  // what is there first, what comes in behind it
+      if (!put(old)) return false;
+      b++;
+      has_old = next_base(old);
+    } else {
+      if (!put(fresh)) return false;
+      has = takes.next(fresh);
+    }
+  }
+  return true;
+}
+
 }  // namespace
+
+bool in_span(uint32_t at, const Span &s, uint32_t ticks) {
+  if (at >= ticks || ticks <= kEarly) return false;
+  uint32_t pos = at + kEarly;
+  if (pos >= ticks) pos -= ticks;
+  return pos >= s.from && pos - s.from < s.length;
+}
+
+bool fits(const Span &s, uint32_t ticks) { return s.length > 0 && s.from < ticks && s.length <= ticks - s.from; }
 
 // Events ------------------------------------------------------------------------
 
@@ -357,6 +495,86 @@ int Pattern::copy(uint32_t from, uint32_t to, uint32_t length) {
   }
   count_ = static_cast<uint16_t>(count_ + take);
   return take;
+}
+
+// Spans -----------------------------------------------------------------------------------
+
+int Pattern::in(const Span &s, uint32_t ticks) const {
+  int n = 0;
+  for (int i = 0; i < count_; i++) n += in_span(static_cast<uint32_t>(event_[i].at), s, ticks);
+  return n;
+}
+
+int Pattern::laid(const Laying &how) {
+  int n = 0;
+  bool moved;
+  const bool good = walk(how, [&](const Event &) { return ++n <= kMaxEvents; }, moved);
+  return good ? n : -1;
+}
+
+int Pattern::lay(const Laying &how) {
+  if (how.base == this || how.from == this || laid(how) < 0) return -1;
+  int n = 0;
+  bool moved;
+  walk(how, [&](const Event &e) { event_[n++] = e; return true; }, moved);
+  count_ = static_cast<uint16_t>(n);
+  if (moved) sort();
+  return n;
+}
+
+namespace {
+
+// Where a note goes, strength percent of the way to its step. At the end it is the start of the
+// next round
+uint32_t towards(uint32_t at, uint32_t step, int strength, uint32_t ticks) {
+  const int64_t to = std::min<int64_t>((int64_t{at} + step / 2) / step * step, ticks);
+  const int64_t way = to - at;
+  const int64_t moved = int64_t{at} + (way * strength + (way < 0 ? -50 : 50)) / 100;
+  return static_cast<uint32_t>(floor_mod(moved, ticks));
+}
+
+bool good_grid(const Span &s, uint32_t step, int strength, uint32_t ticks) {
+  return step > 0 && step <= 4 * kTicks && strength >= 1 && strength <= 100 && good_length(ticks) && fits(s, ticks);
+}
+
+}  // namespace
+
+int Pattern::off_step(const Span &s, uint32_t step, int strength, uint32_t ticks) const {
+  if (!good_grid(s, step, strength, ticks)) return -1;
+  int n = 0;
+  for (int i = 0; i < count_; i++) {
+    const uint32_t at = static_cast<uint32_t>(event_[i].at);
+    n += event_[i].kind == EVENT_NOTE && in_span(at, s, ticks) && towards(at, step, strength, ticks) != at;
+  }
+  return n;
+}
+
+int Pattern::quantise(const Span &s, uint32_t step, int strength, uint32_t ticks) {
+  if (!good_grid(s, step, strength, ticks)) return -1;
+  int n = 0;
+  for (int i = 0; i < count_; i++) {
+    Event &e = event_[i];
+    const uint32_t at = static_cast<uint32_t>(e.at);
+    if (e.kind != EVENT_NOTE || !in_span(at, s, ticks)) continue;
+    const uint32_t to = towards(at, step, strength, ticks);
+    n += to != at;
+    e.at = to & 0x1FFFFF;
+  }
+  sort();
+  return n;
+}
+
+int Pattern::nudge(const Span &s, int by, uint32_t ticks) {
+  if (by <= -static_cast<int>(kTicks) || by >= static_cast<int>(kTicks) || !good_length(ticks) || !fits(s, ticks)) return -1;
+  int n = 0;
+  for (int i = 0; by && i < count_; i++) {
+    Event &e = event_[i];
+    if (!in_span(static_cast<uint32_t>(e.at), s, ticks)) continue;
+    e.at = static_cast<uint32_t>(floor_mod(static_cast<int64_t>(e.at) + by, ticks)) & 0x1FFFFF;
+    n++;
+  }
+  sort();
+  return n;
 }
 
 }  // namespace band

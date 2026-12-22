@@ -72,6 +72,41 @@ struct Edit {
 };
 constexpr int kMostEdits = 256;  // at once
 
+// A stretch of a pattern in ticks, such as some of its bars. An event is in it when it starts in
+// it, or up to kEarly before it, as a note that was played a little early. One that starts that
+// little before the end of the pattern is in a span that begins at 0, as it sounds before the
+// first beat of the next round. So it goes along when that bar is moved or nudged. The clips of
+// audio on a track of the recorder are to be edited by spans the same way, see docs/recorder.md
+struct Span {
+  uint32_t from, length;
+};
+constexpr uint32_t kEarly = kTicks / 8;
+// ticks: the length of the pattern. False also for an event behind its end
+bool in_span(uint32_t at, const Span &s, uint32_t ticks);
+bool fits(const Span &s, uint32_t ticks);  // not empty, and not past the end
+
+class Pattern;
+// What Pattern::lay() does: a pattern becomes `base` without the events in the spans `gone`, and
+// with the events in the spans `take` of `from`, laid one after the other from `to` on: what is in
+// take[0] begins at `to`, what is in take[1] right behind it, and so on. An event keeps the place
+// it has in its span, so one that was early is early there too, and one that comes before 0 goes
+// to the end, where it sounds before the first beat. Notes keep their length, at most `ticks`.
+// When the length changes, what sounds a little before the first beat stays there, and what is
+// behind the new end goes
+struct Laying {
+  const Pattern *base = nullptr;
+  uint32_t base_ticks = 0;  // the length it has now, for the spans that go
+  const Span *gone = nullptr;
+  int gones = 0;
+  const Pattern *from = nullptr;
+  uint32_t from_ticks = 0;  // its length, for the spans that are taken
+  const Span *take = nullptr;
+  int takes = 0;
+  uint32_t to = 0;
+  uint32_t ticks = 0;  // the length it has after it, and the spans laid in it must fit
+};
+constexpr int kMostSpans = 64;  // in one Laying, of each kind
+
 class Pattern {
  public:
   int count() const { return count_; }
@@ -117,6 +152,18 @@ class Pattern {
   // What is in [from, from + length) goes to `to`, in place of what is there
   int copy(uint32_t from, uint32_t to, uint32_t length);
   void give_columns();  // to all notes, for a pattern that comes from elsewhere
+
+  // Spans. As above, -1 if it cannot be done, and then nothing has changed
+  int in(const Span &s, uint32_t ticks) const;  // how many events are in it
+  // As Laying says. base and from must be other patterns than this one, and may be the same.
+  // The bars stay as they are. How many events it has then, or -1: no room, or a span is outside
+  int lay(const Laying &how);
+  static int laid(const Laying &how);  // the same, without doing it
+  // The notes in it, `strength` percent of the way to the nearest step (1 to 100). Lengths stay
+  int quantise(const Span &s, uint32_t step, int strength, uint32_t ticks);
+  int off_step(const Span &s, uint32_t step, int strength, uint32_t ticks) const;  // how many would move
+  // All events in it, by `by` ticks, round the end. Less than a beat each way
+  int nudge(const Span &s, int by, uint32_t ticks);
 
  private:
   struct Gone {  // a bit for each event

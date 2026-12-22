@@ -528,6 +528,10 @@ TEST(looper_random_everything) {
         case 27: case 28: case 29: case 30: rig.let_go(30 + static_cast<int>(random.below(12)), any_time()); break;
         case 31: rig.knob(74, static_cast<int>(random.below(128)), any_time()); break;
         case 32: rig.knob(64, random.below(2) ? 127 : 0, any_time()); break;
+        case 33: l.move_bars(t, slot, static_cast<int>(random.below(3)), 1 + static_cast<int>(random.below(2)), static_cast<int>(random.below(4)), static_cast<int>(random.below(2)), static_cast<int>(random.below(4)), random.below(2)); break;
+        case 34: l.quantise_bars(t, slot, static_cast<int>(random.below(3)), 1, 120 * (1 + random.below(4)), random.below(2) ? 50 : 100); break;
+        case 35: l.nudge_bars(t, slot, static_cast<int>(random.below(3)), 1, static_cast<int>(random.below(61)) - 30, random.below(2)); break;
+        case 36: l.resize_bars(t, slot, static_cast<int>(random.below(2)), 1 + static_cast<int>(random.below(2)), 1 + static_cast<int>(random.below(4)), 1); break;
         default: break;
       }
       rig.now += random.below(30000);
@@ -2644,4 +2648,534 @@ TEST(looper_undo_with_a_key_waiting) {
   CHECK(!rig.looper.redo(rig.now, rig));
   CHECK_EQ(rig.looper.redos(), 0);
   CHECK(keys_of(rig.pattern(0)) == std::vector<int>{72});
+}
+
+// Bars, as the page drags and edits them -------------------------------------------------------
+
+namespace {
+
+// What in_span() says, worked out another way: the event, or its time one round earlier, starts
+// in the span or up to kEarly before it. Where it is from the start of the span, or false
+bool plain_in(uint32_t at, const Span &s, uint32_t ticks, int64_t &where) {
+  if (at >= ticks) return false;
+  for (const int64_t t : {int64_t{at}, int64_t{at} - ticks}) {
+    if (t >= int64_t{s.from} - kEarly && t < int64_t{s.from} + s.length - kEarly) {
+      where = t - s.from;
+      return true;
+    }
+  }
+  return false;
+}
+
+// What Pattern::lay() makes, the slow way, in no order
+std::vector<Event> plain_lay(const Laying &l) {
+  std::vector<Event> out;
+  const bool resized = l.ticks != l.base_ticks;
+  int64_t where;
+  for (int i = 0; i < l.base->count(); i++) {
+    Event e = l.base->at(i);
+    const uint32_t at = static_cast<uint32_t>(e.at);
+    if (resized && at >= l.base_ticks) continue;
+    bool gone = false;
+    for (int k = 0; k < l.gones; k++) gone = gone || plain_in(at, l.gone[k], l.base_ticks, where);
+    if (gone) continue;
+    if (resized && at >= l.base_ticks - kEarly) e.at = (at + l.ticks - l.base_ticks) & 0x1FFFFF;
+    else if (resized && at >= l.ticks) continue;
+    e.length = std::min<uint32_t>(static_cast<uint32_t>(e.length), l.ticks) & 0x1FFFFF;
+    out.push_back(e);
+  }
+  int64_t offset = l.to;
+  for (int k = 0; k < l.takes; k++) {
+    for (int i = 0; i < l.from->count(); i++) {
+      Event e = l.from->at(i);
+      if (!plain_in(static_cast<uint32_t>(e.at), l.take[k], l.from_ticks, where)) continue;
+      const int64_t at = offset + where;
+      e.at = static_cast<uint32_t>(at < 0 ? at + l.ticks : at) & 0x1FFFFF;
+      e.length = std::min<uint32_t>(static_cast<uint32_t>(e.length), l.ticks) & 0x1FFFFF;
+      out.push_back(e);
+    }
+    offset += l.take[k].length;
+  }
+  return out;
+}
+
+bool same_events(const Pattern &p, std::vector<Event> want) {
+  if (static_cast<size_t>(p.count()) != want.size() || !in_order(p)) return false;
+  for (int i = 0; i < p.count(); i++) {
+    const auto at = std::find_if(want.begin(), want.end(), [&](const Event &e) { return same(e, p.at(i)); });
+    if (at == want.end()) return false;
+    want.erase(at);
+  }
+  return true;
+}
+
+std::vector<Event> events_of(const Pattern &p) {
+  std::vector<Event> v;
+  for (int i = 0; i < p.count(); i++) v.push_back(p.at(i));
+  return v;
+}
+
+bool same_list(const std::vector<Event> &x, const std::vector<Event> &y) {
+  return x.size() == y.size() && std::equal(x.begin(), x.end(), y.begin(), same);
+}
+
+bool same_lists(const std::vector<std::vector<Event>> &x, const std::vector<std::vector<Event>> &y) {
+  return x.size() == y.size() && std::equal(x.begin(), x.end(), y.begin(), same_list);
+}
+
+bool same_loop(const Pattern &p, const std::vector<Event> &events, int bars) {
+  return p.bars() == bars && events_of(p).size() == events.size() && std::equal(events.begin(), events.end(), events_of(p).begin(), same);
+}
+
+}  // namespace
+
+TEST(pattern_spans) {
+  const Span bar2 = {3840, 3840};
+  CHECK(in_span(3840, bar2, 15360) && in_span(3840 - kEarly, bar2, 15360) && !in_span(3839 - kEarly, bar2, 15360));
+  CHECK(in_span(7679 - kEarly, bar2, 15360) && !in_span(7680 - kEarly, bar2, 15360));
+  const Span bar1 = {0, 3840};  // a note a little before the end is early for the first beat
+  CHECK(in_span(15360 - 1, bar1, 15360) && in_span(15360 - kEarly, bar1, 15360) && !in_span(15360 - kEarly - 1, bar1, 15360));
+  CHECK(!in_span(15360, bar1, 15360));  // behind the end
+  CHECK(fits(bar2, 7680) && !fits(bar2, 7679) && !fits({0, 0}, 3840) && !fits({4000, 0xFFFFFFFFu}, 7680));
+  // Against the slow way, with patterns that are longer or shorter after it
+  test::Random random(77);
+  std::unique_ptr<Pattern> base(new Pattern), from(new Pattern), out(new Pattern);
+  int laid = 0, refused = 0;
+  for (int round = 0; round < 3000; round++) {
+    const uint32_t bar = 960 * (1 + random.below(6));
+    const int base_bars = 1 + static_cast<int>(random.below(8)), from_bars = 1 + static_cast<int>(random.below(8));
+    const int bars = random.below(3) ? base_bars : 1 + static_cast<int>(random.below(10));
+    const uint32_t base_ticks = base_bars * bar, from_ticks = from_bars * bar, ticks = bars * bar;
+    const bool itself = random.below(3) == 0;  // a move inside one loop reads both from its copy
+    base->clear();
+    from->clear();
+    for (int i = 0; i < static_cast<int>(random.below(300)); i++) base->insert(random_event(random, base_ticks + 2000));
+    for (int i = 0; i < static_cast<int>(random.below(300)); i++) from->insert(random_event(random, from_ticks + 2000));
+    for (int i = 0; i < 20; i++) base->insert(make_note(base_ticks - 1 - random.below(kEarly + 5), 10, 1, 1));  // early, round the end
+    Span gone[3], take[5];
+    Laying l;
+    l.base = base.get();
+    l.from = itself ? base.get() : from.get();
+    l.base_ticks = base_ticks;
+    l.from_ticks = itself ? base_ticks : from_ticks;
+    l.ticks = ticks;
+    l.gones = static_cast<int>(random.below(4));
+    l.takes = static_cast<int>(random.below(6));
+    const auto span = [&](uint32_t ticks_of) {
+      const uint32_t first = random.below(ticks_of / bar), length = 1 + random.below(ticks_of / bar - first);
+      return random.below(8) ? Span{first * bar, length * bar} : Span{random.below(ticks_of), 1 + random.below(ticks_of)};
+    };
+    for (int k = 0; k < l.gones; k++) gone[k] = span(base_ticks);
+    for (int k = 0; k < l.takes; k++) take[k] = span(l.from_ticks);
+    l.gone = gone;
+    l.take = take;
+    l.to = random.below(4) ? random.below(ticks / bar) * bar : random.below(ticks);
+    out->clear();
+    out->insert(make_note(5, 5, 5, 5));
+    const int n = Pattern::laid(l);
+    bool good = true;
+    uint64_t total = l.to;
+    for (int k = 0; k < l.takes; k++) {
+      good = good && fits(take[k], l.from_ticks);
+      total += take[k].length;
+    }
+    for (int k = 0; k < l.gones; k++) good = good && fits(gone[k], base_ticks);
+    const std::vector<Event> want = plain_lay(l);
+    good = good && total <= ticks && want.size() <= static_cast<size_t>(kMaxEvents);
+    CHECK_EQ(n >= 0, good);
+    CHECK_EQ(out->lay(l), n);
+    if (n < 0) {
+      CHECK_EQ(out->count(), 1);  // nothing changed
+      refused++;
+      continue;
+    }
+    laid++;
+    CHECK_EQ(static_cast<size_t>(n), want.size());
+    CHECK(same_events(*out, want));
+  }
+  CHECK(laid > 1000 && refused > 200);
+  CHECK_EQ(out->lay(Laying()), -1);
+  Laying self;  // never into itself
+  self.base = self.from = out.get();
+  self.base_ticks = self.from_ticks = self.ticks = 3840;
+  CHECK_EQ(out->lay(self), -1);
+  // Full
+  base->clear();
+  for (int i = 0; i < kMaxEvents; i++) base->insert(make_note(static_cast<uint32_t>(i) * 3, 1, 60, 90));
+  Span all = {0, 3840};
+  Laying full;
+  full.base = full.from = base.get();
+  full.base_ticks = full.from_ticks = full.ticks = 3840;
+  full.take = &all;
+  full.takes = 1;
+  CHECK_EQ(Pattern::laid(full), -1);
+  from->clear();
+  from->insert(make_note(10, 1, 60, 90));  // one more than there is room for
+  full.from = from.get();
+  CHECK_EQ(Pattern::laid(full), -1);
+  CHECK_EQ(out->lay(full), -1);
+  full.from = base.get();
+  full.gone = &all;
+  full.gones = 1;
+  CHECK_EQ(Pattern::laid(full), kMaxEvents);
+}
+
+TEST(pattern_spans_quantise_and_nudge) {
+  std::unique_ptr<Pattern> p(new Pattern);
+  p->insert(make_note(3840 + 10, 500, 60, 90));       // bar 2, late
+  p->insert(make_note(3840 - 30, 500, 61, 90));       // early for bar 2
+  p->insert(make_note(100, 500, 62, 90));             // bar 1
+  p->insert(make_note(15360 - 20, 500, 63, 90));      // early for bar 1, at the end
+  Event knob = {};
+  knob.kind = EVENT_CONTROL;
+  knob.at = 3840 + 50;
+  knob.a = 74;
+  p->insert(knob);
+  const Span bar2 = {3840, 3840}, bar1 = {0, 3840};
+  CHECK_EQ(p->off_step(bar2, 240, 100, 15360), 2);
+  CHECK_EQ(p->quantise(bar2, 240, 50, 15360), 2);  // half way
+  CHECK(in_order(*p));
+  CHECK_EQ(p->at(1).at, 3840 - 15);
+  CHECK_EQ(p->at(2).at, 3840 + 5);
+  CHECK_EQ(p->at(3).at, 3840 + 50);  // knobs stay
+  CHECK_EQ(p->quantise(bar2, 240, 100, 15360), 2);
+  CHECK_EQ(p->at(1).at, 3840);
+  CHECK_EQ(p->at(2).at, 3840);
+  CHECK_EQ(p->at(1).length, 500);
+  CHECK_EQ(p->quantise(bar1, 960, 100, 15360), 2);  // the one at the end goes to 0, as it is heard there
+  CHECK_EQ(p->at(0).at, 0);
+  CHECK_EQ(p->at(1).at, 0);
+  CHECK_EQ(p->quantise(bar1, 0, 100, 15360), -1);
+  CHECK_EQ(p->quantise(bar1, 240, 0, 15360), -1);
+  CHECK_EQ(p->quantise(bar1, 240, 101, 15360), -1);
+  CHECK_EQ(p->quantise({15000, 3840}, 240, 100, 15360), -1);
+  // Nudged before the start, it comes at the end and is still in the first bar
+  CHECK_EQ(p->nudge(bar1, -10, 15360), 2);
+  CHECK(in_order(*p));
+  CHECK_EQ(p->at(p->count() - 1).at, 15360 - 10);
+  CHECK(in_span(15360 - 10, bar1, 15360));
+  CHECK_EQ(p->nudge(bar1, 10, 15360), 2);
+  CHECK_EQ(p->at(0).at, 0);
+  CHECK_EQ(p->at(1).at, 0);
+  CHECK_EQ(p->nudge(bar2, 30, 15360), 3);  // with the knob
+  CHECK_EQ(p->at(4).at, 3840 + 80);
+  CHECK_EQ(p->nudge(bar2, 960, 15360), -1);
+  CHECK_EQ(p->nudge(bar2, -960, 15360), -1);
+  CHECK_EQ(p->nudge({0, 20000}, 1, 15360), -1);
+}
+
+TEST(looper_move_bars) {
+  Rig rig;
+  Looper &l = rig.looper;
+  Pattern &a = rig.pattern(0), &b = rig.pattern(1);
+  a.set_bars(4);
+  b.set_bars(2);
+  for (int bar = 0; bar < 4; bar++) a.insert(make_note(bar * 3840 + 100, 200, 60 + bar, 90));
+  a.insert(make_note(2 * 3840 - 20, 100, 70, 90));  // early for bar 3
+  b.insert(make_note(3840 + 5, 100, 40, 90));
+  const std::vector<Event> a0 = events_of(a), b0 = events_of(b);
+  // Within a loop: bar 3 onto bar 1, with what was early for it
+  CHECK_EQ(l.move_bars(0, 0, 2, 1, 0, 0, 0, false), 3);  // two come, one goes
+  CHECK_EQ(l.undos(), 1);
+  CHECK(keys_of(a) == (std::vector<int>{61, 62, 63, 70}));  // the early one is now before the first beat, at the end
+  CHECK_EQ(a.at(3).at, 4 * 3840 - 20);
+  CHECK(a.count() == 4 && a.at(0).at == 100);
+  Looper::Step step;
+  CHECK(l.next_undo(step) && step.what == Looper::What::Move && step.track == 0);
+  CHECK(l.undo(rig.now, rig));
+  CHECK(same_loop(a, a0, 4));
+  CHECK(l.redo(rig.now, rig));
+  CHECK(keys_of(a) == (std::vector<int>{61, 62, 63, 70}));
+  CHECK(l.undo(rig.now, rig));
+  // Overlapping itself: bars 1 and 2 one bar later
+  CHECK_EQ(l.move_bars(0, 0, 0, 2, 0, 0, 1, false), 5);
+  CHECK(keys_of(a) == (std::vector<int>{60, 61, 63}));
+  CHECK_EQ(a.at(0).at, 3840 + 100);
+  CHECK(l.undo(rig.now, rig));
+  // Copied, overlapping: bar 1 stays, bars 2 and 3 are what 1 and 2 were
+  CHECK_EQ(l.move_bars(0, 0, 0, 2, 0, 0, 1, true), 5);
+  CHECK(keys_of(a) == (std::vector<int>{60, 60, 61, 63}));
+  CHECK(l.next_undo(step) && step.what == Looper::What::Copy);
+  CHECK(l.undo(rig.now, rig));
+  CHECK(same_loop(a, a0, 4));
+  // To another loop, in place of what is there, which gets longer: one step for both
+  const int undos = l.undos();
+  const uint32_t changes = l.past_changes();
+  CHECK_EQ(l.move_bars(0, 0, 1, 2, 1, 0, 1, false), 4);
+  CHECK_EQ(l.undos(), undos + 1);
+  CHECK_EQ(l.past_changes(), changes + 1);  // one step, so a page counts one
+  CHECK_EQ(b.bars(), 3);
+  CHECK(keys_of(b) == (std::vector<int>{61, 62, 70}));  // the one of bar 2 of b is gone
+  CHECK_EQ(b.at(1).at, 2 * 3840 - 20);
+  CHECK(keys_of(a) == (std::vector<int>{60, 63}));
+  CHECK_EQ(a.bars(), 4);
+  CHECK(l.undo(rig.now, rig));
+  CHECK(same_loop(a, a0, 4) && same_loop(b, b0, 2));
+  CHECK_EQ(l.undos(), undos);
+  CHECK(l.redo(rig.now, rig));
+  CHECK(keys_of(b) == (std::vector<int>{61, 62, 70}) && keys_of(a) == (std::vector<int>{60, 63}));
+  CHECK(l.undo(rig.now, rig));
+  // Copied to another loop: the first stays as it is
+  CHECK(l.move_bars(0, 0, 3, 1, 1, 0, 0, true) == 1 && same_loop(a, a0, 4));
+  CHECK(keys_of(b) == (std::vector<int>{40, 63}));
+  CHECK(l.undo(rig.now, rig));
+  // Nothing to do, and what cannot be done: nothing changes and there is no step
+  const int steps = l.undos();
+  CHECK_EQ(l.move_bars(0, 0, 1, 1, 0, 0, 1, false), 0);
+  CHECK_EQ(l.move_bars(2, 0, 0, 1, 3, 0, 0, false), 0);  // empty onto empty
+  for (const auto &bad : std::vector<std::vector<int>>{{-1, 0, 0, 1, 1, 0, 0}, {0, 16, 0, 1, 1, 0, 0}, {0, 0, -1, 1, 1, 0, 0}, {0, 0, 0, 0, 1, 0, 0},
+                                                       {0, 0, 3, 2, 1, 0, 0}, {0, 0, 0, 5, 1, 0, 0}, {0, 0, 0, 1, 12, 0, 0}, {0, 0, 0, 1, 1, -1, 0},
+                                                       {0, 0, 0, 1, 1, 0, -1}, {0, 0, 0, 2, 1, 0, 63}, {0, 0, 0, 1, 1, 0, 64}}) {
+    CHECK_EQ(l.move_bars(bad[0], bad[1], bad[2], bad[3], bad[4], bad[5], bad[6], false), -1);
+  }
+  CHECK(same_loop(a, a0, 4) && same_loop(b, b0, 2));
+  CHECK_EQ(l.undos(), steps);
+  CHECK_EQ(l.move_bars(0, 0, 0, 1, 1, 0, 63, false), 1);  // as far as a loop goes
+  CHECK_EQ(b.bars(), 64);
+  CHECK(l.undo(rig.now, rig));
+  CHECK(same_loop(b, b0, 2));
+  // No room where they go
+  Pattern &c = rig.pattern(2);
+  c.set_bars(2);
+  for (int i = 0; i < kMaxEvents; i++) c.insert(make_note(3840 + static_cast<uint32_t>(i), 1, 60, 90));
+  CHECK_EQ(l.move_bars(0, 0, 0, 1, 2, 0, 0, false), -1);
+  CHECK(same_loop(a, a0, 4) && c.count() == kMaxEvents && l.undos() == steps);
+  CHECK_EQ(l.move_bars(0, 0, 0, 1, 2, 0, 1, false), 1 + kMaxEvents);  // in place of all of it there is
+  CHECK_EQ(c.count(), 1);
+  CHECK(l.undo(rig.now, rig) && c.count() == kMaxEvents);
+  {  // A full past: the oldest steps go whole, and one of two loops is never cut in two
+    Rig full;
+    Pattern &x = full.pattern(0), &y = full.pattern(1);
+    x.set_bars(2);
+    y.set_bars(2);
+    x.insert(make_note(100, 100, 60, 90));
+    y.insert(make_note(200, 100, 70, 90));
+    std::vector<std::vector<std::vector<Event>>> was;
+    const auto both = [&] { return std::vector<std::vector<Event>>{events_of(x), events_of(y)}; };
+    for (int i = 0; i < 150; i++) {
+      was.push_back(both());
+      CHECK(i % 3 ? full.looper.move_bars(i % 2, 0, 0, 1, 1 - i % 2, 0, 1, true) > 0 : full.looper.nudge_bars(0, 0, 0, 2, 1) > 0);
+    }
+    const int left = full.looper.undos();
+    CHECK(left > 50 && left < Looper::kSteps);
+    for (int i = 0; i < left; i++) {
+      CHECK(full.looper.undo(full.now, full));
+      CHECK(same_lists(both(), was[was.size() - 1 - static_cast<size_t>(i)]));
+    }
+    CHECK(!full.looper.undo(full.now, full));
+  }
+  // Without a past there is nothing to read what was there from
+  std::unique_ptr<LoopRoom> room(new LoopRoom);
+  Looper bare(*room);
+  room->pattern[0][0].copy_from(a);
+  CHECK_EQ(bare.move_bars(0, 0, 0, 1, 0, 0, 1, false), -1);
+  CHECK_EQ(bare.resize_bars(0, 0, 0, 1, 2, 1), -1);
+}
+
+TEST(looper_bars_while_recording) {
+  Rig rig;
+  Looper &l = rig.looper;
+  for (int t = 0; t < 3; t++) {
+    rig.pattern(t).set_bars(2);
+    rig.pattern(t).insert(make_note(100, 100, 50 + t, 90));
+  }
+  const uint64_t zero = rig.now + 50000;
+  rig.run_clock(zero);
+  rig.until(zero + 100000);
+  l.lead_in = 1;
+  l.record(0, rig.now, rig, true);  // in its lead-in
+  const auto all = [&] { return std::vector<std::vector<Event>>{events_of(rig.pattern(0)), events_of(rig.pattern(1)), events_of(rig.pattern(2))}; };
+  const auto before = all();
+  const int steps = l.undos();
+  const auto refused = [&] {
+    return l.move_bars(0, 0, 0, 1, 1, 0, 1, false) == -1 && l.move_bars(1, 0, 0, 1, 0, 0, 1, true) == -1 &&
+           l.quantise_bars(0, 0, 0, 1, 240, 100) == -1 && l.nudge_bars(0, 0, 0, 1, 10) == -1 && l.resize_bars(0, 0, 0, 2, 3, 2) == -1;
+  };
+  CHECK(refused());
+  CHECK(same_lists(all(), before));
+  CHECK_EQ(l.undos(), steps);
+  // Others can, and a retry of the take has the loop as it began
+  CHECK_EQ(l.move_bars(1, 0, 0, 1, 2, 0, 1, false), 1);
+  const uint64_t begins = static_cast<uint64_t>(l.take_starts(0)) * 2000000 / 3840 + zero;
+  rig.until(begins + 100000);
+  CHECK(refused());
+  key_once(rig, 80);
+  rig.wait(300000);
+  CHECK(keys_of(rig.pattern(0)).size() == 2);
+  CHECK(l.retry(0, rig.now, rig));
+  CHECK(keys_of(rig.pattern(0)) == std::vector<int>{50});
+  l.stop_recording(0, rig.now);  // in the lead-in again: nothing was recorded
+  CHECK(!l.recording(0));
+  CHECK(l.undo(rig.now, rig));  // the move, both loops
+  CHECK(keys_of(rig.pattern(1)) == std::vector<int>{51} && keys_of(rig.pattern(2)) == std::vector<int>{52});
+  CHECK_EQ(rig.pattern(2).at(0).at, 100);
+}
+
+TEST(looper_quantise_and_nudge_bars) {
+  Rig rig;
+  Looper &l = rig.looper;
+  Pattern &p = rig.pattern(0);
+  p.set_bars(2);
+  p.insert(make_note(30, 100, 60, 90));
+  p.insert(make_note(3840 + 30, 100, 61, 90));
+  CHECK_EQ(l.quantise_bars(0, 0, 1, 1, 240, 100), 1);
+  CHECK(p.at(0).at == 30 && p.at(1).at == 3840);
+  CHECK_EQ(l.undos(), 1);
+  CHECK_EQ(l.quantise_bars(0, 0, 1, 1, 240, 100), 0);  // nothing to do, no step
+  CHECK_EQ(l.undos(), 1);
+  CHECK_EQ(l.quantise_bars(0, 0, 1, 2, 240, 100), -1);
+  CHECK_EQ(l.quantise_bars(0, 0, 0, 1, 240, 0), -1);
+  // A run of nudges is one step, as long as nothing else comes between
+  CHECK_EQ(l.nudge_bars(0, 0, 0, 1, -10, true), 1);
+  for (int i = 0; i < 5; i++) CHECK_EQ(l.nudge_bars(0, 0, 0, 1, -10, true), 1);
+  CHECK_EQ(l.undos(), 2);
+  CHECK_EQ(p.at(1).at, 2 * 3840 - 30);  // before the start: round the end, and still the first bar
+  CHECK_EQ(l.nudge_bars(0, 0, 0, 1, 30, true), 1);
+  CHECK_EQ(p.at(0).at, 0);
+  CHECK_EQ(l.nudge_bars(0, 0, 0, 1, 1, false), 1);  // another step
+  CHECK_EQ(l.undos(), 3);
+  // An edit with more and then a nudge with more are two steps
+  const Edit e = {true, true, p.at(0), make_note(500, 100, 60, 90)};
+  CHECK(l.edit(0, 0, &e, 1, true));
+  CHECK_EQ(l.nudge_bars(0, 0, 0, 1, 1, true), 1);
+  CHECK_EQ(l.undos(), 5);
+  Looper::Step step;
+  CHECK(l.next_undo(step) && step.what == Looper::What::Nudge);
+  CHECK(l.undo(rig.now, rig) && p.at(0).at == 500);
+  CHECK(l.undo(rig.now, rig) && l.undo(rig.now, rig) && p.at(0).at == 0);
+  CHECK(l.undo(rig.now, rig) && p.at(0).at == 30);
+  CHECK_EQ(l.nudge_bars(0, 0, 0, 1, 0), 0);
+  CHECK_EQ(l.nudge_bars(0, 0, 0, 1, 960), -1);
+  CHECK_EQ(l.nudge_bars(0, 0, 0, 1, -960), -1);
+  CHECK_EQ(l.nudge_bars(0, 0, 2, 1, 10), -1);
+  CHECK_EQ(l.nudge_bars(0, 0, 1, 1, 10), 1);  // bar 2
+  CHECK_EQ(p.at(1).at, 3850);
+}
+
+TEST(looper_resize_bars) {
+  Rig rig;
+  Looper &l = rig.looper;
+  Pattern &p = rig.pattern(0);
+  p.set_bars(2);
+  p.insert(make_note(100, 100, 60, 90));          // A
+  p.insert(make_note(3840 + 100, 100, 61, 90));   // B
+  p.insert(make_note(2 * 3840 - 20, 100, 59, 90));  // early for A, at the end
+  // Longer, as a clip that repeats: A B, then A B A, then A B A B
+  CHECK_EQ(l.resize_bars(0, 0, 0, 2, 3, 2), 1);
+  CHECK_EQ(p.bars(), 3);
+  CHECK(keys_of(p) == (std::vector<int>{59, 59, 60, 60, 61}));  // before A on both of its beats
+  CHECK_EQ(p.at(2).at, 2 * 3840 - 20);
+  CHECK_EQ(p.at(4).at, 3 * 3840 - 20);
+  CHECK_EQ(l.resize_bars(0, 0, 0, 3, 4, 2), 1);
+  CHECK(keys_of(p) == (std::vector<int>{59, 59, 60, 60, 61, 61}));
+  CHECK_EQ(p.bars(), 4);
+  CHECK_EQ(l.undos(), 2);
+  // Shorter at the end: the loop with it, and what is early for A stays before A
+  CHECK_EQ(l.resize_bars(0, 0, 0, 4, 1, 2), 3);
+  CHECK_EQ(p.bars(), 1);
+  CHECK(keys_of(p) == (std::vector<int>{59, 60}));
+  CHECK_EQ(p.at(1).at, 3840 - 20);
+  CHECK(l.undo(rig.now, rig) && p.bars() == 4 && p.count() == 6);
+  // Not at the end: the bars behind it are emptied and the loop stays as long
+  CHECK_EQ(l.resize_bars(0, 0, 0, 2, 1, 1), 1);  // B. What is early for the third bar is of that one
+  CHECK_EQ(p.bars(), 4);
+  CHECK(keys_of(p) == (std::vector<int>{59, 59, 60, 60, 61}));
+  CHECK(l.undo(rig.now, rig));
+  CHECK_EQ(l.resize_bars(0, 0, 1, 1, 2, 1), 1);  // B over the A behind it
+  CHECK(keys_of(p) == (std::vector<int>{59, 60, 61, 61, 61}));  // and what was early for it
+  CHECK_EQ(p.bars(), 4);
+  // Beyond the end of a loop that it reaches into
+  CHECK(l.undo(rig.now, rig) && l.undo(rig.now, rig) && l.undo(rig.now, rig));
+  CHECK_EQ(p.bars(), 2);
+  CHECK_EQ(l.resize_bars(0, 0, 1, 1, 3, 1), 2);
+  CHECK_EQ(p.bars(), 4);
+  CHECK(keys_of(p) == (std::vector<int>{59, 60, 61, 61, 61}));
+  // What cannot be
+  const int steps = l.undos();
+  for (const auto &bad : std::vector<std::vector<int>>{{-1, 1, 2, 1}, {0, 0, 2, 1}, {0, 5, 6, 1}, {0, 2, 3, 0}, {0, 2, 3, 3}, {0, 2, 0, 1}, {0, 2, 65, 1}, {60, 1, 5, 1}}) {
+    CHECK_EQ(l.resize_bars(0, 0, bad[0], bad[1], bad[2], bad[3]), -1);
+  }
+  CHECK_EQ(l.resize_bars(0, 0, 0, 2, 2, 1), 0);
+  CHECK_EQ(l.undos(), steps);
+  CHECK_EQ(l.resize_bars(0, 0, 0, 4, 64, 4), 60);  // as far as a loop goes
+  CHECK_EQ(p.count(), 5 + 15 * 5);
+  // Not at the end, but longer than the loop
+  Rig other;
+  Pattern &q = other.pattern(0);
+  q.set_bars(2);
+  q.insert(make_note(100, 100, 60, 90));
+  q.insert(make_note(3840 + 100, 100, 61, 90));
+  CHECK_EQ(other.looper.resize_bars(0, 0, 0, 1, 3, 1), 2);
+  CHECK_EQ(q.bars(), 3);
+  CHECK(keys_of(q) == (std::vector<int>{60, 60, 60}));
+  CHECK_EQ(p.bars(), 64);
+}
+
+// All the edits of bars at random, against plain copies of three loops: undo and redo bring back
+// exactly what was, one step at a time
+TEST(looper_bars_undo) {
+  test::Random random(4242);
+  Rig rig;
+  Looper &l = rig.looper;
+  for (int t = 0; t < 3; t++) random_pattern(rig.pattern(t), random, 60, 2 + t, (2 + t) * 3840);
+  const auto all = [&] {
+    std::vector<std::vector<Event>> v;
+    for (int t = 0; t < 3; t++) {
+      v.push_back(events_of(rig.pattern(t)));
+      v.back().push_back(make_note(0, 1, rig.pattern(t).bars(), 1));  // and the length
+    }
+    return v;
+  };
+  std::vector<std::vector<std::vector<Event>>> was = {all()};
+  size_t at = 0;
+  int changed = 0;
+  for (int i = 0; i < 3000; i++) {
+    const int t = static_cast<int>(random.below(3)), bars = rig.pattern(t).bars();
+    const int from = static_cast<int>(random.below(static_cast<uint32_t>(bars))), n = 1 + static_cast<int>(random.below(static_cast<uint32_t>(bars - from)));
+    int done = -2;
+    const uint32_t kind = random.below(8);
+    switch (kind) {
+      case 0: case 1: {
+        const int to_track = static_cast<int>(random.below(3));
+        done = l.move_bars(t, 0, from, n, to_track, 0, static_cast<int>(random.below(static_cast<uint32_t>(std::min(rig.pattern(to_track).bars() + 1, 10)))), random.below(2));
+        break;
+      }
+      case 2: done = l.quantise_bars(t, 0, from, n, 120 + 120 * random.below(4), random.below(2) ? 100 : 50); break;
+      case 3: done = l.nudge_bars(t, 0, from, n, static_cast<int>(random.below(61)) - 30); break;
+      case 4: {
+        const int to = 1 + static_cast<int>(random.below(static_cast<uint32_t>(std::min(n + 3, 12))));
+        done = l.resize_bars(t, 0, from, n, to, 1 + static_cast<int>(random.below(static_cast<uint32_t>(n))));
+        break;
+      }
+      case 5: case 6:
+        if (l.undo(rig.now, rig)) at--;
+        else CHECK_EQ(at, 0);
+        break;
+      default:
+        if (l.redo(rig.now, rig)) at++;
+        else CHECK_EQ(at + 1, was.size());
+        break;
+    }
+    const auto now = all();
+    if (done >= 0 && l.undos() == static_cast<int>(at) + 1) {  // a new step
+      was.resize(at + 1);
+      was.push_back(now);
+      at++;
+      changed++;
+    }
+    CHECK(done != 0 || l.undos() == static_cast<int>(at));  // nothing to do is no step
+    for (int k = 0; k < 3; k++) CHECK(in_order(rig.pattern(k)));
+    CHECK(same_lists(now, was[at]));
+    CHECK_EQ(l.undos(), static_cast<int>(at));
+    if (at > 60) {  // inside the past: a step of two loops has two of its LoopStore::kPast copies
+      while (l.undos() > 0) CHECK(l.undo(rig.now, rig));
+      was.erase(was.begin() + 1, was.end());
+      at = 0;
+      CHECK(same_lists(all(), was[0]));
+      l.forget_past();
+      for (int t = 0; t < 3; t++) random_pattern(rig.pattern(t), random, 60, 2 + t, (2 + t) * 3840);
+      was[0] = all();
+    }
+  }
+  CHECK(changed > 1000);
 }

@@ -250,6 +250,73 @@ TEST(nonsense_about_loops_is_refused)
     }
 }
 
+TEST(the_page_moves_and_edits_bars)
+{
+    Rig r;
+    band::Pattern &p = r.store->pattern[0][0], &q = r.store->pattern[1][0];
+    p.set_bars(2);
+    p.insert(band::make_note(10, 100, 60, 90));
+    p.insert(band::make_note(3840 + 10, 100, 61, 90));
+    const auto to = [&](int track) { return std::string(R"(,"toChanged":)") + std::to_string(r.l.changed(track, 0)) + "}"; };
+    CHECK(!r.ask(R"({"do":"moveBars","track":0,"from":1,"bars":1,"toTrack":1,"to":0,"copy":false)" + to(1)));
+    CHECK(p.count() == 1 && q.count() == 1 && q.at(0).at == 10 && q.at(0).a == 61);
+    Looper::Step step;
+    CHECK(r.l.next_undo(step) && step.what == Looper::What::Move);
+    CHECK(r.state().find(R"("what":"move")") != std::string::npos);
+    CHECK(!r.ask(R"({"do":"moveBars","track":0,"from":0,"bars":1,"toTrack":0,"to":3,"copy":true)" + to(0)));
+    CHECK(p.count() == 2 && p.bars() == 4 && p.at(1).at == 3 * 3840 + 10);
+    CHECK(!r.ask(R"({"do":"quantiseBars","track":0,"from":3,"bars":1,"step":240,"strength":100})"));
+    CHECK_EQ(p.at(1).at, 3 * 3840);
+    const int before = r.l.undos();
+    CHECK(!r.ask(R"({"do":"nudgeBars","track":0,"from":3,"bars":1,"by":-10})"));
+    CHECK(!r.ask(R"({"do":"nudgeBars","track":0,"from":3,"bars":1,"by":-10,"more":true})"));
+    CHECK_EQ(p.at(1).at, 3 * 3840 - 20);
+    CHECK_EQ(r.l.undos(), before + 1);  // a run of them is one step
+    CHECK(r.state().find(R"("what":"nudge")") != std::string::npos);
+    const int undos = r.l.undos();
+    CHECK(!r.ask(R"({"do":"sizeBars","track":1,"from":0,"was":1,"bars":3,"period":1})"));
+    CHECK(q.bars() == 3 && q.count() == 3);
+    CHECK_EQ(r.l.undos(), undos + 1);
+    // Where it goes has changed meanwhile, or records
+    const char *const stale = r.ask(R"({"do":"moveBars","track":0,"from":0,"bars":1,"toTrack":1,"to":0,"copy":false,"toChanged":0})");
+    CHECK(stale && strstr(stale, "changed meanwhile"));
+    CHECK(!r.ask(R"({"do":"record","track":1,"on":true})"));
+    const char *const records = r.ask(R"({"do":"moveBars","track":0,"from":0,"bars":1,"toTrack":1,"to":0,"copy":false)" + to(1));
+    CHECK(records && strstr(records, "records"));
+    const char *const self = r.ask(R"({"do":"nudgeBars","track":1,"from":0,"bars":1,"by":5})");
+    CHECK(self && strstr(self, "records"));
+    CHECK(p.count() == 2 && q.count() == 3);
+}
+
+TEST(nonsense_about_bars_is_refused)
+{
+    Rig r;
+    band::Pattern &p = r.store->pattern[0][0];
+    p.set_bars(2);
+    p.insert(band::make_note(10, 100, 60, 90));
+    p.insert(band::make_note(3850, 100, 62, 90));
+    const std::string before = r.state();
+    const std::string to = R"(,"toChanged":)" + std::to_string(r.l.changed(1, 0)) + "}";
+    for (const std::string &bad : std::vector<std::string>{
+             R"({"do":"moveBars","track":0,"from":0,"bars":1,"toTrack":1,"to":0})" , R"({"do":"moveBars","track":0,"from":0,"bars":1,"toTrack":1,"to":0,"copy":false})",
+             R"({"do":"moveBars","track":0,"from":0,"bars":1,"toTrack":1,"to":0,"copy":false,"toChanged":"0"})",
+             R"({"do":"moveBars","track":0,"from":0,"bars":1,"toTrack":12,"to":0,"copy":false)" + to, R"({"do":"moveBars","track":0,"from":0,"bars":1,"toTrack":-1,"to":0,"copy":false)" + to,
+             R"({"do":"moveBars","track":0,"from":0,"bars":1,"toTrack":1,"to":64,"copy":false)" + to, R"({"do":"moveBars","track":0,"from":0,"bars":2,"toTrack":1,"to":63,"copy":false)" + to,
+             R"({"do":"moveBars","track":0,"from":1,"bars":2,"toTrack":1,"to":0,"copy":false)" + to, R"({"do":"moveBars","track":0,"from":-1,"bars":1,"toTrack":1,"to":0,"copy":false)" + to,
+             R"({"do":"moveBars","track":0,"from":0,"bars":0,"toTrack":1,"to":0,"copy":false)" + to, R"({"do":"moveBars","track":0,"from":0,"bars":1,"toTrack":1,"to":0,"copy":1)" + to,
+             R"({"do":"moveBars","track":0,"from":0,"bars":1,"toTrack":1,"toSlot":16,"to":0,"copy":false)" + to, R"({"do":"moveBars","track":0,"from":0.5,"bars":1,"toTrack":1,"to":0,"copy":false)" + to,
+             R"({"do":"quantiseBars","track":0,"from":0,"bars":1,"step":100,"strength":100})", R"({"do":"quantiseBars","track":0,"from":0,"bars":1,"step":240,"strength":0})",
+             R"({"do":"quantiseBars","track":0,"from":0,"bars":1,"step":240,"strength":101})", R"({"do":"quantiseBars","track":0,"from":0,"bars":1,"step":240})",
+             R"({"do":"quantiseBars","track":0,"from":0,"bars":3,"step":240,"strength":100})", R"({"do":"nudgeBars","track":0,"from":0,"bars":1,"by":960})",
+             R"({"do":"nudgeBars","track":0,"from":0,"bars":1,"by":-960})", R"({"do":"nudgeBars","track":0,"from":0,"bars":1})", R"({"do":"nudgeBars","track":0,"from":2,"bars":1,"by":1})",
+             R"({"do":"sizeBars","track":0,"from":0,"was":1,"bars":3})", R"({"do":"sizeBars","track":0,"from":0,"was":1,"bars":3,"period":2})",
+             R"({"do":"sizeBars","track":0,"from":0,"was":3,"bars":1,"period":1})", R"({"do":"sizeBars","track":0,"from":1,"was":1,"bars":64,"period":1})",
+             R"({"do":"sizeBars","track":0,"from":0,"was":1,"bars":0,"period":1})", R"({"do":"sizeBars","track":0,"from":0,"bars":2,"period":1})"}) {
+        CHECK(r.ask(bad) != nullptr);
+        CHECK(r.state() == before);
+    }
+}
+
 TEST(events_from_the_page)
 {
     Rig r;
