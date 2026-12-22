@@ -639,6 +639,8 @@
     };
     await test('no skin moves a control of the Looper, its undo keys included, or makes it smaller', async () => {
       try {
+        if (songKey().getAttribute('aria-expanded') === 'true') songKey().click();  // songs() may leave it open
+        await until(() => songKey().getAttribute('aria-expanded') !== 'true');
         await look('with the sheet closed');
         if (songKey().getAttribute('aria-expanded') !== 'true') songKey().click();
         await until(() => songKey().getAttribute('aria-expanded') === 'true' && all.querySelector('.loop-shelf:not([hidden]) button'));
