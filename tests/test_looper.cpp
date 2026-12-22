@@ -2481,3 +2481,85 @@ TEST(looper_retry_and_the_past) {
     CHECK(keys_of(rig.pattern(0)) == std::vector<int>{50});
   }
 }
+
+// The loop is kept when the take begins, by tick() or by retry() if no tick() came since. Each
+// alone is seen to fail without its call (rv-looper4)
+TEST(looper_retry_keeps_the_loop_as_the_take_begins) {
+  {  // changed in the take without a key: that goes, with its step
+    Rig rig;
+    rig.pattern(0).insert(make_note(0, 100, 50, 90));
+    rig.looper.play(0, 0, rig.now);
+    const uint64_t zero = rig.now + 50000;
+    rig.run_clock(zero);
+    rig.until(zero + 100000);
+    rig.looper.lead_in = 1;
+    rig.looper.record(0, rig.now, rig, true);
+    const uint64_t begins = static_cast<uint64_t>(rig.looper.take_starts(0)) * 2000000 / 3840 + zero;
+    rig.until(begins + 300000);
+    CHECK(rig.looper.transpose(0, 0, 2) > 0);
+    CHECK(keys_of(rig.pattern(0)) == std::vector<int>{52});
+    rig.until(begins + 600000);
+    CHECK(rig.looper.retry(0, rig.now + 3000, rig));
+    CHECK(keys_of(rig.pattern(0)) == std::vector<int>{50});
+    CHECK_EQ(rig.looper.undos(), 0);
+  }
+  {  // retry a moment after the take begins, before a tick() came: the loop as it was
+    Rig rig;
+    rig.pattern(0).insert(make_note(0, 100, 50, 90));
+    rig.looper.play(0, 0, rig.now);
+    const uint64_t zero = rig.now + 50000;
+    rig.run_clock(zero);
+    rig.until(zero + 100000);
+    rig.looper.lead_in = 1;
+    rig.looper.record(0, rig.now, rig, true);
+    const uint64_t begins = static_cast<uint64_t>(rig.looper.take_starts(0)) * 2000000 / 3840 + zero;
+    rig.until(begins - 1000);
+    CHECK(rig.looper.transpose(0, 0, 2) > 0);  // in the lead-in, so it stays
+    CHECK(rig.looper.retry(0, begins + 3000, rig));
+    CHECK(keys_of(rig.pattern(0)) == std::vector<int>{52});
+    CHECK_EQ(rig.looper.undos(), 1);
+  }
+}
+
+// Undo while a key of a take is still waiting to go in: it goes in first, as the newest step,
+// so undo takes back that one, and redo brings it back. Before, the key's step took the place
+// of the step being taken back (rv-looper4)
+TEST(looper_undo_with_a_key_waiting) {
+  Rig rig;
+  rig.pattern(0).insert(make_note(0, 100, 50, 90));
+  const uint64_t zero = rig.now + 50000;
+  rig.run_clock(zero);
+  rig.until(zero + 100000);
+  rig.looper.clear(0, 0, rig.now, rig);
+  CHECK(rig.pattern(0).empty());
+  CHECK_EQ(rig.looper.undos(), 1);
+  rig.looper.lead_in = 1;
+  rig.looper.record(0, rig.now, rig, true);
+  const uint64_t begins = static_cast<uint64_t>(rig.looper.take_starts(0)) * 2000000 / 3840 + zero;
+  rig.until(begins - 200000);
+  key_once(rig, 70);
+  CHECK(rig.pattern(0).empty());  // it waits for the take to begin
+  CHECK(rig.looper.undo(rig.now, rig));
+  CHECK(rig.pattern(0).empty());
+  CHECK_EQ(rig.looper.undos(), 1);
+  CHECK_EQ(rig.looper.redos(), 1);
+  CHECK(rig.looper.undo(rig.now, rig));
+  CHECK(keys_of(rig.pattern(0)) == std::vector<int>{50});
+  CHECK_EQ(rig.looper.undos(), 0);
+  CHECK_EQ(rig.looper.redos(), 2);
+  CHECK(rig.looper.redo(rig.now, rig));
+  CHECK(rig.pattern(0).empty());
+  CHECK(rig.looper.redo(rig.now, rig));
+  CHECK(keys_of(rig.pattern(0)) == std::vector<int>{70});
+  CHECK(!rig.looper.redo(rig.now, rig));
+  CHECK_EQ(rig.looper.undos(), 2);
+  // A key waiting when redo comes is a change after the undo: what was taken back is gone
+  CHECK(rig.looper.undo(rig.now, rig));
+  rig.press(72, 90, rig.now);
+  rig.wait(20000);
+  rig.let_go(72, rig.now);
+  CHECK(rig.pattern(0).empty());
+  CHECK(!rig.looper.redo(rig.now, rig));
+  CHECK_EQ(rig.looper.redos(), 0);
+  CHECK(keys_of(rig.pattern(0)) == std::vector<int>{72});
+}

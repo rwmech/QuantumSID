@@ -895,6 +895,37 @@ BUGS += [
      "  const int64_t earliest = take.lead ? next_bar(track, now) + take.lead * bar : tick + kTicks;",
      "  const int64_t earliest = tick + kTicks;"),
     ("looper_retry", "common/band_looper.cpp", "    p.set_bars(take.bars ? take.bars : 1);\n", ""),
+    # Each of the two other calls of keep_before() is caught alone (rv-looper4)
+    ("looper_retry_keeps_the_loop_as_the_take_begins", "common/band_looper.cpp",
+     "      if (!take.kept && tick >= take.starts) keep_before(i);\n", ""),
+    ("looper_retry_keeps_the_loop_as_the_take_begins", "common/band_looper.cpp",
+     "  keep_before(track);  // if no tick() came since it began\n", ""),
+    # Undo with a key waiting: the step chosen before what was played goes in, as it was, and
+    # with undone set after the settle, the other fix that was suggested (rv-looper4)
+    ("looper_undo_with_a_key_waiting", "common/band_looper.cpp",
+     "    if (p.used && p.order == first && !p.head) settle(p.track, true);\n  }\n"
+     "  const uint32_t order = forward ? oldest_undone() : newest_done();\n",
+     "  }\n  const uint32_t order = first;\n"),
+    ("looper_undo_with_a_key_waiting", "common/band_looper.cpp",
+     "    if (p.used && p.order == first && !p.head) settle(p.track, true);\n  }\n"
+     "  const uint32_t order = forward ? oldest_undone() : newest_done();\n"
+     "  if (order == 0) return false;\n  for (int i = 0; i < copies_n_; i++) {\n"
+     "    Past &p = past_[i];\n    if (!p.used || p.order != order) continue;\n"
+     "    p.undone = !forward;\n",
+     "  }\n  const uint32_t order = first;\n"
+     "  if (order == 0) return false;\n  for (int i = 0; i < copies_n_; i++) {\n"
+     "    Past &p = past_[i];\n    if (!p.used || p.order != order) continue;\n"
+     "    p.undone = !forward;\n    if (!p.head) settle(p.track, true);\n"),
+    ("looper_undo_with_a_key_waiting", "common/band_looper.cpp",
+     "    if (p.used && p.order == first && !p.head) settle(p.track, true);\n  }\n"
+     "  const uint32_t order = forward ? oldest_undone() : newest_done();\n"
+     "  if (order == 0) return false;\n  for (int i = 0; i < copies_n_; i++) {\n"
+     "    Past &p = past_[i];\n    if (!p.used || p.order != order) continue;\n"
+     "    p.undone = !forward;\n",
+     "  }\n  const uint32_t order = first;\n"
+     "  if (order == 0) return false;\n  for (int i = 0; i < copies_n_; i++) {\n"
+     "    Past &p = past_[i];\n    if (!p.used || p.order != order) continue;\n"
+     "    if (!p.head) settle(p.track, true);\n    p.undone = !forward;\n"),
     ("looper_another_instrument", "common/band_looper.cpp",
      "  mine(track, slot).copy_from(p);\n  change(track, slot);",
      "  mine(track, slot).copy_from(p);"),
