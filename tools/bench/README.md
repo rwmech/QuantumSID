@@ -55,7 +55,7 @@ One JSON object per line: `run`, `sheet`, `check`, `tests`, `step`, `kind` (`che
 
 Network names, addresses outside 192.168.4.x, MAC addresses (as board-A, board-B) and the four characters in the boards' names are taken out before anything is recorded, so that results can be quoted in this public repo. A typed note is kept as typed.
 
-How: MAC addresses and name suffixes (`quantumsid-12ab.local`, `QuantumSID-12AB`) are taken out of every string, whatever its key. A value under `network`, `networks`, `ssid`, `password` or `psk` goes as a whole, lists and objects too, so a scan of `/api/wifi` keeps no neighbour's network. What a snapshot remembers is redacted by the path it came from, not by the name it is remembered as. A name such as "Dec-2026" in a tune or device would lose its last four characters too.
+How: MAC addresses and name suffixes (`quantumsid-12ab.local`, `QuantumSID-12AB`) are taken out of every string, whatever its key, also where they stand next to `_`, letters or digits (`mac_AA:BB:CC:DD:EE:FF`, `SID2-12ab`). A MAC written without colons is a run of exactly 12 hex digits; a longer run, such as a commit hash, stays. A value under `network`, `networks`, `ssid`, `password` or `psk` goes as a whole, lists and objects too, so a scan of `/api/wifi` keeps no neighbour's network. What a snapshot remembers is redacted by the path it came from, not by the name it is remembered as. A name such as "Dec-2026" in a tune or device would lose its last four characters too.
 
 ## Trying it without boards
 
@@ -69,4 +69,4 @@ python tools/bench/collector.py --port 18765 --main 127.0.0.1:18081 --sid 127.0.
 
 http://127.0.0.1:18765/?selftest&speed=40 then answers every question by itself, runs every timing 40 times faster, and ends with a line of kind `selftest-done` that counts the results and lists errors of the page. It starts a fresh run of its own and leaves the owner's run in the browser alone.
 
-http://127.0.0.1:18765/?unittest, with the SID's mock as `--sid`, checks the redaction (also of a snapshot of the mock's `/api/state` and `/api/wifi`) and that every check that plays the demo says that a playing tune stops. It ends with a line of kind `unittest-done` whose `failed` lists what did not hold, empty when all did.
+http://127.0.0.1:18765/?unittest, with the SID's mock as `--sid`, checks the redaction (also of a snapshot of the mock's `/api/state` and `/api/wifi`) that every check that plays the demo says that a playing tune stops, and that the collector refuses a `do` that is no string and a board, path or `.local` name that ends in a newline. It ends with a line of kind `unittest-done` whose `failed` lists what did not hold, empty when all did.

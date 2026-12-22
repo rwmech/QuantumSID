@@ -147,7 +147,18 @@ int timed_recv(httpd_handle_t, int fd, char *buf, size_t len, int flags)
 // task that sends: the server task, or on the main board an errand. See AnswerTime in timing.h
 AnswerClocks<4> g_answer_clocks;  // the server task, the two errands of the main board, one spare
 
-AnswerTime *answer_time() { return g_answer_clocks.of(xTaskGetCurrentTaskHandle()); }
+// A task that finds every clock taken sends without a pace, kSendWait for each send. None does
+// today, so the first one is logged, once a boot, for a new task not to lose the limit unseen
+AnswerTime *answer_time()
+{
+    AnswerTime *const time = g_answer_clocks.of(xTaskGetCurrentTaskHandle());
+    static std::atomic<bool> told{false};
+    if (!time && !told.exchange(true)) {
+        ESP_LOGW(TAG, "task %s sends without a clock of its own, so without a pace: AnswerClocks needs one more",
+                 pcTaskGetName(nullptr));
+    }
+    return time;
+}
 
 int timed_send(httpd_handle_t, int fd, const char *buf, size_t len, int flags)
 {

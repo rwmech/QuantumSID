@@ -65,14 +65,18 @@ python docs/manuals/tools/manual.py check            the PC check, see below
 - `tours` has to run after every change of a source. The page loads the result.
 - `build` starts the mock server of the page on a free port and a headless Brave with a profile under `docs/manuals/build/`, which git ignores. It takes every screenshot again, so a new skin or a new logo is one run. `--keep-shots` reuses them while only the text changes.
 - Before it prints, `build` looks up the area and the target of every tour and step on the page, screen by screen, and stops with the names of those that are not there.
-- After it prints, it writes `stamps.json`: a sha256 of the source, `manual.css`, the page files the tours point into, `manual.py`, `cdp.py` and every .py beside the mock script, so the mocks and their made-up data, one of the screenshots and the logos, and one of the PDF. Commit it with the PDF.
+- After it prints, it writes `stamps.json`: a sha256 of the inputs, one of the screenshots and the logos, and one of the PDF. Commit it with the PDF. The inputs are the source, `manual.css`, the page files the tours point into, `manual.py`, `cdp.py`, and what the manual's mock runs and reads (`MOCK_INPUTS` in manual.py):
+  - SID: `mock_server.py` and `mock_midi.py`, the tables of fields and factory sounds in `common/` that it reads, `main/portal.cpp` and `main/mapping.cpp`.
+  - Band: `mock_loops.py`, `mock_main.py`, `web_parts.py`, `main_board/loops/run.py` and the looper code it compiles for the mock, with the headers of this repo that code includes. cJSON comes from ESP-IDF and is not in it.
+  - Bridge and synth: `mock_small.py`.
+  - Only files that git tracks, so a file left lying on one PC cannot make `check` fail. The checks and build tools beside the mocks (`check_skins.py`, `build_id.py`, `build_web.py`, `check_config.py`, `tools_test.py`) are not in it: a change there changes no picture and makes no PDF stale.
 - The PDF is printed by the browser itself. The page numbers in the contents and the index come from a first print: the tool reads on which page each heading landed, from the named destinations of the PDF, and prints again until the numbers stay.
 - It needs Python 3.7 or later and Brave. Without Brave it stops and says so: page work on this project is done in Brave only, so it takes no Chrome, Chromium or Edge in its place. `QSID_BROWSER` points at a Brave in another folder.
 
 ## Checks
 
 - `manual.py check` fails when a `tours.js` was not made from its source, a source breaks a rule above, or a PDF lacks a step. Each step has an anchor in the PDF, so a step that is missing there is found by its name.
-- It also fails when a PDF is stale: its stamp is missing, the PDF is not the one that was stamped, or the source, `manual.css` or a page file changed since. Then build that manual again.
+- It also fails when a PDF is stale: its stamp is missing, the PDF is not the one that was stamped, or one of its inputs changed since. Then build that manual again.
 - It does not open the page, so it does not look up the targets itself. That is enough: `build` looked them up against the very page files that the stamp holds, and the page test of the SID and the band checks every target on each change.
 - The page test of each page (`?test` on the mock) fails when a step points at nothing on the page, a tour does not start from the sheet or its mark, a step that is not optional is not shown, the card leaves the screen, a tour sends anything to the board, or a held key or a running demo does not survive a tour.
 

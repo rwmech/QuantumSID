@@ -388,7 +388,8 @@ TEST(band_fixed_numbers) {
   CHECK_EQ(SET_MUTE, 2);
   CHECK_EQ(SET_VOICE1, 3);
   CHECK_EQ(SET_VOICE3, 5);
-  CHECK_EQ(SET_SKIN, 7);  // 6 is the switch "Band uses the keyboard here"
+  CHECK_EQ(SET_SHARES_PORT, 6);  // the switch "Band uses the keyboard here"
+  CHECK_EQ(SET_SKIN, 7);
   CHECK_EQ(SET_OWN, 16);
   CHECK_EQ(MSG_CALL, 6);
   CHECK_EQ(MSG_INVITE, 7);

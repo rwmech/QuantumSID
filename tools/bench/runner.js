@@ -80,9 +80,14 @@ function alias(mac) {
 }
 
 const SECRET = /^(network|networks|ssid|password|psk)$/i;
-const MAC = /\b(?:[0-9A-F]{2}[:-]){5}[0-9A-F]{2}\b|\b[0-9A-F]{12}\b/gi;
-// The four characters in names such as quantumsid-12ab.local or QuantumSID-12AB
-const SUFFIX = /([A-Za-z])-[0-9a-f]{4}(?=$|\.local\b|[^0-9A-Za-z_-])/gi;
+// With colons or dashes wherever it stands, also next to "_", letters or digits. Without them a run of
+// exactly 12 hex digits, also next to "_" or other letters. A longer run of hex digits, such as a commit
+// hash, is not taken for a MAC
+const MAC = /(?:[0-9A-F]{2}[:-]){5}[0-9A-F]{2}|(?<![0-9A-F])[0-9A-F]{12}(?![0-9A-F])/gi;
+// The four characters in names such as quantumsid-12ab.local or QuantumSID-12AB, whatever follows them
+// and also after a digit or "_" (SID2-12ab, unit_-12ab). Taking too much is the safe side: Dec-2026 and
+// parts of a UUID go too
+const SUFFIX = /([0-9A-Za-z_])-[0-9a-f]{4}/gi;
 
 // The key a value at this path is redacted by: a secret anywhere in it (sid.wifi:networks.0.name), else
 // its last part (sid.state:wifi.host is host)
@@ -759,11 +764,28 @@ async function unittest() {
   leaks('networks under any key', () => redact({ wifi: { networks: [{ name: 'Neighbour net', signal: -60 }] }, scan: { networks: ['Cafe net'] } }), ['Neighbour', 'Cafe']);
   leaks('a name suffix in any string', () => redact({ note: 'joined QuantumSID-4C7A now', other: 'quantumsid-9f0e.local' }), ['4C7A', '9f0e']);
   leaks('a MAC in any string', () => redact({ x: 'AA:BB:CC:DD:EE:FF', y: 'peer A0B0C0000001 seen', z: 'aa-bb-cc-dd-ee-0f' }), ['AA:BB', 'A0B0C0000001', 'aa-bb']);
+  leaks('a MAC next to _, letters or digits', () => redact({ a: 'mac_AA:BB:CC:DD:EE:01', b: 'peerAA:BB:CC:DD:EE:02x', c: '1AA-BB-CC-DD-EE-03_', d: 'mac_A0B0C0000004_', e: 'peerA0B0C0000005seen', f: 'id=A0B0C0000006z' }),
+    ['EE:01', 'EE:02', 'EE-03', '0000004', '0000005', '0000006']);
+  leaks('a name suffix next to _, letters or digits', () => redact({ a: 'QuantumSID-4C7A_band', b: 'quantumsid-9f0exyz', c: 'SID2-71b3', d: 'x_QuantumSID-5d2e9' }), ['4C7A', '9f0e', '71b3', '5d2e']);
+  same('a commit hash is no MAC', { v: '0.1.0 81975e3c0ffee1234567890abcdef1234567890' });
   leaks('a watched field inside networks', () => redact('Example network', keyOf('sid.wifi:networks.0.name')), ['Example']);
   same('values that are no secret', { t: '2026-12-21T10:00:00.000Z', version: '0.1.0 edb2482', tune: 'Harbour Lights', address: '192.168.4.2', n: 12 });
   const shot = await tools.snapshot({ take: ['sid.state', 'sid.wifi'], remember: { sidHost: 'sid.state:wifi.host', home: 'sid.state:wifi.network', near: 'sid.wifi:networks' } }, { live() {} });
   if (!shot.values['sid.wifi']) failed.push('the SID mock did not answer /api/wifi');
   leaks('a snapshot of the SID mock', shot, ['Example network', 'Neighbour', 'Upstairs', '4C7A', '192.168.1.50']);
+  // What the collector refuses: a "do" that is no string, and a board, path or name that ends in a newline,
+  // which a "$" let through. Before, the first dropped the connection and the others reached urllib
+  const asked = async (what, url, options, want) => {
+    let status = 0;
+    try { status = (await fetch(url, Object.assign({ headers: { 'X-Bench': '1' }, cache: 'no-store' }, options || {}))).status; } catch (e) { status = String(e); }
+    if (status !== want) failed.push(what + ': got ' + status + ', not ' + want);
+  };
+  const json = (body) => ({ method: 'POST', headers: { 'X-Bench': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  await asked('a "do" that is a list', '/board/' + config.sid + '/api/player', json({ do: ['demo'] }), 403);
+  await asked('a "do" that is an object', '/board/' + config.sid + '/api/player', json({ do: { demo: 1 } }), 403);
+  await asked('a board that ends in a newline', '/board/192.168.4.2%0A/api/state', null, 403);
+  await asked('a path that ends in a newline', '/board/' + config.sid + '/api/state%0A', null, 403);
+  await asked('a .local name that ends in a newline', '/resolve?name=quantumsid-12ab.local%0A', null, 400);
   // A check that plays the demo stops a tune that plays, so it has to say so before it starts
   const posts = (d) => [d && d.post, d && d.start && d.start.post, d && d.end && d.end.post, d && d.run === 'post' ? d : null].filter(Boolean);
   for (const c of sheet.checks) {
