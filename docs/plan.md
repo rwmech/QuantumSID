@@ -39,6 +39,15 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 - Each request on a kept-alive socket starts a fresh pace, so one client that keeps asking for the tune list at exactly 4 KB/s holds the only server task about 121 s each time. With 14 sockets a real page can wait about 26 minutes per turn (4.5 with the old 20 s cap). On the main board an errand can be held about 283 s. A limit per client, not per request, would close it. The 4 KB/s floor is an open question for the owner anyway.
 - The page path of the panic fix (from_page using what pages_round() returns) has no test, and gets none without a hook inside pages_round(): the old code read g_panics on the line after that call, with nothing of ours in between. Noted in tests/midi_test.cpp. Take it up only if the firmware is to carry test hooks.
 
+## Tune list and manual shots, left from their reviews (2026-12-21)
+
+- main.js:485-495: a song key changes t.song, so all keys are built again and the keyboard focus is lost after each song change. Set aria-pressed in place unless the tune or the number of songs changed.
+- A tune with 255 songs gets about 1,400 px of song keys under its row with a finger. No test has more than 3 songs.
+- main.js:458: the search joins t.year without listText, so a year sent as an object reads "[object Object]" in the search only.
+- The 404 path of errand.cpp has no PC test, only the mock. It needs a check on the boards with an instrument that cannot list.
+- Manual shots: the clock of a frozen page steps once at the 10th WebSocket message, at least 0.5 s in. The band's pictures come out the same only if a state message lands between that step and the shot at 2 s, about 0.2 to 0.4 s to spare. A slow run gives a picture 200 ms on, other bytes but nothing false. manual.py could wait for the step plus 1.1 s.
+- The band mock names its build "1a2b3c4-dirty" (mock_main.py:645), so the header in band.pdf shows "-dirty".
+
 ## The keyboard switch, left from the review of lane/switch (2026-12-21)
 
 - If the switch on the instrument goes 1, 0, 1 within one 40 ms poll after a SETTING from the main board, the unit sends no CHANGED, and the main board keeps 0 while the unit shows 1. BandUnit only compares values at each poll. Older than the switch.
