@@ -10,6 +10,8 @@ Each proof is the page's own header and default skin (web/app.css, web_main/main
 python docs/tracker/make_proofs.py --scratch .claude/scratch/tracker-proofs
 ```
 
+The owner's answer, 2026-12-22: not one of them but several views of the same song, by how it is used, as a looper, an arranger and a tracker. What was taken from that is in the decisions log of CLAUDE.md.
+
 ## A: Arranger
 
 ![A at 1920](proof-a-1920.png)

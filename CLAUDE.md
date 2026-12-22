@@ -189,6 +189,9 @@ The v0.1 board in `hardware/` is a draft of the sound module: generated and chec
 - 2026-12-21: A guided tour on every page (owner): a guide icon in the corner of each area starts that area's walk-through, and a Guide button in the header opens a sheet with all tours. On a first visit the page offers the tour once and never again after a No.
 - 2026-12-21: A printed manual per board, book quality, with screenshots and call-out boxes (owner): one PDF each for the band, the SID, the synth, the MIDI bridge and every instrument after them. The tour and the PDF come from one source text so that they agree. Kept in the repo and attached to releases. On the boards too only if they fit once made; quality and completeness come first. A website for them may come later.
 - 2026-12-22: Picks of lane/songset and lane/tidy2, taken by the main session and open for the owner: a song keeps of each instrument what `band::in_song()` names, of the SID 241 of its 254 settings (sound, chip model, filter curve, transpose, volume; not silent, Shares port, skin, tune voices); taken at Save and Save as new, set again at Open, at a recovery copy or upload of our own file and at Play song from the first entry, not from another entry; an instrument away at Open gets them when it is back while that song is open, one of another kind or joining later gets nothing; a tune with more than 24 songs gets a number field "of N" in place of a key for each song; the guide's first-visit offer stands under the header up to 1100 px.
+- 2026-12-22: The song gets several views and not one look (owner, shown the four proofs in docs/tracker): "The requirement is to be able to use it as a tracker, looper and arranger, so layout should be based on how the person is using it". Looper, Arranger and Tracker show and edit the same song. Taken from that by the main session, open for the owner: a switch of three keys at one place, with the clock, the Song key, undo and the picked instrument and pattern the same in all of them, and the browser remembers the view. The Looper is today's page, the Arranger is proof A with the step sheet that exists in place of a piano roll of its own, the Tracker is proof B. The scene grid of proof C is not one of the three, its key that plays a scene live is an idea for the Looper.
+- 2026-12-22: Scenes have names, such as Intro, Verse and Chorus, up to 23 bytes, kept in our part of the .mid file (owner).
+- 2026-12-22: A change of a sound or setting on an instrument that the open song keeps marks the song as not saved, so that Save, Don't save or Cancel is asked before it is lost (owner).
 
 ## Hardware v0.1 draft board (see hardware/README.md)
 
@@ -234,7 +237,6 @@ Not decided. Do not settle them in code.
 - The setup screen for Wi-Fi comes back on every visit without a saved network. Suggested: remember that it was skipped.
 - Does the case of an instrument still get a switch for Solo and Band, now that Add and Remove on the main board do it?
 - What are the goals of the band, in order? The list at the top is for the SID only.
-- Should a change of a sound or setting on an instrument mark the open song as not saved (*), so that Save, Don't save or Cancel is asked before it is lost? Built without it (lane/songset, 2026-12-22): a sound changed after Open is kept only by Save.
 
 ## Open items and unverified facts
 
