@@ -947,6 +947,7 @@ void Conductor::arrives(Unit &u, int64_t now)
     u.have = u.total = 0;
     u.flyers = 0;
     u.list = 0;
+    u.era = ++eras_;  // what was dirty is not sent any more
     u.asks = 0;
     u.ask_at = now;
     u.asking = u.abilities & band::CAN_SETTINGS;
@@ -1046,6 +1047,8 @@ void Conductor::settings_page(Unit &u, const band::SettingsPage &page, int64_t n
     }
     if (u.have && page.total != u.total) {  // it has another list by now
         u.have = 0;
+        u.dirty = false;  // the rows are made again
+        u.era = ++eras_;
         u.ask_at = now;
         return;
     }
@@ -1268,8 +1271,8 @@ const Conductor::Row *Conductor::settings(int place, int &count, uint32_t &list,
 // file of 512 such takes 512 by 512 comparisons at most
 int Conductor::song_values(int place, const uint8_t id[6], uint8_t &kind, band::SetValue *out, int most) const
 {
-    if (!in_band(place) || memcmp(unit_[place - 1].id, id, 6) != 0 || !unit_[place - 1].list) {
-        return -1;
+    if (!in_band(place) || memcmp(unit_[place - 1].id, id, 6) != 0 || !unit_[place - 1].list || unit_[place - 1].asking) {
+        return -1;  // with half a list Save keeps what the song had
     }
     const Unit &u = unit_[place - 1];
     const Row *const rows = rows_.row[place - 1];
@@ -1284,7 +1287,7 @@ int Conductor::song_values(int place, const uint8_t id[6], uint8_t &kind, band::
 }
 
 Conductor::Result Conductor::take_values(int place, const uint8_t id[6], uint8_t kind, const band::SetValue *in, int count, int64_t now,
-                                         int &sent)
+                                         int &sent, uint32_t &era)
 {
     now_ = now;
     sent = 0;
@@ -1292,9 +1295,10 @@ Conductor::Result Conductor::take_values(int place, const uint8_t id[6], uint8_t
     if (!u || memcmp(u->id, id, sizeof u->id) != 0) {
         return Result::NoUnit;
     }
-    if (!u->here || !u->list || !u->have) {
+    if (!u->here || !u->list || u->asking || !u->have) {
         return Result::Gone;
     }
+    era = u->era;
     if (u->kind != kind) {
         return Result::Refused;
     }
@@ -1329,6 +1333,18 @@ Conductor::Result Conductor::take_values(int place, const uint8_t id[6], uint8_t
         pump(*u, now);
     }
     return Result::Ok;
+}
+
+Conductor::Result Conductor::values_landed(int place, const uint8_t id[6], uint32_t era) const
+{
+    if (!in_band(place) || memcmp(unit_[place - 1].id, id, 6) != 0) {
+        return Result::NoUnit;
+    }
+    const Unit &u = unit_[place - 1];
+    if (!u.here || u.era != era) {
+        return Result::Gone;
+    }
+    return u.dirty || u.flyers ? Result::Full : Result::Ok;
 }
 
 // The skin of the band ---------------------------------------------------------------------------

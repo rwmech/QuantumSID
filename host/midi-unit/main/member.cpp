@@ -15,6 +15,7 @@
 
 #include <algorithm>
 
+#include "band_song.h"
 #include "gear.h"
 
 namespace {
@@ -34,6 +35,8 @@ enum Number : uint16_t {
     kBankLow = 23,
     kPanic = 24
 };
+// A song on the main board leaves these two out, as they say how the bridge is wired, by number
+static_assert(kChannel == band::kGearChannel && kCable == band::kGearCable, "band::in_song() in common/band_song.h names them");
 
 const struct {
     uint16_t number;

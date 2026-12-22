@@ -76,7 +76,7 @@ void copy_text(char *to, int room, const char *from, int length);
 // its 254: volume, chip model, 6581 filter curve, transpose, the three sounds on or off and which
 // they are, and all 231 settings of the three sounds. The one place where this is decided. Inline,
 // so that the tests of the synth and the MIDI bridge, which build the conductor, need no more files
-constexpr uint16_t kGearChannel = 16, kGearCable = 20;  // of host/midi-unit/main/member.cpp
+constexpr uint16_t kGearChannel = 16, kGearCable = 20;  // of host/midi-unit/main/member.cpp, which checks it
 inline bool in_song(uint8_t unit_kind, uint16_t number, uint8_t setting_kind) {
   if (setting_kind != SETTING_VALUE && setting_kind != SETTING_CHOICE && setting_kind != SETTING_SWITCH) return false;
   if (number < SET_OWN) return number == SET_VOLUME;

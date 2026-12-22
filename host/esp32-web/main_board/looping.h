@@ -277,9 +277,17 @@ private:
     // loaded and when it is played from its start: to each instrument that has the loops of the
     // song then. One that is away or has not told its list yet gets them when it can, while the
     // song is open. One that comes later gets nothing, as it gets none of the loops either. A bit
-    // for each track, with the id of the instrument they are for. Under the lock of the loops
-    uint16_t sets_due_ = 0;
+    // for each track, with the id of the instrument they are for. Once sent they are watched until
+    // they have arrived and kSettledUs more have gone by, since a unit that has just started again
+    // may take a SETTING before it is in the band. If the instrument went away or started again
+    // meanwhile they go again once it is back, kSetTries times at most. Under the lock of the loops
+    static constexpr int kSetTries = 4;
+    static constexpr int64_t kSettledUs = 3000000;
+    uint16_t sets_due_ = 0, sets_sent_ = 0;
     uint8_t due_id_[kPlaces][6] = {};
+    uint32_t set_era_[kPlaces] = {};
+    int64_t set_landed_[kPlaces] = {};  // 0 while some are on their way
+    uint8_t set_tries_[kPlaces] = {};
     void sets_due(uint16_t tracks);  // for those that are there now, in place of what was due
     void send_sets(int64_t now);     // takes the lock of the band for each track
     void drop_own_copy();  // the recovery copy, if it is one made since the start

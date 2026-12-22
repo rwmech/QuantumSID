@@ -2823,3 +2823,200 @@ TEST(a_hostile_song_sets_nothing_it_should_not)
     s.pass(1000);
     CHECK(s.unit.sets.empty() && sounds_are(s.unit, 0, 3, 200));
 }
+
+namespace {
+
+// Up to ms, 10 at a time, until it holds. The ms it took, or -1
+template <typename F> int within(Stage &s, int ms, F holds)
+{
+    for (int at = 0; at <= ms; at += 10) {
+        if (holds()) {
+            return at;
+        }
+        s.pass(10);
+    }
+    return -1;
+}
+
+bool sid_band(Stage &s, bool two)
+{
+    s.unit.sid_list = s.other.sid_list = true;
+    s.unit.abilities |= band::CAN_SETTINGS;
+    s.other.abilities |= band::CAN_SETTINGS;
+    (void)two;  // join() adds the second one if the stage has it
+    return s.join();
+}
+
+}  // namespace
+
+// What the song sends an instrument arrives, also when it starts again while they are on their
+// way. Once they have arrived they are not sent again
+TEST(a_song_reaches_an_instrument_that_starts_again_meanwhile)
+{
+    Stage s;
+    if (!sid_band(s, false)) {
+        return;
+    }
+    sounds_on(s.unit, 12, 40, 30);
+    s.pass(2000);
+    pad(s, s.unit, 0, 50);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+    sounds_on(s.unit, 0, 3, 200);
+    s.pass(1000);
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));
+    s.pass(12);
+    CHECK(!sounds_are(s.unit, 12, 40, 30));  // half of them are there
+    s.unit_starts(s.unit);
+    const int again = within(s, 30000, [&] { return s.here() && sounds_are(s.unit, 12, 40, 30); });
+    printf("  started again while they were sent: all there %d ms later\n", again);
+    CHECK(again >= 0);
+    s.pass(4000);  // past kSettledUs of Looping
+    // Arrived: nothing goes again, also not after the next start
+    s.pass(4000);  // past kSettledUs of Looping
+    s.unit.sets.clear();
+    sounds_on(s.unit, 0, 3, 200);
+    s.unit_starts(s.unit);
+    CHECK(within(s, 30000, [&] { return s.here(); }) >= 0);
+    s.pass(5000);
+    CHECK(s.unit.sets.empty() && sounds_are(s.unit, 0, 3, 200));
+}
+
+// One that is switched off just before Open, while the board still counts it as here, gets them
+// once it is back. A list of one page: see host/esp32-web/main_board/README.md for why
+TEST(a_song_reaches_an_instrument_that_was_off_at_open)
+{
+    Stage s;
+    s.unit.settings = true;
+    s.unit.abilities |= band::CAN_SETTINGS;
+    if (!s.join()) {
+        return;
+    }
+    s.unit.value[0] = 77;
+    s.unit.value[2] = 1234;
+    s.pass(2000);
+    pad(s, s.unit, 0, 50);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+    s.unit.value[0] = 5;
+    s.unit.value[2] = 6;
+    s.pass(4000);
+    s.unit.on = false;
+    CHECK(s.here());
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));
+    s.pass(9000);
+    CHECK(!s.here() && s.unit.value[0] == 5 && s.unit.value[2] == 6);
+    s.unit.on = true;
+    s.unit_starts(s.unit);
+    const int back = within(s, 30000, [&] { return s.here() && s.unit.value[0] == 77 && s.unit.value[2] == 1234; });
+    printf("  off at Open: all there %d ms after it was on again\n", back);
+    CHECK(back >= 0);
+}
+
+// The sounds of a track are for the instrument that had it: not for another that takes its place.
+// Lists of one page, as in a_song_reaches_an_instrument_that_was_off_at_open
+TEST(a_song_gives_no_sounds_to_another_instrument_at_that_place)
+{
+    Stage s(true);
+    s.unit.settings = s.other.settings = true;
+    s.unit.abilities |= band::CAN_SETTINGS;
+    s.other.abilities |= band::CAN_SETTINGS;
+    if (!s.join()) {
+        return;
+    }
+    s.unit.value[0] = 77;
+    s.unit.value[2] = 1234;
+    s.other.value[0] = 5;
+    s.other.value[2] = 6;
+    s.pass(2000);
+    pad(s, s.unit, 0, 50);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+    CHECK(s.main->remove(2, s.now) == Result::Ok);
+    s.woken = true;
+    s.pass(12000);
+    s.unit_starts(s.other);
+    s.pass(1500);
+    s.unit.mute = true;  // away when the song is opened, so its sounds wait for it
+    s.pass(6000);
+    CHECK(!s.here());
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));
+    s.pass(1000);
+    CHECK(s.main->remove(1, s.now) == Result::Ok);  // and in the same moment another one takes its place
+    CHECK(s.main->add(s.other.id, s.now) == Result::Ok);
+    uint8_t id[6];
+    CHECK(s.main->who(1, id) && memcmp(id, s.other.id, 6) == 0);
+    s.woken = true;
+    s.pass(5000);
+    int count = 0;
+    uint32_t list = 0;
+    CHECK(s.main->settings(1, count, list) && count == 3);  // its list is there, so it could have been set
+    CHECK(s.other.value[0] == 5 && s.other.value[2] == 6);
+}
+
+// Played from its start, a song sets sounds only on the instruments that have its loops now: not
+// on one whose loops of its own are still being stored or read at that place
+TEST(a_song_sets_no_sounds_on_an_instrument_that_left)
+{
+    Stage s;
+    s.unit.settings = true;
+    s.unit.abilities |= band::CAN_SETTINGS;
+    if (!s.join()) {
+        return;
+    }
+    s.pass(2000);
+    std::string offer, left;
+    CHECK(!open_song(s, foreign_song(8), offer));
+    CHECK(!load_song(s, "{\"to\":[0]}", left));
+    s.unit.value[0] = 77;
+    s.unit.value[2] = 1234;
+    s.pass(1000);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Tune"})"));
+    CHECK(song_now(s).entries > 1 && song_now(s).sounds == 1);
+    s.unit.value[0] = 5;
+    s.unit.value[2] = 6;
+    s.pass(1000);
+    s.keep_at = INT64_MAX;  // its loops are not stored yet, so it has not left the track
+    CHECK(s.main->remove(1, s.now) == Result::Ok);
+    s.woken = true;
+    s.pass(12000);
+    s.unit_starts(s.unit);
+    s.pass(1500);
+    CHECK(s.main->add(s.unit.id, s.now) == Result::Ok);
+    s.pass(2500);
+    uint8_t id[6];
+    CHECK(s.main->who(1, id) && memcmp(id, s.unit.id, 6) == 0);
+    s.unit.sets.clear();
+    CHECK(!song(s, ",\"play\":0"));
+    s.pass(2000);
+    int count = 0;
+    uint32_t list = 0;
+    CHECK(s.main->settings(1, count, list) && count == 3);  // its list is there, so it could have been set
+    CHECK(s.unit.sets.empty() && s.unit.value[0] == 5 && s.unit.value[2] == 6);
+    s.keep_at = 0;
+}
+
+// The sounds of a track whose loops went nowhere at Open are not counted, and Save drops them
+TEST(a_song_forgets_the_sounds_of_a_track_that_went_nowhere)
+{
+    Stage s(true);
+    if (!sid_band(s, true)) {
+        return;
+    }
+    sounds_on(s.unit, 12, 40, 30);
+    sounds_on(s.other, 0, 3, 200);
+    s.pass(2000);
+    pad(s, s.unit, 0, 50);
+    pad(s, s.other, 1, 60);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+    CHECK_EQ(song_now(s).sounds, 3);  // a bit for each track
+    CHECK(s.main->remove(2, s.now) == Result::Ok);
+    s.woken = true;
+    s.pass(12000);
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));
+    s.pass(500);
+    CHECK_EQ(song_now(s).sounds, 1);
+    const Bytes file = save_song(s, 0);
+    std::unique_ptr<band::MidiReader> reader(new band::MidiReader);
+    std::unique_ptr<band::Sets> kept(new band::Sets);
+    CHECK(reader->open(file.data(), file.size()) == nullptr);
+    CHECK(reader->sets(*kept));
+    CHECK(kept->track[0].count == 241 && kept->track[1].count == 0);
+}

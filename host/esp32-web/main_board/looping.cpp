@@ -508,7 +508,8 @@ void Looping::take_clock(const band::Song &s)
 
 void Looping::sets_due(uint16_t tracks)
 {
-    sets_due_ = 0;
+    sets_due_ = sets_sent_ = 0;
+    memset(set_tries_, 0, sizeof set_tries_);
     for (int i = 0; i < kPlaces; i++) {
         if ((tracks >> i & 1) && owner_[i].is == Owner::Is::Ready) {
             sets_due_ = static_cast<uint16_t>(sets_due_ | 1u << i);
@@ -523,16 +524,40 @@ void Looping::send_sets(int64_t now)
 {
     const band::Sets &sets = songs_.sets();
     for (int i = 0; i < kPlaces; i++) {
-        if (!(sets_due_ >> i & 1)) {
+        const uint16_t bit = static_cast<uint16_t>(1u << i);
+        if (!((sets_due_ | sets_sent_) & bit)) {
+            continue;
+        }
+        Held g(conductor_);
+        if (sets_sent_ & bit) {
+            const Conductor::Result r = band_.values_landed(i + 1, due_id_[i], set_era_[i]);
+            if (r == Conductor::Result::Full || (r == Conductor::Result::Ok && !set_landed_[i])) {
+                set_landed_[i] = r == Conductor::Result::Ok ? std::max<int64_t>(now, 1) : 0;
+                continue;  // still on their way, or just arrived
+            }
+            if (r == Conductor::Result::Ok && now - set_landed_[i] < kSettledUs) {
+                continue;
+            }
+            sets_sent_ = static_cast<uint16_t>(sets_sent_ & ~bit);
+            if (r == Conductor::Result::Gone && set_tries_[i] < kSetTries) {
+                sets_due_ = static_cast<uint16_t>(sets_due_ | bit);  // lost on the way: again, once it is back
+            }
             continue;
         }
         const band::Sets::Track &t = sets.track[i];
-        Held g(conductor_);
         int sent = 0;
-        const Conductor::Result r = band_.take_values(i + 1, due_id_[i], t.kind, t.at, t.count, now, sent);
+        uint32_t era = 0;
+        const Conductor::Result r = band_.take_values(i + 1, due_id_[i], t.kind, t.at, t.count, now, sent, era);
         g.sent = sent > 0;
-        if (r != Conductor::Result::Gone) {  // taken, or not for this one: another kind, another instrument
-            sets_due_ = static_cast<uint16_t>(sets_due_ & ~(1u << i));
+        if (r == Conductor::Result::Gone) {
+            continue;  // away, or its list is not all in yet
+        }
+        sets_due_ = static_cast<uint16_t>(sets_due_ & ~bit);
+        if (r == Conductor::Result::Ok) {  // else not for this one: another kind, another instrument
+            sets_sent_ = static_cast<uint16_t>(sets_sent_ | bit);
+            set_era_[i] = era;
+            set_landed_[i] = 0;
+            set_tries_[i]++;
         }
     }
 }
@@ -743,7 +768,7 @@ void Looping::keep_copy(int64_t now)
 {
     {
         Held g(loops_);
-        if (sets_due_) {
+        if (sets_due_ | sets_sent_) {
             send_sets(std::max(now_, now));
         }
     }
