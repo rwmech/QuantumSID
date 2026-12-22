@@ -44,7 +44,6 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 - docs/manuals/tools/manual.py:450-457 hashes every .py in host/esp32-web/tools, so a change to check_skins.py or build_id.py makes sid.pdf stale and costs a 6.5 MB rebuild. Hash only what the mocks run.
 - The same hash misses what the mocks do run: for the band main_board/loops/run.py, the looper code it compiles and web_parts.py; for the SID the tables in common/ and main/portal.cpp. A stale PDF can pass `check`. docs/manuals/README.md:68 claims more than the code does.
 - os.listdir also takes untracked .py files, so `check` fails only on a machine that has one lying there. Use the files git tracks.
-- tests/test_band.cpp:391 holds SET_SKIN at 7, nothing holds SET_SHARES_PORT at 6.
 
 ## Songs and undo, left from the reviews of lane/mb-fix (2026-12-21)
 
