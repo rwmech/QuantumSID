@@ -140,12 +140,21 @@ struct Unit : BandUnit::Host {
         return v == sid_value.end() ? 0 : v->second;
     }
 
+    // The SID keeps every value in its range (qsid::field_set() and settings::set() see to that). A
+    // test that puts one outside it here is wrong, and fails at once: until lane listfix a main board
+    // refused the whole page for it and asked for that page for ever, which hid such a mistake as a
+    // list that never came. `loose` is an instrument of a maker with that bug, which the main board
+    // takes now, with the highest value of the row, see docs/band-protocol.md
+    bool loose = false;
+    bool in_range(const band::SettingRow &r) const { return loose || r.kind == band::SETTING_PRESS || r.value <= r.high - r.low; }
+
     int rows() override { return sid_list ? kSidRows : settings ? 3 + has_switch : 0; }
     void row(int i, band::SettingRow &r) override
     {
         if (sid_list) {
             sid_row(i, r);
             r.value = r.kind == band::SETTING_PRESS ? 0 : sid(r.number);
+            CHECK(in_range(r));
             return;
         }
         static const uint16_t kNumbers[] = {1, 2, 16, band::SET_SHARES_PORT};
@@ -156,6 +165,7 @@ struct Unit : BandUnit::Host {
         r.high = kHigh[i];
         r.value = static_cast<uint16_t>(value[i]);
         strcpy(r.name, "Setting");
+        CHECK(in_range(r));
     }
     void values(uint16_t *to) override
     {

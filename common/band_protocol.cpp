@@ -465,9 +465,13 @@ bool decode(const uint8_t *p, size_t len, SettingsPage &out) {
     memcpy(row.name, q + 10, n);
     memset(row.name + n, 0, kSettingNameSize - n);
     const int span = row.high - row.low;
-    if (row.kind > SETTING_LEVEL || span < 0 || span > kFullValue || row.value > span) {
+    if (row.kind > SETTING_LEVEL || span < 0 || span > kFullValue) {
       return false;
     }
+    // A unit with a bug may say a value above its own span. Refused, that page would never come
+    // and the unit would have no list at all, so the value is taken as the highest instead, as
+    // CHANGED is taken on the main board. docs/band-protocol.md, "Settings"
+    if (row.value > span) row.value = static_cast<uint16_t>(span);
     at += 10 + n;
   }
   return true;

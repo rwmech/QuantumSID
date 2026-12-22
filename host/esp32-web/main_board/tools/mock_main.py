@@ -677,7 +677,7 @@ class Band:
         d = mock_dice()
         return dict(bad=2, restarts=self.restarts, units=[{k: u[k] for k in ("place", "sent", "lost", "missed", "repeated", "delay", "worst", "drops", "longest")} for u in self.units],
                     board=dict(load=[d.randint(18, 26), d.randint(4, 9)], temperature=d.randint(455, 470), heap=171000,
-                               heapLow=152000, slowestKey=700, hotspotDevices=len(self.units) + 1, hotspotRoom=14, uptime=int(mock_time() - self.started), restart=""))
+                               heapLow=152000, slowestKey=700, keyLockWait=40, radioLockHold=180, hotspotDevices=len(self.units) + 1, hotspotRoom=14, uptime=int(mock_time() - self.started), restart=""))
 
     def still_lights(self):
         """With --frozen: the lamps of those that play, which their notes keep lit on the board."""

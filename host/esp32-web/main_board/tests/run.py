@@ -42,7 +42,8 @@ BEFORE = {
 
 L, I, G = "looping.cpp", "inbox.h", "loops/song_json.cpp"
 C, N, H, W, U, V, K, T, J, B, S, O, P = "conductor.cpp", "conductor.h", "hands.h", "radio_watch.h", "turns.h", "save_when.h", "knobs.cpp", "clock.h", "band_json.cpp", "band_json.h", "shelf.h", "outgoing.h", "common/band_protocol.cpp"
-# (test that must fail, file in main_board/ or in common/, original text, text with the bug)
+# (test that must fail, file in main_board/ or in common/, original text, text with the bug). A test
+# file in tests/ can have one too, for a mistake that a test radio has to refuse
 BUGS = [
     # The scenes and the order as the page changes them, and what marks a song as not saved
     ("the_page_edits_the_song_and_takes_it_back", L, "        changed = songs_.changed();\n        return problem;", "        return problem;"),
@@ -66,6 +67,16 @@ BUGS = [
     ("a_song_that_sets_its_sounds_is_still_saved", L, " && !band_.has_values(i + 1, due_id_[i], t.at, t.count);", ";"),
     ("a_knob_that_a_loop_turns_leaves_the_song_saved", L, "    } else if (now_ < loop_turns_[i]) {", "    } else if (false) {"),
     ("a_knob_that_a_loop_turns_leaves_the_song_saved", L, "    if (msg[0] >= 0xa0) {", "    if (msg[0] >= 0xf0) {"),
+    # A unit of the test radio with a value outside the range of its row is a mistake of the test, and
+    # the test radio fails it. Until lane listfix a main board refused that whole page, so the list
+    # never came and nothing said why (see main_board/README.md)
+    ("a_song_reaches_an_instrument_that_was_off_at_open", "tests/looping_test.cpp", "        if (full) {\n            sounds_on(s.unit, 0, 3, 100);\n        } else {\n            s.unit.value[0] = 5;",
+     "        if (full) {\n            sounds_on(s.unit, 0, 3, 200);\n        } else {\n            s.unit.value[0] = 5;"),
+    ("a_real_unit_with_the_full_list_has_it_again_after_9_s_away", "tests/both_test.cpp", "v[0x1000] = 100,", "v[0x1000] = 200,"),
+    # One of a maker with a value above its span has its whole list all the same
+    ("a_real_unit_with_values_above_their_span_has_its_list", P, "if (row.value > span) row.value = static_cast<uint16_t>(span);", "if (row.value > span) return false;"),
+    ("a_real_unit_with_values_above_their_span_has_its_list", C, "const uint16_t value = std::min(v.at[i].value, r->steps);", "const uint16_t value = v.at[i].value;"),
+    ("a_real_unit_with_the_full_list_has_it_again_after_9_s_away", C, "    u.asking = u.abilities & band::CAN_SETTINGS;\n", "    u.asking = u.asking && (u.abilities & band::CAN_SETTINGS);\n"),
     ("a_song_keeps_the_sounds_of_its_instruments", L, "    sets_due(band::tracks_of(songs_.sets()));\n    send_sets(now_);\n    deliver();\n    songs_.left(left);", "    deliver();\n    songs_.left(left);"),
     ("a_song_keeps_the_sounds_of_its_instruments", L, "ready[i] ? band_.song_values(", "false ? band_.song_values("),
     ("a_song_keeps_the_sounds_of_its_instruments", C, "        if (band::in_song(u.kind, rows[i].number, rows[i].kind)) {", "        if (true) {"),
@@ -866,7 +877,7 @@ def main():
                 f.write(source.replace(original, bug))
         swapped = dict(objects)
         for f in mine + tests if name.endswith(".h") else [os.path.join(home, name)]:
-            planted = f if f in tests else os.path.join(folder, os.path.basename(f))
+            planted = f if f in tests and f != path else os.path.join(folder, os.path.basename(f))
             swapped[f] = build(planted, "bug_" + os.path.basename(f), folder, False)
         if None in swapped.values():
             sys.exit("bug %d (%s) does not build" % (number, test))

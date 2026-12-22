@@ -1112,6 +1112,10 @@ BUGS += [
      "if (!silent) control"),
 
     # The band: frames, messages, and what a bad radio does to held keys.
+    ("band_settings_page_value_above_its_span", "common/band_protocol.cpp",
+     "if (row.value > span) row.value = static_cast<uint16_t>(span);", "if (row.value > span) return false;"),
+    ("band_settings_page_value_above_its_span", "common/band_protocol.cpp",
+     "if (row.kind > SETTING_LEVEL || span < 0 || span > kFullValue) {", "if (row.kind > SETTING_LEVEL || span > kFullValue) {"),
     ("band_frame_known", "common/band_protocol.cpp", "put_u16(out + 8, seq);", "out[8] = seq >> 8; out[9] = seq & 255;"),
     ("band_frame_sizes", "common/band_protocol.cpp", "if (len > kMaxContent) return 0;", ""),
     ("band_frame_sizes", "common/band_protocol.cpp", "memmove(out + kHeaderSize, content, len)",
@@ -1143,7 +1147,7 @@ BUGS += [
     ("band_values_refused", "common/band_protocol.cpp", "beats_in_bar >= 1 &&", ""),
     ("band_values_refused", "common/band_protocol.cpp", "p[0] > 0xEF || ", ""),
     ("band_values_refused", "common/band_protocol.cpp", "p[1] > kMaxMidi || ", ""),
-    ("band_values_refused", "common/band_protocol.cpp", " || row.value > span", ""),
+    ("band_values_refused", "common/band_protocol.cpp", " || span > kFullValue) {", ") {"),
     ("band_fuzz", "common/band_protocol.cpp", "if (n >= kSettingNameSize || ", "if ("),
     ("band_fuzz", "common/band_protocol.cpp", "if (out.at[i].value > kFullValue) return false;", ""),
     ("band_sequence", "common/band_protocol.cpp", "ahead == 0 || ", ""),

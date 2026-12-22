@@ -1,7 +1,7 @@
 # tools_test.py
 # Description: PC tests of the Python tools of the pages: the build id, the skins check, the stamps
-#              of the manuals, and that the numbers of the band's settings and skins agree between
-#              code and docs
+#              of the manuals, the pages of the main board's image, and that the numbers of the band's
+#              settings and skins agree between code and docs
 # Status: complete
 # Required: Python 3.7 or later, standard library only. tests/run.py runs it first
 #
@@ -14,6 +14,7 @@
 import importlib.util
 import os
 import re
+import struct
 import subprocess
 import sys
 
@@ -48,6 +49,18 @@ def setting_numbers():
     """SettingNumber of common/band_protocol.h as {name: number}"""
     body = re.search(r"enum SettingNumber[^{]*\{(.*?)\};", read("common", "band_protocol.h"), re.S).group(1)
     return {m.group(1): int(m.group(2)) for m in re.finditer(r"\b(SET_\w+)\s*=\s*(\d+)", body)}
+
+
+def small_elf(symbols):
+    """A 32 bit little endian ELF file with nothing but these symbols, {name: value}"""
+    names, table = b"\0", b"\0" * 16
+    for name, value in symbols.items():
+        table += struct.pack("<IIIBBH", len(names), value, 0, 0x10, 0, 1)
+        names += name.encode() + b"\0"
+    head = 52
+    sections = [(0,) * 10, (0, 2, 0, 0, head, len(table), 2, 1, 4, 16), (0, 3, 0, 0, head + len(table), len(names), 0, 0, 1, 0)]
+    return (b"\x7fELF\1\1\1" + b"\0" * 9 + struct.pack("<HHIIIIIHHHHHH", 2, 94, 1, 0, 0, head + len(table) + len(names), 0, head, 0, 0, 40, 3, 0) +
+            table + names + b"".join(struct.pack("<10I", *s) for s in sections))
 
 
 def tests():
@@ -309,6 +322,22 @@ def tests():
         check = load("check_skins", os.path.join(ROOT, "host", "esp32-web", "tools", "check_skins.py"))
         problems = check.check(os.path.join(ROOT, "host", "esp32-web", "web"), say=lambda line: None, root=ROOT)
         assert not problems, "\n  " + "\n  ".join(problems)
+
+    @test
+    def the_pages_of_an_image_are_counted_as_the_board_does():
+        tool = load("psram_pages", os.path.join(ROOT, "host", "esp32-web", "tools", "psram_pages.py"))
+
+        def pages(code_end, constants_end):
+            return tool.pages(small_elf({"_instruction_reserved_start": 0x42000020, "_instruction_reserved_end": code_end,
+                                         "_rodata_reserved_start": 0x3c0e0020, "_rodata_reserved_end": constants_end}))
+
+        # Both start 0x20 into their first page, and those bytes are copied too
+        found = pages(0x420e0000, 0x3c130000)
+        assert found == ((14, 0), (5, 0)), "up to the end of a page: %s" % (found,)
+        found = pages(0x420e0001, 0x3c130020)
+        assert found == ((15, 0xffff), (6, 0xffe0)), "just past the end of a page: %s" % (found,)
+        found = pages(0x420d8832, 0x3c126bb4)  # the main board on 2026-12-22
+        assert found == ((14, 0x77ce), (5, 0x944c)), "a real image: %s" % (found,)
 
 
 if __name__ == "__main__":

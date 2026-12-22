@@ -240,8 +240,10 @@ bool ready()
     if (!g_more) {
         g_more = xSemaphoreCreateCounting(kWaiting, 0);
     }
+    // Each with a name of its own, as stats.cpp finds their stacks by it
+    static const char *const kNames[kTasks] = {"errand", "errand2"};
     while (g_more && tasks < kTasks &&
-           xTaskCreatePinnedToCoreWithCaps(task, "errand", 10240, nullptr, kPrioHouse, nullptr, kCoreWeb,
+           xTaskCreatePinnedToCoreWithCaps(task, kNames[tasks], 10240, nullptr, kPrioHouse, nullptr, kCoreWeb,
                                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS) {
         tasks++;
     }

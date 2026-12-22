@@ -8,6 +8,7 @@
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
+#include <stdio.h>
 #include <string.h>
 
 #include <deque>
@@ -328,6 +329,37 @@ TEST(band_messages_there_and_back) {
   }
 }
 
+// A value above the span of its row, from a unit with a bug, is taken as the highest, and the rest
+// of the page with it. A row whose span itself is wrong still makes the page bad.
+TEST(band_settings_page_value_above_its_span) {
+  SettingsPage page = {};
+  page.total = 3;
+  page.count = 3;
+  const int16_t low[3] = {-64, 0, 10}, high[3] = {63, 255, 10};
+  const uint16_t value[3] = {200, 17, 1};
+  for (int i = 0; i < 3; i++) {
+    page.row[i].number = static_cast<uint16_t>(SET_OWN + i);
+    page.row[i].kind = SETTING_VALUE;
+    page.row[i].low = low[i];
+    page.row[i].high = high[i];
+    page.row[i].value = value[i];
+    snprintf(page.row[i].name, sizeof page.row[i].name, "Row %d", i);
+  }
+  uint8_t content[kMaxContent];
+  const size_t len = encode(page, content);
+  SettingsPage back;
+  if (!CHECK(decode(content, len, back)) || !CHECK_EQ(back.count, 3)) return;
+  CHECK_EQ(back.row[0].value, 127);
+  CHECK_EQ(back.row[1].value, 17);
+  CHECK_EQ(back.row[2].value, 0);
+  CHECK_EQ(back.row[2].low, 10);
+  page.row[1].high = -1;  // below its lowest
+  CHECK(!decode(content, encode(page, content), back));
+  page.row[1].high = 255;
+  page.row[1].kind = SETTING_LEVEL + 1;
+  CHECK(!decode(content, encode(page, content), back));
+}
+
 TEST(band_settings_pages) {
   // A list of 150 comes over whole, in pages that fit, with names of any length.
   std::vector<SettingRow> list;
@@ -480,8 +512,8 @@ TEST(band_values_refused) {
   CHECK(accepted(page));
   page.row[0] = {1, SETTING_VALUE, 10, 5, 0, "x"};
   CHECK(!accepted(page));
-  page.row[0] = {1, SETTING_VALUE, 0, 5, 6, "x"};
-  CHECK(!accepted(page));
+  page.row[0] = {1, SETTING_VALUE, 0, 5, 6, "x"};  // above its span: taken as the highest
+  CHECK(accepted(page));
   page.row[0] = {1, SETTING_VALUE, -20000, 20000, 6, "x"};
   CHECK(!accepted(page));
   page.row[0] = {1, SETTING_LEVEL + 1, 0, 5, 1, "x"};

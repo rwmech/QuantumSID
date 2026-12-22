@@ -42,6 +42,8 @@ bool unit_json(Json &j, int place);  // false if that unit has told nothing
 uint32_t address_of(int place, const char *id);
 void radio_json(Json &j);    // "bad", "restarts" and "units"
 int slowest_key_us();        // from the keyboard to the radio, 0 before the first one
+int key_wait_us();           // the longest a key waited for the lock of the band
+int radio_hold_us();         // the longest the task of the radio held it in one round
 uint8_t take_notes();        // a bit for each place that has started a note since
 
 // Null, or what is wrong in words. page: who asks, 1 and up, or band_json::kNobody
