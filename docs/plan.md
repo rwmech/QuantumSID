@@ -39,12 +39,6 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 - Each request on a kept-alive socket starts a fresh pace, so one client that keeps asking for the tune list at exactly 4 KB/s holds the only server task about 121 s each time. With 14 sockets a real page can wait about 26 minutes per turn (4.5 with the old 20 s cap). On the main board an errand can be held about 283 s. A limit per client, not per request, would close it. The 4 KB/s floor is an open question for the owner anyway.
 - The page path of the panic fix (from_page using what pages_round() returns) has no test, and gets none without a hook inside pages_round(): the old code read g_panics on the line after that call, with nothing of ours in between. Noted in tests/midi_test.cpp. Take it up only if the firmware is to carry test hooks.
 
-## Manual stamps, left from the review of d688e3a (2026-12-21)
-
-- docs/manuals/tools/manual.py:450-457 hashes every .py in host/esp32-web/tools, so a change to check_skins.py or build_id.py makes sid.pdf stale and costs a 6.5 MB rebuild. Hash only what the mocks run.
-- The same hash misses what the mocks do run: for the band main_board/loops/run.py, the looper code it compiles and web_parts.py; for the SID the tables in common/ and main/portal.cpp. A stale PDF can pass `check`. docs/manuals/README.md:68 claims more than the code does.
-- os.listdir also takes untracked .py files, so `check` fails only on a machine that has one lying there. Use the files git tracks.
-
 ## Songs and undo, left from the reviews of lane/mb-fix (2026-12-21)
 
 - loops_test.js, "one kept on the board comes down as it was saved": fails about once in four runs. Likely cause: Save stamps the file with the second of the Save (loops.js:735), Download with a later one (loops.js:676), and the date is in the file (common/band_midi_file.cpp:166). Download with date=0 or compare without those 8 bytes. The page is not at fault.

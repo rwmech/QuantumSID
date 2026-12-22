@@ -436,25 +436,100 @@ def page_files(manual):
         return files
     sys.path.insert(0, os.path.join(WEB, "tools"))
     import web_parts
-    return web_parts.page(WEB, manual.name == "band")
+    files = web_parts.page(WEB, manual.name == "band")
+    # web_parts lists the folder, so a file that git does not track, left on one PC, is dropped here
+    own = os.path.join(WEB, "web_main" if manual.name == "band" else "web")
+    return {name: text for name, text in files.items()
+            if not os.path.isfile(os.path.join(own, name)) or tracked(os.path.join(own, name))}
+
+
+# What the mock of each manual runs and reads besides the page files, from the root of the repo.
+# Not the checks and build tools that lie beside the mocks (check_skins.py, build_id.py and so on):
+# a change there changes no picture. The band's mock compiles the looper too, see looper_sources()
+MOCK_INPUTS = {
+    "sid": ["host/esp32-web/tools/mock_server.py", "host/esp32-web/tools/mock_midi.py",
+            # the fields and factory sounds, the page of the Wi-Fi setup and the targets of mappings
+            "common/qsid_instrument.cpp", "common/qsid_presets.cpp",
+            "host/esp32-web/main/portal.cpp", "host/esp32-web/main/mapping.cpp"],
+    # mock_main.py puts the page together with web_parts.py, mock_loops.py builds the looper with run.py
+    "band": ["host/esp32-web/main_board/tools/mock_loops.py", "host/esp32-web/main_board/tools/mock_main.py",
+             "host/esp32-web/tools/web_parts.py", "host/esp32-web/main_board/loops/run.py"],
+    "bridge": ["docs/manuals/tools/mock_small.py"],
+    "synth": ["docs/manuals/tools/mock_small.py"],
+}
+
+_tracked = None
+
+
+def tracked(path):
+    """True for a file that git tracks. Without git, every file there counts."""
+    global _tracked
+    if _tracked is None:
+        try:
+            done = subprocess.run(["git", "--no-optional-locks", "-C", ROOT, "ls-files", "-z"], stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, check=True)
+            _tracked = {os.path.normcase(os.path.join(ROOT, n)) for n in done.stdout.decode("utf-8").split("\0") if n}
+        except (OSError, subprocess.CalledProcessError):
+            _tracked = False
+    return os.path.isfile(path) if _tracked is False else os.path.normcase(os.path.abspath(path)) in _tracked
+
+
+def looper_sources():
+    """The files that main_board/loops/run.py compiles for the band's mock, with the headers of this
+    repo they include, found as the compiler finds them. cJSON comes from ESP-IDF and is left out."""
+    loops = os.path.join(WEB, "main_board", "loops")
+    with open(os.path.join(loops, "run.py"), encoding="utf-8") as f:
+        text = f.read()
+    found = re.search(r"def build_host\(.*?for f in \(([^)]*)\)", text, re.S)
+    if not found:
+        raise SystemExit("main_board/loops/run.py builds the looper of the mock in another way: look at looper_sources() in manual.py")
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("loops_run_of_manual", os.path.join(loops, "run.py"))
+    run = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(run)
+    sources = [os.path.join(loops, n) for n in re.findall(r'"([^"]+)"', found.group(1))] + list(run.OTHERS)
+    folders = [loops, os.path.join(WEB, "main"), os.path.join(ROOT, "common"), os.path.join(ROOT, "tests")]
+    seen, todo = set(), list(sources)
+    while todo:
+        path = os.path.normpath(todo.pop())
+        if path in seen or not tracked(path):
+            continue
+        seen.add(path)
+        with open(path, encoding="utf-8") as f:
+            for name in re.findall(r'^\s*#\s*include\s+"([^"]+)"', f.read(), re.M):
+                for folder in [os.path.dirname(path)] + folders:
+                    if os.path.isfile(os.path.join(folder, name)):
+                        todo.append(os.path.join(folder, name))
+                        break
+    return sorted(seen)
+
+
+def mock_inputs(manual):
+    """What the pictures and the print are made with besides the source and the page: the two tools
+    here and what the manual's mock runs and reads, only files that git tracks."""
+    paths = [os.path.join(HERE, "manual.py"), os.path.join(HERE, "cdp.py")]
+    paths += [os.path.join(ROOT, *p.split("/")) for p in MOCK_INPUTS[manual.name]]
+    if manual.name == "band":
+        paths += looper_sources()
+    # In the order of their names in the repo, which is the same on every system
+    return sorted({os.path.normpath(p) for p in paths if tracked(p)}, key=repo_name)
+
+
+def repo_name(path):
+    return os.path.relpath(path, ROOT).replace(os.sep, "/")
 
 
 def inputs_hash(manual, seen=()):
-    """sha256 of the source, manual.css, the page files, the tools and mocks, and of a manual whose logo is borrowed."""
+    """sha256 of the source, manual.css, the page files, the tools and what the mock runs, and of a manual whose logo is borrowed."""
     h = hashlib.sha256()
     h.update(manual.text.encode("utf-8"))
     with open(os.path.join(HERE, "manual.css"), encoding="utf-8") as f:
         h.update(f.read().replace("\r\n", "\n").encode("utf-8"))
     for name, text in sorted(page_files(manual).items()):
         h.update(name.encode("utf-8") + b"\0" + text.replace("\r\n", "\n").encode("utf-8") + b"\0")
-    # The tools that make the pictures and the print, and the made-up data of the mock: every .py
-    # beside the mock script, which takes in the mocks it imports
-    tools = [os.path.join(HERE, "manual.py"), os.path.join(HERE, "cdp.py")]
-    there = os.path.dirname(manual.config["mock"][0])
-    tools += sorted(os.path.join(there, n) for n in os.listdir(there) if n.endswith(".py"))
-    for path in sorted(set(tools)):
+    for path in mock_inputs(manual):
         with open(path, encoding="utf-8") as f:
-            h.update(os.path.basename(path).encode("utf-8") + b"\0" + f.read().replace("\r\n", "\n").encode("utf-8") + b"\0")
+            h.update(repo_name(path).encode("utf-8") + b"\0" + f.read().replace("\r\n", "\n").encode("utf-8") + b"\0")
     borrow = manual.meta.get("logo-of")
     if borrow and borrow not in seen:
         h.update(inputs_hash(Manual(borrow), seen + (manual.name,)).encode("ascii"))
