@@ -60,7 +60,7 @@ class Takes {
         continue;
       }
       const Event &e = l_.from->at(i_++);
-      int64_t at = int64_t{e.at} + shift_;
+      int64_t at = static_cast<int64_t>(e.at) + shift_;
       if ((at < 0) != (pass_ == 1)) continue;
       if (at < 0) at += l_.ticks;
       out = e;
@@ -570,7 +570,7 @@ int Pattern::nudge(const Span &s, int by, uint32_t ticks) {
   for (int i = 0; by && i < count_; i++) {
     Event &e = event_[i];
     if (!in_span(static_cast<uint32_t>(e.at), s, ticks)) continue;
-    e.at = static_cast<uint32_t>(floor_mod(int64_t{e.at} + by, ticks)) & 0x1FFFFF;
+    e.at = static_cast<uint32_t>(floor_mod(static_cast<int64_t>(e.at) + by, ticks)) & 0x1FFFFF;
     n++;
   }
   sort();
