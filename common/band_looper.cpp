@@ -495,10 +495,9 @@ bool Looper::retry(int track, uint64_t now, Host &host) {
   const auto its = [&](const Past &q) { return q.used && !q.head && q.track == track && q.slot == slot && q.order > take.first_order; };
   for (Past &q : past_) q.used = q.used && !its(q);
   past_changes_++;
-  if (take.fresh) {
-    p.clear();
-    p.set_bars(take.bars ? take.bars : 1);
-  }
+  // A new loop was empty when the take began, unless it was changed or taken back in the lead-in,
+  // and that stays. Its length is the one it starts with again
+  if (take.fresh) p.set_bars(take.bars ? take.bars : 1);
   moved(track, slot);
   // The same bar of the loop, as soon as there is time for the lead-in, or for a beat without one
   const int64_t length = take.fresh && !take.bars ? bar : std::max<int64_t>(ticks(p), bar);
@@ -1242,6 +1241,14 @@ uint32_t Looper::changes(int track) const {
 
 // A copy and what is there now change places, so redo is the same as undo
 bool Looper::step(bool forward, uint64_t now, Host &host) {
+  // What was played on the track so far goes in first. It can be a step of its own, which makes
+  // a new step and drops what was taken back: then undo takes back that newest one, and redo
+  // finds that another future has begun. Only after that is the step chosen
+  const uint32_t first = forward ? oldest_undone() : newest_done();
+  for (int i = 0; i < copies_n_; i++) {
+    const Past &p = past_[i];
+    if (p.used && p.order == first && !p.head) settle(p.track, true);
+  }
   const uint32_t order = forward ? oldest_undone() : newest_done();
   if (order == 0) return false;
   for (int i = 0; i < copies_n_; i++) {
@@ -1254,10 +1261,9 @@ bool Looper::step(bool forward, uint64_t now, Host &host) {
       memcpy(copies_[i].raw(), store_.head, LoopStore::kHeadBytes);
       continue;
     }
-    // What was played so far goes along, and the next note begins another step
+    // What was played so far is in, a key still held goes, and the next note begins another step
     const int track = p.track;
     Take &take = store_.take[track];
-    settle(track, true);
     for (Finger &f : take.finger) f.used = false;
     take.fingers = 0;
     take.kept_round = Take::kNever;
