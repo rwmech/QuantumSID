@@ -39,6 +39,7 @@
 #include "nvs.h"
 #include "outgoing.h"
 #include "radio_watch.h"
+#include "rooms.h"
 #include "save_when.h"
 #include "settings.h"
 #include "setups.h"
@@ -80,15 +81,10 @@ Conductor *g_band = nullptr;  // none of these three goes away again
 band_json::Book g_book;
 uint32_t g_id = 0;  // of the band
 
-// For the web server's task. Text is made from copies, so that no key waits for it
-struct Copies {
-    Conductor::View view;
-    knobs::Knobs knobs;
-    Conductor::Row row[Conductor::kMostRows];
-};
 Copies *g_copy = nullptr;
 
-// In the internal memory if `fast`, because a key passes through it
+// In the internal memory if `fast`, because a key passes through it. What is not is counted in
+// tests/rooms_test.cpp, so a new one goes in there too
 template <typename T, typename... Args>
 T *make(bool fast, Args &&...args)
 {
@@ -327,14 +323,6 @@ void run(void *)
 }
 
 // What is stored -------------------------------------------------------------------------------------
-
-struct Stored {  // the knobs of one keyboard
-    uint32_t magic;
-    uint32_t id;
-    char name[band::kKeyboardNameSize];
-    uint32_t count;
-    knobs::Knob knob[knobs::kMaxKnobs];
-};
 
 Shelf g_shelf;
 uint32_t g_knobs_of = 0;  // whose knobs are in use, 0 for nobody's

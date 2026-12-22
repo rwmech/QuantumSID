@@ -46,11 +46,11 @@ namespace stats {
 namespace {
 
 const char *TAG = "stats";
-// The tasks of this firmware and the busiest of ESP-IDF, by name. Those a board does not have are
-// left out
-const char *const kTasks[] = {"main",  "usb_lib", "usb_midi", "radio",   "loops", "errand", "band",
-                              "link",  "link_rx", "sound",    "player",  "lengths", "name", "light",
-                              "httpd", "tiT",     "wifi",     "sys_evt"};
+// The tasks of this firmware and the busiest of ESP-IDF, by name, so no two may share one. Those
+// a board does not have are left out
+const char *const kTasks[] = {"main",  "usb_lib", "usb_midi", "radio",   "loops",   "errand", "errand2",
+                              "band",  "link",    "link_rx",  "sound",   "player",  "lengths", "name",
+                              "light", "httpd",   "tiT",      "wifi",    "sys_evt"};
 
 // Each with what its stack never used since the start, in bytes, so that a stack can be made as
 // small as it may, with a margin of 1 KB at least. Not with uxTaskGetSystemState(), which measures

@@ -52,7 +52,7 @@ private:
 // the internal one only if there is no other. It stays for good. For globals too: the external
 // memory is there before they are built.
 // The heap (TLSF in ESP-IDF 5.4) hands out a large block rounded up to 1/32 of its size class:
-// 6,205,784 bytes for the loops of the main board took 6,291,456. Asked again for the same size it
+// 6,202,336 bytes for the loops of the main board took 6,291,456. Asked again for the same size it
 // trims the block in place and gives the rest back, see host/esp32-web/main_board/README.md.
 template <typename T, typename... Args>
 T &in_psram(Args &&...args)

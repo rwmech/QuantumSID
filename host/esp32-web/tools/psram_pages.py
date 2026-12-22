@@ -23,12 +23,10 @@ PAGE = 64 * 1024
 WANTED = ("_instruction_reserved_start", "_instruction_reserved_end", "_rodata_reserved_start", "_rodata_reserved_end")
 
 
-def symbols(path, names):
+def symbols(data, names):
     """Values of these symbols of a 32 bit little endian ELF file, by its section headers"""
-    with open(path, "rb") as f:
-        data = f.read()
     if data[:4] != b"\x7fELF" or data[4] != 1 or data[5] != 1:
-        raise ValueError("%s is not a 32 bit little endian ELF file" % path)
+        raise ValueError("this is not a 32 bit little endian ELF file")
     shoff, = struct.unpack_from("<I", data, 0x20)
     shentsize, shnum = struct.unpack_from("<HH", data, 0x2E)
     sections = [struct.unpack_from("<IIIIIIIIII", data, shoff + i * shentsize) for i in range(shnum)]
@@ -45,16 +43,23 @@ def symbols(path, names):
                 found[name] = value
     missing = [n for n in names if n not in found]
     if missing:
-        raise ValueError("%s has no %s" % (path, ", ".join(missing)))
+        raise ValueError("the image has no " + ", ".join(missing))
     return found
 
 
-def pages(elf):
-    """Pages of code and of constants, as mmu_psram_flash.c counts them"""
-    s = symbols(elf, WANTED)
-    code = (s["_instruction_reserved_end"] - s["_instruction_reserved_start"] + PAGE - 1) // PAGE
-    constants = (s["_rodata_reserved_end"] - s["_rodata_reserved_start"] + PAGE - 1) // PAGE
-    return code, constants, s
+def taken(start, end):
+    """Pages from start to end, and the bytes left in the last. As mmu_psram_flash.c counts on the
+    ESP32-S3: from the start of the page, and both segments start 0x20 into theirs"""
+    size = end - start // PAGE * PAGE
+    count = (size + PAGE - 1) // PAGE
+    return count, count * PAGE - size
+
+
+def pages(data):
+    """taken() of the code and of the constants of this ELF file"""
+    s = symbols(data, WANTED)
+    return (taken(s["_instruction_reserved_start"], s["_instruction_reserved_end"]),
+            taken(s["_rodata_reserved_start"], s["_rodata_reserved_end"]))
 
 
 def counted(rooms_test):
@@ -66,10 +71,9 @@ def counted(rooms_test):
 
 
 def check(elf, rooms_test):
-    code, constants, s = pages(elf)
+    with open(elf, "rb") as f:
+        (code, code_left), (constants, constants_left) = pages(f.read())
     want = counted(rooms_test)
-    code_left = code * PAGE - (s["_instruction_reserved_end"] - s["_instruction_reserved_start"])
-    constants_left = constants * PAGE - (s["_rodata_reserved_end"] - s["_rodata_reserved_start"])
     print("psram_pages.py: the image takes %d pages of the external memory, %d of code (%d bytes left in the last)"
           " and %d of constants (%d bytes left), rooms_test.cpp counts %d" % (code + constants, code, code_left, constants,
                                                                                constants_left, want))
