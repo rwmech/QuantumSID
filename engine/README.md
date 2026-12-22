@@ -37,7 +37,7 @@ Cortex-M33, GCC 14.2, `-O2`, with `common/` and reSID. Every file compiled on it
 
 ## Cost
 
-Timed on a board, in percent of the time there is: silence 27, the demo tune 31, poly synths with three notes 27 to 31, and the costliest of 22 real tunes 76. See [the firmware](../firmware/README.md#measured-on-a-board). The limit is 4 ms for one call to `command()` or `render()`. On a PC, with the time for one sample of the demo tune as the unit:
+Timed on a board before the short cuts in reSID's envelope, in percent of the time there is: silence 27, the demo tune 31, poly synths with three notes 27 to 31, and the costliest of 22 real tunes 76. See [the firmware](../firmware/README.md#measured-on-a-board). The limit is 4 ms for one call to `command()` or `render()`. On a PC, with the time for one sample of the demo tune as the unit:
 
 - The slowest of the 112 factory sounds with three notes held: 1.3 for each sample, average against average. That is the Reed Organ at keys 72, 76 and 79. Organ and Church Organ are within 2 percent of it, and the order can differ on a board.
 - The first samples of a tune, while the C64 memory is built: 0.2.
@@ -46,6 +46,10 @@ Timed on a board, in percent of the time there is: silence 27, the demo tune 31,
 - The slowest command, a full TUNE_DATA piece: 17. Then a new 6581 curve, 11, and a full RAW batch, 9. The others: 4 or less.
 
 At 48 kHz one sample is 21 microseconds, so if rendering keeps up at all, every command should stay under half a millisecond. Time both calls on the board to be sure: flash reads may change the picture.
+
+The short cuts should take about 4 points off silence, 1 off the demo tune and 4 off three held organ notes. That is counted from the machine code and not timed yet, see [third_party/resid16](../third_party/resid16/README.md#the-short-cuts-of-the-envelope).
+
+To compare two versions on a PC, build `tools/render_bench.cpp` like the tests, without `tests/*.cpp`. It times `render()` for a few cases and for .sid files. Alternate the two programs several times: single runs differ by more than small gains. A PC also predicts branches and a Cortex-M33 does not, so it can be wrong about which version is faster on the board.
 
 On the RP2350 the waveform and filter tables are read for every sample. If `render()` is too slow from flash, try those tables and the reSID code in RAM first.
 
