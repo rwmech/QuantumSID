@@ -39,6 +39,10 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 - Each request on a kept-alive socket starts a fresh pace, so one client that keeps asking for the tune list at exactly 4 KB/s holds the only server task about 121 s each time. With 14 sockets a real page can wait about 26 minutes per turn (4.5 with the old 20 s cap). On the main board an errand can be held about 283 s. A limit per client, not per request, would close it. The 4 KB/s floor is an open question for the owner anyway.
 - The page path of the panic fix (from_page using what pages_round() returns) has no test, and gets none without a hook inside pages_round(): the old code read g_panics on the line after that call, with nothing of ours in between. Noted in tests/midi_test.cpp. Take it up only if the firmware is to carry test hooks.
 
+## Manual stamps (2026-12-21)
+
+- The SID, bridge and synth manuals borrow the band's logo (`logo-of=band`), and inputs_hash then takes in all of the band's inputs. So a change to the looper code or main_board/loops/run.py makes all four PDFs stale, though only the band's pictures show it. Hashing only the band's page files for a borrowed logo would be exact. It changes manual.py, and with it every stamp, so do it together with the next change that rebuilds the manuals anyway. Rebuilds of band.pdf and sid.pdf are new bytes each time, since their mocks follow the clock.
+
 ## Songs and undo, left from the reviews of lane/mb-fix (2026-12-21)
 
 - loops_test.js, "one kept on the board comes down as it was saved": fails about once in four runs. Likely cause: Save stamps the file with the second of the Save (loops.js:735), Download with a later one (loops.js:676), and the date is in the file (common/band_midi_file.cpp:166). Download with date=0 or compare without those 8 bytes. The page is not at fault.
