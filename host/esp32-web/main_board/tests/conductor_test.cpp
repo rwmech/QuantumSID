@@ -1135,6 +1135,67 @@ TEST(the_skin_of_the_band_goes_to_every_unit_that_takes_it)
     CHECK_EQ(sid.skin, 11);
 }
 
+// The radio here refuses the frame, so it never gets into the air: SETTING of the skin and PORT
+// still wait between two tries, and the skin stops after 8, as for a unit that does not answer
+TEST(what_the_radio_refuses_is_not_tried_at_every_turn)
+{
+    fake::Band b(1);
+    fake::Unit &sid = *b.units[0];
+    sid.abilities |= band::CAN_SKIN | band::CAN_PORT;
+    b.gather();
+    b.pass(1000);
+    CHECK_EQ(sid.port, band::PORT_COPY);
+    const int had = sid.skins;  // 0, after its WELCOME
+    b.refuse_type = band::MSG_SETTING;
+    b.main->skin(4, b.now);
+    b.pass(1000);
+    CHECK(b.refused >= 3 && b.refused <= 5);  // every 0.3 s
+    b.pass(5000);
+    CHECK_EQ(b.refused, 8);
+    b.refuse_type = 0;
+    b.pass(1000);
+    CHECK_EQ(sid.skins, had);  // until the next change or WELCOME
+    b.main->skin(5, b.now);
+    b.pass(500);
+    CHECK_EQ(sid.skin, 5);
+
+    b.refuse_type = band::MSG_PORT;
+    b.refused = 0;
+    sid.start_again();  // its next WELCOME wants PORT again
+    b.pass(3000);
+    CHECK(sid.place != 0);
+    b.refused = 0;
+    b.pass(1000);
+    CHECK(b.refused >= 20 && b.refused <= 1000 / 30 + 1);  // every 30 ms
+    b.refuse_type = 0;
+    b.pass(500);
+    CHECK_EQ(sid.port, band::PORT_COPY);
+}
+
+// SETTING 7 is on its way with another skin when a late CHANGED of the band's skin ends the
+// tries. The answer to that other one starts them again, so the instrument ends on the band's
+TEST(a_late_answer_does_not_leave_an_instrument_on_another_skin)
+{
+    fake::Band b(1);
+    fake::Unit &sid = *b.units[0];
+    sid.abilities |= band::CAN_SKIN;
+    b.main->skin(4, b.now);
+    b.gather();
+    b.pass(1000);
+    CHECK_EQ(sid.skin, 4);
+    b.deaf = true;  // nothing is confirmed, so SETTING 5 stays in the air for a while
+    b.main->skin(5, b.now);
+    b.main->skin(4, b.now);  // and back at once
+    band::Values late = {};
+    late.count = 1;
+    late.at[0] = {band::SET_SKIN, 4};
+    sid.say(band::MSG_CHANGED, late);  // an old answer, which comes first
+    b.pass(600);
+    b.deaf = false;
+    b.pass(2000);
+    CHECK_EQ(sid.skin, 4);
+}
+
 // The switch of the instrument goes off while its pads play another unit. What it sent before
 // the CHANGED and what is still on the way after it change nothing any more
 TEST(what_a_port_sends_after_its_switch_went_off_is_dropped)

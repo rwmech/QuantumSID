@@ -385,6 +385,7 @@ private:
         char name[band::kNameSize];
         // Its own USB port, with CAN_PORT: what it has been told to do with it, see band::PortUse
         uint8_t port_told, port_flying;
+        int64_t port_at;  // not sent again before then
         uint8_t port_device;  // the device here that is plugged into it, 0 for none
         // Its switch, setting 6, is off: what is plugged into its port plays only there, and the band
         // has none of it. Known from its list of settings. Kept while that is asked for again

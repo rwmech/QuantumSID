@@ -411,6 +411,8 @@ public:
     int lose_next = 0;
     int lose_skip = 0;   // of that type that still arrive first
     int doubt_next = 0;  // of that type that arrive and are said to be lost
+    uint8_t refuse_type = 0;  // the radio here does not even take frames of this type
+    int refused = 0;          // so many it did not take
     test::Random random{2026};
 
     explicit Band(int count = 1)
@@ -452,6 +454,10 @@ public:
     bool send(const uint8_t to[6], const uint8_t *frame, size_t len) override
     {
         CHECK(len > 0 && len <= band::kMaxFrame);
+        if (refuse_type && frame[3] == refuse_type) {
+            refused++;
+            return false;
+        }
         sent++;
         invites += frame[3] == band::MSG_INVITE;
         ports += frame[3] == band::MSG_PORT;

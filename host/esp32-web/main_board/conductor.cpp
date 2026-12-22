@@ -367,8 +367,9 @@ void Conductor::pump(Unit &u, int64_t now)
     }
     const uint8_t use = port_use(u);
     const bool can = u.abilities & band::CAN_PORT;  // one without it would not know the message
-    if (can && !u.fresh && use != u.port_told && room(u, now) && !flies(u, MSG_PORT)) {
+    if (can && !u.fresh && use != u.port_told && now >= u.port_at && room(u, now) && !flies(u, MSG_PORT)) {
         u.port_flying = use;
+        u.port_at = now + kRetryUs;  // also when the radio here refuses it, as for TUNE
         post(u, MSG_PORT, encode(Port{use}, content()), now);
     }
     if (u.tell_keyboard && now >= u.tell_at && room(u, now) && !flies(u, MSG_KEYBOARD)) {
@@ -401,10 +402,10 @@ void Conductor::pump(Unit &u, int64_t now)
         v.at[0].number = SET_SKIN;
         v.at[0].value = skin_;
         u.flyers = 0;  // none of the rows is in this one
-        if (post(u, MSG_SETTING, encode(v, content()), now)) {
-            u.skin_tries++;
-            u.skin_at = now + kSkinAgainUs;
-        }
+        // A try also when the radio here refuses it, so that it waits and is not tried for ever
+        u.skin_tries++;
+        u.skin_at = now + kSkinAgainUs;
+        post(u, MSG_SETTING, encode(v, content()), now);
     }
     if (u.dirty && room(u, now) && now >= u.values_at && !flies(u, MSG_SETTING)) {
         send_values(u, now);
@@ -1085,8 +1086,14 @@ void Conductor::values(Unit &u, const band::Values &v, int64_t now)
 {
     for (int i = 0; i < v.count; i++) {
         if (v.at[i].number == band::SET_SKIN) {
-            // Not one of its rows. Only the skin we sent says that it has arrived
-            u.skin_due = u.skin_due && v.at[i].value != skin_;
+            // Not one of its rows. Only the skin we sent says that it has arrived. Another one, after
+            // a late answer to an older SETTING had ended the tries, starts them again. While they
+            // go on it changes nothing, so a unit that always says another skin gets 8 at a time
+            if (v.at[i].value == skin_) {
+                u.skin_due = false;
+            } else if (!u.skin_due && (u.abilities & band::CAN_SKIN)) {
+                tell_skin(u, now);
+            }
             continue;
         }
         if (v.at[i].number == band::SET_SHARES_PORT && (u.abilities & band::CAN_PORT)) {
