@@ -962,6 +962,10 @@
     }, () => bars?.from === 0 && bars.count === 3 && !panel().hidden);
     await test('Escape puts the panel away', () => type('Escape'), () => panel().hidden && !bars && keyOf(0, 0).getAttribute('aria-pressed') === 'false');
     await test('Enter on a bar key picks it too, as the keys of the computer click it', () => keyOf(0, 2).click(), () => !panel().hidden && bars?.from === 2 && bars.count === 1);
+    await test('a press whose end never came does not hold up the next one', () => {
+      pointer('pointerdown', keyOf(0, 0), { pointerId: 8 });
+      clickBar(keyOf(0, 3));
+    }, () => bars?.from === 3 && bars.count === 1 && !panel().hidden);
     type('Escape');
     await test('while it is dragged, it shows where it goes, and a drag that is broken off moves nothing', async () => {
       pointer('pointerdown', keyOf(0, 0));

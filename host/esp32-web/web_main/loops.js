@@ -1357,9 +1357,14 @@ function markDrop(to) {
 
 function barDown(e) {
   const k = e.target.closest?.('.loop-barkey');
-  if (!k || e.button > 0 || grab) return;
+  if (!k || e.button > 0 || (grab && grab.id === e.pointerId)) return;
   const track = trackOf(k), bar = Number(k.dataset.bar);
   if (!loopAt(track) || !copies.get(track)) return;
+  if (grab) {  // one whose end never came, or a second finger: this one counts
+    clearTimeout(grab.timer);
+    grab.ghost?.remove();
+    markDrop(null);
+  }
   e.preventDefault();  // no text is selected, and the page does not scroll under the finger
   try {
     k.setPointerCapture(e.pointerId);  // the finger may leave the key while it drags
@@ -1781,9 +1786,10 @@ function buildLoops() {
   addEventListener('pointerup', () => { dragging = false; });
   for (const roll of $$('[data-draw="roll"]', all)) roll.addEventListener('pointerdown', (e) => clickRoll(roll, e));
   all.addEventListener('pointerdown', barDown);
-  all.addEventListener('pointermove', barMove);
-  all.addEventListener('pointerup', barUp);
-  all.addEventListener('pointercancel', barUp);
+  // On the window, as a finger may be let go anywhere, also where a key it held is gone
+  addEventListener('pointermove', barMove);
+  addEventListener('pointerup', barUp);
+  addEventListener('pointercancel', barUp);
   all.addEventListener('click', barClick);
   addEventListener('keydown', (e) => {
     if (all.hidden || !state?.loops || $('ask').open || !$('mapper').hidden) return;
