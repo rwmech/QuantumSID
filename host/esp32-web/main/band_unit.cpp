@@ -64,6 +64,9 @@ void BandUnit::stop()
         post(band::MSG_BYE, band::encode(bye, content()));
         lose();
     }
+    if (on_) {
+        host_.set_skin(0);  // it has left that band, see Skin in docs/band-protocol.md
+    }
     on_ = false;
 }
 
@@ -78,6 +81,7 @@ void BandUnit::lose()
     order_.clock = 0;
     std::fill_n(listed_, kMostRows, false);
     knows_tune_ = false;
+    skin_answer_ = false;
 }
 
 void BandUnit::end(Over why)
@@ -86,6 +90,7 @@ void BandUnit::end(Over why)
         lose();
     }
     over_ = why;
+    host_.set_skin(0);  // removed, or the band was for now only
 }
 
 BandUnit::State BandUnit::state(int64_t now) const
@@ -125,6 +130,8 @@ void BandUnit::radio_restarted()
 {
     flights_ = 0;
     flying_count_ = 0;
+    skin_answer_ = skin_answer_ || skin_flying_;
+    skin_flying_ = false;
     telling_ = false;
     tell_plugged_ = port_ != band::PORT_KEEP;
 }
@@ -152,6 +159,8 @@ void BandUnit::sent(const uint8_t to[6], bool arrived)
             told_[flying_[i].row] = flying_[i].value;
         }
         flying_count_ = 0;
+        skin_answer_ = skin_answer_ || (skin_flying_ && !arrived);
+        skin_flying_ = false;
     } else if (type == band::MSG_TUNE_STATE && arrived) {
         tune_told_ = tune_flying_;
         knows_tune_ = in_;
@@ -332,6 +341,12 @@ void BandUnit::message(const band::Frame &f, int64_t at, int64_t now)
         band::Values v;
         ok = band::decode(p, f.len, v);
         for (int i = 0; ok && in_ && i < v.count; i++) {
+            if (v.at[i].number == band::SET_SKIN) {
+                // Not one of the host's rows. A number it cannot keep counts as none
+                const uint16_t skin = v.at[i].value <= band::kMostSkin ? v.at[i].value : 0;
+                skin_answer_ = host_.set_skin(static_cast<uint8_t>(skin)) || skin_answer_;
+                continue;
+            }
             host_.set(v.at[i].number, v.at[i].value);
         }
         break;
@@ -497,29 +512,36 @@ void BandUnit::answer_settings(uint16_t first)
 
 void BandUnit::tell_values()
 {
+    band::Values v = {};
+    int rows = 0;  // in v after the skin
+    if (skin_answer_) {
+        v.at[v.count].number = band::SET_SKIN;
+        v.at[v.count++].value = std::min<uint16_t>(host_.skin(), band::kMostSkin);
+    }
     // values() writes one for each row, and there is room for kMostRows. One with more offers the
     // first of them only, see answer_settings(), and tells no change: docs/band-protocol.md
     const int total = host_.rows();
-    if (total > kMostRows) {
-        return;
+    if (total <= kMostRows) {
+        host_.values(now_);
     }
-    host_.values(now_);
-    band::Values v = {};
-    for (int i = 0; i < total && v.count < band::kMaxValues; i++) {
+    for (int i = 0; total <= kMostRows && i < total && v.count < band::kMaxValues; i++) {
         if (listed_[i] && now_[i] != kNoValue && now_[i] != told_[i]) {
             band::SettingRow row;
             host_.row(i, row);
             v.at[v.count].number = row.number;
             v.at[v.count].value = now_[i];
-            flying_[v.count].row = static_cast<uint16_t>(i);
-            flying_[v.count].value = now_[i];
+            flying_[rows].row = static_cast<uint16_t>(i);
+            flying_[rows++].value = now_[i];
             v.count++;
         }
     }
-    flying_count_ = v.count;
-    if (v.count && !post(band::MSG_CHANGED, band::encode(v, content()))) {
+    if (!v.count || !post(band::MSG_CHANGED, band::encode(v, content()))) {
         flying_count_ = 0;
+        return;  // what did not go out still differs, or is still to be answered
     }
+    flying_count_ = rows;
+    skin_flying_ = skin_answer_;
+    skin_answer_ = false;
 }
 
 // As exactly as tick() is called. Without the main board's network the shared clock goes on by

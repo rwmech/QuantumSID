@@ -15,6 +15,7 @@
 #include <atomic>
 
 #include "app.h"
+#include "band_protocol.h"
 #include "cJSON.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -50,7 +51,7 @@ const Def kDefs[kSettingCount] = {
     {"band", 0, 1, 0, true, 0},
     {"silent", 0, 1, 0, false, 0},
     {"bandkeys", 0, 1, 1, true, 0},  // the owner, 2026-12-21: the band has it from the start
-    {"skin", 0, 63, 0, true, 0},
+    {"skin", 0, band::kMostSkin, 0, true, 0},  // band::SET_SKIN
 };
 
 std::atomic<int16_t> g_value[kSettingCount];

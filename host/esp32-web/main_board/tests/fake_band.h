@@ -49,6 +49,11 @@ public:
     std::vector<Setting> settings;
     int early = 0;    // "put everything to rest" before it was in, so it gets lost
     int presses = 0;  // of settings that are a press
+    // The skin of the band, band::SET_SKIN, which it gets only with CAN_SKIN
+    int skins = 0;              // SETTINGs of it
+    uint16_t skin = 0xffff;     // the last one, 0xffff for none
+    bool answers_skin = true;   // else it takes it and never says so
+    int skin_answer = -1;       // the skin it says it has, -1 for the one it got
 
     uint32_t band = band::kNoBand, run = 0;
     bool minds = true;  // speaks up when it hears the main board and is not spoken to
@@ -335,6 +340,19 @@ public:
             Values v;
             CHECK(decode(f.content, f.len, v));
             for (int i = 0; i < v.count; i++) {
+                if (v.at[i].number == SET_SKIN) {
+                    CHECK(abilities & CAN_SKIN);
+                    CHECK(v.at[i].value <= kMostSkin);
+                    skins++;
+                    skin = v.at[i].value;
+                    if (!answers_skin) {
+                        v.at[i] = v.at[--v.count];
+                        i--;
+                    } else if (skin_answer >= 0) {
+                        v.at[i].value = static_cast<uint16_t>(skin_answer);
+                    }
+                    continue;
+                }
                 for (Setting &s : settings) {
                     if (s.number == v.at[i].number) {
                         CHECK(v.at[i].value <= s.high - s.low);
@@ -343,7 +361,9 @@ public:
                     }
                 }
             }
-            say(MSG_CHANGED, v);
+            if (v.count) {
+                say(MSG_CHANGED, v);
+            }
             break;
         }
         case MSG_TUNE: {
@@ -394,6 +414,8 @@ public:
     int lose_next = 0;
     int lose_skip = 0;   // of that type that still arrive first
     int doubt_next = 0;  // of that type that arrive and are said to be lost
+    uint8_t refuse_type = 0;  // the radio here does not even take frames of this type
+    int refused = 0;          // so many it did not take
     test::Random random{2026};
 
     explicit Band(int count = 1)
@@ -435,6 +457,10 @@ public:
     bool send(const uint8_t to[6], const uint8_t *frame, size_t len) override
     {
         CHECK(len > 0 && len <= band::kMaxFrame);
+        if (refuse_type && frame[3] == refuse_type) {
+            refused++;
+            return false;
+        }
         sent++;
         invites += frame[3] == band::MSG_INVITE;
         ports += frame[3] == band::MSG_PORT;

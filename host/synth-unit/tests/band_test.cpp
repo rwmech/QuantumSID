@@ -189,6 +189,7 @@ struct Link : Member {
     int rests = 0, gones = 0, lefts = 0;
     std::vector<Bytes> out;
     uint16_t answers = 0;
+    uint8_t skin = 0;  // as unit.cpp keeps it
 
     bool air(const uint8_t to[6], const uint8_t *frame, size_t len)
     {
@@ -265,9 +266,16 @@ void unit::Instrument::describe(band::Hello &h)
 {
     about(h);
     memcpy(h.id, static_cast<Link *>(this)->id, sizeof h.id);
+    h.abilities |= band::CAN_SKIN;
     h.sounds = static_cast<uint16_t>(sounds());
 }
 void unit::Instrument::keyboard(const band::Keyboard &) {}
+bool unit::Instrument::set_skin(uint8_t number)
+{
+    static_cast<Link *>(this)->skin = number <= band::kMostSkin ? number : 0;
+    return true;
+}
+uint8_t unit::Instrument::skin() { return static_cast<Link *>(this)->skin; }
 void unit::Instrument::left()
 {
     static_cast<Link *>(this)->lefts++;
@@ -561,7 +569,9 @@ void test_found_and_added()
     s.link.hello(h);
     check(h.kind == band::UNIT_SYNTH && h.channels == 1 && h.voices == 8 && h.sounds == Engine::kSounds,
           "it does not say what it is");
-    check(h.abilities == (band::CAN_VOLUME | band::CAN_MUTE | band::CAN_SOUNDS | band::CAN_SETTINGS),
+    // CAN_SKIN as unit.cpp adds it
+    check(h.abilities == (band::CAN_VOLUME | band::CAN_MUTE | band::CAN_SOUNDS | band::CAN_SETTINGS |
+                          band::CAN_SKIN),
           "it says it can something else");
 
     s.play(0x93, 60, 100);  // any channel
@@ -625,6 +635,23 @@ void test_removed()
     check(g_synth.down[62], "it does not play after it was added again");
     s.play(0x80, 62, 0);
     s.pass(100);
+}
+
+// The skin of the band reaches the synth, as unit.cpp keeps it, follows a change, and is none
+// once the synth is removed
+void test_skin()
+{
+    Stage s;
+    s.main->skin(8, sim::g_now);
+    if (!s.join()) return;
+    s.pass(500);
+    check(s.link.skin == 8, "the synth does not get the skin of the band");
+    s.main->skin(12, sim::g_now);
+    s.pass(500);
+    check(s.link.skin == 12, "the synth does not follow a change of the skin");
+    check(s.main->remove(1, sim::g_now) == Result::Ok, "it cannot be removed");
+    s.pass(500);
+    check(s.link.skin == 0, "a removed synth keeps the skin of the band");
 }
 
 void test_restarts()
@@ -886,6 +913,7 @@ int main(int count, char **)  // with any argument with fewer rounds, for run.py
     test_numbers();
     test_found_and_added();
     test_removed();
+    test_skin();
     test_restarts();
     test_out_of_reach();
     test_settings();

@@ -48,7 +48,7 @@ After a change to a `CMakeLists.txt` in `components/`, delete `.pio/build`: Plat
 
 `tools/check_config.py` stops every run, every build and every upload when the generated `sdkconfig.esp32`, `sdkconfig.esp32s3` or `sdkconfig.bench` has another value than the defaults of its chip. ESP-IDF takes the defaults only for what that file does not have yet, so one from an older build keeps its old values: no rollback of updates, a smaller main stack, short headers for the page, or PSRAM where there is none. It names each difference. The cure is to delete that file and build again.
 
-Skin, at the foot of the page, opens to the same skins as on the SID, by their names. Each browser keeps its own pick. A skin of the band from `skin` in `/api/state` goes first, once the firmware has that setting. The colours of the page are the same as in `host/esp32-web/web/skins.css`, and `check_skins.py` stops the build of the SID when they are not.
+Skin, at the foot of the page, opens to the same skins as on the SID, by their names. Each browser keeps its own pick. A skin of the band from `skin` in `/api/state` goes first: the main board sends it, unit.cpp keeps it over a restart, and it is 0 again once the instrument is out of the band. The colours of the page are the same as in `host/esp32-web/web/skins.css`, and `check_skins.py` stops the build of the SID when they are not.
 
 Every build starts with `host/esp32-web/tools/build_id.py`, which writes the commit into `main/generated/build_id.h`. The page shows it beside the version in its header, such as `0.1.0 1229761`, with `-dirty` for a build with changes that are not committed. Its head says more.
 

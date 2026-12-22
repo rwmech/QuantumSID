@@ -854,6 +854,102 @@ TEST(band_unit_tells_its_settings_and_every_change)
     CHECK(s->main.from_unit.good() - before <= static_cast<uint32_t>(s->main.pongs) + 1);
 }
 
+// The skin of the band, setting 7, which is in no list: kept, a number out of range as 0, and
+// answered with CHANGED each time, also with the same number and when a CHANGED got lost.
+// Out of the band for good it is 0 again. One that does not keep it says nothing
+TEST(band_unit_keeps_the_skin_of_the_band_and_answers_it)
+{
+    const auto s = std::make_unique<Stage>();
+    s->unit.value.assign(4, 7);
+    s->start();
+    s->run(2000);
+    CHECK(s->in());
+    const auto skin = [&](uint16_t number) {
+        band::Values v = {};
+        v.count = 2;
+        v.at[0] = {band::SET_SKIN, number};
+        v.at[1] = {100, 9};  // and a setting of its list in the same message
+        s->main.values.erase(band::SET_SKIN);
+        s->main.say(band::MSG_SETTING, v);
+        s->run(200);
+    };
+    skin(4);
+    CHECK_EQ(s->unit.skin_is, 4);
+    CHECK_EQ(s->main.values[band::SET_SKIN], 4);
+    CHECK_EQ(s->unit.value[0], 9);
+    CHECK(!s->main.names.count(band::SET_SKIN));  // never in the list
+    skin(4);
+    CHECK_EQ(s->main.values.count(band::SET_SKIN), 1u);  // the same again is answered again
+    skin(band::kMostSkin);
+    CHECK_EQ(s->unit.skin_is, band::kMostSkin);
+    skin(band::kMostSkin + 1);
+    CHECK_EQ(s->unit.skin_is, 0);
+    CHECK_EQ(s->main.values[band::SET_SKIN], 0);
+    skin(9);
+    skin(band::kFullValue);  // the most a value on the radio can be
+    CHECK_EQ(s->unit.skin_is, 0);
+    // Over a radio that loses half of all: what arrives is answered, and a lost answer is not
+    // the end of it, the next SETTING is answered again
+    s->air.loss = 50;
+    int answered = 0;
+    for (int i = 0; i < 40; i++) {
+        skin(static_cast<uint16_t>(1 + i % 13));
+        answered += s->main.values.count(band::SET_SKIN) && s->main.values[band::SET_SKIN] == 1 + i % 13;
+    }
+    CHECK(answered >= 5);
+    s->air.loss = 0;
+    s->run(500);
+    skin(5);
+    CHECK_EQ(s->main.values[band::SET_SKIN], 5);
+    // Its CHANGED is lost and nothing asks again: it goes out again by itself
+    band::Values one = {};
+    one.count = 1;
+    one.at[0] = {band::SET_SKIN, 2};
+    s->main.values.erase(band::SET_SKIN);
+    s->main.say(band::MSG_SETTING, one);
+    s->run(2);
+    s->air.loss = 100;
+    s->run(100);
+    s->air.loss = 0;
+    CHECK_EQ(s->unit.skin_is, 2);
+    CHECK(!s->main.values.count(band::SET_SKIN));
+    s->run(200);
+    CHECK_EQ(s->main.values[band::SET_SKIN], 2);
+    // Removed: back to none
+    s->main.say(band::MSG_BYE, band::Bye{band::BYE_REMOVED});
+    s->run(200);
+    CHECK(s->unit.me.removed());
+    CHECK_EQ(s->unit.skin_is, 0);
+
+    // Leaving on its own, for Solo or another band, is the end of the skin too
+    const auto solo = std::make_unique<Stage>();
+    solo->start();
+    solo->run(2000);
+    CHECK(solo->in());
+    band::Values v = {};
+    v.count = 1;
+    v.at[0] = {band::SET_SKIN, 6};
+    solo->main.say(band::MSG_SETTING, v);
+    solo->run(200);
+    CHECK_EQ(solo->unit.skin_is, 6);
+    solo->unit.me.stop();
+    CHECK_EQ(solo->unit.skin_is, 0);
+
+    // One that does not keep it gives no answer, and its settings go on as before
+    const auto other = std::make_unique<Stage>();
+    other->unit.value.assign(4, 7);
+    other->unit.takes_skin = false;
+    other->start();
+    other->run(2000);
+    v.count = 2;
+    v.at[0] = {band::SET_SKIN, 3};
+    v.at[1] = {100, 9};
+    other->main.say(band::MSG_SETTING, v);
+    other->run(300);
+    CHECK(!other->main.values.count(band::SET_SKIN));
+    CHECK_EQ(other->main.values[100], 9);
+}
+
 // The SID offers 254 (the review of d14251f). One with more than kMostRows offers the first of
 // them and tells no changes by itself, since values() would write past the room for them
 TEST(band_unit_offers_no_more_settings_than_it_has_room_for)

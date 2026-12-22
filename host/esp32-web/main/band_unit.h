@@ -58,6 +58,11 @@ public:
         // setting band::SET_SHARES_PORT. Asked in every tick(), from the task of the radio. While it
         // is false, port() is 0 whatever the main board asks for
         virtual bool shares_port() { return true; }
+        // The band's skin, setting band::SET_SKIN, for units that say CAN_SKIN in HELLO. A number
+        // from 0 to band::kMostSkin, 0 for none, kept over a restart. False from one that does not
+        // keep it, which then gets no answer. Out of the band for good it goes back to 0
+        virtual bool set_skin(uint8_t /*number*/) { return false; }
+        virtual uint8_t skin() { return 0; }
         enum class Next : uint8_t {
             Nothing,
             Message,  // a channel message of 3 bytes, unused ones 0, and when it came in
@@ -204,6 +209,9 @@ private:
         uint16_t row, value;
     } flying_[band::kMaxValues] = {};
     int flying_count_ = 0;
+    // A SETTING of the skin came: CHANGED tells what is kept now, also when it was so before, so
+    // that the main board stops sending it
+    bool skin_answer_ = false, skin_flying_ = false;
 
     band::TuneState tune_told_ = {}, tune_flying_ = {};
     bool knows_tune_ = false;

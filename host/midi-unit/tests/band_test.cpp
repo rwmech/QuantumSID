@@ -37,6 +37,7 @@ struct Link : Member {
     int rests = 0, gones = 0, lefts = 0;
     std::vector<Bytes> out;
     uint16_t answers = 0;
+    uint8_t skin = 0;  // as unit.cpp keeps it
 
     bool air(const uint8_t to[6], const uint8_t *frame, size_t len)
     {
@@ -113,8 +114,15 @@ void unit::Instrument::describe(band::Hello &h)
 {
     about(h);
     memcpy(h.id, static_cast<Link *>(this)->id, sizeof h.id);
+    h.abilities |= band::CAN_SKIN;
 }
 void unit::Instrument::keyboard(const band::Keyboard &) {}
+bool unit::Instrument::set_skin(uint8_t number)
+{
+    static_cast<Link *>(this)->skin = number <= band::kMostSkin ? number : 0;
+    return true;
+}
+uint8_t unit::Instrument::skin() { return static_cast<Link *>(this)->skin; }
 void unit::Instrument::left()
 {
     static_cast<Link *>(this)->lefts++;

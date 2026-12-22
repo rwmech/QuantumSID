@@ -309,6 +309,7 @@ void Conductor::landed(Unit &u, uint8_t type, bool arrived, int64_t now)
         u.tell_welcome = u.tell_welcome || !arrived;
         if (arrived) {
             u.port_told = kPortUnknown;  // it is told again after each WELCOME
+            tell_skin(u, now);           // and so is the skin
         }
         if (arrived && u.fresh) {
             u.fresh = false;
@@ -366,8 +367,9 @@ void Conductor::pump(Unit &u, int64_t now)
     }
     const uint8_t use = port_use(u);
     const bool can = u.abilities & band::CAN_PORT;  // one without it would not know the message
-    if (can && !u.fresh && use != u.port_told && room(u, now) && !flies(u, MSG_PORT)) {
+    if (can && !u.fresh && use != u.port_told && now >= u.port_at && room(u, now) && !flies(u, MSG_PORT)) {
         u.port_flying = use;
+        u.port_at = now + kRetryUs;  // also when the radio here refuses it, as for TUNE
         post(u, MSG_PORT, encode(Port{use}, content()), now);
     }
     if (u.tell_keyboard && now >= u.tell_at && room(u, now) && !flies(u, MSG_KEYBOARD)) {
@@ -389,6 +391,21 @@ void Conductor::pump(Unit &u, int64_t now)
     if (u.order && now >= u.order_at && room(u, now) && !flies(u, MSG_TUNE)) {
         u.order_at = now + kRetryUs;
         post(u, MSG_TUNE, encode(u.order_is, content()), now);
+    }
+    if (u.skin_due && u.skin_tries >= kSkinTries) {
+        u.skin_due = false;  // it does not answer. The next WELCOME or change tries again
+    }
+    if (u.skin_due && (u.abilities & CAN_SKIN) && !u.fresh && now >= u.skin_at && room(u, now) &&
+        !flies(u, MSG_SETTING)) {
+        Values v = {};
+        v.count = 1;
+        v.at[0].number = SET_SKIN;
+        v.at[0].value = skin_;
+        u.flyers = 0;  // none of the rows is in this one
+        // A try also when the radio here refuses it, so that it waits and is not tried for ever
+        u.skin_tries++;
+        u.skin_at = now + kSkinAgainUs;
+        post(u, MSG_SETTING, encode(v, content()), now);
     }
     if (u.dirty && room(u, now) && now >= u.values_at && !flies(u, MSG_SETTING)) {
         send_values(u, now);
@@ -951,6 +968,7 @@ void Conductor::leaves(Unit &u)
     u.failures = 0;
     u.keys = band::KeySender();
     u.knows_tune = u.order = u.dirty = u.holding = u.asking = u.tell_keyboard = u.tell_welcome = false;
+    u.skin_due = false;
     u.delay_us = 0;
 }
 
@@ -1067,6 +1085,19 @@ void Conductor::settings_page(Unit &u, const band::SettingsPage &page, int64_t n
 void Conductor::values(Unit &u, const band::Values &v, int64_t now)
 {
     for (int i = 0; i < v.count; i++) {
+        if (v.at[i].number == band::SET_SKIN) {
+            // Not one of its rows. Only the skin we sent says that it has arrived. Another one, after
+            // a late answer to an older SETTING had ended the tries, starts them again, but only
+            // once until the next WELCOME or change. While they go on it changes nothing, so a unit
+            // that always says another skin, as one that knows fewer skins may, gets 16 at most
+            if (v.at[i].value == skin_) {
+                u.skin_due = false;
+            } else if (!u.skin_due && !u.skin_again && (u.abilities & band::CAN_SKIN)) {
+                tell_skin(u, now);
+                u.skin_again = true;
+            }
+            continue;
+        }
         if (v.at[i].number == band::SET_SHARES_PORT && (u.abilities & band::CAN_PORT)) {
             u.port_told = kPortUnknown;  // PORT goes again after every CHANGED of its switch
         }
@@ -1230,6 +1261,32 @@ const Conductor::Row *Conductor::settings(int place, int &count, uint32_t &list,
         memcpy(id, unit_[place - 1].id, 6);
     }
     return rows_.row[place - 1];
+}
+
+// The skin of the band ---------------------------------------------------------------------------
+
+void Conductor::tell_skin(Unit &u, int64_t now)
+{
+    u.skin_due = true;
+    u.skin_again = false;
+    u.skin_tries = 0;
+    u.skin_at = now;
+}
+
+void Conductor::skin(int number, int64_t now)
+{
+    now_ = now;
+    const uint8_t skin = static_cast<uint8_t>(number >= 0 && number <= band::kMostSkin ? number : 0);
+    if (skin == skin_) {
+        return;
+    }
+    skin_ = skin;
+    for (Unit &u : unit_) {
+        if (u.used && u.here) {  // one that comes back gets it after its WELCOME
+            tell_skin(u, now);
+            pump(u, now);
+        }
+    }
 }
 
 // The channel ----------------------------------------------------------------------------------

@@ -47,6 +47,11 @@ public:
     virtual uint32_t stops() { return 0; }  // goes up when somebody here stops a tune, which also calls off one that waits
     virtual void tune_waits() {}            // all the time while a tune waits for its moment
 
+    // The band's skin, band::SET_SKIN. unit.cpp keeps it for every instrument, in flash, and says
+    // CAN_SKIN in HELLO. One that has a setting of its own for it takes both over, as the SID does
+    bool set_skin(uint8_t number) override;
+    uint8_t skin() override;
+
 private:
     bool send(const uint8_t to[6], const uint8_t *frame, size_t len) final;
     uint64_t clock() final;

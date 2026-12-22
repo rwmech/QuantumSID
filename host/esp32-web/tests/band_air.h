@@ -136,6 +136,16 @@ struct Unit : BandUnit::Host {
             value[(number - 100) / 3] = v;
         }
     }
+    // The band's skin, as unit.cpp keeps it. takes_skin false: as an instrument that does not
+    bool takes_skin = true;
+    int skin_is = 0, skins = 0;  // skins: how often it was set
+    bool set_skin(uint8_t number) override
+    {
+        skins++;
+        skin_is = takes_skin ? number : skin_is;
+        return takes_skin;
+    }
+    uint8_t skin() override { return static_cast<uint8_t>(skin_is); }
     void tune(const band::Tune &t) override { orders.push_back(t); }
     void tune_state(band::TuneState &t) override { t = state; }
     void played(uint16_t &notes, uint8_t &who) override

@@ -206,7 +206,7 @@ esp_err_t get_state(httpd_req_t *req)
     Json j;
     j.obj().str("version", esp_app_get_description()->version).str("build", QSID_BUILD_ID).str("chip", CONFIG_IDF_TARGET);
     j.str("sound", sound ? sound : "").num("voices", s.voices).num("most", s.max_voices).num("short", s.held_back);
-    j.num("volume", s.volume).flag("muted", s.muted);
+    j.num("volume", s.volume).flag("muted", s.muted).num("skin", unit::skin());  // the band's, 0 for none
     unit::to_json(j, "band");
     j.end_obj();
     return send_json(req, j.text());

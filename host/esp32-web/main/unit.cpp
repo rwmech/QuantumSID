@@ -71,6 +71,12 @@ struct {
 std::atomic<bool> g_save{false};  // g_life has changed
 std::atomic<int> g_set_band{-1};  // what that setting is to be, for tick()
 std::atomic<bool> g_news{false};  // introduce() was called
+// The band's skin, as Instrument::set_skin() keeps it for an instrument without a setting of its
+// own. Written to flash by tick() once it has been the same for kSkinQuietUs
+std::atomic<uint8_t> g_skin{0};
+std::atomic<bool> g_skin_unsaved{false};
+std::atomic<int64_t> g_skin_at{0};
+constexpr int64_t kSkinQuietUs = 2000000;
 
 BandKeep g_keep;  // only tick() uses it
 FreeUnit g_free;  // on Solo, where only tick() uses it
@@ -86,6 +92,41 @@ BandUnit::Home load()
     const bool found = nvs_get_blob(nvs, "home", &h, &len) == ESP_OK && len == sizeof h && BandUnit::good(h);
     nvs_close(nvs);
     return found ? h : BandUnit::Home{};
+}
+
+uint8_t load_skin()
+{
+    uint8_t skin = 0;
+    nvs_handle_t nvs;
+    if (nvs_open("band", NVS_READONLY, &nvs) == ESP_OK) {
+        if (nvs_get_u8(nvs, "skin", &skin) != ESP_OK || skin > band::kMostSkin) {
+            skin = 0;
+        }
+        nvs_close(nvs);
+    }
+    return skin;
+}
+
+// At most once in kSkinQuietUs, so a main board that keeps changing it does not wear out the flash
+void store_skin(bool at_once)
+{
+    if (!g_skin_unsaved || (!at_once && esp_timer_get_time() - g_skin_at < kSkinQuietUs)) {
+        return;
+    }
+    g_skin_unsaved = false;
+    const uint8_t skin = g_skin;
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open("band", NVS_READWRITE, &nvs);
+    if (err == ESP_OK) {
+        err = nvs_set_u8(nvs, "skin", skin);
+        if (err == ESP_OK) {
+            err = nvs_commit(nvs);
+        }
+        nvs_close(nvs);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "the skin could not be stored: %s", esp_err_to_name(err));
+    }
 }
 
 void store()
@@ -119,6 +160,7 @@ void who_we_are(band::Hello &h)
     unsigned v[3] = {};
     sscanf(esp_app_get_description()->version, "%u.%u.%u", &v[0], &v[1], &v[2]);
     std::copy(v, v + 3, h.fw);
+    h.abilities |= band::CAN_SKIN;  // every instrument keeps it, see Instrument::set_skin()
 }
 
 bool takes_files() { return web::use().answering; }
@@ -388,6 +430,19 @@ void Instrument::keyboard(const band::Keyboard &k)
     g_keyboard = k;
 }
 
+bool Instrument::set_skin(uint8_t number)
+{
+    number = number <= band::kMostSkin ? number : 0;
+    if (g_skin.exchange(number) != number) {
+        g_skin_at = esp_timer_get_time();
+        g_skin_unsaved = true;
+        app::changed();
+    }
+    return true;
+}
+
+uint8_t Instrument::skin() { return g_skin; }
+
 void Instrument::left()
 {
     release();
@@ -401,9 +456,12 @@ wifi::Band network(Instrument &instrument, Keeper &keeper)
     g_keeper = &keeper;
     g_unit = &in_psram<BandUnit>(instrument);
     g_life = BandLife(load());
+    g_skin = load_skin();
     if (!g_life.begin()) {  // it was there only until the power went off
         keeper.set_band(false);
+        instrument.set_skin(0);  // and its skin with it
         store();  // now, or it would be back after the power goes off again
+        store_skin(true);
     }
     g_wanted = keeper.band() && g_life.home().set();
     return plan();
@@ -434,6 +492,7 @@ void tick()
     if (g_keep.due(esp_timer_get_time(), !busy)) {
         store();
     }
+    store_skin(false);
     const uint32_t ip = wifi::band_address();
     wifi::Band net;
     band::Keyboard keyboard;
@@ -475,6 +534,8 @@ void tick()
 }
 
 void introduce() { g_news = true; }
+
+uint8_t skin() { return g_instrument ? g_instrument->skin() : 0; }
 
 const char *action(const cJSON *body)
 {

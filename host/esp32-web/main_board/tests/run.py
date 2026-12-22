@@ -44,6 +44,18 @@ L, I, G = "looping.cpp", "inbox.h", "loops/song_json.cpp"
 C, N, H, W, U, V, K, T, J, B, S, O, P = "conductor.cpp", "conductor.h", "hands.h", "radio_watch.h", "turns.h", "save_when.h", "knobs.cpp", "clock.h", "band_json.cpp", "band_json.h", "shelf.h", "outgoing.h", "common/band_protocol.cpp"
 # (test that must fail, file in main_board/ or in common/, original text, text with the bug)
 BUGS = [
+    ("what_the_radio_refuses_is_not_tried_at_every_turn", C, "        u.skin_tries++;\n        u.skin_at = now + kSkinAgainUs;\n        post(u, MSG_SETTING, encode(v, content()), now);",
+     "        if (post(u, MSG_SETTING, encode(v, content()), now)) {\n            u.skin_tries++;\n            u.skin_at = now + kSkinAgainUs;\n        }"),
+    ("what_the_radio_refuses_is_not_tried_at_every_turn", C, "use != u.port_told && now >= u.port_at && room(u, now)", "use != u.port_told && room(u, now)"),
+    ("a_late_answer_does_not_leave_an_instrument_on_another_skin", C, "            } else if (!u.skin_due && !u.skin_again && (u.abilities & band::CAN_SKIN)) {\n                tell_skin(u, now);\n                u.skin_again = true;\n            }", "            }"),
+    ("a_unit_that_always_answers_another_skin_is_not_asked_forever", C, "!u.skin_due && !u.skin_again && (u.abilities", "!u.skin_due && (u.abilities"),
+    ("the_skin_of_the_band_goes_to_every_unit_that_takes_it", C, "u.skin_due && (u.abilities & CAN_SKIN) && !u.fresh", "u.skin_due && !u.fresh"),
+    ("the_skin_of_the_band_goes_to_every_unit_that_takes_it", C, "    if (u.skin_due && u.skin_tries >= kSkinTries) {", "    if (false) {"),
+    ("the_skin_of_the_band_goes_to_every_unit_that_takes_it", C, "            if (v.at[i].value == skin_) {\n                u.skin_due = false;", "            if (false) {\n                u.skin_due = false;"),
+    ("the_skin_of_the_band_goes_to_every_unit_that_takes_it", C, "            tell_skin(u, now);           // and so is the skin\n", ""),
+    ("the_skin_of_the_band_goes_to_every_unit_that_takes_it", C, "number >= 0 && number <= band::kMostSkin ? number : 0", "number"),
+    ("the_skin_of_the_band_goes_to_every_unit_that_takes_it", C, "        u.skin_at = now + kSkinAgainUs;\n        post(", "        u.skin_at = now;\n        post("),
+    ("a_real_unit_takes_the_skin_of_the_band", C, "            tell_skin(u, now);\n            pump(u, now);", "            pump(u, now);"),
     ("a_new_unit_waits_until_somebody_adds_it", C, "    band::Welcome later = {};\n", "    band::Welcome later = {};\n    later.place = 1;\n"),
     ("one_that_is_quiet_is_no_longer_found", C, "        f.used = f.used && !quiet;\n", ""),
     ("a_band_has_eight_places", C, "            return Result::Full;", "            return Result::Ok;"),
