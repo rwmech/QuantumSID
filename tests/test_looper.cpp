@@ -2130,6 +2130,38 @@ std::vector<int> keys_of(const Pattern &p) {
 // Retry throws the take away, the loop is as it was, and it records again from the same bar of the
 // loop. Nothing of the take that was thrown away is in the past: a take and its retries are one step
 TEST(looper_retry) {
+  {  // a take longer than the past: its oldest steps go, and the loop still comes back as it was
+    Rig rig;
+    rig.pattern(0).insert(make_note(0, 100, 50, 90));
+    rig.pattern(0).insert(make_note(1920, 100, 52, 90));
+    rig.looper.play(0, 0, rig.now);
+    const uint64_t zero = rig.now + 50000;
+    rig.run_clock(zero);
+    rig.until(zero + 300000);
+    rig.looper.record(0, rig.now, rig);
+    for (int round = 0; round < 110; round++) {  // a key in each round, one step each
+      rig.until(zero + static_cast<uint64_t>(round) * 2000000 + 700000);
+      rig.press(60 + round % 20, 90, rig.now);
+      rig.wait(100000);
+      rig.let_go(60 + round % 20, rig.now);
+    }
+    rig.until(rig.now + 2000000);
+    CHECK(rig.pattern(0).count() > 20);
+    CHECK(rig.looper.retry(0, rig.now, rig));
+    CHECK(keys_of(rig.pattern(0)) == (std::vector<int>{50, 52}));
+    rig.until(rig.now + 3000000);
+    CHECK(rig.looper.state(0, rig.now) == Looper::State::Over);
+    rig.press(71, 90, rig.now);  // and a second try goes back to the same
+    rig.wait(100000);
+    rig.let_go(71, rig.now);
+    rig.until(rig.now + 2000000);
+    CHECK(keys_of(rig.pattern(0)) == (std::vector<int>{50, 52, 71}));
+    CHECK(rig.looper.retry(0, rig.now, rig));
+    CHECK(keys_of(rig.pattern(0)) == (std::vector<int>{50, 52}));
+    rig.looper.record(0, rig.now, rig);
+    rig.wait(10000);
+    CHECK(keys_of(rig.pattern(0)) == (std::vector<int>{50, 52}));
+  }
   {  // a new loop of 2 bars
     Rig rig;
     rig.looper.new_bars = 2;

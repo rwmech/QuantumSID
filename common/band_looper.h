@@ -202,6 +202,8 @@ struct Take {
   uint8_t lead = 0;         // bars of lead-in before it, 0 for none
   uint8_t bars = 0;         // of a new loop as it began, 0: until it is stopped
   uint32_t first_order = 0; // the newest step of the past when it began. Its own come after
+  bool kept = false;        // LoopStore::before has the loop as it was when the take began
+  uint8_t kept_slot = 0;    // of that loop
   int64_t kept_round = kNever;  // the round whose state before is in the past
   Finger finger[kFingers] = {};
   int64_t moved[kMoving] = {};  // when each knob was last recorded, as a tick
@@ -218,12 +220,15 @@ struct LoopRoom {
   uint8_t head[kHeadBytes];  // the head as it is, while one from the past goes in
 };
 
-// The same with what the patterns were before the last changes: about 2.6 MB
+// The same with what the patterns were before the last changes: about 2.7 MB
 struct LoopStore : LoopRoom {
   // Copies for undo, of a loop or of the head of the song, about 1 MB. A step of the past has one
   // or more. When they are all used, the oldest step goes
   static constexpr int kPast = 127;
   Pattern past[kPast];
+  // For a retry: each loop as it was when the take over it began, one for each track, as all of
+  // them can record at once. Not in the past, whose oldest steps go during a long take
+  Pattern before[kTracks];
 };
 
 class Looper {
@@ -272,7 +277,7 @@ class Looper {
     int track = -1;  // -1: the song
   };
 
-  explicit Looper(LoopStore &store) : store_(store), copies_(store.past), copies_n_(LoopStore::kPast) {}
+  explicit Looper(LoopStore &store) : store_(store), copies_(store.past), copies_n_(LoopStore::kPast), before_(store.before) {}
   // Without undo: nothing is kept for it, undo and redo do nothing
   explicit Looper(LoopRoom &store) : store_(store) {}
 
@@ -304,7 +309,8 @@ class Looper {
   void record(int track, uint64_t now, Host &host, bool lead = false);
   // Ends the take and throws it away: the loop is as it was before it, nothing of it is in the
   // past, and it records again from the same bar of the loop, with the lead-in again if it had
-  // one. So a take and its retries are one step of the past. False if nothing is recorded yet
+  // one. So a take and its retries are one step of the past. False if nothing is recorded yet,
+  // and on a Looper without a LoopStore
   bool retry(int track, uint64_t now, Host &host);
   int64_t take_starts(int track) const { return store_.take[real(track)].starts; }
   int take_lead(int track) const { return store_.take[real(track)].lead; }
@@ -457,6 +463,7 @@ class Looper {
   LoopRoom &store_;
   Pattern *copies_ = nullptr;  // LoopStore::past, or none
   int copies_n_ = 0;
+  Pattern *before_ = nullptr;  // LoopStore::before, or none
   BarClock clock_;
   uint64_t seen_ = 0;  // the time at the last call
   Track track_[kTracks];

@@ -319,6 +319,17 @@
       () => loopAt(0).state === 'armed' && /Waits for your first key/.test(all.textContent));
     await test('which is beat 1 and starts the band', async () => { await key(1, 50, 90); await wait(100); await key(1, 50, 0); }, async () => state.clock.running && (await board(0)).some((e) => e.at === 0 && e.a === 50));
     await cmd({ do: 'record', track: 0, on: false });
+    await until(() => !isOn.record(loopAt(0)));
+    await cmd({ do: 'clear', track: 0 });  // empty, so that it waits for the key and does not go over the loop
+    await until(() => loopAt(0).state === 'empty');
+    await wait(700);  // a press within 600 ms of the answer to the one before counts as that one
+    const quiet = CLICK.log.length;
+    await test('waiting for the first key with the band running, it does not click either', async () => {
+      type('F9');
+      await until(() => loopAt(0).state === 'armed' && loopAt(0).key);
+      await wait(1200);
+    }, () => state.clock.running && loopAt(0).key && CLICK.log.length === quiet, 3000, trackSays(0));
+    await cmd({ do: 'record', track: 0, on: false });
     up('halt').click();
     pick(up('start'), 'bar');
     await until(() => !state.loops.firstKey && !state.clock.running && !isOn.record(loopAt(0)));
@@ -406,6 +417,17 @@
     const first = await off(from);
     console.log('click: ' + say(first));
     await test('on, it clicks on every beat of the band, the first of a bar higher: ' + say(first), null, () => first.n >= 15 && first.accents && first.most < 10);
+    const handed = CLICK.log.length;
+    await test('a track that arms meanwhile changes nothing: no click goes twice or is left out', async () => {
+      type('F9');
+      await until(() => isOn.record(loopAt(trackNow())));
+      await wait(2500);
+    }, () => {
+      const beats = CLICK.log.slice(handed).map((c) => c.beat);
+      return beats.length >= 4 && beats.every((b, i) => !i || b === beats[i - 1] + 1);
+    }, 3000, () => JSON.stringify(CLICK.log.slice(handed).map((c) => c.beat)));
+    await cmd({ do: 'record', track: trackNow(), on: false });
+    await until(() => !isOn.record(loopAt(trackNow())));
     pick(up('tempo'), '150');
     await until(() => state.clock.tempo === 15000);
     await wait(3000);

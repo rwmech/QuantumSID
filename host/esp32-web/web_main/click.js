@@ -119,7 +119,8 @@ const CLICK = (() => {
       const source = audio.createBufferSource();
       source.buffer = pings[kindOf - 1];
       source.connect(audio.destination);
-      source.start(Math.max(audio.currentTime, audioTime(at)));
+      source.when = Math.max(audio.currentTime, audioTime(at));
+      source.start(source.when);
       source.onended = () => { playing = playing.filter((p) => p !== source); };
       playing.push(source);
       log.push({ beat: next, at, accent: kindOf === 2 });
@@ -134,8 +135,17 @@ const CLICK = (() => {
       if (!timer) timer = setInterval(tick, EVERY_MS);
       for (const kind of ['pointerdown', 'keydown']) addEventListener(kind, wake, { capture: true, passive: true });
     },
-    // Beats of the plan changed: what is handed to the audio already goes, and is planned again
-    again() { silence(); },
+    // Beats of the plan changed: what is handed to the audio and has not begun goes, and is
+    // planned again. A click that sounds already is not cut short
+    again() {
+      for (const p of playing) {
+        if (audio && p.when > audio.currentTime) {
+          try { p.stop(); } catch (e) { /* it has ended */ }
+        }
+      }
+      playing = playing.filter((p) => audio && p.when <= audio.currentTime);
+      next = null;
+    },
     zero: () => zero,
     sounds: () => !!audio && audio.state === 'running',
     log,

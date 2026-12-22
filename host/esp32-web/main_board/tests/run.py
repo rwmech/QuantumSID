@@ -429,6 +429,8 @@ BUGS = [
     ("any_file_can_be_read", L, "slot >= band::kSlots || bars < 1 || bars > band::kMaxPatternBars || ", "slot >= band::kSlots || "),
     ("any_file_can_be_read", L, "            if (band::get_event(f + at, e)) {", "            if (band::get_event(f + at, e) || true) {"),
     ("any_file_can_be_read", L, " && f[4] >= 1 && f[4] <= Looper::kMostLeadIn && f[5] <= band::kMaxPatternBars) {", ") {"),
+    ("any_file_can_be_read", L, " && f[4] <= Looper::kMostLeadIn && f[5]", " && f[5]"),
+    ("any_file_can_be_read", L, " && f[4] >= 1 && f[4]", " && f[4]"),
     ("any_file_can_be_read", L, "&& f[8] <= band::kTracks;", ";"),
     ("a_full_inbox_never_loses_an_end", I, "open_ + starts + kSpare;", "0;"),
     ("a_full_inbox_never_loses_an_end", I, "        if (ends && !was) {\n            return;", "        if (false) {\n            return;"),

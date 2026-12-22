@@ -241,7 +241,7 @@ Until I stop makes the loop as long as you played, to the nearest bar. Take 4 ba
 <!-- step loop-metronome target=".loop-transport .loop-set:has([data-do=metronome])" -->
 Clicks on every beat while the clock of the band runs, recording or not. The click sounds in this browser and is never recorded. With it off, the page clicks only during a lead-in.
 
-The first beat of a bar is higher and louder. No instrument gives up a voice for it. A browser lets a page sound only after you have pressed something on it, so the first press of Record, Run or the Metronome is enough. The board keeps the switch, off from the start. How the click is kept on the beat: host/esp32-web/main_board/loops/README.md.
+The first beat of a bar is higher and louder. No instrument gives up a voice for it. A browser lets a page sound only after you have pressed something on it, so the first press of Record, Run or the Metronome is enough. After 30 s without a click the page lets its sound rest. Safari on an iPad may then want another press before it clicks again: not tried yet. The board keeps the switch, off from the start. How the click is kept on the beat: host/esp32-web/main_board/loops/README.md.
 
 #### Step
 <!-- step loop-step target=".loop-transport .loop-set:has([data-do=step])" -->

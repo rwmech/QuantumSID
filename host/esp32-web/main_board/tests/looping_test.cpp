@@ -1269,6 +1269,16 @@ TEST(any_file_can_be_read)
         CHECK_EQ(load(good, true), 41);
         CHECK(on == 1 ? s.seen.metronome && s.seen.lead_in == 2 : !s.seen.metronome && s.seen.lead_in == 1);  // 2 is not taken
     }
+    s.disk.file[Bytes(6)][8] = 1;
+    for (const uint8_t lead : {5, 0}) {  // a lead-in of 1 to 4 bars only, or nothing of the file is taken
+        s.disk.file[Bytes(6)][4] = lead;
+        const uint32_t three = qsid::crc32(s.disk.file[Bytes(6)].data(), 9);
+        for (size_t i = 0; i < 4; i++) {
+            s.disk.file[Bytes(6)][9 + i] = static_cast<uint8_t>(three >> (8 * i));
+        }
+        CHECK_EQ(load(good, true), 41);
+        CHECK(!s.seen.metronome && s.seen.lead_in == 1 && s.seen.new_bars == 4);
+    }
 }
 
 // A lot of keys, while the task of the loops does not get to look at them

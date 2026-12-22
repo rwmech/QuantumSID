@@ -236,7 +236,8 @@ function clickOf(beat) {
 }
 let clickPlan = '';
 function planClicks() {
-  const plan = JSON.stringify([state.loops.metronome, state.loops.tracks.map((l) => l && l.state === 'armed' && [l.origin, l.lead, l.key])]);
+  // With the metronome every beat clicks, so what the tracks do changes nothing
+  const plan = state.loops.metronome ? 'every beat' : JSON.stringify(state.loops.tracks.map((l) => l && l.state === 'armed' && [l.origin, l.lead, l.key]));
   if (plan !== clickPlan) CLICK.again();
   clickPlan = plan;
 }

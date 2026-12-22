@@ -424,6 +424,11 @@ void Looper::record(int track, uint64_t now, Host &host, bool lead) {
   take.bars = over ? 0 : new_bars;
   take.first_order = order_;
   std::fill(take.moved, take.moved + Take::kMoving, Take::kNever);
+  if (over && before_) {  // for a retry
+    before_[track].copy_from(p);
+    take.kept = true;
+    take.kept_slot = static_cast<uint8_t>(t.slot);
+  }
   if (!over) {
     p.set_bars(new_bars ? new_bars : 1);
     change(track, t.slot);
@@ -467,21 +472,18 @@ void Looper::record(int track, uint64_t now, Host &host, bool lead) {
 
 bool Looper::retry(int track, uint64_t now, Host &host) {
   (void)host;
-  if (!valid(track) || !recording(track) || !clock_.running()) return false;
+  if (!valid(track) || !recording(track) || !clock_.running() || !before_) return false;
   Take &take = store_.take[track];
   const int64_t tick = clock_.ticks_at(now), bar = clock_.ticks_in_bar();
   if (take.armed || tick < take.starts) return false;  // nothing is recorded yet
   Track &t = track_[track];
   const int slot = t.slot;
   Pattern &p = mine(track, slot);
-  // Every note of the take went in after a step of its own, so the oldest copy since it began is
-  // the loop as it was. If that step is taken back, the loop is as it was already
+  // The loop as it was when the take began was kept for this. The past is no help: during a long
+  // take its oldest steps go, those of the take first among them, and a later copy has some of it.
+  // The steps of the take go, as it is thrown away
+  if (take.kept) mine(track, take.kept_slot).copy_from(before_[track]);
   const auto its = [&](const Past &q) { return q.used && !q.head && q.track == track && q.slot == slot && q.order > take.first_order; };
-  int oldest = -1;
-  for (int i = 0; i < copies_n_; i++) {
-    if (its(past_[i]) && (oldest < 0 || past_[i].order < past_[oldest].order)) oldest = i;
-  }
-  if (oldest >= 0 && !past_[oldest].undone) p.copy_from(copies_[oldest]);
   for (Past &q : past_) q.used = q.used && !its(q);
   past_changes_++;
   if (take.fresh) {
@@ -503,6 +505,8 @@ bool Looper::retry(int track, uint64_t now, Host &host) {
   take.bars = was.bars;
   take.lead = was.lead;
   take.first_order = was.first_order;
+  take.kept = was.kept;  // and the copy stays as it is: the loop is that again
+  take.kept_slot = was.kept_slot;
   std::fill(take.moved, take.moved + Take::kMoving, Take::kNever);
   if (!fresh && t.part.playing() && !t.part.changes()) {
     take.origin = t.part.origin();
