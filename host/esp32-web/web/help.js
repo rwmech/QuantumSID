@@ -20,6 +20,7 @@
 const HELP = {
   // Settings
   'band': ['Solo or in a band', 'In a band a main board plays this instrument by radio. Everything here goes on working: your own keyboard, the tunes and this page, all at the same time. It is then on the network of the main board and not on your Wi-Fi. When the main board is away, it opens its own network again. On Solo a main board nearby can add it on its page, and this switch then moves by itself.'],
+  'bandkeys': ['The band uses the keyboard here', 'On: once the main board asks for it, what a keyboard in the USB port of this instrument plays goes to the band as well, and it still plays here. Off: it plays this instrument only, and nothing of it goes to the band. A main board can set it as well, and the last change counts.'],
 
   // Near the top of Sounds
   'setups': ['What the keyboard plays', 'One sound uses all 3 voices of the chip. Split by key puts another sound on the low, the middle and the high keys. By MIDI channel gives each sound a channel of its own, for a sequencer or for pads. With three sounds each plays one note at a time.'],

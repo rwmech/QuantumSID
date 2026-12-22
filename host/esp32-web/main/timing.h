@@ -15,6 +15,7 @@
 #include <stdint.h>
 
 #include <algorithm>
+#include <atomic>
 
 // What waits in front of the wire, counted from what was sent and how fast it leaves.
 // uart_get_tx_buffer_free_size() of ESP-IDF 5.4 takes off only the piece being sent now, so
@@ -155,23 +156,141 @@ private:
     int64_t next_ = 0;
 };
 
-// An answer in pieces with a time limit for the whole of it. One send may wait for the socket as
-// long as the server lets it (send_wait_timeout, 3 s), so a client that reads a little every
-// 2.9 s would hold the only task of the server for minutes with one big send. send(data, n) is
-// true if the piece went out, now() is the time. False if a piece failed or time ran out: then
-// the connection has to be closed.
+// A deadline that moves on with each piece of an answer that goes out, so that a reader that is
+// slow but steady gets all of it, and one that stalls or drips does not hold the only task of the
+// server. Each byte that went out buys 1/kBytesPerSecond of time, but the deadline is never more
+// than `ahead` after now. So a reader has to keep up kBytesPerSecond on average, and may fall
+// behind that by `ahead` at most.
+//
+// Worst cases for an answer of S bytes: a reader that keeps to just the floor takes
+// S / kBytesPerSecond + ahead. One that drips, such as a byte every 2.9 s, is given up after
+// about `ahead`, also after a fast start. With kAnswerUs as ahead: the list of 2000 tunes, about
+// 400 KB, at most 100 s + 20 s, and 21 s for a reader that drips. One that stops reading is given
+// up after 8 s, see AnswerTime.
+class Pace {
+public:
+    static constexpr int64_t kBytesPerSecond = 4000;  // a fifth of what Patience asks of a request
+
+    void begin(int64_t now, int64_t ahead)
+    {
+        ahead_ = ahead;
+        until_ = now + ahead;
+    }
+    int64_t left(int64_t now) const { return until_ - now; }
+    void went(int64_t now, size_t bytes)
+    {
+        const int64_t bought = static_cast<int64_t>(std::min<size_t>(bytes, 1 << 20)) * 1000000 / kBytesPerSecond;
+        until_ = std::min(until_ + bought, now + ahead_);
+    }
+
+private:
+    int64_t ahead_ = 0;
+    int64_t until_ = 0;
+};
+
+// How long one send() of a socket may wait, so that a whole answer keeps to its Pace. The web
+// server sends everything through a loop of its own (httpd_send_all in ESP-IDF 5.4.0), which goes
+// on as long as each send() gets a byte out, and each send() may wait as long as SO_SNDTIMEO
+// says. So with the server's 3 s for each, a client that reads a byte every 2.9 s would hold the
+// only task of the server for 3 s a byte. timed_send() in web.cpp asks wait() before each send(),
+// sets SO_SNDTIMEO to it, and tells sent() what went out.
+//
+// A send() returns after kSendWait at most, with what it got out, and one that got nothing fails
+// the answer. So a reader that stops is given up within 2 kSendWait of its last byte, the send()
+// under way and the next one, plus the second below for each: 8 s.
+//
+// The true worst case: lwIP looks at the time of a send() that waits only when the other side
+// confirms data or at its poll, every 1 s (NETCONN_TCP_POLL_INTERVAL of 2 times the TCP timer of
+// 500 ms, read in the lwIP of ESP-IDF 5.4.0, not measured). So one send() can take up to 1 s
+// more than it was given, and an answer its Pace plus 1 s. Then the next send() fails at once.
+class AnswerTime {
+public:
+    static constexpr int64_t kSendWait = 3000000;  // conf.send_wait_timeout of the server
+
+    // An answer starts, with `ahead` for its Pace. Its time counts from its first send(), so that
+    // the time a request took to arrive, such as an upload, is not taken from its answer. An
+    // ahead of 0: sends wait as the server says, kSendWait each
+    void begin(int64_t ahead)
+    {
+        ahead_ = ahead;
+        started_ = false;
+    }
+    // Before each send(): how long it may wait, in microseconds. Whole milliseconds and at least
+    // 1, because lwIP counts in those and takes 0 for no limit at all. 0: the time is up, send
+    // nothing.
+    int64_t wait(int64_t now)
+    {
+        if (ahead_ <= 0) {
+            return kSendWait;
+        }
+        if (!started_) {
+            started_ = true;
+            pace_.begin(now, ahead_);
+        }
+        const int64_t left = pace_.left(now);
+        return left > 0 ? std::min(kSendWait, (left + 999) / 1000 * 1000) : 0;
+    }
+    // After a send() that got `bytes` out. Without an answer under way it changes nothing that
+    // counts: wait() does not look, and begins the Pace afresh for the next answer
+    void sent(int64_t now, int bytes)
+    {
+        if (bytes > 0) {
+            pace_.went(now, static_cast<size_t>(bytes));
+        }
+    }
+
+private:
+    int64_t ahead_ = 0;
+    bool started_ = false;
+    Pace pace_;
+};
+
+// One AnswerTime for each task that sends. The server task answers, and the errands of the main
+// board send what an instrument answers from tasks of their own (main_board/errand.cpp), so one
+// clock for all would give an errand the deadline of another answer. A task takes a place the
+// first time it asks and keeps it, since these tasks never end. Only the task of a place uses its
+// clock, so that needs no lock. nullptr once all places are taken: sends then wait kSendWait each.
+template <size_t N>
+class AnswerClocks {
+public:
+    AnswerTime *of(const void *task)
+    {
+        for (size_t i = 0; i < N; i++) {
+            const void *who = task_[i].load();
+            if (who == nullptr && task_[i].compare_exchange_strong(who, task)) {
+                return &time_[i];
+            }
+            if (who == task) {
+                return &time_[i];
+            }
+        }
+        return nullptr;
+    }
+
+private:
+    std::atomic<const void *> task_[N] = {};
+    AnswerTime time_[N];
+};
+
+// An answer in pieces that keeps to a Pace. send(data, n) is true if the piece went out, now() is
+// the time. False if a piece failed or time ran out: then the connection has to be closed. The
+// Pace is checked between pieces only, and one piece may take long, see AnswerTime: that is what
+// holds the time within a piece, with the same rule, here it only ends sooner.
 constexpr size_t kAnswerPiece = 4096;
-constexpr int64_t kAnswerUs = 20000000;
+constexpr int64_t kAnswerUs = 20000000;  // ahead, for the Pace of an answer
 
 template <typename Send, typename Now>
 bool send_in_pieces(const char *data, size_t size, Send send, Now now, size_t piece = kAnswerPiece,
-                    int64_t limit = kAnswerUs)
+                    int64_t ahead = kAnswerUs)
 {
-    const int64_t until = now() + limit;
+    Pace pace;
+    pace.begin(now(), ahead);
     for (size_t at = 0; at < size; at += piece) {
-        if (now() > until || !send(data + at, std::min(piece, size - at))) {
+        const size_t n = std::min(piece, size - at);
+        if (pace.left(now()) < 0 || !send(data + at, n)) {
             return false;
         }
+        pace.went(now(), n);
     }
     return true;
 }

@@ -62,6 +62,9 @@ The SID has an RP2350 for its sound. The others need none: their ESP32-S3 makes 
 - The instrument's own USB keyboard works in both, so that a second person can play (decided 2026-12-20).
 - Both players have their own keys, pedal, wheels and pressure. Where the sound has one value for both, the last one moved wins. Who leaves puts back only what he moved last.
 - If both play one instrument at once, both are heard until its voices run out. Then the oldest note ends.
+- Sound off or notes off from one keyboard (controller 120 or 123) ends what that keyboard holds, and the other one keeps its keys. Accepted: a key the other player still holds on that channel ends later all the same, and that can cut a new note of the same pitch that somebody started in between.
+- Stop all sound, from a button of either keyboard, the page or the main board, silences everything at once. Each player's keys are forgotten by the part of the firmware that plays them, in its next round.
+- The keyboard plugged into the instrument plays for the band too, from the start, once the main board asks for it. A switch on the instrument's page, and the same one on its card on the main board, turns that off: then it plays only its own instrument and the band gets nothing of it (owner, 2026-12-21). The last change on either side counts, and the instrument keeps it over a restart.
 - The first plan had a slide switch for Solo and Band on every instrument. With Add and Remove on the main board nothing has to be set there. Whether a case still gets one is open.
 
 ## Several keyboards, pads and knobs

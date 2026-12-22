@@ -513,7 +513,7 @@ Messages of the MIDI kind that reach you: notes, pressure of keys, controllers, 
 
 Each one has a number, a kind, a lowest and highest value, and a name.
 
-- 1 is the volume and 2 is mute, where 1 is silent. 3 to 5 are for SID tunes, and 6 to 15 are reserved. Yours start at 16 (`band::SET_OWN`).
+- 1 is the volume and 2 is mute, where 1 is silent. 3 to 5 are for SID tunes, 6 is the switch for a keyboard in your own port (see `usb_midi.cpp` below), and 7 to 15 are reserved. Yours start at 16 (`band::SET_OWN`).
 - A number never changes its meaning in a later version, because main boards store it with a knob. Add new ones, never reuse an old one.
 - Kinds: value, choice, switch, press (does something once) and level (like a wheel: not stored and not told back).
 - Lowest and highest are -32768 to 32767, and no more than 16383 steps apart.
@@ -643,7 +643,7 @@ What is in the way today, all in `host/esp32-web/main/`:
 - `settings.cpp` has one fixed table with the settings of the SID in it.
 - `unit.cpp` joins `BandUnit` to the radio, and calls the player, sounds and profiles of the SID directly.
 - `wifi.cpp` gets the names of the networks and what it calls in others when it is compiled.
-- `usb_midi.cpp` needs functions of `midi.h`, which is the keyboard code of the SID. Nothing else: an instrument whose own keyboard can also play the band when the main board asks for it (PORT) hands it three functions with `usb_midi::use_port()` before `usb_midi::start()`, as `main.cpp` of the SID does with those of `sid_unit.cpp`. Without that call everything is played on the instrument itself.
+- `usb_midi.cpp` needs functions of `midi.h`, which is the keyboard code of the SID. Nothing else: an instrument whose own keyboard can also play the band when the main board asks for it (PORT) hands it three functions with `usb_midi::use_port()` before `usb_midi::start()`, as `main.cpp` of the SID does with those of `sid_unit.cpp`. Without that call everything is played on the instrument itself. Such an instrument lists setting 6, a switch "Band uses the keyboard here" that is on from the start and kept over restarts, and returns it from `shares_port()` of `BandUnit::Host`: while it is false, `BandUnit` keeps the port at 0 whatever the main board asks. The SID does it in `sid_unit.cpp`.
 - The list of files, the flash layout and the build options belong to one project.
 
 Clean already: `common/`, `band_unit`, `band_radio`, `band_net.h`, `status_light`, `text` and `portal`.

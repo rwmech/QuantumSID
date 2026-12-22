@@ -169,7 +169,7 @@ The list names a unit by the 6 bytes it has in its HELLO, never by its place. So
 
 ## Keys from the port of a unit
 
-Agreed 2026-12-20 for units and the MIDI bridge. The SID takes PORT and sends MIDI and KEYBOARD (lane/unit 8318552). The main board sends PORT and takes MIDI and KEYBOARD from units (lane/main-board), tested on the PC only.
+Agreed 2026-12-20 for units and the MIDI bridge. The SID carries out PORT and the switch below, the MIDI bridge PORT alone, both tested on a PC. The main board sends PORT and takes MIDI and KEYBOARD from units (lane/main-board), tested on the PC only. It does not carry out the switch yet.
 
 Keyboards and pads can be plugged into the main board, into an instrument, or into a MIDI bridge. Wherever they are, the main board decides what they play. So a unit can pass on what is played on its own USB port.
 
@@ -186,6 +186,31 @@ Keyboards and pads can be plugged into the main board, into an instrument, or in
 - A new bit in HELLO, 64, says that a unit can do this.
 - The main board never sends back to a unit, as keys, what came from it. A piano that sounds by itself would play each key twice, and gear that echoes would never stop.
 - Limit: a unit has one port. What comes from an adapter with several sockets is one stream, so a key that two of them hold counts as one.
+
+### The switch of the instrument
+
+Decided by the owner 2026-12-21: a keyboard plugged into an instrument is used by the band from the start, as a device of the mapper, and a switch on the instrument's page and on its card on the main board turns that off, so it plays only its own instrument. The main session picked: on means PORT 1, off means PORT 0. The last change on either side counts.
+
+The switch is setting 6 of the unit (see Settings), kind 2, 1 is on. No new message, no new bit and no new version.
+
+The unit:
+
+- Lists setting 6 in SETTINGS if it has CAN_PORT and a switch for it. The SID has, 1 from the factory and stored over restarts. The MIDI bridge has CAN_PORT and no switch yet, so it always counts as on. Its page shows the same switch, and CHANGED tells every change, whoever made it, as for any setting.
+- Remembers the last PORT that came, and uses it only while 6 is 1. While 6 is 0 it uses 0, whatever PORT says: it plays the keyboard itself and sends nothing of it, no MIDI and no KEYBOARD.
+- When 6 goes to 1 the last PORT counts at once, with KEYBOARD if that is not 0. When it goes to 0 the port is 0 at once, its MIDI stops, and the main board lets go of it after 300 ms without MIDI, as after any drop.
+- Out of the band the last PORT is forgotten, as before, and the switch stays as it is.
+
+What the main board does, for the mapper lane:
+
+- Reads setting 6 from the SETTINGS of each unit with CAN_PORT. A unit that has CAN_PORT and does not list it, such as the MIDI bridge or a SID from before 2026-12-21, counts as on, and its card shows no switch.
+- Shows it as the switch on the card. A move sends SETTING 6 with 0 or 1, with the usual rules of SETTING. The main board stores it nowhere and never sends it by itself, also not after a WELCOME: the instrument keeps it, so whichever side moved it last counts. While the unit is not there the switch cannot be moved.
+- With 6 at 1 it sends PORT 1, or what the mapping works out: 2 when the keys of that keyboard play another instrument. With 6 at 0 it sends PORT 0. It sends PORT again after every CHANGED of 6, and after each WELCOME as before.
+- When 6 goes to 0 it lets go at once of what that port holds, instead of waiting the 300 ms, and drops MIDI and KEYBOARD from that unit that were still on their way.
+
+Older boards together:
+
+- New instrument, main board from before: it sends no PORT, so the port stays 0 and the keyboard plays only its own instrument, whatever the switch says. Such a main board shows setting 6 among the others where it shows the settings, and a move there is kept by the instrument and does nothing until a newer main board asks for the port.
+- Older instrument, new main board: no setting 6, so it counts as on, as above. To keep its keyboard to itself the main board sends PORT 0.
 
 The MIDI bridge is a unit of kind 4, MIDI gear. A main board that does not know that kind shows it like 0.
 
@@ -210,10 +235,13 @@ Several devices that play one unit are one player for it. The main board puts th
 | 1 | volume |
 | 2 | mute, 1 is silent |
 | 3 to 5 | voices 1 to 3 of a SID tune, 1 is heard |
-| 6 to 15 | reserved |
+| 6 | the keyboard on the unit's own USB port plays for the band too, 1 yes. Only from units with CAN_PORT, see "The switch of the instrument" |
+| 7 to 15 | reserved |
 | 16 and up | the unit's own |
 
-A unit lists only those it has. Those of the SID unit are in host/esp32-web/main/offers.cpp: 16 to 32 for the whole board, and from 4096 on the sound editor, 256 numbers for each of the three sounds.
+A unit lists only those it has. Those of the SID unit are in host/esp32-web/main/offers.cpp, 254 of them: 1 to 6, 16 to 32 for the whole board, and from 4096 on the sound editor, 256 numbers for each of the three sounds.
+
+A unit offers 256 settings at most (`BandUnit::kMostRows` in host/esp32-web/main/band_unit.h), and a main board keeps 512 of one unit (`Conductor::kMostRows`). A unit with more than 256 gives 256 as the length of the list and only the first 256 in it, and sends no CHANGED at all, since it has room for no more values than that. SETTING still reaches all of its own. The SID has 2 to spare: a test fails once its list grows past 256 (`the_settings_of_the_sid_fit_into_a_unit` in host/esp32-web/tests/board_test.cpp), so a new setting of the SID needs that limit raised first, on the unit, which costs 5 bytes of RAM for each setting.
 
 ## Time
 
