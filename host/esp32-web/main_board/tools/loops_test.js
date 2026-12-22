@@ -303,7 +303,7 @@
     const clicked = CLICK.log.length;
     await test('recording starts on the next bar', () => type('F9'), () => loopAt(1).state === 'armed' && !loopAt(1).lead && /Starts in \d/.test(inList(1, 'record').closest('li').textContent),
       5000, trackSays(1));
-    await test('without a click, as the metronome is off', null, () => CLICK.log.length === clicked);
+    await test('without a click, as the metronome is off', () => wait(1200), () => CLICK.log.length === clicked);  // two beats and more
     await test('and begins', null, () => loopAt(1).state === 'recording', 9000);
     await test('what is played is in the loop, with its time', async () => {
       await until(() => headOf(1) > 900);
