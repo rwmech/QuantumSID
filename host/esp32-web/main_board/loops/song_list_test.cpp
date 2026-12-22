@@ -1,0 +1,273 @@
+/*
+ * song_list_test.cpp
+ * Description: PC tests of the songs kept on the main board, with files in memory
+ * Status: complete
+ * Required: tests/main.cpp, song_list.cpp, main/text.cpp, common/qsid_crc.cpp
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include <string.h>
+
+#include <map>
+#include <string>
+#include <vector>
+
+#include "qsid_crc.h"
+#include "song_list.h"
+#include "test.h"
+
+#define SAYS_IN(text, part) CHECK((text) && strstr(text, part))
+
+using song_list::List;
+using song_list::Store;
+
+namespace {
+
+struct Memory : Store {
+    std::map<std::string, std::vector<uint8_t>> files;
+    size_t total = 1 << 20;
+    bool broken = false;
+    Is read(const char *path, uint8_t *to, size_t room, size_t &size) override
+    {
+        const auto f = files.find(path);
+        if (f == files.end()) {
+            return Is::None;
+        }
+        size = std::min(room, f->second.size());
+        memcpy(to, f->second.data(), size);
+        return Is::There;
+    }
+    bool save(const char *path, const void *data, size_t size) override
+    {
+        if (broken) {
+            return false;
+        }
+        const uint8_t *const p = static_cast<const uint8_t *>(data);
+        files[path] = std::vector<uint8_t>(p, p + size);
+        return true;
+    }
+    bool drop(const char *path) override { return files.erase(path) == 1; }
+    size_t free_bytes() override
+    {
+        size_t used = 0;
+        for (const auto &f : files) {
+            used += f.second.size();
+        }
+        return used < total ? total - used : 0;
+    }
+};
+
+const uint8_t kSong[] = {'M', 'T', 'h', 'd', 1, 2, 3};
+
+std::string listed(List &l)
+{
+    Json j;
+    j.obj();
+    l.list(j);
+    j.end_obj();
+    return j.text();
+}
+
+}  // namespace
+
+TEST(song_names)
+{
+    for (const char *bad : {"", " Jam", "Jam ", ".Jam", "Jam.", "Ja\nm", "Ja\x01m", "\xff\xfe",
+                            "123456789012345678901234567890123456789012345678"}) {
+        CHECK(List::bad_name(bad) != nullptr);
+    }
+    for (const char *good : {"Jam", "A", "Jam 2", "Caf\xc3\xa9 au lait", "j.a.m", "12345678901234567890123456789012345678901234567"}) {
+        CHECK(List::bad_name(good) == nullptr);
+    }
+    CHECK(List::bad_name(nullptr) != nullptr);
+}
+
+TEST(songs_are_saved_found_and_listed)
+{
+    Memory m;
+    List l(&m);
+    CHECK(l.save("Jam", kSong, sizeof kSong, 1, true) != nullptr);  // not loaded yet
+    CHECK(l.load());
+    CHECK(!l.save("Jam", kSong, sizeof kSong, 100, true));
+    CHECK(!l.save("ballad", kSong, 3, 200, true));
+    CHECK_EQ(l.find("JAM"), l.find("jam"));
+    CHECK(l.find("jam") >= 0);
+    CHECK(l.find("jAZ") < 0);  // the same first letter is not enough
+    CHECK(l.save("JAM", kSong, sizeof kSong, 1, true) != nullptr);  // taken, also in other letters
+    CHECK(!l.save("JAM", kSong, 4, 300, false));                    // Save: in its place
+    CHECK_EQ(strcmp(l.entry(l.find("jam")).name, "JAM"), 0);
+    CHECK_EQ(l.entry(l.find("jam")).size, 4u);
+    CHECK(listed(l).find(R"({"songs":[{"name":"ballad","size":3,"date":200},{"name":"JAM","size":4,"date":300}],"free":)") == 0);
+    // Read again after a restart
+    List again(&m);
+    CHECK(again.load());
+    CHECK(listed(again) == listed(l));
+    uint8_t back[16];
+    size_t size = 0;
+    CHECK(!again.read("Ballad", back, sizeof back, size));
+    CHECK_EQ(size, 3u);
+    CHECK(again.read("nothing", back, sizeof back, size) != nullptr);
+}
+
+TEST(songs_are_renamed_copied_and_deleted)
+{
+    Memory m;
+    List l(&m);
+    CHECK(l.load());
+    CHECK(!l.save("Jam", kSong, sizeof kSong, 1, true));
+    CHECK(!l.save("Ballad", kSong, sizeof kSong, 1, true));
+    CHECK(l.rename("Jam", "ballad") != nullptr);  // that is another song
+    CHECK(l.rename("Jam", " x") != nullptr);
+    CHECK(!l.rename("Jam", "JAM"));  // the same one in other letters
+    CHECK(!l.rename("jam", "Blues"));
+    CHECK(l.find("Jam") < 0 && l.find("blues") >= 0);
+    char made[song_list::kName];
+    static uint8_t work[1024];
+    CHECK(!l.duplicate("Blues", made, work, sizeof work));
+    CHECK_EQ(strcmp(made, "Blues 2"), 0);
+    CHECK(!l.duplicate("blues", made, work, sizeof work));
+    CHECK_EQ(strcmp(made, "Blues 3"), 0);
+    CHECK(l.entry(l.find("Blues 2")).place != l.entry(l.find("Blues")).place);
+    const std::string long_name(46, 'x');
+    CHECK(l.save((long_name + "\xc3\xa9").c_str(), kSong, sizeof kSong, 1, true) != nullptr);  // 48 bytes: too long
+    CHECK(!l.save((std::string(44, 'y') + "\xc3\xa9").c_str(), kSong, sizeof kSong, 1, true));
+    CHECK(!l.duplicate((std::string(44, 'y') + "\xc3\xa9").c_str(), made, work, sizeof work));
+    CHECK(std::string(made) == std::string(44, 'y') + " 2");  // cut before the character
+    const size_t files = m.files.size();
+    CHECK(!l.remove("BLUES"));
+    CHECK_EQ(m.files.size(), files - 1);
+    CHECK(l.remove("Blues") != nullptr);
+    List again(&m);
+    CHECK(again.load());
+    CHECK(again.find("Blues") < 0 && again.find("Blues 2") >= 0 && again.find("Ballad") >= 0);
+}
+
+TEST(the_board_keeps_64_songs_and_room_for_two_copies)
+{
+    Memory m;
+    List l(&m);
+    CHECK(l.load());
+    for (int i = 0; i < 64; i++) {
+        CHECK(!l.save(("Song " + std::to_string(i)).c_str(), kSong, sizeof kSong, 1, true));
+    }
+    SAYS_IN(l.save("One more", kSong, sizeof kSong, 1, true), "64 songs");
+    CHECK(!l.save("Song 7", kSong, sizeof kSong, 2, false));  // in its place
+    CHECK(!l.remove("Song 3"));
+    CHECK(!l.save("One more", kSong, sizeof kSong, 1, true));
+    Memory small;
+    small.total = 35000;
+    List s(&small);
+    CHECK(s.load());
+    static uint8_t big[9000];
+    CHECK(!s.save("Big", big, sizeof big, 1, true));
+    SAYS_IN(s.save("Bigger", big, sizeof big, 1, true), "full");  // 2 copies would not fit after it
+    CHECK(!s.save("Big", big, 5000, 1, false));  // smaller in its own place
+    small.broken = true;
+    CHECK(s.save("Other", kSong, sizeof kSong, 1, true) != nullptr);
+    small.broken = false;
+    CHECK(s.find("Other") < 0);
+}
+
+TEST(a_broken_list_of_songs)
+{
+    Memory m;
+    List l(&m);
+    CHECK(l.load());
+    CHECK(!l.save("Jam", kSong, sizeof kSong, 1, true));
+    CHECK(!l.save("Blues", kSong, sizeof kSong, 1, true));
+    const std::vector<uint8_t> good = m.files[List::kList];
+    for (size_t cut = 0; cut < good.size(); cut++) {  // cut short
+        m.files[List::kList] = std::vector<uint8_t>(good.begin(), good.begin() + static_cast<long>(cut));
+        List b(&m);
+        CHECK(b.load() && b.lost() && b.find("Blues") < 0);
+    }
+    for (size_t i = 0; i < good.size(); i++) {  // any byte changed
+        m.files[List::kList] = good;
+        m.files[List::kList][i] ^= 0x41;
+        List b(&m);
+        CHECK(b.load() && b.lost() && b.find("Jam") < 0);
+    }
+    m.files[List::kList] = good;
+    List b(&m);
+    CHECK(b.load() && !b.lost() && b.find("Blues") >= 0);
+    m.files[List::kList][0] = 'X';
+    List c(&m);  // a new list over a lost one
+    CHECK(c.load() && c.lost());
+    CHECK(!c.save("New", kSong, sizeof kSong, 1, true));
+    List d(&m);
+    CHECK(d.load() && !d.lost() && d.find("New") >= 0);
+    m.broken = true;  // a store that is not ready
+    struct NotYet : Memory {
+        Is read(const char *, uint8_t *, size_t, size_t &) override { return Is::Broken; }
+    } not_yet;
+    List e(&not_yet);
+    CHECK(!e.load() && !e.loaded());
+    SAYS_IN(e.save("Jam", kSong, sizeof kSong, 1, true), "still being read");
+    CHECK(listed(e).find("error") == std::string::npos);
+    // One that never can be read is given up after a while, and the page hears why
+    int tries = 1;
+    do {
+        tries++;
+    } while (!e.load() && tries < 100);
+    CHECK_EQ(tries, List::kTries);
+    CHECK(e.loaded() && e.unread() && e.find("Jam") < 0);
+    CHECK(listed(e).find("could not be read") != std::string::npos);
+    CHECK(!e.save("Jam", kSong, sizeof kSong, 1, true));
+    CHECK(listed(e).find("Jam") != std::string::npos);
+}
+
+// An entry that is left out leaves nothing behind: a good one at place 0 after it stays, and its
+// file is not written over by the next save
+TEST(a_bad_entry_does_not_hide_a_good_one)
+{
+    Memory m;
+    std::vector<uint8_t> raw = {'Q', 'S', 'L', '1', 2};
+    const auto entry = [&](uint8_t place, const char *name) {
+        raw.push_back(place);
+        const uint8_t numbers[8] = {sizeof kSong, 0, 0, 0, 1, 0, 0, 0};  // size and date
+        raw.insert(raw.end(), numbers, numbers + 8);
+        raw.push_back(static_cast<uint8_t>(strlen(name)));
+        raw.insert(raw.end(), name, name + strlen(name));
+    };
+    entry(3, " Bad");  // no name begins with a space
+    entry(0, "Jam");
+    const uint32_t crc = qsid::crc32(raw.data(), raw.size());
+    for (int i = 0; i < 4; i++) {
+        raw.push_back(static_cast<uint8_t>(crc >> (8 * i)));
+    }
+    m.files[List::kList] = raw;
+    const std::vector<uint8_t> jam(kSong, kSong + sizeof kSong);
+    m.files["/fs/s/0.mid"] = jam;
+    List l(&m);
+    CHECK(l.load() && !l.lost() && l.find("Jam") >= 0 && l.find(" Bad") < 0);
+    const uint8_t other[] = {'M', 'T', 'h', 'd', 9, 9};
+    CHECK(!l.save("Other", other, sizeof other, 1, true));
+    CHECK(m.files["/fs/s/0.mid"] == jam);
+    List after(&m);
+    CHECK(after.load() && after.find("Jam") >= 0 && after.find("Other") >= 0);
+}
+
+TEST(a_recovery_copy)
+{
+    Memory m;
+    List l(&m);
+    CHECK(l.load());
+    CHECK(!l.copy_of());
+    CHECK(l.keep_copy("Jam", kSong, sizeof kSong));
+    CHECK(l.copy_of() && strcmp(l.copy_of(), "Jam") == 0);
+    List after(&m);  // a restart
+    CHECK(after.load());
+    CHECK(after.copy_of() && strcmp(after.copy_of(), "Jam") == 0);
+    uint8_t back[16];
+    size_t size = 0;
+    CHECK(after.read_copy(back, sizeof back, size) && size == sizeof kSong);
+    after.drop_copy();
+    CHECK(!after.copy_of() && m.files.count(List::kCopy) == 0);
+    CHECK(after.keep_copy("", kSong, sizeof kSong));  // a song without a name
+    List third(&m);
+    CHECK(third.load() && third.copy_of() && !*third.copy_of());
+    m.files[List::kCopyName] = std::vector<uint8_t>{' ', '/', 0};  // nonsense comes back without a name
+    List fourth(&m);
+    CHECK(fourth.load() && fourth.copy_of() && !*fourth.copy_of());
+}

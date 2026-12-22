@@ -27,7 +27,7 @@ struct View {
         band::Looper::State state;
         uint8_t slot, bars, voices;
         bool mute, solo, taken, lost;
-        int events, undos, redos;
+        int events;
         uint32_t changed;  // another number whenever the page has to ask for the pattern again
         int64_t origin;    // the tick of the band at which the loop started
         int32_t early;
@@ -39,12 +39,24 @@ struct View {
     uint8_t count_in, new_bars;
     int8_t click = -1;  // the track that plays it, -1: none
     bool kept = true;   // over a restart
+    struct Past {       // of the whole song, for undo and redo
+        int undos = 0, redos = 0;
+        uint32_t changes = 0;  // another number after each change of it
+        bool has_undo = false, has_redo = false;
+        band::Looper::Step undo, redo;  // what they would do
+    } past;
     struct Song {       // filled in by song_json.h
         bool playing = false;
         int entries = 0, bars = 0;
         int entry = -1;      // that plays now, -1 for none
         int64_t began = 0;   // the tick of the band at which that entry began
         char title[band::Song::kTitle] = {};
+        // Of the songs kept on the board: the name of the one that is open, "" for a new one, and
+        // that of a recovery copy from before the restart, with copy false if there is none. The
+        // copies made since are not shown, since they are of what is open
+        char name[band::Song::kTitle] = {};
+        bool unsaved = false, copy = false;
+        char copy_of[band::Song::kTitle] = {};
     } song;
 };
 
@@ -57,7 +69,9 @@ constexpr size_t kHead = 8;
 constexpr size_t kMostBytes = kHead + band::kMaxEvents * band::kEventSize;
 size_t pattern(const band::Looper &l, int track, int slot, uint8_t *out, size_t room);
 
-// What the page asks for. Null, or what is wrong in words
+// What the page asks for. Null, or what is wrong in words. {"do": "undo"} and {"do": "redo"} are of
+// the whole song and name no track. They name the number of the past that the page has seen
+// ("past"), and are refused if it has changed since, so that nobody takes back what he has not seen
 const char *change(band::Looper &l, band::Looper::Host &host, const cJSON *body, uint64_t now);
 
 // Events to take out and to put in, all of them or none: track (1), slot (1), how many (2), the

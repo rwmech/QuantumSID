@@ -13,6 +13,7 @@
 #include <map>
 #include <set>
 
+#include "band_json.h"
 #include "both.h"
 #include "looping.h"
 #include "qsid_crc.h"
@@ -82,6 +83,34 @@ struct Disk : Looping::Files {
     }
 };
 
+// The songs kept on the board, in memory. With the gates checked, as the disk does it
+struct Shelf : song_list::Store {
+    explicit Shelf(Gates &g) : gates(&g) {}
+    Gates *gates;
+    std::map<std::string, Bytes> file;
+    int saves = 0;
+    Is read(const char *path, uint8_t *to, size_t room, size_t &size) override
+    {
+        CHECK(!gates->band && !gates->loops);
+        const auto f = file.find(path);
+        if (f == file.end()) {
+            return Is::None;
+        }
+        size = std::min(room, f->second.size());
+        std::copy(f->second.begin(), f->second.begin() + static_cast<long>(size), to);
+        return Is::There;
+    }
+    bool save(const char *path, const void *data, size_t size) override
+    {
+        CHECK(!gates->band && !gates->loops);
+        saves++;
+        file[path] = Bytes(static_cast<const uint8_t *>(data), static_cast<const uint8_t *>(data) + size);
+        return true;
+    }
+    bool drop(const char *path) override { return file.erase(path) == 1; }
+    size_t free_bytes() override { return 8 << 20; }
+};
+
 std::string hex(const uint8_t id[6])
 {
     char text[13];
@@ -92,6 +121,7 @@ std::string hex(const uint8_t id[6])
 struct Stage : Both {
     Gates gates;
     Disk disk{gates};
+    Shelf shelf{gates};
     std::unique_ptr<Looping::Room> room;
     std::unique_ptr<Inbox> inbox;
     std::unique_ptr<Looping> loops;
@@ -110,6 +140,7 @@ struct Stage : Both {
         inbox.reset(new Inbox());
         main->listen(inbox.get());
         loops.reset(new Looping(*room, *main, *inbox, gates.of_loops, gates.of_band));
+        loops->use_shelf(shelf);
         due = 0;
     }
     // As the task of the loops and the one that has time do it
@@ -122,6 +153,7 @@ struct Stage : Both {
         if (now >= keep_at) {
             keep_at = now + 100000;
             loops->keep(disk, now);
+            loops->keep_copy(now);
         }
     }
     void key(uint8_t status, uint8_t d1, uint8_t d2)
@@ -150,7 +182,8 @@ struct Stage : Both {
     const char *ask(const std::string &what, const Unit *u = nullptr, int track = 0, const std::string &more = "", int slot = -1)
     {
         const uint32_t as_of = slot >= 0 ? changed_of(track, slot) : track >= 0 && track < band::kTracks ? shown(track).changed : 0;
-        const std::string text = "{\"do\":\"" + what + "\",\"track\":" + std::to_string(track) + ",\"unit\":\"" + hex(u ? u->id : unit.id) +
+        const std::string past = what == "undo" || what == "redo" ? ",\"past\":" + std::to_string((shown(), seen.past.changes)) : "";
+        const std::string text = "{\"do\":\"" + what + "\"" + past + ",\"track\":" + std::to_string(track) + ",\"unit\":\"" + hex(u ? u->id : unit.id) +
                                  "\",\"changed\":" + std::to_string(as_of) + (slot >= 0 ? ",\"slot\":" + std::to_string(slot) : "") + more + "}";
         cJSON *const body = cJSON_Parse(text.c_str());
         CHECK(body != nullptr);
@@ -224,6 +257,9 @@ struct Stage : Both {
     }
 };
 
+// What it heard last, nothing if it heard nothing, so that a bug that sends nothing fails by name
+Bytes last(const Unit &u) { return u.all.empty() ? Bytes() : u.all.back(); }
+
 int starts(const Unit &u, uint8_t note)
 {
     return static_cast<int>(std::count_if(u.all.begin(), u.all.end(), [&](const Bytes &m) { return (m[0] & 0xf0) == 0x90 && m[1] == note && m[2]; }));
@@ -239,6 +275,41 @@ void pad(Stage &s, const Unit &u, int track, uint8_t note)
     CHECK(!s.edit(u, track, e, s.shown(track).changed));
     CHECK(!s.ask("play", &u, track));
 }
+
+// A second keyboard at the main board, as device d
+void plug(Stage &s, int d)
+{
+    band::Keyboard k = {true, 0x0123, static_cast<uint16_t>(0x100 + d), {}};
+    snprintf(k.name, sizeof k.name, "Example Keys %d", d);
+    s.main->device(d, k, s.now);
+}
+
+void on(Stage &s, int d, uint8_t status, uint8_t d1, uint8_t d2)  // a key of device d
+{
+    const uint8_t msg[3] = {status, d1, d2};
+    s.main->key(d, msg, sizeof msg, s.now);
+    s.woken = true;
+}
+
+// Record is pressed for that track, four bars, and the clock is counted in
+void recording(Stage &s, const Unit &u, int track)
+{
+    CHECK(!s.set("\"newBars\":4"));
+    CHECK(!s.ask("record", &u, track, ",\"on\":true"));
+    s.begun(1);
+    s.until(1);
+    s.pass(2);
+    SAME(s.is(track), "recording");
+}
+
+void port_keys(Unit &u)
+{
+    u.abilities |= band::CAN_PORT;
+    u.on_port = {true, 0x0abc, 0x0def, {}};
+    strcpy(u.on_port.name, "Example Keys");
+}
+
+int64_t ticks(int ms) { return static_cast<int64_t>(ms) * 3840 * 1000 / kBar; }
 
 void run_clock(Stage &s)
 {
@@ -291,7 +362,7 @@ TEST(somebody_plays_with_a_loop)
     CHECK_EQ(starts(s.unit, 40), 2);
     CHECK(!s.ask("undo"));
     CHECK_EQ(s.notes().size(), 16u);
-    // A note of the page: an octave higher
+    // A note of the page: an octave higher, on the number that undo gave for the loop it names
     band::Edit e = {true, true, s.first(), s.first()};
     e.in.a = 84;
     CHECK(!s.edit(s.unit, 0, e, s.changed));
@@ -327,6 +398,189 @@ TEST(somebody_plays_with_a_loop)
     CHECK(s.unit.all.empty());
     SAME(s.is(), "stopped");
     CHECK_EQ(s.unit.sounds(), 0);
+}
+
+// The review of c233895: a loop on the SID records what is played on the keyboard plugged into it,
+// which the SID plays itself and which never comes back to it while that is played
+TEST(a_loop_records_the_keyboard_on_its_instrument)
+{
+    Stage s;
+    s.unit.abilities |= band::CAN_PORT;
+    s.unit.on_port = {true, 0x0abc, 0x0def, {}};
+    strcpy(s.unit.on_port.name, "Example Keys");
+    if (!s.join()) {
+        return;
+    }
+    s.pass(500);
+    CHECK_EQ(s.unit.port_use, band::PORT_COPY);
+    CHECK(!s.set("\"newBars\":4"));
+    CHECK(!s.ask("record", nullptr, 0, ",\"on\":true"));
+    s.begun(1);
+    s.until(1);  // counted in
+    s.pass(2);
+    SAME(s.is(), "recording");
+    s.unit.all.clear();
+    for (int i = 0; i < 4; i++) {
+        s.until(1 + i + 0.001);
+        s.unit.press(s.now, 0x90, static_cast<uint8_t>(60 + i), 100);
+        s.woken = true;
+        s.pass(100);
+        s.unit.press(s.now, 0x80, static_cast<uint8_t>(60 + i), 0);
+        s.woken = true;
+    }
+    s.until(4.99);
+    CHECK_EQ(s.notes().size(), 4u);
+    CHECK_EQ(starts(s.unit, 60), 0);  // it played them itself
+    CHECK(s.unit.own[0][60] == false);
+    s.until(5.5);
+    CHECK_EQ(starts(s.unit, 60), 1);  // and now the loop
+}
+
+// The review of 4b29af8: a loop records a second keyboard at the main board just as the first
+TEST(a_loop_records_a_second_device)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    plug(s, 1);
+    recording(s, s.unit, 0);
+    for (int i = 0; i < 4; i++) {
+        s.until(1 + i + 0.001);
+        on(s, 1, 0x90, static_cast<uint8_t>(60 + i), 100);
+        s.pass(100);
+        on(s, 1, 0x80, static_cast<uint8_t>(60 + i), 0);
+    }
+    s.until(4.99);
+    const std::vector<band::Event> all = s.notes();
+    CHECK_EQ(all.size(), 4u);
+    for (size_t i = 0; i < all.size(); i++) {
+        CHECK_EQ(all[i].a, 60 + i);
+        CHECK(all[i].length < ticks(200));
+    }
+}
+
+// The review of 4b29af8: the loop is on the one that is not chosen, and a split and a layer play it
+TEST(a_loop_on_the_one_not_chosen_records_a_split_and_a_layer)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    recording(s, s.unit, 0);
+    CHECK(s.main->choose(2, s.now) == Result::Ok);
+    devices::Setup split = {};
+    split.parts = 2;
+    split.part[0] = {0, 59, 1, {}};
+    memcpy(split.part[0].target[0].id, s.unit.id, 6);
+    split.part[1] = {60, 127, 2, {}};
+    split.part[1].target[0].chosen = 1;
+    memcpy(split.part[1].target[1].id, s.unit.id, 6);
+    split.part[1].target[1].transpose = 12;
+    CHECK(s.main->plays(0, split, s.now) == Result::Ok);
+    s.pass(50);
+    SAME(s.is(0), "recording");
+    s.until(1.001);
+    s.tap(48, 100);  // the lower part, to the loop's instrument alone
+    s.until(2.001);
+    s.tap(64, 100);  // the upper part: the chosen one, and the loop's an octave up
+    s.until(4.99);
+    const std::vector<band::Event> all = s.notes();
+    CHECK_EQ(all.size(), 2u);
+    CHECK(all.size() == 2 && all[0].a == 48 && all[1].a == 76);
+    CHECK(s.notes(1).empty());
+    CHECK_EQ(starts(s.other, 64), 1);
+}
+
+// The review of 4b29af8: the pedal and the wheel of the keyboard on the instrument's own port go
+// into its loop, and so does the end of a key when that keyboard is pulled out
+TEST(a_loop_records_the_wheels_and_the_pulled_out_keyboard_of_its_instrument)
+{
+    Stage s;
+    port_keys(s.unit);
+    if (!s.join()) {
+        return;
+    }
+    s.pass(500);
+    CHECK_EQ(s.unit.port_use, band::PORT_COPY);
+    recording(s, s.unit, 0);
+    s.until(1.001);
+    s.unit.press(s.now, 0xb0, 64, 127);
+    s.unit.press(s.now, 0xe0, 0, 80);
+    s.unit.press(s.now, 0x90, 60, 100);
+    s.woken = true;
+    s.pass(300);
+    s.unit.on_port = {};  // pulled out with the key down
+    s.woken = true;
+    s.pass(400);
+    s.until(4.99);
+    bool pedal = false, bend = false;
+    int keys = 0;
+    for (const band::Event &e : s.notes()) {
+        pedal |= e.kind == band::EVENT_CONTROL && e.a == 64 && e.b == 127;
+        bend |= e.kind == band::EVENT_BEND && e.b == 80;
+        if (e.kind == band::EVENT_NOTE && e.a == 60) {
+            keys++;
+            CHECK(e.length < ticks(1000));  // not until the end of the recording
+        }
+    }
+    CHECK(pedal);
+    CHECK(bend);
+    CHECK_EQ(keys, 1);
+}
+
+// The review of 4b29af8: two keyboards on one note are two starts and one end, the end of the
+// last key, as the instrument hears them. Also when one of them is on the instrument's own port,
+// and whichever lets go first
+TEST(two_keys_on_one_note_end_in_the_loop_with_the_last)
+{
+    for (int round = 0; round < 4; round++) {
+        const bool own = round & 1, second_first = round & 2;
+        Stage s;
+        if (own) {
+            port_keys(s.unit);
+        }
+        if (!s.join()) {
+            return;
+        }
+        s.pass(500);
+        if (!own) {
+            plug(s, 1);
+        }
+        recording(s, s.unit, 0);
+        s.until(1.001);
+        const auto second = [&](uint8_t status, uint8_t velocity) {
+            if (own) {
+                s.unit.press(s.now, status, 60, velocity);
+                s.woken = true;
+            } else {
+                on(s, 1, status, 60, velocity);
+            }
+        };
+        second(0x90, 100);
+        s.pass(50);
+        s.key(0x90, 60, 100);
+        s.pass(100);
+        // One lets go, the other key holds it
+        if (second_first) {
+            second(0x80, 0);
+        } else {
+            s.key(0x80, 60, 0);
+        }
+        s.pass(300);
+        if (second_first) {
+            s.key(0x80, 60, 0);
+        } else {
+            second(0x80, 0);
+        }
+        s.until(4.99);
+        const std::vector<band::Event> all = s.notes();
+        CHECK_EQ(all.size(), 2u);
+        if (all.size() == 2) {
+            const int64_t from = all[0].at, to = all[1].at + all[1].length;
+            CHECK(to - from >= ticks(420) && to - from <= ticks(480));
+        }
+    }
 }
 
 // The first key is beat 1, and starts the clock. It was pressed before the task of the loops heard
@@ -420,12 +674,12 @@ TEST(what_one_holds_the_other_does_not_end)
     loop(0xe0, 5, 70);
     finger(0xe0, 0, 100);
     finger(0xe0, 0, 64);
-    CHECK(s.unit.all.back() == (Bytes{0xe0, 5, 70}));
+    CHECK(last(s.unit) == (Bytes{0xe0, 5, 70}));
     loop(0xd0, 44, 0);
     finger(0xd0, 99, 0);
     finger(0xd0, 0, 0);
-    CHECK_EQ(s.unit.all.back()[0], 0xd0);
-    CHECK_EQ(s.unit.all.back()[1], 44);
+    const Bytes pressure = last(s.unit);
+    CHECK(pressure.size() >= 2 && pressure[0] == 0xd0 && pressure[1] == 44);
     // Away from the keyboard: the finger lets go of everything, the loop does not
     finger(0x90, 70, 100);
     loop(0x90, 72, 90);
@@ -508,6 +762,107 @@ TEST(a_recording_ends_what_the_fingers_held)
         CHECK(e.kind != band::EVENT_NOTE || (e.length > 900 && e.length < 1000));
     }
     CHECK_EQ(std::count_if(is.begin(), is.end(), [](const band::Event &e) { return e.kind == band::EVENT_CONTROL && e.b == 0; }), 1);
+}
+
+// The review of e638b75: a key held on the port of the instrument that records sounds there
+// itself. Choosing another instrument does not take it away, so its end still reaches the take
+TEST(a_key_on_the_port_ends_in_the_take_when_another_is_chosen)
+{
+    Stage s(true);
+    s.unit.abilities |= band::CAN_PORT;
+    s.unit.on_port = {true, 0x0abc, 0x0def, {}};
+    strcpy(s.unit.on_port.name, "Example Keys");
+    if (!s.join()) {
+        return;
+    }
+    s.pass(500);
+    CHECK_EQ(s.unit.port_use, band::PORT_COPY);
+    CHECK(!s.set("\"newBars\":2"));
+    CHECK(!s.ask("record", nullptr, 0, ",\"on\":true"));
+    s.begun(1);
+    s.until(1.25);
+    s.unit.press(s.now, 0x90, 60, 100);
+    s.woken = true;
+    s.until(1.5);
+    CHECK(s.main->choose(2, s.now) == Result::Ok);
+    s.woken = true;
+    s.until(1.75);
+    s.unit.press(s.now, 0x80, 60, 0);
+    s.woken = true;
+    s.until(2.9);
+    const std::vector<band::Event> is = s.notes();
+    const auto note = std::find_if(is.begin(), is.end(), [](const band::Event &e) { return e.kind == band::EVENT_NOTE; });
+    CHECK(note != is.end());
+    if (note != is.end() && !CHECK(note->length > ticks(900) && note->length < ticks(1100))) {
+        printf("    length %d\n", static_cast<int>(note->length));
+    }
+}
+
+// The review of e638b75: all notes off and all sound off end the keys in the take as well, as
+// the looper itself does not end notes on them
+TEST(all_notes_off_ends_the_keys_in_the_take)
+{
+    for (const uint8_t cc : {120, 123}) {
+        Stage s;
+        if (!s.join()) {
+            return;
+        }
+        CHECK(!s.set("\"newBars\":2"));
+        CHECK(!s.ask("record", nullptr, 0, ",\"on\":true"));
+        s.begun(1);
+        s.until(1.25);
+        s.key(0x90, 60, 100);
+        s.until(1.5);
+        s.key(0xb0, cc, 0);
+        s.until(1.75);
+        s.key(0x80, 60, 0);  // ends nothing any more
+        s.until(2.9);
+        const std::vector<band::Event> is = s.notes();
+        const long notes = std::count_if(is.begin(), is.end(), [](const band::Event &e) { return e.kind == band::EVENT_NOTE; });
+        CHECK_EQ(notes, 1);
+        for (const band::Event &e : is) {
+            if (e.kind == band::EVENT_NOTE && !CHECK(e.length > ticks(400) && e.length < ticks(600))) {
+                printf("    cc %d: length %d\n", cc, static_cast<int>(e.length));
+            }
+        }
+    }
+}
+
+// The same for a key on the port of the instrument that records, which it plays itself
+TEST(all_notes_off_on_the_port_ends_the_keys_in_the_take)
+{
+    for (const uint8_t cc : {120, 123}) {
+        Stage s(true);
+        s.unit.abilities |= band::CAN_PORT;
+        s.unit.on_port = {true, 0x0abc, 0x0def, {}};
+        strcpy(s.unit.on_port.name, "Example Keys");
+        if (!s.join()) {
+            return;
+        }
+        s.pass(500);
+        CHECK_EQ(s.unit.port_use, band::PORT_COPY);
+        CHECK(!s.set("\"newBars\":2"));
+        CHECK(!s.ask("record", nullptr, 0, ",\"on\":true"));
+        s.begun(1);
+        s.until(1.25);
+        s.unit.press(s.now, 0x90, 60, 100);
+        s.woken = true;
+        s.until(1.5);
+        s.unit.press(s.now, 0xb0, cc, 0);
+        s.woken = true;
+        s.until(1.75);
+        s.unit.press(s.now, 0x80, 60, 0);  // ends nothing any more
+        s.woken = true;
+        s.until(2.9);
+        const std::vector<band::Event> is = s.notes();
+        const long notes = std::count_if(is.begin(), is.end(), [](const band::Event &e) { return e.kind == band::EVENT_NOTE; });
+        CHECK_EQ(notes, 1);
+        for (const band::Event &e : is) {
+            if (e.kind == band::EVENT_NOTE && !CHECK(e.length > ticks(400) && e.length < ticks(600))) {
+                printf("    cc %d: length %d\n", cc, static_cast<int>(e.length));
+            }
+        }
+    }
 }
 
 TEST(a_real_unit_that_drops_out_gets_its_loop_back)
@@ -641,7 +996,7 @@ TEST(loops_belong_to_the_instrument)
     CHECK_EQ(s.shown(1).bars, 4);
     CHECK_EQ(s.shown(1).voices, 2);
     CHECK_EQ(s.shown(1).early, -30000);
-    CHECK_EQ(s.shown(1).undos, 0);
+    CHECK_EQ(s.seen.past.undos, 0);
     SAME(s.is(1), "stopped");
     SAYS(s.ask("clear", &s.other, 1), "not at this place");  // a page that has not noticed
     CHECK_EQ(s.notes(1).size(), 1u);
@@ -1012,6 +1367,10 @@ TEST(pads_work_the_loops)
     press(21);
     s.until(4.1);
     SAME(s.is(0), "playing");
+    press(24);  // undo is of the whole song: the newest step was the mute that was taken off
+    CHECK(s.shown(0).mute);
+    press(24);
+    CHECK(!s.shown(0).mute);
     press(24);
     CHECK(s.notes(0).empty());
     // One that names an instrument works whoever is played. To record it you have to play it
@@ -1533,6 +1892,8 @@ TEST(a_song_goes_only_to_instruments_that_are_there)
 }
 
 // The page hears of a song that is renamed, or that moves on to its next entry
+const char *shelf(Stage &s, const std::string &body, std::string *name);  // below, with the shelf
+
 TEST(the_page_hears_what_the_song_does)
 {
     Stage s(true);
@@ -1542,6 +1903,13 @@ TEST(the_page_hears_what_the_song_does)
     s.loops->news(s.now);
     CHECK(!s.loops->news(s.now));
     CHECK(!song(s, ",\"title\":\"Other\""));
+    CHECK(s.loops->news(s.now));
+    CHECK(!s.loops->news(s.now));
+    pad(s, s.unit, 0, 50);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})", nullptr));
+    s.loops->news(s.now);
+    CHECK(!s.loops->news(s.now));
+    CHECK(!shelf(s, R"({"do":"rename","name":"Jam","to":"Blues"})", nullptr));  // no step of undo, only the title tells
     CHECK(s.loops->news(s.now));
     CHECK(!s.loops->news(s.now));
     std::string offer, left;
@@ -1767,4 +2135,328 @@ TEST(a_song_waits_for_the_loops_being_read)
     };
     SAYS(load_song(s, "{\"to\":[0,1]}", left), "still being read");
     CHECK(!s.gates.of_loops.then);
+}
+
+// Undo takes back the tempo, the beats in a bar and the name of the song, as steps of the song.
+// A knob that turns the tempo is no step, and undo waits while the loops of an instrument are read
+const char *turn_clock(Stage &s, const std::string &text)
+{
+    cJSON *const body = cJSON_Parse(text.c_str());
+    CHECK(body != nullptr);
+    const int tempo = s.main->clock().tempo(), beats = s.main->clock().beats();  // as stage.cpp does it
+    const char *const problem = band_json::change_clock(*s.main, body, s.now);
+    if (!problem) {
+        s.loops->keep_clock(body, s.now, tempo, beats);
+    }
+    cJSON_Delete(body);
+    s.woken = true;
+    s.pass(10);
+    return problem;
+}
+
+TEST(undo_takes_back_the_tempo_and_the_name)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    const int tempo = s.main->clock().tempo(), beats = s.main->clock().beats();
+    CHECK(tempo != 18000 && beats != 3);
+    s.loops->look(s.seen, s.now);
+    const std::string title = s.seen.song.title;
+    CHECK(!turn_clock(s, "{\"do\":\"tempo\",\"tempo\":18000}"));
+    CHECK(!turn_clock(s, "{\"do\":\"tempo\",\"tempo\":18000}"));  // the same again is no step
+    CHECK(turn_clock(s, "{\"do\":\"tempo\",\"tempo\":18000.5}"));  // nor one that is refused
+    CHECK(!turn_clock(s, "{\"do\":\"beats\",\"beats\":3}"));
+    s.main->clock().run(s.now);
+    SAYS(turn_clock(s, "{\"do\":\"beats\",\"beats\":5}"), "Stop the clock");
+    s.main->clock().stop();
+    CHECK(s.main->clock().tempo() == 18000 && s.main->clock().beats() == 3);
+    s.main->clock().set_tempo(20000, s.now);  // a knob
+    s.pass(10);
+    CHECK(!song(s, ",\"title\":\"Other\""));
+    s.loops->look(s.seen, s.now);
+    CHECK_EQ(s.seen.past.undos, 3);
+    CHECK(strcmp(s.seen.song.title, "Other") == 0);
+    CHECK(!s.ask("undo"));
+    s.pass(10);
+    s.loops->look(s.seen, s.now);
+    CHECK(title == s.seen.song.title);
+    CHECK_EQ(s.main->clock().tempo(), 20000);  // as the knob left it: only the name goes back
+    CHECK(!s.ask("undo"));
+    s.pass(10);
+    CHECK_EQ(s.main->clock().beats(), beats);
+    CHECK_EQ(s.main->clock().tempo(), 20000);
+    CHECK(!s.ask("undo"));
+    s.pass(10);
+    CHECK_EQ(s.main->clock().tempo(), tempo);
+    CHECK_EQ(s.main->clock().beats(), beats);
+    SAYS(s.ask("undo"), "nothing to take back");
+    CHECK(!s.ask("redo"));
+    s.pass(10);
+    CHECK_EQ(s.main->clock().tempo(), 20000);  // redo brings back what undo found
+    CHECK(!s.ask("redo"));
+    CHECK(!s.ask("redo"));
+    s.pass(10);
+    s.loops->look(s.seen, s.now);
+    CHECK(strcmp(s.seen.song.title, "Other") == 0);
+    CHECK_EQ(s.main->clock().beats(), 3);
+    CHECK_EQ(s.seen.past.redos, 0);
+}
+
+TEST(undo_waits_while_loops_are_read)
+{
+    Stage s(true);
+    s.disk.ready = false;
+    if (!s.join()) {
+        return;
+    }
+    CHECK(!turn_clock(s, "{\"do\":\"tempo\",\"tempo\":18000}"));
+    SAYS(s.ask("undo"), "still being read or stored");
+    CHECK_EQ(s.main->clock().tempo(), 18000);
+    s.disk.ready = true;
+    s.pass(500);
+    CHECK(!s.ask("undo"));
+    s.pass(10);
+    CHECK(s.main->clock().tempo() != 18000);
+}
+
+
+// Songs kept on the board, as the page asks for them: the web server holds the file meanwhile
+const char *shelf(Stage &s, const std::string &body, std::string *name = nullptr)
+{
+    cJSON *const b = cJSON_Parse(body.c_str());
+    CHECK(b != nullptr);
+    while (!s.loops->take_file()) {
+        s.pass(1);  // a recovery copy is being written
+    }
+    Json j;
+    j.obj();
+    const char *const problem = s.loops->shelf(b, s.now, j);
+    j.end_obj();
+    s.loops->give_file();
+    cJSON_Delete(b);
+    if (name && !problem) {
+        cJSON *const out = cJSON_Parse(j.text().c_str());
+        const cJSON *const n = cJSON_GetObjectItemCaseSensitive(out, "name");
+        *name = cJSON_IsString(n) ? n->valuestring : "";
+        cJSON_Delete(out);
+    }
+    s.woken = true;
+    return problem;
+}
+
+const loop_json::View::Song &song_now(Stage &s)
+{
+    s.loops->look(s.seen, s.now);
+    return s.seen.song;
+}
+
+TEST(songs_are_saved_opened_and_new)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    s.pass(100);  // the list is read
+    const band::Edit e = {false, true, {}, band::make_note(0, 480, 60, 90)};
+    CHECK(!s.edit(s.unit, 0, e, s.shown().changed));
+    CHECK(song_now(s).unsaved && !song_now(s).name[0]);
+    SAYS(shelf(s, R"({"do":"save"})"), "needs a name");
+    std::string name;
+    CHECK(!shelf(s, R"({"do":"save","name":"Jam","date":1700000000})", &name));
+    CHECK(name == "Jam");
+    CHECK(!song_now(s).unsaved && strcmp(song_now(s).name, "Jam") == 0 && strcmp(song_now(s).title, "Jam") == 0);
+    SAYS(shelf(s, R"({"do":"saveAs","name":"jam"})"), "already");
+    const band::Edit more = {false, true, {}, band::make_note(960, 480, 64, 90)};
+    CHECK(!s.edit(s.unit, 0, more, s.shown().changed));
+    CHECK(song_now(s).unsaved);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam two"})"));
+    CHECK_EQ(s.notes(0).size(), 2u);
+    CHECK(!shelf(s, R"({"do":"open","name":"JAM"})", &name));
+    CHECK(name == "Jam");
+    CHECK_EQ(s.notes(0).size(), 1u);  // as it was saved
+    CHECK(!song_now(s).unsaved && strcmp(song_now(s).name, "Jam") == 0);
+    CHECK(!shelf(s, R"({"do":"save"})"));  // into its own place
+    CHECK(!shelf(s, R"({"do":"new"})"));
+    CHECK(s.notes(0).empty() && !song_now(s).unsaved && !song_now(s).name[0] && !song_now(s).title[0]);
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam two"})"));
+    CHECK_EQ(s.notes(0).size(), 2u);
+    SAYS(shelf(s, R"({"do":"open","name":"Nothing"})"), "no song");
+    std::string offer, left;  // a file from elsewhere is a new song that is not saved
+    CHECK(!open_song(s, foreign_song(4), offer));
+    CHECK(!load_song(s, "{\"to\":[0,1]}", left));
+    CHECK(song_now(s).unsaved && !song_now(s).name[0]);
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam two"})"));
+    SAYS(shelf(s, R"({"do":"dance"})"), "no sense");
+    // Rename and delete the open one
+    CHECK(!shelf(s, R"({"do":"rename","name":"jam TWO","to":"Blues"})"));
+    CHECK(strcmp(song_now(s).name, "Blues") == 0 && strcmp(song_now(s).title, "Blues") == 0 && !song_now(s).unsaved);
+    CHECK(!shelf(s, R"({"do":"duplicate","name":"Blues"})", &name));
+    CHECK(name == "Blues 2");
+    CHECK(!shelf(s, R"({"do":"delete","name":"blues"})"));
+    CHECK(song_now(s).unsaved && !song_now(s).name[0]);
+    CHECK_EQ(s.notes(0).size(), 2u);  // what plays stays
+    Json j;
+    j.obj();
+    s.loops->shelf_list(j);
+    j.end_obj();
+    CHECK(j.text().find(R"("songs":[{"name":"Blues 2",)") != std::string::npos && j.text().find("\"Jam\"") != std::string::npos);
+}
+
+// Not saved is all that the MIDI file of the song would hold and not only the steps of undo: the
+// notes of a round after its first, the sound of a track, a tempo turned by a knob. The loops an
+// instrument brings along after a restart are none of it
+TEST(every_change_the_file_holds_makes_the_song_unsaved)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    s.pass(100);
+    CHECK(!song_now(s).unsaved);  // a board that starts has nothing to save
+    recording(s, s.unit, 0);
+    s.until(1.1);
+    s.tap(62, 100);
+    s.pass(10);
+    CHECK(song_now(s).unsaved);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+    CHECK(!song_now(s).unsaved);
+    const uint32_t past = s.seen.past.changes;
+    s.until(1.6);
+    s.tap(64, 100);
+    s.pass(10);
+    CHECK_EQ(s.notes().size(), 2u);
+    CHECK(song_now(s).unsaved);
+    CHECK_EQ(s.seen.past.changes, past);  // the same round, no step of its own
+    CHECK(!s.ask("record", &s.unit, 0, ",\"on\":false"));
+    s.until(6);
+    CHECK(!shelf(s, R"({"do":"save"})"));
+    CHECK(!song_now(s).unsaved);
+    // The sound of a track
+    CHECK(!s.ask("sound", &s.unit, 0, ",\"voices\":2,\"early\":10"));
+    CHECK(song_now(s).unsaved);
+    CHECK(!shelf(s, R"({"do":"save"})"));
+    CHECK(!s.ask("sound", &s.unit, 0, ",\"voices\":2,\"early\":10"));  // the same again changes nothing
+    CHECK(!song_now(s).unsaved);
+    // A tempo turned by a knob is no step, but the file has it, and a recovery copy is made
+    const int undos = s.seen.past.undos;
+    s.main->clock().set_tempo(15000, s.now);
+    s.pass(100);
+    CHECK(song_now(s).unsaved);
+    CHECK_EQ(s.seen.past.undos, undos);
+    s.pass(31000);
+    CHECK(s.shelf.file.count(song_list::List::kCopy));
+    CHECK(!shelf(s, R"({"do":"save"})"));
+    CHECK(!song_now(s).unsaved);
+    s.main->clock().set_tempo(16000, s.now);  // and saved at once, before a recovery copy is made
+    s.pass(100);
+    CHECK(!shelf(s, R"({"do":"save"})"));
+    std::string offer;
+    CHECK(s.shelf.file.count("/fs/s/0.mid"));
+    CHECK(!open_song(s, s.shelf.file["/fs/s/0.mid"], offer));
+    CHECK_EQ(number_in(offer, "tempo"), 16000);  // the tempo of the band, not the one of the song before
+    // After a restart the loops come back with the instrument, and the song counts as saved
+    s.restart();
+    s.pass(3000);
+    CHECK(s.here());
+    CHECK_EQ(s.notes().size(), 2u);
+    CHECK(!song_now(s).unsaved);
+}
+
+TEST(a_recovery_copy_of_a_song_that_was_not_saved)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    s.pass(100);
+    SAYS(shelf(s, R"({"do":"saveAs","name":"Jam"})"), "without notes");
+    const band::Edit one = {false, true, {}, band::make_note(2880, 480, 50, 90)};
+    CHECK(!s.edit(s.unit, 0, one, s.shown().changed));
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+    s.pass(40000);
+    CHECK(!s.shelf.file.count(song_list::List::kCopy));  // saved, nothing to copy
+    const band::Edit e = {false, true, {}, band::make_note(0, 480, 60, 90)};
+    CHECK(!s.edit(s.unit, 0, e, s.shown().changed));
+    s.pass(1000);
+    CHECK(s.shelf.file.count(song_list::List::kCopy));
+    CHECK(!song_now(s).copy);  // only one from before a restart is offered
+    const int saves = s.shelf.saves;
+    const band::Edit more = {false, true, {}, band::make_note(960, 480, 64, 90)};
+    CHECK(!s.edit(s.unit, 0, more, s.shown().changed));
+    s.pass(1000);
+    CHECK_EQ(s.shelf.saves, saves);  // not before 30 s
+    s.pass(30000);
+    CHECK(s.shelf.saves > saves);
+    const int copied = s.shelf.saves;
+    s.pass(40000);
+    CHECK_EQ(s.shelf.saves, copied);  // nothing changed since
+    // The web server has the file: the copy waits
+    CHECK(s.loops->take_file());
+    const band::Edit third = {false, true, {}, band::make_note(1920, 480, 67, 90)};
+    CHECK(!s.edit(s.unit, 0, third, s.shown().changed));
+    const int before = s.shelf.saves;
+    s.pass(31000);
+    CHECK_EQ(s.shelf.saves, before);
+    s.loops->give_file();
+    s.pass(1000);
+    CHECK(s.shelf.saves > before);
+    // After a restart it is offered, and opens as a song that is not saved
+    CHECK(!shelf(s, R"({"do":"new"})"));
+    CHECK(!s.shelf.file.count(song_list::List::kCopy));  // new drops it
+    CHECK(!s.edit(s.unit, 0, e, s.shown().changed));
+    s.pass(31000);
+    CHECK(s.shelf.file.count(song_list::List::kCopy));
+    s.begin();
+    s.pass(6000);
+    CHECK(song_now(s).copy && !song_now(s).copy_of[0]);
+    const Bytes old = s.shelf.file[song_list::List::kCopy];
+    CHECK(!s.edit(s.unit, 0, more, s.shown().changed));  // it is not written over until it is answered
+    s.pass(31000);
+    CHECK(s.shelf.file[song_list::List::kCopy] == old && song_now(s).copy);
+    // New, save and open leave it: after a restart the song counts as saved, so the page asks
+    // nothing before them, and only Open or Throw away of the copy answer it
+    CHECK(!shelf(s, R"({"do":"new"})"));
+    CHECK(!s.edit(s.unit, 0, one, s.shown().changed));
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Other"})"));
+    CHECK(song_now(s).copy && s.shelf.file[song_list::List::kCopy] == old);
+    CHECK(!s.edit(s.unit, 0, more, s.shown().changed));
+    CHECK(!shelf(s, R"({"do":"save"})"));
+    CHECK(song_now(s).copy && s.shelf.file[song_list::List::kCopy] == old);
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));
+    CHECK(song_now(s).copy && s.shelf.file[song_list::List::kCopy] == old);
+    CHECK(!s.edit(s.unit, 0, third, s.shown().changed));
+    s.pass(31000);
+    CHECK(song_now(s).copy && s.shelf.file[song_list::List::kCopy] == old);  // not written over either
+    CHECK(!shelf(s, R"({"do":"forget"})"));
+    CHECK(!s.shelf.file.count(song_list::List::kCopy) && !song_now(s).copy);
+    s.pass(31000);
+    CHECK(!s.shelf.file.count(song_list::List::kCopy));  // nothing changed since
+    CHECK(!s.edit(s.unit, 0, third, s.shown().changed));
+    s.pass(31000);
+    CHECK(!shelf(s, R"({"do":"new"})") && s.notes(0).empty());
+    SAYS(shelf(s, R"({"do":"recover"})"), "no copy");
+    CHECK(!s.edit(s.unit, 0, third, s.shown().changed));
+    s.pass(31000);
+    CHECK(!shelf(s, R"({"do":"new"})"));
+    CHECK(!s.edit(s.unit, 0, e, s.shown().changed));
+    s.pass(31000);
+    CHECK(!shelf(s, R"({"do":"recover"})"));
+    CHECK_EQ(s.notes(0).size(), 1u);
+    CHECK(song_now(s).unsaved && !song_now(s).name[0] && !song_now(s).copy);
+    CHECK(s.shelf.file.count(song_list::List::kCopy));  // until it is saved
+    // After a restart: opened, it is no longer offered, and copies are made of it again
+    CHECK(!s.edit(s.unit, 0, more, s.shown().changed));
+    s.pass(31000);
+    s.begin();
+    s.pass(6000);
+    CHECK(song_now(s).copy);
+    CHECK(!shelf(s, R"({"do":"recover"})"));
+    CHECK_EQ(s.notes(0).size(), 2u);
+    CHECK(!song_now(s).copy && song_now(s).unsaved);
+    const int last = s.shelf.saves;
+    CHECK(!s.edit(s.unit, 0, third, s.shown().changed));
+    s.pass(31000);
+    CHECK(s.shelf.saves > last);
 }

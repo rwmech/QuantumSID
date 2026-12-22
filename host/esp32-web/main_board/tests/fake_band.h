@@ -380,7 +380,7 @@ public:
     std::unique_ptr<Conductor::Rows> rows{new Conductor::Rows()};
     std::unique_ptr<Conductor> main;
     uint32_t sent = 0;
-    int invites = 0;
+    int invites = 0, ports = 0;
     uint8_t lose_type = 0;  // the next messages of this type do not arrive
     int lose_next = 0;
     int lose_skip = 0;   // of that type that still arrive first
@@ -428,6 +428,7 @@ public:
         CHECK(len > 0 && len <= band::kMaxFrame);
         sent++;
         invites += frame[3] == band::MSG_INVITE;
+        ports += frame[3] == band::MSG_PORT;
         for (size_t i = 0; i < units.size(); i++) {
             if (memcmp(units[i]->id, to, 6) != 0) {
                 continue;
@@ -442,7 +443,7 @@ public:
                 air_.push_back({at(), kToUnit, static_cast<int>(i), true, Bytes(frame, frame + len)});
             }
             if (!deaf) {
-                air_.push_back({at(), kConfirm, static_cast<int>(i), arrives && !hit(unsure) && !doubt, {}});
+                air_.push_back({at(), kConfirm, static_cast<int>(i), arrives && !hit(unsure) && !doubt, Bytes(frame, frame + len)});
             }
         }
         return true;
@@ -464,7 +465,7 @@ public:
                 air_.pop_front();
                 Unit &u = *units[e.unit];
                 if (e.what == kConfirm) {
-                    main->sent(u.id, e.good, now);
+                    main->sent(u.id, Conductor::number_of(e.data.data(), e.data.size()), e.good, now);
                 } else if (e.what == kToMain) {
                     main->received(e.data.data(), e.data.data() + 6, e.data.size() - 6, now);
                 } else if (u.on) {
@@ -495,6 +496,11 @@ public:
     {
         const uint8_t msg[3] = {status, d1, d2};
         main->key(msg, sizeof msg, now);
+    }
+    void play_on(int device, uint8_t status, uint8_t d1, uint8_t d2)
+    {
+        const uint8_t msg[3] = {status, d1, d2};
+        main->key(device, msg, sizeof msg, now);
     }
     const Conductor::View &view()
     {

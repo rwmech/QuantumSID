@@ -21,10 +21,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(os.path.dirname(HERE))
 TOP = os.path.dirname(os.path.dirname(PROJECT))
 WORK = os.path.join(PROJECT, ".pio", "loop_tests")
-OTHERS = [os.path.join(PROJECT, "main", "text.cpp")] + [os.path.join(TOP, "common", f) for f in
+OTHERS = [os.path.join(PROJECT, "main", "text.cpp"), os.path.join(HERE, "song_list.cpp")] + [os.path.join(TOP, "common", f) for f in
           ("band_looper.cpp", "band_midi_file.cpp", "band_pattern.cpp", "band_protocol.cpp", "band_song.cpp", "qsid_crc.cpp")]
 
-# (test that must fail, original text in loop_json.cpp, text with the bug)
+# (test that must fail, original text in loop_json.cpp, text with the bug[, another file of loops/ in its place])
 BUGS = [
     ("the_page_hears_all_about_the_loops", "part.origin(), s.early", "1, s.early"),
     ("the_page_hears_all_about_the_loops", "starts ? part.change_at()", "false ? part.change_at()"),
@@ -38,6 +38,9 @@ BUGS = [
     ("the_page_works_the_looper", 'l.copy_bars(track, slot, a, b, c)', 'l.copy_bars(track, slot, b, a, c)'),
     ("nonsense_about_loops_is_refused", " || v->valuedouble != v->valueint", ""),
     ("nonsense_about_loops_is_refused", "    return cJSON_IsBool(v);", "    return v;"),
+    ("the_page_works_the_looper", "        if (past->valuedouble != l.past_changes()) {", "        if (false) {"),
+    ("nonsense_about_loops_is_refused", "        if (!cJSON_IsNumber(past)) {\n            return kNonsense;", "        if (!past) {\n            return kNonsense;"),
+    ("the_page_hears_all_about_the_loops", "    v.past.changes = l.past_changes();", "    v.past.changes = 0;"),
     ("nonsense_about_loops_is_refused", '(has("click") && !whole(body, "click", -1, band::kTracks - 1, click))', '(has("click") && !whole(body, "click", -2, 99, click))'),
     ("the_page_hears_all_about_the_loops", "    l.click = click;\n", ""),
     ("nonsense_about_loops_is_refused", '(has("newBars") && !whole(body, "newBars", 0, band::kMaxPatternBars, new_bars)) ||', ""),
@@ -56,6 +59,17 @@ BUGS = [
     ("events_from_the_page", "!Looper::valid(track, slot) || size", "size"),
     ("the_page_hears_about_the_song", ".num(\"entry\", v.song.entry)", ".num(\"entry\", 0)"),
     ("the_page_hears_about_the_song", ".flag(\"playing\", v.song.playing)", ".flag(\"playing\", false)"),
+    ("songs_are_saved_found_and_listed", "    for (; *a && lower(*a) == lower(*b); a++, b++) {", "    for (; *a && *a == *b; a++, b++) {", "song_list.cpp"),
+    ("songs_are_saved_found_and_listed", "    if (i >= 0 && as_new) {", "    if (false) {", "song_list.cpp"),
+    ("the_board_keeps_64_songs_and_room_for_two_copies", "more + 2 * size + kListBytes", "more + kListBytes", "song_list.cpp"),
+    ("song_names", "    if (name[0] == '.' || name[length - 1] == '.') {", "    if (name[0] == '.') {", "song_list.cpp"),
+    ("songs_are_renamed_copied_and_deleted", "            keep--;  // not in the middle of a character\n", "", "song_list.cpp"),
+    ("songs_are_renamed_copied_and_deleted", "    store_->drop(file);  // if it stays", "    // if it stays", "song_list.cpp"),
+    ("a_recovery_copy", "    put_name(copy_name_, name);\n    return true;\n}", "    return true;\n}", "song_list.cpp"),
+    ("a_bad_entry_does_not_hide_a_good_one", "return o.used && o.place == e.place;", "return o.place == e.place;", "song_list.cpp"),
+    ("a_broken_list_of_songs", "        if (++tries_ < kTries) {", "        if (true) {", "song_list.cpp"),
+    ("a_broken_list_of_songs", "    if (unread_ || lost_) {\n        j.str(", "    if (lost_) {\n        j.str(", "song_list.cpp"),
+    ("a_broken_list_of_songs", "        lost_ = true;\n        return true;\n    }\n    const int count", "        return true;\n    }\n    const int count", "song_list.cpp"),
 ]
 
 
@@ -65,7 +79,7 @@ def find_cjson():
     return found[0] if found else ""
 
 
-def build(cxx, sources, exe, warn=True):
+def build(cxx, sources, exe, warn=True, others=None):
     """The program, or the words of the compiler. Built afresh each time, it takes a few seconds."""
     os.makedirs(WORK, exist_ok=True)
     cjson = find_cjson()
@@ -75,7 +89,7 @@ def build(cxx, sources, exe, warn=True):
     c = exe + ".cjson.o"  # one for each program, since several may be built at once
     flags = ["-std=c++17", "-O1", "-static", "-ftrapv", "-D_GLIBCXX_ASSERTIONS"] + (["-Wall", "-Wextra"] if warn else ["-w"]) + ["-I" + f for f in folders]
     env = dict(os.environ, TMP=WORK, TEMP=WORK)
-    for command in ([cxx, "-x", "c", "-w", "-O1", "-c", os.path.join(cjson, "cJSON.c"), "-o", c], [cxx] + flags + sources + OTHERS + [c, "-o", exe]):
+    for command in ([cxx, "-x", "c", "-w", "-O1", "-c", os.path.join(cjson, "cJSON.c"), "-o", c], [cxx] + flags + sources + (OTHERS if others is None else others) + [c, "-o", exe]):
         done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, env=env)
         if done.returncode or done.stdout:
             return done.stdout or "the compiler failed"
@@ -124,34 +138,40 @@ def main():
     parser.add_argument("--bugs", action="store_true")
     parser.add_argument("filter", nargs="?", default="")
     args = parser.parse_args()
-    tests = [os.path.join(HERE, "loop_json_test.cpp"), os.path.join(TOP, "tests", "main.cpp")]
+    tests = [os.path.join(HERE, "loop_json_test.cpp"), os.path.join(HERE, "song_list_test.cpp"), os.path.join(TOP, "tests", "main.cpp")]
     own = os.path.join(HERE, "loop_json.cpp")
 
-    def run(source, name, what):
+    def run(source, name, what, instead=None):
+        """instead: the file of OTHERS that source takes the place of, or None for loop_json.cpp"""
         exe = os.path.join(WORK, name + ".exe")
-        problem = build(args.cxx, tests + [source], exe, source == own)
+        others = [f for f in OTHERS if f != instead] if instead else None
+        problem = build(args.cxx, tests + [source if not instead else own], exe, source == own, others if not instead else others + [source])
         if problem:
             sys.exit(problem)
-        done = subprocess.run([exe] + ([what] if what else []), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=60)
+        try:
+            done = subprocess.run([exe] + ([what] if what else []), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=60)
+        except subprocess.TimeoutExpired:
+            return 1, "it ran for more than 60 s"  # a planted endless loop
         return done.returncode, done.stdout
 
     code, text = run(own, "tests", args.filter if not args.bugs else "")
     if not args.bugs or code:
         print(text.rstrip())
         return code
-    with open(own, encoding="utf-8") as f:
-        source = f.read()
     missed = tried = 0
-    for number, (test, original, bug) in enumerate(BUGS):
+    for number, (test, original, bug, *file) in enumerate(BUGS):
         if args.filter not in test:
             continue
         tried += 1
+        path = os.path.join(HERE, file[0]) if file else own
+        with open(path, encoding="utf-8") as f:
+            source = f.read()
         if source.count(original) != 1:
             sys.exit("bug %d (%s): found %d times: %s" % (number, test, source.count(original), original))
         planted = os.path.join(WORK, "bug.cpp")
         with open(planted, "w", encoding="utf-8") as f:
             f.write(source.replace(original, bug))
-        code, text = run(planted, "bug%d" % number, test)
+        code, text = run(planted, "bug%d" % number, test, path if file else None)
         missed += code == 0
         print("%s  %s: %s" % ("caught" if code else "MISSED", test, original.strip().splitlines()[0][:70]), flush=True)
     print("%d bugs planted, %d caught, %d missed" % (tried, tried - missed, missed))

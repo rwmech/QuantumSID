@@ -21,6 +21,7 @@
  *   E now bytes              the same for events, in hex
  *   P now track slot         the pattern in hex
  *   S now                    the state as JSON, with the clock
+ *   N now                    a new song: no loops and no past, as Looping::shelf() makes it
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -239,6 +240,9 @@ int main()
                 snprintf(two, sizeof two, "%02x", b);
                 p.out += two;
             }
+        } else if (what == 'N') {
+            p.looper.clear_all(p.now, p);
+            p.songs.clear();
         } else if (what == 'S') {
             loop_json::View v;
             loop_json::look(p.looper, p.now, v);

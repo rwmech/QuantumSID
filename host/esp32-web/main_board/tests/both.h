@@ -45,6 +45,8 @@ struct Unit : BandUnit::Host {
     bool stored_band = false;
     bool on = true;
     bool deaf = false;   // what is sent to it gets lost
+    bool mute = false;   // what it sends gets lost
+    int from_type[256] = {}, to_type[256] = {};  // frames it has sent and that were sent to it, by type
     bool fresh = false;  // nobody has chosen anything on its page
     bool settings = false;
     uint16_t abilities = band::CAN_TUNES;
@@ -59,6 +61,12 @@ struct Unit : BandUnit::Host {
     band::TuneState tune_now = {};
     std::vector<uint8_t> orders;
     std::vector<std::pair<const uint8_t *, Bytes>> out;
+    // Its own USB port, with CAN_PORT
+    band::Keyboard on_port = {};
+    uint8_t port_use = band::PORT_KEEP;
+    int ports = 0;                // PORT that changed something
+    bool own[16][128] = {};       // what it plays from its port itself
+    std::deque<std::pair<Bytes, int64_t>> port_in;  // what the port has played and when, for BandUnit
 
     int sounds() const
     {
@@ -125,6 +133,43 @@ struct Unit : BandUnit::Host {
     {
         memset(down, 0, sizeof down);
         memset(controller, 0, sizeof controller);
+    }
+    void port(uint8_t use) override
+    {
+        ports++;
+        port_use = use;
+        memset(own, 0, sizeof own);  // a change lets go of everything the port holds
+        port_in.clear();
+    }
+    Next next(uint8_t msg[3], int64_t &at) override
+    {
+        if (port_in.empty()) {
+            return Next::Nothing;
+        }
+        memcpy(msg, port_in.front().first.data(), 3);
+        at = port_in.front().second;
+        port_in.pop_front();
+        return Next::Message;
+    }
+    void plugged(band::Keyboard &k) override { k = on_port; }
+    // A key on what is plugged into its port, as sid_unit.cpp takes it
+    void press(int64_t now, uint8_t status, uint8_t note, uint8_t velocity)
+    {
+        const int kind = status & 0xf0;
+        if (port_use != band::PORT_SEND && (kind == 0x80 || kind == 0x90)) {
+            own[status & 15][note] = kind == 0x90 && velocity;
+        }
+        if (port_use != band::PORT_KEEP) {
+            port_in.push_back({Bytes{status, note, velocity}, now});
+        }
+    }
+    int own_sounds() const
+    {
+        int n = 0;
+        for (const auto &channel : own) {
+            n += static_cast<int>(std::count(std::begin(channel), std::end(channel), true));
+        }
+        return n;
     }
     void rest() override { rests++, quiet(); }
     void gone() override { gones++, quiet(); }
@@ -373,7 +418,7 @@ struct Both {
                 } else if (e.what == kToMain) {
                     e.board->me->received(e.unit->id, e.data.data(), e.data.size(), now);
                 } else {
-                    e.board->me->sent(e.unit->id, e.good, now);
+                    e.board->me->sent(e.unit->id, Conductor::number_of(e.data.data(), e.data.size()), e.good, now);
                 }
             }
             if (now % 10000 == 0) {
@@ -426,12 +471,15 @@ private:
     void fly(Board &b, Unit &u, What what, Bytes data)
     {
         last_ = std::max(last_, now + 300 + static_cast<int64_t>(random.below(static_cast<uint32_t>(delay))));  // in order
-        const bool arrives = u.on && b.me && !(u.deaf && (what == kToUnit || what == kToAll)) && !hit(lost);
+        const bool arrives = u.on && b.me && !(u.deaf && (what == kToUnit || what == kToAll)) && !(u.mute && what == kToMain) && !hit(lost);
+        if (data.size() > 3) {
+            (what == kToMain ? u.from_type : u.to_type)[data[3]]++;
+        }
         for (int n = arrives ? 1 + hit(twice) : 0; n > 0; n--) {
             air_.push_back({last_, &b, &u, what, true, data});
         }
         if (what != kToAll) {  // a confirmation gets lost too
-            air_.push_back({last_, &b, &u, what == kToUnit ? kMainHears : kUnitHears, arrives && !silent && !hit(lost / 2), {}});
+            air_.push_back({last_, &b, &u, what == kToUnit ? kMainHears : kUnitHears, arrives && !silent && !hit(lost / 2), data});
         }
     }
 

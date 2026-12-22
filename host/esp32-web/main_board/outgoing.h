@@ -72,6 +72,35 @@ public:
     }
     int waiting() const { return count_; }
 
+    int forget(const uint8_t to[6]) override
+    {
+        uint8_t order[kRoom];
+        int kept = 0, gone = 0;
+        for (int n = 0; n < count_; n++) {
+            const Item &i = item_[order_[n]];
+            if (i.to_all || memcmp(i.to, to, 6) != 0) {
+                order[kept++] = order_[n];
+            }
+        }
+        for (int n = 0; n < count_; n++) {  // their room is free
+            const Item &i = item_[order_[n]];
+            if (!i.to_all && memcmp(i.to, to, 6) == 0) {
+                order[kept + gone++] = order_[n];
+            }
+        }
+        memcpy(order_, order, static_cast<size_t>(count_));
+        count_ = kept;
+        return gone;
+    }
+    int waiting_to(const uint8_t to[6]) const
+    {
+        int n = 0;
+        for (int i = 0; i < count_; i++) {
+            n += !item_[order_[i]].to_all && memcmp(item_[order_[i]].to, to, 6) == 0;
+        }
+        return n;
+    }
+
     // Nothing that waits goes out any more. See radio_gone()
     void clear()
     {

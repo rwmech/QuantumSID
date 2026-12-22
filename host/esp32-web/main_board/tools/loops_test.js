@@ -1,7 +1,7 @@
 /*
  * loops_test.js
  * Description: clicks and types through the Looper page against mock_loops.py and lists what passed
- * Status: complete for loops and a song as a MIDI file
+ * Status: complete for loops, songs kept on the board and a song as a MIDI file
  * Required: mock_loops.py without --demo, opened as http://localhost:8082/?test#loops (never part of
  *           the firmware). The looper behind it is the real one
  *
@@ -37,12 +37,14 @@
   async function until(check, ms) {
     if (!await comes(check, ms)) throw new Error('waited in vain for ' + check);
   }
+  // What the page said last, with a check that failed
+  const told = () => ($('toast').classList.contains('show') ? ' (it said: ' + $('toast').textContent + ')' : '');
   async function test(name, act_, check, ms) {
     try {
       if (act_) await act_();
-      results.push((await comes(check, ms) ? 'ok    ' : 'FAIL  ') + name);
+      results.push((await comes(check, ms) ? 'ok    ' : 'FAIL  ') + name + told());
     } catch (e) {
-      results.push('FAIL  ' + name + ': ' + e.message);
+      results.push('FAIL  ' + name + ': ' + e.message + told());
     }
   }
   const all = $('loops-screen');
@@ -122,6 +124,22 @@
     await test('and says when there is nothing to do', null, () => inOne('quantise').disabled && inOne('quantise').textContent === 'All on a step');
     await test('undo goes back one by one', () => { type('KeyZ', { ctrlKey: true }); type('KeyZ', { ctrlKey: true }); }, () => has(['0 480 0 0 73 79', '0 240 0 1 72 100']));
     await test('and redo forward', () => { type('KeyY', { ctrlKey: true }); type('KeyY', { ctrlKey: true }); }, () => has(['0 240 0 1 72 100', '0 480 0 0 73 79']));
+    await test('undo is of the song, and says what it takes back', () => inOne('mute').click(),
+      () => state.loops.past.undo?.what === 'mute' && inOne('undo').title === 'Undo Mute of ' + nameOf(0) && !inOne('undo').disabled && inOne('redo').disabled);
+    await test('and takes back a mute', () => inOne('undo').click(), () => !loopAt(0).mute && inOne('redo').title === 'Redo Mute of ' + nameOf(0));
+    await test('a page that is behind is told so', () => send(0, '/api/loops', JSON.stringify({ do: 'undo', past: state.loops.past.changes + 1 })),
+      () => toastIs(/changed meanwhile/) && !loopAt(0).mute);
+    await test('undo waits for the state after the last answer', async () => {
+      const real = state;  // as if the board had answered and not yet told what it did, and a state
+      state = { ...real, loops: { ...real.loops, past: { ...real.loops.past, changes: real.loops.past.changes + 5 } } };
+      pushesAtReply = pushes;  // had come meanwhile with the past as it was
+      pushesAtSend = pushes - 1;
+      pastAtSend = state.loops.past.changes;
+      repliedAt = performance.now();
+      const back = backOrForth('undo');
+      await cmd({ do: 'solo', track: 0, on: true });
+      await back;
+    }, () => !loopAt(0).solo);
     await test('undo never overtakes the edit it is for', () => {
       const real = window.fetch;
       window.fetch = (url, more) => (url === '/api/loop' && more ? wait(200).then(() => real(url, more)) : real(url, more));
@@ -243,7 +261,7 @@
     }, async () => { const b = await board(); return b.length === 300 && Math.min(...b.map((e) => e.a)) === 41 && Math.max(...b.map((e) => e.a)) === 70; });
     await test('but only all of them', () => { at(0, 0); for (let i = 0; i < 14; i++) type('ArrowDown', { shiftKey: true }); type('ArrowUp', { ctrlKey: true }); },
       async () => toastIs(/move only all together/) && Math.min(...(await board()).map((e) => e.a)) === 41);
-    for (let i = 0; i < 4; i++) await cmd({ do: 'undo', track: 0 });  // the transposing, the notes in two, the clearing
+    for (let i = 0; i < 4; i++) await backOrForth('undo');  // the transposing, the notes in two, the clearing
     await until(async () => (await board()).length > 5 && (await board()).length < 20);
   }
 
@@ -358,11 +376,39 @@
   const named = (s) => [0, 0xFF, 3, s.length, ...[...s].map((c) => c.charCodeAt(0))];
   const songBar = (what) => all.querySelector('.loop-songbar [data-do="' + what + '"]');
   const offerBox = () => all.querySelector('[data-box="song"]');
+  // The songs on the board are in a sheet that the Song key at the top opens
+  const songKey = () => up('shelf');
+  const sheet = () => all.querySelector('[data-box="shelf"]');
+  const inSheet = (what, name) => sheet().querySelector('[data-do="' + what + '"]' + (name === undefined ? '' : '[data-name="' + name + '"]'));
+  const rows = () => [...sheet().querySelectorAll('.loop-songs [data-do="shelfOpen"]')].map((n) => n.textContent);
+  const asks = () => sheet().querySelector('.loop-ask');
+  const reply = (words, typed) => {
+    if (typed !== undefined) asks().querySelector('input').value = typed;
+    [...asks().querySelectorAll('[data-do="shelfAnswer"]')].find((k) => k.textContent === words).click();
+  };
+  // Whether the page asks before it closes: a browser asks when preventDefault() was called. Of an
+  // Event made here returnValue is another way to cancel it, so that is not what is counted
+  const closing = () => {
+    const e = new Event('beforeunload', { cancelable: true });
+    let asked = false;
+    e.preventDefault = () => { asked = true; };
+    dispatchEvent(e);
+    return asked;
+  };
+  const songIs = (name, unsaved) => state.loops.song.name === name && state.loops.song.unsaved === unsaved && songKey().textContent === (name || 'New song') + (unsaved ? ' *' : '');
+  // Load, and Don't save when it asks
+  let loadAsked = false;
+  async function load() {
+    inOffer('songLoad').click();
+    loadAsked = await comes(() => asks() && /not saved/.test(asks().textContent), 400);
+    if (loadAsked) reply("Don't save");
+  }
   // As a person does it: the file goes into the input, which says it changed
   function choose(bytes, name = 'song.mid') {
+    if (!shelfOpen) openShelf(true);
     const files = new DataTransfer();
     files.items.add(new File([bytes], name, { type: 'audio/midi' }));
-    const input = songBar('songFile');
+    const input = inSheet('songFile');
     input.files = files.files;
     input.dispatchEvent(new Event('change', { bubbles: true }));
   }
@@ -378,27 +424,103 @@
     };
     await test('a song without an order of scenes can not be played', null, () => songBar('songPlay').disabled && songBar('songStop').disabled
       && /No order of scenes/.test(all.querySelector('[data-show="songPlace"]').textContent));
-    await test('it can be named', () => { songBar('songTitle').value = 'First set'; songBar('songTitle').dispatchEvent(new Event('change', { bubbles: true })); },
-      () => state.loops.song.title === 'First set');
+    // Songs kept on the board
+    await test('the Song key at the top says the song is new and not saved', null, () => songIs('', true) && songKey().getAttribute('aria-expanded') !== 'true');
+    await test('it opens a sheet with the songs on the board, none yet', () => songKey().click(),
+      () => !sheet().hidden && songKey().getAttribute('aria-expanded') === 'true' && /No songs on the board yet/.test(sheet().textContent) && /0 of 64 songs/.test(sheet().textContent));
+    await test('Save asks for a name, as the song has none', () => inSheet('shelfSave').click(), () => asks()?.querySelector('input') && /Save the new song as/.test(asks().textContent));
+    await test('and keeps it under that name', () => reply('Save', '  First set '),
+      () => songIs('First set', false) && rows().join() === 'First set' && sheet().querySelector('.loop-open [data-name="First set"]') && toastIs(/Saved as First set/) && state.loops.song.title === 'First set', 8000);
     // What would be downloaded. The page may not fetch a blob: back, its rules allow no such thing
     let saved = null, blob = null;
     const click = HTMLAnchorElement.prototype.click, made = URL.createObjectURL;
     HTMLAnchorElement.prototype.click = function () { saved = { href: this.href, name: this.download }; };
     URL.createObjectURL = (b) => { blob = b; return made(b); };
-    await test('all loops go out as one MIDI file with its name', () => songBar('songSave').click(), () => saved?.name === 'First set.mid' && blob, 8000);
+    await test('all loops go out as one MIDI file with its name', () => inSheet('songSave').click(), () => saved?.name === 'First set.mid' && blob, 8000);
     HTMLAnchorElement.prototype.click = click;
     URL.createObjectURL = made;
     const ours = blob ? new Uint8Array(await blob.arrayBuffer()) : new Uint8Array();
     await test('and it is one', null, () => String.fromCharCode(...ours.slice(0, 4)) === 'MThd' && ours.length > 100);
+    blob = null;
+    URL.createObjectURL = (b) => { blob = b; return made(b); };
     HTMLAnchorElement.prototype.click = function () { saved = { href: this.href, name: this.download }; };
     saved = null;
-    await test('a name without letters still makes a name', async () => {
-      songBar('songTitle').value = '***';
-      songBar('songTitle').dispatchEvent(new Event('change', { bubbles: true }));
-      await until(() => state.loops.song.title === '***');
-      songBar('songSave').click();
-    }, () => saved?.name === 'Song.mid', 8000);
+    await test('one kept on the board comes down as it was saved', () => inSheet('shelfDownload', 'First set').click(),
+      async () => saved?.name === 'First set.mid' && blob && new Uint8Array(await blob.arrayBuffer()).join() === ours.join(), 8000);
+    saved = null;
+    await test('renamed, it is the open song still, and Enter says yes', async () => {
+      inSheet('shelfRename', 'First set').click();
+      await until(() => asks()?.querySelector('input')?.value === 'First set');
+      asks().querySelector('input').value = '***';
+      showShelf();  // drawn again while somebody types
+      asks().querySelector('input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    }, () => songIs('***', false) && rows().join() === '***' && !asks(), 8000);
+    await test('a name without letters still makes a name for the file', () => inSheet('songSave').click(), () => saved?.name === 'Song.mid', 8000);
     HTMLAnchorElement.prototype.click = click;
+    URL.createObjectURL = made;
+    await test('back to its name', async () => { inSheet('shelfRename', '***').click(); await until(() => asks()); reply('Rename', 'First set'); }, () => songIs('First set', false) && rows().join() === 'First set', 8000);
+    await test('a name that is taken, also in other letters, is refused', async () => { inSheet('shelfSaveAs').click(); await until(() => asks()); reply('Save', 'FIRST SET'); },
+      () => toastIs(/already/) && rows().join() === 'First set' && songIs('First set', false), 8000);
+    await test('so is one with a dot at the end', async () => { inSheet('shelfSaveAs').click(); await until(() => asks()); reply('Save', 'Take two.'); },
+      () => toastIs(/dot/) && rows().length === 1, 8000);
+    await test('Save as new keeps another, and opens it', async () => { inSheet('shelfSaveAs').click(); await until(() => asks()); reply('Save', '<b>Second</b>'); },
+      () => songIs('<b>Second</b>', false) && rows().join() === '<b>Second</b>,First set' && /2 of 64 songs/.test(sheet().textContent), 8000);
+    await test('names from the board are only text', null, () => !sheet().querySelector('b') && !songKey().querySelector('b'));
+    await test('Duplicate makes a copy with a number', () => inSheet('shelfDuplicate', '<b>Second</b>').click(),
+      () => rows().join() === '<b>Second</b>,<b>Second</b> 2,First set' && toastIs(/Copied as <b>Second<\/b> 2/) && songIs('<b>Second</b>', false), 8000);
+    await test('Delete asks first, and Cancel keeps it', async () => { inSheet('shelfDelete', '<b>Second</b> 2').click(); await until(() => asks()); reply('Cancel'); },
+      () => !asks() && rows().length === 3);
+    await test('Delete', async () => { inSheet('shelfDelete', '<b>Second</b> 2').click(); await until(() => asks() && /can not be undone/.test(asks().textContent)); reply('Delete'); },
+      () => rows().length === 2 && toastIs(/Deleted/), 8000);
+    await test('deleting the open song makes it new and not saved', async () => { inSheet('shelfDelete', '<b>Second</b>').click(); await until(() => asks()); reply('Delete'); },
+      () => songIs('', true) && rows().join() === 'First set', 8000);
+    await test('opening another asks first, as this one is not saved', () => inSheet('shelfOpen', 'First set').click(),
+      () => asks() && /The new song has changes that are not saved/.test(asks().textContent) && [...asks().querySelectorAll('.key')].map((k) => k.textContent).join() === "Save,Don't save,Cancel");
+    await test('Cancel leaves all as it was', () => reply('Cancel'), () => !asks() && songIs('', true));
+    await test("Don't save opens it", async () => { inSheet('shelfOpen', 'First set').click(); await until(() => asks()); reply("Don't save"); },
+      async () => songIs('First set', false) && (await board(0)).map((e) => JSON.stringify(e)).sort().join() === before, 8000);
+    await test('New, with nothing to save, asks nothing', () => inSheet('shelfNew').click(), () => !asks() && songIs('', false) && units().every((u) => loopAt(u.place - 1).state === 'empty'), 8000);
+    await test('a change makes it not saved', () => putNotes(0, 1), () => songIs('', true), 8000);
+    await test('then New asks, and Save asks for a name first', async () => {
+      inSheet('shelfNew').click();
+      await until(() => asks());
+      reply('Save');
+      await until(() => asks()?.querySelector('input'));
+      reply('Save', 'Third');
+    }, () => rows().join() === 'First set,Third' && songIs('', false) && loopAt(0).state === 'empty', 8000);
+    await test('opened, a change, and Save puts it in its place without asking', async () => {
+      inSheet('shelfOpen', 'Third').click();
+      await until(() => songIs('Third', false));
+      await cmd({ do: 'transpose', track: 0, by: 1 });
+      await until(() => songIs('Third', true));
+      inSheet('shelfSave').click();
+    }, () => !asks() && songIs('Third', false) && rows().join() === 'First set,Third', 8000);
+    await test('Escape closes the sheet', () => sheet().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), () => sheet().hidden && songKey().getAttribute('aria-expanded') === 'false');
+    // A restart of the board with changes that were not saved
+    const recover = () => all.querySelector('[data-show="recover"]');
+    await test('closing the page asks while the song is not saved', async () => { await cmd({ do: 'transpose', track: 0, by: 1 }); await until(() => state.loops.song.unsaved); },
+      () => closing(), 8000);
+    const unsavedEvents = (await board(0)).map((e) => JSON.stringify(e)).join();
+    await test('after a restart the changes are offered', () => fetch('/__restart'),
+      () => !recover().hidden && recover().textContent.startsWith('Unsaved changes of Third from before the restart:') && songIs('', false) && loopAt(0).state === 'empty', 8000);
+    await test('and nothing is asked when the page closes now', null, () => !closing());
+    await test('Open puts them back, still not saved', () => recover().querySelector('[data-do="recoverOpen"]').click(),
+      async () => recover().hidden && songIs('Third', true) && (await board(0)).map((e) => JSON.stringify(e)).join() === unsavedEvents, 8000);
+    await test('Throw away drops them after another restart', async () => {
+      await fetch('/__restart');
+      await until(() => !recover().hidden);
+      recover().querySelector('[data-do="recoverDrop"]').click();
+    }, () => recover().hidden && state.loops.song.copy === null && songIs('', false), 8000);
+    await test('the board full is said', async () => {
+      await fetch('/__room?4000');
+      songKey().click();
+      await until(() => inSheet('shelfSaveAs'));
+      await putNotes(0, 1);
+      inSheet('shelfSaveAs').click();
+      await until(() => asks());
+      reply('Save', 'Big');
+    }, () => toastIs(/board is full/) && rows().join() === 'First set,Third', 8000);
+    await fetch('/__room?12451840');
 
     const other = midiFile([
       [named('<b>Lead</b>'), [0, 0x90, 60, 100], [240, 0x80, 60, 0], [0, 0x90, 64, 90], [240, 0x80, 64, 0], [1440, 0xB0, 7, 100]],
@@ -412,7 +534,7 @@
       pick(offerBox().querySelector('[data-part="1"]'), '-1');
     }, () => offer.parts[0].to === 1 && offer.parts[1].to === -1 && [...offerBox().querySelector('[data-part="0"]').options].some((o) => o.textContent === unitName(2)));
     await test('its sounds are not taken unless asked', null, () => !offerBox().querySelector('[data-do="songPrograms"]').checked && offer.programs === false);
-    await test('loaded, it is in place of all loops', () => inOffer('songLoad').click(),
+    await test('loaded, it is in place of all loops', load,
       () => offerBox().hidden && loopAt(0).state === 'empty' && loopAt(1).state !== 'empty' && toastIs(/Loaded/), 8000);
     await test('and the board was told so', null, () => loads.length === 1 && loads[0].programs === false && loads[0].to.join() === '1,-1' && loads[0].serial >= 0);
     await test('the notes are those of the file', null, async () => {
@@ -431,20 +553,20 @@
       await until(() => offer && !offerBox().hidden);
       offerBox().querySelector('[data-do="songPrograms"]').click();
       await until(() => offer.programs === true);
-      inOffer('songLoad').click();
-    }, () => offerBox().hidden && loads.length === 2 && loads[1].programs === true, 8000);
+      await load();
+    }, () => offerBox().hidden && loads.length === 2 && loads[1].programs === true && loadAsked, 8000);
     await test('a file that somebody else sent meanwhile is said, and nothing is loaded', async () => {
       choose(other, 'other.mid');
       await until(() => offer && !offerBox().hidden);
       await realFetch('/api/song', { method: 'POST', headers: { 'X-QuantumSID': '1', 'Content-Type': 'audio/midi' }, body: other });
-      inOffer('songLoad').click();
+      await load();
     }, () => toastIs(/another file since/) && !offerBox().hidden && loads.length === 3, 8000);
     inOffer('songCancel').click();
 
     await test('our own file goes back as it was', () => choose(ours), () => !offerBox().hidden && /Saved by a band/.test(offerBox().textContent) && !offerBox().querySelector('table'), 8000);
-    await test('loaded', () => inOffer('songLoad').click(), async () => offerBox().hidden && loopAt(0).state !== 'empty'
+    await test('loaded', load, async () => offerBox().hidden && loopAt(0).state !== 'empty'
       && (await board(0)).map((e) => JSON.stringify(e)).sort().join() === before, 8000);
-    await test('with its name', null, () => state.loops.song.title === 'First set' && songBar('songTitle').value === 'First set');
+    await test('with the name in the file, as a new song that is not saved', null, () => state.loops.song.title === 'First set' && songIs('', true));
     // One of ours with a note changed by another program, and one cut short
     const first = (await board(0)).find((e) => e.kind === 0);
     const changed = ours.slice();
@@ -476,6 +598,62 @@
 
   // The steps and the roll above them are one window over a long loop, which goes with it
   // A loop of `bars` that plays, with a loop of 3 bars on the second instrument beside it if `other`
+  // A skin changes colours and shapes, never where a control of the Looper is or how large, with
+  // the song sheet closed and open, as skinsKeepTheLayout() of page_test.js does for the Band page.
+  // Once more in Default after each skin, so that what moves by itself is left out
+  async function skins() {
+    const controls = () => [...all.querySelectorAll('button, a[href], input, select, textarea, summary, [role="tab"], [tabindex="0"]')]
+      .filter((n) => n.getClientRects().length && n.checkVisibility());
+    const shape = () => new Map(controls().map((n) => {
+      const r = n.getBoundingClientRect();
+      return [n, [r.left, r.top, r.width, r.height]];
+    }));
+    const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const coarse = matchMedia('(pointer: coarse)').matches;
+    const kept = localStorage.getItem('qsid-skin');
+    const named = (n) => n.dataset.do || n.id || n.getAttribute('aria-label') || n.textContent.trim().slice(0, 20) || n.tagName;
+    const bad = [];
+    const look = (where) => {
+      return (async () => {
+        for (const [, id] of SKIN.list) {
+          if (id === 'default') continue;
+          SKIN.pick('default');
+          await frame();
+          const base = shape();
+          SKIN.pick(id);
+          await frame();
+          const now = shape();
+          SKIN.pick('default');
+          await frame();
+          const again = shape();
+          for (const [n, r] of base) {
+            const still = again.get(n);
+            if (!still || still.some((v, i) => Math.abs(v - r[i]) > 0.5)) continue;
+            const m = now.get(n);
+            if (!m) bad.push(id + ' hides ' + named(n) + ' ' + where);
+            else if (m.some((v, i) => Math.abs(v - r[i]) > 0.5)) bad.push(id + ' moves ' + named(n) + ' ' + where);
+            else if (coarse && Math.min(r[2], r[3]) >= 44 && Math.min(m[2], m[3]) < 44) bad.push(id + ' makes ' + named(n) + ' smaller than 44 px');
+          }
+        }
+      })();
+    };
+    await test('no skin moves a control of the Looper, its undo keys included, or makes it smaller', async () => {
+      try {
+        if (songKey().getAttribute('aria-expanded') === 'true') songKey().click();  // songs() may leave it open
+        await until(() => songKey().getAttribute('aria-expanded') !== 'true');
+        await look('with the sheet closed');
+        if (songKey().getAttribute('aria-expanded') !== 'true') songKey().click();
+        await until(() => songKey().getAttribute('aria-expanded') === 'true' && all.querySelector('.loop-shelf:not([hidden]) button'));
+        await look('in the song sheet');
+      } finally {
+        if (songKey().getAttribute('aria-expanded') === 'true') songKey().click();
+        SKIN.pick(kept || 'default');
+        if (!kept) localStorage.removeItem('qsid-skin');
+      }
+      if (bad.length) throw new Error(bad.length + ': ' + bad.slice(0, 12).join('; '));
+    }, () => songKey().getAttribute('aria-expanded') !== 'true', 60000);
+  }
+
   async function following(bars, other) {
     if (state.clock.running) {
       up('halt').click();
@@ -530,6 +708,10 @@
       if (!agree) wrong.push('at bar ' + (b + 1) + ' shown ' + shown().join(' ') + ', marked ' + band().dataset.from + ' to ' + band().dataset.to);
       if (k < bars && !(inOne('previousBars').disabled && inOne('nextBars').disabled)) wrong.push('at bar ' + (b + 1) + ' the window can be moved by hand');
       otherPlayed = otherPlayed || headOf(1) >= 0;
+      if (i === 1) {  // Escape while it plays leaves Follow on, also with the cursor out of the window
+        type('Escape');
+        if (!follow) wrong.push('Escape at bar ' + (b + 1) + ' turned Follow off');
+      }
       if (i === Math.floor(bars / 2)) {  // a slower tempo in the middle of a bar
         pick(up('tempo'), '180');
         slower = true;
@@ -580,6 +762,7 @@
     await recording();
     await rest();
     await songs();
+    await skins();
     await following(8, true);
     await following(5, false);
   }

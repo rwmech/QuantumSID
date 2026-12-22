@@ -67,7 +67,7 @@ Details in CLAUDE.md, decisions log.
 Asked for by the owner 2026-12-20. Adding instruments with one key press came first and is on the boards.
 
 - A list of the tunes on a SID, to pick one from the page of the main board.
-- Several MIDI devices through a USB hub, and a mapper for all that is not a key. Designed, see [mapper.md](mapper.md). The owner has pads to try it with.
+- Several MIDI devices through a USB hub, and a mapper for all that is not a key. Designed, see [mapper.md](mapper.md). The owner has pads to try it with. The notation and named setups on the board are built (lane/mapper-link, 2026-12-21).
 - The main board's side of the switch "The band uses the keyboard plugged in here" (owner 2026-12-21): show setting 6 on the card of an instrument, send PORT 1, 2 or 0 by it, and let go at once when it goes off. The instrument's side is done, what the main board has to do is in [band-protocol.md](band-protocol.md), "The switch of the instrument". The `fixed[6]` list of the conductor would need a 7th place to show it among the fixed settings.
 - `get_song` in `main_board/web_band.inc` sends a whole song in one go. It could use `send_in_pieces` of `timing.h`, as the SID's pages do. Its time is bounded anyway now, by the deadline of every answer.
 - To find out for it: whether two devices on a hub work with the stock USB driver, as reading ESP-IDF 5.4.0 says, and whether the instruments should pass on what is plugged into them.

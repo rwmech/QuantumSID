@@ -71,7 +71,7 @@ std::string mark_of(const uint8_t id[6], const char *name, size_t size)
 // What every unit tells about itself. called: what it is called here, empty if it was never here
 void who(Json &j, const uint8_t id[6], const char *name, size_t size, const char *called, uint8_t kind, const uint8_t fw[3])
 {
-    static const char *const kKinds[] = {"other", "sid", "sampler", "synth"};
+    static const char *const kKinds[] = {"other", "sid", "sampler", "synth", "gear"};
     char hex[13], version[12];
     id_text(id, hex);
     snprintf(version, sizeof version, "%u.%u.%u", fw[0], fw[1], fw[2]);
@@ -293,7 +293,75 @@ void band(Json &j, const char *key, const Conductor::View &v, uint32_t hotspot, 
         id_text(v.known[i].id, hex);
         j.obj().str("id", hex).str("name", clean_utf8(v.known[i].called, band::kNameSize - 1)).end_obj();
     }
+    j.end_arr().arr("devices");
+    for (int d = 0; d < devices::kDevices; d++) {
+        const auto &dev = v.device[d];
+        if (!dev.plugged) {
+            continue;  // what it plays stays, and shows again when it is back
+        }
+        j.obj().num("device", d).num("home", dev.home).str("name", clean_utf8(dev.name, band::kKeyboardNameSize - 1)).arr("parts");
+        for (int p = 0; p < dev.plays.parts && p < devices::kParts; p++) {
+            const devices::Part &part = dev.plays.part[p];
+            j.obj().num("low", part.low).num("high", part.high).arr("to");
+            for (int t = 0; t < part.count && t < devices::kTargets; t++) {
+                char hex[13] = "chosen";
+                if (!part.target[t].chosen) {
+                    id_text(part.target[t].id, hex);
+                }
+                j.obj().str("id", hex).num("transpose", part.target[t].transpose).end_obj();
+            }
+            j.end_arr().end_obj();
+        }
+        j.end_arr().end_obj();
+    }
     j.end_arr().end_obj();
+}
+
+// What the keys of a device play, as the page sends it. False for anything that does not fit
+static bool setup_from(const cJSON *body, devices::Setup &s)
+{
+    s = {};
+    const cJSON *const parts = cJSON_GetObjectItemCaseSensitive(body, "parts");
+    const int n = cJSON_IsArray(parts) ? cJSON_GetArraySize(parts) : 0;
+    if (n < 1 || n > devices::kParts) {
+        return false;
+    }
+    s.parts = static_cast<uint8_t>(n);
+    for (int p = 0; p < n; p++) {
+        const cJSON *const part = cJSON_GetArrayItem(parts, p);
+        const cJSON *const to = cJSON_IsObject(part) ? cJSON_GetObjectItemCaseSensitive(part, "to") : nullptr;
+        const int count = cJSON_IsArray(to) ? cJSON_GetArraySize(to) : -1;
+        int low, high;
+        if (count < 0 || count > devices::kTargets || !whole(part, "low", 0, 127, low) || !whole(part, "high", 0, 127, high)) {
+            return false;
+        }
+        devices::Part &out = s.part[p];
+        out.low = static_cast<uint8_t>(low);
+        out.high = static_cast<uint8_t>(high);
+        out.count = static_cast<uint8_t>(count);
+        for (int t = 0; t < count; t++) {
+            const cJSON *const target = cJSON_GetArrayItem(to, t);
+            int transpose;
+            if (!cJSON_IsObject(target) ||
+                !whole(target, "transpose", -devices::kMostTranspose, devices::kMostTranspose, transpose)) {
+                return false;
+            }
+            const char *const id = text(target, "id");
+            out.target[t].transpose = static_cast<int8_t>(transpose);
+            if (strcmp(id, "chosen") == 0) {
+                out.target[t].chosen = 1;
+            } else if (!id_from(id, out.target[t].id)) {
+                return false;
+            }
+        }
+    }
+    return devices::clean(s);
+}
+
+bool plays_of(const cJSON *body, int &device, devices::Setup &s)
+{
+    const char *const what = text(body, "do");
+    return strcmp(what, "plays") == 0 && whole(body, "device", 0, devices::kDevices - 1, device) && setup_from(body, s);
 }
 
 void clock(Json &j, const char *key, const Conductor::View &v)
@@ -395,6 +463,11 @@ const char *change_band(Conductor &c, const cJSON *body, int64_t now)
     if (is("scan")) {
         c.scan(now);
         return nullptr;
+    }
+    if (is("plays")) {
+        devices::Setup s;
+        int d;
+        return plays_of(body, d, s) ? words(c.plays(d, s, now)) : kNonsense;
     }
     if (is("add")) {
         uint8_t id[6];

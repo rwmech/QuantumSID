@@ -39,6 +39,7 @@ struct Packet {
 struct Report {
     int64_t at;
     bool to_unit, arrived;
+    uint16_t number;  // of the frame it is the word for, as band::Frame has it in bytes 8 and 9
 };
 
 // What is in the air between the two
@@ -70,7 +71,8 @@ struct Air {
             // The confirmation can get lost too. Then it arrived and the sender thinks it did not
             int64_t &order = to_unit ? main_order : unit_order;
             order = std::max(order + 1, at + 100);
-            reports.push_back({order, to_unit, arrives && !maybe(loss / 2)});
+            const uint16_t number = len >= 10 ? static_cast<uint16_t>(frame[8] | frame[9] << 8) : 0;
+            reports.push_back({order, to_unit, arrives && !maybe(loss / 2), number});
         }
     }
 };

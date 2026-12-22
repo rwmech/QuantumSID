@@ -169,16 +169,18 @@ The list names a unit by the 6 bytes it has in its HELLO, never by its place. So
 
 ## Keys from the port of a unit
 
-Agreed 2026-12-20 for units and the MIDI bridge. The SID carries out PORT and the switch below, the MIDI bridge PORT alone, both tested on a PC. No main board sends PORT yet, the mapper lane builds that next.
+Agreed 2026-12-20 for units and the MIDI bridge. The SID carries out PORT and the switch below, the MIDI bridge PORT alone, both tested on a PC. The main board sends PORT and takes MIDI and KEYBOARD from units (lane/main-board), tested on the PC only. It does not carry out the switch yet.
 
 Keyboards and pads can be plugged into the main board, into an instrument, or into a MIDI bridge. Wherever they are, the main board decides what they play. So a unit can pass on what is played on its own USB port.
 
-- PORT, 0x12, main board to unit, 1 byte. Sent until it is confirmed, and again after each WELCOME:
+- PORT, 0x12, main board to unit, 1 byte. Sent until it is confirmed, and again after each WELCOME, 0 included. A unit keeps its use over a WELCOME that repeats while it is in the band, so the main board has to say it each time. A unit takes PORT only while it is in the band, and goes back to 0 when it leaves. The main board sends it only to units with bit 64 in HELLO:
   - 0: the unit keeps it to itself, as it does without a band. From the start, and again when the band is gone.
   - 1: the unit plays it and sends a copy. For a loop that is recorded while somebody plays the unit itself.
   - 2: the unit sends it and does not play it.
 - Any change of PORT lets go of what the port holds at that moment: keys, pedal and wheels. While the page of the unit waits for a knob to map, the message still gets there, also with 2.
 - MIDI and KEYBOARD then go from the unit to the main board too, with the same content, flags and rules: keys that are down, retries, 300 ms of silence, bit 1 for everything to rest when something is unplugged. KEYBOARD comes after each PORT that is not 0, and when something is plugged in or out.
+- A unit tells the main board to let go of everything from its port (bit 1) when its keyboard is pulled out or its stream fails, also when it is plugged in again at once, and when its queue to the radio overflows. Then what waited in that queue is dropped.
+- The main board asks for 1 while nothing is known of the port, and while what is plugged in there plays that unit itself (as the one you play or by its id), else for 2. What is plugged into a unit plays that unit from the start, as without a band. With no room for another device (3 besides its own keyboard) it asks for 0, and for 1 again once there is room. A unit that says HELLO without bit 64 loses its device on the main board.
 - The messages are as the device sends them, with its channels and before any map of the unit. Clock, active sensing and exclusive messages are left out.
 - The time of a key is when the message arrived, less its age.
 - A new bit in HELLO, 64, says that a unit can do this.

@@ -233,17 +233,17 @@ Notes between two rows keep their exact time and have a small orange mark: above
 
 <!-- tour loop-song area=".loop-songbar" go=#loops -->
 
-All loops of all instruments as one MIDI file, to keep or to open in another program.
+All loops of all instruments as one MIDI file, kept on the board or opened in another program.
 
 <!-- shot loop-song go=#loops size=1440x900 -->
 
-#### Name
-<!-- step song-name target=".loop-songbar .loop-set:has([data-do=songTitle])" -->
-The name of the song, up to 40 letters. It goes into the file.
+#### The Song key
+<!-- step song-key target=".loop-transport [data-do=shelf]" -->
+First in the bar of the clock, with the name of the open song and a * while it is not saved. It opens a sheet from the top with the songs kept on the board, up to 64: New, Save, Save as new, Upload MIDI file and Download MIDI file, and for each song Rename, Duplicate, Download and Delete.
 
-#### Open and save
-<!-- step song-files target=".loop-songbar .loop-set:has([data-do=songOpen])" -->
-Save as MIDI file keeps all loops on your device. Open MIDI file puts the parts of a file on the instruments you choose, in place of their loops.
+<!-- shot loop-sheet go=#loops size=1440x900 do="click:.loop-transport [data-do=shelf]; wait:600" clip=".loop-shelf" margin="14,96" caption="The Song key, and the sheet it opens" -->
+
+Before New, another song or a MIDI file takes the place of a song that is not saved, the sheet asks: Save, Don't save or Cancel. The board copies a song that is not saved every 30 s after a change. After a restart a line above the loops offers that copy: Open or Throw away.
 
 A file saved here comes back exactly as it was, on the instruments it came from. Before the parts of a file from elsewhere are loaded, the page shows what is in it and which instrument gets each part.
 
@@ -297,7 +297,7 @@ Record, play or take over, and mute, as in the list on the left.
 
 #### Undo and redo
 <!-- step one-undo target=".loop-one .loop-head [data-do=undo]" -->
-Takes back the last change of this loop, and does it again. The board keeps them, so they work from every page that is open.
+Takes back the last change of the song, and does it again: a take, a clear, an edit, a mute, the tempo or the instrument of a loop. The key says what it takes back. A tempo turned by a knob or tapped is no step. The board keeps them, so they work from every page that is open.
 
 #### Stop
 <!-- step one-stop target=".loop-one .loop-head [data-do=stop]" -->

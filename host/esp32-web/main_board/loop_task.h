@@ -34,6 +34,9 @@ void state_json(Json &j);  // "loops"
 size_t pattern(int track, int slot, uint8_t *out, size_t room);  // as in loops/loop_json.h
 // Null, or what is wrong in words. changed: the number the loop has now
 const char *change(const cJSON *body, uint32_t &changed);
+// After a change of the clock from the page that was accepted, with the tempo and beats from
+// before it, so that undo can take it back. Not with the lock of the band
+void keep_clock(const cJSON *body, int tempo, int beats);
 const char *edit(const uint8_t *data, size_t size, uint32_t &changed);
 // A song as a MIDI file, see loops/song_json.h. A file that comes in is put at song_file(), which
 // forgets the one before
@@ -41,6 +44,13 @@ uint8_t *song_file();
 const char *open_song(size_t size, Json &offer);
 const char *load_song(const cJSON *body, Json &left);
 size_t write_song(int64_t date);  // into song_written(), 0 if it does not fit
+// Songs kept on the board, see Looping::shelf(). All of the songs above and these only between
+// hold_file() and let_file(), which a recovery copy may keep for a moment
+void hold_file();
+void let_file();
+const char *shelf(const cJSON *body, Json &out);
+void shelf_list(Json &j);  // "songs", "free"
+size_t read_size();        // of the song that {"do": "read"} put at song_file()
 const uint8_t *song_written();
 int latest_us();   // the longest time a note of a loop was late so far
 int stack_left();  // of its task, at the tightest moment so far

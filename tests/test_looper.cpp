@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "band_looper.h"
@@ -492,8 +493,8 @@ TEST(looper_random_everything) {
         case 4: l.mute(t, random.below(2), rig.now, rig); if (l.muted(t)) CHECK_EQ(rig.sounding(t), 0); break;
         case 5: l.solo(t, random.below(3) == 0, rig.now, rig); break;
         case 6: case 7: l.record(t, rig.now, rig); break;
-        case 8: l.undo(t); break;
-        case 9: l.redo(t); break;
+        case 8: l.undo(rig.now, rig); break;
+        case 9: l.redo(rig.now, rig); break;
         case 10: if (random.below(4) == 0) { l.clear(t, l.slot(t), rig.now, rig); CHECK_EQ(rig.sounding(t), 0); } break;
         case 11: l.quantise(t, slot, 240); break;
         case 12: l.transpose(t, slot, static_cast<int>(random.below(5)) - 2); break;
@@ -764,8 +765,8 @@ TEST(looper_two_players) {
         const uint64_t at = rig.now - random.below(9000);
         rig.hands = who ? 7 : 2;
         if (r == 2 || r == who) {
+          // Undo is one for the whole song, so it takes back what the other did too: not in here
           if (what == 0) rig.looper.record(rig.hands, rig.now, rig);
-          else if (what == 1) rig.looper.undo(rig.hands);
           else if (what < 40) rig.press(key, value, at);
           else if (what < 80) rig.let_go(key, at);
           else if (what < 90) rig.knob(74, value, at);
@@ -1004,7 +1005,7 @@ TEST(looper_undo) {
       all.resize(at + 1);
       all.push_back(copy());
       at++;
-      oldest = std::max(oldest, at > LoopStore::kPast ? at - LoopStore::kPast : 0);
+      oldest = std::max(oldest, at > Looper::kSteps ? at - Looper::kSteps : 0);
     } else if (what == 4) {
       band::Edit e[2] = {};  // one that cannot be done leaves everything as it was
       e[0].puts = e[1].takes = true;
@@ -1018,27 +1019,30 @@ TEST(looper_undo) {
         CHECK(!rig.looper.edit(2, 0, e, 2));
       }
     } else if (what % 2) {
-      CHECK_EQ(rig.looper.undo(2), at > oldest);
+      CHECK_EQ(rig.looper.undo(rig.now, rig), at > oldest);
       at -= at > oldest;
     } else {
-      CHECK_EQ(rig.looper.redo(2), at + 1 < all.size());
+      CHECK_EQ(rig.looper.redo(rig.now, rig), at + 1 < all.size());
       at += at + 1 < all.size();
     }
     CHECK(equal(copy(), all[at]));
-    CHECK_EQ(rig.looper.undos(2), at - oldest);
-    CHECK_EQ(rig.looper.redos(2), all.size() - 1 - at);
+    CHECK_EQ(rig.looper.undos(), at - oldest);
+    CHECK_EQ(rig.looper.redos(), all.size() - 1 - at);
   }
   CHECK(oldest > 0);
-  // The past of one track is none of the others' business
-  CHECK(!rig.looper.undo(3));
+  // One past for the whole song: the newest step goes first, whatever track it was on
   band::Edit e = {};
   e.puts = true;
   e.in = make_note(0, 1, 1, 1);
   const auto before = copy();
   CHECK(rig.looper.edit(3, 0, &e, 1));
-  CHECK(rig.looper.undo(3));
+  Looper::Step step;
+  CHECK(rig.looper.next_undo(step) && step.track == 3 && step.what == Looper::What::Edit);
+  CHECK(rig.looper.undo(rig.now, rig));
   CHECK(equal(copy(), before));
   CHECK(rig.looper.pattern(3, 0).empty());
+  CHECK(rig.looper.next_redo(step) && step.track == 3);
+  CHECK_EQ(rig.looper.next_undo(step) && step.track == 2, at > oldest);
 }
 
 TEST(looper_undo_rounds) {
@@ -1061,12 +1065,12 @@ TEST(looper_undo_rounds) {
   rig.wait(200000);
   CHECK_EQ(rig.looper.pattern(0, 0).count(), 8);
   for (int left = 6; left >= 0; left -= 2) {
-    CHECK(rig.looper.undo(0));
+    CHECK(rig.looper.undo(rig.now, rig));
     CHECK_EQ(rig.looper.pattern(0, 0).count(), left);
   }
-  CHECK(!rig.looper.undo(0));
+  CHECK(!rig.looper.undo(rig.now, rig));
   CHECK_EQ(rig.looper.pattern(0, 0).bars(), 1);
-  for (int i = 0; i < 4; i++) CHECK(rig.looper.redo(0));
+  for (int i = 0; i < 4; i++) CHECK(rig.looper.redo(rig.now, rig));
   CHECK_EQ(rig.looper.pattern(0, 0).count(), 8);
   // Taken back while it records: the next note of the same round is a step of its own
   rig.until(zero + 5 * 2000000 + 100000);
@@ -1077,17 +1081,17 @@ TEST(looper_undo_rounds) {
     rig.wait(50000);
   };
   tap(70);
-  CHECK(rig.looper.undo(0));
+  CHECK(rig.looper.undo(rig.now, rig));
   CHECK_EQ(rig.looper.pattern(0, 0).count(), 8);
   tap(71);
   CHECK_EQ(rig.looper.pattern(0, 0).count(), 9);
-  CHECK(rig.looper.undo(0));
+  CHECK(rig.looper.undo(rig.now, rig));
   CHECK_EQ(rig.looper.pattern(0, 0).count(), 8);
   // Clear can be taken back too, and it ends the recording
   rig.looper.clear(0, 0, rig.now, rig);
   CHECK(rig.looper.state(0, rig.now) == Looper::State::Empty);
   CHECK(!rig.looper.recording(0));
-  CHECK(rig.looper.undo(0));
+  CHECK(rig.looper.undo(rig.now, rig));
   CHECK_EQ(rig.looper.pattern(0, 0).count(), 8);
   CHECK(rig.looper.state(0, rig.now) == Looper::State::Stopped);
 }
@@ -1297,26 +1301,99 @@ TEST(looper_bar_line_of_each_track) {
   CHECK_EQ(rig.looper.next_bar(5, zero + 1600000), 2 * 3840);
 }
 
-TEST(looper_undo_for_everybody) {
-  // One with many rounds does not take the steps of the others
+TEST(looper_undo_for_the_song) {
+  // Steps of all tracks and of the head in one past, the newest first, at most kSteps of them
   Rig rig;
-  for (int t = 1; t < 5; t++) {
-    for (int i = 0; i < 3; i++) rig.looper.keep(t, 0);
+  const auto bars_before = [](int i) { return i >= 3 ? 2 + (i - 3) % 60 : 1; };  // of the track of step i
+  for (int i = 0; i < 150; i++) {
+    rig.looper.keep(i % 3, 0);
+    rig.pattern(i % 3).set_bars(2 + i % 60);
   }
-  for (int i = 0; i < 200; i++) {
-    rig.pattern(0).set_bars(1 + i % 60);
-    rig.looper.keep(0, 0);
+  CHECK_EQ(rig.looper.undos(), Looper::kSteps);
+  Looper::Step step;
+  for (int i = 149; i > 139; i--) {
+    CHECK(rig.looper.next_undo(step) && step.track == i % 3 && step.what == Looper::What::Edit);
+    CHECK(rig.looper.undo(rig.now, rig));
+    CHECK_EQ(rig.looper.pattern(i % 3, 0).bars(), bars_before(i));
   }
-  for (int t = 1; t < 5; t++) CHECK_EQ(rig.looper.undos(t), 3);
-  CHECK_EQ(rig.looper.undos(0), LoopStore::kPast - 12);
-  for (int i = 0; i < 10; i++) CHECK(rig.looper.undo(0));
-  CHECK_EQ(rig.looper.pattern(0, 0).bars(), 1 + 190 % 60);  // the newest ones were kept
-  // What can be brought back goes from its far end, so that nothing is left out in between
-  while (rig.looper.undo(0)) {}
-  const int first = rig.looper.pattern(0, 0).bars();
-  for (int i = 0; i < 6; i++) rig.looper.keep(6, 0);
-  CHECK(rig.looper.redos(0) < LoopStore::kPast - 12);
-  for (int i = 1; rig.looper.redo(0); i++) CHECK_EQ(rig.looper.pattern(0, 0).bars(), 1 + (first - 1 + i) % 60);
+  int undone = 10;
+  while (rig.looper.undo(rig.now, rig)) undone++;
+  CHECK_EQ(undone, Looper::kSteps);
+  CHECK_EQ(rig.looper.pattern(2, 0).bars(), bars_before(50));  // the oldest that was kept
+  CHECK(!rig.looper.next_undo(step));
+  int redone = 0;
+  while (rig.looper.redo(rig.now, rig)) redone++;
+  CHECK_EQ(redone, Looper::kSteps);
+  CHECK_EQ(rig.looper.pattern(2, 0).bars(), 2 + 149 % 60);
+  // Mute is a step of the head of the song, and only a change is one
+  const uint32_t past = rig.looper.past_changes();
+  rig.looper.mute(1, true, rig.now, rig);
+  CHECK(rig.looper.past_changes() != past);
+  rig.looper.mute(1, true, rig.now, rig);
+  CHECK_EQ(rig.looper.undos(), Looper::kSteps);
+  CHECK(rig.looper.next_undo(step) && step.track == 1 && step.what == Looper::What::Mute);
+  const uint32_t before_undo = rig.looper.past_changes();
+  CHECK(rig.looper.undo(rig.now, rig) && !rig.looper.muted(1));
+  CHECK(rig.looper.past_changes() != before_undo);  // so that another page knows
+  CHECK_EQ(rig.looper.pattern(1, 0).bars(), 2 + 148 % 60);  // the loops stay
+  CHECK(rig.looper.redo(rig.now, rig) && rig.looper.muted(1));
+  // What else the song has comes from its keeper, cut to the room there is
+  struct Name : Looper::Keeper {
+    std::string name = "one";
+    size_t keep(uint8_t *out, size_t room) override {
+      const size_t n = std::min(name.size(), room);
+      memcpy(out, name.data(), n);
+      return n;
+    }
+    void restore(const uint8_t *in, size_t size, Looper::What, uint64_t) override { name.assign(reinterpret_cast<const char *>(in), size); }
+  } keeper;
+  rig.looper.set_keeper(&keeper);
+  rig.looper.keep_song(Looper::What::Title);
+  keeper.name = "two";
+  rig.looper.mute(1, false, rig.now, rig);
+  CHECK(rig.looper.undo(rig.now, rig) && rig.looper.muted(1) && keeper.name == "two");
+  CHECK(rig.looper.next_undo(step) && step.track == -1 && step.what == Looper::What::Title);
+  CHECK(rig.looper.undo(rig.now, rig) && keeper.name == "one" && rig.looper.muted(1));
+  CHECK(rig.looper.redo(rig.now, rig) && keeper.name == "two");
+  keeper.name = std::string(2000, 'x');
+  rig.looper.keep_song(Looper::What::Title);
+  keeper.name = "three";
+  CHECK(rig.looper.undo(rig.now, rig));
+  CHECK_EQ(keeper.name.size(), LoopStore::kHeadBytes - 8);
+  // Emptied, a track loses the past of its loops and its mute, the rest of the head stays
+  const int before = rig.looper.undos();
+  int of_one = 1;  // the first mute of track 1
+  for (int i = 150 - (before - 3); i < 150; i++) of_one += i % 3 == 1;
+  rig.looper.empty(1, rig.now, rig);
+  CHECK_EQ(rig.looper.undos(), before - of_one);
+  CHECK(rig.looper.next_undo(step) && step.what == Looper::What::Title);
+  // Only what the step is about goes back. What changed without a step since stays: the name, as
+  // a knob turns the tempo, and the mute of a track that was emptied
+  keeper.name = "five";
+  rig.looper.mute(3, true, rig.now, rig);
+  rig.looper.mute(2, true, rig.now, rig);
+  keeper.name = "six";
+  rig.looper.empty(3, rig.now, rig);
+  CHECK(!rig.looper.muted(3));
+  CHECK(rig.looper.undo(rig.now, rig) && !rig.looper.muted(2) && !rig.looper.muted(3) && keeper.name == "six");
+  CHECK(rig.looper.redo(rig.now, rig) && rig.looper.muted(2) && !rig.looper.muted(3));
+  rig.looper.set_keeper(nullptr);
+}
+
+TEST(looper_an_emptied_track_takes_its_mute_and_solo_along) {
+  // An instrument leaves and another one takes its place: undo never sets the mute or solo of
+  // the new one from steps of the one before
+  Rig rig;
+  rig.looper.mute(1, true, rig.now, rig);
+  rig.looper.mute(1, false, rig.now, rig);
+  rig.looper.solo(1, true, rig.now, rig);
+  rig.looper.solo(1, false, rig.now, rig);
+  rig.looper.mute(2, true, rig.now, rig);
+  rig.looper.empty(1, rig.now, rig);
+  CHECK_EQ(rig.looper.undos(), 1);
+  CHECK(rig.looper.undo(rig.now, rig) && !rig.looper.muted(2));
+  CHECK(!rig.looper.undo(rig.now, rig));
+  CHECK(!rig.looper.muted(1) && !rig.looper.soloed(1));
 }
 
 TEST(looper_undo_after_another_length) {
@@ -1338,7 +1415,7 @@ TEST(looper_undo_after_another_length) {
   CHECK(rig.looper.set_length(0, 0, 4));
   tap(16.5, 71);
   tap(24.5, 72);
-  CHECK_EQ(rig.looper.undos(0), 4);
+  CHECK_EQ(rig.looper.undos(), 4);
 }
 
 TEST(looper_moved_notes_play_once) {
@@ -1413,8 +1490,12 @@ TEST(looper_numbers_out_of_range) {
     rig.looper.clear(bad, 0, rig.now, rig);
     const uint8_t msg[3] = {0x90, 60, 90};
     rig.looper.key(bad, msg, rig.now, rig);
-    CHECK(!rig.looper.undo(bad) && !rig.looper.edit(bad, 0, nullptr, 1));
+    rig.looper.keep(bad, 0);
+    rig.looper.mute(bad, true, rig.now, rig);
+    CHECK(!rig.looper.edit(bad, 0, nullptr, 1));
   }
+  rig.looper.keep_song(Looper::What::Mute, kTracks);
+  CHECK_EQ(rig.looper.undos(), 0);
   CHECK(!rig.clock.running);
 }
 
@@ -1633,7 +1714,7 @@ TEST(looper_more_undo) {
   rig.pattern(0).insert(press);
   CHECK_EQ(rig.looper.transpose(0, 0, 5), 1);
   CHECK(rig.looper.pattern(0, 0).at(0).a == 65 && rig.looper.pattern(0, 0).at(1).a == 65);  // the pressure goes along
-  CHECK(rig.looper.undo(0));
+  CHECK(rig.looper.undo(rig.now, rig));
   CHECK(rig.looper.pattern(0, 0).at(0).a == 60 && rig.looper.pattern(0, 0).at(1).a == 60);
   // A full pattern takes one for one and not one more
   Pattern &full = rig.pattern(1);
@@ -1642,7 +1723,7 @@ TEST(looper_more_undo) {
   e[0].puts = true;
   e[0].in = make_note(9, 1, 2, 2);
   CHECK(!rig.looper.edit(1, 0, e, 1));
-  CHECK_EQ(rig.looper.undos(1), 0);
+  CHECK_EQ(rig.looper.undos(), 0);
   e[1].takes = true;
   e[1].out = make_note(7, 1, 1, 1);
   CHECK(rig.looper.edit(1, 0, e, 2));
@@ -1659,7 +1740,7 @@ TEST(looper_more_undo) {
   rig.wait(100000);
   rig.looper.clear(3, 0, rig.now, rig);
   rig.pattern(2).set_bars(5);  // as if it had grown since
-  CHECK(rig.looper.undo(2));
+  CHECK(rig.looper.undo(rig.now, rig));
   CHECK(rig.looper.pattern(2, 0).empty());
   CHECK_EQ(rig.looper.pattern(2, 0).bars(), 5);
 }
@@ -1903,17 +1984,23 @@ TEST(looper_one_step_for_a_held_key) {
     return rig.looper.edit(0, 0, &e, 1, more);
   };
   CHECK(shift(1, true));  // the first one, whatever it says
-  CHECK_EQ(rig.looper.undos(0), 1);
+  CHECK_EQ(rig.looper.undos(), 1);
   for (int i = 0; i < 50; i++) CHECK(shift(1, true));
-  CHECK_EQ(rig.looper.undos(0), 1);
+  CHECK_EQ(rig.looper.undos(), 1);
   CHECK(shift(-1, false));
-  CHECK_EQ(rig.looper.undos(0), 2);
-  CHECK(rig.looper.undo(0));
+  CHECK_EQ(rig.looper.undos(), 2);
+  CHECK(rig.looper.undo(rig.now, rig));
   CHECK(shift(1, true));  // after an undo it is another future
-  CHECK_EQ(rig.looper.undos(0), 2);
-  CHECK_EQ(rig.looper.redos(0), 0);
-  CHECK(rig.looper.undo(0) && rig.looper.undo(0));
+  CHECK_EQ(rig.looper.undos(), 2);
+  CHECK_EQ(rig.looper.redos(), 0);
+  CHECK(rig.looper.undo(rig.now, rig) && rig.looper.undo(rig.now, rig));
   CHECK_EQ(p.at(0).a, 60);
+  // Another step meanwhile, of the song: what the key does after it is a step of its own
+  CHECK(shift(1, true));
+  rig.looper.mute(1, true, rig.now, rig);
+  CHECK(shift(1, true));
+  CHECK_EQ(rig.looper.undos(), 3);
+  CHECK(rig.looper.undo(rig.now, rig) && p.at(0).a == 61 && rig.looper.muted(1));
 }
 
 TEST(looper_another_instrument) {
@@ -1924,7 +2011,7 @@ TEST(looper_another_instrument) {
   rig.looper.put(3, 0, p);
   rig.looper.put(3, 9, p);
   rig.looper.put(4, 0, p);
-  CHECK_EQ(rig.looper.undos(3), 0);
+  CHECK_EQ(rig.looper.undos(), 0);
   CHECK(rig.looper.changes(3) != rig.looper.changes(5));
   CHECK(rig.looper.transpose(3, 0, 1) == 1 && rig.looper.transpose(4, 0, 1) == 1);
   Looper::Settings s;
@@ -1947,12 +2034,13 @@ TEST(looper_another_instrument) {
   CHECK(rig.looper.state(3, rig.now) == Looper::State::Empty);
   CHECK(rig.looper.pattern(3, 0).empty() && rig.looper.pattern(3, 9).empty());
   CHECK(rig.looper.changes(3) != before);
-  CHECK_EQ(rig.looper.undos(3), 0);
+  CHECK_EQ(rig.looper.undos(), 1);  // the transposed loop of 4. The solo of 3 went with it
+  Looper::Step step;
+  CHECK(rig.looper.next_undo(step) && step.track == 4 && step.what == Looper::What::Edit);
   CHECK_EQ(rig.looper.settings(3).channel, 0);
   CHECK_EQ(rig.looper.settings(3).voices, 0);
   rig.wait(100000);
   CHECK(rig.looper.pattern(3, 0).empty());  // nothing of the recording comes later
-  CHECK_EQ(rig.looper.undos(4), 1);
   CHECK(!rig.looper.part(4).is_silent());
   // What was recorded up to a stop at once is in the loop at once
   rig.looper.record(4, rig.now, rig);

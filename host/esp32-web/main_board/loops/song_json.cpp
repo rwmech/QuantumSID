@@ -128,13 +128,17 @@ void Songs::left(Json &j) const
     j.num("crowded", x.crowded).num("tempos", x.tempos).num("beats", x.beats).flag("programs", x.programs).end_obj();
 }
 
-void Songs::prepare(const band::Looper &l, int64_t date, const char *const names[band::kTracks])
+void Songs::prepare(const band::Looper &l, int64_t date, const char *const names[band::kTracks], int tempo, int beats)
 {
     staged_ = false;  // the copy is used for this now. A load sent later stages again
     band::Song &s = room_.out;
     s = room_.song;
     if (date > 0) {
         s.date = date;
+    }
+    if (tempo > 0 && tempo <= UINT16_MAX && beats > 0 && beats <= UINT8_MAX) {  // as the clock has them
+        s.tempo = static_cast<uint16_t>(tempo);
+        s.beats = static_cast<uint8_t>(beats);
     }
     for (int i = 0; i < band::kTracks; i++) {
         if (names[i]) {

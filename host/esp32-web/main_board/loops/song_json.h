@@ -37,7 +37,7 @@ struct Room {
     // What a file is written from, and what one that comes in is read into, so that the loops do
     // not wait for either. Nothing in there plays, and only its patterns are used. Each request
     // uses it from start to end, and the web server has one task
-    band::LoopStore store;
+    band::LoopRoom store;  // no past: this one has no undo
     band::Looper copy;
     band::Song out, staged;
     // The file that goes out apart from the one that came in, so that a download between sending
@@ -76,8 +76,9 @@ public:
     // looper, the second once for each pattern, so that a note waits for no more than one of them.
     // The last outside it. date: seconds since 1970, 0 to keep the one it has. names: of the
     // instrument of each track, null for none. 0 if not even the patterns fit. Only the file
-    // changes: the song keeps its date, names and settings
-    void prepare(const band::Looper &l, int64_t date, const char *const names[band::kTracks]);
+    // changes: the song keeps its date, names and settings. tempo and beats: of the band, 0 to
+    // keep those of the song
+    void prepare(const band::Looper &l, int64_t date, const char *const names[band::kTracks], int tempo = 0, int beats = 0);
     void copy(const band::Looper &l, int track, int slot);
     size_t write();
     const uint8_t *written() const { return room_.written; }
@@ -86,6 +87,10 @@ public:
     const char *change(const cJSON *body, band::Looper &l, uint64_t now);
 
     void look(const band::Looper &l, uint64_t now, loop_json::View &v) const;
+    char *title() { return room_.song.title; }  // of band::Song::kTitle bytes
+    const char *title() const { return room_.song.title; }
+    uint32_t serial() const { return serial_; }  // of the last file that was opened
+    void clear() { band::make_empty(room_.song); }  // a new song: no scenes, no order, no name
 
 private:
     Room &room_;

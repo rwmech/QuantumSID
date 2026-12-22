@@ -111,8 +111,16 @@
 .nearby .rows { margin-top: 8px; }
 .nearby li { padding: 10px 14px; background: var(--well); border: 1px dashed var(--strong-edge); border-radius: var(--radius); }
 .nearby li + li { margin-top: 8px; }
+.device .part { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--strong-edge); }
+.device .pair { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 6px; }
+.device .range { font-weight: 600; min-width: 9em; }
+.device small { display: block; }
 .nearby .bar { justify-content: start; gap: 10px 16px; }
 .nearby .bar > .named { margin-right: 0; }
+#setups-box .bar { flex-wrap: wrap; }
+#setups-get { text-decoration: none; }
+.setup-line code { display: block; margin-top: 4px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.setup-line.notbuilt { border-style: solid; }
 #scan-text, #near-none { color: var(--quiet); }
 #near-none { margin-top: 8px; }
 .no-band #near-box { margin-top: 6px; padding: 22px 24px; background: var(--face) var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--relief); }

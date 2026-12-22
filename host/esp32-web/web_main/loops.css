@@ -23,6 +23,31 @@
 .loop-set input { text-align: center; color: var(--value); font-weight: 600; }
 .loop-value { font: 600 14px/30px var(--mono); color: var(--value); background: var(--well); border: 1px solid var(--edge); border-radius: 4px; padding: 0 8px; white-space: pre; text-align: center; min-width: 4ch; }
 
+/* The Song key at the top, and the sheet of songs it opens */
+#loops-screen .loop-file { min-width: 150px; max-width: 320px; justify-content: flex-start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+#loops-screen .loop-file[aria-expanded="true"] { border-color: var(--accent); }
+.loop-shelf { margin: -8px -14px 10px; padding: 10px 14px 12px; background: var(--panel); border-bottom: 2px solid var(--accent); box-shadow: 0 6px 18px var(--shade); animation: loop-drop .12s ease-out; }
+@keyframes loop-drop { from { transform: translateY(-12px); opacity: 0; } }
+.loop-shelf-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-bottom: 8px; }
+.loop-shelf-head h2 { font-size: 16px; }
+.loop-shelf-head .loop-push { margin-left: auto; }
+.loop-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 8px; padding: 8px 12px; border: 1px solid var(--accent); border-radius: 5px; background: var(--top); }
+.loop-ask p { margin: 0; }
+.loop-ask input[type="text"] { min-width: 260px; text-align: left; }
+/* app.css lays tables out fixed, so every column would be as wide; here the name takes what the keys leave */
+.loop-songs { width: 100%; table-layout: auto; border-collapse: collapse; }
+.loop-songs .loop-set { flex-wrap: nowrap; }
+.loop-songs .loop-set .key { flex: none; }
+.loop-songs :is(th, td) { padding: 3px 10px 3px 0; text-align: left; white-space: nowrap; border: 0; }
+.loop-songs th { color: var(--quiet); font-weight: normal; font-size: 13px; }
+.loop-songs td { border-top: 1px solid var(--line); }
+.loop-songs td:first-child { width: 100%; white-space: normal; }
+.loop-songs .num { text-align: right; font-family: var(--mono); color: var(--value); }
+#loops-screen .loop-songs .key.loop-name { width: 100%; justify-content: flex-start; text-align: left; border-color: transparent; background: none; box-shadow: none; white-space: normal; overflow-wrap: anywhere; }
+.loop-songs .loop-open .loop-name { color: var(--accent); font-weight: 600; }
+.loop-recover { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 8px; }
+.loop-recover[hidden] { display: none; }
+
 .loop-songbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin: 0 0 8px; }
 .loop-songbar input[type="text"] { text-align: left; }
 .loop-offer { margin: 0 0 10px; padding: 8px 12px; background: var(--panel); border: 1px solid var(--accent); border-radius: 5px; }

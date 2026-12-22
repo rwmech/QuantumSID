@@ -309,6 +309,68 @@
     await until(() => !units().some((u) => u.id === extra.id));
     await fetch('/__free?0');
     await until(() => !$('near').children.length);
+    await test('a MIDI bridge is shown as one, with the name of its gear', () => fetch('/__gear'),
+      () => $('near').children.length === 1 && /^Example Piano ?MIDI bridge 02/.test(said(row())));
+    await fetch('/__free?0');
+    await until(() => !$('near').children.length);
+  }
+
+  async function devicesWork() {
+    const dev = (d) => $('devices').querySelector('[data-device="' + d + '"]');
+    const partsOf = (d) => $$('.part', dev(d));
+    const keyIn = (node, name) => $$('button', node).find((b) => said(b) === name);
+    const pickIn = (node, label, n = 0) => $$('select', node).filter((s) => s.getAttribute('aria-label') === label)[n];
+    // Does, then waits until what the mock has for the keyboard is as wanted
+    const board = (does, check) => async () => {
+      await does();
+      let p = null;
+      for (let n = 0; n < 50; n++, await wait(20)) if (check(p = (await server('/__plays')).plays['0'])) return;
+      throw new Error('the board has ' + JSON.stringify(p));
+    };
+    await test('the keyboard is listed, and all its keys play the one you play', null, () => $('devices').children.length === 1 && /Example MPK 49/.test(said(dev(0))) &&
+      partsOf(0).length === 1 && /All keys/.test(said(partsOf(0)[0])) && pickIn(partsOf(0)[0], 'Plays').value === 'chosen' && pickIn(partsOf(0)[0], 'Transpose').value === '0');
+    await test('its keys are split at C4', board(() => keyIn(dev(0), 'Split the keys').click(), (p) => p.length === 2 && p[0].high === 59 && p[1].low === 60 && p[1].to[0].id === 'chosen'),
+      () => partsOf(0).length === 2 && /C-1 to B3/.test(said(partsOf(0)[0])) && /C4 to G9/.test(said(partsOf(0)[1])));
+    await test('the keys below play the drums', board(() => set(pickIn(partsOf(0)[0], 'Plays'), unitAt(2).id), (p) => p[0].to[0].id === unitAt(2).id && p[1].to[0].id === 'chosen'),
+      () => pickIn(partsOf(0)[0], 'Plays').value === unitAt(2).id);
+    await test('those above an octave up', board(() => set(pickIn(partsOf(0)[1], 'Transpose'), '12'), (p) => p[1].to[0].transpose === 12),
+      () => pickIn(partsOf(0)[1], 'Transpose').value === '12' && said(pickIn(partsOf(0)[1], 'Transpose').selectedOptions[0]) === '+12');
+    await test('the split moves', board(() => set(pickIn(partsOf(0)[1], 'Split at'), '48'), (p) => p[0].high === 47 && p[1].low === 48),
+      () => /C3 to G9/.test(said(partsOf(0)[1])) && /C-1 to B2/.test(said(partsOf(0)[0])));
+    await test('a second instrument on the same keys', board(() => keyIn(partsOf(0)[1], 'Add an instrument').click(), (p) => p[1].to.length === 2 && p[1].to[1].id === unitAt(1).id && p[1].to[1].transpose === 0),
+      () => $$('.to', partsOf(0)[1]).length === 2);
+    const option = (pick, value) => [...pick.options].find((o) => o.value === value);
+    await test('one that plays there with the same transpose cannot be picked twice', board(() => set(pickIn(partsOf(0)[1], 'Transpose', 1), '12'), (p) => p[1].to[1].transpose === 12), () => {
+      const second = pickIn(partsOf(0)[1], 'Plays', 1);
+      return !!second && option(second, 'chosen').disabled && !option(second, unitAt(2).id).disabled;
+    });
+    await test('and the same transpose cannot be picked for the same one', board(() => set(pickIn(partsOf(0)[1], 'Transpose', 1), '0'), (p) => p[1].to[1].transpose === 0), () => {
+      const first = pickIn(partsOf(0)[1], 'Transpose', 0);
+      return !option(first, '0').disabled && !option(pickIn(partsOf(0)[1], 'Plays', 1), 'chosen').disabled;
+    });
+    await test('an instrument layered with itself an octave apart', board(() => set(pickIn(partsOf(0)[1], 'Plays', 1), 'chosen'),
+      (p) => p[1].to.length === 2 && p[1].to[0].id === 'chosen' && p[1].to[1].id === 'chosen' && p[1].to[1].transpose === 0),
+      () => option(pickIn(partsOf(0)[1], 'Transpose', 0), '0').disabled && option(pickIn(partsOf(0)[1], 'Transpose', 1), '12').disabled);
+    await test('and it can be removed', board(() => $$('.to', partsOf(0)[1])[1].querySelector('button').click(), (p) => p[1].to.length === 1),
+      () => $$('.to', partsOf(0)[1]).length === 1);
+    await test('nonsense is refused, and nothing changes', async () => {
+      const before = await server('/__plays');
+      for (const parts of [[], [{ low: 10, high: 5, to: [] }], [{ low: 0, high: 60, to: [] }, { low: 60, high: 127, to: [] }],
+        [{ low: 0, high: 127, to: [{ id: 'chosen', transpose: 49 }] }], [{ low: 0, high: 127, to: [{ id: 'chosen', transpose: 0 }, { id: 'chosen', transpose: 0 }] }],
+        [{ low: 0, high: 127, to: [{ id: 'nobody', transpose: 0 }] }], [{ low: 0, high: 127, to: [{ id: '000000000000', transpose: 0 }] }]]) {
+        const r = await fetch('/api/band', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-QuantumSID': '1' }, body: JSON.stringify({ do: 'plays', device: 0, parts }) });
+        if (r.ok) throw new Error('taken: ' + JSON.stringify(parts));
+      }
+      const after = await server('/__plays');
+      if (after.sent !== before.sent || JSON.stringify(after.plays) !== JSON.stringify(before.plays)) throw new Error('it changed');
+    }, () => partsOf(0).length === 2);
+    await test('the keys are joined again', board(() => keyIn(partsOf(0)[1], 'Join with the keys below').click(), (p) => p.length === 1 && p[0].low === 0 && p[0].high === 127 && p[0].to[0].id === unitAt(2).id),
+      () => partsOf(0).length === 1 && /All keys/.test(said(partsOf(0)[0])));
+    await test('pads on the SID are a device of their own, and play the SID', () => fetch('/__pads?1'),
+      () => $('devices').children.length === 2 && /Example Pads/.test(said(dev(1))) && /Plugged into SID\. Its knobs work there/.test(said(dev(1))) && pickIn(partsOf(1)[0], 'Plays').value === unitAt(1).id);
+    await test('and go when they are unplugged', () => fetch('/__pads?0'), () => $('devices').children.length === 1);
+    await act('/api/band', { do: 'plays', device: 0, parts: [{ low: 0, high: 127, to: [{ id: 'chosen', transpose: 0 }] }] });
+    await until(() => pickIn(partsOf(0)[0], 'Plays').value === 'chosen');
   }
 
   async function knobs() {
@@ -449,6 +511,71 @@
       await until(() => unitAt(5));
       await sends(() => keys('b0,20,127'), ['set', 5, 16, 2047]);
     }, () => midi.maps.some((m) => m.unit === unitAt(5).id));
+  }
+
+  // The setups on the board: the mock has Main, empty, and Gig, the example of docs/mapper.md
+  async function setupsWork() {
+    go('#live');
+    const lines = () => $$('#setups-lines li').map(said);
+    const names = () => [...$('setups-pick').options].map((o) => o.value);
+    const asked = async (value, choice) => {
+      await until(() => $('ask').open);
+      if (value !== undefined) $('ask-input').value = value;
+      if (choice !== undefined) set($('ask-choice'), choice);
+      $('ask-yes').click();
+    };
+    await test('no id is there twice', null, () => {
+      const ids = $$('[id]').map((n) => n.id);
+      return new Set(ids).size === ids.length;
+    });
+    await test('the setups are listed with the one in use', null, () => shown($('setups-box')) && names().join() === 'Gig,Main' && $('setups-pick').value === 'Main' && /Every line of it plays/.test(said($('setups-text'))));
+    await test('another one is used', () => set($('setups-pick'), 'Gig'), () => setups.active === 'Gig' && $('setups-pick').value === 'Gig');
+    await test('what it cannot run yet is said with its line', null, () => lines().length === 2
+      && /^Line 8: Not built yet: knobs.*akai:1:cc74 -> sid:1-filter-cutoff#4105 20\.\.100%$/.test(lines()[0])
+      && /^Line 9: Not built yet: keys of one MIDI channel.*akai:2:keys -> sid$/.test(lines()[1])
+      && $$('#setups-lines li.notbuilt').length === 2 && /do not play yet/.test(said($('setups-text'))));
+    let file = '';
+    await test('it can be downloaded', async () => { file = await fetch($('setups-get').href).then((r) => r.text()); },
+      () => /\/api\/setup\.txt\?name=Gig$/.test($('setups-get').href) && $('setups-get').hasAttribute('download') && /^quantumband 1\ndevice akai/.test(file));
+    await test('a file with mistakes changes nothing', () => loadSetupFile(new File(['hello\n'], 'Bad one.txt')),
+      () => /mistakes.*line 1: the first line has to be: quantumband 1/.test($('toast').textContent) && !names().includes('Bad-one') && setups.active === 'Gig');
+    await test('a good file is stored and used, its name made fit', () => loadSetupFile(new File(['quantumband 1\n'], 'My stage (2).txt')),
+      () => setups.active === 'My-stage-2' && names().includes('My-stage-2') && !$('setups-lines').children.length);
+    let used = '';
+    await test('a file goes to the board byte for byte, without a byte order mark', async () => {
+      await loadSetupFile(new File([new Uint8Array([0xef, 0xbb, 0xbf]), 'quantumband 1\n# caf', new Uint8Array([0xe9, 0x0a])], 'Bytes.txt'));
+      await until(() => setups.active === 'Bytes');  // the list follows the answer of the board
+      used = setups.active;
+      file = new Uint8Array(await fetch('/api/setup.txt?name=Bytes').then((r) => r.arrayBuffer()));
+      await setupAction('use', 'My-stage-2');
+      await act('/api/setups', { do: 'delete', name: 'Bytes' });
+    }, () => used === 'Bytes' && file.length === 21 && file[0] === 0x71 && file[19] === 0xe9 && file[20] === 0x0a && setups.active === 'My-stage-2');
+    await test('a file of a name that is there is only stored when asked', async () => {
+      const done = loadSetupFile(new File(['quantumband 1\n# new\n'], 'Gig.txt'));
+      await until(() => $('ask').open && /Replace Gig/.test(said($('ask'))));
+      $('ask').close();
+      await done;
+      file = await fetch('/api/setup.txt?name=Gig').then((r) => r.text());
+    }, () => /^quantumband 1\ndevice akai/.test(file) && setups.active === 'My-stage-2');
+    await test('one is saved as new and used', async () => { $('setups-new').click(); await asked('Copy_1'); },
+      () => setups.active === 'Copy_1' && names().length === 4);
+    await test('a name with path characters is refused', async () => { $('setups-new').click(); await asked('../boot'); },
+      () => /A name has 1 to 24 letters/.test($('toast').textContent) && names().length === 4);
+    await test('and by the board too', () => act('/api/setups', { do: 'use', name: '../boot' }),
+      () => /A name has 1 to 24 letters/.test($('toast').textContent) && setups.active === 'Copy_1');
+    await test('one is deleted, never the one in use', async () => {
+      $('setups-drop').click();
+      await until(() => $('ask').open);
+      if ([...$('ask-choice').options].some((o) => o.value === 'Copy_1')) throw new Error('the one in use is offered');
+      await asked(undefined, 'My-stage-2');
+    }, () => names().join() === 'Copy_1,Gig,Main');
+    await test('a change that could not be stored says so', () => fetch('/__setups?unstored'),
+      () => /could not store it yet/.test(said($('setups-text'))));
+    await test('a broken one in use says so and plays nothing', () => fetch('/__setups?broken'),
+      () => /has mistakes, so nothing of it plays/.test(said($('setups-text'))) && /could not be read/.test(lines().join()));
+    await test('another one can still be used', () => set($('setups-pick'), 'Main'),
+      () => setups.active === 'Main' && !setups.broken && /Every line of it plays/.test(said($('setups-text'))));
+    await test('the box fits the window', null, () => $('setups-box').scrollWidth <= $('setups-box').clientWidth + 1);
   }
 
   // The guided tours of guide.js and web_main/tours.js ---------------------------------------
@@ -613,6 +740,7 @@
       await test('and the lamp says so', null, () => $('lamp-units').textContent === 'No instruments' && $('plays').textContent === 'Nobody is in the band yet');
     }
     await everywhere();
+    await setupsWork();
     await test('the Skin sheet has the key for every instrument', () => $('skin-key').click(), () => $('skins')?.open && shown($('skins-band-use')) && $('skins-band-free').disabled);
     await test('which sets the skin of the band', async () => { document.querySelector('#skins [data-pick="quantum"]').click(); await wait(50); $('skins-band-use').click(); },
       () => state.settings.skin === 13 && /Quantum/.test($('skins-band-now').textContent) && $('skins-band-use').disabled);
@@ -631,6 +759,7 @@
     } else {
       await clocks();
       await unitsWork();
+      await devicesWork();
       await joining();
       if (state.band.units[0].settings) {
         await knobs();

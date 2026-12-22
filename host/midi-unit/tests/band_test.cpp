@@ -251,13 +251,13 @@ struct Stage : Conductor::Radio {
     bool send(const uint8_t to[6], const uint8_t *frame, size_t len) override
     {
         if (memcmp(to, kOther, 6) == 0) {
-            air_.push_back({last_, kOtherGot, true, boots_, {}});
+            air_.push_back({last_, kOtherGot, true, boots_, number(frame, len)});
             return true;
         }
         if (memcmp(to, link.id, 6) != 0) return false;
         band::Frame f;
         if (band::decode_frame(frame, len, f) != band::Bad::Nothing) {
-            fly(kToUnit, Bytes(frame, frame + len));
+            fly(kToUnit, Bytes(frame, frame + len), number(frame, len));
             return true;
         }
         // After a PORT of ours the main board's numbers move up, as if it had sent that one itself
@@ -267,8 +267,15 @@ struct Stage : Conductor::Radio {
         sent_seq_ = std::max(sent_seq_, seq);
         uint8_t out[band::kMaxFrame];
         const size_t size = band::encode_frame(f.type, f.band, seq, f.content, f.len, out);
-        fly(kToUnit, Bytes(out, out + size));
+        fly(kToUnit, Bytes(out, out + size), number(frame, len));
         return true;
+    }
+    // The confirmation of a frame says which one it is, as the radio of the board does. Its number
+    // is the one the main board gave it, also when the unit sees another
+    static Bytes number(const uint8_t *frame, size_t len)
+    {
+        const uint16_t n = Conductor::number_of(frame, len);
+        return Bytes{static_cast<uint8_t>(n), static_cast<uint8_t>(n >> 8)};
     }
 
     // The main board of today sends no PORT, so the test does, in between its frames. It arrives
@@ -364,7 +371,8 @@ private:
             }
             main->received(link.id, e.data.data(), e.data.size(), now);
         } else if (e.what == kMainHears || e.what == kOtherGot) {
-            main->sent(e.what == kOtherGot ? kOther : link.id, e.good, now);
+            const uint16_t number = e.data.size() == 2 ? static_cast<uint16_t>(e.data[0] | e.data[1] << 8) : 0;
+            main->sent(e.what == kOtherGot ? kOther : link.id, number, e.good, now);
         } else if (!link_on) {
             return;
         } else if (e.what == kUnitHears) {
@@ -379,13 +387,13 @@ private:
         }
     }
     static bool hit(int percent) { return static_cast<int>(random(100)) < percent; }
-    void fly(What what, Bytes data)
+    void fly(What what, Bytes data, Bytes number = {})
     {
         last_ = std::max<int64_t>(last_, sim::g_now + 300 + random(delay));  // in order
         const bool arrives = link_on && !hit(lost);
         for (int n = arrives ? 1 + hit(twice) : 0; n > 0; n--) air_.push_back({last_, what, true, boots_, data});
         if (what != kToAll) {  // a confirmation gets lost too
-            air_.push_back({last_, what == kToUnit ? kMainHears : kUnitHears, arrives && !hit(lost / 2), boots_, {}});
+            air_.push_back({last_, what == kToUnit ? kMainHears : kUnitHears, arrives && !hit(lost / 2), boots_, number});
         }
     }
 
@@ -448,6 +456,9 @@ void test_removed(FakeDevice &d)
     s.play(0xb0, 64, 127);
     s.pass(100);
     check(!d.piano.rests(), "nothing sounds");
+    // The bridge is told 0 first, so that leaving the band has no port to put back to 0, and only
+    // being released can stop what is played on the gear
+    s.port(band::PORT_KEEP);
     gear::pass_on(true);  // as the band asks for what is played on the gear
     check(s.main->remove(1, sim::g_now) == Result::Ok, "it cannot be removed");
     s.pass(500);
@@ -541,9 +552,15 @@ void test_port(FakeDevice &d)
     Stage s(d);
     if (!s.join()) return;
     gear::listen(wake_radio);
+    // The main board asks for a copy by itself, as it knows nothing of the gear yet, and is told who
+    // is there. Asked for nothing, the bridge sends nothing
+    s.pass(200);
+    check(s.keyboards >= 1, "the main board does not ask by itself who is on the port");
+    s.port(band::PORT_KEEP);
+    const int quiet = s.midis;
     send(d, {0x09, 0x90, 64, 90, 0x08, 0x80, 64, 0});
     s.pass(200);
-    check(s.midis == 0 && s.keyboards == 0, "what is played on the gear goes to the band before it asks");
+    check(s.midis == quiet, "what is played on the gear goes to the band before it asks");
     check(g_wakes_radio == 0, "what is played on the gear wakes the radio before the band asks");
     s.port(band::PORT_SEND);
     s.pass(200);

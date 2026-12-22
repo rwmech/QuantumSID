@@ -55,6 +55,7 @@ function onText(message) {
   if (all) lists.clear();
   showState();
   if (all || before.midi.serial !== state.midi.serial) loadMidi();
+  if (all || before.setups?.serial !== state.setups?.serial) loadSetups();
 }
 
 function onBinary(data) {
@@ -95,6 +96,7 @@ async function loadSettings(u) {
 function showState() {
   showClock();
   showUnits();
+  showDevices();
   showLoops();
   showFound();
   showNear();
@@ -207,7 +209,7 @@ function buildClock() {
 
 // Instruments -------------------------------------------------------------------
 
-const KINDS = { sid: 'SID', sampler: 'Drums', synth: 'Synth', other: 'Instrument' };
+const KINDS = { sid: 'SID', sampler: 'Drums', synth: 'Synth', gear: 'MIDI bridge', other: 'Instrument' };
 const NAME_BYTES = 23;
 const KNOB_PAGE = '#midi';  // where an instrument shows what the knobs of a keyboard do
 // How an instrument is, and what comes next. Here it says who plays it instead
@@ -618,6 +620,203 @@ function buildUnits() {
   }, 250);
 }
 
+// Keyboards and pads ------------------------------------------------------------
+// What the keys of each device play: parts of the keys, each to up to 4 instruments. The board
+// checks it all again, see devices.h
+
+const MOST_PARTS = 4;
+const MOST_TO = 4;
+const MOST_TRANSPOSE = 48;
+let devicesShown = '';
+
+function showDevices() {
+  const devices = state.band.devices || [];
+  $('devices-box').hidden = !devices.length;
+  const key = JSON.stringify([devices, units().map((u) => [u.id, u.name])]);
+  if (key === devicesShown) return;
+  devicesShown = key;
+  $('devices').replaceChildren(...devices.map(deviceRow));
+}
+
+const partsOf = (d) => d.parts.map((p) => ({ low: p.low, high: p.high, to: p.to.map((t) => ({ id: t.id, transpose: t.transpose })) }));
+const plays = (d, parts) => band('plays', { device: d.device, parts });
+
+// Where a part is split in two: at C4 if that is inside it, else in its middle
+function splitAt(p) {
+  return p.low < 60 && p.high >= 60 ? 60 : Math.ceil((p.low + p.high) / 2);
+}
+
+function deviceRow(d) {
+  const parts = partsOf(d);
+  const widest = parts.reduce((best, p, i) => (p.high - p.low > parts[best].high - parts[best].low ? i : best), 0);
+  const split = el('button', { className: 'key', disabled: parts.length >= MOST_PARTS || parts[widest].high === parts[widest].low, onclick: () => {
+    const p = parts[widest];
+    const at = splitAt(p);
+    parts.splice(widest + 1, 0, { low: at, high: p.high, to: p.to.map((t) => ({ ...t })) });
+    p.high = at - 1;
+    plays(d, parts);
+  } }, 'Split the keys');
+  return el('li', { className: 'device', data: { device: d.device } },
+    el('span', {}, el('b', {}, d.name || 'A MIDI device'),
+      el('small', { className: 'quiet' }, d.device === 0 ? 'On this board. Its knobs go to the instrument you play'
+        : d.home ? 'Plugged into ' + unitName(d.home) + '. Its knobs work there while its keys play it' : 'Keys, wheels and pedal. Its knobs do nothing yet')),
+    ...parts.map((p, i) => partRow(d, parts, i)),
+    el('div', { className: 'pair' }, split));
+}
+
+function targetPick(parts, p, t, send) {
+  const pick = el('select', { 'aria-label': 'Plays', onchange: () => { t.id = pick.value; send(); } },
+    el('option', { value: 'chosen' }, 'The one you play'),
+    ...units().map((u) => el('option', { value: u.id }, u.name)));
+  if (t.id !== 'chosen' && !units().some((u) => u.id === t.id)) pick.append(el('option', { value: t.id }, 'One that is not in the band'));
+  for (const o of pick.options) o.disabled = o.value !== t.id && takenIn(p, t, o.value, t.transpose);
+  pick.value = t.id;
+  return pick;
+}
+
+// The same instrument may be in a part twice, but not with the same transpose
+const takenIn = (p, t, id, move) => p.to.some((other) => other !== t && other.id === id && other.transpose === move);
+
+function transposePick(p, t, send) {
+  const pick = el('select', { 'aria-label': 'Transpose', onchange: () => { t.transpose = Number(pick.value); send(); } });
+  for (let n = MOST_TRANSPOSE; n >= -MOST_TRANSPOSE; n--) {
+    pick.append(el('option', { value: String(n), disabled: n !== t.transpose && takenIn(p, t, t.id, n) }, n > 0 ? '+' + n : n < 0 ? '\u2212' + -n : 'Not moved'));
+  }
+  pick.value = String(t.transpose);
+  return pick;
+}
+
+function partRow(d, parts, i) {
+  const p = parts[i];
+  const send = () => plays(d, parts);
+  const head = [el('span', { className: 'range' }, parts.length === 1 ? 'All keys' : noteName(p.low) + ' to ' + noteName(p.high))];
+  if (i > 0) {
+    const before = parts[i - 1];
+    const from = el('select', { 'aria-label': 'Split at', onchange: () => {
+      before.high = Number(from.value) - 1;
+      p.low = Number(from.value);
+      send();
+    } });
+    for (let n = before.low + 1; n <= p.high; n++) from.append(el('option', { value: String(n) }, noteName(n)));
+    from.value = String(p.low);
+    head.push(el('label', { className: 'quiet' }, 'Split at ', from),
+      el('button', { className: 'key', onclick: () => { before.high = p.high; parts.splice(i, 1); send(); } }, 'Join with the keys below'));
+  }
+  const free = ['chosen', ...units().map((u) => u.id)].find((id) => !p.to.some((t) => t.id === id));
+  const add = el('button', { className: 'key', disabled: p.to.length >= MOST_TO || !free, onclick: () => { p.to.push({ id: free, transpose: 0 }); send(); } }, 'Add an instrument');
+  return el('div', { className: 'part' }, el('div', { className: 'pair' }, ...head),
+    ...(p.to.length ? p.to.map((t, n) => el('div', { className: 'pair to' }, targetPick(parts, p, t, send), transposePick(p, t, send),
+      el('button', { className: 'key', 'aria-label': 'Remove', onclick: () => { p.to.splice(n, 1); send(); } }, 'Remove'))) : [el('p', { className: 'quiet' }, 'These keys play nothing')]),
+    el('div', { className: 'pair' }, add));
+}
+
+// Setups ------------------------------------------------------------------------
+// Several texts of the mapper on the board, one in use. The board checks names and texts again,
+// see main_board/setups.h. A text that comes back with mistakes changes nothing there
+
+const SETUP_NAME = /^[A-Za-z0-9_-]{1,24}$/;
+const SETUP_BYTES = 32768;
+let setups = null;  // from /api/setups
+
+async function loadSetups() {
+  try {
+    setups = await request('/api/setups');
+  } catch (e) {
+    return;
+  }
+  showSetups();
+}
+
+// A name the board takes, made from the name of a file
+function setupName(file) {
+  const name = file.replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24);
+  return name || 'Loaded';
+}
+
+function setupLine(l) {
+  return el('li', { className: 'setup-line ' + l.is },
+    el('span', {}, 'Line ' + l.at + ': ' + l.why), el('code', {}, l.text));
+}
+
+function showSetups() {
+  if (!setups) return;
+  const pick = $('setups-pick');
+  pick.replaceChildren(...setups.names.map((n) => el('option', { value: n }, n)));
+  pick.value = setups.active;
+  pick.disabled = !setups.ok;
+  for (const id of ['setups-new', 'setups-load']) $(id).disabled = !setups.ok;
+  $('setups-drop').disabled = !setups.ok || setups.names.length < 2;
+  $('setups-get').href = setups.ok ? '/api/setup.txt?name=' + encodeURIComponent(setups.active) : '#';
+  $('setups-get').hidden = !setups.ok;
+  const lines = setups.lines.map(setupLine);
+  if (setups.more) lines.push(el('li', { className: 'quiet' }, 'And ' + setups.more + ' more lines'));
+  if (!setups.ok) {
+    text($('setups-text'), 'The storage of this board does not work, so it keeps no setups. Keyboards and pads play as you set them until it is switched off.');
+  } else if (setups.broken) {
+    text($('setups-text'), setups.active + ' has mistakes, so nothing of it plays. Load it again without them, or use another one.');
+    lines.splice(0, lines.length, ...setups.mistakes.map((m) => el('li', { className: 'setup-line notbuilt' }, (m.line ? 'Line ' + m.line + ': ' : '') + m.what)));
+  } else {
+    text($('setups-text'), (setups.lines.length ? 'The lines below are kept in the file and do not play yet.' : 'Every line of it plays.')
+      + (setups.unstored ? ' The last change plays, but the board could not store it yet. It tries again, and a restart before that loses it.' : ''));
+  }
+  $('setups-lines').replaceChildren(...lines);
+}
+
+const setupAction = (what, name) => act('/api/setups', { do: what, name });
+
+// What a file does not do, said as the board says it: the first mistakes with their lines
+function mistakesOf(answer) {
+  return (answer.mistakes || []).map((m) => (m.line ? 'line ' + m.line + ': ' : '') + m.what).join('; ');
+}
+
+async function loadSetupFile(file) {
+  if (file.size > SETUP_BYTES) {
+    toast('A setup is 32 KB at most');
+    return;
+  }
+  // Byte for byte, as docs/mapper.md says, only without a byte order mark at the start
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const body = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? bytes.subarray(3) : bytes;
+  const name = setupName(file.name);
+  if (setups.names.some((n) => n.toLowerCase() === name.toLowerCase())
+    && !await ask('Replace ' + name + '?', { message: 'The setup of that name on the board is replaced by this file.', yes: 'Replace' })) return;
+  let answer = {};
+  let ok = false;
+  try {
+    const reply = await fetch('/api/setup?name=' + encodeURIComponent(name), { method: 'POST', headers: { 'X-QuantumSID': '1', 'Content-Type': 'text/plain' }, body });
+    answer = await reply.json().catch(() => ({}));
+    ok = reply.ok;
+  } catch (e) {
+    answer = { error: 'The board does not answer' };
+  }
+  if (!ok) {
+    toast((answer.error || 'The board could not do that') + (answer.count ? ': ' + mistakesOf(answer) : ''));
+    return;
+  }
+  await setupAction('use', name);
+}
+
+function buildSetups() {
+  $('setups-pick').onchange = () => setupAction('use', $('setups-pick').value);
+  $('setups-new').onclick = async () => {
+    const name = await ask('Save as a new setup', { message: 'A copy of ' + setups.active + ', which is used from then on. 1 to 24 letters A to Z, digits, - and _.', value: '', yes: 'Save', max: 24 });
+    if (name === null) return;
+    if (!SETUP_NAME.test(name)) toast('A name has 1 to 24 letters A to Z, digits, - and _');
+    else setupAction('new', name);
+  };
+  $('setups-drop').onclick = async () => {
+    const others = setups.names.filter((n) => n !== setups.active);
+    const name = await ask('Delete a setup', { message: 'It is gone from the board for good. ' + setups.active + ' is in use and cannot be deleted.', choices: others.map((n) => [n, n]), yes: 'Delete' });
+    if (name) setupAction('delete', name);
+  };
+  $('setups-load').onclick = () => $('setups-file').click();
+  $('setups-file').onchange = () => {
+    const file = $('setups-file').files[0];
+    $('setups-file').value = '';
+    if (file) loadSetupFile(file);
+  };
+}
+
 // Knobs that stay put -----------------------------------------------------------
 
 const TARGET_NAMES = {
@@ -835,6 +1034,7 @@ async function start() {
   buildClock();
   buildUnits();
   buildKnobs();
+  buildSetups();
   buildSystem();
   buildLight();
   buildLoops();

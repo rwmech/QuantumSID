@@ -51,6 +51,8 @@
 #ifdef QSID_MAIN_BOARD
 #include "errand.h"
 #include "loop_task.h"
+#include "notation.h"
+#include "setups.h"
 #include "stage.h"
 #else
 #include "lengths.h"
@@ -1215,8 +1217,15 @@ const Route kRoutes[] = {
     {"/api/song", HTTP_POST, post_song, nullptr},
     {"/api/song/load", HTTP_POST, post_song_load, nullptr},
     {"/api/song.mid", HTTP_GET, get_song, nullptr},
+    {"/api/songs", HTTP_GET, get_songs, nullptr},
+    {"/api/songs", HTTP_POST, post_songs, nullptr},
+    {"/api/songs/file", HTTP_GET, get_songs_file, nullptr},
     {"/api/band", HTTP_POST, nullptr, change_band},
     {"/api/clock", HTTP_POST, nullptr, change_clock},
+    {"/api/setups", HTTP_GET, get_setups, nullptr},
+    {"/api/setups", HTTP_POST, nullptr, change_setups},
+    {"/api/setup.txt", HTTP_GET, get_setup_text, nullptr},
+    {"/api/setup", HTTP_POST, post_setup, nullptr},
 #else
     {"/api/sound", HTTP_GET, get_sound, nullptr},
     {"/api/presets", HTTP_GET, get_presets, nullptr},
