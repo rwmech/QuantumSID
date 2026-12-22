@@ -513,7 +513,7 @@ Messages of the MIDI kind that reach you: notes, pressure of keys, controllers, 
 
 Each one has a number, a kind, a lowest and highest value, and a name.
 
-- 1 is the volume and 2 is mute, where 1 is silent. 3 to 5 are for SID tunes, 6 is the switch for a keyboard in your own port (see `usb_midi.cpp` below), and 7 to 15 are reserved. Yours start at 16 (`band::SET_OWN`).
+- 1 is the volume and 2 is mute, where 1 is silent. 3 to 5 are for SID tunes, 6 is the switch for a keyboard in your own port (see `usb_midi.cpp` below), 7 is the skin of the page, and 8 to 15 are reserved. Yours start at 16 (`band::SET_OWN`).
 - A number never changes its meaning in a later version, because main boards store it with a knob. Add new ones, never reuse an old one.
 - Kinds: value, choice, switch, press (does something once) and level (like a wheel: not stored and not told back).
 - Lowest and highest are -32768 to 32767, and no more than 16383 steps apart.

@@ -598,6 +598,60 @@
 
   // The steps and the roll above them are one window over a long loop, which goes with it
   // A loop of `bars` that plays, with a loop of 3 bars on the second instrument beside it if `other`
+  // A skin changes colours and shapes, never where a control of the Looper is or how large, with
+  // the song sheet closed and open, as skinsKeepTheLayout() of page_test.js does for the Band page.
+  // Once more in Default after each skin, so that what moves by itself is left out
+  async function skins() {
+    const controls = () => [...all.querySelectorAll('button, a[href], input, select, textarea, summary, [role="tab"], [tabindex="0"]')]
+      .filter((n) => n.getClientRects().length && n.checkVisibility());
+    const shape = () => new Map(controls().map((n) => {
+      const r = n.getBoundingClientRect();
+      return [n, [r.left, r.top, r.width, r.height]];
+    }));
+    const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const coarse = matchMedia('(pointer: coarse)').matches;
+    const kept = localStorage.getItem('qsid-skin');
+    const named = (n) => n.dataset.do || n.id || n.getAttribute('aria-label') || n.textContent.trim().slice(0, 20) || n.tagName;
+    const bad = [];
+    const look = (where) => {
+      return (async () => {
+        for (const [, id] of SKIN.list) {
+          if (id === 'default') continue;
+          SKIN.pick('default');
+          await frame();
+          const base = shape();
+          SKIN.pick(id);
+          await frame();
+          const now = shape();
+          SKIN.pick('default');
+          await frame();
+          const again = shape();
+          for (const [n, r] of base) {
+            const still = again.get(n);
+            if (!still || still.some((v, i) => Math.abs(v - r[i]) > 0.5)) continue;
+            const m = now.get(n);
+            if (!m) bad.push(id + ' hides ' + named(n) + ' ' + where);
+            else if (m.some((v, i) => Math.abs(v - r[i]) > 0.5)) bad.push(id + ' moves ' + named(n) + ' ' + where);
+            else if (coarse && Math.min(r[2], r[3]) >= 44 && Math.min(m[2], m[3]) < 44) bad.push(id + ' makes ' + named(n) + ' smaller than 44 px');
+          }
+        }
+      })();
+    };
+    await test('no skin moves a control of the Looper, its undo keys included, or makes it smaller', async () => {
+      try {
+        await look('with the sheet closed');
+        if (songKey().getAttribute('aria-expanded') !== 'true') songKey().click();
+        await until(() => songKey().getAttribute('aria-expanded') === 'true' && all.querySelector('.loop-shelf:not([hidden]) button'));
+        await look('in the song sheet');
+      } finally {
+        if (songKey().getAttribute('aria-expanded') === 'true') songKey().click();
+        SKIN.pick(kept || 'default');
+        if (!kept) localStorage.removeItem('qsid-skin');
+      }
+      if (bad.length) throw new Error(bad.length + ': ' + bad.slice(0, 12).join('; '));
+    }, () => songKey().getAttribute('aria-expanded') !== 'true', 60000);
+  }
+
   async function following(bars, other) {
     if (state.clock.running) {
       up('halt').click();
@@ -706,6 +760,7 @@
     await recording();
     await rest();
     await songs();
+    await skins();
     await following(8, true);
     await following(5, false);
   }

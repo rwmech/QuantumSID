@@ -13,10 +13,10 @@ std::string state_json()
     Json j;
     j.obj().str("type", "state");
     stage::state_json(j);
-    j.obj("settings").num("light", settings::get(Set::Light)).end_obj();
+    j.obj("settings").num("light", settings::get(Set::Light)).num("skin", settings::get(Set::Skin)).end_obj();
     usb_json(j);
     wifi::to_json(j, "wifi", false);
-    j.obj("system").str("version", esp_app_get_description()->version);
+    j.obj("system").str("version", esp_app_get_description()->version).str("build", QSID_BUILD_ID);
     j.num("uptime", esp_timer_get_time() / 1000000).end_obj();
     j.end_obj();
     return j.take();
@@ -360,10 +360,10 @@ const char *change_band(const cJSON *body) { return stage::change_band(body); }
 const char *change_clock(const cJSON *body) { return stage::change_clock(body); }
 const char *change_midi(const cJSON *body) { return stage::change_knobs(body, page_of(body)); }
 
+// The two settings of this board: brightness of its light, and the band's skin. Each that is
+// there must fit, and one at least must be. One that does not fit changes none of them
 const char *change_settings(const cJSON *body)
 {
-    int light;
-    return number(body, "light", 0, 100, light) && settings::set(Set::Light, light)
-               ? nullptr
-               : "That setting does not take this value";
+    static constexpr Set kOurs[] = {Set::Light, Set::Skin};
+    return settings::change(body, kOurs, 2);
 }

@@ -3,7 +3,7 @@
  * Description: the small web page of the MIDI bridge: what it is, what is plugged in, where it
  *              belongs, and a new firmware from a file
  * Status: complete, not yet run on hardware
- * Required: web.h, wifi.h, unit.h and text.h of host/esp32-web, gear.h, upload.h, ESP-IDF 5.4
+ * Required: web.h, wifi.h, unit.h and text.h of host/esp32-web, gear.h, upload.h, guide_files.h (made by docs/manuals/tools/manual.py), ESP-IDF 5.4
  *
  * The SID's web.cpp does much more, and needs its player. This is the part of it that every
  * instrument needs: the answer of web::use() for wifi.cpp and unit.cpp, and updates that roll back
@@ -24,11 +24,13 @@
 
 #include "board.h"
 #include "esp_app_desc.h"
+#include "generated/build_id.h"
 #include "esp_app_format.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "esp_timer.h"
+#include "guide_files.h"
 #include "gear.h"
 #include "text.h"
 #include "unit.h"
@@ -49,26 +51,49 @@ Upload g_upload;     // under g_upload_lock, except read(), which only the serve
 Lock g_proof_lock;  // the mark goes to whatever starts next, so that must not change meanwhile
 Proof g_proof;
 
-// One page, no files to keep. It asks for the state every 2 s while it is open
+// One page, no files to keep but the guide in guide_files.h. It asks for the state every 2 s while it is open
 const char kPage[] = R"(<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MIDI bridge</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -9 34 34'%3E%3Crect x='0' y='-9' width='34' height='34' fill='%231b1816'/%3E%3Cg fill='none' stroke='%231fb3bf' stroke-width='2'%3E%3Ccircle cx='9' cy='8' r='6'/%3E%3Cpath d='M17 8h14M27 4l4 4-4 4'/%3E%3Cg fill='%231fb3bf' stroke='none'%3E%3Crect x='5' y='7' width='2' height='2'/%3E%3Crect x='11' y='7' width='2' height='2'/%3E%3Crect x='8' y='4' width='2' height='2'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E">
 <style>
-body{background:#1b1917;color:#e8e2d8;font:16px/1.5 system-ui,sans-serif;max-width:40em;margin:2em auto;padding:0 1em}
-h1{color:#ff9a3c;font-size:1.4em}td{padding:.2em 1em .2em 0;vertical-align:top}td:first-child{color:#a89f92}
-button,input{font:inherit}button{background:#ff9a3c;color:#1b1917;border:0;padding:.4em 1em;border-radius:4px}
+:root{--top:#1b1917;--text:#e8e2d8;--quiet:#a89f92;--accent:#ff9a3c;--accent-ink:#ff9a3c;--on-accent:#1b1917}
+[data-skin=light]{--top:#fbfaf8;--text:#221c17;--quiet:#5d5349;--accent:#e06200;--accent-ink:#a84600;--on-accent:#1d0c00}
+[data-skin=dark]{--top:#121214;--text:#dcdce2;--quiet:#9a9aa6;--accent:#4f8fff;--accent-ink:#4f8fff;--on-accent:#000b1f}
+[data-skin=amber]{--top:#130b01;--text:#ffb84a;--quiet:#d08f2a;--accent:#ffb000;--accent-ink:#ffb000;--on-accent:#1a0f00}
+[data-skin=synthwave]{--top:#190a38;--text:#f3e8ff;--quiet:#b8a2e6;--accent:#ff2fa8;--accent-ink:#ff2fa8;--on-accent:#1a0010}
+[data-skin=contrast]{--top:#000;--text:#ffffff;--quiet:#e6e6e6;--accent:#ffe24a;--accent-ink:#ffe24a;--on-accent:#000}
+[data-skin=c64]{--top:#3a2d94;--text:#dcd6ff;--quiet:#bcb5f7;--accent:#eef172;--accent-ink:#eef172;--on-accent:#221860}
+[data-skin=dune]{--top:#dcc59a;--text:#2c2012;--quiet:#634c2e;--accent:#9c4a0e;--accent-ink:#8a3510;--on-accent:#fff8ec}
+[data-skin=engage]{--top:#000;--text:#f6d6a8;--quiet:#b4acd8;--accent:#f7a35c;--accent-ink:#f7a35c;--on-accent:#000}
+[data-skin=tendo]{--top:#c9c9c4;--text:#1d1d20;--quiet:#54545a;--accent:#d6202e;--accent-ink:#a8102a;--on-accent:#ffffff}
+[data-skin=bleton]{--top:#1d1d1d;--text:#e8e8e8;--quiet:#b0b0b0;--accent:#ffb32e;--accent-ink:#ffb32e;--on-accent:#1a1200}
+[data-skin=fruitfun]{--top:#283035;--text:#e0e7eb;--quiet:#a2b2bc;--accent:#ff8f1f;--accent-ink:#ff8f1f;--on-accent:#1a0d00}
+[data-skin=quantum]{--top:#030a14;--text:#cfefff;--quiet:#86b8d6;--accent:#29b6ff;--accent-ink:#29b6ff;--on-accent:#00121f}
+body{background:var(--top);color:var(--text);font:16px/1.5 system-ui,sans-serif;max-width:40em;margin:2em auto;padding:0 1em}
+h1{color:var(--accent-ink);font-size:1.4em}h1 .icon{display:block;width:47px;height:22px;margin-bottom:.3em;fill:none;stroke:currentColor;stroke-width:2}h1 small{display:block;font-size:.5em;font-weight:400;color:var(--quiet)}td{padding:.2em 1em .2em 0;vertical-align:top}td:first-child{color:var(--quiet)}
+button,input{font:inherit}button{background:var(--accent);color:var(--on-accent);border:0;padding:.4em 1em;border-radius:4px}
 #said{min-height:1.5em}
-</style></head><body>
-<h1>MIDI bridge</h1>
-<table>
+#skins button{background:none;color:var(--text);border:1px solid var(--quiet);margin:0 .4em .4em 0;min-height:44px}
+#skins button[aria-pressed=true]{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+summary{cursor:pointer;min-height:44px;color:var(--quiet)}
+</style>
+<link rel="stylesheet" href="/guide.css">
+<script>try{document.documentElement.dataset.skin=localStorage.getItem('qsid-skin')||'default'}catch(e){}</script>
+</head><body>
+<h1 data-guide-key><svg class="icon" viewBox="0 0 34 16" aria-hidden="true"><circle cx="9" cy="8" r="6"/><path d="M17 8h14M27 4l4 4-4 4"/><g fill="currentColor" stroke="none"><rect x="5" y="7" width="2" height="2"/><rect x="11" y="7" width="2" height="2"/><rect x="8" y="4" width="2" height="2"/></g></svg>MIDI bridge<small id="tag"></small></h1>
+<table data-guide="state">
 <tr><td>Gear</td><td id="gear">...</td></tr>
 <tr><td>Band</td><td id="band">...</td></tr>
 <tr><td>Firmware</td><td id="fw">...</td></tr>
 </table>
+<div data-guide="update">
 <h2>New firmware</h2>
 <p>A .bin file built for the MIDI bridge. The bridge restarts with it, and goes back to the one it has now if the new one does not come up.</p>
 <p><input type="file" id="file" accept=".bin"> <button id="go">Install</button></p>
 <p id="said"></p>
+</div>
+<details><summary>Skin</summary><p id="skins" role="group" aria-label="Skins"></p><p>This browser keeps its pick. A band can choose one for every instrument on its main board.</p></details>
 <script>
 const $=id=>document.getElementById(id);
 const say=t=>{$('said').textContent=t};
@@ -77,9 +102,11 @@ async function look(){
  try{
   const s=await (await fetch('/api/state')).json();
   $('gear').textContent=s.gear.name||'nothing plugged in';
+  if((s.skin||0)!==band){band=s.skin||0;skin()}
   const b=s.band||{};
   $('band').textContent=(kinds[b.state]||b.state||'')+(b.network&&b.state!=='off'?', '+(b.name||b.network):'');
-  $('fw').textContent=s.version;
+  const fw=s.version+(s.build?' '+s.build:'');
+  $('tag').textContent=fw;$('fw').textContent=fw;
  }catch(e){}
 }
 $('go').onclick=async()=>{
@@ -92,8 +119,16 @@ $('go').onclick=async()=>{
   say(r.ok?'Installed. The bridge restarts now.':(j.error||'That did not work'));
  }catch(e){say('The bridge did not answer')}
 };
+const SKINS=[['default','Default'],['light','Light'],['dark','Dark'],['amber','Amber CRT'],['synthwave','Synthwave'],['contrast','High contrast'],['c64','C64 blue'],['dune','Dune'],['engage','Engage'],['tendo','Tendo'],['bleton','Bleton'],['fruitfun','Fruit Fun'],['quantum','Quantum']];
+let own='default',band=0;try{own=localStorage.getItem('qsid-skin')||'default'}catch(e){}
+function skin(){const id=band&&SKINS[band-1]?SKINS[band-1][0]:own;document.documentElement.dataset.skin=id;
+ for(const b of $('skins').children){b.setAttribute('aria-pressed',b.dataset.id===id);b.disabled=!!(band&&SKINS[band-1])}}
+for(const [id,name] of SKINS){const b=document.createElement('button');b.dataset.id=id;b.textContent=name;
+ b.onclick=()=>{own=id;try{localStorage.setItem('qsid-skin',id)}catch(e){}skin()};$('skins').append(b)}
+skin();
 look();setInterval(look,2000);
-</script></body></html>
+</script>
+<script src="/tours.js"></script><script src="/guide.js"></script></body></html>
 )";
 
 esp_err_t send_json(httpd_req_t *req, const std::string &body)
@@ -146,12 +181,26 @@ esp_err_t get_page(httpd_req_t *req)
     return httpd_resp_send(req, kPage, sizeof kPage - 1);
 }
 
+// The guided tours: guide.js, guide.css and tours.js, kept gzipped in guide_files.h
+esp_err_t get_guide(httpd_req_t *req)
+{
+    for (const guide_files::File &f : guide_files::kFiles) {
+        if (strcmp(req->uri, f.path) == 0) {
+            httpd_resp_set_type(req, f.type);
+            httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+            httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
+            return httpd_resp_send(req, reinterpret_cast<const char *>(f.data), f.size);
+        }
+    }
+    return get_page(req);
+}
+
 esp_err_t get_state(httpd_req_t *req)
 {
     const usb_gear::Info usb = gear::state().usb;
     const bool ready = usb.state == usb_gear::State::Ready;
     Json j;
-    j.obj().str("version", esp_app_get_description()->version);
+    j.obj().str("version", esp_app_get_description()->version).str("build", QSID_BUILD_ID);
     j.obj("gear").str("name", ready ? clean_utf8(usb.name, sizeof usb.name) : std::string());
     j.flag("takes", ready && usb.takes).flag("gives", ready && usb.gives).end_obj();
     unit::to_json(j, "band");
@@ -265,6 +314,9 @@ struct Route {
 const Route kRoutes[] = {
     {"/api/state", HTTP_GET, get_state},
     {"/api/update", HTTP_POST, post_update},
+    {"/guide.js", HTTP_GET, get_guide},
+    {"/guide.css", HTTP_GET, get_guide},
+    {"/tours.js", HTTP_GET, get_guide},
     {"/*", HTTP_GET, get_page},
 };
 

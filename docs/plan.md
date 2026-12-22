@@ -40,6 +40,19 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 - collector.py:52, 55, 213-216: `$` in HOTSPOT and API_PATH also matches before a trailing newline. Use re.fullmatch.
 - runner.js:83 and :85: the MAC and suffix patterns miss forms next to `_`, letters or digits. The firmware sends none of those today.
 
+## Answers at a pace, left from the review of 46a7688 (2026-12-21)
+
+- Each request on a kept-alive socket starts a fresh pace, so one client that keeps asking for the tune list at exactly 4 KB/s holds the only server task about 121 s each time. With 14 sockets a real page can wait about 26 minutes per turn (4.5 with the old 20 s cap). On the main board an errand can be held about 283 s. A limit per client, not per request, would close it. The 4 KB/s floor is an open question for the owner anyway.
+- web.cpp:147: a fifth task that sends gets no clock and falls back to the old wait without a pace. None exists today. Log it once so a new task does not lose the limit unseen.
+- midi_test.cpp:1045: the comment names Transpose, but the hook fires on MidiChannel, the first settings::get. The page path of the panic fix has no test.
+
+## Manual stamps, left from the review of d688e3a (2026-12-21)
+
+- docs/manuals/tools/manual.py:450-457 hashes every .py in host/esp32-web/tools, so a change to check_skins.py or build_id.py makes sid.pdf stale and costs a 6.5 MB rebuild. Hash only what the mocks run.
+- The same hash misses what the mocks do run: for the band main_board/loops/run.py, the looper code it compiles and web_parts.py; for the SID the tables in common/ and main/portal.cpp. A stale PDF can pass `check`. docs/manuals/README.md:68 claims more than the code does.
+- os.listdir also takes untracked .py files, so `check` fails only on a machine that has one lying there. Use the files git tracks.
+- tests/test_band.cpp:391 holds SET_SKIN at 7, nothing holds SET_SHARES_PORT at 6.
+
 ## Pages and manuals, asked for by the owner 2026-12-21
 
 Details in CLAUDE.md, decisions log.

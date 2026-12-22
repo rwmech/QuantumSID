@@ -93,6 +93,7 @@
     await test('and then in large, as a name and as a number', null, () => document.body.dataset.setup === 'done' && seen('setup-address')
       && $('setup-address').textContent === 'http://quantumsid.local\nhttp://192.168.1.50');
     await test('with a word about the network that goes off', null, () => /goes off in a minute/.test($('setup-more').textContent));
+    await test('no guide over the setup', () => wait(3500), () => guide.offer.hidden && !guide.open());
     await test('the player is one click away', () => $('setup-leave').click(), () => seen('play-screen') && seen('toggle') && !seen('setup'));
     await test('no errors and no blocked requests', null, () => !problems.length);
   }
@@ -107,9 +108,289 @@
     await test('no errors and no blocked requests', null, () => !problems.length);
   }
 
+  // The guided tours of web/guide.js and tours.js -------------------------
+  // The first visit offers them once, before anything else changes the page
+  async function runGuideOffer() {
+    await test('a first visit offers the guide', () => comes(() => !guide.offer.hidden, 6000), () => !guide.offer.hidden);
+    // The band's page test answers with No. Here a tour is started from its mark instead
+    await test('a tour started from a mark answers the offer too', () => {
+      document.querySelector('.guide-go[data-tour="top"]').click();
+      guide.end();
+    }, () => guide.offer.hidden && localStorage.getItem('quantumsid-guide-offered') === 'took');
+    await test('so it does not come again', () => guide.maybeOffer(), () => guide.offer.hidden);
+  }
+
+  async function runGuide() {
+    const sent = [];
+    const fetched = window.fetch;
+    const send = WebSocket.prototype.send;
+    window.fetch = (path, options = {}) => {
+      if ((options.method || 'GET') !== 'GET') sent.push(String(path));
+      return fetched(path, options);
+    };
+    WebSocket.prototype.send = function (data) {
+      sent.push(typeof data === 'string' ? data.slice(0, 40) : 'binary ' + data.byteLength);
+      return send.call(this, data);
+    };
+    const card = guide.card;
+    const step = () => card.dataset.step;
+    const tourOf = (id) => guide.tours.find((t) => t.id === id);
+    const visible = (n) => !!n && (n.getClientRects().length ? n.checkVisibility() : [...n.children].some((c) => c.checkVisibility()));
+    const walk = async (tour) => {  // with Next from the start to the end, and what it showed
+      const seen = [];
+      for (let i = 0; i < 80 && guide.open() === tour; i++) {
+        seen.push(step());
+        [...card.querySelectorAll('button')].find((b) => /^(Start|Next|Done)$/.test(b.textContent)).click();
+        await wait(20);
+      }
+      return seen;
+    };
+    try {
+      await test('every step of every tour points at a control on the page', () => {
+        const bad = [];
+        for (const t of guide.tours) {
+          for (const s of t.steps) {
+            let n = null;
+            try { n = document.querySelector(s.target); } catch (e) { /* a selector that is none */ }
+            if (!n) bad.push(t.id + '/' + s.id + ' ' + s.target);
+          }
+          if (!document.querySelector(t.area)) bad.push(t.id + ' ' + t.area);
+        }
+        if (bad.length) throw new Error(bad.join(', '));
+      }, () => guide.tours.length > 10);
+      await test('every area has its mark', null, () => guide.tours.every((t) => document.querySelector('.guide-go[data-tour="' + t.id + '"]')));
+      await test('every tour starts from the sheet, on its screen, and shows every step that is not optional', async () => {
+        const bad = [];
+        for (const t of guide.tours) {
+          $('guide-key').click();
+          await until(() => guide.sheet.matches(':popover-open'));
+          guide.sheet.querySelector('[data-tour="' + t.id + '"]').click();
+          if (!await comes(() => guide.open() === t)) {
+            bad.push(t.id + ' did not start');
+            continue;
+          }
+          if (!visible(document.querySelector(t.area))) bad.push(t.id + ' has no area in sight');
+          const seen = await walk(t);
+          for (const s of t.steps) if (!s.optional && !seen.includes(s.id)) bad.push(t.id + '/' + s.id + ' not shown');
+          if (guide.open()) bad.push(t.id + ' did not end with Done');
+        }
+        if (bad.length) throw new Error(bad.join(', '));
+      }, () => !guide.open() && $('guide-spot').hidden && $('guide-card').hidden);
+      location.hash = '#play';
+      await until(() => !$('play-screen').hidden);
+      await test('the mark of an area starts its tour', () => document.querySelector('.guide-go[data-tour="tunes"]').click(),
+        () => guide.open()?.id === 'tunes' && step() === 'tunes');
+      await test('the arrow to the right goes on', () => card.querySelector('button.strong').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })),
+        () => step() === tourOf('tunes').steps[0].id);
+      await test('and the light is on its control', null, () => {
+        const r = document.querySelector(tourOf('tunes').steps[0].target).getBoundingClientRect();
+        const spot = $('guide-spot').getBoundingClientRect();
+        return spot.left <= r.left && spot.right >= r.right && spot.top <= r.top && spot.bottom >= r.bottom;
+      });
+      await test('the arrow to the left goes back', () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })), () => step() === 'tunes');
+      await test('but not while a field has it', async () => {
+        $('search').focus();
+        $('search').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      }, () => step() === 'tunes');
+      await test('nor in the menu of the kinds of sound', async () => {
+        $('kind-list').querySelector('button').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      }, () => step() === 'tunes');
+      await test('the dark lets clicks through to the page', null, () => {
+        const r = $('add').getBoundingClientRect();
+        return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === $('add');
+      });
+      await test('Escape closes it', () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), () => !guide.open() && $('guide-card').hidden);
+
+      // Never over a held key or a demo
+      location.hash = '#sounds';
+      await until(() => !$('sounds-screen').hidden && !$('keys').hidden);
+      press('test', 60);
+      await test('a held key stays held through a whole tour', async () => {
+        guide.start(tourOf('panel'));
+        await walk(guide.open());
+        guide.start(tourOf('editor'));
+        await walk(guide.open());
+      }, () => heldKeys.get('test')?.note === 60 && keyOf.get(60).classList.contains('down'));
+      await test('a tour of another screen waits while a key is held', async () => {
+        $('guide-key').click();
+        await until(() => guide.sheet.matches(':popover-open'));
+        guide.sheet.querySelector('[data-tour="tunes"]').click();
+        await wait(300);
+      }, () => !guide.open() && !$('sounds-screen').hidden && heldKeys.has('test'));
+      release('test');
+      const demo = $$('#sound-list .sound').find((r) => !r.hidden).querySelector('.demo');
+      demo.click();
+      await until(() => state.sound.demo >= 0);
+      const playing = state.sound.demo;
+      await test('a demo plays on through a whole tour', async () => {
+        guide.start(tourOf('voices'));
+        await walk(guide.open());
+        guide.start(tourOf('panel'));
+        await walk(guide.open());
+      }, () => state.sound.demo === playing);
+      demo.click();
+      await until(() => state.sound.demo < 0);
+      await test('the tours send nothing to the board, on every screen', async () => {
+        const bad = [];
+        for (const t of guide.tours) {
+          // A change of screen tells the board, so the tour starts on its own screen
+          if (!visible(document.querySelector(t.area)) && t.go) {
+            location.hash = t.go;
+            await until(() => visible(document.querySelector(t.area)));
+            await wait(300);
+          }
+          sent.length = 0;
+          guide.start(t);
+          await walk(t);
+          if (sent.length) bad.push(t.id + ': ' + sent.join(', '));
+        }
+        if (bad.length) throw new Error(bad.join('; '));
+      }, () => true);
+      await test('a tour puts back what it opened, with what the page stores of it', async () => {
+        location.hash = '#sounds';
+        await until(() => !$('sounds-screen').hidden);
+        const bad = [];
+        for (const closed of [true, false]) {
+          // Once with the panel folded and a tab of its own, once open
+          if (($('browse').getAttribute('aria-expanded') === 'true') === closed) $('browse').click();
+          $('tab-key-knobs').click();
+          await wait(100);
+          const kept = () => JSON.stringify(Object.entries(localStorage).filter(([k]) => k !== 'quantumsid-guide-offered').sort());
+          const before = [kept(), $('browse').getAttribute('aria-expanded'), $('tab-key-knobs').getAttribute('aria-selected'), $('chip').open];
+          for (const t of guide.tours.filter((t) => t.go === '#sounds' || t.id === 'chip')) {
+            if (!visible(document.querySelector(t.area)) && t.go) {
+              location.hash = t.go;
+              await until(() => visible(document.querySelector(t.area)));
+            }
+            guide.start(t);
+            await walk(t);
+            location.hash = '#sounds';
+            await until(() => !$('sounds-screen').hidden);
+            const after = [kept(), $('browse').getAttribute('aria-expanded'), $('tab-key-knobs').getAttribute('aria-selected'), $('chip').open];
+            if (!same(before, after)) bad.push(t.id + (closed ? ' (folded)' : '') + ': ' + JSON.stringify(after.slice(1)) + ' not ' + JSON.stringify(before.slice(1)));
+          }
+        }
+        if (bad.length) throw new Error(bad.join('; '));
+      }, () => true);
+      await test('one frame loop for the card, however many steps and tours', async () => {
+        location.hash = '#play';
+        await until(() => !$('play-screen').hidden);
+        const real = window.requestAnimationFrame;
+        let ours = 0;
+        window.requestAnimationFrame = (f) => {
+          if (f.name === 'follow' || f.name === 'place') ours++;
+          return real.call(window, f);
+        };
+        try {
+          const here = guide.tours.filter((t) => visible(document.querySelector(t.area)) && t.steps.length > 2);
+          for (let i = 0; i < 10; i++) {
+            guide.start(here[i % here.length]);
+            for (let k = 0; k < 3; k++) card.querySelector('button.strong').click();
+            await wait(30);
+            if (i < 9) guide.end();
+          }
+          let frames = 0;
+          await new Promise((done) => real.call(window, function count() {
+            if (++frames === 1) ours = 0;
+            if (frames < 31) real.call(window, count);
+            else done();
+          }));
+          const during = ours;
+          guide.end();
+          ours = 0;
+          await wait(400);
+          if (during > 32 || ours > 1) throw new Error(during + ' frames asked for in 30, and ' + ours + ' after the end');
+        } finally {
+          window.requestAnimationFrame = real;
+        }
+      }, () => true);
+      if (matchMedia('(pointer: coarse)').matches) {
+        await test('a finger can hit the marks and the keys of the guide', async () => {
+          guide.start(tourOf('keys'), 0);
+          await wait(50);
+        }, () => {
+          const small = [...$$('.guide-go:not(.sample)'), $('guide-key'), ...card.querySelectorAll('button')]
+            .filter((b) => b.checkVisibility()).filter((b) => Math.min(b.offsetWidth, b.offsetHeight) < 26 || Math.max(b.offsetWidth, b.offsetHeight) < 40);
+          guide.end();
+          return !small.length;
+        });
+      }
+      await test('the card stays on the screen at every step', async () => {
+        const off = [];
+        for (const t of guide.tours) {
+          if (!visible(document.querySelector(t.area))) continue;
+          guide.start(t);
+          for (let i = 0; i < 80 && guide.open() === t; i++) {
+            await wait(40);
+            const c = card.getBoundingClientRect();
+            if (c.left < 0 || c.top < 0 || c.right > innerWidth || c.bottom > innerHeight) off.push(step());
+            card.querySelector('button.strong').click();
+          }
+        }
+        if (off.length) throw new Error(off.join(', '));
+      }, () => true);
+    } finally {
+      window.fetch = fetched;
+      WebSocket.prototype.send = send;
+      guide.end();
+    }
+  }
+
+  // A skin changes colours and shapes, never where a control is or how large: every control of
+  // every screen stands where it does in Default, to half a pixel, and with a finger none that
+  // has 44 px gets less. Once more in Default after each skin, so that what moves by itself, such
+  // as a clock or a list that fills, is left out
+  async function skinsKeepTheLayout(screens) {
+    const controls = () => [...document.querySelectorAll('button, a[href], input, select, textarea, summary, [role="tab"], [role="slider"], [tabindex="0"]')]
+      .filter((n) => n.getClientRects().length && n.checkVisibility());
+    const shape = () => new Map(controls().map((n) => {
+      const r = n.getBoundingClientRect();
+      return [n, [r.left, r.top, r.width, r.height]];
+    }));
+    const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const coarse = matchMedia('(pointer: coarse)').matches;
+    const kept = localStorage.getItem('qsid-skin');
+    const was = location.hash;
+    const bad = [];
+    const named = (n) => n.id || n.getAttribute('aria-label') || n.textContent.trim().slice(0, 20) || n.className || n.tagName;
+    try {
+      for (const screen of screens) {
+        location.hash = '#' + screen;
+        await wait(500);
+        for (const [, id] of SKIN.list) {
+          if (id === 'default') continue;
+          SKIN.pick('default');
+          await frame();
+          const base = shape();
+          SKIN.pick(id);
+          await frame();
+          const now = shape();
+          SKIN.pick('default');
+          await frame();
+          const again = shape();
+          for (const [n, r] of base) {
+            const still = again.get(n);
+            if (!still || still.some((v, i) => Math.abs(v - r[i]) > 0.5)) continue;  // it moves by itself
+            const m = now.get(n);
+            if (!m) bad.push(id + ' hides ' + named(n) + ' on ' + screen);
+            else if (m.some((v, i) => Math.abs(v - r[i]) > 0.5)) bad.push(id + ' moves ' + named(n) + ' on ' + screen + ' to ' + m.map(Math.round));
+            else if (coarse && Math.min(r[2], r[3]) >= 44 && Math.min(m[2], m[3]) < 44) bad.push(id + ' makes ' + named(n) + ' smaller than 44 px');
+          }
+        }
+      }
+    } finally {
+      SKIN.pick(kept || 'default');
+      location.hash = was;
+      await wait(300);
+      if (!kept) localStorage.removeItem('qsid-skin');
+    }
+    if (bad.length) throw new Error(bad.length + ': ' + bad.slice(0, 12).join('; '));
+  }
+
   async function run() {
     await comes(() => state, 9000);
     if (state.wifi.hotspot) return state.wifi.network ? runAway() : runSetup();
+    await runGuideOffer();
     await test('page fills', null, () => rows().length === 16 && presets.length > 100 && midi?.maps.length === 10 && controls.size > 60 && registers);
     await test('play a tune', () => rows()[0].querySelector('.tune').click(), () => state.player.id === 1 && $('deck-title').textContent === 'Harbour Lights');
     await test('pause', () => $('toggle').click(), () => state.player.state === 'paused');
@@ -1411,7 +1692,10 @@
     await test('the setup on the home network speaks of no other network', null, () => document.body.dataset.setup === 'done'
       && /192\.168\.1\./.test($('setup-address').textContent) && !/goes off|connect this device/.test($('setup').textContent));
     location.hash = '#settings';
-    await test('networks, names as plain text', null, () => /<b>guest<\/b>/.test($('networks').textContent));
+    await test('networks, names as plain text', async () => { await server('/__odd?1'); await showNetworks(); },
+      () => /<b>guest<\/b><img src=x/.test($('networks').textContent) && !$('networks').querySelector('b, img') && document.title !== 'hit');
+    await server('/__odd?0');
+    await showNetworks();
     await test('join refuses a short password', () => {
       $('networks').querySelector('button').click();
       $('join-pass').value = 'short';
@@ -1530,8 +1814,25 @@
     }, () => !state.band.network && state.wifi.joined && !seen('band-forget'));
     await test('and solo again', () => set(document.querySelector('input[name="band"][value="0"]'), true), () => state.settings.band === 0 && !seen('band-more'));
     await test('module facts', null, () => /1\.2 ms/.test($('module-facts').textContent));
+    await runGuide();
     await test('lost connection is shown', () => socket.close(), () => !$('offline').hidden);
     await test('and comes back', null, () => $('offline').hidden && socket);
+    await test('the Skin key opens a sheet with every skin', () => $('skin-key').click(), () => $('skins')?.open && $$('#skins .skin-card').length === SKIN.list.length
+      && $('skin-key').getAttribute('aria-expanded') === 'true');
+    await test('a pick changes the page and this browser keeps it', () => document.querySelector('#skins [data-pick="light"]').click(),
+      () => document.documentElement.dataset.skin === 'light' && localStorage.getItem('qsid-skin') === 'light' && getComputedStyle(document.body).color === 'rgb(34, 28, 23)');
+    await test('the skin of the band goes first, and cannot be changed here', () => act('/api/settings', { skin: 4 }),
+      () => document.documentElement.dataset.skin === 'amber' && $$('#skins .skin-card').every((b) => b.disabled) && /Amber CRT/.test($('skins-about').textContent));
+    await test('without it the own pick is back', () => act('/api/settings', { skin: 0 }), () => document.documentElement.dataset.skin === 'light' && !$$('#skins .skin-card')[0].disabled);
+    await test('the sheet closes', () => $('skins-close').click(), () => !$('skins').open && $('skin-key').getAttribute('aria-expanded') === 'false');
+    await test('the header names the firmware and its build', null, () => $('fw-tag').textContent === state.system.version + ' ' + state.system.build
+      && $('version').textContent === $('fw-tag').textContent && seen('fw-tag'));
+    for (const screen of ['play', 'sounds', 'midi', 'settings']) {
+      await test(screen + ' is not wider than the window', async () => { location.hash = '#' + screen; await wait(400); },
+        () => document.documentElement.scrollWidth <= innerWidth);
+    }
+    location.hash = '#play';
+    await test('no skin moves a control or makes it smaller', () => skinsKeepTheLayout(['play', 'sounds', 'midi', 'settings']), () => true);
     await test('no errors and no blocked requests', null, () => !problems.length);
   }
 

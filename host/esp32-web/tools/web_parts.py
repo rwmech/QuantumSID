@@ -5,7 +5,9 @@
 #
 # The page of the main board has its own index.html, main.js, main.css and help.js. The rest it
 # takes from web/, so that nothing is kept twice:
-#   app.css           as it is
+#   app.css, skins.css and skin.js   as they are
+#   guide.js, guide.css  the engine of the guided tours, as they are. The tours themselves are the
+#                     board's own: web_main/tours.js, made from docs/manuals/band.md
 #   base.js           the lines of app.js between "// shared: on" and "// shared: off"
 #   in index.html     "<!-- use: NAME -->" stands for what web/index.html has between
 #                     "<!-- shared: NAME -->" and "<!-- /shared -->"
@@ -71,6 +73,7 @@ def page(project, main_board):
     own = os.path.join(project, "web_main")
     files = {name: read(own, name) for name in sorted(os.listdir(own))}
     files["index.html"] = shared_html(files["index.html"], read(web, "index.html"))
-    files["app.css"] = read(web, "app.css")
+    for name in ("app.css", "skins.css", "skin.js", "guide.js", "guide.css"):
+        files[name] = read(web, name)
     files["base.js"] = shared_script(read(web, "app.js"))
     return files

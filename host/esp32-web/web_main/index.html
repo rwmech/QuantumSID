@@ -3,7 +3,7 @@
   index.html
   Description: web page of the main board of a QuantumSID band: clock, instruments, knobs and settings
   Status: complete for live playing, without looper and tracker
-  Required: main.css, help.js and main.js from the same folder, base.js and app.css as tools/web_parts.py makes them
+  Required: main.css, help.js, main.js and tours.js from the same folder, base.js, app.css, skins.css, skin.js, guide.js and guide.css as tools/web_parts.py makes them
   Copyright (C) 2026 Robert Mech
   SPDX-License-Identifier: GPL-3.0-or-later
 -->
@@ -13,10 +13,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#1b1816">
 <title>QuantumBand</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' /%3E%3Cpath d='M1 13V7h3v6zM6 13V3h3v10zM11 13V9h3v4z' fill='%23ff8526'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-1 -1 32 32'%3E%3Crect x='-1' y='-1' width='32' height='32' fill='%231b1816'/%3E%3Cg fill='none' stroke-width='1' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='0.5' y='0.5' width='8' height='8' rx='1' stroke='%23ff8526'/%3E%3Cg transform='translate(1.26 1.26) scale(0.648)' stroke='%23ff8526' stroke-width='1.543'%3E%3Cpath d='M1 7V3h4v4h4V3'/%3E%3C/g%3E%3Crect x='11' y='0.5' width='8' height='8' rx='1' stroke='%23d23f8a'/%3E%3Cg transform='translate(11.76 1.26) scale(0.648)' stroke='%23d23f8a' stroke-width='1.543'%3E%3Cpath d='M1 5q2-5 4 0t4 0'/%3E%3C/g%3E%3Crect x='21.5' y='0.5' width='8' height='8' rx='1' stroke='%231fb3bf'/%3E%3Cg transform='translate(22.26 1.26) scale(0.648)' stroke='%231fb3bf' stroke-width='1.543'%3E%3Ccircle cx='3.5' cy='5' r='2.5'/%3E%3Cpath d='M6 5h3.2M7.6 3.4 9.2 5 7.6 6.6'/%3E%3C/g%3E%3Crect x='0.5' y='11' width='8' height='8' rx='1' stroke='%23e6b822'/%3E%3Cg transform='translate(1.26 11.76) scale(0.648)' stroke='%23e6b822' stroke-width='1.543'%3E%3Crect x='1' y='2.5' width='8' height='5'/%3E%3Cpath d='M3.67 2.5v5M6.33 2.5v5'/%3E%3C/g%3E%3Crect x='10.5' y='10.5' width='9' height='9' rx='1' fill='%23dad1c6'/%3E%3Cg transform='translate(10.5 10.5) scale(0.9)' stroke='%231b1816' stroke-width='1.111'%3E%3Ccircle cx='5' cy='7.2' r='.9'/%3E%3Cpath d='M3 5.4a2.8 2.8 0 0 1 4 0M1.3 3.6a5.2 5.2 0 0 1 7.4 0'/%3E%3C/g%3E%3Crect x='21.5' y='11' width='8' height='8' rx='1' stroke='%23ff8526'/%3E%3Cg transform='translate(22.26 11.76) scale(0.648)' stroke='%23ff8526' stroke-width='1.543'%3E%3Cpath d='M1.5 4h2l3-2.5v7L3.5 6h-2z'/%3E%3Cpath d='M8 3.2q1.4 1.8 0 3.6'/%3E%3C/g%3E%3Crect x='0.5' y='21.5' width='8' height='8' rx='1' stroke='%23d23f8a'/%3E%3Cg transform='translate(1.26 22.26) scale(0.648)' stroke='%23d23f8a' stroke-width='1.543'%3E%3Crect x='3.6' y='1' width='2.8' height='5' rx='1.4'/%3E%3Cpath d='M2.2 5q0 3 2.8 3t2.8-3M5 8v1.5'/%3E%3C/g%3E%3Crect x='11' y='21.5' width='8' height='8' rx='1' stroke='%231fb3bf'/%3E%3Cg transform='translate(11.76 22.26) scale(0.648)' stroke='%231fb3bf' stroke-width='1.543'%3E%3Crect x='1' y='2.5' width='8' height='5' rx='.6'/%3E%3Ccircle cx='3.4' cy='5' r='1'/%3E%3Ccircle cx='6.6' cy='5' r='1'/%3E%3C/g%3E%3Crect x='21.5' y='21.5' width='8' height='8' rx='1' stroke='%23e6b822'/%3E%3Cg transform='translate(22.26 22.26) scale(0.648)' stroke='%23e6b822' stroke-width='1.543'%3E%3Cpath d='M5 2v6M2 5h6'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E">
 <link rel="stylesheet" href="/app.css">
 <link rel="stylesheet" href="/main.css">
 <link rel="stylesheet" href="/loops.css">
+<link rel="stylesheet" href="/guide.css">
+<link rel="stylesheet" href="/skins.css">
+<script src="/skin.js"></script>
 </head>
 <body>
 <!-- use: drawings -->
@@ -28,8 +31,10 @@
 
 <header class="top">
   <a class="mark" href="#live" aria-label="QuantumBand, go to the live page">
-    <svg viewBox="0 0 34 16" aria-hidden="true"><path d="M1 13V3h9v10h3V3h6v10h3V3h4v10h3V3h2v10h2"/></svg>
-    <span>QuantumBand</span>
+    <!-- The band: a patch matrix of 3 by 3, the main board lit in the middle and the family around it:
+         SID, synth, MIDI bridge, keyboard, speaker, microphone, tape and one more to come -->
+    <svg class="logo" viewBox="0 0 30 30" aria-hidden="true" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="0.5" y="0.5" width="8" height="8" rx="1" class="l1"/><g transform="translate(1.26 1.26) scale(0.648)" class="l1" stroke-width="1.543"><path d="M1 7V3h4v4h4V3"/></g><rect x="11" y="0.5" width="8" height="8" rx="1" class="l2"/><g transform="translate(11.76 1.26) scale(0.648)" class="l2" stroke-width="1.543"><path d="M1 5q2-5 4 0t4 0"/></g><rect x="21.5" y="0.5" width="8" height="8" rx="1" class="l3"/><g transform="translate(22.26 1.26) scale(0.648)" class="l3" stroke-width="1.543"><circle cx="3.5" cy="5" r="2.5"/><path d="M6 5h3.2M7.6 3.4 9.2 5 7.6 6.6"/></g><rect x="0.5" y="11" width="8" height="8" rx="1" class="l4"/><g transform="translate(1.26 11.76) scale(0.648)" class="l4" stroke-width="1.543"><rect x="1" y="2.5" width="8" height="5"/><path d="M3.67 2.5v5M6.33 2.5v5"/></g><rect x="10.5" y="10.5" width="9" height="9" rx="1" class="l0"/><g transform="translate(10.5 10.5) scale(0.9)" class="li" stroke-width="1.111"><circle cx="5" cy="7.2" r=".9"/><path d="M3 5.4a2.8 2.8 0 0 1 4 0M1.3 3.6a5.2 5.2 0 0 1 7.4 0"/></g><rect x="21.5" y="11" width="8" height="8" rx="1" class="l1"/><g transform="translate(22.26 11.76) scale(0.648)" class="l1" stroke-width="1.543"><path d="M1.5 4h2l3-2.5v7L3.5 6h-2z"/><path d="M8 3.2q1.4 1.8 0 3.6"/></g><rect x="0.5" y="21.5" width="8" height="8" rx="1" class="l2"/><g transform="translate(1.26 22.26) scale(0.648)" class="l2" stroke-width="1.543"><rect x="3.6" y="1" width="2.8" height="5" rx="1.4"/><path d="M2.2 5q0 3 2.8 3t2.8-3M5 8v1.5"/></g><rect x="11" y="21.5" width="8" height="8" rx="1" class="l3"/><g transform="translate(11.76 22.26) scale(0.648)" class="l3" stroke-width="1.543"><rect x="1" y="2.5" width="8" height="5" rx=".6"/><circle cx="3.4" cy="5" r="1"/><circle cx="6.6" cy="5" r="1"/></g><rect x="21.5" y="21.5" width="8" height="8" rx="1" class="l4"/><g transform="translate(22.26 22.26) scale(0.648)" class="l4" stroke-width="1.543"><path d="M5 2v6M2 5h6"/></g></svg>
+    <span>QuantumBand<small class="fw" id="fw-tag"></small></span>
   </a>
   <i class="stripes" aria-hidden="true"></i>
   <nav aria-label="Main">
@@ -42,6 +47,7 @@
     <li id="lamp-units">No instruments</li>
     <li id="lamp-midi">No keyboard</li>
   </ul>
+  <button class="tool" id="skin-key" aria-haspopup="dialog" title="Skin"><svg aria-hidden="true"><use href="#i-skin"/></svg><span class="word">Skin</span></button>
 </header>
 
 <p id="offline" class="notice" role="status" hidden>Lost the connection to the board. Trying again.</p>
@@ -184,5 +190,7 @@
 <script src="/loops_look.js"></script>
 <script src="/loops.js"></script>
 <script src="/main.js"></script>
+<script src="/tours.js"></script>
+<script src="/guide.js"></script>
 </body>
 </html>
