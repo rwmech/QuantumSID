@@ -44,6 +44,8 @@ L, I, G = "looping.cpp", "inbox.h", "loops/song_json.cpp"
 C, N, H, W, U, V, K, T, J, B, S, O, P = "conductor.cpp", "conductor.h", "hands.h", "radio_watch.h", "turns.h", "save_when.h", "knobs.cpp", "clock.h", "band_json.cpp", "band_json.h", "shelf.h", "outgoing.h", "common/band_protocol.cpp"
 # (test that must fail, file in main_board/ or in common/, original text, text with the bug)
 BUGS = [
+    ("bars_go_to_another_instrument", L, "? ready(to->valueint, to_id) : kNonsense;", "? nullptr : kNonsense;"),
+    ("bars_go_to_another_instrument", L, 'if (!problem && is("moveBars")) {', "if (false) {"),
     ("what_the_radio_refuses_is_not_tried_at_every_turn", C, "        u.skin_tries++;\n        u.skin_at = now + kSkinAgainUs;\n        post(u, MSG_SETTING, encode(v, content()), now);",
      "        if (post(u, MSG_SETTING, encode(v, content()), now)) {\n            u.skin_tries++;\n            u.skin_at = now + kSkinAgainUs;\n        }"),
     ("what_the_radio_refuses_is_not_tried_at_every_turn", C, "use != u.port_told && now >= u.port_at && room(u, now)", "use != u.port_told && room(u, now)"),

@@ -262,7 +262,7 @@ class Looper {
   };
 
   // What a step of the past is, for the page
-  enum class What : uint8_t { Take, Edit, Quantise, Transpose, Length, Twice, Copy, Clear, Mute, Solo, Tempo, Beats, Title };
+  enum class What : uint8_t { Take, Edit, Quantise, Transpose, Length, Twice, Copy, Clear, Mute, Solo, Tempo, Beats, Title, Move, Nudge };
   // What the owner keeps of the song for undo, beside the loops, mute and solo, such as the tempo
   // and the name. At most LoopStore::kHeadBytes - 8. restore() gets what keep() gave, and what
   // the step is about: only that goes back, so that what changed without a step since stays
@@ -360,6 +360,31 @@ class Looper {
   int copy_bars(int track, int slot, int from, int to, int bars);
   void clear(int track, int slot, uint64_t now, Host &host);
 
+  // Bars, as the page drags them and edits them together: [from, from + bars) of a loop. An event
+  // is in a bar when it starts in it or a little before, see Span in band_pattern.h. All of it or
+  // nothing, and each is one step of the past, also when it changes two loops. Not while a track
+  // that it changes records or waits to, and not for numbers that do not exist or when there is
+  // no room: -1 then, and nothing has changed. Else what has changed, 0 when there was nothing to
+  // do, which is no step
+  // They go to the bar `to` of that loop or another one, in place of what is there. A loop that
+  // ends before they do gets longer. copy: they stay where they are too. Not on a Looper without
+  // a LoopStore, since what was there is read from the copy that undo keeps. How many events came
+  // and went there. Empty bars onto empty ones do nothing, also behind the end
+  int move_bars(int track, int slot, int from, int bars, int to_track, int to_slot, int to, bool copy);
+  // The notes that start in them go `strength` percent of the way (1 to 100) to the nearest step.
+  // How many moved
+  int quantise_bars(int track, int slot, int from, int bars, uint32_t step, int strength);
+  // All events in them by `by` ticks, less than a beat either way. One that goes before the start
+  // of the loop comes at its end, where it is heard before the first beat, as the loop goes
+  // round. more: as in edit(), so that a run of them is one step. How many moved
+  int nudge_bars(int track, int slot, int from, int bars, int by, bool more = false);
+  // [from, from + was) becomes [from, from + bars). Longer: the bars after them become what the
+  // first `period` bars of them are, again and again, as a clip of audio repeats when it is made
+  // longer. Shorter: the bars behind them are emptied. When they reach the end of the loop, the
+  // loop gets longer and shorter with them. Needs a LoopStore, as move_bars() does. How many bars
+  // came or went
+  int resize_bars(int track, int slot, int from, int was, int bars, int period);
+
   // The past: one for the whole song, at most kSteps steps, the oldest go first. Undo takes back
   // the newest step of any track, redo brings back the one taken back last
   static constexpr int kSteps = 100;
@@ -450,7 +475,11 @@ class Looper {
     changes_++;
   }
   void moved(int track, int slot);  // the same, and notes have another time
-  void keep_once(int track, int slot, bool more);  // keep(), but not if the last edit goes on
+  void keep_once(int track, int slot, bool more, What what = What::Edit);  // keep(), but not if the last edit goes on
+  // A copy of the loop for the past, the first of a new step or one more of the newest. Where it
+  // is in LoopStore::past, -1 if there is no room or no past
+  int keep_copy(int track, int slot, What what, bool same_step);
+  bool bars_can(int track, int slot, int from, int bars) const;  // for the edits of bars
   bool step(bool forward, uint64_t now, Host &host);
   uint32_t newest_done() const;    // the step undo takes back, 0 if none
   uint32_t oldest_undone() const;  // the step redo brings back, 0 if none
@@ -476,6 +505,7 @@ class Looper {
   struct Edited {  // the last edit of a track, changed() after it, and its step
     int slot = -1;
     uint32_t changed = 0, order = 0;
+    What what = What::Edit;
   } edited_[kTracks];
   uint32_t changes_ = 0;
   const Song *song_ = nullptr;

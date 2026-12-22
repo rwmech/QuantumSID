@@ -111,7 +111,7 @@ void state(Json &j, const char *key, const View &v)
     }
     j.end_arr();
     static const char *const kWhat[] = {"take", "edit", "quantise", "transpose", "length", "twice", "copy",
-                                        "clear", "mute", "solo", "tempo", "beats", "title"};
+                                        "clear", "mute", "solo", "tempo", "beats", "title", "move", "nudge"};
     const auto step = [&](const char *key, bool has, const Looper::Step &s) {
         if (!has) {
             j.null(key);
@@ -160,6 +160,8 @@ size_t pattern(const Looper &l, int track, int slot, uint8_t *out, size_t room)
     return size;
 }
 
+static const char *bars(Looper &l, const cJSON *body, int track, int slot);  // the edits of bars, below
+
 const char *change(Looper &l, Looper::Host &host, const cJSON *body, uint64_t now)
 {
     const cJSON *const word = cJSON_GetObjectItemCaseSensitive(body, "do");
@@ -191,7 +193,7 @@ const char *change(Looper &l, Looper::Host &host, const cJSON *body, uint64_t no
     if (cJSON_GetObjectItemCaseSensitive(body, "slot") && !whole(body, "slot", 0, band::kSlots - 1, slot)) {
         return kNonsense;
     }
-    for (const char *const s : {"clear", "quantise", "transpose", "length", "twice", "copy"}) {
+    for (const char *const s : {"clear", "quantise", "transpose", "length", "twice", "copy", "moveBars", "quantiseBars", "nudgeBars", "sizeBars"}) {
         if (is(s)) {
             const cJSON *const changed = cJSON_GetObjectItemCaseSensitive(body, "changed");
             if (!cJSON_IsNumber(changed)) {
@@ -204,6 +206,10 @@ const char *change(Looper &l, Looper::Host &host, const cJSON *body, uint64_t no
     }
     bool on;
     const char *const kNoRoom = "There is no room for that in a loop";
+    const bool bars_of = is("moveBars") || is("quantiseBars") || is("nudgeBars") || is("sizeBars");
+    if (bars_of) {
+        return bars(l, body, track, slot);
+    }
     if (is("record")) {
         if (!flag(body, "on", on)) {
             return kNonsense;
@@ -262,6 +268,77 @@ const char *change(Looper &l, Looper::Host &host, const cJSON *body, uint64_t no
         return kNonsense;
     }
     return nullptr;
+}
+
+static const char *bars(Looper &l, const cJSON *body, int track, int slot)
+{
+    const cJSON *const word = cJSON_GetObjectItemCaseSensitive(body, "do");
+    const auto is = [&](const char *s) { return strcmp(word->valuestring, s) == 0; };
+    const char *const kRecords = "An instrument that records keeps its bars where they are. Stop recording first";
+    int from, count;
+    if (!whole(body, "from", 0, band::kMaxPatternBars - 1, from) || !whole(body, is("sizeBars") ? "was" : "bars", 1, band::kMaxPatternBars, count)) {
+        return kNonsense;
+    }
+    if (l.recording(track)) {
+        return kRecords;
+    }
+    if (from + count > l.pattern(track, slot).bars()) {
+        return "Those bars are not in the loop any more. Look and try again";
+    }
+    if (is("moveBars")) {
+        int to_track, to_slot, to;
+        bool copy;
+        if (!whole(body, "toTrack", 0, band::kTracks - 1, to_track) || !whole(body, "to", 0, band::kMaxPatternBars - 1, to) || !flag(body, "copy", copy)) {
+            return kNonsense;
+        }
+        to_slot = l.slot(to_track);
+        if (cJSON_GetObjectItemCaseSensitive(body, "toSlot") && !whole(body, "toSlot", 0, band::kSlots - 1, to_slot)) {
+            return kNonsense;
+        }
+        const cJSON *const changed = cJSON_GetObjectItemCaseSensitive(body, "toChanged");
+        if (!cJSON_IsNumber(changed)) {
+            return kNonsense;
+        }
+        if (!same_state(l, to_track, to_slot, changed->valuedouble)) {
+            return kStale;
+        }
+        if (l.recording(to_track)) {
+            return kRecords;
+        }
+        if (to + count > band::kMaxPatternBars) {
+            return "A loop has 64 bars at most, so they do not fit there";
+        }
+        return l.move_bars(track, slot, from, count, to_track, to_slot, to, copy) >= 0 ? nullptr : "There is no room for that in a loop";
+    }
+    if (is("quantiseBars")) {
+        int step, strength;
+        if (!whole(body, "step", 1, 4 * band::kTicks, step) || !whole(body, "strength", 1, 100, strength)) {
+            return kNonsense;
+        }
+        bool grid = false;  // the steps of the page
+        for (const int s : {960, 480, 320, 240, 160, 120}) {
+            grid = grid || s == step;
+        }
+        if (!grid) {
+            return kNonsense;
+        }
+        return l.quantise_bars(track, slot, from, count, static_cast<uint32_t>(step), strength) >= 0 ? nullptr : kNonsense;
+    }
+    if (is("nudgeBars")) {
+        int by;
+        if (!whole(body, "by", 1 - static_cast<int>(band::kTicks), static_cast<int>(band::kTicks) - 1, by)) {
+            return kNonsense;
+        }
+        return l.nudge_bars(track, slot, from, count, by, cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "more"))) >= 0 ? nullptr : kNonsense;
+    }
+    int to, period;
+    if (!whole(body, "bars", 1, band::kMaxPatternBars, to) || !whole(body, "period", 1, count, period)) {
+        return kNonsense;
+    }
+    if (from + to > band::kMaxPatternBars) {
+        return "A loop has 64 bars at most";
+    }
+    return l.resize_bars(track, slot, from, count, to, period) >= 0 ? nullptr : "There is no room for that in a loop";
 }
 
 const char *edit(Looper &l, const uint8_t *data, size_t size)

@@ -54,6 +54,17 @@ How the click is kept on the beat:
 - A browser lets a page sound only after somebody pressed something on it. Every press on the page tries, so the first press of Record, Run or the Metronome is enough. Without a press, for instance when the page was opened with the metronome on, the key says so in its title. Without a click for 30 s the audio is suspended, and the next click resumes it without a press. Inferred, not tried: Safari on an iPad may refuse that resume, so the first clicks after such a pause would stay silent until something on the page is pressed. While the tab is hidden nothing clicks, because a browser then runs timers only once a second.
 - Measured on the PC against the mock, headless Brave at 1920, with the clock asked for over `/__beat` between two times of the page: in three runs on 2026-12-21, 17 clicks at 120 bpm were 0.3 to 0.9 ms off at most and 0.3 to 0.4 ms on average, 16 clicks at 150 bpm 0.2 to 0.4 ms at most, with the clock asked within 0.9 to 1.2 ms. `loops_test.js` fails from 10 ms. That is how far the time a click is planned for is from the beat of the board. The way from the board to the PC over Wi-Fi is not in it, nor the sound card. Inferred, not measured: on the board a state leaves on the beat it says, and Wi-Fi adds a few ms that the earliest of 10 s takes out. What `getOutputTimestamp()` reports is taken on trust: whether a click is heard on the beat through the speakers of a tablet has not been listened to.
 
+## Bars: drag, copy and edit
+
+All go as `POST /api/loops` with `track` and `changed` as an edit does, bars counted from 0. Each one is one step of undo, and 0 changes means nothing was done and no step.
+
+- `{"do":"moveBars","track":t,"from":f,"bars":n,"toTrack":u,"to":b,"toChanged":c,"copy":false}` moves bars f to f+n-1 to bar b of track u, `toChanged` the `changed` of that track. What was in the bars there is replaced. Moved within one loop or into another, it is one step for both. `copy` true leaves the bars where they were. A loop that is too short for them grows, up to 64 bars. The notes go to the other instrument unchanged.
+- `{"do":"quantiseBars",...,"from":f,"bars":n,"step":s,"strength":p}` moves the starts of the notes towards a grid of s ticks: 960, 480, 240, 120 (1/4 to 1/32), 320 and 160 (triplets of 1/8 and 1/16). p is 1 to 100 percent. Lengths stay.
+- `{"do":"nudgeBars",...,"from":f,"bars":n,"by":k,"more":true}` moves all that starts in the bars, knob values too, by k ticks, -959 to 959, round the end of the loop. With `more` it goes on with the last step if that was a nudge and nothing else came between, so that a run of presses is one step.
+- `{"do":"sizeBars",...,"from":f,"was":w,"bars":n,"period":p}` makes a selection of w bars n bars long. Shorter empties the bars after n, longer repeats the first p bars of it into the bars after. If the selection ends where the loop ends, the loop gets shorter or longer with it.
+- A note belongs to the bar it starts in, or to the next one if it starts at most 120 ticks (1/8 beat) before it.
+- Refused with words while a track that is touched records or waits for its take, and when the bars are not in the loop any more. The `what` of the past is `move` (a copy is `copy`), `quantise`, `nudge` and `length`.
+
 ## A song as a MIDI file
 
 The page talks to the board like this, all in `../web_band.inc`:

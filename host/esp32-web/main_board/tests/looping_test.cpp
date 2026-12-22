@@ -955,6 +955,38 @@ TEST(nothing_hangs_with_loops_over_a_bad_radio)
     }
 }
 
+// Bars dragged from the loop of one instrument to that of another: both have to be there, and
+// both are stored
+TEST(bars_go_to_another_instrument)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    pad(s, s.unit, 0, 50);
+    const auto move = [&](const Unit *to_unit, int to, const std::string &id) {
+        const std::string more = ",\"from\":0,\"bars\":1,\"toTrack\":" + std::to_string(to) + ",\"to\":0,\"copy\":true,\"toUnit\":\"" +
+                                 (to_unit ? hex(to_unit->id) : id) + "\",\"toChanged\":" + std::to_string(s.shown(to).changed);
+        return s.ask("moveBars", &s.unit, 0, more);
+    };
+    SAYS(move(&s.unit, 1, ""), "not at this place");  // the instrument there is another one
+    SAYS(move(nullptr, 1, "0102"), "makes no sense");
+    SAYS(move(nullptr, 5, "000000000000"), "not at this place");  // nobody there
+    CHECK(s.notes(1).empty());
+    const int writes = s.disk.writes;
+    CHECK(!move(&s.other, 1, ""));
+    CHECK_EQ(s.notes(1).size(), 1u);
+    CHECK_EQ(s.first(1).a, 50);
+    CHECK_EQ(s.first(1).at, 0);
+    CHECK_EQ(s.shown(1).bars, 1);
+    s.pass(3000);
+    CHECK(s.disk.writes > writes);
+    CHECK_EQ(s.disk.file.count(Bytes(s.other.id, s.other.id + 6)), 1u);
+    CHECK(!s.ask("undo"));
+    CHECK(s.notes(1).empty());
+    CHECK_EQ(s.notes(0).size(), 1u);
+}
+
 // They go with the instrument, wherever it has its place, and not with the place
 TEST(loops_belong_to_the_instrument)
 {

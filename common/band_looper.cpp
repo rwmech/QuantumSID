@@ -1036,6 +1036,128 @@ int Looper::copy_bars(int track, int slot, int from, int to, int bars) {
   return p.copy(at(from), at(to), at(bars));
 }
 
+bool Looper::bars_can(int track, int slot, int from, int bars) const {
+  if (!valid(track, slot) || recording(track) || bars < 1 || from < 0) return false;
+  return from <= store_.pattern[track][slot].bars() - bars;
+}
+
+int Looper::move_bars(int track, int slot, int from, int bars, int to_track, int to_slot, int to, bool copy) {
+  if (!bars_can(track, slot, from, bars) || !valid(to_track, to_slot) || recording(to_track) || to < 0 ||
+      to > kMaxPatternBars - bars) {
+    return -1;
+  }
+  Pattern &src = mine(track, slot), &dst = mine(to_track, to_slot);
+  const bool one = &src == &dst;
+  if (one && from == to) return 0;
+  const uint32_t bar = static_cast<uint32_t>(clock_.ticks_in_bar());
+  const int grown = std::max(dst.bars(), to + bars);
+  const uint32_t src_ticks = static_cast<uint32_t>(src.bars()) * bar, dst_ticks = static_cast<uint32_t>(dst.bars()) * bar;
+  const Span take = {static_cast<uint32_t>(from) * bar, static_cast<uint32_t>(bars) * bar};
+  const uint32_t at = static_cast<uint32_t>(to) * bar;
+  Span gone[2] = {};  // what is there now of the bars where they go, and where they were
+  int gones = 0;
+  if (at < dst_ticks) gone[gones++] = {at, std::min(take.length, dst_ticks - at)};
+  const int replaced = gones ? dst.in(gone[0], dst_ticks) : 0;
+  if (one && !copy) gone[gones++] = take;
+  Laying there;  // what the loop where they go becomes. Here with itself, for the room
+  there.base = &dst;
+  there.base_ticks = dst_ticks;
+  there.gone = gone;
+  there.gones = gones;
+  there.from = &src;
+  there.from_ticks = src_ticks;
+  there.take = &take;
+  there.takes = 1;
+  there.to = at;
+  there.ticks = static_cast<uint32_t>(grown) * bar;
+  if (Pattern::laid(there) < 0) return -1;
+  const int taken = src.in(take, src_ticks);
+  if (!taken && !replaced) return 0;  // empty bars onto empty bars, also behind the end
+  const What what = copy ? What::Copy : What::Move;
+  const int a = keep_copy(track, slot, what, false);
+  const int b = one ? a : a < 0 ? -1 : keep_copy(to_track, to_slot, what, true);
+  if (b < 0) {  // no past, or no room for the second copy: nothing happens, as nothing can be taken back
+    if (a >= 0) {
+      past_[a].used = false;
+      past_changes_++;
+    }
+    return -1;
+  }
+  there.base = &copies_[b];
+  there.from = &copies_[a];
+  if (!one && !copy) {  // what is left where they were
+    Laying left;
+    left.base = left.from = &copies_[a];
+    left.base_ticks = left.from_ticks = left.ticks = src_ticks;
+    left.gone = &take;
+    left.gones = 1;
+    src.lay(left);
+    moved(track, slot);
+  }
+  dst.set_bars(grown);
+  dst.lay(there);
+  moved(to_track, to_slot);
+  return taken + replaced;
+}
+
+int Looper::quantise_bars(int track, int slot, int from, int bars, uint32_t step, int strength) {
+  if (!bars_can(track, slot, from, bars)) return -1;
+  Pattern &p = mine(track, slot);
+  const uint32_t bar = static_cast<uint32_t>(clock_.ticks_in_bar()), ticks = static_cast<uint32_t>(p.bars()) * bar;
+  const Span s = {static_cast<uint32_t>(from) * bar, static_cast<uint32_t>(bars) * bar};
+  const int off = p.off_step(s, step, strength, ticks);
+  if (off <= 0) return off;
+  keep(track, slot, What::Quantise);
+  moved(track, slot);
+  return p.quantise(s, step, strength, ticks);
+}
+
+int Looper::nudge_bars(int track, int slot, int from, int bars, int by, bool more) {
+  if (!bars_can(track, slot, from, bars) || by <= -static_cast<int>(kTicks) || by >= static_cast<int>(kTicks)) return -1;
+  Pattern &p = mine(track, slot);
+  const uint32_t bar = static_cast<uint32_t>(clock_.ticks_in_bar()), ticks = static_cast<uint32_t>(p.bars()) * bar;
+  const Span s = {static_cast<uint32_t>(from) * bar, static_cast<uint32_t>(bars) * bar};
+  if (by == 0 || p.in(s, ticks) == 0) return 0;
+  keep_once(track, slot, more, What::Nudge);
+  moved(track, slot);
+  edited_[track] = {slot, changed_[track][slot], newest_done(), What::Nudge};
+  return p.nudge(s, by, ticks);
+}
+
+int Looper::resize_bars(int track, int slot, int from, int was, int bars, int period) {
+  if (!bars_can(track, slot, from, was) || bars < 1 || bars > kMaxPatternBars - from || period < 1 || period > was) {
+    return -1;
+  }
+  if (bars == was) return 0;
+  Pattern &p = mine(track, slot);
+  const uint32_t bar = static_cast<uint32_t>(clock_.ticks_in_bar()), ticks = static_cast<uint32_t>(p.bars()) * bar;
+  const bool end = from + was == p.bars();
+  const int length = end ? from + bars : std::max(p.bars(), from + bars);
+  const int first = std::min(was, bars), more = bars > was ? bars - was : was - bars;
+  Span take[kMaxPatternBars];
+  for (int k = 0; bars > was && k < more; k++) take[k] = {static_cast<uint32_t>(from + (was + k) % period) * bar, bar};
+  // The bars that go or are written over, as far as the loop has them now
+  const uint32_t at = static_cast<uint32_t>(from + first) * bar;
+  const Span gone = {at, at < ticks ? std::min(static_cast<uint32_t>(more) * bar, ticks - at) : 0};
+  Laying how;
+  how.base = how.from = &p;  // for the room, then the copy
+  how.base_ticks = how.from_ticks = ticks;
+  how.gone = &gone;
+  how.gones = gone.length ? 1 : 0;
+  how.take = take;
+  how.takes = bars > was ? more : 0;
+  how.to = at;
+  how.ticks = static_cast<uint32_t>(length) * bar;
+  if (Pattern::laid(how) < 0) return -1;
+  const int place = keep_copy(track, slot, What::Length, false);
+  if (place < 0) return -1;
+  how.base = how.from = &copies_[place];
+  p.set_bars(length);
+  p.lay(how);
+  moved(track, slot);
+  return more;
+}
+
 void Looper::clear(int track, int slot, uint64_t now, Host &host) {
   if (!valid(track, slot)) return;
   if (slot == track_[track].slot) {
@@ -1152,12 +1274,34 @@ int Looper::new_step(What what, int track) {
 }
 
 void Looper::keep(int track, int slot, What what) {
-  if (!valid(track, slot)) return;
+  if (valid(track, slot)) keep_copy(track, slot, what, false);
+}
+
+int Looper::keep_copy(int track, int slot, What what, bool same_step) {
   store_.take[track].kept_round = Take::kNever;  // the next note is a step of its own
-  const int place = new_step(what, track);
-  if (place < 0) return;
+  int place = -1;
+  if (!same_step) {
+    place = new_step(what, track);
+  } else if (order_ && newest_done() == order_) {
+    // If all are used, the oldest step goes. That is another one: this one has a copy, and is newer
+    for (int i = 0; i < copies_n_ && place < 0; i++) place = past_[i].used ? -1 : i;
+    if (place < 0 && copies_n_ > 1) {
+      drop_oldest();
+      for (int i = 0; i < copies_n_ && place < 0; i++) place = past_[i].used ? -1 : i;
+    }
+    if (place >= 0) {
+      past_[place] = Past();
+      past_[place].used = true;
+      past_[place].what = what;
+      past_[place].track = static_cast<int8_t>(track);
+      past_[place].order = order_;
+      past_changes_++;
+    }
+  }
+  if (place < 0) return -1;
   copies_[place].copy_from(mine(track, slot));
   past_[place].slot = static_cast<uint8_t>(slot);
+  return place;
 }
 
 void Looper::keep_song(What what, int track) {
@@ -1205,9 +1349,11 @@ void Looper::set_head(const uint8_t *in, const Past &p, uint64_t now, Host &host
   }
 }
 
-void Looper::keep_once(int track, int slot, bool more) {
+void Looper::keep_once(int track, int slot, bool more, What what) {
   const Edited &e = edited_[track];
-  if (!more || e.slot != slot || e.changed != changed_[track][slot] || e.order == 0 || e.order != newest_done()) keep(track, slot);
+  if (!more || e.slot != slot || e.what != what || e.changed != changed_[track][slot] || e.order == 0 || e.order != newest_done()) {
+    keep(track, slot, what);
+  }
 }
 
 void Looper::forget_past() {
