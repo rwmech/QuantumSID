@@ -39,6 +39,7 @@
 #include "nvs.h"
 #include "outgoing.h"
 #include "radio_watch.h"
+#include "rooms.h"
 #include "save_when.h"
 #include "settings.h"
 #include "setups.h"
@@ -61,6 +62,10 @@ constexpr uint32_t kBeforeMagic = 0x31424e4b;  // KnobBefore
 Lock g_lock;
 QueueHandle_t g_monitor = nullptr;
 std::atomic<int> g_slowest{0};
+// What can hold a key up on its way to the radio, the longest of each since the start: its wait
+// for g_lock, and a round of the radio task with g_lock. Both in microseconds
+std::atomic<int> g_key_wait{0};
+std::atomic<int> g_radio_hold{0};
 std::atomic<uint32_t> g_restarts{0};  // of the radio, because it did not send any more
 std::atomic<bool> g_in_use{false};
 std::atomic<int64_t> g_lit_at{0};
@@ -76,15 +81,10 @@ Conductor *g_band = nullptr;  // none of these three goes away again
 band_json::Book g_book;
 uint32_t g_id = 0;  // of the band
 
-// For the web server's task. Text is made from copies, so that no key waits for it
-struct Copies {
-    Conductor::View view;
-    knobs::Knobs knobs;
-    Conductor::Row row[Conductor::kMostRows];
-};
 Copies *g_copy = nullptr;
 
-// In the internal memory if `fast`, because a key passes through it
+// In the internal memory if `fast`, because a key passes through it. What is not is counted in
+// tests/rooms_test.cpp, so a new one goes in there too
 template <typename T, typename... Args>
 T *make(bool fast, Args &&...args)
 {
@@ -175,16 +175,24 @@ void show_beat(const Conductor::Shown &s)
 
 // The task of the radio ----------------------------------------------------------------------------
 
+void longest(std::atomic<int> &most, int64_t us)
+{
+    const int v = static_cast<int>(std::min<int64_t>(us, 1000000));
+    if (v > most.load()) {
+        most = v;  // always with g_lock held, so no two tasks write at once
+    }
+}
+
 // The clock of the hotspot is the one all units share. Read in between two looks at our own timer,
-// because a task that gets in the way there would put every beat in the wrong place.
-void share_clock()
+// because a task that gets in the way there would put every beat in the wrong place. Without
+// g_lock, as these are calls into the Wi-Fi: false if it was not read well
+bool share_clock(int64_t &offset)
 {
     const int64_t before = now_us();
     const uint64_t shared = band_radio::clock();
     const int64_t after = now_us();
-    if (shared && after - before < 100) {
-        g_band->shared_clock(static_cast<int64_t>(shared) - (before + after) / 2);
-    }
+    offset = static_cast<int64_t>(shared) - (before + after) / 2;
+    return shared && after - before < 100;
 }
 
 void flush()
@@ -267,8 +275,20 @@ void run(void *)
         }
         Conductor::Shown shown = {};
         bool ticked = false;
+        // The calls into the Wi-Fi come first, so that a key never waits for them behind g_lock
+        const bool slow = now >= tick_at && now >= slow_at;
+        int64_t offset = 0;
+        bool clock_read = false, channel_read = false;
+        uint8_t channel = 0;
+        if (slow) {
+            slow_at = now + 250000;
+            clock_read = share_clock(offset);
+            wifi_second_chan_t second;
+            channel_read = esp_wifi_get_channel(&channel, &second) == ESP_OK;
+        }
         {
             Guard g(g_lock);
+            const int64_t held = now_us();
             if (came && e.kind == band_radio::Event::Frame) {
                 g_band->received(e.peer, e.data, e.len, e.at);
             } else if (told) {
@@ -276,12 +296,11 @@ void run(void *)
             }
             if (now >= tick_at) {
                 tick_at = now + kTickMs * 1000;
-                if (now >= slow_at) {
-                    slow_at = now + 250000;
-                    share_clock();
-                    uint8_t channel;
-                    wifi_second_chan_t second;
-                    if (esp_wifi_get_channel(&channel, &second) == ESP_OK) {
+                if (slow) {
+                    if (clock_read) {
+                        g_band->shared_clock(offset);
+                    }
+                    if (channel_read) {
                         g_band->channel(channel);  // the home network may have moved it
                     }
                     g_in_use = g_band->anybody_here();
@@ -292,6 +311,7 @@ void run(void *)
                 ticked = true;
             }
             tell_page();
+            longest(g_radio_hold, now_us() - held);
         }
         flush();
         heal_radio(now, up);
@@ -303,14 +323,6 @@ void run(void *)
 }
 
 // What is stored -------------------------------------------------------------------------------------
-
-struct Stored {  // the knobs of one keyboard
-    uint32_t magic;
-    uint32_t id;
-    char name[band::kKeyboardNameSize];
-    uint32_t count;
-    knobs::Knob knob[knobs::kMaxKnobs];
-};
 
 Shelf g_shelf;
 uint32_t g_knobs_of = 0;  // whose knobs are in use, 0 for nobody's
@@ -847,6 +859,8 @@ void radio_json(Json &j)
 }
 
 int slowest_key_us() { return g_slowest; }
+int key_wait_us() { return g_key_wait; }
+int radio_hold_us() { return g_radio_hold; }
 
 uint8_t take_notes()
 {
@@ -983,7 +997,9 @@ void input(int who, const uint8_t *msg, int len, int64_t t0)
     }
     const bool note = (status & 0xf0) == 0x90 && len > 2 && (msg[2] & 127);
     int kind = -1;
+    const int64_t asked = now_us();
     with_band([&](Conductor &c) {
+        longest(g_key_wait, now_us() - asked);
         g_out->key_at = t0;
         c.key(msg, static_cast<size_t>(len), now_us(), t0);
         g_out->key_at = 0;
