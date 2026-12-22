@@ -11,7 +11,7 @@
         {
           "say": "Both boards on, the SID in the band, this PC on the main board's network.",
           "do": { "run": "snapshot", "take": ["main.state", "main.stats", "sid.state", "sid.stats", "sid.sound", "sid.midi"],
-                  "remember": { "sidName": "main.state:band.units[kind=sid].name", "tunesAtStart": "sid.state:library.count" } },
+                  "remember": { "sidName0": "main.state:band.units[kind=sid].name", "tunesAtStart": "sid.state:library.count" } },
           "ask": "Where is a USB keyboard plugged in?",
           "answer": "choice",
           "options": ["Into the main board", "Into the SID", "One into each", "None"]
@@ -148,10 +148,10 @@
       "steps": [
         {
           "say": "This notes the names there are now.",
-          "do": { "run": "snapshot", "take": ["main.state", "sid.state"], "remember": { "sidName": "main.state:band.units[kind=sid].name", "sidHost": "sid.state:wifi.host" } }
+          "do": { "run": "snapshot", "take": ["main.state", "sid.state"], "remember": { "sidName0": "main.state:band.units[kind=sid].name", "sidHost0": "sid.state:wifi.host" } }
         },
         {
-          "say": "The SID is called {sidName} on the main board. Press Start, then give it the name Bench test on its card on the Live page. Press Done when you see it.",
+          "say": "The SID is called {sidName0} on the main board. Press Start, then give it the name Bench test on its card on the Live page. Press Done when you see it.",
           "do": { "run": "watch", "every": 500, "max": 300,
                   "fields": ["main.state:band.units[kind=sid].name", "sid.state:band.name", "sid.state:wifi.host"] },
           "ask": "Did the card show Bench test at once?"
@@ -162,13 +162,13 @@
           "options": ["Yes", "No", "It shows no name there"]
         },
         {
-          "say": "On this network the SID's own name is {sidHost}.local. Start asks this PC for it.",
-          "do": { "run": "resolve", "name": "{sidHost}.local" },
-          "ask": "Open http://{sidHost}.local/ in a new tab. Did the SID's page open?"
+          "say": "On this network the SID's own name is {sidHost0}.local. Start asks this PC for it.",
+          "do": { "run": "resolve", "name": "{sidHost0}.local" },
+          "ask": "Open http://{sidHost0}.local/ in a new tab. Did the SID's page open?"
         },
         {
-          "say": "Give the SID its old name {sidName} again on the main board, then press Check.",
-          "do": { "run": "expect", "label": "Check", "items": [ { "label": "Name on the main board", "path": "main.state:band.units[kind=sid].name", "equals": "{sidName}" } ] }
+          "say": "Give the SID its old name {sidName0} again on the main board, then press Check.",
+          "do": { "run": "expect", "label": "Check", "items": [ { "label": "Name on the main board", "path": "main.state:band.units[kind=sid].name", "equals": "{sidName0}" } ] }
         }
       ]
     },

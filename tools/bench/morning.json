@@ -1,6 +1,6 @@
 {
   "name": "morning-2026-12-22",
-  "about": "The morning session after the main board and the SID's ESP32 get the firmware with the looper of lane/looper2, the tune list of lane/tunes, the song sheet, undo, setups, skins, tours and the version in the header. Most important first, about 45 minutes without the optional checks at the end, which take about 15 more. Loop paths read track 0, the instrument at number 1, which is the SID on this bench. Format: tools/bench/README.md",
+  "about": "The morning session after the main board and the SID's ESP32 get the firmware with the looper of lane/looper2, the tune list of lane/tunes, the song sheet, undo, setups, skins, tours and the version in the header. Most important first, about 45 minutes without the optional checks at the end, which take about 15 more. Loop paths read track 0, the instrument at number 1, which is the SID on this bench. The band's skin does not reach the instruments yet, so the skin check looks at the main board only. Format: tools/bench/README.md",
   "checks": [
     {
       "id": "before",
@@ -11,21 +11,11 @@
       "steps": [
         {
           "say": "Both boards on, the SID in the band, this PC on the main board's network. Nothing needs to play.",
-          "do": { "run": "snapshot", "take": ["main.state", "main.stats", "sid.state", "sid.stats", "main.setups"],
-                  "remember": { "mainVersion": "main.state:system.version", "mainBuild": "main.state:system.build",
-                                "sidVersion": "sid.state:system.version", "sidBuild": "sid.state:system.build",
-                                "sidPlace": "main.state:band.units[kind=sid].place",
-                                "mainUptime0": "main.stats:board.uptime", "mainPsram0": "main.stats:board.psram",
-                                "sidHeap0": "sid.stats:board.heap", "sidHeapLow0": "sid.stats:board.heapLow", "sidUnderruns0": "sid.state:module.underruns" } }
+          "do": {"run": "snapshot", "take": ["main.state", "main.stats", "sid.state", "sid.stats", "main.setups"], "remember": {"mainVersion": "main.state:system.version", "mainBuild": "main.state:system.build", "sidVersion": "sid.state:system.version", "sidBuild": "sid.state:system.build", "sidPlace": "main.state:band.units[kind=sid].place", "mainUptime0": "main.stats:board.uptime", "mainPsram0": "main.stats:board.psram", "sidHeap0": "sid.stats:board.heap", "sidHeapLow0": "sid.stats:board.heapLow", "sidUnderruns0": "sid.state:module.underruns"}}
         },
         {
           "say": "Press Start and leave the boards alone for 15 s.",
-          "do": { "run": "watch", "seconds": 15, "every": 500,
-                  "series": { "sidCpu": "sid.state:module.cpu", "sidUnderruns": "sid.state:module.underruns", "sidHeap": "sid.state:system.heap",
-                              "sidHeapLow": "sid.state:system.heapLow", "mainCore0": "main.stats:board.load.0", "mainCore1": "main.stats:board.load.1",
-                              "mainHeap": "main.stats:board.heap", "mainPsram": "main.stats:board.psram" },
-                  "summary": { "sidCpu": ["avg", "max"], "sidUnderruns": ["delta"], "sidHeap": ["min"], "sidHeapLow": ["last"],
-                               "mainCore0": ["avg", "max"], "mainCore1": ["avg", "max"], "mainHeap": ["min"], "mainPsram": ["min"] } }
+          "do": {"run": "watch", "seconds": 15, "every": 500, "series": {"sidCpu": "sid.state:module.cpu", "sidUnderruns": "sid.state:module.underruns", "sidHeap": "sid.state:system.heap", "sidHeapLow": "sid.state:system.heapLow", "mainCore0": "main.stats:board.load.0", "mainCore1": "main.stats:board.load.1", "mainHeap": "main.stats:board.heap", "mainPsram": "main.stats:board.psram"}, "summary": {"sidCpu": ["avg", "max"], "sidUnderruns": ["delta"], "sidHeap": ["min"], "sidHeapLow": ["last"], "mainCore0": ["avg", "max"], "mainCore1": ["avg", "max"], "mainHeap": ["min"], "mainPsram": ["min"]}}
         },
         {
           "ask": "Where is a USB keyboard plugged in?",
@@ -65,10 +55,8 @@
       "changes": "Records takes on the SID's loop. Undo brings the loop back afterwards if you want it.",
       "steps": [
         {
-          "say": "On the main board's Looper page press the number of the SID ({sidPlace}) so its loop is the chosen one. Set the pick beside Lead-in to 2 bars. Press Start here, then Run on the Looper page, then Lead-in. Count the clicks. Play a short phrase on the keyboard at the main board once the take starts, and end the take with Record after a bar or two. Press Done here.",
-          "do": { "run": "watch", "every": 250, "max": 300,
-                  "fields": ["main.state:loops.leadIn", "main.state:loops.tracks.0.state", "main.state:loops.tracks.0.lead", "main.state:loops.tracks.0.key",
-                             "main.state:loops.tracks.0.bars", "main.state:loops.tracks.0.events", "main.state:clock.running", "main.state:clock.tempo"] },
+          "say": "Keep the Looper page in front, in a window of its own, while you listen: a hidden tab never clicks. On the main board's Looper page press the number of the SID ({sidPlace}) so its loop is the chosen one. Set the pick beside Lead-in to 2 bars. Press Start here, then Run on the Looper page, then Lead-in. Count the clicks. Play a short phrase on the keyboard at the main board once the take starts, and end the take with Record after a bar or two. Press Done here.",
+          "do": {"run": "watch", "every": 250, "max": 300, "fields": ["main.state:loops.leadIn", "main.state:loops.tracks.0.state", "main.state:loops.tracks.0.lead", "main.state:loops.tracks.0.key", "main.state:loops.tracks.0.bars", "main.state:loops.tracks.0.events", "main.state:clock.running", "main.state:clock.tempo"]},
           "ask": "What did you hear before the take started?",
           "answer": "choice",
           "options": ["2 bars of clicks, first beat of each bar higher, take started right after", "The wrong number of clicks", "No click", "The take started at the wrong time", "Something else, see the note"]
@@ -84,13 +72,12 @@
         },
         {
           "say": "Set the pick to 4 bars, reload the Looper page, then press Check.",
-          "do": { "run": "expect", "label": "Check", "items": [ { "label": "Bars of lead-in kept by the board", "path": "main.state:loops.leadIn", "equals": 4 } ] },
+          "do": {"run": "expect", "label": "Check", "items": [{"label": "Bars of lead-in kept by the board", "path": "main.state:loops.leadIn", "equals": 4}]},
           "ask": "Does the pick show 4 bars after the reload? Set it to what you like best afterwards."
         },
         {
           "say": "Press Stop on the Looper page so the clock stands still, and Clear the SID's loop. Press Start here, then plain Record (not Lead-in). Play two bars, end the take with Record, and press Done here.",
-          "do": { "run": "watch", "every": 250, "max": 300,
-                  "fields": ["main.state:clock.running", "main.state:loops.tracks.0.state", "main.state:loops.tracks.0.lead", "main.state:loops.tracks.0.events", "main.state:loops.tracks.0.bars"] },
+          "do": {"run": "watch", "every": 250, "max": 300, "fields": ["main.state:clock.running", "main.state:loops.tracks.0.state", "main.state:loops.tracks.0.lead", "main.state:loops.tracks.0.events", "main.state:loops.tracks.0.bars"]},
           "ask": "Did Record start the band and give you one bar of clicks before the take started?"
         },
         {
@@ -105,14 +92,12 @@
       "title": "Retry, and undo of a take with its retries",
       "tests": "Retry (lane/looper2), main board morning firmware. First try on a board",
       "minutes": 3,
-      "why": "Retry throws a bad take away and records again from the same bar, with the lead-in again. A take and its retries are one step for Undo.",
+      "why": "Retry throws a bad take away and records again from the same bar, with the lead-in again. A take and its retries are one step for Undo. Retry is being made exact even after a long overdub; the steps stay the same.",
       "changes": "Records on the SID's loop.",
       "steps": [
         {
           "say": "Clock running, the SID's loop chosen. Press Start here, then Lead-in. Once the take has begun, play a few wrong notes on purpose and press Retry (Ctrl F9 on the computer keyboard does it too). Play it right this time and end the take with Record. Press Done here.",
-          "do": { "run": "watch", "every": 250, "max": 300,
-                  "fields": ["main.state:loops.tracks.0.state", "main.state:loops.tracks.0.lead", "main.state:loops.tracks.0.events", "main.state:loops.tracks.0.bars",
-                             "main.state:loops.past.undos", "main.state:loops.past.undo.what"] },
+          "do": {"run": "watch", "every": 250, "max": 300, "fields": ["main.state:loops.tracks.0.state", "main.state:loops.tracks.0.lead", "main.state:loops.tracks.0.events", "main.state:loops.tracks.0.bars", "main.state:loops.past.undos", "main.state:loops.past.undo.what"]},
           "ask": "Did Retry throw the wrong notes away and record again from the same bar, with the lead-in clicks again?"
         },
         {
@@ -123,7 +108,7 @@
         },
         {
           "say": "Press Undo once, look at the loop, then Redo.",
-          "do": { "run": "snapshot", "take": ["main.state"], "label": "Read the loop" },
+          "do": {"run": "snapshot", "take": ["main.state"], "label": "Read the loop"},
           "ask": "Did one Undo take back the take with all its retries, so the loop was as before it, and Redo bring it back?"
         }
       ]
@@ -136,10 +121,12 @@
       "why": "The click is made by this browser and kept on the band's beat from the board's clock. Only your ears can say whether it sits on the beat and stays steady.",
       "steps": [
         {
-          "say": "Let the SID's loop play with the clock running. Press Start here, then switch the Metronome on in the bar at the top of the Looper page. Listen for half a minute to the clicks against the SID, then press Done.",
-          "do": { "run": "watch", "every": 500, "max": 300,
-                  "fields": ["main.state:loops.metronome", "main.state:clock.running", "main.state:clock.tempo", "main.state:clock.beats"],
-                  "series": { "beat": "main.state:clock.beat" }, "summary": { "beat": ["first", "last", "count"] } },
+          "say": "This notes the tempo and the Metronome switch now.",
+          "do": {"run": "snapshot", "take": ["main.state"], "remember": {"metroTempo0": "main.state:clock.tempo", "metro0": "main.state:loops.metronome"}}
+        },
+        {
+          "say": "Keep the Looper page in front, in a window of its own, while you listen: a hidden tab never clicks. Let the SID's loop play with the clock running. Press Start here, then switch the Metronome on in the bar at the top of the Looper page. Listen for half a minute to the clicks against the SID, then press Done.",
+          "do": {"run": "watch", "every": 500, "max": 300, "fields": ["main.state:loops.metronome", "main.state:clock.running", "main.state:clock.tempo", "main.state:clock.beats"], "series": {"beat": "main.state:clock.beat"}, "summary": {"beat": ["first", "last", "count"]}},
           "ask": "How did the click sound on this PC?",
           "answer": "choice",
           "options": ["On the beat and steady", "Steady, but off the SID's beat", "Uneven or with dropouts", "No click at all"]
@@ -158,11 +145,12 @@
           "options": ["Same as on the PC", "Off the beat or uneven, see the note", "Did not try"]
         },
         {
-          "say": "Switch the Metronome off and press Check.",
-          "do": { "run": "expect", "label": "Check", "items": [ { "label": "Metronome", "path": "main.state:loops.metronome", "equals": false } ] },
+          "say": "Switch the Metronome off and type the tempo you had back in. Press Check.",
+          "do": {"run": "expect", "label": "Check", "items": [{"label": "Metronome", "path": "main.state:loops.metronome", "equals": "{metro0}"}, {"label": "Tempo", "path": "main.state:clock.tempo", "equals": "{metroTempo0}"}]},
           "ask": "Did the clicks stop with the band still running?"
         }
-      ]
+      ],
+      "changes": "Switches the stored Metronome on and changes the tempo. The last step sets both back."
     },
     {
       "id": "undo",
@@ -174,29 +162,23 @@
       "steps": [
         {
           "say": "This notes how many steps the board keeps now.",
-          "do": { "run": "snapshot", "take": ["main.state"], "remember": { "undos0": "main.state:loops.past.undos", "tempo0": "main.state:clock.tempo" } }
+          "do": {"run": "snapshot", "take": ["main.state"], "remember": {"undos0": "main.state:loops.past.undos", "tempo0": "main.state:clock.tempo"}}
         },
         {
-          "say": "Press Start. On the Looper page, one after the other: record a short take on the SID's loop, press Clear, press M on it, and step the tempo up by 1 three times with its + key. After each, read what the Undo key says. Press Done.",
-          "do": { "run": "watch", "every": 250, "max": 300,
-                  "fields": ["main.state:loops.past.undos", "main.state:loops.past.redos", "main.state:loops.past.undo.what", "main.state:loops.past.undo.track",
-                             "main.state:clock.tempo", "main.state:loops.tracks.0.mute", "main.state:loops.tracks.0.events"] },
-          "ask": "Did the Undo key name each step: Undo the take of SID, Undo Clear of SID, Undo Mute of SID, Undo the tempo?",
+          "say": "Press Start. On the Looper page, one after the other: record a short take on the SID's loop, press Clear, press M on it, and step the tempo up by 1 three times with its + key, waiting a moment between the presses (a second press before the page has the new tempo makes no step). After each, hold the mouse over Undo to read its tip. Press Done.",
+          "do": {"run": "watch", "every": 250, "max": 300, "fields": ["main.state:loops.past.undos", "main.state:loops.past.redos", "main.state:loops.past.undo.what", "main.state:loops.past.undo.track", "main.state:clock.tempo", "main.state:loops.tracks.0.mute", "main.state:loops.tracks.0.events"]},
+          "ask": "Did the tip of the Undo key name each step: Undo the take of SID, Undo Clear of SID, Undo Mute of SID, Undo the tempo?",
           "answer": "choice",
           "options": ["Yes, each one", "Some were wrong, see the note", "It named none of them"]
         },
         {
           "say": "Press Start, then Undo six times, slowly, then Redo six times. Press Done.",
-          "do": { "run": "watch", "every": 250, "max": 300,
-                  "fields": ["main.state:loops.past.undos", "main.state:loops.past.redos", "main.state:loops.past.undo.what", "main.state:loops.past.redo.what",
-                             "main.state:clock.tempo", "main.state:loops.tracks.0.mute", "main.state:loops.tracks.0.events"] },
+          "do": {"run": "watch", "every": 250, "max": 300, "fields": ["main.state:loops.past.undos", "main.state:loops.past.redos", "main.state:loops.past.undo.what", "main.state:loops.past.redo.what", "main.state:clock.tempo", "main.state:loops.tracks.0.mute", "main.state:loops.tracks.0.events"]},
           "ask": "Did Undo take back the tempo steps, the mute, the clear and the take in that order, and Redo bring all of it back?"
         },
         {
-          "say": "Optional, a minute of clicking: press Start, then the tempo's + key 105 times. The count of steps should stop at 100. Press Done, and type the tempo you had back in afterwards.",
-          "do": { "run": "watch", "every": 500, "max": 300,
-                  "fields": ["main.state:loops.past.undos"],
-                  "series": { "undos": "main.state:loops.past.undos" }, "summary": { "undos": ["max", "last"] } },
+          "say": "Optional, a minute of clicking: press Start, then the tempo's + key 105 times, a moment between the presses. The count of steps should stop at 100. Press Done, and type the tempo you had back in afterwards.",
+          "do": {"run": "watch", "every": 500, "max": 300, "fields": ["main.state:loops.past.undos"], "series": {"undos": "main.state:loops.past.undos"}, "summary": {"undos": ["max", "last"]}},
           "ask": "Did you do it?",
           "answer": "choice",
           "options": ["Yes", "No, skipped it"]
@@ -213,7 +195,7 @@
       "steps": [
         {
           "say": "This notes the songs on the board and the open one.",
-          "do": { "run": "snapshot", "take": ["main.songs", "main.state"], "remember": { "songs0": "main.songs:songs.length", "song0": "main.state:loops.song.name" } }
+          "do": {"run": "snapshot", "take": ["main.songs", "main.state"], "remember": {"songs0": "main.songs:songs.length", "song0": "main.state:loops.song.name"}}
         },
         {
           "say": "Make a small change on the Looper page (mute a loop) so the open song is not saved. Press the Song key, then New. It should ask Save, Don't save or Cancel: press Cancel first and see that nothing changed, then New again and Don't save.",
@@ -223,31 +205,28 @@
         },
         {
           "say": "Press Start. In the new song record a short loop on the SID and watch the Song key. Then set the tempo to 100, open the sheet, press Save and call it Morning test. Press Done when it is saved.",
-          "do": { "run": "watch", "every": 250, "max": 300,
-                  "fields": ["main.state:loops.song.name", "main.state:loops.song.unsaved", "main.state:loops.song.title", "main.state:clock.tempo"] },
+          "do": {"run": "watch", "every": 250, "max": 300, "fields": ["main.state:loops.song.name", "main.state:loops.song.unsaved", "main.state:loops.song.title", "main.state:clock.tempo"]},
           "ask": "Did the Song key show a * once the song had a loop, and lose it after Save?"
         },
         {
           "say": "This notes the tempo the song was saved with.",
-          "do": { "run": "snapshot", "take": ["main.state", "main.songs"], "remember": { "songTempo": "main.state:clock.tempo" } }
+          "do": {"run": "snapshot", "take": ["main.state", "main.songs"], "remember": {"songTempo": "main.state:clock.tempo"}}
         },
         {
           "say": "On the sheet press Save as new and call it Morning test 2. Then Rename Morning test 2 to Morning renamed, Duplicate it, and Download it.",
-          "do": { "run": "snapshot", "take": ["main.songs", "main.state"], "label": "Read the songs" },
+          "do": {"run": "snapshot", "take": ["main.songs", "main.state"], "label": "Read the songs"},
           "ask": "Did Save as new, Rename, Duplicate and Download each work, and did the browser save a .mid file?",
           "answer": "choice",
           "options": ["All of them", "Some did not, see the note"]
         },
         {
           "say": "Set the tempo to 140. Open Morning test from the sheet (Don't save if it asks). Then press Check.",
-          "do": { "run": "expect", "label": "Check", "items": [
-            { "label": "Open song", "path": "main.state:loops.song.name", "equals": "Morning test" },
-            { "label": "Tempo of the band", "path": "main.state:clock.tempo", "equals": "{songTempo}" } ] },
+          "do": {"run": "expect", "label": "Check", "items": [{"label": "Open song", "path": "main.state:loops.song.name", "equals": "Morning test"}, {"label": "Tempo of the band", "path": "main.state:clock.tempo", "equals": "{songTempo}"}]},
           "ask": "Did the tempo go back to 100 when the song opened?"
         },
         {
-          "say": "On the sheet press Upload MIDI file and choose the file you downloaded. The page lists its parts and where each would go. Press Load.",
-          "ask": "Did it list the parts and load them onto the SID?"
+          "say": "On the sheet press Upload MIDI file and choose the file you downloaded. A file this band saved itself says Saved by a band like this one, with no list of parts. Press Load.",
+          "ask": "Did the loops come back where they were?"
         },
         {
           "say": "Make a change (mute a loop), then reload the browser tab.",
@@ -257,7 +236,7 @@
         },
         {
           "say": "Delete Morning renamed and its copy on the sheet. Keep Morning test. Then press Check.",
-          "do": { "run": "snapshot", "take": ["main.songs"], "label": "Check" },
+          "do": {"run": "snapshot", "take": ["main.songs"], "label": "Check"},
           "ask": "Did Delete ask first, and are they gone from the sheet?"
         }
       ]
@@ -272,8 +251,7 @@
       "steps": [
         {
           "say": "Press Start. On the Live page click the name of the tune on the SID's card. Press Done once the list is there or has given up.",
-          "do": { "run": "watch", "every": 500, "max": 300,
-                  "fields": ["main.state:band.units[kind=sid].tune.phase", "main.state:band.units[kind=sid].tune.name", "sid.state:library.count"] },
+          "do": {"run": "watch", "every": 500, "max": 300, "fields": ["main.state:band.units[kind=sid].tune.phase", "main.state:band.units[kind=sid].tune.name", "sid.state:library.count"]},
           "ask": "How long did the list take to fill?",
           "answer": "choice",
           "options": ["At once", "A few seconds", "Longer", "It did not fill"]
@@ -289,16 +267,14 @@
         },
         {
           "say": "Press Start. Clear the search and click a tune whose row says it has several songs. When it plays, press the key of song 2 under its row. Press Done.",
-          "do": { "run": "watch", "every": 500, "max": 300,
-                  "fields": ["main.state:band.units[kind=sid].tune.phase", "main.state:band.units[kind=sid].tune.name", "main.state:band.units[kind=sid].tune.song",
-                             "main.state:band.units[kind=sid].tune.songs", "sid.state:player.state", "sid.state:player.title", "sid.state:player.song"] },
+          "do": {"run": "watch", "every": 500, "max": 300, "fields": ["main.state:band.units[kind=sid].tune.phase", "main.state:band.units[kind=sid].tune.name", "main.state:band.units[kind=sid].tune.song", "main.state:band.units[kind=sid].tune.songs", "sid.state:player.state", "sid.state:player.title", "sid.state:player.song"]},
           "ask": "Did it play on the SID with its row marked, a key for each song under it, and did song 2 start with its key lit?",
           "answer": "choice",
           "options": ["Yes, all of it", "It played, the row or the keys were wrong, see the note", "It did not play"]
         },
         {
           "say": "Press Stop on the SID's card.",
-          "do": { "run": "snapshot", "take": ["main.state", "sid.state"], "label": "Read the player" },
+          "do": {"run": "snapshot", "take": ["main.state", "sid.state"], "label": "Read the player"},
           "ask": "Did it stop?"
         }
       ]
@@ -308,35 +284,27 @@
       "title": "Skins: pushed to the band, the SID's page follows",
       "tests": "skins and the band's skin, main board and SID ESP32 morning firmware. First try on a board",
       "minutes": 3,
-      "why": "The main board can show the skin you pick on every instrument of the band. The SID's page should follow by itself.",
-      "changes": "The band shows Amber CRT for a minute. You set it back at the end.",
+      "why": "Use ... on every instrument stores the pick in the main board's setting skin. The message that would carry it to the instruments is not built yet, so the SID does not follow yet. This checks the pick, the setting and the look.",
+      "changes": "The main board's page and its setting skin show Amber CRT for a minute. You set it back at the end.",
       "steps": [
         {
           "say": "This notes the skins now.",
-          "do": { "run": "snapshot", "take": ["main.state", "sid.state"], "remember": { "mainSkin": "main.state:settings.skin", "sidSkin": "sid.state:settings.skin" } }
+          "do": {"run": "snapshot", "take": ["main.state", "sid.state"], "remember": {"mainSkin": "main.state:settings.skin", "sidSkin": "sid.state:settings.skin"}}
         },
         {
-          "say": "Have the SID's page open in a tab beside the main board's. Press Start. On the main board's page press Skin at the top, choose Amber CRT, then Use Amber CRT on every instrument. This ends when the SID has it, or press Done.",
-          "do": { "run": "watch", "every": 250, "max": 120,
-                  "until": { "path": "sid.state:settings.skin", "is": 4 },
-                  "fields": ["main.state:settings.skin", "sid.state:settings.skin"] },
-          "ask": "Did the SID's page turn Amber CRT by itself, without a reload?"
+          "say": "Press Start. On the main board's page press Skin at the top, choose Amber CRT, then Use Amber CRT on every instrument. This ends when the main board has stored it, or press Done.",
+          "do": {"run": "watch", "every": 250, "max": 120, "until": {"path": "main.state:settings.skin", "is": 4}, "fields": ["main.state:settings.skin", "sid.state:settings.skin"]},
+          "ask": "Did the main board's page turn Amber CRT, and does its Skin sheet say every instrument shows Amber CRT?"
         },
         {
-          "say": "On the SID's page press its Skin key.",
-          "ask": "Does its sheet say the band shows Amber CRT, with its own picks greyed out?"
-        },
-        {
-          "ask": "How do the two pages look in Amber CRT?",
+          "ask": "How does the main board's page look in Amber CRT?",
           "answer": "choice",
           "options": ["Good", "Something is hard to read, see the note", "Something is broken, see the note"]
         },
         {
           "say": "On the main board's Skin sheet press Let each instrument keep its own, then choose Default. Press Check.",
-          "do": { "run": "expect", "label": "Check", "items": [
-            { "label": "Skin of the band on the main board", "path": "main.state:settings.skin", "equals": "{mainSkin}" },
-            { "label": "Skin of the band on the SID", "path": "sid.state:settings.skin", "equals": "{sidSkin}" } ] },
-          "ask": "Are both pages back to the look they had?"
+          "do": {"run": "expect", "label": "Check", "items": [{"label": "Skin of the band on the main board", "path": "main.state:settings.skin", "equals": "{mainSkin}"}, {"label": "Skin of the band on the SID", "path": "sid.state:settings.skin", "equals": "{sidSkin}"}]},
+          "ask": "Is the main board's page back to the look it had?"
         }
       ]
     },
@@ -381,22 +349,21 @@
       "steps": [
         {
           "say": "This notes the setups on the board.",
-          "do": { "run": "snapshot", "take": ["main.setups"], "remember": { "setupNow": "main.setups:active", "setupCount": "main.setups:names.length" } }
+          "do": {"run": "snapshot", "take": ["main.setups"], "remember": {"setupNow": "main.setups:active", "setupCount": "main.setups:names.length"}}
         },
         {
           "say": "The setup in use is {setupNow}. Press Start. On the Live page under Setup press Save as new and call it Morning. Then under Keyboards and pads change something you can hear: split the keyboard, or transpose it by 12. Press Done.",
-          "do": { "run": "watch", "every": 500, "max": 300,
-                  "fields": ["main.setups:active", "main.setups:names.length", "main.setups:unstored", "main.setups:broken", "main.state:setups.serial"] },
+          "do": {"run": "watch", "every": 500, "max": 300, "fields": ["main.setups:active", "main.setups:names.length", "main.setups:unstored", "main.setups:broken", "main.state:setups.serial"]},
           "ask": "Does the keyboard play with the change?"
         },
         {
           "say": "Press Start, switch the pick under Setup to {setupNow}, play, then switch back to Morning and play. Press Done.",
-          "do": { "run": "watch", "every": 250, "max": 300, "fields": ["main.setups:active", "main.setups:unstored", "main.state:setups.serial"] },
+          "do": {"run": "watch", "every": 250, "max": 300, "fields": ["main.setups:active", "main.setups:unstored", "main.state:setups.serial"]},
           "ask": "Did {setupNow} play as before at once, and Morning bring the change back?"
         },
         {
-          "say": "Press Download beside the pick. Open the file in a text editor, copy the line with :*:keys in it, change the * of the copy to 2 and save. Press Load a file and choose it.",
-          "do": { "run": "snapshot", "take": ["main.setups"], "label": "Read the setup" },
+          "say": "Press Download beside the pick. Open the file in a text editor, copy the line with :*:keys in it, change the * of the copy to 2 and save it under the same name, Morning.txt (Windows may offer Morning (1).txt, which would become a new setup Morning-1). Press Load a file, choose it, and press Replace when it asks.",
+          "do": {"run": "snapshot", "take": ["main.setups"], "label": "Read the setup"},
           "ask": "Does the page list that line as not built yet (keys of one MIDI channel), while the keyboard still plays?"
         },
         {
@@ -406,9 +373,7 @@
         },
         {
           "say": "Switch back to {setupNow}, press Delete one and delete Morning. Press Check.",
-          "do": { "run": "expect", "label": "Check", "items": [
-            { "label": "Setup in use", "path": "main.setups:active", "equals": "{setupNow}" },
-            { "label": "Number of setups", "path": "main.setups:names.length", "equals": "{setupCount}" } ] }
+          "do": {"run": "expect", "label": "Check", "items": [{"label": "Setup in use", "path": "main.setups:active", "equals": "{setupNow}"}, {"label": "Number of setups", "path": "main.setups:names.length", "equals": "{setupCount}"}]}
         }
       ]
     },
@@ -422,20 +387,16 @@
       "steps": [
         {
           "say": "This reads the USB port of the SID.",
-          "do": { "run": "snapshot", "take": ["sid.state", "main.state"],
-                  "remember": { "sidUsb": "sid.state:usb.state", "sidKeyboard": "sid.state:usb.name", "shares0": "main.state:band.units[kind=sid].shares" } }
+          "do": {"run": "snapshot", "take": ["sid.state", "main.state"], "remember": {"sidUsb": "sid.state:usb.state", "sidKeyboard": "sid.state:usb.name", "shares0": "main.state:band.units[kind=sid].shares"}}
         },
         {
-          "say": "The SID's port says {sidUsb}. Without a keyboard there (ready), type No keyboard at the SID in the note, press Save note and then Skip the rest of this check. Otherwise press Start, switch off The band uses the keyboard plugged into it on the SID's card on the Live page, and play on that keyboard. Press Done.",
-          "do": { "run": "watch", "every": 250, "max": 180,
-                  "fields": ["main.state:band.units[kind=sid].shares", "sid.state:settings.bandkeys", "main.state:band.devices.length"] },
+          "say": "The SID's port says {sidUsb}. If it does not say ready, there is no keyboard at the SID: type No keyboard at the SID in the note, press Save note and then Skip the rest of this check. Otherwise press Start, switch off The band uses the keyboard plugged into it on the SID's card on the Live page, and play on that keyboard. Press Done.",
+          "do": {"run": "watch", "every": 250, "max": 180, "fields": ["main.state:band.units[kind=sid].shares", "sid.state:settings.bandkeys", "main.state:band.devices.length"]},
           "ask": "Does that keyboard still play the SID, and is it gone from Keyboards and pads on the main board?"
         },
         {
           "say": "Press Start. On the SID's page, under Settings, Band, switch The band uses the keyboard plugged in here on again.",
-          "do": { "run": "watch", "every": 250, "max": 120,
-                  "until": { "path": "main.state:band.units[kind=sid].shares", "is": 1 },
-                  "fields": ["main.state:band.units[kind=sid].shares", "sid.state:settings.bandkeys", "main.state:band.devices.length"] },
+          "do": {"run": "watch", "every": 250, "max": 120, "until": {"path": "main.state:band.units[kind=sid].shares", "is": 1}, "fields": ["main.state:band.units[kind=sid].shares", "sid.state:settings.bandkeys", "main.state:band.devices.length"]},
           "ask": "Did the card on the main board follow, with the keyboard back under Keyboards and pads?"
         }
       ]
@@ -449,18 +410,11 @@
       "steps": [
         {
           "say": "Stop whatever plays.",
-          "do": { "run": "snapshot", "take": ["main.state", "main.stats", "sid.state", "sid.stats"],
-                  "remember": { "mainUptime1": "main.stats:board.uptime", "mainPsram1": "main.stats:board.psram",
-                                "sidHeap1": "sid.stats:board.heap", "sidHeapLow1": "sid.stats:board.heapLow", "sidUnderruns1": "sid.state:module.underruns" } }
+          "do": {"run": "snapshot", "take": ["main.state", "main.stats", "sid.state", "sid.stats"], "remember": {"mainUptime1": "main.stats:board.uptime", "mainPsram1": "main.stats:board.psram", "sidHeap1": "sid.stats:board.heap", "sidHeapLow1": "sid.stats:board.heapLow", "sidUnderruns1": "sid.state:module.underruns"}}
         },
         {
           "say": "Press Start and leave the boards alone for 15 s.",
-          "do": { "run": "watch", "seconds": 15, "every": 500,
-                  "series": { "sidCpu": "sid.state:module.cpu", "sidUnderruns": "sid.state:module.underruns", "sidHeap": "sid.state:system.heap",
-                              "sidHeapLow": "sid.state:system.heapLow", "mainCore0": "main.stats:board.load.0", "mainCore1": "main.stats:board.load.1",
-                              "mainHeap": "main.stats:board.heap", "mainPsram": "main.stats:board.psram" },
-                  "summary": { "sidCpu": ["avg", "max"], "sidUnderruns": ["delta"], "sidHeap": ["min"], "sidHeapLow": ["last"],
-                               "mainCore0": ["avg", "max"], "mainCore1": ["avg", "max"], "mainHeap": ["min"], "mainPsram": ["min"] } }
+          "do": {"run": "watch", "seconds": 15, "every": 500, "series": {"sidCpu": "sid.state:module.cpu", "sidUnderruns": "sid.state:module.underruns", "sidHeap": "sid.state:system.heap", "sidHeapLow": "sid.state:system.heapLow", "mainCore0": "main.stats:board.load.0", "mainCore1": "main.stats:board.load.1", "mainHeap": "main.stats:board.heap", "mainPsram": "main.stats:board.psram"}, "summary": {"sidCpu": ["avg", "max"], "sidUnderruns": ["delta"], "sidHeap": ["min"], "sidHeapLow": ["last"], "mainCore0": ["avg", "max"], "mainCore1": ["avg", "max"], "mainHeap": ["min"], "mainPsram": ["min"]}}
         }
       ]
     },
@@ -475,21 +429,15 @@
       "steps": [
         {
           "say": "Open Morning test from the Song sheet. Mute the SID's loop and change the tempo by 10, so the Song key shows a *. Press Start: this waits 40 s, so that the board has made its copy.",
-          "do": { "run": "watch", "seconds": 40, "every": 1000,
-                  "fields": ["main.state:loops.song.name", "main.state:loops.song.unsaved", "main.state:loops.song.copy", "main.state:clock.tempo", "main.state:loops.tracks.0.mute"] }
+          "do": {"run": "watch", "seconds": 40, "every": 1000, "fields": ["main.state:loops.song.name", "main.state:loops.song.unsaved", "main.state:loops.song.copy", "main.state:clock.tempo", "main.state:loops.tracks.0.mute"]}
         },
         {
           "say": "Press Start, then pull the main board's power.",
-          "do": { "run": "watch", "every": 250, "max": 120,
-                  "until": { "board": "main", "answers": false },
-                  "fields": ["main", "sid"] }
+          "do": {"run": "watch", "every": 250, "max": 120, "until": {"board": "main", "answers": false}, "fields": ["main", "sid"]}
         },
         {
           "say": "Wait about 10 s, press Start and plug the main board in again. Join this PC to its network again if it does not by itself. This waits until the SID is back in the band.",
-          "do": { "run": "watch", "every": 500, "max": 600,
-                  "until": { "path": "main.state:band.units[kind=sid].is", "is": "here" },
-                  "fields": ["main", "sid", "main.state:band.units[kind=sid].is", "main.state:loops.song.copy", "main.state:loops.song.name", "main.state:loops.song.unsaved"],
-                  "series": { "mainUptime": "main.state:system.uptime" }, "summary": { "mainUptime": ["first", "last"] } },
+          "do": {"run": "watch", "every": 500, "max": 600, "until": {"path": "main.state:band.units[kind=sid].is", "is": "here"}, "fields": ["main", "sid", "main.state:band.units[kind=sid].is", "main.state:loops.song.copy", "main.state:loops.song.name", "main.state:loops.song.unsaved"], "series": {"mainUptime": "main.state:system.uptime"}, "summary": {"mainUptime": ["first", "last"]}},
           "ask": "How did this PC get back onto the main board's network?",
           "answer": "choice",
           "options": ["By itself", "I joined it by hand", "The helper did it"]
@@ -500,7 +448,7 @@
         },
         {
           "say": "Press Open, then Check.",
-          "do": { "run": "snapshot", "take": ["main.state", "main.stats"], "label": "Check" },
+          "do": {"run": "snapshot", "take": ["main.state", "main.stats"], "label": "Check"},
           "ask": "Are the mute and the tempo change back, with the * on the Song key? Save it or not, as you like."
         }
       ]
@@ -516,29 +464,21 @@
       "steps": [
         {
           "say": "This notes what the SID has now.",
-          "do": { "run": "snapshot", "take": ["sid.state", "sid.midi", "main.state"],
-                  "remember": { "tunes": "sid.state:library.count", "sidMaps": "sid.midi:maps.length", "volume": "sid.state:settings.volume" } }
+          "do": {"run": "snapshot", "take": ["sid.state", "sid.midi", "main.state"], "remember": {"tunes": "sid.state:library.count", "sidMaps": "sid.midi:maps.length", "volume": "sid.state:settings.volume"}}
         },
         {
           "say": "Press Start, then Remove from the band on the SID's card on the Live page.",
-          "do": { "run": "watch", "every": 250, "max": 120,
-                  "until": { "path": "main.state:band.found[kind=sid].free", "is": true },
-                  "fields": ["main.state:band.units[kind=sid].is", "main.state:band.found[kind=sid].free", "sid.state:band.state"] },
+          "do": {"run": "watch", "every": 250, "max": 120, "until": {"path": "main.state:band.found[kind=sid].free", "is": true}, "fields": ["main.state:band.units[kind=sid].is", "main.state:band.found[kind=sid].free", "sid.state:band.state"]},
           "ask": "Did the card go, and did the SID show up under Instruments nearby?"
         },
         {
           "say": "Press Start, then Add to the band on it.",
-          "do": { "run": "watch", "every": 250, "max": 120,
-                  "until": { "path": "main.state:band.units[kind=sid].is", "is": "here" },
-                  "fields": ["main.state:band.units[kind=sid].is", "main.state:band.found[kind=sid].free", "sid.state:band.state"] },
+          "do": {"run": "watch", "every": 250, "max": 120, "until": {"path": "main.state:band.units[kind=sid].is", "is": "here"}, "fields": ["main.state:band.units[kind=sid].is", "main.state:band.found[kind=sid].free", "sid.state:band.state"]},
           "ask": "Did it come back with nothing else to do?"
         },
         {
           "say": "Press Check.",
-          "do": { "run": "expect", "label": "Check", "items": [
-            { "label": "Tunes on the SID", "path": "sid.state:library.count", "equals": "{tunes}" },
-            { "label": "Mappings on the SID", "path": "sid.midi:maps.length", "equals": "{sidMaps}" },
-            { "label": "Volume of the SID", "path": "sid.state:settings.volume", "equals": "{volume}" } ] },
+          "do": {"run": "expect", "label": "Check", "items": [{"label": "Tunes on the SID", "path": "sid.state:library.count", "equals": "{tunes}"}, {"label": "Mappings on the SID", "path": "sid.midi:maps.length", "equals": "{sidMaps}"}, {"label": "Volume of the SID", "path": "sid.state:settings.volume", "equals": "{volume}"}]},
           "ask": "Does the keyboard at the main board play the SID again?"
         }
       ]
@@ -554,16 +494,16 @@
       "steps": [
         {
           "say": "This notes the name now.",
-          "do": { "run": "snapshot", "take": ["main.state", "sid.state"], "remember": { "sidName": "main.state:band.units[kind=sid].name" } }
+          "do": {"run": "snapshot", "take": ["main.state", "sid.state"], "remember": {"sidName0": "main.state:band.units[kind=sid].name"}}
         },
         {
-          "say": "The SID is called {sidName}. Press Start, click its name on its card and type Bench test. Press Done when you see it.",
-          "do": { "run": "watch", "every": 500, "max": 300, "fields": ["main.state:band.units[kind=sid].name", "sid.state:band.name", "main.state:loops.song.unsaved"] },
+          "say": "The SID is called {sidName0}. Press Start, click its name on its card and type Bench test. Press Done when you see it.",
+          "do": {"run": "watch", "every": 500, "max": 300, "fields": ["main.state:band.units[kind=sid].name", "sid.state:band.name", "main.state:loops.song.unsaved"]},
           "ask": "Did the card show Bench test at once, and the Looper's lines too?"
         },
         {
-          "say": "Give it its old name {sidName} again, then press Check.",
-          "do": { "run": "expect", "label": "Check", "items": [ { "label": "Name on the main board", "path": "main.state:band.units[kind=sid].name", "equals": "{sidName}" } ] }
+          "say": "Give it its old name {sidName0} again, then press Check.",
+          "do": {"run": "expect", "label": "Check", "items": [{"label": "Name on the main board", "path": "main.state:band.units[kind=sid].name", "equals": "{sidName0}"}]}
         }
       ]
     },
@@ -578,15 +518,14 @@
       "steps": [
         {
           "say": "This notes the mappings now.",
-          "do": { "run": "snapshot", "take": ["sid.midi", "main.midi"], "remember": { "sidMaps": "sid.midi:maps.length", "mainMaps": "main.midi:maps.length" } },
+          "do": {"run": "snapshot", "take": ["sid.midi", "main.midi"], "remember": {"sidMaps": "sid.midi:maps.length", "mainMaps": "main.midi:maps.length"}},
           "ask": "Which keyboard has the knob you will use?",
           "answer": "choice",
           "options": ["The keyboard at the SID", "The keyboard at the main board"]
         },
         {
           "say": "Press Start. On the SID's page click the small knob icon beside Cutoff in part 1's Filter box and turn the knob. Press Done once the window shows it.",
-          "do": { "run": "watch", "every": 1000, "max": 600,
-                  "fields": ["sid.state:midi.learning", "sid.state:midi.learned", "sid.state:midi.problem", "sid.midi:maps.length"] },
+          "do": {"run": "watch", "every": 1000, "max": 600, "fields": ["sid.state:midi.learning", "sid.state:midi.learned", "sid.state:midi.problem", "sid.midi:maps.length"]},
           "ask": "Did the window beside Cutoff show the knob's name once you turned it?"
         },
         {
@@ -595,7 +534,7 @@
         },
         {
           "say": "Remove the mapping in its window unless you want to keep it, then press Check.",
-          "do": { "run": "expect", "label": "Check", "items": [ { "label": "Mappings on the SID", "path": "sid.midi:maps.length", "equals": "{sidMaps}" } ] },
+          "do": {"run": "expect", "label": "Check", "items": [{"label": "Mappings on the SID", "path": "sid.midi:maps.length", "equals": "{sidMaps}"}]},
           "ask": "Did you keep the mapping?"
         }
       ]
@@ -611,28 +550,20 @@
       "steps": [
         {
           "say": "This notes what the SID has now.",
-          "do": { "run": "snapshot", "take": ["sid.state", "sid.stats", "main.stats"],
-                  "remember": { "tunes": "sid.state:library.count", "volume": "sid.state:settings.volume" } }
+          "do": {"run": "snapshot", "take": ["sid.state", "sid.stats", "main.stats"], "remember": {"tunes": "sid.state:library.count", "volume": "sid.state:settings.volume"}}
         },
         {
           "say": "Hold a key on the keyboard at the main board so the SID plays. Press Start, then pull both USB cables of the SID while you hold it. Then let go.",
-          "do": { "run": "watch", "every": 250, "max": 120,
-                  "until": { "path": "main.state:band.units[kind=sid].is", "not": "here" },
-                  "fields": ["main.state:band.units[kind=sid].is", "sid"] }
+          "do": {"run": "watch", "every": 250, "max": 120, "until": {"path": "main.state:band.units[kind=sid].is", "not": "here"}, "fields": ["main.state:band.units[kind=sid].is", "sid"]}
         },
         {
           "say": "Wait about 10 s. Press Start and plug the SID in again. This measures the time until it is back.",
-          "do": { "run": "watch", "every": 250, "max": 180,
-                  "until": { "path": "main.state:band.units[kind=sid].is", "is": "here" },
-                  "fields": ["main.state:band.units[kind=sid].is", "sid", "sid.state:band.state"],
-                  "series": { "sidUptime": "sid.state:system.uptime" }, "summary": { "sidUptime": ["first", "last"] } },
+          "do": {"run": "watch", "every": 250, "max": 180, "until": {"path": "main.state:band.units[kind=sid].is", "is": "here"}, "fields": ["main.state:band.units[kind=sid].is", "sid", "sid.state:band.state"], "series": {"sidUptime": "sid.state:system.uptime"}, "summary": {"sidUptime": ["first", "last"]}},
           "ask": "Did the SID come back into the band by itself?"
         },
         {
           "say": "Play a few keys at the main board, then press Check.",
-          "do": { "run": "expect", "label": "Check", "items": [
-            { "label": "Tunes on the SID", "path": "sid.state:library.count", "equals": "{tunes}" },
-            { "label": "Volume of the SID", "path": "sid.state:settings.volume", "equals": "{volume}" } ] },
+          "do": {"run": "expect", "label": "Check", "items": [{"label": "Tunes on the SID", "path": "sid.state:library.count", "equals": "{tunes}"}, {"label": "Volume of the SID", "path": "sid.state:settings.volume", "equals": "{volume}"}]},
           "ask": "Does the SID play them, with no note left hanging?"
         }
       ]
@@ -649,21 +580,16 @@
       "steps": [
         {
           "say": "Press Start, then switch Always connect this instrument off on the SID's card.",
-          "do": { "run": "watch", "every": 250, "max": 120,
-                  "until": { "path": "main.state:band.units[kind=sid].always", "is": false },
-                  "fields": ["main.state:band.units[kind=sid].always", "sid.state:band.forNow"] }
+          "do": {"run": "watch", "every": 250, "max": 120, "until": {"path": "main.state:band.units[kind=sid].always", "is": false}, "fields": ["main.state:band.units[kind=sid].always", "sid.state:band.forNow"]}
         },
         {
           "say": "Pull the SID's power, wait about 10 s, press Start and plug it in again. This watches for 60 s: it should stay out of the band.",
-          "do": { "run": "watch", "every": 250, "seconds": 60,
-                  "fields": ["main.state:band.units[kind=sid].is", "main.state:band.found[kind=sid].free", "sid", "sid.state:band.state", "sid.state:band.free"] },
+          "do": {"run": "watch", "every": 250, "seconds": 60, "fields": ["main.state:band.units[kind=sid].is", "main.state:band.found[kind=sid].free", "sid", "sid.state:band.state", "sid.state:band.free"]},
           "ask": "Did it stay out of the band, shown under Instruments nearby?"
         },
         {
           "say": "Press Start, then Add to the band on it, and switch Always connect this instrument on again.",
-          "do": { "run": "watch", "every": 250, "max": 180,
-                  "until": { "all": [ { "path": "main.state:band.units[kind=sid].is", "is": "here" }, { "path": "main.state:band.units[kind=sid].always", "is": true } ] },
-                  "fields": ["main.state:band.units[kind=sid].is", "main.state:band.units[kind=sid].always"] },
+          "do": {"run": "watch", "every": 250, "max": 180, "until": {"all": [{"path": "main.state:band.units[kind=sid].is", "is": "here"}, {"path": "main.state:band.units[kind=sid].always", "is": true}]}, "fields": ["main.state:band.units[kind=sid].is", "main.state:band.units[kind=sid].always"]},
           "ask": "Is it back in the band, with the switch on?"
         }
       ]
