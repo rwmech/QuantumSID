@@ -53,6 +53,17 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 - os.listdir also takes untracked .py files, so `check` fails only on a machine that has one lying there. Use the files git tracks.
 - tests/test_band.cpp:391 holds SET_SKIN at 7, nothing holds SET_SHARES_PORT at 6.
 
+## Songs and undo, left from the reviews of lane/mb-fix (2026-12-21)
+
+- loops_test.js, "one kept on the board comes down as it was saved": fails about once in four runs. Likely cause: Save stamps the file with the second of the Save (loops.js:735), Download with a later one (loops.js:676), and the date is in the file (common/band_midi_file.cpp:166). Download with date=0 or compare without those 8 bytes. The page is not at fault.
+- Loading a song does not set the band's tempo and beats, though the file carries them now.
+- Renaming an instrument does not make the song unsaved.
+- Removing an instrument and adding it again marks the song unsaved.
+- use() takes no notice of store_again().
+- The wiring of still() and keep_clock in stage.cpp has no PC test, since stage.cpp is not in the PC build. The error line of the song sheet has no page test.
+- rooms_test.cpp:36: the free figure it prints underflows when the rooms are too big. The check itself holds.
+- docs/manuals/band.md: the tour "loop-song" sits on the Play song row but starts with the Song key outside it. "Undo and redo" names the instrument of a loop as a step of its own; the board records it as an edit.
+
 ## Pages and manuals, asked for by the owner 2026-12-21
 
 Details in CLAUDE.md, decisions log.
@@ -69,7 +80,6 @@ Asked for by the owner 2026-12-20. Adding instruments with one key press came fi
 - A list of the tunes on a SID, to pick one from the page of the main board.
 - Several MIDI devices through a USB hub, and a mapper for all that is not a key. Designed, see [mapper.md](mapper.md). The owner has pads to try it with. The notation and named setups on the board are built (lane/mapper-link, 2026-12-21).
 - The main board's side of the switch "The band uses the keyboard plugged in here" (owner 2026-12-21): show setting 6 on the card of an instrument, send PORT 1, 2 or 0 by it, and let go at once when it goes off. The instrument's side is done, what the main board has to do is in [band-protocol.md](band-protocol.md), "The switch of the instrument". The `fixed[6]` list of the conductor would need a 7th place to show it among the fixed settings.
-- `get_song` in `main_board/web_band.inc` sends a whole song in one go. It could use `send_in_pieces` of `timing.h`, as the SID's pages do. Its time is bounded anyway now, by the deadline of every answer.
 - To find out for it: whether two devices on a hub work with the stock USB driver, as reading ESP-IDF 5.4.0 says, and whether the instruments should pass on what is plugged into them.
 
 ## On the board since 2026-12-20, to be tried out
