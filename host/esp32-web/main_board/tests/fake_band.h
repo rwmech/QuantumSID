@@ -53,6 +53,7 @@ public:
     int skins = 0;              // SETTINGs of it
     uint16_t skin = 0xffff;     // the last one, 0xffff for none
     bool answers_skin = true;   // else it takes it and never says so
+    int skin_answer = -1;       // the skin it says it has, -1 for the one it got
 
     uint32_t band = band::kNoBand, run = 0;
     bool minds = true;  // speaks up when it hears the main board and is not spoken to
@@ -347,6 +348,8 @@ public:
                     if (!answers_skin) {
                         v.at[i] = v.at[--v.count];
                         i--;
+                    } else if (skin_answer >= 0) {
+                        v.at[i].value = static_cast<uint16_t>(skin_answer);
                     }
                     continue;
                 }

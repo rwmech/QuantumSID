@@ -1087,12 +1087,14 @@ void Conductor::values(Unit &u, const band::Values &v, int64_t now)
     for (int i = 0; i < v.count; i++) {
         if (v.at[i].number == band::SET_SKIN) {
             // Not one of its rows. Only the skin we sent says that it has arrived. Another one, after
-            // a late answer to an older SETTING had ended the tries, starts them again. While they
-            // go on it changes nothing, so a unit that always says another skin gets 8 at a time
+            // a late answer to an older SETTING had ended the tries, starts them again, but only
+            // once until the next WELCOME or change. While they go on it changes nothing, so a unit
+            // that always says another skin, as one that knows fewer skins may, gets 16 at most
             if (v.at[i].value == skin_) {
                 u.skin_due = false;
-            } else if (!u.skin_due && (u.abilities & band::CAN_SKIN)) {
+            } else if (!u.skin_due && !u.skin_again && (u.abilities & band::CAN_SKIN)) {
                 tell_skin(u, now);
+                u.skin_again = true;
             }
             continue;
         }
@@ -1266,6 +1268,7 @@ const Conductor::Row *Conductor::settings(int place, int &count, uint32_t &list,
 void Conductor::tell_skin(Unit &u, int64_t now)
 {
     u.skin_due = true;
+    u.skin_again = false;
     u.skin_tries = 0;
     u.skin_at = now;
 }

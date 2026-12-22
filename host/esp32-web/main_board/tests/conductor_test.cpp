@@ -1196,6 +1196,29 @@ TEST(a_late_answer_does_not_leave_an_instrument_on_another_skin)
     CHECK_EQ(sid.skin, 4);
 }
 
+// A unit that always says another skin, as one would that clamps a skin it does not know to 0,
+// gets 2 rounds of tries and then nothing until the next WELCOME or change
+TEST(a_unit_that_always_answers_another_skin_is_not_asked_forever)
+{
+    fake::Band b(1);
+    fake::Unit &sid = *b.units[0];
+    sid.abilities |= band::CAN_SKIN;
+    sid.skin_answer = 0;
+    b.main->skin(40, b.now);
+    b.gather();
+    b.pass(60000);
+    CHECK_EQ(sid.skins, 16);  // 2 rounds of 8
+    b.pass(60000);
+    CHECK_EQ(sid.skins, 16);  // 2 rounds of 8
+    b.main->skin(41, b.now);  // a change of skin is a new start, with as many tries again
+    b.pass(60000);
+    CHECK_EQ(sid.skins, 32);
+    sid.skin_answer = -1;
+    b.main->skin(40, b.now);
+    b.pass(1000);
+    CHECK_EQ(sid.skin, 40);
+}
+
 // The switch of the instrument goes off while its pads play another unit. What it sent before
 // the CHANGED and what is still on the way after it change nothing any more
 TEST(what_a_port_sends_after_its_switch_went_off_is_dropped)

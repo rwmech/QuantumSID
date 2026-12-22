@@ -392,6 +392,8 @@ private:
         bool keeps_port;
         // The skin of the band is still to be told, with CAN_SKIN
         bool skin_due;
+        // A CHANGED with another skin has started the tries once more since the last WELCOME or change
+        bool skin_again;
         uint8_t skin_tries;
         int64_t skin_at;
         int64_t heard;
