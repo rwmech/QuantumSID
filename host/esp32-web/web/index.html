@@ -15,6 +15,9 @@
 <title>QuantumSID</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' /%3E%3Cpath d='M1 11h3V5h4v6h3V5h4' fill='none' stroke='%23ff8526' stroke-width='2'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/guide.css">
+<link rel="stylesheet" href="/skins.css">
+<script src="/skin.js"></script>
 </head>
 <body>
 <!-- shared: drawings -->
@@ -37,6 +40,7 @@
   <symbol id="i-cartridge" viewBox="0 0 12 9"><path d="M1 0h10v1h-10zM1 1h1v3h-1zM3 1h6v2h-6zM10 1h1v3h-1zM1 4h10v1h-10zM3 5h1v2h-1zM8 5h1v2h-1zM5 6h2v1h-2zM3 7h6v1h-6z"/></symbol>
   <symbol id="i-aerial" viewBox="0 0 12 9"><path d="M1 0h1v1h-1zM10 0h1v1h-1zM0 1h1v3h-1zM3 1h1v1h-1zM8 1h1v1h-1zM11 1h1v3h-1zM2 2h1v1h-1zM5 2h2v5h-2zM9 2h1v1h-1zM3 3h1v1h-1zM8 3h1v1h-1zM1 4h1v1h-1zM10 4h1v1h-1zM4 7h4v1h-4z"/></symbol>
   <symbol id="i-fold" viewBox="0 0 12 9"><path d="M0 0h12v1h-12zM0 1h1v7h-1zM3 1h1v7h-1zM11 1h1v7h-1zM0 8h12v1h-12zM8 2h1v1h-1zM7 3h1v1h-1zM6 4h1v1h-1zM7 5h1v1h-1zM8 6h1v1h-1z"/></symbol>
+  <symbol id="i-skin" viewBox="0 0 12 9"><path d="M3 0h6v1h-6zM1 1h10v1h-10zM0 2h2v1h-2zM3 2h1v1h-1zM5 2h7v1h-7zM0 3h12v1h-12zM0 4h7v1h-7zM10 4h2v1h-2zM0 5h2v1h-2zM3 5h3v1h-3zM10 5h2v1h-2zM0 6h7v1h-7zM9 6h3v1h-3zM1 7h10v1h-10zM3 8h6v1h-6z"/></symbol>
   <symbol id="i-knob" viewBox="0 0 14 14"><path d="M3.1 12A5.8 5.8 0 1 1 10.9 12" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M6.4 8.4L10 4.2" fill="none" stroke="currentColor" stroke-width="2.2"/></symbol>
   <symbol id="i-ready" viewBox="0 0 32 7"><path d="M0 0h4v1h-4zM6 0h5v1h-5zM13 0h3v1h-3zM18 0h4v1h-4zM24 0h1v2h-1zM28 0h1v2h-1zM0 1h1v2h-1zM4 1h1v2h-1zM6 1h1v2h-1zM12 1h1v2h-1zM16 1h1v2h-1zM18 1h1v5h-1zM22 1h1v5h-1zM25 2h1v1h-1zM27 2h1v1h-1zM0 3h4v1h-4zM6 3h4v1h-4zM12 3h5v1h-5zM26 3h1v4h-1zM0 4h1v3h-1zM2 4h1v1h-1zM6 4h1v2h-1zM12 4h1v3h-1zM16 4h1v3h-1zM3 5h1v1h-1zM30 5h2v2h-2zM4 6h1v1h-1zM6 6h5v1h-5zM18 6h4v1h-4z"/></symbol>
 </svg>
@@ -53,7 +57,7 @@
 <header class="top">
   <a class="mark" href="#play" aria-label="QuantumSID, go to the player">
     <svg viewBox="0 0 34 16" aria-hidden="true"><path d="M1 13V3h9v10h3V3h6v10h3V3h4v10h3V3h2v10h2"/></svg>
-    <span>QuantumSID</span>
+    <span>QuantumSID<small class="fw" id="fw-tag"></small></span>
   </a>
   <i class="stripes" aria-hidden="true"></i>
   <nav aria-label="Main">
@@ -66,6 +70,7 @@
     <li id="lamp-module">No module</li>
     <li id="lamp-midi">No keyboard</li>
   </ul>
+  <button class="tool" id="skin-key" aria-haspopup="dialog" title="Skin"><svg aria-hidden="true"><use href="#i-skin"/></svg><span class="word">Skin</span></button>
 </header>
 
 <p id="offline" class="notice" role="status" hidden>Lost the connection to the board. Trying again.</p>
@@ -83,7 +88,7 @@
     </div>
   </div>
 
-  <div class="live" role="group" aria-label="Live view of the sound chip">
+  <div class="live" data-guide="live" role="group" aria-label="Live view of the sound chip">
     <div class="lanes" id="lanes"></div>
     <div class="filter">
       <canvas id="filter-live" aria-hidden="true"></canvas>
@@ -93,7 +98,7 @@
   </div>
 
   <div class="shelf">
-    <div class="library">
+    <div class="library" data-guide="tunes">
       <div class="bar">
         <h2><svg aria-hidden="true"><use href="#i-floppy"/></svg>Tunes</h2>
         <p id="tune-count" class="quiet"></p>
@@ -232,7 +237,7 @@
   </aside>
 
   <div class="bench-main">
-  <div class="patch">
+  <div class="patch" data-guide="sound">
     <div class="patch-pick">
       <button class="key" id="preset-prev" aria-label="Previous sound" data-map="previoussound"><svg><use href="#i-prev"/></svg></button>
       <button class="key" id="preset-next" aria-label="Next sound" data-map="nextsound"><svg><use href="#i-next"/></svg></button>
@@ -257,7 +262,7 @@
     <p id="patch-problem" class="problem" role="status" hidden></p>
   </div>
 
-  <div class="setup">
+  <div class="setup" data-guide="play-how">
     <fieldset class="choice" id="setup-mode" aria-label="Keyboard plays">
       <legend><span class="named">Keyboard plays<button class="info" data-help="setups"></button></span></legend>
       <label><input type="radio" name="mode" value="single"><span>One sound</span></label>
@@ -271,7 +276,7 @@
     <div id="part-tabs" role="tablist" aria-label="Part to edit" hidden></div>
   </div>
 
-  <div class="now-playing">
+  <div class="now-playing" data-guide="voices">
     <div id="poly">
       <p id="poly-notes" role="status"></p>
       <p id="poly-why"></p>
@@ -314,7 +319,7 @@
     <h1 id="midi-title">No keyboard connected</h1>
     <p id="midi-help"></p>
   </div>
-  <div class="profile">
+  <div class="profile" data-guide="keyboard">
     <div class="pair">
       <span class="named"><label for="profile">Profile</label><button class="info" data-help="profile"></button></span>
       <select id="profile"></select>
@@ -331,7 +336,7 @@
     <p class="quiet">A profile holds what the knobs do, the sounds, the split, the channel and the transpose. It saves itself and comes back when this keyboard is plugged in.</p>
   </div>
   <div class="columns maps-first">
-    <div>
+    <div data-guide="maps">
       <div class="bar">
         <span class="named"><h2>Knobs, buttons and pads</h2><button class="info" data-help="maps"></button></span>
         <button class="key" id="map-add">Add by hand</button>
@@ -339,7 +344,7 @@
       <ul id="maps" class="rows"></ul>
       <p id="maps-empty" class="quiet" hidden>Nothing is set. Click the small knob beside any control, then turn a knob on your keyboard.</p>
     </div>
-    <div>
+    <div data-guide="playing">
       <h2>Playing</h2>
       <div class="pair">
         <label for="midichannel">Listen to</label>
@@ -443,7 +448,7 @@
   <div id="piano" role="group" aria-label="Piano keys"></div>
 </div>
 
-<footer class="deck" aria-label="Playback controls">
+<footer class="deck" data-guide="deck" aria-label="Playback controls">
   <div class="buttons">
     <button class="key" id="prev" aria-label="Previous tune" data-map="previoustune"><svg><use href="#i-prev"/></svg></button>
     <button class="key strong" id="toggle" aria-label="Play" data-map="play"><svg><use id="toggle-icon" href="#i-play"/></svg></button>
@@ -494,5 +499,7 @@
 <!-- /shared -->
 <script src="/help.js"></script>
 <script src="/app.js"></script>
+<script src="/tours.js"></script>
+<script src="/guide.js"></script>
 </body>
 </html>

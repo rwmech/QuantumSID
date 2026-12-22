@@ -33,6 +33,8 @@ Once, from the top folder of the repository:
 git submodule update --init --recursive host/esp32-web/components/esp_littlefs
 ```
 
+A new `git worktree` has no submodules of its own, and the build then stops at CMake with `Failed to resolve component 'esp_littlefs'`, the synth with `third_party/amy/src is not a directory`. A worktree or checkout on the same PC that has them can fill it without the internet: `git -c protocol.file.allow=always -c submodule.host/esp32-web/components/esp_littlefs.url=FOLDER submodule update --init host/esp32-web/components/esp_littlefs`, where FOLDER is that submodule's git folder (`.git/modules/...`, or `.git/worktrees/NAME/modules/...` for a worktree). littlefs inside it is named `main/littlefs`, and AMY `third_party/amy`.
+
 Then in this folder:
 
 ```
@@ -58,6 +60,15 @@ Later updates do not need the cable. In the page open Settings, Install an updat
 Anyone on the same network can install firmware. There is no password. This goes for the board's own network too, see "What an open network means".
 
 Flashing over the cable always starts the first of the two slots. After an update from the page the newest firmware may be in the second one, so flash again if the version under Settings is not what you expect.
+
+### Version and build
+
+The header of the page shows the firmware under the name, such as `0.1.0 1229761`, and so does Settings. The synth and the MIDI bridge show theirs the same way.
+
+- The first part is `PROJECT_VER` in `CMakeLists.txt`. The band reads its three numbers too.
+- The second is the commit that it was built from, 7 characters of its hash. A build from a tree with changes that are not committed, new files included, ends in `-dirty`. One without git, such as from a copy of the files, says `unknown`.
+- `tools/build_id.py` writes it into `main/generated/build_id.h` at the start of every build, and only when it changed, so nothing is compiled again for nothing. It runs every time because PlatformIO runs CMake only when a `CMakeLists.txt` or the `sdkconfig` changes: a version from `git describe`, which ESP-IDF can make by itself, would stay at the commit of the first build. `python tools/build_id.py` prints the id of the checkout.
+- No date or time goes into the id, so two builds of the same commit have the same one. ESP-IDF still puts the time of the build into the image (`CONFIG_APP_COMPILE_TIME_DATE`), and the images differ in their order too, see above. The page shows neither.
 
 ### Flashing over the port marked USB
 
@@ -191,6 +202,12 @@ If a profile cannot be saved, because the storage is full or damaged, the MIDI p
 
 Many keyboards have no aftertouch. Watch Incoming while you lean on a key: if no pressure shows up there, yours sends none, or it has to be switched on in the keyboard.
 
+## Skins
+
+Skin, at the top right of the page, opens a sheet with a small picture of each look: Default, which is the look the page always had, Light, Dark, Amber CRT, Synthwave, High contrast, C64 blue, Dune, Engage, Tendo, Bleton, Fruit Fun and Quantum. Click one and the page takes it at once. Each browser keeps its own pick. A skin changes colours and a few shapes, never where things are, and every one keeps the three voices apart. High contrast has text at 7 to 1 or more and a thick yellow ring around what has the focus.
+
+The main board can give the band one skin, see its README. While it does, the page of an instrument shows that one and the sheet says so. It is the setting `skin` of the board, in `settings.skin` of `/api/state`.
+
 ## When something does not work
 
 - No network to join: look at the console. No text at all means the cable is in the wrong port, or it only charges.
@@ -210,9 +227,9 @@ Many keyboards have no aftertouch. Watch Incoming while you lean on a key: if no
 
 ## Working on the page
 
-`web/` holds four files: `index.html`, `app.css`, `app.js` and `help.js`. The build packs them into the firmware, 71 KB in all.
+`web/` holds `index.html`, `app.css`, `app.js` and `help.js`, for the skins `skins.css` and `skin.js`, and for the guided tours `guide.js`, `guide.css` and `tours.js`. The build packs them into the firmware gzipped, 106,707 B in all on 2026-12-21, of which the skins take 11.2 KB and the tours 16.0 KB.
 
-The page of the main board takes parts of them: `app.css`, what stands in `app.js` between `// shared: on` and `// shared: off`, and what stands in `index.html` between `<!-- shared: NAME -->` and `<!-- /shared -->`. `tools/web_parts.py` cuts them out. Keep what only this board has outside of these marks, and run the page tests of both after a change inside.
+The page of the main board takes parts of them: `app.css`, what stands in `app.js` between `// shared: on` and `// shared: off`, and what stands in `index.html` between `<!-- shared: NAME -->` and `<!-- /shared -->`. `tools/web_parts.py` cuts them out. `skins.css` and `skin.js` go in whole. Keep what only this board has outside of these marks, and run the page tests of both after a change inside.
 
 ```
 python tools/mock_server.py
@@ -221,11 +238,23 @@ python tools/mock_server.py
 - Then open `http://localhost:8080`. It behaves like a board with made-up tunes and the real sounds and settings from `common/`.
 - `/?find=pad,chords` opens the page with the list filtered, `/?chord=48,55,60` with keys held, `/?help=cutoff` with a help text open, `/?fold` without the panel, `/?tab=knobs#sounds` with another tab. `/?map=field%20cutoff&turn=b0,22,60#sounds` clicks the knob beside Cutoff and turns one, which shows the window for it.
 - `--no-module`, `--old-module`, `--sound-off`, `--no-keyboard`, `--empty`, `--setup split` and `--sounds 125` show the other states. `--first-start` shows the first Wi-Fi setup and `--wifi-away` the page while your Wi-Fi is gone. `--no-live` refuses live connections. `--common` takes the sounds and the field table of another checkout.
-- The made-up keyboard has knobs, pads and aftertouch. `/__midi?b0,74,64` sends a message as if it had, `/__plug?2` swaps it for another one, `/__refuse?1` makes the module refuse sounds, `/__full?1` fills the storage. `/__stats?{"module":{"underruns":4}}` makes up trouble for the Stats tab. `/__lengths` works out the lengths that are still missing.
+- The made-up keyboard has knobs, pads and aftertouch. `/__midi?b0,74,64` sends a message as if it had, `/__plug?2` swaps it for another one, `/__refuse?1` makes the module refuse sounds, `/__full?1` fills the storage. `/__stats?{"module":{"underruns":4}}` makes up trouble for the Stats tab. `/__lengths` works out the lengths that are still missing. `/__odd?1` gives a Wi-Fi network a name full of markup, which the page must show as text, and `/__odd?0` takes it back.
 - `http://localhost:8080/?test` clicks through the page and lists what passed. Restart the server before every run: the test changes its data. Run it at 1280 and 820 wide, and once with a coarse pointer, which also checks that a finger can hit the icons, the point in the Filter tab and the buttons in the window for a knob. Chromium takes `--blink-settings=primaryPointerType=2,availablePointerTypes=2` for that. With `--first-start` or `--wifi-away` it runs the checks for those instead.
 - The field table in `common/` builds the sound editor. A new setting there shows up by itself, with its map icon.
 - `data-map="target"` on an element is all it takes to give it a map icon, see `addMark` in `app.js`. The page test fails if a target of the board has none. Six have none on purpose, because they have no control on the page: the wheel, the bend, the pedal, the keyboard volume, brightness and resonance.
 - `help.js` holds all help texts and a line for each built-in sound, and nothing else. Its head says how to write them. A setting or a sound without one fails `tests/help_test.cpp`. To put help anywhere, add `<button class="info" data-help="name"></button>` and a text with that name.
+- Colours are variables, in the block `:root, [data-skin]` at the top of `app.css`. No colour is written anywhere else in `app.css`, `web_main/main.css` or `web_main/loops.css`: take a variable, or add one there and give it a value in every skin. `tools/check_skins.py` stops the build on a colour written anywhere else.
+- `skins.css` sets those variables for each skin, and a few shapes. A skin never moves or hides a control. `skin.js` has the list of skins with their numbers, which never change because boards store them, and the Skin sheet. The pick is kept in the browser under `qsid-skin`.
+- `tools/check_skins.py` runs with every build and stops it when a text in any skin has less than 4.5 to 1 against its ground (7 to 1 in High contrast), a mark less than 3 to 1, or two voices are less than 30 apart in CIELAB. Alone it lists the lowest text pair and mark of each skin, `--all` every pair.
+  - It reads every rule of `app.css`, `main.css`, `loops.css`, `guide.css` and `skins.css` that sets both a colour and a background, and takes the pair of it in every skin. A rule under `[data-skin="x"]` counts for that skin only. Its lists add the pairs that no single rule shows, such as text on a panel. A new pair of that kind goes into them, one that only a skin has into a comment `pairs:` in its block.
+  - A gradient counts at its worst stop, lines of 3 px or less aside. A colour with transparency is laid over what is under it, down to the skin's `--ground`.
+  - A disabled control needs no contrast (WCAG 2.2, 1.4.3), and is left out.
+- Keys take their colours from `--key`, `--key-ink`, `--key-edge`, `--key-hover` and the `--key-strong` ones. A skin that wants keys of its own sets those variables, never a rule on `.key`: such a rule wins over the states of a key (armed, muted, taken) and paints them all alike, as Engage did.
+- A skin must not change the size or place of anything, touch targets included. A shape of its own, such as the rounded blocks of Engage, is drawn by a `::before` with `position: absolute` behind the element, which moves nothing. The page tests of both pages go through every skin on every screen and fail on a control that moves, hides, or gets smaller than 44 px under a finger.
+- The header is full on a tablet. From 721 to 1100 px the menu goes without its icons and the gaps get smaller, so that the Skin key fits. Up to 1400 px the mark of the header's tour and the stripes go, for the Guide key (`web/guide.css`), and the band's page tightens its header from 721 to 860 px (`web_main/main.css`). A new key in the header needs its own room: go through the widths from 721 to 1300 on both pages, fine and coarse pointer, and look that nothing ends past the right edge.
+- Canvases (scopes, the filter curve, the loops) read their colours when they draw, and draw again on the event `skin` that `skin.js` sends on `window`.
+- `--skin 4` makes the mock a SID whose main board has given the band a skin, Amber CRT here.
+- The guided tours: `guide.js` and `guide.css` are the engine, the same on every page. `tours.js` is made from `docs/manuals/sid.md` by `python docs/manuals/tools/manual.py tours`, never by hand, and the printed manual comes from the same text. The page only carries hooks: `data-guide="name"` on a part that a tour is about, and the Guide key, which `guide.js` puts into the header itself. How to write a tour: [docs/manuals/README.md](../../docs/manuals/README.md). A tour never presses anything that sounds or changes a setting, and the page test checks that it sends nothing to the board.
 - Everything must come from the board. The page has to work on the hotspot, without internet.
 - The pixel icons are drawn on a grid of 12 by 9.
 - The paint in the corner is one drawing of 800 by 800 with its centre at the top right. The header hides the top 60, and on the Player screen the panel covers everything below 190, so what matters sits between the two.
@@ -242,6 +271,7 @@ python tests/run.py --bugs
 - They do not cover `web.cpp`, `usb_midi.cpp`, `link.cpp`, `player.cpp`, `settings.cpp`, `stats.cpp`, `wifi.cpp`, `name_service.cpp`, `unit.cpp` and `sid_unit.cpp`. So nothing checks that the web server passes on which page asked for a knob, or that it tells `Proof` when an update is installed. The parts behind both are tested. In the band that leaves untested how `unit.cpp` starts the radio again, takes its address on the main board's network for a sign of the connection and reads the shared clock every 50 ms, and how `wifi.cpp` carries out what `BandNet` and `BandSearch` decide: which mode, channel and network it sets.
 - Needs a C++17 g++ on the path, or `--cxx`, and the cJSON that came with ESP-IDF.
 - `--bugs` plants one bug after another in a copy and checks that the right test goes red. A new test gets a bug there. `--jobs N` sets how many compilers run at once (3 from the start), and `--part K/N` runs the K-th of N parts of the bugs, so that copies of the tree can share them.
+- Without a filter or `--bugs`, `run.py` first runs `tools/tools_test.py`: the numbers of the settings and the skins in code and docs, that `build_id.py` takes no lock in git, that the manuals take Brave only, and that `check_skins.py` takes the worst stop of a gradient, the skin's own ground and the pairs of the rules. Every skin must pass it.
 
 ## Names the hotspot answers
 
@@ -277,6 +307,7 @@ What this means for a Windows PC with the internet on another adapter:
 - Flash writes normally stop all code that runs from flash, and that would hold up notes during an upload. `CONFIG_SPIRAM_XIP_FROM_PSRAM` copies the code into PSRAM at boot so it keeps running, and `CONFIG_UART_ISR_IN_IRAM` does the same for the serial interrupt. By the ESP-IDF documentation this is enough. It has not been measured: play during an upload and read "Slowest key" under Settings.
 - The live view and the keys on the page pause during an upload, because one task serves all requests. The USB keyboard has its own tasks and does not wait for them.
 - ESP-IDF 5.4 marks its USB hub support as experimental, so it is off.
+- A CSS variable whose value uses `var()` is worked out on the element that declares it, and its children inherit the result. Declared only on `:root`, `--glass: var(--panel)` stays the default panel even under `html[data-skin="light"]`, which sets its own `--panel`. So the default block is declared on `:root, [data-skin]`, and every derived variable is worked out again where a skin is set.
 - A stalled MIDI endpoint needs more than a clear: after CLEAR_FEATURE the interface is released and claimed again, or the two ends disagree on the next packet.
 - The web server calls a WebSocket handler once right after the handshake, and that is where the Origin check sits that keeps other web sites out. ESP-IDF is pinned to 5.4.0: a newer one skips that call, so the check would have to move before an upgrade. The close callback has to close the socket itself.
 - A handler that returns ESP_OK without reading the whole body makes the web server read the rest (`httpd_req_delete` in ESP-IDF 5.4.0), with only the 5 s wait of each read, so as slowly as the sender likes while everybody else waits. Returning ESP_FAIL skips that and closes the connection, and the answer then says `Connection: close`. A GET with a body, a request that is turned away and a body above 3 MB go that way. What a refused upload still sends is read, so that the browser shows why, and that reading has a deadline like the rest.
@@ -386,10 +417,15 @@ How the lengths are worked out:
 | `main/status_light.cpp`, `main/light_mix.h` | the light on the board: its task, and which colour it has when |
 | `main/text.cpp`, `main/timing.h`, `main/order.h`, `main/kept_room.h` | small parts without ESP-IDF, so a PC can test them |
 | `web/help.js` | all help texts of the page |
+| `web/skins.css`, `web/skin.js` | the skins and the Skin sheet, for both pages |
+| `web/guide.js`, `web/guide.css`, `web/tours.js` | the guided tours, `tours.js` made from `docs/manuals/sid.md` |
 | `main_board/`, `web_main/` | the firmware and the page of the main board, see [its README](main_board/README.md) |
 | `tools/web_parts.py` | puts the files of either page together |
 | `tests/` | PC tests |
 | `tools/build_web.py` | packs `web/` during the build |
+| `tools/check_skins.py` | contrast of every skin, run by the build |
+| `tools/tools_test.py` | tests of the tools, run by `tests/run.py` |
+| `tools/build_id.py` | the commit of the build, for the header of the page. The synth and the MIDI bridge use it too |
 | `tools/check_config.py` | stops a build or an upload with an `sdkconfig` that is too old |
 | `tools/mock_server.py`, `tools/mock_midi.py` | a made-up board and keyboard |
 | `tools/page_test.js` | clicks through the page |

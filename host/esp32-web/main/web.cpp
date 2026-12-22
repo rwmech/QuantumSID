@@ -44,6 +44,7 @@
 #include "usb_midi.h"
 #include "util.h"
 #include "web_files.h"
+#include "generated/build_id.h"
 #include "wifi.h"
 
 // The main board of the band has the same server with other things to ask for, see main_board/
@@ -399,7 +400,7 @@ std::string state_json()
     j.num("lengths", library::length_serial());
     j.num("total", total).num("used", used).end_obj();
     j.obj("sound").num("presets", sound::presets_serial()).num("demo", sound::playing_demo()).end_obj();
-    j.obj("system").str("version", esp_app_get_description()->version);
+    j.obj("system").str("version", esp_app_get_description()->version).str("build", QSID_BUILD_ID);
     j.num("uptime", esp_timer_get_time() / 1000000);
     j.num("heap", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     j.num("heapLow", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)).end_obj();

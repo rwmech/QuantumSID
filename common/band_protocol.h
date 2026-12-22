@@ -329,6 +329,9 @@ enum SettingNumber : uint16_t {
   // The keyboard on the unit's own USB port plays for the band too, 1 yes. From units with
   // CAN_PORT, which then never pass on what is played there with 0. See Port
   SET_SHARES_PORT = 6,
+  // The skin of the web pages, from the main board to each unit, by its number in
+  // host/esp32-web/web/skin.js. 0 is none. Never in a unit's SETTINGS list. See Skin
+  SET_SKIN = 7,
   SET_OWN = 16,
 };
 

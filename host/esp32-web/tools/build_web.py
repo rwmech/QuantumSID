@@ -27,6 +27,14 @@ TYPES = {
 project = env.subst("$PROJECT_DIR")  # noqa: F821
 sys.path.insert(0, os.path.join(project, "tools"))
 import web_parts  # noqa: E402
+import check_skins  # noqa: E402
+
+# A text that is too faint in a skin stops the build, see the head of tools/check_skins.py
+faint = check_skins.check(os.path.join(project, "web"), say=lambda line: None)
+if faint:
+    for line in faint:
+        print("skins: " + line)
+    env.Exit(1)  # noqa: F821
 
 main_board = env["PIOENV"] == "mainboard"  # noqa: F821
 files = web_parts.page(project, main_board)

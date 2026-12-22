@@ -10,3 +10,4 @@ sdkconfig
 sdkconfig.esp32s3
 dependencies.lock
 managed_components/
+main/generated/

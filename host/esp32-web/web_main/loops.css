@@ -7,7 +7,7 @@
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
-#loops-screen { --mono: "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace; --rec: #e8412f; padding: 0 14px 14px; font-size: 14px; }
+#loops-screen { --mono: "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace; padding: 0 14px 14px; font-size: 14px; }
 #loops-screen .key { min-height: 32px; padding: 1px 10px; }
 #loops-screen :is(select, input[type="text"]) { min-height: 32px; padding: 2px 6px; }
 #loops-screen .info { flex: none; }
@@ -15,7 +15,7 @@
 .loop-transport { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin: 0 -14px 8px; padding: 7px 14px; background: var(--top); border-bottom: 1px solid var(--line); }
 .loop-set { display: flex; align-items: center; gap: 4px; }
 .loop-label { color: var(--quiet); font-size: 13px; white-space: nowrap; margin-right: 2px; }
-.loop-count { font: 600 26px/1 var(--mono); color: var(--value); background: #000; padding: 5px 10px; border: 1px solid var(--edge); border-radius: 4px; box-shadow: var(--inset); }
+.loop-count { font: 600 26px/1 var(--mono); color: var(--value); background: var(--scope); padding: 5px 10px; border: 1px solid var(--edge); border-radius: 4px; box-shadow: var(--inset); }
 .loop-beats { display: flex; gap: 3px; margin-left: 6px; }
 .loop-beats i { width: 12px; height: 24px; border-radius: 2px; background: var(--well); border: 1px solid var(--edge); }
 .loop-beats .on { background: var(--fill); border-color: var(--strong-edge); }
@@ -43,7 +43,7 @@
 .loop-track { display: grid; grid-template-columns: 34px minmax(0, 1fr) 118px auto; gap: 0 8px; align-items: center; min-height: 78px; padding: 4px 6px; background: var(--panel); border: 1px solid var(--line); margin-top: -1px; }
 .loop-list li:first-child { margin-top: 0; border-radius: 5px 5px 0 0; }
 .loop-mine { background: var(--pick); box-shadow: inset 3px 0 0 var(--accent); }
-#loops-screen .loop-number { font-size: 19px; font-weight: 600; color: var(--accent); padding: 0; min-height: 44px; }
+#loops-screen .loop-number { font-size: 19px; font-weight: 600; color: var(--accent-ink); padding: 0; min-height: 44px; }
 #loops-screen .loop-number[aria-pressed="true"] { color: var(--on-accent); }
 .loop-who { min-width: 0; }
 .loop-who h2 { font-size: 15px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -51,7 +51,7 @@
 .loop-word { color: var(--quiet); }
 :is([data-state="playing"], [data-state="over"]) .loop-word { color: var(--value); }
 :is([data-state="recording"], [data-state="armed"], [data-state="muted"]) .loop-word { color: var(--bad); }
-[data-state="taken"] .loop-word { color: #fff; }
+[data-state="taken"] .loop-word { color: var(--bright); }
 .loop-track .loop-roll { height: 44px; }
 .loop-pads { display: grid; grid-template-columns: 40px 76px 34px 30px 30px; gap: 4px; }
 .loop-pads .loop-gone { visibility: hidden; }
@@ -60,9 +60,9 @@
 #loops-screen .loop-pads .key { min-height: 52px; padding: 0; font-size: 13px; }
 .loop-free { display: flex; align-items: center; gap: 14px; height: 34px; padding: 0 14px; border: 1px dashed var(--line); margin-top: -1px; }
 .loop-dot { width: 14px; height: 14px; border-radius: 50%; background: currentColor; }
-.key.loop-rec { color: #ff9a8c; border-color: #8c332a; }
-.key.loop-rec[aria-pressed="true"] { background: var(--rec); border-color: var(--bad); color: #fff; box-shadow: 0 0 14px rgba(232, 65, 47, .6); }
-.key.loop-yours { background: var(--head); color: var(--on-accent); border-color: #fff; }
+.key.loop-rec { color: var(--rec-text); border-color: var(--rec-edge); }
+.key.loop-rec[aria-pressed="true"] { background: var(--rec); border-color: var(--bad); color: var(--on-rec); box-shadow: 0 0 14px rgba(var(--rec-glow), .6); }
+.key.loop-yours { background: var(--head); color: var(--panel); border-color: var(--bright); }  /* --head on --panel is checked, so this is too */
 .key.loop-mute[aria-pressed="true"] { background: none; border-color: var(--bad); color: var(--bad); box-shadow: none; }
 
 .loop-keys { margin-top: 8px; padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; }
@@ -76,10 +76,10 @@
 .loop-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .loop-head h1 { font-size: 24px; }
 .loop-push { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
-.loop-roll { position: relative; overflow: hidden; background: var(--scope); border-radius: 3px; box-shadow: 0 0 0 1px #123c42; }
+.loop-roll { position: relative; overflow: hidden; background: var(--scope); border-radius: 3px; box-shadow: 0 0 0 1px var(--glass-line); }
 .loop-roll canvas { display: block; width: 100%; height: 100%; }
 .loop-roll > i { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: var(--accent); }
-.loop-roll > .loop-window { position: absolute; top: 0; bottom: 0; background: rgba(255, 255, 255, 0.07); box-shadow: inset 0 0 0 1px var(--axis); pointer-events: none; }
+.loop-roll > .loop-window { position: absolute; top: 0; bottom: 0; background: rgba(var(--shine), .07); box-shadow: inset 0 0 0 1px var(--axis); pointer-events: none; }
 .loop-roll > .loop-window[hidden] { display: none; }
 :is([data-state="recording"], [data-state="armed"]) .loop-roll > i { background: var(--rec); }
 .loop-one .loop-roll { height: 190px; margin: 1px; cursor: pointer; }
@@ -87,24 +87,24 @@
 
 /* Steps. 16 rows fill a screen of 1080 lines, 32 are half as high */
 .loop-sheet { display: grid; grid-template-columns: repeat(var(--bars, 4), minmax(0, 620px)); gap: 10px; min-height: 120px; outline-offset: 3px; }
-.loop-bar > p { color: var(--accent); font-size: 13px; line-height: 18px; padding-left: 4px; }
-.loop-rows { background: #000; border: 1px solid #123c42; font: 14px/1 var(--mono); user-select: none; overflow: hidden; }
-.loop-row { display: flex; align-items: stretch; height: clamp(19px, calc((100vh - 560px) / var(--rows)), 34px); border-top: 1px solid #07181a; cursor: cell; }
+.loop-bar > p { color: var(--accent-ink); font-size: 13px; line-height: 18px; padding-left: 4px; }
+.loop-rows { background: var(--scope); border: 1px solid var(--glass-line); font: 14px/1 var(--mono); user-select: none; overflow: hidden; }
+.loop-row { display: flex; align-items: stretch; height: clamp(19px, calc((100vh - 560px) / var(--rows)), 34px); border-top: 1px solid var(--row-line); cursor: cell; }
 .loop-row:first-child { border-top: 0; }
 .loop-row > * { display: flex; align-items: center; white-space: pre; }
-.loop-row b { width: 34px; flex: none; justify-content: flex-end; padding-right: 7px; margin-right: 5px; border-right: 1px solid #123c42; color: #857a6e; font-weight: 400; font-size: 13px; }
-.loop-row.beat { background: #07191c; }
-.loop-row.first { background: #0c2a2f; }
-.loop-row.first b { color: var(--accent); }
-.loop-row.playing { background: #4a2509; }
+.loop-row b { width: 34px; flex: none; justify-content: flex-end; padding-right: 7px; margin-right: 5px; border-right: 1px solid var(--glass-line); color: var(--row-num); font-weight: 400; font-size: 13px; }
+.loop-row.beat { background: var(--row-beat); }
+.loop-row.first { background: var(--row-first); }
+.loop-row.first b { color: var(--accent-ink); }
+.loop-row.playing { background: var(--row-playing); }
 .loop-row .note { position: relative; padding-left: 5px; }
 .loop-row .note u { position: absolute; left: 0; width: 5px; height: 3px; margin-top: -1px; background: var(--accent); }
-.loop-row .vel { padding: 0 4px 0 4px; color: #a9b9b6; }
+.loop-row .vel { padding: 0 4px 0 4px; color: var(--row-vel); }
 .loop-row .value { margin-left: auto; padding: 0 8px; color: var(--value); }
-.loop-row .none { color: #2b565c; }
+.loop-row .none { color: var(--row-none); }
 .loop-row .more { text-decoration: underline dotted; }
-.loop-row .picked { background: #1c4950; }
-.loop-row .cursor { outline: 2px solid #fff; outline-offset: -2px; background: #1d3034; }
+.loop-row .picked { background: var(--row-picked); }
+.loop-row .cursor { outline: 2px solid var(--bright); outline-offset: -2px; background: var(--row-cursor); }
 
 .loop-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 7px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; }
 .loop-edit h2 { font-size: 15px; min-width: 130px; }

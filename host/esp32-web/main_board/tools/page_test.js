@@ -451,6 +451,150 @@
     }, () => midi.maps.some((m) => m.unit === unitAt(5).id));
   }
 
+  // The guided tours of guide.js and web_main/tours.js ---------------------------------------
+  async function guideOffer() {
+    await test('a first visit offers the guide', null, () => !guide.offer.hidden);
+    await test('and No is remembered', () => [...guide.offer.querySelectorAll('button')].find((b) => /No/.test(b.textContent)).click(),
+      () => guide.offer.hidden && localStorage.getItem('quantumsid-guide-offered') === 'no');
+  }
+
+  async function guideTours() {
+    const sent = [];
+    const fetched = window.fetch;
+    window.fetch = (path, options = {}) => {
+      if ((options.method || 'GET') !== 'GET') sent.push(String(path));
+      return fetched(path, options);
+    };
+    const card = guide.card;
+    const step = () => card.dataset.step;
+    const visible = (n) => !!n && (n.getClientRects().length ? n.checkVisibility() : [...n.children].some((c) => c.checkVisibility()));
+    const walk = async (tour) => {
+      const seen = [];
+      const off = [];
+      for (let i = 0; i < 80 && guide.open() === tour; i++) {
+        seen.push(step());
+        await wait(30);
+        const c = card.getBoundingClientRect();
+        if (c.left < 0 || c.top < 0 || c.right > innerWidth || c.bottom > innerHeight) off.push(step());
+        [...card.querySelectorAll('button')].find((b) => /^(Start|Next|Done)$/.test(b.textContent)).click();
+      }
+      return { seen, off };
+    };
+    try {
+      await test('every area has its mark', null, () => guide.tours.every((t) => document.querySelector('.guide-go[data-tour="' + t.id + '"]')));
+      sent.length = 0;
+      await test('every tour starts from the sheet, shows every step that is not optional, keeps its card on the screen and sends nothing', async () => {
+        const bad = [];
+        for (const t of guide.tours) {
+          $('guide-key').click();
+          await until(() => guide.sheet.matches(':popover-open'));
+          guide.sheet.querySelector('[data-tour="' + t.id + '"]').click();
+          if (!await comes(() => guide.open() === t)) {
+            bad.push(t.id + ' did not start');
+            continue;
+          }
+          if (!visible(document.querySelector(t.area))) bad.push(t.id + ' has no area in sight');
+          const { seen, off } = await walk(t);
+          for (const s of t.steps) if (!s.optional && !seen.includes(s.id)) bad.push(t.id + '/' + s.id + ' not shown');
+          for (const o of off) bad.push(t.id + '/' + o + ' off the screen');
+          if (guide.open()) bad.push(t.id + ' did not end with Done');
+        }
+        // A change of screen is no message to the board, so nothing at all may have gone out
+        for (const p of sent) bad.push('sent ' + p);
+        if (bad.length) throw new Error(bad.join(', '));
+      }, () => !guide.open() && $('guide-card').hidden);
+      // After the walk, so that every screen has been built once
+      await test('every step of every tour points at a control on the page', () => {
+        const bad = [];
+        // The Looper has lines only where the looper runs, as with mock_loops.py
+        for (const t of guide.tours.filter((t) => state.loops || t.group !== 'Looper')) {
+          for (const s of t.steps) {
+            let n = null;
+            try { n = document.querySelector(s.target); } catch (e) { /* a selector that is none */ }
+            if (!n) bad.push(t.id + '/' + s.id + ' ' + s.target);
+          }
+          if (!document.querySelector(t.area)) bad.push(t.id + ' ' + t.area);
+        }
+        if (bad.length) throw new Error(bad.join(', '));
+      }, () => guide.tours.length >= 10);
+      go('#live');
+      await until(() => shown($('live-screen')));
+      await test('the mark of an area starts its tour', () => document.querySelector('.guide-go[data-tour="clock"]').click(), () => guide.open()?.id === 'clock');
+      await test('the dark lets clicks through to the page', null, () => {
+        const r = $('tap').getBoundingClientRect();
+        return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === $('tap');
+      });
+      await test('Escape closes it', () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), () => !guide.open());
+      heldKeys.set('guide test', 60);
+      await test('a tour of another screen waits while a key is held', async () => {
+        $('guide-key').click();
+        await until(() => guide.sheet.matches(':popover-open'));
+        guide.sheet.querySelector('[data-tour="radio"]').click();
+        await wait(300);
+      }, () => !guide.open() && shown($('live-screen')));
+      heldKeys.delete('guide test');
+      if (matchMedia('(pointer: coarse)').matches) {
+        await test('a finger can hit the marks and the keys of the guide', null, () => ![...document.querySelectorAll('.guide-go'), $('guide-key')]
+          .filter((b) => b.checkVisibility()).some((b) => b.offsetWidth < 40 || b.offsetHeight < 34));
+      }
+    } finally {
+      window.fetch = fetched;
+      guide.end();
+      go('#live');
+    }
+  }
+
+  // A skin changes colours and shapes, never where a control is or how large: every control of
+  // every screen stands where it does in Default, to half a pixel, and with a finger none that
+  // has 44 px gets less. Once more in Default after each skin, so that what moves by itself, such
+  // as a clock or a list that fills, is left out
+  async function skinsKeepTheLayout(screens) {
+    const controls = () => [...document.querySelectorAll('button, a[href], input, select, textarea, summary, [role="tab"], [role="slider"], [tabindex="0"]')]
+      .filter((n) => n.getClientRects().length && n.checkVisibility());
+    const shape = () => new Map(controls().map((n) => {
+      const r = n.getBoundingClientRect();
+      return [n, [r.left, r.top, r.width, r.height]];
+    }));
+    const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const coarse = matchMedia('(pointer: coarse)').matches;
+    const kept = localStorage.getItem('qsid-skin');
+    const was = location.hash;
+    const bad = [];
+    const named = (n) => n.id || n.getAttribute('aria-label') || n.textContent.trim().slice(0, 20) || n.className || n.tagName;
+    try {
+      for (const screen of screens) {
+        location.hash = '#' + screen;
+        await wait(500);
+        for (const [, id] of SKIN.list) {
+          if (id === 'default') continue;
+          SKIN.pick('default');
+          await frame();
+          const base = shape();
+          SKIN.pick(id);
+          await frame();
+          const now = shape();
+          SKIN.pick('default');
+          await frame();
+          const again = shape();
+          for (const [n, r] of base) {
+            const still = again.get(n);
+            if (!still || still.some((v, i) => Math.abs(v - r[i]) > 0.5)) continue;  // it moves by itself
+            const m = now.get(n);
+            if (!m) bad.push(id + ' hides ' + named(n) + ' on ' + screen);
+            else if (m.some((v, i) => Math.abs(v - r[i]) > 0.5)) bad.push(id + ' moves ' + named(n) + ' on ' + screen + ' to ' + m.map(Math.round));
+            else if (coarse && Math.min(r[2], r[3]) >= 44 && Math.min(m[2], m[3]) < 44) bad.push(id + ' makes ' + named(n) + ' smaller than 44 px');
+          }
+        }
+      }
+    } finally {
+      SKIN.pick(kept || 'default');
+      location.hash = was;
+      await wait(300);
+      if (!kept) localStorage.removeItem('qsid-skin');
+    }
+    if (bad.length) throw new Error(bad.length + ': ' + bad.slice(0, 12).join('; '));
+  }
+
   async function run() {
     await until(() => state && midi && targets.length);
     if (document.body.dataset.setup) {  // --first-start
@@ -462,12 +606,22 @@
       await test('the setup is not wider than the window', null, () => document.documentElement.scrollWidth <= innerWidth);
       await test('it can be left', () => $('setup-leave').click(), () => !document.body.dataset.setup && shown($('live-screen')));
     }
+    if (!document.body.dataset.setup) await guideOffer();
     const none = !units().length;
     if (none) {
       await test('an empty band says what to do', null, () => shown($('near-box')) && shown($('near-none')) === !state.band.found.length && /Switch an instrument on/.test($('near-none').textContent) && shown($('found-box')) === !!state.band.found.length && $('unit-next').disabled);
       await test('and the lamp says so', null, () => $('lamp-units').textContent === 'No instruments' && $('plays').textContent === 'Nobody is in the band yet');
     }
     await everywhere();
+    await test('the Skin sheet has the key for every instrument', () => $('skin-key').click(), () => $('skins')?.open && shown($('skins-band-use')) && $('skins-band-free').disabled);
+    await test('which sets the skin of the band', async () => { document.querySelector('#skins [data-pick="quantum"]').click(); await wait(50); $('skins-band-use').click(); },
+      () => state.settings.skin === 13 && /Quantum/.test($('skins-band-now').textContent) && $('skins-band-use').disabled);
+    await test('and this page shows its own pick', null, () => document.documentElement.dataset.skin === 'quantum' && !$$('#skins .skin-card')[0].disabled);
+    await test('each instrument can keep its own again', () => $('skins-band-free').click(), () => state.settings.skin === 0 && /own page/.test($('skins-band-now').textContent));
+    await test('the sheet closes', () => $('skins-close').click(), () => !$('skins').open);
+    await test('no skin moves a control or makes it smaller', () => skinsKeepTheLayout(['live', 'loops', 'knobs', 'settings']), () => true);
+    await test('the header names the firmware and its build', null, () => $('fw-tag').textContent === state.system.version + ' ' + state.system.build
+      && /-dirty$/.test($('fw-tag').textContent) && $('version').textContent === $('fw-tag').textContent);
     if (!plugged()) {
       await test('no keyboard is said', null, () => $('lamp-midi').textContent === 'No keyboard');
       await test('and an icon says it too', () => mark('run').click(), () => /No keyboard is connected/.test(dialog().textContent));
@@ -484,6 +638,7 @@
         await swapped();
       }
     }
+    if (units().length && plugged()) await guideTours();
     await test('no errors and no blocked requests', null, () => !problems.length);
   }
 
@@ -494,5 +649,6 @@
     pre.textContent = results.concat(problems).join('\n') + '\n' + (results.length - failed) + ' of ' + results.length + ' passed';
     document.body.prepend(pre);
     localStorage.clear();  // the next run starts as a first visit
+    fetch('/__done');
   });
 })();

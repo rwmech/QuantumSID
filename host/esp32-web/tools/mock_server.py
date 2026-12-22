@@ -26,6 +26,7 @@
 #   /__far?1                     the keyboard at the main board plays this one, 0 for another one
 #   /__guest?1                   there is no room for a profile of the keyboard at the main board
 #   /__band?added                a main board adds this one, removed takes it out, away is gone for longer
+#   /__odd?1                     a network nearby has markup in its name, 0 for a plain name again
 #
 # With the hotspot on, a request under a name that is not the board's gets the portal page:
 #   curl -H "Host: captive.apple.com" http://localhost:8080/hotspot-detect.html
@@ -70,6 +71,7 @@ parser.add_argument("--empty", action="store_true")
 parser.add_argument("--first-start", action="store_true")
 parser.add_argument("--wifi-away", action="store_true")
 parser.add_argument("--no-live", action="store_true")
+parser.add_argument("--skin", type=int, default=0, help="the skin that the band shows on this instrument, by its number in web/skin.js")
 parser.add_argument("--setup", choices=["single", "split", "channels"], default="single")
 parser.add_argument("--sound", default="", help="name of the sound that part 1 starts with")
 parser.add_argument("--sounds", type=int, default=0, help="make up factory sounds until there are this many")
@@ -231,7 +233,7 @@ KEYBOARDS = [None, ("Mini Keys 25", 0x1234, 0x0001), ("Mini Keys 49", 0x1234, 0x
 FAR_KEYBOARD = ("Stage 61", 0x5678, 0x0061)  # at the main board of the band
 RANGES = dict(volume=(0, 255), chip=(0, 2), curve=(0, 19), digiboost=(0, 1), mute=(0, 7), songlength=(5, 3600),
               autonext=(0, 1), shuffle=(0, 1), repeat=(0, 2), midichannel=(0, 16), transpose=(-36, 36), light=(0, 100), band=(0, 1),
-              silent=(0, 1), bandkeys=(0, 1))
+              silent=(0, 1), bandkeys=(0, 1), skin=(0, 63))
 SETUP_ERROR = "That setup does not work"
 
 
@@ -256,7 +258,7 @@ class Board:
         self.next_preset = 1001
         self.presets_serial = 1
         self.settings = dict(volume=180, chip=0, curve=0, digiboost=0, mute=0, songlength=180,
-                             autonext=1, shuffle=0, repeat=1, midichannel=0, transpose=0, light=25, band=0, silent=0, bandkeys=1)
+                             autonext=1, shuffle=0, repeat=1, midichannel=0, transpose=0, light=25, band=0, silent=0, bandkeys=1, skin=args.skin)
         self.setup = dict(mode=args.setup, voices=3, split=[48, 72], channels=[1, 2, 3],
                           transpose=[0, 0, 0], on=[1, 1, 1])
         start = {"single": [9, 0, 0], "split": [16, 0, 21], "channels": [2, 9, 21]}[args.setup]
@@ -298,7 +300,7 @@ class Board:
         if args.first_start:
             self.wifi["network"] = ""
         self.networks = [dict(name="Example network", signal=-52, secure=True),
-                         dict(name="Upstairs <b>guest</b>", signal=-67, secure=False),
+                         dict(name="Upstairs guest", signal=-67, secure=False),
                          dict(name="Neighbour 2.4", signal=-81, secure=True)]
         self.scanned = not args.first_start
         self.band = dict(state="off", network="", id="", name="", place=0, removed=False, free=True, forNow=False,
@@ -590,7 +592,7 @@ class Board:
                          lengths=self.lengths_serial,
                          total=12451840, used=262144 + size),
             sound=dict(presets=self.presets_serial, demo=self.sound_demo),
-            system=dict(version="0.1.0", uptime=4211, heap=182000, heapLow=151000))
+            system=dict(version="0.1.0", build="1a2b3c4", uptime=4211, heap=182000, heapLow=151000))
 
     def stats_json(self):
         self.stats_asked += 1
@@ -838,7 +840,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, answer) if answer else self.reply(404, dict(error="That tune is no longer in the library"))
         if url.path == "/ws":
             return self.reply(403, {}) if args.no_live else self.websocket()
-        if url.path in ("/__midi", "/__plug", "/__refuse", "/__full", "/__far", "/__guest", "/__band", "/__stats", "/__lengths"):
+        if url.path in ("/__midi", "/__plug", "/__refuse", "/__full", "/__far", "/__guest", "/__band", "/__stats", "/__lengths", "/__odd"):
             return self.reply(200, self.work(url.path, url.query))
         if url.path == "/__done":  # the page test is over
             tested.set()
@@ -957,6 +959,9 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/__guest":
                 board.midi.guest = query == "1"
                 board.midi.changed()
+            elif path == "/__odd":
+                # Markup that a page must show as it is. Never in the screenshots of the manual
+                board.networks[1]["name"] = "Upstairs <b>guest</b><img src=x onerror=\"document.title='hit'\">" if query == "1" else "Upstairs guest"
             else:
                 if path == "/__far":
                     board.band["keyboard"] = FAR_KEYBOARD[0] if query == "1" else ""

@@ -136,6 +136,7 @@ class Band:
         self.scans = 0
         self.chosen = 1 if self.units else 0
         self.light = 25
+        self.skin = 0
         self.running = False
         self.tempo, self.beats, self.zero = 12000, 4, time.time()
         self.taps = []
@@ -213,9 +214,11 @@ class Band:
         return None
 
     def set_light(self, body):
-        if not isinstance(body.get("light"), int) or not 0 <= body["light"] <= 100:
+        most = dict(light=100, skin=63)
+        if not body or any(k not in most or not isinstance(v, int) or isinstance(v, bool) or not 0 <= v <= most[k] for k, v in body.items()):
             return "That setting does not take this value"
-        self.light = body["light"]
+        self.light = body.get("light", self.light)
+        self.skin = body.get("skin", self.skin)
         return None
 
     # The units
@@ -490,7 +493,7 @@ class Band:
             usb=dict(state="ready" if self.keyboard else "empty", name="Example MPK 49" if self.keyboard else "", ever=True, errors=0, recoveries=0),
             midi=dict(serial=self.serial, learning=learning, key=self.key, learned=self.learned, index=self.index,
                       problem=self.problem, waiting=sorted(self.waiting)),
-            settings=dict(light=self.light), wifi=self.wifi_json(), system=dict(version="0.1.0", uptime=int(time.time() - self.started)))
+            settings=dict(light=self.light, skin=self.skin), wifi=self.wifi_json(), system=dict(version="0.1.0", build="1a2b3c4-dirty", uptime=int(time.time() - self.started)))
 
     def wifi_json(self):
         w = self.wifi
@@ -583,6 +586,9 @@ CSP = ("default-src 'self'; connect-src 'self' ws:; img-src 'self' data:; "
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8"}
 
 
+tested = threading.Event()  # set by the page test when it is over, see /__wait
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -603,6 +609,12 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if url.path == "/ws":
             return self.websocket()
+        if url.path == "/__done":  # the page test is over
+            tested.set()
+            return self.reply(200, {})
+        if url.path == "/__wait":  # holds back the load event of the page until the test is over
+            tested.wait(900)
+            return self.reply(200, b"<svg xmlns='http://www.w3.org/2000/svg'/>", "image/svg+xml")
         if url.path.startswith("/__"):
             with band.lock:
                 answer = self.work(url.path[3:], url.query)
@@ -649,7 +661,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(404, dict(error="No such page"))
         text = files[name]
         if name == "index.html" and url.query == "test":
-            text = text.replace("</body>", '<script src="/page_test.js"></script>\n</body>')
+            text = text.replace("</body>", '<script src="/page_test.js"></script>\n'
+                                "<img src='/__wait' alt='' style='display:none'>\n</body>")
         return self.reply(200, text.encode(), TYPES[os.path.splitext(name)[1]])
 
     def work(self, what, query):
