@@ -2,7 +2,8 @@
  * File: test_sid.cpp
  * Description: Tests for the changes to reSID: the fast filter path against
  *   clocking it one cycle at a time, its stability on every model and curve,
- *   and the helpers added for the engine.
+ *   the short cuts of the envelope against the loop they skip, and the helpers
+ *   added for the engine.
  * Status: complete
  * Required libraries: third_party/resid16
  *
@@ -390,4 +391,217 @@ TEST(sid_mute_keeps_the_registers) {
   chip.set_mute(0);
   CHECK(chip.waveform_on(0));
   CHECK_EQ(chip.regs()[4], 0x41);
+}
+
+namespace {
+
+// reSID's envelope with its state opened up, and clock(delta_t) as it is without
+// the short cuts of QuantumSID: the loop of reSID 0.16 as SIDKick-pico has it.
+struct OpenEnvelope : EnvelopeGenerator {
+  void slow_clock(cycle_count delta_t) {
+    if (state_pipeline) {
+      if (next_state == ATTACK) {
+        state = ATTACK;
+        hold_zero = 0;
+        rate_period = rate_counter_period[attack];
+      } else if (next_state == RELEASE) {
+        state = RELEASE;
+        rate_period = rate_counter_period[release];
+      } else if (next_state == FREEZED) {
+        hold_zero = 1;
+      }
+      state_pipeline = 0;
+    }
+    int rate_step = rate_period - rate_counter;
+    if (rate_step <= 0) rate_step += 0x7fff;
+    int rc = rate_counter;
+    int dt = delta_t;
+    while (dt) {
+      env3 = envelope_counter;
+      if (dt < rate_step) {
+        rc += dt;
+        if (rc & 0x8000) ++rc &= 0x7fff;
+        rate_counter = rc;
+        return;
+      }
+      rc = 0;
+      dt -= rate_step;
+      if (state == ATTACK || ++exponential_counter == exponential_counter_period) {
+        exponential_counter = 0;
+        if (hold_zero) {
+          rate_step = rate_period;
+          continue;
+        }
+        switch (state) {
+          case ATTACK:
+            ++envelope_counter &= 0xff;
+            if (envelope_counter == 0xff) {
+              state = DECAY_SUSTAIN;
+              rate_period = rate_counter_period[decay];
+            }
+            break;
+          case DECAY_SUSTAIN:
+            if (envelope_counter != sustain_level[sustain]) --envelope_counter;
+            break;
+          case RELEASE:
+            --envelope_counter &= 0xff;
+            break;
+          case FREEZED:
+            break;
+        }
+        set_exponential_counter();
+        if (new_exponential_counter_period > 0) {
+          exponential_counter_period = new_exponential_counter_period;
+          new_exponential_counter_period = 0;
+          if (next_state == FREEZED) hold_zero = 1;
+        }
+      }
+      rate_step = rate_period;
+    }
+    rate_counter = rc;
+  }
+
+  bool same(const OpenEnvelope &o) const {
+    return rate_counter == o.rate_counter && rate_period == o.rate_period &&
+           exponential_counter == o.exponential_counter &&
+           exponential_counter_period == o.exponential_counter_period &&
+           new_exponential_counter_period == o.new_exponential_counter_period &&
+           envelope_counter == o.envelope_counter && env3 == o.env3 &&
+           envelope_pipeline == o.envelope_pipeline &&
+           exponential_pipeline == o.exponential_pipeline &&
+           state_pipeline == o.state_pipeline && hold_zero == o.hold_zero &&
+           reset_rate_counter == o.reset_rate_counter && attack == o.attack &&
+           decay == o.decay && sustain == o.sustain && release == o.release &&
+           gate == o.gate && state == o.state && next_state == o.next_state;
+  }
+  void print(const char *name) const {
+    printf("    %s: rate %d of %d, exp %d of %d, new %d, env %d, env3 %d, pipe %d, "
+           "hold %d, sustain %d, state %d, next %d\n",
+           name, static_cast<int>(rate_counter), static_cast<int>(rate_period),
+           static_cast<int>(exponential_counter),
+           static_cast<int>(exponential_counter_period),
+           static_cast<int>(new_exponential_counter_period),
+           static_cast<int>(envelope_counter), static_cast<int>(env3), state_pipeline,
+           static_cast<int>(hold_zero), static_cast<int>(sustain), state, next_state);
+  }
+
+  // Any state, also those that no tune can reach. The level, the sustain level,
+  // the state and the pending freeze come from outside, so that every
+  // combination of them has its turn.
+  void scramble(test::Random &random, int level, int sustain_now, int state_now,
+                bool freeze) {
+    static const reg8 periods[] = {1, 2, 4, 8, 16, 30};
+    attack = random.below(16);
+    decay = random.below(16);
+    sustain = static_cast<reg4>(sustain_now);
+    release = random.below(16);
+    gate = random.below(2);
+    envelope_counter = static_cast<reg8>(level);
+    env3 = random.byte();
+    state = static_cast<State>(state_now);
+    next_state = freeze ? FREEZED : static_cast<State>(random.below(3));
+    state_pipeline = random.below(4) == 0 ? static_cast<int>(1 + random.below(2)) : 0;
+    hold_zero = random.below(3) == 0;
+    rate_period = rate_counter_period[random.below(16)];
+    // Often close under the period or the wrap at 0x7fff, or on them.
+    const reg16 back = random.below(40);
+    switch (random.below(4)) {
+      case 0: rate_counter = random.below(0x8000); break;
+      case 1: rate_counter = rate_period > back ? rate_period - back : 0; break;
+      case 2: rate_counter = 0x7fff - back; break;
+      default: rate_counter = random.below(rate_period + 1); break;
+    }
+    exponential_counter_period = periods[random.below(6)];
+    // Above the period when it has just become shorter.
+    exponential_counter = random.below(4) == 0 ? random.below(31)
+                                               : random.below(exponential_counter_period);
+    new_exponential_counter_period = random.below(6) == 0 ? periods[random.below(6)] : 0;
+    envelope_pipeline = random.below(3);
+    exponential_pipeline = random.below(3);
+    reset_rate_counter = random.below(2);
+  }
+
+  // Cycles for a call: like the engine's, on and next to an envelope step, some
+  // steps at once, or long.
+  int cycles(test::Random &random) const {
+    int step = static_cast<int>(rate_period) - static_cast<int>(rate_counter);
+    if (step <= 0) step += 0x7fff;
+    const int near = static_cast<int>(random.below(3)) - 1;
+    switch (random.below(6)) {
+      case 0: return step + near;
+      case 1: return step + near + static_cast<int>(random.below(40) * rate_period);
+      case 2: return static_cast<int>(random.below(4));
+      case 3: return static_cast<int>(random.below(random.below(8) == 0 ? 100000 : 300));
+      default: return static_cast<int>(1 + random.below(40));
+    }
+  }
+};
+
+// Clocks a copy with the loop. False, and a few lines of print, on a difference.
+bool envelopes_agree(OpenEnvelope &fast, int cycles, int &printed) {
+  const OpenEnvelope before = fast;
+  OpenEnvelope slow = fast;
+  fast.clock(cycles);
+  slow.slow_clock(cycles);
+  if (fast.same(slow)) return true;
+  if (printed++ < 3) {
+    printf("    %d cycles\n", cycles);
+    before.print("before");
+    slow.print("loop  ");
+    fast.print("fast  ");
+  }
+  return false;
+}
+
+}  // namespace
+
+// The short cuts give the state that the loop gives, whatever the state before.
+TEST(sid_envelope_short_cuts_in_any_state) {
+  test::Random random(20261222);
+  OpenEnvelope envelope;
+  int different = 0, printed = 0;
+  for (int level = 0; level < 256; level++) {
+    for (int sustain = 0; sustain < 16; sustain++) {
+      // A level that is held is rare by chance, so it has as many turns as the
+      // others together.
+      const int held = sustain * 0x11;
+      for (int state = 0; state < 4; state++) {
+        for (int freeze = 0; freeze < 2; freeze++) {
+          for (int now : {level, held}) {
+            for (int turn = 0; turn < 4; turn++) {
+              envelope.scramble(random, now, sustain, state, freeze != 0);
+              // Twice: the second call starts from what the first one left.
+              for (int call = 0; call < 2; call++) {
+                if (!envelopes_agree(envelope, envelope.cycles(random), printed)) different++;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  CHECK_EQ(different, 0);
+}
+
+// The same along the way that tunes go: registers written between the calls,
+// from a reset on.
+TEST(sid_envelope_short_cuts_while_registers_change) {
+  test::Random random(4711);
+  int different = 0, printed = 0;
+  for (int run = 0; run < 200; run++) {
+    OpenEnvelope envelope;
+    envelope.reset();
+    const bool fast_rates = run % 2 == 0;
+    for (int call = 0; call < 5000; call++) {
+      const uint32_t what = random.below(fast_rates ? 60 : 300);
+      const int mask = fast_rates ? 0x33 : 0xff;
+      if (what == 0) envelope.writeATTACK_DECAY(random.byte() & mask);
+      if (what == 1) envelope.writeSUSTAIN_RELEASE(random.byte() & (mask | 0xf0));
+      if (what == 2 || what == 3) envelope.writeCONTROL_REG(random.byte());
+      const int cycles = random.below(200) == 0 ? envelope.cycles(random)
+                                                : static_cast<int>(1 + random.below(23));
+      if (!envelopes_agree(envelope, cycles, printed)) different++;
+    }
+  }
+  CHECK_EQ(different, 0);
 }
