@@ -44,6 +44,12 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 
 - At 64 bars a bar key is about 15 px wide. Not changed by lane/tidy2: wider keys need a choice of layout (scroll the bars, or two rows), not tried on a tablet.
 
+## Stacks and memory, read from the boards at 8d1bd33 (2026-12-22)
+
+- On the SID's ESP32 the task `sys_evt` of ESP-IDF never had more than 584 bytes of its stack left after 5 minutes, under the margin of 1 KB. On the main board 1,596. Suggested: 1 KB more for it (`CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE`), after finding out what the SID does in an event that the main board does not.
+- To read after an evening of use: `stacks`, `keyLockWait` and `radioLockHold` in `/api/stats` of both boards. After 17 minutes without a key the longest hold of the lock by the radio was 779 us, the slowest round of the loops 1,806 us.
+- An image of the SID's ESP32 failed once more with the compiler crash in esp_lcd_panel_rgb.c and built the second time. Read the exit code of every image before a push, not only that the script ended.
+
 ## Settings lists, lane/listfix (2026-12-22)
 
 - Fixed on lane/listfix: the unit of tests/both.h with the SID's 254 settings that was never given its list again after 9 s away. It was the test radio, with a value above the span of its row, which `decode()` refused with the whole page. The boards were not affected, see host/esp32-web/main_board/README.md. A main board now takes such a value as the highest and keeps the rest of the page, for instruments of makers that have that bug.

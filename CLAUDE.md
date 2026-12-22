@@ -29,9 +29,9 @@ What runs on the boards:
 
 | Board | Firmware |
 |---|---|
-| RP2350-Zero of the SID | 81975e3. Nothing in later commits changes what it does |
-| ESP32-S3 of the SID | 1b0f39d: everything of the paragraph below. Flashed 2026-12-22, back in the band 2.4 s after its start. Tunes, sounds, lengths, mappings and settings stayed byte for byte. Lowest free heap 112 KB after 77 s, 150 KB free then. Before: 5848235, lowest 116 KB after 48 s |
-| ESP32-S3 main board | 1b0f39d, flashed 2026-12-22: 332 KB of PSRAM left outside the loops' rooms, 460 KB at 5848235 (the songs' two sets of sounds take about 74 KB by sizeof, the rest is not explained yet, lane/opt-boards looks; the floor in rooms_test is 192 KB), the keyboard and the SID back, read from its log and its state. Nothing tried by hand yet: tools/bench/morning.json is the list |
+| RP2350-Zero of the SID | 81975e3. 8d9afbf has a faster envelope with every sample the same: built from clean and reviewed, not flashed yet, it needs the watcher that the owner starts |
+| ESP32-S3 of the SID | 8d1bd33, flashed 2026-12-22: tunes, lengths, sounds, mappings and settings stayed the same. Lowest free heap 127 KB after 5 minutes, 149 KB free then. Before: 1b0f39d, lowest 112 KB after 77 s |
+| ESP32-S3 main board | 8d1bd33, flashed 2026-12-22: 422 KB of PSRAM left outside the loops' rooms, 332 KB at 1b0f39d. The heap had rounded a room up over a step of 128 KB, `in_psram()` gives that back now. The loop, the songs, the setups, the keyboard and the SID came back. Lowest free heap 85 KB after 17 minutes, it was 52 KB after 2.6 hours with 1b0f39d. Nothing tried by hand yet: tools/bench/morning.json is the list |
 | ESP32-S3 of the MIDI bridge, a camera board | e710302: joins the band, passes on what the gear plays under every PORT setting, and has a page for updates. Boots on Solo with 196 KB free, read from its console. No gear plugged in yet. Added once from the main board in 0.3 s with a19e445, then removed again |
 
 The SID works and the owner uses it:
