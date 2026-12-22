@@ -207,6 +207,10 @@ Before New, another song or a MIDI file takes the place of a song that is not sa
 
 A file saved here comes back exactly as it was, on the instruments it came from. Before the parts of a file from elsewhere are loaded, the page shows what is in it and which instrument gets each part. Its tempo goes to the band, and its beats in a bar too while the clock stands still.
 
+A song also keeps the sounds of its instruments. Save takes what each instrument in the band is set to: on a SID the three sounds and all their settings, chip model, filter curve, transpose and volume. Not what belongs to the instrument itself, such as Silent or its skin. Opening the song sets them again on the instruments at the same places, and so does Play song from its beginning. An instrument that is away then gets them when it is back. The sheet says how many instruments the song keeps the sounds of. What you change after that stays as you set it, until the song is opened or played from its beginning again. A sound you change after opening a song is kept in the song only when you Save it. A file from another program keeps no sounds and changes none.
+
+> Not tried on a board: Keeping and setting the sounds has been tried in PC tests and against the mock server only.
+
 #### Run and stop
 <!-- step loop-run target=".loop-transport .loop-set:has([data-do=run])" -->
 The clock of the whole band, the same keys as on the Live page. Loops play while it runs.
@@ -259,7 +263,7 @@ The order of the scenes of the song, played from its start. The songs kept on th
 
 #### Play song
 <!-- step song-play target=".loop-songbar .loop-set:has([data-do=songPlay])" -->
-Plays the song from its beginning, once a MIDI file has been loaded. It starts the clock of the band if it stands still. Stop song ends it.
+Plays the song from its beginning, once a MIDI file has been loaded, and sets the sounds it keeps on its instruments again. It starts the clock of the band if it stands still. Stop song ends it.
 
 ### The loops of the band
 

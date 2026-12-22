@@ -557,6 +557,13 @@
     await test('the Song key at the top says the song is new and not saved', null, () => songIs('', true) && songKey().getAttribute('aria-expanded') !== 'true');
     await test('it opens a sheet with the songs on the board, none yet', () => songKey().click(),
       () => !sheet().hidden && songKey().getAttribute('aria-expanded') === 'true' && /No songs on the board yet/.test(sheet().textContent) && /0 of 64 songs/.test(sheet().textContent));
+    // What a song keeps of the instruments. The mock has no conductor, /__sounds says how many
+    const keptLine = () => sheet().querySelector('.loop-kept')?.textContent || '';
+    await test('the sheet says that Save keeps the sounds of the instruments', null, () => keptLine() === 'Save keeps the sounds of every instrument with the song.');
+    await test('and how many a song keeps', () => fetch('/__sounds?2'), () => /^This song keeps the sounds of 2 instruments\. Open, and Play song from the beginning/.test(keptLine()));
+    await test('one is one instrument', () => fetch('/__sounds?1'), () => /sounds of 1 instrument\./.test(keptLine()));
+    await fetch('/__sounds?0');
+    await until(() => /^Save keeps/.test(keptLine()));
     await test('Save asks for a name, as the song has none', () => inSheet('shelfSave').click(), () => asks()?.querySelector('input') && /Save the new song as/.test(asks().textContent));
     await test('and keeps it under that name', () => reply('Save', '  First set '),
       () => songIs('First set', false) && rows().join() === 'First set' && sheet().querySelector('.loop-open [data-name="First set"]') && toastIs(/Saved as First set/) && state.loops.song.title === 'First set', 8000);

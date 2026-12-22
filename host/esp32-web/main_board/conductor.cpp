@@ -947,6 +947,7 @@ void Conductor::arrives(Unit &u, int64_t now)
     u.have = u.total = 0;
     u.flyers = 0;
     u.list = 0;
+    u.era = ++eras_;  // what was dirty is not sent any more
     u.asks = 0;
     u.ask_at = now;
     u.asking = u.abilities & band::CAN_SETTINGS;
@@ -1046,6 +1047,8 @@ void Conductor::settings_page(Unit &u, const band::SettingsPage &page, int64_t n
     }
     if (u.have && page.total != u.total) {  // it has another list by now
         u.have = 0;
+        u.dirty = false;  // the rows are made again
+        u.era = ++eras_;
         u.ask_at = now;
         return;
     }
@@ -1261,6 +1264,87 @@ const Conductor::Row *Conductor::settings(int place, int &count, uint32_t &list,
         memcpy(id, unit_[place - 1].id, 6);
     }
     return rows_.row[place - 1];
+}
+
+// A row is looked for from the one after the last that was found, since a song keeps them in the
+// order of the list. Only a number that is not offered any more costs a whole round, so a hostile
+// file of 512 such takes 512 by 512 comparisons at most
+int Conductor::song_values(int place, const uint8_t id[6], uint8_t &kind, band::SetValue *out, int most) const
+{
+    if (!in_band(place) || memcmp(unit_[place - 1].id, id, 6) != 0 || !unit_[place - 1].list || unit_[place - 1].asking) {
+        return -1;  // with half a list Save keeps what the song had
+    }
+    const Unit &u = unit_[place - 1];
+    const Row *const rows = rows_.row[place - 1];
+    kind = u.kind;
+    int n = 0;
+    for (int i = 0; i < u.have && n < most; i++) {
+        if (band::in_song(u.kind, rows[i].number, rows[i].kind)) {
+            out[n++] = {rows[i].number, rows[i].low, rows[i].value};
+        }
+    }
+    return n;
+}
+
+Conductor::Result Conductor::take_values(int place, const uint8_t id[6], uint8_t kind, const band::SetValue *in, int count, int64_t now,
+                                         int &sent, uint32_t &era)
+{
+    now_ = now;
+    sent = 0;
+    Unit *const u = at(place);
+    if (!u || memcmp(u->id, id, sizeof u->id) != 0) {
+        return Result::NoUnit;
+    }
+    if (!u->here || !u->list || u->asking || !u->have) {
+        return Result::Gone;
+    }
+    era = u->era;
+    if (u->kind != kind) {
+        return Result::Refused;
+    }
+    Row *const rows = rows_.row[u - unit_];
+    int next = 0;
+    for (int k = 0; k < count; k++) {
+        int i = -1;
+        for (int n = 0; n < u->have && i < 0; n++) {
+            const int j = (next + n) % u->have;
+            i = u->number[j] == in[k].number ? j : -1;
+        }
+        if (i < 0) {
+            continue;  // it offers that one no more
+        }
+        next = i + 1;
+        Row &r = rows[i];
+        const int32_t steps = int32_t{in[k].low} + in[k].value - r.low;
+        if (!band::in_song(u->kind, r.number, r.kind) || steps < 0 || steps > r.steps) {
+            continue;
+        }
+        r.value = static_cast<uint16_t>(steps);
+        r.dirty = true;
+        r.has_told = false;
+        r.held_until = now + kHoldUs;
+        r.changed_at = now;
+        soil(*u, i);
+        sent++;
+    }
+    if (sent) {
+        u->changed_at = now;
+        news_++;
+        pump(*u, now);
+    }
+    return Result::Ok;
+}
+
+Conductor::Result Conductor::values_landed(int place, const uint8_t id[6], uint32_t era) const
+{
+    if (!in_band(place) || memcmp(unit_[place - 1].id, id, 6) != 0) {
+        return Result::NoUnit;
+    }
+    const Unit &u = unit_[place - 1];
+    if (!u.here || u.era != era) {
+        return Result::Gone;
+    }
+    return u.dirty || u.flyers ? Result::Full : Result::Ok;
 }
 
 // The skin of the band ---------------------------------------------------------------------------

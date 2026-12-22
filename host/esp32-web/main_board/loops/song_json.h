@@ -44,13 +44,17 @@ struct Room {
     // a file and loading it changes nothing
     band::MidiReader check;
     uint8_t written[band::kMostFile];
+    // The settings of the instruments, see band::in_song(): those of the song that is open, from
+    // the file it came from or from its last save, and those that go into a file that is written.
+    // Whoever owns this keeps them up to date, see Looping. 37 KB each
+    band::Sets sets, sets_out;
 };
 
 class Songs {
 public:
     using Instrument = band::MidiReader::Instrument;
 
-    explicit Songs(Room &room) : room_(room) { band::make_empty(room_.song); }
+    explicit Songs(Room &room) : room_(room) { clear(); }
 
     // Where a file that comes in is put. What was there is forgotten, it is written over now
     uint8_t *file();
@@ -69,7 +73,7 @@ public:
     // those, and what a file of ours has for the others is left out, so that it never mixes with
     // the loops an instrument brings along when it comes
     const char *stage(const cJSON *body, const uint8_t voices[band::kTracks], uint16_t ready);
-    void swap_in(uint16_t ready, band::Looper &l, band::Looper::Host &host, uint64_t now);
+    void swap_in(uint16_t ready, band::Looper &l, band::Looper::Host &host, uint64_t now);  // and the settings of the instruments
     void left(Json &j) const;  // what was left out
 
     // The song as a MIDI file in written(), in three steps. The first two inside the lock of the
@@ -82,6 +86,12 @@ public:
     void copy(const band::Looper &l, int track, int slot);
     size_t write();
     const uint8_t *written() const { return room_.written; }
+    // The settings of the instruments that write() puts into the file. prepare() makes them those
+    // of the song, and whoever knows the instruments puts in what they are set to now, between
+    // prepare() and write(). keep_sets() makes them those of the song, after it was saved
+    band::Sets &sets_out() { return room_.sets_out; }
+    void keep_sets() { room_.sets = room_.sets_out; }
+    const band::Sets &sets() const { return room_.sets; }  // of the song
 
     // {"do": "song", "play": entry} or {"do": "song", "stop": true} or {"do": "song", "title": "..."}
     const char *change(const cJSON *body, band::Looper &l, uint64_t now);
@@ -91,7 +101,11 @@ public:
     const char *title() const { return room_.song.title; }
     const band::Song &song() const { return room_.song; }  // with the tempo and beats it came with
     uint32_t serial() const { return serial_; }  // of the last file that was opened
-    void clear() { band::make_empty(room_.song); }  // a new song: no scenes, no order, no name
+    void clear()  // a new song: no scenes, no order, no name, no settings
+    {
+        band::make_empty(room_.song);
+        band::clear(room_.sets);
+    }
 
 private:
     Room &room_;

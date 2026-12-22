@@ -516,6 +516,7 @@ Each one has a number, a kind, a lowest and highest value, and a name.
 
 - 1 is the volume and 2 is mute, where 1 is silent. 3 to 5 are for SID tunes, 6 is the switch for a keyboard in your own port (see `usb_midi.cpp` below), 7 is the skin of the page, which never goes in your list (see `set_skin()`), and 8 to 15 are reserved. Yours start at 16 (`band::SET_OWN`).
 - A number never changes its meaning in a later version, because main boards store it with a knob. Add new ones, never reuse an old one.
+- A song on the main board keeps every one of yours that is a value, choice or switch, and the volume, and sets them again when the song is opened or played from its start, as SETTING. So a setting that says how your instrument is wired or set up rather than how it sounds, such as a MIDI channel, is set back by a song too. A way to mark one as not of the song is a later idea (docs/plan.md).
 - Kinds: value, choice, switch, press (does something once) and level (like a wheel: not stored and not told back).
 - Lowest and highest are -32768 to 32767, and no more than 16383 steps apart.
 - A name has 31 bytes at most. It is all the user sees, so write "Filter cutoff", not "flt_co".

@@ -31,6 +31,7 @@
 .loop-shelf-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-bottom: 8px; }
 .loop-shelf-head h2 { font-size: 16px; }
 .loop-shelf-head .loop-push { margin-left: auto; }
+.loop-kept { margin: 0 0 8px; font-size: 13px; }
 .loop-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 8px; padding: 8px 12px; border: 1px solid var(--accent); border-radius: 5px; background: var(--top); }
 .loop-ask p { margin: 0; }
 .loop-ask input[type="text"] { min-width: 260px; text-align: left; }

@@ -59,6 +59,7 @@ struct View {
         char name[band::Song::kTitle] = {};
         bool unsaved = false, copy = false;
         char copy_of[band::Song::kTitle] = {};
+        uint16_t sounds = 0;  // a bit for each track whose instrument has its settings kept in the song
     } song;
 };
 

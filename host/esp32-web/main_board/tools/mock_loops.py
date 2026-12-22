@@ -18,6 +18,8 @@
 #   /__restart                   as if the board had restarted: a recovery copy of what is not saved
 #                                stays, and the song is new
 #   /__room?bytes                how much the partition of the songs holds, 12451840 as on the board
+#   /__sounds?n                  the song keeps the sounds of n instruments. There is no conductor in
+#                                here to take them from, so the song has none until this says so
 #   /__beat                      where beat 0 of the clock is, in microseconds of now, for the
 #                                test of the click: {"now", "zero", "tempo", "running"}
 #
@@ -183,6 +185,7 @@ class Shelf:
         self.name, self.dirty, self.saved = "", False, 0
         self.copy = None  # [name, data], and whether it was made since the start
         self.own = False
+        self.sounds = None  # of /__sounds
         self.copied, self.copy_at, self.look_at = -1, 0, 0
 
     def changes(self):
@@ -195,6 +198,8 @@ class Shelf:
         song = loops["song"]
         song["name"], song["unsaved"] = self.name, self.dirty or loops["past"]["changes"] != self.saved
         song["copy"] = self.copy[0] if self.copy and not self.own else None
+        if self.sounds is not None:
+            song["sounds"] = self.sounds
 
     def free(self):
         return self.room - LIST_BYTES - sum(len(s[1]) for s in self.songs.values()) - (len(self.copy[1]) if self.copy else 0)
@@ -459,6 +464,9 @@ class LoopHandler(Handler):  # noqa: F821
             return {}
         if what == "room":
             shelf.room = int(query)
+            return {}
+        if what == "sounds":
+            shelf.sounds = int(query)
             return {}
         return Handler.work(self, what, query)  # noqa: F821
 

@@ -233,6 +233,7 @@ Several devices that play one unit are one player for it. The main board puts th
 - SETTING, main board to unit, and CHANGED, unit to main board: 1 byte how many, up to 56, then for each 2 bytes number and 2 bytes value. CHANGED is sent for every change, whoever made it, also for one made by SETTING.
 - Kinds: 0 value, 1 choice, 2 switch, 3 press (set it to 1 and it does something once), 4 level (like a wheel: not stored and not told back).
 - The number of a setting never changes in later firmware, because main boards store it.
+- A song on the main board keeps the values of a unit's settings that belong to it, `band::in_song()` in common/band_song.h, with the lowest value each had. On Open, and when the song is played from its start, the main board sends them as SETTING, one message in flight per unit, keys first, as it does for knobs, and only numbers in the unit's list with a value in its range now. Nothing new on the radio (lane songset, 2026-12-22).
 
 | Number | Setting, the same in every kind of unit |
 |---|---|
