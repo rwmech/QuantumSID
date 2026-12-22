@@ -18,6 +18,7 @@
 //  ---------------------------------------------------------------------------
 
 // Changed for QuantumSID by Robert Mech, 2026-12-19: resampling removed, functions for the keyboard synth added.
+// 2026-12-22: clock(delta_t) is noclone.
 // Each change is marked QuantumSID, see README.md.
 
 // please note that modifications have been made to this source code 

@@ -20,7 +20,8 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WORK = ROOT / "build" / "mutants"
 INCLUDES = ["common", "engine", "third_party/resid16"]
-FLAGS = ["-std=c++17", "-O1", "-w"]
+# -ffp-contract=off as in README.md: the golden hashes depend on the rounding.
+FLAGS = ["-std=c++17", "-O1", "-ffp-contract=off", "-w"]
 SECONDS = 120
 TOO_LONG = "too long"
 # (test that must fail, file, original text, text with the bug)
