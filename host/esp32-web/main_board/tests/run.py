@@ -44,6 +44,19 @@ L, I, G = "looping.cpp", "inbox.h", "loops/song_json.cpp"
 C, N, H, W, U, V, K, T, J, B, S, O, P = "conductor.cpp", "conductor.h", "hands.h", "radio_watch.h", "turns.h", "save_when.h", "knobs.cpp", "clock.h", "band_json.cpp", "band_json.h", "shelf.h", "outgoing.h", "common/band_protocol.cpp"
 # (test that must fail, file in main_board/ or in common/, original text, text with the bug)
 BUGS = [
+    ("a_song_keeps_the_sounds_of_its_instruments", L, "    sets_due(band::tracks_of(songs_.sets()));\n    send_sets(now_);\n    deliver();\n    songs_.left(left);", "    deliver();\n    songs_.left(left);"),
+    ("a_song_keeps_the_sounds_of_its_instruments", L, "ready[i] ? band_.song_values(", "false ? band_.song_values("),
+    ("a_song_keeps_the_sounds_of_its_instruments", C, "        if (band::in_song(u.kind, rows[i].number, rows[i].kind)) {", "        if (true) {"),
+    ("a_song_sets_its_sounds_again_from_its_start", L, "        songs_.keep_sets();  // what the instruments", "        // what the instruments"),
+    ("a_song_sets_its_sounds_again_from_its_start", L, "cJSON_IsNumber(play) && play->valueint == 0)", "cJSON_IsNumber(play))"),
+    ("a_song_sets_its_sounds_again_from_its_start", L, "            send_sets(std::max(now_, now));", "            ;"),
+    ("a_song_sets_its_sounds_again_from_its_start", L, "        if (r != Conductor::Result::Gone) {  // taken", "        if (true) {  // taken"),
+    ("a_song_sets_its_sounds_again_from_its_start", C, "    if (!u->here || !u->list || !u->have) {", "    if (!u->list || !u->have) {"),
+    ("a_hostile_song_sets_nothing_it_should_not", C, "    if (u->kind != kind) {\n        return Result::Refused;", "    if (false) {\n        return Result::Refused;"),
+    ("a_hostile_song_sets_nothing_it_should_not", C, "!band::in_song(u->kind, r.number, r.kind) || steps < 0", "steps < 0"),
+    ("a_hostile_song_sets_nothing_it_should_not", C, "steps < 0 || steps > r.steps) {", "steps > r.steps) {"),
+    ("a_hostile_song_sets_nothing_it_should_not", C, "steps < 0 || steps > r.steps) {", "steps < 0) {"),
+    ("a_hostile_song_sets_nothing_it_should_not", C, "int32_t{in[k].low} + in[k].value - r.low", "int32_t{in[k].value}"),
     ("bars_go_to_another_instrument", L, "? ready(to->valueint, to_id) : kNonsense;", "? nullptr : kNonsense;"),
     ("bars_go_to_another_instrument", L, 'if (!problem && is("moveBars")) {', "if (false) {"),
     ("what_the_radio_refuses_is_not_tried_at_every_turn", C, "        u.skin_tries++;\n        u.skin_at = now + kSkinAgainUs;\n        post(u, MSG_SETTING, encode(v, content()), now);",

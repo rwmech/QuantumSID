@@ -11,9 +11,11 @@
 #include <stdio.h>
 
 #include <map>
+#include <memory>
 #include <set>
 
 #include "band_json.h"
+#include "band_midi_file.h"
 #include "both.h"
 #include "looping.h"
 #include "qsid_crc.h"
@@ -2566,4 +2568,258 @@ TEST(a_recovery_copy_of_a_song_that_was_not_saved)
     CHECK(!s.edit(s.unit, 0, third, s.shown().changed));
     s.pass(31000);
     CHECK(s.shelf.saves > last);
+}
+
+// The settings of the instruments in a song ----------------------------------------------------
+
+namespace {
+
+const uint16_t kField = 0x1000;  // the first setting of the first sound of a SID, which starts at -64
+
+// The record of the settings of a track in one of our files, from its letter on. Null if there is none
+uint8_t *set_record(Bytes &file, int track)
+{
+    for (size_t at = 14; at + 8 <= file.size();) {
+        const size_t n = static_cast<size_t>(file[at + 4]) << 24 | file[at + 5] << 16 | file[at + 6] << 8 | file[at + 7];
+        if (memcmp(&file[at], "QBnd", 4) == 0) {
+            for (size_t r = at + 9; r + 4 < at + 8 + n;) {
+                const size_t size = static_cast<size_t>(file[r]) << 24 | file[r + 1] << 16 | file[r + 2] << 8 | file[r + 3];
+                if (file[r + 4] == 'S' && file[r + 5] == track) {
+                    return &file[r + 4];
+                }
+                r += 4 + size;
+            }
+        }
+        at += 8 + n;
+    }
+    return nullptr;
+}
+
+void put_value(uint8_t *record, int i, int number, int low, int value)  // the i-th of the record
+{
+    uint8_t *const p = record + 5 + 6 * i;
+    const int v[3] = {number, low, value};
+    for (int k = 0; k < 3; k++) {
+        p[2 * k] = static_cast<uint8_t>(v[k]);
+        p[2 * k + 1] = static_cast<uint8_t>(v[k] >> 8);
+    }
+}
+
+// The SID's sounds and what goes with them, set on the SID itself
+void sounds_on(Unit &u, int transpose, int sound, int field)
+{
+    std::map<uint16_t, uint16_t> &v = u.sid_value;
+    v[1] = static_cast<uint16_t>(sound + 100);  // volume
+    v[16] = static_cast<uint16_t>(sound % 3);   // chip model
+    v[18] = static_cast<uint16_t>(transpose + 36);
+    v[22] = static_cast<uint16_t>(sound);
+    v[kField] = static_cast<uint16_t>(field);
+    v[kField + 3] = static_cast<uint16_t>(field + 1);
+    v[0x1200 + 76] = static_cast<uint16_t>(field + 2);
+}
+bool sounds_are(const Unit &u, int transpose, int sound, int field)
+{
+    return u.sid(1) == sound + 100 && u.sid(16) == sound % 3 && u.sid(18) == transpose + 36 && u.sid(22) == sound && u.sid(kField) == field &&
+           u.sid(kField + 3) == field + 1 && u.sid(0x1200 + 76) == field + 2;
+}
+
+}  // namespace
+
+// What the instruments are set to goes into the song when it is saved, and back to them when it
+// is opened: the sounds and what makes them sound as they did, not what belongs to the instrument.
+// As SETTINGs of 56 values, with a key still on time, and never again by themselves
+TEST(a_song_keeps_the_sounds_of_its_instruments)
+{
+    Stage s(true);
+    s.unit.sid_list = s.other.settings = true;
+    s.unit.abilities |= band::CAN_SETTINGS;
+    s.other.abilities |= band::CAN_SETTINGS;
+    if (!s.join()) {
+        return;
+    }
+    CHECK(s.main->choose(1, s.now) == Result::Ok);
+    sounds_on(s.unit, 12, 40, 30);
+    s.unit.sid_value[2] = 1;  // silent, and its switch: of the instrument
+    s.unit.sid_value[band::SET_SHARES_PORT] = 1;
+    s.other.value[0] = 77;
+    s.other.value[2] = 1234;
+    s.pass(2000);
+    pad(s, s.unit, 0, 50);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+    CHECK_EQ(song_now(s).sounds, 3);
+    {  // what the file keeps: of the SID only what belongs to the song
+        const Bytes file = save_song(s, 0);
+        std::unique_ptr<band::MidiReader> reader(new band::MidiReader);
+        std::unique_ptr<band::Sets> kept(new band::Sets);
+        CHECK(reader->open(file.data(), file.size()) == nullptr);
+        CHECK(reader->sets(*kept));
+        CHECK_EQ(kept->track[0].count, 241);
+        CHECK_EQ(kept->track[0].kind, band::UNIT_SID);
+        for (int i = 0; i < kept->track[0].count; i++) {
+            CHECK(kept->track[0].at[i].number == 1 || kept->track[0].at[i].number >= band::SET_OWN);
+            CHECK(kept->track[0].at[i].number != 2 && kept->track[0].at[i].number != band::SET_SHARES_PORT);
+        }
+    }
+    // The player changes them on the instruments
+    sounds_on(s.unit, 0, 3, 200);
+    s.unit.sid_value[2] = 0;
+    s.unit.sid_value[band::SET_SHARES_PORT] = 0;
+    s.other.value[0] = 5;
+    s.other.value[1] = 1;
+    s.other.value[2] = 6;
+    s.pass(1000);
+    s.unit.sets.clear();
+    const int settings = s.unit.to_type[band::MSG_SETTING], others = s.other.to_type[band::MSG_SETTING];
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));
+    s.key(0x90, 60, 100);
+    int key_ms = 0;
+    for (; key_ms < 200 && !s.unit.down[0][60]; key_ms++) {
+        s.pass(1);
+    }
+    s.key(0x80, 60, 0);
+    const int set_ms = s.Both::until(2000, [&] { return sounds_are(s.unit, 12, 40, 30); }) + key_ms;
+    s.pass(1000);
+    printf("  a SID: %d values in %d SETTINGs, all there after %d ms, a key after %d ms\n", static_cast<int>(s.unit.sets.size()),
+           s.unit.to_type[band::MSG_SETTING] - settings, set_ms, key_ms);
+    CHECK(key_ms <= 20);
+    CHECK(set_ms >= key_ms);
+    CHECK(sounds_are(s.unit, 12, 40, 30));
+    CHECK(s.unit.sid(2) == 0 && s.unit.sid(band::SET_SHARES_PORT) == 0);
+    CHECK_EQ(s.unit.sets.size(), size_t{241});
+    CHECK_EQ(s.unit.to_type[band::MSG_SETTING] - settings, 5);  // 241 in 56 at most
+    std::set<uint16_t> numbers;
+    int sound_at = -1, field_at = -1;
+    for (size_t i = 0; i < s.unit.sets.size(); i++) {
+        const uint16_t n = s.unit.sets[i].first;
+        numbers.insert(n);
+        CHECK(n == 1 || n >= band::SET_OWN);
+        CHECK(n < 25 || n > 32);  // no press
+        sound_at = n == 22 && sound_at < 0 ? static_cast<int>(i) : sound_at;
+        field_at = n == kField && field_at < 0 ? static_cast<int>(i) : field_at;
+    }
+    CHECK_EQ(numbers.size(), size_t{241});
+    CHECK(sound_at >= 0 && sound_at < field_at);  // a sound before its settings, which it would bring
+    CHECK(s.other.value[0] == 77 && s.other.value[2] == 1234 && s.other.value[1] == 1);
+    CHECK_EQ(s.other.to_type[band::MSG_SETTING] - others, 1);
+    // What the player changes after that is his
+    s.unit.sets.clear();
+    s.unit.sid_value[18] = 30;
+    s.pass(5000);
+    CHECK(s.unit.sets.empty() && s.unit.sid(18) == 30);
+}
+
+// Played from its start, a song sets its sounds again, from another entry not. One from another
+// program has none. An instrument that is away when the song is opened gets them once it is back
+TEST(a_song_sets_its_sounds_again_from_its_start)
+{
+    Stage s(true);
+    s.unit.sid_list = s.other.settings = true;
+    s.unit.abilities |= band::CAN_SETTINGS;
+    s.other.abilities |= band::CAN_SETTINGS;
+    if (!s.join()) {
+        return;
+    }
+    s.pass(2000);
+    std::string offer, left;
+    CHECK(!open_song(s, foreign_song(8), offer));
+    const int before = s.unit.to_type[band::MSG_SETTING] + s.other.to_type[band::MSG_SETTING];
+    CHECK(!load_song(s, "{\"to\":[0,1]}", left));
+    CHECK(!song(s, ",\"play\":0"));
+    s.pass(500);
+    CHECK_EQ(s.unit.to_type[band::MSG_SETTING] + s.other.to_type[band::MSG_SETTING], before);
+    CHECK_EQ(song_now(s).sounds, 0);
+    CHECK(!song(s, ",\"stop\":true"));
+    sounds_on(s.unit, -5, 7, 9);
+    s.other.value[2] = 500;
+    s.pass(1000);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Tune"})"));
+    CHECK(song_now(s).entries > 1);
+    sounds_on(s.unit, 1, 2, 3);
+    s.other.value[2] = 2;
+    s.pass(1000);
+    CHECK(!song(s, ",\"play\":1"));
+    s.pass(1000);
+    CHECK(sounds_are(s.unit, 1, 2, 3) && s.other.value[2] == 2);
+    CHECK(!song(s, ",\"stop\":true"));
+    CHECK(!song(s, ",\"play\":0"));
+    s.pass(1000);
+    CHECK(sounds_are(s.unit, -5, 7, 9) && s.other.value[2] == 500);
+    // Away while it is opened
+    sounds_on(s.unit, 1, 2, 3);
+    s.pass(1000);
+    s.unit.mute = true;
+    s.pass(6000);
+    CHECK(!s.here());
+    CHECK(!shelf(s, R"({"do":"open","name":"Tune"})"));
+    s.pass(1000);
+    CHECK(sounds_are(s.unit, 1, 2, 3));
+    s.unit.mute = false;
+    s.pass(4000);
+    CHECK(s.here());
+    CHECK(sounds_are(s.unit, -5, 7, 9));
+    // A new song forgets what was still due
+    sounds_on(s.unit, 1, 2, 3);
+    s.pass(1000);
+    s.unit.mute = true;
+    s.pass(6000);
+    CHECK(!shelf(s, R"({"do":"open","name":"Tune"})"));
+    CHECK(!shelf(s, R"({"do":"new"})"));
+    CHECK_EQ(song_now(s).sounds, 0);
+    s.unit.mute = false;
+    s.pass(4000);
+    CHECK(s.here() && sounds_are(s.unit, 1, 2, 3));
+}
+
+// A file from outside: only numbers that the instrument offers and a song keeps, each in its range,
+// and only for the kind of instrument it was made with
+TEST(a_hostile_song_sets_nothing_it_should_not)
+{
+    Stage s;
+    s.unit.sid_list = true;
+    s.unit.takes_skin = true;
+    s.unit.abilities |= band::CAN_SKIN | band::CAN_SETTINGS;
+    if (!s.join()) {
+        return;
+    }
+    sounds_on(s.unit, 12, 40, 30);
+    s.pass(2000);
+    pad(s, s.unit, 0, 50);
+    const Bytes good = save_song(s, 0);
+    Bytes file = good;
+    uint8_t *const r = set_record(file, 0);
+    if (!CHECK(r != nullptr) || !CHECK_EQ(r[5 + 6 * 10], kField & 255)) {
+        return;
+    }
+    put_value(r, 0, band::SET_MUTE, 0, 1);      // in place of the volume
+    put_value(r, 1, band::SET_SKIN, 0, 5);      // of the chip model
+    put_value(r, 2, 25, 0, 1);                  // of the 6581 curve: a press, stop all sound
+    put_value(r, 3, 18, -36, band::kFullValue);  // transpose out of its range
+    put_value(r, 10, kField, -100, 0);          // below its lowest
+    put_value(r, 11, 0x1F00, 0, 1);             // a number it does not offer
+    put_value(r, 12, band::SET_SHARES_PORT, 0, 1);
+    sounds_on(s.unit, 0, 3, 200);
+    s.unit.sid_value[17] = 4;
+    s.pass(1000);
+    s.unit.sets.clear();
+    std::string offer, left;
+    CHECK(!open_song(s, file, offer));
+    CHECK_EQ(number_in(offer, "ours"), 1);
+    CHECK(!load_song(s, "{}", left));
+    s.pass(1000);
+    CHECK_EQ(s.unit.sid(2), 0);
+    CHECK_EQ(s.unit.skin_is, 0);
+    CHECK_EQ(s.unit.sid(band::SET_SHARES_PORT), 0);
+    CHECK(s.unit.sid(1) == 103 && s.unit.sid(16) == 0 && s.unit.sid(17) == 4 && s.unit.sid(18) == 36 && s.unit.sid(kField) == 200);
+    CHECK(s.unit.sid(22) == 40 && s.unit.sid(kField + 3) == 31);  // the rest is taken
+    CHECK_EQ(s.unit.sets.size(), size_t{241 - 7});
+    // Made with a synth: nothing for a SID
+    file = good;
+    set_record(file, 0)[2] = band::UNIT_SYNTH;
+    sounds_on(s.unit, 0, 3, 200);
+    s.pass(1000);
+    s.unit.sets.clear();
+    CHECK(!open_song(s, file, offer));
+    CHECK(!load_song(s, "{}", left));
+    s.pass(1000);
+    CHECK(s.unit.sets.empty() && sounds_are(s.unit, 0, 3, 200));
 }

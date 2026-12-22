@@ -2791,6 +2791,22 @@ TEST(the_settings_of_the_sid_fit_into_a_unit)
     CHECK(offers::rows() <= Conductor::kMostRows);
 }
 
+// What a song keeps of the SID, see band::in_song(): 241 of its 254, as the docs say. A new setting
+// of the SID is kept too, unless it is pressed, so this count tells whoever adds one to say so
+TEST(a_song_keeps_the_sounds_of_the_sid)
+{
+    fresh();
+    offers::start();
+    int kept = 0;
+    for (const band::SettingRow &r : rows()) {
+        const bool in = band::in_song(band::UNIT_SID, r.number, r.kind);
+        kept += in;
+        CHECK(in == (r.number == band::SET_VOLUME || (r.number >= band::SET_OWN && r.kind != band::SETTING_PRESS)));
+    }
+    CHECK_EQ(static_cast<int>(rows().size()), 254);
+    CHECK_EQ(kept, 241);
+}
+
 TEST(every_setting_fits_into_the_list_of_a_band)
 {
     fresh();

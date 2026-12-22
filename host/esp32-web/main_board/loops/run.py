@@ -26,6 +26,7 @@ OTHERS = [os.path.join(PROJECT, "main", "text.cpp"), os.path.join(HERE, "song_li
 
 # (test that must fail, original text in loop_json.cpp, text with the bug[, another file of loops/ in its place])
 BUGS = [
+    ("the_page_hears_about_the_song", "        sounds += v.song.sounds >> i & 1;", "        sounds += v.song.sounds >> i & 3;"),
     ("the_page_hears_all_about_the_loops", "starts ? part.change_at() : part.origin();", "starts ? part.change_at() : 1;"),
     ("the_page_hears_all_about_the_loops", "starts ? part.change_at()", "false ? part.change_at()"),
     ("the_page_hears_all_about_the_loops", "    l.stay = stay;\n", ""),

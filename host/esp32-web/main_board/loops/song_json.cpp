@@ -118,6 +118,13 @@ void Songs::swap_in(uint16_t ready, band::Looper &l, band::Looper::Host &host, u
         return;
     }
     band::MidiReader::swap_in(room_.copy, used_, ready, room_.staged, l, host, now, room_.song, left_);
+    // Only for the tracks that got the loops of the song. A file that is not ours has none
+    if (!room_.reader.sets(room_.sets)) {
+        band::clear(room_.sets);
+    }
+    for (int i = 0; i < band::kTracks; i++) {
+        room_.sets.track[i].count = ready >> i & 1 ? room_.sets.track[i].count : 0;
+    }
     open_ = staged_ = false;  // once for each file that was sent
 }
 
@@ -152,6 +159,7 @@ void Songs::prepare(const band::Looper &l, int64_t date, const char *const names
     if (!s.title[0]) {
         strcpy(s.title, "Song");
     }
+    room_.sets_out = room_.sets;
 }
 
 void Songs::copy(const band::Looper &l, int track, int slot) { room_.copy.put(track, slot, l.pattern(track, slot)); }
@@ -159,7 +167,7 @@ void Songs::copy(const band::Looper &l, int track, int slot) { room_.copy.put(tr
 size_t Songs::write()
 {
     int bars = 0;
-    return band::write_midi(room_.copy, room_.out, room_.check, room_.written, band::kMostFile, bars);
+    return band::write_midi(room_.copy, room_.out, room_.check, room_.written, band::kMostFile, bars, &room_.sets_out);
 }
 
 const char *Songs::change(const cJSON *body, band::Looper &l, uint64_t now)
@@ -194,6 +202,7 @@ void Songs::look(const band::Looper &l, uint64_t now, loop_json::View &v) const
     memcpy(v.song.title, s.title, sizeof v.song.title);
     v.song.title[sizeof v.song.title - 1] = 0;
     v.song.playing = l.song() == &room_.song;
+    v.song.sounds = band::tracks_of(room_.sets);
     const band::Looper::Place p = l.song_place(now);
     v.song.entry = v.song.playing ? p.entry : -1;
     v.song.began = v.song.playing ? p.began : 0;

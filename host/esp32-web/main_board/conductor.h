@@ -17,6 +17,7 @@
 #include <stdint.h>
 
 #include "band_protocol.h"
+#include "band_song.h"
 #include "clock.h"
 #include "devices.h"
 #include "hands.h"
@@ -305,6 +306,14 @@ public:
     uint32_t bad_frames() const { return bad_; }
     // The settings of one unit. Null while it has told nothing. list: as in View
     const Row *settings(int place, int &count, uint32_t &list, uint8_t *id = nullptr) const;
+    // The settings of a song, see band::in_song(), as this board has them now: of the unit with that
+    // id at that place, -1 while it is not there or has told nothing. kind: of the unit
+    int song_values(int place, const uint8_t id[6], uint8_t &kind, band::SetValue *out, int most) const;
+    // And back to it, all in one go and paced as a knob is: only the numbers it offers now and that
+    // a song keeps, each in its range, counted from the lowest that was kept with it. Gone while it
+    // is away or has told nothing yet, Refused for another kind of unit, NoUnit if another one is
+    // at that place. sent: how many values are on their way
+    Result take_values(int place, const uint8_t id[6], uint8_t kind, const band::SetValue *in, int count, int64_t now, int &sent);
     uint8_t take_notes();  // a bit for each place that has started a note since
     bool keys_held() const;
     int chosen() const { return chosen_; }

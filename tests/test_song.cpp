@@ -505,9 +505,9 @@ struct File {
   std::unique_ptr<MidiReader::Work> work{new MidiReader::Work};
   int bars = 0;
 
-  bool write(const Looper &l, const Song &s, size_t room = band::kMostFile) {
+  bool write(const Looper &l, const Song &s, size_t room = band::kMostFile, const band::Sets *sets = nullptr) {
     bytes.resize(room);
-    const size_t size = band::write_midi(l, s, *reader, bytes.data(), room, bars);
+    const size_t size = band::write_midi(l, s, *reader, bytes.data(), room, bars, sets);
     bytes.resize(size);
     return size > 0;
   }
@@ -617,7 +617,7 @@ uint32_t big4(const std::vector<uint8_t> &b, size_t at) { return uint32_t{b[at]}
 // Where our own records are in one of ours, as write_midi() puts them in the chunk QBnd
 struct Own {
   size_t head = 0, head_size = 0, end = 0;
-  std::vector<std::pair<size_t, size_t>> patterns, tracks, all;  // all: each record with its length in front
+  std::vector<std::pair<size_t, size_t>> patterns, tracks, sets, all;  // all: each record with its length in front
 };
 Own find_own(const std::vector<uint8_t> &b) {
   Own o;
@@ -631,6 +631,7 @@ Own find_own(const std::vector<uint8_t> &b) {
       if (b[p] == 'P') o.patterns.push_back({p, size});
       if (b[p] == 'T') o.tracks.push_back({p, size});
       if (b[p] == 'E') o.end = p;
+      if (b[p] == 'S') o.sets.push_back({p, size});
     }
   }
   return o;
@@ -675,6 +676,38 @@ std::vector<uint8_t> old_style(const std::vector<uint8_t> &b) {
 
 
 }  // namespace
+
+// The settings of three instruments: a SID as host/esp32-web/main/offers.cpp has them, a synth and
+// a MIDI bridge, with lowest values below 0
+void some_sets(band::Sets &s, test::Random &random) {
+  band::clear(s);
+  band::Sets::Track &sid = s.track[0];
+  sid.kind = band::UNIT_SID;
+  const uint16_t fixed[] = {1, 16, 17, 18, 19, 20, 21, 22, 23, 24};
+  for (const uint16_t n : fixed) sid.at[sid.count++] = {n, static_cast<int16_t>(n == 18 ? -36 : 0), static_cast<uint16_t>(random.below(20))};
+  for (int part = 0; part < 3; part++) {
+    for (int i = 0; i < 77; i++) sid.at[sid.count++] = {static_cast<uint16_t>(0x1000 + part * 0x100 + i), static_cast<int16_t>(-static_cast<int>(random.below(3))), static_cast<uint16_t>(random.below(256))};
+  }
+  band::Sets::Track &synth = s.track[2];
+  synth.kind = band::UNIT_SYNTH;
+  synth.at[synth.count++] = {1, 0, 80};
+  synth.at[synth.count++] = {16, 0, 12};
+  synth.at[synth.count++] = {17, 1, 7};
+  band::Sets::Track &gear = s.track[11];
+  gear.kind = band::UNIT_GEAR;
+  gear.at[gear.count++] = {17, -48, static_cast<uint16_t>(band::kFullValue)};
+}
+
+bool same_sets(const band::Sets &a, const band::Sets &b) {
+  for (int t = 0; t < band::kTracks; t++) {
+    const band::Sets::Track &x = a.track[t], &y = b.track[t];
+    if (x.count != y.count || (x.count && x.kind != y.kind)) return false;
+    for (int i = 0; i < x.count; i++) {
+      if (x.at[i].number != y.at[i].number || x.at[i].low != y.at[i].low || x.at[i].value != y.at[i].value) return false;
+    }
+  }
+  return true;
+}
 
 TEST(midi_file_round_trip) {
   for (uint32_t seed = 1; seed <= 25; seed++) {
@@ -1528,4 +1561,168 @@ TEST(midi_file_play_through_that_is_told_it_is_enough) {
       CHECK(!pedal && !bent);
     }
   }
+}
+
+TEST(song_keeps_the_sounds_and_not_the_device) {
+  // What band::in_song() says, for the numbers of every kind of unit
+  using band::in_song;
+  for (const uint8_t unit : {band::UNIT_SID, band::UNIT_SYNTH, band::UNIT_GEAR, band::UNIT_OTHER}) {
+    CHECK(in_song(unit, band::SET_VOLUME, band::SETTING_VALUE));
+    for (uint16_t n = 2; n < band::SET_OWN; n++) CHECK(!in_song(unit, n, band::SETTING_SWITCH));
+    CHECK(!in_song(unit, 4096, band::SETTING_PRESS));
+    CHECK(!in_song(unit, 18, band::SETTING_LEVEL));
+    CHECK(in_song(unit, 17, band::SETTING_VALUE) && in_song(unit, 4096, band::SETTING_CHOICE) && in_song(unit, 19, band::SETTING_SWITCH));
+  }
+  CHECK(!in_song(band::UNIT_GEAR, band::kGearChannel, band::SETTING_VALUE));
+  CHECK(!in_song(band::UNIT_GEAR, band::kGearCable, band::SETTING_VALUE));
+  CHECK(in_song(band::UNIT_SID, band::kGearChannel, band::SETTING_CHOICE));  // the chip model of a SID
+  CHECK(in_song(band::UNIT_GEAR, 21, band::SETTING_VALUE));                  // the sound of the gear
+}
+
+TEST(midi_file_keeps_the_sounds_of_the_instruments) {
+  // Written and read again, exactly. Firmware of before passes over them and still reads all of the
+  // rest as ours. A file without them, and one that is not ours, have none
+  test::Random random(53);
+  Rig rig;
+  random_song(rig, random, 3, 4);
+  std::unique_ptr<band::Sets> sets(new band::Sets), read(new band::Sets);
+  some_sets(*sets, random);
+  File f;
+  if (!CHECK(f.write(rig.looper, rig.song, band::kMostFile, sets.get()))) return;
+  CHECK(f.open() == nullptr && f.reader->ours());
+  CHECK(f.reader->sets(*read));
+  CHECK(same_sets(*sets, *read));
+  CHECK_EQ(band::tracks_of(*read), 1 << 0 | 1 << 2 | 1 << 11);
+  Rig other;
+  MidiReader::Left left;
+  CHECK(f.reader->load(other.looper, other, other.now, other.song, left));
+  CHECK(same_patterns(*rig.store, *other.store));
+
+  const Own own = find_own(f.bytes);
+  if (!CHECK_EQ(own.sets.size(), size_t{3})) return;
+  CHECK_EQ(own.sets[0].second, size_t{5 + 241 * 6});  // the SID's: 10 of its own and 3 sounds of 77
+  std::vector<uint8_t> unknown = f.bytes;
+  for (const auto &r : own.sets) unknown[r.first] = 'Z';  // as firmware of before sees them
+  CHECK(f.reader->open(unknown.data(), unknown.size()) == nullptr && f.reader->ours());
+  CHECK(f.reader->sets(*read) && band::tracks_of(*read) == 0);
+
+  std::vector<uint8_t> old = old_style(f.bytes);
+  CHECK(f.reader->open(old.data(), old.size()) == nullptr && f.reader->ours());
+  CHECK(f.reader->sets(*read) && same_sets(*sets, *read));
+
+  File none;
+  if (!CHECK(none.write(rig.looper, rig.song))) return;
+  CHECK(none.open() == nullptr && none.reader->ours());
+  CHECK(none.reader->sets(*read) && band::tracks_of(*read) == 0);
+  CHECK(none.bytes.size() < f.bytes.size());
+
+  std::vector<uint8_t> changed = f.bytes;  // a note changed by another program
+  if (!CHECK(!own.patterns.empty())) return;
+  changed[own.patterns[0].first + 8] ^= 1;
+  CHECK(f.reader->open(changed.data(), changed.size()) == nullptr && !f.reader->ours());
+  CHECK(!f.reader->sets(*read) && band::tracks_of(*read) == 0);
+}
+
+TEST(midi_file_with_sounds_that_make_no_sense) {
+  // A record of them that is too short, too long, for a track that is not there, twice for one
+  // track, with a value out of range, number 0, none or too many: no settings at all, the rest is
+  // still ours. One cut at the very end of the file is not read past
+  test::Random random(59);
+  Rig rig;
+  random_song(rig, random, 3, 3);
+  std::unique_ptr<band::Sets> sets(new band::Sets), read(new band::Sets);
+  some_sets(*sets, random);
+  File f;
+  if (!CHECK(f.write(rig.looper, rig.song, band::kMostFile, sets.get()))) return;
+  const Own own = find_own(f.bytes);
+  if (!CHECK_EQ(own.sets.size(), size_t{3})) return;
+  const size_t synth = own.sets[1].first;  // of track 2, 3 values
+  const auto spoilt = [&](const std::function<void(std::vector<uint8_t> &)> &spoil) {
+    std::vector<uint8_t> b = f.bytes;
+    spoil(b);
+    const Fenced fenced(b);
+    if (!CHECK(fenced.ok())) return;
+    CHECK(f.reader->open(fenced.data(), b.size()) == nullptr);
+    CHECK(f.reader->ours());
+    CHECK(!f.reader->sets(*read));
+    CHECK_EQ(band::tracks_of(*read), 0);
+  };
+  spoilt([&](std::vector<uint8_t> &b) { b[synth + 3] = 4; });                 // says 4 values, has 3
+  spoilt([&](std::vector<uint8_t> &b) { b[synth + 3] = 2; });                 // says 2
+  spoilt([&](std::vector<uint8_t> &b) { b[synth + 3] = 0; });                 // none
+  spoilt([&](std::vector<uint8_t> &b) { b[synth + 1] = band::kTracks; });     // no such track
+  spoilt([&](std::vector<uint8_t> &b) { b[synth + 1] = 0; });                 // a second one for the SID
+  spoilt([&](std::vector<uint8_t> &b) { b[synth + 5] = 0, b[synth + 6] = 0; });  // number 0
+  spoilt([&](std::vector<uint8_t> &b) { b[synth + 9] = 0, b[synth + 10] = 0x40; });  // value 16384, little end first
+  // Too many: 513 values, all of them there, in place of the 3 of the synth
+  spoilt([&](std::vector<uint8_t> &b) {
+    std::vector<uint8_t> more(4 + 5 + 513 * 6, 1);
+    const uint32_t n = 5 + 513 * 6;
+    for (int i = 0; i < 4; i++) more[i] = static_cast<uint8_t>(n >> (24 - 8 * i));
+    more[4] = 'S', more[5] = 2, more[6] = band::UNIT_SYNTH, more[7] = 513 & 255, more[8] = 513 >> 8;
+    const size_t at = synth - 4, old = 4 + own.sets[1].second;
+    b.erase(b.begin() + static_cast<long>(at), b.begin() + static_cast<long>(at + old));
+    b.insert(b.begin() + static_cast<long>(at), more.begin(), more.end());
+    size_t chunk = 0;
+    for (size_t i = 14; i + 8 <= b.size(); i++) {
+      if (memcmp(&b[i], "QBnd", 4) == 0) chunk = i;
+    }
+    const uint32_t size = static_cast<uint32_t>(b.size() - chunk - 8);
+    for (int i = 0; i < 4; i++) b[chunk + 4 + static_cast<size_t>(i)] = static_cast<uint8_t>(size >> (24 - 8 * i));
+  });
+  // A record of 1 to 4 bytes at the very end of the file
+  for (uint8_t length = 1; length <= 4; length++) {
+    spoilt([&](std::vector<uint8_t> &b) {
+      size_t chunk = 0;
+      for (size_t i = 14; i + 8 <= b.size(); i++) {
+        if (memcmp(&b[i], "QBnd", 4) == 0) chunk = i;
+      }
+      const uint8_t record[5] = {0, 0, 0, length, 'S'};
+      b.insert(b.end(), record, record + 5);
+      b.resize(b.size() + length - 1, 1);
+      const uint32_t size = static_cast<uint32_t>(b.size() - chunk - 8);
+      for (int i = 0; i < 4; i++) b[chunk + 4 + static_cast<size_t>(i)] = static_cast<uint8_t>(size >> (24 - 8 * i));
+    });
+  }
+}
+
+TEST(midi_file_with_sounds_that_is_broken) {
+  // Bytes changed, mostly in our chunk, and cut off. Settings that come out fit in a record, and the
+  // rest is read as before
+  test::Random random(61);
+  Rig rig;
+  random_song(rig, random, 3, 3);
+  std::unique_ptr<band::Sets> sets(new band::Sets), read(new band::Sets);
+  some_sets(*sets, random);
+  File good;
+  if (!CHECK(good.write(rig.looper, rig.song, band::kMostFile, sets.get()))) return;
+  const Own own = find_own(good.bytes);
+  if (!CHECK(!own.sets.empty())) return;
+  const size_t from = own.sets[0].first - 4, size = good.bytes.size() - from;
+  File f;
+  int ours = 0, with = 0, without = 0;
+  for (int i = 0; i < 3000; i++) {
+    f.bytes = good.bytes;
+    if (random.below(4) == 0) f.bytes.resize(from + random.below(static_cast<uint32_t>(size)));
+    for (uint32_t k = 1 + random.below(4); k > 0; k--) {
+      const size_t at = from + random.below(static_cast<uint32_t>(f.bytes.size() - from));
+      f.bytes[at] = static_cast<uint8_t>(random.below(3) ? random.below(256) : f.bytes[at] ^ 0x40);
+    }
+    if (f.open() || !f.reader->ours()) continue;
+    ours++;
+    if (!f.reader->sets(*read)) {
+      CHECK_EQ(band::tracks_of(*read), 0);
+      without++;
+      continue;
+    }
+    with++;
+    for (const band::Sets::Track &t : read->track) {
+      if (t.count > band::kMostSet) CHECK(false);
+      for (int k = 0; k < t.count; k++) {
+        if (t.at[k].number == 0 || t.at[k].value > band::kFullValue) CHECK(false);
+      }
+    }
+  }
+  CHECK(ours > 500);  // 641 when it was written
+  CHECK(with > 300 && without > 100);  // 477 and 164
 }

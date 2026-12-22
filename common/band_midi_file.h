@@ -14,6 +14,10 @@
  * written. A number made from all notes tells. If another program has changed them, the notes
  * count, and the file is read like one from anywhere else.
  *
+ * The settings of the instrument of each track (band::Sets, what band::in_song() keeps) go into
+ * that chunk too, one record for each track. They are read back only with the patterns, from a
+ * file that is ours(). A file without them, or one of before, has none, and nothing is set.
+ *
  * A file from anywhere else is a list of parts, one for each channel of each of its tracks.
  * Somebody says which part goes to which instrument, or takes what propose() says. It is cut
  * into pieces of 4 to 64 bars, and pieces that are the same become one pattern. What does not
@@ -62,8 +66,10 @@ int bars_to_play(const Looper &l, const Song &s);
 void play_through(const Looper &l, const Song &s, int track, int bars, MidiOut &out);
 
 // The size, or 0 if the patterns alone are more than fits. If there is no room for all the song
-// written out, other programs get the first `bars` of it, and here nothing is lost.
-size_t write_midi(const Looper &l, const Song &s, class MidiReader &reader, uint8_t *out, size_t room, int &bars);
+// written out, other programs get the first `bars` of it, and here nothing is lost. sets: of the
+// instruments, null for none
+size_t write_midi(const Looper &l, const Song &s, class MidiReader &reader, uint8_t *out, size_t room, int &bars,
+                  const Sets *sets = nullptr);
 
 class MidiReader {
  public:
@@ -123,6 +129,10 @@ class MidiReader {
   int beats() const { return beats_; }
   int bars() const { return bars_; }
   int64_t date() const { return date_; }  // only of our own ones, 0 if it is not known
+  // The settings of the instruments, of a file that is ours(). False, and none, if it is not, or
+  // one of its records of them makes no sense. Their numbers and values are only checked for what
+  // fits in a record: the main board checks them against what each instrument offers
+  bool sets(Sets &out) const;
 
   // Which part goes where: -1 for nowhere. One of ours to its own track, channel 10 to the drums,
   // then by name, then the parts with the most notes first
@@ -147,7 +157,7 @@ class MidiReader {
                       Looper::Host &host, uint64_t now, Song &s, Left &left);
 
  private:
-  friend size_t write_midi(const Looper &, const Song &, MidiReader &, uint8_t *, size_t, int &);
+  friend size_t write_midi(const Looper &, const Song &, MidiReader &, uint8_t *, size_t, int &, const Sets *);
   struct Found {  // one event, with the time in our ticks
     uint16_t chunk;
     uint8_t channel, kind, a, b;
@@ -188,6 +198,8 @@ class MidiReader {
     size_t at, size;
   } place_[kTracks * kSlots] = {};
   bool odd_ = false;  // one of them makes no sense
+  struct Place set_place_[kTracks] = {};  // the record of the settings of each track, at 0 if none
+  bool sets_odd_ = false;  // one of those makes no sense, or there are two for one track
   uint32_t crc_ = 0;  // as the file says
 
   // While a chunk is read: the keys that are down

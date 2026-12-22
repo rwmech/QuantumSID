@@ -1263,6 +1263,74 @@ const Conductor::Row *Conductor::settings(int place, int &count, uint32_t &list,
     return rows_.row[place - 1];
 }
 
+// A row is looked for from the one after the last that was found, since a song keeps them in the
+// order of the list. Only a number that is not offered any more costs a whole round, so a hostile
+// file of 512 such takes 512 by 512 comparisons at most
+int Conductor::song_values(int place, const uint8_t id[6], uint8_t &kind, band::SetValue *out, int most) const
+{
+    if (!in_band(place) || memcmp(unit_[place - 1].id, id, 6) != 0 || !unit_[place - 1].list) {
+        return -1;
+    }
+    const Unit &u = unit_[place - 1];
+    const Row *const rows = rows_.row[place - 1];
+    kind = u.kind;
+    int n = 0;
+    for (int i = 0; i < u.have && n < most; i++) {
+        if (band::in_song(u.kind, rows[i].number, rows[i].kind)) {
+            out[n++] = {rows[i].number, rows[i].low, rows[i].value};
+        }
+    }
+    return n;
+}
+
+Conductor::Result Conductor::take_values(int place, const uint8_t id[6], uint8_t kind, const band::SetValue *in, int count, int64_t now,
+                                         int &sent)
+{
+    now_ = now;
+    sent = 0;
+    Unit *const u = at(place);
+    if (!u || memcmp(u->id, id, sizeof u->id) != 0) {
+        return Result::NoUnit;
+    }
+    if (!u->here || !u->list || !u->have) {
+        return Result::Gone;
+    }
+    if (u->kind != kind) {
+        return Result::Refused;
+    }
+    Row *const rows = rows_.row[u - unit_];
+    int next = 0;
+    for (int k = 0; k < count; k++) {
+        int i = -1;
+        for (int n = 0; n < u->have && i < 0; n++) {
+            const int j = (next + n) % u->have;
+            i = u->number[j] == in[k].number ? j : -1;
+        }
+        if (i < 0) {
+            continue;  // it offers that one no more
+        }
+        next = i + 1;
+        Row &r = rows[i];
+        const int32_t steps = int32_t{in[k].low} + in[k].value - r.low;
+        if (!band::in_song(u->kind, r.number, r.kind) || steps < 0 || steps > r.steps) {
+            continue;
+        }
+        r.value = static_cast<uint16_t>(steps);
+        r.dirty = true;
+        r.has_told = false;
+        r.held_until = now + kHoldUs;
+        r.changed_at = now;
+        soil(*u, i);
+        sent++;
+    }
+    if (sent) {
+        u->changed_at = now;
+        news_++;
+        pump(*u, now);
+    }
+    return Result::Ok;
+}
+
 // The skin of the band ---------------------------------------------------------------------------
 
 void Conductor::tell_skin(Unit &u, int64_t now)

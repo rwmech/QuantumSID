@@ -127,6 +127,11 @@ void state(Json &j, const char *key, const View &v)
     j.obj("song").str("title", v.song.title).num("entries", v.song.entries).num("bars", v.song.bars);
     j.flag("playing", v.song.playing).num("entry", v.song.entry).num("began", v.song.began);
     j.str("name", v.song.name).flag("unsaved", v.song.unsaved);
+    int sounds = 0;
+    for (int i = 0; i < band::kTracks; i++) {
+        sounds += v.song.sounds >> i & 1;
+    }
+    j.num("sounds", sounds);  // instruments whose settings the song keeps
     if (v.song.copy) {
         j.str("copy", v.song.copy_of);
     } else {

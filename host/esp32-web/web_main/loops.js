@@ -834,7 +834,10 @@ function showShelf() {
       k('songSave', 'Download MIDI file')),
     shelfList ? small(list.length + ' of 64 songs, ' + (shelfList.free / 1048576).toFixed(1) + ' MB free') : small('Reading the list'),
     el('div', { className: 'loop-push' }, k('shelfClose', 'Close')));
-  const parts = [head];
+  // What the board keeps of the instruments with the song, see band::in_song() in common/band_song.h
+  const kept = s.sounds ? 'This song keeps the sounds of ' + (s.sounds === 1 ? '1 instrument' : s.sounds + ' instruments') +
+    '. Open, and Play song from the beginning, set them again.' : 'Save keeps the sounds of every instrument with the song.';
+  const parts = [head, el('p', { className: 'quiet loop-kept' }, kept)];
   const typing = box.querySelector('.loop-ask input');  // drawn again while somebody types: what is typed stays
   if (question) {
     const ask = el('div', { className: 'loop-ask', role: 'group', 'aria-label': question.words }, el('p', {}, question.words));
@@ -909,8 +912,9 @@ const SHOW = {
     const s = songNow(), words = (s.name || 'New song') + (s.unsaved ? ' *' : '');
     text(n, words);
     n.title = (s.unsaved ? 'Not saved. ' : '') + 'Songs on the board';
-    if (shelfOpen && n.dataset.was !== words) showShelf();  // the open one is marked in the list
-    n.dataset.was = words;
+    const was = words + '/' + (s.sounds || 0);  // the open one is marked in the list, with what it keeps
+    if (shelfOpen && n.dataset.was !== was) showShelf();
+    n.dataset.was = was;
   },
   recover: (n) => {
     const copy = songNow().copy;

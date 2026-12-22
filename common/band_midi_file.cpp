@@ -28,6 +28,12 @@ constexpr int kBend = 120, kPressure = 121, kProgram = 122;  // in last_, behind
 
 // The events of our own, by the letter behind the mark
 constexpr uint8_t kHead = 'H', kPattern = 'P', kEnd = 'E', kTrack = 'T';
+// The settings of the instrument of a track: S, track, kind of the instrument, count (2), then for
+// each number (2), lowest (2) and value (2), little end first as in the head. Not in the CRC of the
+// end, so that firmware of before, which passes over a letter it does not know, still finds all
+// of its own whole
+constexpr uint8_t kSet = 'S';
+constexpr size_t kSetHead = 5, kSetValue = 6;
 constexpr size_t kMark = sizeof(kOwnMark);
 constexpr size_t kTrackSize = 5 + Song::kName;             // in the head, for each track
 constexpr size_t kSumAt = 16;                              // in the head: the sum of the notes
@@ -189,6 +195,20 @@ void put_head(Bytes &out, const Song &s, int patterns) {
   }
 }
 
+void put_set(Bytes &out, const Sets::Track &t, int track) {
+  const size_t count = std::min<size_t>(t.count, kMostSet);
+  out.big(static_cast<uint32_t>(kSetHead + count * kSetValue), 4);
+  const uint8_t h[kSetHead] = {kSet, static_cast<uint8_t>(track), t.kind, static_cast<uint8_t>(count), static_cast<uint8_t>(count >> 8)};
+  out.put(h, sizeof(h));
+  for (size_t i = 0; i < count; i++) {
+    uint8_t v[kSetValue];
+    put_number(v, t.at[i].number, 2);
+    put_number(v + 2, static_cast<uint16_t>(t.at[i].low), 2);
+    put_number(v + 4, t.at[i].value, 2);
+    out.put(v, sizeof(v));
+  }
+}
+
 void put_pattern(Bytes &out, const Pattern &p, int track, int slot) {
   const int count = p.count();
   out.big(static_cast<uint32_t>(6 + static_cast<size_t>(count) * kEventSize), 4);
@@ -321,7 +341,7 @@ void play_through(const Looper &l, const Song &s, int track, int bars, MidiOut &
   lift(all, false, false);
 }
 
-size_t write_midi(const Looper &l, const Song &s, MidiReader &reader, uint8_t *out, size_t room, int &bars) {
+size_t write_midi(const Looper &l, const Song &s, MidiReader &reader, uint8_t *out, size_t room, int &bars, const Sets *sets) {
   bars = 0;
   if (!is_good(s)) return 0;
   bool used[kTracks];
@@ -376,6 +396,7 @@ size_t write_midi(const Looper &l, const Song &s, MidiReader &reader, uint8_t *o
         b.big(4, 4);
         b.put(whose[i], 4);
       }
+      if (sets && sets->track[i].count) put_set(b, sets->track[i], i);
     }
     const uint8_t end[5] = {kEnd};
     b.big(sizeof(end), 4);
@@ -558,7 +579,42 @@ void MidiReader::own_record(const uint8_t *p, size_t size) {
     odd_ = odd_ || end_ || size != 5;
     end_ = at;
     if (size == 5) crc_ = static_cast<uint32_t>(get_number(p + 1, 4));
+  } else if (p[0] == kSet) {
+    if (size < kSetHead || p[1] >= kTracks || set_place_[p[1]].at) {
+      sets_odd_ = true;
+    } else {
+      set_place_[p[1]] = {at, size};
+    }
   }
+}
+
+bool MidiReader::sets(Sets &out) const {
+  clear(out);
+  if (!ours_ || sets_odd_) return false;
+  for (int t = 0; t < kTracks; t++) {
+    if (!set_place_[t].at) continue;
+    const uint8_t *p = data_ + set_place_[t].at;
+    const size_t size = set_place_[t].size, count = static_cast<size_t>(get_number(p + 3, 2));
+    if (count > kMostSet || size != kSetHead + count * kSetValue) {
+      clear(out);
+      return false;
+    }
+    Sets::Track &to = out.track[t];
+    to.kind = p[2];
+    p += kSetHead;
+    for (size_t i = 0; i < count; i++, p += kSetValue) {
+      SetValue &v = to.at[i];
+      v.number = static_cast<uint16_t>(get_number(p, 2));
+      v.low = static_cast<int16_t>(get_number(p + 2, 2));
+      v.value = static_cast<uint16_t>(get_number(p + 4, 2));
+      if (v.number == 0 || v.value > kFullValue) {
+        clear(out);
+        return false;
+      }
+    }
+    to.count = static_cast<uint16_t>(count);
+  }
+  return true;
 }
 
 uint32_t MidiReader::own_crc() const {
@@ -638,6 +694,8 @@ const char *MidiReader::open(const uint8_t *data, size_t size) {
   date_ = 0;
   sum_ = 0;
   head_ = head_size_ = end_ = 0;
+  memset(set_place_, 0, sizeof(set_place_));
+  sets_odd_ = false;
   memset(title_, 0, sizeof(title_));
   memset(chunk_track_, -1, sizeof(chunk_track_));
   if (size > kMostFile) return "The file is larger than 512 KB";

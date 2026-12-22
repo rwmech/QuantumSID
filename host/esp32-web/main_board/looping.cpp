@@ -265,6 +265,11 @@ const char *Looping::change(const cJSON *body, int64_t now, uint32_t &changed)
             looper_.keep_song(band::Looper::What::Title);
         }
         const char *const problem = songs_.change(body, looper_, static_cast<uint64_t>(now_));
+        const cJSON *const play = cJSON_GetObjectItemCaseSensitive(body, "play");
+        if (!problem && cJSON_IsNumber(play) && play->valueint == 0) {  // from its start: its sounds again
+            sets_due(band::tracks_of(songs_.sets()));
+            send_sets(now_);
+        }
         deliver();
         changed = 0;
         return problem;
@@ -473,6 +478,8 @@ const char *Looping::load_song(const cJSON *body, int64_t now, Json &left)
     }
     songs_.swap_in(there, looper_, *this, static_cast<uint64_t>(now_));
     take_clock(songs_.song());
+    sets_due(band::tracks_of(songs_.sets()));
+    send_sets(now_);
     deliver();
     songs_.left(left);
     name_[0] = 0;  // from elsewhere: a new song that is not saved
@@ -496,6 +503,37 @@ void Looping::take_clock(const band::Song &s)
     if (tempo || beats) {
         band_.clock_kept();
         g.sent = true;
+    }
+}
+
+void Looping::sets_due(uint16_t tracks)
+{
+    sets_due_ = 0;
+    for (int i = 0; i < kPlaces; i++) {
+        if ((tracks >> i & 1) && owner_[i].is == Owner::Is::Ready) {
+            sets_due_ = static_cast<uint16_t>(sets_due_ | 1u << i);
+            memcpy(due_id_[i], owner_[i].id, sizeof due_id_[i]);
+        }
+    }
+}
+
+// Up to about 240 values for a SID, which the band sends as SETTINGs of 56, paced as for a knob.
+// Each track holds the lock of the band only for its own, and it is never held while the radio sends
+void Looping::send_sets(int64_t now)
+{
+    const band::Sets &sets = songs_.sets();
+    for (int i = 0; i < kPlaces; i++) {
+        if (!(sets_due_ >> i & 1)) {
+            continue;
+        }
+        const band::Sets::Track &t = sets.track[i];
+        Held g(conductor_);
+        int sent = 0;
+        const Conductor::Result r = band_.take_values(i + 1, due_id_[i], t.kind, t.at, t.count, now, sent);
+        g.sent = sent > 0;
+        if (r != Conductor::Result::Gone) {  // taken, or not for this one: another kind, another instrument
+            sets_due_ = static_cast<uint16_t>(sets_due_ & ~(1u << i));
+        }
     }
 }
 
@@ -575,6 +613,7 @@ const char *Looping::shelf(const cJSON *body, int64_t now, Json &out)
         snprintf(name_, sizeof name_, "%s", to);
         saved_ = copied_ = changes;  // what changed while it was written is not saved
         dirty_ = false;
+        songs_.keep_sets();  // what the instruments were set to is the song now
         drop_own_copy();
         out.str("name", name_);
         return nullptr;
@@ -602,7 +641,7 @@ const char *Looping::shelf(const cJSON *body, int64_t now, Json &out)
             Held g(loops_);
             catch_up(now);
             looper_.clear_all(static_cast<uint64_t>(now_), *this);
-            songs_.clear();
+            songs_.clear();  // what was still due goes nowhere now
             deliver();
         }
         drop_own_copy();
@@ -702,6 +741,12 @@ void Looping::drop_own_copy()
 
 void Looping::keep_copy(int64_t now)
 {
+    {
+        Held g(loops_);
+        if (sets_due_) {
+            send_sets(std::max(now_, now));
+        }
+    }
     song_list::List &list = room_.songs;
     if (!list.loaded()) {
         if (now >= list_at_ && take_file()) {
@@ -741,6 +786,8 @@ void Looping::keep_copy(int64_t now)
 // Pattern by pattern into a copy, as store() does, and the file is made from that
 size_t Looping::write_song(int64_t date, int64_t now)
 {
+    bool ready[kPlaces];
+    uint8_t id[kPlaces][6];
     {
         Held g(loops_);
         catch_up(now);
@@ -748,7 +795,22 @@ size_t Looping::write_song(int64_t date, int64_t now)
         const char *names[band::kTracks];
         instruments(list, names, now_);
         songs_.prepare(looper_, date, names, tempo_, beats_);
+        for (int i = 0; i < kPlaces; i++) {
+            ready[i] = owner_[i].is == Owner::Is::Ready;
+            memcpy(id[i], owner_[i].id, sizeof id[i]);
+        }
         deliver();
+    }
+    // What each instrument is set to now. One that has not told it keeps what the song had
+    band::Sets &sets = songs_.sets_out();
+    for (int i = 0; i < kPlaces; i++) {
+        uint8_t kind = 0;
+        Held g(conductor_);
+        const int n = ready[i] ? band_.song_values(i + 1, id[i], kind, sets.track[i].at, band::kMostSet) : -1;
+        if (n >= 0) {
+            sets.track[i].kind = kind;
+            sets.track[i].count = static_cast<uint16_t>(n);
+        }
     }
     for (int track = 0; track < band::kTracks; track++) {
         for (int slot = 0; slot < band::kSlots; slot++) {
@@ -783,6 +845,7 @@ bool Looping::news(int64_t now)
     add(v.past.changes);
     add(static_cast<uint32_t>(v.first_key | v.stay << 1 | v.kept << 2 | v.metronome << 3 | v.lead_in << 8 | v.new_bars << 16));
     add(static_cast<uint32_t>(v.song.playing | v.song.entries << 1 | (v.song.entry & 0xFF) << 9 | (v.song.bars & 0x7FFF) << 17));
+    add(v.song.sounds);
     for (const char *c = v.song.title; *c; c++) {
         add(static_cast<uint8_t>(*c));
     }

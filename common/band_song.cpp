@@ -45,6 +45,19 @@ void make_empty(Song &s) {
   memset(s.scene, kNothing, sizeof(s.scene));
 }
 
+void clear(Sets &s) {
+  for (Sets::Track &t : s.track) {
+    t.kind = 0;
+    t.count = 0;
+  }
+}
+
+uint16_t tracks_of(const Sets &s) {
+  uint16_t bits = 0;
+  for (int i = 0; i < kTracks; i++) bits = static_cast<uint16_t>(bits | (s.track[i].count ? 1u << i : 0u));
+  return bits;
+}
+
 bool is_good(const Song &s) {
   if (s.tempo < kSlowest || s.tempo > kFastest || s.beats < 1 || s.beats > kSongBeats) return false;
   if (s.scenes > kScenes || s.entries > kMostEntries) return false;

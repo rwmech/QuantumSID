@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -99,9 +100,54 @@ struct Unit : BandUnit::Host {
     }
     void keyboard(const band::Keyboard &k) override { keyboards++, keyboard_is = k; }
     void left() override {}
-    int rows() override { return settings ? 3 + has_switch : 0; }
+    // Or a list as long as the SID's in host/esp32-web/main/offers.cpp: its 23 numbers with their
+    // kinds and ranges, then 77 for each of its three sounds, of which every seventh starts below 0
+    bool sid_list = false;
+    std::map<uint16_t, uint16_t> sid_value;  // in steps above the lowest
+    static constexpr int kSidRows = 23 + 3 * 77;
+    static void sid_row(int i, band::SettingRow &r)
+    {
+        static const struct {
+            uint16_t number;
+            uint8_t kind;
+            int16_t low, high;
+        } kFixed[23] = {{1, band::SETTING_VALUE, 0, 255}, {2, band::SETTING_SWITCH, 0, 1}, {3, band::SETTING_SWITCH, 0, 1},
+                        {4, band::SETTING_SWITCH, 0, 1}, {5, band::SETTING_SWITCH, 0, 1}, {6, band::SETTING_SWITCH, 0, 1},
+                        {16, band::SETTING_CHOICE, 0, 2}, {17, band::SETTING_CHOICE, 0, 19}, {18, band::SETTING_VALUE, -36, 36},
+                        {19, band::SETTING_SWITCH, 0, 1}, {20, band::SETTING_SWITCH, 0, 1}, {21, band::SETTING_SWITCH, 0, 1},
+                        {22, band::SETTING_CHOICE, 0, 111}, {23, band::SETTING_CHOICE, 0, 111}, {24, band::SETTING_CHOICE, 0, 111},
+                        {25, band::SETTING_PRESS, 0, 1}, {26, band::SETTING_PRESS, 0, 1}, {27, band::SETTING_PRESS, 0, 1},
+                        {28, band::SETTING_PRESS, 0, 1}, {29, band::SETTING_PRESS, 0, 1}, {30, band::SETTING_PRESS, 0, 1},
+                        {31, band::SETTING_PRESS, 0, 1}, {32, band::SETTING_PRESS, 0, 1}};
+        r = {};
+        if (i < 23) {
+            r.number = kFixed[i].number;
+            r.kind = kFixed[i].kind;
+            r.low = kFixed[i].low;
+            r.high = kFixed[i].high;
+        } else {
+            const int part = (i - 23) / 77, field = (i - 23) % 77;
+            r.number = static_cast<uint16_t>(0x1000 + part * 0x100 + field);
+            r.kind = band::SETTING_VALUE;
+            r.low = static_cast<int16_t>(field % 7 ? 0 : -64);
+            r.high = static_cast<int16_t>(field % 7 ? 255 : 63);
+        }
+        strcpy(r.name, "Setting");
+    }
+    uint16_t sid(uint16_t number) const
+    {
+        const auto v = sid_value.find(number);
+        return v == sid_value.end() ? 0 : v->second;
+    }
+
+    int rows() override { return sid_list ? kSidRows : settings ? 3 + has_switch : 0; }
     void row(int i, band::SettingRow &r) override
     {
+        if (sid_list) {
+            sid_row(i, r);
+            r.value = r.kind == band::SETTING_PRESS ? 0 : sid(r.number);
+            return;
+        }
         static const uint16_t kNumbers[] = {1, 2, 16, band::SET_SHARES_PORT};
         static const int16_t kHigh[] = {255, 1, 2047, 1};
         r = {};
@@ -111,13 +157,37 @@ struct Unit : BandUnit::Host {
         r.value = static_cast<uint16_t>(value[i]);
         strcpy(r.name, "Setting");
     }
-    void values(uint16_t *to) override { std::copy(value, value + rows(), to); }
+    void values(uint16_t *to) override
+    {
+        if (!sid_list) {
+            std::copy(value, value + rows(), to);
+            return;
+        }
+        for (int i = 0; i < kSidRows; i++) {
+            band::SettingRow r;
+            sid_row(i, r);
+            to[i] = r.kind == band::SETTING_PRESS ? 0xffff : sid(r.number);
+        }
+    }
     void set(uint16_t number, uint16_t v) override
     {
-        value[number == 1 ? 0 : number == 2 ? 1 : number == band::SET_SHARES_PORT ? 3 : 2] = v;
+        sets.push_back({number, v});
+        if (!sid_list) {
+            value[number == 1 ? 0 : number == 2 ? 1 : number == band::SET_SHARES_PORT ? 3 : 2] = v;
+            return;
+        }
+        for (int i = 0; i < kSidRows; i++) {  // what offers.cpp would refuse is refused here
+            band::SettingRow r;
+            sid_row(i, r);
+            if (r.number == number && r.kind != band::SETTING_PRESS) {
+                CHECK(v <= r.high - r.low);
+                sid_value[number] = v;
+            }
+        }
     }
+    std::vector<std::pair<uint16_t, uint16_t>> sets;  // every value of a SETTING that came, in order
     // As sid_unit.cpp: the switch counts also while it is not listed
-    bool shares_port() override { return value[3] != 0; }
+    bool shares_port() override { return sid_list ? sid(band::SET_SHARES_PORT) != 0 : value[3] != 0; }
     bool set_skin(uint8_t number) override
     {
         skins++;

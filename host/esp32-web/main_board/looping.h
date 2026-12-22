@@ -125,7 +125,8 @@ public:
     }
     void give_file() { file_user_ = 0; }
     // Housekeeping, holding nothing: reads the list once the files are there, and keeps a recovery
-    // copy every 30 s while the song has changes that are not saved
+    // copy every 30 s while the song has changes that are not saved. And sends the settings of the
+    // song to an instrument that could not take them when the song was loaded or played
     void keep_copy(int64_t now);
     static constexpr int64_t kCopyUs = 30000000;
     size_t pattern(int track, int slot, uint8_t *out, size_t room);
@@ -272,6 +273,15 @@ private:
     size_t read_size_ = 0;
     const char *take_in(size_t size, int64_t now);  // a file at song_file() onto the instruments
     void take_clock(const band::Song &s);           // its tempo and bar to the band, under the lock
+    // The settings of the instruments that a song keeps, see band::in_song(), go to them when it is
+    // loaded and when it is played from its start: to each instrument that has the loops of the
+    // song then. One that is away or has not told its list yet gets them when it can, while the
+    // song is open. One that comes later gets nothing, as it gets none of the loops either. A bit
+    // for each track, with the id of the instrument they are for. Under the lock of the loops
+    uint16_t sets_due_ = 0;
+    uint8_t due_id_[kPlaces][6] = {};
+    void sets_due(uint16_t tracks);  // for those that are there now, in place of what was due
+    void send_sets(int64_t now);     // takes the lock of the band for each track
     void drop_own_copy();  // the recovery copy, if it is one made since the start
     uint32_t song_state() const;  // another number when what a MIDI file of the song holds changes
     uint32_t settings_sum() const;  // of the sounds of all tracks, see Looper::Settings
