@@ -1034,7 +1034,11 @@ TEST(stop_all_sound_leaves_each_task_its_own_keys)
 }
 
 // Stop all sound from another task after the round of the key's own task, but before the key
-// begins: the note that goes out after the PANIC ends at once (the review of d14251f)
+// begins: the note that goes out after the PANIC ends at once (the review of d14251f).
+// The keyboards only. A page's key takes its count from what pages_round() returns, and the old
+// code read g_panics on the line after that call: nothing of ours runs between the two reads, so
+// no hook can put a PANIC there, and a test would need a second thread and luck. Only a hook
+// inside pages_round() could, and the firmware gets none for a test (docs/plan.md)
 TEST(stop_all_sound_between_the_round_and_the_key)
 {
     for (const int who : {midi::kKeyboard, midi::kBand}) {
@@ -1042,7 +1046,7 @@ TEST(stop_all_sound_between_the_round_and_the_key)
         midi::shared(true);
         key(0x90, 60, 100, who);  // its round is done
         g_sent.clear();
-        settings::g_in_get = [] { midi::panic(); };  // Transpose is read after the round
+        settings::g_in_get = [] { midi::panic(); };  // fires on MidiChannel, the first settings::get after the round
         key(0x90, 62, 100, who);
         CHECK(!settings::g_in_get);
         const auto on = std::find(g_sent.begin(), g_sent.end(), Sent{0x90, 62, 100});
