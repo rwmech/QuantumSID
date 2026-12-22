@@ -8,7 +8,8 @@
  *
  * A scene says for each track which of its patterns plays, that it is silent, or that it goes
  * on with what it plays. The order is a list of scenes, each with a length in bars. A pattern
- * that is shorter than that is repeated, a longer one is cut off there.
+ * that is shorter than that is repeated, a longer one is cut off there. A scene can have a name,
+ * such as Intro.
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -58,6 +59,7 @@ struct Song {
   Track track[kTracks];
   uint8_t scene[kScenes][kTracks];
   Entry order[kMostEntries];
+  char scene_name[kScenes][kName];  // empty for none. Those behind `scenes` are empty
 };
 
 void make_empty(Song &s);  // 120 beats a minute, 4 in a bar, no scenes

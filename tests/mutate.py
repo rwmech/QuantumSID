@@ -632,16 +632,12 @@ BUGS = [
     ('song_keeps_the_pedal_only_if_asked', 'common/band_looper.cpp', '  if (pedal_ && !pedal) {', '  if (false) {'),
     ('song_plays_as_it_is_written', 'common/band_looper.cpp', '  if (bent_ && !bend) {', '  if (false) {'),
     ('song_starts_anywhere', 'common/band_looper.cpp', '    if (recording(i) || (t.part.changes() && !t.aim)) {', '    if (recording(i)) {'),
-    ('song_changed_while_it_plays', 'common/band_looper.cpp', '      if (same && !t.part.changes()) c = Cue();\n', ''),
     ('song_plays_as_it_is_written', 'common/band_looper.cpp', '    if (c.entry == song_->entries) {\n      t.part.stop(at);', '    if (false) {\n      t.part.stop(at);'),
     ('song_gives_a_track_to_whoever_takes_it', 'common/band_looper.cpp', '  if (over) song_ = nullptr;\n', ''),
     ('song_starts_anywhere', 'common/band_looper.cpp', '    if (clock_.running()) song_from_ = std::max(song_from_, next_bar(i, now));  // the same for all\n', ''),
-    ('song_changed_while_it_plays', 'common/band_looper.cpp', '  if (was.entry >= 0) song_from_ = was.began;\n', ''),
-    ('song_changed_while_it_plays', 'common/band_looper.cpp', '    track_[i].aim = !recording(i);\n  }\n}', '    track_[i].aim = false;\n  }\n}'),
     ('song_stops_and_starts_where_it_can', 'common/band_looper.cpp', '  for (int i = 0; i < kTracks; i++) stop(i, now);\n', ''),
     ('song_starts_anywhere', 'common/band_looper.cpp', '  p.began = song_from_ + began * bar;', '  p.began = began * bar;'),
     ('song_stops_and_starts_where_it_can', 'common/band_looper.cpp', '    end_recording(i, now);\n    track_[i].aim = true;', '    track_[i].aim = true;'),
-    ('song_stops_and_starts_where_it_can', 'common/band_looper.cpp', '  song_start_ = std::min<int>(song_start_, song_->entries - 1);\n', ''),
     ('midi_file_round_trip', 'common/band_midi_file.cpp', '  if (size <= kMark || memcmp(p, kOwnMark, kMark) != 0) return;', '  if (size <= kMark) return;'),
     ('midi_file_changed_elsewhere', 'common/band_midi_file.cpp', ' || own_crc() != crc_) return false;', ') return false;'),
     ('midi_file_long_and_full', 'common/band_midi_file.cpp', '  if (size > kMostFile) return "The file is larger than 512 KB";\n', ''),
@@ -674,6 +670,49 @@ BUGS = [
     ('song_with_numbers_out_of_range', 'common/band_song.cpp', 'if (slot >= kSlots && slot != kNothing && slot != kGoesOn) return false;', 'if (false) return false;'),
     ('song_starts_anywhere', 'common/band_song.cpp', '  if (!w.there() && s.entries && w.bar > bar) return {s.entries, w.bar, kNothing};\n', ''),
     ('midi_file_that_is_broken', 'common/band_midi_file.cpp', ' || own_crc() != crc_) return false;', ') return false;'),
+]
+
+# Scenes and order that change while the song plays, the open pattern, and the names of scenes
+SONG = "common/band_looper.cpp"
+BUGS += [
+    ("song_changed_while_it_plays", SONG, "        song_from_ = was.place.began;\n", "        song_from_ = floor_div(tick, bar) * bar;\n"),
+    ("song_changed_while_it_plays", SONG, "      if (ends >= was.ends || ends >= next) {", "      if (ends >= next) {"),
+    ("song_changed_while_it_plays", SONG, "      if (ends >= was.ends || ends >= next) {", "      if (true) {"),
+    ("song_changed_while_it_plays", SONG, "    song_from_ = next;\n", "    song_from_ = floor_div(tick, bar) * bar;\n"),
+    ("song_changed_while_it_plays", SONG, "      } else if (++song_first_ == song_->entries && song_->repeat) {", "      } else if (++song_first_ == song_->entries) {"),
+    ("song_changed_while_it_plays", SONG, "    t.aim = wants != kAny && wants != before &&", "    t.aim = wants != kAny && wants != before && false &&"),
+    ("song_changed_while_it_plays", SONG, "    if (t.part.tick() <= song_from_) {\n", "    if (false) {\n"),
+    ("song_changed_while_it_plays", SONG, "    if (moved.to[i] < song_->entries) return moved.to[i];", "    if (i < song_->entries) return i;"),
+    ("song_changed_while_it_plays", SONG, "  return song_->repeat ? 0 : song_->entries;", "  return 0;"),
+    ("song_changed_while_it_plays", SONG, "for (int i = 0; i < kTracks; i++) next = std::max(next, next_bar(i, now));", "next = next_bar(2, now);"),
+    ("song_changed_leaves_no_note", SONG, "      earliest = std::max(earliest, t.part.tick());  // what is on its way is cut off there\n", ""),
+    ("song_changed_leaves_no_note", SONG, "(before == kAny || t.part.pattern() == had);", "true;"),
+    ("song_changed_lets_what_goes_on", SONG, "      t.aim = c.bar >= 0 || t.part.pattern() != (c.slot < kSlots ? &mine(i, c.slot) : nullptr);", "      t.aim = true;"),
+    ("song_changed_leaves_no_note", SONG, "    if (recording(i) || theirs || t.aim) continue;", "    if (recording(i) || t.aim) continue;"),
+    ("song_changed_leaves_no_note", SONG, "      if (!recording(i)) stop(i, now);\n", "      stop(i, now);\n"),
+    ("song_changed_leaves_no_note", SONG, "      if (!recording(i)) stop(i, now);\n", ""),
+    ("song_changed_before_it_begins", SONG, "    song_first_ = entry_now(moved, song_first_);\n", ""),
+    ("song_changed_before_it_begins", SONG, "  song_start_ = std::min<int>(entry_now(moved, song_start_), song_->entries - 1);\n", ""),
+    ("song_changed_before_it_begins", SONG, "    song_first_ = song_->entries;\n", ""),
+    ("song_changed_before_it_begins", SONG, "(!song_->repeat || song_first_ >= song_->entries)", "!song_->repeat"),
+    ("song_stops_and_starts_where_it_can", SONG, "std::min<int>(entry_now(moved, song_start_), song_->entries - 1)", "entry_now(moved, song_start_)"),
+    ("song_opens_another_pattern", SONG, "  if (!valid(track, slot) || recording(track)) return false;\n  if (track_", "  if (!valid(track, slot)) return false;\n  if (track_"),
+    ("song_opens_another_pattern", SONG, "  if (track_[track].slot == slot) return true;\n", ""),
+    ("song_opens_another_pattern", SONG, "  if (!plays) return;\n", ""),
+    ("song_opens_another_pattern", SONG, "t.part.changes() ? t.part.coming() != nullptr : t.part.playing();", "t.part.playing();"),
+    ("song_opens_another_pattern", SONG, "  settle(track, true);  // what was played so far belongs to the one that was open\n", ""),
+    ("song_opens_another_pattern", SONG, "      p.slot = was;\n", ""),
+    ("song_opens_another_pattern", SONG, " && recording(what.track)) return false;", " && false) return false;"),
+    ("midi_file_keeps_the_names", "common/band_midi_file.cpp", "  if (size == 0) return;\n  out.big(static_cast<uint32_t>(2", "  out.big(static_cast<uint32_t>(2"),
+    ("midi_file_keeps_the_names", "common/band_midi_file.cpp", "    put_names(b, s);\n", ""),
+    ("midi_file_keeps_the_names", "common/band_midi_file.cpp", "names_.at == 0 || names_odd_ ||", "names_.at == 0 ||"),
+    ("midi_file_keeps_the_names", "common/band_midi_file.cpp", "names_.size < 2 || data_[names_.at + 1] != s.scenes)", "names_.size < 2)"),
+    ("midi_file_keeps_the_names", "common/band_midi_file.cpp", "    if (length >= sizeof(s.scene_name[i]) || length", "    if (length"),
+    ("midi_file_keeps_the_names", "common/band_midi_file.cpp", "  if (p != end) memset(s.scene_name, 0, sizeof(s.scene_name));\n", ""),
+    ("midi_file_keeps_the_names", "common/band_midi_file.cpp", "  names_ = {};\n", ""),
+    ("midi_file_of_a_song_that_is_silent", "common/band_midi_file.cpp", "  reader.open(out, size);\n  if (reader.head_", "  if (reader.open(out, size) || reader.head_"),
+    ("midi_file_of_a_song_that_is_silent", "common/band_midi_file.cpp", "  if (!patterns && !s.scenes) return 0;\n", ""),
+    ("song_with_numbers_out_of_range", "common/band_song.cpp", "    if (memchr(s.scene_name[i], 0, sizeof(s.scene_name[i])) == nullptr) return false;\n", ""),
 ]
 
 # What a review of the looper found, and what its tests had not seen
@@ -948,21 +987,29 @@ BUGS += [
     ("looper_undo_with_a_key_waiting", "common/band_looper.cpp",
      "    if (p.used && p.order == first && !p.head) settle(p.track, true);\n  }\n"
      "  const uint32_t order = forward ? oldest_undone() : newest_done();\n"
-     "  if (order == 0) return false;\n  for (int i = 0; i < copies_n_; i++) {\n"
+     "  if (order == 0) return false;\n  Step what;\n"
+     "  if (about(order, what) && what.what == What::Slot && recording(what.track)) return false;\n"
+     "  for (int i = 0; i < copies_n_; i++) {\n"
      "    Past &p = past_[i];\n    if (!p.used || p.order != order) continue;\n"
      "    p.undone = !forward;\n",
      "  }\n  const uint32_t order = first;\n"
-     "  if (order == 0) return false;\n  for (int i = 0; i < copies_n_; i++) {\n"
+     "  if (order == 0) return false;\n  Step what;\n"
+     "  if (about(order, what) && what.what == What::Slot && recording(what.track)) return false;\n"
+     "  for (int i = 0; i < copies_n_; i++) {\n"
      "    Past &p = past_[i];\n    if (!p.used || p.order != order) continue;\n"
      "    p.undone = !forward;\n    if (!p.head) settle(p.track, true);\n"),
     ("looper_undo_with_a_key_waiting", "common/band_looper.cpp",
      "    if (p.used && p.order == first && !p.head) settle(p.track, true);\n  }\n"
      "  const uint32_t order = forward ? oldest_undone() : newest_done();\n"
-     "  if (order == 0) return false;\n  for (int i = 0; i < copies_n_; i++) {\n"
+     "  if (order == 0) return false;\n  Step what;\n"
+     "  if (about(order, what) && what.what == What::Slot && recording(what.track)) return false;\n"
+     "  for (int i = 0; i < copies_n_; i++) {\n"
      "    Past &p = past_[i];\n    if (!p.used || p.order != order) continue;\n"
      "    p.undone = !forward;\n",
      "  }\n  const uint32_t order = first;\n"
-     "  if (order == 0) return false;\n  for (int i = 0; i < copies_n_; i++) {\n"
+     "  if (order == 0) return false;\n  Step what;\n"
+     "  if (about(order, what) && what.what == What::Slot && recording(what.track)) return false;\n"
+     "  for (int i = 0; i < copies_n_; i++) {\n"
      "    Past &p = past_[i];\n    if (!p.used || p.order != order) continue;\n"
      "    if (!p.head) settle(p.track, true);\n    p.undone = !forward;\n"),
     ("looper_another_instrument", "common/band_looper.cpp",

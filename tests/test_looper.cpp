@@ -1359,7 +1359,7 @@ TEST(looper_undo_for_the_song) {
   CHECK(rig.looper.next_undo(step) && step.track == -1 && step.what == Looper::What::Title);
   CHECK(rig.looper.undo(rig.now, rig) && keeper.name == "one" && rig.looper.muted(1));
   CHECK(rig.looper.redo(rig.now, rig) && keeper.name == "two");
-  keeper.name = std::string(2000, 'x');
+  keeper.name = std::string(LoopStore::kHeadBytes, 'x');
   rig.looper.keep_song(Looper::What::Title);
   keeper.name = "three";
   CHECK(rig.looper.undo(rig.now, rig));

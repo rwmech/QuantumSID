@@ -135,7 +135,45 @@ void random_song(Rig &rig, test::Random &random, int tracks, int entries) {
     }
   }
   for (int i = 0; i < entries; i++) s.order[i] = {static_cast<uint8_t>(random.below(s.scenes)), static_cast<uint8_t>(1 + random.below(5))};
+  const char *const names[5] = {"Intro", "", "Stro\xC3\xB6mung 2", "12345678901234567890123", "Outro"};
+  for (int i = 0; i < s.scenes; i++) strcpy(s.scene_name[i], names[i]);
 }
+
+// As an edit that leaves every entry where it is
+Looper::Moved all_stay(int count) {
+  Looper::Moved m;
+  m.count = count;
+  for (int i = 0; i < band::kMostEntries; i++) m.to[i] = i < count ? static_cast<uint8_t>(i) : band::kNothing;
+  return m;
+}
+
+// What an order is changed to, with where each entry came from. -1: it is new
+struct Order {
+  std::vector<Song::Entry> entry;
+  std::vector<int> from;
+
+  explicit Order(const Song &s) : entry(s.order, s.order + s.entries) {
+    for (int i = 0; i < s.entries; i++) from.push_back(i);
+  }
+  void insert(int at, Song::Entry e) {
+    entry.insert(entry.begin() + at, e);
+    from.insert(from.begin() + at, -1);
+  }
+  void erase(int at) {
+    entry.erase(entry.begin() + at);
+    from.erase(from.begin() + at);
+  }
+  Looper::Moved write(Song &s) const {
+    Looper::Moved m = all_stay(0);
+    m.count = s.entries;
+    for (size_t i = 0; i < entry.size(); i++) {
+      s.order[i] = entry[i];
+      if (from[i] >= 0) m.to[from[i]] = static_cast<uint8_t>(i);
+    }
+    s.entries = static_cast<uint8_t>(entry.size());
+    return m;
+  }
+};
 
 // In the order of time, and what is on one tick in an order that does not matter
 void sort_ticks(std::vector<Note> &v) { std::sort(v.begin(), v.end()); }
@@ -422,6 +460,7 @@ TEST(song_with_numbers_out_of_range) {
   CHECK(bad([](Song &x) { x.scene[0][3] = band::kSlots; }));
   CHECK(!bad([](Song &x) { x.scene[0][3] = band::kGoesOn; }));
   CHECK(!bad([](Song &x) { x.scene[0][3] = band::kNothing; }));
+  CHECK(bad([](Song &x) { memset(x.scene_name[0], 'x', sizeof(x.scene_name[0])); }));
 }
 
 TEST(song_stops_and_starts_where_it_can) {
@@ -448,9 +487,10 @@ TEST(song_stops_and_starts_where_it_can) {
   // Started at the second entry, which is then taken away: it starts at the first
   rig.looper.play_song(&s, 1, rig.now);
   rig.until(rig.now + 2100000);
-  const Looper::Place was = rig.looper.song_place(rig.now);
-  s.entries = 1;
-  rig.looper.song_changed(was, rig.now);
+  const Looper::Was was = rig.looper.song_was(rig.now);
+  Order one(s);
+  one.erase(1);
+  rig.looper.song_changed(was, one.write(s), rig.now);
   rig.halt();
   rig.until(rig.now + 100000);
   rig.run_clock(rig.now + 50000);
@@ -459,40 +499,311 @@ TEST(song_stops_and_starts_where_it_can) {
 }
 
 TEST(song_changed_while_it_plays) {
-  // The order is changed at random all the time. What plays is always what the song says by then
-  for (uint32_t seed = 1; seed <= 20; seed++) {
+  // Scenes and order are changed at random all the time. The entry that plays goes on. If it is
+  // gone or was cut off, the one behind it starts on the next bar line. What plays is always what
+  // the song says by then, and a track that it does not concern is not touched
+  int gone = 0, cut = 0, ended = 0, touched = 0;
+  for (uint32_t seed = 1; seed <= 60; seed++) {
     test::Random random(seed * 13);
     Rig rig;
     random_song(rig, random, 3, 6);
-    rig.song.repeat = true;
-    rig.looper.play_song(&rig.song, 0, rig.now);
-    rig.run_clock(rig.now + 50000);
+    Song &s = rig.song;
+    s.repeat = seed % 3 != 0;
+    // One track that needs its notes early, one that wants them late
+    if (seed % 2) rig.looper.set(0, {0, 0, 300000, 20000}, rig.now, rig);
+    if (seed % 4 == 1) rig.looper.set(1, {0, 0, -100000, 0}, rig.now, rig);
+    rig.looper.play_song(&s, 0, rig.now);
+    rig.run_clock(rig.now + 400000);
+    rig.until(rig.zero + 1000);
     for (int i = 0; i < 60; i++) {
-      rig.until(rig.now + 100000 + random.below(1500000));
-      const Looper::Place was = rig.looper.song_place(rig.now);
-      CHECK(was.entry >= 0);
-      Song &s = rig.song;
-      const uint32_t what = random.below(3);
-      if (what == 0) s.entries = static_cast<uint8_t>(1 + random.below(8));
-      for (int k = 0; k < s.entries; k++) {
-        if (what == 0 || random.below(4) == 0) s.order[k] = {static_cast<uint8_t>(random.below(s.scenes)), static_cast<uint8_t>(1 + random.below(4))};
+      rig.until(rig.now + 700000 + random.below(1500000));
+      const Looper::Was was = rig.looper.song_was(rig.now);
+      if (was.place.entry < 0) {
+        CHECK(!s.repeat);
+        break;
       }
-      if (what == 2) s.scene[random.below(s.scenes)][random.below(3)] = static_cast<uint8_t>(random.below(4));
-      rig.looper.song_changed(was, rig.now);
-      rig.until(rig.now + 20000);
-      const int64_t bar = static_cast<int64_t>((rig.now - rig.zero) / 2000000);
-      const Looper::Place is = rig.looper.song_place(rig.now);
+      const int playing = was.place.entry;
+      int64_t line = 0;  // the next bar line that every track can take
+      for (int t = 0; t < band::kTracks; t++) line = std::max(line, rig.looper.next_bar(t, rig.now));
+      Order o(s);
+      const uint32_t what = random.below(5);
+      const int at = static_cast<int>(random.below(3) ? static_cast<uint32_t>(playing) : random.below(s.entries));
+      const Song::Entry fresh = {static_cast<uint8_t>(random.below(s.scenes)), static_cast<uint8_t>(1 + random.below(4))};
+      if (what == 0 && s.entries > 1) o.erase(at);
+      if (what == 1 && s.entries < 12) o.insert(static_cast<int>(random.below(s.entries + 1u)), fresh);
+      if (what == 2) o.entry[at].bars = fresh.bars;
+      if (what == 3) o.entry[at].scene = fresh.scene;
+      uint8_t before[3];
+      const Pattern *plays[3];
+      int sounds[3];
       for (int t = 0; t < 3; t++) {
-        const uint8_t slot = s.scene[s.order[is.entry].scene][t];
-        const band::Pattern *const wanted = slot < band::kSlots ? &rig.store->pattern[t][slot] : nullptr;
-        if (slot == band::kGoesOn || is.began > bar * 3840) continue;
+        before[t] = s.scene[s.order[playing].scene][t];
+        plays[t] = rig.looper.part(t).pattern();
+        sounds[t] = rig.looper.part(t).sounding();
+      }
+      if (what == 4) s.scene[random.below(s.scenes)][random.below(3)] = random.below(5) ? static_cast<uint8_t>(random.below(4)) : band::kNothing;
+      const Looper::Moved moved = o.write(s);
+      rig.looper.song_changed(was, moved, rig.now);
+      CHECK(rig.looper.song() == &s);
+      // Where it has to be
+      int to = band::kNothing;
+      int64_t from = was.place.began;
+      if (moved.to[playing] != band::kNothing) to = moved.to[playing];
+      const bool there = to != band::kNothing;
+      const bool shorter = there && was.place.began + s.order[to].bars * 3840 < std::min(line, was.ends);
+      if (!there || shorter) {
+        from = line;
+        gone += !there;
+        cut += shorter;
+        int next = shorter ? to + 1 : s.entries;
+        for (int k = playing + 1; !there && k < moved.count; k++) {
+          if (moved.to[k] != band::kNothing) {
+            next = moved.to[k];
+            break;
+          }
+        }
+        to = next < s.entries ? next : s.repeat ? 0 : -1;
+        ended += to < 0;
+      }
+      // Up to the bar line what played goes on
+      if (from == line) {
+        CHECK_EQ(rig.looper.song_place(rig.now).entry, -1);
+        for (int t = 0; t < 3; t++) {
+          if (rig.looper.part(t).tick() < line) CHECK(rig.looper.part(t).pattern() == plays[t]);
+        }
+        rig.until(rig.zero + static_cast<uint64_t>(line) * 500000 / 960 + 110000);
+      } else {
+        rig.looper.tick(rig.now, rig);
+        for (int t = 0; t < 3; t++) {
+          if (rig.looper.part(t).tick() >= was.ends || s.scene[s.order[to].scene][t] != before[t] || before[t] == band::kGoesOn) continue;
+          CHECK(rig.looper.part(t).pattern() == plays[t]);
+          if (sounds[t] && rig.looper.part(t).sounding() == 0) touched++;
+        }
+        rig.until(rig.now + 20000);
+      }
+      const Looper::Place is = rig.looper.song_place(rig.now);
+      if (static_cast<int64_t>((rig.now - rig.zero) * 960 / 500000) >= from + (to < 0 ? 1 : s.order[to].bars) * 3840) continue;
+      CHECK_EQ(is.entry, to);
+      if (to < 0) break;
+      CHECK_EQ(is.began, from);
+      for (int t = 0; t < 3; t++) {
+        const uint8_t slot = s.scene[s.order[to].scene][t];
+        const Pattern *const wanted = slot < band::kSlots ? &rig.store->pattern[t][slot] : nullptr;
+        if (slot == band::kGoesOn || rig.looper.part(t).tick() >= from + s.order[to].bars * 3840 || rig.looper.part(t).tick() <= from) continue;
         CHECK(rig.looper.part(t).pattern() == wanted);
-        if (wanted) CHECK_EQ(rig.looper.part(t).origin(), is.began);
+        if (from == line && wanted) CHECK_EQ(rig.looper.part(t).origin(), from);
       }
     }
     rig.halt();
     for (int t = 0; t < 3; t++) CHECK_EQ(rig.looper.part(t).sounding(), 0);
   }
+  CHECK(gone > 60 && cut > 30 && ended > 3);
+  CHECK(touched < 30);  // notes that came to their own end just then
+}
+
+TEST(song_changed_leaves_no_note_and_no_place_behind) {
+  Rig rig;
+  for (int t = 0; t < 2; t++) {
+    for (int slot = 0; slot < 3; slot++) {
+      rig.store->pattern[t][slot].set_bars(2);
+      rig.store->pattern[t][slot].insert(make_note(0, 2 * 3840, 60 + slot, 90));  // sounds all the time
+    }
+  }
+  Song &s = rig.song;
+  s.scenes = 2;
+  s.entries = 2;
+  s.scene[0][0] = 0, s.scene[0][1] = 0;
+  s.scene[1][0] = 1, s.scene[1][1] = 1;
+  s.order[0] = {0, 8};
+  s.order[1] = {1, 8};
+  rig.looper.play_song(&s, 0, rig.now);
+  rig.run_clock(rig.now + 50000);
+  rig.until(rig.zero + 3000000);
+  const auto holds = [&](int track, int key) { return rig.looper.part(track).holds(static_cast<uint8_t>(key)); };
+  CHECK(holds(0, 60) && holds(1, 60));
+  // Silent, in the middle of a note: it ends at once, the other track does not notice
+  rig.sent.clear();
+  Looper::Was was = rig.looper.song_was(rig.now);
+  s.scene[0][0] = band::kNothing;
+  rig.looper.song_changed(was, all_stay(2), rig.now);
+  rig.until(rig.now + 8000);
+  CHECK(!holds(0, 60) && !rig.looper.part(0).playing());
+  CHECK_EQ(rig.of(0).size(), size_t{1});
+  CHECK(rig.of(1).empty() && holds(1, 60));
+  // Another pattern: from the next note on in its own place, not from its start
+  was = rig.looper.song_was(rig.now);
+  s.scene[0][0] = 2;
+  rig.looper.song_changed(was, all_stay(2), rig.now);
+  rig.until(rig.now + 8000);
+  CHECK(rig.looper.part(0).pattern() == &rig.store->pattern[0][2] && rig.looper.part(0).origin() == 0);
+  // Somebody has the track: it stays with him
+  rig.looper.play(1, 2, rig.now);
+  rig.until(rig.zero + 5000000);
+  CHECK(holds(1, 62));
+  was = rig.looper.song_was(rig.now);
+  s.scene[0][1] = 1;
+  rig.looper.song_changed(was, all_stay(2), rig.now);
+  rig.until(rig.now + 3000000);
+  CHECK(rig.looper.part(1).pattern() == &rig.store->pattern[1][2]);
+  // And if he has only just asked for it
+  rig.looper.play(1, 0, rig.now);
+  was = rig.looper.song_was(rig.now);
+  s.scene[0][1] = 0;
+  rig.looper.song_changed(was, all_stay(2), rig.now);
+  CHECK(rig.looper.part(1).coming() == &rig.store->pattern[1][0]);
+  rig.looper.stop(0, rig.now);
+  was = rig.looper.song_was(rig.now);
+  s.scene[0][0] = 1;
+  rig.looper.song_changed(was, all_stay(2), rig.now);
+  rig.until(rig.now + 2100000);
+  CHECK(!rig.looper.part(0).playing());
+  rig.looper.play(0, 1, rig.now);
+  // No entry is left: all of it stops on the next bar line, and what is recorded goes on
+  rig.until(rig.now + 2100000);
+  rig.looper.record(1, rig.now, rig);
+  CHECK(rig.looper.recording(1));
+  was = rig.looper.song_was(rig.now);
+  Order none(s);
+  none.erase(0);
+  none.erase(0);
+  rig.looper.song_changed(was, none.write(s), rig.now);
+  CHECK(rig.looper.song() == nullptr && rig.looper.recording(1));
+  rig.until(rig.now + 2100000);
+  CHECK(!rig.looper.part(0).playing() && rig.looper.part(0).sounding() == 0);
+  CHECK(rig.looper.recording(1) && rig.looper.part(1).playing());
+  rig.looper.stop_recording(1, rig.now);
+  rig.halt();
+}
+
+TEST(song_changed_lets_what_goes_on_go_on) {
+  // The entry behind the one that is gone only says that the track goes on: it does, in its place
+  Rig rig;
+  rig.store->pattern[0][0].set_bars(4);
+  rig.store->pattern[0][0].insert(make_note(0, 4 * 3840, 60, 90));
+  Song &s = rig.song;
+  s.scenes = 2;
+  s.entries = 3;
+  s.scene[0][0] = 0;
+  s.scene[1][0] = band::kGoesOn;
+  s.order[0] = {0, 4};
+  s.order[1] = {1, 8};
+  s.order[2] = {1, 8};
+  rig.looper.play_song(&s, 0, rig.now);
+  rig.run_clock(rig.now + 50000);
+  rig.until(rig.zero + 11000000);  // a bar and a half into the second one
+  rig.sent.clear();
+  const Looper::Was was = rig.looper.song_was(rig.now);
+  Order o(s);
+  o.erase(1);
+  rig.looper.song_changed(was, o.write(s), rig.now);
+  rig.until(rig.zero + 13000000);
+  CHECK_EQ(rig.looper.song_place(rig.now).entry, 1);
+  CHECK_EQ(rig.looper.song_place(rig.now).began, 6 * 3840);
+  CHECK(rig.looper.part(0).pattern() == &rig.store->pattern[0][0] && rig.looper.part(0).origin() == 0);
+  CHECK(rig.sent.empty());
+}
+
+TEST(song_changed_before_it_begins_and_after_its_end) {
+  Rig rig;
+  for (int slot = 0; slot < 3; slot++) rig.store->pattern[0][slot].insert(make_note(0, 100, 60 + slot, 90));
+  Song &s = rig.song;
+  const auto fresh = [&] {
+    s.scenes = s.entries = 3;
+    s.repeat = false;
+    for (int i = 0; i < 3; i++) s.scene[i][0] = static_cast<uint8_t>(i), s.order[i] = {static_cast<uint8_t>(i), 2};
+  };
+  const auto erase = [&](int entry) {
+    const Looper::Was was = rig.looper.song_was(rig.now);
+    Order o(s);
+    o.erase(entry);
+    rig.looper.song_changed(was, o.write(s), rig.now);
+  };
+  // With the clock standing still
+  fresh();
+  rig.looper.play_song(&s, 1, rig.now);
+  erase(0);
+  erase(0);
+  rig.run_clock(rig.now + 50000);
+  rig.until(rig.zero + 100000);
+  CHECK(rig.looper.part(0).pattern() == &rig.store->pattern[0][2]);
+  // It waits for the bar line: the next one takes its place, at the same time
+  fresh();
+  rig.looper.play_song(&s, 0, rig.now);
+  rig.until(rig.now + 200000);
+  CHECK_EQ(rig.looper.song_place(rig.now).entry, -1);
+  erase(0);
+  rig.until(rig.zero + 2100000);
+  CHECK_EQ(rig.looper.song_place(rig.now).entry, 0);
+  CHECK_EQ(rig.looper.song_place(rig.now).began, 3840);
+  CHECK(rig.looper.part(0).pattern() == &rig.store->pattern[0][1]);
+  // The one it is to begin with is called something else by then
+  rig.looper.stop_song(rig.now);
+  rig.until(rig.zero + 4100000);
+  fresh();
+  rig.looper.play_song(&s, 1, rig.now);
+  rig.until(rig.now + 200000);
+  erase(0);
+  rig.until(rig.zero + 6100000);
+  CHECK(rig.looper.song_place(rig.now).entry == 0 && rig.looper.song_place(rig.now).began == 3 * 3840);
+  CHECK(rig.looper.part(0).pattern() == &rig.store->pattern[0][1]);
+  // Over, but a take holds the song: nothing begins again, and with the take it is gone
+  rig.looper.record(1, rig.now, rig);
+  rig.until(rig.zero + 16100000);
+  CHECK(rig.looper.song() && rig.looper.song_place(rig.now).entry == -1);
+  const Looper::Was was = rig.looper.song_was(rig.now);
+  s.repeat = true;
+  rig.looper.song_changed(was, all_stay(2), rig.now);
+  rig.until(rig.now + 4000000);
+  CHECK(!rig.looper.part(0).playing());
+  rig.looper.record(1, rig.now, rig);
+  rig.until(rig.now + 100000);
+  CHECK(rig.looper.song() == nullptr && !rig.looper.part(0).playing());
+}
+
+TEST(song_opens_another_pattern) {
+  Rig rig;
+  for (int slot = 0; slot < 3; slot++) rig.store->pattern[0][slot].insert(make_note(0, 100, 60 + slot, 90));
+  Looper &l = rig.looper;
+  Looper::Step step;
+  CHECK(l.choose(0, 2, rig.now) && l.slot(0) == 2 && !l.part(0).playing() && !l.part(0).coming());
+  CHECK(l.next_undo(step) && step.what == Looper::What::Slot && step.track == 0);
+  CHECK(l.choose(0, 2, rig.now) && l.undos() == 1);  // it is open: no step
+  CHECK(!l.choose(0, band::kSlots, rig.now) && !l.choose(0, -1, rig.now) && !l.choose(band::kTracks, 0, rig.now) && !l.choose(-1, 0, rig.now));
+  CHECK(l.undo(rig.now, rig) && l.slot(0) == 0);
+  CHECK(l.redo(rig.now, rig) && l.slot(0) == 2);
+  // One that plays makes room on the bar line, one that is about to stop still stops
+  l.play(0, 1, rig.now);
+  rig.run_clock(rig.now + 50000);
+  rig.until(rig.zero + 1000000);
+  CHECK(l.choose(0, 0, rig.now) && l.slot(0) == 0 && l.part(0).pattern() == &rig.store->pattern[0][1]);
+  rig.until(rig.zero + 2100000);
+  CHECK(l.part(0).pattern() == &rig.store->pattern[0][0] && l.part(0).origin() == 3840);
+  l.stop(0, rig.now);
+  CHECK(l.choose(0, 1, rig.now));
+  rig.until(rig.now + 2100000);
+  CHECK(!l.part(0).playing() && l.slot(0) == 1);
+  // Not while it records. What was played before goes into the pattern that was open then, also
+  // while it still waits for an instrument that wants its notes late
+  l.set(0, {0, 0, -400000, 0}, rig.now, rig);
+  l.play(0, 1, rig.now);
+  rig.until(rig.now + 4100000);
+  l.record(0, rig.now, rig);
+  CHECK(!l.choose(0, 2, rig.now) && l.slot(0) == 1);
+  CHECK(!l.undo(rig.now, rig) && l.slot(0) == 1);  // the step is still there after it
+  const uint8_t on[3] = {0x90, 72, 100}, off[3] = {0x80, 72, 0};
+  rig.until(rig.now + 700000);
+  l.key(0, on, rig.now, rig);
+  rig.until(rig.now + 50000);
+  l.key(0, off, rig.now, rig);
+  l.stop_recording(0, rig.now);
+  const int count = l.pattern(0, 2).count();
+  CHECK(l.choose(0, 2, rig.now) && l.slot(0) == 2);
+  CHECK_EQ(l.pattern(0, 1).count(), 2);
+  CHECK_EQ(l.pattern(0, 2).count(), count);
+  CHECK(l.next_undo(step) && step.what == Looper::What::Slot);
+  CHECK(l.undo(rig.now, rig) && l.slot(0) == 1 && l.pattern(0, 1).count() == 2);
+  CHECK(l.next_undo(step) && step.what == Looper::What::Take);
+  rig.halt();
 }
 
 // Files -------------------------------------------------------------------------------------
@@ -516,7 +827,8 @@ struct File {
 
 bool same_song(const Song &a, const Song &b) {
   bool same = strcmp(a.title, b.title) == 0 && a.date == b.date && a.tempo == b.tempo && a.beats == b.beats && a.repeat == b.repeat &&
-              a.scenes == b.scenes && a.entries == b.entries && memcmp(a.scene, b.scene, size_t{a.scenes} * band::kTracks) == 0;
+              a.scenes == b.scenes && a.entries == b.entries && memcmp(a.scene, b.scene, size_t{a.scenes} * band::kTracks) == 0 &&
+              memcmp(a.scene_name, b.scene_name, sizeof(a.scene_name)) == 0;
   for (int i = 0; i < a.entries; i++) same = same && a.order[i].scene == b.order[i].scene && a.order[i].bars == b.order[i].bars;
   for (int i = 0; i < band::kTracks; i++) {
     const Song::Track &x = a.track[i], &y = b.track[i];
@@ -1684,6 +1996,142 @@ TEST(midi_file_with_sounds_that_make_no_sense) {
       for (int i = 0; i < 4; i++) b[chunk + 4 + static_cast<size_t>(i)] = static_cast<uint8_t>(size >> (24 - 8 * i));
     });
   }
+}
+
+namespace {
+
+void big4_at(std::vector<uint8_t> &b, size_t at, size_t n) {
+  for (int i = 0; i < 4; i++) b[at + static_cast<size_t>(i)] = static_cast<uint8_t>(n >> (24 - 8 * i));
+}
+
+// Another record with the names of the scenes in place of the one there is
+std::vector<uint8_t> with_names(const std::vector<uint8_t> &file, const std::vector<std::vector<uint8_t>> &records) {
+  std::vector<uint8_t> b = file;
+  size_t at = 0, old = 0, chunk = 0;
+  for (const auto &r : find_own(b).all) {
+    if (b[r.first + 4] == 'N') at = r.first, old = r.second;
+  }
+  for (size_t i = 14; i + 8 <= b.size(); i += 8 + big4(b, i + 4)) {
+    if (memcmp(&b[i], "QBnd", 4) == 0) chunk = i;
+  }
+  const size_t size = big4(b, chunk + 4);
+  std::vector<uint8_t> more;
+  for (const auto &r : records) {
+    more.insert(more.end(), 4, 0);
+    big4_at(more, more.size() - 4, r.size());
+    more.insert(more.end(), r.begin(), r.end());
+  }
+  b.erase(b.begin() + static_cast<long>(at), b.begin() + static_cast<long>(at + old));
+  b.insert(b.begin() + static_cast<long>(at), more.begin(), more.end());
+  big4_at(b, chunk + 4, size - old + more.size());
+  return b;
+}
+
+}  // namespace
+
+TEST(midi_file_keeps_the_names_of_the_scenes) {
+  test::Random random(67);
+  Rig rig;
+  random_song(rig, random, 3, 4);
+  Song &s = rig.song;
+  s.scenes = 3;
+  for (int i = 0; i < s.entries; i++) s.order[i].scene = static_cast<uint8_t>(i % 3);
+  for (int i = 3; i < band::kScenes; i++) memset(s.scene_name[i], 0, band::Song::kName);
+  strcpy(s.scene_name[0], "Intro");
+  strcpy(s.scene_name[1], "");
+  strcpy(s.scene_name[2], "12345678901234567890123");
+  File f;
+  if (!CHECK(f.write(rig.looper, s))) return;
+  Rig other;
+  MidiReader::Left left;
+  const auto load = [&](const std::vector<uint8_t> &b) {
+    const Fenced fenced(b);
+    if (!CHECK(fenced.ok())) return false;
+    return CHECK(f.reader->open(fenced.data(), b.size()) == nullptr) && CHECK(f.reader->ours()) &&
+           CHECK(f.reader->load(other.looper, other, other.now, other.song, left));
+  };
+  const auto named = [&] {
+    int n = 0;
+    for (const auto &name : other.song.scene_name) n += name[0] != 0;
+    return n;
+  };
+  CHECK(load(f.bytes) && same_song(s, other.song));
+  // Firmware of before passes over the record, as over every one it does not know, and still has
+  // all of the rest as ours: the sum is not over the names
+  size_t at = 0;
+  for (const auto &r : find_own(f.bytes).all) at = f.bytes[r.first + 4] == 'N' ? r.first + 4 : at;
+  if (!CHECK(at > 0)) return;
+  std::vector<uint8_t> b = f.bytes;
+  b[at] = 'Z';
+  CHECK(load(b) && named() == 0 && same_patterns(*rig.store, *other.store));
+  CHECK_EQ(other.song.entries, s.entries);
+  // Without a name the file is byte for byte what it was before there were names
+  CHECK(with_names(f.bytes, {}).size() + 4 + 2 + 3 + 5 + 23 == f.bytes.size());
+  Song plain = s;
+  memset(plain.scene_name, 0, sizeof(plain.scene_name));
+  File g;
+  CHECK(g.write(rig.looper, plain) && g.bytes == with_names(f.bytes, {}));
+  CHECK(load(g.bytes) && named() == 0);
+  // What makes no sense: no names, and the song is there
+  const std::vector<uint8_t> good = {'N', 3, 1, 'a', 0, 2, 'b', 'c'};
+  CHECK(load(with_names(f.bytes, {good})) && named() == 2 && strcmp(other.song.scene_name[2], "bc") == 0);
+  const std::vector<std::vector<uint8_t>> odd = {
+      {'N'}, {'N', 3}, {'N', 2, 1, 'a', 0}, {'N', 4, 1, 'a', 0, 0, 0}, {'N', 3, 1, 'a', 0}, {'N', 3, 1, 'a', 0, 3, 'b', 'c'},
+      {'N', 3, 1, 'a', 0, 1, 'b', 'c'}, {'N', 3, 1, 'a', 0, 255, 'b', 'c'}, {'N', 255, 1, 'a'}, {'N', 4, 1, 'a', 0, 0}};
+  for (const auto &r : odd) CHECK(load(with_names(f.bytes, {r})) && named() == 0);
+  std::vector<uint8_t> too_long = {'N', 3, 0, 0, 24};
+  too_long.insert(too_long.end(), 24, 'x');
+  CHECK(load(with_names(f.bytes, {too_long})) && named() == 0);
+  CHECK(load(with_names(f.bytes, {good, good})) && named() == 0);
+  // As the last but one record of the file, with a length that is past the end of the file
+  b = with_names(f.bytes, {});
+  const size_t end = find_own(b).end - 4, length = big4(b, end) + 4;
+  CHECK_EQ(end + length, b.size());
+  const std::vector<uint8_t> last = {0, 0, 0, 5, 'N', 3, 0, 0, 23};
+  b.insert(b.begin() + static_cast<long>(end), last.begin(), last.end());
+  for (size_t i = 14; i + 8 <= f.bytes.size(); i += 8 + big4(f.bytes, i + 4)) {
+    if (memcmp(&b[i], "QBnd", 4) == 0) big4_at(b, i + 4, b.size() - i - 8);
+  }
+  CHECK(load(b) && named() == 0);
+  // Broken characters are left out
+  CHECK(load(with_names(f.bytes, {{'N', 3, 4, 'a', 0xC3, 7, 'b', 0, 0}})) && strcmp(other.song.scene_name[0], "ab") == 0);
+  // Any bytes at all in it
+  for (int i = 0; i < 2000; i++) {
+    std::vector<uint8_t> r(1 + random.below(80));  // one without a byte is not a record of ours
+    for (uint8_t &c : r) c = static_cast<uint8_t>(random.below(2) ? random.below(6) : random.below(256));
+    r[0] = 'N';
+    if (r.size() > 1 && random.below(4)) r[1] = 3;
+    if (!load(with_names(f.bytes, {r}))) break;
+    CHECK(band::is_good(other.song));
+  }
+}
+
+// Scenes before there is a note in them, or a loop of knobs only: a song all the same. Nothing at
+// all is none
+TEST(midi_file_of_a_song_that_is_silent) {
+  Rig rig, other;
+  MidiReader::Left left;
+  File f;
+  CHECK(!f.write(rig.looper, rig.song));
+  Song &s = rig.song;
+  s.scenes = 1;
+  memset(s.scene[0], band::kNothing, sizeof(s.scene[0]));
+  s.entries = 1;
+  s.order[0] = {0, 4};
+  strcpy(s.scene_name[0], "Intro");
+  const auto comes_back = [&] {
+    return CHECK(f.write(rig.looper, s)) && CHECK(f.reader->ours()) && CHECK(f.reader->load(other.looper, other, other.now, other.song, left)) &&
+           CHECK(same_song(s, other.song)) && CHECK(same_patterns(*rig.store, *other.store));
+  };
+  CHECK(comes_back());
+  rig.store->pattern[0][0].insert(make_note(0, 100, 60, 90));  // a loop, but the scene does not play it
+  CHECK(comes_back());
+  Rig knobs;
+  Event e;
+  const uint8_t turn[3] = {0xB0, 74, 99};
+  CHECK(band::make_event(turn, 960, e));
+  knobs.store->pattern[0][0].insert(e);
+  CHECK(f.write(knobs.looper, knobs.song) && f.reader->ours());
 }
 
 TEST(midi_file_with_sounds_that_is_broken) {
