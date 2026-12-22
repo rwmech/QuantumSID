@@ -45,6 +45,14 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 - Make the screenshots the same on every rebuild: the mocks use the wall clock (mock_server.py:313-439 play time, mock_main.py:160-230 beats) and unseeded random values (mock_main.py:627 load and temperature, mock_server.py:702 velocity). A fixed clock and seed while manual.py shoots would make a rebuild without a change of content the same bytes, and save about 6.5 MB of history each time.
 - manual.py:113: a syntax error in loops/run.py makes `check` crash with a traceback. Without git, tracked() falls back to isfile, so an include could be read from outside the repo.
 
+## The keyboard switch, left from the review of lane/switch (2026-12-21)
+
+- If the switch on the instrument goes 1, 0, 1 within one 40 ms poll after a SETTING from the main board, the unit sends no CHANGED, and the main board keeps 0 while the unit shows 1. BandUnit only compares values at each poll. Older than the switch.
+- conductor.cpp:1215-1218: the pump() after switched() in change() is held by no test. The next tick sends PORT anyway.
+- docs/band-protocol.md: "a knob mapped to 6 counts when the unit has answered with CHANGED" is a little too strong. It counts at the next values() or settle() from that unit.
+- main.js:301: while the list of a unit is read again after a restart, "shares" is null and the switch is gone from the card for that time, as volume and voices are.
+- In band.pdf the label of the switch wraps to two lines and its info icon sits about 12 px right of the one for "Always connect".
+
 ## Bench tool, left from the review of lane/tidy (2026-12-21)
 
 - runner.js:86: a bare 12-hex MAC right next to another hex character (0-9, a-f) is not redacted, for example "dev1AABBCCDDEEFF". The firmware sends none of those. README:58 says "next to _ or letters", which holds only for g-z.
