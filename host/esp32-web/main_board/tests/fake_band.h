@@ -67,6 +67,8 @@ public:
     int again = 0;  // starts of a note that sounds already
     band::Keyboard keyboard = {};
     int keyboards = 0;
+    uint8_t port = 0xff;  // the last PORT, 0xff for none
+    int opened = 0;       // PORT that was not 0
     band::TuneState tune = {};
     band::Tune tune_order = {};  // the last one
     std::vector<uint8_t> orders;
@@ -300,6 +302,13 @@ public:
             CHECK(decode(f.content, f.len, keyboard));
             keyboards++;
             break;
+        case MSG_PORT: {
+            Port use;
+            CHECK(decode(f.content, f.len, use));
+            port = use.use;
+            opened += use.use != PORT_KEEP;
+            break;
+        }
         case MSG_SETTINGS: {
             SettingsAsk ask;
             CHECK(decode(f.content, f.len, ask));

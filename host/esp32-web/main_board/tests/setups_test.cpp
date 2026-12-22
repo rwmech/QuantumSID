@@ -27,7 +27,7 @@ namespace {
 // As in docs/mapper.md, "The notation"
 const char kExample[] =
     "quantumband 1\n"
-    "device akai = 1234:5678 \"Example 49\"\n"
+    "device kb49 = 1234:5678 \"Example 49\"\n"
     "device pads = 1234:9abc \"Example Pads\"\n"
     "instrument sid = sid \"SID\"\n"
     "instrument bass = synth \"Synth\"\n"
@@ -35,10 +35,10 @@ const char kExample[] =
     "instrument drums = sampler \"Drums\"\n"
     "instrument piano = gear \"Example Piano\"\n"
     "\n"
-    "akai:*:keys0..59   -> bass -12      # a split, the lower part an octave down\n"
-    "akai:*:keys60..127 -> flute piano   # and two layered above\n"
-    "akai:1:cc74    -> sid:1-filter-cutoff#4105 20..100%\n"
-    "akai:*:touch   -> sid:volume 50..100%\n"
+    "kb49:*:keys0..59   -> bass -12      # a split, the lower part an octave down\n"
+    "kb49:*:keys60..127 -> flute piano   # and two layered above\n"
+    "kb49:1:cc74    -> sid:1-filter-cutoff#4105 20..100%\n"
+    "kb49:*:touch   -> sid:volume 50..100%\n"
     "pads:10:note36 -> drums:note36\n"
     "pads:10:note37 -> drums:note38 sid:mute toggle   # two at once\n"
     "pads:10:note38 -> none\n"
@@ -356,45 +356,45 @@ TEST(a_change_on_the_page_goes_into_the_text)
     const std::string text = kExample;
     // The split moves up: the two keys lines go, the new ones come where the first was
     const std::string back = changed(text, 1, split(64, 2, -12, 3));
-    const size_t keys = back.find("akai:*:keys0..63 -> bass -12  # a split, the lower part an octave down\n"
-                                  "akai:*:keys64..127 -> flute piano  # and two layered above\n");
+    const size_t keys = back.find("kb49:*:keys0..63 -> bass -12  # a split, the lower part an octave down\n"
+                                  "kb49:*:keys64..127 -> flute piano  # and two layered above\n");
     CHECK(keys != std::string::npos);
     CHECK(back.find("keys0..59") == std::string::npos && back.find("keys60..127") == std::string::npos);
     // Everything else as it was, comments and spaces too
-    for (const char *kept : {"instrument piano = gear \"Example Piano\"\n\nakai", "akai:1:cc74    -> sid:1-filter-cutoff#4105 20..100%\n",
+    for (const char *kept : {"instrument piano = gear \"Example Piano\"\n\nkb49", "kb49:1:cc74    -> sid:1-filter-cutoff#4105 20..100%\n",
                              "pads:10:note37 -> drums:note38 sid:mute toggle   # two at once\n", "pads:*:cc21    -> piano:2:cc7 backwards\n"}) {
         CHECK(back.find(kept) != std::string::npos);
     }
     std::string want = text;
-    want.replace(want.find("akai:*:keys0..59"), strlen("akai:*:keys0..59   -> bass -12      "), "akai:*:keys0..63 -> bass -12  ");
-    want.replace(want.find("akai:*:keys60..127"), strlen("akai:*:keys60..127 -> flute piano   "), "akai:*:keys64..127 -> flute piano  ");
+    want.replace(want.find("kb49:*:keys0..59"), strlen("kb49:*:keys0..59   -> bass -12      "), "kb49:*:keys0..63 -> bass -12  ");
+    want.replace(want.find("kb49:*:keys60..127"), strlen("kb49:*:keys60..127 -> flute piano   "), "kb49:*:keys64..127 -> flute piano  ");
     CHECK(back == want);
     // A part that says what it said keeps its line as it was, with its comment
     const std::string same_split = changed(text, 1, split(60, 2, -12, 3));
     CHECK(same_split == text);
     const std::string lower = changed(text, 1, split(60, 1, 0, 3));
-    CHECK(lower.find("akai:*:keys0..59 -> sid  # a split, the lower part an octave down\nakai:*:keys60..127 -> flute piano   # and two layered above\n") != std::string::npos);
+    CHECK(lower.find("kb49:*:keys0..59 -> sid  # a split, the lower part an octave down\nkb49:*:keys60..127 -> flute piano   # and two layered above\n") != std::string::npos);
     // A comment of its own on a line, and one behind a line that does not change, stay where they are
-    const std::string mine = "quantumband 1\n# my gig setup\ndevice akai = 1234:5678 \"Example 49\"\ninstrument sid = sid \"SID\"\n"
-                             "instrument bass = synth \"Synth\"\nakai:*:keys0..59 -> bass   # lower\n# the upper part\nakai:*:keys60..127 -> sid\n";
+    const std::string mine = "quantumband 1\n# my gig setup\ndevice kb49 = 1234:5678 \"Example 49\"\ninstrument sid = sid \"SID\"\n"
+                             "instrument bass = synth \"Synth\"\nkb49:*:keys0..59 -> bass   # lower\n# the upper part\nkb49:*:keys60..127 -> sid\n";
     const std::string moved = changed(mine, 1, split(60, 2, 0, 3).parts ? split(60, 2, 0, 3) : devices::start());
     CHECK(moved.find("# my gig setup\n") != std::string::npos && moved.find("# the upper part\n") != std::string::npos);
-    CHECK(moved.find("akai:*:keys0..59 -> bass   # lower\n") != std::string::npos);
+    CHECK(moved.find("kb49:*:keys0..59 -> bass   # lower\n") != std::string::npos);
     // A comment goes to one new line only
-    const std::string one = "quantumband 1\ndevice akai = 1234:5678 \"Example 49\"\ninstrument bass = synth \"Synth\"\n"
-                            "instrument flute = synth \"Synth 2\"\nakai:*:keys -> bass  # all of it\n";
+    const std::string one = "quantumband 1\ndevice kb49 = 1234:5678 \"Example 49\"\ninstrument bass = synth \"Synth\"\n"
+                            "instrument flute = synth \"Synth 2\"\nkb49:*:keys -> bass  # all of it\n";
     const std::string two = changed(one, 1, split(60, 2, 0, 3));
     CHECK(two.find("# all of it") != std::string::npos && two.find("# all of it") == two.rfind("# all of it"));
     // Back to all keys to the chosen one: one line, as the piano waits there
     const std::string plain = changed(text, 1, devices::start());
-    CHECK(plain.find("akai:*:keys -> chosen piano  # a split") != std::string::npos && plain.find("akai:*:keys0") == std::string::npos);
+    CHECK(plain.find("kb49:*:keys -> chosen piano  # a split") != std::string::npos && plain.find("kb49:*:keys0") == std::string::npos);
     CHECK(changed(plain, 1, devices::start()) == plain);
     // Without anything that waits, the keys lines go
     unit(5, band::UNIT_GEAR, "Example Piano");
     const std::string none = changed(text, 1, devices::start());
-    CHECK(none.find("akai:*:keys") == std::string::npos);
+    CHECK(none.find("kb49:*:keys") == std::string::npos);
     v.unit[4] = Conductor::View::Unit();
-    CHECK(plain.find("akai:1:cc74") != std::string::npos);
+    CHECK(plain.find("kb49:1:cc74") != std::string::npos);
     // Windows ends and a last line without an end
     std::string crlf;
     for (const char c : text) {
@@ -403,7 +403,7 @@ TEST(a_change_on_the_page_goes_into_the_text)
     crlf.pop_back();
     crlf.pop_back();
     const std::string from_windows = changed(crlf, 1, split(64, 2, -12, 3));
-    CHECK(from_windows.find("akai:*:keys0..63 -> bass -12  # a split, the lower part an octave down\nakai:*:keys64..127 -> flute piano  # and two") != std::string::npos);
+    CHECK(from_windows.find("kb49:*:keys0..63 -> bass -12  # a split, the lower part an octave down\nkb49:*:keys64..127 -> flute piano  # and two") != std::string::npos);
     CHECK(from_windows.find("pads:10:note38 -> none\r\n") != std::string::npos);
     CHECK(from_windows.find("pads:*:cc21    -> piano:2:cc7 backwards\n") != std::string::npos);
 }
@@ -440,11 +440,11 @@ TEST(an_instrument_that_waits_keeps_its_place)
     const std::string text = kExample;  // the piano is not in the band
     devices::Setup s = split(50, 2, -12, 3);
     const std::string back = changed(text, 1, s, false);
-    CHECK(back.find("akai:*:keys0..49 -> bass -12  # a split, the lower part an octave down\nakai:*:keys50..127 -> flute piano  # and two") != std::string::npos);
+    CHECK(back.find("kb49:*:keys0..49 -> bass -12  # a split, the lower part an octave down\nkb49:*:keys50..127 -> flute piano  # and two") != std::string::npos);
     // With all of the part taken away, it still waits there
     s.part[1].count = 0;
     const std::string alone = changed(text, 1, s, false);
-    CHECK(alone.find("akai:*:keys50..127 -> piano  # and two") != std::string::npos);
+    CHECK(alone.find("kb49:*:keys50..127 -> piano  # and two") != std::string::npos);
     // And plays once it comes
     unit(5, band::UNIT_GEAR, "Example Piano");
     CHECK(reads(alone));
@@ -477,7 +477,7 @@ TEST(names_of_setups_are_hostile)
 TEST(lines_kept_for_later_are_shown_and_stay)
 {
     example_band();
-    const std::string text = std::string(kExample) + "akai:*:cc20 -> band:loop1\ngroup live = akai pads\nakai:*:program -> sid:choose\n";
+    const std::string text = std::string(kExample) + "kb49:*:cc20 -> band:loop1\ngroup live = kb49 pads\nkb49:*:program -> sid:choose\n";
     FakeFiles f;
     f.files["Gig"] = text;
     f.used = "Gig";
@@ -488,9 +488,9 @@ TEST(lines_kept_for_later_are_shown_and_stay)
     CHECK_EQ(s.apply(v, plays, set), 1);
     Json j;
     s.json(j);
-    for (const char *line : {"{\"at\":19,\"is\":\"notbuilt\",\"why\":\"Not built yet: a target on this line\",\"text\":\"akai:*:cc20 -> band:loop1\"}",
-                             "{\"at\":20,\"is\":\"notbuilt\",\"why\":\"Not built yet: this kind of declaration\",\"text\":\"group live = akai pads\"}",
-                             "{\"at\":21,\"is\":\"notbuilt\",\"why\":\"Not built yet: this control, or what it is declared with\",\"text\":\"akai:*:program -> sid:choose\"}"}) {
+    for (const char *line : {"{\"at\":19,\"is\":\"notbuilt\",\"why\":\"Not built yet: a target on this line\",\"text\":\"kb49:*:cc20 -> band:loop1\"}",
+                             "{\"at\":20,\"is\":\"notbuilt\",\"why\":\"Not built yet: this kind of declaration\",\"text\":\"group live = kb49 pads\"}",
+                             "{\"at\":21,\"is\":\"notbuilt\",\"why\":\"Not built yet: this control, or what it is declared with\",\"text\":\"kb49:*:program -> sid:choose\"}"}) {
         if (!CHECK(j.text().find(line) != std::string::npos)) {
             printf("    %s\n", j.text().c_str());
         }
@@ -498,7 +498,7 @@ TEST(lines_kept_for_later_are_shown_and_stay)
     // In the order of the file: the cc74 line of line 12 comes before them
     CHECK(j.text().find("\"at\":12") < j.text().find("\"at\":19"));
     CHECK(s.change(v, 1, split(64, 2, -12, 3)) == nullptr && s.commit());
-    for (const char *line : {"\nakai:*:cc20 -> band:loop1\n", "\ngroup live = akai pads\n", "\nakai:*:program -> sid:choose\n"}) {
+    for (const char *line : {"\nkb49:*:cc20 -> band:loop1\n", "\ngroup live = kb49 pads\n", "\nkb49:*:program -> sid:choose\n"}) {
         CHECK(f.files["Gig"].find(line) != std::string::npos);
     }
 }
@@ -530,7 +530,7 @@ TEST(setups_on_the_board)
     CHECK(f.files["Gig"] == kExample);
     CHECK(s.commit());
     v.device[1].plays = split(64, 2, -12, 3);
-    if (!CHECK(f.files["Gig"].find("akai:*:keys0..63 -> bass -12  # a split") != std::string::npos)) {
+    if (!CHECK(f.files["Gig"].find("kb49:*:keys0..63 -> bass -12  # a split") != std::string::npos)) {
         printf("%s", f.files["Gig"].c_str());
     }
     const uint32_t serial = s.serial();
@@ -542,7 +542,7 @@ TEST(setups_on_the_board)
     CHECK(s.change(v, 1, split(64, 2, -12, 3)) == nullptr);
     CHECK(s.commit() && f.writes == same);
     // A file with a mistake changes nothing, and says where
-    const std::string bad = std::string(kExample) + "akai:*:keys0..10 -> nobody\n";
+    const std::string bad = std::string(kExample) + "kb49:*:keys0..10 -> nobody\n";
     const int writes = f.writes;
     CHECK(s.put("Gig", bad.data(), bad.size()) != nullptr);
     CHECK(s.refused().count >= 1 && s.refused().list[0].line == 19);

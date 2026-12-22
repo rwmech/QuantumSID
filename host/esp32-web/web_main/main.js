@@ -40,6 +40,7 @@ const clock = (what, more = {}) => act('/api/clock', { do: what, ...more });
 const VOLUME = 1;
 const MUTE = 2;
 const VOICES = [3, 4, 5];
+const SHARES = 6;  // the band uses the keyboard plugged into the instrument, docs/band-protocol.md
 const FULL = 16383;
 
 // Messages from the board ---------------------------------------------------
@@ -268,6 +269,7 @@ function buildCard({ place, id }) {
     if (now?.id === id && c.name.value !== now.name) tell(u, 'rename', { name: c.name.value });  // empty: by its kind again
   });
   c.always = el('input', { type: 'checkbox', onchange: () => tell(u, 'always', { on: c.always.checked }) });
+  c.shares = el('input', { type: 'checkbox', onchange: () => tell(u, 'set', { number: SHARES, value: c.shares.checked ? 1 : 0 }) });
   c.about = el('p', { className: 'quiet' });
   c.who = el('p', { className: 'who' });
   c.play = el('button', { className: 'key', data: { map: 'tune ' + place }, onclick: () => tell(u, 'tune', { what: 'toggle' }) }, icon('play'));
@@ -308,7 +310,8 @@ function buildCard({ place, id }) {
   c.card = el('li', { className: 'unit', data: { place } },
     c.pick, el('div', { className: 'who-box' }, el('div', { className: 'named' }, el('i', { className: 'notes', 'aria-hidden': 'true' }), c.name), c.about, c.who,
       c.knobLine = el('p', { className: 'quiet' }, c.knobs, ' on its own page'),
-      named(el('label', { className: 'check always' }, c.always, el('span', {}, 'Always connect this instrument')), 'always')),
+      named(el('label', { className: 'check always' }, c.always, el('span', {}, 'Always connect this instrument')), 'always'),
+      c.sharesBox = named(el('label', { className: 'check shares' }, c.shares, el('span', {}, 'The band uses the keyboard plugged into it')), 'shares')),
     c.tune, el('div', { className: 'level-box' }, c.volumeBox, c.mute), el('div', { className: 'links' }, c.again, c.page, c.more, c.remove), c.tunes, c.settings);
   return c;
 }
@@ -493,6 +496,9 @@ function showUnit(u, c) {
   text(c.who, u.here ? u.players.map((p) => PLAYERS[p]).join(', ') || (chosen ? 'Waits for you' : 'Nobody plays it') : u.is === 'away' && !u.always ? 'Not always connected. If it was switched off, add it again' : next);
   c.card.dataset.is = u.is;
   c.always.checked = u.always;
+  c.sharesBox.hidden = u.shares === null || u.shares === undefined;  // only one with a port offers it
+  c.shares.checked = !!u.shares;
+  c.shares.disabled = !u.here;
   c.again.hidden = u.is !== 'late';
   c.tune.hidden = !u.tune;
   if (u.tune) showTune(u, c);
@@ -528,7 +534,7 @@ function showUnit(u, c) {
 const listOf = (place) => lists.get(unitAt(place)?.id);
 const settingOf = (place, number) => listOf(place)?.rows.find((r) => r.number === number);
 const settingFor = (m) => lists.get(m.unit)?.rows.find((r) => r.number === m.sound);  // also of one that has left
-const onCard = (number) => number === VOLUME || number === MUTE || VOICES.includes(number);
+const onCard = (number) => number === VOLUME || number === MUTE || VOICES.includes(number) || number === SHARES;
 const settingWords = (r, value) => (r.kind === 'switch' ? (value ? 'on' : 'off') : String(r.low + value));
 
 function settingRow(place, r) {

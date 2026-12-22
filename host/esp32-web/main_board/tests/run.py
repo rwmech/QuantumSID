@@ -150,8 +150,8 @@ BUGS = [
     ("what_a_knob_can_do", J, "press ? 0 : tempo ? knobs::kFastest : knobs::kFull", "knobs::kFull"),
     ("eight_keyboards_have_a_place", S, "at = used_[i] < used_[at] ? i : at;", "at = 0;"),
     ("eight_keyboards_have_a_place", S, "if (id && id_[i] == id) {", "if (id_[i] == id) {"),
-    ("only_what_is_new_calls_the_page", C, "            u.changed_at = now;\n            news_++;\n        }\n    }\n    if (!u.list",
-     "            u.changed_at = now;\n        }\n    }\n    if (!u.list"),
+    ("only_what_is_new_calls_the_page", C, "            u.changed_at = now;\n            news_++;\n        }\n    }\n    switched(u, now);\n    if (!u.list",
+     "            u.changed_at = now;\n        }\n    }\n    switched(u, now);\n    if (!u.list"),
     ("only_what_is_new_calls_the_page", C, "void Conductor::leaves(Unit &u)\n{\n    news_++;", "void Conductor::leaves(Unit &u)\n{"),
     ("beats_come_at_their_time", T, "start = at_ + n * 6000000000LL / tempo_;", "start = at_ + n * (6000000000LL / tempo_);"),
     ("another_tempo_does_not_jump", T, "now - (now - start) * tempo_ / tempo", "start"),
@@ -599,6 +599,20 @@ BUGS = [
     ("setups_on_the_board", "setups.cpp", "    if (count_ == 0) {\n        if (!files_.write(kFirst", "    if (false) {\n        if (!files_.write(kFirst"),
     ("random_setups_go_into_the_text_and_come_back", "setups.cpp", "Control::Keys && l.source.channel == 0; }", "Control::Keys; }"),
     ("random_setups_go_into_the_text_and_come_back", "setups.cpp", "            to.transpose = x.transpose;", "            to.transpose = 0;"),
+    # The switch of the instrument, setting 6
+    ("a_switch_that_is_off_keeps_the_port_from_the_start", C, "if (!(u.abilities & band::CAN_PORT) || u.keeps_port) {\n        return band::PORT_KEEP;",
+     "if (!(u.abilities & band::CAN_PORT)) {\n        return band::PORT_KEEP;"),
+    ("the_switch_on_the_card_keeps_the_keyboard_on_its_instrument", C, "        switched(*u, now);  // at once.", "        (void)0;  // at once."),
+    ("the_switch_on_the_card_keeps_the_keyboard_on_its_instrument", C, "            u.port_told = kPortUnknown;  // PORT goes again after every CHANGED of its switch\n", ""),
+    ("the_port_stays_shut_while_port_0_waits", C, "    if (off) {\n        unplug_port(u, now);\n    }\n}", "}"),
+    ("the_switch_on_the_instrument_lets_go_at_once", C, "    switched(u, now);\n    if (!u.list || v.count < 2) {", "    if (!u.list || v.count < 2) {"),
+    ("the_last_move_of_the_switch_counts", C, "    switched(u, now);\n}\n\n// Settings ---", "}\n\n// Settings ---"),
+    ("a_switch_that_is_off_keeps_the_port_from_the_start", C, "        news_++;\n        switched(u, now);\n", "        news_++;\n"),
+    ("a_switch_that_is_off_keeps_the_port_from_the_start", C, "    u.keeps_port = u.keeps_port && u.asking;", ""),
+    ("the_switch_holds_while_its_list_is_read_again", C, "    if (u.asking) {\n        return;  // its list is on its way", "    if (false) {\n        return;  // its list is on its way"),
+    ("the_port_stays_shut_while_port_0_waits", C, "|| u.keeps_port || asked(u) == band::PORT_KEEP", "|| asked(u) == band::PORT_KEEP"),
+    ("what_a_port_sends_after_its_switch_went_off_is_dropped", C, "(n != band::SET_SHARES_PORT || (u.abilities & band::CAN_PORT))", "true"),
+    ("the_page_hears_all_about_a_unit", J, "        j.num(\"shares\", shares.value ? 1 : 0);", "        j.num(\"shares\", 1);"),
 ]
 
 

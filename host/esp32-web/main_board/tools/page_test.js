@@ -327,7 +327,7 @@
       for (let n = 0; n < 50; n++, await wait(20)) if (check(p = (await server('/__plays')).plays['0'])) return;
       throw new Error('the board has ' + JSON.stringify(p));
     };
-    await test('the keyboard is listed, and all its keys play the one you play', null, () => $('devices').children.length === 1 && /Example MPK 49/.test(said(dev(0))) &&
+    await test('the keyboard is listed, and all its keys play the one you play', null, () => $('devices').children.length === 1 && /Example Keys 49/.test(said(dev(0))) &&
       partsOf(0).length === 1 && /All keys/.test(said(partsOf(0)[0])) && pickIn(partsOf(0)[0], 'Plays').value === 'chosen' && pickIn(partsOf(0)[0], 'Transpose').value === '0');
     await test('its keys are split at C4', board(() => keyIn(dev(0), 'Split the keys').click(), (p) => p.length === 2 && p[0].high === 59 && p[1].low === 60 && p[1].to[0].id === 'chosen'),
       () => partsOf(0).length === 2 && /C-1 to B3/.test(said(partsOf(0)[0])) && /C4 to G9/.test(said(partsOf(0)[1])));
@@ -369,6 +369,24 @@
     await test('pads on the SID are a device of their own, and play the SID', () => fetch('/__pads?1'),
       () => $('devices').children.length === 2 && /Example Pads/.test(said(dev(1))) && /Plugged into SID\. Its knobs work there/.test(said(dev(1))) && pickIn(partsOf(1)[0], 'Plays').value === unitAt(1).id);
     await test('and go when they are unplugged', () => fetch('/__pads?0'), () => $('devices').children.length === 1);
+    // The switch of the instrument, setting 6: on the card of the SID, which offers it, and not on the drums
+    const shares = () => within(1, '.shares input');
+    if (unitAt(1).shares === null) {  // --old-units: no settings, so no switch, and the pads count as on
+      await test('units that tell no settings have no switch for their keyboard', () => fetch('/__pads?1'),
+        () => !$$('.unit .shares').some(shown) && $('devices').children.length === 2);
+    } else {
+      await test('the SID has the switch for its keyboard, the drums do not', () => fetch('/__pads?1'),
+        () => shown(within(1, '.shares')) && shares().checked && !shown(within(2, '.shares')) && $('devices').children.length === 2);
+      await test('off on the card, and the pads play only the SID', () => sends(() => shares().click(), ['set', 1, 6, 0]),
+        () => !shares().checked && unitAt(1).shares === 0 && $('devices').children.length === 1);
+      await test('on again, and the band has them', () => sends(() => shares().click(), ['set', 1, 6, 1]), () => shares().checked && $('devices').children.length === 2);
+      await test('moved on the instrument, it moves here', () => ofUnit(1, 'set', { number: 6, value: 0 }), () => !shares().checked && $('devices').children.length === 1);
+      await ofUnit(1, 'set', { number: 6, value: 1 });
+      await test('it cannot be moved while the instrument is away', () => server('/__here?1,0'), () => shares().disabled);
+      await test('and can when it is back', () => server('/__here?1,1'), () => !shares().disabled && shares().checked);
+      await test('it is not among its other settings', null, () => $$('.setting-list > *', card(1)).every((r) => !/keyboard/i.test(said(r))));
+    }
+    await fetch('/__pads?0');
     await act('/api/band', { do: 'plays', device: 0, parts: [{ low: 0, high: 127, to: [{ id: 'chosen', transpose: 0 }] }] });
     await until(() => pickIn(partsOf(0)[0], 'Plays').value === 'chosen');
   }
@@ -531,12 +549,12 @@
     await test('the setups are listed with the one in use', null, () => shown($('setups-box')) && names().join() === 'Gig,Main' && $('setups-pick').value === 'Main' && /Every line of it plays/.test(said($('setups-text'))));
     await test('another one is used', () => set($('setups-pick'), 'Gig'), () => setups.active === 'Gig' && $('setups-pick').value === 'Gig');
     await test('what it cannot run yet is said with its line', null, () => lines().length === 2
-      && /^Line 8: Not built yet: knobs.*akai:1:cc74 -> sid:1-filter-cutoff#4105 20\.\.100%$/.test(lines()[0])
-      && /^Line 9: Not built yet: keys of one MIDI channel.*akai:2:keys -> sid$/.test(lines()[1])
+      && /^Line 8: Not built yet: knobs.*kb49:1:cc74 -> sid:1-filter-cutoff#4105 20\.\.100%$/.test(lines()[0])
+      && /^Line 9: Not built yet: keys of one MIDI channel.*kb49:2:keys -> sid$/.test(lines()[1])
       && $$('#setups-lines li.notbuilt').length === 2 && /do not play yet/.test(said($('setups-text'))));
     let file = '';
     await test('it can be downloaded', async () => { file = await fetch($('setups-get').href).then((r) => r.text()); },
-      () => /\/api\/setup\.txt\?name=Gig$/.test($('setups-get').href) && $('setups-get').hasAttribute('download') && /^quantumband 1\ndevice akai/.test(file));
+      () => /\/api\/setup\.txt\?name=Gig$/.test($('setups-get').href) && $('setups-get').hasAttribute('download') && /^quantumband 1\ndevice kb49/.test(file));
     await test('a file with mistakes changes nothing', () => loadSetupFile(new File(['hello\n'], 'Bad one.txt')),
       () => /mistakes.*line 1: the first line has to be: quantumband 1/.test($('toast').textContent) && !names().includes('Bad-one') && setups.active === 'Gig');
     await test('a good file is stored and used, its name made fit', () => loadSetupFile(new File(['quantumband 1\n'], 'My stage (2).txt')),
@@ -556,7 +574,7 @@
       $('ask').close();
       await done;
       file = await fetch('/api/setup.txt?name=Gig').then((r) => r.text());
-    }, () => /^quantumband 1\ndevice akai/.test(file) && setups.active === 'My-stage-2');
+    }, () => /^quantumband 1\ndevice kb49/.test(file) && setups.active === 'My-stage-2');
     await test('one is saved as new and used', async () => { $('setups-new').click(); await asked('Copy_1'); },
       () => setups.active === 'Copy_1' && names().length === 4);
     await test('a name with path characters is refused', async () => { $('setups-new').click(); await asked('../boot'); },
@@ -747,6 +765,9 @@
     await test('and this page shows its own pick', null, () => document.documentElement.dataset.skin === 'quantum' && !$$('#skins .skin-card')[0].disabled);
     await test('each instrument can keep its own again', () => $('skins-band-free').click(), () => state.settings.skin === 0 && /own page/.test($('skins-band-now').textContent));
     await test('the sheet closes', () => $('skins-close').click(), () => !$('skins').open);
+    if (units().some((u) => u.shares !== null)) {  // so that the skins are tried on it too
+      await test('the switch for the keyboard of an instrument is on the Live screen', () => go('#live'), () => shown($('units').querySelector('.shares input')));
+    }
     await test('no skin moves a control or makes it smaller', () => skinsKeepTheLayout(['live', 'loops', 'knobs', 'settings']), () => true);
     await test('the header names the firmware and its build', null, () => $('fw-tag').textContent === state.system.version + ' ' + state.system.build
       && /-dirty$/.test($('fw-tag').textContent) && $('version').textContent === $('fw-tag').textContent);

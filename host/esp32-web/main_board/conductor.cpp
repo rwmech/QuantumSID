@@ -933,6 +933,7 @@ void Conductor::arrives(Unit &u, int64_t now)
     u.asks = 0;
     u.ask_at = now;
     u.asking = u.abilities & band::CAN_SETTINGS;
+    u.keeps_port = u.keeps_port && u.asking;  // else it can have no switch. With a list it stays until that is in
     u.ping_at = now;
     welcome(u, now);
     u.tell_keyboard = place_of(u) == chosen_;
@@ -1056,6 +1057,7 @@ void Conductor::settings_page(Unit &u, const band::SettingsPage &page, int64_t n
         u.asking = false;
         u.list = u.have ? ++lists_ : 0;
         news_++;
+        switched(u, now);
     } else if (page.count) {
         u.asks = 0;
         u.ask_at = now;
@@ -1065,6 +1067,9 @@ void Conductor::settings_page(Unit &u, const band::SettingsPage &page, int64_t n
 void Conductor::values(Unit &u, const band::Values &v, int64_t now)
 {
     for (int i = 0; i < v.count; i++) {
+        if (v.at[i].number == band::SET_SHARES_PORT && (u.abilities & band::CAN_PORT)) {
+            u.port_told = kPortUnknown;  // PORT goes again after every CHANGED of its switch
+        }
         Row *const r = row(u, v.at[i].number);
         if (!r || r->kind == band::SETTING_PRESS || r->kind == band::SETTING_LEVEL) {
             continue;
@@ -1082,6 +1087,7 @@ void Conductor::values(Unit &u, const band::Values &v, int64_t now)
             news_++;
         }
     }
+    switched(u, now);
     if (!u.list || v.count < 2) {
         return;
     }
@@ -1120,6 +1126,7 @@ void Conductor::settle(Unit &u, int64_t now)
             news_++;
         }
     }
+    switched(u, now);
 }
 
 // Settings ------------------------------------------------------------------------------------
@@ -1205,6 +1212,10 @@ Conductor::Result Conductor::change(int place, uint16_t setting, int value, int6
         return Result::Refused;
     }
     set(u->id, setting, static_cast<uint16_t>(value));
+    if (setting == band::SET_SHARES_PORT) {
+        switched(*u, now);  // at once. From the page, so no device is in the middle of a message
+        pump(*u, now);
+    }
     return Result::Ok;
 }
 
@@ -1391,7 +1402,7 @@ uint8_t Conductor::asked(const Unit &u) const
 
 uint8_t Conductor::port_use(const Unit &u) const
 {
-    if (!(u.abilities & band::CAN_PORT)) {
+    if (!(u.abilities & band::CAN_PORT) || u.keeps_port) {
         return band::PORT_KEEP;
     }
     const int d = u.port_device;
@@ -1416,8 +1427,8 @@ uint8_t Conductor::port_use(const Unit &u) const
 
 void Conductor::port_keyboard(Unit &u, const band::Keyboard &k, int64_t now)
 {
-    if (!(u.abilities & band::CAN_PORT) || asked(u) == band::PORT_KEEP) {
-        return;  // it was not asked for it
+    if (!(u.abilities & band::CAN_PORT) || u.keeps_port || asked(u) == band::PORT_KEEP) {
+        return;  // it was not asked for it, or is still on its way from before the switch went off
     }
     if (!k.plugged) {
         unplug_port(u, now);
@@ -1457,6 +1468,29 @@ void Conductor::unplug_port(Unit &u, int64_t now)
     port_keys_[d] = band::KeyReceiver();
     u.port_device = 0;
     news_++;
+}
+
+// Setting 6, as its list and its CHANGED say, or the page here. A knob counts once the unit has
+// answered it, as it comes in the middle of what its device sends, which this may unplug. Off: what its port holds ends
+// at once, everywhere, and not only after 300 ms without MIDI, PORT 0 goes in the next pump(), and
+// what is still on its way from the port is dropped. Without the setting it counts as on: older
+// firmware, or the MIDI bridge
+void Conductor::switched(Unit &u, int64_t now)
+{
+    static_assert(band::SET_SHARES_PORT < sizeof(Unit::fixed) / sizeof(Unit::fixed[0]), "the switch has a place among the fixed ones");
+    if (u.asking) {
+        return;  // its list is on its way, and with it the switch
+    }
+    const int at = u.fixed[band::SET_SHARES_PORT];
+    const bool off = at >= 0 && at < u.have && rows_.row[&u - unit_][at].value == 0;  // port_use() asks for CAN_PORT
+    if (off == u.keeps_port) {
+        return;
+    }
+    u.keeps_port = off;
+    news_++;
+    if (off) {
+        unplug_port(u, now);
+    }
 }
 
 int Conductor::free_device() const
@@ -2291,7 +2325,7 @@ void Conductor::view(View &out, int64_t now) const
         }
         const Row *const rows = rows_.row[i];
         for (size_t n = 0; u.list && n < std::size(v.fixed); n++) {
-            if (u.fixed[n] >= 0) {
+            if (u.fixed[n] >= 0 && (n != band::SET_SHARES_PORT || (u.abilities & band::CAN_PORT))) {
                 const Row &s = rows[u.fixed[n]];
                 v.fixed[n] = {true, s.low, s.steps, s.value};
             }
