@@ -193,9 +193,19 @@ A loop for each instrument of the band, recorded from the keyboard at the main b
 
 <!-- tour loop-clock area=".loop-transport" go=#loops -->
 
-The clock of the band, the same as on the Live page, and how a new loop is recorded.
+The song that is open, the clock of the band, the same as on the Live page, and how a new loop is recorded.
 
 <!-- shot loop-clock go=#loops size=1440x900 -->
+
+#### The Song key
+<!-- step song-key target=".loop-transport [data-do=shelf]" -->
+First in the bar of the clock, with the name of the open song and a * while it is not saved. It opens a sheet from the top with the songs kept on the board, up to 64: New, Save, Save as new, Upload MIDI file and Download MIDI file, and for each song Rename, Duplicate, Download and Delete.
+
+<!-- shot loop-sheet go=#loops size=1440x900 do="click:.loop-transport [data-do=shelf]; wait:600" clip=".loop-shelf" margin="14,96" caption="The Song key, and the sheet it opens" -->
+
+Before New, another song or a MIDI file takes the place of a song that is not saved, the sheet asks: Save, Don't save or Cancel. The board copies a song that is not saved every 30 s after a change. After a restart a line above the loops offers that copy: Open or Throw away.
+
+A file saved here comes back exactly as it was, on the instruments it came from. Before the parts of a file from elsewhere are loaded, the page shows what is in it and which instrument gets each part. Its tempo goes to the band, and its beats in a bar too while the clock stands still.
 
 #### Run and stop
 <!-- step loop-run target=".loop-transport .loop-set:has([data-do=run])" -->
@@ -216,8 +226,10 @@ Record slowly, then play it faster.
 4 for most songs, 3 for a waltz. Loops are counted in bars of this length.
 
 #### Recording starts
-<!-- step loop-start target=".loop-transport .loop-set:has([data-do=countIn])" -->
-After 1, 2 or 4 bars in which you get ready, or with the first key you press. The first key is beat 1 then, and it starts the band if it stands still.
+<!-- step loop-start target=".loop-transport .loop-set:has([data-do=start])" -->
+On the next bar line, at least a beat away, or with the first key you press. The first key is beat 1 then, and it starts the band if it stands still.
+
+If the band stands still, Record starts it and gives you one bar to get ready, with a click on each beat. For more bars to get ready, use Lead-in beside Record.
 
 #### New loop
 <!-- step loop-new target=".loop-transport .loop-set:has([data-do=newBars])" -->
@@ -225,11 +237,11 @@ How many bars a loop gets that has nothing in it yet, or Until I stop. When it i
 
 Until I stop makes the loop as long as you played, to the nearest bar. Take 4 bars for chords and 1 for drums.
 
-#### Click
-<!-- step loop-click target=".loop-transport .loop-set:has([data-do=click])" -->
-A short high note on every beat while something is recorded and during the count-in, played by the instrument you pick here. It is never recorded.
+#### Metronome
+<!-- step loop-metronome target=".loop-transport .loop-set:has([data-do=metronome])" -->
+Clicks on every beat while the clock of the band runs, recording or not. The click sounds in this browser and is never recorded. With it off, the page clicks only during a lead-in.
 
-The first beat of a bar is higher and louder. On a SID the click takes one of its three voices.
+The first beat of a bar is higher and louder. No instrument gives up a voice for it. A browser lets a page sound only after you have pressed something on it, so the first press of Record, Run or the Metronome is enough. After 30 s without a click the page lets its sound rest. Safari on an iPad may then want another press before it clicks again: not tried yet. The board keeps the switch, off from the start. How the click is kept on the beat: host/esp32-web/main_board/loops/README.md.
 
 #### Step
 <!-- step loop-step target=".loop-transport .loop-set:has([data-do=step])" -->
@@ -241,19 +253,9 @@ Notes between two rows keep their exact time and have a small orange mark: above
 
 <!-- tour loop-song area=".loop-songbar" go=#loops -->
 
-All loops of all instruments as one MIDI file, kept on the board or opened in another program.
+The order of the scenes of the song, played from its start. The songs kept on the board are under the Song key at the top.
 
 <!-- shot loop-song go=#loops size=1440x900 -->
-
-#### The Song key
-<!-- step song-key target=".loop-transport [data-do=shelf]" -->
-First in the bar of the clock, with the name of the open song and a * while it is not saved. It opens a sheet from the top with the songs kept on the board, up to 64: New, Save, Save as new, Upload MIDI file and Download MIDI file, and for each song Rename, Duplicate, Download and Delete.
-
-<!-- shot loop-sheet go=#loops size=1440x900 do="click:.loop-transport [data-do=shelf]; wait:600" clip=".loop-shelf" margin="14,96" caption="The Song key, and the sheet it opens" -->
-
-Before New, another song or a MIDI file takes the place of a song that is not saved, the sheet asks: Save, Don't save or Cancel. The board copies a song that is not saved every 30 s after a change. After a restart a line above the loops offers that copy: Open or Throw away.
-
-A file saved here comes back exactly as it was, on the instruments it came from. Before the parts of a file from elsewhere are loaded, the page shows what is in it and which instrument gets each part.
 
 #### Play song
 <!-- step song-play target=".loop-songbar .loop-set:has([data-do=songPlay])" -->
@@ -275,7 +277,7 @@ The number of the instrument. Press it and its loop opens on the right, and your
 <!-- step loop-who target=".loop-list .loop-track .loop-who" -->
 The name of the instrument, the length of its loop, and what the loop does now: empty, playing, recording, or You play it.
 
-Starts in counts the beats down to the start of a recording, or it waits for your first key. Away means the instrument is out of reach.
+Starts in counts the beats down to the start of a recording, Lead-in, starts in does so during a lead-in, or it waits for your first key. Away means the instrument is out of reach.
 
 #### The notes
 <!-- step loop-mini target=".loop-list .loop-track .loop-roll" -->
@@ -289,7 +291,7 @@ Play turns into Take over while the loop plays: the loop goes silent and you pla
 
 #### On the computer keyboard
 <!-- step loop-keys target=".loop-keys" -->
-The keys of the computer that work on this screen. Space runs and stops the band, F1 to F8 choose an instrument, F9 records.
+The keys of the computer that work on this screen. Space runs and stops the band, F1 to F8 choose an instrument, F9 records, Shift F9 records after the lead-in, Ctrl F9 is Retry.
 
 ### The chosen loop
 
@@ -303,9 +305,21 @@ The loop of the instrument you chose, to record, play and edit, step by step.
 <!-- step one-push target=".loop-one .loop-head [data-do=record]" -->
 Record, play or take over, and mute, as in the list on the left.
 
+#### Lead-in
+<!-- step one-lead target=".loop-one .loop-head .loop-set:has([data-do=lead])" -->
+Records after the bars you pick beside it, 1 to 4, counted from the next bar line, with a click on every beat of them. The take starts on the bar after the lead-in.
+
+The first beat of a bar clicks higher. The board keeps the number of bars. Pressed while it records, it ends the take, as Record does.
+
+#### Retry
+<!-- step one-retry target=".loop-one .loop-head [data-do=retry]" -->
+Throws the take away, so that the loop is as it was before it, and records again from the same bar of the loop, with the lead-in again if it had one.
+
+A take and its retries are one step for Undo. Retry works once the take has begun, not during its lead-in.
+
 #### Undo and redo
 <!-- step one-undo target=".loop-one .loop-head [data-do=undo]" -->
-Takes back the last change of the song, and does it again: a take, a clear, an edit, a mute, the tempo or the instrument of a loop. The key says what it takes back. A tempo turned by a knob or tapped is no step. The board keeps them, so they work from every page that is open.
+Takes back the last change of the song, and does it again: a take with its retries, a clear, an edit, a mute, the tempo or the beats in a bar. The key says what it takes back. A tempo turned by a knob or tapped is no step. The board keeps them, so they work from every page that is open.
 
 #### Stop
 <!-- step one-stop target=".loop-one .loop-head [data-do=stop]" -->
@@ -341,7 +355,7 @@ What is at the cursor: note, velocity, time and length of a note, or the value o
 
 Earlier sends the notes of this loop a few milliseconds earlier, for a sound that takes time before you hear it. Less than 0 makes them later.
 
-> Note: The looper has been tried on the boards. Lead-in recording, a metronome, Retry and moving bars by drag and drop are being built and will change this screen.
+> Note: The looper has been tried on the boards. Lead-in, the metronome and Retry are new and have not been tried on a board yet. Moving bars by drag and drop is being built and will change this screen.
 
 ## Knobs
 

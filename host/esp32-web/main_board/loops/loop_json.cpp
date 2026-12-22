@@ -43,19 +43,20 @@ bool same_state(const Looper &l, int track, int slot, double changed) { return l
 const char *options(Looper &l, const cJSON *body)
 {
     // All of it has to be right before any of it is taken
-    int count_in = l.count_in, new_bars = l.new_bars, click = l.click;
-    bool first_key = l.start == Looper::Start::FirstKey, stay = l.stay;
+    int lead_in = l.lead_in, new_bars = l.new_bars;
+    bool first_key = l.start == Looper::Start::FirstKey, stay = l.stay, metronome = l.metronome;
     const auto has = [&](const char *key) { return cJSON_GetObjectItemCaseSensitive(body, key) != nullptr; };
-    if ((has("countIn") && !whole(body, "countIn", 1, 4, count_in)) || (has("click") && !whole(body, "click", -1, band::kTracks - 1, click)) ||
+    if ((has("leadIn") && !whole(body, "leadIn", 1, Looper::kMostLeadIn, lead_in)) ||
+        (has("metronome") && !flag(body, "metronome", metronome)) ||
         (has("newBars") && !whole(body, "newBars", 0, band::kMaxPatternBars, new_bars)) ||
         (has("firstKey") && !flag(body, "firstKey", first_key)) || (has("stay") && !flag(body, "stay", stay))) {
         return kNonsense;
     }
-    l.count_in = static_cast<uint8_t>(count_in);
+    l.lead_in = static_cast<uint8_t>(lead_in);
     l.new_bars = static_cast<uint8_t>(new_bars);
-    l.start = first_key ? Looper::Start::FirstKey : Looper::Start::CountIn;
+    l.start = first_key ? Looper::Start::FirstKey : Looper::Start::NextBar;
     l.stay = stay;
-    l.click = click;
+    l.metronome = metronome;
     return nullptr;
 }
 
@@ -69,17 +70,20 @@ void look(const Looper &l, uint64_t now, View &v)
         const Looper::Settings s = l.settings(i);
         const Looper::State state = l.state(i, now);
         const band::Part &part = l.part(i);
-        // The page counts down to a start that is still to come
+        // The page counts down to a start that is still to come: of the take, or of the loop
+        const bool takes = state == Looper::State::Armed && l.recording(i);
         const bool starts = part.coming() && (state == Looper::State::Armed || state == Looper::State::Waiting);
+        const int64_t origin = takes ? l.take_starts(i) : starts ? part.change_at() : part.origin();
         v.track[i] = {state, static_cast<uint8_t>(slot), static_cast<uint8_t>(p.bars()), s.voices,
                       l.muted(i), l.soloed(i), l.taken(i), l.lost_some(i), p.count(),
-                      l.changed(i, slot), starts ? part.change_at() : part.origin(), s.early, true, true};
+                      l.changed(i, slot), origin,
+                      static_cast<uint8_t>(l.recording(i) ? l.take_lead(i) : 0), l.waits_for_key(i), s.early, true, true};
     }
     v.first_key = l.start == Looper::Start::FirstKey;
     v.stay = l.stay;
-    v.count_in = l.count_in;
+    v.lead_in = l.lead_in;
     v.new_bars = l.new_bars;
-    v.click = static_cast<int8_t>(l.click);
+    v.metronome = l.metronome;
     v.past.undos = l.undos();
     v.past.redos = l.redos();
     v.past.changes = l.past_changes();
@@ -91,7 +95,7 @@ void state(Json &j, const char *key, const View &v)
 {
     static const char *const kStates[] = {"empty", "stopped", "waiting", "playing", "armed", "recording", "over", "taken"};
     j.obj(key);
-    j.flag("firstKey", v.first_key).flag("stay", v.stay).num("countIn", v.count_in).num("newBars", v.new_bars).num("click", v.click);
+    j.flag("firstKey", v.first_key).flag("stay", v.stay).num("leadIn", v.lead_in).num("newBars", v.new_bars).flag("metronome", v.metronome);
     j.flag("kept", v.kept);
     j.arr("tracks");
     for (const View::Track &t : v.track) {
@@ -100,7 +104,7 @@ void state(Json &j, const char *key, const View &v)
             continue;
         }
         j.obj().str("state", kStates[static_cast<int>(t.state)]).num("slot", t.slot).num("bars", t.bars);
-        j.num("events", t.events).num("changed", t.changed).num("origin", t.origin);
+        j.num("events", t.events).num("changed", t.changed).num("origin", t.origin).num("lead", t.lead).flag("key", t.key);
         j.flag("mute", t.mute).flag("solo", t.solo).flag("taken", t.taken).flag("lost", t.lost);
         j.num("voices", t.voices).num("early", t.early / 1000);
         j.flag("ready", t.ready).end_obj();
@@ -204,9 +208,15 @@ const char *change(Looper &l, Looper::Host &host, const cJSON *body, uint64_t no
         if (!flag(body, "on", on)) {
             return kNonsense;
         }
-        if (on != l.recording(track)) {  // the page may be behind, so a second press does nothing
-            l.record(track, now, host);
+        const cJSON *const lead = cJSON_GetObjectItemCaseSensitive(body, "lead");
+        if (lead && !cJSON_IsBool(lead)) {
+            return kNonsense;
         }
+        if (on != l.recording(track)) {  // the page may be behind, so a second press does nothing
+            l.record(track, now, host, cJSON_IsTrue(lead));
+        }
+    } else if (is("retry")) {
+        return l.retry(track, now, host) ? nullptr : "Nothing is recorded yet, so there is nothing to try again";
     } else if (is("play")) {
         l.play(track, slot, now);
     } else if (is("stop")) {

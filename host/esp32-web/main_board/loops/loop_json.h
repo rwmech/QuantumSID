@@ -29,15 +29,17 @@ struct View {
         bool mute, solo, taken, lost;
         int events;
         uint32_t changed;  // another number whenever the page has to ask for the pattern again
-        int64_t origin;    // the tick of the band at which the loop started
+        int64_t origin;    // the tick of the band at which the loop started, or the take starts
+        uint8_t lead;      // bars of lead-in of the take, 0 for none
+        bool key;          // the take waits for the first key
         int32_t early;
         bool ready = true;  // false while what is kept of it is still to be read
         bool there = true;  // somebody to play it
     };
     Track track[band::kTracks];
     bool first_key, stay;
-    uint8_t count_in, new_bars;
-    int8_t click = -1;  // the track that plays it, -1: none
+    uint8_t lead_in, new_bars;
+    bool metronome = false;  // the page clicks whenever the clock runs
     bool kept = true;   // over a restart
     struct Past {       // of the whole song, for undo and redo
         int undos = 0, redos = 0;

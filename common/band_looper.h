@@ -197,6 +197,13 @@ struct Take {
   int64_t origin = 0;
   int64_t from = 0;         // keys before it do not count, but a little earlier is fine
   int64_t until = INT64_MAX;
+  int64_t starts = 0;       // the tick from which it records. Before it the player gets ready
+  int64_t began = 0;        // the bar line of the band at which it began, for a retry
+  uint8_t lead = 0;         // bars of lead-in before it, 0 for none
+  uint8_t bars = 0;         // of a new loop as it began, 0: until it is stopped
+  uint32_t first_order = 0; // the newest step of the past when it began. Its own come after
+  bool kept = false;        // LoopStore::before has the loop as it was when the take began, after the lead-in
+  uint8_t kept_slot = 0;    // of that loop
   int64_t kept_round = kNever;  // the round whose state before is in the past
   Finger finger[kFingers] = {};
   int64_t moved[kMoving] = {};  // when each knob was last recorded, as a tick
@@ -213,12 +220,15 @@ struct LoopRoom {
   uint8_t head[kHeadBytes];  // the head as it is, while one from the past goes in
 };
 
-// The same with what the patterns were before the last changes: about 2.6 MB
+// The same with what the patterns were before the last changes: about 2.7 MB
 struct LoopStore : LoopRoom {
   // Copies for undo, of a loop or of the head of the song, about 1 MB. A step of the past has one
   // or more. When they are all used, the oldest step goes
   static constexpr int kPast = 127;
   Pattern past[kPast];
+  // For a retry: each loop as it was when the take over it began, one for each track, as all of
+  // them can record at once. Not in the past, whose oldest steps go during a long take
+  Pattern before[kTracks];
 };
 
 class Looper {
@@ -233,13 +243,13 @@ class Looper {
     virtual void run_clock(uint64_t beat_0) = 0;
   };
 
-  enum class Start : uint8_t { CountIn, FirstKey };
+  enum class Start : uint8_t { NextBar, FirstKey };
   enum class State : uint8_t {
     Empty,
     Stopped,
     Waiting,  // starts on the next bar line
     Playing,
-    Armed,      // records as soon as the count-in is over or a key comes
+    Armed,      // records as soon as the lead-in or the bar is over, or a key comes
     Recording,  // a new loop
     Over,       // over what is there
     Taken,      // somebody plays this part by hand
@@ -267,7 +277,7 @@ class Looper {
     int track = -1;  // -1: the song
   };
 
-  explicit Looper(LoopStore &store) : store_(store), copies_(store.past), copies_n_(LoopStore::kPast) {}
+  explicit Looper(LoopStore &store) : store_(store), copies_(store.past), copies_n_(LoopStore::kPast), before_(store.before) {}
   // Without undo: nothing is kept for it, undo and redo do nothing
   explicit Looper(LoopRoom &store) : store_(store) {}
 
@@ -278,22 +288,33 @@ class Looper {
   uint64_t next(uint64_t now) const;  // when tick() has something to do, at most 10 ms ahead
 
   // Recording -----------------------------------------------------------------------
-  Start start = Start::CountIn;
-  uint8_t count_in = 1;       // bars
+  Start start = Start::NextBar;  // of record() without a lead-in
+  static constexpr uint8_t kMostLeadIn = 4;
+  // From Record to the first beat of a clock that it starts. A page clicks that beat only if its
+  // state is there before it, over Wi-Fi: with 50 ms the PC with the mock missed it
+  static constexpr uint32_t kGetReadyUs = 300000;
+  uint8_t lead_in = 1;        // bars of a record() with a lead-in, 1 to kMostLeadIn
   uint8_t new_bars = 4;       // of a new loop. 0: until record() is called again
   bool stay = true;           // a new loop that is full goes on as playing over
   int32_t heard_late = 0;     // microseconds. What the player hears is this late, so his keys are too
-  // The click: a note on each beat while a track records or counts in, played by the instrument
-  // of this track, -1 for none. Higher and louder on the first beat of a bar. It goes out as the
-  // loops of that track do, is never recorded, and ends when the clock stops
-  int click = -1;
-  static constexpr uint8_t kClickKey = 96, kClickFirstKey = 108;  // C7 and C8
-  static constexpr uint8_t kClickVelocity = 80, kClickFirstVelocity = 127;
-  static constexpr uint64_t kClickUs = 30000;  // how long it sounds
-  bool clicking() const { return click_on_; }
+  // Kept with these for the page, which clicks on every beat while the clock runs when it is on.
+  // The looper does nothing with it. The click itself is in the browser, not on an instrument
+  bool metronome = false;
 
-  // Starts, or ends if this track records. Any number of tracks can, each for its own player
-  void record(int track, uint64_t now, Host &host);
+  // Starts, or ends if this track records. Any number of tracks can, each for its own player.
+  // Without a lead-in it starts as `start` says, over a loop that plays at once. With one it
+  // starts lead_in bars after the next bar line, whatever `start` says. With the clock stopped it
+  // starts the clock, and records after the lead-in, or after one bar to get ready without one,
+  // which counts as a lead-in of 1
+  void record(int track, uint64_t now, Host &host, bool lead = false);
+  // Ends the take and throws it away: the loop is as it was before it, nothing of it is in the
+  // past, and it records again from the same bar of the loop, with the lead-in again if it had
+  // one. So a take and its retries are one step of the past. False if nothing is recorded yet,
+  // and on a Looper without a LoopStore
+  bool retry(int track, uint64_t now, Host &host);
+  int64_t take_starts(int track) const { return store_.take[real(track)].starts; }
+  int take_lead(int track) const { return store_.take[real(track)].lead; }
+  bool waits_for_key(int track) const { return recording(track) && store_.take[track].armed; }
   void stop_recording(int track, uint64_t now);
   bool recording(int track) const { return valid(track) && store_.take[track].on; }
   // What is played on the instrument of that track, by whoever. Only counts while it records.
@@ -417,6 +438,7 @@ class Looper {
   void finish(int track, int64_t at);
   void end_recording(int track, uint64_t now);  // without waiting for a bar line
   void call_off(int track);
+  void keep_before(int track);  // for a retry, when the take begins
   void arrange(uint64_t now);  // what the song wants next
   void uncue(int track);
   void settle(int track, bool all);  // what is ready goes into the pattern
@@ -438,14 +460,11 @@ class Looper {
   void drop_oldest();
   size_t head(uint8_t *out) const;  // as it is now, at most LoopStore::kHeadBytes
   void set_head(const uint8_t *in, const Past &p, uint64_t now, Host &host);
-  bool wants_click() const;
-  uint64_t click_send_at() const;  // when the next one goes out, if it is wanted
-  void run_click(uint64_t now, Host &host);
-  void end_click(uint64_t now, Host &host);
 
   LoopRoom &store_;
   Pattern *copies_ = nullptr;  // LoopStore::past, or none
   int copies_n_ = 0;
+  Pattern *before_ = nullptr;  // LoopStore::before, or none
   BarClock clock_;
   uint64_t seen_ = 0;  // the time at the last call
   Track track_[kTracks];
@@ -454,11 +473,6 @@ class Looper {
   uint32_t past_changes_ = 0;
   Keeper *keeper_ = nullptr;
   uint32_t changed_[kTracks][kSlots] = {};
-  bool click_on_ = false;  // a note of the click sounds
-  int click_track_ = 0;    // that one goes to
-  uint8_t click_key_ = 0;
-  uint64_t click_at_ = 0, click_off_ = 0;
-  int64_t click_beat_ = INT64_MIN;  // the last beat that had one
   struct Edited {  // the last edit of a track, changed() after it, and its step
     int slot = -1;
     uint32_t changed = 0, order = 0;

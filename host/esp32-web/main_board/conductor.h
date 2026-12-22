@@ -258,6 +258,7 @@ public:
     void loop(int place, const uint8_t id[6], const uint8_t msg[3], int64_t now);
     void send_loops(int64_t now);
     bool who(int place, uint8_t id[6]) const;  // false if nobody of the band is there
+    const char *called(int place) const { return in_band(place) ? unit_[place - 1].called : ""; }  // its name here
     void start_clock(int64_t beat_0)
     {
         clock_.start(beat_0);

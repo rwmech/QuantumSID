@@ -89,6 +89,7 @@ public:
     void look(const band::Looper &l, uint64_t now, loop_json::View &v) const;
     char *title() { return room_.song.title; }  // of band::Song::kTitle bytes
     const char *title() const { return room_.song.title; }
+    const band::Song &song() const { return room_.song; }  // with the tempo and beats it came with
     uint32_t serial() const { return serial_; }  // of the last file that was opened
     void clear() { band::make_empty(room_.song); }  // a new song: no scenes, no order, no name
 

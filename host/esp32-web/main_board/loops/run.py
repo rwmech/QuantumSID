@@ -26,7 +26,7 @@ OTHERS = [os.path.join(PROJECT, "main", "text.cpp"), os.path.join(HERE, "song_li
 
 # (test that must fail, original text in loop_json.cpp, text with the bug[, another file of loops/ in its place])
 BUGS = [
-    ("the_page_hears_all_about_the_loops", "part.origin(), s.early", "1, s.early"),
+    ("the_page_hears_all_about_the_loops", "starts ? part.change_at() : part.origin();", "starts ? part.change_at() : 1;"),
     ("the_page_hears_all_about_the_loops", "starts ? part.change_at()", "false ? part.change_at()"),
     ("the_page_hears_all_about_the_loops", "    l.stay = stay;\n", ""),
     ("the_page_hears_all_about_the_loops", '"armed", "recording"', '"recording", "armed"'),
@@ -41,8 +41,15 @@ BUGS = [
     ("the_page_works_the_looper", "        if (past->valuedouble != l.past_changes()) {", "        if (false) {"),
     ("nonsense_about_loops_is_refused", "        if (!cJSON_IsNumber(past)) {\n            return kNonsense;", "        if (!past) {\n            return kNonsense;"),
     ("the_page_hears_all_about_the_loops", "    v.past.changes = l.past_changes();", "    v.past.changes = 0;"),
-    ("nonsense_about_loops_is_refused", '(has("click") && !whole(body, "click", -1, band::kTracks - 1, click))', '(has("click") && !whole(body, "click", -2, 99, click))'),
-    ("the_page_hears_all_about_the_loops", "    l.click = click;\n", ""),
+    ("nonsense_about_loops_is_refused", '(has("leadIn") && !whole(body, "leadIn", 1, Looper::kMostLeadIn, lead_in))', '(has("leadIn") && !whole(body, "leadIn", 0, 99, lead_in))'),
+    ("nonsense_about_loops_is_refused", '(has("metronome") && !flag(body, "metronome", metronome))', "false"),
+    ("nonsense_about_loops_is_refused", "        if (lead && !cJSON_IsBool(lead)) {", "        if (false) {"),
+    ("the_page_hears_all_about_the_loops", "    l.metronome = metronome;\n", ""),
+    ("the_page_hears_all_about_the_loops", "    l.lead_in = static_cast<uint8_t>(lead_in);\n", ""),
+    ("the_page_hears_all_about_the_loops", "const int64_t origin = takes ? l.take_starts(i) :", "const int64_t origin = false ? l.take_starts(i) :"),
+    ("the_page_hears_all_about_the_loops", "l.record(track, now, host, cJSON_IsTrue(lead));", "l.record(track, now, host);"),
+    ("the_page_hears_all_about_the_loops", ".flag(\"key\", t.key)", ".flag(\"key\", false)"),
+    ("the_page_hears_all_about_the_loops", "        return l.retry(track, now, host) ? nullptr :", "        return l.retry(track, now, host) || true ? nullptr :"),
     ("nonsense_about_loops_is_refused", '(has("newBars") && !whole(body, "newBars", 0, band::kMaxPatternBars, new_bars)) ||', ""),
     ("nonsense_about_loops_is_refused", "    if (!cJSON_IsString(word)) {", "    if (!word) {"),
     ("a_change_is_for_the_loop_that_was_shown", "            if (!same_state(l, track, slot, changed->valuedouble)) {", "            if (false) {"),

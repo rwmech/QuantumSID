@@ -165,14 +165,15 @@ private:
         Mark stored, seen;
         int64_t changed_at = 0, since = 0;  // the last change, and the first one that is not stored
         int64_t again_at = 0;
+        uint32_t name = 0;   // a hash of what it is called, which goes into the song
+        bool named = false;  // since it is Ready
     };
     struct Options {
-        uint8_t count_in, new_bars;
-        bool first_key, stay;
-        int8_t click;
+        uint8_t lead_in, new_bars;
+        bool first_key, stay, metronome;
         bool operator==(const Options &o) const
         {
-            return count_in == o.count_in && new_bars == o.new_bars && first_key == o.first_key && stay == o.stay && click == o.click;
+            return lead_in == o.lead_in && new_bars == o.new_bars && first_key == o.first_key && stay == o.stay && metronome == o.metronome;
         }
     };
     struct Out {
@@ -270,8 +271,11 @@ private:
     std::atomic<int> file_user_{0};
     size_t read_size_ = 0;
     const char *take_in(size_t size, int64_t now);  // a file at song_file() onto the instruments
+    void take_clock(const band::Song &s);           // its tempo and bar to the band, under the lock
     void drop_own_copy();  // the recovery copy, if it is one made since the start
     uint32_t song_state() const;  // another number when what a MIDI file of the song holds changes
     uint32_t settings_sum() const;  // of the sounds of all tracks, see Looper::Settings
     uint32_t settings_changes_ = 0, brought_ = 0;  // for song_state()
+    uint32_t past_brought_ = 0;  // of the past, by instruments that left
+    uint32_t renames_ = 0;       // of instruments in the band, whose names are in the song
 };

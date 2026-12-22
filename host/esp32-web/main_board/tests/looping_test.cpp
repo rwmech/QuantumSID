@@ -1007,50 +1007,56 @@ TEST(loops_belong_to_the_instrument)
     CHECK(starts(s.unit, 50) >= 1);
 }
 
-// The click is played by the instrument that was picked, on the beats of the band, and is in no loop
-TEST(the_click_goes_with_the_band)
+// A lead-in of the bars picked, and a retry that throws the take away and records again at the
+// same bar of the loop. The metronome is the page's, the board keeps the switch. Both are kept
+TEST(a_lead_in_and_a_retry)
 {
-    Stage s(true);
+    Stage s;
     if (!s.join()) {
         return;
     }
-    s.pass(1500);
-    CHECK(s.main->add(s.other.id, s.now) == Result::Ok);
-    s.pass(2500);
-    CHECK(!s.set("\"click\":1,\"newBars\":1"));
+    CHECK(!s.set("\"leadIn\":2,\"metronome\":true,\"newBars\":1"));
     CHECK_EQ(s.shown().changed, 0u);
-    CHECK_EQ(s.seen.click, 1);
-    SAYS(s.set("\"click\":12"), "");
-    CHECK(!s.ask("record", nullptr, 0, ",\"on\":true"));
-    s.begun(1);
+    CHECK(s.seen.lead_in == 2 && s.seen.metronome);
+    SAYS(s.set("\"leadIn\":5"), "no sense");
+    SAYS(s.set("\"leadIn\":0"), "no sense");
+    SAYS(s.set("\"metronome\":1"), "no sense");
+    SAYS(s.ask("record", nullptr, 0, ",\"on\":true,\"lead\":1"), "no sense");
+    s.shown();
+    CHECK(s.seen.lead_in == 2 && s.seen.metronome);
+    SAYS(s.ask("retry"), "Nothing is recorded");  // nothing records
+    CHECK(!s.ask("record", nullptr, 0, ",\"on\":true,\"lead\":true"));
+    s.begun(2);  // the clock starts, and the take after two bars of it
     s.pass(5);
-    for (int beat = 0; beat < 4; beat++) {  // counted in on the other one
-        s.until(beat / 4.0 + 0.004);
-        CHECK(s.other.down[0][beat ? band::Looper::kClickKey : band::Looper::kClickFirstKey]);
-        CHECK_EQ(s.unit.sounds(), 0);
-        s.until(beat / 4.0 + 0.05);
-        CHECK_EQ(s.other.sounds(), 0);
-    }
-    s.until(1.1);
-    s.tap(64, 100);
-    s.until(1.6);
-    CHECK_EQ(starts(s.other, band::Looper::kClickFirstKey), 2);
-    s.main->clock().stop();  // it stops with the band, in the middle of one
-    s.woken = true;
-    s.pass(1);
-    s.pass(100);
-    CHECK_EQ(s.other.sounds(), 0);
-    const int clicks = starts(s.other, band::Looper::kClickKey);
-    s.pass(2000);
-    CHECK_EQ(starts(s.other, band::Looper::kClickKey), clicks);
-    CHECK_EQ(s.notes().size(), 1u);  // only what was played
-    CHECK_EQ(s.first().a, 64);
-    CHECK(s.notes(1).empty());
+    SAME(s.is(), "armed");
+    CHECK(s.shown().lead == 2 && !s.shown().key && s.shown().origin == 0);
+    SAYS(s.ask("retry"), "Nothing is recorded");  // not during the lead-in
+    s.until(2.1);
+    SAME(s.is(), "recording");
+    s.tap(60, 100);
+    s.until(2.6);
+    CHECK_EQ(s.notes().size(), 1u);
+    CHECK(!s.ask("retry"));
+    CHECK(s.notes().empty());  // the take is thrown away
+    // Again after a lead-in of two bars from the next bar line, at the same bar of the loop
+    SAME(s.is(), "armed");
+    CHECK(s.shown().lead == 2 && s.shown().origin == 3 * 3840);
+    s.until(5.1);
+    SAME(s.is(), "recording");
+    s.tap(62, 100);
+    s.until(6.3);
+    CHECK_EQ(s.notes().size(), 1u);
+    CHECK_EQ(s.first().a, 62);
+    s.shown();
+    CHECK_EQ(s.seen.past.undos, 1);  // the take and its retry are one step
+    CHECK(!s.ask("undo"));
+    s.pass(10);
+    CHECK(s.notes().empty());
     s.pass(3000);
-    s.restart();  // and it is kept
+    s.restart();
     s.pass(3000);
     s.shown();
-    CHECK_EQ(s.seen.click, 1);
+    CHECK(s.seen.lead_in == 2 && s.seen.metronome && s.seen.new_bars == 1);
 }
 
 // One that comes to a place right after another has gone, faster than the storage
@@ -1087,7 +1093,7 @@ TEST(loops_survive_a_restart)
     if (!s.join()) {
         return;
     }
-    CHECK(!s.set("\"firstKey\":true,\"newBars\":8,\"countIn\":2,\"stay\":false"));
+    CHECK(!s.set("\"firstKey\":true,\"newBars\":8,\"leadIn\":2,\"stay\":false"));
     s.pass(200);
     const int writes = s.disk.writes;
     pad(s, s.unit, 0, 50);
@@ -1102,7 +1108,7 @@ TEST(loops_survive_a_restart)
     CHECK(s.here());
     CHECK_EQ(s.notes().size(), 1u);
     SAME(s.is(), "stopped");
-    CHECK(s.seen.new_bars == 8 && s.seen.count_in == 2 && !s.seen.stay && s.seen.first_key && s.seen.kept);
+    CHECK(s.seen.new_bars == 8 && s.seen.lead_in == 2 && !s.seen.stay && s.seen.first_key && s.seen.kept);
     CHECK_EQ(s.disk.writes, writes + 1);
     CHECK(!s.ask("play"));
     run_clock(s);
@@ -1238,22 +1244,41 @@ TEST(any_file_can_be_read)
         s.disk.file[Bytes(6)][8 + i] = static_cast<uint8_t>(sum >> (8 * i));
     }
     CHECK_EQ(load(good, true), 41);
-    CHECK(s.seen.count_in >= 1 && s.seen.count_in <= 4 && s.seen.new_bars <= band::kMaxPatternBars);
+    CHECK(s.seen.lead_in >= 1 && s.seen.lead_in <= 4 && s.seen.new_bars <= band::kMaxPatternBars && !s.seen.metronome);
     s.disk.file[Bytes(6)] = {'Q', 'L', 'O', '2', 2, 8, 1, 1, 200, 0, 0, 0, 0};  // and those of now
     const uint32_t now = qsid::crc32(s.disk.file[Bytes(6)].data(), 9);
     for (size_t i = 0; i < 4; i++) {
         s.disk.file[Bytes(6)][9 + i] = static_cast<uint8_t>(now >> (8 * i));
     }
     CHECK_EQ(load(good, true), 41);
-    CHECK(s.seen.click >= -1 && s.seen.click < band::kTracks);
-    CHECK_EQ(s.seen.count_in, 1);  // none of it is taken
+    CHECK_EQ(s.seen.lead_in, 1);  // none of it is taken
     s.disk.file[Bytes(6)][8] = 3;
     const uint32_t right = qsid::crc32(s.disk.file[Bytes(6)].data(), 9);
     for (size_t i = 0; i < 4; i++) {
         s.disk.file[Bytes(6)][9 + i] = static_cast<uint8_t>(right >> (8 * i));
     }
     CHECK_EQ(load(good, true), 41);
-    CHECK(s.seen.click == 2 && s.seen.count_in == 2 && s.seen.new_bars == 8);
+    CHECK(s.seen.lead_in == 2 && s.seen.new_bars == 8 && !s.seen.metronome);  // the count-in of before is the lead-in
+    s.disk.file[Bytes(6)][3] = '3';  // and those of now, with the metronome in place of the click
+    for (const uint8_t on : {1, 2}) {
+        s.disk.file[Bytes(6)][8] = on;
+        const uint32_t three = qsid::crc32(s.disk.file[Bytes(6)].data(), 9);
+        for (size_t i = 0; i < 4; i++) {
+            s.disk.file[Bytes(6)][9 + i] = static_cast<uint8_t>(three >> (8 * i));
+        }
+        CHECK_EQ(load(good, true), 41);
+        CHECK(on == 1 ? s.seen.metronome && s.seen.lead_in == 2 : !s.seen.metronome && s.seen.lead_in == 1);  // 2 is not taken
+    }
+    s.disk.file[Bytes(6)][8] = 1;
+    for (const uint8_t lead : {5, 0}) {  // a lead-in of 1 to 4 bars only, or nothing of the file is taken
+        s.disk.file[Bytes(6)][4] = lead;
+        const uint32_t three = qsid::crc32(s.disk.file[Bytes(6)].data(), 9);
+        for (size_t i = 0; i < 4; i++) {
+            s.disk.file[Bytes(6)][9 + i] = static_cast<uint8_t>(three >> (8 * i));
+        }
+        CHECK_EQ(load(good, true), 41);
+        CHECK(!s.seen.metronome && s.seen.lead_in == 1 && s.seen.new_bars == 4);
+    }
 }
 
 // A lot of keys, while the task of the loops does not get to look at them
@@ -2362,6 +2387,56 @@ TEST(every_change_the_file_holds_makes_the_song_unsaved)
     CHECK(s.here());
     CHECK_EQ(s.notes().size(), 2u);
     CHECK(!song_now(s).unsaved);
+    // So does one that is removed and added again
+    CHECK(s.main->remove(1, s.now) == Result::Ok);
+    s.woken = true;
+    s.pass(12000);
+    CHECK(s.notes().empty());
+    s.unit_starts(s.unit);
+    s.pass(1500);
+    CHECK(s.main->add(s.unit.id, s.now) == Result::Ok);
+    s.pass(2500);
+    CHECK(s.here());
+    CHECK_EQ(s.notes().size(), 2u);
+    CHECK(!song_now(s).unsaved);
+    // The names of the instruments are in the file
+    CHECK(s.main->rename(1, "Bass") == Result::Ok);
+    s.pass(100);
+    CHECK(song_now(s).unsaved);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Bass jam"})"));
+    CHECK(!song_now(s).unsaved);
+}
+
+// A song brings its tempo to the band, and its bar while the clock stands still
+TEST(a_song_brings_its_tempo_and_bar)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    pad(s, s.unit, 0, 50);
+    s.main->clock().set_tempo(9000, s.now);
+    CHECK(s.main->clock().set_beats(3));
+    s.pass(100);
+    const Bytes file = save_song(s, 1767225600);
+    s.main->clock().set_tempo(15000, s.now);
+    CHECK(s.main->clock().set_beats(4));
+    s.pass(100);
+    std::string offer, left;
+    CHECK(!open_song(s, file, offer));
+    CHECK(!load_song(s, "{}", left));
+    s.pass(10);
+    CHECK_EQ(s.main->clock().tempo(), 9000);
+    CHECK_EQ(s.main->clock().beats(), 3);
+    CHECK(s.main->clock().set_beats(4));
+    s.main->clock().set_tempo(15000, s.now);
+    run_clock(s);
+    s.pass(100);
+    CHECK(!open_song(s, file, offer));
+    CHECK(!load_song(s, "{}", left));
+    s.pass(10);
+    CHECK_EQ(s.main->clock().tempo(), 9000);
+    CHECK_EQ(s.main->clock().beats(), 4);  // not under loops that play
 }
 
 TEST(a_recovery_copy_of_a_song_that_was_not_saved)
