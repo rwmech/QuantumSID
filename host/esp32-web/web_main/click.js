@@ -120,6 +120,7 @@ const CLICK = (() => {
       source.buffer = pings[kindOf - 1];
       source.connect(audio.destination);
       source.when = Math.max(audio.currentTime, audioTime(at));
+      source.beat = next;
       source.start(source.when);
       source.onended = () => { playing = playing.filter((p) => p !== source); };
       playing.push(source);
@@ -144,7 +145,9 @@ const CLICK = (() => {
         }
       }
       playing = playing.filter((p) => audio && p.when <= audio.currentTime);
-      next = null;
+      // Planned again after the newest that sounds already: one handed to the audio a moment before
+      // its beat would else be planned a second time
+      next = playing.length ? Math.max(...playing.map((p) => p.beat)) + 1 : null;
     },
     zero: () => zero,
     sounds: () => !!audio && audio.state === 'running',

@@ -2283,3 +2283,201 @@ TEST(looper_retry) {
     CHECK(rig.looper.waits_for_key(0));
   }
 }
+
+// A key of the hands of the rig, a tenth of a second long
+static void key_once(Rig &rig, int k) {
+  rig.press(k, 90, rig.now);
+  rig.wait(100000);
+  rig.let_go(k, rig.now);
+}
+
+// Retry goes back to the loop as it was when the take began, after its lead-in, with what was
+// changed and taken back before that. Five cases a review found (rv-looper3)
+TEST(looper_retry_and_the_past) {
+  {  // taken back in the lead-in, then a key and retry: the loop as the player had it
+    Rig rig;
+    rig.pattern(0).insert(make_note(0, 100, 50, 90));
+    rig.looper.play(0, 0, rig.now);
+    const uint64_t zero = rig.now + 50000;
+    rig.run_clock(zero);
+    rig.until(zero + 100000);
+    CHECK(rig.looper.transpose(0, 0, 2) > 0);
+    CHECK(keys_of(rig.pattern(0)) == std::vector<int>{52});
+    rig.looper.lead_in = 2;
+    rig.looper.record(0, rig.now, rig, true);
+    rig.until(zero + 1500000);
+    CHECK(rig.looper.undo(rig.now, rig));
+    CHECK(keys_of(rig.pattern(0)) == std::vector<int>{50});
+    rig.until(static_cast<uint64_t>(rig.looper.take_starts(0)) * 2000000 / 3840 + zero + 300000);
+    key_once(rig, 70);
+    rig.wait(500000);
+    CHECK(rig.looper.retry(0, rig.now, rig));
+    CHECK(keys_of(rig.pattern(0)) == std::vector<int>{50});
+    while (rig.looper.undo(rig.now, rig)) {
+    }
+    CHECK(keys_of(rig.pattern(0)) == std::vector<int>{50});
+  }
+  {  // taken back during the take, past where it began: retry keeps that, redo brings it again
+    Rig rig;
+    rig.pattern(0).insert(make_note(0, 100, 50, 90));
+    rig.looper.play(0, 0, rig.now);
+    const uint64_t zero = rig.now + 50000;
+    rig.run_clock(zero);
+    rig.until(zero + 100000);
+    CHECK(rig.looper.transpose(0, 0, 2) > 0);
+    rig.until(zero + 300000);
+    rig.looper.record(0, rig.now, rig);
+    rig.until(zero + 700000);
+    key_once(rig, 70);
+    rig.until(zero + 2500000);
+    while (rig.looper.undo(rig.now, rig)) {
+    }
+    CHECK(keys_of(rig.pattern(0)) == std::vector<int>{50});
+    CHECK(rig.looper.retry(0, rig.now, rig));
+    CHECK(keys_of(rig.pattern(0)) == std::vector<int>{50});
+    while (rig.looper.redo(rig.now, rig)) {
+    }
+    CHECK(keys_of(rig.pattern(0)) == std::vector<int>{52});
+  }
+  {  // two tracks, each tried again, one twice
+    Rig rig;
+    rig.pattern(0).insert(make_note(0, 100, 50, 90));
+    rig.pattern(1).insert(make_note(0, 100, 40, 90));
+    rig.looper.play(0, 0, rig.now);
+    rig.looper.play(1, 0, rig.now);
+    const uint64_t zero = rig.now + 50000;
+    rig.run_clock(zero);
+    rig.until(zero + 300000);
+    rig.looper.record(0, rig.now, rig);
+    rig.looper.record(1, rig.now, rig);
+    rig.until(zero + 700000);
+    rig.hands = 0;
+    key_once(rig, 70);
+    rig.hands = 1;
+    key_once(rig, 30);
+    rig.until(zero + 2500000);
+    CHECK(rig.looper.retry(0, rig.now, rig));
+    CHECK(keys_of(rig.pattern(0)) == std::vector<int>{50});
+    CHECK(keys_of(rig.pattern(1)) == (std::vector<int>{30, 40}));
+    rig.until(rig.now + 2500000);
+    rig.hands = 0;
+    key_once(rig, 72);
+    rig.until(rig.now + 2000000);
+    CHECK(rig.looper.retry(0, rig.now, rig));
+    CHECK(rig.looper.retry(1, rig.now, rig));
+    CHECK(keys_of(rig.pattern(0)) == std::vector<int>{50});
+    CHECK(keys_of(rig.pattern(1)) == std::vector<int>{40});
+    rig.until(rig.now + 2500000);
+    rig.hands = 0;
+    key_once(rig, 74);
+    rig.until(rig.now + 2000000);
+    rig.looper.record(0, rig.now, rig);
+    rig.looper.record(1, rig.now, rig);
+    rig.wait(10000);
+    CHECK(keys_of(rig.pattern(0)) == (std::vector<int>{50, 74}));
+    while (rig.looper.undo(rig.now, rig)) {
+    }
+    CHECK(keys_of(rig.pattern(0)) == std::vector<int>{50});
+    CHECK(keys_of(rig.pattern(1)) == std::vector<int>{40});
+  }
+  {  // a length changed during the take goes with it
+    Rig rig;
+    rig.pattern(0).set_bars(2);
+    rig.pattern(0).insert(make_note(0, 100, 50, 90));
+    rig.pattern(0).insert(make_note(3840, 100, 52, 90));
+    rig.looper.play(0, 0, rig.now);
+    const uint64_t zero = rig.now + 50000;
+    rig.run_clock(zero);
+    rig.until(zero + 300000);
+    rig.looper.record(0, rig.now, rig);
+    rig.until(zero + 700000);
+    key_once(rig, 70);
+    CHECK(rig.looper.set_length(0, 0, 1));
+    rig.until(zero + 2500000);
+    CHECK(rig.looper.retry(0, rig.now, rig));
+    CHECK_EQ(rig.pattern(0).bars(), 2);
+    CHECK(keys_of(rig.pattern(0)) == (std::vector<int>{50, 52}));
+  }
+  {  // changed in the lead-in: that stays, with its step
+    Rig rig;
+    rig.pattern(0).insert(make_note(0, 100, 50, 90));
+    rig.looper.play(0, 0, rig.now);
+    const uint64_t zero = rig.now + 50000;
+    rig.run_clock(zero);
+    rig.until(zero + 100000);
+    rig.looper.lead_in = 2;
+    rig.looper.record(0, rig.now, rig, true);
+    rig.until(zero + 1500000);
+    CHECK(rig.looper.transpose(0, 0, 2) > 0);
+    rig.until(static_cast<uint64_t>(rig.looper.take_starts(0)) * 2000000 / 3840 + zero + 300000);
+    key_once(rig, 70);
+    rig.wait(500000);
+    CHECK(rig.looper.retry(0, rig.now, rig));
+    CHECK(keys_of(rig.pattern(0)) == std::vector<int>{52});
+    CHECK_EQ(rig.looper.undos(), 1);
+    // and in the lead-in of the next try too
+    rig.until(rig.now + 500000);
+    CHECK(rig.looper.state(0, rig.now) == Looper::State::Armed);
+    CHECK(rig.looper.transpose(0, 0, 2) > 0);
+    rig.until(static_cast<uint64_t>(rig.looper.take_starts(0)) * 2000000 / 3840 + zero + 300000);
+    key_once(rig, 71);
+    rig.wait(500000);
+    CHECK(rig.looper.retry(0, rig.now, rig));
+    CHECK(keys_of(rig.pattern(0)) == std::vector<int>{54});
+    CHECK_EQ(rig.looper.undos(), 2);
+    CHECK(rig.looper.undo(rig.now, rig));
+    CHECK(rig.looper.undo(rig.now, rig));
+    CHECK(keys_of(rig.pattern(0)) == std::vector<int>{50});
+  }
+  {  // a take without a key: retry still has the loop as the take began
+    Rig rig;
+    rig.pattern(0).insert(make_note(0, 100, 50, 90));
+    rig.looper.play(0, 0, rig.now);
+    const uint64_t zero = rig.now + 50000;
+    rig.run_clock(zero);
+    rig.until(zero + 100000);
+    rig.looper.lead_in = 1;
+    rig.looper.record(0, rig.now, rig, true);
+    rig.until(zero + 1000000);
+    CHECK(rig.looper.transpose(0, 0, 2) > 0);
+    rig.until(static_cast<uint64_t>(rig.looper.take_starts(0)) * 2000000 / 3840 + zero + 500000);
+    CHECK(rig.looper.retry(0, rig.now, rig));
+    CHECK(keys_of(rig.pattern(0)) == std::vector<int>{52});
+  }
+  {  // a key a little before the take begins is the take's, and goes with it
+    Rig rig;
+    rig.pattern(0).insert(make_note(0, 100, 50, 90));
+    rig.looper.play(0, 0, rig.now);
+    const uint64_t zero = rig.now + 50000;
+    rig.run_clock(zero);
+    rig.until(zero + 100000);
+    rig.looper.lead_in = 1;
+    rig.looper.record(0, rig.now, rig, true);
+    const uint64_t begins = static_cast<uint64_t>(rig.looper.take_starts(0)) * 2000000 / 3840 + zero;
+    rig.until(begins - 120000);  // a quarter of a beat early
+    key_once(rig, 70);
+    rig.until(begins + 1000000);
+    CHECK(keys_of(rig.pattern(0)) == (std::vector<int>{50, 70}));
+    CHECK(rig.looper.retry(0, rig.now, rig));
+    CHECK(keys_of(rig.pattern(0)) == std::vector<int>{50});
+  }
+  {  // a round of the take taken back, then retry: none of the take stays
+    Rig rig;
+    rig.pattern(0).insert(make_note(0, 100, 50, 90));
+    rig.looper.play(0, 0, rig.now);
+    const uint64_t zero = rig.now + 50000;
+    rig.run_clock(zero);
+    rig.until(zero + 300000);
+    rig.looper.record(0, rig.now, rig);
+    rig.until(zero + 700000);
+    key_once(rig, 70);
+    rig.until(zero + 2700000);
+    key_once(rig, 72);
+    rig.until(zero + 4500000);
+    CHECK(keys_of(rig.pattern(0)) == (std::vector<int>{50, 70, 72}));
+    CHECK(rig.looper.undo(rig.now, rig));
+    CHECK(keys_of(rig.pattern(0)) == (std::vector<int>{50, 70}));
+    CHECK(rig.looper.retry(0, rig.now, rig));
+    CHECK(keys_of(rig.pattern(0)) == std::vector<int>{50});
+  }
+}

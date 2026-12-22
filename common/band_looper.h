@@ -202,7 +202,7 @@ struct Take {
   uint8_t lead = 0;         // bars of lead-in before it, 0 for none
   uint8_t bars = 0;         // of a new loop as it began, 0: until it is stopped
   uint32_t first_order = 0; // the newest step of the past when it began. Its own come after
-  bool kept = false;        // LoopStore::before has the loop as it was when the take began
+  bool kept = false;        // LoopStore::before has the loop as it was when the take began, after the lead-in
   uint8_t kept_slot = 0;    // of that loop
   int64_t kept_round = kNever;  // the round whose state before is in the past
   Finger finger[kFingers] = {};
@@ -438,6 +438,7 @@ class Looper {
   void finish(int track, int64_t at);
   void end_recording(int track, uint64_t now);  // without waiting for a bar line
   void call_off(int track);
+  void keep_before(int track);  // for a retry, when the take begins
   void arrange(uint64_t now);  // what the song wants next
   void uncue(int track);
   void settle(int track, bool all);  // what is ready goes into the pattern

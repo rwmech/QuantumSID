@@ -347,6 +347,7 @@ void Looper::tick(uint64_t now, Host &host) {
   for (int i = 0; i < kTracks; i++) {
     Take &take = store_.take[i];
     if (take.on && !take.armed) {
+      if (!take.kept && tick >= take.starts) keep_before(i);
       Pattern &p = mine(i, track_[i].slot);
       if (take.open) {
         // It always ends behind what is played next, so it does not start over
@@ -424,11 +425,6 @@ void Looper::record(int track, uint64_t now, Host &host, bool lead) {
   take.bars = over ? 0 : new_bars;
   take.first_order = order_;
   std::fill(take.moved, take.moved + Take::kMoving, Take::kNever);
-  if (over && before_) {  // for a retry
-    before_[track].copy_from(p);
-    take.kept = true;
-    take.kept_slot = static_cast<uint8_t>(t.slot);
-  }
   if (!over) {
     p.set_bars(new_bars ? new_bars : 1);
     change(track, t.slot);
@@ -470,19 +466,32 @@ void Looper::record(int track, uint64_t now, Host &host, bool lead) {
   }
 }
 
+// The loop as it is when the take begins, for a retry: after the lead-in, and with what was
+// changed or taken back in it. The steps of the past after this one are those of the take
+void Looper::keep_before(int track) {
+  Take &take = store_.take[track];
+  if (!before_ || !take.on || take.armed || take.kept) return;
+  const int slot = track_[track].slot;
+  before_[track].copy_from(mine(track, slot));
+  take.kept = true;
+  take.kept_slot = static_cast<uint8_t>(slot);
+  take.first_order = order_;
+}
+
 bool Looper::retry(int track, uint64_t now, Host &host) {
   (void)host;
   if (!valid(track) || !recording(track) || !clock_.running() || !before_) return false;
   Take &take = store_.take[track];
   const int64_t tick = clock_.ticks_at(now), bar = clock_.ticks_in_bar();
   if (take.armed || tick < take.starts) return false;  // nothing is recorded yet
+  keep_before(track);  // if no tick() came since it began
   Track &t = track_[track];
   const int slot = t.slot;
   Pattern &p = mine(track, slot);
   // The loop as it was when the take began was kept for this. The past is no help: during a long
   // take its oldest steps go, those of the take first among them, and a later copy has some of it.
   // The steps of the take go, as it is thrown away
-  if (take.kept) mine(track, take.kept_slot).copy_from(before_[track]);
+  mine(track, take.kept_slot).copy_from(before_[track]);
   const auto its = [&](const Past &q) { return q.used && !q.head && q.track == track && q.slot == slot && q.order > take.first_order; };
   for (Past &q : past_) q.used = q.used && !its(q);
   past_changes_++;
@@ -504,9 +513,7 @@ bool Looper::retry(int track, uint64_t now, Host &host) {
   take.open = fresh && !was.bars;
   take.bars = was.bars;
   take.lead = was.lead;
-  take.first_order = was.first_order;
-  take.kept = was.kept;  // and the copy stays as it is: the loop is that again
-  take.kept_slot = was.kept_slot;
+  take.first_order = was.first_order;  // kept is false: the next try keeps the loop when it begins
   std::fill(take.moved, take.moved + Take::kMoving, Take::kNever);
   if (!fresh && t.part.playing() && !t.part.changes()) {
     take.origin = t.part.origin();
@@ -632,6 +639,7 @@ void Looper::key(int track, const uint8_t msg[3], uint64_t at, Host &host) {
   }
   if (!clock_.running()) return;
   const int64_t tick = clock_.ticks_at(at);
+  if (!take.kept && tick >= take.from) keep_before(track);  // before a key of the take is in it
   if (starts || ends_note(msg)) {
     for (Finger &f : take.finger) {
       if (f.used && !f.ready && f.event.a == msg[1]) {
@@ -1257,6 +1265,10 @@ bool Looper::step(bool forward, uint64_t now, Host &host) {
     mine(track, p.slot).swap(copies_[i]);
     if (take.on && p.slot == track_[track].slot && !take.over) {
       mine(track, p.slot).set_bars(bars);  // it is still being recorded
+    }
+    // A step from before the take changes the loop as it was then, so a retry goes back to that
+    if (before_ && take.on && take.kept && p.slot == take.kept_slot && p.order <= take.first_order) {
+      before_[track].copy_from(mine(track, p.slot));
     }
     change(track, p.slot);
   }
