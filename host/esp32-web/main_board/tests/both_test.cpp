@@ -970,6 +970,99 @@ TEST(a_real_unit_that_hears_nothing_is_not_spoken_to_all_the_time)
     CHECK(b.view.unit[1].here);
 }
 
+// The SID's full list of 254 settings, with several values changed from 0 while the unit is out of
+// reach for 9 s, or off for 9 s: the main board has the whole list again afterwards, with the
+// values as they are now. Over a radio that loses some
+TEST(a_real_unit_with_the_full_list_has_it_again_after_9_s_away)
+{
+    for (const bool off : {false, true}) {
+        Both b;
+        b.unit.sid_list = true;
+        b.unit.abilities |= band::CAN_SETTINGS;
+        if (!b.join()) {
+            return;
+        }
+        int count = 0;
+        uint32_t list = 0;
+        CHECK(b.until(3000, [&] { return b.main->settings(1, count, list) && count == Unit::kSidRows; }) >= 0);
+        const uint32_t before = list;
+        b.lost = 10;
+        const auto away = [&](bool yes) {
+            if (off) {
+                b.unit.on = !yes;
+            } else {
+                b.unit.deaf = b.unit.mute = yes;
+            }
+        };
+        away(true);
+        // A sound, transpose, volume, the chip and fields of all three sounds, each in its range
+        std::map<uint16_t, uint16_t> &v = b.unit.sid_value;
+        v[1] = 140, v[16] = 2, v[18] = 48, v[22] = 40, v[0x1000] = 100, v[0x1003] = 201, v[0x1100 + 70] = 7, v[0x1240] = 63;
+        b.pass(9000);
+        CHECK(!b.here());
+        away(false);
+        if (off) {
+            b.unit_starts(b.unit);
+        }
+        const auto all_there = [&] {
+            const Conductor::Row *rows = b.main->settings(1, count, list);
+            if (!rows || count != Unit::kSidRows || list == before) {
+                return false;
+            }
+            for (int i = 0; i < count; i++) {
+                if (rows[i].kind != band::SETTING_PRESS && rows[i].value != b.unit.sid(rows[i].number)) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        const int ms = b.until(20000, all_there);
+        printf("  %s for 9 s: the whole list again %d ms later\n", off ? "off" : "out of reach", ms);
+        CHECK(ms >= 0 && b.here());
+    }
+}
+
+// An instrument of a maker with a bug: some of its values are above the span of their row, on the
+// first page of its list and on a later one. The main board takes the whole list all the same, with
+// the highest value for those, and so for what it says in CHANGED later. The rest of the instrument
+// can be used as ever
+TEST(a_real_unit_with_values_above_their_span_has_its_list)
+{
+    Both b;
+    b.lost = 10;
+    b.unit.sid_list = b.unit.loose = true;
+    b.unit.abilities |= band::CAN_SETTINGS;
+    std::map<uint16_t, uint16_t> &v = b.unit.sid_value;
+    v[1] = 300, v[18] = 99, v[0x1000] = 200, v[0x1003] = 17, v[0x1200 + 70] = 1000;  // 255, 72 and 127 steps
+    if (!b.join()) {
+        return;
+    }
+    int count = 0;
+    uint32_t list = 0;
+    const auto now_is = [&](uint16_t number) {
+        const Conductor::Row *rows = b.main->settings(1, count, list);
+        for (int i = 0; rows && i < count; i++) {
+            if (rows[i].number == number) {
+                return static_cast<int>(rows[i].value);
+            }
+        }
+        return -1;
+    };
+    const int ms = b.until(5000, [&] { return b.main->settings(1, count, list) && count == Unit::kSidRows; });
+    printf("  values above their span: the whole list after %d ms\n", ms);
+    CHECK(ms >= 0);
+    CHECK_EQ(now_is(1), 255);
+    CHECK_EQ(now_is(18), 72);
+    CHECK_EQ(now_is(0x1000), 127);
+    CHECK_EQ(now_is(0x1003), 17);
+    CHECK_EQ(now_is(0x1200 + 70), 127);
+    v[0x1003] = 40;
+    v[0x1000] = 500;
+    CHECK(b.until(3000, [&] { return now_is(0x1003) == 40; }) >= 0);
+    CHECK_EQ(now_is(0x1000), 127);
+    CHECK(b.here());
+}
+
 // The skin of the band with the real code of both sides, over a radio that loses some: it gets to
 // an instrument that keeps it, follows every change, and an older one without CAN_SKIN gets no
 // SETTING of it. Removed, the instrument has none again

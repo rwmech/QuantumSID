@@ -162,6 +162,8 @@ BUGS = [
     ("band", "member.cpp", "(m[1] | m[2] << 7) - 8192", "(m[2] | m[1] << 7) - 8192", "does not reach the piano as it is"),
     ("band", "member.cpp", "    {kPanic, band::SETTING_PRESS, 0, 1, \"Stop all sound\"},\n", "", "the main board does not know the settings"),
     ("band", "member.cpp", "    case kChannel: return s.channel + 1;", "    case kChannel: return s.channel;", "shows another value than it has set"),
+    ("band", "member.cpp", "return or_else(s.bank_high, 0);", "return or_else(s.bank_high, 200);", "a value in the list is outside the span of its row"),
+    ("band", "member.cpp", "    case kTranspose: return s.transpose;", "    case kTranspose: return s.transpose - 2;", "a value that is told is outside the span of its row"),
     ("band", "member.cpp", "    case kSound: s.program = value ? value - 1 : Settings::kNone; break;", "    case kSound: s.program = value; break;", "does something else here"),
     ("band", "member.cpp", "        s.high = std::max<int>(s.high, value);\n", "", "the lowest key does not push the highest"),
     ("band", "member.cpp", "        s.low = std::min<int>(s.low, value);\n", "", "the highest key does not push the lowest"),
