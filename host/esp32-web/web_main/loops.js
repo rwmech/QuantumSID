@@ -40,6 +40,7 @@ Object.assign(HELP, {
 const TICKS = 960;        // of a beat, as in common/band_pattern.h
 const MOST_EDITS = 256;   // in one request, the same
 const LIMIT_MS = 5000;    // an answer that takes longer does not come
+const NUMBER_MS = 1500;   // the number of a loop after a drop holds up the line no longer, see numberNow()
 const FETCH_MS = 250;     // between two loops fetched, it shares the radio with the keys
 const PUSH_MS = 400;      // the board tells what a change did within this time
 const COLUMNS = 8;
@@ -632,7 +633,11 @@ const DO = {
   barStrength: (track, node) => { barStrength = Number(node.dataset.strength); remember('loop-bar-strength', barStrength); paintLoops(); },
   barBy: (track, node) => { barBy = Number(node.dataset.by); remember('loop-bar-by', barBy); paintLoops(); },
   barCopy: () => { barCopy = !barCopy; remember('loop-bar-copy', barCopy ? '1' : '0'); paintLoops(); },
-  barQuantise: () => { if (bars) barsCommand('quantiseBars', bars, { step: barGrid, strength: barStrength }); },
+  barQuantise: async () => {
+    if (!bars) return;
+    const reply = await barsCommand('quantiseBars', bars, { step: barGrid, strength: barStrength });
+    if (reply && reply.changed === reply.from) toast('Nothing to move: the notes that start in these bars are on the grid already');
+  },
   barShorter: () => sizeBars(-1),
   barLonger: () => sizeBars(1),
   barEarlier: () => nudgeBars(-1),
@@ -1309,6 +1314,7 @@ function barsCommand(what, s, more = {}) {
     if (to !== undefined) body.toChanged = numberOf(to);
     const reply = await send(s.track, '/api/loops', JSON.stringify(body));
     if (reply) {
+      reply.from = body.changed;  // the same number in the answer: nothing was changed
       stale(s.track);
       if (to !== undefined && to !== s.track) {
         stale(to);
@@ -1322,14 +1328,18 @@ function barsCommand(what, s, more = {}) {
 }
 
 // The number a loop has on the board now, from the head of the loop. What comes after this in
-// line names it, though the state that says it may not be here yet
+// line names it, though the state that says it may not be here yet. It waits in line, so not long.
+// Without it the next edit of that loop may be refused as changed meanwhile, which is said
 async function numberNow(track) {
   const l = loopAt(track);
   if (!l) return;
   try {
-    const reply = await fetch('/api/loop?track=' + track + '&slot=' + l.slot, { signal: AbortSignal.timeout(LIMIT_MS) });
-    if (reply.ok) answered.set(track, new DataView(await reply.arrayBuffer()).getUint32(0, true));
-  } catch (e) { /* the next state brings it */ }
+    const reply = await fetch('/api/loop?track=' + track + '&slot=' + l.slot, { signal: AbortSignal.timeout(NUMBER_MS) });
+    if (!reply.ok) throw new Error();
+    answered.set(track, new DataView(await reply.arrayBuffer()).getUint32(0, true));
+  } catch (e) {
+    toast('The board did not say in time how the loop of ' + nameOf(track) + ' is now. If the next change there is refused, try it again');
+  }
 }
 
 async function moveBars(to, copy) {
@@ -1385,8 +1395,9 @@ function barDown(e) {
   const track = trackOf(k), bar = Number(k.dataset.bar);
   if (!loopAt(track) || !copies.get(track)) return;
   letGo();  // one whose end never came, or a second finger: this one counts
-  // A finger on a small picture may be scrolling the list: there it drags only after a long press
-  const scrolls = e.pointerType === 'touch' && !k.closest('.loop-one');
+  // A finger on a small picture may be scrolling the list: there it drags only after a long press.
+  // A pen too, which the browser takes for a finger where it may scroll
+  const scrolls = (e.pointerType === 'touch' || e.pointerType === 'pen') && !k.closest('.loop-one');
   if (!scrolls) {
     e.preventDefault();  // no text is selected, and the page does not scroll under the mouse
     capture(k, e.pointerId);
@@ -1408,9 +1419,16 @@ function capture(k, id) {
   } catch (x) { /* a pointer that is not down, as in a test */ }
 }
 
-// Once a long press has taken a finger, the page does not scroll under it
+// Once a long press has taken a finger, the page does not scroll under it. On the list of the
+// small pictures only, where such a press begins, so that touches elsewhere never wait for this
 function holdStill(e) {
   if (grab && (grab.long || grab.drag) && grab.scrolls && e.cancelable) e.preventDefault();
+}
+
+// A press whose end never came, as a finger the browser lost: another pointer that goes down, or
+// the page put away, ends it, so that it holds up no scrolling
+function otherDown(e) {
+  if (grab && e.pointerId !== grab.id) letGo();
 }
 
 function barMove(e) {
@@ -1836,7 +1854,10 @@ function buildLoops() {
   addEventListener('pointermove', barMove);
   addEventListener('pointerup', barUp);
   addEventListener('pointercancel', barUp);
-  addEventListener('touchmove', holdStill, { passive: false });
+  addEventListener('pointerdown', otherDown, true);
+  addEventListener('blur', letGo);
+  document.addEventListener('visibilitychange', letGo);
+  boxOf('list').addEventListener('touchmove', holdStill, { passive: false });
   all.addEventListener('click', barClick);
   addEventListener('keydown', (e) => {
     if (all.hidden || !state?.loops || $('ask').open || !$('mapper').hidden) return;

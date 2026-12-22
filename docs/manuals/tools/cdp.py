@@ -39,12 +39,15 @@ NO_BRAVE = ("Brave was not found. The screenshots and PDFs are made with Brave o
 # and "Filter off". On the SID the 10th message is about the 7th of its registers, which come
 # every 40 ms, on the band's page about the 7th of the lamps of the instruments that play. Both
 # mocks tell their state every second, so the counter, the beat and the play heads are anchored
-# at the new time again long before the shot, 2 s after the page loaded.
+# at the new time again by the next state. after_step() waits for the step and 1.1 s more, so that
+# such a state has come: a slow run with only 2 s after the load sometimes had none in between,
+# and its picture was 200 ms on.
 # The page files are not changed, and the mocks run with --frozen, so their clocks stand still too.
 STILL = r"""
 (() => {
   const base = 100000, wall = %(wall)d;
   let rest = base, now = base;
+  const realNow = performance.now.bind(performance);
   performance.now = () => now;
   const RealDate = Date;
   window.Date = class extends RealDate {
@@ -60,12 +63,14 @@ STILL = r"""
       try { fn(...more); } finally { now = rest; }
     }, delay);
   };
-  let messages = 0, early = true;
-  const step = () => { if (!early && messages >= 10 && rest === base) { rest += 200; now = rest; } };
+  let messages = 0, early = true, sockets = 0, steppedAt = -1;
+  const step = () => { if (!early && messages >= 10 && rest === base) { rest += 200; now = rest; steppedAt = realNow(); } };
   later(() => { early = false; step(); }, 500);
+  // Real ms since the step, -1 before it, null on a page without a WebSocket, which never steps
+  window.__stillSince = () => (steppedAt >= 0 ? realNow() - steppedAt : sockets ? -1 : null);
   const Socket = window.WebSocket;
   window.WebSocket = class extends Socket {
-    constructor(...a) { super(...a); this.addEventListener('message', () => { messages++; step(); }); }
+    constructor(...a) { super(...a); sockets++; this.addEventListener('message', () => { messages++; step(); }); }
   };
   const frame = window.requestAnimationFrame.bind(window);
   window.requestAnimationFrame = (fn) => frame(() => fn(now));
@@ -272,6 +277,18 @@ class Browser:
                 break
             self.js("1")
         time.sleep(settle)
+
+    def after_step(self, seconds=1.1, most=8):
+        """Waits until the still clock of the page has made its step, see STILL, and `seconds` more,
+        so that a state of the mock has come after it. False if it did not within `most` s. A page
+        without a WebSocket never steps, and is not waited for."""
+        end = time.time() + most
+        while time.time() < end:
+            since = self.js("window.__stillSince ? window.__stillSince() : null")
+            if since is None or since >= seconds * 1000:
+                return True
+            time.sleep(0.05)
+        return False
 
     def js(self, expression, wait=True):
         """The value of an expression, which may be a promise."""

@@ -37,7 +37,7 @@ bool BandUnit::good(const Home &h)
 
 void BandUnit::start(const Home &home, uint32_t seed, int64_t now, const Home &former)
 {
-    stop();
+    stop(on_ && same(home.main, home_.main));
     home_ = kept_ = home;
     kept_at_ = now - kKeepEvery;
     on_ = true;
@@ -55,16 +55,17 @@ void BandUnit::start(const Home &home, uint32_t seed, int64_t now, const Home &f
     all_.restart();
     flights_ = 0;
     flying_count_ = 0;
+    skin_seen_ = host_.skin();
 }
 
-void BandUnit::stop()
+void BandUnit::stop(bool again)
 {
     if (in_) {
         const band::Bye bye = {band::BYE_LEAVING};
         post(band::MSG_BYE, band::encode(bye, content()));
         lose();
     }
-    if (on_) {
+    if (on_ && !again) {
         host_.set_skin(0);  // it has left that band, see Skin in docs/band-protocol.md
     }
     on_ = false;
@@ -82,6 +83,7 @@ void BandUnit::lose()
     std::fill_n(listed_, kMostRows, false);
     knows_tune_ = false;
     skin_answer_ = false;
+    switch_answer_ = switch_flying_ = -1;
 }
 
 void BandUnit::end(Over why)
@@ -132,6 +134,8 @@ void BandUnit::radio_restarted()
     flying_count_ = 0;
     skin_answer_ = skin_answer_ || skin_flying_;
     skin_flying_ = false;
+    switch_answer_ = switch_answer_ >= 0 ? switch_answer_ : switch_flying_;
+    switch_flying_ = -1;
     telling_ = false;
     tell_plugged_ = port_ != band::PORT_KEEP;
 }
@@ -161,6 +165,8 @@ void BandUnit::sent(const uint8_t to[6], bool arrived)
         flying_count_ = 0;
         skin_answer_ = skin_answer_ || (skin_flying_ && !arrived);
         skin_flying_ = false;
+        switch_answer_ = switch_answer_ >= 0 || arrived ? switch_answer_ : switch_flying_;
+        switch_flying_ = -1;
     } else if (type == band::MSG_TUNE_STATE && arrived) {
         tune_told_ = tune_flying_;
         knows_tune_ = in_;
@@ -345,9 +351,13 @@ void BandUnit::message(const band::Frame &f, int64_t at, int64_t now)
                 // Not one of the host's rows. A number it cannot keep counts as none
                 const uint16_t skin = v.at[i].value <= band::kMostSkin ? v.at[i].value : 0;
                 skin_answer_ = host_.set_skin(static_cast<uint8_t>(skin)) || skin_answer_;
+                skin_seen_ = host_.skin();
                 continue;
             }
             host_.set(v.at[i].number, v.at[i].value);
+            if (v.at[i].number == band::SET_SHARES_PORT) {
+                switch_answer_ = listed_row(band::SET_SHARES_PORT);
+            }
         }
         break;
     }
@@ -510,10 +520,29 @@ void BandUnit::answer_settings(uint16_t first)
     }
 }
 
+int BandUnit::listed_row(uint16_t number)
+{
+    band::SettingRow row;
+    for (int i = 0; i < std::min(host_.rows(), kMostRows); i++) {
+        if (listed_[i]) {
+            host_.row(i, row);
+            if (row.number == number) {
+                return i;
+            }
+        }
+    }
+    return -1;
+}
+
 void BandUnit::tell_values()
 {
     band::Values v = {};
     int rows = 0;  // in v after the skin
+    const uint8_t skin = host_.skin();
+    if (skin != skin_seen_) {  // set on its own page, so the main board does not know it
+        skin_seen_ = skin;
+        skin_answer_ = true;
+    }
     if (skin_answer_) {
         v.at[v.count].number = band::SET_SKIN;
         v.at[v.count++].value = std::min<uint16_t>(host_.skin(), band::kMostSkin);
@@ -524,8 +553,9 @@ void BandUnit::tell_values()
     if (total <= kMostRows) {
         host_.values(now_);
     }
+    bool with_switch = false;
     for (int i = 0; total <= kMostRows && i < total && v.count < band::kMaxValues; i++) {
-        if (listed_[i] && now_[i] != kNoValue && now_[i] != told_[i]) {
+        if (listed_[i] && now_[i] != kNoValue && (now_[i] != told_[i] || i == switch_answer_)) {
             band::SettingRow row;
             host_.row(i, row);
             v.at[v.count].number = row.number;
@@ -533,6 +563,7 @@ void BandUnit::tell_values()
             flying_[rows].row = static_cast<uint16_t>(i);
             flying_[rows++].value = now_[i];
             v.count++;
+            with_switch = with_switch || i == switch_answer_;
         }
     }
     if (!v.count || !post(band::MSG_CHANGED, band::encode(v, content()))) {
@@ -542,6 +573,10 @@ void BandUnit::tell_values()
     flying_count_ = rows;
     skin_flying_ = skin_answer_;
     skin_answer_ = false;
+    if (with_switch) {
+        switch_flying_ = switch_answer_;
+        switch_answer_ = -1;
+    }
 }
 
 // As exactly as tick() is called. Without the main board's network the shared clock goes on by

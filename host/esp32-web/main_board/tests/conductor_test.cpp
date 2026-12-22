@@ -1265,6 +1265,23 @@ TEST(what_a_port_sends_after_its_switch_went_off_is_dropped)
     CHECK_EQ(other.port, 0xff);
 }
 
+// Off on the page: PORT 0 goes in the same call, not at the next tick (the review of lane/switch)
+TEST(port_0_goes_at_once_when_the_switch_is_set_off_on_the_page)
+{
+    fake::Band b(1);
+    fake::Unit &sid = *b.units[0];
+    sid.abilities |= band::CAN_PORT;
+    sid.settings.push_back({band::SET_SHARES_PORT, band::SETTING_SWITCH, 0, 1, 1, "Band uses the keyboard here"});
+    b.gather();
+    b.pass(1000);
+    CHECK_EQ(sid.port, band::PORT_COPY);
+    const int ports = b.ports;
+    CHECK(b.main->change(1, band::SET_SHARES_PORT, 0, b.now) == Conductor::Result::Ok);
+    CHECK_EQ(b.ports, ports + 1);
+    b.pass(50);
+    CHECK_EQ(sid.port, band::PORT_KEEP);
+}
+
 // Off on the page while the radio to it is full, so PORT 0 has to wait: what still comes from its
 // port does not plug its pads in again meanwhile
 TEST(the_port_stays_shut_while_port_0_waits)

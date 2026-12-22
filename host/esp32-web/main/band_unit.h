@@ -90,8 +90,11 @@ public:
 
     // A main board was chosen or remembered. seed is random, another one with every start.
     // former: the one that had this unit before, which is told so when it is heard
+    // A start with the main board it has now, as after an INVITE of it, keeps the band's skin
     void start(const Home &home, uint32_t seed, int64_t now, const Home &former = {});
-    void stop();  // says so to the main board, if it is there
+    // Says so to the main board, if it is there. again: it starts again at once with the same main
+    // board, so the band's skin stays and the page does not flicker to none and back
+    void stop(bool again = false);
     bool on() const { return on_; }
 
     // at: when it came in, now: the time now
@@ -162,6 +165,7 @@ private:
     void hurry_hello(int64_t now);
     void answer_settings(uint16_t first);
     void tell_values();
+    int listed_row(uint16_t number);  // the row of that setting in the list we sent, -1 for none
     void tell_tune(int64_t now);
     void start_tune(int64_t now);
     void keep(int64_t now);
@@ -209,9 +213,13 @@ private:
         uint16_t row, value;
     } flying_[band::kMaxValues] = {};
     int flying_count_ = 0;
-    // A SETTING of the skin came: CHANGED tells what is kept now, also when it was so before, so
-    // that the main board stops sending it
+    // A SETTING of the skin came, or it was set here: CHANGED tells what is kept now, also when it
+    // was so before, so that the main board stops sending it or sends the band's again
     bool skin_answer_ = false, skin_flying_ = false;
+    uint8_t skin_seen_ = 0;  // as the main board was told or set it last, see tell_values()
+    // A SETTING of the switch came: CHANGED tells it in any case, as for the skin. Compared with
+    // what was told, a switch that went back within a poll would tell nothing. Rows, -1 for none
+    int switch_answer_ = -1, switch_flying_ = -1;
 
     band::TuneState tune_told_ = {}, tune_flying_ = {};
     bool knows_tune_ = false;

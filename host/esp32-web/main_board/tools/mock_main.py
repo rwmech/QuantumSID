@@ -32,6 +32,7 @@
 #   /__nolist?1                  the tunes cannot be asked for, 2: half of the list, 3: with entries that are none
 #   /__oldsid?1                  a second SID joins at place 4 that cannot list its tunes, 0 takes it out again
 #   /__slow?0.5                  the list takes that long. The answer is how often it was asked for
+#   /__reading?1,1               the list of the settings of the unit at place 1 is read again, as after its restart, 0 has it in
 #   /__log                       what the main board has sent to the units, and forgets it
 #   /__setups                    the setups as the mock has them: their texts, the one in use
 #   /__setups?broken             the one in use is broken, as if its file was damaged
@@ -137,7 +138,7 @@ TITLES = ("Night Ferry", "<i>Not</i> markup", "Harbour Lights", "Copper Wire", "
 def library():
     """The tunes on the SID, as its /api/tunes has them: (id, title, author, songs, length in ms)."""
     first = [(n + 1, name, "Example Author" if n % 2 else "Somebody Else", 3 if n == 2 else 1, 0 if n == 3 else 61000 + 30500 * n) for n, name in enumerate(TITLES)]
-    return first + [(n, "Filler %d" % n, "Example Author", 1, 90000) for n in range(6, 251)]
+    return first + [(n, "Filler %d" % n, "Example Author", 255 if n == 250 else 1, 90000) for n in range(6, 251)]
 
 
 def how_long(number, ms):
@@ -636,9 +637,11 @@ class Band:
         mute = self.setting(u, 2)
         voices = [self.setting(u, n) for n in (3, 4, 5)]
         shares = self.setting(u, 6)
+        if u.get("reading"):  # what comes from its list is not known meanwhile
+            mute, voices, shares = None, [None], None
         out = {k: u[k] for k in ("place", "id", "name", "kind", "version", "here", "address", "tune", "always", "mark")}
         out["is"] = "here" if u["here"] else "joining" if u["coming"] else "late" if u["late"] else "elsewhere" if u["elsewhere"] else "away"
-        out.update(settings=u["serial"], players=players, volume=pick(1), mute=mute["value"] if mute else None,
+        out.update(settings=0 if u.get("reading") else u["serial"], players=players, volume=None if u.get("reading") else pick(1), mute=mute["value"] if mute else None,
                    voices=[v["value"] for v in voices] if all(voices) else None, shares=shares["value"] if shares else None,
                    changed=list(u.pop("changed", {}).items()))
         return out
@@ -664,7 +667,7 @@ class Band:
             setups=dict(serial=self.setup_serial),
             midi=dict(serial=self.serial, learning=learning, key=self.key, learned=self.learned, index=self.index,
                       problem=self.problem, waiting=sorted(self.waiting)),
-            settings=dict(light=self.light, skin=self.skin), wifi=self.wifi_json(), system=dict(version="0.1.0", build="1a2b3c4-dirty", uptime=int(mock_time() - self.started)))
+            settings=dict(light=self.light, skin=self.skin), wifi=self.wifi_json(), system=dict(version="0.1.0", build="1a2b3c4", uptime=int(mock_time() - self.started)))
 
     def wifi_json(self):
         w = self.wifi
@@ -834,7 +837,9 @@ class Handler(BaseHTTPRequestHandler):
                 tunes = [dict(id=n, name="%d.sid" % n, title=title, author=author, year="1989", songs=songs, first=1) for n, title, author, songs, _ in library()]
                 if band.no_list == 2:  # what came before it broke off
                     return self.reply(200, json.dumps(tunes)[:500].encode(), "application/json")
-                return self.reply(200, [None, 7] + tunes if band.no_list == 3 else tunes)
+                # 3: what is no tune, and a year that is no text, which the search must not read as "[object Object]"
+                odd = dict(id=251, name="251.sid", title="Odd Year", author="Example Author", year={"a": 1}, songs=1, first=1)
+                return self.reply(200, [None, 7] + tunes + [odd] if band.no_list == 3 else tunes)
             if url.path == "/api/wifi":
                 near = [dict(name="Example network", signal=-51, secure=True), dict(name="Neighbour", signal=-70, secure=True),
                         dict(name="Cafe", signal=-82, secure=False)]
@@ -878,6 +883,9 @@ class Handler(BaseHTTPRequestHandler):
             band.deaf = query == "1"
         elif what == "nolist":
             band.no_list = int(query)
+        elif what == "reading":
+            place, on = query.split(",")
+            band.unit(int(place))["reading"] = on == "1"
         elif what == "oldsid":
             old_sid(query == "1")
         elif what == "slow":

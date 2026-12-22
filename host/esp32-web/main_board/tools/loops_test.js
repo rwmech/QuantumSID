@@ -929,8 +929,16 @@
       under: (() => { const k = keyOf(track, 3); if (!k) return 'no key'; const c = centre(k), n = document.elementFromPoint(c.clientX, c.clientY); return n === k ? 'the key' : n && [n.tagName, n.id, n.className].join(' '); })() });
     const said = (what) => panel().querySelector('[data-show="' + what + '"]').textContent;
     scrollTo(0, 0);
-    const offer = $('guide-offer');  // the offer of the guide on a first visit sits over the corner at 1024
-    if (offer) offer.style.visibility = 'hidden';
+    const offer = $('guide-offer');
+    await test('the offer of the guide on a first visit covers no bar', null, () => {
+      if (!offer || offer.hidden) return true;
+      const o = offer.getBoundingClientRect();
+      return $$('.loop-barkey', all).every((k) => {
+        const r = k.getBoundingClientRect();
+        return r.right <= o.left || r.left >= o.right || r.bottom <= o.top || r.top >= o.bottom;
+      });
+    });
+    if (offer) offer.style.visibility = 'hidden';  // which keeps its room in the page where it stands in it
     if (state.clock.running) DO.halt();
     await until(() => !state.clock.running);
     const A = note(0, 60), N2 = note(B, 62), N3 = note(2 * B, 64);
@@ -975,6 +983,33 @@
       await wait(300);
     }, async () => !grab && !all.querySelector('.loop-ghost') && await hasOn(0, [A, N2, N3]) && await hasOn(1, [])
       && getComputedStyle(keyOf(0, 0, true)).touchAction === 'pan-y' && getComputedStyle(keyOf(0, 0)).touchAction === 'none', 5000, seen(1));
+    await test('a pen that swipes over the small pictures scrolls too, as the browser takes it for a finger there', async () => {
+      pointer('pointerdown', keyOf(0, 0, true), { pointerType: 'pen' });
+      pointer('pointermove', keyOf(1, 0, true), { pointerType: 'pen' });
+      pointer('pointerup', keyOf(1, 0, true), { pointerType: 'pen' });
+      await inLine;
+      await wait(300);
+    }, async () => !grab && !all.querySelector('.loop-ghost') && await hasOn(0, [A, N2, N3]) && await hasOn(1, []));
+    // Whether the page holds a touch still: only one that began on the small pictures, and only while a press there is long
+    const held = (n) => {
+      const e = new Event('touchmove', { bubbles: true, cancelable: true });
+      n.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    const longPress = async () => {
+      pointer('pointerdown', keyOf(0, 1, true), { pointerType: 'touch' });
+      await wait(LONG_MS + 150);
+    };
+    await test('a long press on a small picture holds the list still, and no touch elsewhere', longPress,
+      () => grab?.long && held(keyOf(0, 1, true)) && !held(document.querySelector('header.top')));
+    await test('another pointer that goes down ends a press whose end never came, which holds nothing still any more', () => {
+      document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 9, pointerType: 'touch' }));
+    }, () => !grab && !held(keyOf(0, 1, true)));
+    type('Escape');
+    await test('so does the window that loses the focus', async () => { await longPress(); dispatchEvent(new Event('blur')); }, () => !grab && !held(keyOf(0, 1, true)));
+    type('Escape');
+    await test('and the page that is put away', async () => { await longPress(); document.dispatchEvent(new Event('visibilitychange')); }, () => !grab && !held(keyOf(0, 1, true)));
+    type('Escape');
     let undosWere = state.loops.past.changes;
     await test('after a long press the finger drags from there', async () => {
       pointer('pointerdown', keyOf(0, 1, true), { pointerType: 'touch' });
@@ -1050,8 +1085,39 @@
       inPanel('barQuantise').click();
       await inLine;
     }, async () => bars?.track === 1 && await hasOn(1, [note(B, 60)]) && !toastIs(/changed meanwhile/), 5000, seen(1));
+    await loopIs(0, 2, [note(100, 60)]);
+    await loopIs(1, 2, []);
+    let took = 0;
+    await test('a drop into another loop whose number does not come says so, and holds up what comes after it no longer than NUMBER_MS', async () => {
+      const real = window.fetch;
+      window.fetch = (url, more) => (String(url).startsWith('/api/loop?track=1') ? new Promise((_, no) => more?.signal?.addEventListener('abort', () => no(more.signal.reason))) : real(url, more));
+      const t0 = performance.now();
+      try {
+        await drag(keyOf(0, 0), keyOf(1, 1, true));
+        took = performance.now() - t0;
+      } finally {
+        window.fetch = real;
+      }
+    }, () => toastIs(/did not say in time how the loop of/) && took > 0 && took < NUMBER_MS + 1000, 5000, () => 'took ' + Math.round(took) + ' ms, said ' + $('toast').textContent);
     await loopIs(0, 4, [A, N3]);
     await loopIs(1, 2, [note(0, 62)]);
+    await test('a drag that begins on a loop that is gone meanwhile moves nothing, also not the bars picked in another', async () => {
+      clickBar(keyOf(1, 0, true));
+      await until(() => bars?.track === 1 && bars.from === 0);
+      before = steps();
+      const kept = copies.get(0);
+      pointer('pointerdown', keyOf(0, 1));
+      copies.delete(0);  // as if its loop had gone between the press and the move
+      pointer('pointermove', keyOf(0, 1), { clientX: centre(keyOf(0, 1)).clientX + DRAG_PX + 4 });
+      const ghost = !!all.querySelector('.loop-ghost');
+      pointer('pointermove', keyOf(0, 3));
+      pointer('pointerup', keyOf(0, 3));
+      copies.set(0, kept);
+      await inLine;
+      await wait(300);
+      if (ghost) throw new Error('it was dragged');
+    }, async () => !grab && !all.querySelector('.loop-ghost') && bars?.track === 1 && steps() === before && await hasOn(0, [A, N3]) && await hasOn(1, [note(0, 62)]));
+    type('Escape');
     await test('while an instrument records, its bars stay where they are', async () => {
       await cmd({ do: 'record', track: 1, on: true });
       await until(() => ['armed', 'recording'].includes(loopAt(1).state));
@@ -1081,6 +1147,15 @@
     await test('the grid is kept', null, () => String(recall('loop-bar-grid')) === '240' && String(recall('loop-bar-strength')) === '50');
     await test('triplets have their names', null, () => inPanel('barGrid', '[data-grid="320"]').getAttribute('aria-label') === '1/8 triplets' && inPanel('barGrid', '[data-grid="160"]'));
     await loopIs(0, 2, [A, N2]);
+    await test('Quantise with nothing to move says so', async () => {
+      clickBar(keyOf(0, 0));
+      inPanel('barGrid', '[data-grid="240"]').click();
+      inPanel('barStrength', '[data-strength="100"]').click();
+      await until(() => inPanel('barStrength', '[data-strength="100"]').getAttribute('aria-pressed') === 'true');
+      inPanel('barQuantise').click();
+      await inLine;
+    }, async () => toastIs(/Nothing to move/) && await hasOn(0, [A, N2]));
+    type('Escape');
     await test('Longer repeats the bars picked into the bars after them', async () => {
       clickBar(keyOf(0, 0));
       clickBar(keyOf(0, 1), { shiftKey: true });
@@ -1112,6 +1187,12 @@
       for (let i = 0; i < 4; i++) inPanel('barEarlier').click();
       await inLine;
     }, () => hasOn(0, [note(2 * B - 20, 60), N2]));
+    await test('the key that was pressed keeps the focus, so that the keys of the computer go on there', async () => {
+      inPanel('barEarlier').focus();
+      inPanel('barEarlier').click();
+      await inLine;
+      await wait(400);  // a state and a drawing after it
+    }, () => !panel().hidden && document.activeElement === inPanel('barEarlier'), 5000, () => 'focus on ' + document.activeElement?.outerHTML?.slice(0, 120));
     await test('the panel closes with its key', () => inPanel('barClose').click(), () => panel().hidden && !bars);
     await test('a finger finds the bars of the big picture', null, () => !matchMedia('(pointer: coarse)').matches || keyOf(0, 0).offsetHeight >= 34);
     await test('still no errors, after the bars', null, () => !problems.length);

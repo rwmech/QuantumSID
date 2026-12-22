@@ -1817,6 +1817,16 @@
     await runGuide();
     await test('lost connection is shown', () => socket.close(), () => !$('offline').hidden);
     await test('and comes back', null, () => $('offline').hidden && socket);
+    // Started with --skin, the band's skin is there from the start: first that, then the band lets go
+    // of it and the own picks are tried as without it
+    const bandSkin = SKIN.list.find((s) => s[0] === state.settings.skin);
+    if (bandSkin) {
+      await test('the skin of the band is there from the start, and the sheet cannot change it', () => $('skin-key').click(),
+        () => document.documentElement.dataset.skin === bandSkin[1] && $('skins')?.open && $$('#skins .skin-card').every((b) => b.disabled));
+      await test('the band lets go of it', () => act('/api/settings', { skin: 0 }), () => !$$('#skins .skin-card')[0].disabled);
+      $('skins-close').click();
+      await until(() => !$('skins').open);
+    }
     await test('the Skin key opens a sheet with every skin', () => $('skin-key').click(), () => $('skins')?.open && $$('#skins .skin-card').length === SKIN.list.length
       && $('skin-key').getAttribute('aria-expanded') === 'true');
     await test('a pick changes the page and this browser keeps it', () => document.querySelector('#skins [data-pick="light"]').click(),

@@ -366,7 +366,10 @@ const guide = (() => {
       answer('no');
       offer.hidden = true;
     });
-    document.body.append(offer);
+    // Under the header, where it stands in the page when the window is narrow, see guide.css
+    const main = document.querySelector('main');
+    if (main) main.before(offer);
+    else document.body.append(offer);
   }
   // Once, and not over the first Wi-Fi setup or a question that is open
   function maybeOffer() {

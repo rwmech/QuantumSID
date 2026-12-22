@@ -199,9 +199,39 @@
     await test('with a finger each song key is at least 44 px', null, () => !matchMedia('(pointer: coarse)').matches
       || songKeys().every((k) => Math.min(k.getBoundingClientRect().width, k.getBoundingClientRect().height) >= 44));
     await test('a song is chosen there',() => sends(() => songKeys()[2].click(), ['play', 1, 3, 3]), () => songLit() === '3' && /Song 3 of 3/.test(said(within(1, '.songs'))));
+    let pressed = null;
+    await test('the key of the song keeps the focus, the keys are not made again', async () => {
+      pressed = songKeys()[1];
+      pressed.focus();
+      await sends(() => pressed.click(), ['play', 1, 3, 2]);
+      await until(() => songLit() === '2');
+      await wait(300);
+    }, () => pressed.isConnected && document.activeElement === pressed && songLit() === '2');
     await test('what a tune is called is text', null, () => listed()[1] === '<i>Not</i> markup' && !card(1).querySelector('.tune-list i'));
     await test('the search', () => search('SOMEBODY ferry'), () => listed().join() === 'Night Ferry');
     await test('finds what is not shown', () => search('filler 249'), () => listed().join() === 'Filler 249');
+    const songField = () => within(1, '.tune-songs input');
+    await test('a tune with 255 songs gets a field for the number of the song, not 255 keys', async () => {
+      search('filler 250');
+      await until(() => listed().join() === 'Filler 250');
+      list()[0].click();
+    }, () => !songKeys().length && songField() && within(1, '.tune-songs').getBoundingClientRect().height < 100 && /of 255/.test(said(within(1, '.tune-songs'))));
+    let typed = null;
+    await test('a song typed there plays, and the field keeps the focus', async () => {
+      typed = songField();
+      await sends(() => {
+        typed.focus();
+        set(typed, '7');
+      }, ['play', 1, 250, 7]);
+      await wait(300);
+    }, () => typed.isConnected && typed.value === '7' && document.activeElement === typed);
+    let sentThen = null;
+    await test('one that is not there is not sent', async () => {
+      await log();
+      set(typed, '256');
+      await wait(200);
+      sentThen = await log();
+    }, () => !sentThen.some((l) => l[0] === 'play') && typed.isConnected && typed.value === '7');
     await test('and nothing', () => search('nothing like it'), () => !list().length && /No tune matches/.test(said(card(1))));
     search('');
     await test('a click plays one', () => sends(() => list()[4].click(), ['play', 1, 5, 0]), () => /Slow Tram/.test(said(within(1, '.track'))) && marked().length === 1 && marked()[0].includes('Slow Tram'));
@@ -224,6 +254,9 @@
     await test('a list that breaks off says so', again, () => !list().length && /came only in part\. Load it again/.test(said(card(1))));
     await server('/__nolist?3');
     await test('what is no tune is left out', again, () => list().length === 200 && listed()[0] === 'Night Ferry' && !/Asking/.test(said(card(1))));
+    await test('a year that is no text is not searched as one', () => search('object'), () => !list().length && /No tune matches/.test(said(card(1))));
+    await test('the tune with it is there', () => search('odd year'), () => listed().join() === 'Odd Year');
+    search('');
     await server('/__nolist?0');
     await test('asked again', again, () => list().length === 200);
     await oldSid();
@@ -394,6 +427,9 @@
       await ofUnit(1, 'set', { number: 6, value: 1 });
       await test('it cannot be moved while the instrument is away', () => server('/__here?1,0'), () => shares().disabled);
       await test('and can when it is back', () => server('/__here?1,1'), () => !shares().disabled && shares().checked);
+      await test('while its list is read again it stays as it was, and cannot be moved', () => server('/__reading?1,1'),
+        () => unitAt(1).shares === null && shown(within(1, '.shares')) && shares().checked && shares().disabled);
+      await test('and with the list in, it can again', () => server('/__reading?1,0'), () => shown(within(1, '.shares')) && shares().checked && !shares().disabled);
       await test('it is not among its other settings', null, () => $$('.setting-list > *', card(1)).every((r) => !/keyboard/i.test(said(r))));
     }
     await fetch('/__pads?0');
@@ -799,7 +835,7 @@
     await test('no skin moves a control or makes it smaller', () => skinsKeepTheLayout(['live', 'loops', 'knobs', 'settings']), () => true);
     if (tunesOpen) await test('and closed again', () => within(1, '.tune-name').click(), () => !shown(within(1, '.unit-tunes')));
     await test('the header names the firmware and its build', null, () => $('fw-tag').textContent === state.system.version + ' ' + state.system.build
-      && /-dirty$/.test($('fw-tag').textContent) && $('version').textContent === $('fw-tag').textContent);
+      && /^\S+ [0-9a-f]{7}$/.test($('fw-tag').textContent) && $('version').textContent === $('fw-tag').textContent);
     if (!plugged()) {
       await test('no keyboard is said', null, () => $('lamp-midi').textContent === 'No keyboard');
       await test('and an icon says it too', () => mark('run').click(), () => /No keyboard is connected/.test(dialog().textContent));

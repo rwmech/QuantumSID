@@ -32,8 +32,10 @@ TEST(the_rooms_fit_in_the_external_memory) {
     // fit, in_psram() falls back to the internal memory, does not find it either and the board
     // starts again and again
     const size_t rooms = sizeof(Looping::Room) + sizeof(setups::Setups::Room);
-    printf("  rooms %zu bytes: loops %zu (song %zu, store %zu), setups %zu; free about %zu KB\n", rooms,
+    // Signed, so that rooms too big for the memory read as less than nothing and not as a huge figure
+    const long long left = static_cast<long long>(kLoopsThen + kFreeThen) - static_cast<long long>(rooms);
+    printf("  rooms %zu bytes: loops %zu (song %zu, store %zu), setups %zu; free about %lld KB\n", rooms,
            sizeof(Looping::Room), sizeof(song_json::Room), sizeof(band::LoopStore), sizeof(setups::Setups::Room),
-           (kLoopsThen + kFreeThen - rooms) / 1024);
+           left / 1024);
     CHECK(rooms + kKeepFree <= kLoopsThen + kFreeThen);
 }

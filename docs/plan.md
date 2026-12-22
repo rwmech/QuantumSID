@@ -41,49 +41,21 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 
 ## Drag and drop of bars, left from the reviews of lane/drag (2026-12-22)
 
-- loops.js holdStill: if a long-pressed finger never gets its pointerup or pointercancel, `grab` stays and touch scrolling of the whole page is blocked until a bar key is pressed. It does not check which finger touches.
-- A pen on a mini picture drags at once, as a mouse does, but the browser treats it like a finger for pan-y, so a vertical pen drag may scroll and cancel the drag.
-- The touchmove listener on the window is not passive, so all touch scrolling waits for the page's script.
-- A failed /api/loop read after a drop into another loop is swallowed: the next edit there may be refused as changed meanwhile and the page reloads. A board that hangs holds the line for up to LIMIT_MS.
-- The "loop gone" path of letGo() has no page test.
-- From the lane: the guide's first-visit offer covers the bottom-right bars at 1024 until it is answered; Quantise with nothing to do gives no message; at 64 bars a bar key is about 15 px wide; focus staying in the panel after a press is not tested.
+- At 64 bars a bar key is about 15 px wide. Not changed by lane/tidy2: wider keys need a choice of layout (scroll the bars, or two rows), not tried on a tablet.
 
 ## Skins over the radio and undo, left from the reviews of lane/skinpush and lane/undofix (2026-12-22)
 
 - For the owner: Clear, then record a new loop with a lead-in and an open length, then undo the Clear during the lead-in. The notes come back but the loop keeps the new take's 1 bar, so a note in bar 2 is past the end and is not heard. Retry keeps that. Suggested: undo puts back the old length too, and the take goes on as one recorded onto that loop. Not built, since it changes what the take does.
 - Undo while a key waits in the lead-in of another track takes back an older step, and when the key goes in it drops that redo. A tempo or mute step as the newest step does the same, since step() settles only the track of the step. Settling every recording track at undo could sound a key twice, once live and once from the loop.
-- band_unit.cpp:40: a re-invite by the same main board goes through stop(), which sets the skin to 0 until the next WELCOME. A short flicker of the page and one extra write.
-- The SID's /api/settings takes `skin` from any client, and the main board is not told: a unit sends CHANGED for 7 only as an answer.
-- The SID mock with `--skin 4` fails 2 page tests ("a pick changes the page and this browser keeps it", "without it the own pick is back"), as it did at 9f070cb. The page test is not written for that mode.
 
 ## Tune list and manual shots, left from their reviews (2026-12-21)
 
-- main.js:485-495: a song key changes t.song, so all keys are built again and the keyboard focus is lost after each song change. Set aria-pressed in place unless the tune or the number of songs changed.
-- A tune with 255 songs gets about 1,400 px of song keys under its row with a finger. No test has more than 3 songs.
-- main.js:458: the search joins t.year without listText, so a year sent as an object reads "[object Object]" in the search only.
 - The 404 path of errand.cpp has no PC test, only the mock. It needs a check on the boards with an instrument that cannot list.
-- Manual shots: the clock of a frozen page steps once at the 10th WebSocket message, at least 0.5 s in. The band's pictures come out the same only if a state message lands between that step and the shot at 2 s, about 0.2 to 0.4 s to spare. A slow run gives a picture 200 ms on, other bytes but nothing false. manual.py could wait for the step plus 1.1 s.
-- The band mock names its build "1a2b3c4-dirty" (mock_main.py:645), so the header in band.pdf shows "-dirty".
-
-## The keyboard switch, left from the review of lane/switch (2026-12-21)
-
-- If the switch on the instrument goes 1, 0, 1 within one 40 ms poll after a SETTING from the main board, the unit sends no CHANGED, and the main board keeps 0 while the unit shows 1. BandUnit only compares values at each poll. Older than the switch.
-- conductor.cpp:1215-1218: the pump() after switched() in change() is held by no test. The next tick sends PORT anyway.
-- docs/band-protocol.md: "a knob mapped to 6 counts when the unit has answered with CHANGED" is a little too strong. It counts at the next values() or settle() from that unit.
-- main.js:301: while the list of a unit is read again after a restart, "shares" is null and the switch is gone from the card for that time, as volume and voices are.
-- In band.pdf the label of the switch wraps to two lines and its info icon sits about 12 px right of the one for "Always connect".
-
-## Bench tool, left from the review of lane/tidy (2026-12-21)
-
-- runner.js:86: a bare 12-hex MAC right next to another hex character (0-9, a-f) is not redacted, for example "dev1AABBCCDDEEFF". The firmware sends none of those. README:58 says "next to _ or letters", which holds only for g-z.
-- runner.js:110: redact() keeps object keys as they are, so a MAC used as a key would pass. No API keys by MAC today.
-- collector.py: a POST body of about 990 "[" raises RecursionError, and a raw \x01 in the query raises InvalidURL. Both drop the connection. Only a local client can send them.
 
 ## Songs and undo, left from the reviews of lane/mb-fix (2026-12-21)
 
 - Done on lane/looper2: the flaky check of a kept song (it compares with the file at the date of the Save now), loading a song sets the tempo of the band and its beats while the clock stands still, renaming an instrument makes the song unsaved, removing one and adding it again does not, and use() of setups refuses while a change of the one in use waits to be stored.
 - The wiring of still() and keep_clock in stage.cpp has no PC test, since stage.cpp is not in the PC build. The error line of the song sheet has no page test.
-- rooms_test.cpp:36: the free figure it prints underflows when the rooms are too big. The check itself holds.
 
 ## Pages and manuals, asked for by the owner 2026-12-21
 

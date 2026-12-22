@@ -254,7 +254,7 @@ def render_png(svg_path, png_path, height, scratch, width=WIDTH, scale=2):
     if os.path.exists(png_path):
         os.remove(png_path)
     high = -(-height * width // WIDTH)
-    command = [browser, "--headless=new", "--no-first-run", "--disable-background-networking",
+    command = [browser, "--headless=new", "--mute-audio", "--no-first-run", "--disable-background-networking",
                "--disable-component-update", "--disable-sync", "--hide-scrollbars", "--disable-gpu",
                "--user-data-dir=" + os.path.join(scratch, "browser").replace("\\", "/"),
                "--window-size=%d,%d" % (width, high), "--force-device-scale-factor=%g" % scale,

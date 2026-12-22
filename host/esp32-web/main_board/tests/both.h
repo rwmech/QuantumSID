@@ -221,7 +221,8 @@ struct Unit : BandUnit::Host {
     {
         const bool wanted = band && life.home().set();
         if (wanted != me->on() || choice_ != life.choice()) {
-            me->stop();
+            // As unit.cpp: invited again by the main board it has, it keeps the band's skin
+            me->stop(wanted && me->on() && memcmp(life.home().main, me->home().main, 6) == 0);
             choice_ = life.choice();
             if (wanted) {
                 me->start(life.home(), seed_ += 12345, now, life.former());
