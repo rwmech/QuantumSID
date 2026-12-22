@@ -495,10 +495,9 @@ bool Looper::retry(int track, uint64_t now, Host &host) {
   const auto its = [&](const Past &q) { return q.used && !q.head && q.track == track && q.slot == slot && q.order > take.first_order; };
   for (Past &q : past_) q.used = q.used && !its(q);
   past_changes_++;
-  if (take.fresh) {
-    p.clear();
-    p.set_bars(take.bars ? take.bars : 1);
-  }
+  // A new loop was empty when the take began, unless it was changed or taken back in the lead-in,
+  // and that stays. Its length is the one it starts with again
+  if (take.fresh) p.set_bars(take.bars ? take.bars : 1);
   moved(track, slot);
   // The same bar of the loop, as soon as there is time for the lead-in, or for a beat without one
   const int64_t length = take.fresh && !take.bars ? bar : std::max<int64_t>(ticks(p), bar);

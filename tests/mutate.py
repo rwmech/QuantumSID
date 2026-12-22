@@ -894,12 +894,20 @@ BUGS += [
     ("looper_retry", "common/band_looper.cpp",
      "  const int64_t earliest = take.lead ? next_bar(track, now) + take.lead * bar : tick + kTicks;",
      "  const int64_t earliest = tick + kTicks;"),
-    ("looper_retry", "common/band_looper.cpp", "    p.set_bars(take.bars ? take.bars : 1);\n", ""),
     # Each of the two other calls of keep_before() is caught alone (rv-looper4)
     ("looper_retry_keeps_the_loop_as_the_take_begins", "common/band_looper.cpp",
      "      if (!take.kept && tick >= take.starts) keep_before(i);\n", ""),
     ("looper_retry_keeps_the_loop_as_the_take_begins", "common/band_looper.cpp",
      "  keep_before(track);  // if no tick() came since it began\n", ""),
+    # A retry of a new loop wiped it after the copy, also what was taken back in the lead-in, and
+    # without the copy the keys of the take would stay (rv-undofix)
+    ("looper_retry_of_a_new_loop", "common/band_looper.cpp",
+     "  if (take.fresh) p.set_bars(take.bars ? take.bars : 1);\n",
+     "  if (take.fresh) {\n    p.clear();\n    p.set_bars(take.bars ? take.bars : 1);\n  }\n"),
+    # No plant on its set_bars(): the copy has that length already, as set_length() is refused
+    # and undo keeps the length while a new loop records
+    ("looper_retry_of_a_new_loop", "common/band_looper.cpp",
+     "  mine(track, take.kept_slot).copy_from(before_[track]);\n", ""),
     # Undo with a key waiting: the step chosen before what was played goes in, as it was, and
     # with undone set after the settle, the other fix that was suggested (rv-looper4)
     ("looper_undo_with_a_key_waiting", "common/band_looper.cpp",
