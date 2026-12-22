@@ -194,6 +194,9 @@ void state_json(Json &j)
 
 size_t pattern(int track, int slot, uint8_t *out, size_t room) { return g_loops->pattern(track, slot, out, room); }
 
+bool song_json(Json &j) { return g_loops->song(j); }
+void patterns_json(Json &j) { g_loops->patterns(j); }
+
 const char *change(const cJSON *body, uint32_t &changed)
 {
     const char *const problem = g_loops->change(body, now_us(), changed);

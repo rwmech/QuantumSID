@@ -21,7 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(os.path.dirname(HERE))
 TOP = os.path.dirname(os.path.dirname(PROJECT))
 WORK = os.path.join(PROJECT, ".pio", "loop_tests")
-OTHERS = [os.path.join(PROJECT, "main", "text.cpp"), os.path.join(HERE, "song_list.cpp")] + [os.path.join(TOP, "common", f) for f in
+OTHERS = [os.path.join(PROJECT, "main", "text.cpp"), os.path.join(HERE, "song_list.cpp"), os.path.join(HERE, "song_edit.cpp"), os.path.join(HERE, "song_json.cpp")] + [os.path.join(TOP, "common", f) for f in
           ("band_looper.cpp", "band_midi_file.cpp", "band_pattern.cpp", "band_protocol.cpp", "band_song.cpp", "qsid_crc.cpp")]
 
 # (test that must fail, original text in loop_json.cpp, text with the bug[, another file of loops/ in its place])
@@ -75,6 +75,46 @@ BUGS = [
     ("nonsense_about_bars_is_refused", '|| !flag(body, "copy", copy)) {', ") {"),
     ("nonsense_about_bars_is_refused", "        if (!cJSON_IsNumber(changed)) {\n            return kNonsense;\n        }\n        if (!same_state(l, to_track",
      "        if (!changed) {\n            return kNonsense;\n        }\n        if (!same_state(l, to_track"),
+    ("the_page_hears_of_a_change_in_any_pattern", "    v.patterns = l.changes();\n", ""),
+    ("the_page_hears_about_the_song", 'j.num("changed", v.song.changed)', 'j.num("changed", 0)'),
+    # Scenes and order from the page
+    ("scenes_and_order_from_the_page", "    std::copy_backward(ids.at + at, ids.at + s.entries, ids.at + s.entries + 1);\n    s.order[at] = entry;", "    s.order[at + 1] = entry;", "song_edit.cpp"),
+    ("scenes_and_order_from_the_page", "play == band::kNothing ? -1 : play == band::kGoesOn ? -2 : play", "play == band::kNothing ? -1 : play", "song_edit.cpp"),
+    ("scenes_and_order_from_the_page", "s.entries + 1);\n    std::copy_backward(ids.at", "s.entries);\n    std::copy_backward(ids.at", "song_edit.cpp"),
+    ("scenes_and_order_from_the_page", "                s.order[i].scene--;\n", "", "song_edit.cpp"),
+    ("scenes_and_order_from_the_page", "                erase(s, ids, i);\n", "", "song_edit.cpp"),
+    ("scenes_and_order_from_the_page", "copy && !e.named ? s.scene_name[e.scene] : e.name", "e.name", "song_edit.cpp"),
+    ("scenes_and_order_from_the_page", "    memcpy(out, s.scene_name, scenes * Song::kName);\n", "", "song_edit.cpp"),
+    ("scenes_and_order_from_the_page", "    s.repeat = in[0] != 0;\n", "", "song_edit.cpp"),
+    ("scenes_and_order_from_the_page", "        l.keep_song(e.what);\n", "", "song_json.cpp"),
+    ("a_song_edit_of_an_old_page_is_refused", "    if (changed->valuedouble != changed_) {", "    if (false) {", "song_json.cpp"),
+    ("a_song_edit_of_an_old_page_is_refused", "!song_edit::is_edit(body) || !cJSON_IsNumber(changed)", "!song_edit::is_edit(body) || !changed", "song_json.cpp"),
+    ("a_song_edit_of_an_old_page_is_refused", "    change();\n    changed_++;\n", "    change();\n", "song_json.cpp"),
+    ("a_song_edit_that_changes_nothing_is_no_step", "    if (!e.same) {", "    if (true) {", "song_json.cpp"),
+    ("song_edits_that_make_no_sense_are_refused", '!whole(body, "play", -2, band::kSlots - 1, play)', '!whole(body, "play", -2, band::kSlots, play)', "song_edit.cpp"),
+    ("song_edits_that_make_no_sense_are_refused", '!whole(body, "track", 0, band::kTracks - 1, e.track)', '!whole(body, "track", 0, band::kTracks, e.track)', "song_edit.cpp"),
+    ("song_edits_that_make_no_sense_are_refused", 'whole(body, "scene", 0, s.scenes - 1, e.scene)', 'whole(body, "scene", 0, s.scenes, e.scene)', "song_edit.cpp"),
+    ("song_edits_that_make_no_sense_are_refused", 'whole(body, "entry", 0, s.entries - 1, e.entry)', 'whole(body, "entry", 0, s.entries, e.entry)', "song_edit.cpp"),
+    ("song_edits_that_make_no_sense_are_refused", '!whole(body, "to", 0, s.entries - 1, e.to)', '!whole(body, "to", 0, s.entries, e.to)', "song_edit.cpp"),
+    ("song_edits_that_make_no_sense_are_refused", '!whole(body, "at", 0, s.entries, e.to)', '!whole(body, "at", 0, s.entries + 1, e.to)', "song_edit.cpp"),
+    ("song_edits_that_make_no_sense_are_refused", '(item(body, "bars") && !whole(body, "bars", 1, 255, e.bars))', '(item(body, "bars") && !whole(body, "bars", 0, 255, e.bars))', "song_edit.cpp"),
+    ("song_edits_that_make_no_sense_are_refused", '!scene() || !whole(body, "bars", 1, 255, e.bars)', '!scene() || !whole(body, "bars", 1, 256, e.bars)', "song_edit.cpp"),
+    ("song_edits_that_make_no_sense_are_refused", "    if (length >= Song::kName) {", "    if (false) {", "song_edit.cpp"),
+    ("song_edits_that_make_no_sense_are_refused", "        if (s.scenes >= band::kScenes) {", "        if (false) {", "song_edit.cpp"),
+    ("song_edits_that_make_no_sense_are_refused", '            return kNonsense;\n        }\n        return s.entries < band::kMostEntries ? nullptr : kOrderFull;\n    case What::EntryDelete', '            return kNonsense;\n        }\n        return nullptr;\n    case What::EntryDelete', "song_edit.cpp"),
+    ("song_edits_that_make_no_sense_are_refused", '        if (!cJSON_IsBool(item(body, "on"))) {', '        if (!item(body, "on")) {', "song_edit.cpp"),
+    ("song_edits_that_make_no_sense_are_refused", "in[1] > band::kScenes || ", "", "song_edit.cpp"),
+    ("song_edits_that_make_no_sense_are_refused", "    if (size > room) {", "    if (false) {", "song_edit.cpp"),
+    ("a_song_is_edited_and_undone_while_it_plays", "        l.song_changed(was, song_edit::moved(", "        if (false) l.song_changed(was, song_edit::moved(", "song_json.cpp"),
+    ("a_song_is_edited_and_undone_while_it_plays", "    memcpy(ids.at, in + entries * 2, entries * 2);\n", "", "song_edit.cpp"),
+    ("a_song_is_edited_and_undone_while_it_plays", "        std::rotate(ids.at + first, ids.at + middle, ids.at + last);\n", "", "song_edit.cpp"),
+    ("a_song_is_edited_and_undone_while_it_plays", "    std::copy(ids.at + at + 1, ids.at + s.entries, ids.at + at);\n", "", "song_edit.cpp"),
+    ("any_bytes_as_a_song_edit", 'whole(body, "scene", 0, s.scenes - 1, e.scene)', 'whole(body, "scene", 0, band::kScenes - 1, e.scene)', "song_edit.cpp"),
+    ("the_page_opens_a_pattern", "        if (b != l.slot(track)) {", "        if (false) {"),
+    ("the_page_opens_a_pattern", '!whole(body, "slot", 0, band::kSlots - 1, a) || !whole(body, "was"', '!whole(body, "slot", 0, band::kSlots, a) || !whole(body, "was"'),
+    ("the_page_opens_a_pattern", "        if (l.recording(track)) {\n            return \"An instrument that records keeps its pattern", "        if (false) {\n            return \"An instrument that records keeps its pattern"),
+    ("the_page_opens_a_pattern", "l.undos() ? kRecords :", "false ? kRecords :"),
+    ("the_page_opens_a_pattern", "        if (Looper::valid(track) && !p.empty()) {", "        if (Looper::valid(track)) {"),
     ("songs_are_saved_found_and_listed", "    for (; *a && lower(*a) == lower(*b); a++, b++) {", "    for (; *a && *a == *b; a++, b++) {", "song_list.cpp"),
     ("songs_are_saved_found_and_listed", "    if (i >= 0 && as_new) {", "    if (false) {", "song_list.cpp"),
     ("the_board_keeps_64_songs_and_room_for_two_copies", "more + 2 * size + kListBytes", "more + kListBytes", "song_list.cpp"),
@@ -141,7 +181,7 @@ def build_host(cxx="g++"):
             continue
         HELD.append(held)
         exe = os.path.join(WORK, "loop_host-%d.exe" % n)
-        problem = build(cxx, [os.path.join(HERE, f) for f in ("loop_host.cpp", "loop_json.cpp", "song_json.cpp")], exe)
+        problem = build(cxx, [os.path.join(HERE, f) for f in ("loop_host.cpp", "loop_json.cpp")], exe)
         if problem:
             sys.exit(problem)
         return exe
@@ -154,7 +194,7 @@ def main():
     parser.add_argument("--bugs", action="store_true")
     parser.add_argument("filter", nargs="?", default="")
     args = parser.parse_args()
-    tests = [os.path.join(HERE, "loop_json_test.cpp"), os.path.join(HERE, "song_list_test.cpp"), os.path.join(TOP, "tests", "main.cpp")]
+    tests = [os.path.join(HERE, "loop_json_test.cpp"), os.path.join(HERE, "song_list_test.cpp"), os.path.join(HERE, "song_edit_test.cpp"), os.path.join(TOP, "tests", "main.cpp")]
     own = os.path.join(HERE, "loop_json.cpp")
 
     def run(source, name, what, instead=None):

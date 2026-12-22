@@ -113,6 +113,11 @@ class LoopBand(Band):  # noqa: F821, it comes from mock_main.py
         self.running, self.tempo, self.beats = s["running"], s["tempo"], s["beats"]
         out = Band.state_json(self)  # noqa: F821
         out["clock"] = dict(running=s["running"], tempo=s["tempo"], beats=s["beats"], beat=whole, ms=round((beat - whole) * 6e6 / s["tempo"]))
+        who = [(u["place"], u["id"]) for u in self.units]
+        if who != getattr(self, "who", who):  # as Looping::follow(): a cell is of another instrument now
+            engine.tell("V")
+            s["loops"]["song"]["changed"] += 1
+        self.who = who
         out["loops"] = s["loops"]
         shelf.look(s["loops"])
         return out
@@ -360,6 +365,9 @@ class LoopHandler(Handler):  # noqa: F821
             if not data:
                 return self.reply(507, dict(error="A song without notes, or one larger than a MIDI file of 512 KB, can not be written"))
             return self.reply(200, data, "audio/midi")
+        if url.path in ("/api/song", "/api/patterns"):
+            with band.lock:
+                return self.reply(200, json.loads(engine.ask("G" if url.path == "/api/song" else "F")))
         if url.path == "/api/songs":
             with band.lock:
                 return self.reply(200, shelf.listing())

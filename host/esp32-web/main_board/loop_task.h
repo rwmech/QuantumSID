@@ -32,6 +32,8 @@ bool playing();       // a loop plays or records
 // For the web server
 void state_json(Json &j);  // "loops"
 size_t pattern(int track, int slot, uint8_t *out, size_t room);  // as in loops/loop_json.h
+bool song_json(Json &j);      // the scenes and the order. False: no memory for it
+void patterns_json(Json &j);  // which patterns of each track have notes
 // Null, or what is wrong in words. changed: the number the loop has now
 const char *change(const cJSON *body, uint32_t &changed);
 // After a change of the clock from the page that was accepted, with the tempo and beats from

@@ -12,6 +12,8 @@
 #include <string.h>
 
 #include <algorithm>
+#include <memory>
+#include <new>
 
 #include "band_json.h"
 #include "qsid_crc.h"
@@ -46,6 +48,9 @@ void Looping::send(int track, const uint8_t msg[3], uint64_t)
     }
     if (outs_ == kOut) {
         deliver();
+    }
+    if (msg[0] >= 0xa0) {
+        loop_turns_[track] = now_ + kTurnsUs;
     }
     out_[outs_++] = {static_cast<uint8_t>(track), {msg[0], msg[1], msg[2]}};
 }
@@ -96,6 +101,7 @@ void Looping::catch_up(int64_t now)
     uint8_t id[kPlaces][6];
     uint32_t name[kPlaces];
     bool there[kPlaces], set;
+    Conductor::Touched touched[kPlaces];
     int items;
     band::Beat beat = {};
     // The page takes its time before it waits for the loops, so it can be earlier than the last one
@@ -105,6 +111,7 @@ void Looping::catch_up(int64_t now)
         items = inbox_.take(item_);
         for (int i = 0; i < kPlaces; i++) {
             there[i] = band_.who(i + 1, id[i]);
+            touched[i] = band_.touched(i + 1);
             name[i] = 2166136261u;
             for (const char *c = band_.called(i + 1); *c; c++) {
                 name[i] = (name[i] ^ static_cast<uint8_t>(*c)) * 16777619u;
@@ -134,10 +141,38 @@ void Looping::catch_up(int64_t now)
             o.name = name[i];
             o.named = true;
         }
+        heed(i, touched[i], there[i]);
     }
     for (int i = 0; i < items; i++) {
         now_ = std::max(now_, item_[i].at);  // it can have come after `now` was looked at
         hear(item_[i]);
+    }
+}
+
+bool Looping::in_the_song(int track) const
+{
+    bool in = songs_.sets().track[track].count > 0;
+    for (int slot = 0; slot < band::kSlots && !in; slot++) {
+        in = !looper_.pattern(track, slot).empty();
+    }
+    return in;
+}
+
+void Looping::heed(int i, const Conductor::Touched &is, bool there)
+{
+    const bool here = is.here != touched_[i].here, told = is.there != touched_[i].there;
+    touched_[i] = is;
+    if ((!here && !told) || !there || owner_[i].is != Owner::Is::Ready || !in_the_song(i)) {
+        return;
+    }
+    if (here) {
+        settings_changes_++;
+    } else if (now_ < loop_turns_[i]) {
+        // by a loop
+    } else if ((sets_due_ | sets_sent_) >> i & 1) {
+        told_ = static_cast<uint16_t>(told_ | 1u << i);  // send_sets() looks once they are in
+    } else {
+        settings_changes_++;
     }
 }
 
@@ -152,7 +187,9 @@ void Looping::follow(int track, bool there, const uint8_t id[6])
         looper_.stop_at_once(track, static_cast<uint64_t>(now_), *this);
         deliver();  // while the track still has that name
         o.is = Owner::Is::Leaving;
+        songs_.touch();
     } else if (o.is == Owner::Is::Nobody && there) {
+        songs_.touch();
         o = Owner();
         memcpy(o.id, id, sizeof o.id);
         o.is = Owner::Is::Loading;
@@ -250,7 +287,7 @@ const char *Looping::change(const cJSON *body, int64_t now, uint32_t &changed)
 {
     const cJSON *const word = cJSON_GetObjectItemCaseSensitive(body, "do");
     const auto is = [&](const char *s) { return cJSON_IsString(word) && strcmp(word->valuestring, s) == 0; };
-    const bool options = is("options"), song = is("song"), past = is("undo") || is("redo"), plays = (is("record") || is("take")) && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "on"));
+    const bool options = is("options"), edits = song_edit::is_edit(body), song = is("song") || edits, past = is("undo") || is("redo"), plays = (is("record") || is("take")) && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "on"));
     const cJSON *const track = cJSON_GetObjectItemCaseSensitive(body, "track");
     const cJSON *const unit = cJSON_GetObjectItemCaseSensitive(body, "unit");
     uint8_t id[6];
@@ -259,6 +296,12 @@ const char *Looping::change(const cJSON *body, int64_t now, uint32_t &changed)
     }
     Held g(loops_);
     catch_up(now);  // what was played before this was asked for
+    if (edits) {
+        const char *const problem = songs_.edit(body, looper_, static_cast<uint64_t>(now_));
+        deliver();
+        changed = songs_.changed();
+        return problem;
+    }
     if (song) {
         const cJSON *const title = cJSON_GetObjectItemCaseSensitive(body, "title");
         if (cJSON_IsString(title) && strncmp(title->valuestring, songs_.title(), band::Song::kTitle) != 0) {
@@ -319,26 +362,31 @@ size_t Looping::keep(uint8_t *out, size_t room)
 {
     const char *const title = songs_.title();
     const size_t length = strnlen(title, band::Song::kTitle - 1);
-    if (room < 5 + length) {
+    static_assert(6 + band::Song::kTitle + song_edit::kKept <= band::LoopStore::kHeadBytes - 8, "all of it is kept");
+    if (room < 6 + length) {
         return 0;
     }
     put32(out, static_cast<uint32_t>(tempo_));
     out[4] = static_cast<uint8_t>(beats_);
-    memcpy(out + 5, title, length);
-    return 5 + length;
+    out[5] = static_cast<uint8_t>(length);
+    memcpy(out + 6, title, length);
+    return 6 + length + songs_.keep(out + 6 + length, room - 6 - length);
 }
 
 void Looping::restore(const uint8_t *in, size_t size, band::Looper::What what, uint64_t now)
 {
     using What = band::Looper::What;
-    if (size < 5) {
+    if (size < 6 || size_t{6} + in[5] > size || in[5] >= band::Song::kTitle) {
         return;
     }
     if (what == What::Title) {
         char *const title = songs_.title();
-        const size_t length = std::min<size_t>(size - 5, band::Song::kTitle - 1);
-        memcpy(title, in + 5, length);
-        title[length] = 0;
+        memcpy(title, in + 6, in[5]);
+        title[in[5]] = 0;
+        return;
+    }
+    if (what >= What::Cell) {
+        songs_.restore(in + 6 + in[5], size - 6 - in[5], looper_, now);
         return;
     }
     const int tempo = static_cast<int>(get32(in)), beats = in[4];
@@ -381,9 +429,9 @@ void Looping::look(loop_json::View &v, int64_t now)
     }
     v.kept = kept_;
     songs_.look(looper_, static_cast<uint64_t>(now), v);
+    v.song.unsaved = dirty_ || song_state() != saved_;
     if (take_file()) {  // or it stays as the last look saw it
         strncpy(v.song.name, name_, sizeof v.song.name - 1);
-        v.song.unsaved = dirty_ || song_state() != saved_;
         const char *const copy = own_copy_ ? nullptr : room_.songs.copy_of();
         v.song.copy = copy != nullptr;
         strncpy(v.song.copy_of, copy ? copy : "", sizeof v.song.copy_of - 1);
@@ -508,7 +556,7 @@ void Looping::take_clock(const band::Song &s)
 
 void Looping::sets_due(uint16_t tracks)
 {
-    sets_due_ = sets_sent_ = 0;
+    sets_due_ = sets_sent_ = told_ = 0;
     memset(set_tries_, 0, sizeof set_tries_);
     for (int i = 0; i < kPlaces; i++) {
         if ((tracks >> i & 1) && owner_[i].is == Owner::Is::Ready) {
@@ -541,7 +589,11 @@ void Looping::send_sets(int64_t now)
             sets_sent_ = static_cast<uint16_t>(sets_sent_ & ~bit);
             if (r == Conductor::Result::Gone && set_tries_[i] < kSetTries) {
                 sets_due_ = static_cast<uint16_t>(sets_due_ | bit);  // lost on the way: again, once it is back
+                continue;
             }
+            const band::Sets::Track &t = sets.track[i];
+            settings_changes_ += (told_ & bit) && r == Conductor::Result::Ok && !band_.has_values(i + 1, due_id_[i], t.at, t.count);
+            told_ = static_cast<uint16_t>(told_ & ~bit);
             continue;
         }
         const band::Sets::Track &t = sets.track[i];
@@ -852,6 +904,41 @@ size_t Looping::pattern(int track, int slot, uint8_t *out, size_t room)
     return loop_json::pattern(looper_, track, slot, out, room);
 }
 
+bool Looping::song(Json &j)
+{
+    const std::unique_ptr<band::Song> copy(new (std::nothrow) band::Song);  // 2 KB, too much for a stack
+    if (!copy) {
+        return false;
+    }
+    uint32_t changed;
+    {
+        Held g(loops_);
+        *copy = songs_.song();
+        changed = songs_.changed();
+    }
+    song_edit::json(j, *copy, changed);
+    return true;
+}
+
+void Looping::patterns(Json &j)
+{
+    j.obj();
+    {
+        Held g(loops_);
+        j.num("changed", looper_.changes()).num("beats", static_cast<int>(looper_.clock().ticks_in_bar() / band::kTicks));
+    }
+    j.arr("tracks");
+    for (int track = 0; track < band::kTracks; track++) {
+        loop_json::Filled f;
+        {
+            Held g(loops_);
+            loop_json::filled(looper_, track, f);
+        }
+        loop_json::state(j, f);
+    }
+    j.end_arr().end_obj();
+}
+
 bool Looping::news(int64_t now)
 {
     loop_json::View v;
@@ -866,8 +953,10 @@ bool Looping::news(int64_t now)
         add(static_cast<uint32_t>(t.lead | t.key << 8));
         add(static_cast<uint32_t>(t.early));
     }
+    notes = (notes ^ v.patterns) * 16777619u;
+    add(v.song.unsaved);
     add(static_cast<uint32_t>(v.past.undos | v.past.redos << 16));
-    add(v.past.changes);
+    add(v.past.changes);  // the number of the song never changes without this one or an instrument that comes or goes
     add(static_cast<uint32_t>(v.first_key | v.stay << 1 | v.kept << 2 | v.metronome << 3 | v.lead_in << 8 | v.new_bars << 16));
     add(static_cast<uint32_t>(v.song.playing | v.song.entries << 1 | (v.song.entry & 0xFF) << 9 | (v.song.bars & 0x7FFF) << 17));
     add(v.song.sounds);

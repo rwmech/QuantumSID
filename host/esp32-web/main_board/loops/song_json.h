@@ -2,9 +2,8 @@
  * song_json.h
  * Description: the song of the main board for the page: a MIDI file that comes in, which part
  *              goes to which instrument, what was left out, the file that goes out, play and stop
- * Status: complete for loading, saving, playing and stopping a song. The scenes and the order
- *         are not edited here yet
- * Required: common/band_midi_file.h, common/band_song.h, main/text.h, cJSON
+ * Status: complete for loading, saving, editing, playing and stopping a song
+ * Required: song_edit.h, common/band_midi_file.h, common/band_song.h, main/text.h, cJSON
  *
  * No hardware and no lock in here, as in loop_json.h. Every call that takes a Looper is made
  * inside its lock, and all of them only from one task, because what they work in is there once.
@@ -23,6 +22,7 @@
 #include "band_song.h"
 #include "cJSON.h"
 #include "loop_json.h"
+#include "song_edit.h"
 #include "text.h"
 
 namespace song_json {
@@ -31,6 +31,7 @@ namespace song_json {
 struct Room {
     Room() : copy(store) {}
     band::Song song;
+    song_edit::Ids ids;       // of the entries of its order
     band::MidiReader reader;  // of the file that came in
     band::MidiReader::Work work;
     uint8_t file[band::kMostFile];
@@ -96,6 +97,18 @@ public:
     // {"do": "song", "play": entry} or {"do": "song", "stop": true} or {"do": "song", "title": "..."}
     const char *change(const cJSON *body, band::Looper &l, uint64_t now);
 
+    // Its scenes and its order, see song_edit.h, each change a step of the past. "changed" has to
+    // be changed(), so that nobody changes what he has not seen. Null, or what is wrong in words.
+    // A song that plays goes on, see Looper::song_changed()
+    const char *edit(const cJSON *body, band::Looper &l, uint64_t now);
+    // Another number after each change of them, by whoever. touch(): a place of the band has another
+    // instrument now, so a cell of that track is not what the page showed
+    uint32_t changed() const { return changed_; }
+    void touch() { changed_++; }
+    // For the Keeper of the looper: all that edit() changes, and back
+    size_t keep(uint8_t *out, size_t room) const { return song_edit::keep(room_.song, room_.ids, out, room); }
+    void restore(const uint8_t *in, size_t size, band::Looper &l, uint64_t now);
+
     void look(const band::Looper &l, uint64_t now, loop_json::View &v) const;
     char *title() { return room_.song.title; }  // of band::Song::kTitle bytes
     const char *title() const { return room_.song.title; }
@@ -105,10 +118,20 @@ public:
     {
         band::make_empty(room_.song);
         band::clear(room_.sets);
+        renumber();
     }
 
 private:
+    void renumber()
+    {
+        song_edit::number(room_.song, room_.ids);
+        changed_++;
+    }
+    template <typename Change>
+    void rearrange(band::Looper &l, uint64_t now, Change change);
+
     Room &room_;
+    uint32_t changed_ = 0;
     bool open_ = false;    // file() holds a file that open() has read, and stage() may take it
     bool staged_ = false;  // and stage() has made it ready for swap_in()
     uint32_t serial_ = 0;  // of the last file that was opened

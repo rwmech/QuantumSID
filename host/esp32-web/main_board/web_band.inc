@@ -90,6 +90,21 @@ esp_err_t loop_changed(httpd_req_t *req, const char *problem, uint32_t changed)
     return send_json(req, j.text());
 }
 
+// The scenes and the order of the song, and which patterns have notes, see loops/README.md
+esp_err_t get_scenes(httpd_req_t *req)
+{
+    Json j;
+    return loops::song_json(j) ? send_json(req, j.text())
+                               : refuse(req, "503 Service Unavailable", "The board is out of memory. Try again");
+}
+
+esp_err_t get_patterns(httpd_req_t *req)
+{
+    Json j;
+    loops::patterns_json(j);
+    return send_json(req, j.text());
+}
+
 // Notes to put in and to take out, as bytes
 esp_err_t post_loop(httpd_req_t *req)
 {

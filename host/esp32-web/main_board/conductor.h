@@ -319,6 +319,15 @@ public:
     // in the air, Full while some is, Gone if it went away, started again or told another list
     // since, so that what was not sent yet is lost, NoUnit if another one is at that place
     Result values_landed(int place, const uint8_t id[6], uint32_t era) const;
+    // Whether the unit is set to what take_values() would send it. True too if it is not there or
+    // has not told its list
+    bool has_values(int place, const uint8_t id[6], const band::SetValue *in, int count) const;
+    // How often a setting that a song keeps has got another value: here by a page or a knob, and
+    // there, as the unit told. Not by take_values(), nor by a list of settings that comes in
+    struct Touched {
+        uint32_t here = 0, there = 0;
+    };
+    Touched touched(int place) const { return place >= 1 && place <= kPlaces ? unit_[place - 1].touched : Touched(); }
     uint8_t take_notes();  // a bit for each place that has started a note since
     bool keys_held() const;
     int chosen() const { return chosen_; }
@@ -456,6 +465,7 @@ private:
         uint32_t era;  // another number whenever values still to be sent are dropped, while it is here
         bool dirty, holding;  // some row is
         int64_t values_at, pressed_at;
+        Touched touched;
 
         bool knows_tune;
         band::TuneState tune;
@@ -597,6 +607,9 @@ private:
     Result order(int place, int64_t now, Unit *&u);  // whether it takes one for a tune
     void order(Unit &u, const band::Tune &t, int64_t now);
     void settle(Unit &u, int64_t now);
+    void told(Unit &u, Row &r, uint16_t value, int64_t now);  // it has another value now, says the unit
+    // The row a value of a song is for and its steps there. next: where the last one was found
+    int row_for(const Unit &u, const band::SetValue &v, int &next, uint16_t &steps) const;
     void soil(Unit &u, int row);  // it has something to send
 
     Radio &radio_;

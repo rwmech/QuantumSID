@@ -6,7 +6,8 @@ The looper itself is `common/band_looper.h`, with its rules in the head of that 
 |---|---|
 | `loop_json.h`, `loop_json.cpp` | what the page is told about the loops, a loop as bytes, and the check of everything the page asks for |
 | `song_json.h`, `song_json.cpp` | the song for the page: a MIDI file that comes in, what is in it and where each part would go, loading it, the file that goes out, play and stop |
-| `loop_json_test.cpp`, `run.py` | the PC tests of it. `run.py` also builds the next one |
+| `song_edit.h`, `song_edit.cpp` | every change of the scenes and the order the page can ask for, the song as the page gets it, and what undo keeps of it |
+| `loop_json_test.cpp`, `song_edit_test.cpp`, `run.py` | the PC tests of it. `run.py` also builds the next one |
 | `loop_host.cpp` | the looper and the song as a program for the PC, one question and one answer in a line |
 | `../tools/mock_loops.py` | the page with that program behind it, and the made-up band of `mock_main.py` |
 | `../tools/loops_test.js` | clicks and types through the page |
@@ -67,6 +68,58 @@ All go as `POST /api/loops` with `track` and `changed` as an edit does, bars cou
 - `/?test&only=bars#loops` runs only the checks of the bars, in about half a minute, for a planted bug.
 - Refused with words while a track that is touched records or waits for its take, and when the bars are not in the loop any more. The `what` of the past is `move` (a copy is `copy`), `quantise`, `nudge` and `length`.
 
+## Scenes and the order
+
+The song beside its loops, for every view that shows or edits it. A scene says for each of the 12 tracks what it plays: one of its 16 patterns, nothing, or that what is on goes on. The order is a list of entries, each a scene and how many bars of it. Track t is the instrument at place t + 1 of the band, tracks 8 to 11 have none yet. Everything counts from 0.
+
+What the page gets:
+
+- The state has in `loops.song`, beside the rest: `changed`, another number after each change of the scenes, the order, repeat, or of which instrument is at a place; `scenes` and `entries`, how many there are; `repeat`; `bars` of the whole order; `playing`; `entry`, the one that plays or -1; and `began`, the tick at which it began. The scenes themselves are not in it.
+- `GET /api/song` has them: `{"changed":7,"repeat":true,"scenes":[{"name":"Intro","cells":[0,-1,-2,...]}],"order":[[0,2],[1,4]]}`. `cells` are always 12: a pattern 0 to 15, -1 for silent, -2 for goes on. `order` has scene and bars of each entry. Ask at the start, and again when `loops.song.changed` is not the `changed` of the last answer. 32 scenes and 128 entries are at most about 3.5 KB.
+- `loops.patterns` in the state is another number after each change of any pattern. `GET /api/patterns` says which have notes: `{"changed":n,"beats":4,"tracks":[[[slot,bars,events,changed],...],...]}`, 12 tracks, each with its patterns that have something in them, `beats` in a bar. A pattern that is not listed is empty. While something records, the number moves up to 4 times a second.
+- `GET /api/loop?track=t&slot=p` gives the notes of any pattern, not only of the open one, as bytes, see `loop_json.h`. 404 if there is no such pattern. The `changed` in its head is that of `/api/patterns`, so only what has another number there has to be fetched again.
+- The bar of the entry that plays is `floor((tick - began) / (beats * 960))`, with tick the time of the band now: `(beat + ms * tempo / 6000000) * 960` from the `clock` of the state, `tempo` in 1/100 beats a minute. It is negative before the song begins. `loops.tracks[t].slot` is the pattern that is open, the one the looper records into and the edits of notes are for.
+
+What the page asks for, each as `POST /api/loops` with the header `X-QuantumSID`. A song edit has `"changed"`, the number of the song it was made on:
+
+| `do` | with | what it does |
+|---|---|---|
+| `setCell` | `scene`, `track`, `play` | what that track does in that scene: 0 to 15, -1 or -2 |
+| `addScene` | `name`, may be left out | a silent scene behind the last one |
+| `copyScene` | `scene`, `name`, may be left out | a copy of it behind the last one, with the same name if there is none in the request |
+| `deleteScene` | `scene` | takes it out, and in the same step all its entries out of the order. The scenes behind it move up by one, and the order with them |
+| `nameScene` | `scene`, `name` | up to 23 bytes of UTF-8, `""` for none. Longer is refused. Control characters and broken UTF-8 are left out |
+| `addEntry` | `scene`, `bars`, `at`, may be left out | an entry before entry `at`, or at the end |
+| `copyEntry` | `entry` | the same again right behind it |
+| `deleteEntry` | `entry` | takes it out |
+| `moveEntry` | `entry`, `to` | it is entry `to` afterwards |
+| `setEntry` | `entry`, and `scene`, `bars` or both | another scene, or 1 to 255 bars |
+| `repeatSong` | `on` | true: from the first entry again after the last |
+
+`{"do":"openPattern","track":t,"unit":"id","slot":p,"was":q}` chooses the pattern that is open on a track. It is no edit of the song: it names the instrument, as `play` does, and `was`, the pattern that was open as the page saw it, and has no `changed`.
+
+- The answer is 200 with `{"changed":n}`, for a song edit the new number of the song, or 400 with `{"error":"..."}` in words for the player. A song edit with another `changed` than the one there is: "The song has changed meanwhile, so nothing was changed. Look and try again". The page then gets the song anew. Send one edit after the other, each with the number of the answer before.
+- Each is one step of undo, for the whole song with all else. The `what` of the past is the word of the request, `track` is that of the cell or -1, for `openPattern` that of the instrument. An edit that changes nothing, such as the name it has, is accepted: no step, and the same number.
+- Undo and redo change `loops.song.changed` too, if the step was one of the song.
+- At most 32 scenes and 128 entries. One more is refused with words.
+- Undo or redo of `openPattern` is refused while that instrument records, since a take keeps its pattern open.
+
+What a song that plays does when it is edited, see `Looper::song_changed()`:
+
+- It never stops for an edit, unless nothing is left in the order. The entry that plays stays the one that plays, wherever it moves, and began when it began.
+- A track changes over at once if the entry that plays now wants another pattern of it, or silence, and what sounds there is cut off with its notes let go. All other tracks play on. A track that somebody has taken over, or that records, is left alone.
+- If the entry that plays goes away, or gets shorter than what has been played of it, what sounds goes on to the next bar line. There the entry behind it begins, or the first one if the song repeats and there is none, or the song ends. `entry` is -1 until then.
+- If the order is empty, everything the song plays stops at the next bar line. Undo brings the order back and does not start it again.
+
+What goes into the file, in the `N` record of our chunk: the names of all scenes, only if one of them has a name.
+
+- A file from before 2026-12-22 opens, and its scenes have no names. A song without names is written byte for byte as before.
+- Firmware from before 2026-12-22 opens a file with names and plays it as it is. It passes over the names, so a save there loses them.
+- Names that are broken in the file count as no names, and the song opens.
+- A song with scenes and no notes at all can be saved, and one with a loop of knobs only. A song with nothing in it can not.
+
+Of the memory: a step of a song edit takes one of the 127 patterns of the past, like a step of the tempo, and nothing more. What undo keeps of the song is at most 1,667 bytes, see `song_edit::kKept`.
+
 ## A song as a MIDI file
 
 The page talks to the board like this, all in `../web_band.inc`:
@@ -84,7 +137,14 @@ The page talks to the board like this, all in `../web_band.inc`:
 - `GET /api/songs/file?name=` downloads one.
 - The state has in `song`: `name` of the open song, "" for a new one, `unsaved`, and `copy`, the name in a recovery copy from before the restart, or null for none. Copies made since are of what is open and are not shown. `sounds` is how many instruments the song keeps the sounds of, from the `S` records of its file or the last Save (see `song_json.h` and `Looping::write_song()`).
 
-A song is not saved once anything that its file holds has changed since it was saved or opened: the past of undo, notes recorded in the same round of a take after a save, the tempo and beats from a knob or Tap tempo (which are no step of undo), and the settings of the instruments that go into the file. Also when it came from elsewhere (an upload) or its file was deleted. A rename of the song keeps it saved, and a rename of an instrument does not, since the names of the instruments are in the file. An instrument that is removed and added again, or that comes back after a restart, keeps it saved: what goes with it and what it brings along count for nothing. The file has the tempo and beats of the band, and loading one sets them on the band, the beats only while the clock stands still, as on the page. While that is so, the housekeeping task writes a recovery copy, at most every 30 s and only after a change: `/fs/s/copy.mid` and its name in `/fs/s/copy`. Save, open, new and `forget` drop a copy made since the start. A copy from before the restart stays until it is answered, also through save, save as, open and new: `recover` opens it, and then copies of it are made again until it is saved, or `forget` drops it. The line above the loops offers it until then. Writing a song uses one buffer, so the web server and the copy take turns: the web server holds it for a whole request (`hold_file()`), and the copy skips a turn while the web server has it. A song without notes can not be written, as a MIDI file has nothing to say then: save says so.
+A song is not saved once anything that its file holds has changed since it was saved or opened: the past of undo, notes recorded in the same round of a take after a save, the tempo and beats from a knob or Tap tempo (which are no step of undo), and the settings of the instruments that go into the file. Also when it came from elsewhere (an upload) or its file was deleted. A rename of the song keeps it saved, and a rename of an instrument does not, since the names of the instruments are in the file. An instrument that is removed and added again, or that comes back after a restart, keeps it saved: what goes with it and what it brings along count for nothing. The file has the tempo and beats of the band, and loading one sets them on the band, the beats only while the clock stands still, as on the page. While that is so, the housekeeping task writes a recovery copy, at most every 30 s and only after a change: `/fs/s/copy.mid` and its name in `/fs/s/copy`. Save, open, new and `forget` drop a copy made since the start. A copy from before the restart stays until it is answered, also through save, save as, open and new: `recover` opens it, and then copies of it are made again until it is saved, or `forget` drops it. The line above the loops offers it until then. Writing a song uses one buffer, so the web server and the copy take turns: the web server holds it for a whole request (`hold_file()`), and the copy skips a turn while the web server has it. A song without a loop and without a scene can not be written, as a MIDI file has nothing to say then: save says so.
+
+A sound or a setting of an instrument that changes makes the song not saved too, at the instrument, on its page, by a knob or here, if the song keeps that setting (`band::in_song()`) and the instrument has a loop or kept sounds in the song. What does not count, see `Looping::heed()`:
+
+- What the song itself sets, at Open, at Play song or when an instrument comes back. What the instruments tell meanwhile is only looked at once all has arrived and 3 s have gone by: if one is then set to something else than the song says, somebody changed it, and the song is not saved.
+- The list of settings an instrument tells when it joins or starts again, however slowly it comes in, and so what was changed on it while it was out of reach.
+- What an instrument tells within 1 s after a loop has sent it a knob, a bend, pressure or a program: that is the loop turning it. Somebody who turns a knob of that instrument in the same second is missed.
+- A value that is set to what it was. One that is turned and turned back does count.
 
 - Play and stop go with the loops: `POST /api/loops` with `{"do":"song","play":entry}`, `{"do":"song","stop":true}` or `{"do":"song","title":"..."}`. The state has `"song"` beside `"tracks"`: title, entries, bars, playing, entry and the tick it began.
 - A file that is too large or empty is answered before its body is read, and the connection is closed, so that nobody holds the board with a slow body. Every request has the time of `Patience` in `main/web.cpp`.

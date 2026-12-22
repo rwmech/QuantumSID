@@ -201,13 +201,14 @@ struct Stage : Both {
         cJSON_Delete(body);
         return wrong;
     }
-    const char *edit(const Unit &u, int track, const band::Edit &e, uint32_t as_of, int slot = 0)
+    const char *edit(const Unit &u, int track, const band::Edit &e, uint32_t as_of, int slot = 0, bool more = false)
     {
         uint8_t raw[loop_json::kEditHead + loop_json::kEditSize] = {static_cast<uint8_t>(track), static_cast<uint8_t>(slot), 1, 0};
         for (int i = 0; i < 4; i++) {
             raw[4 + i] = static_cast<uint8_t>(as_of >> (8 * i));
         }
         memcpy(raw + loop_json::kEditUnit, u.id, 6);
+        raw[loop_json::kEditUnit + 6] = more;
         raw[loop_json::kEditHead] = static_cast<uint8_t>(e.takes | e.puts << 1);
         band::put_event(e.out, raw + loop_json::kEditHead + 1);
         band::put_event(e.in, raw + loop_json::kEditHead + 9);
@@ -3019,4 +3020,358 @@ TEST(a_song_forgets_the_sounds_of_a_track_that_went_nowhere)
     CHECK(reader->open(file.data(), file.size()) == nullptr);
     CHECK(reader->sets(*kept));
     CHECK(kept->track[0].count == 241 && kept->track[1].count == 0);
+}
+
+// The scenes and the order of the song as the page changes them, loops/song_edit.h ---------------
+
+namespace {
+
+// With the number of the song that the page has seen, or the one there is
+const char *edit_song(Stage &s, const std::string &request, long long number = -1)
+{
+    cJSON *const body = cJSON_Parse(request.c_str());
+    CHECK(body != nullptr);
+    cJSON_AddNumberToObject(body, "changed", static_cast<double>(number >= 0 ? number : song_now(s).changed));
+    uint32_t changed = 0;
+    const char *const problem = s.loops->change(body, s.now, changed);
+    cJSON_Delete(body);
+    CHECK_EQ(changed, song_now(s).changed);
+    s.woken = true;
+    return problem;
+}
+
+std::string scenes(Stage &s)  // without the number
+{
+    Json j;
+    CHECK(s.loops->song(j));
+    const std::string text = j.take(), number = "{\"changed\":" + std::to_string(song_now(s).changed) + ",";
+    CHECK(text.compare(0, number.size(), number) == 0);
+    return text.substr(number.size());
+}
+
+const char *past(Stage &s, const char *what)
+{
+    const std::string text = std::string("{\"do\":\"") + what + "\",\"past\":" + std::to_string((s.shown(), s.seen.past.changes)) + "}";
+    cJSON *const body = cJSON_Parse(text.c_str());
+    uint32_t changed = 0;
+    const char *const problem = s.loops->change(body, s.now, changed);
+    cJSON_Delete(body);
+    s.woken = true;
+    return problem;
+}
+
+}  // namespace
+
+TEST(the_page_edits_the_song_and_takes_it_back)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    s.pass(200);
+    pad(s, s.unit, 0, 50);
+    pad(s, s.other, 1, 60);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+    while (s.loops->news(s.now)) {
+        s.pass(300);
+    }
+    CHECK(!edit_song(s, R"({"do":"addScene","name":"Intro"})"));
+    CHECK(s.loops->news(s.now));  // the page hears of it
+    CHECK(song_now(s).unsaved && song_now(s).scenes == 1 && !song_now(s).repeat);
+    CHECK(!edit_song(s, R"({"do":"setCell","scene":0,"track":0,"play":0})"));
+    CHECK(!edit_song(s, R"({"do":"copyScene","scene":0,"name":"Verse"})"));
+    CHECK(!edit_song(s, R"({"do":"setCell","scene":1,"track":1,"play":0})"));
+    CHECK(!edit_song(s, R"({"do":"addEntry","scene":0,"bars":2})"));
+    CHECK(!edit_song(s, R"({"do":"addEntry","scene":1,"bars":4})"));
+    CHECK(!edit_song(s, R"({"do":"repeatSong","on":true})"));
+    CHECK(song_now(s).repeat && song_now(s).entries == 2 && song_now(s).bars == 6);
+    const std::string all = scenes(s);
+    CHECK(all == R"("repeat":true,"scenes":[{"name":"Intro","cells":[0,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1]},{"name":"Verse","cells":[0,0,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1]}],"order":[[0,2],[1,4]]})");
+    SAYS(edit_song(s, R"({"do":"deleteScene","scene":0})", song_now(s).changed - 1), "changed meanwhile");
+    // A step of the name or the tempo in between leaves the scenes as they are, and the other way round
+    CHECK(!song(s, R"(,"title":"Other")"));
+    CHECK(!edit_song(s, R"({"do":"deleteScene","scene":0})"));
+    CHECK(song_now(s).entries == 1 && s.seen.past.undo.what == band::Looper::What::SceneDelete && s.seen.past.undo.track == -1);
+    CHECK(!turn_clock(s, R"({"do":"tempo","tempo":13000})"));
+    const int tempo = s.main->clock().tempo();
+    CHECK(!past(s, "undo"));
+    CHECK(s.main->clock().tempo() != tempo && song_now(s).entries == 1);
+    CHECK(!past(s, "undo"));
+    CHECK(scenes(s) == all && strcmp(song_now(s).title, "Other") == 0);
+    CHECK(!past(s, "undo"));
+    CHECK(scenes(s) == all && strcmp(song_now(s).title, "Jam") == 0);
+    CHECK(!past(s, "redo") && !past(s, "redo"));
+    CHECK(song_now(s).entries == 1 && strcmp(song_now(s).title, "Other") == 0);
+    CHECK(!past(s, "undo"));
+    // It plays, and an edit does not stop it
+    s.changed = 0;
+    CHECK(!song(s, ",\"play\":0"));
+    CHECK(!s.ask("record", &s.other, 1, ",\"on\":true"));  // starts the clock
+    s.pass(3500);
+    CHECK_EQ(song_now(s).entry, 0);
+    CHECK(!edit_song(s, R"({"do":"moveEntry","entry":0,"to":1})"));
+    CHECK_EQ(song_now(s).entry, 1);
+    CHECK(!edit_song(s, R"({"do":"deleteScene","scene":0})"));
+    CHECK(song_now(s).playing && song_now(s).entry == -1);  // on the next bar line
+    s.pass(2100);
+    CHECK(song_now(s).playing && song_now(s).entry == 0);
+    CHECK(!edit_song(s, R"({"do":"deleteEntry","entry":0})"));
+    CHECK(!song_now(s).playing && strcmp(s.is(1), "stopped") != 0);
+    CHECK(!s.ask("record", &s.other, 1, ",\"on\":false"));
+    // Saved and opened again it has its names, and nothing to take back
+    CHECK(!past(s, "undo") && !past(s, "undo") && !past(s, "undo"));
+    CHECK(scenes(s) == all);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Two"})"));
+    const uint32_t number = song_now(s).changed;
+    CHECK(!shelf(s, R"({"do":"new"})"));
+    CHECK(song_now(s).changed != number && song_now(s).scenes == 0 && !song_now(s).unsaved);
+    CHECK(!shelf(s, R"({"do":"open","name":"Two"})"));
+    CHECK(scenes(s) == all && s.seen.past.undos == 0 && !song_now(s).unsaved);
+}
+
+TEST(the_page_hears_which_patterns_have_notes)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    s.pass(200);
+    pad(s, s.other, 1, 60);
+    const band::Edit e = {false, true, {}, band::make_note(0, 480, 60, 90)};
+    CHECK(!s.edit(s.unit, 0, e, s.changed_of(0, 9), 9));  // one that is not open
+    s.pass(300);
+    CHECK(s.loops->news(s.now));
+    s.shown();
+    Json j;
+    s.loops->patterns(j);
+    const std::string wanted = "{\"changed\":" + std::to_string(s.seen.patterns) + ",\"beats\":4,\"tracks\":[[[9,1,1," + std::to_string(s.changed_of(0, 9)) + "]],[[0," +
+                               std::to_string(s.shown(1).bars) + "," + std::to_string(s.notes(1).size()) + "," + std::to_string(s.changed_of(1, 0)) + "]],[],[],[],[],[],[],[],[],[],[]]}";
+    CHECK(j.text() == wanted);
+    CHECK_EQ(s.notes(0, 9).size(), size_t{1});
+    // An edit that goes on with the last one, as a key that is held down: no new step, but the notes
+    while (s.loops->news(s.now)) {
+        s.pass(300);
+    }
+    const band::Edit on = {true, true, e.in, band::make_note(0, 480, 61, 90)};
+    const uint32_t steps = s.seen.past.changes;
+    CHECK(!s.edit(s.unit, 0, on, s.changed_of(0, 9), 9, true));
+    s.pass(300);
+    CHECK((s.shown(), s.seen.past.changes) == steps);
+    CHECK(s.loops->news(s.now));
+    // Another pattern to record into, for the instrument that is there
+    CHECK(!s.ask("openPattern", &s.unit, 0, ",\"was\":0", 9));
+    CHECK_EQ(s.shown().slot, 9);
+    CHECK(song_now(s).unsaved);
+    SAYS(s.ask("openPattern", &s.other, 0, ",\"was\":9", 3), "not at this place");
+    CHECK(!past(s, "undo"));
+    CHECK_EQ(s.shown().slot, 0);
+}
+
+TEST(a_song_edit_is_for_the_instruments_the_page_showed)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    s.pass(200);
+    CHECK(!edit_song(s, R"({"do":"addScene"})"));
+    uint32_t seen = song_now(s).changed;
+    CHECK(s.main->remove(2, s.now) == Result::Ok);
+    s.woken = true;
+    s.pass(12000);
+    SAYS(edit_song(s, R"({"do":"setCell","scene":0,"track":1,"play":2})", seen), "changed meanwhile");
+    seen = song_now(s).changed;
+    s.unit_starts(s.other);
+    s.pass(1500);
+    CHECK(s.main->add(s.other.id, s.now) == Result::Ok);
+    s.pass(2500);
+    SAYS(edit_song(s, R"({"do":"setCell","scene":0,"track":1,"play":2})", seen), "changed meanwhile");
+    CHECK(!edit_song(s, R"({"do":"setCell","scene":0,"track":1,"play":2})"));
+}
+
+// A sound or a setting that the song keeps, changed at the instrument or here, makes it not saved
+TEST(a_changed_sound_makes_the_song_unsaved)
+{
+    Stage s(true);
+    if (!sid_band(s, true)) {
+        return;
+    }
+    sounds_on(s.unit, 12, 40, 30);
+    s.pass(2000);
+    CHECK(!song_now(s).unsaved);  // no loops and nothing kept: it is in no song yet
+    pad(s, s.unit, 0, 50);
+    CHECK(s.main->remove(2, s.now) == Result::Ok);
+    s.woken = true;
+    s.pass(12000);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+    s.unit_starts(s.other);
+    s.pass(1500);
+    CHECK(s.main->add(s.other.id, s.now) == Result::Ok);
+    s.pass(6000);
+    CHECK(!song_now(s).unsaved);
+    // One that has no part in the song. Once the song was saved with its sounds, it has
+    CHECK(s.main->change(2, 18, 3, s.now) == Result::Ok);
+    s.other.sid_value[20] = 1;
+    s.pass(1500);
+    CHECK(!song_now(s).unsaved);
+    CHECK(!shelf(s, R"({"do":"save"})"));
+    CHECK(s.main->change(2, 18, 4, s.now) == Result::Ok);
+    s.pass(50);
+    CHECK(song_now(s).unsaved);
+    CHECK(!shelf(s, R"({"do":"save"})"));
+    s.pass(1500);
+    CHECK(!song_now(s).unsaved);
+    // At the instrument
+    while (s.loops->news(s.now)) {
+        s.pass(300);
+    }
+    s.unit.sid_value[18] = 30;
+    s.pass(500);
+    CHECK(song_now(s).unsaved);
+    CHECK(s.loops->news(s.now));  // the page hears of it
+    CHECK(!shelf(s, R"({"do":"save"})"));
+    CHECK(!song_now(s).unsaved);
+    // From here, by the page as by a knob. The same value is no change
+    CHECK(s.main->change(1, 18, 31, s.now) == Result::Ok);
+    s.pass(50);
+    CHECK(song_now(s).unsaved);
+    CHECK(!shelf(s, R"({"do":"save"})"));
+    CHECK(s.main->change(1, 18, 31, s.now) == Result::Ok);
+    s.pass(1500);
+    CHECK(!song_now(s).unsaved);
+    // What belongs to the instrument is none of it
+    s.unit.sid_value[2] = 1;
+    s.unit.sid_value[band::SET_SHARES_PORT] = 1;
+    s.pass(1500);
+    CHECK(s.main->change(1, 2, 0, s.now) == Result::Ok);
+    s.pass(1500);
+    CHECK(!song_now(s).unsaved);
+    // One that brings its loops along has a part in the song by them, though it keeps no sounds of it
+    pad(s, s.other, 1, 60);
+    s.pass(1000);
+    CHECK(s.main->remove(2, s.now) == Result::Ok);
+    s.woken = true;
+    s.pass(12000);
+    CHECK(!shelf(s, R"({"do":"new"})"));
+    pad(s, s.unit, 0, 50);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Third"})"));
+    s.unit_starts(s.other);
+    s.pass(1500);
+    CHECK(s.main->add(s.other.id, s.now) == Result::Ok);
+    s.pass(6000);
+    CHECK(!s.notes(1).empty() && song_now(s).sounds == 1 && !song_now(s).unsaved);
+    CHECK(s.main->change(2, 18, 9, s.now) == Result::Ok);
+    s.pass(50);
+    CHECK(song_now(s).unsaved);
+}
+
+TEST(a_song_that_sets_its_sounds_is_still_saved)
+{
+    Stage s(true);
+    if (!sid_band(s, true)) {
+        return;
+    }
+    sounds_on(s.unit, 12, 40, 30);
+    sounds_on(s.other, 3, 41, 50);
+    s.pass(2000);
+    pad(s, s.unit, 0, 50);
+    CHECK(!edit_song(s, R"({"do":"addScene"})") && !edit_song(s, R"({"do":"addEntry","scene":0,"bars":2})"));
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+    const auto stays = [&](int ms) { return within(s, ms, [&] { return song_now(s).unsaved; }) < 0; };
+    // Opened, with sounds changed just before, so that both instruments still tell that while the
+    // song sets them, and one of them answers late
+    sounds_on(s.unit, 0, 3, 200);
+    sounds_on(s.other, 0, 3, 200);
+    s.pass(1000);
+    s.unit.sid_value[18] = 5;
+    s.unit.sid_value[19] = 1;
+    s.other.sid_value[18] = 5;
+    s.pass(3);
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));
+    s.pass(20);
+    s.other.mute = true;
+    s.pass(700);
+    s.other.mute = false;
+    CHECK(stays(9000));
+    CHECK(sounds_are(s.unit, 12, 40, 30) && sounds_are(s.other, 3, 41, 50));
+    // Played from its start, which sets them again
+    sounds_on(s.other, 0, 3, 200);
+    s.pass(1000);
+    CHECK(song_now(s).unsaved);
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));
+    CHECK(!song(s, ",\"play\":0"));
+    CHECK(stays(9000));
+    // One that starts again tells its list anew, a page at a time, and other sounds in it
+    s.unit_starts(s.unit);
+    sounds_on(s.unit, 1, 2, 3);
+    CHECK(stays(12000));
+    CHECK(s.here());
+
+    // One that is away at Open gets them once it is back
+    s.unit.on = false;
+    s.pass(9000);
+    CHECK(!s.here());
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));
+    s.pass(1000);
+    s.unit.on = true;
+    s.unit_starts(s.unit);
+    CHECK(stays(20000));
+    CHECK(s.here() && sounds_are(s.unit, 12, 40, 30));
+    // Turned and turned back while they are still settling, it is what the song says
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));
+    s.pass(1000);
+    s.unit.sid_value[18] = 5;
+    s.pass(500);
+    s.main->view(s.Both::view, s.now);
+    const auto &now_is = s.Both::view.unit[0];
+    CHECK(std::any_of(now_is.change, now_is.change + now_is.changed, [](const auto &c) { return c.number == 18 && c.value == 5; }));
+    s.unit.sid_value[18] = 48;
+    CHECK(stays(6000));
+    // Changed and left like that, it is not
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));
+    s.pass(1500);
+    s.unit.sid_value[18] = 5;
+    CHECK(within(s, 5000, [&] { return song_now(s).unsaved; }) >= 0);
+    // And after that at once
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));
+    CHECK(stays(5000));
+    s.unit.sid_value[18] = 5;
+    s.pass(300);
+    CHECK(song_now(s).unsaved);
+}
+
+TEST(a_knob_that_a_loop_turns_leaves_the_song_saved)
+{
+    Stage s;
+    if (!sid_band(s, false)) {
+        return;
+    }
+    s.pass(2000);
+    band::Event turned;
+    const uint8_t msg[3] = {0xB0, 74, 99};
+    CHECK(band::make_event(msg, 960, turned));
+    CHECK(!s.edit(s.unit, 0, {false, true, {}, turned}, s.shown().changed));
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+    CHECK(!s.ask("play", &s.unit, 0));
+    s.main->start_clock(s.now + 50000);
+    s.woken = true;
+    size_t heard = s.unit.all.size();
+    int turns = 0;
+    for (int ms = 0; ms < 9000; ms += 10) {
+        s.pass(10);
+        for (; heard < s.unit.all.size(); heard++) {
+            const Bytes &m = s.unit.all[heard];
+            if (m.size() == 3 && (m[0] & 0xF0) == 0xB0 && m[1] == 74) {
+                s.unit.sid_value[18] = static_cast<uint16_t>(10 + ++turns % 2);  // as its map of knobs does
+            }
+        }
+        CHECK(!song_now(s).unsaved);
+    }
+    CHECK(turns >= 3);
+    CHECK(!s.ask("cut", &s.unit, 0));
+    s.pass(1500);
+    CHECK(!song_now(s).unsaved);
+    s.unit.sid_value[18] = 50;
+    s.pass(500);
+    CHECK(song_now(s).unsaved);
 }

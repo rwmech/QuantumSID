@@ -84,6 +84,7 @@ void look(const Looper &l, uint64_t now, View &v)
     v.lead_in = l.lead_in;
     v.new_bars = l.new_bars;
     v.metronome = l.metronome;
+    v.patterns = l.changes();
     v.past.undos = l.undos();
     v.past.redos = l.redos();
     v.past.changes = l.past_changes();
@@ -96,7 +97,7 @@ void state(Json &j, const char *key, const View &v)
     static const char *const kStates[] = {"empty", "stopped", "waiting", "playing", "armed", "recording", "over", "taken"};
     j.obj(key);
     j.flag("firstKey", v.first_key).flag("stay", v.stay).num("leadIn", v.lead_in).num("newBars", v.new_bars).flag("metronome", v.metronome);
-    j.flag("kept", v.kept);
+    j.flag("kept", v.kept).num("patterns", v.patterns);
     j.arr("tracks");
     for (const View::Track &t : v.track) {
         if (!t.there) {
@@ -111,7 +112,10 @@ void state(Json &j, const char *key, const View &v)
     }
     j.end_arr();
     static const char *const kWhat[] = {"take", "edit", "quantise", "transpose", "length", "twice", "copy",
-                                        "clear", "mute", "solo", "tempo", "beats", "title", "move", "nudge"};
+                                        "clear", "mute", "solo", "tempo", "beats", "title", "move", "nudge", "openPattern",
+                                        "setCell", "addScene", "copyScene", "deleteScene", "nameScene", "addEntry",
+                                        "copyEntry", "deleteEntry", "moveEntry", "setEntry", "repeatSong"};
+    static_assert(sizeof kWhat / sizeof *kWhat == static_cast<size_t>(Looper::What::Repeat) + 1, "a word for each");
     const auto step = [&](const char *key, bool has, const Looper::Step &s) {
         if (!has) {
             j.null(key);
@@ -126,6 +130,7 @@ void state(Json &j, const char *key, const View &v)
     j.end_obj();
     j.obj("song").str("title", v.song.title).num("entries", v.song.entries).num("bars", v.song.bars);
     j.flag("playing", v.song.playing).num("entry", v.song.entry).num("began", v.song.began);
+    j.num("changed", v.song.changed).num("scenes", v.song.scenes).flag("repeat", v.song.repeat);
     j.str("name", v.song.name).flag("unsaved", v.song.unsaved);
     int sounds = 0;
     for (int i = 0; i < band::kTracks; i++) {
@@ -165,6 +170,27 @@ size_t pattern(const Looper &l, int track, int slot, uint8_t *out, size_t room)
     return size;
 }
 
+void filled(const Looper &l, int track, Filled &out)
+{
+    out.count = 0;
+    for (int slot = 0; slot < band::kSlots; slot++) {
+        const band::Pattern &p = l.pattern(track, slot);
+        if (Looper::valid(track) && !p.empty()) {
+            out.row[out.count++] = {static_cast<uint8_t>(slot), static_cast<uint8_t>(p.bars()), static_cast<uint16_t>(p.count()), l.changed(track, slot)};
+        }
+    }
+}
+
+void state(Json &j, const Filled &f)
+{
+    j.arr();
+    for (int i = 0; i < f.count; i++) {
+        const Filled::Row &r = f.row[i];
+        j.arr().num(r.slot).num(r.bars).num(r.events).num(r.changed).end_arr();
+    }
+    j.end_arr();
+}
+
 static const char *bars(Looper &l, const cJSON *body, int track, int slot);  // the edits of bars, below
 
 const char *change(Looper &l, Looper::Host &host, const cJSON *body, uint64_t now)
@@ -185,10 +211,11 @@ const char *change(Looper &l, Looper::Host &host, const cJSON *body, uint64_t no
         if (past->valuedouble != l.past_changes()) {
             return "The song has changed meanwhile, so nothing was taken back. Look and try again";
         }
+        const char *const kRecords = "The instrument it is about records. Stop recording first";  // Looper::choose()
         if (is("undo")) {
-            return l.undo(now, host) ? nullptr : "There is nothing to take back";
+            return l.undo(now, host) ? nullptr : l.undos() ? kRecords : "There is nothing to take back";
         }
-        return l.redo(now, host) ? nullptr : "There is nothing to bring back";
+        return l.redo(now, host) ? nullptr : l.redos() ? kRecords : "There is nothing to bring back";
     }
     int track, slot, a, b, c;
     if (!whole(body, "track", 0, band::kTracks - 1, track)) {
@@ -228,6 +255,17 @@ const char *change(Looper &l, Looper::Host &host, const cJSON *body, uint64_t no
         }
     } else if (is("retry")) {
         return l.retry(track, now, host) ? nullptr : "Nothing is recorded yet, so there is nothing to try again";
+    } else if (is("openPattern")) {
+        if (!whole(body, "slot", 0, band::kSlots - 1, a) || !whole(body, "was", 0, band::kSlots - 1, b)) {
+            return kNonsense;
+        }
+        if (l.recording(track)) {
+            return "An instrument that records keeps its pattern open. Stop recording first";
+        }
+        if (b != l.slot(track)) {
+            return kStale;
+        }
+        l.choose(track, a, now);
     } else if (is("play")) {
         l.play(track, slot, now);
     } else if (is("stop")) {

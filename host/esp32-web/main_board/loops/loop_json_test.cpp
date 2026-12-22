@@ -120,7 +120,7 @@ TEST(the_page_hears_all_about_the_loops)
     CHECK(!r.ask(R"({"do":"options","metronome":false})"));
     CHECK(!r.l.metronome);
     const std::string s = r.state();
-    CHECK(s.find(R"({"loops":{"firstKey":true,"stay":false,"leadIn":2,"newBars":8,"metronome":false,"kept":true,"tracks":[{"state":"empty","slot":0,"bars":1,)") == 0);
+    CHECK(s.find(R"({"loops":{"firstKey":true,"stay":false,"leadIn":2,"newBars":8,"metronome":false,"kept":true,"patterns":0,"tracks":[{"state":"empty","slot":0,"bars":1,)") == 0);
     CHECK(s.find(R"({"state":"playing","slot":5,"bars":3,"events":1,"changed":0,"origin":0,"lead":0,"key":false,"mute":true,"solo":false,"taken":false,"lost":false,"voices":3,"early":-120,"ready":true})") != std::string::npos);
     CHECK(r.l.past_changes() != 0);
     CHECK(s.find(R"("past":{"undos":1,"redos":0,"changes":)" + std::to_string(r.l.past_changes()) + ",") != std::string::npos);
@@ -151,6 +151,13 @@ TEST(the_page_hears_all_about_the_loops)
     CHECK(!r.ask(R"({"do":"play","track":3,"slot":1})"));
     CHECK(r.l.state(3, r.now) == band::Looper::State::Waiting && r.l.part(3).change_at() != r.l.part(3).origin());
     CHECK(r.state().find(R"({"state":"waiting","slot":1,"bars":1,"events":1,"changed":0,"origin":)" + std::to_string(r.l.part(3).change_at()) + ",") != std::string::npos);
+}
+
+TEST(the_page_hears_of_a_change_in_any_pattern)
+{
+    Rig r;
+    CHECK(r.l.set_length(3, 7, 2));  // of a pattern that is not open
+    CHECK(r.state().find(R"("kept":true,"patterns":1,)") != std::string::npos);
 }
 
 TEST(a_pattern_in_bytes)
@@ -444,6 +451,9 @@ TEST(the_page_hears_about_the_song)
     loop_json::View v;
     loop_json::look(r.l, r.now, v);
     v.song.playing = true;
+    v.song.changed = 9;
+    v.song.scenes = 2;
+    v.song.repeat = true;
     v.song.entries = 3;
     v.song.bars = 24;
     v.song.entry = 1;
@@ -454,5 +464,5 @@ TEST(the_page_hears_about_the_song)
     j.obj();
     loop_json::state(j, "loops", v);
     j.end_obj();
-    CHECK(j.text().find(R"("song":{"title":"Jam \"live\"","entries":3,"bars":24,"playing":true,"entry":1,"began":7680,"name":"","unsaved":false,"sounds":3,"copy":null}}})") != std::string::npos);
+    CHECK(j.text().find(R"("song":{"title":"Jam \"live\"","entries":3,"bars":24,"playing":true,"entry":1,"began":7680,"changed":9,"scenes":2,"repeat":true,"name":"","unsaved":false,"sounds":3,"copy":null}}})") != std::string::npos);
 }
