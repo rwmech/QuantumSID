@@ -78,6 +78,9 @@ body[data-guide] .guide-go[data-tour] { border-color: var(--edge); }
   background: var(--raised); color: var(--text); border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: 0 10px 32px var(--shade); font-size: 15px; line-height: 1.45; }
 #guide-offer b { color: var(--head); font-weight: 600; }
 #guide-offer p + p { margin-top: 4px; }
+/* Answered it goes, also below where it is a flex box, which this beats by its weight: the pages of
+   the synth and the bridge have no [hidden] rule of their own */
+#guide-offer[hidden] { display: none; }
 /* Up to 1100 px no corner of a page is empty: on the Looper at 1024 it covered the bars. There it
    stands in the page under the header, in one row where it fits, and moves the page down until it
    is answered */

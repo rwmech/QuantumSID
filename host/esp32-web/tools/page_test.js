@@ -118,6 +118,21 @@
       guide.end();
     }, () => guide.offer.hidden && localStorage.getItem('quantumsid-guide-offered') === 'took');
     await test('so it does not come again', () => guide.maybeOffer(), () => guide.offer.hidden);
+    // The pages of the synth and the bridge have guide.css and no [hidden] rule of their own. In a
+    // shadow root only guide.css counts, and a narrow window makes the offer a flex box
+    let alone = null;
+    await test('an offer that is answered is hidden by guide.css alone, as on the pages of the synth and the bridge', async () => {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(await (await fetch('/guide.css')).text());
+      const host = document.body.appendChild(document.createElement('div'));
+      const root = host.attachShadow({ mode: 'open' });
+      root.adoptedStyleSheets = [sheet];
+      const offer = root.appendChild(document.createElement('div'));
+      offer.id = 'guide-offer';
+      offer.hidden = true;
+      alone = getComputedStyle(offer).display;
+      host.remove();
+    }, () => alone === 'none');
   }
 
   async function runGuide() {

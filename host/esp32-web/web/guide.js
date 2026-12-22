@@ -366,9 +366,11 @@ const guide = (() => {
       answer('no');
       offer.hidden = true;
     });
-    // Under the header, where it stands in the page when the window is narrow, see guide.css
-    const main = document.querySelector('main');
+    // Under the header, where it stands in the page when the window is narrow, see guide.css. The
+    // small pages of the synth and the bridge have no <main>: there under their heading
+    const main = document.querySelector('main'), heading = document.querySelector('body > h1');
     if (main) main.before(offer);
+    else if (heading) heading.after(offer);
     else document.body.append(offer);
   }
   // Once, and not over the first Wi-Fi setup or a question that is open
