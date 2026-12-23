@@ -137,6 +137,8 @@ BAND_BUGS = {
                                        "    synth::controller(123, 0);\n", "the band lets go of a key of the keyboard here"),
     "the pedal of the band is not kept": ("member.cpp", "        if (a == 64) pedal_ = b >= 64;\n", "",
                                           "a note hangs after the synth was removed"),
+    "all notes off keeps the pedal of the band": ("member.cpp", "        if (a == 123) pedal_ = false;  // the synth lets go of it too\n", "",
+                                                  "the band lifts the pedal of the keyboard here"),
     "the bend of the band is not kept": ("member.cpp", "        bent_ = a || b != 64;\n", "",
                                          "a note hangs after the synth was removed"),
     "odd bytes are played": ("member.cpp", "    if (a > 127 || b > 127) return;\n", "", "takes keys that no keyboard sends"),
