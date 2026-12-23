@@ -1844,12 +1844,27 @@
     }
     await test('the Skin key opens a sheet with every skin', () => $('skin-key').click(), () => $('skins')?.open && $$('#skins .skin-card').length === SKIN.list.length
       && $('skin-key').getAttribute('aria-expanded') === 'true');
+    await test('for a screen reader the skins are one group of radio buttons, with the small line as description', null, () => {
+      const cards = $$('#skins [role="radiogroup"] .skin-card');
+      const said = (b, how) => $(b.getAttribute(how))?.textContent;
+      return cards.length === SKIN.list.length && $$('#skins [role="radiogroup"]').length === 1
+        && cards.every((b, i) => b.getAttribute('role') === 'radio' && said(b, 'aria-labelledby') === SKIN.list[i][2] && said(b, 'aria-describedby') === SKIN.list[i][3]
+          && b.querySelector('.skin-look').getAttribute('aria-hidden') === 'true')
+        && cards.filter((b) => b.getAttribute('aria-checked') === 'true').length === 1 && cards.filter((b) => b.tabIndex === 0).length === 1
+        && document.activeElement.getAttribute('aria-checked') === 'true';
+    });
+    await test('the arrow keys pick the next skin and go round', () => {
+      SKIN.pick('default');
+      document.querySelector('#skins [data-pick="default"]').focus();
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+    }, () => document.documentElement.dataset.skin === 'nocolor' && document.activeElement.dataset.pick === 'nocolor' && document.activeElement.tabIndex === 0);
     await test('a pick changes the page and this browser keeps it', () => document.querySelector('#skins [data-pick="light"]').click(),
       () => document.documentElement.dataset.skin === 'light' && localStorage.getItem('qsid-skin') === 'light' && getComputedStyle(document.body).color === 'rgb(34, 28, 23)');
     await test('the skin of the band goes first, and cannot be changed here', () => act('/api/settings', { skin: 4 }),
       () => document.documentElement.dataset.skin === 'amber' && $$('#skins .skin-card').every((b) => b.disabled) && /Amber CRT/.test($('skins-about').textContent));
     await test('without it the own pick is back', () => act('/api/settings', { skin: 0 }), () => document.documentElement.dataset.skin === 'light' && !$$('#skins .skin-card')[0].disabled);
-    await test('the sheet closes', () => $('skins-close').click(), () => !$('skins').open && $('skin-key').getAttribute('aria-expanded') === 'false');
+    await test('the sheet closes, and the Skin key has the focus and its name', () => $('skins-close').click(), () => !$('skins').open && $('skin-key').getAttribute('aria-expanded') === 'false'
+      && document.activeElement === $('skin-key') && $('skin-key').querySelector('.word').textContent === 'Skin' && getComputedStyle($('skin-key').querySelector('.word')).display !== 'none');
     await test('the header names the firmware and its build', null, () => $('fw-tag').textContent === state.system.version + ' ' + state.system.build
       && $('version').textContent === $('fw-tag').textContent && seen('fw-tag'));
     for (const screen of ['play', 'sounds', 'midi', 'settings']) {

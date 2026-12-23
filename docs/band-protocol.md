@@ -275,6 +275,8 @@ Built 2026-12-21 on both sides (lane/skinpush), tested on a PC and not yet on th
 | 4 | Amber CRT | 11 | Bleton |
 | 5 | Synthwave | 12 | Fruit Fun |
 | 6 | High contrast | 13 | Quantum |
+| 14 | Red-green, red weak | 15 | Red-green, green weak |
+| 16 | Blue-yellow, blue weak | 17 | No colour at all |
 
 The numbers never change, because boards store them. A new skin takes the next one. The list is in host/esp32-web/web/skin.js.
 
