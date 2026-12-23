@@ -649,6 +649,10 @@ void Looper::key(int track, const uint8_t msg[3], uint64_t at, Host &host) {
   }
   if (!clock_.running()) return;
   const int64_t tick = clock_.ticks_at(at);
+  if (tick >= take.until) {  // played after the end, and tick() has not seen that yet
+    finish(track, take.until);
+    return;
+  }
   if (!take.kept && tick >= take.from) keep_before(track);  // before a key of the take is in it
   if (starts || ends_note(msg)) {
     for (Finger &f : take.finger) {

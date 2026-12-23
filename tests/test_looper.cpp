@@ -1656,6 +1656,42 @@ TEST(looper_end_of_a_recording) {
   CHECK(held.looper.pattern(0, 3).empty());
 }
 
+// The first beat of the next round, played right behind the end of a take that stops there. The key
+// comes in before tick() has seen the end. It is not in the loop, nor is anything that goes with it
+TEST(looper_a_key_right_behind_the_end) {
+  for (const bool open : {false, true}) {
+    Rig rig;
+    Looper &l = rig.looper;
+    l.stay = false;
+    l.new_bars = open ? 0 : 1;
+    l.record(0, rig.now, rig);
+    const uint64_t zero = static_cast<uint64_t>(rig.clock.at);
+    rig.until(zero + 500000);
+    rig.press(60, 90, rig.now);
+    rig.wait(100000);
+    rig.let_go(60, rig.now);
+    rig.until(zero + 1500000);
+    rig.press(61, 90, rig.now);  // held over the end
+    if (open) {
+      rig.until(zero + 1900000);
+      l.record(0, rig.now, rig);
+    }
+    rig.until(zero + 1998000);
+    rig.now = zero + 2004000;
+    rig.press(72, 90, rig.now);
+    rig.knob(64, 127, rig.now);
+    l.tick(rig.now, rig);
+    rig.wait(100000);
+    rig.let_go(72, rig.now);
+    rig.let_go(61, rig.now);
+    rig.knob(64, 0, rig.now);
+    rig.wait(100000);
+    CHECK(!l.recording(0));
+    const Pattern &p = rig.pattern(0);
+    if (CHECK_EQ(p.count(), 2)) CHECK(p.at(0).a == 60 && p.at(1).a == 61 && p.at(1).length == 960);
+  }
+}
+
 TEST(looper_taken_then_recorded) {
   for (const int what : {0, 1, 2, 3}) {
     const bool record = what & 1, solo = what & 2;

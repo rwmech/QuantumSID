@@ -1059,6 +1059,8 @@ BUGS += [
      "  if (!forward && first) settle_waiting();\n", ""),
     ("looper_undo_with_a_key_waiting_on_another_track", "common/band_looper.cpp",
      "  if (track >= 0) settle(track, true);", "  if (track >= 0) settle(track, false);"),
+    ("looper_a_key_right_behind_the_end", "common/band_looper.cpp",
+     "  if (tick >= take.until) {  // played", "  if (false) {  // played"),
     # Undo with a key waiting: the step chosen before what was played goes in, as it was, and
     # with undone set after the settle, the other fix that was suggested (rv-looper4)
     ("looper_undo_with_a_key_waiting", "common/band_looper.cpp",
