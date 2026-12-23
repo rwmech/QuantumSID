@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include "band_protocol.h"
+#include "band_renew.h"
 #include "devices.h"
 
 // What the players hold
@@ -289,7 +290,7 @@ public:
             control_[device] = Controls();
         }
     }
-    void empty() { *this = Hands(); }
+    void empty() { band::renew(*this); }
 
 private:
     static constexpr uint16_t kMiddle = 0x2000;
@@ -344,7 +345,7 @@ public:
             }
         }
     }
-    void empty() { *this = Held(); }
+    void empty() { band::renew(*this); }
 
     bool holding() const { return count_ || pedal_; }
     bool any() const  // or a wheel is not where it rests

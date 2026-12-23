@@ -13,6 +13,8 @@
 
 #include <algorithm>
 
+#include "band_renew.h"
+
 namespace band {
 
 namespace {
@@ -419,7 +421,7 @@ void Looper::record(int track, uint64_t now, Host &host, bool lead) {
   Take &take = store_.take[track];
   Pattern &p = mine(track, t.slot);
   const bool over = !p.empty();
-  take = Take();
+  renew(take);
   take.on = true;
   take.over = over;
   take.fresh = !over;
@@ -505,9 +507,15 @@ bool Looper::retry(int track, uint64_t now, Host &host) {
   const int64_t length = take.fresh && !take.bars ? bar : std::max<int64_t>(ticks(p), bar);
   const int64_t earliest = take.lead ? next_bar(track, now) + take.lead * bar : tick + kTicks;
   const int64_t at = take.began - floor_div(take.began - earliest, length) * length;
-  const Take was = take;
+  // Only what the next try needs of the old one. A whole Take is 3.2 KB, too much for the stack
+  const struct {
+    bool fresh;
+    uint8_t bars, lead;
+    uint32_t first_order, asked_order;
+    Part::Later before;
+  } was = {take.fresh, take.bars, take.lead, take.first_order, take.asked_order, take.before};
   const bool fresh = was.fresh;
-  take = Take();  // and what was played and is not in the loop yet goes with it
+  renew(take);  // and what was played and is not in the loop yet goes with it
   take.on = true;
   take.over = !fresh;
   take.fresh = fresh;
@@ -1029,6 +1037,12 @@ void Looper::song_changed(const Was &was, const Moved &moved, uint64_t now) {
     const int before = was.wants[i], wants = song_wants(i);
     const Pattern *const had = before >= 0 ? &mine(i, before) : nullptr;
     t.aim = wants != kAny && wants != before && (before == kAny || t.part.pattern() == had);
+    // An early instrument is past the line at which the song only begins. If that is another bar now,
+    // it has the right pattern at the wrong place
+    if (begins && wants >= 0 && wants == before && t.part.pattern() == had) {
+      const Cue c = cue_at(*song_, song_first_, i, floor_div(t.part.tick() - song_from_, bar));
+      t.aim = floor_mod(t.part.origin() - song_from_ - c.bar * bar, ticks(*had)) != 0;
+    }
   }
 }
 

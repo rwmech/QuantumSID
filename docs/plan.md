@@ -44,6 +44,14 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 
 - At 64 bars a bar key is about 15 px wide. Not changed by lane/tidy2: wider keys need a choice of layout (scroll the bars, or two rows), not tried on a tablet.
 
+## Song editing, left from the last review of lane/song-edit (2026-12-22)
+
+- Playing from an entry other than the first does not set the sounds of the instruments again. Told to the owner 2026-12-22, no answer yet.
+- A false mark for not saved by the loop alone: an instrument looks every 40 ms for changed values, so a pattern that moves a setting away and back within that time can pass a round with nothing told. The bar then counts as one that leaves the settings alone (`Conductor::by_loop()`), and a later round in which the value is told marks the song. 4 of 560 random stretches in the review, the same before lane/song-edit2.
+- A change by hand on an instrument while Play song still sets its sounds, until 3 s after they have arrived, is looked at only then. If the song was saved in between and a loop has turned a setting since, the song is marked once more (`told_` in `Looping`, which a save leaves as it is).
+- Stack of the task of the loops, 6,144 bytes since 2026-12-23, 5,120 before. By adding up the frames of the image, not read off a board: 4,432 for the deepest path, undo of a song change by a mapped key that also finds an instrument gone, and about 320 more with logging. It may never happen in one go. A mapped Record key comes to about 3,730. Read `loopStack` after pressing such a key. The largest frame on that path is `Conductor::let_go()` with 848, 512 of it a list of keys for each instrument, which could go into the conductor itself.
+- The scenes and the order are lost at a restart unless the song was saved or is in the recovery copy, which is written at most every 30 s. The loops themselves are kept for each instrument.
+
 ## Stacks and memory, read from the boards at 8d1bd33 (2026-12-22)
 
 - On the SID's ESP32 the task `sys_evt` of ESP-IDF never had more than 584 bytes of its stack left after 5 minutes, under the margin of 1 KB. On the main board 1,596. Suggested: 1 KB more for it (`CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE`), after finding out what the SID does in an event that the main board does not.
