@@ -1032,15 +1032,11 @@ const char *control_player(const cJSON *body)
 
 const char *change_settings(const cJSON *body)
 {
-    const cJSON *v;
-    cJSON_ArrayForEach(v, body)
-    {
-        const int id = v->string ? settings::find(v->string) : -1;
-        if (id < 0 || !cJSON_IsNumber(v) || !settings::set(static_cast<Set>(id), v->valueint)) {
-            return "That setting does not take this value";
-        }
+    Set all[kSettingCount];
+    for (int i = 0; i < kSettingCount; i++) {
+        all[i] = static_cast<Set>(i);
     }
-    return nullptr;
+    return settings::change(body, all, kSettingCount);  // one that does not fit changes none of them
 }
 
 #endif
@@ -1137,6 +1133,9 @@ const char *check_image(const uint8_t *data, size_t len)
 esp_err_t post_update(httpd_req_t *req)
 {
     constexpr size_t kBlock = 4096;
+    if (g_restart_at) {  // or it would write over the one that starts in a moment
+        return refuse(req, "503 Service Unavailable", "An update was just installed and the board restarts. Try again in a minute");
+    }
     const esp_partition_t *slot = esp_ota_get_next_update_partition(nullptr);
     if (!slot) {
         return bad_request(req, "This board has no room for an update");
