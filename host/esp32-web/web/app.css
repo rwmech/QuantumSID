@@ -43,6 +43,8 @@
   --deck: 64px;  /* the playback bar is this high, the keys stand on it */
 
   --v1: #00f0ff; --v2: #ff3399; --v3: #ffe81a; --on-voice: #000; --trace: #9fc6c9;
+  /* The scenes of a song, by turns, and the text on them */
+  --s1: #167d84; --s2: #ba5715; --s3: #a9357e; --s4: #8a710f; --s5: #32794a; --s6: #3c5fb3; --s7: #ba2e2e; --s8: #7d43af; --on-scene: #ffffff;
   --scope: #000; --grid: #0b2529; --axis: #1d5a61; --glass-line: #123c42;
   --tray: #060505; --tray-lip: #2b2520; --tray-edge: #453d36;  /* under the tape deck keys and the counter */
   --glass: inset 0 0 0 1px var(--glass-line), 0 0 0 3px var(--tray), 0 4px 0 var(--tray-edge);
