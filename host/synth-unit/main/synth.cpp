@@ -249,7 +249,9 @@ void handle(const Message &m)
         if (m.a == 120 || m.a == 123) {
             for (uint32_t &w : g_down) w = 0;
         }
-        engine::controller(m.a, m.b);
+        // 120 loads the sound again, so it needs the same quiet as a stop
+        if (m.a == 120) quietly(engine::silence);
+        else engine::controller(m.a, m.b);
         break;
     case What::Release:
         let_go_all();
@@ -338,6 +340,7 @@ void player_task(void *)
 
 bool start()
 {
+    g_state.sound = -1;  // until one is loaded, for the page and the main board
     g_queue = xQueueCreate(kQueue, sizeof(Message));
     if (!g_queue || !engine::start(true) || !engine::choose(kFirstSound)) return false;
     audio::volume(kFirstVolume);

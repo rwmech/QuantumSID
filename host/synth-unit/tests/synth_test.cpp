@@ -48,6 +48,7 @@ int g_controllers[128];
 int g_bend = 0, g_sound = -1, g_voices = 0;
 int g_restruck = 0, g_silenced = 0, g_errors = 0;
 bool g_muted = false, g_loud_load = false, g_quiet = false;
+bool g_no_memory = false;  // the engine does not start
 std::function<void()> g_while_loading;  // once
 
 // What the stand-in for the audio says
@@ -126,7 +127,7 @@ bool start(bool)
 {
     g_controllers[7] = g_controllers[11] = 127;
     g_controllers[74] = 64;
-    return true;
+    return !g_no_memory;
 }
 bool choose(int index, int voices)
 {
@@ -158,6 +159,7 @@ void controller(int number, int value)
     if (number == 64 && !(g_pedal = value >= 64)) g_by_pedal.clear();
     if (number == 121) g_controllers[1] = 0, g_controllers[11] = 127, g_bend = 0, controller(64, 0);
     if (number == 123) all_off();
+    if (number == 120) silence();
 }
 void all_off()
 {
@@ -334,6 +336,12 @@ void test_rest()
     }}});
     check(!sounding() && g_steps.empty() && !g_bend && !g_controllers[1], "takes something out of range");
     check(!g_loud_load, "loads a sound without muting");
+
+    // Controller 120, all sound off: the engine loads the sound again for it, as for a stop
+    play(1000, {{100, [] { synth::note_on(60, 100); }}, {500, [] { synth::controller(120, 0); }}});
+    check(g_silenced == 2 && !sounding(), "all sound off from a keyboard leaves a key");
+    check(!g_loud_load, "all sound off loads the sound without muting");
+    g_loud_load = false;
 }
 
 // What the band asks: is a key held here, and mute
@@ -367,6 +375,9 @@ void test_held()
 
 int main()
 {
+    g_no_memory = true;
+    check(!synth::start() && synth::state().sound < 0, "names a sound when it did not start");
+    g_no_memory = false;
     if (!synth::start()) return printf("FAIL synth: does not start\n"), 1;
     g_loud_load = false;  // the first sound, nothing plays yet
     test_lost();
