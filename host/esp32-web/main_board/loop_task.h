@@ -35,7 +35,7 @@ size_t pattern(int track, int slot, uint8_t *out, size_t room);  // as in loops/
 bool song_json(Json &j);      // the scenes and the order. False: no memory for it
 void patterns_json(Json &j);  // which patterns of each track have notes
 // Null, or what is wrong in words. changed: the number the loop has now
-const char *change(const cJSON *body, uint32_t &changed);
+const char *change(const cJSON *body, uint32_t &changed, uint32_t &song);
 // After a change of the clock from the page that was accepted, with the tempo and beats from
 // before it, so that undo can take it back. Not with the lock of the band
 void keep_clock(const cJSON *body, int tempo, int beats);

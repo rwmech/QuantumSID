@@ -162,6 +162,7 @@ python main_board/tools/mock_main.py
 | `rooms.h` | what else `stage.cpp` keeps in PSRAM, so that `tests/rooms_test.cpp` counts it |
 | `save_when.h` | when what has changed is written to the flash |
 | `looping.h`, `looping.cpp` | the looper in the band: what it hears, what it sends, what the page asks, and its files |
+| `loop_turns.h` | what somebody turns at an instrument, told from what the loop there turns itself |
 | `inbox.h` | the keys on their way to the looper, without waiting for its lock |
 | `loop_task.h`, `loop_task.cpp` | the task of the looper, its memory and its files. Needs ESP-IDF |
 | `loops/` | what the page is told about loops and may ask, see [loops/README.md](loops/README.md) |

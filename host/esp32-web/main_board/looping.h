@@ -29,6 +29,7 @@
 #include "cJSON.h"
 #include "conductor.h"
 #include "inbox.h"
+#include "loop_turns.h"
 #include "loops/loop_json.h"
 #include "loops/song_json.h"
 #include "loops/song_list.h"
@@ -73,6 +74,7 @@ public:
         song_json::Room song;
         song_list::List songs;  // kept on the board
         Conductor::View band;  // who is where, for a song
+        LoopTurns turns[kPlaces];  // which settings the loops turn, and which somebody does
     };
 
     Looping(Room &room, Conductor &band, Inbox &inbox, Gate &loops, Gate &conductor)
@@ -81,13 +83,23 @@ public:
         looper_.set_keeper(this);
     }
 
+    // Before anything else: the numbers by which a page tells that something has changed begin here,
+    // see Looper::count_from(). For each start of the board another one, from 1 to kMostStart
+    static constexpr uint32_t kMostStart = 0x3fffffff;  // so none comes to 2^31, which is all cJSON has as a whole
+    void count_from(uint32_t n)
+    {
+        looper_.count_from(n);
+        songs_.count_from(n);
+    }
+
     // All that is due. To be called at the time that comes back, and whenever something was played
     // or the clock was changed
     int64_t run(int64_t now);
 
     // From the page. Null, or what is wrong in words. changed: the number the loop has now, see
     // loop_json.h. What comes in next is for that one
-    const char *change(const cJSON *body, int64_t now, uint32_t &changed);
+    // of_song: the number of the scenes and the order, see song_json::Songs::changed()
+    const char *change(const cJSON *body, int64_t now, uint32_t &changed, uint32_t *of_song = nullptr);
     const char *edit(const uint8_t *data, size_t size, int64_t now, uint32_t &changed);
     void look(loop_json::View &v, int64_t now);
     // After a change of the clock from the page, so that undo can take it back: {"do": "tempo"} or
@@ -297,10 +309,11 @@ private:
     // A setting that a song keeps and that got another value since marks the song as not saved, if
     // the instrument has loops or settings in it. Not while its settings go to it, or have just
     // gone: then only if it is set to something else once they have settled. And not what a loop
-    // turns that plays a knob: that is in the song, and would mark it each time it is played
-    static constexpr int64_t kTurnsUs = 1000000;
+    // turns that plays a knob: that is in the song, and would mark it each time it is played. The
+    // Conductor leaves that out, with what loop_turns.h knows
     Conductor::Touched touched_[kPlaces] = {};  // as they were last looked at
-    int64_t loop_turns_[kPlaces] = {};  // until then
+    bool in_tick_ = false;                      // the looper plays, and nobody has asked for it
+    void watch(int track);                      // after each run
     uint16_t told_ = 0;                 // a bit for each: it told something while its settings went to it
     void heed(int place, const Conductor::Touched &is, bool there);
     bool in_the_song(int track) const;

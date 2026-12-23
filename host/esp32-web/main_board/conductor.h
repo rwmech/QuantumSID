@@ -76,8 +76,23 @@ public:
         uint8_t presses;
         char name[band::kSettingNameSize];
     };
+    // What the loop of a place sends of knobs, pedals and wheels, as far as it is known here what
+    // it can move there. See loop_turns.h
+    struct Turns {
+        int64_t since = INT64_MAX;  // it leaves alone what has not moved since before that time
+        uint32_t era = 0;           // another number when a pattern in it is not what it was. 0: none
+        uint16_t slots = 0;         // a bit for each of its patterns that has just sent something
+    };
     struct Rows {
         Row row[kPlaces][kMostRows];
+        struct Hand {
+            Turns loop;
+            int64_t still_from = 0;  // no row is known to have been still for longer than since then
+            // The last setting that somebody has turned while a loop sent something, and the value
+            // that this loop leaves alone. So a loop can put it back to that one and to no other
+            uint32_t era = 0;  // 0 for none
+            uint16_t number = 0, was = 0, slots = 0;
+        } hand[kPlaces];
     };
 
     // What is kept over a restart, in two parts. Kept stays as it is for good: so a board that goes
@@ -323,11 +338,13 @@ public:
     // has not told its list
     bool has_values(int place, const uint8_t id[6], const band::SetValue *in, int count) const;
     // How often a setting that a song keeps has got another value: here by a page or a knob, and
-    // there, as the unit told. Not by take_values(), nor by a list of settings that comes in
+    // there, as the unit told. Not by take_values(), nor by a list of settings that comes in, nor
+    // by the loop of that place, as far as loop_turns() can tell
     struct Touched {
         uint32_t here = 0, there = 0;
     };
     Touched touched(int place) const { return place >= 1 && place <= kPlaces ? unit_[place - 1].touched : Touched(); }
+    void loop_turns(int place, const Turns &t);
     uint8_t take_notes();  // a bit for each place that has started a note since
     bool keys_held() const;
     int chosen() const { return chosen_; }
@@ -608,6 +625,7 @@ private:
     void order(Unit &u, const band::Tune &t, int64_t now);
     void settle(Unit &u, int64_t now);
     void told(Unit &u, Row &r, uint16_t value, int64_t now);  // it has another value now, says the unit
+    bool by_loop(const Unit &u, const Row &r, uint16_t value);  // the loop may have done that
     // The row a value of a song is for and its steps there. next: where the last one was found
     int row_for(const Unit &u, const band::SetValue &v, int &next, uint16_t &steps) const;
     void soil(Unit &u, int row);  // it has something to send

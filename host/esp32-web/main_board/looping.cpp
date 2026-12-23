@@ -50,7 +50,10 @@ void Looping::send(int track, const uint8_t msg[3], uint64_t)
         deliver();
     }
     if (msg[0] >= 0xa0) {
-        loop_turns_[track] = now_ + kTurnsUs;
+        // What it still sends of a pattern that is cut off is not in the pattern
+        const band::Part &p = looper_.part(track);
+        const bool of_it = in_tick_ && p.pattern() && !(p.changes() && p.tick() >= p.change_at());
+        room_.turns[track].sent(of_it ? static_cast<int>(p.pattern() - &looper_.pattern(track, 0)) : -1, now_);
     }
     out_[outs_++] = {static_cast<uint8_t>(track), {msg[0], msg[1], msg[2]}};
 }
@@ -65,6 +68,16 @@ void Looping::run_clock(uint64_t beat_0)
         beat = band_.clock().message(now_, 0);
     }
     looper_.beat(beat, static_cast<uint64_t>(now_), *this);
+    for (int i = 0; i < kPlaces; i++) {
+        room_.turns[i].look_again(looper_.part(i));
+    }
+}
+
+void Looping::watch(int i)
+{
+    const band::Part &p = looper_.part(i);
+    const int slot = p.pattern() ? static_cast<int>(p.pattern() - &looper_.pattern(i, 0)) : -1;
+    room_.turns[i].played(p, slot, slot < 0 ? 0 : looper_.changed(i, slot), slot < 0 ? 0 : looper_.ticks_of(i, slot), now_);
 }
 
 void Looping::deliver()
@@ -73,6 +86,9 @@ void Looping::deliver()
         return;
     }
     Held g(conductor_);
+    for (int i = 0; i < kPlaces; i++) {
+        band_.loop_turns(i + 1, room_.turns[i].now_is(now_));
+    }
     for (int i = 0; i < outs_; i++) {
         band_.loop(out_[i].track + 1, owner_[out_[i].track].id, out_[i].msg, now_);
     }
@@ -90,7 +106,17 @@ int64_t Looping::run(int64_t now)
         latest_ = std::max(latest_, static_cast<int>(std::min<int64_t>(now - due_, 1000000)));
     }
     catch_up(now);
+    for (int i = 0; i < kPlaces; i++) {
+        room_.turns[i].look_again(looper_.part(i));  // what was asked for since can have moved it
+    }
+    in_tick_ = true;
     looper_.tick(static_cast<uint64_t>(now_), *this);
+    in_tick_ = false;
+    if (looper_.clock().running()) {
+        for (int i = 0; i < kPlaces; i++) {
+            watch(i);
+        }
+    }
     deliver();
     due_ = static_cast<int64_t>(looper_.next(static_cast<uint64_t>(now_)));
     return due_;
@@ -110,6 +136,7 @@ void Looping::catch_up(int64_t now)
         Held g(conductor_);
         items = inbox_.take(item_);
         for (int i = 0; i < kPlaces; i++) {
+            band_.loop_turns(i + 1, room_.turns[i].now_is(now_));
             there[i] = band_.who(i + 1, id[i]);
             touched[i] = band_.touched(i + 1);
             name[i] = 2166136261u;
@@ -167,8 +194,6 @@ void Looping::heed(int i, const Conductor::Touched &is, bool there)
     }
     if (here) {
         settings_changes_++;
-    } else if (now_ < loop_turns_[i]) {
-        // by a loop
     } else if ((sets_due_ | sets_sent_) >> i & 1) {
         told_ = static_cast<uint16_t>(told_ | 1u << i);  // send_sets() looks once they are in
     } else {
@@ -283,7 +308,7 @@ const char *Looping::ready(int track, const uint8_t id[6]) const
     return owner_[track].is == Owner::Is::Ready ? nullptr : "The loops of this instrument are still being read. Try again in a moment";
 }
 
-const char *Looping::change(const cJSON *body, int64_t now, uint32_t &changed)
+const char *Looping::change(const cJSON *body, int64_t now, uint32_t &changed, uint32_t *of_song)
 {
     const cJSON *const word = cJSON_GetObjectItemCaseSensitive(body, "do");
     const auto is = [&](const char *s) { return cJSON_IsString(word) && strcmp(word->valuestring, s) == 0; };
@@ -300,6 +325,9 @@ const char *Looping::change(const cJSON *body, int64_t now, uint32_t &changed)
         const char *const problem = songs_.edit(body, looper_, static_cast<uint64_t>(now_));
         deliver();
         changed = songs_.changed();
+        if (of_song) {
+            *of_song = songs_.changed();
+        }
         return problem;
     }
     if (song) {
@@ -315,6 +343,9 @@ const char *Looping::change(const cJSON *body, int64_t now, uint32_t &changed)
         }
         deliver();
         changed = 0;
+        if (of_song) {
+            *of_song = songs_.changed();
+        }
         return problem;
     }
     const char *problem = options ? nullptr : past ? (busy() ? "The loops of an instrument are still being read or stored. Try again in a moment" : nullptr)
@@ -337,6 +368,9 @@ const char *Looping::change(const cJSON *body, int64_t now, uint32_t &changed)
     // Undo and redo may name the loop the page shows, which may have changed with the song
     const bool named = cJSON_IsNumber(track) && band::Looper::valid(track->valueint);
     changed = problem || options || (past && !named) ? 0 : looper_.changed(track->valueint, looper_.slot(track->valueint));
+    if (of_song) {
+        *of_song = songs_.changed();
+    }
     return problem;
 }
 

@@ -1077,6 +1077,8 @@ void Conductor::settings_page(Unit &u, const band::SettingsPage &page, int64_t n
     if (u.have >= most) {
         u.asking = false;
         u.list = u.have ? ++lists_ : 0;
+        rows_.hand[&u - unit_].still_from = now;
+        rows_.hand[&u - unit_].era = 0;
         news_++;
         switched(u, now);
     } else if (page.count) {
@@ -1129,19 +1131,44 @@ void Conductor::values(Unit &u, const band::Values &v, int64_t now)
     }
     if (recent > kMostChanged) {  // a whole other sound: the page better asks for everything
         u.list = ++lists_;
+        rows_.hand[&u - unit_].still_from = now;
         for (int i = 0; i < u.have; i++) {
             rows[i].changed_at = 0;
         }
     }
 }
 
+bool Conductor::by_loop(const Unit &u, const Row &r, uint16_t value)
+{
+    Rows::Hand &h = rows_.hand[&u - unit_];
+    if (std::max(r.changed_at, h.still_from) < h.loop.since) {
+        if (h.loop.slots) {
+            h.era = h.loop.era;
+            h.slots = h.loop.slots;
+            h.number = r.number;
+            h.was = r.value;
+        }
+        return false;
+    }
+    // It has moved a moment ago. If that was by hand, this is too, unless the loop has put it back
+    const bool known = h.era && h.era == h.loop.era && !(h.loop.slots & ~h.slots) && h.number == r.number;
+    return !known || value == h.was;
+}
+
+void Conductor::loop_turns(int place, const Turns &t)
+{
+    if (place >= 1 && place <= kPlaces) {
+        rows_.hand[place - 1].loop = t;
+    }
+}
+
 void Conductor::told(Unit &u, Row &r, uint16_t value, int64_t now)
 {
+    u.touched.there += band::in_song(u.kind, r.number, r.kind) && !by_loop(u, r, value);
     r.value = value;
     r.changed_at = now;
     u.changed_at = now;
     news_++;
-    u.touched.there += band::in_song(u.kind, r.number, r.kind);
 }
 
 // What the unit told while ours was under way counts once that has settled

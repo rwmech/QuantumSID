@@ -3402,3 +3402,214 @@ TEST(a_knob_that_a_loop_turns_leaves_the_song_saved)
     s.pass(500);
     CHECK(song_now(s).unsaved);
 }
+
+namespace {
+
+// What the map of knobs of an instrument does with a controller that comes in, 10 ms at a time
+struct Turned {
+    Stage &s;
+    size_t heard;
+    int times = 0;
+    int controller = 74;
+    int late_ms = 0;  // and only after this time
+    std::vector<std::pair<int64_t, int>> waits = {};
+    explicit Turned(Stage &stage) : s(stage), heard(stage.unit.all.size()) {}
+    // That controller moves the setting `row` to what `to` says about its value
+    template <typename To>
+    bool pass(int ms, int row, To to, bool may_mark = false)
+    {
+        bool marked = false;
+        for (int i = 0; i < ms; i += 10) {
+            s.pass(10);
+            for (; heard < s.unit.all.size(); heard++) {
+                const Bytes &m = s.unit.all[heard];
+                if (m.size() != 3 || (m[0] & 0xF0) != 0xB0 || m[1] != controller) {
+                    continue;
+                }
+                times++;
+                waits.push_back({s.now + late_ms * 1000, to(m[2])});
+            }
+            while (!waits.empty() && s.now >= waits.front().first) {
+                s.unit.sid_value[row] = static_cast<uint16_t>(waits.front().second);
+                waits.erase(waits.begin());
+            }
+            marked = marked || song_now(s).unsaved;
+        }
+        return CHECK(may_mark || !marked) && marked;
+    }
+};
+
+bool put_control(Stage &s, uint32_t at, uint8_t number, uint8_t value)
+{
+    const uint8_t msg[3] = {0xB0, number, value};
+    band::Event e;
+    return band::make_event(msg, at, e) && !s.edit(s.unit, 0, {false, true, {}, e}, s.shown().changed);
+}
+
+}  // namespace
+
+// A loop with a pedal sends one all the time. A sound that somebody changes at the instrument is
+// still seen, in the first round too if the loop has not moved it, or at once after that
+TEST(a_loop_with_a_pedal_does_not_hide_a_changed_sound)
+{
+    for (int wait : {5000, 9000}) {
+        Stage s;
+        if (!sid_band(s, false)) {
+            return;
+        }
+        s.pass(2000);
+        CHECK(!s.ask("length", &s.unit, 0, ",\"bars\":1"));
+        for (int i = 0; i < 4; i++) {
+            CHECK(put_control(s, static_cast<uint32_t>(i * 960), 64, i % 2 ? 0 : 127));
+        }
+        CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+        CHECK(!s.ask("play", &s.unit, 0));
+        s.main->start_clock(s.now + 50000);
+        s.woken = true;
+        s.pass(wait);
+        CHECK(!song_now(s).unsaved);
+        for (int i = 0; i < 3; i++) {
+            s.unit.sid_value[18] = static_cast<uint16_t>(20 + i);
+            s.pass(500);
+            CHECK(song_now(s).unsaved);
+            CHECK(!shelf(s, R"({"do":"save"})"));
+            CHECK(!song_now(s).unsaved);
+            s.pass(3000);
+            CHECK(!song_now(s).unsaved);
+        }
+        // A fader that is moved on and on, saved in the middle of it
+        bool seen = true;
+        for (int i = 0; i < 40; i++) {
+            s.unit.sid_value[18] = static_cast<uint16_t>(30 + i % 15);
+            s.pass(300);
+            seen = seen && song_now(s).unsaved;
+            CHECK(!shelf(s, R"({"do":"save"})"));
+        }
+        CHECK(seen);
+        // It stops, and lets the pedal go
+        s.pass(3000);
+        CHECK(!s.ask("cut", &s.unit, 0));
+        s.pass(1200);
+        s.unit.sid_value[18] = 5;
+        s.pass(3000);
+        CHECK(song_now(s).unsaved);
+    }
+}
+
+// Whatever a controller in a loop does to a setting that the song keeps, the song stays saved: in
+// its first round, when it is set to the same each round, on and back within one, by two patterns that
+// take turns in a song, or at the very end of a round, so that it is told in the next one,
+// or by a pedal that is let go because the pattern is cut off, long after it went down
+TEST(a_loop_that_turns_a_kept_setting_never_marks_the_song)
+{
+    for (int kind = 0; kind < 6; kind++) {
+        Stage s;
+        if (!sid_band(s, false)) {
+            return;
+        }
+        s.pass(2000);
+        CHECK(!s.ask("length", &s.unit, 0, ",\"bars\":2"));
+        CHECK(put_control(s, kind == 4 ? 7600 : 960, 74, 40));
+        if (kind == 3) {
+            CHECK(put_control(s, 2880, 74, 90));
+        }
+        CHECK(put_control(s, kind == 5 ? 100 : 5000, 64, 127));
+        CHECK(put_control(s, kind == 5 ? 7000 : 6000, 64, 0));
+        if (kind == 2) {
+            const uint8_t msg[3] = {0xB0, 74, 80};
+            band::Event e;
+            CHECK(band::make_event(msg, 100, e) && !s.edit(s.unit, 0, {false, true, {}, e}, 0, 1));
+            for (const char *const edit : {R"({"do":"addScene"})", R"({"do":"copyScene","scene":0})", R"({"do":"setCell","scene":0,"track":0,"play":0})",
+                                           R"({"do":"setCell","scene":1,"track":0,"play":1})", R"({"do":"addEntry","scene":0,"bars":3})",
+                                           R"({"do":"addEntry","scene":1,"bars":2})", R"({"do":"repeatSong","on":true})"}) {
+                CHECK(!edit_song(s, edit));
+            }
+        }
+        CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+        Turned turned(s);
+        turned.late_ms = kind == 4 ? 300 : 0;
+        turned.controller = kind == 5 ? 64 : 74;
+        int n = 0;
+        const auto to = [&](int value) {
+            n++;
+            return kind == 0 || kind == 4 ? 33 : kind == 1 ? 10 + n % 2 : value / 2;
+        };
+        CHECK(!(kind == 2 ? song(s, ",\"play\":0") : s.ask("play", &s.unit, 0)));
+        s.main->start_clock(s.now + 50000);
+        s.woken = true;
+        for (int i = 0; i < 4; i++) {
+            turned.pass(7300, 18, to);
+            CHECK(!shelf(s, R"({"do":"save"})"));
+        }
+        CHECK(turned.times >= 6);
+        // Cut off in the middle of a round, then from its start again
+        CHECK(!s.ask("cut", &s.unit, 0));
+        turned.pass(3000, 18, to);
+        CHECK(!(kind == 2 ? song(s, ",\"play\":1") : s.ask("play", &s.unit, 0)));
+        turned.pass(9000, 18, to);
+        s.main->clock().stop();
+        s.woken = true;
+        turned.pass(3000, 18, to);
+        s.main->start_clock(s.now + 50000);
+        s.woken = true;
+        turned.pass(9000, 18, to);
+        // Another setting is moved by somebody all the same, and this one once the loop is quiet
+        s.unit.sid_value[20] = static_cast<uint16_t>(s.unit.sid_value[20] ? 0 : 1);
+        CHECK(turned.pass(500, 18, to, true) || (kind != 0 && kind != 4));
+        s.main->clock().stop();
+        s.woken = true;
+        turned.pass(3000, 18, to, true);
+        CHECK(!shelf(s, R"({"do":"save"})"));
+        s.unit.sid_value[18] = 60;
+        s.pass(500);
+        CHECK(song_now(s).unsaved);
+    }
+}
+
+// Undo and redo may change the song or a loop or both, so the page gets the number of the song with
+// each answer, and needs no state to know which one to send next
+TEST(every_answer_has_the_number_of_the_song)
+{
+    Stage s;
+    if (!s.join()) {
+        return;
+    }
+    s.pass(200);
+    pad(s, s.unit, 0, 50);
+    const auto ask = [&](const std::string &text) {
+        cJSON *const body = cJSON_Parse(text.c_str());
+        uint32_t changed = 0, song = 0;
+        CHECK(!s.loops->change(body, s.now, changed, &song));
+        cJSON_Delete(body);
+        s.woken = true;
+        CHECK_EQ(song, song_now(s).changed);
+        return song;
+    };
+    const uint32_t first = ask(R"({"do":"options","metronome":false})");
+    CHECK(ask(R"({"do":"addScene","changed":)" + std::to_string(first) + "}") != first);
+    const uint32_t edited = ask(R"({"do":"song","title":"Jam"})");
+    ask(R"({"do":"undo","past":)" + std::to_string((s.shown(), s.seen.past.changes)) + "}");
+    const uint32_t back = ask(R"({"do":"undo","past":)" + std::to_string((s.shown(), s.seen.past.changes)) + "}");
+    CHECK(back != edited && song_now(s).scenes == 0);
+    CHECK(ask(R"({"do":"redo","past":)" + std::to_string((s.shown(), s.seen.past.changes)) + "}") != back);
+    CHECK_EQ(song_now(s).scenes, 1);
+}
+
+// What a page knows from before a restart is not taken for what is there after it
+TEST(the_numbers_begin_where_the_start_says)
+{
+    Stage s;
+    s.loops->count_from(Looping::kMostStart);
+    s.shown();
+    CHECK_EQ(s.seen.song.changed, Looping::kMostStart);
+    CHECK_EQ(s.seen.track[3].changed, Looping::kMostStart);
+    CHECK_EQ(s.seen.patterns, Looping::kMostStart);
+    CHECK_EQ(s.seen.past.changes, Looping::kMostStart);
+    if (!s.join()) {
+        return;
+    }
+    s.pass(500);
+    CHECK(!song_now(s).unsaved);  // and it is no change by itself
+    pad(s, s.unit, 0, 50);
+    CHECK(song_now(s).unsaved && s.shown().changed > Looping::kMostStart);
+}

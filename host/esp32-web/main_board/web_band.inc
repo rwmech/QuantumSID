@@ -80,13 +80,17 @@ esp_err_t get_loop(httpd_req_t *req)
 }
 
 // The page gets the number the loop has now, so that it knows its own changes from those of others
-esp_err_t loop_changed(httpd_req_t *req, const char *problem, uint32_t changed)
+esp_err_t loop_changed(httpd_req_t *req, const char *problem, uint32_t changed, const uint32_t *song = nullptr)
 {
     if (problem) {
         return bad_request(req, problem);
     }
     Json j;
-    j.obj().num("changed", changed).end_obj();
+    j.obj().num("changed", changed);
+    if (song) {
+        j.num("song", *song);
+    }
+    j.end_obj();
     return send_json(req, j.text());
 }
 
@@ -136,9 +140,9 @@ esp_err_t post_loops(httpd_req_t *req)
         return ESP_FAIL;
     }
     const Parsed body = parse(data.get(), req->content_len);
-    uint32_t changed = 0;
-    const char *const problem = body ? loops::change(body.get(), changed) : kNonsense;
-    return loop_changed(req, problem, changed);
+    uint32_t changed = 0, song = 0;
+    const char *const problem = body ? loops::change(body.get(), changed, song) : kNonsense;
+    return loop_changed(req, problem, changed, &song);
 }
 
 // Refused before the body was read. It is not read at all: the connection closes, so that nobody
