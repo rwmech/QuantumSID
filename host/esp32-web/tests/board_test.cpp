@@ -2507,6 +2507,57 @@ TEST(two_crashes_stop_it_until_a_normal_start)
     CHECK(lengths::of(b, 1).how == Length::How::None);
 }
 
+TEST(a_typed_length_counts_for_a_tune_that_is_given_up)
+{
+    no_tunes();
+    const uint32_t id = upload(looping(12, 2));
+    CHECK(lengths::type(id, 2, 30) == nullptr);
+    g_disk_full = true;  // so what is worked out can not be kept
+    CHECK(work());
+    library::Tune t;
+    CHECK(library::get(id, t) && (t.todo & library::kGivenUp));
+    const Length l = lengths::of(id, 2);  // the player asks for the song that plays
+    CHECK(l.how == Length::How::Typed);
+    CHECK_EQ(l.ms, 30000);
+    CHECK(near(lengths::of(id, 1), 12));  // and this one is known until the board restarts
+    CHECK(library::get(id, t) && near(t.length, 12));
+    g_disk_full = false;
+}
+
+TEST(a_new_tune_gets_no_number_that_is_in_the_stored_order)
+{
+    // The tune with the highest number was deleted, and the board started again. The stored order
+    // still has it, so a new tune with its number would jump to its place at the next start.
+    no_tunes();
+    const uint32_t first = upload(looping(12), "First"), second = upload(looping(12), "Second");
+    const uint32_t order[] = {second + 40, second, first};
+    fake_files["/fs/order"] = std::string(reinterpret_cast<const char *>(order), sizeof order);
+    start_again();
+    const uint32_t added = upload(looping(13), "New");
+    CHECK(added > second + 40);
+    CHECK_EQ(library::index_of(added), 2);
+    start_again();
+    CHECK_EQ(library::index_of(added), 2);
+    // Garbage in it does not use up the numbers
+    fake_files["/fs/order"] = std::string(8, '\xff');
+    start_again();
+    CHECK_EQ(upload(looping(14), "Next"), added + 1);
+}
+
+TEST(a_new_tune_gets_no_number_of_a_file_that_is_not_read)
+{
+    // If it could only not be read at this start, there would be two with this number after the
+    // next one, and deleting the one would delete the other
+    no_tunes();
+    const uint32_t id = upload(looping(12)) + 32;
+    char path[64];
+    snprintf(path, sizeof path, "/fs/t/%x/%08x-Broken", unsigned(id & 15), unsigned(id));
+    fake_files[path] = "cut short";
+    start_again();
+    CHECK(library::index_of(id) < 0);
+    CHECK(upload(looping(13)) > id);
+}
+
 TEST(lengths_leave_room_for_the_rest)
 {
     no_tunes();

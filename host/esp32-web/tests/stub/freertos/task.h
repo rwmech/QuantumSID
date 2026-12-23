@@ -26,7 +26,9 @@ inline int xTaskCreatePinnedToCore(void (*run)(void *), const char *, int, void 
     if (!fake_task) {  // the sound task is the first. Of any other the tests call what it calls
         fake_task = run;
     }
-    *task = &handle;
+    if (task) {
+        *task = &handle;
+    }
     return pdTRUE;
 }
 inline void xTaskNotifyGive(TaskHandle_t) { fake_notes++; }

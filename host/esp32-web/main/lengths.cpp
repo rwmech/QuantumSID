@@ -237,7 +237,9 @@ Record *open(uint32_t id, int where)
         ESP_LOGI(TAG, "tune %u is worked out again", unsigned(id));
     }
     unpack_typed(library::load_beside(id, library::Beside::Typed), r);
-    tell(id, r, t.todo & library::kGivenUp);
+    if (!(t.todo & library::kGivenUp && t.length.there())) {  // else the list may know more than the files
+        tell(id, r, t.todo & library::kGivenUp);
+    }
     return &r;
 }
 
@@ -567,10 +569,13 @@ Length of(uint32_t id, int song)
     }
     const bool given_up = t.todo & library::kGivenUp;
     const bool have = g_id[kOwn] == id || g_id[kAsked] == id;
-    if (const Record *r = have || !given_up || g_off ? open(id, kAsked) : nullptr) {
-        l = r->of(song);
-    } else if (song == t.first) {
+    // The list has the length of the first song of one that is given up, also if it could not be
+    // stored. For what somebody typed for the others its files are read, unless the tune itself
+    // cannot be: it would be read again each time.
+    if (given_up && !g_off && song == t.first && t.length.there()) {
         l = t.length;
+    } else if (const Record *r = have || !given_up || g_off || t.crc_known ? open(id, kAsked) : nullptr) {
+        l = r->of(song);
     }
     return in_words(l, library::get(id, t) ? t.todo : 0);
 }

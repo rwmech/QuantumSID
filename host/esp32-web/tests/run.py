@@ -32,6 +32,8 @@ SOURCES = ["band_ear.cpp", "band_radio.cpp", "band_unit.cpp", "demo.cpp", "lengt
 BOARD_TEST = "board_test.cpp"
 # And a third for the real settings.cpp, which the other two replace
 SETTINGS_TEST = "settings_test.cpp"
+# And one for the real player.cpp, with a library and a module of its own
+PLAYER_TEST = "player_test.cpp"
 BOARD_SOURCES = SOURCES + ["lengths.cpp", "library.cpp", "mutes.cpp", "offers.cpp", "profiles.cpp", "sound.cpp", "storage.cpp"]
 # The real thing, as main/CMakeLists.txt builds it: without reSID
 ENGINE = ["c64.cpp", "player.cpp", "psid.cpp", "silent_sid.cpp", "tune_length.cpp"]
@@ -247,6 +249,17 @@ BUGS = [
     ("the_load_goes_on_when_the_counter_comes_round", "stats.h", "static_cast<uint32_t>(idle - idle_)", "static_cast<int64_t>(idle) - idle_"),
     ("stored_order_is_used", "order.h", "std::sort(rank.begin(), rank.end());", ""),
     ("order_with_gaps_and_repeats", "order.h", "uint64_t(1) << 32 | ids[i]", "0"),
+    ("a_new_tune_gets_no_number_that_is_in_the_stored_order", "library.cpp", "id < kHighestId ? std::max(g_next_id, id + 1) : g_next_id", "g_next_id"),
+    ("a_new_tune_gets_no_number_that_is_in_the_stored_order", "library.cpp", "id < kHighestId ? std::max(g_next_id, id + 1) : g_next_id", "std::max(g_next_id, id + 1)"),
+    ("a_new_tune_gets_no_number_of_a_file_that_is_not_read", "library.cpp", "            g_next_id = std::max(g_next_id, id + 1);  // also", "            // also"),
+    ("a_typed_length_counts_for_a_tune_that_is_given_up", "lengths.cpp", " || g_off || t.crc_known ? open", " || g_off ? open"),
+    ("a_typed_length_counts_for_a_tune_that_is_given_up", "lengths.cpp", "    if (!(t.todo & library::kGivenUp && t.length.there())) {", "    if (true) {"),
+    ("settings_that_could_not_be_saved_are_tried_again", "settings.cpp", "settings are not saved\");\n        again();\n", "settings are not saved\");\n"),
+    ("settings_that_could_not_be_saved_are_tried_again", "settings.cpp", "        g_changed_at = esp_timer_get_time();\n        g_unsaved |= mask;", "        g_unsaved |= mask;"),
+    ("shuffle_plays_all_the_others_once", "player.cpp", "(!wrap && g_bag_filled)", "(!wrap && !g_history.empty())"),
+    ("shuffle_with_one_tune", "player.cpp", "(t.id != g_tune.id || (wrap && n == 1))", "t.id"),
+    ("a_tune_that_can_not_be_played_leaves_nothing_sounding", "player.cpp", "give_up(\"That tune is", "set(State::Stopped, \"That tune is"),
+    ("a_tune_that_can_not_be_played_leaves_nothing_sounding", "player.cpp", "give_up(\"This tune is", "set(State::Stopped, \"This tune is"),
     ("order_of_2000_tunes_is_cheap", "order.h", "            from[at] = static_cast<uint16_t>(at);\n            at = next;",
      "            for (size_t k = 0; k < n; k++) list[at] = list[next];\n            from[at] = static_cast<uint16_t>(at);\n"
      "            at = next;"),
@@ -553,7 +566,7 @@ BUGS = [
     ("two_crashes_stop_it_until_a_normal_start", "lengths.cpp", "    g_off = g_mark.too_many();\n", "    g_off = false;\n"),
     ("two_crashes_stop_it_until_a_normal_start", "length.cpp", "    crashes += hit;\n", ""),
     ("two_crashes_stop_it_until_a_normal_start", "lengths.cpp", "    if (g_off && left > 0) {", "    if (false) {"),
-    ("two_crashes_stop_it_until_a_normal_start", "lengths.cpp", " || g_off ? open(id, kAsked)", " ? open(id, kAsked)"),
+    ("two_crashes_stop_it_until_a_normal_start", "lengths.cpp", " || g_off || t.crc_known ? open(id, kAsked)", " || t.crc_known ? open(id, kAsked)"),
     ("lengths_leave_room_for_the_rest", "library.cpp", "    if (!storage::room(data.size())) {\n        return false;\n    }\n", ""),
     ("lengths_leave_room_for_the_rest", "storage.cpp", "    if (g_ok && !g_exact && !room(bytes)) {\n        count();\n", "    if (false) {\n        count();\n"),
     ("lengths_leave_room_for_the_rest", "storage.cpp", "return g_used + bytes + kReserve <= g_total;", "return g_used + bytes <= g_total;"),
@@ -833,8 +846,9 @@ def main():
     all_tests = sorted(glob.glob(os.path.join(HERE, "*_test.cpp")))
     programs = []
     for name, board, sources, test_files in (
-            ("tests", False, SOURCES, [f for f in all_tests if os.path.basename(f) not in (BOARD_TEST, SETTINGS_TEST)]),
+            ("tests", False, SOURCES, [f for f in all_tests if os.path.basename(f) not in (BOARD_TEST, SETTINGS_TEST, PLAYER_TEST)]),
             ("settings", False, ["settings.cpp", "text.cpp"], [os.path.join(HERE, SETTINGS_TEST)]),
+            ("player", True, ["player.cpp", "length.cpp", "text.cpp"], [os.path.join(HERE, PLAYER_TEST)]),
             ("board", True, BOARD_SOURCES, [os.path.join(HERE, BOARD_TEST)])):
         objects = dict(shared, **engine) if board else dict(shared)
         objects.update(build_all({f: (f, name + "_" + os.path.basename(f), (), True, board)
