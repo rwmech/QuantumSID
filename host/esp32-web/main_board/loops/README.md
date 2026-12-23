@@ -10,10 +10,14 @@ The looper itself is `common/band_looper.h`, with its rules in the head of that 
 | `loop_json_test.cpp`, `song_edit_test.cpp`, `song_random_test.cpp`, `run.py` | the PC tests of it, the third one with anything at any time from fixed seeds. `run.py` also builds the next one |
 | `loop_host.cpp` | the looper and the song as a program for the PC, one question and one answer in a line |
 | `../tools/mock_loops.py` | the page with that program behind it, and the made-up band of `mock_main.py` |
-| `../tools/loops_test.js`, `../tools/arrange_test.js` | click and type through the page, the Looper and the Arranger |
+| `../tools/loops_test.js`, `../tools/arrange_test.js`, `../tools/tracker_test.js` | click and type through the page, the Looper, the Arranger and the Tracker |
+| `../tools/reader_test.py` | what a screen reader gets of the three views, read from the accessibility tree of a headless Brave |
 | `../../web_main/loops.js` | what the page does: copies of the loops, edits, keys, pictures |
 | `../../web_main/loops_look.js`, `loops.css` | how it looks, and nothing else |
-| `../../web_main/arrange.js`, `arrange.css` | the Arranger, the second view of the song, see "The views of the page" |
+| `../../web_main/song.js` | the scenes and the order for every view: the copy of the page, edits, what is picked |
+| `../../web_main/steps.js` | the rows of steps under the Looper and the Arranger as a grid, and how a cell of all three views is written and named |
+| `../../web_main/arrange.js`, `arrange.css` | the Arranger, see "The views of the page" |
+| `../../web_main/tracker.js`, `tracker.css` | the Tracker, the same |
 
 ```
 python main_board/loops/run.py
@@ -72,17 +76,21 @@ All go as `POST /api/loops` with `track` and `changed` as an edit does, bars cou
 
 ## The views of the page
 
-Looper and Arranger are two views of one screen, and share all that is not special to one. For whoever adds the Tracker:
+Looper, Arranger and Tracker are three views of one screen, and share all that is not special to one. For whoever adds another or changes one:
 
-- `view` in `loops.js` is the one that is shown, and `data-view` of the screen says it to the style sheet. A new view gets a key in `views()` of `loops_look.js`, its name in `VIEWS` of `loops.js`, and its parts a class that `arrange.css` hides in the others, as `.arr` and `.loop-only`. `#looper` and `#arranger` as address go to a view, `showScreen()` in `main.js` takes them from `VIEWS`.
+- `view` in `loops.js` is the one that is shown, and `data-view` of the screen says it to the style sheet. A new view gets a key in `views()` of `loops_look.js`, its name in `VIEWS` of `loops.js`, and its parts a class that the style sheet hides in the others, as `.arr`, `.trk` and `.loop-only`. `#looper`, `#arranger` and `#tracker` as address go to a view, `showScreen()` in `main.js` takes them from `VIEWS`.
 - The pattern in the editor is `slotOf(track)`: the one that was picked with `pickPattern()`, or the open one. Never call `openPattern` to look at a pattern: it is a step of undo and turns what plays. `use()` does it, for the key, for Record and for Play.
-- Copies of patterns are kept by `loopId(track, slot)`. `onPage()` says which ones are shown, and only those are fetched, one after the other. `GET /api/patterns` is asked when its number in the state changes, once a second at most.
-- `arrange.js` hangs into `loops.js` at five places: `build` once, `show` with each state, `frame` with each frame, `newNotes` when the notes of a pattern are other ones, `wentBack` after undo and redo.
-- Edits of the song go through `edit()` in `arrange.js`: made on the copy of the page at once, sent in the same line as the edits of notes (`inLine`), each with the number of the answer before. A refusal, an answer that does not come and an undo give the copy up, and the song is read again. Edits that were made on that copy and are not sent yet are dropped, and the page says so.
-- While a key, a block or a lane of the Arranger is pressed or dragged, nothing there is made again and no other song is taken in (`pressed`). Else the browser makes no click of the press, and a drag has the number of another block. If the song was changed elsewhere meanwhile, what comes of the press is refused by the board. A drag also remembers which copy of the song it began on (`made`), and a drop on another one does nothing and says so.
-- When the song is another one, `keepPicks()` finds where the picked block, the focus and the scene that is being named are now. What it cannot find is not picked any more, and a name for it is dropped.
-- A key that is held makes one edit: `hold()` puts it in the line at once, and it goes out with its last value when the key is up. All that comes after it waits for that.
+- Copies of patterns are kept by `loopId(track, slot)`. `onPage()` says which ones are shown, and only those are fetched, one after the other and never two at once: each request takes internal memory of the board, which is short while a page loads. `GET /api/patterns` is asked when its number in the state changes, once a second at most.
+- A view hangs into `loops.js` and `song.js` with the same names: `build` once, `show` with each state, `frame` with each frame, `newNotes` when the notes of a pattern are other ones, `onPage` for the patterns it shows, and `keep`, `went`, `lost` and `drags`, which the head of `song.js` explains.
+- Edits of the song go through `editSong()` in `song.js`: made on the copy of the page at once, sent in the same line as the edits of notes (`inLine`), each with the number of the answer before. A refusal, an answer that does not come and an undo give the copy up, and the song is read again. Edits that were made on that copy and are not sent yet are dropped, and the page says so.
+- While a key, a block, a lane or a line of the order is pressed or dragged, nothing there is made again and no other song is taken in (`pressed`). Else the browser makes no click of the press, and a drag has the number of another block. If the song was changed elsewhere meanwhile, what comes of the press is refused by the board. A drag also remembers which copy of the song it began on (`made`), and a drop on another one does nothing and says so.
+- When the song is another one, `keepPicks()` in `song.js` finds where the picked block, the focus and the scene that is being named are now. What it cannot find is not picked any more, and a name for it is dropped.
+- A key that is held makes one edit: `holdEdit()` puts it in the line at once, and it goes out with its last value when the key is up. All that comes after it waits for that.
 - A key of the computer that went down in the Arranger never gets to the notes, also when what had the focus is gone (`firstKey()`). A view that has keys of its own needs the same.
+- The steps are cells with the real focus and one stop for Tab, `SHEET` in `steps.js` and the rows in `tracker.js`. Letters, digits, Delete, Insert and arrows act only while the focus is in them. Cells are written in place, and the one with the focus is never taken off the page, also when it is out of sight. If a key goes off while it has the focus, `keepFocus()` leaves it there with `aria-disabled`, or the focus would fall to the body.
+- Results are said with `say()` or `toast()` of `app.js`, once. While a take is counted in or recorded they wait, the last three of them.
+- The row that plays is a class or a bar behind the text. Nothing with a name changes with the step, or a screen reader would talk through the song.
+- The Tracker keeps only the beats and instruments in sight in the page, and a song too high for a browser (8 million pixels) in parts. Its beats are put together from the copies of the patterns and kept until the notes, the order or the zoom are other ones.
 - The lanes are drawn on one canvas as wide as the window, which stays while the rest scrolls, with a picture of each pattern that is made once. Measured in headless Brave with 128 blocks: 0.5 to 1.1 ms at most for one picture.
 - The colours of the scenes are `--s1` to `--s8`, by the number of the scene, with `--on-scene` on them. Every skin has its own, and `check_skins.py` looks at them.
 
@@ -194,4 +202,4 @@ On the Looper page the Song key at the top, first in the bar of the clock, has t
 - Decided here and open for the owner: the box for the name of the song in the line under the clock is gone. The name is the one a song is saved under, and goes into the file. A file from elsewhere keeps its own name inside until it is saved here, and Save as new offers that name. Upload asks before Load and not before the file is picked, as a browser opens its file picker only straight from a click.
 
 - Decided here and open for the owner: Play song starts the clock of the band if it stands still, and the song from its first scene. "Take its sounds too" is off from the start, so the instruments keep their sounds. Loading asks nothing more than the Load key in that box.
-- The page tests are in `../tools/loops_test.js`, the part about songs at its end. Those of the Arranger are in `../tools/arrange_test.js`, opened as `/?test=arranger#loops`. The mock keeps the songs in its memory and has `/__restart` and `/__room?bytes` for the recovery copy and a full board. Every check of it was seen to fail against a bug planted in `web_main/loops.js`.
+- The page tests are in `../tools/loops_test.js`, the part about songs at its end. Those of the Arranger are in `../tools/arrange_test.js`, opened as `/?test=arranger#loops`, those of the Tracker in `../tools/tracker_test.js`, `/?test=tracker#loops`. The mock keeps the songs in its memory and has `/__restart` and `/__room?bytes` for the recovery copy and a full board. Every check of it was seen to fail against a bug planted in `web_main/loops.js`.

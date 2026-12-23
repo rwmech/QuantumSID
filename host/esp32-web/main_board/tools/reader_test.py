@@ -153,7 +153,7 @@ def stays(ears, what, start_it, stop_it, seconds=5):
     test(what + ": the row that plays goes on", len(rows) > 3, rows)
     test(what + ": the cell with the focus stays the same in the tree", seen == {before}, (before, [s for s in seen if s != before][:2]))
     test(what + ": nothing is said meanwhile", ears.heard_since(said) == said_at_start and len(said_at_start) <= 1, ears.heard_since(said))
-    test(what + ": nothing says that it is the current one", not ears.js("document.querySelector('#loops-screen [role=row][aria-current], #loops-screen [role=grid] [aria-live]')"))
+    test(what + ": nothing says that it is the current one", ears.js("document.querySelectorAll('#loops-screen [role=grid] :is([aria-current], [aria-live])').length") == 0)
     ears.js(stop_it)
     ears.until("!state.clock.running")
 
@@ -230,6 +230,13 @@ def tracker(ears):
         test("Tracker: %s says what it did" % key, ears.now()[0] == "gridcell" and words in ears.heard_since(start), (ears.now(), ears.heard_since(start)))
     ears.press("Ctrl+z", "Ctrl+z")
     ears.settle(.5)
+    was = ears.js("copyNow().events.length")
+    ears.js("document.querySelector('[data-do=trkHere]').focus()")
+    for key in ("z", "4", "Delete", "ArrowDown"):
+        ears.press(key)
+    ears.settle(.5)
+    test("Tracker: letters and Delete do nothing while the focus is on a key", ears.js("copyNow().events.length") == was and ears.now()[0] == "button", (was, ears.js("copyNow().events.length"), ears.now()))
+    ears.js("TRACKER.focus()")
 
     for place, what in ((".trk-list", "the order"), (".trk-grid", "the scenes")):
         if ears.js("!document.querySelector('%s').getClientRects().length" % place):  # one of two tabs where there is no room

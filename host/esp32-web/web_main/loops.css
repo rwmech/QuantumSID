@@ -156,7 +156,8 @@
 .loop-row .vel.full { color: var(--row-vel); }
 .loop-row .value { margin-left: auto; padding: 0 8px; color: var(--value); }
 .loop-row .more { text-decoration: underline dotted; }
-.loop-row > [aria-selected="true"] { background: var(--row-picked); }
+/* What is selected is written in one colour: the voices do not stand out from it enough */
+.loop-row > [aria-selected="true"]:is(.note, .vel, .value) { background: var(--row-picked); color: var(--bright); }
 /* The cell with the cursor, also while the focus is elsewhere */
 .loop-row > [tabindex="0"] { outline: 2px dotted var(--bright); outline-offset: -2px; background: var(--row-cursor); }
 .loop-row > [tabindex="0"]:focus { outline-style: solid; }

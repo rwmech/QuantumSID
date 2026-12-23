@@ -111,7 +111,8 @@ p.trk-same { width: 100%; margin: 0; font-size: 13px; }
 .trk-part u { position: absolute; left: -5px; width: 4px; height: 3px; margin-top: -1px; background: var(--accent); }
 .trk-waits { opacity: .4; }
 .trk-now { position: absolute; top: 0; left: 0; right: 0; height: var(--row); background: var(--row-playing); pointer-events: none; }
-.trk-part > [aria-selected="true"] { background: var(--row-picked); }
+/* What is selected is written in one colour: the voices do not stand out from it enough */
+.trk-part > [aria-selected="true"]:is(span) { background: var(--row-picked); color: var(--bright); }
 /* The cell with the cursor, also while the focus is elsewhere. Nowhere after somebody took its block out */
 .trk-part > [tabindex="0"] { outline: 2px dotted var(--bright); outline-offset: 0; }
 .trk-part > [tabindex="0"]:focus { outline-style: solid; }
@@ -136,6 +137,8 @@ p.trk-same { width: 100%; margin: 0; font-size: 13px; }
   #loops-screen[data-view="tracker"] > .trk-lay { grid-template-columns: 272px minmax(0, 1fr); }
   #loops-screen .trk-side .key { min-height: 40px; min-width: 40px; padding: 0 4px; }
   .trk-tools, .trk-tools .loop-set { gap: 4px; }
+  .trk-headline { gap: 4px 2px; }  /* the guide, the i and both keys in one line */
+  .trk-headline > :is(.guide-go, .info) { margin: 0; }
   #loops-screen .trk-five .key { padding: 0 2px; font-size: 13px; }
   #loops-screen[data-view="tracker"] .loop-edit { gap: 6px 10px; }
   .trk-entry { grid-template-columns: 26px 26px minmax(0, 1fr) 8px 30px 34px; gap: 0 4px; }

@@ -239,13 +239,13 @@
     await until(orderIs('0x4 1x2'));
   }
 
-  // Every guide of the two views, with a song: each step has its control, also those that are left
+  // Every guide of the three views, with a song: each step has its control, also those that are left
   // out without a song. page_test.js walks through all guides of the page without one
   async function guides() {
     const card = guide.card, wrong = [];
     const was = asked.length;
-    await test('the guides of both views show every step, and send nothing', async () => {
-      const tours = guide.tours.filter((t) => ['Looper', 'Arranger'].includes(t.group));
+    await test('the guides of the three views show every step, and send nothing', async () => {
+      const tours = guide.tours.filter((t) => ['Looper', 'Arranger', 'Tracker'].includes(t.group));
       for (const t of tours) {
         $('guide-key').click();
         await until(() => guide.sheet.matches(':popover-open'));
@@ -263,7 +263,7 @@
         }
         for (const s of t.steps) if (!steps.includes(s.id)) wrong.push(s.id + ' not shown');
       }
-      if (tours.length !== 6 || wrong.length || asked.length !== was) throw new Error(tours.length + ' guides, ' + (asked.length - was) + ' requests, ' + wrong.join(', '));
+      if (tours.length !== 9 || wrong.length || asked.length !== was) throw new Error(tours.length + ' guides, ' + (asked.length - was) + ' requests, ' + wrong.join(', '));
     }, () => !guide.open());
     await test('an address goes to a view', () => { location.hash = '#looper'; }, () => visible(one('.loop-list')) && location.hash === '#loops');
     await test('and to the other', () => { location.hash = '#arranger'; }, () => visible(one('.arr-song')) && location.hash === '#loops');

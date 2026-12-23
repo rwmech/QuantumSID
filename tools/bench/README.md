@@ -6,7 +6,7 @@ Files:
 - collector.py: serves the page on this PC at http://127.0.0.1:8765, passes its requests on to the boards and appends each result to a file, one JSON object per line. Standard library only, Python 3.7 or later.
 - runner.html, runner.js, runner.css: the page.
 - sheet.json: the checks of 2026-12-21. A new round of checks is a new sheet, `--sheet` picks it.
-- morning.json: the checks of the morning of 2026-12-22, after the main board and the SID's ESP32 get the looper of lane/looper2 and the tune list of lane/tunes: about 45 minutes, then 15 of optional ones. `python tools/bench/collector.py --sheet tools/bench/morning.json`. A sheet with another name starts a new run in the page; what the old one recorded stays in the results file.
+- morning.json: the checks of the morning of 2026-12-22, after the main board and the SID's ESP32 get the looper of lane/looper2 and the tune list of lane/tunes, and since 2026-12-23 for the Arranger, the bars of a loop and a pad mapped to Record: about an hour, then 15 minutes of optional ones. `python tools/bench/collector.py --sheet tools/bench/morning.json`. A sheet with another name starts a new run in the page; what the old one recorded stays in the results file.
 
 ## Running it
 

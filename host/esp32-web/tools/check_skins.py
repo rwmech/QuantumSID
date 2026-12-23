@@ -17,7 +17,7 @@
 #   scenes        the eight colours of the scenes of a song at least 20 apart, the same way
 #
 # Where the pairs come from:
-#   - every rule of app.css, main.css, loops.css and arrange.css of web_main, guide.css and skins.css that sets
+#   - every rule of app.css, main.css, loops.css, arrange.css and tracker.css of web_main, guide.css and skins.css that sets
 #     both a colour and a background. A rule in skins.css that starts with [data-skin="id"] counts
 #     for that skin only. A custom property set in a rule, such as --c of a group, is tried with
 #     every value that any rule gives it
@@ -45,7 +45,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(HERE)
 TOP = os.path.dirname(os.path.dirname(PROJECT))
 
-SCENES = ["--s%d" % n for n in range(1, 9)]  # arrange.js
+SCENES = ["--s%d" % n for n in range(1, 9)]  # arrange.js, tracker.js
 
 # Text whose ground is set by another rule: (text, ground as CSS)
 TEXT = [(fg, "var(%s)" % bg) for fg, bg in [
@@ -70,6 +70,7 @@ TEXT = [(fg, "var(%s)" % bg) for fg, bg in [
     ("--value", "var(--face) var(--panel)"), ("--text", "var(--face) var(--pick)"), ("--quiet", "var(--face) var(--pick)"),
     ("--text", "var(--sheen) var(--raised)"), ("--text", "var(--sheen) var(--well)"),
     ("--key-ink", "var(--sheen) var(--key-hover)"),  # .key:hover sets the ground only
+    ("--value", "var(--pick)"), ("--text", "var(--pick)"), ("--head", "var(--pick)"),  # tracker.css: the block and the scene that are picked
 ]
 LARGE = [(fg, "var(%s)" % bg) for fg, bg in [
     ("--v1", "--panel"), ("--v2", "--panel"), ("--v3", "--panel"),
@@ -86,14 +87,14 @@ LINE = 3.0  # px: a background layer this thin one way is a line, not a ground f
 # Custom properties that the script of the page sets on an element, with every value it gives them.
 # A rule that sets one itself, such as .group.osc1, uses its own
 SET_BY_SCRIPT = {"--c": ["var(--v1)", "var(--v2)", "var(--v3)"],  # voices: app.js, main.js
-                 "--sc": ["var(%s)" % s for s in SCENES]}  # scenes: arrange.js
+                 "--sc": ["var(%s)" % s for s in SCENES]}  # scenes: arrange.js, tracker.js
 # Rules that colour a mark and no text, held to 3 to 1 like the voices
 NOT_TEXT = re.compile(r"\.guide-go\b")
 # A control that is off needs no contrast (WCAG 2.2, 1.4.3, inactive components)
 OFF = re.compile(r":disabled|\[disabled\]|\[aria-disabled")
 
 # The sheets with rules, in the order the page loads them
-SHEETS = [("web", "app.css"), ("web_main", "main.css"), ("web_main", "loops.css"), ("web_main", "arrange.css"), ("web", "guide.css"), ("web", "skins.css")]
+SHEETS = [("web", "app.css"), ("web_main", "main.css"), ("web_main", "loops.css"), ("web_main", "arrange.css"), ("web_main", "tracker.css"), ("web", "guide.css"), ("web", "skins.css")]
 
 # The small pages: file, and the variables in their style that must be those of the skin
 PAGES = [os.path.join("host", "synth-unit", "main", "synth_web.cpp"), os.path.join("host", "midi-unit", "main", "bridge_web.cpp")]
@@ -397,7 +398,7 @@ def check(web, every=False, say=print, root=None):
 
 # Colours may be written only in the variable blocks of app.css and guide.css, and in skins.css.
 # Anywhere else a skin could not change them
-WRITTEN_IN = [("web", "app.css"), ("web_main", "main.css"), ("web_main", "loops.css"), ("web_main", "arrange.css"), ("web", "guide.css")]
+WRITTEN_IN = [("web", "app.css"), ("web_main", "main.css"), ("web_main", "loops.css"), ("web_main", "arrange.css"), ("web_main", "tracker.css"), ("web", "guide.css")]
 WRITTEN = re.compile(r"#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\((?!\s*var\()|\b(?:white|black|red|green|blue|yellow|orange|gray|grey)\b")
 
 

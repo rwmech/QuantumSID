@@ -16,7 +16,7 @@ Proposed and put to the owner, who has not objected: a song is a standard MIDI f
 
 - A radio that looks after itself when the connection drops, on both sides.
 - The looper, then the tracker, on the main board. One model for both: a loop and a tracker pattern are the same thing seen in two ways. Look at FOSS trackers, their formats and licenses first (GoatTracker, SID-Wizard, CheeseCutter).
-- The song in three views, Looper, Arranger and Tracker, all on the same song (owner 2026-12-22, decisions log in CLAUDE.md, looks in [tracker/tracker-proofs.md](tracker/tracker-proofs.md)). In this order: the part on the board that every view needs (scenes with names, the order, the pattern of a track, each change one undo step), built on lane/song-edit, then the Arranger, built on lane/arranger with the switch between the views, both not tried on a board, then the Tracker. What the Tracker can take over: host/esp32-web/main_board/loops/README.md, "The views of the page".
+- The song in three views, Looper, Arranger and Tracker, all on the same song (owner 2026-12-22, decisions log in CLAUDE.md, looks in [tracker/tracker-proofs.md](tracker/tracker-proofs.md)). In this order: the part on the board that every view needs (scenes with names, the order, the pattern of a track, each change one undo step), built on lane/song-edit, then the Arranger with the switch between the views, both on the board since 2026-12-23 and not tried by hand, then the Tracker, built on lane/tracker-view and not on a board yet. How the views hang together: host/esp32-web/main_board/loops/README.md, "The views of the page".
 - The recorder, an instrument that records loops from a guitar or a microphone and plays them in the band: designed in [recorder.md](recorder.md), wiring drawings and parts being made for the owner. Asked for by the owner 2026-12-21. Nothing built. The band as one file is a recording of the mixer, so a line out on each instrument comes first.
 - The MIDI bridge, in `host/midi-unit`. The part that plays the gear is written and starts on a board, no gear has been tried yet. Joining the band comes next: an ESP32-S3 without a sound that passes the notes of the band on to other gear over USB, as host. USB only, decided by the owner 2026-12-20: gear with 5-pin sockets takes a bought USB MIDI adapter. The first gear to try is the owner's piano, which takes MIDI over USB. Its model is not known yet.
 
@@ -59,7 +59,6 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 - On the page: a map icon stands alone where a stopped loop has no Stop key; with many lanes the notes are below the fold; the i beside Retry is out of line; at 1440 px Step wraps alone; From loops can make a silent scene when all loops are empty.
 - Never tried: a page of the Arranger left open for hours. 12 minutes with 5,175 changes had steady timers and listeners, and a heap that went from 2.99 to 3.60 MB.
 - The page tests of the SID have two checks that fail at 1024 px with touch, older than the Arranger: "the live view and the filter take its room" and "the dialog is always on the screen, and never over its control".
-- tools/bench/morning.json needs checks for the Arranger, for drag and drop of bars, and for a mapped Record key with `loopStack` read after it.
 
 ## Stacks and memory, read from the boards at 8d1bd33 (2026-12-22)
 

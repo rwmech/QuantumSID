@@ -103,6 +103,7 @@ Being built, on the main board first. The order is the owner's (2026-12-20):
 - First a simple looper for each instrument: record, play back, edit. It is basically one track of the tracker.
 - Then the full tracker: arrange music across all instruments, load and save .mid files.
 - Both share one model: a loop and a tracker pattern are the same thing seen in two ways.
+- On the page of the main board one song has three views, by how somebody works: Looper to play and record, Arranger to put scenes in order, Tracker to type (owner, 2026-12-22). The Tracker is on lane/tracker-view and not on a board yet (2026-12-23).
 - Proposed, not decided: a song is a standard MIDI file. What MIDI cannot say, such as which instrument, sound and pattern, is inside it as events that other programs skip.
 
 How loops are to work:

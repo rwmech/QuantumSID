@@ -187,7 +187,7 @@ An instrument whose player has chosen this band on its own page. It waits here u
 
 A loop for each instrument of the band, recorded from the keyboard at the main board. All loops follow the clock of the band. On the left the loops of all instruments, on the right the one you chose, with its notes as a roll and as rows of steps.
 
-The screen has two views of the same song. This chapter is about the Looper, the next one about the Arranger, which puts the loops in order.
+The screen has three views of the same song. This chapter is about the Looper. The next ones are about the Arranger, which puts the loops in order, and the Tracker, which shows the song as rows of steps.
 
 <!-- shot looper-screen go=#looper size=1440x1000 areas caption="The Looper screen." -->
 
@@ -199,11 +199,11 @@ The view of the song, the song that is open, the clock of the band, the same as 
 
 <!-- shot loop-clock go=#looper size=1440x900 -->
 
-#### Looper and Arranger
+#### Looper, Arranger and Tracker
 <!-- step loop-views target=".loop-views" -->
-Two views of the same song. Looper has a loop for each instrument, to record and play by hand. Arranger puts them in order. The clock, the song, undo and the notes are the same in both, and what plays or records goes on when you change.
+Three views of the same song. Looper has a loop for each instrument, to record and play by hand. Arranger puts them in order. Tracker shows the song as rows, to type. The clock, the song, undo and the notes are the same in all, and what plays or records goes on when you change.
 
-The browser remembers the view. `http://quantumband.local/#looper` and `/#arranger` open the page with one of them.
+The browser remembers the view. `http://quantumband.local/#looper`, `/#arranger` and `/#tracker` open the page with one of them.
 
 #### The Song key
 <!-- step song-key target=".loop-transport [data-do=shelf]" -->
@@ -392,6 +392,8 @@ The loop as rows of steps, as in a tracker: for each step its notes and knob val
 
 Shift Z adds one more note in the same row. Del deletes, Ctrl Z and Ctrl Y undo and redo, Ctrl C, X and V copy, cut and paste, Ctrl K quantises.
 
+These keys work while the focus is in the steps. A click puts it there, and so does Tab, which also leaves them again. Home and End go to the first and the last column, with Ctrl to the first and the last row.
+
 #### Edit
 <!-- step one-edit target=".loop-one .loop-edit" -->
 What is at the cursor: note, velocity, time and length of a note, or the value of a knob, each with minus and plus. Below that the loop itself: its length in bars, copy a bar, and how many notes sound at once.
@@ -414,7 +416,7 @@ To make a song of loops:
 - Drag the scenes onto the order, or press To the order. Drag the right edge of a block to change its length.
 - Play song.
 
-> Not tried on a board: The Arranger has been tried in PC tests and against the mock server, which runs the looper of the board. Not on a board yet.
+> Not tried on a board: The Arranger has been tried in PC tests and against the mock server, which runs the looper of the board. It is on a board since 2026-12-23, and nobody has worked with it there yet.
 
 ### The order
 
@@ -483,6 +485,114 @@ A name has 23 letters at most, fewer with accents. Without one it is called by i
 #### From loops, + Scene
 <!-- step arr-new target=".arr-scenes .arr-head .loop-push" -->
 From loops makes a scene of the patterns that are open on the Looper now. Instruments whose loop is empty are silent in it. + Scene makes one in which all are silent.
+
+## Tracker
+
+The Looper screen seen as rows: a column for each instrument, a row for each step, and the song from top to bottom. It is made for the computer keyboard. Press Tracker at the top left of the Looper screen.
+
+<!-- shot tracker-screen go=#tracker size=1440x1000 settle=6 areas caption="The Tracker." -->
+
+It shows the same song as the Arranger, with the same scenes and blocks. Without a song it shows the open loops side by side, so it is of use before there is one.
+
+A pattern that plays in several blocks is there several times. Change a note in one place, and it changes in all of them.
+
+> Not tried on a board: The Tracker has been tried in PC tests and against the mock server, which runs the looper of the board. Not on a board yet.
+
+> Note: Screen readers get the rows, the order and the scenes as tables with real cells. A cell says its note in words, such as C 4, velocity 100. Tab goes into a table and out of it again, and the arrows move inside. No screen reader has read this page yet, only the browser's own tree of what it tells one.
+
+### The order as a list
+
+<!-- tour trk-order area=".trk-side" icon=".trk-order .trk-headline h2" go=#tracker -->
+
+The song from top to bottom. Each line is a block: its number, its scene, its bars and the bar it starts at.
+
+<!-- shot trk-order go=#tracker size=1440x1000 clip=".trk-order" margin="44,14" -->
+
+#### The blocks
+<!-- step trk-list target=".trk-order .trk-list" show=".trk-tabs [data-tab=order]" optional -->
+Click a block, and the rows go there. The one that plays is marked. A small square stands at the other blocks in which the pattern at the cursor plays too: a change of it is heard there as well.
+
+With the focus in the list, up and down go from block to block, left and right to its scene or its bars, and a number that is typed there changes that. + and - change the bars, Alt and an arrow moves the block, Insert puts one in front, Delete takes it out, and Enter goes to the rows.
+
+#### Change a block
+<!-- step trk-block target=".trk-order .trk-tools" show=".trk-tabs [data-tab=order]" optional -->
+The block that is picked: its bars with minus and plus, its scene, Insert, Copy and Delete, and Up and Down to move it. All of it can be undone.
+
+#### Repeat the song
+<!-- step trk-repeat target=".trk-order [data-do=arrRepeat]" show=".trk-tabs [data-tab=order]" -->
+While it is lit, the song begins again after its last block. It is the same key as in the Arranger.
+
+### The scenes as numbers
+
+<!-- tour trk-scenes area=".trk-side" icon=".trk-scenes .trk-headline h2" go=#tracker -->
+
+Who plays what in each scene, as a table of pattern numbers. A row is a scene, a column is an instrument.
+
+<!-- shot trk-scenes go=#tracker size=1440x1000 clip=".trk-scenes" margin="44,14" -->
+
+#### The numbers
+<!-- step trk-cells target=".trk-scenes .trk-grid" show=".trk-tabs [data-tab=scenes]" optional -->
+Click a cell and type the number of a pattern, 1 to 16. Two dashes are silent, and two arrows go on with what the instrument played before.
+
+On the keyboard, - makes a cell silent and > lets it go on. Shift with up or down goes through all of them, which is one step for Undo however long the key is held. Enter goes to the first block that plays the scene.
+
+#### Change a scene
+<!-- step trk-scene target=".trk-scenes .trk-tools" show=".trk-tabs [data-tab=scenes]" optional -->
+Minus and plus change the cell that is picked. Below that the name of the scene, To the order, which puts it into the song, Copy and Delete.
+
+#### Make a scene
+<!-- step trk-new target=".trk-scenes .trk-headline .loop-push" show=".trk-tabs [data-tab=scenes]" -->
+From loops makes a scene of the patterns that are open on the Looper now. + Scene makes one in which all are silent.
+
+### The rows
+
+<!-- tour trk-rows area=".trk-rows" icon=".trk-bar" inside go=#tracker -->
+
+The notes of all instruments, step by step. The Step at the top says how much of a beat a row is.
+
+<!-- shot trk-rows go=#tracker size=1440x1000 margin=14 -->
+
+#### The instruments
+<!-- step trk-heads target=".trk-rows .trk-top" -->
+A column for each instrument: its name, the pattern it plays at this bar and how long that is, M to mute it and S to hear only this one. On a narrow window the columns scroll sideways.
+
+An arrow before the pattern means that it goes on with the one of the block before.
+
+#### Notes and values
+<!-- step trk-notes target=".trk-rows .trk-body" -->
+A note and its velocity in hex, 01 to 7F, up to three and more side by side, then a knob and its value. Click a place, or go there with the arrows, and type notes with Z to M and Q to P. In a velocity or a value type 0 to 9 and A to F. A line under a note means that it still sounds.
+
+The keys work while the focus is in the rows. A click puts it there, and so does Tab.
+
+- The arrows move. Ctrl with left or right goes to the next instrument.
+- Page up and Page down go a bar.
+- Home and End go to the first and the last column, with Ctrl to the first and the last row.
+- Shift with these selects. Ctrl A selects the pattern, Escape ends it.
+- Ctrl C, X and V copy, cut and paste, Ctrl K quantises, Ctrl Z and Ctrl Y undo and redo.
+- Delete takes a note out. Insert moves the rest of the column a row down, and Shift with Delete moves it up again.
+- Ctrl with up or down changes the pitch, Ctrl with Shift and left or right the length, and Alt with an arrow the time.
+- Shift with Space plays from the cursor, Space runs and stops the band.
+- Tab leaves the rows. In other trackers it goes to the next instrument, which is Ctrl with an arrow here.
+
+Looking changes nothing. A click opens no pattern and is no step for Undo.
+
+#### Play from the cursor
+<!-- step trk-here target=".trk-bar [data-do=trkHere]" -->
+The song starts at the bar the cursor is in, and the band starts if it stands still.
+
+#### Follow the song
+<!-- step trk-follow target=".trk-bar [data-do=arrFollow]" -->
+While it is lit, the rows go along with the song and the row that plays stays in the middle, lit. The cursor stays where it was. Scroll by hand, and the rows stay where you put them, until you press Follow.
+
+#### Record into the pattern
+<!-- step trk-record target=".trk-bar .loop-rec" -->
+Records what you play on the keyboard at the main board, into the pattern of the instrument the cursor is in. Retry beside it throws the take away and starts again.
+
+#### The line below
+<!-- step trk-edit target=".loop-one .loop-edit" -->
+What the keys do, for a finger: the note at the cursor with minus and plus for its pitch, velocity, time and length, the octave, a row in or out, copy and paste. It says how many blocks play this pattern.
+
+Edit step says how many rows the cursor goes down after a note. Take 4 for a bass drum on every beat of 1/16 steps, or 0 for a chord. Where nothing plays, New pattern here gives the instrument one in that scene.
 
 ## Knobs
 

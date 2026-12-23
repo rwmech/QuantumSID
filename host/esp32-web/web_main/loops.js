@@ -161,10 +161,11 @@ function isDue([track, slot]) {
   return !have || have.changed < 0 || known(track, slot) > Math.max(have.changed, have.asked);
 }
 
-// One after the other, FETCH_MS apart. The one that was asked for longest ago comes first, or a
-// loop that records, of which there is always more, would keep all others away
+// One after the other, FETCH_MS apart, and never two at once, which costs the board memory. The
+// one that was asked for longest ago comes first, or a loop that records, of which there is always
+// more, would keep all others away
 function loadLoops() {
-  if (fetchLater) return;
+  if (fetchLater || fetching.size) return;
   const due = onPage().filter(isDue);
   if (!due.length) return;
   const wait = fetchedAt + FETCH_MS - performance.now();
@@ -173,8 +174,7 @@ function loadLoops() {
     return;
   }
   const when = ([track, slot]) => askedAt.get(loopId(track, slot)) ?? 0;
-  loadLoop(...due.sort((a, b) => when(a) - when(b))[0]);
-  if (due.length > 1) loadLoops();
+  loadLoop(...due.sort((a, b) => when(a) - when(b))[0]);  // it asks for the next one when it has come
 }
 
 async function loadLoop(track, slot = slotOf(track)) {

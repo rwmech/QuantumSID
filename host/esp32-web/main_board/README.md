@@ -78,7 +78,7 @@ The board has one radio. While it looks for other networks it is away from the c
 
 ### The looper
 
-Under Looper in the menu, with two views of the same song: Looper, a loop for each instrument to record and to play by hand, and Arranger, which puts them in order, see the next chapter. The switch is at the top left, and the browser remembers it.
+Under Looper in the menu, with three views of the same song: Looper, a loop for each instrument to record and to play by hand, Arranger, which puts them in order, and Tracker, which shows the song as rows of steps, see the next two chapters. The switch is at the top left, and the browser remembers it.
 
 - The loop you see and edit is that of the instrument the keyboard plays. Record and Take over on another row choose that instrument first.
 - Record, play four bars, and it loops. Record again plays over it. Undo and Redo are of the whole song, for all instruments: a round, an edit, clear, mute, solo, the tempo and beats set on the page, the name of the song, 100 steps back. The key says what it takes back. A tempo turned by a knob or tapped is no step. Undo waits while the loops of an instrument are read or stored, and a page that is behind is told to look again. Stop, mute, solo, take over: the loop goes silent and you play, Give back and it plays again.
@@ -120,6 +120,27 @@ The same song over time (lane arranger, 2026-12-22, tried against the mock serve
 - See more: minus and plus at Zoom, 10, 30 and 64 pixels for a bar. Follow scrolls with the line that plays, until somebody scrolls.
 - An instrument that is out of reach keeps its lane and says Away. A place without an instrument has one while a scene has a pattern for it.
 - If another page changed the song meanwhile, an edit is refused, the page says so and shows the song as it is. So is a block that was being dragged. If the board does not answer, the edit goes off the page again.
+
+### The Tracker
+
+The same song as rows: a column for each instrument, a row for each step, made for the keys of the computer (lane tracker-view, 2026-12-23, tried against the mock server, which has the real looper in it, not on a board). The pictures and all keys are in [the manual](../../../docs/manuals/band.md), chapter Tracker.
+
+- Left the order as a list, block for block with its scene, its bars and the bar it starts at, and the scenes as a table of pattern numbers, `--` for silent and `>>` for goes on. Both are typed into. At 1024 px one of the two is shown, with a key for each.
+- Right the rows of the whole song. At each bar a column shows the pattern its instrument plays there. Without an order it shows the open loops side by side, each round and round.
+- What is typed goes into the pattern under the cursor, in every block that plays it. A small square marks those blocks in the order, and the line below says how many there are.
+- Looking opens nothing on the board and is no step of undo. Record and "Use this one" open the pattern, as in the other views.
+- While the song plays, its row stays in the middle, lit, as long as Follow is on. The cursor stays where it was.
+- Tab leaves the rows. Ctrl with left or right goes to the next instrument, which is Tab in other trackers: a page on which Tab does not go on cannot be used without a mouse.
+- If another page takes out the block the cursor is in, the cursor is nowhere and no key writes until a row is picked.
+
+### With a screen reader
+
+What the page tells a screen reader about the song, in all three views (2026-12-23). Tested on what the browser tells one, its accessibility tree, with real key events. No screen reader has read it yet.
+
+- The steps, the rows of the Tracker, its order and its scenes are grids, each with one stop for Tab. The arrows move inside, and the focus is on the cell itself. A cell says "C 4, velocity 100" or "empty", its row "Bar 3, step 2.1".
+- Letters, digits, Delete and Insert act only while the focus is in the grid. Everything they do is a key on the page too, Insert above all, since screen readers keep that key.
+- Results are said once: what a key made, "Undone: ...", "Recorded 4 bars, 12 notes on SID". Nothing is said while a take is counted in or recorded. It waits until the take has ended.
+- The row that plays is a colour only. It moves no focus and says nothing.
 
 ### When the radio drops out
 

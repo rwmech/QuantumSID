@@ -1,6 +1,6 @@
 {
   "name": "morning-2026-12-22",
-  "about": "The morning session after the main board and the SID's ESP32 get the firmware with the looper of lane/looper2, the tune list of lane/tunes, the song sheet, undo, setups, skins, tours and the version in the header. Most important first, about 45 minutes without the optional checks at the end, which take about 15 more. Loop paths read track 0, the instrument at number 1, which is the SID on this bench. The band's skin goes to the instruments over the radio since lane/skinpush, so the skin check looks at the SID too. Format: tools/bench/README.md",
+  "about": "The morning session after the main board and the SID's ESP32 get the firmware with the looper of lane/looper2, the tune list of lane/tunes, the song sheet, undo, setups, skins, tours and the version in the header. Since 2026-12-23 also the Arranger, the bars of a loop and a pad that records. Most important first, about an hour without the optional checks at the end, which take about 15 minutes more. Loop paths read track 0, the instrument at number 1, which is the SID on this bench. The band's skin goes to the instruments over the radio since lane/skinpush, so the skin check looks at the SID too. Format: tools/bench/README.md",
   "checks": [
     {
       "id": "before",
@@ -182,6 +182,81 @@
           "ask": "Did you do it?",
           "answer": "choice",
           "options": ["Yes", "No, skipped it"]
+        }
+      ]
+    },
+    {
+      "id": "dragbars",
+      "title": "Bars of a loop: drag and drop, and their panel",
+      "tests": "drag and drop of recorded bars, Quantise, Shorter, Longer, Earlier and Later (lane/drag, 5848235). First try on a board",
+      "minutes": 5,
+      "why": "Every loop has a key for each bar, above its notes. Dragged, the notes of a bar go to another place. Clicked, a panel opens that quantises them, shortens or lengthens the loop, and moves them off the beat.",
+      "changes": "Changes the SID's loop, and takes it all back with Undo at the end.",
+      "steps": [
+        {
+          "say": "The SID's loop needs at least two bars with notes that sound different from each other: record one on the Looper page if there is none. Then press Start.",
+          "do": {"run": "snapshot", "take": ["main.state"], "remember": {"dragUndos": "main.state:loops.past.undos", "dragBars": "main.state:loops.tracks.0.bars", "dragEvents": "main.state:loops.tracks.0.events"}}
+        },
+        {
+          "say": "Press Start and Run, so that the loop plays. Drag the key of bar 1, above the notes, onto bar 2 and let go. Then do the same with Alt held, which copies. Press Done.",
+          "do": {"run": "watch", "every": 250, "max": 240, "fields": ["main.state:loops.past.undos", "main.state:loops.past.undo.what", "main.state:loops.tracks.0.bars", "main.state:loops.tracks.0.events"]},
+          "ask": "Did the notes go where you let go, and did you hear it in the next round without a gap or a hanging note?",
+          "answer": "choice",
+          "options": ["Yes, both times", "The notes went wrong, see the note", "They went right, but the sound did not, see the note"]
+        },
+        {
+          "say": "Press Start. Click a bar, so that its panel opens. Try Quantise, then Longer and Shorter, then Earlier and Later at 10 ticks a few times. Press Done.",
+          "do": {"run": "watch", "every": 250, "max": 300, "fields": ["main.state:loops.past.undos", "main.state:loops.past.undo.what", "main.state:loops.tracks.0.bars", "main.state:loops.tracks.0.events"]},
+          "ask": "Did each of them do what its name says, to hear and to see?",
+          "answer": "choice",
+          "options": ["All of them", "Some did not, see the note", "I could not tell from the names what they do"]
+        },
+        {
+          "say": "On a tablet, if there is one here: hold a finger on a bar for half a second, then drag it.",
+          "ask": "Did the drag begin after that moment, and did a plain swipe still scroll?",
+          "answer": "choice",
+          "options": ["Yes", "No, see the note", "No tablet here"]
+        },
+        {
+          "say": "Press Undo until the notes are as they were before this check. The board had {dragUndos} steps then. Press Check.",
+          "do": {"run": "expect", "label": "Check", "items": [{"label": "Bars of the loop", "path": "main.state:loops.tracks.0.bars", "equals": "{dragBars}"}, {"label": "Notes and values in it", "path": "main.state:loops.tracks.0.events", "equals": "{dragEvents}"}]}
+        }
+      ]
+    },
+    {
+      "id": "arranger",
+      "title": "The Arranger: a song of scenes, made and played",
+      "tests": "the Arranger, scenes with names, the order, Follow (lane/arranger, 51bb50f). First try on a board by hand",
+      "minutes": 7,
+      "why": "The second view of the song: scenes say which pattern each instrument plays, and the order puts the scenes one after the other. The key is at the top left of the Looper page.",
+      "changes": "Makes two scenes and puts them in the order, and takes all of it back with Undo at the end. Save the open song first if you want to keep it.",
+      "steps": [
+        {
+          "say": "The SID needs a loop with notes. This notes the song as it is.",
+          "do": {"run": "snapshot", "take": ["main.state", "main.stats"], "remember": {"arrScenes": "main.state:loops.song.scenes", "arrEntries": "main.state:loops.song.entries", "arrUndos": "main.state:loops.past.undos"}}
+        },
+        {
+          "say": "Press Start. On the Looper page press Arranger. Press From loops, name the scene Bench one, and press To the order. Press Copy beside the name, name the copy Bench two, set what the SID plays in it to Silent, and press To the order. Press Done.",
+          "do": {"run": "watch", "every": 250, "max": 420, "fields": ["main.state:loops.song.scenes", "main.state:loops.song.entries", "main.state:loops.song.bars", "main.state:loops.song.unsaved", "main.state:loops.past.undo.what"]},
+          "ask": "Did you find your way without help?",
+          "answer": "choice",
+          "options": ["Yes", "With the guide or the i texts", "No, see the note"]
+        },
+        {
+          "say": "Press Start. Drag the block of Bench two in front of Bench one, then drag the right edge of a block to make it longer. Press Done.",
+          "do": {"run": "watch", "every": 250, "max": 240, "fields": ["main.state:loops.song.entries", "main.state:loops.song.bars", "main.state:loops.past.undos", "main.state:loops.past.undo.what"]},
+          "ask": "Did the blocks go where you dropped them, and did the edge follow the mouse?"
+        },
+        {
+          "say": "Press Start, then Play song with Follow lit, and listen to it from one end to the other. Click a number of the bars while it plays. Press Done when the song has ended or begun again.",
+          "do": {"run": "watch", "every": 250, "max": 420, "fields": ["main.state:loops.song.playing", "main.state:loops.song.entry", "main.state:loops.song.bars", "main.state:clock.running"], "series": {"heap": "main.stats:board.heap", "stack": "main.stats:board.loopStack", "latest": "main.stats:board.latestLoop"}, "summary": {"heap": ["min"], "stack": ["min"], "latest": ["max"]}},
+          "ask": "Did the SID play in Bench one and was it silent in Bench two, each from the first beat of its block, with the line where you heard it?",
+          "answer": "choice",
+          "options": ["Yes", "The change came early or late", "The line was somewhere else", "Something hung or was missing, see the note"]
+        },
+        {
+          "say": "Stop the song. Press Undo until both scenes and their blocks are gone. The board had {arrUndos} steps before. Press Check.",
+          "do": {"run": "expect", "label": "Check", "items": [{"label": "Scenes", "path": "main.state:loops.song.scenes", "equals": "{arrScenes}"}, {"label": "Blocks of the order", "path": "main.state:loops.song.entries", "equals": "{arrEntries}"}]}
         }
       ]
     },
@@ -374,6 +449,40 @@
         {
           "say": "Switch back to {setupNow}, press Delete one and delete Morning. Press Check.",
           "do": {"run": "expect", "label": "Check", "items": [{"label": "Setup in use", "path": "main.setups:active", "equals": "{setupNow}"}, {"label": "Number of setups", "path": "main.setups:names.length", "equals": "{setupCount}"}]}
+        }
+      ]
+    },
+    {
+      "id": "recordkey",
+      "title": "A key or pad that records, and what the loops leave of their stack",
+      "tests": "a control mapped to Record of a loop, and the stack of the task of the loops, board.loopStack (51bb50f). First try on a board",
+      "minutes": 5,
+      "why": "A pad can start and end a take, so that you never touch the page while you play. A take also takes the longest way through the code of the loops, so what is left of its stack is read afterwards.",
+      "changes": "Maps one pad or button of the keyboard at the main board and takes the mapping out again. Records into the loop you play, which Undo takes back.",
+      "steps": [
+        {
+          "say": "Take a pad or a button you can spare on the keyboard at the main board. This notes the mappings and the stack now.",
+          "do": {"run": "snapshot", "take": ["main.stats", "main.midi", "main.state"], "remember": {"recMaps": "main.midi:maps.length", "recUptime": "main.stats:board.uptime", "stackBefore": "main.stats:board.loopStack"}}
+        },
+        {
+          "say": "Press Start. On the Looper page, in the chosen loop on the right, click the small knob beside Record and press the pad. Press Done once the window names it.",
+          "do": {"run": "watch", "every": 500, "max": 240, "fields": ["main.state:midi.learning", "main.state:midi.learned", "main.state:midi.problem", "main.midi:maps.length"]},
+          "ask": "Did the window name the pad you pressed?"
+        },
+        {
+          "say": "Press Start and Run. Press the pad, play two bars, press the pad again. Then record over it twice more the same way. Press Undo three times and Redo three times. Press Done.",
+          "do": {"run": "watch", "every": 250, "max": 420, "fields": ["main.state:loops.tracks.0.state", "main.state:loops.tracks.0.events", "main.state:loops.past.undos", "main.state:loops.past.redos"], "series": {"stack": "main.stats:board.loopStack", "latest": "main.stats:board.latestLoop"}, "summary": {"stack": ["first", "min"], "latest": ["max"]}},
+          "ask": "Did each press of the pad start or end the take on the bar, and was every note there?",
+          "answer": "choice",
+          "options": ["Yes", "A press did nothing or did it twice", "Notes were missing, see the note"]
+        },
+        {
+          "say": "This reads what is left of the stack after it: {stackBefore} bytes before. Nothing to do here, the figure is looked at afterwards.",
+          "do": {"run": "snapshot", "take": ["main.stats"], "remember": {"stackAfter": "main.stats:board.loopStack"}}
+        },
+        {
+          "say": "Remove the mapping in the window of the small knob, and press Undo until your takes are gone. Then press Check.",
+          "do": {"run": "expect", "label": "Check", "items": [{"label": "Mappings on the main board", "path": "main.midi:maps.length", "equals": "{recMaps}"}]}
         }
       ]
     },
