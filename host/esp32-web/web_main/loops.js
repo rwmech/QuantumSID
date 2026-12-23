@@ -71,6 +71,9 @@ const loopAt = (track) => state?.loops?.tracks[track] || null;  // null where no
 const unitOf = (track) => unitAt(track + 1)?.id || '';
 const trackNow = () => (state.band.chosen || units()[0]?.place || 1) - 1;
 const barTicks = () => state.clock.beats * TICKS;
+// The one that was chosen on this page last, as long as the board has not said yet that it is
+let chose = null;
+const trackSoon = () => (chose && performance.now() < chose.until ? chose.track : trackNow());
 
 // The pattern of a track that is open on the board, and the one the page shows and edits: the open
 // one unless another is picked. While a song plays the open one is the one the song plays
@@ -632,7 +635,10 @@ const DO = {
     anchor = null;
     showAllLoops();
   },
-  choose: (track) => band('choose', { place: track + 1 }),
+  choose: async (track) => {
+    const mine = chose = { track, until: performance.now() + LIMIT_MS };
+    if (!await band('choose', { place: track + 1 }) && chose === mine) chose = null;
+  },
   // The board gives the keyboard to that instrument too
   record: (track) => record(track),
   lead: (track) => record(track, { lead: true }),
@@ -778,6 +784,7 @@ function setView(to) {
   view = to;
   looper().dataset.view = view;
   remember('song-view', view);
+  if (!state?.loops) return;  // the address said so before the board told anything
   dropBars();
   if (view === 'looper') for (const [track, slot] of picks) if (slot === openSlot(track)) picks.delete(track);
   size = '';  // all is drawn again
@@ -1264,6 +1271,7 @@ function showLoops() {
   // What records is shown, whoever started it: its pattern is the open one
   for (const track of picks.keys()) if (loopAt(track) && isOn.record(loopAt(track))) picks.delete(track);
   looper().dataset.view = view;
+  if (chose?.track === trackNow()) chose = null;
   if (trackNow() !== shownTrack) {
     shownTrack = trackNow();
     shownSlots = '';

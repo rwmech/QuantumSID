@@ -66,9 +66,11 @@
     node.value = value;
     node.dispatchEvent(new Event('change', { bubbles: true }));
   };
-  function type(code, more = {}) {
+  function type(code, more = {}, times = 1) {
     const key = more.key || (/^Key/.test(code) ? code[3].toLowerCase() : code);
-    (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key, code, bubbles: true, cancelable: true, ...more }));
+    const send = (kind, repeat) => (document.activeElement || document.body).dispatchEvent(new KeyboardEvent(kind, { key, code, bubbles: true, cancelable: true, repeat, ...more }));
+    for (let i = 0; i < times; i++) send('keydown', i > 0);  // held down it comes again and again
+    send('keyup', false);
   }
 
   // What the board has, not what the page shows
@@ -109,8 +111,19 @@
   const opened = () => asked.filter((b) => b.do === 'openPattern').length;
   let held = null;   // while it is a promise, a pattern that the page fetches does not come
   let first = null;  // done once, before the next edit of the page goes out
+  let broken = false, songs = 0, late = 0;  // the song does not come, how often it was asked for, and how much later it comes
   const real = window.fetch;
   window.fetch = async (url, more) => {
+    if (url === '/api/song' && more?.signal && !more.method) {  // by the page, not by this test
+      songs++;
+      if (broken) {
+        await wait(5);
+        throw new TypeError('Failed to fetch');
+      }
+      const reply = await real(url, more);
+      if (late) await wait(late);
+      return reply;
+    }
     if (held && String(url).startsWith('/api/loop?')) await held;
     if (url === '/api/loops' && more?.body) {
       asked.push(JSON.parse(more.body));
@@ -346,6 +359,275 @@
     await test('what it plays can be taken out', () => { cellOf(0, 9).click(); choice(-1).click(); }, () => both((s) => s.scenes[0].cells[9] === -1 && !one('.arr-gone')));
   }
 
+  // What two people at once, a held key and a weak radio do. Each was a fault once
+  async function mishaps() {
+    const order = '0x2 1x2 1x2 0x4 2x3';
+    const count = async () => await notes(0, 0) + await notes(0, 1) + await notes(1, 0) + await notes(1, 2);
+    const board = (path, body) => real(path, { method: 'POST', headers: { 'X-QuantumSID': '1' }, body: JSON.stringify(body) });
+    const undo = async (wanted) => { up('undo').click(); await until(wanted); };
+    await until(orderIs(order));
+
+    // An address for one view while the browser remembers the other, on a page that has no state yet
+    for (const [has, at] of [['looper', 'arranger'], ['arranger', 'looper']]) {
+      const frame = el('iframe', { src: '/?frame=' + at + '#' + at, width: 1200, height: 800 });
+      const inIt = (css) => frame.contentDocument?.querySelector(css);
+      await test('#' + at + ' works while the ' + has + ' is remembered', () => { remember('song-view', has); document.body.append(frame); },
+        () => inIt('#loops-screen')?.dataset.view === at && !!inIt('.loop-one h1')?.textContent && inIt(at === 'arranger' ? '.arr-block' : '.loop-track')?.offsetWidth > 0, 8000);
+      frame.remove();
+    }
+    remember('song-view', 'arranger');
+
+    // Keys that go on when there is nothing left
+    let before = 0;
+    const cursorOnNotes = async () => {
+      if (trackNow()) DO.choose(0);
+      await until(() => trackNow() === 0);
+      pickPattern(0, 0);
+      await until(() => copyNow()?.events.length);
+      one('.loop-sheet').focus();
+      moveTo({ row: 0, field: 0 });
+      before = await count();
+    };
+    await cursorOnNotes();
+    await test('Delete held on a block takes one block', () => { blocks()[2].focus(); type('Delete', {}, 20); }, async () => await orderIs('0x2 1x2 0x4 2x3')() && document.activeElement === blocks()[2]);
+    await test('pressed more often than there are blocks, it takes them all and no note', async () => { for (let i = 0; i < 9; i++) { type('Delete', {}, 3); await wait(30); } },
+      async () => await orderIs('')() && await count() === before && document.activeElement === one('.arr-order'));
+    for (const back of ['0x2', '0x2 1x2', '0x2 1x2 2x3', '0x2 1x2 0x4 2x3', order]) await undo(orderIs(back));
+    await test('when another page removes the block that has the focus, the next Delete does nothing', async () => {
+      await cursorOnNotes();
+      blocks()[4].focus();
+      await elsewhere({ do: 'deleteEntry', entry: 4 });
+      await until(() => blocks().length === 4);
+      type('Delete', {}, 5);
+      await wait(200);
+    }, async () => await orderIs('0x2 1x2 1x2 0x4')() && await count() === before && document.activeElement === one('.arr-order'));
+    await test('an arrow goes back to the blocks', () => type('ArrowRight'), () => document.activeElement?.matches('.arr-block'));
+    await test('and when it removes one before it, the focus and what is picked stay with their block', async () => {
+      blocks()[3].click();
+      blocks()[3].focus();
+      await elsewhere({ do: 'deleteEntry', entry: 0 });
+    }, () => blocks().length === 3 && ARRANGE.entry() === 2 && document.activeElement === blocks()[2]);
+    await undo(orderIs('0x2 1x2 1x2 0x4'));
+    await undo(orderIs(order));
+    await test('a key that is disabled under the finger gives none of its presses to the notes', async () => {
+      await cursorOnNotes();
+      blocks()[1].click();
+      const k = one('[data-do="arrBack"]');
+      k.focus();
+      k.click();  // it is the first now, so there is no Earlier
+      await until(() => k.disabled);
+      k.blur();   // as the browser does it at the next picture
+      type('Delete');
+      await wait(100);
+      if (await count() !== before) throw new Error('a note is gone');
+      k.focus();
+      k.blur();
+      type('KeyZ');
+      await wait(100);
+    }, async () => await orderIs('1x2 0x2 1x2 0x4 2x3')() && await count() === before);
+    await undo(orderIs(order));
+
+    // The pattern of the lane that is clicked, not of the instrument there was
+    await test('where an instrument goes on, a click on its lane shows that pattern of that instrument', async () => {
+      await elsewhere({ do: 'setCell', scene: 0, track: 1, play: 2 });
+      await elsewhere({ do: 'setCell', scene: 1, track: 1, play: -2 });
+      await until(() => cellOf(1, 1)?.textContent === '\u2192' && cellOf(0, 1).textContent === '3');
+      if (trackNow()) DO.choose(0);
+      await until(() => trackNow() === 0);
+      picks.clear();
+      scroll().scrollLeft = 0;
+      const lane = $$('.arr-lane', all)[1].getBoundingClientRect();
+      one('.arr-song canvas').dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: barX(2.5), clientY: lane.top + lane.height / 2 }));
+    }, () => trackNow() === 1 && slotOf(1) === 2 && !picks.has(0) && copyNow()?.events.length === 2);
+    await test('and a click on a block right behind it is for the new one too', () => {
+      DO.choose(0);
+      picks.clear();
+      blocks()[1].click();
+    }, () => trackNow() === 0 && slotOf(0) === 1 && !picks.has(1) && ARRANGE.cell().track === 0);
+
+    // A drag while somebody else changes the order
+    await test('a drag moves nothing when the order was changed elsewhere meanwhile', async () => {
+      $('toast').classList.remove('show');
+      const block = blocks()[3], to = inOrder(0.1);
+      await drag(block, [to], { end: false });
+      await elsewhere({ do: 'deleteEntry', entry: 0 });
+      await wait(500);
+      point('pointermove', block, to, 'mouse');
+      point('pointerup', block, to, 'mouse');
+      await wait(300);
+    }, async () => await orderIs('1x2 1x2 0x4 2x3')() && toastIs(/changed/));
+    await undo(orderIs(order));
+    await test('one that the system takes away moves nothing either', async () => {
+      const block = blocks()[0], to = inOrder(6);
+      point('pointerdown', block, middle(block), 'touch');
+      await wait(450);
+      point('pointermove', block, to, 'touch');
+      if (!one('.loop-ghost')) throw new Error('it did not begin');
+      point('pointercancel', block, to, 'touch');
+      await wait(100);
+    }, async () => !one('.loop-ghost') && !visible(one('.arr-mark')) && await orderIs(order)());
+    await test('and the next tap works', () => {
+      const k = blocks()[2];
+      point('pointerdown', k, middle(k), 'touch');
+      point('pointerup', k, middle(k), 'touch');
+      k.click();
+    }, () => ARRANGE.entry() === 2);
+
+    // A song that does not come, or late
+    let asks = 0;
+    await test('a song that does not come is asked for again in a while and not at once', async () => {
+      const { changed } = await onBoard();
+      broken = true;
+      songs = 0;
+      await board('/api/loops', { do: 'repeatSong', on: true, changed });
+      await wait(3000);
+      asks = songs;
+      broken = false;
+      if (asks < 1 || asks > 4) throw new Error('asked ' + asks + ' times in 3 s');
+    }, () => ARRANGE.song().repeat === true, 9000);
+    await undo(() => both((s) => s.repeat === false));
+    await test('one that comes late does not take back what was done meanwhile', async () => {
+      late = 900;
+      songs = 0;
+      const { changed } = await real('/api/song').then((r) => r.json());
+      await board('/api/loops', { do: 'nameScene', scene: 2, name: 'Late', changed });
+      await until(() => songs === 1);  // it is on its way
+      up('undo').click();
+      let shown = false;  // it is read once more then, so it would be there for a moment only
+      for (const end = performance.now() + 2200; performance.now() < end; await wait(20)) shown ||= ARRANGE.song().scenes[2].name === 'Late';
+      late = 0;
+      if (shown) throw new Error('the song from before the undo was shown');
+    }, () => both((s) => s.scenes[2].name !== 'Late'), 9000);
+
+    // Names
+    const name = one('[data-do="arrName"]');
+    const typeName = (value) => { name.focus(); name.value = value; };
+    const names = (words) => () => both((s) => s.scenes.map((x) => x.name).join() === words);
+    await test('a name stays with its scene when one before it is deleted elsewhere', async () => {
+      await elsewhere({ do: 'nameScene', scene: 0, name: 'One' });
+      await elsewhere({ do: 'nameScene', scene: 1, name: 'Two' });
+      await elsewhere({ do: 'nameScene', scene: 2, name: 'Three' });
+      await until(names('One,Two,Three'));
+      chip(2).click();
+      typeName('Bridge');
+      await elsewhere({ do: 'deleteScene', scene: 0 });
+      await until(() => $$('.arr-chip', all).length === 2);
+      enter(name, name.value);
+      name.blur();
+    }, names('Two,Bridge'));
+    await undo(names('Two,Three'));
+    await undo(names('One,Two,Three'));
+    await test('and is dropped, which is said, when that scene is gone', async () => {
+      $('toast').classList.remove('show');
+      chip(1).click();
+      typeName('Bridge');
+      await elsewhere({ do: 'deleteScene', scene: 1 });
+      await until(() => $$('.arr-chip', all).length === 2);
+      enter(name, name.value);
+      name.blur();
+    }, async () => toastIs(/name was not set/) && await names('One,Three')());
+    await undo(orderIs(order));
+    await test('23 bytes with letters of other languages are a name', () => { chip(1).click(); enter(name, '\u00e4'.repeat(11) + 'x'); }, () => both((s) => s.scenes[1].name === '\u00e4'.repeat(11) + 'x'));
+    await test('and half of a character at the end is left out', () => { $('toast').classList.remove('show'); enter(name, 'Party \ud83c\udf89\ud83c'); },
+      async () => await both((s) => s.scenes[1].name === 'Party \ud83c\udf89') && !$('toast').classList.contains('show'));
+
+    // What goes down on a key comes up on the same one, or the browser makes no click of it
+    await test('the first click after typing a name is not lost', async () => {
+      chip(0).click();
+      typeName('Typed');
+      const k = chip(2);
+      point('pointerdown', k, middle(k), 'mouse');
+      enter(name, 'Typed');  // as the focus goes
+      await inLine;
+      await wait(400);
+      const there = k.isConnected && chip(2) === k;
+      point('pointerup', k, middle(k), 'mouse');
+      if (there) k.click();
+    }, async () => ARRANGE.cell().scene === 2 && lit(chip(2)) && chip(0).textContent.includes('Typed') && await names('Typed,Party \ud83c\udf89,Three')());
+
+    // A key that is held
+    let sent = 0, past = 0;
+    await test('+ held on a block is one request and one step of undo', async () => {
+      blocks()[1].click();
+      blocks()[1].focus();
+      await wait(300);
+      sent = asked.length;
+      past = state.loops.past.undos;
+      type('Equal', { key: '+' }, 90);
+    }, async () => await orderIs('0x2 1x92 1x2 0x4 2x3')() && asked.length === sent + 1 && state.loops.past.undos === past + 1);
+    await test('which one undo takes back', () => up('undo').click(), orderIs(order));
+    await test('and so is Alt with an arrow', () => { blocks()[0].click(); blocks()[0].focus(); sent = asked.length; type('ArrowRight', { altKey: true }, 4); },
+      async () => await orderIs('1x2 1x2 0x4 2x3 0x2')() && asked.length === sent + 1 && document.activeElement === blocks()[4] && ARRANGE.entry() === 4);
+    await undo(orderIs(order));
+    await test('Enter held on a key presses it once', () => {
+      const k = one('[data-do="arrMore"]'), again = { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true, repeat: true };
+      blocks()[4].click();
+      k.focus();
+      k.click();
+      for (let i = 0; i < 9; i++) if (k.dispatchEvent(new KeyboardEvent('keydown', again))) k.click();  // as the browser does it
+    }, orderIs('0x2 1x2 1x2 0x4 2x4'));
+    await undo(orderIs(order));
+
+    // Another song while edits wait. The board that starts again is in afterRestart()
+    await test('edits that wait when another song comes are not made in that one', async () => {
+      first = async () => { await board('/api/songs', { do: 'saveAs', name: 'Waiting', date: 1 }); await board('/api/songs', { do: 'new' }); };
+      blocks()[0].click();
+      for (let i = 0; i < 6; i++) press_('arrMore');
+      press_('arrCopy');
+      await inLine;
+    }, async () => (await onBoard()).order.length === 0 && /No scenes yet/.test(one('.arr-empty').textContent) && visible(one('.arr-empty')) && !ARRANGE.waits());
+    await test('and the song is as it was when it is opened again', () => board('/api/songs', { do: 'open', name: 'Waiting' }), orderIs(order));
+
+    // The page is written against the mock, so it answers as the board does
+    await test('an answer has no number of a pattern where nothing of one was asked', async () => {
+      const a = await post('/api/loops', { do: 'options', metronome: false, track: 0, slot: 1 }), b = await post('/api/loops', { do: 'song', stop: true, track: 0, slot: 1 });
+      if (a.changed || b.changed) throw new Error(JSON.stringify([a, b]));
+    }, () => true);
+    if (matchMedia('(pointer: fine)').matches) {
+      await test('the middle of a key is the key and not the icon in its corner', async () => {
+        const wrong = [];
+        for (const to of ['looper', 'arranger']) {
+          goTo(to);
+          await wait(200);
+          for (const k of $$('.map-frame > .key', all)) {
+            if (!visible(k) || k.disabled) continue;
+            k.scrollIntoView({ block: 'center' });
+            const [x, y] = middle(k);
+            for (const [dx, dy] of [[0, 0], [3, -3]]) if (!k.contains(document.elementFromPoint(x + dx, y + dy))) wrong.push(to + ' ' + k.dataset.do);
+          }
+        }
+        if (wrong.length) throw new Error(wrong.join(', '));
+      }, () => true);
+      goTo('arranger');
+    }
+  }
+
+  // As much as fits: a band of 8, as band::kMaxUnits, all 12 places of a song and 32 scenes
+  async function full() {
+    await test('8 instruments and 4 places without one have a lane each', async () => {
+      for (let i = units().length; i < 8; i++) {
+        const free = () => state.band.found.find((f) => f.free && !units().some((u) => u.id === f.id));
+        while (!free()) { await real('/__free'); await wait(300); }  // by chance it may be one that is here
+        await post('/api/band', { do: 'add', id: free().id });
+        await until(() => units().length > i, 15000);
+      }
+      for (let t = 8; t < 12; t++) await elsewhere({ do: 'setCell', scene: 0, track: t, play: 0 });
+    }, () => $$('.arr-lane:not(.arr-gone)', all).length === 8 && $$('.arr-gone', all).length === 4 && !!cellOf(0, 11), 20000);
+    await test('32 scenes, and no more, which is said', async () => {
+      for (let i = (await onBoard()).scenes.length; i < 32; i++) await elsewhere({ do: 'addScene', name: 'Part of the song ' + i });
+      await until(() => $$('.arr-chip', all).length === 32);
+      press_('arrNew');
+    }, async () => toastIs(/32 scenes at most/) && (await onBoard()).scenes.length === 32);
+    await test('the page is not wider than the window', null, () => document.documentElement.scrollWidth <= innerWidth);
+    await test('the last cell can be reached and changed', () => {
+      cellOf(31, 11).scrollIntoView({ block: 'center', inline: 'center' });
+      const k = document.elementFromPoint(...middle(cellOf(31, 11)));
+      if (k !== cellOf(31, 11)) throw new Error('something is over it: ' + k?.className);
+      k.click();
+      choice(-2).click();
+    }, cellIs(31, 11, -2));
+  }
+
   const long = 128, slow = 30;  // ms
   async function longSong() {
     await test('a song of ' + long + ' blocks is shown', async () => {
@@ -405,6 +687,12 @@
       type('KeyZ');
       one('.arr-empty [data-do="arrNew"]').click();
     }, async () => await notes(0, slotOf(0)) === 1 && await both((s) => s.scenes.length === 1) && !$('toast').classList.contains('show'));
+    const then = socket;
+    await test('edits that wait while the board starts again are not made in the song it has then', async () => {
+      first = () => real('/__restart');
+      for (let i = 0; i < 3; i++) press_('arrNew');
+      await inLine;
+    }, async () => socket && socket !== then && await both((s) => s.scenes.length === 0) && !ARRANGE.waits(), 15000);
   }
 
   async function run() {
@@ -419,6 +707,7 @@
     await lanes();
     await playing();
     await others();
+    await mishaps();
     await test('all that is pressed is large enough for a finger', null, () => {
       if (!matchMedia('(pointer: coarse)').matches) return true;
       const small = $$('.arr button, .arr input, .arr select', all).filter((n) => visible(n) && !n.matches('.arr-block, .info, .guide-go') && (n.offsetHeight < 40 || n.offsetWidth < 40));
@@ -426,6 +715,7 @@
       return blocks()[0].offsetHeight >= 40;
     });
     await longSong();
+    await full();
     await afterRestart();
     await test('no errors on the page', null, () => !problems.length);
   }

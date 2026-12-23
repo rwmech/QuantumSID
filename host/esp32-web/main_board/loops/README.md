@@ -33,7 +33,7 @@ python main_board/tools/mock_loops.py --demo
 - An edit names the notes it takes out by all they have, not by their place in the list. So an old page can not change the wrong one.
 - `changed` in the state is another number whenever the notes are. All such numbers, `loops.tracks[t].changed`, `loops.patterns`, `loops.past.changes`, `loops.song.changed` and the `serial` of a file, count up from a number that is another one at each start of the board, drawn at random from 1 to 1073741823. So an edit made on what was there before a restart is refused, and does not hit something else by accident. Before 2026-12-22 they began at 0 each time.
 - What a page does after a restart: it needs nothing special if it compares for not equal. The numbers in the first state are others than the ones it has, so it gets the song, the patterns and the loops anew. The new numbers can be lower than the old ones, so compare with "is another one" and not with "is higher", or forget all copies when the connection was lost, as `loops.js` does.
-- Every edit and every command that changes notes names the instrument and the `changed` it was made on. One that is meant for another instrument, or for notes that changed meanwhile, is refused. So a second page that chooses another instrument cannot move an edit into the wrong loop.
+- Every edit and every command that changes notes names the instrument and the `changed` it was made on. One that is meant for another instrument, or for notes that changed meanwhile, is refused. So a second page that chooses another instrument cannot move an edit into the wrong loop. The one exception is the pattern that a take goes into, which changes with each note: while it records, an edit of it is taken with any number. That is the open pattern, `slot` in the state, also while a song plays. The other 15 of that instrument are as strict as ever, since 2026-12-23.
 - The board answers an edit with its new `changed`. The page then fetches nothing, and otherwise at most 4 times a second.
 - Record, mute, solo and take over say on or off, never toggle. A second press does nothing until the board has answered.
 - A request has 5 seconds. One that never answers then counts as failed, and the loop is fetched again.
@@ -79,6 +79,10 @@ Looper and Arranger are two views of one screen, and share all that is not speci
 - Copies of patterns are kept by `loopId(track, slot)`. `onPage()` says which ones are shown, and only those are fetched, one after the other. `GET /api/patterns` is asked when its number in the state changes, once a second at most.
 - `arrange.js` hangs into `loops.js` at five places: `build` once, `show` with each state, `frame` with each frame, `newNotes` when the notes of a pattern are other ones, `wentBack` after undo and redo.
 - Edits of the song go through `edit()` in `arrange.js`: made on the copy of the page at once, sent in the same line as the edits of notes (`inLine`), each with the number of the answer before. A refusal, an answer that does not come and an undo give the copy up, and the song is read again. Edits that were made on that copy and are not sent yet are dropped, and the page says so.
+- While a key, a block or a lane of the Arranger is pressed or dragged, nothing there is made again and no other song is taken in (`pressed`). Else the browser makes no click of the press, and a drag has the number of another block. If the song was changed elsewhere meanwhile, what comes of the press is refused by the board.
+- When the song is another one, `keepPicks()` finds where the picked block, the focus and the scene that is being named are now. What it cannot find is not picked any more, and a name for it is dropped.
+- A key that is held makes one edit: `hold()` puts it in the line at once, and it goes out with its last value when the key is up. All that comes after it waits for that.
+- A key of the computer that went down in the Arranger never gets to the notes, also when what had the focus is gone (`firstKey()`). A view that has keys of its own needs the same.
 - The lanes are drawn on one canvas as wide as the window, which stays while the rest scrolls, with a picture of each pattern that is made once. Measured in headless Brave with 128 blocks: 0.5 to 1.1 ms at most for one picture.
 - The colours of the scenes are `--s1` to `--s8`, by the number of the scene, with `--on-scene` on them. Every skin has its own, and `check_skins.py` looks at them.
 
@@ -100,7 +104,7 @@ What the page asks for, each as `POST /api/loops` with the header `X-QuantumSID`
 |---|---|---|
 | `setCell` | `scene`, `track`, `play` | what that track does in that scene: 0 to 15, -1 or -2 |
 | `addScene` | `name` and `cells`, may be left out | a scene behind the last one. `cells` are 12 numbers as `GET /api/song` has them, without them it is silent |
-| `copyScene` | `scene`, `name`, may be left out | a copy of it behind the last one, with the same name if there is none in the request |
+| `copyScene` | `scene`, `name`, may be left out | a copy of it behind the last one, with the same name if there is none in the request. Refused with `cells` |
 | `deleteScene` | `scene` | takes it out, and in the same step all its entries out of the order. The scenes behind it move up by one, and the order with them |
 | `nameScene` | `scene`, `name` | up to 23 bytes of UTF-8, `""` for none. Longer is refused. Control characters and broken UTF-8 are left out |
 | `addEntry` | `scene`, `bars`, `at`, may be left out | an entry before entry `at`, or at the end |

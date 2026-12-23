@@ -428,7 +428,7 @@ The song from left to right. Each block is a scene, and under it is what each in
 <!-- step arr-blocks target=".arr-song .arr-order" optional -->
 Each block is a scene, as long as its bars. Drag it to another place, or drag its right edge to make it longer or shorter. A finger holds a block for a moment, then drags. + Block at the end puts the scene that is picked there.
 
-A song has up to 128 blocks of 1 to 255 bars. A new block is as long as the longest pattern of its scene. With a block in the focus of the keyboard, the arrows go from block to block, Alt and an arrow moves it, + and - change its bars, and Delete takes it out. Escape ends a drag.
+A song has up to 128 blocks of 1 to 255 bars. A new block is as long as the longest pattern of its scene. With a block in the focus of the keyboard, the arrows go from block to block, Alt and an arrow moves it, + and - change its bars, and Delete takes it out. A key that is held down is one step for Undo, and Delete takes one block each time it is pressed. Escape ends a drag.
 
 #### The numbers of the bars
 <!-- step arr-ruler target=".arr-song .arr-ruler" optional -->
