@@ -1780,6 +1780,20 @@ TEST(midi_file_that_is_broken) {
   }
   CHECK(opened > 300);
   CHECK(ours > 5);
+  // One bit of what the checksum is about, nothing else. Most of these would still make sense, so
+  // only the checksum can tell: a note with another velocity, a knob with another value, a date
+  const Own own = find_own(good.bytes);
+  std::vector<std::pair<size_t, size_t>> parts = own.patterns;
+  parts.push_back({own.head, own.head_size});
+  for (int i = 0; i < 300; i++) {
+    const auto &part = parts[random.below(static_cast<uint32_t>(parts.size()))];
+    f.bytes = good.bytes;
+    f.bytes[part.first + random.below(static_cast<uint32_t>(part.second))] ^= static_cast<uint8_t>(1u << random.below(8));
+    f.open();
+    if (!CHECK(!f.reader->ours())) break;
+  }
+  f.bytes = good.bytes;
+  CHECK(f.open() == nullptr && f.reader->ours());
 }
 
 namespace {
