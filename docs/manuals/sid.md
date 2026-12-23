@@ -588,7 +588,7 @@ Takes this instrument out of the band. It goes back to Solo, to its own network 
 
 For whoever uses this page with a screen reader or with the keys alone. Each browser remembers its own.
 
-<!-- shot assist go=#settings size=1440x1000 -->
+<!-- shot assist go=#settings size=1440x1000 hide=".deck" -->
 
 #### Spoken messages
 <!-- step assist-spoken target="#assist [data-assist=spoken]" -->
