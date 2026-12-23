@@ -900,7 +900,7 @@ uint32_t Looping::song_state() const
     uint32_t sum = 2166136261u;
     const auto add = [&](uint32_t n) { sum = (sum ^ n) * 16777619u; };
     add(looper_.changes() - brought_);
-    add(looper_.past_changes() - past_brought_);
+    add(looper_.song_steps() - past_brought_);
     add(renames_);
     add(static_cast<uint32_t>(tempo_));
     add(static_cast<uint32_t>(beats_));
@@ -1138,10 +1138,10 @@ void Looping::keep(Files &files, int64_t now, bool at_once)
                     memcpy(g.id, o.id, sizeof g.id);
                     g.sum = o.stored == mark(i) ? o.sum : 0;
                 }
-                const uint32_t was = looper_.changes(), past = looper_.past_changes();
+                const uint32_t was = looper_.changes(), past = looper_.song_steps();
                 looper_.empty(i, static_cast<uint64_t>(now_), *this);
                 brought_ += looper_.changes() - was;  // it takes along what it brought, and that changes no song either
-                past_brought_ += looper_.past_changes() - past;
+                past_brought_ += looper_.song_steps() - past;
                 outs_ = 0;  // there is nobody to hear it
                 o = Owner();
             }

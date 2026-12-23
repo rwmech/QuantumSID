@@ -320,10 +320,10 @@ int main()
                 const size_t size = p.looper.pattern(track, slot).empty() ? 0 : loop_json::pattern(p.looper, track, slot, data.data(), data.size());
                 all += (slot ? " " : "") + (size ? hex_of(data.data(), size) : std::string("-"));
             }
-            const uint32_t was = p.looper.changes(), past = p.looper.past_changes();
+            const uint32_t was = p.looper.changes(), past = p.looper.song_steps();
             p.looper.empty(track, p.now, p);
             p.brought += p.looper.changes() - was;
-            p.past_brought += p.looper.past_changes() - past;
+            p.past_brought += p.looper.song_steps() - past;
             p.out += all;
         } else if (what == 'I') {
             int track = 0, slot = 0;
@@ -342,10 +342,10 @@ int main()
                         one->insert(e);
                     }
                 }
-                const uint32_t was = p.looper.changes(), past = p.looper.past_changes();
+                const uint32_t was = p.looper.changes(), past = p.looper.song_steps();
                 p.looper.put(track, slot, *one);
                 p.brought += p.looper.changes() - was;
-                p.past_brought += p.looper.past_changes() - past;
+                p.past_brought += p.looper.song_steps() - past;
             }
         } else if (what == 'U') {
             bool content = p.songs.song().scenes || p.songs.song().entries;
@@ -360,7 +360,7 @@ int main()
                 }
             }
             add(p.looper.changes() - p.brought);
-            add(p.looper.past_changes() - p.past_brought);
+            add(p.looper.song_steps() - p.past_brought);
             add(p.beat.tempo);
             add(p.beat.beats_in_bar);
             p.out = std::to_string(sum) + (content ? " 1" : " 0");

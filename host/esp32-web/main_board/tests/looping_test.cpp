@@ -2444,6 +2444,57 @@ TEST(every_change_the_file_holds_makes_the_song_unsaved)
     CHECK(!song_now(s).unsaved);
 }
 
+// A key that is down in a take is not in the loop yet. If it is thrown away before, nothing of the
+// song has changed, though the past had a step for it for a while
+TEST(a_take_that_is_called_off_leaves_the_song_saved)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    s.pass(100);
+    CHECK(!s.set("\"newBars\":1,\"leadIn\":1,\"stay\":true"));
+    pad(s, s.unit, 0, 50);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+    run_clock(s);
+    s.until(1.1);
+    // In the lead-in, over a loop
+    CHECK(!s.ask("record", &s.unit, 0, ",\"on\":true,\"lead\":true"));
+    SAME(s.is(), "armed");
+    s.key(0x90, 62, 100);
+    s.pass(10);
+    s.key(0x80, 62, 0);
+    CHECK(!s.ask("record", &s.unit, 0, ",\"on\":false"));
+    s.pass(10);
+    CHECK(s.notes().size() == 1 && !song_now(s).unsaved);
+    // A new loop, saved while it is recorded, and cleared with a key down
+    CHECK(!s.ask("record", &s.other, 1, ",\"on\":true"));
+    s.pass(4000);
+    SAME(s.is(1), "over");  // past its first round
+    CHECK(!shelf(s, R"({"do":"save"})"));
+    CHECK(!song_now(s).unsaved);
+    const int undos = s.seen.past.undos;
+    const uint32_t past = s.seen.past.changes;
+    s.key(0x90, 62, 100);
+    s.pass(100);
+    CHECK(!song_now(s).unsaved);  // it is in no loop yet
+    CHECK_EQ(s.seen.past.undos, undos + 1);
+    CHECK(!s.ask("clear", &s.other, 1));
+    s.pass(10);
+    CHECK(s.notes(1).empty() && !song_now(s).unsaved);
+    CHECK(s.seen.past.undos == undos && s.seen.past.changes != past);  // a page hears of both
+    s.key(0x80, 62, 0);
+    // One that goes in does change it
+    CHECK(!s.ask("record", &s.other, 1, ",\"on\":true"));
+    s.pass(4000);
+    CHECK(!shelf(s, R"({"do":"save"})"));
+    s.key(0x90, 62, 100);
+    s.pass(100);
+    s.key(0x80, 62, 0);
+    s.pass(4000);
+    CHECK(!s.notes(1).empty() && song_now(s).unsaved);
+}
+
 // A 2026-12-22 loss of the owner: the loops that came back after a restart counted as saved, though
 // they were in no song, and New threw them away without a question. They are not saved, whether
 // the song had a name before the restart or not, and Save, Don't save and Cancel do what they say
