@@ -1067,7 +1067,7 @@ BUGS += [
      "        f.end = std::max(clock_.ticks_at(now), f.start + 1);\n        f.ready = true;\n", ""),
     ("looper_undo_random_with_keys_waiting", "common/band_looper.cpp",
      "    if (p.order > f.order) put_into(copies_[i], track, f, false);\n", ""),
-    ("looper_undo_random_with_keys_waiting", "common/band_looper.cpp",
+    ("looper_undo_with_a_key_waiting_on_another_track", "common/band_looper.cpp",
      "(!order || f.order == order) && ", ""),
     ("looper_undo_with_a_key_waiting", "common/band_looper.cpp",
      "  take.fingers = 0;\n  drop_unused_steps(track);\n", "  take.fingers = 0;\n"),

@@ -2861,6 +2861,24 @@ TEST(looper_undo_with_a_key_waiting_on_another_track) {
     CHECK(l.redo(rig.now, rig) && l.muted(2) && keys_of(rig.pattern(0)) == std::vector<int>{70});
     CHECK(l.undo(rig.now, rig) && l.undo(rig.now, rig) && !l.muted(2) && rig.pattern(0).empty());
   }
+  // A newer edit of the same loop goes: the key still waits, or the loop would play it once more
+  Rig rig;
+  Looper &l = rig.looper;
+  const uint64_t zero = rig.now + 50000;
+  rig.run_clock(zero);
+  rig.until(zero + 100000);
+  l.record(0, rig.now, rig, true);
+  const uint64_t begins = static_cast<uint64_t>(l.take_starts(0)) * 2000000 / 3840 + zero;
+  rig.until(begins - 200000);
+  key_once(rig, 70);
+  Edit e = {};
+  e.puts = true;
+  e.in = make_note(3000, 100, 50, 90);
+  CHECK(l.edit(0, 0, &e, 1) && l.undo(rig.now, rig));
+  rig.until(begins + 500000);
+  CHECK(keys_of(rig.pattern(0)) == std::vector<int>{70});
+  CHECK_EQ(rig.count_on(0), 0);
+  CHECK(l.redo(rig.now, rig) && keys_of(rig.pattern(0)) == (std::vector<int>{50, 70}));
 }
 
 // Anything in any order, with keys that wait and keys that are held on two tracks: each note has a
