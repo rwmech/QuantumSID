@@ -2507,6 +2507,26 @@ TEST(two_crashes_stop_it_until_a_normal_start)
     CHECK(lengths::of(b, 1).how == Length::How::None);
 }
 
+TEST(a_new_tune_gets_no_number_that_is_in_the_stored_order)
+{
+    // The tune with the highest number was deleted, and the board started again. The stored order
+    // still has it, so a new tune with its number would jump to its place at the next start.
+    no_tunes();
+    const uint32_t first = upload(looping(12), "First"), second = upload(looping(12), "Second");
+    const uint32_t order[] = {second + 40, second, first};
+    fake_files["/fs/order"] = std::string(reinterpret_cast<const char *>(order), sizeof order);
+    start_again();
+    const uint32_t added = upload(looping(13), "New");
+    CHECK(added > second + 40);
+    CHECK_EQ(library::index_of(added), 2);
+    start_again();
+    CHECK_EQ(library::index_of(added), 2);
+    // Garbage in it does not use up the numbers
+    fake_files["/fs/order"] = std::string(8, '\xff');
+    start_again();
+    CHECK_EQ(upload(looping(14), "Next"), added + 1);
+}
+
 TEST(lengths_leave_room_for_the_rest)
 {
     no_tunes();

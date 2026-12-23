@@ -33,6 +33,7 @@ namespace {
 
 const char *TAG = "library";
 const char *kOrderFile = "/fs/order";
+constexpr uint32_t kHighestId = 0x7fffffff;  // a higher one in the stored order is garbage
 
 Lock g_lock;
 Tune *g_tunes = nullptr;  // in playlist order
@@ -128,6 +129,10 @@ void apply_saved_order()
         ids[i] = g_tunes[i].id;
     }
     put_in_order(g_tunes, places(ids, wanted));
+    // A deleted tune stays in there until the next reorder(). A new one with its number would take its place.
+    for (const uint32_t id : wanted) {
+        g_next_id = id < kHighestId ? std::max(g_next_id, id + 1) : g_next_id;
+    }
 }
 
 }  // namespace
