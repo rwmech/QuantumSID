@@ -158,6 +158,7 @@ void controller(int number, int value)
     if (number == 64 && !(g_pedal = value >= 64)) g_by_pedal.clear();
     if (number == 121) g_controllers[1] = 0, g_controllers[11] = 127, g_bend = 0, controller(64, 0);
     if (number == 123) all_off();
+    if (number == 120) silence();
 }
 void all_off()
 {
@@ -334,6 +335,12 @@ void test_rest()
     }}});
     check(!sounding() && g_steps.empty() && !g_bend && !g_controllers[1], "takes something out of range");
     check(!g_loud_load, "loads a sound without muting");
+
+    // Controller 120, all sound off: the engine loads the sound again for it, as for a stop
+    play(1000, {{100, [] { synth::note_on(60, 100); }}, {500, [] { synth::controller(120, 0); }}});
+    check(g_silenced == 2 && !sounding(), "all sound off from a keyboard leaves a key");
+    check(!g_loud_load, "all sound off loads the sound without muting");
+    g_loud_load = false;
 }
 
 // What the band asks: is a key held here, and mute
