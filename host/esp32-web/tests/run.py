@@ -223,6 +223,8 @@ BUGS = [
     ("the_light_speaks_like_the_one_of_the_module", "light_mix.h", "n.levels_ago < kLevelsMs && ", ""),
     ("the_light_speaks_like_the_one_of_the_module", "light_mix.h", " + amber / 2", ""),
     ("a_note_and_a_beat_flash_and_go", "light_mix.h", "ago < length ? ", "true ? "),
+    ("the_light_does_not_come_back_after_weeks", "light_mix.h", "        moment.compare_exchange_strong(then, 0);\n", ""),
+    ("the_light_does_not_come_back_after_weeks", "light_mix.h", "        until.compare_exchange_strong(end, 0);\n", ""),
     ("no_try_for_home_while_units_need_the_radio", "timing.h", "    if (units_here) {", "    if (false) {"),
     ("no_try_for_home_while_units_need_the_radio", "timing.h", "    if (chosen) {", "    if (false) {"),
     ("wire_counts_everything_that_waits", "timing.h", "free_at_ = std::max(free_at_, now) +", "free_at_ = now +"),
