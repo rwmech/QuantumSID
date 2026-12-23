@@ -434,6 +434,10 @@ void room_for_wifi()
     g_largest = 100 * 1024;
     if (!engine::choose(fm, engine::kMaxVoices) || engine::voices() != 6 || engine::held_back() != 0)
         fail("a sound does not get its voices back when there is memory again", "");
+
+    // The page says how many voices fit
+    if (!engine::choose(fm, 1) || engine::voices() != 1 || engine::max_voices() != 6)
+        fail("a sound with one voice says that no more fit", "");
 }
 
 }  // namespace

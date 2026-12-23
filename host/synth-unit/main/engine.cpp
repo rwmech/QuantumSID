@@ -353,7 +353,7 @@ int held_back() { return g_held_back; }
 
 int max_voices()
 {
-    if (g_sound < 0 || g_voices == 1) return g_voices;
+    if (g_sound < 0 || sounds::kTable[g_sound].voices == 1) return g_voices;  // a drum kit is one voice
     int fixed, bytes;
     size_of(sounds::kTable[g_sound], fixed, bytes);
     return fitting(sounds::kTable[g_sound].oscs, fixed, bytes);
