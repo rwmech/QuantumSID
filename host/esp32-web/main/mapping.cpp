@@ -558,17 +558,18 @@ void Mapper::end_additions(bool there)
 bool Mapper::holds(int i) const
 {
     const Slot &s = slot_[i];
-    return s.down && s.map.mode == Mode::Hold && kind(s.map.target) == Kind::Value;
+    return s.down && s.map.mode == Mode::Hold && (kind(s.map.target) == Kind::Value || s.map.target == Target::KeyVolume);
 }
 
 // As if this button was let go, or what it has set would stay as pressed. But nobody did let go,
-// so not if that turns the volume up or a part on: this stays, and the page shows it
+// so not if that turns the volume up or a part on: this stays, and the page shows it. Where the
+// keyboard volume goes is for keep_volume().
 void Mapper::let_go(int i, Out &out)
 {
     const Map &m = slot_[i].map;
     const bool louder = (m.target == Target::Part && scale(m, 0) > scale(m, kFull)) ||
                         (m.target == Target::Volume && scale(m, 0) > out.get(m.target));
-    if (holds(i) && !louder) {
+    if (holds(i) && kind(m.target) == Kind::Value && !louder) {
         run(i, 0, 0, out);
     }
 }

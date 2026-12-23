@@ -1198,12 +1198,13 @@ public:
         return std::min({before, lowest, left}) + pulled;
     }
 
-    // Every note of the keyboard has ended. there: a button that is still held goes on
-    void let_go(bool there = false)
+    // Every note of the keyboard has ended, and what its buttons hold as well, see rest()
+    enum class Held { Gone, Quiet, Stays };
+    void let_go(Held then = Held::Quiet)
     {
         memset(held_, 0, sizeof held_);
         std::fill_n(touch_, 16, 0);
-        rest(there);
+        rest(then);
         sure = false;
     }
 
@@ -1217,7 +1218,7 @@ public:
 
     void unplugged()
     {
-        let_go();
+        let_go(Held::Gone);
         left_.clear();
         learning = false;
         normal();
@@ -1227,7 +1228,7 @@ public:
 
     void silenced()
     {
-        let_go(true);
+        let_go(Held::Stays);
         normal();
         owed = false;
         const int only = settings::get(Set::MidiChannel);
@@ -1365,17 +1366,22 @@ private:
         return std::clamp(kRest[what] + sum, kLow[what], kHigh[what]);
     }
 
-    // In Hold mode on something that is kept
-    static bool holds(const Knob &k) { return k.down && k.map.mode == Mode::Hold && mapping::kind(k.map.target) == mapping::Kind::Value; }
+    // In Hold mode on something that is kept, or on the volume
+    static bool holds(const Knob &k)
+    {
+        return k.down && k.map.mode == Mode::Hold && (k.map.target == Target::KeyVolume || mapping::kind(k.map.target) == mapping::Kind::Value);
+    }
 
-    void rest(bool there = false)
+    // A button on the volume is let go by the player only, unless its keyboard is gone. The others
+    // with the keyboard, also for a moment, but not for Stop all sound
+    void rest(Held then = Held::Gone)
     {
         for (int what = 0; what < kAll; what++) {
             std::fill_n(base_[what], 16, kRest[what]);
         }
         for (Knob &k : knobs_) {
             k.amount = 0;
-            k.down = there && holds(k);
+            k.down = holds(k) && (then == Held::Stays || (then == Held::Quiet && k.map.target == Target::KeyVolume));
         }
     }
 

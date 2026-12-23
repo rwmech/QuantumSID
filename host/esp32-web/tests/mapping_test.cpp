@@ -356,6 +356,44 @@ TEST(a_held_button_never_stays_as_pressed)
     CHECK(all_let_go(stopped));
 }
 
+TEST(a_held_button_on_the_keyboard_volume_can_be_let_go)
+{
+    for (const int way : {0, 1, 2, 3}) {
+        for (const bool backwards : {false, true}) {
+            Rig r;
+            Map m = make(Source::Controller, 21, Target::KeyVolume, Mode::Hold);
+            m.low = 40;
+            m.flags = backwards ? kReversed : 0;
+            const int up = backwards ? 127 : 40, down = backwards ? 40 : 127;
+            r.m.add(m, false, r.out);
+            r.send(0xb0, 21, 127);
+            CHECK(r.out.last(0xb0, 7, down));
+            switch (way) {
+            case 0: r.m.rest(r.out); break;
+            case 1: r.m.silenced(0, r.out); break;
+            case 2: CHECK(r.m.add(m, false, r.out) == Added::Ok); break;
+            default: CHECK(r.m.replace(r.m.count() - 1, m, r.out) == Added::Ok); break;
+            }
+            r.out.sent.clear();
+            r.m.say(Target::KeyVolume, 0, r.out);
+            CHECK(r.out.last(0xb0, 7, down));  // nobody has let go yet
+            r.send(0xb0, 21, 0);
+            CHECK(r.out.last(0xb0, 7, up));
+        }
+    }
+    // Unplugged it is normal again, and what comes later is a new press
+    Rig gone;
+    Map m = make(Source::Controller, 21, Target::KeyVolume, Mode::Hold);
+    m.low = 40;
+    m.flags = kReversed;
+    gone.m.add(m, false, gone.out);
+    gone.send(0xb0, 21, 127);
+    gone.m.unplugged(gone.out);
+    CHECK_EQ(gone.m.wants(Target::KeyVolume, 0), 127);
+    gone.send(0xb0, 21, 127);
+    CHECK_EQ(gone.m.wants(Target::KeyVolume, 0), 40);
+}
+
 TEST(a_held_button_is_let_go_when_its_map_goes)
 {
     static const Target kFour[] = {Target::Volume, Target::Part, Target::Field, Target::Chip};
