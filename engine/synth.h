@@ -125,6 +125,8 @@ class Synth {
   void start_voice(uint8_t v, uint8_t index, Key key, uint8_t osc, uint8_t stack);
   void move_voice(uint8_t v, uint8_t index, Key key);
   void release_voice(uint8_t v);
+  bool in_filter(const VoiceState &voice) const;
+  void find_filter_owner(uint8_t sid, uint8_t slot);
   void own_filter(uint8_t index, uint8_t slot, float pitch, uint8_t velocity);
 
   void control_step();

@@ -1100,6 +1100,72 @@ TEST(synth_shares_the_filter) {
   CHECK_EQ(regs()[0x17] & 7, 0);
 }
 
+TEST(synth_edit_brings_in_the_filter) {
+  // A held note goes into the filter as soon as its sound says so, whether nobody
+  // has used the filter yet or another sound has.
+  for (int before = 0; before < 2; before++) {
+    Instrument sound = plain();
+    sound.filter_mode = FILTER_LOW;
+    sound.cutoff = 400;
+    start(sound);
+    Instrument other = plain();
+    other.osc[0].filter = 1;
+    other.filter_mode = FILTER_HIGH;
+    other.cutoff = 1500;
+    synth.write_instrument(1, other);
+    if (before != 0) {
+      midi(0xC0, 1, 0);
+      down(50);
+      run(20);
+      up(50);
+      run(500);
+      midi(0xC0, 0, 0);
+    }
+    down(60);
+    run(20);
+    const int v = voice_at(60);
+    CHECK_EQ(regs()[0x17] >> v & 1, 0);
+    sound.osc[0].filter = 1;
+    synth.write_instrument(0, sound);
+    run(5);
+    CHECK(gate(v));
+    CHECK_EQ(regs()[0x17] >> v & 1, 1);
+    CHECK_EQ(regs()[0x18] >> 4, FILTER_LOW);
+    CHECK_NEAR(cutoff(), 400, 1);
+  }
+}
+
+TEST(synth_edit_leaves_the_filter_to_others) {
+  // Two parts go through the filter and the later one sets it. Without a filter in
+  // that sound the other would be routed to no output and fall silent.
+  Instrument low = plain();
+  low.osc[0].filter = 1;
+  low.filter_mode = FILTER_LOW;
+  low.cutoff = 500;
+  Instrument high = low;
+  high.filter_mode = FILTER_HIGH;
+  high.cutoff = 1500;
+  start(low, 1);
+  synth.write_instrument(1, high);
+  for (uint8_t i = 0; i < 2; i++) {
+    Part part = part_with(i, static_cast<uint8_t>(1 << i));
+    part.channel = static_cast<uint8_t>(i + 1);
+    synth.write_part(i, part);
+  }
+  down(60, 1);
+  run(5);
+  down(64, 2);
+  run(5);
+  CHECK_EQ(regs()[0x18] >> 4, FILTER_HIGH);
+  high.filter_mode = FILTER_NONE;
+  synth.write_instrument(1, high);
+  run(5);
+  CHECK_EQ(gates(), 2);
+  CHECK_EQ(regs()[0x17] & 7, 1);
+  CHECK_EQ(regs()[0x18] >> 4, FILTER_LOW);
+  CHECK_NEAR(cutoff(), 500, 1);
+}
+
 TEST(synth_parts_share_the_voices) {
   start(plain(), 1);
   for (uint8_t i = 0; i < 3; i++) {
