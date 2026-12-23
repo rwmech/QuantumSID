@@ -563,7 +563,7 @@ BUGS = [
     ("two_crashes_stop_it_until_a_normal_start", "lengths.cpp", "    g_off = g_mark.too_many();\n", "    g_off = false;\n"),
     ("two_crashes_stop_it_until_a_normal_start", "length.cpp", "    crashes += hit;\n", ""),
     ("two_crashes_stop_it_until_a_normal_start", "lengths.cpp", "    if (g_off && left > 0) {", "    if (false) {"),
-    ("two_crashes_stop_it_until_a_normal_start", "lengths.cpp", " || g_off ? open(id, kAsked)", " ? open(id, kAsked)"),
+    ("two_crashes_stop_it_until_a_normal_start", "lengths.cpp", " || g_off || t.crc_known ? open(id, kAsked)", " || t.crc_known ? open(id, kAsked)"),
     ("lengths_leave_room_for_the_rest", "library.cpp", "    if (!storage::room(data.size())) {\n        return false;\n    }\n", ""),
     ("lengths_leave_room_for_the_rest", "storage.cpp", "    if (g_ok && !g_exact && !room(bytes)) {\n        count();\n", "    if (false) {\n        count();\n"),
     ("lengths_leave_room_for_the_rest", "storage.cpp", "return g_used + bytes + kReserve <= g_total;", "return g_used + bytes <= g_total;"),
