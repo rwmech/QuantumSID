@@ -1678,6 +1678,55 @@ TEST(a_value_above_all_there_are_does_not_cost_the_others)
     }
 }
 
+// While the second page does not come nothing is saved from that instrument and nothing is set on
+// it, also when it had a whole list before it was switched off and on
+TEST(half_a_list_is_not_saved_from_and_gets_no_sounds)
+{
+    fake::Band b(1);
+    fake::Unit &u = *b.units[0];
+    for (int i = 0; i < 40; i++) {
+        u.settings.push_back({static_cast<uint16_t>(4096 + i), band::SETTING_VALUE, 0, 99, 7, "More"});
+    }
+    const auto only_one_page = [&] {
+        b.lose_type = band::MSG_SETTINGS;
+        b.lose_skip = 1;
+        b.lose_next = 1000000;
+    };
+    uint8_t kind = 0;
+    static band::SetValue kept[Conductor::kMostRows];
+    int sent = 0, count = 0;
+    uint32_t era = 0, list = 0;
+    const band::SetValue one = {4096, 0, 50};  // on the first page, so it is known already
+    const auto half = [&] {
+        CHECK(b.view().unit[0].here);
+        CHECK_EQ(b.view().unit[0].list, 0);
+        CHECK(b.main->settings(1, count, list) == nullptr);
+        CHECK_EQ(b.main->song_values(1, u.id, kind, kept, Conductor::kMostRows), -1);
+        CHECK(b.main->take_values(1, u.id, band::UNIT_SID, &one, 1, b.now, sent, era) == Conductor::Result::Gone);
+        CHECK_EQ(sent, 0);
+        CHECK(b.main->has_values(1, u.id, &one, 1));
+        b.pass(500);
+        CHECK_EQ(u.value(4096), 7);
+        CHECK(b.main->change(1, 1, 99, b.now) == Conductor::Result::Ok);  // so the first page is there
+    };
+    only_one_page();
+    b.gather();
+    b.pass(1000);
+    half();
+    b.lose_next = 0;
+    b.pass(6000);
+    CHECK(b.main->song_values(1, u.id, kind, kept, Conductor::kMostRows) >= 40);
+    only_one_page();
+    u.start_again();
+    b.pass(1500);
+    half();
+    b.lose_next = 0;
+    b.pass(6000);
+    CHECK(b.main->take_values(1, u.id, band::UNIT_SID, &one, 1, b.now, sent, era) == Conductor::Result::Ok);
+    b.pass(500);
+    CHECK_EQ(u.value(4096), 50);
+}
+
 TEST(a_whole_other_sound_makes_the_page_ask_again)
 {
     fake::Band b(1);
