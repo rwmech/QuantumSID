@@ -619,7 +619,10 @@ const char *type(uint32_t id, int song, int seconds)
     }
     library::Tune t;
     const uint8_t given_up = library::get(id, t) && !again ? t.todo & library::kGivenUp : 0;
-    tell(id, *r, given_up);
+    // As in open(): the list may know more of the first song than r, and nothing changed for that one
+    if (!(given_up && t.length.there() && (problem || song != t.first))) {
+        tell(id, *r, given_up);
+    }
     return problem;
 }
 

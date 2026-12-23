@@ -97,5 +97,14 @@ TEST(settings_that_could_not_be_saved_are_tried_again)
     fake_time += 3000000;
     settings::save_if_quiet();
     CHECK_EQ(fake_numbers["songlength"], 77);
+    CHECK(settings::set(Set::SongLength, 78));
+    fake_nvs_full = true;
+    fake_time += 3000000;
+    settings::save_if_quiet();
+    CHECK_EQ(fake_numbers["songlength"], 77);
+    fake_nvs_full = false;
+    fake_time += 3000000;
+    settings::save_if_quiet();
+    CHECK_EQ(fake_numbers["songlength"], 78);
     fake_nvs = false;
 }

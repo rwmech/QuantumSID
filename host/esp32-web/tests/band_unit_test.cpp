@@ -854,9 +854,6 @@ TEST(band_unit_tells_its_settings_and_every_change)
     CHECK(s->main.from_unit.good() - before <= static_cast<uint32_t>(s->main.pongs) + 1);
 }
 
-// The skin of the band, setting 7, which is in no list: kept, a number out of range as 0, and
-// answered with CHANGED each time, also with the same number and when a CHANGED got lost.
-// Out of the band for good it is 0 again. One that does not keep it says nothing
 // The word on a message can get lost though the message did arrive
 TEST(band_unit_tells_what_went_back_while_the_word_got_lost)
 {
@@ -901,6 +898,9 @@ TEST(band_unit_tells_what_went_back_while_the_word_got_lost)
     }
 }
 
+// The skin of the band, setting 7, which is in no list: kept, a number out of range as 0, and
+// answered with CHANGED each time, also with the same number and when a CHANGED got lost.
+// Out of the band for good it is 0 again. One that does not keep it says nothing
 TEST(band_unit_keeps_the_skin_of_the_band_and_answers_it)
 {
     const auto s = std::make_unique<Stage>();

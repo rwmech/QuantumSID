@@ -44,12 +44,35 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 
 - At 64 bars a bar key is about 15 px wide. Not changed by lane/tidy2: wider keys need a choice of layout (scroll the bars, or two rows), not tried on a tablet.
 
+## Left from the bug hunt (2026-12-23)
+
+Ten lanes went through the code and about 40 bugs are fixed with cbf4c6c. Found and not fixed:
+
+- The storage of a board is formatted by itself when the mark in its settings is gone and it does not open at the same start. Very unlikely, but every tune, sound, loop and song would be gone. The fix is reviewed on lane/ph2-store: only an empty flash is formatted. It waits for the owner, because a board that had other firmware before then needs an erase by hand, on the main board over USB.
+- lane/hold-button: a button in Hold mode that is down when the keyboard is unplugged leaves its value as pressed. For the owner: where letting go would make it louder, should it stay as pressed (as built) or come back by itself?
+- Web server: one slow client can still hold the only task. Every fix needs a number from the owner, such as a floor of 4 KB/s or a time that a client may use in all.
+- Heap while a page loads, not proven: the send buffers of lwIP for each socket and those of the Wi-Fi. Try a smaller `CONFIG_LWIP_TCP_SND_BUF_DEFAULT` on a board.
+- wifi.cpp: `home_tick()` tries again without clearing the reason of the drop, so a network without an address can still be reported as a refused password. `collect_scan()` ends at 24 networks, so a weaker main board behind them is missed. 64 characters that are not hex are taken as a password.
+- name_service.cpp: if the hotspot restarts within one round with the same address, the mDNS group may not be joined again.
+- web.cpp: `query_number()` turns -1 and 4294967296 into the default. tools/mock_server.py still takes settings one by one, the board takes all or none.
+- sound.cpp: a failed save of the next sound number is ignored, so the number of a deleted sound could be given again after a restart.
+- player.cpp: a tune picked by hand while the last one of a shuffled round plays is followed by nothing. After the tune that plays was deleted, Next starts at the top of the list.
+- library.cpp: a damaged tune file takes up space, and the page neither shows nor deletes it.
+- stage.cpp: if a save of the knobs fails just as another keyboard is plugged in, the last changes of the first one are lost. The wiring of stage.cpp has no test.
+- conductor.cpp, not proven: a list of settings that changes its length while it is half read could mark the wrong row. `KeySender` joins the held keys of all channels, so a lost note off can hang while the same note is held on another channel.
+- Engine: a part moved to another MIDI channel with the wheel up stays bent until a wheel moves there. Any edit of a part forgets a pedal that is down. The better length of long loops only helps new tunes until `kScanVersion` goes up, which works out every tune again: a choice of the owner.
+- Looper: a key that does not fit into a full loop leaves a step that does nothing. A pedal held during undo costs the redo at the end of the take. Both as before.
+- link.cpp: if the module restarts and is back within 600 ms and its first message is lost, nobody notices. The fix in the module makes that rare.
+- Synth: "all notes off" from its own keyboard does not clear the pedal of the band. To look at on the first start of the ESP32, most likely trouble first: memory with Wi-Fi, page and band, Stop with little memory, load with the page open, brownouts with the amplifier on the same USB supply.
+- Colors: notes on the playing and the first row of the roll are under 4.5 to 1 in six skins, and check_skins.py counts only the last color of a pair of variables.
+- Never read or only skimmed: usb_gear.cpp, commands.cpp, console.cpp and keeper.cpp of the MIDI bridge, half of notation.cpp, most of setups.cpp, crash loops at start.
+
 ## Song editing, left from the last review of lane/song-edit (2026-12-22)
 
 - Playing from an entry other than the first does not set the sounds of the instruments again. Told to the owner 2026-12-22, no answer yet.
 - A false mark for not saved by the loop alone: an instrument looks every 40 ms for changed values, so a pattern that moves a setting away and back within that time can pass a round with nothing told. The bar then counts as one that leaves the settings alone (`Conductor::by_loop()`), and a later round in which the value is told marks the song. 4 of 560 random stretches in the review, the same before lane/song-edit2.
 - A change by hand on an instrument while Play song still sets its sounds, until 3 s after they have arrived, is looked at only then. If the song was saved in between and a loop has turned a setting since, the song is marked once more (`told_` in `Looping`, which a save leaves as it is).
-- Stack of the task of the loops, 6,144 bytes since 2026-12-23, 5,120 before. By adding up the frames of the image, not read off a board: 4,432 for the deepest path, undo of a song change by a mapped key that also finds an instrument gone, and about 320 more with logging. It may never happen in one go. A mapped Record key comes to about 3,730. Read `loopStack` after pressing such a key. The largest frame on that path is `Conductor::let_go()` with 848, 512 of it a list of keys for each instrument, which could go into the conductor itself.
+- Stack of the task of the loops, 6,144 bytes since 2026-12-23, 5,120 before. By adding up the frames of the image, not read off a board: 4,432 for the deepest path, undo of a song change by a mapped key that also finds an instrument gone, and about 320 more with logging. It may never happen in one go. A mapped Record key comes to about 3,730. Read `loopStack` after pressing such a key. The list of keys in `Conductor::let_go()`, 512 bytes of that path, is in the conductor itself since cbf4c6c.
 - The scenes and the order are lost at a restart unless the song was saved or is in the recovery copy, which is written at most every 30 s. The loops themselves are kept for each instrument.
 
 ## Screen readers, approved by the owner (2026-12-23)
@@ -70,26 +93,20 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 
 ## Stacks and memory, read from the boards at 8d1bd33 (2026-12-22)
 
-- On the SID's ESP32 the task `sys_evt` of ESP-IDF never had more than 584 bytes of its stack left after 5 minutes, under the margin of 1 KB. On the main board 1,596. Suggested: 1 KB more for it (`CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE`), after finding out what the SID does in an event that the main board does not.
+- On the SID's ESP32 the task `sys_evt` of ESP-IDF never had more than 584 bytes of its stack left after 5 minutes, under the margin of 1 KB. On the main board 1,596. Since cbf4c6c it has 1 KB more on both. By reading, the deep part is the log line of ESP-IDF when a network has given an address. Read on 2026-12-23 after the flash: 1,600 left on the SID, 2,612 on the main board. To read again on the SID once it has joined a home network.
 - To read after an evening of use: `stacks`, `keyLockWait` and `radioLockHold` in `/api/stats` of both boards. After 17 minutes without a key the longest hold of the lock by the radio was 779 us, the slowest round of the loops 1,806 us.
 - An image of the SID's ESP32 failed once more with the compiler crash in esp_lcd_panel_rgb.c and built the second time. Read the exit code of every image before a push, not only that the script ended.
 
 ## Settings lists, lane/listfix (2026-12-22)
 
 - Fixed on lane/listfix: the unit of tests/both.h with the SID's 254 settings that was never given its list again after 9 s away. It was the test radio, with a value above the span of its row, which `decode()` refused with the whole page. The boards were not affected, see host/esp32-web/main_board/README.md. A main board now takes such a value as the highest and keeps the rest of the page, for instruments of makers that have that bug.
-- Not done: a row whose span itself is wrong (highest below lowest, or above 16383) still makes its page bad, and the main board asks for it every 0.3 s, 8 times, then after 5 s again, as long as the unit is in the band. Taking the rest of the list without that row would need a way to skip a place in the list, which the message does not have.
-- Not done: a value above 16383 in CHANGED makes the main board refuse the whole message (docs/band-protocol.md, Settings). Taking it as the highest there as well is possible, in `decode()` of Values.
 
 ## Skins over the radio and undo, left from the reviews of lane/skinpush and lane/undofix (2026-12-22)
 
 - For the owner: Clear, then record a new loop with a lead-in and an open length, then undo the Clear during the lead-in. The notes come back but the loop keeps the new take's 1 bar, so a note in bar 2 is past the end and is not heard. Retry keeps that. Suggested: undo puts back the old length too, and the take goes on as one recorded onto that loop. Not built, since it changes what the take does.
-- Undo while a key waits in the lead-in of another track takes back an older step, and when the key goes in it drops that redo. A tempo or mute step as the newest step does the same, since step() settles only the track of the step. Settling every recording track at undo could sound a key twice, once live and once from the loop.
 
 ## Settings of a unit, songs and the bench tool, left from the reviews of lane/songset and lane/tidy2 (2026-12-22)
 
-- Found by lane/songset, older than it (seen at 5848235): in tests/both.h a unit with the SID's 254 settings that is deaf for 9 s, with several values changed, is never given its list again. The main board asks for page 13 for ever. If that is in BandUnit, a real SID that drops out like that shows no settings on the main board until it restarts, and a song's sounds wait for it. Details in host/esp32-web/main_board/README.md. Next to be fixed.
-- A unit whose list is half read is not saved from and gets no sounds until it is complete (conductor.cpp, `asking`). No test reaches that state yet.
-- The CRC plant of midi_file_that_is_broken was missed before lane/songset too.
 - A skin set through the SID's /api/settings after a WELCOME is set back to the band's skin within about 0.3 s, since the main board answers a CHANGED 7 that is not the band's skin by sending its own again, once. With the band's skin at 0 the SID's own pick goes back to 0. Fits "the band skin wins". No page sets it today.
 - tools/bench/runner.js: a MAC joined to 20 or more further hex digits makes a run of 32 or more, which is kept as a hash. Any 12 to 31 digit run, such as a time in ms as text, becomes an alias. No firmware string carries either.
 - main.js: `sharesKnown` is never pruned, a few bytes for each unit ever seen in a page's life.

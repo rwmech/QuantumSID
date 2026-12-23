@@ -229,7 +229,23 @@ BUGS = [
      "} else if (voice.sustained) {\n      rank = 2;"),
     ("synth_all_off", "engine/synth.cpp", "if (cut) voices_[v].cut = true;",
      "voices_[v].cut = cut;"),
-    ("synth_all_off", "engine/synth.cpp", "part.enabled == 0 && !all_off", "part.enabled == 0"),
+    ("synth_all_off", "engine/synth.cpp",
+     "part.enabled == 0 && !heard_when_off(status, data1)", "part.enabled == 0"),
+    ("off_follows_the_wheels", "engine/synth.cpp",
+     "if ((status & 0xF0) == 0xE0) return true;", ""),
+    ("off_follows_the_wheels", "engine/synth.cpp", "number == 1 || number == 71 || number == 74 ||",
+     ""),
+    ("edit_brings_in_the_filter", "engine/synth.cpp", "if (!came_in && !gives_up) return;",
+     "if (!gives_up) return;"),
+    ("edit_leaves_the_filter_to_others", "engine/synth.cpp",
+     "if (!came_in && !gives_up) return;", "if (!came_in) return;"),
+    ("edit_gives_the_filter_back", "engine/synth.cpp", "if (!came_in && !gives_up) return;",
+     "if (!filter.silent && !gives_up) return;"),
+    ("edit_leaves_a_fading_note", "engine/synth.cpp",
+     "if (!voice.active || !in_filter(voice)) continue;",
+     "if (!voice.active || !voice.gate || !in_filter(voice)) continue;"),
+    ("edit_does_not_start_the_filter", "engine/synth.cpp", "  if (!ran) return;\n",
+     "  return;\n"),
     ("envelope_times", "engine/synth.cpp", "chip.prepare_release(index);", ""),
     ("envelope_starts", "engine/synth.cpp", "chip.prepare_attack(index);", ""),
     ("sustain_levels", "engine/synth.cpp", "osc.sustain << 4 |", "osc.sustain << 3 |"),
@@ -365,6 +381,9 @@ BUGS = [
     ("length_of_a_loop", "engine/tune_length.cpp",
      "log_[count_ - 1].time - log_[count_ - 1 - part].time",
      "log_[from_ + part].time - log_[from_].time"),
+    ("length_of_a_loop_that_ends_with_the_time", "engine/tune_length.cpp",
+     "if (!last_search_) {",
+     "if (false) {"),
     ("length_with_an_intro", "engine/tune_length.cpp",
      "log_[from_ + part].time,",
      "log_[part].time,"),
@@ -561,8 +580,8 @@ BUGS = [
      "if (since < kFine) {",
      "if (false) {"),
     ("looper_full", "common/band_looper.cpp",
-     "if (p.insert(e) < 0) take.lost = true;\n  } else",
-     "p.insert(e);\n  } else"),
+     "  if (!put_into(mine(track, slot), track, f, true)) store_.take[track].lost = true;",
+     "  put_into(mine(track, slot), track, f, true);"),
     ("looper_undo", "common/band_pattern.cpp",
      "((gone.bit[i / 32] >> (i % 32) & 1) || !same(event_[i], e))",
      "!same(event_[i], e)"),
@@ -1055,48 +1074,31 @@ BUGS += [
     # and undo keeps the length while a new loop records
     ("looper_retry_of_a_new_loop", "common/band_looper.cpp",
      "  mine(track, take.kept_slot).copy_from(before_[track]);\n", ""),
-    ("looper_undo_with_a_key_waiting_on_another_track", "common/band_looper.cpp",
-     "  if (!forward && first) settle_waiting();\n", ""),
-    ("looper_undo_with_a_key_waiting_on_another_track", "common/band_looper.cpp",
-     "  if (track >= 0) settle(track, true);", "  if (track >= 0) settle(track, false);"),
     ("looper_a_key_right_behind_the_end", "common/band_looper.cpp",
      "  if (tick >= take.until) {  // played", "  if (false) {  // played"),
     ("looper_the_clock_stops_in_a_take", "common/band_looper.cpp",
      "      end_recording(i, last);  // as", "      if (recording(i)) finish(i, before);  // as"),
-    # Undo with a key waiting: the step chosen before what was played goes in, as it was, and
-    # with undone set after the settle, the other fix that was suggested (rv-looper4)
+    # Undo with a key waiting: what was played does not go in with its step, the key is no step
+    # before it goes in, the copies of newer steps do not get it, and a step without anything stays
     ("looper_undo_with_a_key_waiting", "common/band_looper.cpp",
-     "    if (p.used && p.order == first && !p.head) settle(p.track, true);\n  }\n"
-     "  const uint32_t order = forward ? oldest_undone() : newest_done();\n",
-     "  }\n  const uint32_t order = first;\n"),
+     "      settle(track, true, order);\n", ""),
+    ("looper_undo_with_a_key_waiting_on_another_track", "common/band_looper.cpp",
+     "        f.end = std::max(clock_.ticks_at(now), f.start + 1);\n        f.ready = true;\n", ""),
+    ("looper_undo_random_with_keys_waiting", "common/band_looper.cpp",
+     "    if (p.order > f.order) put_into(copies_[i], track, f, false);\n", ""),
+    ("looper_undo_with_a_key_waiting_on_another_track", "common/band_looper.cpp",
+     "(!order || f.order == order) && ", ""),
     ("looper_undo_with_a_key_waiting", "common/band_looper.cpp",
-     "    if (p.used && p.order == first && !p.head) settle(p.track, true);\n  }\n"
-     "  const uint32_t order = forward ? oldest_undone() : newest_done();\n"
-     "  if (order == 0) return false;\n  Step what;\n"
-     "  if (about(order, what) && what.what == What::Slot && recording(what.track)) return false;\n"
-     "  for (int i = 0; i < copies_n_; i++) {\n"
-     "    Past &p = past_[i];\n    if (!p.used || p.order != order) continue;\n"
-     "    p.undone = !forward;\n",
-     "  }\n  const uint32_t order = first;\n"
-     "  if (order == 0) return false;\n  Step what;\n"
-     "  if (about(order, what) && what.what == What::Slot && recording(what.track)) return false;\n"
-     "  for (int i = 0; i < copies_n_; i++) {\n"
-     "    Past &p = past_[i];\n    if (!p.used || p.order != order) continue;\n"
-     "    p.undone = !forward;\n    if (!p.head) settle(p.track, true);\n"),
+     "    take.fingers--;\n  }\n  drop_unused_steps(track);\n", "    take.fingers--;\n  }\n"),
     ("looper_undo_with_a_key_waiting", "common/band_looper.cpp",
-     "    if (p.used && p.order == first && !p.head) settle(p.track, true);\n  }\n"
-     "  const uint32_t order = forward ? oldest_undone() : newest_done();\n"
-     "  if (order == 0) return false;\n  Step what;\n"
-     "  if (about(order, what) && what.what == What::Slot && recording(what.track)) return false;\n"
-     "  for (int i = 0; i < copies_n_; i++) {\n"
-     "    Past &p = past_[i];\n    if (!p.used || p.order != order) continue;\n"
-     "    p.undone = !forward;\n",
-     "  }\n  const uint32_t order = first;\n"
-     "  if (order == 0) return false;\n  Step what;\n"
-     "  if (about(order, what) && what.what == What::Slot && recording(what.track)) return false;\n"
-     "  for (int i = 0; i < copies_n_; i++) {\n"
-     "    Past &p = past_[i];\n    if (!p.used || p.order != order) continue;\n"
-     "    if (!p.head) settle(p.track, true);\n    p.undone = !forward;\n"),
+     "    drop_unused_steps(track);\n    p.cut(", "    p.cut("),
+    # A key that waits belongs to the pattern it was played over, and goes with that one only
+    ("song_goes_on_while_a_key_waits", "common/band_looper.cpp",
+     "  const int slot = f.slot;", "  const int slot = track_[track].slot;"),
+    ("song_goes_on_while_a_key_waits", "common/band_looper.cpp",
+     "  throw_away(track, slot);  // what", "  if (slot == track_[track].slot) throw_away(track, slot);  // what"),
+    ("song_goes_on_while_a_key_waits", "common/band_looper.cpp",
+     "(slot >= 0 && f.slot != slot)", "false"),
     ("looper_another_instrument", "common/band_looper.cpp",
      "  mine(track, slot).copy_from(p);\n  change(track, slot);",
      "  mine(track, slot).copy_from(p);"),
@@ -1234,7 +1236,7 @@ BUGS += [
     ("band_values_refused", "common/band_protocol.cpp", "p[1] > kMaxMidi || ", ""),
     ("band_settings_page_value_above_its_span", "common/band_protocol.cpp", " || span > kFullValue) {", ") {"),
     ("band_fuzz", "common/band_protocol.cpp", "if (n >= kSettingNameSize || ", "if ("),
-    ("band_fuzz", "common/band_protocol.cpp", "      if (!changed) return false;\n", ""),
+    ("band_values_refused", "common/band_protocol.cpp", "      if (!changed) return false;\n", ""),
     ("band_fuzz", "common/band_protocol.cpp", "      out.at[i].value = kFullValue;\n", ""),
     ("band_sequence", "common/band_protocol.cpp", "ahead == 0 || ", ""),
     ("band_sequence", "common/band_protocol.cpp", " || ahead > 0xFFFF - kBack", ""),
