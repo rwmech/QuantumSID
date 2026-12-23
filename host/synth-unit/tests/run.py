@@ -53,7 +53,7 @@ SOUND_BUGS = {
                  ("the demo is silent", " is silent", "the volume is not kept")),
     "too loud": ("engine.cpp", "e.synth_level = g_source.level", "e.synth_level = 8 * g_source.level",
                  ("the demo clips", " clips", "8 voices at full velocity clip")),
-    "stop does nothing": ("engine.cpp", "if (!g_voices) return true;\n    if (!load(g_source", "return true;\n    if (!load(g_source",
+    "stop does nothing": ("engine.cpp", "if (!g_voices) return true;\n    const int held_back", "return true;\n    const int held_back",
                           ("stop does not stop it",)),
     "a sound change forgets": ("engine.cpp", "        g_sound = index;\n        send_controllers();",
                                "        g_sound = index;\n        g_volume = 127, g_wheel = 0, g_bright = 64, g_pedal = false;\n"
@@ -108,6 +108,9 @@ MEMORY_BUGS = {
                                   "is tried 2 times"),
     "one voice is all that fits": ("if (g_sound < 0 || sounds::kTable[g_sound].voices == 1) return", "if (g_sound < 0 || g_voices == 1) return",
                                    "says that no more fit"),
+    "a stop forgets the short memory": ("    g_held_back += held_back;\n", "", "after a stop it no longer says"),
+    "the sound put back forgets the short memory": ("        g_held_back += old_held_back;  // it is asked only for what it had\n", "",
+                                                    "after a sound that did not load it no longer says"),
     "the chorus comes with the first sound": ("    amy_add_message(chorus_on);\n", "", "delay lines after the start"),
     # In sound_table.cpp: the piano without the margin of run.py --sizes
     "the table has no margin": ("sound_table.cpp", "demo::Style::Chords, 2048, 20384}", "demo::Style::Chords, 1920, 19968}",
