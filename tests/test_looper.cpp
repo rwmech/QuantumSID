@@ -2579,6 +2579,25 @@ TEST(looper_retry_of_a_new_loop) {
     CHECK(rig.looper.retry(0, rig.now, rig));
     CHECK(keys_of(rig.pattern(0)) == (std::vector<int>{50, 52}));
   }
+  {  // the same for a note that the page has put in during the lead-in
+    Rig rig;
+    const uint64_t zero = rig.now + 50000;
+    rig.run_clock(zero);
+    rig.until(zero + 100000);
+    rig.looper.lead_in = 1;
+    rig.looper.record(0, rig.now, rig, true);
+    const uint64_t begins = static_cast<uint64_t>(rig.looper.take_starts(0)) * 2000000 / 3840 + zero;
+    rig.until(begins - 400000);
+    band::Edit e{};
+    e.puts = true;
+    e.in = make_note(1000, 100, 55, 90);
+    CHECK(rig.looper.edit(0, 0, &e, 1));
+    rig.until(begins + 300000);
+    key_once(rig, 70);
+    rig.until(begins + 900000);
+    CHECK(rig.looper.retry(0, rig.now, rig));
+    CHECK(keys_of(rig.pattern(0)) == std::vector<int>{55});
+  }
   // Nothing taken back: empty again, with the length it began with, also after a key a little
   // early and with a length that grows while it records
   for (int bars : {0, 2}) {
@@ -2648,6 +2667,69 @@ TEST(looper_undo_with_a_key_waiting) {
   CHECK(!rig.looper.redo(rig.now, rig));
   CHECK_EQ(rig.looper.redos(), 0);
   CHECK(keys_of(rig.pattern(0)) == std::vector<int>{72});
+}
+
+// A loop is cleared and a new one begins. If undo brings the old one back under it, that keeps its
+// own length and the take goes on over it, and redo makes it the new loop again
+TEST(looper_undo_of_a_clear_in_a_new_take) {
+  for (int bars : {0, 1, 8}) {
+    for (int again : {0, 1, 2}) {  // redo, and a retry after that
+      Rig rig;
+      Looper &l = rig.looper;
+      rig.pattern(0).set_bars(3);
+      rig.pattern(0).insert(make_note(8000, 100, 50, 90));
+      rig.run_clock(rig.now + 50000);
+      rig.wait(100000);
+      l.clear(0, 0, rig.now, rig);
+      l.new_bars = static_cast<uint8_t>(bars);
+      l.record(0, rig.now, rig);
+      rig.wait(3000000);
+      CHECK(l.state(0, rig.now) == Looper::State::Recording);
+      CHECK(l.undo(rig.now, rig));
+      CHECK_EQ(rig.pattern(0).bars(), 3);
+      CHECK(l.state(0, rig.now) == Looper::State::Over);
+      rig.wait(500000);
+      CHECK_EQ(rig.pattern(0).bars(), 3);
+      if (again) {
+        CHECK(l.redo(rig.now, rig) && rig.pattern(0).empty());
+        rig.wait(4300000);
+        if (bars != 1) CHECK(l.state(0, rig.now) == Looper::State::Recording);
+      }
+      key_once(rig, 70);
+      rig.wait(100000);
+      if (again == 2 && bars != 1) {
+        CHECK(l.retry(0, rig.now, rig));
+        CHECK(rig.pattern(0).empty());
+        while (l.state(0, rig.now) == Looper::State::Armed && l.clock().ticks_at(rig.now) < 40 * 3840) rig.wait(100000);
+        rig.wait(500000);
+        CHECK(l.state(0, rig.now) == Looper::State::Recording);
+        key_once(rig, 70);
+      }
+      l.record(0, rig.now, rig);
+      rig.wait(9000000);
+      CHECK(!l.recording(0));
+      std::vector<int> keys = keys_of(rig.pattern(0));
+      std::sort(keys.begin(), keys.end());
+      CHECK(keys == (again ? std::vector<int>{70} : std::vector<int>{50, 70}));
+      if (again == 1 && bars == 0) CHECK_EQ(rig.pattern(0).bars(), 3);  // from 2 s to a little after 8 s
+      if (again && bars) CHECK_EQ(rig.pattern(0).bars(), bars);
+      while (l.undo(rig.now, rig)) {
+      }
+      CHECK(keys_of(rig.pattern(0)) == std::vector<int>{50});
+      CHECK_EQ(rig.pattern(0).bars(), 3);
+    }
+  }
+}
+
+// The numbers that tell a page of a change begin where the caller says
+TEST(looper_counts_from_a_number) {
+  Rig rig;
+  Looper &l = rig.looper;
+  l.count_from(1000);
+  CHECK(l.changes() == 1000 && l.past_changes() == 1000 && l.changed(0, 0) == 1000 && l.changed(band::kTracks - 1, band::kSlots - 1) == 1000);
+  rig.pattern(0).insert(make_note(0, 100, 50, 90));
+  l.clear(0, 0, rig.now, rig);
+  CHECK(l.changes() == 1001 && l.past_changes() == 1001 && l.changed(0, 0) == 1001 && l.changed(0, 1) == 1000);
 }
 
 // Bars, as the page drags and edits them -------------------------------------------------------

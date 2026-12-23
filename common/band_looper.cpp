@@ -337,7 +337,9 @@ void Looper::beat(const Beat &beat, uint64_t now, Host &host) {
     t.aim = song_ != nullptr;
   }
   song_first_ = song_start_;
-  song_from_ = 0;
+  song_opens_ = 0;
+  song_from_ = -song_bar_ * clock_.ticks_in_bar();
+  song_new_ = true;
 }
 
 void Looper::tick(uint64_t now, Host &host) {
@@ -423,7 +425,7 @@ void Looper::record(int track, uint64_t now, Host &host, bool lead) {
   take.fresh = !over;
   take.open = !over && new_bars == 0;
   take.bars = over ? 0 : new_bars;
-  take.first_order = order_;
+  take.first_order = take.asked_order = order_;
   std::fill(take.moved, take.moved + Take::kMoving, Take::kNever);
   if (!over) {
     p.set_bars(new_bars ? new_bars : 1);
@@ -513,6 +515,7 @@ bool Looper::retry(int track, uint64_t now, Host &host) {
   take.bars = was.bars;
   take.lead = was.lead;
   take.first_order = was.first_order;  // kept is false: the next try keeps the loop when it begins
+  take.asked_order = was.asked_order;
   std::fill(take.moved, take.moved + Take::kMoving, Take::kNever);
   if (!fresh && t.part.playing() && !t.part.changes()) {
     take.origin = t.part.origin();
@@ -874,7 +877,7 @@ void Looper::uncue(int track) {
 void Looper::arrange(uint64_t now) {
   if (!song_) return;
   const int64_t bar = clock_.ticks_in_bar();
-  bool over = (!song_->repeat || song_first_ >= song_->entries) && clock_.ticks_at(now) >= song_from_;
+  bool over = (!song_->repeat || song_first_ >= song_->entries) && clock_.ticks_at(now) >= song_opens_;
   for (int i = 0; i < kTracks; i++) {
     Track &t = track_[i];
     if (recording(i) || (t.part.changes() && !t.aim)) {
@@ -883,13 +886,13 @@ void Looper::arrange(uint64_t now) {
     }
     const int64_t done = t.part.tick() - song_from_;  // what is at that tick is still to come
     Cue c;
-    int64_t earliest = song_from_;
+    int64_t earliest = song_opens_;
     if (t.aim) {
       t.aim = false;
-      c = cue_at(*song_, song_first_, i, std::max<int64_t>(floor_div(done, bar), 0));
+      c = cue_at(*song_, song_first_, i, std::max(floor_div(done, bar), first_bar()));
       earliest = std::max(earliest, t.part.tick());  // what is on its way is cut off there
     }
-    if (c.entry < 0) c = cue_after(*song_, song_first_, i, -floor_div(-done, bar) - 1);
+    if (c.entry < 0) c = cue_after(*song_, song_first_, i, std::max(-floor_div(-done, bar), first_bar()) - 1);
     if (c.entry < 0) continue;
     over = false;
     const int64_t origin = song_from_ + c.bar * bar, at = std::max(origin, earliest);
@@ -903,17 +906,20 @@ void Looper::arrange(uint64_t now) {
   if (over) song_ = nullptr;
 }
 
-void Looper::play_song(const Song *song, int entry, uint64_t now) {
-  if (!song || entry < 0 || entry >= song->entries) return;
+void Looper::play_song(const Song *song, int entry, uint64_t now, int bar) {
+  if (!song || entry < 0 || entry >= song->entries || bar < 0 || bar >= song->order[entry].bars) return;
   leave_song();
   song_ = song;
   song_start_ = song_first_ = entry;
-  song_from_ = 0;
+  song_bar_ = bar;
+  song_opens_ = 0;
   for (int i = 0; i < kTracks; i++) {
     end_recording(i, now);
     track_[i].aim = true;
-    if (clock_.running()) song_from_ = std::max(song_from_, next_bar(i, now));  // the same for all
+    if (clock_.running()) song_opens_ = std::max(song_opens_, next_bar(i, now));  // the same for all
   }
+  song_from_ = song_opens_ - bar * clock_.ticks_in_bar();
+  song_new_ = true;
 }
 
 void Looper::leave_song() {
@@ -932,7 +938,7 @@ void Looper::stop_song(uint64_t now) {
 
 Looper::Place Looper::song_place(uint64_t now) const {
   Place p;
-  if (!song_ || !clock_.running()) return p;
+  if (!song_ || !clock_.running() || clock_.ticks_at(now) < song_opens_) return p;
   const int64_t bar = clock_.ticks_in_bar();
   int64_t began = 0;
   p.entry = entry_at(*song_, song_first_, floor_div(clock_.ticks_at(now) - song_from_, bar), began);
@@ -942,6 +948,7 @@ Looper::Place Looper::song_place(uint64_t now) const {
 
 // What the song says for the tick up to which that track has been sent
 int Looper::song_wants(int track) const {
+  if (track_[track].part.tick() < song_opens_) return kAny;
   const Cue c = cue_at(*song_, song_first_, track, floor_div(track_[track].part.tick() - song_from_, clock_.ticks_in_bar()));
   return c.entry < 0 ? kAny : c.slot < kSlots ? c.slot : kSilent;
 }
@@ -972,11 +979,19 @@ void Looper::song_changed(const Was &was, const Moved &moved, uint64_t now) {
     }
     return;
   }
+  // The bar counts as long as that entry is there and has it
+  const auto stays = [&](int entry, int64_t at) {
+    return at > 0 && entry >= 0 && entry < std::min(moved.count, kMostEntries) && moved.to[entry] < song_->entries &&
+           at < song_->order[moved.to[entry]].bars;
+  };
+  if (!stays(song_start_, song_bar_)) song_bar_ = 0;
   song_start_ = std::min<int>(entry_now(moved, song_start_), song_->entries - 1);
   const int64_t bar = clock_.ticks_in_bar(), tick = clock_.ticks_at(now);
   const int playing = was.place.entry;
   if (!clock_.running()) return;  // it begins with song_start_, see beat()
-  if (playing < 0 && tick < song_from_) {  // it is still to begin
+  const bool begins = playing < 0 && tick < song_opens_;
+  if (begins) {  // it is still to
+    if (!stays(song_first_, first_bar())) song_from_ = song_opens_;
     song_first_ = entry_now(moved, song_first_);
   } else if (playing < 0) {  // it is over, only a take goes on
     song_first_ = song_->entries;
@@ -996,16 +1011,18 @@ void Looper::song_changed(const Was &was, const Moved &moved, uint64_t now) {
       }
     }
   }
+  song_new_ = song_new_ && begins;
+  song_opens_ = std::max(song_opens_, song_from_);
   for (int i = 0; i < kTracks; i++) {
     Track &t = track_[i];
     const bool theirs = t.part.changes() && !t.cued && !t.aim;  // somebody has the track
     uncue(i);
     if (recording(i)) t.aim = false;
     if (recording(i) || theirs || t.aim) continue;
-    if (t.part.tick() <= song_from_) {
+    if (t.part.tick() <= song_opens_) {
       // Unless the entry only says that it goes on, and that is what plays
-      const Cue c = cue_at(*song_, song_first_, i, 0);
-      t.aim = c.bar >= 0 || t.part.pattern() != (c.slot < kSlots ? &mine(i, c.slot) : nullptr);
+      const Cue c = cue_at(*song_, song_first_, i, first_bar());
+      t.aim = song_new_ || c.bar >= 0 || t.part.pattern() != (c.slot < kSlots ? &mine(i, c.slot) : nullptr);
       continue;
     }
     // It has the track if that plays what it wanted
@@ -1256,9 +1273,15 @@ void Looper::open(int track, int slot) {
   if (!t.part.playing() && !t.part.coming()) t.slot = static_cast<uint8_t>(slot);
 }
 
+// While a song plays, its next pattern waits in nearly every part, also in one that is silent now
+bool Looper::in_play(int track) const {
+  const Track &t = track_[track];
+  return t.part.changes() && !t.cued ? t.part.coming() != nullptr : t.part.playing();
+}
+
 void Looper::turn_to(int track, int slot, uint64_t now) {
   Track &t = track_[track];
-  const bool plays = t.part.changes() ? t.part.coming() != nullptr : t.part.playing();
+  const bool plays = in_play(track);
   t.slot = static_cast<uint8_t>(slot);
   if (!plays) return;
   t.cued = false;
@@ -1270,7 +1293,10 @@ bool Looper::choose(int track, int slot, uint64_t now) {
   if (track_[track].slot == slot) return true;
   settle(track, true);  // what was played so far belongs to the one that was open
   const int place = new_step(What::Slot, track);
-  if (place >= 0) past_[place].slot = track_[track].slot;
+  if (place >= 0) {
+    past_[place].slot = track_[track].slot;
+    past_[place].to = static_cast<uint8_t>(slot);
+  }
   turn_to(track, slot, now);
   return true;
 }
@@ -1456,6 +1482,11 @@ void Looper::empty(int track, uint64_t now, Host &host) {
   set(track, Settings(), now, host);
 }
 
+void Looper::count_from(uint32_t n) {
+  for (uint32_t(&track)[kSlots] : changed_) std::fill(track, track + kSlots, n);
+  changes_ = past_changes_ = n;
+}
+
 uint32_t Looper::changes(int track) const {
   uint32_t sum = 0;
   for (const uint32_t n : changed_[real(track)]) sum += n;
@@ -1481,9 +1512,8 @@ bool Looper::step(bool forward, uint64_t now, Host &host) {
     if (!p.used || p.order != order) continue;
     p.undone = !forward;
     if (p.what == What::Slot) {
-      const uint8_t was = track_[p.track].slot;
-      turn_to(p.track, p.slot, now);
-      p.slot = was;
+      const int from = forward ? p.slot : p.to, to = forward ? p.to : p.slot;
+      if (track_[p.track].slot == from || !in_play(p.track)) turn_to(p.track, to, now);
       continue;
     }
     if (p.head) {
@@ -1500,8 +1530,23 @@ bool Looper::step(bool forward, uint64_t now, Host &host) {
     take.kept_round = Take::kNever;
     const int bars = mine(track, p.slot).bars();
     mine(track, p.slot).swap(copies_[i]);
-    if (take.on && p.slot == track_[track].slot && !take.over) {
-      mine(track, p.slot).set_bars(bars);  // it is still being recorded
+    if (take.on && p.slot == track_[track].slot) {
+      const bool older = p.order <= take.asked_order, empty = mine(track, p.slot).empty();
+      if (older && !empty && !take.over) {
+        // The loop that was there before the new one is back, as long as it was. So the take goes on
+        // over that one: with the length of the new one it would stay so, and no step could undo it
+        take.turned = true;
+        take.was_fresh = take.fresh;
+        take.was_open = take.open;
+        take.over = true;
+        take.fresh = take.open = false;
+      } else if (older && empty && take.turned) {  // and gone again: the new loop as it was
+        take.over = take.turned = false;
+        take.fresh = take.was_fresh;
+        take.open = take.was_open;
+      } else if (!take.over) {
+        mine(track, p.slot).set_bars(bars);  // it is still being recorded
+      }
     }
     // A step from before the take changes the loop as it was then, so a retry goes back to that
     if (before_ && take.on && take.kept && p.slot == take.kept_slot && p.order <= take.first_order) {

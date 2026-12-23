@@ -191,6 +191,7 @@ struct Take {
   bool open = false;   // the length is not known yet
   bool over = false;
   bool fresh = false;  // there was nothing before it
+  bool turned = false, was_fresh = false, was_open = false;  // undo has brought an older loop back under it
   bool pedal_down = false, bent = false;
   bool lost = false;        // the pattern was full
   int fingers = 0;          // how many are used
@@ -202,6 +203,7 @@ struct Take {
   uint8_t lead = 0;         // bars of lead-in before it, 0 for none
   uint8_t bars = 0;         // of a new loop as it began, 0: until it is stopped
   uint32_t first_order = 0; // the newest step of the past when it began. Its own come after
+  uint32_t asked_order = 0; // and when somebody asked for it. In between is the lead-in
   bool kept = false;        // LoopStore::before has the loop as it was when the take began, after the lead-in
   uint8_t kept_slot = 0;    // of that loop
   int64_t kept_round = kNever;  // the round whose state before is in the past
@@ -340,8 +342,11 @@ class Looper {
   // A song ------------------------------------------------------------------------------
   // It belongs to the caller and has to stay where it is. Starts with that entry on the next bar
   // line, or with the clock. Whoever plays, stops or records a track meanwhile has it until the
-  // next entry that says something about that track, and recording keeps it until it ends
-  void play_song(const Song *song, int entry, uint64_t now);
+  // next entry that says something about that track, and recording keeps it until it ends.
+  // bar: of that entry, from 0. Every track then begins where it would be there: a pattern that
+  // started earlier, also in an entry before, comes in at its place. The notes and controllers
+  // from before that place are not played late. When the clock starts again it is that bar again
+  void play_song(const Song *song, int entry, uint64_t now, int bar = 0);
   void leave_song();             // every track goes on with the loop it plays
   void stop_song(uint64_t now);  // and stops, on the next bar line
   const Song *song() const { return song_; }
@@ -430,7 +435,9 @@ class Looper {
   void open(int track, int slot);  // which one is recorded and edited. Not while the track plays
   // The same as somebody chooses it, a step of the past. A loop that plays, or is about to, makes
   // room for the new one on the next bar line. One that is silent, or about to stop, stays so.
-  // False while the track records: nothing has changed. Undo of it does nothing then either
+  // While a song plays the track, only the pattern it plays counts, not the next one of the song.
+  // False while the track records: nothing has changed. Undo of it does nothing then either. Undo
+  // and redo leave alone what plays if the song has turned the track to yet another one since
   bool choose(int track, int slot, uint64_t now);
 
   // What is there. With a track or slot that does not exist it is that of the first --------
@@ -444,6 +451,9 @@ class Looper {
   const Pattern &pattern(int track, int slot) const { return store_.pattern[real(track)][valid(0, slot) ? slot : 0]; }
   uint32_t changed(int track, int slot) const { return changed_[real(track)][valid(0, slot) ? slot : 0]; }  // another number each time
   uint32_t changes() const { return changes_; }  // the same for all patterns together
+  // All these numbers begin here, before anything else is done. So that who has seen them before a
+  // restart does not take what he finds after it for the same
+  void count_from(uint32_t n);
   int64_t ticks_of(int track, int slot) const;  // how long a pattern is
   uint32_t changes(int track) const;  // the same for all patterns of a track together
   // The tick from which a change of this track can still be heard in full
@@ -467,6 +477,7 @@ class Looper {
     What what = What::Edit;
     int8_t track = 0;  // -1: the song
     uint8_t slot = 0;  // of the loop. Of What::Slot the one that was open, and the copy is not used
+    uint8_t to = 0;    // of What::Slot the one that was opened
     uint32_t order = 0;  // of its step
   };
   class Wire : public Part::Out {
@@ -495,6 +506,7 @@ class Looper {
   int song_wants(int track) const;
   int entry_now(const Moved &moved, int entry) const;
   void turn_to(int track, int slot, uint64_t now);  // as choose() says
+  bool in_play(int track) const;  // it plays, or is about to because somebody said so
   void settle(int track, bool all);  // what is ready goes into the pattern
   void put(int track, const Finger &f);
   void put_control(int track, const Finger &f, uint32_t at, int64_t length);
@@ -539,8 +551,12 @@ class Looper {
   uint32_t changes_ = 0;
   const Song *song_ = nullptr;
   int song_start_ = 0;     // the entry it begins with when the clock starts again
+  int song_bar_ = 0;       // and the bar of it
   int song_first_ = 0;     // the one that began at this tick:
   int64_t song_from_ = 0;
+  int64_t song_opens_ = 0;  // and here it is heard from: later if it was started inside that entry
+  bool song_new_ = false;   // so by play_song() or the clock, and nothing has changed it since
+  int64_t first_bar() const { return (song_opens_ - song_from_) / clock_.ticks_in_bar(); }
   static constexpr int8_t kAny = -1, kSilent = -2;  // in Was::wants
 };
 

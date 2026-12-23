@@ -806,6 +806,209 @@ TEST(song_opens_another_pattern) {
   rig.halt();
 }
 
+// The next pattern of the song waits in a silent part too. It is not about to play what is opened
+TEST(song_opens_a_pattern_of_a_silent_track) {
+  Rig rig;
+  for (int slot = 0; slot < 4; slot++) rig.store->pattern[0][slot].insert(make_note(0, 100, 60 + slot, 90));
+  Looper &l = rig.looper;
+  rig.song.scenes = rig.song.entries = 2;
+  rig.song.scene[0][0] = band::kNothing;
+  rig.song.scene[1][0] = 1;
+  rig.song.order[0] = {0, 4};
+  rig.song.order[1] = {1, 4};
+  l.play_song(&rig.song, 0, rig.now);
+  rig.run_clock(rig.now + 50000);
+  rig.until(rig.zero + 2500000);
+  const auto silent = [&](int slot) {
+    rig.until(rig.now + 1000000);
+    return !l.part(0).pattern() && l.part(0).coming() == &rig.store->pattern[0][1] && l.slot(0) == slot;
+  };
+  CHECK(l.choose(0, 3, rig.now) && silent(3));
+  CHECK(l.undo(rig.now, rig) && silent(0));
+  CHECK(l.redo(rig.now, rig) && silent(3));
+  CHECK(l.undo(rig.now, rig) && silent(0));
+  CHECK(rig.of(0).empty());
+  rig.until(rig.zero + 8500000);
+  CHECK(l.part(0).pattern() == &rig.store->pattern[0][1] && l.slot(0) == 1);
+}
+
+// Undo of an opened pattern goes from the one to the other. If the song or somebody has turned the
+// track to a third one since, that stays
+TEST(song_undo_of_an_opened_pattern_leaves_another_alone) {
+  Rig rig;
+  for (int slot = 0; slot < 4; slot++) rig.store->pattern[0][slot].insert(make_note(0, 100, 60 + slot, 90));
+  Looper &l = rig.looper;
+  rig.song.scenes = rig.song.entries = 2;
+  rig.song.scene[0][0] = 1;
+  rig.song.scene[1][0] = 2;
+  rig.song.order[0] = {0, 4};
+  rig.song.order[1] = {1, 40};
+  l.play_song(&rig.song, 0, rig.now);
+  rig.run_clock(rig.now + 50000);
+  rig.until(rig.zero + 1000000);
+  const auto plays = [&](int slot) {
+    rig.until(rig.now + 2100000);
+    return l.part(0).pattern() == &rig.store->pattern[0][slot] && l.slot(0) == slot;
+  };
+  CHECK(l.choose(0, 3, rig.now) && plays(3));
+  CHECK(l.undo(rig.now, rig) && plays(1));
+  CHECK(l.redo(rig.now, rig) && plays(3));
+  rig.until(rig.zero + 9000000);
+  CHECK(plays(2));
+  CHECK(l.undo(rig.now, rig) && l.undos() == 0 && plays(2));
+  CHECK(l.redo(rig.now, rig) && l.undos() == 1 && plays(2));
+  // Nothing plays: then it only says which one is open, and goes where the step says
+  l.stop_song(rig.now);
+  rig.until(rig.now + 2100000);
+  CHECK(l.undo(rig.now, rig) && l.slot(0) == 1);
+  CHECK(l.redo(rig.now, rig) && l.slot(0) == 3);
+}
+
+// Started at a bar inside an entry it plays what is heard from there on when it is started at the
+// beginning of that entry, at the same places of all patterns. Only the notes that would have
+// begun before are missing
+TEST(song_from_a_bar_of_an_entry) {
+  int inside = 0, earlier = 0;
+  for (uint32_t seed = 1; seed <= 60; seed++) {
+    test::Random random(seed * 97);
+    const auto below = [&](int n) { return static_cast<int>(random.below(static_cast<uint32_t>(n))); };
+    Rig whole, part;
+    Song &song = whole.song;
+    song.scenes = 4;
+    song.entries = static_cast<uint8_t>(1 + below(5));
+    song.repeat = below(2);
+    for (int t = 0; t < 4; t++) {
+      for (int slot = 0; slot < 3; slot++) fill(whole.store->pattern[t][slot], random, 6, 1 + below(5), 4);
+      for (int s = 0; s < 4; s++) {
+        const int x = below(6);
+        song.scene[s][t] = x < 3 ? static_cast<uint8_t>(x) : x == 3 ? band::kNothing : band::kGoesOn;
+      }
+      for (int slot = 0; slot < 3; slot++) part.store->pattern[t][slot].copy_from(whole.store->pattern[t][slot]);
+    }
+    for (int i = 0; i < song.entries; i++) song.order[i] = {static_cast<uint8_t>(below(4)), static_cast<uint8_t>(1 + below(6))};
+    part.song = song;
+    const int entry = below(song.entries), bar = below(song.order[entry].bars);
+    inside += bar > 0;
+    for (int t = 0; t < 4; t++) earlier += bar > 0 && entry > 0 && song.scene[song.order[entry].scene][t] == band::kGoesOn;
+    whole.looper.play_song(&whole.song, entry, whole.now);
+    whole.run_clock(whole.now + 50000);
+    // Half of them while the clock runs already: on the next bar line
+    int line = 0;
+    if (below(2)) {
+      part.run_clock(part.now + 50000);
+      part.until(part.zero + 3000000);
+      line = 2;
+    }
+    part.looper.play_song(&part.song, entry, part.now, bar);
+    if (!line) part.run_clock(part.now + 50000);
+    CHECK_EQ(part.looper.song_place(part.now).entry, -1);
+    // To and fro once more: a clock that starts again begins at that bar again
+    if (below(3) == 0) {
+      part.until(part.now + 1500000);  // before a short song is over
+      part.halt();
+      part.sent.clear();
+      part.run_clock(part.now + 50000);
+      line = 0;
+    }
+    const uint64_t length = 30000000;
+    whole.until(whole.zero + static_cast<uint64_t>(bar) * 2000000 + length);
+    part.until(part.zero + static_cast<uint64_t>(line) * 2000000 + length - 500000);
+    const Looper::Place a = whole.looper.song_place(whole.now - 500000), b = part.looper.song_place(part.now);
+    CHECK_EQ(a.entry, b.entry);
+    if (a.entry >= 0) CHECK_EQ(a.began - bar * 3840, b.began - line * 3840);
+    for (int t = 0; t < 4; t++) {
+      const int64_t end = 14 * 3840;
+      std::vector<Note> x, y;
+      for (Note n : whole.of(t)) {
+        std::get<0>(n) -= bar * 3840;
+        if (std::get<1>(n) == 0x90 && std::get<0>(n) >= 0 && std::get<0>(n) < end) x.push_back(n);
+      }
+      for (Note n : part.of(t)) {
+        std::get<0>(n) -= line * 3840;
+        if (std::get<1>(n) == 0x90 && std::get<0>(n) < end) y.push_back(n);
+      }
+      std::sort(x.begin(), x.end());
+      std::sort(y.begin(), y.end());
+      if (!CHECK(x == y)) printf("    seed %u track %d entry %d bar %d: %zu and %zu\n", static_cast<unsigned>(seed), t, entry, bar, x.size(), y.size());
+    }
+  }
+  CHECK(inside > 20 && earlier > 5);
+  Rig rig;
+  rig.song.scenes = rig.song.entries = 1;
+  rig.song.order[0] = {0, 3};
+  rig.looper.play_song(&rig.song, 0, rig.now, 3);
+  CHECK(rig.looper.song() == nullptr);
+  rig.looper.play_song(&rig.song, 0, rig.now, -1);
+  CHECK(rig.looper.song() == nullptr);
+  rig.looper.play_song(&rig.song, 0, rig.now, 2);
+  CHECK(rig.looper.song() == &rig.song);
+}
+
+// The song changes between "play from there" and the bar line
+TEST(song_from_a_bar_that_goes_away_before_it_starts) {
+  for (int kind = 0; kind < 4; kind++) {
+    Rig rig;
+    Looper &l = rig.looper;
+    Song &song = rig.song;
+    for (int slot = 0; slot < 2; slot++) {
+      Pattern &p = rig.store->pattern[0][slot];
+      p.set_bars(4);
+      for (int i = 0; i < 4; i++) p.insert(make_note(static_cast<uint32_t>(i * 3840 + 10), 100, 40 + 10 * slot + i, 90));
+    }
+    song.scenes = 3;
+    song.entries = 3;
+    song.scene[0][0] = 0;
+    song.scene[1][0] = band::kGoesOn;
+    song.scene[2][0] = 1;
+    song.order[0] = {0, 5};
+    song.order[1] = {1, 4};
+    song.order[2] = {2, 4};
+    l.play(0, 0, rig.now);  // the pattern that goes on there plays already, at another place
+    rig.run_clock(rig.now + 50000);
+    rig.until(rig.zero + 1000000);
+    l.play_song(&song, 1, rig.now, 2);
+    rig.until(rig.now + 100000);
+    const Looper::Was was = l.song_was(rig.now);
+    CHECK_EQ(was.place.entry, -1);
+    Looper::Moved moved;
+    moved.count = 3;
+    for (int i = 0; i < 3; i++) moved.to[i] = static_cast<uint8_t>(i);
+    if (kind == 1) song.order[1].bars = 2;  // cut shorter: from its start
+    if (kind == 2) {                        // gone: the next one, from its start
+      song.order[1] = song.order[2];
+      song.entries = 2;
+      moved.to[1] = band::kNothing;
+      moved.to[2] = 1;
+    }
+    if (kind == 3) {  // one before it is gone: it is the same
+      song.order[0] = song.order[1];
+      song.order[1] = song.order[2];
+      song.entries = 2;
+      song.scene[1][0] = 0;  // nothing before it that could go on
+      moved.to[0] = band::kNothing;
+      moved.to[1] = 0;
+      moved.to[2] = 1;
+    }
+    l.song_changed(was, moved, rig.now);
+    rig.sent.clear();
+    rig.until(rig.zero + 4000000 - 1000);
+    const Looper::Place p = l.song_place(rig.now);
+    // Bars since the start of the entry, and the note: the bar 2 + 5 of the pattern of 4 is 3
+    const int bars[] = {2, 0, 0, 2}, first[] = {43, 41, 50, 42};
+    CHECK_EQ(p.entry, kind == 3 ? 0 : 1);
+    CHECK_EQ((3840 - p.began) / 3840, bars[kind]);
+    const std::vector<Note> notes = rig.of(0);
+    CHECK(notes.size() == 2 && std::get<2>(notes[0]) == first[kind]);
+    // And with the clock from there
+    rig.halt();
+    rig.sent.clear();
+    rig.run_clock(rig.now + 50000);
+    rig.until(rig.zero + 1000000);
+    CHECK_EQ(-l.song_place(rig.now).began / 3840, bars[kind]);
+    CHECK(!rig.of(0).empty() && std::get<2>(rig.of(0)[0]) == first[kind]);
+  }
+}
+
 // Files -------------------------------------------------------------------------------------
 
 namespace {
