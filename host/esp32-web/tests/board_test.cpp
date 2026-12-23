@@ -2521,7 +2521,16 @@ TEST(a_typed_length_counts_for_a_tune_that_is_given_up)
     CHECK_EQ(l.ms, 30000);
     CHECK(near(lengths::of(id, 1), 12));  // and this one is known until the board restarts
     CHECK(library::get(id, t) && near(t.length, 12));
+    CHECK(lengths::type(id, 2, 40) != nullptr);  // refused, the storage is still full
+    CHECK(library::get(id, t) && near(t.length, 12));
+    CHECK(lengths::type(id, 1, 40) != nullptr);
+    CHECK(library::get(id, t) && near(t.length, 12));
     g_disk_full = false;
+    CHECK(lengths::type(id, 2, 50) == nullptr);
+    CHECK(library::get(id, t) && near(t.length, 12));
+    CHECK_EQ(lengths::of(id, 2).ms, 50000);
+    CHECK(lengths::type(id, 1, 40) == nullptr);
+    CHECK(library::get(id, t) && t.length.how == Length::How::Typed);
 }
 
 TEST(a_new_tune_gets_no_number_that_is_in_the_stored_order)
