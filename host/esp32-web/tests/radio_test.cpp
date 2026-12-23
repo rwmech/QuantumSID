@@ -651,11 +651,12 @@ TEST(radio_that_is_dead_is_noticed_with_units_in_the_band)
 {
     using namespace band_radio;
     const uint8_t x[3] = {1, 2, 3};
-    enum { Silent, Refuses, Away };
-    for (int how : {Silent, Refuses, Away}) {
+    enum { Silent, Refuses, Away, Full };
+    for (int how : {Silent, Refuses, Away, Full}) {
         stop();
         CHECK(start(Role::Main));
         fake_now.refuses = how == Refuses;
+        fake_now.full = how == Full;  // a busy Wi-Fi, which is no reason for these 9 s
         RadioWatch watch;
         Event e;
         int sick = 0;
@@ -672,9 +673,9 @@ TEST(radio_that_is_dead_is_noticed_with_units_in_the_band)
                 fake_now.told(all ? kEverybody : kA, all ? ESP_NOW_SEND_SUCCESS : ESP_NOW_SEND_FAIL);
             }
             const Figures f = figures();
-            sick += watch.sick(esp_timer_get_time(), f.sent + f.to_all, f.confirmed + f.failed, f.refused + f.silent);
+            sick += watch.sick(esp_timer_get_time(), f.sent + f.to_all, f.confirmed + f.failed, f.refused + f.silent, f.full);
         }
-        CHECK_EQ(sick, how == Away ? 0 : 1);  // a unit that is away is no reason
+        CHECK_EQ(sick, how == Away || how == Full ? 0 : 1);  // a unit that is away is no reason
     }
     stop();
 }
@@ -714,7 +715,7 @@ TEST(radio_that_only_answers_late_is_not_started_again)
                                       there || to == text(kEverybody) ? ESP_NOW_SEND_SUCCESS : ESP_NOW_SEND_FAIL);
                     }
                     const Figures f = figures();
-                    sick += watch.sick(esp_timer_get_time(), f.sent + f.to_all, f.confirmed + f.failed, f.refused + f.silent);
+                    sick += watch.sick(esp_timer_get_time(), f.sent + f.to_all, f.confirmed + f.failed, f.refused + f.silent, f.full);
                 }
                 CHECK_EQ(sick, 0);
             }

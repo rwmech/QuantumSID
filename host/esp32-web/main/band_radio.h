@@ -58,6 +58,7 @@ struct Figures {
     uint32_t dropped;  // came in while the queue was full
     uint32_t refused;  // no room to send, or the radio did not take it
     uint32_t silent;   // the radio did not say in time how it went
+    uint32_t full;     // of refused: the radio had no memory for it just then
 };
 
 // After esp_wifi_start(), and with power saving off. Again after stop() is fine.
