@@ -38,14 +38,6 @@ std::atomic<bool> g_bar{false}, g_looking{false}, g_dark{false};
 
 uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000) + 1; }
 
-uint32_t since(uint32_t now, uint32_t then)
-{
-    if (then == 0) {
-        return light::kNever;
-    }
-    return now - then < UINT32_MAX / 2 ? now - then : 0;  // it may have happened just after `now`
-}
-
 void show(light::Colour c)
 {
     static uint8_t bytes[3];  // the driver reads it after we are back
@@ -66,17 +58,17 @@ void light_task(void *)
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(kStepMs));
         const uint32_t now = now_ms();
-        const uint32_t levels = g_levels, until = g_error_until;
+        const uint32_t levels = g_levels;
         light::Now n;
         n.percent = g_dark ? 0 : g_percent.load();
-        n.error = until != 0 && static_cast<int32_t>(until - now) > 0;
+        n.error = light::lasts(now, g_error_until);
         n.looking = g_looking;
         for (int i = 0; i < 3; i++) {
             n.level[i] = static_cast<uint8_t>(levels >> 8 * i);
         }
-        n.levels_ago = since(now, g_levels_at);
-        n.flash_ago = since(now, g_note_at);
-        n.beat_ago = since(now, g_beat_at);
+        n.levels_ago = light::ago(now, g_levels_at);
+        n.flash_ago = light::ago(now, g_note_at);
+        n.beat_ago = light::ago(now, g_beat_at);
         n.bar = g_bar;
         n.clock = now;
         const light::Colour c = light::mix(n);

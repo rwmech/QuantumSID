@@ -19,6 +19,7 @@ namespace {
 constexpr size_t kHeader = 12;
 constexpr size_t kMaxLabel = 63;  // RFC 1035 2.3.4
 constexpr size_t kMaxName = 255;
+constexpr uint8_t kPointer = 0xc0;
 constexpr int kMostQuestions = 32;
 constexpr uint16_t kTypeA = 1;
 constexpr uint16_t kTypeAny = 255;
@@ -47,6 +48,42 @@ size_t question_end(const uint8_t *msg, size_t len)
     }
     at += 1 + 4;  // the end of the name, type and class
     return at <= len ? at : 0;
+}
+
+// The same for a name in mDNS, which may go on at an earlier place of the packet, RFC 1035 4.1.4.
+// Every jump goes further back than the one before, so it can not run in circles.
+size_t name_end(const uint8_t *msg, size_t len, size_t at)
+{
+    size_t end = 0, part = at, size = 0;
+    while (at < len && msg[at] != 0) {
+        if (msg[at] <= kMaxLabel) {
+            size += 1 + msg[at];
+            at += 1 + msg[at];
+            if (size >= kMaxName) {
+                return 0;
+            }
+            continue;
+        }
+        if (msg[at] < kPointer || at + 2 > len) {
+            return 0;
+        }
+        end = end ? end : at + 2;
+        at = get16(msg + at) & 0x3fff;
+        if (at < kHeader || at >= part) {
+            return 0;
+        }
+        part = at;
+    }
+    return at >= len ? 0 : end ? end : at + 1;
+}
+
+// The label at p, or the one that a pointer there leads to
+const uint8_t *label(const uint8_t *msg, const uint8_t *p)
+{
+    while (*p >= kPointer) {
+        p = msg + (get16(p) & 0x3fff);
+    }
+    return p;
 }
 
 char lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; }
@@ -87,13 +124,14 @@ const char *const kProbes[] = {
     "network-test.debian.org",
 };
 
-// True if the name at p is a and b in one, whatever the case. question_end has checked it.
-bool is_name(const uint8_t *p, const char *a, const char *b)
+// True if the name at p is a and b in one, whatever the case. question_end or name_end
+// has checked it.
+bool is_name(const uint8_t *msg, const uint8_t *p, const char *a, const char *b)
 {
     const size_t first = strlen(a), all = first + strlen(b);
     const auto wanted = [&](size_t i) { return i < first ? a[i] : b[i - first]; };
     size_t at = 0;
-    for (; *p != 0; p += 1 + *p) {
+    for (p = label(msg, p); *p != 0; p = label(msg, p + 1 + *p)) {
         if (at > 0 && (at >= all || wanted(at++) != '.')) {
             return false;
         }
@@ -107,15 +145,16 @@ bool is_name(const uint8_t *p, const char *a, const char *b)
     return at == all;
 }
 
-bool is_ours(const uint8_t *name, const char *own_name)
+bool is_ours(const uint8_t *msg, const char *own_name)
 {
+    const uint8_t *name = msg + kHeader;
     for (const char *probe : kProbes) {
-        if (is_name(name, probe, "")) {
+        if (is_name(msg, name, probe, "")) {
             return true;
         }
     }
     for (const char *end : kEnds) {
-        if (is_name(name, own_name, end)) {
+        if (is_name(msg, name, own_name, end)) {
             return true;
         }
     }
@@ -157,8 +196,7 @@ size_t dns_reply(uint8_t *msg, size_t len, uint32_t ip, const char *own_name, co
     if (end == 0) {
         return 0;  // damaged
     }
-    const uint8_t *name = msg + kHeader;
-    const bool known = is_ours(name, own_name) || (other_name && is_ours(name, other_name));
+    const bool known = is_ours(msg, own_name) || (other_name && is_ours(msg, other_name));
     const bool ours = get16(msg + end - 2) == 1 && known;
     const bool address = ours && get16(msg + end - 4) == 1;
     // An answer, from the one who knows, or REFUSED: "ask somebody else"
@@ -186,22 +224,17 @@ int asked_for(const uint8_t *msg, size_t len, const char *const *names, int coun
     size_t at = kHeader;
     for (int q = 0; q < questions; q++) {
         const size_t name = at;
-        while (at < len && msg[at] != 0 && msg[at] <= kMaxLabel) {
-            at += 1 + msg[at];
-        }
-        // A compressed name is a repeat of one before it, so that is none of ours
-        const bool whole = at < len && msg[at] == 0;
-        at += whole ? 1 : 2;
-        if (at + 4 > len) {
+        at = name_end(msg, len, at);
+        if (at == 0 || at + 4 > len) {
             return -1;
         }
         const uint16_t type = get16(msg + at), net = get16(msg + at + 2) & 0x7fff;
         at += 4;
-        if (!whole || (type != kTypeA && type != kTypeAny) || (net != 1 && net != 255)) {
+        if ((type != kTypeA && type != kTypeAny) || (net != 1 && net != 255)) {
             continue;
         }
         for (int i = 0; i < count; i++) {
-            if (is_name(msg + name, names[i], ".local")) {
+            if (is_name(msg, msg + name, names[i], ".local")) {
                 return i;
             }
         }
