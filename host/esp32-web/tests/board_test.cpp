@@ -3305,7 +3305,9 @@ TEST(a_profile_keeps_what_is_set_without_a_held_button)
                 key(0x90, note, 100);
             }
             CHECK(is(live(), (split ? "3 900 12" : "0 900 12")));
-            profiles::tick();
+            if (strcmp(way, "let go")) {  // that one is not noticed before the profile changes
+                profiles::tick();
+            }
             const auto let_go = [] {
                 for (const int note : {40, 42, 43}) {
                     key(0x80, note, 0);

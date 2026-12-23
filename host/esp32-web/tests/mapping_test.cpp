@@ -374,6 +374,7 @@ TEST(a_held_button_on_the_keyboard_volume_can_be_let_go)
             case 2: CHECK(r.m.add(m, false, r.out) == Added::Ok); break;
             default: CHECK(r.m.replace(r.m.count() - 1, m, r.out) == Added::Ok); break;
             }
+            r.m.rest(r.out, 1);  // the channel it was pressed on, so it is still heard
             r.out.sent.clear();
             r.m.say(Target::KeyVolume, 0, r.out);
             CHECK(r.out.last(0xb0, 7, down));  // nobody has let go yet
