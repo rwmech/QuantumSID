@@ -52,6 +52,15 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 - Stack of the task of the loops, 6,144 bytes since 2026-12-23, 5,120 before. By adding up the frames of the image, not read off a board: 4,432 for the deepest path, undo of a song change by a mapped key that also finds an instrument gone, and about 320 more with logging. It may never happen in one go. A mapped Record key comes to about 3,730. Read `loopStack` after pressing such a key. The largest frame on that path is `Conductor::let_go()` with 848, 512 of it a list of keys for each instrument, which could go into the conductor itself.
 - The scenes and the order are lost at a restart unless the song was saved or is in the recovery copy, which is written at most every 30 s. The loops themselves are kept for each instrument.
 
+## The Arranger, left from its reviews (2026-12-23)
+
+- Loading the page takes the free heap of the main board from 115 KB down to 63 KB with the Looper and 48 KB with the Arranger, for a moment, with one song pattern and one page, read from the board. Look at what the page asks for at the same time, and ask for it one after the other, before the Tracker view adds to it. Not measured: a full song, two pages loading at once.
+- 12,396 bytes are left in the last page of constants of the main board image. After that it takes a 20th page of 64 KB of the external memory.
+- On the page: a map icon stands alone where a stopped loop has no Stop key; with many lanes the notes are below the fold; the i beside Retry is out of line; at 1440 px Step wraps alone; From loops can make a silent scene when all loops are empty.
+- Never tried: a page of the Arranger left open for hours. 12 minutes with 5,175 changes had steady timers and listeners, and a heap that went from 2.99 to 3.60 MB.
+- The page tests of the SID have two checks that fail at 1024 px with touch, older than the Arranger: "the live view and the filter take its room" and "the dialog is always on the screen, and never over its control".
+- tools/bench/morning.json needs checks for the Arranger, for drag and drop of bars, and for a mapped Record key with `loopStack` read after it.
+
 ## Stacks and memory, read from the boards at 8d1bd33 (2026-12-22)
 
 - On the SID's ESP32 the task `sys_evt` of ESP-IDF never had more than 584 bytes of its stack left after 5 minutes, under the margin of 1 KB. On the main board 1,596. Suggested: 1 KB more for it (`CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE`), after finding out what the SID does in an event that the main board does not.

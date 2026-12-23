@@ -23,7 +23,7 @@ Where things are:
 - How somebody builds an instrument of their own: docs/make-an-instrument.md. AGENTS.md points coding tools to the right document.
 - Steps for the bench: firmware/README.md under "Flash and first sound". Wiring: hardware/test_module/README.md for the SID, hardware/README.md for the synth.
 
-## Status (2026-12-20)
+## Status (2026-12-23)
 
 What runs on the boards:
 
@@ -31,7 +31,7 @@ What runs on the boards:
 |---|---|
 | RP2350-Zero of the SID | 81975e3. 8d9afbf has a faster envelope with every sample the same: built from clean and reviewed, not flashed yet, it needs the watcher that the owner starts |
 | ESP32-S3 of the SID | 8d1bd33, flashed 2026-12-22: tunes, lengths, sounds, mappings and settings stayed the same. Lowest free heap 127 KB after 5 minutes, 149 KB free then. Before: 1b0f39d, lowest 112 KB after 77 s |
-| ESP32-S3 main board | 6cf80a5, flashed 2026-12-22: the scenes and the order of a song can be edited over the API, scenes have names, a changed sound marks the song as not saved. No page for it yet, the Arranger is on lane/arranger. 409 KB of PSRAM left outside the loops' rooms, 422 KB at 8d1bd33, 332 KB at 1b0f39d. The heap had rounded a room up over a step of 128 KB, `in_psram()` gives that back now. The loop, the songs, the setups, the keyboard and the SID came back. Lowest free heap 85 KB after 17 minutes, it was 52 KB after 2.6 hours with 1b0f39d. Nothing tried by hand yet: tools/bench/morning.json is the list |
+| ESP32-S3 main board | 51bb50f, flashed 2026-12-23: the Arranger, a second view of the song beside the Looper (switch at the top left, or #arranger), and less stack for the task of the loops. The loop, the songs, the setups, the keyboard and the SID came back, and the page opens from the board without an error. 385 KB of PSRAM left outside the loops' rooms. Lowest free heap while a page loads: 63 KB with the Looper, 48 KB with the Arranger, 115 KB free otherwise. The task of the loops had 4,480 of 6,144 bytes of stack left, without a mapped Record key pressed. Before: 6cf80a5, lowest 93 KB after 12.7 hours. Nothing tried by hand yet: tools/bench/morning.json is the list, it has no check for the Arranger yet |
 | ESP32-S3 of the MIDI bridge, a camera board | e710302: joins the band, passes on what the gear plays under every PORT setting, and has a page for updates. Boots on Solo with 196 KB free, read from its console. No gear plugged in yet. Added once from the main board in 0.3 s with a19e445, then removed again |
 
 The SID works and the owner uses it:
@@ -54,7 +54,7 @@ On the main board and the SID's ESP32 since 2026-12-22 with 20b9b7b, then 584823
 
 Being built, not finished:
 - a radio that looks after itself when the connection drops. The side of the SID is on main and on the board since 2026-12-20 (9b1b2e7), not tried out with real drops yet. The side of the main board is on the board since 2026-12-20 (3272175): after a restart of the main board the SID was back on its network after 11 s and the keyboard was recognised after 1.5 s, read from its log. Real drops not tried yet
-- the Arranger, the second view of the song on the page of the main board, on lane/arranger; the Tracker view comes after it. The part on the board is on main (6cf80a5)
+- the Tracker, the third view of the song on the page of the main board (proof B in docs/tracker). Looper and Arranger are on the board since 2026-12-23 (51bb50f)
 - the tracker on the main board, on lane/tracker, with one model for loops and patterns: a loop and a tracker pattern are the same thing seen in two ways. The looper is on main and on the board since 2026-12-20 (7a62247). Reading and writing .mid files is on main and reviewed as safe for files from outside, a fuzzer ran 1.5 million of them; upload, download and play come next
 - the MIDI bridge, in host/midi-unit: an ESP32-S3 that passes the notes of the band on to other MIDI gear over USB, as host. The part that plays the gear is on main and passes its PC tests. On a board since 2026-12-20: it starts and its console answers, no gear has been tried. Joining the band and the way back from the gear are on lane/midi, not done
 - designed, comes after the adding and the tune picker: several MIDI devices in the band, and the mapper for them
@@ -193,6 +193,8 @@ The v0.1 board in `hardware/` is a draft of the sound module: generated and chec
 - 2026-12-22: The song gets several views and not one look (owner, shown the four proofs in docs/tracker): "The requirement is to be able to use it as a tracker, looper and arranger, so layout should be based on how the person is using it". Looper, Arranger and Tracker show and edit the same song. Taken from that by the main session, open for the owner: a switch of three keys at one place, with the clock, the Song key, undo and the picked instrument and pattern the same in all of them, and the browser remembers the view. The Looper is today's page, the Arranger is proof A with the step sheet that exists in place of a piano roll of its own, the Tracker is proof B. The scene grid of proof C is not one of the three, its key that plays a scene live is an idea for the Looper.
 - 2026-12-22: Scenes have names, such as Intro, Verse and Chorus, up to 23 bytes, kept in our part of the .mid file (owner).
 - 2026-12-22: A change of a sound or setting on an instrument that the open song keeps marks the song as not saved, so that Save, Don't save or Cancel is asked before it is lost (owner).
+- 2026-12-23: Picks of lane/arranger, taken by the main session and open for the owner: picking a block or a scene's cell only shows its pattern, "Use this one" opens it, since opening is an undo step and marks the song as not saved; picking a lane or cell of another instrument also turns the main board's keyboard to it; playing from the ruler starts the clock; undo and redo are in the top row in both views; eight scene colours, then they repeat; the menu says Looper for all views; a drag does nothing and says so when another page changed the song meanwhile.
+- 2026-12-23: The build of the main board stops at a function of ours with more than 1,200 bytes on the stack. A mapped Record key had come close to the end of a stack of 5 KB, by adding up the frames, not seen on a board.
 
 ## Hardware v0.1 draft board (see hardware/README.md)
 
