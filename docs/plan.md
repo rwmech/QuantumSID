@@ -52,6 +52,13 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 - Stack of the task of the loops, 6,144 bytes since 2026-12-23, 5,120 before. By adding up the frames of the image, not read off a board: 4,432 for the deepest path, undo of a song change by a mapped key that also finds an instrument gone, and about 320 more with logging. It may never happen in one go. A mapped Record key comes to about 3,730. Read `loopStack` after pressing such a key. The largest frame on that path is `Conductor::let_go()` with 848, 512 of it a list of keys for each instrument, which could go into the conductor itself.
 - The scenes and the order are lost at a restart unless the song was saved or is in the recovery copy, which is written at most every 30 s. The loops themselves are kept for each instrument.
 
+## Screen readers, approved by the owner (2026-12-23)
+
+- On lane/reader: what stops a blind user on the pages of the SID, Live, the guide and the small pages, and the section Assistance with the settings that do not need the steps.
+- On lane/tracker-view: the steps as one grid with real focus for Looper, Arranger and Tracker.
+- After both, a lane of its own: next and previous note, speech Short, Normal and Full, "where am I" and "what is in this bar" on request, hear the note under the cursor, the song as a list in words, tones at the end of a lead-in and of a take. Each of them has a button or a setting, and keys that no screen reader takes for itself.
+- Then the blind QA does the same task at each level of speech and counts what is said. Not known until somebody listens to it: what NVDA, JAWS, Narrator, VoiceOver and TalkBack make of it.
+
 ## The Arranger, left from its reviews (2026-12-23)
 
 - Loading the page takes the free heap of the main board from 115 KB down to 63 KB with the Looper and 48 KB with the Arranger, for a moment, with one song pattern and one page, read from the board. Look at what the page asks for at the same time, and ask for it one after the other, before the Tracker view adds to it. Not measured: a full song, two pages loading at once.
