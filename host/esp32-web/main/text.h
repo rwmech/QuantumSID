@@ -15,8 +15,9 @@
 #include <string>
 #include <utility>
 
-// Appends JSON to a string. Strings must be valid UTF-8 (see clean_utf8 and
-// latin1_to_utf8); quotes, backslashes and control characters are escaped here.
+// Appends JSON to a string. Quotes, backslashes and control characters are escaped here, and
+// bytes that are not valid UTF-8 are left out: a browser ends the live connection at the first
+// one. For text in another encoding see latin1_to_utf8.
 class Json {
 public:
     Json &obj(const char *key = nullptr) { return open(key, '{'); }
