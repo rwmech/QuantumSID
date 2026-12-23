@@ -958,8 +958,8 @@ BUGS += [
      "t.part.set_tick(tick, t.part.horizon(clock_, now));",
      "t.part.set_tick(tick, clock_.ticks_at(now));"),
     ("looper_shared_clock", "common/band_looper.cpp",
-     "clock_.ticks_at(std::max(now, seen_));",
-     "clock_.ticks_at(now);"),
+     "const uint64_t last = std::max(now, seen_);",
+     "const uint64_t last = now;"),
     ("looper_waiting", "common/band_looper.cpp",
      "f.start < first->start)",
      "f.start > first->start)"),
@@ -1055,6 +1055,14 @@ BUGS += [
     # and undo keeps the length while a new loop records
     ("looper_retry_of_a_new_loop", "common/band_looper.cpp",
      "  mine(track, take.kept_slot).copy_from(before_[track]);\n", ""),
+    ("looper_undo_with_a_key_waiting_on_another_track", "common/band_looper.cpp",
+     "  if (!forward && first) settle_waiting();\n", ""),
+    ("looper_undo_with_a_key_waiting_on_another_track", "common/band_looper.cpp",
+     "  if (track >= 0) settle(track, true);", "  if (track >= 0) settle(track, false);"),
+    ("looper_a_key_right_behind_the_end", "common/band_looper.cpp",
+     "  if (tick >= take.until) {  // played", "  if (false) {  // played"),
+    ("looper_the_clock_stops_in_a_take", "common/band_looper.cpp",
+     "      end_recording(i, last);  // as", "      if (recording(i)) finish(i, before);  // as"),
     # Undo with a key waiting: the step chosen before what was played goes in, as it was, and
     # with undone set after the settle, the other fix that was suggested (rv-looper4)
     ("looper_undo_with_a_key_waiting", "common/band_looper.cpp",

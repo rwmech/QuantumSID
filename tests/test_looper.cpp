@@ -1288,6 +1288,44 @@ TEST(looper_begin_together_after_a_stop) {
   CHECK_EQ(rig.sent[0].clock, zero);
 }
 
+// The clock stops while something records: the same as the Record key a moment before it
+TEST(looper_the_clock_stops_in_a_take) {
+  // A new loop of open length gets the bars it would get from the key. Before, it could be one more
+  for (const int ms : {300, 1750, 2100, 2500, 3750, 5000}) {
+    int bars[2];
+    for (const bool halt : {false, true}) {
+      Rig rig;
+      rig.looper.new_bars = 0;
+      rig.looper.record(0, rig.now, rig);
+      const uint64_t zero = static_cast<uint64_t>(rig.clock.at);
+      rig.until(zero + 100000);
+      rig.press(60, 90, rig.now);
+      rig.wait(100000);
+      rig.let_go(60, rig.now);
+      rig.until(zero + static_cast<uint64_t>(ms) * 1000);
+      if (halt) rig.halt(); else rig.looper.record(0, rig.now, rig);
+      CHECK(!halt || !rig.looper.recording(0));
+      CHECK_EQ(rig.pattern(0).count(), 1);
+      bars[halt] = rig.pattern(0).bars();
+    }
+    CHECK_EQ(bars[1], bars[0]);
+  }
+  // In the lead-in it is called off, and a loop that stood still does not play when the clock starts
+  Rig rig;
+  rig.pattern(0).insert(make_note(0, 100, 50, 90));
+  rig.run_clock(rig.now + 50000);
+  rig.wait(100000);
+  rig.looper.record(0, rig.now, rig, true);
+  rig.wait(1000000);
+  rig.halt();
+  CHECK(!rig.looper.recording(0));
+  CHECK(rig.looper.state(0, rig.now) == Looper::State::Stopped);
+  rig.run_clock(rig.now + 50000);
+  rig.wait(3000000);
+  CHECK_EQ(rig.count_on(0), 0);
+  CHECK_EQ(rig.pattern(0).count(), 1);
+}
+
 TEST(looper_bar_line_of_each_track) {
   // One that needs its notes half a second early does not move the bar line of the others
   Rig rig;
@@ -1654,6 +1692,42 @@ TEST(looper_end_of_a_recording) {
   CHECK_EQ(held.looper.pattern(0, 0).count(), 3);
   held.wait(3000000);
   CHECK(held.looper.pattern(0, 3).empty());
+}
+
+// The first beat of the next round, played right behind the end of a take that stops there. The key
+// comes in before tick() has seen the end. It is not in the loop, nor is anything that goes with it
+TEST(looper_a_key_right_behind_the_end) {
+  for (const bool open : {false, true}) {
+    Rig rig;
+    Looper &l = rig.looper;
+    l.stay = false;
+    l.new_bars = open ? 0 : 1;
+    l.record(0, rig.now, rig);
+    const uint64_t zero = static_cast<uint64_t>(rig.clock.at);
+    rig.until(zero + 500000);
+    rig.press(60, 90, rig.now);
+    rig.wait(100000);
+    rig.let_go(60, rig.now);
+    rig.until(zero + 1500000);
+    rig.press(61, 90, rig.now);  // held over the end
+    if (open) {
+      rig.until(zero + 1900000);
+      l.record(0, rig.now, rig);
+    }
+    rig.until(zero + 1998000);
+    rig.now = zero + 2004000;
+    rig.press(72, 90, rig.now);
+    rig.knob(64, 127, rig.now);
+    l.tick(rig.now, rig);
+    rig.wait(100000);
+    rig.let_go(72, rig.now);
+    rig.let_go(61, rig.now);
+    rig.knob(64, 0, rig.now);
+    rig.wait(100000);
+    CHECK(!l.recording(0));
+    const Pattern &p = rig.pattern(0);
+    if (CHECK_EQ(p.count(), 2)) CHECK(p.at(0).a == 60 && p.at(1).a == 61 && p.at(1).length == 960);
+  }
 }
 
 TEST(looper_taken_then_recorded) {
@@ -2735,6 +2809,37 @@ TEST(looper_undo_with_a_key_waiting) {
   CHECK(!rig.looper.redo(rig.now, rig));
   CHECK_EQ(rig.looper.redos(), 0);
   CHECK(keys_of(rig.pattern(0)) == std::vector<int>{72});
+}
+
+// The same with the newest step on another track, or of the song: that key was the last change, so
+// undo takes back that one. Before, it went in after the undo and redo was gone
+TEST(looper_undo_with_a_key_waiting_on_another_track) {
+  for (const bool of_the_song : {false, true}) {
+    Rig rig;
+    Looper &l = rig.looper;
+    rig.pattern(1).insert(make_note(0, 100, 50, 90));
+    const uint64_t zero = rig.now + 50000;
+    rig.run_clock(zero);
+    rig.until(zero + 100000);
+    if (of_the_song) l.mute(1, true, rig.now, rig); else CHECK_EQ(l.transpose(1, 0, 1), 1);
+    const auto there = [&] { return of_the_song ? l.muted(1) : rig.pattern(1).at(0).a == 51; };
+    l.lead_in = 1;
+    l.record(0, rig.now, rig, true);
+    const uint64_t begins = static_cast<uint64_t>(l.take_starts(0)) * 2000000 / 3840 + zero;
+    rig.until(begins - 200000);
+    key_once(rig, 70);
+    CHECK(rig.pattern(0).empty());
+    CHECK(l.undo(rig.now, rig));
+    CHECK(there() && l.undos() == 1 && l.redos() == 1);
+    CHECK(l.undo(rig.now, rig));
+    rig.until(begins + 500000);  // where the key would have gone in
+    CHECK(!there() && rig.pattern(0).empty());
+    CHECK_EQ(rig.count_on(0), 0);  // and it was not heard once more
+    CHECK_EQ(l.redos(), 2);
+    CHECK(l.redo(rig.now, rig) && there());
+    CHECK(l.redo(rig.now, rig) && keys_of(rig.pattern(0)) == std::vector<int>{70});
+    CHECK_EQ(l.undos(), 2);
+  }
 }
 
 // A loop is cleared and a new one begins. If undo brings the old one back under it, that keeps its
