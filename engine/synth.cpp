@@ -162,11 +162,19 @@ bool Synth::sounding() const {
 
 void Synth::write_instrument(uint8_t slot, const Instrument &instrument) {
   const bool new_mode = slots_[slot].mode != instrument.mode;
+  bool was_in[kVoices];
+  for (uint8_t v = 0; v < kVoices; v++) was_in[v] = in_filter(voices_[v]);
   slots_[slot] = instrument;
   for (uint8_t i = 0; new_mode && i < kPartCount; i++) {
     if (parts_[i].slot == slot) release_part(i, false);
   }
-  for (uint8_t sid = 0; sid < kSidCount; sid++) find_filter_owner(sid, slot);
+  bool came_in[kSidCount] = {};
+  for (uint8_t v = 0; v < kVoices; v++) {
+    if (voices_[v].active && !was_in[v] && in_filter(voices_[v])) {
+      came_in[v / kVoicesPerSid] = true;
+    }
+  }
+  for (uint8_t sid = 0; sid < kSidCount; sid++) find_filter_owner(sid, came_in[sid]);
 }
 
 void Synth::write_part(uint8_t index, const Part &part) {
@@ -502,24 +510,43 @@ void Synth::own_filter(uint8_t index, uint8_t slot, float pitch, uint8_t velocit
   filter.pitch = pitch;
   filter.rising = true;
   if (filter.silent) filter.level = 0.0f;
+  for (uint8_t i = 0; i < kVoicesPerSid; i++) {
+    VoiceState &voice = voices_[parts_[index].sid * kVoicesPerSid + i];
+    if (voice.active && voice.part == index && voice.slot == slot &&
+        voice.target == pitch) {
+      voice.filter_ran = true;
+    }
+  }
 }
 
-// An edit of `slot` can send a held note into the filter that nothing has used so
-// far, or take the sound out of it that sets it. Then the latest note that goes
-// through it gets it, as if it had just been played.
-void Synth::find_filter_owner(uint8_t sid, uint8_t slot) {
-  const FilterState &filter = filters_[sid];
-  const bool gives_up = filter.owned && filter.slot == slot &&
-                        slots_[slot].filter_mode == FILTER_NONE;
-  if (!filter.silent && !gives_up) return;
+// After an edit of a sound. The latest note that goes through the filter gets it if
+// the edit has sent a note into it, or has taken away the sound that sets it. Held
+// notes come before those that only fade. A note whose filter envelope has been
+// started goes on from there: an edit starts no envelope a second time.
+void Synth::find_filter_owner(uint8_t sid, bool came_in) {
+  FilterState &filter = filters_[sid];
+  const bool gives_up =
+      filter.owned && slots_[filter.slot].filter_mode == FILTER_NONE;
+  if (!came_in && !gives_up) return;
   const VoiceState *latest = nullptr;
   for (uint8_t i = 0; i < kVoicesPerSid; i++) {
     const VoiceState &voice = voices_[sid * kVoicesPerSid + i];
-    if (!voice.active || !voice.gate || !in_filter(voice)) continue;
-    if (latest == nullptr || voice.stamp > latest->stamp) latest = &voice;
+    if (!voice.active || !in_filter(voice)) continue;
+    if (latest == nullptr || (voice.gate && !latest->gate) ||
+        (voice.gate == latest->gate && voice.stamp > latest->stamp)) {
+      latest = &voice;
+    }
   }
   if (latest == nullptr) return;
+  const bool ran = latest->filter_ran;
+  const bool same =
+      filter.owned && filter.part == latest->part && filter.slot == latest->slot;
+  const bool rising = filter.rising && same;
+  const float level = filter.level;
   own_filter(latest->part, latest->slot, latest->target, latest->velocity);
+  if (!ran) return;
+  filter.rising = rising;
+  filter.level = level;
 }
 
 // ---------------------------------------------------------------------------

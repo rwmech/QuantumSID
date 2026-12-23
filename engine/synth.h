@@ -71,6 +71,7 @@ class Synth {
     uint8_t stack;   // voices of this note
     uint8_t velocity;
     bool one_note;   // it may go back to an older key, see plays_one_note()
+    bool filter_ran; // the filter envelope has been started for this note
     int16_t gain;    // where the gain of the SID voice goes
     uint32_t stamp;  // order of the last change, for stealing
     float pitch;     // MIDI note number, moving with the glide
@@ -126,7 +127,7 @@ class Synth {
   void move_voice(uint8_t v, uint8_t index, Key key);
   void release_voice(uint8_t v);
   bool in_filter(const VoiceState &voice) const;
-  void find_filter_owner(uint8_t sid, uint8_t slot);
+  void find_filter_owner(uint8_t sid, bool came_in);
   void own_filter(uint8_t index, uint8_t slot, float pitch, uint8_t velocity);
 
   void control_step();

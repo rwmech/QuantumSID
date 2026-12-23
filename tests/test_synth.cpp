@@ -1135,6 +1135,138 @@ TEST(synth_edit_brings_in_the_filter) {
   }
 }
 
+// Two sounds that go through the filter, each on a channel and a voice of its own.
+void share_filter(Instrument &low, Instrument &high) {
+  low = plain();
+  low.osc[0].filter = 1;
+  low.filter_mode = FILTER_LOW;
+  low.cutoff = 500;
+  high = low;
+  high.filter_mode = FILTER_HIGH;
+  high.cutoff = 1500;
+  start(low, 1);
+  synth.write_instrument(1, high);
+  for (uint8_t i = 0; i < 2; i++) {
+    Part part = part_with(i, static_cast<uint8_t>(1 << i));
+    part.channel = static_cast<uint8_t>(i + 1);
+    synth.write_part(i, part);
+  }
+}
+
+TEST(synth_edit_gives_the_filter_back) {
+  // Off and on again: the latest note has its own filter back, and follows edits.
+  Instrument low;
+  Instrument high;
+  share_filter(low, high);
+  down(60, 1);
+  run(5);
+  down(64, 2);
+  run(5);
+  high.filter_mode = FILTER_NONE;
+  synth.write_instrument(1, high);
+  run(20);
+  high.filter_mode = FILTER_HIGH;
+  synth.write_instrument(1, high);
+  run(20);
+  CHECK_EQ(regs()[0x17] & 7, 3);
+  CHECK_EQ(regs()[0x18] >> 4, FILTER_HIGH);
+  CHECK_NEAR(cutoff(), 1500, 1);
+  high.cutoff = 1200;
+  synth.write_instrument(1, high);
+  run(20);
+  CHECK_NEAR(cutoff(), 1200, 1);
+
+  // The older of two held notes comes back in: the later one keeps the filter.
+  low.filter_mode = FILTER_NONE;
+  synth.write_instrument(0, low);
+  run(20);
+  low.filter_mode = FILTER_LOW;
+  synth.write_instrument(0, low);
+  run(20);
+  CHECK_EQ(regs()[0x17] & 7, 3);
+  CHECK_EQ(regs()[0x18] >> 4, FILTER_HIGH);
+
+  // A held note comes in while the note that has the filter only fades.
+  share_filter(low, high);
+  high.osc[0].release = 9;
+  synth.write_instrument(1, high);
+  low.osc[0].filter = 0;
+  synth.write_instrument(0, low);
+  down(60, 1);
+  run(5);
+  down(64, 2);
+  run(5);
+  up(64, 2);
+  run(5);
+  low.osc[0].filter = 1;
+  synth.write_instrument(0, low);
+  run(5);
+  CHECK_EQ(regs()[0x18] >> 4, FILTER_LOW);
+  CHECK_NEAR(cutoff(), 500, 1);
+}
+
+TEST(synth_edit_leaves_a_fading_note_its_filter) {
+  // The sound that sets the filter goes out of it while another note only fades,
+  // which must go on being heard, also after an edit of a third sound.
+  Instrument low;
+  Instrument high;
+  share_filter(low, high);
+  low.osc[0].release = 12;
+  synth.write_instrument(0, low);
+  down(60, 1);
+  run(5);
+  down(64, 2);
+  run(5);
+  up(60, 1);
+  run(5);
+  high.filter_mode = FILTER_NONE;
+  synth.write_instrument(1, high);
+  run(20);
+  CHECK(envelope(0) > 100);
+  CHECK_EQ(regs()[0x17] & 7, 1);
+  CHECK_EQ(regs()[0x18] >> 4, FILTER_LOW);
+  synth.write_instrument(5, plain());
+  run(20);
+  CHECK_EQ(regs()[0x18] >> 4, FILTER_LOW);
+}
+
+TEST(synth_edit_does_not_start_the_filter_again) {
+  // Out of the filter for a moment and back in: the envelope of a held note has
+  // run and only goes to its sustain level, here 0, without a new peak.
+  Instrument low;
+  Instrument high;
+  for (int others = 0; others < 2; others++) {
+    share_filter(low, high);
+    high.filter_mode = FILTER_LOW;
+    high.cutoff = 200;
+    high.filter_amount = 1000;
+    high.filter_attack = 2;
+    high.filter_decay = 5;
+    high.filter_sustain = 0;
+    synth.write_instrument(1, high);
+    if (others != 0) down(60, 1);
+    run(5);
+    down(64, 2);
+    int peak = 0;
+    run(100, [&] { peak = cutoff() > peak ? cutoff() : peak; });
+    CHECK(peak > 1000);
+    run(1000);
+    CHECK_NEAR(cutoff(), 200, 5);
+    high.osc[0].filter = 0;
+    high.filter_mode = FILTER_NONE;
+    synth.write_instrument(1, high);
+    run(20);
+    high.osc[0].filter = 1;
+    high.filter_mode = FILTER_LOW;
+    synth.write_instrument(1, high);
+    run(4);
+    peak = 0;
+    run(300, [&] { peak = cutoff() > peak ? cutoff() : peak; });
+    CHECK(peak < 520);  // it may glide there from the 500 of the other sound
+    CHECK_NEAR(cutoff(), 200, 5);
+  }
+}
+
 TEST(synth_edit_leaves_the_filter_to_others) {
   // Two parts go through the filter and the later one sets it. Without a filter in
   // that sound the other would be routed to no output and fall silent.
