@@ -133,7 +133,7 @@ main { flex: 1; outline: none; }
 .key.strong { background-color: var(--key-strong); border-color: var(--key-strong-edge); color: var(--key-strong-ink); }
 .key:active, .key.lit, .key[aria-pressed="true"] { background-color: var(--accent); border-color: var(--lit-edge); color: var(--on-accent); box-shadow: var(--lit-glow); }
 .key.strong:hover { filter: brightness(1.12); }
-.key:disabled { cursor: default; background: var(--well); border-color: var(--line); color: var(--off); filter: none; box-shadow: none; }
+.key:is(:disabled, [aria-disabled="true"]) { cursor: default; background: var(--well); border-color: var(--line); color: var(--off); filter: none; box-shadow: none; }
 .key svg { width: 24px; height: 18px; }
 input[type="text"], input[type="search"], input[type="password"], select {
   min-height: 36px; padding: 4px 10px; border: 1px solid var(--edge); border-radius: var(--radius);
@@ -333,7 +333,7 @@ body:has(#piano[hidden]) #browse-box { height: calc(100vh - 112px - var(--deck))
 .patch-pick .key { width: 44px; min-height: 44px; padding: 0; }
 .patch-pick > div { margin-left: 10px; }
 .patch > .problem { flex: 1 0 100%; }
-#patch-state { min-height: 22px; }
+.patch-said { min-height: 22px; }
 .patch-do { display: flex; gap: 6px; flex-wrap: wrap; }
 .setup { display: flex; gap: 14px 24px; align-items: end; flex-wrap: wrap; margin: 16px 0 14px; }
 #part-tabs { display: flex; gap: 4px; flex: 1 0 100%; margin-bottom: -15px; }
@@ -449,7 +449,7 @@ body:has(#piano[hidden]) #browse-box { height: calc(100vh - 112px - var(--deck))
 
 /* Piano */
 #keys { padding: 8px 32px 0; background: var(--top); border-top: 1px solid var(--line); position: sticky; bottom: var(--deck); z-index: 2; }
-.keys-tools { display: flex; align-items: center; gap: 10px; padding-bottom: 8px; }
+.keys-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-bottom: 8px; }
 .keys-tools .key { min-height: 32px; }
 .keys-tools p { margin-left: auto; }
 #oct-text { min-width: 76px; text-align: center; }
@@ -468,6 +468,8 @@ kbd { min-width: 23px; padding: 1px 4px 2px; margin-bottom: 3px; border-radius: 
 .columns > div { display: grid; gap: 14px; align-content: start; justify-items: start; }
 .columns > div > .bar, .columns .field, .columns .rows, .columns dl, .columns form, .meter { width: 100%; }
 .columns h2:not(:first-child) { margin-top: 18px; }
+#wifi-head { display: flex; align-items: center; gap: 10px; margin-top: 18px; }  /* the guide mark stands beside the heading, or it would be read as a part of it */
+#assist { display: grid; gap: 14px; justify-items: start; margin-top: 18px; }
 .columns .bar > h2 { margin-right: auto; }
 .device p { max-width: 70ch; margin-top: 10px; }
 .rows li { display: flex; align-items: center; gap: 16px; border-top: 1px solid var(--line); min-height: 44px; padding: 6px 0; }
@@ -509,7 +511,7 @@ small:empty { display: none; }
 #setup-address { font-size: 26px; line-height: 1.2; font-weight: 600; color: var(--accent-ink); overflow-wrap: anywhere; white-space: pre-line; }
 #setup-address:empty, #setup-more:empty { display: none; }
 #setup-leave { text-decoration: none; }
-[data-setup] :is(nav, .lamps, .deck, #settings-title, #wifi-title, #wifi-now, #wifi-forget, #fallback, #band-part, .columns > div + div) { display: none; }
+[data-setup] :is(nav, .lamps, .deck, #settings-title, #wifi-head, #wifi-now, #wifi-forget, #fallback, #band-part, #assist, .columns > div + div) { display: none; }
 [data-setup] #settings-screen { width: 100%; max-width: 620px; margin: 0 auto; }
 [data-setup] .columns { grid-template-columns: minmax(0, 1fr); margin-top: 0; }
 [data-setup] .mark { pointer-events: none; }
@@ -856,4 +858,17 @@ dialog .bar { justify-content: flex-end; margin-top: 8px; }
 }
 @media (prefers-reduced-motion: reduce) {
   #ready i { animation: none; }
+}
+
+/* A window as low as this is a page zoomed in to 200 % or a phone on its side. What stays on the screen
+   would fill half of it, so it scrolls along */
+@media (max-height: 600px) {
+  .deck, #keys, #browser, .folded #browser, .folded .patch-pick { position: static; }
+}
+/* Colours forced by the system: a key that is down, and what is chosen, take its colour for that */
+@media (forced-colors: active) {
+  .key:is(:active, .lit, [aria-pressed="true"]), .choice input:checked + span, nav a[aria-current], [role="tab"][aria-selected="true"], .info[aria-expanded="true"],
+  .map-key.on, tr[aria-current] .tune, .sound button[aria-current], .tune-list button[aria-current="true"] { forced-color-adjust: none; background: Highlight !important; color: HighlightText !important; border-color: Highlight !important; }
+  .key:is(:disabled, [aria-disabled="true"]) { color: GrayText; border-color: GrayText; }
+  .chosen, .chosen-unit, #sounds-screen .muted { outline: 2px solid Highlight; }
 }

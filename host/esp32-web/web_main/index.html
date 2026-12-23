@@ -51,13 +51,14 @@
   <button class="tool" id="skin-key" aria-haspopup="dialog" title="Skin"><svg aria-hidden="true"><use href="#i-skin"/></svg><span class="word">Skin</span></button>
 </header>
 
-<p id="offline" class="notice" role="status" hidden>Lost the connection to the board. Trying again.</p>
+<p id="offline" class="notice" hidden>Lost the connection to the board. Trying again.</p>
 <p id="fallback" class="notice" hidden><span id="fallback-text"></span> <a href="#settings">Wi-Fi settings</a></p>
 
 <main id="main" tabindex="-1">
 
 <!-- Live -------------------------------------------------------------- -->
 <section id="live-screen" class="screen" aria-label="Live" hidden>
+  <h1 class="sr">Live</h1>
   <div class="transport" role="group" aria-label="Clock of the band">
     <div class="buttons">
       <button class="key strong" id="run" aria-pressed="false" data-map="run"><svg aria-hidden="true"><use href="#i-play"/></svg><span>Run</span></button>
@@ -86,7 +87,7 @@
   </div>
 
   <div class="bar units-head">
-    <h1 id="plays">The band</h1>
+    <h1 id="plays" aria-level="2">The band</h1>
     <button class="info" data-help="choose"></button>
     <button class="key" id="unit-prev" data-map="previousunit"><svg aria-hidden="true"><use href="#i-prev"/></svg>Previous</button>
     <button class="key" id="unit-next" data-map="nextunit">Next<svg aria-hidden="true"><use href="#i-next"/></svg></button>
@@ -167,6 +168,7 @@
         <h2><svg aria-hidden="true"><use href="#i-chip"/></svg>Light on the board</h2>
         <div class="field" id="light"></div>
       </div>
+<!-- use: assist -->
     </div>
     <div>
       <h2><svg aria-hidden="true"><use href="#i-aerial"/></svg>Radio to the instruments</h2>

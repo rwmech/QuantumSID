@@ -727,7 +727,7 @@
     await test('every setting has help, or is on the short list', null, () => fields.filter((f) => f.control !== 'text')
       .every((f) => HELP[helpKey(f.key)] || PLAIN[helpKey(f.key)] === '' || HELP[PLAIN[helpKey(f.key)]]) && !helpOf('osc1_new_thing') && PLAIN.new_thing === undefined);
     await test('every i has a text and a name', null, () => $$('.info').length > 30 && $$('.info').every((b) => HELP[b.dataset.help] && b.getAttribute('aria-label') === 'Help: ' + HELP[b.dataset.help][0]));
-    await test('pointing at an i shows it', () => point(infoOf('cutoff'), 'pointerover'), () => reads('cutoff') && infoOf('cutoff').getAttribute('aria-expanded') === 'true');
+    await test('pointing at an i shows it', () => point(infoOf('cutoff'), 'pointerover'), () => !help.hidden && help.textContent.includes(HELP.cutoff[1]) && !$('help-said').textContent && infoOf('cutoff').getAttribute('aria-expanded') === 'true');
     await test('and leaving hides it', () => point(document.body, 'pointerover'), () => help.hidden && !$('help-said').textContent && infoOf('cutoff').getAttribute('aria-expanded') === 'false');
     await test('a finger does not point', async () => {
       point(infoOf('cutoff'), 'pointerover', 'touch');

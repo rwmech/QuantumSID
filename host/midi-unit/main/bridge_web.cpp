@@ -71,7 +71,7 @@ const char kPage[] = R"(<!DOCTYPE html>
 [data-skin=fruitfun]{--top:#283035;--text:#e0e7eb;--quiet:#a2b2bc;--accent:#ff8f1f;--accent-ink:#ff8f1f;--on-accent:#1a0d00}
 [data-skin=quantum]{--top:#030a14;--text:#cfefff;--quiet:#86b8d6;--accent:#29b6ff;--accent-ink:#29b6ff;--on-accent:#00121f}
 body{background:var(--top);color:var(--text);font:16px/1.5 system-ui,sans-serif;max-width:40em;margin:2em auto;padding:0 1em}
-h1{color:var(--accent-ink);font-size:1.4em}h1 .icon{display:block;width:47px;height:22px;margin-bottom:.3em;fill:none;stroke:currentColor;stroke-width:2}h1 small{display:block;font-size:.5em;font-weight:400;color:var(--quiet)}td{padding:.2em 1em .2em 0;vertical-align:top}td:first-child{color:var(--quiet)}
+h1{color:var(--accent-ink);font-size:1.4em}h1 .icon{display:block;width:47px;height:22px;margin-bottom:.3em;fill:none;stroke:currentColor;stroke-width:2}h1 small{display:block;font-size:.5em;font-weight:400;color:var(--quiet)}td,th{padding:.2em 1em .2em 0;vertical-align:top}th{font-weight:400;text-align:left;color:var(--quiet)}
 button,input{font:inherit}button{background:var(--accent);color:var(--on-accent);border:0;padding:.4em 1em;border-radius:4px}
 #said{min-height:1.5em}
 #skins button{background:none;color:var(--text);border:1px solid var(--quiet);margin:0 .4em .4em 0;min-height:44px}
@@ -82,16 +82,16 @@ summary{cursor:pointer;min-height:44px;color:var(--quiet)}
 <script>try{document.documentElement.dataset.skin=localStorage.getItem('qsid-skin')||'default'}catch(e){}</script>
 </head><body>
 <h1 data-guide-key><svg class="icon" viewBox="0 0 34 16" aria-hidden="true"><circle cx="9" cy="8" r="6"/><path d="M17 8h14M27 4l4 4-4 4"/><g fill="currentColor" stroke="none"><rect x="5" y="7" width="2" height="2"/><rect x="11" y="7" width="2" height="2"/><rect x="8" y="4" width="2" height="2"/></g></svg>MIDI bridge<small id="tag"></small></h1>
-<table data-guide="state">
-<tr><td>Gear</td><td id="gear">...</td></tr>
-<tr><td>Band</td><td id="band">...</td></tr>
-<tr><td>Firmware</td><td id="fw">...</td></tr>
+<table data-guide="state" aria-label="State">
+<tr><th scope="row">Gear</th><td id="gear">...</td></tr>
+<tr><th scope="row">Band</th><td id="band">...</td></tr>
+<tr><th scope="row">Firmware</th><td id="fw">...</td></tr>
 </table>
 <div data-guide="update">
 <h2>New firmware</h2>
 <p>A .bin file built for the MIDI bridge. The bridge restarts with it, and goes back to the one it has now if the new one does not come up.</p>
 <p><input type="file" id="file" accept=".bin"> <button id="go">Install</button></p>
-<p id="said"></p>
+<p id="said" role="status"></p>
 </div>
 <details><summary>Skin</summary><p id="skins" role="group" aria-label="Skins"></p><p>This browser keeps its pick. A band can choose one for every instrument on its main board.</p></details>
 <script>

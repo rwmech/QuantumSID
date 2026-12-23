@@ -1,0 +1,570 @@
+# check_pages.py
+# Description: the checks for people who hear a page or use only the keyboard, on every screen and open
+#              sheet of the SID, the main board, the synth and the MIDI bridge. It starts the mocks and a
+#              Brave of its own, without a window and without sound, and closes what it started
+# Status: complete
+# Required: Python 3.7 or later, Brave, g++ on the PATH for the mock of the Looper, reader.py beside this file
+#
+#   python tools/reader/check_pages.py                      everything
+#   python tools/reader/check_pages.py names sounds         only these parts
+#   python tools/reader/check_pages.py press --only sid     only one page: sid, band, looper, bridge or synth
+#
+# Parts:
+#   names    what reader.py check finds, on each screen, tab, open sheet and window. Each screen has one
+#            heading of level 1 that says which one it is, and opening it gives at most 1 message
+#   press    every control is pressed with a real key, and the focus must not fall off the page
+#   sounds   choosing a sound with the keyboard gives at most 2 messages
+#   tasks    adding an instrument, one that goes and comes back, the guide, the help, the digits, the tempo
+#   assist   the settings under Assistance: on, off, after a reload and in a browser that keeps nothing
+#
+# Ends with 1 if something is wrong. What is known and belongs to a part of the page that another
+# change has open is in KNOWN: it is printed and does not fail. Take a line out there once it is mended.
+#
+# Options: --only PAGE, --width, --height, --touch, --folder PATH, --brave PATH, --show for each press
+#
+# Copyright (C) 2026 Robert Mech
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import reader as R  # noqa: E402
+
+REPO = Path(__file__).resolve().parents[2]
+WEB = REPO / "host" / "esp32-web"
+SMALL = REPO / "docs" / "manuals" / "tools" / "mock_small.py"
+MOCKS = {
+    "sid": [WEB / "tools" / "mock_server.py"],
+    "band": [WEB / "main_board" / "tools" / "mock_main.py"],
+    "looper": [WEB / "main_board" / "tools" / "mock_loops.py", "--demo"],
+    "bridge": [SMALL, "--manual", "bridge"],
+    "synth": [SMALL, "--manual", "synth"],
+}
+GUIDE = "document.getElementById('guide-key').click()"
+SKIN = "document.getElementById('skin-key').click()"
+# (page, name, address, what to do there first, whether every control is pressed as well)
+SCREENS = [
+    ("sid", "Player", "#play", "", True),
+    ("sid", "Player, a tune ticked", "#play", "document.querySelector('#tunes tbody input[type=checkbox]:not(:checked)').click()", False),
+    ("sid", "Sounds", "#sounds", "$('tab-key-sounds').click()", True),
+    ("sid", "Sounds, Filter", "#sounds", "$('tab-key-filter').click()", False),
+    ("sid", "Sounds, Stats", "#sounds", "$('tab-key-stats').click()", False),
+    ("sid", "Sounds, Knobs", "#sounds", "$('tab-key-knobs').click()", False),
+    ("sid", "MIDI", "#midi", "", True),
+    ("sid", "Settings", "#settings", "", True),
+    ("sid", "Guide", "#play", GUIDE, False),
+    ("sid", "Skin", "#play", SKIN, False),
+    ("sid", "Question", "#sounds", "ask('Save as', { value: 'Example', yes: 'Save' })", False),
+    ("sid", "Mapping", "#sounds", "$$('#sounds-screen .map-key').find((e) => e.checkVisibility()).click()", False),
+    ("sid", "Wi-Fi setup", "#setup", "", False),
+    ("band", "Live", "#live", "", True),
+    ("band", "Live, everything open", "#live", "$$('#units .links .key[aria-expanded], #units .tune-name').filter((e) => e.checkVisibility()).forEach((e) => e.click())", False),
+    ("band", "Knobs", "#knobs", "", True),
+    ("band", "Settings", "#settings", "", True),
+    ("band", "Guide", "#live", GUIDE, False),
+    ("band", "Skin", "#live", SKIN, False),
+    ("looper", "Looper", "#looper", "", False),
+    ("looper", "Song sheet", "#looper", "$$('[data-do=shelf]')[0].click()", False),
+    ("looper", "Arranger", "#arranger", "", False),
+    ("bridge", "MIDI bridge", "", "", True),
+    ("synth", "Synth", "", "", True),
+]
+KNOWN = [  # (screen, kind of fault, words in it): waits for the change that has the part open
+    ("looper, Arranger", "no name", "table"),
+    ("looper, ", "heading", ""),
+    ("looper, ", "talks", ""),
+]
+FAILS = ("no name", "no role", "title", "language")
+QUIET = "try { localStorage.setItem('quantumsid-guide-offered', '1'); } catch (e) { }"
+FORGETS = "Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('refused', 'SecurityError'); } });"
+
+# In the page: the controls of what is open, in the order of the page, each with words to find it again
+LIST = r"""(() => {
+  const open = [...document.querySelectorAll('dialog[open]')].pop() || document;
+  const seen = {};
+  window.checkList = [...open.querySelectorAll('button, a[href], summary, select, input')].filter((e) =>
+    !e.disabled && e.tabIndex >= 0 && e.checkVisibility({ visibilityProperty: true }) && !e.closest('[inert]'));
+  return window.checkList.map((e) => {
+    const words = (e.getAttribute('aria-label') || e.labels?.[0]?.textContent || e.textContent || e.title || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    const key = e.localName + ' ' + (e.id || e.dataset.do || e.dataset.help || e.dataset.tour || '') + ' "' + words + '"';
+    seen[key] = (seen[key] || 0) + 1;
+    return { key, n: seen[key], kind: e.type || e.localName, href: e.getAttribute('href') || '', away: e.target === '_blank' || e.hasAttribute('download') };
+  });
+})()"""
+AT = r"""(() => { const e = document.activeElement; return !e || e === document.body || e === document.documentElement ? '' :
+  e.localName + '#' + e.id + ' "' + (e.getAttribute('aria-label') || e.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 50) + '"'; })()"""
+TOPS = r"""[...document.querySelectorAll('h1, [role=heading]')].filter((e) => e.checkVisibility() && !e.closest('[aria-hidden=true]') &&
+  (e.getAttribute('aria-level') || e.localName.slice(1)) === '1').map((e) => e.textContent.replace(/\s+/g, ' ').trim())"""
+# Something lies over the page and wants Escape
+OVER = "!!document.querySelector('dialog[open], #guide-card:not([hidden]), #mapper:not([hidden]), :popover-open')"
+
+
+class Pages:
+    def __init__(self, args):
+        self.args, self.running, self.faults, self.known, self.passed = args, {}, [], [], 0
+        self.reader, self.before = None, None
+
+    def address(self, page):
+        if page not in self.running:
+            port, line = R.free_port(), MOCKS[page]
+            folder = Path(self.args.folder) / "tmp"
+            os.makedirs(str(folder), exist_ok=True)
+            env = dict(os.environ, TMP=str(folder), TEMP=str(folder), PYTHONDONTWRITEBYTECODE="1", PYTHONUTF8="1")
+            mock = subprocess.Popen([sys.executable, str(line[0]), "--port", str(port)] + line[1:], cwd=str(line[0].parent), env=env,
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.running[page] = ("http://localhost:%d/" % port, mock)
+            for _ in range(300):  # the one of the Looper builds its C++ first
+                try:
+                    urllib.request.urlopen("http://localhost:%d/" % port, timeout=2).read()
+                    break
+                except OSError:
+                    if mock.poll() is not None:
+                        raise SystemExit("the mock of %s has ended" % page)
+                    time.sleep(.4)
+            else:
+                raise SystemExit("the mock of %s does not answer" % page)
+        return self.running[page][0]
+
+    def open(self, page, where="", before=QUIET):
+        """A fresh page. before runs ahead of its scripts and says what the browser remembers."""
+        url = self.address(page)
+        if self.reader is None or self.before != before:
+            if self.reader:
+                self.reader.close()
+            self.reader = R.Reader("about:blank", Path(self.args.folder) / "check", self.args.brave, self.args.width, self.args.height, self.args.touch, before)
+            self.before = before
+        self.reader.open("about:blank")
+        self.reader.open(url + where)
+
+    def close(self):
+        """The next part gets a Brave and mocks of its own: press has worked every control, those under
+        Assistance and the filters of the lists too, and the page and the board remember them."""
+        if self.reader:
+            self.reader.close()
+        for _, mock in self.running.values():
+            mock.kill()  # the ones started here
+            mock.wait()
+        self.reader, self.running = None, {}
+
+    def js(self, code, wait=False):
+        r = self.reader.web.call("Runtime.evaluate", expression=code, returnByValue=True, awaitPromise=wait)
+        if "exceptionDetails" in r:
+            raise RuntimeError("%s: %s" % (code[:90], r["exceptionDetails"].get("exception", {}).get("description", "")[:200]))
+        return r["result"].get("value")
+
+    def key(self, name, wait=.3):
+        self.reader.strike(name)
+        time.sleep(wait)
+
+    def focus(self, selector):
+        self.js("document.querySelector(%s).focus()" % json.dumps(selector))
+
+    def mark(self):
+        return len(self.reader.said)
+
+    def said(self, since):
+        return [w for t, how, w in self.reader.said[since:] if how in ("polite", "assertive")]
+
+    def heard(self, since, words, seconds=8):
+        end = time.time() + seconds
+        while time.time() < end:
+            if any(re.search(words, w) for w in self.said(since)):
+                return True
+            time.sleep(.1)
+        return False
+
+    def fetch(self, path):
+        self.js("fetch(%s).then((r) => r.status)" % json.dumps(path), True)
+
+    def test(self, name, good, more=""):
+        if good:
+            self.passed += 1
+            print("ok    " + name)
+        else:
+            self.faults.append(name)
+            print("FAIL  %s: %s" % (name, more))
+        sys.stdout.flush()
+
+    def fault(self, screen, kind, words):
+        if any(s in screen and k == kind and w in words for s, k, w in KNOWN):
+            self.known.append((screen, kind, words))
+            print("known %s: %s, %s" % (screen, kind, words))
+        else:
+            self.test("%s: %s" % (screen, kind), False, words)
+
+    # What the tree of the page says ------------------------------------------------------------
+
+    def names(self):
+        for page, name, where, do, every in SCREENS:
+            if self.args.only not in (None, page):
+                continue
+            since = self.mark() if self.reader else 0
+            self.open(page, where)
+            if every or page == "looper" and not do:
+                time.sleep(1.5)
+                loose, tops = self.said(since), self.js(TOPS)
+                if len(loose) > 1:
+                    self.fault("%s, %s" % (page, name), "talks", "%d messages when it opens: %s" % (len(loose), loose[:8]))
+                if len(tops) != 1 or name.split()[-1] not in tops[0]:
+                    self.fault("%s, %s" % (page, name), "heading", "of level 1: %s" % tops)
+            if do:
+                self.js("void (%s)" % do)
+                time.sleep(.8)
+            found = [f for f in self.reader.faults() if f[0] in FAILS]
+            bad = [w for t, how, w in self.reader.said[since:] if how == "fault in the page"]
+            for kind, words in found:
+                self.fault("%s, %s" % (page, name), kind, words)
+            self.test("%s, %s: the page runs without a fault" % (page, name) if found else "%s, %s" % (page, name), not bad, bad)
+
+    # Every control is pressed --------------------------------------------------------------------
+
+    def press(self):
+        for page, name, where, do, every in SCREENS:
+            if not every or self.args.only not in (None, page):
+                continue
+            self.open(page, where)
+            if do:
+                self.js("void (%s)" % do)
+                time.sleep(.4)
+            controls, lost, pressed, home = self.js(LIST), [], 0, self.js("location.href")
+            for c in controls:
+                if c["away"] or c["href"] and not c["href"].startswith("#") or c["kind"] == "file":
+                    continue
+                at = next((i for i, d in enumerate(self.js(LIST)) if d["key"] == c["key"] and d["n"] == c["n"]), None)
+                if at is None:
+                    continue
+                self.js("window.checkList[%d].focus()" % at)
+                if c["kind"] in ("range", "select-one"):
+                    key = "Down"
+                else:
+                    key = "Space" if c["kind"] in ("checkbox", "radio") else "Enter"
+                self.reader.strike(key)
+                pressed += 1
+                time.sleep(.5)  # the answer of the board, and the message with the new state
+                now = self.js(AT)
+                if not now:
+                    time.sleep(.3)
+                    now = self.js(AT)
+                if not now:
+                    lost.append(c["key"])
+                if self.args.show:
+                    print("   %-70s %s" % (c["key"], now or "LOST"))
+                for _ in range(3):  # out of what it has opened. The focus has to come back from there too
+                    if not self.js(OVER):
+                        break
+                    self.key("Escape", .3)
+                    if not self.js(AT):
+                        lost.append(c["key"] + ", then Escape")
+                if self.js("location.href") != home:
+                    self.js("location.href = %s" % json.dumps(home))
+                    time.sleep(.3)
+            self.test("%s, %s: %d controls pressed, the focus stays on the page" % (page, name, pressed), pressed and not lost, "%d lost it: %s" % (len(lost), lost))
+
+    # Choosing a sound ------------------------------------------------------------------------------
+
+    def sounds(self):
+        if self.args.only not in (None, "sid"):
+            return
+        self.open("sid", "#sounds")
+        self.js("if (!$('find').checkVisibility()) $('browse').click()")  # folded away on a tablet
+        time.sleep(.5)
+        self.js("$('tab-key-sounds').click()")
+        for wanted in ("Piano", "Upright Bass"):
+            self.js("(() => { const f = $('find'); f.value = %s; f.dispatchEvent(new Event('input', { bubbles: true })); f.focus(); })()" % json.dumps(wanted))
+            time.sleep(.6)
+            self.key("Down")
+            since = self.mark()
+            self.key("Enter", 2.5)
+            said = self.said(since)
+            self.test("choosing %s gives at most 2 messages" % wanted, 1 <= len(said) <= 2, "%d: %s" % (len(said), said[:6]))
+        self.js("$$('#sounds-screen input[type=range]').find((e) => e.checkVisibility()).focus()")
+        since = self.mark()
+        for _ in range(5):
+            self.key("Right", .15)
+        time.sleep(1)
+        said = self.said(since)
+        self.test("a fader that is moved is said by itself and not by the page as well", len(said) <= 1, said[:6])
+
+    # The tasks of docs/screen-readers.md --------------------------------------------------------------
+
+    def tasks(self):
+        if self.args.only in (None, "band"):
+            self.band()
+        if self.args.only in (None, "sid"):
+            self.sid()
+
+    def tempo(self):
+        """A number is typed into the tempo. Enter leaves the focus there, Tab goes to the next control."""
+        self.open("band", "#live")
+        self.focus("#tempo-type")
+        self.js("$('tempo-type').select()")
+        for key in ("9", "7"):
+            self.key(key, .1)
+        self.key("Enter", 1)
+        self.test("Enter in the tempo takes it and stays there", self.js("document.activeElement.id === 'tempo-type' && state.clock.tempo === 9700"), self.js(AT))
+        self.key("Tab", .5)
+        self.test("Tab goes on to the next key", self.js("document.activeElement.id") == "faster", self.js(AT))
+        self.key("Enter", 1)
+        self.test("which stays under the focus", self.js("document.activeElement.id === 'faster' && state.clock.tempo === 9800"), self.js(AT))
+
+    def band(self):
+        self.tempo()
+        self.open("band", "#live")
+        since = self.mark()
+        self.fetch("/__free")
+        self.test("what turns up nearby is said", self.heard(since, "nearby"), self.said(since))
+        since = self.mark()
+        self.focus("#scan")
+        self.key("Enter", 1)
+        self.test("Scan now keeps the focus while it looks", "#scan" in self.js(AT), self.js(AT))
+        self.test("and says what it found", self.heard(since, r"^\d+ instruments? found", 20), self.said(since))
+        since = self.mark()
+        name = self.js("$('near').querySelector('button').getAttribute('aria-label')")
+        self.focus("#near button")
+        self.key("Enter")
+        self.test(name + ": it is said who has joined", self.heard(since, r"has joined as instrument \d", 20), self.said(since))
+        time.sleep(.6)
+        self.test("and the focus is on its card", bool(self.js("!!document.activeElement.closest('#units .unit')")), self.js(AT))
+        since = self.mark()
+        self.fetch("/__here?2,0")
+        time.sleep(3)
+        self.test("an instrument that is away for 3 s is not said", not self.said(since), self.said(since))
+        self.test("after 5 s it is", self.heard(since, "has gone", 8), self.said(since))
+        since = self.mark()
+        self.fetch("/__here?2,1")
+        self.test("and that it is back", self.heard(since, "is back", 8), self.said(since))
+        chosen = "state.band.chosen"
+        self.js("$$('#units .number')[0].click()")
+        time.sleep(.8)
+        self.focus("nav a")
+        self.key("2", .8)
+        self.test("a digit does nothing outside of the list of instruments", self.js(chosen) == 1, self.js(chosen))
+        self.focus("#units .number")
+        since = self.mark()
+        self.key("2", .8)
+        self.test("in the list it chooses", self.js(chosen) == 2, self.js(chosen))
+        self.test("and says so", self.heard(since, "^You play", 3), self.said(since))
+        self.guide()
+        self.offer("band", "#live")
+
+    def sid(self):
+        self.open("sid", "#play")
+        self.guide()
+        self.offer("sid", "#play")
+        self.open("sid", "#sounds")
+        time.sleep(1)
+        for key, wanted in (("Enter", "abc"), ("Escape", None)):
+            self.js("void ask('Name', { value: 'abc', yes: 'Save' }).then((r) => { window.answer = r; })")
+            time.sleep(.3)
+            self.key(key, .4)
+            self.test("%s in the field of a question %s" % (key, "takes what is typed" if wanted else "cancels"), self.js("answer") == wanted, self.js("answer"))
+        since = self.mark()
+        self.js("$$('#sounds-screen .info').find((e) => e.checkVisibility()).focus()")
+        time.sleep(1)
+        self.test("an i that is reached says no more than its name", not self.said(since), self.said(since))
+        self.key("Enter", .8)
+        self.test("and its text when it is pressed", len(self.said(since)) == 1, self.said(since))
+        self.focus("nav a")
+        since = self.mark()
+        self.js("socket.close()")
+        self.test("a lost connection is said", self.heard(since, "^Lost the connection", 4), self.said(since))
+        self.test("and that it is back", self.heard(since, "^Connected again", 8), self.said(since))
+
+    def guide(self):
+        """The sheet and a tour: the focus goes to the words, Tab stays inside, and afterwards it is on the page."""
+        there = "document.getElementById('guide-sheet').matches(':popover-open')"
+        self.focus("#guide-key")
+        self.key("Enter", .5)
+        self.test("Guide puts the focus into its sheet", self.js("document.getElementById('guide-sheet').contains(document.activeElement)"), self.js(AT))
+        self.focus("#guide-sheet .guide-pick")
+        self.key("Escape", .5)
+        self.test("Escape closes it, back on the key", not self.js(there) and self.js("document.activeElement.id") == "guide-key", self.js(AT))
+        self.key("Enter", .5)
+        self.js("[...document.querySelectorAll('#guide-sheet button')].pop().focus()")
+        self.key("Tab", .5)
+        self.test("it does not stay open behind who leaves it with Tab", not self.js(there) and self.js(AT), self.js(AT))
+        self.focus("#guide-key")
+        self.key("Enter", .5)
+        self.focus("#guide-sheet .guide-pick")
+        self.key("Enter", 1)
+        inside = "document.getElementById('guide-card').contains(document.activeElement)"
+        self.test("the focus is on the heading of the tour", self.js("document.activeElement.id === 'guide-title'"), self.js(AT))
+        stays = True
+        for _ in range(8):
+            self.key("Tab", .05)
+            stays = stays and self.js(inside)
+        for _ in range(8):
+            self.key("Shift+Tab", .05)
+            stays = stays and self.js(inside)
+        self.test("Tab stays in its card", stays, self.js(AT))
+        self.focus("#guide-card .strong")
+        self.key("Enter", .5)
+        self.test("Next goes to the heading of the next step", self.js("document.activeElement.id === 'guide-title'"), self.js(AT))
+        self.key("Escape", .6)
+        self.test("Escape ends it and the focus is on the page", bool(self.js(AT)), "lost")
+
+    def offer(self, page, where):
+        """The guide on a first visit."""
+        for words in ("No, thanks", "Show me around"):
+            self.open(page, where, "localStorage.removeItem('quantumsid-guide-offered');")
+            time.sleep(1.5)
+            if not self.js("!!document.querySelector('#guide-offer:not([hidden])')"):
+                self.test("%s: the guide is offered on a first visit" % page, False, "no offer")
+                continue
+            self.js("$$('#guide-offer button').find((b) => b.textContent === %s).focus()" % json.dumps(words))
+            self.key("Enter", .8)
+            if words[0] == "S":
+                self.key("Escape", .6)
+            self.test("%s: after %s the focus is on the page" % (page, words), bool(self.js(AT)), "lost")
+
+    # Assistance ------------------------------------------------------------------------------------
+
+    def assist(self):
+        for page in ("sid", "band"):
+            if self.args.only not in (None, page):
+                continue
+            wanted = ["spoken", "letters", "tabs"] if page == "sid" else ["spoken", "tabs"]
+            first = {"spoken": "all", "letters": "anywhere", "tabs": "off"}
+            self.open(page, "#settings")
+            shown = self.js("$$('#assist fieldset').filter((f) => f.checkVisibility()).map((f) => f.querySelector('input:checked').name.slice(7) + ' ' + f.querySelector('input:checked').value)")
+            self.test("%s: Assistance has its settings, all as before" % page, shown == ["%s %s" % (n, first[n]) for n in wanted], shown)
+            self.test("%s: each has a line of help" % page, self.js("$$('#assist fieldset').every((f) => $(f.getAttribute('aria-describedby')).textContent.length > 20)"))
+            if page == "sid":
+                self.letters()
+            else:
+                self.spoken()
+            self.tabs(page, "#sounds" if page == "sid" else "#live")
+            self.open(page, "#settings")
+            for name in wanted:  # back, as they were
+                self.choose(name, first[name])
+            self.open(page, "#settings", FORGETS)
+            self.choose("tabs", "on")
+            self.test("%s: a browser that keeps nothing takes the choice too" % page, self.js("assist('tabs')") == "on")
+            self.open(page, "#settings", FORGETS)
+            self.test("%s: and is as before after a reload" % page, self.js("assist('tabs')") == "off")
+            bad = [w for t, how, w in self.reader.said if how == "fault in the page"]
+            self.test("%s: without a fault in the page" % page, not bad, bad)
+
+    def choose(self, name, value):
+        """With the keys, as somebody does who can not see the page."""
+        self.js("document.querySelector('#assist input[name=assist-%s]:checked').focus()" % name)
+        for _ in range(3):
+            if self.js("assist('%s')" % name) == value:
+                return
+            self.key("Down", .2)
+        raise RuntimeError("%s does not go to %s" % (name, value))
+
+    def letters(self):
+        count = "(() => { const was = press; window.presses = 0; window.press = (...a) => { window.presses++; return was(...a); }; })()"
+        for value, wanted in (("anywhere", 1), ("piano", 0)):
+            self.open("sid", "#settings")
+            self.choose("letters", value)
+            self.open("sid", "#sounds")  # the choice lasts over a reload
+            self.js(count)
+            self.focus("nav a")
+            self.key("a")
+            self.test("Letters play notes, %s: A on a link plays %d notes" % (value, wanted), self.js("presses") == wanted, self.js("presses"))
+            folded = "document.getElementById('browse-box').checkVisibility()"
+            before = self.js(folded)
+            self.key("b")
+            self.test("and B %s the list" % ("folds" if wanted else "leaves"), (self.js(folded) != before) == bool(wanted))
+            if self.js(folded) != before:
+                self.key("b")
+            self.test("the piano is %sa stop for Tab" % ("not " if wanted else ""), self.js("$('piano').tabIndex") == (-1 if wanted else 0))
+        self.focus("#piano")
+        self.key("a")
+        self.test("in the piano A plays", self.js("presses") == 1, self.js("presses"))
+
+    def spoken(self):
+        for value in ("results", "all"):
+            self.open("band", "#settings")
+            self.choose("spoken", value)
+            self.open("band", "#live")
+            self.fetch("/__free?0")
+            time.sleep(.5)
+            since = self.mark()
+            self.fetch("/__here?2,0")
+            self.fetch("/__free")
+            time.sleep(7)
+            self.fetch("/__here?2,1")
+            time.sleep(1.5)
+            said = self.said(since)
+            if value == "results":
+                self.test("Results only: nothing is said about who comes and goes", not said, said)
+                since = self.mark()
+                self.focus("#unit-next")
+                self.key("Enter", 1)
+                self.test("but a result is", self.heard(since, "^You play", 3), self.said(since))
+            else:
+                self.test("With who joins and leaves: nearby, gone and back are said", len(said) == 3, said)
+
+    def tabs(self, page, where):
+        counts = {}
+        for value in ("off", "on"):
+            self.open(page, "#settings")
+            self.choose("tabs", value)
+            self.open(page, where)
+            self.focus("nav a")
+            self.key("Tab")
+            counts[value] = self.js("""(() => { const all = $$('a[href], button, input, select, [tabindex="0"]').filter((e) => e.tabIndex >= 0 && !e.disabled && e.checkVisibility() && !e.closest('[aria-hidden=true]'));
+              const radios = new Set(all.filter((e) => e.type === 'radio').map((e) => e.name)); return all.filter((e) => e.type !== 'radio').length + radios.size; })()""")
+        self.test("%s: fewer stops for Tab, %d and not %d" % (page, counts["on"], counts["off"]), counts["on"] < .8 * counts["off"])
+        lost = self.js("""(() => { const seen = new Set(); for (const c of $$('a[href], button, input, select')) if (!c.matches(SMALL_KEYS) && usable(c)) { seen.add(helpNear(c)); seen.add(mapKeyOf(c)); }
+          return $$(SMALL_KEYS).filter((e) => e.checkVisibility() && e.tabIndex < 0 && !e.closest('#sound-list') && !e.dataset.tour && !seen.has(e)).map((e) => e.getAttribute('aria-label')); })()""")
+        self.test("%s: everything left out has another way" % page, not lost, lost)
+        control = "[id^=volume-]" if page == "band" else "[data-map='field cutoff'] input"
+        self.js("$$(%s).find((e) => e.checkVisibility()).focus()" % json.dumps(control))
+        here = self.js(AT)
+        if page == "sid":
+            since = self.mark()
+            self.key("Shift+F1", .6)
+            self.test("Shift and F1 on the cutoff reads its help", len(self.said(since)) == 1 and self.js("helpOpen?.dataset.help") == "cutoff", self.said(since))
+            self.test("and the focus stays there", self.js(AT) == here, self.js(AT))
+            self.key("Escape")
+        self.js("window.passed = 0; addEventListener('keydown', (e) => { if (e.key === 'F2' && !e.shiftKey) window.passed += 1; })")
+        self.key("F2")
+        self.test(page + ": F2 alone is left to the Looper", self.js("window.passed") == 1)
+        self.key("Shift+F2", .8)
+        self.test("%s: F2 opens the window that maps a knob" % page, self.js("!$('mapper').hidden && $('mapper').contains(document.activeElement)"), self.js(AT))
+        self.key("Escape", .5)
+        self.test("%s: and the focus comes back to the control" % page, self.js(AT) == here, self.js(AT))
+
+
+def main():
+    for out in (sys.stdout, sys.stderr):
+        out.reconfigure(encoding="utf-8", errors="replace")
+    every = ["names", "press", "sounds", "tasks", "assist"]
+    parser = argparse.ArgumentParser(description="the pages without eyes and without a mouse, see the top of this file")
+    parser.add_argument("parts", nargs="*", help=", ".join(every) + ". All without one")
+    parser.add_argument("--only", choices=sorted(MOCKS))
+    parser.add_argument("--width", type=int, default=1280)
+    parser.add_argument("--height", type=int, default=900)
+    parser.add_argument("--touch", action="store_true")
+    parser.add_argument("--show", action="store_true")
+    parser.add_argument("--brave")
+    parser.add_argument("--folder", default=str(R.FOLDER))
+    args = parser.parse_args()
+    if set(args.parts) - set(every):
+        parser.error("parts are " + ", ".join(every))
+    pages = Pages(args)
+    try:
+        for part in args.parts or every:
+            print("== " + part)
+            getattr(pages, part)()
+            pages.close()
+    finally:
+        pages.close()
+    print("%d passed, %d failed, %d known and open" % (pages.passed, len(pages.faults), len(pages.known)))
+    sys.exit(1 if pages.faults else 0)
+
+
+if __name__ == "__main__":
+    main()

@@ -424,6 +424,7 @@ How the lengths are worked out:
 | `tools/web_parts.py` | puts the files of either page together |
 | `tests/` | PC tests |
 | `tools/build_web.py` | packs `web/` during the build |
+| `ASSIST` in `web/app.js` | the settings under Assistance, for screen readers and the keyboard alone, one entry each. A browser remembers them |
 | `tools/check_skins.py` | contrast of every skin, run by the build |
 | `tools/tools_test.py` | tests of the tools, run by `tests/run.py` |
 | `tools/build_id.py` | the commit of the build, for the header of the page. The synth and the MIDI bridge use it too |
@@ -431,3 +432,4 @@ How the lengths are worked out:
 | `tools/psram_pages.py` | after a build of the main board: stops it when its image takes more pages of PSRAM than `main_board/tests/rooms_test.cpp` counts. It runs only when something is linked, so not after a change of that number alone |
 | `tools/mock_server.py`, `tools/mock_midi.py` | a made-up board and keyboard |
 | `tools/page_test.js` | clicks through the page |
+| `../../tools/reader/check_pages.py` | names, focus and messages for screen readers and for the keyboard alone, on every screen of every page. The rules are in [docs/screen-readers.md](../../docs/screen-readers.md) |

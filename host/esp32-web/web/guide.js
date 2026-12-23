@@ -92,14 +92,24 @@ const guide = (() => {
   let drawn = '';       // where spot and card are, so that a frame with no change costs nothing
   let frame = 0;        // the one frame asked for, 0 while none is: one loop, whatever happens
   const spot = make('div', { id: 'guide-spot', hidden: true });
-  const card = make('div', { id: 'guide-card', role: 'dialog', 'aria-labelledby': 'guide-title', 'aria-describedby': 'guide-text', hidden: true });
+  const card = make('div', { id: 'guide-card', role: 'dialog', 'aria-labelledby': 'guide-title', hidden: true });
   const count = make('p', { id: 'guide-count' });
-  const title = make('h2', { id: 'guide-title' });
+  // Each step puts the focus here, so that a screen reader reads it with the words below. Enter goes on
+  const title = make('h2', { id: 'guide-title', tabIndex: -1, 'aria-describedby': 'guide-count guide-text' });
   const words = make('p', { id: 'guide-text' });
   const back = make('button', { type: 'button', className: 'key', textContent: 'Back' });
   const next = make('button', { type: 'button', className: 'key strong', textContent: 'Next' });
   const close = make('button', { type: 'button', className: 'guide-x', textContent: '\u00d7', 'aria-label': 'Close the guide' });
   card.append(make('div', { className: 'guide-head' }, count, close), title, words, make('div', { className: 'guide-keys' }, back, next));
+
+  // Where the focus goes when nothing else is left to take it. The small pages have no <main>
+  function toPage() {
+    const page = byId('main') || document.querySelector('body > h1');
+    if (!page) return;
+    if (!page.hasAttribute('tabindex')) page.tabIndex = -1;
+    page.style.outline = 'none';
+    page.focus({ preventScroll: true });
+  }
 
   // Empty once the tour has ended, so that a late click or key does nothing
   const steps = () => (tour ? tour.steps : []);
@@ -142,7 +152,7 @@ const guide = (() => {
     drawn = '';
     place();
     if (!frame) frame = requestAnimationFrame(follow);
-    next.focus({ preventScroll: true });
+    title.focus({ preventScroll: true });
   }
 
   // Spot and card follow their control while the page moves under them, once a frame
@@ -251,6 +261,7 @@ const guide = (() => {
 
   function end(quiet) {
     if (!tour) return;
+    const inside = card.contains(document.activeElement);
     tour = null;
     target = null;
     cancelAnimationFrame(frame);
@@ -268,6 +279,7 @@ const guide = (() => {
     }
     opened = [];
     if (!quiet && cameFrom && cameFrom.isConnected && cameFrom !== document.body) cameFrom.focus({ preventScroll: true });
+    if (inside && (quiet || document.activeElement !== cameFrom || cameFrom === document.body)) toPage();
   }
 
   back.addEventListener('click', () => show(at - 1));
@@ -280,6 +292,18 @@ const guide = (() => {
     if (!tour || e.ctrlKey || e.altKey || e.metaKey) return;
     if (e.key === 'Escape') {
       end();
+      return;
+    }
+    if (e.key === 'Tab') {  // stays in the card, which is at the end of the page
+      const keys = [close, back, next].filter((k) => !k.disabled), at = e.shiftKey ? 0 : keys.length - 1;
+      if (document.activeElement !== keys[at]) return;
+      keys[keys.length - 1 - at].focus();
+      e.preventDefault();
+      return;
+    }
+    if (e.key === 'Enter' && e.target === title) {
+      e.preventDefault();
+      next.click();
       return;
     }
     if (busy(e.target) && !card.contains(e.target)) return;
@@ -300,7 +324,7 @@ const guide = (() => {
       groups.get(t.group).push(t);
     }
     const head = make('div', { className: 'guide-head' },
-      make('h2', { id: 'guide-sheet-title', textContent: 'Guide' }),
+      make('h2', { id: 'guide-sheet-title', textContent: 'Guide', tabIndex: -1 }),
       make('button', { type: 'button', className: 'guide-x', textContent: '\u00d7', 'aria-label': 'Close', popoverTargetElement: sheet, popoverTargetAction: 'hide' }));
     const intro = make('p', { className: 'quiet', textContent: 'A short walk through one part of the page. It only points and explains, nothing you hold or hear stops. The same mark sits in a corner of each part.' });
     sheet.replaceChildren(head, intro);
@@ -317,6 +341,16 @@ const guide = (() => {
     }
     if (about.manual) sheet.append(make('p', { className: 'quiet', textContent: about.manual }));
   }
+  // The browser neither moves the focus into it nor closes it for who leaves it with Tab. Closed from
+  // inside, it gives the focus back to the key by itself
+  sheet.addEventListener('toggle', (e) => { if (e.newState === 'open') byId('guide-sheet-title').focus({ preventScroll: true }); });
+  sheet.addEventListener('focusout', (e) => { if (e.relatedTarget && !sheet.contains(e.relatedTarget) && sheet.matches(':popover-open')) sheet.hidePopover(); });
+  sheet.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    sheet.hidePopover();
+  });
 
   // The marks in the corners ----------------------------------------------
 
@@ -357,6 +391,7 @@ const guide = (() => {
       make('div', { className: 'guide-keys' }, no, yes));
     yes.addEventListener('click', () => {
       answer('yes');
+      toPage();
       offer.hidden = true;
       const first = tours.find((t) => shown(find(t.area)));
       if (first) start(first);
@@ -364,6 +399,7 @@ const guide = (() => {
     });
     no.addEventListener('click', () => {
       answer('no');
+      toPage();
       offer.hidden = true;
     });
     // Under the header, where it stands in the page when the window is narrow, see guide.css. The

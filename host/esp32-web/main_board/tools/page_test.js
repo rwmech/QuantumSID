@@ -170,8 +170,10 @@
     await test('its light comes on', () => keys('90,62,90;80,62,0'), () => within(2, '.notes').classList.contains('on'));
     await test('next goes past the one that is away', () => $('unit-next').click(), () => state.band.chosen === 1);
     await test('previous too', () => $('unit-prev').click(), () => state.band.chosen === 2);
-    await test('the number on the computer keyboard', () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true })), () => state.band.chosen === 1);
-    await test('but not while typing a tempo', async () => { $('tempo-type').dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true })); await wait(300); }, () => state.band.chosen === 1);
+    const digit = (node, key) => node.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    await test('a number on the computer keyboard does nothing outside of the list', async () => { digit(document.body, '1'); await wait(300); }, () => state.band.chosen === 2);
+    await test('and chooses in it', () => digit(within(2, '.number'), '1'), () => state.band.chosen === 1 && $('said').textContent === 'You play SID');
+    await test('but not while typing a name', async () => { digit(within(1, '.name'), '2'); await wait(300); }, () => state.band.chosen === 1);
 
     if (old) {
       await test('a unit that tells no settings shows none', null, () => !shown(within(1, '.level-box .field')) && !shown(within(1, '.mute-key')) && !shown(within(1, '.voices')) && shown(within(1, '.tune-box')) && !shown(linkOf(1, 'Settings')));
@@ -324,7 +326,7 @@
       if (nameOf(place) !== 'Half a na') throw new Error('it is ' + nameOf(place));
       within(place, '.name').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       await wait(300);
-    }, () => document.activeElement !== within(place, '.name') && nameOf(place) === unitAt(place).name && unitAt(place).name === '\u00e4'.repeat(11));
+    }, () => document.activeElement === within(place, '.name') && nameOf(place) === unitAt(place).name && unitAt(place).name === '\u00e4'.repeat(11));
     await test('a name is text, not a page', () => rename(place, '<i>x</i>'), () => unitAt(place).name === '<i>x</i>' && !$('plays').querySelector('i') && !card(place).querySelector('.who-box i:not(.notes)'));
     await test('none is the one of its kind', () => rename(place, ''), () => unitAt(place).name === 'Synth' && nameOf(place) === 'Synth');
 
@@ -342,7 +344,7 @@
     await test('scan now looks', async () => { await fetch('/__free?0'); await until(() => !$('near').children.length); $('scan').click(); }, () => /^Looking/.test($('scan-text').textContent) && $('scan').disabled);
     await test('the board looks too', async () => { if (await server('/__scans') !== 1) throw new Error('it was not asked'); }, () => true);
     await test('and says when there is nobody', null, () => /^No instruments found\. Is it/.test($('scan-text').textContent) && !$('scan').disabled);
-    await test('what turns up goes into the list', () => fetch('/__free'), () => $('near').children.length === 1 && !$('scan-text').textContent && /^SID ?SID 01/.test(said(row())));
+    await test('what turns up goes into the list', () => fetch('/__free'), () => $('near').children.length === 1 && $('scan-text').textContent === '1 instrument found' && /^SID ?SID 01/.test(said(row())));
 
     await test('one that asks by itself is apart', null, () => shown($('found-box')) && $('found').children.length === 1 && /^Drums ?Drums 00F2/.test(said($('found').children[0])));
     await test('it is there at once', () => $('found').querySelector('button').click(), () => units().some((u) => u.id === 'A0B0C00000F2' && u.here) && !shown($('found-box')));
