@@ -86,6 +86,7 @@ Voices:
 - A soft key that takes over a louder voice brings the level down in 5 ms on the 8580. That adds up to 2.8 dB below 60 Hz with Strings, Violin, Solo Voice, Synth Horn and Cello, where it stays under that of the loudest sounds. On the 6581 it takes as long as the way up, for the same reason, so a soft note of a slow sound starts too loud there. A fall of 23 ms instead of 46 would take 1.5 dB off the start of the slowest sounds, and add up to 3.3 dB to what is below 60 Hz.
 - On the 6581 the peak can be higher than with the same sound without velocity. Measured with the factory sounds as they are, on all 20 filter curves: by up to 4.3 dB with Tremolo Strings, 2.9 dB with Brass, 2.5 dB with Violin and 2.2 dB with the others. These are all from a loud key after a soft one. On the 8580 it is 0.1 dB.
 - There is one filter, so the latest note that goes through it decides about its brightness. A stack has one velocity, and goes back to that of the older key together with its pitch.
+- An edit that brings a sounding note into the filter, or takes the sound out that sets it, looks for that latest note again. An envelope that has run for a note is not started a second time.
 
 Control rate:
 
