@@ -75,6 +75,7 @@ BUGS = [
     ("band_unit_comes_back_after_a_gap", "band_unit.cpp", "        gaps_++;\n", ""),
     ("band_unit_counts_no_gap_while_the_main_board_is_off", "band_unit.cpp", "            heard_ = 0;  // it was off, which is no gap of the radio\n", ""),
     ("band_unit_counts_no_gap_while_the_main_board_is_off", "band_unit.cpp", "            host_.new_clock();\n", ""),
+    ("radio_that_is_dead_is_noticed_with_units_in_the_band", "band_radio.cpp", "    if (tell) {\n", "    if (tell) {\n        g_count.failed += !arrived;\n"),
     ("band_unit_goes_on_after_its_radio_restarted", "band_unit.cpp", "void BandUnit::radio_restarted()\n{\n    flights_ = 0;\n", "void BandUnit::radio_restarted()\n{\n"),
     ("the_band_before_is_told_by_a_radio_that_restarted", "band_unit.cpp", "    telling_ = false;\n    tell_plugged_", "    tell_plugged_"),
     ("band_net_opens_its_own_hotspot_without_a_main_board", "band_net.h", "        hotspot_ = true;\n", ""),
