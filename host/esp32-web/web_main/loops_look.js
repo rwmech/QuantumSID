@@ -96,7 +96,7 @@ const LOOK = (() => {
   return {
     page: () => [
       transport(),
-      el('dialog', { className: 'loop-shelf', tabIndex: -1, 'aria-labelledby': 'shelf-name', data: { box: 'shelf' } }),
+      el('dialog', { className: 'loop-shelf', tabIndex: -1, data: { box: 'shelf' } }),
       el('div', { className: 'loop-recover notice', hidden: true, role: 'group', 'aria-label': 'Recovery copy', data: { show: 'recover' } }),
       song(),
       el('div', { className: 'loop-offer', hidden: true, role: 'region', 'aria-label': 'What is in the MIDI file', data: { box: 'song' } }),

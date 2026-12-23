@@ -227,6 +227,7 @@ const char *load_song(const cJSON *body, Json &left)
 }
 
 size_t write_song(int64_t date) { return g_loops->write_song(date, now_us()); }
+const char *why_not_written() { return g_loops->why_not_written(); }
 
 void hold_file()
 {

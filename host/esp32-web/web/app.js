@@ -79,31 +79,32 @@ const picked = new Set();
 // shared: on
 // Messages and questions ------------------------------------------------
 
-// For a screen reader: what the toast says, in a region that is on the page from the start, since one
-// that only becomes visible with its words is mostly not read. bad: an error, read at once.
-// While hush() is true nothing is said, and the last message comes after it: the page of the main
-// board has it so while a take is counted in or recorded
+// What a screen reader says: a result when it is done with its sentence, what went wrong at once, in
+// two regions that are on the page from the start, since one that only becomes visible with its words
+// is mostly not read. While hush() is true only what went wrong is said, and after that the last
+// three results: the page of the main board has it so while a take is counted in or recorded
 let hush = () => false;
-let sayTimer = 0;
-function say(message, bad = false) {
-  clearTimeout(sayTimer);
-  if (hush()) {
-    sayTimer = setTimeout(say, 300, message, bad);
-    return;
-  }
-  const into = $(bad ? 'alarm' : 'said'), again = into.textContent === message;
-  text($('said'), '');
-  text($('alarm'), '');
-  if (again) sayTimer = setTimeout(say, 100, message, bad);  // the same words twice, or they are read once
-  else {
-    text(into, message);
-    sayTimer = setTimeout(() => { text($('said'), ''); text($('alarm'), ''); }, 10000);
-  }
+const unsaid = [];  // [region, words]
+let unsaidTimer = 0;
+function say(message, wrong = false) {
+  const id = wrong ? 'wrong' : 'said', n = $(id);
+  if (!wrong && hush()) {
+    unsaid.push([id, message]);
+    if (unsaid.length > 3) unsaid.shift();
+    clearTimeout(unsaidTimer);
+    unsaidTimer = setTimeout(sayLater, 300);
+  } else n.textContent = message + (n.textContent === message ? '\u00a0' : '');  // the same words again are said again
+}
+function sayLater() {
+  clearTimeout(unsaidTimer);
+  if (!unsaid.length) return;
+  if (hush()) unsaidTimer = setTimeout(sayLater, 300);
+  else say(unsaid.splice(0).map(([, message]) => message).join('. '));
 }
 
 let toastTimer = 0;
-function toast(message, bad = false) {
-  say(message, bad);
+function toast(message, wrong = false) {
+  say(message, wrong);
   text($('toast'), message);
   $('toast').classList.add('show');
   clearTimeout(toastTimer);
@@ -231,12 +232,17 @@ function connect() {
     retry = 500;
     reload = true;
     ws.send(JSON.stringify({ page: me }));
+    if (!$('offline').hidden) say('The board is connected again');
     $('offline').hidden = true;
   };
   ws.onmessage = (e) => {
     heard = performance.now();
     if (typeof e.data === 'string') onText(JSON.parse(e.data));
     else onBinary(new Uint8Array(e.data));
+  };
+  const lost = () => {
+    if ($('offline').hidden) say($('offline').textContent, true);
+    $('offline').hidden = false;
   };
   const over = () => {
     clearInterval(watch);
@@ -246,11 +252,11 @@ function connect() {
     heldKeys.clear();
     // The small browser a phone opens for a new network may not have live connections, so
     // the setup gets along without
-    if (location.hash !== '#setup') $('offline').hidden = false;
+    if (location.hash !== '#setup') lost();
     request('/api/state').then((s) => {
       if (!socket) onText(s);
       if (location.hash === '#setup') $('offline').hidden = true;
-    }, () => { $('offline').hidden = false; });
+    }, lost);
     setTimeout(connect, retry);
     retry = Math.min(retry * 2, 4000);
   };

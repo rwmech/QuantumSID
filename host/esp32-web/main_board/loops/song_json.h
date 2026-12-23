@@ -76,6 +76,7 @@ public:
     const char *stage(const cJSON *body, const uint8_t voices[band::kTracks], uint16_t ready);
     void swap_in(uint16_t ready, band::Looper &l, band::Looper::Host &host, uint64_t now);  // and the settings of the instruments
     void left(Json &j) const;  // what was left out
+    bool left_out() const { return left_.parts > 0; }  // whole parts, whose instruments are not there
 
     // The song as a MIDI file in written(), in three steps. The first two inside the lock of the
     // looper, the second once for each pattern, so that a note waits for no more than one of them.

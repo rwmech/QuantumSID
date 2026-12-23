@@ -225,7 +225,7 @@
           "ask": "Did the tempo go back to 100 when the song opened?"
         },
         {
-          "say": "On the sheet press Import MIDI and choose the file you exported. A file this band saved itself says Saved by a band like this one, with no list of parts. Press Load.",
+          "say": "On the sheet press Import MIDI and choose the file you exported. A file this band saved itself says Saved by a band like this one, with no list of parts. Press Import, and Don't save if it asks.",
           "ask": "Did the loops come back where they were?"
         },
         {
@@ -447,7 +447,7 @@
           "ask": "Does a line above the loops offer the copy, with Open and Throw away?"
         },
         {
-          "say": "Press Open, then Check.",
+          "say": "The loops came back with the SID and are in no saved song, so the name beside File has a * already. Press Open in the line, and Don't save if it asks, then Check.",
           "do": {"run": "snapshot", "take": ["main.state", "main.stats"], "label": "Check"},
           "ask": "Are the mute and the tempo change back, with the * beside File? Save it or not, as you like."
         }

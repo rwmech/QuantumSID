@@ -135,7 +135,7 @@ void state(Json &j, const char *key, const View &v)
     j.obj("song").str("title", v.song.title).num("entries", v.song.entries).num("bars", v.song.bars);
     j.flag("playing", v.song.playing).num("entry", v.song.entry).num("began", v.song.began);
     j.num("changed", v.song.changed).num("scenes", v.song.scenes).flag("repeat", v.song.repeat);
-    j.str("name", v.song.name).flag("unsaved", v.song.unsaved);
+    j.str("name", v.song.name).num("opened", v.song.opened).flag("unsaved", v.song.unsaved).flag("keeps", v.song.keeps);
     int sounds = 0;
     for (int i = 0; i < band::kTracks; i++) {
         sounds += v.song.sounds >> i & 1;

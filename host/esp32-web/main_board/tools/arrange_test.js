@@ -733,7 +733,7 @@
     answered.set(loopId(0, slotOf(0)), 0xfffffff0);  // the numbers of before are higher, whatever they begin with now
     let release = null;
     held = new Promise((done) => { release = done; });
-    await test('after a restart of the board the song is the one it has then', () => real('/__restart'), () => socket && socket !== was && /No scenes yet/.test(one('.arr-empty').textContent) && visible(one('.arr-empty')) && fresh() && !ARRANGE.waits(), 15000);
+    await test('after a restart of the board the song is the one it has then', () => real('/__restart?empty'), () => socket && socket !== was && /No scenes yet/.test(one('.arr-empty').textContent) && visible(one('.arr-empty')) && fresh() && !ARRANGE.waits(), 15000);
     // Its numbers begin elsewhere then, and what it answered before must not count
     let bars = 0;
     await test('an edit is taken before the loop has been read again', () => {

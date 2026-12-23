@@ -34,15 +34,17 @@ import cdp  # noqa: E402
 NASTY = "<img src=x onerror=1>"
 KEYS = {"Enter": (13, "\r"), "Space": (32, " "), "Tab": (9, ""), "Escape": (27, ""), "KeyZ": (90, "z")}
 
-# Before the page's own scripts: no offer of a guide, and a list of all that the regions say
+# Before the page's own scripts: no offer of a guide, and a list of all that the regions say. The same
+# text put there once more is no change to a screen reader
 START = """
 localStorage.setItem('quantumsid-guide-offered', '1');
 localStorage.setItem('quantumsid-song-view', 'looper');
 window.heard = [];
 addEventListener('DOMContentLoaded', () => {
-  for (const id of ['said', 'alarm']) {
+  for (const id of ['said', 'wrong']) {
     const n = document.getElementById(id);
-    if (n) new MutationObserver(() => { if (n.textContent) heard.push([id, n.textContent]); }).observe(n, { childList: true, characterData: true, subtree: true });
+    let was = '';
+    if (n) new MutationObserver(() => { if (n.textContent && n.textContent !== was) heard.push([id, n.textContent.trim()]); was = n.textContent; }).observe(n, { childList: true, characterData: true, subtree: true });
   }
 });
 """
@@ -86,6 +88,15 @@ class Page:
         if not found:
             raise RuntimeError("no key " + name)
 
+    def press(self, name, times=1):
+        """With the mouse, where the key is now. Two are a double click, both at that place."""
+        x, y = self.b.js("(() => { const k = [...document.querySelectorAll('#loops-screen button')].find((b) => (b.getAttribute('aria-label') || b.textContent) === %s);"
+                         " k.scrollIntoView({ block: 'center' }); const r = k.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()" % json.dumps(name))
+        for n in range(1, times + 1):
+            for what in ("mousePressed", "mouseReleased"):
+                self.b.call("Input.dispatchMouseEvent", type=what, x=x, y=y, button="left", buttons=1, clickCount=n)
+            time.sleep(0.12)
+
     def heard(self):
         return self.b.js("heard")
 
@@ -126,10 +137,10 @@ def tests(p):
         p.key("Enter")
 
     p.test("both regions are in the tree from the start, and empty", None,
-           lambda: {"status", "alert"} <= {r for r, _, _ in p.tree()} and b.js("['said', 'alarm'].every((id) => document.getElementById(id)?.textContent === '')"))
+           lambda: {"status", "alert"} <= {r for r, _, _ in p.tree()} and b.js("['said', 'wrong'].every((id) => document.getElementById(id)?.textContent === '')"))
     p.test("the File key says the song, that it opens a dialog and that it is closed", None,
-           lambda: file_key()[0] == "File, Untitled" and file_key()[1].get("hasPopup") == "dialog" and file_key()[1].get("expanded") is False)
-    p.test("Enter opens the dialog, and with no songs New has the focus", lambda: (p.put("File, Untitled"), p.key("Enter")),
+           lambda: file_key()[0] == "File, Untitled, not saved" and file_key()[1].get("hasPopup") == "dialog" and file_key()[1].get("expanded") is False)
+    p.test("Enter opens the dialog, and with no songs New has the focus", lambda: (p.put("File, Untitled, not saved"), p.key("Enter")),
            lambda: p.has("dialog", "File, Untitled") and p.focus() == ("button", "New") and file_key()[1].get("expanded") is True)
     p.test("the hidden input for a file is not in the tree, its key is", None,
            lambda: p.has("button", "Import MIDI") and not any(n == "MIDI file" for _, n, _ in p.tree()))
@@ -139,9 +150,12 @@ def tests(p):
            lambda: len(said("Saved as Verse idea")) == 1 and p.focus() == ("button", "Save") and file_key()[0] == "File, Verse idea")
     p.test("Escape closes, and the focus is back on the File key", lambda: p.key("Escape"),
            lambda: p.focus() == ("button", "File, Verse idea") and not p.has("dialog", "File, Verse idea") and file_key()[1].get("expanded") is False)
-    p.test("Space opens it on the first song", lambda: p.key("Space"), lambda: p.focus() == ("button", "Open again Verse idea"))
+    p.test("Space opens it on the open song", lambda: p.key("Space"), lambda: p.focus() == ("button", "Open again Verse idea"))
     for name in ("Bridge", NASTY):
         p.test("Save as keeps " + name, lambda: save_as(name), lambda: len(said("Saved as " + name)) == 1 and p.focus() == ("button", "Save as"))
+    p.test("closed and opened, the focus is on the open song and not on the first", lambda: (p.put("Open Verse idea"), p.key("Enter"), time.sleep(0.6), p.key("Escape"), time.sleep(0.2), p.key("Enter")),
+           lambda: p.focus() == ("button", "Open again Verse idea") and row("Bridge")[0] is None)
+    p.test("back to the last one", lambda: (p.put("Open " + NASTY), p.key("Enter")), lambda: p.focus() == ("button", "Open again " + NASTY))
     p.test("nothing of a name is taken as a page", None, lambda: not b.js("!!document.querySelector('#loops-screen img, #said img')"))
     p.test("each key of a row says its word and then the song", None,
            lambda: all(p.has("button", w + " Bridge") for w in ("Open", "Rename", "Duplicate", "Export", "Delete")) and p.has("button", "Open again " + NASTY))
@@ -150,13 +164,15 @@ def tests(p):
     p.test("the open song is marked, and with words", None, lambda: row(NASTY) == ["true", NASTY + "open", "Open again"] and row("Bridge") == [None, "Bridge", "Open"])
 
     p.test("Open says so, and the focus stays in the row", lambda: (p.put("Open Verse idea"), p.key("Enter")),
-           lambda: len(said("Opened Verse idea")) == 1 and p.focus() == ("button", "Open again Verse idea"))
+           lambda: len(said("Opened Verse idea")) == 2 and p.focus() == ("button", "Open again Verse idea"))
     p.test("a change is said by the File key, in the row and on its key",
-           lambda: b.js("command('transpose', 0, { by: 1 }, true)"),
+           lambda: (time.sleep(1.5), b.js("command('transpose', 0, { by: 1 }, true)")),  # its notes have come again by then
            lambda: file_key()[0] == "File, Verse idea, not saved" and row("Verse idea") == ["true", "Verse ideaopen, not saved", "Open saved"]
            and p.focus() == ("button", "Open saved Verse idea"))
     p.test("Open saved asks first, on the key that changes nothing", lambda: p.key("Enter"),
-           lambda: p.has("alertdialog", "Verse idea has changes that are not saved.") and p.focus() == ("button", "Cancel"))
+           lambda: p.has("alertdialog", "Verse idea has changes that are not saved. Save them before the saved Verse idea is opened? If not, the board keeps a copy.") and p.focus() == ("button", "Cancel"))
+    p.test("the rest of the sheet is not there for a screen reader while it asks", None,
+           lambda: not any(p.has("button", n) for n in ("Save as", "New", "Close", "Open Bridge", "Delete Bridge")) and p.has("button", "Save") and p.has("dialog", "File, Verse idea"))
     p.test("Escape is Cancel, and the focus is back in the row", lambda: p.key("Escape"),
            lambda: p.focus() == ("button", "Open saved Verse idea") and file_key()[0].endswith("not saved") and p.has("dialog", "File, Verse idea"))
     p.test("Don't save goes back to the saved one", lambda: (p.key("Enter"), time.sleep(0.3), p.key("Tab", shift=True), p.key("Enter")),
@@ -167,17 +183,39 @@ def tests(p):
     p.test("renamed, it stays in the row, which is at another place now",
            lambda: (p.put("Rename Bridge"), p.key("Enter"), time.sleep(0.3), p.write("Tail"), p.key("Enter")),
            lambda: len(said("Renamed to Tail")) == 1 and p.focus() == ("button", "Rename Tail"))
-    p.test("a name that is taken is an alert, not a status", lambda: save_as("TAIL"),
-           lambda: any(w == "alarm" and "already" in t for w, t in p.heard()) and not any(w == "said" and "already" in t for w, t in p.heard()))
-    p.test("the same once more is said once more", lambda: save_as("TAIL"), lambda: len([t for w, t in p.heard() if w == "alarm" and "already" in t]) == 2)
+    p.test("another song gets the old name, and the first one is open again", lambda: (save_as("Bridge"), time.sleep(1), p.put("Open Verse idea"), p.key("Enter")),
+           lambda: p.focus() == ("button", "Open again Verse idea") and row("Bridge"))
+    p.test("deleted, the next row has the focus and not the Delete of the one that was renamed",
+           lambda: (p.put("Delete Bridge"), p.key("Enter"), time.sleep(0.3), p.key("Tab", shift=True), p.key("Enter"), time.sleep(0.5)), lambda: not row("Bridge") and p.focus() == ("button", "Open Tail"))
+    p.test("a name that is taken is an alert, not a status, and is still there to be changed", lambda: save_as("TAIL"),
+           lambda: any(w == "wrong" and "already" in t for w, t in p.heard()) and not any(w == "said" and "already" in t for w, t in p.heard())
+           and p.focus() == ("textbox", "Name") and b.js("document.activeElement.value") == "TAIL")
+    p.test("the same once more is said once more", lambda: p.key("Enter"), lambda: len([t for w, t in p.heard() if w == "wrong" and "already" in t]) == 2)
+
+    p.test("Escape leaves it, and the focus is back on Save as", lambda: p.key("Escape"), lambda: p.focus() == ("button", "Save as") and b.js("question") is None)
 
     p.test("Delete asks by its text, on Cancel", lambda: (p.put("Delete Tail"), p.key("Enter")),
            lambda: p.has("alertdialog", "Delete Tail? This can not be undone.") and p.focus() == ("button", "Cancel"))
     p.test("Enter there keeps the song, and the focus is back on Delete", lambda: p.key("Enter"), lambda: p.focus() == ("button", "Delete Tail"))
     p.test("deleted, the next row has the focus", lambda: (p.key("Enter"), time.sleep(0.3), p.key("Tab", shift=True), p.key("Enter")),
            lambda: len(said("Deleted Tail")) == 1 and p.focus() == ("button", "Open again Verse idea"))
-    p.test("with no row after it New has it", lambda: (p.put("Delete Verse idea"), p.key("Enter"), time.sleep(0.3), p.key("Tab", shift=True), p.key("Enter")),
-           lambda: len(said("Deleted Verse idea")) == 1 and p.focus() == ("button", "New") and file_key()[0] == "File, Untitled, not saved")
+    p.test("a double click on Open opens it, and the focus stays in the row", lambda: (time.sleep(0.5), p.press("Open " + NASTY, 2), time.sleep(0.5)),
+           lambda: p.focus() == ("button", "Open again " + NASTY) and b.js("question") is None)
+    p.test("one on the Delete of a song asks for that song and answers nothing", lambda: (time.sleep(0.5), p.press("Delete Verse idea", 2), time.sleep(0.3)),
+           lambda: p.has("alertdialog", "Delete Verse idea? This can not be undone.") and p.focus() == ("button", "Cancel") and row("Verse idea"))
+    p.test("Escape, and that one is open again", lambda: (p.key("Escape"), time.sleep(0.5), p.put("Open Verse idea"), p.key("Enter")), lambda: p.focus() == ("button", "Open again Verse idea"))
+    p.test("with no row after it the one before has it", lambda: (p.put("Delete Verse idea"), p.key("Enter"), time.sleep(0.3), p.key("Tab", shift=True), p.key("Enter")),
+           lambda: len(said("Deleted Verse idea")) == 1 and p.focus() == ("button", "Open " + NASTY) and file_key()[0] == "File, Untitled, not saved")
+    p.test("and with none left New has it", lambda: (p.put("Delete " + NASTY), p.key("Enter"), time.sleep(0.3), p.key("Tab", shift=True), p.key("Enter")),
+           lambda: len(said("Deleted " + NASTY)) == 1 and p.focus() == ("button", "New"))
+    p.test("New says what it is before, and Save asks for a name first", lambda: (p.key("Enter"), time.sleep(0.3), p.key("Tab", shift=True), p.key("Tab", shift=True), p.key("Enter")),
+           lambda: p.has("dialog", "Name of this song, before a new song begins") and p.focus() == ("textbox", "Name"))
+    p.test("both are said in one message, and the focus is back on New", lambda: (p.write("First try"), p.key("Enter")),
+           lambda: len(said("Saved as First try. A new song is open")) == 1 and not said("Saved as First try") and p.focus() == ("button", "New"))
+    p.test("an empty song is not saved, with the reason, and the name is kept", lambda: save_as("Nothing"),
+           lambda: ["wrong", "This song has no notes yet"] in p.heard() and p.focus() == ("textbox", "Name") and b.js("document.activeElement.value") == "Nothing")
+    p.test("left, and First try is open again", lambda: (p.key("Escape"), time.sleep(0.3), p.put("Open First try"), p.key("Enter")), lambda: file_key()[0] == "File, First try")
+    time.sleep(1.5)  # its notes come, or there would be none to write to
     notes = b.js("state.loops.past.changes")
     p.test("a letter pressed in the sheet writes no note", lambda: (p.key("KeyZ"), time.sleep(1.2)), lambda: b.js("state.loops.past.changes") == notes)
 
@@ -188,7 +226,14 @@ def tests(p):
     before = len(p.heard())
     p.test("and saving in the middle of it says nothing", lambda: (save_as("In a take"), time.sleep(1.5)),
            lambda: b.js("songNow().name") == "In a take" and b.js(recording) and len(p.heard()) == before, wait=1)
+    p.test("an error is said in the middle of it", lambda: b.js("send(3, '/api/loops', '{}')"), lambda: len(p.heard()) == before + 1 and p.heard()[-1][0] == "wrong", wait=2)
     p.test("until it is over", lambda: b.js("command('record', 3, { on: false })"), lambda: len(said("Saved as In a take")) == 1 and not b.js(recording))
+
+    b.js("command('record', 3, { on: true })")
+    p.test("another take begins", None, lambda: b.js(recording))
+    p.test("a lost connection is said at once, and that it is back once the take is over",
+           lambda: (b.js("socket.close()"), time.sleep(1.5), b.js("command('record', 3, { on: false })")),
+           lambda: len(said("Lost the connection to the board. Trying again.", "wrong")) == 1 and any("connected again" in t for w, t in p.heard() if w == "said"))
 
     # A file from this computer
     def choose():
@@ -197,9 +242,15 @@ def tests(p):
     b.js("fetch('/api/song.mid?date=0').then((r) => r.arrayBuffer()).then((a) => { window.sheetFile = [...new Uint8Array(a)]; })")
     with open(p.midi, "wb") as f:
         f.write(bytes(b.js("sheetFile")))
-    p.test("a file that came in has the focus on its heading", choose, lambda: p.focus() and p.focus()[0] == "heading" and p.focus()[1].startswith("sheet.mid"))
+    b.js("window.realFetch = fetch; fetch = async (url, more) => { if (url === '/api/song') await new Promise((done) => setTimeout(done, 1500)); return realFetch(url, more); }; 0")
+    p.test("a file that comes in late leaves the focus to who types a name", lambda: (p.put("Import MIDI"), choose(), p.put("Save as"), p.key("Enter"), time.sleep(0.2), p.write("abc")),
+           lambda: any("sheet.mid can be imported now" in t for w, t in p.heard() if w == "said") and p.focus() == ("textbox", "Name") and b.js("document.activeElement.value") == "abc")
+    b.js("fetch = realFetch; 0")
+    p.test("left again, the key for the import says Import", lambda: p.key("Escape"), lambda: p.has("button", "Import") and p.focus() == ("button", "Save as"))
+    p.test("a file that came in has the focus on its heading", lambda: (p.put("Import MIDI"), choose()), lambda: p.focus() and p.focus()[0] == "heading" and p.focus()[1].startswith("sheet.mid"))
+    p.test("a letter there writes no note", lambda: (b.js("window.notes = state.loops.past.changes; 0"), p.key("KeyZ"), time.sleep(1.2)), lambda: b.js("state.loops.past.changes === notes"))
     p.test("left again, the File key has it", lambda: (p.key("Tab"), p.key("Tab"), p.key("Enter")), lambda: p.focus()[1].startswith("File, "))
-    p.test("no message was put on the page as anything but text", None, lambda: b.js("[...document.querySelectorAll('#said, #alarm')].every((n) => !n.children.length)"))
+    p.test("no message was put on the page as anything but text", None, lambda: b.js("[...document.querySelectorAll('#said, #wrong')].every((n) => !n.children.length)"))
 
 
 def main():

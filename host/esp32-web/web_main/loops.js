@@ -36,7 +36,7 @@ Object.assign(HELP, {
   'loop_voices': ['Notes at once', 'How many notes of this loop may sound together. With 1 a new note ends the one before, so the loop leaves the other voices of a SID free for you or for a tune.'],
   'loop_metronome': ['Metronome', 'Clicks on every beat while the clock of the band runs, recording or not. The click sounds in this browser, from the speakers of this computer or tablet, and is never recorded. With it off, the page clicks only during a lead-in.', 'A browser sounds only after you have pressed something on the page.'],
   'loop_song': ['Song', 'All loops of all instruments, with their scenes and the order in which the scenes play. Play song goes through that order from the start.'],
-  'loop_shelf': ['File', 'A song is all loops of all instruments. Save keeps it on the main board under its name, Save as under another, and Open brings one back. Export MIDI gives you the song as a file, to keep or to open in another program. Import MIDI takes one from this computer or tablet and puts its parts on the instruments you choose.', 'Changes that are not saved are copied to the board every 30 seconds, so that a restart does not lose them.'],
+  'loop_shelf': ['File', 'A song is all loops of all instruments. Save keeps it on the main board under its name, Save as under another, and Open brings one back. Export MIDI gives you the song as a file, to keep or to open in another program. Import MIDI takes one from this computer or tablet and puts its parts on the instruments you choose.', 'Changes that are not saved are copied to the board every 30 seconds, so that a restart does not lose them. After Don\'t save a line above the loops still offers them.'],
   'loop_bars': ['Bars', 'Click a bar above a loop to pick it. Shift-click another, or hold a finger on one and then tap another, to pick the bars between. Drag them onto any bar of any loop: they move there and take the place of what was there. A loop that is too short for them gets longer.', 'Hold Alt or Ctrl while you drag, or switch on Copy, and they stay where they were too. Undo takes back the move in both loops at once.'],
   'loop_barquantise': ['Quantise the bars', 'Moves the start of every note in these bars to the nearest line of the grid. 50% moves it half the way, which keeps some of the feel. How long the notes are stays.'],
   'loop_barlength': ['Length of the bars', 'Shorter takes the last bar off what is picked and empties it. Longer repeats what was picked into the bar after it. At the end of the loop the loop gets shorter or longer with them.'],
@@ -225,7 +225,7 @@ async function send(track, path, body, slot, type = 'application/json') {
     if (reply.changed && slot !== undefined) answered.set(loopId(track, slot), reply.changed);
     return reply;
   } catch (e) {
-    toast(e.message);
+    toast(e.message, true);
     stale(track, slot);  // what the page shows may not have happened
     return null;
   } finally {
@@ -701,20 +701,31 @@ const DO = {
   songOpen: () => looper().querySelector('[data-do="songFile"]').click(),
   shelf: () => openShelf(!shelfOpen),
   shelfClose: () => openShelf(false),
-  shelfNew: () => unlessUnsaved(() => shelfAct({ do: 'new' }, 'A new song is open')),
+  shelfNew: () => unlessUnsaved('a new song begins', (lead) => shelfAct({ do: 'new' }, 'A new song is open', lead)),
   shelfSave: () => saveOnBoard(),
-  shelfSaveAs: () => askName('Save as', suggestedName(), 'Save', (name) => shelfAct({ do: 'saveAs', name, date: now() }, 'Saved as ')),
-  shelfOpen: (track, node) => unlessUnsaved(() => shelfAct({ do: 'open', name: node.dataset.name }, 'Opened ')),
-  shelfRename: (track, node) => askName('Rename ' + node.dataset.name, node.dataset.name, 'Rename', (to) => {
-    renamed = [node.dataset.name, to];  // the focus stays in its row
-    shelfAct({ do: 'rename', name: node.dataset.name, to }, 'Renamed to ' + to);
-  }),
+  shelfSaveAs: () => askName('Save as', suggestedName(), 'Save', (name) => shelfAct({ do: 'saveAs', name, date: now() }, 'Saved as '), sameSong()),
+  shelfOpen: (track, node) => {
+    const { name } = node.dataset, open = name.toLowerCase() === (songNow().name || '').toLowerCase();
+    unlessUnsaved((open ? 'the saved ' : '') + name + ' is opened', (lead) => shelfAct({ do: 'open', name }, 'Opened ', lead), open ? undefined : sameRow(name));
+  },
+  shelfRename: (track, node) => {
+    const { name } = node.dataset;
+    askName('Rename ' + name, name, 'Rename', async (to) => {
+      renamed = [name, to];  // the focus stays in its row
+      const reply = await shelfAct({ do: 'rename', name, to }, 'Renamed to ' + to);
+      renamed = null;
+      return reply;
+    }, sameRow(name));
+  },
   shelfDuplicate: (track, node) => shelfAct({ do: 'duplicate', name: node.dataset.name }, 'Copied as '),
   shelfExport: (track, node) => download('/api/songs/file?name=' + encodeURIComponent(node.dataset.name), node.dataset.name),
-  shelfDelete: (track, node) => askNow({ words: 'Delete ' + node.dataset.name + '? This can not be undone.',
+  shelfDelete: (track, node) => askNow({ words: 'Delete ' + node.dataset.name + '? This can not be undone.', still: sameRow(node.dataset.name),
     keys: [['Delete', () => shelfAct({ do: 'delete', name: node.dataset.name }, 'Deleted ' + node.dataset.name), 'lit'], ['Cancel', null]] }),
   shelfAnswer: (track, node) => answer(Number(node.dataset.answer)),
-  recoverOpen: () => unlessUnsaved(() => shelfAct({ do: 'recover' }, 'Opened the changes from before the restart')),
+  recoverOpen: () => {
+    const { copy } = songNow(), it = 'the copy of ' + (copy || UNTITLED);
+    unlessUnsaved(it + ' is opened', (lead) => shelfAct({ do: 'recover' }, 'Opened ' + it, lead), () => songNow().copy === copy, true);
+  },
   recoverDrop: () => shelfAct({ do: 'forget' }, 'Thrown away'),
   songFile: (track, node) => { const file = node.files[0]; node.value = ''; sendSong(file); },
   songSave: () => saveSong(),
@@ -723,7 +734,10 @@ const DO = {
   songStop: () => act('/api/loops', { do: 'song', stop: true }),
   songTo: (track, node) => { if (offer) offer.parts[Number(node.dataset.part)].to = Number(node.value); },
   songPrograms: (track, node) => { if (offer) offer.programs = node.checked; },
-  songLoad: () => unlessUnsaved(loadSong),
+  songLoad: () => {
+    const file = offer;
+    if (file) unlessUnsaved(file.file + ' is imported', loadSong, () => offer === file);
+  },
   songCancel: () => { offer = null; showOffer(); },
   barClose: () => dropBars(),
   barGrid: (track, node) => { barGrid = Number(node.dataset.grid); remember('loop-bar-grid', barGrid); paintLoops(); },
@@ -806,6 +820,7 @@ async function sendSong(file) {
     toast('This is not a MIDI file, or it is larger than 512 KB', true);
     return;
   }
+  const from = document.activeElement;
   offer = null;
   try {
     const body = await file.arrayBuffer();
@@ -815,13 +830,16 @@ async function sendSong(file) {
   } catch (e) {
     toast(e.message, true);
   }
-  showOffer();
+  showOffer(from);
 }
 
-// The parts of the file, and where each goes. Names come from the file, so only as text
-function showOffer() {
+// The parts of the file, and where each goes. Names come from the file, so only as text. from: what
+// had the focus when the file was chosen
+function showOffer(from = null) {
   const box = boxOf('song');
   box.hidden = !offer;
+  stir();
+  checkQuestion();
   if (!offer) {
     if (box.contains(document.activeElement)) fileKey().focus({ preventScroll: true });  // its keys go
     box.replaceChildren();
@@ -832,7 +850,7 @@ function showOffer() {
   const lines = [el('h2', { tabIndex: -1 }, o.file + (o.title ? ': ' + o.title : '')), el('p', { className: 'quiet' }, facts.join(', '))];
   if (o.ours) lines.push(el('p', {}, 'Saved by a band like this one. Its loops go back to the places they came from, with their scenes and order.'));
   if (o.changed) lines.push(el('p', {}, 'Saved here, but its notes were changed elsewhere since, so its parts are chosen here like those of any file.'));
-  if (o.cut) lines.push(el('p', {}, 'Part of the file could not be read or is more than fits. What was read can be loaded.'));
+  if (o.cut) lines.push(el('p', {}, 'Part of the file could not be read or is more than fits. What was read can be imported.'));
   if (!o.ours) {
     const choices = [[-1, 'Leave out'], ...units().map((u) => [u.place - 1, unitName(u.place)])];
     const row = (p, i) => {
@@ -847,23 +865,30 @@ function showOffer() {
     const programs = el('input', { type: 'checkbox', checked: o.programs, 'aria-label': 'Take its sounds too', data: { do: 'songPrograms' } });
     lines.push(el('label', {}, programs, 'Take its sounds too'));
   }
-  lines.push(el('p', { className: 'quiet' }, 'Loading stops what plays and puts the song in place of all loops.'),
-    LOOK.editor.set(LOOK.editor.key('songLoad', 'Load', {}, 'lit'), LOOK.editor.key('songCancel', 'Cancel')));
+  lines.push(el('p', { className: 'quiet' }, 'Importing stops what plays and puts the song in place of all loops.'),
+    LOOK.editor.set(LOOK.editor.key('songLoad', 'Import', {}, 'lit'), LOOK.editor.key('songCancel', 'Cancel')));
   box.replaceChildren(...lines);
-  lines[0].focus();  // what came in, and from there on to where its parts go
+  // To what came in, and from there on to where its parts go. Not away from what somebody does by now
+  const at = document.activeElement;
+  if (at === from || at === document.body || at?.dataset.do === 'songOpen') lines[0].focus();
+  else say(o.file + ' can be imported now');
 }
 
-async function loadSong() {
+async function loadSong(lead = '') {
   if (!offer || offline()) return;
+  const { file } = offer;
   const left = await act('/api/song/load', { serial: offer.serial, to: offer.ours ? [] : offer.parts.map((p) => p.to), programs: !!offer.programs });
-  if (!left) return;  // what was wrong is said, and the file can be loaded again
+  if (!left) {  // what was wrong is said, and the file can be imported again
+    if (lead) say(lead);
+    return;
+  }
   offer = null;
   picks.clear();
   showOffer();
   const out = [[left.notes, 'note'], [left.values, 'knob value'], [left.bars, 'bar at the end'], [left.parts, 'part with notes'], [left.crowded, 'note cut short for want of voices'],
     [left.tempos, 'change of tempo'], [left.beats, 'change of beats in a bar']].filter(([n]) => n > 0).map(([n, what]) => many(n, what));
   if (left.programs) out.push('its sounds');
-  toast(out.length ? 'Loaded. Left out: ' + out.join(', ') : 'Loaded');
+  toast(lead + 'Imported ' + file + (out.length ? '. Left out: ' + out.join(', ') : ''));
 }
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -880,6 +905,7 @@ async function download(path, name) {
     toast('Exported as ' + link.download);
   } catch (e) {
     toast(e.name === 'TimeoutError' ? 'The board does not answer' : e.message, true);
+    if (shelfOpen) listSongs();  // it may be gone
   }
 }
 
@@ -887,8 +913,8 @@ async function download(path, name) {
 // The File key at the top has the name of the open song beside it, and * while it is not saved. It
 // opens a sheet from the top: what can be done with the open song, and the songs to open. Before
 // something takes the place of a song that is not saved, the sheet asks: Save, Don't save or
-// Cancel. The board keeps a recovery copy of it every 30 s, and offers one from before a restart
-// above the loops. Names come from outside, so they are only put on the page as text and in
+// Cancel. The board keeps a recovery copy of it, and offers what was not saved when another song was
+// opened, or before a restart, above the loops. Names come from outside, so they are only put on the page as text and in
 // attributes.
 // The sheet is a dialog that is not modal, so the clock and the loops can be used while it is open.
 // The focus goes into it, stays at its key when it is drawn again, and goes back to the File key
@@ -896,12 +922,23 @@ async function download(path, name) {
 let shelfOpen = false;
 let shelfList = null;  // { songs: [{ name, size, date }], free } as the board listed them
 let question = null;   // what the sheet asks: { words, value (a name to type) or undefined, keys: [[words, then, 'lit']], the last
-                       // of them changes nothing, from: where the focus was }
-let renamed = null;    // [from, to], the song that got another name last
+                       // of them changes nothing, still(): false once it would be about something else, from: where the
+                       // focus was }
+let renamed = null;    // [from, to], the song that gets another name
+let lastOpen = '';       // the open song when the page was drawn last
+let acting = 0;        // requests about the songs on their way
+let drawnRows = '';    // the question and the songs that were drawn last
+let calm = 0;          // until then a press may be meant for what was there before all moved, see stir()
+const CALM_MS = 400;
 
 const songNow = () => state.loops.song || {};
 const UNTITLED = 'Untitled';  // the open song, until it is saved under a name
 const fileKey = () => looper().querySelector('[data-do="shelf"]');
+const rowOf = (name) => JSON.stringify(shelfList?.songs.find((s) => s.name === name));
+// For still() of a question
+const sameSong = () => { const { opened, name } = songNow(); return () => songNow().opened === opened && songNow().name === name; };
+const sameRow = (name) => { const row = rowOf(name); return () => rowOf(name) === row; };
+const stir = () => { calm = performance.now() + CALM_MS; };
 const suggestedName = () => songNow().name || (songNow().title && songNow().title !== 'Song' ? songNow().title : '');
 
 async function openShelf(open) {
@@ -921,8 +958,9 @@ function focusIn(box) {
   return { what: n.dataset.do, name: n.dataset.name, answer: n.dataset.answer, field: n.matches('input') && [n.selectionStart, n.selectionEnd] };
 }
 
-// Puts it there after the sheet was drawn again. first: the first song, or New with none, and the
-// sheet itself until the list has come. With its row gone the next one has it, or New
+// Puts it there after the sheet was drawn again. first: the open song, or New if it is not on the
+// board, and the sheet itself until the list has come. With its row gone the next one has it, the one
+// before, or New
 function focusAt(box, at, before) {
   const songs = shelfList?.songs.map((s) => s.name) || [];
   const find = (what, name, answer) => $$('[data-do="' + what + '"]', box).find((k) => k.dataset.name === name && k.dataset.answer === answer);
@@ -933,10 +971,13 @@ function focusAt(box, at, before) {
     to?.setSelectionRange(...at.field);
     if (to) return;
   } else if (at.first) {
-    to = songs.length ? find('shelfOpen', songs[0]) : shelfList || at.tried ? null : box;
+    to = shelfList || at.tried ? find('shelfOpen', songNow().name) : box;
   } else {
     to = find(at.what, at.name, at.answer) || (renamed && renamed[0] === at.name && find(at.what, renamed[1]));
-    if (!to && at.name !== undefined) to = find('shelfOpen', before.slice(before.indexOf(at.name) + 1).find((n) => songs.includes(n)) ?? '');
+    if (!to && at.name !== undefined) {
+      const i = Math.max(before.indexOf(at.name), 0);
+      to = find('shelfOpen', [...before.slice(i + 1), ...before.slice(0, i).reverse()].find((n) => songs.includes(n)) ?? '');
+    }
   }
   (to || find('shelfNew')).focus({ preventScroll: !at.first });
 }
@@ -947,49 +988,85 @@ async function listSongs() {
   } catch (e) {
     toast(e.message, true);
   }
+  checkQuestion();
   showShelf(document.activeElement === boxOf('shelf') ? { first: true, tried: true } : null);
 }
 
-// Sends one request about the songs, says how it went, and lists them again. The answer, or null
-async function shelfAct(body, said = '') {
+// Sends one request about the songs, says how it went, and lists them again, also when it did not
+// work, as another page may have changed them. lead: what was done before it, said with it. The
+// answer, or null
+async function shelfAct(body, said = '', lead = '') {
   if (offline()) return null;
+  acting++;
   const reply = await act('/api/songs', body);
   if (reply) {
     if (['open', 'new', 'recover'].includes(body.do)) picks.clear();  // another song
-    if (said) toast(said + (said.endsWith(' ') ? reply.name || '' : ''));
-    if (shelfOpen) await listSongs();
-  }
+    if (said) toast(lead + said + (said.endsWith(' ') ? reply.name || '' : ''));
+  } else if (lead) say(lead);
+  if (shelfOpen) await listSongs();
+  acting--;
   return reply;
 }
 
-// Save into the open song, or ask for a name when it has none. then: what comes after a save
-function saveOnBoard(then = null) {
+// Save into the open song, or ask for a name when it has none. next: what comes after it, in words,
+// then: does it, still(): false once it is something else
+function saveOnBoard(next = '', then = null, still = () => true) {
   const go = async (name) => {
-    const reply = await shelfAct(name === null ? { do: 'save', date: now() } : { do: 'saveAs', name, date: now() }, 'Saved as ');
-    if (reply && then) then();
+    const { opened } = songNow();
+    const reply = await shelfAct(name === null ? { do: 'save', date: now() } : { do: 'saveAs', name, date: now() }, then ? '' : 'Saved as ');
+    if (!reply || !then) return reply;
+    const saved = 'Saved as ' + reply.name + '. ';
+    // What was changed while the save was on its way is not in it. The board tells after the last change
+    await inLine;
+    const from = pushes, limit = performance.now() + PUSH_MS;
+    while (pushes === from && performance.now() < limit) await new Promise((done) => setTimeout(done, 20));
+    if (songNow().opened !== opened || !still()) say(saved);
+    else if (songNow().unsaved) {
+      toast(saved + 'It was changed since then');
+      unlessUnsaved(next, then, still);
+    } else then(saved);
+    return reply;
   };
   if (songNow().name) go(null);
-  else askName('Save this song as', suggestedName(), 'Save', go);
+  else askName(next ? 'Name of this song, before ' + next : 'Save this song as', suggestedName(), 'Save', go, sameSong());
 }
 
-// What would take the place of the open song waits until it is saved, or the player says not to
-function unlessUnsaved(then) {
-  if (!songNow().unsaved) {
-    then();
+// What would take the place of the open song waits until it is saved, or the player says not to. The
+// board keeps a copy of what was not saved, unless one from before a restart is there. next: what
+// takes its place, in words. still(): false once that is something else. swaps: it is the copy itself
+function unlessUnsaved(next, then, still = () => true, swaps = false) {
+  const s = songNow(), same = sameSong();
+  if (!s.unsaved) {
+    then('');
     return;
   }
   askNow({
-    words: (songNow().name || UNTITLED) + ' has changes that are not saved.',
-    keys: [['Save', () => saveOnBoard(then), 'lit'], ["Don't save", async () => { if (await shelfAct({ do: 'forget' })) then(); }], ['Cancel', null]],
+    words: (s.name ? s.name + ' has changes that are not saved. Save them' : 'The open song is not saved and has no name yet. Save it') + ' before ' + next + '?'
+      + (swaps ? '' : s.keeps ? ' If not, the board keeps a copy.' : ' If not, ' + (s.name ? 'they are' : 'it is') + ' lost.'),
+    keys: [['Save', () => saveOnBoard(next, then, still), 'lit'], ["Don't save", () => then('')], ['Cancel', null]],
+    still: () => same() && songNow().unsaved && still(),
   });
 }
 
-function askName(words, value, yes, then) {
-  askNow({ words, value, keys: [[yes, (typed) => {
+// then: gets the name, and answers null if it did not work. It is asked again then, with what was typed
+function askName(words, value, yes, then, still) {
+  const again = (typed) => {
+    const at = document.activeElement;
+    if (shelfOpen && !question && still() && (boxOf('shelf').contains(at) || at === document.body)) askName(words, typed, yes, then, still);
+  };
+  askNow({ words, value, still, keys: [[yes, async (typed) => {
     const name = typed.trim();
     if (!name) toast('A song needs a name', true);
-    else then(name);
+    if (!name || !await then(name)) again(name);
   }, 'lit'], ['Cancel', null]] });
+}
+
+// A question about a song that is not the open one any more, or whose row has changed, would do
+// something else than it says
+function checkQuestion() {
+  if (!question?.still || question.still()) return;
+  answer(question.keys.length - 1);
+  toast('The songs have changed meanwhile, so the question was taken back', true);
 }
 
 function askNow(q) {
@@ -1011,7 +1088,7 @@ function answer(i) {
   const [, then] = question?.keys[i] || [], from = question?.from;
   const typed = boxOf('shelf').querySelector('.loop-ask input')?.value ?? '';
   question = null;
-  const outside = from instanceof Element && from !== document.body && from.isConnected;  // Load of a file, or a recovery copy
+  const outside = from instanceof Element && from !== document.body && from.isConnected;  // Import of a file, or a recovery copy
   showShelf(from && !(from instanceof Element) ? from : { what: 'shelfNew' });
   if (outside) from.focus({ preventScroll: true });
   if (then) then(typed);
@@ -1025,12 +1102,15 @@ function showShelf(to = null) {
   fileKey().setAttribute('aria-expanded', shelfOpen);
   if (!shelfOpen) {
     box.replaceChildren();
+    if (drawnRows) stir();
+    drawnRows = '';
     return;
   }
   const { key: k, set, small } = LOOK.editor;
   const s = songNow(), list = shelfList?.songs || [];
+  box.setAttribute('aria-label', 'File, ' + (s.name || UNTITLED));  // not by its heading, which a question puts out of reach
   const at = to || focusIn(box), before = $$('.loop-name', box).map((n) => n.dataset.name);
-  const head = el('div', { className: 'loop-shelf-head' }, el('h2', { className: 'loop-title', id: 'shelf-name' }, el('span', { className: 'sr' }, 'File, '), s.name || UNTITLED),
+  const head = el('div', { className: 'loop-shelf-head' }, el('h2', { className: 'loop-title' }, el('span', { className: 'sr' }, 'File, '), s.name || UNTITLED),
     s.unsaved ? small('not saved') : '',
     set(k('shelfNew', 'New'), k('shelfSave', 'Save', {}, s.unsaved || !s.name ? 'lit' : ''), k('shelfSaveAs', 'Save as')),
     set(k('songOpen', 'Import MIDI'), el('input', { type: 'file', accept: '.mid,.midi,audio/midi', hidden: true, 'aria-label': 'MIDI file', data: { do: 'songFile' } }),
@@ -1076,7 +1156,11 @@ function showShelf(to = null) {
     parts.push(el('table', { className: 'loop-songs', 'aria-labelledby': 'shelf-songs' }, el('tr', {}, ...heads),
       ...list.map(row)));
   }
+  if (question) for (const part of parts) part.inert = !part.matches('.loop-ask');  // it is answered first
   box.replaceChildren(...parts);
+  const rows = JSON.stringify([question?.words, list.map((song) => song.name)]);
+  if (rows !== drawnRows) stir();
+  drawnRows = rows;
   if (at) focusAt(box, at, before);
 }
 
@@ -1161,15 +1245,21 @@ const SHOW = {
     const was = words + '/' + (s.sounds || 0);  // the open one is marked in the list, with what it keeps
     if (shelfOpen && n.dataset.was !== was) showShelf();
     n.dataset.was = was;
+    checkQuestion();
+    const open = JSON.stringify([s.opened, s.name]), saved = n.dataset.unsaved === 'true' && !s.unsaved;
+    if (shelfOpen && !acting && (open !== lastOpen || saved)) listSongs();  // done on another page
+    lastOpen = open;
+    n.dataset.unsaved = !!s.unsaved;
   },
   recover: (n) => {
-    const copy = songNow().copy;
+    const { copy, keeps } = songNow();
     n.hidden = typeof copy !== 'string';
-    const words = n.hidden ? '' : 'Unsaved changes of ' + (copy || UNTITLED) + ' from before the restart:';
+    const words = n.hidden ? '' : 'Unsaved changes of ' + (copy || UNTITLED) + (keeps ? ', kept when another song was opened:' : ' from before the restart:');
     if (n.dataset.was === words) return;
     n.dataset.was = words;
     if (n.contains(document.activeElement)) fileKey().focus({ preventScroll: true });  // its keys go
     n.replaceChildren(...(n.hidden ? [] : [el('span', {}, words), LOOK.editor.key('recoverOpen', 'Open', {}, 'lit'), LOOK.editor.key('recoverDrop', 'Throw away')]));
+    for (const k of $$('button', n)) k.setAttribute('aria-label', k.textContent + ' the copy of ' + (copy || UNTITLED));
   },
   songPlay: (n) => { const s = state.loops.song; n.disabled = !s?.entries; press(n, s?.playing); n.classList.toggle('lit', !!s?.playing); },
   songStop: (n) => { n.disabled = !state.loops.song?.playing; },
@@ -2080,14 +2170,30 @@ function buildLoops() {
     if ((e.detail > 0 || field) && !node.closest('.arr, .loop-views, .loop-songbar, .loop-offer, .loop-shelf, .loop-recover, .loop-file, .loop-barpanel')) boxOf('rows').focus({ preventScroll: true });
     DO[node.dataset.do](trackOf(node), node);
   };
+  // The second of two quick presses is not for what has moved there after the first, and on a key of
+  // the sheet it is none at all. The focus stays where the first one has put it. A press from the
+  // keyboard has a detail of 0
+  const second = (e) => {
+    if (!e.detail || e.target.closest('input, select')) return;
+    const key = e.target.closest('.loop-shelf button');
+    if (performance.now() >= calm && !(key && e.detail > 1)) {
+      if (key && e.type === 'click') stir();
+      return;
+    }
+    e.preventDefault();
+    if (e.type === 'click') e.stopPropagation();
+  };
+  all.addEventListener('mousedown', second, true);
+  all.addEventListener('click', second, true);
   all.addEventListener('click', run);
   all.addEventListener('change', run);
-  hush = () => !!state?.loops?.tracks.some((l) => l && isOn.record(l));
+  hush = () => !!socket && !!state?.loops?.tracks.some((l) => l && isOn.record(l));
   // Not every browser gives the focus to a key that is pressed, and a question goes back to it
   boxOf('shelf').addEventListener('click', (e) => e.target.closest('button')?.focus({ preventScroll: true }), true);
   // Enter in a name answers yes, Escape is Cancel or closes the sheet
   boxOf('shelf').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && e.target.matches('.loop-ask input')) {
+    if (e.key === 'Enter' && e.repeat) e.preventDefault();  // held, it would press what gets the focus next
+    else if (e.key === 'Enter' && e.target.matches('.loop-ask input')) {
       e.preventDefault();
       answer(0);
     } else if (e.key === 'Escape') {
@@ -2132,7 +2238,7 @@ function buildLoops() {
     if (all.hidden || !state?.loops || $('ask').open || !$('mapper').hidden) return;
     if (e.target.closest?.('input, select') && !/^F\d+$/.test(e.key)) return;
     if (e.target.closest?.('button, a') && (e.key === ' ' || e.key === 'Enter')) return;
-    if (e.target.closest?.('.loop-shelf') && !/^F\d+$/.test(e.key)) return;  // or its keys would write notes behind it
+    if (e.target.closest?.('.loop-shelf, .loop-offer') && !/^F\d+$/.test(e.key)) return;  // or its keys would write notes behind it
     if (loopKey(e)) e.preventDefault();
   });
   requestAnimationFrame(drawFrame);

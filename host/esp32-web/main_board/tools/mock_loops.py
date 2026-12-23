@@ -16,7 +16,8 @@
 #   /__key?2,60,100,30           a key of the instrument at place 2, pressed 30 ms ago. Velocity 0 lets go
 #   /__played                    what the looper has sent to the instruments since: time, place, 3 bytes
 #   /__restart                   as if the board had restarted: a recovery copy of what is not saved
-#                                stays, the song is new, and all numbers of a change begin elsewhere
+#                                stays, the song is new, and all numbers of a change begin elsewhere. The loops
+#                                come back with their instruments. /__restart?empty: without any
 #   /__room?bytes                how much the partition of the songs holds, 12451840 as on the board
 #   /__sounds?n                  the song keeps the sounds of n instruments. There is no conductor in
 #                                here to take them from, so the song has none until this says so
@@ -120,10 +121,16 @@ class LoopBand(Band):  # noqa: F821, it comes from mock_main.py
         out = Band.state_json(self)  # noqa: F821
         out["clock"] = dict(running=s["running"], tempo=s["tempo"], beats=s["beats"], beat=whole, ms=round((beat - whole) * 6e6 / s["tempo"]))
         who = [(u["place"], u["id"]) for u in self.units]
-        if who != getattr(self, "who", who):  # as Looping::follow(): a cell is of another instrument now
+        was, self.who = getattr(self, "who", who), who
+        if who != was:  # as Looping::follow(): a cell is of another instrument now, and loops go along
             engine.tell("V")
-            s["loops"]["song"]["changed"] += 1
-        self.who = who
+            for place, unit in was:
+                if (place, unit) not in who:
+                    shelf.leaves(place - 1, unit)
+            for place, unit in who:
+                if (place, unit) not in was:
+                    shelf.joins(place - 1, unit)
+            s = json.loads(engine.ask("S"))
         out["loops"] = s["loops"]
         shelf.look(s["loops"])
         return out
@@ -194,21 +201,44 @@ class Shelf:
         self.songs = {}  # name in small letters: [name, data, date]
         self.room = 12451840
         self.name, self.dirty, self.saved = "", False, 0
-        self.copy = None  # [name, data], and whether it was made since the start
-        self.own = False
+        self.copy = None  # [name, data]
+        self.own = self.put_by = False  # the copy is of what is open, or of what was dropped, see Looping::put_by()
+        self.opened = random.randrange(1, 1 << 30)
+        self.files, self.gone = {}, {}  # by id: the loops kept with an instrument, and those it left with
         self.sounds = None  # of /__sounds
         self.copied, self.copy_at, self.look_at = -1, 0, 0
 
+    def leaves(self, track, unit):
+        sent, _, loops_ = engine.ask("B", track).rpartition(";")
+        engine.take(sent)
+        self.files[unit] = self.gone[unit] = loops_
+
+    def joins(self, track, unit):
+        loops_ = self.files.get(unit, "")
+        for slot, one in enumerate(loops_.split()):
+            if one != "-":
+                engine.tell("I", track, slot, one)
+        if loops_.strip("- ") and self.gone.get(unit) != loops_:
+            self.dirty = True
+
     def changes(self):
-        return json.loads(engine.ask("S"))["loops"]["past"]["changes"]
+        """As Looping::song_state()."""
+        return int(engine.ask("U").split()[0])
+
+    def content(self):
+        return engine.ask("U").endswith("1")
 
     def unsaved(self):
-        return self.dirty or self.changes() != self.saved
+        return self.dirty or self.changes() != self.saved if self.name else self.content()
+
+    def why_not(self):
+        return "This song is larger than a MIDI file of 512 KB, so it can not be written" if self.content() else "This song has no notes yet"
 
     def look(self, loops):
         song = loops["song"]
-        song["name"], song["unsaved"] = self.name, self.dirty or loops["past"]["changes"] != self.saved
+        song["name"], song["unsaved"], song["opened"] = self.name, self.unsaved(), self.opened
         song["copy"] = self.copy[0] if self.copy and not self.own else None
+        song["keeps"] = song["copy"] is None or self.put_by
         if self.sounds is not None:
             song["sounds"] = self.sounds
 
@@ -239,9 +269,31 @@ class Shelf:
         return wrong or None
 
     def settle(self, name, unsaved):
-        self.title(name)
+        if name:  # else the file has one, or there is none
+            self.title(name)
         self.name, self.saved, self.dirty = name, self.changes(), unsaved
         self.copied = self.saved
+        self.opened += 1
+        self.gone = {}
+
+    def dropped(self):
+        """Before something takes the place of what is open: what the copy would have, or None."""
+        return [self.name, self.written()] if self.unsaved() else None
+
+    def keep_dropped(self, was, opened=False):
+        """As Looping::put_by()."""
+        if not was:
+            if self.own:
+                self.copy = None
+            return False
+        if self.copy and not self.own and not self.put_by and not opened:
+            return False
+        if was[1]:
+            self.copy = was
+        elif not (self.own and self.copy):
+            return False
+        self.own, self.put_by = False, True
+        return True
 
     def act(self, body):
         """What is wrong, or the answer."""
@@ -258,7 +310,7 @@ class Shelf:
             if new and len(self.songs) >= 64:
                 return "The board keeps 64 songs. Delete one first"
             if not self.written():
-                return "A song without notes, or one larger than a MIDI file of 512 KB, can not be written"
+                return self.why_not()
             was = engine.ask("S")
             self.title(to)
             data = self.written(date)
@@ -267,8 +319,9 @@ class Shelf:
                 engine.request("C", json.dumps({"do": "song", "title": json.loads(was)["loops"]["song"]["title"]}))
                 return "The board is full. Delete a song first"
             self.songs[to.lower()] = [to, data, date or (old[2] if old else 0)]
-            self.name, self.saved, self.dirty = to, self.changes(), False
-            self.copy = None
+            self.name, self.saved, self.dirty, self.gone = to, self.changes(), False, {}
+            if self.own:
+                self.copy = None
             return dict(name=to)
         if what in ("open", "recover"):
             if what == "open":
@@ -280,17 +333,19 @@ class Shelf:
                 return "There is no copy to open"
             else:
                 as_, data = self.copy
+            was = self.dropped()
             problem = self.take_in(data)
             if problem:
                 return problem
-            if what == "open":
-                self.copy = None
-            self.own = True
             self.settle(as_, what == "recover")
+            if what == "open":
+                self.keep_dropped(was)
+            elif not was or not self.keep_dropped(was, True):
+                self.own, self.put_by = True, False
             return dict(name=as_)
         if what == "new":
+            self.keep_dropped(self.dropped())
             engine.tell("N")
-            self.copy = None
             self.settle("", False)
             return {}
         if what == "rename":
@@ -329,8 +384,7 @@ class Shelf:
                 self.name, self.dirty = "", True
             return {}
         if what == "forget":
-            self.copy = None
-            self.copied = self.changes()
+            self.copy, self.put_by = None, False
             return {}
         return "That request makes no sense"
 
@@ -345,13 +399,13 @@ class Shelf:
         if data:
             self.copy, self.own, self.copied = [self.name, data], True, self.changes()
 
-    def restart(self):
-        if self.unsaved():
+    def restart(self, empty):
+        if self.unsaved() and (self.own or not self.copy) and self.written():
             self.copy = [self.name, self.written()]
-        self.own = False
-        engine.tell("N")
+        self.own = self.put_by = False
+        engine.tell("N" if empty else "A")
         engine.start()
-        self.name, self.dirty, self.saved, self.copied = "", False, self.changes(), self.changes()
+        self.settle("", False)
 
 
 def instruments():
@@ -394,7 +448,8 @@ class LoopHandler(Handler):  # noqa: F821
             with band.lock:
                 data = bytes.fromhex(engine.ask("W", date, json.dumps(instruments()[1])))
             if not data:
-                return self.reply(507, dict(error="A song without notes, or one larger than a MIDI file of 512 KB, can not be written"))
+                with band.lock:
+                    return self.reply(507, dict(error=shelf.why_not()))
             return self.reply(200, data, "audio/midi")
         if url.path in ("/api/song", "/api/patterns"):
             with band.lock:
@@ -491,10 +546,12 @@ class LoopHandler(Handler):  # noqa: F821
             except ValueError:
                 return self.reply(400, dict(error="That request makes no sense"))
             ready = sum(1 << track for track, _, _ in instruments()[0])
+            was = shelf.dropped()
             sent, wrong, left = engine.ask("L", ready, body).split("\t")
             engine.take(sent)
             if not wrong:
-                shelf.name, shelf.dirty = "", True  # from elsewhere: a new song that is not saved
+                shelf.settle("", True)  # from elsewhere: a new song that is not saved
+                shelf.keep_dropped(was)
             band.tell()
         return self.reply(400, dict(error=wrong)) if wrong else self.reply(200, json.loads(left))
 
@@ -508,7 +565,7 @@ class LoopHandler(Handler):  # noqa: F821
             return sent
         if what == "restart":
             with band.lock:
-                shelf.restart()
+                shelf.restart(query == "empty")
                 for client in list(band.clients):  # and with it the connections, by which the page knows
                     try:
                         client.connection.shutdown(socket.SHUT_RDWR)
@@ -593,7 +650,7 @@ if band.units:
         band.unit(4)["name"] = "Synth"
         band.unit(1)["tune"].update(phase="none", name="", ms=0)
         demo()
-shelf.saved = shelf.copied = shelf.changes()  # what the board had when it started counts as saved
+shelf.copied = shelf.changes()
 for work in (band.run, band.listen):
     threading.Thread(target=work, daemon=True).start()
 print("http://localhost:%d/#loops" % mine.port, flush=True)
