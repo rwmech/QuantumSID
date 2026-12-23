@@ -16,7 +16,7 @@
 namespace band {
 
 // The same as x = T(), which builds a whole T on the stack first. That was 3.2 KB for a Take, in a
-// task that has 5 KB. The constructor does it, so a member that is added later is never left out.
+// task that had 5 KB. The constructor does it, so a member that is added later is never left out.
 template <class T>
 void renew(T &x) {
   static_assert(std::is_trivially_destructible<T>::value, "nothing in it needs an end");

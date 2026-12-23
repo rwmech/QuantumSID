@@ -155,7 +155,8 @@ void start(Conductor &band, Looping::Gate &gate)
     args.callback = [](void *) { wake(); };
     args.name = "loops";
     ESP_ERROR_CHECK(esp_timer_create(&args, &g_timer));
-    if (xTaskCreatePinnedToCore(run, "loops", 5120, nullptr, kPrioLoops, &g_task, kCoreMidi) != pdPASS) {
+    // The deepest path comes to about 4,750 bytes by adding up the frames of the image, with logging
+    if (xTaskCreatePinnedToCore(run, "loops", 6144, nullptr, kPrioLoops, &g_task, kCoreMidi) != pdPASS) {
         ESP_LOGE(TAG, "the task of the loops did not start");
         status_light::error(INT32_MAX);
     }

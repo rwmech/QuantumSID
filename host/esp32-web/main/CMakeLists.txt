@@ -118,7 +118,7 @@ target_compile_options(${COMPONENT_LIB} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=g
 target_compile_definitions(${COMPONENT_LIB} PRIVATE QSID_NO_RESID)
 if(QSID_MAIN_BOARD)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE QSID_MAIN_BOARD)
-    # The loops and the band run in tasks with 5 to 10 KB of stack. x = T() of something large builds
+    # The loops and the band run in tasks with 6 to 10 KB of stack. x = T() of something large builds
     # a T on the stack first, band_renew.h does it in place. The largest frame that is left has 1168.
     # For all of ours, as PlatformIO gives the options of one source file to every other one too
     target_compile_options(${COMPONENT_LIB} PRIVATE -Werror=frame-larger-than=1200)
