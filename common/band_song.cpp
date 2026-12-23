@@ -70,6 +70,7 @@ bool is_good(const Song &s) {
     for (const uint8_t slot : s.scene[i]) {
       if (slot >= kSlots && slot != kNothing && slot != kGoesOn) return false;
     }
+    if (memchr(s.scene_name[i], 0, sizeof(s.scene_name[i])) == nullptr) return false;
   }
   for (int i = 0; i < s.entries; i++) {
     if (s.order[i].scene >= s.scenes || s.order[i].bars == 0) return false;

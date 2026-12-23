@@ -1,7 +1,7 @@
 /*
  * song_json.cpp
  * Description: the song of the main board for the page, see song_json.h
- * Status: complete for loading, saving, playing and stopping a song
+ * Status: complete for loading, saving, editing, playing and stopping a song
  * Required: common/band_midi_file.h, main/text.h, cJSON
  *
  * Copyright (C) 2026 Robert Mech
@@ -35,6 +35,11 @@ uint8_t *Songs::file()
 {
     open_ = staged_ = false;
     return room_.file;
+}
+
+void Songs::count_from(uint32_t n)
+{
+    changed_ = serial_ = n;
 }
 
 const char *Songs::open(size_t size, const Instrument *list, int count)
@@ -118,6 +123,7 @@ void Songs::swap_in(uint16_t ready, band::Looper &l, band::Looper::Host &host, u
         return;
     }
     band::MidiReader::swap_in(room_.copy, used_, ready, room_.staged, l, host, now, room_.song, left_);
+    renumber();
     // Only for the tracks that got the loops of the song. A file that is not ours has none
     if (!room_.reader.sets(room_.sets)) {
         band::clear(room_.sets);
@@ -170,21 +176,35 @@ size_t Songs::write()
     return band::write_midi(room_.copy, room_.out, room_.check, room_.written, band::kMostFile, bars, &room_.sets_out);
 }
 
+
 const char *Songs::change(const cJSON *body, band::Looper &l, uint64_t now)
 {
     const band::Song &s = room_.song;
-    int entry;
+    int entry, bar = 0;
+    const cJSON *const changed = cJSON_GetObjectItemCaseSensitive(body, "changed");
     const cJSON *const title = cJSON_GetObjectItemCaseSensitive(body, "title");
     if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "stop"))) {
         l.stop_song(now);
     } else if (cJSON_GetObjectItemCaseSensitive(body, "play")) {
+        if (changed && !cJSON_IsNumber(changed)) {
+            return kNonsense;
+        }
+        if (changed && changed->valuedouble != changed_) {
+            return "The song has changed meanwhile, so it was not started. Look and try again";
+        }
         if (s.entries == 0) {
-            return "This song has no order of scenes yet. Load one from a MIDI file";
+            return "This song has no order of scenes yet. Make one, or load one from a MIDI file";
         }
         if (!whole(body, "play", 0, s.entries - 1, entry)) {
             return kNonsense;
         }
-        l.play_song(&room_.song, entry, now);
+        if (cJSON_GetObjectItemCaseSensitive(body, "bar") && !whole(body, "bar", 0, UINT8_MAX, bar)) {
+            return kNonsense;
+        }
+        if (bar >= s.order[entry].bars) {
+            return "That entry has fewer bars";
+        }
+        l.play_song(&room_.song, entry, now, bar);
     } else if (cJSON_IsString(title)) {
         band::copy_text(room_.song.title, band::Song::kTitle, title->valuestring,
                         static_cast<int>(strnlen(title->valuestring, band::Song::kTitle * 4)));
@@ -194,9 +214,50 @@ const char *Songs::change(const cJSON *body, band::Looper &l, uint64_t now)
     return nullptr;
 }
 
+template <typename Change>
+void Songs::rearrange(band::Looper &l, uint64_t now, Change change)
+{
+    const band::Looper::Was was = l.song_was(now);
+    const song_edit::Ids before = room_.ids;
+    const int entries = room_.song.entries;
+    change();
+    changed_++;
+    if (l.song() == &room_.song) {
+        l.song_changed(was, song_edit::moved(before, entries, room_.ids, room_.song.entries), now);
+    }
+}
+
+const char *Songs::edit(const cJSON *body, band::Looper &l, uint64_t now)
+{
+    const cJSON *const changed = cJSON_GetObjectItemCaseSensitive(body, "changed");
+    if (!song_edit::is_edit(body) || !cJSON_IsNumber(changed)) {
+        return kNonsense;
+    }
+    if (changed->valuedouble != changed_) {
+        return "The song has changed meanwhile, so nothing was changed. Look and try again";
+    }
+    song_edit::Edit e;
+    if (const char *const problem = song_edit::read(body, room_.song, e)) {
+        return problem;
+    }
+    if (!e.same) {
+        l.keep_song(e.what);
+        rearrange(l, now, [&] { song_edit::apply(e, room_.song, room_.ids); });
+    }
+    return nullptr;
+}
+
+void Songs::restore(const uint8_t *in, size_t size, band::Looper &l, uint64_t now)
+{
+    rearrange(l, now, [&] { song_edit::restore(in, size, room_.song, room_.ids); });
+}
+
 void Songs::look(const band::Looper &l, uint64_t now, loop_json::View &v) const
 {
     const band::Song &s = room_.song;
+    v.song.changed = changed_;
+    v.song.scenes = s.scenes;
+    v.song.repeat = s.repeat;
     v.song.entries = s.entries;
     v.song.bars = band::bars_of(s);
     memcpy(v.song.title, s.title, sizeof v.song.title);

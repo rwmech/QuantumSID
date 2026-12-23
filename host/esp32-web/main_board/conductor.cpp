@@ -1077,6 +1077,8 @@ void Conductor::settings_page(Unit &u, const band::SettingsPage &page, int64_t n
     if (u.have >= most) {
         u.asking = false;
         u.list = u.have ? ++lists_ : 0;
+        rows_.hand[&u - unit_].still_from = now;
+        rows_.hand[&u - unit_].era = 0;
         news_++;
         switched(u, now);
     } else if (page.count) {
@@ -1115,10 +1117,7 @@ void Conductor::values(Unit &u, const band::Values &v, int64_t now)
             r->told = value;
             r->has_told = u.holding = true;
         } else if (value != r->value) {
-            r->value = value;
-            r->changed_at = now;
-            u.changed_at = now;
-            news_++;
+            told(u, *r, value, now);
         }
     }
     switched(u, now);
@@ -1132,10 +1131,44 @@ void Conductor::values(Unit &u, const band::Values &v, int64_t now)
     }
     if (recent > kMostChanged) {  // a whole other sound: the page better asks for everything
         u.list = ++lists_;
+        rows_.hand[&u - unit_].still_from = now;
         for (int i = 0; i < u.have; i++) {
             rows[i].changed_at = 0;
         }
     }
+}
+
+bool Conductor::by_loop(const Unit &u, const Row &r, uint16_t value)
+{
+    Rows::Hand &h = rows_.hand[&u - unit_];
+    if (std::max(r.changed_at, h.still_from) < h.loop.since) {
+        if (h.loop.slots) {
+            h.era = h.loop.era;
+            h.slots = h.loop.slots;
+            h.number = r.number;
+            h.was = r.value;
+        }
+        return false;
+    }
+    // It has moved a moment ago. If that was by hand, this is too, unless the loop has put it back
+    const bool known = h.era && h.era == h.loop.era && !(h.loop.slots & ~h.slots) && h.number == r.number;
+    return !known || value == h.was;
+}
+
+void Conductor::loop_turns(int place, const Turns &t)
+{
+    if (place >= 1 && place <= kPlaces) {
+        rows_.hand[place - 1].loop = t;
+    }
+}
+
+void Conductor::told(Unit &u, Row &r, uint16_t value, int64_t now)
+{
+    u.touched.there += band::in_song(u.kind, r.number, r.kind) && !by_loop(u, r, value);
+    r.value = value;
+    r.changed_at = now;
+    u.changed_at = now;
+    news_++;
 }
 
 // What the unit told while ours was under way counts once that has settled
@@ -1154,10 +1187,7 @@ void Conductor::settle(Unit &u, int64_t now)
         }
         r.has_told = false;
         if (r.value != r.told) {
-            r.value = r.told;
-            r.changed_at = now;
-            u.changed_at = now;
-            news_++;
+            told(u, r, r.told, now);
         }
     }
     switched(u, now);
@@ -1208,7 +1238,9 @@ void Conductor::set(const uint8_t unit[6], uint16_t setting, uint16_t value)
         r->presses += r->presses < 8;
         u->pressed_at = now_;
     } else {
+        const uint16_t was = r->value;
         r->value = std::min(value, r->steps);
+        u->touched.here += r->value != was && band::in_song(u->kind, r->number, r->kind);
         r->dirty = true;
         r->has_told = false;
         r->held_until = now_ + kHoldUs;
@@ -1286,6 +1318,43 @@ int Conductor::song_values(int place, const uint8_t id[6], uint8_t &kind, band::
     return n;
 }
 
+int Conductor::row_for(const Unit &u, const band::SetValue &v, int &next, uint16_t &steps) const
+{
+    int i = -1;
+    for (int n = 0; n < u.have && i < 0; n++) {
+        const int j = (next + n) % u.have;
+        i = u.number[j] == v.number ? j : -1;
+    }
+    if (i < 0) {
+        return -1;  // it offers that one no more
+    }
+    next = i + 1;
+    const Row &r = rows_.row[&u - unit_][i];
+    const int32_t above = int32_t{v.low} + v.value - r.low;
+    if (!band::in_song(u.kind, r.number, r.kind) || above < 0 || above > r.steps) {
+        return -1;
+    }
+    steps = static_cast<uint16_t>(above);
+    return i;
+}
+
+bool Conductor::has_values(int place, const uint8_t id[6], const band::SetValue *in, int count) const
+{
+    if (!in_band(place) || memcmp(unit_[place - 1].id, id, 6) != 0 || !unit_[place - 1].list || unit_[place - 1].asking) {
+        return true;
+    }
+    const Unit &u = unit_[place - 1];
+    int next = 0;
+    for (int k = 0; k < count; k++) {
+        uint16_t steps;
+        const int i = row_for(u, in[k], next, steps);
+        if (i >= 0 && rows_.row[place - 1][i].value != steps) {
+            return false;
+        }
+    }
+    return true;
+}
+
 Conductor::Result Conductor::take_values(int place, const uint8_t id[6], uint8_t kind, const band::SetValue *in, int count, int64_t now,
                                          int &sent, uint32_t &era)
 {
@@ -1305,21 +1374,13 @@ Conductor::Result Conductor::take_values(int place, const uint8_t id[6], uint8_t
     Row *const rows = rows_.row[u - unit_];
     int next = 0;
     for (int k = 0; k < count; k++) {
-        int i = -1;
-        for (int n = 0; n < u->have && i < 0; n++) {
-            const int j = (next + n) % u->have;
-            i = u->number[j] == in[k].number ? j : -1;
-        }
+        uint16_t steps;
+        const int i = row_for(*u, in[k], next, steps);
         if (i < 0) {
-            continue;  // it offers that one no more
-        }
-        next = i + 1;
-        Row &r = rows[i];
-        const int32_t steps = int32_t{in[k].low} + in[k].value - r.low;
-        if (!band::in_song(u->kind, r.number, r.kind) || steps < 0 || steps > r.steps) {
             continue;
         }
-        r.value = static_cast<uint16_t>(steps);
+        Row &r = rows[i];
+        r.value = steps;
         r.dirty = true;
         r.has_told = false;
         r.held_until = now + kHoldUs;

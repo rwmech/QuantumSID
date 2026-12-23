@@ -18,6 +18,8 @@
  * that chunk too, one record for each track. They are read back only with the patterns, from a
  * file that is ours(). A file without them, or one of before, has none, and nothing is set.
  *
+ * The names of the scenes go into it too, in one record, and are left out the same way.
+ *
  * A file from anywhere else is a list of parts, one for each channel of each of its tracks.
  * Somebody says which part goes to which instrument, or takes what propose() says. It is cut
  * into pieces of 4 to 64 bars, and pieces that are the same become one pattern. What does not
@@ -174,6 +176,7 @@ class MidiReader {
   uint32_t own_crc() const;
   bool own_is_whole();
   bool read_head(Song &s) const;
+  void read_names(Song &s) const;
   bool read_pattern(int i, int &track, int &slot);
   uint64_t piece(const Work &w, int track, uint32_t from, uint32_t until, int bars, int &next, Left &left);
   bool cut_up(Work &w, int bars, int sections, Left &left, Looper *l);
@@ -200,6 +203,8 @@ class MidiReader {
   bool odd_ = false;  // one of them makes no sense
   struct Place set_place_[kTracks] = {};  // the record of the settings of each track, at 0 if none
   bool sets_odd_ = false;  // one of those makes no sense, or there are two for one track
+  struct Place names_ = {};  // the record of the names of the scenes, at 0 if none
+  bool names_odd_ = false;   // there are two
   uint32_t crc_ = 0;  // as the file says
 
   // While a chunk is read: the keys that are down

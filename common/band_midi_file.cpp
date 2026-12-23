@@ -34,6 +34,10 @@ constexpr uint8_t kHead = 'H', kPattern = 'P', kEnd = 'E', kTrack = 'T';
 // of its own whole
 constexpr uint8_t kSet = 'S';
 constexpr size_t kSetHead = 5, kSetValue = 6;
+// The names of the scenes: N, how many scenes there are, then for each the length of its name in
+// bytes, 0 for none, and the name. Only if one has a name, and not in the CRC either, for the same
+// reason. If it makes no sense no scene has a name
+constexpr uint8_t kNames = 'N';
 constexpr size_t kMark = sizeof(kOwnMark);
 constexpr size_t kTrackSize = 5 + Song::kName;             // in the head, for each track
 constexpr size_t kSumAt = 16;                              // in the head: the sum of the notes
@@ -209,6 +213,20 @@ void put_set(Bytes &out, const Sets::Track &t, int track) {
   }
 }
 
+void put_names(Bytes &out, const Song &s) {
+  size_t size = 0;
+  for (int i = 0; i < s.scenes; i++) size += strlen(s.scene_name[i]);
+  if (size == 0) return;
+  out.big(static_cast<uint32_t>(2 + s.scenes + size), 4);
+  out.byte(kNames);
+  out.byte(s.scenes);
+  for (int i = 0; i < s.scenes; i++) {
+    const size_t length = strlen(s.scene_name[i]);  // is_good() has seen its end
+    out.byte(static_cast<int>(length));
+    out.put(s.scene_name[i], length);
+  }
+}
+
 void put_pattern(Bytes &out, const Pattern &p, int track, int slot) {
   const int count = p.count();
   out.big(static_cast<uint32_t>(6 + static_cast<size_t>(count) * kEventSize), 4);
@@ -351,6 +369,7 @@ size_t write_midi(const Looper &l, const Song &s, MidiReader &reader, uint8_t *o
     tracks += used[i];
     for (int slot = 0; slot < kSlots; slot++) patterns += !l.pattern(i, slot).empty();
   }
+  if (!patterns && !s.scenes) return 0;
   size_t size = 0;
   for (bars = bars_to_play(l, s);; bars /= 2) {
     Bytes b{out, room};
@@ -388,6 +407,7 @@ size_t write_midi(const Looper &l, const Song &s, MidiReader &reader, uint8_t *o
     const size_t own = b.size;
     b.byte(kOwnVersion);
     put_head(b, s, patterns);
+    put_names(b, s);
     for (int i = 0; i < kTracks; i++) {
       for (int slot = 0; slot < kSlots; slot++) {
         if (!l.pattern(i, slot).empty()) put_pattern(b, l.pattern(i, slot), i, slot);
@@ -411,8 +431,10 @@ size_t write_midi(const Looper &l, const Song &s, MidiReader &reader, uint8_t *o
     }
     if (bars == 0) return 0;
   }
-  // The sum of the notes is made by the one that will compare it
-  if (reader.open(out, size) || reader.head_ == 0 || reader.end_ == 0) return 0;
+  // The sum of the notes is made by the one that will compare it. It may say that there are none:
+  // it does not know yet that the file is ours, and scenes can be silent
+  reader.open(out, size);
+  if (reader.head_ == 0 || reader.end_ == 0) return 0;
   put_number(out + reader.head_ + kSumAt, reader.sum_, 8);
   put_number(out + reader.end_ + 1, reader.own_crc(), 4);
   return reader.open(out, size) == nullptr && reader.ours() ? size : 0;
@@ -585,6 +607,9 @@ void MidiReader::own_record(const uint8_t *p, size_t size) {
     } else {
       set_place_[p[1]] = {at, size};
     }
+  } else if (p[0] == kNames) {
+    names_odd_ = names_odd_ || names_.at;
+    names_ = {at, size};
   }
 }
 
@@ -650,7 +675,24 @@ bool MidiReader::read_head(Song &s) const {
   memcpy(s.scene, p, size_t{s.scenes} * kTracks);
   p += size_t{s.scenes} * kTracks;
   for (int i = 0; i < s.entries; i++) s.order[i] = {p[i * 2], p[i * 2 + 1]};
+  read_names(s);
   return is_good(s);
+}
+
+// All of them or none
+void MidiReader::read_names(Song &s) const {
+  if (names_.at == 0 || names_odd_ || names_.size < 2 || data_[names_.at + 1] != s.scenes) return;
+  const uint8_t *p = data_ + names_.at + 2, *const end = data_ + names_.at + names_.size;
+  for (int i = 0; i < s.scenes; i++) {
+    const size_t length = p < end ? *p++ : SIZE_MAX;
+    if (length >= sizeof(s.scene_name[i]) || length > static_cast<size_t>(end - p)) {
+      memset(s.scene_name, 0, sizeof(s.scene_name));
+      return;
+    }
+    copy_text(s.scene_name[i], sizeof(s.scene_name[i]), reinterpret_cast<const char *>(p), static_cast<int>(length));
+    p += length;
+  }
+  if (p != end) memset(s.scene_name, 0, sizeof(s.scene_name));
 }
 
 // Into piece_
@@ -695,7 +737,8 @@ const char *MidiReader::open(const uint8_t *data, size_t size) {
   sum_ = 0;
   head_ = head_size_ = end_ = 0;
   memset(set_place_, 0, sizeof(set_place_));
-  sets_odd_ = false;
+  sets_odd_ = names_odd_ = false;
+  names_ = {};
   memset(title_, 0, sizeof(title_));
   memset(chunk_track_, -1, sizeof(chunk_track_));
   if (size > kMostFile) return "The file is larger than 512 KB";

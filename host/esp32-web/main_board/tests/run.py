@@ -26,7 +26,7 @@ TOP = os.path.dirname(os.path.dirname(PROJECT))
 WORK = os.path.join(PROJECT, ".pio", "main_tests")
 SOURCES = ["band_json.cpp", "conductor.cpp", "knobs.cpp", "looping.cpp", "notation.cpp", "setups.cpp"]
 OTHERS = [os.path.join(PROJECT, "main", s) for s in ("band_unit.cpp", "mapping.cpp", "text.cpp")] + \
-         [os.path.join(MINE, "loops", s) for s in ("loop_json.cpp", "song_json.cpp", "song_list.cpp")] + [os.path.join(TOP, "tests", "main.cpp")]
+         [os.path.join(MINE, "loops", s) for s in ("loop_json.cpp", "song_json.cpp", "song_edit.cpp", "song_list.cpp")] + [os.path.join(TOP, "tests", "main.cpp")]
 
 # Firmware that is on boards already, see tests/before.h. Out of git, and with other names, because
 # the code of today is in the same program
@@ -40,11 +40,47 @@ BEFORE = {
              ["band", "Conductor", "Clock", "mapping", "knobs"]),
 }
 
-L, I, G = "looping.cpp", "inbox.h", "loops/song_json.cpp"
+L, I, G, LT = "looping.cpp", "inbox.h", "loops/song_json.cpp", "loop_turns.h"
 C, N, H, W, U, V, K, T, J, B, S, O, P = "conductor.cpp", "conductor.h", "hands.h", "radio_watch.h", "turns.h", "save_when.h", "knobs.cpp", "clock.h", "band_json.cpp", "band_json.h", "shelf.h", "outgoing.h", "common/band_protocol.cpp"
 # (test that must fail, file in main_board/ or in common/, original text, text with the bug). A test
 # file in tests/ can have one too, for a mistake that a test radio has to refuse
 BUGS = [
+    # The scenes and the order as the page changes them, and what marks a song as not saved
+    ("the_page_edits_the_song_and_takes_it_back", L, "        changed = songs_.changed();\n        if (of_song) {", "        if (of_song) {"),
+    ("the_page_edits_the_song_and_takes_it_back", L, "    if (what >= What::Cell) {\n        songs_.restore(", "    if (true) {\n        songs_.restore("),
+    ("the_page_edits_the_song_and_takes_it_back", L, "    if (what >= What::Cell) {\n        songs_.restore(", "    if (false) {\n        songs_.restore("),
+    ("the_page_edits_the_song_and_takes_it_back", L, "    return 6 + length + songs_.keep(out + 6 + length, room - 6 - length);", "    return 6 + length;"),
+    ("the_page_hears_which_patterns_have_notes", L, "    notes = (notes ^ v.patterns) * 16777619u;\n", ""),
+    ("a_changed_sound_makes_the_song_unsaved", L, "    add(v.song.unsaved);\n", ""),
+    ("a_song_edit_is_for_the_instruments_the_page_showed", L, "        o.is = Owner::Is::Leaving;\n        songs_.touch();\n", "        o.is = Owner::Is::Leaving;\n"),
+    ("a_song_edit_is_for_the_instruments_the_page_showed", L, "        songs_.touch();\n        o = Owner();\n", "        o = Owner();\n"),
+    ("a_changed_sound_makes_the_song_unsaved", L, "owner_[i].is != Owner::Is::Ready || !in_the_song(i)) {", "owner_[i].is != Owner::Is::Ready) {"),
+    ("a_changed_sound_makes_the_song_unsaved", L, "    bool in = songs_.sets().track[track].count > 0;\n", "    bool in = false;\n"),
+    ("a_changed_sound_makes_the_song_unsaved", L, "        in = !looper_.pattern(track, slot).empty();", "        in = false;"),
+    ("a_changed_sound_makes_the_song_unsaved", L, "    if (here) {\n        settings_changes_++;", "    if (here) {\n        ;"),
+    ("a_changed_sound_makes_the_song_unsaved", L, "    } else {\n        settings_changes_++;", "    } else {\n        ;"),
+    ("a_changed_sound_makes_the_song_unsaved", C, "        u->touched.here += r->value != was && band", "        u->touched.here += band"),
+    ("a_changed_sound_makes_the_song_unsaved", C, "r->value != was && band::in_song(u->kind, r->number, r->kind);", "r->value != was;"),
+    ("a_changed_sound_makes_the_song_unsaved", C, "u.touched.there += band::in_song(u.kind, r.number, r.kind) &&", "u.touched.there +="),
+    ("a_song_that_sets_its_sounds_is_still_saved", L, "    } else if ((sets_due_ | sets_sent_) >> i & 1) {\n", "    } else if (false) {\n"),
+    ("a_song_that_sets_its_sounds_is_still_saved", L, "        told_ = static_cast<uint16_t>(told_ | 1u << i);", "        ;"),
+    ("a_song_that_sets_its_sounds_is_still_saved", L, " && !band_.has_values(i + 1, due_id_[i], t.at, t.count);", ";"),
+    ("a_knob_that_a_loop_turns_leaves_the_song_saved", C, " && !by_loop(u, r, value);", ";"),
+    ("a_knob_that_a_loop_turns_leaves_the_song_saved", L, "    if (msg[0] >= 0xa0) {", "    if (msg[0] >= 0xf0) {"),
+    # What a loop turns and what somebody turns at the instrument, see loop_turns.h
+    ("a_loop_with_a_pedal_does_not_hide_a_changed_sound", L, "    if (looper_.clock().running()) {\n        for (int i = 0; i < kPlaces; i++) {\n            watch(i);", "    if (false) {\n        for (int i = 0; i < kPlaces; i++) {\n            watch(i);"),
+    ("a_loop_with_a_pedal_does_not_hide_a_changed_sound", C, "    return !known || value == h.was;", "    return true;"),
+    ("a_loop_with_a_pedal_does_not_hide_a_changed_sound", LT, "            s.ready = now + kAnswerUs;", "            s.ready = INT64_MAX;"),
+    ("a_loop_that_turns_a_kept_setting_never_marks_the_song", LT, "            s.ready = now + kAnswerUs;", "            s.ready = 0;"),
+    ("a_loop_that_turns_a_kept_setting_never_marks_the_song", LT, "s.from ? s.from : INT64_MIN", "s.from ? s.from : INT64_MAX"),
+    ("a_loop_that_turns_a_kept_setting_never_marks_the_song", LT, "            beside_until_ = now + kAnswerUs;\n", ""),
+    ("a_loop_that_turns_a_kept_setting_never_marks_the_song", LT, "        s.next_from = round_.from;", "        s.next_from = 1;"),
+    ("a_loop_that_turns_a_kept_setting_never_marks_the_song", C, "std::max(r.changed_at, h.still_from) < h.loop.since", "h.still_from < h.loop.since"),
+    ("a_loop_that_turns_a_kept_setting_never_marks_the_song", L, "    for (int i = 0; i < kPlaces; i++) {\n        band_.loop_turns(i + 1, room_.turns[i].now_is(now_));\n    }\n", ""),
+    ("every_answer_has_the_number_of_the_song", L, "    changed = problem || options || (past && !named) ? 0 : looper_.changed(track->valueint, looper_.slot(track->valueint));\n    if (of_song) {", "    changed = problem || options || (past && !named) ? 0 : looper_.changed(track->valueint, looper_.slot(track->valueint));\n    if (false) {"),
+    ("every_answer_has_the_number_of_the_song", L, "        changed = 0;\n        if (of_song) {", "        changed = 0;\n        if (false) {"),
+    ("the_numbers_begin_where_the_start_says", "looping.h", "        songs_.count_from(n);\n", ""),
+    ("the_numbers_begin_where_the_start_says", "looping.h", "        looper_.count_from(n);\n", ""),
     # A unit of the test radio with a value outside the range of its row is a mistake of the test, and
     # the test radio fails it. Until lane listfix a main board refused that whole page, so the list
     # never came and nothing said why (see main_board/README.md)
@@ -75,10 +111,10 @@ BUGS = [
     ("a_song_sets_no_sounds_on_an_instrument_that_left", L, "        if ((tracks >> i & 1) && owner_[i].is == Owner::Is::Ready) {", "        if (tracks >> i & 1) {"),
     ("a_song_forgets_the_sounds_of_a_track_that_went_nowhere", G, "        room_.sets.track[i].count = ready >> i & 1 ? room_.sets.track[i].count : 0;", "        room_.sets.track[i].count = room_.sets.track[i].count;"),
     ("a_hostile_song_sets_nothing_it_should_not", C, "    if (u->kind != kind) {\n        return Result::Refused;", "    if (false) {\n        return Result::Refused;"),
-    ("a_hostile_song_sets_nothing_it_should_not", C, "!band::in_song(u->kind, r.number, r.kind) || steps < 0", "steps < 0"),
-    ("a_hostile_song_sets_nothing_it_should_not", C, "steps < 0 || steps > r.steps) {", "steps > r.steps) {"),
-    ("a_hostile_song_sets_nothing_it_should_not", C, "steps < 0 || steps > r.steps) {", "steps < 0) {"),
-    ("a_hostile_song_sets_nothing_it_should_not", C, "int32_t{in[k].low} + in[k].value - r.low", "int32_t{in[k].value}"),
+    ("a_hostile_song_sets_nothing_it_should_not", C, "!band::in_song(u.kind, r.number, r.kind) || above < 0", "above < 0"),
+    ("a_hostile_song_sets_nothing_it_should_not", C, "above < 0 || above > r.steps) {", "above > r.steps) {"),
+    ("a_hostile_song_sets_nothing_it_should_not", C, "above < 0 || above > r.steps) {", "above < 0) {"),
+    ("a_hostile_song_sets_nothing_it_should_not", C, "int32_t{v.low} + v.value - r.low", "int32_t{v.value}"),
     ("bars_go_to_another_instrument", L, "? ready(to->valueint, to_id) : kNonsense;", "? nullptr : kNonsense;"),
     ("bars_go_to_another_instrument", L, 'if (!problem && is("moveBars")) {', "if (false) {"),
     ("what_the_radio_refuses_is_not_tried_at_every_turn", C, "        u.skin_tries++;\n        u.skin_at = now + kSkinAgainUs;\n        post(u, MSG_SETTING, encode(v, content()), now);",
@@ -161,8 +197,7 @@ BUGS = [
     ("the_page_sets_a_value", C, "value < 0 || value > r->steps", "value < 0"),
     ("a_lost_value_is_sent_again", C, "                r.dirty = true;\n", ""),
     ("a_press_counts_once_and_never_late", C, "r.presses += now - u.pressed_at < kPressUs;", "r.presses += 1;"),
-    ("what_the_unit_changes_is_shown", C, "            r->value = value;\n            r->changed_at = now;",
-     "            r->value = value;"),
+    ("what_the_unit_changes_is_shown", C, "    r.changed_at = now;\n    u.changed_at = now;", "    u.changed_at = now;"),
     ("a_whole_other_sound_makes_the_page_ask_again", C, "if (recent > kMostChanged) {", "if (false) {"),
     ("a_knob_is_not_dropped_by_the_answers_to_itself", C, "if (now < r->held_until) {", "if (false) {"),
     ("a_knob_for_one_unit_works_while_another_plays", C, "    if (used) {\n        return;\n    }\n    if (kind == 0x90) {", "    if (kind == 0x90) {"),
@@ -199,8 +234,7 @@ BUGS = [
     ("what_a_knob_can_do", J, "press ? 0 : tempo ? knobs::kFastest : knobs::kFull", "knobs::kFull"),
     ("eight_keyboards_have_a_place", S, "at = used_[i] < used_[at] ? i : at;", "at = 0;"),
     ("eight_keyboards_have_a_place", S, "if (id && id_[i] == id) {", "if (id_[i] == id) {"),
-    ("only_what_is_new_calls_the_page", C, "            u.changed_at = now;\n            news_++;\n        }\n    }\n    switched(u, now);\n    if (!u.list",
-     "            u.changed_at = now;\n        }\n    }\n    switched(u, now);\n    if (!u.list"),
+    ("only_what_is_new_calls_the_page", C, "    u.changed_at = now;\n    news_++;\n}\n\n// What the unit told while", "    u.changed_at = now;\n}\n\n// What the unit told while"),
     ("only_what_is_new_calls_the_page", C, "void Conductor::leaves(Unit &u)\n{\n    news_++;", "void Conductor::leaves(Unit &u)\n{"),
     ("beats_come_at_their_time", T, "start = at_ + n * 6000000000LL / tempo_;", "start = at_ + n * (6000000000LL / tempo_);"),
     ("another_tempo_does_not_jump", T, "now - (now - start) * tempo_ / tempo", "start"),
@@ -528,7 +562,7 @@ BUGS = [
     ("a_song_goes_out_and_comes_back_as_a_midi_file", G, "        if (s.entries == 0) {", "        if (false) {"),
     ("a_midi_file_from_elsewhere_plays_on_the_instruments", G, "whole(body, \"play\", 0, s.entries - 1, entry)", "whole(body, \"play\", 0, s.entries, entry)"),
     ("a_midi_file_from_elsewhere_plays_on_the_instruments", G, "        l.stop_song(now);", "        ;"),
-    ("a_midi_file_from_elsewhere_plays_on_the_instruments", G, "        l.play_song(&room_.song, entry, now);", "        ;"),
+    ("a_midi_file_from_elsewhere_plays_on_the_instruments", G, "        l.play_song(&room_.song, entry, now, bar);", "        ;"),
     ("a_song_goes_out_and_comes_back_as_a_midi_file", G, "    if (date > 0) {\n        s.date = date;\n    }", "    s.date = date;"),
     ("a_song_goes_out_and_comes_back_as_a_midi_file", L, "names[i] = u.called[0] ? u.called : u.name;", "names[i] = u.name;"),
     ("a_song_goes_out_and_comes_back_as_a_midi_file", L, "            songs_.copy(looper_, track, slot);\n", ""),

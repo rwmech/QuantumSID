@@ -469,7 +469,7 @@
     await test('every key has a name and does something', null, () => !nameless().length);
     if (nameless().length) problems.push('without a name or a deed: ' + nameless().join(', '));
     await test('on another page the keys do nothing', async () => { location.hash = '#knobs'; await until(() => all.hidden); }, () => type('F9') === false);
-    await post('/api/loops', { do: 'mute', track: 1, on: true });
+    await cmd({ do: 'mute', track: 1, on: true });
     await test('and back it is all there, as it is by now', () => { location.hash = '#loops'; }, () => inList(1, 'mute').getAttribute('aria-pressed') === 'true' && all.querySelector('.loop-list canvas').width > 0 && all.querySelectorAll('.loop-row').length >= 12, 150);
     await test('not wider than the window', null, () => document.documentElement.scrollWidth <= innerWidth);
     await test('a finger finds M, S, plus and minus', null, () => !matchMedia('(pointer: coarse)').matches
@@ -640,13 +640,18 @@
     await test('closing the page asks while the song is not saved', async () => { await cmd({ do: 'transpose', track: 0, by: 1 }); await until(() => state.loops.song.unsaved); },
       () => closing(), 8000);
     const unsavedEvents = (await board(0)).map((e) => JSON.stringify(e)).join();
-    await test('after a restart the changes are offered', () => fetch('/__restart'),
+    const restart = async () => {  // the connection goes with it, and comes back by itself
+      const before = socket;
+      await fetch('/__restart');
+      await until(() => socket && socket !== before, 8000);
+    };
+    await test('after a restart the changes are offered', restart,
       () => !recover().hidden && recover().textContent.startsWith('Unsaved changes of Third from before the restart:') && songIs('', false) && loopAt(0).state === 'empty', 8000);
     await test('and nothing is asked when the page closes now', null, () => !closing());
     await test('Open puts them back, still not saved', () => recover().querySelector('[data-do="recoverOpen"]').click(),
       async () => recover().hidden && songIs('Third', true) && (await board(0)).map((e) => JSON.stringify(e)).join() === unsavedEvents, 8000);
     await test('Throw away drops them after another restart', async () => {
-      await fetch('/__restart');
+      await restart();
       await until(() => !recover().hidden);
       recover().querySelector('[data-do="recoverDrop"]').click();
     }, () => recover().hidden && state.loops.song.copy === null && songIs('', false), 8000);

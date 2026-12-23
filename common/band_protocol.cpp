@@ -469,8 +469,9 @@ bool decode(const uint8_t *p, size_t len, SettingsPage &out) {
       return false;
     }
     // A unit with a bug may say a value above its own span. Refused, that page would never come
-    // and the unit would have no list at all, so the value is taken as the highest instead, as
-    // CHANGED is taken on the main board. docs/band-protocol.md, "Settings"
+    // and the unit would have no list at all, so the value is taken as the highest instead. In
+    // CHANGED that holds only up to kFullValue, above it the whole message is refused.
+    // docs/band-protocol.md, "Settings"
     if (row.value > span) row.value = static_cast<uint16_t>(span);
     at += 10 + n;
   }

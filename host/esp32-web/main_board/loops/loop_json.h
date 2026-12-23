@@ -41,6 +41,7 @@ struct View {
     uint8_t lead_in, new_bars;
     bool metronome = false;  // the page clicks whenever the clock runs
     bool kept = true;   // over a restart
+    uint32_t patterns = 0;  // another number after any change of any pattern, see patterns()
     struct Past {       // of the whole song, for undo and redo
         int undos = 0, redos = 0;
         uint32_t changes = 0;  // another number after each change of it
@@ -48,8 +49,9 @@ struct View {
         band::Looper::Step undo, redo;  // what they would do
     } past;
     struct Song {       // filled in by song_json.h
-        bool playing = false;
-        int entries = 0, bars = 0;
+        bool playing = false, repeat = false;
+        uint32_t changed = 0;  // another number after each change of its scenes and its order
+        int scenes = 0, entries = 0, bars = 0;
         int entry = -1;      // that plays now, -1 for none
         int64_t began = 0;   // the tick of the band at which that entry began
         char title[band::Song::kTitle] = {};
@@ -71,6 +73,19 @@ void state(Json &j, const char *key, const View &v);
 constexpr size_t kHead = 8;
 constexpr size_t kMostBytes = kHead + band::kMaxEvents * band::kEventSize;
 size_t pattern(const band::Looper &l, int track, int slot, uint8_t *out, size_t room);
+
+// Which patterns of a track have notes: [[slot, bars, events, changed], ...]. For all tracks one
+// after the other, each inside the lock for a moment, and the text is built outside it
+struct Filled {
+    struct Row {
+        uint8_t slot, bars;
+        uint16_t events;
+        uint32_t changed;
+    } row[band::kSlots];
+    int count = 0;
+};
+void filled(const band::Looper &l, int track, Filled &out);
+void state(Json &j, const Filled &f);
 
 // What the page asks for. Null, or what is wrong in words. {"do": "undo"} and {"do": "redo"} are of
 // the whole song and name no track. They name the number of the past that the page has seen

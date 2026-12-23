@@ -1225,6 +1225,8 @@ const Route kRoutes[] = {
     {"/api/loop", HTTP_GET, get_loop, nullptr},
     {"/api/loop", HTTP_POST, post_loop, nullptr},
     {"/api/loops", HTTP_POST, post_loops, nullptr},
+    {"/api/patterns", HTTP_GET, get_patterns, nullptr},
+    {"/api/song", HTTP_GET, get_scenes, nullptr},
     {"/api/song", HTTP_POST, post_song, nullptr},
     {"/api/song/load", HTTP_POST, post_song_load, nullptr},
     {"/api/song.mid", HTTP_GET, get_song, nullptr},

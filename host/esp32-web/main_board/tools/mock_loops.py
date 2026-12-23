@@ -16,7 +16,7 @@
 #   /__key?2,60,100,30           a key of the instrument at place 2, pressed 30 ms ago. Velocity 0 lets go
 #   /__played                    what the looper has sent to the instruments since: time, place, 3 bytes
 #   /__restart                   as if the board had restarted: a recovery copy of what is not saved
-#                                stays, and the song is new
+#                                stays, the song is new, and all numbers of a change begin elsewhere
 #   /__room?bytes                how much the partition of the songs holds, 12451840 as on the board
 #   /__sounds?n                  the song keeps the sounds of n instruments. There is no conductor in
 #                                here to take them from, so the song has none until this says so
@@ -34,6 +34,7 @@ import json
 import math
 import os
 import random
+import socket
 import struct
 import subprocess
 import sys
@@ -71,6 +72,11 @@ class Engine:
     def __init__(self):
         self.program = subprocess.Popen([loops.build_host(mine.cxx)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, universal_newlines=True, bufsize=1)
         self.sent = []
+        self.start()
+
+    def start(self):
+        """The numbers that tell a change begin somewhere else at each start, as on the board."""
+        self.ask("Z", random.randrange(1, 1 << 30))
 
     @staticmethod
     def now():
@@ -99,10 +105,10 @@ class Engine:
         self.take(self.ask(what, *more))
 
     def request(self, what, data):
-        """What is wrong, or None, and the number the loop has now."""
-        sent, wrong, changed = self.ask(what, data).split("\t")
+        """What is wrong, or None, the number the loop has now, and that of the song."""
+        sent, wrong, changed, song = self.ask(what, data).split("\t")
         self.take(sent)
-        return wrong or None, int(changed)
+        return wrong or None, int(changed), int(song)
 
 
 class LoopBand(Band):  # noqa: F821, it comes from mock_main.py
@@ -113,6 +119,11 @@ class LoopBand(Band):  # noqa: F821, it comes from mock_main.py
         self.running, self.tempo, self.beats = s["running"], s["tempo"], s["beats"]
         out = Band.state_json(self)  # noqa: F821
         out["clock"] = dict(running=s["running"], tempo=s["tempo"], beats=s["beats"], beat=whole, ms=round((beat - whole) * 6e6 / s["tempo"]))
+        who = [(u["place"], u["id"]) for u in self.units]
+        if who != getattr(self, "who", who):  # as Looping::follow(): a cell is of another instrument now
+            engine.tell("V")
+            s["loops"]["song"]["changed"] += 1
+        self.who = who
         out["loops"] = s["loops"]
         shelf.look(s["loops"])
         return out
@@ -339,6 +350,7 @@ class Shelf:
             self.copy = [self.name, self.written()]
         self.own = False
         engine.tell("N")
+        engine.start()
         self.name, self.dirty, self.saved, self.copied = "", False, self.changes(), self.changes()
 
 
@@ -348,6 +360,30 @@ def instruments():
     for u in band.units:
         names[u["place"] - 1] = u["name"]
     return [[u["place"] - 1, u["kind"] == "sampler", u["name"]] for u in band.units], names
+
+
+NONSENSE = "That request makes no sense"
+SONG_EDITS = ("setCell", "addScene", "copyScene", "deleteScene", "nameScene", "addEntry", "copyEntry", "deleteEntry",
+              "moveEntry", "setEntry", "repeatSong")
+
+
+def not_there(body):
+    """What Looping::change() says about the instrument of a request, or None. It comes before all else."""
+    if not isinstance(body, dict):
+        return NONSENSE
+    if body.get("do") in ("options", "song", "undo", "redo") + SONG_EDITS:
+        return None
+    who = [(body.get("track"), body.get("unit"))]
+    if body.get("do") == "moveBars":  # the instrument where they go, too
+        who.append((body.get("toTrack"), body.get("toUnit")))
+    for track, unit in who:
+        if isinstance(track, bool) or not isinstance(track, (int, float)) or not isinstance(unit, str):
+            return NONSENSE
+        if len(unit) != 12 or any(c not in "0123456789ABCDEF" for c in unit):
+            return NONSENSE
+        if not any(u["place"] == track + 1 and u["id"] == unit for u in band.units):
+            return "That instrument is not at this place any more, so nothing was changed"
+    return None
 
 
 class LoopHandler(Handler):  # noqa: F821
@@ -360,6 +396,9 @@ class LoopHandler(Handler):  # noqa: F821
             if not data:
                 return self.reply(507, dict(error="A song without notes, or one larger than a MIDI file of 512 KB, can not be written"))
             return self.reply(200, data, "audio/midi")
+        if url.path in ("/api/song", "/api/patterns"):
+            with band.lock:
+                return self.reply(200, json.loads(engine.ask("G" if url.path == "/api/song" else "F")))
         if url.path == "/api/songs":
             with band.lock:
                 return self.reply(200, shelf.listing())
@@ -418,11 +457,19 @@ class LoopHandler(Handler):  # noqa: F821
             return self.reply(403, dict(error="This request did not come from the page"))
         with band.lock:
             if self.path == "/api/loop":
-                problem, changed = engine.request("E", data.hex())
+                problem, changed, _ = engine.request("E", data.hex())
+                answer = dict(changed=changed)
             else:
-                problem, changed = engine.request("C", json.dumps(json.loads(data.decode())))
+                try:
+                    body = json.loads(data.decode())
+                except ValueError:
+                    body = None
+                problem = not_there(body)
+                if not problem:
+                    problem, changed, song = engine.request("C", json.dumps(body))
+                    answer = dict(changed=changed, song=song)
             band.tell()
-        return self.reply(400, dict(error=problem)) if problem else self.reply(200, dict(changed=changed))
+        return self.reply(400, dict(error=problem)) if problem else self.reply(200, answer)
 
     def song(self):
         size = int(self.headers.get("Content-Length", 0))
@@ -460,7 +507,11 @@ class LoopHandler(Handler):  # noqa: F821
         if what == "restart":
             with band.lock:
                 shelf.restart()
-                band.tell()
+                for client in list(band.clients):  # and with it the connections, by which the page knows
+                    try:
+                        client.connection.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
             return {}
         if what == "room":
             shelf.room = int(query)
@@ -478,12 +529,12 @@ def event(at, length, key, velocity, column=0, kind=0):
 def put(track, bars, events):
     """As the page does it, see loop_json.h: each change names the number the loop had."""
     changed = json.loads(engine.ask("S"))["loops"]["tracks"][track]["changed"]
-    wrong, changed = engine.request("C", json.dumps(dict(do="length", track=track, bars=bars, changed=changed)))
+    wrong, changed, _ = engine.request("C", json.dumps(dict(do="length", track=track, bars=bars, changed=changed)))
     assert not wrong, wrong
     for i in range(0, len(events), 256):
         part = events[i:i + 256]
         head = bytes([track, 0]) + struct.pack("<HI", len(part), changed) + bytes(8)
-        wrong, changed = engine.request("E", (head + b"".join(b"\2" + bytes(8) + e for e in part)).hex())
+        wrong, changed, _ = engine.request("E", (head + b"".join(b"\2" + bytes(8) + e for e in part)).hex())
         assert not wrong, wrong
 
 

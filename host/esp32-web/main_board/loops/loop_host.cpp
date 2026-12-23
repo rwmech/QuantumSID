@@ -20,6 +20,9 @@
  *   W now date json          the song as a MIDI file in hex. json: the name of each track or null
  *   E now bytes              the same for events, in hex
  *   P now track slot         the pattern in hex
+ *   G now                    the scenes and the order as JSON, as GET /api/song
+ *   F now                    which patterns have notes as JSON, as GET /api/patterns
+ *   V now                    a place of the band has another instrument than before
  *   S now                    the state as JSON, with the clock
  *   N now                    a new song: no loops and no past, as Looping::shelf() makes it
  *
@@ -40,7 +43,7 @@
 
 namespace {
 
-struct Program : band::Looper::Host {
+struct Program : band::Looper::Host, band::Looper::Keeper {
     std::unique_ptr<band::LoopStore> store{new band::LoopStore};
     band::Looper looper{*store};
     std::unique_ptr<song_json::Room> room{new song_json::Room};
@@ -53,6 +56,16 @@ struct Program : band::Looper::Host {
     {
         beat.tempo = 12000;
         beat.beats_in_bar = 4;
+        looper.set_keeper(this);
+    }
+
+    // As Looping does it, without the tempo and the name, which are no steps in here
+    size_t keep(uint8_t *to, size_t size) override { return songs.keep(to, size); }
+    void restore(const uint8_t *in, size_t size, band::Looper::What what, uint64_t at) override
+    {
+        if (what >= band::Looper::What::Cell) {
+            songs.restore(in, size, looper, at);
+        }
     }
 
     void send(int track, const uint8_t msg[3], uint64_t clock) override
@@ -146,9 +159,14 @@ int main()
             std::string json;
             std::getline(in, json);
             cJSON *const body = cJSON_Parse(json.c_str());
-            wrong = is_song(body) ? p.songs.change(body, p.looper, p.now) : loop_json::change(p.looper, p, body, p.now);
+            const bool edits = song_edit::is_edit(body);
+            wrong = edits           ? p.songs.edit(body, p.looper, p.now)
+                    : is_song(body) ? p.songs.change(body, p.looper, p.now)
+                                    : loop_json::change(p.looper, p, body, p.now);
             const cJSON *const track = cJSON_GetObjectItemCaseSensitive(body, "track");
-            if (!wrong && cJSON_IsNumber(track) && band::Looper::valid(track->valueint)) {
+            if (edits) {
+                changed = p.songs.changed();
+            } else if (!wrong && cJSON_IsNumber(track) && band::Looper::valid(track->valueint)) {
                 changed = p.looper.changed(track->valueint, p.looper.slot(track->valueint));
             }
             cJSON_Delete(body);
@@ -240,6 +258,27 @@ int main()
                 snprintf(two, sizeof two, "%02x", b);
                 p.out += two;
             }
+        } else if (what == 'G') {
+            Json j;
+            song_edit::json(j, p.songs.song(), p.songs.changed());
+            p.out = j.take();
+        } else if (what == 'F') {
+            Json j;
+            j.obj().num("changed", p.looper.changes()).num("beats", p.beat.beats_in_bar).arr("tracks");
+            for (int track = 0; track < band::kTracks; track++) {
+                loop_json::Filled f;
+                loop_json::filled(p.looper, track, f);
+                loop_json::state(j, f);
+            }
+            j.end_arr().end_obj();
+            p.out = j.take();
+        } else if (what == 'V') {
+            p.songs.touch();
+        } else if (what == 'Z') {  // before all else, as Looping::count_from()
+            uint32_t from = 0;
+            in >> from;
+            p.looper.count_from(from);
+            p.songs.count_from(from);
         } else if (what == 'N') {
             p.looper.clear_all(p.now, p);
             p.songs.clear();
@@ -255,7 +294,7 @@ int main()
             p.out = j.take();
         }
         // What was sent because of a request comes before its answer
-        std::cout << (what == 'C' || what == 'E' ? p.out + "\t" + (wrong ? wrong : "") + "\t" + std::to_string(changed) : p.out) << std::endl;
+        std::cout << (what == 'C' || what == 'E' ? p.out + "\t" + (wrong ? wrong : "") + "\t" + std::to_string(changed) + "\t" + std::to_string(p.songs.changed()) : p.out) << std::endl;
     }
     return 0;
 }

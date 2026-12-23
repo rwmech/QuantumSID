@@ -19,6 +19,7 @@
 #include "board.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -147,6 +148,7 @@ void start(Conductor &band, Looping::Gate &gate)
     ESP_ERROR_CHECK(own && box ? ESP_OK : ESP_ERR_NO_MEM);
     g_inbox = new (box) Inbox();
     g_loops = new (own) Looping(room, band, *g_inbox, g_gate, gate);
+    g_loops->count_from(1 + esp_random() % Looping::kMostStart);
     g_loops->use_shelf(g_shelf);
     band.listen(g_inbox);
     esp_timer_create_args_t args = {};
@@ -194,9 +196,12 @@ void state_json(Json &j)
 
 size_t pattern(int track, int slot, uint8_t *out, size_t room) { return g_loops->pattern(track, slot, out, room); }
 
-const char *change(const cJSON *body, uint32_t &changed)
+bool song_json(Json &j) { return g_loops->song(j); }
+void patterns_json(Json &j) { g_loops->patterns(j); }
+
+const char *change(const cJSON *body, uint32_t &changed, uint32_t &song)
 {
-    const char *const problem = g_loops->change(body, now_us(), changed);
+    const char *const problem = g_loops->change(body, now_us(), changed, &song);
     wake();
     return problem;
 }
