@@ -168,7 +168,7 @@ BUGS = [
     ("keys_always_find_room", O, "(keys ? kRoom : kRoom - kForKeys)", "kRoom"),
     ("the_room_is_used_again", O, "        order_[count_] = slot;\n        return true;\n    }\n    int waiting", "        return true;\n    }\n    int waiting"),
     ("a_real_unit_joins_and_plays", C, "    w.place = static_cast<uint8_t>(place_of(u));\n", ""),
-    ("a_real_unit_without_settings", C, "    if (u.have >= most) {\n        u.asking = false;", "    if (u.have >= most && most) {\n        u.asking = false;"),
+    ("a_real_unit_without_settings", C, "    if (u.have + u.skipped >= most) {\n        u.asking = false;", "    if (u.have + u.skipped >= most && most) {\n        u.asking = false;"),
     ("a_real_unit_never_hangs_over_a_bad_radio", C, "    u->keys.add(whole, sizeof whole, now);\n    pump(*u, now);\n", "    if (whole[2]) {\n        u->keys.add(whole, sizeof whole, now);\n    }\n    pump(*u, now);\n"),
     ("a_real_unit_gets_what_was_lost_a_second_time", P, "flying_[back++] = flying_[i];", "back += 0;"),
     ("the_list_of_keys_ends_what_had_no_room", P, "static_cast<uint8_t>(down_[channel][i] & ~midi.keys[i])", "static_cast<uint8_t>(0)"),
