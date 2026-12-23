@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <iterator>
 
 #include "app.h"
 #include "esp_heap_caps.h"
@@ -33,7 +34,9 @@ namespace {
 
 const char *TAG = "library";
 const char *kOrderFile = "/fs/order";
-constexpr uint32_t kHighestId = 0x7fffffff;  // a higher one in the stored order is garbage
+// More tunes than anybody adds to one board. A higher number in the stored order is garbage, and
+// counting on from there would reach those that the page cannot name
+constexpr uint32_t kHighestId = 1000000;
 
 Lock g_lock;
 Tune *g_tunes = nullptr;  // in playlist order
@@ -331,8 +334,17 @@ bool rename(uint32_t id, const std::string &name)
 bool reorder(const std::vector<uint32_t> &ids)
 {
     Guard g(g_lock);
-    if (!g_ready || ids.size() > kMaxTunes ||
-        !storage::save(kOrderFile, ids.data(), ids.size() * 4)) {
+    if (!g_ready || ids.size() > kMaxTunes) {
+        return false;
+    }
+    std::vector<uint32_t> here(g_count), wanted;
+    for (int i = 0; i < g_count; i++) {
+        here[i] = g_tunes[i].id;
+    }
+    std::sort(here.begin(), here.end());
+    std::copy_if(ids.begin(), ids.end(), std::back_inserter(wanted),
+                 [&here](uint32_t id) { return std::binary_search(here.begin(), here.end(), id); });
+    if (!storage::save(kOrderFile, wanted.data(), wanted.size() * 4)) {
         return false;
     }
     apply_saved_order();

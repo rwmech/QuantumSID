@@ -2538,10 +2538,29 @@ TEST(a_new_tune_gets_no_number_that_is_in_the_stored_order)
     CHECK_EQ(library::index_of(added), 2);
     start_again();
     CHECK_EQ(library::index_of(added), 2);
-    // Garbage in it does not use up the numbers
-    fake_files["/fs/order"] = std::string(8, '\xff');
+    // Garbage in it does not use up the numbers. The page can not name a tune above 7fffffff
+    uint32_t last = added;
+    for (const uint32_t bad : {0xffffffffu, 0x80000001u, 0x7ffffffeu, 0x01000000u}) {
+        fake_files["/fs/order"] = std::string(reinterpret_cast<const char *>(&bad), sizeof bad);
+        start_again();
+        const uint32_t next = upload(looping(14), "Next");
+        CHECK_EQ(next, last + 1);
+        last = next;
+    }
+}
+
+TEST(an_order_keeps_only_tunes_that_are_there)
+{
+    no_tunes();
+    const uint32_t a = upload(looping(12), "A"), b = upload(looping(12), "B");
+    CHECK(library::reorder({0x7ffffffe, b, b + 500, a, 0}));
+    CHECK_EQ(library::index_of(b), 0);
+    const uint32_t kept[] = {b, a};
+    CHECK(fake_files["/fs/order"] == std::string(reinterpret_cast<const char *>(kept), sizeof kept));
+    CHECK_EQ(upload(looping(13), "C"), b + 1);
     start_again();
-    CHECK_EQ(upload(looping(14), "Next"), added + 1);
+    CHECK_EQ(library::index_of(b), 0);
+    CHECK_EQ(upload(looping(13), "D"), b + 2);
 }
 
 TEST(a_new_tune_gets_no_number_of_a_file_that_is_not_read)
