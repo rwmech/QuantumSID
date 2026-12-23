@@ -990,6 +990,55 @@ TEST(song_from_a_bar_that_goes_away_with_an_early_instrument) {
   }
 }
 
+// The same, with a change that leaves that bar where it is: a note that sounds already is not cut
+TEST(song_from_a_bar_that_stays_with_an_early_instrument) {
+  for (int before : {90, 40, 10}) {
+    for (int kind = 0; kind < 2; kind++) {
+      Rig rig;
+      Looper &l = rig.looper;
+      Song &song = rig.song;
+      for (int track = 0; track < 2; track++) {
+        Pattern &p = rig.store->pattern[track][0];
+        p.set_bars(4);
+        p.insert(make_note(3840, 1920, 40, 90));  // bar 5 of the entry is bar 1 of the pattern
+        song.scene[0][track] = 0;
+      }
+      Looper::Settings early;
+      early.early = 60000;
+      l.set(1, early, rig.now, rig);
+      song.scenes = 1;
+      song.entries = 2;
+      song.order[0] = {0, 8};
+      song.order[1] = {0, 4};
+      rig.run_clock(rig.now + 1000);
+      rig.until(rig.zero + 1000000);
+      l.play_song(&song, 0, rig.now, 5);
+      const uint64_t opens = l.clock().clock_at(3840);
+      rig.until(opens - static_cast<uint64_t>(before) * 1000);
+      CHECK_EQ(l.part(1).tick() > 3840, before < 60);
+      CHECK_EQ(rig.of(1).size(), before < 60 ? 1u : 0u);
+      const Looper::Was was = l.song_was(rig.now);
+      Looper::Moved moved;
+      moved.count = 2;
+      moved.to[0] = 0;
+      moved.to[1] = 1;
+      song.order[kind].bars = kind ? 2 : 9;
+      l.song_changed(was, moved, rig.now);
+      rig.until(opens + 3000000);
+      for (int track = 0; track < 2; track++) {
+        CHECK_EQ(l.part(track).origin() % (4 * 3840), 0);  // bar 0 of the entry would be 4 bars before 0
+        const std::vector<Note> notes = rig.of(track);
+        CHECK_EQ(notes.size(), 2u);
+        if (notes.size() != 2) continue;
+        CHECK_EQ(std::get<1>(notes[0]), 0x90);
+        CHECK_NEAR(static_cast<double>(std::get<0>(notes[0])), 3840, 2);
+        CHECK_EQ(std::get<1>(notes[1]), 0x80);
+        CHECK_NEAR(static_cast<double>(std::get<0>(notes[1])), 3840 + 1920, 2);
+      }
+    }
+  }
+}
+
 // The song changes between "play from there" and the bar line
 TEST(song_from_a_bar_that_goes_away_before_it_starts) {
   for (int kind = 0; kind < 4; kind++) {

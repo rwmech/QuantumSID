@@ -764,7 +764,7 @@ BUGS += [
     ("song_from_a_bar_that_goes_away_before_it_starts", SONG, "      t.aim = song_new_ || c.bar >= 0", "      t.aim = c.bar >= 0"),
     ("song_from_a_bar_that_goes_away_before_it_starts", SONG, "  const bool begins = playing < 0 && tick < song_opens_;", "  const bool begins = playing < 0 && tick < song_from_;"),
     ("song_from_a_bar_that_goes_away_with_an_early_instrument", SONG, "    if (begins && wants >= 0 && wants == before", "    if (false && wants >= 0 && wants == before"),
-    ("song_from_a_bar_that_goes_away_before_it_starts", SONG, "      t.aim = floor_mod(t.part.origin() - song_from_ - c.bar * bar, ticks(*had)) != 0;", "      t.aim = true;"),
+    ("song_from_a_bar_that_stays_with_an_early_instrument", SONG, "      t.aim = floor_mod(t.part.origin() - song_from_ - c.bar * bar, ticks(*had)) != 0;", "      t.aim = true;"),
     ("song_opens_another_pattern", SONG, " && recording(what.track)) return false;", " && false) return false;"),
     ("midi_file_keeps_the_names", "common/band_midi_file.cpp", "  if (size == 0) return;\n  out.big(static_cast<uint32_t>(2", "  out.big(static_cast<uint32_t>(2"),
     ("midi_file_keeps_the_names", "common/band_midi_file.cpp", "    put_names(b, s);\n", ""),
