@@ -168,7 +168,7 @@ const char *read(const cJSON *body, const Song &s, Edit &e)
         return nullptr;
     }
     case What::SceneCopy:
-        if (!scene()) {
+        if (!scene() || item(body, "cells")) {  // it has those of the scene it is made of
             return kNonsense;
         }
         [[fallthrough]];

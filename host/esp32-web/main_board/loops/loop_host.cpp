@@ -121,6 +121,12 @@ bool is_song(const cJSON *body)
     return cJSON_IsString(word) && strcmp(word->valuestring, "song") == 0;
 }
 
+bool is_options(const cJSON *body)
+{
+    const cJSON *const word = cJSON_GetObjectItemCaseSensitive(body, "do");
+    return cJSON_IsString(word) && strcmp(word->valuestring, "options") == 0;
+}
+
 }  // namespace
 
 int main()
@@ -166,7 +172,7 @@ int main()
             const cJSON *const track = cJSON_GetObjectItemCaseSensitive(body, "track");
             if (edits) {
                 changed = p.songs.changed();
-            } else if (!wrong && cJSON_IsNumber(track) && band::Looper::valid(track->valueint)) {
+            } else if (!wrong && !is_song(body) && !is_options(body) && cJSON_IsNumber(track) && band::Looper::valid(track->valueint)) {
                 changed = loop_json::answer(p.looper, body, track->valueint);
             }
             cJSON_Delete(body);

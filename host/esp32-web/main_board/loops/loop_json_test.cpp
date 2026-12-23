@@ -423,6 +423,49 @@ TEST(a_change_is_for_the_loop_that_was_shown)
     CHECK(!r.ask(R"({"do":"transpose","track":0,"by":2})", 0));  // undo is of the whole song, so it does not show this
 }
 
+// While one pattern records, a page that has seen an old state of another one must not write over it
+TEST(only_the_pattern_of_a_take_takes_any_number)
+{
+    for (const bool song : {false, true}) {
+        Rig r;
+        const auto note = [](int key) { return band::make_note(0, 100, key, 90); };
+        band::Song s;
+        s.scenes = 1;
+        s.scene[0][0] = 5;
+        s.order[0] = {0, 8};
+        s.entries = 1;
+        const int into = song ? 5 : 0;
+        for (const int slot : {into, 3}) CHECK(!send(r.l, edits(0, slot, {{false, true, {}, note(60)}}, r.l.changed(0, slot))));
+        r.run_clock(r.now + 1000);
+        if (song) r.l.play_song(&s, 0, r.now);  // it turns the open pattern, and the take goes into that
+        else r.l.play(0, 0, r.now);
+        r.until(r.now + 2500000);
+        CHECK_EQ(r.l.slot(0), into);
+        CHECK(!r.ask(R"({"do":"record","track":0,"on":true})"));
+        r.until(r.now + 100000);
+        CHECK(r.l.recording(0));
+        const uint8_t key[3] = {0x90, 64, 90}, up[3] = {0x80, 64, 0};
+        const uint32_t before = r.l.changed(0, into), old = r.l.changed(0, 3);
+        r.l.key(0, key, r.now, r);
+        r.until(r.now + 100000);
+        r.l.key(0, up, r.now, r);
+        r.until(r.now + 500000);
+        CHECK_EQ(r.l.slot(0), into);
+        CHECK(r.l.changed(0, into) != before);  // that is where it went
+        CHECK_EQ(r.l.changed(0, 3), old);
+        CHECK(!send(r.l, edits(0, 3, {{false, true, {}, note(62)}}, old)));  // another page
+        const char *words = send(r.l, edits(0, 3, {{true, false, note(60), {}}}, old));
+        CHECK(words && strstr(words, "changed meanwhile"));
+        for (const char *what : {"clear", "twice", "quantise\",\"step\":\"7"}) {
+            words = r.ask("{\"track\":0,\"slot\":3,\"do\":\"" + std::string(what) + "\"}", static_cast<int>(old));
+            CHECK(words && strstr(words, "changed meanwhile"));
+        }
+        CHECK_EQ(r.l.pattern(0, 3).count(), 2);
+        CHECK(!send(r.l, edits(0, into, {{false, true, {}, note(70)}}, before)));  // the take itself takes any
+        r.l.stop_song(r.now);
+    }
+}
+
 TEST(a_key_that_is_held_down_is_one_step_back)
 {
     Rig r;

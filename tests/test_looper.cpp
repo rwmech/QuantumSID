@@ -2305,8 +2305,6 @@ static void key_once(Rig &rig, int k) {
   rig.let_go(k, rig.now);
 }
 
-// Retry goes back to the loop as it was when the take began, after its lead-in, with what was
-// changed and taken back before that. Five cases a review found (rv-looper3)
 // A take begins as new, and a retry keeps of the old one only what it needs
 TEST(looper_take_as_new) {
   {  // more keys than it can hold in one take, and the next one knows nothing of it
@@ -2375,6 +2373,8 @@ TEST(looper_take_as_new) {
   }
 }
 
+// Retry goes back to the loop as it was when the take began, after its lead-in, with what was
+// changed and taken back before that. Five cases a review found (rv-looper3)
 TEST(looper_retry_and_the_past) {
   {  // taken back in the lead-in, then a key and retry: the loop as the player had it
     Rig rig;

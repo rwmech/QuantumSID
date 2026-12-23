@@ -37,8 +37,12 @@ bool flag(const cJSON *body, const char *key, bool &out)
 }
 
 // Whether the loop still is as it was when somebody asked for a change of it. Else it might be for
-// what another page has put there. While it records it changes all the time
-bool same_state(const Looper &l, int track, int slot, double changed) { return l.recording(track) || changed == l.changed(track, slot); }
+// what another page has put there. The pattern that a take goes into changes all the time. That is always
+// the open one: the looper writes a take nowhere else and keeps it open, also while a song plays
+bool same_state(const Looper &l, int track, int slot, double changed)
+{
+    return (l.recording(track) && slot == l.slot(track)) || changed == l.changed(track, slot);
+}
 
 const char *options(Looper &l, const cJSON *body)
 {

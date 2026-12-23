@@ -255,7 +255,7 @@ TEST(song_edits_that_make_no_sense_are_refused)
         "{\"do\":\"addScene\",\"cells\":[0,-1,-2,15,-1,-1,-1,-1,-1,-1,-1,null]}",
         "{\"do\":\"addScene\",\"cells\":{\"a\":1}}",
         "{\"do\":\"addScene\",\"cells\":null}",
-        "{\"do\":\"copyScene\"}", "{\"do\":\"copyScene\",\"scene\":2}", "{\"do\":\"copyScene\",\"scene\":0,\"name\":[]}",
+        "{\"do\":\"copyScene\"}", "{\"do\":\"copyScene\",\"scene\":2}", "{\"do\":\"copyScene\",\"scene\":0,\"name\":[]}", "{\"do\":\"copyScene\",\"scene\":0,\"cells\":[0,0,0,0,0,0,0,0,0,0,0,0]}",
         "{\"do\":\"deleteScene\",\"scene\":2}", "{\"do\":\"deleteScene\",\"scene\":true}", "{\"do\":\"deleteScene\"}",
         "{\"do\":\"nameScene\",\"scene\":0}", "{\"do\":\"nameScene\",\"name\":\"a\"}", "{\"do\":\"nameScene\",\"scene\":2,\"name\":\"a\"}",
         "{\"do\":\"nameScene\",\"scene\":0,\"name\":\"\\u00e4\\u00e4\\u00e4\\u00e4\\u00e4\\u00e4\\u00e4\\u00e4\\u00e4\\u00e4\\u00e4\\u00e4\"}",
