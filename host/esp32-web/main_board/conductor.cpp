@@ -2042,7 +2042,7 @@ void Conductor::let_go(int d, int64_t now)
         knobs_.released(*this);
     }
     uint32_t places = places_of(d);
-    uint8_t notes[kPlaces][Hands::kNotes][2];
+    auto &notes = ending_;  // from here on nothing comes back into let_go()
     int count[kPlaces] = {};
     Rest rest;
     rest.of(hands_, 1u << d);
