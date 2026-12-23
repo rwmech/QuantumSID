@@ -3255,6 +3255,109 @@ void few_profiles()
 }
 
 // Anybody can send names over the radio, and what somebody has set up at this board stays
+TEST(a_profile_keeps_what_is_set_without_a_held_button)
+{
+    const auto active = [] {
+        const std::string all = list(), before = all.substr(0, all.find("\"active\":true"));
+        return atoi(before.c_str() + before.rfind("\"id\":") + 5);
+    };
+    const auto live = [] {
+        static profile::Play play;
+        sound::snapshot(play);
+        return std::to_string(play.setup.on) + " " + std::to_string(play.instrument[0].cutoff) + " " + std::to_string(settings::get(Set::Transpose));
+    };
+    const auto stored = [](int id) {
+        static profile::Profile p;
+        const std::string &data = fake_files["/fs/k/p" + std::to_string(id)];
+        if (!CHECK_EQ(data.size(), sizeof p)) {
+            return std::string();
+        }
+        memcpy(&p, data.data(), sizeof p);
+        return std::to_string(p.play.setup.on) + " " + std::to_string(p.play.instrument[0].cutoff) + " " + std::to_string(p.transpose);
+    };
+    // The parts that are on, the cutoff of the first and the transpose
+    const auto is = [](const std::string &got, const std::string &want) {
+        if (got != want) {
+            printf("    is \"%s\", should be \"%s\"\n", got.c_str(), want.c_str());
+        }
+        return got == want;
+    };
+    const auto map = [](int note, const char *target, const std::string &more) {
+        CHECK(on_midi("{\"do\":\"add\",\"map\":{\"source\":\"key\",\"number\":" + std::to_string(note) + ",\"mode\":\"hold\",\"target\":\"" +
+                      target + "\"," + more + "}}"));
+    };
+    for (const char *way : {"stay", "duplicate", "use", "keyboard", "let go"}) {
+        for (const char *mode : {"split", "single"}) {
+            fresh();
+            few_profiles();
+            const int other = active();
+            CHECK(on_profile("{\"do\":\"duplicate\",\"id\":" + std::to_string(other) + "}"));
+            const int mine = active();
+            CHECK(mine != other);
+            CHECK(on_profile("{\"do\":\"reset\"}"));
+            CHECK(on_sound(std::string("{\"do\":\"setup\",\"mode\":\"") + mode + "\",\"on\":[1,0,0]}"));
+            // With one sound on the whole keyboard every part is the first one
+            const bool split = !strcmp(mode, "split");
+            map(40, "part", split ? "\"part\":1" : "\"part\":0,\"reversed\":true");
+            map(42, "field", std::string("\"name\":\"cutoff\",\"low\":100,\"high\":900,\"part\":") + (split ? "0" : "2"));
+            map(43, "transpose", "\"low\":-12,\"high\":12");
+            for (const int note : {40, 42, 43}) {
+                key(0x90, note, 100);
+            }
+            CHECK(is(live(), (split ? "3 900 12" : "0 900 12")));
+            profiles::tick();
+            const auto let_go = [] {
+                for (const int note : {40, 42, 43}) {
+                    key(0x80, note, 0);
+                }
+            };
+            if (!strcmp(way, "stay")) {
+                wait_for_the_save();
+                CHECK(is(live(), (split ? "3 900 12" : "0 900 12")));  // it still sounds as pressed
+                const int writes = g_file_changes;
+                for (int i = 0; i < 5; i++) {
+                    wait_for_the_save();
+                }
+                CHECK_EQ(g_file_changes, writes);  // and is no change over and over
+            } else if (!strcmp(way, "duplicate")) {
+                CHECK(on_profile("{\"do\":\"duplicate\",\"id\":" + std::to_string(mine) + "}"));
+                CHECK(active() != mine);
+                CHECK(is(live(), "1 100 -12"));
+                let_go();
+                CHECK(is(live(), "1 100 -12"));
+                wait_for_the_save();
+                CHECK(is(stored(active()), "1 100 -12"));
+            } else if (!strcmp(way, "use")) {
+                CHECK(on_profile("{\"do\":\"use\",\"id\":" + std::to_string(other) + "}"));
+                let_go();
+            } else if (!strcmp(way, "keyboard")) {
+                g_usb = {};
+                g_usb.state = usb_midi::State::Ready;
+                g_usb.vid = 0x5555;
+                strcpy(g_usb.name, mode);
+                profiles::tick();
+                settle();
+                CHECK(active() != mine);
+                let_go();
+            } else {
+                g_busy = true;  // the sound task has not heard of it yet when the profile changes
+                let_go();
+                CHECK(on_profile("{\"do\":\"use\",\"id\":" + std::to_string(other) + "}"));
+                g_busy = false;
+                settle();
+            }
+            wait_for_the_save();
+            CHECK(is(stored(mine), "1 100 -12"));
+            g_usb = {};
+            profiles::tick();
+            settle();
+            midi::release(midi::kKeyboard);
+        }
+    }
+    CHECK(on_profile("{\"do\":\"reset\"}"));
+    fresh();
+}
+
 TEST(names_from_the_radio_push_out_no_profile)
 {
     fresh();

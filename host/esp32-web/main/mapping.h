@@ -270,6 +270,22 @@ public:
     int learned_index() const { return learned_index_; }
     Added learned_result() const { return learned_result_; }
 
+    // Calls what() with each map whose button in Hold mode is held and has set something that is
+    // kept, or was let go and the sound task has not heard of it yet
+    template <typename What>
+    void held(What what) const
+    {
+        for (int i = 0; i < ended_count_; i++) {
+            what(ended_[i].map);
+        }
+        for (int i = 0; i < count_; i++) {
+            const Slot &s = slot_[i];
+            if (holds(i) || (s.fresh && s.map.mode == Mode::Hold && s.pos == 0)) {
+                what(s.map);
+            }
+        }
+    }
+
     // For the sound task
     int take(Job *out, int max);
     void settle(const Job &job);

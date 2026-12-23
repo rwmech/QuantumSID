@@ -999,6 +999,36 @@ int snapshot(mapping::Map out[mapping::kMaxMaps])
     return m.count();
 }
 
+int without_held(profile::Play *play)
+{
+    int transpose = settings::get(Set::Transpose);
+    const auto let_go = [&](const mapping::Map &m) {
+        const int value = mapping::scale(m, 0);
+        if (m.target == Target::Transpose) {
+            transpose = value;
+        }
+        if (!play) {
+            return;
+        }
+        const int part = play->setup.mode == profile::kSingle ? 0 : m.part;  // as in sound.cpp
+        if (m.target == Target::Part) {
+            play->setup.on = (play->setup.on & ~(1 << part)) | (value ? 1 << part : 0);
+        } else if (m.target == Target::Field) {
+            const qsid::Field *f = qsid::find_field(qsid::instrument_fields(), m.name);
+            qsid::Instrument &i = play->instrument[part];
+            if (f && qsid::field_get(*f, &i) != value) {
+                qsid::field_set(*f, &i, value);
+                play->edited[part] = 1;
+            }
+        }
+    };
+    Guard g(g_lock);
+    for (const mapping::Mapper &m : g_mapper) {
+        m.held(let_go);
+    }
+    return transpose;
+}
+
 bool take_dirty() { return g_dirty.exchange(false); }
 uint32_t serial() { return g_serial; }
 

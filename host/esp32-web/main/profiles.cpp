@@ -114,15 +114,15 @@ void mark(int i)
     }
 }
 
-// The profile in use takes up what is set now
+// The profile in use takes up what is set now, without what a button sets only while it is held
 void keep()
 {
     Profile &p = g_list[g_active];
     memset(p.maps, 0, sizeof p.maps);
     p.count = midi::snapshot(p.maps);
     p.channel = settings::get(Set::MidiChannel);
-    p.transpose = settings::get(Set::Transpose);
     sound::snapshot(p.play);
+    p.transpose = midi::without_held(&p.play);
 }
 
 void activate(int i)
@@ -325,7 +325,7 @@ bool notice_changes()
     const bool controls = midi::take_dirty();
     const bool sounds = sound::take_dirty();
     if (controls || sounds || p.channel != settings::get(Set::MidiChannel) ||
-        p.transpose != settings::get(Set::Transpose)) {
+        p.transpose != midi::without_held(nullptr)) {
         keep();
         mark(g_active);
         return true;
