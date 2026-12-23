@@ -24,7 +24,7 @@ WORK = os.path.join(PROJECT, ".pio", "loop_tests")
 OTHERS = [os.path.join(PROJECT, "main", "text.cpp"), os.path.join(HERE, "song_list.cpp"), os.path.join(HERE, "song_edit.cpp"), os.path.join(HERE, "song_json.cpp")] + [os.path.join(TOP, "common", f) for f in
           ("band_looper.cpp", "band_midi_file.cpp", "band_pattern.cpp", "band_protocol.cpp", "band_song.cpp", "qsid_crc.cpp")]
 
-# (test that must fail, original text in loop_json.cpp, text with the bug[, another file of loops/ in its place])
+# (test that must fail, original text in loop_json.cpp, text with the bug[, another file of loops/ or common/... in its place])
 BUGS = [
     ("the_page_hears_about_the_song", "        sounds += v.song.sounds >> i & 1;", "        sounds += v.song.sounds >> i & 3;"),
     ("the_page_hears_all_about_the_loops", "starts ? part.change_at() : part.origin();", "starts ? part.change_at() : 1;"),
@@ -111,7 +111,7 @@ BUGS = [
     ("a_song_is_edited_and_undone_while_it_plays", "    std::copy(ids.at + at + 1, ids.at + s.entries, ids.at + at);\n", "", "song_edit.cpp"),
     ("any_bytes_as_a_song_edit", 'whole(body, "scene", 0, s.scenes - 1, e.scene)', 'whole(body, "scene", 0, band::kScenes - 1, e.scene)', "song_edit.cpp"),
     ("the_page_opens_a_pattern", "        if (b != l.slot(track)) {", "        if (false) {"),
-    ("the_page_opens_a_pattern", '!whole(body, "slot", 0, band::kSlots - 1, a) || !whole(body, "was"', '!whole(body, "slot", 0, band::kSlots, a) || !whole(body, "was"'),
+    ("the_page_opens_a_pattern", '!whole(body, "slot", 0, band::kSlots - 1, a) || !whole(body, "was"', '(a = slot, false) || !whole(body, "was"'),
     ("the_page_opens_a_pattern", "        if (l.recording(track)) {\n            return \"An instrument that records keeps its pattern", "        if (false) {\n            return \"An instrument that records keeps its pattern"),
     ("the_page_opens_a_pattern", "l.undos() ? kRecords :", "false ? kRecords :"),
     ("the_page_opens_a_pattern", "        if (Looper::valid(track) && !p.empty()) {", "        if (Looper::valid(track)) {"),
@@ -126,6 +126,18 @@ BUGS = [
     ("a_broken_list_of_songs", "        if (++tries_ < kTries) {", "        if (true) {", "song_list.cpp"),
     ("a_broken_list_of_songs", "    if (unread_ || lost_) {\n        j.str(", "    if (lost_) {\n        j.str(", "song_list.cpp"),
     ("a_broken_list_of_songs", "        lost_ = true;\n        return true;\n    }\n    const int count", "        return true;\n    }\n    const int count", "song_list.cpp"),
+    ("the_numbers_of_the_song_begin_elsewhere", "    changed_ = serial_ = n;", "    serial_ = n;", "song_json.cpp"),
+    ("the_numbers_of_the_song_begin_elsewhere", "    changed_ = serial_ = n;", "    changed_ = n;", "song_json.cpp"),
+    ("the_page_plays_the_song_from_a_bar", "        if (changed && !cJSON_IsNumber(changed)) {", "        if (false) {", "song_json.cpp"),
+    ("the_page_plays_the_song_from_a_bar", "        if (changed && changed->valuedouble != changed_) {", "        if (false) {", "song_json.cpp"),
+    ("the_page_plays_the_song_from_a_bar", "        if (cJSON_GetObjectItemCaseSensitive(body, \"bar\") && !whole(", "        if (cJSON_GetObjectItemCaseSensitive(body, \"bar\") && whole(", "song_json.cpp"),
+    ("the_page_plays_the_song_from_a_bar", "        if (bar >= s.order[entry].bars) {", "        if (bar > s.order[entry].bars) {", "song_json.cpp"),
+    ("the_page_plays_the_song_from_a_bar", "        l.play_song(&room_.song, entry, now, bar);", "        l.play_song(&room_.song, entry, now);", "song_json.cpp"),
+    # Anything at any time
+    ("anything_at_any_time_in_a_song_that_plays", "        l.song_changed(was, song_edit::moved(before, entries, room_.ids, room_.song.entries), now);", "        ;", "song_json.cpp"),
+    ("anything_at_any_time_in_a_song_that_plays", "        l.keep_song(e.what);", "        ;", "song_json.cpp"),
+    ("anything_at_any_time_with_takes", "      if (older && !empty && !take.over) {", "      if (false) {", "common/band_looper.cpp"),
+    ("anything_at_any_time_with_takes", "  while (sounding_) end(0, when, out);\n  if (pedal_)", "  sounding_ = 0;\n  if (pedal_)", "common/band_looper.cpp"),
 ]
 
 
@@ -194,7 +206,7 @@ def main():
     parser.add_argument("--bugs", action="store_true")
     parser.add_argument("filter", nargs="?", default="")
     args = parser.parse_args()
-    tests = [os.path.join(HERE, "loop_json_test.cpp"), os.path.join(HERE, "song_list_test.cpp"), os.path.join(HERE, "song_edit_test.cpp"), os.path.join(TOP, "tests", "main.cpp")]
+    tests = [os.path.join(HERE, "loop_json_test.cpp"), os.path.join(HERE, "song_list_test.cpp"), os.path.join(HERE, "song_edit_test.cpp"), os.path.join(HERE, "song_random_test.cpp"), os.path.join(TOP, "tests", "main.cpp")]
     own = os.path.join(HERE, "loop_json.cpp")
 
     def run(source, name, what, instead=None):
@@ -219,7 +231,7 @@ def main():
         if args.filter not in test:
             continue
         tried += 1
-        path = os.path.join(HERE, file[0]) if file else own
+        path = os.path.join(TOP if file[0].startswith("common/") else HERE, *file[0].split("/")) if file else own
         with open(path, encoding="utf-8") as f:
             source = f.read()
         if source.count(original) != 1:

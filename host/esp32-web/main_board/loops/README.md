@@ -7,7 +7,7 @@ The looper itself is `common/band_looper.h`, with its rules in the head of that 
 | `loop_json.h`, `loop_json.cpp` | what the page is told about the loops, a loop as bytes, and the check of everything the page asks for |
 | `song_json.h`, `song_json.cpp` | the song for the page: a MIDI file that comes in, what is in it and where each part would go, loading it, the file that goes out, play and stop |
 | `song_edit.h`, `song_edit.cpp` | every change of the scenes and the order the page can ask for, the song as the page gets it, and what undo keeps of it |
-| `loop_json_test.cpp`, `song_edit_test.cpp`, `run.py` | the PC tests of it. `run.py` also builds the next one |
+| `loop_json_test.cpp`, `song_edit_test.cpp`, `song_random_test.cpp`, `run.py` | the PC tests of it, the third one with anything at any time from fixed seeds. `run.py` also builds the next one |
 | `loop_host.cpp` | the looper and the song as a program for the PC, one question and one answer in a line |
 | `../tools/mock_loops.py` | the page with that program behind it, and the made-up band of `mock_main.py` |
 | `../tools/loops_test.js` | clicks and types through the page |
@@ -30,7 +30,8 @@ python main_board/tools/mock_loops.py --demo
 - `loops.js` finds everything by `data-do` (what a press does), `data-show` (what is written there), `data-draw` and `data-box`. Another look only needs another `loops_look.js` and `loops.css`.
 - The page changes its copy of a loop at once and sends the same change. Edits, undo and all that changes notes go one after the other, so that an undo never overtakes the edit it is for. If the board refuses, because somebody else was faster, the page says so and takes the loop of the board.
 - An edit names the notes it takes out by all they have, not by their place in the list. So an old page can not change the wrong one.
-- `changed` in the state is another number whenever the notes are, and it starts again when the board does. The page forgets its copies when the connection was lost.
+- `changed` in the state is another number whenever the notes are. All such numbers, `loops.tracks[t].changed`, `loops.patterns`, `loops.past.changes`, `loops.song.changed` and the `serial` of a file, count up from a number that is another one at each start of the board, drawn at random from 1 to 1073741823. So an edit made on what was there before a restart is refused, and does not hit something else by accident. Before 2026-12-22 they began at 0 each time.
+- What a page does after a restart: it needs nothing special if it compares for not equal. The numbers in the first state are others than the ones it has, so it gets the song, the patterns and the loops anew. The new numbers can be lower than the old ones, so compare with "is another one" and not with "is higher", or forget all copies when the connection was lost, as `loops.js` does.
 - Every edit and every command that changes notes names the instrument and the `changed` it was made on. One that is meant for another instrument, or for notes that changed meanwhile, is refused. So a second page that chooses another instrument cannot move an edit into the wrong loop.
 - The board answers an edit with its new `changed`. The page then fetches nothing, and otherwise at most 4 times a second.
 - Record, mute, solo and take over say on or off, never toggle. A second press does nothing until the board has answered.
@@ -75,9 +76,9 @@ The song beside its loops, for every view that shows or edits it. A scene says f
 What the page gets:
 
 - The state has in `loops.song`, beside the rest: `changed`, another number after each change of the scenes, the order, repeat, or of which instrument is at a place; `scenes` and `entries`, how many there are; `repeat`; `bars` of the whole order; `playing`; `entry`, the one that plays or -1; and `began`, the tick at which it began. The scenes themselves are not in it.
-- `GET /api/song` has them: `{"changed":7,"repeat":true,"scenes":[{"name":"Intro","cells":[0,-1,-2,...]}],"order":[[0,2],[1,4]]}`. `cells` are always 12: a pattern 0 to 15, -1 for silent, -2 for goes on. `order` has scene and bars of each entry. Ask at the start, and again when `loops.song.changed` is not the `changed` of the last answer. 32 scenes and 128 entries are at most about 3.5 KB.
+- `GET /api/song` has them: `{"changed":7,"repeat":true,"scenes":[{"name":"Intro","cells":[0,-1,-2,...]}],"order":[[0,2],[1,4]]}`. `cells` are always 12: a pattern 0 to 15, -1 for silent, -2 for goes on. `order` has scene and bars of each entry. Ask at the start, and again when `loops.song.changed` is not the `changed` of the last answer. 32 scenes and 128 entries are about 3.8 KB with plain names and up to 4.5 KB if every character of the names has to be escaped.
 - `loops.patterns` in the state is another number after each change of any pattern. `GET /api/patterns` says which have notes: `{"changed":n,"beats":4,"tracks":[[[slot,bars,events,changed],...],...]}`, 12 tracks, each with its patterns that have something in them, `beats` in a bar. A pattern that is not listed is empty. While something records, the number moves up to 4 times a second.
-- `GET /api/loop?track=t&slot=p` gives the notes of any pattern, not only of the open one, as bytes, see `loop_json.h`. 404 if there is no such pattern. The `changed` in its head is that of `/api/patterns`, so only what has another number there has to be fetched again.
+- `GET /api/loop?track=t&slot=p` gives the notes of any pattern, not only of the open one, as bytes, see `loop_json.h`. `POST /api/loop` edits any of them too: the slot is in its head, and `changed` there is the number of that pattern. So nobody has to open a pattern to show or to edit it. 404 if there is no such pattern. The `changed` in its head is that of `/api/patterns`, so only what has another number there has to be fetched again.
 - The bar of the entry that plays is `floor((tick - began) / (beats * 960))`, with tick the time of the band now: `(beat + ms * tempo / 6000000) * 960` from the `clock` of the state, `tempo` in 1/100 beats a minute. It is negative before the song begins. `loops.tracks[t].slot` is the pattern that is open, the one the looper records into and the edits of notes are for.
 
 What the page asks for, each as `POST /api/loops` with the header `X-QuantumSID`. A song edit has `"changed"`, the number of the song it was made on:
@@ -96,11 +97,26 @@ What the page asks for, each as `POST /api/loops` with the header `X-QuantumSID`
 | `setEntry` | `entry`, and `scene`, `bars` or both | another scene, or 1 to 255 bars |
 | `repeatSong` | `on` | true: from the first entry again after the last |
 
-`{"do":"openPattern","track":t,"unit":"id","slot":p,"was":q}` chooses the pattern that is open on a track. It is no edit of the song: it names the instrument, as `play` does, and `was`, the pattern that was open as the page saw it, and has no `changed`.
+`{"do":"openPattern","track":t,"unit":"id","slot":p,"was":q}` chooses the pattern that is open on a track: the one the looper records into, that Play starts, and that the Looper page shows. It is no edit of the song: it names the instrument, as `play` does, and `was`, the pattern that was open as the page saw it, and has no `changed`.
 
-- The answer is 200 with `{"changed":n}`, for a song edit the new number of the song, or 400 with `{"error":"..."}` in words for the player. A song edit with another `changed` than the one there is: "The song has changed meanwhile, so nothing was changed. Look and try again". The page then gets the song anew. Send one edit after the other, each with the number of the answer before.
+- Send it only when the player wants to record or play another pattern, not to look at one or to edit its notes. Each one is a step of undo, and like every step it drops what redo had.
+- A track that plays by itself turns to the pattern on the next bar line, until the song says something else about it. One that is silent stays silent, also in a silent part of a song that plays.
+- Undo and redo of it go from the one pattern to the other. If the song or somebody has turned the track to a third one since, that one plays on and nothing changes.
+
+`{"do":"song","play":e,"bar":n,"changed":c}` plays the song from entry e, `bar` and `changed` only if wanted:
+
+- `bar` is the bar of that entry, from 0, for the ruler of an arranger or for "play from the cursor". It is refused if the entry has fewer bars. Without it the entry begins at its start.
+- `changed` is the number of the song the page has seen, as in a song edit. With another one the song is not started: "The song has changed meanwhile, so it was not started. Look and try again". Without it the request is taken as it is.
+- It begins on the next bar line, for all tracks together, or with the clock if that stands still. Until then `entry` is -1. After that `began` is where the entry would have begun, up to `bar` bars before that line and below 0 if the clock was started for it. So the bar that plays is worked out as always.
+- Every track plays what the scene says, at the place it would have reached there: a pattern of 4 bars in an entry started at bar 6 comes in at its bar 2, and a track that goes on plays what the last entry before gave it, also at its place. Nothing is played late: a note that would have begun before that bar line is left out, and so are the knobs, bends and pedals before it. A knob that the pattern turns in its first bar is therefore turned only in the next round.
+- When the clock is stopped and started again, the song begins at that bar again. If the entry goes away or gets shorter than that by an edit, the start of the entry counts, or of the one behind it.
+- The sounds of the instruments are set as before: if `play` is 0, also with a `bar`, and else not.
+
+About the answers and the rules:
+
+- The answer to every `POST /api/loops` is 200 with `{"changed":n,"song":m}`, or 400 with `{"error":"..."}` in words for the player. `song` is the number the song has now, whatever was asked, so after undo and redo too the page knows which one to send next. `changed` is that number too for a song edit, else that of the open loop of the track, or 0 if the request names no track. `POST /api/loop` answers with `{"changed":n}` alone, the number of the pattern. A song edit with another `changed` than the one there is: "The song has changed meanwhile, so nothing was changed. Look and try again". The page then gets the song anew. Send one edit after the other, each with the number of the answer before.
 - Each is one step of undo, for the whole song with all else. The `what` of the past is the word of the request, `track` is that of the cell or -1, for `openPattern` that of the instrument. An edit that changes nothing, such as the name it has, is accepted: no step, and the same number.
-- Undo and redo change `loops.song.changed` too, if the step was one of the song.
+- Undo and redo change the number of the song only if the step was one of the song.
 - At most 32 scenes and 128 entries. One more is refused with words.
 - Undo or redo of `openPattern` is refused while that instrument records, since a take keeps its pattern open.
 
@@ -143,10 +159,12 @@ A sound or a setting of an instrument that changes makes the song not saved too,
 
 - What the song itself sets, at Open, at Play song or when an instrument comes back. What the instruments tell meanwhile is only looked at once all has arrived and 3 s have gone by: if one is then set to something else than the song says, somebody changed it, and the song is not saved.
 - The list of settings an instrument tells when it joins or starts again, however slowly it comes in, and so what was changed on it while it was out of reach.
-- What an instrument tells within 1 s after a loop has sent it a knob, a bend, pressure or a program: that is the loop turning it. Somebody who turns a knob of that instrument in the same second is missed.
+- What a loop turns itself with a knob, a pedal, a bend, pressure or a program that is recorded in it. If such a controller moves a setting that the song keeps, the song stays as saved as it was, however often the loop goes round. Save then keeps the value the setting has at that moment, and Open sets that one.
+- How the board tells that from a change by somebody, see `../loop_turns.h`: it does not know which controller moves what, since the map of knobs belongs to the instrument. But once a pattern has gone round from its start to its end and a setting has stayed as it was, nothing in that pattern moves it from there. If it moves after that, somebody has changed it, and the song is not saved.
+- So a change at the instrument is missed in these cases, and only if the pattern that plays there has such controllers in it: in the first round of the pattern after it was started for the first time or edited, and within 1 s of its end; within 1 s after it was cut off while a pedal was down or a bend was on; and always for a setting that the pattern itself moves. A change on the main board's page is never missed.
 - A value that is set to what it was. One that is turned and turned back does count.
 
-- Play and stop go with the loops: `POST /api/loops` with `{"do":"song","play":entry}`, `{"do":"song","stop":true}` or `{"do":"song","title":"..."}`. The state has `"song"` beside `"tracks"`: title, entries, bars, playing, entry and the tick it began.
+- Play and stop go with the loops: `POST /api/loops` with `{"do":"song","play":entry}`, see above for `bar` and `changed`, `{"do":"song","stop":true}` or `{"do":"song","title":"..."}`. The state has `"song"` beside `"tracks"`: title, entries, bars, playing, entry and the tick it began.
 - A file that is too large or empty is answered before its body is read, and the connection is closed, so that nobody holds the board with a slow body. Every request has the time of `Patience` in `main/web.cpp`.
 - The file is read in the task of the web server, outside the lock of the loops: only the instruments are asked for inside it. Loading is in two steps: the file is read into a looper that nothing plays, outside the lock, and then inside it all stops and the patterns that were used are copied over. Making a file copies the patterns one by one inside the lock, as storing them does, and writes the file from the copy outside it, so that no note of a loop waits for it.
 - Measured on the PC at -O1, the worst files of 512 KB: from another program, 12 tracks of notes 10 ticks apart, 8.1 ms to open, 5.3 ms to read in outside the lock and 0.03 ms inside it. One of ours with 320 events in each of the 192 patterns, 1.7 ms outside and 0.06 ms inside. On the board, estimated from the speed of the PC and not measured: about 0.3 to 0.7 s outside the lock and a few ms inside it, the copy of up to 480 KB in the external memory. Making a file from 8 tracks of 1,800 notes took 7.4 ms.

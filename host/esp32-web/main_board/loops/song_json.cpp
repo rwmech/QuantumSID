@@ -37,6 +37,11 @@ uint8_t *Songs::file()
     return room_.file;
 }
 
+void Songs::count_from(uint32_t n)
+{
+    changed_ = serial_ = n;
+}
+
 const char *Songs::open(size_t size, const Instrument *list, int count)
 {
     open_ = staged_ = false;
@@ -171,21 +176,35 @@ size_t Songs::write()
     return band::write_midi(room_.copy, room_.out, room_.check, room_.written, band::kMostFile, bars, &room_.sets_out);
 }
 
+
 const char *Songs::change(const cJSON *body, band::Looper &l, uint64_t now)
 {
     const band::Song &s = room_.song;
-    int entry;
+    int entry, bar = 0;
+    const cJSON *const changed = cJSON_GetObjectItemCaseSensitive(body, "changed");
     const cJSON *const title = cJSON_GetObjectItemCaseSensitive(body, "title");
     if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "stop"))) {
         l.stop_song(now);
     } else if (cJSON_GetObjectItemCaseSensitive(body, "play")) {
+        if (changed && !cJSON_IsNumber(changed)) {
+            return kNonsense;
+        }
+        if (changed && changed->valuedouble != changed_) {
+            return "The song has changed meanwhile, so it was not started. Look and try again";
+        }
         if (s.entries == 0) {
             return "This song has no order of scenes yet. Make one, or load one from a MIDI file";
         }
         if (!whole(body, "play", 0, s.entries - 1, entry)) {
             return kNonsense;
         }
-        l.play_song(&room_.song, entry, now);
+        if (cJSON_GetObjectItemCaseSensitive(body, "bar") && !whole(body, "bar", 0, UINT8_MAX, bar)) {
+            return kNonsense;
+        }
+        if (bar >= s.order[entry].bars) {
+            return "That entry has fewer bars";
+        }
+        l.play_song(&room_.song, entry, now, bar);
     } else if (cJSON_IsString(title)) {
         band::copy_text(room_.song.title, band::Song::kTitle, title->valuestring,
                         static_cast<int>(strnlen(title->valuestring, band::Song::kTitle * 4)));

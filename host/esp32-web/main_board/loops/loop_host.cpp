@@ -274,6 +274,11 @@ int main()
             p.out = j.take();
         } else if (what == 'V') {
             p.songs.touch();
+        } else if (what == 'Z') {  // before all else, as Looping::count_from()
+            uint32_t from = 0;
+            in >> from;
+            p.looper.count_from(from);
+            p.songs.count_from(from);
         } else if (what == 'N') {
             p.looper.clear_all(p.now, p);
             p.songs.clear();
@@ -289,7 +294,7 @@ int main()
             p.out = j.take();
         }
         // What was sent because of a request comes before its answer
-        std::cout << (what == 'C' || what == 'E' ? p.out + "\t" + (wrong ? wrong : "") + "\t" + std::to_string(changed) : p.out) << std::endl;
+        std::cout << (what == 'C' || what == 'E' ? p.out + "\t" + (wrong ? wrong : "") + "\t" + std::to_string(changed) + "\t" + std::to_string(p.songs.changed()) : p.out) << std::endl;
     }
     return 0;
 }

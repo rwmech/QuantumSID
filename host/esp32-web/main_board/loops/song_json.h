@@ -94,7 +94,8 @@ public:
     void keep_sets() { room_.sets = room_.sets_out; }
     const band::Sets &sets() const { return room_.sets; }  // of the song
 
-    // {"do": "song", "play": entry} or {"do": "song", "stop": true} or {"do": "song", "title": "..."}
+    // {"do": "song", "play": entry, "bar": n, "changed": n}, bar and changed only if wanted, or
+    // {"do": "song", "stop": true} or {"do": "song", "title": "..."}
     const char *change(const cJSON *body, band::Looper &l, uint64_t now);
 
     // Its scenes and its order, see song_edit.h, each change a step of the past. "changed" has to
@@ -105,6 +106,8 @@ public:
     // instrument now, so a cell of that track is not what the page showed
     uint32_t changed() const { return changed_; }
     void touch() { changed_++; }
+    // It and serial() begin here, for each start of the board somewhere else, see Looper::count_from()
+    void count_from(uint32_t n);
     // For the Keeper of the looper: all that edit() changes, and back
     size_t keep(uint8_t *out, size_t room) const { return song_edit::keep(room_.song, room_.ids, out, room); }
     void restore(const uint8_t *in, size_t size, band::Looper &l, uint64_t now);

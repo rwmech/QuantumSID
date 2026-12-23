@@ -152,8 +152,11 @@ TEST(a_song_edit_of_an_old_page_is_refused)
     const std::string is = r.text();
     const char *const wrong = r.ask("{\"do\":\"deleteScene\",\"scene\":0}", seen);  // pressed twice, or by another page
     CHECK(wrong && strstr(wrong, "changed meanwhile") && r.text() == is);
-    CHECK(r.ask("{\"do\":\"deleteScene\",\"scene\":0,\"changed\":null}") != nullptr);
-    CHECK(r.ask("{\"do\":\"deleteScene\",\"scene\":0,\"changed\":\"" + std::to_string(r.songs.changed()) + "\"}") != nullptr);
+    // Without a number it is no old page but nonsense
+    for (const std::string &number : {std::string("null"), "\"" + std::to_string(r.songs.changed()) + "\"", std::string("true"), std::string("[]")}) {
+        const char *const none = r.ask("{\"do\":\"deleteScene\",\"scene\":0,\"changed\":" + number + "}");
+        CHECK(none && strstr(none, "makes no sense"));
+    }
     CHECK(r.text() == is && r.l.undos() == 3);
     // Undo, another song and another instrument at a place are changes too
     uint32_t number = r.songs.changed();
@@ -164,6 +167,51 @@ TEST(a_song_edit_of_an_old_page_is_refused)
     number = r.songs.changed();
     r.songs.clear();
     CHECK(r.songs.changed() != number && r.song().scenes == 0);
+}
+
+// A page of before a restart must not match by accident: the numbers begin somewhere else each time
+TEST(the_numbers_of_the_song_begin_elsewhere)
+{
+    Rig r;
+    r.songs.count_from(5000);
+    CHECK(r.songs.changed() == 5000 && r.songs.serial() == 5000);
+    CHECK(r.ask("{\"do\":\"addScene\"}", 0) != nullptr && r.ask("{\"do\":\"addScene\"}", 5000) == nullptr);
+    CHECK_EQ(r.songs.changed(), 5001u);
+}
+
+TEST(the_page_plays_the_song_from_a_bar)
+{
+    Rig r;
+    const auto play = [&](const std::string &more) {
+        cJSON *const body = cJSON_Parse(("{\"do\":\"song\"," + more + "}").c_str());
+        const char *const wrong = r.songs.change(body, r.l, r.now);
+        cJSON_Delete(body);
+        return wrong;
+    };
+    const auto number = [&](int more = 0) { return ",\"changed\":" + std::to_string(r.songs.changed() + static_cast<uint32_t>(more)); };
+    CHECK(play("\"play\":0,\"bar\":0") != nullptr);  // no order yet
+    for (const char *const request : {"{\"do\":\"addScene\"}", "{\"do\":\"addEntry\",\"scene\":0,\"bars\":3}", "{\"do\":\"addEntry\",\"scene\":0,\"bars\":2}"}) {
+        CHECK(r.ask(request) == nullptr);
+    }
+    // What is refused starts nothing
+    const char *const old = play("\"play\":0" + number(-1));
+    CHECK(old && strstr(old, "changed meanwhile"));
+    for (const char *const bad : {"\"changed\":null", "\"changed\":\"3\"", "\"bar\":-1", "\"bar\":0.5", "\"bar\":\"1\"", "\"bar\":null", "\"bar\":true", "\"bar\":256", "\"bar\":1e99"}) {
+        const char *const wrong = play(std::string("\"play\":0,") + bad);
+        CHECK(wrong && strstr(wrong, "makes no sense"));
+    }
+    const char *const past = play("\"play\":0,\"bar\":3" + number());
+    CHECK(past && strstr(past, "fewer bars"));
+    CHECK(play("\"play\":1,\"bar\":2") != nullptr && play("\"play\":2,\"bar\":0") != nullptr);
+    CHECK(r.l.song() == nullptr);
+    // Without a number as before, and with both
+    CHECK(play("\"play\":0") == nullptr && r.l.song() != nullptr);
+    CHECK(play("\"play\":0,\"bar\":2" + number()) == nullptr);
+    r.run_clock(r.now);
+    r.until(r.now + 1000000);
+    CHECK(r.l.song_place(r.now).entry == 0 && r.l.song_place(r.now).began == -2 * 3840);
+    r.until(r.now + 2000000);
+    CHECK(r.l.song_place(r.now).entry == 1 && r.l.song_place(r.now).began == 3840);
 }
 
 TEST(a_song_edit_that_changes_nothing_is_no_step)
@@ -431,7 +479,8 @@ TEST(the_page_opens_a_pattern)
     for (const char *const bad : {"{\"do\":\"openPattern\",\"track\":1,\"was\":3}", "{\"do\":\"openPattern\",\"track\":1,\"slot\":4}",
                                   "{\"do\":\"openPattern\",\"track\":1,\"slot\":16,\"was\":3}", "{\"do\":\"openPattern\",\"track\":12,\"slot\":1,\"was\":3}",
                                   "{\"do\":\"openPattern\",\"track\":1,\"slot\":-1,\"was\":3}", "{\"do\":\"openPattern\",\"track\":1,\"slot\":1,\"was\":\"3\"}"}) {
-        CHECK(ask(bad) != nullptr && r.l.slot(1) == 3);
+        const char *const wrong = ask(bad);
+        CHECK(wrong && strstr(wrong, strstr(bad, "12") ? "" : "makes no sense") && r.l.slot(1) == 3);
     }
     r.l.record(1, r.now, r);
     const char *const records = ask("{\"do\":\"openPattern\",\"track\":1,\"slot\":4,\"was\":3}");
