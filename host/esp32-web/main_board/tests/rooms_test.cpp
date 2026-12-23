@@ -42,8 +42,9 @@ constexpr size_t kLoopsThen = 6205784;
 constexpr size_t kSetupsThen = 132132;
 constexpr size_t kMadeThen[] = {294912, 48848, 13128, 8196, 3276, 480};  // the rows, then as in kMade
 constexpr int kImagePagesThen = 19;
-// The pages of the image now. tools/psram_pages.py reads this line
-constexpr int kImagePages = 19;
+// The pages of the image now, one more for the constants since the Tracker (2026-12-23).
+// tools/psram_pages.py reads this line
+constexpr int kImagePages = 20;
 constexpr size_t kPage = size_t{64} * 1024;
 constexpr size_t kKeepFree = size_t{192} * 1024;
 
@@ -104,6 +105,6 @@ TEST(the_rooms_fit_in_the_external_memory) {
            "stored %zu, setups' keeper %zu; image %d pages; free about %lld KB\n",
            now, loops, sizeof(song_json::Room), sizeof(band::LoopStore), setups, rows, kMade[0], kMade[1], kMade[2],
            kMade[3], kMade[4], kImagePages, left / 1024);
-    // On 2026-12-22 the image could take 3 pages more, and a fourth is too many
+    // With 19 pages the image could take 3 more, and a fourth is too many. This is the first of them
     CHECK(left >= static_cast<long long>(kKeepFree));
 }

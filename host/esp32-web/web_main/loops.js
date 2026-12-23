@@ -101,7 +101,7 @@ const patternAt = (track, slot) => patterns.tracks[track]?.find((p) => p[0] === 
 // Length and events of the pattern that is shown. The state has them only of the open one
 function shownAt(track) {
   const l = loopAt(track), slot = slotOf(track);
-  if (slot === l.slot) return l;
+  if (!l || slot === l.slot) return l;  // none in a place without an instrument
   const p = copyOf(track), row = patternAt(track, slot);
   return { bars: p?.bars ?? row?.[1] ?? 1, events: p ? p.events.length : row?.[2] ?? 0 };
 }
@@ -1406,7 +1406,7 @@ function drawLoop(track, slot = slotOf(track)) {
 }
 
 function showAllLoops() {
-  if (looper().hidden) return;
+  if (looper().hidden || !state?.loops) return;
   if (view === 'tracker') {
     TRACKER.again();
     showEditor();
@@ -2103,6 +2103,7 @@ const toSteps = () => (view === 'tracker' ? TRACKER.focus() : SHEET.place(true))
 function buildLoops() {
   const all = looper();
   all.append(...LOOK.page());
+  all.dataset.view = view;  // the styles go by it, also before the board has told anything
   ARRANGE.build();
   TRACKER.build();
   SHEET.build();
