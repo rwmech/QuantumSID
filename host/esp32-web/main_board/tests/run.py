@@ -24,9 +24,12 @@ MINE = os.path.dirname(HERE)
 PROJECT = os.path.dirname(MINE)
 TOP = os.path.dirname(os.path.dirname(PROJECT))
 WORK = os.path.join(PROJECT, ".pio", "main_tests")
-SOURCES = ["band_json.cpp", "conductor.cpp", "knobs.cpp", "looping.cpp", "notation.cpp", "setups.cpp"]
+SOURCES = ["band_json.cpp", "conductor.cpp", "errand.cpp", "knobs.cpp", "looping.cpp", "notation.cpp", "setups.cpp"]
 OTHERS = [os.path.join(PROJECT, "main", s) for s in ("band_unit.cpp", "mapping.cpp", "text.cpp")] + \
          [os.path.join(MINE, "loops", s) for s in ("loop_json.cpp", "song_json.cpp", "song_edit.cpp", "song_list.cpp")] + [os.path.join(TOP, "tests", "main.cpp")]
+
+# With a stand-in for ESP-IDF in tests/errand_stub and its real http_parser
+ERRAND = ["errand.cpp", "errand_test.cpp"]
 
 # Firmware that is on boards already, see tests/before.h. Out of git, and with other names, because
 # the code of today is in the same program
@@ -271,6 +274,12 @@ BUGS = [
     ("a_knob_for_the_tempo", K, "k.target == Target::Tempo ? 60 : 0", "k.target == Target::Tempo ? 90 : 0"),
     ("learning_takes_the_next_thing", K, "if (candidate_ != number || candidate_channel_ != channel) {", "if (false) {"),
     ("learning_takes_the_next_thing", K, "run(slot, pos, out, true);", "(void)slot;"),
+    ("learning_leaves_all_notes_off_alone", K, "} else if (number >= 120) {", "} else if (false) {"),
+    ("an_instrument_without_a_list_is_told_apart_from_a_silent_one", "errand.cpp", "a.missing = p->status_code == 404;", ""),
+    ("an_instrument_without_a_list_is_told_apart_from_a_silent_one", "errand.cpp", "p->status_code == 404;", "true;"),
+    ("an_instrument_without_a_list_is_told_apart_from_a_silent_one", "errand.cpp", "(a.missing ? missing : failed)", "failed"),
+    ("half_a_list_does_not_pass_for_all_of_it", "errand.cpp", "    if (!whole) {", "    if (false) {"),
+    ("an_errand_brings_the_list", "errand.cpp", "    a.begun = true;\n", ""),
     ("one_knob_can_move_several_things", K, "    if (of_source >= kMaxPerSource) {\n        return Added::TooMany;\n    }\n    if (stays",
      "    if (stays"),
     ("there_is_room_for_64", K, "if (stays >= kMaxKnobs) {", "if (count_ >= kMaxKnobs) {"),
@@ -814,6 +823,7 @@ def main():
     args = parser.parse_args()
     if not os.path.isfile(os.path.join(args.cjson, "cJSON.c")):
         sys.exit("cJSON.c not found, name its folder with --cjson")
+    parser_folder = os.path.join(os.path.dirname(os.path.dirname(args.cjson)), "http_parser")
     os.makedirs(WORK, exist_ok=True)
     problems = check_help(args.bugs)
     if problems:
@@ -831,6 +841,8 @@ def main():
         language = ["-x", "c", "-w"] if source.endswith(".c") else ["-std=c++17", "-O1"] + (["-Wall", "-Wextra"] if warn else ["-w"])
         folders = [mine, HERE, os.path.join(PROJECT, "main"), os.path.join(TOP, "common"),
                    os.path.join(TOP, "tests"), args.cjson, MINE]
+        if os.path.basename(source) in ERRAND:
+            more = ["-I" + os.path.join(HERE, "errand_stub"), "-I" + parser_folder]
         code, text = run([args.cxx] + language + list(more) + ["-I" + f for f in folders] + ["-c", source, "-o", out])
         if code or text:
             print(text)
@@ -844,11 +856,12 @@ def main():
         return exe
 
     cjson = os.path.join(args.cjson, "cJSON.c")
+    http = os.path.join(parser_folder, "http_parser.c")
     tests = sorted(glob.glob(os.path.join(HERE, "*_test.cpp")))
     mine = [os.path.join(MINE, s) for s in SOURCES]
     common = [os.path.join(TOP, "common", s) for s in ("band_looper.cpp", "band_midi_file.cpp", "band_pattern.cpp", "band_protocol.cpp", "band_song.cpp",
                                                          "qsid_crc.cpp", "qsid_instrument.cpp")]
-    objects = {f: build(f, "t_" + os.path.basename(f)) for f in mine + OTHERS + common + [cjson] + tests}
+    objects = {f: build(f, "t_" + os.path.basename(f)) for f in mine + OTHERS + common + [cjson, http] + tests}
     for name, (commit, files, names) in BEFORE.items():
         folder = from_git(name, commit, files)
         if not folder:
