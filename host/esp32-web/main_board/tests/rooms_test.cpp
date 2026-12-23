@@ -8,8 +8,8 @@
  * What is free outside on the board is its last figure, plus what the rooms took then, less what
  * they take now, less the pages that a larger image takes. Three things count:
  * - The rooms by sizeof. in_psram() gives back what the heap rounded up (main/util.h), so the
- *   loops and the setups take their size. Before that they took it rounded as TLSF rounds, see
- *   heap_block(), and what make() of stage.cpp takes outside still does.
+ *   loops, the setups and the rows of the band take their size. Before that they took it rounded as
+ *   TLSF rounds, see heap_block(), and what make() of stage.cpp takes outside still does.
  *   The sizes are those of the PC, whose pointers are longer: 6,205,784 bytes for the loops are
  *   6,202,336 on the board. So a little more is free there than this says.
  * - The code and the constants: with CONFIG_SPIRAM_XIP_FROM_PSRAM ESP-IDF copies them into the
@@ -40,7 +40,7 @@ namespace {
 constexpr size_t kFreeThen = size_t{332} * 1024;
 constexpr size_t kLoopsThen = 6205784;
 constexpr size_t kSetupsThen = 132132;
-constexpr size_t kMadeThen[] = {294912, 48848, 13128, 8196, 3276, 480};  // as in kMade
+constexpr size_t kMadeThen[] = {294912, 48848, 13128, 8196, 3276, 480};  // the rows, then as in kMade
 constexpr int kImagePagesThen = 19;
 // The pages of the image now. tools/psram_pages.py reads this line
 constexpr int kImagePages = 19;
@@ -66,8 +66,8 @@ size_t heap_block(size_t size)
 size_t trimmed(size_t size) { return (size + 3) & ~size_t{3}; }  // in_psram() now
 
 // What stage.cpp takes with make(false), in the external memory as well
-constexpr size_t kMade[] = {sizeof(Conductor::Rows), sizeof(stage::Copies), sizeof(Outgoing),
-                            sizeof(Conductor::View), sizeof(stage::Stored), sizeof(setups::Setups)};
+constexpr size_t kMade[] = {sizeof(stage::Copies), sizeof(Outgoing), sizeof(Conductor::View), sizeof(stage::Stored),
+                            sizeof(setups::Setups)};
 
 template <size_t kCount>
 size_t heap_blocks(const size_t (&sizes)[kCount])
@@ -94,16 +94,16 @@ TEST(the_rooms_fit_in_the_external_memory) {
     // Each taken once, in loop_task.cpp and stage.cpp. If one of the two large ones does not fit,
     // in_psram() falls back to the internal memory, does not find it either and the board starts
     // again and again. make() stops the board at once
-    const size_t loops = sizeof(Looping::Room), setups = sizeof(setups::Setups::Room);
+    const size_t loops = sizeof(Looping::Room), setups = sizeof(setups::Setups::Room), rows = sizeof(Conductor::Rows);
     const size_t then = heap_block(kLoopsThen) + heap_block(kSetupsThen) + heap_blocks(kMadeThen);
-    const size_t now = trimmed(loops) + trimmed(setups) + heap_blocks(kMade);
+    const size_t now = trimmed(loops) + trimmed(setups) + trimmed(rows) + heap_blocks(kMade);
     // Signed, so that rooms too big for the memory read as less than nothing and not as a huge figure
     const long long left = static_cast<long long>(kFreeThen) + static_cast<long long>(then) - static_cast<long long>(now) -
                            static_cast<long long>(kImagePages - kImagePagesThen) * static_cast<long long>(kPage);
     printf("  rooms %zu bytes: loops %zu (song %zu, store %zu), setups %zu, rows %zu, copies %zu, outgoing %zu, view %zu, "
            "stored %zu, setups' keeper %zu; image %d pages; free about %lld KB\n",
-           now, loops, sizeof(song_json::Room), sizeof(band::LoopStore), setups, kMade[0], kMade[1], kMade[2], kMade[3],
-           kMade[4], kMade[5], kImagePages, left / 1024);
+           now, loops, sizeof(song_json::Room), sizeof(band::LoopStore), setups, rows, kMade[0], kMade[1], kMade[2],
+           kMade[3], kMade[4], kImagePages, left / 1024);
     // On 2026-12-22 the image could take 3 pages more, and a fourth is too many
     CHECK(left >= static_cast<long long>(kKeepFree));
 }

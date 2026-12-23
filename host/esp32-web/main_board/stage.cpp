@@ -707,7 +707,7 @@ void start()
     g_out = make<Outgoing>(false);
     g_setups = make<setups::Setups>(false, in_psram<setups::Setups::Room>(), g_setup_files);
     g_setup_view = make<Conductor::View>(false);
-    g_band = make<Conductor>(true, *g_out, *make<Conductor::Rows>(false));
+    g_band = make<Conductor>(true, *g_out, in_psram<Conductor::Rows>());
 
     if (!fetch("id", &g_id, sizeof g_id, sizeof g_id) || g_id == band::kNoBand) {
         g_id = fresh_number();
