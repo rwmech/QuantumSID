@@ -214,7 +214,8 @@ void run_test(int sound, int most)
         whole = test_one(sound, most);
     }
     printf("%s\n", whole ? "load test done" : "load test stopped");
-    choose_now(before.sound < 0 ? kFirstSound : before.sound, before.sound < 0 ? 0 : before.voices);
+    // With the voices that were left out, so that the engine still says when the memory is short
+    choose_now(before.sound < 0 ? kFirstSound : before.sound, before.sound < 0 ? 0 : before.voices + before.held_back);
     audio::take();
     g_stop = false;
     g_testing = false;

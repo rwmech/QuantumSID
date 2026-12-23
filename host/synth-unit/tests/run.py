@@ -79,6 +79,7 @@ SYNTH_BUGS = {
                                    "all sound off loads the sound without muting"),
     "all sound off loads 16 times": ("else if (g_struck) quietly", "else quietly", "on 16 channels comes late"),
     "all sound off is done only once": ("    g_struck = true;\n", "", "all sound off does not silence a key struck"),
+    "a load test forgets the short memory": ("before.voices + before.held_back", "before.voices", "the voices that were left out"),
     "a synth that did not start has a sound": ("    g_state.sound = -1;  // until", "    // until",
                                                "names a sound when it did not start"),
     "mute is the volume": ("    g_muted = on;\n    audio::quiet(on);\n", "    g_muted = on;\n    audio::volume(on ? 0 : g_volume.load());\n",
