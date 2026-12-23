@@ -313,6 +313,12 @@ const char *change(Looper &l, Looper::Host &host, const cJSON *body, uint64_t no
     return nullptr;
 }
 
+uint32_t answer(const Looper &l, const cJSON *body, int track)
+{
+    int slot;
+    return l.changed(track, whole(body, "slot", 0, band::kSlots - 1, slot) ? slot : l.slot(track));
+}
+
 static const char *bars(Looper &l, const cJSON *body, int track, int slot)
 {
     const cJSON *const word = cJSON_GetObjectItemCaseSensitive(body, "do");

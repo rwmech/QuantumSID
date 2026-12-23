@@ -367,7 +367,7 @@ const char *Looping::change(const cJSON *body, int64_t now, uint32_t &changed, u
     deliver();
     // Undo and redo may name the loop the page shows, which may have changed with the song
     const bool named = cJSON_IsNumber(track) && band::Looper::valid(track->valueint);
-    changed = problem || options || (past && !named) ? 0 : looper_.changed(track->valueint, looper_.slot(track->valueint));
+    changed = problem || options || (past && !named) ? 0 : loop_json::answer(looper_, body, track->valueint);
     if (of_song) {
         *of_song = songs_.changed();
     }

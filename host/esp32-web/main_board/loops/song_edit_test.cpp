@@ -117,6 +117,11 @@ TEST(scenes_and_order_from_the_page)
     step("{\"do\":\"copyScene\",\"scene\":1}", What::SceneCopy, no + scene(" Str\xC3\xB6mung", one) + "," + scene("B", two) + "," + scene("B", two) + "],\"order\":[]");
     step("{\"do\":\"addScene\",\"name\":\"D\"}", What::SceneAdd,
          no + scene(" Str\xC3\xB6mung", one) + "," + scene("B", two) + "," + scene("B", two) + "," + scene("D", kSilent) + "],\"order\":[]");
+    step("{\"do\":\"addScene\",\"cells\":[0,-1,-2,15,-1,-1,-1,-1,-1,-1,-1,3]}", What::SceneAdd,
+         no + scene(" Str\xC3\xB6mung", one) + "," + scene("B", two) + "," + scene("B", two) + "," + scene("D", kSilent) + "," +
+             scene("", "0,-1,-2,15,-1,-1,-1,-1,-1,-1,-1,3") + "],\"order\":[]");
+    step("{\"do\":\"deleteScene\",\"scene\":4}", What::SceneDelete,
+         no + scene(" Str\xC3\xB6mung", one) + "," + scene("B", two) + "," + scene("B", two) + "," + scene("D", kSilent) + "],\"order\":[]");
     const std::string four = scene(" Str\xC3\xB6mung", one) + "," + scene("B", two) + "," + scene("B", two) + "," + scene("D", kSilent) + "],\"order\":[";
     step("{\"do\":\"addEntry\",\"scene\":0,\"bars\":4}", What::EntryAdd, no + four + "[0,4]]");
     step("{\"do\":\"addEntry\",\"scene\":3,\"bars\":255}", What::EntryAdd, no + four + "[0,4],[3,255]]");
@@ -242,6 +247,14 @@ TEST(song_edits_that_make_no_sense_are_refused)
         "{\"do\":\"setCell\",\"scene\":0,\"track\":0,\"play\":0.5}", "{\"do\":\"setCell\",\"scene\":0,\"track\":0,\"play\":\"1\"}",
         "{\"do\":\"setCell\",\"scene\":0,\"track\":0}", "{\"do\":\"setCell\",\"scene\":1e99,\"track\":0,\"play\":0}",
         "{\"do\":\"addScene\",\"name\":7}", "{\"do\":\"addScene\",\"name\":null}", "{\"do\":\"addScene\",\"name\":\"123456789012345678901234\"}",
+        "{\"do\":\"addScene\",\"cells\":[0,-1,-2,15,-1,-1,-1,-1,-1,-1,-1]}",
+        "{\"do\":\"addScene\",\"cells\":[0,-1,-2,15,-1,-1,-1,-1,-1,-1,-1,3,3]}",
+        "{\"do\":\"addScene\",\"cells\":[0,-1,-2,15,-1,-1,-1,-1,-1,-1,-1,16]}",
+        "{\"do\":\"addScene\",\"cells\":[0,-1,-2,15,-1,-1,-1,-1,-1,-1,-1,-3]}",
+        "{\"do\":\"addScene\",\"cells\":[0,-1,-2,15,-1,-1,-1,-1,-1,-1,-1,0.5]}",
+        "{\"do\":\"addScene\",\"cells\":[0,-1,-2,15,-1,-1,-1,-1,-1,-1,-1,null]}",
+        "{\"do\":\"addScene\",\"cells\":{\"a\":1}}",
+        "{\"do\":\"addScene\",\"cells\":null}",
         "{\"do\":\"copyScene\"}", "{\"do\":\"copyScene\",\"scene\":2}", "{\"do\":\"copyScene\",\"scene\":0,\"name\":[]}",
         "{\"do\":\"deleteScene\",\"scene\":2}", "{\"do\":\"deleteScene\",\"scene\":true}", "{\"do\":\"deleteScene\"}",
         "{\"do\":\"nameScene\",\"scene\":0}", "{\"do\":\"nameScene\",\"name\":\"a\"}", "{\"do\":\"nameScene\",\"scene\":2,\"name\":\"a\"}",

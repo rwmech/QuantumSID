@@ -167,7 +167,7 @@ int main()
             if (edits) {
                 changed = p.songs.changed();
             } else if (!wrong && cJSON_IsNumber(track) && band::Looper::valid(track->valueint)) {
-                changed = p.looper.changed(track->valueint, p.looper.slot(track->valueint));
+                changed = loop_json::answer(p.looper, body, track->valueint);
             }
             cJSON_Delete(body);
         } else if (what == 'E') {

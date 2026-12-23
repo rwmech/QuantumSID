@@ -373,6 +373,23 @@ TEST(events_from_the_page)
     }
 }
 
+// The page edits a pattern that is not open, and its next edit needs the number of that one
+TEST(the_answer_has_the_number_of_the_pattern_it_names)
+{
+    Rig r;
+    CHECK(!give(r.l, edits(5, 1, {{false, true, {}, band::make_note(0, 100, 60, 90)}})));
+    CHECK(r.l.slot(5) == 0 && r.l.changed(5, 1) != r.l.changed(5, 0));
+    const auto answer = [&](const char *text) {
+        cJSON *const body = cJSON_Parse(text);
+        const uint32_t n = loop_json::answer(r.l, body, 5);
+        cJSON_Delete(body);
+        return n;
+    };
+    CHECK_EQ(answer("{\"slot\":1}"), r.l.changed(5, 1));
+    // Without one, or with one there can not be, it is the open pattern
+    for (const char *const other : {"{}", "{\"slot\":0}", "{\"slot\":16}", "{\"slot\":-1}", "{\"slot\":\"1\"}", "{\"slot\":1e99}"}) CHECK_EQ(answer(other), r.l.changed(5, 0));
+}
+
 // Two pages are open. What one asks for was made on what it shows, and that may be old
 TEST(a_change_is_for_the_loop_that_was_shown)
 {

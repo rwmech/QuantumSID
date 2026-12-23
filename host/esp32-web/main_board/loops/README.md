@@ -86,7 +86,7 @@ What the page asks for, each as `POST /api/loops` with the header `X-QuantumSID`
 | `do` | with | what it does |
 |---|---|---|
 | `setCell` | `scene`, `track`, `play` | what that track does in that scene: 0 to 15, -1 or -2 |
-| `addScene` | `name`, may be left out | a silent scene behind the last one |
+| `addScene` | `name` and `cells`, may be left out | a scene behind the last one. `cells` are 12 numbers as `GET /api/song` has them, without them it is silent |
 | `copyScene` | `scene`, `name`, may be left out | a copy of it behind the last one, with the same name if there is none in the request |
 | `deleteScene` | `scene` | takes it out, and in the same step all its entries out of the order. The scenes behind it move up by one, and the order with them |
 | `nameScene` | `scene`, `name` | up to 23 bytes of UTF-8, `""` for none. Longer is refused. Control characters and broken UTF-8 are left out |
@@ -114,7 +114,7 @@ What the page asks for, each as `POST /api/loops` with the header `X-QuantumSID`
 
 About the answers and the rules:
 
-- The answer to every `POST /api/loops` is 200 with `{"changed":n,"song":m}`, or 400 with `{"error":"..."}` in words for the player. `song` is the number the song has now, whatever was asked, so after undo and redo too the page knows which one to send next. `changed` is that number too for a song edit, else that of the open loop of the track, or 0 if the request names no track. `POST /api/loop` answers with `{"changed":n}` alone, the number of the pattern. A song edit with another `changed` than the one there is: "The song has changed meanwhile, so nothing was changed. Look and try again". The page then gets the song anew. Send one edit after the other, each with the number of the answer before.
+- The answer to every `POST /api/loops` is 200 with `{"changed":n,"song":m}`, or 400 with `{"error":"..."}` in words for the player. `song` is the number the song has now, whatever was asked, so after undo and redo too the page knows which one to send next. `changed` is that number too for a song edit, else that of the pattern the request names as `slot`, or of the open one of the track without a `slot`, or 0 if it names no track. `POST /api/loop` answers with `{"changed":n}` alone, the number of the pattern. A song edit with another `changed` than the one there is: "The song has changed meanwhile, so nothing was changed. Look and try again". The page then gets the song anew. Send one edit after the other, each with the number of the answer before.
 - Each is one step of undo, for the whole song with all else. The `what` of the past is the word of the request, `track` is that of the cell or -1, for `openPattern` that of the instrument. An edit that changes nothing, such as the name it has, is accepted: no step, and the same number.
 - Undo and redo change the number of the song only if the step was one of the song.
 - At most 32 scenes and 128 entries. One more is refused with words.

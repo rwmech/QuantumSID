@@ -3595,6 +3595,31 @@ TEST(every_answer_has_the_number_of_the_song)
     CHECK_EQ(song_now(s).scenes, 1);
 }
 
+// The page of the Arranger edits patterns that are not open
+TEST(the_answer_is_of_the_pattern_that_was_edited)
+{
+    Stage s;
+    if (!s.join()) {
+        return;
+    }
+    s.pass(200);
+    pad(s, s.unit, 0, 50);  // so that the open one has another number than the rest
+    const std::string who = R"("track":0,"unit":")" + hex(s.unit.id) + "\"";
+    const auto ask = [&](const std::string &text, uint32_t &changed) {
+        cJSON *const body = cJSON_Parse(text.c_str());
+        uint32_t song = 0;
+        const char *const wrong = s.loops->change(body, s.now, changed, &song);
+        cJSON_Delete(body);
+        return wrong;
+    };
+    uint32_t one = 0, two = 0, open = 0;
+    CHECK(!ask(R"({"do":"mute","on":false,"slot":3,)" + who + "}", one));
+    CHECK(!ask(R"({"do":"mute","on":false,)" + who + "}", open));
+    CHECK(!ask(R"({"do":"length","slot":3,"bars":2,"changed":)" + std::to_string(one) + "," + who + "}", two));
+    CHECK(two != one && one != open);
+    CHECK(!ask(R"({"do":"length","slot":3,"bars":3,"changed":)" + std::to_string(two) + "," + who + "}", one));
+}
+
 // What a page knows from before a restart is not taken for what is there after it
 TEST(the_numbers_begin_where_the_start_says)
 {
