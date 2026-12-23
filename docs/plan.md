@@ -44,6 +44,14 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 
 - At 64 bars a bar key is about 15 px wide. Not changed by lane/tidy2: wider keys need a choice of layout (scroll the bars, or two rows), not tried on a tablet.
 
+## Song editing, left from the last review of lane/song-edit (2026-12-22)
+
+Both are being fixed next.
+
+- A sound changed at an instrument does not mark the song as not saved while the song cuts the pattern with a pedal or knob in it short each time, such as 4 bars in an entry of 2 with repeat on: `loop_turns.h` only learns from a round that is played to its end. Until then Open does not ask, and Save keeps the sound.
+- Play from a bar of an entry, and delete that entry or cut it below that bar in the last 40 ms or so before it opens: a track of an instrument with an early time stays a bar off until the next cell that names a pattern (`song_changed()` in common/band_looper.cpp).
+- Playing from an entry other than the first does not set the sounds of the instruments again. Told to the owner 2026-12-22, no answer yet.
+
 ## Stacks and memory, read from the boards at 8d1bd33 (2026-12-22)
 
 - On the SID's ESP32 the task `sys_evt` of ESP-IDF never had more than 584 bytes of its stack left after 5 minutes, under the margin of 1 KB. On the main board 1,596. Suggested: 1 KB more for it (`CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE`), after finding out what the SID does in an event that the main board does not.
