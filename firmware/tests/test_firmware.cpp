@@ -36,6 +36,7 @@
 #include "qsid_protocol.h"
 #include "sound_names.h"
 #include "status_led.h"
+#include "stopwatch.h"
 #include "temperature.h"
 
 int firmware_main();
@@ -319,6 +320,19 @@ void overload() {
     OverloadGuard patient(kBlock, 4 * kBlock);
     const uint32_t ms = fires_after(patient, 2 * kBlock, 30, 20'000'000);
     expect(ms >= 20000 && ms < 20020, "a longer limit is kept");
+}
+
+// ---- Stopwatch ----
+
+void stopwatch() {
+    Stopwatch watch(3);  // so that the test need not run for 72 days
+    expect(watch.add(10) && !watch.add(10) && watch.add(40), "the longest so far is told");
+    expect(watch.read().average_x10 == 200 && watch.read().count == 3, "the average of three");
+    expect(!watch.add(30) && watch.read().count == 3, "a full count stays");
+    expect(watch.read().average_x10 == 200 && watch.read().worst == 40, "and the average with it");
+    expect(watch.add(50) && watch.read().worst == 50, "a longer one still counts as the longest");
+    watch.clear();
+    expect(watch.read().count == 0 && watch.add(5) && watch.read().average_x10 == 50, "clear starts again");
 }
 
 // ---- Names ----
@@ -778,7 +792,7 @@ void too_slow() {
 int main(int count, char** arguments) {
     const struct { const char* name; void (*run)(); } kTests[] = {
         {"core1_crash", [] { crash_then_hang(1, 0); }}, {"core0_crash", [] { crash_then_hang(0, 1); }},
-        {"overload", overload}, {"names", names}, {"start", start}, {"console", console},
+        {"overload", overload}, {"stopwatch", stopwatch}, {"names", names}, {"start", start}, {"console", console},
         {"sound_off", sound_off}, {"unpacking", unpacking}, {"endless", endless}, {"too_slow", too_slow},
         {"board", facts}, {"cold", cold}, {"no_sensor", no_sensor}, {"after_a_crash", after_a_crash}};
     for (const auto& test : kTests) {
