@@ -857,6 +857,50 @@ TEST(band_unit_tells_its_settings_and_every_change)
 // The skin of the band, setting 7, which is in no list: kept, a number out of range as 0, and
 // answered with CHANGED each time, also with the same number and when a CHANGED got lost.
 // Out of the band for good it is 0 again. One that does not keep it says nothing
+// The word on a message can get lost though the message did arrive
+TEST(band_unit_tells_what_went_back_while_the_word_got_lost)
+{
+    for (bool restarts : {false, true}) {
+        const auto s = std::make_unique<Stage>();
+        s->start();
+        s->run(6000);
+        CHECK(s->agree() && s->main.tune.phase == band::TUNE_NONE);
+        const auto lose_word = [&](uint8_t type) {
+            for (int i = 0; i < 200; i++) {
+                s->run(1);
+                for (const Packet &p : s->air.packets) {
+                    if (!p.to_unit && static_cast<uint8_t>(p.data[3]) == type) {
+                        for (Report &r : s->air.reports) {
+                            r.arrived = r.arrived && r.to_unit;
+                        }
+                        if (restarts) {
+                            s->unit.me.radio_restarted();
+                            s->air.reports.clear();
+                        }
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
+        s->unit.value[2] = 50;
+        CHECK(lose_word(band::MSG_CHANGED));
+        s->unit.value[2] = 0;
+        s->run(1000);
+        CHECK_EQ(s->main.values[106], 0);
+        CHECK(s->agree());
+        s->unit.state.phase = band::TUNE_PLAYING;
+        CHECK(lose_word(band::MSG_TUNE_STATE));
+        s->unit.state.phase = band::TUNE_NONE;
+        s->run(1000);
+        CHECK_EQ(s->main.tune.phase, band::TUNE_NONE);
+        // And then it is quiet again
+        const int tunes = s->main.tunes;
+        s->run(3000);
+        CHECK_EQ(s->main.tunes, tunes);
+    }
+}
+
 TEST(band_unit_keeps_the_skin_of_the_band_and_answers_it)
 {
     const auto s = std::make_unique<Stage>();
