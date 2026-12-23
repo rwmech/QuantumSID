@@ -532,8 +532,9 @@ small:empty { display: none; }
 .sound:is(:hover, :focus-within, :has([aria-current])) > .map-key, .sound > .map-key.on { visibility: visible; }
 .sound .map-key.on .knob { display: none; }
 #sound-head { gap: 12px; }
-/* On a button it sits in the corner */
+/* On a button it sits in the corner and takes no more of it than is seen, the rest is the button's */
 .map-frame { position: relative; display: inline-flex; }
+.map-frame > .map-key::after { inset: -4px -3px 0 0; }
 .map-frame > .key { flex: 1; }
 .map-frame > .map-key { position: absolute; top: 1px; right: 0; z-index: 1; height: 15px; }
 .map-frame .knob { width: 10px; height: 10px; }
