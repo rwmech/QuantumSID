@@ -73,6 +73,15 @@ float key_pitch(const Part &part, uint8_t key) {
   return clamped(static_cast<float>(key + part.transpose), 0.0f, 127.0f);
 }
 
+// What a part that is switched off still takes. It may be fading, and has to stop
+// too. And the wheels and knobs move on meanwhile: it would come back with an old
+// bend or vibrato that nobody holds any more.
+bool heard_when_off(uint8_t status, uint8_t number) {
+  if ((status & 0xF0) == 0xE0) return true;
+  return (status & 0xF0) == 0xB0 && (number == 1 || number == 71 || number == 74 ||
+                                     number == 120 || number == 123);
+}
+
 uint8_t bits_set(uint8_t mask) {
   return static_cast<uint8_t>((mask & 1) + (mask >> 1 & 1) + (mask >> 2 & 1));
 }
@@ -191,9 +200,9 @@ void Synth::midi(uint8_t sid, uint8_t status, uint8_t data1, uint8_t data2) {
   const uint8_t channel = static_cast<uint8_t>((status & 0x0F) + 1);
   for (uint8_t i = 0; i < kPartCount; i++) {
     Part &part = parts_[i];
-    // A part that was just switched off may still fade, and has to stop too.
-    const bool all_off = (status & 0xF0) == 0xB0 && (data1 == 120 || data1 == 123);
-    if ((part.enabled == 0 && !all_off) || part.sid != sid) continue;
+    if ((part.enabled == 0 && !heard_when_off(status, data1)) || part.sid != sid) {
+      continue;
+    }
     if (part.channel != 0 && part.channel != channel) continue;
     switch (status & 0xF0) {
       case 0x90:

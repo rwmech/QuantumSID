@@ -100,6 +100,7 @@ MIDI controllers:
 - 71 and 74 move resonance and cutoff up and down from the sound's own value, with 64 in the middle.
 - 120 cuts all notes, 123 lets them fade.
 - Pitch bend covers 2 semitones each way.
+- A part that is off still follows pitch bend and controllers 1, 71 and 74, so that it is right when it comes back on.
 
 ## Tunes
 

@@ -1221,6 +1221,43 @@ TEST(synth_parts_share_the_voices) {
   CHECK(gate(0) && !gate(1) && gate(2));
 }
 
+TEST(synth_part_that_is_off_follows_the_wheels) {
+  // The wheels and knobs move while the part is off. When it is on again it must
+  // not go on from where they were before.
+  Instrument sound = plain();
+  sound.osc[0].filter = 1;
+  sound.filter_mode = FILTER_LOW;
+  sound.cutoff = 1000;
+  sound.resonance = 4;
+  start(sound);
+  midi(0xE0, 127, 127);
+  control(1, 127);
+  control(71, 127);
+  control(74, 127);
+  Part part = part_with(0, 7);
+  part.enabled = 0;
+  synth.write_part(0, part);
+  midi(0xE0, 0, 64);
+  control(1, 0);
+  control(71, 64);
+  control(74, 64);
+  control(7, 0);  // the volume is still only for parts that are on
+  CHECK_EQ(synth.volume(), 127);
+  part.enabled = 1;
+  synth.write_part(0, part);
+  down(60);
+  double low = 200;
+  double high = 0;
+  run(400, [&] {
+    low = fmin(low, pitch(0));
+    high = fmax(high, pitch(0));
+  });
+  CHECK_NEAR(low, 60, 0.01);
+  CHECK_NEAR(high, 60, 0.01);
+  CHECK_NEAR(cutoff(), 1000, 1);
+  CHECK_EQ(regs()[0x17] >> 4, 4);
+}
+
 TEST(synth_edits_while_playing) {
   Instrument sound = plain();
   start(sound);
