@@ -1,0 +1,123 @@
+/*
+ * arrange.css
+ * Description: the Arranger: the order of a song with a lane for each instrument, and its scenes as a table
+ * Status: complete
+ * Required: app.css, which has every colour, loops.css before it, and arrange.js, which has these names
+ *
+ * --sc is the colour of a scene, --s1 to --s8, set by arrange.js. The heights --ruler, --order and
+ * --lane are read by it too, so that the picture of the lanes fits what stands beside it.
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/* Which parts a view of the song has. Everything else is the same in all of them */
+#loops-screen:not([data-view="arranger"]) .arr, #loops-screen[data-view="arranger"] .loop-only { display: none; }
+.loop-views { display: flex; align-items: center; }
+.loop-views .key + .key { margin-left: -1px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.loop-views .key:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.loop-views .info { margin-left: 4px; }
+
+/* The patterns of the instrument that is shown. The open one, which Play and Record use, has a line under it */
+.loop-patterns { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.loop-patterns .loop-set { flex-wrap: wrap; }
+#loops-screen .loop-patterns .loop-set .key { min-width: 32px; padding: 0 6px; }
+.loop-patterns .loop-isopen { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+
+#loops-screen[data-view="arranger"] .arr-tools { display: contents; }  /* its keys are in the row of the song */
+#loops-screen[data-view="arranger"] .loop-songbar { gap: 6px 14px; padding-right: 50px; }
+.arr-entrytools { flex-wrap: wrap; padding-left: 14px; border-left: 1px solid var(--line); }
+.arr-entrytools select { max-width: 170px; }
+.arr-entrytools .loop-value { min-width: 9ch; }
+
+/* The song over time: names on the left, and what scrolls beside them */
+.arr-song { --ruler: 26px; --order: 46px; --lane: 60px; margin-bottom: 10px; }
+.arr-time { display: flex; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; overflow: hidden; }
+.arr-time[hidden], .arr-empty[hidden] { display: none; }
+.arr-heads { flex: none; width: 236px; border-right: 1px solid var(--line); }
+.arr-heads > * { box-sizing: border-box; display: flex; align-items: center; gap: 8px; height: var(--lane); margin: 0; padding: 0 8px; border-top: 1px solid var(--line); }
+.arr-heads > .arr-barword { height: var(--ruler); border-top: 0; font-size: 13px; }
+.arr-heads > .arr-orderword { height: var(--order); border-top: 0; }
+.arr-heads .loop-label { color: var(--head); font-size: 14px; font-weight: 600; }
+#loops-screen .arr-lane .key { flex: none; min-width: 32px; padding: 0; }
+#loops-screen .arr-lane .loop-number { width: 40px; min-height: 40px; }
+.arr-lane .loop-who { flex: 1; }
+.arr-gone b { width: 40px; text-align: center; }
+.arr-scroll { position: relative; flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; background: var(--well); }
+.arr-inner { position: relative; min-width: 100%; }
+.arr-inner canvas { position: sticky; left: 0; display: block; background: none; cursor: pointer; }
+.arr-ruler { position: absolute; top: 0; left: 0; height: var(--ruler); cursor: pointer; }
+.arr-ruler:focus-visible { outline: 0; }  /* the bar it is at is marked instead */
+.arr-order { position: absolute; top: var(--ruler); left: 0; height: var(--order); }
+.arr-block { position: absolute; top: 4px; bottom: 4px; box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 7px; overflow: hidden; border: 1px solid var(--well); border-radius: 4px; background: var(--sc); color: var(--on-scene); font: inherit; font-size: 13px; text-align: left; white-space: nowrap; cursor: grab; user-select: none; -webkit-touch-callout: none; }
+.arr-block span { overflow: hidden; text-overflow: ellipsis; }
+.arr-block[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--on-scene); border-color: var(--head); }
+.arr-block.arr-plays { text-decoration: underline; text-underline-offset: 3px; }
+.arr-block:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; z-index: 1; }
+.arr-edge { position: absolute; top: 0; right: 0; bottom: 0; width: 10px; max-width: 40%; cursor: ew-resize; touch-action: none; }
+.arr-edge::after { content: ""; position: absolute; top: 25%; bottom: 25%; right: 3px; width: 3px; border: solid var(--on-scene); border-width: 0 1px; }
+#loops-screen .arr-end { position: absolute; top: calc(var(--ruler) + 6px); }
+.arr-hint { position: absolute; top: var(--ruler); left: 12px; margin: 0; line-height: var(--order); }
+.arr-hint[hidden], #loops-screen .arr-end[hidden] { display: none; }
+.arr-line { position: absolute; top: 0; left: -1px; width: 2px; background: var(--accent); pointer-events: none; }
+.arr-mark { position: absolute; top: var(--ruler); left: 0; width: 4px; height: var(--order); margin-left: -2px; background: var(--bright); border-radius: 2px; pointer-events: none; }
+.arr-empty { display: grid; justify-items: start; gap: 8px; }
+.arr-empty p { margin: 0; }
+
+/* The scenes */
+.arr-scenes { min-width: 0; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; align-self: start; }
+.arr-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.arr-head h2 { font-size: 16px; }
+.arr-wide { overflow: auto; max-height: max(300px, calc(100vh - 640px)); }
+.arr-table { width: 100%; table-layout: auto; border-collapse: collapse; }
+.arr-table :is(th, td) { padding: 1px 2px; border: 0; border-top: 1px solid var(--line); text-align: center; }
+.arr-table th { max-width: 64px; padding: 2px 4px; border: 0; color: var(--quiet); font-size: 13px; font-weight: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.arr-table .arr-mine { color: var(--value); }
+/* The name of the scene and the head stay when the table scrolls. A long name is cut, so that the cells are in sight */
+.arr-table :is(th, td):first-child { position: sticky; left: 0; z-index: 1; width: 99%; max-width: 128px; background: inherit; text-align: left; }
+.arr-table th { position: sticky; top: 0; z-index: 1; background: inherit; }
+.arr-table th:first-child { z-index: 2; }
+.arr-table tr { background: var(--panel); }
+.arr-table .arr-row { background: var(--pick); }
+#loops-screen .arr-table .key { border-color: transparent; background: none; box-shadow: none; }
+#loops-screen .arr-table .arr-chip { width: 100%; min-width: 96px; justify-content: flex-start; gap: 8px; padding: 0 4px; cursor: grab; text-align: left; color: var(--text); user-select: none; -webkit-touch-callout: none; }
+.arr-chip b { flex: none; min-width: 26px; line-height: 24px; border-radius: 4px; text-align: center; background: var(--sc); color: var(--on-scene); }
+.arr-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#loops-screen .arr-table .arr-cell { width: 100%; min-width: 40px; padding: 0; font: 600 15px/1 var(--mono); color: var(--value); }
+#loops-screen .arr-table .arr-cell.quiet { color: var(--quiet); }
+#loops-screen .arr-table .key:hover { border-color: var(--edge); }
+#loops-screen .arr-table .arr-cell[aria-pressed="true"] { border-color: var(--head); box-shadow: inset 0 0 0 1px var(--head); }
+.arr-scene { margin-top: 10px; }
+.arr-scene .loop-set { flex-wrap: wrap; margin-top: 10px; }
+#loops-screen .arr-scene input { flex: 1 1 130px; min-width: 0; text-align: left; }
+.arr-choices { display: flex; flex-wrap: wrap; gap: 4px; }
+.arr-choices p { width: 100%; margin: 0; font-size: 13px; }
+#loops-screen .arr-choices .key { min-width: 34px; padding: 0 6px; }
+#loops-screen .arr-choices .arr-none:not([aria-pressed="true"]) { border-style: dashed; color: var(--quiet); }
+
+@media (pointer: coarse) {
+  /* Beside its key and not above it, which saves a line of height in each row */
+  #loops-screen[data-view="arranger"] .map-frame { flex-direction: row; align-items: center; }
+  #loops-screen[data-view="arranger"] .map-frame > .map-key { height: 40px; margin: 0; }
+  .arr-song { --ruler: 40px; --order: 52px; --lane: 54px; }
+  #loops-screen .arr-table .key { min-height: 40px; }
+  .arr-edge { width: 22px; }
+}
+/* Tablet: the scenes stay beside the notes, the names of the lanes take less */
+@media (max-width: 1280px) {
+  #loops-screen[data-view="arranger"] .loop-lay { grid-template-columns: minmax(280px, 34%) minmax(0, 1fr); }
+  .arr-heads { width: 172px; }
+  .arr-head { gap: 2px; }
+  .arr-head .loop-push { flex-wrap: nowrap; }
+  .arr-head .info { margin: 0 4px; }
+  #loops-screen .arr-lane .key:not(.loop-number) { display: none; }
+  /* In two rows, with room for the mark of the guide. The line in the song shows the beat */
+  #loops-screen[data-view="arranger"] .loop-transport { column-gap: 10px; padding-right: 60px; }
+  #loops-screen[data-view="arranger"] .loop-beats { display: none; }
+  .arr-entrytools { flex-basis: 100%; padding-left: 0; border-left: 0; }
+  #loops-screen :is(.arr-choices, .arr-tools) .key { min-width: 40px; min-height: 40px; }
+}
+@media (max-width: 860px) {
+  #loops-screen[data-view="arranger"] .loop-lay { grid-template-columns: minmax(0, 1fr); }
+  .arr-heads { width: 120px; }
+}

@@ -1,7 +1,8 @@
 /*
  * loops_look.js
- * Description: how the Looper page is laid out: all loops on the left, the chosen one on the right
- * Status: complete for loops, songs kept on the board and a song as a MIDI file, without editing scenes
+ * Description: how the Looper page is laid out: all loops on the left, the chosen one on the right.
+ *              In the Arranger the song is above and its scenes are on the left
+ * Status: complete for loops, songs kept on the board and a song as a MIDI file. arrange.js fills the Arranger
  * Required: base.js, loops.css. loops.js fills it and does what its keys say
  *
  * Nothing in here knows what a loop is. Another layout is another LOOK and other styles, and
@@ -13,6 +14,7 @@
  *   data-box="rows"      a place that loops.js fills with the steps, or the line for the cursor,
  *                        or with what is in a MIDI file (data-box="song"), or with the songs on
  *                        the board (data-box="shelf")
+ *   data-view="looper"   on the screen itself: the view of the song, by which the styles show and hide
  *   data-track="2"       all of these inside belong to that track. Without it: to the chosen one
  *
  * Copyright (C) 2026 Robert Mech
@@ -55,21 +57,27 @@ const LOOK = (() => {
     set(key('barCopy', 'Copy when dragged', { show: 'barCopy' }), small('Alt or Ctrl copies too')));
 
   // The clock of the band, and how loops are recorded
+  // The same in every view of the song. Another view gets its key here, and its name in VIEWS of loops.js
+  const views = () => el('div', { className: 'loop-views', role: 'group', 'aria-label': 'View of the song' },
+    ...[['looper', 'Looper'], ['arranger', 'Arranger']].map(([view, words]) => key('view', words, { show: 'view', view })), small('', 'loop_views'));
   const transport = () => el('div', { className: 'loop-transport', role: 'group', 'aria-label': 'Clock and recording' },
+    views(),
     set(key('shelf', 'Song', { show: 'shelf' }, 'loop-file'), small('', 'loop_shelf')),
     set(key('run', 'Run', { show: 'run' }), key('halt', 'Stop', { show: 'halt' })),
     set(show('counter', 'span', 'loop-count'), el('span', { className: 'loop-beats', 'aria-hidden': 'true', data: { show: 'beats' } })),
     set(small('Tempo', 'loop_tempo'), key('slower', '\u2212', {}), el('input', { type: 'text', inputMode: 'decimal', size: 6, 'aria-label': 'Tempo in beats a minute', data: { do: 'tempo', show: 'tempo' } }), key('faster', '+'), key('tap', 'Tap')),
     set(small('Beats in a bar'), pick('beatsInBar', 'Beats in a bar')),
-    set(small('Recording starts', 'loop_start'), pick('start', 'Recording starts')),
-    set(small('New loop', 'loop_new'), pick('newBars', 'Length of a new loop'), pick('stay', 'What happens when a new loop is full')),
+    el('div', { className: 'loop-set loop-only' }, small('Recording starts', 'loop_start'), pick('start', 'Recording starts')),
+    el('div', { className: 'loop-set loop-only' }, small('New loop', 'loop_new'), pick('newBars', 'Length of a new loop'), pick('stay', 'What happens when a new loop is full')),
     set(key('metronome', 'Metronome', { show: 'metronome' }), small('', 'loop_metronome')),
+    set(key('undo', 'Undo', { show: 'undo', map: 'loopundo' }), key('redo', 'Redo', { show: 'redo' })),
     set(small('Step', 'loop_step'), pick('step', 'Length of a step')));
 
   // The song: its order of scenes. What is kept on the board is in the sheet that the Song key
   // at the top opens, loops.js fills it
   const song = () => el('div', { className: 'loop-songbar', role: 'group', 'aria-label': 'Song' },
-    set(small('Song', 'loop_song'), key('songPlay', 'Play song', { show: 'songPlay' }), key('songStop', 'Stop song', { show: 'songStop' }), show('songPlace', 'span', 'loop-label')));
+    set(small('Song', 'loop_song'), key('songPlay', 'Play song', { show: 'songPlay' }), key('songStop', 'Stop song', { show: 'songStop' }), show('songPlace', 'span', 'loop-label')),
+    el('div', { className: 'arr arr-tools', data: { box: 'arrtools' } }));
 
   // map: what a pad or knob can do with it, see main_board/knobs.h. Without a place: with the
   // instrument that is played
@@ -94,18 +102,22 @@ const LOOK = (() => {
       el('div', { className: 'loop-offer', hidden: true, role: 'region', 'aria-label': 'What is in the MIDI file', data: { box: 'song' } }),
       show('kept', 'p', 'notice loop-notice'),
       barPanel(),
+      el('div', { className: 'arr arr-song', data: { box: 'arrsong' } }),
       el('div', { className: 'loop-lay' },
-        el('div', {},
+        el('div', { className: 'arr arr-scenes', data: { box: 'arrscenes' } }),
+        el('div', { className: 'loop-only' },
           el('ol', { className: 'loop-list', 'aria-label': 'Loops', data: { box: 'list' } }),
           el('div', { className: 'loop-keys' }, el('h2', {}, 'On the computer keyboard'),
             el('dl', {}, ...KEYS.flatMap(([k, what]) => [el('dt', {}, k), el('dd', {}, what)])))),
         el('div', { className: 'loop-one' },
           el('div', { className: 'loop-head' }, show('name', 'h1'), show('about', 'span', 'quiet'),
+            el('div', { className: 'loop-patterns' }, small('Pattern', 'loop_pattern'), el('div', { className: 'loop-set', role: 'group', 'aria-label': 'Pattern', data: { show: 'patterns' } }),
+              key('usePattern', 'Use this one', { show: 'usePattern' })),
             el('div', { className: 'loop-push' }, key('record', el('span', { className: 'loop-dot' }), { show: 'record', map: 'looprecord' }, 'loop-rec'),
               set(key('lead', 'Lead-in', { show: 'lead' }, 'loop-rec'), pick('leadBars', 'Bars of the lead-in'), small('', 'loop_lead')),
               key('retry', 'Retry', { show: 'retry' }), small('', 'loop_retry'),
               key('main', '', { show: 'main', map: 'looptake' }, 'loop-main'), key('mute', 'M', { show: 'mute', map: 'loopmute' }, 'loop-mute'),
-              key('undo', 'Undo', { show: 'undo', map: 'loopundo' }), key('redo', 'Redo', { show: 'redo' }), key('stop', 'Stop', { show: 'stop', map: 'loopstop' }),
+              key('stop', 'Stop', { show: 'stop', map: 'loopstop' }),
               key('quantise', '', { show: 'quantise' }), key('clear', 'Clear', { show: 'clear' }), key('pick', 'Select', { show: 'pick' }))),
           roll('roll'),
           el('div', { className: 'loop-pager', data: { box: 'pager' } }),

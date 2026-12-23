@@ -1068,7 +1068,11 @@ const SCREENS = ['live', 'loops', 'knobs', 'settings'];
 function showScreen() {
   hideHelp();
   const now = SCREENS.find((s) => !$(s + '-screen').hidden);
-  const wanted = location.hash === '#setup' ? 'settings' : location.hash.slice(1);
+  const at = location.hash.slice(1), wanted = at === 'setup' ? 'settings' : VIEWS.includes(at) ? 'loops' : at;
+  if (VIEWS.includes(at)) {  // #looper and #arranger, as the guide and the manual go there
+    setView(at);
+    history.replaceState(null, '', '#loops');  // the same address is a change again the next time
+  }
   const name = SCREENS.includes(wanted) ? wanted : now || 'live';
   if (state) showSetup();
   if (name === now) return;

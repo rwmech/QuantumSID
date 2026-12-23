@@ -78,12 +78,13 @@ The board has one radio. While it looks for other networks it is away from the c
 
 ### The looper
 
-Under Looper in the menu. One loop at a time for each instrument, played by this board.
+Under Looper in the menu, with two views of the same song: Looper, a loop for each instrument to record and to play by hand, and Arranger, which puts them in order, see the next chapter. The switch is at the top left, and the browser remembers it.
 
 - The loop you see and edit is that of the instrument the keyboard plays. Record and Take over on another row choose that instrument first.
 - Record, play four bars, and it loops. Record again plays over it. Undo and Redo are of the whole song, for all instruments: a round, an edit, clear, mute, solo, the tempo and beats set on the page, the name of the song, 100 steps back. The key says what it takes back. A tempo turned by a knob or tapped is no step. Undo waits while the loops of an instrument are read or stored, and a page that is behind is told to look again. Stop, mute, solo, take over: the loop goes silent and you play, Give back and it plays again.
 - Notes can be typed and changed on the page, with the keys of the computer, a mouse or a finger with Select.
 - A loop longer than the bars that fit beside each other is shown through a window, which is marked on the roll above. While the loop plays the window goes with it a bar at a time, with the bar that plays last but one so that the next one is in sight: at bar 5 of 8 with 4 shown, bars 3 to 6. At the end it starts again at bar 1. Earlier bars and Later bars move it while the loop is stopped or Follow the loop is off, and are off while the window goes with the loop. Stopped, the window also goes with the cursor, and that leaves Follow on, so the next Play follows again. Only the Follow key, or moving the cursor out of the window while the loop plays, turns it off. Escape leaves it as it is. Typing a note while the loop plays and the cursor is out of the window can turn it off too. A selection made while the loop plays is lost at Stop. When the loop stops, the cursor comes into the window where it stopped, so that nothing jumps when the page draws it again.
+- Each instrument has 16 patterns, under Pattern above the notes. A click shows one, to look at and edit, and changes nothing on the board. The one with a line under it is open: what records and plays by itself. Use this one opens the one that is shown, and so do Record and Play.
 - Pads and knobs can record, stop, mute, take over and undo, for one instrument or for the one you play. Click the small knob beside the key.
 - A loop records every device that plays its instrument: the keyboard of this board, split or layered parts of other devices, and what is plugged into that instrument itself. A player and a loop never end a note, pedal or wheel that the other holds.
 - The loops are stored on this board, a few seconds after the last change, and come back after a restart, stopped. If they cannot be stored the page says so.
@@ -95,7 +96,7 @@ Under Looper in the menu. One loop at a time for each instrument, played by this
   - A sound changed on an instrument after Open is kept in the song only by Save. Open again, or Play song from its start, and the song's own sounds come back.
   - A song saved before, or a MIDI file of another program, sets nothing, and an instrument with no known list at Save keeps the sounds the song had for it.
   - A sound or a setting that the song keeps, changed after Open, marks it as not saved (*), wherever it was changed (owner, 2026-12-22; lane song-edit, not tried on a board). What the song sets itself does not, nor what a loop turns. The rules are in [loops/README.md](loops/README.md), under "Songs kept on the board".
-  - The scenes and the order of a song can be changed, each change a step of undo, also while it plays (lane song-edit, 2026-12-22, not tried on a board). The page has no keys for it yet. The requests are in [loops/README.md](loops/README.md), "Scenes and the order".
+  - The scenes and the order of a song can be changed, each change a step of undo, also while it plays (lane song-edit, 2026-12-22, not tried on a board). How it is done on the page: the next chapter. The requests are in [loops/README.md](loops/README.md), "Scenes and the order".
   - A unit whose list is not all in, after a start or while it tells a new one, is not saved from: the song keeps what it had for it, and the sounds wait until the list is complete.
 - A loop belongs to its instrument. Remove it from the band and its loops are stored and go off the page. Add it again, at any place, and they are back. One that is only out of reach keeps playing its loop and gets its notes back.
 - Without the board, nothing can be changed on the page, rather than notes that vanish later.
@@ -103,6 +104,22 @@ Under Looper in the menu. One loop at a time for each instrument, played by this
 - Lead-in, beside Record: records after 1 to 4 bars, picked beside it and kept on the board, counted from the next bar line, with a click on each beat of them. Shift F9 on the computer. It takes the place of the count-in of before.
 - Retry ends the take, throws it away so that the loop is as before it, and records again from the same bar of the loop, with the lead-in again if it had one. A take and its retries are one step of undo. Not during the lead-in. Ctrl F9 on the computer.
 - Metronome, beside the other options: off from the start and kept on the board. On, the page clicks on every beat while the clock runs, recording or not. Off, it clicks only during a lead-in. The click sounds in the browser, two pings the page makes itself, the first beat of a bar higher and louder, and is never recorded. No instrument gives up a voice for it. How it is kept on the beat, and how far it was measured from it: `loops/README.md`. Picks of the developer, open for the owner: the page clicks on every screen of the page while its tab is in front, not only on the Looper screen; plain Record with the clock standing still counts as a lead-in of 1; a retry of a new loop waits for the same bar of the next round of its length, so with 4 bars it can wait up to 4 bars more than the lead-in.
+
+### The Arranger
+
+The same song over time (lane arranger, 2026-12-22, tried against the mock server, which has the real looper in it, not on a board). The pictures are in [the manual](../../../docs/manuals/band.md), chapter Arranger. Words: a scene says what each instrument plays at the same time, a block is one entry of the order, a pattern is one of the 16 loops of an instrument.
+
+- Begin: From loops makes a scene of the patterns that are open on the Looper now, + Scene an empty one. With no scenes yet the page offers both.
+- What an instrument plays in a scene: click its cell in the table, then Silent, Goes on or 1 to 16 below it. Dashed numbers have no notes yet.
+- Name: type it below the table. Copy and Delete are beside it. Delete takes the blocks of that scene out of the order too, one Undo brings all of it back.
+- Into the order: drag the scene onto it, or press To the order, which puts it behind the block that is picked. + Block puts it at the end. It gets the length of its longest pattern.
+- Move a block: drag it, or Earlier and Later. Length: drag its right edge, or minus and plus. Both in whole bars. Copy, Delete and another scene for it are in the same row. With a finger, hold a block or a scene for a moment, then drag. The edge drags at once.
+- With the keys of the computer on a block: arrows go along, Alt and an arrow moves it, + and - change the bars, Delete takes it out, Enter picks it. In the table the arrows go from cell to cell. On the ruler the arrows, Page Up, Page Down, Home and End pick a bar, and Enter plays from it.
+- Edit the notes: click a block, a pattern in a lane or a cell, and they are below, in the same steps and roll as on the Looper. That opens nothing on the board, is no step of undo and does not mark the song as changed. What is picked stays while the song plays on.
+- Play: Play song from the start, a click on the numbers of the bars from there, Play from here from the block that is picked. All three run the clock if it stands still. Repeat is kept in the song. The counter at the top counts from Run, the bar of the song is beside Stop song.
+- See more: minus and plus at Zoom, 10, 30 and 64 pixels for a bar. Follow scrolls with the line that plays, until somebody scrolls.
+- An instrument that is out of reach keeps its lane and says Away. A place without an instrument has one while a scene has a pattern for it.
+- If another page changed the song meanwhile, an edit is refused, the page says so and shows the song as it is. If the board does not answer, the edit goes off the page again.
 
 ### When the radio drops out
 

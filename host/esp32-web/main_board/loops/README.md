@@ -10,9 +10,10 @@ The looper itself is `common/band_looper.h`, with its rules in the head of that 
 | `loop_json_test.cpp`, `song_edit_test.cpp`, `song_random_test.cpp`, `run.py` | the PC tests of it, the third one with anything at any time from fixed seeds. `run.py` also builds the next one |
 | `loop_host.cpp` | the looper and the song as a program for the PC, one question and one answer in a line |
 | `../tools/mock_loops.py` | the page with that program behind it, and the made-up band of `mock_main.py` |
-| `../tools/loops_test.js` | clicks and types through the page |
+| `../tools/loops_test.js`, `../tools/arrange_test.js` | click and type through the page, the Looper and the Arranger |
 | `../../web_main/loops.js` | what the page does: copies of the loops, edits, keys, pictures |
 | `../../web_main/loops_look.js`, `loops.css` | how it looks, and nothing else |
+| `../../web_main/arrange.js`, `arrange.css` | the Arranger, the second view of the song, see "The views of the page" |
 
 ```
 python main_board/loops/run.py
@@ -68,6 +69,18 @@ All go as `POST /api/loops` with `track` and `changed` as an edit does, bars cou
 - On the page every picture of a loop has a key for each bar in its `.loop-bars`: over all of a small picture, a strip at the top of the big one. A click picks a bar and opens the panel beside it, Shift and a click or a long press (500 ms) and a tap pick a run. A drag of 8 px or more moves what is picked to the bar where it is let go, with pointer capture so that a finger may leave the key, and Alt, Ctrl or the Copy switch copies. A finger on a small picture may be scrolling the list (`touch-action: pan-y` there): it drags only after the long press, and a swipe before that ends the press and edits nothing. Escape during a drag ends it. After a drop into another loop the page reads that loop's number from `/api/loop` before its next edit, since the answer carries only the number of the loop the bars came from. A drop where the bars are sends nothing. Nudges of the same bars within a second go with `more`. The grid, the strength, the amount and Copy are kept by the browser.
 - `/?test&only=bars#loops` runs only the checks of the bars, in about half a minute, for a planted bug.
 - Refused with words while a track that is touched records or waits for its take, and when the bars are not in the loop any more. The `what` of the past is `move` (a copy is `copy`), `quantise`, `nudge` and `length`.
+
+## The views of the page
+
+Looper and Arranger are two views of one screen, and share all that is not special to one. For whoever adds the Tracker:
+
+- `view` in `loops.js` is the one that is shown, and `data-view` of the screen says it to the style sheet. A new view gets a key in `views()` of `loops_look.js`, its name in `VIEWS` of `loops.js`, and its parts a class that `arrange.css` hides in the others, as `.arr` and `.loop-only`. `#looper` and `#arranger` as address go to a view, `showScreen()` in `main.js` takes them from `VIEWS`.
+- The pattern in the editor is `slotOf(track)`: the one that was picked with `pickPattern()`, or the open one. Never call `openPattern` to look at a pattern: it is a step of undo and turns what plays. `use()` does it, for the key, for Record and for Play.
+- Copies of patterns are kept by `loopId(track, slot)`. `onPage()` says which ones are shown, and only those are fetched, one after the other. `GET /api/patterns` is asked when its number in the state changes, once a second at most.
+- `arrange.js` hangs into `loops.js` at five places: `build` once, `show` with each state, `frame` with each frame, `newNotes` when the notes of a pattern are other ones, `wentBack` after undo and redo.
+- Edits of the song go through `edit()` in `arrange.js`: made on the copy of the page at once, sent in the same line as the edits of notes (`inLine`), each with the number of the answer before. A refusal, an answer that does not come and an undo give the copy up, and the song is read again. Edits that were made on that copy and are not sent yet are dropped, and the page says so.
+- The lanes are drawn on one canvas as wide as the window, which stays while the rest scrolls, with a picture of each pattern that is made once. Measured in headless Brave with 128 blocks: 0.5 to 1.1 ms at most for one picture.
+- The colours of the scenes are `--s1` to `--s8`, by the number of the scene, with `--on-scene` on them. Every skin has its own, and `check_skins.py` looks at them.
 
 ## Scenes and the order
 
@@ -176,4 +189,4 @@ On the Looper page the Song key at the top, first in the bar of the clock, has t
 - Decided here and open for the owner: the box for the name of the song in the line under the clock is gone. The name is the one a song is saved under, and goes into the file. A file from elsewhere keeps its own name inside until it is saved here, and Save as new offers that name. Upload asks before Load and not before the file is picked, as a browser opens its file picker only straight from a click.
 
 - Decided here and open for the owner: Play song starts the clock of the band if it stands still, and the song from its first scene. "Take its sounds too" is off from the start, so the instruments keep their sounds. Loading asks nothing more than the Load key in that box.
-- The page tests are in `../tools/loops_test.js`, the part about songs at its end. The mock keeps the songs in its memory and has `/__restart` and `/__room?bytes` for the recovery copy and a full board. Every check of it was seen to fail against a bug planted in `web_main/loops.js`.
+- The page tests are in `../tools/loops_test.js`, the part about songs at its end. Those of the Arranger are in `../tools/arrange_test.js`, opened as `/?test=arranger#loops`. The mock keeps the songs in its memory and has `/__restart` and `/__room?bytes` for the recovery copy and a full board. Every check of it was seen to fail against a bug planted in `web_main/loops.js`.

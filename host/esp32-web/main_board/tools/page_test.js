@@ -697,8 +697,8 @@
       // After the walk, so that every screen has been built once
       await test('every step of every tour points at a control on the page', () => {
         const bad = [];
-        // The Looper has lines only where the looper runs, as with mock_loops.py
-        for (const t of guide.tours.filter((t) => state.loops || t.group !== 'Looper')) {
+        // The Looper and the Arranger have lines only where the looper runs, as with mock_loops.py
+        for (const t of guide.tours.filter((t) => state.loops || !['Looper', 'Arranger'].includes(t.group))) {
           for (const s of t.steps) {
             let n = null;
             try { n = document.querySelector(s.target); } catch (e) { /* a selector that is none */ }
