@@ -46,6 +46,7 @@ bool g_sounds = false;  // the module plays a tune
 uint32_t g_ms = 0;      // and has for so long
 uint32_t g_answers = 0;
 int g_starts = 0;
+bool g_unreadable = false;  // the storage
 int g_rounds = 0;       // of the task, until it is stopped
 
 int place(uint32_t id)
@@ -98,7 +99,7 @@ bool get(uint32_t id, Tune &t) { return at(place(id), t); }
 size_t load(uint32_t id, uint8_t *to, size_t)
 {
     memset(to, 0, 200);
-    return place(id) < 0 ? 0 : 200;
+    return place(id) < 0 || g_unreadable ? 0 : 200;
 }
 }  // namespace library
 
@@ -239,6 +240,27 @@ TEST(shuffle_plays_all_the_others_once)
     CHECK((to_the_end() == std::vector<int>{0, 2, 3}));
 }
 
+TEST(shuffle_with_repeat_leaves_nobody_out)
+{
+    // The tune that ends a round may come in the next one too, only not twice in a row
+    int again = 0;
+    for (int i = 0; i < 20; i++) {
+        tunes(5);
+        g_setting[Set::Shuffle] = g_setting[Set::Repeat] = 1;
+        play(0);
+        int before = 0, last = 0;
+        for (int k = 1; k <= 8; k++) {
+            g_ms = 181000;
+            run();
+            CHECK(now() != before);
+            before = now();
+            last = k == 4 ? before : last;
+            again += k > 4 && before == last;
+        }
+    }
+    CHECK(again > 0);
+}
+
 TEST(a_tune_that_can_not_be_played_leaves_nothing_sounding)
 {
     // The page says stopped then, so the tune before it must not play on
@@ -254,4 +276,9 @@ TEST(a_tune_that_can_not_be_played_leaves_nothing_sounding)
     CHECK(!g_sounds);
     play(0);
     CHECK(g_sounds);
+    g_list[1].size = 200;
+    g_unreadable = true;
+    play(1);
+    CHECK(!g_sounds);
+    g_unreadable = false;
 }
