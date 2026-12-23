@@ -16,6 +16,7 @@ The code for both ends lives in `common/`. If this page and that code disagree, 
 
 - CRC is CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF) over type, seq and payload.
 - A receiver drops any frame that is too long, fails COBS or fails the CRC, and resumes at the next 0x00.
+- A 0x00 with no frame before it is not an error, skip it. The module sends one ahead of its first message, so that noise from its start does not spoil EVENT 3. A host may do the same.
 - `seq` is chosen by the host. The module copies it into the reply. Module events use seq 0, so use 1 to 255 for commands that get a reply, and the same number again for a retry.
 
 ## Host to module

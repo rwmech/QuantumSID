@@ -54,6 +54,7 @@ BUGS = [
      "    gpio_set_function(board::kPinUartTx, GPIO_FUNC_UART);\n"
      "    gpio_set_function(board::kPinUartRx, GPIO_FUNC_UART);\n",
      "    gpio_set_function(board::kPinUartRx, GPIO_FUNC_UART);\n" + PULL_UP),
+    ("start", "host_link.cpp", "    if (!noise_ended) to_send.put(0);\n", ""),
     ("console", "console.cpp", "if (!sent) print(kQueueFull);", 'if (!sent) print("The sound engine is not running.\\n");'),
     ("console", "main.cpp", "if (file_rejected) console::show_refused_file(message->file_fault);", ""),
     ("console", "audio_core.cpp", "return refused ? engine::file_fault() : qsid::FILE_OK;",

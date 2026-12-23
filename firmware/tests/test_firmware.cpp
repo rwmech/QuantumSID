@@ -485,10 +485,11 @@ constexpr int kBlocksPerSecond = 689;
 
 void start() {
     expect(!rx_pulled_up && !rx_was_floating, "nothing has touched the pins at first");
+    to_host = {0x41, 0x00, 0xfe, 0x03};  // what the host makes of a pin that floats
     start_module();
     expect(rx_pulled_up, "the receive pin is pulled up");
     expect(!rx_was_floating, "and that comes before the UART listens to it");
-    expect(got_event(qsid::EVT_MODULE_STARTED), "the host hears of the start");
+    expect(got_event(qsid::EVT_MODULE_STARTED), "the host hears of the start, also after noise");
     const Answer answer = ask(qsid::CMD_HELLO);
     qsid::Info info = {};
     expect(answer.type == qsid::MSG_INFO && qsid::decode_info(answer.payload.data(), answer.payload.size(), info),
