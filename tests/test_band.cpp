@@ -353,11 +353,24 @@ TEST(band_settings_page_value_above_its_span) {
   CHECK_EQ(back.row[1].value, 17);
   CHECK_EQ(back.row[2].value, 0);
   CHECK_EQ(back.row[2].low, 10);
+  // A row nobody can use is none, and those around it stay
+  const auto only_that_one_is_gone = [&] {
+    if (!CHECK(decode(content, encode(page, content), back)) || !CHECK_EQ(back.count, 3)) return;
+    CHECK_EQ(back.row[1].kind, kNoSetting);
+    CHECK_EQ(back.row[1].number, 0);
+    CHECK_EQ(back.row[1].name[0], 0);
+    CHECK_EQ(back.row[0].value, 127);
+    CHECK_EQ(back.row[2].number, SET_OWN + 2);
+    CHECK_EQ(back.row[2].kind, SETTING_VALUE);
+    CHECK(strcmp(back.row[2].name, "Row 2") == 0);
+  };
   page.row[1].high = -1;  // below its lowest
-  CHECK(!decode(content, encode(page, content), back));
+  only_that_one_is_gone();
+  page.row[1].high = kFullValue + 1;
+  only_that_one_is_gone();
   page.row[1].high = 255;
   page.row[1].kind = SETTING_LEVEL + 1;
-  CHECK(!decode(content, encode(page, content), back));
+  only_that_one_is_gone();
 }
 
 TEST(band_settings_pages) {
@@ -505,19 +518,24 @@ TEST(band_values_refused) {
 
   CHECK(accepted(Values{1, {{1, kFullValue}}}));
   CHECK(!accepted(Values{1, {{1, kFullValue + 1}}}));
+  // In CHANGED the good ones next to it stay
+  const Values told = {3, {{1, 20}, {17, 65534}, {16, 900}}};
+  Values back;
+  const size_t told_len = encode(told, content);
+  CHECK(!decode(content, told_len, back));
+  if (CHECK(decode(content, told_len, back, true)) && CHECK_EQ(back.count, 3)) {
+    CHECK_EQ(back.at[0].value, 20);
+    CHECK_EQ(back.at[1].value, kFullValue);
+    CHECK_EQ(back.at[2].value, 900);
+  }
+  CHECK(!decode(content, told_len - 1, back, true));
 
   SettingsPage page = {};
   page.total = page.count = 1;
   page.row[0] = {1, SETTING_VALUE, 0, 5, 5, "x"};
   CHECK(accepted(page));
-  page.row[0] = {1, SETTING_VALUE, 10, 5, 0, "x"};
-  CHECK(!accepted(page));
   page.row[0] = {1, SETTING_VALUE, 0, 5, 6, "x"};  // above its span: taken as the highest
   CHECK(accepted(page));
-  page.row[0] = {1, SETTING_VALUE, -20000, 20000, 6, "x"};
-  CHECK(!accepted(page));
-  page.row[0] = {1, SETTING_LEVEL + 1, 0, 5, 1, "x"};
-  CHECK(!accepted(page));
   page.row[0] = {1, SETTING_VALUE, 0, 5, 1, "x"};
   page.first = 1;  // more than there are
   CHECK(!accepted(page));
@@ -558,7 +576,7 @@ TEST(band_fuzz) {
       }
     }
     Values values;
-    if (decode(p, len, values)) {
+    if (decode(p, len, values, round % 2)) {
       through++;
       for (int i = 0; i < values.count; i++) CHECK(values.at[i].value <= kFullValue);
     }

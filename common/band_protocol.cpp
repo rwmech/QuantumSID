@@ -466,12 +466,15 @@ bool decode(const uint8_t *p, size_t len, SettingsPage &out) {
     memset(row.name + n, 0, kSettingNameSize - n);
     const int span = row.high - row.low;
     if (row.kind > SETTING_LEVEL || span < 0 || span > kFullValue) {
-      return false;
+      // Nobody can use that one. It keeps its place, so that the rest of the list can be read
+      row = SettingRow();
+      row.kind = kNoSetting;
+      at += 10 + n;
+      continue;
     }
     // A unit with a bug may say a value above its own span. Refused, that page would never come
-    // and the unit would have no list at all, so the value is taken as the highest instead. In
-    // CHANGED that holds only up to kFullValue, above it the whole message is refused.
-    // docs/band-protocol.md, "Settings"
+    // and the unit would have no list at all, so the value is taken as the highest instead, as
+    // in CHANGED. docs/band-protocol.md, "Settings"
     if (row.value > span) row.value = static_cast<uint16_t>(span);
     at += 10 + n;
   }
@@ -488,13 +491,16 @@ size_t encode(const Values &in, uint8_t *out) {
   return 1 + 4u * count;
 }
 
-bool decode(const uint8_t *p, size_t len, Values &out) {
+bool decode(const uint8_t *p, size_t len, Values &out, bool changed) {
   if (len < 1 || p[0] > kMaxValues || len < 1 + 4u * p[0]) return false;
   out.count = p[0];
   for (int i = 0; i < out.count; i++) {
     out.at[i].number = get_u16(p + 1 + 4 * i);
     out.at[i].value = get_u16(p + 3 + 4 * i);
-    if (out.at[i].value > kFullValue) return false;
+    if (out.at[i].value > kFullValue) {
+      if (!changed) return false;
+      out.at[i].value = kFullValue;
+    }
   }
   return true;
 }

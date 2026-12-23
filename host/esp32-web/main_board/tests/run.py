@@ -99,6 +99,11 @@ BUGS = [
     # One of a maker with a value above its span has its whole list all the same
     ("a_real_unit_with_values_above_their_span_has_its_list", P, "if (row.value > span) row.value = static_cast<uint16_t>(span);", "if (row.value > span) return false;"),
     ("a_real_unit_with_values_above_their_span_has_its_list", C, "const uint16_t value = std::min(v.at[i].value, r->steps);", "const uint16_t value = v.at[i].value;"),
+    ("a_row_with_a_wrong_span_does_not_cost_the_rest_of_the_list", P, "      at += 10 + n;\n      continue;\n", "      return false;\n"),
+    ("a_row_with_a_wrong_span_does_not_cost_the_rest_of_the_list", C, "SettingsAsk{static_cast<uint16_t>(u.have + u.skipped)}", "SettingsAsk{u.have}"),
+    ("a_row_with_a_wrong_span_does_not_cost_the_rest_of_the_list", C, "            u.skipped++;\n            continue;\n", "            u.skipped++;\n"),
+    ("a_value_above_all_there_are_does_not_cost_the_others", C, "good = decode(f.content, f.len, v, true);", "good = decode(f.content, f.len, v);"),
+    ("half_a_list_is_not_saved_from_and_gets_no_sounds", C, "    u.list = 0;\n    u.era = ++eras_;", "    u.era = ++eras_;"),
     ("a_real_unit_with_the_full_list_has_it_again_after_9_s_away", C, "    u.asking = u.abilities & band::CAN_SETTINGS;\n", "    u.asking = u.asking && (u.abilities & band::CAN_SETTINGS);\n"),
     ("a_song_keeps_the_sounds_of_its_instruments", L, "    sets_due(band::tracks_of(songs_.sets()));\n    send_sets(now_);\n    deliver();\n    songs_.left(left);", "    deliver();\n    songs_.left(left);"),
     ("a_song_keeps_the_sounds_of_its_instruments", L, "ready[i] ? band_.song_values(", "false ? band_.song_values("),
