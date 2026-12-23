@@ -134,7 +134,6 @@ bool land(bool arrived, Event &e)
     const Outbox::Item &i = g_out->current();
     const bool tell = !i.to_all();
     if (tell) {
-        (arrived ? g_count.confirmed : g_count.failed)++;
         memcpy(e.peer, i.to, 6);
         e.kind = Event::Sent;
         e.arrived = arrived;
@@ -247,6 +246,8 @@ bool next(Event &e, uint32_t wait_ms)
             // Only the word about the one in the air lands it. One about a frame given up as
             // overdue can come after all, and is not about the next one (Outbox::about()).
             if (g_out->about(e.word, e.peer) && land(e.arrived, e)) {
+                // Here and not in land(): RadioWatch takes both as a sign that the radio works
+                (e.arrived ? g_count.confirmed : g_count.failed)++;
                 return true;
             }
         } else if (esp_timer_get_time() >= until) {

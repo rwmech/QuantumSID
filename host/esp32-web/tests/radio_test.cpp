@@ -11,6 +11,7 @@
 
 #include "band_outbox.h"
 #include "band_radio.h"
+#include "../main_board/radio_watch.h"
 #include "esp_now.h"
 #include "esp_timer.h"
 #include "test.h"
@@ -642,6 +643,39 @@ TEST(radio_hears_how_it_went_in_a_flood)
     }
     CHECK(e.kind == Event::Sent && e.arrived && frames >= 16);
     CHECK_EQ(figures().silent, silent);
+    stop();
+}
+
+// What main_board/stage.cpp gives to RadioWatch, with a unit in the band that is asked four times a second
+TEST(radio_that_is_dead_is_noticed_with_units_in_the_band)
+{
+    using namespace band_radio;
+    const uint8_t x[3] = {1, 2, 3};
+    enum { Silent, Refuses, Away };
+    for (int how : {Silent, Refuses, Away}) {
+        stop();
+        CHECK(start(Role::Main));
+        fake_now.refuses = how == Refuses;
+        RadioWatch watch;
+        Event e;
+        int sick = 0;
+        size_t heard = 0;
+        const int64_t from = esp_timer_get_time();
+        for (int64_t asked = 0; esp_timer_get_time() - from < 9000000;) {
+            if (esp_timer_get_time() - asked >= 250000) {
+                asked = esp_timer_get_time();
+                CHECK(send(kA, x, 3) && send_all(x, 3));
+            }
+            next(e, 10);
+            for (; how == Away && heard < fake_now.sent.size(); heard++) {
+                const bool all = fake_now.sent[heard].to == text(kEverybody);
+                fake_now.told(all ? kEverybody : kA, all ? ESP_NOW_SEND_SUCCESS : ESP_NOW_SEND_FAIL);
+            }
+            const Figures f = figures();
+            sick += watch.sick(esp_timer_get_time(), f.sent + f.to_all, f.confirmed + f.failed, f.refused + f.silent);
+        }
+        CHECK_EQ(sick, how == Away ? 0 : 1);  // a unit that is away is no reason
+    }
     stop();
 }
 

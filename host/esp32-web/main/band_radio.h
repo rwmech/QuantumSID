@@ -50,7 +50,8 @@ struct Event {
 };
 
 struct Figures {
-    uint32_t sent, confirmed, failed;  // send() only
+    uint32_t sent, confirmed, failed;  // send() only. The last two: what the radio said, so not
+                                       // what is in refused or silent
     uint32_t to_all;
     uint32_t received;
     uint32_t dropped;  // came in while the queue was full

@@ -127,9 +127,13 @@ bool BandUnit::post(uint8_t type, size_t len)
     return true;
 }
 
-// What was told and not confirmed still differs from what was told before, so it goes out again
+// What was told and not confirmed goes out again
 void BandUnit::radio_restarted()
 {
+    for (int i = 0; i < flying_count_; i++) {
+        told_[flying_[i].row] = kNoValue;  // see sent()
+    }
+    knows_tune_ = knows_tune_ && !flies(band::MSG_TUNE_STATE);
     flights_ = 0;
     flying_count_ = 0;
     skin_answer_ = skin_answer_ || skin_flying_;
@@ -157,19 +161,20 @@ void BandUnit::sent(const uint8_t to[6], bool arrived)
     const uint8_t type = flight_[0];
     std::copy(flight_ + 1, flight_ + flights_, flight_);
     flights_--;
-    // What did not arrive still differs from what was told, so it goes out again
+    // Only the word on it may be lost, and the message there. So nobody knows what the main board
+    // has now, and it goes out again also if it went back meanwhile to what was told before
     if (type == band::MSG_CHANGED) {
-        for (int i = 0; arrived && i < flying_count_; i++) {
-            told_[flying_[i].row] = flying_[i].value;
+        for (int i = 0; i < flying_count_; i++) {
+            told_[flying_[i].row] = arrived ? flying_[i].value : kNoValue;
         }
         flying_count_ = 0;
         skin_answer_ = skin_answer_ || (skin_flying_ && !arrived);
         skin_flying_ = false;
         switch_answer_ = switch_answer_ >= 0 || arrived ? switch_answer_ : switch_flying_;
         switch_flying_ = -1;
-    } else if (type == band::MSG_TUNE_STATE && arrived) {
+    } else if (type == band::MSG_TUNE_STATE) {
         tune_told_ = tune_flying_;
-        knows_tune_ = in_;
+        knows_tune_ = in_ && arrived;
     } else if (type == band::MSG_HELLO && arrived) {
         told_news_ = said_news_;
     } else if (type == band::MSG_MIDI) {
