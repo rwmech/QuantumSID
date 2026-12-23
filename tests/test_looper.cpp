@@ -2737,6 +2737,37 @@ TEST(looper_undo_with_a_key_waiting) {
   CHECK(keys_of(rig.pattern(0)) == std::vector<int>{72});
 }
 
+// The same with the newest step on another track, or of the song: that key was the last change, so
+// undo takes back that one. Before, it went in after the undo and redo was gone
+TEST(looper_undo_with_a_key_waiting_on_another_track) {
+  for (const bool of_the_song : {false, true}) {
+    Rig rig;
+    Looper &l = rig.looper;
+    rig.pattern(1).insert(make_note(0, 100, 50, 90));
+    const uint64_t zero = rig.now + 50000;
+    rig.run_clock(zero);
+    rig.until(zero + 100000);
+    if (of_the_song) l.mute(1, true, rig.now, rig); else CHECK_EQ(l.transpose(1, 0, 1), 1);
+    const auto there = [&] { return of_the_song ? l.muted(1) : rig.pattern(1).at(0).a == 51; };
+    l.lead_in = 1;
+    l.record(0, rig.now, rig, true);
+    const uint64_t begins = static_cast<uint64_t>(l.take_starts(0)) * 2000000 / 3840 + zero;
+    rig.until(begins - 200000);
+    key_once(rig, 70);
+    CHECK(rig.pattern(0).empty());
+    CHECK(l.undo(rig.now, rig));
+    CHECK(there() && l.undos() == 1 && l.redos() == 1);
+    CHECK(l.undo(rig.now, rig));
+    rig.until(begins + 500000);  // where the key would have gone in
+    CHECK(!there() && rig.pattern(0).empty());
+    CHECK_EQ(rig.count_on(0), 0);  // and it was not heard once more
+    CHECK_EQ(l.redos(), 2);
+    CHECK(l.redo(rig.now, rig) && there());
+    CHECK(l.redo(rig.now, rig) && keys_of(rig.pattern(0)) == std::vector<int>{70});
+    CHECK_EQ(l.undos(), 2);
+  }
+}
+
 // A loop is cleared and a new one begins. If undo brings the old one back under it, that keeps its
 // own length and the take goes on over it, and redo makes it the new loop again
 TEST(looper_undo_of_a_clear_in_a_new_take) {

@@ -703,7 +703,7 @@ void Looper::put(int track, const Finger &finger) {
   }
   Pattern &p = mine(track, slot);
   const int64_t length = ticks(p);
-  const int64_t round = std::max<int64_t>(floor_div(f.start - take.origin, length), 0);
+  const int64_t round = round_of(track, f.start);
   if (round > take.kept_round) {
     keep(track, slot, What::Take);
     take.kept_round = round;
@@ -1507,12 +1507,38 @@ uint32_t Looper::changes(int track) const {
   return sum;
 }
 
+// The round of the loop that something belongs to. put() makes a new step for each
+int64_t Looper::round_of(int track, int64_t start) const {
+  const Take &take = store_.take[track];
+  return std::max<int64_t>(floor_div(start - take.origin, ticks(store_.pattern[track][track_[track].slot])), 0);
+}
+
+// Before undo, for a key on any track that would go in later as a step of its own, such as one that
+// was played a little early in the lead-in: it would drop what undo has just taken back. The newest
+// one goes in now and is the step that undo takes back, so it is not heard a second time. Only that
+// one: with two tracks in their lead-in the other would stay in the loop, and be heard again
+void Looper::settle_waiting() {
+  int track = -1;
+  int64_t newest = 0;
+  for (int i = 0; i < kTracks; i++) {
+    const Take &take = store_.take[i];
+    if (!take.fingers) continue;
+    for (const Finger &f : take.finger) {
+      if (!f.used || !f.ready || round_of(i, f.start) <= take.kept_round || (track >= 0 && f.start <= newest)) continue;
+      track = i;
+      newest = f.start;
+    }
+  }
+  if (track >= 0) settle(track, true);
+}
+
 // A copy and what is there now change places, so redo is the same as undo
 bool Looper::step(bool forward, uint64_t now, Host &host) {
   // What was played on the track so far goes in first. It can be a step of its own, which makes
   // a new step and drops what was taken back: then undo takes back that newest one, and redo
   // finds that another future has begun. Only after that is the step chosen
   const uint32_t first = forward ? oldest_undone() : newest_done();
+  if (!forward && first) settle_waiting();
   for (int i = 0; i < copies_n_; i++) {
     const Past &p = past_[i];
     if (p.used && p.order == first && !p.head) settle(p.track, true);

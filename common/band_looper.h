@@ -508,6 +508,8 @@ class Looper {
   void turn_to(int track, int slot, uint64_t now);  // as choose() says
   bool in_play(int track) const;  // it plays, or is about to because somebody said so
   void settle(int track, bool all);  // what is ready goes into the pattern
+  void settle_waiting();             // of the track with the newest one that would be a step
+  int64_t round_of(int track, int64_t start) const;
   void put(int track, const Finger &f);
   void put_control(int track, const Finger &f, uint32_t at, int64_t length);
   Finger &new_finger(int track);
