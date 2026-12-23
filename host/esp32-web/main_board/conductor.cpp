@@ -15,6 +15,8 @@
 #include <algorithm>
 #include <iterator>
 
+#include "band_renew.h"
+
 namespace {
 
 constexpr int64_t ms(int64_t n) { return n * 1000; }
@@ -935,7 +937,7 @@ void Conductor::arrives(Unit &u, int64_t now)
     u.come_until = u.free_at = u.asks_at = u.invite_at = 0;
     if (!u.here || u.fresh) {
         u.here = u.fresh = true;  // what is in flight stays: how that went is still to come
-        u.keys = band::KeySender();
+        band::renew(u.keys);
         u.keys.let_go();
         u.failures = 0;
         u.worst_us = 0;
@@ -967,7 +969,7 @@ void Conductor::leaves(Unit &u)
     u.port_told = kPortUnknown;
     give_up(u, false, now_);
     u.failures = 0;
-    u.keys = band::KeySender();
+    band::renew(u.keys);
     u.knows_tune = u.order = u.dirty = u.holding = u.asking = u.tell_keyboard = u.tell_welcome = false;
     u.skin_due = false;
     u.delay_us = 0;
@@ -2263,7 +2265,7 @@ Conductor::Result Conductor::add(const uint8_t id[6], int64_t now)
         Unit &u = unit_[place - 1];
         const bool chosen = in_band(chosen_);
         hands_.forget(static_cast<uint8_t>(place), false, [](uint8_t, uint8_t) {});
-        u = Unit();
+        band::renew(u);
         u.used = u.always = true;
         memcpy(u.id, f.hello.id, sizeof u.id);
         u.kind = f.hello.kind;
@@ -2316,7 +2318,7 @@ Conductor::Result Conductor::remove(int place, int64_t now)
         hear(place, end, now);  // what its port held is gone already, see leaves()
     };
     hands_.forget(static_cast<uint8_t>(place), false, off);
-    *u = Unit();
+    band::renew(*u);
     u->numbers = band::Numbers(random());
     if (chosen_ == place) {
         give_keyboard(0);

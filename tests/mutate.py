@@ -1033,6 +1033,14 @@ BUGS += [
     ("looper_retry", "common/band_looper.cpp",
      "  const int64_t earliest = take.lead ? next_bar(track, now) + take.lead * bar : tick + kTicks;",
      "  const int64_t earliest = tick + kTicks;"),
+    # The take as new in place, and what a retry keeps of the old one
+    ("looper_take_as_new", "common/band_looper.cpp", "  renew(take);\n  take.on = true;\n  take.over = over;", "  take.on = true;\n  take.over = over;"),
+    ("looper_retry", "common/band_looper.cpp", "  renew(take);  // and what was played and is not in the loop yet goes with it\n", ""),
+    ("looper_take_as_new", "common/band_looper.cpp", "    take.before = was.before;  // what the track was about to do before the first try\n", ""),
+    ("looper_take_as_new", "common/band_looper.cpp", "  take.bars = was.bars;\n", ""),
+    ("looper_retry", "common/band_looper.cpp", "  take.lead = was.lead;\n", ""),
+    ("looper_take_as_new", "common/band_looper.cpp", "  take.asked_order = was.asked_order;\n", ""),
+    ("looper_take_as_new", "common/band_looper.cpp", "  take.fresh = fresh;\n  take.open = fresh", "  take.open = fresh"),
     # Each of the two other calls of keep_before() is caught alone (rv-looper4)
     ("looper_retry_keeps_the_loop_as_the_take_begins", "common/band_looper.cpp",
      "      if (!take.kept && tick >= take.starts) keep_before(i);\n", ""),

@@ -218,6 +218,9 @@ bool next(uint32_t &ip, Errand &e)
     return g_turns.next(ip, e);
 }
 
+// The room is on the stack once, at the start of a task that is made for it
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wframe-larger-than="
 void task(void *)
 {
     Room room;
@@ -232,6 +235,7 @@ void task(void *)
         }
     }
 }
+#pragma GCC diagnostic pop
 
 // The first time only. The stack can be in the external memory: nothing here writes to the flash
 bool ready()
