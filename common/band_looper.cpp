@@ -1029,6 +1029,12 @@ void Looper::song_changed(const Was &was, const Moved &moved, uint64_t now) {
     const int before = was.wants[i], wants = song_wants(i);
     const Pattern *const had = before >= 0 ? &mine(i, before) : nullptr;
     t.aim = wants != kAny && wants != before && (before == kAny || t.part.pattern() == had);
+    // An early instrument is past the line at which the song only begins. If that is another bar now,
+    // it has the right pattern at the wrong place
+    if (begins && wants >= 0 && wants == before && t.part.pattern() == had) {
+      const Cue c = cue_at(*song_, song_first_, i, floor_div(t.part.tick() - song_from_, bar));
+      t.aim = floor_mod(t.part.origin() - song_from_ - c.bar * bar, ticks(*had)) != 0;
+    }
   }
 }
 

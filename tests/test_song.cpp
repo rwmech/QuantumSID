@@ -944,6 +944,52 @@ TEST(song_from_a_bar_of_an_entry) {
   CHECK(rig.looper.song() == &rig.song);
 }
 
+// The same so late that an instrument which gets its notes early has begun with it already
+TEST(song_from_a_bar_that_goes_away_with_an_early_instrument) {
+  for (int before : {90, 40, 10}) {
+    for (int gone = 0; gone < 2; gone++) {
+      Rig rig;
+      Looper &l = rig.looper;
+      Song &song = rig.song;
+      for (int track = 0; track < 2; track++) {
+        Pattern &p = rig.store->pattern[track][0];
+        p.set_bars(4);
+        p.insert(make_note(10, 100, 40, 90));
+        song.scene[0][track] = 0;
+      }
+      Looper::Settings early;
+      early.early = 60000;
+      l.set(1, early, rig.now, rig);
+      song.scenes = 1;
+      song.entries = 2;
+      song.order[0] = {0, 8};
+      song.order[1] = {0, 4};
+      rig.run_clock(rig.now + 1000);
+      rig.until(rig.zero + 1000000);
+      l.play_song(&song, 0, rig.now, 5);
+      const uint64_t opens = l.clock().clock_at(3840);
+      rig.until(opens - static_cast<uint64_t>(before) * 1000);
+      const Looper::Was was = l.song_was(rig.now);
+      CHECK_EQ(was.place.entry, -1);
+      CHECK_EQ(l.part(1).tick() > 3840, before < 60);
+      Looper::Moved moved;
+      moved.count = 2;
+      moved.to[0] = gone ? band::kNothing : 0;
+      moved.to[1] = gone ? 0 : 1;
+      if (gone) {
+        song.order[0] = song.order[1];
+        song.entries = 1;
+      } else {
+        song.order[0].bars = 3;
+      }
+      l.song_changed(was, moved, rig.now);
+      rig.until(opens + 3000000);
+      CHECK_EQ(l.song_place(rig.now).began, 3840);
+      for (int track = 0; track < 2; track++) CHECK_EQ((l.part(track).origin() - 3840) % (4 * 3840), 0);
+    }
+  }
+}
+
 // The song changes between "play from there" and the bar line
 TEST(song_from_a_bar_that_goes_away_before_it_starts) {
   for (int kind = 0; kind < 4; kind++) {
