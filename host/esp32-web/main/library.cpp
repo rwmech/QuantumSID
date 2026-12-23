@@ -219,6 +219,7 @@ void start()
             if (id == 0 || end != e->d_name + 8 || *end != '-' || g_count >= kMaxTunes) {
                 continue;
             }
+            g_next_id = std::max(g_next_id, id + 1);  // also if it cannot be read, or two files would have it
             Tune &t = g_tunes[g_count];
             t = Tune();
             if (!read_header(std::string(dir) + "/" + e->d_name, t)) {
@@ -228,7 +229,6 @@ void start()
             t.id = id;
             strlcpy(t.name, end + 1, sizeof t.name);
             look_again(t);
-            g_next_id = std::max(g_next_id, id + 1);
             g_count++;
         }
         closedir(d);

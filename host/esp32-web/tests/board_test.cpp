@@ -2527,6 +2527,20 @@ TEST(a_new_tune_gets_no_number_that_is_in_the_stored_order)
     CHECK_EQ(upload(looping(14), "Next"), added + 1);
 }
 
+TEST(a_new_tune_gets_no_number_of_a_file_that_is_not_read)
+{
+    // If it could only not be read at this start, there would be two with this number after the
+    // next one, and deleting the one would delete the other
+    no_tunes();
+    const uint32_t id = upload(looping(12)) + 32;
+    char path[64];
+    snprintf(path, sizeof path, "/fs/t/%x/%08x-Broken", unsigned(id & 15), unsigned(id));
+    fake_files[path] = "cut short";
+    start_again();
+    CHECK(library::index_of(id) < 0);
+    CHECK(upload(looping(13)) > id);
+}
+
 TEST(lengths_leave_room_for_the_rest)
 {
     no_tunes();
