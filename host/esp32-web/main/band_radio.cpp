@@ -243,11 +243,14 @@ bool next(Event &e, uint32_t wait_ms)
             if (e.kind == Event::Frame) {
                 return true;
             }
+            // Every word counts here, late ones too, and nothing else does: RadioWatch takes both
+            // figures as the sign that the radio works
+            if (!e.to_all) {
+                (e.arrived ? g_count.confirmed : g_count.failed)++;
+            }
             // Only the word about the one in the air lands it. One about a frame given up as
             // overdue can come after all, and is not about the next one (Outbox::about()).
             if (g_out->about(e.word, e.peer) && land(e.arrived, e)) {
-                // Here and not in land(): RadioWatch takes both as a sign that the radio works
-                (e.arrived ? g_count.confirmed : g_count.failed)++;
                 return true;
             }
         } else if (esp_timer_get_time() >= until) {

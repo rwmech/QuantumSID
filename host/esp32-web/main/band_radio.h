@@ -50,13 +50,14 @@ struct Event {
 };
 
 struct Figures {
-    uint32_t sent, confirmed, failed;  // send() only. The last two: what the radio said, so not
-                                       // what is in refused or silent
+    // send() only. confirmed and failed: what the radio said, also when that came late, for a frame
+    // that is in silent already. What it did not take, or never said, is in neither
+    uint32_t sent, confirmed, failed;
     uint32_t to_all;
     uint32_t received;
     uint32_t dropped;  // came in while the queue was full
     uint32_t refused;  // no room to send, or the radio did not take it
-    uint32_t silent;   // the radio never said how it went
+    uint32_t silent;   // the radio did not say in time how it went
 };
 
 // After esp_wifi_start(), and with power saving off. Again after stop() is fine.
