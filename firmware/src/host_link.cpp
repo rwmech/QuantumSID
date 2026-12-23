@@ -35,6 +35,10 @@ uart_inst_t* const kUart = uart0;
 ByteRing<16384> received;
 ByteRing<1024> to_send;
 
+// The transmit pin floats until uart_init(), and the host reads bytes out of that. They
+// would spoil the first message, EVENT 3, so a delimiter goes out ahead of it.
+bool noise_ended;
+
 // A frame takes 2.5 ms at most. If the line goes quiet for this long inside one,
 // the host was reset, and the next byte starts a new frame.
 constexpr uint32_t kCutOffUs = 50'000;
@@ -178,9 +182,11 @@ void poll() {
 
 bool send(const audio_core::Message& message) {
     uint8_t frame[qsid::kMaxEncodedFrame];
-    if (to_send.space() < sizeof frame) return false;
+    if (to_send.space() < 1 + sizeof frame) return false;
     const size_t size = qsid::encode_frame(message.type, message.seq, message.payload, message.length,
                                            frame, sizeof frame);
+    if (!noise_ended) to_send.put(0);
+    noise_ended = true;
     for (size_t i = 0; i < size; ++i) to_send.put(frame[i]);
     const uint32_t interrupts = save_and_disable_interrupts();
     fill_transmitter();

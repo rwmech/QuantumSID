@@ -36,10 +36,17 @@ esp_err_t get_fields(httpd_req_t *req)
     return send_json(req, j.text());
 }
 
+// A place, a track or a slot from the query. -1 for one that no list here has
+int query_place(httpd_req_t *req, const char *key, uint32_t fallback)
+{
+    const uint32_t n = query_number(req, key, fallback);
+    return n <= 255 ? static_cast<int>(n) : -1;
+}
+
 esp_err_t get_unit(httpd_req_t *req)
 {
     Json j;
-    return stage::unit_json(j, static_cast<int>(query_number(req, "place", 0) & 0xff))
+    return stage::unit_json(j, query_place(req, "place", 0))
                ? send_json(req, j.text())
                : refuse(req, "404 Not Found", "That instrument has not told its settings");
 }
@@ -51,7 +58,7 @@ esp_err_t fetch(httpd_req_t *req, const char *path)
     char query[64], id[16];
     const bool asked = httpd_req_get_url_query_str(req, query, sizeof query) == ESP_OK &&
                        httpd_query_key_value(query, "id", id, sizeof id) == ESP_OK;
-    const uint32_t ip = asked ? stage::address_of(static_cast<int>(query_number(req, "place", 0) & 0xff), id) : 0;
+    const uint32_t ip = asked ? stage::address_of(query_place(req, "place", 0), id) : 0;
     if (!ip) {
         return refuse(req, "404 Not Found", "That instrument is not on the network of this board");
     }
@@ -68,8 +75,7 @@ esp_err_t get_loop(httpd_req_t *req)
     if (!data) {
         return refuse(req, "503 Service Unavailable", "The board is out of memory. Try again");
     }
-    const size_t size = loops::pattern(static_cast<int>(query_number(req, "track", 255) & 0xff),
-                                       static_cast<int>(query_number(req, "slot", 0) & 0xff), data.get(), loop_json::kMostBytes);
+    const size_t size = loops::pattern(query_place(req, "track", 255), query_place(req, "slot", 0), data.get(), loop_json::kMostBytes);
     if (!size) {
         return refuse(req, "404 Not Found", "There is no such loop");
     }

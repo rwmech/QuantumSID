@@ -224,7 +224,7 @@ void heal_radio(int64_t now, bool &up)
 {
     static RadioWatch watch;
     const band_radio::Figures f = band_radio::figures();
-    if (watch.sick(now, f.sent + f.to_all, f.confirmed + f.failed, f.refused + f.silent)) {
+    if (watch.sick(now, f.sent + f.to_all, f.confirmed + f.failed, f.refused + f.silent, f.full)) {
         ESP_LOGW(TAG, "the radio does not send any more, starting it again");
         band_radio::stop();
         {
@@ -325,6 +325,7 @@ void run(void *)
 // What is stored -------------------------------------------------------------------------------------
 
 Shelf g_shelf;
+ShelfWriter g_shelf_writer;
 uint32_t g_knobs_of = 0;  // whose knobs are in use, 0 for nobody's
 char g_knobs_name[band::kKeyboardNameSize] = "";
 band::Keyboard g_keyboard = {};
@@ -389,6 +390,8 @@ Stored *workroom()
     return room;
 }
 
+bool store_shelf() { return store("shelf", &g_shelf, sizeof g_shelf); }
+
 void save_knobs()
 {
     Stored &s = *workroom();
@@ -407,11 +410,12 @@ void save_knobs()
         }
     }
     memcpy(s.name, g_knobs_name, sizeof s.name);
-    char key[8];
-    const bool known = g_shelf.find(g_knobs_of) >= 0;
-    place_key(g_shelf.take(g_knobs_of), key);
-    const bool ok = store(key, &s, offsetof(Stored, knob) + s.count * sizeof s.knob[0]);
-    if (!ok || (!known && !store("shelf", &g_shelf, sizeof g_shelf))) {
+    const auto knobs = [&s](int place) {
+        char key[8];
+        place_key(place, key);
+        return store(key, &s, offsetof(Stored, knob) + s.count * sizeof s.knob[0]);
+    };
+    if (!g_shelf_writer.save(g_shelf, g_knobs_of, knobs, store_shelf)) {
         Guard g(g_lock);
         g_book.dirty = true;
     }
@@ -501,7 +505,7 @@ void follow_keyboard()
         }
         if (g_shelf.newest() != id && g_shelf.find(id) >= 0) {
             g_shelf.take(id);
-            store("shelf", &g_shelf, sizeof g_shelf);
+            g_shelf_writer.save_list(store_shelf);
         }
     }
     with_band([&](Conductor &c) {

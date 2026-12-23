@@ -12,6 +12,9 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+#include <map>
+#include <string>
+
 using esp_err_t = int;
 constexpr esp_err_t ESP_OK = 0;
 constexpr esp_err_t ESP_FAIL = -1;
@@ -43,17 +46,27 @@ inline void heap_caps_free(void *p)
     free(p);
 }
 
-// Settings memory that is always empty
+// Settings memory that is always empty, or takes numbers of 16 bits once a test sets fake_nvs
 using nvs_handle_t = int;
 enum { NVS_READONLY, NVS_READWRITE };
-inline esp_err_t nvs_open(const char *, int, nvs_handle_t *) { return ESP_FAIL; }
+inline bool fake_nvs = false;
+inline bool fake_nvs_full = false;  // it opens, but takes nothing
+inline std::map<std::string, int16_t> fake_numbers;
+inline esp_err_t nvs_open(const char *, int, nvs_handle_t *) { return fake_nvs ? ESP_OK : ESP_FAIL; }
 inline void nvs_close(nvs_handle_t) {}
-inline esp_err_t nvs_commit(nvs_handle_t) { return ESP_FAIL; }
+inline esp_err_t nvs_commit(nvs_handle_t) { return fake_nvs ? ESP_OK : ESP_FAIL; }
 inline esp_err_t nvs_erase_key(nvs_handle_t, const char *) { return ESP_FAIL; }
 inline esp_err_t nvs_get_u8(nvs_handle_t, const char *, uint8_t *) { return ESP_FAIL; }
 inline esp_err_t nvs_set_u8(nvs_handle_t, const char *, uint8_t) { return ESP_FAIL; }
 inline esp_err_t nvs_get_i16(nvs_handle_t, const char *, int16_t *) { return ESP_FAIL; }
-inline esp_err_t nvs_set_i16(nvs_handle_t, const char *, int16_t) { return ESP_FAIL; }
+inline esp_err_t nvs_set_i16(nvs_handle_t, const char *key, int16_t value)
+{
+    if (!fake_nvs || fake_nvs_full) {
+        return ESP_FAIL;
+    }
+    fake_numbers[key] = value;
+    return ESP_OK;
+}
 inline esp_err_t nvs_get_i32(nvs_handle_t, const char *, int32_t *) { return ESP_FAIL; }
 inline esp_err_t nvs_set_i32(nvs_handle_t, const char *, int32_t) { return ESP_FAIL; }
 

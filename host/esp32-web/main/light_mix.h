@@ -15,6 +15,7 @@
 #include <stdint.h>
 
 #include <algorithm>
+#include <atomic>
 
 namespace light {
 
@@ -40,6 +41,36 @@ constexpr uint32_t kLevelsMs = 500;  // after that nobody knows them any more
 
 // Times are milliseconds since something happened. Never is what never did.
 constexpr uint32_t kNever = UINT32_MAX;
+
+// Moments are milliseconds in 32 bits, 0 for never. The clock comes round after 49.7 days, and half
+// of that after a moment it would seem to be still to come. So one that is over is forgotten.
+inline uint32_t ago(uint32_t now, std::atomic<uint32_t> &moment)
+{
+    uint32_t then = moment;
+    if (then == 0) {
+        return kNever;
+    }
+    const uint32_t passed = now - then;
+    if (passed > UINT32_MAX / 2) {
+        return 0;  // it may have happened just after `now`
+    }
+    if (passed >= kLevelsMs) {  // the longest that anything shows
+        moment.compare_exchange_strong(then, 0);
+        return kNever;
+    }
+    return passed;
+}
+
+inline bool lasts(uint32_t now, std::atomic<uint32_t> &until)
+{
+    uint32_t end = until;
+    if (end != 0 && static_cast<int32_t>(end - now) <= 0) {
+        until.compare_exchange_strong(end, 0);
+        return false;
+    }
+    return end != 0;
+}
+
 struct Now {
     int percent = kStartPercent;
     bool error = false;

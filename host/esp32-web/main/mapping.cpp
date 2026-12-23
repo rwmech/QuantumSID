@@ -1074,6 +1074,9 @@ bool Mapper::hear(Source s, uint8_t number, uint8_t channel, int pos, Out &out)
         }
         break;
     default:
+        if (number >= kSoundOff) {
+            return false;  // not a knob: all notes off and its like
+        }
         // Letting go of a pedal or button that was down before is not a choice, and what
         // it did has to end
         if (pos == 0) {

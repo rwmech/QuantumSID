@@ -16,7 +16,7 @@
 
 #include "esp_wifi.h"
 
-constexpr esp_err_t ESP_ERR_ESPNOW_EXIST = 0x306b;
+constexpr esp_err_t ESP_ERR_ESPNOW_NO_MEM = 0x3067, ESP_ERR_ESPNOW_EXIST = 0x306b;
 enum esp_now_send_status_t { ESP_NOW_SEND_SUCCESS, ESP_NOW_SEND_FAIL };
 struct esp_now_recv_info_t {
     uint8_t *src_addr, *des_addr;
@@ -48,6 +48,7 @@ struct FakeNow {
     std::vector<esp_now_peer_info_t> peers;
     size_t most_peers = 0;
     bool refuses = false;
+    bool full = false;  // refuses for lack of memory
 };
 inline FakeNow fake_now;
 
@@ -100,6 +101,9 @@ inline esp_err_t esp_now_send(const uint8_t *to, const uint8_t *data, size_t len
     }
     if (!known || fake_now.refuses) {
         return ESP_FAIL;
+    }
+    if (fake_now.full) {
+        return ESP_ERR_ESPNOW_NO_MEM;
     }
     fake_now.sent.push_back({std::string(reinterpret_cast<const char *>(to), 6), std::string(reinterpret_cast<const char *>(data), len)});
     return ESP_OK;

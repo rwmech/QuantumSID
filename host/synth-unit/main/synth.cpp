@@ -56,6 +56,7 @@ demo::Player g_player;
 uint8_t g_last_key = 60;
 uint32_t g_down[4] = {};  // the keys that are held, as the messages say
 bool g_pedal = false;
+bool g_struck = false;  // a key since the sound was loaded: something may sound, or fade
 
 void let_go_all()
 {
@@ -102,6 +103,7 @@ bool quietly(Load load)
     audio::mute(true);
     vTaskDelay(pdMS_TO_TICKS(15));
     const bool ok = load();
+    g_struck = false;
     vTaskDelay(pdMS_TO_TICKS(20));  // the chorus still has 12 ms of the old sound
     audio::mute(false);
     if (!ok) {
@@ -130,6 +132,7 @@ void key(uint8_t note, uint8_t velocity)
         return;
     }
     engine::note_on(note, velocity);
+    g_struck = true;
     g_last_key = note;
     status_light::note();
 }
@@ -211,7 +214,8 @@ void run_test(int sound, int most)
         whole = test_one(sound, most);
     }
     printf("%s\n", whole ? "load test done" : "load test stopped");
-    choose_now(before.sound < 0 ? kFirstSound : before.sound, before.sound < 0 ? 0 : before.voices);
+    // With the voices that were left out, so that the engine still says when the memory is short
+    choose_now(before.sound < 0 ? kFirstSound : before.sound, before.sound < 0 ? 0 : before.voices + before.held_back);
     audio::take();
     g_stop = false;
     g_testing = false;
@@ -249,7 +253,10 @@ void handle(const Message &m)
         if (m.a == 120 || m.a == 123) {
             for (uint32_t &w : g_down) w = 0;
         }
-        engine::controller(m.a, m.b);
+        // 120 loads the sound again, so it needs the same quiet as a stop. Once for a row of them: the
+        // panic of the main board sends one on each of the 16 channels
+        if (m.a != 120) engine::controller(m.a, m.b);
+        else if (g_struck) quietly(engine::silence);
         break;
     case What::Release:
         let_go_all();
@@ -338,6 +345,7 @@ void player_task(void *)
 
 bool start()
 {
+    g_state.sound = -1;  // until one is loaded, for the page. The main board shows its first sound then
     g_queue = xQueueCreate(kQueue, sizeof(Message));
     if (!g_queue || !engine::start(true) || !engine::choose(kFirstSound)) return false;
     audio::volume(kFirstVolume);

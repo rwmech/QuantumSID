@@ -24,9 +24,12 @@ MINE = os.path.dirname(HERE)
 PROJECT = os.path.dirname(MINE)
 TOP = os.path.dirname(os.path.dirname(PROJECT))
 WORK = os.path.join(PROJECT, ".pio", "main_tests")
-SOURCES = ["band_json.cpp", "conductor.cpp", "knobs.cpp", "looping.cpp", "notation.cpp", "setups.cpp"]
+SOURCES = ["band_json.cpp", "conductor.cpp", "errand.cpp", "knobs.cpp", "looping.cpp", "notation.cpp", "setups.cpp"]
 OTHERS = [os.path.join(PROJECT, "main", s) for s in ("band_unit.cpp", "mapping.cpp", "text.cpp")] + \
          [os.path.join(MINE, "loops", s) for s in ("loop_json.cpp", "song_json.cpp", "song_edit.cpp", "song_list.cpp")] + [os.path.join(TOP, "tests", "main.cpp")]
+
+# With a stand-in for ESP-IDF in tests/errand_stub and its real http_parser
+ERRAND = ["errand.cpp", "errand_test.cpp"]
 
 # Firmware that is on boards already, see tests/before.h. Out of git, and with other names, because
 # the code of today is in the same program
@@ -99,6 +102,11 @@ BUGS = [
     # One of a maker with a value above its span has its whole list all the same
     ("a_real_unit_with_values_above_their_span_has_its_list", P, "if (row.value > span) row.value = static_cast<uint16_t>(span);", "if (row.value > span) return false;"),
     ("a_real_unit_with_values_above_their_span_has_its_list", C, "const uint16_t value = std::min(v.at[i].value, r->steps);", "const uint16_t value = v.at[i].value;"),
+    ("a_row_with_a_wrong_span_does_not_cost_the_rest_of_the_list", P, "      at += 10 + n;\n      continue;\n", "      return false;\n"),
+    ("a_row_with_a_wrong_span_does_not_cost_the_rest_of_the_list", C, "SettingsAsk{static_cast<uint16_t>(u.have + u.skipped)}", "SettingsAsk{u.have}"),
+    ("a_row_with_a_wrong_span_does_not_cost_the_rest_of_the_list", C, "            u.skipped++;\n            continue;\n", "            u.skipped++;\n"),
+    ("a_value_above_all_there_are_does_not_cost_the_others", C, "good = decode(f.content, f.len, v, true);", "good = decode(f.content, f.len, v);"),
+    ("half_a_list_is_not_saved_from_and_gets_no_sounds", C, "    u.list = 0;\n    u.era = ++eras_;", "    u.era = ++eras_;"),
     ("a_real_unit_with_the_full_list_has_it_again_after_9_s_away", C, "    u.asking = u.abilities & band::CAN_SETTINGS;\n", "    u.asking = u.asking && (u.abilities & band::CAN_SETTINGS);\n"),
     ("a_song_keeps_the_sounds_of_its_instruments", L, "    sets_due(band::tracks_of(songs_.sets()));\n    send_sets(now_);\n    deliver();\n    songs_.left(left);", "    deliver();\n    songs_.left(left);"),
     ("a_song_keeps_the_sounds_of_its_instruments", L, "ready[i] ? band_.song_values(", "false ? band_.song_values("),
@@ -163,7 +171,7 @@ BUGS = [
     ("keys_always_find_room", O, "(keys ? kRoom : kRoom - kForKeys)", "kRoom"),
     ("the_room_is_used_again", O, "        order_[count_] = slot;\n        return true;\n    }\n    int waiting", "        return true;\n    }\n    int waiting"),
     ("a_real_unit_joins_and_plays", C, "    w.place = static_cast<uint8_t>(place_of(u));\n", ""),
-    ("a_real_unit_without_settings", C, "    if (u.have >= most) {\n        u.asking = false;", "    if (u.have >= most && most) {\n        u.asking = false;"),
+    ("a_real_unit_without_settings", C, "    if (u.have + u.skipped >= most) {\n        u.asking = false;", "    if (u.have + u.skipped >= most && most) {\n        u.asking = false;"),
     ("a_real_unit_never_hangs_over_a_bad_radio", C, "    u->keys.add(whole, sizeof whole, now);\n    pump(*u, now);\n", "    if (whole[2]) {\n        u->keys.add(whole, sizeof whole, now);\n    }\n    pump(*u, now);\n"),
     ("a_real_unit_gets_what_was_lost_a_second_time", P, "flying_[back++] = flying_[i];", "back += 0;"),
     ("the_list_of_keys_ends_what_had_no_room", P, "static_cast<uint8_t>(down_[channel][i] & ~midi.keys[i])", "static_cast<uint8_t>(0)"),
@@ -266,6 +274,12 @@ BUGS = [
     ("a_knob_for_the_tempo", K, "k.target == Target::Tempo ? 60 : 0", "k.target == Target::Tempo ? 90 : 0"),
     ("learning_takes_the_next_thing", K, "if (candidate_ != number || candidate_channel_ != channel) {", "if (false) {"),
     ("learning_takes_the_next_thing", K, "run(slot, pos, out, true);", "(void)slot;"),
+    ("learning_leaves_all_notes_off_alone", K, "} else if (number >= 120) {", "} else if (false) {"),
+    ("an_instrument_without_a_list_is_told_apart_from_a_silent_one", "errand.cpp", "a.missing = p->status_code == 404;", ""),
+    ("an_instrument_without_a_list_is_told_apart_from_a_silent_one", "errand.cpp", "p->status_code == 404;", "true;"),
+    ("an_instrument_without_a_list_is_told_apart_from_a_silent_one", "errand.cpp", "(a.missing ? missing : failed)", "failed"),
+    ("half_a_list_does_not_pass_for_all_of_it", "errand.cpp", "    if (!whole) {", "    if (false) {"),
+    ("an_errand_brings_the_list", "errand.cpp", "    a.begun = true;\n", ""),
     ("one_knob_can_move_several_things", K, "    if (of_source >= kMaxPerSource) {\n        return Added::TooMany;\n    }\n    if (stays",
      "    if (stays"),
     ("there_is_room_for_64", K, "if (stays >= kMaxKnobs) {", "if (count_ >= kMaxKnobs) {"),
@@ -434,9 +448,11 @@ BUGS = [
     ("a_move_that_comes_to_nothing_is_taken_back", C, " || !anybody_here()) {", ") {"),
     ("one_bad_instrument_does_not_slow_down_the_others", N, "static constexpr int kBad = 3;", "static constexpr int kBad = 30000;"),
     ("one_bad_instrument_does_not_slow_down_the_others", C, "devices_of(place_of(*u)) ? kBadPauseChosen : kBadPause", "kBadPauseChosen"),
-    ("a_radio_that_does_not_send_is_started_again", W, "told == told_ && ", ""),
-    ("a_radio_that_does_not_send_is_started_again", W, " && more >= (tried - tried_) / 2", ""),
-    ("a_radio_that_does_not_send_is_started_again", W, "bad_ < kBadLooks || ", ""),
+    ("a_radio_that_does_not_send_is_started_again", W, "return told == told_ && ", "return "),
+    ("a_radio_that_does_not_send_is_started_again", W, "much(more - (full - full_))", "bad"),
+    ("a_radio_that_does_not_send_is_started_again", W, " && bad_ < kFullLooks", ""),
+    ("a_radio_that_does_not_send_is_started_again", W, " && n >= (tried - tried_) / 2", ""),
+    ("a_radio_that_does_not_send_is_started_again", W, "(dead_ < kBadLooks && bad_ < kFullLooks) || ", ""),
     ("a_radio_that_does_not_send_is_started_again", W, "(started_at_ && now - started_at_ < kEvery)", "false"),
     ("a_real_unit_that_hears_nothing_is_not_spoken_to_all_the_time", N, "static constexpr int kBad = 3;", "static constexpr int kBad = 30000;"),
     ("a_real_unit_that_drops_out_gets_everything_back", C, "            if (u.given) {  // KeySender", "            if (false) {  // KeySender"),
@@ -718,6 +734,9 @@ BUGS = [
     ("the_port_stays_shut_while_port_0_waits", C, "|| u.keeps_port || asked(u) == band::PORT_KEEP", "|| asked(u) == band::PORT_KEEP"),
     ("what_a_port_sends_after_its_switch_went_off_is_dropped", C, "(n != band::SET_SHARES_PORT || (u.abilities & band::CAN_PORT))", "true"),
     ("the_page_hears_all_about_a_unit", J, "        j.num(\"shares\", shares.value ? 1 : 0);", "        j.num(\"shares\", 1);"),
+    ("a_new_keyboard_gets_on_the_stored_shelf_after_a_failed_write", S, "behind_ = behind_ || shelf.find(id) < 0;", "behind_ = shelf.find(id) < 0;"),
+    ("a_new_keyboard_gets_on_the_stored_shelf_after_a_failed_write", S, "        behind_ = !list();\n        return !behind_;", "        behind_ = false;\n        return list();"),
+    ("a_new_keyboard_gets_on_the_stored_shelf_after_a_failed_write", S, "return !behind_ || save_list(list);", "return save_list(list);"),
     ("port_0_goes_at_once_when_the_switch_is_set_off_on_the_page", C, "        switched(*u, now);  // at once. From the page, so no device is in the middle of a message\n        pump(*u, now);\n",
      "        switched(*u, now);  // at once. From the page, so no device is in the middle of a message\n"),
     ("a_switch_that_is_back_before_the_next_look_is_told", "../main/band_unit.cpp", "                switch_answer_ = listed_row(band::SET_SHARES_PORT);\n", ""),
@@ -809,6 +828,7 @@ def main():
     args = parser.parse_args()
     if not os.path.isfile(os.path.join(args.cjson, "cJSON.c")):
         sys.exit("cJSON.c not found, name its folder with --cjson")
+    parser_folder = os.path.join(os.path.dirname(os.path.dirname(args.cjson)), "http_parser")
     os.makedirs(WORK, exist_ok=True)
     problems = check_help(args.bugs)
     if problems:
@@ -826,6 +846,8 @@ def main():
         language = ["-x", "c", "-w"] if source.endswith(".c") else ["-std=c++17", "-O1"] + (["-Wall", "-Wextra"] if warn else ["-w"])
         folders = [mine, HERE, os.path.join(PROJECT, "main"), os.path.join(TOP, "common"),
                    os.path.join(TOP, "tests"), args.cjson, MINE]
+        if os.path.basename(source) in ERRAND:
+            more = ["-I" + os.path.join(HERE, "errand_stub"), "-I" + parser_folder]
         code, text = run([args.cxx] + language + list(more) + ["-I" + f for f in folders] + ["-c", source, "-o", out])
         if code or text:
             print(text)
@@ -839,11 +861,12 @@ def main():
         return exe
 
     cjson = os.path.join(args.cjson, "cJSON.c")
+    http = os.path.join(parser_folder, "http_parser.c")
     tests = sorted(glob.glob(os.path.join(HERE, "*_test.cpp")))
     mine = [os.path.join(MINE, s) for s in SOURCES]
     common = [os.path.join(TOP, "common", s) for s in ("band_looper.cpp", "band_midi_file.cpp", "band_pattern.cpp", "band_protocol.cpp", "band_song.cpp",
                                                          "qsid_crc.cpp", "qsid_instrument.cpp")]
-    objects = {f: build(f, "t_" + os.path.basename(f)) for f in mine + OTHERS + common + [cjson] + tests}
+    objects = {f: build(f, "t_" + os.path.basename(f)) for f in mine + OTHERS + common + [cjson, http] + tests}
     for name, (commit, files, names) in BEFORE.items():
         folder = from_git(name, commit, files)
         if not folder:

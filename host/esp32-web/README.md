@@ -206,6 +206,25 @@ Many keyboards have no aftertouch. Watch Incoming while you lean on a key: if no
 
 Skin, at the top right of the page, opens a sheet with a small picture of each look: Default, which is the look the page always had, Light, Dark, Amber CRT, Synthwave, High contrast, C64 blue, Dune, Engage, Tendo, Bleton, Fruit Fun and Quantum. Click one and the page takes it at once. Each browser keeps its own pick. A skin changes colours and a few shapes, never where things are, and every one keeps the three voices apart. High contrast has text at 7 to 1 or more and a thick yellow ring around what has the focus.
 
+Under "For colour blind eyes" in the same sheet are four more, one for each kind. Each was picked as those eyes see it, by a simulation, and nobody with one of the kinds has tried them yet:
+
+| Skin | For | How common |
+|---|---|---|
+| Red-green, red weak | protanopia, protanomaly: red looks dark | red-green in all: 1 in 12 men and 1 in 200 women of Northern European descent [1] |
+| Red-green, green weak | deuteranopia, deuteranomaly | the most common of the red-green kinds is deuteranomaly [2] |
+| Blue-yellow, blue weak | tritanopia, tritanomaly: blue looks like green, yellow like pink | fewer than 1 in 10,000 people [1] |
+| No colour at all | achromatopsia, often with eyes that light dazzles | 1 in 30,000 people [3] |
+
+- In these four a key that records has a ring, a muted one a line through it, the row of steps that plays a frame, and the column of the chosen instrument a line under its name, so none of that hangs on a colour.
+- No colour at all is made of greys, on a dim ground. The three voices are all bright there, and in the steps voice 1 is underlined and voice 3 bold. Eight scenes cannot be told apart by their greys alone, the first five can: go by the number and the name on the block.
+
+Sources, all read on 2026-12-23:
+- [1] MedlinePlus Genetics (National Library of Medicine), [Color vision deficiency](https://medlineplus.gov/genetics/condition/color-vision-deficiency/)
+- [2] National Eye Institute, [Types of color vision deficiency](https://www.nei.nih.gov/learn-about-eye-health/eye-conditions-and-diseases/color-blindness/types-color-vision-deficiency)
+- [3] MedlinePlus Genetics, [Achromatopsia](https://medlineplus.gov/genetics/condition/achromatopsia/)
+- The simulation: G. M. Machado, M. M. Oliveira and L. A. F. Fernandes, A Physiologically-based Model for Simulation of Color Vision Deficiency, IEEE Transactions on Visualization and Computer Graphics 15 (6), 2009, with the matrices from [the authors' page](https://www.inf.ufrgs.br/~oliveira/pubs_files/CVD_Simulation/CVD_Simulation.html). For tritanopia these matrices are said to be weak, and [libDaltonLens](https://github.com/DaltonLens/libDaltonLens) takes H. Brettel, F. Viénot and J. D. Mollon, 1997, there, as the most accurate one. By that one the closest two of Blue-yellow, blue weak are 44 apart for the voices, 24 for the eight scenes and 39 for the first five, still easy to tell apart. Computed once on 2026-12-23, the build does not check it
+- Red on dark is hard to read for protan eyes: M. Okabe and K. Ito, [Color Universal Design](https://jfly.uni-koeln.de/color/), 2002, changed 2008
+
 The main board can give the band one skin, see its README. While it does, the page of an instrument shows that one and the sheet says so. It is the setting `skin` of the board, in `settings.skin` of `/api/state`.
 
 ## When something does not work
@@ -227,7 +246,7 @@ The main board can give the band one skin, see its README. While it does, the pa
 
 ## Working on the page
 
-`web/` holds `index.html`, `app.css`, `app.js` and `help.js`, for the skins `skins.css` and `skin.js`, and for the guided tours `guide.js`, `guide.css` and `tours.js`. The build packs them into the firmware gzipped, 106,707 B in all on 2026-12-21, of which the skins take 11.2 KB and the tours 16.0 KB.
+`web/` holds `index.html`, `app.css`, `app.js` and `help.js`, for the skins `skins.css` and `skin.js`, and for the guided tours `guide.js`, `guide.css` and `tours.js`. The build packs them into the firmware gzipped, 111,988 B in all on 2026-12-23, of which the skins take 15.8 KB and the tours 16.5 KB.
 
 The page of the main board takes parts of them: `app.css`, what stands in `app.js` between `// shared: on` and `// shared: off`, and what stands in `index.html` between `<!-- shared: NAME -->` and `<!-- /shared -->`. `tools/web_parts.py` cuts them out. `skins.css` and `skin.js` go in whole. Keep what only this board has outside of these marks, and run the page tests of both after a change inside.
 
@@ -249,6 +268,22 @@ python tools/mock_server.py
   - It reads every rule of `app.css`, `main.css`, `loops.css`, `arrange.css`, `tracker.css`, `guide.css` and `skins.css` that sets both a colour and a background, and takes the pair of it in every skin. A rule under `[data-skin="x"]` counts for that skin only. Its lists add the pairs that no single rule shows, such as text on a panel. A new pair of that kind goes into them, one that only a skin has into a comment `pairs:` in its block.
   - A gradient counts at its worst stop, lines of 3 px or less aside. A colour with transparency is laid over what is under it, down to the skin's `--ground`.
   - A disabled control needs no contrast (WCAG 2.2, 1.4.3), and is left out.
+  - The four skins for colour blind eyes are checked once more as those eyes see them, at full strength: every contrast, and in CIELAB the distance of the voices, the scenes, the first five scenes, and the pairs that say something (play, record and rest, lit and quiet, a word and an error, pressed and not, the row that plays). For No colour at all it is the distance in lightness, and every colour of it has to be a grey, because eyes without cones weigh red and blue differently from the formula. The bars are in `EYES`. The matrices are applied to linear light: the authors' page does not say it, but the model adds up the light of the screen's phosphors.
+  - What it reaches on 2026-12-23, the closest two of each as those eyes see them, and the default beside it:
+
+| Eyes | Skin | Voices | Eight scenes | First five | Pairs and rows |
+|---|---|---|---|---|---|
+| red weak | made for them | 61 | 28 | 46 | 31 |
+| | Default | 44 | 6 | 6 | 18 |
+| green weak | made for them | 72 | 29 | 46 | 34 |
+| | Default | 34 | 4 | 4 | 11 |
+| blue weak | made for them | 51 | 24 | 42 | 39 |
+| | Default | 66 | 7 | 7 | 10 |
+| no colour, lightness only | made for them | 15 | 5 | 10 | 10 |
+| | Default | 5 | 0 | 0 | 3 |
+
+  - Run alone it lists these figures for every skin and every kind. Those of the other 13 are only for information and stop nothing.
+- The Skin sheet is one group of radio buttons: the Tab key stops at the picked one, the arrow keys pick the next. A screen reader says the name of a skin and then its small line, and nothing about its picture. The four for colour blind eyes are a group of their own in it, so that the heading, which the arrow keys pass by, is said on the way in. The Skin key has the name of the skin that shows as its description, which is said again when the sheet closes. Tab after the last key of the sheet goes to the browser itself once before it comes back: every dialog does that. The focus goes into the sheet when it opens and back to the Skin key when it closes. Keys pressed in it stay in it: both pages listen for keys on the window, and the Looper once took Escape and wrote notes into the loop behind the sheet. `main_board/tools/skin_keys_test.py` presses real keys on the SID, the Looper and the Arranger to check that. It needs Brave, so it does not run with the PC tests.
 - Keys take their colours from `--key`, `--key-ink`, `--key-edge`, `--key-hover` and the `--key-strong` ones. A skin that wants keys of its own sets those variables, never a rule on `.key`: such a rule wins over the states of a key (armed, muted, taken) and paints them all alike, as Engage did.
 - A skin must not change the size or place of anything, touch targets included. A shape of its own, such as the rounded blocks of Engage, is drawn by a `::before` with `position: absolute` behind the element, which moves nothing. The page tests of both pages go through every skin on every screen and fail on a control that moves, hides, or gets smaller than 44 px under a finger.
 - The header is full on a tablet. From 721 to 1100 px the menu goes without its icons and the gaps get smaller, so that the Skin key fits. Up to 1400 px the mark of the header's tour and the stripes go, for the Guide key (`web/guide.css`), and the band's page tightens its header from 721 to 860 px (`web_main/main.css`). A new key in the header needs its own room: go through the widths from 721 to 1300 on both pages, fine and coarse pointer, and look that nothing ends past the right edge.
@@ -267,8 +302,8 @@ python tests/run.py --bugs
 ```
 
 - They cover the help texts, the demos, the DNS answers, the choice who gets the portal page, when a home network that was away is tried again, what each knob does, profiles and the files people import, the note handling, the timing of the serial link and of slow requests, when an update is kept, the colours of the light, the order of the tune list, when the module is asked for its figures, which errors of the link count, how long a tune plays and the files that keep it, and the load of a core.
-- There are two programs. `board_test.cpp` runs the real MIDI, sound, profile, library and storage code together, with files in memory and a stand-in for the module. It also works out the lengths of small made-up tunes with the real 6502. One of its tests does 300,000 random things, from turning a knob to another profile, and works out by itself what the module should have after each. It also fails if the volume goes up by itself, above all while something still rings, or if the module is silent though no control was left at 0. `tests/stub/` holds what it needs of ESP-IDF.
-- They do not cover `web.cpp`, `usb_midi.cpp`, `link.cpp`, `player.cpp`, `settings.cpp`, `stats.cpp`, `wifi.cpp`, `name_service.cpp`, `unit.cpp` and `sid_unit.cpp`. So nothing checks that the web server passes on which page asked for a knob, or that it tells `Proof` when an update is installed. The parts behind both are tested. In the band that leaves untested how `unit.cpp` starts the radio again, takes its address on the main board's network for a sign of the connection and reads the shared clock every 50 ms, and how `wifi.cpp` carries out what `BandNet` and `BandSearch` decide: which mode, channel and network it sets.
+- There are four programs. `settings_test.cpp` and `player_test.cpp` have the real `settings.cpp` and `player.cpp`, which the others replace. `board_test.cpp` runs the real MIDI, sound, profile, library and storage code together, with files in memory and a stand-in for the module. It also works out the lengths of small made-up tunes with the real 6502. One of its tests does 300,000 random things, from turning a knob to another profile, and works out by itself what the module should have after each. It also fails if the volume goes up by itself, above all while something still rings, or if the module is silent though no control was left at 0. `tests/stub/` holds what it needs of ESP-IDF.
+- They do not cover `web.cpp`, `usb_midi.cpp`, `link.cpp`, `stats.cpp`, `wifi.cpp`, `name_service.cpp`, `unit.cpp` and `sid_unit.cpp`. Of `player.cpp` they cover which tune comes next and tunes that cannot be played, of `settings.cpp` what the module is told, several changes at once and saving again. So nothing checks that the web server passes on which page asked for a knob, or that it tells `Proof` when an update is installed. The parts behind both are tested. In the band that leaves untested how `unit.cpp` starts the radio again, takes its address on the main board's network for a sign of the connection and reads the shared clock every 50 ms, and how `wifi.cpp` carries out what `BandNet` and `BandSearch` decide: which mode, channel and network it sets.
 - Needs a C++17 g++ on the path, or `--cxx`, and the cJSON that came with ESP-IDF.
 - `--bugs` plants one bug after another in a copy and checks that the right test goes red. A new test gets a bug there. `--jobs N` sets how many compilers run at once (3 from the start), and `--part K/N` runs the K-th of N parts of the bugs, so that copies of the tree can share them.
 - Without a filter or `--bugs`, `run.py` first runs `tools/tools_test.py`: the numbers of the settings and the skins in code and docs, that `build_id.py` takes no lock in git, that the manuals take Brave only, and that `check_skins.py` takes the worst stop of a gradient, the skin's own ground and the pairs of the rules. Every skin must pass it.
@@ -431,3 +466,4 @@ How the lengths are worked out:
 | `tools/psram_pages.py` | after a build of the main board: stops it when its image takes more pages of PSRAM than `main_board/tests/rooms_test.cpp` counts. It runs only when something is linked, so not after a change of that number alone |
 | `tools/mock_server.py`, `tools/mock_midi.py` | a made-up board and keyboard |
 | `tools/page_test.js` | clicks through the page |
+| `main_board/tools/skin_keys_test.py` | the Skin sheet with real key presses, on the pages of both boards |

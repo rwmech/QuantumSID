@@ -44,7 +44,7 @@ std::atomic<bool> g_awake{false};  // a Wake is in the queue, and one is enough
 std::atomic<uint32_t> g_words{0};  // how often the radio said how a frame went, since start()
 
 struct {
-    std::atomic<uint32_t> sent, confirmed, failed, to_all, received, dropped, refused, silent;
+    std::atomic<uint32_t> sent, confirmed, failed, to_all, received, dropped, refused, silent, full;
 } g_count;
 
 // In the Wi-Fi task ------------------------------------------------------------------------
@@ -134,7 +134,6 @@ bool land(bool arrived, Event &e)
     const Outbox::Item &i = g_out->current();
     const bool tell = !i.to_all();
     if (tell) {
-        (arrived ? g_count.confirmed : g_count.failed)++;
         memcpy(e.peer, i.to, 6);
         e.kind = Event::Sent;
         e.arrived = arrived;
@@ -149,10 +148,12 @@ bool land(bool arrived, Event &e)
 bool pump(Event &e)
 {
     while (const Outbox::Item *i = g_out->take(esp_timer_get_time())) {
-        if (introduce(i->to) && esp_now_send(i->to, i->frame, i->len) == ESP_OK) {
+        const esp_err_t err = introduce(i->to) ? esp_now_send(i->to, i->frame, i->len) : ESP_FAIL;
+        if (err == ESP_OK) {
             g_out->took();  // its word may be in the queue already, which is read after this
             return false;
         }
+        g_count.full += err == ESP_ERR_ESPNOW_NO_MEM;
         g_count.refused++;
         if (land(false, e)) {
             e.at = esp_timer_get_time();
@@ -244,6 +245,11 @@ bool next(Event &e, uint32_t wait_ms)
             if (e.kind == Event::Frame) {
                 return true;
             }
+            // Every word counts here, late ones too, and nothing else does: RadioWatch takes both
+            // figures as the sign that the radio works
+            if (!e.to_all) {
+                (e.arrived ? g_count.confirmed : g_count.failed)++;
+            }
             // Only the word about the one in the air lands it. One about a frame given up as
             // overdue can come after all, and is not about the next one (Outbox::about()).
             if (g_out->about(e.word, e.peer) && land(e.arrived, e)) {
@@ -295,7 +301,7 @@ uint64_t clock()
 Figures figures()
 {
     return {g_count.sent,     g_count.confirmed, g_count.failed,  g_count.to_all,
-            g_count.received, g_count.dropped,   g_count.refused, g_count.silent};
+            g_count.received, g_count.dropped,   g_count.refused, g_count.silent, g_count.full};
 }
 
 }  // namespace band_radio

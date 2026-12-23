@@ -77,3 +77,28 @@ private:
     uint32_t id_[kPlaces] = {};
     uint32_t used_[kPlaces] = {};  // counts up, 0 for a free place
 };
+
+// Stores the knobs of a keyboard, and the shelf when it is new there. take() puts it on the shelf in
+// memory before anything is written, so whether the flash knows it too is kept here.
+class ShelfWriter {
+public:
+    // `knobs(place)` and `list()` write and return whether that worked. False: call it again later
+    template <typename Knobs, typename List>
+    bool save(Shelf &shelf, uint32_t id, Knobs knobs, List list)
+    {
+        behind_ = behind_ || shelf.find(id) < 0;
+        if (!knobs(shelf.take(id))) {
+            return false;
+        }
+        return !behind_ || save_list(list);
+    }
+    template <typename List>
+    bool save_list(List list)
+    {
+        behind_ = !list();
+        return !behind_;
+    }
+
+private:
+    bool behind_ = false;  // a keyboard is on the shelf that the flash does not have there
+};

@@ -564,6 +564,51 @@ TEST(eight_keyboards_have_a_place)
     CHECK_EQ(sizeof s, size_t{68});  // it is stored like this
 }
 
+// The knobs of a new keyboard, with a flash that refuses a few writes
+TEST(a_new_keyboard_gets_on_the_stored_shelf_after_a_failed_write)
+{
+    for (int fails = 0; fails < 5; fails++) {
+        for (int knobs_fail = 0; knobs_fail < 2; knobs_fail++) {
+            Shelf shelf, stored;
+            ShelfWriter writer;
+            int refuse = fails, place = -1, lists = 0;
+            const auto knobs = [&](int at) {
+                if (knobs_fail && refuse) {
+                    refuse--;
+                    return false;
+                }
+                place = at;
+                return true;
+            };
+            const auto list = [&] {
+                lists++;
+                if (refuse) {
+                    refuse--;
+                    return false;
+                }
+                stored = shelf;
+                return true;
+            };
+            for (int i = 0; i < fails; i++) {
+                CHECK(!writer.save(shelf, 77, knobs, list));
+            }
+            CHECK(writer.save(shelf, 77, knobs, list));
+            CHECK(place >= 0 && stored.find(77) == place);  // what the next start finds
+
+            // Later changes of its knobs do not write the shelf each time
+            const int before = lists;
+            CHECK(writer.save(shelf, 77, knobs, list));
+            CHECK_EQ(lists, before);
+
+            // Another keyboard comes, and its shelf is not written the first time
+            refuse = 1;
+            CHECK(!writer.save_list(list));
+            CHECK(writer.save(shelf, 77, knobs, list));
+            CHECK_EQ(lists, before + 2);
+        }
+    }
+}
+
 TEST(only_what_is_new_calls_the_page)
 {
     fake::Band b(1);

@@ -1,6 +1,6 @@
 # QuantumBand
 
-<!-- manual name=QuantumBand logo=".mark svg" subtitle="The main board: one keyboard, the clock and every instrument of the band" date=2026-12-22 print="All of this and more is in the manual to print, docs/manuals/band.pdf in the project." colophon="QuantumSID is free software and open hardware by Robert Mech. Firmware and pages: GPL-3.0-or-later. Hardware: CERN-OHL-S-2.0. The screenshots show the page against a stand-in for the boards on a PC, with made-up instruments, names and addresses. This manual and the guide on the page are made from one text, docs/manuals/band.md." -->
+<!-- manual name=QuantumBand logo=".mark svg" subtitle="The main board: one keyboard, the clock and every instrument of the band" date=2026-12-23 print="All of this and more is in the manual to print, docs/manuals/band.pdf in the project." colophon="QuantumSID is free software and open hardware by Robert Mech. Firmware and pages: GPL-3.0-or-later. Hardware: CERN-OHL-S-2.0. The screenshots show the page against a stand-in for the boards on a PC, with made-up instruments, names and addresses. This manual and the guide on the page are made from one text, docs/manuals/band.md." -->
 
 <!--
   The source of the manual of the main board and of the guided tours on its page. How to write
@@ -47,7 +47,7 @@ The board has one radio. While it looks for other networks it is away from the c
 
 <!-- tour top area="header.top" icon=".lamps" -->
 
-The bar at the top is on every screen: the four screens of the page, two lamps that say what is connected, and Guide.
+The bar at the top is on every screen: the four screens of the page, two lamps that say what is connected, Guide and Skin.
 
 <!-- shot top go=#live size=1440x900 margin=0 -->
 
@@ -62,6 +62,14 @@ How many instruments are in the band, and whether a keyboard is plugged in. A li
 #### Guide
 <!-- step top-guide target="#guide-key" -->
 Lists every guide of the page, grouped by screen. Choose one, and it goes to its screen and starts. The signpost in a corner of a part starts the guide of that part.
+
+#### Skin
+<!-- step top-skin target="#skin-key" -->
+Changes the look of the page: colours and a few shapes, never where things are. Four of the skins are for colour blind eyes, one for each kind. This browser keeps your pick.
+
+For red-green blindness there are two: Red-green, green weak for the most common kind, and Red-green, red weak for eyes that see red as dark. Blue-yellow, blue weak is for eyes that take blue for green. No colour at all is made of dim greys, for eyes that see no colours and are often dazzled by light. In these four a key that records has a ring and a muted one a line through it. The band can also show one skin on every instrument, with the keys at the bottom of the sheet.
+
+> Note: These four were made with a simulation of each kind. Nobody with one of them has tried them yet.
 
 ## Live
 

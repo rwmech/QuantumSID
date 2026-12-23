@@ -103,6 +103,22 @@ TEST(length_with_a_counter) {
   CHECK_NEAR(r.loop_ms, 480 * kFrame, 1);
 }
 
+TEST(length_of_a_loop_that_ends_with_the_time) {
+  // The second pass of 139 seconds is over at 278, after the last look but one at
+  // the registers, and the time is up at 290, before the next.
+  TuneFile file;
+  melody(file, 78, 0);
+  file.at(0x1040, {0xC6, 0x03, 0xD0, 0x17, 0xA9, 0x58});  // 88 calls for a step
+  file.at(0x1080, {0xE6, 0x10, 0xD0, 0x06, 0xE6, 0x11, 0xD0, 0x02, 0xE6, 0x12,
+                   0x4C, 0x40, 0x10});
+  file.play(0x1080);
+  const TuneLength r = length_of(file, 290);
+  CHECK_EQ(r.end, TUNE_LOOPS);
+  CHECK(!r.rough);
+  CHECK_NEAR(r.loop_ms, 79 * 88 * kFrame, 1);
+  CHECK_NEAR(r.length_ms, 79 * 88 * kFrame, 100);
+}
+
 TEST(length_not_fooled_by_a_verse) {
   // Steps 0 to 49 come 3 times, 24 seconds, before step 50 to 99 follow. The
   // counter at $12 keeps the memory out of it.

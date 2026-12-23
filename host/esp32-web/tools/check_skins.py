@@ -3,7 +3,8 @@
 # Status: complete
 # Required: Python 3 standard library. Runs in the build (tools/build_web.py), in tests/run.py and alone
 #
-#   python tools/check_skins.py           lists the lowest text pair and large pair of each skin, exit 1 if one is too low
+#   python tools/check_skins.py           lists the lowest text pair and large pair of each skin, and what colour blind
+#                                         eyes can tell apart in each, exit 1 if one is too low
 #   python tools/check_skins.py --all     lists every pair
 #   python tools/check_skins.py --root R  checks the files of another copy of the repo, such as an old commit
 #
@@ -15,6 +16,10 @@
 #                 scope. 4.5 to 1 in High contrast
 #   voices        each of the three at least 30 apart from the others in CIELAB (Delta E 1976)
 #   scenes        the eight colours of the scenes of a song at least 20 apart, the same way
+#   eyes          the skins for colour blind eyes, protan, deutan, tritan and nocolor, once more as
+#                 those eyes see them: every text and mark keeps its contrast, and the voices, the
+#                 scenes and the pairs of TOLD stay apart, see EYES. For the other skins the same
+#                 figures are only listed
 #
 # Where the pairs come from:
 #   - every rule of app.css, main.css, loops.css, arrange.css and tracker.css of web_main, guide.css and skins.css that sets
@@ -83,6 +88,30 @@ KNOWN = {("var(--on-rec)", "var(--rec)"): 4.0}
 STRICT = {"contrast"}
 APART = 30.0
 SCENES_APART = 20.0
+# What a colour blind person has to tell apart, by the colours it is drawn with
+TOLD = [
+    ("play, record and a key at rest", ["--accent", "--rec", "--raised"]),
+    ("lit and quiet", ["--accent", "--quiet"]),
+    ("a line that is on and one that is not", ["--accent", "--bad"]),
+    ("a word and an error", ["--text", "--bad"]),
+    ("a value and an error", ["--value", "--bad"]),
+    ("a key pressed and not", ["--accent", "--key"]),
+]
+ROWS = ["--row-beat", "--row-first", "--row-playing", "--row-picked", "--row-cursor"]
+# The kinds, each with a skin of the same id, and how far apart its colours are at least as those
+# eyes see them: voices, all eight scenes, the first five of them, which most songs have, the pairs
+# of TOLD, and the row that plays against the others. CIELAB, for nocolor the lightness only. The
+# bars stand a little below what the four palettes reach. Eight greys that all take a black name
+# and stand out from the black scope cannot be more than 6 apart, so there the number on the block tells
+EYES = {
+    "protan": (45.0, 24.0, 38.0, 34.0, 28.0),
+    "deutan": (45.0, 24.0, 38.0, 34.0, 28.0),
+    "tritan": (45.0, 22.0, 35.0, 34.0, 28.0),
+    "nocolor": (14.0, 4.5, 10.0, 14.0, 6.0),
+}
+# Text that has to be read in those four on every row of steps, the one that plays included
+EYES_TEXT = [(fg, "var(%s)" % row) for fg in ("--v1", "--v2", "--v3", "--row-vel", "--value") for row in ROWS]
+GREY = 6  # nocolor: how much red, green and blue of a colour may differ, so that all eyes see one lightness
 LINE = 3.0  # px: a background layer this thin one way is a line, not a ground for text
 # Custom properties that the script of the page sets on an element, with every value it gives them.
 # A rule that sets one itself, such as .group.osc1, uses its own
@@ -223,6 +252,38 @@ def lab(c):
     return (116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z)))
 
 
+# How a colour looks to somebody who is colour blind, at full strength. The three matrices are those
+# for severity 1.0 of G. M. Machado, M. M. Oliveira and L. A. F. Fernandes, "A Physiologically-based
+# Model for Simulation of Color Vision Deficiency", IEEE Transactions on Visualization and Computer
+# Graphics 15 (6), 2009, from the authors' page
+# https://www.inf.ufrgs.br/~oliveira/pubs_files/CVD_Simulation/CVD_Simulation.html (read 2026-12-23).
+# They are for linear light: the model adds up the light of the three phosphors of a screen
+SEEN_WITH = {
+    "protan": ((0.152286, 1.052583, -0.204868), (0.114503, 0.786281, 0.099216), (-0.003882, -0.048116, 1.051998)),
+    "deutan": ((0.367322, 0.860646, -0.227968), (0.280085, 0.672501, 0.047413), (-0.011820, 0.042940, 0.968881)),
+    "tritan": ((1.255528, -0.076749, -0.178779), (-0.078411, 0.930809, 0.147602), (0.004733, 0.691367, 0.303900)),
+}
+
+
+def seen(c, kind):
+    """The colour as somebody sees it who is protan, deutan or tritan, or sees no colour at all
+    (nocolor: the grey of the same luminance). kind None is full colour vision."""
+    if kind is None:
+        return tuple(c[:3]) + (1.0,)
+
+    def lin(v):
+        v /= 255
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+
+    def back(v):
+        v = min(1.0, max(0.0, v))
+        return 255 * (v * 12.92 if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055)
+    if kind == "nocolor":
+        return (back(luminance(c)),) * 3 + (1.0,)
+    rgb = [lin(v) for v in c[:3]]
+    return tuple(back(sum(m * v for m, v in zip(row, rgb))) for row in SEEN_WITH[kind]) + (1.0,)
+
+
 def layers(background):
     """A resolved background as a list of layers from the top down, each a list of colours: the
     stops of a gradient, or the one colour of the ground. Thin lines are left out."""
@@ -255,8 +316,9 @@ def grounds(background, ground):
     return found
 
 
-def worst(props, fg, bg, ground, alternatives=None):
-    """The lowest contrast of a text colour (CSS) on a background (CSS), and both colours."""
+def worst(props, fg, bg, ground, alternatives=None, kind=None):
+    """The lowest contrast of a text colour (CSS) on a background (CSS), and both colours. With a
+    kind of colour blindness the lower one of full colour vision and of what those eyes see."""
     low = None
     for bg_text in resolve_all(props, bg, alternatives):
         for g in grounds(bg_text, ground):
@@ -264,7 +326,8 @@ def worst(props, fg, bg, ground, alternatives=None):
                 c = rgba(fg_text)
                 if c is None:
                     continue
-                r = ratio(over(c, g) if c[3] < 1 else c, g)
+                c = over(c, g) if c[3] < 1 else c
+                r = min(ratio(c, g), ratio(seen(c, kind), seen(g, kind))) if kind else ratio(c, g)
                 if low is None or r < low[0]:
                     low = (r, fg_text, g)
     return low
@@ -347,6 +410,29 @@ def rule_pairs(all_rules, skin):
     return out
 
 
+def apart(props, names, kind):
+    """The smallest distance between any two of these colours as that kind sees them, and the two."""
+    scope = rgba(resolve(props, "--scope"))
+    low = None
+    for a, b in itertools.combinations(names, 2):
+        x, y = (lab(seen(over(rgba(resolve(props, v)), scope), kind)) for v in (a, b))
+        d = abs(x[0] - y[0]) if kind == "nocolor" else math.sqrt(sum((p - q) ** 2 for p, q in zip(x, y)))
+        if low is None or d < low[0]:
+            low = (d, a, b)
+    return low
+
+
+def eyes_see(props, kind):
+    """(what, distance, one colour, the other, bar) of all that has to be told apart."""
+    voices, scenes, five, told, rows = EYES[kind]
+    found = [("voices",) + apart(props, ["--v1", "--v2", "--v3"], kind) + (voices,),
+             ("scenes",) + apart(props, SCENES, kind) + (scenes,),
+             ("the first five scenes",) + apart(props, SCENES[:5], kind) + (five,)]
+    found += [(what,) + apart(props, names, kind) + (told,) for what, names in TOLD]
+    found += [("the row that plays",) + apart(props, ["--row-playing", row], kind) + (rows,) for row in ("--row-beat", "--row-first")]
+    return found
+
+
 def check(web, every=False, say=print, root=None):
     root = root or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(web))))
     bad = []
@@ -355,14 +441,15 @@ def check(web, every=False, say=print, root=None):
     alternatives = element_values(all_rules)
     for name, (props, extra) in table.items():
         strict = name in STRICT
+        kind = name if name in EYES else None
         ground = rgba(resolve(props, "--ground"))
         text_bar, large_bar = (7.0, 4.5) if strict else (4.5, 3.0)
-        found = [(fg, bg, False, "list", {}) for fg, bg in TEXT + extra] + [(fg, bg, True, "list", {}) for fg, bg in LARGE]
+        found = [(fg, bg, False, "list", {}) for fg, bg in TEXT + extra + (EYES_TEXT if kind else [])] + [(fg, bg, True, "list", {}) for fg, bg in LARGE]
         found += rule_pairs(all_rules, name)
         lowest = {}
         for fg, bg, large, where, own in found:
             try:
-                low = worst(dict(props, **own), fg, bg, ground, alternatives)
+                low = worst(dict(props, **own), fg, bg, ground, alternatives, kind)
             except KeyError as e:
                 bad.append("%s: %s is not set (%s)" % (name, e, where))
                 continue
@@ -377,22 +464,37 @@ def check(web, every=False, say=print, root=None):
                 say("  %-10s %-44s %5.2f  %s" % (name, label, r, where))
             if r + 1e-9 < need:
                 bad.append("%s: %s is %.2f to 1, it needs %.1f (%s)" % (name, label, r, need, where))
-            kind = "large" if large else "text"
-            if kind not in lowest or r < lowest[kind][0]:
-                lowest[kind] = (r, label)
-        scope = rgba(resolve(props, "--scope"))
-        voices = [lab(over(rgba(resolve(props, v)), scope)) for v in ("--v1", "--v2", "--v3")]
-        far = lambda all_of: min(math.sqrt(sum((a - b) ** 2 for a, b in zip(x, y))) for x, y in itertools.combinations(all_of, 2))  # noqa: E731
-        apart = far(voices)
-        scenes = far([lab(rgba(resolve(props, s))) for s in SCENES])
-        if scenes < SCENES_APART:
-            bad.append("%s: two scenes are only %.0f apart, they need %.0f" % (name, scenes, SCENES_APART))
-        if apart < APART:
-            bad.append("%s: two voices are only %.0f apart, they need %.0f" % (name, apart, APART))
+            size = "large" if large else "text"
+            if size not in lowest or r < lowest[size][0]:
+                lowest[size] = (r, label)
+        voices, scenes = apart(props, ["--v1", "--v2", "--v3"], None)[0], apart(props, SCENES, None)[0]
+        if kind != "nocolor":  # that one is held in lightness, below
+            if scenes < SCENES_APART:
+                bad.append("%s: two scenes are only %.0f apart, they need %.0f" % (name, scenes, SCENES_APART))
+            if voices < APART:
+                bad.append("%s: two voices are only %.0f apart, they need %.0f" % (name, voices, APART))
+        if kind:
+            for what, d, a, b, bar in eyes_see(props, kind):
+                if d < bar:
+                    bad.append("%s: %s, %s and %s are %.1f apart for these eyes, they need %.0f" % (name, what, a, b, d, bar))
+        if kind == "nocolor":
+            for v, text in props.items():
+                for c in (rgba(m.group(0)) for m in COLOUR.finditer(text)):
+                    if c and max(c[:3]) - min(c[:3]) > GREY:
+                        bad.append("%s: %s is %s, which is no grey" % (name, v, text))
         say("%-10s text %5.2f %-40s large %5.2f %-34s voices %3.0f apart" % (
-            name, lowest["text"][0], lowest["text"][1], lowest["large"][0], lowest["large"][1], apart))
+            name, lowest["text"][0], lowest["text"][1], lowest["large"][0], lowest["large"][1], voices))
         for page in PAGES:
             bad += page_check(os.path.join(root, page), name, props, root)
+    say("")
+    say("As colour blind eyes see them, the closest two of each. CIELAB, nocolor: lightness only")
+    say("%-10s %-8s %7s %7s %11s %13s   %s" % ("skin", "eyes", "voices", "scenes", "first five", "states, rows", "the closest of these"))
+    for name, (props, _) in table.items():
+        for kind in EYES:
+            found = eyes_see(props, kind)
+            low = min(found[3:], key=lambda f: f[1])
+            say("%-10s %-8s %7.1f %7.1f %11.1f %13.1f   %s%s" % (name, kind, found[0][1], found[1][1], found[2][1], low[1], low[0],
+                                                                "  <- made for these" if name == kind else ""))
     return bad + written_colours(root)
 
 
