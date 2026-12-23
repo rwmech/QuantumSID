@@ -244,6 +244,8 @@ BUGS = [
     ("the_load_goes_on_when_the_counter_comes_round", "stats.h", "static_cast<uint32_t>(idle - idle_)", "static_cast<int64_t>(idle) - idle_"),
     ("stored_order_is_used", "order.h", "std::sort(rank.begin(), rank.end());", ""),
     ("order_with_gaps_and_repeats", "order.h", "uint64_t(1) << 32 | ids[i]", "0"),
+    ("settings_that_could_not_be_saved_are_tried_again", "settings.cpp", "settings are not saved\");\n        again();\n", "settings are not saved\");\n"),
+    ("settings_that_could_not_be_saved_are_tried_again", "settings.cpp", "        g_changed_at = esp_timer_get_time();\n        g_unsaved |= mask;", "        g_unsaved |= mask;"),
     ("order_of_2000_tunes_is_cheap", "order.h", "            from[at] = static_cast<uint16_t>(at);\n            at = next;",
      "            for (size_t k = 0; k < n; k++) list[at] = list[next];\n            from[at] = static_cast<uint16_t>(at);\n"
      "            at = next;"),
