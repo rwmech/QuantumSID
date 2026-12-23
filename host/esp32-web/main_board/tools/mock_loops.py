@@ -426,12 +426,13 @@ class LoopHandler(Handler):  # noqa: F821
                     if text.count(old) != 1:
                         raise SystemExit("%s has changed, look at PATCHES: %s" % (name, old))
                     text = text.replace(old, new)
-            # ?test&only=bars runs only that part, and ?test=arranger the test of the Arranger
-            script = {"test": "loops_test.js", "test=arranger": "arrange_test.js"}.get(url.query.split("&")[0])
+            # ?test&only=bars runs only that part, ?test=arranger the test of the Arranger and
+            # ?test=tracker that of the Tracker
+            script = {"test": "loops_test.js", "test=arranger": "arrange_test.js", "test=tracker": "tracker_test.js"}.get(url.query.split("&")[0])
             if name == "index.html" and script:
                 text = text.replace("</body>", '<script src="/%s"></script>\n</body>' % script)
             return self.reply(200, text.encode(), TYPES[os.path.splitext(name)[1]])  # noqa: F821
-        if name in ("loops_test.js", "arrange_test.js"):
+        if name in ("loops_test.js", "arrange_test.js", "tracker_test.js"):
             with open(os.path.join(HERE, name), encoding="utf-8") as f:
                 return self.reply(200, f.read().encode(), TYPES[".js"])  # noqa: F821
         return Handler.do_GET(self)  # noqa: F821

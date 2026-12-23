@@ -1,8 +1,9 @@
 /*
  * loops_look.js
  * Description: how the Looper page is laid out: all loops on the left, the chosen one on the right.
- *              In the Arranger the song is above and its scenes are on the left
- * Status: complete for loops, songs kept on the board and a song as a MIDI file. arrange.js fills the Arranger
+ *              In the Arranger the song is above and its scenes are on the left, in the Tracker the
+ *              order and the scenes are on the left of the rows
+ * Status: complete for loops, songs kept on the board and a song as a MIDI file. arrange.js fills the Arranger, tracker.js the Tracker
  * Required: base.js, loops.css. loops.js fills it and does what its keys say
  *
  * Nothing in here knows what a loop is. Another layout is another LOOK and other styles, and
@@ -59,7 +60,7 @@ const LOOK = (() => {
   // The clock of the band, and how loops are recorded
   // The same in every view of the song. Another view gets its key here, and its name in VIEWS of loops.js
   const views = () => el('div', { className: 'loop-views', role: 'group', 'aria-label': 'View of the song' },
-    ...[['looper', 'Looper'], ['arranger', 'Arranger']].map(([view, words]) => key('view', words, { show: 'view', view })), small('', 'loop_views'));
+    ...[['looper', 'Looper'], ['arranger', 'Arranger'], ['tracker', 'Tracker']].map(([view, words]) => key('view', words, { show: 'view', view })), small('', 'loop_views'));
   const transport = () => el('div', { className: 'loop-transport', role: 'group', 'aria-label': 'Clock and recording' },
     views(),
     set(key('shelf', 'Song', { show: 'shelf' }, 'loop-file'), small('', 'loop_shelf')),
@@ -77,7 +78,8 @@ const LOOK = (() => {
   // at the top opens, loops.js fills it
   const song = () => el('div', { className: 'loop-songbar', role: 'group', 'aria-label': 'Song' },
     set(small('Song', 'loop_song'), key('songPlay', 'Play song', { show: 'songPlay' }), key('songStop', 'Stop song', { show: 'songStop' }), show('songPlace', 'span', 'loop-label')),
-    el('div', { className: 'arr arr-tools', data: { box: 'arrtools' } }));
+    el('div', { className: 'arr arr-tools', data: { box: 'arrtools' } }),
+    el('div', { className: 'trk trk-bar', data: { box: 'trktools' } }));
 
   // map: what a pad or knob can do with it, see main_board/knobs.h. Without a place: with the
   // instrument that is played
@@ -103,6 +105,7 @@ const LOOK = (() => {
       show('kept', 'p', 'notice loop-notice'),
       barPanel(),
       el('div', { className: 'arr arr-song', data: { box: 'arrsong' } }),
+      el('div', { className: 'trk trk-lay', data: { box: 'trk' } }),
       el('div', { className: 'loop-lay' },
         el('div', { className: 'arr arr-scenes', data: { box: 'arrscenes' } }),
         el('div', { className: 'loop-only' },

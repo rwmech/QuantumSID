@@ -1,0 +1,136 @@
+/*
+ * tracker.css
+ * Description: the Tracker: the order and the scenes of a song on the left, its rows of steps on the right
+ * Status: complete
+ * Required: app.css, which has every colour, loops.css and arrange.css before it, and tracker.js, which
+ *           has these names
+ *
+ * --sc is the colour of a scene, --s1 to --s8, set by tracker.js, and so are --trk-high, the height
+ * that is left for the page, and --beat and --bar, the heights of these. --row is read by it. Where
+ * things are in a row is counted in characters, so the rows have one size of letters.
+ *
+ * Copyright (C) 2026 Robert Mech
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/* The page is as high as the window, and only the rows, the order and the scenes scroll */
+#loops-screen[data-view="tracker"]:not([hidden]) { display: flex; flex-direction: column; box-sizing: border-box; height: var(--trk-high, 100vh); min-height: 620px; padding-bottom: 8px; }
+#loops-screen[data-view="tracker"] > * { flex: none; }
+#loops-screen[data-view="tracker"] :is(.loop-head, .loop-roll, .loop-pager, .loop-sheet) { display: none; }
+#loops-screen[data-view="tracker"] .loop-lay { display: block; }
+#loops-screen[data-view="tracker"] .trk-bar { display: contents; }  /* its keys are in the row of the song */
+#loops-screen[data-view="tracker"] .loop-songbar { gap: 6px 14px; padding-right: 50px; }
+#loops-screen[data-view="tracker"] .loop-edit { min-height: 48px; box-sizing: border-box; }
+.trk-same { color: var(--value); }
+.trk-loops[hidden], .trk-lay [hidden], .trk-tabs { display: none; }
+
+#loops-screen[data-view="tracker"] > .trk-lay { flex: 1 1 0; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / 330px minmax(0, 1fr); gap: 10px; margin-bottom: 8px; }
+
+/* The order and the scenes */
+.trk-side:focus { outline: 0; }
+.trk-side { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.trk-side section { display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 8px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; }
+.trk-order { flex: 1 1 0; }
+.trk-scenes { flex: 0 1 auto; max-height: 54%; }
+.trk-headline { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.trk-headline h2 { font-size: 16px; }
+.trk-headline > .key { margin-left: 4px; }
+.trk-empty { display: grid; justify-items: start; gap: 8px; }
+.trk-empty p { margin: 0; }
+.trk-list, .trk-grid { position: relative; min-height: 60px; overflow: auto; font-size: 14px; user-select: none; outline-offset: 2px; }
+.trk-list { flex: 0 1 auto; }
+.trk-entry { display: grid; grid-template-columns: 30px 26px minmax(0, 1fr) 10px 38px 44px; align-items: center; gap: 0 6px; height: 28px; padding-right: 6px; border-top: 1px solid var(--line); color: var(--value); cursor: pointer; }
+.trk-entry > :is(:first-child, :nth-child(5), :last-child) { text-align: right; }
+:is(.trk-entry, .trk-scene) > :not(.trk-named) { font: 600 14px/26px var(--mono); }
+:is(.trk-entry, .trk-scene) > b:not(.trk-named) { min-width: 24px; line-height: 22px; border-radius: 3px; text-align: center; background: var(--sc); color: var(--on-scene); }
+.trk-named { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 20px; color: var(--text); }
+.trk-entry[aria-selected="true"] { background: var(--pick); box-shadow: inset 3px 0 0 var(--accent); }
+.trk-entry.trk-plays-now > :first-child { text-decoration: underline; text-underline-offset: 3px; color: var(--head); }
+/* The pattern at the cursor plays there too */
+.trk-mark { width: 8px; height: 8px; background: var(--bright); }
+.trk-field { box-shadow: inset 0 0 0 1px var(--head); }
+:is(.trk-list, .trk-grid):focus .trk-field { box-shadow: 0 0 0 2px var(--bright); }
+.trk-tools { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.trk-tools .loop-set { flex-wrap: wrap; }
+.trk-tools .loop-value { min-width: 7ch; }
+#loops-screen .trk-side .key { min-width: 32px; padding: 0 8px; }
+.trk-tools select { flex: 1 1 90px; min-width: 0; }
+#loops-screen .trk-tools input { flex: 1 1 110px; min-width: 0; text-align: left; }
+
+.trk-scene { display: grid; grid-template-columns: 30px repeat(var(--cols, 4), minmax(30px, 1fr)); align-items: center; height: 28px; width: max-content; min-width: 100%; border-top: 1px solid var(--line); background: var(--panel); }
+.trk-scene > * { text-align: center; cursor: pointer; color: var(--value); }
+.trk-scene > .quiet, .trk-tracks > span { color: var(--quiet); }
+.trk-scene > b { position: sticky; left: 0; min-width: 0; margin-right: 6px; }
+.trk-tracks { position: sticky; top: 0; z-index: 1; height: 24px; border: 0; }
+.trk-tracks .trk-mine { color: var(--value); }
+.trk-scene.trk-here { background: var(--pick); }
+.trk-scene > .trk-also { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; color: var(--head); }
+
+/* The rows: one place that scrolls both ways. The heads stay on top, the numbers on the left */
+.trk-rows { --row: 21px; position: relative; overflow: auto; background: var(--scope); border: 1px solid var(--glass-line); border-radius: 3px; overscroll-behavior: contain; user-select: none; cursor: cell; }
+.trk-inner { position: relative; width: max-content; min-width: 100%; }
+.trk-top { position: sticky; top: 0; z-index: 3; display: flex; width: max-content; min-width: 100%; background: var(--panel); border-bottom: 1px solid var(--line); cursor: default; }
+.trk-corner { position: sticky; left: 0; z-index: 1; flex: none; box-sizing: border-box; width: 66px; margin: 0; padding: 0 4px; background: var(--panel); color: var(--quiet); font-size: 12px; line-height: 44px; white-space: nowrap; }
+.trk-heads { display: flex; }
+.trk-head { flex: none; box-sizing: border-box; display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 4px 0 0; border-left: 1px solid var(--line); overflow: hidden; }
+.trk-head.trk-gone { padding: 0 6px; font-size: 12px; line-height: 15px; white-space: normal; }
+#loops-screen .trk-head .key { flex: none; min-width: 32px; padding: 0; }
+#loops-screen .trk-head .trk-who { flex: 1; min-width: 0; height: 100%; justify-content: flex-start; gap: 8px; padding: 0 6px; border-color: transparent; background: none; box-shadow: none; color: var(--text); text-align: left; }
+#loops-screen .trk-head .trk-who[aria-pressed="true"] { box-shadow: inset 0 3px 0 var(--accent); }
+.trk-who b { font: 600 14px var(--mono); color: var(--value); }
+.trk-who > span { display: grid; min-width: 0; line-height: 17px; }
+.trk-who > span > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trk-who .trk-plays { font: 12px/15px var(--mono); color: var(--value); }
+.trk-under { display: flex; }
+.trk-under, .trk-probe { font: 14px/var(--row) var(--mono); }
+.trk-nums { position: sticky; left: 0; z-index: 2; flex: none; width: 66px; box-sizing: border-box; background: var(--scope); border-right: 1px solid var(--glass-line); color: var(--row-num); text-align: right; cursor: default; }
+.trk-nums .trk-beat { padding-right: 8px; }
+.trk-nums .trk-inscene { box-shadow: inset 4px 0 0 var(--sc); }
+.trk-nums .trk-beat .trk-barnum { color: var(--accent-ink); }
+.trk-nums .trk-first .trk-barnum { font-weight: 700; box-shadow: inset 0 2px 0 var(--sc); }
+.trk-body { position: relative; flex: none; }
+.trk-body > .trk-paper { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(var(--row-first) var(--row), transparent 0) 0 0 / 100% var(--bar, 336px), linear-gradient(var(--row-beat) var(--row), transparent 0) 0 0 / 100% var(--beat, 84px); }
+.trk-col { position: absolute; top: 0; bottom: 0; box-sizing: border-box; border-left: 1px solid var(--line); }
+.trk-col.trk-muted { opacity: .5; }
+.trk-beat { position: absolute; left: 0; right: 0; contain: layout style; }
+.trk-rows .trk-beat p { margin: 0; height: var(--row); line-height: var(--row); white-space: pre; color: var(--row-none); }
+.trk-nums .trk-beat p { color: inherit; }
+.trk-beat span { position: relative; color: var(--row-vel); }
+.trk-beat .v1 { color: var(--v1); }
+.trk-beat .v2 { color: var(--v2); }
+.trk-beat .v3 { color: var(--v3); }
+.trk-beat .value { color: var(--value); }
+.trk-beat .more { text-decoration: underline dotted; }
+.trk-beat u { position: absolute; left: -5px; width: 4px; height: 3px; margin-top: -1px; background: var(--accent); }
+.trk-waits { opacity: .4; }
+.trk-now { position: absolute; top: 0; left: 0; right: 0; height: var(--row); background: var(--row-playing); pointer-events: none; }
+.trk-cursor, .trk-picked { position: absolute; top: 0; left: 0; box-sizing: border-box; pointer-events: none; }
+.trk-cursor { border: 2px solid var(--bright); }
+.trk-picked { background: var(--row-picked); opacity: .7; }
+.trk-rows:not(:focus) .trk-cursor { border-style: dotted; }
+.trk-probe { position: absolute; visibility: hidden; top: 0; left: 0; white-space: pre; }
+
+/* No room for both: two keys say which one is shown */
+@media (max-width: 1280px), (max-height: 860px) {
+  .trk-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .trk-side section { flex: 1 1 0; max-height: none; }
+  .trk-side[data-tab="order"] .trk-scenes, .trk-side[data-tab="scenes"] .trk-order, .trk-headline h2 { display: none; }
+}
+@media (pointer: coarse) {
+  .trk-rows { --row: 28px; }
+  .trk-entry, .trk-scene { height: 40px; }
+  .trk-head { height: 46px; }
+  #loops-screen .trk-head .key { min-width: 40px; min-height: 40px; }
+}
+/* Tablet: the left side takes less, and so do the keys at the top */
+@media (max-width: 1280px) {
+  #loops-screen[data-view="tracker"] > .trk-lay { grid-template-columns: 272px minmax(0, 1fr); }
+  #loops-screen .trk-side .key { min-height: 40px; min-width: 40px; padding: 0 4px; }
+  .trk-tools, .trk-tools .loop-set { gap: 4px; }
+  #loops-screen[data-view="tracker"] .loop-edit { gap: 6px 10px; }
+  .trk-entry { grid-template-columns: 26px 26px minmax(0, 1fr) 8px 30px 34px; gap: 0 4px; }
+}
+@media (max-width: 720px) {
+  #loops-screen[data-view="tracker"]:not([hidden]) { height: auto; }
+  #loops-screen[data-view="tracker"] > .trk-lay { grid-template: auto 70vh / minmax(0, 1fr); }
+}

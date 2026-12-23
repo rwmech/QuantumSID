@@ -3,13 +3,8 @@
  * Description: the Arranger, the view of the Looper page that shows a song over time: the order of
  *              its scenes with a lane for each instrument, and the scenes as a table
  * Status: complete for scenes and the order
- * Required: base.js, loops_look.js (where it goes), loops.js (the editor of the notes, the line of
- *           requests, DO and SHOW), arrange.css, and GET /api/song with the song edits of
- *           POST /api/loops as main_board/loops/README.md has them
- *
- * The page has a copy of the song. An edit changes the copy at once and goes to the board in the
- * same line as the edits of notes and undo, with the number the song had. If the board refuses it,
- * or an undo changes the song, what was made on the old copy goes and the song is read again.
+ * Required: base.js, loops_look.js (where it goes), loops.js (the editor of the notes, DO and SHOW),
+ *           song.js (the song, its edits and what is picked) and arrange.css
  *
  * Names of scenes and instruments come from outside. They are only ever put on the page as text.
  *
@@ -30,228 +25,6 @@ const ARRANGE = (() => {
   const HOLD_MS = 350;         // a finger held this long on a block drags it, before that it scrolls
   const MOVE_PX = 6;           // a press that moves less is a click
   const EDGE_PX = 40;          // this near to a side while dragging, the song scrolls
-  const MOST = { scenes: 32, entries: 128, bars: 255, name: 23 };  // as common/band_song.h
-  const SILENT = -1, ON = -2;
-  const COLOURS = 8;           // --s1 to --s8 of every skin
-
-  // The song ------------------------------------------------------------------------------
-
-  let doc = null;       // as GET /api/song has it, with the edits that are on their way
-  let number = -1;      // of the song on the board, as it answered last
-  let era = 0;          // another one when the copy is given up: edits made before it are dropped
-  let made = 0;         // another one when the copy is: read anew, or edited here. Numbers of blocks from before do not count then
-  let pending = 0;      // edits that have no answer yet
-  let old = true;       // to be read again
-  let reading = false;
-  let entry = -1;       // the block that is picked
-  let cell = { scene: 0, track: 0 };  // of the table
-  let version = 0;      // counts what changes the picture
-  let pause = 0, notBefore = 0;  // after a song that did not come: how long until it is asked for again
-
-  const colourOf = (scene) => '--s' + (scene % COLOURS + 1);
-  const sceneName = (s) => doc.scenes[s]?.name || 'Scene ' + (s + 1);
-  const total = () => doc.order.reduce((n, [, b]) => n + b, 0);
-  const startOf = (e) => doc.order.slice(0, e).reduce((n, [, b]) => n + b, 0);
-
-  function changed() {
-    version++;
-    entry = clamp(entry, -1, (doc?.order.length || 0) - 1);
-    cell.scene = clamp(cell.scene, 0, Math.max(0, (doc?.scenes.length || 0) - 1));
-  }
-
-  // show(), if it can be seen
-  function later() {
-    if (state?.loops && !looper().hidden && view === 'arranger') show();
-  }
-
-  async function read() {
-    if (reading || pending || performance.now() < notBefore) return;
-    reading = true;
-    const mine = era;
-    let block = null;
-    try {
-      const got = await request('/api/song', { signal: AbortSignal.timeout(LIMIT_MS) });
-      pause = notBefore = 0;
-      if (mine === era && !pending && !pressed) {
-        const now = { repeat: got.repeat, scenes: got.scenes, order: got.order };
-        if (doc) block = keepPicks(doc, now);
-        doc = now;
-        made++;
-        number = got.changed;
-        old = false;
-        changed();
-      }
-    } catch (e) {  // not at once again, and each time a longer pause
-      pause = clamp(pause * 2, 500, 8000);
-      notBefore = performance.now() + pause;
-      setTimeout(later, pause + 10);
-    }
-    reading = false;
-    later();
-    paintLoops();  // the block that was picked may be gone
-    if (block !== null) (keysOf()[block] || parts.order).focus({ preventScroll: true });
-  }
-
-  function giveUp() {
-    sendHeld();
-    era++;
-    old = true;
-  }
-
-  // Where one of a list is after somebody changed the list. What is the same in front of the change
-  // and behind it stays. -1 if it is gone, or if that cannot be told
-  function placeIn(was, now, i, same, near = same) {
-    if (!was[i]) return -1;
-    if (was.length === now.length) {
-      const others = was.filter((one, k) => !same(one, now[k])).length;
-      return same(was[i], now[i]) || others === 1 || near(was[i], now[i]) ? i : -1;
-    }
-    const least = Math.min(was.length, now.length);
-    let front = 0, back = 0;
-    while (front < least && same(was[front], now[front])) front++;
-    while (back < least - front && same(was[was.length - 1 - back], now[now.length - 1 - back])) back++;
-    return i < front ? i : i >= was.length - back ? i + now.length - was.length : -1;
-  }
-
-  // The song is another one than the page has: what is picked, what has the focus and a name that is
-  // being typed stay with their block and scene, wherever these are now. Returns the block that gets
-  // the focus, -1 if the one that had it is gone, or null
-  function keepPicks(was, now) {
-    const as = (s) => JSON.stringify(s), cells = (s) => s.cells.join();
-    const sceneTo = (i) => placeIn(was.scenes, now.scenes, i, (a, b) => as(a) === as(b), (a, b) => cells(a) === cells(b) || (!!a.name && a.name === b.name));
-    const to = was.scenes.map((s, i) => sceneTo(i));
-    const order = was.order.map(([s, bars]) => [to[s] ?? -1, bars]);
-    const entryTo = (i) => placeIn(order, now.order, i, (a, b) => a[0] === b[0] && a[1] === b[1]);
-    const at = document.activeElement, block = at?.closest?.('.arr-block'), row = at?.closest?.('.arr-table [data-scene]');
-    if (row) row.dataset.scene = to[row.dataset.scene] ?? -1;  // where showTable() looks for it
-    const typed = at === parts.name && at.value.trim() !== was.scenes[cell.scene]?.name, scene = to[cell.scene] ?? -1;
-    if (typed && scene < 0) {
-      parts.name.value = now.scenes[clamp(cell.scene, 0, now.scenes.length - 1)]?.name ?? '';
-      toast('The scene you were naming was changed or deleted meanwhile, so the name was not set');
-    }
-    if (scene >= 0) cell.scene = scene;
-    entry = entryTo(entry);
-    return block ? entryTo(Number(block.dataset.entry)) : null;
-  }
-
-  // What the board does with an edit, on the copy of the page. As apply() in song_edit.cpp
-  const APPLY = {
-    setCell: (d, b) => { d.scenes[b.scene].cells[b.track] = b.play; },
-    addScene: (d, b) => { d.scenes.push({ name: b.name || '', cells: b.cells ? [...b.cells] : Array(12).fill(SILENT) }); },
-    copyScene: (d, b) => { d.scenes.push({ name: b.name ?? d.scenes[b.scene].name, cells: [...d.scenes[b.scene].cells] }); },
-    deleteScene: (d, b) => {
-      d.scenes.splice(b.scene, 1);
-      d.order = d.order.filter(([s]) => s !== b.scene).map(([s, bars]) => [s > b.scene ? s - 1 : s, bars]);
-    },
-    nameScene: (d, b) => { d.scenes[b.scene].name = b.name; },
-    addEntry: (d, b) => { d.order.splice(b.at ?? d.order.length, 0, [b.scene, b.bars]); },
-    copyEntry: (d, b) => { d.order.splice(b.entry + 1, 0, [...d.order[b.entry]]); },
-    deleteEntry: (d, b) => { d.order.splice(b.entry, 1); },
-    moveEntry: (d, b) => { d.order.splice(b.to, 0, ...d.order.splice(b.entry, 1)); },
-    setEntry: (d, b) => { d.order[b.entry] = [b.scene ?? d.order[b.entry][0], b.bars ?? d.order[b.entry][1]]; },
-    repeatSong: (d, b) => { d.repeat = b.on; },
-  };
-
-  // What was sent, or null. wait: it goes out after that
-  function edit(what, more, wait = null) {
-    if (offline()) return null;
-    if (!doc || old) {
-      toast('The song is being read. Try again in a moment');
-      return null;
-    }
-    sendHeld();  // that was first
-    const body = { do: what, ...more }, mine = era, was = what === 'deleteScene' && { scenes: [...doc.scenes], order: doc.order };
-    APPLY[what](doc, body);
-    made++;
-    if (was) keepPicks(was, doc);
-    pending++;
-    changed();
-    inLine = inLine.then(async () => {
-      await wait;
-      if (mine !== era) {
-        pending--;
-        if (old) read();
-        return;
-      }
-      body.changed = number;
-      const reply = await send(trackNow(), '/api/loops', JSON.stringify(body));  // what is wrong is said
-      pending--;
-      if (reply) number = reply.song;
-      else giveUp();
-      if (old) read();
-    });
-    showLoops();
-    return body;
-  }
-
-  // A key of the computer that is held down makes one edit, which grows with each repeat and goes out
-  // when the key is let go. So it is one request and one step of undo
-  let held = null;  // { code, era, body, go }
-  function sendHeld() {
-    held?.go();
-    held = null;
-  }
-  function hold(e, what, more) {
-    let go = null;
-    const body = edit(what, more, new Promise((done) => { go = done; }));
-    if (body) held = { code: e.code, era, body, go };
-    return body;
-  }
-  const goesOn = (e) => e.repeat && held?.code === e.code && held.era === era;
-
-  function keyBars(e, n, by) {
-    const at = goesOn(e) ? held.body.entry : n, bars = clamp(doc.order[at][1] + by, 1, MOST.bars);
-    if (bars === doc.order[at][1]) return;
-    if (goesOn(e)) {
-      held.body.bars = bars;
-      APPLY.setEntry(doc, held.body);
-      changed();
-      showLoops();
-    } else if (!e.repeat) hold(e, 'setEntry', { entry: n, bars });
-  }
-
-  function keyMove(e, n, by) {
-    const from = goesOn(e) ? held.body.to : n, to = from + by;
-    if (to < 0 || to >= doc.order.length) return;
-    if (goesOn(e)) {
-      APPLY.moveEntry(doc, { entry: from, to });
-      held.body.to = to;
-    } else if (e.repeat || !hold(e, 'moveEntry', { entry: n, to })) return;
-    pickEntry(to, true);
-  }
-
-  // Undo and redo may have changed the song. What was made after that was made on what is gone
-  function wentBack(song) {
-    if (song === number || !doc) return;
-    if (pending) toast('The song was changed back first, so what came after it was not done. Try again');
-    giveUp();
-    read();
-  }
-
-  // Which pattern a track plays in each entry: { play: slot or -1, on: it goes on, since: the bar where it began }
-  function played(track) {
-    const out = [];
-    let now = { play: SILENT, since: 0 }, bar = 0;
-    for (const [scene, bars] of doc.order) {
-      const play = doc.scenes[scene]?.cells[track] ?? SILENT;
-      if (play !== ON) now = { play, since: bar };
-      out.push({ ...now, on: play === ON });
-      bar += bars;
-    }
-    return out;
-  }
-
-  // Instruments of the band, and what a scene has for a place where none is
-  function lanes() {
-    const there = units().map((u) => u.place - 1);
-    const more = doc ? Array.from({ length: 12 }, (_, t) => t).filter((t) => !there.includes(t) && doc.scenes.some((s) => s.cells[t] !== SILENT)) : [];
-    return [...there, ...more].sort((a, b) => a - b);
-  }
-
-  const barsOf = (track, slot) => copyOf(track, slot)?.bars ?? (slot === openSlot(track) && loopAt(track) ? loopAt(track).bars : patternAt(track, slot)?.[1]);
-  const isEmpty = (track, slot) => !patternAt(track, slot) && !(slot === openSlot(track) && loopAt(track)?.events);
-  // An entry begins as long as the longest pattern of its scene
-  const lengthOf = (scene) => Math.max(0, ...doc.scenes[scene].cells.map((play, t) => (play >= 0 && !isEmpty(t, play) ? barsOf(t, play) || 0 : 0))) || 4;
 
   // The loops whose notes are in the picture
   function onPage() {
@@ -261,134 +34,13 @@ const ARRANGE = (() => {
     return [...seen].map((id) => [id % 16, id >> 4]);
   }
 
-  // What the keys do ------------------------------------------------------------------------
-
-  // The instrument the keyboard plays is the one that is edited, as on the Looper
-  function choose(track) {
-    if (track !== trackSoon() && unitAt(track + 1)) DO.choose(track);
-  }
-
-  function pickCell(scene, track) {
-    cell = { scene, track };
-    const play = doc.scenes[scene].cells[track];
-    choose(track);
-    if (play >= 0 && loopAt(track)) pickPattern(track, play);
-    changed();
-    showLoops();
-  }
-
-  // The pattern that an instrument plays in an entry, also if it goes on with it. The track is named,
-  // since the editor has the one before until the board says that another one is chosen
-  function showPattern(e, track) {
-    const r = played(track)[e];
-    if (r?.play >= 0 && loopAt(track)) pickPattern(track, r.play);
-  }
-
-  function pickEntry(e, focus = false) {
-    entry = e;
-    if (doc.order[e]) cell = { scene: doc.order[e][0], track: trackSoon() };
-    showPattern(e, trackSoon());
-    changed();
-    showLoops();
-    const k = keysOf()[e], { scroll } = parts, was = scroll.scrollLeft;
-    if (focus) k?.focus({ preventScroll: true });
-    k?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    if (scroll.scrollLeft !== was) seeOther(scroll.scrollLeft);
-  }
-
-  function addEntry(scene, at) {
-    if (!doc?.scenes[scene]) return;
-    if (doc.order.length >= MOST.entries) toast('The order of a song has ' + MOST.entries + ' blocks at most');
-    else if (edit('addEntry', { scene, bars: lengthOf(scene), at })) pickEntry(at);
-  }
-  const behind = () => (entry < 0 ? doc.order.length : entry + 1);
-
-  function moveEntry(from, to) {
-    if (!doc?.order[from] || to === from || to < 0 || to >= doc.order.length) return;
-    if (edit('moveEntry', { entry: from, to })) pickEntry(to);
-  }
-
-  function setBars(e, bars) {
-    const now = clamp(bars, 1, MOST.bars);
-    if (doc?.order[e] && now !== doc.order[e][1]) edit('setEntry', { entry: e, bars: now });
-  }
-
-  function addScene(more) {
-    if (!doc) return;
-    if (doc.scenes.length >= MOST.scenes) {
-      toast('A song has ' + MOST.scenes + ' scenes at most');
-      return;
-    }
-    const at = doc.scenes.length;
-    if (edit(more.scene === undefined ? 'addScene' : 'copyScene', more)) {
-      cell = { ...cell, scene: at };
-      changed();
-      showLoops();
-    }
-  }
-
-  // The pattern that is open on each instrument, if it has notes
-  const openCells = () => Array.from({ length: 12 }, (_, t) => (loopAt(t)?.events && unitAt(t + 1) ? openSlot(t) : SILENT));
-
-  // From a bar of the whole song. The band runs if it stands still, as with Play song
-  async function playFrom(bar) {
-    let e = 0, left = bar;
-    while (doc?.order[e] && left >= doc.order[e][1]) left -= doc.order[e++][1];
-    if (!doc?.order[e] || offline()) return;
-    const mine = era;
-    inLine = inLine.then(async () => {
-      if (mine !== era) return null;
-      return send(trackNow(), '/api/loops', JSON.stringify({ do: 'song', play: e, bar: left, changed: number }));
-    });
-    if (!await inLine) return;
-    follows = true;
-    if (!state.clock.running) clock('run');
-  }
-
-  // A key can be pressed when the block or the scene it is for is gone. Then it does nothing
-  const onBlock = (act) => () => { if (doc?.order[entry]) act(); };
-  const onScene = (act) => (track, node) => { if (doc?.scenes[cell.scene]) act(track, node); };
   Object.assign(DO, {
-    arrRepeat: () => { if (doc) edit('repeatSong', { on: !doc.repeat }); },
     arrZoom: (track, node) => zoomTo(zoom + Number(node.dataset.by)),
-    arrFollow: () => { follows = !follows; paintLoops(); },
     arrEntry: (track, node) => { if (!dragged && doc?.order[node.dataset.entry]) pickEntry(Number(node.dataset.entry)); },
-    arrTo: (track, node) => { if (doc?.order[entry]) edit('setEntry', { entry, scene: Number(node.value) }); },
-    arrLess: onBlock(() => setBars(entry, doc.order[entry][1] - 1)),
-    arrMore: onBlock(() => setBars(entry, doc.order[entry][1] + 1)),
-    arrBack: () => moveEntry(entry, entry - 1),
-    arrForth: () => moveEntry(entry, entry + 1),
-    arrCopy: onBlock(() => {
-      if (doc.order.length >= MOST.entries) toast('The order of a song has ' + MOST.entries + ' blocks at most');
-      else if (edit('copyEntry', { entry })) pickEntry(entry + 1);
-    }),
-    arrDelete: onBlock(() => edit('deleteEntry', { entry })),
-    arrHere: onBlock(() => playFrom(startOf(entry))),
-    arrEnd: onScene(() => addEntry(cell.scene, doc.order.length)),
     arrScene: (track, node) => { if (!dragged && doc?.scenes[node.dataset.scene]) pickCell(Number(node.dataset.scene), trackSoon()); },
-    arrCell: (track, node) => { if (doc?.scenes[node.dataset.scene]) pickCell(Number(node.dataset.scene), Number(node.dataset.col)); },
-    arrPlay: onScene((track, node) => {
-      const play = Number(node.dataset.play);
-      if (doc.scenes[cell.scene].cells[cell.track] !== play && !edit('setCell', { ...cell, play })) return;
-      pickCell(cell.scene, cell.track);
-    }),
-    arrNew: () => addScene({}),
-    arrFromLoops: () => addScene({ cells: openCells() }),
-    arrAdd: onScene(() => addEntry(cell.scene, behind())),
-    arrCopyScene: onScene(() => addScene({ scene: cell.scene })),
-    arrDeleteScene: onScene(() => edit('deleteScene', { scene: cell.scene })),
-    arrName: onScene((track, node) => {
-      const name = node.value.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(^|[^\ud800-\udbff])[\udc00-\udfff]/g, '$1').trim();  // no half of a character
-      if (new TextEncoder().encode(name).length > MOST.name) toast('That name is too long. ' + MOST.name + ' letters at most, fewer with accents');
-      else if (name !== doc.scenes[cell.scene].name) edit('nameScene', { scene: cell.scene, name });
-    }),
   });
-
-  const withEntry = (n) => { n.disabled = !doc?.order[entry]; };
   Object.assign(SHOW, {
-    arrRepeat: (n) => { n.disabled = !doc; press(n, doc?.repeat); },
     arrZoom: (n) => { const to = zoom + Number(n.dataset.by); n.disabled = to < 0 || to >= ZOOMS.length; },
-    arrFollow: (n) => press(n, follows),
     arrWhat: (n) => text(n, doc?.order[entry] ? 'Block ' + (entry + 1) + ' of ' + doc.order.length : doc?.order.length ? 'Pick a block of the order' : ''),
     arrTo: (n) => {
       const names = doc ? doc.scenes.map((s, i) => (i + 1) + ' ' + sceneName(i)) : [], was = names.join('\n');
@@ -397,21 +49,15 @@ const ARRANGE = (() => {
       n.disabled = !doc?.order[entry];
       n.value = n.disabled ? '' : String(doc.order[entry][0]);
     },
-    arrBars: (n) => text(n, doc?.order[entry] ? many(doc.order[entry][1], 'bar') : '...'),
-    arrLess: (n) => { n.disabled = !(doc?.order[entry]?.[1] > 1); },
-    arrMore: (n) => { n.disabled = !(doc?.order[entry]?.[1] < MOST.bars); },
-    arrBack: (n) => { n.disabled = !(entry > 0); },
-    arrForth: (n) => { n.disabled = !(entry >= 0 && entry < doc?.order.length - 1); },
-    arrCopy: withEntry, arrDelete: withEntry, arrHere: withEntry,
     arrLane: (n, track) => text(n, unitAt(track + 1).here ? 'Pattern ' + (openSlot(track) + 1) + (loopAt(track).mute ? ', muted' : '') : 'Away'),
   });
-  for (const name of [...Object.keys(DO), ...Object.keys(SHOW)]) if (name.startsWith('arr') && name !== 'arrLane') FREE.add(name);
+  freeKeys('arr');
+  FREE.delete('arrLane');
 
   // How it is laid out ------------------------------------------------------------------------
 
   const { key, show: shown, set, small, pick } = LOOK.editor;
   let zoom = recalled('song-zoom', [1, 2, 3], 2) - 1;  // kept from 1, since nothing kept reads as 0
-  let follows = true;  // the song scrolls with the line that plays, until somebody scrolls
   let parts = null;    // the nodes that stay
 
   const keysOf = () => [...parts.order.children];
@@ -460,19 +106,18 @@ const ARRANGE = (() => {
     for (const box of $$('.arr', looper())) {
       box.addEventListener('pointerdown', down);
       box.addEventListener('keydown', onKey);
-      box.addEventListener('click', clicked, true);
+      box.addEventListener('click', (e) => {
+        const node = e.target.closest('button');  // not every browser gives it the focus
+        if (e.detail > 0 && node && document.activeElement !== node) node.focus({ preventScroll: true });
+      }, true);
     }
-    addEventListener('pointerdown', firstDown, true);
-    addEventListener('keydown', firstKey, true);
-    addEventListener('keyup', keyUp, true);
-    addEventListener('focusin', (e) => { inside = !!e.target.closest?.('.arr'); });
     boxOf('arrsong').addEventListener('touchmove', still, { passive: false });
     boxOf('arrscenes').addEventListener('touchmove', still, { passive: false });
     addEventListener('pointermove', move);
     addEventListener('pointerup', up);
     addEventListener('pointercancel', up);
     addEventListener('blur', () => { drop(false); sendHeld(); began.clear(); comesUp(0); });
-    addEventListener('skin', () => { pictures.clear(); version++; });
+    addEventListener('skin', () => { pictures.clear(); songVersion++; });
   }
 
   // The table and the left side are made again when something in them changes, the blocks stay, as
@@ -485,11 +130,10 @@ const ARRANGE = (() => {
       return;
     }
     missed = false;
-    if (!pending && !old && state.loops.song.changed !== number && fresh()) old = true;  // changed by somebody else
-    if (old) read();
+    checkSong();
     const none = !units().length;
     const rows = lanes();
-    const as = [version, zoom, trackNow(), slotOf(trackNow()), patterns.changed, none, openCells().some((c) => c >= 0),
+    const as = [songVersion, zoom, trackNow(), slotOf(trackNow()), patterns.changed, none, openCells().some((c) => c >= 0),
       ...rows.map((t) => (unitAt(t + 1) ? nameOf(t) + unitAt(t + 1).here : ''))].join('/');
     if (as === drawnAs) return;
     drawnAs = as;
@@ -604,12 +248,6 @@ const ARRANGE = (() => {
 
   const sizes = () => ({ ruler: parts.ruler.offsetHeight, order: parts.order.offsetHeight, lane: parts.heads.lastElementChild?.offsetHeight || 60 });
   const barAt = (x) => Math.floor((x - parts.scroll.getBoundingClientRect().left + parts.scroll.scrollLeft) / ZOOMS[zoom]);
-  function entryAt(bar) {
-    let e = 0, left = bar;
-    while (doc.order[e] && left >= doc.order[e][1]) left -= doc.order[e++][1];
-    return bar >= 0 && doc.order[e] ? e : -1;
-  }
-
   function pictureOf(track, slot, tall) {
     const id = loopId(track, slot), p = copyOf(track, slot);
     if (!p || !p.events.length) return null;
@@ -645,7 +283,7 @@ const ARRANGE = (() => {
     const g = canvas.getContext('2d'), font = getComputedStyle(document.body).fontFamily;
     g.scale(sharp, sharp);
     g.font = '12px ' + font;
-    const end = total(), every = [1, 2, 4, 8, 16, 32].find((n) => n * px >= 56);
+    const end = totalBars(), every = [1, 2, 4, 8, 16, 32].find((n) => n * px >= 56);
     for (let b = Math.max(0, Math.floor(from / px / every) * every); b < end && b * px < from + w; b += every) {
       const x = Math.round(b * px - from);
       g.fillStyle = colour('--axis');
@@ -740,13 +378,6 @@ const ARRANGE = (() => {
     follows = false;
   }
 
-  // Where the song is, in bars, or -1
-  function songAt() {
-    const s = state.loops.song;
-    if (!s?.playing || s.entry < 0 || !state.clock.running || !doc?.order[s.entry]) return -1;
-    return clamp(startOf(s.entry) + Math.max(0, (bandTick() - s.began) / barTicks()), 0, total());
-  }
-
   let lit = -1, litBar = -1;
   function frame() {
     if (!parts || !doc || parts.time.hidden) return;
@@ -779,45 +410,6 @@ const ARRANGE = (() => {
     draw();
   }
 
-  // What is pressed ---------------------------------------------------------------------------------
-  // The browser makes a click only if what went down is still there when it comes up. So while a key,
-  // a block or a lane is held, by mouse, finger or Space, nothing is made again and the song stays as it
-  // is on the page. A drag is such a press too. If the song was changed elsewhere meanwhile, what comes
-  // of it has the old number, and the board refuses it in words
-
-  let pressed = false, missed = false, freed = 0;
-
-  function firstDown(e) {
-    sendHeld();
-    const on = e.target.closest?.('.arr') && e.target.closest('button, canvas, .arr-ruler');
-    inside = !!e.target.closest?.('.arr') && !!e.target.closest('button, input, select, .arr-ruler, .arr-order, .arr-empty');
-    if (!on || e.button > 0) return;
-    clearTimeout(freed);
-    pressed = true;
-  }
-
-  // The click comes right behind, with a finger a little later. Space or another finger that comes up
-  // while something is dragged does not end that
-  function comesUp(ms) {
-    if (!pressed || drag) return;
-    clearTimeout(freed);
-    freed = setTimeout(free, ms);
-  }
-  function free() {
-    clearTimeout(freed);
-    pressed = false;
-    if (missed) later();
-  }
-  function clicked(e) {
-    if (pressed && !drag) {
-      pressed = false;
-      clearTimeout(freed);
-      if (missed) setTimeout(later);
-    }
-    const node = e.target.closest('button');  // not every browser gives it the focus
-    if (e.detail > 0 && node && document.activeElement !== node) node.focus({ preventScroll: true });
-  }
-
   // Dragging --------------------------------------------------------------------------------------
   // A scene onto the order, a block along it, or its right edge. A mouse drags at once. A finger
   // scrolls, and drags a scene or a block when it was held for a moment. The edge drags at once
@@ -835,8 +427,8 @@ const ARRANGE = (() => {
     if (chip) Object.assign(mine, { kind: 'scene', scene: Number(chip.dataset.scene) });
     else Object.assign(mine, { kind: e.target.closest('.arr-edge') ? 'edge' : 'entry', entry: Number(block.dataset.entry) });
     if (mine.kind === 'edge') mine.bars = mine.was = doc.order[mine.entry][1];
-    mine.era = era;
-    mine.made = made;
+    mine.era = songEra;
+    mine.made = songMade;
     drag = mine;
     if (mine.touch && mine.kind !== 'edge') mine.timer = setTimeout(() => { if (drag === mine) { mine.held = true; begin(); } }, HOLD_MS);
   }
@@ -908,7 +500,7 @@ const ARRANGE = (() => {
     if (!d.on) return;
     dragged = true;
     setTimeout(() => { dragged = false; }, 50);
-    const wants = good && (d.kind === 'edge' ? d.bars !== d.was : d.over), same = wants && d.era === era && d.made === made;
+    const wants = good && (d.kind === 'edge' ? d.bars !== d.was : d.over), same = wants && d.era === songEra && d.made === songMade;
     if (wants && !same) toast('The song has changed meanwhile, so nothing was changed. Look and try again');  // another block has that number now
     if (d.kind === 'edge') {
       if (same) {
@@ -921,39 +513,6 @@ const ARRANGE = (() => {
       if (d.kind === 'scene') addEntry(d.scene, d.at);
       else moveEntry(d.entry, d.at > d.entry ? d.at - 1 : d.at);
     }
-  }
-
-  // Keys of the computer ----------------------------------------------------------------------------
-
-  // Those of the notes are not for here: Delete on a block must not delete notes. Undo, the keys F1
-  // to F11 and Space work everywhere
-  const forAll = (e) => /^F\d+$/.test(e.key) || ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key)) || e.key === ' ';
-  let inside = false;        // the last thing that had the focus is here
-  const began = new Set();   // the keys that went down here and are still down
-
-  // The focus stays here when what had it is gone
-  function lost() {
-    (parts.time.hidden ? parts.empty : parts.order).focus({ preventScroll: true });
-  }
-
-  // Before anybody else gets a key. If what had the focus is gone, or was disabled, the browser gives
-  // the keys to the page, where they would be for the notes
-  function firstKey(e) {
-    if (held && e.code !== held.code && !['Shift', 'Alt', 'Control', 'Meta'].includes(e.key)) sendHeld();
-    const here = !!e.target.closest?.('.arr'), fell = !here && inside && e.target === document.body && view === 'arranger' && !looper().hidden;
-    if (!e.repeat) began.delete(e.code);
-    if (!e.repeat && (here || fell)) began.add(e.code);
-    if (here || (!fell && !(e.repeat && began.has(e.code)))) return;
-    if (fell) lost();
-    if (forAll(e) || e.key === 'Tab') return;
-    e.preventDefault();
-    e.stopPropagation();
-  }
-
-  function keyUp(e) {
-    began.delete(e.code);
-    if (held?.code === e.code) sendHeld();
-    if (e.key === ' ') comesUp(0);
   }
 
   function onKey(e) {
@@ -983,7 +542,7 @@ const ARRANGE = (() => {
       } else if (e.key === '+' || e.key === '=') keyBars(e, n, 1);
       else if (e.key === '-') keyBars(e, n, -1);
       else if (e.key === 'Delete' || e.key === 'Backspace') {  // one block for each time it is pressed
-        if (!e.repeat && edit('deleteEntry', { entry: n })) (keysOf()[Math.min(n, doc.order.length - 1)] || parts.order).focus();
+        if (!e.repeat && editSong('deleteEntry', { entry: n })) (keysOf()[Math.min(n, doc.order.length - 1)] || parts.order).focus();
       } else return false;
       return true;
     }
@@ -997,11 +556,11 @@ const ARRANGE = (() => {
       return true;
     }
     if (e.target === parts.ruler) {
-      const to = { ArrowLeft: rulerAt - 1, ArrowRight: rulerAt + 1, PageUp: rulerAt - 8, PageDown: rulerAt + 8, Home: 0, End: total() - 1 }[e.key];
+      const to = { ArrowLeft: rulerAt - 1, ArrowRight: rulerAt + 1, PageUp: rulerAt - 8, PageDown: rulerAt + 8, Home: 0, End: totalBars() - 1 }[e.key];
       if (e.key === 'Enter') playFrom(rulerAt);
       else if (to === undefined) return false;
       else {
-        rulerAt = clamp(to, 0, Math.max(0, total() - 1));
+        rulerAt = clamp(to, 0, Math.max(0, totalBars() - 1));
         parts.ruler.setAttribute('aria-valuenow', rulerAt + 1);
         const x = rulerAt * ZOOMS[zoom], { scroll } = parts;
         if (x < scroll.scrollLeft || x + ZOOMS[zoom] > scroll.scrollLeft + scroll.clientWidth) seeOther(x - scroll.clientWidth / 2);
@@ -1011,14 +570,36 @@ const ARRANGE = (() => {
     return false;
   }
 
+  // For song.js ------------------------------------------------------------------------------------
+
+  // The block or the cell that has the focus keeps it, wherever it is now
+  function keep(to, entryTo) {
+    const at = document.activeElement, block = at?.closest?.('.arr-block'), row = at?.closest?.('.arr-table [data-scene]');
+    if (row) row.dataset.scene = to[row.dataset.scene] ?? -1;  // where showTable() looks for it
+    if (!block) return null;
+    const e = entryTo(Number(block.dataset.entry));
+    return () => (keysOf()[e] || parts.order).focus({ preventScroll: true });
+  }
+
+  function went(e, focus) {
+    const k = keysOf()[e], { scroll } = parts, was = scroll.scrollLeft;
+    if (focus) k?.focus({ preventScroll: true });
+    k?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (scroll.scrollLeft !== was) seeOther(scroll.scrollLeft);
+  }
+
+  // The focus stays here when what had it is gone
+  function lost() {
+    (parts.time.hidden ? parts.empty : parts.order).focus({ preventScroll: true });
+  }
+
   return {
-    build, show, frame, onPage, wentBack,
-    // The counter at the top counts from Run, this one from the start of the song
-    where: () => (songAt() < 0 ? '' : ', bar ' + (Math.min(Math.floor(songAt()), total() - 1) + 1) + ' of ' + total()),
-    forget: () => { giveUp(); doc = null; number = -1; pause = notBefore = 0; version++; pictures.clear(); },
+    build, show, frame, onPage, keep, went, lost,
+    drags: () => !!drag,
+    forget: () => pictures.clear(),
     // The notes of a loop are other ones now
     newNotes: (track, slot) => { pictures.delete(loopId(track, slot)); dirty = true; },
     // For the tests: what is shown
-    song: () => doc, entry: () => entry, cell: () => cell, waits: () => pending || old,
+    song: () => doc, entry: () => entry, cell: () => cell, waits: () => songPending || songOld,
   };
 })();

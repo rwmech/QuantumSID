@@ -12,7 +12,7 @@
  */
 
 /* Which parts a view of the song has. Everything else is the same in all of them */
-#loops-screen:not([data-view="arranger"]) .arr, #loops-screen[data-view="arranger"] .loop-only { display: none; }
+#loops-screen:not([data-view="arranger"]) .arr, #loops-screen:not([data-view="tracker"]) .trk, #loops-screen:not([data-view="looper"]) .loop-only { display: none; }
 .loop-views { display: flex; align-items: center; }
 .loop-views .key + .key { margin-left: -1px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .loop-views .key:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
@@ -97,8 +97,8 @@
 
 @media (pointer: coarse) {
   /* Beside its key and not above it, which saves a line of height in each row */
-  #loops-screen[data-view="arranger"] .map-frame { flex-direction: row; align-items: center; }
-  #loops-screen[data-view="arranger"] .map-frame > .map-key { height: 40px; margin: 0; }
+  #loops-screen:not([data-view="looper"]) .map-frame { flex-direction: row; align-items: center; }
+  #loops-screen:not([data-view="looper"]) .map-frame > .map-key { height: 40px; margin: 0; }
   .arr-song { --ruler: 40px; --order: 52px; --lane: 54px; }
   #loops-screen .arr-table .key { min-height: 40px; }
   .arr-edge { width: 22px; }
@@ -112,8 +112,9 @@
   .arr-head .info { margin: 0 4px; }
   #loops-screen .arr-lane .key:not(.loop-number) { display: none; }
   /* In two rows, with room for the mark of the guide. The line in the song shows the beat */
-  #loops-screen[data-view="arranger"] .loop-transport { column-gap: 10px; padding-right: 60px; }
-  #loops-screen[data-view="arranger"] .loop-beats { display: none; }
+  #loops-screen:not([data-view="looper"]) .loop-transport { column-gap: 6px; padding-right: 54px; }
+  #loops-screen:not([data-view="looper"]) .loop-transport .info { width: 22px; }
+  #loops-screen:not([data-view="looper"]) .loop-beats { display: none; }
   .arr-entrytools { flex-basis: 100%; padding-left: 0; border-left: 0; }
   #loops-screen :is(.arr-choices, .arr-tools) .key { min-width: 40px; min-height: 40px; }
 }

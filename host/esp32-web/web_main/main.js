@@ -1069,7 +1069,7 @@ function showScreen() {
   hideHelp();
   const now = SCREENS.find((s) => !$(s + '-screen').hidden);
   const at = location.hash.slice(1), wanted = at === 'setup' ? 'settings' : VIEWS.includes(at) ? 'loops' : at;
-  if (VIEWS.includes(at)) {  // #looper and #arranger, as the guide and the manual go there
+  if (VIEWS.includes(at)) {  // #looper, #arranger and #tracker, as the guide and the manual go there
     setView(at);
     history.replaceState(null, '', '#loops');  // the same address is a change again the next time
   }

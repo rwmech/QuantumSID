@@ -165,7 +165,7 @@
     await test('its key shows the Arranger, and the browser remembers it', () => goTo('arranger'),
       () => lit(one('[data-view="arranger"]')) && !visible(one('.loop-list')) && visible(one('.arr-song')) && recall('song-view') === 'arranger');
     await test('the clock, the song, undo and the notes are there in both', null, () => ['shelf', 'run', 'tempo', 'undo', 'redo', 'metronome', 'step'].every((what) => visible(up(what))) && visible(one('.loop-sheet')));
-    await test('there is no key for a view that does not exist yet', null, () => $$('[data-do="view"]', all).length === 2 && !/Tracker/.test(one('.loop-views').textContent));
+    await test('the three views have a key each', null, () => $$('[data-do="view"]', all).map((k) => k.textContent).join() === 'Looper,Arranger,Tracker');
     await test('with no scenes it says what to do, and makes none of loops that are empty', null,
       () => /No scenes yet/.test(one('.arr-empty').textContent) && one('.arr-empty [data-do="arrFromLoops"]').disabled && !visible(one('.arr-time')) && !visible(one('.arr-table')));
     let words = '';
@@ -188,9 +188,9 @@
     await test('a scene is made of the loops there are now', () => press_('arrFromLoops'), () => both((s) => s.scenes.length === 1 && s.scenes[0].cells.join() === '0,0' + ',-1'.repeat(10)));
     await test('and an empty one', () => press_('arrNew'), () => both((s) => s.scenes.length === 2 && s.scenes[1].cells.every((c) => c === -1)));
     await test('the new one is picked', null, () => ARRANGE.cell().scene === 1 && lit(chip(1)) && visible(one('.arr-table')) && !visible(one('.arr-empty')));
-    await test('it gets a name', () => enter(one('[data-do="arrName"]'), '<b id=x>Verse</b>'), () => both((s) => s.scenes[1].name === '<b id=x>Verse</b>'));
+    await test('it gets a name', () => enter(one('.arr [data-do="arrName"]'), '<b id=x>Verse</b>'), () => both((s) => s.scenes[1].name === '<b id=x>Verse</b>'));
     await test('which is text on the page, never HTML', null, () => !$('x') && chip(1).textContent.includes('<b id=x>Verse</b>'));
-    await test('a name that is too long is not sent, and that is said', () => enter(one('[data-do="arrName"]'), '\u00e4'.repeat(12)),
+    await test('a name that is too long is not sent, and that is said', () => enter(one('.arr [data-do="arrName"]'), '\u00e4'.repeat(12)),
       async () => toastIs(/too long/) && (await onBoard()).scenes[1].name === '<b id=x>Verse</b>');
     await test('a cell is picked with a tap, and what it plays under the table', () => { cellOf(1, 0).click(); choice(1).click(); }, cellIs(1, 0, 1));
     await test('picking it shows its notes below, and opens nothing', null, () => trackNow() === 0 && slotOf(0) === 1 && openSlot(0) === 0 && copyNow()?.events.length === 5 && !opened());
@@ -208,11 +208,11 @@
     await test('and the next one behind it', () => { chip(1).click(); press_('arrAdd'); }, orderIs('0x1 1x2'));
     await test('with + Block at the end', () => { blocks()[0].click(); press_('arrEnd'); }, orderIs('0x1 1x2 0x1'));
     await test('+ makes it longer, and - shorter', () => { press_('arrMore'); press_('arrMore'); press_('arrMore'); press_('arrLess'); }, orderIs('0x1 1x2 0x3'));
-    await test('never under a bar', () => blocks()[0].click(), () => one('[data-do="arrLess"]').disabled && !one('[data-do="arrMore"]').disabled);
+    await test('never under a bar', () => blocks()[0].click(), () => one('.arr [data-do="arrLess"]').disabled && !one('.arr [data-do="arrMore"]').disabled);
     await test('Later and Earlier move it', () => { press_('arrForth'); press_('arrForth'); press_('arrBack'); }, orderIs('1x2 0x1 0x3'));
     await test('the block that was moved stays picked', null, () => ARRANGE.entry() === 1 && lit(blocks()[1]));
     await test('Copy puts it once more', () => press_('arrCopy'), orderIs('1x2 0x1 0x1 0x3'));
-    await test('it can be another scene', () => enter(one('[data-do="arrTo"]'), '2'), orderIs('1x2 0x1 2x1 0x3'));
+    await test('it can be another scene', () => enter(one('.arr [data-do="arrTo"]'), '2'), orderIs('1x2 0x1 2x1 0x3'));
     await test('Delete takes it out', () => press_('arrDelete'), orderIs('1x2 0x1 0x3'));
     await test('the arrows go from block to block', () => { blocks()[0].focus(); blocks()[0].click(); type('ArrowRight'); type('ArrowRight'); }, () => ARRANGE.entry() === 2 && document.activeElement === blocks()[2]);
     if (trackNow()) DO.choose(0);
@@ -311,9 +311,9 @@
       moveTo({ row: 2, field: 0 });
       type('KeyZ');
     }, async () => await notes(0, 1) === 6 && await notes(0, 0) === 4);
-    await test('the picked pattern stays picked on the Looper', () => goTo('looper'), () => slotOf(0) === 1 && copyNow().events.length === 6 && visible(one('[data-do="usePattern"]')));
-    await test('Use this one opens it', () => one('[data-do="usePattern"]').click(), () => openSlot(0) === 1 && slotOf(0) === 1 && opened() === 1 && !visible(one('[data-do="usePattern"]')));
-    await test('Play on a picked pattern plays that one', () => { one('[data-do="pattern"][data-slot="0"]').click(); one('.loop-one [data-do="main"]').click(); }, () => openSlot(0) === 0 && ['playing', 'waiting'].includes(loopAt(0).state));
+    await test('the picked pattern stays picked on the Looper', () => goTo('looper'), () => slotOf(0) === 1 && copyNow().events.length === 6 && visible(one('.loop-one [data-do="usePattern"]')));
+    await test('Use this one opens it', () => one('.loop-one [data-do="usePattern"]').click(), () => openSlot(0) === 1 && slotOf(0) === 1 && opened() === 1 && !visible(one('.loop-one [data-do="usePattern"]')));
+    await test('Play on a picked pattern plays that one', () => { one('.loop-one [data-do="pattern"][data-slot="0"]').click(); one('.loop-one [data-do="main"]').click(); }, () => openSlot(0) === 0 && ['playing', 'waiting'].includes(loopAt(0).state));
     one('.loop-one [data-do="stop"]').click();
     goTo('arranger');
   }
@@ -331,8 +331,8 @@
     await test('Play from here', () => { blocks()[3].click(); press_('arrHere'); }, () => state.loops.song.playing && state.loops.song.entry === 3);
     await test('the ruler works from the keyboard', () => { ruler().focus(); type('Home'); type('ArrowRight'); type('ArrowRight'); type('Enter'); }, () => ruler().getAttribute('aria-valuenow') === '3' && state.loops.song.entry === 1);
     one('[data-do="songStop"]').click();
-    await test('Repeat', () => press_('arrRepeat'), async () => lit(one('[data-do="arrRepeat"]')) && await both((s) => s.repeat === true));
-    await test('and not', () => press_('arrRepeat'), async () => !lit(one('[data-do="arrRepeat"]')) && await both((s) => s.repeat === false));
+    await test('Repeat', () => press_('arrRepeat'), async () => lit(one('.arr [data-do="arrRepeat"]')) && await both((s) => s.repeat === true));
+    await test('and not', () => press_('arrRepeat'), async () => !lit(one('.arr [data-do="arrRepeat"]')) && await both((s) => s.repeat === false));
     up('halt').click();
   }
 
@@ -412,7 +412,7 @@
     await test('a key that is disabled under the finger gives none of its presses to the notes', async () => {
       await cursorOnNotes();
       blocks()[1].click();
-      const k = one('[data-do="arrBack"]');
+      const k = one('.arr [data-do="arrBack"]');
       k.focus();
       k.click();  // it is the first now, so there is no Earlier
       await until(() => k.disabled);
@@ -503,12 +503,12 @@
     await test('when another page takes out the picked block, its keys are off as soon as the song is here', async () => {
       blocks()[3].click();
       await wait(300);
-      if (one('[data-do="arrCopy"]').disabled) throw new Error('they were off before');
+      if (one('.arr [data-do="arrCopy"]').disabled) throw new Error('they were off before');
       await elsewhere({ do: 'deleteEntry', entry: 3 });
       for (const end = performance.now() + 4000; ARRANGE.song().order.length === 5 && performance.now() < end;) await wait(1);
       const on = ['arrCopy', 'arrLess', 'arrMore', 'arrDelete', 'arrHere', 'arrBack', 'arrForth', 'arrTo'].filter((k) => !one('.arr [data-do="' + k + '"], .arr [data-show="' + k + '"]').disabled);
       if (ARRANGE.entry() !== -1 || on.length) throw new Error('block ' + ARRANGE.entry() + ' is picked, on: ' + on);
-    }, () => /Pick a block/.test(one('[data-show="arrWhat"]').textContent));
+    }, () => /Pick a block/.test(one('.arr [data-show="arrWhat"]').textContent));
     await test('and what they do does nothing', async () => {
       quiet = asked.length;
       for (const k of ['arrCopy', 'arrLess', 'arrMore', 'arrDelete', 'arrHere', 'arrBack', 'arrForth']) DO[k](0, one('.arr [data-do="' + k + '"]'));
@@ -566,7 +566,7 @@
     }, () => both((s) => s.scenes[2].name !== 'Late'), 9000);
 
     // Names
-    const name = one('[data-do="arrName"]');
+    const name = one('.arr [data-do="arrName"]');
     const typeName = (value) => { name.focus(); name.value = value; };
     const names = (words) => () => both((s) => s.scenes.map((x) => x.name).join() === words);
     await test('a name stays with its scene when one before it is deleted elsewhere', async () => {
@@ -626,7 +626,7 @@
       async () => await orderIs('1x2 1x2 0x4 2x3 0x2')() && asked.length === sent + 1 && document.activeElement === blocks()[4] && ARRANGE.entry() === 4);
     await undo(orderIs(order));
     await test('Enter held on a key presses it once', () => {
-      const k = one('[data-do="arrMore"]'), again = { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true, repeat: true };
+      const k = one('.arr [data-do="arrMore"]'), again = { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true, repeat: true };
       blocks()[4].click();
       k.focus();
       k.click();
@@ -709,9 +709,9 @@
     }, () => small === 2 * 10 && blocks()[1].offsetWidth === 2 * 64 && zooms()[1].disabled && String(recall('song-zoom')) === '3');
     await test('the song scrolls with the line', () => { scroll().scrollLeft = 0; blocks()[90].click(); press_('arrHere'); }, () => {
       const l = one('.arr-line').getBoundingClientRect(), s = scroll().getBoundingClientRect();
-      return state.loops.song.entry >= 90 && l.left >= s.left && l.right <= s.right && lit(one('[data-do="arrFollow"]'));
+      return state.loops.song.entry >= 90 && l.left >= s.left && l.right <= s.right && lit(one('.arr [data-do="arrFollow"]'));
     });
-    await test('until somebody scrolls', async () => { scroll().scrollLeft = 0; await wait(500); }, () => scroll().scrollLeft === 0 && !lit(one('[data-do="arrFollow"]')));
+    await test('until somebody scrolls', async () => { scroll().scrollLeft = 0; await wait(500); }, () => scroll().scrollLeft === 0 && !lit(one('.arr [data-do="arrFollow"]')));
     await test('and again with Follow', () => press_('arrFollow'), () => scroll().scrollLeft > 0);
     let slowest = 0;
     await test('a picture of it takes less than ' + slow + ' ms', async () => {
