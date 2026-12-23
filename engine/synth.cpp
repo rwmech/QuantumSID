@@ -73,6 +73,15 @@ float key_pitch(const Part &part, uint8_t key) {
   return clamped(static_cast<float>(key + part.transpose), 0.0f, 127.0f);
 }
 
+// What a part that is switched off still takes. It may be fading, and has to stop
+// too. And the wheels and knobs move on meanwhile: it would come back with an old
+// bend or vibrato that nobody holds any more.
+bool heard_when_off(uint8_t status, uint8_t number) {
+  if ((status & 0xF0) == 0xE0) return true;
+  return (status & 0xF0) == 0xB0 && (number == 1 || number == 71 || number == 74 ||
+                                     number == 120 || number == 123);
+}
+
 uint8_t bits_set(uint8_t mask) {
   return static_cast<uint8_t>((mask & 1) + (mask >> 1 & 1) + (mask >> 2 & 1));
 }
@@ -154,10 +163,10 @@ bool Synth::sounding() const {
 void Synth::write_instrument(uint8_t slot, const Instrument &instrument) {
   const bool new_mode = slots_[slot].mode != instrument.mode;
   slots_[slot] = instrument;
-  if (!new_mode) return;
-  for (uint8_t i = 0; i < kPartCount; i++) {
+  for (uint8_t i = 0; new_mode && i < kPartCount; i++) {
     if (parts_[i].slot == slot) release_part(i, false);
   }
+  for (uint8_t sid = 0; sid < kSidCount; sid++) find_filter_owner(sid, slot);
 }
 
 void Synth::write_part(uint8_t index, const Part &part) {
@@ -191,9 +200,9 @@ void Synth::midi(uint8_t sid, uint8_t status, uint8_t data1, uint8_t data2) {
   const uint8_t channel = static_cast<uint8_t>((status & 0x0F) + 1);
   for (uint8_t i = 0; i < kPartCount; i++) {
     Part &part = parts_[i];
-    // A part that was just switched off may still fade, and has to stop too.
-    const bool all_off = (status & 0xF0) == 0xB0 && (data1 == 120 || data1 == 123);
-    if ((part.enabled == 0 && !all_off) || part.sid != sid) continue;
+    if ((part.enabled == 0 && !heard_when_off(status, data1)) || part.sid != sid) {
+      continue;
+    }
     if (part.channel != 0 && part.channel != channel) continue;
     switch (status & 0xF0) {
       case 0x90:
@@ -478,6 +487,12 @@ void Synth::release_voice(uint8_t v) {
   voice.sustained = false;
 }
 
+// A voice in the filter with no output selected would be silent.
+bool Synth::in_filter(const VoiceState &voice) const {
+  const Instrument &own = slots_[voice.slot];
+  return own.osc[voice.osc].filter != 0 && own.filter_mode != FILTER_NONE;
+}
+
 void Synth::own_filter(uint8_t index, uint8_t slot, float pitch, uint8_t velocity) {
   FilterState &filter = filters_[parts_[index].sid];
   filter.owned = true;
@@ -487,6 +502,24 @@ void Synth::own_filter(uint8_t index, uint8_t slot, float pitch, uint8_t velocit
   filter.pitch = pitch;
   filter.rising = true;
   if (filter.silent) filter.level = 0.0f;
+}
+
+// An edit of `slot` can send a held note into the filter that nothing has used so
+// far, or take the sound out of it that sets it. Then the latest note that goes
+// through it gets it, as if it had just been played.
+void Synth::find_filter_owner(uint8_t sid, uint8_t slot) {
+  const FilterState &filter = filters_[sid];
+  const bool gives_up = filter.owned && filter.slot == slot &&
+                        slots_[slot].filter_mode == FILTER_NONE;
+  if (!filter.silent && !gives_up) return;
+  const VoiceState *latest = nullptr;
+  for (uint8_t i = 0; i < kVoicesPerSid; i++) {
+    const VoiceState &voice = voices_[sid * kVoicesPerSid + i];
+    if (!voice.active || !voice.gate || !in_filter(voice)) continue;
+    if (latest == nullptr || voice.stamp > latest->stamp) latest = &voice;
+  }
+  if (latest == nullptr) return;
+  own_filter(latest->part, latest->slot, latest->target, latest->velocity);
 }
 
 // ---------------------------------------------------------------------------
@@ -699,9 +732,7 @@ void Synth::update_filter(uint8_t sid, float seconds) {
   for (uint8_t i = 0; i < kVoicesPerSid; i++) {
     const VoiceState &voice = voices_[sid * kVoicesPerSid + i];
     if (!voice.active) continue;
-    const Instrument &own = slots_[voice.slot];
-    // A voice in the filter with no output selected would be silent.
-    const bool in = own.osc[voice.osc].filter != 0 && own.filter_mode != FILTER_NONE;
+    const bool in = in_filter(voice);
     routed = static_cast<uint8_t>((routed & ~(1u << i)) | (in ? 1u << i : 0u));
     sounds = sounds || in;
     held = held || (in && voice.gate && voice.part == filter.part);

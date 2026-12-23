@@ -130,6 +130,7 @@ void TuneLengthScan::start() {
   state_period_ = 0;
   stuck_ = false;
   next_search_ = static_cast<uint32_t>(uint64_t{kRepeatMs} * player_->clock() / 1000);
+  last_search_ = false;
   snapshot_taken_ = false;
   snapshot_next_ = ticks(1000);
   phase_ = RUNNING;
@@ -415,6 +416,14 @@ uint32_t TuneLengthScan::run_slice() {
     }
   }
   if (now_ >= limit_ || count_ >= capacity_) {
+    // The last look at the registers can be some time ago, and a loop may have
+    // come round since.
+    if (!last_search_) {
+      last_search_ = true;
+      period_ = 1;
+      phase_ = SEARCHING;
+      return work;
+    }
     // Nothing repeats exactly. Maybe the notes do. Samples have none.
     if (by_chunks_) {
       finish(TUNE_NOT_FOUND, 0, 0);
