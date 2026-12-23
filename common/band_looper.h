@@ -179,6 +179,7 @@ class Part {
 struct Take {
   struct Finger {  // a key that is down, or an event whose time has not been played yet
     bool used, ready;
+    uint32_t order;  // of the step of the past it belongs to
     int64_t start, end;
     Event event;
   };
@@ -207,6 +208,7 @@ struct Take {
   bool kept = false;        // LoopStore::before has the loop as it was when the take began, after the lead-in
   uint8_t kept_slot = 0;    // of that loop
   int64_t kept_round = kNever;  // the round whose state before is in the past
+  uint32_t kept_order = 0;      // and the order of that step
   Finger finger[kFingers] = {};
   int64_t moved[kMoving] = {};  // when each knob was last recorded, as a tick
   Part::Later before;           // what the track was about to do
@@ -474,6 +476,7 @@ class Looper {
   struct Past {  // one copy in LoopStore::past
     bool used = false, undone = false;
     bool head = false;  // of the head, not of a loop
+    bool unused = false;  // of a take, and nothing of it is in the loop yet
     What what = What::Edit;
     int8_t track = 0;  // -1: the song
     uint8_t slot = 0;  // of the loop. Of What::Slot the one that was open, and the copy is not used
@@ -507,11 +510,13 @@ class Looper {
   int entry_now(const Moved &moved, int entry) const;
   void turn_to(int track, int slot, uint64_t now);  // as choose() says
   bool in_play(int track) const;  // it plays, or is about to because somebody said so
-  void settle(int track, bool all);  // what is ready goes into the pattern
-  void settle_waiting();             // of the track with the newest one that would be a step
-  int64_t round_of(int track, int64_t start) const;
+  // What is ready goes into the pattern. order: only what belongs to that step
+  void settle(int track, bool all, uint32_t order = 0);
+  uint32_t step_of(int track, int64_t start);  // the order of the step for something played then
+  void drop_unused_steps(int track);
   void put(int track, const Finger &f);
-  void put_control(int track, const Finger &f, uint32_t at, int64_t length);
+  bool put_into(Pattern &p, int track, const Finger &f, bool own);
+  bool put_control(Pattern &p, int track, const Finger &f, uint32_t at, int64_t length, bool own);
   Finger &new_finger(int track);
   void change(int track, int slot) {
     changed_[track][slot]++;

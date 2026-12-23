@@ -561,8 +561,8 @@ BUGS = [
      "if (since < kFine) {",
      "if (false) {"),
     ("looper_full", "common/band_looper.cpp",
-     "if (p.insert(e) < 0) take.lost = true;\n  } else",
-     "p.insert(e);\n  } else"),
+     "  if (!put_into(mine(track, slot), track, f, true)) store_.take[track].lost = true;",
+     "  put_into(mine(track, slot), track, f, true);"),
     ("looper_undo", "common/band_pattern.cpp",
      "((gone.bit[i / 32] >> (i % 32) & 1) || !same(event_[i], e))",
      "!same(event_[i], e)"),
@@ -1055,48 +1055,24 @@ BUGS += [
     # and undo keeps the length while a new loop records
     ("looper_retry_of_a_new_loop", "common/band_looper.cpp",
      "  mine(track, take.kept_slot).copy_from(before_[track]);\n", ""),
-    ("looper_undo_with_a_key_waiting_on_another_track", "common/band_looper.cpp",
-     "  if (!forward && first) settle_waiting();\n", ""),
-    ("looper_undo_with_a_key_waiting_on_another_track", "common/band_looper.cpp",
-     "  if (track >= 0) settle(track, true);", "  if (track >= 0) settle(track, false);"),
     ("looper_a_key_right_behind_the_end", "common/band_looper.cpp",
      "  if (tick >= take.until) {  // played", "  if (false) {  // played"),
     ("looper_the_clock_stops_in_a_take", "common/band_looper.cpp",
      "      end_recording(i, last);  // as", "      if (recording(i)) finish(i, before);  // as"),
-    # Undo with a key waiting: the step chosen before what was played goes in, as it was, and
-    # with undone set after the settle, the other fix that was suggested (rv-looper4)
+    # Undo with a key waiting: what was played does not go in with its step, the key is no step
+    # before it goes in, the copies of newer steps do not get it, and a step without anything stays
     ("looper_undo_with_a_key_waiting", "common/band_looper.cpp",
-     "    if (p.used && p.order == first && !p.head) settle(p.track, true);\n  }\n"
-     "  const uint32_t order = forward ? oldest_undone() : newest_done();\n",
-     "  }\n  const uint32_t order = first;\n"),
+     "      settle(track, true, order);\n", ""),
+    ("looper_undo_with_a_key_waiting_on_another_track", "common/band_looper.cpp",
+     "        f.end = std::max(clock_.ticks_at(now), f.start + 1);\n        f.ready = true;\n", ""),
+    ("looper_undo_random_with_keys_waiting", "common/band_looper.cpp",
+     "    if (p.order > f.order) put_into(copies_[i], track, f, false);\n", ""),
+    ("looper_undo_random_with_keys_waiting", "common/band_looper.cpp",
+     "(!order || f.order == order) && ", ""),
     ("looper_undo_with_a_key_waiting", "common/band_looper.cpp",
-     "    if (p.used && p.order == first && !p.head) settle(p.track, true);\n  }\n"
-     "  const uint32_t order = forward ? oldest_undone() : newest_done();\n"
-     "  if (order == 0) return false;\n  Step what;\n"
-     "  if (about(order, what) && what.what == What::Slot && recording(what.track)) return false;\n"
-     "  for (int i = 0; i < copies_n_; i++) {\n"
-     "    Past &p = past_[i];\n    if (!p.used || p.order != order) continue;\n"
-     "    p.undone = !forward;\n",
-     "  }\n  const uint32_t order = first;\n"
-     "  if (order == 0) return false;\n  Step what;\n"
-     "  if (about(order, what) && what.what == What::Slot && recording(what.track)) return false;\n"
-     "  for (int i = 0; i < copies_n_; i++) {\n"
-     "    Past &p = past_[i];\n    if (!p.used || p.order != order) continue;\n"
-     "    p.undone = !forward;\n    if (!p.head) settle(p.track, true);\n"),
+     "  take.fingers = 0;\n  drop_unused_steps(track);\n", "  take.fingers = 0;\n"),
     ("looper_undo_with_a_key_waiting", "common/band_looper.cpp",
-     "    if (p.used && p.order == first && !p.head) settle(p.track, true);\n  }\n"
-     "  const uint32_t order = forward ? oldest_undone() : newest_done();\n"
-     "  if (order == 0) return false;\n  Step what;\n"
-     "  if (about(order, what) && what.what == What::Slot && recording(what.track)) return false;\n"
-     "  for (int i = 0; i < copies_n_; i++) {\n"
-     "    Past &p = past_[i];\n    if (!p.used || p.order != order) continue;\n"
-     "    p.undone = !forward;\n",
-     "  }\n  const uint32_t order = first;\n"
-     "  if (order == 0) return false;\n  Step what;\n"
-     "  if (about(order, what) && what.what == What::Slot && recording(what.track)) return false;\n"
-     "  for (int i = 0; i < copies_n_; i++) {\n"
-     "    Past &p = past_[i];\n    if (!p.used || p.order != order) continue;\n"
-     "    if (!p.head) settle(p.track, true);\n    p.undone = !forward;\n"),
+     "    drop_unused_steps(track);\n    p.cut(", "    p.cut("),
     ("looper_another_instrument", "common/band_looper.cpp",
      "  mine(track, slot).copy_from(p);\n  change(track, slot);",
      "  mine(track, slot).copy_from(p);"),

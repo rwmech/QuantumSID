@@ -2808,38 +2808,201 @@ TEST(looper_undo_with_a_key_waiting) {
   CHECK(rig.pattern(0).empty());
   CHECK(!rig.looper.redo(rig.now, rig));
   CHECK_EQ(rig.looper.redos(), 0);
-  CHECK(keys_of(rig.pattern(0)) == std::vector<int>{72});
+  // Thrown away before it went in, it leaves no step
+  const int steps = rig.looper.undos();
+  Looper::Step what;
+  CHECK(rig.looper.next_undo(what) && what.what == Looper::What::Take && what.track == 0);
+  rig.looper.clear(0, 0, rig.now, rig);
+  CHECK_EQ(rig.looper.undos(), steps - 1);
+  // The same when a loop of open length is ended a little late
+  Rig open;
+  open.looper.new_bars = 0;
+  open.looper.record(0, open.now, open);
+  open.until(static_cast<uint64_t>(open.clock.at) + 2100000);
+  open.press(61, 90, open.now);
+  open.wait(20000);
+  open.looper.record(0, open.now, open);
+  CHECK(open.pattern(0).empty() && !open.looper.recording(0));
+  CHECK_EQ(open.looper.undos(), 0);
 }
 
-// The same with the newest step on another track, or of the song: that key was the last change, so
-// undo takes back that one. Before, it went in after the undo and redo was gone
+// Undo takes back what was done last, on any track, and next_undo() names it. A key that waits, or is
+// still held, is a step from the moment it was pressed. It is not lost and costs no redo
 TEST(looper_undo_with_a_key_waiting_on_another_track) {
-  for (const bool of_the_song : {false, true}) {
+  using What = Looper::What;
+  // The key before or after the mute of another track, let go before undo or behind it
+  for (int how = 0; how < 4; how++) {
+    const bool key_last = how & 1, held = how & 2;
     Rig rig;
     Looper &l = rig.looper;
-    rig.pattern(1).insert(make_note(0, 100, 50, 90));
     const uint64_t zero = rig.now + 50000;
     rig.run_clock(zero);
     rig.until(zero + 100000);
-    if (of_the_song) l.mute(1, true, rig.now, rig); else CHECK_EQ(l.transpose(1, 0, 1), 1);
-    const auto there = [&] { return of_the_song ? l.muted(1) : rig.pattern(1).at(0).a == 51; };
     l.lead_in = 1;
     l.record(0, rig.now, rig, true);
     const uint64_t begins = static_cast<uint64_t>(l.take_starts(0)) * 2000000 / 3840 + zero;
     rig.until(begins - 200000);
-    key_once(rig, 70);
-    CHECK(rig.pattern(0).empty());
+    if (key_last) l.mute(2, true, rig.now, rig);
+    rig.press(70, 90, rig.now);
+    rig.wait(20000);
+    if (!held) rig.let_go(70, rig.now);
+    rig.wait(20000);
+    if (!key_last) l.mute(2, true, rig.now, rig);
+    Looper::Step step;
+    CHECK(l.next_undo(step) && step.what == (key_last ? What::Take : What::Mute) && step.track == (key_last ? 0 : 2));
     CHECK(l.undo(rig.now, rig));
-    CHECK(there() && l.undos() == 1 && l.redos() == 1);
-    CHECK(l.undo(rig.now, rig));
-    rig.until(begins + 500000);  // where the key would have gone in
-    CHECK(!there() && rig.pattern(0).empty());
+    CHECK(l.muted(2) == key_last && l.undos() == 1 && l.redos() == 1);
+    rig.wait(10000);
+    rig.let_go(70, rig.now);
+    rig.until(begins + 500000);  // where a key that waits goes in
+    CHECK_EQ(rig.pattern(0).count(), key_last ? 0 : 1);
     CHECK_EQ(rig.count_on(0), 0);  // and it was not heard once more
-    CHECK_EQ(l.redos(), 2);
-    CHECK(l.redo(rig.now, rig) && there());
-    CHECK(l.redo(rig.now, rig) && keys_of(rig.pattern(0)) == std::vector<int>{70});
-    CHECK_EQ(l.undos(), 2);
+    CHECK_EQ(l.redos(), 1);
+    CHECK(l.redo(rig.now, rig) && l.muted(2) && keys_of(rig.pattern(0)) == std::vector<int>{70});
+    CHECK(l.undo(rig.now, rig) && l.undo(rig.now, rig) && !l.muted(2) && rig.pattern(0).empty());
   }
+}
+
+// Anything in any order, with keys that wait and keys that are held on two tracks: each note has a
+// key of its own, so what has to be there follows from the steps that are done
+TEST(looper_undo_random_with_keys_waiting) {
+  using What = Looper::What;
+  struct Did {
+    What what;
+    int track;
+    std::vector<int> keys;
+  };
+  long undone = 0, redone = 0, waited = 0;
+  for (uint32_t seed = 1; seed <= 400; seed++) {
+    test::Random random(seed * 97 + 5);
+    const auto R = [&](int n) { return static_cast<int>(random.below(static_cast<uint32_t>(n))); };
+    Rig rig;
+    Looper &l = rig.looper;
+    std::vector<Did> steps;
+    size_t done = 0;
+    size_t round[2] = {};  // the step that the keys of a track go into
+    int down[2] = {-1, -1}, next = 1;
+    bool ok = true;
+    for (int t : {0, 1}) {
+      if (R(2)) rig.pattern(t).insert(make_note(static_cast<uint32_t>(R(3000)), 100, 120 + t, 90));
+      Looper::Settings set;
+      set.early = R(3) ? 0 : R(200000) - 100000;
+      set.lead = R(2) ? R(80000) : 0;
+      l.set(t, set, rig.now, rig);
+    }
+    const std::vector<int> first[2] = {keys_of(rig.pattern(0)), keys_of(rig.pattern(1))};
+    l.new_bars = static_cast<uint8_t>(1 + R(3));
+    rig.run_clock(rig.now + 50000);
+    const auto add = [&](What what, int track, int key) {
+      steps.resize(done);
+      steps.push_back({what, track, {}});
+      if (key) steps.back().keys.push_back(key);
+      done++;
+    };
+    const auto let_go = [&](int t) {
+      rig.hands = t;
+      if (down[t] >= 0) rig.let_go(down[t], rig.now);
+      down[t] = -1;
+    };
+    // all: nothing waits any more. If not, what is missing is only what still can
+    const auto check = [&](bool all) {
+      bool mute[3] = {};
+      std::vector<int> want[2] = {first[0], first[1]};
+      for (size_t i = 0; i < done; i++) {
+        if (steps[i].what == What::Mute) mute[steps[i].track] = !mute[steps[i].track]; else want[steps[i].track].insert(want[steps[i].track].end(), steps[i].keys.begin(), steps[i].keys.end());
+      }
+      for (int t = 0; t < 3; t++) ok = CHECK(l.muted(t) == mute[t]) && ok;
+      for (int t : {0, 1}) {
+        std::vector<int> is = keys_of(rig.pattern(t));
+        std::sort(is.begin(), is.end());
+        std::sort(want[t].begin(), want[t].end());
+        waited += is.size() < want[t].size();
+        ok = CHECK(all ? is == want[t] : std::includes(want[t].begin(), want[t].end(), is.begin(), is.end())) && ok;
+      }
+      ok = CHECK(l.undos() == static_cast<int>(done) && l.redos() == static_cast<int>(steps.size() - done)) && ok;
+      Looper::Step s;
+      ok = CHECK(l.next_undo(s) == (done > 0) && (!done || (s.what == steps[done - 1].what && s.track == steps[done - 1].track))) && ok;
+      ok = CHECK(l.next_redo(s) == (done < steps.size()) && (done == steps.size() || (s.what == steps[done].what && s.track == steps[done].track))) && ok;
+    };
+    for (int act = 0; act < 70 && ok && done < 90 && next < 115; act++) {
+      const int t = R(2);
+      rig.hands = t;
+      switch (R(10)) {
+        case 0:
+          if (!l.recording(t) || !R(3)) {
+            let_go(t);
+            l.record(t, rig.now, rig, R(4) != 0);
+          }
+          break;
+        case 1: {
+          const int m = R(3);
+          l.mute(m, !l.muted(m), rig.now, rig);
+          add(What::Mute, m, 0);
+          break;
+        }
+        case 2: {
+          Edit e = {};
+          e.puts = true;
+          e.in = make_note(static_cast<uint32_t>(R(3000)), 100, next, 90);
+          if (CHECK(l.edit(t, 0, &e, 1))) add(What::Edit, t, next++);
+          break;
+        }
+        case 3: case 4: case 5: case 6: {
+          let_go(t);
+          if (!l.recording(t)) break;
+          const uint64_t begins = static_cast<uint64_t>(rig.clock.at) + static_cast<uint64_t>(std::max<int64_t>(l.take_starts(t), 0)) * 2000000 / 3840;
+          if (rig.now + 240000 < begins) rig.until(begins - 1000 - static_cast<uint64_t>(R(230000)));  // early, in the lead-in
+          if (rig.now < begins && l.take_lead(t) == 0) rig.until(begins + 1000);
+          const uint32_t past = l.past_changes();
+          rig.press(next, 90, rig.now);
+          if (l.past_changes() != past) {
+            add(What::Take, t, next);
+            round[t] = done - 1;
+          } else if (CHECK(round[t] < done && steps[round[t]].what == What::Take && steps[round[t]].track == t)) {
+            steps[round[t]].keys.push_back(next);
+          }
+          down[t] = next++;
+          rig.wait(static_cast<uint64_t>(R(20000)));
+          if (R(4)) let_go(t);
+          break;
+        }
+        case 7: case 8:
+          ok = CHECK(l.undo(rig.now, rig) == (done > 0));
+          undone += done > 0;
+          done -= done > 0;
+          break;
+        default:
+          ok = CHECK(l.redo(rig.now, rig) == (done < steps.size()));
+          redone += done < steps.size();
+          done += done < steps.size();
+          break;
+      }
+      check(false);
+      if (R(2)) rig.wait(static_cast<uint64_t>(R(3) ? R(100000) : R(3000000)), 5000);
+      check(false);
+    }
+    for (int t : {0, 1}) {
+      let_go(t);
+      if (l.recording(t)) l.record(t, rig.now, rig);
+    }
+    rig.wait(9000000, 5000);
+    check(true);
+    while (ok && done) {
+      ok = CHECK(l.undo(rig.now, rig));
+      done--;
+      check(true);
+    }
+    while (ok && done < steps.size()) {
+      ok = CHECK(l.redo(rig.now, rig));
+      done++;
+      check(true);
+    }
+    if (!ok) {
+      printf("    seed %u\n", static_cast<unsigned>(seed));
+      break;
+    }
+  }
+  CHECK(undone > 2000 && redone > 500 && waited > 1000);
 }
 
 // A loop is cleared and a new one begins. If undo brings the old one back under it, that keeps its
