@@ -518,6 +518,17 @@ TEST(band_values_refused) {
 
   CHECK(accepted(Values{1, {{1, kFullValue}}}));
   CHECK(!accepted(Values{1, {{1, kFullValue + 1}}}));
+  // In CHANGED the good ones next to it stay
+  const Values told = {3, {{1, 20}, {17, 65534}, {16, 900}}};
+  Values back;
+  const size_t told_len = encode(told, content);
+  CHECK(!decode(content, told_len, back));
+  if (CHECK(decode(content, told_len, back, true)) && CHECK_EQ(back.count, 3)) {
+    CHECK_EQ(back.at[0].value, 20);
+    CHECK_EQ(back.at[1].value, kFullValue);
+    CHECK_EQ(back.at[2].value, 900);
+  }
+  CHECK(!decode(content, told_len - 1, back, true));
 
   SettingsPage page = {};
   page.total = page.count = 1;
@@ -565,7 +576,7 @@ TEST(band_fuzz) {
       }
     }
     Values values;
-    if (decode(p, len, values)) {
+    if (decode(p, len, values, round % 2)) {
       through++;
       for (int i = 0; i < values.count; i++) CHECK(values.at[i].value <= kFullValue);
     }

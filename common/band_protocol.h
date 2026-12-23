@@ -382,7 +382,10 @@ struct Values {
   } at[kMaxValues];
 };
 size_t encode(const Values &in, uint8_t *out);
-bool decode(const uint8_t *p, size_t len, Values &out);
+// One above kFullValue is a mistake of its sender. In CHANGED, so for the main board, it is taken as
+// the highest, so that the others in there still count. In SETTING it refuses the message: a
+// volume at its highest is worse than one that did not move.
+bool decode(const uint8_t *p, size_t len, Values &out, bool changed = false);
 
 // A knob position, 0 to kFullValue, as a value for a setting, and back.
 uint16_t value_at(int position, int low, int high);

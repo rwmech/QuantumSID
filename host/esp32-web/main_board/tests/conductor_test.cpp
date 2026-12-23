@@ -1654,6 +1654,30 @@ TEST(a_row_with_a_wrong_span_does_not_cost_the_rest_of_the_list)
     CHECK(b.sent - before < 10);
 }
 
+// 2 below the lowest is 65534 on the radio. The other values of that message count all the same
+TEST(a_value_above_all_there_are_does_not_cost_the_others)
+{
+    fake::Band b(1);
+    b.gather();
+    b.pass(1000);
+    band::Values v = {};
+    v.count = 3;
+    v.at[0].number = 16, v.at[0].value = 1234;
+    v.at[1].number = 17, v.at[1].value = 65534;
+    v.at[2].number = 1, v.at[2].value = 20;
+    b.units[0]->say(band::MSG_CHANGED, v);
+    b.pass(100);
+    CHECK_EQ(b.main->bad_frames(), 0);
+    int count = 0;
+    uint32_t list = 0;
+    const Conductor::Row *const r = b.main->settings(1, count, list);
+    if (CHECK(r != nullptr) && CHECK_EQ(count, 6)) {
+        CHECK_EQ(r[0].value, 20);
+        CHECK_EQ(r[3].value, 1234);
+        CHECK_EQ(r[4].value, 72);  // the highest, as in a list
+    }
+}
+
 TEST(a_whole_other_sound_makes_the_page_ask_again)
 {
     fake::Band b(1);

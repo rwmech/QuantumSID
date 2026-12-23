@@ -611,7 +611,7 @@ void Conductor::received(const uint8_t from[6], const uint8_t *data, size_t len,
     }
     case MSG_CHANGED: {
         Values v;
-        good = decode(f.content, f.len, v);
+        good = decode(f.content, f.len, v, true);
         if (good) {
             values(*u, v, now);
         }
