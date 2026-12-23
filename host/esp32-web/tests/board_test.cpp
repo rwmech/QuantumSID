@@ -2507,6 +2507,23 @@ TEST(two_crashes_stop_it_until_a_normal_start)
     CHECK(lengths::of(b, 1).how == Length::How::None);
 }
 
+TEST(a_typed_length_counts_for_a_tune_that_is_given_up)
+{
+    no_tunes();
+    const uint32_t id = upload(looping(12, 2));
+    CHECK(lengths::type(id, 2, 30) == nullptr);
+    g_disk_full = true;  // so what is worked out can not be kept
+    CHECK(work());
+    library::Tune t;
+    CHECK(library::get(id, t) && (t.todo & library::kGivenUp));
+    const Length l = lengths::of(id, 2);  // the player asks for the song that plays
+    CHECK(l.how == Length::How::Typed);
+    CHECK_EQ(l.ms, 30000);
+    CHECK(near(lengths::of(id, 1), 12));  // and this one is known until the board restarts
+    CHECK(library::get(id, t) && near(t.length, 12));
+    g_disk_full = false;
+}
+
 TEST(a_new_tune_gets_no_number_that_is_in_the_stored_order)
 {
     // The tune with the highest number was deleted, and the board started again. The stored order

@@ -247,6 +247,8 @@ BUGS = [
     ("a_new_tune_gets_no_number_that_is_in_the_stored_order", "library.cpp", "id < kHighestId ? std::max(g_next_id, id + 1) : g_next_id", "g_next_id"),
     ("a_new_tune_gets_no_number_that_is_in_the_stored_order", "library.cpp", "id < kHighestId ? std::max(g_next_id, id + 1) : g_next_id", "std::max(g_next_id, id + 1)"),
     ("a_new_tune_gets_no_number_of_a_file_that_is_not_read", "library.cpp", "            g_next_id = std::max(g_next_id, id + 1);  // also", "            // also"),
+    ("a_typed_length_counts_for_a_tune_that_is_given_up", "lengths.cpp", " || g_off || t.crc_known ? open", " || g_off ? open"),
+    ("a_typed_length_counts_for_a_tune_that_is_given_up", "lengths.cpp", "    if (!(t.todo & library::kGivenUp && t.length.there())) {", "    if (true) {"),
     ("settings_that_could_not_be_saved_are_tried_again", "settings.cpp", "settings are not saved\");\n        again();\n", "settings are not saved\");\n"),
     ("settings_that_could_not_be_saved_are_tried_again", "settings.cpp", "        g_changed_at = esp_timer_get_time();\n        g_unsaved |= mask;", "        g_unsaved |= mask;"),
     ("order_of_2000_tunes_is_cheap", "order.h", "            from[at] = static_cast<uint16_t>(at);\n            at = next;",
