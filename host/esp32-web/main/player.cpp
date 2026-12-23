@@ -66,7 +66,8 @@ std::string g_notice;
 
 // Only the player task touches these
 std::vector<uint32_t> g_history;
-std::vector<uint32_t> g_bag;
+std::vector<uint32_t> g_bag;  // for shuffle, what is still to come
+bool g_bag_filled = false;    // since the last end of the list
 uint32_t g_status_serial = 0;
 int g_idle_seen = 0;
 SongEnd g_end;
@@ -226,17 +227,21 @@ uint32_t pick_next(bool by_user)
                     return id;
                 }
             }
-            if (pass == 1 || (!wrap && !g_history.empty())) {
+            if (pass == 1 || (!wrap && g_bag_filled)) {
                 break;
             }
             for (int i = 0; i < n; i++) {
-                if (library::at(i, t)) {
+                if (library::at(i, t) && (t.id != g_tune.id || (wrap && n == 1))) {
                     g_bag.push_back(t.id);
                 }
             }
+            g_bag_filled = true;
         }
+        g_bag_filled = false;
         return 0;
     }
+    g_bag.clear();
+    g_bag_filled = false;
     int i = library::index_of(g_tune.id) + 1;
     if (i >= n) {
         if (!wrap) {
