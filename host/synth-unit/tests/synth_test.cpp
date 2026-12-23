@@ -342,6 +342,23 @@ void test_rest()
     check(g_silenced == 2 && !sounding(), "all sound off from a keyboard leaves a key");
     check(!g_loud_load, "all sound off loads the sound without muting");
     g_loud_load = false;
+
+    // The panic of the main board sends it on all 16 channels. The key behind them must not wait for 16 loads
+    static bool heard, gone;
+    heard = gone = false;
+    play(2000, {{90, [] { synth::note_on(64, 100); }},
+                {100, [] {
+                    for (int i = 0; i < 16; i++) synth::controller(120, 0);
+                    synth::note_on(60, 100);
+                }},
+                {160, [] { heard = g_down.count(60) && !g_down.count(64) && !g_muted; }},
+                {1000, [] { synth::controller(120, 0); }},
+                {1060, [] { gone = !sounding(); }}});
+    check(heard, "a key right after all sound off on 16 channels comes late");
+    check(gone && g_silenced == 3, "all sound off does not silence a key struck after the one before");
+    // A key that was let go may still fade
+    play(1000, {{100, [] { synth::note_on(60, 100), synth::note_off(60); }}, {200, [] { synth::controller(120, 0); }}});
+    check(g_silenced == 2, "all sound off leaves a sound that fades");
 }
 
 // What the band asks: is a key held here, and mute
