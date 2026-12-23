@@ -79,8 +79,31 @@ const picked = new Set();
 // shared: on
 // Messages and questions ------------------------------------------------
 
+// For a screen reader: what the toast says, in a region that is on the page from the start, since one
+// that only becomes visible with its words is mostly not read. bad: an error, read at once.
+// While hush() is true nothing is said, and the last message comes after it: the page of the main
+// board has it so while a take is counted in or recorded
+let hush = () => false;
+let sayTimer = 0;
+function say(message, bad = false) {
+  clearTimeout(sayTimer);
+  if (hush()) {
+    sayTimer = setTimeout(say, 300, message, bad);
+    return;
+  }
+  const into = $(bad ? 'alarm' : 'said'), again = into.textContent === message;
+  text($('said'), '');
+  text($('alarm'), '');
+  if (again) sayTimer = setTimeout(say, 100, message, bad);  // the same words twice, or they are read once
+  else {
+    text(into, message);
+    sayTimer = setTimeout(() => { text($('said'), ''); text($('alarm'), ''); }, 10000);
+  }
+}
+
 let toastTimer = 0;
-function toast(message) {
+function toast(message, bad = false) {
+  say(message, bad);
   text($('toast'), message);
   $('toast').classList.add('show');
   clearTimeout(toastTimer);
@@ -171,7 +194,7 @@ async function act(path, body) {
   try {
     return await post(path, body);
   } catch (e) {
-    toast(e.message);
+    toast(e.message, true);
     return null;
   }
 }

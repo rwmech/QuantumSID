@@ -205,11 +205,15 @@ Two views of the same song. Looper has a loop for each instrument, to record and
 
 The browser remembers the view. `http://quantumband.local/#looper` and `/#arranger` open the page with one of them.
 
-#### The Song key
+#### File
 <!-- step song-key target=".loop-transport [data-do=shelf]" -->
-Has the name of the open song and a * while it is not saved. It opens a sheet from the top with the songs kept on the board, up to 64: New, Save, Save as new, Upload MIDI file and Download MIDI file, and for each song Rename, Duplicate, Download and Delete.
+Beside the word File is the name of the open song, Untitled until it has one, and a * while it is not saved. It opens a sheet. On top is the open song: New, Save, Save as, Import MIDI, Export MIDI. Under Open a song are those on the board, up to 64, each with Open, Rename, Duplicate, Export and Delete.
 
-<!-- shot loop-sheet go=#loops size=1440x900 do="click:.loop-transport [data-do=shelf]; wait:600" clip=".loop-shelf" margin="14,96" caption="The Song key, and the sheet it opens" -->
+<!-- shot loop-sheet go=#loops size=1440x900 do="click:.loop-transport [data-do=shelf]; wait:600" clip=".loop-shelf" margin="14,96" caption="The File key, and the sheet it opens" -->
+
+Export MIDI makes a file on this computer or tablet, and Import MIDI takes one from there. In the row of the open song the key says Open saved while there are changes, and goes back to the song as it was saved. Without changes it says Open again, and sets the sounds the song keeps on the instruments once more.
+
+The sheet can be used with the keyboard alone: Tab goes from key to key, Enter or Space presses one, Escape closes the sheet or answers a question with Cancel. A screen reader gets the name of the song with every key, and what came of it. While a take is counted in or recorded nothing is read out, and the last message comes after it.
 
 Before New, another song or a MIDI file takes the place of a song that is not saved, the sheet asks: Save, Don't save or Cancel. The board copies a song that is not saved every 30 s after a change. After a restart a line above the loops offers that copy: Open or Throw away.
 
@@ -271,7 +275,7 @@ Notes between two rows keep their exact time and have a small orange mark: above
 
 <!-- tour loop-song area=".loop-songbar" go=#loops -->
 
-Plays the scenes of the song in their order, from the start. The Arranger shows and changes that order. The songs kept on the board are under the Song key at the top.
+Plays the scenes of the song in their order, from the start. The Arranger shows and changes that order. The songs kept on the board are under the File key at the top.
 
 <!-- shot loop-song go=#loops size=1440x900 -->
 

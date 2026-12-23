@@ -505,11 +505,12 @@
   const named = (s) => [0, 0xFF, 3, s.length, ...[...s].map((c) => c.charCodeAt(0))];
   const songBar = (what) => all.querySelector('.loop-songbar [data-do="' + what + '"]');
   const offerBox = () => all.querySelector('[data-box="song"]');
-  // The songs on the board are in a sheet that the Song key at the top opens
+  // The songs on the board are in a sheet that the File key at the top opens. For a screen reader
+  // and real keys see file_sheet_test.py
   const songKey = () => up('shelf');
   const sheet = () => all.querySelector('[data-box="shelf"]');
   const inSheet = (what, name) => sheet().querySelector('[data-do="' + what + '"]' + (name === undefined ? '' : '[data-name="' + name + '"]'));
-  const rows = () => [...sheet().querySelectorAll('.loop-songs [data-do="shelfOpen"]')].map((n) => n.textContent);
+  const rows = () => [...sheet().querySelectorAll('.loop-songs .loop-name')].map((n) => n.textContent);
   const asks = () => sheet().querySelector('.loop-ask');
   const reply = (words, typed) => {
     if (typed !== undefined) asks().querySelector('input').value = typed;
@@ -524,7 +525,7 @@
     dispatchEvent(e);
     return asked;
   };
-  const songIs = (name, unsaved) => state.loops.song.name === name && state.loops.song.unsaved === unsaved && songKey().textContent === (name || 'New song') + (unsaved ? ' *' : '');
+  const songIs = (name, unsaved) => state.loops.song.name === name && state.loops.song.unsaved === unsaved && songKey().textContent === 'File' + (name || 'Untitled') + (unsaved ? ' *' : '');
   // Load, and Don't save when it asks
   let loadAsked = false;
   async function load() {
@@ -554,20 +555,23 @@
     await test('a song without an order of scenes can not be played', null, () => songBar('songPlay').disabled && songBar('songStop').disabled
       && /No order of scenes/.test(all.querySelector('[data-show="songPlace"]').textContent));
     // Songs kept on the board
-    await test('the Song key at the top says the song is new and not saved', null, () => songIs('', true) && songKey().getAttribute('aria-expanded') !== 'true');
+    await test('the File key at the top says the song has no name and is not saved', null, () => songIs('', true) && songKey().textContent === 'FileUntitled *' && songKey().getAttribute('aria-expanded') === 'false');
     await test('it opens a sheet with the songs on the board, none yet', () => songKey().click(),
-      () => !sheet().hidden && songKey().getAttribute('aria-expanded') === 'true' && /No songs on the board yet/.test(sheet().textContent) && /0 of 64 songs/.test(sheet().textContent));
+      () => sheet().open && songKey().getAttribute('aria-expanded') === 'true' && /Songs you save on the board come up here to be opened\. Import MIDI brings one/.test(sheet().textContent) && /0 of 64 songs/.test(sheet().textContent));
+    const words = () => [...sheet().querySelectorAll('button')].map((k) => k.textContent).join();
+    await test('with none it has the commands of the open song, and says where songs to open come up', null,
+      () => words() === 'New,Save,Save as,Import MIDI,Export MIDI,Close' && [...sheet().querySelectorAll('h2')].map((h) => h.textContent).join() === 'File, Untitled,Open a song' && !sheet().querySelector('table'));
     // What a song keeps of the instruments. The mock has no conductor, /__sounds says how many
     const keptLine = () => sheet().querySelector('.loop-kept')?.textContent || '';
     await test('the sheet says that Save keeps the sounds of the instruments', null, () => keptLine() === 'Save keeps the sounds of every instrument with the song.');
-    await test('and how many a song keeps', () => fetch('/__sounds?2'), () => /^This song keeps the sounds of 2 instruments\. Open, and Play song from the beginning/.test(keptLine()));
+    await test('and how many a song keeps', () => fetch('/__sounds?2'), () => /^Keeps the sounds of 2 instruments\. Open and Play song set them again\.$/.test(keptLine()));
     await test('one is one instrument', () => fetch('/__sounds?1'), () => /sounds of 1 instrument\./.test(keptLine()));
     await fetch('/__sounds?0');
     await until(() => /^Save keeps/.test(keptLine()));
-    await test('Save asks for a name, as the song has none', () => inSheet('shelfSave').click(), () => asks()?.querySelector('input') && /Save the new song as/.test(asks().textContent));
+    await test('Save asks for a name, as the song has none', () => inSheet('shelfSave').click(), () => asks()?.querySelector('input') && /Save this song as/.test(asks().textContent));
     await test('and keeps it under that name', () => reply('Save', '  First set '),
       () => songIs('First set', false) && rows().join() === 'First set' && sheet().querySelector('.loop-open [data-name="First set"]') && toastIs(/Saved as First set/) && state.loops.song.title === 'First set', 8000);
-    // What would be downloaded. The page may not fetch a blob: back, its rules allow no such thing
+    // What would be exported. The page may not fetch a blob: back, its rules allow no such thing
     let saved = null, blob = null;
     const click = HTMLAnchorElement.prototype.click, made = URL.createObjectURL;
     HTMLAnchorElement.prototype.click = function () { saved = { href: this.href, name: this.download }; };
@@ -581,10 +585,10 @@
     URL.createObjectURL = (b) => { blob = b; return made(b); };
     HTMLAnchorElement.prototype.click = function () { saved = { href: this.href, name: this.download }; };
     saved = null;
-    // As it was saved: with the date of the Save, which the list has, and not that of the download
+    // As it was saved: with the date of the Save, which the list has, and not that of the export
     const kept = (await (await fetch('/api/songs')).json()).songs.find((one) => one.name === 'First set');
     const asSaved = new Uint8Array(await (await fetch('/api/song.mid?date=' + kept?.date)).arrayBuffer());
-    await test('one kept on the board comes down as it was saved', () => inSheet('shelfDownload', 'First set').click(),
+    await test('one kept on the board comes down as it was saved', () => inSheet('shelfExport', 'First set').click(),
       async () => saved?.name === 'First set.mid' && blob && asSaved.length > 100 && new Uint8Array(await blob.arrayBuffer()).join() === asSaved.join(), 8000);
     saved = null;
     await test('renamed, it is the open song still, and Enter says yes', async () => {
@@ -602,9 +606,36 @@
       () => toastIs(/already/) && rows().join() === 'First set' && songIs('First set', false), 8000);
     await test('so is one with a dot at the end', async () => { inSheet('shelfSaveAs').click(); await until(() => asks()); reply('Save', 'Take two.'); },
       () => toastIs(/dot/) && rows().length === 1, 8000);
-    await test('Save as new keeps another, and opens it', async () => { inSheet('shelfSaveAs').click(); await until(() => asks()); reply('Save', '<b>Second</b>'); },
+    await test('Save as keeps another, and opens it', async () => { inSheet('shelfSaveAs').click(); await until(() => asks()); reply('Save', '<b>Second</b>'); },
       () => songIs('<b>Second</b>', false) && rows().join() === '<b>Second</b>,First set' && /2 of 64 songs/.test(sheet().textContent), 8000);
-    await test('names from the board are only text', null, () => !sheet().querySelector('b') && !songKey().querySelector('b'));
+    await test('names from the board are only text', null, () => !sheet().querySelector('b') && !songKey().querySelector('span b'));
+    const row = (name) => [...sheet().querySelectorAll('.loop-songs tr')].find((r) => r.querySelector('.loop-name')?.textContent === name);
+    const keysOf = (name) => [...row(name).querySelectorAll('button')].filter((k) => !k.matches('.loop-name'));
+    await test('a row begins with a lit Open, then the name, and has the four other keys at its end', null,
+      () => keysOf('First set').map((k) => k.textContent).join() === 'Open,Rename,Duplicate,Export,Delete' && row('First set').querySelector('button') === keysOf('First set')[0] && keysOf('First set')[0].matches('.lit'));
+    await test('that of the open song is marked, and its Open is not lit and says it opens it again', null,
+      () => row('<b>Second</b>').matches('.loop-open') && keysOf('<b>Second</b>')[0].textContent === 'Open again' && !keysOf('<b>Second</b>')[0].matches('.lit') && !row('First set').matches('.loop-open'));
+    if (matchMedia('(pointer: coarse)').matches) await test('all of them are large enough for a finger', null, () => keysOf('First set').every((k) => k.offsetWidth >= 40 && k.offsetHeight >= 40));
+    const nasty = '<img src=x onerror=1>';
+    await test('a song with the name of a picture is kept under it', async () => { inSheet('shelfSaveAs').click(); await until(() => asks()); reply('Save', nasty); },
+      () => songIs(nasty, false) && rows().join() === '<b>Second</b>,' + nasty + ',First set', 8000);
+    await test('and is text in the row, on the key at the top and in what is said', null,
+      () => !document.querySelector('img') && row(nasty) && keysOf(nasty)[4].getAttribute('aria-label') === 'Delete ' + nasty && songKey().getAttribute('aria-label') === 'File, ' + nasty && toastIs(/^Saved as <img src=x onerror=1>$/));
+    await test('Open in a row opens that one', () => keysOf('<b>Second</b>')[0].click(), () => songIs('<b>Second</b>', false) && toastIs(/^Opened <b>Second/), 8000);
+    await test('so does its name', () => row(nasty).querySelector('.loop-name').click(), () => songIs(nasty, false), 8000);
+    await test('after a change Open says it goes back to the saved one, and asks first', async () => {
+      await cmd({ do: 'transpose', track: 0, by: 1 });
+      await until(() => keysOf(nasty)[0].textContent === 'Open saved');
+      keysOf(nasty)[0].click();
+    }, () => asks() && asks().textContent.startsWith(nasty + ' has changes that are not saved.') && songIs(nasty, true), 8000);
+    await test("which Don't save does", () => reply("Don't save"), () => songIs(nasty, false) && keysOf(nasty)[0].textContent === 'Open again', 8000);
+    await test('and it goes', async () => {
+      keysOf('<b>Second</b>')[0].click();
+      await until(() => songIs('<b>Second</b>', false));
+      inSheet('shelfDelete', nasty).click();
+      await until(() => asks());
+      reply('Delete');
+    }, () => rows().join() === '<b>Second</b>,First set', 8000);
     await test('Duplicate makes a copy with a number', () => inSheet('shelfDuplicate', '<b>Second</b>').click(),
       () => rows().join() === '<b>Second</b>,<b>Second</b> 2,First set' && toastIs(/Copied as <b>Second<\/b> 2/) && songIs('<b>Second</b>', false), 8000);
     await test('Delete asks first, and Cancel keeps it', async () => { inSheet('shelfDelete', '<b>Second</b> 2').click(); await until(() => asks()); reply('Cancel'); },
@@ -614,7 +645,7 @@
     await test('deleting the open song makes it new and not saved', async () => { inSheet('shelfDelete', '<b>Second</b>').click(); await until(() => asks()); reply('Delete'); },
       () => songIs('', true) && rows().join() === 'First set', 8000);
     await test('opening another asks first, as this one is not saved', () => inSheet('shelfOpen', 'First set').click(),
-      () => asks() && /The new song has changes that are not saved/.test(asks().textContent) && [...asks().querySelectorAll('.key')].map((k) => k.textContent).join() === "Save,Don't save,Cancel");
+      () => asks() && /Untitled has changes that are not saved/.test(asks().textContent) && [...asks().querySelectorAll('.key')].map((k) => k.textContent).join() === "Save,Don't save,Cancel");
     await test('Cancel leaves all as it was', () => reply('Cancel'), () => !asks() && songIs('', true));
     await test("Don't save opens it", async () => { inSheet('shelfOpen', 'First set').click(); await until(() => asks()); reply("Don't save"); },
       async () => songIs('First set', false) && (await board(0)).map((e) => JSON.stringify(e)).sort().join() === before, 8000);
@@ -634,7 +665,7 @@
       await until(() => songIs('Third', true));
       inSheet('shelfSave').click();
     }, () => !asks() && songIs('Third', false) && rows().join() === 'First set,Third', 8000);
-    await test('Escape closes the sheet', () => sheet().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), () => sheet().hidden && songKey().getAttribute('aria-expanded') === 'false');
+    await test('Escape closes the sheet', () => sheet().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), () => !sheet().open && songKey().getAttribute('aria-expanded') === 'false');
     // A restart of the board with changes that were not saved
     const recover = () => all.querySelector('[data-show="recover"]');
     await test('closing the page asks while the song is not saved', async () => { await cmd({ do: 'transpose', track: 0, by: 1 }); await until(() => state.loops.song.unsaved); },
@@ -790,7 +821,7 @@
         await until(() => songKey().getAttribute('aria-expanded') !== 'true');
         await look('with the sheet closed');
         if (songKey().getAttribute('aria-expanded') !== 'true') songKey().click();
-        await until(() => songKey().getAttribute('aria-expanded') === 'true' && all.querySelector('.loop-shelf:not([hidden]) button'));
+        await until(() => songKey().getAttribute('aria-expanded') === 'true' && all.querySelector('.loop-shelf[open] button'));
         await look('in the song sheet');
       } finally {
         if (songKey().getAttribute('aria-expanded') === 'true') songKey().click();

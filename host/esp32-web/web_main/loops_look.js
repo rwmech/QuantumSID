@@ -62,7 +62,7 @@ const LOOK = (() => {
     ...[['looper', 'Looper'], ['arranger', 'Arranger']].map(([view, words]) => key('view', words, { show: 'view', view })), small('', 'loop_views'));
   const transport = () => el('div', { className: 'loop-transport', role: 'group', 'aria-label': 'Clock and recording' },
     views(),
-    set(key('shelf', 'Song', { show: 'shelf' }, 'loop-file'), small('', 'loop_shelf')),
+    set(key('shelf', el('b', {}, 'File'), { show: 'shelf' }, 'loop-file'), small('', 'loop_shelf')),
     set(key('run', 'Run', { show: 'run' }), key('halt', 'Stop', { show: 'halt' })),
     set(show('counter', 'span', 'loop-count'), el('span', { className: 'loop-beats', 'aria-hidden': 'true', data: { show: 'beats' } })),
     set(small('Tempo', 'loop_tempo'), key('slower', '\u2212', {}), el('input', { type: 'text', inputMode: 'decimal', size: 6, 'aria-label': 'Tempo in beats a minute', data: { do: 'tempo', show: 'tempo' } }), key('faster', '+'), key('tap', 'Tap')),
@@ -73,7 +73,7 @@ const LOOK = (() => {
     set(key('undo', 'Undo', { show: 'undo', map: 'loopundo' }), key('redo', 'Redo', { show: 'redo' })),
     set(small('Step', 'loop_step'), pick('step', 'Length of a step')));
 
-  // The song: its order of scenes. What is kept on the board is in the sheet that the Song key
+  // The song: its order of scenes. What is kept on the board is in the sheet that the File key
   // at the top opens, loops.js fills it
   const song = () => el('div', { className: 'loop-songbar', role: 'group', 'aria-label': 'Song' },
     set(small('Song', 'loop_song'), key('songPlay', 'Play song', { show: 'songPlay' }), key('songStop', 'Stop song', { show: 'songStop' }), show('songPlace', 'span', 'loop-label')),
@@ -96,7 +96,7 @@ const LOOK = (() => {
   return {
     page: () => [
       transport(),
-      el('div', { className: 'loop-shelf', hidden: true, role: 'region', 'aria-label': 'Songs on the board', data: { box: 'shelf' } }),
+      el('dialog', { className: 'loop-shelf', tabIndex: -1, 'aria-labelledby': 'shelf-name', data: { box: 'shelf' } }),
       el('div', { className: 'loop-recover notice', hidden: true, role: 'group', 'aria-label': 'Recovery copy', data: { show: 'recover' } }),
       song(),
       el('div', { className: 'loop-offer', hidden: true, role: 'region', 'aria-label': 'What is in the MIDI file', data: { box: 'song' } }),
