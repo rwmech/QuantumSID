@@ -129,6 +129,14 @@ def tests(p):
     def file_key():
         return next(((n, q) for r, n, q in p.tree() if r == "button" and n.startswith("File")), ("", {}))
 
+    def walk(name, times, shift=False):
+        """The names of what has the focus after each press."""
+        out = []
+        for _ in range(times):
+            p.key(name, shift)
+            out.append((p.focus() or ("", ""))[1])
+        return out
+
     def save_as(name):
         p.put("Save as")
         p.key("Enter")
@@ -147,14 +155,19 @@ def tests(p):
     p.test("Tab goes on to Save, which asks for a name in a dialog with that question as its name", lambda: (p.key("Tab"), p.key("Enter")),
            lambda: p.has("dialog", "Save this song as") and p.focus() == ("textbox", "Name"))
     p.test("typed, and Enter: saved, said once, and the focus is back on Save", lambda: (p.write("Verse idea"), p.key("Enter")),
-           lambda: len(said("Saved as Verse idea")) == 1 and p.focus() == ("button", "Save") and file_key()[0] == "File, Verse idea")
+           lambda: len(said("Saved as Verse idea")) == 1 and p.focus() == ("button", "Save") and file_key()[0] == "File, Verse idea, saved")
     p.test("Escape closes, and the focus is back on the File key", lambda: p.key("Escape"),
-           lambda: p.focus() == ("button", "File, Verse idea") and not p.has("dialog", "File, Verse idea") and file_key()[1].get("expanded") is False)
+           lambda: p.focus() == ("button", "File, Verse idea, saved") and not p.has("dialog", "File, Verse idea") and file_key()[1].get("expanded") is False)
     p.test("Space opens it on the open song", lambda: p.key("Space"), lambda: p.focus() == ("button", "Open again Verse idea"))
     for name in ("Bridge", NASTY):
         p.test("Save as keeps " + name, lambda: save_as(name), lambda: len(said("Saved as " + name)) == 1 and p.focus() == ("button", "Save as"))
     p.test("closed and opened, the focus is on the open song and not on the first", lambda: (p.put("Open Verse idea"), p.key("Enter"), time.sleep(0.6), p.key("Escape"), time.sleep(0.2), p.key("Enter")),
            lambda: p.focus() == ("button", "Open again Verse idea") and row("Bridge")[0] is None)
+    p.test("Tab goes round in the sheet, from its last key to New", lambda: (p.put("Delete " + b.js("shelfList.songs[shelfList.songs.length - 1].name")), p.key("Tab")),
+           lambda: p.focus() == ("button", "New"), wait=1)
+    p.test("and back", lambda: p.key("Tab", shift=True), lambda: p.focus()[1].startswith("Delete ") and b.js("shelfOpen"), wait=1)
+    p.test("the mouse can still go out of it, the clock works while it is open", lambda: b.js("document.querySelector('.loop-transport [data-do=metronome]').focus()"),
+           lambda: b.js("shelfOpen && !!document.activeElement.closest('.loop-transport')"), wait=0)
     p.test("back to the last one", lambda: (p.put("Open " + NASTY), p.key("Enter")), lambda: p.focus() == ("button", "Open again " + NASTY))
     p.test("nothing of a name is taken as a page", None, lambda: not b.js("!!document.querySelector('#loops-screen img, #said img')"))
     p.test("each key of a row says its word and then the song", None,
@@ -173,10 +186,18 @@ def tests(p):
            lambda: p.has("alertdialog", "Verse idea has changes that are not saved. Save them before the saved Verse idea is opened? If not, the board keeps a copy.") and p.focus() == ("button", "Cancel"))
     p.test("the rest of the sheet is not there for a screen reader while it asks", None,
            lambda: not any(p.has("button", n) for n in ("Save as", "New", "Close", "Open Bridge", "Delete Bridge")) and p.has("button", "Save") and p.has("dialog", "File, Verse idea"))
+    p.test("Tab goes through the three answers and round again, and never out of the question", None,
+           lambda: walk("Tab", 4) == ["Save", "Don't save", "Cancel", "Save"], wait=0)
+    p.test("Shift and Tab the other way", None, lambda: walk("Tab", 4, shift=True) == ["Cancel", "Don't save", "Save", "Cancel"], wait=0)
+    p.test("something on the page that is given the focus does not keep it", lambda: b.js("fileKey().focus()"), lambda: p.focus() == ("button", "Cancel") and b.js("!!question"))
+    p.test("Tab comes back also when the focus was lost", lambda: (b.js("document.activeElement.blur()"), p.key("Tab")), lambda: p.focus() == ("button", "Save"), wait=1)
+    p.test("Escape is Cancel then too, and the focus is back in the row", lambda: (b.js("document.activeElement.blur()"), p.key("Escape")),
+           lambda: p.focus() == ("button", "Open saved Verse idea") and b.js("question === null && shelfOpen"), wait=1)
+    p.test("asked again", lambda: (time.sleep(0.5), p.put("Open saved Verse idea"), p.key("Enter")), lambda: p.focus() == ("button", "Cancel"))
     p.test("Escape is Cancel, and the focus is back in the row", lambda: p.key("Escape"),
            lambda: p.focus() == ("button", "Open saved Verse idea") and file_key()[0].endswith("not saved") and p.has("dialog", "File, Verse idea"))
     p.test("Don't save goes back to the saved one", lambda: (p.key("Enter"), time.sleep(0.3), p.key("Tab", shift=True), p.key("Enter")),
-           lambda: file_key()[0] == "File, Verse idea" and p.focus() == ("button", "Open again Verse idea"))
+           lambda: file_key()[0] == "File, Verse idea, saved" and p.focus() == ("button", "Open again Verse idea"))
 
     p.test("drawn again, the focus stays at its key", lambda: (p.put("Duplicate Bridge"), b.js("showShelf(); listSongs().then(showShelf)")),
            lambda: p.focus() == ("button", "Duplicate Bridge"))
@@ -214,7 +235,7 @@ def tests(p):
            lambda: len(said("Saved as First try. A new song is open")) == 1 and not said("Saved as First try") and p.focus() == ("button", "New"))
     p.test("an empty song is not saved, with the reason, and the name is kept", lambda: save_as("Nothing"),
            lambda: ["wrong", "This song has no notes yet"] in p.heard() and p.focus() == ("textbox", "Name") and b.js("document.activeElement.value") == "Nothing")
-    p.test("left, and First try is open again", lambda: (p.key("Escape"), time.sleep(0.3), p.put("Open First try"), p.key("Enter")), lambda: file_key()[0] == "File, First try")
+    p.test("left, and First try is open again", lambda: (p.key("Escape"), time.sleep(0.3), p.put("Open First try"), p.key("Enter")), lambda: file_key()[0] == "File, First try, saved")
     time.sleep(1.5)  # its notes come, or there would be none to write to
     notes = b.js("state.loops.past.changes")
     p.test("a letter pressed in the sheet writes no note", lambda: (p.key("KeyZ"), time.sleep(1.2)), lambda: b.js("state.loops.past.changes") == notes)
@@ -247,6 +268,12 @@ def tests(p):
            lambda: any("sheet.mid can be imported now" in t for w, t in p.heard() if w == "said") and p.focus() == ("textbox", "Name") and b.js("document.activeElement.value") == "abc")
     b.js("fetch = realFetch; 0")
     p.test("left again, the key for the import says Import", lambda: p.key("Escape"), lambda: p.has("button", "Import") and p.focus() == ("button", "Save as"))
+    p.test("the name a question asks for is held too", lambda: (p.put("Save as"), p.key("Enter")), lambda: walk("Tab", 3) == ["Save", "Cancel", "Name"], wait=0)
+    p.test("left with Escape", lambda: p.key("Escape"), lambda: p.focus() == ("button", "Save as"))
+    p.test("a question that comes from the page and not from the sheet", lambda: (p.key("Escape"), time.sleep(0.5), b.js("command('transpose', 0, { by: 1 }, true)"), time.sleep(1), p.put("Import"), p.key("Enter")),
+           lambda: p.focus() == ("button", "Cancel") and p.has("alertdialog", b.js("question.words")))
+    p.test("goes back there with Escape, and the sheet it opened is closed", lambda: p.key("Escape"), lambda: p.focus() == ("button", "Import") and not b.js("shelfOpen"))
+    p.test("the sheet is open again", lambda: (b.js("fileKey().focus()"), p.key("Enter")), lambda: b.js("shelfOpen") and p.has("button", "Import MIDI"))
     p.test("a file that came in has the focus on its heading", lambda: (p.put("Import MIDI"), choose()), lambda: p.focus() and p.focus()[0] == "heading" and p.focus()[1].startswith("sheet.mid"))
     p.test("a letter there writes no note", lambda: (b.js("window.notes = state.loops.past.changes; 0"), p.key("KeyZ"), time.sleep(1.2)), lambda: b.js("state.loops.past.changes === notes"))
     p.test("left again, the File key has it", lambda: (p.key("Tab"), p.key("Tab"), p.key("Enter")), lambda: p.focus()[1].startswith("File, "))

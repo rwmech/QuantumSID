@@ -917,7 +917,8 @@ async function download(path, name) {
 // opened, or before a restart, above the loops. Names come from outside, so they are only put on the page as text and in
 // attributes.
 // The sheet is a dialog that is not modal, so the clock and the loops can be used while it is open.
-// The focus goes into it, stays at its key when it is drawn again, and goes back to the File key
+// The focus goes into it, stays at its key when it is drawn again, and goes back to the File key. Tab
+// stays in it, and a question keeps the focus until it is answered, see holdFocus()
 
 let shelfOpen = false;
 let shelfList = null;  // { songs: [{ name, size, date }], free } as the board listed them
@@ -1052,7 +1053,7 @@ function unlessUnsaved(next, then, still = () => true, swaps = false) {
 function askName(words, value, yes, then, still) {
   const again = (typed) => {
     const at = document.activeElement;
-    if (shelfOpen && !question && still() && (boxOf('shelf').contains(at) || at === document.body)) askName(words, typed, yes, then, still);
+    if (!question && still() && (!shelfOpen || boxOf('shelf').contains(at) || at === document.body)) askName(words, typed, yes, then, still);
   };
   askNow({ words, value, still, keys: [[yes, async (typed) => {
     const name = typed.trim();
@@ -1072,6 +1073,7 @@ function checkQuestion() {
 function askNow(q) {
   const at = focusIn(boxOf('shelf'));
   q.from = at?.field || at?.answer ? question?.from : at || document.activeElement;
+  q.alone = question ? question.alone : !shelfOpen;  // it comes from the page, and the sheet is open for it only
   boxOf('shelf').querySelector('.loop-ask')?.remove();  // a question before it, and what was typed there
   question = q;
   shelfOpen = true;
@@ -1085,12 +1087,14 @@ function askNow(q) {
 }
 
 function answer(i) {
-  const [, then] = question?.keys[i] || [], from = question?.from;
+  const [, then] = question?.keys[i] || [], from = question?.from, alone = question?.alone;
   const typed = boxOf('shelf').querySelector('.loop-ask input')?.value ?? '';
   question = null;
   const outside = from instanceof Element && from !== document.body && from.isConnected;  // Import of a file, or a recovery copy
-  showShelf(from && !(from instanceof Element) ? from : { what: 'shelfNew' });
+  if (alone) shelfOpen = false;
+  showShelf(alone ? null : from && !(from instanceof Element) ? from : { what: 'shelfNew' });
   if (outside) from.focus({ preventScroll: true });
+  else if (alone) fileKey().focus({ preventScroll: true });
   if (then) then(typed);
 }
 
@@ -1121,7 +1125,7 @@ function showShelf(to = null) {
   const parts = [head, el('p', { className: 'quiet loop-kept' }, kept)];
   const typing = box.querySelector('.loop-ask input');  // drawn again while somebody types: what is typed stays
   if (question) {
-    const ask = el('div', { className: 'loop-ask', role: question.value === undefined ? 'alertdialog' : 'dialog', 'aria-labelledby': 'shelf-asks' }, el('p', { id: 'shelf-asks' }, question.words));
+    const ask = el('div', { className: 'loop-ask', role: question.value === undefined ? 'alertdialog' : 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'shelf-asks' }, el('p', { id: 'shelf-asks' }, question.words));
     if (question.value !== undefined) ask.append(el('input', { type: 'text', maxLength: 47, value: typing ? typing.value : question.value, 'aria-label': 'Name', autocomplete: 'off' }));
     ask.append(...question.keys.map(([words, , lit], i) => k('shelfAnswer', words, { answer: i }, lit || '')));
     parts.push(ask);
@@ -1239,7 +1243,7 @@ const SHOW = {
     const s = songNow(), name = s.name || UNTITLED, words = name + (s.unsaved ? ' *' : '');
     if (!n.querySelector('span')) n.append(el('span', {}));
     text(n.querySelector('span'), words);
-    n.setAttribute('aria-label', 'File, ' + name + (s.unsaved ? ', not saved' : ''));
+    n.setAttribute('aria-label', 'File, ' + name + (s.unsaved ? ', not saved' : s.name ? ', saved' : ''));
     n.setAttribute('aria-haspopup', 'dialog');
     n.setAttribute('aria-expanded', shelfOpen);
     const was = words + '/' + (s.sounds || 0);  // the open one is marked in the list, with what it keeps
@@ -1388,6 +1392,35 @@ const SHOW = {
 };
 
 const looper = () => $('loops-screen');
+// Keeps the focus in a sheet over the page, for any sheet of it. box(): what is open now, or null. Tab
+// goes round in there, also when the focus was lost, and Escape leaves. firm(): what gets the focus
+// outside gives it back, for a question that has to be answered first. Without it the mouse can go
+// out, and Tab and Escape are then those of the page
+function holdFocus(box, leave, firm = () => false) {
+  const keys = (n) => $$('button, input, select, textarea, a[href], [tabindex]', n).filter((k) => k.tabIndex >= 0 && !k.disabled && !k.closest('[inert]') && k.getClientRects().length);
+  const lost = () => !document.activeElement || document.activeElement === document.body;
+  let last = null;
+  document.addEventListener('keydown', (e) => {
+    const n = box(), at = document.activeElement;
+    if (!n || e.defaultPrevented || !(lost() || n.contains(at))) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      leave();
+    } else if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      const all = keys(n), next = e.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+      if (!lost() && all.some((k) => at.compareDocumentPosition(k) & next)) return;  // the browser goes there
+      e.preventDefault();
+      (all.at(e.shiftKey ? -1 : 0) || n).focus();
+    }
+  });
+  document.addEventListener('focusin', (e) => {
+    const n = box();
+    if (n?.contains(e.target)) last = e.target;
+    else if (n && firm()) (n.contains(last) ? last : keys(n)[0])?.focus({ preventScroll: true });
+  });
+}
+
 const boxOf = (name) => looper().querySelector('[data-box="' + name + '"]');
 const trackOf = (node) => Number(node.closest('[data-track]')?.dataset.track ?? trackNow());
 // The small pictures of the list are of the open loops, the big one of what is shown
@@ -2190,18 +2223,16 @@ function buildLoops() {
   hush = () => !!socket && !!state?.loops?.tracks.some((l) => l && isOn.record(l));
   // Not every browser gives the focus to a key that is pressed, and a question goes back to it
   boxOf('shelf').addEventListener('click', (e) => e.target.closest('button')?.focus({ preventScroll: true }), true);
-  // Enter in a name answers yes, Escape is Cancel or closes the sheet
+  // Enter in a name answers yes
   boxOf('shelf').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && e.repeat) e.preventDefault();  // held, it would press what gets the focus next
     else if (e.key === 'Enter' && e.target.matches('.loop-ask input')) {
       e.preventDefault();
       answer(0);
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      if (question) answer(question.keys.length - 1);
-      else openShelf(false);
     }
   });
+  holdFocus(() => (shelfOpen ? boxOf('shelf').querySelector('.loop-ask') || boxOf('shelf') : null),
+    () => { if (question) answer(question.keys.length - 1); else openShelf(false); }, () => !!question);
   // On the way down, or the time between two taps would depend on how long the finger stays
   for (const tap of $$('[data-do="tap"]', all)) {
     tap.addEventListener('pointerdown', (e) => { if (e.button === 0) DO.tap(); });

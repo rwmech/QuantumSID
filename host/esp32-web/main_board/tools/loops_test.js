@@ -736,7 +736,7 @@
     await test('a song with the name of a picture is kept under it', async () => { inSheet('shelfSaveAs').click(); await until(() => asks()); reply('Save', nasty); },
       () => songIs(nasty, false) && rows().join() === '<b>Second</b>,' + nasty + ',First set', 8000);
     await test('and is text in the row, on the key at the top and in what is said', null,
-      () => !document.querySelector('img') && row(nasty) && keysOf(nasty)[4].getAttribute('aria-label') === 'Delete ' + nasty && songKey().getAttribute('aria-label') === 'File, ' + nasty && toastIs(/^Saved as <img src=x onerror=1>$/));
+      () => !document.querySelector('img') && row(nasty) && keysOf(nasty)[4].getAttribute('aria-label') === 'Delete ' + nasty && songKey().getAttribute('aria-label') === 'File, ' + nasty + ', saved' && toastIs(/^Saved as <img src=x onerror=1>$/));
     await test('Open in a row opens that one', () => keysOf('<b>Second</b>')[0].click(), () => songIs('<b>Second</b>', false) && toastIs(/^Opened <b>Second/), 8000);
     await test('so does its name', () => row(nasty).querySelector('.loop-name').click(), () => songIs(nasty, false), 8000);
     await test('after a change Open says it goes back to the saved one, and asks first', async () => {
