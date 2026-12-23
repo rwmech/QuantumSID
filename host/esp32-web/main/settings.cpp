@@ -169,9 +169,14 @@ void save_if_quiet(bool at_once)
         return;
     }
     const uint32_t mask = g_unsaved.exchange(0);
+    const auto again = [mask] {  // after another two seconds, so no more often than said above
+        g_changed_at = esp_timer_get_time();
+        g_unsaved |= mask;
+    };
     nvs_handle_t h;
     if (nvs_open("settings", NVS_READWRITE, &h) != ESP_OK) {
         ESP_LOGE(TAG, "cannot open NVS, settings are not saved");
+        again();
         return;
     }
     esp_err_t err = ESP_OK;
@@ -186,6 +191,7 @@ void save_if_quiet(bool at_once)
     nvs_close(h);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "save failed: %s", esp_err_to_name(err));
+        again();
     }
 }
 

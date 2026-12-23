@@ -1595,6 +1595,138 @@ TEST(what_the_unit_changes_is_shown)
     CHECK_EQ(u.change[0].value, 1234);
 }
 
+// A row that nobody can use, with its highest below its lowest, a span that is too wide or a kind
+// from a later version, on the first page and on later ones. The main board has the rest of the
+// list, does not ask for ever, and all the other rows work as if that one was not there
+TEST(a_row_with_a_wrong_span_does_not_cost_the_rest_of_the_list)
+{
+    fake::Band b(1);
+    fake::Unit &u = *b.units[0];
+    for (int i = 0; i < 40; i++) {
+        u.settings.push_back({static_cast<uint16_t>(100 + i), band::SETTING_VALUE, 0, 99, static_cast<uint16_t>(i), "More"});
+    }
+    const auto bad = [&](size_t at, uint8_t kind, int low, int high) {
+        u.settings[at].kind = kind;
+        u.settings[at].low = low;
+        u.settings[at].high = high;
+    };
+    bad(2, band::SETTING_VALUE, 5, -5);
+    bad(20, band::SETTING_VALUE, -20000, 20000);
+    bad(21, band::SETTING_LEVEL + 1, 0, 9);
+    bad(45, band::SETTING_VALUE, 1, 0);  // the last one
+    b.gather();
+    b.pass(2000);
+    int count = 0;
+    uint32_t list = 0;
+    const Conductor::Row *const r = b.main->settings(1, count, list);
+    if (!CHECK(r != nullptr) || !CHECK_EQ(count, 42)) {
+        return;
+    }
+    for (int i = 0, k = 0; i < 46; i++) {
+        if (i != 2 && i != 20 && i != 21 && i != 45) {
+            CHECK_EQ(r[k].number, u.settings[i].number);
+            CHECK_EQ(r[k++].value, u.settings[i].value);
+        }
+    }
+    CHECK_EQ(b.main->bad_frames(), 0);
+    const uint32_t sent = b.sent;
+    b.pass(1000);
+    CHECK(b.sent - sent < 10);  // PING, and no question for the list
+    CHECK(b.main->change(1, u.settings[20].number, 1, b.now) == Conductor::Result::Refused);
+    CHECK(b.main->change(1, 138, 77, b.now) == Conductor::Result::Ok);  // behind all but one of them
+    u.change(130, 55);
+    b.pass(1000);
+    CHECK_EQ(u.value(138), 77);
+    for (int i = 0; i < count; i++) {
+        CHECK(r[i].number != 138 || r[i].value == 77);
+        CHECK(r[i].number != 130 || r[i].value == 55);
+    }
+    // Nothing but such rows is no list, and no question for ever either
+    for (fake::Setting &s : u.settings) {
+        s.high = s.low - 1;
+    }
+    u.start_again();
+    b.pass(2000);
+    CHECK(b.view().unit[0].here);
+    CHECK(b.main->settings(1, count, list) == nullptr);
+    const uint32_t before = b.sent;
+    b.pass(1000);
+    CHECK(b.sent - before < 10);
+}
+
+// 2 below the lowest is 65534 on the radio. The other values of that message count all the same
+TEST(a_value_above_all_there_are_does_not_cost_the_others)
+{
+    fake::Band b(1);
+    b.gather();
+    b.pass(1000);
+    band::Values v = {};
+    v.count = 3;
+    v.at[0].number = 16, v.at[0].value = 1234;
+    v.at[1].number = 17, v.at[1].value = 65534;
+    v.at[2].number = 1, v.at[2].value = 20;
+    b.units[0]->say(band::MSG_CHANGED, v);
+    b.pass(100);
+    CHECK_EQ(b.main->bad_frames(), 0);
+    int count = 0;
+    uint32_t list = 0;
+    const Conductor::Row *const r = b.main->settings(1, count, list);
+    if (CHECK(r != nullptr) && CHECK_EQ(count, 6)) {
+        CHECK_EQ(r[0].value, 20);
+        CHECK_EQ(r[3].value, 1234);
+        CHECK_EQ(r[4].value, 72);  // the highest, as in a list
+    }
+}
+
+// While the second page does not come nothing is saved from that instrument and nothing is set on
+// it, also when it had a whole list before it was switched off and on
+TEST(half_a_list_is_not_saved_from_and_gets_no_sounds)
+{
+    fake::Band b(1);
+    fake::Unit &u = *b.units[0];
+    for (int i = 0; i < 40; i++) {
+        u.settings.push_back({static_cast<uint16_t>(4096 + i), band::SETTING_VALUE, 0, 99, 7, "More"});
+    }
+    const auto only_one_page = [&] {
+        b.lose_type = band::MSG_SETTINGS;
+        b.lose_skip = 1;
+        b.lose_next = 1000000;
+    };
+    uint8_t kind = 0;
+    static band::SetValue kept[Conductor::kMostRows];
+    int sent = 0, count = 0;
+    uint32_t era = 0, list = 0;
+    const band::SetValue one = {4096, 0, 50};  // on the first page, so it is known already
+    const auto half = [&] {
+        CHECK(b.view().unit[0].here);
+        CHECK_EQ(b.view().unit[0].list, 0);
+        CHECK(b.main->settings(1, count, list) == nullptr);
+        CHECK_EQ(b.main->song_values(1, u.id, kind, kept, Conductor::kMostRows), -1);
+        CHECK(b.main->take_values(1, u.id, band::UNIT_SID, &one, 1, b.now, sent, era) == Conductor::Result::Gone);
+        CHECK_EQ(sent, 0);
+        CHECK(b.main->has_values(1, u.id, &one, 1));
+        b.pass(500);
+        CHECK_EQ(u.value(4096), 7);
+        CHECK(b.main->change(1, 1, 99, b.now) == Conductor::Result::Ok);  // so the first page is there
+    };
+    only_one_page();
+    b.gather();
+    b.pass(1000);
+    half();
+    b.lose_next = 0;
+    b.pass(6000);
+    CHECK(b.main->song_values(1, u.id, kind, kept, Conductor::kMostRows) >= 40);
+    only_one_page();
+    u.start_again();
+    b.pass(1500);
+    half();
+    b.lose_next = 0;
+    b.pass(6000);
+    CHECK(b.main->take_values(1, u.id, band::UNIT_SID, &one, 1, b.now, sent, era) == Conductor::Result::Ok);
+    b.pass(500);
+    CHECK_EQ(u.value(4096), 50);
+}
+
 TEST(a_whole_other_sound_makes_the_page_ask_again)
 {
     fake::Band b(1);

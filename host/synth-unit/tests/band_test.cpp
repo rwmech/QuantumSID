@@ -755,6 +755,15 @@ void test_out_of_reach()
     s.main->let_go(sim::g_now);
     s.pass(200);
     check(g_synth.rests(), "a note hangs after the keyboard was unplugged");
+
+    // All notes off lifts the pedal of the band too, so a pedal that is down later is not the band's
+    const uint8_t kPedal[] = {0xb0, 64, 127}, kAllOff[] = {0xb0, 123, 0};
+    s.link.midi(kPedal, 0);
+    s.link.midi(kAllOff, 0);
+    synth::sustain(true);  // the keyboard here
+    s.link.Member::rest();
+    check(g_synth.pedal, "the band lifts the pedal of the keyboard here");
+    synth::sustain(false);
 }
 
 void test_settings()

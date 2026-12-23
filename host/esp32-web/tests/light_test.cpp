@@ -84,6 +84,25 @@ TEST(the_light_speaks_like_the_one_of_the_module)
     CHECK(mix(n) == (Colour{255, 0, 0}));
 }
 
+// The clock has 32 bits. Half a round after the last note or error it must not come back
+TEST(the_light_does_not_come_back_after_weeks)
+{
+    for (const uint32_t start : {1u, 12345u, UINT32_MAX - 50}) {
+        std::atomic<uint32_t> note{start}, error{start + 3000};
+        CHECK_EQ(ago(start, note), 0);
+        CHECK_EQ(ago(start - 1, note), 0);  // it came between the look at the clock and at the note
+        CHECK_EQ(ago(start + 100, note), 100);
+        CHECK(lasts(start, error));
+        CHECK(lasts(start + 2999, error));
+        CHECK(!lasts(start + 3000, error));
+        for (uint32_t at = 3020; at < UINT32_MAX - 40000000; at += 40000000) {
+            if (!CHECK_EQ(ago(start + at, note), kNever) || !CHECK(!lasts(start + at, error))) return;
+        }
+        note = start;
+        CHECK_EQ(ago(start + 1, note), 1);  // and the next one shows
+    }
+}
+
 TEST(a_note_and_a_beat_flash_and_go)
 {
     Now n = at_full();

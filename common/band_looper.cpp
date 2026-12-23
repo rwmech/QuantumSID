@@ -305,11 +305,12 @@ uint64_t Part::next(const BarClock &clock, uint64_t latest) const {
 
 void Looper::beat(const Beat &beat, uint64_t now, Host &host) {
   const bool was = clock_.running();
-  const int64_t before = clock_.ticks_at(std::max(now, seen_));  // the shared time itself can go back
+  const uint64_t last = std::max(now, seen_);  // the shared time itself can go back
+  const int64_t before = clock_.ticks_at(last);
   seen_ = now;
   const auto put_down = [&] {
     for (int i = 0; i < kTracks; i++) {
-      if (recording(i)) finish(i, before);
+      end_recording(i, last);  // as with the key: an open loop gets its length, a lead-in is called off
       settle(i, true);
     }
     silence(now, host);
@@ -539,8 +540,17 @@ bool Looper::retry(int track, uint64_t now, Host &host) {
 void Looper::call_off(int track) {
   Take &take = store_.take[track];
   take.on = take.armed = take.open = false;
-  for (Finger &f : take.finger) f.used = false;
-  take.fingers = 0;
+  throw_away(track, -1);
+}
+
+void Looper::throw_away(int track, int slot) {
+  Take &take = store_.take[track];
+  for (Finger &f : take.finger) {
+    if (!f.used || (slot >= 0 && f.slot != slot)) continue;
+    f.used = false;
+    take.fingers--;
+  }
+  drop_unused_steps(track);
 }
 
 void Looper::stop_recording(int track, uint64_t now) {
@@ -579,6 +589,7 @@ void Looper::close(int track, int64_t tick) {
       f.used = false;
       take.fingers--;
     }
+    drop_unused_steps(track);
     p.cut(static_cast<int>(bars), static_cast<uint32_t>(bars * bar));
     take.pedal_down = take.bent = false;  // as they are at the end that it has now
     for (int i = 0; i < p.count(); i++) {
@@ -605,6 +616,8 @@ void Looper::finish(int track, int64_t at) {
     f.ready = true;
     f.start = f.end = at - 1;
     make_event(msg, 0, f.event);
+    f.slot = track_[track].slot;
+    f.order = step_of(track, f.start);
   };
   for (Finger &f : take.finger) {
     if (!f.used || f.ready) continue;
@@ -649,6 +662,10 @@ void Looper::key(int track, const uint8_t msg[3], uint64_t at, Host &host) {
   }
   if (!clock_.running()) return;
   const int64_t tick = clock_.ticks_at(at);
+  if (tick >= take.until) {  // played after the end, and tick() has not seen that yet
+    finish(track, take.until);
+    return;
+  }
   if (!take.kept && tick >= take.from) keep_before(track);  // before a key of the take is in it
   if (starts || ends_note(msg)) {
     for (Finger &f : take.finger) {
@@ -672,17 +689,19 @@ void Looper::key(int track, const uint8_t msg[3], uint64_t at, Host &host) {
   f.ready = !starts;
   f.start = f.end = tick;
   f.event = e;
+  f.slot = track_[track].slot;
+  f.order = step_of(track, tick);
   settle(track, false);
 }
 
 // What is ready goes in once the track has played past its time, or it would be heard again
 // right behind the key. `all`: whatever the track plays.
-void Looper::settle(int track, bool all) {
+void Looper::settle(int track, bool all, uint32_t order) {
   Take &take = store_.take[track];
   while (take.fingers) {
     Finger *first = nullptr;
     for (Finger &f : take.finger) {
-      if (f.used && f.ready && (!first || f.start < first->start)) first = &f;
+      if (f.used && f.ready && (!order || f.order == order) && (!first || f.start < first->start)) first = &f;
     }
     if (!first) return;
     const int64_t at = take.fresh ? std::max(first->start, take.origin) : first->start;  // as put() does
@@ -693,39 +712,71 @@ void Looper::settle(int track, bool all) {
   }
 }
 
-void Looper::put(int track, const Finger &finger) {
+// Each round of the loop is a step of the past. It begins when the first key of it is played, not
+// when that key goes in, so that the steps of all tracks and of the song stand in the order in which
+// things were done
+uint32_t Looper::step_of(int track, int64_t start) {
   const int slot = track_[track].slot;
   Take &take = store_.take[track];
+  const int64_t round = std::max<int64_t>(floor_div(start - take.origin, ticks(mine(track, slot))), 0);
+  if (round > take.kept_round) {
+    const int place = keep_copy(track, slot, What::Take, false);
+    if (place >= 0) past_[place].unused = true;
+    take.kept_round = round;
+    take.kept_order = order_;
+  }
+  return take.kept_order;
+}
+
+// What was played has been thrown away before it went in, so there is nothing to take back
+void Looper::drop_unused_steps(int track) {
+  const Take &take = store_.take[track];
+  for (Past &p : past_) {
+    if (!p.used || !p.unused || p.track != track) continue;
+    const auto its = [&](const Finger &f) { return f.used && f.order == p.order; };
+    if (std::any_of(take.finger, take.finger + Take::kFingers, its)) continue;
+    p.used = false;
+    past_changes_++;
+    if (take.kept_order == p.order) store_.take[track].kept_round = Take::kNever;
+  }
+}
+
+// Into the loop, and into each copy of it that belongs to a newer step. Those were made while this
+// one was still waiting or held down, and are the loop as it was, or will be again, after it
+void Looper::put(int track, const Finger &f) {
+  const int slot = f.slot;
+  for (int i = 0; i < copies_n_; i++) {
+    Past &p = past_[i];
+    if (!p.used || p.head || p.what == What::Slot || p.track != track || p.slot != slot) continue;
+    if (p.order == f.order) p.unused = false;
+    if (p.order > f.order) put_into(copies_[i], track, f, false);
+  }
+  if (!put_into(mine(track, slot), track, f, true)) store_.take[track].lost = true;
+  change(track, slot);
+}
+
+// own: the loop itself, not a copy. False if it is full
+bool Looper::put_into(Pattern &p, int track, const Finger &finger, bool own) {
+  const Take &take = store_.take[track];
   Finger f = finger;
   if (take.fresh && f.start < take.origin) {  // a little early for the first beat, not at the very end
     f.start = take.origin;
     f.end = std::max(f.end, f.start + 1);
   }
-  Pattern &p = mine(track, slot);
   const int64_t length = ticks(p);
-  const int64_t round = std::max<int64_t>(floor_div(f.start - take.origin, length), 0);
-  if (round > take.kept_round) {
-    keep(track, slot, What::Take);
-    take.kept_round = round;
-  }
   const uint32_t at = static_cast<uint32_t>(floor_mod(f.start - take.origin, length));
-  if (f.event.kind == EVENT_NOTE) {
-    Event e = f.event;
-    e.at = at & 0x1FFFFF;
-    e.length = static_cast<uint32_t>(std::min(f.end - f.start, length)) & 0x1FFFFF;
-    e.column = static_cast<unsigned>(p.free_column(e, static_cast<uint32_t>(length))) & 7;
-    if (p.insert(e) < 0) take.lost = true;
-  } else {
-    put_control(track, f, at, length);
-  }
-  change(track, slot);
+  if (f.event.kind != EVENT_NOTE) return put_control(p, track, f, at, length, own);
+  Event e = f.event;
+  e.at = at & 0x1FFFFF;
+  e.length = static_cast<uint32_t>(std::min(f.end - f.start, length)) & 0x1FFFFF;
+  e.column = static_cast<unsigned>(p.free_column(e, static_cast<uint32_t>(length))) & 7;
+  return p.insert(e) >= 0;
 }
 
 // While a knob moves, what it did here before goes. Steps closer than 1/96 of a beat become one.
-void Looper::put_control(int track, const Finger &f, uint32_t at, int64_t length) {
+bool Looper::put_control(Pattern &p, int track, const Finger &f, uint32_t at, int64_t length, bool own) {
   constexpr int64_t kFine = 10;
   Take &take = store_.take[track];
-  Pattern &p = mine(track, track_[track].slot);
   Event e = f.event;
   e.at = at & 0x1FFFFF;
   const int id = e.kind == EVENT_CONTROL ? static_cast<int>(e.a) : e.kind == EVENT_BEND ? 128 : e.kind == EVENT_PRESSURE ? 129 : -1;
@@ -738,7 +789,7 @@ void Looper::put_control(int track, const Finger &f, uint32_t at, int64_t length
         for (int i = p.lower(from + 1) - 1; i >= 0 && p.at(i).at == from; i--) {
           if (same_control(p.at(i), e)) {
             p.set_value(i, e.a, e.b);
-            return;
+            return true;
           }
         }
       }
@@ -748,9 +799,9 @@ void Looper::put_control(int track, const Finger &f, uint32_t at, int64_t length
         if (between && same_control(p.at(i), e)) p.remove(i);
       }
     }
-    take.moved[id] = f.start;
+    if (own) take.moved[id] = f.start;
   }
-  if (p.insert(e) < 0) take.lost = true;
+  return p.insert(e) >= 0;
 }
 
 // Playing -------------------------------------------------------------------------------------
@@ -1250,8 +1301,9 @@ int Looper::resize_bars(int track, int slot, int from, int was, int bars, int pe
 
 void Looper::clear(int track, int slot, uint64_t now, Host &host) {
   if (!valid(track, slot)) return;
+  throw_away(track, slot);  // what was played over another pattern stays
   if (slot == track_[track].slot) {
-    call_off(track);
+    if (recording(track)) call_off(track);
     stop_at_once(track, now, host);
   }
   Pattern &p = mine(track, slot);
@@ -1509,14 +1561,6 @@ uint32_t Looper::changes(int track) const {
 
 // A copy and what is there now change places, so redo is the same as undo
 bool Looper::step(bool forward, uint64_t now, Host &host) {
-  // What was played on the track so far goes in first. It can be a step of its own, which makes
-  // a new step and drops what was taken back: then undo takes back that newest one, and redo
-  // finds that another future has begun. Only after that is the step chosen
-  const uint32_t first = forward ? oldest_undone() : newest_done();
-  for (int i = 0; i < copies_n_; i++) {
-    const Past &p = past_[i];
-    if (p.used && p.order == first && !p.head) settle(p.track, true);
-  }
   const uint32_t order = forward ? oldest_undone() : newest_done();
   if (order == 0) return false;
   Step what;
@@ -1536,11 +1580,18 @@ bool Looper::step(bool forward, uint64_t now, Host &host) {
       memcpy(copies_[i].raw(), store_.head, LoopStore::kHeadBytes);
       continue;
     }
-    // What was played so far is in, a key still held goes, and the next note begins another step
+    // What was played in this step goes in first, a key still held as long as it is by now, so that
+    // redo brings all of it back. What waits of older steps stays. The next note begins another step
     const int track = p.track;
     Take &take = store_.take[track];
-    for (Finger &f : take.finger) f.used = false;
-    take.fingers = 0;
+    if (!forward) {
+      for (Finger &f : take.finger) {
+        if (!f.used || f.ready || f.order != order) continue;
+        f.end = std::max(clock_.ticks_at(now), f.start + 1);
+        f.ready = true;
+      }
+      settle(track, true, order);
+    }
     take.kept_round = Take::kNever;
     const int bars = mine(track, p.slot).bars();
     mine(track, p.slot).swap(copies_[i]);

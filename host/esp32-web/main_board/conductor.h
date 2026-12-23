@@ -491,6 +491,7 @@ private:
 
         // The list of settings, a page at a time
         uint16_t total, have;
+        uint16_t skipped;  // rows of the list that nobody can use. The next page starts at have + skipped
         uint16_t number[kMostRows];  // of each row, to find one fast
         int16_t fixed[7];            // the rows of volume, mute, the three voices and the switch, or -1
         uint16_t flying[band::kMaxValues];  // rows in the SETTING that is under way
@@ -692,6 +693,11 @@ private:
     Plays plays_known_ = {Plays::kMagic, {}};
     void remember(int d);  // what that device plays, for the next time it is plugged in
     Hands hands_;  // what is held, where it went, and what an instrument needs to know of it when it was away
+    // The keys that end at each place, for let_go(), which has no room on the stack for them. Only
+    // for the time of that call: it can not run inside itself after it has begun to fill this, as
+    // the radio and the loops only put what they get into a list, nor from two tasks, as each call
+    // of the Conductor holds the lock of stage.cpp
+    uint8_t ending_[kPlaces][Hands::kNotes][2] = {};
     uint8_t lights_ = 0;
     uint8_t skin_ = 0;  // of the band
     void tell_skin(Unit &u, int64_t now);  // once more from the start

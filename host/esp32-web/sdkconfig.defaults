@@ -43,6 +43,10 @@ CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 # The main task mounts the file system and reads the library
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 
+# The task sys_evt, 1 KB more than the default. ESP-IDF writes the address to the log from there when
+# a network has given one, and printf alone has a frame of 800 bytes. 584 were left on a board
+CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=3328
+
 # Web server
 CONFIG_HTTPD_WS_SUPPORT=y
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=2048

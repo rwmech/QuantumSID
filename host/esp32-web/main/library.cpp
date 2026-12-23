@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <iterator>
 
 #include "app.h"
 #include "esp_heap_caps.h"
@@ -33,6 +34,9 @@ namespace {
 
 const char *TAG = "library";
 const char *kOrderFile = "/fs/order";
+// More tunes than anybody adds to one board. A higher number in the stored order is garbage, and
+// counting on from there would reach those that the page cannot name
+constexpr uint32_t kHighestId = 1000000;
 
 Lock g_lock;
 Tune *g_tunes = nullptr;  // in playlist order
@@ -128,6 +132,10 @@ void apply_saved_order()
         ids[i] = g_tunes[i].id;
     }
     put_in_order(g_tunes, places(ids, wanted));
+    // A deleted tune stays in there until the next reorder(). A new one with its number would take its place.
+    for (const uint32_t id : wanted) {
+        g_next_id = id < kHighestId ? std::max(g_next_id, id + 1) : g_next_id;
+    }
 }
 
 }  // namespace
@@ -214,6 +222,7 @@ void start()
             if (id == 0 || end != e->d_name + 8 || *end != '-' || g_count >= kMaxTunes) {
                 continue;
             }
+            g_next_id = std::max(g_next_id, id + 1);  // also if it cannot be read, or two files would have it
             Tune &t = g_tunes[g_count];
             t = Tune();
             if (!read_header(std::string(dir) + "/" + e->d_name, t)) {
@@ -223,7 +232,6 @@ void start()
             t.id = id;
             strlcpy(t.name, end + 1, sizeof t.name);
             look_again(t);
-            g_next_id = std::max(g_next_id, id + 1);
             g_count++;
         }
         closedir(d);
@@ -326,8 +334,17 @@ bool rename(uint32_t id, const std::string &name)
 bool reorder(const std::vector<uint32_t> &ids)
 {
     Guard g(g_lock);
-    if (!g_ready || ids.size() > kMaxTunes ||
-        !storage::save(kOrderFile, ids.data(), ids.size() * 4)) {
+    if (!g_ready || ids.size() > kMaxTunes) {
+        return false;
+    }
+    std::vector<uint32_t> here(g_count), wanted;
+    for (int i = 0; i < g_count; i++) {
+        here[i] = g_tunes[i].id;
+    }
+    std::sort(here.begin(), here.end());
+    std::copy_if(ids.begin(), ids.end(), std::back_inserter(wanted),
+                 [&here](uint32_t id) { return std::binary_search(here.begin(), here.end(), id); });
+    if (!storage::save(kOrderFile, wanted.data(), wanted.size() * 4)) {
         return false;
     }
     apply_saved_order();

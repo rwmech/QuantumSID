@@ -434,6 +434,21 @@ void room_for_wifi()
     g_largest = 100 * 1024;
     if (!engine::choose(fm, engine::kMaxVoices) || engine::voices() != 6 || engine::held_back() != 0)
         fail("a sound does not get its voices back when there is memory again", "");
+
+    // The page says how many voices fit
+    if (!engine::choose(fm, 1) || engine::voices() != 1 || engine::max_voices() != 6)
+        fail("a sound with one voice says that no more fit", "");
+
+    // And that the memory was short, until a sound gets all it asks for
+    g_free = kKeepFree + sounds::kTable[fm].fixed_bytes + 3 * voice + 100;
+    engine::choose(fm, engine::kMaxVoices);
+    if (!engine::silence() || engine::voices() != 3 || engine::held_back() != 3)
+        fail("after a stop it no longer says that the memory was short", "");
+    if (engine::choose(find("Grand Piano")) || engine::chosen() != fm || engine::voices() != 3 || engine::held_back() != 3)
+        fail("after a sound that did not load it no longer says that the memory was short", "");
+    g_free = 200 * 1024;
+    if (!engine::choose(fm, engine::kMaxVoices) || engine::held_back() != 0)
+        fail("it says that the memory is short when it is not", "");
 }
 
 }  // namespace

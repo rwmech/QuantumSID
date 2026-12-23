@@ -371,6 +371,8 @@ bool Knobs::hear(Source s, uint8_t number, uint8_t channel, int pos, Out &out)
         if (candidate_ != number || candidate_channel_ != channel) {
             return false;  // it was down before learning started
         }
+    } else if (number >= 120) {
+        return false;  // not a knob: all notes off and its like
     } else if (pos == 0) {
         // Letting go of a button that was down before is not a choice
         for (int i = 0; i < count_; i++) {

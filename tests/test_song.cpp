@@ -337,6 +337,58 @@ TEST(song_keeps_the_pedal_only_if_asked) {
   }
 }
 
+// A take ends around the bar line where the song goes to another pattern. An instrument that needs
+// its notes early is there already, so the last key and the pedal go in after that. They belong to
+// the pattern they were played over, and undo takes them back
+TEST(song_goes_on_while_a_key_waits) {
+  int waited = 0;
+  for (const int early : {0, -100000, -500000}) {
+    for (int off = -400; off <= 600; off += 40) {
+      for (int clears = -1; clears < 2; clears++) {  // which pattern somebody clears meanwhile
+        Rig rig;
+        Looper &l = rig.looper;
+        const Pattern &first = rig.store->pattern[0][0], &second = rig.store->pattern[0][1];
+        for (int slot : {0, 1}) rig.store->pattern[0][slot].insert(make_note(100, 100, 40 + slot, 90));
+        Looper::Settings set;
+        set.early = early;
+        l.set(0, set, rig.now, rig);
+        Song &s = rig.song;
+        s.scenes = s.entries = 2;
+        s.scene[1][0] = 1;
+        s.scene[0][0] = 0;
+        s.order[0] = {0, 3};
+        s.order[1] = {1, 3};
+        rig.run_clock(rig.now + 50000);
+        l.play_song(&s, 0, rig.now);
+        rig.until(rig.zero + 2500000);
+        l.record(0, rig.now, rig);
+        rig.until(rig.now + 100000);
+        const uint8_t pedal[3] = {0xB0, 64, 127}, key[3] = {0x90, 60, 90};
+        l.key(0, pedal, rig.now, rig);
+        rig.until(rig.zero + static_cast<uint64_t>(6000000 + off * 1000 - 60000));
+        l.key(0, key, rig.now, rig);
+        rig.until(rig.now + 60000);
+        l.record(0, rig.now, rig);
+        for (int i = 0; i < 200 && l.slot(0) != 1; i++) rig.until(rig.now + 4000);
+        waited += l.slot(0) == 1 && first.count() < 4;
+        const bool waits = first.count() < 4;
+        if (clears >= 0) l.clear(0, clears, rig.now, rig);
+        rig.until(rig.now + 1500000);
+        // The note that was there, the pedal down and up, and the key
+        CHECK_EQ(first.count(), clears == 0 ? 0 : 4);
+        CHECK_EQ(second.count(), clears == 1 ? 0 : 1);
+        if (clears == 0 && !waits) CHECK(l.undo(rig.now, rig) && first.count() == 4);
+        const int steps = l.undos();
+        int back = 0;
+        while (back < 100 && l.undo(rig.now, rig)) back++;
+        CHECK_EQ(back, steps);
+        CHECK(first.count() == 1 && first.at(0).a == 40 && second.count() == 1 && second.at(0).a == 41);
+      }
+    }
+  }
+  CHECK(waited > 20);
+}
+
 TEST(song_starts_anywhere) {
   // At entry 2, where track 0 goes on with what began in entry 0, in the second of its two bars
   Rig rig;
@@ -1780,6 +1832,20 @@ TEST(midi_file_that_is_broken) {
   }
   CHECK(opened > 300);
   CHECK(ours > 5);
+  // One bit of what the checksum is about, nothing else. Most of these would still make sense, so
+  // only the checksum can tell: a note with another velocity, a knob with another value, a date
+  const Own own = find_own(good.bytes);
+  std::vector<std::pair<size_t, size_t>> parts = own.patterns;
+  parts.push_back({own.head, own.head_size});
+  for (int i = 0; i < 300; i++) {
+    const auto &part = parts[random.below(static_cast<uint32_t>(parts.size()))];
+    f.bytes = good.bytes;
+    f.bytes[part.first + random.below(static_cast<uint32_t>(part.second))] ^= static_cast<uint8_t>(1u << random.below(8));
+    f.open();
+    if (!CHECK(!f.reader->ours())) break;
+  }
+  f.bytes = good.bytes;
+  CHECK(f.open() == nullptr && f.reader->ours());
 }
 
 namespace {
