@@ -80,18 +80,23 @@ const picked = new Set();
 // Messages and questions ------------------------------------------------
 
 // What a screen reader says: a result when it is done with its sentence, what went wrong at once.
-// While hush() is true nothing is said, and after that the last one of each, see sayLater()
+// While hush() is true nothing is said, and after that the last three, see sayLater()
 let hush = () => false;
-const unsaid = new Map();
+const unsaid = [];
 function say(message, wrong = false) {
   const id = wrong ? 'wrong' : 'said', n = $(id);
-  if (hush()) unsaid.set(id, message);
-  else n.textContent = message + (n.textContent === message ? '\u00a0' : '');  // the same words again are said again
+  if (hush()) {
+    unsaid.push([id, message]);
+    if (unsaid.length > 3) unsaid.shift();
+  } else n.textContent = message + (n.textContent === message ? '\u00a0' : '');  // the same words again are said again
 }
 function sayLater() {
-  if (!unsaid.size || hush()) return;
-  for (const [id, message] of unsaid) say(message, id === 'wrong');
-  unsaid.clear();
+  if (!unsaid.length || hush()) return;
+  const all = unsaid.splice(0);
+  for (const id of ['said', 'wrong']) {
+    const words = all.filter(([its]) => its === id).map(([, message]) => message);
+    if (words.length) say(words.join('. '), id === 'wrong');
+  }
 }
 
 let toastTimer = 0;

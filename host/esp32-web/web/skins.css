@@ -128,7 +128,7 @@
   --s1: #00f9f9; --s2: #ffae5c; --s3: #ff79ff; --s4: #fefe00; --s5: #00ed00; --s6: #77afff; --s7: #ff8d8d; --s8: #e8e8e8; --on-scene: #000000;
 }
 [data-skin="contrast"] :focus-visible, [data-skin="contrast"] .choice input:focus-visible + span { outline: 3px solid var(--focus); outline-offset: 2px; }
-[data-skin="contrast"] .key:disabled { border-style: dashed; }
+[data-skin="contrast"] .key:is(:disabled, [aria-disabled="true"]) { border-style: dashed; }
 [data-skin="contrast"] nav a[aria-current] { border-bottom-color: var(--accent); text-decoration: underline; text-underline-offset: 6px; }
 
 /* C64 blue: the blue screen and its light blue frame, keys lit in its yellow */

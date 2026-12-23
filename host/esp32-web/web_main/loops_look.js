@@ -53,7 +53,7 @@ const LOOK = (() => {
       k.setAttribute('aria-label', strength === 100 ? 'All the way' : 'Half the way');
       return k;
     }), key('barQuantise', 'Quantise', {}, 'lit')),
-    set(small('Length', 'loop_barlength'), key('barShorter', 'Shorter', { show: 'barShorter' }), show('barCount', 'output', 'loop-value'), key('barLonger', 'Longer', { show: 'barLonger' })),
+    set(small('Length', 'loop_barlength'), key('barShorter', 'Shorter', { show: 'barShorter' }), show('barCount', 'span', 'loop-value'), key('barLonger', 'Longer', { show: 'barLonger' })),
     set(small('Move', 'loop_barnudge'), key('barEarlier', 'Earlier'), ...BY.map(([by, words]) => key('barBy', words, { show: 'barBy', by })), key('barLater', 'Later'), show('barMs', 'span', 'loop-label')),
     set(key('barCopy', 'Copy when dragged', { show: 'barCopy' }), small('Alt or Ctrl copies too')));
 
@@ -65,7 +65,7 @@ const LOOK = (() => {
     views(),
     set(key('shelf', 'Song', { show: 'shelf' }, 'loop-file'), small('', 'loop_shelf')),
     set(key('run', 'Run', { show: 'run' }), key('halt', 'Stop', { show: 'halt' })),
-    set(show('counter', 'span', 'loop-count'), el('span', { className: 'loop-beats', 'aria-hidden': 'true', data: { show: 'beats' } })),
+    set(el('span', { className: 'loop-count', role: 'img', 'aria-label': 'Bar 1, beat 1', data: { show: 'counter' } }), el('span', { className: 'loop-beats', 'aria-hidden': 'true', data: { show: 'beats' } })),
     set(small('Tempo', 'loop_tempo'), key('slower', '\u2212', {}), el('input', { type: 'text', inputMode: 'decimal', size: 6, 'aria-label': 'Tempo in beats a minute', data: { do: 'tempo', show: 'tempo' } }), key('faster', '+'), key('tap', 'Tap')),
     set(small('Beats in a bar'), pick('beatsInBar', 'Beats in a bar')),
     el('div', { className: 'loop-set loop-only' }, small('Recording starts', 'loop_start'), pick('start', 'Recording starts')),
@@ -124,7 +124,7 @@ const LOOK = (() => {
               key('quantise', '', { show: 'quantise' }), key('clear', 'Clear', { show: 'clear' }), key('pick', 'Select', { show: 'pick' }))),
           roll('roll'),
           el('div', { className: 'loop-pager', data: { box: 'pager' } }),
-          el('div', { className: 'loop-sheet', tabIndex: 0, role: 'application', 'aria-label': 'Steps of the loop', data: { box: 'rows' } }),
+          el('div', { className: 'loop-sheet', tabIndex: -1, role: 'grid', 'aria-multiselectable': 'true', 'aria-label': 'Steps', data: { box: 'rows' } }),
           el('div', { className: 'loop-edit', data: { box: 'editor' } }))),
     ],
     // A line in the list. Free places have no loop, and nothing to press

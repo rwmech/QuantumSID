@@ -133,7 +133,7 @@ main { flex: 1; outline: none; }
 .key.strong { background-color: var(--key-strong); border-color: var(--key-strong-edge); color: var(--key-strong-ink); }
 .key:active, .key.lit, .key[aria-pressed="true"] { background-color: var(--accent); border-color: var(--lit-edge); color: var(--on-accent); box-shadow: var(--lit-glow); }
 .key.strong:hover { filter: brightness(1.12); }
-.key:disabled { cursor: default; background: var(--well); border-color: var(--line); color: var(--off); filter: none; box-shadow: none; }
+.key:is(:disabled, [aria-disabled="true"]) { cursor: default; background: var(--well); border-color: var(--line); color: var(--off); filter: none; box-shadow: none; }
 .key svg { width: 24px; height: 18px; }
 input[type="text"], input[type="search"], input[type="password"], select {
   min-height: 36px; padding: 4px 10px; border: 1px solid var(--edge); border-radius: var(--radius);

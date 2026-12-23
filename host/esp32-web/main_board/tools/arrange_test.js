@@ -73,6 +73,9 @@
     send('keyup', false);
   }
 
+  // What a screen reader is told of it, and what has become of it
+  const says = (words, then) => async () => words.test($('said').textContent) && await then();
+
   // What the board has, not what the page shows
   const onBoard = async () => { await inLine; return fetch('/api/song').then((r) => r.json()); };
   // The board has it, and the page has what the board has
@@ -186,7 +189,7 @@
 
   async function scenes() {
     await test('a scene is made of the loops there are now', () => press_('arrFromLoops'), () => both((s) => s.scenes.length === 1 && s.scenes[0].cells.join() === '0,0' + ',-1'.repeat(10)));
-    await test('and an empty one', () => press_('arrNew'), () => both((s) => s.scenes.length === 2 && s.scenes[1].cells.every((c) => c === -1)));
+    await test('and an empty one', () => press_('arrNew'), says(/^Scene 2 added$/, () => both((s) => s.scenes.length === 2 && s.scenes[1].cells.every((c) => c === -1))));
     await test('the new one is picked', null, () => ARRANGE.cell().scene === 1 && lit(chip(1)) && visible(one('.arr-table')) && !visible(one('.arr-empty')));
     await test('it gets a name', () => enter(one('.arr [data-do="arrName"]'), '<b id=x>Verse</b>'), () => both((s) => s.scenes[1].name === '<b id=x>Verse</b>'));
     await test('which is text on the page, never HTML', null, () => !$('x') && chip(1).textContent.includes('<b id=x>Verse</b>'));
@@ -205,15 +208,15 @@
 
   async function orderByKeys() {
     await test('a scene goes into the order, as long as its longest pattern', () => { chip(0).click(); press_('arrAdd'); }, orderIs('0x1'));
-    await test('and the next one behind it', () => { chip(1).click(); press_('arrAdd'); }, orderIs('0x1 1x2'));
+    await test('and the next one behind it', () => { chip(1).click(); press_('arrAdd'); }, says(/^Block 2 added, /, orderIs('0x1 1x2')));
     await test('with + Block at the end', () => { blocks()[0].click(); press_('arrEnd'); }, orderIs('0x1 1x2 0x1'));
     await test('+ makes it longer, and - shorter', () => { press_('arrMore'); press_('arrMore'); press_('arrMore'); press_('arrLess'); }, orderIs('0x1 1x2 0x3'));
     await test('never under a bar', () => blocks()[0].click(), () => one('.arr [data-do="arrLess"]').disabled && !one('.arr [data-do="arrMore"]').disabled);
-    await test('Later and Earlier move it', () => { press_('arrForth'); press_('arrForth'); press_('arrBack'); }, orderIs('1x2 0x1 0x3'));
+    await test('Later and Earlier move it', () => { press_('arrForth'); press_('arrForth'); press_('arrBack'); }, says(/^Block 2 of 3$/, orderIs('1x2 0x1 0x3')));
     await test('the block that was moved stays picked', null, () => ARRANGE.entry() === 1 && lit(blocks()[1]));
     await test('Copy puts it once more', () => press_('arrCopy'), orderIs('1x2 0x1 0x1 0x3'));
     await test('it can be another scene', () => enter(one('.arr [data-do="arrTo"]'), '2'), orderIs('1x2 0x1 2x1 0x3'));
-    await test('Delete takes it out', () => press_('arrDelete'), orderIs('1x2 0x1 0x3'));
+    await test('Delete takes it out', () => press_('arrDelete'), says(/^Block 3 taken out$/, orderIs('1x2 0x1 0x3')));
     await test('the arrows go from block to block', () => { blocks()[0].focus(); blocks()[0].click(); type('ArrowRight'); type('ArrowRight'); }, () => ARRANGE.entry() === 2 && document.activeElement === blocks()[2]);
     if (trackNow()) DO.choose(0);
     await until(() => trackNow() === 0);
@@ -329,7 +332,11 @@
     goTo('arranger');
     await test('Stop song ends it', () => one('[data-do="songStop"]').click(), () => !state.loops.song.playing && !visible(one('.arr-line')));
     await test('Play from here', () => { blocks()[3].click(); press_('arrHere'); }, () => state.loops.song.playing && state.loops.song.entry === 3);
-    await test('the ruler works from the keyboard', () => { ruler().focus(); type('Home'); type('ArrowRight'); type('ArrowRight'); type('Enter'); }, () => ruler().getAttribute('aria-valuenow') === '3' && state.loops.song.entry === 1);
+    await test('the ruler works from the keyboard', () => { ruler().focus(); type('Home'); type('ArrowRight'); type('ArrowRight'); type('Enter'); }, () => ruler().getAttribute('aria-valuenow') === '3' && /^bar 3 of \d+, \S/.test(ruler().getAttribute('aria-valuetext')) && state.loops.song.entry === 1);
+    await test('the table of the scenes has a name, and each row and column its head', null, () => {
+      const t = one('.arr-table');
+      return !!t.getAttribute('aria-label') && t.rows.length > 1 && [...t.rows].every((r, i) => (i ? r.cells[0].matches('th[scope="row"]') : [...r.cells].every((c) => c.matches('th[scope="col"]'))));
+    });
     one('[data-do="songStop"]').click();
     await test('Repeat', () => press_('arrRepeat'), async () => lit(one('.arr [data-do="arrRepeat"]')) && await both((s) => s.repeat === true));
     await test('and not', () => press_('arrRepeat'), async () => !lit(one('.arr [data-do="arrRepeat"]')) && await both((s) => s.repeat === false));
@@ -409,18 +416,18 @@
     }, () => blocks().length === 3 && ARRANGE.entry() === 2 && document.activeElement === blocks()[2]);
     await undo(orderIs('0x2 1x2 1x2 0x4'));
     await undo(orderIs(order));
-    await test('a key that is disabled under the finger gives none of its presses to the notes', async () => {
+    await test('a key that goes off under the finger keeps the focus, and gives none of its presses to the notes', async () => {
       await cursorOnNotes();
       blocks()[1].click();
       const k = one('.arr [data-do="arrBack"]');
       k.focus();
       k.click();  // it is the first now, so there is no Earlier
-      await until(() => k.disabled);
-      k.blur();   // as the browser does it at the next picture
+      await until(() => k.getAttribute('aria-disabled') === 'true');
+      k.click();
       type('Delete');
       await wait(100);
       if (await count() !== before) throw new Error('a note is gone');
-      k.focus();
+      if (document.activeElement !== k) throw new Error('the focus is gone');
       k.blur();
       type('KeyZ');
       await wait(100);

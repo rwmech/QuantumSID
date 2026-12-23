@@ -133,7 +133,9 @@
 .loop-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
 /* Steps. 16 rows fill a screen of 1080 lines, 32 are half as high */
-.loop-sheet { display: grid; grid-template-columns: repeat(var(--bars, 4), minmax(0, 620px)); gap: 10px; min-height: 120px; outline-offset: 3px; }
+.loop-sheet { display: grid; grid-template-columns: repeat(var(--bars, 4), minmax(0, 620px)); gap: 10px; min-height: 120px; position: relative; outline-offset: 3px; }
+/* The bar with the focus, while the window is elsewhere */
+.loop-bar.loop-far { position: absolute; top: 0; left: 0; clip-path: inset(50%); pointer-events: none; }
 .loop-bar > p { color: var(--accent-ink); font-size: 13px; line-height: 18px; padding-left: 4px; }
 .loop-rows { background: var(--scope); border: 1px solid var(--glass-line); font: 14px/1 var(--mono); user-select: none; overflow: hidden; }
 .loop-row { display: flex; align-items: stretch; height: clamp(19px, calc((100vh - 560px) / var(--rows)), 34px); border-top: 1px solid var(--row-line); cursor: cell; }
@@ -146,12 +148,18 @@
 .loop-row.playing { background: var(--row-playing); }
 .loop-row .note { position: relative; padding-left: 5px; }
 .loop-row .note u { position: absolute; left: 0; width: 5px; height: 3px; margin-top: -1px; background: var(--accent); }
-.loop-row .vel { padding: 0 4px 0 4px; color: var(--row-vel); }
+.loop-row :is(.note, .vel, .value.none) { color: var(--row-none); }
+.loop-row .v1 { color: var(--v1); }
+.loop-row .v2 { color: var(--v2); }
+.loop-row .v3 { color: var(--v3); }
+.loop-row .vel { padding: 0 4px 0 4px; }
+.loop-row .vel.full { color: var(--row-vel); }
 .loop-row .value { margin-left: auto; padding: 0 8px; color: var(--value); }
-.loop-row .none { color: var(--row-none); }
 .loop-row .more { text-decoration: underline dotted; }
-.loop-row .picked { background: var(--row-picked); }
-.loop-row .cursor { outline: 2px solid var(--bright); outline-offset: -2px; background: var(--row-cursor); }
+.loop-row > [aria-selected="true"] { background: var(--row-picked); }
+/* The cell with the cursor, also while the focus is elsewhere */
+.loop-row > [tabindex="0"] { outline: 2px dotted var(--bright); outline-offset: -2px; background: var(--row-cursor); }
+.loop-row > [tabindex="0"]:focus { outline-style: solid; }
 
 .loop-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 7px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; }
 .loop-edit h2 { font-size: 15px; min-width: 130px; }

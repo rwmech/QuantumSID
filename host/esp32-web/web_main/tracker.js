@@ -4,7 +4,8 @@
  *              each instrument, the order as a numbered list and the scenes as a grid of numbers
  * Status: complete for the notes, the scenes and the order. Without an order it shows the loops
  * Required: base.js, loops_look.js (where it goes), loops.js (the editor of the notes, DO and SHOW),
- *           song.js (the song, its edits and what is picked) and tracker.css
+ *           song.js (the song, its edits and what is picked), steps.js (what a cell shows and says)
+ *           and tracker.css
  *
  * The rows are the song. At each bar a column shows the pattern its instrument plays there, so one
  * pattern can be on the screen many times. The cursor is a place in the song: the block that is
@@ -34,7 +35,6 @@ const TRACKER = (() => {
   const IN_NOTE = 8;      // characters for a note and its velocity, with the space behind
   const IN_VALUE = 6;     // and for a knob value
   const SKIPS = [0, 1, 2, 3, 4, 6, 8, 12, 16];
-  const DOTS = '\u00b7\u00b7\u00b7';
   const NUM = 66;         // pixels for the numbers of the rows, as .trk-num has them
   const VALUE = Infinity; // the field behind all notes, however many columns a pattern has
 
@@ -220,10 +220,6 @@ const TRACKER = (() => {
   // Keys of the computer -------------------------------------------------------------------------
 
   const plain = (e) => !e.altKey && !e.ctrlKey && !e.metaKey;
-  // Screen readers have CapsLock or Insert with another key, and Ctrl with Alt, for themselves
-  const readers = new Set();
-  const forReader = (e) => (e.ctrlKey && e.altKey) || e.key === 'CapsLock' || [...readers].some((held) => held !== e.key) || (e.key === 'Insert' && (e.shiftKey || !plain(e)));
-
   // Those of the rows. The notes, their velocity and all that edits them are those of loops.js. What
   // writes or moves acts only while the focus is in the rows
   function key(e) {
@@ -585,9 +581,6 @@ const TRACKER = (() => {
         if (c) goTo(Number(e.target.closest('.trk-row').getAttribute('aria-rowindex')) - 2, index - c.first === c.wide * 2 ? VALUE : index - c.first, c.track);
       }
     });
-    addEventListener('keydown', (e) => { if (e.key === 'Insert' || e.key === 'CapsLock') readers.add(e.key); }, true);
-    addEventListener('keyup', (e) => readers.delete(e.key), true);
-    addEventListener('blur', () => readers.clear());
     addEventListener('resize', () => { measured = ''; dirty = true; });
     addEventListener('skin', () => { measured = ''; dirty = true; });
   }
@@ -693,44 +686,11 @@ const TRACKER = (() => {
     return rows;
   }
 
-  // What a cell shows, and what a screen reader says for it
-  let late = null;  // a name that waits, since nothing is said while a take is recorded
-  function write(node, words, className, name, title = '') {
-    const as = words + '\n' + className + '\n' + name + '\n' + title;
-    if (node.was === as) return;
-    node.was = as;
-    node.className = className;
-    text(node, words);
-    if (node.title !== title) node.title = title;
-    if (node === document.activeElement && hush()) late = { node, name };
-    else node.setAttribute('aria-label', name);
-  }
-
-  // One row of one instrument
-  const knobOf = (e) => (e.kind === CONTROL ? CONTROLLERS[e.a] || 'Knob ' + e.a : { 2: 'Bend wheel', 3: 'Pressure', 4: 'Sound number', 5: 'Pressure of a key' }[e.kind] || 'Value');
+  // One row of one instrument, see writeSteps()
   function writeRow(cells, p, one, c, how) {
-    const { wide } = c, who = nameOf(c.track);
-    if (how === 'silent') {
-      write(cells[0], '', 'trk-silent', 'silent');
-      return;
-    }
-    for (let n = 0; n < wide; n++) {
-      const there = one?.notes[n], e = there?.[0], more = n ? ', note ' + (n + 1) : '', first = cells[n * 2], vel = cells[n * 2 + 1];
-      if (!e) {
-        const held = one?.held[n];
-        write(first, held ? ' \u2502 ' : DOTS, 'note', (how === 'waits' ? 'being read' : held ? 'held' : 'empty') + more);
-        write(vel, '\u00b7\u00b7', 'vel', 'no velocity' + more);
-        continue;
-      }
-      const { off } = placeOf(p, e), says = spokenNote(e.a), others = there.length > 1;
-      write(first, trackerNote(e.a), 'note v' + (n % 3 + 1), says + ', velocity ' + e.b + ', ' + who + more, off ? many(Math.abs(off), 'tick') + (off < 0 ? ' early' : ' late') : '');
-      if (off && !first.firstElementChild) first.append(el('u', { 'aria-hidden': 'true' }));
-      if (off) first.firstElementChild.style.top = 50 + (off / step) * 100 + '%';
-      write(vel, hex(e.b), others ? 'vel full more' : 'vel full', 'velocity ' + e.b + ', hex ' + hex(e.b) + ', ' + says + ', ' + who + more, others ? many(there.length, 'note') + ' in this step. A finer step shows them' : '');
-    }
-    const v = one?.values, last = cells[wide * 2];
-    if (v?.length) write(last, valueText(v[0]), v.length > 1 ? 'value more' : 'value', knobOf(v[0]) + ' ' + valueOf(v[0]) + ', hex ' + hex(valueOf(v[0])) + ', ' + who, v.length > 1 ? v.map(valueText).join(', ') : '');
-    else write(last, DOTS + ' \u00b7\u00b7', 'none', 'no knob value');
+    const who = ', ' + nameOf(c.track);
+    if (how === 'silent') writeCell(cells[0], '', 'trk-silent', 'silent');
+    else writeSteps(cells, p, one, c.wide, () => who, how === 'waits' ? 'being read' : 'empty');
   }
 
   // What an instrument plays in a beat, as text to compare: written again only when that is another one
@@ -886,9 +846,7 @@ const TRACKER = (() => {
         if (row >= s.from && row <= s.to) r.parts.get(c.track)?.cells.slice(wide(s.left), wide(s.right) + 1).forEach((n) => next.add(n));
       });
     }
-    for (const n of marked) if (!next.has(n)) n.removeAttribute('aria-selected');
-    for (const n of next) if (!marked.has(n)) n.setAttribute('aria-selected', 'true');
-    marked = next;
+    marked = markCells(marked, next);
   }
 
   // Another part of a song that is too long for one page, with this bar in its middle
@@ -1162,10 +1120,6 @@ const TRACKER = (() => {
       if (want && here()) wants = false;
       markPicked();
     }
-    if (late && !hush()) {
-      late.node.setAttribute('aria-label', late.name);
-      late = null;
-    }
     if (sideDirty) {
       sideDirty = false;
       drawSide();
@@ -1234,20 +1188,8 @@ const TRACKER = (() => {
     mine = -1;  // what the cursor was on stays picked in the other views
   }
 
-  // A key that has the focus was switched off: the focus goes on to what it was for, before the browser
-  // gives it to the page
-  function refocus() {
-    const node = document.activeElement;
-    if (!parts || !node?.disabled || !looper().contains(node)) return;
-    if (!parts.side.contains(node)) place(true);
-    else {
-      drawSide();
-      toSide(node.closest('.trk-order') ? parts.list : parts.grid);
-    }
-  }
-
   return {
-    build, show, frame, keep, open, key, keys, rowTo, inSong, refocus,
+    build, show, frame, keep, open, key, keys, rowTo, inSong,
     // The names song.js calls: a block was picked, and the focus fell to the page
     // Where no key changes anything: a Delete for a block is not one for a scene or a note. An arrow goes on
     lost: () => parts.side.focus({ preventScroll: true }),

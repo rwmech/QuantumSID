@@ -168,6 +168,16 @@ const APPLY = {
   repeatSong: (d, b) => { d.repeat = b.on; },
 };
 
+// What a screen reader is told of an edit. The value beside a key is said by that key, see sayValue()
+const SAY = {
+  addScene: (d) => sceneName(d.scenes.length - 1) + ' added',
+  copyScene: (d) => 'Scene ' + d.scenes.length + ' added, a copy of ' + sceneName(d.scenes.length - 1),
+  addEntry: (d, b) => 'Block ' + ((b.at ?? d.order.length - 1) + 1) + ' added, ' + sceneName(b.scene),
+  copyEntry: (d, b) => 'Block ' + (b.entry + 2) + ' added, ' + sceneName(d.order[b.entry][0]),
+  deleteEntry: (d, b) => 'Block ' + (b.entry + 1) + ' taken out',
+  deleteScene: () => 'The scene is deleted',
+};
+
 // What was sent, or null. wait: it goes out after that
 function editSong(what, more, wait = null) {
   if (offline()) return null;
@@ -178,6 +188,7 @@ function editSong(what, more, wait = null) {
   sendHeld();  // that was first
   const body = { do: what, ...more }, mine = songEra, was = what === 'deleteScene' && { scenes: [...doc.scenes], order: doc.order };
   APPLY[what](doc, body);
+  if (SAY[what]) say(SAY[what](doc, body));
   songMade++;
   if (was) keepPicks(was, doc);
   songPending++;
@@ -326,7 +337,9 @@ const behind = () => (entry < 0 ? doc.order.length : entry + 1);
 
 function moveEntry(from, to) {
   if (!doc?.order[from] || to === from || to < 0 || to >= doc.order.length) return;
-  if (editSong('moveEntry', { entry: from, to })) pickEntry(to);
+  if (!editSong('moveEntry', { entry: from, to })) return;
+  pickEntry(to);
+  say('Block ' + (to + 1) + ' of ' + doc.order.length);
 }
 
 function setBars(e, bars) {

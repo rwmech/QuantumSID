@@ -115,6 +115,8 @@ function readEvent(view, at) {
   return { at: low & 0x1fffff, length: (low >>> 21) | ((high & 0x3ff) << 11), kind: (high >>> 10) & 7, column: (high >>> 13) & 7, a: (high >>> 16) & 127, b: (high >>> 23) & 127 };
 }
 
+const stepsLong = (ticks) => (ticks % step ? (ticks / step).toFixed(2) + ' steps' : many(ticks / step, 'step'));
+
 function writeEvent(view, at, e) {
   view.setUint32(at, (e.at | (e.length << 21)) >>> 0, true);
   view.setUint32(at + 4, ((e.length >>> 11) | (e.kind << 10) | (e.column << 13) | (e.a << 16) | (e.b << 23)) >>> 0, true);
@@ -279,9 +281,11 @@ function backOrForth(what) {
   const asked = inLine.then(async () => {
     while (!fresh() && performance.now() < repliedAt + PUSH_MS) await new Promise((done) => setTimeout(done, 20));
     const track = trackNow(), slot = slotOf(track);
+    const words = pastWords(what);
     const reply = await send(track, '/api/loops', JSON.stringify({ do: what, past: state.loops.past?.changes ?? 0, track, slot }), slot);
     if (reply) {
       stale(track, slot);  // with the number of its loop as the board answered
+      say((what === 'undo' ? 'Undone' : 'Redone') + (words && ': ' + words));
       wentBack(reply.song);
     }
     return reply;
@@ -295,11 +299,16 @@ const PAST_WORDS = { take: 'the take', edit: 'the edit', quantise: 'Quantise', t
   addScene: 'the new scene', copyScene: 'the copy of a scene', deleteScene: 'Delete of a scene', nameScene: 'the name of a scene',
   addEntry: 'the new block', copyEntry: 'the copy of a block', deleteEntry: 'Delete of a block', moveEntry: 'the move of a block',
   setEntry: 'the change of a block', repeatSong: 'Repeat' };
+// What the next step back or forth is about
+function pastWords(way) {
+  const s = state.loops.past?.[way];
+  return s ? (PAST_WORDS[s.what] || 'a change') + (s.track >= 0 && unitAt(s.track + 1) ? ' of ' + nameOf(s.track) : '') : '';
+}
 function showPast(n, way) {
-  const p = state.loops.past || {}, s = p[way];
+  const p = state.loops.past || {}, about = pastWords(way);
   const coming = [...unsent.values()].some(Boolean);  // an edit on its way is undone too
   n.disabled = way === 'undo' ? !p.undos && !coming : !p.redos;
-  const words = (way === 'undo' ? 'Undo' : 'Redo') + (s ? ' ' + (PAST_WORDS[s.what] || 'a change') + (s.track >= 0 && unitAt(s.track + 1) ? ' of ' + nameOf(s.track) : '') : '');
+  const words = (way === 'undo' ? 'Undo' : 'Redo') + (about && ' ' + about);
   n.title = words;
   n.setAttribute('aria-label', words);
 }
@@ -310,6 +319,23 @@ const options = (more) => (offline() ? null : act('/api/loops', { do: 'options',
 const waits = new Map();
 // Nothing is said by a screen reader while a take is recorded or counted in, see say() in base.js
 hush = () => !!state?.loops?.tracks.some((l) => l && isOn.record(l));
+// A take has ended. Who does not see the page is told what it has become, once its notes are here
+const takes = new Map();  // by track: 0 while it records, then until when the notes are waited for
+function heardTakes() {
+  state.loops.tracks.forEach((l, track) => {
+    if (l && ['recording', 'over'].includes(l.state)) takes.set(track, 0);
+    else if (!l || l.state === 'armed') takes.delete(track);  // thrown away, and begins again
+    else if (takes.get(track) === 0) takes.set(track, performance.now() + LIMIT_MS);
+    if (!takes.get(track) || hush()) return;
+    const p = copies.get(loopId(track, l.slot));
+    if ((!p || p.changed !== l.changed) && !looper().hidden && performance.now() < takes.get(track)) return;
+    takes.delete(track);
+    const notes = p && p.changed === l.changed ? p.events.filter((e) => isNote(e) && e.at < ticksOf(p)).length : -1;
+    const words = (l.events ? 'Recorded ' + many(l.bars, 'bar') + (notes < 0 ? '' : ', ' + many(notes, 'note')) : 'Nothing recorded') + ' on ' + nameOf(track);
+    if (unsaid.length) unsaid.unshift(['said', words]);  // before what waited for the end of the take
+    else say(words);
+  });
+}
 const isOn = {
   record: (l) => ['armed', 'recording', 'over'].includes(l.state),
   take: (l) => l.state === 'taken',
@@ -534,8 +560,12 @@ function putNote(key, more) {
   const there = cell.notes[column]?.[0];
   const note = { at: cursor.row * step, length: step, kind: NOTE, column, a: key, b: velocity };
   if (there?.a === key || change([there ? { out: there, in: { ...there, a: key } } : { in: note }])) {
-    if (view === 'tracker' && !more) TRACKER.next(column * 2, key);
-    else moveTo({ row: more ? cursor.row : (cursor.row + 1) % rowsOf(p), field: column * 2 });
+    if (view === 'tracker' && !more) {
+      TRACKER.next(column * 2, key);
+      return;
+    }
+    say(spokenNote(key));  // the cursor goes on, or the note is in another column
+    moveTo({ row: more ? cursor.row : (cursor.row + 1) % rowsOf(p), field: column * 2 });
   }
 }
 
@@ -1229,7 +1259,7 @@ const SHOW = {
   pitch: (n) => text(n, agree(notesNow(), (e) => e.a, trackerNote)),
   velocity: (n) => text(n, agree(notesNow(), (e) => e.b, twoWays)),
   time: (n) => text(n, agree(targetsNow(), (e) => placeOf(copyNow(), e).off, (off) => (off ? many(Math.abs(off), 'tick') + (off < 0 ? ' early' : ' late') : 'on the step'))),
-  length: (n) => text(n, agree(notesNow(), (e) => e.length, (l) => (l % step ? (l / step).toFixed(2) + ' steps' : many(l / step, 'step')))),
+  length: (n) => text(n, agree(notesNow(), (e) => e.length, (l) => stepsLong(l))),
   value: (n) => text(n, agree(targetsNow(), valueOf, twoWays)),
   controller: (n) => {
     const one = targetsNow()[0];
@@ -1244,6 +1274,8 @@ const SHOW = {
   voices: (n, track) => fillSelect(n, [[0, 'all'], ...Array.from({ length: 8 }, (_, i) => [i + 1, i + 1])], loopAt(track).voices),
   early: (n, track) => fillInput(n, loopAt(track).early),
   octave: (n) => text(n, String(octave)),
+  previousBars: (n) => { n.disabled = page.first === 0 || chasing(); },
+  nextBars: (n) => { n.disabled = page.first + page.bars >= shownAt(trackNow()).bars || chasing(); },
   half: (n, track) => { n.disabled = shownAt(track).bars < 2; },
   barsWhat: (n) => text(n, bars ? barWords(bars) + ' of ' + nameOf(bars.track) : ''),
   barCount: (n) => text(n, bars ? many(bars.count, 'bar') : ''),
@@ -1271,8 +1303,24 @@ function paintLoops() {
     const track = trackOf(n);
     if (loopAt(track) || FREE.has(n.dataset.show)) SHOW[n.dataset.show](n, track);
   }
-  if (view === 'tracker') TRACKER.refocus();
+  keepFocus();
   sayValue();
+}
+
+// A key that goes off while it has the focus would lose it to the page. So it stays, says that it is
+// off and does nothing, until it is on again or the focus is somewhere else
+let offKey = null;
+function keepFocus() {
+  const n = document.activeElement, off = n?.disabled && n.matches('button') && looper().contains(n);
+  if (offKey && (offKey !== n || !off)) {
+    if (offKey !== n) offKey.disabled = true;  // until it is painted again
+    offKey.removeAttribute('aria-disabled');
+    offKey = null;
+  }
+  if (!off) return;
+  n.disabled = false;
+  n.setAttribute('aria-disabled', 'true');
+  offKey = n;
 }
 
 // What a key has made of the value beside it is said by a screen reader, once the value is another one
@@ -1298,7 +1346,10 @@ function showLoops() {
     pushed = state;
     pushes++;
   }
-  if (state?.loops) planClicks();  // also while another screen is shown
+  if (state?.loops) {
+    planClicks();  // also while another screen is shown
+    heardTakes();
+  }
   sayLater();
   if (!state?.loops || looper().hidden) return;
   if (socket && socket !== linked) {  // the board may have restarted, and its numbers begin at a random one then
@@ -1365,7 +1416,12 @@ function showAllLoops() {
   if (p) {
     keepInside(p);
     showSheet();
-  } else for (const name of ['rows', 'pager', 'editor']) boxOf(name).replaceChildren();
+  } else {
+    const had = boxOf('editor').contains(document.activeElement) || boxOf('pager').contains(document.activeElement);
+    for (const name of ['pager', 'editor']) boxOf(name).replaceChildren();
+    showSheet();
+    if (had) SHEET.place(true);
+  }
   for (const r of $$('[data-draw]', looper())) drawRoll(r, copyOf(trackOf(r), slotIn(r)));
   paintLoops();
 }
@@ -1738,7 +1794,11 @@ function barUp(e) {
 // Enter or Space on a bar key, with Shift too. A press of the mouse or a finger is done by then
 function barClick(e) {
   const k = e.target.closest?.('.loop-barkey');
-  if (!k || e.detail > 0) return;
+  if (!k) return;
+  if (e.detail > 0) {
+    toSteps();
+    return;
+  }
   const track = trackOf(k), slot = slotIn(k), bar = Number(k.dataset.bar);
   pickBars(track, e.shiftKey && sameLoop(bars, track, slot) ? bars.anchor : bar, bar, slot);
   openPanel(k);
@@ -1774,69 +1834,36 @@ function valueText(e) {
   return (e.kind === CONTROL ? 'C' + String(e.a).padStart(2, '0') : VALUE_NAMES[e.kind]).padEnd(3) + ' ' + hex(valueOf(e));
 }
 
-function rowNode(p, r, cell, columns) {
-  const beat = TICKS / step;
-  const at = r % perBar();
-  const row = el('div', { className: 'loop-row' + (at === 0 ? ' first' : at % beat === 0 ? ' beat' : ''), data: { row: r } });
-  row.append(el('b', {}, at % beat === 0 ? String(at / beat + 1) : '.' + (at % beat + 1)));
-  for (let c = 0; c < columns; c++) {
-    const there = cell.notes[c] || [];
-    const e = there[0];
-    const note = el('span', { className: 'note', data: { field: c * 2 } }, e ? trackerNote(e.a) : cell.held[c] ? ' \u2502 ' : '\u00b7\u00b7\u00b7');
-    if (!e) note.classList.add('none');
-    else {
-      note.style.color = 'var(--v' + (c % 3 + 1) + ')';
-      const { off } = placeOf(p, e);
-      if (off) {
-        const mark = el('u');
-        mark.style.top = 50 + (off / step) * 100 + '%';
-        note.append(mark);
-        note.title = many(Math.abs(off), 'tick') + (off < 0 ? ' early' : ' late');
-      }
-    }
-    const vel = el('span', { className: e ? 'vel' : 'vel none', data: { field: c * 2 + 1 } }, e ? hex(e.b) : '\u00b7\u00b7');
-    if (there.length > 1) {
-      vel.classList.add('more');
-      vel.title = many(there.length, 'note') + ' in this step. A finer step shows them';
-    }
-    row.append(note, vel);
-  }
-  const v = cell.values;
-  const value = el('span', { className: v.length ? 'value' : 'value none', data: { field: columns * 2 } }, valueText(v[0]));
-  if (v.length > 1) {
-    value.classList.add('more');
-    value.title = v.map(valueText).join(', ');
-  }
-  row.append(value);
-  return row;
+// How many bars there is room for
+function pageOf(p) {
+  const room = boxOf('rows').clientWidth / ((p ? columnsOf(p) : 1) * 64 + 130);
+  page.bars = room >= 4 ? 4 : room >= 2 ? 2 : 1;
 }
 
 function showSheet() {
   const p = copyNow();
-  const sheet = boxOf('rows');
-  if (!p || looper().hidden || view === 'tracker') return;
-  const columns = columnsOf(p);
-  const room = sheet.clientWidth / (columns * 64 + 130);
-  page.bars = room >= 4 ? 4 : room >= 2 ? 2 : 1;
+  if (looper().hidden || view === 'tracker') return;
+  if (!p) {  // they are being read, or there is no loop here
+    pageOf(null);
+    const all = shownAt(trackNow())?.bars;
+    if (all) SHEET.show(null, page.first = clamp(page.first, 0, Math.max(0, all - page.bars)), page.bars, all);
+    else {
+      const had = SHEET.here();
+      SHEET.clear();
+      if (had) SHEET.place(true);
+    }
+    return;
+  }
+  pageOf(p);
   const head = follow ? headOf(trackNow()) : -1;
   if (head >= 0) page.first = windowAt(Math.min(Math.floor(head / barTicks()), p.bars - 1), p);
   else if (barNow() < page.first) page.first = barNow();
   else if (barNow() >= page.first + page.bars) page.first = barNow() - page.bars + 1;
   page.first = clamp(page.first, 0, lastFirst(p));
-  const cells = cellsOf(p);
-  const bars = [];
-  for (let b = page.first; b < Math.min(page.first + page.bars, p.bars); b++) {
-    const rows = el('div', { className: 'loop-rows' });
-    for (let r = b * perBar(); r < (b + 1) * perBar(); r++) rows.append(rowNode(p, r, cells[r], columns));
-    bars.push(el('div', { className: 'loop-bar' }, el('p', {}, 'Bar ' + (b + 1)), rows));
-  }
-  sheet.style.setProperty('--bars', page.bars);
-  sheet.style.setProperty('--rows', perBar());
-  sheet.replaceChildren(...bars);
+  SHEET.show(p, page.first, page.bars, p.bars);
   rowLit = -1;
   showWindow(p);
   showPager(p);
-  markCursor();
   showEditor();
 }
 
@@ -1859,24 +1886,10 @@ function showPager(p) {
   if (pager.hidden) return;
   const { key } = LOOK.editor;
   if (!pager.children.length) {
-    pager.append(key('previousBars', 'Earlier bars'), el('span', { className: 'loop-label' }), key('nextBars', 'Later bars'), key('follow', 'Follow the loop', { show: 'follow' }));
+    pager.append(key('previousBars', 'Earlier bars', { show: 'previousBars' }), el('span', { className: 'loop-label' }), key('nextBars', 'Later bars', { show: 'nextBars' }), key('follow', 'Follow the loop', { show: 'follow' }));
   }
   const last = Math.min(page.first + page.bars, p.bars);
   text(pager.children[1], (last - page.first > 1 ? 'Bars ' + (page.first + 1) + ' to ' + last : 'Bar ' + last) + ' of ' + p.bars);
-  pager.children[0].disabled = page.first === 0 || chasing();
-  pager.children[2].disabled = last >= p.bars || chasing();
-}
-
-function markCursor() {
-  const s = selection();
-  for (const row of $$('.loop-row', boxOf('rows'))) {
-    const r = Number(row.dataset.row);
-    for (const cell of row.querySelectorAll('[data-field]')) {
-      const f = Number(cell.dataset.field);
-      cell.classList.toggle('cursor', r === cursor.row && f === cursor.field);
-      cell.classList.toggle('picked', !!s && r >= s.from && r <= s.to && f >= s.left && f <= s.right);
-    }
-  }
 }
 
 function showCursor() {
@@ -1889,11 +1902,12 @@ function showCursor() {
   if (!p) return;
   if (!inWindow(barNow())) showSheet();
   else {
-    markCursor();
+    SHEET.mark();
+    SHEET.place(SHEET.here());
     showEditor();
   }
   for (const r of $$('[data-draw="roll"]', looper())) drawRoll(r, p);
-  boxOf('rows').querySelector('.cursor')?.scrollIntoView({ block: 'nearest' });
+  SHEET.at()?.scrollIntoView({ block: 'nearest' });
 }
 
 const SPOKEN = { slower: 'A beat a minute slower', faster: 'A beat a minute faster', lower: 'A semitone lower', higher: 'A semitone higher', softer: 'Less', louder: 'More', earlier: 'A little earlier', later: 'A little later', shorter: 'Shorter', longer: 'Longer', lessBars: 'A bar less', moreBars: 'A bar more', octaveDown: 'An octave lower', octaveUp: 'An octave higher' };
@@ -1927,7 +1941,6 @@ function showEditor() {
       waits: () => [el('span', { className: 'loop-label' }, 'These notes are being read')],
     }[what]();
     const where = el('h2', { data: { show: 'where' } });
-    if (view !== 'tracker') where.setAttribute('role', 'status');  // there the cell with the cursor has the focus and says it
     if (view === 'tracker') {
       boxOf('editor').replaceChildren(where, show('trkAlso', 'span', 'loop-label trk-same'), ...parts, ...(p ? [row('Loop', 'lessBars', 'bars', 'moreBars')] : []),
         row('Octave', 'octaveDown', 'octave', 'octaveUp'), set(small('Edit step', 'trk_skip'), pick('trkSkip', 'Edit step')), TRACKER.keys());
@@ -1939,10 +1952,10 @@ function showEditor() {
       set(small('Notes at once', 'loop_voices'), pick('voices', 'Notes at once')),
       set(small('Earlier', 'loop_early'), el('input', { type: 'text', inputMode: 'numeric', size: 4, 'aria-label': 'Milliseconds earlier', data: { do: 'early', show: 'early' } }), el('span', { className: 'loop-label' }, 'ms')));
     nameKeys(box);
-    if (had && view === 'tracker') {  // the key that was pressed, or the cell, as the focus must not fall to the page
+    if (had) {  // the key that was pressed, or the cell, as the focus must not fall to the page
       const same = box.querySelector('[data-do="' + had + '"]');
       if (same) same.focus();
-      else TRACKER.focus();
+      else toSteps();
     }
   }
   paintLoops();
@@ -1978,9 +1991,12 @@ function drawFrame() {
   }
   const tick = bandTick(), at = Math.max(tick, 0), beat = Math.floor(at / TICKS), { beats } = state.clock;
   for (const n of $$('[data-show="counter"]', looper())) {
+    const words = 'Bar ' + (Math.floor(beat / beats) % 999 + 1) + ', beat ' + (beat % beats + 1);
+    if (n.getAttribute('aria-label') !== words) n.setAttribute('aria-label', words);
     text(n, String(Math.floor(beat / beats) % 999 + 1).padStart(3, '0') + '.' + (beat % beats + 1) + '.' + (Math.floor((at % TICKS) / 240) + 1));
   }
   for (const n of $$('[data-show="beats"]', looper())) [...n.children].forEach((lamp, i) => lamp.classList.toggle('on', tick >= 0 && i === beat % beats));
+  sayLateName();
   if (view === 'tracker') {
     TRACKER.frame();
     return;
@@ -1997,13 +2013,15 @@ function drawFrame() {
   if (chasing() !== chased && p) {
     chased = !chased;
     if (!chased && !inWindow(barNow())) {
-      cursor = { row: page.first * perBar() + (cursor.row % perBar()), field: cursor.field };
-      anchor = null;
-      keepInside(p);
-      markCursor();
-      showEditor();
+      if (!SHEET.here()) {
+        cursor = { row: page.first * perBar() + (cursor.row % perBar()), field: cursor.field };
+        anchor = null;
+        keepInside(p);
+      }  // with the focus in it the cell stays, and the page goes back to it
+      showSheet();
     }
     showPager(p);
+    paintLoops();  // its keys go on and off with that
   }
   const row = head < 0 || !p ? -1 : Math.floor(head / step);
   if (row === rowLit) return;
@@ -2023,18 +2041,20 @@ function selectAll() {
   if (!p) return;
   moveTo({ row: 0, field: 0 });
   moveTo({ row: rowsOf(p) - 1, field: valueField(p) }, true);
+  say(targetsNow().length + ' selected');
 }
 
 // With Ctrl, with Alt, and alone. Those in ONCE do nothing while the key is held down
 const CTRL = {
   ArrowUp: (e) => movePitch(e.shiftKey ? 12 : 1), ArrowDown: (e) => movePitch(e.shiftKey ? -12 : -1), ArrowRight: () => moveLength(1), ArrowLeft: () => moveLength(-1),
+  Home: (e) => moveTo({ row: 0, field: cursor.field }, e.shiftKey), End: (e) => moveTo({ row: 1e6, field: cursor.field }, e.shiftKey),
   z: (e) => (e.shiftKey ? DO.redo : DO.undo)(), y: () => DO.redo(), F9: () => DO.retry(trackNow()), k: () => DO.quantise(), c: () => copySelected(), x: () => { if (copySelected()) removeNotes(); }, v: () => paste(), a: selectAll,
 };
 const ALT = { ArrowUp: () => moveRows(-1), ArrowDown: () => moveRows(1), ArrowLeft: () => moveTime(-10), ArrowRight: () => moveTime(10) };
 const ALONE = {
   ArrowUp: (e) => moveBy(-1, 0, e.shiftKey), ArrowDown: (e) => moveBy(1, 0, e.shiftKey), ArrowLeft: (e) => moveBy(0, -1, e.shiftKey), ArrowRight: (e) => moveBy(0, 1, e.shiftKey),
   PageUp: (e) => moveBy(-perBar(), 0, e.shiftKey), PageDown: (e) => moveBy(perBar(), 0, e.shiftKey),
-  Home: (e) => moveTo({ row: 0, field: cursor.field }, e.shiftKey), End: (e) => moveTo({ row: 1e6, field: cursor.field }, e.shiftKey),
+  Home: (e) => moveTo({ row: cursor.row, field: 0 }, e.shiftKey), End: (e) => moveTo({ row: cursor.row, field: 1e6 }, e.shiftKey),
   Delete: () => removeNotes(), Backspace: () => removeNotes(), '-': () => DO.octaveDown(), '=': () => DO.octaveUp(),
   Escape: () => { picking = false; anchor = null; if (bars) dropBars(); showCursor(); },  // not moveTo(), which may turn Follow off while it plays
   ' ': () => (state.clock.running ? DO.halt() : DO.run()),
@@ -2078,31 +2098,30 @@ function cellAt(e) {
   return cell && boxOf('rows').contains(cell) ? { row: Number(cell.closest('.loop-row').dataset.row), field: Number(cell.dataset.field) } : null;
 }
 
+const toSteps = () => (view === 'tracker' ? TRACKER.focus() : SHEET.place(true));
+
 function buildLoops() {
   const all = looper();
   all.append(...LOOK.page());
   ARRANGE.build();
   TRACKER.build();
+  SHEET.build();
   guardSong();
   for (const b of $$('.info', all)) dress(b);
   nameKeys(all);
   const run = (e) => {
     const node = e.target.closest('[data-do]');
-    if (!node || node.disabled || !state?.loops) return;
+    if (!node || node.disabled || node === offKey || !state?.loops) return;
     if (!loopAt(trackOf(node)) && !FREE.has(node.dataset.do)) return;
     const field = node.matches('select, input');
     if (field !== (e.type === 'change') || node.dataset.do === 'tap') return;
-    // So that the keys of the computer work again. With Tab, what was pressed keeps the focus, and
-    // in the song, where there are no notes to type, it stays where it is
-    if ((e.detail > 0 || (field && !(view === 'tracker' && keyed))) && (node.closest('.trk-bar') || !node.closest('.arr, .trk-side, .loop-views, .loop-songbar, .loop-offer, .loop-shelf, .loop-recover, .loop-file, .loop-barpanel'))) (view === 'tracker' ? TRACKER : boxOf('rows')).focus({ preventScroll: true });
-    const value = node.matches('button') && node.parentElement.querySelector(':scope > span.loop-value');
+    const value = node.matches('button') && [node.nextElementSibling, node.previousElementSibling].find((n) => n?.matches('span.loop-value'));
     if (value) tellOf(value);
     DO[node.dataset.do](trackOf(node), node);
+    // Who picks an instrument or a pattern with the mouse or a finger goes on in the steps. Any other
+    // key, and a list, keeps the focus
+    if (e.detail > 0 && ['choose', 'pattern'].includes(node.dataset.do)) toSteps();
   };
-  // A list that is changed with the arrows keeps the focus, or the first arrow would be its last
-  let keyed = false;
-  addEventListener('keydown', () => { keyed = true; }, true);
-  addEventListener('pointerdown', () => { keyed = false; }, true);
   all.addEventListener('click', run);
   all.addEventListener('change', run);
   // Enter in a name answers yes, Escape is Cancel or closes the sheet
@@ -2124,6 +2143,7 @@ function buildLoops() {
   boxOf('rows').addEventListener('pointerdown', (e) => {
     const to = cellAt(e);
     if (!to) return;
+    SHEET.place(true);
     if (picking && !anchor) {  // the first touch is where it begins
       moveTo(to);
       anchor = { ...cursor };
@@ -2137,7 +2157,10 @@ function buildLoops() {
     if (to && (to.row !== cursor.row || to.field !== cursor.field)) moveTo(to, true);
   });
   addEventListener('pointerup', () => { dragging = false; });
-  for (const roll of $$('[data-draw="roll"]', all)) roll.addEventListener('pointerdown', (e) => clickRoll(roll, e));
+  for (const roll of $$('[data-draw="roll"]', all)) {
+    roll.addEventListener('pointerdown', (e) => clickRoll(roll, e));
+    roll.addEventListener('click', (e) => { if (!e.target.closest('.loop-barkey')) toSteps(); });
+  }
   all.addEventListener('pointerdown', barDown);
   // On the window, as a finger may be let go anywhere, also where a key it held is gone
   addEventListener('pointermove', barMove);
@@ -2152,7 +2175,7 @@ function buildLoops() {
     if (all.hidden || !state?.loops || $('ask').open || !$('mapper').hidden) return;
     if (e.target.closest?.('input, select') && !/^F\d+$/.test(e.key)) return;
     if (e.target.closest?.('button, a') && (e.key === ' ' || e.key === 'Enter')) return;
-    if (view === 'tracker' ? TRACKER.key(e) : loopKey(e)) e.preventDefault();
+    if ((view === 'tracker' ? TRACKER : SHEET).key(e)) e.preventDefault();
   });
   requestAnimationFrame(drawFrame);
   CLICK.start(clickOf);

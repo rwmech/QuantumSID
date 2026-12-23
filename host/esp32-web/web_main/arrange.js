@@ -70,7 +70,7 @@ const ARRANGE = (() => {
       key('arrFollow', 'Follow', { show: 'arrFollow' }),
       el('div', { className: 'loop-set arr-entrytools', role: 'group', 'aria-label': 'The block that is picked' },
         shown('arrWhat', 'span', 'loop-label'), small('', 'arr_entry'), pick('arrTo', 'Scene of the block'),
-        labelled(key('arrLess', '\u2212', { show: 'arrLess' }), 'A bar shorter'), shown('arrBars', 'output', 'loop-value'), labelled(key('arrMore', '+', { show: 'arrMore' }), 'A bar longer'),
+        labelled(key('arrLess', '\u2212', { show: 'arrLess' }), 'A bar shorter'), shown('arrBars', 'span', 'loop-value'), labelled(key('arrMore', '+', { show: 'arrMore' }), 'A bar longer'),
         key('arrBack', 'Earlier', { show: 'arrBack' }), key('arrForth', 'Later', { show: 'arrForth' }),
         key('arrCopy', 'Copy', { show: 'arrCopy' }), key('arrDelete', 'Delete', { show: 'arrDelete' }), key('arrHere', 'Play from here', { show: 'arrHere' })));
     parts = {
@@ -92,7 +92,7 @@ const ARRANGE = (() => {
     parts.scroll = el('div', { className: 'arr-scroll' }, parts.inner);
     parts.time = el('div', { className: 'arr-time' }, parts.heads, parts.scroll);
     boxOf('arrsong').append(parts.empty, parts.time);
-    parts.table = el('table', { className: 'arr-table' });
+    parts.table = el('table', { className: 'arr-table', 'aria-label': 'What each instrument plays in each scene' });
     parts.choices = el('div', { className: 'arr-choices', role: 'group' });
     parts.name = el('input', { type: 'text', maxLength: MOST.name, 'aria-label': 'Name of the scene', placeholder: 'Name', autocomplete: 'off', data: { do: 'arrName' } });
     parts.scene = el('div', { className: 'arr-scene' }, parts.choices,
@@ -201,7 +201,13 @@ const ARRANGE = (() => {
     parts.ruler.style.width = parts.order.style.width = bar * px + 'px';
     parts.ruler.setAttribute('aria-valuemax', bar);
     rulerAt = clamp(rulerAt, 0, Math.max(0, bar - 1));
+    ruleTo();
+  }
+
+  function ruleTo() {
+    const e = entryAt(rulerAt);
     parts.ruler.setAttribute('aria-valuenow', rulerAt + 1);
+    parts.ruler.setAttribute('aria-valuetext', 'bar ' + (rulerAt + 1) + ' of ' + totalBars() + (e < 0 ? '' : ', ' + sceneName(doc.order[e][0])));
   }
 
   const wordOfCell = (play) => (play === SILENT ? '\u2013' : play === ON ? '\u2192' : String(play + 1));
@@ -213,14 +219,14 @@ const ARRANGE = (() => {
     const again = at && [at.closest('table') ? parts.table : parts.choices, ['do', 'scene', 'col', 'play'].filter((d) => at.dataset[d] !== undefined).map((d) => '[data-' + d + '="' + at.dataset[d] + '"]').join('')];
     const said = (t) => (unitAt(t + 1) ? nameOf(t) : 'Place ' + (t + 1));
     parts.table.replaceChildren(
-      el('tr', {}, el('th', {}, 'Scene'), ...rows.map((t) => el('th', { className: t === trackNow() ? 'arr-mine' : '', title: said(t) }, said(t)))),
+      el('tr', {}, el('th', { scope: 'col' }, 'Scene'), ...rows.map((t) => el('th', { scope: 'col', className: t === trackNow() ? 'arr-mine' : '', title: said(t) }, said(t)))),
       ...doc.scenes.map((s, i) => {
         const chip = key('arrScene', el('b', {}, String(i + 1)), { scene: i }, 'arr-chip');
         chip.append(el('span', {}, sceneName(i)));
         chip.style.setProperty('--sc', 'var(' + colourOf(i) + ')');
-        labelled(chip, 'Scene ' + (i + 1) + (s.name ? ' ' + s.name : '') + '. Drag it onto the order');
+        labelled(chip, 'Scene ' + (i + 1) + (s.name ? ' ' + s.name : '') + '. Drag it onto the order, or press To the order');
         press(chip, i === cell.scene);
-        return el('tr', { className: i === cell.scene ? 'arr-row' : '' }, el('td', {}, chip), ...rows.map((t) => {
+        return el('tr', { className: i === cell.scene ? 'arr-row' : '' }, el('th', { scope: 'row' }, chip), ...rows.map((t) => {
           const k = key('arrCell', wordOfCell(s.cells[t]), { scene: i, col: t }, 'arr-cell' + (s.cells[t] < 0 ? ' quiet' : ''));
           labelled(k, said(t) + ' in ' + sceneName(i) + ': ' + sayCell(s.cells[t]));
           press(k, i === cell.scene && t === cell.track);
@@ -561,7 +567,7 @@ const ARRANGE = (() => {
       else if (to === undefined) return false;
       else {
         rulerAt = clamp(to, 0, Math.max(0, totalBars() - 1));
-        parts.ruler.setAttribute('aria-valuenow', rulerAt + 1);
+        ruleTo();
         const x = rulerAt * ZOOMS[zoom], { scroll } = parts;
         if (x < scroll.scrollLeft || x + ZOOMS[zoom] > scroll.scrollLeft + scroll.clientWidth) seeOther(x - scroll.clientWidth / 2);
       }

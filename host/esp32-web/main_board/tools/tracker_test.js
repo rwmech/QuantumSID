@@ -492,7 +492,7 @@
     }, () => loopAt(1).mute === true && !!one('.trk-gone'));
     await undo(() => !loopAt(1).mute);
     await undo(cellIs(0, 9, -1));
-    await test('a key that is switched off under the finger gives the focus to its block, and no press to the notes', async () => {
+    await test('a key that goes off under the finger keeps the focus, and gives no press to the notes', async () => {
       inRows();
       toTop();
       inOrder();
@@ -503,13 +503,14 @@
       const watch = () => { if (document.activeElement === document.body) fell++; };
       const every = setInterval(watch, 1);
       k.click();
-      await until(() => k.disabled);
+      await until(() => k.getAttribute('aria-disabled') === 'true');
       watch();
+      k.click();
       type('KeyZ');
       await wait(100);
       clearInterval(every);
       if (fell) throw new Error('the focus fell to the page');
-    }, async () => await orderIs('1x4 0x2 0x2 2x2')() && await count() === before && has(list()));
+    }, async () => await orderIs('1x4 0x2 0x2 2x2')() && await count() === before && document.activeElement === one('.trk [data-do="arrBack"]'));
     await undo(orderIs(ORDER));
     await test('a name is dropped, which is said, when its scene is gone', async () => {
       quietToast();
