@@ -109,6 +109,8 @@ const SKIN = (() => {
     const [looks, eyes] = sheet.querySelectorAll('.skin-grid');
     for (const skin of LIST) (skin[0] < EYES ? looks : eyes).append(card(skin));
     sheet.querySelector('.skin-all').addEventListener('keydown', step);
+    // The pages listen on the window. What is pressed in here is not for them: the Looper took Escape and wrote notes
+    sheet.addEventListener('keydown', (e) => e.stopPropagation());
     sheet.querySelector('#skins-close').addEventListener('click', () => sheet.close());
     sheet.addEventListener('close', () => {
       const key = document.getElementById('skin-key');

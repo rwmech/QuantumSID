@@ -222,7 +222,7 @@ Sources, all read on 2026-12-23:
 - [1] MedlinePlus Genetics (National Library of Medicine), [Color vision deficiency](https://medlineplus.gov/genetics/condition/color-vision-deficiency/)
 - [2] National Eye Institute, [Types of color vision deficiency](https://www.nei.nih.gov/learn-about-eye-health/eye-conditions-and-diseases/color-blindness/types-color-vision-deficiency)
 - [3] MedlinePlus Genetics, [Achromatopsia](https://medlineplus.gov/genetics/condition/achromatopsia/)
-- The simulation: G. M. Machado, M. M. Oliveira and L. A. F. Fernandes, A Physiologically-based Model for Simulation of Color Vision Deficiency, IEEE Transactions on Visualization and Computer Graphics 15 (6), 2009, with the matrices from [the authors' page](https://www.inf.ufrgs.br/~oliveira/pubs_files/CVD_Simulation/CVD_Simulation.html)
+- The simulation: G. M. Machado, M. M. Oliveira and L. A. F. Fernandes, A Physiologically-based Model for Simulation of Color Vision Deficiency, IEEE Transactions on Visualization and Computer Graphics 15 (6), 2009, with the matrices from [the authors' page](https://www.inf.ufrgs.br/~oliveira/pubs_files/CVD_Simulation/CVD_Simulation.html). For tritanopia these matrices are said to be weak, and [libDaltonLens](https://github.com/DaltonLens/libDaltonLens) takes H. Brettel, F. Viénot and J. D. Mollon, 1997, there, as the most accurate one. By that one the closest two of Blue-yellow, blue weak are 44 apart for the voices, 24 for the eight scenes and 39 for the first five, still easy to tell apart. Computed once on 2026-12-23, the build does not check it
 - Red on dark is hard to read for protan eyes: M. Okabe and K. Ito, [Color Universal Design](https://jfly.uni-koeln.de/color/), 2002, changed 2008
 
 The main board can give the band one skin, see its README. While it does, the page of an instrument shows that one and the sheet says so. It is the setting `skin` of the board, in `settings.skin` of `/api/state`.
@@ -246,7 +246,7 @@ The main board can give the band one skin, see its README. While it does, the pa
 
 ## Working on the page
 
-`web/` holds `index.html`, `app.css`, `app.js` and `help.js`, for the skins `skins.css` and `skin.js`, and for the guided tours `guide.js`, `guide.css` and `tours.js`. The build packs them into the firmware gzipped, 111,637 B in all on 2026-12-23, of which the skins take 15.4 KB and the tours 16.5 KB.
+`web/` holds `index.html`, `app.css`, `app.js` and `help.js`, for the skins `skins.css` and `skin.js`, and for the guided tours `guide.js`, `guide.css` and `tours.js`. The build packs them into the firmware gzipped, 111,718 B in all on 2026-12-23, of which the skins take 15.5 KB and the tours 16.5 KB.
 
 The page of the main board takes parts of them: `app.css`, what stands in `app.js` between `// shared: on` and `// shared: off`, and what stands in `index.html` between `<!-- shared: NAME -->` and `<!-- /shared -->`. `tools/web_parts.py` cuts them out. `skins.css` and `skin.js` go in whole. Keep what only this board has outside of these marks, and run the page tests of both after a change inside.
 
@@ -283,7 +283,7 @@ python tools/mock_server.py
 | | Default | 5 | 0 | 0 | 3 |
 
   - Run alone it lists these figures for every skin and every kind. Those of the other 13 are only for information and stop nothing.
-- The Skin sheet is one group of radio buttons: the Tab key stops at the picked one, the arrow keys pick the next. A screen reader says the name of a skin and then its small line, and nothing about its picture. The focus goes into the sheet when it opens and back to the Skin key when it closes.
+- The Skin sheet is one group of radio buttons: the Tab key stops at the picked one, the arrow keys pick the next. A screen reader says the name of a skin and then its small line, and nothing about its picture. The focus goes into the sheet when it opens and back to the Skin key when it closes. Keys pressed in it stay in it: both pages listen for keys on the window, and the Looper once took Escape and wrote notes into the loop behind the sheet. `main_board/tools/skin_keys_test.py` presses real keys on the SID, the Looper and the Arranger to check that. It needs Brave, so it does not run with the PC tests.
 - Keys take their colours from `--key`, `--key-ink`, `--key-edge`, `--key-hover` and the `--key-strong` ones. A skin that wants keys of its own sets those variables, never a rule on `.key`: such a rule wins over the states of a key (armed, muted, taken) and paints them all alike, as Engage did.
 - A skin must not change the size or place of anything, touch targets included. A shape of its own, such as the rounded blocks of Engage, is drawn by a `::before` with `position: absolute` behind the element, which moves nothing. The page tests of both pages go through every skin on every screen and fail on a control that moves, hides, or gets smaller than 44 px under a finger.
 - The header is full on a tablet. From 721 to 1100 px the menu goes without its icons and the gaps get smaller, so that the Skin key fits. Up to 1400 px the mark of the header's tour and the stripes go, for the Guide key (`web/guide.css`), and the band's page tightens its header from 721 to 860 px (`web_main/main.css`). A new key in the header needs its own room: go through the widths from 721 to 1300 on both pages, fine and coarse pointer, and look that nothing ends past the right edge.
@@ -466,3 +466,4 @@ How the lengths are worked out:
 | `tools/psram_pages.py` | after a build of the main board: stops it when its image takes more pages of PSRAM than `main_board/tests/rooms_test.cpp` counts. It runs only when something is linked, so not after a change of that number alone |
 | `tools/mock_server.py`, `tools/mock_midi.py` | a made-up board and keyboard |
 | `tools/page_test.js` | clicks through the page |
+| `main_board/tools/skin_keys_test.py` | the Skin sheet with real key presses, on the pages of both boards |
