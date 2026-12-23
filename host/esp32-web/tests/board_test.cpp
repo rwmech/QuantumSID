@@ -1131,6 +1131,7 @@ public:
         std::vector<Knob> before;
         before.swap(knobs_);
         size_t next = 0;
+        bool held = false;  // the same button for the same thing takes its place
         for (size_t i = 0; i < before.size(); i++) {
             next += static_cast<int>(next) == at && !gone.empty();
             const bool stays = gone.empty() ? next < now_.size() - (at >= 0) && memcmp(&now_[next], &before[i].map, sizeof(Map)) == 0
@@ -1142,12 +1143,15 @@ public:
             }
             const Map &m = before[i].map;
             const int what = index(m.target);
+            held = held || (at >= 0 && holds(before[i]) && now_[at].mode == Mode::Hold && mapping::same_source(m, now_[at]) &&
+                            mapping::same_target(m, now_[at]));
             for (int c = 0; c < 16 && what >= 0 && what != kVolume && !mapping::adds(m); c++) {
                 base_[what][c] = m.channel == 0 || m.channel == c + 1 ? kRest[what] : base_[what][c];
             }
         }
         if (at >= 0) {
             knobs_.insert(knobs_.begin() + at, {now_[at]});
+            knobs_[at].down = held;
         }
         CHECK_EQ(knobs_.size(), now_.size());
         changed();
@@ -1194,13 +1198,21 @@ public:
         return std::min({before, lowest, left}) + pulled;
     }
 
-    // Every note of the keyboard has ended
-    void let_go()
+    // Every note of the keyboard has ended. there: a button that is still held goes on
+    void let_go(bool there = false)
     {
         memset(held_, 0, sizeof held_);
         std::fill_n(touch_, 16, 0);
-        rest();
+        rest(there);
         sure = false;
+    }
+
+    // How many buttons are held that have a part on, which goes off if the keyboard or the map goes
+    int held_parts() const
+    {
+        return std::count_if(knobs_.begin(), knobs_.end(), [](const Knob &k) {
+            return holds(k) && k.map.target == Target::Part && !(k.map.flags & mapping::kReversed);
+        });
     }
 
     void unplugged()
@@ -1215,7 +1227,7 @@ public:
 
     void silenced()
     {
-        let_go();
+        let_go(true);
         normal();
         owed = false;
         const int only = settings::get(Set::MidiChannel);
@@ -1353,14 +1365,17 @@ private:
         return std::clamp(kRest[what] + sum, kLow[what], kHigh[what]);
     }
 
-    void rest()
+    // In Hold mode on something that is kept
+    static bool holds(const Knob &k) { return k.down && k.map.mode == Mode::Hold && mapping::kind(k.map.target) == mapping::Kind::Value; }
+
+    void rest(bool there = false)
     {
         for (int what = 0; what < kAll; what++) {
             std::fill_n(base_[what], 16, kRest[what]);
         }
         for (Knob &k : knobs_) {
             k.amount = 0;
-            k.down = false;
+            k.down = there && holds(k);
         }
     }
 
@@ -1660,7 +1675,48 @@ bool any_part_on()
     return std::any_of(std::begin(g_module), std::end(g_module), [](const decltype(g_module[0]) &m) { return m.part.enabled; });
 }
 
+int parts_on()
+{
+    int on = 0;
+    for (int p = 0; p < qsid::kPartCount; p++) {
+        on |= g_module[p].part.enabled ? 1 << p : 0;
+    }
+    return on;
+}
+
 }  // namespace
+
+TEST(a_held_button_ends_with_its_keyboard)
+{
+    static const char *const ends[] = {"unplugged", "stall", "remove", "reset"};
+    for (const char *end : ends) {
+        fresh();
+        CHECK(on_profile("{\"do\":\"reset\"}"));
+        CHECK(on_sound("{\"do\":\"setup\",\"mode\":\"split\",\"on\":[1,0,0]}"));
+        CHECK(on_midi("{\"do\":\"add\",\"map\":{\"source\":\"key\",\"number\":40,\"target\":\"part\",\"part\":1,\"mode\":\"hold\"}}"));
+        CHECK(on_midi("{\"do\":\"add\",\"map\":{\"source\":\"key\",\"number\":40,\"target\":\"volume\",\"mode\":\"hold\",\"low\":100,\"high\":200}}"));
+        CHECK_EQ(parts_on(), 1);
+        key(0x90, 40, 100);
+        CHECK_EQ(parts_on(), 3);
+        CHECK_EQ(settings::get(Set::Volume), 200);
+        if (!strcmp(end, "unplugged")) {
+            midi::release(midi::kKeyboard);
+        } else if (!strcmp(end, "stall")) {
+            midi::stalled();
+        } else if (!strcmp(end, "remove")) {
+            for (int i = 0; i < 2; i++) {
+                CHECK(on_midi("{\"do\":\"remove\",\"index\":7,\"serial\":" + std::to_string(midi::serial()) + "}"));
+            }
+        } else {
+            CHECK(on_profile("{\"do\":\"reset\"}"));
+        }
+        settle();
+        CHECK_EQ(parts_on(), 1);
+        CHECK_EQ(settings::get(Set::Volume), 100);
+        key(0x80, 40, 0);
+    }
+    fresh();
+}
 
 TEST(only_the_player_makes_it_louder)
 {
@@ -1687,6 +1743,8 @@ TEST(only_the_player_makes_it_louder)
         const int steps = chance.below(8) ? 1 : 2 + chance.below(4);
         g_busy = steps > 1;
         const bool owed = expected.owed;
+        const int output = settings::get(Set::Volume), on = parts_on();
+        const int held_parts = expected.held_parts();
         for (int k = 0; k < steps; k++) {
             chance.step();
         }
@@ -1694,6 +1752,15 @@ TEST(only_the_player_makes_it_louder)
         settle();
         expected.parts();
         const char *wrong = nullptr;
+        // Only a control or the page does that
+        const bool by_itself = steps == 1 && strcmp(chance.what, "playing") != 0 && strcmp(chance.what, "channel") != 0;
+        if (by_itself && settings::get(Set::Volume) > output) {
+            wrong = "the output louder";
+        }
+        const bool leaves = !strcmp(chance.what, "stall") || !strcmp(chance.what, "unplugged") || !strcmp(chance.what, "panic");
+        if (by_itself && leaves && parts_on() & ~on) {
+            wrong = "a part on";
+        }
         const int after = g_volume;
         const bool one = steps == 1 && heard && any_part_on();
         if (one && !chance.moved) {
@@ -1711,9 +1778,11 @@ TEST(only_the_player_makes_it_louder)
         if (steps == 1 && chance.one_change && g_lift > std::max(lift, 0)) {
             wrong = "more added to the output volume";
         }
+        // A part that goes off with the keyboard or the list is a change of its own
+        const int most_told = expected.held_parts() < held_parts ? 2 : 1;
         for (const auto &m : g_module) {
-            if (steps == 1 && chance.one_change && !chance.restarted && m.part.enabled && *std::max_element(m.told, m.told + 6) > 1) {
-                wrong = "told twice";
+            if (steps == 1 && chance.one_change && !chance.restarted && m.part.enabled && *std::max_element(m.told, m.told + 6) > most_told) {
+                wrong = "told too often";
             }
         }
         // Something else may have brought it the right volume

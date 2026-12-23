@@ -226,8 +226,8 @@ public:
     // channel work on any, because pads often have their own. True if the message is used up.
     bool feed(uint8_t status, uint8_t data1, uint8_t data2, bool heard, Out &out);
     void key_up(uint8_t channel, uint8_t note, bool last, bool heard, Out &out);
-    // The keyboard is silent for a moment: every wheel, pedal and addition back to rest. The
-    // volume stays.
+    // The keyboard is silent for a moment: every wheel, pedal and addition back to rest, and what
+    // a button in Hold mode has set as if it was let go. The volume stays.
     void rest(Out &out);
     // It is gone, and its notes have ended. The same, but the volume goes back to normal. If it
     // was turned down, this cuts off what still fades, and the module gets the normal volume
@@ -312,10 +312,14 @@ private:
     int put(const Map &m);
     void drop(int i);
     Was now() const;
-    Added place(const Map &m, bool learned, const Was &was, int &at);
+    Added place(const Map &m, bool learned, const Was &was, int &at, Out &out);
     void keep_volume(const Was &was);
     void tell(const Was &was, Out &out);
-    void end_additions();
+    void end_additions(bool there);
+    bool holds(int i) const;
+    void let_go(int i, Out &out);
+    void let_go(Out &out);
+    bool give_way(int i, const Map &m, Out &out);
     void normal_volume();
     void remember(const Map &m, uint8_t channel, int value);
     int added(int part) const;
@@ -340,6 +344,8 @@ private:
 
     Slot slot_[kMaxMaps] = {};
     int count_ = 0;
+    Job ended_[kMaxMaps];  // of maps that are gone, for the sound task: a held button was let go
+    int ended_count_ = 0;
     uint16_t next_uid_ = 1;
     int16_t base_[kDirects][16];
     uint8_t last_[kDirects] = {};  // channel a part of the module heard last

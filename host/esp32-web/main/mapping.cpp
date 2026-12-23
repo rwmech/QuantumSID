@@ -449,10 +449,15 @@ int Mapper::put(const Map &m)
     return count_++;
 }
 
-// Takes a map out, and back to rest goes what it had raised. The volume is for keep_volume().
+// Takes a map out, and back to rest goes what it had raised. The volume is for keep_volume(). A
+// button that was let go is still told to the sound task.
 void Mapper::drop(int i)
 {
-    const Map gone = slot_[i].map;
+    const Slot &s = slot_[i];
+    if (s.fresh && s.map.mode == Mode::Hold && s.pos == 0 && ended_count_ < kMaxMaps) {
+        ended_[ended_count_++] = {s.uid, s.map, s.pickup, s.pos, s.presses};
+    }
+    const Map gone = s.map;
     if (kind(gone.target) == Kind::Direct && gone.target != Target::KeyVolume && !adds(gone)) {
         int16_t *base = base_[direct_index(gone.target)];
         for (uint8_t c = 0; c < 16; c++) {
@@ -539,12 +544,39 @@ int Mapper::added(int part) const
                             });
 }
 
-void Mapper::end_additions()
+// there: the keyboard is, so a button that is still held is let go later
+void Mapper::end_additions(bool there)
 {
     touch_.clear();
     for (int i = 0; i < count_; i++) {
         slot_[i].amount = 0;
-        slot_[i].down = false;
+        slot_[i].down = there && holds(i);
+    }
+}
+
+// Whether a button is held that has set something for as long as that
+bool Mapper::holds(int i) const
+{
+    const Slot &s = slot_[i];
+    return s.down && s.map.mode == Mode::Hold && kind(s.map.target) == Kind::Value;
+}
+
+// As if this button was let go, or what it has set would stay as pressed. But nobody did let go,
+// so not if that turns the volume up or a part on: this stays, and the page shows it
+void Mapper::let_go(int i, Out &out)
+{
+    const Map &m = slot_[i].map;
+    const bool louder = (m.target == Target::Part && scale(m, 0) > scale(m, kFull)) ||
+                        (m.target == Target::Volume && scale(m, 0) > out.get(m.target));
+    if (holds(i) && !louder) {
+        run(i, 0, 0, out);
+    }
+}
+
+void Mapper::let_go(Out &out)
+{
+    for (int i = 0; i < count_; i++) {
+        let_go(i, out);
     }
 }
 
@@ -558,8 +590,9 @@ void Mapper::normal_volume()
 
 void Mapper::rest(Out &out)
 {
+    let_go(out);
     const Was was = now();
-    end_additions();
+    end_additions(true);
     reset_direct();
     hold_ = was.level;
     keep_volume(was);
@@ -570,8 +603,9 @@ void Mapper::rest(Out &out)
 // louder. So the cut goes out now and the volume waits for a note.
 void Mapper::unplugged(Out &out)
 {
+    let_go(out);
     Was was = now();
-    end_additions();
+    end_additions(false);
     reset_direct();
     normal_volume();
     left_count_ = 0;
@@ -590,7 +624,7 @@ void Mapper::unplugged(Out &out)
 void Mapper::silenced(int only, Out &out)
 {
     Was was = now();
-    end_additions();
+    end_additions(true);
     reset_direct();
     normal_volume();
     for (int i = left_count_ - 1; i >= 0; i--) {  // the newest last, so that one counts
@@ -667,6 +701,15 @@ void Mapper::parts(uint16_t channels, uint16_t on, uint16_t came, Out &out)
 void Mapper::load(const Map *maps, int count, Out &out, bool send)
 {
     Was was = now();
+    // Whoever calls this has set the transpose, and with send false the sounds and parts come next
+    ended_count_ = send ? ended_count_ : 0;
+    for (int i = count_ - 1; i >= 0; i--) {
+        const Target t = slot_[i].map.target;
+        if (t != Target::Transpose && (send || is_setting(t))) {
+            let_go(i, out);
+            drop(i);
+        }
+    }
     touch_.clear();
     reset_direct();
     hold_ = was.level;
@@ -701,7 +744,7 @@ Added Mapper::add(const Map &m, bool learned, Out &out, int *where)
 {
     const Was was = now();
     int at = -1;
-    const Added result = place(m, learned, was, at);
+    const Added result = place(m, learned, was, at, out);
     tell(was, out);
     if (where && result == Added::Ok) {
         *where = at;
@@ -709,7 +752,7 @@ Added Mapper::add(const Map &m, bool learned, Out &out, int *where)
     return result;
 }
 
-Added Mapper::place(const Map &wanted, bool learned, const Was &was, int &at)
+Added Mapper::place(const Map &wanted, bool learned, const Was &was, int &at, Out &out)
 {
     Map m = wanted;
     if (!clean(m)) {
@@ -738,15 +781,30 @@ Added Mapper::place(const Map &wanted, bool learned, const Was &was, int &at)
     if (per_source >= kMaxPerSource) {
         return Added::TooMany;
     }
+    bool held = false;
     for (int i = count_ - 1; i >= 0; i--) {
         if (goes(slot_[i].map)) {
+            held = give_way(i, m, out) || held;
             drop(i);
         }
     }
     at = put(m);
+    slot_[at].down = held;
     index();
     keep_volume(was);
     return Added::Ok;
+}
+
+// Before map i goes for m. True if it is the same button for the same thing and still held: it is
+// let go later
+bool Mapper::give_way(int i, const Map &m, Out &out)
+{
+    const Map &old = slot_[i].map;
+    if (holds(i) && m.mode == Mode::Hold && same_source(old, m) && same_target(old, m)) {
+        return true;
+    }
+    let_go(i, out);
+    return false;
 }
 
 Added Mapper::replace(int i, const Map &wanted, Out &out)
@@ -764,8 +822,9 @@ Added Mapper::replace(int i, const Map &wanted, Out &out)
         return Added::TooMany;
     }
     const Was was = now();
+    const bool held = give_way(i, m, out);
     drop(i);
-    put(m);
+    slot_[put(m)].down = held;
     std::rotate(slot_ + i, slot_ + count_ - 1, slot_ + count_);
     index();
     keep_volume(was);
@@ -779,6 +838,7 @@ bool Mapper::remove(int i, Out &out)
         return false;
     }
     const Was was = now();
+    let_go(i, out);
     drop(i);
     index();
     keep_volume(was);
@@ -792,6 +852,7 @@ void Mapper::only(int keep, Out &out)
     const Map kept = slot_[keep].map;
     for (int i = count_ - 1; i >= 0; i--) {
         if (i != keep && same_source(slot_[i].map, kept)) {
+            let_go(i, out);
             drop(i);
         }
     }
@@ -1105,7 +1166,7 @@ void Mapper::finish(Source s, uint8_t number, uint8_t channel, int pos, Out &out
     set_defaults(m);
     learned_index_ = -1;
     const Was was = now();
-    learned_result_ = place(m, true, was, learned_index_);
+    learned_result_ = place(m, true, was, learned_index_, out);
     learned_++;
     learning_ = false;
     candidate_ = -1;
@@ -1124,7 +1185,10 @@ void Mapper::finish(Source s, uint8_t number, uint8_t channel, int pos, Out &out
 
 int Mapper::take(Job *out, int max)
 {
-    int n = 0;
+    int n = std::min(ended_count_, max);
+    std::copy(ended_, ended_ + n, out);
+    std::copy(ended_ + n, ended_ + ended_count_, ended_);
+    ended_count_ -= n;
     for (int i = 0; i < count_ && n < max; i++) {
         Slot &s = slot_[i];
         if (s.fresh) {

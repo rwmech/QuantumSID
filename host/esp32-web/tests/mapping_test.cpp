@@ -11,6 +11,7 @@
 
 #include <string.h>
 
+#include <algorithm>
 #include <map>
 #include <string>
 #include <vector>
@@ -271,6 +272,218 @@ TEST(buttons)
         r.send(0xb0, 22, v);
     }
     CHECK_EQ(r.out.pressed.size(), 2);
+}
+
+namespace {
+
+// Four held buttons: on the output volume, on a part, and on a setting of the sound of a part,
+// then one backwards on the chip
+void hold_four(Rig &r)
+{
+    Map chip = make(Source::Controller, 24, Target::Chip, Mode::Hold);
+    chip.flags = kReversed;
+    r.m.add(make(Source::Controller, 21, Target::Volume, Mode::Hold), false, r.out);
+    r.m.add(make(Source::Key, 40, Target::Part, Mode::Hold, "", 1), false, r.out);
+    r.m.add(make(Source::Controller, 23, Target::Field, Mode::Hold, "cutoff"), false, r.out);
+    r.m.add(chip, false, r.out);
+    r.out.value[1] = 2;
+    r.send(0xb0, 21, 127);
+    r.send(0x90, 40, 100);
+    r.send(0xb0, 23, 127);
+    r.send(0xb0, 24, 127);
+    Job jobs[4];
+    CHECK_EQ(r.m.take(jobs, 4), 2);
+    CHECK(jobs[0].pos == kFull && jobs[1].pos == kFull);
+    CHECK_EQ(r.out.value[0], 255);
+    CHECK_EQ(r.out.value[1], 0);
+}
+
+void send_ups(Rig &r)
+{
+    r.send(0xb0, 21, 0);
+    r.send(0x80, 40, 0);
+    r.send(0xb0, 23, 0);
+    r.send(0xb0, 24, 0);
+}
+
+// The sound task hears of the part and of the setting, once each
+bool two_are_told(Rig &r)
+{
+    Job jobs[8];
+    const int n = r.m.take(jobs, 8);
+    const auto told = [&](Target t) {
+        return std::count_if(jobs, jobs + n, [t](const Job &j) { return j.map.target == t && j.pos == 0; }) == 1;
+    };
+    return n == 2 && told(Target::Part) && told(Target::Field) && r.m.take(jobs, 8) == 0;
+}
+
+bool all_let_go(Rig &r) { return r.out.value[0] == 0 && r.out.value[1] == 2 && two_are_told(r); }
+
+int find(const Rig &r, Target t)
+{
+    int i = 0;
+    while (r.m.at(i).target != t) {
+        i++;
+    }
+    return i;
+}
+
+}  // namespace
+
+TEST(a_held_button_never_stays_as_pressed)
+{
+    Rig gone, stalled, stopped;
+    hold_four(gone);
+    gone.m.unplugged(gone.out);  // nobody will ever let go of them
+    CHECK(all_let_go(gone));
+
+    hold_four(stalled);
+    stalled.m.rest(stalled.out);
+    CHECK(all_let_go(stalled));
+    stalled.out.value[0] = 90;  // on the page
+    send_ups(stalled);          // it was let go already
+    CHECK_EQ(stalled.out.value[0], 90);
+    Job jobs[4];
+    CHECK_EQ(stalled.m.take(jobs, 4), 0);
+    stalled.send(0xb0, 21, 127);  // and works again
+    CHECK_EQ(stalled.out.value[0], 255);
+
+    hold_four(stopped);
+    stopped.m.silenced(0, stopped.out);  // Stop all sound, and they are still down
+    CHECK_EQ(stopped.out.value[0], 255);
+    CHECK_EQ(stopped.m.take(jobs, 4), 0);
+    send_ups(stopped);
+    CHECK(all_let_go(stopped));
+}
+
+TEST(a_held_button_is_let_go_when_its_map_goes)
+{
+    static const Target kFour[] = {Target::Volume, Target::Part, Target::Field, Target::Chip};
+    Rig removed, changed, other, only, learned, loaded, profile;
+    hold_four(removed);
+    for (const Target t : kFour) {
+        CHECK(removed.m.remove(find(removed, t), removed.out));
+    }
+    CHECK(all_let_go(removed));
+
+    // Changed into another kind of button, or added again as one
+    hold_four(changed);
+    for (const Target t : kFour) {
+        Map m = changed.m.at(find(changed, t));
+        m.mode = Mode::Toggle;
+        CHECK((t == Target::Part ? changed.m.add(m, false, changed.out) : changed.m.replace(find(changed, t), m, changed.out)) == Added::Ok);
+    }
+    CHECK(all_let_go(changed));
+
+    // Another range is no reason to let go, the player does that
+    hold_four(other);
+    for (const Target t : kFour) {
+        const Map m = other.m.at(find(other, t));
+        CHECK((t == Target::Part ? other.m.add(m, false, other.out) : other.m.replace(find(other, t), m, other.out)) == Added::Ok);
+    }
+    CHECK_EQ(other.out.value[0], 255);
+    send_ups(other);
+    CHECK(all_let_go(other));
+
+    only.m.add(make(Source::Controller, 21, Target::Volume, Mode::Hold), false, only.out);
+    only.m.add(make(Source::Controller, 21, Target::NextSong), false, only.out);
+    only.send(0xb0, 21, 127);
+    only.m.only(find(only, Target::NextSong), only.out);
+    CHECK_EQ(only.out.value[0], 0);
+
+    hold_four(learned);
+    learned.m.learn(knob(0, Target::Volume));
+    learned.send(0xb0, 50, 0);
+    CHECK(!learned.m.learning());
+    CHECK_EQ(learned.out.value[0], 0);
+
+    Map maps[kMaxMaps];
+    const int n = standard(maps);
+    hold_four(loaded);
+    loaded.m.load(maps, n, loaded.out);
+    CHECK(all_let_go(loaded));
+
+    // Another profile brings the sounds and parts, so these are not touched
+    hold_four(profile);
+    profile.m.load(maps, n, profile.out, false);
+    CHECK_EQ(profile.out.value[0], 0);
+    CHECK_EQ(profile.out.value[1], 2);
+    Job jobs[4];
+    CHECK_EQ(profile.m.take(jobs, 4), 0);
+
+    // Nor what was let go just before
+    hold_four(removed);
+    removed.m.remove(find(removed, Target::Part), removed.out);
+    removed.m.load(maps, n, removed.out, false);
+    CHECK_EQ(removed.m.take(jobs, 4), 0);
+
+    // And the transpose is set already
+    Rig shifted;
+    shifted.m.add(make(Source::Controller, 21, Target::Transpose, Mode::Hold), false, shifted.out);
+    shifted.send(0xb0, 21, 127);
+    shifted.out.value[3] = 5;
+    shifted.m.load(maps, n, shifted.out);
+    CHECK_EQ(shifted.out.value[3], 5);
+}
+
+TEST(a_button_nobody_let_go_makes_nothing_louder)
+{
+    // Down is quiet, and a part off
+    const auto hold = [](Rig &r) {
+        Map volume = make(Source::Controller, 21, Target::Volume, Mode::Hold);
+        Map part = make(Source::Controller, 22, Target::Part, Mode::Hold);
+        volume.flags = part.flags = kReversed;
+        r.m.add(volume, false, r.out);
+        r.m.add(part, false, r.out);
+        r.send(0xb0, 21, 127);
+        r.send(0xb0, 22, 127);
+        Job jobs[4];
+        CHECK_EQ(r.m.take(jobs, 4), 1);
+        CHECK_EQ(r.out.value[0], 0);
+    };
+    Job jobs[4];
+    Rig gone, stalled, stopped, removed, loaded, moved;
+    hold(gone);
+    gone.m.unplugged(gone.out);
+    CHECK_EQ(gone.out.value[0], 0);
+    CHECK_EQ(gone.m.take(jobs, 4), 0);
+    gone.send(0xb0, 21, 127);  // plugged in again, and pressed and let go
+    gone.send(0xb0, 21, 0);
+    CHECK_EQ(gone.out.value[0], 255);
+
+    for (Rig *r : {&stalled, &stopped}) {
+        hold(*r);
+        r == &stalled ? r->m.rest(r->out) : r->m.silenced(0, r->out);
+        CHECK_EQ(r->out.value[0], 0);
+        CHECK_EQ(r->m.take(jobs, 4), 0);
+        r->send(0xb0, 21, 0);  // now the player lets go
+        r->send(0xb0, 22, 0);
+        CHECK_EQ(r->out.value[0], 255);
+        CHECK_EQ(r->m.take(jobs, 4), 1);
+        CHECK_EQ(jobs[0].pos, 0);
+    }
+
+    hold(removed);
+    removed.m.remove(find(removed, Target::Volume), removed.out);
+    removed.m.remove(find(removed, Target::Part), removed.out);
+    CHECK_EQ(removed.out.value[0], 0);
+    CHECK_EQ(removed.m.take(jobs, 4), 0);
+
+    Map maps[kMaxMaps];
+    const int n = standard(maps);
+    hold(loaded);
+    loaded.m.load(maps, n, loaded.out);
+    CHECK_EQ(loaded.out.value[0], 0);
+    CHECK_EQ(loaded.m.take(jobs, 4), 0);
+
+    // Not backwards, but somebody made it quieter on the page meanwhile
+    Map m = make(Source::Controller, 21, Target::Volume, Mode::Hold);
+    m.low = 100;
+    moved.m.add(m, false, moved.out);
+    moved.send(0xb0, 21, 127);
+    moved.out.value[0] = 20;
+    moved.m.unplugged(moved.out);
+    CHECK_EQ(moved.out.value[0], 20);
 }
 
 TEST(one_source_many_targets)
