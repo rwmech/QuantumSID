@@ -240,7 +240,7 @@ uint32_t pick_next(bool by_user)
                 break;
             }
             for (int i = 0; i < n; i++) {
-                if (library::at(i, t) && (t.id != g_tune.id || (wrap && n == 1))) {
+                if (library::at(i, t) && (t.id != g_tune.id || wrap)) {
                     g_bag.push_back(t.id);
                 }
             }
