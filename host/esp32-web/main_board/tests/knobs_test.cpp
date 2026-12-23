@@ -306,6 +306,20 @@ TEST(learning_takes_the_next_thing)
     CHECK_EQ(w.setting.value, 51);  // and it goes on from there
 }
 
+TEST(learning_leaves_all_notes_off_alone)
+{
+    World w;
+    Knobs k;
+    k.learn(make(Source::Controller, 0, Target::Tempo));
+    for (int n = 120; n < 128; n++) {  // some keyboards send these on their own
+        CHECK(!k.feed(0xb0, n, 0, w));
+        CHECK(!k.feed(0xb0, n, 127, w));
+    }
+    CHECK(k.learning());
+    k.feed(0xb0, 119, 20, w);
+    CHECK(!k.learning());
+}
+
 TEST(one_knob_can_move_several_things)
 {
     Knobs k;

@@ -375,6 +375,20 @@ TEST(learn_a_button_and_a_pad)
     CHECK_EQ(r.out.pressed.size(), 1);
 }
 
+TEST(learning_leaves_all_notes_off_alone)
+{
+    Rig r;
+    r.m.learn(knob(0, Target::Volume));
+    for (int n = 120; n < 128; n++) {  // some keyboards send these on their own
+        CHECK(!r.send(0xb0, n, 0));
+        CHECK(!r.send(0xb0, n, 127));
+    }
+    CHECK(r.m.learning());
+    r.send(0xb0, 119, 20);
+    CHECK(!r.m.learning());
+    CHECK_EQ(r.m.at(r.m.learned_index()).number, 119);
+}
+
 TEST(learn_aftertouch_and_bend)
 {
     Rig r;
