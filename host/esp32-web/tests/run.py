@@ -39,6 +39,9 @@ FLAGS = ["-std=c++17", "-O1", "-DQSID_NO_RESID"]
 
 # (test that must fail, file in main/, original text, text with the bug)
 BUGS = [
+    ("json_leaves_out_what_is_not_utf8", "text.cpp", "            if (n) {\n                out_.append(s, n);",
+     "            if (!n) {\n                out_ += *s;\n            } else {\n                out_.append(s, n);"),
+    ("json_keeps_every_valid_character", "text.cpp", "            if (n) {", "            if (n == 2) {"),
     ("a_song_keeps_the_sounds_of_the_sid", "offers.cpp", '{16, band::SETTING_CHOICE, 0, 2, "Chip model"', '{16, band::SETTING_LEVEL, 0, 2, "Chip model"'),
     ("settings_change_is_all_or_nothing", "settings.cpp", "        any = true;\n    }\n    if (!any) {", "        any = true;\n        set(static_cast<Set>(id), v->valueint);\n    }\n    if (!any) {"),
     ("band_net_keeps_the_hotspot_of_who_chose", "band_net.h", "hotspot_ = hotspot_ && !in.associated;", ""),

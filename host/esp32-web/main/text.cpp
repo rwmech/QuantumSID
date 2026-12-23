@@ -12,6 +12,43 @@
 #include <stdio.h>
 #include <string.h>
 
+// Length of the valid UTF-8 sequence at p, or 0. Rejects overlong forms, surrogates
+// and anything past U+10FFFF.
+static size_t utf8_len(const uint8_t *p, const uint8_t *end)
+{
+    const uint8_t c = *p;
+    size_t n;
+    uint32_t v;
+    if (c < 0x80) {
+        return 1;
+    } else if (c >= 0xc2 && c <= 0xdf) {
+        n = 2;
+        v = c & 0x1f;
+    } else if ((c & 0xf0) == 0xe0) {
+        n = 3;
+        v = c & 0x0f;
+    } else if (c >= 0xf0 && c <= 0xf4) {
+        n = 4;
+        v = c & 0x07;
+    } else {
+        return 0;
+    }
+    if (static_cast<size_t>(end - p) < n) {
+        return 0;
+    }
+    for (size_t i = 1; i < n; i++) {
+        if ((p[i] & 0xc0) != 0x80) {
+            return 0;
+        }
+        v = (v << 6) | (p[i] & 0x3f);
+    }
+    if ((n == 3 && (v < 0x800 || (v >= 0xd800 && v <= 0xdfff))) ||
+        (n == 4 && (v < 0x10000 || v > 0x10ffff))) {
+        return 0;
+    }
+    return n;
+}
+
 void Json::lead(const char *key)
 {
     if (comma_) {
@@ -75,9 +112,16 @@ Json &Json::str(const char *key, const char *v)
 void Json::quote(const char *s)
 {
     out_ += '"';
+    const uint8_t *const end = reinterpret_cast<const uint8_t *>(s) + strlen(s);
     for (; *s; s++) {
         const uint8_t c = static_cast<uint8_t>(*s);
-        if (c == '"' || c == '\\') {
+        if (c >= 0x80) {
+            const size_t n = utf8_len(reinterpret_cast<const uint8_t *>(s), end);
+            if (n) {
+                out_.append(s, n);
+                s += n - 1;
+            }
+        } else if (c == '"' || c == '\\') {
             out_ += '\\';
             out_ += *s;
         } else if (c < 0x20 || c == 0x7f) {
@@ -109,43 +153,6 @@ std::string latin1_to_utf8(const uint8_t *p, size_t len)
         s.pop_back();
     }
     return s;
-}
-
-// Length of the valid UTF-8 sequence at p, or 0. Rejects overlong forms, surrogates
-// and anything past U+10FFFF.
-static size_t utf8_len(const uint8_t *p, const uint8_t *end)
-{
-    const uint8_t c = *p;
-    size_t n;
-    uint32_t v;
-    if (c < 0x80) {
-        return 1;
-    } else if (c >= 0xc2 && c <= 0xdf) {
-        n = 2;
-        v = c & 0x1f;
-    } else if ((c & 0xf0) == 0xe0) {
-        n = 3;
-        v = c & 0x0f;
-    } else if (c >= 0xf0 && c <= 0xf4) {
-        n = 4;
-        v = c & 0x07;
-    } else {
-        return 0;
-    }
-    if (static_cast<size_t>(end - p) < n) {
-        return 0;
-    }
-    for (size_t i = 1; i < n; i++) {
-        if ((p[i] & 0xc0) != 0x80) {
-            return 0;
-        }
-        v = (v << 6) | (p[i] & 0x3f);
-    }
-    if ((n == 3 && (v < 0x800 || (v >= 0xd800 && v <= 0xdfff))) ||
-        (n == 4 && (v < 0x10000 || v > 0x10ffff))) {
-        return 0;
-    }
-    return n;
 }
 
 std::string clean_utf8(const char *s, size_t max_bytes)
