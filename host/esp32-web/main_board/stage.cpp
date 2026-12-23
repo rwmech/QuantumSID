@@ -224,7 +224,7 @@ void heal_radio(int64_t now, bool &up)
 {
     static RadioWatch watch;
     const band_radio::Figures f = band_radio::figures();
-    if (watch.sick(now, f.sent + f.to_all, f.confirmed + f.failed, f.refused + f.silent)) {
+    if (watch.sick(now, f.sent + f.to_all, f.confirmed + f.failed, f.refused + f.silent, f.full)) {
         ESP_LOGW(TAG, "the radio does not send any more, starting it again");
         band_radio::stop();
         {

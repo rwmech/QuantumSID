@@ -651,11 +651,12 @@ TEST(radio_that_is_dead_is_noticed_with_units_in_the_band)
 {
     using namespace band_radio;
     const uint8_t x[3] = {1, 2, 3};
-    enum { Silent, Refuses, Away };
-    for (int how : {Silent, Refuses, Away}) {
+    enum { Silent, Refuses, Away, Full };
+    for (int how : {Silent, Refuses, Away, Full}) {
         stop();
         CHECK(start(Role::Main));
         fake_now.refuses = how == Refuses;
+        fake_now.full = how == Full;  // a busy Wi-Fi, which is no reason for these 9 s
         RadioWatch watch;
         Event e;
         int sick = 0;
@@ -672,9 +673,53 @@ TEST(radio_that_is_dead_is_noticed_with_units_in_the_band)
                 fake_now.told(all ? kEverybody : kA, all ? ESP_NOW_SEND_SUCCESS : ESP_NOW_SEND_FAIL);
             }
             const Figures f = figures();
-            sick += watch.sick(esp_timer_get_time(), f.sent + f.to_all, f.confirmed + f.failed, f.refused + f.silent);
+            sick += watch.sick(esp_timer_get_time(), f.sent + f.to_all, f.confirmed + f.failed, f.refused + f.silent, f.full);
         }
-        CHECK_EQ(sick, how == Away ? 0 : 1);  // a unit that is away is no reason
+        CHECK_EQ(sick, how == Away || how == Full ? 0 : 1);  // a unit that is away is no reason
+    }
+    stop();
+}
+
+// Each word comes after its message was given up as overdue. The radio works, so it is left alone
+TEST(radio_that_only_answers_late_is_not_started_again)
+{
+    using namespace band_radio;
+    const uint8_t x[3] = {1, 2, 3};
+    for (int units : {1, 8}) {
+        for (int late_ms : {90, 101, 110, 150, 250}) {
+            for (bool there : {true, false}) {
+                stop();
+                CHECK(start(Role::Main));
+                RadioWatch watch;
+                Event e;
+                int sick = 0;
+                size_t heard = 0;
+                std::vector<int64_t> at;  // when the word on each comes
+                const int64_t from = esp_timer_get_time();
+                for (int64_t asked = 0; esp_timer_get_time() - from < 30000000;) {
+                    if (esp_timer_get_time() - asked >= 250000) {
+                        asked = esp_timer_get_time();
+                        for (int u = 1; u <= units; u++) {
+                            const uint8_t to[6] = {2, 0, 0, 0, 0, static_cast<uint8_t>(u)};
+                            send(to, x, 3);  // there is no room for all while the words are that late
+                        }
+                        send_all(x, 3);
+                    }
+                    next(e, 10);
+                    while (at.size() < fake_now.sent.size()) {
+                        at.push_back(esp_timer_get_time() + late_ms * 1000);
+                    }
+                    for (; heard < at.size() && at[heard] <= esp_timer_get_time(); heard++) {
+                        const std::string to = fake_now.sent[heard].to;
+                        fake_now.told(reinterpret_cast<const uint8_t *>(to.data()),
+                                      there || to == text(kEverybody) ? ESP_NOW_SEND_SUCCESS : ESP_NOW_SEND_FAIL);
+                    }
+                    const Figures f = figures();
+                    sick += watch.sick(esp_timer_get_time(), f.sent + f.to_all, f.confirmed + f.failed, f.refused + f.silent, f.full);
+                }
+                CHECK_EQ(sick, 0);
+            }
+        }
     }
     stop();
 }

@@ -85,6 +85,8 @@ BUGS = [
     ("band_unit_tells_what_went_back_while_the_word_got_lost", "band_unit.cpp", "        tune_told_ = tune_flying_;\n        knows_tune_ = in_ && arrived;\n", "        if (arrived) {\n            tune_told_ = tune_flying_;\n            knows_tune_ = in_;\n        }\n"),
     ("band_unit_tells_what_went_back_while_the_word_got_lost", "band_unit.cpp", "        told_[flying_[i].row] = kNoValue;  // see sent()\n", ""),
     ("band_unit_tells_what_went_back_while_the_word_got_lost", "band_unit.cpp", "    knows_tune_ = knows_tune_ && !flies(band::MSG_TUNE_STATE);\n", ""),
+    ("radio_that_only_answers_late_is_not_started_again", "band_radio.cpp", "            if (!e.to_all) {\n", "            if (false) {\n"),
+    ("radio_that_is_dead_is_noticed_with_units_in_the_band", "band_radio.cpp", "        g_count.full += err == ESP_ERR_ESPNOW_NO_MEM;\n", ""),
     ("radio_that_is_dead_is_noticed_with_units_in_the_band", "band_radio.cpp", "    if (tell) {\n", "    if (tell) {\n        g_count.failed += !arrived;\n"),
     ("the_band_before_is_told_by_a_radio_that_restarted", "band_unit.cpp", "    telling_ = false;\n    tell_plugged_", "    tell_plugged_"),
     ("band_net_opens_its_own_hotspot_without_a_main_board", "band_net.h", "        hotspot_ = true;\n", ""),
