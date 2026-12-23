@@ -267,6 +267,7 @@ void begin_join()
         c.sta.scan_method = WIFI_FAST_SCAN;
     }
     c.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+    g_drop_reason = 0;  // that was the try before, see join_failed()
     esp_wifi_disconnect();
     esp_wifi_set_inactive_time(WIFI_IF_STA, kHomeQuiet);
     esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &c);
