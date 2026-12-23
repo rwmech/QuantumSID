@@ -306,6 +306,35 @@ TEST(each_board_has_a_name_of_its_own)
     CHECK_EQ(portal::dns_reply(msg, q.size(), board(), "quantumsid-12ab", "quantumsid"), q.size() + portal::kAnswerSize);
 }
 
+// A device that asks for the IPv6 address too, or for two names at once, writes the same letters
+// only once. The second question then points into the first.
+TEST(a_name_may_go_on_in_an_earlier_one)
+{
+    const char *const names[] = {"quantumsid-12ab", "quantumsid"};
+    const auto asks = [&](const Bytes &q) { return portal::asked_for(q.data(), q.size(), names, 2); };
+    const auto with = [](Bytes q, std::initializer_list<uint8_t> more) {
+        q[5]++;
+        q.insert(q.end(), more);
+        return q;
+    };
+    const Bytes six = question("quantumsid.local", 28);
+    CHECK_EQ(asks(six), -1);
+    CHECK_EQ(asks(with(six, {0xc0, 12, 0, 1, 0, 1})), 1);
+    const Bytes printer = question("printer.local");
+    CHECK_EQ(asks(with(printer, {10, 'q', 'u', 'a', 'n', 't', 'u', 'm', 's', 'i', 'd', 0xc0, 20, 0, 1, 0, 1})), 1);
+    CHECK_EQ(asks(with(printer, {10, 'q', 'u', 'a', 'n', 't', 'u', 'm', 's', 'i', 'd', 0xc0, 12, 0, 1, 0, 1})), -1);
+    CHECK_EQ(asks(with(with(six, {0xc0, 12, 0, 28, 0, 1}), {0xc0, 34, 0, 1, 0, 1})), 1);  // by way of the second
+    // To itself, forward, into the head, behind the end, and the two kinds of length that mean nothing
+    const uint8_t here = static_cast<uint8_t>(six.size());
+    for (const int to : {int(here), here + 2, 0, 11, 255}) {
+        CHECK_EQ(asks(with(six, {0xc0, static_cast<uint8_t>(to), 0, 1, 0, 1})), -1);
+    }
+    CHECK_EQ(asks(with(six, {0x80, 12, 0, 1, 0, 1})), -1);
+    CHECK_EQ(asks(with(six, {0x40, 12, 0, 1, 0, 1})), -1);
+    // A label, and then back to that label: without an end
+    CHECK_EQ(asks(with(six, {1, 'a', 0xc0, here, 0, 1, 0, 1})), -1);
+}
+
 TEST(a_probe_gets_the_portal)
 {
     using portal::Visit;
