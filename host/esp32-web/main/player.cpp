@@ -153,12 +153,21 @@ bool start_song(uint16_t song)
     return true;
 }
 
+// Before the module was told of a new tune. The one before it would play on, with nothing on the page.
+void give_up(const char *why)
+{
+    if (state() != State::Stopped && modlink::module().connected) {
+        modlink::command(qsid::CMD_STOP, nullptr, 0);
+    }
+    set(State::Stopped, why);
+}
+
 // Returns false only if this tune cannot play and the list may move on.
 bool load_and_play(uint32_t id, uint16_t song)
 {
     library::Tune t;
     if (!library::get(id, t)) {
-        set(State::Stopped, "That tune is no longer in the library");
+        give_up("That tune is no longer in the library");
         return false;
     }
     {
@@ -173,13 +182,13 @@ bool load_and_play(uint32_t id, uint16_t song)
         return true;
     }
     if (m.max_tune && t.size > m.max_tune) {
-        set(State::Stopped, "This tune is too large for the module");
+        give_up("This tune is too large for the module");
         return false;
     }
     set(State::Loading);
     const size_t size = library::load(id, g_buffer, library::kMaxFile);
     if (size == 0) {
-        set(State::Stopped, "The tune could not be read from storage");
+        give_up("The tune could not be read from storage");
         return false;
     }
     mutes::tune(id, qsid::crc32(g_buffer, size));

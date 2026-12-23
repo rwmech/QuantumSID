@@ -255,6 +255,8 @@ BUGS = [
     ("settings_that_could_not_be_saved_are_tried_again", "settings.cpp", "        g_changed_at = esp_timer_get_time();\n        g_unsaved |= mask;", "        g_unsaved |= mask;"),
     ("shuffle_plays_all_the_others_once", "player.cpp", "(!wrap && g_bag_filled)", "(!wrap && !g_history.empty())"),
     ("shuffle_with_one_tune", "player.cpp", "(t.id != g_tune.id || (wrap && n == 1))", "t.id"),
+    ("a_tune_that_can_not_be_played_leaves_nothing_sounding", "player.cpp", "give_up(\"That tune is", "set(State::Stopped, \"That tune is"),
+    ("a_tune_that_can_not_be_played_leaves_nothing_sounding", "player.cpp", "give_up(\"This tune is", "set(State::Stopped, \"This tune is"),
     ("order_of_2000_tunes_is_cheap", "order.h", "            from[at] = static_cast<uint16_t>(at);\n            at = next;",
      "            for (size_t k = 0; k < n; k++) list[at] = list[next];\n            from[at] = static_cast<uint16_t>(at);\n"
      "            at = next;"),

@@ -239,3 +239,19 @@ TEST(shuffle_plays_all_the_others_once)
     CHECK((to_the_end() == std::vector<int>{0, 2, 3}));
 }
 
+TEST(a_tune_that_can_not_be_played_leaves_nothing_sounding)
+{
+    // The page says stopped then, so the tune before it must not play on
+    tunes(2);
+    play(0);
+    CHECK(g_sounds);
+    player::send(player::Cmd::Play, 999999);  // deleted from another page
+    run();
+    CHECK(!g_sounds);
+    g_list[1].size = 65663;  // more than the module takes
+    play(0);
+    play(1);
+    CHECK(!g_sounds);
+    play(0);
+    CHECK(g_sounds);
+}
