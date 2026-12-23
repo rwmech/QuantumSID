@@ -48,6 +48,7 @@ int g_controllers[128];
 int g_bend = 0, g_sound = -1, g_voices = 0;
 int g_restruck = 0, g_silenced = 0, g_errors = 0;
 bool g_muted = false, g_loud_load = false, g_quiet = false;
+bool g_no_memory = false;  // the engine does not start
 std::function<void()> g_while_loading;  // once
 
 // What the stand-in for the audio says
@@ -126,7 +127,7 @@ bool start(bool)
 {
     g_controllers[7] = g_controllers[11] = 127;
     g_controllers[74] = 64;
-    return true;
+    return !g_no_memory;
 }
 bool choose(int index, int voices)
 {
@@ -374,6 +375,9 @@ void test_held()
 
 int main()
 {
+    g_no_memory = true;
+    check(!synth::start() && synth::state().sound < 0, "names a sound when it did not start");
+    g_no_memory = false;
     if (!synth::start()) return printf("FAIL synth: does not start\n"), 1;
     g_loud_load = false;  // the first sound, nothing plays yet
     test_lost();

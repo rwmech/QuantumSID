@@ -77,6 +77,8 @@ SYNTH_BUGS = {
                                    "a key that was let go counts as held"),
     "all sound off is not quiet": ("        if (m.a == 120) quietly(engine::silence);\n        else engine", "        engine",
                                    "all sound off loads the sound without muting"),
+    "a synth that did not start has a sound": ("    g_state.sound = -1;  // until", "    // until",
+                                               "names a sound when it did not start"),
     "mute is the volume": ("    g_muted = on;\n    audio::quiet(on);\n", "    g_muted = on;\n    audio::volume(on ? 0 : g_volume.load());\n",
                            "mute does not mute"),
 }

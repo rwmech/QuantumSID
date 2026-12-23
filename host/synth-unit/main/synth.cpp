@@ -340,6 +340,7 @@ void player_task(void *)
 
 bool start()
 {
+    g_state.sound = -1;  // until one is loaded, for the page and the main board
     g_queue = xQueueCreate(kQueue, sizeof(Message));
     if (!g_queue || !engine::start(true) || !engine::choose(kFirstSound)) return false;
     audio::volume(kFirstVolume);
