@@ -17,7 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FIRMWARE = os.path.dirname(HERE)
 ROOT = os.path.dirname(FIRMWARE)
 WORK = os.path.join(FIRMWARE, "build", "tests")
-TESTS = ["core1_crash", "core0_crash", "overload", "names", "start", "console", "sound_off",
+TESTS = ["core1_crash", "core0_crash", "overload", "stopwatch", "names", "start", "console", "sound_off",
          "unpacking", "endless", "too_slow", "board", "cold", "no_sensor", "after_a_crash"]
 # The firmware as it is, except for what drives the hardware: audio_out.cpp,
 # board_info.cpp, fault_handlers.cpp and status_led.cpp.
@@ -47,6 +47,7 @@ BUGS = [
     ("core1_crash", "fault.cpp", "return claimed.load(std::memory_order_acquire);", "return false;"),
     ("overload", "overload_guard.h", "late_for_us_ = 0;\n            return false;", "return false;"),
     ("overload", "overload_guard.h", "std::min(work_us - block_us_, slack_us_), slack_us_)", "0u, slack_us_)"),
+    ("stopwatch", "stopwatch.h", "if (count != most_) {", "if (true) {"),
     ("names", "sound_names.cpp", "number > 127", "number > 255"),
     ("names", "sound_names.cpp", "lower(text[length]) == lower(name[length])", "text[length] == name[length]"),
     ("start", "host_link.cpp", PULL_UP, ""),
@@ -54,6 +55,7 @@ BUGS = [
      "    gpio_set_function(board::kPinUartTx, GPIO_FUNC_UART);\n"
      "    gpio_set_function(board::kPinUartRx, GPIO_FUNC_UART);\n",
      "    gpio_set_function(board::kPinUartRx, GPIO_FUNC_UART);\n" + PULL_UP),
+    ("start", "host_link.cpp", "    if (!noise_ended) to_send.put(0);\n", ""),
     ("console", "console.cpp", "if (!sent) print(kQueueFull);", 'if (!sent) print("The sound engine is not running.\\n");'),
     ("console", "main.cpp", "if (file_rejected) console::show_refused_file(message->file_fault);", ""),
     ("console", "audio_core.cpp", "return refused ? engine::file_fault() : qsid::FILE_OK;",

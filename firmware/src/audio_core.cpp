@@ -19,6 +19,7 @@
 #include "hardware/timer.h"
 #include "pico/multicore.h"
 #include "spsc_queue.h"
+#include "stopwatch.h"
 #include "test_tone.h"
 #include "tune_watch.h"
 
@@ -59,38 +60,13 @@ bool overload_event;  // EVENT 2 is still to be sent
 
 uint32_t true_rate() { return (audio_out::true_rate_x100() + 50) / 100; }
 
-// Kept by core 1 and read by core 0. A reader may catch the three numbers one
-// call apart, which does not matter on a display.
-class Stopwatch {
-public:
-    // Returns true if this call was the longest so far.
-    bool add(uint32_t us) {
-        total_ += us;
-        const uint32_t count = count_.load(kRelaxed) + 1;
-        count_.store(count, kRelaxed);
-        average_x10_.store(static_cast<uint32_t>(total_ * 10 / count), kRelaxed);
-        if (count > 1 && us <= worst_.load(kRelaxed)) return false;
-        worst_.store(us, kRelaxed);
-        return true;
-    }
-    void clear() {
-        total_ = 0;
-        count_.store(0, kRelaxed);
-        average_x10_.store(0, kRelaxed);
-        worst_.store(0, kRelaxed);
-    }
-    Timing read() const {
-        return {average_x10_.load(kRelaxed), worst_.load(kRelaxed), count_.load(kRelaxed)};
-    }
-
-private:
-    uint64_t total_ = 0;
-    std::atomic<uint32_t> average_x10_{0};
-    std::atomic<uint32_t> worst_{0};
-    std::atomic<uint32_t> count_{0};
-};
 Stopwatch render_watch;
 Stopwatch command_watch;
+
+Timing timing(const Stopwatch& watch) {
+    const Stopwatch::Reading reading = watch.read();
+    return {reading.average_x10, reading.worst, reading.count};
+}
 
 // There is no fade here. The engine fades every start, stop and change of volume,
 // and the test tone has its own.
@@ -292,8 +268,8 @@ bool tone_on() { return tone_wanted.load(kRelaxed); }
 uint32_t heartbeat() { return beat.load(kRelaxed); }
 void set_dropped_frames(uint32_t count) { dropped_frames.store(count, kRelaxed); }
 
-Timing render_timing() { return render_watch.read(); }
-Timing command_timing() { return command_watch.read(); }
+Timing render_timing() { return timing(render_watch); }
+Timing command_timing() { return timing(command_watch); }
 uint8_t worst_command() { return worst_command_type.load(kRelaxed); }
 void clear_timing() { clear_wanted.store(true, kRelaxed); }
 uint32_t engine_start_ms() { return start_ms.load(kRelaxed); }
