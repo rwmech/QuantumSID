@@ -22,6 +22,8 @@
 #loops-screen[data-view="tracker"] .loop-songbar { gap: 6px 14px; padding-right: 50px; }
 #loops-screen[data-view="tracker"] .loop-edit { min-height: 48px; box-sizing: border-box; }
 .trk-same { color: var(--value); }
+p.trk-same { width: 100%; margin: 0; font-size: 13px; }
+.trk-same.trk-many::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; background: var(--bright); }
 .trk-loops[hidden], .trk-lay [hidden], .trk-tabs { display: none; }
 
 #loops-screen[data-view="tracker"] > .trk-lay { flex: 1 1 0; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / 330px minmax(0, 1fr); gap: 10px; margin-bottom: 8px; }
@@ -53,6 +55,8 @@
 .trk-tools { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .trk-tools .loop-set { flex-wrap: wrap; }
 .trk-tools .loop-value { min-width: 7ch; }
+.trk-tools .trk-five { width: 100%; flex-wrap: nowrap; }
+#loops-screen .trk-five .key { flex: 1 1 auto; }
 #loops-screen .trk-side .key { min-width: 32px; padding: 0 8px; }
 .trk-tools select { flex: 1 1 90px; min-width: 0; }
 #loops-screen .trk-tools input { flex: 1 1 110px; min-width: 0; text-align: left; }
@@ -127,6 +131,7 @@
   #loops-screen[data-view="tracker"] > .trk-lay { grid-template-columns: 272px minmax(0, 1fr); }
   #loops-screen .trk-side .key { min-height: 40px; min-width: 40px; padding: 0 4px; }
   .trk-tools, .trk-tools .loop-set { gap: 4px; }
+  #loops-screen .trk-five .key { padding: 0 2px; font-size: 13px; }
   #loops-screen[data-view="tracker"] .loop-edit { gap: 6px 10px; }
   .trk-entry { grid-template-columns: 26px 26px minmax(0, 1fr) 8px 30px 34px; gap: 0 4px; }
 }

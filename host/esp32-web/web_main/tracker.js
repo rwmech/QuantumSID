@@ -21,7 +21,7 @@
 'use strict';
 
 Object.assign(HELP, {
-  'trk_order': ['Order', 'The song as a list, from top to bottom: the number of the block, its scene, how many bars it plays and the bar it starts at. Click a block, and the rows go there. A small square marks the other blocks where the pattern at the cursor plays too, so a change of it is heard there as well.', 'On the keyboard: the arrows, a number for the scene or the bars, + and - for the bars, Alt and an arrow moves the block, Insert puts one in front, Delete takes it out, Enter goes to the rows.'],
+  'trk_order': ['Order', 'The song as a list, from top to bottom: the number of the block, its scene, how many bars it plays and the bar it starts at. Click a block, and the rows go there. A small square marks the other blocks where the pattern at the cursor plays too, so a change of it is heard there as well. The line under the list says how many there are.', 'On the keyboard: the arrows, a number for the scene or the bars, + and - for the bars, Alt and an arrow moves the block, Insert puts one in front, Delete takes it out, Enter goes to the rows.'],
   'trk_scenes': ['Scenes', 'A row for each scene, a column for each instrument, and in it the number of the pattern it plays. -- is silent, and >> goes on with what it played before.', 'On the keyboard: the arrows, a number for the pattern, - for silent, > for goes on. Shift with up or down goes through them.'],
   'trk_skip': ['Edit step', 'How many rows the cursor goes down after a note was typed. 0 stays, for a chord or to try notes in one place.', 'Take 4 for a bass drum on every beat of 1/16 steps.'],
 });
@@ -427,6 +427,8 @@ const TRACKER = (() => {
   // Where else the pattern at the cursor plays: the blocks with it, the one of the cursor too
   const alsoIn = () => (on < 0 || !inSong() ? [] : plays(at.track).flatMap((r, e) => (r.play === on >> 4 ? [e] : [])));
 
+  const alsoWords = (all) => 'Pattern ' + ((on >> 4) + 1) + (all.length > 1 ? ', in ' + all.length + ' blocks' : '');
+
   const wordOf = (play) => (play === SILENT ? '--' : play === ON ? '>>' : String(play + 1).padStart(2, '0'));
   const withCell = (n) => { n.disabled = !doc?.scenes[cell.scene]; };
   Object.assign(SHOW, {
@@ -439,10 +441,12 @@ const TRACKER = (() => {
     trkMore: (n) => { n.disabled = !(doc?.scenes[cell.scene]?.cells[cell.track] < SLOTS - 1); },
     trkTab: (n) => press(n, n.dataset.tab === tab),
     trkSkip: (n) => fillSelect(n, SKIPS.map((s) => [s, s]), skip),
+    // The same words under the order, beside the square that marks those blocks, and in the line of the cursor
     trkAlso: (n) => {
       const all = alsoIn();
-      text(n, on < 0 ? '' : 'Pattern ' + ((on >> 4) + 1) + (all.length > 1 ? ', in ' + all.length + ' blocks' : ''));
+      text(n, on < 0 ? '' : alsoWords(all));
       n.title = all.length > 1 ? 'A change here is heard in the blocks ' + all.map((e) => e + 1).join(', ') : '';
+      n.classList.toggle('trk-many', all.length > 1);
     },
     // What an instrument plays where the song is, or where the cursor is
     trkPlays: (n, track) => {
@@ -486,10 +490,10 @@ const TRACKER = (() => {
     parts.inner = el('div', { className: 'trk-inner' }, parts.top, el('div', { className: 'trk-under' }, parts.nums, parts.body), parts.ruler);
     parts.scroll = el('div', { className: 'trk-rows', tabIndex: 0, role: 'application', 'aria-label': 'Rows of the song' }, parts.inner);
     parts.name = el('input', { type: 'text', maxLength: MOST.name, 'aria-label': 'Name of the scene', placeholder: 'Name', autocomplete: 'off', data: { do: 'arrName' } });
-    parts.orderTools = el('div', { className: 'trk-tools' },
+    parts.orderTools = el('div', { className: 'trk-tools' }, shown('trkAlso', 'p', 'trk-same'),
       set(labelled(k('arrLess', '\u2212', { show: 'arrLess' }), 'A bar shorter'), shown('arrBars', 'output', 'loop-value'), labelled(k('arrMore', '+', { show: 'arrMore' }), 'A bar longer')),
       pick('arrTo', 'Scene of the block'),
-      set(k('trkInsert', 'Insert', { show: 'trkInsert' }), k('arrCopy', 'Copy', { show: 'arrCopy' }), k('arrDelete', 'Delete', { show: 'arrDelete' }), k('arrBack', 'Up', { show: 'arrBack' }), k('arrForth', 'Down', { show: 'arrForth' })));
+      el('div', { className: 'loop-set trk-five' }, k('trkInsert', 'Insert', { show: 'trkInsert' }), k('arrCopy', 'Copy', { show: 'arrCopy' }), k('arrDelete', 'Delete', { show: 'arrDelete' }), k('arrBack', 'Up', { show: 'arrBack' }), k('arrForth', 'Down', { show: 'arrForth' })));
     parts.sceneTools = el('div', { className: 'trk-tools' },
       set(shown('trkCellWhat', 'span', 'loop-label'), labelled(k('trkLess', '\u2212', { show: 'trkLess' }), 'The pattern before'), shown('trkCell', 'output', 'loop-value'), labelled(k('trkMore', '+', { show: 'trkMore' }), 'The next pattern')),
       parts.name, set(k('arrAdd', 'To the order', { show: 'arrAdd' }), k('arrCopyScene', 'Copy', { show: 'arrCopyScene' }), k('arrDeleteScene', 'Delete', { show: 'arrDeleteScene' })));
@@ -816,7 +820,7 @@ const TRACKER = (() => {
   }
 
   function drawOrder() {
-    const { list } = parts, also = new Set(alsoIn());
+    const { list } = parts, others = alsoIn(), also = new Set(others);
     mostOf(list, doc.order.length, (e) => el('div', { className: 'trk-entry', role: 'row', id: 'trk-e' + e, data: { do: 'trkEntry', entry: e, col: 'scene' } },
       el('span', { role: 'rowheader' }, String(e + 1).padStart(2, '0')), el('b', { role: 'gridcell' }), el('span', { className: 'trk-named', role: 'gridcell' }),
       el('i'), el('span', { role: 'gridcell', data: { do: 'trkEntry', entry: e, col: 'bars' } }), el('span', { role: 'gridcell', className: 'quiet' })));
@@ -834,7 +838,7 @@ const TRACKER = (() => {
       long.classList.toggle('trk-field', here && column === 'bars');
       const marked = also.has(e) && !here;
       mark.classList.toggle('trk-mark', marked);
-      mark.title = marked ? 'The pattern at the cursor plays here too' : '';
+      mark.title = marked ? alsoWords(others) + '. It plays here too, so a change of it is heard here as well' : '';
       bar += bars;
     });
     if (doc.order[entry]) list.setAttribute('aria-activedescendant', 'trk-e' + entry);

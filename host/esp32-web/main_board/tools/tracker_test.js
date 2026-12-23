@@ -230,7 +230,7 @@
     await test('looking has changed nothing', null, async () => !asked.some((b) => b.do === 'openPattern' || b.do === 'use') && openSlot(0) === 0 && !state.loops.past.redos && await count() === 13);
     await test('the patterns came one after the other', null, () => mostAtOnce === 1);
     await test('names are text on the page, never HTML', null, () => !$('x') && line(1).textContent.includes('<b id=x>Verse</b>'));
-    await test('where the pattern plays too is marked in the order', () => { tap(0, 1); }, () => !!line(2).querySelector('.trk-mark') && !line(1).querySelector('.trk-mark') && /in 2 blocks/.test(one('.trk-same').textContent));
+    await test('where the pattern plays too is marked in the order', () => { tap(0, 1); }, () => !!line(2).querySelector('.trk-mark') && !line(1).querySelector('.trk-mark') && $$('.trk-same', all).every((n) => n.textContent === 'Pattern 1, in 2 blocks') && /^Pattern 1, in 2 blocks/.test(line(2).querySelector('.trk-mark').title));
   }
 
   async function editing() {
