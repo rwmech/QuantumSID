@@ -258,6 +258,7 @@ BUGS = [
     ("a_typed_length_counts_for_a_tune_that_is_given_up", "lengths.cpp", "(problem || song != t.first)", "song != t.first"),
     ("a_typed_length_counts_for_a_tune_that_is_given_up", "lengths.cpp", "(problem || song != t.first)", "true"),
     ("settings_that_could_not_be_saved_are_tried_again", "settings.cpp", "settings are not saved\");\n        again();\n", "settings are not saved\");\n"),
+    ("settings_that_could_not_be_saved_are_tried_again", "settings.cpp", "esp_err_to_name(err));\n        again();\n", "esp_err_to_name(err));\n"),
     ("settings_that_could_not_be_saved_are_tried_again", "settings.cpp", "        g_changed_at = esp_timer_get_time();\n        g_unsaved |= mask;", "        g_unsaved |= mask;"),
     ("shuffle_plays_all_the_others_once", "player.cpp", "(!wrap && g_bag_filled)", "(!wrap && !g_history.empty())"),
     ("shuffle_with_one_tune", "player.cpp", "(t.id != g_tune.id || wrap)", "t.id"),

@@ -50,6 +50,7 @@ inline void heap_caps_free(void *p)
 using nvs_handle_t = int;
 enum { NVS_READONLY, NVS_READWRITE };
 inline bool fake_nvs = false;
+inline bool fake_nvs_full = false;  // it opens, but takes nothing
 inline std::map<std::string, int16_t> fake_numbers;
 inline esp_err_t nvs_open(const char *, int, nvs_handle_t *) { return fake_nvs ? ESP_OK : ESP_FAIL; }
 inline void nvs_close(nvs_handle_t) {}
@@ -60,10 +61,11 @@ inline esp_err_t nvs_set_u8(nvs_handle_t, const char *, uint8_t) { return ESP_FA
 inline esp_err_t nvs_get_i16(nvs_handle_t, const char *, int16_t *) { return ESP_FAIL; }
 inline esp_err_t nvs_set_i16(nvs_handle_t, const char *key, int16_t value)
 {
-    if (fake_nvs) {
-        fake_numbers[key] = value;
+    if (!fake_nvs || fake_nvs_full) {
+        return ESP_FAIL;
     }
-    return fake_nvs ? ESP_OK : ESP_FAIL;
+    fake_numbers[key] = value;
+    return ESP_OK;
 }
 inline esp_err_t nvs_get_i32(nvs_handle_t, const char *, int32_t *) { return ESP_FAIL; }
 inline esp_err_t nvs_set_i32(nvs_handle_t, const char *, int32_t) { return ESP_FAIL; }
