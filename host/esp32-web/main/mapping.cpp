@@ -98,6 +98,19 @@ bool is_slider(const Map &m, uint8_t channel)
     return m.target == Target::KeyVolume && !adds(m) && (m.channel == 0 || m.channel == channel + 1);
 }
 
+// More of it is louder, whatever else is set
+bool is_loudness(const Map &m)
+{
+    if (m.target == Target::Field) {
+        for (const char *name : {"osc1_sustain", "osc2_sustain", "osc3_sustain"}) {
+            if (strcmp(m.name, name) == 0) {
+                return true;
+            }
+        }
+    }
+    return m.target == Target::Volume || m.target == Target::Part;
+}
+
 }  // namespace
 
 // Maps ----------------------------------------------------------------------------
@@ -334,6 +347,15 @@ bool decide(const Map &m, Pickup &p, int pos, uint8_t presses, int current, int 
     }
 }
 
+bool decide(Job &job, int current, int &value)
+{
+    if (job.alone) {
+        value = job.to;
+        return current == job.from && value != current;
+    }
+    return decide(job.map, job.pickup, job.pos, job.presses, current, value);
+}
+
 // Aftertouch ----------------------------------------------------------------------
 
 void Touch::clear()
@@ -454,8 +476,8 @@ int Mapper::put(const Map &m)
 void Mapper::drop(int i)
 {
     const Slot &s = slot_[i];
-    if (s.fresh && s.map.mode == Mode::Hold && s.pos == 0 && ended_count_ < kMaxMaps) {
-        ended_[ended_count_++] = {s.uid, s.map, s.pickup, s.pos, s.presses};
+    if (ends(s) && ended_count_ < kMaxMaps) {
+        ended_[ended_count_++] = job_of(s);
     }
     const Map gone = s.map;
     if (kind(gone.target) == Kind::Direct && gone.target != Target::KeyVolume && !adds(gone)) {
@@ -562,23 +584,51 @@ bool Mapper::holds(int i) const
     return s.down && s.map.mode == Mode::Hold && (kind(s.map.target) == Kind::Value || s.map.target == Target::KeyVolume);
 }
 
-// As if this button was let go, or what it has set would stay as pressed. But nobody did let go,
-// so not if that turns the volume up or a part on: this stays, and the page shows it. Where the
-// keyboard volume goes is for keep_volume().
-void Mapper::let_go(int i, Out &out)
+bool Mapper::held(const Map &m, int &value, int except) const
 {
-    const Map &m = slot_[i].map;
-    const bool louder = (m.target == Target::Part && scale(m, 0) > scale(m, kFull)) ||
-                        (m.target == Target::Volume && scale(m, 0) > out.get(m.target));
-    if (holds(i) && kind(m.target) == Kind::Value && !louder) {
-        run(i, 0, 0, out);
+    for (int i = 0; i < count_; i++) {
+        if (i != except && holds(i) && same_target(slot_[i].map, m)) {
+            value = slot_[i].pressed;
+            return true;
+        }
+    }
+    return false;
+}
+
+// This button does not count any more, though nobody has let go of it, or what it has set would
+// stay as pressed. So only what is still as it has set it changes: to what another button has set
+// that is held for the same thing, or as if this one was let go. And nothing gets louder: then it
+// stays, and the page shows it. Where the keyboard volume goes is for keep_volume().
+// all: the others of this keyboard go too
+void Mapper::let_go(int i, Out &out, bool all)
+{
+    Slot &s = slot_[i];
+    const Map &m = s.map;
+    if (!holds(i) || kind(m.target) != Kind::Value) {
+        return;
+    }
+    int to = scale(m, 0);
+    if (all || !held(m, to, i)) {
+        out.held(m, to);
+    }
+    if (is_loudness(m) && to > s.pressed) {
+        return;
+    }
+    s.down = false;
+    if (!is_setting(m.target)) {
+        s.pos = 0;
+        s.to = static_cast<int16_t>(to);
+        s.alone = s.fresh = true;
+        out.later();
+    } else if (out.get(m.target) == s.pressed && to != s.pressed) {
+        out.set(m.target, to);
     }
 }
 
 void Mapper::let_go(Out &out)
 {
     for (int i = 0; i < count_; i++) {
-        let_go(i, out);
+        let_go(i, out, true);
     }
 }
 
@@ -708,7 +758,7 @@ void Mapper::load(const Map *maps, int count, Out &out, bool send)
     for (int i = count_ - 1; i >= 0; i--) {
         const Target t = slot_[i].map.target;
         if (t != Target::Transpose && (send || is_setting(t))) {
-            let_go(i, out);
+            let_go(i, out, true);
             drop(i);
         }
     }
@@ -783,31 +833,37 @@ Added Mapper::place(const Map &wanted, bool learned, const Was &was, int &at, Ou
     if (per_source >= kMaxPerSource) {
         return Added::TooMany;
     }
-    uint8_t held = 0;
+    Slot stays = {};
     for (int i = count_ - 1; i >= 0; i--) {
         if (goes(slot_[i].map)) {
-            held = std::max(held, give_way(i, m, out));
+            give_way(i, m, stays, out);
             drop(i);
         }
     }
     at = put(m);
-    slot_[at].down = held != 0;
-    slot_[at].channel = held;
+    take_over(slot_[at], stays);
     index();
     keep_volume(was);
     return Added::Ok;
 }
 
 // Before map i goes for m. If it is the same button for the same thing and still held it is let go
-// later, and this is its channel, 1 to 16. Else 0
-uint8_t Mapper::give_way(int i, const Map &m, Out &out)
+// later, and `stays` is what take_over() needs then
+void Mapper::give_way(int i, const Map &m, Slot &stays, Out &out)
 {
     const Map &old = slot_[i].map;
     if (holds(i) && m.mode == Mode::Hold && same_source(old, m) && same_target(old, m)) {
-        return slot_[i].channel;
+        stays = slot_[i];
+    } else {
+        let_go(i, out);
     }
-    let_go(i, out);
-    return 0;
+}
+
+void Mapper::take_over(Slot &s, const Slot &stays)
+{
+    s.down = stays.down;
+    s.channel = stays.channel;
+    s.pressed = stays.pressed;
 }
 
 Added Mapper::replace(int i, const Map &wanted, Out &out)
@@ -825,11 +881,10 @@ Added Mapper::replace(int i, const Map &wanted, Out &out)
         return Added::TooMany;
     }
     const Was was = now();
-    const uint8_t held = give_way(i, m, out);
+    Slot stays = {};
+    give_way(i, m, stays, out);
     drop(i);
-    Slot &s = slot_[put(m)];
-    s.down = held != 0;
-    s.channel = held;
+    take_over(slot_[put(m)], stays);
     std::rotate(slot_ + i, slot_ + count_ - 1, slot_ + count_);
     index();
     keep_volume(was);
@@ -995,6 +1050,7 @@ void Mapper::run(int i, uint8_t channel, int pos, Out &out)
         return;
     }
     s.channel = channel + 1;
+    s.pressed = static_cast<int16_t>(pressed && m.mode == Mode::Hold ? scale(m, kFull) : s.pressed);
     // Of a button only the press counts, or with Hold the press and the release
     const bool news = m.mode == Mode::Knob || (m.mode == Mode::Hold ? changed : pressed);
     switch (kind(m.target)) {
@@ -1038,6 +1094,7 @@ void Mapper::run(int i, uint8_t channel, int pos, Out &out)
             s.pos = static_cast<int16_t>(pos);
             s.presses += pressed;
             s.fresh = true;
+            s.alone = false;
             out.later();
         }
         break;
@@ -1198,7 +1255,7 @@ int Mapper::take(Job *out, int max)
     for (int i = 0; i < count_ && n < max; i++) {
         Slot &s = slot_[i];
         if (s.fresh) {
-            out[n++] = {s.uid, s.map, s.pickup, s.pos, s.presses};
+            out[n++] = job_of(s);
             s.fresh = false;
             s.presses = 0;
         }

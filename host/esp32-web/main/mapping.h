@@ -15,6 +15,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <algorithm>
 #include <atomic>
 
 #include "qsid_instrument.h"
@@ -180,6 +181,8 @@ public:
     virtual void lifted(Target t, int part, int total) = 0;  // Field or Volume has a new addition
     virtual void press(const Map &m) = 0;
     virtual void later() = 0;  // take() has something
+    // Whether a button in Hold mode of another player is held for the same thing, and what it has set
+    virtual bool held(const Map &, int &) { return false; }
 };
 
 // A turn or press for Field or Part. What is set now is known to the sound task only, so
@@ -190,10 +193,15 @@ struct Job {
     Pickup pickup;
     int16_t pos;
     uint8_t presses;
+    // Nobody has let go of this button, its keyboard or its map is gone. If what is set is still
+    // `from`, which it has set, `to` takes its place. If not, somebody else has set it since
+    bool alone;
+    int16_t from, to;
 };
 
 // What to set, given what is set now. False for nothing.
 bool decide(const Map &m, Pickup &p, int pos, uint8_t presses, int current, int &value);
+bool decide(Job &job, int current, int &value);
 
 enum class Added : uint8_t { Ok, Full, TooMany, Useless };
 
@@ -270,18 +278,32 @@ public:
     int learned_index() const { return learned_index_; }
     Added learned_result() const { return learned_result_; }
 
-    // Calls what() with each map whose button in Hold mode is held and has set something that is
-    // kept, or was let go and the sound task has not heard of it yet
+    // Whether a button in Hold mode is held for the same thing as this map, and what it has set.
+    // except: not this one
+    bool held(const Map &m, int &value, int except = -1) const;
+    // Calls what() with the job of each button in Hold mode that is held and has set something that
+    // is kept, as if it was let go by itself
     template <typename What>
-    void held(What what) const
+    void each_held(What what) const
     {
-        for (int i = 0; i < ended_count_; i++) {
-            what(ended_[i].map);
-        }
         for (int i = 0; i < count_; i++) {
-            const Slot &s = slot_[i];
-            if (holds(i) || (s.fresh && s.map.mode == Mode::Hold && s.pos == 0)) {
-                what(s.map);
+            if (holds(i) && kind(slot_[i].map.target) == Kind::Value) {
+                Job job = job_of(slot_[i]);
+                job.alone = true;
+                job.from = slot_[i].pressed;
+                job.to = static_cast<int16_t>(scale(job.map, 0));
+                what(job);
+            }
+        }
+    }
+    // The same for each that was let go, and the sound task has not heard of it yet
+    template <typename What>
+    void each_ending(What what) const
+    {
+        std::for_each(ended_, ended_ + ended_count_, what);
+        for (int i = 0; i < count_; i++) {
+            if (ends(slot_[i])) {
+                what(job_of(slot_[i]));
             }
         }
     }
@@ -298,10 +320,13 @@ private:
         uint16_t uid;
         int16_t pos;
         int16_t amount;   // added right now
+        int16_t pressed;  // what a button in Hold mode has set, for as long as it is down
+        int16_t to;       // see Job
         uint8_t channel;  // 1 to 16 the last message came on, 0 for none yet
         uint8_t presses;
         bool down;
         bool fresh;
+        bool alone;
     };
 
     // Where the player left a control for the volume, whatever happens to its map
@@ -334,9 +359,12 @@ private:
     void tell(const Was &was, Out &out);
     void end_additions(bool there, int only);
     bool holds(int i) const;
-    void let_go(int i, Out &out);
+    static bool ends(const Slot &s) { return s.fresh && s.map.mode == Mode::Hold && s.pos == 0; }
+    static Job job_of(const Slot &s) { return {s.uid, s.map, s.pickup, s.pos, s.presses, s.alone, s.pressed, s.to}; }
+    void let_go(int i, Out &out, bool all = false);
     void let_go(Out &out);
-    uint8_t give_way(int i, const Map &m, Out &out);
+    void give_way(int i, const Map &m, Slot &stays, Out &out);
+    static void take_over(Slot &s, const Slot &stays);
     void normal_volume();
     void remember(const Map &m, uint8_t channel, int value);
     int added(int part) const;

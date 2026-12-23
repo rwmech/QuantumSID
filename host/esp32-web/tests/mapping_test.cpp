@@ -456,13 +456,97 @@ TEST(a_held_button_is_let_go_when_its_map_goes)
     removed.m.load(maps, n, removed.out, false);
     CHECK_EQ(removed.m.take(jobs, 4), 0);
 
-    // And the transpose is set already
-    Rig shifted;
-    shifted.m.add(make(Source::Controller, 21, Target::Transpose, Mode::Hold), false, shifted.out);
-    shifted.send(0xb0, 21, 127);
-    shifted.out.value[3] = 5;
-    shifted.m.load(maps, n, shifted.out);
-    CHECK_EQ(shifted.out.value[3], 5);
+    // And the transpose is set already, also if it is the same as the button has set
+    for (const int same : {0, 1}) {
+        Rig shifted;
+        shifted.m.add(make(Source::Controller, 21, Target::Transpose, Mode::Hold), false, shifted.out);
+        shifted.send(0xb0, 21, 127);
+        const int set = same ? shifted.out.value[3] : 5;
+        shifted.out.value[3] = set;
+        shifted.m.load(maps, n, shifted.out);
+        CHECK_EQ(shifted.out.value[3], set);
+    }
+}
+
+TEST(a_held_button_puts_back_only_what_it_has_set)
+{
+    const auto shift = [](int number, int low, int high) {
+        Map m = make(Source::Controller, number, Target::Transpose, Mode::Hold);
+        m.low = low;
+        m.high = high;
+        return m;
+    };
+    // Two buttons for the same thing: without the one it is what the other has set
+    for (const bool last : {false, true}) {
+        Rig two;
+        two.m.add(shift(21, -12, 12), false, two.out);
+        two.m.add(shift(22, -5, 5), false, two.out);
+        two.send(0xb0, last ? 22 : 21, 127);
+        two.send(0xb0, last ? 21 : 22, 127);
+        CHECK_EQ(two.out.value[3], last ? 12 : 5);
+        two.m.remove(two.m.count() - 1, two.out);
+        CHECK_EQ(two.out.value[3], 12);
+        two.m.unplugged(two.out);
+        CHECK_EQ(two.out.value[3], -12);
+    }
+    // Both at once
+    Rig both;
+    both.m.add(shift(21, -12, 12), false, both.out);
+    both.m.add(shift(22, -5, 5), false, both.out);
+    both.send(0xb0, 21, 127);
+    both.send(0xb0, 22, 127);
+    both.m.unplugged(both.out);
+    CHECK_EQ(both.out.value[3], -5);
+
+    // None of them counts then, whichever is looked at first
+    for (const int quiet : {21, 22}) {
+        for (const bool load : {false, true}) {
+            Rig gone;
+            for (const int number : {21, 22}) {
+                Map m = make(Source::Controller, number, Target::Volume, Mode::Hold);
+                m.high = number == quiet ? 100 : 255;
+                gone.m.add(m, false, gone.out);
+            }
+            gone.send(0xb0, 43 - quiet, 127);
+            gone.send(0xb0, quiet, 127);
+            CHECK_EQ(gone.out.value[0], 100);
+            if (load) {
+                gone.m.load(nullptr, 0, gone.out);
+            } else {
+                gone.m.unplugged(gone.out);
+            }
+            CHECK_EQ(gone.out.value[0], 0);
+        }
+    }
+
+    // What it has set counts, and not the range it was given since
+    Rig edited;
+    edited.m.add(shift(21, -12, 12), false, edited.out);
+    edited.send(0xb0, 21, 127);
+    CHECK(edited.m.replace(edited.m.count() - 1, shift(21, -7, 7), edited.out) == Added::Ok);
+    CHECK_EQ(edited.out.value[3], 12);
+    edited.m.unplugged(edited.out);
+    CHECK_EQ(edited.out.value[3], -7);
+
+    // For the sound task, which knows what is set
+    Rig field;
+    Map m = make(Source::Controller, 23, Target::Field, Mode::Hold, "cutoff");
+    m.low = 100;
+    m.high = 900;
+    field.m.add(m, false, field.out);
+    field.send(0xb0, 23, 127);
+    field.m.unplugged(field.out);
+    Job jobs[2];
+    int value = 0;
+    CHECK_EQ(field.m.take(jobs, 2), 1);
+    CHECK(decide(jobs[0], 900, value));
+    CHECK_EQ(value, 100);
+    CHECK(!decide(jobs[0], 500, value));  // also if the press was not heard of yet
+    field.send(0xb0, 23, 127);
+    field.send(0xb0, 23, 0);  // the player's own counts whatever is set
+    CHECK_EQ(field.m.take(jobs, 2), 1);
+    CHECK(decide(jobs[0], 500, value));
+    CHECK_EQ(value, 100);
 }
 
 TEST(a_button_nobody_let_go_makes_nothing_louder)
