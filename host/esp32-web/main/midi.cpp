@@ -474,7 +474,7 @@ void leave(Side side, bool unplugged)
             m.unplugged(g_out[side]);
             m.owe(false);
         } else {
-            m.rest(g_out[side]);
+            m.rest(g_out[side], settings::get(Set::MidiChannel));
         }
     });
     // All of them first: the other one may play on another channel
@@ -544,7 +544,7 @@ void let_go(int who, bool unplugged = false, bool keys = true)
         } else if (unplugged) {
             surely([&] { g_mapper[side].unplugged(g_out[side]); });
         } else {
-            g_mapper[side].rest(g_out[side]);
+            g_mapper[side].rest(g_out[side], settings::get(Set::MidiChannel));
         }
     }
     if (has_keyboard(who) && g_shared) {

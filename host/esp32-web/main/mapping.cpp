@@ -544,13 +544,14 @@ int Mapper::added(int part) const
                             });
 }
 
-// there: the keyboard is, so a button that is still held is let go later
-void Mapper::end_additions(bool there)
+// there: the keyboard is, so a button that is still held is let go later, if the player listens to
+// its channel then. only: as for silenced()
+void Mapper::end_additions(bool there, int only)
 {
     touch_.clear();
     for (int i = 0; i < count_; i++) {
         slot_[i].amount = 0;
-        slot_[i].down = there && holds(i);
+        slot_[i].down = there && holds(i) && (!only || slot_[i].map.channel || slot_[i].channel == only);
     }
 }
 
@@ -589,11 +590,11 @@ void Mapper::normal_volume()
     slider_ = -1;
 }
 
-void Mapper::rest(Out &out)
+void Mapper::rest(Out &out, int only)
 {
     let_go(out);
     const Was was = now();
-    end_additions(true);
+    end_additions(true, only);
     reset_direct();
     hold_ = was.level;
     keep_volume(was);
@@ -606,7 +607,7 @@ void Mapper::unplugged(Out &out)
 {
     let_go(out);
     Was was = now();
-    end_additions(false);
+    end_additions(false, 0);
     reset_direct();
     normal_volume();
     left_count_ = 0;
@@ -625,7 +626,7 @@ void Mapper::unplugged(Out &out)
 void Mapper::silenced(int only, Out &out)
 {
     Was was = now();
-    end_additions(true);
+    end_additions(true, only);
     reset_direct();
     normal_volume();
     for (int i = left_count_ - 1; i >= 0; i--) {  // the newest last, so that one counts
@@ -782,30 +783,31 @@ Added Mapper::place(const Map &wanted, bool learned, const Was &was, int &at, Ou
     if (per_source >= kMaxPerSource) {
         return Added::TooMany;
     }
-    bool held = false;
+    uint8_t held = 0;
     for (int i = count_ - 1; i >= 0; i--) {
         if (goes(slot_[i].map)) {
-            held = give_way(i, m, out) || held;
+            held = std::max(held, give_way(i, m, out));
             drop(i);
         }
     }
     at = put(m);
-    slot_[at].down = held;
+    slot_[at].down = held != 0;
+    slot_[at].channel = held;
     index();
     keep_volume(was);
     return Added::Ok;
 }
 
-// Before map i goes for m. True if it is the same button for the same thing and still held: it is
-// let go later
-bool Mapper::give_way(int i, const Map &m, Out &out)
+// Before map i goes for m. If it is the same button for the same thing and still held it is let go
+// later, and this is its channel, 1 to 16. Else 0
+uint8_t Mapper::give_way(int i, const Map &m, Out &out)
 {
     const Map &old = slot_[i].map;
     if (holds(i) && m.mode == Mode::Hold && same_source(old, m) && same_target(old, m)) {
-        return true;
+        return slot_[i].channel;
     }
     let_go(i, out);
-    return false;
+    return 0;
 }
 
 Added Mapper::replace(int i, const Map &wanted, Out &out)
@@ -823,9 +825,11 @@ Added Mapper::replace(int i, const Map &wanted, Out &out)
         return Added::TooMany;
     }
     const Was was = now();
-    const bool held = give_way(i, m, out);
+    const uint8_t held = give_way(i, m, out);
     drop(i);
-    slot_[put(m)].down = held;
+    Slot &s = slot_[put(m)];
+    s.down = held != 0;
+    s.channel = held;
     std::rotate(slot_ + i, slot_ + count_ - 1, slot_ + count_);
     index();
     keep_volume(was);
@@ -990,6 +994,7 @@ void Mapper::run(int i, uint8_t channel, int pos, Out &out)
         emit(m.target, channel, out);
         return;
     }
+    s.channel = channel + 1;
     // Of a button only the press counts, or with Hold the press and the release
     const bool news = m.mode == Mode::Knob || (m.mode == Mode::Hold ? changed : pressed);
     switch (kind(m.target)) {

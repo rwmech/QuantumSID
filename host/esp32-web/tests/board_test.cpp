@@ -1131,7 +1131,7 @@ public:
         std::vector<Knob> before;
         before.swap(knobs_);
         size_t next = 0;
-        bool held = false;  // the same button for the same thing takes its place
+        int held = -1;  // the channel of the same button for the same thing, whose place it takes
         for (size_t i = 0; i < before.size(); i++) {
             next += static_cast<int>(next) == at && !gone.empty();
             const bool stays = gone.empty() ? next < now_.size() - (at >= 0) && memcmp(&now_[next], &before[i].map, sizeof(Map)) == 0
@@ -1143,15 +1143,18 @@ public:
             }
             const Map &m = before[i].map;
             const int what = index(m.target);
-            held = held || (at >= 0 && holds(before[i]) && now_[at].mode == Mode::Hold && mapping::same_source(m, now_[at]) &&
-                            mapping::same_target(m, now_[at]));
+            if (at >= 0 && holds(before[i]) && now_[at].mode == Mode::Hold && mapping::same_source(m, now_[at]) &&
+                mapping::same_target(m, now_[at])) {
+                held = std::max(held, before[i].channel);
+            }
             for (int c = 0; c < 16 && what >= 0 && what != kVolume && !mapping::adds(m); c++) {
                 base_[what][c] = m.channel == 0 || m.channel == c + 1 ? kRest[what] : base_[what][c];
             }
         }
         if (at >= 0) {
             knobs_.insert(knobs_.begin() + at, {now_[at]});
-            knobs_[at].down = held;
+            knobs_[at].down = held >= 0;
+            knobs_[at].channel = held;
         }
         CHECK_EQ(knobs_.size(), now_.size());
         changed();
@@ -1381,7 +1384,8 @@ private:
         }
         for (Knob &k : knobs_) {
             k.amount = 0;
-            k.down = holds(k) && (then == Held::Stays || (then == Held::Quiet && k.map.target == Target::KeyVolume));
+            k.down = holds(k) && (!only_ || k.map.channel || k.channel + 1 == only_) &&
+                     (then == Held::Stays || (then == Held::Quiet && k.map.target == Target::KeyVolume));
         }
     }
 
@@ -1435,6 +1439,7 @@ private:
         const int what = index(m.target);
         const bool down = pos > mapping::kFull / 2, changed = down != k.down, volume = what == kVolume;
         k.down = down;
+        k.channel = mapping::adds(m) ? k.channel : channel;
         if (what < 0) {
             return false;
         }
@@ -1722,6 +1727,55 @@ TEST(a_held_button_ends_with_its_keyboard)
         key(0x80, 40, 0);
     }
     fresh();
+}
+
+TEST(a_held_button_that_is_no_longer_heard_is_a_new_press_later)
+{
+    for (const char *target : {"volume", "keyvolume"}) {
+        const bool output = !strcmp(target, "volume");
+        const auto now = [&] { return output ? settings::get(Set::Volume) : g_volume; };
+        for (const bool own : {false, true}) {  // a map for one channel is heard whatever the player listens to
+            fresh();
+            settings::set(Set::MidiChannel, 1);
+            CHECK(on_midi(std::string("{\"do\":\"add\",\"map\":{\"source\":\"controller\",\"number\":21,\"target\":\"") + target +
+                          "\",\"mode\":\"hold\",\"low\":40,\"high\":120,\"reversed\":true,\"channel\":" + (own ? "1" : "0") + "}}"));
+            key(0xb0, 21, 127);
+            CHECK_EQ(now(), 40);
+            settings::set(Set::MidiChannel, 2);
+            key(0xb1, 100, 0);  // the next message makes the change
+            CHECK_EQ(now(), 40);
+            if (own) {
+                key(0xb0, 21, 0);
+                CHECK_EQ(now(), 120);
+                continue;
+            }
+            if (output) {
+                settings::set(Set::Volume, 200);  // on the page
+            } else {
+                midi::panic();
+                settle();
+            }
+            key(0xb1, 21, 127);
+            CHECK_EQ(now(), 40);
+            key(0xb1, 21, 0);
+            CHECK_EQ(now(), 120);
+        }
+        settings::set(Set::MidiChannel, 0);
+        midi::release(midi::kKeyboard);
+        midi::panic();
+    }
+    // One that is still heard is let go as ever
+    fresh();
+    CHECK(on_midi("{\"do\":\"add\",\"map\":{\"source\":\"controller\",\"number\":21,\"target\":\"volume\",\"mode\":\"hold\",\"low\":40,\"high\":120,\"reversed\":true}}"));
+    key(0xb1, 21, 127);
+    settings::set(Set::MidiChannel, 2);
+    key(0xb1, 100, 0);
+    CHECK_EQ(settings::get(Set::Volume), 40);
+    key(0xb1, 21, 0);
+    CHECK_EQ(settings::get(Set::Volume), 120);
+    settings::set(Set::MidiChannel, 0);
+    midi::release(midi::kKeyboard);
+    midi::panic();
 }
 
 TEST(only_the_player_makes_it_louder)
