@@ -1288,6 +1288,44 @@ TEST(looper_begin_together_after_a_stop) {
   CHECK_EQ(rig.sent[0].clock, zero);
 }
 
+// The clock stops while something records: the same as the Record key a moment before it
+TEST(looper_the_clock_stops_in_a_take) {
+  // A new loop of open length gets the bars it would get from the key. Before, it could be one more
+  for (const int ms : {300, 1750, 2100, 2500, 3750, 5000}) {
+    int bars[2];
+    for (const bool halt : {false, true}) {
+      Rig rig;
+      rig.looper.new_bars = 0;
+      rig.looper.record(0, rig.now, rig);
+      const uint64_t zero = static_cast<uint64_t>(rig.clock.at);
+      rig.until(zero + 100000);
+      rig.press(60, 90, rig.now);
+      rig.wait(100000);
+      rig.let_go(60, rig.now);
+      rig.until(zero + static_cast<uint64_t>(ms) * 1000);
+      if (halt) rig.halt(); else rig.looper.record(0, rig.now, rig);
+      CHECK(!halt || !rig.looper.recording(0));
+      CHECK_EQ(rig.pattern(0).count(), 1);
+      bars[halt] = rig.pattern(0).bars();
+    }
+    CHECK_EQ(bars[1], bars[0]);
+  }
+  // In the lead-in it is called off, and a loop that stood still does not play when the clock starts
+  Rig rig;
+  rig.pattern(0).insert(make_note(0, 100, 50, 90));
+  rig.run_clock(rig.now + 50000);
+  rig.wait(100000);
+  rig.looper.record(0, rig.now, rig, true);
+  rig.wait(1000000);
+  rig.halt();
+  CHECK(!rig.looper.recording(0));
+  CHECK(rig.looper.state(0, rig.now) == Looper::State::Stopped);
+  rig.run_clock(rig.now + 50000);
+  rig.wait(3000000);
+  CHECK_EQ(rig.count_on(0), 0);
+  CHECK_EQ(rig.pattern(0).count(), 1);
+}
+
 TEST(looper_bar_line_of_each_track) {
   // One that needs its notes half a second early does not move the bar line of the others
   Rig rig;

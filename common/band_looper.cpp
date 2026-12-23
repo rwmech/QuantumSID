@@ -305,11 +305,12 @@ uint64_t Part::next(const BarClock &clock, uint64_t latest) const {
 
 void Looper::beat(const Beat &beat, uint64_t now, Host &host) {
   const bool was = clock_.running();
-  const int64_t before = clock_.ticks_at(std::max(now, seen_));  // the shared time itself can go back
+  const uint64_t last = std::max(now, seen_);  // the shared time itself can go back
+  const int64_t before = clock_.ticks_at(last);
   seen_ = now;
   const auto put_down = [&] {
     for (int i = 0; i < kTracks; i++) {
-      if (recording(i)) finish(i, before);
+      end_recording(i, last);  // as with the key: an open loop gets its length, a lead-in is called off
       settle(i, true);
     }
     silence(now, host);
