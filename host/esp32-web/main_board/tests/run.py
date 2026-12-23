@@ -457,7 +457,7 @@ BUGS = [
     # The loops
     ("somebody_plays_with_a_loop", C, "    hear(place, whole, at_ ? at_ : now);\n", ""),
     ("somebody_plays_with_a_loop", C, "            u.looped = false;\n            pump(u, now);", "            u.looped = false;"),
-    ("somebody_plays_with_a_loop", L, "(past && !named) ? 0 : looper_", "(past && !named) ? 0 : 1 + looper_"),
+    ("somebody_plays_with_a_loop", L, "(past && !named) ? 0 : loop_json::", "(past && !named) ? 0 : 1 + loop_json::"),
     ("the_first_key_starts_the_band", L, "    band_.start_clock(static_cast<int64_t>(beat_0));", "    band_.start_clock(now_);"),
     ("the_first_key_starts_the_band", L, "            s.channel = i.msg[0] & 15;\n", ""),
     ("the_first_key_starts_the_band", L, "o.channel_open = o.channel_open || !looper_.recording(i);", "o.channel_open = o.channel_open;"),
