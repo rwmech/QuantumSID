@@ -45,6 +45,7 @@ const SKIN = (() => {
   let mainBoard = false; // this page is the main board's: it sets the band's
   let sendBand = null;   // how the main board's page tells its board
   let sheet = null;      // the dialog with the skins, made at the first open
+  let now = null;        // what a screen reader says after the name of the Skin key, also when the sheet closes
   try {
     own = byId.has(localStorage.getItem(STORE)) ? localStorage.getItem(STORE) : 'default';
   } catch (e) { /* storage may be off, then it is only for this visit */ }
@@ -101,13 +102,20 @@ const SKIN = (() => {
     sheet.setAttribute('aria-describedby', 'skins-about');
     sheet.innerHTML = '<div><div class="bar"><h2 id="skins-title">Skin</h2><button class="key" type="button" id="skins-close">Close</button></div>'
       + '<p class="quiet" id="skins-about"></p><div class="skin-all" role="radiogroup" aria-labelledby="skins-title"><div class="skin-grid"></div>'
-      + '<h3>For colour blind eyes</h3><p class="quiet">Not sure which one? Red-green, green weak is the most common kind.</p>'
+      + '<h3 id="skins-eyes">For colour blind eyes</h3><p class="quiet">Not sure which one? Red-green, green weak is the most common kind.</p>'
       + '<div class="skin-grid"></div></div>'
       + '<div class="skin-band" hidden><h3>Every instrument</h3><p id="skins-band-now"></p>'
       + '<div class="bar"><button class="key" type="button" id="skins-band-use"></button>'
       + '<button class="key" type="button" id="skins-band-free">Let each instrument keep its own</button></div></div></div>';
     const [looks, eyes] = sheet.querySelectorAll('.skin-grid');
     for (const skin of LIST) (skin[0] < EYES ? looks : eyes).append(card(skin));
+    // The arrow keys pass the heading by, so a screen reader says it on the way into this group
+    eyes.setAttribute('role', 'group');
+    eyes.setAttribute('aria-labelledby', 'skins-eyes');
+    sheet.querySelectorAll('.skin-card').forEach((b, i, all) => {  // still one row to count through
+      b.setAttribute('aria-posinset', i + 1);
+      b.setAttribute('aria-setsize', all.length);
+    });
     sheet.querySelector('.skin-all').addEventListener('keydown', step);
     // The pages listen on the window. What is pressed in here is not for them: the Looper took Escape and wrote notes
     sheet.addEventListener('keydown', (e) => e.stopPropagation());
@@ -135,7 +143,12 @@ const SKIN = (() => {
     next.focus();
   }
 
+  function tell() {
+    if (now) now.textContent = 'Now ' + byId.get(shown())[2];
+  }
+
   function mark() {
+    tell();
     if (!sheet) return;
     const id = shown();
     const held = !mainBoard && byNumber.has(band);
@@ -146,8 +159,8 @@ const SKIN = (() => {
     }
     sheet.querySelector('#skins-about').textContent = held
       ? 'Your band shows ' + byNumber.get(band)[2] + ' on every instrument. It is changed on the page of the main board.'
-      : mainBoard ? 'This browser keeps its pick. The key below shows it on every instrument too.'
-        : 'This browser keeps its pick.';
+      : mainBoard ? 'Your pick shows at once, there is no OK. This browser keeps it. The key below shows it on every instrument too.'
+        : 'Your pick shows at once, there is no OK. This browser keeps it.';
     const part = sheet.querySelector('.skin-band');
     part.hidden = !mainBoard;
     if (mainBoard) {
@@ -185,6 +198,12 @@ const SKIN = (() => {
     if (key) {
       key.setAttribute('aria-expanded', 'false');
       key.addEventListener('click', open);
+      now = document.createElement('span');
+      now.id = 'skin-now';
+      now.hidden = true;  // a description is said all the same
+      document.body.appendChild(now);
+      key.setAttribute('aria-describedby', now.id);
+      tell();
     }
     paintBar();
   });

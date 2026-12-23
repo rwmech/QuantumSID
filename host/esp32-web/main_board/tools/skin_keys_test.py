@@ -41,6 +41,7 @@ TEXT = {"Enter": "\r", "z": "z"}
 
 # Where the cursor of the loop is and every note of the loops this page has
 LOOP = "JSON.stringify([cursor, [...document.querySelectorAll('.loop-row')].map((r) => r.textContent)])"
+NOTES = "document.querySelectorAll('.loop-row .note[style*=\"--v\"]').length"
 SHEET = "!!document.getElementById('skins')?.open"
 FOCUS = "document.activeElement.dataset.pick || document.activeElement.id"
 SKIN = "document.documentElement.dataset.skin"
@@ -62,6 +63,26 @@ def press(browser, key):
         browser.call("Input.dispatchKeyEvent", type="rawKeyDown", **of)
     browser.call("Input.dispatchKeyEvent", type="keyUp", **of)
     time.sleep(0.3)
+
+
+def said(browser, wanted):
+    """What the browser hands a screen reader: name, description and the names of the groups around
+    every element of a role, from the accessibility tree"""
+    nodes = {n["nodeId"]: n for n in browser.call("Accessibility.getFullAXTree")["nodes"]}
+
+    def value(n, what):
+        return n.get(what, {}).get("value", "")
+    found = []
+    for n in nodes.values():
+        if n.get("ignored") or value(n, "role") != wanted:
+            continue
+        around, up = [], nodes.get(n.get("parentId"))
+        while up:
+            if not up.get("ignored") and value(up, "role") in ("group", "radiogroup"):
+                around.append(value(up, "name"))
+            up = nodes.get(up.get("parentId"))
+        found.append((value(n, "name"), value(n, "description"), around))
+    return found
 
 
 def free_port():
@@ -94,6 +115,13 @@ def go_through(name, browser, loops):
     press(browser, "Enter")
     check(name + ": Enter on the Skin key opens the sheet, with the focus on the picked skin",
           js(SHEET) and js(FOCUS) == js(SKIN), js(FOCUS))
+    around = [a for _, _, a in said(browser, "radio") if "Skin" in a]
+    check(name + ": a screen reader is told that the last four are for colour blind eyes",
+          len(around) == 17 and around == [["Skin"]] * 13 + [["For colour blind eyes", "Skin"]] * 4, around)
+    about = [d for n, d, _ in said(browser, "dialog") if n == "Skin"]
+    check(name + ": and that a pick shows at once", len(about) == 1 and "at once, there is no OK" in about[0], about)
+    if loops:
+        check(name + ": the loop behind the sheet has notes", js(NOTES) > 0)
     before = js(LOOP) if loops else None
     first = js(SKIN)
     press(browser, "ArrowRight")
@@ -115,6 +143,8 @@ def go_through(name, browser, loops):
     press(browser, "Escape")
     check(name + ": Escape closes the sheet and the Skin key has the focus",
           not js(SHEET) and js(FOCUS) == "skin-key", js(FOCUS))
+    key = [d for n, d, _ in said(browser, "button") if n == "Skin"]
+    check(name + ": the Skin key says which one is shown now", key == ["Now Default"], key)
     if loops:  # or the two checks above would pass on a page that has no loop to change
         js("document.activeElement.blur()")
         now = js(LOOP)
