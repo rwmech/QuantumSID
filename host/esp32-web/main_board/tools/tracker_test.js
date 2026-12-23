@@ -79,16 +79,29 @@
   const at = () => TRACKER.at();
   // On a small window only one of the two is there
   const tab = (which) => { const k = one('[data-tab="' + which + '"][data-do]'); if (visible(k)) k.click(); };
-  const inOrder = () => { tab('order'); list().focus(); };
-  const inScenes = () => { tab('scenes'); grid().focus(); };
-  const inRows = () => rows().focus();
+  const drawn = () => TRACKER.frame();
+  const stopOf = (box) => box.querySelector('[tabindex="0"]');
+  const inOrder = () => { tab('order'); drawn(); stopOf(list()).focus(); };
+  const inScenes = () => { tab('scenes'); drawn(); stopOf(grid()).focus(); };
+  const inRows = () => TRACKER.focus();
+  const has = (box) => box.contains(document.activeElement) && document.activeElement.tabIndex === 0;
+  const focused = () => document.activeElement === TRACKER.stop() && has(rows());
+  const CTRL_ = { ctrlKey: true };
+  const toTop = () => type('Home', CTRL_);
+  const nextOne = () => type('ArrowRight', CTRL_);
   const rowPx = () => one('.trk-now').offsetHeight || parseFloat(getComputedStyle(rows()).getPropertyValue('--row'));
   const colOf = (track) => $$('.trk-col', all)[$$('.trk-head', all).findIndex((h) => Number(h.dataset.track) === track)];
-  // What stands in a row of the song, or null while it is not on the page
+  // The cells of an instrument in a row of the song, as a screen reader finds them
+  function cellsAt(track, row) {
+    const head = one('.trk-head[data-track="' + track + '"]'), first = Number(head.getAttribute('aria-colindex')), long = Number(head.getAttribute('aria-colspan'));
+    const line_ = rows().querySelector('[role="row"][aria-rowindex="' + (row + 2) + '"]');
+    return line_ ? [...line_.querySelectorAll('[role="gridcell"]')].filter((n) => { const i = Number(n.getAttribute('aria-colindex')); return i >= first && i < first + long; }) : [];
+  }
+  const nameAt = (track, row, field = 0) => cellsAt(track, row)[field]?.getAttribute('aria-label');
+  // What stands in a row of the song, or null while it is not on the page or silent
   function textAt(track, row) {
-    const col = colOf(track), beat = TICKS / step, top = Math.floor(row / beat) * beat * rowPx();
-    const piece = [...col.querySelectorAll('.trk-beat')].find((n) => Math.abs(parseFloat(n.style.top) - top) < 1);
-    return piece ? piece.children[row % beat].textContent : null;
+    const cells = cellsAt(track, row);
+    return cells.length > 1 ? cells.map((n) => n.textContent).join(' ') : null;
   }
   const shows = (track, row, words) => (textAt(track, row) || '').trim().startsWith(words);
   // The place of a field of a row on the window, and a click there
@@ -217,16 +230,24 @@
     await test('the rows are the song: at bar 1 what the first scene plays', null, () => at().row === 0 && shows(0, 0, 'C-4 5A') && shows(1, 0, 'E-2 5A') && shows(0, 4, 'D-4 5A'));
     await test('at bar 3 the second one, and an instrument that goes on is in its third bar', () => { for (let i = 0; i < 2; i++) type('PageDown'); }, () => at().row === 32 && at().entry === 1 && shows(0, 32, 'C-5') && !shows(1, 32, 'E-2'));
     await test('where it begins again its first note is there again', () => { for (let i = 0; i < 2; i++) type('PageDown'); }, () => at().row === 64 && shows(1, 64, 'E-2') && at().slot === 1);
-    await test('End goes to the last row, where the first instrument is silent', () => type('End'), () => at().row === 159 && at().slot === -1 && textAt(0, 159) === null && !!one('[data-do="trkNew"]'));
+    await test('End goes to the last row, where the first instrument is silent', () => type('End', CTRL_), () => at().row === 159 && at().slot === -1 && textAt(0, 159) === null && !!one('[data-do="trkNew"]'));
     await test('a letter there writes nothing, and that is said', () => { quietToast(); type('KeyZ'); }, async () => toastIs(/silent here/) && await count() === 13);
-    await test('Tab goes to the next instrument, and its pattern is the one that is shown', () => type('Tab'), () => trackNow() === 1 && at().track === 1 && slotOf(1) === 0 && copyNow()?.events.length === 2);
-    await test('Shift Tab goes back, and before the first one the focus may leave', () => {
-      type('Tab', { shiftKey: true });
-      if (type('Tab', { shiftKey: true })) throw new Error('it was kept');
-    }, () => at().track === 0);
-    await test('Home goes to the first', () => type('Home'), () => at().row === 0 && rows().scrollTop === 0);
+    await test('Ctrl and Right go to the next instrument, and its pattern is the one that is shown', () => nextOne(), () => trackNow() === 1 && at().track === 1 && slotOf(1) === 0 && copyNow()?.events.length === 2);
+    await test('Ctrl and Left go back, and Tab is for the browser, which leaves the rows with it', () => {
+      type('ArrowLeft', CTRL_);
+      type('ArrowLeft', CTRL_);
+      if (type('Tab') || type('Tab', { shiftKey: true })) throw new Error('Tab was kept');
+    }, () => at().track === 0 && focused());
+    await test('Ctrl Home goes to the first row', () => toTop(), () => at().row === 0 && rows().scrollTop === 0);
     await test('Right goes over the edge to the next instrument, Left back', () => { for (let i = 0; i < 7; i++) type('ArrowRight'); if (at().track !== 1) throw new Error('not there'); type('ArrowLeft'); }, () => at().track === 0 && at().field === 6);
-    await test('the keyboard goes to the instrument when the cursor stays there', () => { type('Home'); type('Tab'); }, () => state.band.chosen === 2 && at().track === 1);
+    await test('Home and End go to the first and the last column', () => {
+      type('ArrowDown');
+      type('End');
+      const last = units().length - 1, n = document.activeElement, index = Number(n.getAttribute('aria-colindex')) + Number(n.getAttribute('aria-colspan') || 1) - 1;
+      if (at().track !== last || at().row !== 1 || index !== Number(rows().getAttribute('aria-colcount'))) throw new Error('End: ' + JSON.stringify(at()));
+      type('Home');
+    }, () => at().track === 0 && at().row === 1 && at().field === 0 && focused());
+    await test('the keyboard goes to the instrument when the cursor stays there', () => { toTop(); nextOne(); }, () => state.band.chosen === 2 && at().track === 1);
     await test('looking has changed nothing', null, async () => !asked.some((b) => b.do === 'openPattern' || b.do === 'use') && openSlot(0) === 0 && !state.loops.past.redos && await count() === 13);
     await test('the patterns came one after the other', null, () => mostAtOnce === 1);
     await test('names are text on the page, never HTML', null, () => !$('x') && line(1).textContent.includes('<b id=x>Verse</b>'));
@@ -235,8 +256,8 @@
 
   async function editing() {
     inRows();
-    type('Home');
-    if (at().track) type('Tab', { shiftKey: true });
+    toTop();
+    if (at().track) type('ArrowLeft', CTRL_);
     await until(() => trackNow() === 0);
     await test('a note that is typed is in every place of its pattern', () => { type('ArrowDown'); type('KeyX'); }, async () => (await events(0, 0)).some((e) => e.at === 240 && e.a === 62) && shows(0, 1, 'D-4 64') && at().row === 2);
     await test('also a round later', () => type('PageDown'), () => at().row === 18 && shows(0, 17, 'D-4 64'));
@@ -244,7 +265,7 @@
     await test('velocity in hex, two digits', () => { type('ArrowUp'); type('ArrowRight'); type('Digit4'); type('KeyB'); }, async () => (await events(0, 0)).some((e) => e.at === 240 && e.b === 0x4b) && shows(0, 1, 'D-4 4B'));
     await test('Delete takes it out, and only it', () => { type('ArrowLeft'); type('Delete'); }, async () => await notes(0, 0) === 4 && at().row === 1);
     await undo(async () => await notes(0, 0) === 5);
-    await test('Insert moves the rest of the column a row down', () => { type('Home'); type('Insert'); }, async () => (await events(0, 0)).map((e) => e.at).join() === '240,480,1200,2160,3120');
+    await test('Insert moves the rest of the column a row down', () => { toTop(); type('Insert'); }, async () => (await events(0, 0)).map((e) => e.at).join() === '240,480,1200,2160,3120');
     await test('and Shift Delete takes the row out again', () => type('Delete', { shiftKey: true }), async () => (await events(0, 0)).map((e) => e.at).join() === '0,240,960,1920,2880');
     await test('held down it goes once', () => type('Insert', {}, 9), async () => (await events(0, 0))[0].at === 240);
     await undo(async () => (await events(0, 0))[0].at === 0);
@@ -253,7 +274,7 @@
     await undo(async () => (await events(0, 0)).some((e) => e.kind === 1 && e.b !== 0x2f));
     while ((await events(0, 0)).some((e) => e.kind === 1)) { up('undo').click(); await inLine; await wait(300); }
     await test('Shift with the arrows selects, and Ctrl C and V copy to another place', () => {
-      type('Home');
+      toTop();
       for (let i = 0; i < 6; i++) type('ArrowLeft');
       type('ArrowDown', { shiftKey: true });
       if (!/2 selected/.test(one('.loop-edit h2').textContent)) throw new Error(one('.loop-edit h2').textContent);
@@ -264,16 +285,16 @@
     await undo(async () => await notes(0, 0) === 5);
     await test('Ctrl A is the pattern and not the song', () => type('KeyA', { ctrlKey: true }), () => /5 selected/.test(one('.loop-edit h2').textContent));
     type('Escape');
-    await test('the edit step says how far the cursor goes', () => { enter(one('[data-do="trkSkip"]'), '4'); type('Home'); type('ArrowLeft', {}, 6); type('ArrowDown'); type('ArrowDown'); type('KeyZ'); }, async () => at().row === 6 && await notes(0, 0) === 6);
+    await test('the edit step says how far the cursor goes', () => { enter(one('[data-do="trkSkip"]'), '4'); toTop(); type('ArrowLeft', {}, 6); type('ArrowDown'); type('ArrowDown'); type('KeyZ'); }, async () => at().row === 6 && await notes(0, 0) === 6);
     await undo(async () => await notes(0, 0) === 5);
     enter(one('[data-do="trkSkip"]'), '1');
-    type('Home');
+    toTop();
     type('ArrowDown');
     type('Delete');
     await until(async () => await notes(0, 0) === 4);
-    await test('a step of the pattern in a later block is the same one', () => { inRows(); type('Home'); for (let i = 0; i < 6; i++) type('PageDown'); type('ArrowDown'); type('KeyZ'); }, async () => (await events(0, 0)).some((e) => e.at === 240 && e.a === 60) && at().row === 98);
+    await test('a step of the pattern in a later block is the same one', () => { inRows(); toTop(); for (let i = 0; i < 6; i++) type('PageDown'); type('ArrowDown'); type('KeyZ'); }, async () => (await events(0, 0)).some((e) => e.at === 240 && e.a === 60) && at().row === 98);
     await undo(async () => await notes(0, 0) === 4);
-    await test('a click goes to the row and the field', () => { type('Home'); tap(1, 4, 5); }, () => at().track === 1 && at().row === 4 && at().field === 1 && document.activeElement === rows());
+    await test('a click goes to the row and the field', () => { toTop(); tap(1, 4, 5); }, () => at().track === 1 && at().row === 4 && at().field === 1 && focused());
     await test('in the column of another instrument it shows that one at once, before the board answers', async () => {
       await until(() => copyOf(0, 0)?.events.length === 4);
       let release = null;
@@ -289,17 +310,17 @@
       if (!there) throw new Error('the note went elsewhere');
     }, () => state.band.chosen === 1);
     await undo(async () => await notes(0, 0) === 4);
-    await test('a silent place gets a new pattern', async () => { type('End'); one('[data-do="trkNew"]').click(); }, async () => at().slot === 2 && await cellIs(2, 0, 2)());
+    await test('a silent place gets a new pattern', async () => { type('End', CTRL_); one('[data-do="trkNew"]').click(); }, async () => at().slot === 2 && await cellIs(2, 0, 2)());
     await undo(cellIs(2, 0, -1));
   }
 
   async function order() {
     inOrder();
-    await test('the arrows go through the order, and the rows with them', () => { type('Home'); type('ArrowDown'); type('ArrowDown'); }, () => at().entry === 2 && at().row === 96 && line(2).getAttribute('aria-selected') === 'true' && document.activeElement === list());
+    await test('the arrows go through the order, and the rows with them', () => { toTop(); type('ArrowDown'); type('ArrowDown'); }, () => at().entry === 2 && at().row === 96 && line(2).getAttribute('aria-selected') === 'true' && has(list()));
     await test('a number is another scene, in one edit', () => type('Digit3'), async () => true);
     await test('which waits a moment for a second digit', null, orderIs('0x2 1x4 2x2 2x2'));
     await undo(orderIs(ORDER));
-    await test('and two digits the bars', () => { type('ArrowRight'); digits(12); type('Enter'); }, async () => await orderIs('0x2 1x4 0x12 2x2')() && document.activeElement === rows());
+    await test('and two digits the bars', () => { type('ArrowRight'); digits(12); type('Enter'); }, async () => await orderIs('0x2 1x4 0x12 2x2')() && focused());
     await undo(orderIs(ORDER));
     inOrder();
     await test('a scene there is not is not taken, which is said', () => { quietToast(); type('ArrowLeft'); type('Digit9'); }, async () => toastIs(/no scene 9/) && await orderIs(ORDER)());
@@ -312,8 +333,9 @@
     await test('Alt and an arrow moves the block, held too', () => { count_(); type('ArrowUp', { altKey: true }, 2); }, async () => await orderIs('0x2 0x2 1x4 2x2')() && at().entry === 0 && once());
     await undo(orderIs(ORDER));
     await test('Alt and an arrow never leaves the page, wherever the focus is', () => {
-      for (const node of [list(), rows(), one('.trk-order [data-do="arrCopy"]'), one('.trk-order select')]) {
+      for (const what_ of [() => stopOf(list()), () => TRACKER.stop(), () => one('.trk-order [data-do="arrCopy"]'), () => one('.trk-order select')]) {
         for (const key of ['ArrowLeft', 'ArrowRight']) {
+          const node = what_();
           node.focus();
           if (!visible(node) || document.activeElement !== node) throw new Error('no focus on ' + (node.dataset.do || node.className));
           const e = new KeyboardEvent('keydown', { key, code: key, altKey: true, bubbles: true, cancelable: true });
@@ -325,10 +347,10 @@
     }, () => true);
     while (!await orderIs(ORDER)()) { up('undo').click(); await inLine; await wait(200); }
     inOrder();
-    await test('Insert puts the scene in once more, in front', () => { type('Home'); type('ArrowDown'); type('Insert', {}, 5); }, orderIs('0x2 1x2 1x4 0x2 2x2'));
+    await test('Insert puts the scene in once more, in front', () => { toTop(); type('ArrowDown'); type('Insert', {}, 5); }, orderIs('0x2 1x2 1x4 0x2 2x2'));
     await undo(orderIs(ORDER));
     const before = await count();
-    await test('Delete held takes one block and no note', () => { inOrder(); type('Home'); type('Delete', {}, 20); }, async () => await orderIs('1x4 0x2 2x2')() && await count() === before && document.activeElement === list());
+    await test('Delete held takes one block and no note', () => { inOrder(); toTop(); type('Delete', {}, 20); }, async () => await orderIs('1x4 0x2 2x2')() && await count() === before && has(list()));
     await test('pressed more often than there are blocks, it takes them all and no note', async () => { for (let i = 0; i < 8; i++) { type('Delete', {}, 3); await wait(40); } }, async () => await orderIs('')() && await count() === before && (await onBoard()).scenes.every((s, i) => s.cells.slice(0, 2).join() === ['0,2', '1,-2', '-1,0'][i]));
     for (const back of ['2x2', '0x2 2x2', '1x4 0x2 2x2', ORDER]) await undo(orderIs(back));
     await test('a letter in the list types no note', () => { inOrder(); type('KeyZ'); type('KeyX'); }, async () => await count() === before);
@@ -338,7 +360,7 @@
 
   async function scenes() {
     inScenes();
-    await test('a cell is picked with a tap, and the cursor goes to its instrument', () => cellOf(1, 1).click(), () => cell.scene === 1 && cell.track === 1 && cellOf(1, 1).getAttribute('aria-selected') === 'true' && at().track === 1 && document.activeElement === grid());
+    await test('a cell is picked with a tap, and the cursor goes to its instrument', () => cellOf(1, 1).click(), () => cell.scene === 1 && cell.track === 1 && cellOf(1, 1).getAttribute('aria-selected') === 'true' && at().track === 1 && has(grid()));
     await test('a number is the pattern', () => type('Digit3'), cellIs(1, 1, 2));
     await test('- is silent, > goes on', () => type('Minus', { key: '-' }), cellIs(1, 1, -1));
     await test('and the grid shows them', () => type('Period', { key: '>' }), async () => await cellIs(1, 1, -2)() && cellOf(1, 1).textContent === '>>' && cellOf(2, 0).textContent === '--' && cellOf(0, 1).textContent === '03');
@@ -353,7 +375,7 @@
     const before = await count();
     await test('Delete held in the grid makes silent and takes no note', () => type('Delete', {}, 9), async () => await cellIs(0, 0, -1)() && await count() === before);
     await undo(cellIs(0, 0, 0));
-    await test('Enter goes to the first block that plays it', () => { inScenes(); type('ArrowDown'); type('Enter'); }, () => at().entry === 1 && at().row === 32 && document.activeElement === rows());
+    await test('Enter goes to the first block that plays it', () => { inScenes(); type('ArrowDown'); type('Enter'); }, () => at().entry === 1 && at().row === 32 && focused());
     await test('its keys do the same', () => { inScenes(); cellOf(0, 0).click(); press_('trkMore'); }, cellIs(0, 0, 1));
     await undo(cellIs(0, 0, 0));
     await test('a scene gets a name', () => { inScenes(); cellOf(0, 0).click(); enter(one('.trk [data-do="arrName"]'), 'Start'); }, () => both((s) => s.scenes[0].name === 'Start'));
@@ -361,13 +383,16 @@
   }
 
   async function playing() {
-    await test('Shift Space plays from the bar of the cursor', () => { inRows(); type('Home'); type('PageDown'); type('PageDown'); type('Space', { key: ' ', shiftKey: true }); }, () => state.loops.song.playing && state.loops.song.entry === 1 && lit(one('.trk-bar [data-do="arrFollow"]')));
+    await test('Shift Space plays from the bar of the cursor', () => { inRows(); toTop(); type('PageDown'); type('PageDown'); type('Space', { key: ' ', shiftKey: true }); }, () => state.loops.song.playing && state.loops.song.entry === 1 && lit(one('.trk-bar [data-do="arrFollow"]')));
     await test('the row that plays is lit, in the middle', null, () => {
       const l = one('.trk-now:not([hidden])')?.getBoundingClientRect(), r = rows().getBoundingClientRect(), top = one('.trk-top').getBoundingClientRect().bottom;
       return l && Math.abs((l.top + l.bottom) / 2 - (top + r.bottom) / 2) < 3 * rowPx();
     }, 9000);
-    await test('the cursor comes along', null, () => at().row > 45, 9000);
-    await test('a key of the rows ends Follow, and the rows stay', async () => { type('ArrowUp'); type('Home'); await wait(400); }, () => !lit(one('.trk-bar [data-do="arrFollow"]')) && rows().scrollTop === 0 && at().row === 0);
+    await test('the cursor stays where it was, with its cell and the focus, and out of sight', null, () => {
+      const c = TRACKER.stop().getBoundingClientRect(), r = rows().getBoundingClientRect();
+      return at().row === 32 && focused() && TRACKER.stop().closest('.trk-row').getAttribute('aria-rowindex') === '34' && c.bottom < r.top;
+    }, 9000);
+    await test('a key of the rows ends Follow, and the rows stay', async () => { type('ArrowUp'); toTop(); await wait(400); }, () => !lit(one('.trk-bar [data-do="arrFollow"]')) && rows().scrollTop === 0 && at().row === 0);
     await test('Follow goes with it again', () => press_('arrFollow'), () => rows().scrollTop > 0);
     await test('until somebody scrolls', async () => { rows().scrollTop = 0; await wait(500); }, () => rows().scrollTop === 0 && !lit(one('.trk-bar [data-do="arrFollow"]')));
     up('halt').click();
@@ -384,14 +409,14 @@
         remember('song-view', has);
         document.body.append(frame);
         frame.contentWindow.addEventListener('error', (e) => wrong.push(e.message));
-      }, () => inIt('#loops-screen')?.dataset.view === to && inIt({ tracker: '.trk-beat', looper: '.loop-track', arranger: '.arr-block' }[to])?.offsetWidth > 0 && !wrong.length, 9000);
+      }, () => inIt('#loops-screen')?.dataset.view === to && inIt({ tracker: '.trk-row', looper: '.loop-track', arranger: '.arr-block' }[to])?.offsetWidth > 0 && !wrong.length, 9000);
       frame.remove();
     }
     remember('song-view', 'tracker');
 
     await test('a block that is taken out elsewhere while the cursor is in it: no key writes until a row is picked', async () => {
       inRows();
-      type('Home');
+      toTop();
       for (let i = 0; i < 6; i++) type('PageDown');
       if (at().entry !== 2) throw new Error('not in it');
       await elsewhere({ do: 'deleteEntry', entry: 2 });
@@ -415,7 +440,7 @@
     await undo(orderIs(ORDER));
     await test('one before it is taken out: the cursor stays in its block', async () => {
       inRows();
-      type('Home');
+      toTop();
       for (let i = 0; i < 3; i++) type('PageDown');
       type('ArrowDown');
       await elsewhere({ do: 'deleteEntry', entry: 0 });
@@ -424,7 +449,7 @@
     await undo(orderIs(ORDER));
     await test('a number that is being typed is for the block it was typed at', async () => {
       inOrder();
-      type('Home');
+      toTop();
       type('ArrowDown');
       type('ArrowRight');
       type('Digit1');
@@ -437,7 +462,7 @@
     await test('and for none when that block is gone, which is said', async () => {
       quietToast();
       inOrder();
-      type('End');
+      type('End', CTRL_);
       type('Digit1');
       type('Digit5');
       await elsewhere({ do: 'deleteEntry', entry: 3 });
@@ -467,19 +492,24 @@
     }, () => loopAt(1).mute === true && !!one('.trk-gone'));
     await undo(() => !loopAt(1).mute);
     await undo(cellIs(0, 9, -1));
-    await test('a key that is disabled under the finger gives none of its presses to the notes', async () => {
+    await test('a key that is switched off under the finger gives the focus to its block, and no press to the notes', async () => {
       inRows();
-      type('Home');
+      toTop();
       inOrder();
       line(1).click();
       const k = one('.trk [data-do="arrBack"]');
       k.focus();
+      let fell = 0;
+      const watch = () => { if (document.activeElement === document.body) fell++; };
+      const every = setInterval(watch, 1);
       k.click();
       await until(() => k.disabled);
-      k.blur();  // as the browser does it at the next picture
-      type('Delete');
+      watch();
+      type('KeyZ');
       await wait(100);
-    }, async () => await orderIs('1x4 0x2 0x2 2x2')() && await count() === before);
+      clearInterval(every);
+      if (fell) throw new Error('the focus fell to the page');
+    }, async () => await orderIs('1x4 0x2 0x2 2x2')() && await count() === before && has(list()));
     await undo(orderIs(ORDER));
     await test('a name is dropped, which is said, when its scene is gone', async () => {
       quietToast();
@@ -508,14 +538,14 @@
     await undo(() => both((s) => s.repeat === false));
     await test('F2 and another page choose an instrument, and the cursor goes there', async () => {
       inRows();
-      type('Home');
+      toTop();
       type('F2');
       if (at().track !== 1) throw new Error('F2 did not');
       await until(() => state.band.chosen === 2);
       await wait(500);
       await post('/api/band', { do: 'choose', place: 1 });
     }, () => at().track === 0);
-    await test('the other views have what was picked here', () => { type('Tab'); goTo_('arranger'); }, () => ARRANGE.entry() === 0 && trackSoon() === 1 && slotOf(1) === 2);
+    await test('the other views have what was picked here', () => { nextOne(); goTo_('arranger'); }, () => ARRANGE.entry() === 0 && trackSoon() === 1 && slotOf(1) === 2);
     await test('and a note edited on the Looper is in the rows', async () => {
       await until(() => state.band.chosen === 2);
       goTo_('looper');
@@ -548,15 +578,15 @@
       for (let i = (await onBoard()).order.length; i < 128; i++) await elsewhere({ do: 'addEntry', scene: i % 3, bars: 200 });
       await until(() => $$('.trk-entry', all).length === 128, 20000);
       inRows();
-      type('End');
-    }, () => at().row === allRows() - 1 && $$('.trk-nums p', all).length > 5 && $$('.trk-nums p', all).length < 200, 20000);
-    await test('its last row is in sight', null, () => { const c = one('.trk-cursor').getBoundingClientRect(), r = rows().getBoundingClientRect(); return c.top > r.top && c.bottom <= r.bottom; });
-    await test('and a note typed at the end is at the end', async () => { if (!TRACKER.playsHere()) type('Tab'); type('KeyZ'); }, () => /C-/.test(textAt2(at().track)));
-    await test('Tab at the last column has it in sight', () => { for (let i = 0; i < 9 && at().track < 7; i++) type('Tab'); }, () => { const c = one('.trk-cursor').getBoundingClientRect(), r = rows().getBoundingClientRect(); return at().track === 7 && c.left >= r.left && c.right <= r.right; });
-    await test('only what is in sight is on the page', null, () => $$('.trk-col p', all).length < 1500);
+      type('End', CTRL_);
+    }, () => at().row === allRows() - 1 && $$('.trk-num', all).length > 5 && $$('.trk-num', all).length < 200, 20000);
+    await test('its last row is in sight', null, () => { const c = TRACKER.stop().getBoundingClientRect(), r = rows().getBoundingClientRect(); return c.top > r.top && c.bottom <= r.bottom; });
+    await test('and a note typed at the end is at the end', async () => { if (!TRACKER.playsHere()) nextOne(); type('KeyZ'); }, () => /C-/.test(textAt2(at().track)));
+    await test('the last instrument comes in sight', () => { for (let i = 0; i < 9 && at().track < 7; i++) nextOne(); }, () => { const c = TRACKER.stop().getBoundingClientRect(), r = rows().getBoundingClientRect(); return at().track === 7 && c.left >= r.left && c.right <= r.right; });
+    await test('only what is in sight is on the page', null, () => $$('.trk-part', all).length < 1500);
     let slowest = 0;
     await test('a picture of it takes less than 30 ms', async () => {
-      type('Home');
+      toTop();
       for (let i = 0; i < 20; i++) {
         rows().scrollTop = 500 + i * 400;
         const from = performance.now();
@@ -569,12 +599,12 @@
     results.push('      the slowest picture took ' + slowest.toFixed(1) + ' ms');
   }
   const allRows = () => totalBars() * barTicks() / step;
-  const textAt2 = (track) => [...colOf(track).querySelectorAll('p')].slice(-8).map((p) => p.textContent).join('\n');
+  const textAt2 = (track) => Array.from({ length: 8 }, (_, i) => textAt(track, allRows() - 8 + i)).join('\n');
 
   async function afterRestart() {
     const was = socket;
     await test('after a restart of the board the rows are those of the loops it has then', () => real('/__restart'), () => socket && socket !== was && /No song yet/.test(one('.trk-empty').textContent) && fresh() && !songPending && !songOld, 15000);
-    await test('and the first note', async () => { await until(() => copyNow()); quietToast(); inRows(); type('Home'); type('KeyZ'); }, async () => await notes(at().track, slotOf(at().track)) === 1 && !$('toast').classList.contains('show'));
+    await test('and the first note', async () => { await until(() => copyNow()); quietToast(); inRows(); toTop(); type('KeyZ'); }, async () => await notes(at().track, slotOf(at().track)) === 1 && !$('toast').classList.contains('show'));
   }
 
   async function run() {

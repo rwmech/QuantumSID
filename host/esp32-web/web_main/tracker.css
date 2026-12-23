@@ -51,7 +51,7 @@ p.trk-same { width: 100%; margin: 0; font-size: 13px; }
 /* The pattern at the cursor plays there too */
 .trk-mark { width: 8px; height: 8px; background: var(--bright); }
 .trk-field { box-shadow: inset 0 0 0 1px var(--head); }
-:is(.trk-list, .trk-grid):focus .trk-field { box-shadow: 0 0 0 2px var(--bright); }
+.trk-field:focus { outline: 0; box-shadow: 0 0 0 2px var(--bright); }
 .trk-tools { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .trk-tools .loop-set { flex-wrap: wrap; }
 .trk-tools .loop-value { min-width: 7ch; }
@@ -85,33 +85,38 @@ p.trk-same { width: 100%; margin: 0; font-size: 13px; }
 .trk-who > span { display: grid; min-width: 0; line-height: 17px; }
 .trk-who > span > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trk-who .trk-plays { font: 12px/15px var(--mono); color: var(--value); }
-.trk-under { display: flex; }
-.trk-under, .trk-probe { font: 14px/var(--row) var(--mono); }
-.trk-nums { position: sticky; left: 0; z-index: 2; flex: none; width: 66px; box-sizing: border-box; background: var(--scope); border-right: 1px solid var(--glass-line); color: var(--row-num); text-align: right; cursor: default; }
-.trk-nums .trk-beat { padding-right: 8px; }
-.trk-nums .trk-inscene { box-shadow: inset 4px 0 0 var(--sc); }
-.trk-nums .trk-beat .trk-barnum { color: var(--accent-ink); }
-.trk-nums .trk-first .trk-barnum { font-weight: 700; box-shadow: inset 0 2px 0 var(--sc); }
-.trk-body { position: relative; flex: none; }
+.trk-body, .trk-probe { font: 14px/var(--row) var(--mono); }
+.trk-body { position: relative; min-width: 100%; }
 .trk-body > .trk-paper { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(var(--row-first) var(--row), transparent 0) 0 0 / 100% var(--bar, 336px), linear-gradient(var(--row-beat) var(--row), transparent 0) 0 0 / 100% var(--beat, 84px); }
 .trk-col { position: absolute; top: 0; bottom: 0; box-sizing: border-box; border-left: 1px solid var(--line); }
-.trk-col.trk-muted { opacity: .5; }
-.trk-beat { position: absolute; left: 0; right: 0; contain: layout style; }
-.trk-rows .trk-beat p { margin: 0; height: var(--row); line-height: var(--row); white-space: pre; color: var(--row-none); }
-.trk-nums .trk-beat p { color: inherit; }
-.trk-beat span { position: relative; color: var(--row-vel); }
-.trk-beat .v1 { color: var(--v1); }
-.trk-beat .v2 { color: var(--v2); }
-.trk-beat .v3 { color: var(--v3); }
-.trk-beat .value { color: var(--value); }
-.trk-beat .more { text-decoration: underline dotted; }
-.trk-beat u { position: absolute; left: -5px; width: 4px; height: 3px; margin-top: -1px; background: var(--accent); }
+.trk-beat { position: absolute; left: 0; right: 0; }
+.trk-far { clip-path: inset(50%); }
+.trk-row { position: relative; height: var(--row); }
+.trk-num { position: sticky; left: 0; z-index: 2; display: block; box-sizing: border-box; width: 66px; height: var(--row); padding-right: 8px; background: var(--scope); border-right: 1px solid var(--glass-line); color: var(--row-num); text-align: right; cursor: default; }
+.trk-inscene { box-shadow: inset 4px 0 0 var(--sc); }
+.trk-barnum { color: var(--accent-ink); }
+.trk-first { font-weight: 700; box-shadow: inset 4px 0 0 var(--sc), inset 0 2px 0 var(--sc); }
+/* The cells of one instrument in one row. Their gaps are those that IN_NOTE of tracker.js counts */
+.trk-part { position: absolute; top: 0; box-sizing: border-box; height: var(--row); padding-left: calc(1ch + 1px); white-space: pre; color: var(--row-none); contain: layout style; }
+.trk-part.trk-muted { opacity: .5; }
+.trk-part > span { position: relative; margin-right: 1ch; }
+.trk-part > .vel { margin-right: 2ch; }
+.trk-part > .trk-silent { display: block; height: 100%; }
+.trk-part > .full { color: var(--row-vel); }
+.trk-part .v1 { color: var(--v1); }
+.trk-part .v2 { color: var(--v2); }
+.trk-part .v3 { color: var(--v3); }
+.trk-part .value { color: var(--value); }
+.trk-part .more { text-decoration: underline dotted; }
+.trk-part u { position: absolute; left: -5px; width: 4px; height: 3px; margin-top: -1px; background: var(--accent); }
 .trk-waits { opacity: .4; }
 .trk-now { position: absolute; top: 0; left: 0; right: 0; height: var(--row); background: var(--row-playing); pointer-events: none; }
-.trk-cursor, .trk-picked { position: absolute; top: 0; left: 0; box-sizing: border-box; pointer-events: none; }
-.trk-cursor { border: 2px solid var(--bright); }
-.trk-picked { background: var(--row-picked); opacity: .7; }
-.trk-rows:not(:focus) .trk-cursor { border-style: dotted; }
+.trk-part > [aria-selected="true"] { background: var(--row-picked); }
+/* The cell with the cursor, also while the focus is elsewhere. Nowhere after somebody took its block out */
+.trk-part > [tabindex="0"] { outline: 2px dotted var(--bright); outline-offset: 0; }
+.trk-part > [tabindex="0"]:focus { outline-style: solid; }
+.trk-part > .trk-silent[tabindex="0"] { outline-offset: -3px; }
+.trk-nowhere .trk-part > [tabindex="0"] { outline: 1px dashed var(--quiet); }
 .trk-probe { position: absolute; visibility: hidden; top: 0; left: 0; white-space: pre; }
 
 /* No room for both: two keys say which one is shown */

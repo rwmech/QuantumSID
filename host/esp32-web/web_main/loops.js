@@ -65,6 +65,7 @@ const hex = (v) => v.toString(16).toUpperCase().padStart(2, '0');
 const mod = (a, b) => ((a % b) + b) % b;
 const many = (n, what) => n + ' ' + what + (n === 1 ? '' : 's');
 const trackerNote = (n) => noteName(n).replace(/^(.)(?!#)/, '$1-');  // C-4 and C#4
+const spokenNote = (n) => noteName(n).replace('#', ' sharp').replace(/(-?\d+)$/, ' $1');  // C 4 and C sharp 4, for a screen reader
 
 // What the board has --------------------------------------------------------------
 
@@ -232,7 +233,7 @@ async function send(track, path, body, slot, type = 'application/json') {
     if (reply.changed && slot !== undefined) answered.set(loopId(track, slot), reply.changed);
     return reply;
   } catch (e) {
-    toast(e.message);
+    toast(e.message, true);
     stale(track, slot);  // what the page shows may not have happened
     return null;
   } finally {
@@ -307,6 +308,8 @@ const options = (more) => (offline() ? null : act('/api/loops', { do: 'options',
 // Record, mute, solo and take over say on or off. The page may be behind, so a second press
 // does nothing until the board has said what it did with the first
 const waits = new Map();
+// Nothing is said by a screen reader while a take is recorded or counted in, see say() in base.js
+hush = () => !!state?.loops?.tracks.some((l) => l && isOn.record(l));
 const isOn = {
   record: (l) => ['armed', 'recording', 'over'].includes(l.state),
   take: (l) => l.state === 'taken',
@@ -531,7 +534,7 @@ function putNote(key, more) {
   const there = cell.notes[column]?.[0];
   const note = { at: cursor.row * step, length: step, kind: NOTE, column, a: key, b: velocity };
   if (there?.a === key || change([there ? { out: there, in: { ...there, a: key } } : { in: note }])) {
-    if (view === 'tracker' && !more) TRACKER.next(column * 2);
+    if (view === 'tracker' && !more) TRACKER.next(column * 2, key);
     else moveTo({ row: more ? cursor.row : (cursor.row + 1) % rowsOf(p), field: column * 2 });
   }
 }
@@ -1172,7 +1175,7 @@ const SHOW = {
   record: (n, track) => {
     const on = ['armed', 'recording', 'over'].includes(loopAt(track).state);
     press(n, on);
-    n.setAttribute('aria-label', (on ? 'Stop recording ' : 'Record ') + nameOf(track));
+    n.setAttribute('aria-label', 'Record ' + nameOf(track));  // aria-pressed says that it does
     n.title = on ? 'Stop recording' : 'Record what you play on the keyboard of the main board';
   },
   main: (n, track) => {
@@ -1188,7 +1191,7 @@ const SHOW = {
   lead: (n, track) => {
     const l = loopAt(track), on = isOn.record(l);
     press(n, on && l.lead > 0);
-    n.setAttribute('aria-label', (on ? 'Stop recording ' : 'Record after a lead-in, ') + nameOf(track));
+    n.setAttribute('aria-label', 'Record after a lead-in, ' + nameOf(track));
     n.title = on ? 'Stop recording' : 'Record after ' + many(state.loops.leadIn, 'bar') + ' of clicks';
   },
   retry: (n, track) => {
@@ -1268,6 +1271,20 @@ function paintLoops() {
     const track = trackOf(n);
     if (loopAt(track) || FREE.has(n.dataset.show)) SHOW[n.dataset.show](n, track);
   }
+  if (view === 'tracker') TRACKER.refocus();
+  sayValue();
+}
+
+// What a key has made of the value beside it is said by a screen reader, once the value is another one
+let telling = null;  // { value, was, until }
+const inWords = (value) => value.dataset.say || (value.dataset.show === 'pitch' ? value.textContent.replace('#', ' sharp ').replace('-', ' ') : value.textContent);
+const tellOf = (value) => { telling = { value, was: inWords(value), until: performance.now() + LIMIT_MS }; };
+function sayValue() {
+  if (!telling) return;
+  const { value, was, until: limit } = telling, now = inWords(value);
+  if (value.isConnected && now === was && performance.now() < limit) return;
+  telling = null;
+  if (value.isConnected && now !== was) say(now);
 }
 
 let listed = '';
@@ -1282,6 +1299,7 @@ function showLoops() {
     pushes++;
   }
   if (state?.loops) planClicks();  // also while another screen is shown
+  sayLater();
   if (!state?.loops || looper().hidden) return;
   if (socket && socket !== linked) {  // the board may have restarted, and its numbers begin at a random one then
     linked = socket;
@@ -1881,7 +1899,7 @@ function showCursor() {
 const SPOKEN = { slower: 'A beat a minute slower', faster: 'A beat a minute faster', lower: 'A semitone lower', higher: 'A semitone higher', softer: 'Less', louder: 'More', earlier: 'A little earlier', later: 'A little later', shorter: 'Shorter', longer: 'Longer', lessBars: 'A bar less', moreBars: 'A bar more', octaveDown: 'An octave lower', octaveUp: 'An octave higher' };
 
 function nameKeys(box) {
-  for (const k of $$('button[data-do]', box)) if (SPOKEN[k.dataset.do]) k.setAttribute('aria-label', SPOKEN[k.dataset.do]);
+  for (const k of $$('button[data-do]:not([aria-label])', box)) if (SPOKEN[k.dataset.do]) k.setAttribute('aria-label', SPOKEN[k.dataset.do]);
 }
 
 // The line for the cursor has other keys for a note, for a knob and for nothing
@@ -1893,7 +1911,10 @@ function showEditor() {
   if (what + view !== editorFor || !boxOf('editor').children.length) {
     editorFor = what + view;
     const { set, small, key, pick, show } = LOOK.editor;
-    const row = (label, less, shown, more) => set(small(label), key(less, '\u2212'), show(shown, 'output', 'loop-value'), key(more, '+'));
+    // The value is no live region: it is another one at each step of the cursor. What a key makes of it is told by sayValue()
+    const sign = (label, what_, words) => { const k = key(what_, words); k.setAttribute('aria-label', label + ', ' + SPOKEN[what_].toLowerCase()); return k; };
+    const row = (label, less, shown, more) => set(small(label), sign(label, less, '\u2212'), show(shown, 'span', 'loop-value'), sign(label, more, '+'));
+    const box = boxOf('editor'), had = box.contains(document.activeElement) ? document.activeElement.dataset.do || '-' : '';
     const parts = {
       notes: () => [row('Note', 'lower', 'pitch', 'higher'), row('Velocity', 'softer', 'velocity', 'louder'), row('Time', 'earlier', 'time', 'later'), row('Length', 'shorter', 'length', 'longer'), key('remove', 'Delete')],
       value: () => [set(small('Knob'), pick('controller', 'Which knob')), row('Value', 'softer', 'value', 'louder'), row('Time', 'earlier', 'time', 'later'), key('remove', 'Delete')],
@@ -1905,10 +1926,11 @@ function showEditor() {
       gone: () => [el('span', { className: 'loop-label' }, 'The block that was picked here is gone. Click a row to go on')],
       waits: () => [el('span', { className: 'loop-label' }, 'These notes are being read')],
     }[what]();
-    const where = el('h2', { role: 'status', data: { show: 'where' } });
+    const where = el('h2', { data: { show: 'where' } });
+    if (view !== 'tracker') where.setAttribute('role', 'status');  // there the cell with the cursor has the focus and says it
     if (view === 'tracker') {
       boxOf('editor').replaceChildren(where, show('trkAlso', 'span', 'loop-label trk-same'), ...parts, ...(p ? [row('Loop', 'lessBars', 'bars', 'moreBars')] : []),
-        row('Octave', 'octaveDown', 'octave', 'octaveUp'), set(small('Edit step', 'trk_skip'), pick('trkSkip', 'Edit step')));
+        row('Octave', 'octaveDown', 'octave', 'octaveUp'), set(small('Edit step', 'trk_skip'), pick('trkSkip', 'Edit step')), TRACKER.keys());
     } else boxOf('editor').replaceChildren(
       where, ...parts,
       row('Loop', 'lessBars', 'bars', 'moreBars'), set(key('twice', 'Double'), key('half', 'Halve', { show: 'half' })),
@@ -1916,7 +1938,12 @@ function showEditor() {
       row('Octave of the keys', 'octaveDown', 'octave', 'octaveUp'),
       set(small('Notes at once', 'loop_voices'), pick('voices', 'Notes at once')),
       set(small('Earlier', 'loop_early'), el('input', { type: 'text', inputMode: 'numeric', size: 4, 'aria-label': 'Milliseconds earlier', data: { do: 'early', show: 'early' } }), el('span', { className: 'loop-label' }, 'ms')));
-    nameKeys(boxOf('editor'));
+    nameKeys(box);
+    if (had && view === 'tracker') {  // the key that was pressed, or the cell, as the focus must not fall to the page
+      const same = box.querySelector('[data-do="' + had + '"]');
+      if (same) same.focus();
+      else TRACKER.focus();
+    }
   }
   paintLoops();
 }
@@ -2067,9 +2094,15 @@ function buildLoops() {
     if (field !== (e.type === 'change') || node.dataset.do === 'tap') return;
     // So that the keys of the computer work again. With Tab, what was pressed keeps the focus, and
     // in the song, where there are no notes to type, it stays where it is
-    if ((e.detail > 0 || field) && (node.closest('.trk-bar') || !node.closest('.arr, .trk-side, .loop-views, .loop-songbar, .loop-offer, .loop-shelf, .loop-recover, .loop-file, .loop-barpanel'))) (view === 'tracker' ? TRACKER : boxOf('rows')).focus({ preventScroll: true });
+    if ((e.detail > 0 || (field && !(view === 'tracker' && keyed))) && (node.closest('.trk-bar') || !node.closest('.arr, .trk-side, .loop-views, .loop-songbar, .loop-offer, .loop-shelf, .loop-recover, .loop-file, .loop-barpanel'))) (view === 'tracker' ? TRACKER : boxOf('rows')).focus({ preventScroll: true });
+    const value = node.matches('button') && node.parentElement.querySelector(':scope > span.loop-value');
+    if (value) tellOf(value);
     DO[node.dataset.do](trackOf(node), node);
   };
+  // A list that is changed with the arrows keeps the focus, or the first arrow would be its last
+  let keyed = false;
+  addEventListener('keydown', () => { keyed = true; }, true);
+  addEventListener('pointerdown', () => { keyed = false; }, true);
   all.addEventListener('click', run);
   all.addEventListener('change', run);
   // Enter in a name answers yes, Escape is Cancel or closes the sheet

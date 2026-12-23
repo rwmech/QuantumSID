@@ -79,8 +79,24 @@ const picked = new Set();
 // shared: on
 // Messages and questions ------------------------------------------------
 
+// What a screen reader says: a result when it is done with its sentence, what went wrong at once.
+// While hush() is true nothing is said, and after that the last one of each, see sayLater()
+let hush = () => false;
+const unsaid = new Map();
+function say(message, wrong = false) {
+  const id = wrong ? 'wrong' : 'said', n = $(id);
+  if (hush()) unsaid.set(id, message);
+  else n.textContent = message + (n.textContent === message ? '\u00a0' : '');  // the same words again are said again
+}
+function sayLater() {
+  if (!unsaid.size || hush()) return;
+  for (const [id, message] of unsaid) say(message, id === 'wrong');
+  unsaid.clear();
+}
+
 let toastTimer = 0;
-function toast(message) {
+function toast(message, wrong = false) {
+  say(message, wrong);
   text($('toast'), message);
   $('toast').classList.add('show');
   clearTimeout(toastTimer);

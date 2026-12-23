@@ -21,8 +21,9 @@
 'use strict';
 
 Object.assign(HELP, {
-  'trk_order': ['Order', 'The song as a list, from top to bottom: the number of the block, its scene, how many bars it plays and the bar it starts at. Click a block, and the rows go there. A small square marks the other blocks where the pattern at the cursor plays too, so a change of it is heard there as well. The line under the list says how many there are.', 'On the keyboard: the arrows, a number for the scene or the bars, + and - for the bars, Alt and an arrow moves the block, Insert puts one in front, Delete takes it out, Enter goes to the rows.'],
+  'trk_order': ['Order', 'The song as a list, from top to bottom: the number of the block, its scene, how many bars it plays and the bar it starts at. Click a block, and the rows go there. A small square marks the other blocks where the pattern at the cursor plays too, so a change of it is heard there as well. The line under the list says how many there are.', 'On the keyboard: the arrows, Ctrl with Home and End for the first and the last block, a number for the scene or the bars, + and - for the bars, Alt and an arrow moves the block, Insert puts one in front, Delete takes it out, Enter goes to the rows.'],
   'trk_scenes': ['Scenes', 'A row for each scene, a column for each instrument, and in it the number of the pattern it plays. -- is silent, and >> goes on with what it played before.', 'On the keyboard: the arrows, a number for the pattern, - for silent, > for goes on. Shift with up or down goes through them.'],
+  'trk_keys': ['Keys of the rows', 'They work while the focus is in the rows. The arrows move, Ctrl with left or right goes to the next instrument, Page up and down go a bar, Home and End to the first and the last column, with Ctrl to the first and the last row. Z to M and Q to P type notes, 0 to F a velocity or a knob value. Tab leaves the rows.', 'Shift with the arrows selects, Escape ends that. Insert puts a row in, Shift with Delete takes one out. Ctrl with up or down changes the pitch, Ctrl with Shift and left or right the length, Alt with the arrows the time. Shift with Space plays from the cursor.'],
   'trk_skip': ['Edit step', 'How many rows the cursor goes down after a note was typed. 0 stays, for a chord or to try notes in one place.', 'Take 4 for a bass drum on every beat of 1/16 steps.'],
 });
 
@@ -33,14 +34,17 @@ const TRACKER = (() => {
   const IN_NOTE = 8;      // characters for a note and its velocity, with the space behind
   const IN_VALUE = 6;     // and for a knob value
   const SKIPS = [0, 1, 2, 3, 4, 6, 8, 12, 16];
-  const DOTS = '\u00b7\u00b7\u00b7 \u00b7\u00b7';
+  const DOTS = '\u00b7\u00b7\u00b7';
+  const NUM = 66;         // pixels for the numbers of the rows, as .trk-num has them
+  const VALUE = Infinity; // the field behind all notes, however many columns a pattern has
 
   let parts = null;       // the nodes that stay
-  let cols = [];          // what is beside each other: { track, there, wide (note columns), x, w, body, now, pieces }
-  let at = { track: 0, tick: 0 };  // the cursor: the instrument, and ticks from the start of the block, or of the loops
+  let cols = [];          // what is beside each other: { track, there, wide (note columns), x, w, first (its number for a screen reader), body, now }
+  let at = { track: 0, tick: 0, field: 0 };  // the cursor: the instrument, ticks from the start of the block, or of the loops, and the field
   let on = -1;            // loopId() of the pattern under the cursor, -1 where nothing plays
   let mine = -1;          // the track whose pick was made here
   let gone = false;       // somebody else took the block out that the cursor was in
+  let goneRow = 0;        // where it was then
   let skip = SKIPS.includes(Number(recall('trk-skip') ?? 1)) ? Number(recall('trk-skip') ?? 1) : 1;
 
   let tab = recall('trk-tab') === 'scenes' ? 'scenes' : 'order';  // on a small window
@@ -52,7 +56,7 @@ const TRACKER = (() => {
   // Bars of all that is shown
   const allBars = () => (inSong() ? totalBars() : Math.max(1, ...tracks().map((t) => barsOf(t, slotOf(t)) || 1)));
   const startTick = () => (inSong() ? startOf(Math.max(entry, 0)) * barTicks() : 0);
-  const rowNow = () => Math.floor((startTick() + at.tick) / step);
+  const rowNow = () => (gone ? Math.min(goneRow, allBars() * perBar() - 1) : Math.floor((startTick() + at.tick) / step));
   const beatRows = () => TICKS / step;
 
   // What each track plays in each block, worked out once for a song
@@ -90,7 +94,7 @@ const TRACKER = (() => {
     if (inSong() && entry < 0 && !gone) entry = 0;
     const most = (inSong() ? doc.order[entry]?.[1] ?? 1 : barsOf(at.track, slotOf(at.track)) || 1) * barTicks();
     at.tick = clamp(at.tick, 0, most - 1);
-    const place = startTick() + at.tick, bar = Math.floor(place / barTicks());
+    const place_ = startTick() + at.tick, bar = Math.floor(place_ / barTicks());
     const w = gone || !all.length ? null : what(at.track, bar);
     if (mine >= 0 && (mine !== at.track || !w)) {
       picks.delete(mine);
@@ -103,9 +107,9 @@ const TRACKER = (() => {
       picks.set(at.track, w.slot);
       mine = at.track;
     }
-    cursor = { row: Math.floor((w.bar * barTicks() + (place % barTicks())) / step), field: cursor.field };
-    const p = copyOf(at.track, w.slot);
-    if (p) cursor.field = clamp(cursor.field, 0, valueField(p));
+    const p = copyOf(at.track, w.slot), last = p ? valueField(p) : COLUMNS * 2;
+    cursor = { row: Math.floor((w.bar * barTicks() + (place_ % barTicks())) / step),
+      field: at.field === VALUE ? (p ? last : 0) : at.field < last ? at.field : (last - 2) | (at.field & 1) };
   }
 
   // Note columns of an instrument: as many as any of its patterns needs, so that its rows are in line
@@ -122,13 +126,12 @@ const TRACKER = (() => {
   // The cursor moves -----------------------------------------------------------------------------
 
   // To a row of the song. The block it is in is picked, and so is its scene
-  function goTo(row, field = cursor.field, track = at.track) {
+  function goTo(row, field = at.field, track = at.track) {
     const most = allBars() * perBar(), to = clamp(row, 0, most - 1), bar = Math.floor(to / perBar());
     gone = false;
     anchor = null;
     if (inSong()) entry = entryAt(bar);
-    at = { track, tick: to * step - startTick() };
-    cursor.field = field;
+    at = { track, field, tick: to * step - startTick() };
     sync();
     if (inSong()) cell = { scene: doc.order[entry][0], track: at.track };
     moved();
@@ -137,12 +140,14 @@ const TRACKER = (() => {
   // The instrument the keyboard plays goes with it, once it stays
   let resting = 0;
   function moved(see = true) {
+    const had = here();
     if (headRow() >= 0) follows = false;  // somebody works here now
     clearTimeout(resting);
     resting = setTimeout(rests, REST_MS);
     dirty = sideDirty = true;
     if (see) seeCursor();
     showEditor();
+    place(had);
   }
   function rests() {
     clearTimeout(resting);
@@ -154,39 +159,44 @@ const TRACKER = (() => {
   // It stays in the same round of the pattern, and where the instrument plays it
   function rowTo(from, to) {
     if (on < 0) return;
-    const before = anchor, now = rowNow(), here = what(at.track, Math.floor(now / perBar())), by = Math.sign(to.row - from.row);
-    const first = Math.floor(now / perBar()) - here.bar;  // the bar where this round of it began
+    const before = anchor, now = rowNow(), this_ = what(at.track, Math.floor(now / perBar())), by = Math.sign(to.row - from.row);
+    const first = Math.floor(now / perBar()) - this_.bar;  // the bar where this round of it began
     const same = (row) => {
       const bar = Math.floor(row / perBar()), w = row >= 0 && row < allBars() * perBar() ? what(at.track, bar) : null;
-      return !!w && w.slot === here.slot && w.since === here.since && bar - w.bar === first;
+      return !!w && w.slot === this_.slot && w.since === this_.since && bar - w.bar === first;
     };
     let row = now + to.row - from.row;
     while (row !== now && !same(row)) row -= by;  // the pattern may be cut off before its end
     if (inSong()) entry = entryAt(Math.floor(row / perBar()));
     at.tick = row * step - startTick();
+    at.field = to.field === valueField(copyNow()) ? VALUE : to.field;
     sync();
     anchor = before;
     moved();
   }
 
-  const after_ = (field) => goTo(rowNow() + skip, field);
-
-  // To the next field, and over the edge to the next instrument
-  function aside(by) {
-    const p = copyNow(), last = p ? valueField(p) : columns() * 2, to = cursor.field + by;
-    if (to >= 0 && to <= last) goTo(rowNow(), to);
-    else {
-      const next = beside(by);
-      if (next !== undefined) goTo(rowNow(), by > 0 ? 0 : columns(next) * 2, next);
-    }
+  // A note was typed. The cursor goes on, so a screen reader has to be told here what went in
+  function after_(field, key_) {
+    if (skip) say(spokenNote(key_));
+    goTo(rowNow() + skip, field);
   }
-  const beside = (by) => tracks()[tracks().indexOf(at.track) + by];
+
+  // To the next field, and over the edge to the next instrument. A silent place is one cell
+  function aside(by) {
+    const p = copyNow(), last = p ? valueField(p) : 0, to = cursor.field + by;
+    if (p && to >= 0 && to <= last) goTo(rowNow(), to === last ? VALUE : to);
+    else toBeside(by, by > 0 ? 0 : VALUE);
+  }
+  function toBeside(by, field = 0) {
+    const all = tracks(), next = all[all.indexOf(at.track) + by];
+    if (next !== undefined) goTo(rowNow(), field, next);
+  }
 
   function toTrack(track) {
     if (!tracks().includes(track)) return;
     at.track = track;
     cell.track = track;
-    cursor.field = 0;
+    at.field = 0;
     sync();
     moved();
   }
@@ -195,43 +205,54 @@ const TRACKER = (() => {
   function push(by) {
     const p = copyNow();
     if (!p) return;
-    const values = cursor.field === valueField(p), column = cursor.field >> 1, all = ticksOf(p), rows = rowsOf(p);
+    const values = cursor.field === valueField(p), column_ = cursor.field >> 1, all = ticksOf(p), rows = rowsOf(p);
     const list = [];
     for (const e of p.events) {
-      if (e.at >= all || (values ? isNote(e) : !isNote(e) || e.column !== column)) continue;
+      if (e.at >= all || (values ? isNote(e) : !isNote(e) || e.column !== column_)) continue;
       const { row } = placeOf(p, e);
       if (row < cursor.row) continue;
       const out = by > 0 ? row === rows - 1 : row === cursor.row;
       list.push(out ? { out: e } : { out: e, in: { ...e, at: mod(e.at + by * step, all) } });
     }
-    change(list);
+    if (change(list)) say(by > 0 ? 'A row put in' : 'The row taken out');
   }
 
   // Keys of the computer -------------------------------------------------------------------------
 
   const plain = (e) => !e.altKey && !e.ctrlKey && !e.metaKey;
+  // Screen readers have CapsLock or Insert with another key, and Ctrl with Alt, for themselves
+  const readers = new Set();
+  const forReader = (e) => (e.ctrlKey && e.altKey) || e.key === 'CapsLock' || [...readers].some((held) => held !== e.key) || (e.key === 'Insert' && (e.shiftKey || !plain(e)));
 
-  // Those of the rows. The notes, their velocity and all that edits them are those of loops.js
+  // Those of the rows. The notes, their velocity and all that edits them are those of loops.js. What
+  // writes or moves acts only while the focus is in the rows
   function key(e) {
-    if (e.key === 'Tab') {
-      const next = e.target === parts.scroll && plain(e) ? beside(e.shiftKey ? -1 : 1) : undefined;
-      if (next !== undefined) goTo(rowNow(), 0, next);
-      return next !== undefined;  // behind the last one the focus leaves the rows
-    }
+    if (e.key === 'Tab' || forReader(e)) return false;
+    if (!here(e.target)) return forAll(e) ? loopKey(e) : e.altKey && /^Arrow(Left|Right)$/.test(e.key) && looper().contains(e.target);  // that would leave the page
+    const ends = e.key === 'Home' || e.key === 'End', first = e.key === 'Home', sides = e.key === 'ArrowLeft' || e.key === 'ArrowRight';
     if (plain(e) && e.shiftKey) {  // selects, in this pattern
       const by = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1], PageUp: [-perBar(), 0], PageDown: [perBar(), 0] }[e.key];
       if (by) moveBy(...by, true);
-      else if (e.key === 'Home' || e.key === 'End') moveTo({ row: e.key === 'Home' ? 0 : 1e6, field: cursor.field }, true);
-      else if (e.key === 'Delete' || e.key === 'Insert') { if (!e.repeat) push(e.key === 'Delete' ? -1 : 1); }
+      else if (ends) moveTo({ row: cursor.row, field: first ? 0 : 1e6 }, true);
+      else if (e.key === 'Delete') { if (!e.repeat) push(-1); }
       else if (e.key === ' ') { if (!e.repeat) DO.trkHere(); }
       else return note(e);
       return true;
     }
     if (plain(e)) {
-      const to = { ArrowUp: -1, ArrowDown: 1, PageUp: -perBar(), PageDown: perBar(), Home: -1e9, End: 1e9 }[e.key];
+      const all = tracks(), to = { ArrowUp: -1, ArrowDown: 1, PageUp: -perBar(), PageDown: perBar() }[e.key];
       if (to) goTo(rowNow() + to);
-      else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') aside(e.key === 'ArrowLeft' ? -1 : 1);
+      else if (sides) aside(e.key === 'ArrowLeft' ? -1 : 1);
+      else if (ends) goTo(rowNow(), first ? 0 : VALUE, first ? all[0] : all[all.length - 1]);
       else if (e.key === 'Insert') { if (!e.repeat) push(1); }
+      else return note(e);
+      return true;
+    }
+    if (!e.altKey) {
+      if (ends && e.shiftKey) moveTo({ row: first ? 0 : 1e6, field: cursor.field }, true);
+      else if (ends) goTo(first ? 0 : 1e9);
+      else if (sides && !e.shiftKey) toBeside(e.key === 'ArrowLeft' ? -1 : 1);  // with Shift it is the length of the note
+      else if (/^a$/i.test(e.key)) { if (!e.repeat) DO.trkAll(); }
       else return note(e);
       return true;
     }
@@ -241,7 +262,7 @@ const TRACKER = (() => {
   // A key that types says why it does nothing where there is no pattern
   function note(e) {
     if (copyNow() || !plain(e) || e.repeat || !(LOW_KEYS.includes(e.code) || HIGH_KEYS.includes(e.code) || /^[0-9a-f]$/i.test(e.key))) return loopKey(e);
-    toast(gone ? 'The block the cursor was in is gone. Go to a row first' : on < 0 ? nameOf(at.track) + ' is silent here. Give it a pattern in the scene first' : 'These notes are still being read. Try again in a moment');
+    toast(gone ? 'The block the cursor was in is gone. Go to a row first' : on < 0 ? nameOf(at.track) + ' is silent here. Give it a pattern in the scene first' : 'These notes are still being read. Try again in a moment', true);
     return true;
   }
 
@@ -265,13 +286,13 @@ const TRACKER = (() => {
     sideDirty = true;
     if (!digits) return;
     if (what_ === 'cell') {
-      if (n < 1 || n > SLOTS) toast('Patterns go from 1 to ' + SLOTS);
+      if (n < 1 || n > SLOTS) toast('Patterns go from 1 to ' + SLOTS, true);
       else setCell(n - 1);
-    } else if (!doc?.order[entry]) toast('The block you were typing for is gone, so nothing was changed');
+    } else if (!doc?.order[entry]) toast('The block you were typing for is gone, so nothing was changed', true);
     else if (what_ === 'bars') {
-      if (n < 1 || n > MOST.bars) toast('A block has 1 to ' + MOST.bars + ' bars');
+      if (n < 1 || n > MOST.bars) toast('A block has 1 to ' + MOST.bars + ' bars', true);
       else setBars(entry, n);
-    } else if (!doc.scenes[n - 1]) toast('There is no scene ' + n + ' yet');
+    } else if (!doc.scenes[n - 1]) toast('There is no scene ' + n + ' yet', true);
     else if (doc.order[entry][0] !== n - 1) editSong('setEntry', { entry, scene: n - 1 });
   }
   function dropTyped() {
@@ -305,11 +326,12 @@ const TRACKER = (() => {
       if (!forAll(e) || e.key === ' ') e.stopPropagation();
       return;
     }
-    const list = e.target === parts.list, grid = e.target === parts.grid;
+    if (forReader(e)) return;
+    const list = parts.list.contains(e.target), grid = parts.grid.contains(e.target);
     if (e.target === parts.side && /^Arrow(Up|Down)$/.test(e.key) && plain(e)) {
       e.preventDefault();
       e.stopPropagation();
-      [parts.list, parts.grid].find((n) => n.getClientRects().length)?.focus({ preventScroll: true });
+      toSide([parts.list, parts.grid].find((n) => n.getClientRects().length) || parts.list);
       return;
     }
     if (typed && !/^\d$/.test(e.key) && !['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) {
@@ -323,7 +345,10 @@ const TRACKER = (() => {
     }
     const did = (e.key === 'Enter' && e.repeat) || (list ? listKey(e) : grid ? gridKey(e) : false);
     if (!did && forAll(e)) return;
-    if (did) e.preventDefault();
+    if (did) {
+      e.preventDefault();
+      drawSide();  // the focus goes with the key at once
+    }
     e.stopPropagation();
   }
 
@@ -334,8 +359,10 @@ const TRACKER = (() => {
       if (doc?.order[n]) keyMove(e, n, by);
       return true;
     }
-    if (!doc || !plain(e)) return false;
-    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') column = by < 0 ? 'scene' : 'bars';
+    const ends = e.key === 'Home' || e.key === 'End';
+    if (!doc || !(plain(e) || (ends && !e.altKey))) return false;
+    if (ends && plain(e)) column = e.key === 'Home' ? 'scene' : 'bars';
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') column = by < 0 ? 'scene' : 'bars';
     else if (e.key === 'Insert') { if (!e.repeat) DO.trkInsert(); }
     else if (last < 0) return false;
     else if (e.key in { ArrowUp: 1, ArrowDown: 1, PageUp: 1, PageDown: 1, Home: 1, End: 1 }) {
@@ -345,7 +372,7 @@ const TRACKER = (() => {
     else if (e.key === '+' || e.key === '=') keyBars(e, n, 1);
     else if (e.key === '-') keyBars(e, n, -1);
     else if (e.key === 'Delete' || e.key === 'Backspace') { if (!e.repeat) editSong('deleteEntry', { entry: n }); }  // one for each time it is pressed
-    else if (e.key === 'Enter') parts.scroll.focus({ preventScroll: true });
+    else if (e.key === 'Enter') place(true);
     else if (/^\d$/.test(e.key)) { if (!e.repeat) digit(column, e.key, column === 'bars' ? MOST.bars : MOST.scenes); }
     else return false;
     sideDirty = true;
@@ -355,9 +382,13 @@ const TRACKER = (() => {
   function gridKey(e) {
     const by = { ArrowUp: -1, ArrowDown: 1, ArrowLeft: -1, ArrowRight: 1 }[e.key];
     if (by && e.altKey) return true;
-    if (!doc?.scenes[cell.scene] || !plain(e)) return false;
+    const ends = e.key === 'Home' || e.key === 'End', first_ = e.key === 'Home';
+    if (!doc?.scenes[cell.scene] || !(plain(e) || (ends && !e.altKey))) return false;
     const all = lanes(), upright = e.key === 'ArrowUp' || e.key === 'ArrowDown';
-    if (upright && e.shiftKey) keyCell(e, -by);
+    if (ends) {
+      if (plain(e)) pickCell(cell.scene, all[first_ ? 0 : all.length - 1]);
+      else pickCell(first_ ? 0 : doc.scenes.length - 1, cell.track);
+    } else if (upright && e.shiftKey) keyCell(e, -by);
     else if (upright) {
       const to = clamp(cell.scene + by, 0, doc.scenes.length - 1);
       if (to !== cell.scene) pickCell(to, cell.track);
@@ -374,7 +405,7 @@ const TRACKER = (() => {
         const { track } = cell;
         pickEntry(first);
         if (tracks().includes(track)) toTrack(track);
-        parts.scroll.focus({ preventScroll: true });
+        place(true);
       }
     } else return false;
     return true;
@@ -397,13 +428,14 @@ const TRACKER = (() => {
       const n = entry < 0 ? doc.order.length : entry;
       column = 'scene';
       addEntry(doc.order[n]?.[0] ?? cell.scene, n);
-      parts.list.focus({ preventScroll: true });
     },
     trkCell: (track, node) => {
       const scene = Number(node.dataset.scene), to = node.dataset.col;
       if (!doc?.scenes[scene]) return;
       take();
       pickCell(scene, to === undefined ? cell.track : Number(to));
+      drawSide();
+      toSide(parts.grid);
     },
     trkLess: onScene(() => setCell(stepped(doc.scenes[cell.scene].cells[cell.track], -1))),
     trkMore: onScene(() => setCell(stepped(doc.scenes[cell.scene].cells[cell.track], 1))),
@@ -421,6 +453,15 @@ const TRACKER = (() => {
       sideDirty = true;
       paintLoops();
     },
+    // What Insert, Shift with Delete, and Ctrl with C, V and A do in the rows
+    trkPush: () => push(1),
+    trkPull: () => push(-1),
+    trkCopy: () => copySelected(),
+    trkPaste: () => paste(),
+    trkAll: () => {
+      selectAll();
+      if (anchor) say(targetsNow().length + ' selected');
+    },
     trkSkip: (track, node) => { skip = Number(node.value); remember('trk-skip', skip); },
   });
 
@@ -430,15 +471,24 @@ const TRACKER = (() => {
   const alsoWords = (all) => 'Pattern ' + ((on >> 4) + 1) + (all.length > 1 ? ', in ' + all.length + ' blocks' : '');
 
   const wordOf = (play) => (play === SILENT ? '--' : play === ON ? '>>' : String(play + 1).padStart(2, '0'));
+  const whoAt = (track) => (unitAt(track + 1) ? nameOf(track) : 'Place ' + (track + 1));
+  const cellWho = () => whoAt(cell.track) + (doc?.scenes[cell.scene] ? ' in ' + sceneName(cell.scene) : '');
+  const blockWho = () => (doc?.order[entry] ? 'Block ' + (entry + 1) : 'No block');
   const withCell = (n) => { n.disabled = !doc?.scenes[cell.scene]; };
   Object.assign(SHOW, {
     trkHere: (n) => { n.disabled = !inSong() || gone; },
     trkInsert: (n) => { n.disabled = !doc?.scenes.length; },
     trkTotal: (n) => text(n, !doc ? '' : many(doc.order.length, 'block') + ', ' + many(totalBars(), 'bar')),
-    trkCellWhat: (n) => text(n, doc?.scenes[cell.scene] ? (unitAt(cell.track + 1) ? nameOf(cell.track) : 'Place ' + (cell.track + 1)) + ' in ' + sceneName(cell.scene) : ''),
-    trkCell: (n) => text(n, doc?.scenes[cell.scene] ? wordOf(doc.scenes[cell.scene].cells[cell.track]) : '..'),
-    trkLess: (n) => { n.disabled = !(doc?.scenes[cell.scene]?.cells[cell.track] > ON); },
-    trkMore: (n) => { n.disabled = !(doc?.scenes[cell.scene]?.cells[cell.track] < SLOTS - 1); },
+    trkCellWhat: (n) => text(n, doc?.scenes[cell.scene] ? cellWho() : ''),
+    trkCell: (n) => {
+      const there = !!doc?.scenes[cell.scene];
+      text(n, there ? wordOf(doc.scenes[cell.scene].cells[cell.track]) : '..');
+      n.dataset.say = there ? cellWords(cell.scene, cell.track) : '';
+    },
+    trkLess: (n) => { n.disabled = !(doc?.scenes[cell.scene]?.cells[cell.track] > ON); label(n, cellWho() + ', the pattern before'); },
+    trkMore: (n) => { n.disabled = !(doc?.scenes[cell.scene]?.cells[cell.track] < SLOTS - 1); label(n, cellWho() + ', the next pattern'); },
+    trkBarLess: (n) => { SHOW.arrLess(n); label(n, blockWho() + ', a bar shorter'); },
+    trkBarMore: (n) => { SHOW.arrMore(n); label(n, blockWho() + ', a bar longer'); },
     trkTab: (n) => press(n, n.dataset.tab === tab),
     trkSkip: (n) => fillSelect(n, SKIPS.map((s) => [s, s]), skip),
     // The same words under the order, beside the square that marks those blocks, and in the line of the cursor
@@ -454,7 +504,7 @@ const TRACKER = (() => {
       const muted = loopAt(track)?.mute ? ', muted' : '';
       text(n, !unitAt(track + 1)?.here ? 'Away' : w ? (w.on ? '\u2192 ' : '') + 'P' + String(w.slot + 1).padStart(2, '0') + ' ' + many(barsOf(track, w.slot) || 1, 'bar') + muted : 'Silent' + muted);
     },
-    trkName: (n, track) => text(n, nameOf(track)),
+    trkName: (n, track) => { text(n, nameOf(track)); label(n.closest('.trk-head'), nameOf(track)); },
   });
   for (const name of ['arrCopyScene', 'arrDeleteScene', 'arrAdd']) SHOW[name] = withCell;
   freeKeys('trk');
@@ -463,7 +513,6 @@ const TRACKER = (() => {
   // How it is laid out -----------------------------------------------------------------------------
 
   const { key: k, show: shown, set, small, pick } = LOOK.editor;
-  const labelled = (node, words) => { node.setAttribute('aria-label', words); node.title = words; return node; };
 
   function build() {
     boxOf('trktools').append(
@@ -471,33 +520,32 @@ const TRACKER = (() => {
       set(k('record', el('span', { className: 'loop-dot' }), { show: 'record' }, 'loop-rec'), k('retry', 'Retry', { show: 'retry' })),
       set(k('quantise', '', { show: 'quantise' }), k('pick', 'Select', { show: 'pick' })),
       el('div', { className: 'loop-set trk-loops' }, small('Pattern', 'loop_pattern'), el('div', { className: 'loop-set', role: 'group', 'aria-label': 'Pattern', data: { show: 'patterns' } }), k('usePattern', 'Use this one', { show: 'usePattern' })));
+    const hidden = { 'aria-hidden': 'true' };
     parts = {
-      list: el('div', { className: 'trk-list', tabIndex: 0, role: 'grid', 'aria-label': 'Order of the song' }),
-      grid: el('div', { className: 'trk-grid', tabIndex: 0, role: 'grid', 'aria-label': 'Scenes' }),
+      list: el('div', { className: 'trk-list', role: 'grid', 'aria-label': 'Order of the song' }),
+      grid: el('div', { className: 'trk-grid', role: 'grid', 'aria-label': 'Scenes' }),
       empty: el('div', { className: 'trk-empty', hidden: true }),
-      heads: el('div', { className: 'trk-heads' }),
-      corner: el('p', { className: 'trk-corner' }),
-      nums: el('div', { className: 'trk-nums' }),
-      body: el('div', { className: 'trk-body' }),
-      now: el('i', { className: 'trk-now', hidden: true }),
-      cursor: el('i', { className: 'trk-cursor', hidden: true }),
-      picked: el('i', { className: 'trk-picked', hidden: true }),
-      ruler: el('span', { className: 'trk-probe', 'aria-hidden': 'true' }, '0'.repeat(100)),
+      heads: el('div', { className: 'trk-heads', role: 'presentation' }),
+      bar: el('span', hidden),
+      body: el('div', { className: 'trk-body', role: 'presentation' }),
+      now: el('i', { className: 'trk-now', hidden: true, ...hidden }),
+      ruler: el('span', { className: 'trk-probe', ...hidden }, '0'.repeat(100)),
     };
-    parts.paper = el('i', { className: 'trk-paper' });
-    parts.body.append(parts.paper, parts.now, parts.picked, parts.cursor);
-    parts.top = el('div', { className: 'trk-top' }, parts.corner, parts.heads);
-    parts.inner = el('div', { className: 'trk-inner' }, parts.top, el('div', { className: 'trk-under' }, parts.nums, parts.body), parts.ruler);
-    parts.scroll = el('div', { className: 'trk-rows', tabIndex: 0, role: 'application', 'aria-label': 'Rows of the song' }, parts.inner);
+    parts.corner = el('p', { className: 'trk-corner', role: 'columnheader', 'aria-label': 'Bar and step', 'aria-colindex': 1 }, parts.bar);
+    parts.body.append(el('i', { className: 'trk-paper', ...hidden }), parts.now);
+    parts.top = el('div', { className: 'trk-top', role: 'row', 'aria-rowindex': 1 }, parts.corner, parts.heads);
+    parts.inner = el('div', { className: 'trk-inner', role: 'presentation' }, parts.top, parts.body, parts.ruler);
+    // No stop for Tab itself, as some browsers make one of all that scrolls
+    parts.scroll = el('div', { className: 'trk-rows', tabIndex: -1, role: 'grid', 'aria-label': 'Rows of the song', 'aria-multiselectable': 'true' }, parts.inner);
     parts.name = el('input', { type: 'text', maxLength: MOST.name, 'aria-label': 'Name of the scene', placeholder: 'Name', autocomplete: 'off', data: { do: 'arrName' } });
     parts.orderTools = el('div', { className: 'trk-tools' }, shown('trkAlso', 'p', 'trk-same'),
-      set(labelled(k('arrLess', '\u2212', { show: 'arrLess' }), 'A bar shorter'), shown('arrBars', 'output', 'loop-value'), labelled(k('arrMore', '+', { show: 'arrMore' }), 'A bar longer')),
+      set(k('arrLess', '\u2212', { show: 'trkBarLess' }), shown('arrBars', 'span', 'loop-value'), k('arrMore', '+', { show: 'trkBarMore' })),
       pick('arrTo', 'Scene of the block'),
-      el('div', { className: 'loop-set trk-five' }, k('trkInsert', 'Insert', { show: 'trkInsert' }), k('arrCopy', 'Copy', { show: 'arrCopy' }), k('arrDelete', 'Delete', { show: 'arrDelete' }), k('arrBack', 'Up', { show: 'arrBack' }), k('arrForth', 'Down', { show: 'arrForth' })));
+      el('div', { className: 'loop-set trk-five', role: 'group', 'aria-label': 'Block' }, k('trkInsert', 'Insert', { show: 'trkInsert' }), k('arrCopy', 'Copy', { show: 'arrCopy' }), k('arrDelete', 'Delete', { show: 'arrDelete' }), k('arrBack', 'Up', { show: 'arrBack' }), k('arrForth', 'Down', { show: 'arrForth' })));
     parts.sceneTools = el('div', { className: 'trk-tools' },
-      set(shown('trkCellWhat', 'span', 'loop-label'), labelled(k('trkLess', '\u2212', { show: 'trkLess' }), 'The pattern before'), shown('trkCell', 'output', 'loop-value'), labelled(k('trkMore', '+', { show: 'trkMore' }), 'The next pattern')),
-      parts.name, set(k('arrAdd', 'To the order', { show: 'arrAdd' }), k('arrCopyScene', 'Copy', { show: 'arrCopyScene' }), k('arrDeleteScene', 'Delete', { show: 'arrDeleteScene' })));
-    parts.side = el('div', { className: 'trk-side', tabIndex: -1, data: { tab } },
+      set(shown('trkCellWhat', 'span', 'loop-label'), k('trkLess', '\u2212', { show: 'trkLess' }), shown('trkCell', 'span', 'loop-value'), k('trkMore', '+', { show: 'trkMore' })),
+      parts.name, el('div', { className: 'loop-set', role: 'group', 'aria-label': 'Scene' }, k('arrAdd', 'To the order', { show: 'arrAdd' }), k('arrCopyScene', 'Copy', { show: 'arrCopyScene' }), k('arrDeleteScene', 'Delete', { show: 'arrDeleteScene' })));
+    parts.side = el('div', { className: 'trk-side', tabIndex: -1, role: 'group', 'aria-label': 'Order and scenes', data: { tab } },
       el('div', { className: 'trk-tabs', role: 'group', 'aria-label': 'What is shown beside the rows' }, ...[['order', 'Order'], ['scenes', 'Scenes']].map(([which, words]) => k('trkTab', words, { show: 'trkTab', tab: which }))),
       el('section', { className: 'trk-order', 'aria-label': 'Order' },
         el('div', { className: 'trk-headline' }, el('h2', {}, 'Order'), small('', 'trk_order'), shown('trkTotal', 'span', 'loop-label loop-push'), k('arrRepeat', 'Repeat', { show: 'arrRepeat' })),
@@ -505,43 +553,68 @@ const TRACKER = (() => {
       el('section', { className: 'trk-scenes', 'aria-label': 'Scenes' },
         el('div', { className: 'trk-headline' }, el('h2', {}, 'Scenes'), small('', 'trk_scenes'), el('div', { className: 'loop-push' }, k('arrFromLoops', 'From loops'), k('arrNew', '+ Scene'))),
         parts.grid, parts.sceneTools));
-    const { side } = parts;
-    boxOf('trk').append(side, parts.scroll);
+    const { side, scroll } = parts;
+    boxOf('trk').append(side, scroll);
 
     side.addEventListener('keydown', sideKey);
-    side.addEventListener('focusout', take);
+    side.addEventListener('focusout', (e) => { if (![parts.list, parts.grid].some((n) => n.contains(e.target) && n.contains(e.relatedTarget))) take(); });  // from field to field is no end
     // After a press the keys of the computer go on in the list or the grid
     side.addEventListener('click', (e) => {
-      if (e.detail > 0 && e.target.closest('button')) (e.target.closest('.trk-order') ? parts.list : parts.grid).focus({ preventScroll: true });
+      if (e.detail > 0 && e.target.closest('button')) toSide(e.target.closest('.trk-order') ? parts.list : parts.grid);
     });
-    parts.scroll.addEventListener('scroll', () => {
-      if (Math.abs(parts.scroll.scrollTop - scrolledTo) > 1) follows = false;
+    scroll.addEventListener('scroll', () => {
+      if (Math.abs(scroll.scrollTop - scrolledTo) > 1) follows = false;
       dirty = true;
     });
     // A mouse sets the cursor as it goes down, and selects when it moves. A finger may be scrolling
-    parts.scroll.addEventListener('pointerdown', (e) => {
+    scroll.addEventListener('pointerdown', (e) => {
       if (e.pointerType !== 'mouse' || e.button > 0) return;
       dragging = !!put(e, e.shiftKey);
     });
-    parts.scroll.addEventListener('pointermove', (e) => { if (dragging && e.buttons & 1) put(e, true); });
+    scroll.addEventListener('mousedown', (e) => { if (e.target.closest('.trk-inner')) e.preventDefault(); });  // put() says what has the focus
+    scroll.addEventListener('pointermove', (e) => { if (dragging && e.buttons & 1) put(e, true); });
     addEventListener('pointerup', () => { dragging = false; });
-    parts.scroll.addEventListener('click', (e) => { if (e.pointerType !== 'mouse') put(e, false); });
+    scroll.addEventListener('click', (e) => { if (e.pointerType !== 'mouse') put(e, false); });
+    // By Tab the cell comes in sight. A screen reader may give the focus to any cell, and the cursor goes there
+    scroll.addEventListener('focusin', (e) => {
+      if (placing) return;
+      if (e.target === scroll) place(true);
+      else if (e.target === stop) seeCursor();
+      else if (e.target.getAttribute('role') === 'gridcell') {
+        const index = Number(e.target.getAttribute('aria-colindex')), c = cols.find((one) => one.there && index >= one.first && index < one.first + one.wide * 2 + 1);
+        if (c) goTo(Number(e.target.closest('.trk-row').getAttribute('aria-rowindex')) - 2, index - c.first === c.wide * 2 ? VALUE : index - c.first, c.track);
+      }
+    });
+    addEventListener('keydown', (e) => { if (e.key === 'Insert' || e.key === 'CapsLock') readers.add(e.key); }, true);
+    addEventListener('keyup', (e) => readers.delete(e.key), true);
+    addEventListener('blur', () => readers.clear());
     addEventListener('resize', () => { measured = ''; dirty = true; });
     addEventListener('skin', () => { measured = ''; dirty = true; });
   }
 
+  // The keys of the line below for what the computer keyboard does in the rows. For a finger, and for
+  // those who can not press them: a screen reader has Insert for itself
+  const named_ = (what_, words, says) => { const n = k(what_, words); n.setAttribute('aria-label', says); return n; };
+  const keys = () => el('div', { className: 'loop-set trk-row-keys', role: 'group', 'aria-label': 'Rows and notes at the cursor' }, small('Rows', 'trk_keys'),
+    named_('trkPush', 'Insert', 'Insert a row at the cursor'), named_('trkPull', 'Take out', 'Take the row at the cursor out'),
+    named_('trkCopy', 'Copy', 'Copy what is selected'), named_('trkPaste', 'Paste', 'Paste at the cursor'), named_('trkAll', 'All', 'Select all of the pattern'),
+    k('mute', 'M', { show: 'mute' }, 'loop-mute'), k('solo', 'S', { show: 'solo' }));
+
   // The rows ---------------------------------------------------------------------------------------
+  // A grid with a real cell for each field, so that a screen reader has them too. Only the beats and
+  // the instruments in sight are on the page, and always the cell with the cursor. Cells stay as long
+  // as they can and get other words
 
   let dirty = true, sideDirty = true, scrolledTo = 0, measured = '', dragging = false;
   let size = { row: 21, ch: 8, top: 40 };  // pixels: of a row, of a character, and of what stands over the rows
   let base = 0;  // the first bar that is on the page, which is not 0 only in a song that is too long
   const versions = new Map();  // by loopId(): counts the changes of its notes
   const cellCache = new Map();
+  const beats = new Map();     // on the page, by beat: { node, rows, top, as, parts (by track, what they were made of) }
 
   const partBars = () => Math.max(1, Math.min(allBars() - base, Math.floor(MOST_PX / size.row / perBar())));
   const yOf = (row) => (row - base * perBar()) * size.row;
   const fieldAt = (field, wide) => (field === wide * 2 ? 1 + wide * IN_NOTE : 1 + (field >> 1) * IN_NOTE + (field % 2) * 4);
-  const fieldLong = (field, wide) => (field === wide * 2 ? IN_VALUE : field % 2 ? 2 : 3);
 
   function measure() {
     const now = [innerWidth, innerHeight, devicePixelRatio, parts.scroll.clientWidth].join();
@@ -561,35 +634,51 @@ const TRACKER = (() => {
   }
 
   // The columns are made again when another instrument is there or one needs more room
-  let laidOut = '';
+  let laidOut = '', ruled = '';
+  const ruling = () => step + '/' + state.clock.beats;
   function layOut() {
     const all = lanes().map((t) => ({ track: t, there: !!loopAt(t) && !!unitAt(t + 1) })).map((c) => ({ ...c, wide: c.there ? columns(c.track) : 0 }));
-    const now = JSON.stringify([all, size.ch]);
+    const now = JSON.stringify([all, size.ch, ruling()]);
     if (now === laidOut) return;
     laidOut = now;
+    ruled = ruling();
     for (const c of cols) c.body.remove();
-    let x = 0;
+    for (const x of beats.values()) x.node.remove();
+    beats.clear();
+    let x = 0, first = 2;  // the column of the numbers is the first
     cols = all.map((c) => {
       const w = Math.ceil((c.there ? c.wide * IN_NOTE + IN_VALUE + 2 : 11) * size.ch) + 1;
-      const made = { ...c, x, w, pieces: new Map(), body: el('div', { className: 'trk-col' }), now: el('i', { className: 'trk-now', hidden: true }) };
-      made.body.style.left = x + 'px';
+      const made = { ...c, x, w, first, body: el('div', { className: 'trk-col', 'aria-hidden': 'true' }), now: el('i', { className: 'trk-now', hidden: true }) };
+      made.body.style.left = NUM + x + 'px';
       made.body.style.width = w + 'px';
       made.body.append(made.now);
       x += w;
+      first += c.there ? c.wide * 2 + 1 : 1;
       return made;
     });
-    parts.body.append(...cols.map((c) => c.body));
-    parts.body.style.width = parts.heads.style.width = x + 'px';
+    parts.now.after(...cols.map((c) => c.body));
+    parts.body.style.width = NUM + x + 'px';
+    parts.heads.style.width = x + 'px';
+    parts.scroll.setAttribute('aria-colcount', first - 1);
     const heads = all.map((c) => c.track + (c.there ? '' : '-')).join();
     if (parts.heads.dataset.was !== heads) {
       parts.heads.dataset.was = heads;
-      parts.heads.replaceChildren(...all.map((c) => (c.there
-        ? el('div', { className: 'trk-head', data: { track: c.track } }, k('choose', el('b', {}, String(c.track + 1).padStart(2, '0')), { show: 'choose' }, 'trk-who'), k('mute', 'M', { show: 'mute' }, 'loop-mute'), k('solo', 'S', { show: 'solo' }))
-        : el('div', { className: 'trk-head trk-gone quiet' }, el('b', {}, String(c.track + 1).padStart(2, '0')), 'No instrument'))));
-      for (const h of $$('.trk-who', parts.heads)) h.append(el('span', {}, shown('trkName'), shown('trkPlays', 'span', 'trk-plays')));
+      const noStop = (n) => { n.tabIndex = -1; return n; };  // the keys for the instrument at the cursor are in the line below
+      parts.heads.replaceChildren(...all.map((c) => {
+        const number = el('b', {}, String(c.track + 1).padStart(2, '0'));
+        if (!c.there) return el('div', { className: 'trk-head trk-gone quiet', role: 'columnheader' }, number, 'No instrument');
+        const who = noStop(k('choose', number, { show: 'choose' }, 'trk-who'));
+        who.append(el('span', {}, shown('trkName'), shown('trkPlays', 'span', 'trk-plays')));
+        return el('div', { className: 'trk-head', role: 'columnheader', data: { track: c.track } }, who, noStop(k('mute', 'M', { show: 'mute' }, 'loop-mute')), noStop(k('solo', 'S', { show: 'solo' })));
+      }));
       paintLoops();
     }
-    [...parts.heads.children].forEach((h, i) => { h.style.width = cols[i].w + 'px'; });
+    [...parts.heads.children].forEach((h, i) => {
+      const c = cols[i];
+      h.style.width = c.w + 'px';
+      h.setAttribute('aria-colindex', c.first);
+      h.setAttribute('aria-colspan', c.there ? c.wide * 2 + 1 : 1);
+    });
   }
 
   // The rows of a pattern by step, kept as long as its notes are the same
@@ -604,114 +693,202 @@ const TRACKER = (() => {
     return rows;
   }
 
-  // One row of one instrument. What is empty is one piece of text
-  function rowOf(p, one, wide) {
-    const row = el('p');
-    let words = ' ';
-    const put_ = (what_, className, title) => {
-      if (words) row.append(words);
-      words = '';
-      const s = el('span', { className }, what_);
-      if (title) s.title = title;
-      row.append(s);
-      return s;
-    };
-    for (let c = 0; c < wide; c++) {
-      const there = one?.notes[c], e = there?.[0];
-      if (!e) words += (one?.held[c] ? ' \u2502  \u00b7\u00b7' : DOTS) + '  ';
-      else {
-        const { off } = placeOf(p, e), n = put_(trackerNote(e.a), 'v' + (c % 3 + 1), off ? many(Math.abs(off), 'tick') + (off < 0 ? ' early' : ' late') : '');
-        if (off) {
-          const mark = el('u');
-          mark.style.top = 50 + (off / step) * 100 + '%';
-          n.append(mark);
-        }
-        words = ' ';
-        put_(hex(e.b), there.length > 1 ? 'vel more' : 'vel', there.length > 1 ? many(there.length, 'note') + ' in this step. A finer step shows them' : '');
-        words = '  ';
-      }
+  // What a cell shows, and what a screen reader says for it
+  let late = null;  // a name that waits, since nothing is said while a take is recorded
+  function write(node, words, className, name, title = '') {
+    const as = words + '\n' + className + '\n' + name + '\n' + title;
+    if (node.was === as) return;
+    node.was = as;
+    node.className = className;
+    text(node, words);
+    if (node.title !== title) node.title = title;
+    if (node === document.activeElement && hush()) late = { node, name };
+    else node.setAttribute('aria-label', name);
+  }
+
+  // One row of one instrument
+  const knobOf = (e) => (e.kind === CONTROL ? CONTROLLERS[e.a] || 'Knob ' + e.a : { 2: 'Bend wheel', 3: 'Pressure', 4: 'Sound number', 5: 'Pressure of a key' }[e.kind] || 'Value');
+  function writeRow(cells, p, one, c, how) {
+    const { wide } = c, who = nameOf(c.track);
+    if (how === 'silent') {
+      write(cells[0], '', 'trk-silent', 'silent');
+      return;
     }
-    const v = one?.values;
-    if (v?.length) put_(valueText(v[0]), v.length > 1 ? 'value more' : 'value', v.length > 1 ? v.map(valueText).join(', ') : '');
-    else words += DOTS;
-    if (words) row.append(words);
-    return row;
+    for (let n = 0; n < wide; n++) {
+      const there = one?.notes[n], e = there?.[0], more = n ? ', note ' + (n + 1) : '', first = cells[n * 2], vel = cells[n * 2 + 1];
+      if (!e) {
+        const held = one?.held[n];
+        write(first, held ? ' \u2502 ' : DOTS, 'note', (how === 'waits' ? 'being read' : held ? 'held' : 'empty') + more);
+        write(vel, '\u00b7\u00b7', 'vel', 'no velocity' + more);
+        continue;
+      }
+      const { off } = placeOf(p, e), says = spokenNote(e.a), others = there.length > 1;
+      write(first, trackerNote(e.a), 'note v' + (n % 3 + 1), says + ', velocity ' + e.b + ', ' + who + more, off ? many(Math.abs(off), 'tick') + (off < 0 ? ' early' : ' late') : '');
+      if (off && !first.firstElementChild) first.append(el('u', { 'aria-hidden': 'true' }));
+      if (off) first.firstElementChild.style.top = 50 + (off / step) * 100 + '%';
+      write(vel, hex(e.b), others ? 'vel full more' : 'vel full', 'velocity ' + e.b + ', hex ' + hex(e.b) + ', ' + says + ', ' + who + more, others ? many(there.length, 'note') + ' in this step. A finer step shows them' : '');
+    }
+    const v = one?.values, last = cells[wide * 2];
+    if (v?.length) write(last, valueText(v[0]), v.length > 1 ? 'value more' : 'value', knobOf(v[0]) + ' ' + valueOf(v[0]) + ', hex ' + hex(valueOf(v[0])) + ', ' + who, v.length > 1 ? v.map(valueText).join(', ') : '');
+    else write(last, DOTS + ' \u00b7\u00b7', 'none', 'no knob value');
   }
 
-  // What is in a piece, as text to compare: made again only when that is another one
+  // What an instrument plays in a beat, as text to compare: written again only when that is another one
   function pieceFor(c, beat) {
-    const { beats } = state.clock, bar = Math.floor(beat / beats), w = c.there ? what(c.track, bar) : null;
-    if (!w) return null;
-    const id = loopId(c.track, w.slot), have = copies.has(id), none = !have && isEmpty(c.track, w.slot);
-    return { as: [id, w.bar, have ? versions.get(id) || 0 : none ? 'none' : 'waits', copies.get(id)?.asked, step, c.wide].join(), w, have, none };
+    const w = what(c.track, Math.floor(beat / state.clock.beats));
+    if (!w) return { as: 'silent', w, how: 'silent' };
+    const id = loopId(c.track, w.slot), have = copies.has(id), how = have ? '' : isEmpty(c.track, w.slot) ? 'none' : 'waits';
+    return { as: [id, w.bar, have ? versions.get(id) || 0 : how, copies.get(id)?.asked, nameOf(c.track)].join(), w, how };
   }
 
-  function fill(node, c, beat, piece) {
-    const n = beatRows(), from = piece.w.bar * perBar() + (beat % state.clock.beats) * n;
-    const p = copyOf(c.track, piece.w.slot), rows = piece.have ? cellsFor(c.track, piece.w.slot) : null;
-    node.classList.toggle('trk-waits', !rows && !piece.none);
-    node.replaceChildren(...Array.from({ length: n }, (_, i) => rowOf(p, rows?.[from + i], c.wide)));
+  function beatAt(b) {
+    const have = beats.get(b);
+    if (have) return have;
+    const n = beatRows();
+    const rows = Array.from({ length: n }, (_, i) => {
+      const num = el('span', { className: 'trk-num', role: 'rowheader', 'aria-colindex': 1 });
+      return { num, node: el('div', { className: 'trk-row', role: 'row', 'aria-rowindex': b * n + i + 2 }, num), parts: new Map() };
+    });
+    const x = { rows, node: el('div', { className: 'trk-beat', role: 'presentation' }, ...rows.map((r) => r.node)), top: null, as: '', parts: new Map() };
+    let next = null, near = Infinity;  // a screen reader reads them in the order they have here
+    for (const [other, y] of beats) if (other > b && other < near) {
+      near = other;
+      next = y.node;
+    }
+    parts.body.insertBefore(x.node, next);
+    beats.set(b, x);
+    return x;
   }
 
-  function numbers(node, beat) {
-    const { beats } = state.clock, bar = Math.floor(beat / beats), n = beatRows();
-    node.replaceChildren(...Array.from({ length: n }, (_, i) => el('p', { className: i || beat % beats ? '' : 'trk-barnum' }, i ? '.' + (i + 1) : beat % beats ? String(beat % beats + 1) : String(bar + 1))));
-    if (!inSong()) return;
-    const e = entryAt(bar), first = beat % beats === 0 && startOf(e) === bar;
-    node.style.setProperty('--sc', 'var(' + colourOf(doc.order[e][0]) + ')');
-    node.classList.add('trk-inscene');
-    node.classList.toggle('trk-first', first);
-    if (first) node.firstChild.title = 'Block ' + (e + 1) + ', ' + sceneName(doc.order[e][0]);
+  function numbers(x, beat) {
+    const now = [songMade, songVersion, songEra, inSong()].join();
+    if (x.as === now) return;
+    x.as = now;
+    const inBar = state.clock.beats, bar = Math.floor(beat / inBar), nth = beat % inBar, e = inSong() ? entryAt(bar) : -1;
+    const first = e >= 0 && !nth && startOf(e) === bar, block = first ? ', block ' + (e + 1) + ', ' + sceneName(doc.order[e][0]) : '';
+    x.rows.forEach(({ num }, i) => {
+      text(num, i ? '.' + (i + 1) : String((nth || bar) + 1));
+      num.className = 'trk-num' + (i || nth ? '' : ' trk-barnum') + (first && !i ? ' trk-first' : '') + (e < 0 ? '' : ' trk-inscene');
+      num.setAttribute('aria-label', 'Bar ' + (bar + 1) + ', step ' + (nth + 1) + (i ? '.' + (i + 1) : block));
+    });
+    if (e >= 0) x.node.style.setProperty('--sc', 'var(' + colourOf(doc.order[e][0]) + ')');
+  }
+
+  // A beat with these instruments, which are in the order of the page
+  function drawBeat(b, which) {
+    const x = beatAt(b), n = beatRows(), top = yOf(b * n), all = partBars() * perBar() * size.row;
+    if (x.top !== top + '/' + all) {
+      x.top = top + '/' + all;
+      const far = top < 0 || top >= all;  // of another part of a song that is too long for one page. It only has the focus
+      x.node.classList.toggle('trk-far', far);
+      x.node.style.top = (far ? 0 : top) + 'px';
+    }
+    numbers(x, b);
+    for (const track of x.parts.keys()) if (!which.some((c) => c.track === track)) {
+      for (const r of x.rows) {
+        r.parts.get(track).node.remove();
+        r.parts.delete(track);
+      }
+      x.parts.delete(track);
+    }
+    which.forEach((c, i) => {
+      const piece = pieceFor(c, b), { w } = piece;
+      if (x.parts.get(c.track) === piece.as) return;
+      x.parts.set(c.track, piece.as);
+      const long = w ? c.wide * 2 + 1 : 1, from = w ? w.bar * perBar() + (b % state.clock.beats) * n : 0;
+      const p = w && copyOf(c.track, w.slot), lines = p ? cellsFor(c.track, w.slot) : null;
+      x.rows.forEach((r, j) => {
+        let part = r.parts.get(c.track);
+        if (part?.cells.length !== long) {
+          part?.node.remove();
+          part = { cells: Array.from({ length: long }, (_, f) => el('span', { role: 'gridcell', tabIndex: -1, 'aria-colindex': c.first + f })), node: el('div', { role: 'presentation' }) };
+          if (!w) part.cells[0].setAttribute('aria-colspan', c.wide * 2 + 1);
+          part.node.style.left = NUM + c.x + 'px';
+          part.node.style.width = c.w + 'px';
+          part.node.append(...part.cells);
+          r.node.insertBefore(part.node, which.slice(i + 1).map((o) => r.parts.get(o.track)?.node).find(Boolean) || null);
+          r.parts.set(c.track, part);
+        }
+        part.node.className = 'trk-part' + (piece.how === 'waits' ? ' trk-waits' : '') + (loopAt(c.track)?.mute ? ' trk-muted' : '');
+        writeRow(part.cells, p, lines?.[from + j], c, piece.how);
+      });
+    });
   }
 
   // Puts the beats that are in sight on the page, and takes the others away
+  const own = () => cols.find((c) => c.track === at.track && c.there);
+  const inSight = (c) => c.there && c.x < parts.scroll.scrollLeft + parts.scroll.clientWidth - NUM && c.x + c.w > parts.scroll.scrollLeft;
+  const beatNow = () => Math.floor(rowNow() / beatRows());
+  let quiet = '';
   function drawRows() {
-    const { scroll } = parts, beat = beatRows() * size.row, high = scroll.clientHeight - size.top, { beats } = state.clock;
+    const { scroll } = parts, beat = beatRows() * size.row, high = scroll.clientHeight - size.top, inBar = state.clock.beats;
     if (high <= 0) return;
     shift(Math.floor(scroll.scrollTop / size.row / perBar()) + base);
-    const first = Math.max(0, Math.floor(scroll.scrollTop / beat) - 1) + base * beats;
-    const last = Math.min((base + partBars()) * beats, Math.ceil((scroll.scrollTop + high) / beat) + 1 + base * beats);
-    const left = scroll.scrollLeft, right = left + scroll.clientWidth;
-    const { nums } = parts, was = nums.pieces || (nums.pieces = new Map()), numbered = [songMade, songVersion, songEra, step, beats, inSong()].join();
-    sweep(was, first, last);
-    for (let b = first; b < last; b++) {
-      let node = was.get(b);
-      if (node?.dataset.as === numbered) continue;
-      node?.remove();
-      node = el('div', { className: 'trk-beat', data: { as: numbered } });
-      node.style.top = (b - base * beats) * beat + 'px';
-      numbers(node, b);
-      nums.append(node);
-      was.set(b, node);
+    const first = Math.max(0, Math.floor(scroll.scrollTop / beat) - 1) + base * inBar;
+    const last = Math.min((base + partBars()) * inBar, Math.ceil((scroll.scrollTop + high) / beat) + 1 + base * inBar);
+    const its = own(), keep_ = its ? beatNow() : -1, seen_ = cols.filter(inSight);
+    const muted = cols.map((c) => (loopAt(c.track)?.mute ? 1 : 0)).join('');
+    if (muted !== quiet) for (const x of beats.values()) for (const r of x.rows) for (const [track, part] of r.parts) part.node.classList.toggle('trk-muted', !!loopAt(track)?.mute);
+    quiet = muted;
+    for (const [b, x] of beats) if ((b < first || b >= last) && b !== keep_) {
+      x.node.remove();
+      beats.delete(b);
     }
-    for (const c of cols) {
-      const seen = c.x < right && c.x + c.w > left - 60;
-      sweep(c.pieces, seen ? first : 0, seen ? last : 0);
-      if (!seen) continue;
-      for (let b = first; b < last; b++) {
-        const piece = pieceFor(c, b), have = c.pieces.get(b);
-        if (!piece) {
-          have?.node.remove();
-          c.pieces.delete(b);
-          continue;
-        }
-        const top = (b - base * beats) * beat;
-        if (have?.as === piece.as && have.top === top) continue;
-        const node = have?.node || el('div', { className: 'trk-beat' });
-        node.style.top = top + 'px';
-        fill(node, c, b, piece);
-        if (!have) c.body.append(node);
-        c.pieces.set(b, { node, as: piece.as, top });
-      }
-      c.body.classList.toggle('trk-muted', !!loopAt(c.track)?.mute);
-    }
+    for (let b = first; b < last; b++) drawBeat(b, b === keep_ ? cols.filter((c) => c === its || seen_.includes(c)) : seen_);
+    if (its && (keep_ < first || keep_ >= last)) drawBeat(keep_, [its]);
   }
-  function sweep(pieces, first, last) {
-    for (const [b, piece] of pieces) {
-      if (b >= first && b < last) continue;
-      (piece.node || piece).remove();
-      pieces.delete(b);
+
+  // The cell with the cursor ----------------------------------------------------------------------
+  // It is the one place of the rows where Tab comes to, and has the focus itself
+
+  let stop = null, placing = false;
+  let wants = true;  // the view was opened, so its cell gets the focus once it is there
+  const here = (node = document.activeElement) => !!parts && node !== parts.scroll && parts.scroll.contains(node);
+
+  // The field of the grid. An instrument can have more note columns than the pattern at the cursor
+  function fieldNow(c) {
+    const p = on < 0 ? null : copyOf(at.track, on >> 4);
+    return p ? (cursor.field === valueField(p) ? c.wide * 2 : cursor.field) : Math.min(at.field, c.wide * 2);
+  }
+  function cellNode(row, c, field) {
+    const n = beatRows(), cells = beats.get(Math.floor(row / n))?.rows[row % n].parts.get(c.track)?.cells;
+    return cells?.[Math.min(field, cells.length - 1)] || null;
+  }
+
+  // Makes the cell of the cursor that stop, and gives it the focus. In the same task as what took it away
+  function place(focus) {
+    if (!parts || !parts.scroll.clientHeight) return;
+    if (ruled !== ruling()) layOut();
+    const c = own();
+    if (c) drawBeat(beatNow(), cols.filter((o) => o === c || inSight(o)));
+    const node = c ? cellNode(rowNow(), c, fieldNow(c)) : null;
+    if (node !== stop) {
+      if (stop) stop.tabIndex = -1;
+      if (node) node.tabIndex = 0;
+      stop = node;
     }
+    parts.scroll.classList.toggle('trk-nowhere', gone);
+    if (!focus) return;
+    placing = true;
+    if (!node) parts.side.focus({ preventScroll: true });
+    else if (document.activeElement !== node) node.focus({ preventScroll: true });
+    placing = false;
+  }
+
+  // What is selected
+  let marked = new Set();
+  function markPicked() {
+    const s = selection(), c = own(), next = new Set();
+    if (s && c && !gone) {
+      const p = copyNow(), wide = (f) => (p && f === valueField(p) ? c.wide * 2 : f), first = rowNow() - cursor.row;
+      for (const [b, x] of beats) x.rows.forEach((r, i) => {
+        const row = b * beatRows() + i - first;
+        if (row >= s.from && row <= s.to) r.parts.get(c.track)?.cells.slice(wide(s.left), wide(s.right) + 1).forEach((n) => next.add(n));
+      });
+    }
+    for (const n of marked) if (!next.has(n)) n.removeAttribute('aria-selected');
+    for (const n of next) if (!marked.has(n)) n.setAttribute('aria-selected', 'true');
+    marked = next;
   }
 
   // Another part of a song that is too long for one page, with this bar in its middle
@@ -720,35 +897,16 @@ const TRACKER = (() => {
     const near = (bar - base < room * 0.05 && base > 0) || (bar - base > room * 0.95 && base + room < all);
     const to = all <= room ? 0 : near || always ? clamp(bar - (room >> 1), 0, all - room) : clamp(base, 0, all - room);
     if (to === base) return;
-    const { scroll } = parts, was = scroll.scrollTop;
-    const by = (to - base) * perBar() * size.row;
+    const was = parts.scroll.scrollTop, by = (to - base) * perBar() * size.row;
     base = to;
-    for (const c of cols) sweep(c.pieces, 0, 0);
-    sweep(parts.nums.pieces || new Map(), 0, 0);
     high_();
     scrollTo_(was - by);
   }
 
   function high_() {
-    const h = partBars() * perBar() * size.row, { body, nums } = parts;
-    if (body.style.height === h + 'px') return;
-    body.style.height = nums.style.height = h + 'px';
-  }
-
-  function drawCursor() {
-    const c = cols.find((x) => x.track === at.track && x.there), { cursor: node, picked } = parts, wide = c?.wide ?? 3;
-    node.hidden = !c || gone;
-    picked.hidden = node.hidden || !anchor;
-    if (node.hidden) return;
-    const row = rowNow(), field = Math.min(cursor.field, wide * 2);
-    const box = (n, r, rows, from, to) => {
-      n.style.transform = 'translate(' + (c.x + fieldAt(from, wide) * size.ch - 2) + 'px,' + yOf(r) + 'px)';
-      n.style.width = (fieldAt(to, wide) + fieldLong(to, wide) - fieldAt(from, wide)) * size.ch + 4 + 'px';
-      n.style.height = rows * size.row + 'px';
-    };
-    box(node, row, 1, field, field);
-    const s = selection();
-    if (s) box(picked, row - cursor.row + s.from, s.to - s.from + 1, s.left, s.right);
+    const h = partBars() * perBar() * size.row + 'px', { body, scroll } = parts, rows = String(allBars() * perBar() + 1);
+    if (body.style.height !== h) body.style.height = h;
+    if (scroll.getAttribute('aria-rowcount') !== rows) scroll.setAttribute('aria-rowcount', rows);
   }
 
   // By the page itself, which is no scrolling by hand
@@ -762,38 +920,41 @@ const TRACKER = (() => {
     if (!scroll.clientHeight) return;
     high_();
     if (bar < base || bar >= base + room) shift(bar, true);
-    const y = yOf(row), high = scroll.clientHeight - size.top, c = cols.find((x) => x.track === at.track);
+    const y = yOf(row), high = scroll.clientHeight - size.top, c = own();
     if (y < scroll.scrollTop) scrollTo_(y - 2 * size.row);
     else if (y + size.row > scroll.scrollTop + high) scrollTo_(y + 3 * size.row - high);
     if (!c) return;
-    const nums = parts.nums.offsetWidth, x = c.x + fieldAt(Math.min(cursor.field, c.wide * 2), c.wide) * size.ch, w = scroll.clientWidth - nums;
-    if (x < scroll.scrollLeft + 10) scroll.scrollLeft = cursor.field ? x - 10 : c.x;
+    const field = fieldNow(c), x = c.x + fieldAt(field, c.wide) * size.ch, w = scroll.clientWidth - NUM;
+    if (x < scroll.scrollLeft + 10) scroll.scrollLeft = field ? x - 10 : c.x;
     else if (x + 60 > scroll.scrollLeft + w) scroll.scrollLeft = Math.min(c.x, x + 60 - w) > scroll.scrollLeft ? Math.min(c.x, x + 60) : x + 60 - w;
   }
 
-  // The place under a mouse or a finger
+  // The place under a mouse or a finger. The number of a row is for the column the cursor is in
   function put(e, select) {
-    const box = parts.body.getBoundingClientRect(), head = parts.top.getBoundingClientRect();
+    const box = parts.body.getBoundingClientRect(), head = parts.top.getBoundingClientRect(), left = parts.scroll.getBoundingClientRect().left;
     if (e.target.closest?.('.trk-top') || e.clientY < head.bottom) return false;
-    const x = e.clientX - box.left, c = cols.find((one) => x >= one.x && x < one.x + one.w);
-    const row = Math.floor((e.clientY - box.top) / size.row) + base * perBar();
+    const number = e.clientX < left + NUM, row = Math.floor((e.clientY - box.top) / size.row) + base * perBar();
+    const x = e.clientX - box.left - NUM, c = number ? own() : cols.find((one) => x >= one.x && x < one.x + one.w);
     if (!c?.there || row < 0 || row >= allBars() * perBar()) return false;
     const ch = (x - c.x) / size.ch - 1, n = Math.floor(ch / IN_NOTE);
-    const field = ch < 0 ? 0 : n >= c.wide ? c.wide * 2 : n * 2 + (ch - n * IN_NOTE >= 3.5 ? 1 : 0);
+    const field = number ? at.field : ch < 0 ? 0 : n >= c.wide ? VALUE : n * 2 + (ch - n * IN_NOTE >= 3.5 ? 1 : 0);
     if ((select || (picking && anchor)) && c.track === at.track && on >= 0) {
-      const to = cursor.row + row - rowNow();
-      if (to !== cursor.row || field !== cursor.field) moveTo({ row: Math.max(0, to), field }, true);
-      return true;
+      const p = copyNow(), to = { row: Math.max(0, cursor.row + row - rowNow()), field: field === VALUE ? 1e6 : field };
+      if (p && (to.row !== cursor.row || Math.min(to.field, valueField(p)) !== cursor.field)) moveTo(to, true);
+    } else {
+      goTo(row, field, c.track);
+      if (picking) anchor = { ...cursor };
     }
-    goTo(row, field, c.track);
-    if (picking) anchor = { ...cursor };
+    place(true);
     return true;
   }
 
   // The order and the scenes -----------------------------------------------------------------------
-  // Their lines stay and only get other words, so that one that is pressed is never taken away
+  // Their lines stay and only get other words, so that one that is pressed is never taken away. Each is
+  // a grid with one cell where Tab comes to: that of the block or the scene that is picked
 
   function drawSide() {
+    const had = [parts.list, parts.grid].find((n) => n.contains(document.activeElement));
     const none = !units().length, scenes = !!doc?.scenes.length;
     const why = none ? 'none' : !doc ? 'reading' : !scenes ? 'scenes' : !inSong() ? 'order' : '';
     if (parts.empty.dataset.was !== why) {
@@ -809,48 +970,72 @@ const TRACKER = (() => {
     parts.list.hidden = parts.orderTools.hidden = !inSong();
     parts.grid.hidden = parts.sceneTools.hidden = !scenes;
     looper().querySelector('.trk-loops').hidden = inSong();
-    if (!doc) return;
-    drawOrder();
-    drawScenes();
+    if (doc) {
+      if (inSong()) drawOrder();
+      drawScenes();
+    }
+    if (had) toSide(had);
   }
+
+  // The focus to the picked cell of the list or the grid. Where there is none, to a place where no key
+  // changes anything
+  function toSide(box) {
+    const node = (box.getClientRects().length && box.querySelector('[tabindex="0"]')) || parts.side;
+    if (document.activeElement !== node) node.focus({ preventScroll: true });
+  }
+  const stopAt = (node, yes) => { if (node.tabIndex !== (yes ? 0 : -1)) node.tabIndex = yes ? 0 : -1; };
+  const label = (node, words) => { if (node.getAttribute('aria-label') !== words) node.setAttribute('aria-label', words); };
 
   function mostOf(box, n, make) {
     while (box.children.length > n) box.lastChild.remove();
     while (box.children.length < n) box.append(make(box.children.length));
   }
 
+  // The name of a block says all that its line shows, since it is read alone
+  let seen = -1;
   function drawOrder() {
-    const { list } = parts, others = alsoIn(), also = new Set(others);
-    mostOf(list, doc.order.length, (e) => el('div', { className: 'trk-entry', role: 'row', id: 'trk-e' + e, data: { do: 'trkEntry', entry: e, col: 'scene' } },
-      el('span', { role: 'rowheader' }, String(e + 1).padStart(2, '0')), el('b', { role: 'gridcell' }), el('span', { className: 'trk-named', role: 'gridcell' }),
-      el('i'), el('span', { role: 'gridcell', data: { do: 'trkEntry', entry: e, col: 'bars' } }), el('span', { role: 'gridcell', className: 'quiet' })));
+    const { list } = parts, others = alsoIn(), also = new Set(others), hidden = { 'aria-hidden': 'true' }, blocks = doc.order.length;
+    const playing = state.loops.song.playing ? state.loops.song.entry : -1, near = clamp(entry < 0 ? seen : entry, 0, blocks - 1);
+    mostOf(list, blocks, (e) => el('div', { className: 'trk-entry', role: 'row', data: { do: 'trkEntry', entry: e, col: 'scene' } },
+      el('span', hidden, String(e + 1).padStart(2, '0')), el('b', { role: 'gridcell', tabIndex: -1 }), el('span', { className: 'trk-named', ...hidden }),
+      el('i', hidden), el('span', { role: 'gridcell', tabIndex: -1, data: { do: 'trkEntry', entry: e, col: 'bars' } }), el('span', { className: 'quiet', ...hidden })));
     let bar = 0;
-    doc.order.forEach(([scene, bars], e) => {
-      const n = list.children[e], here = e === entry, [, chip, name, mark, long, start] = n.children;
-      const typing = (what_) => (here && typed?.what === what_ ? typed.digits + '_' : null);
+    doc.order.forEach(([scene, long], e) => {
+      const n = list.children[e], picked = e === entry, [, chip, name, mark, bars_, start] = n.children;
+      const typing = (what_) => (picked && typed?.what === what_ ? typed.digits + '_' : null);
+      const same = also.has(e) && !picked;
       n.style.setProperty('--sc', 'var(' + colourOf(scene) + ')');
       text(chip, typing('scene') ?? String(scene + 1));
       text(name, sceneName(scene));
-      text(long, typing('bars') ?? String(bars));
+      text(bars_, typing('bars') ?? String(long));
       text(start, String(bar + 1));
-      n.setAttribute('aria-selected', here);
-      chip.classList.toggle('trk-field', here && column === 'scene');
-      long.classList.toggle('trk-field', here && column === 'bars');
-      const marked = also.has(e) && !here;
-      mark.classList.toggle('trk-mark', marked);
-      mark.title = marked ? alsoWords(others) + '. It plays here too, so a change of it is heard here as well' : '';
-      bar += bars;
+      label(chip, 'Block ' + (e + 1) + ', ' + sceneName(scene) + ', ' + many(long, 'bar') + ', from bar ' + (bar + 1) + (e === playing ? ', plays now' : '') + (same ? ', has pattern ' + ((on >> 4) + 1) + ' too' : ''));
+      label(bars_, many(long, 'bar') + ', block ' + (e + 1) + ', ' + sceneName(scene));
+      n.setAttribute('aria-selected', picked);
+      stopAt(chip, e === near && column === 'scene');
+      stopAt(bars_, e === near && column === 'bars');
+      chip.classList.toggle('trk-field', picked && column === 'scene');
+      bars_.classList.toggle('trk-field', picked && column === 'bars');
+      n.classList.toggle('trk-plays-now', e === playing);
+      mark.classList.toggle('trk-mark', same);
+      mark.title = same ? alsoWords(others) + '. It plays here too, so a change of it is heard here as well' : '';
+      bar += long;
     });
-    if (doc.order[entry]) list.setAttribute('aria-activedescendant', 'trk-e' + entry);
-    else list.removeAttribute('aria-activedescendant');
     if (seen !== entry && doc.order[entry]) inList(list.children[entry]);
-    seen = entry;
+    if (entry >= 0) seen = entry;
   }
-  let seen = -1;
   function inList(n) {
     const { list } = parts;
     if (n.offsetTop < list.scrollTop) list.scrollTop = n.offsetTop;
     else if (n.offsetTop + n.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = n.offsetTop + n.offsetHeight - list.clientHeight;
+  }
+
+  // What a cell of a scene says. What it goes on with is that of the picked block, or of the first with the scene
+  function cellWords(scene, track) {
+    const play = doc.scenes[scene].cells[track], who = whoAt(track) + ' in ' + sceneName(scene) + ', ';
+    if (play !== ON) return who + (play === SILENT ? 'silent' : 'pattern ' + (play + 1));
+    const e = doc.order[entry]?.[0] === scene ? entry : doc.order.findIndex(([s]) => s === scene), slot = plays(track)[e]?.play ?? SILENT;
+    return who + (slot === SILENT ? 'goes on with what it played' : 'goes on with pattern ' + (slot + 1));
   }
 
   let gridFor = '', cellSeen = '';
@@ -865,28 +1050,31 @@ const TRACKER = (() => {
     }
     mostOf(grid, doc.scenes.length + 1, (i) => (i
       ? el('div', { className: 'trk-scene', role: 'row' }, el('b', { role: 'rowheader', data: { do: 'trkCell', scene: i - 1 } }, String(i)),
-        ...all.map((t) => el('span', { role: 'gridcell', id: 'trk-s' + (i - 1) + '-' + t, data: { do: 'trkCell', scene: i - 1, col: t } })))
-      : el('div', { className: 'trk-scene trk-tracks quiet', role: 'row' }, el('i'), ...all.map((t) => el('span', { role: 'columnheader' }, String(t + 1).padStart(2, '0'))))));
+        ...all.map((t) => el('span', { role: 'gridcell', tabIndex: -1, id: 'trk-s' + (i - 1) + '-' + t, data: { do: 'trkCell', scene: i - 1, col: t } })))
+      : el('div', { className: 'trk-scene trk-tracks quiet', role: 'row' }, el('i', { role: 'columnheader', 'aria-label': 'Scene' }), ...all.map((t) => el('span', { role: 'columnheader' }, String(t + 1).padStart(2, '0'))))));
     [...grid.firstChild.children].slice(1).forEach((n, i) => {
-      const words = unitAt(all[i] + 1) ? nameOf(all[i]) : 'No instrument at this place';
+      const words = unitAt(all[i] + 1) ? nameOf(all[i]) : 'No instrument at place ' + (all[i] + 1);
       if (n.title !== words) n.title = words;
+      label(n, words);
       n.classList.toggle('trk-mine', all[i] === at.track);
     });
     doc.scenes.forEach((s, i) => {
-      const n = grid.children[i + 1], here = i === cell.scene;
+      const n = grid.children[i + 1], picked = i === cell.scene;
       n.style.setProperty('--sc', 'var(' + colourOf(i) + ')');
-      n.classList.toggle('trk-here', here);
+      n.classList.toggle('trk-here', picked);
       if (n.firstChild.title !== sceneName(i)) n.firstChild.title = sceneName(i);
+      label(n.firstChild, 'Scene ' + (i + 1) + (s.name ? ', ' + s.name : ''));
       all.forEach((t, j) => {
-        const c = n.children[j + 1], play = s.cells[t], mark = here && t === cell.track;
+        const c = n.children[j + 1], play = s.cells[t], mark = picked && t === cell.track;
         text(c, mark && typed?.what === 'cell' ? typed.digits + '_' : wordOf(play));
+        label(c, cellWords(i, t));
         c.classList.toggle('trk-field', mark);
         c.setAttribute('aria-selected', mark);
+        stopAt(c, mark);
         c.classList.toggle('quiet', play < 0);
         c.classList.toggle('trk-also', on >= 0 && t === at.track && play === on >> 4);
       });
     });
-    grid.setAttribute('aria-activedescendant', 'trk-s' + cell.scene + '-' + cell.track);
     const now = cell.scene + '/' + cell.track;
     if (now !== cellSeen) grid.children[cell.scene + 1]?.children[all.indexOf(cell.track) + 1]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     cellSeen = now;
@@ -903,7 +1091,7 @@ const TRACKER = (() => {
     lastChosen = board;
     if (board === at.track || resting || chose || !tracks().includes(board)) return;
     at.track = cell.track = board;
-    cursor.field = 0;
+    at.field = 0;
     sync();
     dirty = sideDirty = true;
     if (!follows || headRow() < 0) seeCursor();
@@ -928,9 +1116,18 @@ const TRACKER = (() => {
     return head < 0 ? -1 : Math.floor(head / step);
   }
 
+  // Opened by its key or by the address, the cell with the cursor gets the focus. Not if somebody is
+  // elsewhere on the page already
+  function wanted() {
+    const n = document.activeElement;
+    return wants && (!n || n === document.body || n.matches('[data-do="view"], a[href^="#"]'));
+  }
+
+  // The row that plays is only lit. It has no name and takes no focus, or a screen reader would talk all the time
   let lit = '';
   function frame() {
     if (!parts || !parts.scroll.clientWidth) return;
+    const had = here();
     measure();
     if (dirty) {
       sync();
@@ -950,16 +1147,24 @@ const TRACKER = (() => {
       if (follows && mine_ >= 0 && !dragging && doc) goWith(mine_);
       light(parts.now, inSong() ? rows[0] : -1);
       cols.forEach((c, i) => light(c.now, inSong() ? -1 : rows[i]));
-      const e = state.loops.song.playing ? state.loops.song.entry : -1;
-      [...parts.list.children].forEach((n, i) => n.classList.toggle('trk-plays-now', i === e));
-      text(parts.corner, 'Bar ' + (Math.floor((mine_ >= 0 ? mine_ : rowNow()) / perBar()) + 1));
-      if (turned && mine_ % perBar() === 0) paintLoops();  // the patterns that play now
+      text(parts.bar, 'Bar ' + (Math.floor((mine_ >= 0 ? mine_ : rowNow()) / perBar()) + 1));
+      if (turned && mine_ % perBar() === 0) {  // the patterns and the block that play now
+        paintLoops();
+        sideDirty = true;
+      }
       dirty = true;
     }
     if (dirty) {
       dirty = false;
       drawRows();
-      drawCursor();
+      const want = wanted();
+      place(had || want);
+      if (want && here()) wants = false;
+      markPicked();
+    }
+    if (late && !hush()) {
+      late.node.setAttribute('aria-label', late.name);
+      late = null;
     }
     if (sideDirty) {
       sideDirty = false;
@@ -967,20 +1172,13 @@ const TRACKER = (() => {
     }
   }
 
-  // The rows go with the one that plays, which stays in the middle. A cursor that would be left
-  // behind comes along, so that what is typed is always in sight
+  // The rows go with the one that plays, which stays in the middle. The cursor stays where it is, and
+  // the first key that moves it or writes brings it back in sight
   function goWith(row) {
     const { scroll } = parts, high = scroll.clientHeight - size.top, bar = Math.floor(row / perBar());
     const room = Math.floor(MOST_PX / size.row / perBar());
     if (bar < base || bar >= base + room) shift(bar, true);
     scrollTo_(yOf(row) - Math.floor(high / size.row / 2) * size.row);
-    const y = yOf(rowNow());
-    if (anchor || gone || (y >= scroll.scrollTop && y + size.row <= scroll.scrollTop + high)) return;
-    if (inSong()) entry = entryAt(bar);
-    at.tick = row * step - startTick();
-    sync();
-    sideDirty = true;
-    showEditor();
   }
 
   // For song.js and loops.js --------------------------------------------------------------------------
@@ -989,15 +1187,16 @@ const TRACKER = (() => {
   // cursor is nowhere until somebody puts it somewhere, or a note would land in what is there now
   function keep(to, entryTo) {
     if (entry >= 0 && entryTo(entry) < 0) {
+      goneRow = rowNow();
       gone = true;
       if (typed && typed.what !== 'cell') {
         dropTyped();
-        toast('The block you were typing for is gone, so nothing was changed');
-      }
+        toast('The block you were typing for is gone, so nothing was changed', true);
+      } else if (here()) say('The block the cursor was in is gone. Go to a row first', true);
     }
     if (typed?.what === 'cell' && !((to[cell.scene] ?? -1) >= 0)) {
       dropTyped();
-      toast('The scene you were typing for is gone, so nothing was changed');
+      toast('The scene you were typing for is gone, so nothing was changed', true);
     }
     return null;
   }
@@ -1007,8 +1206,11 @@ const TRACKER = (() => {
     at.tick = 0;
     gone = false;
     sync();
-    if (focus) parts.list.focus({ preventScroll: true });
     moved(false);
+    if (focus) {
+      drawSide();
+      toSide(parts.list);
+    }
     if (!parts.scroll.clientHeight) return;
     const row = rowNow(), bar = Math.floor(row / perBar()), room = Math.floor(MOST_PX / size.row / perBar());
     high_();
@@ -1019,12 +1221,12 @@ const TRACKER = (() => {
   // The view is opened or left
   function open(yes) {
     if (yes) {
-      at.track = trackSoonOnBoard();
+      at = { track: trackSoonOnBoard(), tick: 0, field: 0 };
       lastChosen = trackOnBoard();
       measured = '';
       on = -1;
-      at.tick = 0;
       gone = false;
+      wants = true;
       return;
     }
     take();
@@ -1032,8 +1234,20 @@ const TRACKER = (() => {
     mine = -1;  // what the cursor was on stays picked in the other views
   }
 
+  // A key that has the focus was switched off: the focus goes on to what it was for, before the browser
+  // gives it to the page
+  function refocus() {
+    const node = document.activeElement;
+    if (!parts || !node?.disabled || !looper().contains(node)) return;
+    if (!parts.side.contains(node)) place(true);
+    else {
+      drawSide();
+      toSide(node.closest('.trk-order') ? parts.list : parts.grid);
+    }
+  }
+
   return {
-    build, show, frame, keep, open, key, rowTo, inSong,
+    build, show, frame, keep, open, key, keys, rowTo, inSong, refocus,
     // The names song.js calls: a block was picked, and the focus fell to the page
     // Where no key changes anything: a Delete for a block is not one for a scene or a note. An arrow goes on
     lost: () => parts.side.focus({ preventScroll: true }),
@@ -1042,7 +1256,7 @@ const TRACKER = (() => {
     toTrack, columns, next: after_,
     track: () => at.track,
     playsHere: () => on >= 0,
-    focus: () => parts.scroll.focus({ preventScroll: true }),
+    focus: () => place(true),
     again: () => { sync(); dirty = sideDirty = true; },
     // The patterns in sight first, then those that come, then the rest of the song
     onPage: () => {
@@ -1069,5 +1283,6 @@ const TRACKER = (() => {
     why: () => (gone ? 'gone' : on < 0 ? 'silent' : ''),
     // For the tests: what is shown
     at: () => ({ ...at, entry, row: rowNow(), slot: on < 0 ? -1 : on >> 4, field: cursor.field, gone }),
+    stop: () => stop,
   };
 })();

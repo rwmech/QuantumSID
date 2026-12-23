@@ -143,7 +143,7 @@ function keepPicks(was, now) {
   const typed = at?.matches?.('[data-do="arrName"]') && at.value.trim() !== was.scenes[cell.scene]?.name;
   if (typed && scene < 0) {
     at.value = now.scenes[clamp(cell.scene, 0, now.scenes.length - 1)]?.name ?? '';
-    toast('The scene you were naming was changed or deleted meanwhile, so the name was not set');
+    toast('The scene you were naming was changed or deleted meanwhile, so the name was not set', true);
   }
   if (scene >= 0) cell.scene = scene;
   entry = entryTo(entry);
@@ -172,7 +172,7 @@ const APPLY = {
 function editSong(what, more, wait = null) {
   if (offline()) return null;
   if (!doc || songOld) {
-    toast('The song is being read. Try again in a moment');
+    toast('The song is being read. Try again in a moment', true);
     return null;
   }
   sendHeld();  // that was first
@@ -239,7 +239,7 @@ function keyMove(e, n, by) {
 // Undo and redo may have changed the song. What was made after that was made on what is gone
 function wentBack(song) {
   if (song === songNumber || !doc) return;
-  if (songPending) toast('The song was changed back first, so what came after it was not done. Try again');
+  if (songPending) toast('The song was changed back first, so what came after it was not done. Try again', true);
   giveUp();
   readSong();
 }
