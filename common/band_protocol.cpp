@@ -466,7 +466,11 @@ bool decode(const uint8_t *p, size_t len, SettingsPage &out) {
     memset(row.name + n, 0, kSettingNameSize - n);
     const int span = row.high - row.low;
     if (row.kind > SETTING_LEVEL || span < 0 || span > kFullValue) {
-      return false;
+      // Nobody can use that one. It keeps its place, so that the rest of the list can be read
+      row = SettingRow();
+      row.kind = kNoSetting;
+      at += 10 + n;
+      continue;
     }
     // A unit with a bug may say a value above its own span. Refused, that page would never come
     // and the unit would have no list at all, so the value is taken as the highest instead. In

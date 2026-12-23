@@ -491,6 +491,7 @@ private:
 
         // The list of settings, a page at a time
         uint16_t total, have;
+        uint16_t skipped;  // rows of the list that nobody can use. The next page starts at have + skipped
         uint16_t number[kMostRows];  // of each row, to find one fast
         int16_t fixed[7];            // the rows of volume, mute, the three voices and the switch, or -1
         uint16_t flying[band::kMaxValues];  // rows in the SETTING that is under way

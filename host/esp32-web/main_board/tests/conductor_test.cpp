@@ -1595,6 +1595,65 @@ TEST(what_the_unit_changes_is_shown)
     CHECK_EQ(u.change[0].value, 1234);
 }
 
+// A row that nobody can use, with its highest below its lowest, a span that is too wide or a kind
+// from a later version, on the first page and on later ones. The main board has the rest of the
+// list, does not ask for ever, and all the other rows work as if that one was not there
+TEST(a_row_with_a_wrong_span_does_not_cost_the_rest_of_the_list)
+{
+    fake::Band b(1);
+    fake::Unit &u = *b.units[0];
+    for (int i = 0; i < 40; i++) {
+        u.settings.push_back({static_cast<uint16_t>(100 + i), band::SETTING_VALUE, 0, 99, static_cast<uint16_t>(i), "More"});
+    }
+    const auto bad = [&](size_t at, uint8_t kind, int low, int high) {
+        u.settings[at].kind = kind;
+        u.settings[at].low = low;
+        u.settings[at].high = high;
+    };
+    bad(2, band::SETTING_VALUE, 5, -5);
+    bad(20, band::SETTING_VALUE, -20000, 20000);
+    bad(21, band::SETTING_LEVEL + 1, 0, 9);
+    bad(45, band::SETTING_VALUE, 1, 0);  // the last one
+    b.gather();
+    b.pass(2000);
+    int count = 0;
+    uint32_t list = 0;
+    const Conductor::Row *const r = b.main->settings(1, count, list);
+    if (!CHECK(r != nullptr) || !CHECK_EQ(count, 42)) {
+        return;
+    }
+    for (int i = 0, k = 0; i < 46; i++) {
+        if (i != 2 && i != 20 && i != 21 && i != 45) {
+            CHECK_EQ(r[k].number, u.settings[i].number);
+            CHECK_EQ(r[k++].value, u.settings[i].value);
+        }
+    }
+    CHECK_EQ(b.main->bad_frames(), 0);
+    const uint32_t sent = b.sent;
+    b.pass(1000);
+    CHECK(b.sent - sent < 10);  // PING, and no question for the list
+    CHECK(b.main->change(1, u.settings[20].number, 1, b.now) == Conductor::Result::Refused);
+    CHECK(b.main->change(1, 138, 77, b.now) == Conductor::Result::Ok);  // behind all but one of them
+    u.change(130, 55);
+    b.pass(1000);
+    CHECK_EQ(u.value(138), 77);
+    for (int i = 0; i < count; i++) {
+        CHECK(r[i].number != 138 || r[i].value == 77);
+        CHECK(r[i].number != 130 || r[i].value == 55);
+    }
+    // Nothing but such rows is no list, and no question for ever either
+    for (fake::Setting &s : u.settings) {
+        s.high = s.low - 1;
+    }
+    u.start_again();
+    b.pass(2000);
+    CHECK(b.view().unit[0].here);
+    CHECK(b.main->settings(1, count, list) == nullptr);
+    const uint32_t before = b.sent;
+    b.pass(1000);
+    CHECK(b.sent - before < 10);
+}
+
 TEST(a_whole_other_sound_makes_the_page_ask_again)
 {
     fake::Band b(1);

@@ -342,6 +342,9 @@ constexpr int kMostSkin = 63;  // numbers of SET_SKIN that a unit keeps. A highe
 constexpr int kFullValue = 16383;
 constexpr size_t kSettingNameSize = 32;
 constexpr int kMaxSettingRows = 16;  // in one page
+// Never on the radio: decode() gives a row this kind if its span or its kind is wrong. It counts
+// as a place in the list and is no setting
+constexpr uint8_t kNoSetting = 0xFF;
 
 struct SettingRow {
   uint16_t number;  // stays the same in every later firmware

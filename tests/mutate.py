@@ -1224,7 +1224,7 @@ BUGS += [
     ("band_values_refused", "common/band_protocol.cpp", "beats_in_bar >= 1 &&", ""),
     ("band_values_refused", "common/band_protocol.cpp", "p[0] > 0xEF || ", ""),
     ("band_values_refused", "common/band_protocol.cpp", "p[1] > kMaxMidi || ", ""),
-    ("band_values_refused", "common/band_protocol.cpp", " || span > kFullValue) {", ") {"),
+    ("band_settings_page_value_above_its_span", "common/band_protocol.cpp", " || span > kFullValue) {", ") {"),
     ("band_fuzz", "common/band_protocol.cpp", "if (n >= kSettingNameSize || ", "if ("),
     ("band_fuzz", "common/band_protocol.cpp", "if (out.at[i].value > kFullValue) return false;", ""),
     ("band_sequence", "common/band_protocol.cpp", "ahead == 0 || ", ""),

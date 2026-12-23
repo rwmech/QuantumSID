@@ -415,7 +415,7 @@ void Conductor::pump(Unit &u, int64_t now)
     if (u.asking && now >= u.ask_at && room(u, now)) {
         u.asks++;
         u.ask_at = now + (u.asks % kMostAsks ? kAskUs : kRestUs);
-        post(u, MSG_SETTINGS, encode(SettingsAsk{u.have}, content()), now);
+        post(u, MSG_SETTINGS, encode(SettingsAsk{static_cast<uint16_t>(u.have + u.skipped)}, content()), now);
     }
     if (now >= u.ping_at && room(u, now) && !flies(u, MSG_PING)) {
         u.ping_at = now + ms(kPingEveryMs);
@@ -946,7 +946,7 @@ void Conductor::arrives(Unit &u, int64_t now)
     u.knows_notes = u.knows_tune = false;
     u.order = false;
     u.dirty = u.holding = false;
-    u.have = u.total = 0;
+    u.have = u.skipped = u.total = 0;
     u.flyers = 0;
     u.list = 0;
     u.era = ++eras_;  // what was dirty is not sent any more
@@ -1044,11 +1044,11 @@ void Conductor::soil(Unit &u, int row)
 
 void Conductor::settings_page(Unit &u, const band::SettingsPage &page, int64_t now)
 {
-    if (!u.asking || page.first != u.have) {
+    if (!u.asking || page.first != u.have + u.skipped) {
         return;  // one we had, or nobody asked for
     }
-    if (u.have && page.total != u.total) {  // it has another list by now
-        u.have = 0;
+    if (page.first && page.total != u.total) {  // it has another list by now
+        u.have = u.skipped = 0;
         u.dirty = false;  // the rows are made again
         u.era = ++eras_;
         u.ask_at = now;
@@ -1057,11 +1057,15 @@ void Conductor::settings_page(Unit &u, const band::SettingsPage &page, int64_t n
     u.total = page.total;
     const int most = std::min<int>(u.total, kMostRows);
     Row *const rows = rows_.row[&u - unit_];
-    if (u.have == 0) {
+    if (page.first == 0) {
         std::fill(std::begin(u.fixed), std::end(u.fixed), static_cast<int16_t>(-1));
     }
-    for (int i = 0; i < page.count && u.have < most; i++) {
+    for (int i = 0; i < page.count && u.have + u.skipped < most; i++) {
         const band::SettingRow &in = page.row[i];
+        if (in.kind == band::kNoSetting) {
+            u.skipped++;
+            continue;
+        }
         if (in.number < std::size(u.fixed) && u.fixed[in.number] < 0) {
             u.fixed[in.number] = static_cast<int16_t>(u.have);
         }
@@ -1076,7 +1080,7 @@ void Conductor::settings_page(Unit &u, const band::SettingsPage &page, int64_t n
         memcpy(r.name, in.name, sizeof r.name);
         r.name[sizeof r.name - 1] = 0;
     }
-    if (u.have >= most) {
+    if (u.have + u.skipped >= most) {
         u.asking = false;
         u.list = u.have ? ++lists_ : 0;
         rows_.hand[&u - unit_].still_from = now;
