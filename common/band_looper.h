@@ -179,6 +179,7 @@ class Part {
 struct Take {
   struct Finger {  // a key that is down, or an event whose time has not been played yet
     bool used, ready;
+    uint8_t slot;    // the pattern it was played over. A song may open another one before it goes in
     uint32_t order;  // of the step of the past it belongs to
     int64_t start, end;
     Event event;
@@ -503,6 +504,7 @@ class Looper {
   void finish(int track, int64_t at);
   void end_recording(int track, uint64_t now);  // without waiting for a bar line
   void call_off(int track);
+  void throw_away(int track, int slot);  // what waits for that pattern, -1: for any
   void keep_before(int track);  // for a retry, when the take begins
   void arrange(uint64_t now);  // what the song wants next
   void uncue(int track);

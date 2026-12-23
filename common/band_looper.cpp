@@ -540,8 +540,16 @@ bool Looper::retry(int track, uint64_t now, Host &host) {
 void Looper::call_off(int track) {
   Take &take = store_.take[track];
   take.on = take.armed = take.open = false;
-  for (Finger &f : take.finger) f.used = false;
-  take.fingers = 0;
+  throw_away(track, -1);
+}
+
+void Looper::throw_away(int track, int slot) {
+  Take &take = store_.take[track];
+  for (Finger &f : take.finger) {
+    if (!f.used || (slot >= 0 && f.slot != slot)) continue;
+    f.used = false;
+    take.fingers--;
+  }
   drop_unused_steps(track);
 }
 
@@ -608,6 +616,7 @@ void Looper::finish(int track, int64_t at) {
     f.ready = true;
     f.start = f.end = at - 1;
     make_event(msg, 0, f.event);
+    f.slot = track_[track].slot;
     f.order = step_of(track, f.start);
   };
   for (Finger &f : take.finger) {
@@ -680,6 +689,7 @@ void Looper::key(int track, const uint8_t msg[3], uint64_t at, Host &host) {
   f.ready = !starts;
   f.start = f.end = tick;
   f.event = e;
+  f.slot = track_[track].slot;
   f.order = step_of(track, tick);
   settle(track, false);
 }
@@ -734,7 +744,7 @@ void Looper::drop_unused_steps(int track) {
 // Into the loop, and into each copy of it that belongs to a newer step. Those were made while this
 // one was still waiting or held down, and are the loop as it was, or will be again, after it
 void Looper::put(int track, const Finger &f) {
-  const int slot = track_[track].slot;
+  const int slot = f.slot;
   for (int i = 0; i < copies_n_; i++) {
     Past &p = past_[i];
     if (!p.used || p.head || p.what == What::Slot || p.track != track || p.slot != slot) continue;
@@ -1291,8 +1301,9 @@ int Looper::resize_bars(int track, int slot, int from, int was, int bars, int pe
 
 void Looper::clear(int track, int slot, uint64_t now, Host &host) {
   if (!valid(track, slot)) return;
+  throw_away(track, slot);  // what was played over another pattern stays
   if (slot == track_[track].slot) {
-    call_off(track);
+    if (recording(track)) call_off(track);
     stop_at_once(track, now, host);
   }
   Pattern &p = mine(track, slot);
