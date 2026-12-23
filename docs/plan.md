@@ -16,7 +16,7 @@ Proposed and put to the owner, who has not objected: a song is a standard MIDI f
 
 - A radio that looks after itself when the connection drops, on both sides.
 - The looper, then the tracker, on the main board. One model for both: a loop and a tracker pattern are the same thing seen in two ways. Look at FOSS trackers, their formats and licenses first (GoatTracker, SID-Wizard, CheeseCutter).
-- The song in three views, Looper, Arranger and Tracker, all on the same song (owner 2026-12-22, decisions log in CLAUDE.md, looks in [tracker/tracker-proofs.md](tracker/tracker-proofs.md)). In this order: the part on the board that every view needs (scenes with names, the order, the pattern of a track, each change one undo step), built on lane/song-edit, not tried on a board, then the Arranger, then the Tracker.
+- The song in three views, Looper, Arranger and Tracker, all on the same song (owner 2026-12-22, decisions log in CLAUDE.md, looks in [tracker/tracker-proofs.md](tracker/tracker-proofs.md)). In this order: the part on the board that every view needs (scenes with names, the order, the pattern of a track, each change one undo step), built on lane/song-edit, then the Arranger, built on lane/arranger with the switch between the views, both not tried on a board, then the Tracker. What the Tracker can take over: host/esp32-web/main_board/loops/README.md, "The views of the page".
 - The recorder, an instrument that records loops from a guitar or a microphone and plays them in the band: designed in [recorder.md](recorder.md), wiring drawings and parts being made for the owner. Asked for by the owner 2026-12-21. Nothing built. The band as one file is a recording of the mixer, so a line out on each instrument comes first.
 - The MIDI bridge, in `host/midi-unit`. The part that plays the gear is written and starts on a board, no gear has been tried yet. Joining the band comes next: an ESP32-S3 without a sound that passes the notes of the band on to other gear over USB, as host. USB only, decided by the owner 2026-12-20: gear with 5-pin sockets takes a bought USB MIDI adapter. The first gear to try is the owner's piano, which takes MIDI over USB. Its model is not known yet.
 
@@ -46,11 +46,11 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 
 ## Song editing, left from the last review of lane/song-edit (2026-12-22)
 
-Both are being fixed next.
-
-- A sound changed at an instrument does not mark the song as not saved while the song cuts the pattern with a pedal or knob in it short each time, such as 4 bars in an entry of 2 with repeat on: `loop_turns.h` only learns from a round that is played to its end. Until then Open does not ask, and Save keeps the sound.
-- Play from a bar of an entry, and delete that entry or cut it below that bar in the last 40 ms or so before it opens: a track of an instrument with an early time stays a bar off until the next cell that names a pattern (`song_changed()` in common/band_looper.cpp).
 - Playing from an entry other than the first does not set the sounds of the instruments again. Told to the owner 2026-12-22, no answer yet.
+- A false mark for not saved by the loop alone: an instrument looks every 40 ms for changed values, so a pattern that moves a setting away and back within that time can pass a round with nothing told. The bar then counts as one that leaves the settings alone (`Conductor::by_loop()`), and a later round in which the value is told marks the song. 4 of 560 random stretches in the review, the same before lane/song-edit2.
+- A change by hand on an instrument while Play song still sets its sounds, until 3 s after they have arrived, is looked at only then. If the song was saved in between and a loop has turned a setting since, the song is marked once more (`told_` in `Looping`, which a save leaves as it is).
+- Stack of the task of the loops, 6,144 bytes since 2026-12-23, 5,120 before. By adding up the frames of the image, not read off a board: 4,432 for the deepest path, undo of a song change by a mapped key that also finds an instrument gone, and about 320 more with logging. It may never happen in one go. A mapped Record key comes to about 3,730. Read `loopStack` after pressing such a key. The largest frame on that path is `Conductor::let_go()` with 848, 512 of it a list of keys for each instrument, which could go into the conductor itself.
+- The scenes and the order are lost at a restart unless the song was saved or is in the recovery copy, which is written at most every 30 s. The loops themselves are kept for each instrument.
 
 ## Stacks and memory, read from the boards at 8d1bd33 (2026-12-22)
 

@@ -2305,6 +2305,74 @@ static void key_once(Rig &rig, int k) {
   rig.let_go(k, rig.now);
 }
 
+// A take begins as new, and a retry keeps of the old one only what it needs
+TEST(looper_take_as_new) {
+  {  // more keys than it can hold in one take, and the next one knows nothing of it
+    Rig rig;
+    rig.looper.new_bars = 4;
+    rig.run_clock(rig.now + 50000);
+    rig.looper.record(0, rig.now, rig);
+    rig.wait(3000000);
+    for (int key = 0; key < 70; key++) rig.press(20 + key, 90, rig.now);
+    CHECK(rig.looper.lost_some(0));
+    rig.wait(100000);
+    for (int key = 0; key < 70; key++) rig.let_go(20 + key, rig.now);
+    rig.looper.record(0, rig.now, rig);
+    CHECK(!rig.looper.recording(0));
+    rig.looper.record(0, rig.now, rig);
+    CHECK(rig.looper.recording(0));
+    CHECK(!rig.looper.lost_some(0));
+  }
+  {  // stopped before the second try begins: the track does what it was about to before the first one
+    Rig rig;
+    rig.looper.new_bars = 2;
+    rig.pattern(0).insert(make_note(0, 100, 50, 90));
+    rig.looper.play(0, 0, rig.now);
+    rig.run_clock(rig.now + 50000);
+    rig.wait(300000);
+    rig.pattern(0).clear();
+    rig.looper.stop(0, rig.now);
+    CHECK(rig.looper.part(0).playing() && rig.looper.part(0).changes());
+    rig.looper.record(0, rig.now, rig);
+    rig.wait(3000000);
+    CHECK(rig.looper.retry(0, rig.now, rig));
+    CHECK(rig.looper.state(0, rig.now) == Looper::State::Armed);
+    rig.looper.record(0, rig.now, rig);
+    rig.wait(5000000);
+    CHECK(!rig.looper.part(0).playing());
+  }
+  {  // a retry of a retry: still a new loop of 2 bars
+    Rig rig;
+    rig.looper.new_bars = 2;
+    rig.run_clock(rig.now + 50000);
+    rig.looper.record(0, rig.now, rig);
+    rig.wait(3000000);
+    for (int i = 0; i < 2; i++) {
+      CHECK(rig.looper.retry(0, rig.now, rig));
+      CHECK_EQ(rig.pattern(0).bars(), 2);
+      while (rig.looper.state(0, rig.now) == Looper::State::Armed) rig.wait(1000);
+      rig.wait(1000000);
+      CHECK(rig.looper.state(0, rig.now) == Looper::State::Recording);
+    }
+  }
+  {  // a clear before the first try is still older than the take: the loop comes back under it
+    Rig rig;
+    rig.looper.new_bars = 4;  // the second try begins 10 s after the clock and would be new for 8 s
+    rig.pattern(0).insert(make_note(0, 100, 50, 90));
+    rig.run_clock(rig.now + 50000);
+    rig.wait(100000);
+    rig.looper.clear(0, 0, rig.now, rig);
+    rig.looper.record(0, rig.now, rig);
+    rig.wait(3000000);
+    CHECK(rig.looper.state(0, rig.now) == Looper::State::Recording);
+    CHECK(rig.looper.retry(0, rig.now, rig));
+    CHECK(rig.looper.undo(rig.now, rig));
+    CHECK(keys_of(rig.pattern(0)) == std::vector<int>{50});
+    rig.wait(9000000);
+    CHECK(rig.looper.state(0, rig.now) == Looper::State::Over);
+  }
+}
+
 // Retry goes back to the loop as it was when the take began, after its lead-in, with what was
 // changed and taken back before that. Five cases a review found (rv-looper3)
 TEST(looper_retry_and_the_past) {

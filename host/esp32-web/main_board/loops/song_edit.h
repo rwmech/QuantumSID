@@ -41,6 +41,8 @@ struct Edit {
     bool on = false;
     bool named = false;  // name counts
     char name[band::Song::kName] = {};
+    bool filled = false;  // cells counts: what a new scene plays, else it is silent
+    uint8_t cells[band::kTracks] = {};
 };
 
 bool is_edit(const cJSON *body);  // "do" is one of the words of read()

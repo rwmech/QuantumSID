@@ -73,6 +73,26 @@ const char *read_name(const cJSON *v, Edit &e)
     return nullptr;
 }
 
+// A cell as the page has it: a pattern, -1 for silent, -2 for goes on
+uint8_t cell(int play) { return play == -1 ? band::kNothing : play == -2 ? band::kGoesOn : static_cast<uint8_t>(play); }
+
+// What a new scene plays, one number for each track. All of them, or it is refused
+bool read_cells(const cJSON *v, Edit &e)
+{
+    if (!cJSON_IsArray(v) || cJSON_GetArraySize(v) != band::kTracks) {
+        return false;
+    }
+    int i = 0;
+    for (const cJSON *one = v->child; one && i < band::kTracks; one = one->next) {
+        if (!cJSON_IsNumber(one) || !(one->valuedouble >= -2 && one->valuedouble < band::kSlots) || one->valuedouble != one->valueint) {
+            return false;
+        }
+        e.cells[i++] = cell(one->valueint);
+    }
+    e.filled = true;
+    return true;
+}
+
 uint16_t new_id(Ids &ids, int entries)
 {
     do {
@@ -143,18 +163,21 @@ const char *read(const cJSON *body, const Song &s, Edit &e)
         if (!scene() || !whole(body, "track", 0, band::kTracks - 1, e.track) || !whole(body, "play", -2, band::kSlots - 1, play)) {
             return kNonsense;
         }
-        e.play = play == -1 ? band::kNothing : play == -2 ? band::kGoesOn : static_cast<uint8_t>(play);
+        e.play = cell(play);
         e.same = s.scene[e.scene][e.track] == e.play;
         return nullptr;
     }
     case What::SceneCopy:
-        if (!scene()) {
+        if (!scene() || item(body, "cells")) {  // it has those of the scene it is made of
             return kNonsense;
         }
         [[fallthrough]];
     case What::SceneAdd:
         if (s.scenes >= band::kScenes) {
             return kScenesFull;
+        }
+        if (e.what == What::SceneAdd && item(body, "cells") && !read_cells(item(body, "cells"), e)) {
+            return kNonsense;
         }
         return name ? read_name(name, e) : nullptr;
     case What::SceneDelete: return scene() ? nullptr : kNonsense;
@@ -215,8 +238,8 @@ void apply(const Edit &e, Song &s, Ids &ids)
     case What::SceneCopy: {
         const bool copy = e.what == What::SceneCopy;
         uint8_t *const cells = s.scene[s.scenes];
-        if (copy) {
-            memcpy(cells, s.scene[e.scene], band::kTracks);
+        if (copy || e.filled) {
+            memcpy(cells, copy ? s.scene[e.scene] : e.cells, band::kTracks);
         } else {
             memset(cells, band::kNothing, band::kTracks);
         }

@@ -324,6 +324,21 @@ def tests():
         assert not problems, "\n  " + "\n  ".join(problems)
 
     @test
+    def the_colours_of_the_scenes_are_looked_at():
+        check = load("check_skins", os.path.join(ROOT, "host", "esp32-web", "tools", "check_skins.py"))
+        web, real = os.path.join(ROOT, "host", "esp32-web", "web"), check.skins
+
+        def told(change):
+            table = real(web)
+            table["light"][0].update(change)
+            check.skins = lambda _: table
+            return "\n".join(check.check(web, say=lambda line: None, root=ROOT))
+        same = told({"--s5": real(web)["light"][0]["--s2"]})
+        assert "light: two scenes are only 0 apart" in same, "two scenes of one colour are not seen: " + same
+        pale = told({"--on-scene": real(web)["light"][0]["--s3"]})
+        assert "--on-scene" in pale and "--s3" in pale, "a name nobody can read on its scene is not seen: " + pale
+
+    @test
     def the_pages_of_an_image_are_counted_as_the_board_does():
         tool = load("psram_pages", os.path.join(ROOT, "host", "esp32-web", "tools", "psram_pages.py"))
 

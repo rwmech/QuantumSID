@@ -1,6 +1,6 @@
 # QuantumBand
 
-<!-- manual name=QuantumBand logo=".mark svg" subtitle="The main board: one keyboard, the clock and every instrument of the band" date=2026-12-21 print="All of this and more is in the manual to print, docs/manuals/band.pdf in the project." colophon="QuantumSID is free software and open hardware by Robert Mech. Firmware and pages: GPL-3.0-or-later. Hardware: CERN-OHL-S-2.0. The screenshots show the page against a stand-in for the boards on a PC, with made-up instruments, names and addresses. This manual and the guide on the page are made from one text, docs/manuals/band.md." -->
+<!-- manual name=QuantumBand logo=".mark svg" subtitle="The main board: one keyboard, the clock and every instrument of the band" date=2026-12-22 print="All of this and more is in the manual to print, docs/manuals/band.pdf in the project." colophon="QuantumSID is free software and open hardware by Robert Mech. Firmware and pages: GPL-3.0-or-later. Hardware: CERN-OHL-S-2.0. The screenshots show the page against a stand-in for the boards on a PC, with made-up instruments, names and addresses. This manual and the guide on the page are made from one text, docs/manuals/band.md." -->
 
 <!--
   The source of the manual of the main board and of the guided tours on its page. How to write
@@ -53,7 +53,7 @@ The bar at the top is on every screen: the four screens of the page, two lamps t
 
 #### The four screens
 <!-- step top-screens target="header.top nav" -->
-Live has the clock and the instruments. Looper records and plays a loop for each instrument. Knobs has the knobs that always do the same. Settings has Wi-Fi, the light, the radio in numbers and updates.
+Live has the clock and the instruments. Looper records loops and puts them in order as a song. Knobs has the knobs that always do the same. Settings has Wi-Fi, the light, the radio in numbers and updates.
 
 #### Instruments and keyboard
 <!-- step top-lamps target="header.top .lamps" -->
@@ -187,19 +187,27 @@ An instrument whose player has chosen this band on its own page. It waits here u
 
 A loop for each instrument of the band, recorded from the keyboard at the main board. All loops follow the clock of the band. On the left the loops of all instruments, on the right the one you chose, with its notes as a roll and as rows of steps.
 
-<!-- shot looper-screen go=#loops size=1440x1000 areas caption="The Looper screen." -->
+The screen has two views of the same song. This chapter is about the Looper, the next one about the Arranger, which puts the loops in order.
+
+<!-- shot looper-screen go=#looper size=1440x1000 areas caption="The Looper screen." -->
 
 ### Clock and recording
 
 <!-- tour loop-clock area=".loop-transport" go=#loops -->
 
-The song that is open, the clock of the band, the same as on the Live page, and how a new loop is recorded.
+The view of the song, the song that is open, the clock of the band, the same as on the Live page, and how a new loop is recorded.
 
-<!-- shot loop-clock go=#loops size=1440x900 -->
+<!-- shot loop-clock go=#looper size=1440x900 -->
+
+#### Looper and Arranger
+<!-- step loop-views target=".loop-views" -->
+Two views of the same song. Looper has a loop for each instrument, to record and play by hand. Arranger puts them in order. The clock, the song, undo and the notes are the same in both, and what plays or records goes on when you change.
+
+The browser remembers the view. `http://quantumband.local/#looper` and `/#arranger` open the page with one of them.
 
 #### The Song key
 <!-- step song-key target=".loop-transport [data-do=shelf]" -->
-First in the bar of the clock, with the name of the open song and a * while it is not saved. It opens a sheet from the top with the songs kept on the board, up to 64: New, Save, Save as new, Upload MIDI file and Download MIDI file, and for each song Rename, Duplicate, Download and Delete.
+Has the name of the open song and a * while it is not saved. It opens a sheet from the top with the songs kept on the board, up to 64: New, Save, Save as new, Upload MIDI file and Download MIDI file, and for each song Rename, Duplicate, Download and Delete.
 
 <!-- shot loop-sheet go=#loops size=1440x900 do="click:.loop-transport [data-do=shelf]; wait:600" clip=".loop-shelf" margin="14,96" caption="The Song key, and the sheet it opens" -->
 
@@ -230,13 +238,13 @@ Record slowly, then play it faster.
 4 for most songs, 3 for a waltz. Loops are counted in bars of this length.
 
 #### Recording starts
-<!-- step loop-start target=".loop-transport .loop-set:has([data-do=start])" -->
+<!-- step loop-start target=".loop-transport .loop-set:has([data-do=start])" show=".loop-views [data-view=looper]" -->
 On the next bar line, at least a beat away, or with the first key you press. The first key is beat 1 then, and it starts the band if it stands still.
 
 If the band stands still, Record starts it and gives you one bar to get ready, with a click on each beat. For more bars to get ready, use Lead-in beside Record.
 
 #### New loop
-<!-- step loop-new target=".loop-transport .loop-set:has([data-do=newBars])" -->
+<!-- step loop-new target=".loop-transport .loop-set:has([data-do=newBars])" show=".loop-views [data-view=looper]" -->
 How many bars a loop gets that has nothing in it yet, or Until I stop. When it is full it starts over, and what you play then is added, or recording ends there.
 
 Until I stop makes the loop as long as you played, to the nearest bar. Take 4 bars for chords and 1 for drums.
@@ -246,6 +254,12 @@ Until I stop makes the loop as long as you played, to the nearest bar. Take 4 ba
 Clicks on every beat while the clock of the band runs, recording or not. The click sounds in this browser and is never recorded. With it off, the page clicks only during a lead-in.
 
 The first beat of a bar is higher and louder. No instrument gives up a voice for it. A browser lets a page sound only after you have pressed something on it, so the first press of Record, Run or the Metronome is enough. After 30 s without a click the page lets its sound rest. Safari on an iPad may then want another press before it clicks again: not tried yet. The board keeps the switch, off from the start. How the click is kept on the beat: host/esp32-web/main_board/loops/README.md.
+
+#### Undo and redo
+<!-- step loop-undo target=".loop-transport .loop-set:has([data-do=undo])" -->
+Takes back the last change of the song, and does it again: a take with its retries, a clear, an edit, a mute, the tempo, a scene or a block of the order. The key says what it takes back. The board keeps them, so they work from every page that is open.
+
+A tempo turned by a knob or tapped is no step. Ctrl Z and Ctrl Y do the same.
 
 #### Step
 <!-- step loop-step target=".loop-transport .loop-set:has([data-do=step])" -->
@@ -257,21 +271,23 @@ Notes between two rows keep their exact time and have a small orange mark: above
 
 <!-- tour loop-song area=".loop-songbar" go=#loops -->
 
-The order of the scenes of the song, played from its start. The songs kept on the board are under the Song key at the top.
+Plays the scenes of the song in their order, from the start. The Arranger shows and changes that order. The songs kept on the board are under the Song key at the top.
 
 <!-- shot loop-song go=#loops size=1440x900 -->
 
 #### Play song
 <!-- step song-play target=".loop-songbar .loop-set:has([data-do=songPlay])" -->
-Plays the song from its beginning, once a MIDI file has been loaded, and sets the sounds it keeps on its instruments again. It starts the clock of the band if it stands still. Stop song ends it.
+Plays the song from its beginning and sets the sounds it keeps on its instruments again. It starts the clock of the band if it stands still. Stop song ends it. Beside them is the block of the order that plays now.
+
+A song has an order once you made one in the Arranger, or loaded a MIDI file that has one.
 
 ### The loops of the band
 
-<!-- tour loop-list area=".loop-list" go=#loops -->
+<!-- tour loop-list area=".loop-list" go=#looper -->
 
 One line for each instrument of the band, in the order of their numbers. Each has its loop and the keys for it.
 
-<!-- shot loop-list go=#loops size=1440x1000 clip=".loop-lay > div:first-child" -->
+<!-- shot loop-list go=#looper size=1440x1260 clip=".loop-lay > div:has(.loop-list)" -->
 
 #### Choose
 <!-- step loop-choose target=".loop-list .loop-track .loop-number" -->
@@ -305,6 +321,12 @@ The loop of the instrument you chose, to record, play and edit, step by step.
 
 <!-- shot loop-one go=#loops size=1440x1300 hide="#keys" -->
 
+#### Pattern
+<!-- step one-pattern target=".loop-one .loop-patterns" -->
+An instrument has 16 patterns, so 16 loops. The number that is lit is shown below, to look at and edit. The one with a line under it is open: the loop that Play and Record use. Use this one opens the pattern that is shown.
+
+The numbers that have notes are here, and + takes the next empty one. Picking a pattern changes nothing on the board, also while a song plays: it is no step for Undo and does not mark the song as changed. Play and Record open the pattern that is shown first.
+
 #### Record and play
 <!-- step one-push target=".loop-one .loop-head [data-do=record]" -->
 Record, play or take over, and mute, as in the list on the left.
@@ -320,10 +342,6 @@ The first beat of a bar clicks higher. The board keeps the number of bars. Press
 Throws the take away, so that the loop is as it was before it, and records again from the same bar of the loop, with the lead-in again if it had one.
 
 A take and its retries are one step for Undo. Retry works once the take has begun, not during its lead-in.
-
-#### Undo and redo
-<!-- step one-undo target=".loop-one .loop-head [data-do=undo]" -->
-Takes back the last change of the song, and does it again: a take with its retries, a clear, an edit, a mute, the tempo or the beats in a bar. The key says what it takes back. A tempo turned by a knob or tapped is no step. The board keeps them, so they work from every page that is open.
 
 #### Stop
 <!-- step one-stop target=".loop-one .loop-head [data-do=stop]" -->
@@ -381,6 +399,90 @@ What is at the cursor: note, velocity, time and length of a note, or the value o
 Earlier sends the notes of this loop a few milliseconds earlier, for a sound that takes time before you hear it. Less than 0 makes them later.
 
 > Note: The looper has been tried on the boards. Lead-in, the metronome, Retry and the bars, with drag and drop and their panel, are new and have not been tried on a board yet.
+
+## Arranger
+
+The Looper screen seen as a song: which instrument plays what, and when. Scenes say who plays which pattern, and the order puts the scenes one after the other. Press Arranger at the top left of the Looper screen.
+
+<!-- shot arranger-screen go=#arranger size=1440x1000 settle=6 areas caption="The Arranger." -->
+
+To make a song of loops:
+
+- Record a loop for each instrument on the Looper. Another pattern of the same instrument is a second loop, for another part of the song.
+- In the Arranger, From loops makes a scene of the patterns that are open now. Give it a name, such as Verse.
+- + Scene or Copy makes the next one. Click its cells and pick what each instrument plays in it.
+- Drag the scenes onto the order, or press To the order. Drag the right edge of a block to change its length.
+- Play song.
+
+> Not tried on a board: The Arranger has been tried in PC tests and against the mock server, which runs the looper of the board. Not on a board yet.
+
+### The order
+
+<!-- tour arr-order area=".arr-song" icon=".arr-barword" inside go=#arranger -->
+
+The song from left to right. Each block is a scene, and under it is what each instrument plays there.
+
+<!-- shot arr-order go=#arranger size=1440x700 clip=none do="click:.arr-block:nth-child(3); wait:300" -->
+
+#### Blocks
+<!-- step arr-blocks target=".arr-song .arr-order" optional -->
+Each block is a scene, as long as its bars. Drag it to another place, or drag its right edge to make it longer or shorter. A finger holds a block for a moment, then drags. + Block at the end puts the scene that is picked there.
+
+A song has up to 128 blocks of 1 to 255 bars. A new block is as long as the longest pattern of its scene. With a block in the focus of the keyboard, the arrows go from block to block, Alt and an arrow moves it, + and - change its bars, and Delete takes it out. A key that is held down is one step for Undo, and Delete takes one block each time it is pressed. Escape ends a drag.
+
+#### The numbers of the bars
+<!-- step arr-ruler target=".arr-song .arr-ruler" optional -->
+Click a number, and the song plays from that bar. The band starts if it stands still.
+
+The line shows where the song is. The counter at the top counts from Run, so the bar of the song is said beside Stop song.
+
+#### Lanes
+<!-- step arr-lanes target=".arr-song .arr-lane" optional -->
+What an instrument plays in each block, as a small picture of the notes. A dashed box is silent, and an arrow means that it goes on with the pattern before. Click one, and its notes are below, to edit. That opens nothing and is no step for Undo.
+
+M mutes the instrument and S plays only this one, as on the Looper. A narrow window leaves these two out. A place whose instrument is gone keeps its lane while a scene has a pattern for it, and is silent.
+
+#### Repeat
+<!-- step arr-repeat target=".arr-tools [data-do=arrRepeat]" -->
+While it is lit, the song begins again after its last block. It is kept in the song.
+
+#### Zoom and Follow
+<!-- step arr-zoom target=".arr-tools .loop-set:has([data-do=arrZoom])" -->
+Three sizes, to see all of a long song or the notes of a few bars. While Follow beside it is lit, the picture goes along with the line that plays. Scroll it by hand, and it stays where you put it, until you press Follow.
+
+#### The block that is picked
+<!-- step arr-entry target=".arr-entrytools" -->
+Click a block and change it here: its scene, its bars with minus and plus, Earlier and Later, Copy and Delete. Play from here starts the song at that block. All that can be dragged can be done with these keys too.
+
+### The scenes
+
+<!-- tour arr-scenes area=".arr-scenes" icon=".arr-scenes .arr-head .loop-label" go=#arranger -->
+
+A scene says what every instrument plays at the same time. A song has up to 32 of them.
+
+<!-- shot arr-scenes go=#arranger size=1440x1000 margin=14 -->
+
+#### The table
+<!-- step arr-table target=".arr-scenes .arr-table" optional -->
+A row for each scene and a column for each instrument. A number is a pattern, a line is silent, and an arrow goes on with what it played before. Click a cell to pick it, or drag the name of a scene onto the order.
+
+The arrow keys go from cell to cell. The editor beside it shows the pattern of the cell.
+
+#### What it plays
+<!-- step arr-choices target=".arr-scenes .arr-choices" optional -->
+What the instrument of the picked cell plays in that scene: nothing, on with what it played before, or one of its 16 patterns. Dashed ones have no notes yet. Pick one and write or record them.
+
+A change of a scene is heard in every block of it.
+
+#### Name, To the order, Copy, Delete
+<!-- step arr-scene target=".arr-scenes .loop-set:has([data-do=arrName])" optional -->
+The scene that is picked. To the order puts it behind the block that is picked, or at the end. Delete takes its blocks out of the order too, and one Undo brings all of it back.
+
+A name has 23 letters at most, fewer with accents. Without one it is called by its number.
+
+#### From loops, + Scene
+<!-- step arr-new target=".arr-scenes .arr-head .loop-push" -->
+From loops makes a scene of the patterns that are open on the Looper now. Instruments whose loop is empty are silent in it. + Scene makes one in which all are silent.
 
 ## Knobs
 

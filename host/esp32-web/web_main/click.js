@@ -16,7 +16,9 @@
  * pings, the first beat of a bar higher and louder. Nothing is fetched.
  *
  * A browser lets a page sound only after somebody has pressed something on it. Every press on
- * the page tries, so the first press of Record, Play or the Metronome is enough.
+ * the page tries, so the first press of Record, Play or the Metronome is enough. Not Tap: starting
+ * the audio holds the page up for 0.2 to 1.2 s, measured in Brave, and the first tap would go to
+ * the board that much late. The first click starts it then, the page has been pressed by that time.
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -134,7 +136,8 @@ const CLICK = (() => {
     start(which) {
       wants = which;
       if (!timer) timer = setInterval(tick, EVERY_MS);
-      for (const kind of ['pointerdown', 'keydown']) addEventListener(kind, wake, { capture: true, passive: true });
+      const pressed = (e) => { if (!e.target.closest?.('#tap')) wake(); };
+      for (const kind of ['pointerdown', 'keydown']) addEventListener(kind, pressed, { capture: true, passive: true });
     },
     // Beats of the plan changed: what is handed to the audio and has not begun goes, and is
     // planned again. A click that sounds already is not cut short

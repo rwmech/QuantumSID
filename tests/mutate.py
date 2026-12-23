@@ -763,6 +763,8 @@ BUGS += [
     ("song_from_a_bar_that_goes_away_before_it_starts", SONG, "           at < song_->order[moved.to[entry]].bars;", "           true;"),
     ("song_from_a_bar_that_goes_away_before_it_starts", SONG, "      t.aim = song_new_ || c.bar >= 0", "      t.aim = c.bar >= 0"),
     ("song_from_a_bar_that_goes_away_before_it_starts", SONG, "  const bool begins = playing < 0 && tick < song_opens_;", "  const bool begins = playing < 0 && tick < song_from_;"),
+    ("song_from_a_bar_that_goes_away_with_an_early_instrument", SONG, "    if (begins && wants >= 0 && wants == before", "    if (false && wants >= 0 && wants == before"),
+    ("song_from_a_bar_that_stays_with_an_early_instrument", SONG, "      t.aim = floor_mod(t.part.origin() - song_from_ - c.bar * bar, ticks(*had)) != 0;", "      t.aim = true;"),
     ("song_opens_another_pattern", SONG, " && recording(what.track)) return false;", " && false) return false;"),
     ("midi_file_keeps_the_names", "common/band_midi_file.cpp", "  if (size == 0) return;\n  out.big(static_cast<uint32_t>(2", "  out.big(static_cast<uint32_t>(2"),
     ("midi_file_keeps_the_names", "common/band_midi_file.cpp", "    put_names(b, s);\n", ""),
@@ -1031,6 +1033,14 @@ BUGS += [
     ("looper_retry", "common/band_looper.cpp",
      "  const int64_t earliest = take.lead ? next_bar(track, now) + take.lead * bar : tick + kTicks;",
      "  const int64_t earliest = tick + kTicks;"),
+    # The take as new in place, and what a retry keeps of the old one
+    ("looper_take_as_new", "common/band_looper.cpp", "  renew(take);\n  take.on = true;\n  take.over = over;", "  take.on = true;\n  take.over = over;"),
+    ("looper_retry", "common/band_looper.cpp", "  renew(take);  // and what was played and is not in the loop yet goes with it\n", ""),
+    ("looper_take_as_new", "common/band_looper.cpp", "    take.before = was.before;  // what the track was about to do before the first try\n", ""),
+    ("looper_take_as_new", "common/band_looper.cpp", "  take.bars = was.bars;\n", ""),
+    ("looper_retry", "common/band_looper.cpp", "  take.lead = was.lead;\n", ""),
+    ("looper_take_as_new", "common/band_looper.cpp", "  take.asked_order = was.asked_order;\n", ""),
+    ("looper_take_as_new", "common/band_looper.cpp", "  take.fresh = fresh;\n  take.open = fresh", "  take.open = fresh"),
     # Each of the two other calls of keep_before() is caught alone (rv-looper4)
     ("looper_retry_keeps_the_loop_as_the_take_begins", "common/band_looper.cpp",
      "      if (!take.kept && tick >= take.starts) keep_before(i);\n", ""),

@@ -127,8 +127,8 @@
     await test('undo goes back one by one', () => { type('KeyZ', { ctrlKey: true }); type('KeyZ', { ctrlKey: true }); }, () => has(['0 480 0 0 73 79', '0 240 0 1 72 100']));
     await test('and redo forward', () => { type('KeyY', { ctrlKey: true }); type('KeyY', { ctrlKey: true }); }, () => has(['0 240 0 1 72 100', '0 480 0 0 73 79']));
     await test('undo is of the song, and says what it takes back', () => inOne('mute').click(),
-      () => state.loops.past.undo?.what === 'mute' && inOne('undo').title === 'Undo Mute of ' + nameOf(0) && !inOne('undo').disabled && inOne('redo').disabled);
-    await test('and takes back a mute', () => inOne('undo').click(), () => !loopAt(0).mute && inOne('redo').title === 'Redo Mute of ' + nameOf(0));
+      () => state.loops.past.undo?.what === 'mute' && up('undo').title === 'Undo Mute of ' + nameOf(0) && !up('undo').disabled && up('redo').disabled);
+    await test('and takes back a mute', () => up('undo').click(), () => !loopAt(0).mute && up('redo').title === 'Redo Mute of ' + nameOf(0));
     await test('a page that is behind is told so', () => send(0, '/api/loops', JSON.stringify({ do: 'undo', past: state.loops.past.changes + 1 })),
       () => toastIs(/changed meanwhile/) && !loopAt(0).mute);
     await test('undo waits for the state after the last answer', async () => {
@@ -221,7 +221,7 @@
     type('KeyC', { ctrlKey: true });
     await test('what does not fit is said', () => { at(rowsOf(copyNow()) - 2, 0); type('KeyV', { ctrlKey: true }); }, async () => toastIs(/The loop ends there, so 1 did not fit/) && (await board()).length === 5);
     await test('all of it up an octave, in one step', () => { type('KeyA', { ctrlKey: true }); type('ArrowUp', { ctrlKey: true, shiftKey: true }); }, async () => (await board()).filter((e) => !e.kind).every((e) => e.a === 84));
-    await test('taken back in one step', () => inOne('undo').click(), async () => (await board()).filter((e) => !e.kind).every((e) => e.a === 72));
+    await test('taken back in one step', () => up('undo').click(), async () => (await board()).filter((e) => !e.kind).every((e) => e.a === 72));
     await test('twice as long, with the same in it again', async () => { pick(inOne('voices'), '2'); inOne('twice').click(); }, async () => loopAt(0).bars === 2 && (await board()).length === 10);
     await test('and half of it', () => inOne('half').click(), async () => loopAt(0).bars === 1 && (await board()).length === 5);
     await test('a bar to another', async () => { inOne('moreBars').click(); await until(() => rowsOf(copyNow()) === 32); at(0, 0); inOne('copyBar').click(); at(16, 0); inOne('pasteBar').click(); }, async () => (await board()).filter((e) => e.at >= 3840 && e.at < 7680).length === 5);
@@ -246,7 +246,7 @@
       at(placeOf(p, p.events[i]).row, p.events[i].column * 2);
       type('Delete');
     }, async () => toastIs(/changed meanwhile/) && copyNow().events.every((e) => e.a !== 1) && (await board()).length === copyNow().events.length);
-    await test('clear, and back', async () => { inOne('clear').click(); await until(async () => !(await board()).length); inOne('undo').click(); }, async () => (await board()).length > 5);
+    await test('clear, and back', async () => { inOne('clear').click(); await until(async () => !(await board()).length); up('undo').click(); }, async () => (await board()).length > 5);
     await test('a finger selects with Select', () => {
       const cell = (row, field) => all.querySelector('[data-row="' + row + '"] [data-field="' + field + '"]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
       inOne('pick').click();
@@ -690,7 +690,7 @@
     await test('with an order of scenes it can be played and stopped', async () => {
       await until(() => !songBar('songPlay').disabled);
       songBar('songPlay').click();
-    }, () => state.loops.song.playing && state.clock.running && /Scene 1 of/.test(all.querySelector('[data-show="songPlace"]').textContent) && !songBar('songStop').disabled, 8000);
+    }, () => state.loops.song.playing && state.clock.running && /Block 1 of/.test(all.querySelector('[data-show="songPlace"]').textContent) && !songBar('songStop').disabled, 8000);
     await test('stop', () => songBar('songStop').click(), () => !state.loops.song.playing && songBar('songStop').disabled, 8000);
     await test('its sounds too, when asked', async () => {
       choose(other, 'other.mid');
@@ -1031,7 +1031,7 @@
       await inLine;
     }, async () => await hasOn(0, [A, N3]) && await hasOn(1, [note(0, 62)]));
     await until(() => state.loops.past.changes > undosWere);
-    inOne('undo').click();
+    up('undo').click();
     await until(async () => await hasOn(0, [A, N2, N3]) && await hasOn(1, []));
     const errorsWere = problems.length;
     await test('Escape in the middle of a drag ends it, and the rest of it moves nothing', async () => {
@@ -1054,7 +1054,7 @@
     let before = steps();
     await test('dragged, a bar moves and takes the place of what was there', () => drag(keyOf(0, 0), keyOf(0, 2)), () => hasOn(0, [N2, note(2 * B, 60)])
       && bars?.from === 2 && keyOf(0, 2).getAttribute('aria-pressed') === 'true');
-    await test('in one step for undo, which takes it all back', async () => { await until(() => steps() === before + 1); inOne('undo').click(); }, () => hasOn(0, [A, N2, N3]));
+    await test('in one step for undo, which takes it all back', async () => { await until(() => steps() === before + 1); up('undo').click(); }, () => hasOn(0, [A, N2, N3]));
     before = steps();
     let asked = 0;
     await test('dropped where it is, nothing happens and nothing is sent', async () => {
@@ -1082,9 +1082,9 @@
       async () => await hasOn(0, [A, N3]) && await hasOn(1, [note(0, 62)]) && bars?.track === 1 && bars.from === 0);
     await test('a loop too short for them gets longer', async () => { clickBar(keyOf(0, 0)); clickBar(keyOf(0, 2), { shiftKey: true }); await drag(keyOf(0, 0), keyOf(1, 1, true)); },
       async () => loopAt(1).bars === 4 && await hasOn(1, [note(0, 62), note(B, 60), note(3 * B, 64)]) && await hasOn(0, []));
-    await test('and one undo takes back the move in both loops', async () => { await until(() => steps() === before + 2); inOne('undo').click(); },
+    await test('and one undo takes back the move in both loops', async () => { await until(() => steps() === before + 2); up('undo').click(); },
       async () => await hasOn(0, [A, N3]) && await hasOn(1, [note(0, 62)]) && loopAt(1).bars === 2);
-    await test('Undo says what it takes back', null, () => state.loops.past.undo?.what === 'move' && /move of bars/.test(inOne('undo').title));
+    await test('Undo says what it takes back', null, () => state.loops.past.undo?.what === 'move' && /move of bars/.test(up('undo').title));
     await loopIs(0, 2, [note(100, 60)]);
     await loopIs(1, 2, []);
     await test('right after a drop into another loop, an edit there names the number it has now', async () => {
@@ -1191,7 +1191,7 @@
       inPanel('barLater').click();
       await inLine;
     }, async () => await hasOn(0, [note(120, 60), N2]) && said('barMs') === '5.2 ms at 120 bpm');
-    await test('presses within a second are one step for undo', async () => { await until(() => steps() === before + 1); await wait(200); inOne('undo').click(); },
+    await test('presses within a second are one step for undo', async () => { await until(() => steps() === before + 1); await wait(200); up('undo').click(); },
       () => hasOn(0, [note(100, 60), N2]));
     await test('Earlier by a tick, round the start of the loop', async () => {
       clickBar(keyOf(0, 0));

@@ -91,6 +91,10 @@ void state(Json &j, const Filled &f);
 // the whole song and name no track. They name the number of the past that the page has seen
 // ("past"), and are refused if it has changed since, so that nobody takes back what he has not seen
 const char *change(band::Looper &l, band::Looper::Host &host, const cJSON *body, uint64_t now);
+// The number for the answer to that request: of the pattern that it names as "slot", or of the open
+// one. The track has to be one there is. The page edits patterns that are not open, and its next
+// edit of the same one needs this number
+uint32_t answer(const band::Looper &l, const cJSON *body, int track);
 
 // Events to take out and to put in, all of them or none: track (1), slot (1), how many (2), the
 // number the loop had when they were made (4), the id of the instrument (6, not looked at here),

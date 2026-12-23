@@ -86,6 +86,8 @@
 #loops-screen .loop-pads .key { min-height: 52px; padding: 0; font-size: 13px; }
 .loop-free { display: flex; align-items: center; gap: 14px; height: 34px; padding: 0 14px; border: 1px dashed var(--line); margin-top: -1px; }
 .loop-dot { width: 14px; height: 14px; border-radius: 50%; background: currentColor; }
+/* These keys are small, so the icon stands over their corner */
+.loop-one .map-frame > .map-key:not(.on) { top: -4px; right: -3px; }
 .key.loop-rec { color: var(--rec-text); border-color: var(--rec-edge); }
 .key.loop-rec[aria-pressed="true"] { background: var(--rec); border-color: var(--bad); color: var(--on-rec); box-shadow: 0 0 14px rgba(var(--rec-glow), .6); }
 .key.loop-yours { background: var(--head); color: var(--panel); border-color: var(--bright); }  /* --head on --panel is checked, so this is too */

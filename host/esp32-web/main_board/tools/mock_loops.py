@@ -9,7 +9,7 @@
 #   python main_board/tools/mock_loops.py   then open http://localhost:8082/#loops
 #   --port 8090         another port
 #   --cxx g++           the compiler
-#   --demo              loops to look at, and the clock runs
+#   --demo              loops to look at, and the clock runs. With a song of five scenes for the Arranger
 #   Everything else goes to mock_main.py. With --frozen there the clock of the looper stands still too
 #
 # From the address bar or a script, besides what mock_main.py has:
@@ -426,10 +426,12 @@ class LoopHandler(Handler):  # noqa: F821
                     if text.count(old) != 1:
                         raise SystemExit("%s has changed, look at PATCHES: %s" % (name, old))
                     text = text.replace(old, new)
-            if name == "index.html" and url.query.split("&")[0] == "test":  # ?test&only=bars runs only that part
-                text = text.replace("</body>", '<script src="/loops_test.js"></script>\n</body>')
+            # ?test&only=bars runs only that part, and ?test=arranger the test of the Arranger
+            script = {"test": "loops_test.js", "test=arranger": "arrange_test.js"}.get(url.query.split("&")[0])
+            if name == "index.html" and script:
+                text = text.replace("</body>", '<script src="/%s"></script>\n</body>' % script)
             return self.reply(200, text.encode(), TYPES[os.path.splitext(name)[1]])  # noqa: F821
-        if name == "loops_test.js":
+        if name in ("loops_test.js", "arrange_test.js"):
             with open(os.path.join(HERE, name), encoding="utf-8") as f:
                 return self.reply(200, f.read().encode(), TYPES[".js"])  # noqa: F821
         return Handler.do_GET(self)  # noqa: F821
@@ -526,14 +528,14 @@ def event(at, length, key, velocity, column=0, kind=0):
     return struct.pack("<Q", at | length << 21 | kind << 42 | column << 45 | key << 48 | velocity << 55)
 
 
-def put(track, bars, events):
+def put(track, bars, events, slot=0):
     """As the page does it, see loop_json.h: each change names the number the loop had."""
-    changed = json.loads(engine.ask("S"))["loops"]["tracks"][track]["changed"]
-    wrong, changed, _ = engine.request("C", json.dumps(dict(do="length", track=track, bars=bars, changed=changed)))
+    changed = struct.unpack("<I", bytes.fromhex(engine.ask("P", track, slot))[:4])[0]
+    wrong, changed, _ = engine.request("C", json.dumps(dict(do="length", track=track, slot=slot, bars=bars, changed=changed)))
     assert not wrong, wrong
     for i in range(0, len(events), 256):
         part = events[i:i + 256]
-        head = bytes([track, 0]) + struct.pack("<HI", len(part), changed) + bytes(8)
+        head = bytes([track, slot]) + struct.pack("<HI", len(part), changed) + bytes(8)
         wrong, changed, _ = engine.request("E", (head + b"".join(b"\2" + bytes(8) + e for e in part)).hex())
         assert not wrong, wrong
 
@@ -557,6 +559,20 @@ def demo():
         + [event(s * 240 + dice.randrange(30), 100, 42, 58 + dice.randrange(30), 2) for s in range(16)])
     put(2, 4, [event(b * 3840 + s * 240, 900, k, 80 - j * 3, j) for b, c in enumerate(chords) for s in (0, 6, 10) for j, k in enumerate(c)])
     put(3, 8, [event(b * 3840, 3800, k - 12, 60, j) for b, c in enumerate(chords) for j, k in enumerate(c)])
+    # The other patterns of the song, and the song
+    put(0, 4, [event(b * 3840 + s * 240, 700, 45 + (0, 7, 12)[i % 3], 90) for b in range(4) for i, s in enumerate((0, 6, 12))], 1)
+    put(0, 4, [event(b * 3840 + s * 240, 240, c[i % 3] + 12 * (i % 2), 84 + i, i % 3) for b, c in enumerate(chords) for i, s in enumerate(range(0, 16, 2))], 2)
+    put(1, 2, [event(s * 240, 120, 36, 118) for s in range(0, 32, 4)] + [event(s * 240, 100, 42, 70 + s, 2) for s in range(2, 32, 4)], 1)
+    put(1, 1, [event(s * 240, 120, 38 + s % 3, 60 + s * 4, s % 2) for s in range(16)], 2)
+    put(2, 4, [event(b * 3840, 3600, k, 70, j) for b, c in enumerate(chords) for j, k in enumerate(c)], 1)
+    put(3, 4, [event(b * 3840 + s * 960, 900, chords[b][s % 3] + 12, 74) for b in range(4) for s in range(4)], 1)
+    song = [dict(do="addScene", name=n) for n in ("Intro", "Verse", "Chorus", "Break", "Outro")]
+    cells = ((1, -1, -1, 0), (0, 0, 0, -1), (2, 0, 0, 1), (-2, 2, 1, -1), (1, 1, -1, 0))
+    song += [dict(do="setCell", scene=s, track=t, play=p) for s, row in enumerate(cells) for t, p in enumerate(row) if p != -1]
+    song += [dict(do="addEntry", scene=s, bars=b) for s, b in ((0, 4), (1, 8), (2, 8), (1, 8), (2, 8), (3, 4), (2, 8), (4, 4))]
+    for one in song:
+        wrong, _, _ = engine.request("C", json.dumps(dict(one, changed=json.loads(engine.ask("G"))["changed"])))
+        assert not wrong, wrong
     for track in (0, 1, 2):
         engine.request("C", json.dumps(dict(do="play", track=track)))
     engine.tell("R", engine.now() - 2500000)

@@ -3566,6 +3566,155 @@ TEST(a_loop_that_turns_a_kept_setting_never_marks_the_song)
     }
 }
 
+namespace {
+// A song with the patterns 0 and 1 of the instrument, each in an entry of its own, or only the first
+bool in_a_song(Stage &s, int bars, int more)
+{
+    for (const std::string &edit : {std::string(R"({"do":"addScene"})"), std::string(R"({"do":"copyScene","scene":0})"),
+                                    std::string(R"({"do":"setCell","scene":0,"track":0,"play":0})"), std::string(R"({"do":"setCell","scene":1,"track":0,"play":1})"),
+                                    R"({"do":"addEntry","scene":0,"bars":)" + std::to_string(bars) + "}", std::string(R"({"do":"repeatSong","on":true})")}) {
+        if (!CHECK(!edit_song(s, edit.c_str()))) {
+            return false;
+        }
+    }
+    return !more || CHECK(!edit_song(s, (R"({"do":"addEntry","scene":1,"bars":)" + std::to_string(more) + "}").c_str()));
+}
+
+void start(Stage &s)
+{
+    CHECK(!song(s, ",\"play\":0"));
+    s.main->start_clock(s.now + 50000);
+    s.woken = true;
+}
+}  // namespace
+
+// A pattern that the song cuts off before its end each time, or now and then, hides nothing either
+TEST(a_song_that_cuts_a_pattern_short_does_not_hide_a_changed_sound)
+{
+    for (int entry : {2, 6}) {
+        Stage s;
+        if (!sid_band(s, false)) {
+            return;
+        }
+        s.pass(2000);
+        CHECK(!s.ask("length", &s.unit, 0, ",\"bars\":4"));
+        for (uint32_t bar = 0; bar < 4; bar++) {
+            CHECK(put_control(s, bar * 3840 + 100, 64, 127));
+            CHECK(put_control(s, bar * 3840 + 2000, 64, 0));
+        }
+        CHECK(in_a_song(s, entry, 0));
+        CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+        start(s);
+        s.pass(40000);
+        CHECK(!song_now(s).unsaved);
+        for (int i = 0; i < 12; i++) {
+            s.unit.sid_value[18] = static_cast<uint16_t>(20 + i);
+            s.pass(500);
+            CHECK(song_now(s).unsaved);
+            CHECK(!shelf(s, R"({"do":"save"})"));
+            s.pass(2200);
+            CHECK(!song_now(s).unsaved);
+        }
+    }
+}
+
+// The last bar of a pattern, which turns a setting, is played only once in 14. What is known of the
+// others says nothing about it, and what is known of it is not forgotten over them
+TEST(a_bar_that_the_song_seldom_plays_is_known_apart_from_the_others)
+{
+    Stage s;
+    if (!sid_band(s, false)) {
+        return;
+    }
+    s.pass(2000);
+    CHECK(!s.ask("length", &s.unit, 0, ",\"bars\":4"));
+    for (uint32_t bar = 0; bar < 4; bar++) {
+        CHECK(put_control(s, bar * 3840 + 100, 64, 127));
+        CHECK(put_control(s, bar * 3840 + 2000, 64, 0));
+    }
+    CHECK(put_control(s, 3 * 3840 + 1000, 74, 90));
+    CHECK(in_a_song(s, 2, 0));
+    for (int bars : {2, 2, 2, 2, 4}) {
+        CHECK(!edit_song(s, (R"({"do":"addEntry","scene":0,"bars":)" + std::to_string(bars) + "}").c_str()));
+    }
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+    Turned turned(s);
+    const auto to = [](int) { return 33; };
+    const auto turns = [&](int row, int value) {
+        s.unit.sid_value[row] = static_cast<uint16_t>(value);
+        CHECK(turned.pass(200, 18, to, true));
+        CHECK(!shelf(s, R"({"do":"save"})"));
+    };
+    start(s);
+    for (int i = 0; i < 3; i++) {  // 28 s each: 5 times 2 bars, then 4
+        turned.pass(10000, 18, to);
+        turns(18, 50 + i);
+        turned.pass(17000, 18, to);  // the loop has turned it back
+        CHECK_EQ(s.unit.sid_value[18], 33);
+        if (i == 1) {  // while the last bar plays, for the second time since this one has moved
+            turns(20, s.unit.sid_value[20] ? 0 : 1);
+        } else {
+            turned.pass(200, 18, to);
+        }
+        turned.pass(600, 18, to);
+    }
+}
+
+// Two patterns that turn a setting, in entries that cut them off or not, muted, started from another
+// place, and somebody who turns that setting and another one in between. After each save the loop
+// alone must not mark the song, whatever it puts back
+TEST(a_loop_that_is_cut_off_never_marks_the_song)
+{
+    int seen = 0, tries = 0;
+    for (uint32_t seed = 1; seed <= 16; seed++) {
+        test::Random random(seed * 977);
+        const auto r = [&](int most) { return static_cast<int>(random.below(static_cast<uint32_t>(most))); };
+        Stage s;
+        if (!sid_band(s, false)) {
+            return;
+        }
+        s.pass(2000);
+        const int bars = 1 + r(4);
+        CHECK(!s.ask("length", &s.unit, 0, ",\"bars\":" + std::to_string(bars)));
+        for (int i = 0; i < 4; i++) {
+            CHECK(put_control(s, static_cast<uint32_t>(r(bars * 3840 - 40)), 74, static_cast<uint8_t>(20 + r(80))));
+        }
+        for (int i = 0; i < 2; i++) {
+            const uint8_t msg[3] = {0xB0, 74, static_cast<uint8_t>(20 + r(80))};
+            band::Event e;
+            CHECK(band::make_event(msg, static_cast<uint32_t>(r(3800)), e) && !s.edit(s.unit, 0, {false, true, {}, e}, s.changed_of(0, 1), 1));
+        }
+        CHECK(in_a_song(s, 1 + r(5), 1 + r(5)));
+        CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+        Turned turned(s);
+        turned.late_ms = r(3) * 100;
+        const auto to = [](int value) { return value / 3; };
+        start(s);
+        turned.pass(4000, 18, to);  // the sounds of the song are set first, and looked at once
+        for (int i = 0; i < 12; i++) {
+            const int what = r(5);
+            if (what == 0) {
+                s.unit.sid_value[18] = static_cast<uint16_t>(50 + i);
+            } else if (what == 1) {
+                s.unit.sid_value[20] = static_cast<uint16_t>(s.unit.sid_value[20] ? 0 : 1);
+            } else if (what == 2) {
+                CHECK(!s.ask("mute", &s.unit, 0, ",\"on\":true"));
+            } else if (what == 3) {
+                CHECK(!song(s, ",\"play\":" + std::to_string(r(2))));
+                turned.pass(4000, 18, to, true);
+            }
+            turned.pass(300, 18, to, true);
+            tries += what == 1;
+            seen += what == 1 && song_now(s).unsaved;
+            CHECK(!s.ask("mute", &s.unit, 0, ",\"on\":false"));
+            CHECK(!shelf(s, R"({"do":"save"})"));
+            turned.pass(r(16000), 18, to);
+            CHECK(!shelf(s, R"({"do":"save"})"));
+        }
+    }
+    CHECK(tries > 20 && seen * 2 > tries);
+}
+
 // Undo and redo may change the song or a loop or both, so the page gets the number of the song with
 // each answer, and needs no state to know which one to send next
 TEST(every_answer_has_the_number_of_the_song)
@@ -3593,6 +3742,31 @@ TEST(every_answer_has_the_number_of_the_song)
     CHECK(back != edited && song_now(s).scenes == 0);
     CHECK(ask(R"({"do":"redo","past":)" + std::to_string((s.shown(), s.seen.past.changes)) + "}") != back);
     CHECK_EQ(song_now(s).scenes, 1);
+}
+
+// The page of the Arranger edits patterns that are not open
+TEST(the_answer_is_of_the_pattern_that_was_edited)
+{
+    Stage s;
+    if (!s.join()) {
+        return;
+    }
+    s.pass(200);
+    pad(s, s.unit, 0, 50);  // so that the open one has another number than the rest
+    const std::string who = R"("track":0,"unit":")" + hex(s.unit.id) + "\"";
+    const auto ask = [&](const std::string &text, uint32_t &changed) {
+        cJSON *const body = cJSON_Parse(text.c_str());
+        uint32_t song = 0;
+        const char *const wrong = s.loops->change(body, s.now, changed, &song);
+        cJSON_Delete(body);
+        return wrong;
+    };
+    uint32_t one = 0, two = 0, open = 0;
+    CHECK(!ask(R"({"do":"mute","on":false,"slot":3,)" + who + "}", one));
+    CHECK(!ask(R"({"do":"mute","on":false,)" + who + "}", open));
+    CHECK(!ask(R"({"do":"length","slot":3,"bars":2,"changed":)" + std::to_string(one) + "," + who + "}", two));
+    CHECK(two != one && one != open);
+    CHECK(!ask(R"({"do":"length","slot":3,"bars":3,"changed":)" + std::to_string(two) + "," + who + "}", one));
 }
 
 // What a page knows from before a restart is not taken for what is there after it

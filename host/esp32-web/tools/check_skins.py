@@ -14,9 +14,10 @@
 #   LARGE pairs   3 to 1: text of 24 px and more, and marks that are not text, like a voice on the
 #                 scope. 4.5 to 1 in High contrast
 #   voices        each of the three at least 30 apart from the others in CIELAB (Delta E 1976)
+#   scenes        the eight colours of the scenes of a song at least 20 apart, the same way
 #
 # Where the pairs come from:
-#   - every rule of app.css, web_main/main.css, web_main/loops.css, guide.css and skins.css that sets
+#   - every rule of app.css, main.css, loops.css and arrange.css of web_main, guide.css and skins.css that sets
 #     both a colour and a background. A rule in skins.css that starts with [data-skin="id"] counts
 #     for that skin only. A custom property set in a rule, such as --c of a group, is tried with
 #     every value that any rule gives it
@@ -44,6 +45,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(HERE)
 TOP = os.path.dirname(os.path.dirname(PROJECT))
 
+SCENES = ["--s%d" % n for n in range(1, 9)]  # arrange.js
+
 # Text whose ground is set by another rule: (text, ground as CSS)
 TEXT = [(fg, "var(%s)" % bg) for fg, bg in [
     ("--text", "--ground"), ("--text", "--top"), ("--text", "--panel"), ("--text", "--raised"), ("--text", "--well"), ("--text", "--hover"),
@@ -60,7 +63,8 @@ TEXT = [(fg, "var(%s)" % bg) for fg, bg in [
     ("--v1", "--scope"), ("--v2", "--scope"), ("--v3", "--scope"),
     ("--on-voice", "--v1"), ("--on-voice", "--v2"), ("--on-voice", "--v3"),
     ("--rec-text", "--raised"), ("--on-rec", "--rec"), ("--bright", "--panel"),
-]] + [
+    ("--text", "--scope"), ("--quiet", "--scope"),  # arrange.js: the names in the lanes
+] + [("--on-scene", s) for s in SCENES]] + [
     # The panels and cards: a face or a pick over the panel, with every kind of text in them
     ("--text", "var(--face) var(--panel)"), ("--quiet", "var(--face) var(--panel)"), ("--head", "var(--face) var(--panel)"),
     ("--value", "var(--face) var(--panel)"), ("--text", "var(--face) var(--pick)"), ("--quiet", "var(--face) var(--pick)"),
@@ -72,22 +76,24 @@ LARGE = [(fg, "var(%s)" % bg) for fg, bg in [
     ("--l1", "--top"), ("--l2", "--top"), ("--l3", "--top"), ("--l4", "--top"), ("--l-ink", "--l0"),  # the band logo
     ("--v1", "--raised"), ("--v2", "--raised"), ("--v3", "--raised"),
     ("--accent", "--top"), ("--accent", "--panel"), ("--dip-text", "--dip-body"), ("--fill", "--well"), ("--focus", "--ground"), ("--focus", "--panel"),
-]]
+] + [(s, "--scope") for s in SCENES]]
 # Pairs of today's look that are below the bar, with what they have. They may not get worse
 KNOWN = {("var(--on-rec)", "var(--rec)"): 4.0}
 STRICT = {"contrast"}
 APART = 30.0
+SCENES_APART = 20.0
 LINE = 3.0  # px: a background layer this thin one way is a line, not a ground for text
 # Custom properties that the script of the page sets on an element, with every value it gives them.
 # A rule that sets one itself, such as .group.osc1, uses its own
-SET_BY_SCRIPT = {"--c": ["var(--v1)", "var(--v2)", "var(--v3)"]}  # voices: app.js, main.js
+SET_BY_SCRIPT = {"--c": ["var(--v1)", "var(--v2)", "var(--v3)"],  # voices: app.js, main.js
+                 "--sc": ["var(%s)" % s for s in SCENES]}  # scenes: arrange.js
 # Rules that colour a mark and no text, held to 3 to 1 like the voices
 NOT_TEXT = re.compile(r"\.guide-go\b")
 # A control that is off needs no contrast (WCAG 2.2, 1.4.3, inactive components)
 OFF = re.compile(r":disabled|\[disabled\]|\[aria-disabled")
 
 # The sheets with rules, in the order the page loads them
-SHEETS = [("web", "app.css"), ("web_main", "main.css"), ("web_main", "loops.css"), ("web", "guide.css"), ("web", "skins.css")]
+SHEETS = [("web", "app.css"), ("web_main", "main.css"), ("web_main", "loops.css"), ("web_main", "arrange.css"), ("web", "guide.css"), ("web", "skins.css")]
 
 # The small pages: file, and the variables in their style that must be those of the skin
 PAGES = [os.path.join("host", "synth-unit", "main", "synth_web.cpp"), os.path.join("host", "midi-unit", "main", "bridge_web.cpp")]
@@ -375,7 +381,11 @@ def check(web, every=False, say=print, root=None):
                 lowest[kind] = (r, label)
         scope = rgba(resolve(props, "--scope"))
         voices = [lab(over(rgba(resolve(props, v)), scope)) for v in ("--v1", "--v2", "--v3")]
-        apart = min(math.sqrt(sum((a - b) ** 2 for a, b in zip(voices[i], voices[j]))) for i, j in ((0, 1), (0, 2), (1, 2)))
+        far = lambda all_of: min(math.sqrt(sum((a - b) ** 2 for a, b in zip(x, y))) for x, y in itertools.combinations(all_of, 2))  # noqa: E731
+        apart = far(voices)
+        scenes = far([lab(rgba(resolve(props, s))) for s in SCENES])
+        if scenes < SCENES_APART:
+            bad.append("%s: two scenes are only %.0f apart, they need %.0f" % (name, scenes, SCENES_APART))
         if apart < APART:
             bad.append("%s: two voices are only %.0f apart, they need %.0f" % (name, apart, APART))
         say("%-10s text %5.2f %-40s large %5.2f %-34s voices %3.0f apart" % (
@@ -387,7 +397,7 @@ def check(web, every=False, say=print, root=None):
 
 # Colours may be written only in the variable blocks of app.css and guide.css, and in skins.css.
 # Anywhere else a skin could not change them
-WRITTEN_IN = [("web", "app.css"), ("web_main", "main.css"), ("web_main", "loops.css"), ("web", "guide.css")]
+WRITTEN_IN = [("web", "app.css"), ("web_main", "main.css"), ("web_main", "loops.css"), ("web_main", "arrange.css"), ("web", "guide.css")]
 WRITTEN = re.compile(r"#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\((?!\s*var\()|\b(?:white|black|red|green|blue|yellow|orange|gray|grey)\b")
 
 
