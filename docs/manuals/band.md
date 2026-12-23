@@ -287,7 +287,7 @@ A song has an order once you made one in the Arranger, or loaded a MIDI file tha
 
 One line for each instrument of the band, in the order of their numbers. Each has its loop and the keys for it.
 
-<!-- shot loop-list go=#looper size=1440x1000 clip=".loop-lay > div:first-child" -->
+<!-- shot loop-list go=#looper size=1440x1260 clip=".loop-lay > div:has(.loop-list)" -->
 
 #### Choose
 <!-- step loop-choose target=".loop-list .loop-track .loop-number" -->
