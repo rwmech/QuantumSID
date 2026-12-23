@@ -76,22 +76,44 @@ public:
         uint8_t presses;
         char name[band::kSettingNameSize];
     };
-    // What the loop of a place sends of knobs, pedals and wheels, as far as it is known here what
-    // it can move there. See loop_turns.h
+    // Bars of a pattern that were played in one go, and when that began. See loop_turns.h
+    struct Span {
+        uint32_t from = 0;  // in steps of 4 ms, rounded down. 0 for none
+        uint8_t first = 0, end = 0;
+        static uint32_t time(int64_t us) { return static_cast<uint32_t>(std::clamp<int64_t>(us >> 12, 0, UINT32_MAX)); }
+        // What has not moved since that time, these bars leave alone
+        bool proves(int64_t still) const { return still >> 12 < from; }
+    };
+    // What the loop of a place sends of knobs, pedals and wheels, and which bars were played
     struct Turns {
-        int64_t since = INT64_MAX;  // it leaves alone what has not moved since before that time
-        uint32_t era = 0;           // another number when a pattern in it is not what it was. 0: none
-        uint16_t slots = 0;         // a bit for each of its patterns that has just sent something
+        static constexpr int kMost = 8;  // a bar takes 200 ms at least, and what is here a second
+        struct Bar {
+            uint8_t slot, bar;
+        } live[kMost];  // those that have just sent something
+        struct Learnt {
+            uint8_t slot;
+            Span span;
+        } learnt[kMost];  // since the last one of these
+        uint8_t lives = 0, learns = 0;
+        bool unsure = false;  // it has sent something else too
+        uint16_t forget = 0;  // a bit for each pattern that is not what it was, before `learnt`
     };
     struct Rows {
         Row row[kPlaces][kMostRows];
         struct Hand {
-            Turns loop;
+            static constexpr int kSpans = 4;  // of each pattern: a song may cut it off at several places
+            Span span[band::kSlots][kSpans];
+            Turns::Bar live[Turns::kMost] = {};
+            uint8_t lives = 0;
+            bool unsure = false;
             int64_t still_from = 0;  // no row is known to have been still for longer than since then
             // The last setting that somebody has turned while a loop sent something, and the value
-            // that this loop leaves alone. So a loop can put it back to that one and to no other
-            uint32_t era = 0;  // 0 for none
-            uint16_t number = 0, was = 0, slots = 0;
+            // that these bars of its patterns leave alone. So they can put it back to that one and to
+            // no other
+            bool known = false;
+            uint16_t number = 0, was = 0;
+            uint64_t bars[band::kSlots] = {};
+            static_assert(band::kMaxPatternBars <= 64, "a bit for each");
         } hand[kPlaces];
     };
 

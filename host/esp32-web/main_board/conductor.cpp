@@ -1078,7 +1078,7 @@ void Conductor::settings_page(Unit &u, const band::SettingsPage &page, int64_t n
         u.asking = false;
         u.list = u.have ? ++lists_ : 0;
         rows_.hand[&u - unit_].still_from = now;
-        rows_.hand[&u - unit_].era = 0;
+        rows_.hand[&u - unit_].known = false;
         news_++;
         switched(u, now);
     } else if (page.count) {
@@ -1141,24 +1141,57 @@ void Conductor::values(Unit &u, const band::Values &v, int64_t now)
 bool Conductor::by_loop(const Unit &u, const Row &r, uint16_t value)
 {
     Rows::Hand &h = rows_.hand[&u - unit_];
-    if (std::max(r.changed_at, h.still_from) < h.loop.since) {
-        if (h.loop.slots) {
-            h.era = h.loop.era;
-            h.slots = h.loop.slots;
-            h.number = r.number;
-            h.was = r.value;
+    if (h.unsure || !h.lives) {
+        return h.unsure;
+    }
+    const auto all = [&](auto leaves_alone) { return std::all_of(h.live, h.live + h.lives, leaves_alone); };
+    const int64_t still = std::max(r.changed_at, h.still_from);
+    const auto has = [&](const Span &s, int bar) { return s.proves(still) && bar >= s.first && bar < s.end; };
+    if (all([&](const Turns::Bar &b) { return std::any_of(h.span[b.slot], h.span[b.slot] + Rows::Hand::kSpans, [&](const Span &s) { return has(s, b.bar); }); })) {
+        for (int i = 0; i < band::kSlots; i++) {
+            h.bars[i] = 0;
+            for (const Span &s : h.span[i]) {
+                if (s.proves(still) && s.end > s.first) {
+                    h.bars[i] |= ~uint64_t{0} >> (64 - (s.end - s.first)) << s.first;
+                }
+            }
         }
+        h.known = true;
+        h.number = r.number;
+        h.was = r.value;
         return false;
     }
     // It has moved a moment ago. If that was by hand, this is too, unless the loop has put it back
-    const bool known = h.era && h.era == h.loop.era && !(h.loop.slots & ~h.slots) && h.number == r.number;
+    const bool known = h.known && h.number == r.number && all([&](const Turns::Bar &b) { return h.bars[b.slot] >> b.bar & 1; });
     return !known || value == h.was;
 }
 
 void Conductor::loop_turns(int place, const Turns &t)
 {
-    if (place >= 1 && place <= kPlaces) {
-        rows_.hand[place - 1].loop = t;
+    if (place < 1 || place > kPlaces) {
+        return;
+    }
+    Rows::Hand &h = rows_.hand[place - 1];
+    std::copy(t.live, t.live + t.lives, h.live);
+    h.lives = t.lives;
+    h.unsure = t.unsure;
+    for (int i = 0; i < band::kSlots; i++) {
+        if (t.forget >> i & 1) {
+            std::fill(h.span[i], h.span[i] + Rows::Hand::kSpans, Span());
+            h.bars[i] = 0;
+        }
+    }
+    for (int i = 0; i < t.learns; i++) {
+        // In place of one that it has in it, or of the oldest
+        const Span &is = t.learnt[i].span;
+        Span *to = h.span[t.learnt[i].slot];
+        for (Span &s : h.span[t.learnt[i].slot]) {
+            if (is.first <= s.first && is.end >= s.end) {
+                s = Span();
+            }
+            to = s.from < to->from ? &s : to;
+        }
+        *to = is;
     }
 }
 

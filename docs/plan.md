@@ -46,10 +46,6 @@ After he tried it on the board. Details in CLAUDE.md, decisions log.
 
 ## Song editing, left from the last review of lane/song-edit (2026-12-22)
 
-Both are being fixed next.
-
-- A sound changed at an instrument does not mark the song as not saved while the song cuts the pattern with a pedal or knob in it short each time, such as 4 bars in an entry of 2 with repeat on: `loop_turns.h` only learns from a round that is played to its end. Until then Open does not ask, and Save keeps the sound.
-- Play from a bar of an entry, and delete that entry or cut it below that bar in the last 40 ms or so before it opens: a track of an instrument with an early time stays a bar off until the next cell that names a pattern (`song_changed()` in common/band_looper.cpp).
 - Playing from an entry other than the first does not set the sounds of the instruments again. Told to the owner 2026-12-22, no answer yet.
 
 ## Stacks and memory, read from the boards at 8d1bd33 (2026-12-22)

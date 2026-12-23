@@ -53,7 +53,7 @@ void Looping::send(int track, const uint8_t msg[3], uint64_t)
         // What it still sends of a pattern that is cut off is not in the pattern
         const band::Part &p = looper_.part(track);
         const bool of_it = in_tick_ && p.pattern() && !(p.changes() && p.tick() >= p.change_at());
-        room_.turns[track].sent(of_it ? static_cast<int>(p.pattern() - &looper_.pattern(track, 0)) : -1, now_);
+        room_.turns[track].sent(of_it, now_);
     }
     out_[outs_++] = {static_cast<uint8_t>(track), {msg[0], msg[1], msg[2]}};
 }
@@ -77,7 +77,8 @@ void Looping::watch(int i)
 {
     const band::Part &p = looper_.part(i);
     const int slot = p.pattern() ? static_cast<int>(p.pattern() - &looper_.pattern(i, 0)) : -1;
-    room_.turns[i].played(p, slot, slot < 0 ? 0 : looper_.changed(i, slot), slot < 0 ? 0 : looper_.ticks_of(i, slot), now_);
+    room_.turns[i].played(p, slot, slot < 0 ? 0 : looper_.changed(i, slot), looper_.clock().ticks_in_bar(),
+                          slot < 0 ? 0 : looper_.ticks_of(i, slot), now_);
 }
 
 void Looping::deliver()
