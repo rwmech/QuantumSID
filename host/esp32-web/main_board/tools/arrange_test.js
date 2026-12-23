@@ -136,8 +136,8 @@
 
   // With a mouse or a finger. steps: where it goes, [x, y] each
   const middle = (node) => { const r = node.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
-  function point(kind, node, [x, y], pointerType) {
-    node.dispatchEvent(new PointerEvent(kind, { bubbles: true, cancelable: true, pointerId: 7, isPrimary: true, pointerType, clientX: x, clientY: y,
+  function point(kind, node, [x, y], pointerType, pointerId = 7) {
+    node.dispatchEvent(new PointerEvent(kind, { bubbles: true, cancelable: true, pointerId, isPrimary: pointerId === 7, pointerType, clientX: x, clientY: y,
       button: kind === 'pointermove' ? -1 : 0, buttons: kind === 'pointerup' ? 0 : 1 }));
   }
   async function drag(node, steps, { by = 'mouse', hold = 0, end = true } = {}) {
@@ -457,6 +457,72 @@
       await wait(300);
     }, async () => await orderIs('1x2 1x2 0x4 2x3')() && toastIs(/changed/));
     await undo(orderIs(order));
+    // Something else is let go while it is dragged, then another page takes out the first block
+    // A finger that comes down in the Arranger itself ends the drag, this one does not
+    const space = () => type('Space', { key: ' ' });
+    const finger = () => { const k = one('.loop-one h1'); point('pointerdown', k, middle(k), 'touch', 8); point('pointerup', k, middle(k), 'touch', 8); };
+    const edgeOf = (k) => k.querySelector('.arr-edge');
+    for (const [what, let_go, by] of [['Space', space, 'mouse'], ['a second finger', finger, 'touch']]) {
+      for (const [kind, from, to] of [['a block', () => blocks()[3], () => inOrder(0.1)], ['a scene', () => chip(2), () => inOrder(0.1)],
+        ['a length', () => edgeOf(blocks()[1]), () => { const at = middle(edgeOf(blocks()[1])); return [at[0] + 90, at[1]]; }]]) {
+        await test(what + ' let go while ' + kind + ' is dragged does not make the drop hit another block', async () => {
+          $('toast').classList.remove('show');
+          scroll().scrollLeft = 0;
+          blocks()[2].focus();
+          const node = from(), goal = to();
+          point('pointerdown', node, middle(node), by);
+          if (by === 'touch') await wait(450);
+          point('pointermove', node, goal, by);
+          point('pointermove', node, goal, by);
+          let_go();
+          await wait(400);
+          await elsewhere({ do: 'deleteEntry', entry: 0 });
+          await wait(500);
+          point('pointermove', node, goal, by);
+          point('pointerup', node, goal, by);
+          await wait(400);
+        }, async () => await orderIs('1x2 1x2 0x4 2x3')() && toastIs(/changed/));
+        await undo(orderIs(order));
+      }
+    }
+    await test('a block that is taken out here while another one is dragged ends that too', async () => {
+      $('toast').classList.remove('show');
+      blocks()[0].click();
+      const block = blocks()[3], goal = inOrder(0.1);
+      await drag(block, [goal], { end: false });
+      press_('arrDelete');
+      await wait(300);
+      point('pointermove', block, goal, 'mouse');
+      point('pointerup', block, goal, 'mouse');
+      await wait(300);
+    }, async () => await orderIs('1x2 1x2 0x4 2x3')() && toastIs(/changed/));
+    await undo(orderIs(order));
+
+    // The block that is picked goes away
+    let quiet = 0;
+    await test('when another page takes out the picked block, its keys are off as soon as the song is here', async () => {
+      blocks()[3].click();
+      await wait(300);
+      if (one('[data-do="arrCopy"]').disabled) throw new Error('they were off before');
+      await elsewhere({ do: 'deleteEntry', entry: 3 });
+      for (const end = performance.now() + 4000; ARRANGE.song().order.length === 5 && performance.now() < end;) await wait(1);
+      const on = ['arrCopy', 'arrLess', 'arrMore', 'arrDelete', 'arrHere', 'arrBack', 'arrForth', 'arrTo'].filter((k) => !one('.arr [data-do="' + k + '"], .arr [data-show="' + k + '"]').disabled);
+      if (ARRANGE.entry() !== -1 || on.length) throw new Error('block ' + ARRANGE.entry() + ' is picked, on: ' + on);
+    }, () => /Pick a block/.test(one('[data-show="arrWhat"]').textContent));
+    await test('and what they do does nothing', async () => {
+      quiet = asked.length;
+      for (const k of ['arrCopy', 'arrLess', 'arrMore', 'arrDelete', 'arrHere', 'arrBack', 'arrForth']) DO[k](0, one('.arr [data-do="' + k + '"]'));
+      await wait(200);
+    }, async () => asked.length === quiet && await orderIs('0x2 1x2 1x2 2x3')());
+    await undo(orderIs(order));
+    await test('Alt and an arrow with the focus on the order itself do not leave the page', () => {
+      for (const key of ['ArrowLeft', 'ArrowRight']) {
+        one('.arr-order').focus();
+        const e = new KeyboardEvent('keydown', { key, code: key, altKey: true, bubbles: true, cancelable: true });
+        one('.arr-order').dispatchEvent(e);
+        if (!e.defaultPrevented) throw new Error(key + ' goes to the browser');
+      }
+    }, orderIs(order));
     await test('one that the system takes away moves nothing either', async () => {
       const block = blocks()[0], to = inOrder(6);
       point('pointerdown', block, middle(block), 'touch');

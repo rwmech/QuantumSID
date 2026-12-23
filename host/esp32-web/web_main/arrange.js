@@ -39,6 +39,7 @@ const ARRANGE = (() => {
   let doc = null;       // as GET /api/song has it, with the edits that are on their way
   let number = -1;      // of the song on the board, as it answered last
   let era = 0;          // another one when the copy is given up: edits made before it are dropped
+  let made = 0;         // another one when the copy is: read anew, or edited here. Numbers of blocks from before do not count then
   let pending = 0;      // edits that have no answer yet
   let old = true;       // to be read again
   let reading = false;
@@ -75,6 +76,7 @@ const ARRANGE = (() => {
         const now = { repeat: got.repeat, scenes: got.scenes, order: got.order };
         if (doc) block = keepPicks(doc, now);
         doc = now;
+        made++;
         number = got.changed;
         old = false;
         changed();
@@ -86,6 +88,7 @@ const ARRANGE = (() => {
     }
     reading = false;
     later();
+    paintLoops();  // the block that was picked may be gone
     if (block !== null) (keysOf()[block] || parts.order).focus({ preventScroll: true });
   }
 
@@ -159,6 +162,7 @@ const ARRANGE = (() => {
     sendHeld();  // that was first
     const body = { do: what, ...more }, mine = era, was = what === 'deleteScene' && { scenes: [...doc.scenes], order: doc.order };
     APPLY[what](doc, body);
+    made++;
     if (was) keepPicks(was, doc);
     pending++;
     changed();
@@ -293,22 +297,24 @@ const ARRANGE = (() => {
   }
 
   function addEntry(scene, at) {
+    if (!doc?.scenes[scene]) return;
     if (doc.order.length >= MOST.entries) toast('The order of a song has ' + MOST.entries + ' blocks at most');
     else if (edit('addEntry', { scene, bars: lengthOf(scene), at })) pickEntry(at);
   }
   const behind = () => (entry < 0 ? doc.order.length : entry + 1);
 
   function moveEntry(from, to) {
-    if (to === from || to < 0 || to >= doc.order.length) return;
+    if (!doc?.order[from] || to === from || to < 0 || to >= doc.order.length) return;
     if (edit('moveEntry', { entry: from, to })) pickEntry(to);
   }
 
   function setBars(e, bars) {
     const now = clamp(bars, 1, MOST.bars);
-    if (doc.order[e] && now !== doc.order[e][1]) edit('setEntry', { entry: e, bars: now });
+    if (doc?.order[e] && now !== doc.order[e][1]) edit('setEntry', { entry: e, bars: now });
   }
 
   function addScene(more) {
+    if (!doc) return;
     if (doc.scenes.length >= MOST.scenes) {
       toast('A song has ' + MOST.scenes + ' scenes at most');
       return;
@@ -327,8 +333,8 @@ const ARRANGE = (() => {
   // From a bar of the whole song. The band runs if it stands still, as with Play song
   async function playFrom(bar) {
     let e = 0, left = bar;
-    while (doc.order[e] && left >= doc.order[e][1]) left -= doc.order[e++][1];
-    if (!doc.order[e] || offline()) return;
+    while (doc?.order[e] && left >= doc.order[e][1]) left -= doc.order[e++][1];
+    if (!doc?.order[e] || offline()) return;
     const mine = era;
     inLine = inLine.then(async () => {
       if (mine !== era) return null;
@@ -339,40 +345,43 @@ const ARRANGE = (() => {
     if (!state.clock.running) clock('run');
   }
 
+  // A key can be pressed when the block or the scene it is for is gone. Then it does nothing
+  const onBlock = (act) => () => { if (doc?.order[entry]) act(); };
+  const onScene = (act) => (track, node) => { if (doc?.scenes[cell.scene]) act(track, node); };
   Object.assign(DO, {
-    arrRepeat: () => edit('repeatSong', { on: !doc.repeat }),
+    arrRepeat: () => { if (doc) edit('repeatSong', { on: !doc.repeat }); },
     arrZoom: (track, node) => zoomTo(zoom + Number(node.dataset.by)),
     arrFollow: () => { follows = !follows; paintLoops(); },
-    arrEntry: (track, node) => { if (!dragged) pickEntry(Number(node.dataset.entry)); },
-    arrTo: (track, node) => { if (doc.order[entry]) edit('setEntry', { entry, scene: Number(node.value) }); },
-    arrLess: () => setBars(entry, doc.order[entry][1] - 1),
-    arrMore: () => setBars(entry, doc.order[entry][1] + 1),
+    arrEntry: (track, node) => { if (!dragged && doc?.order[node.dataset.entry]) pickEntry(Number(node.dataset.entry)); },
+    arrTo: (track, node) => { if (doc?.order[entry]) edit('setEntry', { entry, scene: Number(node.value) }); },
+    arrLess: onBlock(() => setBars(entry, doc.order[entry][1] - 1)),
+    arrMore: onBlock(() => setBars(entry, doc.order[entry][1] + 1)),
     arrBack: () => moveEntry(entry, entry - 1),
     arrForth: () => moveEntry(entry, entry + 1),
-    arrCopy: () => {
+    arrCopy: onBlock(() => {
       if (doc.order.length >= MOST.entries) toast('The order of a song has ' + MOST.entries + ' blocks at most');
       else if (edit('copyEntry', { entry })) pickEntry(entry + 1);
-    },
-    arrDelete: () => edit('deleteEntry', { entry }),
-    arrHere: () => playFrom(startOf(entry)),
-    arrEnd: () => addEntry(cell.scene, doc.order.length),
-    arrScene: (track, node) => { if (!dragged) pickCell(Number(node.dataset.scene), trackSoon()); },
-    arrCell: (track, node) => pickCell(Number(node.dataset.scene), Number(node.dataset.col)),
-    arrPlay: (track, node) => {
+    }),
+    arrDelete: onBlock(() => edit('deleteEntry', { entry })),
+    arrHere: onBlock(() => playFrom(startOf(entry))),
+    arrEnd: onScene(() => addEntry(cell.scene, doc.order.length)),
+    arrScene: (track, node) => { if (!dragged && doc?.scenes[node.dataset.scene]) pickCell(Number(node.dataset.scene), trackSoon()); },
+    arrCell: (track, node) => { if (doc?.scenes[node.dataset.scene]) pickCell(Number(node.dataset.scene), Number(node.dataset.col)); },
+    arrPlay: onScene((track, node) => {
       const play = Number(node.dataset.play);
       if (doc.scenes[cell.scene].cells[cell.track] !== play && !edit('setCell', { ...cell, play })) return;
       pickCell(cell.scene, cell.track);
-    },
+    }),
     arrNew: () => addScene({}),
     arrFromLoops: () => addScene({ cells: openCells() }),
-    arrAdd: () => addEntry(cell.scene, behind()),
-    arrCopyScene: () => addScene({ scene: cell.scene }),
-    arrDeleteScene: () => edit('deleteScene', { scene: cell.scene }),
-    arrName: (track, node) => {
+    arrAdd: onScene(() => addEntry(cell.scene, behind())),
+    arrCopyScene: onScene(() => addScene({ scene: cell.scene })),
+    arrDeleteScene: onScene(() => edit('deleteScene', { scene: cell.scene })),
+    arrName: onScene((track, node) => {
       const name = node.value.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(^|[^\ud800-\udbff])[\udc00-\udfff]/g, '$1').trim();  // no half of a character
       if (new TextEncoder().encode(name).length > MOST.name) toast('That name is too long. ' + MOST.name + ' letters at most, fewer with accents');
       else if (name !== doc.scenes[cell.scene].name) edit('nameScene', { scene: cell.scene, name });
-    },
+    }),
   });
 
   const withEntry = (n) => { n.disabled = !doc?.order[entry]; };
@@ -787,9 +796,10 @@ const ARRANGE = (() => {
     pressed = true;
   }
 
-  // The click comes right behind, with a finger a little later
+  // The click comes right behind, with a finger a little later. Space or another finger that comes up
+  // while something is dragged does not end that
   function comesUp(ms) {
-    if (!pressed) return;
+    if (!pressed || drag) return;
     clearTimeout(freed);
     freed = setTimeout(free, ms);
   }
@@ -799,7 +809,7 @@ const ARRANGE = (() => {
     if (missed) later();
   }
   function clicked(e) {
-    if (pressed) {
+    if (pressed && !drag) {
       pressed = false;
       clearTimeout(freed);
       if (missed) setTimeout(later);
@@ -826,6 +836,7 @@ const ARRANGE = (() => {
     else Object.assign(mine, { kind: e.target.closest('.arr-edge') ? 'edge' : 'entry', entry: Number(block.dataset.entry) });
     if (mine.kind === 'edge') mine.bars = mine.was = doc.order[mine.entry][1];
     mine.era = era;
+    mine.made = made;
     drag = mine;
     if (mine.touch && mine.kind !== 'edge') mine.timer = setTimeout(() => { if (drag === mine) { mine.held = true; begin(); } }, HOLD_MS);
   }
@@ -897,15 +908,16 @@ const ARRANGE = (() => {
     if (!d.on) return;
     dragged = true;
     setTimeout(() => { dragged = false; }, 50);
-    const same = good && d.era === era;  // the song was not read anew meanwhile
+    const wants = good && (d.kind === 'edge' ? d.bars !== d.was : d.over), same = wants && d.era === era && d.made === made;
+    if (wants && !same) toast('The song has changed meanwhile, so nothing was changed. Look and try again');  // another block has that number now
     if (d.kind === 'edge') {
-      if (same && d.bars !== d.was) {
+      if (same) {
         entry = d.entry;
         setBars(d.entry, d.bars);
       }
       showBlocks();
       dirty = true;
-    } else if (same && d.over) {
+    } else if (same) {
       if (d.kind === 'scene') addEntry(d.scene, d.at);
       else moveEntry(d.entry, d.at > d.entry ? d.at - 1 : d.at);
     }
@@ -957,12 +969,14 @@ const ARRANGE = (() => {
   }
 
   function ownKey(e) {
+    if (e.altKey && /^Arrow(Left|Right)$/.test(e.key) && (e.target === parts.order || e.target === parts.empty)) return true;  // else the browser leaves the page
     if (!doc || e.ctrlKey || e.metaKey) return false;
     if (drag?.on) return true;
     const block = e.target.closest('.arr-block'), at = e.target.closest('.arr-table [data-do]');
     const side = { ArrowLeft: -1, ArrowRight: 1 }[e.key] || 0, level = { ArrowUp: -1, ArrowDown: 1 }[e.key] || 0;
     if (block) {
       const n = Number(block.dataset.entry);
+      if (!doc.order[n]) return true;
       if (side && e.altKey) keyMove(e, n, side);
       else if (side) {
         if (doc.order[n + side]) pickEntry(n + side, true);

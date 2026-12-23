@@ -404,7 +404,7 @@ Earlier sends the notes of this loop a few milliseconds earlier, for a sound tha
 
 The Looper screen seen as a song: which instrument plays what, and when. Scenes say who plays which pattern, and the order puts the scenes one after the other. Press Arranger at the top left of the Looper screen.
 
-<!-- shot arranger-screen go=#arranger size=1440x1000 areas caption="The Arranger." -->
+<!-- shot arranger-screen go=#arranger size=1440x1000 settle=6 areas caption="The Arranger." -->
 
 To make a song of loops:
 
