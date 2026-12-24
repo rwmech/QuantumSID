@@ -149,7 +149,8 @@
 .loop-row.playing b { color: var(--bright); }
 .loop-row .note { position: relative; padding-left: 5px; }
 .loop-row .note u { position: absolute; left: 0; width: 5px; height: 3px; margin-top: -1px; background: var(--accent); }
-.loop-row :is(.note, .vel, .value.none) { color: var(--row-none); }
+/* One by one: in a :is() all of them would weigh as much as the last, more than the voices below */
+.loop-row .note, .loop-row .vel, .loop-row .value.none { color: var(--row-none); }
 .loop-row .v1 { color: var(--v1); }
 .loop-row .v2 { color: var(--v2); }
 .loop-row .v3 { color: var(--v3); }

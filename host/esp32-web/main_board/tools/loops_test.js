@@ -190,6 +190,25 @@
       type('KeyZ');
       socket = was;
     }, async () => toastIs(/not connected/) && sheetHas(5, '.2') && await has(['0 240 0 1 72 100']));
+    await test('a loop that never comes holds up the others for a second and no longer', async () => {
+      const real = window.fetch;
+      let lost = 0;
+      await until(() => copies.has(loopId(1, openSlot(1))) && !fetching.size);
+      window.fetch = (url, more) => (!lost && String(url).startsWith('/api/loop?track=0&') ? (lost++, new Promise((yes, no) => more.signal.addEventListener('abort', () => no(new Error('aborted'))))) : real(url, more));
+      const from = performance.now();
+      try {
+        stale(0);
+        await until(() => lost);
+        copies.delete(loopId(1, openSlot(1)));
+        loadLoops();
+        await until(() => copies.has(loopId(1, openSlot(1))), 7000);
+      } finally {
+        window.fetch = real;
+      }
+      const took = performance.now() - from;
+      if (took > 2000) throw new Error('it took ' + Math.round(took) + ' ms');
+      if (!fetching.has(loopId(0, 0))) throw new Error('the other one had come');
+    }, () => copyNow()?.changed === loopAt(0).changed && !fetching.size, 9000);
     await test('an answer that never comes holds up nothing', async () => {
       const real = window.fetch;
       window.fetch = (url, more) => (url === '/api/loop' && more?.method === 'POST'
@@ -320,8 +339,10 @@
     await test('what is selected says so', () => { at(0, 0); type('ArrowDown', { shiftKey: true }); type('ArrowRight', { shiftKey: true }); },
       () => all.querySelectorAll('.loop-sheet [aria-selected="true"]').length === 4 && nowOn() === stops()[0]);
     await test('Escape ends it', () => type('Escape'), () => !all.querySelector('.loop-sheet [aria-selected]'));
-    await test('End goes to the last column', () => { at(3, 1); type('End'); }, () => cursor.row === 3 && cursor.field === valueField(copyNow()));
-    await test('Home to the first, with Ctrl End is the last row', () => { type('Home'); type('End', { ctrlKey: true }); }, () => cursor.field === 0 && cursor.row === rowsOf(copyNow()) - 1 && nowOn() === stops()[0]);
+    await test('End goes to the last row, in the same column', () => { at(3, 1); type('End'); }, () => cursor.row === rowsOf(copyNow()) - 1 && cursor.field === 1 && nowOn() === stops()[0]);
+    await test('and Home to the first', () => type('Home'), () => cursor.row === 0 && cursor.field === 1);
+    await test('with Ctrl End is the last column', () => { at(3, 1); type('End', { ctrlKey: true }); }, () => cursor.row === 3 && cursor.field === valueField(copyNow()));
+    await test('and Home the first', () => type('Home', { ctrlKey: true }), () => cursor.field === 0 && cursor.row === 3 && nowOn() === stops()[0]);
 
     // After an undo the notes are read again, and until then a letter is refused
     const read = () => until(() => copyNow()?.changed === loopAt(0).changed && !fetching.size);
@@ -366,10 +387,20 @@
     await until(() => has(['0 480 0 0 60 100']));
     await read();
     await test('a column that is new is said with what is in it', () => { at(0, 0); type('ArrowRight'); }, () => nowOn() === stops()[0] && /^velocity 100, hex 64, C 4\b/.test(nowOn().getAttribute('aria-label')), 5000, () => nowOn().getAttribute('aria-label'));
-    await test('also an empty one, and that of the knob values', () => { type('ArrowDown'); type('ArrowDown'); type('End'); }, () => nowOn() === stops()[0] && /knob value/.test(nowOn().getAttribute('aria-label')), 5000, () => nowOn().getAttribute('aria-label'));
+    await test('also an empty one, and that of the knob values', () => { type('ArrowDown'); type('ArrowDown'); type('End', { ctrlKey: true }); }, () => nowOn() === stops()[0] && /knob value/.test(nowOn().getAttribute('aria-label')), 5000, () => nowOn().getAttribute('aria-label'));
     heard.length = 0;
     at(0, 0);
     await test('Enter in the steps says that the loop plays', () => type('Enter'), () => loopAt(0).state !== 'stopped' && heard.length === 1 && new RegExp('^' + nameOf(0) + ' (plays|waits for the band)$').test(heard[0]), 5000, () => heard.join(' / '));
+    await test('what the board refuses is not said to have been done', async () => {
+      const real = window.fetch;
+      heard.length = 0;
+      window.fetch = (url, more) => (url === '/api/loops' && /"do":"(stop|cut)"/.test(more?.body) ? Promise.resolve(new Response('{"error":"Not now"}', { status: 409, headers: { 'Content-Type': 'application/json' } })) : real(url, more));
+      type('Enter');
+      await until(() => heard.length);
+      await wait(300);
+      window.fetch = real;
+    }, () => loopAt(0).state !== 'stopped' && heard.length === 1 && !/stops|plays|waits/.test(heard[0]), 5000, () => heard.join(' / '));
+    await wait(2500);  // a second press within a bar cuts it off, and is another request
     heard.length = 0;
     await test('and that it stops', () => type('Enter'), () => loopAt(0).state === 'stopped' && heard.join() === nameOf(0) + ' stops', 5000, () => heard.join(' / '));
     up('halt').click();
@@ -523,6 +554,7 @@
     await test('Stop waits for the bar line, twice does not', async () => { inOne('stop').click(); await wait(60); inOne('stop').click(); }, () => loopAt(1).state === 'stopped', 400);
     await test('with the first key', async () => { pick(up('start'), 'key'); await until(() => state.loops.firstKey); type('F1'); type(' ', { key: ' ' }); await until(() => !state.clock.running && trackNow() === 0); await cmd({ do: 'clear', track: 0 }); await until(() => loopAt(0).state === 'empty'); type('F9'); },
       () => loopAt(0).state === 'armed' && /Waits for your first key/.test(all.textContent));
+    await test('and that is said, once', () => wait(300), () => heard.filter((h) => h === 'Waits for your first key').length === 1 && !said(/^Lead-in$/), 1000, () => heard.join(' / '));
     await test('which is beat 1 and starts the band', async () => { await key(1, 50, 90); await wait(100); await key(1, 50, 0); }, async () => state.clock.running && (await board(0)).some((e) => e.at === 0 && e.a === 50));
     await cmd({ do: 'record', track: 0, on: false });
     await until(() => !isOn.record(loopAt(0)));

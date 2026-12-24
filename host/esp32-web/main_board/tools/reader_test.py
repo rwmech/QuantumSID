@@ -292,7 +292,7 @@ def main():
         ears.settle(.6)
         sheet(ears, "Arranger")
         tracker(ears)
-        ears.press("Ctrl+Home")
+        ears.press("Home")
         stays(ears, "Tracker", "(() => { follows = true; playFrom(0); })()", "DO.songStop ? DO.songStop() : DO.halt(); DO.halt()", 8)
         faults = [w for _, how, w in ears.said if how == "fault in the page"]
         test("no fault in the page", not faults, faults)

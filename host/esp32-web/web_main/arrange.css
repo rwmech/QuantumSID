@@ -72,7 +72,7 @@
 .arr-table { width: 100%; table-layout: auto; border-collapse: collapse; }
 .arr-table :is(th, td) { padding: 1px 2px; border: 0; border-top: 1px solid var(--line); text-align: center; }
 .arr-table th[scope="col"] { max-width: 64px; padding: 2px 4px; border: 0; color: var(--quiet); font-size: 13px; font-weight: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.arr-table .arr-mine { color: var(--value); }
+.arr-table .arr-mine[scope] { color: var(--value); }
 /* The name of the scene and the head stay when the table scrolls. A long name is cut, so that the cells are in sight */
 .arr-table :is(th, td):first-child { position: sticky; left: 0; z-index: 1; width: 99%; max-width: 128px; background: inherit; text-align: left; }
 .arr-table th[scope="col"] { position: sticky; top: 0; z-index: 1; background: inherit; }

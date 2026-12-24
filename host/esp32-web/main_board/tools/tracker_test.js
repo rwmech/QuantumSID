@@ -87,7 +87,7 @@
   const has = (box) => box.contains(document.activeElement) && document.activeElement.tabIndex === 0;
   const focused = () => document.activeElement === TRACKER.stop() && has(rows());
   const CTRL_ = { ctrlKey: true };
-  const toTop = () => type('Home', CTRL_);
+  const toTop = () => type('Home');
   const nextOne = () => type('ArrowRight', CTRL_);
   const rowPx = () => one('.trk-now').offsetHeight || parseFloat(getComputedStyle(rows()).getPropertyValue('--row'));
   const colOf = (track) => $$('.trk-col', all)[$$('.trk-head', all).findIndex((h) => Number(h.dataset.track) === track)];
@@ -235,7 +235,7 @@
     await test('the rows are the song: at bar 1 what the first scene plays', null, () => at().row === 0 && shows(0, 0, 'C-4 5A') && shows(1, 0, 'E-2 5A') && shows(0, 4, 'D-4 5A'));
     await test('at bar 3 the second one, and an instrument that goes on is in its third bar', () => { for (let i = 0; i < 2; i++) type('PageDown'); }, () => at().row === 32 && at().entry === 1 && shows(0, 32, 'C-5') && !shows(1, 32, 'E-2'));
     await test('where it begins again its first note is there again', () => { for (let i = 0; i < 2; i++) type('PageDown'); }, () => at().row === 64 && shows(1, 64, 'E-2') && at().slot === 1);
-    await test('End goes to the last row, where the first instrument is silent', () => type('End', CTRL_), () => at().row === 159 && at().slot === -1 && textAt(0, 159) === null && !!one('[data-do="trkNew"]'));
+    await test('End goes to the last row, where the first instrument is silent', () => type('End'), () => at().row === 159 && at().slot === -1 && textAt(0, 159) === null && !!one('[data-do="trkNew"]'));
     await test('a letter there writes nothing, and that is said', () => { quietToast(); type('KeyZ'); }, async () => toastIs(/silent here/) && await count() === 13);
     await test('Ctrl and Right go to the next instrument, and its pattern is the one that is shown', () => nextOne(), () => trackNow() === 1 && at().track === 1 && slotOf(1) === 0 && copyNow()?.events.length === 2);
     await test('Ctrl and Left go back, and Tab is for the browser, which leaves the rows with it', () => {
@@ -243,7 +243,7 @@
       type('ArrowLeft', CTRL_);
       if (type('Tab') || type('Tab', { shiftKey: true })) throw new Error('Tab was kept');
     }, () => at().track === 0 && focused());
-    await test('Ctrl Home goes to the first row', () => toTop(), () => at().row === 0 && rows().scrollTop === 0);
+    await test('Home goes to the first row', () => toTop(), () => at().row === 0 && rows().scrollTop === 0);
     await test('Right goes over the edge to the next instrument, Left back', () => { for (let i = 0; i < 7; i++) type('ArrowRight'); if (at().track !== 1) throw new Error('not there'); type('ArrowLeft'); }, () => at().track === 0 && at().field === 6);
     await test('opened by its key, the cell with the cursor has the focus', async () => {
       one('[data-view="looper"]').click();
@@ -287,12 +287,12 @@
     dispatchEvent(new KeyboardEvent('keyup', { key: 'CapsLock', code: 'CapsLock' }));
     inRows();
     toTop();
-    await test('Home and End go to the first and the last column', () => {
+    await test('with Ctrl Home and End go to the first and the last column', () => {
       type('ArrowDown');
-      type('End');
+      type('End', CTRL_);
       const last = units().length - 1, n = document.activeElement, index = Number(n.getAttribute('aria-colindex')) + Number(n.getAttribute('aria-colspan') || 1) - 1;
       if (at().track !== last || at().row !== 1 || index !== Number(rows().getAttribute('aria-colcount'))) throw new Error('End: ' + JSON.stringify(at()));
-      type('Home');
+      type('Home', CTRL_);
     }, () => at().track === 0 && at().row === 1 && at().field === 0 && focused());
     await test('the keyboard goes to the instrument when the cursor stays there', () => { toTop(); nextOne(); }, () => state.band.chosen === 2 && at().track === 1);
     await test('looking has changed nothing', null, async () => !asked.some((b) => b.do === 'openPattern' || b.do === 'use') && openSlot(0) === 0 && !state.loops.past.redos && await count() === 13);
@@ -425,7 +425,7 @@
       if (there !== before + 1) throw new Error('the note went elsewhere');
     }, () => state.band.chosen === 1);
     await undo(async () => await notes(0, 1) === firstNotes);
-    await test('a silent place gets a new pattern', async () => { type('End', CTRL_); one('[data-do="trkNew"]').click(); }, async () => at().slot === 2 && await cellIs(2, 0, 2)());
+    await test('a silent place gets a new pattern', async () => { type('End'); one('[data-do="trkNew"]').click(); }, async () => at().slot === 2 && await cellIs(2, 0, 2)());
     await undo(cellIs(2, 0, -1));
   }
 
@@ -678,7 +678,7 @@
     await test('and for none when that block is gone, which is said', async () => {
       quietToast();
       inOrder();
-      type('End', CTRL_);
+      type('End');
       type('ArrowRight');
       type('Digit1');
       type('Digit5');
@@ -779,6 +779,73 @@
       goTo_('tracker');
     }, () => { if (!shows(0, 3, 'G-4')) throw new Error('it is ' + textAt(0, 3)); return true; });
     await undo(async () => await notes(0, 0) === 4);
+
+    // What a cell ends up with, and not what the styles say: a rule that weighs too much has once
+    // given every note the colour of an empty cell
+    const colourOf = (name, node) => { const n = el('i'); n.style.color = 'var(' + name + ')'; node.append(n); const c = getComputedStyle(n).color; n.remove(); return c; };
+    const parts_ = (c) => (c.match(/[\d.]+/g) || []).map(Number);
+    const light = (c) => { const [r, g, b] = parts_(c).map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    const contrast = (a, b) => { const [x, y] = [light(a), light(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+    const under = (n) => { for (; n; n = n.parentElement) { const c = getComputedStyle(n).backgroundColor, p = parts_(c); if (p.length === 3 || p[3] === 1) return c; } return 'rgb(0, 0, 0)'; };
+    inRows();
+    toTop();
+    type('Home', CTRL_);
+    await until(() => at().track === 0 && at().slot === 0 && copyNow() && settled());
+    for (const [code, n] of [['KeyC', 5], ['KeyB', 6]]) {
+      type(code, { shiftKey: true });
+      await until(async () => await notes(0, 0) === n);
+      await until(settled);
+      toTop();
+    }
+    type('Home', CTRL_);
+    for (let i = 0; i < 6; i++) type('ArrowRight');  // to the knob values
+    one('[data-do="addValue"]').click();
+    await until(async () => await notes(0, 0) === 7);
+    const root = document.documentElement, dressed = root.dataset.skin;
+    for (const [view_, box] of [['tracker', '.trk-part'], ['looper', '.loop-row'], ['arranger', '.loop-row']]) {
+      await test('each voice has its colour in the steps, an empty cell its own, in every skin: ' + view_, async () => {
+        goTo_(view_);
+        if (view_ !== 'tracker') { DO.choose(0); await until(() => trackNow() === 0); pickPattern(0, 0); }
+        const find = (css) => $$(box + ' > ' + css, all).filter(visible).filter((n) => n.textContent.trim() && !n.matches('[aria-selected="true"]'));
+        await until(() => find('.v1').length && find('.v2').length && find('.v3').length && find('.value:not(.none)').length);
+        const wrong = [];
+        for (const [, skin] of SKIN.list) {
+          root.dataset.skin = skin;
+          dispatchEvent(new Event('skin'));
+          await wait(30);
+          for (const [css, name] of [['.v1', '--v1'], ['.v2', '--v2'], ['.v3', '--v3'], ['.vel.full', '--row-vel'], ['.value:not(.none)', '--value'],
+            ['.note:not(.v1, .v2, .v3)', '--row-none'], ['.vel:not(.full)', '--row-none'], ['.value.none', '--row-none']]) {
+            for (const n of find(css).slice(0, 12)) {
+              const has_ = getComputedStyle(n).color;
+              if (has_ !== colourOf(name, n.parentElement)) wrong.push(skin + ' ' + css + ' is ' + has_);
+              else if (box === '.loop-row' && name !== '--row-none' && contrast(has_, under(n)) < 4.5) wrong.push(skin + ' ' + css + ' has ' + contrast(has_, under(n)).toFixed(1));
+            }
+          }
+        }
+        root.dataset.skin = dressed || 'default';
+        if (!dressed) delete root.dataset.skin;
+        dispatchEvent(new Event('skin'));
+        if (wrong.length) throw new Error(wrong.length + ' wrong: ' + [...new Set(wrong)].slice(0, 6).join(', '));
+      }, () => true);
+    }
+    goTo_('tracker');
+    await until(() => visible(rows()));
+    while (await notes(0, 0) !== 4) { up('undo').click(); await inLine; await wait(300); }
+    await until(settled);
+    await test('who is in the scenes stays in the cell when another page chooses an instrument', async () => {
+      inScenes();
+      cellOf(1, 0).click();
+      await until(() => at().track === 0 && state.band.chosen === 1);
+      await wait(500);
+      stopOf(grid()).focus();
+      const was = document.activeElement;
+      await post('/api/band', { do: 'choose', place: 2 });
+      await until(() => at().track === 1);
+      await wait(300);
+      if (document.activeElement !== was) throw new Error('the focus went to ' + document.activeElement.id);
+    }, () => cell.scene === 1 && cell.track === 0 && cellOf(1, 0).tabIndex === 0);
+    await post('/api/band', { do: 'choose', place: 1 });
+    await until(() => at().track === 0);
   }
 
   // The instrument of the cursor is taken out of the band by somebody else
@@ -827,6 +894,17 @@
       await wait(1500);
       if (JSON.stringify((await onBoard()).scenes) !== was) throw new Error('it went to another cell');
     }, () => toastIs(/typing for is gone/), 2000);
+    await test('who picks another instrument by its head goes on there', async () => {
+      if (at().gone !== 'instrument') throw new Error('it is not gone');
+      one('.trk-head[data-track="0"] .trk-who').click();
+      await until(() => !at().gone && at().track === 0);
+      inRows();
+      toTop();
+      type('ArrowDown');
+      await until(() => copyNow());
+      type('KeyZ');
+    }, async () => (await events(0, 0)).some((e) => e.at === 240 && e.a === 60));
+    await undo(async () => await notes(0, 0) === 4);
     for (let i = 0; i < 3; i++) { up('undo').click(); await inLine; await wait(300); }
     await until(cellIs(0, 1, 2));
   }
@@ -846,7 +924,7 @@
       for (let i = (await onBoard()).order.length; i < 128; i++) await elsewhere({ do: 'addEntry', scene: i % 3, bars: 200 });
       await until(() => $$('.trk-entry', all).length === 128, 20000);
       inRows();
-      type('End', CTRL_);
+      type('End');
     }, () => at().row === allRows() - 1 && $$('.trk-num', all).length > 5 && $$('.trk-num', all).length < 200, 20000);
     await test('its last row is in sight', null, () => { const c = TRACKER.stop().getBoundingClientRect(), r = rows().getBoundingClientRect(); return c.top > r.top && c.bottom <= r.bottom; });
     await test('and a note typed at the end is at the end', async () => { if (!TRACKER.playsHere()) nextOne(); type('KeyZ'); }, () => /C-/.test(textAt2(at().track)));

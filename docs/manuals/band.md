@@ -400,7 +400,7 @@ The loop as rows of steps, as in a tracker: for each step its notes and knob val
 
 Shift Z adds one more note in the same row. Del deletes, Ctrl Z and Ctrl Y undo and redo, Ctrl C, X and V copy, cut and paste, Ctrl K quantises.
 
-These keys work from anywhere on the page, but not in a field, and not in the order and the scenes of a song. Tab goes to the steps and leaves them again. Home and End go to the first and the last column, with Ctrl to the first and the last row.
+These keys work from anywhere on the page, but not in a field, and not in the order and the scenes of a song. Tab goes to the steps and leaves them again. Home and End go to the first and the last row, with Ctrl to the first and the last column.
 
 #### Edit
 <!-- step one-edit target=".loop-one .loop-edit" -->
@@ -574,7 +574,7 @@ The keys work from anywhere on the page, but not in a field, and not in the orde
 
 - The arrows move. Ctrl with left or right goes to the next instrument.
 - Page up and Page down go a bar.
-- Home and End go to the first and the last column, with Ctrl to the first and the last row.
+- Home and End go to the first and the last row, with Ctrl to the first and the last column.
 - Shift with these selects. Ctrl A selects the pattern, Escape ends it.
 - Ctrl C, X and V copy, cut and paste, Ctrl K quantises, Ctrl Z and Ctrl Y undo and redo.
 - Delete takes a note out. Insert moves the rest of the column a row down, and Shift with Delete moves it up again.

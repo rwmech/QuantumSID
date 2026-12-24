@@ -22,9 +22,9 @@
 'use strict';
 
 Object.assign(HELP, {
-  'trk_order': ['Order', 'The song as a list, from top to bottom: the number of the block, its scene, how many bars it plays and the bar it starts at. Click a block, and the rows go there. A small square marks the other blocks where the pattern at the cursor plays too, so a change of it is heard there as well. The line under the list says how many there are.', 'On the keyboard: the arrows, Ctrl with Home and End for the first and the last block, a number for the scene or the bars, + and - for the bars, Alt and an arrow moves the block, Insert puts one in front, Delete takes it out, Enter goes to the rows.'],
+  'trk_order': ['Order', 'The song as a list, from top to bottom: the number of the block, its scene, how many bars it plays and the bar it starts at. Click a block, and the rows go there. A small square marks the other blocks where the pattern at the cursor plays too, so a change of it is heard there as well. The line under the list says how many there are.', 'On the keyboard: the arrows, Home and End for the first and the last block, with Ctrl for the scene and the bars, a number for the scene or the bars, + and - for the bars, Alt and an arrow moves the block, Insert puts one in front, Delete takes it out, Enter goes to the rows.'],
   'trk_scenes': ['Scenes', 'A row for each scene, a column for each instrument, and in it the number of the pattern it plays. -- is silent, and >> goes on with what it played before.', 'On the keyboard: the arrows, a number for the pattern, - for silent, > for goes on. Shift with up or down goes through them.'],
-  'trk_keys': ['Keys of the rows', 'They work from anywhere on the page, but not in a field, the order or the scenes. The arrows move, Ctrl with left or right goes to the next instrument, Page up and down go a bar, Home and End to the first and the last column, with Ctrl to the first and the last row. Z to M and Q to P type notes, 0 to F a velocity or a knob value. Tab leaves the rows.', 'Shift with the arrows selects, Escape ends that. Insert puts a row in, Shift with Delete takes one out. Ctrl with up or down changes the pitch, Ctrl with Shift and left or right the length, Alt with the arrows the time. Shift with Space plays from the cursor.'],
+  'trk_keys': ['Keys of the rows', 'They work from anywhere on the page, but not in a field, the order or the scenes. The arrows move, Ctrl with left or right goes to the next instrument, Page up and down go a bar, Home and End to the first and the last row, with Ctrl to the first and the last column. Z to M and Q to P type notes, 0 to F a velocity or a knob value. Tab leaves the rows.', 'Shift with the arrows selects, Escape ends that. Insert puts a row in, Shift with Delete takes one out. Ctrl with up or down changes the pitch, Ctrl with Shift and left or right the length, Alt with the arrows the time. Shift with Space plays from the cursor.'],
   'trk_skip': ['Edit step', 'How many rows the cursor goes down after a note was typed. 0 stays, for a chord or to try notes in one place.', 'Take 4 for a bass drum on every beat of 1/16 steps.'],
 });
 
@@ -248,24 +248,25 @@ const TRACKER = (() => {
     if (plain(e) && e.shiftKey) {  // selects, in this pattern
       const by = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1], PageUp: [-perBar(), 0], PageDown: [perBar(), 0] }[e.key];
       if (by) moveBy(...by, true);
-      else if (ends) moveTo({ row: cursor.row, field: first ? 0 : 1e6 }, true);
+      else if (ends) moveTo({ row: first ? 0 : 1e6, field: cursor.field }, true);
       else if (e.key === 'Delete') { if (!e.repeat) push(-1); }
       else if (e.key === ' ') { if (!e.repeat) DO.trkHere(); }
       else return note(e);
       return true;
     }
     if (plain(e)) {
-      const all = tracks(), to = { ArrowUp: -1, ArrowDown: 1, PageUp: -perBar(), PageDown: perBar() }[e.key];
+      const to = { ArrowUp: -1, ArrowDown: 1, PageUp: -perBar(), PageDown: perBar() }[e.key];
       if (to) goTo(rowNow() + to);
       else if (sides) aside(e.key === 'ArrowLeft' ? -1 : 1);
-      else if (ends) goTo(rowNow(), first ? 0 : VALUE, first ? all[0] : all[all.length - 1]);
+      else if (ends) goTo(first ? 0 : 1e9);
       else if (e.key === 'Insert') { if (!e.repeat) push(1); }
       else return note(e);
       return true;
     }
     if (!e.altKey) {
-      if (ends && e.shiftKey) moveTo({ row: first ? 0 : 1e6, field: cursor.field }, true);
-      else if (ends) goTo(first ? 0 : 1e9);
+      const all = tracks();
+      if (ends && e.shiftKey) moveTo({ row: cursor.row, field: first ? 0 : 1e6 }, true);
+      else if (ends) goTo(rowNow(), first ? 0 : VALUE, first ? all[0] : all[all.length - 1]);
       else if (sides && !e.shiftKey) toBeside(e.key === 'ArrowLeft' ? -1 : 1);  // with Shift it is the length of the note
       else if (/^a$/i.test(e.key)) { if (!e.repeat) DO.trkAll(); }
       else return note(e);
@@ -376,7 +377,7 @@ const TRACKER = (() => {
     }
     const ends = e.key === 'Home' || e.key === 'End';
     if (!doc || !(plain(e) || (ends && !e.altKey))) return false;
-    if (ends && plain(e)) column = e.key === 'Home' ? 'scene' : 'bars';
+    if (ends && !plain(e)) column = e.key === 'Home' ? 'scene' : 'bars';
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') column = by < 0 ? 'scene' : 'bars';
     else if (e.key === 'Insert') { if (!e.repeat) DO.trkInsert(); }
     else if (last < 0) return false;
@@ -401,8 +402,8 @@ const TRACKER = (() => {
     if (!doc?.scenes[cell.scene] || !(plain(e) || (ends && !e.altKey))) return false;
     const all = lanes(), upright = e.key === 'ArrowUp' || e.key === 'ArrowDown';
     if (ends) {
-      if (plain(e)) pickCell(cell.scene, all[first_ ? 0 : all.length - 1]);
-      else pickCell(first_ ? 0 : doc.scenes.length - 1, cell.track);
+      if (plain(e)) pickCell(first_ ? 0 : doc.scenes.length - 1, cell.track);
+      else pickCell(cell.scene, all[first_ ? 0 : all.length - 1]);
     } else if (upright && e.shiftKey) keyCell(e, -by);
     else if (upright) {
       const to = clamp(cell.scene + by, 0, doc.scenes.length - 1);

@@ -139,7 +139,7 @@ What the page tells a screen reader about the song, in all three views (2026-12-
 
 - The steps, the rows of the Tracker, its order and its scenes are grids, each with one stop for Tab. The arrows move inside, and the focus is on the cell itself. A cell says "C 4, velocity 100" or "empty", its row "Bar 3, step 2.1".
 - Letters, digits, Delete, Insert and the arrows are for the notes from anywhere on the page, but not in a field, and not in the order and the scenes, which have keys of their own. Everything they do is a key on the page too, Insert above all, since screen readers keep that key. CapsLock never counts as held: some computers send its key up only when it is switched off.
-- Results are said once: what a key made, "Undone: ...", "Recorded 4 bars, 12 notes on SID". While a take is counted in or recorded only "Lead-in" and "Recording" are said, once each. The rest waits until the take has ended.
+- Results are said once: what a key made, "Undone: ...", "Recorded 4 bars, 12 notes on SID". While a take is counted in or recorded only "Lead-in" or "Waits for your first key", and "Recording" are said, once each. The rest waits until the take has ended.
 - The row that plays is a colour only. It moves no focus and says nothing. What changes with the beat is never part of the name of something that can have the focus, or it would be said on every change.
 
 ### When the radio drops out

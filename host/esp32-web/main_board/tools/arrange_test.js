@@ -197,6 +197,13 @@
       async () => toastIs(/too long/) && (await onBoard()).scenes[1].name === '<b id=x>Verse</b>');
     await test('a cell is picked with a tap, and what it plays under the table', () => { cellOf(1, 0).click(); choice(1).click(); }, cellIs(1, 0, 1));
     await test('picking it shows its notes below, and opens nothing', null, () => trackNow() === 0 && slotOf(0) === 1 && openSlot(0) === 0 && copyNow()?.events.length === 5 && !opened());
+    await test('the head of the picked instrument stands out from the others', null, () => {
+      const value = getComputedStyle(cellOf(1, 0)).getPropertyValue('--value').trim(), mine = one('.arr-table .arr-mine');
+      const colour = (head) => getComputedStyle(head).color;
+      const others = $$('.arr-table th[scope="col"]:not(.arr-mine)', all);
+      if (others.some((h) => colour(h) === colour(mine))) throw new Error('all are ' + colour(mine) + ', it should be ' + value);
+      return others.length > 1;
+    });
     await test('goes on', () => { cellOf(1, 1).click(); choice(-2).click(); }, cellIs(1, 1, -2));
     await test('silent', () => choice(-1).click(), cellIs(1, 1, -1));
     await test('a pattern without notes is marked, and can be put in to be written', () => choice(5).click(),

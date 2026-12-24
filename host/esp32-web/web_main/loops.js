@@ -50,6 +50,7 @@ const MOST_EDITS = 256;   // in one request, the same
 const LIMIT_MS = 5000;    // an answer that takes longer does not come
 const NUMBER_MS = 1500;   // the number of a loop after a drop holds up the line no longer, see numberNow()
 const FETCH_MS = 250;     // between two loops fetched, it shares the radio with the keys
+const LATE_MS = 1000;     // a loop that has not come by then holds up the others no longer
 const LIST_MS = 1000;     // between two lists of the patterns
 const SLOTS = 16;         // patterns of an instrument, as band::kSlots
 const PUSH_MS = 400;      // the board tells what a change did within this time
@@ -161,14 +162,15 @@ function isDue([track, slot]) {
   return !have || have.changed < 0 || known(track, slot) > Math.max(have.changed, have.asked);
 }
 
-// One after the other, FETCH_MS apart, and never two at once, which costs the board memory. The
-// one that was asked for longest ago comes first, or a loop that records, of which there is always
-// more, would keep all others away
+// One after the other, FETCH_MS apart, and not two at once, which costs the board memory. Only when
+// an answer takes longer than LATE_MS, or never comes, one more is asked for meanwhile. The one that
+// was asked for longest ago comes first, or a loop that records, of which there is always more, would
+// keep all others away
 function loadLoops() {
-  if (fetchLater || fetching.size) return;
+  if (fetchLater || fetching.size > 1) return;
   const due = onPage().filter(isDue);
   if (!due.length) return;
-  const wait = fetchedAt + FETCH_MS - performance.now();
+  const wait = fetchedAt + (fetching.size ? LATE_MS : FETCH_MS) - performance.now();
   if (wait > 0) {
     fetchLater = setTimeout(() => { fetchLater = 0; if (state?.loops) loadLoops(); }, wait);
     return;
@@ -198,7 +200,10 @@ async function loadLoop(track, slot = slotOf(track)) {
     }
   } catch (e) { /* the next state message tries again */ }
   fetching.delete(id);
-  if (came) loadLoops();
+  if (!came) return;  // what waits for LATE_MS goes on by itself
+  clearTimeout(fetchLater);
+  fetchLater = 0;
+  loadLoops();
 }
 
 // The list of the patterns, again when the state says that one of them has changed. While
@@ -320,7 +325,7 @@ const waits = new Map();
 // Nothing is said by a screen reader while a take is recorded or counted in, see say() in app.js
 const taking = () => !!state?.loops?.tracks.some((l) => l && isOn.record(l));
 hush = taking;
-// But that it is counted in, and that the take has begun, once each
+// But that it is counted in or waits for the first key, and that the take has begun, once each
 function sayInTake(words) {
   hush = () => false;
   say(words);
@@ -328,12 +333,12 @@ function sayInTake(words) {
 }
 // A take has ended. Who does not see the page is told what it has become, once its notes are here
 const takes = new Map();  // by track: 0 while it records, then until when the notes are waited for
-const counted = new Set();  // the tracks whose lead-in was told
+const counted = new Set();  // the tracks of which it was told that they lead in or wait
 function heardTakes() {
   state.loops.tracks.forEach((l, track) => {
-    const leads = l?.state === 'armed' && l.lead > 0 && !l.key;
-    if (leads && !counted.has(track)) sayInTake('Lead-in');
-    if (leads) counted.add(track);
+    const waits_ = l?.state !== 'armed' ? '' : l.key ? wordOf(track) : l.lead > 0 ? 'Lead-in' : '';
+    if (waits_ && !counted.has(track)) sayInTake(waits_);
+    if (waits_) counted.add(track);
     else if (counted.delete(track) && l && !isOn.record(l)) say('Nothing recorded on ' + nameOf(track));  // ended before it began
     if (l && ['recording', 'over'].includes(l.state)) {
       if (takes.get(track) !== 0) sayInTake('Recording');
@@ -2062,14 +2067,14 @@ function selectAll() {
 // With Ctrl, with Alt, and alone. Those in ONCE do nothing while the key is held down
 const CTRL = {
   ArrowUp: (e) => movePitch(e.shiftKey ? 12 : 1), ArrowDown: (e) => movePitch(e.shiftKey ? -12 : -1), ArrowRight: () => moveLength(1), ArrowLeft: () => moveLength(-1),
-  Home: (e) => moveTo({ row: 0, field: cursor.field }, e.shiftKey), End: (e) => moveTo({ row: 1e6, field: cursor.field }, e.shiftKey),
+  Home: (e) => moveTo({ row: cursor.row, field: 0 }, e.shiftKey), End: (e) => moveTo({ row: cursor.row, field: 1e6 }, e.shiftKey),
   z: (e) => (e.shiftKey ? DO.redo : DO.undo)(), y: () => DO.redo(), F9: () => DO.retry(trackNow()), k: () => DO.quantise(), c: () => copySelected(), x: () => { if (copySelected()) removeNotes(); }, v: () => paste(), a: selectAll,
 };
 const ALT = { ArrowUp: () => moveRows(-1), ArrowDown: () => moveRows(1), ArrowLeft: () => moveTime(-10), ArrowRight: () => moveTime(10) };
 const ALONE = {
   ArrowUp: (e) => moveBy(-1, 0, e.shiftKey), ArrowDown: (e) => moveBy(1, 0, e.shiftKey), ArrowLeft: (e) => moveBy(0, -1, e.shiftKey), ArrowRight: (e) => moveBy(0, 1, e.shiftKey),
   PageUp: (e) => moveBy(-perBar(), 0, e.shiftKey), PageDown: (e) => moveBy(perBar(), 0, e.shiftKey),
-  Home: (e) => moveTo({ row: cursor.row, field: 0 }, e.shiftKey), End: (e) => moveTo({ row: cursor.row, field: 1e6 }, e.shiftKey),
+  Home: (e) => moveTo({ row: 0, field: cursor.field }, e.shiftKey), End: (e) => moveTo({ row: 1e6, field: cursor.field }, e.shiftKey),
   Delete: () => removeNotes(), Backspace: () => removeNotes(), '-': () => DO.octaveDown(), '=': () => DO.octaveUp(),
   Escape: () => { picking = false; anchor = null; if (bars) dropBars(); showCursor(); },  // not moveTo(), which may turn Follow off while it plays
   ' ': () => (state.clock.running ? DO.halt() : DO.run()),
