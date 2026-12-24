@@ -701,12 +701,12 @@ const DO = {
   songOpen: () => looper().querySelector('[data-do="songFile"]').click(),
   shelf: () => openShelf(!shelfOpen),
   shelfClose: () => openShelf(false),
-  shelfNew: () => unlessUnsaved('a new song begins', (lead) => shelfAct({ do: 'new' }, 'A new song is open', lead)),
+  shelfNew: () => unlessUnsaved('a new song begins', (lead, way) => shelfAct({ do: 'new', ...way }, 'A new song is open', lead)),
   shelfSave: () => saveOnBoard(),
   shelfSaveAs: () => askName('Save as', suggestedName(), 'Save', (name) => shelfAct({ do: 'saveAs', name, date: now() }, 'Saved as '), sameSong()),
   shelfOpen: (track, node) => {
     const { name } = node.dataset, open = name.toLowerCase() === (songNow().name || '').toLowerCase();
-    unlessUnsaved((open ? 'the saved ' : '') + name + ' is opened', (lead) => shelfAct({ do: 'open', name }, 'Opened ', lead), open ? undefined : sameRow(name));
+    unlessUnsaved((open ? 'the saved ' : '') + name + ' is opened', (lead, way) => shelfAct({ do: 'open', name, ...way }, 'Opened ', lead), open ? undefined : sameRow(name));
   },
   shelfRename: (track, node) => {
     const { name } = node.dataset;
@@ -722,11 +722,11 @@ const DO = {
   shelfDelete: (track, node) => askNow({ words: 'Delete ' + node.dataset.name + '? This can not be undone.', still: sameRow(node.dataset.name),
     keys: [['Delete', () => shelfAct({ do: 'delete', name: node.dataset.name }, 'Deleted ' + node.dataset.name), 'lit'], ['Cancel', null]] }),
   shelfAnswer: (track, node) => answer(Number(node.dataset.answer)),
-  recoverOpen: () => {
-    const { copy } = songNow(), it = 'the copy of ' + (copy || UNTITLED);
-    unlessUnsaved(it + ' is opened', (lead) => shelfAct({ do: 'recover' }, 'Opened ' + it, lead), () => songNow().copy === copy, true);
+  recoverOpen: (track, node) => {
+    const copy = Number(node.dataset.copy), it = copyWords(copyOfId(copy));
+    unlessUnsaved(it + ' is opened', (lead, way) => shelfAct({ do: 'recover', copy, ...way }, 'Opened ' + it, lead), () => !!copyOfId(copy), copy);
   },
-  recoverDrop: () => shelfAct({ do: 'forget' }, 'Thrown away'),
+  recoverDrop: (track, node) => shelfAct({ do: 'forget', copy: Number(node.dataset.copy) }, 'Thrown away'),
   songFile: (track, node) => { const file = node.files[0]; node.value = ''; sendSong(file); },
   songSave: () => saveSong(),
   // From its beginning, and the band runs if it stands still (decided by the lane, open for the owner)
@@ -874,10 +874,10 @@ function showOffer(from = null) {
   else say(o.file + ' can be imported now');
 }
 
-async function loadSong(lead = '') {
+async function loadSong(lead, way) {
   if (!offer || offline()) return;
   const { file } = offer;
-  const left = await act('/api/song/load', { serial: offer.serial, to: offer.ours ? [] : offer.parts.map((p) => p.to), programs: !!offer.programs });
+  const left = await act('/api/song/load', { serial: offer.serial, to: offer.ours ? [] : offer.parts.map((p) => p.to), programs: !!offer.programs, ...way });
   if (!left) {  // what was wrong is said, and the file can be imported again
     if (lead) say(lead);
     return;
@@ -940,6 +940,8 @@ const rowOf = (name) => JSON.stringify(shelfList?.songs.find((s) => s.name === n
 const sameSong = () => { const { opened, name } = songNow(); return () => songNow().opened === opened && songNow().name === name; };
 const sameRow = (name) => { const row = rowOf(name); return () => rowOf(name) === row; };
 const stir = () => { calm = performance.now() + CALM_MS; };
+const copyOfId = (id) => songNow().copies?.find((c) => c.id === id);
+const copyWords = (c) => 'the copy of ' + (c?.name || UNTITLED);
 const suggestedName = () => songNow().name || (songNow().title && songNow().title !== 'Song' ? songNow().title : '');
 
 async function openShelf(open) {
@@ -1011,7 +1013,7 @@ async function shelfAct(body, said = '', lead = '') {
 
 // Save into the open song, or ask for a name when it has none. next: what comes after it, in words,
 // then: does it, still(): false once it is something else
-function saveOnBoard(next = '', then = null, still = () => true) {
+function saveOnBoard(next = '', then = null, still = () => true, opens = 0) {
   const go = async (name) => {
     const { opened } = songNow();
     const reply = await shelfAct(name === null ? { do: 'save', date: now() } : { do: 'saveAs', name, date: now() }, then ? '' : 'Saved as ');
@@ -1024,8 +1026,8 @@ function saveOnBoard(next = '', then = null, still = () => true) {
     if (songNow().opened !== opened || !still()) say(saved);
     else if (songNow().unsaved) {
       toast(saved + 'It was changed since then');
-      unlessUnsaved(next, then, still);
-    } else then(saved);
+      unlessUnsaved(next, then, still, opens);
+    } else then(saved, SAVED);
     return reply;
   };
   if (songNow().name) go(null);
@@ -1033,19 +1035,30 @@ function saveOnBoard(next = '', then = null, still = () => true) {
 }
 
 // What would take the place of the open song waits until it is saved, or the player says not to. The
-// board keeps a copy of what was not saved, unless one from before a restart is there. next: what
-// takes its place, in words. still(): false once that is something else. swaps: it is the copy itself
-function unlessUnsaved(next, then, still = () => true, swaps = false) {
+// board keeps a copy of what was not saved then, and the question says so, or that there is no room
+// for one, or which copy it takes the place of. next: what takes its place, in words. then: does it,
+// with what was done before it and what the board may do with the open song. It does nothing if that
+// is not so any more. still(): false once next is something else. opens: the number of the copy that
+// is opened, which stays
+const SAVED = { unsaved: false };
+function whatIsLost(opens) {
+  const { name, keeps, over, copies } = songNow();
+  if (!keeps) return { way: { unsaved: 'lose' }, words: (name ? 'they are' : 'it is') + ' lost, as the board has no room for a copy.' };
+  const goes = over && copies.find((c) => (opens ? c.id !== opens : c.id === over));
+  return { way: { unsaved: 'copy', over: goes ? goes.id : 0 }, words: 'the board keeps a copy' + (goes ? ' in place of ' + copyWords(goes) + ' that waits.' : '.') };
+}
+function unlessUnsaved(next, then, still = () => true, opens = 0) {
   const s = songNow(), same = sameSong();
   if (!s.unsaved) {
-    then('');
+    then('', SAVED);
     return;
   }
+  const { way, words } = whatIsLost(opens);
   askNow({
     words: (s.name ? s.name + ' has changes that are not saved. Save them' : 'The open song is not saved and has no name yet. Save it') + ' before ' + next + '?'
-      + (swaps ? '' : s.keeps ? ' If not, the board keeps a copy.' : ' If not, ' + (s.name ? 'they are' : 'it is') + ' lost.'),
-    keys: [['Save', () => saveOnBoard(next, then, still), 'lit'], ["Don't save", () => then('')], ['Cancel', null]],
-    still: () => same() && songNow().unsaved && still(),
+      + ' If not, ' + words,
+    keys: [['Save', () => saveOnBoard(next, then, still, opens), 'lit'], ["Don't save", () => then('', way)], ['Cancel', null]],
+    still: () => same() && songNow().unsaved && still() && whatIsLost(opens).words === words && whatIsLost(opens).way.over === way.over,
   });
 }
 
@@ -1168,6 +1181,15 @@ function showShelf(to = null) {
   if (at) focusAt(box, at, before);
 }
 
+// Both places for copies wait for an answer, and what is open needs one. The board writes over the
+// older one once a page has known for 30 s, so it is said once, on whatever screen is shown
+let warned = 0;
+function warnOfCopy() {
+  const { over, unsaved } = songNow(), goes = unsaved ? over || 0 : 0;
+  if (goes && goes !== warned) toast('The next copy of the open song takes the place of ' + copyWords(copyOfId(goes)) + '. To keep that one, open it on the Looper page within 30 seconds, or save the open song');
+  warned = goes;
+}
+
 // While the open song is not saved, closing the page asks first. What a browser shows then is its own
 addEventListener('beforeunload', (e) => {
   if (!state?.loops?.song?.unsaved) return;
@@ -1256,14 +1278,19 @@ const SHOW = {
     n.dataset.unsaved = !!s.unsaved;
   },
   recover: (n) => {
-    const { copy, keeps } = songNow();
-    n.hidden = typeof copy !== 'string';
-    const words = n.hidden ? '' : 'Unsaved changes of ' + (copy || UNTITLED) + (keeps ? ', kept when another song was opened:' : ' from before the restart:');
-    if (n.dataset.was === words) return;
-    n.dataset.was = words;
-    if (n.contains(document.activeElement)) fileKey().focus({ preventScroll: true });  // its keys go
-    n.replaceChildren(...(n.hidden ? [] : [el('span', {}, words), LOOK.editor.key('recoverOpen', 'Open', {}, 'lit'), LOOK.editor.key('recoverDrop', 'Throw away')]));
-    for (const k of $$('button', n)) k.setAttribute('aria-label', k.textContent + ' the copy of ' + (copy || UNTITLED));
+    const { copies = [], over, unsaved } = songNow(), { key } = LOOK.editor;
+    const rows = copies.map((c) => [c.id, 'Unsaved changes of ' + (c.name || UNTITLED) + (c.dropped ? ', kept when another song was opened' : ' from before the restart')
+      + (unsaved && c.id === over ? '. The next copy of the open song takes its place, within 30 seconds:' : ':')]);
+    const was = JSON.stringify(rows), at = n.contains(document.activeElement) ? document.activeElement.dataset : null;
+    n.hidden = !rows.length;
+    if (n.dataset.was === was) return;
+    n.dataset.was = was;
+    n.replaceChildren(...rows.map(([copy, words]) => {
+      const row = el('div', { className: 'loop-copy' }, el('span', {}, words), key('recoverOpen', 'Open', { copy }, 'lit'), key('recoverDrop', 'Throw away', { copy }));
+      for (const k of $$('button', row)) k.setAttribute('aria-label', k.textContent + ' ' + copyWords(copyOfId(copy)));
+      return row;
+    }));
+    if (at) ($$('button', n).find((k) => k.dataset.do === at.do && k.dataset.copy === at.copy) || fileKey()).focus({ preventScroll: true });
   },
   songPlay: (n) => { const s = state.loops.song; n.disabled = !s?.entries; press(n, s?.playing); n.classList.toggle('lit', !!s?.playing); },
   songStop: (n) => { n.disabled = !state.loops.song?.playing; },
@@ -1445,7 +1472,10 @@ function showLoops() {
     pushed = state;
     pushes++;
   }
-  if (state?.loops) planClicks();  // also while another screen is shown
+  if (state?.loops) {  // also while another screen is shown
+    planClicks();
+    warnOfCopy();
+  }
   if (!state?.loops || looper().hidden) return;
   if (socket && socket !== linked) {  // the board may have restarted, and its numbers begin at a random one then
     linked = socket;

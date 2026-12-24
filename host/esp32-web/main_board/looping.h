@@ -72,6 +72,7 @@ public:
         band::Pattern pattern;
         uint8_t file[kMostFile];
         song_json::Room song;
+        static_assert(song_json::Room::kMore >= song_list::kCopyHead, "a recovery copy has a head");
         song_list::List songs;  // kept on the board
         Conductor::View band;  // who is where, for a song
         LoopTurns turns[kPlaces];  // which settings the loops turn, and which somebody does
@@ -102,7 +103,7 @@ public:
     // of_song: the number of the scenes and the order, see song_json::Songs::changed()
     const char *change(const cJSON *body, int64_t now, uint32_t &changed, uint32_t *of_song = nullptr);
     const char *edit(const uint8_t *data, size_t size, int64_t now, uint32_t &changed);
-    void look(loop_json::View &v, int64_t now);
+    void look(loop_json::View &v, int64_t now, bool page = false);  // page: it is shown to somebody
     // After a change of the clock from the page, so that undo can take it back: {"do": "tempo"} or
     // {"do": "beats"}, with the tempo and beats from before it. Only a change that the clock took is
     // a step, so one that was refused is none. Anything else is no step. Not with the lock of the
@@ -123,9 +124,13 @@ public:
     // Songs kept on this board, see loops/song_list.h. From the task of the web server, holding the
     // file (below) for the whole call. {"do": "save"} into the open song, or as "saveAs" with
     // "name" when it has none; "saveAs", "open", "duplicate" and "delete" with "name"; "rename"
-    // with "name" and "to"; "read" with "name" puts it at song_file(); "new"; "recover" opens the recovery copy, "forget" drops it. "date":
+    // with "name" and "to"; "read" with "name" puts it at song_file(); "new"; "recover" opens a recovery copy, "forget" drops it. "date":
     // seconds since 1970, as the page knows it. Null, or what is wrong in words. out: "name" of
-    // the song that was made or opened
+    // the song that was made or opened. Both with "copy", its id, or the newest one without.
+    // "new", "open", "recover" and load_song() take the place of what is open. "unsaved" says what
+    // is known of that: false, it is saved, and if it is not, nothing is done. "copy": the board keeps a
+    // copy, and if it can not, nothing is done. With "over", the id of the waiting copy that goes for
+    // it when there is no free place. "lose": it may be lost. Without it, as "copy"
     void use_shelf(song_list::Store &store) { room_.songs.use(store); }
     const char *shelf(const cJSON *body, int64_t now, Json &out);
     void shelf_list(Json &j) { room_.songs.list(j); }
@@ -139,7 +144,8 @@ public:
     }
     void give_file() { file_user_ = 0; }
     // Housekeeping, holding nothing: reads the list once the files are there, and keeps a recovery
-    // copy every 30 s while the song has changes that are not saved. And sends the settings of the
+    // copy every 30 s while the song has changes that are not saved. With no free place it goes over
+    // the oldest one, once a page has said so for 30 s, see look(). And sends the settings of the
     // song to an instrument that could not take them when the song was loaded or played
     void keep_copy(int64_t now);
     static constexpr int64_t kCopyUs = 30000000;
@@ -192,11 +198,6 @@ private:
     struct Gone {  // an instrument that left since the song was opened or saved, and its file
         uint8_t id[6];
         uint32_t sum;  // 0 if the file is not what it had here
-    };
-    struct Dropped {  // what was open before something else took its place, see drop()
-        bool unsaved = false;
-        size_t size = 0;  // in written()
-        char name[song_list::kName] = {};
     };
     struct Options {
         uint8_t lead_in, new_bars;
@@ -306,17 +307,27 @@ private:
     bool has_content() const;  // any note, scene or entry
     bool has_loops(int track) const;
     int64_t copy_at_ = 0, list_at_ = 0;
-    // The recovery copy on the board is one of what is open. One from before the restart waits for
-    // an answer, Open or Throw away, and is not written over until then. So does what New, Open, a
-    // file or the copy itself took the place of (put_by_), but the next such one takes its place
-    bool own_copy_ = false, put_by_ = false;
-    void drop(Dropped &was, int64_t now);
-    bool put_by(const Dropped &was, bool opened = false);
+    // The recovery copies: one place has that of what is open (own_, -1 for none). All others wait for
+    // an answer, Open or Throw away: those from before the restart, and what New, Open, a file or a
+    // copy took the place of (dropped_). If a place is needed and none is free, the oldest dropped one
+    // goes, or else the oldest, but never without a word: the question names it, or a page has shown
+    // for kCopyUs that it goes (warned_). With the file
+    int own_ = -1;
+    bool dropped_[song_list::kCopies] = {};
+    bool no_room_ = false;  // the last one could not be made
+    size_t copy_size_ = 0;  // of the last one
+    uint32_t warned_ = 0;
+    int64_t warned_at_ = 0;
+    int free_copy() const;                         // the place of the next one, -1 if all others wait
+    int oldest_copy(uint32_t except = 0) const;    // the one that goes then, but not that id
+    int waiting_copy(uint32_t id) const;           // 0: the newest. -1 if there is none
+    const char *make_way(bool &unsaved, const cJSON *body, int64_t now, uint32_t opens = 0);
+    void put_by(bool unsaved);
     void settle(const char *as, bool unsaved);
-    const char *load_as(const cJSON *body, int64_t now, Json &left, const char *as, bool recovered = false);
+    const char *load_as(const cJSON *body, const cJSON *way, int64_t now, Json &left, const char *as, uint32_t copy = 0);
     std::atomic<int> file_user_{0};
     size_t read_size_ = 0;
-    const char *take_in(size_t size, int64_t now, const char *as, bool recovered);  // a file at song_file() onto the instruments
+    const char *take_in(size_t size, const cJSON *way, int64_t now, const char *as, uint32_t copy);  // a file at song_file() onto the instruments
     void take_clock(const band::Song &s);           // its tempo and bar to the band, under the lock
     // The settings of the instruments that a song keeps, see band::in_song(), go to them when it is
     // loaded and when it is played from its start: to each instrument that has the loops of the

@@ -59,6 +59,7 @@ struct Memory : Store {
 };
 
 const uint8_t kSong[] = {'M', 'T', 'h', 'd', 1, 2, 3};
+constexpr size_t kRoom = sizeof kSong + song_list::kCopyHead;
 
 std::string listed(List &l)
 {
@@ -253,21 +254,101 @@ TEST(a_recovery_copy)
     Memory m;
     List l(&m);
     CHECK(l.load());
-    CHECK(!l.copy_of());
-    CHECK(l.keep_copy("Jam", kSong, sizeof kSong));
-    CHECK(l.copy_of() && strcmp(l.copy_of(), "Jam") == 0);
+    CHECK(!l.copy(0).id && !l.copy(1).id);
+    uint8_t data[kRoom];
+    const auto song = [&](uint8_t last) {
+        memcpy(data, kSong, sizeof kSong);
+        data[sizeof kSong - 1] = last;
+        return data;
+    };
+    CHECK(l.keep_copy(0, "Jam", song(3), sizeof kSong));
+    CHECK(memcmp(data, kSong, sizeof kSong) == 0);  // as it was
+    CHECK(l.copy(0).id && strcmp(l.copy(0).name, "Jam") == 0 && !l.copy(1).id);
+    CHECK(l.keep_copy(1, "", song(4), sizeof kSong));  // one without a name, beside it
+    CHECK(l.copy(1).id > l.copy(0).id);
+    CHECK_EQ(m.files.size(), 2u);  // a copy is one file, so its name can not be that of another
     List after(&m);  // a restart
     CHECK(after.load());
-    CHECK(after.copy_of() && strcmp(after.copy_of(), "Jam") == 0);
-    uint8_t back[16];
+    CHECK(after.copy(0).id == l.copy(0).id && after.copy(1).id == l.copy(1).id);
+    CHECK(strcmp(after.copy(0).name, "Jam") == 0 && !*after.copy(1).name);
+    uint8_t back[kRoom];
     size_t size = 0;
-    CHECK(after.read_copy(back, sizeof back, size) && size == sizeof kSong);
-    after.drop_copy();
-    CHECK(!after.copy_of() && m.files.count(List::kCopy) == 0);
-    CHECK(after.keep_copy("", kSong, sizeof kSong));  // a song without a name
+    CHECK(after.read_copy(0, back, sizeof back, size) && size == sizeof kSong && back[6] == 3);
+    CHECK(after.read_copy(1, back, sizeof back, size) && size == sizeof kSong && back[6] == 4);
+    // Written again it is the newest one
+    const uint32_t other = after.copy(1).id;
+    CHECK(after.keep_copy(0, "Jam", song(5), sizeof kSong) && after.copy(0).id > other);
+    CHECK(after.keep_copy(1, "", song(4), sizeof kSong) && after.copy(1).id > after.copy(0).id);
+    CHECK(after.keep_copy(0, "Tail", song(6), sizeof kSong) && after.copy(0).id > after.copy(1).id);
+    m.broken = true;
+    CHECK(!after.keep_copy(0, "Jam", song(7), sizeof kSong) && strcmp(after.copy(0).name, "Tail") == 0);
+    CHECK(after.read_copy(0, back, sizeof back, size) && back[6] == 6);
+    m.broken = false;
+    after.drop_copy(0);
+    CHECK(!after.copy(0).id && after.copy(1).id && m.files.count(List::kCopy) == 0 && m.files.size() == 1);
+    // Room: what is left is known without asking for it, also once something has gone
+    CHECK(after.room_for_copy(1000) && !after.room_for_copy(m.total));
+    m.total = 200;
+    CHECK(!after.keep_copy(0, "Jam", song(3), sizeof kSong));
+    CHECK(!after.room_for_copy(1));
+    m.total = 1 << 20;
+    after.drop_copy(1);
+    CHECK(after.room_for_copy(1000));
+}
+
+// Whatever is in the file of a copy: nothing that is not there is read, and a cut one is none
+TEST(any_file_as_a_recovery_copy)
+{
+    Memory m;
+    List l(&m);
+    uint8_t data[kRoom], back[kRoom];
+    size_t size = 0;
+    memcpy(data, kSong, sizeof kSong);
+    CHECK(l.load() && l.keep_copy(1, "Jam", data, sizeof kSong));
+    const std::vector<uint8_t> good = m.files[List::kCopy2];
+    for (size_t n = 0; n < good.size(); n++) {
+        m.files[List::kCopy2].assign(good.begin(), good.begin() + static_cast<long>(n));
+        List cut(&m);
+        CHECK(cut.load() && !cut.read_copy(1, back, sizeof back, size));
+    }
+    for (size_t at = 0; at < song_list::kCopyHead; at++) {
+        std::vector<uint8_t> bad = good;
+        bad[at] ^= 0x40;
+        m.files[List::kCopy2] = bad;
+        List one(&m);
+        CHECK(one.load() && !one.copy(1).id);
+    }
+    std::vector<uint8_t> named = good;  // nonsense comes back without a name
+    named[13] = ' ';
+    const uint32_t crc = qsid::crc32(named.data(), song_list::kCopyHead - 4);
+    for (int i = 0; i < 4; i++) {
+        named[song_list::kCopyHead - 4 + static_cast<size_t>(i)] = static_cast<uint8_t>(crc >> (8 * i));
+    }
+    m.files[List::kCopy2] = named;
+    List nameless(&m);
+    CHECK(nameless.load() && nameless.copy(1).id && !*nameless.copy(1).name);
+}
+
+// One that a board made before there were two places, with its name in a file of its own
+TEST(a_recovery_copy_from_before_there_were_two)
+{
+    Memory m;
+    m.files[List::kCopy].assign(kSong, kSong + sizeof kSong);
+    m.files[List::kCopyName] = {'J', 'a', 'm'};
+    List l(&m);
+    CHECK(l.load() && l.copy(0).id && strcmp(l.copy(0).name, "Jam") == 0 && !l.copy(1).id);
+    uint8_t back[kRoom];
+    size_t size = 0;
+    CHECK(l.read_copy(0, back, sizeof back, size) && size == sizeof kSong && memcmp(back, kSong, size) == 0);
+    memcpy(back, kSong, sizeof kSong);
+    CHECK(l.keep_copy(1, "", back, sizeof kSong) && l.copy(1).id > l.copy(0).id);
+    CHECK(l.keep_copy(0, "Tail", back, sizeof kSong) && !m.files.count(List::kCopyName));
+    List after(&m);
+    CHECK(after.load() && strcmp(after.copy(0).name, "Tail") == 0);
+    m.files[List::kCopy].assign(kSong, kSong + sizeof kSong);
+    m.files[List::kCopyName] = {'J', 'a', 'm'};
     List third(&m);
-    CHECK(third.load() && third.copy_of() && !*third.copy_of());
-    m.files[List::kCopyName] = std::vector<uint8_t>{' ', '/', 0};  // nonsense comes back without a name
-    List fourth(&m);
-    CHECK(fourth.load() && fourth.copy_of() && !*fourth.copy_of());
+    CHECK(third.load());
+    third.drop_copy(0);
+    CHECK(!m.files.count(List::kCopy) && !m.files.count(List::kCopyName));
 }

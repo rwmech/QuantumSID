@@ -191,7 +191,7 @@ bool playing()
 void state_json(Json &j)
 {
     static loop_json::View v;  // the web server is one task
-    g_loops->look(v, now_us());
+    g_loops->look(v, now_us(), true);
     loop_json::state(j, "loops", v);
 }
 

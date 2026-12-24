@@ -50,7 +50,8 @@
 .loop-songs .num { text-align: right; font-family: var(--mono); color: var(--value); }
 #loops-screen .loop-songs .key.loop-name { flex: 1; min-width: 0; justify-content: flex-start; text-align: left; border-color: transparent; background: none; box-shadow: none; white-space: normal; overflow-wrap: anywhere; }
 .loop-songs .loop-open .loop-name { color: var(--accent); font-weight: 600; }
-.loop-recover { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 8px; }
+.loop-recover { display: grid; gap: 6px; margin: 0 0 8px; }
+.loop-copy { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .loop-recover[hidden] { display: none; }
 
 .loop-songbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin: 0 0 8px; }

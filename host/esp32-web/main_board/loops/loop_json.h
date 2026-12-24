@@ -56,13 +56,18 @@ struct View {
         int64_t began = 0;   // the tick of the band at which that entry began
         char title[band::Song::kTitle] = {};
         // Of the songs kept on the board: the name of the one that is open, "" for a new one, and
-        // that of a recovery copy from before the restart, or of what was dropped without saving it,
-        // with copy false if there is none. The copies of what is open are not shown
+        // the recovery copies that wait for an answer, the newest first: from before a restart, or of
+        // what was dropped without saving it. The copy of what is open is not among them
         char name[band::Song::kTitle] = {};
-        bool unsaved = false, copy = false;
-        bool keeps = true;    // there is room in the copy for what the next one takes the place of
+        bool unsaved = false;
+        struct Copy {
+            uint32_t id = 0;  // 0: none
+            bool dropped = false;
+            char name[band::Song::kTitle] = {};
+        } copies[2];
+        bool keeps = true;    // the storage has room for a copy of what is open
+        uint32_t over = 0;    // the waiting copy that the next one takes the place of, 0 while there is a free place
         uint32_t opened = 0;  // another number once another song is open
-        char copy_of[band::Song::kTitle] = {};
         uint16_t sounds = 0;  // a bit for each track whose instrument has its settings kept in the song
     } song;
 };

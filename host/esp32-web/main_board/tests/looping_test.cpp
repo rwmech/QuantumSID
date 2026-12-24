@@ -92,6 +92,7 @@ struct Shelf : song_list::Store {
     std::map<std::string, Bytes> file;
     int saves = 0;
     size_t free = 8 << 20;
+    bool broken = false;  // it says there is room, and can not store
     std::function<void()> saving;  // once, before a song is stored
     Is read(const char *path, uint8_t *to, size_t room, size_t &size) override
     {
@@ -112,6 +113,9 @@ struct Shelf : song_list::Store {
             const std::function<void()> f = std::move(saving);
             saving = nullptr;
             f();
+        }
+        if (broken) {
+            return false;
         }
         file[path] = Bytes(static_cast<const uint8_t *>(data), static_cast<const uint8_t *>(data) + size);
         return true;
@@ -2534,14 +2538,14 @@ TEST(loops_that_are_back_after_a_restart_are_not_saved)
         CHECK(!shelf(s, R"({"do":"saveAs","name":"Kept"})"));
         CHECK(!song_now(s).unsaved);
         CHECK(!shelf(s, R"({"do":"new"})"));
-        CHECK(s.notes(0).empty() && !song_now(s).copy && !song_now(s).unsaved);
+        CHECK(s.notes(0).empty() && !song_now(s).copies[0].id && !song_now(s).unsaved);
         CHECK(!shelf(s, R"({"do":"open","name":"Kept"})"));
         CHECK_EQ(s.notes(0).size(), 1u);
         // Don't save: they go, and the copy brings them back
         s.pass(3000);
         s.restart();
         s.pass(3000);
-        CHECK(song_now(s).unsaved && !song_now(s).copy);
+        CHECK(song_now(s).unsaved && !song_now(s).copies[0].id);
         CHECK(!shelf(s, R"({"do":"new"})"));
         CHECK(s.notes(0).empty() && !song_now(s).unsaved);
         CHECK(!shelf(s, R"({"do":"recover"})"));
@@ -2627,8 +2631,36 @@ TEST(loops_that_an_instrument_brings_are_not_saved)
     CHECK(song_now(s).unsaved);
 }
 
-// Whatever takes the place of a song that is not saved, the board keeps it as the recovery copy,
-// also when the player has said not to save it
+namespace {
+const char *edit_song(Stage &s, const std::string &request, long long number);  // below, with the edits
+}
+
+// The recovery copies that wait for an answer, the newest first, as "Jam, - " for one without a name.
+// < after the one that goes for the next copy
+std::string waiting(Stage &s)
+{
+    std::string all;
+    const loop_json::View::Song &v = song_now(s);
+    for (const auto &c : v.copies) {
+        if (c.id) {
+            all += (all.empty() ? "" : ", ") + std::string(c.name[0] ? c.name : "-") + (c.id == v.over ? "<" : "");
+        }
+    }
+    return all;
+}
+uint32_t copy_id(Stage &s, int i = 0) { return song_now(s).copies[i].id; }
+std::string with_id(const std::string &body, const char *key, uint32_t id)
+{
+    return body.substr(0, body.size() - 1) + ",\"" + key + "\":" + std::to_string(id) + "}";
+}
+bool plays(Stage &s, int key)  // in the first pattern. The note of a pad comes to those that are there
+{
+    const std::vector<band::Event> n = s.notes(0);
+    return std::any_of(n.begin(), n.end(), [&](const band::Event &e) { return e.a == key; });
+}
+
+// Whatever takes the place of a song that is not saved, the board keeps it as a recovery copy, also
+// when the player has said not to save it
 TEST(what_was_not_saved_can_be_brought_back)
 {
     Stage s(true);
@@ -2637,16 +2669,11 @@ TEST(what_was_not_saved_can_be_brought_back)
     }
     s.pass(100);
     std::string offer, left;
-    const auto at = [&](int key) {
-        const std::vector<band::Event> n = s.notes(0);  // the note of a pad comes to those that are there
-        return std::any_of(n.begin(), n.end(), [&](const band::Event &e) { return e.a == key; });
-    };
-    const auto waits = [&](const char *name) { return song_now(s).copy && strcmp(song_now(s).copy_of, name) == 0; };
     pad(s, s.unit, 0, 50);
     CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
     const Bytes ours = save_song(s, 0);
     pad(s, s.unit, 0, 51);  // Jam has other changes now, and New comes
-    CHECK(song_now(s).unsaved && song_now(s).keeps);
+    CHECK(song_now(s).unsaved && song_now(s).keeps && waiting(s).empty());
     uint32_t opened = song_now(s).opened;
     const auto another = [&] {
         const uint32_t was = opened;
@@ -2655,77 +2682,218 @@ TEST(what_was_not_saved_can_be_brought_back)
     };
     CHECK(!another());
     CHECK(!shelf(s, R"({"do":"new"})"));
-    CHECK(another() && s.notes(0).empty() && waits("Jam") && song_now(s).keeps);
-    // It waits for an answer, also when the new song has changes of its own
+    CHECK(another() && s.notes(0).empty() && waiting(s) == "Jam" && song_now(s).copies[0].dropped);
+    // It waits for an answer, and the new song has a copy of its own beside it
     pad(s, s.unit, 0, 52);
     s.pass(31000);
-    CHECK(waits("Jam"));
-    // Back with it. What was there takes its place in the copy
+    CHECK(waiting(s) == "Jam" && s.shelf.file.size() == 4);  // the list, Jam and two copies
+    // Back with it. What was there waits now
     CHECK(!shelf(s, R"({"do":"recover"})"));
-    CHECK(another() && at(51) && song_now(s).unsaved && strcmp(song_now(s).name, "Jam") == 0 && waits(""));
+    CHECK(another() && plays(s, 51) && song_now(s).unsaved && strcmp(song_now(s).name, "Jam") == 0 && waiting(s) == "-");
     CHECK(!shelf(s, R"({"do":"recover"})"));
-    CHECK(at(52) && waits("Jam"));
-    // Open, and the next one that is dropped takes the place of the last
+    CHECK(plays(s, 52) && waiting(s) == "Jam");
     CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));
-    CHECK(another() && at(50) && !at(51) && !song_now(s).unsaved && waits(""));
-    // Nothing is lost by New now, so the copy stays as it is
-    CHECK(!shelf(s, R"({"do":"new"})") && waits(""));
-    CHECK(!shelf(s, R"({"do":"recover"})"));
-    CHECK(at(52) && !song_now(s).copy);
+    CHECK(another() && plays(s, 50) && !plays(s, 51) && !song_now(s).unsaved && waiting(s) == "-, Jam<");
+    // Nothing is lost by New now, so the copies stay as they are
+    CHECK(!shelf(s, R"({"do":"new"})") && waiting(s) == "-, Jam<");
+    // Either can be opened, by its number, and one that is not there can not
+    const uint32_t jam = copy_id(s, 1);
+    SAYS(shelf(s, with_id(R"({"do":"recover"})", "copy", 999)), "no copy");
+    SAYS(shelf(s, R"({"do":"recover","copy":"1"})"), "no copy");
+    CHECK(!shelf(s, with_id(R"({"do":"recover"})", "copy", jam)));
+    CHECK(plays(s, 51) && waiting(s) == "-");
+    CHECK(!shelf(s, with_id(R"({"do":"forget"})", "copy", 999)) && waiting(s) == "-");
+    CHECK(!shelf(s, with_id(R"({"do":"forget"})", "copy", copy_id(s))) && waiting(s).empty());
     // A file from elsewhere, and one of ours
     CHECK(!open_song(s, foreign_song(4), offer));
     CHECK(!load_song(s, "{\"to\":[0,1]}", left));
-    CHECK(another() && waits("") && s.notes(0).size() > 1 && song_now(s).unsaved);
-    CHECK(!shelf(s, R"({"do":"forget"})") && !song_now(s).copy);
+    CHECK(another() && waiting(s) == "Jam" && s.notes(0).size() > 1 && song_now(s).unsaved);
+    CHECK(!shelf(s, R"({"do":"forget"})") && waiting(s).empty());
     pad(s, s.unit, 0, 53);
     CHECK(!open_song(s, ours, offer));
     CHECK(!load_song(s, "{}", left));
-    CHECK(at(50) && !at(53) && waits(""));
+    CHECK(plays(s, 50) && !plays(s, 53) && waiting(s) == "-");
     CHECK(!shelf(s, R"({"do":"recover"})"));
-    CHECK(at(53));
-    // The copy has loops of an instrument that is not there, so it is not given up for what was open
+    CHECK(plays(s, 53));
+}
+
+// Both places are taken: which copy goes for the next one is said before it goes, and without that
+// nothing is done
+TEST(no_copy_goes_without_a_word)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    s.pass(100);
+    pad(s, s.unit, 0, 50);
+    CHECK(!shelf(s, R"({"do":"new"})"));
+    pad(s, s.unit, 0, 51);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+    pad(s, s.unit, 0, 52);
+    CHECK(!shelf(s, R"({"do":"new"})"));
+    pad(s, s.unit, 0, 53);
+    CHECK(waiting(s) == "Jam, -<");
+    // New, for a page that did not say which one may go
+    const uint32_t jam = copy_id(s, 0), first = copy_id(s, 1);
+    SAYS(shelf(s, R"({"do":"new"})"), "Both places");
+    SAYS(shelf(s, with_id(R"({"do":"new"})", "over", jam)), "Both places");
+    CHECK(plays(s, 53) && waiting(s) == "Jam, -<");
+    // And the copy that is opened is not the one that goes
+    SAYS(shelf(s, with_id(with_id(R"({"do":"recover"})", "copy", first), "over", first)), "Both places");
+    // By itself only once a page has shown it for 30 s. The board alone looks all the time
+    const int saves = s.shelf.saves;
+    s.pass(120000);
+    CHECK(s.shelf.saves == saves && waiting(s) == "Jam, -<");
+    s.loops->look(s.seen, s.now, true);
+    s.pass(29000);
+    CHECK_EQ(s.shelf.saves, saves);
+    s.pass(2000);
+    CHECK(s.shelf.saves == saves + 1 && waiting(s) == "Jam");
+    // One from before a restart stays longer than what was dropped
+    s.restart();
+    s.pass(6000);
+    CHECK(waiting(s) == "-, Jam<" && !song_now(s).copies[0].dropped);
+    CHECK(!shelf(s, R"({"do":"forget"})") && waiting(s) == "Jam");
+    pad(s, s.unit, 0, 54);
+    CHECK(!shelf(s, R"({"do":"new"})"));
+    CHECK(waiting(s) == "-<, Jam");
+    pad(s, s.unit, 0, 55);
+    CHECK(!shelf(s, with_id(R"({"do":"new","unsaved":"copy"})", "over", copy_id(s, 0))));
+    CHECK(waiting(s) == "-<, Jam");
+    CHECK(!shelf(s, R"({"do":"recover"})"));
+    CHECK(plays(s, 55) && waiting(s) == "Jam");
+}
+
+// The page says what it knows of the open song, and the board does what was promised or nothing
+TEST(nothing_is_done_when_the_copy_can_not_be_kept)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    s.pass(100);
+    std::string offer, left;
+    pad(s, s.unit, 0, 50);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+    const Bytes ours = save_song(s, 0);
+    pad(s, s.unit, 0, 51);  // another page, or a pad
+    for (const char *const what : {R"({"do":"new","unsaved":false})", R"({"do":"open","name":"Jam","unsaved":false})"}) {
+        SAYS(shelf(s, what), "changed just now");
+        CHECK(plays(s, 51) && waiting(s).empty());
+    }
+    SAYS(shelf(s, R"({"do":"new","unsaved":"no"})"), "no sense");
+    SAYS(shelf(s, R"({"do":"new","unsaved":true})"), "no sense");
+    s.shelf.free = 0;
+    CHECK(song_now(s).keeps);  // it was not asked yet
+    for (int i = 0; i < 2; i++) {
+        SAYS(shelf(s, R"({"do":"new","unsaved":"copy"})"), "The board is full");
+        CHECK(plays(s, 51) && song_now(s).unsaved && waiting(s).empty());
+        CHECK(!song_now(s).keeps);  // and the next question can say so
+    }
+    SAYS(shelf(s, R"({"do":"open","name":"Jam"})"), "The board is full");
+    CHECK(!open_song(s, ours, offer));
+    SAYS(load_song(s, R"({"unsaved":"copy"})", left), "The board is full");
+    CHECK(plays(s, 51));
+    CHECK(!shelf(s, R"({"do":"new","unsaved":"lose"})"));
+    CHECK(s.notes(0).empty() && waiting(s).empty());
+    CHECK(!shelf(s, R"({"do":"new","unsaved":"copy"})"));  // with nothing to lose
+    s.shelf.free = 8 << 20;
+    // Not for the room that it says there is, but for what has just failed
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));
+    pad(s, s.unit, 0, 52);
+    s.pass(31000);
+    s.shelf.broken = true;
+    CHECK(song_now(s).keeps);
+    SAYS(shelf(s, R"({"do":"new","unsaved":"copy"})"), "The board is full");
+    CHECK(plays(s, 52) && !song_now(s).keeps);
+    s.shelf.broken = false;
+    pad(s, s.unit, 0, 57);
+    s.pass(31000);  // the next one works, and the page hears it
+    CHECK(song_now(s).keeps && waiting(s).empty());
+    CHECK(!shelf(s, R"({"do":"new"})"));
     CHECK(!shelf(s, R"({"do":"forget"})"));
+    // The copy of 30 s ago is what there is then
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));
+    pad(s, s.unit, 0, 52);
+    s.pass(31000);
+    CHECK(song_now(s).keeps);
+    pad(s, s.unit, 0, 53);
+    s.shelf.free = 0;
+    CHECK(!shelf(s, R"({"do":"new","unsaved":"lose"})"));
+    CHECK(waiting(s) == "Jam");
+    s.shelf.free = 8 << 20;
+    CHECK(!shelf(s, R"({"do":"recover"})"));
+    CHECK(plays(s, 52) && !plays(s, 53));
+}
+
+// The board has a copy of what is open every 30 s, whatever else waits, and what waits stays
+TEST(a_copy_of_the_open_song_beside_one_that_waits)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    s.pass(100);
+    pad(s, s.unit, 0, 50);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+    pad(s, s.unit, 0, 51);
+    s.pass(31000);
+    s.restart();
+    s.pass(6000);
+    CHECK(waiting(s) == "Jam");
+    CHECK(!shelf(s, R"({"do":"forget"})"));
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));  // the loops of before are dropped
+    CHECK(waiting(s) == "-");
+    const Bytes before = s.shelf.file[song_list::List::kCopy];
+    CHECK(!edit_song(s, R"({"do":"addScene","name":"Intro"})", -1));
+    CHECK(!edit_song(s, R"({"do":"addScene","name":"Verse"})", -1));
+    s.main->clock().set_tempo(9000, s.now);
+    s.pass(31000);
+    int saves = s.shelf.saves;
+    for (int i = 0; i < 300; i++) {  // a knob that never rests
+        s.main->clock().set_tempo(12000 + i % 100, s.now);
+        s.pass(1000);
+    }
+    CHECK(s.shelf.saves > saves + 8 && s.shelf.saves <= saves + 11);  // one write in 30 s
+    CHECK(waiting(s) == "-" && s.shelf.file[song_list::List::kCopy] == before);
+    s.restart();  // power gone
+    s.pass(6000);
+    CHECK(waiting(s) == "Jam, -<");
+    CHECK(!shelf(s, R"({"do":"recover","unsaved":"lose"})"));
+    CHECK(song_now(s).scenes == 2 && strcmp(song_now(s).name, "Jam") == 0 && song_now(s).unsaved);
+    CHECK(waiting(s) == "-" && s.shelf.file[song_list::List::kCopy] == before);
+    // And saved, it needs none
+    CHECK(!shelf(s, R"({"do":"save"})"));
+    CHECK(waiting(s) == "-" && !s.shelf.file.count(song_list::List::kCopy2));
+    // A copy that was put by goes before one from before the restart, which nobody has answered
+    pad(s, s.unit, 0, 55);
+    CHECK(!shelf(s, R"({"do":"new"})"));
+    pad(s, s.unit, 0, 56);
+    CHECK(waiting(s) == "Jam<, -");
+}
+
+// The copy has loops of an instrument that is not there: opened, it is not given up
+TEST(a_copy_with_an_instrument_away_stays)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    s.pass(100);
+    pad(s, s.unit, 0, 53);
     pad(s, s.other, 1, 60);
-    CHECK(!shelf(s, R"({"do":"new"})") && waits(""));
+    CHECK(!shelf(s, R"({"do":"new"})") && waiting(s) == "-");
+    s.pass(6000);
     const Bytes both = s.shelf.file[song_list::List::kCopy];
     CHECK(s.main->remove(2, s.now) == Result::Ok);
     s.woken = true;
     s.pass(12000);
-    pad(s, s.unit, 0, 54);
     CHECK(!shelf(s, R"({"do":"recover"})"));
-    CHECK(at(53) && s.shelf.file[song_list::List::kCopy] == both);
-    // One from before the restart is not written over by what is dropped, and the page can say so
-    s.restart();
-    s.pass(6000);
-    CHECK(song_now(s).copy && !song_now(s).keeps);
-    pad(s, s.unit, 0, 58);
-    CHECK(song_now(s).unsaved);
-    CHECK(!shelf(s, R"({"do":"new"})"));
-    CHECK(s.shelf.file[song_list::List::kCopy] == both && !song_now(s).keeps);
-    // Thrown away. What was changed while it waited gets a copy of its own again
-    pad(s, s.unit, 0, 55);
-    s.pass(31000);
-    CHECK(s.shelf.file[song_list::List::kCopy] == both);
-    CHECK(!shelf(s, R"({"do":"forget"})"));
-    CHECK(song_now(s).keeps);
-    s.pass(31000);
-    CHECK(s.shelf.file.count(song_list::List::kCopy) && !song_now(s).copy);
-    // No room for a new one: the last that was made of it is what there is
-    s.pass(31000);
-    pad(s, s.unit, 0, 56);
-    const Bytes last_one = s.shelf.file[song_list::List::kCopy];
-    const auto room = s.shelf.free;
-    s.shelf.free = 0;
-    CHECK(!shelf(s, R"({"do":"new"})"));
-    CHECK(waits("") && s.shelf.file[song_list::List::kCopy] == last_one);
-    // One from before a restart can be swapped with what is open too, since it is open then
-    s.shelf.free = room;
-    s.restart();
-    s.pass(6000);
-    pad(s, s.unit, 0, 57);
-    CHECK(waits("") && !song_now(s).keeps);
-    CHECK(!shelf(s, R"({"do":"recover"})") && waits("") && song_now(s).keeps && !at(57));
-    CHECK(!shelf(s, R"({"do":"recover"})") && at(57));
+    CHECK(plays(s, 53) && waiting(s) == "-");
+    pad(s, s.unit, 0, 54);
+    s.pass(40000);
+    CHECK(waiting(s) == "-" && s.shelf.file[song_list::List::kCopy] == both && s.shelf.file.count(song_list::List::kCopy2));
 }
 
 // A song brings its tempo to the band, and its bar while the clock stands still
@@ -2777,7 +2945,7 @@ TEST(a_recovery_copy_of_a_song_that_was_not_saved)
     CHECK(!s.edit(s.unit, 0, e, s.shown().changed));
     s.pass(1000);
     CHECK(s.shelf.file.count(song_list::List::kCopy));
-    CHECK(!song_now(s).copy);  // only one from before a restart is offered
+    CHECK(waiting(s).empty());  // only one from before a restart is offered
     const int saves = s.shelf.saves;
     const band::Edit more = {false, true, {}, band::make_note(960, 480, 64, 90)};
     CHECK(!s.edit(s.unit, 0, more, s.shown().changed));
@@ -2812,26 +2980,28 @@ TEST(a_recovery_copy_of_a_song_that_was_not_saved)
     CHECK(s.shelf.file.count(song_list::List::kCopy));
     s.begin();
     s.pass(6000);
-    CHECK(song_now(s).copy && !song_now(s).copy_of[0]);
+    CHECK(waiting(s) == "-");
     const Bytes old = s.shelf.file[song_list::List::kCopy];
     CHECK(!s.edit(s.unit, 0, more, s.shown().changed));  // it is not written over until it is answered
     s.pass(31000);
-    CHECK(s.shelf.file[song_list::List::kCopy] == old && song_now(s).copy);
+    CHECK(s.shelf.file[song_list::List::kCopy] == old && waiting(s) == "-" && s.shelf.file.count(song_list::List::kCopy2));
     // New, save and open leave it: only Open or Throw away of the copy answer it
-    CHECK(!shelf(s, R"({"do":"new"})"));
+    CHECK(!shelf(s, R"({"do":"new","unsaved":"copy"})"));
+    CHECK(waiting(s) == "-<, -");  // that one is dropped, and goes before it
+    CHECK(!shelf(s, R"({"do":"forget"})"));
     CHECK(!s.edit(s.unit, 0, one, s.shown().changed));
     CHECK(!shelf(s, R"({"do":"saveAs","name":"Other"})"));
-    CHECK(song_now(s).copy && s.shelf.file[song_list::List::kCopy] == old);
+    CHECK(waiting(s) == "-" && s.shelf.file[song_list::List::kCopy] == old);
     CHECK(!s.edit(s.unit, 0, more, s.shown().changed));
     CHECK(!shelf(s, R"({"do":"save"})"));
-    CHECK(song_now(s).copy && s.shelf.file[song_list::List::kCopy] == old);
+    CHECK(waiting(s) == "-" && s.shelf.file[song_list::List::kCopy] == old);
     CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));
-    CHECK(song_now(s).copy && s.shelf.file[song_list::List::kCopy] == old);
+    CHECK(waiting(s) == "-" && s.shelf.file[song_list::List::kCopy] == old);
     CHECK(!s.edit(s.unit, 0, third, s.shown().changed));
     s.pass(31000);
-    CHECK(song_now(s).copy && s.shelf.file[song_list::List::kCopy] == old);  // not written over either
+    CHECK(waiting(s) == "-" && s.shelf.file[song_list::List::kCopy] == old);  // not written over either
     CHECK(!shelf(s, R"({"do":"forget"})"));
-    CHECK(!s.shelf.file.count(song_list::List::kCopy) && !song_now(s).copy);
+    CHECK(!s.shelf.file.count(song_list::List::kCopy) && waiting(s).empty());
     SAYS(shelf(s, R"({"do":"recover"})"), "no copy");
     CHECK(!shelf(s, R"({"do":"save"})"));
     CHECK(!shelf(s, R"({"do":"new"})") && s.notes(0).empty());
@@ -2840,18 +3010,18 @@ TEST(a_recovery_copy_of_a_song_that_was_not_saved)
     CHECK(!shelf(s, R"({"do":"new"})"));
     CHECK(!shelf(s, R"({"do":"recover"})"));  // with nothing open that would be lost
     CHECK_EQ(s.notes(0).size(), 1u);
-    CHECK(song_now(s).unsaved && !song_now(s).name[0] && !song_now(s).copy);
+    CHECK(song_now(s).unsaved && !song_now(s).name[0] && waiting(s).empty());
     CHECK(s.shelf.file.count(song_list::List::kCopy));  // until it is saved
     // After a restart: opened, it is no longer offered, and copies are made of it again
     CHECK(!s.edit(s.unit, 0, more, s.shown().changed));
     s.pass(31000);
     s.begin();
     s.pass(6000);
-    CHECK(song_now(s).copy);
+    CHECK(waiting(s) == "-");
     CHECK(!shelf(s, R"({"do":"saveAs","name":"Before"})"));
     CHECK(!shelf(s, R"({"do":"recover"})"));
     CHECK_EQ(s.notes(0).size(), 2u);
-    CHECK(!song_now(s).copy && song_now(s).unsaved);
+    CHECK(waiting(s).empty() && song_now(s).unsaved);
     const int last = s.shelf.saves;
     CHECK(!s.edit(s.unit, 0, third, s.shown().changed));
     s.pass(31000);
@@ -3675,7 +3845,7 @@ TEST(a_song_that_sets_its_sounds_is_still_saved)
     s.unit.sid_value[18] = 5;
     CHECK(within(s, 5000, [&] { return song_now(s).unsaved; }) >= 0);
     // And after that at once
-    CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam","unsaved":"lose"})"));
     CHECK(stays(5000));
     s.unit.sid_value[18] = 5;
     s.pass(300);

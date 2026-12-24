@@ -429,7 +429,7 @@
       "steps": [
         {
           "say": "Open Morning test from the File sheet. Mute the SID's loop and change the tempo by 10, so the name beside File shows a *. Press Start: this waits 40 s, so that the board has made its copy.",
-          "do": {"run": "watch", "seconds": 40, "every": 1000, "fields": ["main.state:loops.song.name", "main.state:loops.song.unsaved", "main.state:loops.song.copy", "main.state:clock.tempo", "main.state:loops.tracks.0.mute"]}
+          "do": {"run": "watch", "seconds": 40, "every": 1000, "fields": ["main.state:loops.song.name", "main.state:loops.song.unsaved", "main.state:loops.song.copies.0.name", "main.state:clock.tempo", "main.state:loops.tracks.0.mute"]}
         },
         {
           "say": "Press Start, then pull the main board's power.",
@@ -437,7 +437,7 @@
         },
         {
           "say": "Wait about 10 s, press Start and plug the main board in again. Join this PC to its network again if it does not by itself. This waits until the SID is back in the band.",
-          "do": {"run": "watch", "every": 500, "max": 600, "until": {"path": "main.state:band.units[kind=sid].is", "is": "here"}, "fields": ["main", "sid", "main.state:band.units[kind=sid].is", "main.state:loops.song.copy", "main.state:loops.song.name", "main.state:loops.song.unsaved"], "series": {"mainUptime": "main.state:system.uptime"}, "summary": {"mainUptime": ["first", "last"]}},
+          "do": {"run": "watch", "every": 500, "max": 600, "until": {"path": "main.state:band.units[kind=sid].is", "is": "here"}, "fields": ["main", "sid", "main.state:band.units[kind=sid].is", "main.state:loops.song.copies.0.name", "main.state:loops.song.name", "main.state:loops.song.unsaved"], "series": {"mainUptime": "main.state:system.uptime"}, "summary": {"mainUptime": ["first", "last"]}},
           "ask": "How did this PC get back onto the main board's network?",
           "answer": "choice",
           "options": ["By itself", "I joined it by hand", "The helper did it"]

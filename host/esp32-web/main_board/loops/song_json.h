@@ -34,7 +34,8 @@ struct Room {
     song_edit::Ids ids;       // of the entries of its order
     band::MidiReader reader;  // of the file that came in
     band::MidiReader::Work work;
-    uint8_t file[band::kMostFile];
+    static constexpr size_t kMore = 64;  // for what a recovery copy has in front of its MIDI file
+    uint8_t file[band::kMostFile + kMore];
     // What a file is written from, and what one that comes in is read into, so that the loops do
     // not wait for either. Nothing in there plays, and only its patterns are used. Each request
     // uses it from start to end, and the web server has one task
@@ -44,7 +45,7 @@ struct Room {
     // The file that goes out apart from the one that came in, so that a download between sending
     // a file and loading it changes nothing
     band::MidiReader check;
-    uint8_t written[band::kMostFile];
+    uint8_t written[band::kMostFile + kMore];
     // The settings of the instruments, see band::in_song(): those of the song that is open, from
     // the file it came from or from its last save, and those that go into a file that is written.
     // Whoever owns this keeps them up to date, see Looping. 37 KB each
@@ -88,6 +89,7 @@ public:
     void copy(const band::Looper &l, int track, int slot);
     size_t write();
     const uint8_t *written() const { return room_.written; }
+    uint8_t *written() { return room_.written; }
     // The settings of the instruments that write() puts into the file. prepare() makes them those
     // of the song, and whoever knows the instruments puts in what they are set to now, between
     // prepare() and write(). keep_sets() makes them those of the song, after it was saved

@@ -1,7 +1,7 @@
 /*
  * song_list.h
- * Description: the songs kept on the main board: up to 64 MIDI files with a name each, and one
- *              recovery copy of a song that was not saved
+ * Description: the songs kept on the main board: up to 64 MIDI files with a name each, and up to
+ *              two recovery copies of songs that were not saved
  * Status: complete
  * Required: common/band_song.h, common/qsid_crc.h, main/text.h
  *
@@ -25,6 +25,8 @@ namespace song_list {
 constexpr int kMost = 64;
 constexpr size_t kName = band::Song::kTitle;  // bytes of UTF-8 with the 0 at the end
 constexpr size_t kListBytes = 5 + kMost * (10 + kName) + 4;
+constexpr int kCopies = 2;
+constexpr size_t kCopyHead = 64;  // in front of the MIDI file of a recovery copy
 
 class Store {
 public:
@@ -73,32 +75,49 @@ public:
     const char *remove(const char *name);
     const char *read(const char *name, uint8_t *to, size_t room, size_t &size);
 
-    // The recovery copy: of the song called name, "" for one without a name
-    bool keep_copy(const char *name, const uint8_t *data, size_t size);
-    const char *copy_of() const { return has_copy_ ? copy_name_ : nullptr; }
-    bool read_copy(uint8_t *to, size_t room, size_t &size);
-    void drop_copy();
+    // The recovery copies, each at a place from 0 to kCopies - 1. A copy and the name of its song,
+    // "" for one without, are one file, so that the name can not be that of another song. Which copy
+    // is of what, and which one may go for another, is for whoever keeps them, see Looping
+    struct Copy {
+        uint32_t id = 0;  // 0: none. Another one each time a copy is written, and the greater one is newer
+        char name[kName] = {};
+    };
+    const Copy &copy(int place) const { return copy_[place]; }
+    // data: with room for size + kCopyHead bytes, as it was afterwards. False if it
+    // could not be stored, and the old one stays
+    bool keep_copy(int place, const char *name, uint8_t *data, size_t size);
+    bool read_copy(int place, uint8_t *to, size_t room, size_t &size);  // room: with kCopyHead too
+    void drop_copy(int place);
+    // Whether a copy of that size would fit now, as far as is known without asking the storage,
+    // which takes long
+    bool room_for_copy(size_t size) const { return free_ >= size + kCopyHead + kListBytes; }
 
     // "songs": [{"name", "size", "date"}, ...] by name, "free": bytes, and "error" in words if the
     // list was lost or could not be read
     void list(Json &j);
 
     static constexpr const char *kList = "/fs/s/list";
-    static constexpr const char *kCopy = "/fs/s/copy.mid";
-    static constexpr const char *kCopyName = "/fs/s/copy";
+    static constexpr const char *kCopy = "/fs/s/copy.mid";  // place 0. Before there were two places, only
+    static constexpr const char *kCopyName = "/fs/s/copy";  // the MIDI file, with its name in this one
+    static constexpr const char *kCopy2 = "/fs/s/copy2.mid";
 
 private:
     bool store_list();
     static void path(int place, char (&out)[24]);
     int free_place() const;
     const char *fits(size_t size, size_t replaces);
+    static const char *copy_path(int place) { return place ? kCopy2 : kCopy; }
+    void load_copy(int place);
+    size_t ask_free() { return free_ = store_->free_bytes(); }
 
     Store *store_;
     Entry entry_[kMost];
     bool loaded_ = false, lost_ = false, unread_ = false;
     int tries_ = 0;
-    bool has_copy_ = false;
-    char copy_name_[kName] = {};
+    Copy copy_[kCopies];
+    uint32_t next_id_ = 2;  // 1 is one from before there were ids
+    bool old_copy_ = false;  // the one at place 0 has its name in kCopyName
+    size_t free_ = 0;        // when it was last asked for
     uint8_t raw_[kListBytes];  // the list as it is stored
 };
 
