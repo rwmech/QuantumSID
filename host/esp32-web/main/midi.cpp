@@ -376,6 +376,7 @@ struct Merge : mapping::Out {
         }
     }
     void later() override { sound::wake(); }
+    mapping::Mapper *other() override { return &g_mapper[side == kOwn ? kFar : kOwn]; }
     void press(const mapping::Map &m) override
     {
         using player::Cmd;
@@ -474,7 +475,7 @@ void leave(Side side, bool unplugged)
             m.unplugged(g_out[side]);
             m.owe(false);
         } else {
-            m.rest(g_out[side]);
+            m.rest(g_out[side], settings::get(Set::MidiChannel));
         }
     });
     // All of them first: the other one may play on another channel
@@ -544,7 +545,7 @@ void let_go(int who, bool unplugged = false, bool keys = true)
         } else if (unplugged) {
             surely([&] { g_mapper[side].unplugged(g_out[side]); });
         } else {
-            g_mapper[side].rest(g_out[side]);
+            g_mapper[side].rest(g_out[side], settings::get(Set::MidiChannel));
         }
     }
     if (has_keyboard(who) && g_shared) {
@@ -999,6 +1000,50 @@ int snapshot(mapping::Map out[mapping::kMaxMaps])
     return m.count();
 }
 
+// Whose change that the sound task has not heard of yet is the oldest, see Mapper::pending()
+static int oldest_job(uint32_t after = 0, bool buttons = false)
+{
+    const uint32_t own = g_mapper[kOwn].pending(after, buttons), far = g_mapper[kFar].pending(after, buttons);
+    return !own && !far ? -1 : far && (!own || far < own) ? kFar : kOwn;
+}
+
+int without_held(profile::Play *play)
+{
+    int transpose = settings::get(Set::Transpose);
+    // As the sound task does it, see work_job()
+    const auto let_go = [&](mapping::Job job) {
+        const mapping::Map &m = job.map;
+        int value;
+        if (m.target == Target::Transpose && mapping::decide(job, transpose, value)) {
+            transpose = value;
+        }
+        if (!play) {
+            return;
+        }
+        const int part = play->setup.mode == profile::kSingle ? 0 : m.part;
+        if (m.target == Target::Part && mapping::decide(job, play->setup.on >> part & 1, value)) {
+            play->setup.on = (play->setup.on & ~(1 << part)) | (value ? 1 << part : 0);
+        } else if (m.target == Target::Field) {
+            const qsid::Field *f = qsid::find_field(qsid::instrument_fields(), m.name);
+            qsid::Instrument &i = play->instrument[part];
+            if (f && mapping::decide(job, qsid::field_get(*f, &i), value)) {
+                qsid::field_set(*f, &i, value);
+                play->edited[part] = 1;
+            }
+        }
+    };
+    Guard g(g_lock);
+    mapping::Job job;
+    uint32_t after = 0;
+    for (int side; (side = oldest_job(after, true)) >= 0; let_go(job)) {
+        after = g_mapper[side].pending(after, true, &job);
+    }
+    for (const mapping::Mapper &m : g_mapper) {
+        m.each_held(let_go);
+    }
+    return transpose;
+}
+
 bool take_dirty() { return g_dirty.exchange(false); }
 uint32_t serial() { return g_serial; }
 
@@ -1092,13 +1137,18 @@ void to_json(Json &j, const char *key)
 }
 
 // Only the sound task uses these two, one after the other
-static int g_own_jobs = 0;
+static uint32_t g_far_jobs = 0;  // a bit for each
 
 int take(mapping::Job *out, int max)
 {
     Guard g(g_lock);
-    g_own_jobs = g_mapper[kOwn].take(out, max);
-    return g_own_jobs + g_mapper[kFar].take(out + g_own_jobs, max - g_own_jobs);
+    g_far_jobs = 0;
+    int n = 0;
+    for (int side; n < std::min(max, 32) && (side = oldest_job()) >= 0; n++) {
+        g_mapper[side].take(out + n, 1);
+        g_far_jobs |= (side == kFar ? 1u : 0) << n;
+    }
+    return n;
 }
 
 void settle(const mapping::Job *jobs, int count)
@@ -1106,7 +1156,7 @@ void settle(const mapping::Job *jobs, int count)
     Guard g(g_lock);
     const uint64_t before = waiting();
     for (int i = 0; i < count; i++) {
-        g_mapper[i < g_own_jobs ? kOwn : kFar].settle(jobs[i]);
+        g_mapper[g_far_jobs >> i & 1 ? kFar : kOwn].settle(jobs[i]);
     }
     if (waiting() != before) {
         app::changed();

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <map>
 #include <memory>
+#include <random>
 #include <set>
 #include <string>
 #include <vector>
@@ -1131,6 +1132,7 @@ public:
         std::vector<Knob> before;
         before.swap(knobs_);
         size_t next = 0;
+        int held = -1;  // the channel of the same button for the same thing, whose place it takes
         for (size_t i = 0; i < before.size(); i++) {
             next += static_cast<int>(next) == at && !gone.empty();
             const bool stays = gone.empty() ? next < now_.size() - (at >= 0) && memcmp(&now_[next], &before[i].map, sizeof(Map)) == 0
@@ -1142,12 +1144,18 @@ public:
             }
             const Map &m = before[i].map;
             const int what = index(m.target);
+            if (at >= 0 && holds(before[i]) && now_[at].mode == Mode::Hold && mapping::same_source(m, now_[at]) &&
+                mapping::same_target(m, now_[at])) {
+                held = std::max(held, before[i].channel);
+            }
             for (int c = 0; c < 16 && what >= 0 && what != kVolume && !mapping::adds(m); c++) {
                 base_[what][c] = m.channel == 0 || m.channel == c + 1 ? kRest[what] : base_[what][c];
             }
         }
         if (at >= 0) {
             knobs_.insert(knobs_.begin() + at, {now_[at]});
+            knobs_[at].down = held >= 0;
+            knobs_[at].channel = held;
         }
         CHECK_EQ(knobs_.size(), now_.size());
         changed();
@@ -1194,18 +1202,27 @@ public:
         return std::min({before, lowest, left}) + pulled;
     }
 
-    // Every note of the keyboard has ended
-    void let_go()
+    // Every note of the keyboard has ended, and what its buttons hold as well, see rest()
+    enum class Held { Gone, Quiet, Stays };
+    void let_go(Held then = Held::Quiet)
     {
         memset(held_, 0, sizeof held_);
         std::fill_n(touch_, 16, 0);
-        rest();
+        rest(then);
         sure = false;
+    }
+
+    // How many buttons are held that have a part on, which goes off if the keyboard or the map goes
+    int held_parts() const
+    {
+        return std::count_if(knobs_.begin(), knobs_.end(), [](const Knob &k) {
+            return holds(k) && k.map.target == Target::Part && !(k.map.flags & mapping::kReversed);
+        });
     }
 
     void unplugged()
     {
-        let_go();
+        let_go(Held::Gone);
         left_.clear();
         learning = false;
         normal();
@@ -1215,7 +1232,7 @@ public:
 
     void silenced()
     {
-        let_go();
+        let_go(Held::Stays);
         normal();
         owed = false;
         const int only = settings::get(Set::MidiChannel);
@@ -1353,14 +1370,23 @@ private:
         return std::clamp(kRest[what] + sum, kLow[what], kHigh[what]);
     }
 
-    void rest()
+    // In Hold mode on something that is kept, or on the volume
+    static bool holds(const Knob &k)
+    {
+        return k.down && k.map.mode == Mode::Hold && (k.map.target == Target::KeyVolume || mapping::kind(k.map.target) == mapping::Kind::Value);
+    }
+
+    // A button on the volume is let go by the player only, unless its keyboard is gone. The others
+    // with the keyboard, also for a moment, but not for Stop all sound
+    void rest(Held then = Held::Gone)
     {
         for (int what = 0; what < kAll; what++) {
             std::fill_n(base_[what], 16, kRest[what]);
         }
         for (Knob &k : knobs_) {
             k.amount = 0;
-            k.down = false;
+            k.down = holds(k) && (!only_ || k.map.channel || k.channel + 1 == only_) &&
+                     (then == Held::Stays || (then == Held::Quiet && k.map.target == Target::KeyVolume));
         }
     }
 
@@ -1414,6 +1440,7 @@ private:
         const int what = index(m.target);
         const bool down = pos > mapping::kFull / 2, changed = down != k.down, volume = what == kVolume;
         k.down = down;
+        k.channel = mapping::adds(m) ? k.channel : channel;
         if (what < 0) {
             return false;
         }
@@ -1660,7 +1687,100 @@ bool any_part_on()
     return std::any_of(std::begin(g_module), std::end(g_module), [](const decltype(g_module[0]) &m) { return m.part.enabled; });
 }
 
+int parts_on()
+{
+    int on = 0;
+    for (int p = 0; p < qsid::kPartCount; p++) {
+        on |= g_module[p].part.enabled ? 1 << p : 0;
+    }
+    return on;
+}
+
 }  // namespace
+
+TEST(a_held_button_ends_with_its_keyboard)
+{
+    static const char *const ends[] = {"unplugged", "stall", "remove", "reset"};
+    for (const char *end : ends) {
+        fresh();
+        CHECK(on_profile("{\"do\":\"reset\"}"));
+        CHECK(on_sound("{\"do\":\"setup\",\"mode\":\"split\",\"on\":[1,0,0]}"));
+        CHECK(on_midi("{\"do\":\"add\",\"map\":{\"source\":\"key\",\"number\":40,\"target\":\"part\",\"part\":1,\"mode\":\"hold\"}}"));
+        CHECK(on_midi("{\"do\":\"add\",\"map\":{\"source\":\"key\",\"number\":40,\"target\":\"volume\",\"mode\":\"hold\",\"low\":100,\"high\":200}}"));
+        CHECK_EQ(parts_on(), 1);
+        key(0x90, 40, 100);
+        CHECK_EQ(parts_on(), 3);
+        CHECK_EQ(settings::get(Set::Volume), 200);
+        if (!strcmp(end, "unplugged")) {
+            midi::release(midi::kKeyboard);
+        } else if (!strcmp(end, "stall")) {
+            midi::stalled();
+        } else if (!strcmp(end, "remove")) {
+            for (int i = 0; i < 2; i++) {
+                CHECK(on_midi("{\"do\":\"remove\",\"index\":7,\"serial\":" + std::to_string(midi::serial()) + "}"));
+            }
+        } else {
+            CHECK(on_profile("{\"do\":\"reset\"}"));
+        }
+        settle();
+        CHECK_EQ(parts_on(), 1);
+        CHECK_EQ(settings::get(Set::Volume), 100);
+        key(0x80, 40, 0);
+    }
+    fresh();
+}
+
+TEST(a_held_button_that_is_no_longer_heard_is_a_new_press_later)
+{
+    for (const char *target : {"volume", "keyvolume", "volume of one of two"}) {
+        const bool output = strcmp(target, "keyvolume") != 0;
+        midi::shared(strlen(target) > 9);
+        target = output ? "volume" : target;
+        const auto now = [&] { return output ? settings::get(Set::Volume) : g_volume; };
+        for (const bool own : {false, true}) {  // a map for one channel is heard whatever the player listens to
+            fresh();
+            settings::set(Set::MidiChannel, 1);
+            CHECK(on_midi(std::string("{\"do\":\"add\",\"map\":{\"source\":\"controller\",\"number\":21,\"target\":\"") + target +
+                          "\",\"mode\":\"hold\",\"low\":40,\"high\":120,\"reversed\":true,\"channel\":" + (own ? "1" : "0") + "}}"));
+            key(0xb0, 21, 127);
+            CHECK_EQ(now(), 40);
+            settings::set(Set::MidiChannel, 2);
+            key(0xb1, 100, 0);  // the next message makes the change
+            CHECK_EQ(now(), 40);
+            if (own) {
+                key(0xb0, 21, 0);
+                CHECK_EQ(now(), 120);
+                continue;
+            }
+            if (output) {
+                settings::set(Set::Volume, 200);  // on the page
+            } else {
+                midi::panic();
+                settle();
+            }
+            key(0xb1, 21, 127);
+            CHECK_EQ(now(), 40);
+            key(0xb1, 21, 0);
+            CHECK_EQ(now(), 120);
+        }
+        settings::set(Set::MidiChannel, 0);
+        midi::release(midi::kKeyboard);
+        midi::shared(false);
+        midi::panic();
+    }
+    // One that is still heard is let go as ever
+    fresh();
+    CHECK(on_midi("{\"do\":\"add\",\"map\":{\"source\":\"controller\",\"number\":21,\"target\":\"volume\",\"mode\":\"hold\",\"low\":40,\"high\":120,\"reversed\":true}}"));
+    key(0xb1, 21, 127);
+    settings::set(Set::MidiChannel, 2);
+    key(0xb1, 100, 0);
+    CHECK_EQ(settings::get(Set::Volume), 40);
+    key(0xb1, 21, 0);
+    CHECK_EQ(settings::get(Set::Volume), 120);
+    settings::set(Set::MidiChannel, 0);
+    midi::release(midi::kKeyboard);
+    midi::panic();
+}
 
 TEST(only_the_player_makes_it_louder)
 {
@@ -1687,6 +1807,8 @@ TEST(only_the_player_makes_it_louder)
         const int steps = chance.below(8) ? 1 : 2 + chance.below(4);
         g_busy = steps > 1;
         const bool owed = expected.owed;
+        const int output = settings::get(Set::Volume), on = parts_on();
+        const int held_parts = expected.held_parts();
         for (int k = 0; k < steps; k++) {
             chance.step();
         }
@@ -1694,6 +1816,15 @@ TEST(only_the_player_makes_it_louder)
         settle();
         expected.parts();
         const char *wrong = nullptr;
+        // Only a control or the page does that
+        const bool by_itself = steps == 1 && strcmp(chance.what, "playing") != 0 && strcmp(chance.what, "channel") != 0;
+        if (by_itself && settings::get(Set::Volume) > output) {
+            wrong = "the output louder";
+        }
+        const bool leaves = !strcmp(chance.what, "stall") || !strcmp(chance.what, "unplugged") || !strcmp(chance.what, "panic");
+        if (by_itself && leaves && parts_on() & ~on) {
+            wrong = "a part on";
+        }
         const int after = g_volume;
         const bool one = steps == 1 && heard && any_part_on();
         if (one && !chance.moved) {
@@ -1711,9 +1842,11 @@ TEST(only_the_player_makes_it_louder)
         if (steps == 1 && chance.one_change && g_lift > std::max(lift, 0)) {
             wrong = "more added to the output volume";
         }
+        // A part that goes off with the keyboard or the list is a change of its own
+        const int most_told = expected.held_parts() < held_parts ? 2 : 1;
         for (const auto &m : g_module) {
-            if (steps == 1 && chance.one_change && !chance.restarted && m.part.enabled && *std::max_element(m.told, m.told + 6) > 1) {
-                wrong = "told twice";
+            if (steps == 1 && chance.one_change && !chance.restarted && m.part.enabled && *std::max_element(m.told, m.told + 6) > most_told) {
+                wrong = "told too often";
             }
         }
         // Something else may have brought it the right volume
@@ -3151,6 +3284,578 @@ void few_profiles()
         on_profile("{\"do\":\"delete\",\"id\":" + std::to_string(atoi(all.c_str() + at + 5)) + "}");
     }
     settle();
+}
+
+namespace {
+
+const auto active_profile = [] {
+    const std::string all = list(), before = all.substr(0, all.find("\"active\":true"));
+    return atoi(before.c_str() + before.rfind("\"id\":") + 5);
+};
+const auto set_now = [] {
+    static profile::Play play;
+    sound::snapshot(play);
+    return std::to_string(play.setup.on) + " " + std::to_string(play.instrument[0].cutoff) + " " + std::to_string(settings::get(Set::Transpose));
+};
+const auto stored_in = [](int id) {
+    static profile::Profile p;
+    const std::string &data = fake_files["/fs/k/p" + std::to_string(id)];
+    if (!CHECK_EQ(data.size(), sizeof p)) {
+        return std::string();
+    }
+    memcpy(&p, data.data(), sizeof p);
+    return std::to_string(p.play.setup.on) + " " + std::to_string(p.play.instrument[0].cutoff) + " " + std::to_string(p.transpose);
+};
+// The parts that are on, the cutoff of the first and the transpose
+const auto same = [](const std::string &got, const std::string &want) {
+    if (got != want) {
+        printf("    is \"%s\", should be \"%s\"\n", got.c_str(), want.c_str());
+    }
+    return got == want;
+};
+const auto hold_key = [](int note, const char *target, const std::string &more) {
+    CHECK(on_midi("{\"do\":\"add\",\"map\":{\"source\":\"key\",\"number\":" + std::to_string(note) + ",\"mode\":\"hold\",\"target\":\"" +
+                  target + "\"," + more + "}}"));
+};
+
+// What somebody else sets: as the page and the main board do it for a volume and a transpose, and
+// as the main board does it for a song that is opened
+void set_meanwhile(int volume, int cutoff, int transpose)
+{
+    settings::set(Set::Volume, volume);
+    settings::set(Set::Transpose, transpose);
+    const qsid::FieldTable all = qsid::instrument_fields();
+    sound::control_set(0, static_cast<int>(qsid::find_field(all, "cutoff") - all.begin()), cutoff);
+    settle();
+}
+
+std::string all_now() { return std::to_string(settings::get(Set::Volume)) + " " + set_now(); }
+
+void far_key(int status, int d1, int d2)
+{
+    const uint8_t m[3] = {static_cast<uint8_t>(status), static_cast<uint8_t>(d1), static_cast<uint8_t>(d2)};
+    midi::input(midi::kBand, m, 3, fake_time);
+    settle();
+}
+
+void hold_three()
+{
+    fresh();
+    few_profiles();
+    CHECK(on_profile("{\"do\":\"reset\"}"));
+    CHECK(on_sound("{\"do\":\"setup\",\"mode\":\"split\",\"on\":[1,0,0]}"));
+    hold_key(40, "volume", "\"low\":100,\"high\":200");
+    hold_key(41, "field", "\"name\":\"cutoff\",\"low\":100,\"high\":900,\"part\":0");
+    hold_key(42, "transpose", "\"low\":-12,\"high\":12");
+}
+
+void three_keys(void (*press)(int, int, int), bool down)
+{
+    for (const int note : {40, 41, 42}) {
+        press(down ? 0x90 : 0x80, note, down ? 100 : 0);
+    }
+}
+
+}  // namespace
+
+TEST(what_somebody_else_has_set_stays_when_a_held_button_ends)
+{
+    for (const char *end : {"unplugged", "stall", "channel", "remove", "let go"}) {
+        hold_three();
+        three_keys(key, true);
+        CHECK(same(all_now(), "200 1 900 12"));
+        set_meanwhile(150, 500, 5);
+        profiles::tick();
+        wait_for_the_save();
+        CHECK(same(stored_in(active_profile()), "1 500 5"));  // it plays, so that is what is kept
+        if (!strcmp(end, "unplugged")) {
+            midi::release(midi::kKeyboard);
+        } else if (!strcmp(end, "stall")) {
+            midi::stalled();
+        } else if (!strcmp(end, "channel")) {
+            settings::set(Set::MidiChannel, 3);
+            key(0xb0, 100, 0);
+            settings::set(Set::MidiChannel, 0);
+        } else if (!strcmp(end, "remove")) {
+            for (int i = 0; i < 3; i++) {
+                CHECK(on_midi("{\"do\":\"remove\",\"index\":7,\"serial\":" + std::to_string(midi::serial()) + "}"));
+            }
+        } else {
+            three_keys(key, false);  // the player does, and that counts as ever
+            CHECK(same(all_now(), "100 1 100 -12"));
+            continue;
+        }
+        settle();
+        CHECK(same(all_now(), "150 1 500 5"));
+        three_keys(key, false);
+        CHECK(same(all_now(), "150 1 500 5"));
+    }
+    midi::release(midi::kKeyboard);
+    fresh();
+}
+
+TEST(a_button_two_players_hold_lasts_until_the_last_one_lets_go)
+{
+    for (const char *end : {"unplugged", "stall", "far", "remove"}) {
+        hold_three();
+        midi::shared(true);
+        three_keys(key, true);
+        three_keys(far_key, true);
+        CHECK(same(all_now(), "200 1 900 12"));
+        const bool far_first = !strcmp(end, "far");
+        if (!strcmp(end, "unplugged")) {
+            midi::release(midi::kKeyboard);
+        } else if (!strcmp(end, "stall")) {
+            midi::stalled();
+        } else if (far_first) {
+            midi::release(midi::kBand);
+        } else {  // with its map it is over for both
+            for (int i = 0; i < 3; i++) {
+                CHECK(on_midi("{\"do\":\"remove\",\"index\":7,\"serial\":" + std::to_string(midi::serial()) + "}"));
+            }
+            settle();
+            CHECK(same(all_now(), "100 1 100 -12"));
+            midi::shared(false);
+            continue;
+        }
+        settle();
+        CHECK(same(all_now(), "200 1 900 12"));
+        // A profile has neither of them
+        profiles::tick();
+        wait_for_the_save();
+        CHECK(same(stored_in(active_profile()), "1 100 -12"));
+        midi::release(far_first ? midi::kKeyboard : midi::kBand);
+        settle();
+        CHECK(same(all_now(), "100 1 100 -12"));
+        midi::shared(false);
+    }
+    midi::release(midi::kKeyboard);
+    fresh();
+}
+
+TEST(the_last_of_two_buttons_puts_back_what_the_other_has_left)
+{
+    // One here has the lower value, one at the main board the higher one, which would be louder
+    const auto start = [] {
+        hold_three();
+        midi::shared(true);
+        hold_key(43, "volume", "\"low\":50,\"high\":250");
+        hold_key(44, "field", "\"name\":\"cutoff\",\"low\":50,\"high\":1200,\"part\":0");
+        far_key(0x90, 43, 100);
+    };
+    const auto cutoff = [] { return set_now().substr(2, set_now().rfind(' ') - 2); };
+    start();
+    key(0x90, 40, 100);
+    midi::release(midi::kKeyboard);
+    CHECK_EQ(settings::get(Set::Volume), 200);  // no louder
+    midi::release(midi::kBand);
+    CHECK_EQ(settings::get(Set::Volume), 50);
+
+    start();
+    key(0x90, 40, 100);
+    CHECK(on_profile("{\"do\":\"reset\"}"));
+    CHECK_EQ(settings::get(Set::Volume), 50);
+
+    // Both go before the sound task has heard of the first
+    start();
+    key(0x90, 41, 100);
+    far_key(0x90, 44, 100);
+    CHECK(same(cutoff(), "1200"));
+    g_busy = true;
+    midi::release(midi::kBand);
+    midi::release(midi::kKeyboard);
+    g_busy = false;
+    settle();
+    CHECK(same(cutoff(), "100"));
+    start();
+    key(0x90, 41, 100);
+    far_key(0x90, 44, 100);
+    g_busy = true;
+    midi::shared(false);
+    g_busy = false;
+    settle();
+    CHECK(same(cutoff(), "100"));
+    midi::release(midi::kKeyboard);
+    fresh();
+}
+
+TEST(a_profile_hears_of_the_buttons_at_the_main_board_too)
+{
+    for (const char *way : {"far", "both"}) {
+        hold_three();
+        const int other = active_profile();
+        CHECK(on_profile("{\"do\":\"duplicate\",\"id\":" + std::to_string(other) + "}"));
+        const int mine = active_profile();
+        midi::shared(true);
+        set_meanwhile(150, 500, 5);
+        if (!strcmp(way, "far")) {
+            three_keys(far_key, true);
+            g_busy = true;  // the sound task has not heard of it yet when the profile changes
+            three_keys(far_key, false);
+        } else {  // the last one to do something is here
+            three_keys(key, true);
+            g_busy = true;
+            three_keys(far_key, true);
+            three_keys(key, false);
+        }
+        CHECK(on_profile("{\"do\":\"use\",\"id\":" + std::to_string(other) + "}"));
+        g_busy = false;
+        settle();
+        wait_for_the_save();
+        CHECK(same(stored_in(mine), "1 100 -12"));
+        midi::release(midi::kBand);
+        midi::shared(false);
+    }
+    midi::release(midi::kKeyboard);
+    fresh();
+}
+
+TEST(a_sound_gets_no_louder_when_a_held_button_ends)
+{
+    const auto sustain = [] {
+        static profile::Play play;
+        sound::snapshot(play);
+        return static_cast<int>(play.instrument[0].osc[1].sustain);
+    };
+    for (const char *end : {"unplugged", "stall", "forwards"}) {
+        fresh();
+        CHECK(on_profile("{\"do\":\"reset\"}"));
+        const bool backwards = strcmp(end, "forwards") != 0;
+        hold_key(43, "field", std::string("\"name\":\"osc2_sustain\",\"low\":2,\"high\":15,\"part\":0") + (backwards ? ",\"reversed\":true" : ""));
+        key(0x90, 43, 100);
+        CHECK_EQ(sustain(), backwards ? 2 : 15);
+        strcmp(end, "stall") ? midi::release(midi::kKeyboard) : midi::stalled();
+        settle();
+        CHECK_EQ(sustain(), 2);
+        key(0x80, 43, 0);  // too late after unplugging
+        CHECK_EQ(sustain(), strcmp(end, "stall") ? 2 : 15);
+    }
+    midi::release(midi::kKeyboard);
+    fresh();
+}
+
+TEST(many_held_buttons_are_all_let_go)
+{
+    fresh();
+    CHECK(on_profile("{\"do\":\"reset\"}"));
+    CHECK(on_sound("{\"do\":\"setup\",\"mode\":\"split\",\"on\":[1,1,1]}"));
+    static profile::Play play;
+    const auto at = [](int part, const char *name) { return qsid::field_get(*qsid::find_field(qsid::instrument_fields(), name), &play.instrument[part]); };
+    static const char *const names[] = {"cutoff", "resonance", "filter_attack", "filter_decay", "osc1_attack", "osc1_decay", "osc2_attack", "osc2_decay"};
+    int note = 36;
+    for (int part = 0; part < 3; part++) {  // more than the sound task takes at once
+        for (const char *name : names) {
+            hold_key(note, "field", std::string("\"name\":\"") + name + "\",\"low\":3,\"high\":9,\"part\":" + std::to_string(part));
+            key(0x90, note++, 100);
+        }
+    }
+    const auto how_many = [&](int value) {
+        sound::snapshot(play);
+        int n = 0;
+        for (int part = 0; part < 3; part++) {
+            n += std::count_if(std::begin(names), std::end(names), [&](const char *name) { return at(part, name) == value; });
+        }
+        return n;
+    };
+    CHECK_EQ(how_many(9), 24);
+    CHECK(on_profile("{\"do\":\"reset\"}"));
+    settle();
+    CHECK_EQ(how_many(3), 24);
+    midi::release(midi::kKeyboard);
+    fresh();
+}
+
+namespace {
+
+// Two players with three buttons in Hold mode for each of four things, as plain as it can be said:
+// who holds what, in which order, and who has set the value last
+struct HeldButtons {
+    enum { kVolumes, kCutoffs, kParts, kSustains, kThings };
+    struct Button {
+        int up, down;
+        bool there;
+    };
+    struct Press {
+        int side, button, value;
+    };
+    struct Thing {
+        Button button[3];
+        std::vector<Press> held;  // the last one pressed comes last
+        int now;
+        bool counts;  // the last of them has set what is set now, if nobody else did since
+    } thing[kThings];
+
+    void press(int t, int side, int b)
+    {
+        Thing &x = thing[t];
+        x.held.push_back({side, b, x.button[b].down});
+        x.now = x.button[b].down;
+        x.counts = true;
+    }
+    void release(int t, int side, int b)
+    {
+        Thing &x = thing[t];
+        const auto same = [=](const Press &p) { return p.side == side && p.button == b; };
+        x.held.erase(std::remove_if(x.held.begin(), x.held.end(), same), x.held.end());
+        x.now = x.button[b].up;
+        x.counts = false;
+    }
+    bool holds(int t, int side, int b) const
+    {
+        return std::any_of(thing[t].held.begin(), thing[t].held.end(), [=](const Press &p) { return p.side == side && p.button == b; });
+    }
+    // Without anybody letting go. b: this button, or -1 for the whole keyboard. there: it is only
+    // silent for a moment
+    void gone(int t, int side, int b, bool there = false)
+    {
+        Thing &x = thing[t];
+        std::vector<Press> left;
+        for (const Press &p : x.held) {
+            if (p.side != side || (b >= 0 && p.button != b)) {
+                left.push_back(p);
+            }
+        }
+        if (left.size() == x.held.size()) {
+            return;
+        }
+        const Press last = x.held.back();
+        const bool counted = x.counts && (last.side == side && (b < 0 || last.button == b));
+        if (counted) {
+            const int to = left.empty() ? x.button[last.button].up : left.back().value;
+            const bool louder = t != kCutoffs && to > last.value;
+            if (louder && left.empty() && there) {
+                left.push_back(last);
+            } else if (louder && !left.empty()) {
+                left.back().value = last.value;
+            } else if (!louder && x.now == last.value) {
+                x.now = to;
+            }
+            x.counts = !left.empty();
+        }
+        x.held = left;
+    }
+};
+
+// kept: what a profile gets
+int is_now(int t, bool kept = false)
+{
+    static profile::Play play;
+    sound::snapshot(play);
+    if (kept) {
+        midi::without_held(&play);
+    }
+    switch (t) {
+    case HeldButtons::kVolumes: return settings::get(Set::Volume);
+    case HeldButtons::kCutoffs: return play.instrument[0].cutoff;
+    case HeldButtons::kParts: return play.setup.on >> 1 & 1;
+    default: return play.instrument[0].osc[0].sustain;
+    }
+}
+
+int map_of(int note)
+{
+    static mapping::Map maps[mapping::kMaxMaps];
+    const int n = midi::snapshot(maps);
+    int at = 0;
+    while (at < n && !(maps[at].source == mapping::Source::Key && maps[at].number == note)) {
+        at++;
+    }
+    return at;
+}
+
+}  // namespace
+
+TEST(held_buttons_of_two_players_in_any_order)
+{
+    static const HeldButtons::Button kButtons[HeldButtons::kThings][3] = {
+        {{100, 200, true}, {50, 250, true}, {220, 60, true}},  // the third ones are backwards
+        {{100, 900, true}, {50, 1200, true}, {1500, 300, true}},
+        {{0, 1, true}, {0, 1, true}, {1, 0, true}},
+        {{1, 9, true}, {2, 14, true}, {6, 3, true}},
+    };
+    static const char *const kTargets[] = {"volume", "field", "part", "field"};
+    static const char *const kMore[] = {"", "\"name\":\"cutoff\",\"part\":0,", "\"part\":1,", "\"name\":\"osc1_sustain\",\"part\":0,"};
+    const auto map = [&](int t, int b, const HeldButtons::Button &x) {
+        std::string s = "{\"source\":\"key\",\"number\":" + std::to_string(40 + 3 * t + b) + ",\"mode\":\"hold\",\"target\":\"" + kTargets[t] + "\"," + kMore[t];
+        s += t == HeldButtons::kParts ? "" : "\"low\":" + std::to_string(std::min(x.up, x.down)) + ",\"high\":" + std::to_string(std::max(x.up, x.down)) + ",";
+        return s + "\"reversed\":" + (x.up > x.down ? "true" : "false") + "}";
+    };
+    std::mt19937 dice(20261223);
+    const auto roll = [&](int n) { return static_cast<int>(dice() % n); };
+    bool fine = true;
+    for (int round = 0; round < 400 && fine; round++) {
+        fresh();
+        CHECK(on_sound("{\"do\":\"setup\",\"mode\":\"split\",\"on\":[1,0,0]}"));
+        midi::shared(true);
+        HeldButtons model = {};
+        for (int t = 0; t < HeldButtons::kThings; t++) {
+            for (int b = 0; b < 3; b++) {
+                model.thing[t].button[b] = kButtons[t][b];
+                CHECK(on_midi("{\"do\":\"add\",\"map\":" + map(t, b, kButtons[t][b]) + "}"));
+            }
+            model.thing[t].now = is_now(t);
+        }
+        std::string log;
+        const int steps = 5 + roll(30);
+        const auto all_gone = [&](int side, bool there) {
+            for (int t = 0; t < HeldButtons::kThings; t++) {
+                model.gone(t, side, -1, there);
+            }
+        };
+        for (int step = 0; step <= steps && fine; step++) {
+            const int what = roll(20), t = roll(HeldButtons::kThings), b = roll(3), side = roll(2);
+            HeldButtons::Thing &x = model.thing[t];
+            const std::string which = " " + std::to_string(side) + "/" + std::to_string(t) + "/" + std::to_string(b);
+            const auto send = [&](int status) {
+                const uint8_t m[3] = {static_cast<uint8_t>(status), static_cast<uint8_t>(40 + 3 * t + b), 100};
+                midi::input(side ? midi::kBand : midi::kKeyboard, m, 3, fake_time);
+            };
+            if (step == steps) {  // nobody holds anything any more
+                log += " end" + std::to_string(what % 2);
+                if (what % 2) {
+                    CHECK(on_profile("{\"do\":\"reset\"}"));
+                }
+                for (const int s : {0, 1}) {
+                    midi::release(s ? midi::kBand : midi::kKeyboard);
+                    all_gone(s, false);
+                }
+                g_busy = false;
+            } else if (what < 9) {
+                if (x.button[b].there && !model.holds(t, side, b)) {
+                    log += " press" + which;
+                    send(0x90);
+                    model.press(t, side, b);
+                }
+            } else if (what < 13) {
+                if (model.holds(t, side, b)) {
+                    log += " release" + which;
+                    send(0x80);
+                    model.release(t, side, b);
+                }
+            } else if (what == 13) {
+                log += " unplug" + std::to_string(side);
+                midi::release(side ? midi::kBand : midi::kKeyboard);
+                all_gone(side, false);
+            } else if (what == 14) {
+                log += " silent" + std::to_string(side);
+                side ? midi::band_quiet() : midi::stalled();
+                all_gone(side, true);
+            } else if (what == 15 && x.button[b].there) {
+                log += " remove" + which;
+                CHECK(on_midi("{\"do\":\"remove\",\"index\":" + std::to_string(map_of(40 + 3 * t + b)) + ",\"serial\":" + std::to_string(midi::serial()) + "}"));
+                model.gone(t, 0, b);
+                model.gone(t, 1, b);
+                x.button[b].there = false;
+            } else if (what == 16 && x.button[b].there && t < HeldButtons::kParts) {
+                log += " edit" + which;
+                x.button[b].down += b == 2 ? -1 : 1;
+                x.button[b].up += b == 2 ? 1 : -1;
+                CHECK(on_midi("{\"do\":\"edit\",\"index\":" + std::to_string(map_of(40 + 3 * t + b)) + ",\"serial\":" + std::to_string(midi::serial()) + ",\"map\":" +
+                              map(t, b, x.button[b]) + "}"));
+            } else if (what == 17 && !g_busy && t < HeldButtons::kParts) {  // somebody at the page
+                log += " set" + which;
+                x.now = t == HeldButtons::kVolumes ? 150 : 500;
+                t == HeldButtons::kVolumes ? static_cast<void>(settings::set(Set::Volume, x.now)) : static_cast<void>(CHECK(sound::set_field(0, "cutoff", x.now)));
+            } else if (what > 17) {
+                g_busy = !g_busy;
+                log += g_busy ? " (" : " )";
+            }
+            settle();
+            for (int k = 0; k < HeldButtons::kThings && fine; k++) {
+                const HeldButtons::Thing &y = model.thing[k];
+                const int now = is_now(k);
+                fine = g_busy || CHECK_EQ(now, y.now);
+                // A profile gets it without the buttons, also before the sound task has heard of them
+                if (k != HeldButtons::kVolumes) {
+                    const bool pressed = y.counts && y.now == y.held.back().value;
+                    fine = CHECK_EQ(is_now(k, true), pressed ? y.button[y.held.back().button].up : y.now) && fine;
+                }
+                if (!fine) {
+                    printf("    round %d, thing %d is %d, should be %d:%s\n", round, k, now, y.now, log.c_str());
+                }
+            }
+        }
+        g_busy = false;
+        midi::shared(false);
+    }
+    midi::release(midi::kKeyboard);
+    fresh();
+}
+
+TEST(a_profile_keeps_what_is_set_without_a_held_button)
+{
+    for (const char *way : {"stay", "duplicate", "use", "keyboard", "let go"}) {
+        for (const char *mode : {"split", "single"}) {
+            fresh();
+            few_profiles();
+            const int other = active_profile();
+            CHECK(on_profile("{\"do\":\"duplicate\",\"id\":" + std::to_string(other) + "}"));
+            const int mine = active_profile();
+            CHECK(mine != other);
+            CHECK(on_profile("{\"do\":\"reset\"}"));
+            CHECK(on_sound(std::string("{\"do\":\"setup\",\"mode\":\"") + mode + "\",\"on\":[1,0,0]}"));
+            // With one sound on the whole keyboard every part is the first one
+            const bool split = !strcmp(mode, "split");
+            hold_key(40, "part", split ? "\"part\":1" : "\"part\":0,\"reversed\":true");
+            hold_key(42, "field", std::string("\"name\":\"cutoff\",\"low\":100,\"high\":900,\"part\":") + (split ? "0" : "2"));
+            hold_key(43, "transpose", "\"low\":-12,\"high\":12");
+            for (const int note : {40, 42, 43}) {
+                key(0x90, note, 100);
+            }
+            CHECK(same(set_now(), (split ? "3 900 12" : "0 900 12")));
+            if (strcmp(way, "let go")) {  // that one is not noticed before the profile changes
+                profiles::tick();
+            }
+            const auto let_go = [] {
+                for (const int note : {40, 42, 43}) {
+                    key(0x80, note, 0);
+                }
+            };
+            if (!strcmp(way, "stay")) {
+                wait_for_the_save();
+                CHECK(same(set_now(), (split ? "3 900 12" : "0 900 12")));  // it still sounds as pressed
+                const int writes = g_file_changes;
+                for (int i = 0; i < 5; i++) {
+                    wait_for_the_save();
+                }
+                CHECK_EQ(g_file_changes, writes);  // and is no change over and over
+            } else if (!strcmp(way, "duplicate")) {
+                CHECK(on_profile("{\"do\":\"duplicate\",\"id\":" + std::to_string(mine) + "}"));
+                CHECK(active_profile() != mine);
+                CHECK(same(set_now(), "1 100 -12"));
+                let_go();
+                CHECK(same(set_now(), "1 100 -12"));
+                wait_for_the_save();
+                CHECK(same(stored_in(active_profile()), "1 100 -12"));
+            } else if (!strcmp(way, "use")) {
+                CHECK(on_profile("{\"do\":\"use\",\"id\":" + std::to_string(other) + "}"));
+                let_go();
+            } else if (!strcmp(way, "keyboard")) {
+                g_usb = {};
+                g_usb.state = usb_midi::State::Ready;
+                g_usb.vid = 0x5555;
+                strcpy(g_usb.name, mode);
+                profiles::tick();
+                settle();
+                CHECK(active_profile() != mine);
+                let_go();
+            } else {
+                g_busy = true;  // the sound task has not heard of it yet when the profile changes
+                let_go();
+                CHECK(on_profile("{\"do\":\"use\",\"id\":" + std::to_string(other) + "}"));
+                g_busy = false;
+                settle();
+            }
+            wait_for_the_save();
+            CHECK(same(stored_in(mine), "1 100 -12"));
+            g_usb = {};
+            profiles::tick();
+            settle();
+            midi::release(midi::kKeyboard);
+        }
+    }
+    CHECK(on_profile("{\"do\":\"reset\"}"));
+    fresh();
 }
 
 // Anybody can send names over the radio, and what somebody has set up at this board stays
