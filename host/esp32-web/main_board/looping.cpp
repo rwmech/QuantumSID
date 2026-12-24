@@ -444,6 +444,17 @@ const char *Looping::edit(const uint8_t *data, size_t size, int64_t now, uint32_
     return problem;
 }
 
+bool Looping::playing(int64_t now)
+{
+    Held g(loops_);
+    bool on = false;
+    for (int i = 0; i < band::kTracks && !on; i++) {
+        const band::Looper::State s = looper_.state(i, static_cast<uint64_t>(now));
+        on = s == band::Looper::State::Playing || s == band::Looper::State::Recording || s == band::Looper::State::Over;
+    }
+    return on;
+}
+
 void Looping::look(loop_json::View &v, int64_t now, bool page)
 {
     Held g(loops_);
@@ -1274,7 +1285,7 @@ void Looping::patterns(Json &j)
 
 bool Looping::news(int64_t now)
 {
-    loop_json::View v;
+    loop_json::View &v = room_.seen;  // of this task alone, and too large for its stack
     look(v, now);
     uint32_t sum = 2166136261u, notes = sum;
     const auto add = [&](uint32_t n) { sum = (sum ^ n) * 16777619u; };

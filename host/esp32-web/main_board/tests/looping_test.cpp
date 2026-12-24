@@ -3079,6 +3079,11 @@ TEST(notes_in_another_pattern_than_the_first_are_not_saved)
     CHECK(!song_now(s).unsaved);
     CHECK(!s.edit(s.unit, 0, {false, true, {}, band::make_note(0, 480, 60, 90)}, s.changed_of(0, 9), 9));
     CHECK(song_now(s).unsaved && s.notes(0).empty());
+    CHECK(!s.loops->playing(s.now));
+    pad(s, s.unit, 0, 50);
+    s.main->start_clock(s.now + 50000);
+    s.pass(5000);
+    CHECK(s.loops->playing(s.now));
     CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
     CHECK(!song_now(s).unsaved);
 }

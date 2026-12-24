@@ -178,15 +178,7 @@ void tick()
 }
 void save_at_once() { g_loops->keep(g_disk, now_us(), true); }
 
-bool playing()
-{
-    loop_json::View v;
-    g_loops->look(v, now_us());
-    return std::any_of(std::begin(v.track), std::end(v.track), [](const loop_json::View::Track &t) {
-        using State = band::Looper::State;
-        return t.state == State::Playing || t.state == State::Recording || t.state == State::Over;
-    });
-}
+bool playing() { return g_loops->playing(now_us()); }
 
 void state_json(Json &j)
 {

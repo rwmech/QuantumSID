@@ -75,6 +75,7 @@ public:
         static_assert(song_json::Room::kMore >= song_list::kCopyHead, "a recovery copy has a head");
         song_list::List songs;  // kept on the board
         Conductor::View band;  // who is where, for a song
+        loop_json::View seen;  // what news() saw last
         LoopTurns turns[kPlaces];  // which settings the loops turn, and which somebody does
     };
 
@@ -103,6 +104,7 @@ public:
     // of_song: the number of the scenes and the order, see song_json::Songs::changed()
     const char *change(const cJSON *body, int64_t now, uint32_t &changed, uint32_t *of_song = nullptr);
     const char *edit(const uint8_t *data, size_t size, int64_t now, uint32_t &changed);
+    bool playing(int64_t now);  // or recording, any of them
     void look(loop_json::View &v, int64_t now, bool page = false);  // page: it is shown to somebody
     // After a change of the clock from the page, so that undo can take it back: {"do": "tempo"} or
     // {"do": "beats"}, with the tempo and beats from before it. Only a change that the clock took is
