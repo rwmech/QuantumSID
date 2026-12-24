@@ -42,8 +42,9 @@ constexpr size_t kLoopsThen = 6205784;
 constexpr size_t kSetupsThen = 132132;
 constexpr size_t kMadeThen[] = {294912, 48848, 13128, 8196, 3276, 480};  // the rows, then as in kMade
 constexpr int kImagePagesThen = 19;
-// The pages of the image now. tools/psram_pages.py reads this line
-constexpr int kImagePages = 19;
+// The pages of the image now, one more for the constants since the pages for screen readers
+// (2026-12-23). tools/psram_pages.py reads this line
+constexpr int kImagePages = 20;
 constexpr size_t kPage = size_t{64} * 1024;
 constexpr size_t kKeepFree = size_t{192} * 1024;
 
