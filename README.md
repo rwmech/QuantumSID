@@ -115,8 +115,9 @@ A circuit board of its own comes later. `hardware/` holds a v0.1 draft of the so
 - [host/](host/README.md) the ESP32-S3 side: web player of the SID, and the main board.
 - [tests/](tests/README.md) PC tests for `engine/` and `common/`.
 - [hardware/](hardware/README.md) wiring and the draft board. Licensed CERN-OHL-S-2.0.
+- [tools/reader/](docs/screen-readers.md) checks that the web pages work with a screen reader and with the keyboard alone.
 - [third_party/resid16/](third_party/resid16/README.md) the imported SID emulation.
-- `docs/` the [band](docs/band.md), how to [make an instrument](docs/make-an-instrument.md), how its boards [talk](docs/band-protocol.md), the [protocol](docs/protocol.md) of the SID module, [plan](docs/plan.md) and [architecture](docs/architecture.md).
+- `docs/` the [band](docs/band.md), how to [make an instrument](docs/make-an-instrument.md), how its boards [talk](docs/band-protocol.md), the [protocol](docs/protocol.md) of the SID module, how the pages work for [screen readers](docs/screen-readers.md), [plan](docs/plan.md) and [architecture](docs/architecture.md).
 
 ## Licensing
 

@@ -63,6 +63,7 @@ Proof g_proof;
 const char kPage[] = R"(<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Synth</title>
+<meta name="description" content="The page of the synth: how it is, and new firmware for it.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -9 34 34'%3E%3Crect x='0' y='-9' width='34' height='34' fill='%231b1816'/%3E%3Cg fill='none' stroke='%23d23f8a' stroke-width='2'%3E%3Cpath d='M1 8q4-10 8 0t8 0 8 0 8 0'/%3E%3C/g%3E%3C/svg%3E">
 <style>
 :root{--top:#1b1917;--text:#e8e2d8;--quiet:#a89f92;--accent:#ff9a3c;--accent-ink:#ff9a3c;--on-accent:#1b1917}
@@ -83,7 +84,7 @@ const char kPage[] = R"(<!DOCTYPE html>
 [data-skin=tritan]{--top:#141918;--text:#dbe5e3;--quiet:#96a8a5;--accent:#14d2c0;--accent-ink:#14d2c0;--on-accent:#001d1a}
 [data-skin=nocolor]{--top:#1b1b1a;--text:#c4c4c0;--quiet:#a3a39f;--accent:#cfcfcb;--accent-ink:#cfcfcb;--on-accent:#0f0f0e}
 body{background:var(--top);color:var(--text);font:16px/1.5 system-ui,sans-serif;max-width:40em;margin:2em auto;padding:0 1em}
-h1{color:var(--accent-ink);font-size:1.4em}h1 .icon{display:block;width:47px;height:22px;margin-bottom:.3em;fill:none;stroke:currentColor;stroke-width:2}h1 small{display:block;font-size:.5em;font-weight:400;color:var(--quiet)}td{padding:.2em 1em .2em 0;vertical-align:top}td:first-child{color:var(--quiet)}
+h1{color:var(--accent-ink);font-size:1.4em}h1 .icon{display:block;width:47px;height:22px;margin-bottom:.3em;fill:none;stroke:currentColor;stroke-width:2}h1 small{display:block;font-size:.5em;font-weight:400;color:var(--quiet)}td,th{padding:.2em 1em .2em 0;vertical-align:top}th{font-weight:400;text-align:left;color:var(--quiet)}
 button,input{font:inherit}button{background:var(--accent);color:var(--on-accent);border:0;padding:.4em 1em;border-radius:4px}
 #said{min-height:1.5em}
 #skins button{background:none;color:var(--text);border:1px solid var(--quiet);margin:0 .4em .4em 0;min-height:44px}
@@ -94,18 +95,18 @@ summary{cursor:pointer;min-height:44px;color:var(--quiet)}
 <script>try{document.documentElement.dataset.skin=localStorage.getItem('qsid-skin')||'default'}catch(e){}</script>
 </head><body>
 <h1 data-guide-key><svg class="icon" viewBox="0 0 34 16" aria-hidden="true"><path d="M1 8q4-10 8 0t8 0 8 0 8 0"/></svg>Synth<small id="tag"></small></h1>
-<table data-guide="state">
-<tr><td>Sound</td><td id="sound">...</td></tr>
-<tr><td>Voices</td><td id="voices">...</td></tr>
-<tr><td>Volume</td><td id="volume">...</td></tr>
-<tr><td>Band</td><td id="band">...</td></tr>
-<tr><td>Firmware</td><td id="fw">...</td></tr>
+<table data-guide="state" aria-label="State">
+<tr><th scope="row">Sound</th><td id="sound">...</td></tr>
+<tr><th scope="row">Voices</th><td id="voices">...</td></tr>
+<tr><th scope="row">Volume</th><td id="volume">...</td></tr>
+<tr><th scope="row">Band</th><td id="band">...</td></tr>
+<tr><th scope="row">Firmware</th><td id="fw">...</td></tr>
 </table>
 <div data-guide="update">
 <h2>New firmware</h2>
 <p>A .bin file built for this synth and its chip. The synth restarts with it, and goes back to the one it has now if the new one does not come up.</p>
 <p><input type="file" id="file" accept=".bin"> <button id="go">Install</button></p>
-<p id="said"></p>
+<p id="said" role="status"></p>
 </div>
 <details><summary>Skin</summary><p id="skins" role="group" aria-label="Skins"></p><p>This browser keeps its pick. A band can choose one for every instrument on its main board.</p></details>
 <script>

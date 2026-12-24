@@ -13,6 +13,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#1b1816">
 <title>QuantumSID</title>
+<meta name="description" content="The page of the SID: it plays C64 tunes, and sounds for a keyboard that you choose and change.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' /%3E%3Cpath d='M1 11h3V5h4v6h3V5h4' fill='none' stroke='%23ff8526' stroke-width='2'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/app.css">
 <link rel="stylesheet" href="/guide.css">
@@ -73,26 +74,28 @@
   <button class="tool" id="skin-key" aria-haspopup="dialog" title="Skin"><svg aria-hidden="true"><use href="#i-skin"/></svg><span class="word">Skin</span></button>
 </header>
 
-<p id="offline" class="notice" role="status" hidden>Lost the connection to the board. Trying again.</p>
+<p id="offline" class="notice" hidden>Lost the connection to the board. Trying again.</p>
 <p id="fallback" class="notice" hidden><span id="fallback-text"></span> <a href="#settings">Wi-Fi settings</a></p>
 
 <main id="main" tabindex="-1">
 
 <!-- Player ------------------------------------------------------------ -->
-<section id="play-screen" class="screen" aria-labelledby="now-title" hidden>
+<section id="play-screen" class="screen" aria-label="Player" hidden>
+  <h1 class="sr">Player</h1>
   <div class="now">
     <div class="now-text">
-      <h1 id="now-title">Nothing is playing</h1>
+      <h1 id="now-title" aria-level="2">Nothing is playing</h1>
       <p id="now-by"></p>
-      <p id="now-notice" role="status"></p>
+      <p id="now-notice"></p>
     </div>
   </div>
 
+  <h2 class="sr">Live view of the sound chip</h2>
   <div class="live" data-guide="live" role="group" aria-label="Live view of the sound chip">
     <div class="lanes" id="lanes"></div>
     <div class="filter">
       <canvas id="filter-live" aria-hidden="true"></canvas>
-      <div id="ready" aria-hidden="true" hidden><svg><use href="#i-ready"/></svg><i></i></div>
+      <div id="ready" aria-hidden="true" hidden><svg aria-hidden="true"><use href="#i-ready"/></svg><i></i></div>
       <p id="filter-text">Filter off</p>
     </div>
   </div>
@@ -117,7 +120,7 @@
       </div>
       <div id="uploads" role="status" hidden></div>
       <div id="library-problem" class="problem" hidden></div>
-      <table id="tunes">
+      <table id="tunes" aria-label="Tunes">
         <thead><tr>
           <th class="c-pick"><input type="checkbox" id="pick-all" aria-label="Select every tune shown"></th>
           <th>Title</th><th>Author</th><th>Released</th><th class="num">Songs</th><th class="num c-length"><span class="named">Length<button class="info" data-help="length"></button></span></th><th>Chip</th><th><span class="named">Clock<button class="info" data-help="clock"></button></span></th>
@@ -168,9 +171,11 @@
 </section>
 
 <!-- Sounds ------------------------------------------------------------ -->
-<section id="sounds-screen" class="screen" aria-labelledby="sounds-title" hidden>
+<section id="sounds-screen" class="screen" aria-label="Sounds" hidden>
+  <h1 class="sr">Sounds</h1>
 <div class="bench" id="bench">
   <aside id="browser" aria-label="Panel">
+    <h2 class="sr">Panel with the list of sounds</h2>
     <button class="key strong" id="browse" aria-expanded="true" aria-controls="browse-box" aria-keyshortcuts="B"><svg aria-hidden="true"><use href="#i-fold"/></svg><span id="browse-does">Close the panel</span><kbd aria-hidden="true">B</kbd></button>
     <div id="browse-box">
       <div id="panel-tabs" role="tablist" aria-label="Panel">
@@ -205,7 +210,7 @@
           <canvas id="pad" aria-hidden="true"></canvas>
           <span class="pad-name" id="pad-now" aria-hidden="true" hidden>now</span>
           <span class="pad-name" id="pad-set" aria-hidden="true">as set</span>
-          <span id="pad-grip" role="slider" tabindex="0" aria-label="Cutoff, and resonance with the keys up and down" aria-valuemin="0" aria-valuemax="2047"></span>
+          <span id="pad-grip" role="slider" tabindex="-1" aria-hidden="true" aria-label="Cutoff, and resonance with the keys up and down" aria-valuemin="0" aria-valuemax="2047"></span>
         </div>
         <p class="shows ends"><span>Low notes</span><span>Drag the point</span><span>High notes</span></p>
         <div id="pad-sliders"></div>
@@ -239,11 +244,11 @@
   <div class="bench-main">
   <div class="patch" data-guide="sound">
     <div class="patch-pick">
-      <button class="key" id="preset-prev" aria-label="Previous sound" data-map="previoussound"><svg><use href="#i-prev"/></svg></button>
-      <button class="key" id="preset-next" aria-label="Next sound" data-map="nextsound"><svg><use href="#i-next"/></svg></button>
+      <button class="key" id="preset-prev" aria-label="Previous sound" data-map="previoussound"><svg aria-hidden="true"><use href="#i-prev"/></svg></button>
+      <button class="key" id="preset-next" aria-label="Next sound" data-map="nextsound"><svg aria-hidden="true"><use href="#i-next"/></svg></button>
       <div>
-        <div class="named" id="sound-head" data-map="sound"><h1 id="sounds-title"><span id="sound-name">Sound</span></h1></div>
-        <p id="patch-state" class="quiet" role="status"></p>
+        <div class="named" id="sound-head" data-map="sound"><h1 id="sounds-title" aria-level="2"><span id="sound-name">Sound</span></h1></div>
+        <p class="quiet patch-said" role="status"><span id="patch-name" class="sr"></span><span id="patch-state"></span></p>
         <p id="sound-about" hidden></p>
       </div>
     </div>
@@ -308,15 +313,16 @@
     </div>
   </div>
 
-  <div id="editor" aria-label="Sound editor"></div>
+  <div id="editor" role="group" aria-label="Sound editor"></div>
   </div>
 </div>
 </section>
 
 <!-- MIDI -------------------------------------------------------------- -->
-<section id="midi-screen" class="screen" aria-labelledby="midi-title" hidden>
+<section id="midi-screen" class="screen" aria-label="MIDI" hidden>
+  <h1 class="sr">MIDI</h1>
   <div class="device">
-    <h1 id="midi-title">No keyboard connected</h1>
+    <h1 id="midi-title" aria-level="2">No keyboard connected</h1>
     <p id="midi-help"></p>
   </div>
   <div class="profile" data-guide="keyboard">
@@ -373,15 +379,15 @@
   <div class="columns">
     <div>
 <!-- shared: wifi -->
-      <div id="setup" role="status" hidden>
-        <h1 id="setup-title"></h1>
+      <div id="setup" hidden>
+        <h1 id="setup-title" tabindex="-1"></h1>
         <p id="setup-text"></p>
         <p id="setup-address"></p>
         <p id="setup-more"></p>
       </div>
-      <h2 id="wifi-title"><svg aria-hidden="true"><use href="#i-aerial"/></svg>Wi-Fi</h2>
+      <div id="wifi-head"><h2 id="wifi-title" tabindex="-1"><svg aria-hidden="true"><use href="#i-aerial"/></svg>Wi-Fi</h2></div>
       <p id="wifi-now"></p>
-      <p id="wifi-problem" class="problem" role="status" hidden></p>
+      <p id="wifi-problem" class="problem" hidden></p>
       <div class="bar" id="wifi-bar">
         <button class="key" id="wifi-scan">Look for networks</button>
         <button class="key" id="wifi-again" hidden>Try again now</button>
@@ -390,10 +396,10 @@
       <ul id="networks" class="rows"></ul>
       <form id="join" hidden>
         <h3>Join <span id="join-name"></span></h3>
-        <label for="join-pass">Password</label>
+        <label for="join-pass">Password<span id="join-for" class="sr"></span></label>
         <input type="password" id="join-pass" autocomplete="off" maxlength="64">
         <label class="check"><input type="checkbox" id="join-show"><span>Show password</span></label>
-        <button class="key strong">Join</button>
+        <button class="key strong" id="join-go">Join</button>
       </form>
       <a class="key" id="setup-leave" href="#play" hidden></a>
 <!-- /shared -->
@@ -405,7 +411,7 @@
           <label><input type="radio" name="band" value="1"><span>In a band</span></label>
         </fieldset>
         <span class="named"><label class="check"><input type="checkbox" data-setting="bandkeys"><span>The band uses the keyboard plugged in here</span></label><button class="info" data-help="bandkeys"></button></span>
-        <p id="band-now" role="status"></p>
+        <p id="band-now"></p>
         <div id="band-more" hidden>
           <p id="band-plays" class="quiet"></p>
           <div class="bar">
@@ -415,6 +421,12 @@
           <ul id="band-found" class="rows" aria-label="Main boards found"></ul>
         </div>
       </div>
+<!-- shared: assist -->
+      <div id="assist">
+        <h2><svg aria-hidden="true"><use href="#i-faders"/></svg>Assistance</h2>
+        <p class="quiet">For whoever uses this page with a screen reader or with the keys alone. This browser remembers it.</p>
+      </div>
+<!-- /shared -->
     </div>
     <div>
       <h2><svg aria-hidden="true"><use href="#i-chip"/></svg>Sound module</h2>
@@ -438,6 +450,7 @@
 
 <!-- Keys, shown under Sounds ------------------------------------------ -->
 <div id="keys" hidden>
+  <h2 class="sr">Piano</h2>
   <div class="keys-tools">
     <button class="key" id="oct-down" aria-label="One octave lower">Lower</button>
     <span id="oct-text" role="status"></span>
@@ -445,15 +458,17 @@
     <button class="key" id="keys-fold" aria-expanded="true" aria-controls="piano">Hide keys</button>
     <p class="quiet">Play with the mouse, touch, or the keys A to L on your computer</p>
   </div>
-  <div id="piano" role="group" aria-label="Piano keys"></div>
+  <!-- A stop for Tab, and an application: a screen reader keeps the letters for itself elsewhere -->
+  <div id="piano" role="application" tabindex="0" aria-label="Piano. The letters A to L play it"></div>
 </div>
 
 <footer class="deck" data-guide="deck" aria-label="Playback controls">
+  <h2 class="sr">Playback</h2>
   <div class="buttons">
-    <button class="key" id="prev" aria-label="Previous tune" data-map="previoustune"><svg><use href="#i-prev"/></svg></button>
-    <button class="key strong" id="toggle" aria-label="Play" data-map="play"><svg><use id="toggle-icon" href="#i-play"/></svg></button>
-    <button class="key" id="stop" aria-label="Stop" data-map="stop"><svg><use href="#i-stop"/></svg></button>
-    <button class="key" id="next" aria-label="Next tune" data-map="nexttune"><svg><use href="#i-next"/></svg></button>
+    <button class="key" id="prev" aria-label="Previous tune" data-map="previoustune"><svg aria-hidden="true"><use href="#i-prev"/></svg></button>
+    <button class="key strong" id="toggle" aria-label="Play" data-map="play"><svg aria-hidden="true"><use id="toggle-icon" href="#i-play"/></svg></button>
+    <button class="key" id="stop" aria-label="Stop" data-map="stop"><svg aria-hidden="true"><use href="#i-stop"/></svg></button>
+    <button class="key" id="next" aria-label="Next tune" data-map="nexttune"><svg aria-hidden="true"><use href="#i-next"/></svg></button>
   </div>
   <div id="counter" role="img"><i><span>0</span></i><i><span>0</span></i><b></b><i><span>0</span></i><i><span>0</span></i></div>
   <div class="track">
@@ -462,27 +477,27 @@
   </div>
   <div class="songs" data-map="nextsong">
     <label for="song">Song</label>
-    <select id="song"></select>
+    <select id="song" aria-label="Song"></select>
   </div>
   <div class="modes">
-    <button class="key" id="shuffle" aria-pressed="false" aria-label="Shuffle"><svg><use href="#i-shuffle"/></svg></button>
-    <button class="key" id="repeat" aria-label="Repeat: whole list"><svg><use href="#i-repeat"/></svg><span id="repeat-one" hidden>1</span></button>
+    <button class="key" id="shuffle" aria-pressed="false" aria-label="Shuffle"><svg aria-hidden="true"><use href="#i-shuffle"/></svg></button>
+    <button class="key" id="repeat" aria-label="Repeat: whole list"><svg aria-hidden="true"><use href="#i-repeat"/></svg><span id="repeat-one" hidden>1</span></button>
   </div>
-  <div class="volume" data-map="volume"><button class="mute" id="silent" aria-pressed="false" aria-label="Silent" title="Silent"><svg><use href="#i-sound"/></svg></button><label class="sr" for="volume">Volume</label>
+  <div class="volume" data-map="volume"><button class="mute" id="silent" aria-pressed="false" aria-label="Silent" title="Silent"><svg aria-hidden="true"><use href="#i-sound"/></svg></button><label class="sr" for="volume">Volume</label>
     <input type="range" id="volume" min="0" max="255"></div>
 </footer>
 
 <div id="drop" hidden><p>Drop .sid files to add them</p></div>
 
 <!-- shared: windows -->
-<dialog id="ask">
+<dialog id="ask" aria-labelledby="ask-title" aria-describedby="ask-text">
   <form method="dialog">
     <h2 id="ask-title"></h2>
     <p id="ask-text"></p>
     <select id="ask-choice" aria-labelledby="ask-title" hidden></select>
     <input type="text" id="ask-input" hidden autocomplete="off">
     <div class="bar">
-      <button class="key" value="no" formnovalidate>Cancel</button>
+      <button type="button" class="key" id="ask-no" value="no">Cancel</button><!-- no submit key: Enter in the field takes the first one of those -->
       <button class="key strong" id="ask-yes" value="yes">OK</button>
     </div>
   </form>
@@ -496,7 +511,7 @@
 <div id="help" role="note" hidden><b></b><p></p><p class="try"></p></div>
 <p id="help-said" class="sr" role="status"></p>
 <p id="said" class="sr" role="status"></p>
-<p id="wrong" class="sr" role="alert"></p>
+<p id="alarm" class="sr" role="alert"></p>
 <p id="toast" aria-hidden="true"></p>
 <!-- /shared -->
 <script src="/help.js"></script>

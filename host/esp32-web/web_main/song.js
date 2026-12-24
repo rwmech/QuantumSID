@@ -415,15 +415,15 @@ Object.assign(DO, {
   }),
 });
 
-const withEntry = (n) => { n.disabled = !doc?.order[entry]; };
+const withEntry = (n) => setOff(n, !doc?.order[entry]);
 Object.assign(SHOW, {
-  arrRepeat: (n) => { n.disabled = !doc; press(n, doc?.repeat); },
+  arrRepeat: (n) => { setOff(n, !doc); press(n, doc?.repeat); },
   arrFollow: (n) => press(n, follows),
   arrBars: (n) => text(n, doc?.order[entry] ? many(doc.order[entry][1], 'bar') : '...'),
-  arrLess: (n) => { n.disabled = !(doc?.order[entry]?.[1] > 1); },
-  arrMore: (n) => { n.disabled = !(doc?.order[entry]?.[1] < MOST.bars); },
-  arrBack: (n) => { n.disabled = !(entry > 0); },
-  arrForth: (n) => { n.disabled = !(entry >= 0 && entry < doc?.order.length - 1); },
+  arrLess: (n) => setOff(n, !(doc?.order[entry]?.[1] > 1)),
+  arrMore: (n) => setOff(n, !(doc?.order[entry]?.[1] < MOST.bars)),
+  arrBack: (n) => setOff(n, !(entry > 0)),
+  arrForth: (n) => setOff(n, !(entry >= 0 && entry < doc?.order.length - 1)),
   arrCopy: withEntry, arrDelete: withEntry, arrHere: withEntry,
 });
 // These work at a place without an instrument too

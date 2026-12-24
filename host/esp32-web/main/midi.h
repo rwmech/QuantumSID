@@ -18,6 +18,10 @@
 
 struct cJSON;
 
+namespace profile {
+struct Play;
+}
+
 namespace midi {
 
 // Who sends: the USB keyboard, 1 and up for an open page, or the main board of the band by radio.
@@ -88,6 +92,9 @@ size_t drain(Event *out, size_t max);  // monitor, called by the web task only
 // parts_follow: sound::use() comes next, and with it parts(), which sends everything
 void use(const mapping::Map *maps, int count, bool parts_follow = false);
 int snapshot(mapping::Map out[mapping::kMaxMaps]);
+// What a profile keeps is what is set without the buttons in Hold mode that are held now: puts
+// that into a copy of what plays, if there is one, and returns the transpose
+int without_held(profile::Play *play);
 bool take_dirty();     // true once after the list changed
 uint32_t serial();     // goes up when the page has to ask for the list again
 void list_changed();   // the same for a change in the list of profiles

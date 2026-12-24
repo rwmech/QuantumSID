@@ -129,6 +129,8 @@ def make_unit(place, name, kind, **more):
              drops=place - 1, longest=12300 if place < 3 else 125000)
     u["rows"] = [row(1, "Volume", "value", 0, 255, 180), row(2, "Mute", "switch", 0, 1, 0)]
     u.update(more)
+    if kind == "sid" and not u["tune"]:  # it tells what it plays when it joins
+        u["tune"] = dict(phase="none", id=0, name="", song=1, songs=1, ms=0, length=0)
     return u
 
 
@@ -157,9 +159,7 @@ def old_sid(on):
     """A SID whose firmware has no list of its tunes: the main board passes its 404 on."""
     band.units = [u for u in band.units if u["place"] != 4]
     if on:
-        u = make_unit(4, "SID 2", "sid", lists=False)
-        u["tune"] = dict(phase="none", id=0, name="", song=1, songs=1, ms=0, length=0)
-        band.units.append(u)
+        band.units.append(make_unit(4, "SID 2", "sid", lists=False))
 
 
 def make_units():
@@ -703,7 +703,9 @@ class Band:
                 for u in self.units:
                     t = u["tune"]
                     if t and t["phase"] == "playing" and u["here"] and not args.frozen:
-                        t["ms"] = int(t["ms"] + (now - last) * 1000) % t["length"]
+                        t["ms"] = int(t["ms"] + (now - last) * 1000)
+                        if t["length"]:  # 0: not known
+                            t["ms"] %= t["length"]
                         if int(now * 25) % 11 == 0:
                             self.lights |= 1 << (u["place"] - 1)
                 last = now

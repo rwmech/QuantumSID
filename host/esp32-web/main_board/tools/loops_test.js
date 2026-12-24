@@ -209,6 +209,34 @@
       if (took > 2000) throw new Error('it took ' + Math.round(took) + ' ms');
       if (!fetching.has(loopId(0, 0))) throw new Error('the other one had come');
     }, () => copyNow()?.changed === loopAt(0).changed && !fetching.size, 9000);
+    await test('an answer from before an edit does not take the note away again', async () => {
+      const real = window.fetch;
+      let free = null, gone = 0;
+      await until(() => copyNow()?.changed === loopAt(0).changed && !fetching.size);
+      at(5, 0);
+      const count = copyNow().events.length, id = loopId(0, slotOf(0));
+      window.fetch = async (url, more) => {
+        const reply = await real(url, more);
+        if (!free && String(url).startsWith('/api/loop?track=0&')) await new Promise((yes) => { free = yes; });
+        return reply;
+      };
+      loadLoop(0);
+      await until(() => free);
+      type('KeyZ');
+      await until(() => !unsent.get(id) && copyNow().changed === loopAt(0).changed);
+      const watch = setInterval(() => { if (copyNow().events.length <= count) gone++; }, 1);
+      const set = copies.set;
+      copies.set = function (key, p) { if (key === id && p.events.length <= count) gone++; return set.call(this, key, p); };
+      free();
+      await wait(400);
+      delete copies.set;
+      clearInterval(watch);
+      window.fetch = real;
+      if (gone) throw new Error('it was gone for a moment');
+      if (copyNow().events.length !== count + 1) throw new Error('there are ' + copyNow().events.length + ' notes and not ' + (count + 1));
+      up('undo').click();
+      await until(() => copyNow().events.length === count && copyNow().changed === loopAt(0).changed);
+    }, () => true);
     await test('an answer that never comes holds up nothing', async () => {
       const real = window.fetch;
       window.fetch = (url, more) => (url === '/api/loop' && more?.method === 'POST'
@@ -309,7 +337,7 @@
 
   // What a screen reader is told: each text that comes into the two regions for that
   const heard = [];
-  for (const id of ['said', 'wrong']) new MutationObserver(() => { if ($(id).textContent) heard.push($(id).textContent.trim()); }).observe($(id), { childList: true, characterData: true, subtree: true });
+  for (const id of ['said', 'alarm']) new MutationObserver(() => { if ($(id).textContent) heard.push($(id).textContent.trim()); }).observe($(id), { childList: true, characterData: true, subtree: true });
   const press = (node) => {  // as with the mouse or a finger. .click() is what Enter and a screen reader do
     node.focus();
     node.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
@@ -547,7 +575,7 @@
     await wait(100);
     await test('that it records is said once, and nothing more while it does', null, () => heard.join() === 'Recording', 300, () => heard.join(' / '));
     await test('a press ends it and the loop goes on', () => inList(1, 'record').click(), () => loopAt(1).state === 'playing');
-    await test('then what it has become is said, and the last of what waited', null, () => said(/Recorded 1 bar, 1 note on /) && said(/Two of them\. Three of them/) && said(/^Not this one$/) && !said(/One of them/), 5000, () => heard.join(' / '));
+    await test('then what it has become is said, and the last of what waited', null, () => said(/Recorded 1 bar, 1 note on /) && said(/ on .*\. Three of them$/) && said(/^Not this one$/) && !said(/One of them|Two of them/), 5000, () => heard.join(' / '));
     heard.length = 0;
     await test('a take that is taken back is said by its name', () => type('KeyZ', { ctrlKey: true }), () => heard.join() === 'Undone: the take of ' + nameOf(1), 5000, () => heard.join(' / '));
     await test('and one that is done again', () => type('KeyY', { ctrlKey: true }), async () => heard.join() === 'Undone: the take of ' + nameOf(1) + ',Redone: the take of ' + nameOf(1) && (await board(1)).length === 1, 5000, () => heard.join(' / '));

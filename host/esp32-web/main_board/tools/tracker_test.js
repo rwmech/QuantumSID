@@ -196,8 +196,9 @@
       () => lit(one('[data-view="tracker"]')) && visible(rows()) && !visible(one('.loop-list')) && !visible(one('.arr-song')) && recall('song-view') === 'tracker');
     await test('the clock, the song, undo and the step are there as in the others', null, () => ['shelf', 'run', 'tempo', 'undo', 'redo', 'metronome', 'step'].every((what) => visible(up(what))));
     await test('its heading has the name of the view, and nothing in it is read out by itself', null, () => {
-      const heads = $$('h1', one('.trk-lay')).filter((n) => n.checkVisibility());
-      return heads.length === 1 && heads[0].textContent === 'Tracker' && !one('.trk output, .trk [aria-live]:not([aria-live="off"]), .trk [role="status"], .trk [role="alert"], .trk [role="log"]');
+      const heads = $$('h1, h2', all).filter((n) => n.checkVisibility() && (n.tagName === 'H2' || !n.hasAttribute('aria-level'))).map((n) => n.textContent.trim());
+      if (heads[0] !== 'Tracker' || !['Clock', 'Song', 'Rows'].every((w) => heads.filter((h) => h === w).length === 1) || !heads.some((h) => ['Order', 'Scenes'].includes(h))) throw new Error(heads.join(' / '));
+      return !one('.trk output:not([aria-live="off"]), .trk [aria-live]:not([aria-live="off"]), .trk [role="status"], .trk [role="alert"], .trk [role="log"]');
     });
     await test('the page fits the window, only the rows scroll', null, () => document.documentElement.scrollHeight <= innerHeight + 1 && document.documentElement.scrollWidth <= innerWidth);
     await putNotes(0, 0, 1, [60, 62, 64, 65]);
@@ -364,6 +365,13 @@
       type('ArrowDown', { shiftKey: true }, 5);
       type('PageDown', { shiftKey: true });
     }, () => at().row === 127 && at().slot === 2 && marks().length && marks().every((n) => [126, 127, 128].includes(rowOf(n))), 5000);
+    await test('what is selected right after going to another instrument stays when the board tells something', () => {
+      type('Escape');
+      shownTrack = 0;  // the board has told nothing since the cursor went over
+      type('ArrowUp', { shiftKey: true });
+      showLoops();
+      drawn();
+    }, () => at().track === 1 && marks().length > 0, 1000);
     type('ArrowLeft', CTRL_);
     await until(() => at().track === 0);
     await test('nor over its beginning', () => {

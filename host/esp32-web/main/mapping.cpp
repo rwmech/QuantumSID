@@ -98,6 +98,19 @@ bool is_slider(const Map &m, uint8_t channel)
     return m.target == Target::KeyVolume && !adds(m) && (m.channel == 0 || m.channel == channel + 1);
 }
 
+// More of it is louder, whatever else is set
+bool is_loudness(const Map &m)
+{
+    if (m.target == Target::Field) {
+        for (const char *name : {"osc1_sustain", "osc2_sustain", "osc3_sustain"}) {
+            if (strcmp(m.name, name) == 0) {
+                return true;
+            }
+        }
+    }
+    return m.target == Target::Volume || m.target == Target::Part;
+}
+
 }  // namespace
 
 // Maps ----------------------------------------------------------------------------
@@ -334,6 +347,15 @@ bool decide(const Map &m, Pickup &p, int pos, uint8_t presses, int current, int 
     }
 }
 
+bool decide(Job &job, int current, int &value)
+{
+    if (job.alone) {
+        value = job.to;
+        return (job.both || current == job.from) && value != current;
+    }
+    return decide(job.map, job.pickup, job.pos, job.presses, current, value);
+}
+
 // Aftertouch ----------------------------------------------------------------------
 
 void Touch::clear()
@@ -449,10 +471,15 @@ int Mapper::put(const Map &m)
     return count_++;
 }
 
-// Takes a map out, and back to rest goes what it had raised. The volume is for keep_volume().
+// Takes a map out, and back to rest goes what it had raised. The volume is for keep_volume(). A
+// button that was pressed or let go is still told to the sound task.
 void Mapper::drop(int i)
 {
-    const Map gone = slot_[i].map;
+    const Slot &s = slot_[i];
+    if (s.fresh && s.map.mode == Mode::Hold && ended_count_ < kMaxMaps) {
+        ended_[ended_count_++] = job_of(s);
+    }
+    const Map gone = s.map;
     if (kind(gone.target) == Kind::Direct && gone.target != Target::KeyVolume && !adds(gone)) {
         int16_t *base = base_[direct_index(gone.target)];
         for (uint8_t c = 0; c < 16; c++) {
@@ -539,12 +566,91 @@ int Mapper::added(int part) const
                             });
 }
 
-void Mapper::end_additions()
+// there: the keyboard is, so a button that is still held is let go later, if the player listens to
+// its channel then. only: as for silenced()
+void Mapper::end_additions(bool there, int only)
 {
     touch_.clear();
     for (int i = 0; i < count_; i++) {
         slot_[i].amount = 0;
-        slot_[i].down = false;
+        slot_[i].down = there && holds(i) && (!only || slot_[i].map.channel || slot_[i].channel == only);
+    }
+}
+
+// Whether a button is held that has set something for as long as that
+bool Mapper::holds(int i) const
+{
+    const Slot &s = slot_[i];
+    return s.down && s.map.mode == Mode::Hold && (kind(s.map.target) == Kind::Value || s.map.target == Target::KeyVolume);
+}
+
+// Of the buttons that are held for the same thing as this map the one pressed last, or null
+Mapper::Slot *Mapper::latest(const Map &m, int except)
+{
+    Slot *last = nullptr;
+    for (int i = 0; i < count_; i++) {
+        if (i != except && holds(i) && same_target(slot_[i].map, m) && (!last || slot_[i].when > last->when)) {
+            last = &slot_[i];
+        }
+    }
+    return last;
+}
+
+void Mapper::nobody_counts(const Map &m)
+{
+    for (int i = 0; i < count_; i++) {
+        slot_[i].counts = slot_[i].counts && !same_target(slot_[i].map, m);
+    }
+}
+
+// This button does not count any more, though nobody has let go of it, or what it has set would
+// stay as pressed. So only what is still as it has set it changes: to what another button has set
+// that is held for the same thing, or as if this one was let go. And nothing gets louder: then it
+// stays, and the page shows it. The other button that is held then counts for what is set, or that
+// would be nobody's when it goes too. Where the keyboard volume goes is for keep_volume().
+// all: the others of this keyboard go too
+void Mapper::let_go(int i, Out &out, bool all)
+{
+    Slot &s = slot_[i];
+    const Map &m = s.map;
+    if (!holds(i) || kind(m.target) != Kind::Value) {
+        return;
+    }
+    if (!s.counts) {
+        s.down = false;
+        return;
+    }
+    Slot *next = all ? nullptr : latest(m, i);
+    Mapper *other = out.other();
+    Slot *theirs = other ? other->latest(m) : nullptr;
+    next = theirs && (!next || theirs->when > next->when) ? theirs : next;
+    const int to = next ? next->pressed : scale(m, 0);
+    const bool stays = is_loudness(m) && to > s.pressed;
+    if (next) {
+        next->counts = true;
+        next->pressed = stays ? s.pressed : next->pressed;
+    }
+    if (stays) {
+        s.down = s.counts = !next;
+        return;
+    }
+    s.down = s.counts = false;
+    if (!is_setting(m.target)) {
+        s.pos = 0;
+        s.to = static_cast<int16_t>(to);
+        s.both = s.fresh;
+        s.alone = s.fresh = true;
+        s.when = ++clock_;
+        out.later();
+    } else if (out.get(m.target) == s.pressed && to != s.pressed) {
+        out.set(m.target, to);
+    }
+}
+
+void Mapper::let_go(Out &out)
+{
+    for (int i = 0; i < count_; i++) {
+        let_go(i, out, true);
     }
 }
 
@@ -556,10 +662,11 @@ void Mapper::normal_volume()
     slider_ = -1;
 }
 
-void Mapper::rest(Out &out)
+void Mapper::rest(Out &out, int only)
 {
+    let_go(out);
     const Was was = now();
-    end_additions();
+    end_additions(true, only);
     reset_direct();
     hold_ = was.level;
     keep_volume(was);
@@ -570,8 +677,9 @@ void Mapper::rest(Out &out)
 // louder. So the cut goes out now and the volume waits for a note.
 void Mapper::unplugged(Out &out)
 {
+    let_go(out);
     Was was = now();
-    end_additions();
+    end_additions(false, 0);
     reset_direct();
     normal_volume();
     left_count_ = 0;
@@ -590,7 +698,7 @@ void Mapper::unplugged(Out &out)
 void Mapper::silenced(int only, Out &out)
 {
     Was was = now();
-    end_additions();
+    end_additions(true, only);
     reset_direct();
     normal_volume();
     for (int i = left_count_ - 1; i >= 0; i--) {  // the newest last, so that one counts
@@ -667,6 +775,15 @@ void Mapper::parts(uint16_t channels, uint16_t on, uint16_t came, Out &out)
 void Mapper::load(const Map *maps, int count, Out &out, bool send)
 {
     Was was = now();
+    // Whoever calls this has set the transpose, and with send false the sounds and parts come next
+    ended_count_ = send ? ended_count_ : 0;
+    for (int i = count_ - 1; i >= 0; i--) {
+        const Target t = slot_[i].map.target;
+        if (t != Target::Transpose && (send || is_setting(t))) {
+            let_go(i, out, true);
+            drop(i);
+        }
+    }
     touch_.clear();
     reset_direct();
     hold_ = was.level;
@@ -701,7 +818,7 @@ Added Mapper::add(const Map &m, bool learned, Out &out, int *where)
 {
     const Was was = now();
     int at = -1;
-    const Added result = place(m, learned, was, at);
+    const Added result = place(m, learned, was, at, out);
     tell(was, out);
     if (where && result == Added::Ok) {
         *where = at;
@@ -709,7 +826,7 @@ Added Mapper::add(const Map &m, bool learned, Out &out, int *where)
     return result;
 }
 
-Added Mapper::place(const Map &wanted, bool learned, const Was &was, int &at)
+Added Mapper::place(const Map &wanted, bool learned, const Was &was, int &at, Out &out)
 {
     Map m = wanted;
     if (!clean(m)) {
@@ -738,15 +855,39 @@ Added Mapper::place(const Map &wanted, bool learned, const Was &was, int &at)
     if (per_source >= kMaxPerSource) {
         return Added::TooMany;
     }
+    Slot stays = {};
     for (int i = count_ - 1; i >= 0; i--) {
         if (goes(slot_[i].map)) {
+            give_way(i, m, stays, out);
             drop(i);
         }
     }
     at = put(m);
+    take_over(slot_[at], stays);
     index();
     keep_volume(was);
     return Added::Ok;
+}
+
+// Before map i goes for m. If it is the same button for the same thing and still held it is let go
+// later, and `stays` is what take_over() needs then
+void Mapper::give_way(int i, const Map &m, Slot &stays, Out &out)
+{
+    const Map &old = slot_[i].map;
+    if (holds(i) && m.mode == Mode::Hold && same_source(old, m) && same_target(old, m)) {
+        stays = slot_[i];
+    } else {
+        let_go(i, out);
+    }
+}
+
+void Mapper::take_over(Slot &s, const Slot &stays)
+{
+    s.down = stays.down;
+    s.channel = stays.channel;
+    s.pressed = stays.pressed;
+    s.when = stays.when;
+    s.counts = stays.counts;
 }
 
 Added Mapper::replace(int i, const Map &wanted, Out &out)
@@ -764,8 +905,10 @@ Added Mapper::replace(int i, const Map &wanted, Out &out)
         return Added::TooMany;
     }
     const Was was = now();
+    Slot stays = {};
+    give_way(i, m, stays, out);
     drop(i);
-    put(m);
+    take_over(slot_[put(m)], stays);
     std::rotate(slot_ + i, slot_ + count_ - 1, slot_ + count_);
     index();
     keep_volume(was);
@@ -779,6 +922,7 @@ bool Mapper::remove(int i, Out &out)
         return false;
     }
     const Was was = now();
+    let_go(i, out);
     drop(i);
     index();
     keep_volume(was);
@@ -792,6 +936,7 @@ void Mapper::only(int keep, Out &out)
     const Map kept = slot_[keep].map;
     for (int i = count_ - 1; i >= 0; i--) {
         if (i != keep && same_source(slot_[i].map, kept)) {
+            let_go(i, out);
             drop(i);
         }
     }
@@ -928,6 +1073,8 @@ void Mapper::run(int i, uint8_t channel, int pos, Out &out)
         emit(m.target, channel, out);
         return;
     }
+    s.channel = channel + 1;
+    s.pressed = static_cast<int16_t>(pressed && m.mode == Mode::Hold ? scale(m, kFull) : s.pressed);
     // Of a button only the press counts, or with Hold the press and the release
     const bool news = m.mode == Mode::Knob || (m.mode == Mode::Hold ? changed : pressed);
     switch (kind(m.target)) {
@@ -962,6 +1109,14 @@ void Mapper::run(int i, uint8_t channel, int pos, Out &out)
         if (!news) {
             break;
         }
+        s.when = ++clock_;
+        if (m.mode != Mode::Knob) {  // which may not have reached what is set yet
+            nobody_counts(m);
+            if (Mapper *other = out.other()) {
+                other->nobody_counts(m);
+            }
+            s.counts = pressed && m.mode == Mode::Hold;
+        }
         if (is_setting(m.target)) {
             int value;
             if (decide(m, s.pickup, pos, pressed, out.get(m.target), value)) {
@@ -971,6 +1126,7 @@ void Mapper::run(int i, uint8_t channel, int pos, Out &out)
             s.pos = static_cast<int16_t>(pos);
             s.presses += pressed;
             s.fresh = true;
+            s.alone = false;
             out.later();
         }
         break;
@@ -1105,7 +1261,7 @@ void Mapper::finish(Source s, uint8_t number, uint8_t channel, int pos, Out &out
     set_defaults(m);
     learned_index_ = -1;
     const Was was = now();
-    learned_result_ = place(m, true, was, learned_index_);
+    learned_result_ = place(m, true, was, learned_index_, out);
     learned_++;
     learning_ = false;
     candidate_ = -1;
@@ -1122,15 +1278,41 @@ void Mapper::finish(Source s, uint8_t number, uint8_t channel, int pos, Out &out
 
 // Mapper: for the sound task --------------------------------------------------------------
 
+uint32_t Mapper::pending(uint32_t after, bool buttons, Job *job) const
+{
+    const auto sooner = [=](uint32_t when, uint32_t first, const Map &m) {
+        return when > after && (!first || when < first) && (!buttons || m.mode == Mode::Hold);
+    };
+    uint32_t first = 0;
+    int at = 0;
+    for (int i = 0; i < ended_count_ + count_; i++) {
+        const int k = i - ended_count_;
+        const bool ended = k < 0;
+        if ((ended || slot_[k].fresh) && sooner(ended ? ended_[i].when : slot_[k].when, first, ended ? ended_[i].map : slot_[k].map)) {
+            first = ended ? ended_[i].when : slot_[k].when;
+            at = i;
+        }
+    }
+    if (first && job) {
+        *job = at < ended_count_ ? ended_[at] : job_of(slot_[at - ended_count_]);
+    }
+    return first;
+}
+
 int Mapper::take(Job *out, int max)
 {
     int n = 0;
-    for (int i = 0; i < count_ && n < max; i++) {
-        Slot &s = slot_[i];
-        if (s.fresh) {
-            out[n++] = {s.uid, s.map, s.pickup, s.pos, s.presses};
-            s.fresh = false;
-            s.presses = 0;
+    for (; n < max; n++) {
+        const uint32_t when = pending(0, false, &out[n]);
+        if (!when) {
+            break;
+        }
+        ended_count_ = static_cast<int>(std::remove_if(ended_, ended_ + ended_count_, [=](const Job &j) { return j.when == when; }) - ended_);
+        for (int i = 0; i < count_; i++) {
+            if (slot_[i].fresh && slot_[i].when == when) {
+                slot_[i].fresh = false;
+                slot_[i].presses = 0;
+            }
         }
     }
     return n;

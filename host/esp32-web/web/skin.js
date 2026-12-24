@@ -3,8 +3,8 @@
  * Description: picks the skin of the page: the Skin key in the header, the sheet with a picture of each,
  *              what this browser picked, and the skin that the band sets for every instrument
  * Status: complete on the page. The band's message to the instruments is not built, see docs/band-protocol.md
- * Required: skins.css, and in index.html a <button id="skin-key"> in the header. Loaded in <head>,
- *           so that the page never shows another skin first
+ * Required: skins.css, setOff() of app.js once the sheet is open, and in index.html a <button id="skin-key">
+ *           in the header. Loaded in <head>, so that the page never shows another skin first
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -133,7 +133,7 @@ const SKIN = (() => {
 
   // The arrow keys go through the skins and pick, as in every group of radio buttons
   function step(e) {
-    const cards = [...sheet.querySelectorAll('.skin-card:not(:disabled)')];
+    const cards = [...sheet.querySelectorAll('.skin-card:not(:disabled, [aria-disabled="true"])')];
     const at = cards.indexOf(e.target.closest('.skin-card'));
     const to = { ArrowRight: at + 1, ArrowDown: at + 1, ArrowLeft: at - 1, ArrowUp: at - 1, Home: 0, End: cards.length - 1 }[e.key];
     if (at < 0 || to === undefined || e.altKey || e.ctrlKey || e.metaKey) return;
@@ -155,7 +155,7 @@ const SKIN = (() => {
     for (const b of sheet.querySelectorAll('.skin-card')) {
       b.setAttribute('aria-checked', String(b.dataset.pick === id));
       b.tabIndex = b.dataset.pick === id ? 0 : -1;  // one stop for the Tab key, the arrows do the rest
-      b.disabled = held;
+      setOff(b, held);
     }
     sheet.querySelector('#skins-about').textContent = held
       ? 'Your band shows ' + byNumber.get(band)[2] + ' on every instrument. It is changed on the page of the main board.'
@@ -172,8 +172,8 @@ const SKIN = (() => {
           : 'Each instrument shows what its own page picked.';
       const use = sheet.querySelector('#skins-band-use');
       use.textContent = 'Use ' + byId.get(own)[2] + ' on every instrument';
-      use.disabled = band === byId.get(own)[0];
-      sheet.querySelector('#skins-band-free').disabled = !band;
+      setOff(use, band === byId.get(own)[0]);  // the key that was pressed keeps the focus
+      setOff(sheet.querySelector('#skins-band-free'), !band);
     }
   }
 

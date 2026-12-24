@@ -125,7 +125,8 @@ p.trk-same { width: 100%; margin: 0; font-size: 13px; }
 @media (max-width: 1280px), (max-height: 860px) {
   .trk-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
   .trk-side section { flex: 1 1 0; max-height: none; }
-  .trk-side[data-tab="order"] .trk-scenes, .trk-side[data-tab="scenes"] .trk-order, .trk-headline h2 { display: none; }
+  .trk-side[data-tab="order"] .trk-scenes, .trk-side[data-tab="scenes"] .trk-order { display: none; }
+  .trk-headline h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }  /* the tab says it, and a screen reader goes by the headings */
 }
 @media (pointer: coarse) {
   .trk-rows { --row: 28px; }

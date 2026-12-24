@@ -542,7 +542,7 @@ Wi-Fi, the band, the sound board, the light, the storage and firmware updates.
 
 ### Wi-Fi
 
-<!-- tour wifi area="#settings-screen .columns > div:first-child" icon="#wifi-title" inside go=#settings -->
+<!-- tour wifi area="#settings-screen .columns > div:first-child" icon="#wifi-title" go=#settings -->
 
 Which network the board is on, and how to join another one.
 
@@ -590,6 +590,26 @@ The other way into a band: lists the main boards in range. Choose yours, then pr
 <!-- step band-forget target="#band-forget" optional -->
 Takes this instrument out of the band. It goes back to Solo, to its own network or to your Wi-Fi, and is free at once.
 
+### Assistance
+
+<!-- tour assist area="#assist" go=#settings -->
+
+For whoever uses this page with a screen reader or with the keys alone. Each browser remembers its own.
+
+<!-- shot assist go=#settings size=1440x1000 hide=".deck" -->
+
+#### Spoken messages
+<!-- step assist-spoken target="#assist [data-assist=spoken]" -->
+What a screen reader is told: results and who joins or leaves, or results only. Errors and a lost connection are always said.
+
+#### Letters play notes
+<!-- step assist-letters target="#assist [data-assist=letters]" -->
+From anywhere on the page, or only in the piano: after a click on it, or once Tab has reached it. B, which folds the list of sounds away, does the same.
+
+#### Fewer stops for Tab
+<!-- step assist-tabs target="#assist [data-assist=tabs]" -->
+Tab then leaves out the small knobs, the i in a circle and the guide marks. On a control, Shift and F1 reads its help, Shift and F2 maps a knob to it. All guides are behind Guide at the top.
+
 ### The board
 
 <!-- tour board area="#settings-screen .columns > div:last-child" go=#settings -->
@@ -619,6 +639,45 @@ How much of the room for tunes is used, and how many tunes there are.
 Choose a firmware file built for this board. The board installs it and starts again with it. Tunes, sounds and settings stay.
 
 > Careful: Anyone on the same network can install firmware. While the board's own network is on, that is anyone nearby, and such firmware could read the Wi-Fi password saved on the board.
+
+## With a screen reader or the keyboard alone
+
+Every control has a name that says what it does and for what, headings lead to the parts of a page, and the focus stays where you work. High contrast, under Skin at the top, has the strongest contrast. Zoomed in up to 400 %, nothing has to be moved sideways, and the bars that otherwise stay in sight scroll along.
+
+> Note: Checked with real key presses and with what the browser hands to a screen reader. Nobody has worked with it through NVDA, JAWS, Narrator, VoiceOver or TalkBack yet. If something is in your way there, please open an issue.
+
+### Keys
+
+| Key | What it does |
+|---|---|
+| Tab, Shift and Tab | to the next control and back |
+| Space or Enter | presses a key, Space ticks a box |
+| Arrow keys | move a fader and choose in a list. A fader says its value by itself |
+| Escape | closes a sheet, a help text, a guide or the window of a knob, and brings you back to where you were |
+| A to L | play the white keys of the piano, the row above the black ones. With a screen reader, go to the piano with Tab first |
+| B, on Sounds | folds the list of sounds away and brings it back |
+
+### How to
+
+- Choose a sound: on Sounds, type into Search sounds, go to the list with the arrow down and press Enter. The name is said once.
+- Set the filter: with the faders for cutoff and resonance. The picture with the point to drag shows the same and is left out.
+- Map a knob: press the small knob beside a control and turn yours. The page says which one it was.
+- Read the help: press the i beside a setting. Reaching it with Tab says only its name.
+- Take a guide: Guide at the top lists them. Each step is read out, Enter goes on and Escape ends it.
+
+### What is said and what is not
+
+Said once: the tune that you started, what was saved, loaded, deleted or mapped, errors, that a key has stopped the tune, that the connection is lost for 5 seconds and that it is back, what has come of joining a Wi-Fi.
+
+Never said: the counter, the time of a tune, the live view, the load, and a setting while you turn a knob. You hear that.
+
+### Settings for it
+
+Under Settings, Assistance, and each browser remembers its own:
+
+- Spoken messages: Results only leaves out that a keyboard was plugged in or pulled out.
+- Letters play notes: Only in the piano, if a letter that belongs to your screen reader or to voice control sets off a note.
+- Fewer stops for Tab: about half as many stops on Sounds. On a control, Shift and F1 reads its help, Shift and F2 maps a knob to it.
 
 ## In a band
 

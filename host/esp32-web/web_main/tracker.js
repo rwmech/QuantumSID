@@ -490,10 +490,10 @@ const TRACKER = (() => {
   const whoAt = (track) => (unitAt(track + 1) ? nameOf(track) : 'Place ' + (track + 1));
   const cellWho = () => whoAt(cell.track) + (doc?.scenes[cell.scene] ? ' in ' + sceneName(cell.scene) : '');
   const blockWho = () => (doc?.order[entry] ? 'Block ' + (entry + 1) : 'No block');
-  const withCell = (n) => { n.disabled = !doc?.scenes[cell.scene]; };
+  const withCell = (n) => setOff(n, !doc?.scenes[cell.scene]);
   Object.assign(SHOW, {
-    trkHere: (n) => { n.disabled = !inSong() || gone; },
-    trkInsert: (n) => { n.disabled = !doc?.scenes.length; },
+    trkHere: (n) => setOff(n, !inSong() || gone),
+    trkInsert: (n) => setOff(n, !doc?.scenes.length),
     trkTotal: (n) => text(n, !doc ? '' : many(doc.order.length, 'block') + ', ' + many(totalBars(), 'bar')),
     trkCellWhat: (n) => text(n, doc?.scenes[cell.scene] ? cellWho() : ''),
     trkCell: (n) => {
@@ -501,8 +501,8 @@ const TRACKER = (() => {
       text(n, there ? wordOf(doc.scenes[cell.scene].cells[cell.track]) : '..');
       n.dataset.say = there ? cellWords(cell.scene, cell.track) : '';
     },
-    trkLess: (n) => { n.disabled = !(doc?.scenes[cell.scene]?.cells[cell.track] > ON); label(n, cellWho() + ', the pattern before'); },
-    trkMore: (n) => { n.disabled = !(doc?.scenes[cell.scene]?.cells[cell.track] < SLOTS - 1); label(n, cellWho() + ', the next pattern'); },
+    trkLess: (n) => { setOff(n, !(doc?.scenes[cell.scene]?.cells[cell.track] > ON)); label(n, cellWho() + ', the pattern before'); },
+    trkMore: (n) => { setOff(n, !(doc?.scenes[cell.scene]?.cells[cell.track] < SLOTS - 1)); label(n, cellWho() + ', the next pattern'); },
     trkBarLess: (n) => { SHOW.arrLess(n); label(n, blockWho() + ', a bar shorter'); },
     trkBarMore: (n) => { SHOW.arrMore(n); label(n, blockWho() + ', a bar longer'); },
     trkTab: (n) => press(n, n.dataset.tab === tab),
@@ -528,7 +528,7 @@ const TRACKER = (() => {
 
   // How it is laid out -----------------------------------------------------------------------------
 
-  const { key: k, show: shown, set, small, pick } = LOOK.editor;
+  const { key: k, show: shown, set, small, pick, value } = LOOK.editor;
 
   function build() {
     boxOf('trktools').append(
@@ -555,11 +555,11 @@ const TRACKER = (() => {
     parts.scroll = el('div', { className: 'trk-rows', tabIndex: -1, role: 'grid', 'aria-label': 'Rows of the song', 'aria-multiselectable': 'true' }, parts.inner);
     parts.name = el('input', { type: 'text', maxLength: MOST.name, 'aria-label': 'Name of the scene', placeholder: 'Name', autocomplete: 'off', data: { do: 'arrName' } });
     parts.orderTools = el('div', { className: 'trk-tools' }, shown('trkAlso', 'p', 'trk-same'),
-      set(k('arrLess', '\u2212', { show: 'trkBarLess' }), shown('arrBars', 'span', 'loop-value'), k('arrMore', '+', { show: 'trkBarMore' })),
+      set(k('arrLess', '\u2212', { show: 'trkBarLess' }), value('arrBars'), k('arrMore', '+', { show: 'trkBarMore' })),
       pick('arrTo', 'Scene of the block'),
       el('div', { className: 'loop-set trk-five', role: 'group', 'aria-label': 'Block' }, k('trkInsert', 'Insert', { show: 'trkInsert' }), k('arrCopy', 'Copy', { show: 'arrCopy' }), k('arrDelete', 'Delete', { show: 'arrDelete' }), k('arrBack', 'Up', { show: 'arrBack' }), k('arrForth', 'Down', { show: 'arrForth' })));
     parts.sceneTools = el('div', { className: 'trk-tools' },
-      set(shown('trkCellWhat', 'span', 'loop-label'), k('trkLess', '\u2212', { show: 'trkLess' }), shown('trkCell', 'span', 'loop-value'), k('trkMore', '+', { show: 'trkMore' })),
+      set(shown('trkCellWhat', 'span', 'loop-label'), k('trkLess', '\u2212', { show: 'trkLess' }), value('trkCell'), k('trkMore', '+', { show: 'trkMore' })),
       parts.name, el('div', { className: 'loop-set', role: 'group', 'aria-label': 'Scene' }, k('arrAdd', 'To the order', { show: 'arrAdd' }), k('arrCopyScene', 'Copy', { show: 'arrCopyScene' }), k('arrDeleteScene', 'Delete', { show: 'arrDeleteScene' })));
     parts.side = el('div', { className: 'trk-side', tabIndex: -1, role: 'group', 'aria-label': 'Order and scenes', data: { tab } },
       el('div', { className: 'trk-tabs', role: 'group', 'aria-label': 'What is shown beside the rows' }, ...[['order', 'Order'], ['scenes', 'Scenes']].map(([which, words]) => k('trkTab', words, { show: 'trkTab', tab: which }))),
@@ -570,7 +570,7 @@ const TRACKER = (() => {
         el('div', { className: 'trk-headline' }, el('h2', {}, 'Scenes'), small('', 'trk_scenes'), el('div', { className: 'loop-push' }, k('arrFromLoops', 'From loops'), k('arrNew', '+ Scene'))),
         parts.grid, parts.sceneTools));
     const { side, scroll } = parts;
-    boxOf('trk').append(el('h1', { className: 'sr' }, 'Tracker'), side, scroll);  // for who goes by the headings
+    boxOf('trk').append(side, el('h2', { className: 'sr' }, 'Rows'), scroll);  // for who goes by the headings
 
     side.addEventListener('keydown', sideKey);
     side.addEventListener('focusout', (e) => { if (![parts.list, parts.grid].some((n) => n.contains(e.target) && n.contains(e.relatedTarget))) take(); });  // from field to field is no end
@@ -681,7 +681,9 @@ const TRACKER = (() => {
         const number = el('b', {}, String(c.track + 1).padStart(2, '0'));
         if (!c.there) return el('div', { className: 'trk-head trk-gone quiet', role: 'columnheader' }, number, 'No instrument');
         const who = noStop(k('choose', number, { show: 'choose' }, 'trk-who'));
-        who.append(el('span', {}, shown('trkName'), shown('trkPlays', 'span', 'trk-plays')));
+        const plays_ = shown('trkPlays', 'span', 'trk-plays');
+        plays_.setAttribute('aria-hidden', 'true');  // changes with the song, and a name does not. The cells of the scenes say it
+        who.append(el('span', {}, shown('trkName'), plays_));
         return el('div', { className: 'trk-head', role: 'columnheader', data: { track: c.track } }, who, noStop(k('mute', 'M', { show: 'mute' }, 'loop-mute')), noStop(k('solo', 'S', { show: 'solo' })));
       }));
       paintLoops();

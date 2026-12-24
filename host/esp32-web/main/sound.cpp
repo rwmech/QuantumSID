@@ -338,14 +338,13 @@ void work_job(mapping::Job &job)
     int value;
     if (job.map.target == mapping::Target::Part) {
         const int now = g_work.setup.on >> part & 1;
-        if (mapping::decide(job.map, job.pickup, job.pos, job.presses, now, value)) {
+        if (mapping::decide(job, now, value)) {
             switch_part(part, value != 0);
         }
         return;
     }
     const qsid::Field *f = qsid::find_field(qsid::instrument_fields(), job.map.name);
-    if (f && mapping::decide(job.map, job.pickup, job.pos, job.presses,
-                             qsid::field_get(*f, &g_work.instrument[part]), value)) {
+    if (f && mapping::decide(job, qsid::field_get(*f, &g_work.instrument[part]), value)) {
         change_field(part, *f, value);
     }
 }

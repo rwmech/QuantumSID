@@ -46,6 +46,61 @@ function text(node, value) {
   if (node.textContent !== value) node.textContent = value;
 }
 
+// The focus. A control that is hidden, switched off or drawn again while it has the focus drops it to
+// nothing, and a screen reader is at the top of the page then. The next five keep it on something
+
+const usable = (e) => !!e && e.isConnected && !e.disabled && e.checkVisibility();
+// Somebody at the keys sees where the focus goes. For somebody with a mouse the page does not move
+const goTo = (e) => e?.focus({ preventScroll: !document.activeElement?.matches(':focus-visible') });
+const goToFirst = (...nodes) => goTo(nodes.find(usable) || $('main'));
+
+// Draws the rows of a list again. The focus stays on the same control of the same row (data-key, or all
+// of its data). If that row is gone it goes to the first control of the one that stands there now, and
+// not to the same one, which may be Remove. Else to the first of the others
+function drawAgain(list, draw, ...others) {
+  const at = document.activeElement;
+  const row = [...list.children].findIndex((r) => r.contains(at));
+  if (row < 0) return draw();
+  const controls = (box) => $$('a[href], button, input, select', box).filter(usable);
+  const words = (e) => e.getAttribute('aria-label') || e.labels?.[0]?.textContent || e.textContent;
+  const key = (r) => r.dataset.key || JSON.stringify(r.dataset);
+  const mine = key(list.children[row]), nth = controls(list.children[row]).indexOf(at), said = words(at);
+  draw();
+  if (usable(at)) return goTo(at);
+  const same = [...list.children].find((r) => mine !== '{}' && key(r) === mine);
+  const there = controls(same || list.children[Math.min(row, list.children.length - 1)] || list);
+  const alike = there.filter((e) => words(e) === said).sort((a, b) => Math.abs(there.indexOf(a) - nth) - Math.abs(there.indexOf(b) - nth));
+  goToFirst((same || mine === '{}') && alike[0], same && there[nth], there[0], ...others);
+}
+
+function setHidden(node, hidden, ...others) {
+  const held = hidden && !node.hidden && node.contains(document.activeElement);
+  node.hidden = hidden;
+  if (held) goToFirst(...others);
+}
+
+// Off, but not gone from under who is on it: until they leave, it only says that it is off
+function setOff(node, off) {
+  if (off && !node.disabled && node === document.activeElement) {
+    node.setAttribute('aria-disabled', 'true');
+    return;
+  }
+  node.removeAttribute('aria-disabled');
+  node.disabled = off;
+}
+const isOff = (e) => e.target.closest?.('[aria-disabled="true"]');
+addEventListener('focusout', (e) => {
+  if (isOff(e) === e.target && document.activeElement !== e.target) setOff(e.target, true);
+});
+addEventListener('click', (e) => {
+  if (!isOff(e)) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}, true);
+addEventListener('keydown', (e) => {  // a list or a fader moves with other keys than Enter. No press reaches them, see app.css
+  if (isOff(e) && e.target.matches('select, input') && !['Tab', 'Escape'].includes(e.key)) e.preventDefault();
+}, true);
+
 const NOTES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const noteName = (n) => NOTES[((n % 12) + 12) % 12] + (Math.floor(n / 12) - 1);
 const signed = (v) => (v > 0 ? '+' : '') + v;
@@ -79,29 +134,78 @@ const picked = new Set();
 // shared: on
 // Messages and questions ------------------------------------------------
 
-// What a screen reader says: a result when it is done with its sentence, what went wrong at once.
-// While hush() is true nothing is said, and after that the last three, see sayLater()
+// For a screen reader: what the toast says, in a region that is on the page from the start, since one
+// that only becomes visible with its words is mostly not read. bad: an error, read at once. Results and
+// errors have a region each, and of two results at the same moment the later one is said. An error is
+// never lost: it waits until the one before it has stood for a second, and errors that wait are said
+// together. While hush() is true both wait. The Looper sets it, so that nobody talks into a take
 let hush = () => false;
-const unsaid = [];
-function say(message, wrong = false) {
-  const id = wrong ? 'wrong' : 'said', n = $(id);
-  if (hush()) {
-    unsaid.push([id, message]);
-    if (unsaid.length > 3) unsaid.shift();
-  } else n.textContent = message + (n.textContent === message ? '\u00a0' : '');  // the same words again are said again
+const toSay = { said: [], alarm: [] }, sayTimers = {};
+let alarmUntil = 0;  // the last error has stood for a second then
+function say(message, bad = false) {
+  const id = bad ? 'alarm' : 'said', list = toSay[id];
+  if (!bad) list.length = 0;
+  if (!list.includes(message)) list.push(message);
+  if (!bad || performance.now() >= alarmUntil) tellNow(id);
 }
-function sayLater() {
-  if (!unsaid.length || hush()) return;
-  const all = unsaid.splice(0);
-  for (const id of ['said', 'wrong']) {
-    const words = all.filter(([its]) => its === id).map(([, message]) => message);
-    if (words.length) say(words.join('. '), id === 'wrong');
+function tellNow(id) {
+  clearTimeout(sayTimers[id]);
+  const list = toSay[id], next = (ms, then) => { sayTimers[id] = setTimeout(then, ms); };
+  if (!list.length) return next(9000, () => text($(id), ''));
+  if (hush()) return next(300, () => tellNow(id));
+  const words = list.map((w, i) => (i < list.length - 1 ? w.replace(/\.$/, '') + '. ' : w)).join('');
+  if ($(id).textContent === words) {  // the same words twice, or they are read once
+    text($(id), '');
+    return next(100, () => tellNow(id));
   }
+  list.length = 0;
+  text($(id), words);
+  if (id === 'alarm') alarmUntil = performance.now() + 1000;
+  next(1000, () => tellNow(id));
 }
 
 let toastTimer = 0;
-function toast(message, wrong = false) {
-  say(message, wrong);
+// What a page fills in when it is opened, and what stands on a screen that somebody goes to, is no news.
+// So the regions of the page are silent until the board has told the page what is, and for a moment after
+// a change of the screen. What sets aria-live itself is not for this
+let early = [], earlyTimer = 0;
+function speakFromNow() {
+  clearTimeout(earlyTimer);
+  for (const e of early) e.removeAttribute('aria-live');
+  early = [];
+}
+function quietFor(ms) {
+  for (const e of $$('main [role="status"]:not([aria-live]), #keys [role="status"]:not([aria-live])')) {
+    e.setAttribute('aria-live', 'off');
+    early.push(e);
+  }
+  clearTimeout(earlyTimer);
+  earlyTimer = setTimeout(speakFromNow, ms);
+}
+quietFor(6000);  // the connection ends it earlier
+
+// How many a search has found, once whoever types it has stopped for a moment
+let foundTimer = 0;
+function sayFound(count) {
+  clearTimeout(foundTimer);
+  foundTimer = setTimeout(() => { const words = count(); if (words) say(words); }, 700);
+}
+
+// The keyboard on the port of this board: '' or what is to be said, once. Not what was so at first, and
+// not a gap of less than 1.5 s
+let keysSaid = null, keysLast = '', keysOff = 0;
+function keyboardNews() {
+  const on = state.usb.state === 'ready', now = performance.now();
+  if (on) keysLast = state.usb.name || 'The keyboard';
+  keysOff = on ? 0 : keysOff || now;
+  if (keysSaid === null) keysSaid = on;
+  if (on === keysSaid || (!on && now - keysOff < 1500)) return '';
+  keysSaid = on;
+  return assist('spoken') === 'all' ? keysLast + (on ? ' is connected' : ' is unplugged') : '';
+}
+
+function toast(message, bad = false) {
+  say(message, bad);
   text($('toast'), message);
   $('toast').classList.add('show');
   clearTimeout(toastTimer);
@@ -123,6 +227,7 @@ function ask(title, { message = '', value = null, yes = 'OK', max = 100, choices
   input.placeholder = '';
   input.value = value || '';
   input.setAttribute('aria-labelledby', 'ask-title');
+  $('ask-no').onclick = () => dialog.close();
   const choice = $('ask-choice');
   choice.hidden = !choices;
   choice.replaceChildren(...(choices || []).map(([id, name]) => el('option', { value: id }, name)));
@@ -159,6 +264,94 @@ function recall(name) {
   }
 }
 
+// Assistance, a part of the settings, for whoever hears the page or uses only the keys. This browser
+// remembers it. An entry here is all that a new setting needs: its name, its choices, the first one is
+// how it is from the start, and a line of help. only: it is shown where this is on the page.
+// assist('letters') is the choice now, and the event "assist" says that one was changed
+const ASSIST = {
+  spoken: { name: 'Spoken messages', choices: { all: 'Results, and who joins or leaves', results: 'Results only' },
+    help: 'For a screen reader. A result is what comes of your own keys, such as an instrument that you add. Errors and a lost connection are always said.' },
+  letters: { name: 'Letters play notes', only: 'piano', choices: { anywhere: 'From anywhere', piano: 'Only in the piano' },
+    help: 'The letters A to L. In the piano means after a click on it, or once Tab has reached it. B, which folds the list of sounds away, does the same.' },
+  digits: { name: 'Digits choose an instrument', only: 'units', choices: { anywhere: 'From anywhere on Live', list: 'Only in the list' },
+    help: 'The digits 1 to 8. In the list means while the focus is on one of the instruments.' },
+  steps: { name: 'Letters write notes', only: 'loops-screen', choices: { anywhere: 'From anywhere on the Looper', steps: 'Only in the steps' },
+    help: 'All letters, digits and signs, Delete, Backspace and Insert, on the Looper, the Arranger and the Tracker. In the steps means while the focus is on one of them. The arrows, Space, Enter, the F keys and those with Ctrl or Alt work as before.' },
+  tabs: { name: 'Fewer stops for Tab', choices: { off: 'Off', on: 'On' },
+    help: 'Tab leaves out the small knobs, the i and the guide marks. On a control, Shift and F1 then reads its help, and pressed again the next one if there is more. Shift and F2 maps a knob to it. All guides are behind Guide at the top.' },
+};
+function assist(name) {
+  const now = recall('assist-' + name), all = Object.keys(ASSIST[name].choices);
+  return all.includes(now) ? now : all[0];
+}
+
+function buildAssist() {
+  for (const [name, a] of Object.entries(ASSIST)) {
+    if (a.only && !$(a.only)) continue;
+    const now = assist(name);
+    const set = el('fieldset', { className: 'choice', data: { assist: name }, 'aria-describedby': 'assist-' + name }, el('legend', {}, a.name),
+      ...Object.entries(a.choices).map(([value, words]) => el('label', {}, el('input', { type: 'radio', name: 'assist-' + name, value, checked: value === now }), el('span', {}, words))));
+    set.addEventListener('change', (e) => {
+      remember('assist-' + name, e.target.value);
+      dispatchEvent(new CustomEvent('assist', { detail: name }));
+    });
+    $('assist').append(set);
+    set.querySelector('legend').after(el('p', { className: 'quiet', id: 'assist-' + name }, a.help));  // read before the choices, and as what the group is about
+  }
+}
+
+// Fewer stops for Tab. What Shift with F1 and F2 finds from a control that is on the screen is left out,
+// and what it does not find stays. Looked at when Tab is pressed, since the page changes all the time.
+// Without Shift these keys choose an instrument on the Looper
+const SMALL_KEYS = '.info, .map-key, .guide-go';
+const mapKeyOf = (c) => marks.get(c.closest('[data-map]'));
+function helpsNear(c) {
+  const covered = c.closest('[data-helped]');
+  const own = covered?.closest('.group, .step')?.querySelector('.info[data-help="' + covered.dataset.helped + '"]');
+  if (own) return [own];
+  for (let box = c, n = 0; box && n < 5 && !box.matches('.screen, .columns > div, .group, body'); box = box.parentElement, n++) {
+    const found = $$('.info', box).filter(usable);
+    if (found.length) return found.slice(0, 3);
+  }
+  return [];
+}
+// Also those of a control that is off: nobody can use them now, and they are found from it once it is on
+function leftOut() {
+  const found = new Set();
+  for (const c of $$('a[href], button, input, select')) {
+    if (c.matches(SMALL_KEYS) || !c.checkVisibility()) continue;
+    for (const e of helpsNear(c)) found.add(e);
+    found.add(mapKeyOf(c));
+  }
+  return found;
+}
+function setStops() {
+  const on = assist('tabs') === 'on', found = on ? leftOut() : new Set();
+  for (const e of $$(SMALL_KEYS)) {
+    if (e.closest('#sound-list')) continue;  // one stop for the whole list as it is
+    e.tabIndex = on && (found.has(e) || e.dataset.tour) ? -1 : 0;
+  }
+}
+addEventListener('assist', setStops);
+addEventListener('keydown', (e) => {
+  if (e.key === 'Tab' && assist('tabs') === 'on') setStops();
+  if (!['F1', 'F2'].includes(e.key) || assist('tabs') !== 'on' || !e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
+  const c = e.target.closest?.('a, button, input, select');
+  if (!c) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (e.repeat) return;
+  const helps = c.matches('.info') ? [c] : helpsNear(c), next = helpKept ? helps.indexOf(helpOpen) + 1 : 0;
+  const wanted = e.key === 'F1' ? helps[next] : c.matches('.map-key') ? c : mapKeyOf(c);
+  if (e.key === 'F1' && next && !wanted) hideHelp();
+  else if (!usable(wanted)) say(e.key === 'F1' ? 'There is no help for this' : 'No knob can be mapped to this');
+  else if (e.key === 'F1') showHelp(wanted, true);
+  else {
+    wanted.click();
+    if (mapper) mapper.back = c;
+  }
+}, true);
+
 const narrow = matchMedia('(max-width: 1080px)');  // the same as in app.css
 const tight = matchMedia('(min-width: 721px) and (max-width: 1080px)');  // little room in the playback bar
 
@@ -192,13 +385,42 @@ async function act(path, body) {
   try {
     return await post(path, body);
   } catch (e) {
-    toast(e.message);
+    toast(e.message, true);
     return null;
   }
 }
 // shared: off
 
-const player = (what, more = {}) => act('/api/player', { do: what, ...more });
+// What was asked of the player on this page. It is said in one message once the board has done it, and a
+// tune that starts in any other way is not
+let asked = null;
+async function player(what, more = {}) {
+  const mine = asked = { what, ...more, was: songNow(), until: Infinity };
+  const done = await act('/api/player', { do: what, ...more });
+  if (done) mine.until = performance.now() + 2500;
+  else if (asked === mine) asked = null;  // and the toast says why
+  return done;
+}
+const songNow = () => state && state.player.id + ' ' + state.player.song;
+
+let noticeSaid = null;  // what it was when the page was opened is not said
+function tellPlayer() {
+  const p = state.player, notice = $('now-notice').textContent;
+  const fresh = notice && noticeSaid !== null && notice !== noticeSaid;
+  noticeSaid = notice;
+  if (fresh) {  // such as "Stopped by a key", on every screen
+    asked = null;
+    return say(notice);
+  }
+  if (!asked) return;
+  const plays = p.state === 'playing';
+  const done = { pause: p.state === 'paused', stop: p.state === 'stopped', play: plays && p.id === asked.id, song: plays && p.song === asked.song,
+    next: plays && songNow() !== asked.was, previous: plays && songNow() !== asked.was, demo: plays && p.demo, resume: plays }[asked.what];
+  if (!done && (performance.now() < asked.until || p.state === 'loading')) return;
+  const title = $('now-title').textContent;
+  say(p.state === 'stopped' ? 'Stopped' : (plays ? 'Plays ' : 'Paused, ') + title + (asked.what === 'song' ? ', song ' + p.song + ' of ' + p.songs : ''));
+  asked = null;
+}
 const soundAction = (what, more = {}) => {
   sendWaiting();  // a fader moved just before, or it would leave after this and change the new sound
   return act('/api/sound', { do: what, part, ...more });
@@ -206,9 +428,41 @@ const soundAction = (what, more = {}) => {
 
 // shared: on
 let socket = null;
+const UNKNOWN = ', not known while the connection is lost';  // of a lamp in the header
 const me = 1 + Math.floor(Math.random() * 2147483646);  // so that the board knows whose learning ends with a connection
 let retry = 500;
 let reload = true;  // the board may have restarted since, and its list numbers with it
+
+// The notice at the top is there at once. A weak link drops often and comes back by itself, so a screen
+// reader hears of it after 5 s, also during a take, and that it is back only if it has heard that
+let lossTimer = 0;
+let lossSaid = '';  // the words, once they are said
+function showOffline(on) {
+  if ($('offline').hidden === !on) return;
+  $('offline').hidden = !on;
+  if (state) showConnections();  // the lamps know nothing now
+  clearTimeout(lossTimer);
+  if (on) lossTimer = setTimeout(sayLoss, 5000);
+  else if (lossSaid) {
+    // Only these words go. An error that stands beside them or has come since stays
+    const now = $('alarm').textContent;
+    toSay.alarm = toSay.alarm.filter((w) => w !== lossSaid);
+    if (now.includes(lossSaid)) text($('alarm'), performance.now() < alarmUntil ? now.replace(lossSaid, '').trim() : '');
+    lossSaid = '';
+    say('Connected again');
+  }
+}
+function sayLoss() {
+  if (!$('offline').checkVisibility()) return;
+  lossSaid = $('offline').textContent;
+  // An error that has not stood for a second yet is said again with it, or nobody hears it
+  const fresh = performance.now() < alarmUntil && $('alarm').textContent;
+  toSay.alarm = [...new Set([...(fresh ? [fresh] : []), ...toSay.alarm, lossSaid])];
+  const was = hush;
+  hush = () => false;
+  tellNow('alarm');
+  hush = was;
+}
 
 function connect() {
   const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
@@ -226,10 +480,11 @@ function connect() {
   ws.onopen = () => {
     heard = performance.now();
     socket = ws;
+    setTimeout(speakFromNow, 1500);
     retry = 500;
     reload = true;
     ws.send(JSON.stringify({ page: me }));
-    $('offline').hidden = true;
+    showOffline(false);
   };
   ws.onmessage = (e) => {
     heard = performance.now();
@@ -244,11 +499,11 @@ function connect() {
     heldKeys.clear();
     // The small browser a phone opens for a new network may not have live connections, so
     // the setup gets along without
-    if (location.hash !== '#setup') $('offline').hidden = false;
+    if (location.hash !== '#setup') showOffline(true);
     request('/api/state').then((s) => {
       if (!socket) onText(s);
-      if (location.hash === '#setup') $('offline').hidden = true;
-    }, () => { $('offline').hidden = false; });
+      if (location.hash === '#setup') showOffline(false);
+    }, () => showOffline(true));
     setTimeout(connect, retry);
     retry = Math.min(retry * 2, 4000);
   };
@@ -364,7 +619,7 @@ async function loadMidi() {
 // back from the board are ignored, or the cap would jump under the finger.
 function fader(box, { label, min, max, show, send, name, id = 'f-' + (box.dataset.slider || name) }) {
   const input = el('input', { type: 'range', id, min, max, value: min });
-  const output = el('output', { htmlFor: id });
+  const output = el('output', { htmlFor: id, 'aria-live': 'off' });  // the fader says its value itself
   let busyUntil = 0;
   let late = 0;
   const paint = () => {
@@ -397,7 +652,8 @@ function fader(box, { label, min, max, show, send, name, id = 'f-' + (box.datase
 // Help -------------------------------------------------------------------
 
 // The texts are in help.js. Pointing at an i, or reaching it with Tab, shows its text for as
-// long as that lasts. A click or a tap keeps it open, so that it works without a mouse.
+// long as that lasts. A click or a tap keeps it open, so that it works without a mouse. A screen
+// reader reads it out only then, or it would do so at each i on its way over the page.
 let helpOpen = null;   // the i whose text is on the screen
 let helpKept = false;
 let helpTimer = 0;
@@ -432,7 +688,10 @@ function around(boxes) {
 }
 
 // Where the keys or the playback bar begin. What floats stays above them.
-const floorOf = () => ($('keys')?.hidden === false ? $('keys') : document.querySelector('.deck'))?.getBoundingClientRect().top ?? innerHeight;
+function floorOf() {
+  const bar = $('keys')?.hidden === false ? $('keys') : document.querySelector('.deck');
+  return bar && getComputedStyle(bar).position !== 'static' ? bar.getBoundingClientRect().top : innerHeight;  // in a low window the bar scrolls along
+}
 
 // Beside the controls, else below or above them, and always on the screen
 function placeHelp() {
@@ -461,6 +720,7 @@ function hideHelp() {
   clearTimeout(helpTimer);
   if (!helpOpen) return;
   helpOpen.setAttribute('aria-expanded', 'false');
+  helpOpen.classList.remove('shows');
   helpOpen = null;
   helpKept = false;
   $('help').hidden = true;
@@ -479,11 +739,12 @@ function showHelp(button, keep) {
     extra.textContent = hint ? 'Try: ' + hint : '';
     extra.hidden = !hint;
     $('help').hidden = false;
-    $('help-said').textContent = words + ' ' + extra.textContent;
-    button.setAttribute('aria-expanded', 'true');
+    button.classList.add('shows');
     placeHelp();
   }
   helpKept = keep;
+  button.setAttribute('aria-expanded', keep);  // in passing it only shows, and a screen reader says nothing of it
+  if (keep) text($('help-said'), $('help').children[1].textContent + ' ' + $('help').children[2].textContent);
 }
 
 function buildHelp() {
@@ -563,7 +824,7 @@ function buildSettings() {
   const volume = $('volume');
   volume.addEventListener('input', () => {
     volume.dataset.until = performance.now() + 700;
-    volume.style.setProperty('--p', volume.value / 2.55 + '%');
+    paintVolume();
     setSetting('volume', Number(volume.value));
   });
   $('silent').addEventListener('click', () => setSetting('silent', state.settings.silent ? 0 : 1));
@@ -587,6 +848,12 @@ function buildSettings() {
   });
 }
 
+const volumeWords = (v) => Math.round(v / 2.55) + '%';
+function paintVolume() {
+  $('volume').style.setProperty('--p', $('volume').value / 2.55 + '%');
+  $('volume').setAttribute('aria-valuetext', volumeWords($('volume').value));
+}
+
 function showSettings() {
   const s = state.settings;
   SKIN.band(s.skin);  // what the band shows on every instrument, see skin.js
@@ -599,7 +866,7 @@ function showSettings() {
   const volume = $('volume');
   if (performance.now() > Number(volume.dataset.until || 0)) {
     volume.value = s.volume;
-    volume.style.setProperty('--p', s.volume / 2.55 + '%');
+    paintVolume();
   }
   $('silent').setAttribute('aria-pressed', !!s.silent);
   $('silent').querySelector('use').setAttribute('href', s.silent ? '#i-mute' : '#i-sound');
@@ -661,6 +928,10 @@ function showState() {
   showModule();
   showStats();
   showTime();
+  wifiNews();
+  tellPlayer();
+  const keys = keyboardNews();
+  if (keys) say(keys);
 }
 
 // The counter in the playback bar, like the one on a tape deck: a drum for each digit.
@@ -690,14 +961,15 @@ function showTime() {
 function showConnections() {
   const module = state.module.connected && state.module.matches && !state.module.soundOff;
   const keyboard = state.usb.state === 'ready';
+  const lost = !$('offline').hidden;
   for (const [id, on, yes, no] of [
     ['lamp-module', module, 'Module', !state.module.connected ? 'No module' : state.module.matches ? 'Module sound off' : 'Module does not match'],
     ['lamp-midi', keyboard, 'Keyboard', 'No keyboard'],
   ]) {
-    const words = on ? yes + ' connected' : no;
+    const words = lost ? yes + UNKNOWN : on ? yes + ' connected' : no;
     if ($(id).textContent === words) continue;
-    $(id).classList.toggle('on', on);
-    $(id).replaceChildren(el('span', {}, on ? yes : no, on ? el('span', { className: 'word' }, ' connected') : ''));
+    $(id).classList.toggle('on', on && !lost);
+    $(id).replaceChildren(el('span', {}, lost || on ? yes : no, lost ? el('span', { className: 'sr' }, UNKNOWN) : on ? el('span', { className: 'word' }, ' connected') : ''));
   }
 }
 
@@ -739,7 +1011,7 @@ function showTunes() {
       el('td', { title: t.author }, t.author), el('td', { title: t.year }, t.year), el('td', { className: 'num' }, String(t.songs)), el('td', { className: 'num c-length' }),
       el('td', {}, CHIPS[t.chip] + (t.sids > 1 ? ', ' + t.sids + ' chips' : '')), el('td', {}, CLOCKS[t.clock]));
   });
-  $('tunes').tBodies[0].replaceChildren(...rows);
+  drawAgain($('tunes').tBodies[0], () => $('tunes').tBodies[0].replaceChildren(...rows), $('add'));
   showLengths();
   $('tunes').hidden = !list.length;
   $('empty').hidden = tunes.length > 0 || !state || !state.library.ready;
@@ -760,13 +1032,14 @@ function showPlayingRow() {
   for (const row of $('tunes').tBodies[0].rows) {
     const on = Number(row.dataset.id) === state?.player.id && !state.player.demo;
     row.classList.toggle('playing', on);
-    if (on) row.setAttribute('aria-current', 'true');
-    else row.removeAttribute('aria-current');
+    const tune = row.querySelector('.tune');  // on the key and not on the row, where nobody hears it
+    if (on) tune.setAttribute('aria-current', 'true');
+    else tune.removeAttribute('aria-current');
   }
 }
 
 function showPicked() {
-  $('selection').hidden = !picked.size;
+  setHidden($('selection'), !picked.size, $('pick-all'), $('add'));
   text($('picked-count'), picked.size === 1 ? '1 tune selected' : picked.size + ' tunes selected');
   for (const what of ['rename', 'length']) $('selection').querySelector('[data-pick="' + what + '"]').hidden = picked.size !== 1;
   const list = shownTunes();
@@ -860,7 +1133,7 @@ async function upload(files) {
   }
   text(line, added === 1 ? 'Added 1 tune' : 'Added ' + added + ' tunes');
   if (!problems.children.length) setTimeout(() => { box.hidden = true; }, 4000);
-  else box.append(el('button', { className: 'key', onclick: () => { box.hidden = true; } }, 'Close'));
+  else box.append(el('button', { className: 'key', onclick: () => setHidden(box, true, $('add')) }, 'Close'));
 }
 
 function buildLibrary() {
@@ -868,7 +1141,10 @@ function buildLibrary() {
   const fold = () => { $('chip').open = !narrow.matches; };
   narrow.addEventListener('change', fold);
   fold();
-  $('search').addEventListener('input', showTunes);
+  $('search').addEventListener('input', () => {
+    showTunes();
+    sayFound(() => { const n = shownTunes().length; return (n === 1 ? '1 tune' : n ? n + ' tunes' : 'No tune') + ' found'; });
+  });
   $('add').addEventListener('click', () => $('files').click());
   $('files').addEventListener('change', () => {
     if ($('files').files.length) upload([...$('files').files]);
@@ -1323,7 +1599,7 @@ function showPoly(v, voices) {
   text($('poly-notes'), (setup.mode === 'single' ? '' : 'Part ' + (part + 1) + ': ') + (many > 1 ? 'You can play ' + many + ' notes at once' : 'You can play 1 note at a time'));
   $('poly').classList.toggle('many', many > 1);
   text($('poly-why'), why);
-  $('poly-chords').hidden = !chords;
+  setHidden($('poly-chords'), !chords, ...$$('#setup-voices input:checked'), $('p-saveas'));
   text($('poly-chords'), chords);
   $('sound-lanes').classList.toggle('parts', setup.mode !== 'single');
   soundLanes.forEach((lane, i) => text(lane.number, setup.mode === 'single' ? String(i + 1) : 'Part ' + (i + 1)));
@@ -1414,7 +1690,7 @@ function buildFilterTab() {
 function showPadChip() {
   const on = state.settings.chip === 1;
   $('pad-curve').hidden = !on;
-  $('pad-6581').hidden = on;
+  setHidden($('pad-6581'), on, $('tab-curve'));
   text($('pad-note'), on ? 'No two 6581 filtered alike. These are 20 of them, as measured. The choice goes for all sounds and tunes. You hear it, the picture does not show it.'
     : 'Your keyboard plays the 8580, which has one filter curve. The 6581 is rougher and has 20 to choose from. That choice goes for all sounds.');
 }
@@ -1514,9 +1790,16 @@ function bestKeys(p) {
   return !about ? '' : about.length > 1 ? 'Best from ' + noteName(about[1]) + ' to ' + noteName(about[2]) + '.' : 'Best around middle C.';
 }
 
-// What the row itself has no room for: the card shows it, and a screen reader says it after the name
+// What the row itself has no room for, for the card
 const kindOf = (p) => p.group + '. ' + (p.mode ? '1 note at a time, with ' + (p.mode + 1) + ' voices' : 'Plays chords of 3 notes');
 const wordsOf = (p) => (aboutSound(p) ? aboutSound(p)[0] + ' ' + bestKeys(p) : '');
+// And for a screen reader, which has said the name and how many notes. The kind only where it is another
+// one than that of the row before
+const saidOf = (p, kind = '') => (p.group === kind ? '' : p.group + '. ') + (p.mode ? 'With ' + (p.mode + 1) + ' voices. ' : '') + wordsOf(p);
+function sayKinds(row) {
+  const kind = row ? presetOf(Number(row.dataset.sound)).group : '';
+  for (const [id, r] of soundRows) if (r.row !== row) text($('about-' + id), saidOf(presetOf(id), kind));
+}
 
 function foundSounds() {
   const words = finding.words.toLowerCase().split(/\s+/).filter(Boolean);
@@ -1528,7 +1811,7 @@ function foundSounds() {
 function buildRow(p) {
   const pick = el('button', { className: 'pick', tabIndex: -1, 'aria-describedby': 'about-' + p.id, onclick: () => chooseSound(p.id) },
     el('b', {}, p.name), el('span', { className: p.mode ? 'notes' : 'notes many' }, notesOf(p)),
-    el('span', { id: 'about-' + p.id, hidden: true }, kindOf(p) + '. ' + wordsOf(p)));
+    el('span', { id: 'about-' + p.id, hidden: true }, saidOf(p)));
   const demo = el('button', { className: 'key demo', tabIndex: -1, onclick: () => playDemo(p.id) }, icon('play'));
   const row = el('li', { className: 'sound', data: { map: 'sound', sound: p.id } }, pick, demo);
   const mark = addMark(row);
@@ -1678,7 +1961,12 @@ function buildCard() {
   list.addEventListener('pointerleave', leaveCard);
   list.addEventListener('pointerdown', hideCard);
   list.addEventListener('focusin', (e) => { if (e.target.matches(':focus-visible')) cardFor(e.target.closest('.sound')); });
-  list.addEventListener('focusout', (e) => { if (!list.contains(e.relatedTarget)) leaveCard(); });
+  list.addEventListener('focusin', (e) => { if (e.target.closest('.sound')) sayKinds(e.target.closest('.sound')); });
+  list.addEventListener('focusout', (e) => {
+    if (list.contains(e.relatedTarget)) return;
+    leaveCard();
+    sayKinds(null);
+  });
   addEventListener('keydown', (e) => { if (e.key === 'Escape') hideCard(); }, true);
   addEventListener('scroll', (e) => {
     // The kinds stay at their key, so only what moves that closes them. The list may still be rolling
@@ -1935,7 +2223,7 @@ function showDemo() {
     r.demo.setAttribute('aria-pressed', on);
   }
   text($('demo-now'), id >= 0 ? 'Demo: ' + (presetOf(id)?.name || '') : '');
-  $('demo-stop').hidden = id < 0;
+  setHidden($('demo-stop'), id < 0, $('preset-next'));
 }
 
 function showPatch() {
@@ -1943,15 +2231,15 @@ function showPatch() {
   const preset = loadedPreset(p);
   showPreset(preset ? preset.id : -1);
   text($('sound-name'), p.values.name);
+  text($('patch-name'), p.values.name + '. ');  // in front of what is said, or Next does not say what it chose
   const about = preset && aboutSound(preset);
   $('sound-about').hidden = !about;
   text($('sound-about'), about ? about[0] + ' ' + bestKeys(preset) : '');
   text($('patch-state'), (preset ? preset.group + '. ' : '') + (p.edited ? 'Changed and not saved yet' : preset && !preset.saved ? 'Built-in sound' : 'Saved'));
   $('patch-problem').hidden = !p.problem;
   text($('patch-problem'), p.problem || '');
-  $('p-save').disabled = $('p-undo').disabled = !p.edited;
-  $('p-rename').disabled = !preset || !preset.saved;
-  $('p-delete').disabled = !preset || !preset.saved;
+  for (const id of ['p-save', 'p-undo']) setOff($(id), !p.edited);
+  for (const id of ['p-rename', 'p-delete']) setOff($(id), !preset || !preset.saved);
 }
 
 function showSound() {
@@ -2076,7 +2364,7 @@ function buildSounds() {
   $('sound-list').addEventListener('keydown', listKey);
   $('browse').addEventListener('click', turnBrowser);
   addEventListener('keydown', (e) => {
-    if (e.code !== 'KeyB' || e.repeat || e.ctrlKey || e.altKey || e.metaKey || $('sounds-screen').hidden || typing(e.target) || $('ask').open) return;
+    if (e.code !== 'KeyB' || e.repeat || e.ctrlKey || e.altKey || e.metaKey || $('sounds-screen').hidden || typing(e.target) || $('ask').open || !lettersPlay(e.target)) return;
     turnBrowser();
   });
   // With the list away there is room for the filter beside the voices
@@ -2176,6 +2464,9 @@ const releaseAll = () => [...heldKeys.keys()].forEach(release);
 // Where letters are text or pick from a list, and so play nothing
 const typing = (t) => t.closest?.('select, dialog, input:not([type="range"], [type="checkbox"], [type="radio"])');
 
+// From anywhere on the page, or only while the piano has the focus: Letters play notes, under Assistance
+const lettersPlay = (t) => assist('letters') === 'anywhere' || $('piano').contains(t);
+
 function buildPiano() {
   const piano = $('piano');
   const width = piano.clientWidth;
@@ -2219,6 +2510,7 @@ function buildKeys() {
     const key = e.target.closest('[data-note]');
     if (!key || e.button) return;
     e.preventDefault();
+    if (assist('letters') === 'piano') piano.focus({ preventScroll: true });
     // Without capture, a finger can slide from key to key
     if (e.target.hasPointerCapture(e.pointerId)) e.target.releasePointerCapture(e.pointerId);
     press(e.pointerId, Number(key.dataset.note));
@@ -2233,7 +2525,7 @@ function buildKeys() {
 
   addEventListener('keydown', (e) => {
     const i = LETTERS.indexOf(e.code);
-    if (i < 0 || e.repeat || e.ctrlKey || e.altKey || e.metaKey || $('keys').hidden || typing(e.target)) return;
+    if (i < 0 || e.repeat || e.ctrlKey || e.altKey || e.metaKey || $('keys').hidden || typing(e.target) || !lettersPlay(e.target)) return;
     press(e.code, lowest + i);
   });
   addEventListener('keyup', (e) => release(e.code));
@@ -2400,14 +2692,16 @@ function showProfiles() {
   $('profile').value = activeProfile()?.id;
   $('profile-problem').hidden = !midi.problem;
   text($('profile-problem'), midi.problem || '');
-  document.querySelector('[data-profile="delete"]').disabled = here.length < 2;
-  document.querySelector('[data-profile="copy"]').disabled = !others.length || !stored;
-  for (const what of ['rename', 'duplicate']) document.querySelector('[data-profile="' + what + '"]').disabled = !stored;
-  $('others-box').hidden = !others.length;
-  $('others').replaceChildren(...others.map((p) => el('li', {},
+  const off = (what, is) => setOff(document.querySelector('[data-profile="' + what + '"]'), is);
+  off('delete', here.length < 2);
+  off('copy', !others.length || !stored);
+  for (const what of ['rename', 'duplicate']) off(what, !stored);
+  const rows = others.map((p) => el('li', { data: { key: p.id } },
     el('span', {}, p.name, p.device && p.device !== p.name ? el('small', { className: 'quiet' }, ' ' + p.device) : ''),
     el('button', { className: 'key', 'aria-label': 'Use ' + p.name + ' here', onclick: () => profileAction('use', { id: p.id }) }, 'Use here'),
-    el('button', { className: 'key', 'aria-label': 'Delete ' + p.name, onclick: () => deleteProfile(p) }, 'Delete'))));
+    el('button', { className: 'key', 'aria-label': 'Delete ' + p.name, onclick: () => deleteProfile(p) }, 'Delete')));
+  drawAgain($('others'), () => $('others').replaceChildren(...rows), $('profile'));
+  setHidden($('others-box'), !others.length, $('profile'));
 }
 
 async function deleteProfile(p) {
@@ -2478,13 +2772,13 @@ function showMaps() {
   const key = JSON.stringify([midi.serial, presets.length, multi(), editing, targets.length]);
   if (key !== mapsShown) {
     mapsShown = key;
-    const rows = sortedMaps().map(({ m, i }) => (i === editing ? mapEditor(m) : el('li', { data: { index: i } },
+    const rows = sortedMaps().map(({ m, i }) => (i === editing ? mapEditor(m) : el('li', { data: { index: i, key: sourceKey(m) + ' ' + targetText(m) } },
       el('b', {}, sourceText(m)),
       el('span', {}, targetText(m), el('small', { className: 'quiet' }, mapDetails(m)), el('small', { className: 'waits' })),
       el('button', { className: 'key', 'aria-label': 'Change ' + sourceText(m) + ', ' + targetText(m), onclick: () => editMap(i) }, 'Change'),
       el('button', { className: 'key', 'aria-label': 'Remove ' + sourceText(m) + ', ' + targetText(m), onclick: () => removeMap(i) }, 'Remove'))));
     if (editing === -1) rows.unshift(mapEditor(null));
-    $('maps').replaceChildren(...rows);
+    drawAgain($('maps'), () => $('maps').replaceChildren(...rows), $('map-add'));
     $('maps-empty').hidden = rows.length > 0;
   }
   const waiting = state.midi.serial === midi.serial ? state.midi.waiting : [];
@@ -2494,6 +2788,7 @@ function showMaps() {
 }
 
 function editMap(i) {
+  if (i === null && editing === -1) goTo($('map-add'));  // where it was opened from
   editing = i;
   showMaps();
   $('maps').querySelector('.editing select')?.focus();
@@ -2544,7 +2839,7 @@ function mapEditor(old) {
     for (const g of new Set(fields.map((f) => f.group))) {
       names.push([g, fields.filter((f) => f.group === g && f.control !== 'text').map((f) => ['field ' + f.key, f.label])]);
     }
-    box.replaceChildren(...[
+    const rows = [
       choose('You move', [['controller', 'A knob, button or pedal'], ['key', 'A key or pad'], ['touch', 'A key pressed harder (aftertouch)'], ['bend', 'The pitch bend wheel']].map(option), m.source, (v) => { m.source = v; }),
       !rests && choose('Number', numbers.map((n) => option([n, m.source === 'key' ? noteName(n) + ' (' + n + ')' : n + ({ 1: ', modulation wheel', 7: ', volume', 64: ', pedal' }[n] || '')])), m.number, (v) => { m.number = Number(v); }),
       choose('Channel', [['0', 'Any'], ...numbers.slice(1, 17).map((n) => [n, String(n)])].map(option), m.channel, (v) => { m.channel = Number(v); }),
@@ -2562,7 +2857,8 @@ function mapEditor(old) {
       el('div', { className: 'bar' },
         el('button', { className: 'key strong', onclick: save }, 'Save'),
         el('button', { className: 'key', onclick: () => editMap(null) }, 'Cancel')),
-    ].filter(Boolean));
+    ].filter(Boolean);
+    drawAgain(box, () => box.replaceChildren(...rows));  // a choice in one of the lists leaves the focus there
   }
   async function save() {
     const map = { ...m };
@@ -2612,9 +2908,10 @@ function addMark(box) {
   mark.addEventListener('click', () => openMapper(() => (box.isConnected ? box
     : $$('[data-map]').find((b) => b.dataset.map === box.dataset.map && b.dataset.sound === box.dataset.sound)), mark));
   if (box.matches('.key')) {
-    const frame = el('span', { className: 'map-frame' });
+    const frame = el('span', { className: 'map-frame' }), held = box === document.activeElement;
     box.replaceWith(frame);
     frame.append(box, mark);
+    if (held) goTo(box);  // it was out of the page for a moment
   } else {
     const place = box.matches('fieldset') ? box.querySelector('legend .named') : box;
     if (box.matches('li')) box.lastChild.before(mark);  // the play key of a sound stays the last
@@ -2744,7 +3041,8 @@ function closeMapper() {
   $('mapper').hidden = true;
   if (!inside) return;
   const box = m.find(m);
-  ((m.mark.isConnected ? m.mark : box && marks.get(box)) || $('tab-key-' + tab)).focus({ preventScroll: true });
+  // back: the control that F2 was pressed on
+  ((usable(m.back) && m.back) || (m.mark.isConnected ? m.mark : box && marks.get(box)) || $('tab-key-' + tab)).focus({ preventScroll: true });
 }
 
 // Moving a slider sends a change now and then, not one for each step
@@ -2885,6 +3183,14 @@ function placeMapper() {
 
 function buildMapper() {
   $('mapper-x').addEventListener('click', closeMapper);
+  $('mapper').addEventListener('keydown', (e) => {  // Tab goes round in it, Escape leaves it
+    if (e.key !== 'Tab') return;
+    const keys = $$('button, input, select', $('mapper')).filter((k) => usable(k) && k.tabIndex >= 0), at = keys.indexOf(document.activeElement);
+    const to = e.shiftKey ? (at <= 0 ? keys.at(-1) : null) : at === keys.length - 1 ? keys[0] : null;
+    if (!to) return;
+    e.preventDefault();
+    to.focus();
+  });
   addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('ask').open) closeMapper(); });
   addEventListener('scroll', placeMapper, { capture: true, passive: true });
   addEventListener('resize', placeMapper);
@@ -3056,6 +3362,63 @@ function buildMidi() {
 
 let networksShown = '';
 
+// What this page has asked of the Wi-Fi, so that its end is said: a search for 'networks' or 'boards' ...
+let lookAsked = null;
+async function lookFor(what, path, more) {
+  const mine = lookAsked = { what, seen: false };
+  if (!await act(path, more) && lookAsked === mine) lookAsked = null;  // and the toast says why
+}
+function searched(what) {
+  if (lookAsked?.what !== what) return false;
+  lookAsked.seen = lookAsked.seen || state.wifi.scanning;
+  if (!lookAsked.seen || state.wifi.scanning) return false;
+  lookAsked = null;
+  return true;
+}
+const sayCount = (n, one) => say((n ? n + ' ' + one + (n === 1 ? '' : 's') : 'No ' + one) + ' found');
+
+// ... and a network to join. typed: with the form, which stays open until it has worked
+let joinAsked = null;
+async function askJoin(name, typed, more) {
+  const mine = joinAsked = { name, typed, seen: false, told: false, until: Infinity };
+  if (await act('/api/wifi', more)) mine.until = performance.now() + 5000;
+  else if (joinAsked === mine) joinAsked = null;
+}
+
+let problemSaid = null;  // what it was when the page was opened is not said
+function wifiNews() {
+  const w = state.wifi, problem = w.problem || '', setup = location.hash === '#setup';
+  const fresh = !!problem && problemSaid !== null && problem !== problemSaid;
+  problemSaid = problem;
+  if (searched('networks') && !problem) showNetworks().then((list) => { if (list) sayCount(list.length, 'network'); });
+  if (!joinAsked) {
+    if (fresh && !$('settings-screen').hidden) say(problem, true);
+    return;
+  }
+  const { name, typed } = joinAsked, at = document.activeElement;
+  // The focus goes along only if it is still with this
+  const here = at === document.body || !at.checkVisibility() || !!at.closest('#join, #setup');
+  joinAsked.seen = joinAsked.seen || w.joining;
+  if (typed) setOff($('join-go'), w.joining);
+  if (w.joining || (!joinAsked.seen && performance.now() < joinAsked.until)) {
+    if (!w.joining || joinAsked.told) return;
+    joinAsked.told = true;
+    if (setup && here) goTo($('setup-title'));  // the setup puts the form away meanwhile
+    return say('Joining ' + name + (setup ? '. This takes up to 20 seconds' : ''));
+  }
+  joinAsked = null;
+  if (w.joined && w.network === name && !problem) {  // refused, and the board is back on the one it had
+    if (typed) $('join').hidden = true;
+    if (typed && here) goTo($(setup ? 'setup-title' : 'wifi-title'));
+    return say(US.name + ' has joined ' + name + '. ' + (setup ? $('setup-text').textContent + ' ' + $('setup-address').textContent.replace('\n', ' or ')
+      : 'This page is at http://' + w.host + '.local'));
+  }
+  say(problem || name + ' could not be joined', true);
+  if (!typed || !here) return;
+  goTo(usable($('join-pass')) ? $('join-pass') : $('join-go'));
+  $('join-pass').select();
+}
+
 function showWifi() {
   const w = state.wifi;
   const parts = [];
@@ -3066,13 +3429,13 @@ function showWifi() {
   text($('wifi-now'), parts.join(' '));
   $('wifi-problem').hidden = !w.problem;
   text($('wifi-problem'), w.problem || '');
-  $('wifi-forget').hidden = !w.network;
-  $('wifi-scan').disabled = w.scanning;
+  setHidden($('wifi-forget'), !w.network, $('wifi-scan'));
+  setOff($('wifi-scan'), w.scanning);
   text($('wifi-scan'), w.scanning ? 'Looking' : 'Look for networks');
-  $('fallback').hidden = w.resting || !(w.hotspot && w.network && !w.joined && !w.joining);
+  setHidden($('fallback'), w.resting || !(w.hotspot && w.network && !w.joined && !w.joining));
   // waits: only a main board says so
   text($('fallback-text'), 'The board cannot reach ' + w.network + '.' + (w.waits ? ' It does not try again by itself while instruments are in the band, because each try takes the radio away from them for a few seconds. To try now, press the key in' : ''));
-  $('wifi-again').hidden = !w.waits;
+  setHidden($('wifi-again'), !w.waits, $('wifi-scan'));
   text($('wifi-again'), 'Try ' + w.network + ' now');
 }
 
@@ -3080,6 +3443,7 @@ function showWifi() {
 
 // A main board plays this one by radio, next to whoever plays it here
 let foundShown = '';
+let bandSaid = null;  // where it was with its band. The rest of the words changes with the Wi-Fi, and that is no news
 
 function showBand() {
   const b = state.band;
@@ -3096,18 +3460,23 @@ function showBand() {
       + (w.address ? '. On its network this page is at http://' + w.address + ' and http://' + w.host + '.local.' : '.')
     : b.state === 'waiting' ? 'Waiting to be let in by ' + name + '. Add this instrument on the page of the main board.' + (b.free ? ' Any other main board nearby can add it too.' : '')
     : 'Looking for ' + name + '. You can play here as always.' + (b.free ? ' Until it is back, another main board can add this instrument.' : ''));
+  const now = JSON.stringify([!!b.removed, state.settings.band, b.network, b.state]);
+  if (bandSaid !== null && now !== bandSaid && !$('settings-screen').hidden) say($('band-now').textContent);
+  bandSaid = now;
+  if (searched('boards')) sayCount(b.found.length, 'main board');
   const plays = [[b.plays.band, 'the main board'], [b.plays.keyboard, 'the keyboard here'], [b.plays.page, 'this page or another one'],
     [state.player.state === 'playing', 'a tune']].filter((p) => p[0]).map((p) => p[1]);
   text($('band-plays'), plays.length ? 'Playing now: ' + plays.join(', ') + '.' : 'Nobody plays right now.');
-  $('band-forget').hidden = !b.network;
-  $('band-look').disabled = w.scanning;
+  setHidden($('band-forget'), !b.network, $('band-look'));
+  setOff($('band-look'), w.scanning);
   text($('band-look'), w.scanning ? 'Looking' : 'Look for main boards');
   const key = JSON.stringify([b.found, b.id]);
   if (key === foundShown) return;
   foundShown = key;
-  $('band-found').replaceChildren(...b.found.map((n) => el('li', {},
+  const rows = b.found.map((n) => el('li', { data: { key: n.id } },
     el('button', { className: 'plain', onclick: () => chooseBand(n) }, n.name),
-    el('span', { className: 'quiet' }, n.id.match(/../g).join(':') + ', ' + (n.id === b.id ? 'chosen' : n.signal > -60 ? 'strong' : n.signal > -75 ? 'fair' : 'weak')))));
+    el('span', { className: 'quiet' }, n.id.match(/../g).join(':') + ', ' + (n.id === b.id ? 'chosen' : n.signal > -60 ? 'strong' : n.signal > -75 ? 'fair' : 'weak'))));
+  drawAgain($('band-found'), () => $('band-found').replaceChildren(...rows), $('band-look'));
 }
 
 // The name is only for people: anybody can open a network with it. The board goes by the address.
@@ -3125,7 +3494,7 @@ async function chooseBand({ name, id }) {
 }
 
 function buildBand() {
-  $('band-look').addEventListener('click', () => act('/api/band', { do: 'look' }));
+  $('band-look').addEventListener('click', () => lookFor('boards', '/api/band', { do: 'look' }));
   $('band-forget').addEventListener('click', async () => {
     if (await ask('Leave the band?', { message: 'This instrument goes back to ' + (state.wifi.network || 'its own network') + '.', yes: 'Leave' })) act('/api/band', { do: 'forget' });
   });
@@ -3149,7 +3518,8 @@ function showSetup() {
     showScreen();
   }
   const on = location.hash === '#setup';
-  $('setup').hidden = $('setup-leave').hidden = !on;
+  $('setup').hidden = !on;
+  setHidden($('setup-leave'), !on);  // the focus goes on to the page
   if (!on) {
     delete document.body.dataset.setup;
     return;
@@ -3173,18 +3543,20 @@ async function showNetworks() {
   try {
     list = (await request('/api/wifi')).networks || [];
   } catch (e) {
-    return;
+    return null;
   }
   if (US.looks && !list.length && !looked && location.hash === '#setup') {
     looked = true;
     act('/api/wifi', { do: 'scan' });
   }
   const key = JSON.stringify(list);
-  if (key === networksShown) return;
+  if (key === networksShown) return list;
   networksShown = key;
-  $('networks').replaceChildren(...list.map((n) => el('li', {},
+  const rows = list.map((n) => el('li', { data: { key: n.name } },
     el('button', { className: 'plain', onclick: () => chooseNetwork(n) }, n.name),
-    el('span', { className: 'quiet' }, (n.secure ? '' : 'Open, ') + (n.signal > -60 ? 'strong' : n.signal > -75 ? 'fair' : 'weak')))));
+    el('span', { className: 'quiet' }, (n.secure ? '' : 'Open, ') + (n.signal > -60 ? 'strong' : n.signal > -75 ? 'fair' : 'weak'))));
+  drawAgain($('networks'), () => $('networks').replaceChildren(...rows), $('wifi-scan'));
+  return list;
 }
 
 let joining = null;
@@ -3192,10 +3564,13 @@ let joining = null;
 function chooseNetwork(network) {
   joining = network;
   text($('join-name'), network.name);
+  text($('join-for'), ' for ' + network.name);
+  $('join-go').setAttribute('aria-label', 'Join ' + network.name);
+  setOff($('join-go'), false);
   $('join').hidden = false;
   $('join-pass').value = '';
   $('join-pass').disabled = !network.secure;
-  $('join-pass').focus();
+  (network.secure ? $('join-pass') : $('join-go')).focus();
 }
 // shared: off
 
@@ -3249,22 +3624,22 @@ async function installUpdate(file) {
 }
 
 function buildSystem() {
-  $('wifi-scan').addEventListener('click', () => act('/api/wifi', { do: 'scan' }));
-  $('wifi-again').addEventListener('click', () => act('/api/wifi', { do: 'again' }));
+  $('wifi-scan').addEventListener('click', () => lookFor('networks', '/api/wifi', { do: 'scan' }));
+  $('wifi-again').addEventListener('click', () => askJoin(state.wifi.network, false, { do: 'again' }));
   $('wifi-forget').addEventListener('click', async () => {
     if (await ask('Forget ' + state.wifi.network + '?', { message: 'The board goes back to its own network. Connect to that one to reach this page.', yes: 'Forget' })) {
       act('/api/wifi', { do: 'forget' });
     }
   });
   $('join-show').addEventListener('change', () => { $('join-pass').type = $('join-show').checked ? 'text' : 'password'; });
-  $('join').addEventListener('submit', async (e) => {
+  $('join').addEventListener('submit', (e) => {
     e.preventDefault();
     const password = $('join-pass').value;
     if (joining.secure && password.length < 8) {
-      toast('A Wi-Fi password has at least 8 characters');
+      toast('A Wi-Fi password has at least 8 characters', true);
       return;
     }
-    if (await act('/api/wifi', { do: 'join', name: joining.name, password })) $('join').hidden = true;
+    askJoin(joining.name, true, { do: 'join', name: joining.name, password });
   });
   $('update').addEventListener('click', () => $('update-file').click());
   $('update-file').addEventListener('change', () => {
@@ -3272,6 +3647,7 @@ function buildSystem() {
     $('update-file').value = '';
   });
   setInterval(() => { if (!$('settings-screen').hidden) showNetworks(); }, 2000);
+  buildAssist();
 }
 // shared: off
 
@@ -3302,6 +3678,7 @@ function showScreen() {
   const name = SCREENS.includes(asked) ? asked : open || 'play';
   if (state) showSetup();
   if (name === open) return;
+  if (open) quietFor(1500);
   for (const s of SCREENS) $(s + '-screen').hidden = s !== name;
   for (const link of $$('nav a')) {
     if (link.hash === '#' + name) link.setAttribute('aria-current', 'page');

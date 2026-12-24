@@ -40,14 +40,14 @@ const ARRANGE = (() => {
     arrScene: (track, node) => { if (!dragged && doc?.scenes[node.dataset.scene]) pickCell(Number(node.dataset.scene), trackSoon()); },
   });
   Object.assign(SHOW, {
-    arrZoom: (n) => { const to = zoom + Number(n.dataset.by); n.disabled = to < 0 || to >= ZOOMS.length; },
+    arrZoom: (n) => { const to = zoom + Number(n.dataset.by); setOff(n, to < 0 || to >= ZOOMS.length); },
     arrWhat: (n) => text(n, doc?.order[entry] ? 'Block ' + (entry + 1) + ' of ' + doc.order.length : doc?.order.length ? 'Pick a block of the order' : ''),
     arrTo: (n) => {
       const names = doc ? doc.scenes.map((s, i) => (i + 1) + ' ' + sceneName(i)) : [], was = names.join('\n');
       if (n.dataset.was !== was) n.replaceChildren(...names.map((words, i) => el('option', { value: i }, words)));
       n.dataset.was = was;
-      n.disabled = !doc?.order[entry];
-      n.value = n.disabled ? '' : String(doc.order[entry][0]);
+      setOff(n, !doc?.order[entry]);
+      n.value = doc?.order[entry] ? String(doc.order[entry][0]) : '';
     },
     arrLane: (n, track) => text(n, unitAt(track + 1)?.here ? 'Pattern ' + (openSlot(track) + 1) + (loopAt(track).mute ? ', muted' : '') : 'Away'),
   });
@@ -56,7 +56,7 @@ const ARRANGE = (() => {
 
   // How it is laid out ------------------------------------------------------------------------
 
-  const { key, show: shown, set, small, pick } = LOOK.editor;
+  const { key, show: shown, set, small, pick, value } = LOOK.editor;
   let zoom = recalled('song-zoom', [1, 2, 3], 2) - 1;  // kept from 1, since nothing kept reads as 0
   let parts = null;    // the nodes that stay
 
@@ -70,7 +70,7 @@ const ARRANGE = (() => {
       key('arrFollow', 'Follow', { show: 'arrFollow' }),
       el('div', { className: 'loop-set arr-entrytools', role: 'group', 'aria-label': 'The block that is picked' },
         shown('arrWhat', 'span', 'loop-label'), small('', 'arr_entry'), pick('arrTo', 'Scene of the block'),
-        labelled(key('arrLess', '\u2212', { show: 'arrLess' }), 'A bar shorter'), shown('arrBars', 'span', 'loop-value'), labelled(key('arrMore', '+', { show: 'arrMore' }), 'A bar longer'),
+        labelled(key('arrLess', '\u2212', { show: 'arrLess' }), 'A bar shorter'), value('arrBars'), labelled(key('arrMore', '+', { show: 'arrMore' }), 'A bar longer'),
         key('arrBack', 'Earlier', { show: 'arrBack' }), key('arrForth', 'Later', { show: 'arrForth' }),
         key('arrCopy', 'Copy', { show: 'arrCopy' }), key('arrDelete', 'Delete', { show: 'arrDelete' }), key('arrHere', 'Play from here', { show: 'arrHere' })));
     parts = {
@@ -169,7 +169,7 @@ const ARRANGE = (() => {
     parts.heads.dataset.was = heads;
     parts.heads.replaceChildren(...parts.first, ...rows.map((t) => (unitAt(t + 1)
       ? el('div', { className: 'arr-lane', data: { track: t } }, key('choose', String(t + 1), { show: 'choose' }, 'loop-number'),
-        el('div', { className: 'loop-who' }, shown('name', 'h2'), shown('arrLane', 'p', 'quiet')),
+        el('div', { className: 'loop-who' }, shown('name', 'h2', '', { role: 'none' }), shown('arrLane', 'p', 'quiet')),
         key('mute', 'M', { show: 'mute' }, 'loop-mute'), key('solo', 'S', { show: 'solo' }))
       : el('div', { className: 'arr-lane arr-gone quiet' }, el('b', {}, String(t + 1)), 'No instrument at this place'))));
     paintLoops();
