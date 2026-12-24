@@ -912,14 +912,15 @@
     }, () => !asks() && songIs('Third', false) && rows().join() === 'First set,Third', 8000);
     await test('Escape closes the sheet', () => sheet().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), () => !sheet().open && songKey().getAttribute('aria-expanded') === 'false');
     // A restart of the board with changes that were not saved
-    await test('closing the page asks while the song is not saved', async () => { await cmd({ do: 'transpose', track: 0, by: 1 }); await until(() => state.loops.song.unsaved); },
-      () => closing(), 8000);
-    const unsavedEvents = (await board(0)).map((e) => JSON.stringify(e)).join();
     const restart = async () => {  // the connection goes with it, and comes back by itself
       const before = socket;
       await fetch('/__restart');
       await until(() => socket && socket !== before, 8000);
     };
+    await test('after a restart a saved song is open again, and there is nothing to ask', restart, () => songIs('Third', false) && loopAt(0).state !== 'empty' && recover().hidden && !closing(), 8000);
+    await test('closing the page asks while the song is not saved', async () => { await cmd({ do: 'transpose', track: 0, by: 1 }); await until(() => state.loops.song.unsaved); },
+      () => closing(), 8000);
+    const unsavedEvents = (await board(0)).map((e) => JSON.stringify(e)).join();
     await test('after a restart the changes are offered', restart,
       () => !recover().hidden && recover().textContent.startsWith('Unsaved changes of Third from before the restart:') && songIs('', true) && loopAt(0).state !== 'empty', 8000);
     await test('the loops are back too and in no saved song, so closing the page asks', null, () => closing());

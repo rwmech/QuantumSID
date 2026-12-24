@@ -92,6 +92,11 @@ public:
     // which takes long
     bool room_for_copy(size_t size) const { return free_ >= size + kCopyHead + kListBytes; }
 
+    // The song that is open, "" for none, so that it is known after a restart. Written only if it is
+    // another one or was saved again
+    void set_open(const char *name);
+    int was_open() const { return was_open_; }  // as load() found it. -1: none, or it is not that one any more
+
     // "songs": [{"name", "size", "date"}, ...] by name, "free": bytes, and "error" in words if the
     // list was lost or could not be read
     void list(Json &j);
@@ -100,6 +105,7 @@ public:
     static constexpr const char *kCopy = "/fs/s/copy.mid";  // place 0. Before there were two places, only
     static constexpr const char *kCopyName = "/fs/s/copy";  // the MIDI file, with its name in this one
     static constexpr const char *kCopy2 = "/fs/s/copy2.mid";
+    static constexpr const char *kOpen = "/fs/s/open";
 
 private:
     bool store_list();
@@ -108,6 +114,9 @@ private:
     const char *fits(size_t size, size_t replaces);
     static const char *copy_path(int place) { return place ? kCopy2 : kCopy; }
     void load_copy(int place);
+    static constexpr size_t kOpenBytes = 4 + 4 + 4 + kName + 4;
+    void open_bytes(const char *name, uint8_t (&out)[kOpenBytes]) const;
+    void load_open();
     size_t ask_free() { return free_ = store_->free_bytes(); }
 
     Store *store_;
@@ -118,6 +127,8 @@ private:
     uint32_t next_id_ = 2;  // 1 is one from before there were ids
     bool old_copy_ = false;  // the one at place 0 has its name in kCopyName
     size_t free_ = 0;        // when it was last asked for
+    uint8_t open_[kOpenBytes] = {};  // as it is stored
+    int was_open_ = -1;
     uint8_t raw_[kListBytes];  // the list as it is stored
 };
 

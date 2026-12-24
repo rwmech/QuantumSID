@@ -81,6 +81,13 @@ public:
     void swap_in(uint16_t ready, band::Looper &l, band::Looper::Host &host, uint64_t now);  // and the settings of the instruments
     // Between the two: loops_sum() of what the file has for a track
     uint32_t staged_sum(int track) const { return staged_ && used_[track] ? loops_sum(room_.copy, track, used_[track]) : 0; }
+    // The file of `size` bytes in file() is one of ours, and it is read for staged_sum() and the next
+    // one. Then nothing is staged any more
+    bool peek(size_t size);
+    uint32_t peeked_sum(int track) const { return used_[track] ? loops_sum(room_.copy, track, used_[track]) : 0; }
+    // All of that file but its loops, which are here already: scenes, order, tempo, settings of the
+    // instruments and which patterns are open. Under the lock
+    void take_song(band::Looper &l);
     void left(Json &j) const;  // what was left out
     bool left_out() const { return left_.parts > 0; }  // whole parts, whose instruments are not there
 

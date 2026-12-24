@@ -447,7 +447,7 @@
           "ask": "Does a line above the loops offer the copy, with Open and Throw away?"
         },
         {
-          "say": "The loops came back with the SID and are in no saved song, so the name beside File has a * already. Press Open in the line, and Don't save if it asks, then Check.",
+          "say": "Morning test is open again as it was saved, without a *, once the SID has brought its loops back. Press Open in the line, then Check.",
           "do": {"run": "snapshot", "take": ["main.state", "main.stats"], "label": "Check"},
           "ask": "Are the mute and the tempo change back, with the * beside File? Save it or not, as you like."
         }

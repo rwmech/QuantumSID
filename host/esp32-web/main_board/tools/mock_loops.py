@@ -16,7 +16,7 @@
 #   /__key?2,60,100,30           a key of the instrument at place 2, pressed 30 ms ago. Velocity 0 lets go
 #   /__played                    what the looper has sent to the instruments since: time, place, 3 bytes
 #   /__restart                   as if the board had restarted: a recovery copy of what is not saved
-#                                stays, the song is new, and all numbers of a change begin elsewhere. The loops
+#                                stays, a saved song is open again and any other is new, and all numbers of a change begin elsewhere. The loops
 #                                come back with their instruments. /__restart?empty: without any
 #   /__room?bytes                how much the partition of the songs holds, 12451840 as on the board
 #   /__late                      the 30 s until the next recovery copy are over
@@ -481,6 +481,7 @@ class Shelf:
         self.keep(place, self.written())
 
     def restart(self, empty):
+        again = self.songs.get(self.name.lower()) if self.name and not self.unsaved() and not empty else None
         if self.unsaved() and self.free_place() >= 0:
             self.keep(self.free_place(), self.written())
         self.own, self.no_room = -1, False
@@ -490,6 +491,9 @@ class Shelf:
         engine.tell("N" if empty else "A")
         engine.start()
         self.settle("", False)
+        if again:  # the loops that come back are those of the song that was open, see Looping::bring_back()
+            self.take_in(again[1])
+            self.settle(again[0], False)
 
 
 def instruments():

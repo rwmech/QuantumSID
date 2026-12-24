@@ -150,7 +150,7 @@ void Looping::catch_up(int64_t now)
         beat = band_.clock().message(now_, 0);
     }
     if (!clock_known_) {
-        copied_ = song_state();  // the loops that come back are kept with their instruments, so a start makes no copy
+        started_ = copied_ = song_state();  // the loops that come back are kept with their instruments, so a start makes no copy
     }
     if (set) {
         clock_known_ = true;
@@ -615,6 +615,7 @@ void Looping::settle(const char *as, bool unsaved)
     opened_++;
     memset(gone_, 0, sizeof gone_);
     memset(left_, 0, sizeof left_);
+    back_.on = false;
 }
 
 template <typename Each>
@@ -837,6 +838,15 @@ const char *Looping::take_in(size_t size, const cJSON *way, int64_t now, const c
 
 const char *Looping::shelf(const cJSON *body, int64_t now, Json &out)
 {
+    const char *const problem = on_shelf(body, now, out);
+    if (!problem && room_.songs.loaded()) {
+        room_.songs.set_open(name_);  // so that it is known after a restart, see bring_back()
+    }
+    return problem;
+}
+
+const char *Looping::on_shelf(const cJSON *body, int64_t now, Json &out)
+{
     song_list::List &list = room_.songs;
     const cJSON *const word = cJSON_GetObjectItemCaseSensitive(body, "do");
     const auto is = [&](const char *s) { return cJSON_IsString(word) && strcmp(word->valuestring, s) == 0; };
@@ -990,9 +1000,9 @@ const char *Looping::shelf(const cJSON *body, int64_t now, Json &out)
 }
 
 // A song without a name is in no file, so its loops, scenes and order are nowhere else. That goes
-// for the loops that are back after a restart too: which song they were of is not known any more.
+// for the loops that are back after a restart too, unless they are those of the song that was open.
 // With nothing in it there is nothing to save. Under the lock
-bool Looping::unsaved() const { return name_[0] ? dirty_ || song_state() != saved_ : has_content(); }
+bool Looping::unsaved() const { return name_[0] ? dirty_ || song_state() != saved_ : has_content() && !is_back(); }
 
 bool Looping::has_content() const
 {
@@ -1078,10 +1088,14 @@ void Looping::keep_copy(int64_t now)
     if (!list.loaded()) {
         if (now >= list_at_ && take_file()) {
             list_at_ = now + 5000000;
-            list.load();
+            back_.on = list.load() && list.was_open() >= 0;
             give_file();
         }
         return;
+    }
+    if (back_.on && (!back_.known || back_.joined != joined_ || back_.same) && take_file()) {
+        bring_back(now);
+        give_file();
     }
     if (now < copy_at_) {
         return;
@@ -1116,6 +1130,67 @@ void Looping::keep_copy(int64_t now)
         no_room_ = true;
     }
     give_file();
+}
+
+void Looping::bring_back(int64_t now)
+{
+    const auto read = [&] {
+        size_t size = 0;
+        return !room_.songs.read(room_.songs.entry(room_.songs.was_open()).name, songs_.file(), band::kMostFile, size) && songs_.peek(size);
+    };
+    bool fresh = false;
+    if (!back_.known) {
+        if (!read()) {
+            back_.on = false;
+            return;
+        }
+        for (int i = 0; i < band::kTracks; i++) {
+            back_.sum[i] = songs_.peeked_sum(i);
+        }
+        back_.known = fresh = true;
+        back_.joined = joined_ - 1;
+    }
+    // Under the lock. True if all loops are here, and nothing plays
+    const auto look = [&] {
+        catch_up(now);
+        if (!back_.on || song_state() != started_) {
+            back_.on = false;  // somebody has begun something else
+            return false;
+        }
+        bool all = true;
+        const bool again = back_.joined != joined_;
+        back_.joined = joined_;
+        back_.same = again || back_.same;
+        for (int i = 0; i < band::kTracks; i++) {
+            if (again && has_loops(i) && song_json::loops_sum(looper_, i) != back_.sum[i]) {
+                back_.same = false;
+            }
+            all = all && (!back_.sum[i] || (i < kPlaces && owner_[i].is == Owner::Is::Ready && has_loops(i))) && !looper_.recording(i);
+        }
+        return all && back_.same && !looper_.clock().running();
+    };
+    {
+        Held g(loops_);
+        const bool all = look();
+        deliver();
+        if (!all) {
+            return;
+        }
+    }
+    if (!fresh && !read()) {  // the file was read long ago, and the room was used since
+        back_.on = false;
+        return;
+    }
+    Held g(loops_);
+    if (look()) {
+        const song_list::List::Entry &e = room_.songs.entry(room_.songs.was_open());
+        songs_.take_song(looper_);
+        take_clock(songs_.song());
+        catch_up(now);
+        snprintf(songs_.title(), band::Song::kTitle, "%s", e.name);
+        settle(e.name, false);
+    }
+    deliver();
 }
 
 // Pattern by pattern into a copy, as store() does, and the file is made from that

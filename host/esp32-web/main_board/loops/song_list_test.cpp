@@ -28,6 +28,7 @@ struct Memory : Store {
     std::map<std::string, std::vector<uint8_t>> files;
     size_t total = 1 << 20;
     bool broken = false;
+    int saves = 0;
     Is read(const char *path, uint8_t *to, size_t room, size_t &size) override
     {
         const auto f = files.find(path);
@@ -43,6 +44,7 @@ struct Memory : Store {
         if (broken) {
             return false;
         }
+        saves++;
         const uint8_t *const p = static_cast<const uint8_t *>(data);
         files[path] = std::vector<uint8_t>(p, p + size);
         return true;
@@ -297,6 +299,65 @@ TEST(a_recovery_copy)
 }
 
 // Whatever is in the file of a copy: nothing that is not there is read, and a cut one is none
+TEST(the_song_that_is_open_is_known_after_a_restart)
+{
+    Memory m;
+    List l(&m);
+    uint8_t data[kRoom];
+    memcpy(data, kSong, sizeof kSong);
+    CHECK(l.load() && l.was_open() == -1);
+    CHECK(!l.save("Jam", data, sizeof kSong, 1000, true) && !l.save("Tail", data, sizeof kSong, 1000, true));
+    l.set_open("jam");
+    CHECK_EQ(m.files.count(List::kOpen), 1u);
+    const auto kept = m.files[List::kOpen];
+    const auto found = [&] {
+        List after(&m);
+        CHECK(after.load());
+        return after.was_open() < 0 ? std::string() : std::string(after.entry(after.was_open()).name);
+    };
+    CHECK(found() == "Jam");
+    // Written only if it is another one
+    const int saves = m.saves;
+    l.set_open("Jam");
+    CHECK_EQ(m.saves, saves);
+    l.set_open("Tail");
+    CHECK(m.saves == saves + 1 && found() == "Tail");
+    // Another song was saved under the name since
+    CHECK(!l.save("Tail", data, sizeof kSong, 2000, false));
+    CHECK(found().empty());
+    l.set_open("Tail");
+    CHECK(found() == "Tail");
+    CHECK(!l.remove("Tail"));
+    CHECK(found().empty());
+    l.set_open("");
+    CHECK(found().empty());
+    l.set_open("Nobody");
+    CHECK(found().empty());
+    // Anything can be in the file
+    m.files[List::kOpen] = kept;
+    CHECK(found() == "Jam");
+    for (size_t i = 0; i < kept.size(); i++) {
+        m.files[List::kOpen] = kept;
+        m.files[List::kOpen][i] ^= 0x41;
+        CHECK(found().empty());
+        m.files[List::kOpen] = kept;
+        m.files[List::kOpen].resize(i);
+        CHECK(found().empty());
+    }
+    m.files[List::kOpen].assign(300, 0xff);
+    CHECK(found().empty());
+    // It could not be written, and is tried again the next time
+    m.files.erase(List::kOpen);
+    List again(&m);
+    CHECK(again.load());
+    m.broken = true;
+    again.set_open("Jam");
+    m.broken = false;
+    CHECK(found().empty());
+    again.set_open("Jam");
+    CHECK(found() == "Jam");
+}
+
 TEST(any_file_as_a_recovery_copy)
 {
     Memory m;

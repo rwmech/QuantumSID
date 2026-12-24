@@ -310,6 +310,18 @@ private:
     // instrument was there: song_json::loops_sum() of them, or 0. Until they are back, or the song is
     // saved without them
     uint32_t left_[band::kTracks] = {};
+    // After a restart the loops come back with their instruments, one after the other. While all that
+    // are back are those of the song that was open then, they are in a saved song, and once none is
+    // missing that song is open again. Only while nobody has changed anything (started_)
+    uint32_t started_ = 0;  // song_state() at the start
+    struct Back {
+        bool on = false, known = false, same = false;  // known: sum is what its file has, 0 for none
+        uint32_t joined = 0;                           // same is for that joined_
+        uint32_t sum[band::kTracks] = {};
+    } back_;
+    bool is_back() const { return back_.on && back_.same && back_.joined == joined_ && song_state() == started_; }
+    void bring_back(int64_t now);  // housekeeping, with the file
+    const char *on_shelf(const cJSON *body, int64_t now, Json &out);
     template <typename Each>
     void missing(Each each) const;  // for the name of each instrument whose loops are not here
     mutable uint32_t content_at_ = 0;  // has_content() looked when changes() was this

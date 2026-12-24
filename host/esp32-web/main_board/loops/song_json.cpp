@@ -157,6 +157,29 @@ void Songs::swap_in(uint16_t ready, band::Looper &l, band::Looper::Host &host, u
     open_ = staged_ = false;  // once for each file that was sent
 }
 
+bool Songs::peek(size_t size)
+{
+    if (open(size, nullptr, 0)) {
+        return false;
+    }
+    open_ = false;
+    left_ = {};
+    return room_.reader.ours() && room_.reader.stage(room_.copy, room_.staged, left_, used_);
+}
+
+void Songs::take_song(band::Looper &l)
+{
+    room_.song = room_.staged;
+    renumber();
+    if (!room_.reader.sets(room_.sets)) {
+        band::clear(room_.sets);
+    }
+    for (int i = 0; i < band::kTracks; i++) {
+        l.open(i, room_.song.track[i].slot);
+        room_.sets.track[i].count = used_[i] ? room_.sets.track[i].count : 0;
+    }
+}
+
 void Songs::left(Json &j) const
 {
     const band::MidiReader::Left &x = left_;
