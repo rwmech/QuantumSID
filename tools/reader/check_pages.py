@@ -77,7 +77,7 @@ SCREENS = [
     ("band", "Guide", "#live", GUIDE, False),
     ("band", "Skin", "#live", SKIN, False),
     ("looper", "Looper", "#looper", "", False),
-    ("looper", "Song sheet", "#looper", "$$('[data-do=shelf]')[0].click()", False),
+    ("looper", "File sheet", "#looper", "$$('[data-do=shelf]')[0].click()", False),
     ("looper", "Arranger", "#arranger", "", False),
     ("bridge", "MIDI bridge", "", "", True),
     ("synth", "Synth", "", "", True),

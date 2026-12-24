@@ -14,6 +14,8 @@
 
 #include <algorithm>
 
+#include "qsid_crc.h"
+
 namespace song_json {
 namespace {
 
@@ -30,6 +32,38 @@ bool whole(const cJSON *body, const char *key, int min, int max, int &out)
 }
 
 }  // namespace
+
+uint32_t loops_sum(const band::Pattern &p, int slot, uint32_t sum)
+{
+    if (p.empty()) {
+        return sum;
+    }
+    const uint8_t head[4] = {static_cast<uint8_t>(slot), static_cast<uint8_t>(p.bars()), static_cast<uint8_t>(p.count()), static_cast<uint8_t>(p.count() >> 8)};
+    sum = qsid::crc32(head, sizeof head, sum);
+    for (int i = 0; i < p.count(); i++) {
+        uint8_t e[band::kEventSize];
+        band::put_event(p.at(i), e);
+        sum = qsid::crc32(e, sizeof e, sum);
+    }
+    return sum ? sum : 1;
+}
+
+uint32_t loops_sum(const band::Looper &l, int track, uint16_t slots)
+{
+    static_assert(band::kSlots <= 16, "a bit for each");
+    uint32_t sum = 0;
+    for (int slot = 0; slot < band::kSlots; slot++) {
+        sum = slots >> slot & 1 ? loops_sum(l.pattern(track, slot), slot, sum) : sum;
+    }
+    return sum;
+}
+
+uint32_t sound_of(uint8_t voices, int16_t early) { return static_cast<uint32_t>(voices) << 16 | static_cast<uint16_t>(early); }
+
+uint32_t sound_of(const band::Looper::Settings &s)
+{
+    return sound_of(static_cast<uint8_t>(std::min<int>(s.voices, 24)), static_cast<int16_t>(std::clamp<int32_t>(s.early / 1000, -500, 500)));
+}
 
 uint8_t *Songs::file()
 {
@@ -134,6 +168,29 @@ void Songs::swap_in(uint16_t ready, band::Looper &l, band::Looper::Host &host, u
     open_ = staged_ = false;  // once for each file that was sent
 }
 
+bool Songs::peek(size_t size)
+{
+    if (open(size, nullptr, 0)) {
+        return false;
+    }
+    open_ = false;
+    left_ = {};
+    return room_.reader.ours() && room_.reader.stage(room_.copy, room_.staged, left_, used_);
+}
+
+void Songs::take_song(band::Looper &l)
+{
+    room_.song = room_.staged;
+    renumber();
+    if (!room_.reader.sets(room_.sets)) {
+        band::clear(room_.sets);
+    }
+    for (int i = 0; i < band::kTracks; i++) {
+        l.open(i, room_.song.track[i].slot);
+        room_.sets.track[i].count = used_[i] ? room_.sets.track[i].count : 0;
+    }
+}
+
 void Songs::left(Json &j) const
 {
     const band::MidiReader::Left &x = left_;
@@ -157,9 +214,9 @@ void Songs::prepare(const band::Looper &l, int64_t date, const char *const names
         if (names[i]) {
             band::copy_text(s.track[i].name, band::Song::kName, names[i], static_cast<int>(strnlen(names[i], band::Song::kName * 4)));
         }
-        const band::Looper::Settings t = l.settings(i);
-        s.track[i].voices = static_cast<uint8_t>(std::min<int>(t.voices, 24));
-        s.track[i].early = static_cast<int16_t>(std::clamp<int32_t>(t.early / 1000, -500, 500));
+        const uint32_t sound = sound_of(l.settings(i));
+        s.track[i].voices = static_cast<uint8_t>(sound >> 16);
+        s.track[i].early = static_cast<int16_t>(sound & 0xFFFF);
         s.track[i].slot = static_cast<uint8_t>(l.slot(i));
     }
     if (!s.title[0]) {

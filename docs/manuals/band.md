@@ -213,17 +213,21 @@ Two views of the same song. Looper has a loop for each instrument, to record and
 
 The browser remembers the view. `http://quantumband.local/#looper` and `/#arranger` open the page with one of them.
 
-#### The Song key
+#### File
 <!-- step song-key target=".loop-transport [data-do=shelf]" -->
-Has the name of the open song and a * while it is not saved. It opens a sheet from the top with the songs kept on the board, up to 64: New, Save, Save as new, Upload MIDI file and Download MIDI file, and for each song Rename, Duplicate, Download and Delete.
+Beside the word File is the name of the open song, Untitled until it has one, and a * while it is not saved. It opens a sheet. On top is the open song: New, Save, Save as, Import MIDI, Export MIDI. Under Open a song are those on the board, up to 64, each with Open, Rename, Duplicate, Export and Delete.
 
-<!-- shot loop-sheet go=#loops size=1440x900 do="click:.loop-transport [data-do=shelf]; wait:600" clip=".loop-shelf" margin="14,96" caption="The Song key, and the sheet it opens" -->
+<!-- shot loop-sheet go=#loops size=1440x900 do="click:.loop-transport [data-do=shelf]; wait:600" clip=".loop-shelf" margin="14,96" caption="The File key, and the sheet it opens" -->
 
-Before New, another song or a MIDI file takes the place of a song that is not saved, the sheet asks: Save, Don't save or Cancel. The board copies a song that is not saved every 30 s after a change. After a restart a line above the loops offers that copy: Open or Throw away.
+Export MIDI makes a file on this computer or tablet, and Import MIDI takes one from there. In the row of the open song the key says Open saved while there are changes, and goes back to the song as it was saved. Without changes it says Open again, and sets the sounds the song keeps on the instruments once more.
 
-A file saved here comes back exactly as it was, on the instruments it came from. Before the parts of a file from elsewhere are loaded, the page shows what is in it and which instrument gets each part. Its tempo goes to the band, and its beats in a bar too while the clock stands still.
+The sheet can be used with the keyboard alone: Tab goes from key to key and stays in the sheet, Enter or Space presses one, Escape closes it. A question keeps the focus until it is answered, and Escape is Cancel. A screen reader gets the name of the song with every key, and what came of it. While a take is counted in or recorded only errors and a lost connection are read out, and the last three messages come after it.
 
-A song also keeps the sounds of its instruments. Save takes what each instrument in the band is set to: on a SID the three sounds and all their settings, chip model, filter curve, transpose and volume. Not what belongs to the instrument itself, such as Silent or its skin. Opening the song sets them again on the instruments at the same places, and so does Play song from its beginning. An instrument that is away then gets them when it is back. The sheet says how many instruments the song keeps the sounds of. What you change after that stays as you set it, until the song is opened or played from its beginning again. A sound you change after opening a song is kept in the song only when you Save it, and the name of the song has a * until then. A file from another program keeps no sounds and changes none.
+Before New, another song or a MIDI file takes the place of a song that is not saved, the sheet asks: Save, Don't save or Cancel, and says what comes next. Loops that are in no saved song count as not saved, also after a restart of the board. A song that was saved is open again after a restart. The board copies a song that is not saved every 30 s after a change, and after a restart a line above the loops offers that copy: Open or Throw away. After Don't save it offers what was open too. The board has room for two of these copies. When both wait and the open song needs one, the line of the older copy says that the next one takes its place within 30 seconds, and the question names it. If the board is too full for a copy, the question says that the song would be lost.
+
+A file saved here comes back exactly as it was, on the instruments it came from. Before the parts of a file from elsewhere are imported, the page shows what is in it and which instrument gets each part. Its tempo goes to the band, and its beats in a bar too while the clock stands still.
+
+A song also keeps the sounds of its instruments. Save takes what each instrument in the band is set to: on a SID the three sounds and all their settings, chip model, filter curve, transpose and volume. Not what belongs to the instrument itself, such as Silent or its skin. Opening the song sets them again on the instruments at the same places, and so does Play song from its beginning. An instrument that is away then gets them when it is back. Its loops stay out until it is in the band and you open the song again. The page says so when you open the song and in the sheet, and before Save would drop those loops from the song it asks: Save as keeps the song as it is and puts what is here under another name. The sheet says how many instruments the song keeps the sounds of. What you change after that stays as you set it, until the song is opened or played from its beginning again. A sound you change after opening a song is kept in the song only when you Save it, and the name of the song has a * until then. A file from another program keeps no sounds and changes none.
 
 > Not tried on a board: Keeping and setting the sounds has been tried in PC tests and against the mock server only.
 
@@ -279,7 +283,7 @@ Notes between two rows keep their exact time and have a small orange mark: above
 
 <!-- tour loop-song area=".loop-songbar" go=#loops -->
 
-Plays the scenes of the song in their order, from the start. The Arranger shows and changes that order. The songs kept on the board are under the Song key at the top.
+Plays the scenes of the song in their order, from the start. The Arranger shows and changes that order. The songs kept on the board are under the File key at the top.
 
 <!-- shot loop-song go=#loops size=1440x900 -->
 

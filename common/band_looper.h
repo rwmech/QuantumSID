@@ -425,6 +425,8 @@ class Looper {
   bool next_undo(Step &out) const { return about(newest_done(), out); }
   bool next_redo(Step &out) const { return about(oldest_undone(), out); }
   uint32_t past_changes() const { return past_changes_; }  // another number after each change of the past
+  // The same without the steps of a take that nothing has gone into yet, since they change no loop
+  uint32_t song_steps() const { return past_changes_ - unused_changes_; }
   void keep(int track, int slot, What what = What::Edit);  // as it is now, a step. Before a change from outside
   void keep_song(What what, int track = -1);               // the head as it is now, a step. Before it changes
   void set_keeper(Keeper *k) { keeper_ = k; }
@@ -550,6 +552,7 @@ class Looper {
   Past past_[LoopStore::kPast];
   uint32_t order_ = 0;
   uint32_t past_changes_ = 0;
+  uint32_t unused_changes_ = 0;  // of those: steps of a take that began, or went with nothing in them
   Keeper *keeper_ = nullptr;
   uint32_t changed_[kTracks][kSlots] = {};
   struct Edited {  // the last edit of a track, changed() after it, and its step

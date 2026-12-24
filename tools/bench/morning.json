@@ -187,10 +187,10 @@
     },
     {
       "id": "songs",
-      "title": "The Song sheet: new, save, rename, duplicate, download, upload, delete",
-      "tests": "Song key and sheet, the * for unsaved, Save, Don't save, Cancel, a loaded song sets the tempo (lane/looper2), main board morning firmware. First try on a board",
+      "title": "The File sheet: new, open, save, rename, duplicate, export, import, delete",
+      "tests": "File key and sheet, the * for unsaved, Save, Don't save, Cancel, a loaded song sets the tempo (lane/looper2), main board morning firmware. First try on a board",
       "minutes": 7,
-      "why": "The Song key at the top of the Looper page opens the songs kept on the board. Songs named Morning test are made here. Keep Morning test: the restart check uses it.",
+      "why": "The File key at the top of the Looper page opens the sheet with the songs kept on the board. Songs named Morning test are made here. Keep Morning test: the restart check uses it.",
       "changes": "Starts a new song, so save what is open first if you want to keep it. Makes songs called Morning test and Morning test 2 on the board and deletes the second one at the end.",
       "steps": [
         {
@@ -198,34 +198,34 @@
           "do": {"run": "snapshot", "take": ["main.songs", "main.state"], "remember": {"songs0": "main.songs:songs.length", "song0": "main.state:loops.song.name"}}
         },
         {
-          "say": "Make a small change on the Looper page (mute a loop) so the open song is not saved. Press the Song key, then New. It should ask Save, Don't save or Cancel: press Cancel first and see that nothing changed, then New again and Don't save.",
+          "say": "Make a small change on the Looper page (mute a loop) so the open song is not saved. Press File, then New. It should ask Save, Don't save or Cancel: press Cancel first and see that nothing changed, then New again and Don't save.",
           "ask": "Did it ask, and did Cancel leave the song as it was?",
           "answer": "choice",
           "options": ["Yes", "It did not ask", "Cancel changed something, see the note"]
         },
         {
-          "say": "Press Start. In the new song record a short loop on the SID and watch the Song key. Then set the tempo to 100, open the sheet, press Save and call it Morning test. Press Done when it is saved.",
+          "say": "Press Start. In the new song record a short loop on the SID and watch the name beside File. Then set the tempo to 100, open the sheet, press Save and call it Morning test. Press Done when it is saved.",
           "do": {"run": "watch", "every": 250, "max": 300, "fields": ["main.state:loops.song.name", "main.state:loops.song.unsaved", "main.state:loops.song.title", "main.state:clock.tempo"]},
-          "ask": "Did the Song key show a * once the song had a loop, and lose it after Save?"
+          "ask": "Did the name beside File show a * once the song had a loop, and lose it after Save?"
         },
         {
           "say": "This notes the tempo the song was saved with.",
           "do": {"run": "snapshot", "take": ["main.state", "main.songs"], "remember": {"songTempo": "main.state:clock.tempo"}}
         },
         {
-          "say": "On the sheet press Save as new and call it Morning test 2. Then Rename Morning test 2 to Morning renamed, Duplicate it, and Download it.",
+          "say": "On the sheet press Save as and call it Morning test 2. Then Rename Morning test 2 to Morning renamed, Duplicate it, and Export it.",
           "do": {"run": "snapshot", "take": ["main.songs", "main.state"], "label": "Read the songs"},
-          "ask": "Did Save as new, Rename, Duplicate and Download each work, and did the browser save a .mid file?",
+          "ask": "Did Save as, Rename, Duplicate and Export each work, and did the browser save a .mid file?",
           "answer": "choice",
           "options": ["All of them", "Some did not, see the note"]
         },
         {
-          "say": "Set the tempo to 140. Open Morning test from the sheet (Don't save if it asks). Then press Check.",
+          "say": "Set the tempo to 140. Press Open beside Morning test on the sheet (Don't save if it asks). Then press Check.",
           "do": {"run": "expect", "label": "Check", "items": [{"label": "Open song", "path": "main.state:loops.song.name", "equals": "Morning test"}, {"label": "Tempo of the band", "path": "main.state:clock.tempo", "equals": "{songTempo}"}]},
           "ask": "Did the tempo go back to 100 when the song opened?"
         },
         {
-          "say": "On the sheet press Upload MIDI file and choose the file you downloaded. A file this band saved itself says Saved by a band like this one, with no list of parts. Press Load.",
+          "say": "On the sheet press Import MIDI and choose the file you exported. A file this band saved itself says Saved by a band like this one, with no list of parts. Press Import, and Don't save if it asks.",
           "ask": "Did the loops come back where they were?"
         },
         {
@@ -428,8 +428,8 @@
       "restarts": "The main board is switched off for about 10 s. This PC loses its network: join it again by hand, or the helper does if it runs. This page keeps running meanwhile.",
       "steps": [
         {
-          "say": "Open Morning test from the Song sheet. Mute the SID's loop and change the tempo by 10, so the Song key shows a *. Press Start: this waits 40 s, so that the board has made its copy.",
-          "do": {"run": "watch", "seconds": 40, "every": 1000, "fields": ["main.state:loops.song.name", "main.state:loops.song.unsaved", "main.state:loops.song.copy", "main.state:clock.tempo", "main.state:loops.tracks.0.mute"]}
+          "say": "Open Morning test from the File sheet. Mute the SID's loop and change the tempo by 10, so the name beside File shows a *. Press Start: this waits 40 s, so that the board has made its copy.",
+          "do": {"run": "watch", "seconds": 40, "every": 1000, "fields": ["main.state:loops.song.name", "main.state:loops.song.unsaved", "main.state:loops.song.copies.0.name", "main.state:clock.tempo", "main.state:loops.tracks.0.mute"]}
         },
         {
           "say": "Press Start, then pull the main board's power.",
@@ -437,7 +437,7 @@
         },
         {
           "say": "Wait about 10 s, press Start and plug the main board in again. Join this PC to its network again if it does not by itself. This waits until the SID is back in the band.",
-          "do": {"run": "watch", "every": 500, "max": 600, "until": {"path": "main.state:band.units[kind=sid].is", "is": "here"}, "fields": ["main", "sid", "main.state:band.units[kind=sid].is", "main.state:loops.song.copy", "main.state:loops.song.name", "main.state:loops.song.unsaved"], "series": {"mainUptime": "main.state:system.uptime"}, "summary": {"mainUptime": ["first", "last"]}},
+          "do": {"run": "watch", "every": 500, "max": 600, "until": {"path": "main.state:band.units[kind=sid].is", "is": "here"}, "fields": ["main", "sid", "main.state:band.units[kind=sid].is", "main.state:loops.song.copies.0.name", "main.state:loops.song.name", "main.state:loops.song.unsaved"], "series": {"mainUptime": "main.state:system.uptime"}, "summary": {"mainUptime": ["first", "last"]}},
           "ask": "How did this PC get back onto the main board's network?",
           "answer": "choice",
           "options": ["By itself", "I joined it by hand", "The helper did it"]
@@ -447,9 +447,9 @@
           "ask": "Does a line above the loops offer the copy, with Open and Throw away?"
         },
         {
-          "say": "Press Open, then Check.",
+          "say": "Morning test is open again as it was saved, without a *, once the SID has brought its loops back. Press Open in the line, then Check.",
           "do": {"run": "snapshot", "take": ["main.state", "main.stats"], "label": "Check"},
-          "ask": "Are the mute and the tempo change back, with the * on the Song key? Save it or not, as you like."
+          "ask": "Are the mute and the tempo change back, with the * beside File? Save it or not, as you like."
         }
       ]
     },

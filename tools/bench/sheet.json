@@ -174,27 +174,27 @@
     },
     {
       "id": "song",
-      "title": "Songs on the Looper page: save, open, load, play, stop",
+      "title": "Songs on the Looper page: export, import, play, stop",
       "tests": "main board adfdecb",
-      "why": "Songs on the Looper page are on the board since adfdecb and were never used by hand.",
-      "changes": "Loading a song replaces the loops on the main board. The first step saves them, so you have them as a file.",
+      "why": "The File key at the top of the Looper page opens a sheet with all that is done with songs. Those kept on the board are checked in morning.json, this is the way out to a file and back.",
+      "changes": "Importing a song replaces the loops on the main board. The first step exports them, so you have them as a file.",
       "steps": [
         {
-          "say": "On the main board's Looper page press Save. The browser downloads the loops as a .mid file. Then press Start: it reads the same file from the board, to check it.",
+          "say": "On the main board's Looper page press File and then Export MIDI. The browser downloads the loops as a .mid file. Then press Start: it reads the same file from the board, to check it.",
           "do": { "run": "song" },
           "ask": "Did the browser download a .mid file?"
         },
         {
-          "say": "Press Open and choose a .mid file: the one you just saved, or one of your own. The page lists what is in it and where each part would go.",
+          "say": "Press Import MIDI on the same sheet and choose a .mid file, one of your own from another program. The page lists what is in it and where each part would go. The one you just exported has no list, it goes back where it came from.",
           "ask": "Did it list the parts of the file and where they would go?"
         },
         {
-          "say": "Press Start, then Load on the Looper page. Press Done when the loops are there.",
+          "say": "Press Start, then Import on the Looper page, and Don't save if it asks. Press Done when the loops are there.",
           "do": { "run": "watch", "every": 500, "max": 300, "fields": ["main.state:clock.running", "main.state:clock.tempo", "main.state:clock.beats"] },
           "ask": "Did the loops of the song appear on the page?"
         },
         {
-          "say": "Press Start, then Play song. Listen for a few bars, then press Stop on the page, then Done here.",
+          "say": "Press Start, then Play song. Listen for a few bars, then press Stop song on the page, then Done here.",
           "do": { "run": "watch", "every": 250, "max": 300, "fields": ["main.state:clock.running", "main.state:clock.tempo"],
                   "series": { "beat": "main.state:clock.beat" }, "summary": { "beat": ["max", "count"] } },
           "ask": "Did the song play on the right instruments and in time?"

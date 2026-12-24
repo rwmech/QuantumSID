@@ -25,6 +25,12 @@
  *   V now                    a place of the band has another instrument than before
  *   S now                    the state as JSON, with the clock
  *   N now                    a new song: no loops and no past, as Looping::shelf() makes it
+ *   A now                    after a restart: the loops are back with the instruments, the rest is new
+ *   B now track              an instrument leaves and takes its loops along. In hex, with a space between
+ *   I now track slot bytes   one of those comes back
+ *   U now                    all that the file of the song holds, as a number that changes with it: the
+ *                            notes, the past, tempo and beats, as Looping::song_state(). And 1 if there
+ *                            is any note, scene or entry, and why nothing could be written
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -51,6 +57,7 @@ struct Program : band::Looper::Host, band::Looper::Keeper {
     band::Beat beat = {};
     uint64_t now = 0;
     std::string out;
+    uint32_t brought = 0, past_brought = 0;  // changes that an instrument made by coming or going
 
     Program()
     {
@@ -245,7 +252,7 @@ int main()
                 const cJSON *const name = cJSON_GetArrayItem(body, i);
                 names[i] = cJSON_IsString(name) ? name->valuestring : nullptr;
             }
-            p.songs.prepare(p.looper, date, names);
+            p.songs.prepare(p.looper, date, names, p.beat.tempo, p.beat.beats_in_bar);
             for (int track = 0; track < band::kTracks; track++) {
                 for (int slot = 0; slot < band::kSlots; slot++) {
                     p.songs.copy(p.looper, track, slot);
@@ -288,6 +295,75 @@ int main()
         } else if (what == 'N') {
             p.looper.clear_all(p.now, p);
             p.songs.clear();
+        } else if (what == 'A') {
+            const std::unique_ptr<band::LoopStore> store(new band::LoopStore);
+            const std::unique_ptr<band::Looper> kept(new band::Looper(*store));
+            for (int track = 0; track < band::kTracks; track++) {
+                for (int slot = 0; slot < band::kSlots; slot++) {
+                    kept->put(track, slot, p.looper.pattern(track, slot));
+                }
+            }
+            p.halt();
+            p.looper.clear_all(p.now, p);
+            p.songs.clear();
+            for (int track = 0; track < band::kTracks; track++) {
+                for (int slot = 0; slot < band::kSlots; slot++) {
+                    p.looper.put(track, slot, kept->pattern(track, slot));
+                }
+            }
+        } else if (what == 'B') {
+            int track = 0;
+            in >> track;
+            std::string all;  // after what the looper sends to end its notes
+            std::vector<uint8_t> data(loop_json::kMostBytes);
+            for (int slot = 0; slot < band::kSlots && band::Looper::valid(track); slot++) {
+                const size_t size = p.looper.pattern(track, slot).empty() ? 0 : loop_json::pattern(p.looper, track, slot, data.data(), data.size());
+                all += (slot ? " " : "") + (size ? hex_of(data.data(), size) : std::string("-"));
+            }
+            const uint32_t was = p.looper.changes(), past = p.looper.song_steps();
+            p.looper.empty(track, p.now, p);
+            p.brought += p.looper.changes() - was;
+            p.past_brought += p.looper.song_steps() - past;
+            p.out += all;
+        } else if (what == 'I') {
+            int track = 0, slot = 0;
+            std::string hex;
+            in >> track >> slot >> hex;
+            std::vector<uint8_t> data(hex.size() / 2);
+            for (size_t i = 0; i < data.size(); i++) {
+                data[i] = static_cast<uint8_t>(digit(hex[2 * i]) << 4 | digit(hex[2 * i + 1]));
+            }
+            if (data.size() >= loop_json::kHead && band::Looper::valid(track) && slot >= 0 && slot < band::kSlots) {
+                const std::unique_ptr<band::Pattern> one(new band::Pattern);
+                one->set_bars(data[6]);
+                for (size_t at = loop_json::kHead; at + band::kEventSize <= data.size(); at += band::kEventSize) {
+                    band::Event e;
+                    if (band::get_event(&data[at], e)) {
+                        one->insert(e);
+                    }
+                }
+                const uint32_t was = p.looper.changes(), past = p.looper.song_steps();
+                p.looper.put(track, slot, *one);
+                p.brought += p.looper.changes() - was;
+                p.past_brought += p.looper.song_steps() - past;
+            }
+        } else if (what == 'U') {
+            bool content = p.songs.song().scenes || p.songs.song().entries;
+            uint32_t sum = 2166136261u;
+            const auto add = [&](uint32_t n) { sum = (sum ^ n) * 16777619u; };
+            for (int track = 0; track < band::kTracks; track++) {
+                const band::Looper::Settings s = p.looper.settings(track);
+                add(s.voices);
+                add(static_cast<uint32_t>(s.early));
+                for (int slot = 0; slot < band::kSlots; slot++) {
+                    content = content || !p.looper.pattern(track, slot).empty();
+                }
+            }
+            add(p.looper.changes() - p.brought);
+            add(p.looper.song_steps() - p.past_brought);
+            add(p.beat.tempo);
+            add(p.beat.beats_in_bar);
+            p.out = std::to_string(sum) + (content ? " 1" : " 0");
         } else if (what == 'S') {
             loop_json::View v;
             loop_json::look(p.looper, p.now, v);

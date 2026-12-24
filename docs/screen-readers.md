@@ -213,7 +213,7 @@ For the bench, with headphones and eyes closed. Narrator is part of Windows. Ctr
 - 1 minute. Turn a knob of the keyboard that is mapped. Does it start to talk? It should not.
 - 3 minutes, Looper. Find "Record after a lead-in" with Tab, press Space, play four bars, press Space again. Did a voice talk over the clicks or the take? Did you know when the take began and that it had ended?
 - 3 minutes. Go on with Tab to "Steps of the loop". Arrows down. Do you hear which note is there? Press Delete on one. Do you know that it is gone? Get out with Tab.
-- 2 minutes. Find the Song key, save under a new name, open another song. Were you told that it was saved and what is open? Where are you afterwards, does Tab go on from the sheet?
+- 2 minutes. Find the File key, save under a new name, open another song. Were you told that it was saved and what is open? Where are you afterwards, does Tab go on from the sheet?
 - 2 minutes, page of the SID, Sounds. Type "bass" in the search, arrow down, Enter. How long does it talk before you can go on?
 - 1 minute. Pull the power of the SID. Are you told on the main board?
 - 1 minute. Anything you had to open your eyes for: write down where.

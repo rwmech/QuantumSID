@@ -27,6 +27,15 @@
 
 namespace song_json {
 
+// A number for the notes and knobs of all patterns of a track, the same for the same ones. 0: there
+// are none. Pattern by pattern, in the order of their slots: sum is that of those before, 0 for the
+// first. A full track takes long, so not all of it under a lock
+uint32_t loops_sum(const band::Pattern &p, int slot, uint32_t sum);
+uint32_t loops_sum(const band::Looper &l, int track, uint16_t slots = UINT16_MAX);
+// How the file has the sound of a loop: the notes at once and how early it gets them
+uint32_t sound_of(uint8_t voices, int16_t early);
+uint32_t sound_of(const band::Looper::Settings &s);  // as Save would write it
+
 // About 3.5 MB, so PSRAM on an ESP32
 struct Room {
     Room() : copy(store) {}
@@ -34,7 +43,8 @@ struct Room {
     song_edit::Ids ids;       // of the entries of its order
     band::MidiReader reader;  // of the file that came in
     band::MidiReader::Work work;
-    uint8_t file[band::kMostFile];
+    static constexpr size_t kMore = 64;  // for what a recovery copy has in front of its MIDI file
+    uint8_t file[band::kMostFile + kMore];
     // What a file is written from, and what one that comes in is read into, so that the loops do
     // not wait for either. Nothing in there plays, and only its patterns are used. Each request
     // uses it from start to end, and the web server has one task
@@ -44,7 +54,7 @@ struct Room {
     // The file that goes out apart from the one that came in, so that a download between sending
     // a file and loading it changes nothing
     band::MidiReader check;
-    uint8_t written[band::kMostFile];
+    uint8_t written[band::kMostFile + kMore];
     // The settings of the instruments, see band::in_song(): those of the song that is open, from
     // the file it came from or from its last save, and those that go into a file that is written.
     // Whoever owns this keeps them up to date, see Looping. 37 KB each
@@ -75,7 +85,18 @@ public:
     // the loops an instrument brings along when it comes
     const char *stage(const cJSON *body, const uint8_t voices[band::kTracks], uint16_t ready);
     void swap_in(uint16_t ready, band::Looper &l, band::Looper::Host &host, uint64_t now);  // and the settings of the instruments
+    // Between the two: loops_sum() of what the file has for a track
+    uint32_t staged_sum(int track) const { return staged_ && used_[track] ? loops_sum(room_.copy, track, used_[track]) : 0; }
+    // The file of `size` bytes in file() is one of ours, and it is read for staged_sum() and the next
+    // one. Then nothing is staged any more
+    bool peek(size_t size);
+    uint32_t peeked_sum(int track) const { return used_[track] ? loops_sum(room_.copy, track, used_[track]) : 0; }
+    uint32_t peeked_sound(int track) const { return sound_of(room_.staged.track[track].voices, room_.staged.track[track].early); }
+    // All of that file but its loops, which are here already: scenes, order, tempo, settings of the
+    // instruments and which patterns are open. Under the lock
+    void take_song(band::Looper &l);
     void left(Json &j) const;  // what was left out
+    bool left_out() const { return left_.parts > 0; }  // whole parts, whose instruments are not there
 
     // The song as a MIDI file in written(), in three steps. The first two inside the lock of the
     // looper, the second once for each pattern, so that a note waits for no more than one of them.
@@ -87,6 +108,7 @@ public:
     void copy(const band::Looper &l, int track, int slot);
     size_t write();
     const uint8_t *written() const { return room_.written; }
+    uint8_t *written() { return room_.written; }
     // The settings of the instruments that write() puts into the file. prepare() makes them those
     // of the song, and whoever knows the instruments puts in what they are set to now, between
     // prepare() and write(). keep_sets() makes them those of the song, after it was saved

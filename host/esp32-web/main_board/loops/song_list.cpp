@@ -6,6 +6,10 @@
  *
  * The list: "QSL1", how many (1), then for each song its place (1), size (4), date (4), the
  * length of its name (1) and the name, and a CRC-32 of all before it. Little endian.
+ * A recovery copy: "QSC1", its id (4), the size of the MIDI file (4), the length of the name (1), the
+ * name and zeros up to 60 bytes, a CRC-32 of those, and the MIDI file.
+ * The song that is open: "QSO1", its size (4) and date (4) as in the list, its name and zeros up to
+ * 60 bytes, and a CRC-32 of those.
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -88,15 +92,8 @@ bool List::load()
 {
     uint8_t *const raw = raw_;
     size_t size = 0;
-    char name[kName];
-    size_t length = 0;
-    const Store::Is copy = store_->read(kCopyName, reinterpret_cast<uint8_t *>(name), sizeof name - 1, length);
-    if (copy == Store::Is::There) {
-        name[length] = 0;
-        size_t copy_size = 0;
-        uint8_t one;
-        has_copy_ = store_->read(kCopy, &one, 1, copy_size) == Store::Is::There && copy_size > 0;
-        put_name(copy_name_, bad_name(name) ? "" : name);
+    for (int place = 0; place < kCopies; place++) {
+        load_copy(place);
     }
     const Store::Is is = store_->read(kList, raw, kListBytes, size);
     for (Entry &e : entry_) {
@@ -109,6 +106,7 @@ bool List::load()
         unread_ = true;  // it starts empty, and the files stay
     }
     loaded_ = true;
+    ask_free();
     if (is != Store::Is::There) {
         return true;
     }
@@ -137,6 +135,7 @@ bool List::load()
         }
         e.used = true;
     }
+    load_open();
     return true;
 }
 
@@ -167,7 +166,7 @@ bool List::store_list()
 const char *List::fits(size_t size, size_t replaces)
 {
     const size_t more = size > replaces ? size - replaces : 0;
-    if (store_->free_bytes() < more + 2 * size + kListBytes) {
+    if (ask_free() < more + 2 * size + kListBytes) {
         return "The board is full. Delete a song first";
     }
     return nullptr;
@@ -220,6 +219,7 @@ const char *List::save(const char *name, const uint8_t *data, size_t size, uint3
         }
         return "The list of songs could not be stored";
     }
+    ask_free();
     return nullptr;
 }
 
@@ -282,6 +282,7 @@ const char *List::remove(const char *name)
     char file[24];
     path(was.place, file);
     store_->drop(file);  // if it stays, the next song at that place writes over it
+    ask_free();
     return nullptr;
 }
 
@@ -299,30 +300,128 @@ const char *List::read(const char *name, uint8_t *to, size_t room, size_t &size)
     return nullptr;
 }
 
-bool List::keep_copy(const char *name, const uint8_t *data, size_t size)
+void List::open_bytes(const char *name, uint8_t (&out)[kOpenBytes]) const
 {
-    if (size == 0 || store_->free_bytes() < size + kListBytes || !store_->save(kCopy, data, size) ||
-        !store_->save(kCopyName, name, strnlen(name, kName - 1))) {
+    memset(out, 0, sizeof out);
+    memcpy(out, "QSO1", 4);
+    const int i = *name ? find(name) : -1;
+    if (i >= 0) {
+        put32(out + 4, entry_[i].size);
+        put32(out + 8, entry_[i].date);
+        memcpy(out + 12, entry_[i].name, strnlen(entry_[i].name, kName - 1));
+    }
+    put32(out + sizeof out - 4, qsid::crc32(out, sizeof out - 4));
+}
+
+void List::set_open(const char *name)
+{
+    uint8_t now[kOpenBytes];
+    open_bytes(name, now);
+    if (memcmp(now, open_, sizeof now) != 0 && store_->save(kOpen, now, sizeof now)) {
+        memcpy(open_, now, sizeof now);
+    }
+}
+
+// The songs of the list have been read
+void List::load_open()
+{
+    uint8_t now[kOpenBytes];
+    size_t size = 0;
+    was_open_ = -1;
+    if (store_->read(kOpen, open_, sizeof open_, size) != Store::Is::There || size != sizeof open_ || open_[12 + kName - 1]) {
+        memset(open_, 0, sizeof open_);
+        return;
+    }
+    const char *const name = reinterpret_cast<const char *>(open_ + 12);
+    open_bytes(name, now);
+    if (*name && memcmp(now, open_, sizeof now) == 0) {
+        was_open_ = find(name);
+    }
+}
+
+void List::load_copy(int place)
+{
+    Copy &c = copy_[place];
+    c = Copy();
+    uint8_t head[kCopyHead];
+    size_t size = 0;
+    if (store_->read(copy_path(place), head, sizeof head, size) != Store::Is::There) {
+        return;
+    }
+    if (size == kCopyHead && memcmp(head, "QSC1", 4) == 0 && qsid::crc32(head, kCopyHead - 4) == get32(head + kCopyHead - 4)) {
+        char name[kName] = {};
+        memcpy(name, head + 13, std::min<size_t>(head[12], kName - 1));
+        put_name(c.name, bad_name(name) ? "" : name);
+        c.id = std::max<uint32_t>(get32(head + 4), 1);
+        next_id_ = std::max(next_id_, c.id + 1);
+    } else if (place == 0 && size > 4 && memcmp(head, "MThd", 4) == 0) {
+        char name[kName] = {};
+        size_t length = 0;
+        const bool named = store_->read(kCopyName, reinterpret_cast<uint8_t *>(name), sizeof name - 1, length) == Store::Is::There;
+        put_name(c.name, named && !bad_name(name) ? name : "");
+        c.id = 1;
+        old_copy_ = true;
+    }
+}
+
+bool List::keep_copy(int place, const char *name, uint8_t *data, size_t size)
+{
+    if (size == 0 || ask_free() < size + kCopyHead + kListBytes) {
         return false;
     }
-    has_copy_ = true;
-    put_name(copy_name_, name);
+    Copy &c = copy_[place];
+    const uint32_t id = next_id_;
+    memmove(data + kCopyHead, data, size);  // mostly a few KB
+    memset(data, 0, kCopyHead);
+    memcpy(data, "QSC1", 4);
+    put32(data + 4, id);
+    put32(data + 8, static_cast<uint32_t>(size));
+    data[12] = static_cast<uint8_t>(strnlen(name, kName - 1));
+    memcpy(data + 13, name, data[12]);
+    put32(data + kCopyHead - 4, qsid::crc32(data, kCopyHead - 4));
+    const bool ok = store_->save(copy_path(place), data, size + kCopyHead);
+    memmove(data, data + kCopyHead, size);
+    if (!ok) {
+        return false;
+    }
+    put_name(c.name, name);
+    c.id = id;
+    next_id_++;
+    if (place == 0 && old_copy_) {
+        old_copy_ = false;
+        store_->drop(kCopyName);
+    }
+    ask_free();
     return true;
 }
 
-bool List::read_copy(uint8_t *to, size_t room, size_t &size)
+bool List::read_copy(int place, uint8_t *to, size_t room, size_t &size)
 {
-    return has_copy_ && store_->read(kCopy, to, room, size) == Store::Is::There && size > 0;
+    if (!copy_[place].id || store_->read(copy_path(place), to, room, size) != Store::Is::There) {
+        return false;
+    }
+    if (place == 0 && old_copy_) {
+        return size > 0;
+    }
+    if (size <= kCopyHead || get32(to + 8) != size - kCopyHead) {
+        return false;  // not all of it
+    }
+    size -= kCopyHead;
+    memmove(to, to + kCopyHead, size);
+    return true;
 }
 
-void List::drop_copy()
+void List::drop_copy(int place)
 {
-    if (has_copy_) {
-        store_->drop(kCopy);
+    if (copy_[place].id) {
+        store_->drop(copy_path(place));
+        ask_free();
+    }
+    if (place == 0 && old_copy_) {
+        old_copy_ = false;
         store_->drop(kCopyName);
     }
-    has_copy_ = false;
-    copy_name_[0] = 0;
+    copy_[place] = Copy();
 }
 
 void List::list(Json &j)
@@ -346,7 +445,7 @@ void List::list(Json &j)
         j.obj().str("name", order[i]->name).num("size", order[i]->size).num("date", order[i]->date).end_obj();
     }
     j.end_arr();
-    j.num("free", static_cast<long long>(store_->free_bytes()));
+    j.num("free", static_cast<long long>(ask_free()));
     if (unread_ || lost_) {
         j.str("error", unread_ ? "The list of songs on the board could not be read, so it starts empty. Their files stay until songs are saved in their places"
                                : "The list of songs on the board was broken, so it starts empty. Their files stay until songs are saved in their places");

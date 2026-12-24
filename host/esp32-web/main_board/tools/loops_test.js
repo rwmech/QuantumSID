@@ -505,11 +505,12 @@
   const named = (s) => [0, 0xFF, 3, s.length, ...[...s].map((c) => c.charCodeAt(0))];
   const songBar = (what) => all.querySelector('.loop-songbar [data-do="' + what + '"]');
   const offerBox = () => all.querySelector('[data-box="song"]');
-  // The songs on the board are in a sheet that the Song key at the top opens
+  // The songs on the board are in a sheet that the File key at the top opens. For a screen reader
+  // and real keys see file_sheet_test.py
   const songKey = () => up('shelf');
   const sheet = () => all.querySelector('[data-box="shelf"]');
   const inSheet = (what, name) => sheet().querySelector('[data-do="' + what + '"]' + (name === undefined ? '' : '[data-name="' + name + '"]'));
-  const rows = () => [...sheet().querySelectorAll('.loop-songs [data-do="shelfOpen"]')].map((n) => n.textContent);
+  const rows = () => [...sheet().querySelectorAll('.loop-songs .loop-name')].map((n) => n.textContent);
   const asks = () => sheet().querySelector('.loop-ask');
   const reply = (words, typed) => {
     if (typed !== undefined) asks().querySelector('input').value = typed;
@@ -524,8 +525,8 @@
     dispatchEvent(e);
     return asked;
   };
-  const songIs = (name, unsaved) => state.loops.song.name === name && state.loops.song.unsaved === unsaved && songKey().textContent === (name || 'New song') + (unsaved ? ' *' : '');
-  // Load, and Don't save when it asks
+  const songIs = (name, unsaved) => state.loops.song.name === name && state.loops.song.unsaved === unsaved && songKey().textContent === 'File' + (name || 'Untitled') + (unsaved ? ' *' : '');
+  // Import, and Don't save when it asks
   let loadAsked = false;
   async function load() {
     inOffer('songLoad').click();
@@ -543,6 +544,271 @@
   }
   const inOffer = (what) => offerBox().querySelector('[data-do="' + what + '"]');
 
+  const recover = () => all.querySelector('[data-show="recover"]');
+  // As another page of the same board does it, this one is only told
+  const elsewhere = (body) => fetch('/api/songs', { method: 'POST', headers: { 'X-QuantumSID': '1' }, body: JSON.stringify(body) });
+  const middle = (n) => { const r = n.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+  const pressed = (n, detail = 1, [clientX, clientY] = middle(n)) => {  // with a mouse or a finger, unlike click()
+    const e = (type) => n.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, detail, clientX, clientY }));
+    if (e('mousedown')) n.focus?.();
+    e('click');
+  };
+
+  // Whether a press on Record counts. It records nothing: nobody but this hears it
+  function recordHears(at) {
+    const n = all.querySelector('[data-do="record"]');
+    let heard = 0;
+    const hear = (e) => { heard++; e.stopPropagation(); };
+    n.addEventListener('click', hear);
+    pressed(n, 1, at);
+    n.removeEventListener('click', hear);
+    return heard === 1;
+  }
+
+  const copyLines = () => [...recover().querySelectorAll('.loop-copy')];
+  async function dropCopies() {
+    while (copyLines().length) {
+      const n = copyLines().length;
+      copyLines()[0].querySelector('[data-do="recoverDrop"]').click();
+      await until(() => copyLines().length < n);
+    }
+  }
+  // Something that happens on the board just before it gets the next request about the songs
+  function justBefore(what) {
+    const real = window.fetch;
+    window.fetch = async (url, more) => {
+      if (url === '/api/songs' && more?.method === 'POST') {
+        window.fetch = real;
+        await what(real);
+      }
+      return real(url, more);
+    };
+  }
+
+  // What the sheet asks before a song is dropped, with First set and Third on the board and an empty song open
+  async function questions() {
+    const lost = 'The songs have changed meanwhile, so the question was taken back';
+    await dropCopies();
+    await test('a song without a note is not saved, says why, and the name is still there', async () => { inSheet('shelfSaveAs').click(); await until(() => asks()); reply('Save', 'Nothing yet'); },
+      () => toastIs(/^This song has no notes yet$/) && asks()?.querySelector('input').value === 'Nothing yet' && document.activeElement === asks().querySelector('input'), 8000);
+    await test('while a question is open the rest of the sheet can not be reached', null,
+      () => [...sheet().children].every((n) => n.inert === !n.matches('.loop-ask')) && sheet().children.length > 3);
+    await test('and again after Cancel', () => reply('Cancel'), () => ![...sheet().children].some((n) => n.inert));
+    await test('two presses on Open of a song that asks do not answer the question', async () => {
+      await putNotes(0, 1);
+      await until(() => songIs('', true));
+      await wait(500);
+      pressed(inSheet('shelfOpen', 'Third'));
+      pressed(asks().querySelectorAll('.key')[1]);  // of two quick taps each can count as a first one
+    }, () => asks() && songIs('', true));
+    await wait(450);
+    await test('nor do two on an answer press what is there next', () => { pressed(asks().querySelectorAll('.key')[2]); pressed(inSheet('shelfDelete', 'First set')); }, () => !asks() && songIs('', true));
+    await wait(450);
+    await test('after that a press counts', () => pressed(inSheet('shelfDelete', 'First set')), () => /^Delete First set\?/.test(asks()?.textContent));
+    await wait(450);
+    reply('Cancel');
+    await wait(450);
+    let far, near, lay;
+    await test('Record counts right after a key of the sheet, but not where that key was', () => {
+      lay = middle(inSheet('shelfDelete', 'First set'));
+      pressed(inSheet('shelfDelete', 'First set'));
+      far = recordHears();
+      near = recordHears(lay);
+    }, () => far && !near && !!asks());
+    await wait(450);
+    await test('and a moment later there too', () => { near = recordHears(lay); }, () => near);
+    reply('Cancel');
+    await wait(450);
+    await test('two on Duplicate make one copy', () => { pressed(inSheet('shelfDuplicate', 'Third')); pressed(inSheet('shelfDuplicate', 'Third')); }, () => rows().join() === 'First set,Third,Third 2', 8000);
+    await wait(300);
+    await test('and no other', null, () => rows().length === 3);
+    await wait(450);
+    await test('a press right after the rows have moved does nothing', async () => {
+      await elsewhere({ do: 'duplicate', name: 'First set' });
+      await listSongs();
+      pressed(inSheet('shelfDelete', 'First set'));
+    }, () => !asks() && rows().length === 4);
+    await elsewhere({ do: 'delete', name: 'First set 2' });
+    await listSongs();
+
+    await test('a question is taken back when its song is gone, and that is said', async () => {
+      inSheet('shelfDelete', 'Third 2').click();
+      await elsewhere({ do: 'delete', name: 'Third 2' });
+      await listSongs();
+    }, () => !asks() && toastIs(new RegExp(lost)) && rows().join() === 'First set,Third', 8000);
+    await test('or when another song is open, so Don\'t save does not drop that', async () => {
+      inSheet('shelfNew').click();
+      await until(() => asks());
+      await elsewhere({ do: 'open', name: 'Third' });
+    }, () => !asks() && toastIs(new RegExp(lost)) && songIs('Third', false) && row('Third')?.matches('.loop-open'), 8000);
+    await test('what was not saved is offered', null, () => !recover().hidden && recover().textContent.startsWith('Unsaved changes of Untitled, kept when another song was opened:'));
+    await test('Open brings it back', () => recover().querySelector('[data-do="recoverOpen"]').click(), () => songIs('', true) && loopAt(0).state !== 'empty' && recover().hidden && toastIs(/^Opened the copy of Untitled$/), 8000);
+    await test('a name is not given to another song than the one it was asked for', async () => {
+      inSheet('shelfSaveAs').click();
+      await until(() => asks());
+      await elsewhere({ do: 'open', name: 'Third' });
+    }, () => !asks() && toastIs(new RegExp(lost)) && songIs('Third', false), 8000);
+    await test('renamed on another page, the open song has that name in the list', () => elsewhere({ do: 'rename', name: 'Third', to: 'Three' }), () => songIs('Three', false) && rows().join() === 'First set,Three', 8000);
+    await test('and back', () => elsewhere({ do: 'rename', name: 'Three', to: 'Third' }), () => songIs('Third', false) && rows().join() === 'First set,Third', 8000);
+    await test('a song that another page has deleted is said, and leaves the list', async () => {
+      await elsewhere({ do: 'delete', name: 'Third' });
+      inSheet('shelfDuplicate', 'Third').click();
+    }, () => toastIs(/no song of that name/) && rows().join() === 'First set', 8000);
+
+    // A change made while Save is on its way
+    await test('what was changed while the song was saved is asked for again', async () => {
+      inSheet('shelfNew').click();
+      await until(() => asks());
+      reply('Save');
+      await until(() => asks()?.querySelector('input'));
+      const real = window.fetch;
+      window.fetch = async (url, more) => {
+        const answer = await real(url, more);
+        if (url === '/api/songs' && more?.method === 'POST') {
+          window.fetch = real;
+          await cmd({ do: 'transpose', track: 0, by: 1 });
+        }
+        return answer;
+      };
+      reply('Save', 'Third');
+    }, () => songIs('Third', true) && loopAt(0).state !== 'empty' && asks()?.textContent.startsWith('Third has changes that are not saved. Save them before a new song begins?'), 8000);
+    await test('Save once more, and the new song is open', () => reply('Save'), () => songIs('', false) && loopAt(0).state === 'empty' && rows().join() === 'First set,Third' && toastIs(/^Saved as Third\. A new song is open$/), 8000);
+    // Errors
+    await test('an error of the board is an alert', async () => {
+      text($('alarm'), '');
+      await putNotes(0, 1);
+      await cmd({ do: 'nonsense', track: 0 }).catch(() => {});
+      await send(0, '/api/loops', JSON.stringify({ do: 'nonsense' }));
+    }, () => $('alarm').textContent !== '' && $('alarm').textContent.endsWith($('toast').textContent));  // those before it are said with it
+    await test('and a result after it does not wipe it', () => say('Done'), () => $('said').textContent === 'Done' && $('alarm').textContent !== '');
+    await test('hush() is over with the connection, whatever the last state said', null, () => {
+      const [s, w] = [state, socket];
+      state = { ...s, loops: { ...s.loops, tracks: s.loops.tracks.map((l) => l && { ...l, state: 'over' }) } };
+      const during = hush();
+      socket = null;
+      const without = hush();
+      [state, socket] = [s, w];
+      return during && !without && !hush();
+    });
+    const was = hush;
+    hush = () => true;
+    const before = $('alarm').textContent;
+    await test('in a take results and errors wait', () => { say('Result 1'); say('Result 2'); say('Something is wrong', true); say('And this', true); return wait(1500); },
+      () => $('said').textContent === 'Done' && $('alarm').textContent === before);
+    await test('after it come the last result and every error', () => { hush = was; }, () => $('said').textContent === 'Result 2' && $('alarm').textContent === 'Something is wrong. And this');
+    await until(() => songIs('', true));
+    inSheet('shelfNew').click();
+    await until(() => asks());
+    reply("Don't save");
+    await until(() => songIs('', false));
+  }
+
+  // The copies that the board keeps, with First set and Third on it, an empty song open and the sheet too
+  async function twoCopies() {
+    const lines = copyLines, heads = () => lines().map((n) => n.querySelector('span').textContent).join('|');
+    const drop = (i) => lines()[i].querySelector('[data-do="recoverDrop"]').click();
+    const kept = 'Unsaved changes of First set, kept when another song was opened:', goes = 'Unsaved changes of Untitled, kept when another song was opened';
+    const asksThat = (key, words) => async () => { key().click(); await until(() => asks()); const now = asks().textContent; reply('Cancel'); if (!words.test(now)) throw new Error(now); };
+    await dropCopies();
+    await putNotes(0, 1);
+    await until(() => songIs('', true));
+    await elsewhere({ do: 'open', name: 'First set' });
+    await until(() => songIs('First set', false));
+    await cmd({ do: 'transpose', track: 0, by: 1 });
+    await until(() => songIs('First set', true));
+    await test('two copies are offered, the newer one first', () => elsewhere({ do: 'new' }), () => heads() === kept + '|' + goes + ':' && songIs('', false), 8000);
+    await test('each with keys that say which one', null, () => [...recover().querySelectorAll('button')].map((k) => k.getAttribute('aria-label')).join()
+      === 'Open the copy of First set,Throw away the copy of First set,Open the copy of Untitled,Throw away the copy of Untitled');
+    const openOlder = async () => { lines()[1].querySelector('[data-do="recoverOpen"]').click(); await until(() => lines().length === 1); };
+    await test('Open of the older one opens that, and the newer one waits on', openOlder, () => songIs('', true) && heads() === kept, 8000);
+    await elsewhere({ do: 'new' });
+    await until(() => lines().length === 2);
+    await test('and it goes by which one is older, not by its name', openOlder, () => songIs('First set', true) && heads() === goes + ':', 8000);
+    await elsewhere({ do: 'new' });
+    await until(() => lines().length === 2 && songIs('', false));
+    text($('toast'), '');
+    await test('once the open song needs a copy too, the line of the older one says that it goes', () => putNotes(0, 1),
+      () => heads() === kept + '|' + goes + '. The next copy of the open song takes its place, within 30 seconds:', 8000);
+    await test('and that is said', null, () => toastIs(/^The next copy of the open song takes the place of the copy of Untitled\. To keep that one, open it/));
+    text($('toast'), '');
+    await test('once', () => cmd({ do: 'transpose', track: 0, by: 1 }), async () => { await wait(300); return $('toast').textContent === ''; });
+    await test('New says which copy goes', asksThat(() => inSheet('shelfNew'), /If not, the board keeps a copy in place of the copy of Untitled that waits\./), () => !asks() && lines().length === 2);
+    await test('and Open of that one, that the other goes', asksThat(() => lines()[1].querySelector('[data-do="recoverOpen"]'), /before the copy of Untitled is opened\? If not, the board keeps a copy in place of the copy of First set that waits\./), () => !asks() && lines().length === 2);
+    await test('after 30 seconds the older one is gone, the newer one is not', () => fetch('/__late'), () => heads() === kept && songIs('', true), 8000);
+    await test('Open of a copy opens that one, and what was open waits', async () => {
+      lines()[0].querySelector('[data-do="recoverOpen"]').click();
+      await until(() => asks());
+      reply("Don't save");
+    }, () => songIs('First set', true) && heads() === goes + ':' && toastIs(/^Opened the copy of First set$/), 8000);
+    await test('Throw away drops the one of its line', () => drop(0), () => recover().hidden && songIs('First set', true), 8000);
+
+    // The board can not keep the copy that the question promised
+    await test('nothing is done when the copy can not be kept, and that is said', async () => {
+      inSheet('shelfNew').click();
+      await until(() => /If not, the board keeps a copy\.$/.test(asks()?.querySelector('p').textContent));
+      justBefore((real) => real('/__room?4000'));
+      reply("Don't save");
+    }, () => toastIs(/^The board is full, so no copy of the open song could be kept, and nothing was done/) && songIs('First set', true) && !asks(), 8000);
+    await test('nor by Open', async () => { if ((await elsewhere({ do: 'open', name: 'Third', unsaved: 'copy', over: 0 })).ok) throw new Error('it was opened'); }, () => songIs('First set', true));
+    await test('the next question says that it is lost', () => inSheet('shelfNew').click(), () => /If not, they are lost, as the board has no room for a copy\./.test(asks()?.textContent), 8000);
+    await test("which Don't save does then", () => reply("Don't save"), () => songIs('', false) && toastIs(/^A new song is open$/), 8000);
+    await fetch('/__room?12451840');
+    await dropCopies();
+
+    // Another page changes the open song, and this one has not heard of it yet
+    await elsewhere({ do: 'open', name: 'First set' });
+    await until(() => songIs('First set', false));
+    justBefore((real) => real('/api/loops', { method: 'POST', headers: { 'X-QuantumSID': '1' }, body: JSON.stringify({ do: 'transpose', track: 0, unit: unitAt(1).id, by: 1, slot: loopAt(0).slot, changed: loopAt(0).changed }) }));
+    await test('a change of another page just before is not dropped without a question', () => inSheet('shelfNew').click(),
+      () => toastIs(/^The open song was changed just now and is not saved, so nothing was done/) && songIs('First set', true), 8000);
+    await elsewhere({ do: 'new', unsaved: 'lose' });
+    await until(() => songIs('', false));
+  }
+
+  // A song has loops of an instrument that is taken out of the band while it is open, or before
+  async function instrumentAway() {
+    const { id, name } = unitAt(2), missing = () => sheet().querySelector('.loop-missing')?.textContent || '';
+    await putNotes(0, 1);
+    await putNotes(1, 1);
+    await until(() => songIs('', true));
+    inSheet('shelfSaveAs').click();
+    await until(() => asks());
+    reply('Save', 'Duo');
+    await until(() => songIs('Duo', false));
+    const size = () => shelfList.songs.find((s) => s.name === 'Duo').size, whole = size();
+    await test('an instrument leaves: the sheet says that its loops are not here', () => post('/api/band', { do: 'remove', place: 2, id }),
+      () => missing().startsWith('Loops of ' + name + ' in this song are not here.') && songIs('Duo', false), 8000);
+    await test('Save asks before it drops them from the song', () => inSheet('shelfSave').click(),
+      () => asks()?.textContent.startsWith('Duo has loops of ' + name + ' that are not here. Saving it drops them from it.') && document.activeElement.textContent === 'Cancel');
+    await test('Cancel leaves the song as it is on the board', async () => { reply('Cancel'); await listSongs(); }, () => !asks() && size() === whole);
+    await test('Save as keeps what is here under another name', async () => {
+      inSheet('shelfSave').click();
+      await until(() => asks());
+      reply('Save as');
+      await until(() => asks()?.querySelector('input')?.value === 'Duo 2');
+      reply('Save');
+    }, () => songIs('Duo 2', false) && !missing() && size() === whole, 8000);
+    await test('Open says whose loops are not here', () => inSheet('shelfOpen', 'Duo').click(),
+      () => songIs('Duo', false) && toastIs(new RegExp('^Opened Duo without the loops of ' + name + ', which are not here$')) && missing() !== '', 8000);
+    await test('the question before New asks for them too', async () => {
+      await cmd({ do: 'transpose', track: 0, by: 1 });
+      await until(() => songIs('Duo', true));
+      inSheet('shelfNew').click();
+      await until(() => asks());
+      reply('Save');
+    }, () => /that are not here\. Saving it before a new song begins drops them/.test(asks()?.textContent), 8000);
+    await test('and goes on after Save without them', () => reply('Save without them'), () => songIs('', false) && toastIs(/^Saved as Duo\. A new song is open$/) && size() < whole, 8000);
+    for (const one of ['Duo', 'Duo 2']) await elsewhere({ do: 'delete', name: one });
+    await post('/api/band', { do: 'add', id });
+    await until(() => unitAt(2)?.here && loopAt(1).state !== 'empty', 8000);
+    await post('/api/band', { do: 'rename', place: 2, id, name });
+    await cmd({ do: 'clear', track: 1 });
+    await until(() => songIs('', false) || loopAt(1).state === 'empty');
+    if (songNow().unsaved) await elsewhere({ do: 'new', unsaved: 'lose' });
+    await listSongs();
+  }
+
+  const row = (name) => [...sheet().querySelectorAll('.loop-songs tr')].find((r) => r.querySelector('.loop-name')?.textContent === name);
   async function songs() {
     const before = (await board(0)).map((e) => JSON.stringify(e)).sort().join();
     const loads = [];  // what each Load told the board
@@ -554,20 +820,23 @@
     await test('a song without an order of scenes can not be played', null, () => songBar('songPlay').disabled && songBar('songStop').disabled
       && /No order of scenes/.test(all.querySelector('[data-show="songPlace"]').textContent));
     // Songs kept on the board
-    await test('the Song key at the top says the song is new and not saved', null, () => songIs('', true) && songKey().getAttribute('aria-expanded') !== 'true');
+    await test('the File key at the top says the song has no name and is not saved', null, () => songIs('', true) && songKey().textContent === 'FileUntitled *' && songKey().getAttribute('aria-expanded') === 'false');
     await test('it opens a sheet with the songs on the board, none yet', () => songKey().click(),
-      () => !sheet().hidden && songKey().getAttribute('aria-expanded') === 'true' && /No songs on the board yet/.test(sheet().textContent) && /0 of 64 songs/.test(sheet().textContent));
+      () => sheet().open && songKey().getAttribute('aria-expanded') === 'true' && /Songs you save on the board come up here to be opened\. Import MIDI brings one/.test(sheet().textContent) && /0 of 64 songs/.test(sheet().textContent));
+    const words = () => [...sheet().querySelectorAll('button')].map((k) => k.textContent).join();
+    await test('with none it has the commands of the open song, and says where songs to open come up', null,
+      () => words() === 'New,Save,Save as,Import MIDI,Export MIDI,Close' && [...sheet().querySelectorAll('h2')].map((h) => h.textContent).join() === 'File, Untitled,Open a song' && !sheet().querySelector('table'));
     // What a song keeps of the instruments. The mock has no conductor, /__sounds says how many
     const keptLine = () => sheet().querySelector('.loop-kept')?.textContent || '';
     await test('the sheet says that Save keeps the sounds of the instruments', null, () => keptLine() === 'Save keeps the sounds of every instrument with the song.');
-    await test('and how many a song keeps', () => fetch('/__sounds?2'), () => /^This song keeps the sounds of 2 instruments\. Open, and Play song from the beginning/.test(keptLine()));
+    await test('and how many a song keeps', () => fetch('/__sounds?2'), () => /^Keeps the sounds of 2 instruments\. Open and Play song set them again\.$/.test(keptLine()));
     await test('one is one instrument', () => fetch('/__sounds?1'), () => /sounds of 1 instrument\./.test(keptLine()));
     await fetch('/__sounds?0');
     await until(() => /^Save keeps/.test(keptLine()));
-    await test('Save asks for a name, as the song has none', () => inSheet('shelfSave').click(), () => asks()?.querySelector('input') && /Save the new song as/.test(asks().textContent));
+    await test('Save asks for a name, as the song has none', () => inSheet('shelfSave').click(), () => asks()?.querySelector('input') && /Save this song as/.test(asks().textContent));
     await test('and keeps it under that name', () => reply('Save', '  First set '),
       () => songIs('First set', false) && rows().join() === 'First set' && sheet().querySelector('.loop-open [data-name="First set"]') && toastIs(/Saved as First set/) && state.loops.song.title === 'First set', 8000);
-    // What would be downloaded. The page may not fetch a blob: back, its rules allow no such thing
+    // What would be exported. The page may not fetch a blob: back, its rules allow no such thing
     let saved = null, blob = null;
     const click = HTMLAnchorElement.prototype.click, made = URL.createObjectURL;
     HTMLAnchorElement.prototype.click = function () { saved = { href: this.href, name: this.download }; };
@@ -581,10 +850,10 @@
     URL.createObjectURL = (b) => { blob = b; return made(b); };
     HTMLAnchorElement.prototype.click = function () { saved = { href: this.href, name: this.download }; };
     saved = null;
-    // As it was saved: with the date of the Save, which the list has, and not that of the download
+    // As it was saved: with the date of the Save, which the list has, and not that of the export
     const kept = (await (await fetch('/api/songs')).json()).songs.find((one) => one.name === 'First set');
     const asSaved = new Uint8Array(await (await fetch('/api/song.mid?date=' + kept?.date)).arrayBuffer());
-    await test('one kept on the board comes down as it was saved', () => inSheet('shelfDownload', 'First set').click(),
+    await test('one kept on the board comes down as it was saved', () => inSheet('shelfExport', 'First set').click(),
       async () => saved?.name === 'First set.mid' && blob && asSaved.length > 100 && new Uint8Array(await blob.arrayBuffer()).join() === asSaved.join(), 8000);
     saved = null;
     await test('renamed, it is the open song still, and Enter says yes', async () => {
@@ -599,12 +868,40 @@
     URL.createObjectURL = made;
     await test('back to its name', async () => { inSheet('shelfRename', '***').click(); await until(() => asks()); reply('Rename', 'First set'); }, () => songIs('First set', false) && rows().join() === 'First set', 8000);
     await test('a name that is taken, also in other letters, is refused', async () => { inSheet('shelfSaveAs').click(); await until(() => asks()); reply('Save', 'FIRST SET'); },
-      () => toastIs(/already/) && rows().join() === 'First set' && songIs('First set', false), 8000);
+      () => toastIs(/already/) && rows().join() === 'First set' && songIs('First set', false) && asks()?.querySelector('input').value === 'FIRST SET', 8000);
+    reply('Cancel');
     await test('so is one with a dot at the end', async () => { inSheet('shelfSaveAs').click(); await until(() => asks()); reply('Save', 'Take two.'); },
-      () => toastIs(/dot/) && rows().length === 1, 8000);
-    await test('Save as new keeps another, and opens it', async () => { inSheet('shelfSaveAs').click(); await until(() => asks()); reply('Save', '<b>Second</b>'); },
+      () => toastIs(/dot/) && rows().length === 1 && asks()?.querySelector('input').value === 'Take two.', 8000);
+    reply('Cancel');
+    await test('Save as keeps another, and opens it', async () => { inSheet('shelfSaveAs').click(); await until(() => asks()); reply('Save', '<b>Second</b>'); },
       () => songIs('<b>Second</b>', false) && rows().join() === '<b>Second</b>,First set' && /2 of 64 songs/.test(sheet().textContent), 8000);
-    await test('names from the board are only text', null, () => !sheet().querySelector('b') && !songKey().querySelector('b'));
+    await test('names from the board are only text', null, () => !sheet().querySelector('b') && !songKey().querySelector('span b'));
+    const keysOf = (name) => [...row(name).querySelectorAll('button')].filter((k) => !k.matches('.loop-name'));
+    await test('a row begins with a lit Open, then the name, and has the four other keys at its end', null,
+      () => keysOf('First set').map((k) => k.textContent).join() === 'Open,Rename,Duplicate,Export,Delete' && row('First set').querySelector('button') === keysOf('First set')[0] && keysOf('First set')[0].matches('.lit'));
+    await test('that of the open song is marked, and its Open is not lit and says it opens it again', null,
+      () => row('<b>Second</b>').matches('.loop-open') && keysOf('<b>Second</b>')[0].textContent === 'Open again' && !keysOf('<b>Second</b>')[0].matches('.lit') && !row('First set').matches('.loop-open'));
+    if (matchMedia('(pointer: coarse)').matches) await test('all of them are large enough for a finger', null, () => keysOf('First set').every((k) => k.offsetWidth >= 40 && k.offsetHeight >= 40));
+    const nasty = '<img src=x onerror=1>';
+    await test('a song with the name of a picture is kept under it', async () => { inSheet('shelfSaveAs').click(); await until(() => asks()); reply('Save', nasty); },
+      () => songIs(nasty, false) && rows().join() === '<b>Second</b>,' + nasty + ',First set', 8000);
+    await test('and is text in the row, on the key at the top and in what is said', null,
+      () => !document.querySelector('img') && row(nasty) && keysOf(nasty)[4].getAttribute('aria-label') === 'Delete ' + nasty && songKey().getAttribute('aria-label') === 'File, ' + nasty + ', saved' && toastIs(/^Saved as <img src=x onerror=1>$/));
+    await test('Open in a row opens that one', () => keysOf('<b>Second</b>')[0].click(), () => songIs('<b>Second</b>', false) && toastIs(/^Opened <b>Second/), 8000);
+    await test('so does its name', () => row(nasty).querySelector('.loop-name').click(), () => songIs(nasty, false), 8000);
+    await test('after a change Open says it goes back to the saved one, and asks first', async () => {
+      await cmd({ do: 'transpose', track: 0, by: 1 });
+      await until(() => keysOf(nasty)[0].textContent === 'Open saved');
+      keysOf(nasty)[0].click();
+    }, () => asks() && asks().textContent.startsWith(nasty + ' has changes that are not saved. Save them before the saved ' + nasty + ' is opened? If not, the board keeps a copy.') && !sheet().querySelector('img') && songIs(nasty, true), 8000);
+    await test("which Don't save does", () => reply("Don't save"), () => songIs(nasty, false) && keysOf(nasty)[0].textContent === 'Open again', 8000);
+    await test('and it goes', async () => {
+      keysOf('<b>Second</b>')[0].click();
+      await until(() => songIs('<b>Second</b>', false));
+      inSheet('shelfDelete', nasty).click();
+      await until(() => asks());
+      reply('Delete');
+    }, () => rows().join() === '<b>Second</b>,First set', 8000);
     await test('Duplicate makes a copy with a number', () => inSheet('shelfDuplicate', '<b>Second</b>').click(),
       () => rows().join() === '<b>Second</b>,<b>Second</b> 2,First set' && toastIs(/Copied as <b>Second<\/b> 2/) && songIs('<b>Second</b>', false), 8000);
     await test('Delete asks first, and Cancel keeps it', async () => { inSheet('shelfDelete', '<b>Second</b> 2').click(); await until(() => asks()); reply('Cancel'); },
@@ -614,7 +911,7 @@
     await test('deleting the open song makes it new and not saved', async () => { inSheet('shelfDelete', '<b>Second</b>').click(); await until(() => asks()); reply('Delete'); },
       () => songIs('', true) && rows().join() === 'First set', 8000);
     await test('opening another asks first, as this one is not saved', () => inSheet('shelfOpen', 'First set').click(),
-      () => asks() && /The new song has changes that are not saved/.test(asks().textContent) && [...asks().querySelectorAll('.key')].map((k) => k.textContent).join() === "Save,Don't save,Cancel");
+      () => asks() && asks().textContent.startsWith('The open song is not saved and has no name yet. Save it before First set is opened? If not, the board keeps a copy.') && [...asks().querySelectorAll('.key')].map((k) => k.textContent).join() === "Save,Don't save,Cancel");
     await test('Cancel leaves all as it was', () => reply('Cancel'), () => !asks() && songIs('', true));
     await test("Don't save opens it", async () => { inSheet('shelfOpen', 'First set').click(); await until(() => asks()); reply("Don't save"); },
       async () => songIs('First set', false) && (await board(0)).map((e) => JSON.stringify(e)).sort().join() === before, 8000);
@@ -626,7 +923,10 @@
       reply('Save');
       await until(() => asks()?.querySelector('input'));
       reply('Save', 'Third');
-    }, () => rows().join() === 'First set,Third' && songIs('', false) && loopAt(0).state === 'empty', 8000);
+    }, () => rows().join() === 'First set,Third' && songIs('', false) && loopAt(0).state === 'empty' && toastIs(/^Saved as Third\. A new song is open$/), 8000);
+    await questions();
+    await twoCopies();
+    await instrumentAway();
     await test('opened, a change, and Save puts it in its place without asking', async () => {
       inSheet('shelfOpen', 'Third').click();
       await until(() => songIs('Third', false));
@@ -634,36 +934,48 @@
       await until(() => songIs('Third', true));
       inSheet('shelfSave').click();
     }, () => !asks() && songIs('Third', false) && rows().join() === 'First set,Third', 8000);
-    await test('Escape closes the sheet', () => sheet().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), () => sheet().hidden && songKey().getAttribute('aria-expanded') === 'false');
+    await test('Escape closes the sheet', () => sheet().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), () => !sheet().open && songKey().getAttribute('aria-expanded') === 'false');
     // A restart of the board with changes that were not saved
-    const recover = () => all.querySelector('[data-show="recover"]');
-    await test('closing the page asks while the song is not saved', async () => { await cmd({ do: 'transpose', track: 0, by: 1 }); await until(() => state.loops.song.unsaved); },
-      () => closing(), 8000);
-    const unsavedEvents = (await board(0)).map((e) => JSON.stringify(e)).join();
     const restart = async () => {  // the connection goes with it, and comes back by itself
       const before = socket;
       await fetch('/__restart');
       await until(() => socket && socket !== before, 8000);
     };
+    await test('after a restart a saved song is open again, and there is nothing to ask', restart, () => songIs('Third', false) && loopAt(0).state !== 'empty' && recover().hidden && !closing(), 8000);
+    await test('closing the page asks while the song is not saved', async () => { await cmd({ do: 'transpose', track: 0, by: 1 }); await until(() => state.loops.song.unsaved); },
+      () => closing(), 8000);
+    const unsavedEvents = (await board(0)).map((e) => JSON.stringify(e)).join();
     await test('after a restart the changes are offered', restart,
-      () => !recover().hidden && recover().textContent.startsWith('Unsaved changes of Third from before the restart:') && songIs('', false) && loopAt(0).state === 'empty', 8000);
-    await test('and nothing is asked when the page closes now', null, () => !closing());
-    await test('Open puts them back, still not saved', () => recover().querySelector('[data-do="recoverOpen"]').click(),
-      async () => recover().hidden && songIs('Third', true) && (await board(0)).map((e) => JSON.stringify(e)).join() === unsavedEvents, 8000);
-    await test('Throw away drops them after another restart', async () => {
-      await restart();
-      await until(() => !recover().hidden);
-      recover().querySelector('[data-do="recoverDrop"]').click();
-    }, () => recover().hidden && state.loops.song.copy === null && songIs('', false), 8000);
+      () => !recover().hidden && recover().textContent.startsWith('Unsaved changes of Third from before the restart:') && songIs('', true) && loopAt(0).state !== 'empty', 8000);
+    await test('the loops are back too and in no saved song, so closing the page asks', null, () => closing());
+    await test('and New, which says that they are kept beside the changes that wait', () => { openShelf(true); inSheet('shelfNew').click(); },
+      () => /^The open song is not saved and has no name yet\. Save it before a new song begins\? If not, the board keeps a copy\./.test(asks()?.textContent), 8000);
+    await test('Cancel keeps them', () => { reply('Cancel'); openShelf(false); }, () => songIs('', true) && loopAt(0).state !== 'empty');
+    await test('Open puts them back, still not saved, and what was there takes their place', async () => {
+      recover().querySelector('[data-do="recoverOpen"]').click();
+      await until(() => /before the copy of Third is opened/.test(asks()?.textContent));
+      reply("Don't save");
+    }, async () => recover().textContent.startsWith('Unsaved changes of Untitled, kept when another song was opened:') && songIs('Third', true) && (await board(0)).map((e) => JSON.stringify(e)).join() === unsavedEvents, 8000);
+    await test('after another restart both are there still', restart, () => recover().querySelectorAll('.loop-copy').length === 2 && songIs('', true), 8000);
+    const newer = copyLines()[0]?.textContent;
+    await test('two presses on Throw away throw one copy away, not the next one too', async () => {
+      await wait(450);
+      pressed(copyLines()[1].querySelector('[data-do="recoverDrop"]'));
+      await until(() => copyLines().length === 1);
+      pressed(copyLines()[0].querySelector('[data-do="recoverDrop"]'), 1);
+      await wait(300);
+    }, () => copyLines().length === 1 && copyLines()[0].textContent === newer, 8000);
+    await test('and on that one, none is left', dropCopies, () => recover().hidden && state.loops.song.copies.length === 0 && songIs('', true), 8000);
     await test('the board full is said', async () => {
       await fetch('/__room?4000');
-      songKey().click();
+      openShelf(true);
       await until(() => inSheet('shelfSaveAs'));
       await putNotes(0, 1);
       inSheet('shelfSaveAs').click();
       await until(() => asks());
       reply('Save', 'Big');
-    }, () => toastIs(/board is full/) && rows().join() === 'First set,Third', 8000);
+    }, () => toastIs(/board is full/) && rows().join() === 'First set,Third' && asks()?.querySelector('input').value === 'Big', 8000);
+    reply('Cancel');
     await fetch('/__room?12451840');
 
     const other = midiFile([
@@ -678,8 +990,8 @@
       pick(offerBox().querySelector('[data-part="1"]'), '-1');
     }, () => offer.parts[0].to === 1 && offer.parts[1].to === -1 && [...offerBox().querySelector('[data-part="0"]').options].some((o) => o.textContent === unitName(2)));
     await test('its sounds are not taken unless asked', null, () => !offerBox().querySelector('[data-do="songPrograms"]').checked && offer.programs === false);
-    await test('loaded, it is in place of all loops', load,
-      () => offerBox().hidden && loopAt(0).state === 'empty' && loopAt(1).state !== 'empty' && toastIs(/Loaded/), 8000);
+    await test('Import, it is in place of all loops', () => { if (inOffer('songLoad').textContent !== 'Import') throw new Error(inOffer('songLoad').textContent); return load(); },
+      () => offerBox().hidden && loopAt(0).state === 'empty' && loopAt(1).state !== 'empty' && toastIs(/^Imported other\.mid/), 8000);
     await test('and the board was told so', null, () => loads.length === 1 && loads[0].programs === false && loads[0].to.join() === '1,-1' && loads[0].serial >= 0);
     await test('the notes are those of the file', null, async () => {
       const keys = (await (async () => { await inLine; const v = new DataView(await (await fetch('/api/loop?track=1&slot=' + loopAt(1).slot)).arrayBuffer()); return Array.from({ length: v.getUint16(4, true) }, (_, i) => readEvent(v, 8 + i * 8)); })())
@@ -698,7 +1010,15 @@
       offerBox().querySelector('[data-do="songPrograms"]').click();
       await until(() => offer.programs === true);
       await load();
-    }, () => offerBox().hidden && loads.length === 2 && loads[1].programs === true && loadAsked, 8000);
+    }, () => offerBox().hidden && loads.length === 2 && loads[1].programs === true && loads[1].unsaved === 'copy' && loadAsked, 8000);
+    await test('the question about a file is taken back when another one comes', async () => {
+      choose(other, 'a.mid');
+      await until(() => offer && !offerBox().hidden);
+      inOffer('songLoad').click();
+      await until(() => /before a\.mid is imported/.test(asks()?.textContent));
+      choose(other, 'b.mid');
+    }, () => !asks() && toastIs(/taken back/) && offer?.file === 'b.mid' && loads.length === 2, 8000);
+    inOffer('songCancel').click();
     await test('a file that somebody else sent meanwhile is said, and nothing is loaded', async () => {
       choose(other, 'other.mid');
       await until(() => offer && !offerBox().hidden);
@@ -728,7 +1048,7 @@
     inOffer('songCancel').click();
 
     await test('what is not a MIDI file is refused by the board', () => choose(new TextEncoder().encode('hello, not music')), () => offerBox().hidden && $('toast').classList.contains('show')
-      && !/Loaded/.test($('toast').textContent), 8000);
+      && !/Imported/.test($('toast').textContent), 8000);
     let asked = 0;
     const real = window.fetch;
     window.fetch = (url, more) => { asked += String(url).startsWith('/api/song'); return real(url, more); };
@@ -790,7 +1110,7 @@
         await until(() => songKey().getAttribute('aria-expanded') !== 'true');
         await look('with the sheet closed');
         if (songKey().getAttribute('aria-expanded') !== 'true') songKey().click();
-        await until(() => songKey().getAttribute('aria-expanded') === 'true' && all.querySelector('.loop-shelf:not([hidden]) button'));
+        await until(() => songKey().getAttribute('aria-expanded') === 'true' && all.querySelector('.loop-shelf[open] button'));
         await look('in the song sheet');
       } finally {
         if (songKey().getAttribute('aria-expanded') === 'true') songKey().click();

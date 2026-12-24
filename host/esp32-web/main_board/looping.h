@@ -72,8 +72,10 @@ public:
         band::Pattern pattern;
         uint8_t file[kMostFile];
         song_json::Room song;
+        static_assert(song_json::Room::kMore >= song_list::kCopyHead, "a recovery copy has a head");
         song_list::List songs;  // kept on the board
         Conductor::View band;  // who is where, for a song
+        loop_json::View seen;  // what news() saw last
         LoopTurns turns[kPlaces];  // which settings the loops turn, and which somebody does
     };
 
@@ -90,6 +92,7 @@ public:
     {
         looper_.count_from(n);
         songs_.count_from(n);
+        opened_ = n;
     }
 
     // All that is due. To be called at the time that comes back, and whenever something was played
@@ -101,7 +104,8 @@ public:
     // of_song: the number of the scenes and the order, see song_json::Songs::changed()
     const char *change(const cJSON *body, int64_t now, uint32_t &changed, uint32_t *of_song = nullptr);
     const char *edit(const uint8_t *data, size_t size, int64_t now, uint32_t &changed);
-    void look(loop_json::View &v, int64_t now);
+    bool playing(int64_t now);  // or recording, any of them
+    void look(loop_json::View &v, int64_t now, bool page = false);  // page: it is shown to somebody
     // After a change of the clock from the page, so that undo can take it back: {"do": "tempo"} or
     // {"do": "beats"}, with the tempo and beats from before it. Only a change that the clock took is
     // a step, so one that was refused is none. Anything else is no step. Not with the lock of the
@@ -117,13 +121,21 @@ public:
     const char *load_song(const cJSON *body, int64_t now, Json &left);
     size_t write_song(int64_t date, int64_t now);  // into song_written(). 0 if it does not fit
     const uint8_t *song_written() const { return songs_.written(); }
+    const char *why_not_written();  // after a 0, in words
 
     // Songs kept on this board, see loops/song_list.h. From the task of the web server, holding the
     // file (below) for the whole call. {"do": "save"} into the open song, or as "saveAs" with
     // "name" when it has none; "saveAs", "open", "duplicate" and "delete" with "name"; "rename"
-    // with "name" and "to"; "read" with "name" puts it at song_file(); "new"; "recover" opens the recovery copy, "forget" drops it. "date":
+    // with "name" and "to"; "read" with "name" puts it at song_file(); "new"; "recover" opens a recovery copy, "forget" drops it. "date":
     // seconds since 1970, as the page knows it. Null, or what is wrong in words. out: "name" of
-    // the song that was made or opened
+    // the song that was made or opened. Both with "copy", its id, or the newest one without.
+    // "open" and "recover" have "missing" there, the names of the instruments whose loops were left
+    // out since they are not here. "save" into a song whose file has such loops is refused, unless it
+    // has "without": true.
+    // "new", "open", "recover" and load_song() take the place of what is open. "unsaved" says what
+    // is known of that: false, it is saved, and if it is not, nothing is done. "copy": the board keeps a
+    // copy, and if it can not, nothing is done. With "over", the id of the waiting copy that goes for
+    // it when there is no free place. "lose": it may be lost. Without it, as "copy"
     void use_shelf(song_list::Store &store) { room_.songs.use(store); }
     const char *shelf(const cJSON *body, int64_t now, Json &out);
     void shelf_list(Json &j) { room_.songs.list(j); }
@@ -137,7 +149,8 @@ public:
     }
     void give_file() { file_user_ = 0; }
     // Housekeeping, holding nothing: reads the list once the files are there, and keeps a recovery
-    // copy every 30 s while the song has changes that are not saved. And sends the settings of the
+    // copy every 30 s while the song has changes that are not saved. With no free place it goes over
+    // the oldest one, once a page has said so for 30 s, see look(). And sends the settings of the
     // song to an instrument that could not take them when the song was loaded or played
     void keep_copy(int64_t now);
     static constexpr int64_t kCopyUs = 30000000;
@@ -183,8 +196,15 @@ private:
         Mark stored, seen;
         int64_t changed_at = 0, since = 0;  // the last change, and the first one that is not stored
         int64_t again_at = 0;
-        uint32_t name = 0;   // a hash of what it is called, which goes into the song
+        char called[band::kNameSize] = {};  // which goes into the song
         bool named = false;  // since it is Ready
+        uint32_t sum = 0;    // the checksum of its file
+    };
+    struct Gone {  // an instrument that left since the song was opened or saved, and its file
+        uint8_t id[6];
+        uint32_t sum;  // 0 if the file is not what it had here
+        bool loops;    // it took some along that the song had, and they are not back
+        char called[band::kNameSize];
     };
     struct Options {
         uint8_t lead_in, new_bars;
@@ -279,17 +299,61 @@ private:
     bool knows_options_ = false;
     int64_t options_again_ = 0;
     // The song kept on the board that is open: its name, "" for a new one. It is not saved while
-    // the past has changed since saved_, or it was taken from elsewhere (dirty_). With the file
+    // song_state() is not saved_, or when it has what never was in its file (dirty_). One without a
+    // name is not saved as long as there is anything in it. With the file, and under the lock
     char name_[song_list::kName] = {};
     bool dirty_ = false;
     uint32_t saved_ = 0, copied_ = 0;
+    uint32_t opened_ = 0;  // another number for each song that is opened, so that a question of the page is for this one
+    uint32_t joined_ = 0;  // counts instruments that brought loops
+    Gone gone_[kPlaces] = {};
+    unsigned gone_at_ = 0;
+    // The loops that the file of the open song has for each track and that were left out, because no
+    // instrument was there: song_json::loops_sum() of them, or 0. Until they are back, or the song is
+    // saved without them
+    uint32_t left_[band::kTracks] = {};
+    // After a restart the loops come back with their instruments, one after the other. While all that
+    // are back are those of the song that was open then, they are in a saved song, and once none is
+    // missing that song is open again. Only while nobody has changed anything (started_)
+    uint32_t started_ = 0;  // song_state() at the start
+    struct Back {
+        bool on = false, known = false, same = false;  // known: sum and sound are what its file has
+        char name[song_list::kName] = {};              // of that song. Its entry of the list can be another's by now
+        uint32_t joined = 0;                           // same is for that joined_
+        uint32_t sum[band::kTracks] = {}, sound[band::kTracks] = {};  // 0 in sum: no loops
+    } back_;
+    bool is_back() const { return back_.on && back_.same && back_.joined == joined_ && song_state() == started_; }
+    void bring_back(int64_t now);  // housekeeping, with the file
+    void compare();                // the loops that are here with those of its file
+    template <typename Each>
+    void missing(Each each) const;  // for the name of each instrument whose loops are not here
+    mutable uint32_t content_at_ = 0;  // has_content() looked when changes() was this
+    mutable bool content_ = false;
+    bool unsaved() const;
+    bool has_content() const;  // any note, scene or entry
+    bool has_loops(int track) const;
     int64_t copy_at_ = 0, list_at_ = 0;
-    // The recovery copy on the board is one made since the start. One from before waits for an
-    // answer, Open or Throw away, and is not written over until then
-    bool own_copy_ = false;
+    // The recovery copies: one place has that of what is open (own_, -1 for none). All others wait for
+    // an answer, Open or Throw away: those from before the restart, and what New, Open, a file or a
+    // copy took the place of (dropped_). If a place is needed and none is free, the oldest dropped one
+    // goes, or else the oldest, but never without a word: the question names it, or a page has shown
+    // for kCopyUs that it goes (warned_). With the file
+    int own_ = -1;
+    bool dropped_[song_list::kCopies] = {};
+    bool no_room_ = false;  // the last one could not be made
+    size_t copy_size_ = 0;  // of the last one
+    uint32_t warned_ = 0;
+    int64_t warned_at_ = 0;
+    int free_copy() const;                         // the place of the next one, -1 if all others wait
+    int oldest_copy(uint32_t except = 0) const;    // the one that goes then, but not that id
+    int waiting_copy(uint32_t id) const;           // 0: the newest. -1 if there is none
+    const char *make_way(bool &unsaved, const cJSON *body, int64_t now, uint32_t opens = 0);
+    void put_by(bool unsaved);
+    void settle(const char *as, bool unsaved);
+    const char *load_as(const cJSON *body, const cJSON *way, int64_t now, Json &left, const char *as, uint32_t copy = 0);
     std::atomic<int> file_user_{0};
     size_t read_size_ = 0;
-    const char *take_in(size_t size, int64_t now);  // a file at song_file() onto the instruments
+    const char *take_in(size_t size, const cJSON *way, int64_t now, const char *as, uint32_t copy);  // a file at song_file() onto the instruments
     void take_clock(const band::Song &s);           // its tempo and bar to the band, under the lock
     // The settings of the instruments that a song keeps, see band::in_song(), go to them when it is
     // loaded and when it is played from its start: to each instrument that has the loops of the
@@ -319,7 +383,7 @@ private:
     bool in_the_song(int track) const;
     void sets_due(uint16_t tracks);  // for those that are there now, in place of what was due
     void send_sets(int64_t now);     // takes the lock of the band for each track
-    void drop_own_copy();  // the recovery copy, if it is one made since the start
+    void drop_own_copy();  // the recovery copy, if it is of what is open
     uint32_t song_state() const;  // another number when what a MIDI file of the song holds changes
     uint32_t settings_sum() const;  // of the sounds of all tracks, see Looper::Settings
     uint32_t settings_changes_ = 0, brought_ = 0;  // for song_state()
