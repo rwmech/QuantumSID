@@ -583,7 +583,9 @@
     await test('with the first key', async () => { pick(up('start'), 'key'); await until(() => state.loops.firstKey); type('F1'); type(' ', { key: ' ' }); await until(() => !state.clock.running && trackNow() === 0); await cmd({ do: 'clear', track: 0 }); await until(() => loopAt(0).state === 'empty'); type('F9'); },
       () => loopAt(0).state === 'armed' && /Waits for your first key/.test(all.textContent));
     await test('and that is said, once', () => wait(300), () => heard.filter((h) => h === 'Waits for your first key').length === 1 && !said(/^Lead-in$/), 1000, () => heard.join(' / '));
+    await test('meanwhile nothing has to wait', null, () => !hush());
     await test('which is beat 1 and starts the band', async () => { await key(1, 50, 90); await wait(100); await key(1, 50, 0); }, async () => state.clock.running && (await board(0)).some((e) => e.at === 0 && e.a === 50));
+    await test('that it records then is said, once, and everything else waits', null, () => hush() && heard.slice(heard.indexOf('Waits for your first key') + 1).filter((h) => h === 'Recording').length === 1, 1000, () => heard.join(' / '));
     await cmd({ do: 'record', track: 0, on: false });
     await until(() => !isOn.record(loopAt(0)));
     await cmd({ do: 'clear', track: 0 });  // empty, so that it waits for the key and does not go over the loop
@@ -837,10 +839,14 @@
 
   const copyLines = () => [...recover().querySelectorAll('.loop-copy')];
   async function dropCopies() {
+    const open = shelfOpen;
     while (copyLines().length) {
       const n = copyLines().length;
       copyLines()[0].querySelector('[data-do="recoverDrop"]').click();
+      await until(() => asks());
+      reply('Throw away');
       await until(() => copyLines().length < n);
+      openShelf(open);
     }
   }
   // Something that happens on the board just before it gets the next request about the songs
@@ -951,15 +957,17 @@
       await send(0, '/api/loops', JSON.stringify({ do: 'nonsense' }));
     }, () => $('alarm').textContent !== '' && $('alarm').textContent.endsWith($('toast').textContent));  // those before it are said with it
     await test('and a result after it does not wipe it', () => say('Done'), () => $('said').textContent === 'Done' && $('alarm').textContent !== '');
-    await test('hush() is over with the connection, whatever the last state said', null, () => {
+    const hushed = (loop, running = true, line = socket) => {
       const [s, w] = [state, socket];
-      state = { ...s, loops: { ...s.loops, tracks: s.loops.tracks.map((l) => l && { ...l, state: 'over' }) } };
-      const during = hush();
-      socket = null;
-      const without = hush();
+      state = { ...s, clock: { ...s.clock, running }, loops: { ...s.loops, tracks: s.loops.tracks.map((l) => l && { ...l, ...loop }) } };
+      socket = line;
+      const now = hush();
       [state, socket] = [s, w];
-      return during && !without && !hush();
-    });
+      return now;
+    };
+    await test('hush() is over with the connection, whatever the last state said', null, () => hushed({ state: 'over' }) && !hushed({ state: 'over' }, true, null) && !hush());
+    await test('it is on while a take runs or is counted in, and not while one waits for the first key or for the clock', null, () => hushed({ state: 'recording' })
+      && hushed({ state: 'armed', key: false, lead: 2 }) && !hushed({ state: 'armed', key: true }) && !hushed({ state: 'armed', key: false }, false) && !hushed({ state: 'playing' }));
     const was = hush;
     hush = () => true;
     const before = $('alarm').textContent;
@@ -976,7 +984,6 @@
   // The copies that the board keeps, with First set and Third on it, an empty song open and the sheet too
   async function twoCopies() {
     const lines = copyLines, heads = () => lines().map((n) => n.querySelector('span').textContent).join('|');
-    const drop = (i) => lines()[i].querySelector('[data-do="recoverDrop"]').click();
     const kept = 'Unsaved changes of First set, kept when another song was opened:', goes = 'Unsaved changes of Untitled, kept when another song was opened';
     const asksThat = (key, words) => async () => { key().click(); await until(() => asks()); const now = asks().textContent; reply('Cancel'); if (!words.test(now)) throw new Error(now); };
     await dropCopies();
@@ -1010,7 +1017,12 @@
       await until(() => asks());
       reply("Don't save");
     }, () => songIs('First set', true) && heads() === goes + ':' && toastIs(/^Opened the copy of First set$/), 8000);
-    await test('Throw away drops the one of its line', () => drop(0), () => recover().hidden && songIs('First set', true), 8000);
+    const drop = () => lines()[0].querySelector('[data-do="recoverDrop"]');
+    await test('Throw away asks first, on Cancel, and says which one', () => { openShelf(false); drop().focus(); drop().click(); },
+      () => asks()?.textContent.startsWith('Throw away the copy of Untitled? This can not be undone.') && document.activeElement.textContent === 'Cancel' && lines().length === 1);
+    await test('Cancel keeps it', async () => { reply('Cancel'); await wait(300); }, () => lines().length === 1 && document.activeElement === drop() && !shelfOpen);
+    await test('Throw away drops the one of its line, says so, and the focus is in the sheet', () => { drop().click(); reply('Throw away'); },
+      () => recover().hidden && songIs('First set', true) && toastIs(/^Thrown away the copy of Untitled$/) && document.activeElement === inSheet('shelfOpen', 'First set'), 8000);
 
     // The board can not keep the copy that the question promised
     await test('nothing is done when the copy can not be kept, and that is said', async () => {
@@ -1044,7 +1056,7 @@
     inSheet('shelfSaveAs').click();
     await until(() => asks());
     reply('Save', 'Duo');
-    await until(() => songIs('Duo', false));
+    await until(() => songIs('Duo', false) && rows().includes('Duo'));  // the list comes after the state
     const size = () => shelfList.songs.find((s) => s.name === 'Duo').size, whole = size();
     await test('an instrument leaves: the sheet says that its loops are not here', () => post('/api/band', { do: 'remove', place: 2, id }),
       () => missing().startsWith('Loops of ' + name + ' in this song are not here.') && songIs('Duo', false), 8000);
@@ -1231,11 +1243,18 @@
     await test('two presses on Throw away throw one copy away, not the next one too', async () => {
       await wait(450);
       pressed(copyLines()[1].querySelector('[data-do="recoverDrop"]'));
+      await until(() => asks());
+      reply('Throw away');
       await until(() => copyLines().length === 1);
+      openShelf(false);
       pressed(copyLines()[0].querySelector('[data-do="recoverDrop"]'), 1);
       await wait(300);
     }, () => copyLines().length === 1 && copyLines()[0].textContent === newer, 8000);
-    await test('and on that one, none is left', dropCopies, () => recover().hidden && state.loops.song.copies.length === 0 && songIs('', true), 8000);
+    await test('and when another page throws that one away meanwhile, the question is taken back', async () => {
+      copyLines()[0].querySelector('[data-do="recoverDrop"]').click();
+      await until(() => asks());
+      await elsewhere({ do: 'forget' });
+    }, () => !asks() && toastIs(/^The songs have changed meanwhile/) && recover().hidden && state.loops.song.copies.length === 0 && songIs('', true), 8000);
     await test('the board full is said', async () => {
       await fetch('/__room?4000');
       openShelf(true);

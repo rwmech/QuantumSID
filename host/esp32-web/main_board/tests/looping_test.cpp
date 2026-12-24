@@ -93,7 +93,8 @@ struct Shelf : song_list::Store {
     int saves = 0;
     size_t free = 8 << 20;
     bool broken = false;  // it says there is room, and can not store
-    std::function<void()> saving;  // once, before a song is stored
+    std::function<void()> saving;   // once, before a song is stored
+    std::function<void()> reading;  // once, while a song is read
     Is read(const char *path, uint8_t *to, size_t room, size_t &size) override
     {
         CHECK(!gates->band && !gates->loops);
@@ -103,6 +104,11 @@ struct Shelf : song_list::Store {
         }
         size = std::min(room, f->second.size());
         std::copy(f->second.begin(), f->second.begin() + static_cast<long>(size), to);
+        if (reading && strstr(path, ".mid")) {
+            const std::function<void()> then = std::move(reading);
+            reading = nullptr;
+            then();
+        }
         return Is::There;
     }
     bool save(const char *path, const void *data, size_t size) override
@@ -2801,6 +2807,202 @@ TEST(a_loop_that_sounds_otherwise_is_not_the_one_of_the_song)
         s.pass(6000);
         CHECK(song_now(s).unsaved == !same && (strcmp(song_now(s).name, "Jam") == 0) == same);
     }
+}
+
+// Open leaves how the loops sound as it is at the instruments, so after a restart that is what counts and
+// not what the file has. The song is open again each time, and nothing is written for it
+TEST(a_song_whose_file_sounds_otherwise_is_open_again_too)
+{
+    for (const bool late : {false, true}) {  // the second one was away when the song was opened
+        Stage s(true);
+        if (!s.join()) {
+            return;
+        }
+        const auto is = [&](const char *name, bool unsaved) { return strcmp(song_now(s).name, name) == 0 && song_now(s).unsaved == unsaved; };
+        const auto restarts = [&] {
+            s.pass(9000);
+            s.restart();
+            s.pass(6000);
+        };
+        s.pass(200);
+        pad(s, s.unit, 0, 50);
+        pad(s, s.other, 1, 60);
+        CHECK(!edit_song(s, R"({"do":"addScene","name":"Intro"})", -1));
+        CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+        CHECK(!s.ask("sound", &s.unit, 0, ",\"voices\":2,\"early\":20"));
+        CHECK(!s.ask("sound", &s.other, 1, ",\"voices\":3,\"early\":-7"));
+        CHECK(is("Jam", true));
+        if (late) {
+            CHECK(s.main->remove(2, s.now) == Result::Ok);
+            s.woken = true;
+            s.pass(12000);
+        }
+        CHECK(!shelf(s, R"({"do":"open","name":"Jam","unsaved":"lose"})"));
+        if (late) {
+            CHECK(song_now(s).missings == 1);
+            s.unit_starts(s.other);
+            s.pass(1500);
+            CHECK(s.main->add(s.other.id, s.now) == Result::Ok);
+            s.pass(2500);
+            CHECK(!s.notes(1).empty() && !song_now(s).missings);
+        }
+        CHECK(is("Jam", false));
+        CHECK(s.shown(0).voices == 2 && s.shown(0).early == 20000 && s.shown(1).early == -7000);
+        restarts();
+        CHECK(is("Jam", false) && song_now(s).scenes == 1 && s.shown(0).early == 20000 && s.shown(1).voices == 3);
+        const Bytes kept = s.shelf.file[song_list::List::kOpen];
+        const int saves = s.shelf.saves;
+        restarts();
+        CHECK(is("Jam", false) && s.shelf.saves == saves && s.shelf.file[song_list::List::kOpen] == kept);
+        // A new name takes it along, and what is changed after Open is not saved
+        CHECK(!shelf(s, R"({"do":"rename","name":"Jam","to":"Tail"})"));
+        restarts();
+        CHECK(is("Tail", false));
+        CHECK(!s.ask("sound", &s.other, 1, ",\"voices\":3,\"early\":-8"));
+        CHECK(is("Tail", true));
+        CHECK(!shelf(s, R"({"do":"rename","name":"Tail","to":"Jam"})"));
+        CHECK(is("Jam", true));
+        restarts();
+        CHECK(is("", true));
+        // Until it is saved
+        CHECK(!shelf(s, R"({"do":"saveAs","name":"Else"})"));
+        restarts();
+        CHECK(is("Else", false) && s.shown(1).early == -8000);
+    }
+}
+
+// One comes back while another is away, and then the power goes. How that other one sounded is still known
+TEST(how_an_instrument_sounded_that_is_away_is_not_forgotten)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    const auto leaves = [&](int place) {
+        CHECK(s.main->remove(place, s.now) == Result::Ok);
+        s.woken = true;
+        s.pass(12000);
+    };
+    const auto joins = [&](Unit &u) {
+        s.unit_starts(u);
+        s.pass(1500);
+        CHECK(s.main->add(u.id, s.now) == Result::Ok);
+        s.pass(2500);
+    };
+    s.pass(200);
+    pad(s, s.unit, 0, 50);
+    pad(s, s.other, 1, 60);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+    CHECK(!s.ask("sound", &s.other, 1, ",\"voices\":2,\"early\":20"));
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam","unsaved":"lose"})"));
+    leaves(2);
+    leaves(1);
+    joins(s.unit);
+    CHECK(!song_now(s).unsaved && !s.notes(0).empty() && s.notes(1).empty());
+    s.restart();
+    s.pass(6000);
+    joins(s.other);
+    CHECK(strcmp(song_now(s).name, "Jam") == 0 && !song_now(s).unsaved);
+}
+
+// How they sounded is written with the name only when there is something new in it. As the firmware
+// before wrote it, without that, it says nothing: the loops are in no saved song then
+TEST(what_is_known_of_the_open_song_is_checked)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    s.pass(200);
+    pad(s, s.unit, 0, 50);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+    s.pass(9000);
+    const Bytes now = s.shelf.file[song_list::List::kOpen];
+    const int saves = s.shelf.saves;
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));
+    s.pass(9000);
+    CHECK_EQ(s.shelf.saves, saves);
+    CHECK(!s.ask("sound", &s.unit, 0, ",\"voices\":2,\"early\":20"));
+    s.pass(9000);
+    CHECK(s.shelf.file[song_list::List::kOpen] == now);
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam","unsaved":"lose"})"));
+    CHECK(s.shelf.file[song_list::List::kOpen] != now);
+    s.pass(9000);
+    Bytes before(now.begin(), now.begin() + 12 + static_cast<long>(song_list::kName));
+    memcpy(before.data(), "QSO1", 4);
+    const uint32_t sum = qsid::crc32(before.data(), before.size());
+    for (int i = 0; i < 4; i++) {
+        before.push_back(static_cast<uint8_t>(sum >> (8 * i)));
+    }
+    s.shelf.file[song_list::List::kOpen] = before;
+    s.restart();
+    s.pass(6000);
+    CHECK(song_now(s).unsaved && !song_now(s).name[0] && plays(s, 50));
+}
+
+// How an instrument sounds that came back while the song was not saved is not taken for what was saved.
+// Nor is how it sounds with a recovery copy
+TEST(a_sound_that_was_not_saved_is_not_the_one_of_the_song)
+{
+    for (const bool copy : {false, true}) {
+        Stage s(true);
+        if (!s.join()) {
+            return;
+        }
+        s.pass(200);
+        pad(s, s.unit, 0, 50);
+        pad(s, s.other, 1, 60);
+        CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+        CHECK(!s.ask("sound", &s.other, 1, ",\"voices\":2,\"early\":20"));
+        if (copy) {
+            CHECK(!shelf(s, R"({"do":"new"})") && waiting(s) == "Jam");
+            CHECK(!shelf(s, R"({"do":"recover"})"));
+        } else {
+            CHECK(s.main->remove(2, s.now) == Result::Ok);
+            s.woken = true;
+            s.pass(12000);
+            s.unit_starts(s.other);
+            s.pass(1500);
+            CHECK(s.main->add(s.other.id, s.now) == Result::Ok);
+            s.pass(2500);
+        }
+        CHECK(!s.notes(1).empty() && s.shown(1).early == 20000 && song_now(s).unsaved && strcmp(song_now(s).name, "Jam") == 0);
+        s.pass(9000);
+        s.restart();
+        s.pass(6000);
+        CHECK(!s.notes(1).empty() && song_now(s).unsaved && !song_now(s).name[0]);
+    }
+}
+
+// Somebody plays with a loop while the file is read once more, which takes long. That stays
+TEST(what_is_done_while_the_song_is_read_again_stays)
+{
+    Stage s(true);
+    if (!jam_waits(s)) {
+        return;
+    }
+    s.shelf.reading = [&] { pad(s, s.unit, 0, 53); };
+    second_is_back(s);
+    CHECK(!s.shelf.reading);
+    CHECK(song_now(s).unsaved && !song_now(s).name[0] && !song_now(s).scenes && plays(s, 53));
+}
+
+// A loop with the notes of the file and another length is another loop
+TEST(a_loop_of_another_length_is_not_the_one_of_the_song)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    s.pass(200);
+    pad(s, s.unit, 0, 50);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+    CHECK(!s.ask("length", &s.unit, 0, ",\"bars\":6"));
+    CHECK(song_now(s).unsaved);
+    s.pass(9000);
+    s.restart();
+    s.pass(6000);
+    CHECK(song_now(s).unsaved && !song_now(s).name[0] && s.shown(0).bars == 6);
 }
 
 // The room that its file was read into is used for others while it waits, and it comes from its file.

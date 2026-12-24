@@ -924,7 +924,8 @@
       async () => socket && socket !== was && songIs('Rows', false) && fresh() && !songOld && await all_() === kept && !!copyNow() && shows(0, 0, 'C-4'), 15000);
     await test('and an edit makes it unsaved there too', () => { inRows(); toTop(); type('ArrowDown'); type('KeyZ'); }, async () => songIs('Rows', true) && await notes(0, 0) === 5);
     await undo(async () => await all_() === kept);
-    await test('the copy can be thrown away', () => copies_()[0].querySelector('[data-do="recoverDrop"]').click(), () => !copies_().length && songIs('Rows', true));
+    await test('the copy can be thrown away, which asks first', async () => { copies_()[0].querySelector('[data-do="recoverDrop"]').click(); await reply('Throw away'); }, () => !copies_().length && songIs('Rows', true));
+    openShelf(false);
     inRows();
     toTop();
   }

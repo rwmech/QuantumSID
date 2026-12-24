@@ -322,8 +322,9 @@ const options = (more) => (offline() ? null : act('/api/loops', { do: 'options',
 // Record, mute, solo and take over say on or off. The page may be behind, so a second press
 // does nothing until the board has said what it did with the first
 const waits = new Map();
-// Nothing is said by a screen reader while a take is recorded or counted in, see say() in app.js
-const taking = () => !!socket && !!state?.loops?.tracks.some((l) => l && isOn.record(l));
+// Nothing is said by a screen reader while a take runs or is counted in, see say() in app.js. One that
+// waits for the first key can wait for long, and what is said then disturbs nobody
+const taking = () => !!socket && !!state?.loops && state.clock.running && state.loops.tracks.some((l) => l && isOn.record(l) && !l.key);
 hush = taking;
 // But that it is counted in or waits for the first key, and that the take has begun, once each
 function sayInTake(words) {
@@ -790,7 +791,13 @@ const DO = {
     const copy = Number(node.dataset.copy), it = copyWords(copyOfId(copy));
     unlessUnsaved(it + ' is opened', (lead, way) => shelfAct({ do: 'recover', copy, ...way }, 'Opened ' + it, lead), () => !!copyOfId(copy), copy);
   },
-  recoverDrop: (track, node) => shelfAct({ do: 'forget', copy: Number(node.dataset.copy) }, 'Thrown away'),
+  // For good, no step of undo brings it back, so it asks as Delete does. Its key goes with it, and the
+  // focus is in the sheet then, which stays open
+  recoverDrop: (track, node) => {
+    const copy = Number(node.dataset.copy), it = copyWords(copyOfId(copy));
+    askNow({ words: 'Throw away ' + it + '? This can not be undone.', still: () => !!copyOfId(copy),
+      keys: [['Throw away', () => { openShelf(true); shelfAct({ do: 'forget', copy }, 'Thrown away ' + it); }, 'lit'], ['Cancel', null]] });
+  },
   songFile: (track, node) => { const file = node.files[0]; node.value = ''; sendSong(file); },
   songSave: () => saveSong(),
   // From its beginning, and the band runs if it stands still (decided by the lane, open for the owner)

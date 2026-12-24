@@ -16,6 +16,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "band_song.h"
 #include "text.h"
@@ -47,7 +48,7 @@ public:
         char name[kName] = {};
     };
 
-    explicit List(Store *store = nullptr) : store_(store) {}
+    explicit List(Store *store = nullptr) : store_(store) { memset(sound_, 0xFF, sizeof sound_); }
     void use(Store &store) { store_ = &store; }
 
     // Reads the list once the files are there: false if they are not yet. A list that is broken
@@ -92,10 +93,14 @@ public:
     // which takes long
     bool room_for_copy(size_t size) const { return free_ >= size + kCopyHead + kListBytes; }
 
-    // The song that is open, "" for none, so that it is known after a restart. Written only if it is
-    // another one or was saved again
-    void set_open(const char *name);
-    int was_open() const { return was_open_; }  // as load() found it. -1: none, or it is not that one any more
+    // The song that is open, "" for none, so that it is known after a restart. sound: how the loops of
+    // each track sounded when it was opened or saved, a number of whoever keeps it, or kUnknown. Without
+    // it that stays as it is, for a song that only has a new name. Written only if something in it is new
+    static constexpr uint32_t kUnknown = 0xFFFFFFFF;
+    void set_open(const char *name, const uint32_t *sound = nullptr);
+    uint32_t open_sound(int track) const { return sound_[track]; }
+    int was_open() const { return was_open_; }  // as load() found it. -1: none, or it is not that one any more,
+                                                // or a firmware before wrote it, without the sound
 
     // "songs": [{"name", "size", "date"}, ...] by name, "free": bytes, and "error" in words if the
     // list was lost or could not be read
@@ -114,7 +119,7 @@ private:
     const char *fits(size_t size, size_t replaces);
     static const char *copy_path(int place) { return place ? kCopy2 : kCopy; }
     void load_copy(int place);
-    static constexpr size_t kOpenBytes = 4 + 4 + 4 + kName + 4;
+    static constexpr size_t kOpenSound = 4 + 4 + 4 + kName, kOpenBytes = kOpenSound + 4 * band::kTracks + 4;
     void open_bytes(const char *name, uint8_t (&out)[kOpenBytes]) const;
     void load_open();
     size_t ask_free() { return free_ = store_->free_bytes(); }
@@ -128,6 +133,7 @@ private:
     bool old_copy_ = false;  // the one at place 0 has its name in kCopyName
     size_t free_ = 0;        // when it was last asked for
     uint8_t open_[kOpenBytes] = {};  // as it is stored
+    uint32_t sound_[band::kTracks];  // of the song that is open, or kUnknown
     int was_open_ = -1;
     uint8_t raw_[kListBytes];  // the list as it is stored
 };
