@@ -68,6 +68,8 @@ struct View {
         bool keeps = true;    // the storage has room for a copy of what is open
         uint32_t over = 0;    // the waiting copy that the next one takes the place of, 0 while there is a free place
         uint32_t opened = 0;  // another number once another song is open
+        int missings = 0;     // instruments whose loops the song has and that are not here
+        char missing[band::kTracks][band::Song::kName] = {};
         uint16_t sounds = 0;  // a bit for each track whose instrument has its settings kept in the song
     } song;
 };

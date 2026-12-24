@@ -126,7 +126,7 @@ int64_t Looping::run(int64_t now)
 void Looping::catch_up(int64_t now)
 {
     uint8_t id[kPlaces][6];
-    uint32_t name[kPlaces];
+    char called[kPlaces][band::kNameSize];
     bool there[kPlaces], set;
     Conductor::Touched touched[kPlaces];
     int items;
@@ -140,10 +140,7 @@ void Looping::catch_up(int64_t now)
             band_.loop_turns(i + 1, room_.turns[i].now_is(now_));
             there[i] = band_.who(i + 1, id[i]);
             touched[i] = band_.touched(i + 1);
-            name[i] = 2166136261u;
-            for (const char *c = band_.called(i + 1); *c; c++) {
-                name[i] = (name[i] ^ static_cast<uint8_t>(*c)) * 16777619u;
-            }
+            snprintf(called[i], sizeof called[i], "%s", band_.called(i + 1));
         }
         const uint32_t changes = band_.clock().changes();
         tempo_ = band_.clock().tempo();
@@ -165,8 +162,8 @@ void Looping::catch_up(int64_t now)
         Owner &o = owner_[i];
         o.channel_open = o.channel_open || !looper_.recording(i);
         if (o.is == Owner::Is::Ready && there[i]) {  // a new name goes into the song, one that comes along does not
-            renames_ += o.named && o.name != name[i];
-            o.name = name[i];
+            renames_ += o.named && strcmp(o.called, called[i]) != 0;
+            memcpy(o.called, called[i], sizeof o.called);
             o.named = true;
         }
         heed(i, touched[i], there[i]);
@@ -459,6 +456,12 @@ void Looping::look(loop_json::View &v, int64_t now, bool page)
     songs_.look(looper_, static_cast<uint64_t>(now), v);
     v.song.unsaved = unsaved();
     v.song.opened = opened_;
+    v.song.missings = 0;
+    missing([&](const char *name) {
+        if (v.song.missings < band::kTracks) {
+            snprintf(v.song.missing[v.song.missings++], sizeof *v.song.missing, "%s", name);
+        }
+    });
     if (take_file()) {  // or it stays as the last look saw it
         strncpy(v.song.name, name_, sizeof v.song.name - 1);
         const song_list::List &list = room_.songs;
@@ -568,6 +571,10 @@ const char *Looping::load_as(const cJSON *body, const cJSON *way, int64_t now, J
     if (const char *problem = songs_.stage(body, voices, there)) {
         return problem;
     }
+    uint32_t left_here[band::kTracks];
+    for (int i = 0; i < band::kTracks; i++) {
+        left_here[i] = there >> i & 1 ? 0 : songs_.staged_sum(i);
+    }
     {
         Held g(loops_);
         catch_up(now);
@@ -588,6 +595,7 @@ const char *Looping::load_as(const cJSON *body, const cJSON *way, int64_t now, J
             snprintf(songs_.title(), band::Song::kTitle, "%s", as);
         }
         settle(as ? as : "", !as || copy);
+        memcpy(left_, left_here, sizeof left_);
         deliver();
     }
     put_by(was_unsaved);
@@ -606,6 +614,23 @@ void Looping::settle(const char *as, bool unsaved)
     dirty_ = unsaved;
     opened_++;
     memset(gone_, 0, sizeof gone_);
+    memset(left_, 0, sizeof left_);
+}
+
+template <typename Each>
+void Looping::missing(Each each) const
+{
+    for (int i = 0; i < band::kTracks; i++) {
+        if (left_[i]) {
+            const char *const name = songs_.song().track[i].name;
+            each(*name ? name : "an instrument");
+        }
+    }
+    for (const Gone &g : gone_) {
+        if (g.loops) {
+            each(*g.called ? g.called : "an instrument");
+        }
+    }
 }
 
 int Looping::free_copy() const
@@ -845,6 +870,12 @@ const char *Looping::shelf(const cJSON *body, int64_t now, Json &out)
             Held g(loops_);
             catch_up(now);
             joined = joined_;
+            bool lost = false;
+            missing([&](const char *) { lost = true; });
+            if (lost && !as_new && !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "without"))) {
+                deliver();
+                return "This song has loops of an instrument that are not here, so it was not saved. Save it under another name, or bring the instrument back and open the song again";
+            }
             memcpy(was, songs_.title(), sizeof was);
             snprintf(songs_.title(), band::Song::kTitle, "%s", to);  // the file has the name
             changes = song_state();
@@ -864,6 +895,7 @@ const char *Looping::shelf(const cJSON *body, int64_t now, Json &out)
         saved_ = copied_ = changes;  // what changed while it was written is not saved
         dirty_ = joined != joined_;  // and so are the loops of an instrument that came meanwhile
         memset(gone_, 0, sizeof gone_);
+        memset(left_, 0, sizeof left_);
         songs_.keep_sets();  // what the instruments were set to is the song now
         drop_own_copy();
         out.str("name", name_);
@@ -886,7 +918,10 @@ const char *Looping::shelf(const cJSON *body, int64_t now, Json &out)
         if ((problem = take_in(size, body, now, as, open ? 0 : list.copy(waits).id))) {
             return problem;
         }
-        out.str("name", name_);
+        out.str("name", name_).arr("missing");
+        Held g(loops_);
+        missing([&](const char *one) { out.str(nullptr, one); });
+        out.end_arr();
         return nullptr;
     }
     if (is("new")) {
@@ -1183,6 +1218,7 @@ bool Looping::news(int64_t now)
     add(static_cast<uint32_t>(v.first_key | v.stay << 1 | v.kept << 2 | v.metronome << 3 | v.lead_in << 8 | v.new_bars << 16));
     add(static_cast<uint32_t>(v.song.playing | v.song.entries << 1 | (v.song.entry & 0xFF) << 9 | (v.song.bars & 0x7FFF) << 17));
     add(v.song.sounds);
+    add(static_cast<uint32_t>(v.song.missings));
     add(v.song.keeps);
     add(v.song.over);
     add(v.song.copies[0].id);
@@ -1247,9 +1283,12 @@ void Looping::keep(Files &files, int64_t now, bool at_once)
                 Held g(loops_);
                 now_ = std::max(now_, now);
                 if (o.whole) {  // else what is kept of it is as it was
-                    Gone &g = gone_[gone_at_++ % kPlaces];
+                    Gone *const before = std::find_if(gone_, gone_ + kPlaces, [&](const Gone &x) { return memcmp(x.id, o.id, sizeof x.id) == 0; });
+                    Gone &g = before < gone_ + kPlaces ? *before : gone_[gone_at_++ % kPlaces];
                     memcpy(g.id, o.id, sizeof g.id);
                     g.sum = o.stored == mark(i) ? o.sum : 0;
+                    g.loops = g.loops || has_loops(i);
+                    memcpy(g.called, o.called, sizeof g.called);
                 }
                 const uint32_t was = looper_.changes(), past = looper_.song_steps();
                 looper_.empty(i, static_cast<uint64_t>(now_), *this);
@@ -1424,8 +1463,16 @@ void Looping::load(int track, Files &files)
     o.sum = good ? get32(f + end) : 0;
     if (has_loops(track)) {
         joined_++;
-        // As it was when it left while this song was open. Others are in no song, or in another one
-        dirty_ = dirty_ || std::none_of(std::begin(gone_), std::end(gone_), [&](const Gone &g) { return g.sum && g.sum == o.sum && memcmp(g.id, id, sizeof id) == 0; });
+        // As it was when it left while this song was open, or as the file of the song has them. Others
+        // are in no song, or in another one
+        Gone *const g = std::find_if(gone_, gone_ + kPlaces, [&](const Gone &x) { return x.sum && x.sum == o.sum && memcmp(x.id, id, sizeof id) == 0; });
+        if (g < gone_ + kPlaces) {
+            g->loops = false;
+        } else if (left_[track] && left_[track] == song_json::loops_sum(looper_, track)) {
+            left_[track] = 0;
+        } else {
+            dirty_ = true;
+        }
     }
     o.is = Owner::Is::Ready;
     o.whole = true;

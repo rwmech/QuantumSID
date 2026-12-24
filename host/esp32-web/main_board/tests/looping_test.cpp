@@ -2593,7 +2593,7 @@ TEST(loops_that_an_instrument_brings_are_not_saved)
     CHECK(!song_now(s).unsaved);  // as often as it likes
     // Saved while it was away, so the file is without them now
     leaves();
-    CHECK(!shelf(s, R"({"do":"save"})"));
+    CHECK(!shelf(s, R"({"do":"save","without":true})"));
     joins();
     CHECK(song_now(s).unsaved);
     CHECK(!shelf(s, R"({"do":"save"})"));
@@ -2602,8 +2602,18 @@ TEST(loops_that_an_instrument_brings_are_not_saved)
     leaves();
     CHECK(!shelf(s, R"({"do":"open","name":"Both"})"));
     joins();
-    CHECK(song_now(s).unsaved);
+    CHECK(!song_now(s).unsaved);  // with the loops that the file has
     CHECK(!shelf(s, R"({"do":"save"})"));
+    leaves();
+    CHECK(!shelf(s, R"({"do":"new"})"));
+    joins();
+    CHECK(song_now(s).unsaved);
+    pad(s, s.other, 1, 62);
+    leaves();
+    CHECK(!shelf(s, R"({"do":"open","name":"Both"})"));
+    joins();
+    CHECK(song_now(s).unsaved);  // and with others
+    CHECK(!shelf(s, R"({"do":"save","without":true})"));
     // Its last loops could not be stored, so it comes back with those from before
     const band::Edit more = {false, true, {}, band::make_note(960, 480, 64, 90)};
     CHECK(!s.edit(s.other, 1, more, s.shown(1).changed));
@@ -2614,7 +2624,7 @@ TEST(loops_that_an_instrument_brings_are_not_saved)
     joins();
     CHECK(song_now(s).unsaved);
     // It comes while the song is being written
-    CHECK(!shelf(s, R"({"do":"save"})"));
+    CHECK(!shelf(s, R"({"do":"save","without":true})"));
     leaves();
     s.disk.later.insert(Bytes(s.other.id, s.other.id + 6));
     s.unit_starts(s.other);
@@ -2627,7 +2637,7 @@ TEST(loops_that_an_instrument_brings_are_not_saved)
         s.pass(500);
         CHECK(!s.notes(1).empty());
     };
-    CHECK(!shelf(s, R"({"do":"save"})"));
+    CHECK(!shelf(s, R"({"do":"save","without":true})"));
     CHECK(song_now(s).unsaved);
 }
 
@@ -2657,6 +2667,91 @@ bool plays(Stage &s, int key)  // in the first pattern. The note of a pad comes 
 {
     const std::vector<band::Event> n = s.notes(0);
     return std::any_of(n.begin(), n.end(), [&](const band::Event &e) { return e.a == key; });
+}
+
+// A song has loops of an instrument that is not here: Open says so, and Save under the same name
+// would drop them from the file, so it asks first
+TEST(save_does_not_drop_the_loops_of_an_instrument_that_is_away)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    s.pass(100);
+    const auto leaves = [&] {
+        CHECK(s.main->remove(2, s.now) == Result::Ok);
+        s.woken = true;
+        s.pass(12000);
+        CHECK(s.notes(1).empty());
+    };
+    const auto joins = [&] {
+        s.unit_starts(s.other);
+        s.pass(1500);
+        CHECK(s.main->add(s.other.id, s.now) == Result::Ok);
+        s.pass(2500);
+        CHECK(!s.notes(1).empty());
+    };
+    const auto away = [&] {
+        std::string all;
+        const loop_json::View::Song &v = song_now(s);
+        for (int i = 0; i < v.missings; i++) {
+            all += (i ? "," : "") + std::string(v.missing[i]);
+        }
+        return all;
+    };
+    CHECK(s.main->rename(2, "Piano") == Result::Ok);
+    s.pass(100);
+    pad(s, s.unit, 0, 50);
+    pad(s, s.other, 1, 60);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})") && away().empty());
+    const std::string file = "/fs/s/0.mid";
+    CHECK(s.shelf.file.count(file) == 1);
+    const Bytes both = s.shelf.file[file];
+    // It leaves while the song is open
+    leaves();
+    CHECK(away() == "Piano" && !song_now(s).unsaved);
+    pad(s, s.unit, 0, 51);
+    SAYS(shelf(s, R"({"do":"save"})"), "not here");
+    SAYS(shelf(s, R"({"do":"save","without":1})"), "not here");
+    CHECK(s.shelf.file[file] == both && song_now(s).unsaved);
+    // Back with them, there is nothing to ask
+    joins();
+    CHECK(s.main->rename(2, "Piano") == Result::Ok);  // Remove has made the board forget it
+    s.pass(100);
+    CHECK(away().empty());
+    CHECK(!shelf(s, R"({"do":"save"})"));
+    const Bytes again = s.shelf.file[file];
+    // Opened without it. A song under another name has only what is here, and nothing is missing then
+    leaves();
+    CHECK(!shelf(s, R"({"do":"new"})") && away().empty());
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));
+    CHECK(away() == "Piano" && plays(s, 51) && !song_now(s).unsaved);
+    SAYS(shelf(s, R"({"do":"save"})"), "not here");
+    CHECK(!shelf(s, R"({"do":"new"})") && away().empty());
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam"})") && away() == "Piano");
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam 2"})") && away().empty());
+    CHECK(!shelf(s, R"({"do":"save"})"));
+    CHECK(s.shelf.file[file] == again);
+    // It comes with others than the file has: those of the file are not here still
+    CHECK(!shelf(s, R"({"do":"new"})"));
+    joins();
+    pad(s, s.other, 1, 65);
+    leaves();
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));
+    joins();
+    CHECK(away() == "Piano" && song_now(s).unsaved);
+    SAYS(shelf(s, R"({"do":"save"})"), "not here");
+    // Told so, it saves
+    CHECK(!shelf(s, R"({"do":"save","without":true})"));
+    CHECK(away().empty() && !song_now(s).unsaved && s.shelf.file[file] != again);
+    // One without loops is missed by nobody
+    CHECK(!shelf(s, R"({"do":"new"})"));
+    pad(s, s.unit, 0, 52);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Alone"})"));
+    CHECK(s.main->remove(2, s.now) == Result::Ok);
+    s.woken = true;
+    s.pass(12000);
+    CHECK(away().empty() && !shelf(s, R"({"do":"save"})"));
 }
 
 // Whatever takes the place of a song that is not saved, the board keeps it as a recovery copy, also

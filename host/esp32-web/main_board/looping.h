@@ -127,6 +127,9 @@ public:
     // with "name" and "to"; "read" with "name" puts it at song_file(); "new"; "recover" opens a recovery copy, "forget" drops it. "date":
     // seconds since 1970, as the page knows it. Null, or what is wrong in words. out: "name" of
     // the song that was made or opened. Both with "copy", its id, or the newest one without.
+    // "open" and "recover" have "missing" there, the names of the instruments whose loops were left
+    // out since they are not here. "save" into a song whose file has such loops is refused, unless it
+    // has "without": true.
     // "new", "open", "recover" and load_song() take the place of what is open. "unsaved" says what
     // is known of that: false, it is saved, and if it is not, nothing is done. "copy": the board keeps a
     // copy, and if it can not, nothing is done. With "over", the id of the waiting copy that goes for
@@ -191,13 +194,15 @@ private:
         Mark stored, seen;
         int64_t changed_at = 0, since = 0;  // the last change, and the first one that is not stored
         int64_t again_at = 0;
-        uint32_t name = 0;   // a hash of what it is called, which goes into the song
+        char called[band::kNameSize] = {};  // which goes into the song
         bool named = false;  // since it is Ready
         uint32_t sum = 0;    // the checksum of its file
     };
     struct Gone {  // an instrument that left since the song was opened or saved, and its file
         uint8_t id[6];
         uint32_t sum;  // 0 if the file is not what it had here
+        bool loops;    // it took some along that the song had, and they are not back
+        char called[band::kNameSize];
     };
     struct Options {
         uint8_t lead_in, new_bars;
@@ -301,6 +306,12 @@ private:
     uint32_t joined_ = 0;  // counts instruments that brought loops
     Gone gone_[kPlaces] = {};
     unsigned gone_at_ = 0;
+    // The loops that the file of the open song has for each track and that were left out, because no
+    // instrument was there: song_json::loops_sum() of them, or 0. Until they are back, or the song is
+    // saved without them
+    uint32_t left_[band::kTracks] = {};
+    template <typename Each>
+    void missing(Each each) const;  // for the name of each instrument whose loops are not here
     mutable uint32_t content_at_ = 0;  // has_content() looked when changes() was this
     mutable bool content_ = false;
     bool unsaved() const;

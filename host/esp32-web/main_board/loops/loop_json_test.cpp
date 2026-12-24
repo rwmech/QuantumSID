@@ -521,6 +521,9 @@ TEST(the_page_hears_about_the_song)
     strcpy(v.song.title, "Jam \"live\"");
     v.song.opened = 4;
     v.song.sounds = 0x0805;  // the tracks whose instruments it keeps the sounds of
+    v.song.missings = 2;
+    strcpy(v.song.missing[0], "Pi\"ano");
+    strcpy(v.song.missing[1], "SID");
     v.song.copies[0].id = 9;
     v.song.copies[0].dropped = true;
     v.song.copies[1].id = v.song.over = 7;
@@ -529,5 +532,5 @@ TEST(the_page_hears_about_the_song)
     j.obj();
     loop_json::state(j, "loops", v);
     j.end_obj();
-    CHECK(j.text().find(R"("song":{"title":"Jam \"live\"","entries":3,"bars":24,"playing":true,"entry":1,"began":7680,"changed":9,"scenes":2,"repeat":true,"name":"","opened":4,"unsaved":false,"sounds":3,"keeps":true,"over":7,"copies":[{"id":9,"name":"","dropped":true},{"id":7,"name":"Jam","dropped":false}]}}})") != std::string::npos);
+    CHECK(j.text().find(R"("song":{"title":"Jam \"live\"","entries":3,"bars":24,"playing":true,"entry":1,"began":7680,"changed":9,"scenes":2,"repeat":true,"name":"","opened":4,"unsaved":false,"sounds":3,"missing":["Pi\"ano","SID"],"keeps":true,"over":7,"copies":[{"id":9,"name":"","dropped":true},{"id":7,"name":"Jam","dropped":false}]}}})") != std::string::npos);
 }

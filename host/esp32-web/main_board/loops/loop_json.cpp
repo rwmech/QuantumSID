@@ -141,6 +141,11 @@ void state(Json &j, const char *key, const View &v)
         sounds += v.song.sounds >> i & 1;
     }
     j.num("sounds", sounds);  // instruments whose settings the song keeps
+    j.arr("missing");
+    for (int i = 0; i < v.song.missings; i++) {
+        j.str(nullptr, v.song.missing[i]);
+    }
+    j.end_arr();
     j.flag("keeps", v.song.keeps).num("over", v.song.over).arr("copies");
     for (const View::Song::Copy &c : v.song.copies) {
         if (c.id) {

@@ -14,6 +14,8 @@
 
 #include <algorithm>
 
+#include "qsid_crc.h"
+
 namespace song_json {
 namespace {
 
@@ -30,6 +32,27 @@ bool whole(const cJSON *body, const char *key, int min, int max, int &out)
 }
 
 }  // namespace
+
+uint32_t loops_sum(const band::Looper &l, int track, uint16_t slots)
+{
+    static_assert(band::kSlots <= 16, "a bit for each");
+    uint32_t sum = 0;
+    for (int slot = 0; slot < band::kSlots; slot++) {
+        const band::Pattern &p = l.pattern(track, slot);
+        if (p.empty() || !(slots >> slot & 1)) {
+            continue;
+        }
+        const uint8_t head[4] = {static_cast<uint8_t>(slot), static_cast<uint8_t>(p.bars()), static_cast<uint8_t>(p.count()), static_cast<uint8_t>(p.count() >> 8)};
+        sum = qsid::crc32(head, sizeof head, sum);
+        for (int i = 0; i < p.count(); i++) {
+            uint8_t e[band::kEventSize];
+            band::put_event(p.at(i), e);
+            sum = qsid::crc32(e, sizeof e, sum);
+        }
+        sum = sum ? sum : 1;
+    }
+    return sum;
+}
 
 uint8_t *Songs::file()
 {

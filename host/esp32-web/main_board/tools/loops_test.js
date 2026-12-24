@@ -741,6 +741,49 @@
     await until(() => songIs('', false));
   }
 
+  // A song has loops of an instrument that is taken out of the band while it is open, or before
+  async function instrumentAway() {
+    const { id, name } = unitAt(2), missing = () => sheet().querySelector('.loop-missing')?.textContent || '';
+    await putNotes(0, 1);
+    await putNotes(1, 1);
+    await until(() => songIs('', true));
+    inSheet('shelfSaveAs').click();
+    await until(() => asks());
+    reply('Save', 'Duo');
+    await until(() => songIs('Duo', false));
+    const size = () => shelfList.songs.find((s) => s.name === 'Duo').size, whole = size();
+    await test('an instrument leaves: the sheet says that its loops are not here', () => post('/api/band', { do: 'remove', place: 2, id }),
+      () => missing().startsWith('Loops of ' + name + ' in this song are not here.') && songIs('Duo', false), 8000);
+    await test('Save asks before it drops them from the song', () => inSheet('shelfSave').click(),
+      () => asks()?.textContent.startsWith('Duo has loops of ' + name + ' that are not here. Saving it drops them from it.') && document.activeElement.textContent === 'Cancel');
+    await test('Cancel leaves the song as it is on the board', async () => { reply('Cancel'); await listSongs(); }, () => !asks() && size() === whole);
+    await test('Save as keeps what is here under another name', async () => {
+      inSheet('shelfSave').click();
+      await until(() => asks());
+      reply('Save as');
+      await until(() => asks()?.querySelector('input')?.value === 'Duo 2');
+      reply('Save');
+    }, () => songIs('Duo 2', false) && !missing() && size() === whole, 8000);
+    await test('Open says whose loops are not here', () => inSheet('shelfOpen', 'Duo').click(),
+      () => songIs('Duo', false) && toastIs(new RegExp('^Opened Duo without the loops of ' + name + ', which are not here$')) && missing() !== '', 8000);
+    await test('the question before New asks for them too', async () => {
+      await cmd({ do: 'transpose', track: 0, by: 1 });
+      await until(() => songIs('Duo', true));
+      inSheet('shelfNew').click();
+      await until(() => asks());
+      reply('Save');
+    }, () => /that are not here\. Saving it before a new song begins drops them/.test(asks()?.textContent), 8000);
+    await test('and goes on after Save without them', () => reply('Save without them'), () => songIs('', false) && toastIs(/^Saved as Duo\. A new song is open$/) && size() < whole, 8000);
+    for (const one of ['Duo', 'Duo 2']) await elsewhere({ do: 'delete', name: one });
+    await post('/api/band', { do: 'add', id });
+    await until(() => unitAt(2)?.here && loopAt(1).state !== 'empty', 8000);
+    await post('/api/band', { do: 'rename', place: 2, id, name });
+    await cmd({ do: 'clear', track: 1 });
+    await until(() => songIs('', false) || loopAt(1).state === 'empty');
+    if (songNow().unsaved) await elsewhere({ do: 'new', unsaved: 'lose' });
+    await listSongs();
+  }
+
   const row = (name) => [...sheet().querySelectorAll('.loop-songs tr')].find((r) => r.querySelector('.loop-name')?.textContent === name);
   async function songs() {
     const before = (await board(0)).map((e) => JSON.stringify(e)).sort().join();
@@ -859,6 +902,7 @@
     }, () => rows().join() === 'First set,Third' && songIs('', false) && loopAt(0).state === 'empty' && toastIs(/^Saved as Third\. A new song is open$/), 8000);
     await questions();
     await twoCopies();
+    await instrumentAway();
     await test('opened, a change, and Save puts it in its place without asking', async () => {
       inSheet('shelfOpen', 'Third').click();
       await until(() => songIs('Third', false));

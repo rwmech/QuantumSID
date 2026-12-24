@@ -210,6 +210,8 @@ class Shelf:
         self.warned, self.warned_at = 0, 0  # which one a page shows that it goes for the next copy
         self.opened = random.randrange(1, 1 << 30)
         self.files, self.gone = {}, {}  # by id: the loops kept with an instrument, and those it left with
+        self.names, self.away = {}, {}  # by id: what it is called, and those whose loops the song has and that are not here
+        self.parts = {}  # by the bytes of a file: {place - 1: name} of what has loops in it
         self.sounds = None  # of /__sounds
         self.copied, self.copy_at, self.look_at = -1, 0, 0
 
@@ -217,6 +219,8 @@ class Shelf:
         sent, _, loops_ = engine.ask("B", track).rpartition(";")
         engine.take(sent)
         self.files[unit] = self.gone[unit] = loops_
+        if loops_.strip("- "):
+            self.away[unit] = self.names.get(unit, "an instrument")
 
     def joins(self, track, unit):
         loops_ = self.files.get(unit, "")
@@ -225,6 +229,8 @@ class Shelf:
                 engine.tell("I", track, slot, one)
         if loops_.strip("- ") and self.gone.get(unit) != loops_:
             self.dirty = True
+        elif loops_.strip("- "):
+            self.away.pop(unit, None)
 
     def changes(self):
         """As Looping::song_state()."""
@@ -250,6 +256,8 @@ class Shelf:
             self.warned = 0
         elif self.warned != song["over"]:
             self.warned, self.warned_at = song["over"], time.monotonic()
+        self.names.update((u["id"], u["name"]) for u in band.units)
+        song["missing"] = list(self.away.values())
         if self.sounds is not None:
             song["sounds"] = self.sounds
 
@@ -300,7 +308,10 @@ class Shelf:
             self.saved = self.changes()
 
     def written(self, date=0):
-        return bytes.fromhex(engine.ask("W", date, json.dumps(instruments()[1])))
+        data, names = bytes.fromhex(engine.ask("W", date, json.dumps(instruments()[1]))), instruments()[1]
+        tracks = json.loads(engine.ask("F"))["tracks"]
+        self.parts[data] = {i: names[i] or "an instrument" for i, slots in enumerate(tracks) if slots}
+        return data
 
     def take_in(self, data):
         answer = engine.ask("O", data.hex(), json.dumps(instruments()[0]))
@@ -317,7 +328,7 @@ class Shelf:
         self.name, self.saved, self.dirty = name, self.changes(), unsaved
         self.copied = self.saved
         self.opened += 1
-        self.gone = {}
+        self.gone, self.away = {}, {}
 
     def make_way(self, body, opens=0):
         """As Looping::make_way(): None, or why what is open can not go."""
@@ -363,6 +374,9 @@ class Shelf:
                 return "There is a song of that name already"
             if new and len(self.songs) >= 64:
                 return "The board keeps 64 songs. Delete one first"
+            if self.away and not new and body.get("without") is not True:
+                return ("This song has loops of an instrument that are not here, so it was not saved. Save it under another name, "
+                        "or bring the instrument back and open the song again")
             if not self.written():
                 return self.why_not()
             was = engine.ask("S")
@@ -373,7 +387,7 @@ class Shelf:
                 engine.request("C", json.dumps({"do": "song", "title": json.loads(was)["loops"]["song"]["title"]}))
                 return "The board is full. Delete a song first"
             self.songs[to.lower()] = [to, data, date or (old[2] if old else 0)]
-            self.name, self.saved, self.dirty, self.gone = to, self.changes(), False, {}
+            self.name, self.saved, self.dirty, self.gone, self.away = to, self.changes(), False, {}, {}
             self.drop_own()
             self.no_room = False
             return dict(name=to)
@@ -394,10 +408,12 @@ class Shelf:
             if problem:
                 return problem
             self.settle(as_, what == "recover")
+            here = [track for track, _, _ in instruments()[0]]
+            self.away = {track: name for track, name in self.parts.get(data, {}).items() if track not in here}
             self.put_by(was)
-            if what == "recover":
+            if what == "recover" and not self.away:
                 self.own, copy["dropped"] = self.copies.index(copy), False
-            return dict(name=as_)
+            return dict(name=as_, missing=list(self.away.values()))
         if what == "new":
             was = self.unsaved()
             problem = self.make_way(body)

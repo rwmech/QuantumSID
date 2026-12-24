@@ -27,6 +27,9 @@
 
 namespace song_json {
 
+// A number for the notes and knobs of all patterns of a track, the same for the same ones. 0: there are none
+uint32_t loops_sum(const band::Looper &l, int track, uint16_t slots = UINT16_MAX);
+
 // About 3.5 MB, so PSRAM on an ESP32
 struct Room {
     Room() : copy(store) {}
@@ -76,6 +79,8 @@ public:
     // the loops an instrument brings along when it comes
     const char *stage(const cJSON *body, const uint8_t voices[band::kTracks], uint16_t ready);
     void swap_in(uint16_t ready, band::Looper &l, band::Looper::Host &host, uint64_t now);  // and the settings of the instruments
+    // Between the two: loops_sum() of what the file has for a track
+    uint32_t staged_sum(int track) const { return staged_ && used_[track] ? loops_sum(room_.copy, track, used_[track]) : 0; }
     void left(Json &j) const;  // what was left out
     bool left_out() const { return left_.parts > 0; }  // whole parts, whose instruments are not there
 

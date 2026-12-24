@@ -34,7 +34,7 @@
 .loop-shelf-head .loop-push { margin-left: auto; }
 .loop-shelf-head .loop-title { min-width: 0; overflow-wrap: anywhere; color: var(--accent-ink); }
 .loop-songs-head { margin: 12px 0 4px; padding-top: 10px; border-top: 1px solid var(--line); }
-.loop-kept { margin: 0 0 8px; font-size: 13px; }
+.loop-kept, .loop-missing { margin: 0 0 8px; font-size: 13px; }
 .loop-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 8px; padding: 8px 12px; border: 1px solid var(--accent); border-radius: 5px; background: var(--top); }
 .loop-ask p { margin: 0; }
 .loop-shelf > [inert] { opacity: .45; }

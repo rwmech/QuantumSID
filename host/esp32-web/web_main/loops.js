@@ -942,6 +942,7 @@ const sameRow = (name) => { const row = rowOf(name); return () => rowOf(name) ==
 const stir = () => { calm = performance.now() + CALM_MS; };
 const copyOfId = (id) => songNow().copies?.find((c) => c.id === id);
 const copyWords = (c) => 'the copy of ' + (c?.name || UNTITLED);
+const andList = (names) => names.join(', ').replace(/, ([^,]*)$/, ' and $1');
 const suggestedName = () => songNow().name || (songNow().title && songNow().title !== 'Song' ? songNow().title : '');
 
 async function openShelf(open) {
@@ -1004,19 +1005,21 @@ async function shelfAct(body, said = '', lead = '') {
   const reply = await act('/api/songs', body);
   if (reply) {
     if (['open', 'new', 'recover'].includes(body.do)) picks.clear();  // another song
-    if (said) toast(lead + said + (said.endsWith(' ') ? reply.name || '' : ''));
+    const away = reply.missing?.length ? ' without the loops of ' + andList(reply.missing) + ', which are not here' : '';
+    if (said) toast(lead + said + (said.endsWith(' ') ? reply.name || '' : '') + away);
   } else if (lead) say(lead);
   if (shelfOpen) await listSongs();
   acting--;
   return reply;
 }
 
-// Save into the open song, or ask for a name when it has none. next: what comes after it, in words,
+// Save into the open song, or ask for a name when it has none. The file of the song can have loops of
+// an instrument that is not here. Save would drop them from it, so that is asked first. next: what comes after it, in words,
 // then: does it, still(): false once it is something else
 function saveOnBoard(next = '', then = null, still = () => true, opens = 0) {
-  const go = async (name) => {
+  const go = async (name, without = false) => {
     const { opened } = songNow();
-    const reply = await shelfAct(name === null ? { do: 'save', date: now() } : { do: 'saveAs', name, date: now() }, then ? '' : 'Saved as ');
+    const reply = await shelfAct(name === null ? { do: 'save', date: now(), ...(without && { without }) } : { do: 'saveAs', name, date: now() }, then ? '' : 'Saved as ');
     if (!reply || !then) return reply;
     const saved = 'Saved as ' + reply.name + '. ';
     // What was changed while the save was on its way is not in it. The board tells after the last change
@@ -1030,7 +1033,15 @@ function saveOnBoard(next = '', then = null, still = () => true, opens = 0) {
     } else then(saved, SAVED);
     return reply;
   };
-  if (songNow().name) go(null);
+  const { name, missing = [] } = songNow(), away = missing.join('\n'), same = sameSong();
+  if (name && missing.length) {
+    askNow({
+      words: name + ' has loops of ' + andList(missing) + ' that are not here. Saving it' + (next ? ' before ' + next : '') + ' drops them from it. Save as leaves it as it is and keeps what is here under another name.',
+      keys: [['Save as', () => askName(next ? 'Name of this song, before ' + next : 'Save as', name + ' 2', 'Save', go, () => same() && still()), 'lit'],
+        ['Save without them', () => go(null, true)], ['Cancel', null]],
+      still: () => same() && (songNow().missing || []).join('\n') === away && still(),
+    });
+  } else if (name) go(null);
   else askName(next ? 'Name of this song, before ' + next : 'Save this song as', suggestedName(), 'Save', go, sameSong());
 }
 
@@ -1136,6 +1147,7 @@ function showShelf(to = null) {
   // What the board keeps of the instruments with the song, see band::in_song() in common/band_song.h
   const kept = s.sounds ? 'Keeps the sounds of ' + many(s.sounds, 'instrument') + '. Open and Play song set them again.' : 'Save keeps the sounds of every instrument with the song.';
   const parts = [head, el('p', { className: 'quiet loop-kept' }, kept)];
+  if (s.missing?.length) parts.push(el('p', { className: 'loop-missing' }, 'Loops of ' + andList(s.missing) + ' in this song are not here. To have them, bring the instrument into the band and open the song again.'));
   const typing = box.querySelector('.loop-ask input');  // drawn again while somebody types: what is typed stays
   if (question) {
     const ask = el('div', { className: 'loop-ask', role: question.value === undefined ? 'alertdialog' : 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'shelf-asks' }, el('p', { id: 'shelf-asks' }, question.words));
@@ -1268,7 +1280,7 @@ const SHOW = {
     n.setAttribute('aria-label', 'File, ' + name + (s.unsaved ? ', not saved' : s.name ? ', saved' : ''));
     n.setAttribute('aria-haspopup', 'dialog');
     n.setAttribute('aria-expanded', shelfOpen);
-    const was = words + '/' + (s.sounds || 0);  // the open one is marked in the list, with what it keeps
+    const was = words + '/' + (s.sounds || 0) + '/' + (s.missing || []).join('/');  // the open one is marked in the list, with what it keeps
     if (shelfOpen && n.dataset.was !== was) showShelf();
     n.dataset.was = was;
     checkQuestion();
