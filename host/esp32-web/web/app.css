@@ -651,7 +651,8 @@ dialog .bar { justify-content: flex-end; margin-top: 8px; }
 .bar > .named { margin-right: auto; }
 #help { position: fixed; left: 0; top: 0; z-index: 7; width: min(310px, calc(100vw - 16px)); padding: 11px 14px 13px; background: var(--raised); border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: 0 8px 28px var(--shade); font-size: 15px; line-height: 1.4; }
 #help b { font-weight: 600; color: var(--head); }
-#help p { margin-top: 4px; }
+#help p { margin-top: 4px; white-space: pre-line; }
+#help.long { width: min(520px, calc(100vw - 16px)); font-size: 14px; line-height: 1.3; }
 #help .try { color: var(--value); }
 #sound-about { font-size: 15px; max-width: 60ch; }
 

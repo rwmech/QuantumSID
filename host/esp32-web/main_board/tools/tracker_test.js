@@ -93,9 +93,8 @@
   const colOf = (track) => $$('.trk-col', all)[$$('.trk-head', all).findIndex((h) => Number(h.dataset.track) === track)];
   // The cells of an instrument in a row of the song, as a screen reader finds them
   function cellsAt(track, row) {
-    const head = one('.trk-head[data-track="' + track + '"]'), first = Number(head.getAttribute('aria-colindex')), long = Number(head.getAttribute('aria-colspan'));
-    const line_ = rows().querySelector('[role="row"][aria-rowindex="' + (row + 2) + '"]');
-    return line_ ? [...line_.querySelectorAll('[role="gridcell"]')].filter((n) => { const i = Number(n.getAttribute('aria-colindex')); return i >= first && i < first + long; }) : [];
+    const line_ = rows().querySelector('[role="row"][aria-rowindex="' + (row + 1) + '"]');
+    return line_ ? [...line_.querySelectorAll('[role="gridcell"]')].filter((n) => n.at?.who === nameOf(track)) : [];
   }
   const nameAt = (track, row, field = 0) => cellsAt(track, row)[field]?.getAttribute('aria-label');
   // What stands in a row of the song, or null while it is not on the page or silent
@@ -292,7 +291,7 @@
       type('ArrowDown');
       type('End', CTRL_);
       const last = units().length - 1, n = document.activeElement, index = Number(n.getAttribute('aria-colindex')) + Number(n.getAttribute('aria-colspan') || 1) - 1;
-      if (at().track !== last || at().row !== 1 || index !== Number(rows().getAttribute('aria-colcount'))) throw new Error('End: ' + JSON.stringify(at()));
+      if (at().track !== last || at().row !== 1 || index !== Number(one('.trk-body').getAttribute('aria-colcount'))) throw new Error('End: ' + JSON.stringify(at()));
       type('Home', CTRL_);
     }, () => at().track === 0 && at().row === 1 && at().field === 0 && focused());
     await test('the keyboard goes to the instrument when the cursor stays there', () => { toTop(); nextOne(); }, () => state.band.chosen === 2 && at().track === 1);
@@ -305,7 +304,7 @@
   }
 
   const marks = () => [...rows().querySelectorAll('[role="gridcell"][aria-selected="true"]')];
-  const rowOf = (n) => Number(n.closest('[role="row"]').getAttribute('aria-rowindex')) - 1;  // from 1
+  const rowOf = (n) => Number(n.closest('[role="row"]').getAttribute('aria-rowindex'));  // from 1
 
   async function editing() {
     inRows();
@@ -485,7 +484,7 @@
 
   async function scenes() {
     inScenes();
-    await test('a cell is picked with a tap, and the cursor goes to its instrument', () => cellOf(1, 1).click(), () => cell.scene === 1 && cell.track === 1 && cellOf(1, 1).getAttribute('aria-selected') === 'true' && at().track === 1 && has(grid()));
+    await test('a cell is picked with a tap, and the cursor goes to its instrument', () => cellOf(1, 1).click(), () => cell.scene === 1 && cell.track === 1 && cellOf(1, 1).tabIndex === 0 && !one('.trk-grid [aria-selected]') && at().track === 1 && has(grid()));
     await test('a number is the pattern', () => type('Digit3'), cellIs(1, 1, 2));
     await test('- is silent, > goes on', () => type('Minus', { key: '-' }), cellIs(1, 1, -1));
     await test('and the grid shows them', () => type('Period', { key: '>' }), async () => await cellIs(1, 1, -2)() && cellOf(1, 1).textContent === '>>' && cellOf(2, 0).textContent === '--' && cellOf(0, 1).textContent === '03');
@@ -525,7 +524,7 @@
     }, 9000);
     await test('the cursor stays where it was, with its cell and the focus, and out of sight', null, () => {
       const c = TRACKER.stop().getBoundingClientRect(), r = rows().getBoundingClientRect();
-      return at().row === 32 && focused() && TRACKER.stop().closest('.trk-row').getAttribute('aria-rowindex') === '34' && c.bottom < r.top;
+      return at().row === 32 && focused() && TRACKER.stop().closest('.trk-row').getAttribute('aria-rowindex') === '33' && c.bottom < r.top;
     }, 9000);
     await test('it is the same cell all the time, or a screen reader would say it again', () => wait(1500), () => TRACKER.stop() === mine && !left);
     rows().removeEventListener('focusout', leaves);
@@ -676,7 +675,7 @@
       inRows();
       toTop();
       if (at().track) type('ArrowLeft', CTRL_);
-      await until(() => /^C 4, velocity 90\b/.test(nameAt(0, 0)));
+      await until(() => /\bC 4, velocity 90\b/.test(nameAt(0, 0)));
       type('ArrowRight');
       type('Digit6');
       type('Digit4');
@@ -1050,6 +1049,137 @@
     await test('and the first note', async () => { await until(() => copyNow()); quietToast(); inRows(); toTop(); type('KeyZ'); }, async () => await notes(at().track, slotOf(at().track)) === 1 && !$('toast').classList.contains('show'));
   }
 
+  // What a screen reader gets: the name of the cell with the focus, and what the page says by itself
+  async function byEar() {
+    const heard = [], now = () => document.activeElement.getAttribute('aria-label') || document.activeElement.textContent;
+    const watch = new MutationObserver((list) => { for (const m of list) if (m.target.textContent && !heard.includes(m.target.textContent)) heard.push(m.target.textContent); });
+    for (const id of ['said', 'alarm']) watch.observe($(id), { childList: true });
+    const plain_ = (name) => name.replace(/[^\w ]/g, '.');
+    // One key, and what the cell it goes to begins with
+    const goes = (key_, more, words) => test('by ear: ' + (more.ctrlKey ? 'Ctrl ' : '') + (more.shiftKey ? 'Shift ' : '') + key_ + ', then ' + words, () => type(key_, more),
+      () => { if (!new RegExp(words).test(now())) throw new Error(now()); return focused(); }, 3000);
+    const says = async (name, act_, words, ms = 6000) => {
+      await wait(1100);  // what was said before has been told by then
+      heard.length = 0;
+      await test('by ear: ' + name, act_, () => { if (!heard.some((h) => words.test(h))) throw new Error(heard.join(' / ')); return true; }, ms);
+    };
+    const SHIFT = { shiftKey: true };
+    if (state.clock.running) { up('halt').click(); await until(() => !state.clock.running); }
+    await until(async () => await orderIs(ORDER)() && settled());
+    inRows();
+    toTop();
+    type('Home', CTRL_);
+    await test('by ear: the region has the name of the view', null, () => all.getAttribute('aria-label') === 'Tracker');
+    await test('by ear: the rows have no headers, which would be said on top of the names', null, () => !one('.trk-rows :is([role="rowheader"], [role="columnheader"])'));
+    await test('by ear: the help for the keys is there once, and Tab comes to it after the rows', () => TRACKER.stop().focus(), () => {
+      const infos = $$('.info[data-help="trk_keys"]', all).filter(visible);
+      const next = $$('button, select, input, [tabindex="0"]', all).find((n) => visible(n) && !n.disabled && n.tabIndex === 0 && (TRACKER.stop().compareDocumentPosition(n) & 4) && !n.matches('.guide-go'));
+      return infos.length === 1 && next === infos[0] && ['Enter', 'Space', 'F1 to F8', 'F9', 'Shift and a letter', 'Shift Space', 'Escape'].every((k) => HELP.trk_keys[1].includes(k + ':'));
+    });
+    await goes('ArrowDown', {}, '^1\\.2, ');
+    await goes('ArrowUp', {}, '^Step 1, C 4, velocity 90');
+    await goes('PageDown', {}, '^Bar 2, step 1, repeat, C 4');
+    await goes('ArrowDown', {}, '^1\\.2, (?!repeat)');
+    await goes('ArrowRight', CTRL_, '^' + plain_(nameOf(1)) + ', ');
+    await goes('ArrowLeft', CTRL_, '^' + plain_(nameOf(0)) + ', ');
+    type('ArrowUp');
+    await goes('PageDown', {}, '^Block 2, .+, bar 3, step 1, ');
+    await test('by ear: and no instrument there, as it is the same', null, () => !now().includes(nameOf(0)));
+    await goes('ArrowDown', SHIFT, '^2 steps, ' + plain_(nameOf(0)) + ', ');
+    await goes('ArrowDown', SHIFT, '^3 steps, ');
+    await says('Escape says that nothing is selected', () => type('Escape'), /^Nothing is selected$/);
+    await says('select all says how much', () => type('KeyA', CTRL_), /^\d+ notes?( and .+)? selected, \d bars?$/);
+    type('Escape');
+
+    // Where it plays from
+    toTop();
+    type('PageDown');
+    type('PageDown');
+    await says('Shift Space says the bar', () => type('Space', { key: ' ', ...SHIFT }), /^Plays from bar 3$/);
+    await test('Play song is pressed while it plays', null, () => lit(one('[data-do="songPlay"]')));
+    await says('Space says that it stops', () => type('Space', { key: ' ' }), /^Stopped$/);
+    await test('then Play song is not pressed, and beside it stands what comes', null,
+      () => !state.clock.running && state.loops.song.playing && !lit(one('[data-do="songPlay"]')) && /Starts with the clock/.test(one('.loop-songbar').textContent));
+    await says('Space again says from where it plays', () => type('Space', { key: ' ' }), /^Plays from bar 3$/);
+    up('halt').click();
+    await until(() => !state.clock.running);
+    await says('Play from the cursor says the bar too', () => one('[data-do="trkHere"]').click(), /^Plays from bar 3$/);
+    up('halt').click();
+    await until(() => !state.clock.running);
+
+    // Keys that keep the focus, and the way back
+    const mute = one('.trk-head[data-track="1"] [data-do="mute"]');
+    await test('Mute in the head of a column keeps the focus, and is pressed', () => { inRows(); toTop(); mute.focus(); mute.click(); }, () => loopAt(1).mute && lit(mute) && document.activeElement === mute);
+    await wait(700);
+    await test('and again', () => mute.click(), () => !loopAt(1).mute && !lit(mute) && document.activeElement === mute);
+    for (const which of ['trkSkip', 'lead', 'leadBars', 'mute']) {
+      await test('Escape in ' + which + ' goes back to the cursor', () => {
+        inRows();
+        const n = $$('[data-do="' + which + '"]', all).find(visible);
+        n.focus();
+        if (document.activeElement !== n) throw new Error('no focus');
+        type('Escape');
+      }, () => focused());
+    }
+    await test('Escape in the name of a scene goes back too, and the name stays', () => {
+      inScenes();
+      const n = one('.trk [data-do="arrName"]');
+      n.focus();
+      n.value = 'Wrong';
+      type('Escape');
+    }, async () => focused() && one('.trk [data-do="arrName"]').value !== 'Wrong' && (await onBoard()).scenes.every((s) => s.name !== 'Wrong'));
+
+    // What was silent
+    await test('the lead-in has its control beside Record, and its bars', () => enter(one('.trk-bar [data-do="leadBars"]'), '2'),
+      () => state.loops.leadIn === 2 && visible(one('.trk-bar [data-do="lead"]')) && /^Record after a lead-in, /.test(one('.trk-bar [data-do="lead"]').getAttribute('aria-label')));
+    enter(one('.trk-bar [data-do="leadBars"]'), '1');
+    await until(() => state.loops.leadIn === 1);
+    await says('a scene that gets a name', () => { inScenes(); cellOf(0, 0).click(); enter(one('.trk [data-do="arrName"]'), 'Named'); }, /^Scene 1 is named Named$/);
+    await says('and its undo', () => up('undo').click(), /^Undone: the name of scene 1, now /);
+    inRows();
+    toTop();
+    await says('a longer pattern', () => $$('.loop-edit [data-do="moreBars"]', all).find(visible).click(), /^2 bars$/);
+    await says('and its undo', () => up('undo').click(), /^Undone: the length of .+, now 1 bar$/);
+    await until(settled);
+    await test('where nothing plays, a key says why it does nothing', () => {
+      inRows();
+      toTop();
+      type('End', CTRL_);
+      if (copyNow()) throw new Error('something plays there');
+      quietToast();
+      type('KeyC', CTRL_);
+    }, () => toastIs(/is silent here\. Give it a pattern/));
+    const scene = (await onBoard()).scenes[0].cells.join();
+    await says('New pattern here says which and where', () => $$('[data-do="trkNew"]', all).find(visible).click(), /^New pattern \d+, .+ in .+$/);
+    await says('and its undo', () => up('undo').click(), /^Undone: .+ in .+, now silent$/);
+    await until(async () => (await onBoard()).scenes[0].cells.join() === scene && settled());
+
+    // Under Assistance the letters can be only in the steps, and Insert and Delete go with them
+    const of_ = async () => JSON.stringify(await events(0, 0));
+    inRows();
+    toTop();
+    type('Home', CTRL_);
+    const was = await of_();
+    remember('assist-steps', 'steps');
+    await test('with the keys of the notes only in the steps, none of them writes from another control', async () => {
+      for (const n of [one('[data-do="trkHere"]'), mute]) {
+        n.focus();
+        for (const k of ['Insert', 'KeyZ', 'Delete', 'Backspace']) { type(k); await wait(30); }
+      }
+      await inLine;
+      await wait(200);
+      if (await of_() !== was) throw new Error('something was written');
+    }, () => document.activeElement === mute);
+    await test('and in the rows Insert does', () => { inRows(); type('Insert'); }, async () => await of_() !== was);
+    remember('assist-steps', 'anywhere');
+    await undo(async () => await of_() === was);
+    await test('set back it writes from there too', () => { mute.focus(); type('Insert'); }, async () => await of_() !== was);
+    await undo(async () => await of_() === was);
+    inRows();
+    toTop();
+    watch.disconnect();
+  }
+
   async function run() {
     await until(() => state?.loops && units().length > 1 && copyNow());
     if (trackNow()) DO.choose(0);
@@ -1060,6 +1190,7 @@
     await order();
     await scenes();
     await playing();
+    await byEar();
     await mishaps();
     await test('all that is pressed is large enough for a finger', null, () => {
       if (!touch) return true;

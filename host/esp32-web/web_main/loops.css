@@ -12,7 +12,9 @@
 #loops-screen :is(select, input[type="text"]) { min-height: 32px; padding: 2px 6px; }
 #loops-screen .info { flex: none; }
 
-.loop-transport { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin: 0 -14px 8px; padding: 7px 14px; background: var(--top); border-bottom: 1px solid var(--line); }
+/* The bar of the clock, and under it the sheet of the File key, which lies over the page. Over the heads of the Tracker too */
+.loop-top { position: sticky; top: 0; z-index: 5; margin-bottom: 8px; }
+.loop-transport { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin: 0 -14px; padding: 7px 14px; background: var(--top); border-bottom: 1px solid var(--line); }
 .loop-set { display: flex; align-items: center; gap: 4px; }
 .loop-label { color: var(--quiet); font-size: 13px; white-space: nowrap; margin-right: 2px; }
 .loop-count { font: 600 26px/1 var(--mono); color: var(--value); background: var(--scope); padding: 5px 10px; border: 1px solid var(--edge); border-radius: 4px; box-shadow: var(--inset); }
@@ -27,7 +29,8 @@
 #loops-screen .loop-file { min-width: 150px; max-width: 320px; display: flex; align-items: center; gap: 10px; justify-content: flex-start; white-space: nowrap; font-weight: 600; }
 .loop-file span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; padding-left: 10px; border-left: 1px solid var(--edge); font-weight: normal; }
 #loops-screen .loop-file[aria-expanded="true"] { border-color: var(--accent); }
-.loop-shelf { position: static; width: auto; max-width: none; max-height: none; overflow: visible; margin: -8px -14px 10px; padding: 10px 14px 12px; background: var(--panel); border: 0; border-radius: 0; outline: 0; border-bottom: 2px solid var(--accent); box-shadow: 0 6px 18px var(--shade); animation: loop-drop .12s ease-out; }
+/* --shelf-high is what is left of the window, see roomForShelf() */
+.loop-shelf { position: absolute; inset: 100% -14px auto; width: auto; max-width: none; max-height: var(--shelf-high, 70vh); overflow: auto; overscroll-behavior: contain; margin: 0; padding: 10px 14px 12px; background: var(--panel); border: 0; border-radius: 0; outline: 0; border-bottom: 2px solid var(--accent); box-shadow: 0 6px 18px var(--shade); animation: loop-drop .12s ease-out; }
 @keyframes loop-drop { from { transform: translateY(-12px); opacity: 0; } }
 .loop-shelf-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-bottom: 8px; }
 .loop-shelf-head h2 { font-size: 16px; }
@@ -99,8 +102,11 @@
 .key.loop-mute[aria-pressed="true"] { background: none; border-color: var(--bad); color: var(--bad); box-shadow: none; }
 
 .loop-keys { margin-top: 8px; padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; }
+/* The same list behind an i, where there is no room for it, and in the other views */
+#loops-screen[data-view="looper"] .loop-keyshelp { display: none; }
 .loop-keys h2 { font-size: 15px; margin-bottom: 6px; }
-.loop-keys dl { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 3px 10px; font-size: 13px; }
+.loop-keys dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; font-size: 13px; }
+.loop-keys dt, .loop-keys dd { padding: 0; border: 0; }
 .loop-keys dt { font: 12px/18px var(--mono); color: var(--value); }
 .loop-keys dd { color: var(--quiet); }
 
@@ -177,6 +183,7 @@
   #loops-screen :is(.loop-set, .loop-head) .key { min-width: 44px; }
   .loop-pads { grid-template-columns: 44px 76px 44px 44px 44px; }
   .loop-keys { display: none; }
+  #loops-screen[data-view="looper"] .loop-keyshelp { display: block; }
   .loop-row { height: clamp(26px, calc((100vh - 560px) / var(--rows)), 34px); }
   .loop-one .loop-bars { height: 36px; }
   .loop-one .loop-barkey { line-height: 36px; }
@@ -187,12 +194,13 @@
   .loop-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(482px, 100%), 1fr)); gap: 6px; }
   .loop-list li, .loop-list li:first-child { margin: 0; border-radius: 5px; }
   .loop-free, .loop-keys { display: none; }
+  #loops-screen[data-view="looper"] .loop-keyshelp { display: block; }
   #loops-screen :is(.loop-set, .loop-head) .key { min-width: 40px; min-height: 40px; }
   .loop-pads { grid-template-columns: 44px 76px 44px 44px 44px; }
   .loop-one .loop-roll { height: 140px; }
 }
 @media (max-width: 720px) {
-  .loop-transport { position: static; }
+  .loop-top { position: relative; }
   .loop-list { grid-template-columns: minmax(0, 1fr); }
   .loop-track { grid-template-columns: 34px minmax(0, 1fr) auto; }
   .loop-track .loop-roll { display: none; }

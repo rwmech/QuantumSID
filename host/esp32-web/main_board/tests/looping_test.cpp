@@ -218,7 +218,7 @@ struct Stage : Both {
         cJSON_Delete(body);
         return wrong;
     }
-    const char *edit(const Unit &u, int track, const band::Edit &e, uint32_t as_of, int slot = 0, bool more = false)
+    const char *edit(const Unit &u, int track, const band::Edit &e, uint32_t as_of, int slot = 0, bool more = false, uint8_t song = 0)
     {
         uint8_t raw[loop_json::kEditHead + loop_json::kEditSize] = {static_cast<uint8_t>(track), static_cast<uint8_t>(slot), 1, 0};
         for (int i = 0; i < 4; i++) {
@@ -226,6 +226,7 @@ struct Stage : Both {
         }
         memcpy(raw + loop_json::kEditUnit, u.id, 6);
         raw[loop_json::kEditUnit + 6] = more;
+        raw[loop_json::kEditSong] = song;
         raw[loop_json::kEditHead] = static_cast<uint8_t>(e.takes | e.puts << 1);
         band::put_event(e.out, raw + loop_json::kEditHead + 1);
         band::put_event(e.in, raw + loop_json::kEditHead + 9);
@@ -2327,6 +2328,35 @@ const loop_json::View::Song &song_now(Stage &s)
 {
     s.loops->look(s.seen, s.now);
     return s.seen.song;
+}
+
+// The page was a moment late: what it asks for is for the song before
+TEST(what_was_meant_for_another_song_is_refused)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    s.pass(100);
+    const band::Edit e = {false, true, {}, band::make_note(0, 480, 60, 90)}, more = {false, true, {}, band::make_note(960, 480, 64, 90)};
+    CHECK(!s.edit(s.unit, 0, e, s.shown().changed));
+    CHECK(!shelf(s, R"({"do":"save","name":"Jam","date":1700000000})"));
+    const uint32_t before = (s.shown(), s.seen.song.opened);
+    const std::string mine = ",\"opened\":" + std::to_string(before);
+    CHECK(!s.edit(s.unit, 0, more, s.shown().changed, 0, false, loop_json::song_byte(before)));  // its own song takes it
+    CHECK(!s.ask("transpose", nullptr, 0, ",\"by\":1" + mine));
+    CHECK_EQ(s.notes(0).size(), 2u);
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam"})"));
+    CHECK((s.shown(), s.seen.song.opened) != before);
+    CHECK_EQ(s.notes(0).size(), 1u);
+    // With the right number of the loop, as a late page has it
+    SAYS(s.edit(s.unit, 0, more, s.shown().changed, 0, false, loop_json::song_byte(before)), "Another song");
+    SAYS(s.ask("clear", nullptr, 0, mine), "Another song");
+    SAYS(s.ask("undo", nullptr, 0, mine), "Another song");
+    SAYS(s.ask("clear", nullptr, 0, ",\"opened\":\"1\""), "no sense");
+    CHECK_EQ(s.notes(0).size(), 1u);
+    CHECK(!s.ask("clear", nullptr, 0, ",\"opened\":" + std::to_string(s.seen.song.opened)));
+    CHECK(s.notes(0).empty());
 }
 
 TEST(songs_are_saved_opened_and_new)

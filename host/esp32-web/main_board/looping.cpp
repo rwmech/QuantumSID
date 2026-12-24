@@ -311,6 +311,9 @@ const char *Looping::change(const cJSON *body, int64_t now, uint32_t &changed, u
         return kNonsense;
     }
     Held g(loops_);
+    if (const char *const other = loop_json::other_song(body, opened_)) {
+        return other;
+    }
     catch_up(now);  // what was played before this was asked for
     if (edits) {
         const char *const problem = songs_.edit(body, looper_, static_cast<uint64_t>(now_));
@@ -437,7 +440,8 @@ const char *Looping::edit(const uint8_t *data, size_t size, int64_t now, uint32_
     }
     Held g(loops_);
     catch_up(now);
-    const char *problem = ready(data[0], data + loop_json::kEditUnit);
+    const char *problem = loop_json::other_song(data, opened_);
+    problem = problem ? problem : ready(data[0], data + loop_json::kEditUnit);
     problem = problem ? problem : loop_json::edit(looper_, data, size);
     deliver();
     changed = problem ? 0 : looper_.changed(data[0], data[1]);

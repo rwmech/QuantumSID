@@ -63,8 +63,9 @@ In a form, Enter in a text field presses the first submit key, and a `<button>` 
 | Play the piano on Sounds | Tab never reached it, and a reader keeps the letters | A stop for Tab with the role application, so a reader passes the letters on (source, not heard) |
 | Remove an instrument | The question had no name, and the focus went to Remove of the next instrument | The question is read, and the focus goes to the heading of the list |
 | Know that the keyboard is unplugged | Nothing said it | Said after 1.5 s, and that it is connected |
-| Record to a count-in | Can be started and ended. When the lead-in, the take or the end of it comes is not said | "Lead-in" or "Waits for your first key", "Recording", then nothing until "Recorded 1 bar, 1 note on Drums" |
-| Fix a note | Hardly. In the steps only "Bar 1, step 1.2" is said and not the note | The steps are a grid. Each cell says its note or that it is empty, and Tab leads out |
+| Record to a count-in | Can be started and ended. When the lead-in, the take or the end of it comes is not said | "Lead-in" or "Waits for your first key", "Recording", then nothing until "Recorded 2 notes on Drums", which is what the take has added, or "Nothing recorded on Drums" |
+| Fix a note | Hardly. In the steps only "Bar 1, step 1.2" is said and not the note | The steps are a grid. Each cell says where it is and its note, or that it is empty, and Tab leads out |
+| Know where one is in a long song | "empty, cell, column 2". Whoever tried it walked 16 rows and took bar 4 for bar 1 | "Bar 4, step 1, empty", and of the place only what is new, see below |
 | Build a song of scenes | Works: blocks and cells have full names and arrow keys | "Block 2 of 3" after a move, what was added, and each row of the table has its heading |
 | Save and open a song | Works, but the focus is lost after each answer, and Open says nothing | "Saved as Verse idea", "Opened Verse idea", and the focus stays in the row |
 
@@ -89,10 +90,23 @@ All pages:
 
 Both are built this way:
 
-- `role="grid"` with a name, rows with `aria-rowindex`, cells with `aria-colindex`, the names of the instruments as `columnheader`, the step as `rowheader`. One cell has `tabindex="0"` and the real focus, all others -1 (source: the grid pattern).
+- `role="grid"` with a name, rows with `aria-rowindex`, cells with `aria-colindex`. No `rowheader` and no `columnheader`: the place is in the name of the cell, and a reader that reads headers by itself would say it twice. The names of the instruments stand above the rows as groups with their keys. One cell has `tabindex="0"` and the real focus, all others -1 (source: the grid pattern).
 - In a grid NVDA changes to focus mode by itself (source), so arrows and letters reach the page. `role="application"` is then not needed for the steps, only for the piano.
-- In: Tab. Out: Tab again, both ways. Escape ends a selection and never holds anybody in.
-- A cell says "A 3, velocity 80, 3 steps long" or "empty". The reader adds row and column itself.
+- In: Tab. Out: Tab again, both ways. Escape ends a selection and never holds anybody in. In a control of the Tracker around the rows it goes back to the cursor. What lies on top closes first: a question, the sheet, a help text.
+- A cell that gets the focus says first what is new about its place, short, and then what is in it. What did not change is not said again:
+
+| Move | Said |
+|---|---|
+| in from outside | "Bar 4, step 1, SID, empty" |
+| a step down in the bar | "2.3, C 4, velocity 100", on a beat "Step 3, empty" |
+| into another bar | "Bar 5, step 1, C 4, velocity 100" |
+| into another block | "Block 2, Verse, bar 5, step 1, C 4, velocity 100" |
+| to the velocity of the same note | "velocity 100, hex 64, C 4" |
+| to another instrument | "Drums, C 2, velocity 118" |
+| into a further round of a pattern that is shorter than its block | "Bar 6, step 1, repeat, C 2, velocity 118", and "repeat" once for the bar |
+| with Shift | "2 bars, SID, empty", then only what is new: "2 bars and 1 step" |
+
+- All other cells have the full place behind what is in them, "C 4, velocity 100, SID, bar 4, step 2.3", for whoever goes through the page without the focus. The name changes before the focus comes and after it has gone, never under it, but for a note that is changed there.
 - Letters write notes, Delete removes, Shift with arrows selects with `aria-selected`.
 - The row that plays is a class and nothing else. The page may scroll, the focused cell stays in the page.
 - On glass there are no arrows and no letters. "Put a note here", Higher, Lower, Shorter and Longer are buttons already. A tap on a cell by a reader is a click (inferred), and a click moves the cursor there.
@@ -116,7 +130,12 @@ Everything that can be dragged has another way: bars through Copy, Paste and Mov
 
 | What | How |
 |---|---|
-| Saved, opened, deleted, undone, copied | polite, once |
+| Saved, opened, deleted | polite, once |
+| Undo and Redo | what it was, whose and where: "Undone: velocity of 4 notes, Drums, bar 2". The board says only the kind of step, so the page compares the notes and the song before and after. If it can not see a difference it says what the board said |
+| Copy, cut, paste, delete and changes of a selection | what and how much: "6 notes copied, 2 bars", "Pasted 6 notes at bar 5". For a single cell its new name says it |
+| Where it plays from | "Plays from bar 5", "Stopped", with Space, Shift and Space, and the keys on the page |
+| A key that can do nothing | why: "SID is silent here. Give it a pattern in the scene first", "Nothing to change here" |
+| What another song that was opened elsewhere has taken away | an error: "Another song was opened meanwhile, so the last change was not made" |
 | A tune that was started, paused or stopped on this page | polite, once it is so. Not one that starts by itself |
 | "Stopped by a key" and what is wrong with the sound module | polite, on every screen |
 | The keyboard is unplugged or connected | polite. Left out with "Results only" |
@@ -135,7 +154,7 @@ A take, so that no word falls on the music:
 - Lead-in: the page says "Lead-in", or "Waits for your first key" if it does. Then only the clicks, which are there and have a higher first beat of the bar.
 - The take starts with the first beat after the clicks: "Recording", once. No sound of its own.
 - The loop is full and starts over: nothing. With "then stop recording" a short low tone if tones are on (Assistance, below).
-- When recording has ended and no other take is on: "Recorded 4 bars, 12 notes on SID 2", polite.
+- When recording has ended and no other take is on: what the take has added, "Recorded 12 notes on SID 2", with the bars in front if the loop was empty, or "Nothing recorded on SID 2", polite.
 - Messages that came meanwhile wait: the last of the results is said after it, and every error.
 
 ## Assistance: a skin or a mode for blind users
@@ -171,6 +190,13 @@ For people with low vision who use the skins:
 - Contrast themes of Windows: a key that is pressed and what is chosen have the colour of the theme for that, a key that is off its grey. Measured in Brave with forced colours. The keys of the Looper and the Arranger that are no `.key` were not looked at.
 - Reduced motion: respected by the page where it has animations. The line that runs over the notes and the pages of the steps that turn go on, they are the display itself. Follow switches the turning off.
 
+What somebody with a real reader should check first in the grids, since none of it was heard:
+- NVDA can read the row and the column of a cell by itself (Report table headers and Cell coordinates, under Document formatting). The grids have no headers, so only numbers can come, "row 53, column 2", which say nothing here. If they come after each arrow, turn Cell coordinates off and write down whether that helped. If it does not, `aria-rowindex` and `aria-colindex` are what to take out.
+- The place is said once, and before the note. If a reader says "cell" or "selected" between the two or after each cell, note where.
+- With Shift and an arrow the size is part of the name of the cell. Is it heard, or does "selected" cut it off?
+- After Undo the message is polite and the cell under the cursor may get another name at the same moment. Are both heard, and which first?
+- JAWS and Narrator read grids in their own way. The same four questions.
+
 ## Keeping it that way
 
 Both tools need Python and Brave, and the Looper's mock needs g++. They open no window and make no sound.
@@ -196,7 +222,7 @@ For the bench, with headphones and eyes closed. Narrator is part of Windows. Ctr
 - 2 minutes, Live. Press H until you hear "You play", or Tab if H does nothing. Then go on with Tab. Do you know at each stop what the key would do, and for which instrument?
 - 1 minute. Turn a knob of the keyboard that is mapped. Does it start to talk? It should not.
 - 3 minutes, Looper. Find "Record after a lead-in" with Tab, press Space, play four bars, press Space again. Did a voice talk over the clicks or the take? Did you know when the take began and that it had ended?
-- 3 minutes. Go on with Tab to "Steps of the loop". Arrows down. Do you hear which note is there? Press Delete on one. Do you know that it is gone? Get out with Tab.
+- 3 minutes. Go on with Tab to "Steps of the loop". Arrows down. Do you hear which note is there, and in which bar and step you are? Is the place said twice, or is a "row 5, column 2" of the reader said on top of it? Press Delete on one. Do you know that it is gone? Get out with Tab.
 - 2 minutes. Find the File key, save under a new name, open another song. Were you told that it was saved and what is open? Where are you afterwards, does Tab go on from the sheet?
 - 2 minutes, page of the SID, Sounds. Type "bass" in the search, arrow down, Enter. How long does it talk before you can go on?
 - 1 minute. Pull the power of the SID. Are you told on the main board?

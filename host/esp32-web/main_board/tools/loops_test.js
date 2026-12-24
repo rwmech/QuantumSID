@@ -119,10 +119,10 @@
     await test('a key types a note and goes one step on', () => { at(0, 0); type('KeyZ'); }, async () => cursor.row === 1 && sheetHas(0, '1 C-4 64') && await has(['0 240 0 0 60 100']));
     heard.length = 0;
     await test('the last step back is said, and its key keeps the focus as it goes off', () => { up('undo').focus(); up('undo').click(); },
-      async () => await has([]) && heard.join() === 'Undone: the edit of ' + nameOf(0) && nowOn() === up('undo') && up('undo').getAttribute('aria-disabled') === 'true', 5000, () => heard.join(' / ') + ', focus on ' + (nowOn().dataset.do || nowOn().tagName));
+      async () => await has([]) && heard.join() === 'Undone: C 4 gone, ' + nameOf(0) + ', bar 1' && nowOn() === up('undo') && up('undo').getAttribute('aria-disabled') === 'true', 5000, () => heard.join(' / ') + ', focus on ' + (nowOn().dataset.do || nowOn().tagName));
     heard.length = 0;
     await test('and so does the last step forward', () => { up('redo').focus(); up('redo').click(); },
-      async () => await has(['0 240 0 0 60 100']) && heard.join() === 'Redone: the edit of ' + nameOf(0) && nowOn() === up('redo') && up('redo').getAttribute('aria-disabled') === 'true', 5000, () => heard.join(' / ') + ', focus on ' + (nowOn().dataset.do || nowOn().tagName));
+      async () => await has(['0 240 0 0 60 100']) && heard.join() === 'Redone: C 4 back, ' + nameOf(0) + ', bar 1' && nowOn() === up('redo') && up('redo').getAttribute('aria-disabled') === 'true', 5000, () => heard.join(' / ') + ', focus on ' + (nowOn().dataset.do || nowOn().tagName));
     await until(() => copyNow()?.events.length === 1 && copyNow().changed === loopAt(0).changed);
     await test('with Shift it goes beside it and stays', () => { at(0, 0); type('KeyC', { shiftKey: true, key: 'C' }); }, async () => cursor.row === 0 && await has(['0 240 0 0 60 100', '0 240 0 1 64 100']));
     await test('typed again it is another note, not one more', () => { at(0, 2); type('KeyQ'); }, () => has(['0 240 0 0 60 100', '0 240 0 1 72 100']));
@@ -355,15 +355,52 @@
     await test('the steps are a grid with one stop for Tab', () => at(0, 0), () => {
       const grid = all.querySelector('.loop-sheet'), rows = all.querySelectorAll('.loop-sheet [role="row"]');
       return grid.getAttribute('role') === 'grid' && /^Steps of /.test(grid.getAttribute('aria-label')) && Number(grid.getAttribute('aria-rowcount')) === rowsOf(copyNow())
-        && Number(grid.getAttribute('aria-colcount')) === valueField(copyNow()) + 2 && rows[1].getAttribute('aria-rowindex') === '2' && rows[1].firstChild.getAttribute('aria-label') === 'Bar 1, step 1.2'
-        && stops().length === 1 && stops()[0] === nowOn() && nowOn().getAttribute('aria-label') === 'empty';
+        && Number(grid.getAttribute('aria-colcount')) === valueField(copyNow()) + 1 && rows[1].getAttribute('aria-rowindex') === '2'
+        && stops().length === 1 && stops()[0] === nowOn() && /(^|, )empty$/.test(nowOn().getAttribute('aria-label'));
     });
+    // The place is in the name of the cell. With headers too a reader would say it twice
+    await test('no row and no column has a header, and every cell says where it is', null, () => !all.querySelector('.loop-sheet :is([role="rowheader"], [role="columnheader"])')
+      && [...all.querySelectorAll('.loop-sheet [role="gridcell"]')].every((n) => n === nowOn() || /, bar \d+, step \d(\.\d)?$/.test(n.getAttribute('aria-label'))) && nameOfCell(5, 1) === 'no velocity, bar 1, step 2.2');
+    const hears = (words) => [() => nowOn() === stops()[0] && words.test(nowOn().getAttribute('aria-label')), 3000, () => nowOn().getAttribute('aria-label')];
+    await test('from outside a cell begins with all of its place', () => { at(4, 0); up('undo').focus(); SHEET.place(true); }, ...hears(/^Bar 1, step 2, empty$/));
+    await test('a row further it says the step, and no more', () => type('ArrowDown'), ...hears(/^2\.2, empty$/));
+    await test('a column further not even that', () => type('ArrowRight'), ...hears(/^no velocity$/));
+    await test('a beat further it says that one', () => { at(7, 0); type('ArrowDown'); }, ...hears(/^Step 3, empty$/));
+    await test('selected with Shift it says how much that is, and what is new of it', () => { at(4, 0); type('ArrowDown', { shiftKey: true }); }, ...hears(/^2 steps, empty$/));
+    await test('and the columns', () => type('ArrowRight', { shiftKey: true }), ...hears(/^2 columns, no velocity$/));
+    await test('and one step less', () => type('ArrowUp', { shiftKey: true }), ...hears(/^1 step, no velocity$/));
+    heard.length = 0;
+    await test('Delete says that there was nothing, and of how much', () => { type('ArrowDown', { shiftKey: true }); type('Delete'); }, () => heard.join() === 'Nothing to delete, 2 steps', 3000, () => heard.join(' / '));
+    await test('Escape says that nothing is selected', () => type('Escape'), () => heard[1] === 'Nothing is selected', 3000, () => heard.join(' / '));
+    at(0, 0);
     heard.length = 0;
     await test('a note that is typed is said, its cell has it as its name, and the next one has the focus', () => type('KeyZ'),
-      () => said(/^C 4$/) && nameOfCell(0, 0) === 'C 4, velocity 100' && nameOfCell(0, 1) === 'velocity 100, hex 64, C 4' && cursor.row === 1 && nowOn() === stops()[0] && nowOn().closest('[data-row]').dataset.row === '1');
+      () => said(/^C 4$/) && nameOfCell(0, 0) === 'C 4, velocity 100, bar 1, step 1' && nameOfCell(0, 1) === 'velocity 100, hex 64, C 4, bar 1, step 1' && nameOfCell(1, 0) === '1.2, empty' && cursor.row === 1 && nowOn() === stops()[0] && nowOn().closest('[data-row]').dataset.row === '1');
     const node = () => all.querySelector('.loop-sheet [data-row="0"] [data-field="0"]');
     let was = null;
-    await test('a longer note says how long, in the same cell', () => { at(0, 0); was = node(); type('ArrowRight', { ctrlKey: true }); }, () => node() === was && nameOfCell(0, 0) === 'C 4, velocity 100, 2 steps long' && nameOfCell(1, 0) === 'held' && nowOn() === was);
+    await test('a longer note says how long, in the same cell', () => { at(0, 0); was = node(); type('ArrowRight', { ctrlKey: true }); }, () => node() === was && nameOfCell(0, 0) === 'C 4, velocity 100, 2 steps long' && nameOfCell(1, 0) === 'held, bar 1, step 1.2' && nowOn() === was);
+    // What the keys that copy did, and how much it was. An undo of something the page can not see says so late
+    await wait(1600);
+    const does = async (name, act_, words) => { await until(() => copyNow()?.changed === loopAt(0).changed); heard.length = 0; await test(name, act_, () => heard.length === 1 && words.test(heard[0]), 5000, () => heard.join(' / ')); };
+    const two = () => { at(0, 0); type('ArrowDown', { shiftKey: true }); type('ArrowDown', { shiftKey: true }); };
+    await does('copy says how much', () => { two(); type('KeyC', { ctrlKey: true }); }, /^1 note copied, 3 steps$/);
+    await does('paste says what and where', () => { at(4, 0); type('KeyV', { ctrlKey: true }); }, /^Pasted 1 note at bar 1, step 2$/);
+    await does('undo says what went and where', () => type('KeyZ', { ctrlKey: true }), /^Undone: C 4 gone, .+, bar 1$/);
+    await does('cut says so', () => { two(); type('KeyX', { ctrlKey: true }); }, /^1 note cut, 3 steps$/);
+    await does('its undo too', () => type('KeyZ', { ctrlKey: true }), /^Undone: C 4 back, .+, bar 1$/);
+    await does('Delete of what is selected says how much', () => { two(); type('Delete'); }, /^1 note deleted, 3 steps$/);
+    await does('and back', () => type('KeyZ', { ctrlKey: true }), /^Undone: C 4 back, .+, bar 1$/);
+    await does('a semitone for all that is selected', () => { two(); type('ArrowUp', { ctrlKey: true }); }, /^1 note a semitone higher$/);
+    await does('is undone as what it was', () => type('KeyZ', { ctrlKey: true }), /^Undone: pitch of C 4, .+, bar 1$/);
+    await does('Select all says how much that is', () => type('KeyA', { ctrlKey: true }), /^1 note selected, 1 bar$/);
+    await does('where there is no note, a key that changes one says so', () => { type('Escape'); at(9, 0); heard.length = 0; type('ArrowUp', { ctrlKey: true }); }, /^Nothing to change here$/);
+    await does('the octave says its number', () => type('Equal', { key: '=' }), /^Octave 5$/);
+    type('Minus', { key: '-' });
+    await does('mute says so, also when it is pressed twice', async () => { type('F11'); type('F11'); await until(() => heard.length); }, /^.+ is muted$/);
+    await until(() => loopAt(0).mute);
+    await does('and that it is heard again', () => type('F11'), /^.+ is heard again$/);
+    for (const now of ['on', 'off']) await does('undone it says that it is ' + now, () => type('KeyZ', { ctrlKey: true }), new RegExp('^Undone: Mute of .+, now ' + now + '$'));
+    at(0, 0);
     await test('what is selected says so', () => { at(0, 0); type('ArrowDown', { shiftKey: true }); type('ArrowRight', { shiftKey: true }); },
       () => all.querySelectorAll('.loop-sheet [aria-selected="true"]').length === 4 && nowOn() === stops()[0]);
     await test('Escape ends it', () => type('Escape'), () => !all.querySelector('.loop-sheet [aria-selected]'));
@@ -416,6 +453,7 @@
     await read();
     await test('a column that is new is said with what is in it', () => { at(0, 0); type('ArrowRight'); }, () => nowOn() === stops()[0] && /^velocity 100, hex 64, C 4\b/.test(nowOn().getAttribute('aria-label')), 5000, () => nowOn().getAttribute('aria-label'));
     await test('also an empty one, and that of the knob values', () => { type('ArrowDown'); type('ArrowDown'); type('End', { ctrlKey: true }); }, () => nowOn() === stops()[0] && /knob value/.test(nowOn().getAttribute('aria-label')), 5000, () => nowOn().getAttribute('aria-label'));
+    await wait(1600);  // what the undo did is told by then
     heard.length = 0;
     at(0, 0);
     await test('Enter in the steps says that the loop plays', () => type('Enter'), () => loopAt(0).state !== 'stopped' && heard.length === 1 && new RegExp('^' + nameOf(0) + ' (plays|waits for the band)$').test(heard[0]), 5000, () => heard.join(' / '));
@@ -433,9 +471,9 @@
     await test('and that it stops', () => type('Enter'), () => loopAt(0).state === 'stopped' && heard.join() === nameOf(0) + ' stops', 5000, () => heard.join(' / '));
     up('halt').click();
     await until(() => !state.clock.running);
-    await test('undo works there too, and says what it did', () => { heard.length = 0; inOne('mute').focus(); type('KeyZ', { ctrlKey: true }); }, async () => said(/^Undone: the edit/) && await has(['0 240 0 0 60 100']), 5000, () => heard.join(' / '));
+    await test('undo works there too, and says what it did', () => { heard.length = 0; inOne('mute').focus(); type('KeyZ', { ctrlKey: true }); }, async () => said(/^Undone: .+, bar 1$/) && await has(['0 240 0 0 60 100']), 5000, () => heard.join(' / '));
     type('KeyY', { ctrlKey: true });
-    await until(() => said(/^Redone: the edit/));
+    await until(() => said(/^Redone: .+, bar 1$/));
 
     await test('Alt with an arrow leaves the page from nowhere', () => { at(5, 0); inOne('mute').focus(); if (!type('ArrowLeft', { altKey: true })) throw new Error('the browser gets it'); }, async () => has(['0 480 0 0 60 100']));
 
@@ -577,8 +615,8 @@
     await test('a press ends it and the loop goes on', () => inList(1, 'record').click(), () => loopAt(1).state === 'playing');
     await test('then what it has become is said, and the last of what waited', null, () => said(/Recorded 1 bar, 1 note on /) && said(/ on .*\. Three of them$/) && said(/^Not this one$/) && !said(/One of them|Two of them/), 5000, () => heard.join(' / '));
     heard.length = 0;
-    await test('a take that is taken back is said by its name', () => type('KeyZ', { ctrlKey: true }), () => heard.join() === 'Undone: the take of ' + nameOf(1), 5000, () => heard.join(' / '));
-    await test('and one that is done again', () => type('KeyY', { ctrlKey: true }), async () => heard.join() === 'Undone: the take of ' + nameOf(1) + ',Redone: the take of ' + nameOf(1) && (await board(1)).length === 1, 5000, () => heard.join(' / '));
+    await test('a take that is taken back is said by its name', () => type('KeyZ', { ctrlKey: true }), () => heard.join() === 'Undone: the take of ' + nameOf(1) + ', D 2 gone, bar 1', 5000, () => heard.join(' / '));
+    await test('and one that is done again', () => type('KeyY', { ctrlKey: true }), async () => heard[1] === 'Redone: the take of ' + nameOf(1) + ', D 2 back, bar 1' && (await board(1)).length === 1, 5000, () => heard.join(' / '));
     await test('Stop waits for the bar line, twice does not', async () => { inOne('stop').click(); await wait(60); inOne('stop').click(); }, () => loopAt(1).state === 'stopped', 400);
     await test('with the first key', async () => { pick(up('start'), 'key'); await until(() => state.loops.firstKey); type('F1'); type(' ', { key: ' ' }); await until(() => !state.clock.running && trackNow() === 0); await cmd({ do: 'clear', track: 0 }); await until(() => loopAt(0).state === 'empty'); type('F9'); },
       () => loopAt(0).state === 'armed' && /Waits for your first key/.test(all.textContent));
@@ -1822,6 +1860,104 @@
     if (offer) offer.style.visibility = '';
   }
 
+  // Another page opens another song, while this one has edits on their way and something picked. Nothing
+  // of that may come to the song that is open then
+  async function otherSong() {
+    await wait(2500);  // errors of the part before are said one after the other
+    await elsewhere({ do: 'new', unsaved: 'lose' });
+    await until(() => !songNow().unsaved && copyNow() && !copyNow().events.length && !loopAt(0).events);
+    pick(up('step'), '240');
+    for (const [name, code] of [['From here', 'KeyZ'], ['To there', 'KeyQ']]) {
+      const events = code === 'KeyZ' ? 1 : 2;
+      at(events * 4 - 4, 0);
+      type(code);
+      await inLine;
+      await until(() => loopAt(0).events === events);
+      await elsewhere({ do: 'saveAs', name });
+      await until(() => songNow().name === name && !songNow().unsaved);
+    }
+    const there = ['0 240 0 0 60 100', '960 240 0 0 72 100'];
+    const go = async (name) => {
+      const was = songNow().opened;
+      const r = await elsewhere({ do: 'open', name, unsaved: 'lose' });
+      if (!r.ok) throw new Error(JSON.stringify(await r.json()));
+      await until(() => songNow().opened !== was && songNow().name === name);
+    };
+    // act_ is done here, and waits for its turn until the other page has opened the other song
+    const late = (name, act_, more = () => true) => test(name, async () => {
+      await go('From here');
+      await until(() => copyNow()?.events.length === 1 && copyNow().changed === loopAt(0).changed && (view === 'looper' || (doc && !songOld)));
+      let free;
+      inLine = inLine.then(() => new Promise((done) => { free = done; }));
+      await wait(0);
+      heard.length = 0;
+      act_();
+      await go('To there');
+      free();
+      await inLine;
+      await wait(150);
+    }, async () => await has(there) && !songNow().unsaved && said(/^Another song was opened meanwhile, so the last change was not made/) && toastIs(/Another song was opened meanwhile/) && more(), 4000, () => heard.join(' / ') + JSON.stringify(copyNow()?.events));
+    await late('notes that wait while another page opens another song do not go into that one, and it is said', () => { at(8, 0); for (const k of ['KeyC', 'KeyV', 'KeyB', 'KeyN']) type(k); });
+    await test('its own notes are on the page then, and none of the others', null, () => copyNow()?.events.length === 2 && sheetHas(4, '2 C-5 64') && !sheetHas(8, '3 E-4 64'));
+    await late('nor does Clear', () => inOne('clear').click());
+    await late('nor bars that were moved', () => { barsCommand('move', { track: 0, slot: 0, from: 0, count: 1 }, { to: 0, copy: true }); });
+    await late('nor an undo', () => { backOrForth('undo'); });
+    all.querySelector('[data-do="view"][data-view="arranger"]').click();  // the page has the scenes only there
+    await late('nor a scene', () => { editSong('addScene', { name: 'Late' }); }, () => doc && !doc.scenes.length);
+    all.querySelector('[data-do="view"][data-view="looper"]').click();
+    await until(() => view === 'looper');
+    // The page can always be a moment behind, so the board looks itself
+    await test('the board refuses what names another song', async () => {
+      const opened = songNow().opened - 1, data = new DataView(new ArrayBuffer(16 + 17));
+      data.setUint16(2, 1, true);
+      data.setUint32(4, loopAt(0).changed, true);
+      for (let i = 0; i < 6; i++) data.setUint8(8 + i, parseInt(unitOf(0).slice(2 * i, 2 * i + 2), 16) || 0);
+      data.setUint8(15, opened % 255 + 1);
+      data.setUint8(16, 2);
+      writeEvent(data, 25, { at: 1920, length: 240, kind: 0, column: 0, a: 50, b: 90 });
+      const ask = (path, body) => fetch(path, { method: 'POST', headers: { 'X-QuantumSID': '1' }, body });
+      for (const [path, body] of [['/api/loop', data.buffer], ['/api/loops', JSON.stringify({ do: 'clear', track: 0, unit: unitOf(0), slot: 0, changed: loopAt(0).changed, opened })]]) {
+        const r = await ask(path, body), { error } = await r.json();
+        if (r.ok || !/^Another song was opened/.test(error)) throw new Error(path + ' ' + r.status + ' ' + error);
+      }
+    }, () => has(there));
+    await test('what was selected in the song before is not selected in the next, so Delete takes nothing there', async () => {
+      await go('From here');
+      await until(() => copyNow()?.events.length === 1);
+      at(0, 0);
+      type('KeyA', { ctrlKey: true });
+      if (!anchor) throw new Error('nothing is selected');
+      await go('To there');
+      await until(() => copyNow()?.events.length === 2 && copyNow().changed === loopAt(0).changed);
+      if (anchor || all.querySelector('.loop-sheet [aria-selected]')) throw new Error('it is still selected');
+      at(2, 0);
+      type('Delete');
+    }, () => has(there));
+    await test('nor are bars that were picked', async () => {
+      await go('From here');
+      await until(() => copyNow()?.events.length === 1 && all.querySelector('.loop-one .loop-barkey'));
+      all.querySelector('.loop-one .loop-barkey').click();
+      if (!bars) throw new Error('no bar is picked');
+      await go('To there');
+    }, () => !bars && all.querySelector('[data-box="barpanel"]').hidden);
+    await test('the notes of the song before are gone from the page before those of the next have come', async () => {
+      await go('From here');
+      await until(() => copyNow()?.events.length === 1);
+      const real = window.fetch;
+      let free;
+      const hold = new Promise((done) => { free = done; });
+      window.fetch = async (url, more) => { if (String(url).startsWith('/api/loop?')) await hold; return real(url, more); };
+      try {
+        await go('To there');
+        await wait(100);
+        if (copyNow()) throw new Error('the notes of the song before are still there');
+      } finally { free(); window.fetch = real; }
+    }, () => copyNow()?.events.length === 2);
+    for (const name of ['From here', 'To there']) await elsewhere({ do: 'delete', name });
+    await elsewhere({ do: 'new', unsaved: 'lose' });
+    await until(() => !songNow().name && copyNow() && !copyNow().events.length);
+  }
+
   async function run() {
     await until(() => state?.loops && copyNow() && units().length > 1 && all.querySelector('.loop-row'));
     if (trackNow()) {
@@ -1847,6 +1983,7 @@
     await rest();
     await barsDragged();
     await songs();
+    await otherSong();
     await skins();
     await following(8, true);
     await following(5, false);

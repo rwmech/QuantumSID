@@ -176,6 +176,7 @@ const SAY = {
   copyEntry: (d, b) => 'Block ' + (b.entry + 2) + ' added, ' + sceneName(d.order[b.entry][0]),
   deleteEntry: (d, b) => 'Block ' + (b.entry + 1) + ' taken out',
   deleteScene: () => 'The scene is deleted',
+  nameScene: (d, b) => 'Scene ' + (b.scene + 1) + (b.name ? ' is named ' + b.name : ' has no name now'),
 };
 
 // What was sent, or null. wait: it goes out after that
@@ -186,7 +187,7 @@ function editSong(what, more, wait = null) {
     return null;
   }
   sendHeld();  // that was first
-  const body = { do: what, ...more }, mine = songEra, was = what === 'deleteScene' && { scenes: [...doc.scenes], order: doc.order };
+  const body = { do: what, ...more, opened: songIs() }, mine = songEra, was = what === 'deleteScene' && { scenes: [...doc.scenes], order: doc.order };
   APPLY[what](doc, body);
   if (SAY[what]) say(SAY[what](doc, body));
   songMade++;
@@ -195,8 +196,10 @@ function editSong(what, more, wait = null) {
   songChanged();
   inLine = inLine.then(async () => {
     await wait;
-    if (mine !== songEra) {
+    const other = forOtherSong(body.opened);  // says so
+    if (other || mine !== songEra) {
       songPending--;
+      if (other && mine === songEra) giveUp();
       if (songOld) readSong();
       return;
     }
@@ -369,14 +372,14 @@ async function playFrom(bar) {
   let e = 0, left = bar;
   while (doc?.order[e] && left >= doc.order[e][1]) left -= doc.order[e++][1];
   if (!doc?.order[e] || offline()) return;
-  const mine = songEra;
+  const mine = songEra, opened = songIs();
   inLine = inLine.then(async () => {
-    if (mine !== songEra) return null;
-    return send(trackNow(), '/api/loops', JSON.stringify({ do: 'song', play: e, bar: left, changed: songNumber }));
+    if (mine !== songEra || forOtherSong(opened)) return null;
+    return send(trackNow(), '/api/loops', JSON.stringify({ do: 'song', play: e, bar: left, changed: songNumber, opened }));
   });
   if (!await inLine) return;
   follows = true;
-  if (!state.clock.running) clock('run');
+  if (state.clock.running || await clock('run')) say('Plays from bar ' + (bar + 1));
 }
 
 // A key can be pressed when the block or the scene it is for is gone. Then it does nothing

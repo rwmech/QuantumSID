@@ -566,7 +566,9 @@ class Reader:
             raise RuntimeError("not a key: " + key)
         if flags & 7:
             text = ""
-        p = dict(modifiers=flags, key=shown, code=code, windowsVirtualKeyCode=number, nativeVirtualKeyCode=number)
+        p = dict(modifiers=flags, key=shown, code=code, windowsVirtualKeyCode=number)
+        if not flags & 6:  # with it the browser takes Ctrl C, X and V for itself, and the page never hears of them
+            p["nativeVirtualKeyCode"] = number
         self.web.call("Input.dispatchKeyEvent", type="keyDown" if text else "rawKeyDown", **(dict(p, text=text, unmodifiedText=text) if text else p))
         self.web.call("Input.dispatchKeyEvent", type="keyUp", **p)
         return flags, key

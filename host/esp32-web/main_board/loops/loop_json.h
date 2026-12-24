@@ -107,10 +107,18 @@ uint32_t answer(const band::Looper &l, const cJSON *body, int track);
 
 // Events to take out and to put in, all of them or none: track (1), slot (1), how many (2), the
 // number the loop had when they were made (4), the id of the instrument (6, not looked at here),
-// 1 if the last edit goes on, as while a key is held down (1), a 0, then for each one flags
+// 1 if the last edit goes on, as while a key is held down (1), song_byte() or 0 (1), then for each one flags
 // (1: takes one out, 2: puts one in) and both events (8 and 8).
 constexpr size_t kEditHead = 16, kEditUnit = 8, kEditSize = 1 + 2 * band::kEventSize;
 constexpr size_t kMostEditBytes = kEditHead + band::kMostEdits * kEditSize;
 const char *edit(band::Looper &l, const uint8_t *data, size_t size);
+
+// A page may be a moment behind when another page opens another song. So a request can name the song it
+// was made for, by the number the state has as "opened": as "opened" in the body, and in the head of an
+// edit, where there is one byte left, as this. Without it, or with 0, it is for whatever is open
+constexpr size_t kEditSong = 15;
+constexpr uint8_t song_byte(uint32_t opened) { return static_cast<uint8_t>(opened % 255 + 1); }
+const char *other_song(const cJSON *body, uint32_t opened);
+const char *other_song(const uint8_t *head, uint32_t opened);
 
 }  // namespace loop_json

@@ -739,6 +739,7 @@ function showHelp(button, keep) {
     body.textContent = words;
     extra.textContent = hint ? 'Try: ' + hint : '';
     extra.hidden = !hint;
+    $('help').classList.toggle('long', words.length > 900);
     $('help').hidden = false;
     button.classList.add('shows');
     placeHelp();

@@ -221,6 +221,8 @@ Beside the word File is the name of the open song, Untitled until it has one, an
 
 Export MIDI makes a file on this computer or tablet, and Import MIDI takes one from there. In the row of the open song the key says Open saved while there are changes, and goes back to the song as it was saved. Without changes it says Open again, and sets the sounds the song keeps on the instruments once more.
 
+The sheet lies over the page. With many songs it scrolls, and what is below it stays as it is.
+
 The sheet can be used with the keyboard alone: Tab goes from key to key and stays in the sheet, Enter or Space presses one, Escape closes it. A question keeps the focus until it is answered, and Escape is Cancel. A screen reader gets the name of the song with every key, and what came of it. While a take is counted in or recorded only errors and a lost connection are read out, and the last three messages come after it.
 
 Before New, another song or a MIDI file takes the place of a song that is not saved, the sheet asks: Save, Don't save or Cancel, and says what comes next. Loops that are in no saved song count as not saved, also after a restart of the board. A song that was saved is open again after a restart. The board copies a song that is not saved every 30 s after a change, and after a restart a line above the loops offers that copy: Open or Throw away. After Don't save it offers what was open too. The board has room for two of these copies. When both wait and the open song needs one, the line of the older copy says that the next one takes its place within 30 seconds, and the question names it. If the board is too full for a copy, the question says that the song would be lost.
@@ -325,6 +327,8 @@ Play turns into Take over while the loop plays: the loop goes silent and you pla
 <!-- step loop-keys target=".loop-keys" -->
 The keys of the computer that work on this screen. Space runs and stops the band, F1 to F8 choose an instrument, F9 records, Shift F9 records after the lead-in, Ctrl F9 is Retry.
 
+Enter in the steps plays or stops the loop of the instrument. On a window without room for this list it is behind the i beside Keys, in the line below the steps.
+
 ### The chosen loop
 
 <!-- tour loop-one area=".loop-one" icon=".loop-one .loop-head [data-show=about]" go=#loops -->
@@ -402,7 +406,7 @@ The panel of the bars that are picked:
 <!-- step one-rows target=".loop-one .loop-sheet" -->
 The loop as rows of steps, as in a tracker: for each step its notes and knob values. Click a place, or move there with the arrows, and type notes with Z to M and Q to P.
 
-Shift Z adds one more note in the same row. Del deletes, Ctrl Z and Ctrl Y undo and redo, Ctrl C, X and V copy, cut and paste, Ctrl K quantises.
+Shift Z, or any other of these letters with Shift, adds one more note in the same row, for a chord. Del deletes, Ctrl Z and Ctrl Y undo and redo, Ctrl C, X and V copy, cut and paste, Ctrl K quantises.
 
 These keys work from anywhere on the page, but not in a field, and not in the order and the scenes of a song. Tab goes to the steps and leaves them again. Home and End go to the first and the last row, with Ctrl to the first and the last column.
 
@@ -584,6 +588,9 @@ The keys work from anywhere on the page, but not in a field, and not in the orde
 - Delete takes a note out. Insert moves the rest of the column a row down, and Shift with Delete moves it up again.
 - Ctrl with up or down changes the pitch, Ctrl with Shift and left or right the length, and Alt with an arrow the time.
 - Shift with Space plays from the cursor, Space runs and stops the band.
+- Enter plays or stops the loop of the instrument. F1 to F8 choose one, F9 records, Shift F9 records after the lead-in.
+- Shift with a letter adds one more note in the same step, for a chord.
+- Escape in any control around the rows goes back to the cursor.
 - Tab leaves the rows. In other trackers it goes to the next instrument, which is Ctrl with an arrow here.
 
 Looking changes nothing. A click opens no pattern and is no step for Undo.
@@ -598,11 +605,11 @@ While it is lit, the rows go along with the song and the row that plays stays in
 
 #### Record into the pattern
 <!-- step trk-record target=".trk-bar .loop-rec" -->
-Records what you play on the keyboard at the main board, into the pattern of the instrument the cursor is in. Retry beside it throws the take away and starts again.
+Records what you play on the keyboard at the main board, into the pattern of the instrument the cursor is in. Lead-in beside it counts in first, for the bars you pick. Retry throws the take away and starts again.
 
 #### The line below
 <!-- step trk-edit target=".loop-one .loop-edit" -->
-What the keys do, for a finger: the note at the cursor with minus and plus for its pitch, velocity, time and length, the octave, a row in or out, copy and paste. It says how many blocks play this pattern.
+What the keys do, for a finger: the note at the cursor with minus and plus for its pitch, velocity, time and length, the octave, a row in or out, copy and paste, select and quantise. It says how many blocks play this pattern. The i beside Keys has all keys of the computer.
 
 Edit step says how many rows the cursor goes down after a note. Take 4 for a bass drum on every beat of 1/16 steps, or 0 for a chord. Where nothing plays, New pattern here gives the instrument one in that scene.
 
@@ -753,7 +760,7 @@ Every control has a name that says what it does and for what, headings lead to t
 | Tab, Shift and Tab | to the next control and back |
 | Space or Enter | presses a key, Space ticks a box |
 | Arrow keys | move a fader and choose in a list. A fader says its value by itself |
-| Escape | closes a sheet, a help text, a guide or the window of a knob, and brings you back to where you were |
+| Escape | closes a sheet, a help text, a guide or the window of a knob, and brings you back to where you were. On the Tracker it goes from any control back to the rows |
 | 1 to 8, on Live | choose the instrument |
 
 ### How to
@@ -763,8 +770,9 @@ Every control has a name that says what it does and for what, headings lead to t
 - Map a knob: press the small knob beside a control and turn yours. The page says which one it was.
 - Read the help: press the i beside a control. Reaching it with Tab says only its name.
 - Take a guide: Guide at the top lists them. Each step is read out, Enter goes on and Escape ends it.
-- Record with a count-in: on the Looper, press the key Record after a lead-in. The page says Lead-in, then Recording, and then nothing until the take has ended. After that it says how many bars and notes you have.
-- Read and change notes: in the steps the arrows go from cell to cell, and each says its note or that it is empty. Letters write, Delete takes out, Ctrl and Z undoes it. Tab leads out again. On the Tracker the rows of all instruments are beside each other.
+- Record with a count-in: on the Looper, press the key Record after a lead-in. The page says Lead-in, then Recording, and then nothing until the take has ended. After that it says how many notes the take has added, or Nothing recorded. The Tracker has the same key.
+- Read and change notes: in the steps the arrows go from cell to cell, and each says its note or that it is empty. The place comes first, and of it only what is new: Bar 4, step 1, then 1.2, then 1.3. The name of the instrument is said when you come to another one. Repeat means that a short pattern begins again.
+- Select and copy: Shift with the arrows says how much is selected. Ctrl with C, X and V say what they took and where they put it. Undo says what it took back. Letters write, Delete takes out, Ctrl and Z undoes it. Tab leads out again. On the Tracker the rows of all instruments are beside each other.
 - Build a song: in the Arranger each block says its scene and its bars. Arrow keys go from one to the next, and Alt with an arrow moves the block.
 
 ### What is said and what is not

@@ -313,6 +313,27 @@ def tests(p):
     p.test("left again, the File key has it", lambda: (p.key("Tab"), p.key("Tab"), p.key("Enter")), lambda: p.focus()[1].startswith("File, "))
     p.test("no message was put on the page as anything but text", None, lambda: b.js("[...document.querySelectorAll('#said, #alarm')].every((n) => !n.children.length)"))
 
+    # What lies on top closes first
+    p.test("help that is open somewhere else goes when the sheet opens", lambda: (b.js("if (shelfOpen) openShelf(false); hideHelp(); looper().querySelector('.info[data-help=loop_views]').focus()"), p.key("Enter"), time.sleep(0.3), b.js("window.wasHelp = !!helpOpen; fileKey().focus()"), p.key("Enter"), time.sleep(0.5)),
+           lambda: b.js("wasHelp && shelfOpen && !helpOpen"))
+    p.test("so one Escape closes the sheet", lambda: p.key("Escape"), lambda: not b.js("shelfOpen") and p.focus()[1].startswith("File, "))
+
+    # The sheet lies over the page and takes no room from it, also with many songs
+    b.js("(async () => { while (shelfList.songs.length < 12) { await post('/api/songs', { do: 'duplicate', name: shelfList.songs[0].name }); await listSongs(); } })(); 0")
+    time.sleep(2)
+    places = "JSON.stringify([...looper().children].filter((n) => !n.matches('.loop-top') && n.getClientRects().length).map((n) => { const r = n.getBoundingClientRect(); return [n.className, Math.round(r.top + scrollY), Math.round(r.height)]; }))"
+    for size in ((1024, 768), (1280, 800), (1366, 768)):
+        b.size(*size)
+        b.js("scrollTo(0, 0)")
+        time.sleep(0.6)
+        before = b.js(places)
+        p.test("at %d with 12 songs nothing on the page moves or gets smaller when the sheet opens" % size[0], lambda: (b.js("fileKey().focus()"), p.key("Enter"), time.sleep(0.5)),
+               lambda: b.js("shelfOpen && boxOf('shelf').querySelectorAll('.loop-name').length") >= 12 and b.js(places) == before)
+        p.test("at %d it ends in the window" % size[0], None, lambda: b.js("boxOf('shelf').getBoundingClientRect().bottom <= innerHeight + 1"))
+        p.test("at %d its last key can be reached" % size[0], lambda: b.js("[...boxOf('shelf').querySelectorAll('button')].pop().focus()"),
+               lambda: b.js("(() => { const r = document.activeElement.getBoundingClientRect(), s = boxOf('shelf').getBoundingClientRect(); return boxOf('shelf').contains(document.activeElement) && r.bottom <= Math.min(s.bottom, innerHeight) + 1 && r.top >= s.top; })()"))
+        p.test("at %d it closes again" % size[0], lambda: p.key("Escape"), lambda: not b.js("shelfOpen"))
+
 
 def main():
     parser = argparse.ArgumentParser()

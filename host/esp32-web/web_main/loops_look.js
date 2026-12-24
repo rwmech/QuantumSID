@@ -23,6 +23,30 @@
  */
 'use strict';
 
+// What the keys of the computer do, for the list beside the loops and for the i at the line of the cursor.
+// All that loopKey() of loops.js and key() of tracker.js know, so a new key gets its line here
+const KEYS = (() => {
+  const band = [['Space', 'runs and stops the band'], ['Enter', 'in the steps: plays or stops the loop of the instrument'], ['F1 to F8', 'choose an instrument'], ['F9', 'records, and ends it'],
+    ['Shift F9', 'records after the lead-in'], ['Ctrl F9', 'Retry, a take once more'], ['F10', 'takes over from the loop, or gives back'], ['F11', 'mutes the instrument']];
+  const type = [['Z to M, Q to P', 'type notes'], ['Shift and a letter', 'one more note in the same step, for a chord'], ['0 to F', 'on a velocity or a knob value: type it, two digits'], ['- and =', 'an octave lower, higher'],
+    ['Del, Backspace', 'delete']];
+  const change = [['Shift arrows, or drag', 'select. Shift with Page up, Page down, Home and End too'], ['Escape', 'ends the selection'], ['Ctrl A', 'selects all of the pattern'],
+    ['Ctrl C, X, V', 'copy, cut, paste'], ['Ctrl up, down', 'a semitone, with Shift an octave']];
+  const more = [['Alt up, down', 'move a note by a step'], ['Alt left, right', 'move it by 10 ticks'], ['Ctrl K', 'quantises'], ['Ctrl Z, Ctrl Y', 'undo, redo']];
+  return {
+    looper: [...band, ['Arrows', 'move'], ['Page up, down', 'a bar'], ['Home, End', 'first and last row, with Ctrl first and last column'], ['Tab', 'leaves the steps'], ...type, ...change,
+      ['Ctrl left, right', 'shorter, longer'], ...more],
+    tracker: [...band.slice(0, 1), ['Shift Space', 'plays from the bar of the cursor'], ...band.slice(1), ['Arrows', 'move'], ['Ctrl left, right', 'the instrument beside it'], ['Page up, down', 'a bar'],
+      ['Home, End', 'first and last row, with Ctrl first and last column'], ['Tab', 'leaves the rows'], ['Escape', 'in the rows ends the selection, in any other control goes back to the cursor'], ...type,
+      ['Insert', 'puts a row in'], ['Shift Del', 'takes a row out'], ...change.filter(([k]) => k !== 'Escape'), ['Ctrl Shift left, right', 'shorter, longer'], ...more],
+  };
+})();
+const keysInWords = (list) => list.map(([k, what]) => k + ': ' + what + '.').join('\n');
+Object.assign(HELP, {
+  'loop_keys': ['Keys of the computer', keysInWords(KEYS.looper), 'They work from anywhere on this page, but not in a field, the order or the scenes. Click a bar above a loop to pick it, drag it to move it, and with Alt to copy it.'],
+  'trk_keys': ['Keys of the rows', keysInWords(KEYS.tracker), 'They work from anywhere on this page, but not in a field, the order or the scenes. Those have an i of their own.'],
+});
+
 const LOOK = (() => {
   const WORDLESS = { record: 'Record', main: 'Play', stop: 'Stop', lead: 'Record after a lead-in', retry: 'Retry' };  // until the state gives them more
   const key = (what, label, more = {}, className = '') => {
@@ -94,15 +118,10 @@ const LOOK = (() => {
     key('solo', 'S', { show: 'solo' }),
   ];
 
-  const KEYS = [['Space', 'run, stop'], ['Enter', 'play, stop the loop'], ['F1 to F8', 'instrument'], ['F9', 'record'], ['Shift F9', 'record after the lead-in'], ['Ctrl F9', 'retry'], ['F10', 'take over'], ['F11', 'mute'],
-    ['Arrows', 'move'], ['Shift arrows, drag', 'select'], ['Click a bar', 'pick it'], ['Drag a bar', 'move, with Alt copy'], ['Z to M, Q to P', 'type notes'], ['Shift Z', 'one more note here'], ['- and =', 'octave'], ['Del', 'delete'],
-    ['Alt arrows', 'move a note'], ['Ctrl arrows', 'pitch, length'], ['Ctrl Z, Y', 'undo, redo'], ['Ctrl C, X, V', 'copy, cut, paste'], ['Ctrl K', 'quantise'], ['Ctrl A', 'select all']];
-
   return {
     page: () => [
       show('viewName', 'h1', 'sr'),  // which view it is, for a screen reader. The name of the instrument is a level below
-      transport(),
-      el('dialog', { className: 'loop-shelf', tabIndex: -1, data: { box: 'shelf' } }),
+      el('div', { className: 'loop-top' }, transport(), el('dialog', { className: 'loop-shelf', tabIndex: -1, data: { box: 'shelf' } })),
       el('div', { className: 'loop-recover notice', hidden: true, role: 'group', 'aria-label': 'Recovery copies', data: { show: 'recover' } }),
       song(),
       el('div', { className: 'loop-offer', hidden: true, role: 'region', 'aria-label': 'What is in the MIDI file', data: { box: 'song' } }),
@@ -116,7 +135,7 @@ const LOOK = (() => {
           el('h2', { className: 'sr' }, 'Loops'),
           el('ol', { className: 'loop-list', 'aria-label': 'Loops', data: { box: 'list' } }),
           el('div', { className: 'loop-keys' }, el('h2', {}, 'On the computer keyboard'),
-            el('dl', {}, ...KEYS.flatMap(([k, what]) => [el('dt', {}, k), el('dd', {}, what)])))),
+            el('dl', {}, ...[...KEYS.looper, ['Click a bar', 'pick it'], ['Drag a bar', 'move it, with Alt copy it']].flatMap(([k, what]) => [el('dt', {}, k), el('dd', {}, what)])))),
         el('div', { className: 'loop-one' },
           el('div', { className: 'loop-head' }, el('h1', { 'aria-level': 2 }, show('name'), el('span', { className: 'sr' }, ', notes')), show('about', 'span', 'quiet'),
             el('div', { className: 'loop-patterns' }, el('h3', { className: 'sr' }, 'Pattern'), small('Pattern', 'loop_pattern'), el('div', { className: 'loop-set', role: 'group', 'aria-label': 'Pattern', data: { show: 'patterns' } }),

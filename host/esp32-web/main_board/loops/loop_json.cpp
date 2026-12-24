@@ -18,6 +18,7 @@ using band::Looper;
 
 const char *const kNonsense = "That request makes no sense";
 const char *const kStale = "The loop has changed meanwhile, so nothing was changed. Try again";
+const char *const kOtherSong = "Another song was opened meanwhile, so that was not done in it";
 
 bool whole(const cJSON *body, const char *key, int min, int max, int &out)
 {
@@ -428,6 +429,17 @@ const char *edit(Looper &l, const uint8_t *data, size_t size)
         }
     }
     return l.edit(track, slot, list, count, data[14] & 1) ? nullptr : kStale;
+}
+
+const char *other_song(const cJSON *body, uint32_t opened)
+{
+    const cJSON *const song = cJSON_GetObjectItemCaseSensitive(body, "opened");
+    return !song ? nullptr : !cJSON_IsNumber(song) ? kNonsense : song->valuedouble == opened ? nullptr : kOtherSong;
+}
+
+const char *other_song(const uint8_t *head, uint32_t opened)
+{
+    return head[kEditSong] == 0 || head[kEditSong] == song_byte(opened) ? nullptr : kOtherSong;
 }
 
 }  // namespace loop_json

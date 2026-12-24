@@ -571,7 +571,8 @@ class Pages:
         self.js("$$('[data-box=rows]')[0].focus()")
         since = self.mark()
         self.key("Down", .8)
-        self.test("looper: a step is said while one goes through them", any("step" in w for w in self.said(since)), self.said(since))
+        cell = self.js("document.activeElement.getAttribute('aria-label') || ''")
+        self.test("looper: a cell of the steps says its step first, and nothing else says it too", re.match(r"(Bar 1, step )?1\.2, ", cell) and not self.said(since), (cell, self.said(since)))
 
     def tasks(self):
         self.passing()

@@ -610,6 +610,8 @@ BUGS = [
     ("every_change_the_file_holds_makes_the_song_unsaved", L, "            brought_ += looper_.changes() - was;  // what an instrument brings", "            (void)was;  // what an instrument brings"),
     ("loops_that_are_back_after_a_restart_are_not_saved", L, "started_ = copied_ = song_state();  // the loops that come back", "started_ = song_state();  // the loops that come back"),
     ("every_change_the_file_holds_makes_the_song_unsaved", G, "        s.tempo = static_cast<uint16_t>(tempo);\n", ""),
+    ("what_was_meant_for_another_song_is_refused", L, "    if (const char *const other = loop_json::other_song(body, opened_)) {", "    if (const char *const other = nullptr) {"),
+    ("what_was_meant_for_another_song_is_refused", L, "    const char *problem = loop_json::other_song(data, opened_);", "    const char *problem = nullptr;"),
     ("songs_are_saved_opened_and_new", L, "                saved_ = copied_ = song_state();  // the name only", "                // the name only"),
     ("all_notes_off_after_a_change_leaves_the_note_another_device_holds", C, "            } else if (!hands_.sounds(n.to[t].place, n.channel, n.to[t].note)) {", "            } else {"),
     ("what_a_device_holds_goes_back_where_it_plays_no_more", C, "    const uint32_t left = before & ~places_of(d);", "    const uint32_t left = 0;"),

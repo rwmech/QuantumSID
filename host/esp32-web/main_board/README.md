@@ -130,6 +130,9 @@ The same song as rows: a column for each instrument, a row for each step, made f
 - What is typed goes into the pattern under the cursor, in every block that plays it. A small square marks those blocks in the order, and the line below says how many there are.
 - Looking opens nothing on the board and is no step of undo. Record and "Use this one" open the pattern, as in the other views.
 - While the song plays, its row stays in the middle, lit, as long as Follow is on. The cursor stays where it was.
+- Record, Lead-in with its bars and Retry are above the rows. Select and Quantise are in the line below them, with Copy and Paste.
+- The File sheet lies over the rows and scrolls in itself, in all three views. It takes no room from them.
+- When the clock stops while the song plays, Play song is not pressed any more. The song goes on from where it was started once the clock runs, and the words beside it say so.
 - Tab leaves the rows. Ctrl with left or right goes to the next instrument, which is Tab in other trackers: a page on which Tab does not go on cannot be used without a mouse.
 - If another page takes out the block the cursor is in, the cursor is nowhere and no key writes until a row is picked.
 
@@ -137,9 +140,10 @@ The same song as rows: a column for each instrument, a row for each step, made f
 
 What the page tells a screen reader about the song, in all three views (2026-12-23). Tested on what the browser tells one, its accessibility tree, with real key events. No screen reader has read it yet.
 
-- The steps, the rows of the Tracker, its order and its scenes are grids, each with one stop for Tab. The arrows move inside, and the focus is on the cell itself. A cell says "C 4, velocity 100" or "empty", its row "Bar 3, step 2.1".
+- The steps, the rows of the Tracker, its order and its scenes are grids, each with one stop for Tab. The arrows move inside, and the focus is on the cell itself. The cell that gets the focus says first what is new about its place: "Bar 4, step 1, empty", then "1.2, C 4, velocity 100", and the name of the instrument only when that is another one. The grids of the notes have no headers, or a reader would say the place twice. The rules are in [docs/screen-readers.md](../../../docs/screen-readers.md).
 - Letters, digits, Delete, Insert and the arrows are for the notes from anywhere on the page, but not in a field, and not in the order and the scenes, which have keys of their own. Set under Assistance, all of them but the arrows work only while the focus is in the steps. Everything they do is a key on the page too, Insert above all, since screen readers keep that key. CapsLock never counts as held: some computers send its key up only when it is switched off.
-- Results are said once: what a key made, "Undone: ...", "Recorded 4 bars, 12 notes on SID", and the new value beside a key such as A bar more: "5 bars". While a take is counted in or recorded only "Lead-in" or "Waits for your first key", and "Recording" are said, once each. The last result and every error wait until the take has ended.
+- Results are said once: what a key made and of how much, "6 notes copied, 2 bars", "Undone: velocity of 4 notes, Drums, bar 2", "Plays from bar 5", "Stopped", what a take has added, "Recorded 12 notes on SID", or "Nothing recorded on SID", and the new value beside a key such as A bar more: "5 bars". While a take is counted in or recorded only "Lead-in" or "Waits for your first key", and "Recording" are said, once each. The last result and every error wait until the take has ended.
+- Escape in a control of the Tracker goes back to the cursor. The help for all keys is one i, the first stop of Tab after the rows. The keys are in one list in `loops_look.js`, for the help and for the list on a wide Looper.
 - The row that plays is a colour only. It moves no focus and says nothing. What changes with the beat is never part of the name of something that can have the focus, or it would be said on every change.
 
 ### When the radio drops out

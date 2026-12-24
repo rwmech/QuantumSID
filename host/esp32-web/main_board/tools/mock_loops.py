@@ -530,6 +530,15 @@ def not_there(body):
     return None
 
 
+def other_song(body, data):
+    """What loop_json::other_song() says, or None. The number of the open song is kept here and not in the engine."""
+    if body is None:
+        wrong = len(data) > 15 and data[15] and data[15] != shelf.opened % 255 + 1
+    else:
+        wrong = isinstance(body, dict) and "opened" in body and body["opened"] != shelf.opened
+    return "Another song was opened meanwhile, so that was not done in it" if wrong else None
+
+
 class LoopHandler(Handler):  # noqa: F821
     def do_GET(self):
         url = urlparse(self.path)
@@ -605,14 +614,16 @@ class LoopHandler(Handler):  # noqa: F821
             return self.reply(403, dict(error="This request did not come from the page"))
         with band.lock:
             if self.path == "/api/loop":
-                problem, changed, _ = engine.request("E", data.hex())
+                problem, changed = other_song(None, data), 0
+                if not problem:
+                    problem, changed, _ = engine.request("E", data.hex())
                 answer = dict(changed=changed)
             else:
                 try:
                     body = json.loads(data.decode())
                 except ValueError:
                     body = None
-                problem = not_there(body)
+                problem = not_there(body) or other_song(body, data)
                 if not problem:
                     problem, changed, song = engine.request("C", json.dumps(body))
                     answer = dict(changed=changed, song=song)
