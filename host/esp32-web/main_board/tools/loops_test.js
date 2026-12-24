@@ -547,11 +547,23 @@
   const recover = () => all.querySelector('[data-show="recover"]');
   // As another page of the same board does it, this one is only told
   const elsewhere = (body) => fetch('/api/songs', { method: 'POST', headers: { 'X-QuantumSID': '1' }, body: JSON.stringify(body) });
-  const pressed = (n, detail = 1) => {  // with a mouse or a finger, unlike click()
-    const e = (type) => n.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, detail }));
+  const middle = (n) => { const r = n.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+  const pressed = (n, detail = 1, [clientX, clientY] = middle(n)) => {  // with a mouse or a finger, unlike click()
+    const e = (type) => n.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, detail, clientX, clientY }));
     if (e('mousedown')) n.focus?.();
     e('click');
   };
+
+  // Whether a press on Record counts. It records nothing: nobody but this hears it
+  function recordHears(at) {
+    const n = all.querySelector('[data-do="record"]');
+    let heard = 0;
+    const hear = (e) => { heard++; e.stopPropagation(); };
+    n.addEventListener('click', hear);
+    pressed(n, 1, at);
+    n.removeEventListener('click', hear);
+    return heard === 1;
+  }
 
   const copyLines = () => [...recover().querySelectorAll('.loop-copy')];
   async function dropCopies() {
@@ -594,6 +606,17 @@
     await wait(450);
     await test('after that a press counts', () => pressed(inSheet('shelfDelete', 'First set')), () => /^Delete First set\?/.test(asks()?.textContent));
     await wait(450);
+    reply('Cancel');
+    await wait(450);
+    let far, near, lay;
+    await test('Record counts right after a key of the sheet, but not where that key was', () => {
+      lay = middle(inSheet('shelfDelete', 'First set'));
+      pressed(inSheet('shelfDelete', 'First set'));
+      far = recordHears();
+      near = recordHears(lay);
+    }, () => far && !near && !!asks());
+    await wait(450);
+    await test('and a moment later there too', () => { near = recordHears(lay); }, () => near);
     reply('Cancel');
     await wait(450);
     await test('two on Duplicate make one copy', () => { pressed(inSheet('shelfDuplicate', 'Third')); pressed(inSheet('shelfDuplicate', 'Third')); }, () => rows().join() === 'First set,Third,Third 2', 8000);
@@ -934,7 +957,13 @@
     }, async () => recover().textContent.startsWith('Unsaved changes of Untitled, kept when another song was opened:') && songIs('Third', true) && (await board(0)).map((e) => JSON.stringify(e)).join() === unsavedEvents, 8000);
     await test('after another restart both are there still', restart, () => recover().querySelectorAll('.loop-copy').length === 2 && songIs('', true), 8000);
     const newer = copyLines()[0]?.textContent;
-    await test('Throw away on the line of the older one leaves the newer one', () => copyLines()[1].querySelector('[data-do="recoverDrop"]').click(), () => copyLines().length === 1 && copyLines()[0].textContent === newer, 8000);
+    await test('two presses on Throw away throw one copy away, not the next one too', async () => {
+      await wait(450);
+      pressed(copyLines()[1].querySelector('[data-do="recoverDrop"]'));
+      await until(() => copyLines().length === 1);
+      pressed(copyLines()[0].querySelector('[data-do="recoverDrop"]'), 1);
+      await wait(300);
+    }, () => copyLines().length === 1 && copyLines()[0].textContent === newer, 8000);
     await test('and on that one, none is left', dropCopies, () => recover().hidden && state.loops.song.copies.length === 0 && songIs('', true), 8000);
     await test('the board full is said', async () => {
       await fetch('/__room?4000');

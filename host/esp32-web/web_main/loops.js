@@ -930,6 +930,7 @@ let lastOpen = '';       // the open song when the page was drawn last
 let acting = 0;        // requests about the songs on their way
 let drawnRows = '';    // the question and the songs that were drawn last
 let calm = 0;          // until then a press may be meant for what was there before all moved, see stir()
+let under = null;      // where the key of the sheet lay that was pressed last
 const CALM_MS = 400;
 
 const songNow = () => state.loops.song || {};
@@ -1296,6 +1297,7 @@ const SHOW = {
     const was = JSON.stringify(rows), at = n.contains(document.activeElement) ? document.activeElement.dataset : null;
     n.hidden = !rows.length;
     if (n.dataset.was === was) return;
+    if (n.dataset.was) stir();  // the line below may lie where the one that went was
     n.dataset.was = was;
     n.replaceChildren(...rows.map(([copy, words]) => {
       const row = el('div', { className: 'loop-copy' }, el('span', {}, words), key('recoverOpen', 'Open', { copy }, 'lit'), key('recoverDrop', 'Throw away', { copy }));
@@ -2246,13 +2248,18 @@ function buildLoops() {
     DO[node.dataset.do](trackOf(node), node);
   };
   // The second of two quick presses is not for what has moved there after the first, and on a key of
-  // the sheet it is none at all. The focus stays where the first one has put it. A press from the
-  // keyboard has a detail of 0
+  // the sheet it is none at all. That goes for the sheet, the lines and the box that belong to it and
+  // what lay under the key. All else counts, Record too. The focus stays where the first one has put
+  // it. A press from the keyboard has a detail of 0
   const second = (e) => {
     if (!e.detail || e.target.closest('input, select')) return;
-    const key = e.target.closest('.loop-shelf button');
-    if (performance.now() >= calm && !(key && e.detail > 1)) {
-      if (key && e.type === 'click') stir();
+    const sheet = e.target.closest('.loop-shelf, .loop-recover, .loop-offer'), key = sheet && e.target.closest('button');
+    const there = under && e.clientX >= under.left && e.clientX < under.right && e.clientY >= under.top && e.clientY < under.bottom;
+    if (!(performance.now() < calm && (sheet || there)) && !(key && !key.closest('.loop-offer') && e.detail > 1)) {
+      if (key && e.type === 'click') {
+        under = key.getBoundingClientRect();
+        stir();
+      }
       return;
     }
     e.preventDefault();
