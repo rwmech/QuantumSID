@@ -3068,6 +3068,46 @@ TEST(a_copy_of_the_open_song_beside_one_that_waits)
     CHECK(waiting(s) == "Jam<, -");
 }
 
+// Any pattern of a loop makes a song something to save, and not only the first
+TEST(notes_in_another_pattern_than_the_first_are_not_saved)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    s.pass(200);
+    CHECK(!song_now(s).unsaved);
+    CHECK(!s.edit(s.unit, 0, {false, true, {}, band::make_note(0, 480, 60, 90)}, s.changed_of(0, 9), 9));
+    CHECK(song_now(s).unsaved && s.notes(0).empty());
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+    CHECK(!song_now(s).unsaved);
+}
+
+// All that was in the song is taken back after its copy was written. New drops nothing then, so that
+// copy is not offered as if it were something that waits, also not after a restart
+TEST(new_leaves_no_copy_when_nothing_is_unsaved)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    s.pass(200);
+    CHECK(!s.edit(s.unit, 0, {false, true, {}, band::make_note(0, 480, 60, 90)}, s.shown().changed));
+    s.pass(31000);
+    CHECK(s.shelf.file.count(song_list::List::kCopy) && waiting(s).empty());  // it is of what is open
+    CHECK(!s.ask("undo"));
+    CHECK(s.notes(0).empty() && !song_now(s).unsaved);
+    CHECK(!shelf(s, R"({"do":"new"})"));
+    CHECK(!s.shelf.file.count(song_list::List::kCopy) && waiting(s).empty());
+    s.pass(3000);
+    while (s.loops->news(s.now)) {
+        s.pass(300);
+    }
+    s.restart();
+    s.pass(6000);
+    CHECK(waiting(s).empty() && !song_now(s).unsaved);
+}
+
 // The copy has loops of an instrument that is not there: opened, it is not given up
 TEST(a_copy_with_an_instrument_away_stays)
 {

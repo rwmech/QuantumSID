@@ -678,6 +678,8 @@ BUGS = [
     ("a_copy_of_the_open_song_beside_one_that_waits", L, "copied_ = changes;\n        own_ = place;", "copied_ = changes;"),
     ("a_copy_of_the_open_song_beside_one_that_waits", L, "    copy_at_ = now + kCopyUs;\n    const size_t", "    const size_t"),
     ("a_copy_of_the_open_song_beside_one_that_waits", L, "    int place = free_copy();\n    if (place < 0) {\n        place = oldest_copy();\n        if (warned_", "    int place = oldest_copy() < 0 ? free_copy() : oldest_copy();\n    if (place < 0) {\n        place = oldest_copy();\n        if (warned_"),
+    ("notes_in_another_pattern_than_the_first_are_not_saved", L, "slot < band::kSlots && !has;", "slot < 1 && !has;"),
+    ("new_leaves_no_copy_when_nothing_is_unsaved", L, "    if (!unsaved) {\n        drop_own_copy();\n    } else if (own_ >= 0) {", "    if (!unsaved) {\n    } else if (own_ >= 0) {"),
     ("a_copy_with_an_instrument_away_stays", L, "if (copy && !songs_.left_out()) {", "if (copy) {"),
     ("save_does_not_drop_the_loops_of_an_instrument_that_is_away", L, "if (lost && !as_new && !cJSON_IsTrue(", "if (false && !cJSON_IsTrue("),
     ("save_does_not_drop_the_loops_of_an_instrument_that_is_away", L, "if (lost && !as_new && !cJSON_IsTrue(", "if (lost && !cJSON_IsTrue("),
