@@ -2622,6 +2622,18 @@ TEST(a_restart_opens_the_song_again_that_was_open)
     s.pass(3000);
     CHECK(is("", true) && !s.notes(1).empty() && song_now(s).scenes == 1);
 
+    // The one that comes later has other loops than the song
+    CHECK(!shelf(s, R"({"do":"open","name":"Jam","unsaved":"lose"})"));
+    pad(s, s.other, 1, 62);
+    s.pass(9000);
+    s.disk.later.insert(other);
+    s.restart();
+    s.pass(6000);
+    CHECK(is("", false));
+    s.disk.later.clear();
+    s.pass(3000);
+    CHECK(is("", true) && !s.notes(1).empty() && !song_now(s).scenes);
+
     // The clock runs: the loops are saved ones, and the song comes when it stops, as it brings a tempo
     CHECK(!shelf(s, R"({"do":"open","name":"Jam","unsaved":"lose"})"));
     s.pass(5000);
@@ -2658,6 +2670,190 @@ TEST(a_restart_opens_the_song_again_that_was_open)
     s.restart();
     s.pass(6000);
     CHECK(is("", false) && s.notes(0).empty());
+}
+
+namespace {
+// Other has 70 on the first. Jam has a loop on each of the two and a scene, it was open when the
+// power went, and the loops of the second can not be read yet
+bool jam_waits(Stage &s)
+{
+    s.other.settings = true;
+    s.other.abilities |= band::CAN_SETTINGS;
+    if (!s.join()) {
+        return false;
+    }
+    s.pass(2000);
+    pad(s, s.unit, 0, 70);
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Other"})"));
+    CHECK(!shelf(s, R"({"do":"new"})"));
+    pad(s, s.unit, 0, 50);
+    pad(s, s.other, 1, 60);
+    CHECK(!edit_song(s, R"({"do":"addScene","name":"Intro"})", -1));
+    CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+    CHECK(song_now(s).sounds > 0);
+    s.pass(9000);
+    s.disk.later.insert(Bytes(s.other.id, s.other.id + 6));
+    s.restart();
+    s.pass(6000);
+    CHECK(!song_now(s).unsaved && !song_now(s).name[0] && plays(s, 50) && s.notes(1).empty());
+    return true;
+}
+void second_is_back(Stage &s)
+{
+    s.disk.later.clear();
+    s.pass(3000);
+    CHECK(!s.notes(1).empty());
+}
+}  // namespace
+
+// The song that is waited for is deleted: its loops are in no song now. Nor is another one taken for
+// it, whose entry of the list is where it was
+TEST(a_song_deleted_while_it_is_waited_for_is_gone)
+{
+    for (const bool another : {false, true}) {
+        Stage s(true);
+        if (!jam_waits(s)) {
+            return;
+        }
+        CHECK(!shelf(s, R"({"do":"delete","name":"jam"})"));
+        CHECK(song_now(s).unsaved);
+        if (another) {
+            CHECK(!shelf(s, R"({"do":"duplicate","name":"Other"})"));
+            second_is_back(s);
+            CHECK(song_now(s).unsaved && !song_now(s).name[0] && !song_now(s).scenes);
+            CHECK(!shelf(s, R"({"do":"open","name":"Other 2","unsaved":"lose"})") && plays(s, 70));
+        } else {
+            SAYS(shelf(s, R"({"do":"new","unsaved":false})"), "not saved");
+            CHECK(!shelf(s, R"({"do":"new","unsaved":"copy"})") && waiting(s) == "-");
+        }
+    }
+}
+
+// What is done with other songs meanwhile changes nothing, also if the power goes once more. A new
+// name of its own goes along, and a song that gets its old one is another
+TEST(a_song_is_waited_for_whatever_is_done_with_the_others)
+{
+    for (const char *const what : {R"({"do":"read","name":"Other"})", R"({"do":"duplicate","name":"Other"})", R"({"do":"duplicate","name":"Jam"})",
+                                   R"({"do":"rename","name":"Other","to":"Else"})", R"({"do":"delete","name":"Other"})", R"({"do":"forget"})"}) {
+        for (const bool again : {false, true}) {
+            Stage s(true);
+            if (!jam_waits(s)) {
+                return;
+            }
+            const Bytes kept = s.shelf.file[song_list::List::kOpen];
+            CHECK(!shelf(s, what));
+            CHECK(s.shelf.file[song_list::List::kOpen] == kept && !song_now(s).unsaved);
+            if (again) {
+                s.restart();
+                s.pass(6000);
+            }
+            second_is_back(s);
+            CHECK(strcmp(song_now(s).name, "Jam") == 0 && !song_now(s).unsaved && song_now(s).scenes == 1);
+        }
+    }
+    for (const bool again : {false, true}) {
+        Stage s(true);
+        if (!jam_waits(s)) {
+            return;
+        }
+        CHECK(!shelf(s, R"({"do":"rename","name":"Jam","to":"Tail"})"));
+        CHECK(!shelf(s, R"({"do":"rename","name":"Other","to":"Jam"})"));
+        CHECK(!song_now(s).unsaved);
+        if (again) {
+            s.restart();
+            s.pass(6000);
+        }
+        second_is_back(s);
+        CHECK(strcmp(song_now(s).name, "Tail") == 0 && strcmp(song_now(s).title, "Tail") == 0 && !song_now(s).unsaved && song_now(s).scenes == 1);
+    }
+    // A file from elsewhere is another song, and the one before is no longer open
+    Stage s(true);
+    if (!jam_waits(s)) {
+        return;
+    }
+    std::string offer, left;
+    second_is_back(s);
+    CHECK(strcmp(song_now(s).name, "Jam") == 0);
+    CHECK(!open_song(s, save_song(s, 0), offer));
+    CHECK(!load_song(s, "{}", left));
+    s.pass(9000);
+    s.restart();
+    s.pass(6000);
+    CHECK(song_now(s).unsaved && !song_now(s).name[0]);
+}
+
+// How many notes a loop plays at once and how early it gets them go into the file too
+TEST(a_loop_that_sounds_otherwise_is_not_the_one_of_the_song)
+{
+    for (const char *const sound : {",\"voices\":2,\"early\":10", ",\"voices\":1,\"early\":10", ",\"voices\":2,\"early\":-10"}) {
+        Stage s(true);
+        if (!s.join()) {
+            return;
+        }
+        s.pass(200);
+        pad(s, s.unit, 0, 50);
+        CHECK(!s.ask("sound", &s.unit, 0, ",\"voices\":2,\"early\":10"));
+        CHECK(!shelf(s, R"({"do":"saveAs","name":"Jam"})"));
+        CHECK(!s.ask("sound", &s.unit, 0, sound));
+        const bool same = !song_now(s).unsaved;
+        s.pass(9000);
+        s.restart();
+        s.pass(6000);
+        CHECK(song_now(s).unsaved == !same && (strcmp(song_now(s).name, "Jam") == 0) == same);
+    }
+}
+
+// The room that its file was read into is used for others while it waits, and it comes from its file.
+// Not into a take that has begun, also if nothing was played yet
+TEST(a_song_that_comes_late_is_read_again_and_waits_for_a_take)
+{
+    Stage s(true);
+    if (!jam_waits(s)) {
+        return;
+    }
+    std::string offer;
+    CHECK(!open_song(s, foreign_song(4), offer));
+    CHECK(!s.set("\"firstKey\":true"));  // so the clock stands still until a key comes
+    CHECK(!s.ask("record", &s.unit, 0, ",\"on\":true"));
+    second_is_back(s);
+    CHECK(!song_now(s).name[0] && !s.main->clock().running());
+    CHECK(!s.ask("record", &s.unit, 0, ",\"on\":false"));
+    s.pass(1000);
+    CHECK(strcmp(song_now(s).name, "Jam") == 0 && !song_now(s).unsaved && song_now(s).scenes == 1);
+    CHECK(song_now(s).sounds > 0);
+}
+
+// Comparing the loops holds up a note for no longer than one pattern takes: the looper is let go
+// after each. Somebody who changes a loop in between ends the waiting
+TEST(loops_are_compared_a_pattern_at_a_time)
+{
+    for (const bool changed : {false, true}) {
+        Stage s(true);
+        if (!jam_waits(s)) {
+            return;
+        }
+        int gives = 0;
+        const std::function<void()> next = [&] {
+            gives++;
+            if (changed && gives == 100) {
+                pad(s, s.unit, 0, 53);  // its track has been looked at
+            }
+            s.gates.of_loops.then = next;
+        };
+        s.disk.later.clear();
+        while (s.now < s.keep_at) {
+            s.pass(1);
+        }
+        s.gates.of_loops.then = next;
+        s.loops->keep(s.disk, s.now);
+        const int loaded = gives;
+        gives = 0;
+        s.loops->keep_copy(s.now);
+        s.gates.of_loops.then = nullptr;
+        CHECK(loaded < 100 && gives >= band::kTracks * band::kSlots);
+        s.pass(1000);
+        CHECK(song_now(s).unsaved == changed && (strcmp(song_now(s).name, "Jam") == 0) == !changed);
+    }
 }
 
 // What an instrument brings along when it joins: the same as when it left is no change of the song,

@@ -317,13 +317,14 @@ private:
     // missing that song is open again. Only while nobody has changed anything (started_)
     uint32_t started_ = 0;  // song_state() at the start
     struct Back {
-        bool on = false, known = false, same = false;  // known: sum is what its file has, 0 for none
+        bool on = false, known = false, same = false;  // known: sum and sound are what its file has
+        char name[song_list::kName] = {};              // of that song. Its entry of the list can be another's by now
         uint32_t joined = 0;                           // same is for that joined_
-        uint32_t sum[band::kTracks] = {};
+        uint32_t sum[band::kTracks] = {}, sound[band::kTracks] = {};  // 0 in sum: no loops
     } back_;
     bool is_back() const { return back_.on && back_.same && back_.joined == joined_ && song_state() == started_; }
     void bring_back(int64_t now);  // housekeeping, with the file
-    const char *on_shelf(const cJSON *body, int64_t now, Json &out);
+    void compare();                // the loops that are here with those of its file
     template <typename Each>
     void missing(Each each) const;  // for the name of each instrument whose loops are not here
     mutable uint32_t content_at_ = 0;  // has_content() looked when changes() was this

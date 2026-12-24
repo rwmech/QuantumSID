@@ -541,7 +541,14 @@ const char *Looping::open_song(size_t size, int64_t now, Json &offer)
 // file is read outside it, which can take half a second, and then put in place at once. Not
 // while the loops of an instrument are being read, they would come over the song, nor while
 // those of one that leaves are still to be stored, the song would empty them first
-const char *Looping::load_song(const cJSON *body, int64_t now, Json &left) { return load_as(body, body, now, left, nullptr); }
+const char *Looping::load_song(const cJSON *body, int64_t now, Json &left)
+{
+    const char *const problem = load_as(body, body, now, left, nullptr);
+    if (!problem && room_.songs.loaded()) {
+        room_.songs.set_open("");  // the one that was open is no longer
+    }
+    return problem;
+}
 
 // way: what the page said about what is open, see make_way(). as: the song on the board that it is,
 // null for a file from elsewhere. copy: the id of the recovery copy that it is, or 0
@@ -847,16 +854,9 @@ const char *Looping::take_in(size_t size, const cJSON *way, int64_t now, const c
     return problem;
 }
 
+// What opens a song, saves it or ends it says so to the list with set_open(), so that it is known
+// after a restart, see bring_back(). Nothing else does: the song that was open may still be waited for
 const char *Looping::shelf(const cJSON *body, int64_t now, Json &out)
-{
-    const char *const problem = on_shelf(body, now, out);
-    if (!problem && room_.songs.loaded()) {
-        room_.songs.set_open(name_);  // so that it is known after a restart, see bring_back()
-    }
-    return problem;
-}
-
-const char *Looping::on_shelf(const cJSON *body, int64_t now, Json &out)
 {
     song_list::List &list = room_.songs;
     const cJSON *const word = cJSON_GetObjectItemCaseSensitive(body, "do");
@@ -868,7 +868,9 @@ const char *Looping::on_shelf(const cJSON *body, int64_t now, Json &out)
     const char *const name = text("name");
     const cJSON *const date = cJSON_GetObjectItemCaseSensitive(body, "date");
     const int64_t when = cJSON_IsNumber(date) && date->valuedouble >= 0 && date->valuedouble < 4e9 ? static_cast<int64_t>(date->valuedouble) : 0;
-    const auto open_is = [&](const char *n) { return n && name_[0] && list.find(n) >= 0 && list.find(n) == list.find(name_); };
+    const auto is_song = [&](const char *n, const char *song) { return n && song[0] && list.find(n) >= 0 && list.find(n) == list.find(song); };
+    const auto open_is = [&](const char *n) { return is_song(n, name_); };
+    const auto waited_for = [&](const char *n) { return back_.on && is_song(n, back_.name); };
     if (!list.loaded()) {
         return "The songs on the board are still being read. Try again in a moment";
     }
@@ -911,7 +913,9 @@ const char *Looping::on_shelf(const cJSON *body, int64_t now, Json &out)
             }
             return size ? problem : why_not_written();
         }
+        list.set_open(to);
         Held g(loops_);
+        back_.on = false;
         snprintf(name_, sizeof name_, "%s", to);
         saved_ = copied_ = changes;  // what changed while it was written is not saved
         dirty_ = joined != joined_;  // and so are the loops of an instrument that came meanwhile
@@ -939,6 +943,7 @@ const char *Looping::on_shelf(const cJSON *body, int64_t now, Json &out)
         if ((problem = take_in(size, body, now, as, open ? 0 : list.copy(waits).id))) {
             return problem;
         }
+        list.set_open(name_);
         out.str("name", name_).arr("missing");
         Held g(loops_);
         missing([&](const char *one) { out.str(nullptr, one); });
@@ -951,6 +956,7 @@ const char *Looping::on_shelf(const cJSON *body, int64_t now, Json &out)
             return problem;
         }
         put_by(was_unsaved);
+        list.set_open("");
         Held g(loops_);
         catch_up(now);
         looper_.clear_all(static_cast<uint64_t>(now_), *this);
@@ -960,10 +966,17 @@ const char *Looping::on_shelf(const cJSON *body, int64_t now, Json &out)
         return nullptr;
     }
     if (is("rename")) {
-        const bool open = open_is(name);
+        const bool open = open_is(name), waits_for = waited_for(name);
         const char *const to = text("to");
         if (const char *problem = list.rename(name ? name : "", to ? to : "")) {
             return problem;
+        }
+        if (open || waits_for) {
+            list.set_open(to);
+        }
+        if (waits_for) {
+            Held g(loops_);
+            snprintf(back_.name, sizeof back_.name, "%s", to);
         }
         if (open) {
             Held g(loops_);
@@ -988,9 +1001,16 @@ const char *Looping::on_shelf(const cJSON *body, int64_t now, Json &out)
         return nullptr;
     }
     if (is("delete")) {
-        const bool open = open_is(name);
+        const bool open = open_is(name), waits_for = waited_for(name);
         if (const char *problem = list.remove(name ? name : "")) {
             return problem;
+        }
+        if (open || waits_for) {
+            list.set_open("");
+        }
+        if (waits_for) {
+            Held g(loops_);
+            back_.on = false;  // its loops are in no song now
         }
         if (open) {
             Held g(loops_);
@@ -1099,7 +1119,11 @@ void Looping::keep_copy(int64_t now)
     if (!list.loaded()) {
         if (now >= list_at_ && take_file()) {
             list_at_ = now + 5000000;
-            back_.on = list.load() && list.was_open() >= 0;
+            if (list.load() && list.was_open() >= 0) {
+                Held g(loops_);
+                snprintf(back_.name, sizeof back_.name, "%s", list.entry(list.was_open()).name);
+                back_.on = true;
+            }
             give_file();
         }
         return;
@@ -1143,11 +1167,33 @@ void Looping::keep_copy(int64_t now)
     give_file();
 }
 
+// One pattern at a time under the lock, so that a note waits for no more than one. The loops that
+// instruments bring or take along come and go in the task that calls this, and what anybody else
+// changes meanwhile is another song_state(), which ends all of it
+void Looping::compare()
+{
+    uint32_t sum[band::kTracks] = {};
+    for (int track = 0; track < band::kTracks; track++) {
+        for (int slot = 0; slot < band::kSlots; slot++) {
+            Held g(loops_);
+            sum[track] = song_json::loops_sum(looper_.pattern(track, slot), slot, sum[track]);
+        }
+    }
+    Held g(loops_);
+    back_.joined = joined_;
+    back_.same = true;
+    for (int i = 0; i < band::kTracks; i++) {
+        if (sum[i] && (sum[i] != back_.sum[i] || song_json::sound_of(looper_.settings(i)) != back_.sound[i])) {
+            back_.same = false;
+        }
+    }
+}
+
 void Looping::bring_back(int64_t now)
 {
     const auto read = [&] {
         size_t size = 0;
-        return !room_.songs.read(room_.songs.entry(room_.songs.was_open()).name, songs_.file(), band::kMostFile, size) && songs_.peek(size);
+        return !room_.songs.read(back_.name, songs_.file(), band::kMostFile, size) && songs_.peek(size);
     };
     bool fresh = false;
     if (!back_.known) {
@@ -1157,9 +1203,13 @@ void Looping::bring_back(int64_t now)
         }
         for (int i = 0; i < band::kTracks; i++) {
             back_.sum[i] = songs_.peeked_sum(i);
+            back_.sound[i] = songs_.peeked_sound(i);
         }
         back_.known = fresh = true;
         back_.joined = joined_ - 1;
+    }
+    if (back_.joined != joined_) {
+        compare();
     }
     // Under the lock. True if all loops are here, and nothing plays
     const auto look = [&] {
@@ -1169,13 +1219,7 @@ void Looping::bring_back(int64_t now)
             return false;
         }
         bool all = true;
-        const bool again = back_.joined != joined_;
-        back_.joined = joined_;
-        back_.same = again || back_.same;
         for (int i = 0; i < band::kTracks; i++) {
-            if (again && has_loops(i) && song_json::loops_sum(looper_, i) != back_.sum[i]) {
-                back_.same = false;
-            }
             all = all && (!back_.sum[i] || (i < kPlaces && owner_[i].is == Owner::Is::Ready && has_loops(i))) && !looper_.recording(i);
         }
         return all && back_.same && !looper_.clock().running();
@@ -1194,12 +1238,11 @@ void Looping::bring_back(int64_t now)
     }
     Held g(loops_);
     if (look()) {
-        const song_list::List::Entry &e = room_.songs.entry(room_.songs.was_open());
         songs_.take_song(looper_);
         take_clock(songs_.song());
         catch_up(now);
-        snprintf(songs_.title(), band::Song::kTitle, "%s", e.name);
-        settle(e.name, false);
+        snprintf(songs_.title(), band::Song::kTitle, "%s", back_.name);
+        settle(back_.name, false);
     }
     deliver();
 }
@@ -1512,6 +1555,7 @@ void Looping::load(int track, Files &files)
     const bool good = is == Files::Is::There && is_ours(f, size, "QLP1", kFileHead + kFileEnd) && memcmp(f + 4, id, sizeof id) == 0;
     const size_t end = good ? size - kFileEnd : 0;
     size_t at = kFileHead;
+    uint32_t loops = 0;  // song_json::loops_sum(), as far as store() writes them, in the order of their slots
     for (int n = good ? f[16] : 0; n > 0 && at + kPatternHead <= end; n--) {
         const int slot = f[at], bars = f[at + 1], events = f[at + 2] | f[at + 3] << 8;
         at += kPatternHead;
@@ -1528,6 +1572,7 @@ void Looping::load(int track, Files &files)
                 p.insert(e);
             }
         }
+        loops = song_json::loops_sum(p, slot, loops);
         Held g(loops_);
         if (o.is == Owner::Is::Loading) {
             const uint32_t was = looper_.changes();
@@ -1554,7 +1599,7 @@ void Looping::load(int track, Files &files)
         Gone *const g = std::find_if(gone_, gone_ + kPlaces, [&](const Gone &x) { return x.sum && x.sum == o.sum && memcmp(x.id, id, sizeof id) == 0; });
         if (g < gone_ + kPlaces) {
             g->loops = false;
-        } else if (left_[track] && left_[track] == song_json::loops_sum(looper_, track)) {
+        } else if (left_[track] && left_[track] == loops) {
             left_[track] = 0;
         } else {
             dirty_ = true;

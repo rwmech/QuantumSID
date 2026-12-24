@@ -27,8 +27,14 @@
 
 namespace song_json {
 
-// A number for the notes and knobs of all patterns of a track, the same for the same ones. 0: there are none
+// A number for the notes and knobs of all patterns of a track, the same for the same ones. 0: there
+// are none. Pattern by pattern, in the order of their slots: sum is that of those before, 0 for the
+// first. A full track takes long, so not all of it under a lock
+uint32_t loops_sum(const band::Pattern &p, int slot, uint32_t sum);
 uint32_t loops_sum(const band::Looper &l, int track, uint16_t slots = UINT16_MAX);
+// How the file has the sound of a loop: the notes at once and how early it gets them
+uint32_t sound_of(uint8_t voices, int16_t early);
+uint32_t sound_of(const band::Looper::Settings &s);  // as Save would write it
 
 // About 3.5 MB, so PSRAM on an ESP32
 struct Room {
@@ -85,6 +91,7 @@ public:
     // one. Then nothing is staged any more
     bool peek(size_t size);
     uint32_t peeked_sum(int track) const { return used_[track] ? loops_sum(room_.copy, track, used_[track]) : 0; }
+    uint32_t peeked_sound(int track) const { return sound_of(room_.staged.track[track].voices, room_.staged.track[track].early); }
     // All of that file but its loops, which are here already: scenes, order, tempo, settings of the
     // instruments and which patterns are open. Under the lock
     void take_song(band::Looper &l);
