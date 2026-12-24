@@ -400,7 +400,7 @@ The loop as rows of steps, as in a tracker: for each step its notes and knob val
 
 Shift Z adds one more note in the same row. Del deletes, Ctrl Z and Ctrl Y undo and redo, Ctrl C, X and V copy, cut and paste, Ctrl K quantises.
 
-These keys work while the focus is in the steps. A click puts it there, and so does Tab, which also leaves them again. Home and End go to the first and the last column, with Ctrl to the first and the last row.
+These keys work from anywhere on the page, but not in a field, and not in the order and the scenes of a song. Tab goes to the steps and leaves them again. Home and End go to the first and the last column, with Ctrl to the first and the last row.
 
 #### Edit
 <!-- step one-edit target=".loop-one .loop-edit" -->
@@ -570,7 +570,7 @@ An arrow before the pattern means that it goes on with the one of the block befo
 <!-- step trk-notes target=".trk-rows .trk-body" -->
 A note and its velocity in hex, 01 to 7F, up to three and more side by side, then a knob and its value. Click a place, or go there with the arrows, and type notes with Z to M and Q to P. In a velocity or a value type 0 to 9 and A to F. A line under a note means that it still sounds.
 
-The keys work while the focus is in the rows. A click puts it there, and so does Tab.
+The keys work from anywhere on the page, but not in a field, and not in the order and the scenes, which have keys of their own. Tab goes to the rows and leaves them again.
 
 - The arrows move. Ctrl with left or right goes to the next instrument.
 - Page up and Page down go a bar.

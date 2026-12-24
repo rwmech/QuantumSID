@@ -18,7 +18,8 @@ State of 2026-12-20:
 | Main board | ESP32-S3 without a sound of its own. Keyboard, knobs and clock for the whole band | First version. It has played a SID by radio on real boards |
 | Synth | FM, analog and piano sounds on one ESP32-S3, or with fewer piano voices on an original ESP32, with the [AMY](https://github.com/shorepine/amy) engine | Passes its tests on a PC, has never run on a board. See [host/synth-unit](host/synth-unit/README.md) |
 | MIDI bridge | An ESP32-S3 without a sound. It is to pass the notes of the band on to other gear over USB, such as a digital piano in another room | Being built |
-| Looper, tracker, drums and samples, line out | | Not there yet |
+| Looper and tracker | On the page of the main board: record loops from the keyboard, edit them step by step, and put them together to a song. It has three views: Looper, Arranger and Tracker | On the main board, new |
+| Drums and samples, line out | | Not there yet |
 
 So the SID is the one to build first, and the main board is worth a try. The band is new, so expect to find faults.
 
@@ -91,7 +92,7 @@ The sound module behind it, the RP2350-Zero with the amp, also works without the
 
 ## Planned, not built
 
-- Looper on every instrument and on the main board, and a tracker for whole songs
+- Looper on every instrument, as the one on the main board
 - Drums and samples from WAV files
 - Line out for a mixer
 - For the SID module: commands over I2C, tunes stored in the module itself and copied over USB, sound effects over a playing tune

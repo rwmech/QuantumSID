@@ -51,7 +51,7 @@
   const trackSays = (track) => () => JSON.stringify({ ...loopAt(track), clock: state.clock, now: trackNow(), clicks: CLICK.log.slice(-3) });
   const all = $('loops-screen');
   const inList = (track, what) => all.querySelector('.loop-list [data-track="' + track + '"] [data-do="' + what + '"]');
-  const inOne = (what) => all.querySelector('.loop-one [data-do="' + what + '"]');
+  const inOne = (what, slot) => all.querySelector('.loop-one [data-do="' + what + '"]' + (slot === undefined ? '' : '[data-slot="' + slot + '"]'));
   const up = (what) => all.querySelector('.loop-transport [data-do="' + what + '"]');
   const shows = (what) => all.querySelector('.loop-one [data-show="' + what + '"]').textContent;
   const pick = (node, value) => {
@@ -67,9 +67,10 @@
     return event.defaultPrevented;
   }
   // What the looper has, not what the page shows
-  async function board(track = trackNow()) {
+  const board = (track = trackNow()) => slotHas(track, 0);
+  async function slotHas(track, slot) {
     await inLine;
-    const view = new DataView(await (await fetch('/api/loop?track=' + track + '&slot=0')).arrayBuffer());
+    const view = new DataView(await (await fetch('/api/loop?track=' + track + '&slot=' + slot)).arrayBuffer());
     return Array.from({ length: view.getUint16(4, true) }, (_, i) => readEvent(view, 8 + i * 8));
   }
   const has = async (wanted) => {
@@ -116,6 +117,13 @@
   async function writing() {
     await test('an empty loop can not be played, and can be written', null, () => inList(0, 'main').disabled && inOne('clear').disabled && all.querySelectorAll('.loop-row').length >= 16);
     await test('a key types a note and goes one step on', () => { at(0, 0); type('KeyZ'); }, async () => cursor.row === 1 && sheetHas(0, '1 C-4 64') && await has(['0 240 0 0 60 100']));
+    heard.length = 0;
+    await test('the last step back is said, and its key keeps the focus as it goes off', () => { up('undo').focus(); up('undo').click(); },
+      async () => await has([]) && heard.join() === 'Undone: the edit of ' + nameOf(0) && nowOn() === up('undo') && up('undo').getAttribute('aria-disabled') === 'true', 5000, () => heard.join(' / ') + ', focus on ' + (nowOn().dataset.do || nowOn().tagName));
+    heard.length = 0;
+    await test('and so does the last step forward', () => { up('redo').focus(); up('redo').click(); },
+      async () => await has(['0 240 0 0 60 100']) && heard.join() === 'Redone: the edit of ' + nameOf(0) && nowOn() === up('redo') && up('redo').getAttribute('aria-disabled') === 'true', 5000, () => heard.join(' / ') + ', focus on ' + (nowOn().dataset.do || nowOn().tagName));
+    await until(() => copyNow()?.events.length === 1 && copyNow().changed === loopAt(0).changed);
     await test('with Shift it goes beside it and stays', () => { at(0, 0); type('KeyC', { shiftKey: true, key: 'C' }); }, async () => cursor.row === 0 && await has(['0 240 0 0 60 100', '0 240 0 1 64 100']));
     await test('typed again it is another note, not one more', () => { at(0, 2); type('KeyQ'); }, () => has(['0 240 0 0 60 100', '0 240 0 1 72 100']));
     await test('on the velocity it is a number', () => { at(0, 1); type('Digit4'); type('KeyF'); }, () => has(['0 240 0 0 60 79', '0 240 0 1 72 100']));
@@ -315,28 +323,77 @@
     await test('End goes to the last column', () => { at(3, 1); type('End'); }, () => cursor.row === 3 && cursor.field === valueField(copyNow()));
     await test('Home to the first, with Ctrl End is the last row', () => { type('Home'); type('End', { ctrlKey: true }); }, () => cursor.field === 0 && cursor.row === rowsOf(copyNow()) - 1 && nowOn() === stops()[0]);
 
-    // Everywhere else the keys of the notes are for nobody
-    const places = { 'a list': () => inOne('voices'), 'a key': () => inOne('mute'), 'the page': () => null, 'another instrument': () => inList(1, 'choose') };
+    // The keys of the notes work from anywhere on the page, but not in a field
+    const places = { 'a key': () => inOne('mute'), 'the page': () => null, 'another instrument': () => inList(1, 'choose'), 'a view': () => all.querySelector('[data-view="looper"]') };
     for (const [what, place] of Object.entries(places)) {
-      await test('on ' + what + ' no key writes, takes or moves a note', async () => {
-        at(0, 0);
+      await test('on ' + what + ' a letter writes, an arrow moves and Delete takes, and the focus stays there', async () => {
+        const stay = () => { if (nowOn() !== (place() || document.body)) throw new Error('the focus went to ' + (nowOn().dataset.do || nowOn().className)); };
+        at(3, 0);
         nowOn().blur();
         place()?.focus();
-        if (place() && nowOn() !== place()) throw new Error('it has no focus');
-        for (const k of ['KeyQ', 'Digit4', 'Delete', 'Backspace', 'ArrowDown', 'Insert']) type(k);
-        type('ArrowUp', { ctrlKey: true });
-        if (!place()?.matches('button')) type('Enter');
-        await inLine;
-        await wait(80);
-      }, async () => cursor.row === 0 && await has(['0 480 0 0 60 100']) && loopAt(0).state === 'stopped');
+        stay();
+        type('KeyQ');
+        await until(() => has(['0 480 0 0 60 100', '720 240 0 0 72 100']));
+        type('ArrowUp');
+        stay();
+        if (cursor.row !== 3) throw new Error('the arrow did not move the cursor, row ' + cursor.row);
+        type('Delete');
+        await until(() => has(['0 480 0 0 60 100']));
+        for (let i = 0; i < 2; i++) type('KeyZ', { ctrlKey: true });
+        stay();
+      }, async () => await has(['0 480 0 0 60 100']) && loopAt(0).state === 'stopped');
     }
+    await test('in a list no key writes, takes or moves a note', async () => {
+      at(0, 0);
+      inOne('voices').focus();
+      for (const k of ['KeyQ', 'Digit4', 'Delete', 'Backspace', 'ArrowDown', 'Insert']) type(k);
+      await inLine;
+      await wait(80);
+    }, async () => cursor.row === 0 && await has(['0 480 0 0 60 100']));
+    await test('CapsLock without a key up, as some computers send it, holds up no letter and no arrow', async () => {
+      at(3, 0);
+      nowOn().dispatchEvent(new KeyboardEvent('keydown', { key: 'CapsLock', code: 'CapsLock', bubbles: true, cancelable: true }));
+      type('KeyQ');
+      type('ArrowDown');
+      if (cursor.row !== 5) throw new Error('the cursor is in row ' + cursor.row);
+    }, () => has(['0 480 0 0 60 100', '720 240 0 0 72 100']));
+    dispatchEvent(new KeyboardEvent('keyup', { key: 'CapsLock', code: 'CapsLock' }));
+    type('KeyZ', { ctrlKey: true });
+    await until(() => has(['0 480 0 0 60 100']));
+    await test('a column that is new is said with what is in it', () => { at(0, 0); type('ArrowRight'); }, () => nowOn() === stops()[0] && /^velocity 100, hex 64, C 4\b/.test(nowOn().getAttribute('aria-label')), 5000, () => nowOn().getAttribute('aria-label'));
+    await test('also an empty one, and that of the knob values', () => { type('ArrowDown'); type('ArrowDown'); type('End'); }, () => nowOn() === stops()[0] && /knob value/.test(nowOn().getAttribute('aria-label')), 5000, () => nowOn().getAttribute('aria-label'));
+    heard.length = 0;
+    at(0, 0);
+    await test('Enter in the steps says that the loop plays', () => type('Enter'), () => loopAt(0).state !== 'stopped' && heard.length === 1 && new RegExp('^' + nameOf(0) + ' (plays|waits for the band)$').test(heard[0]), 5000, () => heard.join(' / '));
+    heard.length = 0;
+    await test('and that it stops', () => type('Enter'), () => loopAt(0).state === 'stopped' && heard.join() === nameOf(0) + ' stops', 5000, () => heard.join(' / '));
+    up('halt').click();
+    await until(() => !state.clock.running);
     await test('undo works there too, and says what it did', () => { heard.length = 0; inOne('mute').focus(); type('KeyZ', { ctrlKey: true }); }, async () => said(/^Undone: the edit/) && await has(['0 240 0 0 60 100']), 5000, () => heard.join(' / '));
     type('KeyY', { ctrlKey: true });
     await until(() => said(/^Redone: the edit/));
 
-    await test('Alt with an arrow leaves the page from nowhere', () => { inOne('mute').focus(); if (!type('ArrowLeft', { altKey: true })) throw new Error('the browser gets it'); }, async () => has(['0 480 0 0 60 100']));
+    await test('Alt with an arrow leaves the page from nowhere', () => { at(5, 0); inOne('mute').focus(); if (!type('ArrowLeft', { altKey: true })) throw new Error('the browser gets it'); }, async () => has(['0 480 0 0 60 100']));
 
     // Who has the focus after a press
+    // A shorter pattern that is not read yet, picked while the cursor is in the second bar
+    await test('a shorter pattern that is not read yet: the focus goes on in its steps, and a letter writes there', async () => {
+      if (rowsOf(copyNow()) < 32) inOne('twice').click();
+      await until(() => rowsOf(copyNow()) >= 32);
+      at(20, 0);
+      copies.delete(loopId(0, 1));
+      press(inOne('pattern', 1));
+      await until(() => copyNow()?.slot === 1);
+      await until(() => nowOn() === stops()[0]);
+      type('KeyN');
+    }, async () => (await slotHas(0, 1)).length === 1);
+    type('KeyZ', { ctrlKey: true });
+    await until(async () => !(await slotHas(0, 1)).length);
+    press(inOne('pattern', 0));
+    await until(() => copyNow()?.slot === 0);
+    inOne('half').click();
+    await until(() => rowsOf(copyNow()) === 16);
+
     await test('a choice in a list keeps the focus', () => { const list = up('step'); list.focus(); pick(list, '120'); }, () => step === 120 && nowOn() === up('step'));
     pick(up('step'), '240');
     await until(() => step === 240);
@@ -452,9 +509,12 @@
     toast('Not this one', true);
     toast('Three of them');
     await wait(100);
-    await test('nothing is said while it records', null, () => heard.length === 0, 300, () => heard.join(' / '));
+    await test('that it records is said once, and nothing more while it does', null, () => heard.join() === 'Recording', 300, () => heard.join(' / '));
     await test('a press ends it and the loop goes on', () => inList(1, 'record').click(), () => loopAt(1).state === 'playing');
     await test('then what it has become is said, and the last of what waited', null, () => said(/Recorded 1 bar, 1 note on /) && said(/Two of them\. Three of them/) && said(/^Not this one$/) && !said(/One of them/), 5000, () => heard.join(' / '));
+    heard.length = 0;
+    await test('a take that is taken back is said by its name', () => type('KeyZ', { ctrlKey: true }), () => heard.join() === 'Undone: the take of ' + nameOf(1), 5000, () => heard.join(' / '));
+    await test('and one that is done again', () => type('KeyY', { ctrlKey: true }), async () => heard.join() === 'Undone: the take of ' + nameOf(1) + ',Redone: the take of ' + nameOf(1) && (await board(1)).length === 1, 5000, () => heard.join(' / '));
     await test('Stop waits for the bar line, twice does not', async () => { inOne('stop').click(); await wait(60); inOne('stop').click(); }, () => loopAt(1).state === 'stopped', 400);
     await test('with the first key', async () => { pick(up('start'), 'key'); await until(() => state.loops.firstKey); type('F1'); type(' ', { key: ' ' }); await until(() => !state.clock.running && trackNow() === 0); await cmd({ do: 'clear', track: 0 }); await until(() => loopAt(0).state === 'empty'); type('F9'); },
       () => loopAt(0).state === 'armed' && /Waits for your first key/.test(all.textContent));
@@ -481,6 +541,7 @@
     // Record of this track was pressed moments ago, and the page shows it off again as it was then:
     // a press within 600 ms of that answer counts as the same press, and is let go
     await wait(700);
+    heard.length = 0;
     let leadAt = 0;
     await test('Lead-in records after it, and Retry waits for the take', () => inOne('lead').click(), () => {
       const l = loopAt(0);
@@ -488,20 +549,23 @@
       return l.state === 'armed' && l.lead === 2 && !l.key && inOne('retry').disabled && inOne('lead').getAttribute('aria-pressed') === 'true'
         && /Lead-in, starts in \d/.test(inList(0, 'record').closest('li').textContent);
     }, 3000, trackSays(0));
+    await test('the lead-in is said, once', () => wait(300), () => heard.join() === 'Lead-in', 1000, () => heard.join(' / '));
     await test('it clicks on the 8 beats of the lead-in', null, () => {
       const at = leadAt / TICKS, got = CLICK.log.filter((c) => c.beat >= at - 8 && c.beat < at);
       return got.length === 8 && got.every((c) => c.accent === (mod(c.beat, state.clock.beats) === 0));
     }, 9000, trackSays(0));
     await test('then records, and Retry can be pressed', null, () => loopAt(0).state === 'recording' && !inOne('retry').disabled, 9000, trackSays(0));
+    await test('and that the take has begun', null, () => heard.join() === 'Lead-in,Recording', 1000, () => heard.join(' / '));
     await test('Retry throws the take away and leads in again', async () => {
+      inOne('retry').focus();
       await key(1, 52, 90);
       await wait(100);
       await key(1, 52, 0);
       await until(async () => (await board(0)).length === 1);
       inOne('retry').click();
     }, async () => loopAt(0).state === 'armed' && loopAt(0).lead === 2 && loopAt(0).origin > leadAt && !(await board(0)).length, 5000, trackSays(0));
-    await cmd({ do: 'record', track: 0, on: false });
-    await until(() => !isOn.record(loopAt(0)));
+    await test('which is said as well, and Retry keeps the focus', null, () => heard.join() === 'Lead-in,Recording,Lead-in' && nowOn() === inOne('retry') && inOne('retry').getAttribute('aria-disabled') === 'true', 1000, () => heard.join(' / ') + ', focus on ' + (nowOn().dataset.do || nowOn().className));
+    await test('ended before it began, nothing was recorded', () => cmd({ do: 'record', track: 0, on: false }), () => !isOn.record(loopAt(0)) && heard.join() === 'Lead-in,Recording,Lead-in,Nothing recorded on ' + nameOf(0), 5000, () => heard.join(' / '));
     up('halt').click();
     await until(() => !state.clock.running);
     let ready = 0;  // where the bar to get ready ends

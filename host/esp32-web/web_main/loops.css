@@ -146,6 +146,7 @@
 .loop-row.first { background: var(--row-first); }
 .loop-row.first b { color: var(--accent-ink); }
 .loop-row.playing { background: var(--row-playing); }
+.loop-row.playing b { color: var(--bright); }
 .loop-row .note { position: relative; padding-left: 5px; }
 .loop-row .note u { position: absolute; left: 0; width: 5px; height: 3px; margin-top: -1px; background: var(--accent); }
 .loop-row :is(.note, .vel, .value.none) { color: var(--row-none); }
@@ -177,7 +178,7 @@
 /* Tablet: the list is on top, two loops beside each other */
 @media (max-width: 1280px) {
   .loop-lay { grid-template-columns: minmax(0, 1fr); }
-  .loop-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(400px, 1fr)); gap: 6px; }
+  .loop-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(482px, 100%), 1fr)); gap: 6px; }
   .loop-list li, .loop-list li:first-child { margin: 0; border-radius: 5px; }
   .loop-free, .loop-keys { display: none; }
   #loops-screen :is(.loop-set, .loop-head) .key { min-width: 40px; min-height: 40px; }

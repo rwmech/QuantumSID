@@ -109,6 +109,10 @@ EYES = {
     "tritan": (45.0, 22.0, 35.0, 34.0, 28.0),
     "nocolor": (14.0, 4.5, 10.0, 14.0, 6.0),
 }
+# The notes, in every skin: on the row of a beat, the first of a bar, the one that plays and the cell
+# of the cursor. What is selected is written in --bright
+ROWS_TEXT = [(fg, "var(%s)" % row) for fg in ("--v1", "--v2", "--v3", "--row-vel", "--value") for row in ("--row-beat", "--row-first", "--row-playing", "--row-cursor")]
+ROWS_TEXT += [("--row-num", "var(--row-beat)"), ("--accent-ink", "var(--row-first)"), ("--bright", "var(--row-playing)")]
 # Text that has to be read in those four on every row of steps, the one that plays included
 EYES_TEXT = [(fg, "var(%s)" % row) for fg in ("--v1", "--v2", "--v3", "--row-vel", "--value") for row in ROWS]
 GREY = 6  # nocolor: how much red, green and blue of a colour may differ, so that all eyes see one lightness
@@ -444,7 +448,7 @@ def check(web, every=False, say=print, root=None):
         kind = name if name in EYES else None
         ground = rgba(resolve(props, "--ground"))
         text_bar, large_bar = (7.0, 4.5) if strict else (4.5, 3.0)
-        found = [(fg, bg, False, "list", {}) for fg, bg in TEXT + extra + (EYES_TEXT if kind else [])] + [(fg, bg, True, "list", {}) for fg, bg in LARGE]
+        found = [(fg, bg, False, "list", {}) for fg, bg in TEXT + ROWS_TEXT + extra + (EYES_TEXT if kind else [])] + [(fg, bg, True, "list", {}) for fg, bg in LARGE]
         found += rule_pairs(all_rules, name)
         lowest = {}
         for fg, bg, large, where, own in found:

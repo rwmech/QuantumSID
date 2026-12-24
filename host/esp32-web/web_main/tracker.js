@@ -24,7 +24,7 @@
 Object.assign(HELP, {
   'trk_order': ['Order', 'The song as a list, from top to bottom: the number of the block, its scene, how many bars it plays and the bar it starts at. Click a block, and the rows go there. A small square marks the other blocks where the pattern at the cursor plays too, so a change of it is heard there as well. The line under the list says how many there are.', 'On the keyboard: the arrows, Ctrl with Home and End for the first and the last block, a number for the scene or the bars, + and - for the bars, Alt and an arrow moves the block, Insert puts one in front, Delete takes it out, Enter goes to the rows.'],
   'trk_scenes': ['Scenes', 'A row for each scene, a column for each instrument, and in it the number of the pattern it plays. -- is silent, and >> goes on with what it played before.', 'On the keyboard: the arrows, a number for the pattern, - for silent, > for goes on. Shift with up or down goes through them.'],
-  'trk_keys': ['Keys of the rows', 'They work while the focus is in the rows. The arrows move, Ctrl with left or right goes to the next instrument, Page up and down go a bar, Home and End to the first and the last column, with Ctrl to the first and the last row. Z to M and Q to P type notes, 0 to F a velocity or a knob value. Tab leaves the rows.', 'Shift with the arrows selects, Escape ends that. Insert puts a row in, Shift with Delete takes one out. Ctrl with up or down changes the pitch, Ctrl with Shift and left or right the length, Alt with the arrows the time. Shift with Space plays from the cursor.'],
+  'trk_keys': ['Keys of the rows', 'They work from anywhere on the page, but not in a field, the order or the scenes. The arrows move, Ctrl with left or right goes to the next instrument, Page up and down go a bar, Home and End to the first and the last column, with Ctrl to the first and the last row. Z to M and Q to P type notes, 0 to F a velocity or a knob value. Tab leaves the rows.', 'Shift with the arrows selects, Escape ends that. Insert puts a row in, Shift with Delete takes one out. Ctrl with up or down changes the pitch, Ctrl with Shift and left or right the length, Alt with the arrows the time. Shift with Space plays from the cursor.'],
   'trk_skip': ['Edit step', 'How many rows the cursor goes down after a note was typed. 0 stays, for a chord or to try notes in one place.', 'Take 4 for a bass drum on every beat of 1/16 steps.'],
 });
 
@@ -43,7 +43,8 @@ const TRACKER = (() => {
   let at = { track: 0, tick: 0, field: 0 };  // the cursor: the instrument, ticks from the start of the block, or of the loops, and the field
   let on = -1;            // loopId() of the pattern under the cursor, -1 where nothing plays
   let mine = -1;          // the track whose pick was made here
-  let gone = false;       // somebody else took the block out that the cursor was in
+  let gone = '';          // 'block' or 'instrument' when somebody took that away with the cursor in it
+  let known = -1;         // the track of the cursor while its instrument was there
   let goneRow = 0;        // where it was then
   let skip = SKIPS.includes(Number(recall('trk-skip') ?? 1)) ? Number(recall('trk-skip') ?? 1) : 1;
 
@@ -80,17 +81,33 @@ const TRACKER = (() => {
     return r && r.play >= 0 ? { slot: r.play, bar: (bar - r.since) % (barsOf(track, r.play) || 1), on: r.on, since: r.since } : null;
   }
 
+  // The instrument of the cursor was taken out of the band. As with a block that is gone, the cursor is
+  // nowhere until somebody puts it somewhere, or a note would land in another instrument
+  function stays() {
+    const all = tracks();
+    if (all.length && !all.includes(at.track)) {
+      if (known === at.track) {
+        goneRow = rowNow();
+        gone = 'instrument';
+        toast('The instrument the cursor was in is gone. Go to a row first', true);
+      }
+      at.track = all.includes(trackOnBoard()) ? trackOnBoard() : all[0];
+      at.field = 0;
+    }
+    if (all.length) known = at.track;
+  }
+
   // The cursor of loops.js is a row of a pattern. It is set from the place in the song
   let asSong = false;
   function sync() {
+    stays();
     const all = tracks(), before = on, was = at.track;
     if (inSong() !== asSong) {  // from the loops to the song, or back: another place altogether
       asSong = !asSong;
       at.tick = 0;
-      gone = false;
+      gone = '';
       setTimeout(seeCursor);
     }
-    if (all.length && !all.includes(at.track)) at.track = all.includes(trackOnBoard()) ? trackOnBoard() : all[0];
     if (inSong() && entry < 0 && !gone) entry = 0;
     const most = (inSong() ? doc.order[entry]?.[1] ?? 1 : barsOf(at.track, slotOf(at.track)) || 1) * barTicks();
     at.tick = clamp(at.tick, 0, most - 1);
@@ -127,8 +144,9 @@ const TRACKER = (() => {
 
   // To a row of the song. The block it is in is picked, and so is its scene
   function goTo(row, field = at.field, track = at.track) {
+    take();  // a number that is half typed is for the block and the cell of before
     const most = allBars() * perBar(), to = clamp(row, 0, most - 1), bar = Math.floor(to / perBar());
-    gone = false;
+    gone = '';
     anchor = null;
     if (inSong()) entry = entryAt(bar);
     at = { track, field, tick: to * step - startTick() };
@@ -194,6 +212,8 @@ const TRACKER = (() => {
 
   function toTrack(track) {
     if (!tracks().includes(track)) return;
+    take();
+    if (gone === 'instrument') gone = '';
     at.track = track;
     cell.track = track;
     at.field = 0;
@@ -220,11 +240,10 @@ const TRACKER = (() => {
   // Keys of the computer -------------------------------------------------------------------------
 
   const plain = (e) => !e.altKey && !e.ctrlKey && !e.metaKey;
-  // Those of the rows. The notes, their velocity and all that edits them are those of loops.js. What
-  // writes or moves acts only while the focus is in the rows
+  // Those of the rows. The notes, their velocity and all that edits them are those of loops.js. Those
+  // of the order and the scenes do not come here, see sideKey()
   function key(e) {
     if (e.key === 'Tab' || forReader(e)) return false;
-    if (!here(e.target)) return forAll(e) ? loopKey(e) : e.altKey && /^Arrow(Left|Right)$/.test(e.key) && looper().contains(e.target);  // that would leave the page
     const ends = e.key === 'Home' || e.key === 'End', first = e.key === 'Home', sides = e.key === 'ArrowLeft' || e.key === 'ArrowRight';
     if (plain(e) && e.shiftKey) {  // selects, in this pattern
       const by = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1], PageUp: [-perBar(), 0], PageDown: [perBar(), 0] }[e.key];
@@ -257,8 +276,8 @@ const TRACKER = (() => {
 
   // A key that types says why it does nothing where there is no pattern
   function note(e) {
-    if (copyNow() || !plain(e) || e.repeat || !(LOW_KEYS.includes(e.code) || HIGH_KEYS.includes(e.code) || /^[0-9a-f]$/i.test(e.key))) return loopKey(e);
-    toast(gone ? 'The block the cursor was in is gone. Go to a row first' : on < 0 ? nameOf(at.track) + ' is silent here. Give it a pattern in the scene first' : 'These notes are still being read. Try again in a moment', true);
+    if (copyNow() || !isTyping(e)) return loopKey(e);
+    toast(gone ? 'The ' + gone + ' the cursor was in is gone. Go to a row first' : on < 0 ? nameOf(at.track) + ' is silent here. Give it a pattern in the scene first' : STILL_READ, true);
     return true;
   }
 
@@ -550,7 +569,7 @@ const TRACKER = (() => {
         el('div', { className: 'trk-headline' }, el('h2', {}, 'Scenes'), small('', 'trk_scenes'), el('div', { className: 'loop-push' }, k('arrFromLoops', 'From loops'), k('arrNew', '+ Scene'))),
         parts.grid, parts.sceneTools));
     const { side, scroll } = parts;
-    boxOf('trk').append(side, scroll);
+    boxOf('trk').append(el('h1', { className: 'sr' }, 'Tracker'), side, scroll);  // for who goes by the headings
 
     side.addEventListener('keydown', sideKey);
     side.addEventListener('focusout', (e) => { if (![parts.list, parts.grid].some((n) => n.contains(e.target) && n.contains(e.relatedTarget))) take(); });  // from field to field is no end
@@ -967,7 +986,7 @@ const TRACKER = (() => {
       text(name, sceneName(scene));
       text(bars_, typing('bars') ?? String(long));
       text(start, String(bar + 1));
-      label(chip, 'Block ' + (e + 1) + ', ' + sceneName(scene) + ', ' + many(long, 'bar') + ', from bar ' + (bar + 1) + (e === playing ? ', plays now' : '') + (same ? ', has pattern ' + ((on >> 4) + 1) + ' too' : ''));
+      label(chip, 'Block ' + (e + 1) + ', ' + sceneName(scene) + ', ' + many(long, 'bar') + ', from bar ' + (bar + 1) + (same ? ', has pattern ' + ((on >> 4) + 1) + ' too' : ''));
       label(bars_, many(long, 'bar') + ', block ' + (e + 1) + ', ' + sceneName(scene));
       n.setAttribute('aria-selected', picked);
       stopAt(chip, e === near && column === 'scene');
@@ -1000,7 +1019,13 @@ const TRACKER = (() => {
   function drawScenes() {
     const { grid } = parts, all = lanes();
     if (!doc.scenes.length) return;
-    if (!all.includes(cell.track)) cell.track = all.includes(at.track) ? at.track : all[0] ?? 0;
+    if (!all.includes(cell.track)) {
+      if (typed?.what === 'cell') {
+        dropTyped();
+        toast('The instrument you were typing for is gone, so nothing was changed', true);
+      }
+      cell.track = all.includes(at.track) ? at.track : all[0] ?? 0;
+    }
     if (gridFor !== all.join()) {
       gridFor = all.join();
       grid.replaceChildren();
@@ -1048,7 +1073,9 @@ const TRACKER = (() => {
     if (board === lastChosen) return;
     lastChosen = board;
     if (board === at.track || resting || chose || !tracks().includes(board)) return;
-    at.track = cell.track = board;
+    at.track = board;
+    // Who types into the scenes stays there: the number that was begun is for that cell, and so is the next one
+    if (!typed && !parts.grid.contains(document.activeElement)) cell.track = board;
     at.field = 0;
     sync();
     dirty = sideDirty = true;
@@ -1059,8 +1086,8 @@ const TRACKER = (() => {
     if (!parts) return;
     if (pressed) missed = true;  // the song stays as it is on the page until that is let go
     else checkSong();
+    sync();  // before heed(), or it would not be seen that the instrument of the cursor is gone
     heed();
-    sync();
     dirty = sideDirty = true;
   }
 
@@ -1142,7 +1169,7 @@ const TRACKER = (() => {
   function keep(to, entryTo) {
     if (entry >= 0 && entryTo(entry) < 0) {
       goneRow = rowNow();
-      gone = true;
+      gone = 'block';
       if (typed && typed.what !== 'cell') {
         dropTyped();
         toast('The block you were typing for is gone, so nothing was changed', true);
@@ -1158,7 +1185,7 @@ const TRACKER = (() => {
   // A block was picked: the cursor goes to its first row
   function wentTo(e, focus) {
     at.tick = 0;
-    gone = false;
+    gone = '';
     sync();
     moved(false);
     if (focus) {
@@ -1178,8 +1205,8 @@ const TRACKER = (() => {
       at = { track: trackSoonOnBoard(), tick: 0, field: 0 };
       lastChosen = trackOnBoard();
       measured = '';
-      on = -1;
-      gone = false;
+      on = known = -1;
+      gone = '';
       wants = true;
       return;
     }
@@ -1222,7 +1249,7 @@ const TRACKER = (() => {
       const row = rowNow(), inBar = row % perBar(), beat = beatRows();
       return 'Bar ' + (Math.floor(row / perBar()) + 1) + ', step ' + (Math.floor(inBar / beat) + 1) + '.' + (inBar % beat + 1);
     },
-    why: () => (gone ? 'gone' : on < 0 ? 'silent' : ''),
+    why: () => (gone === 'instrument' ? 'left' : gone ? 'gone' : on < 0 ? 'silent' : ''),
     // For the tests: what is shown
     at: () => ({ ...at, entry, row: rowNow(), slot: on < 0 ? -1 : on >> 4, field: cursor.field, gone }),
     stop: () => stop,

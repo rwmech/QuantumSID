@@ -59,8 +59,8 @@
 
   /* The Looper of the main board: recording, and the rows of steps, which sit on the scope */
   --rec: #e8412f; --rec-glow: 232, 65, 47; --on-rec: var(--bright); --rec-text: #ff9a8c; --rec-edge: #8c332a;
-  --row-line: #07181a; --row-num: #857a6e; --row-beat: #07191c; --row-first: #0c2a2f; --row-playing: #4a2509;
-  --row-vel: #a9b9b6; --row-none: #2b565c; --row-picked: #1c4950; --row-cursor: #1d3034;
+  --row-line: #07181a; --row-num: #8b8074; --row-beat: #07191c; --row-first: #0c282d; --row-playing: #3a1d07;
+  --row-vel: #a9b9b6; --row-none: #2b565c; --row-picked: #1c4950; --row-cursor: #18272b;
 }
 
 * { box-sizing: border-box; }

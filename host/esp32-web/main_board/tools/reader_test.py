@@ -159,7 +159,7 @@ def stays(ears, what, start_it, stop_it, seconds=5):
 
 
 def take(ears, what):
-    """Nothing is said from the press on Record until the take has ended, and then what it has become."""
+    """That it is counted in and that it has begun, once each, and when it has ended what it has become."""
     ears.js("DO.choose(0)")
     ears.until("trackNow() === 0 && copyNow()")
     start = len(ears.said)
@@ -167,7 +167,7 @@ def take(ears, what):
     test(what + ": a take begins", ears.until("loopAt(0).state === 'recording' || loopAt(0).state === 'over'", 15))
     ears.js("toast('Something else')")
     ears.settle(1.5)
-    test(what + ": nothing is said while it lasts", not ears.heard_since(start), ears.heard_since(start))
+    test(what + ": the lead-in and the take are said once each, and nothing else while it lasts", ears.heard_since(start) == ["Lead-in", "Recording"], ears.heard_since(start))
     ears.js("DO.record(0)")
     ears.until("!['armed', 'recording', 'over'].includes(loopAt(0).state)")
     ears.settle(1.5)
@@ -232,10 +232,14 @@ def tracker(ears):
     ears.settle(.5)
     was = ears.js("copyNow().events.length")
     ears.js("document.querySelector('[data-do=trkHere]').focus()")
-    for key in ("z", "4", "Delete", "ArrowDown"):
-        ears.press(key)
+    start = len(ears.said)
+    ears.press("n")
     ears.settle(.5)
-    test("Tracker: letters and Delete do nothing while the focus is on a key", ears.js("copyNow().events.length") == was and ears.now()[0] == "button", (was, ears.js("copyNow().events.length"), ears.now()))
+    test("Tracker: a letter writes with the focus on a key, which keeps it, and the note is said", ears.js("copyNow().events.length") == was + 1 and ears.now()[0] == "button" and any(w.startswith("A ") for w in ears.heard_since(start)),
+         (was, ears.js("copyNow().events.length"), ears.now(), ears.heard_since(start)))
+    ears.press("Ctrl+z")
+    ears.settle(.5)
+    test("Tracker: and undo takes it back", ears.js("copyNow().events.length") == was and ears.now()[0] == "button", (ears.js("copyNow().events.length"), ears.now()))
     ears.js("TRACKER.focus()")
 
     for place, what in ((".trk-list", "the order"), (".trk-grid", "the scenes")):

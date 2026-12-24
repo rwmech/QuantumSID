@@ -317,14 +317,28 @@ const options = (more) => (offline() ? null : act('/api/loops', { do: 'options',
 // Record, mute, solo and take over say on or off. The page may be behind, so a second press
 // does nothing until the board has said what it did with the first
 const waits = new Map();
-// Nothing is said by a screen reader while a take is recorded or counted in, see say() in base.js
-hush = () => !!state?.loops?.tracks.some((l) => l && isOn.record(l));
+// Nothing is said by a screen reader while a take is recorded or counted in, see say() in app.js
+const taking = () => !!state?.loops?.tracks.some((l) => l && isOn.record(l));
+hush = taking;
+// But that it is counted in, and that the take has begun, once each
+function sayInTake(words) {
+  hush = () => false;
+  say(words);
+  hush = taking;
+}
 // A take has ended. Who does not see the page is told what it has become, once its notes are here
 const takes = new Map();  // by track: 0 while it records, then until when the notes are waited for
+const counted = new Set();  // the tracks whose lead-in was told
 function heardTakes() {
   state.loops.tracks.forEach((l, track) => {
-    if (l && ['recording', 'over'].includes(l.state)) takes.set(track, 0);
-    else if (!l || l.state === 'armed') takes.delete(track);  // thrown away, and begins again
+    const leads = l?.state === 'armed' && l.lead > 0 && !l.key;
+    if (leads && !counted.has(track)) sayInTake('Lead-in');
+    if (leads) counted.add(track);
+    else if (counted.delete(track) && l && !isOn.record(l)) say('Nothing recorded on ' + nameOf(track));  // ended before it began
+    if (l && ['recording', 'over'].includes(l.state)) {
+      if (takes.get(track) !== 0) sayInTake('Recording');
+      takes.set(track, 0);
+    } else if (!l || l.state === 'armed') takes.delete(track);  // thrown away, and begins again
     else if (takes.get(track) === 0) takes.set(track, performance.now() + LIMIT_MS);
     if (!takes.get(track) || hush()) return;
     const p = copies.get(loopId(track, l.slot));
@@ -702,7 +716,7 @@ const DO = {
   stop: (track) => {
     const again = stopped.track === track && performance.now() - stopped.when < state.clock.beats * beatMs();
     stopped = { track, when: performance.now() };
-    command(again ? 'cut' : 'stop', track);
+    return command(again ? 'cut' : 'stop', track);
   },
   pick: () => {
     picking = !picking;
@@ -1935,9 +1949,10 @@ function showEditor() {
       nothing: () => [],
       'no note': () => [key('add', 'Put a note here')],
       'no value': () => [key('addValue', 'Put a knob value here')],
-      // Only in the Tracker: nothing plays there, the block is gone, or the notes are not here yet
+      // Only in the Tracker: nothing plays there, the block or the instrument is gone, or the notes are not here yet
       silent: () => [el('span', { className: 'loop-label' }, 'Nothing plays here.'), key('trkNew', 'New pattern here')],
       gone: () => [el('span', { className: 'loop-label' }, 'The block that was picked here is gone. Click a row to go on')],
+      left: () => [el('span', { className: 'loop-label' }, 'The instrument that was picked here is gone. Click a row to go on')],
       waits: () => [el('span', { className: 'loop-label' }, 'These notes are being read')],
     }[what]();
     const where = el('h2', { data: { show: 'where' } });
@@ -2058,13 +2073,23 @@ const ALONE = {
   Delete: () => removeNotes(), Backspace: () => removeNotes(), '-': () => DO.octaveDown(), '=': () => DO.octaveUp(),
   Escape: () => { picking = false; anchor = null; if (bars) dropBars(); showCursor(); },  // not moveTo(), which may turn Follow off while it plays
   ' ': () => (state.clock.running ? DO.halt() : DO.run()),
-  Enter: () => (['stopped', 'empty'].includes(loopAt(trackNow()).state) ? play(trackNow()) : DO.stop(trackNow())),
+  // The key for it may be far from the steps, so what it did is said. What a take has become is told by heardTakes()
+  Enter: () => {
+    const track = trackNow(), begins = ['stopped', 'empty'].includes(loopAt(track).state), takes_ = isOn.record(loopAt(track));
+    Promise.resolve(begins ? play(track) : DO.stop(track)).then((reply) => {
+      if (reply && !takes_) say(nameOf(track) + (!begins ? ' stops' : state.clock.running ? ' plays' : ' waits for the band'));
+    });
+  },
   F9: (e) => (e.shiftKey ? DO.lead : DO.record)(trackNow()),
   F10: () => { if (!['empty', 'recording'].includes(loopAt(trackNow()).state)) DO.main(trackNow()); },
   F11: () => DO.mute(trackNow()),
 };
 for (let n = 1; n <= 8; n++) ALONE['F' + n] = () => { if (unitAt(n)) DO.choose(n - 1); };
 const ONCE = [' ', 'Enter', 'k', 'c', 'x', 'v', 'a', 'F9', 'F10', 'F11'];
+
+// A key that types a note, a velocity or a value
+const isTyping = (e) => !e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat && (LOW_KEYS.includes(e.code) || HIGH_KEYS.includes(e.code) || /^[0-9a-f]$/i.test(e.key));
+const STILL_READ = 'These notes are still being read. Try again in a moment';
 
 // True if the key was for the loops
 function loopKey(e) {

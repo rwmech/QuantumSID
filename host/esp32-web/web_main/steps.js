@@ -7,8 +7,8 @@
  *           first part for its rows
  *
  * The steps are a grid with a real cell for each field, so that a screen reader has them too. The cell
- * with the cursor has the focus itself, and is the one place where Tab comes to. Letters, digits,
- * Enter, Delete and the arrows are for the notes only while the focus is in there.
+ * with the cursor has the focus itself, and is the one place where Tab comes to. The keys of the notes
+ * work from anywhere on the page, but not in a field, the order or the scenes.
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -17,13 +17,13 @@
 
 const DOTS = '\u00b7\u00b7\u00b7';
 
-// Screen readers have CapsLock or Insert with another key, and Ctrl with Alt, for themselves
-const readers = new Set();
-const forReader = (e) => (e.ctrlKey && e.altKey) || e.key === 'CapsLock' || [...readers].some((held) => held !== e.key)
-  || (e.key === 'Insert' && (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey));
-addEventListener('keydown', (e) => { if (e.key === 'Insert' || e.key === 'CapsLock') readers.add(e.key); }, true);
-addEventListener('keyup', (e) => readers.delete(e.key), true);
-addEventListener('blur', () => readers.clear());
+// Screen readers have Insert with another key, and Ctrl with Alt, for themselves. They have CapsLock
+// too, but it does not count as held: on some computers its key up comes only when it is switched off
+let insertHeld = false;
+const forReader = (e) => (e.ctrlKey && e.altKey) || (insertHeld && e.key !== 'Insert') || (e.key === 'Insert' && (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey));
+addEventListener('keydown', (e) => { if (e.key === 'Insert') insertHeld = true; }, true);
+addEventListener('keyup', (e) => { if (e.key === 'Insert') insertHeld = false; }, true);
+addEventListener('blur', () => { insertHeld = false; });
 
 // What a cell shows, and what a screen reader says for it. A cell that stays the same is not touched
 let lateName = null;  // { node, name } that waits, since nothing is said while a take is recorded
@@ -83,7 +83,8 @@ const SHEET = (() => {
   let stop = null, marked = new Set(), placing = false;
 
   const box = () => boxOf('rows');
-  const here = (node = document.activeElement) => node !== box() && box().contains(node);
+  // Also on the sheet itself, where the focus waits while there is no cell for the cursor
+  const here = () => box().contains(document.activeElement);
   const lengthOf = (e) => (isNote(e) && e.length !== step ? ', ' + stepsLong(e.length) + ' long' : '');
 
   function barNode(b, wide) {
@@ -163,8 +164,11 @@ const SHEET = (() => {
   // A key of the computer. True if it was for the loops
   function key(e) {
     if (e.key === 'Tab' || forReader(e)) return false;
-    if (here(e.target) || forAll(e) || e.key === 'Escape') return loopKey(e);
-    return e.altKey && /^Arrow(Left|Right)$/.test(e.key) && looper().contains(e.target);  // that would leave the page
+    if (!copyNow() && loopAt(trackNow()) && isTyping(e)) {
+      toast(STILL_READ, true);
+      return true;
+    }
+    return loopKey(e);
   }
 
   const at = (node) => ({ row: Number(node.closest('.loop-row').dataset.row), field: Number(node.dataset.field) });

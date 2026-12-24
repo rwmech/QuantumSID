@@ -49,7 +49,7 @@ const ARRANGE = (() => {
       n.disabled = !doc?.order[entry];
       n.value = n.disabled ? '' : String(doc.order[entry][0]);
     },
-    arrLane: (n, track) => text(n, unitAt(track + 1).here ? 'Pattern ' + (openSlot(track) + 1) + (loopAt(track).mute ? ', muted' : '') : 'Away'),
+    arrLane: (n, track) => text(n, unitAt(track + 1)?.here ? 'Pattern ' + (openSlot(track) + 1) + (loopAt(track).mute ? ', muted' : '') : 'Away'),
   });
   freeKeys('arr');
   FREE.delete('arrLane');
