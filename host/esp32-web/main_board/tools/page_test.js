@@ -502,6 +502,11 @@
     await test('drops and the longest one', null, () => /drops.*0.*Always in reach/.test($('stat-radio').textContent) && /Longest 12\.3 s/.test($('stat-radio').textContent));
     await test('a radio that was started again', () => server('/__radio?3').then(askStats), () => shown($('stat-board').querySelector('[data-stat="restarts"]')));
     await test('the board in numbers', null, () => /Slowest key.*0\.7 ms/.test(said($('stat-board'))) && / of 14/.test($('stat-board').textContent));
+    const upRow = () => $('stat-board').querySelector('[data-stat="up"]');
+    await test('nothing about a crash if there was none', null, () => /Running for/.test(upRow().textContent) && !/After|version/.test(upRow().textContent));
+    await test('a crash is one short line with the version', () => server('/__crash?0f1e2d3').then(askStats), () => /After it got stuck\. It was version 0f1e2d3$/.test(said(upRow())));
+    await test('and no address of the trace is on the page', null, () => !/110[0-9]{7}|0123456ab|esp_timer/.test($('settings-screen').textContent));
+    await server('/__crash?');
     await test('the light shows its setting', null, () => /25%/.test(said($('light'))));
     const light = $('light').querySelector('input');
     await test('it is turned up', () => set(light, '80', 'input'), () => state.settings.light === 80);

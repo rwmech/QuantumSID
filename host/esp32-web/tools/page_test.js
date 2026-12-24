@@ -1557,6 +1557,9 @@
       await test('what is wrong is said first', () => stats({ module: { cpu: 86, underruns: 4 } }), () => bad() === 'load gaps' && /close to its limit, and 1 more/.test(head()) && says('gaps', /^4$/, /click/));
       await test('heat, crashes and a busy core too', () => stats({ figures: { temperature: 870, restart: 'crash' }, board: { restart: 'power', temperature: -55, load: [99, 1] } }),
         () => bad() === 'heat start core0 boardStart' && /^The sound module is hot, and 3 more$/.test(head()) && says('start', /After a crash/) && says('boardStart', /power dip/) && says('boardHeat', /^-5 .C \(22 .F\)$/));
+      await test('a trace of the web board adds the version, and nothing else', () => stats({ board: { restart: 'hang', trace: { build: '0f1e2d3', elf: '0123456ab', uptime: 43860, cause: 6, flags: 1, core: 1, cores: [{ task: 'esp_timer', pc: 1107300352, calls: [1107300368] }] } } }),
+        () => says('boardStart', /After it got stuck/, /works now\. It was version 0f1e2d3$/) && !/11073003|esp_timer|0123456ab/.test($('tab-stats').textContent));
+      await test('no trace, no version', () => stats({ board: { restart: 'crash' } }), () => says('boardStart', /After a crash/, /works now$/));
       await test('a few lost messages are no alarm', () => stats({ module: { badFrames: 2 }, figures: { lineErrors: 3 } }), () => says('link', /^5$/, /normal/) && head() === 'All is well');
       await test('many are', () => stats({ module: { badFrames: 2 }, figures: { lineErrors: 30 } }), () => says('link', /^32$/, /wires/) && bad() === 'link');
       await test('no sensor, no temperature', () => stats({ figures: { temperature: null }, board: { temperature: null } }), () => !row('heat').checkVisibility() && !row('boardHeat').checkVisibility() && says('chip', /RP2350/));

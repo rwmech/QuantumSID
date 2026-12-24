@@ -197,7 +197,8 @@ Found on the way:
 - AMY 1.2.226 marks the voices of a load as taken before it makes the instrument, and when that gets no memory nothing gives them back. Measured on the PC: after 5 loads in a row in which every allocation failed the next load still worked, after 6 it got 1 voice and played nothing, for every sound and also with memory again. Read in `patches.c`, not proven there. So after a load fails, `engine.cpp` resets AMY completely, which also frees every oscillator, and when AMY gives fewer voices than asked for it resets and tries once more.
 - AMY's structs hold pointers, 8 bytes on a PC and 4 on the chip, so an oscillator takes 64 bytes more on the PC. The memory test counts them at their size on the chip, read from what the compiler of ESP-IDF makes of `amy.h`.
 - A test with a planted bug can run for ever, as one of the upload test did. `run.py` stops each test after 30 minutes and counts that as found.
-- After a crash the I2S DMA goes on by itself and would repeat the last 17 ms until the restart. Shutdown handlers do not run on a crash, so `audio.cpp` stops I2S from a function that the linker puts in front of ESP-IDF's panic handler. Checked in the finished program, not tried on a board.
+- After a crash the I2S DMA goes on by itself and would repeat the last 17 ms until the restart. Shutdown handlers do not run on a crash, so `audio.cpp` stops I2S from `qsid_before_panic()`, which `crash_trace.cpp` of `../esp32-web/main` calls first in a crash. Checked in the finished program, not tried on a board.
+- A crash also leaves where both cores were, over the restart. `/api/stats` has it, and [tools/crash](../../tools/crash/README.md) makes functions and lines of it. On the S3 the wait of ESP-IDF for the temperature sensor of the chip has a time limit, `chip_sensor.cpp` says why. The ESP32 has another sensor and no such wait.
 
 ## Tests
 

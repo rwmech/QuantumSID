@@ -13,6 +13,7 @@
 
 #include "app.h"
 #include "board.h"
+#include "crash_trace.h"
 #include "esp_app_desc.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
@@ -20,6 +21,7 @@
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "generated/build_id.h"
 #include "name_service.h"
 #include "nvs_flash.h"
 #include "settings.h"
@@ -45,6 +47,7 @@ void wake_sound() {}  // there is none on this board
 extern "C" void app_main()
 {
     static const char *const TAG = "main";
+    crash_trace::start(QSID_BUILD_ID);
     // What is larger goes to the external memory, 16 KB is the rule of ESP-IDF. Web answers would
     // take the internal memory while they grow. Stacks, queues, the conductor and the buffers of
     // USB ask for internal memory by name, and what they allocate without it is smaller than this.

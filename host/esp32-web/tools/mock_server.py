@@ -615,6 +615,7 @@ class Board:
                           uptime=4205, restart="", lineErrors=0, lostBytes=0)
         own = dict(revision=2, cores=2, hz=240000000, flash=16777216, load=[14, 3] if asked > 1 else [-1, -1],
                    temperature=446, heap=182000, heapLow=151000, psram=6100000, psramTotal=7340032, uptime=4211, restart="",
+                   reset=dict(reason=1, raw=[1, 1]), sensor=dict(missed=0, longest=21),
                    hotspotDevices=1 if self.wifi["hotspot"] else -1)
         module.update(self.trouble.get("figures", {}) if known else {})
         own.update(self.trouble.get("board", {}))

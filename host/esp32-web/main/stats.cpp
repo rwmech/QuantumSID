@@ -4,9 +4,9 @@
  * Status: complete, not yet run on the boards
  * Required: ESP-IDF 5.4 (esp_driver_tsens, esp_hw_support, spi_flash), FreeRTOS run time stats
  *
- * The sensor is the one that the Wi-Fi uses for its own calibration. ESP-IDF counts its users
- * and lets one read at a time (sar_tsens_ctrl.c and phy_override.c), so the two do not get in
- * each other's way. The range of -10 to 80 degrees is the most precise one.
+ * The sensor is the one that the Wi-Fi uses for its own calibration. ESP-IDF counts its users, and
+ * chip_sensor.cpp lets one read at a time and for a limited time, so the two do not get in each
+ * other's way. The range of -10 to 80 degrees is the most precise one.
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -16,16 +16,17 @@
 #include <math.h>
 
 #include "board.h"
+#include "chip_sensor.h"
 #include "driver/temperature_sensor.h"
 #include "esp_chip_info.h"
 #include "esp_flash.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_rom_sys.h"
-#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "health.h"
 #include "util.h"
 #include "wifi.h"
 
@@ -68,24 +69,6 @@ void stacks(Json &j)
 }
 
 temperature_sensor_handle_t g_sensor = nullptr;
-
-// Why this board started the last time, or nothing if that is not worth a word
-const char *restart_reason()
-{
-    switch (esp_reset_reason()) {
-    case ESP_RST_PANIC:
-        return "crash";
-    case ESP_RST_INT_WDT:
-    case ESP_RST_TASK_WDT:
-    case ESP_RST_WDT:
-        return "hang";
-    case ESP_RST_BROWNOUT:
-    case ESP_RST_PWR_GLITCH:
-        return "power";
-    default:
-        return "";
-    }
-}
 
 #ifndef QSID_MAIN_BOARD
 const char *module_reason(uint8_t start)
@@ -178,7 +161,8 @@ void to_json(Json &j)
     }
     j.end_arr();
     float celsius = 0;
-    const bool known = g_sensor && temperature_sensor_get_celsius(g_sensor, &celsius) == ESP_OK;
+    const bool known = g_sensor && temperature_sensor_get_celsius(g_sensor, &celsius) == ESP_OK &&
+                       !chip_sensor::figures().stale;
     temperature(j, known, static_cast<int>(lroundf(celsius * 10)));
     j.num("heap", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     j.num("heapLow", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
@@ -186,7 +170,8 @@ void to_json(Json &j)
     j.num("psramTotal", heap_caps_get_total_size(MALLOC_CAP_SPIRAM));
     j.num("psramLow", heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
     stacks(j);
-    j.num("uptime", esp_timer_get_time() / 1000000).str("restart", restart_reason());
+    j.num("uptime", esp_timer_get_time() / 1000000);
+    health::json(j);
     j.num("hotspotDevices", wifi::hotspot_devices());  // -1 while it is off
 #ifdef QSID_MAIN_BOARD
     j.num("hotspotRoom", wifi::hotspot_room());

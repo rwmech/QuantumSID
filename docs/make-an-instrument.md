@@ -165,6 +165,7 @@ idf_component_register(
         "${common}/qsid_crc.cpp"
         "${shared}/band_radio.cpp"
         "${shared}/band_unit.cpp"
+        "${shared}/chip_sensor.cpp"
         "${shared}/status_light.cpp"
     INCLUDE_DIRS "." "${shared}" "${common}"
     REQUIRES
@@ -178,6 +179,9 @@ idf_component_register(
 )
 
 target_compile_options(${COMPONENT_LIB} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17> -Wall)
+# The Wi-Fi reads the temperature sensor through chip_sensor.cpp, see "When it hangs or crashes"
+target_link_options(${COMPONENT_LIB} INTERFACE
+    "-Wl,--wrap=temp_sensor_get_raw_value" "-Wl,--wrap=temp_sensor_sync_tsens_idx")
 ```
 
 `host/my-instrument/main/main.cpp`:
@@ -559,6 +563,13 @@ With boards, in this order:
 - Hold a key and switch off the main board. The sound must end within half a second.
 - Move every setting on the page of the main board to both ends.
 - Switch the instrument off and on while the main board stays on, and the other way round. It has to come back by itself.
+
+## When it hangs or crashes
+
+- ESP-IDF 5.4.0 waits for the temperature sensor of the ESP32-S3 without a limit, with the interrupts off, and the Wi-Fi asks for it once a second. If the sensor does not answer, the board restarts. `chip_sensor.cpp` with its two `--wrap` options puts an end to that wait. Keep them, also in an instrument that never reads the temperature. An original ESP32 does not need the file.
+- To find out later where your instrument was when it crashed: add `crash_trace.cpp`, `health.cpp` and `text.cpp` from the same folder, `esp_app_format` to `REQUIRES`, the option `"-Wl,--wrap=esp_panic_handler"`, and call `crash_trace::start("name or commit")` first in `app_main()`. Answer `/api/stats` on your page with what `health::json()` writes, as `host/midi-unit/main/bridge_web.cpp` does. [tools/crash](../tools/crash/README.md) turns it into functions and lines.
+- Something that has to stop at once in a crash, such as a sound that would repeat, goes into a function of your own: `extern "C" void IRAM_ATTR qsid_before_panic()`. The synth has one in `host/synth-unit/main/audio.cpp`.
+- `python host/esp32-web/tools/check_wraps.py firmware.elf` says whether all of it is in your image.
 
 ## Without our code
 

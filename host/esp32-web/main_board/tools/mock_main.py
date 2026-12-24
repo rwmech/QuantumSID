@@ -29,6 +29,7 @@
 #   /__swap?1                    another unit takes the place of the one at place 1
 #   /__freeze                    the pages that are open hear nothing more, as if the Wi-Fi had gone
 #   /__radio?3                   the radio had to be started that often
+#   /__crash?1a2b3c4             it got stuck and kept a trace of it, with that version. Nothing after the ? takes it back
 #   /__nolist?1                  the tunes cannot be asked for, 2: half of the list, 3: with entries that are none
 #   /__oldsid?1                  a second SID joins at place 4 that cannot list its tunes, 0 takes it out again
 #   /__slow?0.5                  the list takes that long. The answer is how often it was asked for
@@ -187,6 +188,7 @@ class Band:
         self.lock = threading.RLock()
         self.clients = []
         self.restarts = 0
+        self.crashed = ""
         self.units = [] if args.empty or args.alone else make_units()
         self.found = [] if args.alone else [self.nearby("A0B0C00000F1", "synth", True), self.nearby("A0B0C00000F2", "sampler", False)]
         self.known = {}  # by id: what one was called that is free again
@@ -675,9 +677,13 @@ class Band:
 
     def stats_json(self):
         d = mock_dice()
+        trace = {}
+        if self.crashed:  # as main/health.cpp writes it, the addresses are made up
+            cores = [dict(task="IDLE0", pc=0x42001000, calls=[0x42001010]), dict(task="esp_timer", pc=0x42002000, calls=[0x42002010, 0x42002020])]
+            trace = dict(restart="hang", trace=dict(build=self.crashed, elf="0123456ab", uptime=43860, cause=6, flags=1, core=1, cores=cores))
         return dict(bad=2, restarts=self.restarts, units=[{k: u[k] for k in ("place", "sent", "lost", "missed", "repeated", "delay", "worst", "drops", "longest")} for u in self.units],
-                    board=dict(load=[d.randint(18, 26), d.randint(4, 9)], temperature=d.randint(455, 470), heap=171000,
-                               heapLow=152000, slowestKey=700, keyLockWait=40, radioLockHold=180, hotspotDevices=len(self.units) + 1, hotspotRoom=14, uptime=int(mock_time() - self.started), restart=""))
+                    board=dict(dict(load=[d.randint(18, 26), d.randint(4, 9)], temperature=d.randint(455, 470), heap=171000,
+                               heapLow=152000, slowestKey=700, keyLockWait=40, radioLockHold=180, hotspotDevices=len(self.units) + 1, hotspotRoom=14, uptime=int(mock_time() - self.started), restart="", reset=dict(reason=1, raw=[1, 1]), sensor=dict(missed=0, longest=21)), **trace))
 
     def still_lights(self):
         """With --frozen: the lamps of those that play, which their notes keep lit on the board."""
@@ -868,6 +874,8 @@ class Handler(BaseHTTPRequestHandler):
             band.clients.clear()  # and nobody closes them
         elif what == "radio":
             band.restarts = int(query)
+        elif what == "crash":
+            band.crashed = query
         elif what == "plug":
             band.keyboard = query == "1"
         elif what == "here":

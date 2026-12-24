@@ -19,6 +19,9 @@ set(silent_engine
 
 set(shared
     "band_radio.cpp"
+    "chip_sensor.cpp"
+    "crash_trace.cpp"
+    "health.cpp"
     "mapping.cpp"
     "name_service.cpp"
     "portal.cpp"
@@ -34,6 +37,10 @@ set(shared
     "${common}/qsid_crc.cpp"
     "${common}/qsid_instrument.cpp"
 )
+
+if(QSID_FAULT_TEST)  # crashes on purpose, see tools/crash/README.md. Off in every normal image
+    list(APPEND shared "fault_test.cpp")
+endif()
 
 # One of two firmwares, see platformio.ini. The requirements are the same for both, because
 # ESP-IDF reads them at a time when it does not know this variable yet.
@@ -116,6 +123,13 @@ idf_component_register(
 
 target_compile_options(${COMPONENT_LIB} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17> -Wall -Wextra)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE QSID_NO_RESID)
+# Ours in front of ESP-IDF's: a crash leaves a trace first (crash_trace.cpp), and the wait for the
+# temperature sensor has an end (chip_sensor.cpp). tools/check_wraps.py looks whether it worked
+target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler"
+    "-Wl,--wrap=temp_sensor_get_raw_value" "-Wl,--wrap=temp_sensor_sync_tsens_idx")
+if(QSID_FAULT_TEST)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE QSID_FAULT_TEST)
+endif()
 if(QSID_MAIN_BOARD)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE QSID_MAIN_BOARD)
     # The loops and the band run in tasks with 6 to 10 KB of stack. x = T() of something large builds

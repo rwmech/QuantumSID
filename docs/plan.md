@@ -106,6 +106,9 @@ Ten lanes went through the code and about 40 bugs are fixed with cbf4c6c. Found 
 ## A hang of the main board (2026-12-24)
 
 - d339758 restarted by itself on 2026-12-24 at about 10:42, 12 hours after its flash, and `restart` in `/api/stats` said "hang". Seen on the network of the bench PC too: gone at 10:42, back at 10:43:40. No other such restart is on file, so it is not known whether it is new or rare. By the settings of the image only the interrupt watchdog (300 ms) or the one of the RTC can do that, the task watchdog only prints. No trace was left: there is no core dump and nobody listened on the console. The console is recorded since f56d0a6, and the code is being searched.
+- Suspected, not proven: ESP-IDF 5.4.0 waits for the temperature sensor without a limit and with the interrupts off, and the Wi-Fi asks for it once a second. On lane/hang-trace that wait has an end after 1 ms, and `sensor.missed` in `/api/stats` counts how often it was needed. Above 0 would speak for the suspicion. A new `hang` with 0 against it.
+- On the same lane a crash leaves a trace over the restart, read with `tools/crash/crash.py`. To try on a board with the image `mainboard_fault`, 7 steps in tools/crash/README.md.
+- Not built: resetting the sensor after it did not answer. Somebody at Espressif names `temperature_sensor_ll_reset_module()` in issue 18392, for after changes of the Wi-Fi's power, and nobody has shown that it helps.
 
 ## Stacks and memory, read from the boards at 8d1bd33 (2026-12-22)
 

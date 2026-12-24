@@ -19,6 +19,7 @@
 #include "app.h"
 #include "board.h"
 #include "console.h"
+#include "crash_trace.h"
 #include "esp_app_desc.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
@@ -26,6 +27,7 @@
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "generated/build_id.h"
 #include "keeper.h"
 #include "member.h"
 #include "name_service.h"
@@ -74,6 +76,7 @@ void start_nvs()
 
 extern "C" void app_main()
 {
+    crash_trace::start(QSID_BUILD_ID);
     if (kPinLight >= 0) status_light::start(kPinLight);  // first, it may still be bright from before
 #ifdef CONFIG_SPIRAM
     // What is larger goes to the external memory. Stacks, the radio and DMA ask for internal by name

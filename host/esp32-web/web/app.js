@@ -2115,8 +2115,8 @@ function showStats() {
     const [hours, left] = [Math.floor(s / 3600), Math.floor(s / 60) % 60];
     return hours >= 48 ? Math.floor(hours / 24) + ' days' : hours ? hours + ' h ' + left + ' min' : left + ' min';
   };
-  const start = (name, reason, who) => show(name, { crash: 'After a crash', hang: 'After it got stuck', power: 'After a power dip' }[reason],
-    { power: 'The supply voltage was too low for a moment. Try another cable or supply' }[reason] || 'It started again by itself and works now', who + ' restarted by itself');
+  const start = (name, reason, who, trace) => show(name, { crash: 'After a crash', hang: 'After it got stuck', power: 'After a power dip' }[reason] || (trace && 'After a crash'),
+    { power: 'The supply voltage was too low for a moment. Try another cable or supply' }[reason] || 'It started again by itself and works now' + (trace ? '. It was version ' + trace.build : ''), who + ' restarted by itself');
   const chip = (name, title, c, flash, revision) => show(name, c && title, c && c.cores + ' cores at ' + Math.round(c.hz / 1e6) + ' MHz, ' + (flash ? Math.round(flash / 1048576) + ' MB flash, ' : '')
     + 'revision ' + revision);
 
@@ -2156,7 +2156,7 @@ function showStats() {
   show('hotspot', board && board.hotspotDevices >= 0 ? board.hotspotDevices + (board.hotspotDevices === 1 ? ' device' : ' devices') : undefined, 'Joined to the board\u2019s own network');
   chip('boardChip', 'ESP32-S3', board, board?.flash, board && Math.floor(board.revision / 100) + '.' + (board.revision % 100));
   show('boardUp', running(board ? board.uptime : sys.uptime));
-  start('boardStart', board?.restart, 'The web board');
+  start('boardStart', board?.restart, 'The web board', board?.trace);
 
   text($('stat-health'), !wrong.length ? 'All is well' : wrong[0] + (wrong.length > 1 ? ', and ' + (wrong.length - 1) + ' more' : ''));
   $('stat-health').classList.toggle('bad', !!wrong.length);

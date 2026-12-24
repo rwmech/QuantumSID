@@ -18,6 +18,7 @@
 #include "band_radio.h"
 #include "board.h"
 #include "console.h"
+#include "crash_trace.h"
 #include "esp_app_desc.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
@@ -27,6 +28,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "gear.h"
+#include "generated/build_id.h"
 #include "keeper.h"
 #include "member.h"
 #include "name_service.h"
@@ -69,6 +71,7 @@ void start_nvs()
 
 extern "C" void app_main()
 {
+    crash_trace::start(QSID_BUILD_ID);
     status_light::start(kPinLight);  // first, it may still be bright from before
     // What is larger goes to the external memory. Stacks, the radio and DMA ask for internal by name
     heap_caps_malloc_extmem_enable(2048);

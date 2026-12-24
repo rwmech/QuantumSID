@@ -69,7 +69,7 @@ Skin, at the foot of the page, opens to the same skins as on the SID, by their n
 
 Every build starts with `host/esp32-web/tools/build_id.py`, which writes the commit into `main/generated/build_id.h`. The page shows it beside the version in its header, such as `0.1.0 1229761`, with `-dirty` for a build with changes that are not committed. Its head says more.
 
-Every build ends with `tools/check_image.py`, which fails it if a path of your computer is in the image. Such a path has your user name in it. The `.elf` file beside the image still has some, so do not publish that one.
+Every build ends with `tools/check_image.py`, which fails it if a path of your computer is in the image. Such a path has your user name in it. The `.elf` file beside the image still has some, so do not publish that one. Keep it for yourself though: after a crash `/api/stats` says where the bridge was, and [tools/crash](../../tools/crash/README.md) needs that very file to turn it into functions and lines.
 
 `tools/check_config.py` compares `sdkconfig.esp32s3`, which the build writes, with `sdkconfig.defaults`, at the start of every `pio run`, after the image and before an upload. ESP-IDF takes a value from `sdkconfig.defaults` only if `sdkconfig.esp32s3` does not have it yet. So after a change of `sdkconfig.defaults`, or in a folder that has been built before, the old values stay and the image has, for example, a smaller main stack or no rollback of updates. The check names every such value and fails the build. Then delete `sdkconfig.esp32s3` and build again.
 

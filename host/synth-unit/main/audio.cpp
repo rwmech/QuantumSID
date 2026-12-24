@@ -19,6 +19,7 @@
 #include <atomic>
 
 #include "board.h"
+#include "crash_trace.h"
 #include "driver/i2s_std.h"
 #include "esp_attr.h"
 #include "esp_log.h"
@@ -159,14 +160,12 @@ bool start_i2s()
 }  // namespace
 
 // After a crash the DMA would play the last 17 ms over and over until the restart, because nothing
-// refills or clears them any more. Shutdown handlers do not run then, so the linker puts this in
-// front of ESP-IDF's panic handler (see CMakeLists.txt). Without its clock the amplifier should go quiet.
+// refills or clears them any more. Shutdown handlers do not run then, so crash_trace.cpp of
+// host/esp32-web calls this first in a crash. Without its clock the amplifier should go quiet.
 // One register and no flash, since a crash can come at any time.
-extern "C" void __real_esp_panic_handler(void *info);
-extern "C" void IRAM_ATTR __wrap_esp_panic_handler(void *info)
+extern "C" void IRAM_ATTR qsid_before_panic()
 {
     if (audio::g_sending) i2s_ll_tx_stop(&I2S0);
-    __real_esp_panic_handler(info);
 }
 
 bool start()

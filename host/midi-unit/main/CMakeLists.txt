@@ -29,6 +29,9 @@ idf_component_register(
         "${web}/band_ear.cpp"
         "${web}/band_radio.cpp"
         "${web}/band_unit.cpp"
+        "${web}/chip_sensor.cpp"
+        "${web}/crash_trace.cpp"
+        "${web}/health.cpp"
         "${web}/name_service.cpp"
         "${web}/portal.cpp"
         "${web}/status_light.cpp"
@@ -59,5 +62,9 @@ target_compile_options(${COMPONENT_LIB} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=g
 # ESP-IDF shortens the paths in __FILE__ only inside this project, and these folders lie beside it.
 # Without this the image would carry the path of the computer it was built on, see tools/check_image.py
 target_compile_options(${COMPONENT_LIB} PRIVATE "-fmacro-prefix-map=${web}=esp32-web/main" "-fmacro-prefix-map=${common}=common")
+# A crash leaves a trace first (crash_trace.cpp), and the wait for the temperature sensor has an end
+# (chip_sensor.cpp). tools/check_wraps.py of host/esp32-web looks whether it worked
+target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler"
+    "-Wl,--wrap=temp_sensor_get_raw_value" "-Wl,--wrap=temp_sensor_sync_tsens_idx")
 # The names of this instrument on its own hotspot and on the network of a main board
 target_compile_definitions(${COMPONENT_LIB} PRIVATE QSID_HOST_NAME="quantummidi" QSID_HOTSPOT_PREFIX="QuantumMIDI-")

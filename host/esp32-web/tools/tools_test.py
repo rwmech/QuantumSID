@@ -1,6 +1,7 @@
 # tools_test.py
 # Description: PC tests of the Python tools of the pages: the build id, the skins check, the stamps
-#              of the manuals, the pages of the main board's image, and that the numbers of the band's
+#              of the manuals, the pages of the main board's image, the check of the replaced functions, the
+#              tool for a trace of a crash, and that the numbers of the band's
 #              settings and skins agree between code and docs
 # Status: complete
 # Required: Python 3.7 or later, standard library only. tests/run.py runs it first
@@ -426,6 +427,53 @@ def tests():
         assert found == ((15, 0xffff), (6, 0xffe0)), "just past the end of a page: %s" % (found,)
         found = pages(0x420d8832, 0x3c126bb4)  # the main board on 2026-12-22
         assert found == ((14, 0x77ce), (5, 0x944c)), "a real image: %s" % (found,)
+
+    @test
+    def an_image_that_can_still_wait_for_the_sensor_without_a_limit_is_stopped():
+        tool = load("check_wraps", os.path.join(ROOT, "host", "esp32-web", "tools", "check_wraps.py"))
+        good = {"temperature_sensor_power_acquire": 0x42001000, "__wrap_temp_sensor_get_raw_value": 0x42002000,
+                "__wrap_temp_sensor_sync_tsens_idx": 0x42003000, "__wrap_esp_panic_handler": 0x40376000}
+
+        def told(drop=(), test_image=False, **change):
+            found = dict({k: v for k, v in good.items() if k not in drop}, **change)
+            return " ".join(tool.wrong(tool.symbols(small_elf(found)), test_image))
+
+        assert told() == "", told()
+        for name in tool.REPLACED:
+            assert "still calls " + name in told(**{name: 0x42004000}), name + " of ESP-IDF is not seen"
+            assert told(test_image=True, **{name: 0x42004000}) == "", "the image for the fault test needs it"
+        assert "is missing" in told(drop=["__wrap_temp_sensor_get_raw_value"]), "a lost read of the sensor is not seen"
+        assert told(drop=["__wrap_temp_sensor_sync_tsens_idx"]) == "", "an image without the driver, as the MIDI bridge, is refused"
+        assert "no trace" in told(drop=["__wrap_esp_panic_handler"])
+        assert "outside" in told(__wrap_esp_panic_handler=0x42005000), "a panic handler in flash is not seen"
+        # The ESP32 has no such sensor
+        assert tool.wrong({"__wrap_esp_panic_handler": 0x40080000}) == [], "the image of an ESP32 is refused"
+
+    @test
+    def a_trace_is_told_in_words():
+        tool = load("crash", os.path.join(ROOT, "tools", "crash", "crash.py"))
+        header = read("host", "esp32-web", "main", "crash_record.h")
+        flags = {n: int(v) for n, v in re.findall(r"\b(kPseudo|kAbort|kCut) = (\d+)", header)}
+        assert (flags["kPseudo"], flags["kAbort"], flags["kCut"]) == (tool.PSEUDO, tool.ABORT, tool.CUT), "the flags of crash_record.h are others"
+        trace = {"build": "0f1e2d3", "elf": "0123456ab", "uptime": 43860, "cause": 6, "flags": 1, "core": 1,
+                 "cores": [{"task": "IDLE0", "pc": 0x42001000, "calls": []}, {"task": "esp_timer", "pc": 0x42002000, "calls": [0x42002010]}]}
+
+        def told(raw, **change):
+            return "\n".join(tool.report({"board": dict({"restart": "hang", "reset": {"reason": 5, "raw": [raw, raw]}}, **change)}))
+
+        text = told(3, trace=trace)
+        for part in ("ran to its end", "after 12 h 11 min 0 s", "Core 1: the interrupt watchdog: core 1", "0x42002010"):
+            assert part in text, "no '%s' in: %s" % (part, text)
+        assert text.index("task esp_timer") < text.index("task IDLE0"), "the core that crashed is not the first"
+        assert "after it had stored this" in told(7, trace=trace) and "before it had stored anything" in told(7)
+        assert "not reached" in told(8) and "bootloader" in told(9) and "There is no trace" in told(1)
+        here = os.path.abspath(__file__)
+        try:
+            tool.report({"board": {"trace": trace}}, here)
+        except ValueError as e:
+            assert "not the build that crashed" in str(e)
+        else:
+            raise AssertionError("an ELF file of another build is taken")
 
 
 if __name__ == "__main__":

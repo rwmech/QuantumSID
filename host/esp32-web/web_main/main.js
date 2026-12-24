@@ -1179,8 +1179,8 @@ function showStats() {
   statRow(board, 'bad', 'Damaged messages', '', String(figures.bad), 'Dropped, whoever sent them', figures.bad > 100);
   statRow(board, 'restarts', 'Radio started again', 'stat_restarts', figures.restarts ? String(figures.restarts) : undefined, 'It did not send any more', true);
   statRow(board, 'devices', 'On the hotspot', '', b.hotspotDevices < 0 ? 'Off' : b.hotspotDevices + (b.hotspotRoom ? ' of ' + b.hotspotRoom : ''), 'Instruments, phones and computers', b.hotspotDevices < 0 || (b.hotspotRoom > 0 && b.hotspotDevices >= b.hotspotRoom));
-  const start = { crash: 'After a crash', hang: 'After it got stuck', power: 'After a power dip' }[b.restart];
-  statRow(board, 'up', 'Running for', '', Math.floor(b.uptime / 3600) + ' h ' + (Math.floor(b.uptime / 60) % 60) + ' min', start || '', !!start);
+  const start = { crash: 'After a crash', hang: 'After it got stuck', power: 'After a power dip' }[b.restart] || (b.trace ? 'After a crash' : '');
+  statRow(board, 'up', 'Running for', '', Math.floor(b.uptime / 3600) + ' h ' + (Math.floor(b.uptime / 60) % 60) + ' min', start + (b.trace ? '. It was version ' + b.trace.build : ''), !!start);
 }
 
 // Navigation ------------------------------------------------------------------------

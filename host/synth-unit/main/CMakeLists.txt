@@ -14,10 +14,13 @@ get_filename_component(web "${CMAKE_CURRENT_LIST_DIR}/../../esp32-web/main" ABSO
 
 # Only the S3 can be a USB host, so a keyboard can only be plugged in there
 set(keyboard "")
+set(sensor "")
 set(keyboard_needs "")
 if(IDF_TARGET STREQUAL "esp32s3")
     set(keyboard "midi_in.cpp" "port.cpp" "${web}/usb_midi.cpp")
     set(keyboard_needs usb)
+    # The sensor of the ESP32 is another one, and nothing waits for it without a limit
+    set(sensor "${web}/chip_sensor.cpp")
 endif()
 
 idf_component_register(
@@ -36,6 +39,8 @@ idf_component_register(
         "${web}/band_ear.cpp"
         "${web}/band_radio.cpp"
         "${web}/band_unit.cpp"
+        "${web}/crash_trace.cpp"
+        "${web}/health.cpp"
         "${web}/name_service.cpp"
         "${web}/portal.cpp"
         "${web}/status_light.cpp"
@@ -46,6 +51,7 @@ idf_component_register(
         "${common}/band_protocol.cpp"
         "${common}/qsid_crc.cpp"
         ${keyboard}
+        ${sensor}
     INCLUDE_DIRS "." "${web}" "${common}"
     REQUIRES
         amy
@@ -73,8 +79,12 @@ target_compile_options(${COMPONENT_LIB} PRIVATE "-fmacro-prefix-map=${web}=esp32
 # The names of this instrument on its own hotspot and on the network of a main board. Open for the
 # owner, see README.md
 target_compile_definitions(${COMPONENT_LIB} PRIVATE QSID_HOST_NAME="quantumsynth" QSID_HOTSPOT_PREFIX="QuantumSynth-")
-# A crash stops the sound first, see audio.cpp
+# A crash stops the sound and leaves a trace first (audio.cpp and crash_trace.cpp), and the wait for the
+# temperature sensor has an end (chip_sensor.cpp). tools/check_wraps.py of host/esp32-web looks whether it worked
 target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")
+if(sensor)
+    target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=temp_sensor_get_raw_value" "-Wl,--wrap=temp_sensor_sync_tsens_idx")
+endif()
 if(QSID_UPSTREAM_SOUNDS)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE QSID_UPSTREAM_SOUNDS)
 endif()

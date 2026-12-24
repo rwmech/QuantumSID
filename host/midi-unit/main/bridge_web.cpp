@@ -32,6 +32,7 @@
 #include "esp_timer.h"
 #include "guide_files.h"
 #include "gear.h"
+#include "health.h"
 #include "text.h"
 #include "unit.h"
 #include "upload.h"
@@ -214,6 +215,16 @@ esp_err_t get_state(httpd_req_t *req)
     return send_json(req, j.text());
 }
 
+// Nothing on the page asks for it. For tools/crash/crash.py and whoever looks for a fault
+esp_err_t get_stats(httpd_req_t *req)
+{
+    Json j;
+    j.obj().obj("board").num("uptime", esp_timer_get_time() / 1000000);
+    health::json(j);
+    j.end_obj().end_obj();
+    return send_json(req, j.text());
+}
+
 const char *check_image(const uint8_t *data, size_t len)
 {
     constexpr size_t kDesc = sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t);
@@ -319,6 +330,7 @@ struct Route {
 // The page for every other address too, so that a phone that tests the hotspot is shown it
 const Route kRoutes[] = {
     {"/api/state", HTTP_GET, get_state},
+    {"/api/stats", HTTP_GET, get_stats},
     {"/api/update", HTTP_POST, post_update},
     {"/guide.js", HTTP_GET, get_guide},
     {"/guide.css", HTTP_GET, get_guide},

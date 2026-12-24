@@ -14,6 +14,7 @@
 
 #include "app.h"
 #include "board.h"
+#include "crash_trace.h"
 #include "esp_app_desc.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
@@ -21,6 +22,7 @@
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "generated/build_id.h"
 #include "lengths.h"
 #include "library.h"
 #include "link.h"
@@ -70,6 +72,7 @@ void start_nvs()
 
 extern "C" void app_main()
 {
+    crash_trace::start(QSID_BUILD_ID);
     const esp_app_desc_t *me = esp_app_get_description();
     ESP_LOGI(TAG, "QuantumSID web player %s, %u KB PSRAM", me->version,
              unsigned(heap_caps_get_total_size(MALLOC_CAP_SPIRAM) / 1024));
