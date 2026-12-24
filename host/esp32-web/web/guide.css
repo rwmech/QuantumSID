@@ -76,6 +76,7 @@ body[data-guide] .guide-go[data-tour] { border-color: var(--edge); }
 /* The offer on the first visit, beside everything and over nothing that matters */
 #guide-offer { position: fixed; right: 16px; bottom: calc(var(--deck) + 16px); z-index: 29; width: min(340px, calc(100vw - 32px)); padding: 12px 16px 14px;
   background: var(--raised); color: var(--text); border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: 0 10px 32px var(--shade); font-size: 15px; line-height: 1.45; }
+.guide-hint { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
 #guide-offer b { color: var(--head); font-weight: 600; }
 #guide-offer p + p { margin-top: 4px; }
 /* Answered it goes, also below where it is a flex box, which this beats by its weight: the pages of

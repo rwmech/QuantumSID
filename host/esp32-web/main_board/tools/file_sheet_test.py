@@ -41,9 +41,10 @@ localStorage.setItem('quantumsid-guide-offered', '1');
 localStorage.setItem('quantumsid-song-view', 'looper');
 window.heard = [];
 addEventListener('DOMContentLoaded', () => {
-  for (const id of ['said', 'wrong']) {
+  for (const id of ['said', 'alarm']) {
     const n = document.getElementById(id);
     let was = '';
+    if (n && !n.textContent) heard.empty = (heard.empty || 0) + 1;
     if (n) new MutationObserver(() => { if (n.textContent && n.textContent !== was) heard.push([id, n.textContent.trim()]); was = n.textContent; }).observe(n, { childList: true, characterData: true, subtree: true });
   }
 });
@@ -145,7 +146,7 @@ def tests(p):
         p.key("Enter")
 
     p.test("both regions are in the tree from the start, and empty", None,
-           lambda: {"status", "alert"} <= {r for r, _, _ in p.tree()} and b.js("['said', 'wrong'].every((id) => document.getElementById(id)?.textContent === '')"))
+           lambda: {"status", "alert"} <= {r for r, _, _ in p.tree()} and b.js("heard.empty") == 2)
     p.test("the File key says the song, that it opens a dialog and that it is closed", None,
            lambda: file_key()[0] == "File, Untitled, not saved" and file_key()[1].get("hasPopup") == "dialog" and file_key()[1].get("expanded") is False)
     p.test("Enter opens the dialog, and with no songs New has the focus", lambda: (p.put("File, Untitled, not saved"), p.key("Enter")),
@@ -209,9 +210,9 @@ def tests(p):
     p.test("deleted, the next row has the focus and not the Delete of the one that was renamed",
            lambda: (p.put("Delete Bridge"), p.key("Enter"), time.sleep(0.3), p.key("Tab", shift=True), p.key("Enter"), time.sleep(0.5)), lambda: not row("Bridge") and p.focus() == ("button", "Open Tail"))
     p.test("a name that is taken is an alert, not a status, and is still there to be changed", lambda: save_as("TAIL"),
-           lambda: any(w == "wrong" and "already" in t for w, t in p.heard()) and not any(w == "said" and "already" in t for w, t in p.heard())
+           lambda: any(w == "alarm" and "already" in t for w, t in p.heard()) and not any(w == "said" and "already" in t for w, t in p.heard())
            and p.focus() == ("textbox", "Name") and b.js("document.activeElement.value") == "TAIL")
-    p.test("the same once more is said once more", lambda: p.key("Enter"), lambda: len([t for w, t in p.heard() if w == "wrong" and "already" in t]) == 2)
+    p.test("the same once more is said once more", lambda: p.key("Enter"), lambda: len([t for w, t in p.heard() if w == "alarm" and "already" in t]) == 2)
 
     p.test("Escape leaves it, and the focus is back on Save as", lambda: p.key("Escape"), lambda: p.focus() == ("button", "Save as") and b.js("question") is None)
 
@@ -234,27 +235,34 @@ def tests(p):
     p.test("both are said in one message, and the focus is back on New", lambda: (p.write("First try"), p.key("Enter")),
            lambda: len(said("Saved as First try. A new song is open")) == 1 and not said("Saved as First try") and p.focus() == ("button", "New"))
     p.test("an empty song is not saved, with the reason, and the name is kept", lambda: save_as("Nothing"),
-           lambda: ["wrong", "This song has no notes yet"] in p.heard() and p.focus() == ("textbox", "Name") and b.js("document.activeElement.value") == "Nothing")
+           lambda: ["alarm", "This song has no notes yet"] in p.heard() and p.focus() == ("textbox", "Name") and b.js("document.activeElement.value") == "Nothing")
     p.test("left, and First try is open again", lambda: (p.key("Escape"), time.sleep(0.3), p.put("Open First try"), p.key("Enter")), lambda: file_key()[0] == "File, First try, saved")
     time.sleep(1.5)  # its notes come, or there would be none to write to
     notes = b.js("state.loops.past.changes")
     p.test("a letter pressed in the sheet writes no note", lambda: (p.key("KeyZ"), time.sleep(1.2)), lambda: b.js("state.loops.past.changes") == notes)
 
-    # A take. Nothing is said while it is counted in or recorded, and the last message comes after it
+    # A take. Nothing is said while it is counted in or recorded, and what there was comes after it
     recording = "['armed', 'recording', 'over'].includes(loopAt(3).state)"
     b.js("command('record', 3, { on: true })")
     p.test("a take begins", None, lambda: b.js(recording))
     before = len(p.heard())
     p.test("and saving in the middle of it says nothing", lambda: (save_as("In a take"), time.sleep(1.5)),
            lambda: b.js("songNow().name") == "In a take" and b.js(recording) and len(p.heard()) == before, wait=1)
-    p.test("an error is said in the middle of it", lambda: b.js("send(3, '/api/loops', '{}')"), lambda: len(p.heard()) == before + 1 and p.heard()[-1][0] == "wrong", wait=2)
-    p.test("until it is over", lambda: b.js("command('record', 3, { on: false })"), lambda: len(said("Saved as In a take")) == 1 and not b.js(recording))
+    p.test("an error in the middle of it is only shown", lambda: (b.js("text($('toast'), '')"), b.js("send(3, '/api/loops', '{}')"), time.sleep(1.5)),
+           lambda: len(p.heard()) == before and b.js("$('toast').textContent !== ''") and b.js(recording), wait=1)
+    p.test("both are said once it is over", lambda: b.js("command('record', 3, { on: false })"),
+           lambda: len(said("Saved as In a take")) == 1 and len([w for w, _ in p.heard()[before:] if w == "alarm"]) == 1 and not b.js(recording))
 
     b.js("command('record', 3, { on: true })")
     p.test("another take begins", None, lambda: b.js(recording))
-    p.test("a lost connection is said at once, and that it is back once the take is over",
-           lambda: (b.js("socket.close()"), time.sleep(1.5), b.js("command('record', 3, { on: false })")),
-           lambda: len(said("Lost the connection to the board. Trying again.", "wrong")) == 1 and any("connected again" in t for w, t in p.heard() if w == "said"))
+    before = len(p.heard())
+    lost = "Lost the connection to the board. Trying again."
+    p.test("a connection that is back at once is not told", lambda: (b.js("socket.close()"), time.sleep(2)), lambda: b.js("!!socket") and b.js(recording) and len(p.heard()) == before, wait=1)
+    b.js("window.RealSocket = WebSocket; WebSocket = class { constructor() { setTimeout(() => this.onclose?.(), 50); } close() {} send() {} }; socket.close(); 0")
+    p.test("one that stays away is, in the middle of a take", None, lambda: len(said(lost, "alarm")) == 1 and b.js(recording), wait=9)
+    p.test("that it is back waits for the end of the take", lambda: (b.js("WebSocket = RealSocket; 0"), time.sleep(5)),
+           lambda: b.js("!!socket") and b.js(recording) and not said("Connected again"), wait=1)
+    p.test("and is said then", lambda: b.js("command('record', 3, { on: false })"), lambda: len(said("Connected again")) == 1 and not b.js(recording))
 
     # A file from this computer
     def choose():
@@ -277,7 +285,7 @@ def tests(p):
     p.test("a file that came in has the focus on its heading", lambda: (p.put("Import MIDI"), choose()), lambda: p.focus() and p.focus()[0] == "heading" and p.focus()[1].startswith("sheet.mid"))
     p.test("a letter there writes no note", lambda: (b.js("window.notes = state.loops.past.changes; 0"), p.key("KeyZ"), time.sleep(1.2)), lambda: b.js("state.loops.past.changes === notes"))
     p.test("left again, the File key has it", lambda: (p.key("Tab"), p.key("Tab"), p.key("Enter")), lambda: p.focus()[1].startswith("File, "))
-    p.test("no message was put on the page as anything but text", None, lambda: b.js("[...document.querySelectorAll('#said, #wrong')].every((n) => !n.children.length)"))
+    p.test("no message was put on the page as anything but text", None, lambda: b.js("[...document.querySelectorAll('#said, #alarm')].every((n) => !n.children.length)"))
 
 
 def main():

@@ -538,7 +538,7 @@
         const { pick, row } = soundRows.get(p.id);
         const words = $(pick.getAttribute('aria-describedby')).textContent;
         return pick.firstChild.textContent === p.name && row.querySelector('.notes').textContent === (p.mode ? '1 note' : '3 notes')
-          && words.includes(p.mode ? '1 note at a time, with ' + (p.mode + 1) + ' voices' : 'chords of 3 notes') && (p.saved || /\. Best (from [A-G]#?\d to [A-G]#?\d|around middle C)\.$/.test(words));
+          && words.startsWith(p.group + '. ' + (p.mode ? 'With ' + (p.mode + 1) + ' voices. ' : '')) && (p.saved || /\. Best (from [A-G]#?\d to [A-G]#?\d|around middle C)\.$/.test(words));
       }));
     const finger = matchMedia('(pointer: coarse)').matches;
     const high = (node) => node.getBoundingClientRect().height;
@@ -727,8 +727,8 @@
     await test('every setting has help, or is on the short list', null, () => fields.filter((f) => f.control !== 'text')
       .every((f) => HELP[helpKey(f.key)] || PLAIN[helpKey(f.key)] === '' || HELP[PLAIN[helpKey(f.key)]]) && !helpOf('osc1_new_thing') && PLAIN.new_thing === undefined);
     await test('every i has a text and a name', null, () => $$('.info').length > 30 && $$('.info').every((b) => HELP[b.dataset.help] && b.getAttribute('aria-label') === 'Help: ' + HELP[b.dataset.help][0]));
-    await test('pointing at an i shows it', () => point(infoOf('cutoff'), 'pointerover'), () => reads('cutoff') && infoOf('cutoff').getAttribute('aria-expanded') === 'true');
-    await test('and leaving hides it', () => point(document.body, 'pointerover'), () => help.hidden && !$('help-said').textContent && infoOf('cutoff').getAttribute('aria-expanded') === 'false');
+    await test('pointing at an i shows it', () => point(infoOf('cutoff'), 'pointerover'), () => !help.hidden && help.textContent.includes(HELP.cutoff[1]) && !$('help-said').textContent && infoOf('cutoff').matches('.shows[aria-expanded=false]'));
+    await test('and leaving hides it', () => point(document.body, 'pointerover'), () => help.hidden && !$('help-said').textContent && !infoOf('cutoff').matches('.shows'));
     await test('a finger does not point', async () => {
       point(infoOf('cutoff'), 'pointerover', 'touch');
       await wait(300);
@@ -1837,7 +1837,7 @@
     const bandSkin = SKIN.list.find((s) => s[0] === state.settings.skin);
     if (bandSkin) {
       await test('the skin of the band is there from the start, and the sheet cannot change it', () => $('skin-key').click(),
-        () => document.documentElement.dataset.skin === bandSkin[1] && $('skins')?.open && $$('#skins .skin-card').every((b) => b.disabled));
+        () => document.documentElement.dataset.skin === bandSkin[1] && $('skins')?.open && $$('#skins .skin-card').every((b) => b.matches(':disabled, [aria-disabled="true"]')));
       await test('the band lets go of it', () => act('/api/settings', { skin: 0 }), () => !$$('#skins .skin-card')[0].disabled);
       $('skins-close').click();
       await until(() => !$('skins').open);
@@ -1869,7 +1869,11 @@
       () => document.documentElement.dataset.skin === 'light' && localStorage.getItem('qsid-skin') === 'light' && getComputedStyle(document.body).color === 'rgb(34, 28, 23)'
         && $($('skin-key').getAttribute('aria-describedby')).textContent === 'Now Light');
     await test('the skin of the band goes first, and cannot be changed here', () => act('/api/settings', { skin: 4 }),
-      () => document.documentElement.dataset.skin === 'amber' && $$('#skins .skin-card').every((b) => b.disabled) && /Amber CRT/.test($('skins-about').textContent));
+      () => document.documentElement.dataset.skin === 'amber' && $$('#skins .skin-card').every((b) => b.matches(':disabled, [aria-disabled="true"]')) && /Amber CRT/.test($('skins-about').textContent));
+    await test('the card that has the focus keeps it, and does nothing', () => {
+      document.activeElement.click();
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+    }, () => document.activeElement.matches('.skin-card') && localStorage.getItem('qsid-skin') === 'light');
     await test('without it the own pick is back', () => act('/api/settings', { skin: 0 }), () => document.documentElement.dataset.skin === 'light' && !$$('#skins .skin-card')[0].disabled);
     await test('the sheet closes, and the Skin key has the focus and its name', () => $('skins-close').click(), () => !$('skins').open && $('skin-key').getAttribute('aria-expanded') === 'false'
       && document.activeElement === $('skin-key') && $('skin-key').querySelector('.word').textContent === 'Skin' && getComputedStyle($('skin-key').querySelector('.word')).display !== 'none');

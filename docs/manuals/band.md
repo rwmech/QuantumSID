@@ -552,7 +552,7 @@ Wi-Fi, the light, the radio in numbers, and updates.
 
 ### Wi-Fi and the light
 
-<!-- tour wifi area="#settings-screen .columns > div:first-child" icon="#wifi-title" inside go=#settings -->
+<!-- tour wifi area="#settings-screen .columns > div:first-child" icon="#wifi-title" go=#settings -->
 
 Which network the board is on besides its own, and the light on the board.
 
@@ -582,6 +582,26 @@ Dim blue while nothing happens, a flash on each beat while the clock runs, and t
 | white | a key came in and nobody is there to play it |
 | red | the radio did not start |
 
+### Assistance
+
+<!-- tour assist area="#assist" go=#settings -->
+
+For whoever uses this page with a screen reader or with the keys alone. Each browser remembers its own.
+
+<!-- shot assist go=#settings size=1440x1000 -->
+
+#### Spoken messages
+<!-- step assist-spoken target="#assist [data-assist=spoken]" -->
+What a screen reader is told: results and who joins or leaves, or results only. Errors and a lost connection are always said.
+
+#### Digits choose an instrument
+<!-- step assist-digits target="#assist [data-assist=digits]" -->
+From anywhere on Live, or only while the focus is in the list of instruments, if a digit that belongs to your screen reader or to voice control changes the instrument.
+
+#### Fewer stops for Tab
+<!-- step assist-tabs target="#assist [data-assist=tabs]" -->
+Tab then leaves out the small knobs, the i in a circle and the guide marks. On a control, Shift and F1 reads its help, Shift and F2 maps a knob to it. All guides are behind Guide at the top.
+
 ### The radio and the board
 
 <!-- tour radio area="#settings-screen .columns > div:last-child" go=#settings -->
@@ -605,6 +625,49 @@ The load of its two cores, its memory and the temperature of the chip, which is 
 Only a firmware file for the main board. One for an instrument goes in on the page of that instrument, and is refused here.
 
 > Careful: Anyone on the same network can install firmware, and the network of the main board has no password.
+
+## With a screen reader or the keyboard alone
+
+Every control has a name that says what it does and for what, headings lead to the parts of a page, and the focus stays where you work. High contrast, under Skin at the top, has the strongest contrast. Zoomed in up to 400 %, nothing has to be moved sideways on Live, Knobs and Settings, and the bars that otherwise stay in sight scroll along.
+
+> Note: Checked with real key presses and with what the browser hands to a screen reader. Nobody has worked with it through NVDA, JAWS, Narrator, VoiceOver or TalkBack yet. If something is in your way there, please open an issue.
+
+### Keys
+
+| Key | What it does |
+|---|---|
+| Tab, Shift and Tab | to the next control and back |
+| Space or Enter | presses a key, Space ticks a box |
+| Arrow keys | move a fader and choose in a list. A fader says its value by itself |
+| Escape | closes a sheet, a help text, a guide or the window of a knob, and brings you back to where you were |
+| 1 to 8, on Live | choose the instrument |
+
+### How to
+
+- Add an instrument: on Live, press Scan now. The page says how many it has found. Press Add to the band, and it says when the instrument has joined and which number it has.
+- Choose the one you play: its number on Live, or Previous and Next. The page says You play and the name.
+- Map a knob: press the small knob beside a control and turn yours. The page says which one it was.
+- Read the help: press the i beside a control. Reaching it with Tab says only its name.
+- Take a guide: Guide at the top lists them. Each step is read out, Enter goes on and Escape ends it.
+- Build a song: in the Arranger each block says its scene and its bars. Arrow keys go from one to the next, and Alt with an arrow moves the block.
+
+### What is said and what is not
+
+Said once: the tune that you started, what was saved, added or removed, who has joined, is gone for 5 seconds or is back, errors, that the connection is lost for 5 seconds and that it is back, what has come of joining a Wi-Fi.
+
+Never said: the beat, the counter, the notes that come in, and a setting while you turn a knob.
+
+### What does not work yet
+
+On the Looper, loops can be recorded, played, stopped and muted with the keys. But the page does not say when the lead-in ends and the take begins, and in the steps it does not say which note is there. Letters write notes there from anywhere on that screen. After a choice in a list the focus goes to the steps.
+
+### Settings for it
+
+Under Settings, Assistance, and each browser remembers its own:
+
+- Spoken messages: Results only leaves out who joins, leaves or turns up nearby, and that a keyboard was plugged in or pulled out.
+- Digits choose an instrument: Only in the list, if a digit that belongs to your screen reader or to voice control changes the instrument.
+- Fewer stops for Tab: about a third fewer stops on Live. On a control, Shift and F1 reads its help, Shift and F2 maps a knob to it.
 
 ## Troubleshooting
 

@@ -675,12 +675,12 @@
     await test('Save once more, and the new song is open', () => reply('Save'), () => songIs('', false) && loopAt(0).state === 'empty' && rows().join() === 'First set,Third' && toastIs(/^Saved as Third\. A new song is open$/), 8000);
     // Errors
     await test('an error of the board is an alert', async () => {
-      text($('wrong'), '');
+      text($('alarm'), '');
       await putNotes(0, 1);
       await cmd({ do: 'nonsense', track: 0 }).catch(() => {});
       await send(0, '/api/loops', JSON.stringify({ do: 'nonsense' }));
-    }, () => $('wrong').textContent !== '' && $('wrong').textContent.trim() === $('toast').textContent.trim());
-    await test('and a result after it does not wipe it', () => say('Done'), () => $('said').textContent === 'Done' && $('wrong').textContent !== '');
+    }, () => $('alarm').textContent !== '' && $('alarm').textContent.endsWith($('toast').textContent));  // those before it are said with it
+    await test('and a result after it does not wipe it', () => say('Done'), () => $('said').textContent === 'Done' && $('alarm').textContent !== '');
     await test('hush() is over with the connection, whatever the last state said', null, () => {
       const [s, w] = [state, socket];
       state = { ...s, loops: { ...s.loops, tracks: s.loops.tracks.map((l) => l && { ...l, state: 'over' }) } };
@@ -692,9 +692,10 @@
     });
     const was = hush;
     hush = () => true;
-    await test('in a take the last three results wait', () => { for (const n of [1, 2, 3, 4]) say('Result ' + n); return wait(700); }, () => $('said').textContent === 'Done');
-    await test('and an error does not', () => say('Something is wrong', true), () => $('wrong').textContent === 'Something is wrong');
-    await test('nor does it wipe them', () => { hush = was; }, () => $('said').textContent === 'Result 2. Result 3. Result 4' && $('wrong').textContent === 'Something is wrong');
+    const before = $('alarm').textContent;
+    await test('in a take results and errors wait', () => { say('Result 1'); say('Result 2'); say('Something is wrong', true); say('And this', true); return wait(1500); },
+      () => $('said').textContent === 'Done' && $('alarm').textContent === before);
+    await test('after it come the last result and every error', () => { hush = was; }, () => $('said').textContent === 'Result 2' && $('alarm').textContent === 'Something is wrong. And this');
     await until(() => songIs('', true));
     inSheet('shelfNew').click();
     await until(() => asks());

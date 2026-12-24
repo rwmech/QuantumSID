@@ -703,7 +703,9 @@ class Band:
                 for u in self.units:
                     t = u["tune"]
                     if t and t["phase"] == "playing" and u["here"] and not args.frozen:
-                        t["ms"] = int(t["ms"] + (now - last) * 1000) % t["length"]
+                        t["ms"] = int(t["ms"] + (now - last) * 1000)
+                        if t["length"]:  # 0: not known
+                            t["ms"] %= t["length"]
                         if int(now * 25) % 11 == 0:
                             self.lights |= 1 << (u["place"] - 1)
                 last = now

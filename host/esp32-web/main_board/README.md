@@ -59,7 +59,7 @@ The board has one radio. While it looks for other networks it is away from the c
 ## The page
 
 - Live: run, stop, tempo, tap and the bar counter. Below it one card for each unit with who plays it, volume, mute, its tune with the 3 voices, and Settings with everything else the unit offers.
-- Play this on a card gives that instrument the keyboard: keys, velocity, pedal, wheels, pressure, and the knobs as they are set there for this keyboard. Keys 1 to 8 on a computer do the same, and so does a pad or key with the small knob beside Play this, Previous or Next. Held keys, the pedal and the bend are let go on the old one.
+- Play this on a card gives that instrument the keyboard: keys, velocity, pedal, wheels, pressure, and the knobs as they are set there for this keyboard. Keys 1 to 8 on a computer do the same, from anywhere on Live or, set under Assistance, only while the focus is in the list of instruments, and so does a pad or key with the small knob beside Play this, Previous or Next. Held keys, the pedal and the bend are let go on the old one.
 - The name is by its kind, the second one with a 2. Click it to type another, up to 23 letters. It is stored on this board. The four characters below it are those of its own network.
 - Set up its knobs, on each card, opens the knobs of that instrument on its own page. What you set there goes with your keyboard and works the same from here.
 - Click the name of the tune on the card of a SID and the tunes stored on it are listed, with author, year, lengths and a search. A length shows only where the SID says it is known, about or typed. Click one and it plays from its start. Under the one that plays there is a key for each of its songs, up to 255. With more than one song in the file, two keys beside the voices go through them too. Next tune, Previous tune and Next song are under Settings of the instrument, where a pad or button can be mapped to them.
@@ -73,7 +73,7 @@ The board has one radio. While it looks for other networks it is away from the c
 - The knobs are kept for each keyboard, for the last 8 of them.
 - A knob belongs to its unit, not to the place. Remove the unit, and another one at that place gets none of its knobs. They stay in the list as not in the band, and work again when it comes back at any place.
 - Remove the knob of a pad while you hold the pad, and what it held goes back as if you had let go.
-- Settings: Wi-Fi, light, update, and the radio in numbers: delay, lost messages and drops for each unit.
+- Settings: Wi-Fi, light, update, Assistance for screen readers and for the keyboard alone, which each browser remembers, and the radio in numbers: delay, lost messages and drops for each unit.
 - Skin, at the top right, picks the look of this page, kept by the browser, as on the SID. "Use this skin on every instrument" in the same sheet makes it the skin of the band, and "Let each instrument keep its own" ends that. It is the setting `skin` of this board, 0 for none. The radio takes it to every instrument that can show it, after it joins and at every change, see Skin in docs/band-protocol.md. Tested on a PC, not yet between two boards.
 
 ### The looper

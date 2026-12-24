@@ -1225,7 +1225,7 @@ const fillInput = (node, value) => { if (document.activeElement !== node) node.v
 const nameOf = (track) => unitName(track + 1);
 // These work without a loop. The rest wait until the board has one for the instrument
 const FREE = new Set(['shelf', 'shelfClose', 'shelfNew', 'shelfSave', 'shelfSaveAs', 'shelfOpen', 'shelfRename', 'shelfDuplicate', 'shelfExport', 'shelfDelete',
-  'shelfAnswer', 'recoverOpen', 'recoverDrop', 'songOpen', 'songFile', 'songSave', 'songPlay', 'songStop', 'songPlace', 'songTo', 'songPrograms', 'songLoad', 'songCancel', 'run', 'halt', 'counter', 'beats', 'tempo', 'beatsInBar', 'start', 'leadBars', 'metronome', 'newBars', 'stay', 'step', 'follow', 'octave', 'kept', 'slower', 'faster', 'tap', 'octaveDown', 'octaveUp', 'pick', 'view', 'undo', 'redo']);
+  'shelfAnswer', 'recoverOpen', 'recoverDrop', 'songOpen', 'songFile', 'songSave', 'songPlay', 'songStop', 'songPlace', 'songTo', 'songPrograms', 'songLoad', 'songCancel', 'run', 'halt', 'counter', 'beats', 'tempo', 'beatsInBar', 'start', 'leadBars', 'metronome', 'newBars', 'stay', 'step', 'follow', 'octave', 'kept', 'slower', 'faster', 'tap', 'octaveDown', 'octaveUp', 'pick', 'view', 'viewName', 'undo', 'redo']);
 
 function wordOf(track) {
   const l = loopAt(track);
@@ -1249,6 +1249,7 @@ const twoWays = (v) => hex(v) + ' ' + String(v).padStart(3);
 
 const SHOW = {
   view: (n) => press(n, n.dataset.view === view),
+  viewName: (n) => text(n, view[0].toUpperCase() + view.slice(1)),
   // Those with notes, the open one, the one that is shown, and the next empty one
   patterns: (n, track) => {
     const slot = slotOf(track), open = openSlot(track), has = (s) => (s === open ? loopAt(track).events > 0 : !!patternAt(track, s));
@@ -1307,13 +1308,13 @@ const SHOW = {
     if (at) ($$('button', n).find((k) => k.dataset.do === at.do && k.dataset.copy === at.copy) || fileKey()).focus({ preventScroll: true });
   },
   songPlay: (n) => { const s = state.loops.song; n.disabled = !s?.entries; press(n, s?.playing); n.classList.toggle('lit', !!s?.playing); },
-  songStop: (n) => { n.disabled = !state.loops.song?.playing; },
+  songStop: (n) => setOff(n, !state.loops.song?.playing),
   songPlace: (n) => {
     const s = state.loops.song;
     text(n, !s?.entries ? 'No order of scenes yet' : !s.playing ? many(s.bars, 'bar') : s.entry < 0 ? 'Starts with the clock' : 'Block ' + (s.entry + 1) + ' of ' + s.entries + (view === 'arranger' ? ARRANGE.where() : ''));
   },
   run: (n) => { n.classList.toggle('lit', state.clock.running); press(n, state.clock.running); },
-  halt: (n) => { n.disabled = !state.clock.running; },
+  halt: (n) => setOff(n, !state.clock.running),
   counter: () => {},  // in every frame, see drawFrame()
   beats: (n) => { if (n.children.length !== state.clock.beats) n.replaceChildren(...Array.from({ length: state.clock.beats }, () => el('i'))); },
   tempo: (n) => fillInput(n, (state.clock.tempo / 100).toFixed(state.clock.tempo % 100 ? 2 : 0)),
@@ -1393,10 +1394,11 @@ const SHOW = {
     text(n, off ? 'Quantise ' + many(off, 'note') + ' to ' + STEPS.find(([s]) => s === step)[1] : 'All on a step');
     n.disabled = !off;
   },
-  clear: (n, track) => { n.disabled = !shownAt(track).events; },
+  clear: (n, track) => setOff(n, !shownAt(track).events),
   follow: (n) => press(n, follow),
   where: (n) => {
     const at = cursor.row % perBar(), beat = TICKS / step;
+    n.setAttribute('aria-live', boxOf('rows').contains(document.activeElement) ? 'polite' : 'off');  // only to who goes through the steps
     text(n, anchor ? targetsNow().length + ' selected' : 'Bar ' + (barNow() + 1) + ', step ' + (Math.floor(at / beat) + 1) + '.' + (at % beat + 1));
   },
   pitch: (n) => text(n, agree(notesNow(), (e) => e.a, trackerNote)),
@@ -1417,11 +1419,11 @@ const SHOW = {
   voices: (n, track) => fillSelect(n, [[0, 'all'], ...Array.from({ length: 8 }, (_, i) => [i + 1, i + 1])], loopAt(track).voices),
   early: (n, track) => fillInput(n, loopAt(track).early),
   octave: (n) => text(n, String(octave)),
-  half: (n, track) => { n.disabled = shownAt(track).bars < 2; },
+  half: (n, track) => setOff(n, shownAt(track).bars < 2),
   barsWhat: (n) => text(n, bars ? barWords(bars) + ' of ' + nameOf(bars.track) : ''),
   barCount: (n) => text(n, bars ? many(bars.count, 'bar') : ''),
-  barShorter: (n) => { n.disabled = !bars || bars.count < 2; },
-  barLonger: (n) => { n.disabled = !bars || bars.from + bars.count >= MOST_BARS; },
+  barShorter: (n) => setOff(n, !bars || bars.count < 2),
+  barLonger: (n) => setOff(n, !bars || bars.from + bars.count >= MOST_BARS),
   barGrid: (n) => press(n, Number(n.dataset.grid) === barGrid),
   barStrength: (n) => press(n, Number(n.dataset.strength) === barStrength),
   barBy: (n) => {
@@ -2083,8 +2085,8 @@ function showEditor() {
   const what = all.length ? (all.some(isNote) ? 'notes' : 'value') : anchor ? 'nothing' : cursor.field === valueField(p) ? 'no value' : 'no note';
   if (what !== editorFor || !boxOf('editor').children.length) {
     editorFor = what;
-    const { set, small, key, pick, show } = LOOK.editor;
-    const row = (label, less, shown, more) => set(small(label), key(less, '\u2212'), show(shown, 'output', 'loop-value'), key(more, '+'));
+    const { set, small, key, pick, value } = LOOK.editor;
+    const row = (label, less, shown, more) => set(small(label), key(less, '\u2212'), value(shown), key(more, '+'));
     const parts = {
       notes: () => [row('Note', 'lower', 'pitch', 'higher'), row('Velocity', 'softer', 'velocity', 'louder'), row('Time', 'earlier', 'time', 'later'), row('Length', 'shorter', 'length', 'longer'), key('remove', 'Delete')],
       value: () => [set(small('Knob'), pick('controller', 'Which knob')), row('Value', 'softer', 'value', 'louder'), row('Time', 'earlier', 'time', 'later'), key('remove', 'Delete')],

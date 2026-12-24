@@ -47,6 +47,8 @@
 .units-head > .info { margin-right: auto; }
 #units { display: grid; gap: 10px; }
 .unit { display: grid; grid-template-columns: auto minmax(150px, 1.1fr) minmax(0, 2fr) minmax(225px, 1fr) auto; gap: 14px 24px; align-items: center; padding: 14px 16px; background: var(--face) var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--relief); }
+/* Only for a screen reader, its parts stay in the columns of the row */
+.unit-group { display: contents; }
 .chosen-unit { border-color: var(--accent); background: var(--face) var(--pick); box-shadow: inset 4px 0 0 var(--accent), var(--relief); }
 .key.number { display: grid; place-content: center; justify-items: center; gap: 2px; width: 92px; min-height: 66px; padding: 4px; }
 .key.number b { font-size: 28px; line-height: 30px; font-weight: 600; }
@@ -170,6 +172,13 @@
 }
 @media (min-width: 721px) and (max-width: 1279px) and (pointer: coarse) {
   .unit { grid-template-columns: auto minmax(0, 1fr) minmax(270px, 1fr); }
+}
+/* Zoomed in, see the end of app.css */
+@media (max-height: 600px) {
+  .transport { position: static; }
+}
+@media (max-width: 360px) {
+  .rows .device { flex-wrap: wrap; }
 }
 @media (max-width: 720px) {
   .transport { position: static; margin: -16px -14px 18px; padding: 12px 14px; }

@@ -339,6 +339,25 @@ def tests():
         assert "--on-scene" in pale and "--s3" in pale, "a name nobody can read on its scene is not seen: " + pale
 
     @test
+    def no_two_scripts_of_a_page_have_a_function_of_the_same_name():
+        # All scripts of a page share one space, and the later function takes the place of the first
+        # without a word. One named like that in loops.js would have silenced "Lost the connection"
+        parts = load("web_parts", os.path.join(ROOT, "host", "esp32-web", "tools", "web_parts.py"))
+
+        def twice(files):
+            seen, found = {}, []
+            for name in sorted(n for n in files if n.endswith(".js")):
+                for what in set(re.findall(r"^(?:async )?(?:function\*?|const|let|var|class) (\w+)", files[name], re.M)):
+                    if what in seen:
+                        found.append("%s in %s and %s" % (what, seen[what], name))
+                    seen[what] = name
+            return found
+        assert twice({"a.js": "function same() {\n}\n", "b.js": "  const same = 1;\nasync function same() {\n}\n"}) == ["same in a.js and b.js"], "it finds none"
+        for main_board in (False, True):
+            found = twice(parts.page(os.path.join(ROOT, "host", "esp32-web"), main_board))
+            assert not found, ", ".join(found)
+
+    @test
     def colour_blind_eyes_are_simulated():
         check = load("check_skins", os.path.join(ROOT, "host", "esp32-web", "tools", "check_skins.py"))
         for kind in check.EYES:

@@ -169,6 +169,8 @@ private:
     uint8_t whole_[16] = {};
 };
 
+class Mapper;
+
 // What a Mapper makes happen. Called from feed() and the calls that change maps.
 class Out {
 public:
@@ -180,6 +182,7 @@ public:
     virtual void lifted(Target t, int part, int total) = 0;  // Field or Volume has a new addition
     virtual void press(const Map &m) = 0;
     virtual void later() = 0;  // take() has something
+    virtual Mapper *other() { return nullptr; }  // of the other player, if there are two
 };
 
 // A turn or press for Field or Part. What is set now is known to the sound task only, so
@@ -190,10 +193,17 @@ struct Job {
     Pickup pickup;
     int16_t pos;
     uint8_t presses;
+    // Nobody has let go of this button, its keyboard or its map is gone. If what is set is still
+    // `from`, which it has set, `to` takes its place. If not, somebody else has set it since
+    bool alone;
+    bool both;  // and the press itself is in here too, `from` was not set yet
+    int16_t from, to;
+    uint32_t when;  // later than each smaller one, of both players
 };
 
 // What to set, given what is set now. False for nothing.
 bool decide(const Map &m, Pickup &p, int pos, uint8_t presses, int current, int &value);
+bool decide(Job &job, int current, int &value);
 
 enum class Added : uint8_t { Ok, Full, TooMany, Useless };
 
@@ -226,9 +236,10 @@ public:
     // channel work on any, because pads often have their own. True if the message is used up.
     bool feed(uint8_t status, uint8_t data1, uint8_t data2, bool heard, Out &out);
     void key_up(uint8_t channel, uint8_t note, bool last, bool heard, Out &out);
-    // The keyboard is silent for a moment: every wheel, pedal and addition back to rest. The
-    // volume stays.
-    void rest(Out &out);
+    // The keyboard is silent for a moment: every wheel, pedal and addition back to rest, and what
+    // a button in Hold mode has set as if it was let go. The volume stays.
+    // only: as for silenced(). A button on another channel is not heard any more when it is let go.
+    void rest(Out &out, int only = 0);
     // It is gone, and its notes have ended. The same, but the volume goes back to normal. If it
     // was turned down, this cuts off what still fades, and the module gets the normal volume
     // with the next note. See owes().
@@ -269,7 +280,25 @@ public:
     int learned_index() const { return learned_index_; }
     Added learned_result() const { return learned_result_; }
 
-    // For the sound task
+    // Calls what() with a job for each button in Hold mode that counts for what is set now, as if
+    // it was let go by itself and no other was held
+    template <typename What>
+    void each_held(What what) const
+    {
+        for (int i = 0; i < count_; i++) {
+            if (holds(i) && slot_[i].counts) {
+                Job job = job_of(slot_[i]);
+                job.alone = true;
+                job.both = false;
+                job.to = static_cast<int16_t>(scale(job.map, 0));
+                what(job);
+            }
+        }
+    }
+
+    // For the sound task, the oldest first. pending(): when the oldest one was that came later
+    // than `after`, or 0. buttons: only those in Hold mode
+    uint32_t pending(uint32_t after = 0, bool buttons = false, Job *job = nullptr) const;
     int take(Job *out, int max);
     void settle(const Job &job);
     void lift(int part, bool single, qsid::Instrument &i) const;
@@ -281,10 +310,15 @@ private:
         uint16_t uid;
         int16_t pos;
         int16_t amount;   // added right now
+        int16_t pressed;  // what a button in Hold mode has set, for as long as it is down
+        int16_t to;       // see Job
+        uint32_t when;    // the last change
         uint8_t channel;  // 1 to 16 the last message came on, 0 for none yet
         uint8_t presses;
         bool down;
         bool fresh;
+        bool alone, both;
+        bool counts;  // it is held and, of all buttons for this, was the last to set it
     };
 
     // Where the player left a control for the volume, whatever happens to its map
@@ -312,10 +346,18 @@ private:
     int put(const Map &m);
     void drop(int i);
     Was now() const;
-    Added place(const Map &m, bool learned, const Was &was, int &at);
+    Added place(const Map &m, bool learned, const Was &was, int &at, Out &out);
     void keep_volume(const Was &was);
     void tell(const Was &was, Out &out);
-    void end_additions();
+    void end_additions(bool there, int only);
+    bool holds(int i) const;
+    static Job job_of(const Slot &s) { return {s.uid, s.map, s.pickup, s.pos, s.presses, s.alone, s.both, s.pressed, s.to, s.when}; }
+    Slot *latest(const Map &m, int except = -1);
+    void nobody_counts(const Map &m);
+    void let_go(int i, Out &out, bool all = false);
+    void let_go(Out &out);
+    void give_way(int i, const Map &m, Slot &stays, Out &out);
+    static void take_over(Slot &s, const Slot &stays);
     void normal_volume();
     void remember(const Map &m, uint8_t channel, int value);
     int added(int part) const;
@@ -340,6 +382,9 @@ private:
 
     Slot slot_[kMaxMaps] = {};
     int count_ = 0;
+    static inline uint32_t clock_ = 0;  // one for all, and one lock is around them
+    Job ended_[kMaxMaps];  // of maps that are gone, for the sound task: a held button was let go
+    int ended_count_ = 0;
     uint16_t next_uid_ = 1;
     int16_t base_[kDirects][16];
     uint8_t last_[kDirects] = {};  // channel a part of the module heard last

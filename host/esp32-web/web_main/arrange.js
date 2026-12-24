@@ -409,7 +409,7 @@ const ARRANGE = (() => {
 
   // How it is laid out ------------------------------------------------------------------------
 
-  const { key, show: shown, set, small, pick } = LOOK.editor;
+  const { key, show: shown, set, small, pick, value } = LOOK.editor;
   let zoom = recalled('song-zoom', [1, 2, 3], 2) - 1;  // kept from 1, since nothing kept reads as 0
   let follows = true;  // the song scrolls with the line that plays, until somebody scrolls
   let parts = null;    // the nodes that stay
@@ -424,7 +424,7 @@ const ARRANGE = (() => {
       key('arrFollow', 'Follow', { show: 'arrFollow' }),
       el('div', { className: 'loop-set arr-entrytools', role: 'group', 'aria-label': 'The block that is picked' },
         shown('arrWhat', 'span', 'loop-label'), small('', 'arr_entry'), pick('arrTo', 'Scene of the block'),
-        labelled(key('arrLess', '\u2212', { show: 'arrLess' }), 'A bar shorter'), shown('arrBars', 'output', 'loop-value'), labelled(key('arrMore', '+', { show: 'arrMore' }), 'A bar longer'),
+        labelled(key('arrLess', '\u2212', { show: 'arrLess' }), 'A bar shorter'), value('arrBars'), labelled(key('arrMore', '+', { show: 'arrMore' }), 'A bar longer'),
         key('arrBack', 'Earlier', { show: 'arrBack' }), key('arrForth', 'Later', { show: 'arrForth' }),
         key('arrCopy', 'Copy', { show: 'arrCopy' }), key('arrDelete', 'Delete', { show: 'arrDelete' }), key('arrHere', 'Play from here', { show: 'arrHere' })));
     parts = {
@@ -446,7 +446,7 @@ const ARRANGE = (() => {
     parts.scroll = el('div', { className: 'arr-scroll' }, parts.inner);
     parts.time = el('div', { className: 'arr-time' }, parts.heads, parts.scroll);
     boxOf('arrsong').append(parts.empty, parts.time);
-    parts.table = el('table', { className: 'arr-table' });
+    parts.table = el('table', { className: 'arr-table', 'aria-label': 'What each instrument plays in each scene' });
     parts.choices = el('div', { className: 'arr-choices', role: 'group' });
     parts.name = el('input', { type: 'text', maxLength: MOST.name, 'aria-label': 'Name of the scene', placeholder: 'Name', autocomplete: 'off', data: { do: 'arrName' } });
     parts.scene = el('div', { className: 'arr-scene' }, parts.choices,
@@ -525,7 +525,7 @@ const ARRANGE = (() => {
     parts.heads.dataset.was = heads;
     parts.heads.replaceChildren(...parts.first, ...rows.map((t) => (unitAt(t + 1)
       ? el('div', { className: 'arr-lane', data: { track: t } }, key('choose', String(t + 1), { show: 'choose' }, 'loop-number'),
-        el('div', { className: 'loop-who' }, shown('name', 'h2'), shown('arrLane', 'p', 'quiet')),
+        el('div', { className: 'loop-who' }, shown('name', 'h2', '', { role: 'none' }), shown('arrLane', 'p', 'quiet')),
         key('mute', 'M', { show: 'mute' }, 'loop-mute'), key('solo', 'S', { show: 'solo' }))
       : el('div', { className: 'arr-lane arr-gone quiet' }, el('b', {}, String(t + 1)), 'No instrument at this place'))));
     paintLoops();
