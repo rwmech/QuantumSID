@@ -136,7 +136,7 @@ BUGS = [
     ("any_file_as_a_recovery_copy", " && qsid::crc32(head, kCopyHead - 4) == get32(head + kCopyHead - 4)) {", ") {", "song_list.cpp"),
     ("any_file_as_a_recovery_copy", 'put_name(c.name, bad_name(name) ? "" : name);', "put_name(c.name, name);", "song_list.cpp"),
     ("a_recovery_copy_from_before_there_were_two", "    if (place == 0 && old_copy_) {\n        return size > 0;\n    }\n", "", "song_list.cpp"),
-    ("a_recovery_copy_from_before_there_were_two", "    next_id_ = std::max(next_id_, id + 1);\n    if (place == 0 && old_copy_) {", "    next_id_ = std::max(next_id_, id + 1);\n    if (false) {", "song_list.cpp"),
+    ("a_recovery_copy_from_before_there_were_two", "    next_id_++;\n    if (place == 0 && old_copy_) {", "    next_id_++;\n    if (false) {", "song_list.cpp"),
     ("a_bad_entry_does_not_hide_a_good_one", "return o.used && o.place == e.place;", "return o.place == e.place;", "song_list.cpp"),
     ("a_broken_list_of_songs", "        if (++tries_ < kTries) {", "        if (true) {", "song_list.cpp"),
     ("a_broken_list_of_songs", "    if (unread_ || lost_) {\n        j.str(", "    if (lost_) {\n        j.str(", "song_list.cpp"),

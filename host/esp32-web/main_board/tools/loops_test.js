@@ -695,6 +695,13 @@
     await test('two copies are offered, the newer one first', () => elsewhere({ do: 'new' }), () => heads() === kept + '|' + goes + ':' && songIs('', false), 8000);
     await test('each with keys that say which one', null, () => [...recover().querySelectorAll('button')].map((k) => k.getAttribute('aria-label')).join()
       === 'Open the copy of First set,Throw away the copy of First set,Open the copy of Untitled,Throw away the copy of Untitled');
+    const openOlder = async () => { lines()[1].querySelector('[data-do="recoverOpen"]').click(); await until(() => lines().length === 1); };
+    await test('Open of the older one opens that, and the newer one waits on', openOlder, () => songIs('', true) && heads() === kept, 8000);
+    await elsewhere({ do: 'new' });
+    await until(() => lines().length === 2);
+    await test('and it goes by which one is older, not by its name', openOlder, () => songIs('First set', true) && heads() === goes + ':', 8000);
+    await elsewhere({ do: 'new' });
+    await until(() => lines().length === 2 && songIs('', false));
     text($('toast'), '');
     await test('once the open song needs a copy too, the line of the older one says that it goes', () => putNotes(0, 1),
       () => heads() === kept + '|' + goes + '. The next copy of the open song takes its place, within 30 seconds:', 8000);
@@ -881,12 +888,9 @@
       reply("Don't save");
     }, async () => recover().textContent.startsWith('Unsaved changes of Untitled, kept when another song was opened:') && songIs('Third', true) && (await board(0)).map((e) => JSON.stringify(e)).join() === unsavedEvents, 8000);
     await test('after another restart both are there still', restart, () => recover().querySelectorAll('.loop-copy').length === 2 && songIs('', true), 8000);
-    await test('Throw away drops them, one by one', async () => {
-      for (const left of [1, 0]) {
-        recover().querySelector('[data-do="recoverDrop"]').click();
-        await until(() => recover().querySelectorAll('.loop-copy').length === left);
-      }
-    }, () => recover().hidden && state.loops.song.copies.length === 0 && songIs('', true), 8000);
+    const newer = copyLines()[0]?.textContent;
+    await test('Throw away on the line of the older one leaves the newer one', () => copyLines()[1].querySelector('[data-do="recoverDrop"]').click(), () => copyLines().length === 1 && copyLines()[0].textContent === newer, 8000);
+    await test('and on that one, none is left', dropCopies, () => recover().hidden && state.loops.song.copies.length === 0 && songIs('', true), 8000);
     await test('the board full is said', async () => {
       await fetch('/__room?4000');
       openShelf(true);
