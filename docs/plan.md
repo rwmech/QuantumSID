@@ -16,7 +16,7 @@ Proposed and put to the owner, who has not objected: a song is a standard MIDI f
 
 - A radio that looks after itself when the connection drops, on both sides.
 - The looper, then the tracker, on the main board. One model for both: a loop and a tracker pattern are the same thing seen in two ways. Look at FOSS trackers, their formats and licenses first (GoatTracker, SID-Wizard, CheeseCutter).
-- The song in three views, Looper, Arranger and Tracker, all on the same song (owner 2026-12-22, decisions log in CLAUDE.md, looks in [tracker/tracker-proofs.md](tracker/tracker-proofs.md)). In this order: the part on the board that every view needs (scenes with names, the order, the pattern of a track, each change one undo step), built on lane/song-edit, then the Arranger with the switch between the views, both on the board since 2026-12-23 and not tried by hand, then the Tracker, built on lane/tracker-view and not on a board yet. How the views hang together: host/esp32-web/main_board/loops/README.md, "The views of the page".
+- The song in three views, Looper, Arranger and Tracker, all on the same song (owner 2026-12-22, decisions log in CLAUDE.md, looks in [tracker/tracker-proofs.md](tracker/tracker-proofs.md)). In this order: the part on the board that every view needs (scenes with names, the order, the pattern of a track, each change one undo step), built on lane/song-edit, then the Arranger with the switch between the views, both on the board since 2026-12-23, then the Tracker, on the board since 2026-12-24 with f56d0a6. None of it tried by hand. How the views hang together: host/esp32-web/main_board/loops/README.md, "The views of the page".
 - The recorder, an instrument that records loops from a guitar or a microphone and plays them in the band: designed in [recorder.md](recorder.md), wiring drawings and parts being made for the owner. Asked for by the owner 2026-12-21. Nothing built. The band as one file is a recording of the mixer, so a line out on each instrument comes first.
 - The MIDI bridge, in `host/midi-unit`. The part that plays the gear is written and starts on a board, no gear has been tried yet. Joining the band comes next: an ESP32-S3 without a sound that passes the notes of the band on to other gear over USB, as host. USB only, decided by the owner 2026-12-20: gear with 5-pin sockets takes a bought USB MIDI adapter. The first gear to try is the owner's piano, which takes MIDI over USB. Its model is not known yet.
 
@@ -82,17 +82,30 @@ Ten lanes went through the code and about 40 bugs are fixed with cbf4c6c. Found 
 ## Screen readers, approved by the owner (2026-12-23)
 
 - Done and on the boards since 2026-12-23 (2e6e4a0): the pages of the SID, Live, the guide, the small pages, the headings of Looper and Arranger, and the section Assistance with the settings that do not need the steps. How it works and what is open: docs/screen-readers.md.
-- On lane/tracker-view: the steps as one grid with real focus for Looper, Arranger and Tracker.
-- After both, a lane of its own: next and previous note, speech Short, Normal and Full, "where am I" and "what is in this bar" on request, hear the note under the cursor, the song as a list in words, tones at the end of a lead-in and of a take. Each of them has a button or a setting, and keys that no screen reader takes for itself.
+- Done and on the board since 2026-12-24 (f56d0a6): the steps as one grid with real focus for Looper, Arranger and Tracker.
+- Next, a lane of its own: next and previous note, speech Short, Normal and Full, "where am I" and "what is in this bar" on request, hear the note under the cursor, the song as a list in words, tones at the end of a lead-in and of a take. Each of them has a button or a setting, and keys that no screen reader takes for itself.
 - Then the blind QA does the same task at each level of speech and counts what is said. Not known until somebody listens to it: what NVDA, JAWS, Narrator, VoiceOver and TalkBack make of it.
+- From the second blind run and the review of the Tracker (2026-12-24), for that lane too. Nothing of it loses notes:
+  - Enter while the song plays says "SID stops" on every press, so nobody knows what it did.
+  - After a stop, Space says "Stopped" without the bar, and the next Space plays from the old start bar, also when the cursor was moved.
+  - After a selection the cursor stays at its end, so a paste of a whole bar can land a step early. A key for the start of the bar is missing.
+  - A paste into the repeat of a short loop says "at bar 2" and goes into bar 1.
+  - Undo of a paste is named as a change of time or pitch. An undo the page can not see is told up to 1.5 s late.
+  - F9 with the band stopped says "Lead-in", the help says only "records".
+  - Said too much: the help for the keys is one block of about 230 words, "10 ticks late" comes twice, a cell reads "8 steps, empty" after Escape. Copy and Delete each exist twice on the Arranger under the same name.
+  - With the cursor in pattern 2, opening a song without an order leaves the Tracker on pattern 2 while the board has pattern 1 open. What is shown, the cursor and the edits agree.
 
 ## The Arranger, left from its reviews (2026-12-23)
 
-- Loading the page takes the free heap of the main board from 115 KB down to 63 KB with the Looper and 48 KB with the Arranger, for a moment, with one song pattern and one page, read from the board. Look at what the page asks for at the same time, and ask for it one after the other, before the Tracker view adds to it. Not measured: a full song, two pages loading at once.
+- Loading the page takes the free heap of the main board from 115 KB down to 63 KB with the Looper and 48 KB with the Arranger, for a moment, with one song pattern and one page, read from the board. Look at what the page asks for at the same time, and ask for it one after the other, The Tracker does not add to it: 52 KB with all three views at f56d0a6 (2026-12-24). Not measured: a full song, two pages loading at once.
 - 12,396 bytes are left in the last page of constants of the main board image. After that it takes a 20th page of 64 KB of the external memory.
-- On the page: a map icon stands alone where a stopped loop has no Stop key; with many lanes the notes are below the fold; the i beside Retry is out of line; at 1440 px Step wraps alone; From loops can make a silent scene when all loops are empty.
+- On the page: a map icon stands alone where a stopped loop has no Stop key; with many lanes the notes are below the fold; the i beside Retry is out of line; at 1440 px Step wraps alone; From loops can make a silent scene when all loops are empty. On the Looper the guide icon of the list touches the S key of the first instrument.
 - Never tried: a page of the Arranger left open for hours. 12 minutes with 5,175 changes had steady timers and listeners, and a heap that went from 2.99 to 3.60 MB.
 - The page tests of the SID have two checks that fail at 1024 px with touch, older than the Arranger: "the live view and the filter take its room" and "the dialog is always on the screen, and never over its control".
+
+## A hang of the main board (2026-12-24)
+
+- d339758 restarted by itself on 2026-12-24 at about 10:42, 12 hours after its flash, and `restart` in `/api/stats` said "hang". Seen on the network of the bench PC too: gone at 10:42, back at 10:43:40. No other such restart is on file, so it is not known whether it is new or rare. By the settings of the image only the interrupt watchdog (300 ms) or the one of the RTC can do that, the task watchdog only prints. No trace was left: there is no core dump and nobody listened on the console. The console is recorded since f56d0a6, and the code is being searched.
 
 ## Stacks and memory, read from the boards at 8d1bd33 (2026-12-22)
 
