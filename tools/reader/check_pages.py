@@ -18,7 +18,8 @@
 #            what plays, the volume, a search, the keyboard, going to another screen, the first setup,
 #            the name of an instrument, messages at the same moment, the fold key in a low window,
 #            the i that Tab only passes, on the Looper too, another pattern and another view
-#            the keys of the Skin sheet that set every instrument
+#            the keys of the Skin sheet that set every instrument, joining a Wi-Fi, a connection that
+#            drops, the window that maps a knob, the list of sounds
 #   assist   the settings under Assistance: on, off, after a reload and in a browser that keeps nothing
 #
 # Ends with 1 if something is wrong. What is known and belongs to a part of the page that another
@@ -85,7 +86,10 @@ AREAS = {  # the headings of level 2 that a screen has at least, one for each ar
     "Player": ["Live view of the sound chip", "Tunes", "Playback"],
     "Sounds": ["Panel with the list of sounds", "The three voices, live", "Piano", "Playback"],
     "Live": ["Clock", "Setup", "Instruments nearby"],
+    "Looper": ["Clock", "Song", "Loops"],
+    "Arranger": ["Clock", "Song", "Scenes"],
 }
+UNDER = {"Live": ["SID", "Drums"], "Looper": ["Pattern"]}  # and of level 3
 KNOWN = [  # (screen, kind of fault, words in it): waits for the change that has the part open
 ]
 FAILS = ("no name", "no role", "title", "language")
@@ -107,8 +111,19 @@ LIST = r"""(() => {
 })()"""
 AT = r"""(() => { const e = document.activeElement; return !e || e === document.body || e === document.documentElement ? '' :
   e.localName + '#' + e.id + ' "' + (e.getAttribute('aria-label') || e.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 50) + '"'; })()"""
-TOPS = r"""[...document.querySelectorAll('h1, h2, [role=heading]')].filter((e) => e.checkVisibility() && !e.closest('[aria-hidden=true]') &&
+TOPS = r"""[...document.querySelectorAll('h1, h2, h3, h4, [role=heading]')].filter((e) => e.checkVisibility() && e.getAttribute('role') !== 'none' && !e.closest('[aria-hidden=true]') &&
   (e.getAttribute('aria-level') || e.localName.slice(1)) === '1').map((e) => e.textContent.replace(/\s+/g, ' ').trim())"""
+# Controls whose name leaves out words that are printed on them (WCAG 2.5.3): "Add Drums to the band" has those
+# of "Add to the band", in their order. Numbers do not count
+APART = r"""(() => {
+  const plain = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const shown = (n) => n.nodeType === 3 ? n.data : n.nodeType !== 1 || n.getAttribute('aria-hidden') === 'true' || n.matches('.sr, svg') || !n.checkVisibility() ? '' : [...n.childNodes].map(shown).join(' ');
+  return [...document.querySelectorAll('button[aria-label], a[aria-label]')].filter((e) => e.checkVisibility() && !e.closest('[aria-hidden=true]'))
+    .map((e) => [plain(shown(e)), plain(e.getAttribute('aria-label'))]).filter(([words, name]) => {
+      let rest = name.split(' ');
+      return words.split(' ').filter((w) => /^\p{L}{2,}$/u.test(w)).some((w) => { const i = rest.indexOf(w); rest = rest.slice(i + 1); return i < 0; });
+    }).map((both) => both.join(' / '));
+})()"""
 # Something lies over the page and wants Escape
 OVER = "!!document.querySelector('dialog[open], #guide-card:not([hidden]), #mapper:not([hidden]), :popover-open')"
 
@@ -225,9 +240,19 @@ class Pages:
                 missing = [a for a in AREAS.get(name, []) if a not in areas]
                 if missing:
                     self.fault("%s, %s" % (page, name), "heading", "of level 2 is missing: %s" % missing)
+                under = self.js(TOPS.replace("=== '1'", "=== '3'"))
+                missing = [a for a in UNDER.get(name, []) if a not in under]
+                if missing:
+                    self.fault("%s, %s" % (page, name), "heading", "of level 3 is missing: %s" % missing)
+                twice = sorted({a for a in tops + areas + under if (tops + areas + under).count(a) > 1})
+                if twice:
+                    self.fault("%s, %s" % (page, name), "heading", "stands there twice: %s" % twice)
             if do:
                 self.js("void (%s)" % do)
                 time.sleep(.8)
+            apart = self.js(APART)
+            if apart:
+                self.fault("%s, %s" % (page, name), "name", "without the words that are printed on it: %s" % apart[:8])
             found = [f for f in self.reader.faults() if f[0] in FAILS]
             bad = [w for t, how, w in self.reader.said[since:] if how == "fault in the page"]
             for kind, words in found:
@@ -358,12 +383,153 @@ class Pages:
             self.test("band: #%s has done it" % key, self.js("document.getElementById('%s').matches(':disabled, [aria-disabled=true]')" % key))
             self.test("band: and the focus stays in the Skin sheet", self.js("document.activeElement !== document.body && document.getElementById('skins').contains(document.activeElement)"), self.js(AT))
 
+    def wifi(self, page):
+        """Look for networks, a password that is refused, and the right one."""
+        self.open(page, "#settings")
+        time.sleep(1.8)
+        if page == "band":  # it does not look while an instrument plays
+            self.js("tell(unitAt(1), 'tune', { what: 'stop' })", True)
+            time.sleep(.8)
+        self.focus("#wifi-scan")
+        since = self.mark()
+        self.key("Enter")
+        self.words("%s: it is said how many networks were found" % page, since, r"^(\d+ networks?|No network) found$")
+        name = self.js("$('networks').querySelector('button').textContent")
+        self.focus("#networks button")
+        self.key("Enter", .5)
+        root, nodes = self.reader.tree()
+        n = self.reader.focus_of(root, nodes)
+        self.test("%s: the field for the password says for which network" % page, bool(n) and name in n.name and self.js("document.activeElement.id") == "join-pass", n and n.name)
+        for password, words, what in (("wrong password", "^The network refused the password$", "a refusal"), ("right password", " has joined %s\\b" % re.escape(name), "that it has joined")):
+            self.js("$('join-pass').value = %s" % json.dumps(password))
+            since = self.mark()
+            self.key("Enter")
+            there = self.heard(since, words, 6)
+            time.sleep(1.5)
+            said = self.said(since)
+            self.test("%s: %s is said" % (page, what), there, said)
+            self.test("%s: and only that it was joining before" % page, len(said) <= 2 and said[-1:] and re.search(words, said[-1]) and all(w.startswith("Joining ") for w in said[:-1]), said)
+            if what == "a refusal":
+                self.test("%s: the form is still open, with the focus in the password" % page, self.js("document.activeElement.id === 'join-pass' && $('join').checkVisibility()"), self.js(AT))
+            else:
+                self.test("%s: and the focus is on the heading of the Wi-Fi" % page, self.js("document.activeElement.id") == "wifi-title", self.js(AT))
+
+    def drops(self, page):
+        """A link that is gone for a moment is not said, one that stays away is, and then that it is back."""
+        self.open(page, "#settings")
+        time.sleep(1.8)
+        since = self.mark()
+        for _ in range(2):
+            self.js("socket.close()")
+            time.sleep(2)
+        self.test("%s: a short drop of the connection is shown and not said" % page, not self.said(since), self.said(since))
+        self.js("window.connects = connect; connect = () => {}; socket.close()")
+        time.sleep(3.5)
+        self.test("%s: nor one of 3.5 s" % page, not self.said(since) and self.js("$('offline').checkVisibility()"), self.said(since))
+        self.test("%s: after 5 s it is said" % page, self.heard(since, "^Lost the connection", 4), self.said(since))
+        self.js("connect = window.connects; connect()")
+        self.words("%s: and that it is back" % page, since, "^Connected again", 2)
+        # An error at the same moment as the loss, or as the return, is heard too
+        time.sleep(1.2)
+        since = self.mark()
+        self.js("connect = () => {}; socket.close()")
+        time.sleep(1)
+        self.js("toast('Error twelve', true); clearTimeout(lossTimer); sayLoss()")
+        time.sleep(.5)
+        said = self.said(since)
+        self.test("%s: an error at the moment of the loss is said with it" % page, bool(said) and "Error twelve" in said[-1] and "Lost the connection" in said[-1] and ".." not in said[-1], said)
+        time.sleep(1.2)
+        since = self.mark()
+        self.js("toast('Error nine', true); showOffline(false)")
+        time.sleep(.5)
+        self.test("%s: and one at the moment of the return stays" % page, self.js("$('alarm').textContent") == "Error nine" and any("Error nine" in w for w in self.said(since)), [self.js("$('alarm').textContent"), self.said(since)])
+        self.js("connect = window.connects; connect()")
+        time.sleep(1)
+
+    def window(self, page, where):
+        """Tab goes round in the window that maps a knob, both ways. Escape leaves it."""
+        self.open(page, where)
+        time.sleep(1.2)
+        self.js("$$('.map-key').filter((e) => e.checkVisibility() && e.tabIndex >= 0)[3].focus()")
+        came = self.js(AT)
+        self.key("Enter", .6)
+        inside = "!$('mapper').hidden && $('mapper').contains(document.activeElement)"
+        for key in ("Tab", "Shift+Tab"):
+            at = []
+            for _ in range(self.js("$$('button, input, select', $('mapper')).filter((e) => e.checkVisibility()).length") * 2 + 2):
+                self.key(key, .12)
+                at.append(self.js(inside))
+            self.test("%s: %s stays in the window that maps a knob" % (page, key), len(at) > 4 and all(at), self.js(AT))
+        self.key("Escape", .5)
+        self.test("%s: Escape closes it, back on the knob" % page, self.js("$('mapper').hidden") and self.js(AT) == came, self.js(AT))
+
+    def sounds_said(self):
+        """The list of sounds: the kind is said when it is another one, and how many notes only once."""
+        self.open("sid", "#sounds")
+        time.sleep(1.8)
+        if self.js("!$('sound-list').checkVisibility()"):
+            self.js("$('browse').click()")
+            time.sleep(.5)
+        self.js("$('tab-key-sounds').click()")
+        time.sleep(.4)
+        self.js("$$('#sound-list .pick').find((e) => e.tabIndex === 0).focus()")
+        self.key("Home", .4)
+        kinds, texts = [], []
+        for _ in range(12):
+            kind = self.js("document.activeElement.closest('li').dataset.kind")
+            root, nodes = self.reader.tree()
+            n = self.reader.focus_of(root, nodes)
+            kinds.append(kind)
+            texts.append(self.reader.spoken(n))
+            self.key("Down", .15)
+        again = [w for k, before, w in zip(kinds[1:], kinds, texts[1:]) if (k + ". " in w) != (k != before)]
+        self.test("sounds: the kind is said when it is another one", len(set(kinds)) > 1 and not again, again[:3])
+        notes = [w for w in texts if len(re.findall(r"\b(?:\d+|one|two|three) notes?\b", w, re.I)) > 1]
+        self.test("sounds: how many notes is said once", not notes, notes[:2])
+
+    def unknown_length(self):
+        """A tune whose length is not known plays on, and the live connection with it. The mock once stopped there."""
+        self.open("band", "#live")
+        time.sleep(1.5)
+        self.js("tell(unitAt(1), 'tune', { what: 'play', tune: 4 })", True)
+        time.sleep(1.5)
+        before = self.js("state.system.uptime")
+        time.sleep(4)
+        self.test("band: with a tune of unknown length the board still tells its state", self.js("state.system.uptime") - before >= 3, [before, self.js("state.system.uptime")])
+
+    def song_stops(self):
+        since = self.mark()
+        self.open("looper", "#looper")
+        time.sleep(2.3)
+        self.test("looper: opening it says nothing", not self.said(since), self.said(since))
+        self.js("$$('[data-do=songPlay]')[0].focus()")
+        self.key("Enter", 2.5)
+        since = self.mark()
+        for key in ("songStop", "halt"):
+            self.js("$$('[data-do=%s]')[0].focus()" % key)
+            self.key("Enter", 1.5)
+            self.test("looper: %s keeps the focus" % key, self.js("document.activeElement.dataset.do") == key, self.js(AT))
+        self.test("looper: and no step is said after them", not any("step" in w for w in self.said(since)), self.said(since))
+        self.js("$$('[data-box=rows]')[0].focus()")
+        since = self.mark()
+        self.key("Down", .8)
+        self.test("looper: a step is said while one goes through them", any("step" in w for w in self.said(since)), self.said(since))
+
     def tasks(self):
         self.passing()
+        for page, where in (("sid", "#sounds"), ("band", "#live")):
+            if self.args.only in (None, page):
+                self.wifi(page)
+                self.drops(page)
+                self.window(page, where)
+        if self.args.only in (None, "sid"):
+            self.sounds_said()
         if self.args.only in (None, "band"):
+            self.unknown_length()
             self.skins()
         if self.args.only in (None, "looper"):
             self.patterns()
+            self.song_stops()
         if self.args.only in (None, "band"):
             self.band()
         if self.args.only in (None, "sid"):
@@ -386,6 +552,15 @@ class Pages:
     def band(self):
         self.tempo()
         self.open("band", "#live")
+        self.fetch("/__free?0")
+        time.sleep(1.5)
+        self.focus("#scan")
+        since = self.mark()
+        self.key("Enter")
+        self.heard(since, "found|wants to join")
+        time.sleep(.5)
+        self.test("with nobody nearby Scan now says who wants to join", any("Drums 00F2 wants to join" in w for w in self.said(since)) and not any("No instruments found" in w for w in self.said(since)), self.said(since))
+        time.sleep(15)
         since = self.mark()
         self.fetch("/__free")
         self.test("what turns up nearby is said", self.heard(since, "nearby"), self.said(since))
@@ -464,13 +639,14 @@ class Pages:
         self.test(name, there and len(said) <= most, said)
 
     def steps(self, selector):
-        """Each press of an arrow on a fader changes what a reader says of it."""
+        """Each press of an arrow moves a fader by one step, and its words are those of its value."""
         self.focus(selector)
-        heard = [self.js("document.activeElement.getAttribute('aria-valuetext')")]
+        at = [self.js("Number(document.activeElement.value)")]
         for key in ("Down", "Down", "Down", "Up", "Up"):
             self.key(key, .15)
-            heard.append(self.js("document.activeElement.getAttribute('aria-valuetext')"))
-        self.test("%s: each press of an arrow is heard" % selector, all(a != b for a, b in zip(heard, heard[1:])), heard)
+            at.append(self.js("Number(document.activeElement.value)"))
+        self.test("%s: a press of an arrow is one step" % selector, [b - a for a, b in zip(at, at[1:])] == [-1, -1, -1, 1, 1], at)
+        self.test("%s: and it has words for its value" % selector, bool(re.search(r"\d", self.js("document.activeElement.getAttribute('aria-valuetext')") or "")))
 
     def click(self, x, y):
         for what in ("mouseMoved", "mousePressed", "mouseReleased"):
@@ -559,7 +735,9 @@ class Pages:
             self.key("Enter")
             self.words("band: the key of the tune says %s" % words.strip("^ "), since, words)
         self.focus("#units .tune-name")
+        self.test("band: the key that opens the tunes says that they are closed", self.js("document.activeElement.getAttribute('aria-expanded')") == "false")
         self.key("Enter", 1.5)
+        self.test("band: it opens them and the focus goes there", self.js("$$('#units .tune-name')[0].getAttribute('aria-expanded') === 'true' && $$('#units .unit-tunes')[0].contains(document.activeElement)"), self.js(AT))
         self.focus(".tune-list li:nth-child(2) button")
         title = self.js("document.activeElement.querySelector('b').textContent")
         since = self.mark()
@@ -615,10 +793,6 @@ class Pages:
         self.key("Enter", .8)
         self.test("and its text when it is pressed", len(self.said(since)) == 1, self.said(since))
         self.focus("nav a")
-        since = self.mark()
-        self.js("socket.close()")
-        self.test("a lost connection is said", self.heard(since, "^Lost the connection", 4), self.said(since))
-        self.test("and that it is back", self.heard(since, "^Connected again", 8), self.said(since))
 
     def guide(self):
         """The sheet and a tour: the focus goes to the words, Tab stays inside, and afterwards it is on the page."""

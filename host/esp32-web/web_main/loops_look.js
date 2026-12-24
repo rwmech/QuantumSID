@@ -23,7 +23,7 @@
 'use strict';
 
 const LOOK = (() => {
-  const WORDLESS = { record: 'Record', main: 'Play', stop: 'Stop', quantise: 'Quantise', lead: 'Record after a lead-in', retry: 'Retry' };  // until the state gives them more
+  const WORDLESS = { record: 'Record', main: 'Play', stop: 'Stop', lead: 'Record after a lead-in', retry: 'Retry' };  // until the state gives them more
   const key = (what, label, more = {}, className = '') => {
     const b = el('button', { className: 'key ' + className, data: { do: what, ...more } }, label);
     if (!b.textContent.trim() && WORDLESS[what]) b.setAttribute('aria-label', WORDLESS[what]);
@@ -62,6 +62,7 @@ const LOOK = (() => {
   const views = () => el('div', { className: 'loop-views', role: 'group', 'aria-label': 'View of the song' },
     ...[['looper', 'Looper'], ['arranger', 'Arranger']].map(([view, words]) => key('view', words, { show: 'view', view })), small('', 'loop_views'));
   const transport = () => el('div', { className: 'loop-transport', role: 'group', 'aria-label': 'Clock and recording' },
+    el('h2', { className: 'sr' }, 'Clock'),
     views(),
     set(key('shelf', 'Song', { show: 'shelf' }, 'loop-file'), small('', 'loop_shelf')),
     set(key('run', 'Run', { show: 'run' }), key('halt', 'Stop', { show: 'halt' })),
@@ -77,6 +78,7 @@ const LOOK = (() => {
   // The song: its order of scenes. What is kept on the board is in the sheet that the Song key
   // at the top opens, loops.js fills it
   const song = () => el('div', { className: 'loop-songbar', role: 'group', 'aria-label': 'Song' },
+    el('h2', { className: 'sr' }, 'Song'),
     set(small('Song', 'loop_song'), key('songPlay', 'Play song', { show: 'songPlay' }), key('songStop', 'Stop song', { show: 'songStop' }), show('songPlace', 'span', 'loop-label')),
     el('div', { className: 'arr arr-tools', data: { box: 'arrtools' } }));
 
@@ -108,12 +110,13 @@ const LOOK = (() => {
       el('div', { className: 'loop-lay' },
         el('div', { className: 'arr arr-scenes', data: { box: 'arrscenes' } }),
         el('div', { className: 'loop-only' },
+          el('h2', { className: 'sr' }, 'Loops'),
           el('ol', { className: 'loop-list', 'aria-label': 'Loops', data: { box: 'list' } }),
           el('div', { className: 'loop-keys' }, el('h2', {}, 'On the computer keyboard'),
             el('dl', {}, ...KEYS.flatMap(([k, what]) => [el('dt', {}, k), el('dd', {}, what)])))),
         el('div', { className: 'loop-one' },
           el('div', { className: 'loop-head' }, show('name', 'h1', '', { 'aria-level': 2 }), show('about', 'span', 'quiet'),
-            el('div', { className: 'loop-patterns' }, small('Pattern', 'loop_pattern'), el('div', { className: 'loop-set', role: 'group', 'aria-label': 'Pattern', data: { show: 'patterns' } }),
+            el('div', { className: 'loop-patterns' }, el('h3', { className: 'sr' }, 'Pattern'), small('Pattern', 'loop_pattern'), el('div', { className: 'loop-set', role: 'group', 'aria-label': 'Pattern', data: { show: 'patterns' } }),
               key('usePattern', 'Use this one', { show: 'usePattern' })),
             el('div', { className: 'loop-push' }, key('record', el('span', { className: 'loop-dot' }), { show: 'record', map: 'looprecord' }, 'loop-rec'),
               set(key('lead', 'Lead-in', { show: 'lead' }, 'loop-rec'), pick('leadBars', 'Bars of the lead-in'), small('', 'loop_lead')),
@@ -129,7 +132,7 @@ const LOOK = (() => {
     // A line in the list. Free places have no loop, and nothing to press
     track: (track) => el('li', { className: 'loop-track', data: { track } },
       key('choose', String(track + 1), { show: 'choose' }, 'loop-number'),
-      el('div', { className: 'loop-who' }, show('name', 'h2'), show('short', 'p', 'quiet'), show('word', 'p', 'loop-word')),
+      el('div', { className: 'loop-who' }, show('name', 'h2', '', { role: 'none' }), show('short', 'p', 'quiet'), show('word', 'p', 'loop-word')),
       roll('mini'), el('div', { className: 'loop-pads' }, ...pads(track + 1))),
     free: (track) => el('li', { className: 'loop-free quiet' }, el('b', {}, String(track + 1)), 'no instrument'),
     editor: { set, small, key, pick, show, value },

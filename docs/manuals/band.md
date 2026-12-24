@@ -649,7 +649,7 @@ Every control has a name that says what it does and for what, headings lead to t
 
 ### What is said and what is not
 
-Said once: the tune that you started, what was saved, added or removed, who has joined, is gone for 5 seconds or is back, errors, that the connection is lost and that it is back.
+Said once: the tune that you started, what was saved, added or removed, who has joined, is gone for 5 seconds or is back, errors, that the connection is lost for 5 seconds and that it is back, what has come of joining a Wi-Fi.
 
 Never said: the beat, the counter, the notes that come in, and a setting while you turn a knob.
 

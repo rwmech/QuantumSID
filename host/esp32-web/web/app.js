@@ -154,7 +154,7 @@ function tellNow(id) {
   const list = toSay[id], next = (ms, then) => { sayTimers[id] = setTimeout(then, ms); };
   if (!list.length) return next(9000, () => text($(id), ''));
   if (hush()) return next(300, () => tellNow(id));
-  const words = list.join('. ');
+  const words = list.map((w, i) => (i < list.length - 1 ? w.replace(/\.$/, '') + '. ' : w)).join('');
   if ($(id).textContent === words) {  // the same words twice, or they are read once
     text($(id), '');
     return next(100, () => tellNow(id));
@@ -168,7 +168,7 @@ function tellNow(id) {
 let toastTimer = 0;
 // What a page fills in when it is opened, and what stands on a screen that somebody goes to, is no news.
 // So the regions of the page are silent until the board has told the page what is, and for a moment after
-// a change of the screen. What sets aria-live itself, and the first Wi-Fi setup, are not for this
+// a change of the screen. What sets aria-live itself is not for this
 let early = [], earlyTimer = 0;
 function speakFromNow() {
   clearTimeout(earlyTimer);
@@ -176,7 +176,7 @@ function speakFromNow() {
   early = [];
 }
 function quietFor(ms) {
-  for (const e of $$('main [role="status"]:not([aria-live], #setup), #keys [role="status"]:not([aria-live])')) {
+  for (const e of $$('main [role="status"]:not([aria-live]), #keys [role="status"]:not([aria-live])')) {
     e.setAttribute('aria-live', 'off');
     early.push(e);
   }
@@ -432,17 +432,31 @@ const me = 1 + Math.floor(Math.random() * 2147483646);  // so that the board kno
 let retry = 500;
 let reload = true;  // the board may have restarted since, and its list numbers with it
 
-// The notice at the top, and the same for a screen reader. It is said at once, also during a take
+// The notice at the top is there at once. A weak link drops often and comes back by itself, so a screen
+// reader hears of it after 5 s, also during a take, and that it is back only if it has heard that
+let lossTimer = 0;
+let lossSaid = '';  // the words, once they are said
 function showOffline(on) {
   if ($('offline').hidden === !on) return;
   $('offline').hidden = !on;
   if (state) showConnections();  // the lamps know nothing now
-  if (!on) {
-    text($('alarm'), '');
-    return say('Connected again');
+  clearTimeout(lossTimer);
+  if (on) lossTimer = setTimeout(sayLoss, 5000);
+  else if (lossSaid) {
+    // Only these words go. An error that stands beside them or has come since stays
+    const now = $('alarm').textContent;
+    toSay.alarm = toSay.alarm.filter((w) => w !== lossSaid);
+    if (now.includes(lossSaid)) text($('alarm'), performance.now() < alarmUntil ? now.replace(lossSaid, '').trim() : '');
+    lossSaid = '';
+    say('Connected again');
   }
-  text($('said'), '');
-  if ($('offline').checkVisibility()) toSay.alarm.unshift($('offline').textContent);
+}
+function sayLoss() {
+  if (!$('offline').checkVisibility()) return;
+  lossSaid = $('offline').textContent;
+  // An error that has not stood for a second yet is said again with it, or nobody hears it
+  const fresh = performance.now() < alarmUntil && $('alarm').textContent;
+  toSay.alarm = [...new Set([...(fresh ? [fresh] : []), ...toSay.alarm, lossSaid])];
   const was = hush;
   hush = () => false;
   tellNow('alarm');
@@ -600,22 +614,6 @@ async function loadMidi() {
 // shared: on
 // Faders ----------------------------------------------------------------
 
-// A fader can be finer than the words for its value: the volume has 256 steps and is said in percent. With
-// the arrow keys one press goes on until the words are others, or a screen reader says nothing
-function stepsInWords(input, words) {
-  input.addEventListener('keydown', (e) => {
-    const by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
-    if (!by || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return;
-    e.preventDefault();
-    const [low, high, was] = [Number(input.min), Number(input.max), Number(input.value)];
-    let at = clamp(was + by, low, high);
-    while (at > low && at < high && words(at) === words(was)) at += by;
-    if (at === was) return;
-    input.value = at;
-    for (const what of ['input', 'change']) input.dispatchEvent(new Event(what, { bubbles: true }));
-  });
-}
-
 // A range input with its label and value. While the user moves it, values coming
 // back from the board are ignored, or the cap would jump under the finger.
 function fader(box, { label, min, max, show, send, name, id = 'f-' + (box.dataset.slider || name) }) {
@@ -635,7 +633,6 @@ function fader(box, { label, min, max, show, send, name, id = 'f-' + (box.datase
     paint();
     send(Number(input.value));
   });
-  stepsInWords(input, show);
   // While somebody moves it nothing else does. What came in by then is shown after that.
   const turn = (value) => {
     clearTimeout(late);
@@ -829,7 +826,6 @@ function buildSettings() {
     paintVolume();
     setSetting('volume', Number(volume.value));
   });
-  stepsInWords(volume, volumeWords);
   $('silent').addEventListener('click', () => setSetting('silent', state.settings.silent ? 0 : 1));
   $('songlength').addEventListener('change', () => {
     const seconds = typedSeconds($('songlength').value);
@@ -931,6 +927,7 @@ function showState() {
   showModule();
   showStats();
   showTime();
+  wifiNews();
   tellPlayer();
   const keys = keyboardNews();
   if (keys) say(keys);
@@ -1792,9 +1789,16 @@ function bestKeys(p) {
   return !about ? '' : about.length > 1 ? 'Best from ' + noteName(about[1]) + ' to ' + noteName(about[2]) + '.' : 'Best around middle C.';
 }
 
-// What the row itself has no room for: the card shows it, and a screen reader says it after the name
+// What the row itself has no room for, for the card
 const kindOf = (p) => p.group + '. ' + (p.mode ? '1 note at a time, with ' + (p.mode + 1) + ' voices' : 'Plays chords of 3 notes');
 const wordsOf = (p) => (aboutSound(p) ? aboutSound(p)[0] + ' ' + bestKeys(p) : '');
+// And for a screen reader, which has said the name and how many notes. The kind only where it is another
+// one than that of the row before
+const saidOf = (p, kind = '') => (p.group === kind ? '' : p.group + '. ') + (p.mode ? 'With ' + (p.mode + 1) + ' voices. ' : '') + wordsOf(p);
+function sayKinds(row) {
+  const kind = row ? presetOf(Number(row.dataset.sound)).group : '';
+  for (const [id, r] of soundRows) if (r.row !== row) text($('about-' + id), saidOf(presetOf(id), kind));
+}
 
 function foundSounds() {
   const words = finding.words.toLowerCase().split(/\s+/).filter(Boolean);
@@ -1806,7 +1810,7 @@ function foundSounds() {
 function buildRow(p) {
   const pick = el('button', { className: 'pick', tabIndex: -1, 'aria-describedby': 'about-' + p.id, onclick: () => chooseSound(p.id) },
     el('b', {}, p.name), el('span', { className: p.mode ? 'notes' : 'notes many' }, notesOf(p)),
-    el('span', { id: 'about-' + p.id, hidden: true }, kindOf(p) + '. ' + wordsOf(p)));
+    el('span', { id: 'about-' + p.id, hidden: true }, saidOf(p)));
   const demo = el('button', { className: 'key demo', tabIndex: -1, onclick: () => playDemo(p.id) }, icon('play'));
   const row = el('li', { className: 'sound', data: { map: 'sound', sound: p.id } }, pick, demo);
   const mark = addMark(row);
@@ -1956,7 +1960,12 @@ function buildCard() {
   list.addEventListener('pointerleave', leaveCard);
   list.addEventListener('pointerdown', hideCard);
   list.addEventListener('focusin', (e) => { if (e.target.matches(':focus-visible')) cardFor(e.target.closest('.sound')); });
-  list.addEventListener('focusout', (e) => { if (!list.contains(e.relatedTarget)) leaveCard(); });
+  list.addEventListener('focusin', (e) => { if (e.target.closest('.sound')) sayKinds(e.target.closest('.sound')); });
+  list.addEventListener('focusout', (e) => {
+    if (list.contains(e.relatedTarget)) return;
+    leaveCard();
+    sayKinds(null);
+  });
   addEventListener('keydown', (e) => { if (e.key === 'Escape') hideCard(); }, true);
   addEventListener('scroll', (e) => {
     // The kinds stay at their key, so only what moves that closes them. The list may still be rolling
@@ -3173,6 +3182,14 @@ function placeMapper() {
 
 function buildMapper() {
   $('mapper-x').addEventListener('click', closeMapper);
+  $('mapper').addEventListener('keydown', (e) => {  // Tab goes round in it, Escape leaves it
+    if (e.key !== 'Tab') return;
+    const keys = $$('button, input, select', $('mapper')).filter((k) => usable(k) && k.tabIndex >= 0), at = keys.indexOf(document.activeElement);
+    const to = e.shiftKey ? (at <= 0 ? keys.at(-1) : null) : at === keys.length - 1 ? keys[0] : null;
+    if (!to) return;
+    e.preventDefault();
+    to.focus();
+  });
   addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('ask').open) closeMapper(); });
   addEventListener('scroll', placeMapper, { capture: true, passive: true });
   addEventListener('resize', placeMapper);
@@ -3344,6 +3361,63 @@ function buildMidi() {
 
 let networksShown = '';
 
+// What this page has asked of the Wi-Fi, so that its end is said: a search for 'networks' or 'boards' ...
+let lookAsked = null;
+async function lookFor(what, path, more) {
+  const mine = lookAsked = { what, seen: false };
+  if (!await act(path, more) && lookAsked === mine) lookAsked = null;  // and the toast says why
+}
+function searched(what) {
+  if (lookAsked?.what !== what) return false;
+  lookAsked.seen = lookAsked.seen || state.wifi.scanning;
+  if (!lookAsked.seen || state.wifi.scanning) return false;
+  lookAsked = null;
+  return true;
+}
+const sayCount = (n, one) => say((n ? n + ' ' + one + (n === 1 ? '' : 's') : 'No ' + one) + ' found');
+
+// ... and a network to join. typed: with the form, which stays open until it has worked
+let joinAsked = null;
+async function askJoin(name, typed, more) {
+  const mine = joinAsked = { name, typed, seen: false, told: false, until: Infinity };
+  if (await act('/api/wifi', more)) mine.until = performance.now() + 5000;
+  else if (joinAsked === mine) joinAsked = null;
+}
+
+let problemSaid = null;  // what it was when the page was opened is not said
+function wifiNews() {
+  const w = state.wifi, problem = w.problem || '', setup = location.hash === '#setup';
+  const fresh = !!problem && problemSaid !== null && problem !== problemSaid;
+  problemSaid = problem;
+  if (searched('networks') && !problem) showNetworks().then((list) => { if (list) sayCount(list.length, 'network'); });
+  if (!joinAsked) {
+    if (fresh && !$('settings-screen').hidden) say(problem, true);
+    return;
+  }
+  const { name, typed } = joinAsked, at = document.activeElement;
+  // The focus goes along only if it is still with this
+  const here = at === document.body || !at.checkVisibility() || !!at.closest('#join, #setup');
+  joinAsked.seen = joinAsked.seen || w.joining;
+  if (typed) setOff($('join-go'), w.joining);
+  if (w.joining || (!joinAsked.seen && performance.now() < joinAsked.until)) {
+    if (!w.joining || joinAsked.told) return;
+    joinAsked.told = true;
+    if (setup && here) goTo($('setup-title'));  // the setup puts the form away meanwhile
+    return say('Joining ' + name + (setup ? '. This takes up to 20 seconds' : ''));
+  }
+  joinAsked = null;
+  if (w.joined && w.network === name && !problem) {  // refused, and the board is back on the one it had
+    if (typed) $('join').hidden = true;
+    if (typed && here) goTo($(setup ? 'setup-title' : 'wifi-title'));
+    return say(US.name + ' has joined ' + name + '. ' + (setup ? $('setup-text').textContent + ' ' + $('setup-address').textContent.replace('\n', ' or ')
+      : 'This page is at http://' + w.host + '.local'));
+  }
+  say(problem || name + ' could not be joined', true);
+  if (!typed || !here) return;
+  goTo(usable($('join-pass')) ? $('join-pass') : $('join-go'));
+  $('join-pass').select();
+}
+
 function showWifi() {
   const w = state.wifi;
   const parts = [];
@@ -3368,6 +3442,7 @@ function showWifi() {
 
 // A main board plays this one by radio, next to whoever plays it here
 let foundShown = '';
+let bandSaid = null;  // where it was with its band. The rest of the words changes with the Wi-Fi, and that is no news
 
 function showBand() {
   const b = state.band;
@@ -3384,6 +3459,10 @@ function showBand() {
       + (w.address ? '. On its network this page is at http://' + w.address + ' and http://' + w.host + '.local.' : '.')
     : b.state === 'waiting' ? 'Waiting to be let in by ' + name + '. Add this instrument on the page of the main board.' + (b.free ? ' Any other main board nearby can add it too.' : '')
     : 'Looking for ' + name + '. You can play here as always.' + (b.free ? ' Until it is back, another main board can add this instrument.' : ''));
+  const now = JSON.stringify([!!b.removed, state.settings.band, b.network, b.state]);
+  if (bandSaid !== null && now !== bandSaid && !$('settings-screen').hidden) say($('band-now').textContent);
+  bandSaid = now;
+  if (searched('boards')) sayCount(b.found.length, 'main board');
   const plays = [[b.plays.band, 'the main board'], [b.plays.keyboard, 'the keyboard here'], [b.plays.page, 'this page or another one'],
     [state.player.state === 'playing', 'a tune']].filter((p) => p[0]).map((p) => p[1]);
   text($('band-plays'), plays.length ? 'Playing now: ' + plays.join(', ') + '.' : 'Nobody plays right now.');
@@ -3414,7 +3493,7 @@ async function chooseBand({ name, id }) {
 }
 
 function buildBand() {
-  $('band-look').addEventListener('click', () => act('/api/band', { do: 'look' }));
+  $('band-look').addEventListener('click', () => lookFor('boards', '/api/band', { do: 'look' }));
   $('band-forget').addEventListener('click', async () => {
     if (await ask('Leave the band?', { message: 'This instrument goes back to ' + (state.wifi.network || 'its own network') + '.', yes: 'Leave' })) act('/api/band', { do: 'forget' });
   });
@@ -3463,19 +3542,20 @@ async function showNetworks() {
   try {
     list = (await request('/api/wifi')).networks || [];
   } catch (e) {
-    return;
+    return null;
   }
   if (US.looks && !list.length && !looked && location.hash === '#setup') {
     looked = true;
     act('/api/wifi', { do: 'scan' });
   }
   const key = JSON.stringify(list);
-  if (key === networksShown) return;
+  if (key === networksShown) return list;
   networksShown = key;
   const rows = list.map((n) => el('li', { data: { key: n.name } },
     el('button', { className: 'plain', onclick: () => chooseNetwork(n) }, n.name),
     el('span', { className: 'quiet' }, (n.secure ? '' : 'Open, ') + (n.signal > -60 ? 'strong' : n.signal > -75 ? 'fair' : 'weak'))));
   drawAgain($('networks'), () => $('networks').replaceChildren(...rows), $('wifi-scan'));
+  return list;
 }
 
 let joining = null;
@@ -3483,10 +3563,13 @@ let joining = null;
 function chooseNetwork(network) {
   joining = network;
   text($('join-name'), network.name);
+  text($('join-for'), ' for ' + network.name);
+  $('join-go').setAttribute('aria-label', 'Join ' + network.name);
+  setOff($('join-go'), false);
   $('join').hidden = false;
   $('join-pass').value = '';
   $('join-pass').disabled = !network.secure;
-  (network.secure ? $('join-pass') : $('join').querySelector('.key')).focus();
+  (network.secure ? $('join-pass') : $('join-go')).focus();
 }
 // shared: off
 
@@ -3540,22 +3623,22 @@ async function installUpdate(file) {
 }
 
 function buildSystem() {
-  $('wifi-scan').addEventListener('click', () => act('/api/wifi', { do: 'scan' }));
-  $('wifi-again').addEventListener('click', () => act('/api/wifi', { do: 'again' }));
+  $('wifi-scan').addEventListener('click', () => lookFor('networks', '/api/wifi', { do: 'scan' }));
+  $('wifi-again').addEventListener('click', () => askJoin(state.wifi.network, false, { do: 'again' }));
   $('wifi-forget').addEventListener('click', async () => {
     if (await ask('Forget ' + state.wifi.network + '?', { message: 'The board goes back to its own network. Connect to that one to reach this page.', yes: 'Forget' })) {
       act('/api/wifi', { do: 'forget' });
     }
   });
   $('join-show').addEventListener('change', () => { $('join-pass').type = $('join-show').checked ? 'text' : 'password'; });
-  $('join').addEventListener('submit', async (e) => {
+  $('join').addEventListener('submit', (e) => {
     e.preventDefault();
     const password = $('join-pass').value;
     if (joining.secure && password.length < 8) {
-      toast('A Wi-Fi password has at least 8 characters');
+      toast('A Wi-Fi password has at least 8 characters', true);
       return;
     }
-    if (await act('/api/wifi', { do: 'join', name: joining.name, password })) setHidden($('join'), true, $('wifi-scan'));
+    askJoin(joining.name, true, { do: 'join', name: joining.name, password });
   });
   $('update').addEventListener('click', () => $('update-file').click());
   $('update-file').addEventListener('change', () => {

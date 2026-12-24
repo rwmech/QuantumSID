@@ -667,7 +667,7 @@ Every control has a name that says what it does and for what, headings lead to t
 
 ### What is said and what is not
 
-Said once: the tune that you started, what was saved, loaded, deleted or mapped, errors, that a key has stopped the tune, that the connection is lost and that it is back.
+Said once: the tune that you started, what was saved, loaded, deleted or mapped, errors, that a key has stopped the tune, that the connection is lost for 5 seconds and that it is back, what has come of joining a Wi-Fi.
 
 Never said: the counter, the time of a tune, the live view, the load, and a setting while you turn a knob. You hear that.
 

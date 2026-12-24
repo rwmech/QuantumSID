@@ -538,7 +538,7 @@
         const { pick, row } = soundRows.get(p.id);
         const words = $(pick.getAttribute('aria-describedby')).textContent;
         return pick.firstChild.textContent === p.name && row.querySelector('.notes').textContent === (p.mode ? '1 note' : '3 notes')
-          && words.includes(p.mode ? '1 note at a time, with ' + (p.mode + 1) + ' voices' : 'chords of 3 notes') && (p.saved || /\. Best (from [A-G]#?\d to [A-G]#?\d|around middle C)\.$/.test(words));
+          && words.startsWith(p.group + '. ' + (p.mode ? 'With ' + (p.mode + 1) + ' voices. ' : '')) && (p.saved || /\. Best (from [A-G]#?\d to [A-G]#?\d|around middle C)\.$/.test(words));
       }));
     const finger = matchMedia('(pointer: coarse)').matches;
     const high = (node) => node.getBoundingClientRect().height;

@@ -525,7 +525,7 @@ const ARRANGE = (() => {
     parts.heads.dataset.was = heads;
     parts.heads.replaceChildren(...parts.first, ...rows.map((t) => (unitAt(t + 1)
       ? el('div', { className: 'arr-lane', data: { track: t } }, key('choose', String(t + 1), { show: 'choose' }, 'loop-number'),
-        el('div', { className: 'loop-who' }, shown('name', 'h2'), shown('arrLane', 'p', 'quiet')),
+        el('div', { className: 'loop-who' }, shown('name', 'h2', '', { role: 'none' }), shown('arrLane', 'p', 'quiet')),
         key('mute', 'M', { show: 'mute' }, 'loop-mute'), key('solo', 'S', { show: 'solo' }))
       : el('div', { className: 'arr-lane arr-gone quiet' }, el('b', {}, String(t + 1)), 'No instrument at this place'))));
     paintLoops();

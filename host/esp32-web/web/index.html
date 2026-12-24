@@ -379,15 +379,15 @@
   <div class="columns">
     <div>
 <!-- shared: wifi -->
-      <div id="setup" role="status" hidden>
-        <h1 id="setup-title"></h1>
+      <div id="setup" hidden>
+        <h1 id="setup-title" tabindex="-1"></h1>
         <p id="setup-text"></p>
         <p id="setup-address"></p>
         <p id="setup-more"></p>
       </div>
-      <div id="wifi-head"><h2 id="wifi-title"><svg aria-hidden="true"><use href="#i-aerial"/></svg>Wi-Fi</h2></div>
+      <div id="wifi-head"><h2 id="wifi-title" tabindex="-1"><svg aria-hidden="true"><use href="#i-aerial"/></svg>Wi-Fi</h2></div>
       <p id="wifi-now"></p>
-      <p id="wifi-problem" class="problem" role="status" hidden></p>
+      <p id="wifi-problem" class="problem" hidden></p>
       <div class="bar" id="wifi-bar">
         <button class="key" id="wifi-scan">Look for networks</button>
         <button class="key" id="wifi-again" hidden>Try again now</button>
@@ -396,10 +396,10 @@
       <ul id="networks" class="rows"></ul>
       <form id="join" hidden>
         <h3>Join <span id="join-name"></span></h3>
-        <label for="join-pass">Password</label>
+        <label for="join-pass">Password<span id="join-for" class="sr"></span></label>
         <input type="password" id="join-pass" autocomplete="off" maxlength="64">
         <label class="check"><input type="checkbox" id="join-show"><span>Show password</span></label>
-        <button class="key strong">Join</button>
+        <button class="key strong" id="join-go">Join</button>
       </form>
       <a class="key" id="setup-leave" href="#play" hidden></a>
 <!-- /shared -->
@@ -411,7 +411,7 @@
           <label><input type="radio" name="band" value="1"><span>In a band</span></label>
         </fieldset>
         <span class="named"><label class="check"><input type="checkbox" data-setting="bandkeys"><span>The band uses the keyboard plugged in here</span></label><button class="info" data-help="bandkeys"></button></span>
-        <p id="band-now" role="status"></p>
+        <p id="band-now"></p>
         <div id="band-more" hidden>
           <p id="band-plays" class="quiet"></p>
           <div class="bar">

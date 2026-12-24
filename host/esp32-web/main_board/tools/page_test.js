@@ -347,8 +347,8 @@
 
     await test('scan now looks', async () => { await fetch('/__free?0'); await until(() => !$('near').children.length); $('scan').click(); }, () => /^Looking/.test($('scan-text').textContent) && $('scan').disabled);
     await test('the board looks too', async () => { if (await server('/__scans') !== 1) throw new Error('it was not asked'); }, () => true);
-    await test('and says when there is nobody', null, () => /^No instruments found\. Is it/.test($('scan-text').textContent) && !$('scan').disabled);
-    await test('what turns up goes into the list', () => fetch('/__free'), () => $('near').children.length === 1 && $('scan-text').textContent === '1 instrument found' && /^SID ?SID 01/.test(said(row())));
+    await test('and says when there is nobody', null, () => $('scan-text').textContent === 'Drums 00F2 wants to join' && !$('scan').disabled);
+    await test('what turns up goes into the list', () => fetch('/__free'), () => $('near').children.length === 1 && $('scan-text').textContent === '1 instrument found. Drums 00F2 wants to join' && /^SID ?SID 01/.test(said(row())));
 
     await test('one that asks by itself is apart', null, () => shown($('found-box')) && $('found').children.length === 1 && /^Drums ?Drums 00F2/.test(said($('found').children[0])));
     await test('it is there at once', () => $('found').querySelector('button').click(), () => units().some((u) => u.id === 'A0B0C00000F2' && u.here) && !shown($('found-box')));

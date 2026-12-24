@@ -107,6 +107,7 @@ function showState() {
   showWifi();
   showSetup();
   showStats();
+  wifiNews();
   lightFader.show(state.settings.light);
   SKIN.band(state.settings.skin);
   showFirmware(state.system);
@@ -283,8 +284,10 @@ function buildCard({ place, id }) {
   c.title = el('button', { className: 'tune-name', onclick: () => {
     tuneLists.delete(id);
     c.near = null;
-    if (!showsTunes.delete(id)) showsTunes.add(id);
+    const opens = !showsTunes.delete(id);
+    if (opens) showsTunes.add(id);
     showUnits();
+    if (opens) goTo(cards.get(place).tunes.querySelector('h3'));  // the list is at the end of the card
   } });
   c.time = el('span', { className: 'time' });
   c.progress = el('i');
@@ -315,7 +318,7 @@ function buildCard({ place, id }) {
   c.settings = el('div', { className: 'unit-settings', hidden: true });
   // A group with the name of the instrument, or every card has the same Volume, Mute and Settings
   c.card = el('li', { className: 'unit', data: { place, key: id } }, c.group = el('div', { className: 'unit-group', role: 'group' },
-    c.pick, el('div', { className: 'who-box' }, el('div', { className: 'named' }, el('i', { className: 'notes', 'aria-hidden': 'true' }), c.name), c.about, c.who,
+    c.head = el('h3', { className: 'sr' }), c.pick, el('div', { className: 'who-box' }, el('div', { className: 'named' }, el('i', { className: 'notes', 'aria-hidden': 'true' }), c.name), c.about, c.who,
       c.knobLine = el('p', { className: 'quiet' }, c.knobs, ' on its own page'),
       named(el('label', { className: 'check always' }, c.always, el('span', {}, 'Always connect this instrument')), 'always'),
       c.sharesBox = named(el('label', { className: 'check shares' }, c.shares, el('span', {}, 'The band uses the keyboard plugged into it')), 'shares')),
@@ -560,7 +563,7 @@ function drawTunes(place) {
     c.tuneRows = el('ol', { className: 'tune-list', 'aria-label': 'Tunes on ' + u.name });
     c.tuneWords = el('p', { className: 'quiet', role: 'status' });
     c.reload = el('button', { className: 'key', onclick: () => { loadTunes(c.u); drawTunes(place); } }, 'Load the list again');
-    c.tunes.replaceChildren(named(el('h3', {}, 'Tunes on ' + u.name), 'tunes'), el('div', { className: 'pair' }, c.find, c.reload), c.tuneWords, c.tuneRows);
+    c.tunes.replaceChildren(named(el('h3', { 'aria-level': 4, tabIndex: -1 }, 'Tunes on ' + u.name), 'tunes'), el('div', { className: 'pair' }, c.find, c.reload), c.tuneWords, c.tuneRows);
   }
   const words = c.find.value.toLowerCase().split(/\s+/).filter(Boolean);
   const all = why ? [] : list?.tunes || [];
@@ -626,10 +629,12 @@ function showUnit(u, c) {
   c.card.classList.toggle('chosen-unit', chosen);
   c.card.classList.toggle('away', !u.here);
   c.pick.setAttribute('aria-pressed', chosen);
-  c.pick.setAttribute('aria-label', 'Play ' + u.name + ' with your keyboard');  // pressed says the rest
+  const words = chosen ? 'You play this' : 'Play this';
+  text(c.pick.querySelector('span'), words);
+  c.pick.setAttribute('aria-label', words + ', ' + u.name);  // with the words that are on it, the heading of the list names them
   c.group.setAttribute('aria-label', u.name);
+  text(c.head, u.name);
   c.pick.classList.toggle('lit', chosen);
-  text(c.pick.querySelector('span'), chosen ? 'You play this' : 'Play this');
   // Not while somebody types there. After Enter it shows the name that the board has made of it
   const [typed, old] = c.renamed || [];
   if ((document.activeElement !== c.name || (c.name.value === typed && u.name !== old)) && c.name.value !== u.name) c.name.value = u.name;
@@ -706,7 +711,7 @@ function drawSettings(place) {
   if (!c) return;
   c.rows.clear();
   const rows = listOf(place)?.rows.filter((r) => !onCard(r.number));
-  c.settings.replaceChildren(named(el('h3', {}, 'Settings of ' + unitName(place)), 'unit_settings'),
+  c.settings.replaceChildren(named(el('h3', { 'aria-level': 4 }, 'Settings of ' + unitName(place)), 'unit_settings'),
     rows ? el('div', { className: 'setting-list' }, ...rows.map((r) => settingRow(place, r))) : el('p', { className: 'quiet' }, 'Asking the instrument'));
   showMarks();
 }
@@ -745,7 +750,10 @@ function showNear() {
   const near = state.band.found.filter((f) => f.free);
   const since = performance.now() - lookedAt;
   const looking = since < LOOKING, scanned = since < 15000;
-  const result = near.length ? near.length + (near.length === 1 ? ' instrument found' : ' instruments found') : 'No instruments found. Is it switched on, near, and in no other band?';
+  const asks = state.band.found.filter((f) => !f.free);  // the list below, Wants to join
+  const result = [near.length && near.length + (near.length === 1 ? ' instrument found' : ' instruments found'),
+    asks.length && (asks.length === 1 ? (asks[0].name || KINDS[asks[0].kind]) + ' ' + asks[0].mark + ' wants to join' : asks.length + ' instruments want to join')]
+    .filter(Boolean).join('. ') || 'No instruments found. Is it switched on, near, and in no other band?';
   text($('scan-text'), looking ? 'Looking for instruments' : scanned ? result : '');
   setOff($('scan'), looking);
   const fresh = near.filter((f) => !toldNear.has(f.id));

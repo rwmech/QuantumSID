@@ -1,6 +1,6 @@
 # Screen readers and the keyboard
 
-How the web pages have to be built so that somebody who does not see them, or uses no mouse, can play in the band. First checked on 2026-12-23 at da6af5b. The pages of the SID, the synth and the MIDI bridge, and Live, Knobs and Settings of the main board were mended after that and measured again the same day. The Looper and the Arranger were not touched, what is open there is below.
+How the web pages have to be built so that somebody who does not see them, or uses no mouse, can play in the band. First checked on 2026-12-23 at da6af5b. The pages of the SID, the synth and the MIDI bridge, and Live, Knobs and Settings of the main board were mended after that and measured again the same day. Of the Looper and the Arranger only the headings, the names, the live regions and the keys that lost the focus when they went off are mended, what is open there is below.
 
 What each statement rests on:
 - Measured: read from the accessibility tree, or seen after real key events, with the mocks in Brave, by tools/reader
@@ -11,7 +11,7 @@ No real screen reader was in this. What only a person with one can find out has 
 
 ## Rules for whoever builds a page
 
-- Every control has a name that makes sense alone: "Delete Second tune" and not "Delete". What is printed on it is part of the name, at the start if possible. M, S, + and - need an `aria-label`.
+- Every control has a name that makes sense alone: "Delete Second tune" and not "Delete". The words that are printed on it are part of the name, in their order and at the start if possible: "Play this, SID" and not "Play SID with your keyboard". M, S, + and - need an `aria-label`.
 - Use button, input, select, table, dialog. A `role` is a promise to build its keys too.
 - State goes in an attribute: `aria-pressed`, `aria-expanded`, `aria-current`, `aria-selected`. The name stays the same while the state changes. "Record, pressed", never "Stop recording, pressed".
 - Each screen has one heading of level 1 that says which one it is, hidden for the eye (`class="sr"`) where the look has another one. A title that changes, such as the sound or the tune, is `aria-level="2"`. Each area has a heading of level 2, hidden where the look has none.
@@ -33,7 +33,7 @@ In web/app.js, in the part that both pages load:
 - `say(text)` for results, `toast(text)` for what is seen as well, `toast(text, true)` for errors. Nothing else on a page needs `role="status"` for a result.
 - `setOff(node, off)` in place of `node.disabled = off`, `setHidden(node, hidden, ...others)` in place of `node.hidden = hidden`, and `drawAgain(list, draw, ...others)` around whatever builds a list again. Each keeps the focus on something: on the same control if it is still there, else on the next one, else on the first of the others that can take it.
 - `quietFor(ms)` makes every `role="status"` of the page silent, and `speakFromNow()` ends that. It is so until 1.5 s after the board is connected, and for 1.5 s after each change of the screen: what stands there is no news. `say` is not touched by it.
-- `stepsInWords(input, words)` for a slider with finer steps than its words: one press of an arrow goes on until the words are others. `fader` does it by itself.
+- `askJoin(name, typed, body)` joins a Wi-Fi, and `wifiNews()` says what has come of it. A page calls that one for each state that comes in.
 - `sayFound(count)` says how many a search has found, 0.7 s after the last letter.
 - `goTo(node)` and `goToFirst(...nodes)` put the focus somewhere on purpose.
 - `assist(name)` reads a setting under Assistance. A new one is one entry in `ASSIST`: name, choices with the default first, one line of help. The event "assist" says that one was changed.
@@ -53,8 +53,10 @@ In a form, Enter in a text field presses the first submit key, and a `<button>` 
 | Choose a sound on the SID | 39 messages for Piano, 28 for Upright Bass | At most 2 |
 | Map a knob | Worked | Works, and with Shift and F2 from the control if there are fewer stops for Tab |
 | Know which screen it is | The heading was "You play SID" or the name of the sound | Live, Player and so on |
-| Open a screen | Sounds said 3 bits, Live 6 | At most 1, on every screen but the Looper |
+| Open a screen | Sounds said 3 bits, Live 6 | At most 1, on every screen. The Looper says nothing |
 | Open the list of guides | The focus stayed outside, and Tab left it open behind | The focus is on its heading, Escape goes back to the key, Tab out closes it |
+| Join a Wi-Fi | Neither success nor what was wrong was said plainly, and the focus was gone | "Joining Example network", then that it has joined and the address. If it is refused, why, and the focus is in the password |
+| Know which instruments are near | "No instruments found" while one stood under "Wants to join" | Both lists are in what is said |
 | Follow the guide | Next said nothing, Tab fell off the page | Each step is read from its heading, Tab stays in the card |
 | Save a sound under a name with Enter | Enter was Cancel | Saved |
 | Play a SID tune | Worked, but it was not said which one plays | "Plays Second tune", also after Play, Next and a song. One that starts by itself is not said |
@@ -86,10 +88,9 @@ Looper, web_main/loops.js:
 - 1151. Record changes its name and its state: "Stop recording SID 2, pressed". Fix: the name stays. 3 lines, also at 1167.
 - 290. Two takes in a row are both "Undo the take of SID 2", so an undo that worked sounds like one that did not. Fix: say "Undone: take of SID 2". 3 lines.
 - 1851. The outputs of the note line are made again when the cursor goes from a note to an empty step, and with them the message. Goes with the grid.
-- 673. "Clear" disables itself while it has the focus. Measured: the focus is gone. Fix: `aria-disabled`, or focus the steps. 2 lines.
 - loops_look.js:67. The counter is plain text that changes with every step. It is not said, but a reader that stands on it loses its place. Fix: `role="img"` with a name for bar and beat, as on the Live page. 2 lines.
 
-Mended there: the heading of level 1 is the name of the view, and that of the instrument is of level 2. A view that is added gets its heading from its name in `VIEWS`. The values of the note line, of the bars and of a block are no longer read out at each change.
+Mended there: the heading of level 1 is the name of the view, and that of the instrument is of level 2. The clock, the song, the loops and the pattern have a heading, hidden for the eye. Stop, Stop song, Clear, Half and the keys for the length of bars keep the focus when they go off. The place in the steps is said only while the focus is in them. A view that is added gets its heading from its name in `VIEWS`. The values of the note line, of the bars and of a block are no longer read out at each change.
 
 Arranger, web_main/arrange.js:
 - 426. Earlier and Later move the block and say nothing. Fix: say "Block 3 of 9". 2 lines.
@@ -99,6 +100,7 @@ Arranger, web_main/arrange.js:
 - 577. The name of a scene says "Drag it onto the order". Add "or press To the order". 1 line.
 
 All pages:
+- A press of an arrow on the volume is 1 of 255 and is said in percent, so two presses in a row can sound the same.
 - The guide says some things only to the eye: "a lit lamp is good", "a hollow red lamp", "the lit key". The state is in the names, so nothing is missing, but the words do not help. Goes with the levels Short, Normal and Full.
 - Small keys: the i is 18 px and the small knob 16 by 15 px. WCAG 2.5.8 wants 24 by 24 px, or enough room around a smaller one. That room was not measured. For a finger they are 24 px with a larger edge around them, and 44 px. Bigger ones for the mouse too would change the look for everybody, so that is for the owner to decide.
 
@@ -136,7 +138,9 @@ Everything that can be dragged has another way: bars through Copy, Paste and Mov
 | "Stopped by a key" and what is wrong with the sound module | polite, on every screen |
 | The keyboard is unplugged or connected | polite. Left out with "Results only" |
 | An instrument has joined, gone for 5 s or come back | polite. Not kept until a take is over yet. Left out with "Results only" |
-| An error, the connection is lost | `role="alert"`. During a take only a lost connection is said at once |
+| An error | `role="alert"`. It is meant to wait until a take is over, which is not built yet |
+| The connection is lost | `role="alert"`, once it is gone for 5 s, also during a take. That it is back only if the loss was said. The notice on the page is there at once |
+| How many networks or instruments were found, and what has come of joining a Wi-Fi | polite, once. A refusal is an error |
 | A value while a fader is moved with the keys | by the fader itself, no live region |
 | A value while a knob of the keyboard is turned | nothing. One hears it |
 | Which knob was turned while mapping | polite, as it is today |
@@ -188,14 +192,14 @@ For people with low vision who use the skins:
 Both tools need Python and Brave, and the Looper's mock needs g++. They open no window and make no sound.
 
 - `python tools/reader/check_pages.py` starts the mocks and goes over every screen, tab, sheet and window. It ends with 1 if something is wrong. Parts can be run alone:
-  - `names`: a control, a graphic or a table without a name, something without a role that takes the focus, no title or language, not one heading of level 1 with the name of the screen, more than 1 message when it opens. 4 minutes with `sounds`
+  - `names`: a control, a graphic or a table without a name, something without a role that takes the focus, no title or language, not one heading of level 1 with the name of the screen, a heading of an area that is missing or stands there twice, a name without the words that are printed on the control, more than 1 message when it opens. 4 minutes with `sounds`
   - `press`: presses every control with a real key, and the focus must not be on `body` after it. 6 minutes
   - `sounds`: choosing a sound gives at most 2 messages
-  - `tasks`: adding an instrument, one that goes and comes back, the guide, the help, the digits, the tempo, a question, the tune that plays, the volume, the keyboard, the search, leaving the first setup
+  - `tasks`: adding an instrument, one that goes and comes back, the guide, the help, the digits, the tempo, a question, the tune that plays, the volume, the keyboard, the search, leaving the first setup, joining a Wi-Fi, a connection that drops, the window that maps a knob, stopping the song
   - `assist`: each setting under Assistance on and off, after a reload, and in a browser that refuses localStorage
   - `--only sid`, or band, looper, bridge, synth. `--width 1024 --height 768 --touch` for a tablet
 - It was run on the pages as they were at a076da2 first and failed 26 times there.
-- What is known and not mended yet is in `KNOWN` in that script. Take the line out with the fault. Today that is the headings, the loose bits and the tables of the Looper and the Arranger.
+- What is known and not mended yet is in `KNOWN` in that script. Take the line out with the fault. It is empty today.
 - `python tools/reader/reader.py` is the blind reviewer's tool: it shows a page only as a reader gets it, and presses keys. `check URL` runs the check of names on one page. Same names in one place, names of one letter, headings that skip a level and sliders without a unit are listed and do not fail it.
 - The blind reviewer is somebody who gets the tasks of the table above, the address of a mock and this tool, and is told not to open the source, the styles or a picture. The report is what could not be found out from what was said. Every new view goes through it before the review of the code.
 - Do not edit a page while a check runs: the mocks read the files at each request.
