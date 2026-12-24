@@ -1,6 +1,6 @@
 # Screen readers and the keyboard
 
-How the web pages have to be built so that somebody who does not see them, or uses no mouse, can play in the band. First checked on 2026-12-23 at da6af5b. The pages of the SID, the synth and the MIDI bridge, and Live, Knobs and Settings of the main board were mended after that and measured again the same day. The Looper and the Arranger were mended with the Tracker, which was built that way from the start. The sheet with the songs is what is open there, see below.
+How the web pages have to be built so that somebody who does not see them, or uses no mouse, can play in the band. First checked on 2026-12-23 at da6af5b. The pages of the SID, the synth and the MIDI bridge, and Live, Knobs and Settings of the main board were mended after that and measured again the same day. The Looper and the Arranger were mended with the Tracker, which was built that way from the start. What is open there is below.
 
 What each statement rests on:
 - Measured: read from the accessibility tree, or seen after real key events, with the mocks in Brave, by tools/reader
@@ -66,7 +66,7 @@ In a form, Enter in a text field presses the first submit key, and a `<button>` 
 | Record to a count-in | Can be started and ended. When the lead-in, the take or the end of it comes is not said | "Lead-in" or "Waits for your first key", "Recording", then nothing until "Recorded 1 bar, 1 note on Drums" |
 | Fix a note | Hardly. In the steps only "Bar 1, step 1.2" is said and not the note | The steps are a grid. Each cell says its note or that it is empty, and Tab leads out |
 | Build a song of scenes | Works: blocks and cells have full names and arrow keys | "Block 2 of 3" after a move, what was added, and each row of the table has its heading |
-| Save and open a song | Works, but the focus is lost after each answer, and Open says nothing | Not touched |
+| Save and open a song | Works, but the focus is lost after each answer, and Open says nothing | "Saved as Verse idea", "Opened Verse idea", and the focus stays in the row |
 
 Every control of the Player, Sounds, MIDI and Settings of the SID, of Live, Knobs and Settings of the main board and of both small pages was pressed with a real key, 503 in all. The focus was on the page after each. Before, 18 of them lost it.
 
@@ -74,11 +74,7 @@ What is good already and has to stay: titles, language, landmarks and a heading 
 
 ## Open
 
-The sheet with the songs, web_main/song.js and loops.js. A new sheet comes with lane/song-file. Look there which of these are left:
-- It is built again after every answer and every list, and the focus goes with it. Measured after Save, Rename with Escape, Delete with Escape and Open. Fix: `drawAgain`, after Delete the next row.
-- Rename, Duplicate, Download and Delete have the same name in every row. Fix: `aria-label` with the name of the song.
-- "Delete? This can not be undone" starts on Delete. The source says the least harmful key gets the focus. Fix: Cancel.
-- Open says nothing. Fix: "Opened First tune, 52 bars".
+The File sheet has nothing open that is known: the focus stays in it, each key of a row names its song, a question starts on Cancel, and Open says what it has opened. main_board/tools/file_sheet_test.py goes through it, over each of the three views.
 
 The steps and the rows of the Tracker:
 - Letters write notes from anywhere on the Looper from the start, which breaks WCAG 2.1.4, level A. "Only in the steps" under Assistance ends that. Decided by the owner on 2026-12-23 for all of Assistance: as before from the start.
@@ -181,7 +177,7 @@ Both tools need Python and Brave, and the Looper's mock needs g++. They open no 
 
 - `python tools/reader/check_pages.py` starts the mocks and goes over every screen, tab, sheet and window. It ends with 1 if something is wrong. Parts can be run alone:
   - `names`: a control, a graphic or a table without a name, something without a role that takes the focus, no title or language, not one heading of level 1 with the name of the screen, a heading of an area that is missing or stands there twice, a name without the words that are printed on the control, more than 1 message when it opens. 4 minutes with `sounds`
-  - `press`: presses every control with a real key, and the focus must not be on `body` after it. 6 minutes
+  - `press`: presses every control with a real key, the three views of the song and the File sheet too, and the focus must not be on `body` after it. 12 minutes
   - `sounds`: choosing a sound gives at most 2 messages
   - `tasks`: adding an instrument, one that goes and comes back, the guide, the help, the digits, the tempo, a question, the tune that plays, the volume, the keyboard, the search, leaving the first setup, joining a Wi-Fi, a scan that nobody asked for, a connection that drops, the window that maps a knob, stopping the song
   - `assist`: each setting under Assistance on and off, after a reload, and in a browser that refuses localStorage
@@ -201,7 +197,7 @@ For the bench, with headphones and eyes closed. Narrator is part of Windows. Ctr
 - 1 minute. Turn a knob of the keyboard that is mapped. Does it start to talk? It should not.
 - 3 minutes, Looper. Find "Record after a lead-in" with Tab, press Space, play four bars, press Space again. Did a voice talk over the clicks or the take? Did you know when the take began and that it had ended?
 - 3 minutes. Go on with Tab to "Steps of the loop". Arrows down. Do you hear which note is there? Press Delete on one. Do you know that it is gone? Get out with Tab.
-- 2 minutes. Find the Song key, save under a new name, open another song. Were you told that it was saved and what is open? Where are you afterwards, does Tab go on from the sheet?
+- 2 minutes. Find the File key, save under a new name, open another song. Were you told that it was saved and what is open? Where are you afterwards, does Tab go on from the sheet?
 - 2 minutes, page of the SID, Sounds. Type "bass" in the search, arrow down, Enter. How long does it talk before you can go on?
 - 1 minute. Pull the power of the SID. Are you told on the main board?
 - 1 minute. Anything you had to open your eyes for: write down where.

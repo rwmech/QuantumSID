@@ -214,7 +214,7 @@ esp_err_t get_song(httpd_req_t *req)
     const FileHeld held;
     const size_t size = loops::write_song(query_number(req, "date", 0));
     if (!size) {
-        return refuse(req, "507 Insufficient Storage", "A song without notes, or one larger than a MIDI file of 512 KB, can not be written");
+        return refuse(req, "507 Insufficient Storage", loops::why_not_written());
     }
     httpd_resp_set_type(req, "audio/midi");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");

@@ -138,7 +138,8 @@ const picked = new Set();
 // that only becomes visible with its words is mostly not read. bad: an error, read at once. Results and
 // errors have a region each, and of two results at the same moment the later one is said. An error is
 // never lost: it waits until the one before it has stood for a second, and errors that wait are said
-// together. While hush() is true both wait. The Looper sets it, so that nobody talks into a take
+// together. While hush() is true both wait: the page of the main board has it so while a take is
+// counted in or recorded, see loops.js
 let hush = () => false;
 const toSay = { said: [], alarm: [] }, sayTimers = {};
 let alarmUntil = 0;  // the last error has stood for a second then

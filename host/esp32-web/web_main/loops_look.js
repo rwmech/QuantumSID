@@ -65,7 +65,7 @@ const LOOK = (() => {
   const transport = () => el('div', { className: 'loop-transport', role: 'group', 'aria-label': 'Clock and recording' },
     el('h2', { className: 'sr' }, 'Clock'),
     views(),
-    set(key('shelf', 'Song', { show: 'shelf' }, 'loop-file'), small('', 'loop_shelf')),
+    set(key('shelf', el('b', {}, 'File'), { show: 'shelf' }, 'loop-file'), small('', 'loop_shelf')),
     set(key('run', 'Run', { show: 'run' }), key('halt', 'Stop', { show: 'halt' })),
     set(el('span', { className: 'loop-count', role: 'img', 'aria-label': 'Bar 1, beat 1', data: { show: 'counter' } }), el('span', { className: 'loop-beats', 'aria-hidden': 'true', data: { show: 'beats' } })),
     set(small('Tempo', 'loop_tempo'), key('slower', '\u2212', {}), el('input', { type: 'text', inputMode: 'decimal', size: 6, 'aria-label': 'Tempo in beats a minute', data: { do: 'tempo', show: 'tempo' } }), key('faster', '+'), key('tap', 'Tap')),
@@ -76,7 +76,7 @@ const LOOK = (() => {
     set(key('undo', 'Undo', { show: 'undo', map: 'loopundo' }), key('redo', 'Redo', { show: 'redo' })),
     set(small('Step', 'loop_step'), pick('step', 'Length of a step')));
 
-  // The song: its order of scenes. What is kept on the board is in the sheet that the Song key
+  // The song: its order of scenes. What is kept on the board is in the sheet that the File key
   // at the top opens, loops.js fills it
   const song = () => el('div', { className: 'loop-songbar', role: 'group', 'aria-label': 'Song' },
     el('h2', { className: 'sr' }, 'Song'),
@@ -102,8 +102,8 @@ const LOOK = (() => {
     page: () => [
       show('viewName', 'h1', 'sr'),  // which view it is, for a screen reader. The name of the instrument is a level below
       transport(),
-      el('div', { className: 'loop-shelf', hidden: true, role: 'region', 'aria-label': 'Songs on the board', data: { box: 'shelf' } }),
-      el('div', { className: 'loop-recover notice', hidden: true, role: 'group', 'aria-label': 'Recovery copy', data: { show: 'recover' } }),
+      el('dialog', { className: 'loop-shelf', tabIndex: -1, data: { box: 'shelf' } }),
+      el('div', { className: 'loop-recover notice', hidden: true, role: 'group', 'aria-label': 'Recovery copies', data: { show: 'recover' } }),
       song(),
       el('div', { className: 'loop-offer', hidden: true, role: 'region', 'aria-label': 'What is in the MIDI file', data: { box: 'song' } }),
       show('kept', 'p', 'notice loop-notice'),

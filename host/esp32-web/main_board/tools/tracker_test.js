@@ -856,6 +856,79 @@
     await until(() => at().track === 0);
   }
 
+  // The song as a file: the sheet is the same in every view, and an edit here makes the song unsaved
+  async function saved() {
+    const sheet_ = () => one('.loop-shelf'), asks = () => one('.loop-ask'), copies_ = () => $$('.loop-recover .loop-copy', all);
+    const inSheet = (what, name) => $$('[data-do="' + what + '"]', sheet_()).find((n) => name === undefined || n.dataset.name === name);
+    const songIs = (name, unsaved) => {
+      const s = state.loops.song, words = 'File, ' + (name || 'Untitled') + (unsaved ? ', not saved' : name ? ', saved' : '');
+      return s.name === name && s.unsaved === unsaved && up('shelf').getAttribute('aria-label') === words;
+    };
+    const reply = async (words, typed) => {
+      await until(() => asks());
+      if (typed !== undefined) asks().querySelector('input').value = typed;
+      $$('[data-do="shelfAnswer"]', asks()).find((n) => n.textContent === words).click();
+    };
+    const all_ = async () => JSON.stringify([await onBoard().then((s) => [s.order, s.scenes]), await events(0, 0), await events(0, 1), await events(1, 0), await events(1, 2)]);
+    await test('the File key opens its sheet over the rows', () => { up('shelf').focus(); up('shelf').click(); }, () => sheet_().open && sheet_().contains(document.activeElement) && !!inSheet('shelfNew'));
+    await test('and Save as keeps the song', async () => { inSheet('shelfSaveAs').click(); await reply('Save', 'Rows'); }, () => songIs('Rows', false) && !asks(), 8000);
+    await until(() => inSheet('shelfOpen', 'Rows'));
+    await test('no key pressed in the sheet is one for the rows, the order or the scenes', async () => {
+      const was = await all_(), place_ = JSON.stringify([at(), cell]);
+      inSheet('shelfOpen', 'Rows').focus();
+      for (const code of ['KeyZ', 'Digit4', 'Delete', 'Insert', 'Minus', 'ArrowDown', 'ArrowRight', 'PageDown', 'End']) type(code);
+      await wait(600);
+      if (await all_() !== was) throw new Error('something was written');
+      if (JSON.stringify([at(), cell]) !== place_) throw new Error('the cursor went on');
+    }, () => songIs('Rows', false) && sheet_().contains(document.activeElement));
+    await test('Escape closes it, and the File key has the focus', () => type('Escape'), () => !sheet_().open && document.activeElement === up('shelf'));
+    const EDITS = [
+      ['a note that is typed', () => { inRows(); toTop(); type('ArrowDown'); type('KeyZ'); }],
+      ['a note that is deleted', () => { inRows(); toTop(); type('Delete'); }],
+      ['Insert, which moves the rest of the column', () => { inRows(); toTop(); type('Insert'); }],
+      ['a bar more for a block', () => { inOrder(); line(0).click(); press_('arrMore'); }],
+      ['a block that is deleted', () => { inOrder(); line(1).click(); type('Delete'); }],
+      ['another pattern in a scene', () => { inScenes(); cellOf(0, 0).click(); press_('trkMore'); }],
+      ['another name of a scene', () => { inScenes(); cellOf(1, 0).click(); enter(one('.trk [data-do="arrName"]'), 'Middle'); }],
+    ];
+    for (const [words, edit] of EDITS) {
+      const was = await all_();
+      await test(words + ' makes the song unsaved', edit, async () => songIs('Rows', true) && await all_() !== was);
+      await test('and Undo takes it back, which the board counts as a change too, as on the Looper', () => up('undo').click(), async () => songIs('Rows', true) && await all_() === was);
+      await until(settled);
+      await test('Save asks nothing', () => saveOnBoard(), () => songIs('Rows', false) && !question);
+    }
+    await test('Redo is a change', () => up('redo').click(), () => songIs('Rows', true) && doc.scenes[1].name === 'Middle');
+    const changed = await all_();
+    await test('New asks, and says that a copy is kept', async () => { up('shelf').click(); await until(() => inSheet('shelfNew')); inSheet('shelfNew').click(); },
+      () => /^Rows has changes that are not saved\. Save them before a new song begins\? If not, the board keeps a copy\./.test(asks()?.textContent));
+    await test("Don't save empties the rows", async () => { await reply("Don't save"); }, () => songIs('', false) && !doc.order.length && /No song yet/.test(one('.trk-empty').textContent) && at().row === 0, 8000);
+    await test('and offers the copy above them', null, () => copies_().length === 1 && visible(copies_()[0]) && /^Unsaved changes of Rows, kept/.test(copies_()[0].textContent));
+    openShelf(false);
+    await test('none of the notes of the song before are left in the rows', null, () => !copyNow()?.events.length);
+    await test('a note in the new song is in the new song', async () => { await until(() => copyNow()); inRows(); toTop(); type('KeyZ'); }, async () => {
+      const there = await events(0, slotOf(0));
+      if (there.length !== 1 || !songIs('', true)) throw new Error(there.length + ' notes, ' + up('shelf').getAttribute('aria-label') + ', ' + state.loops.song.unsaved + said());
+      return true;
+    });
+    await undo(() => songIs('', false));
+    await test('the copy brings the rows back as they were, not saved', () => copies_()[0].querySelector('[data-do="recoverOpen"]').click(),
+      async () => songIs('Rows', true) && await all_() === changed && !copies_().length && shows(0, 0, 'C-4') && doc.scenes[1].name === 'Middle', 8000);
+    await test('Undo there has nothing of the song before', null, () => state.loops.past.undos === 0);
+    await test('a click on another block after that goes there', () => { inOrder(); line(1).click(); }, () => at().entry === 1 && at().row === 32);
+    await test('Open saved asks, and shows the saved one', async () => { up('shelf').click(); await until(() => inSheet('shelfOpen', 'Rows')); inSheet('shelfOpen', 'Rows').click(); await reply("Don't save"); },
+      () => songIs('Rows', false) && !songOld && doc.scenes[1].name !== 'Middle' && copies_().length === 1, 8000);
+    openShelf(false);
+    const kept = await all_(), was = socket;
+    await test('a saved song is open again after a restart of the board, and the rows are its rows', async () => { inRows(); toTop(); await real('/__restart'); },
+      async () => socket && socket !== was && songIs('Rows', false) && fresh() && !songOld && await all_() === kept && !!copyNow() && shows(0, 0, 'C-4'), 15000);
+    await test('and an edit makes it unsaved there too', () => { inRows(); toTop(); type('ArrowDown'); type('KeyZ'); }, async () => songIs('Rows', true) && await notes(0, 0) === 5);
+    await undo(async () => await all_() === kept);
+    await test('the copy can be thrown away', () => copies_()[0].querySelector('[data-do="recoverDrop"]').click(), () => !copies_().length && songIs('Rows', true));
+    inRows();
+    toTop();
+  }
+
   // The instrument of the cursor is taken out of the band by somebody else
   async function leaves() {
     await test('an instrument that goes while the cursor is in it: no key writes until somebody goes somewhere', async () => {
@@ -865,12 +938,13 @@
       await until(() => state.band.chosen === 2 && at().track === 1);
       type('ArrowDown', {}, 3);
       quietToast();
-      const before = await count(), row = at().row;
+      const row = at().row;
       await post('/api/band', { do: 'remove', place: 2, id: unitAt(2).id });
       await until(() => !unitAt(2), 9000);
       await until(() => toastIs(/instrument the cursor was in is gone/));
       if (at().row !== row) throw new Error('the cursor went to row ' + at().row);
       quietToast();
+      const before = await count();  // its loops went with it
       for (const code of ['KeyZ', 'Delete', 'Insert', 'Digit4']) type(code);
       type('ArrowUp', CTRL_);
       await wait(400);
@@ -971,7 +1045,7 @@
 
   async function afterRestart() {
     const was = socket;
-    await test('after a restart of the board the rows are those of the loops it has then', () => real('/__restart'), () => socket && socket !== was && /No song yet/.test(one('.trk-empty').textContent) && fresh() && !songPending && !songOld, 15000);
+    await test('after a restart of the board the rows are those of the loops it has then', () => real('/__restart?empty'), () => socket && socket !== was && /No song yet/.test(one('.trk-empty').textContent) && fresh() && !songPending && !songOld, 15000);
     await test('and the first note', async () => { await until(() => copyNow()); quietToast(); inRows(); toTop(); type('KeyZ'); }, async () => await notes(at().track, slotOf(at().track)) === 1 && !$('toast').classList.contains('show'));
   }
 
@@ -997,6 +1071,7 @@
       if (small.length) throw new Error(small.slice(0, 6).map((n) => (n.dataset.do || n.className) + ' ' + n.offsetWidth + 'x' + n.offsetHeight).join(', '));
       return true;
     });
+    await saved();
     await leaves();
     await full();
     await afterRestart();

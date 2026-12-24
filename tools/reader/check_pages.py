@@ -50,7 +50,7 @@ SMALL = REPO / "docs" / "manuals" / "tools" / "mock_small.py"
 MOCKS = {
     "sid": [WEB / "tools" / "mock_server.py"],
     "band": [WEB / "main_board" / "tools" / "mock_main.py"],
-    "looper": [WEB / "main_board" / "tools" / "mock_loops.py", "--demo"],
+    "looper": [WEB / "main_board" / "tools" / "mock_loops.py", "--demo", "--songs"],
     "bridge": [SMALL, "--manual", "bridge"],
     "synth": [SMALL, "--manual", "synth"],
 }
@@ -77,10 +77,10 @@ SCREENS = [
     ("band", "Settings", "#settings", "", True),
     ("band", "Guide", "#live", GUIDE, False),
     ("band", "Skin", "#live", SKIN, False),
-    ("looper", "Looper", "#looper", "", False),
-    ("looper", "Song sheet", "#looper", "$$('[data-do=shelf]')[0].click()", False),
-    ("looper", "Arranger", "#arranger", "", False),
-    ("looper", "Tracker", "#tracker", "", False),
+    ("looper", "Looper", "#looper", "", True),
+    ("looper", "Arranger", "#arranger", "", True),
+    ("looper", "Tracker", "#tracker", "", True),
+    ("looper", "File sheet", "#looper", "$$('[data-do=shelf]')[0].click()", True),  # the last one, as it opens other songs
     ("bridge", "MIDI bridge", "", "", True),
     ("synth", "Synth", "", "", True),
 ]
@@ -232,7 +232,7 @@ class Pages:
                 continue
             since = self.mark() if self.reader else 0
             self.open(page, where)
-            if every or page == "looper" and not do:
+            if not do if page == "looper" else every:
                 time.sleep(1.5)
                 loose, tops = self.said(since), self.js(TOPS)
                 if len(loose) > 1:
@@ -271,12 +271,16 @@ class Pages:
             self.open(page, where)
             if do:
                 self.js("void (%s)" % do)
-                time.sleep(.4)
+                time.sleep(.8)
             controls, lost, pressed, home = self.js(LIST), [], 0, self.js("location.href")
             for c in controls:
                 if c["away"] or c["href"] and not c["href"].startswith("#") or c["kind"] == "file":
                     continue
                 at = next((i for i, d in enumerate(self.js(LIST)) if d["key"] == c["key"] and d["n"] == c["n"]), None)
+                if at is None and do:  # Escape has closed what this is about
+                    self.js("void (%s)" % do)
+                    time.sleep(.8)
+                    at = next((i for i, d in enumerate(self.js(LIST)) if d["key"] == c["key"] and d["n"] == c["n"]), None)
                 if at is None:
                     continue
                 self.js("window.checkList[%d].focus()" % at)
@@ -304,6 +308,8 @@ class Pages:
                 if self.js("location.href") != home:
                     self.js("location.href = %s" % json.dumps(home))
                     time.sleep(.3)
+            if name == "File sheet":  # back to the song of the demo, for the parts that follow
+                self.js("act('/api/songs', { do: 'open', name: 'Night drive', unsaved: 'lose' })", True)
             self.test("%s, %s: %d controls pressed, the focus stays on the page" % (page, name, pressed), pressed and not lost, "%d lost it: %s" % (len(lost), lost))
 
     # Choosing a sound ------------------------------------------------------------------------------

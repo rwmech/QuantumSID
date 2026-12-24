@@ -175,6 +175,19 @@ def take(ears, what):
     test(what + ": then it is", re.search(r"(Recorded \d+ bars?|Nothing recorded).* on ", said) and "Something else" in said, said)
 
 
+def bars(ears, view):
+    """A bar more and a bar less change the length of the loop, and say the new one."""
+    was = ears.js("shownAt(trackNow()).bars")
+    for do, then in (("moreBars", was + 1), ("lessBars", was)):
+        ears.js("[...looper().querySelectorAll('[data-do=%s]')].find((n) => n.getClientRects().length).focus()" % do)
+        start = len(ears.said)
+        ears.press("Enter")
+        ears.until("shownAt(trackNow()).bars === %d" % then)
+        ears.settle(.5)
+        test("%s: %s says the new length, and keeps the focus" % (view, ears.now()[1]), ears.heard_since(start) == ["%d bar%s" % (then, "" if then == 1 else "s")] and ears.now()[0] == "button",
+             (ears.now(), ears.heard_since(start)))
+
+
 def sheet(ears, view):
     ears.js("DO.view(0, { dataset: { view: '%s' } })" % view.lower())
     ears.until("view === '%s' && copyNow()" % view.lower())
@@ -192,6 +205,7 @@ def sheet(ears, view):
             break
     else:
         test(view + ": the focus is on a cell with a name after each key", True)
+    bars(ears, view)
     ears.js("moveTo({ row: 1, field: 0 }); SHEET.place(true)")
     note(ears, view, grid)
 
@@ -230,6 +244,7 @@ def tracker(ears):
         test("Tracker: %s says what it did" % key, ears.now()[0] == "gridcell" and words in ears.heard_since(start), (ears.now(), ears.heard_since(start)))
     ears.press("Ctrl+z", "Ctrl+z")
     ears.settle(.5)
+    bars(ears, "Tracker")
     was = ears.js("copyNow().events.length")
     ears.js("document.querySelector('[data-do=trkHere]').focus()")
     start = len(ears.said)

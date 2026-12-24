@@ -633,6 +633,7 @@ function showUnit(u, c) {
   text(c.pick.querySelector('span'), words);
   c.pick.setAttribute('aria-label', words + ', ' + u.name);  // with the words that are on it, the heading of the list names them
   c.group.setAttribute('aria-label', u.name);
+  for (const n of [c.remove, c.more, c.again, c.page]) n.setAttribute('aria-label', n.textContent + ', ' + u.name);  // every card has them
   text(c.head, u.name);
   c.pick.classList.toggle('lit', chosen);
   // Not while somebody types there. After Enter it shows the name that the board has made of it

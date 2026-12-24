@@ -747,14 +747,14 @@
     answered.set(loopId(0, slotOf(0)), 0xfffffff0);  // the numbers of before are higher, whatever they begin with now
     let release = null;
     held = new Promise((done) => { release = done; });
-    await test('after a restart of the board the song is the one it has then', () => real('/__restart'), () => socket && socket !== was && /No scenes yet/.test(one('.arr-empty').textContent) && visible(one('.arr-empty')) && fresh() && !ARRANGE.waits(), 15000);
+    await test('after a restart of the board the song is the one it has then', () => real('/__restart?empty'), () => socket && socket !== was && /No scenes yet/.test(one('.arr-empty').textContent) && visible(one('.arr-empty')) && fresh() && !ARRANGE.waits(), 15000);
     // Its numbers begin elsewhere then, and what it answered before must not count
     let bars = 0;
     await test('an edit is taken before the loop has been read again', () => {
       $('toast').classList.remove('show');
       if (trackNow()) DO.choose(0);
       bars = loopAt(0).bars;
-      one('.loop-one [data-do="moreBars"]').click();
+      DO.moreBars(0);  // the key itself is not there until the notes are, if another pattern is open now
     }, () => !copyNow() && loopAt(0).bars === bars + 1 && !$('toast').classList.contains('show'));
     release();
     held = null;

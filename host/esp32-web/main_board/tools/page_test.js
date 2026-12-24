@@ -162,6 +162,10 @@
     await test('one that is away cannot be moved', null, () => card(3).classList.contains('away') && $$('.level-box input, .mute-key', card(3)).every((n) => n.disabled) && /lost, looking for it/.test(said(card(3))));
     await test('who the keyboard plays', null, () => $('plays').textContent === 'You play SID' && within(1, '.number').getAttribute('aria-pressed') === 'true' && said(within(1, '.number')) === '1You play this' && said(within(2, '.number')) === '2Play this');
     await test('each can be removed, here or away', null, () => [1, 2, 3].every((place) => shown(linkOf(place, 'Remove from the band'))));
+    await test('and that key says of whom', null, () => {
+      const names = [1, 2, 3].map((place) => linkOf(place, 'Remove from the band').getAttribute('aria-label'));
+      return names.every((n, i) => n === 'Remove from the band, ' + state.band.units.find((u) => u.place === i + 1).name) && new Set(names).size === 3;
+    });
     const old = state.band.units[0].settings === 0;
 
     await sends(() => within(2, '.number').click(), ['letgo', 1]);

@@ -126,7 +126,7 @@ int64_t Looping::run(int64_t now)
 void Looping::catch_up(int64_t now)
 {
     uint8_t id[kPlaces][6];
-    uint32_t name[kPlaces];
+    char called[kPlaces][band::kNameSize];
     bool there[kPlaces], set;
     Conductor::Touched touched[kPlaces];
     int items;
@@ -140,10 +140,7 @@ void Looping::catch_up(int64_t now)
             band_.loop_turns(i + 1, room_.turns[i].now_is(now_));
             there[i] = band_.who(i + 1, id[i]);
             touched[i] = band_.touched(i + 1);
-            name[i] = 2166136261u;
-            for (const char *c = band_.called(i + 1); *c; c++) {
-                name[i] = (name[i] ^ static_cast<uint8_t>(*c)) * 16777619u;
-            }
+            snprintf(called[i], sizeof called[i], "%s", band_.called(i + 1));
         }
         const uint32_t changes = band_.clock().changes();
         tempo_ = band_.clock().tempo();
@@ -153,7 +150,7 @@ void Looping::catch_up(int64_t now)
         beat = band_.clock().message(now_, 0);
     }
     if (!clock_known_) {
-        saved_ = copied_ = song_state();  // as the board starts: saved, with the tempo of the band
+        started_ = copied_ = song_state();  // the loops that come back are kept with their instruments, so a start makes no copy
     }
     if (set) {
         clock_known_ = true;
@@ -165,8 +162,8 @@ void Looping::catch_up(int64_t now)
         Owner &o = owner_[i];
         o.channel_open = o.channel_open || !looper_.recording(i);
         if (o.is == Owner::Is::Ready && there[i]) {  // a new name goes into the song, one that comes along does not
-            renames_ += o.named && o.name != name[i];
-            o.name = name[i];
+            renames_ += o.named && strcmp(o.called, called[i]) != 0;
+            memcpy(o.called, called[i], sizeof o.called);
             o.named = true;
         }
         heed(i, touched[i], there[i]);
@@ -177,14 +174,7 @@ void Looping::catch_up(int64_t now)
     }
 }
 
-bool Looping::in_the_song(int track) const
-{
-    bool in = songs_.sets().track[track].count > 0;
-    for (int slot = 0; slot < band::kSlots && !in; slot++) {
-        in = !looper_.pattern(track, slot).empty();
-    }
-    return in;
-}
+bool Looping::in_the_song(int track) const { return songs_.sets().track[track].count > 0 || has_loops(track); }
 
 void Looping::heed(int i, const Conductor::Touched &is, bool there)
 {
@@ -454,7 +444,18 @@ const char *Looping::edit(const uint8_t *data, size_t size, int64_t now, uint32_
     return problem;
 }
 
-void Looping::look(loop_json::View &v, int64_t now)
+bool Looping::playing(int64_t now)
+{
+    Held g(loops_);
+    bool on = false;
+    for (int i = 0; i < band::kTracks && !on; i++) {
+        const band::Looper::State s = looper_.state(i, static_cast<uint64_t>(now));
+        on = s == band::Looper::State::Playing || s == band::Looper::State::Recording || s == band::Looper::State::Over;
+    }
+    return on;
+}
+
+void Looping::look(loop_json::View &v, int64_t now, bool page)
 {
     Held g(loops_);
     loop_json::look(looper_, static_cast<uint64_t>(now), v);
@@ -464,12 +465,34 @@ void Looping::look(loop_json::View &v, int64_t now)
     }
     v.kept = kept_;
     songs_.look(looper_, static_cast<uint64_t>(now), v);
-    v.song.unsaved = dirty_ || song_state() != saved_;
+    v.song.unsaved = unsaved();
+    v.song.opened = opened_;
+    v.song.missings = 0;
+    missing([&](const char *name) {
+        if (v.song.missings < band::kTracks) {
+            snprintf(v.song.missing[v.song.missings++], sizeof *v.song.missing, "%s", name);
+        }
+    });
     if (take_file()) {  // or it stays as the last look saw it
         strncpy(v.song.name, name_, sizeof v.song.name - 1);
-        const char *const copy = own_copy_ ? nullptr : room_.songs.copy_of();
-        v.song.copy = copy != nullptr;
-        strncpy(v.song.copy_of, copy ? copy : "", sizeof v.song.copy_of - 1);
+        const song_list::List &list = room_.songs;
+        static_assert(song_list::kCopies == 2 && sizeof v.song.copies / sizeof *v.song.copies == 2, "all of them are shown");
+        const int newest = waiting_copy(0), other = newest < 0 ? -1 : 1 - newest;
+        const int show[2] = {newest, other == own_ ? -1 : other};
+        for (int i = 0; i < 2; i++) {
+            loop_json::View::Song::Copy &c = v.song.copies[i];
+            c.id = show[i] < 0 ? 0 : list.copy(show[i]).id;
+            c.dropped = c.id && dropped_[show[i]];
+            snprintf(c.name, sizeof c.name, "%s", c.id ? list.copy(show[i]).name : "");
+        }
+        v.song.keeps = !list.loaded() || (!no_room_ && list.room_for_copy(std::max<size_t>(copy_size_, 4096)));
+        v.song.over = free_copy() < 0 ? list.copy(oldest_copy()).id : 0;
+        if (!v.song.unsaved || !v.song.over) {
+            warned_ = 0;
+        } else if (page && warned_ != v.song.over) {
+            warned_ = v.song.over;
+            warned_at_ = now;
+        }
         give_file();
     }
 }
@@ -520,6 +543,17 @@ const char *Looping::open_song(size_t size, int64_t now, Json &offer)
 // those of one that leaves are still to be stored, the song would empty them first
 const char *Looping::load_song(const cJSON *body, int64_t now, Json &left)
 {
+    const char *const problem = load_as(body, body, now, left, nullptr);
+    if (!problem && room_.songs.loaded()) {
+        room_.songs.set_open("");  // the one that was open is no longer
+    }
+    return problem;
+}
+
+// way: what the page said about what is open, see make_way(). as: the song on the board that it is,
+// null for a file from elsewhere. copy: the id of the recovery copy that it is, or 0
+const char *Looping::load_as(const cJSON *body, const cJSON *way, int64_t now, Json &left, const char *as, uint32_t copy)
+{
     const char *const kLoading = "The loops of an instrument are still being read. Try again in a moment";
     const char *const kLeaving = "The loops of an instrument that left are still being stored. Try again in a moment";
     const char *const kChanged = "An instrument came or went meanwhile. Load it again";
@@ -548,26 +582,180 @@ const char *Looping::load_song(const cJSON *body, int64_t now, Json &left)
     if (busy) {
         return busy;
     }
+    bool was_unsaved;
+    if (const char *problem = make_way(was_unsaved, way, now, copy)) {  // before stage(), which works in the same room
+        return problem;
+    }
     if (const char *problem = songs_.stage(body, voices, there)) {
         return problem;
     }
-    Held g(loops_);
-    catch_up(now);
-    const uint16_t staged_for = there;
-    there = ready(busy);
-    if (busy || there != staged_for) {  // somebody came or went meanwhile. The file stays, and can be loaded again
-        deliver();
-        return busy ? busy : kChanged;
+    uint32_t left_here[band::kTracks];
+    for (int i = 0; i < band::kTracks; i++) {
+        left_here[i] = there >> i & 1 ? 0 : songs_.staged_sum(i);
     }
-    songs_.swap_in(there, looper_, *this, static_cast<uint64_t>(now_));
-    take_clock(songs_.song());
-    sets_due(band::tracks_of(songs_.sets()));
-    send_sets(now_);
-    deliver();
-    songs_.left(left);
-    name_[0] = 0;  // from elsewhere: a new song that is not saved
-    dirty_ = true;
+    {
+        Held g(loops_);
+        catch_up(now);
+        const uint16_t staged_for = there;
+        there = ready(busy);
+        if (busy || there != staged_for) {  // somebody came or went meanwhile. The file stays, and can be loaded again
+            deliver();
+            return busy ? busy : kChanged;
+        }
+        songs_.swap_in(there, looper_, *this, static_cast<uint64_t>(now_));
+        take_clock(songs_.song());
+        sets_due(band::tracks_of(songs_.sets()));
+        send_sets(now_);
+        deliver();
+        songs_.left(left);
+        catch_up(now);  // with the tempo it brought
+        if (as) {
+            snprintf(songs_.title(), band::Song::kTitle, "%s", as);
+        }
+        settle(as ? as : "", !as || copy);
+        memcpy(left_, left_here, sizeof left_);
+        deliver();
+    }
+    put_by(was_unsaved);
+    if (copy && !songs_.left_out()) {  // else it has more than what is open, and waits on
+        own_ = waiting_copy(copy);
+        dropped_[own_] = false;
+    }
     return nullptr;
+}
+
+// Another song is open now. Under the lock
+void Looping::settle(const char *as, bool unsaved)
+{
+    snprintf(name_, sizeof name_, "%s", as);
+    saved_ = copied_ = song_state();
+    dirty_ = unsaved;
+    opened_++;
+    memset(gone_, 0, sizeof gone_);
+    memset(left_, 0, sizeof left_);
+    back_.on = false;
+}
+
+template <typename Each>
+void Looping::missing(Each each) const
+{
+    for (int i = 0; i < band::kTracks; i++) {
+        if (left_[i]) {
+            const char *const name = songs_.song().track[i].name;
+            each(*name ? name : "an instrument");
+        }
+    }
+    for (const Gone &g : gone_) {
+        if (g.loops) {
+            each(*g.called ? g.called : "an instrument");
+        }
+    }
+}
+
+int Looping::free_copy() const
+{
+    if (own_ >= 0) {
+        return own_;
+    }
+    for (int i = 0; i < song_list::kCopies; i++) {
+        if (!room_.songs.copy(i).id) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+int Looping::oldest_copy(uint32_t except) const
+{
+    int best = -1;
+    for (int i = 0; i < song_list::kCopies; i++) {
+        const uint32_t id = room_.songs.copy(i).id;
+        if (!id || i == own_ || id == except) {
+            continue;
+        }
+        if (best < 0 || dropped_[i] > dropped_[best] || (dropped_[i] == dropped_[best] && id < room_.songs.copy(best).id)) {
+            best = i;
+        }
+    }
+    return best;
+}
+
+int Looping::waiting_copy(uint32_t id) const
+{
+    int best = -1;
+    for (int i = 0; i < song_list::kCopies; i++) {
+        const uint32_t its = room_.songs.copy(i).id;
+        if (its && i != own_ && (id ? its == id : best < 0 || its > room_.songs.copy(best).id)) {
+            best = i;
+        }
+    }
+    return best;
+}
+
+// Something is about to take the place of what is open. If that is in no saved song a copy of it is
+// made first, also when a player has said not to save it. Null, or why nothing may be done. opens:
+// the copy that takes its place, which can not go for it
+const char *Looping::make_way(bool &unsaved, const cJSON *body, int64_t now, uint32_t opens)
+{
+    char name[song_list::kName];
+    uint32_t changes;
+    bool content;
+    {
+        Held g(loops_);
+        catch_up(now);
+        unsaved = this->unsaved();
+        content = has_content();
+        changes = song_state();
+        memcpy(name, name_, sizeof name);
+        deliver();
+    }
+    if (!unsaved) {
+        return nullptr;
+    }
+    const cJSON *const how = cJSON_GetObjectItemCaseSensitive(body, "unsaved");
+    if (cJSON_IsFalse(how)) {
+        return "The open song was changed just now and is not saved, so nothing was done. Look and try again";
+    }
+    if (how && (!cJSON_IsString(how) || (strcmp(how->valuestring, "copy") != 0 && strcmp(how->valuestring, "lose") != 0))) {
+        return kNonsense;
+    }
+    if (!content || (how && how->valuestring[0] == 'l')) {  // the last one that was made of it stays, 30 s old at most
+        return nullptr;
+    }
+    song_list::List &list = room_.songs;
+    if (!list.loaded()) {
+        return "The songs on the board are still being read. Try again in a moment";
+    }
+    int place = free_copy();
+    if (place < 0) {
+        const cJSON *const over = cJSON_GetObjectItemCaseSensitive(body, "over");
+        place = oldest_copy(opens);
+        if (!cJSON_IsNumber(over) || over->valuedouble != list.copy(place).id) {
+            return "Both places for copies are taken, so nothing was done. Save the open song first, or throw a copy away";
+        }
+    }
+    const size_t size = write_song(0, now);
+    no_room_ = !size || !list.keep_copy(place, name, songs_.written(), size);
+    if (no_room_) {
+        return size ? "The board is full, so no copy of the open song could be kept, and nothing was done. Save it, or delete another song first"
+                    : "The open song is larger than a MIDI file of 512 KB, so no copy could be kept, and nothing was done";
+    }
+    own_ = place;
+    dropped_[place] = false;
+    copied_ = changes;
+    copy_size_ = size;
+    return nullptr;
+}
+
+// Another song is open now. The copy of the one before waits for an answer, if that was not saved
+void Looping::put_by(bool unsaved)
+{
+    if (!unsaved) {
+        drop_own_copy();
+    } else if (own_ >= 0) {
+        dropped_[own_] = true;
+        own_ = -1;
+    }
 }
 
 // The tempo and the bar of a song that was loaded go to the band. The bar only while the clock
@@ -649,7 +837,7 @@ void Looping::send_sets(int64_t now)
     }
 }
 
-const char *Looping::take_in(size_t size, int64_t now)
+const char *Looping::take_in(size_t size, const cJSON *way, int64_t now, const char *as, uint32_t copy)
 {
     Json offer, left;
     if (const char *problem = open_song(size, now, offer)) {
@@ -661,11 +849,13 @@ const char *Looping::take_in(size_t size, int64_t now)
     }
     cJSON_AddNumberToObject(body, "serial", songs_.serial());
     cJSON_AddItemToObject(body, "to", cJSON_CreateArray());
-    const char *const problem = load_song(body, now, left);
+    const char *const problem = load_as(body, way, now, left, as, copy);
     cJSON_Delete(body);
     return problem;
 }
 
+// What opens a song, saves it or ends it says so to the list with set_open(), so that it is known
+// after a restart, see bring_back(). Nothing else does: the song that was open may still be waited for
 const char *Looping::shelf(const cJSON *body, int64_t now, Json &out)
 {
     song_list::List &list = room_.songs;
@@ -678,16 +868,9 @@ const char *Looping::shelf(const cJSON *body, int64_t now, Json &out)
     const char *const name = text("name");
     const cJSON *const date = cJSON_GetObjectItemCaseSensitive(body, "date");
     const int64_t when = cJSON_IsNumber(date) && date->valuedouble >= 0 && date->valuedouble < 4e9 ? static_cast<int64_t>(date->valuedouble) : 0;
-    const auto open_is = [&](const char *n) { return n && name_[0] && list.find(n) >= 0 && list.find(n) == list.find(name_); };
-    const auto settle = [&](const char *as, bool unsaved) {  // what is open now, under the lock
-        Held g(loops_);
-        catch_up(now);
-        snprintf(name_, sizeof name_, "%s", as);
-        snprintf(songs_.title(), band::Song::kTitle, "%s", as);
-        saved_ = copied_ = song_state();
-        dirty_ = unsaved;
-        deliver();
-    };
+    const auto is_song = [&](const char *n, const char *song) { return n && song[0] && list.find(n) >= 0 && list.find(n) == list.find(song); };
+    const auto open_is = [&](const char *n) { return is_song(n, name_); };
+    const auto waited_for = [&](const char *n) { return back_.on && is_song(n, back_.name); };
     if (!list.loaded()) {
         return "The songs on the board are still being read. Try again in a moment";
     }
@@ -705,66 +888,95 @@ const char *Looping::shelf(const cJSON *body, int64_t now, Json &out)
             return "There is a song of that name already";
         }
         char was[band::Song::kTitle];
-        uint32_t changes;
+        uint32_t changes, joined;
         {
             Held g(loops_);
             catch_up(now);
+            joined = joined_;
+            bool lost = false;
+            missing([&](const char *) { lost = true; });
+            if (lost && !as_new && !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "without"))) {
+                deliver();
+                return "This song has loops of an instrument that are not here, so it was not saved. Save it under another name, or bring the instrument back and open the song again";
+            }
             memcpy(was, songs_.title(), sizeof was);
             snprintf(songs_.title(), band::Song::kTitle, "%s", to);  // the file has the name
             changes = song_state();
             deliver();
         }
         const size_t size = write_song(when, now);
-        const char *const problem = size ? list.save(to, songs_.written(), size, static_cast<uint32_t>(when), as_new)
-                                         : "A song without notes, or one larger than a MIDI file of 512 KB, can not be written";
-        Held g(loops_);
-        if (problem) {
-            memcpy(songs_.title(), was, sizeof was);
-            return problem;
+        const char *const problem = size ? list.save(to, songs_.written(), size, static_cast<uint32_t>(when), as_new) : nullptr;
+        if (!size || problem) {
+            {
+                Held g(loops_);
+                memcpy(songs_.title(), was, sizeof was);
+            }
+            return size ? problem : why_not_written();
         }
+        list.set_open(to);
+        Held g(loops_);
+        back_.on = false;
         snprintf(name_, sizeof name_, "%s", to);
         saved_ = copied_ = changes;  // what changed while it was written is not saved
-        dirty_ = false;
+        dirty_ = joined != joined_;  // and so are the loops of an instrument that came meanwhile
+        memset(gone_, 0, sizeof gone_);
+        memset(left_, 0, sizeof left_);
         songs_.keep_sets();  // what the instruments were set to is the song now
         drop_own_copy();
         out.str("name", name_);
         return nullptr;
     }
+    const cJSON *const copy = cJSON_GetObjectItemCaseSensitive(body, "copy");
+    const int waits = !copy ? waiting_copy(0) : cJSON_IsNumber(copy) && copy->valuedouble >= 1 && copy->valuedouble <= UINT32_MAX
+                                              ? waiting_copy(static_cast<uint32_t>(copy->valuedouble)) : -1;
     if (is("open") || is("recover")) {
+        const bool open = is("open");
         size_t size = 0;
-        const char *problem = is("open") ? list.read(name ? name : "", songs_.file(), band::kMostFile, size)
-                                         : list.read_copy(songs_.file(), band::kMostFile, size) ? nullptr : "There is no copy to open";
-        char as[song_list::kName];
-        snprintf(as, sizeof as, "%s", is("open") ? (problem ? "" : list.entry(list.find(name)).name) : list.copy_of() ? list.copy_of() : "");
-        if (problem || (problem = take_in(size, now))) {
+        const char *problem = open ? list.read(name ? name : "", songs_.file(), band::kMostFile, size)
+                              : waits >= 0 && list.read_copy(waits, songs_.file(), band::kMostFile + song_json::Room::kMore, size)
+                                  ? nullptr : "There is no copy to open";
+        if (problem) {
             return problem;
         }
-        if (is("open")) {
-            drop_own_copy();
-        } else {
-            own_copy_ = true;  // a recovered copy is of what is open now, and stays until it is saved
+        char as[song_list::kName];
+        snprintf(as, sizeof as, "%s", open ? list.entry(list.find(name)).name : list.copy(waits).name);
+        if ((problem = take_in(size, body, now, as, open ? 0 : list.copy(waits).id))) {
+            return problem;
         }
-        settle(as, is("recover"));
-        out.str("name", name_);
+        list.set_open(name_);
+        out.str("name", name_).arr("missing");
+        Held g(loops_);
+        missing([&](const char *one) { out.str(nullptr, one); });
+        out.end_arr();
         return nullptr;
     }
     if (is("new")) {
-        {
-            Held g(loops_);
-            catch_up(now);
-            looper_.clear_all(static_cast<uint64_t>(now_), *this);
-            songs_.clear();  // what was still due goes nowhere now
-            deliver();
+        bool was_unsaved;
+        if (const char *problem = make_way(was_unsaved, body, now)) {
+            return problem;
         }
-        drop_own_copy();
+        put_by(was_unsaved);
+        list.set_open("");
+        Held g(loops_);
+        catch_up(now);
+        looper_.clear_all(static_cast<uint64_t>(now_), *this);
+        songs_.clear();  // what was still due goes nowhere now
         settle("", false);
+        deliver();
         return nullptr;
     }
     if (is("rename")) {
-        const bool open = open_is(name);
+        const bool open = open_is(name), waits_for = waited_for(name);
         const char *const to = text("to");
         if (const char *problem = list.rename(name ? name : "", to ? to : "")) {
             return problem;
+        }
+        if (open || waits_for) {
+            list.set_open(to);
+        }
+        if (waits_for) {
+            Held g(loops_);
+            snprintf(back_.name, sizeof back_.name, "%s", to);
         }
         if (open) {
             Held g(loops_);
@@ -789,39 +1001,82 @@ const char *Looping::shelf(const cJSON *body, int64_t now, Json &out)
         return nullptr;
     }
     if (is("delete")) {
-        const bool open = open_is(name);
+        const bool open = open_is(name), waits_for = waited_for(name);
         if (const char *problem = list.remove(name ? name : "")) {
             return problem;
+        }
+        if (open || waits_for) {
+            list.set_open("");
+        }
+        if (waits_for) {
+            Held g(loops_);
+            back_.on = false;  // its loops are in no song now
         }
         if (open) {
             Held g(loops_);
             name_[0] = 0;
             songs_.title()[0] = 0;
-            dirty_ = true;
         }
+        no_room_ = false;  // until the next one has been tried
         return nullptr;
     }
     if (is("forget")) {
-        list.drop_copy();
-        Held g(loops_);
-        copied_ = song_state();
+        if (waits >= 0) {
+            list.drop_copy(waits);
+            no_room_ = dropped_[waits] = false;
+        }
         return nullptr;
     }
     return "That request makes no sense";
+}
+
+// A song without a name is in no file, so its loops, scenes and order are nowhere else. That goes
+// for the loops that are back after a restart too, unless they are those of the song that was open.
+// With nothing in it there is nothing to save. Under the lock
+bool Looping::unsaved() const { return name_[0] ? dirty_ || song_state() != saved_ : has_content() && !is_back(); }
+
+bool Looping::has_content() const
+{
+    if (songs_.song().scenes || songs_.song().entries) {
+        return true;
+    }
+    if (content_at_ != looper_.changes()) {  // the page asks many times a second
+        content_at_ = looper_.changes();
+        content_ = false;
+        for (int track = 0; track < band::kTracks && !content_; track++) {
+            content_ = has_loops(track);
+        }
+    }
+    return content_;
+}
+
+bool Looping::has_loops(int track) const
+{
+    bool has = false;
+    for (int slot = 0; slot < band::kSlots && !has; slot++) {
+        has = !looper_.pattern(track, slot).empty();
+    }
+    return has;
+}
+
+const char *Looping::why_not_written()
+{
+    Held g(loops_);
+    return has_content() ? "This song is larger than a MIDI file of 512 KB, so it can not be written" : "This song has no notes yet";
 }
 
 // All that a MIDI file of the song holds, as a number that changes with it: the notes of every
 // pattern, the past, tempo, beats, the settings of each track, the names of the instruments and
 // the title. A tempo turned by a knob is no step of the past, and the notes of a round after its
 // first are none either, but both go into the file. The loops an instrument brings along when it
-// joins do not count, so that the song is still saved after a restart, and neither does what goes
-// with one that leaves, so that it is saved again once it is back. Under the lock
+// joins do not count, and neither does what goes with one that leaves, so that the song is saved
+// again once it is back. load() sees when it brings others. Under the lock
 uint32_t Looping::song_state() const
 {
     uint32_t sum = 2166136261u;
     const auto add = [&](uint32_t n) { sum = (sum ^ n) * 16777619u; };
     add(looper_.changes() - brought_);
-    add(looper_.past_changes() - past_brought_);
+    add(looper_.song_steps() - past_brought_);
     add(renames_);
     add(static_cast<uint32_t>(tempo_));
     add(static_cast<uint32_t>(beats_));
@@ -843,11 +1098,12 @@ uint32_t Looping::settings_sum() const
     return sum;
 }
 
-// A copy from before the restart waits for Open or Throw away, see own_copy_
+// The others wait for Open or Throw away
 void Looping::drop_own_copy()
 {
-    if (own_copy_) {
-        room_.songs.drop_copy();
+    if (own_ >= 0) {
+        room_.songs.drop_copy(own_);
+        own_ = -1;
     }
 }
 
@@ -863,10 +1119,18 @@ void Looping::keep_copy(int64_t now)
     if (!list.loaded()) {
         if (now >= list_at_ && take_file()) {
             list_at_ = now + 5000000;
-            list.load();
+            if (list.load() && list.was_open() >= 0) {
+                Held g(loops_);
+                snprintf(back_.name, sizeof back_.name, "%s", list.entry(list.was_open()).name);
+                back_.on = true;
+            }
             give_file();
         }
         return;
+    }
+    if (back_.on && (!back_.known || back_.joined != joined_ || back_.same) && take_file()) {
+        bring_back(now);
+        give_file();
     }
     if (now < copy_at_) {
         return;
@@ -875,24 +1139,112 @@ void Looping::keep_copy(int64_t now)
     {
         Held g(loops_);
         changes = song_state();
-        if (!(dirty_ || changes != saved_) || changes == copied_) {
+        if (!unsaved() || changes == copied_) {
             return;
         }
     }
     if (!take_file()) {
         return;  // the web server has it, next time
     }
-    if (list.copy_of() && !own_copy_) {
-        give_file();  // from before the restart: it waits for an answer
-        return;
+    int place = free_copy();
+    if (place < 0) {
+        place = oldest_copy();
+        if (warned_ != list.copy(place).id || now - warned_at_ < kCopyUs) {
+            give_file();  // nobody has seen yet that it goes
+            return;
+        }
     }
     copy_at_ = now + kCopyUs;
     const size_t size = write_song(0, now);
-    if (size && list.keep_copy(name_, songs_.written(), size)) {
+    if (size && list.keep_copy(place, name_, songs_.written(), size)) {
         copied_ = changes;
-        own_copy_ = true;
+        own_ = place;
+        dropped_[place] = no_room_ = false;
+        copy_size_ = size;
+    } else {
+        no_room_ = true;
     }
     give_file();
+}
+
+// One pattern at a time under the lock, so that a note waits for no more than one. The loops that
+// instruments bring or take along come and go in the task that calls this, and what anybody else
+// changes meanwhile is another song_state(), which ends all of it
+void Looping::compare()
+{
+    uint32_t sum[band::kTracks] = {};
+    for (int track = 0; track < band::kTracks; track++) {
+        for (int slot = 0; slot < band::kSlots; slot++) {
+            Held g(loops_);
+            sum[track] = song_json::loops_sum(looper_.pattern(track, slot), slot, sum[track]);
+        }
+    }
+    Held g(loops_);
+    back_.joined = joined_;
+    back_.same = true;
+    for (int i = 0; i < band::kTracks; i++) {
+        if (sum[i] && (sum[i] != back_.sum[i] || song_json::sound_of(looper_.settings(i)) != back_.sound[i])) {
+            back_.same = false;
+        }
+    }
+}
+
+void Looping::bring_back(int64_t now)
+{
+    const auto read = [&] {
+        size_t size = 0;
+        return !room_.songs.read(back_.name, songs_.file(), band::kMostFile, size) && songs_.peek(size);
+    };
+    bool fresh = false;
+    if (!back_.known) {
+        if (!read()) {
+            back_.on = false;
+            return;
+        }
+        for (int i = 0; i < band::kTracks; i++) {
+            back_.sum[i] = songs_.peeked_sum(i);
+            back_.sound[i] = songs_.peeked_sound(i);
+        }
+        back_.known = fresh = true;
+        back_.joined = joined_ - 1;
+    }
+    if (back_.joined != joined_) {
+        compare();
+    }
+    // Under the lock. True if all loops are here, and nothing plays
+    const auto look = [&] {
+        catch_up(now);
+        if (!back_.on || song_state() != started_) {
+            back_.on = false;  // somebody has begun something else
+            return false;
+        }
+        bool all = true;
+        for (int i = 0; i < band::kTracks; i++) {
+            all = all && (!back_.sum[i] || (i < kPlaces && owner_[i].is == Owner::Is::Ready && has_loops(i))) && !looper_.recording(i);
+        }
+        return all && back_.same && !looper_.clock().running();
+    };
+    {
+        Held g(loops_);
+        const bool all = look();
+        deliver();
+        if (!all) {
+            return;
+        }
+    }
+    if (!fresh && !read()) {  // the file was read long ago, and the room was used since
+        back_.on = false;
+        return;
+    }
+    Held g(loops_);
+    if (look()) {
+        songs_.take_song(looper_);
+        take_clock(songs_.song());
+        catch_up(now);
+        snprintf(songs_.title(), band::Song::kTitle, "%s", back_.name);
+        settle(back_.name, false);
+    }
+    deliver();
 }
 
 // Pattern by pattern into a copy, as store() does, and the file is made from that
@@ -976,7 +1328,7 @@ void Looping::patterns(Json &j)
 
 bool Looping::news(int64_t now)
 {
-    loop_json::View v;
+    loop_json::View &v = room_.seen;  // of this task alone, and too large for its stack
     look(v, now);
     uint32_t sum = 2166136261u, notes = sum;
     const auto add = [&](uint32_t n) { sum = (sum ^ n) * 16777619u; };
@@ -995,6 +1347,11 @@ bool Looping::news(int64_t now)
     add(static_cast<uint32_t>(v.first_key | v.stay << 1 | v.kept << 2 | v.metronome << 3 | v.lead_in << 8 | v.new_bars << 16));
     add(static_cast<uint32_t>(v.song.playing | v.song.entries << 1 | (v.song.entry & 0xFF) << 9 | (v.song.bars & 0x7FFF) << 17));
     add(v.song.sounds);
+    add(static_cast<uint32_t>(v.song.missings));
+    add(v.song.keeps);
+    add(v.song.over);
+    add(v.song.copies[0].id);
+    add(v.song.copies[1].id);
     for (const char *c = v.song.title; *c; c++) {
         add(static_cast<uint8_t>(*c));
     }
@@ -1054,10 +1411,18 @@ void Looping::keep(Files &files, int64_t now, bool at_once)
             if (gone && leaving) {
                 Held g(loops_);
                 now_ = std::max(now_, now);
-                const uint32_t was = looper_.changes(), past = looper_.past_changes();
+                if (o.whole) {  // else what is kept of it is as it was
+                    Gone *const before = std::find_if(gone_, gone_ + kPlaces, [&](const Gone &x) { return memcmp(x.id, o.id, sizeof x.id) == 0; });
+                    Gone &g = before < gone_ + kPlaces ? *before : gone_[gone_at_++ % kPlaces];
+                    memcpy(g.id, o.id, sizeof g.id);
+                    g.sum = o.stored == mark(i) ? o.sum : 0;
+                    g.loops = g.loops || has_loops(i);
+                    memcpy(g.called, o.called, sizeof g.called);
+                }
+                const uint32_t was = looper_.changes(), past = looper_.song_steps();
                 looper_.empty(i, static_cast<uint64_t>(now_), *this);
                 brought_ += looper_.changes() - was;  // it takes along what it brought, and that changes no song either
-                past_brought_ += looper_.past_changes() - past;
+                past_brought_ += looper_.song_steps() - past;
                 outs_ = 0;  // there is nobody to hear it
                 o = Owner();
             }
@@ -1129,12 +1494,14 @@ bool Looping::store(int track, Files &files)
         count++;
     }
     f[16] = count;
-    put32(f + size, qsid::crc32(f, size));
+    const uint32_t sum = qsid::crc32(f, size);
+    put32(f + size, sum);
     const bool ok = files.write(owner_[track].id, f, size + kFileEnd);
     Held g(loops_);
     kept_ = ok;
     if (ok) {
         owner_[track].stored = as_of;
+        owner_[track].sum = sum;
         owner_[track].since = 0;
     }
     return ok;
@@ -1188,6 +1555,7 @@ void Looping::load(int track, Files &files)
     const bool good = is == Files::Is::There && is_ours(f, size, "QLP1", kFileHead + kFileEnd) && memcmp(f + 4, id, sizeof id) == 0;
     const size_t end = good ? size - kFileEnd : 0;
     size_t at = kFileHead;
+    uint32_t loops = 0;  // song_json::loops_sum(), as far as store() writes them, in the order of their slots
     for (int n = good ? f[16] : 0; n > 0 && at + kPatternHead <= end; n--) {
         const int slot = f[at], bars = f[at + 1], events = f[at + 2] | f[at + 3] << 8;
         at += kPatternHead;
@@ -1204,6 +1572,7 @@ void Looping::load(int track, Files &files)
                 p.insert(e);
             }
         }
+        loops = song_json::loops_sum(p, slot, loops);
         Held g(loops_);
         if (o.is == Owner::Is::Loading) {
             const uint32_t was = looper_.changes();
@@ -1221,6 +1590,20 @@ void Looping::load(int track, Files &files)
         s.voices = std::min<uint8_t>(f[11], band::Part::kSounding);
         s.early = static_cast<int32_t>(get32(f + 12));
         looper_.set(track, s, static_cast<uint64_t>(now_), *this);
+    }
+    o.sum = good ? get32(f + end) : 0;
+    if (has_loops(track)) {
+        joined_++;
+        // As it was when it left while this song was open, or as the file of the song has them. Others
+        // are in no song, or in another one
+        Gone *const g = std::find_if(gone_, gone_ + kPlaces, [&](const Gone &x) { return x.sum && x.sum == o.sum && memcmp(x.id, id, sizeof id) == 0; });
+        if (g < gone_ + kPlaces) {
+            g->loops = false;
+        } else if (left_[track] && left_[track] == loops) {
+            left_[track] = 0;
+        } else {
+            dirty_ = true;
+        }
     }
     o.is = Owner::Is::Ready;
     o.whole = true;

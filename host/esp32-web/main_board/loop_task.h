@@ -46,6 +46,7 @@ uint8_t *song_file();
 const char *open_song(size_t size, Json &offer);
 const char *load_song(const cJSON *body, Json &left);
 size_t write_song(int64_t date);  // into song_written(), 0 if it does not fit
+const char *why_not_written();   // then, in words
 // Songs kept on the board, see Looping::shelf(). All of the songs above and these only between
 // hold_file() and let_file(), which a recovery copy may keep for a moment
 void hold_file();

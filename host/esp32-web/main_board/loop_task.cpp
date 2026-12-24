@@ -178,20 +178,12 @@ void tick()
 }
 void save_at_once() { g_loops->keep(g_disk, now_us(), true); }
 
-bool playing()
-{
-    loop_json::View v;
-    g_loops->look(v, now_us());
-    return std::any_of(std::begin(v.track), std::end(v.track), [](const loop_json::View::Track &t) {
-        using State = band::Looper::State;
-        return t.state == State::Playing || t.state == State::Recording || t.state == State::Over;
-    });
-}
+bool playing() { return g_loops->playing(now_us()); }
 
 void state_json(Json &j)
 {
     static loop_json::View v;  // the web server is one task
-    g_loops->look(v, now_us());
+    g_loops->look(v, now_us(), true);
     loop_json::state(j, "loops", v);
 }
 
@@ -227,6 +219,7 @@ const char *load_song(const cJSON *body, Json &left)
 }
 
 size_t write_song(int64_t date) { return g_loops->write_song(date, now_us()); }
+const char *why_not_written() { return g_loops->why_not_written(); }
 
 void hold_file()
 {

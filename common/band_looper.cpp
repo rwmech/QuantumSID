@@ -721,7 +721,10 @@ uint32_t Looper::step_of(int track, int64_t start) {
   const int64_t round = std::max<int64_t>(floor_div(start - take.origin, ticks(mine(track, slot))), 0);
   if (round > take.kept_round) {
     const int place = keep_copy(track, slot, What::Take, false);
-    if (place >= 0) past_[place].unused = true;
+    if (place >= 0) {
+      past_[place].unused = true;
+      unused_changes_++;
+    }
     take.kept_round = round;
     take.kept_order = order_;
   }
@@ -737,6 +740,7 @@ void Looper::drop_unused_steps(int track) {
     if (std::any_of(take.finger, take.finger + Take::kFingers, its)) continue;
     p.used = false;
     past_changes_++;
+    unused_changes_++;
     if (take.kept_order == p.order) store_.take[track].kept_round = Take::kNever;
   }
 }
