@@ -215,8 +215,15 @@ const TRACKER = (() => {
 
   // A note was typed. The cursor goes on, so a screen reader has to be told here what went in
   function after_(field, key_) {
-    if (skip) say(spokenNote(key_));
+    const repeat_ = inRepeat();
+    if (skip || repeat_) say(spokenNote(key_) + repeat_);
     goTo(rowNow() + skip, field);
+  }
+
+  // In a repeat a note is written where the pattern plays for the first time
+  function inRepeat() {
+    const { bar, again } = TRACKER.writesAt(cursor.row);
+    return again ? ', at bar ' + (bar + 1) + ' and in its repeats' : '';
   }
 
   // To the next field, and over the edge to the next instrument. A silent place is one cell
@@ -272,7 +279,8 @@ const TRACKER = (() => {
     }
     if (plain(e) && e.shiftKey) {  // selects, in this pattern
       const by = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1], PageUp: [-perBar(), 0], PageDown: [perBar(), 0] }[e.key];
-      if (by) moveBy(...by, true);
+      if (by && /^Page/.test(e.key)) selectBar(Math.sign(by[0]));
+      else if (by) moveBy(...by, true);
       else if (ends) moveTo({ row: first ? 0 : 1e6, field: cursor.field }, true);
       else if (e.key === 'Delete') { if (!e.repeat) push(-1); }
       else if (e.key === ' ') { if (!e.repeat) DO.trkHere(); }
@@ -1252,7 +1260,7 @@ const TRACKER = (() => {
     lost: () => parts.side.focus({ preventScroll: true }),
     went: wentTo,
     drags: () => false,
-    toTrack, columns, next: after_, here, barOf,
+    toTrack, columns, next: after_, inRepeat, here, barOf,
     track: () => at.track,
     playsHere: () => on >= 0,
     focus: () => place(true),

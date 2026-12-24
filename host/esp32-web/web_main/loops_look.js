@@ -31,7 +31,7 @@ const KEYS = (() => {
     ['Shift F9', 'records after the lead-in'], ['Ctrl F9', 'Retry, a take once more'], ['F10', 'takes over from the loop, or gives back'], ['F11', 'mutes the instrument']];
   const type = [['Z to M, Q to P', 'type notes'], ['Shift and a letter', 'one more note in the same step, for a chord'], ['0 to F', 'on a velocity or a knob value: type it, two digits'], ['- and =', 'an octave lower, higher'],
     ['Del, Backspace', 'delete']];
-  const change = [['Shift arrows, or drag', 'select. Shift with Page up, Page down, Home and End too'], ['Escape', 'ends the selection'], ['Ctrl A', 'selects all of the pattern'],
+  const change = [['Shift arrows, or drag', 'select. Shift with Page up, Page down, Home and End too, whole bars from the first step of one'], ['Escape', 'ends the selection, in a control around the steps goes back to the cursor'], ['Ctrl A', 'selects all of the pattern'],
     ['Ctrl C, X, V', 'copy, cut, paste'], ['Ctrl up, down', 'a semitone, with Shift an octave']];
   // They go by their place, as the keys of the notes do
   const ear = [["; and '", 'the note before, the next note, past the empty steps'], ['[ and ]', 'the beat before, the next beat'], ['\\', 'the start of the bar'], ['` (left of the 1)', 'says where the cursor is'], ['Shift `', 'says what is in this bar']];

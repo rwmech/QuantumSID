@@ -24,11 +24,11 @@
 // is as it was before until somebody changes it
 Object.assign(ASSIST, {
   speech: { name: 'Speech in the steps', only: 'loops-screen', choices: { normal: 'Normal', short: 'Short', full: 'Full' },
-    help: 'How much a screen reader says of a step, of the bar and of the song in words. Short leaves out the velocity and says nothing of an empty step but its number. Full says the whole place each time, how long a note is and what sounds with it.' },
+    help: 'How much a screen reader says of a step, of the bar and of the song in words. Short leaves out the velocity and says nothing of an empty step but its number. Full adds how long a note is, to half a step, and what sounds with it.' },
   hear: { name: 'Hear the note', only: 'loops-screen', choices: { off: 'Off', on: 'On' },
-    help: 'Moving onto a note plays it for a moment on its own instrument, while the band stands still. It is not recorded.' },
+    help: 'Moving onto a note plays it for a moment on its own instrument, while the band stands still. It is not recorded. While the band runs, something records or a tune plays there, the page says once that it is not played.' },
   ear: { name: 'Keys to go by ear', only: 'loops-screen', choices: { off: 'Hidden', on: 'Shown' },
-    help: 'Keys on the page for the note before and the next one, the beat, the start of the bar, where the cursor is and what is in the bar. The keys of the computer for that always work, their list is behind Keys below the steps.' },
+    help: 'Keys on the page for the note before and the next one, the beat, the start of the bar, where the cursor is and what is in the bar. The keys of the computer for that work without them too, wherever letters write notes. They are in the help below the steps, Keys of the computer, and in the Tracker Keys of the rows.' },
   words: { name: 'The song in words', only: 'loops-screen', choices: { off: 'Hidden', on: 'Shown' },
     help: 'A list on the Arranger and the Tracker that says for each block who comes in and who stops. The arrows go through it, and Enter goes to that block.' },
   tones: { name: 'Tones for a take', only: 'loops-screen', choices: { off: 'Off', on: 'On' },
@@ -58,13 +58,14 @@ function writeCell(node, words, className, name, title = '', at = node.at, nth =
   node.className = className;
   text(node, words);
   if (node.title !== title) node.title = title;
-  if (node.says !== name && node === document.activeElement) node.lead = node.tail = '';  // who is on it knows where
+  // Who is on it knows where. But not if the notes came only now: these words cut off the first ones
+  if (node.says !== name && ![node.says, name].includes('being read') && node === document.activeElement) node.lead = node.tail = '';
   Object.assign(node, { says: name, at, nth });
   nameCell(node);
 }
 function nameCell(node) {
   const { says, at, nth, lead, tail } = node;
-  const name = (lead === undefined ? [says, nth > 1 && 'note ' + nth, at.who, 'bar ' + at.bar, 'step ' + at.step, at.again && 'repeat'] : [lead, says, tail]).filter(Boolean).join(', ') || 'empty';
+  const name = (lead === undefined ? [says, nth > 1 && 'note ' + nth, at.who, 'bar ' + at.bar, 'beat ' + at.step, at.again && 'repeat'] : [lead, says, tail]).filter(Boolean).join(', ') || 'empty';
   if (node.getAttribute('aria-label') === name) return;
   if (node === document.activeElement && hush()) lateName = node;
   else node.setAttribute('aria-label', name);
@@ -76,19 +77,19 @@ function sayLateName() {
   nameCell(node);
 }
 
-// The step of a row within its bar: 2, or 2.3 for the third row of that beat
+// The place of a row within its bar: 2, or 2.3 for the third row of that beat. In words it is a beat, as a step
+// is a row everywhere else
 const stepName = (inBar) => { const beat = TICKS / step, fine = inBar % beat; return Math.floor(inBar / beat) + 1 + (fine ? '.' + (fine + 1) : ''); };
 
 // Where the cell was that had the focus last, as long as it is in the steps
 let toldAt = null;
 // What is new about a place, for the start and the end of the name. Coming from outside that is all of
-// it but the block, which the order says. With full speech it is all of it each time
+// it but the block, which the order says. Full speech has that too
 function placeWords(at, was) {
-  if (speech === 'full') was = null;
   const bar = was?.bar !== at.bar, who = !!at.who && was?.who !== at.who, whole = /^\d+$/.test(at.step);
-  const block = !!at.block && (was ? was.block !== at.block : speech === 'full'), step_ = speech === 'short' ? '' : 'step ';
+  const block = !!at.block && (was ? was.block !== at.block : speech === 'full'), beat = speech === 'short' ? '' : 'beat ';
   return {
-    lead: [block && at.block, bar && (block ? 'bar ' : 'Bar ') + at.bar, bar ? step_ + at.step : was.step !== at.step && (whole && step_ ? 'Step ' : '') + at.step,
+    lead: [block && at.block, bar && (block ? 'bar ' : 'Bar ') + at.bar, bar ? beat + at.step : was.step !== at.step && (whole && beat ? 'Beat ' : '') + at.step,
       who && at.who, at.again && (bar || who) && 'repeat'].filter(Boolean).join(', '),
     tail: (was && !who ? at.nth && was.nth !== at.nth : at.nth > 1) ? 'note ' + at.nth : '',
   };
@@ -108,7 +109,8 @@ function sizeNews(who = '') {
 // where it is before it gets the focus, and the one before has its own name again once it has none
 function landOn(node, was, focus, block = '') {
   if (!anchor) sized = null;
-  const at = node && { ...node.at, nth: node.nth, block }, on = !!node && document.activeElement === node;
+  const at = node && { ...node.at, nth: node.nth, block, waits: node.says === 'being read' }, on = !!node && document.activeElement === node;
+  if (toldAt?.waits && at && !at.waits && toldAt.bar === at.bar && toldAt.step === at.step) toldAt = null;  // the notes came, in another cell, so it begins with all of the place
   if (node && node.tabIndex) node.tabIndex = 0;
   if (node && !on) {
     const size = focus && anchor ? sizeNews(at.who) : '';
@@ -138,8 +140,11 @@ function leftCell(node, stop) {
 
 const knobOf = (e) => (e.kind === CONTROL ? CONTROLLERS[e.a] || 'Knob ' + e.a : { 2: 'Bend wheel', 3: 'Pressure', 4: 'Sound number', 5: 'Pressure of a key' }[e.kind] || 'Value');
 
-// What is said of a note behind its velocity: how long it is if that is not a step, and what it is off it
-const longWords = (e) => (isNote(e) && e.length !== step ? ', ' + stepsLong(e.length) + ' long' : '');
+// How long a note is, to half a step, and what it is off its step
+function longWords(ticks) {
+  const n = Math.round((2 * ticks) / step) / 2, whole = Math.floor(n), half = n > whole;
+  return (!n ? 'less than half a step' : !whole ? 'half a step' : whole + (half ? ' and a half' : '') + (n === 1 ? ' step' : ' steps')) + ' long';
+}
 const offBy = (off) => (off ? many(Math.abs(off), 'tick') + (off < 0 ? ' early' : ' late') : '');
 
 // What a cell says of a note, by how much somebody wants to hear
@@ -147,7 +152,7 @@ function noteSays(e, off, one) {
   const name = spokenNote(e.a), full = speech === 'full';
   if (speech === 'short') return name;
   const others = full ? one.notes.flat().filter((o) => o !== e).map((o) => spokenNote(o.a)) : [];
-  return [name, 'velocity ' + e.b].join(', ') + (full ? ', ' + stepsLong(e.length) + ' long' : longWords(e)) + (off ? ', ' + offBy(off) : full ? ', on the step' : '') + (others.length ? ', with ' + andList(others) : '');
+  return [name, 'velocity ' + e.b].join(', ') + (full ? ', ' + longWords(e.length) : '') + (off ? ', ' + offBy(off) : '') + (others.length ? ', with ' + andList(others) : '');
 }
 
 // One row of the notes of p. one: what is in it, from cellsOf(). wide: how many columns of notes there
@@ -166,8 +171,8 @@ function writeSteps(cells, p, one, wide, at, empty = 'empty') {
     const { off } = placeOf(p, e), others = there.length > 1;
     writeCell(first, trackerNote(e.a), 'note v' + (n % 3 + 1), noteSays(e, off, one), '', at, n + 1);
     if (off && !first.firstElementChild) first.append(el('u', { 'aria-hidden': 'true' }));
-    if (off) {  // the words for a mouse are on the mark, since those on the cell would be read out a second time
-      first.firstElementChild.style.top = 50 + (off / step) * 100 + '%';
+    if (off) {  // lies over all of the cell. The words for a mouse are on it, since on the cell itself they would be read out a second time
+      first.firstElementChild.style.setProperty('--off', 50 + (off / step) * 100 + '%');
       if (first.firstElementChild.title !== offBy(off)) first.firstElementChild.title = offBy(off);
     }
     writeCell(vel, hex(e.b), others ? 'vel full more' : 'vel full', 'velocity ' + e.b + (brief ? '' : ', hex ' + hex(e.b) + ', ' + spokenNote(e.a)), others ? many(there.length, 'note') + ' in this step. A finer step shows them' : '', at, n + 1);
@@ -199,12 +204,16 @@ function sight() {
     go: (row, field) => moveTo({ row, field: field < 0 ? 1e6 : field }) };
 }
 
+// What somebody asks for is said at once, also while a take holds back all else
+const sayNow = (words) => (hush() ? sayInTake : say)(words);
+const stillRead = () => (hush() ? sayInTake(STILL_READ) : toast(STILL_READ, true));
+
 // The cell says where it is when it gets the focus. If the focus is elsewhere, that is said here
 function goBy(s, row, field) {
   s.go(row, field);
   if (inSteps()) return;
   const cell = (view === 'tracker' ? TRACKER.stop() : SHEET.at())?.getAttribute('aria-label');
-  if (cell) say(cell);
+  if (cell) sayNow(cell);
   hearSoon();
 }
 
@@ -214,7 +223,7 @@ function toNote(by) {
   const s = sight(), here = s.value ? 0 : s.field >> 1, long = perBar();
   for (let b = Math.floor(s.row / long); b >= 0 && b < s.bars; b += by) {
     const rows = s.rows(b);
-    if (!rows) return toast(STILL_READ, true);
+    if (!rows) return stillRead();
     for (let i = by > 0 ? 0 : rows.length - 1; i >= 0 && i < rows.length; i += by) {
       const row = b * long + i, first = row === s.row;
       if ((row - s.row) * by < 0) continue;
@@ -226,32 +235,33 @@ function toNote(by) {
       if (all.length) return goBy(s, row, (by > 0 ? all[0] : all[all.length - 1]) * 2 + (s.field & 1));
     }
   }
-  say('No ' + (s.value ? 'knob value' : 'note') + (by > 0 ? ' after' : ' before') + ' this');
+  sayNow('No ' + (s.value ? 'knob value' : 'note') + (by > 0 ? ' after' : ' before') + ' this');
 }
 function toBeat(by) {
   const s = sight(), beat = TICKS / step, row = (by > 0 ? Math.floor(s.row / beat) + 1 : Math.ceil(s.row / beat) - 1) * beat;
-  if (row < 0 || row >= s.bars * perBar()) say(by > 0 ? 'This is the last beat' : 'This is the first beat');
+  if (row < 0 || row >= s.bars * perBar()) sayNow(by > 0 ? 'This is the last beat' : 'This is the first beat');
   else goBy(s, row, s.value ? -1 : s.field);
 }
 function toBarStart() {
   const s = sight(), row = s.row - (s.row % perBar());
-  if (row === s.row) say('Start of the bar');
+  if (row === s.row) sayNow('Start of the bar');
   else goBy(s, row, s.value ? -1 : s.field);
 }
 
-// What plays now, in the bars that the view counts
-function playWords() {
-  if (songAt() >= 0) return 'The song plays, bar ' + (Math.floor(songAt()) + 1);
-  const head = headOf(trackNow());
-  if (head >= 0) return 'It plays, bar ' + (Math.floor(head / barTicks()) + 1);
+// What plays now, in the bars that the view counts. here: false where the song has nothing for the
+// instrument, while its loop may play all the same
+function playWords(here) {
+  if (songBar()) return 'The song plays, bar ' + songBar();
+  const track = trackNow(), head = headOf(track);
+  if (head >= 0) return (here ? 'It ' : 'Outside of the song its loop ') + (isOn.record(loopAt(track)) ? 'records' : silent(track) ? 'runs unheard' : 'plays') + ', bar ' + (Math.floor(head / barTicks()) + 1);
   return state.clock.running ? 'The band runs' : speech === 'short' ? '' : 'The band stands still';
 }
 function sayWhere() {
-  const s = sight(), track = trackNow(), why = view === 'tracker' ? TRACKER.why() : '', at = selection();
-  if (why === 'gone' || why === 'left') return say('The ' + (why === 'left' ? 'instrument' : 'block') + ' the cursor was in is gone. Go to a row first');
+  const s = sight(), track = trackNow(), why = view === 'tracker' ? TRACKER.why() : '', at = selection(), l = loopAt(track);
+  if (why === 'gone' || why === 'left') return sayNow('The ' + (why === 'left' ? 'instrument' : 'block') + ' the cursor was in is gone. Go to a row first');
   const cell = (view === 'tracker' ? TRACKER.stop() : SHEET.at())?.says || 'empty';
-  say([s.block, 'Bar ' + (Math.floor(s.row / perBar()) + 1) + ' of ' + s.bars + ', step ' + stepName(s.row % perBar()),
-    nameOf(track) + (why ? ', silent here' : ', pattern ' + (slotOf(track) + 1) + (s.again ? ', a repeat' : '')), !why && cell, at && sizeOf(at.to - at.from + 1) + ' selected', playWords(),
+  sayNow([s.block, 'Bar ' + (Math.floor(s.row / perBar()) + 1) + ' of ' + s.bars + ', beat ' + stepName(s.row % perBar()),
+    nameOf(track) + (why ? ', silent in this block' : ', pattern ' + (slotOf(track) + 1) + (s.again ? ', a repeat' : '')) + (l.mute ? ', muted' : ''), !why && cell, at && sizeOf(at.to - at.from + 1) + ' selected', playWords(!why),
     speech === 'full' && 'Steps of ' + STEPS.find(([n]) => n === step)[1] + ', octave ' + octave].filter(Boolean).join('. '));
 }
 
@@ -261,13 +271,13 @@ function sayWhere() {
 const MOST_SAID = { short: 8, normal: 16, full: 64 };
 function sayBar() {
   const s = sight(), b = Math.floor(s.row / perBar()), rows = s.rows(b), beat = TICKS / step, who = 'Bar ' + (b + 1) + ', ' + nameOf(trackNow());
-  if (!rows) return toast(STILL_READ, true);
-  if (!rows.length) return say(who + (view === 'tracker' && TRACKER.why() === 'silent' ? ' is silent' : ' is empty'));
+  if (!rows) return stillRead();
+  if (!rows.length) return sayNow(who + (view === 'tracker' && TRACKER.why() === 'silent' ? ' is silent' : ' is empty'));
   const every = (far) => ', every ' + (far === beat ? 'beat' : far === 1 ? 'step' : far + ' steps'), on = new Map(), through = new Map();
   rows.forEach((r, i) => { for (const a of new Set(r.notes.flat().map((e) => e.a))) on.set(a, [...(on.get(a) || []), i]); });
   for (const [a, at] of on) {
     const far = at[1] - at[0];
-    if (at.length > 3 && at[0] < far && at.every((i, n) => i === at[0] + n * far) && at[at.length - 1] + far >= rows.length) through.set(a, spokenNote(a) + (at[0] ? ' from step ' + stepName(at[0]) : '') + every(far));
+    if (at.length > 3 && at[0] < far && at.every((i, n) => i === at[0] + n * far) && at[at.length - 1] + far >= rows.length) through.set(a, spokenNote(a) + (at[0] ? ' from beat ' + stepName(at[0]) : '') + every(far));
   }
   const all = rows.map((r, i) => ({ i, notes: r.notes.flat().filter((e) => !through.has(e.a)) })).filter((x) => x.notes.length)
     .map(({ i, notes }) => ({ i, count: notes.length, words: andList(notes.map((e) => spokenNote(e.a) + (speech === 'full' ? ' velocity ' + e.b : ''))) }));
@@ -279,17 +289,23 @@ function sayBar() {
     while (all[last + 1]?.words === all[n].words && all[last + 1].i - all[last].i === far) last++;
     const run = last - n > 1, upTo = run ? last : n;
     if (out.length >= MOST_SAID[speech]) for (let k = n; k <= upTo; k++) left += all[k].count;
-    else out.push((out.length > first ? '' : first ? 'Step ' : 'step ') + stepName(all[n].i) + (run ? ' to ' + stepName(all[last].i) + every(far) : '') + ', ' + all[n].words);
+    else out.push((out.length > first ? '' : first ? 'Beat ' : 'beat ') + stepName(all[n].i) + (run ? ' to ' + stepName(all[last].i) + every(far) : '') + ', ' + all[n].words);
     n = upTo + 1;
   }
   const held = rows[0].held.some(Boolean);
-  say([who + (out.length ? ', ' + out.shift() : held || values ? ', no new note' : ' is empty'), ...out, left && 'And ' + many(left, 'more note'), values && many(values, 'knob value'),
+  sayNow([who + (out.length ? ', ' + out.shift() : held || values ? ', no new note' : ' is empty'), ...out, left && 'And ' + many(left, 'more note'), values && many(values, 'knob value'),
     held && speech !== 'short' && 'A note goes on from the bar before'].filter(Boolean).join('. '));
 }
 
 // Hear the note: the board plays it and ends it by itself. Only the last of a quick run of steps, and
-// never while the band runs or something records, or while a tune plays there, which a key would stop
+// never while the band runs or something records, or while a tune is on there, which a key would end, also
+// one that is paused
 const HEAR_MS = 120;
+const unheard = (track) => (state.loops.tracks.some((l) => l && isOn.record(l)) ? 'something records' : state.clock.running ? 'the band runs' : ['playing', 'loading', 'waiting', 'paused'].includes(unitAt(track + 1)?.tune?.phase) ? 'a tune is on there' : '');
+let quietTold = false;  // that nothing is heard now is said once, until something could be heard again
+function hearAgain() {
+  if (quietTold && !unheard(trackNow())) quietTold = false;
+}
 let hearTimer = 0, heardAt = '', hearNext = null, hearing = false;
 function hearSoon() {
   if (!hears) return;
@@ -301,8 +317,13 @@ function hearSoon() {
 }
 async function hearNow() {
   const track = trackNow(), e = anchor ? null : targetsNow()[0];
-  if (!e || !isNote(e) || !socket || !loopAt(track)?.ready || looper().hidden || state.clock.running || state.loops.tracks.some((l) => l && isOn.record(l))
-    || ['playing', 'loading', 'waiting'].includes(unitAt(track + 1)?.tune?.phase)) return;
+  if (!e || !isNote(e) || !socket || !loopAt(track)?.ready || looper().hidden) return;
+  const why = unheard(track);
+  if (why) {
+    if (!quietTold) sayNow('The note is not played while ' + why);
+    quietTold = true;
+    return;
+  }
   hearNext = { do: 'hear', track, unit: unitOf(track), key: e.a, velocity: e.b, opened: songIs() };
   if (hearing) return;
   hearing = true;

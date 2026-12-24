@@ -65,7 +65,7 @@ In a form, Enter in a text field presses the first submit key, and a `<button>` 
 | Know that the keyboard is unplugged | Nothing said it | Said after 1.5 s, and that it is connected |
 | Record to a count-in | Can be started and ended. When the lead-in, the take or the end of it comes is not said | "Lead-in" or "Waits for your first key", "Recording", then nothing until "Recorded 2 notes on Drums", which is what the take has added, or "Nothing recorded on Drums" |
 | Fix a note | Hardly. In the steps only "Bar 1, step 1.2" is said and not the note | The steps are a grid. Each cell says where it is and its note, or that it is empty, and Tab leads out |
-| Know where one is in a long song | "empty, cell, column 2". Whoever tried it walked 16 rows and took bar 4 for bar 1 | "Bar 4, step 1, empty", and of the place only what is new, see below |
+| Know where one is in a long song | "empty, cell, column 2". Whoever tried it walked 16 rows and took bar 4 for bar 1 | "Bar 4, beat 1, empty", and of the place only what is new, see below |
 | Build a song of scenes | Works: blocks and cells have full names and arrow keys | "Block 2 of 3" after a move, what was added, and each row of the table has its heading |
 | Save and open a song | Works, but the focus is lost after each answer, and Open says nothing | "Saved as Verse idea", "Opened Verse idea", and the focus stays in the row |
 
@@ -93,22 +93,26 @@ Both are built this way:
 
 - `role="grid"` with a name, rows with `aria-rowindex`, cells with `aria-colindex`. No `rowheader` and no `columnheader`: the place is in the name of the cell, and a reader that reads headers by itself would say it twice. The names of the instruments stand above the rows as groups with their keys. One cell has `tabindex="0"` and the real focus, all others -1 (source: the grid pattern).
 - In a grid NVDA changes to focus mode by itself (source), so arrows and letters reach the page. `role="application"` is then not needed for the steps, only for the piano.
-- In: Tab. Out: Tab again, both ways. Escape ends a selection and never holds anybody in. In a control of the Tracker around the rows it goes back to the cursor. What lies on top closes first: a question, the sheet, a help text.
+- In: Tab. Out: Tab again, both ways. Escape ends a selection and never holds anybody in. In a control around the steps, in the top of the page, or with the focus nowhere it goes back to the cursor. On the Looper and the Arranger it first ends a selection and puts the panel of the bars away, and the next one goes back. What lies on top closes first: a question, the sheet, a help text that was opened. While a loop plays that also means that the window of bars comes back to the cursor at the stop, as it does for everybody whose focus is in the steps.
 - A cell that gets the focus says first what is new about its place, short, and then what is in it. What did not change is not said again:
 
 | Move | Said |
 |---|---|
-| in from outside | "Bar 4, step 1, SID, empty" |
-| a step down in the bar | "2.3, C 4, velocity 100", on a beat "Step 3, empty" |
-| into another bar | "Bar 5, step 1, C 4, velocity 100" |
-| into another block | "Block 2, Verse, bar 5, step 1, C 4, velocity 100" |
+| in from outside | "Bar 4, beat 1, SID, empty" |
+| a step down in the bar | "2.3, C 4, velocity 100", on a beat "Beat 3, empty" |
+| into another bar | "Bar 5, beat 1, C 4, velocity 100" |
+| into another block | "Block 2, Verse, bar 5, beat 1, C 4, velocity 100" |
 | to the velocity of the same note | "velocity 100, hex 64, C 4" |
 | to another instrument | "Drums, C 2, velocity 118" |
-| into a further round of a pattern that is shorter than its block | "Bar 6, step 1, repeat, C 2, velocity 118", and "repeat" once for the bar |
-| with Shift | "2 bars, SID, empty", then only what is new: "2 bars and 1 step" |
+| into a further round of a pattern that is shorter than its block | "Bar 6, beat 1, repeat, C 2, velocity 118", and "repeat" once for the bar |
+| with Shift | "2 bars, SID, empty", then only what is new: "2 bars and 1 step". From the first step of a bar Shift with Page up and down takes whole bars |
+| where the notes were still being read | all of the place, and once more with the note when it has come |
 
-- All other cells have the full place behind what is in them, "C 4, velocity 100, SID, bar 4, step 2.3", for whoever goes through the page without the focus. The name changes before the focus comes and after it has gone, never under it, but for a note that is changed there.
-- Letters write notes, Delete removes, Shift with arrows selects with `aria-selected`.
+- All other cells have the full place behind what is in them, "C 4, velocity 100, SID, bar 4, beat 2.3", for whoever goes through the page without the focus. The name changes before the focus comes and after it has gone, never under it, but for a note that is changed there.
+- A place is a beat, 2 or 2.3 for the third step of beat 2. A step is a row of the grid, as in "every step", "3 steps long" and "Edit step", and nothing else. For the eye the line of the cursor still says "Bar 1, step 2.3", and has the other word for a screen reader.
+- Letters write notes, Delete removes and says what is gone, Shift with arrows selects with `aria-selected`. In a repeat a note goes to where the pattern plays first, and that is said: "E 4, at bar 5 and in its repeats".
+- Picking a bar above the notes puts the cursor on its first step and says so, or what is typed next would go somewhere else.
+- Words that are only for a mouse, such as how late a note is, are a `title` on an empty element over the cell with `aria-hidden`. On the cell itself a reader has them as a description and says them a second time.
 - After Escape the cell says its place again, and no longer how much was selected.
 - The row that plays is a class and nothing else. The page may scroll, the focused cell stays in the page.
 - On glass there are no arrows and no letters. "Put a note here", Higher, Lower, Shorter and Longer are buttons already. A tap on a cell by a reader is a click (inferred), and a click moves the cursor there.
@@ -122,8 +126,10 @@ Since 2026-12-24, the same in the Looper, the Arranger and the Tracker. The keys
 | `;` and `'` | the note before, the next note. In the Tracker through the whole song of the instrument, past blocks where it is silent. On a velocity it stays on velocities, on a knob value it goes to the next one of those | the cell, or "No note after this" |
 | `[` and `]` | the beat before, the next beat | the cell, or "This is the last beat" |
 | `\` | the start of the bar | the cell, or "Start of the bar" |
-| `` ` ``, left of the 1 | nothing moves | "Block 2 of 8, Verse. Bar 5 of 52, step 1. Drums, pattern 1. C 2, velocity 118. The song plays, bar 7", and how much is selected |
-| Shift and that one | nothing moves | "Bar 5, Drums, F sharp 2, every step. Step 1, C 2. 2, D 2. 2.3, C 2" and so on |
+| `` ` ``, left of the 1 | nothing moves | "Block 2 of 8, Verse. Bar 5 of 52, beat 1. Drums, pattern 1. C 2, velocity 118. The song plays, bar 7", how much is selected, and that the loop is muted |
+| Shift and that one | nothing moves | "Bar 5, Drums, F sharp 2, every step. Beat 1, C 2. 2, D 2. 2.3, C 2" and so on |
+
+What somebody asks for with these keys is said at once, also during a take, which holds back all else.
 
 What is in the bar comes in the order it sounds. A note that goes through the whole bar in the same distance is said once and first, three or more of the same in a row are one entry, and after 16 entries comes "And 5 more notes". Bars with knob values say how many.
 
@@ -138,16 +144,19 @@ Speech in the steps, under Assistance:
 
 | | Short | Normal | Full |
 |---|---|---|---|
-| A note | "2.3, E 3" | "2.3, E 3, velocity 90, 2.92 steps long" | "Block 1, Intro, bar 1, step 2.3, SID, E 3, velocity 90, 2.92 steps long, on the step, with G 3" |
-| An empty step | "3.2" | "3.2, empty" | the whole place, "empty" |
+| A note | "2.3, E 3" | "2.3, E 3, velocity 90" | "2.3, E 3, velocity 90, 3 steps long, with G 3" |
+| An empty step | "3.2" | "3.2, empty" | as Normal |
+| Coming from outside | the place | the place | the block too |
 | The bar | up to 8 entries | up to 16 | up to 64, with the velocities |
-| The song in words | "Block 2, Verse. Drums in. Synth out" | "Block 2, Verse, bars 5 to 12. Drums comes in with pattern 1. Synth stops" | also who goes on |
+| The song in words | "Block 2, Verse. Drums in. Synth out. 2 others change" | "Block 2, Verse, bars 5 to 12. Drums comes in with pattern 1. Synth stops. SID and Piano go on" | also with which pattern they go on |
 
-Hear the note: the cursor has to rest for 0.12 s, then the board plays the note on its instrument for 0.3 s and ends it by itself, so that none hangs when the page is closed or the radio drops. Of a quick run only the last one sounds. Nothing is heard while the band runs, something records or is counted in, bars are being selected, or a tune plays on that instrument, which a key would stop. It is not recorded, no step for undo and no change of the song. A loop that is muted can be heard this way.
+How long a note is, is said to half a step. The exact number is in the line of the cursor. In Short and Normal a key that makes it longer or shorter says it.
 
-The song in words: a list below the lanes of the Arranger and the rows of the Tracker, a line for each block. One stop for Tab, the arrows go through it, Enter goes to that block. No key writes there.
+Hear the note: the cursor has to rest for 0.12 s, then the board plays the note on its instrument for 0.3 s and ends it by itself, so that none hangs when the page is closed or the radio drops. Of a quick run only the last one sounds. Nothing is heard while the band runs, something records or is counted in, bars are being selected, or a tune is on there, also a paused one, which a key would end. The page says why, once each time that begins. It is not recorded, no step for undo and no change of the song. A loop that is muted can be heard this way.
 
-Tones for a take, from the browser like the metronome: a high one on the first beat of a take after its lead-in, planned with the clicks, and a low one when the take has ended. The low one comes when the board has told it, up to 0.3 s late.
+The song in words: a list below the lanes of the Arranger and the rows of the Tracker, a line for each block. One stop for Tab, the arrows go through it, Enter goes to the notes of that block. No key writes there.
+
+Tones for a take, from the browser like the metronome: a high one on the first beat of a take after its lead-in, planned with the clicks, and a low one when the take has ended. The low one comes when the board has told it, up to 0.3 s late. No click of the metronome is lost for them: a click that is with the audio already stays there when the plan changes.
 
 ## What is only a picture
 
@@ -216,12 +225,12 @@ A few settings are worth it, for everybody. They are under Settings, with the na
 | Fewer stops for Tab | off | on: the small knobs, the i and the guide marks are left out |
 | Speech in the steps, on the main board as the next four | Normal | Short or Full, see "Going by ear" |
 | Hear the note | off | on: moving onto a note plays it while the band stands still |
-| Keys to go by ear | hidden | shown: seven keys on the page, in the line below the steps. The keys of the computer for that always work |
+| Keys to go by ear | hidden | shown: seven keys on the page, in the line below the steps. The keys of the computer for that work either way, wherever letters write notes |
 | The song in words | hidden | shown, on the Arranger and the Tracker |
 | Tones for a take | off | on: a high one where it begins after a lead-in, a low one when it has ended |
 
 - Fewer stops, measured: 119 in place of 254 on Sounds, 74 in place of 114 on Live.
-- What is left out is reached from its control: Shift and F1 reads its help, Shift and F2 opens the window that maps a knob to it. Without Shift these keys choose an instrument on the Looper. Every guide is behind Guide at the top. A long help, that of the keys, is read in parts: Shift and F1 again, or Enter on its i, goes on to the next one. If more than one i is near, Shift and F1 then goes on to the next, 3 at most. Those of a control that is off are left out with it. An i or a knob that no control leads to stays a stop. The page test goes through all of them.
+- What is left out is reached from its control: Shift and F1 reads its help, Shift and F2 opens the window that maps a knob to it. Without Shift these keys choose an instrument on the Looper. Every guide is behind Guide at the top. A long help, that of the keys, is read in parts: Shift and F1 again, or Enter on its i, goes on to the next one. If more than one i is near, Shift and F1 then goes on to the next, 3 at most, and each begins with its name. Those of a control that is off are left out with it. An i or a knob that no control leads to stays a stop. The page test goes through all of them.
 - WCAG 2.1.4 asks that single letters can be switched off or work only in their part. With "Only in the piano", "Only in the list" and "Only in the steps" they do, from the start they do not. That was decided on 2026-12-23, so that nothing changes for whoever plays with the letters.
 
 For people with low vision who use the skins:

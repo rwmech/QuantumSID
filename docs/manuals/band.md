@@ -333,6 +333,8 @@ Enter in the steps plays or stops the loop of the instrument. While a song plays
 
 The keys ; and ' go to the note before and the next one, past the empty steps, [ and ] to the beat before and the next one, and \ to the start of the bar. They go by their place on the keyboard, as the letters for the notes do, so on another layout other signs are printed there.
 
+Escape in a control around the steps, or in the top of the page, goes back to the cursor. What is selected and the panel of the bars go first.
+
 On a window without room for this list it is behind the i beside Keys, in the line below the steps.
 
 ### The chosen loop
@@ -391,7 +393,7 @@ All notes of the loop, high ones at the top, with a line that runs along while i
 <!-- step one-bars target=".loop-one .loop-bars" -->
 A key for each bar, above the notes, and over the small roll of every loop on the left. Click one to pick it and open its panel. Drag it onto any bar of any loop to move it there. On a touch screen a swipe over the small rolls scrolls the list: hold a finger on a bar there for half a second, then drag.
 
-Shift and a click, or a finger held on a bar and then a tap on another, picks the bars between. Enter on a bar key picks it too. What is dragged takes the place of what was in the bars where it lands. A loop that is too short for it gets longer, up to 64 bars. On the loop of another instrument the notes stay as they are, and that instrument plays them.
+The cursor goes to the first step of what you pick, if the steps show that loop. Shift and a click, or a finger held on a bar and then a tap on another, picks the bars between. Enter on a bar key picks it too. What is dragged takes the place of what was in the bars where it lands. A loop that is too short for it gets longer, up to 64 bars. On the loop of another instrument the notes stay as they are, and that instrument plays them.
 
 Hold Alt or Ctrl while you drag, or switch on Copy when dragged in the panel, and the bars stay where they were as well. The browser keeps that switch.
 
@@ -414,7 +416,7 @@ The loop as rows of steps, as in a tracker: for each step its notes and knob val
 
 Shift Z, or any other of these letters with Shift, adds one more note in the same row, for a chord. Del deletes, Ctrl Z and Ctrl Y undo and redo, Ctrl C, X and V copy, cut and paste, Ctrl K quantises.
 
-These keys work from anywhere on the page, but not in a field, and not in the order and the scenes of a song. Tab goes to the steps and leaves them again. Home and End go to the first and the last row, with Ctrl to the first and the last column.
+These keys work from anywhere on the page, but not in a field, and not in the order and the scenes of a song. Tab goes to the steps and leaves them again. Home and End go to the first and the last row, with Ctrl to the first and the last column. Shift with Page up and Page down selects whole bars from the first step of one.
 
 #### Edit
 <!-- step one-edit target=".loop-one .loop-edit" -->
@@ -724,7 +726,7 @@ From anywhere on Live, or only while the focus is in the list of instruments, if
 
 #### Letters write notes
 <!-- step assist-steps target="#assist [data-assist=steps]" -->
-From anywhere on the Looper, the Arranger and the Tracker, or only while the focus is on one of the steps. That is for all letters, digits and signs, Delete, Backspace and Insert.
+From anywhere on the Looper, the Arranger and the Tracker, or only while the focus is on one of the steps. That is for all letters, digits and signs, those to go by ear too, and for Delete, Backspace and Insert.
 
 #### Fewer stops for Tab
 <!-- step assist-tabs target="#assist [data-assist=tabs]" -->
@@ -732,21 +734,21 @@ Tab then leaves out the small knobs, the i in a circle and the guide marks. On a
 
 #### Speech in the steps
 <!-- step assist-speech target="#assist [data-assist=speech]" -->
-How much a screen reader says of a step, of the bar and of the song in words. Short leaves out the velocity and says only the number of an empty step. Full says the whole place each time, how long a note is and what sounds with it.
+How much a screen reader says of a step, of the bar and of the song in words. Short leaves out the velocity and says only the number of an empty step. Full adds how long a note is, to half a step, and what sounds with it.
 
 #### Hear the note
 <!-- step assist-hear target="#assist [data-assist=hear]" -->
 Moving onto a note then plays it for a moment on its own instrument, while the band stands still. It is not recorded and is no step for Undo.
 
-It sounds once the cursor rests, so of a quick run you hear only the last one. Nothing is played while something records, or while a tune plays on that instrument.
+It sounds once the cursor rests, so of a quick run you hear only the last one. Nothing is played while the band runs or something records, or while a tune is on there, also a paused one. The page says why, once each time.
 
 #### Keys to go by ear
 <!-- step assist-ear target="#assist [data-assist=ear]" -->
-Shows seven keys below the steps: the note before and the next one, the beat before and the next one, the start of the bar, where am I, and what is in this bar. The keys of the computer for that always work.
+Shows seven keys below the steps: the note before and the next one, the beat before and the next one, the start of the bar, where am I, and what is in this bar. The keys of the computer for that work without them too, wherever letters write notes.
 
 #### The song in words
 <!-- step assist-words target="#assist [data-assist=words]" -->
-Shows a list on the Arranger and the Tracker with a line for each block: who comes in there, who changes the pattern and who stops. The arrows go through it, and Enter goes to that block.
+Shows a list on the Arranger and the Tracker with a line for each block: who comes in there, who changes the pattern, who stops and who goes on. The arrows go through it, and Enter goes to the notes of that block.
 
 #### Tones for a take
 <!-- step assist-tones target="#assist [data-assist=tones]" -->
@@ -789,12 +791,12 @@ Every control has a name that says what it does and for what, headings lead to t
 | Tab, Shift and Tab | to the next control and back |
 | Space or Enter | presses a key, Space ticks a box |
 | Arrow keys | move a fader and choose in a list. A fader says its value by itself |
-| Escape | closes a sheet, a help text, a guide or the window of a knob, and brings you back to where you were. On the Tracker it goes from any control back to the rows |
+| Escape | closes a sheet, a help text, a guide or the window of a knob, and brings you back to where you were. On the Looper, the Arranger and the Tracker it goes from any control back to the steps |
 | 1 to 8, on Live | choose the instrument |
 | ; and ', in the steps | the note before and the next one, past the empty steps |
 | [ and ] | the beat before and the next one |
 | \ | the start of the bar |
-| the key left of the 1 | says where you are: the block, the bar, the instrument, what is there, and whether the band runs |
+| the key left of the 1 | says where you are: the block, the bar, the instrument, what is there, whether it is muted, and whether the band runs |
 | Shift and the key left of the 1 | says what is in this bar |
 
 The last five go by their place on the keyboard, given here for a US one. Semicolon and quote are the two to the right of L, the brackets and the backslash the three to the right of P. Where these places belong to your screen reader, show the same keys on the page under Settings, Assistance.
@@ -807,9 +809,10 @@ The last five go by their place on the keyboard, given here for a US one. Semico
 - Read the help: press the i beside a control. Reaching it with Tab says only its name.
 - Take a guide: Guide at the top lists them. Each step is read out, Enter goes on and Escape ends it.
 - Record with a count-in: on the Looper, press the key Record after a lead-in. The page says Lead-in, then Recording, and then nothing until the take has ended. After that it says how many notes the take has added, or Nothing recorded. The Tracker has the same key.
-- Read and change notes: in the steps the arrows go from cell to cell, and each says its note or that it is empty. The place comes first, and of it only what is new: Bar 4, step 1, then 1.2, then 1.3. The name of the instrument is said when you come to another one. Repeat means that a short pattern begins again.
-- Select and copy: Shift with the arrows says how much is selected. Ctrl with C, X and V say what they took and where they put it. Undo says what it took back. A paste into the repeat of a short pattern goes to where that plays first, and the page says so. Letters write, Delete takes out, Ctrl and Z undoes it. Tab leads out again. On the Tracker the rows of all instruments are beside each other.
+- Read and change notes: in the steps the arrows go from cell to cell, and each says its note or that it is empty. The place comes first, and of it only what is new: Bar 4, beat 1, then 1.2 for the second step of that beat, then 1.3. The name of the instrument is said when you come to another one. Repeat means that a short pattern begins again.
+- Select and copy: Shift with the arrows says how much is selected. Ctrl with C, X and V say what they took and where they put it. Undo says what it took back. From the first step of a bar, Shift with Page down takes whole bars. A note or a paste into the repeat of a short pattern goes to where that plays first, and the page says so. Letters write, Delete takes out and says what, Ctrl and Z undoes it. Tab leads out again. On the Tracker the rows of all instruments are beside each other.
 - Stop and go on: Space says in which bar the song stopped, and from which one it plays when you press it again. That is where it was started, not where it stopped. Shift and Space on the Tracker plays from the cursor.
+- Pick a bar: Enter on a key above the notes. The cursor goes to the first step of that bar, and the page says so.
 - Silence an instrument while the song plays: Enter in its steps. The page says when it stops and in which bar the song brings it back.
 - Build a song: in the Arranger each block says its scene and its bars. Arrow keys go from one to the next, and Alt with an arrow moves the block.
 
@@ -817,7 +820,7 @@ The last five go by their place on the keyboard, given here for a US one. Semico
 
 Said once: the tune that you started, what was saved, added or removed, who has joined, is gone for 5 seconds or is back, errors, that the connection is lost for 5 seconds and that it is back, what has come of joining a Wi-Fi.
 
-Never said: the beat, the counter, the row that plays, the notes that come in, and a setting while you turn a knob. While you record, only Lead-in or Waits for your first key, and Recording. An error waits until the take has ended.
+Never said: the beat, the counter, the row that plays, the notes that come in, and a setting while you turn a knob. While you record, only Lead-in or Waits for your first key, Recording, and what you ask for with the key left of the 1. An error waits until the take has ended.
 
 ### Settings for it
 

@@ -530,8 +530,9 @@ function planClicks() {
   const lead = state.loops.tracks.find((l) => l?.state === 'armed' && l.lead > 0 && !l.key);
   if (lead) takeAt = lead.origin;
   else if (!state.loops.tracks.some((l) => l && isOn.record(l))) takeAt = -1;
-  // With the metronome every beat clicks, so what the tracks do changes nothing
-  const plan = state.loops.metronome ? 'every beat' + takeAt : JSON.stringify([takeAt, ...state.loops.tracks.map((l) => l && l.state === 'armed' && [l.origin, l.lead, l.key])]);
+  // With the metronome every beat clicks, so what the tracks do changes nothing but where the tone is
+  const tone = assist('tones') === 'on' ? takeAt : -1;
+  const plan = state.loops.metronome ? 'every beat' + tone : JSON.stringify([tone, ...state.loops.tracks.map((l) => l && l.state === 'armed' && [l.origin, l.lead, l.key])]);
   if (plan !== clickPlan) CLICK.again();
   clickPlan = plan;
 }
@@ -667,8 +668,10 @@ const each = (make, only = () => true) => {
 
 // A cell says itself what has become of it. What a key did to all that is selected is said here
 const selectedSize = () => { const s = selection(); return s ? ', ' + sizeOf(s.to - s.from + 1) : ''; };
-function edited(did, what, words) {
+// at: what it did to the one note at the cursor, where the cell has no words for that
+function edited(did, what, words, at = '') {
   if (!what.length && !repeating) say('Nothing to change here');
+  if (did && !anchor && at && inSteps()) say(at);
   if (did && anchor && !repeating) say(amountOf(what) + ' ' + words);
 }
 
@@ -676,7 +679,7 @@ function moveTime(by, words = many(Math.abs(by), 'tick') + (by < 0 ? ' earlier' 
   const p = copyNow();
   if (!p) return;
   const all = ticksOf(p), what = targetsNow();
-  edited(each((e) => ({ at: mod(e.at + by, all) })), what, words);
+  edited(each((e) => ({ at: mod(e.at + by, all) })), what, words, speech === 'short' && by % step ? words : '');
 }
 
 function moveRows(by) {
@@ -710,8 +713,8 @@ function moveLength(by) {
   // To whole steps. Shorter than one it goes by halves
   const longer = (n) => (n < step ? Math.min(n * 2, step) : (Math.floor(n / step) + 1) * step);
   const shorter = (n) => (n > step ? (Math.ceil(n / step) - 1) * step : Math.max(10, n >> 1));
-  const what = targetsNow().filter(isNote);
-  edited(each((e) => ({ length: Math.min((by > 0 ? longer : shorter)(e.length), ticksOf(p)) }), isNote), what, by > 0 ? 'longer' : 'shorter');
+  const what = targetsNow().filter(isNote), did = each((e) => ({ length: Math.min((by > 0 ? longer : shorter)(e.length), ticksOf(p)) }), isNote);
+  edited(did, what, by > 0 ? 'longer' : 'shorter', speech !== 'full' && did ? longWords(targetsNow()[0].length) : '');
 }
 
 const valueOf = (e) => (ONE_BYTE.includes(e.kind) ? e.a : e.b);
@@ -724,12 +727,12 @@ function moveValue(by) {
   if (one && isNote(one)) velocity = one.b;
 }
 
-// quiet: it was said already, or the cell with the focus says that it is empty now
+// quiet: it was said already
 function removeNotes(quiet = false) {
   const what = targetsNow(), size = selectedSize(), did = change(what.map((e) => ({ out: e })));
   if (quiet || repeating) return;
   if (!what.length) say('Nothing to delete' + size);
-  else if (did && (size || !inSteps())) say(amountOf(what) + ' deleted' + size);
+  else if (did) say((size ? amountOf(what) : isNote(what[0]) ? spokenNote(what[0].a) : knobOf(what[0])) + ' deleted' + size);
 }
 const inSteps = () => (view === 'tracker' ? TRACKER : SHEET).here();
 
@@ -752,7 +755,7 @@ function putNote(key, more) {
       TRACKER.next(column * 2, key);
       return;
     }
-    say(spokenNote(key));  // the cursor goes on, or the note is in another column
+    say(spokenNote(key) + (view === 'tracker' ? TRACKER.inRepeat() : ''));  // the cursor goes on, or the note is in another column
     moveTo({ row: more ? cursor.row : (cursor.row + 1) % rowsOf(p), field: column * 2 });
   }
 }
@@ -814,7 +817,7 @@ function paste(row = cursor.row, left = cursor.field >> 1) {
   const amount = amountOf(fresh);
   if (!change(list, 'paste of ' + (amount || 'nothing'))) return;
   const { bar, again } = view === 'tracker' ? TRACKER.writesAt(row) : { bar: Math.floor(row / perBar()), again: false }, inBar = row % perBar();
-  const words = 'Pasted ' + (amount || 'nothing') + ' at bar ' + (bar + 1) + (inBar ? ', step ' + stepName(inBar) : '') + (again ? ', and in its repeats' : '');
+  const words = 'Pasted ' + (amount || 'nothing') + ' at bar ' + (bar + 1) + (inBar ? ', beat ' + stepName(inBar) : '') + (again ? ', and in its repeats' : '');
   if (over) toast(words + '. ' + over);
   else say(words);
 }
@@ -848,6 +851,22 @@ function moveBy(rows, fields, select) {
   moveTo({ row, field: cursor.field + fields }, select);
 }
 
+// Shift with Page up and down. From the first step of a bar, and from bars that are selected already, it
+// goes by whole bars, or a copy would have a step of the next one too. first and last are the lines
+// between the steps where the selection stands still and where it moves
+function selectBar(by) {
+  const p = copyNow(), long = perBar(), a = anchor?.row ?? cursor.row, c = cursor.row;
+  if (!p) return;
+  const first = a > c ? a + 1 : a, last = a < c ? c + 1 : c, to = clamp(last + by * long, 0, rowsOf(p));
+  if (first % long || last % long) moveBy(by * long, 0, true);
+  else if (to === first) {  // nothing is left of it
+    if (to !== last) moveTo({ row: first, field: cursor.field });
+  } else {
+    anchor = { row: to > first ? first : first - 1, field: (anchor || cursor).field };
+    moveTo({ row: to > first ? to - 1 : to, field: cursor.field }, true);
+  }
+}
+
 // What a key does ------------------------------------------------------------------------
 
 const tempoTo = (bpm) => clock('tempo', { tempo: Math.round(clamp(bpm, 30, 300) * 100) });
@@ -864,8 +883,8 @@ function stopWords(track) {
 const DO = {
   run: () => clock('run'),
   halt: async () => {
-    const at = songAt();  // the bar where the song was. It starts again where it was started, and Space says where that is
-    if (await clock('stop')) say('Stopped' + (at < 0 ? '' : ' at bar ' + (Math.floor(at) + 1)));
+    const at = songBar();  // where the song was. It starts again where it was started, and Space says where that is
+    if (await clock('stop')) say('Stopped' + (at ? ' at bar ' + at : ''));
   },
   slower: () => tempoTo(Math.ceil(state.clock.tempo / 100) - 1),
   faster: () => tempoTo(Math.floor(state.clock.tempo / 100) + 1),
@@ -1028,7 +1047,7 @@ async function runOrStop() {
   const song = !!state.loops.song?.playing;
   if (!await clock('run')) return;
   if (song && songView()) await until(() => songAt() >= 0, 1500);
-  say(!song ? 'The band runs' : songView() && songAt() >= 0 ? 'Plays from bar ' + (Math.floor(songAt()) + 1) : 'The song plays');
+  say(!song ? 'The band runs' : songView() && songBar() ? 'Plays from bar ' + songBar() : 'The song plays');
 }
 
 async function chooseOnBoard(track) {
@@ -1702,13 +1721,10 @@ const SHOW = {
   },
   clear: (n, track) => setOff(n, !shownAt(track).events),
   follow: (n) => press(n, follow),
-  where: (n) => {  // for the eye. The cells say it themselves
-    if (view === 'tracker') {
-      text(n, anchor ? targetsNow().length + ' selected' : TRACKER.where());
-      return;
-    }
+  where: (n) => {  // the cells say it themselves, and call it a beat, so a screen reader finds that here too
     const at = cursor.row % perBar(), beat = TICKS / step;
-    text(n, anchor ? targetsNow().length + ' selected' : 'Bar ' + (barNow() + 1) + ', step ' + (Math.floor(at / beat) + 1) + '.' + (at % beat + 1));
+    text(n, anchor ? targetsNow().length + ' selected' : view === 'tracker' ? TRACKER.where() : 'Bar ' + (barNow() + 1) + ', step ' + (Math.floor(at / beat) + 1) + '.' + (at % beat + 1));
+    n.setAttribute('aria-label', n.textContent.replace(' step ', ' beat '));
   },
   pitch: (n) => text(n, agree(notesNow(), (e) => e.a, trackerNote)),
   velocity: (n) => text(n, agree(notesNow(), (e) => e.b, twoWays)),
@@ -1819,6 +1835,7 @@ function showLoops() {
   if (state?.loops) {  // also while another screen is shown
     planClicks();
     heardTakes();
+    hearAgain();
     warnOfCopy();
   }
   if (!state?.loops || looper().hidden) return;
@@ -2045,6 +2062,18 @@ function pickBars(track, one, other, slot = slotOf(track)) {
   paintLoops();
 }
 
+// By a press or by Enter. The cursor of the steps goes to the first step of it, or what is typed next goes
+// into another bar than the one that was just picked. Not if the steps show another loop
+function pickBar(track, one, other, slot) {
+  pickBars(track, one, other, slot);
+  if (!bars || !sameLoop(bars, trackNow(), slotOf(trackNow()))) return false;
+  anchor = null;
+  cursor = { row: bars.from * perBar(), field: cursor.field };
+  if (headOf(track) >= 0) follow = follow && inWindow(barNow());  // as moveTo()
+  showCursor(false);
+  return true;
+}
+
 // A press on a bar ends here, without a drop
 function letGo() {
   if (!grab) return;
@@ -2197,7 +2226,7 @@ function barDown(e) {
     mine.long = true;
     if (scrolls) capture(k, mine.id);
     stretch = { track, slot, bar };
-    pickBars(track, bar, bar, slot);
+    pickBar(track, bar, bar, slot);
   }, LONG_MS);
 }
 
@@ -2266,7 +2295,7 @@ function barUp(e) {
   if (e.type !== 'pointerup' || g.long) return;  // the long press has picked it
   const from = sameLoop(stretch, g.track, g.slot) ? stretch.bar : e.shiftKey && sameLoop(bars, g.track, g.slot) ? bars.anchor : g.bar;
   stretch = null;
-  pickBars(g.track, from, g.bar, g.slot);
+  pickBar(g.track, from, g.bar, g.slot);
   openPanel(g.key);
 }
 
@@ -2279,8 +2308,9 @@ function barClick(e) {
     return;
   }
   const track = trackOf(k), slot = slotIn(k), bar = Number(k.dataset.bar);
-  pickBars(track, e.shiftKey && sameLoop(bars, track, slot) ? bars.anchor : bar, bar, slot);
+  const there = pickBar(track, e.shiftKey && sameLoop(bars, track, slot) ? bars.anchor : bar, bar, slot);
   openPanel(k);
+  if (bars) say(there ? 'The cursor is at bar ' + (barNow() + 1) + ', beat 1' : 'The steps stay at ' + nameOf(trackNow()) + ', pattern ' + (slotOf(trackNow()) + 1));
 }
 
 // The steps ------------------------------------------------------------------------------------
@@ -2371,7 +2401,7 @@ function showPager(p) {
   text(pager.children[1], (last - page.first > 1 ? 'Bars ' + (page.first + 1) + ' to ' + last : 'Bar ' + last) + ' of ' + p.bars);
 }
 
-function showCursor() {
+function showCursor(see = true) {
   if (view === 'tracker') {
     TRACKER.again();
     showEditor();
@@ -2386,7 +2416,7 @@ function showCursor() {
     showEditor();
   }
   for (const r of $$('[data-draw="roll"]', looper())) drawRoll(r, p);
-  SHEET.at()?.scrollIntoView({ block: 'nearest' });
+  if (see) SHEET.at()?.scrollIntoView({ block: 'nearest' });
 }
 
 const SPOKEN = { slower: 'A beat a minute slower', faster: 'A beat a minute faster', lower: 'A semitone lower', higher: 'A semitone higher', softer: 'Less', louder: 'More', earlier: 'A little earlier', later: 'A little later', shorter: 'Shorter', longer: 'Longer', lessBars: 'A bar less', moreBars: 'A bar more', octaveDown: 'An octave lower', octaveUp: 'An octave higher',
@@ -2535,10 +2565,18 @@ const CTRL = {
 const ALT = { ArrowUp: () => moveRows(-1), ArrowDown: () => moveRows(1), ArrowLeft: () => moveTime(-10), ArrowRight: () => moveTime(10) };
 const ALONE = {
   ArrowUp: (e) => moveBy(-1, 0, e.shiftKey), ArrowDown: (e) => moveBy(1, 0, e.shiftKey), ArrowLeft: (e) => moveBy(0, -1, e.shiftKey), ArrowRight: (e) => moveBy(0, 1, e.shiftKey),
-  PageUp: (e) => moveBy(-perBar(), 0, e.shiftKey), PageDown: (e) => moveBy(perBar(), 0, e.shiftKey),
+  PageUp: (e) => (e.shiftKey ? selectBar(-1) : moveBy(-perBar(), 0)), PageDown: (e) => (e.shiftKey ? selectBar(1) : moveBy(perBar(), 0)),
   Home: (e) => moveTo({ row: 0, field: cursor.field }, e.shiftKey), End: (e) => moveTo({ row: 1e6, field: cursor.field }, e.shiftKey),
   Delete: () => removeNotes(), Backspace: () => removeNotes(), '-': () => sayOctave(DO.octaveDown), '=': () => sayOctave(DO.octaveUp),
-  Escape: () => { if (anchor) say('Nothing is selected'); picking = false; anchor = null; if (bars) dropBars(); showCursor(); },  // not moveTo(), which may turn Follow off while it plays
+  Escape: () => {
+    const had = barPanel().contains(document.activeElement);
+    if (anchor) say('Nothing is selected');
+    picking = false;
+    anchor = null;
+    if (bars) dropBars();
+    showCursor();  // not moveTo(), which may turn Follow off while it plays
+    if (had) toSteps();  // the panel with the focus is gone
+  },
   ' ': () => runOrStop(),
   // The key for it may be far from the steps, so what it did is said. What a take has become is told by heardTakes()
   Enter: () => {
@@ -2601,16 +2639,20 @@ function cellAt(e) {
 
 const toSteps = () => (view === 'tracker' ? TRACKER.focus() : SHEET.place(true));
 
-// Escape in a control of the Tracker goes back to the cursor, and what is selected stays. A field gets
-// back what was in it. Not from what lies over the page or asks something, which closes itself, and
-// not from a list that is open
+// Escape in a control around the steps, in the top of the page or with the focus nowhere goes back to the
+// cursor. A field gets back what was in it. Not from what lies over the page or asks something, which
+// closes itself, and not from a list that is open. In the Tracker what is selected stays. In the other
+// views Escape on a key ends that first, as it always did, and the bars that are picked
 let fieldWas = null;  // { node, value } when it got the focus
 const isOpenList = (n) => { try { return n.matches('select:open'); } catch (e) { return false; } };  // older browsers do not know that
 function backToRows(e) {
-  const n = e.target.closest?.('button, input, select, a, [role="gridcell"], [role="option"], .trk-side');
-  if (view !== 'tracker' || !n || e.defaultPrevented || !looper().contains(n) || n.closest('.loop-shelf, .loop-offer, .loop-barpanel, .trk-body') || isOpenList(n)) return false;
+  const n = e.target === document.body ? e.target : e.target.closest?.('button, input, select, a, [role="gridcell"], [role="option"], .trk-side');
+  if (!n || e.defaultPrevented || !(n === document.body || n.closest('header.top') || looper().contains(n)) || n.closest('.loop-shelf, .loop-offer, .loop-barpanel, .loop-sheet, .trk-body') || isOpenList(n)) return false;
+  if (document.querySelector('[popover]:popover-open, #guide-card:not([hidden])') || ARRANGE.drags()) return false;
+  if ((view !== 'tracker' || !looper().contains(n)) && (anchor || bars || picking) && !n.matches('input, select')) return false;
   if (n === fieldWas?.node) n.value = fieldWas.value;
-  TRACKER.back();
+  if (view === 'tracker') TRACKER.back();
+  else toSteps();
   return true;
 }
 
@@ -2709,6 +2751,8 @@ function buildLoops() {
   document.addEventListener('visibilitychange', letGo);
   boxOf('list').addEventListener('touchmove', holdStill, { passive: false });
   all.addEventListener('click', barClick);
+  // The help that shows by itself while the focus is on its i says nothing, so Escape is not only for that
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && !helpKept && e.target === helpOpen && all.contains(helpOpen) && !helpOpen.closest('.loop-shelf, .loop-barpanel')) hideHelp(); }, true);
   addEventListener('keydown', (e) => {
     if (all.hidden || !state?.loops || $('ask').open || !$('mapper').hidden) return;
     if (e.key === 'Escape' && backToRows(e)) {

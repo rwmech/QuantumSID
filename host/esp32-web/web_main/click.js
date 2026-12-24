@@ -35,6 +35,7 @@ const CLICK = (() => {
   let wants = () => 0;       // beat -> 0 for none, 1 for a click, 2 for the first beat of a bar, 3 where a take begins
   let seen = 0, kind = '', heard = [], zero = 0;  // the states, and beat 0 on the clock of this page
   let next = null, playing = [], lastClick = 0;
+  const given = new Set();   // the beats that were handed to the audio and are not taken back
   const log = [];            // what was handed to the audio, for the tests: { beat, at, accent, kind }
 
   // A ping of ms, at hz, that dies away in about 3 times last, in s
@@ -72,6 +73,7 @@ const CLICK = (() => {
       try { p.stop(); } catch (e) { /* it has ended */ }
     }
     playing = [];
+    given.clear();
     next = null;
   }
 
@@ -111,8 +113,9 @@ const CLICK = (() => {
     const ms = beatMs();
     const until = Math.floor((now + AHEAD_MS - zero) / ms);
     if (next === null || next > until + 1) next = Math.ceil((now - zero) / ms);
+    for (const beat of given) if (beat < next - 8) given.delete(beat);
     for (; next <= until; next++) {
-      const kindOf = wants(next);
+      const kindOf = given.has(next) ? 0 : wants(next);
       if (!kindOf) continue;
       lastClick = now;
       wake();
@@ -124,9 +127,11 @@ const CLICK = (() => {
       source.connect(audio.destination);
       source.when = Math.max(audio.currentTime, audioTime(at));
       source.beat = next;
+      source.kind = kindOf;
       source.start(source.when);
       source.onended = () => { playing = playing.filter((p) => p !== source); };
       playing.push(source);
+      given.add(next);
       log.push({ beat: next, at, accent: kindOf > 1, kind: kindOf });
       if (log.length > 500) log.splice(0, 100);
     }
@@ -153,18 +158,18 @@ const CLICK = (() => {
       const pressed = (e) => { if (!e.target.closest?.('#tap')) wake(); };
       for (const kind of ['pointerdown', 'keydown']) addEventListener(kind, pressed, { capture: true, passive: true });
     },
-    // Beats of the plan changed: what is handed to the audio and has not begun goes, and is
-    // planned again. A click that sounds already is not cut short
+    // Beats of the plan changed: what is handed to the audio, has not begun and is another one now, goes.
+    // The rest stays, or a click close to its beat would be taken back and be too late for a second time.
+    // So the new plan is looked at here and not at the next turn. A click that sounds already is not cut short
     again() {
-      for (const p of playing) {
-        if (audio && p.when > audio.currentTime) {
-          try { p.stop(); } catch (e) { /* it has ended */ }
-        }
-      }
-      playing = playing.filter((p) => audio && p.when <= audio.currentTime);
-      // Planned again after the newest that sounds already: one handed to the audio a moment before
-      // its beat would else be planned a second time
-      next = playing.length ? Math.max(...playing.map((p) => p.beat)) + 1 : null;
+      playing = playing.filter((p) => {
+        if (!audio || p.when <= audio.currentTime || wants(p.beat) === p.kind) return true;
+        try { p.stop(); } catch (e) { /* it has ended */ }
+        given.delete(p.beat);
+        return false;
+      });
+      next = null;
+      if (timer) tick();
     },
     zero: () => zero,
     sounds: () => !!audio && audio.state === 'running',

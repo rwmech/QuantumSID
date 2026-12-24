@@ -572,7 +572,7 @@ class Pages:
         since = self.mark()
         self.key("Down", .8)
         cell = self.js("document.activeElement.getAttribute('aria-label') || ''")
-        self.test("looper: a cell of the steps says its step first, and nothing else says it too", re.match(r"(Bar 1, step )?1\.2, ", cell) and not self.said(since), (cell, self.said(since)))
+        self.test("looper: a cell of the steps says its step first, and nothing else says it too", re.match(r"(Bar 1, beat )?1\.2, ", cell) and not self.said(since), (cell, self.said(since)))
 
     def tasks(self):
         self.passing()

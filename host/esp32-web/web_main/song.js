@@ -308,8 +308,9 @@ function songBack(track) {
   return -1;
 }
 
-// The counter at the top counts from Run, this one from the start of the song
-const songWhere = () => (songAt() < 0 ? '' : ', bar ' + (Math.min(Math.floor(songAt()), totalBars() - 1) + 1) + ' of ' + totalBars());
+// The same as a bar from 1, or 0. The counter at the top counts from Run, this one from the start of the song
+const songBar = () => (songAt() < 0 ? 0 : Math.min(Math.floor(songAt()), totalBars() - 1) + 1);
+const songWhere = () => (songBar() ? ', bar ' + songBar() + ' of ' + totalBars() : '');
 
 // What the keys do ------------------------------------------------------------------------
 
@@ -395,27 +396,29 @@ async function playFrom(bar) {
 }
 
 // The song in words ---------------------------------------------------------------------------------
-// A list with a line for each block, for who can not see the lanes: who comes in there, who changes and
-// who stops. Shown on the Arranger and the Tracker if somebody has switched it on under Assistance. It
+// A list with a line for each block, for who can not see the lanes: who comes in there, who changes, who
+// stops and who goes on. Shown on the Arranger and the Tracker if somebody has switched it on under Assistance. It
 // has one stop for Tab. Its lines stay and get other words, so that the focus stays where it is
 
 function wordsOf() {
   const all = lanes().map((t) => ({ who: unitAt(t + 1) ? nameOf(t) : 'Place ' + (t + 1), plays: played(t) })), brief = speech === 'short';
   let bar = 0;
   return doc.order.map(([scene, long], e) => {
-    const news = [], on = [];
+    const news = [], on = [], turns = [];
     for (const { who, plays } of all) {
       const now = plays[e].play, was = e ? plays[e - 1].play : SILENT;
       if (now === was) {
-        if (now >= 0) on.push(who + ' goes on with pattern ' + (now + 1));
+        if (now >= 0) on.push(who + (speech === 'full' ? ' goes on with pattern ' + (now + 1) : ''));
       } else if (now < 0) news.push(who + (brief ? ' out' : ' stops'));
       else if (was < 0) news.push(who + (brief ? ' in' : ' comes in with pattern ' + (now + 1)));
-      else if (!brief) news.push(who + ' changes to pattern ' + (now + 1));
+      else if (brief) turns.push(who);
+      else news.push(who + ' changes to pattern ' + (now + 1));
     }
     const none = all.every(({ plays }) => plays[e].play < 0), from = bar + 1;
     bar += long;
-    return ['Block ' + (e + 1) + ', ' + sceneName(scene) + (brief ? '' : long > 1 ? ', bars ' + from + ' to ' + bar : ', bar ' + from), ...news, ...(speech === 'full' ? on : []),
-      none ? 'Nobody plays' : !news.length && !brief && speech !== 'full' && 'All go on as before', !brief && e === doc.order.length - 1 && (doc.repeat ? 'Then it starts again' : 'The song ends there')].filter(Boolean).join('. ');
+    return ['Block ' + (e + 1) + ', ' + sceneName(scene) + (brief ? '' : long > 1 ? ', bars ' + from + ' to ' + bar : ', bar ' + from), ...news,
+      turns.length === 1 ? turns[0] + ' changes' : turns.length && turns.length + (news.length ? ' others' : '') + ' change', ...(speech === 'full' ? on : [!brief && on.length && andList(on) + (on.length > 1 ? ' go on' : ' goes on')]),
+      none && 'Nobody plays', !brief && e === doc.order.length - 1 && (doc.repeat ? 'Then it starts again' : 'The song ends there')].filter(Boolean).join('. ');
   });
 }
 
@@ -454,8 +457,11 @@ function toLine(to, focus = true) {
 }
 function toBlock(e) {
   if (!doc?.order[e]) return;
+  if (view === 'arranger') cursor.field = 0;
   pickEntry(e, view === 'arranger');
-  if (view === 'tracker') toSteps();
+  if (view !== 'tracker') return;
+  sight().go(sight().row, 0);  // to the notes. On a velocity the letters would be numbers
+  toSteps();
 }
 function wordsKey(e) {
   if (e.key === 'Tab' || forReader(e)) return;

@@ -113,7 +113,7 @@ def in_and_out(ears, what, name, outside):
     for key, back in (("Tab", "Shift+Tab"), ("Shift+Tab", "Tab")):
         there = ears.press(key)
         test("%s: %s leaves it" % (what, key), there[0] != "" and there[2] != name, there)
-        test("%s: and %s comes back to the same cell" % (what, back), re.match(r"Bar \d+, step ", ears.press(back)[1]) and ears.cell()[0] == was, ears.now())
+        test("%s: and %s comes back to the same cell" % (what, back), re.match(r"Bar \d+, beat ", ears.press(back)[1]) and ears.cell()[0] == was, ears.now())
 
 
 def note(ears, what, grid):
@@ -214,6 +214,26 @@ def places(ears, what, moves):
     test(what + ": and no header of a row or a column says it once more", not heads, heads)
 
 
+def whole_bars(ears, view):
+    """From the first step of a bar, Shift with Page up and down takes whole bars. The cursor is there, and has a bar on both sides."""
+    places(ears, view + ", whole bars", [("Shift+PageDown", r"1 bar(, |$)"), ("Shift+PageDown", r"2 bars, "), ("Shift+PageUp", r"1 bar, "), ("Shift+PageUp", r"Beat 1, "), ("Shift+PageUp", r"1 bar, "), ("Shift+PageDown", r"Bar \d+, beat 1, ")])
+    test(view + ": nothing is selected after the way back", ears.js("!anchor"))
+
+
+def escape(ears, view, *places_):
+    """Escape goes back to the cell with the cursor from the controls around the steps, from the top of the page and from nowhere."""
+    where = ears.js("JSON.stringify(cursor)")
+    wrong = []
+    for place in ("[data-do=metronome]", "[data-do=tempo]", "header.top nav a", "#skin-key", ".loop-one .loop-edit .info") + places_:
+        there = ears.js("(() => { const n = [...document.querySelectorAll('%s')].find((k) => k.getClientRects().length); n?.focus(); return document.activeElement === n; })()" % place.replace("'", '"'))
+        now = ears.press("Escape")
+        if not there or now[0] != "gridcell" or not re.match(r"(Block \d+, \w+, b|B)ar \d+, beat ", now[1]):
+            wrong.append((place, there, now))
+    ears.js("document.activeElement.blur()")
+    now = ears.press("Escape")
+    test(view + ": Escape goes back to the steps from everywhere", not wrong and now[0] == "gridcell" and ears.js("JSON.stringify(cursor)") == where, (wrong, now))
+
+
 def sheet(ears, view):
     ears.js("DO.view(0, { dataset: { view: '%s' } })" % view.lower())
     ears.until("view === '%s' && copyNow()" % view.lower())
@@ -232,13 +252,21 @@ def sheet(ears, view):
     else:
         test(view + ": the focus is on a cell with a name after each key", True)
     ears.js("moveTo({ row: 0, field: 0 }); fileKey().focus(); SHEET.place(true)")
-    test(view + ": coming into the steps all of the place is said", re.match(r"Bar 1, step 1, ", ears.now()[1]), ears.now())
-    places(ears, view, [("ArrowDown", r"1\.2, (?!.*bar)"), ("ArrowRight", r"(no )?velocity"), ("PageDown", r"Bar 2, step 1\.2, "), ("ArrowLeft", r"(?!Bar|.*step)"), ("Shift+ArrowDown", r"2 steps, "), ("Shift+PageDown", r"1 bar and 2 steps, ")])
+    test(view + ": coming into the steps all of the place is said", re.match(r"Bar 1, beat 1, ", ears.now()[1]), ears.now())
+    places(ears, view, [("ArrowDown", r"1\.2, (?!.*bar)"), ("ArrowRight", r"(no )?velocity"), ("PageDown", r"Bar 2, beat 1\.2, "), ("ArrowLeft", r"(?!Bar|.*beat)"), ("Shift+ArrowDown", r"2 steps, "), ("Shift+PageDown", r"1 bar and 2 steps, ")])
     start = len(ears.said)
     ears.press("Ctrl+c")
     ears.settle(.4)
     test(view + ": copy says how much", any(re.match(r"\d+ notes?( and .+)? copied, 1 bar and 2 steps$", w) for w in ears.heard_since(start)), ears.heard_since(start))
     ears.press("Escape")
+    ears.js("moveTo({ row: perBar(), field: 0 }); SHEET.place(true)")
+    whole_bars(ears, view)
+    escape(ears, view, *([".arr-order button", ".arr-scenes input"] if view == "Arranger" else [".loop-list button"]))
+    # The notes come after the cell got the focus, and maybe in other cells: then all of the place is said with them
+    ears.js("moveTo({ row: 0, field: 0 }); SHEET.place(true); copies.clear(); showSheet(); loadLoops()")
+    ears.until("copyNow()?.events.length")
+    ears.settle(.4)
+    test(view + ": when the notes have come, all of the place is said with the note", re.match(r"Bar 1, beat 1, (?!being read)", ears.now()[1]), ears.now())
     bars(ears, view)
     ears.js("moveTo({ row: 1, field: 0 }); SHEET.place(true)")
     note(ears, view, grid)
@@ -249,6 +277,12 @@ def tracker(ears):
     test("Tracker: opened by its key, the cell with the cursor gets the focus", ears.until("document.activeElement.getAttribute('role') === 'gridcell'"), ears.now())
     ears.until("copyNow()")
     ears.settle(.5)
+    test("Tracker: the first cell says all of its place with its note", re.match(r"(Block 1, \w+, b|B)ar 1, beat 1, [A-Z]\w+, (?!being)\w", ears.now()[1]), ears.now())
+    # Here the notes come into the same cell. In the other two views it is another one, see sheet()
+    ears.js("copies.clear(); showSheet(); loadLoops()")
+    ears.until("copyNow()?.events.length")
+    ears.settle(.4)
+    test("Tracker: when the notes have come, all of the place is said with the note", re.match(r"(Block 1, \w+, b|B)ar 1, beat 1, [A-Z]\w+, (?!being)\w", ears.now()[1]), ears.now())
     everything_named(ears, "Tracker")
     role, name, grid = ears.now()
     rows, cols = [ears.js("Number(document.querySelector('.trk-body').getAttribute('%s'))" % a) for a in ("aria-rowcount", "aria-colcount")]
@@ -268,8 +302,8 @@ def tracker(ears):
     test("Tracker: the focus is on a cell with a name after each key", not wrong, wrong)
     ears.press("Ctrl+Home", "Home")
     who = ears.js("TRACKER.at().track + 0 === 0 ? nameOf(0) : ''")
-    places(ears, "Tracker", [("ArrowDown", r"1\.2, (?!.*%s)" % who), ("ArrowUp", r"Step 1, "), ("PageDown", r"Bar 2, step 1, (?!.*%s)" % who), ("PageDown", r"Bar 3, step 1, "), ("PageDown", r"Bar 4, step 1, "),
-                             ("PageDown", r"Block 2, \w+, bar 5, step 1, "), ("Ctrl+ArrowRight", r"(?!Bar|Block)[A-Z]\w+, "), ("PageDown", r"Bar 6, step 1, repeat, "), ("ArrowDown", r"1\.2, (?!repeat)"),
+    places(ears, "Tracker", [("ArrowDown", r"1\.2, (?!.*%s)" % who), ("ArrowUp", r"Beat 1, "), ("PageDown", r"Bar 2, beat 1, (?!.*%s)" % who), ("PageDown", r"Bar 3, beat 1, "), ("PageDown", r"Bar 4, beat 1, "),
+                             ("PageDown", r"Block 2, \w+, bar 5, beat 1, "), ("Ctrl+ArrowRight", r"(?!Bar|Block)[A-Z]\w+, "), ("PageDown", r"Bar 6, beat 1, repeat, "), ("ArrowDown", r"1\.2, (?!repeat)"),
                              ("Shift+ArrowDown", r"2 steps, \w+, "), ("Shift+PageDown", r"1 bar and 2 steps|\d+ steps"), ("Escape", r".")])
     ears.press("Ctrl+Home", "Home", "PageDown", "PageDown", "PageDown", "PageDown", "PageDown")
     start = len(ears.said)
@@ -284,6 +318,9 @@ def tracker(ears):
     test("Tracker: Play song is not pressed then", ears.js("document.querySelector('[data-do=songPlay]').getAttribute('aria-pressed') !== 'true'"))
     ears.js("DO.songStop()")
     ears.settle(.5)
+    ears.press("Ctrl+Home", "Home", "PageDown")
+    whole_bars(ears, "Tracker")
+    escape(ears, "Tracker", ".trk-list [tabindex=\"0\"]" if ears.js("!!document.querySelector('.trk-list').getClientRects().length") else ".trk-tabs button")
     # A place with a pattern, in the first instrument
     ears.press("Ctrl+Home", "Home")
     for _ in range(12):
@@ -357,18 +394,36 @@ def by_ear(ears):
 
     ears.js("TRACKER.focus()")
     ears.press("Ctrl+Home", "Home")
-    places(ears, "By ear, Tracker", [("'", r"2\.3, E 3, "), ("'", r"Step 4, A 3, "), ("'", r"Bar 2, step 1, A 2, "), (";", r"Bar 1, step 4, A 3, "), ("]", r"Bar 2, step 1, "), ("]", r"Step 2, empty"), ("ArrowDown", r"2\.2, "),
-                                     ("[", r"Step 2, "), ("[", r"Step 1, "), ("ArrowRight", r"velocity 90"), ("'", r"2\.3, velocity 90"), ("\\", r"Step 1, velocity 90")])
+    places(ears, "By ear, Tracker", [("'", r"2\.3, E 3, "), ("'", r"Beat 4, A 3, "), ("'", r"Bar 2, beat 1, A 2, "), (";", r"Bar 1, beat 4, A 3, "), ("]", r"Bar 2, beat 1, "), ("]", r"Beat 2, empty"), ("ArrowDown", r"2\.2, "),
+                                     ("[", r"Beat 2, "), ("[", r"Beat 1, "), ("ArrowRight", r"velocity 90"), ("'", r"2\.3, velocity 90"), ("\\", r"Beat 1, velocity 90")])
     check("By ear: at the start of the bar already, that is said", says(ears, "\\"), ["Start of the bar"])
     ears.press("Ctrl+Home", "Home")
     check("By ear: no note before the first, and the cursor stays", says(ears, ";"), ["No note before this"])
     check("By ear: no beat before the first", says(ears, "["), ["This is the first beat"])
-    check("By ear: where am I", says(ears, "`"), [r"Block 1 of 8, Intro\. Bar 1 of 52, step 1\. SID, pattern 2\. A 2, velocity 90, 2\.92 steps long\. The band stands still"])
-    check("By ear: what is in this bar", says(ears, "Shift+`"), [r"Bar 1, SID, step 1, A 2\. 2\.3, E 3\. 4, A 3"])
+    check("By ear: where am I", says(ears, "`"), [r"Block 1 of 8, Intro\. Bar 1 of 52, beat 1\. SID, pattern 2\. A 2, velocity 90\. The band stands still"])
+    check("By ear: what is in this bar", says(ears, "Shift+`"), [r"Bar 1, SID, beat 1, A 2\. 2\.3, E 3\. 4, A 3"])
+    says(ears, "F11")
+    ears.until("loopAt(0).mute")
+    check("By ear: a loop that is muted says so", says(ears, "`"), [r"Block 1 of 8, Intro\. Bar 1 of 52, beat 1\. SID, pattern 2, muted\. A 2, velocity 90\. The band stands still"])
+    says(ears, "F11")
+    ears.until("!loopAt(0).mute")
+    where = ears.js("(() => { const h = looper().querySelector('.loop-one [data-show=where]'); return [h.textContent, h.getAttribute('aria-label')]; })()")
+    test("By ear: the place is a beat in all that is said, and looks as before", where == ["Bar 1, step 1.1", "Bar 1, beat 1.1"], where)
+    check("By ear: a longer note says how long", says(ears, "Ctrl+Shift+ArrowRight"), ["3 steps long"])
+    ears.press("Ctrl+z")
+    ears.settle(1)
+    check("By ear: Delete says what is gone", says(ears, "Delete"), ["A 2 deleted"])
+    ears.press("Ctrl+z")
+    ears.settle(1)
+    test("By ear: how long a note is, in words", ears.js("[10, 120, 240, 350, 480, 700].map((t) => longWords(t * step / 240))") ==
+         ["less than half a step long", "half a step long", "1 step long", "1 and a half steps long", "2 steps long", "3 steps long"], ears.js("[10, 120, 240, 350, 480, 700].map(longWords)"))
     ears.press("Ctrl+ArrowRight")
     check("By ear: where nothing plays, that is said", says(ears, "Shift+`"), ["Bar 1, Drums is silent"])
-    test("By ear: the next note is behind the blocks where it is silent", ears.press("'")[1].startswith("Block 2, Verse, bar 5, step 1, "), ears.now())
-    check("By ear: a note through all of the bar is said once", says(ears, "Shift+`"), [r"Bar 5, Drums, F sharp 2, every step\. Step 1, C 2\. 2, D 2\. 2\.3, C 2\. 3, C 2\. 4, D 2\. 4\.3, C 2"])
+    ears.js("window.head_ = headOf; headOf = (t) => (t === trackNow() ? 0 : head_(t)); 0")
+    check("By ear: what plays outside of the song is told apart from that", says(ears, "`"), [r"Block 1 of 8, Intro\. Bar 1 of 52, beat 1\. Drums, silent in this block\. Outside of the song its loop (plays|runs unheard), bar 1"])
+    ears.js("headOf = head_; 0")
+    test("By ear: the next note is behind the blocks where it is silent", ears.press("'")[1].startswith("Block 2, Verse, bar 5, beat 1, "), ears.now())
+    check("By ear: a note through all of the bar is said once", says(ears, "Shift+`"), [r"Bar 5, Drums, F sharp 2, every step\. Beat 1, C 2\. 2, D 2\. 2\.3, C 2\. 3, C 2\. 4, D 2\. 4\.3, C 2"])
     ears.press("'", "'")
     before = ears.js("copyNow().events.length")
     ears.press("'", ";", "[", "]", "\\", "`", "Shift+`")
@@ -378,11 +433,18 @@ def by_ear(ears):
     late = json.loads(ears.cell()[1])
     test("By ear: how late a note is, is said once", "tick" in ears.now()[1] and "tick" not in json.dumps(late[2:]), late)
     ears.press("Shift+ArrowDown", "Shift+ArrowDown", "Escape")
-    test("By ear: after Escape the cell says where it is and not how much was selected", re.match(r"Bar 6, step ", ears.now()[1]), ears.now())
+    test("By ear: after Escape the cell says where it is and not how much was selected", re.match(r"Bar 6, beat ", ears.now()[1]), ears.now())
 
     # A paste into the repeat of a loop of one bar goes to where it plays first
     ears.press("Ctrl+Home", "Home", "Ctrl+ArrowRight", "'", "Ctrl+c", "PageDown", "ArrowDown")
-    check("By ear: a paste into a repeat says where it went", says(ears, "Ctrl+v"), [r"Pasted 1 note at bar 5, step 1\.2, and in its repeats"])
+    check("By ear: a paste into a repeat says where it went", says(ears, "Ctrl+v"), [r"Pasted 1 note at bar 5, beat 1\.2, and in its repeats"])
+    check("By ear: a note typed into a repeat too", says(ears, "c"), [r"E 4, at bar 5 and in its repeats"])
+    ears.press("Ctrl+z")
+    ears.settle(1)
+    ears.press("Ctrl+z")
+    ears.settle(1)
+    ears.press("ArrowUp")
+    says(ears, "Ctrl+v")
     ears.until("inLine && copyNow()?.changed >= 0")
     ears.settle(.5)
     check("By ear: undo calls it a paste", says(ears, "Ctrl+z", wait=1.2), [r"Undone: paste of 1 note, Drums, bar 6"])
@@ -400,15 +462,15 @@ def by_ear(ears):
     ears.js("setView('tracker'); TRACKER.focus()")
     ears.until("copyNow()")
 
-    for how, first, then, bar in (("short", r"SID, A 2|Bar 1, 1, A 2", r"2\.3, E 3", r"Bar 1, SID, step 1, A 2\. 2\.3, E 3\. 4, A 3"),
-                                  ("full", r"Block 1, Intro, bar 1, step 1, SID, A 2, velocity 90, 2\.92 steps long, on the step", r"Block 1, Intro, bar 1, step 2\.3, SID, E 3, velocity 90, 2\.92 steps long, on the step",
-                                   r"Bar 1, SID, step 1, A 2 velocity 90\. 2\.3, E 3 velocity 90\. 4, A 3 velocity 90")):
+    for how, first, then, bar in (("short", r"SID, A 2|Bar 1, 1, A 2", r"2\.3, E 3", r"Bar 1, SID, beat 1, A 2\. 2\.3, E 3\. 4, A 3"),
+                                  ("full", r"(Block 1, Intro, b|B)ar 1, beat 1, (SID, )?A 2, velocity 90, 3 steps long", r"2\.3, E 3, velocity 90, 3 steps long",
+                                   r"Bar 1, SID, beat 1, A 2 velocity 90\. 2\.3, E 3 velocity 90\. 4, A 3 velocity 90")):
         assist(ears, speech=how)
         there = [ears.press("Ctrl+Home", "Home", "PageDown", "PageUp")[1], ears.press("'")[1]]
         check("Speech, %s: what a cell says" % how, there, [first, then])
         check("Speech, %s: what is in this bar" % how, says(ears, "Shift+`"), [bar])
         ears.press("ArrowDown", "ArrowDown", "ArrowDown")
-        test("Speech, %s: an empty step" % how, re.fullmatch(r"3\.2|Block 1, Intro, bar 1, step 3\.2, SID, (held|empty)", ears.now()[1]), ears.now())
+        test("Speech, %s: an empty step" % how, re.fullmatch(r"3\.2(, (held|empty))?", ears.now()[1]), ears.now())
     assist(ears, speech="normal")
 
     # Hear the note
@@ -441,6 +503,24 @@ def by_ear(ears):
     ears.press("'")
     ears.settle(.5)
     test("Hear the note: and when it stands still it does", ears.js("asked_") == 1, ears.js("asked_"))
+    ears.js("DO.songStop()")
+    ears.settle(.5)
+    for turn in ("the first time", "the next time"):
+        ears.js("DO.run()")
+        ears.until("state.clock.running")
+        ears.settle(.5)
+        check("Hear the note: that the band runs is said once, " + turn, says(ears, "'", ";", "'", wait=1), ["The note is not played while the band runs"])
+        ears.js("DO.halt()")
+        ears.until("!state.clock.running")
+        ears.settle(1.2)
+    # A key would end a tune that plays, is being loaded, waits for its place or is paused
+    at_once = "(async () => { quietTold = false; asked_ = 0; const u = unitAt(trackNow() + 1), was = u.tune; u.tune = { ...was, phase: '%s' }; const now = hearNow(); u.tune = was; await now; return asked_; })()"
+    for phase, asks in (("none", 1), ("playing", 0), ("loading", 0), ("waiting", 0), ("paused", 0)):
+        start = len(ears.said)
+        n = ears.js(at_once % phase)
+        ears.settle(.4)
+        told = ears.heard_since(start)
+        test("Hear the note, with a tune: " + phase, n == asks and told == ([] if asks else ["The note is not played while a tune is on there"]), (n, told))
     test("Hear the note: it is no step of undo and no change of the song", ears.js("state.loops.past.undos + '/' + state.loops.song.unsaved") == count_)
     ears.js("fetch = fetch_; 0")
     assist(ears, hear="off")
@@ -454,10 +534,16 @@ def by_ear(ears):
     ears.js("stopped = { track: -1, when: 0 }")
     check("Enter in a song: pressed again it says that it is silent", says(ears, "Enter", wait=.3), [r"SID is silent\. The song brings it back at bar 5"])
     test("Enter in a song: and the song does", ears.until("songAt() >= 4 && loopAt(0).state === 'playing'", 14))
+    # At its end a song is for a moment at a bar that it does not have
+    ears.js("window.at_ = songAt; songAt = () => totalBars(); 0")
+    test("By ear: no bar behind the last one is said", says(ears, "`")[0].endswith("The song plays, bar 52"), ears.heard_since(0)[-1])
+    ears.js("songAt = at_; 0")
     found = says(ears, "Space")
     check("Space: it says in which bar it stopped", found, [r"Stopped at bar [5-7]"])
     check("Space: and from where it plays again", says(ears, "Space", wait=1), ["Plays from bar 1"])
-    ears.press("Space")
+    ears.js("songAt = () => totalBars(); 0")
+    check("Space: it never stops behind the last bar", says(ears, "Space"), ["Stopped at bar 52"])
+    ears.js("songAt = at_; 0")
     ears.until("!state.clock.running")
     ears.js("DO.songStop()")
     ears.settle(.5)
@@ -469,6 +555,14 @@ def by_ear(ears):
     assist(ears, words="on", ear="on")
     lines = ears.js("[...document.querySelectorAll('.song-words [role=option]')].map((n) => n.textContent)")
     test("The song in words: a line for each block, who comes in and who stops", len(lines) == ears.js("doc.order.length") and "Drums comes in with pattern 1" in lines[1] and "Synth stops" in lines[1] and "ends there" in lines[-1], lines)
+    test("The song in words: and who goes on", lines[2].endswith("Drums and Piano go on") and lines[5].endswith("SID goes on"), lines)
+    for how, wanted in (("short", "Block 8, Outro. Piano out. 3 others change"), ("full", "SID goes on with pattern 3")):
+        assist(ears, speech=how)
+        line = ears.js("[...document.querySelectorAll('.song-words [role=option]')].map((n) => n.textContent)")[7 if how == "short" else 5]
+        test("The song in words, %s" % how, line.endswith(wanted), line)
+    assist(ears, speech="normal")
+    ears.js("TRACKER.focus()")
+    ears.press("ArrowRight")
     one_stop(ears, ".song-words", "The song in words")
     cut = ears.js("[...document.querySelectorAll('.trk-side section')].filter((n) => n.getClientRects().length).map((n) => n.scrollHeight - n.clientHeight)")
     test("The song in words: the order beside the rows keeps its keys", cut and max(cut) <= 0, cut)
@@ -477,7 +571,8 @@ def by_ear(ears):
     ears.press("Home", "c", "'", "Delete")
     test("The song in words: no key writes there", ears.js("copyNow()?.events.length") == before and ears.now()[1].startswith("Block 1, "), ears.now())
     test("The song in words: the arrows go from block to block", ears.press("ArrowDown")[1].startswith("Block 2, Verse, bars 5 to 12. "), ears.now())
-    test("The song in words: Enter goes to the block", re.match(r"Bar 5, step 1, ", ears.press("Enter")[1]) and ears.now()[0] == "gridcell", ears.now())
+    test("The song in words: Enter goes to the block", re.match(r"Bar 5, beat 1, ", ears.press("Enter")[1]) and ears.now()[0] == "gridcell", ears.now())
+    test("The song in words: and there to the notes, where letters are notes", ears.js("cursor.field") == 0 and "velocity 1" in ears.now()[1], (ears.js("cursor.field"), ears.now()))
     ears.js("DO.view(0, { dataset: { view: 'arranger' } })")
     ears.until("view === 'arranger' && copyNow()")
     ears.settle(.4)
@@ -486,7 +581,7 @@ def by_ear(ears):
     start = len(ears.said)
     role, name, _ = ears.press("Enter")
     ears.settle(.5)
-    test("By ear: the keys on the page do the same, keep the focus and say the cell", (role, name) == ("button", "Next note") and re.match(r"Bar 1, step [\d.]+, .*velocity", " ".join(ears.heard_since(start))), (role, name, ears.heard_since(start)))
+    test("By ear: the keys on the page do the same, keep the focus and say the cell", (role, name) == ("button", "Next note") and re.match(r"Bar 1, beat [\d.]+, .*velocity", " ".join(ears.heard_since(start))), (role, name, ears.heard_since(start)))
     assist(ears, words="off", ear="off")
 
     # Two keys with one name can not be told apart in the list of buttons of a screen reader
@@ -505,6 +600,42 @@ def by_ear(ears):
         if not parts[-1]:
             break
     test("The help of the keys comes in parts, and then it closes", len(parts) == 7 and not parts[-1] and all(p.startswith("Part %d of 6, " % (i + 1)) and len(p.split()) < 110 for i, p in enumerate(parts[:-1])), [(len(p.split()), p[:60]) for p in parts])
+
+    # And with Shift and F1 from a control beside it, where the next help is another one
+    assist(ears, tabs="on")
+    ears.js("hideHelp(); document.querySelector('.loop-one [data-do=octaveUp]').focus()")
+    parts = []
+    for _ in range(12):
+        ears.press("Shift+F1")
+        parts.append(ears.js("document.getElementById('help-said').textContent"))
+        if not parts[-1]:
+            break
+    test("Shift and F1: each help begins with its name", len(parts) > 7 and parts[0].startswith("Keys of the rows. Part 1 of 6, ") and parts[5].startswith("Part 6 of 6, ") and any(p.startswith("Edit step. How many") for p in parts[6:]), [p[:40] for p in parts])
+    ears.js("hideHelp()")
+    assist(ears, tabs="off")
+    # The names that the texts under Assistance use are those of the page
+    found = ears.js("[ASSIST.ear.help, HELP.loop_keys[0], HELP.trk_keys[0], ASSIST.steps.choices.anywhere]")
+    test("Assistance: the texts name the helps and the views as the page does", found[1] in found[0] and found[2] in found[0] and all(v in found[3] for v in ("Looper", "Arranger", "Tracker")), found)
+
+    # What somebody asks for during a take is said at once, and what the take has become at its end
+    ears.js("DO.view(0, { dataset: { view: 'looper' } })")
+    ears.settle(.4)
+    ears.js("SHEET.place(true)")
+    start = len(ears.said)
+    ears.js("DO.record(0)")
+    ears.until("loopAt(0).state === 'recording' || loopAt(0).state === 'over'", 15)
+    ears.settle(1.2)
+    found = [says(ears, "`", wait=.3), says(ears, "Shift+`", wait=.3)]
+    during = ears.js("isOn.record(loopAt(0)) && state.clock.running")
+    test("In a take: where am I and what is in the bar are said at once", during and [len(f) for f in found] == [1, 1] and re.search(r"It records, bar \d", found[0][0]) and found[1][0].startswith("Bar "), (during, found))
+    ears.js("DO.record(0)")
+    ears.until("!['armed', 'recording', 'over'].includes(loopAt(0).state)")
+    ears.settle(1.5)
+    test("In a take: and not once more at its end", re.fullmatch(r"(Nothing recorded|Recorded)[^.]* on SID", ears.heard_since(start)[-1]), ears.heard_since(start))
+    ears.js("DO.halt()")
+    ears.until("!state.clock.running")
+    ears.settle(.5)
+    ears.js("DO.view(0, { dataset: { view: 'tracker' } })")
 
     # Tones, for a take after a lead-in
     for on in ("off", "on"):
