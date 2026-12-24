@@ -323,11 +323,14 @@
     await test('End goes to the last column', () => { at(3, 1); type('End'); }, () => cursor.row === 3 && cursor.field === valueField(copyNow()));
     await test('Home to the first, with Ctrl End is the last row', () => { type('Home'); type('End', { ctrlKey: true }); }, () => cursor.field === 0 && cursor.row === rowsOf(copyNow()) - 1 && nowOn() === stops()[0]);
 
+    // After an undo the notes are read again, and until then a letter is refused
+    const read = () => until(() => copyNow()?.changed === loopAt(0).changed && !fetching.size);
     // The keys of the notes work from anywhere on the page, but not in a field
     const places = { 'a key': () => inOne('mute'), 'the page': () => null, 'another instrument': () => inList(1, 'choose'), 'a view': () => all.querySelector('[data-view="looper"]') };
     for (const [what, place] of Object.entries(places)) {
       await test('on ' + what + ' a letter writes, an arrow moves and Delete takes, and the focus stays there', async () => {
         const stay = () => { if (nowOn() !== (place() || document.body)) throw new Error('the focus went to ' + (nowOn().dataset.do || nowOn().className)); };
+        await read();
         at(3, 0);
         nowOn().blur();
         place()?.focus();
@@ -351,6 +354,7 @@
       await wait(80);
     }, async () => cursor.row === 0 && await has(['0 480 0 0 60 100']));
     await test('CapsLock without a key up, as some computers send it, holds up no letter and no arrow', async () => {
+      await read();
       at(3, 0);
       nowOn().dispatchEvent(new KeyboardEvent('keydown', { key: 'CapsLock', code: 'CapsLock', bubbles: true, cancelable: true }));
       type('KeyQ');
@@ -360,6 +364,7 @@
     dispatchEvent(new KeyboardEvent('keyup', { key: 'CapsLock', code: 'CapsLock' }));
     type('KeyZ', { ctrlKey: true });
     await until(() => has(['0 480 0 0 60 100']));
+    await read();
     await test('a column that is new is said with what is in it', () => { at(0, 0); type('ArrowRight'); }, () => nowOn() === stops()[0] && /^velocity 100, hex 64, C 4\b/.test(nowOn().getAttribute('aria-label')), 5000, () => nowOn().getAttribute('aria-label'));
     await test('also an empty one, and that of the knob values', () => { type('ArrowDown'); type('ArrowDown'); type('End'); }, () => nowOn() === stops()[0] && /knob value/.test(nowOn().getAttribute('aria-label')), 5000, () => nowOn().getAttribute('aria-label'));
     heard.length = 0;
