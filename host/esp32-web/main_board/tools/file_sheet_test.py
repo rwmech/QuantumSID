@@ -264,6 +264,30 @@ def tests(p):
            lambda: b.js("!!socket") and b.js(recording) and not said("Connected again"), wait=1)
     p.test("and is said then", lambda: b.js("command('record', 3, { on: false })"), lambda: len(said("Connected again")) == 1 and not b.js(recording))
 
+    # One that waits for the first key can wait for long, and a message only stands for a moment
+    b.js("command('cut', 3); options({ firstKey: true })")
+    time.sleep(1)
+    p.test("a take waits for the first key", lambda: b.js("command('record', 3, { on: true })"), lambda: b.js("loopAt(3).state === 'armed' && loopAt(3).key"))
+    before = len(p.heard())
+    p.test("an error is said at once then", lambda: b.js("send(3, '/api/loops', '{}')"), lambda: [w for w, _ in p.heard()[before:]] == ["alarm"] and b.js("loopAt(3).state === 'armed'"))
+    b.js("command('record', 3, { on: false }); options({ firstKey: false })")
+    time.sleep(1)
+
+    # A recovery copy: Throw away is for good. One of Verse idea waits from before
+    kept = "songNow().copies.some((c) => c.name === 'In a take')"
+    b.js("command('transpose', 0, { by: 1 }, true)")
+    p.test("the song has changes", None, lambda: b.js("songNow().unsaved"))
+    p.test("New keeps a copy of them", lambda: (p.put("New"), p.key("Enter"), time.sleep(0.5), p.key("Tab", shift=True), p.key("Enter")), lambda: b.js(kept))
+    p.test("a key says which copy it throws away", lambda: (p.key("Escape"), time.sleep(0.5)), lambda: p.has("button", "Throw away the copy of In a take") and not b.js("shelfOpen"))
+    p.test("and asks by its text, on Cancel", lambda: (p.put("Throw away the copy of In a take"), p.key("Enter")),
+           lambda: p.has("alertdialog", "Throw away the copy of In a take? This can not be undone.") and p.focus() == ("button", "Cancel"))
+    p.test("Escape keeps it, and the focus is back on that key", lambda: p.key("Escape"), lambda: p.focus() == ("button", "Throw away the copy of In a take") and not b.js("shelfOpen"))
+    p.test("thrown away it is said which, and the focus is in the sheet",
+           lambda: (p.key("Enter"), time.sleep(0.5), p.key("Tab", shift=True), p.key("Enter")),
+           lambda: len(said("Thrown away the copy of In a take")) == 1 and p.focus() == ("button", "New") and b.js("shelfOpen") and not b.js(kept))
+    p.test("In a take is open again", lambda: (p.put("Open In a take"), p.key("Enter")), lambda: file_key()[0] == "File, In a take, saved")
+    time.sleep(1.5)
+
     # A file from this computer
     def choose():
         node = b.call("Runtime.evaluate", expression="document.querySelector('[data-do=songFile]')")["result"].get("objectId", "")

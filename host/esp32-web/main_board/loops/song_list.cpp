@@ -8,8 +8,8 @@
  * length of its name (1) and the name, and a CRC-32 of all before it. Little endian.
  * A recovery copy: "QSC1", its id (4), the size of the MIDI file (4), the length of the name (1), the
  * name and zeros up to 60 bytes, a CRC-32 of those, and the MIDI file.
- * The song that is open: "QSO1", its size (4) and date (4) as in the list, its name and zeros up to
- * 60 bytes, and a CRC-32 of those.
+ * The song that is open: "QSO2", its size (4) and date (4) as in the list, its name and zeros up to
+ * 60 bytes, how each track sounded (4 each), and a CRC-32 of those. "QSO1" had no sounds.
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -303,18 +303,24 @@ const char *List::read(const char *name, uint8_t *to, size_t room, size_t &size)
 void List::open_bytes(const char *name, uint8_t (&out)[kOpenBytes]) const
 {
     memset(out, 0, sizeof out);
-    memcpy(out, "QSO1", 4);
+    memcpy(out, "QSO2", 4);
     const int i = *name ? find(name) : -1;
     if (i >= 0) {
         put32(out + 4, entry_[i].size);
         put32(out + 8, entry_[i].date);
         memcpy(out + 12, entry_[i].name, strnlen(entry_[i].name, kName - 1));
+        for (int track = 0; track < band::kTracks; track++) {
+            put32(out + kOpenSound + 4 * track, sound_[track]);
+        }
     }
     put32(out + sizeof out - 4, qsid::crc32(out, sizeof out - 4));
 }
 
-void List::set_open(const char *name)
+void List::set_open(const char *name, const uint32_t *sound)
 {
+    for (int i = 0; i < band::kTracks; i++) {
+        sound_[i] = sound ? sound[i] : *name ? sound_[i] : kUnknown;
+    }
     uint8_t now[kOpenBytes];
     open_bytes(name, now);
     if (memcmp(now, open_, sizeof now) != 0 && store_->save(kOpen, now, sizeof now)) {
@@ -333,9 +339,14 @@ void List::load_open()
         return;
     }
     const char *const name = reinterpret_cast<const char *>(open_ + 12);
+    for (int i = 0; i < band::kTracks; i++) {
+        sound_[i] = get32(open_ + kOpenSound + 4 * i);
+    }
     open_bytes(name, now);
     if (*name && memcmp(now, open_, sizeof now) == 0) {
         was_open_ = find(name);
+    } else {
+        std::fill_n(sound_, band::kTracks, kUnknown);
     }
 }
 

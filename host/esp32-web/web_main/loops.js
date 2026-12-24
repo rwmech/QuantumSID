@@ -726,7 +726,13 @@ const DO = {
     const copy = Number(node.dataset.copy), it = copyWords(copyOfId(copy));
     unlessUnsaved(it + ' is opened', (lead, way) => shelfAct({ do: 'recover', copy, ...way }, 'Opened ' + it, lead), () => !!copyOfId(copy), copy);
   },
-  recoverDrop: (track, node) => shelfAct({ do: 'forget', copy: Number(node.dataset.copy) }, 'Thrown away'),
+  // For good, no step of undo brings it back, so it asks as Delete does. Its key goes with it, and the
+  // focus is in the sheet then, which stays open
+  recoverDrop: (track, node) => {
+    const copy = Number(node.dataset.copy), it = copyWords(copyOfId(copy));
+    askNow({ words: 'Throw away ' + it + '? This can not be undone.', still: () => !!copyOfId(copy),
+      keys: [['Throw away', () => { openShelf(true); shelfAct({ do: 'forget', copy }, 'Thrown away ' + it); }, 'lit'], ['Cancel', null]] });
+  },
   songFile: (track, node) => { const file = node.files[0]; node.value = ''; sendSong(file); },
   songSave: () => saveSong(),
   // From its beginning, and the band runs if it stands still (decided by the lane, open for the owner)
@@ -2271,7 +2277,9 @@ function buildLoops() {
   all.addEventListener('click', second, true);
   all.addEventListener('click', run);
   all.addEventListener('change', run);
-  hush = () => !!socket && !!state?.loops?.tracks.some((l) => l && isOn.record(l));
+  // While a take runs or is counted in. One that waits for the first key can wait for long, and what is
+  // said then disturbs nobody
+  hush = () => !!socket && !!state?.loops && state.clock.running && state.loops.tracks.some((l) => l && isOn.record(l) && !l.key);
   // Not every browser gives the focus to a key that is pressed, and a question goes back to it
   boxOf('shelf').addEventListener('click', (e) => e.target.closest('button')?.focus({ preventScroll: true }), true);
   // Enter in a name answers yes

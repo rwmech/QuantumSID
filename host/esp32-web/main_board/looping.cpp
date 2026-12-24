@@ -634,6 +634,34 @@ void Looping::settle(const char *as, bool unsaved)
     memset(gone_, 0, sizeof gone_);
     memset(left_, 0, sizeof left_);
     back_.on = false;
+    note_sounds();
+}
+
+void Looping::note_sounds()
+{
+    for (int i = 0; i < band::kTracks; i++) {
+        const bool here = i < kPlaces && owner_[i].is == Owner::Is::Ready && has_loops(i);
+        sound_[i] = here ? song_json::sound_of(looper_.settings(i)) : song_list::List::kUnknown;
+    }
+    sound_joined_ = joined_;
+}
+
+// One that was away when the song was opened brings its loops with the sound it has. As long as the
+// song counts as saved with that, it does after a restart too
+void Looping::keep_sounds()
+{
+    song_list::List &list = room_.songs;
+    {
+        Held g(loops_);
+        note_sounds();
+        if (!name_[0] || unsaved()) {
+            return;  // only Open or Save ends that, and they look themselves
+        }
+    }
+    for (int i = 0; i < band::kTracks; i++) {
+        sound_[i] = sound_[i] == list.kUnknown ? list.open_sound(i) : sound_[i];
+    }
+    list.set_open(name_, sound_);
 }
 
 template <typename Each>
@@ -902,6 +930,7 @@ const char *Looping::shelf(const cJSON *body, int64_t now, Json &out)
             memcpy(was, songs_.title(), sizeof was);
             snprintf(songs_.title(), band::Song::kTitle, "%s", to);  // the file has the name
             changes = song_state();
+            note_sounds();
             deliver();
         }
         const size_t size = write_song(when, now);
@@ -913,7 +942,7 @@ const char *Looping::shelf(const cJSON *body, int64_t now, Json &out)
             }
             return size ? problem : why_not_written();
         }
-        list.set_open(to);
+        list.set_open(to, sound_);
         Held g(loops_);
         back_.on = false;
         snprintf(name_, sizeof name_, "%s", to);
@@ -943,7 +972,10 @@ const char *Looping::shelf(const cJSON *body, int64_t now, Json &out)
         if ((problem = take_in(size, body, now, as, open ? 0 : list.copy(waits).id))) {
             return problem;
         }
-        list.set_open(name_);
+        if (!open) {  // a copy is not what is saved under the name
+            std::fill_n(sound_, band::kTracks, song_list::List::kUnknown);
+        }
+        list.set_open(name_, sound_);
         out.str("name", name_).arr("missing");
         Held g(loops_);
         missing([&](const char *one) { out.str(nullptr, one); });
@@ -1132,6 +1164,10 @@ void Looping::keep_copy(int64_t now)
         bring_back(now);
         give_file();
     }
+    if (joined_ != sound_joined_ && take_file()) {
+        keep_sounds();
+        give_file();
+    }
     if (now < copy_at_) {
         return;
     }
@@ -1203,7 +1239,8 @@ void Looping::bring_back(int64_t now)
         }
         for (int i = 0; i < band::kTracks; i++) {
             back_.sum[i] = songs_.peeked_sum(i);
-            back_.sound[i] = songs_.peeked_sound(i);
+            const uint32_t sound = room_.songs.open_sound(i);
+            back_.sound[i] = sound == song_list::List::kUnknown ? songs_.peeked_sound(i) : sound;
         }
         back_.known = fresh = true;
         back_.joined = joined_ - 1;

@@ -139,7 +139,7 @@ const picked = new Set();
 // errors have a region each, and of two results at the same moment the later one is said. An error is
 // never lost: it waits until the one before it has stood for a second, and errors that wait are said
 // together. While hush() is true both wait: the page of the main board has it so while a take is
-// counted in or recorded, see loops.js
+// counted in or runs, see loops.js
 let hush = () => false;
 const toSay = { said: [], alarm: [] }, sayTimers = {};
 let alarmUntil = 0;  // the last error has stood for a second then

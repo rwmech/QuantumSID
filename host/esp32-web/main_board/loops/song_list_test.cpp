@@ -358,6 +358,53 @@ TEST(the_song_that_is_open_is_known_after_a_restart)
     CHECK(found() == "Jam");
 }
 
+TEST(how_the_open_song_sounded_is_kept_with_it)
+{
+    Memory m;
+    List l(&m);
+    uint8_t data[kRoom];
+    memcpy(data, kSong, sizeof kSong);
+    CHECK(l.load() && l.open_sound(0) == List::kUnknown);
+    CHECK(!l.save("Jam", data, sizeof kSong, 1000, true) && !l.save("Tail", data, sizeof kSong, 1000, true));
+    uint32_t sound[band::kTracks];
+    for (int i = 0; i < band::kTracks; i++) {
+        sound[i] = i ? 0x20000 + static_cast<uint32_t>(i) : List::kUnknown;
+    }
+    const auto kept = [&](const uint32_t *wanted) {
+        List after(&m);
+        bool same = after.load();
+        for (int i = 0; i < band::kTracks; i++) {
+            same = same && after.open_sound(i) == (wanted ? wanted[i] : List::kUnknown);
+        }
+        return same;
+    };
+    l.set_open("Jam", sound);
+    CHECK(kept(sound));
+    const int saves = m.saves;
+    l.set_open("Jam", sound);
+    CHECK_EQ(m.saves, saves);
+    sound[band::kTracks - 1]++;
+    l.set_open("Jam", sound);
+    CHECK(m.saves == saves + 1 && kept(sound));
+    l.set_open("Tail");  // another name, and nothing else
+    CHECK(kept(sound));
+    l.set_open("");
+    CHECK(kept(nullptr));
+    l.set_open("Jam");  // none is left over from before
+    CHECK(kept(nullptr));
+    // As the firmware before wrote it
+    std::vector<uint8_t> &file = m.files[List::kOpen];
+    file.resize(12 + song_list::kName);
+    memcpy(file.data(), "QSO1", 4);
+    const uint32_t sum = qsid::crc32(file.data(), file.size());
+    for (int i = 0; i < 4; i++) {
+        file.push_back(static_cast<uint8_t>(sum >> (8 * i)));
+    }
+    List after(&m);
+    CHECK(after.load() && after.was_open() == -1);
+    CHECK(kept(nullptr));
+}
+
 TEST(any_file_as_a_recovery_copy)
 {
     Memory m;
