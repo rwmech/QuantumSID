@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <map>
 #include <memory>
+#include <random>
 #include <set>
 #include <string>
 #include <vector>
@@ -3432,6 +3433,83 @@ TEST(a_button_two_players_hold_lasts_until_the_last_one_lets_go)
     fresh();
 }
 
+TEST(the_last_of_two_buttons_puts_back_what_the_other_has_left)
+{
+    // One here has the lower value, one at the main board the higher one, which would be louder
+    const auto start = [] {
+        hold_three();
+        midi::shared(true);
+        hold_key(43, "volume", "\"low\":50,\"high\":250");
+        hold_key(44, "field", "\"name\":\"cutoff\",\"low\":50,\"high\":1200,\"part\":0");
+        far_key(0x90, 43, 100);
+    };
+    const auto cutoff = [] { return set_now().substr(2, set_now().rfind(' ') - 2); };
+    start();
+    key(0x90, 40, 100);
+    midi::release(midi::kKeyboard);
+    CHECK_EQ(settings::get(Set::Volume), 200);  // no louder
+    midi::release(midi::kBand);
+    CHECK_EQ(settings::get(Set::Volume), 50);
+
+    start();
+    key(0x90, 40, 100);
+    CHECK(on_profile("{\"do\":\"reset\"}"));
+    CHECK_EQ(settings::get(Set::Volume), 50);
+
+    // Both go before the sound task has heard of the first
+    start();
+    key(0x90, 41, 100);
+    far_key(0x90, 44, 100);
+    CHECK(same(cutoff(), "1200"));
+    g_busy = true;
+    midi::release(midi::kBand);
+    midi::release(midi::kKeyboard);
+    g_busy = false;
+    settle();
+    CHECK(same(cutoff(), "100"));
+    start();
+    key(0x90, 41, 100);
+    far_key(0x90, 44, 100);
+    g_busy = true;
+    midi::shared(false);
+    g_busy = false;
+    settle();
+    CHECK(same(cutoff(), "100"));
+    midi::release(midi::kKeyboard);
+    fresh();
+}
+
+TEST(a_profile_hears_of_the_buttons_at_the_main_board_too)
+{
+    for (const char *way : {"far", "both"}) {
+        hold_three();
+        const int other = active_profile();
+        CHECK(on_profile("{\"do\":\"duplicate\",\"id\":" + std::to_string(other) + "}"));
+        const int mine = active_profile();
+        midi::shared(true);
+        set_meanwhile(150, 500, 5);
+        if (!strcmp(way, "far")) {
+            three_keys(far_key, true);
+            g_busy = true;  // the sound task has not heard of it yet when the profile changes
+            three_keys(far_key, false);
+        } else {  // the last one to do something is here
+            three_keys(key, true);
+            g_busy = true;
+            three_keys(far_key, true);
+            three_keys(key, false);
+        }
+        CHECK(on_profile("{\"do\":\"use\",\"id\":" + std::to_string(other) + "}"));
+        g_busy = false;
+        settle();
+        wait_for_the_save();
+        CHECK(same(stored_in(mine), "1 100 -12"));
+        midi::release(midi::kBand);
+        midi::shared(false);
+    }
+    midi::release(midi::kKeyboard);
+    fresh();
+}
+
 TEST(a_sound_gets_no_louder_when_a_held_button_ends)
 {
     const auto sustain = [] {
@@ -3483,6 +3561,223 @@ TEST(many_held_buttons_are_all_let_go)
     CHECK(on_profile("{\"do\":\"reset\"}"));
     settle();
     CHECK_EQ(how_many(3), 24);
+    midi::release(midi::kKeyboard);
+    fresh();
+}
+
+namespace {
+
+// Two players with three buttons in Hold mode for each of four things, as plain as it can be said:
+// who holds what, in which order, and who has set the value last
+struct HeldButtons {
+    enum { kVolumes, kCutoffs, kParts, kSustains, kThings };
+    struct Button {
+        int up, down;
+        bool there;
+    };
+    struct Press {
+        int side, button, value;
+    };
+    struct Thing {
+        Button button[3];
+        std::vector<Press> held;  // the last one pressed comes last
+        int now;
+        bool counts;  // the last of them has set what is set now, if nobody else did since
+    } thing[kThings];
+
+    void press(int t, int side, int b)
+    {
+        Thing &x = thing[t];
+        x.held.push_back({side, b, x.button[b].down});
+        x.now = x.button[b].down;
+        x.counts = true;
+    }
+    void release(int t, int side, int b)
+    {
+        Thing &x = thing[t];
+        const auto same = [=](const Press &p) { return p.side == side && p.button == b; };
+        x.held.erase(std::remove_if(x.held.begin(), x.held.end(), same), x.held.end());
+        x.now = x.button[b].up;
+        x.counts = false;
+    }
+    bool holds(int t, int side, int b) const
+    {
+        return std::any_of(thing[t].held.begin(), thing[t].held.end(), [=](const Press &p) { return p.side == side && p.button == b; });
+    }
+    // Without anybody letting go. b: this button, or -1 for the whole keyboard. there: it is only
+    // silent for a moment
+    void gone(int t, int side, int b, bool there = false)
+    {
+        Thing &x = thing[t];
+        std::vector<Press> left;
+        for (const Press &p : x.held) {
+            if (p.side != side || (b >= 0 && p.button != b)) {
+                left.push_back(p);
+            }
+        }
+        if (left.size() == x.held.size()) {
+            return;
+        }
+        const Press last = x.held.back();
+        const bool counted = x.counts && (last.side == side && (b < 0 || last.button == b));
+        if (counted) {
+            const int to = left.empty() ? x.button[last.button].up : left.back().value;
+            const bool louder = t != kCutoffs && to > last.value;
+            if (louder && left.empty() && there) {
+                left.push_back(last);
+            } else if (louder && !left.empty()) {
+                left.back().value = last.value;
+            } else if (!louder && x.now == last.value) {
+                x.now = to;
+            }
+            x.counts = !left.empty();
+        }
+        x.held = left;
+    }
+};
+
+// kept: what a profile gets
+int is_now(int t, bool kept = false)
+{
+    static profile::Play play;
+    sound::snapshot(play);
+    if (kept) {
+        midi::without_held(&play);
+    }
+    switch (t) {
+    case HeldButtons::kVolumes: return settings::get(Set::Volume);
+    case HeldButtons::kCutoffs: return play.instrument[0].cutoff;
+    case HeldButtons::kParts: return play.setup.on >> 1 & 1;
+    default: return play.instrument[0].osc[0].sustain;
+    }
+}
+
+int map_of(int note)
+{
+    static mapping::Map maps[mapping::kMaxMaps];
+    const int n = midi::snapshot(maps);
+    int at = 0;
+    while (at < n && !(maps[at].source == mapping::Source::Key && maps[at].number == note)) {
+        at++;
+    }
+    return at;
+}
+
+}  // namespace
+
+TEST(held_buttons_of_two_players_in_any_order)
+{
+    static const HeldButtons::Button kButtons[HeldButtons::kThings][3] = {
+        {{100, 200, true}, {50, 250, true}, {220, 60, true}},  // the third ones are backwards
+        {{100, 900, true}, {50, 1200, true}, {1500, 300, true}},
+        {{0, 1, true}, {0, 1, true}, {1, 0, true}},
+        {{1, 9, true}, {2, 14, true}, {6, 3, true}},
+    };
+    static const char *const kTargets[] = {"volume", "field", "part", "field"};
+    static const char *const kMore[] = {"", "\"name\":\"cutoff\",\"part\":0,", "\"part\":1,", "\"name\":\"osc1_sustain\",\"part\":0,"};
+    const auto map = [&](int t, int b, const HeldButtons::Button &x) {
+        std::string s = "{\"source\":\"key\",\"number\":" + std::to_string(40 + 3 * t + b) + ",\"mode\":\"hold\",\"target\":\"" + kTargets[t] + "\"," + kMore[t];
+        s += t == HeldButtons::kParts ? "" : "\"low\":" + std::to_string(std::min(x.up, x.down)) + ",\"high\":" + std::to_string(std::max(x.up, x.down)) + ",";
+        return s + "\"reversed\":" + (x.up > x.down ? "true" : "false") + "}";
+    };
+    std::mt19937 dice(20261223);
+    const auto roll = [&](int n) { return static_cast<int>(dice() % n); };
+    bool fine = true;
+    for (int round = 0; round < 400 && fine; round++) {
+        fresh();
+        CHECK(on_sound("{\"do\":\"setup\",\"mode\":\"split\",\"on\":[1,0,0]}"));
+        midi::shared(true);
+        HeldButtons model = {};
+        for (int t = 0; t < HeldButtons::kThings; t++) {
+            for (int b = 0; b < 3; b++) {
+                model.thing[t].button[b] = kButtons[t][b];
+                CHECK(on_midi("{\"do\":\"add\",\"map\":" + map(t, b, kButtons[t][b]) + "}"));
+            }
+            model.thing[t].now = is_now(t);
+        }
+        std::string log;
+        const int steps = 5 + roll(30);
+        const auto all_gone = [&](int side, bool there) {
+            for (int t = 0; t < HeldButtons::kThings; t++) {
+                model.gone(t, side, -1, there);
+            }
+        };
+        for (int step = 0; step <= steps && fine; step++) {
+            const int what = roll(20), t = roll(HeldButtons::kThings), b = roll(3), side = roll(2);
+            HeldButtons::Thing &x = model.thing[t];
+            const std::string which = " " + std::to_string(side) + "/" + std::to_string(t) + "/" + std::to_string(b);
+            const auto send = [&](int status) {
+                const uint8_t m[3] = {static_cast<uint8_t>(status), static_cast<uint8_t>(40 + 3 * t + b), 100};
+                midi::input(side ? midi::kBand : midi::kKeyboard, m, 3, fake_time);
+            };
+            if (step == steps) {  // nobody holds anything any more
+                log += " end" + std::to_string(what % 2);
+                if (what % 2) {
+                    CHECK(on_profile("{\"do\":\"reset\"}"));
+                }
+                for (const int s : {0, 1}) {
+                    midi::release(s ? midi::kBand : midi::kKeyboard);
+                    all_gone(s, false);
+                }
+                g_busy = false;
+            } else if (what < 9) {
+                if (x.button[b].there && !model.holds(t, side, b)) {
+                    log += " press" + which;
+                    send(0x90);
+                    model.press(t, side, b);
+                }
+            } else if (what < 13) {
+                if (model.holds(t, side, b)) {
+                    log += " release" + which;
+                    send(0x80);
+                    model.release(t, side, b);
+                }
+            } else if (what == 13) {
+                log += " unplug" + std::to_string(side);
+                midi::release(side ? midi::kBand : midi::kKeyboard);
+                all_gone(side, false);
+            } else if (what == 14) {
+                log += " silent" + std::to_string(side);
+                side ? midi::band_quiet() : midi::stalled();
+                all_gone(side, true);
+            } else if (what == 15 && x.button[b].there) {
+                log += " remove" + which;
+                CHECK(on_midi("{\"do\":\"remove\",\"index\":" + std::to_string(map_of(40 + 3 * t + b)) + ",\"serial\":" + std::to_string(midi::serial()) + "}"));
+                model.gone(t, 0, b);
+                model.gone(t, 1, b);
+                x.button[b].there = false;
+            } else if (what == 16 && x.button[b].there && t < HeldButtons::kParts) {
+                log += " edit" + which;
+                x.button[b].down += b == 2 ? -1 : 1;
+                x.button[b].up += b == 2 ? 1 : -1;
+                CHECK(on_midi("{\"do\":\"edit\",\"index\":" + std::to_string(map_of(40 + 3 * t + b)) + ",\"serial\":" + std::to_string(midi::serial()) + ",\"map\":" +
+                              map(t, b, x.button[b]) + "}"));
+            } else if (what == 17 && !g_busy && t < HeldButtons::kParts) {  // somebody at the page
+                log += " set" + which;
+                x.now = t == HeldButtons::kVolumes ? 150 : 500;
+                t == HeldButtons::kVolumes ? static_cast<void>(settings::set(Set::Volume, x.now)) : static_cast<void>(CHECK(sound::set_field(0, "cutoff", x.now)));
+            } else if (what > 17) {
+                g_busy = !g_busy;
+                log += g_busy ? " (" : " )";
+            }
+            settle();
+            for (int k = 0; k < HeldButtons::kThings && fine; k++) {
+                const HeldButtons::Thing &y = model.thing[k];
+                const int now = is_now(k);
+                fine = g_busy || CHECK_EQ(now, y.now);
+                // A profile gets it without the buttons, also before the sound task has heard of them
+                if (k != HeldButtons::kVolumes) {
+                    const bool pressed = y.counts && y.now == y.held.back().value;
+                    fine = CHECK_EQ(is_now(k, true), pressed ? y.button[y.held.back().button].up : y.now) && fine;
+                }
+                if (!fine) {
+                    printf("    round %d, thing %d is %d, should be %d:%s\n", round, k, now, y.now, log.c_str());
+                }
+            }
+        }
+        g_busy = false;
+        midi::shared(false);
+    }
     midi::release(midi::kKeyboard);
     fresh();
 }

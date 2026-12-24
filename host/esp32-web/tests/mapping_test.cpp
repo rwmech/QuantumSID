@@ -535,14 +535,27 @@ TEST(a_held_button_puts_back_only_what_it_has_set)
     m.high = 900;
     field.m.add(m, false, field.out);
     field.send(0xb0, 23, 127);
-    field.m.unplugged(field.out);
     Job jobs[2];
     int value = 0;
     CHECK_EQ(field.m.take(jobs, 2), 1);
+    field.m.unplugged(field.out);
+    CHECK_EQ(field.m.take(jobs, 2), 1);
     CHECK(decide(jobs[0], 900, value));
     CHECK_EQ(value, 100);
-    CHECK(!decide(jobs[0], 500, value));  // also if the press was not heard of yet
+    CHECK(!decide(jobs[0], 500, value));
     field.send(0xb0, 23, 127);
+    field.m.unplugged(field.out);  // both before the sound task has heard of the press
+    CHECK_EQ(field.m.take(jobs, 2), 1);
+    CHECK(decide(jobs[0], 500, value));
+    CHECK_EQ(value, 100);
+    field.send(0xb0, 23, 127);
+    int held = 0;
+    field.m.each_held([&](Job job) {  // for a profile, and only if it is still as pressed
+        held++;
+        CHECK(!decide(job, 500, value));
+        CHECK(decide(job, 900, value));
+    });
+    CHECK_EQ(held, 1);
     field.send(0xb0, 23, 0);  // the player's own counts whatever is set
     CHECK_EQ(field.m.take(jobs, 2), 1);
     CHECK(decide(jobs[0], 500, value));

@@ -15,7 +15,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <algorithm>
 #include <atomic>
 
 #include "qsid_instrument.h"
@@ -170,6 +169,8 @@ private:
     uint8_t whole_[16] = {};
 };
 
+class Mapper;
+
 // What a Mapper makes happen. Called from feed() and the calls that change maps.
 class Out {
 public:
@@ -181,8 +182,7 @@ public:
     virtual void lifted(Target t, int part, int total) = 0;  // Field or Volume has a new addition
     virtual void press(const Map &m) = 0;
     virtual void later() = 0;  // take() has something
-    // Whether a button in Hold mode of another player is held for the same thing, and what it has set
-    virtual bool held(const Map &, int &) { return false; }
+    virtual Mapper *other() { return nullptr; }  // of the other player, if there are two
 };
 
 // A turn or press for Field or Part. What is set now is known to the sound task only, so
@@ -196,7 +196,9 @@ struct Job {
     // Nobody has let go of this button, its keyboard or its map is gone. If what is set is still
     // `from`, which it has set, `to` takes its place. If not, somebody else has set it since
     bool alone;
+    bool both;  // and the press itself is in here too, `from` was not set yet
     int16_t from, to;
+    uint32_t when;  // later than each smaller one, of both players
 };
 
 // What to set, given what is set now. False for nothing.
@@ -278,37 +280,25 @@ public:
     int learned_index() const { return learned_index_; }
     Added learned_result() const { return learned_result_; }
 
-    // Whether a button in Hold mode is held for the same thing as this map, and what it has set.
-    // except: not this one
-    bool held(const Map &m, int &value, int except = -1) const;
-    // Calls what() with the job of each button in Hold mode that is held and has set something that
-    // is kept, as if it was let go by itself
+    // Calls what() with a job for each button in Hold mode that counts for what is set now, as if
+    // it was let go by itself and no other was held
     template <typename What>
     void each_held(What what) const
     {
         for (int i = 0; i < count_; i++) {
-            if (holds(i) && kind(slot_[i].map.target) == Kind::Value) {
+            if (holds(i) && slot_[i].counts) {
                 Job job = job_of(slot_[i]);
                 job.alone = true;
-                job.from = slot_[i].pressed;
+                job.both = false;
                 job.to = static_cast<int16_t>(scale(job.map, 0));
                 what(job);
             }
         }
     }
-    // The same for each that was let go, and the sound task has not heard of it yet
-    template <typename What>
-    void each_ending(What what) const
-    {
-        std::for_each(ended_, ended_ + ended_count_, what);
-        for (int i = 0; i < count_; i++) {
-            if (ends(slot_[i])) {
-                what(job_of(slot_[i]));
-            }
-        }
-    }
 
-    // For the sound task
+    // For the sound task, the oldest first. pending(): when the oldest one was that came later
+    // than `after`, or 0. buttons: only those in Hold mode
+    uint32_t pending(uint32_t after = 0, bool buttons = false, Job *job = nullptr) const;
     int take(Job *out, int max);
     void settle(const Job &job);
     void lift(int part, bool single, qsid::Instrument &i) const;
@@ -322,11 +312,13 @@ private:
         int16_t amount;   // added right now
         int16_t pressed;  // what a button in Hold mode has set, for as long as it is down
         int16_t to;       // see Job
+        uint32_t when;    // the last change
         uint8_t channel;  // 1 to 16 the last message came on, 0 for none yet
         uint8_t presses;
         bool down;
         bool fresh;
-        bool alone;
+        bool alone, both;
+        bool counts;  // it is held and, of all buttons for this, was the last to set it
     };
 
     // Where the player left a control for the volume, whatever happens to its map
@@ -359,8 +351,9 @@ private:
     void tell(const Was &was, Out &out);
     void end_additions(bool there, int only);
     bool holds(int i) const;
-    static bool ends(const Slot &s) { return s.fresh && s.map.mode == Mode::Hold && s.pos == 0; }
-    static Job job_of(const Slot &s) { return {s.uid, s.map, s.pickup, s.pos, s.presses, s.alone, s.pressed, s.to}; }
+    static Job job_of(const Slot &s) { return {s.uid, s.map, s.pickup, s.pos, s.presses, s.alone, s.both, s.pressed, s.to, s.when}; }
+    Slot *latest(const Map &m, int except = -1);
+    void nobody_counts(const Map &m);
     void let_go(int i, Out &out, bool all = false);
     void let_go(Out &out);
     void give_way(int i, const Map &m, Slot &stays, Out &out);
@@ -389,6 +382,7 @@ private:
 
     Slot slot_[kMaxMaps] = {};
     int count_ = 0;
+    static inline uint32_t clock_ = 0;  // one for all, and one lock is around them
     Job ended_[kMaxMaps];  // of maps that are gone, for the sound task: a held button was let go
     int ended_count_ = 0;
     uint16_t next_uid_ = 1;

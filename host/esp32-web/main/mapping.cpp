@@ -351,7 +351,7 @@ bool decide(Job &job, int current, int &value)
 {
     if (job.alone) {
         value = job.to;
-        return current == job.from && value != current;
+        return (job.both || current == job.from) && value != current;
     }
     return decide(job.map, job.pickup, job.pos, job.presses, current, value);
 }
@@ -472,11 +472,11 @@ int Mapper::put(const Map &m)
 }
 
 // Takes a map out, and back to rest goes what it had raised. The volume is for keep_volume(). A
-// button that was let go is still told to the sound task.
+// button that was pressed or let go is still told to the sound task.
 void Mapper::drop(int i)
 {
     const Slot &s = slot_[i];
-    if (ends(s) && ended_count_ < kMaxMaps) {
+    if (s.fresh && s.map.mode == Mode::Hold && ended_count_ < kMaxMaps) {
         ended_[ended_count_++] = job_of(s);
     }
     const Map gone = s.map;
@@ -584,21 +584,30 @@ bool Mapper::holds(int i) const
     return s.down && s.map.mode == Mode::Hold && (kind(s.map.target) == Kind::Value || s.map.target == Target::KeyVolume);
 }
 
-bool Mapper::held(const Map &m, int &value, int except) const
+// Of the buttons that are held for the same thing as this map the one pressed last, or null
+Mapper::Slot *Mapper::latest(const Map &m, int except)
 {
+    Slot *last = nullptr;
     for (int i = 0; i < count_; i++) {
-        if (i != except && holds(i) && same_target(slot_[i].map, m)) {
-            value = slot_[i].pressed;
-            return true;
+        if (i != except && holds(i) && same_target(slot_[i].map, m) && (!last || slot_[i].when > last->when)) {
+            last = &slot_[i];
         }
     }
-    return false;
+    return last;
+}
+
+void Mapper::nobody_counts(const Map &m)
+{
+    for (int i = 0; i < count_; i++) {
+        slot_[i].counts = slot_[i].counts && !same_target(slot_[i].map, m);
+    }
 }
 
 // This button does not count any more, though nobody has let go of it, or what it has set would
 // stay as pressed. So only what is still as it has set it changes: to what another button has set
 // that is held for the same thing, or as if this one was let go. And nothing gets louder: then it
-// stays, and the page shows it. Where the keyboard volume goes is for keep_volume().
+// stays, and the page shows it. The other button that is held then counts for what is set, or that
+// would be nobody's when it goes too. Where the keyboard volume goes is for keep_volume().
 // all: the others of this keyboard go too
 void Mapper::let_go(int i, Out &out, bool all)
 {
@@ -607,18 +616,31 @@ void Mapper::let_go(int i, Out &out, bool all)
     if (!holds(i) || kind(m.target) != Kind::Value) {
         return;
     }
-    int to = scale(m, 0);
-    if (all || !held(m, to, i)) {
-        out.held(m, to);
-    }
-    if (is_loudness(m) && to > s.pressed) {
+    if (!s.counts) {
+        s.down = false;
         return;
     }
-    s.down = false;
+    Slot *next = all ? nullptr : latest(m, i);
+    Mapper *other = out.other();
+    Slot *theirs = other ? other->latest(m) : nullptr;
+    next = theirs && (!next || theirs->when > next->when) ? theirs : next;
+    const int to = next ? next->pressed : scale(m, 0);
+    const bool stays = is_loudness(m) && to > s.pressed;
+    if (next) {
+        next->counts = true;
+        next->pressed = stays ? s.pressed : next->pressed;
+    }
+    if (stays) {
+        s.down = s.counts = !next;
+        return;
+    }
+    s.down = s.counts = false;
     if (!is_setting(m.target)) {
         s.pos = 0;
         s.to = static_cast<int16_t>(to);
+        s.both = s.fresh;
         s.alone = s.fresh = true;
+        s.when = ++clock_;
         out.later();
     } else if (out.get(m.target) == s.pressed && to != s.pressed) {
         out.set(m.target, to);
@@ -864,6 +886,8 @@ void Mapper::take_over(Slot &s, const Slot &stays)
     s.down = stays.down;
     s.channel = stays.channel;
     s.pressed = stays.pressed;
+    s.when = stays.when;
+    s.counts = stays.counts;
 }
 
 Added Mapper::replace(int i, const Map &wanted, Out &out)
@@ -1085,6 +1109,14 @@ void Mapper::run(int i, uint8_t channel, int pos, Out &out)
         if (!news) {
             break;
         }
+        s.when = ++clock_;
+        if (m.mode != Mode::Knob) {  // which may not have reached what is set yet
+            nobody_counts(m);
+            if (Mapper *other = out.other()) {
+                other->nobody_counts(m);
+            }
+            s.counts = pressed && m.mode == Mode::Hold;
+        }
         if (is_setting(m.target)) {
             int value;
             if (decide(m, s.pickup, pos, pressed, out.get(m.target), value)) {
@@ -1246,18 +1278,41 @@ void Mapper::finish(Source s, uint8_t number, uint8_t channel, int pos, Out &out
 
 // Mapper: for the sound task --------------------------------------------------------------
 
+uint32_t Mapper::pending(uint32_t after, bool buttons, Job *job) const
+{
+    const auto sooner = [=](uint32_t when, uint32_t first, const Map &m) {
+        return when > after && (!first || when < first) && (!buttons || m.mode == Mode::Hold);
+    };
+    uint32_t first = 0;
+    int at = 0;
+    for (int i = 0; i < ended_count_ + count_; i++) {
+        const int k = i - ended_count_;
+        const bool ended = k < 0;
+        if ((ended || slot_[k].fresh) && sooner(ended ? ended_[i].when : slot_[k].when, first, ended ? ended_[i].map : slot_[k].map)) {
+            first = ended ? ended_[i].when : slot_[k].when;
+            at = i;
+        }
+    }
+    if (first && job) {
+        *job = at < ended_count_ ? ended_[at] : job_of(slot_[at - ended_count_]);
+    }
+    return first;
+}
+
 int Mapper::take(Job *out, int max)
 {
-    int n = std::min(ended_count_, max);
-    std::copy(ended_, ended_ + n, out);
-    std::copy(ended_ + n, ended_ + ended_count_, ended_);
-    ended_count_ -= n;
-    for (int i = 0; i < count_ && n < max; i++) {
-        Slot &s = slot_[i];
-        if (s.fresh) {
-            out[n++] = job_of(s);
-            s.fresh = false;
-            s.presses = 0;
+    int n = 0;
+    for (; n < max; n++) {
+        const uint32_t when = pending(0, false, &out[n]);
+        if (!when) {
+            break;
+        }
+        ended_count_ = static_cast<int>(std::remove_if(ended_, ended_ + ended_count_, [=](const Job &j) { return j.when == when; }) - ended_);
+        for (int i = 0; i < count_; i++) {
+            if (slot_[i].fresh && slot_[i].when == when) {
+                slot_[i].fresh = false;
+                slot_[i].presses = 0;
+            }
         }
     }
     return n;
