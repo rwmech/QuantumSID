@@ -35,6 +35,49 @@ RAW = {1: "power on", 3: "restart by the software", 5: "deep sleep", 7: "watchdo
        16: "watchdog of the RTC, whole chip", 17: "watchdog of timer group 1, one core", 18: "super watchdog", 19: "clock glitch", 21: "USB serial", 22: "USB JTAG", 23: "power glitch"}
 
 
+def number(n, end=1 << 32):
+    return type(n) is int and 0 <= n < end
+
+
+def checked(stats):
+    """The board in the answer of /api/stats. Whoever sent that may have sent anything"""
+    def need(good, what):
+        if not good:
+            raise ValueError("this is not the answer of /api/stats: %s is missing or of another kind" % what)
+
+    need(isinstance(stats, dict), "the whole of it")
+    board = stats.get("board", stats)
+    need(isinstance(board, dict), "board")
+    need(isinstance(board.get("restart", ""), str), "board.restart")
+    reset = board.get("reset")
+    need(isinstance(reset, dict) and number(reset.get("reason")), "board.reset")
+    raw = reset.get("raw")
+    need(isinstance(raw, list) and len(raw) == 2 and all(map(number, raw)), "board.reset.raw")
+    if "sensor" in board:
+        s = board["sensor"]
+        need(isinstance(s, dict) and number(s.get("missed")) and number(s.get("longest")), "board.sensor")
+    trace = board.get("trace")
+    if trace is not None:
+        need(isinstance(trace, dict), "trace")
+        for name in ("build", "elf"):
+            need(isinstance(trace.get(name), str), "trace." + name)
+        for name in ("cause", "flags"):
+            need(number(trace.get(name)), "trace." + name)
+        need(number(trace.get("uptime"), 1 << 64), "trace.uptime")
+        cores = trace.get("cores")
+        need(isinstance(cores, list) and cores, "trace.cores")
+        need(number(trace.get("core"), len(cores)), "trace.core")
+        for c in cores:
+            need(isinstance(c, dict) and isinstance(c.get("task", ""), str) and number(c.get("pc")) and
+                 isinstance(c.get("calls"), list) and all(map(number, c["calls"])), "a core in trace.cores")
+    return board
+
+
+def plain(text):
+    """With everything but plain characters written out, so that nothing in it steers the terminal"""
+    return "".join(c if " " <= c <= "~" else c.encode("unicode_escape").decode("ascii") for c in text)
+
+
 def what_restarted(raw, trace):
     """From the reason of core 0 and whether the panic handler left something. The timeouts are
     those of ESP-IDF 5.4.0: esp_system/panic.c, port/soc/*/system_internal.c, the bootloader's 9 s"""
@@ -87,24 +130,27 @@ def lines(program, elf, addresses):
     for address in dict.fromkeys(addresses):
         done = subprocess.run([program, "-pfiC", "-e", elf, "0x%08x" % address], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
         if done.returncode:
-            sys.exit("addr2line: " + done.stderr.strip())
+            raise ValueError("addr2line: " + " ".join(done.stderr.split()))
         out[address] = [shorter(line.strip()) for line in done.stdout.splitlines()]
     return out
 
 
 def report(stats, elf="", program="", anyway=False):
-    board = stats.get("board", stats)
-    reset, trace = board.get("reset", {}), board.get("trace")
-    raw = reset.get("raw", [0, 0])
+    board = checked(stats)
+    reset, trace = board["reset"], board.get("trace")
+    raw = reset["raw"]
     out = ["Last restart: %s" % (board.get("restart") or "nothing special"),
-           "Reasons of the chip: core 0 %d, %s. Core 1 %d, %s. ESP-IDF says %s" % (raw[0], RAW.get(raw[0], "unknown"), raw[1], RAW.get(raw[1], "unknown"), reset.get("reason")),
+           "Reasons of the chip: core 0 %d, %s. Core 1 %d, %s. ESP-IDF says %s" % (raw[0], RAW.get(raw[0], "unknown"), raw[1], RAW.get(raw[1], "unknown"), reset["reason"]),
            what_restarted(raw[0], trace)]
     if "sensor" in board:
         s = board["sensor"]
         out.append("Temperature sensor since this start: %d answers did not come, the slowest that came took %d us" % (s["missed"], s["longest"]))
     if not trace:
         return out + ["There is no trace of a crash."]
-    out += ["", "Firmware %s, ELF file %s..., after %d h %d min %d s" % (trace["build"] or "unknown", trace["elf"], trace["uptime"] // 3600, trace["uptime"] // 60 % 60, trace["uptime"] % 60),
+    when = "in the first second or before app_main()"
+    if trace["uptime"]:
+        when = "after %d h %d min %d s" % (trace["uptime"] // 3600, trace["uptime"] // 60 % 60, trace["uptime"] % 60)
+    out += ["", "Firmware %s, ELF file %s..., %s" % (trace["build"] or "unknown", trace["elf"], when),
             "Core %d: %s" % (trace["core"], cause(trace))]
     if trace["flags"] & CUT:
         out.append("It crashed again while this was stored, so something may be missing.")
@@ -139,15 +185,20 @@ def main():
     a = p.parse_args()
     if a.elf and not (a.addr2line or find_addr2line()):
         sys.exit("no addr2line found, name it with --addr2line")
-    if a.stats == "-":
-        text = sys.stdin.read()
-    else:
-        with open(a.stats, encoding="utf-8") as f:
-            text = f.read()
     try:
-        print("\n".join(report(json.loads(text), a.elf, a.addr2line, a.anyway)))
-    except (ValueError, KeyError) as e:
-        sys.exit("crash.py: %s" % e)
+        if a.stats == "-":
+            text = sys.stdin.read()
+        else:
+            with open(a.stats, encoding="utf-8") as f:
+                text = f.read()
+        try:
+            stats = json.loads(text)
+        except (ValueError, RecursionError) as e:
+            raise ValueError("this is not the answer of /api/stats, which is JSON: %s" % e)
+        said = [plain(line) for line in report(stats, a.elf, a.addr2line, a.anyway)]
+    except (OSError, ValueError) as e:
+        sys.exit("crash.py: " + plain(str(e)))
+    print("\n".join(said))
 
 
 if __name__ == "__main__":

@@ -23,6 +23,13 @@
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * Parts of this file follow components/esp_hw_support/sar_periph_ctrl_common.c of ESP-IDF 5.4.0,
+ * whose own lines are:
+ *
+ * SPDX-FileCopyrightText: 2022-2024 Espressif Systems (Shanghai) CO LTD
+ *
+ * SPDX-License-Identifier: Apache-2.0
  */
 #include "chip_sensor.h"
 

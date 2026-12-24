@@ -38,12 +38,12 @@ struct CrashRecord {
 
     uint32_t magic;
     uint32_t cause;
-    uint64_t uptime_us;
+    uint64_t uptime_us;  // 0 before app_main()
     uint8_t core;  // the one that crashed
     uint8_t flags;
     uint8_t spare[2];
     char elf[12];    // first characters of the SHA-256 of the ELF file
-    char build[16];  // the commit
+    char build[16];  // the commit, empty before app_main()
     Core cores[kCores];
     uint32_t check;
     uint32_t end;  // always 0, fills the last 8 bytes

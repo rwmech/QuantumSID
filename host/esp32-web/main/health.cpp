@@ -63,7 +63,7 @@ void json(Json &j)
         return;
     }
     // Addresses in code and names only, no contents of the memory: anybody can read this
-    j.obj("trace").str("build", r->build).str("elf", r->elf).num("uptime", r->uptime_us / 1000000);
+    j.obj("trace").str("build", r->build[0] ? r->build : "unknown").str("elf", r->elf).num("uptime", r->uptime_us / 1000000);
     j.num("cause", r->cause).num("flags", r->flags).num("core", r->core).arr("cores");
     for (const CrashRecord::Core &core : r->cores) {
         j.obj().str("task", core.task).num("pc", core.pc).arr("calls");

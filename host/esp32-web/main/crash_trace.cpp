@@ -16,6 +16,10 @@
  * Every pointer is checked for internal memory before it is followed. Only addresses in code and the
  * name of a task are kept, because the page that shows them is open to everybody.
  *
+ * A crash can come before app_main() too, in the start of ESP-IDF or in a constructor. There is no
+ * version, no time and no task then. esp_timer_get_time() goes through a pointer that is null until
+ * esp_timer is set up, so it is not called before start().
+ *
  * If the panic handler does not run at all there is no record, and the reasons of the reset tell
  * what restarted the board, see the README of tools/crash.
  *
@@ -41,6 +45,7 @@ namespace {
 
 RTC_NOINIT_ATTR CrashRecord g_record;
 bool g_found = false;
+bool g_started = false;  // so esp_timer has long been set up
 char g_build[16] = {};  // here and not in flash
 enum class Stage : uint8_t { Waiting, Storing, Done };
 volatile Stage g_stage = Stage::Waiting;
@@ -82,7 +87,9 @@ QSID_PANIC_INLINE void store(const panic_info_t *info)
     g_record.cores[core].pc = Memory().code(place) ? place : 0;
     g_record.seal();  // enough to go by if the rest fails
 
-    g_record.uptime_us = esp_timer_get_time();
+    if (g_started) {
+        g_record.uptime_us = esp_timer_get_time();
+    }
     for (int i = 0; i < CrashRecord::kCores; i++) {
         // The first word of a task is its stack pointer, which is one more sign that it is a task
         const TaskHandle_t task = xTaskGetCurrentTaskHandleForCore(i);
@@ -132,6 +139,7 @@ namespace crash_trace {
 void start(const char *build)
 {
     crash_text(g_build, build);
+    g_started = true;
     g_found = g_record.take();
 #ifdef QSID_FAULT_TEST
     fault_test_image();

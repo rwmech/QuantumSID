@@ -22,7 +22,7 @@ What is in `/api/stats`, under `board`:
 | `restart` | `crash`, `hang`, `power` or nothing, for the page |
 | `reset` | `reason`: what ESP-IDF makes of it (`esp_reset_reason_t`). `raw`: the reason of the chip for core 0 and core 1 (`soc_reset_reason_t`) |
 | `sensor` | ESP32-S3 only, since this start. `missed`: how often the temperature sensor did not answer within 1 ms. `longest`: the slowest answer that did come, in microseconds |
-| `trace` | only if there is one. `build` and `elf` name the firmware, `uptime` is in seconds, `cause` and `flags` are those of `host/esp32-web/main/crash_record.h`, `core` is the one that crashed. For each core the task, the place (`pc`) and up to 8 callers |
+| `trace` | only if there is one. `build` and `elf` name the firmware, `uptime` is in seconds, 0 for a crash before `app_main()`, whose `build` is `unknown`, `cause` and `flags` are those of `host/esp32-web/main/crash_record.h`, `core` is the one that crashed. For each core the task, the place (`pc`) and up to 8 callers |
 
 It holds addresses in code and names of tasks, no contents of the memory, because anybody on the network can read it.
 
@@ -38,7 +38,7 @@ It holds addresses in code and names of tasks, no contents of the memory, becaus
 | 9 or 16 | the panic handler or the restart after it got stuck | the bootloader took over 9 s, or a restart that was asked for got stuck |
 | 1 or 15 | the power went after a crash | the power was gone or too low |
 
-There is no trace either when the memory for the code (PSRAM) stopped working: ESP-IDF's part of the panic handler runs from there.
+There is no trace either when the memory for the code (PSRAM) stopped working: ESP-IDF's part of the panic handler runs from there. Nor, perhaps, for a crash in the very first lines of the start, before the variables are cleared. A crash soon after that has no hash of the ELF file yet, so `crash.py` needs `--anyway`.
 
 ## Trying it on a board
 
@@ -48,7 +48,7 @@ There is an image that crashes on purpose. It is no part of a normal build, and 
 pio run -d host/esp32-web -e mainboard_fault
 ```
 
-It is the main board with 7 steps, one 90 s after each start. The page shows its version as `0.1.0-fault`. Record the console, and ask for `/api/stats` within the 90 s after each restart. `faultStep` in there is the step that comes next, 0 after the last. Taking the power away starts again with step 1.
+It is the main board with 8 steps, one 90 s after each start. The page shows its version as `0.1.0-fault`. Record the console, and ask for `/api/stats` within the 90 s after each restart. `faultStep` in there is the step that comes next, 0 after the last. Taking the power away starts again with step 1.
 
 | Step | What it does | What to expect |
 |---|---|---|
@@ -59,6 +59,7 @@ It is the main board with 7 steps, one 90 s after each start. The page shows its
 | 5 | crashes a second time while the first is stored | `crash`, flag 4 is set, the place is `fault_write` and there are no callers |
 | 6 | gets stuck in the panic handler | raw 7 after 1 s, with a trace |
 | 7 | takes the power from the sensor and calls ESP-IDF's own function | if step 1 said 0: `hang`, cause 5 in `temperature_sensor_ll_get_raw_value`, which is what the restart of 2026-12-24 is suspected to be. If not, the console says that it came back |
+| 8 | restarts, and crashes in that start before ESP-IDF has set up its timer | `crash`, flag 4 is not set, `uptime` 0, `build` `unknown`, `fault_write`, `fault_crash` and the start of ESP-IDF on core 0, no task, nothing for core 1 |
 
 Then flash the normal image again. In the normal image look at `sensor`: `longest` says how much room the limit of 1 ms has, and `missed` whether the fault that is suspected ever happens. Zero for weeks and a new `hang` would mean that it was something else.
 

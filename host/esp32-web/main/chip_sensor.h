@@ -8,6 +8,14 @@
  *
  * Copyright (C) 2026 Robert Mech
  * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * When the range changes, and to which one, follows
+ * components/esp_hw_support/sar_periph_ctrl_common.c of ESP-IDF 5.4.0,
+ * whose own lines are:
+ *
+ * SPDX-FileCopyrightText: 2022-2024 Espressif Systems (Shanghai) CO LTD
+ *
+ * SPDX-License-Identifier: Apache-2.0
  */
 #pragma once
 

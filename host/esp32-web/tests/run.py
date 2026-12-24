@@ -847,6 +847,8 @@ BUGS = [
     ("noise_after_a_power_up_is_no_crash", "crash_record.h", "            h ^= h >> 15;\n", ""),
     ("a_crash_record_that_would_be_read_past_its_end_does_not_count", "crash_record.h", " && core < kCores", ""),
     ("a_crash_record_that_would_be_read_past_its_end_does_not_count", "crash_record.h", " && cores[0].task[15] == 0", ""),
+    ("a_crash_record_that_would_be_read_past_its_end_does_not_count", "crash_record.h", "cores[1].task[15] == 0 && ", ""),
+    ("a_crash_record_that_would_be_read_past_its_end_does_not_count", "crash_record.h", " && elf[11] == 0", ""),
     ("a_crash_record_that_would_be_read_past_its_end_does_not_count", "crash_record.h", " && build[15] == 0", ""),
     ("a_name_in_a_crash_is_plain_text_and_ends", "crash_record.h", "n < N - 1 && ", "n < N && "),
     ("a_name_in_a_crash_is_plain_text_and_ends", "crash_record.h", " && from[n] <= '~'", " && from[n]"),
@@ -870,6 +872,7 @@ BUGS = [
     ("the_sensor_changes_its_range_as_in_esp_idf", "chip_sensor.h", "degrees >= chip.high(1) ? 0", "degrees > chip.high(1) ? 0"),
     ("the_sensor_changes_its_range_as_in_esp_idf", "chip_sensor.h", "degrees <= chip.low(2) ? 3", "degrees < chip.low(2) ? 3"),
     ("the_sensor_changes_its_range_as_in_esp_idf", "chip_sensor.h", "            chip.use(range_);\n", ""),
+    ("the_sensor_changes_its_range_as_in_esp_idf", "chip_sensor.h", "                degrees = again;\n", "                ;\n"),
     ("the_sensor_changes_its_range_as_in_esp_idf", "chip_sensor.h", "        if (range >= 0 && range <= 4) {\n            range_ = range;\n        }\n", ""),
 ]
 

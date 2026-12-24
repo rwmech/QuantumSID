@@ -21,7 +21,9 @@
 #include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_private/sar_periph_ctrl.h"
+#include "esp_private/startup_internal.h"
 #include "esp_rom_sys.h"
+#include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "hal/temperature_sensor_ll.h"
@@ -38,6 +40,7 @@ constexpr uint32_t kMagic = 0x4641554c;
 
 RTC_NOINIT_ATTR uint32_t g_magic;
 RTC_NOINIT_ATTR uint32_t g_step;  // the next one, from 1
+RTC_NOINIT_ATTR uint32_t g_early;  // kMagic: crash once in the next start
 
 void __attribute__((noinline)) fault_write()
 {
@@ -117,6 +120,12 @@ void crash_and_stay()
     fault_crash();
 }
 
+void crash_early()
+{
+    g_early = kMagic;
+    esp_restart();
+}
+
 struct Step {
     const char *what;
     int core;
@@ -130,6 +139,7 @@ const Step kSteps[] = {
     {"a second crash while the first is stored", 0, crash_inside},
     {"a panic handler that gets stuck", 0, crash_and_stay},
     {"ESP-IDF's wait for a sensor without power", 0, wait_of_esp_idf},
+    {"a restart, and a crash early in the start after it", 0, crash_early},
 };
 
 void step(void *with)
@@ -156,6 +166,16 @@ void task(void *)
 }
 
 }  // namespace
+
+// In the start of ESP-IDF, before it sets up esp_timer, which has number 101
+ESP_SYSTEM_INIT_FN(fault_early, CORE, BIT(0), 50)
+{
+    if (g_early == kMagic) {
+        g_early = 0;
+        fault_crash();
+    }
+    return ESP_OK;
+}
 
 // tools/check_wraps.py knows the image by this name
 extern "C" void fault_test_image()

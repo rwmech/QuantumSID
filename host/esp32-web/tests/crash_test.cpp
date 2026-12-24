@@ -64,6 +64,7 @@ int calls(const CrashRecord::Core &c)
 // The sensor, warm at first, that can stop to answer
 struct FakeChip {
     int degrees = 45;
+    int off = 0;  // by so much it is wrong until the range fits, as the real one is at the end of a range
     bool answers = true;
     int asked = 0, range = 2, uses = 0;
     int fail_at = -1;  // only this one
@@ -71,7 +72,7 @@ struct FakeChip {
     {
         CHECK_EQ(with, range);  // the range of the sum is the one the sensor has
         if (asked++ == fail_at || !answers) return false;
-        to = degrees;
+        to = degrees + (uses ? 0 : off);
         return true;
     }
     void use(int r) { range = r, uses++; }
@@ -173,6 +174,14 @@ TEST(a_crash_record_that_would_be_read_past_its_end_does_not_count)
     CHECK(!r.take());
     r = crashed();
     memset(r.cores[0].task, 'x', sizeof r.cores[0].task);
+    r.seal();
+    CHECK(!r.take());
+    r = crashed();
+    memset(r.cores[1].task, 'x', sizeof r.cores[1].task);
+    r.seal();
+    CHECK(!r.take());
+    r = crashed();
+    memset(r.elf, 'x', sizeof r.elf);
     r.seal();
     CHECK(!r.take());
     r = crashed();
@@ -328,6 +337,13 @@ TEST(the_sensor_changes_its_range_as_in_esp_idf)
         SensorReader<FakeChip> r;
         CHECK_EQ(r.read(chip, nullptr), w.degrees);
         CHECK_EQ(chip.range, w.range);
+    }
+    {
+        FakeChip chip;  // what is measured in the new range counts
+        chip.off = 3;
+        SensorReader<FakeChip> r;
+        CHECK_EQ(r.read(chip, nullptr), 45);
+        CHECK_EQ(chip.asked, 2);
     }
     FakeChip chip;
     SensorReader<FakeChip> r;

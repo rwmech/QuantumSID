@@ -15,14 +15,15 @@ drops a function that nobody calls. So the image itself is the proof:
   temp_sensor_get_raw_value, which waits without a limit, is not (see main/chip_sensor.cpp)
 - temp_sensor_sync_tsens_idx, which tells the function above its range, is not in it either. Only
   the driver of the sensor calls it, so an image without the driver has not even ours
-- __wrap_esp_panic_handler is in it, in internal memory (see main/crash_trace.cpp)
+- __wrap_esp_panic_handler is in it, in internal memory (see main/crash_trace.cpp). Where that is the
+  image says itself, because each chip has it elsewhere
 """
 import struct
 import sys
 
 REPLACED = ("temp_sensor_get_raw_value", "temp_sensor_sync_tsens_idx")
 PANIC = "__wrap_esp_panic_handler"
-INTERNAL = (0x40070000, 0x40400000)  # IRAM of the ESP32 and of the ESP32-S3. Flash and PSRAM are elsewhere
+INTERNAL = ("_iram_text_start", "_iram_text_end")  # of ESP-IDF's linker script, for both chips
 
 
 def symbols(data):
@@ -54,16 +55,23 @@ def wrong(found, original_too=False):
     for name in REPLACED:
         if name in found and not original_too:
             out.append("something still calls %s of ESP-IDF" % name)
+    unknown = [name for name in INTERNAL if name not in found]
     if PANIC not in found:
         out.append("%s is missing, so a crash leaves no trace" % PANIC)
-    elif not INTERNAL[0] <= found[PANIC] < INTERNAL[1]:
+    elif unknown:
+        out.append("%s is missing, so nothing says whether %s is in the internal memory" % (" and ".join(unknown), PANIC))
+    elif not found[INTERNAL[0]] <= found[PANIC] < found[INTERNAL[1]]:
         out.append("%s is at 0x%08x, outside of the internal memory" % (PANIC, found[PANIC]))
     return out
 
 
 def check(path):
-    with open(path, "rb") as f:
-        found = symbols(f.read())
+    try:
+        with open(path, "rb") as f:
+            found = symbols(f.read())
+    except (OSError, ValueError, IndexError, struct.error) as e:
+        print("check_wraps.py: %s can not be read as an ELF file, it may be cut off: %s" % (path, e))
+        return False
     # Only the image for the fault test has this one
     out = wrong(found, "fault_test_image" in found)
     for line in out:

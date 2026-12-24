@@ -13,11 +13,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import importlib.util
+import json
 import os
 import re
 import struct
 import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
@@ -62,6 +64,16 @@ def small_elf(symbols):
     sections = [(0,) * 10, (0, 2, 0, 0, head, len(table), 2, 1, 4, 16), (0, 3, 0, 0, head + len(table), len(names), 0, 0, 1, 0)]
     return (b"\x7fELF\1\1\1" + b"\0" * 9 + struct.pack("<HHIIIIIHHHHHH", 2, 94, 1, 0, 0, head + len(table) + len(names), 0, head, 0, 0, 40, 3, 0) +
             table + names + b"".join(struct.pack("<10I", *s) for s in sections))
+
+
+def one_message(command, wrong, what):
+    """Runs a Python tool, which has to say what is wrong in one line and end with 1, or end with 0"""
+    done = subprocess.run([sys.executable] + command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    text = done.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
+    assert "Traceback" not in text, "%s ends in a traceback: %s" % (what, text.strip().splitlines()[-1])
+    assert done.returncode == int(wrong), "%s ends with %d: %s" % (what, done.returncode, text)
+    assert not wrong or len(text.strip().splitlines()) == 1, "%s gives more than one line: %s" % (what, text)
+    return text
 
 
 def tests():
@@ -432,7 +444,8 @@ def tests():
     def an_image_that_can_still_wait_for_the_sensor_without_a_limit_is_stopped():
         tool = load("check_wraps", os.path.join(ROOT, "host", "esp32-web", "tools", "check_wraps.py"))
         good = {"temperature_sensor_power_acquire": 0x42001000, "__wrap_temp_sensor_get_raw_value": 0x42002000,
-                "__wrap_temp_sensor_sync_tsens_idx": 0x42003000, "__wrap_esp_panic_handler": 0x40376000}
+                "__wrap_temp_sensor_sync_tsens_idx": 0x42003000, "__wrap_esp_panic_handler": 0x40376000,
+                "_iram_text_start": 0x40374404, "_iram_text_end": 0x4038d600}
 
         def told(drop=(), test_image=False, **change):
             found = dict({k: v for k, v in good.items() if k not in drop}, **change)
@@ -446,8 +459,24 @@ def tests():
         assert told(drop=["__wrap_temp_sensor_sync_tsens_idx"]) == "", "an image without the driver, as the MIDI bridge, is refused"
         assert "no trace" in told(drop=["__wrap_esp_panic_handler"])
         assert "outside" in told(__wrap_esp_panic_handler=0x42005000), "a panic handler in flash is not seen"
-        # The ESP32 has no such sensor
-        assert tool.wrong({"__wrap_esp_panic_handler": 0x40080000}) == [], "the image of an ESP32 is refused"
+        assert "_iram_text_end" in told(drop=["_iram_text_end"]), "an image that does not say where its internal memory is passes"
+        # The ESP32 has no such sensor, and its flash is mapped where the ESP32-S3 has internal memory
+        esp32 = {"_iram_text_start": 0x40080404, "_iram_text_end": 0x4009a8d4}
+        assert tool.wrong(dict(esp32, __wrap_esp_panic_handler=0x4008153c)) == [], "the image of an ESP32 is refused"
+        for flash in (0x400d0020, 0x400ff560):
+            assert "outside" in " ".join(tool.wrong(dict(esp32, __wrap_esp_panic_handler=flash))), "0x%08x in the flash of an ESP32 passes" % flash
+
+    @test
+    def a_broken_elf_file_stops_the_check_with_one_message():
+        path = os.path.join(ROOT, "host", "esp32-web", "tools", "check_wraps.py")
+        whole = small_elf({"__wrap_esp_panic_handler": 0x40376000, "_iram_text_start": 0x40374404, "_iram_text_end": 0x4038d600})
+        with tempfile.TemporaryDirectory() as folder:
+            elf = os.path.join(folder, "firmware.elf")
+            for size in (0, 3, 20, 52, 90, len(whole) - 60, len(whole)):
+                with open(elf, "wb") as f:
+                    f.write(whole[:size])
+                one_message([path, elf], size < len(whole), "%d bytes of an ELF file" % size)
+            one_message([path, elf + ".none"], True, "no file")
 
     @test
     def a_trace_is_told_in_words():
@@ -469,11 +498,51 @@ def tests():
         assert "not reached" in told(8) and "bootloader" in told(9) and "There is no trace" in told(1)
         here = os.path.abspath(__file__)
         try:
-            tool.report({"board": {"trace": trace}}, here)
+            tool.report({"board": {"reset": {"reason": 5, "raw": [3, 3]}, "trace": trace}}, here)
         except ValueError as e:
             assert "not the build that crashed" in str(e)
         else:
             raise AssertionError("an ELF file of another build is taken")
+        early = told(3, trace=dict(trace, build="unknown", uptime=0))
+        assert "app_main()" in early and "after 0 h" not in early, "a crash before the clock ran is given a time: " + early
+
+    @test
+    def a_trace_of_the_wrong_shape_gives_one_message():
+        path = os.path.join(ROOT, "tools", "crash", "crash.py")
+        core = {"task": "a", "pc": 0x42001000, "calls": [0x42002010]}
+        trace = {"build": "0f1e2d3", "elf": "0123456ab", "uptime": 1, "cause": 6, "flags": 1, "core": 0, "cores": [core, core]}
+        reset = {"reason": 4, "raw": [3, 3]}
+
+        def with_trace(**change):
+            return {"board": {"reset": reset, "trace": dict(trace, **change)}}
+
+        def with_core(**change):
+            return with_trace(cores=[core, dict(core, **change)])
+
+        bad = [[], None, 7, "text", {"board": None}, {"board": []}, {"board": {"reset": None}}, {"board": {"reset": {"raw": [3]}}}, {"board": {"reset": {"raw": 3}}},
+               {"board": {"reset": {"raw": ["3", 3]}}}, {"board": {"reset": reset, "sensor": []}}, {"board": {"reset": reset, "sensor": {"missed": "x", "longest": 1}}},
+               {"board": {"reset": reset, "trace": []}}, {"board": {"reset": reset, "trace": {}}}, with_trace(cores=None), with_trace(cores=[]), with_trace(cores=[core, 1]),
+               with_trace(uptime="1"), with_trace(uptime=1.5), with_trace(flags=None), with_trace(cause=[1]), with_trace(core=2), with_trace(build=5), with_trace(elf=None),
+               with_core(pc="0x42001000"), with_core(pc=-1), with_core(calls=None), with_core(calls=["x"]), with_core(calls=[1 << 32]), with_core(task=7)]
+        with tempfile.TemporaryDirectory() as folder:
+            stats = os.path.join(folder, "stats.json")
+
+            def said(content, wrong, what):
+                with open(stats, "wb") as f:
+                    f.write(content)
+                return one_message([path, stats], wrong, what)
+
+            for some in bad:
+                said(json.dumps(some).encode(), True, json.dumps(some))
+            for content in (b"", b"{", b"\xff\xfe", b"[" * 100000):
+                said(content, True, "%d bytes that are no JSON" % len(content))
+            one_message([path, stats + ".none"], True, "no file")
+            # Whoever sends the answer could steer the terminal, or add lines of his own
+            out = said(json.dumps(with_trace(build="\x1b[2Ja\nb\u202e", elf="\x07", cores=[dict(core, task="\x9b1m"), core])).encode(), False, "control characters")
+            assert all(c == "\n" or " " <= c <= "~" for c in out), "control characters are printed: %r" % out
+            assert "\\x1b[2Ja\\nb\\u202e" in out and "\\x9b1m" in out, "they are not shown: %r" % out
+            out = said(json.dumps({"board": {"restart": "\x1b[2J", "reset": reset}}).encode(), False, "control characters without a trace")
+            assert "\x1b" not in out and "\\x1b[2J" in out, "control characters are printed without a trace: %r" % out
 
 
 if __name__ == "__main__":
