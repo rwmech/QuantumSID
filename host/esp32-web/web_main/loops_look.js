@@ -123,7 +123,7 @@ const LOOK = (() => {
               key('retry', 'Retry', { show: 'retry' }), small('', 'loop_retry'),
               key('main', '', { show: 'main', map: 'looptake' }, 'loop-main'), key('mute', 'M', { show: 'mute', map: 'loopmute' }, 'loop-mute'),
               key('stop', 'Stop', { show: 'stop', map: 'loopstop' }),
-              key('quantise', '', { show: 'quantise' }), key('clear', 'Clear', { show: 'clear' }), key('pick', 'Select', { show: 'pick' }))),
+              key('quantise', 'Quantise', { show: 'quantise' }), key('clear', 'Clear', { show: 'clear' }), key('pick', 'Select', { show: 'pick' }))),
           roll('roll'),
           el('div', { className: 'loop-pager', data: { box: 'pager' } }),
           el('div', { className: 'loop-sheet', tabIndex: 0, role: 'application', 'aria-label': 'Steps of the loop', data: { box: 'rows' } }),

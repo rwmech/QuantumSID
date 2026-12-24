@@ -537,6 +537,7 @@
     }, () => true);
     await test('help opens and closes', async () => {
       const i = $$('#settings-screen .info').find(shown);
+      i.scrollIntoView({ block: 'center' });  // joining has gone to the heading of the Wi-Fi, further down
       i.click();
       await until(() => helpOpen === i);
       i.click();
