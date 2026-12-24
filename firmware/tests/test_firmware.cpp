@@ -36,6 +36,7 @@
 #include "qsid_protocol.h"
 #include "sound_names.h"
 #include "status_led.h"
+#include "stopwatch.h"
 #include "temperature.h"
 
 int firmware_main();
@@ -321,6 +322,19 @@ void overload() {
     expect(ms >= 20000 && ms < 20020, "a longer limit is kept");
 }
 
+// ---- Stopwatch ----
+
+void stopwatch() {
+    Stopwatch watch(3);  // so that the test need not run for 72 days
+    expect(watch.add(10) && !watch.add(10) && watch.add(40), "the longest so far is told");
+    expect(watch.read().average_x10 == 200 && watch.read().count == 3, "the average of three");
+    expect(!watch.add(30) && watch.read().count == 3, "a full count stays");
+    expect(watch.read().average_x10 == 200 && watch.read().worst == 40, "and the average with it");
+    expect(watch.add(50) && watch.read().worst == 50, "a longer one still counts as the longest");
+    watch.clear();
+    expect(watch.read().count == 0 && watch.add(5) && watch.read().average_x10 == 50, "clear starts again");
+}
+
 // ---- Names ----
 
 void names() {
@@ -485,10 +499,11 @@ constexpr int kBlocksPerSecond = 689;
 
 void start() {
     expect(!rx_pulled_up && !rx_was_floating, "nothing has touched the pins at first");
+    to_host = {0x41, 0x00, 0xfe, 0x03};  // what the host makes of a pin that floats
     start_module();
     expect(rx_pulled_up, "the receive pin is pulled up");
     expect(!rx_was_floating, "and that comes before the UART listens to it");
-    expect(got_event(qsid::EVT_MODULE_STARTED), "the host hears of the start");
+    expect(got_event(qsid::EVT_MODULE_STARTED), "the host hears of the start, also after noise");
     const Answer answer = ask(qsid::CMD_HELLO);
     qsid::Info info = {};
     expect(answer.type == qsid::MSG_INFO && qsid::decode_info(answer.payload.data(), answer.payload.size(), info),
@@ -777,7 +792,7 @@ void too_slow() {
 int main(int count, char** arguments) {
     const struct { const char* name; void (*run)(); } kTests[] = {
         {"core1_crash", [] { crash_then_hang(1, 0); }}, {"core0_crash", [] { crash_then_hang(0, 1); }},
-        {"overload", overload}, {"names", names}, {"start", start}, {"console", console},
+        {"overload", overload}, {"stopwatch", stopwatch}, {"names", names}, {"start", start}, {"console", console},
         {"sound_off", sound_off}, {"unpacking", unpacking}, {"endless", endless}, {"too_slow", too_slow},
         {"board", facts}, {"cold", cold}, {"no_sensor", no_sensor}, {"after_a_crash", after_a_crash}};
     for (const auto& test : kTests) {

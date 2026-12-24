@@ -17,7 +17,8 @@
 #   tasks    adding an instrument, one that goes and comes back, the guide, the help, the digits, the tempo,
 #            what plays, the volume, a search, the keyboard, going to another screen, the first setup,
 #            the name of an instrument, messages at the same moment, the fold key in a low window,
-#            the i that Tab only passes, on the Looper too
+#            the i that Tab only passes, on the Looper too, another pattern and another view
+#            the keys of the Skin sheet that set every instrument
 #   assist   the settings under Assistance: on, off, after a reload and in a browser that keeps nothing
 #
 # Ends with 1 if something is wrong. What is known and belongs to a part of the page that another
@@ -86,9 +87,6 @@ AREAS = {  # the headings of level 2 that a screen has at least, one for each ar
     "Live": ["Clock", "Setup", "Instruments nearby"],
 }
 KNOWN = [  # (screen, kind of fault, words in it): waits for the change that has the part open
-    ("looper, Arranger", "no name", "table"),
-    ("looper, ", "heading", ""),
-    ("looper, ", "talks", ""),
 ]
 FAILS = ("no name", "no role", "title", "language")
 QUIET = "try { localStorage.setItem('quantumsid-guide-offered', '1'); } catch (e) { }"
@@ -333,8 +331,39 @@ class Pages:
                 self.key("Escape", .4)
                 self.test("%s: Escape closes it and stays there" % page, self.js("document.getElementById('help').hidden && document.activeElement.matches('.info[aria-expanded=false]')"), self.js(AT))
 
+    def patterns(self):
+        """Another pattern, and back to the Looper from the Arranger: no loose values, and the heading goes along."""
+        self.open("looper", "#looper")
+        time.sleep(1.8)
+        since = self.mark()
+        self.js("$$('[data-do=pattern][aria-pressed=false]').find((e) => e.checkVisibility()).focus()")
+        self.key("Enter", 1)
+        self.test("looper: another pattern says one thing at most", len(self.said(since)) <= 1, self.said(since))
+        for view in ("arranger", "looper"):
+            self.js("$$('[data-do=view][data-view=%s]').find((e) => e.checkVisibility()).focus()" % view)
+            since = self.mark()
+            self.key("Enter", 1)
+            self.test("looper: the heading of level 1 is that of the %s" % view, self.js(TOPS) == [view.capitalize()], self.js(TOPS))
+            self.test("looper: going to the %s says one thing at most" % view, len(self.said(since)) <= 1, self.said(since))
+
+    def skins(self):
+        """The two keys that set the skin of every instrument are off once they have done it. The focus stays in the sheet."""
+        self.open("band", "#live")
+        self.js("void (%s)" % SKIN)
+        time.sleep(.4)
+        self.key("Right", .4)
+        for key in ("skins-band-use", "skins-band-free"):
+            self.focus("#" + key)
+            self.key("Enter", 1.5)
+            self.test("band: #%s has done it" % key, self.js("document.getElementById('%s').matches(':disabled, [aria-disabled=true]')" % key))
+            self.test("band: and the focus stays in the Skin sheet", self.js("document.activeElement !== document.body && document.getElementById('skins').contains(document.activeElement)"), self.js(AT))
+
     def tasks(self):
         self.passing()
+        if self.args.only in (None, "band"):
+            self.skins()
+        if self.args.only in (None, "looper"):
+            self.patterns()
         if self.args.only in (None, "band"):
             self.band()
         if self.args.only in (None, "sid"):

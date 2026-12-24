@@ -251,7 +251,7 @@ void send_controllers()
 bool replace(const Source &source, int voices, int index)
 {
     const Source old = g_source;
-    const int old_sound = g_sound, old_voices = g_voices;
+    const int old_sound = g_sound, old_voices = g_voices, old_held_back = g_held_back;
     g_sound = -1;
     bool loaded = load(source, voices);
     if (!loaded) {
@@ -265,6 +265,7 @@ bool replace(const Source &source, int voices, int index)
     }
     unload();
     if (old_voices && load(old, old_voices)) {
+        g_held_back += old_held_back;  // it is asked only for what it had
         g_sound = old_sound;
         send_controllers();
     } else {
@@ -353,7 +354,7 @@ int held_back() { return g_held_back; }
 
 int max_voices()
 {
-    if (g_sound < 0 || g_voices == 1) return g_voices;
+    if (g_sound < 0 || sounds::kTable[g_sound].voices == 1) return g_voices;  // a drum kit is one voice
     int fixed, bytes;
     size_of(sounds::kTable[g_sound], fixed, bytes);
     return fitting(sounds::kTable[g_sound].oscs, fixed, bytes);
@@ -440,11 +441,13 @@ bool silence()
     // Loading the sound again is the sure way. AMY's RESET_ALL_NOTES is quicker, but after it the
     // piano and the plucked string stay silent on the voices that were cut off.
     if (!g_voices) return true;
+    const int held_back = g_held_back;  // the load asks only for the voices that there are
     if (!load(g_source, g_voices)) {
         unload();  // no half a sound
         g_sound = -1;
         return false;
     }
+    g_held_back += held_back;
     send_controllers();
     return true;
 }

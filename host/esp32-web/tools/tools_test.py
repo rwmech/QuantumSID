@@ -358,6 +358,60 @@ def tests():
             assert not found, ", ".join(found)
 
     @test
+    def colour_blind_eyes_are_simulated():
+        check = load("check_skins", os.path.join(ROOT, "host", "esp32-web", "tools", "check_skins.py"))
+        for kind in check.EYES:
+            for grey in (0, 40, 128, 255):  # greys look the same to all
+                assert max(abs(v - grey) for v in check.seen((grey, grey, grey, 1.0), kind)[:3]) < 0.6, "%s sees the grey %d as another colour" % (kind, grey)
+        red, light = (255, 0, 0, 1.0), check.luminance
+        assert light(check.seen(red, "protan")) < 0.6 * light(red) < light(check.seen(red, "deutan")), "red is not dark for protan eyes only"
+
+        def far(a, b, kind):
+            return sum((p - q) ** 2 for p, q in zip(check.lab(check.seen(a, kind)), check.lab(check.seen(b, kind)))) ** 0.5
+        olive, brick = (110, 130, 0, 1.0), (190, 95, 0, 1.0)  # near for red-green blind eyes, far for all others
+        for kind in ("protan", "deutan"):
+            assert far(olive, brick, kind) < 0.5 * far(olive, brick, None), "%s tells green from red" % kind
+        assert far(olive, brick, "tritan") > 0.8 * far(olive, brick, None), "tritan does not tell green from red"
+
+    @test
+    def the_skins_for_colour_blind_eyes_are_looked_at():
+        check = load("check_skins", os.path.join(ROOT, "host", "esp32-web", "tools", "check_skins.py"))
+        web, real = os.path.join(ROOT, "host", "esp32-web", "web"), check.skins
+        listed = re.findall(r"\[(\d+), '([\w-]+)',", read("host", "esp32-web", "web", "skin.js"))
+        assert [i for _, i in listed][-4:] == ["protan", "deutan", "tritan", "nocolor"] and set(check.EYES) <= set(real(web)), "a skin for colour blind eyes is missing"
+
+        def told(skin, change):
+            table = {skin: real(web)[skin]}
+            table[skin][0].update(change)
+            check.skins = lambda _: table
+            return "\n".join(check.check(web, say=lambda line: None, root=ROOT))
+        for skin in check.EYES:
+            assert not told(skin, {}), "%s: %s" % (skin, told(skin, {}))
+        # Colours that full colour vision tells apart well, and these eyes do not
+        for skin, change, said in [
+                ("protan", {"--v2": "#ff9a4a", "--v3": "#a8c400"}, "protan: voices, "),
+                ("deutan", {"--v2": "#ffa060", "--v3": "#b0d030"}, "deutan: voices, "),
+                ("tritan", {"--v1": "#40c8ff", "--v3": "#30d890"}, "tritan: voices, "),
+                ("nocolor", {"--v2": "#a6a6a2"}, "nocolor: voices, "),
+                ("protan", {"--s7": "#d37e53"}, "protan: scenes, "),
+                ("nocolor", {"--s8": "#acacac"}, "nocolor: scenes, "),
+                ("deutan", {"--s2": "#c8ecc0", "--s3": "#fbd9a0"}, "deutan: the first five scenes, "),
+                ("protan", {"--rec": "#6f9cff"}, "protan: play, record and a key at rest, "),
+                ("tritan", {"--accent": "#a8b4b2"}, "tritan: lit and quiet, "),
+                ("deutan", {"--bad": "#ffb3a0"}, "deutan: a word and an error, "),
+                ("nocolor", {"--value": "#f0f0ec"}, "nocolor: a value and an error, "),
+                ("deutan", {"--key": "#c89a20"}, "deutan: a key pressed and not, "),
+                ("protan", {"--row-playing": "#1c2a3a"}, "protan: the row that plays, "),
+                ("nocolor", {"--row-playing": "#242423"}, "nocolor: the row that plays, "),
+                ("nocolor", {"--v1": "#7c7c78"}, "var(--v1) on var(--row-playing)"),
+                ("nocolor", {"--stripe-1": "#a2306c"}, "--stripe-1 is #a2306c, which is no grey")]:
+            found = told(skin, change)
+            assert said in found, "%s with %s is not seen: %s" % (skin, change, found or "nothing found")
+        # A red that full colour vision reads on dark, and protan eyes do not
+        red = {"--rec-text": "#ff6a5a"}
+        assert "--rec-text" not in told("deutan", red) and "protan: var(--rec-text)" in told("protan", red), "red on dark is not seen as protan eyes see it"
+
+    @test
     def the_pages_of_an_image_are_counted_as_the_board_does():
         tool = load("psram_pages", os.path.join(ROOT, "host", "esp32-web", "tools", "psram_pages.py"))
 

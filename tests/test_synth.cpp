@@ -1100,6 +1100,204 @@ TEST(synth_shares_the_filter) {
   CHECK_EQ(regs()[0x17] & 7, 0);
 }
 
+TEST(synth_edit_brings_in_the_filter) {
+  // A held note goes into the filter as soon as its sound says so, whether nobody
+  // has used the filter yet or another sound has.
+  for (int before = 0; before < 2; before++) {
+    Instrument sound = plain();
+    sound.filter_mode = FILTER_LOW;
+    sound.cutoff = 400;
+    start(sound);
+    Instrument other = plain();
+    other.osc[0].filter = 1;
+    other.filter_mode = FILTER_HIGH;
+    other.cutoff = 1500;
+    synth.write_instrument(1, other);
+    if (before != 0) {
+      midi(0xC0, 1, 0);
+      down(50);
+      run(20);
+      up(50);
+      run(500);
+      midi(0xC0, 0, 0);
+    }
+    down(60);
+    run(20);
+    const int v = voice_at(60);
+    CHECK_EQ(regs()[0x17] >> v & 1, 0);
+    sound.osc[0].filter = 1;
+    synth.write_instrument(0, sound);
+    run(5);
+    CHECK(gate(v));
+    CHECK_EQ(regs()[0x17] >> v & 1, 1);
+    CHECK_EQ(regs()[0x18] >> 4, FILTER_LOW);
+    CHECK_NEAR(cutoff(), 400, 1);
+  }
+}
+
+// Two sounds that go through the filter, each on a channel and a voice of its own.
+void share_filter(Instrument &low, Instrument &high) {
+  low = plain();
+  low.osc[0].filter = 1;
+  low.filter_mode = FILTER_LOW;
+  low.cutoff = 500;
+  high = low;
+  high.filter_mode = FILTER_HIGH;
+  high.cutoff = 1500;
+  start(low, 1);
+  synth.write_instrument(1, high);
+  for (uint8_t i = 0; i < 2; i++) {
+    Part part = part_with(i, static_cast<uint8_t>(1 << i));
+    part.channel = static_cast<uint8_t>(i + 1);
+    synth.write_part(i, part);
+  }
+}
+
+TEST(synth_edit_gives_the_filter_back) {
+  // Off and on again: the latest note has its own filter back, and follows edits.
+  Instrument low;
+  Instrument high;
+  share_filter(low, high);
+  down(60, 1);
+  run(5);
+  down(64, 2);
+  run(5);
+  high.filter_mode = FILTER_NONE;
+  synth.write_instrument(1, high);
+  run(20);
+  high.filter_mode = FILTER_HIGH;
+  synth.write_instrument(1, high);
+  run(20);
+  CHECK_EQ(regs()[0x17] & 7, 3);
+  CHECK_EQ(regs()[0x18] >> 4, FILTER_HIGH);
+  CHECK_NEAR(cutoff(), 1500, 1);
+  high.cutoff = 1200;
+  synth.write_instrument(1, high);
+  run(20);
+  CHECK_NEAR(cutoff(), 1200, 1);
+
+  // The older of two held notes comes back in: the later one keeps the filter.
+  low.filter_mode = FILTER_NONE;
+  synth.write_instrument(0, low);
+  run(20);
+  low.filter_mode = FILTER_LOW;
+  synth.write_instrument(0, low);
+  run(20);
+  CHECK_EQ(regs()[0x17] & 7, 3);
+  CHECK_EQ(regs()[0x18] >> 4, FILTER_HIGH);
+
+  // A held note comes in while the note that has the filter only fades.
+  share_filter(low, high);
+  high.osc[0].release = 9;
+  synth.write_instrument(1, high);
+  low.osc[0].filter = 0;
+  synth.write_instrument(0, low);
+  down(60, 1);
+  run(5);
+  down(64, 2);
+  run(5);
+  up(64, 2);
+  run(5);
+  low.osc[0].filter = 1;
+  synth.write_instrument(0, low);
+  run(5);
+  CHECK_EQ(regs()[0x18] >> 4, FILTER_LOW);
+  CHECK_NEAR(cutoff(), 500, 1);
+}
+
+TEST(synth_edit_leaves_a_fading_note_its_filter) {
+  // The sound that sets the filter goes out of it while another note only fades,
+  // which must go on being heard, also after an edit of a third sound.
+  Instrument low;
+  Instrument high;
+  share_filter(low, high);
+  low.osc[0].release = 12;
+  synth.write_instrument(0, low);
+  down(60, 1);
+  run(5);
+  down(64, 2);
+  run(5);
+  up(60, 1);
+  run(5);
+  high.filter_mode = FILTER_NONE;
+  synth.write_instrument(1, high);
+  run(20);
+  CHECK(envelope(0) > 100);
+  CHECK_EQ(regs()[0x17] & 7, 1);
+  CHECK_EQ(regs()[0x18] >> 4, FILTER_LOW);
+  synth.write_instrument(5, plain());
+  run(20);
+  CHECK_EQ(regs()[0x18] >> 4, FILTER_LOW);
+}
+
+TEST(synth_edit_does_not_start_the_filter_again) {
+  // Out of the filter for a moment and back in: the envelope of a held note has
+  // run and only goes to its sustain level, here 0, without a new peak.
+  Instrument low;
+  Instrument high;
+  for (int others = 0; others < 2; others++) {
+    share_filter(low, high);
+    high.filter_mode = FILTER_LOW;
+    high.cutoff = 200;
+    high.filter_amount = 1000;
+    high.filter_attack = 2;
+    high.filter_decay = 5;
+    high.filter_sustain = 0;
+    synth.write_instrument(1, high);
+    if (others != 0) down(60, 1);
+    run(5);
+    down(64, 2);
+    int peak = 0;
+    run(100, [&] { peak = cutoff() > peak ? cutoff() : peak; });
+    CHECK(peak > 1000);
+    run(1000);
+    CHECK_NEAR(cutoff(), 200, 5);
+    high.osc[0].filter = 0;
+    high.filter_mode = FILTER_NONE;
+    synth.write_instrument(1, high);
+    run(20);
+    high.osc[0].filter = 1;
+    high.filter_mode = FILTER_LOW;
+    synth.write_instrument(1, high);
+    run(4);
+    peak = 0;
+    run(300, [&] { peak = cutoff() > peak ? cutoff() : peak; });
+    CHECK(peak < 520);  // it may glide there from the 500 of the other sound
+    CHECK_NEAR(cutoff(), 200, 5);
+  }
+}
+
+TEST(synth_edit_leaves_the_filter_to_others) {
+  // Two parts go through the filter and the later one sets it. Without a filter in
+  // that sound the other would be routed to no output and fall silent.
+  Instrument low = plain();
+  low.osc[0].filter = 1;
+  low.filter_mode = FILTER_LOW;
+  low.cutoff = 500;
+  Instrument high = low;
+  high.filter_mode = FILTER_HIGH;
+  high.cutoff = 1500;
+  start(low, 1);
+  synth.write_instrument(1, high);
+  for (uint8_t i = 0; i < 2; i++) {
+    Part part = part_with(i, static_cast<uint8_t>(1 << i));
+    part.channel = static_cast<uint8_t>(i + 1);
+    synth.write_part(i, part);
+  }
+  down(60, 1);
+  run(5);
+  down(64, 2);
+  run(5);
+  CHECK_EQ(regs()[0x18] >> 4, FILTER_HIGH);
+  high.filter_mode = FILTER_NONE;
+  synth.write_instrument(1, high);
+  run(5);
+  CHECK_EQ(gates(), 2);
+  CHECK_EQ(regs()[0x17] & 7, 1);
+  CHECK_EQ(regs()[0x18] >> 4, FILTER_LOW);
+  CHECK_NEAR(cutoff(), 500, 1);
+}
+
 TEST(synth_parts_share_the_voices) {
   start(plain(), 1);
   for (uint8_t i = 0; i < 3; i++) {
@@ -1153,6 +1351,43 @@ TEST(synth_parts_share_the_voices) {
   synth.write_part(1, off);
   down(60, 7);
   CHECK(gate(0) && !gate(1) && gate(2));
+}
+
+TEST(synth_part_that_is_off_follows_the_wheels) {
+  // The wheels and knobs move while the part is off. When it is on again it must
+  // not go on from where they were before.
+  Instrument sound = plain();
+  sound.osc[0].filter = 1;
+  sound.filter_mode = FILTER_LOW;
+  sound.cutoff = 1000;
+  sound.resonance = 4;
+  start(sound);
+  midi(0xE0, 127, 127);
+  control(1, 127);
+  control(71, 127);
+  control(74, 127);
+  Part part = part_with(0, 7);
+  part.enabled = 0;
+  synth.write_part(0, part);
+  midi(0xE0, 0, 64);
+  control(1, 0);
+  control(71, 64);
+  control(74, 64);
+  control(7, 0);  // the volume is still only for parts that are on
+  CHECK_EQ(synth.volume(), 127);
+  part.enabled = 1;
+  synth.write_part(0, part);
+  down(60);
+  double low = 200;
+  double high = 0;
+  run(400, [&] {
+    low = fmin(low, pitch(0));
+    high = fmax(high, pitch(0));
+  });
+  CHECK_NEAR(low, 60, 0.01);
+  CHECK_NEAR(high, 60, 0.01);
+  CHECK_NEAR(cutoff(), 1000, 1);
+  CHECK_EQ(regs()[0x17] >> 4, 4);
 }
 
 TEST(synth_edits_while_playing) {

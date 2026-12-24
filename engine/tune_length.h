@@ -120,6 +120,7 @@ class TuneLengthScan {
   uint32_t calls_before_ = 0;
   uint32_t last_heard_ = 0;  // a moment, plus 1
   uint32_t next_search_ = 0;  // in cycles
+  bool last_search_ = false;  // the time is up, and this was looked at once more
   uint32_t period_ = 0;
   uint32_t from_ = 0;
   uint32_t period_found_ = 0;  // by search_notes()

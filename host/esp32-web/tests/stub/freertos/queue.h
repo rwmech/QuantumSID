@@ -44,6 +44,14 @@ inline int xQueueReceive(QueueHandle_t q, void *item, uint32_t ms)
     q->items.pop_front();
     return pdTRUE;
 }
+inline int xQueuePeek(QueueHandle_t q, void *item, uint32_t)
+{
+    if (q->items.empty()) {
+        return 0;
+    }
+    memcpy(item, q->items.front().data(), q->size);
+    return pdTRUE;
+}
 inline int xQueueReset(QueueHandle_t q)
 {
     q->items.clear();

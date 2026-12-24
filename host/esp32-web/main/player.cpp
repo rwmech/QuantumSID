@@ -66,7 +66,8 @@ std::string g_notice;
 
 // Only the player task touches these
 std::vector<uint32_t> g_history;
-std::vector<uint32_t> g_bag;
+std::vector<uint32_t> g_bag;  // for shuffle, what is still to come
+bool g_bag_filled = false;    // since the last end of the list
 uint32_t g_status_serial = 0;
 int g_idle_seen = 0;
 SongEnd g_end;
@@ -152,12 +153,21 @@ bool start_song(uint16_t song)
     return true;
 }
 
+// Before the module was told of a new tune. The one before it would play on, with nothing on the page.
+void give_up(const char *why)
+{
+    if (state() != State::Stopped && modlink::module().connected) {
+        modlink::command(qsid::CMD_STOP, nullptr, 0);
+    }
+    set(State::Stopped, why);
+}
+
 // Returns false only if this tune cannot play and the list may move on.
 bool load_and_play(uint32_t id, uint16_t song)
 {
     library::Tune t;
     if (!library::get(id, t)) {
-        set(State::Stopped, "That tune is no longer in the library");
+        give_up("That tune is no longer in the library");
         return false;
     }
     {
@@ -172,13 +182,13 @@ bool load_and_play(uint32_t id, uint16_t song)
         return true;
     }
     if (m.max_tune && t.size > m.max_tune) {
-        set(State::Stopped, "This tune is too large for the module");
+        give_up("This tune is too large for the module");
         return false;
     }
     set(State::Loading);
     const size_t size = library::load(id, g_buffer, library::kMaxFile);
     if (size == 0) {
-        set(State::Stopped, "The tune could not be read from storage");
+        give_up("The tune could not be read from storage");
         return false;
     }
     mutes::tune(id, qsid::crc32(g_buffer, size));
@@ -226,17 +236,21 @@ uint32_t pick_next(bool by_user)
                     return id;
                 }
             }
-            if (pass == 1 || (!wrap && !g_history.empty())) {
+            if (pass == 1 || (!wrap && g_bag_filled)) {
                 break;
             }
             for (int i = 0; i < n; i++) {
-                if (library::at(i, t)) {
+                if (library::at(i, t) && (t.id != g_tune.id || wrap)) {
                     g_bag.push_back(t.id);
                 }
             }
+            g_bag_filled = true;
         }
+        g_bag_filled = false;
         return 0;
     }
+    g_bag.clear();
+    g_bag_filled = false;
     int i = library::index_of(g_tune.id) + 1;
     if (i >= n) {
         if (!wrap) {

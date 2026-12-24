@@ -324,6 +324,111 @@
 }
 [data-skin="quantum"] .top { box-shadow: inset 0 -1px 0 var(--accent), 0 1px 12px rgba(41, 182, 255, .25); border-bottom-color: transparent; }
 
+/* For colour blind eyes ---------------------------------------------------------------------------
+   One skin for each kind, 14 to 17. Every pair that has to be told apart was picked as somebody
+   with that kind sees it, and tools/check_skins.py holds it there. Each has also its shapes: the
+   rules after the four blocks */
+
+/* Red weak or blind (protan). Red looks dark to these eyes, so nothing on dark is red: what is lit
+   is blue, recording and errors are orange and amber, which they see as yellow */
+[data-skin="protan"] {
+  --ground: #0b0d10; --top: #15181d; --panel: #191d23; --well: #07090b;
+  --line: #2e343d; --edge: #4d5663; --raised: #252b33; --hover: #323a45;
+  --text: #dfe3ea; --quiet: #9aa3b2; --head: #f0f3f8; --value: #a9d4ff; --off: #6c7480; --map-quiet: #8b94a3;
+  --accent: #4da3ff; --lit-edge: #a3d0ff; --on-accent: #00142b; --glow: 77, 163, 255;
+  --strong: #12304f; --strong-edge: #3f7fc4; --fill: #3f86d6; --bad: #ffb43a;
+  --pick: #16293d; --pick-edge: #3a6290; --on-pick: #e6f1ff;
+  --shine: 220, 235, 255;
+  --cap-metal: #4d5663; --cap-top: linear-gradient(#485260, #37404b); --cap-side: #0e1115;
+  --ivory: #323a45; --ivory-edge: #606b7a; --ivory-text: #cbd2dc; --ebony: #08090b; --ebony-edge: #1a1f25;
+  --v1: #3f9dff; --v2: #ffffff; --v3: #ffe600; --trace: #a9c6dc;
+  --grid: #17222d; --axis: #35506a; --glass-line: #24384b;
+  --tray: #050607; --tray-lip: #20252c; --tray-edge: #39424e; --drum: linear-gradient(#08090b, #303842 40%, #303842 60%, #08090b);
+  --dip-pin: #7a8492; --dip-body: #0e1115;
+  --stripe-1: #2f7fd6; --stripe-2: #8fc4ff; --stripe-3: #ffe600; --stripe-4: #ff8a3d; --stripe-5: #3a424d; --splat-3: #c9a800; --splat-alpha: .22;
+  --rec: #ff8a3d; --rec-glow: 255, 138, 61; --on-rec: #1c0b00; --rec-text: #ffb27a; --rec-edge: #a35a2a;
+  --row-line: #10161d; --row-num: #8490a0; --row-beat: #0d141b; --row-first: #16222e; --row-playing: #382900; --row-vel: #b4c0cc; --row-none: #3a4d60; --row-picked: #142b41; --row-cursor: #1c2a38;
+  --s1: #3583f7; --s2: #75829f; --s3: #d37e43; --s4: #fdea60; --s5: #5bffd3; --s6: #d4c2fd; --s7: #1b9275; --s8: #f0e995; --on-scene: #080c12;
+}
+
+/* Green weak or blind (deutan), the most common kind. Warm like the default: amber is lit, and
+   recording and errors are magenta, which these eyes see as blue */
+[data-skin="deutan"] {
+  --ground: #0e0c09; --top: #1c1914; --panel: #1f1c16; --well: #0a0907;
+  --line: #39342a; --edge: #5a5242; --raised: #2e2a21; --hover: #3d382d;
+  --text: #e2dccf; --quiet: #a8a08f; --head: #f2ecdf; --value: #ffd479; --off: #7a7364; --map-quiet: #938b7b;
+  --accent: #ffb000; --lit-edge: #ffd673; --on-accent: #1c1200; --glow: 255, 176, 0;
+  --strong: #433006; --strong-edge: #b98414; --fill: #bd8510; --bad: #ff8cf0;
+  --pick: #31260c; --pick-edge: #7d6120; --on-pick: #f6e9cc;
+  --shine: 255, 243, 214;
+  --cap-metal: #5d5646; --cap-top: linear-gradient(#5b5444, #484235); --cap-side: #15130e;
+  --ivory: #3e392e; --ivory-edge: #716856; --ivory-text: #d2cab9; --ebony: #0b0a08; --ebony-edge: #211e17;
+  --v1: #4a9bff; --v2: #ffffff; --v3: #ffd500; --trace: #a9c0d8;
+  --grid: #18202a; --axis: #38495e; --glass-line: #253344;
+  --tray: #060605; --tray-lip: #2b271e; --tray-edge: #454033; --drum: linear-gradient(#0c0b09, #3b362b 40%, #3b362b 60%, #0c0b09);
+  --dip-pin: #887f6d; --dip-body: #14120e;
+  --stripe-1: #d83ab8; --stripe-2: #ffb000; --stripe-3: #f2e2b0; --stripe-4: #2f7fd6; --stripe-5: #4b4536; --splat-3: #c9a800; --splat-alpha: .24;
+  --rec: #b81f97; --rec-glow: 184, 31, 151; --on-rec: #ffffff; --rec-text: #ff9cf2; --rec-edge: #8f3a7c;
+  --row-line: #10161d; --row-num: #8c8675; --row-beat: #0d141b; --row-first: #16222e; --row-playing: #382900; --row-vel: #c0bcae; --row-none: #3a4d60; --row-picked: #142b41; --row-cursor: #1c2a38;
+  --s1: #7b7eaa; --s2: #bdf4dc; --s3: #fbe45c; --s4: #3f9344; --s5: #3589ff; --s6: #bc890a; --s7: #7ce3ff; --s8: #fbbc8a; --on-scene: #100a04;
+}
+
+/* Blue weak or blind (tritan). Blue and green run together for these eyes, and so do yellow and
+   pink: everything here is told apart by cyan against red */
+[data-skin="tritan"] {
+  --ground: #0a0d0d; --top: #141918; --panel: #181d1d; --well: #060909;
+  --line: #2c3635; --edge: #4a5a58; --raised: #232b2a; --hover: #303b3a;
+  --text: #dbe5e3; --quiet: #96a8a5; --head: #eef6f4; --value: #8ff0e2; --off: #687876; --map-quiet: #879997;
+  --accent: #14d2c0; --lit-edge: #8ff5ea; --on-accent: #001d1a; --glow: 20, 210, 192;
+  --strong: #0b3b37; --strong-edge: #1f9a8f; --fill: #1a9c90; --bad: #ff8585;
+  --pick: #102f2d; --pick-edge: #2a716b; --on-pick: #dffaf6;
+  --shine: 215, 250, 245;
+  --cap-metal: #4a5a58; --cap-top: linear-gradient(#455553, #344140); --cap-side: #0c1110;
+  --ivory: #303b3a; --ivory-edge: #5d706d; --ivory-text: #c6d3d1; --ebony: #070a0a; --ebony-edge: #182020;
+  --v1: #00e5e5; --v2: #ff6e6e; --v3: #ffffff; --trace: #a3cfca;
+  --grid: #10262a; --axis: #225258; --glass-line: #173b40;
+  --tray: #050707; --tray-lip: #1f2827; --tray-edge: #374442; --drum: linear-gradient(#070a0a, #2e3938 40%, #2e3938 60%, #070a0a);
+  --dip-pin: #768a87; --dip-body: #0d1211;
+  --stripe-1: #d83a3a; --stripe-2: #ff9a9a; --stripe-3: #f0f0f0; --stripe-4: #14b8b0; --stripe-5: #384544; --splat-3: #a8b8b4; --splat-alpha: .22;
+  --rec: #cf2020; --rec-glow: 207, 32, 32; --on-rec: #ffffff; --rec-text: #ff9a94; --rec-edge: #96403c;
+  --row-line: #0b181a; --row-num: #7f918f; --row-beat: #091618; --row-first: #0f282b; --row-playing: #451616; --row-vel: #b0c4c1; --row-none: #2b5458; --row-picked: #0f3032; --row-cursor: #14272a;
+  --s1: #60ffaf; --s2: #4e8e69; --s3: #fbdcf6; --s4: #a87d0d; --s5: #f04f69; --s6: #47adff; --s7: #bd89ff; --s8: #fa975b; --on-scene: #040e0c;
+}
+
+/* No colour at all (achromatopsia). Greys only, so that it looks the same whichever receptors see
+   it, and told apart by lightness. A dim ground and no white areas: many of these eyes are
+   sensitive to light */
+[data-skin="nocolor"] {
+  --ground: #141413; --top: #1b1b1a; --panel: #1e1e1d; --well: #0f0f0e;
+  --line: #3a3a38; --edge: #62625f; --raised: #2a2a29; --hover: #3a3a38;
+  --text: #c4c4c0; --quiet: #a3a39f; --head: #d0d0cc; --value: #cacac6; --off: #74746f; --map-quiet: #92928d;
+  --accent: #cfcfcb; --lit-edge: #f0f0ec; --on-accent: #0f0f0e; --glow: 207, 207, 203; --lit-glow: none;
+  --strong: #3d3d3b; --strong-edge: #9c9c98; --fill: #8f8f8b; --bad: #f8f8f4;
+  --pick: #2e2e2c; --pick-edge: #7a7a76; --on-pick: #d8d8d4;
+  --shine: 255, 255, 255;
+  --cap-metal: #62625f; --cap-top: linear-gradient(#4c4c4a, #3a3a38); --cap-side: #0f0f0e;
+  --ivory: #474745; --ivory-edge: #7a7a76; --ivory-text: #d0d0cc; --ebony: #0c0c0b; --ebony-edge: #242423;
+  --v1: #a1a19d; --v2: #cacac6; --v3: #f4f4f0; --trace: #b0b0ac;
+  --scope: #0a0a09; --grid: #222221; --axis: #4a4a48; --glass-line: #333331;
+  --tray: #090908; --tray-lip: #262625; --tray-edge: #454543; --drum: linear-gradient(#0f0f0e, #363634 40%, #363634 60%, #0f0f0e);
+  --dip-pin: #868682; --dip-body: #121211;
+  --stripe-1: #7a7a76; --stripe-2: #c4c4c0; --stripe-3: #92928d; --stripe-4: #dcdcd8; --stripe-5: #474745; --splat-3: #92928d; --splat-alpha: .12;
+  --rec: #8a8a86; --rec-glow: 138, 138, 134; --on-rec: #000000; --rec-text: #d0d0cc; --rec-edge: #9c9c98; --bright: #f6f6f2;
+  --row-line: #1a1a19; --row-num: #8f8f8b; --row-beat: #141413; --row-first: #1f1f1e; --row-playing: #343432; --row-vel: #b0b0ac; --row-none: #5c5c59; --row-picked: #343432; --row-cursor: #2e2e2c;
+  --s1: #e5e5e1; --s2: #91918d; --s3: #c8c8c4; --s4: #777773; --s5: #acaca8; --s6: #848480; --s7: #d6d6d2; --s8: #9e9e9a; --on-scene: #000000;
+}
+
+/* What these four say by shape too, drawn over the control so that nothing moves: a key that records
+   has a ring, one that is muted a line through it, the row that plays a frame, and the column of the
+   chosen instrument a line under its name */
+:is([data-skin="protan"], [data-skin="deutan"], [data-skin="tritan"], [data-skin="nocolor"]) .key.loop-rec[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--bad); }
+:is([data-skin="protan"], [data-skin="deutan"], [data-skin="tritan"], [data-skin="nocolor"]) :is(.loop-mute, .mute-key)[aria-pressed="true"] { text-decoration: line-through; text-decoration-thickness: 2px; }
+:is([data-skin="protan"], [data-skin="deutan"], [data-skin="tritan"], [data-skin="nocolor"]) .loop-row.playing { box-shadow: inset 0 0 0 1px var(--accent); }
+:is([data-skin="protan"], [data-skin="deutan"], [data-skin="tritan"], [data-skin="nocolor"]) .arr-table .arr-mine { text-decoration: underline; text-underline-offset: 3px; }
+/* Three greys that are all bright are close, so the notes of voice 1 have a line under them and those of voice 3 are bold */
+[data-skin="nocolor"] .loop-row .note[style*="--v1"] { text-decoration: underline; text-underline-offset: 2px; }
+[data-skin="nocolor"] .loop-row .note[style*="--v3"] { font-weight: 700; }
+
 /* The key in the header, and the sheet it opens ------------------------------------------------ */
 .tool { display: flex; align-items: center; gap: 8px; padding: 0 12px; border: 0; border-top: 3px solid transparent; border-bottom: 3px solid transparent; background: none; color: var(--quiet); font: inherit; cursor: pointer; white-space: nowrap; }
 .tool:hover { color: var(--text); background: var(--hover); }
@@ -334,11 +439,15 @@
 #skins > div { display: grid; gap: 14px; padding: 20px 24px 24px; }
 #skins h2 { margin-right: auto; }
 #skins .bar { flex-wrap: nowrap; }
+/* Its head stays when the sheet scrolls, as on a tablet held across, so that Close is always there */
+#skins { scroll-padding: 76px 0 12px; }
+#skins > div > .bar:first-child { position: sticky; top: 0; z-index: 1; margin: -20px -24px 0; padding: 16px 24px 8px; background: var(--panel); }
+.skin-all { display: grid; gap: 10px; }
 .skin-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
 .skin-card { display: grid; gap: 6px; padding: 6px 6px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--well); color: var(--text); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
 .skin-card:hover { border-color: var(--edge); background: var(--hover); }
-.skin-card[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
-.skin-card:disabled { cursor: default; opacity: .55; }
+.skin-card[aria-checked="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.skin-card:is(:disabled, [aria-disabled="true"]) { cursor: default; opacity: .55; }
 .skin-card small { display: block; font-size: 13px; color: var(--quiet); line-height: 1.3; }
 .skin-card b { font-weight: 600; }
 /* A small picture of the page in that skin: header, a key, a lit key, a scope with the three voices */
@@ -365,7 +474,7 @@
 @media (min-width: 721px) and (max-width: 820px) {
   .tool { padding: 0 6px; }
 }
-@media (max-height: 820px) {  /* a tablet held across: the whole sheet in sight */
+@media (max-height: 820px) {  /* a tablet held across: more of the sheet in sight */
   .skin-look { height: 62px; }
   .skin-look .k, .skin-look .l { top: 26px; height: 12px; }
   .skin-look .t { top: 43px; }

@@ -52,7 +52,7 @@ Plug both boards into USB power at about the same time. After a few seconds the 
 
 <!-- tour top area="header.top" icon=".lamps" -->
 
-The bar at the top is on every screen: the four screens of the page, two lamps that say what is connected, and Guide.
+The bar at the top is on every screen: the four screens of the page, two lamps that say what is connected, Guide and Skin.
 
 <!-- shot top go=#play size=1440x900 margin=0 -->
 
@@ -64,13 +64,21 @@ Changing the screen never stops a tune. It lets go of keys held on the screen pi
 
 #### Module and keyboard
 <!-- step top-lamps target="header.top .lamps" -->
-A lit lamp is good. Module connected means the sound board answers. Keyboard connected means a USB MIDI keyboard is plugged in. A hollow red lamp says what is missing.
+A lit lamp is good. Module connected means the sound board answers. Keyboard connected means a USB MIDI keyboard is plugged in. A hollow lamp says what is missing.
 
 Module does not match means the two boards run firmware of different versions: flash both from the same one. Module sound off means the sound board failed to start its sound three times in a row and stopped trying. Unplug it and plug it in again.
 
 #### Guide
 <!-- step top-guide target="#guide-key" -->
 Lists every guide of the page, grouped by screen. Choose one, and it goes to its screen and starts. The signpost in a corner of a part starts the guide of that part.
+
+#### Skin
+<!-- step top-skin target="#skin-key" -->
+Changes the look of the page: colours and a few shapes, never where things are. Four of the skins are for colour blind eyes, one for each kind. This browser keeps your pick.
+
+For red-green blindness there are two: Red-green, green weak for the most common kind, and Red-green, red weak for eyes that see red as dark. Blue-yellow, blue weak is for eyes that take blue for green. No colour at all is made of dim greys, for eyes that see no colours and are often dazzled by light. In these four a key that records has a ring and a muted one a line through it. While the band shows one skin on every instrument, it is changed on the page of the main board.
+
+> Note: These four were made with a simulation of each kind. Nobody with one of them has tried them yet.
 
 ## The player
 

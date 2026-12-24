@@ -120,6 +120,7 @@ void Member::midi(const uint8_t m[3], uint16_t)
         synth::controller(a, b);
         moved_ |= bit_of(a);
         if (a == 64) pedal_ = b >= 64;
+        if (a == 123) pedal_ = false;  // the synth lets go of it too
         if (a == 120 || a == 123) std::fill(std::begin(down_), std::end(down_), 0);
         if (a == 121) {  // all of them back, but the volume and the brightness
             pedal_ = bent_ = false;

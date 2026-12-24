@@ -71,6 +71,10 @@ const char kPage[] = R"(<!DOCTYPE html>
 [data-skin=bleton]{--top:#1d1d1d;--text:#e8e8e8;--quiet:#b0b0b0;--accent:#ffb32e;--accent-ink:#ffb32e;--on-accent:#1a1200}
 [data-skin=fruitfun]{--top:#283035;--text:#e0e7eb;--quiet:#a2b2bc;--accent:#ff8f1f;--accent-ink:#ff8f1f;--on-accent:#1a0d00}
 [data-skin=quantum]{--top:#030a14;--text:#cfefff;--quiet:#86b8d6;--accent:#29b6ff;--accent-ink:#29b6ff;--on-accent:#00121f}
+[data-skin=protan]{--top:#15181d;--text:#dfe3ea;--quiet:#9aa3b2;--accent:#4da3ff;--accent-ink:#4da3ff;--on-accent:#00142b}
+[data-skin=deutan]{--top:#1c1914;--text:#e2dccf;--quiet:#a8a08f;--accent:#ffb000;--accent-ink:#ffb000;--on-accent:#1c1200}
+[data-skin=tritan]{--top:#141918;--text:#dbe5e3;--quiet:#96a8a5;--accent:#14d2c0;--accent-ink:#14d2c0;--on-accent:#001d1a}
+[data-skin=nocolor]{--top:#1b1b1a;--text:#c4c4c0;--quiet:#a3a39f;--accent:#cfcfcb;--accent-ink:#cfcfcb;--on-accent:#0f0f0e}
 body{background:var(--top);color:var(--text);font:16px/1.5 system-ui,sans-serif;max-width:40em;margin:2em auto;padding:0 1em}
 h1{color:var(--accent-ink);font-size:1.4em}h1 .icon{display:block;width:47px;height:22px;margin-bottom:.3em;fill:none;stroke:currentColor;stroke-width:2}h1 small{display:block;font-size:.5em;font-weight:400;color:var(--quiet)}td,th{padding:.2em 1em .2em 0;vertical-align:top}th{font-weight:400;text-align:left;color:var(--quiet)}
 button,input{font:inherit}button{background:var(--accent);color:var(--on-accent);border:0;padding:.4em 1em;border-radius:4px}
@@ -120,7 +124,7 @@ $('go').onclick=async()=>{
   say(r.ok?'Installed. The bridge restarts now.':(j.error||'That did not work'));
  }catch(e){say('The bridge did not answer')}
 };
-const SKINS=[['default','Default'],['light','Light'],['dark','Dark'],['amber','Amber CRT'],['synthwave','Synthwave'],['contrast','High contrast'],['c64','C64 blue'],['dune','Dune'],['engage','Engage'],['tendo','Tendo'],['bleton','Bleton'],['fruitfun','Fruit Fun'],['quantum','Quantum']];
+const SKINS=[['default','Default'],['light','Light'],['dark','Dark'],['amber','Amber CRT'],['synthwave','Synthwave'],['contrast','High contrast'],['c64','C64 blue'],['dune','Dune'],['engage','Engage'],['tendo','Tendo'],['bleton','Bleton'],['fruitfun','Fruit Fun'],['quantum','Quantum'],['protan','Red-green, red weak'],['deutan','Red-green, green weak'],['tritan','Blue-yellow, blue weak'],['nocolor','No colour at all']];
 let own='default',band=0;try{own=localStorage.getItem('qsid-skin')||'default'}catch(e){}
 function skin(){const id=band&&SKINS[band-1]?SKINS[band-1][0]:own;document.documentElement.dataset.skin=id;
  for(const b of $('skins').children){b.setAttribute('aria-pressed',b.dataset.id===id);b.disabled=!!(band&&SKINS[band-1])}}

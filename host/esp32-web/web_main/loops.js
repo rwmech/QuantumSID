@@ -1037,7 +1037,7 @@ const fillInput = (node, value) => { if (document.activeElement !== node) node.v
 const nameOf = (track) => unitName(track + 1);
 // These work without a loop. The rest wait until the board has one for the instrument
 const FREE = new Set(['shelf', 'shelfClose', 'shelfNew', 'shelfSave', 'shelfSaveAs', 'shelfOpen', 'shelfRename', 'shelfDuplicate', 'shelfDownload', 'shelfDelete',
-  'shelfAnswer', 'recoverOpen', 'recoverDrop', 'songOpen', 'songFile', 'songSave', 'songPlay', 'songStop', 'songPlace', 'songTo', 'songPrograms', 'songLoad', 'songCancel', 'run', 'halt', 'counter', 'beats', 'tempo', 'beatsInBar', 'start', 'leadBars', 'metronome', 'newBars', 'stay', 'step', 'follow', 'octave', 'kept', 'slower', 'faster', 'tap', 'octaveDown', 'octaveUp', 'pick', 'view', 'undo', 'redo']);
+  'shelfAnswer', 'recoverOpen', 'recoverDrop', 'songOpen', 'songFile', 'songSave', 'songPlay', 'songStop', 'songPlace', 'songTo', 'songPrograms', 'songLoad', 'songCancel', 'run', 'halt', 'counter', 'beats', 'tempo', 'beatsInBar', 'start', 'leadBars', 'metronome', 'newBars', 'stay', 'step', 'follow', 'octave', 'kept', 'slower', 'faster', 'tap', 'octaveDown', 'octaveUp', 'pick', 'view', 'viewName', 'undo', 'redo']);
 
 function wordOf(track) {
   const l = loopAt(track);
@@ -1061,6 +1061,7 @@ const twoWays = (v) => hex(v) + ' ' + String(v).padStart(3);
 
 const SHOW = {
   view: (n) => press(n, n.dataset.view === view),
+  viewName: (n) => text(n, view[0].toUpperCase() + view.slice(1)),
   // Those with notes, the open one, the one that is shown, and the next empty one
   patterns: (n, track) => {
     const slot = slotOf(track), open = openSlot(track), has = (s) => (s === open ? loopAt(track).events > 0 : !!patternAt(track, s));
@@ -1847,8 +1848,8 @@ function showEditor() {
   const what = all.length ? (all.some(isNote) ? 'notes' : 'value') : anchor ? 'nothing' : cursor.field === valueField(p) ? 'no value' : 'no note';
   if (what !== editorFor || !boxOf('editor').children.length) {
     editorFor = what;
-    const { set, small, key, pick, show } = LOOK.editor;
-    const row = (label, less, shown, more) => set(small(label), key(less, '\u2212'), show(shown, 'output', 'loop-value'), key(more, '+'));
+    const { set, small, key, pick, value } = LOOK.editor;
+    const row = (label, less, shown, more) => set(small(label), key(less, '\u2212'), value(shown), key(more, '+'));
     const parts = {
       notes: () => [row('Note', 'lower', 'pitch', 'higher'), row('Velocity', 'softer', 'velocity', 'louder'), row('Time', 'earlier', 'time', 'later'), row('Length', 'shorter', 'length', 'longer'), key('remove', 'Delete')],
       value: () => [set(small('Knob'), pick('controller', 'Which knob')), row('Value', 'softer', 'value', 'louder'), row('Time', 'earlier', 'time', 'later'), key('remove', 'Delete')],

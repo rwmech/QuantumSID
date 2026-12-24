@@ -11,6 +11,7 @@
 
 #include "app.h"
 #include "cJSON.h"
+#include "esp_idf.h"
 #include "qsid_protocol.h"
 #include "status_light.h"
 #include "test.h"
@@ -81,4 +82,29 @@ TEST(settings_change_is_all_or_nothing)
     CHECK(change("{\"skin\":0}") == nullptr);
     CHECK_EQ(settings::get(Set::Skin), 0);
     CHECK_EQ(settings::get(Set::Light), 50);
+}
+
+TEST(settings_that_could_not_be_saved_are_tried_again)
+{
+    settings::start();
+    fake_nvs = false;
+    CHECK(settings::set(Set::SongLength, 77));
+    fake_time += 3000000;
+    settings::save_if_quiet();  // the memory does not open at this moment
+    fake_nvs = true;
+    settings::save_if_quiet();
+    CHECK_EQ(fake_numbers.count("songlength"), 0);  // not at once, but after two quiet seconds
+    fake_time += 3000000;
+    settings::save_if_quiet();
+    CHECK_EQ(fake_numbers["songlength"], 77);
+    CHECK(settings::set(Set::SongLength, 78));
+    fake_nvs_full = true;
+    fake_time += 3000000;
+    settings::save_if_quiet();
+    CHECK_EQ(fake_numbers["songlength"], 77);
+    fake_nvs_full = false;
+    fake_time += 3000000;
+    settings::save_if_quiet();
+    CHECK_EQ(fake_numbers["songlength"], 78);
+    fake_nvs = false;
 }

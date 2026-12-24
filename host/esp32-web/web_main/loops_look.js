@@ -29,7 +29,8 @@ const LOOK = (() => {
     if (!b.textContent.trim() && WORDLESS[what]) b.setAttribute('aria-label', WORDLESS[what]);
     return b;
   };
-  const show = (what, tag = 'span', className = '') => el(tag, { className, data: { show: what } });
+  const show = (what, tag = 'span', className = '', more = {}) => el(tag, { className, data: { show: what }, ...more });
+  const value = (what) => show(what, 'output', 'loop-value', { 'aria-live': 'off' });  // an output is read out at each change by itself
   const set = (...parts) => el('div', { className: 'loop-set' }, ...parts);
   const small = (words, help) => el('span', { className: 'loop-label' }, named(words, help || ''));
   const pick = (what, label) => el('select', { 'aria-label': label, data: { do: what, show: what } });
@@ -52,7 +53,7 @@ const LOOK = (() => {
       k.setAttribute('aria-label', strength === 100 ? 'All the way' : 'Half the way');
       return k;
     }), key('barQuantise', 'Quantise', {}, 'lit')),
-    set(small('Length', 'loop_barlength'), key('barShorter', 'Shorter', { show: 'barShorter' }), show('barCount', 'output', 'loop-value'), key('barLonger', 'Longer', { show: 'barLonger' })),
+    set(small('Length', 'loop_barlength'), key('barShorter', 'Shorter', { show: 'barShorter' }), value('barCount'), key('barLonger', 'Longer', { show: 'barLonger' })),
     set(small('Move', 'loop_barnudge'), key('barEarlier', 'Earlier'), ...BY.map(([by, words]) => key('barBy', words, { show: 'barBy', by })), key('barLater', 'Later'), show('barMs', 'span', 'loop-label')),
     set(key('barCopy', 'Copy when dragged', { show: 'barCopy' }), small('Alt or Ctrl copies too')));
 
@@ -95,6 +96,7 @@ const LOOK = (() => {
 
   return {
     page: () => [
+      show('viewName', 'h1', 'sr'),  // which view it is, for a screen reader. The name of the instrument is a level below
       transport(),
       el('div', { className: 'loop-shelf', hidden: true, role: 'region', 'aria-label': 'Songs on the board', data: { box: 'shelf' } }),
       el('div', { className: 'loop-recover notice', hidden: true, role: 'group', 'aria-label': 'Recovery copy', data: { show: 'recover' } }),
@@ -110,7 +112,7 @@ const LOOK = (() => {
           el('div', { className: 'loop-keys' }, el('h2', {}, 'On the computer keyboard'),
             el('dl', {}, ...KEYS.flatMap(([k, what]) => [el('dt', {}, k), el('dd', {}, what)])))),
         el('div', { className: 'loop-one' },
-          el('div', { className: 'loop-head' }, show('name', 'h1'), show('about', 'span', 'quiet'),
+          el('div', { className: 'loop-head' }, show('name', 'h1', '', { 'aria-level': 2 }), show('about', 'span', 'quiet'),
             el('div', { className: 'loop-patterns' }, small('Pattern', 'loop_pattern'), el('div', { className: 'loop-set', role: 'group', 'aria-label': 'Pattern', data: { show: 'patterns' } }),
               key('usePattern', 'Use this one', { show: 'usePattern' })),
             el('div', { className: 'loop-push' }, key('record', el('span', { className: 'loop-dot' }), { show: 'record', map: 'looprecord' }, 'loop-rec'),
@@ -130,6 +132,6 @@ const LOOK = (() => {
       el('div', { className: 'loop-who' }, show('name', 'h2'), show('short', 'p', 'quiet'), show('word', 'p', 'loop-word')),
       roll('mini'), el('div', { className: 'loop-pads' }, ...pads(track + 1))),
     free: (track) => el('li', { className: 'loop-free quiet' }, el('b', {}, String(track + 1)), 'no instrument'),
-    editor: { set, small, key, pick, show },
+    editor: { set, small, key, pick, show, value },
   };
 })();

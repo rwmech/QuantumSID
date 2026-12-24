@@ -89,14 +89,13 @@ Looper, web_main/loops.js:
 - 673. "Clear" disables itself while it has the focus. Measured: the focus is gone. Fix: `aria-disabled`, or focus the steps. 2 lines.
 - loops_look.js:67. The counter is plain text that changes with every step. It is not said, but a reader that stands on it loses its place. Fix: `role="img"` with a name for bar and beat, as on the Live page. 2 lines.
 
-- The heading of level 1 is the name of the instrument, also on the Arranger. Fix: a hidden one with Looper or Arranger, and `aria-level="2"` on that. 3 lines.
-- Opening it, and changing the pattern, says 7 loose bits, "A-2", "64 100", "1.83 steps". They are the `output` elements of the note line (1851, `row`), of the bars (loops_look.js:55, `barCount`) and of the Arranger (arrange.js:427, `arrBars`), an `output` is a live region by itself. Nothing of it comes from app.js. Fix: `aria-live="off"` on each. 3 lines.
+Mended there: the heading of level 1 is the name of the view, and that of the instrument is of level 2. A view that is added gets its heading from its name in `VIEWS`. The values of the note line, of the bars and of a block are no longer read out at each change.
 
 Arranger, web_main/arrange.js:
 - 426. Earlier and Later move the block and say nothing. Fix: say "Block 3 of 9". 2 lines.
 - + Block, + Scene, From loops and To the order say nothing. Fix: "Block 9 added, Outro". 4 lines.
 - 433. "Play from bar" has no upper end in words. Fix: `aria-valuetext` "bar 3 of 52, Intro". 2 lines.
-- 449. The tables have no name. Fix: `aria-label`, and the first cell of a row as `<th scope="row">`. 3 lines.
+- 449. The first cell of a row of the table of scenes is no heading of its row. Fix: `<th scope="row">`. 2 lines.
 - 577. The name of a scene says "Drag it onto the order". Add "or press To the order". 1 line.
 
 All pages:

@@ -32,6 +32,8 @@ SOURCES = ["band_ear.cpp", "band_radio.cpp", "band_unit.cpp", "demo.cpp", "lengt
 BOARD_TEST = "board_test.cpp"
 # And a third for the real settings.cpp, which the other two replace
 SETTINGS_TEST = "settings_test.cpp"
+# And one for the real player.cpp, with a library and a module of its own
+PLAYER_TEST = "player_test.cpp"
 BOARD_SOURCES = SOURCES + ["lengths.cpp", "library.cpp", "mutes.cpp", "offers.cpp", "profiles.cpp", "sound.cpp", "storage.cpp"]
 # The real thing, as main/CMakeLists.txt builds it: without reSID
 ENGINE = ["c64.cpp", "player.cpp", "psid.cpp", "silent_sid.cpp", "tune_length.cpp"]
@@ -39,6 +41,9 @@ FLAGS = ["-std=c++17", "-O1", "-DQSID_NO_RESID"]
 
 # (test that must fail, file in main/, original text, text with the bug)
 BUGS = [
+    ("json_leaves_out_what_is_not_utf8", "text.cpp", "            if (n) {\n                out_.append(s, n);",
+     "            if (!n) {\n                out_ += *s;\n            } else {\n                out_.append(s, n);"),
+    ("json_keeps_every_valid_character", "text.cpp", "            if (n) {", "            if (n == 2) {"),
     ("a_song_keeps_the_sounds_of_the_sid", "offers.cpp", '{16, band::SETTING_CHOICE, 0, 2, "Chip model"', '{16, band::SETTING_LEVEL, 0, 2, "Chip model"'),
     ("settings_change_is_all_or_nothing", "settings.cpp", "        any = true;\n    }\n    if (!any) {", "        any = true;\n        set(static_cast<Set>(id), v->valueint);\n    }\n    if (!any) {"),
     ("band_net_keeps_the_hotspot_of_who_chose", "band_net.h", "hotspot_ = hotspot_ && !in.associated;", ""),
@@ -75,7 +80,14 @@ BUGS = [
     ("band_unit_comes_back_after_a_gap", "band_unit.cpp", "        gaps_++;\n", ""),
     ("band_unit_counts_no_gap_while_the_main_board_is_off", "band_unit.cpp", "            heard_ = 0;  // it was off, which is no gap of the radio\n", ""),
     ("band_unit_counts_no_gap_while_the_main_board_is_off", "band_unit.cpp", "            host_.new_clock();\n", ""),
-    ("band_unit_goes_on_after_its_radio_restarted", "band_unit.cpp", "void BandUnit::radio_restarted()\n{\n    flights_ = 0;\n", "void BandUnit::radio_restarted()\n{\n"),
+    ("band_unit_goes_on_after_its_radio_restarted", "band_unit.cpp", "!flies(band::MSG_TUNE_STATE);\n    flights_ = 0;\n", "!flies(band::MSG_TUNE_STATE);\n"),
+    ("band_unit_tells_what_went_back_while_the_word_got_lost", "band_unit.cpp", "arrived ? flying_[i].value : kNoValue", "arrived ? flying_[i].value : told_[flying_[i].row]"),
+    ("band_unit_tells_what_went_back_while_the_word_got_lost", "band_unit.cpp", "        tune_told_ = tune_flying_;\n        knows_tune_ = in_ && arrived;\n", "        if (arrived) {\n            tune_told_ = tune_flying_;\n            knows_tune_ = in_;\n        }\n"),
+    ("band_unit_tells_what_went_back_while_the_word_got_lost", "band_unit.cpp", "        told_[flying_[i].row] = kNoValue;  // see sent()\n", ""),
+    ("band_unit_tells_what_went_back_while_the_word_got_lost", "band_unit.cpp", "    knows_tune_ = knows_tune_ && !flies(band::MSG_TUNE_STATE);\n", ""),
+    ("radio_that_only_answers_late_is_not_started_again", "band_radio.cpp", "            if (!e.to_all) {\n", "            if (false) {\n"),
+    ("radio_that_is_dead_is_noticed_with_units_in_the_band", "band_radio.cpp", "        g_count.full += err == ESP_ERR_ESPNOW_NO_MEM;\n", ""),
+    ("radio_that_is_dead_is_noticed_with_units_in_the_band", "band_radio.cpp", "    if (tell) {\n", "    if (tell) {\n        g_count.failed += !arrived;\n"),
     ("the_band_before_is_told_by_a_radio_that_restarted", "band_unit.cpp", "    telling_ = false;\n    tell_plugged_", "    tell_plugged_"),
     ("band_net_opens_its_own_hotspot_without_a_main_board", "band_net.h", "        hotspot_ = true;\n", ""),
     ("band_net_opens_its_own_hotspot_without_a_main_board", "band_net.h", "(there || in.search)", "there"),
@@ -154,9 +166,9 @@ BUGS = [
     ("radio_leaves_what_others_say", "band_radio.cpp", " || data[0] != 'Q' || data[1] != 'B'", ""),
     ("radio_leaves_what_others_say", "band_radio.cpp", "static_cast<size_t>(len) < band::kHeaderSize + 2 || ", ""),
     ("radio_hears_how_it_went_in_a_flood", "band_radio.cpp", "uxQueueSpacesAvailable(g_queue) <= kKept", "uxQueueSpacesAvailable(g_queue) == 0"),
-    ("band_unit_tells_its_settings_and_every_change", "band_unit.cpp", "arrived && i < flying_count_", "i < flying_count_"),
+    ("band_unit_tells_its_settings_and_every_change", "band_unit.cpp", "arrived ? flying_[i].value : kNoValue", "flying_[i].value"),
     ("band_unit_tells_its_settings_and_every_change", "band_unit.cpp", "        listed_[first + i] = true;\n", ""),
-    ("band_unit_tells_about_its_tune", "band_unit.cpp", "band::MSG_TUNE_STATE && arrived", "band::MSG_TUNE_STATE"),
+    ("band_unit_tells_about_its_tune", "band_unit.cpp", "knows_tune_ = in_ && arrived;", "knows_tune_ = in_;"),
     ("band_unit_tells_about_its_tune", "band_unit.cpp", "knows_tune_ && !runs && ", "knows_tune_ && "),
     ("band_unit_passes_on_the_keyboard_and_the_beat", "band_unit.cpp", "    bars_.stop();\n    order_", "    order_"),
     ("band_unit_survives_anything_on_the_radio", "band_unit.cpp", "i = first; i < total && ", "i = first; "),
@@ -174,7 +186,7 @@ BUGS = [
     ("band_unit_starts_a_tune_at_its_time", "band_unit.cpp", "now - clock_at_ < kNoClock ? order_.clock : 0", "order_.clock"),
     ("band_unit_starts_a_tune_at_its_time", "band_unit.cpp", "    clock_at_ = now;\n    if", "    if"),
     ("band_unit_starts_a_tune_at_its_time", "band_unit.h", "{ order_.clock = 0; }", "{}"),
-    ("band_unit_offers_no_more_settings_than_it_has_room_for", "band_unit.cpp", "    if (total > kMostRows) {\n        return;\n    }\n    host_.values(now_);", "    host_.values(now_);"),
+    ("band_unit_offers_no_more_settings_than_it_has_room_for", "band_unit.cpp", "    if (total <= kMostRows) {\n        host_.values(now_);\n    }", "    host_.values(now_);"),
     ("band_unit_offers_no_more_settings_than_it_has_room_for", "band_unit.cpp", "    const int total = std::min(host_.rows(), kMostRows);\n    page_.total", "    const int total = host_.rows();\n    page_.total"),
     ("the_settings_of_the_sid_fit_into_a_unit", "offers.cpp", "int rows() { return kFixedRows + profile::kParts * places().count; }", "int rows() { return kFixedRows + profile::kParts * places().count + 3; }"),
     ("band_unit_starts_a_tune_at_its_time", "band_unit.cpp", "        order_.clock = 0;\n        host_.tune", "        host_.tune"),
@@ -223,6 +235,8 @@ BUGS = [
     ("the_light_speaks_like_the_one_of_the_module", "light_mix.h", "n.levels_ago < kLevelsMs && ", ""),
     ("the_light_speaks_like_the_one_of_the_module", "light_mix.h", " + amber / 2", ""),
     ("a_note_and_a_beat_flash_and_go", "light_mix.h", "ago < length ? ", "true ? "),
+    ("the_light_does_not_come_back_after_weeks", "light_mix.h", "        moment.compare_exchange_strong(then, 0);\n", ""),
+    ("the_light_does_not_come_back_after_weeks", "light_mix.h", "        until.compare_exchange_strong(end, 0);\n", ""),
     ("no_try_for_home_while_units_need_the_radio", "timing.h", "    if (units_here) {", "    if (false) {"),
     ("no_try_for_home_while_units_need_the_radio", "timing.h", "    if (chosen) {", "    if (false) {"),
     ("wire_counts_everything_that_waits", "timing.h", "free_at_ = std::max(free_at_, now) +", "free_at_ = now +"),
@@ -244,6 +258,26 @@ BUGS = [
     ("the_load_goes_on_when_the_counter_comes_round", "stats.h", "static_cast<uint32_t>(idle - idle_)", "static_cast<int64_t>(idle) - idle_"),
     ("stored_order_is_used", "order.h", "std::sort(rank.begin(), rank.end());", ""),
     ("order_with_gaps_and_repeats", "order.h", "uint64_t(1) << 32 | ids[i]", "0"),
+    ("a_new_tune_gets_no_number_that_is_in_the_stored_order", "library.cpp", "id < kHighestId ? std::max(g_next_id, id + 1) : g_next_id", "g_next_id"),
+    ("a_new_tune_gets_no_number_that_is_in_the_stored_order", "library.cpp", "id < kHighestId ? std::max(g_next_id, id + 1) : g_next_id", "std::max(g_next_id, id + 1)"),
+    ("a_new_tune_gets_no_number_that_is_in_the_stored_order", "library.cpp", "kHighestId = 1000000;", "kHighestId = 0x7fffffff;"),
+    ("an_order_keeps_only_tunes_that_are_there", "library.cpp", "return std::binary_search(here.begin(), here.end(), id);", "return id != 0;"),
+    ("an_order_keeps_only_tunes_that_are_there", "library.cpp", "    std::sort(here.begin(), here.end());\n", "    std::sort(here.rbegin(), here.rend());\n"),
+    ("a_new_tune_gets_no_number_of_a_file_that_is_not_read", "library.cpp", "            g_next_id = std::max(g_next_id, id + 1);  // also", "            // also"),
+    ("a_typed_length_counts_for_a_tune_that_is_given_up", "lengths.cpp", " || g_off || t.crc_known ? open", " || g_off ? open"),
+    ("a_typed_length_counts_for_a_tune_that_is_given_up", "lengths.cpp", "    if (!(t.todo & library::kGivenUp && t.length.there())) {", "    if (true) {"),
+    ("a_typed_length_counts_for_a_tune_that_is_given_up", "lengths.cpp", "(problem || song != t.first)", "problem"),
+    ("a_typed_length_counts_for_a_tune_that_is_given_up", "lengths.cpp", "(problem || song != t.first)", "song != t.first"),
+    ("a_typed_length_counts_for_a_tune_that_is_given_up", "lengths.cpp", "(problem || song != t.first)", "true"),
+    ("settings_that_could_not_be_saved_are_tried_again", "settings.cpp", "settings are not saved\");\n        again();\n", "settings are not saved\");\n"),
+    ("settings_that_could_not_be_saved_are_tried_again", "settings.cpp", "esp_err_to_name(err));\n        again();\n", "esp_err_to_name(err));\n"),
+    ("settings_that_could_not_be_saved_are_tried_again", "settings.cpp", "        g_changed_at = esp_timer_get_time();\n        g_unsaved |= mask;", "        g_unsaved |= mask;"),
+    ("shuffle_plays_all_the_others_once", "player.cpp", "(!wrap && g_bag_filled)", "(!wrap && !g_history.empty())"),
+    ("shuffle_with_one_tune", "player.cpp", "(t.id != g_tune.id || wrap)", "t.id"),
+    ("shuffle_with_repeat_leaves_nobody_out", "player.cpp", "(t.id != g_tune.id || wrap)", "(t.id != g_tune.id || (wrap && n == 1))"),
+    ("a_tune_that_can_not_be_played_leaves_nothing_sounding", "player.cpp", "give_up(\"That tune is", "set(State::Stopped, \"That tune is"),
+    ("a_tune_that_can_not_be_played_leaves_nothing_sounding", "player.cpp", "give_up(\"This tune is", "set(State::Stopped, \"This tune is"),
+    ("a_tune_that_can_not_be_played_leaves_nothing_sounding", "player.cpp", "give_up(\"The tune could", "set(State::Stopped, \"The tune could"),
     ("order_of_2000_tunes_is_cheap", "order.h", "            from[at] = static_cast<uint16_t>(at);\n            at = next;",
      "            for (size_t k = 0; k < n; k++) list[at] = list[next];\n            from[at] = static_cast<uint16_t>(at);\n"
      "            at = next;"),
@@ -333,6 +367,7 @@ BUGS = [
     ("removing_a_map_puts_it_back", "mapping.cpp", "gone.channel == 0 || gone.channel == c + 1 ? info(gone.target).rest : base[c]", "base[c]"),
     ("own_channel_ignores_the_filter", "mapping.cpp", "(m.channel ? m.channel == channel + 1 : heard)", "heard"),
     ("a_pad_on_its_own_channel_reaches_the_parts", "mapping.cpp", "const bool to_all = strays(t, channel);", "const bool to_all = false;"),
+    ("learning_leaves_all_notes_off_alone", "mapping.cpp", "        if (number >= kSoundOff) {", "        if (false) {"),
     ("a_pad_on_its_own_channel_reaches_the_parts", "mapping.cpp", "            v += base[c] - d.rest;", ""),
     ("a_change_of_the_list_reaches_the_parts", "mapping.cpp", "was, at);\n    tell(was, out);", "was, at);"),
     ("a_change_of_the_list_reaches_the_parts", "mapping.cpp", "    tell(was, out);\n    return Added::Ok;", "    return Added::Ok;"),
@@ -550,7 +585,7 @@ BUGS = [
     ("two_crashes_stop_it_until_a_normal_start", "lengths.cpp", "    g_off = g_mark.too_many();\n", "    g_off = false;\n"),
     ("two_crashes_stop_it_until_a_normal_start", "length.cpp", "    crashes += hit;\n", ""),
     ("two_crashes_stop_it_until_a_normal_start", "lengths.cpp", "    if (g_off && left > 0) {", "    if (false) {"),
-    ("two_crashes_stop_it_until_a_normal_start", "lengths.cpp", " || g_off ? open(id, kAsked)", " ? open(id, kAsked)"),
+    ("two_crashes_stop_it_until_a_normal_start", "lengths.cpp", " || g_off || t.crc_known ? open(id, kAsked)", " || t.crc_known ? open(id, kAsked)"),
     ("lengths_leave_room_for_the_rest", "library.cpp", "    if (!storage::room(data.size())) {\n        return false;\n    }\n", ""),
     ("lengths_leave_room_for_the_rest", "storage.cpp", "    if (g_ok && !g_exact && !room(bytes)) {\n        count();\n", "    if (false) {\n        count();\n"),
     ("lengths_leave_room_for_the_rest", "storage.cpp", "return g_used + bytes + kReserve <= g_total;", "return g_used + bytes <= g_total;"),
@@ -674,10 +709,11 @@ BUGS = [
     ("the_band_does_not_wait_for_the_sounds", "offers.cpp", "    sound::look(g_now);\n", "    sound::look(g_now, true);\n"),
     ("the_keyboard_at_the_main_board_has_its_profile", "profiles.cpp", "here || g_far_plays;", "here;"),
     ("the_keyboard_at_the_main_board_has_its_profile", "profiles.cpp", "    if (here) {\n        d = ", "    if (here && !g_far_plays) {\n        d = "),
-    ("each_board_has_a_name_of_its_own", "portal.cpp", "        at += whole ? 1 : 2;\n", "        at += 1;\n"),
+    ("each_board_has_a_name_of_its_own", "portal.cpp", "end ? end : at + 1;", "at + 1;"),
+    ("a_name_may_go_on_in_an_earlier_one", "portal.cpp", "        end = end ? end : at + 2;\n", "        return 0;\n"),
     ("each_board_has_a_name_of_its_own", "portal.cpp", "    if (len < kHeader || (msg[2] & 0x80)) {", "    if (len < kHeader) {"),
-    ("each_board_has_a_name_of_its_own", "portal.cpp", "        if (at + 4 > len) {\n            return -1;", "        if (at > len) {\n            return -1;"),
-    ("each_board_has_a_name_of_its_own", "portal.cpp", " || (other_name && is_ours(name, other_name))", ""),
+    ("each_board_has_a_name_of_its_own", "portal.cpp", "at == 0 || at + 4 > len", "at == 0 || at > len"),
+    ("each_board_has_a_name_of_its_own", "portal.cpp", " || (other_name && is_ours(msg, other_name))", ""),
     ("the_voices_of_a_tune_are_remembered", "mutes.cpp", "    modlink::command(qsid::CMD_CONFIG, config, sizeof config);\n", ""),
     ("the_voices_of_a_tune_are_remembered", "mutes.cpp", "    store();\n    g_id = id;", "    g_id = id;"),
     ("the_voices_of_a_tune_are_remembered", "mutes.cpp", "esp_timer_get_time() - g_changed_at < kQuiet || ", ""),
@@ -830,8 +866,9 @@ def main():
     all_tests = sorted(glob.glob(os.path.join(HERE, "*_test.cpp")))
     programs = []
     for name, board, sources, test_files in (
-            ("tests", False, SOURCES, [f for f in all_tests if os.path.basename(f) not in (BOARD_TEST, SETTINGS_TEST)]),
+            ("tests", False, SOURCES, [f for f in all_tests if os.path.basename(f) not in (BOARD_TEST, SETTINGS_TEST, PLAYER_TEST)]),
             ("settings", False, ["settings.cpp", "text.cpp"], [os.path.join(HERE, SETTINGS_TEST)]),
+            ("player", True, ["player.cpp", "length.cpp", "text.cpp"], [os.path.join(HERE, PLAYER_TEST)]),
             ("board", True, BOARD_SOURCES, [os.path.join(HERE, BOARD_TEST)])):
         objects = dict(shared, **engine) if board else dict(shared)
         objects.update(build_all({f: (f, name + "_" + os.path.basename(f), (), True, board)

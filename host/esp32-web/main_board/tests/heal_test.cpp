@@ -1004,8 +1004,8 @@ TEST(a_radio_that_does_not_send_is_started_again)
 {
     RadioWatch w;
     int64_t now = 0;
-    uint32_t tried = 0, told = 0, trouble = 0;
-    const auto run = [&](int seconds, int a, int b, int c) {
+    uint32_t tried = 0, told = 0, trouble = 0, full = 0;
+    const auto run = [&](int seconds, int a, int b, int c, int d = 0) {
         int n = 0;
         for (int i = 0; i < seconds * 10; i++) {
             now += 100000;
@@ -1013,8 +1013,9 @@ TEST(a_radio_that_does_not_send_is_started_again)
                 tried += static_cast<uint32_t>(a);
                 told += static_cast<uint32_t>(b);
                 trouble += static_cast<uint32_t>(c);
+                full += static_cast<uint32_t>(d);
             }
-            n += w.sick(now, tried, told, trouble);
+            n += w.sick(now, tried, told, trouble, full);
         }
         return n;
     };
@@ -1029,5 +1030,13 @@ TEST(a_radio_that_does_not_send_is_started_again)
     CHECK_EQ(run(4, 4, 0, 4), 1);     // after 3 s
     CHECK_EQ(run(8, 4, 0, 4), 0);     // and not again so soon
     CHECK_EQ(run(50, 4, 0, 4), 5);
+    CHECK_EQ(run(60, 8, 4, 0), 0);
+    // It has no memory for them, which may pass
+    CHECK_EQ(run(9, 8, 0, 8, 8), 0);
+    CHECK_EQ(run(1, 8, 4, 0), 0);
+    CHECK_EQ(run(9, 8, 0, 8, 7), 0);
+    CHECK_EQ(run(2, 8, 0, 8, 8), 1);  // or does not
+    CHECK_EQ(run(60, 8, 4, 0), 0);
+    CHECK_EQ(run(4, 8, 0, 8, 2), 1);  // most of it has another reason
     CHECK_EQ(run(60, 8, 4, 0), 0);
 }
