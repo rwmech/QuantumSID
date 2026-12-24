@@ -328,10 +328,17 @@ function pastWords(way) {
 const OF_NOTES = ['take', 'edit', 'quantise', 'transpose', 'length', 'twice', 'copy', 'clear', 'move', 'nudge'];
 const TOLD_MS = 1500;  // the notes or the song are here again by then, or it is said without them
 let pastTold = 0;
+// The board calls a paste an edit, since it is one. This page knows better what it has made: by
+// loopId() and the number that the loop had after it, and the same for what can be redone
+const pasted = new Map(), unpasted = new Map();
+function keepWords(map, id, changed, words) {
+  map.set(id + '/' + changed, words);
+  if (map.size > 100) map.delete(map.keys().next().value);
+}
 function asItWas({ what, track }) {
   if (!OF_NOTES.includes(what)) return doc && !songOld ? { doc, copy: JSON.parse(JSON.stringify(doc)) } : {};
   const loops = [];
-  for (const [id, p] of copies) if (id % 16 === track && p.changed >= 0) loops.push({ id, p, bars: p.bars, events: p.events.map((e) => ({ ...e })) });
+  for (const [id, p] of copies) if (id % 16 === track && p.changed >= 0) loops.push({ id, p, changed: p.changed, bars: p.bars, events: p.events.map((e) => ({ ...e })) });
   return { loops };
 }
 async function tellPast(done, words, about, was) {
@@ -344,7 +351,12 @@ async function tellPast(done, words, about, was) {
       if (!now || now === old.p || now.changed < 0) continue;
       const found = changeOf(old, now);
       if (!found) continue;
-      const at = barsOfPast(about.track, now.slot, found);
+      const at = barsOfPast(about.track, now.slot, found), undone = done === 'Undone';
+      const own = about.what === 'edit' && (undone ? pasted : unpasted).get(old.id + '/' + old.changed);
+      if (own) {
+        found.words = own;
+        keepWords(undone ? unpasted : pasted, old.id, now.changed, own);
+      }
       if (about.what === 'edit') words = '';
       more = [...(words ? [words, found.words] : [found.words, name]), at].filter(Boolean).join(', ');
       break;
@@ -355,9 +367,17 @@ async function tellPast(done, words, about, was) {
         openPattern: () => 'pattern ' + (openSlot(about.track) + 1) }[about.what];
       more = words + (now ? ', now ' + now() : '');
     }
+    if (!more && fresh() && nothingComes(was)) break;
   }
   words = more || words;
   say(done + (words && ': ' + words));
+}
+// Nothing that the page shows of it is still on its way, so the page can not see what it was
+function nothingComes(was) {
+  if (was.doc) return !songOld && !songReading && !songPending;
+  if (!was.loops || patterns.changed !== state.loops.patterns) return false;
+  const shown = new Set(onPage().map(([track, slot]) => loopId(track, slot)));
+  return !was.loops.some(({ id }) => shown.has(id) && (fetching.has(id) || unsent.get(id) || isDue([id % 16, id >> 4])));
 }
 const amountOf = (events) => {
   const notes = events.filter(isNote).length, values = events.length - notes;
@@ -458,7 +478,10 @@ function heardTakes() {
       if (takes.get(track) !== 0) sayInTake('Recording');
       takes.set(track, 0);
     } else if (!l || l.state === 'armed') takes.delete(track);  // thrown away, and begins again
-    else if (takes.get(track) === 0) takes.set(track, performance.now() + LIMIT_MS);
+    else if (takes.get(track) === 0) {
+      takes.set(track, performance.now() + LIMIT_MS);
+      if (assist('tones') === 'on') CLICK.end();
+    }
     if (!takes.get(track) || hush()) return;
     const p = copies.get(loopId(track, l.slot));
     if ((!p || p.changed !== l.changed) && !looper().hidden && performance.now() < takes.get(track)) return;
@@ -496,21 +519,26 @@ function toggle(what, track, more = {}) {
 function clickOf(beat) {
   const c = state?.clock, loops = state?.loops;
   if (!c?.running || !loops) return 0;
-  const kind = mod(beat, c.beats) === 0 ? 2 : 1;
+  const kind = mod(beat, c.beats) === 0 ? 2 : 1, tick = beat * TICKS;
+  if (tick === takeAt && assist('tones') === 'on') return 3;
   if (loops.metronome) return kind;
-  const tick = beat * TICKS;
   return loops.tracks.some((l) => l && l.state === 'armed' && l.lead > 0 && !l.key && tick < l.origin && tick >= l.origin - l.lead * barTicks()) ? kind : 0;
 }
 let clickPlan = '';
+let takeAt = -1;  // the tick where the take begins that was counted in last. Kept until it has ended, as the board says a moment before that it records
 function planClicks() {
+  const lead = state.loops.tracks.find((l) => l?.state === 'armed' && l.lead > 0 && !l.key);
+  if (lead) takeAt = lead.origin;
+  else if (!state.loops.tracks.some((l) => l && isOn.record(l))) takeAt = -1;
   // With the metronome every beat clicks, so what the tracks do changes nothing
-  const plan = state.loops.metronome ? 'every beat' : JSON.stringify(state.loops.tracks.map((l) => l && l.state === 'armed' && [l.origin, l.lead, l.key]));
+  const plan = state.loops.metronome ? 'every beat' + takeAt : JSON.stringify([takeAt, ...state.loops.tracks.map((l) => l && l.state === 'armed' && [l.origin, l.lead, l.key])]);
   if (plan !== clickPlan) CLICK.again();
   clickPlan = plan;
 }
 
-// A list of { out, in }: takes one event out, puts one in, or both. All of it is one step for undo
-function change(list) {
+// A list of { out, in }: takes one event out, puts one in, or both. All of it is one step for undo.
+// words: what undo calls it
+function change(list, words = '') {
   const track = trackNow();
   const p = copyNow();
   if (!p || !list.length || offline()) return false;
@@ -555,6 +583,7 @@ function change(list) {
     const reply = await send(track, '/api/loop', data.buffer, slot, 'application/octet-stream');
     unsent.set(mine, unsent.get(mine) - 1);
     const now = copyOf(track, slot);
+    if (reply && words) keepWords(pasted, mine, reply.changed, words);
     if (reply && now && now.changed >= 0) now.changed = now.asked = reply.changed;  // it has this now, no need to ask
   });
   drawLoop(track, slot);
@@ -782,9 +811,10 @@ function paste(row = cursor.row, left = cursor.field >> 1) {
   const list = Array.from({ length: Math.max(gone.length, fresh.length) }, (_, i) => ({ out: gone[i], in: fresh[i] }));
   const less = clip.events.length - fresh.length, over = less ? 'The loop ends there, so ' + less + ' did not fit' : '';
   if (!list.length) toast(over || 'There is nothing to paste');
-  if (!change(list)) return;
-  const bar = view === 'tracker' ? TRACKER.barAt(row) : Math.floor(row / perBar()), inBar = row % perBar();
-  const words = 'Pasted ' + (amountOf(fresh) || 'nothing') + ' at bar ' + (bar + 1) + (inBar ? ', step ' + stepName(inBar) : '');
+  const amount = amountOf(fresh);
+  if (!change(list, 'paste of ' + (amount || 'nothing'))) return;
+  const { bar, again } = view === 'tracker' ? TRACKER.writesAt(row) : { bar: Math.floor(row / perBar()), again: false }, inBar = row % perBar();
+  const words = 'Pasted ' + (amount || 'nothing') + ' at bar ' + (bar + 1) + (inBar ? ', step ' + stepName(inBar) : '') + (again ? ', and in its repeats' : '');
   if (over) toast(words + '. ' + over);
   else say(words);
 }
@@ -822,10 +852,21 @@ function moveBy(rows, fields, select) {
 
 const tempoTo = (bpm) => clock('tempo', { tempo: Math.round(clamp(bpm, 30, 300) * 100) });
 let stopped = { track: -1, when: 0 };
+const stopsNow = (track) => stopped.track === track && performance.now() - stopped.when < state.clock.beats * beatMs();
+// What Enter has done, in words. A song cues what it plays next by itself, so it can be stopped by hand
+// only until the next block with a pattern for it, and Enter does not start it before that
+function stopWords(track) {
+  const who = nameOf(track), song = !!state.loops.song?.playing && state.clock.running, back = song ? songBack(track) : null;
+  const did = song && loopAt(track).state === 'waiting' ? ' is silent' : stopsNow(track) ? ' is silent now' : song ? ' stops at the next bar' : ' stops';
+  return who + did + (!song ? '' : back === null ? '. The song may bring it back' : back < 0 ? '. The song does not bring it back' : '. The song brings it back at bar ' + (back + 1));
+}
 
 const DO = {
   run: () => clock('run'),
-  halt: async () => { if (await clock('stop')) say('Stopped'); },
+  halt: async () => {
+    const at = songAt();  // the bar where the song was. It starts again where it was started, and Space says where that is
+    if (await clock('stop')) say('Stopped' + (at < 0 ? '' : ' at bar ' + (Math.floor(at) + 1)));
+  },
   slower: () => tempoTo(Math.ceil(state.clock.tempo / 100) - 1),
   faster: () => tempoTo(Math.floor(state.clock.tempo / 100) + 1),
   tap: () => clock('tap'),
@@ -867,7 +908,7 @@ const DO = {
   solo: (track) => toggle('solo', track),
   // On the bar line. Pressed again within a bar: at once
   stop: (track) => {
-    const again = stopped.track === track && performance.now() - stopped.when < state.clock.beats * beatMs();
+    const again = stopsNow(track);
     stopped = { track, when: performance.now() };
     return command(again ? 'cut' : 'stop', track);
   },
@@ -1748,6 +1789,7 @@ function paintLoops() {
     if (loopAt(track) || FREE.has(n.dataset.show)) SHOW[n.dataset.show](n, track);
   }
   sayValue();
+  drawWords();
 }
 
 // What a key has made of the value beside it is said by a screen reader, once the value is another one
@@ -2347,7 +2389,8 @@ function showCursor() {
   SHEET.at()?.scrollIntoView({ block: 'nearest' });
 }
 
-const SPOKEN = { slower: 'A beat a minute slower', faster: 'A beat a minute faster', lower: 'A semitone lower', higher: 'A semitone higher', softer: 'Less', louder: 'More', earlier: 'A little earlier', later: 'A little later', shorter: 'Shorter', longer: 'Longer', lessBars: 'A bar less', moreBars: 'A bar more', octaveDown: 'An octave lower', octaveUp: 'An octave higher' };
+const SPOKEN = { slower: 'A beat a minute slower', faster: 'A beat a minute faster', lower: 'A semitone lower', higher: 'A semitone higher', softer: 'Less', louder: 'More', earlier: 'A little earlier', later: 'A little later', shorter: 'Shorter', longer: 'Longer', lessBars: 'A bar less', moreBars: 'A bar more', octaveDown: 'An octave lower', octaveUp: 'An octave higher',
+  remove: 'Delete at the cursor', copyBar: 'Copy the bar', pasteBar: 'Paste the bar', arrCopy: 'Copy the block', arrDelete: 'Delete the block', arrCopyScene: 'Copy the scene', arrDeleteScene: 'Delete the scene' };
 
 function nameKeys(box) {
   for (const k of $$('button[data-do]:not([aria-label])', box)) if (SPOKEN[k.dataset.do]) k.setAttribute('aria-label', SPOKEN[k.dataset.do]);
@@ -2381,14 +2424,14 @@ function showEditor() {
     const where = el('h2', { data: { show: 'where' } });
     if (view === 'tracker') {
       boxOf('editor').replaceChildren(where, small('Keys', 'trk_keys'), show('trkAlso', 'span', 'loop-label trk-same'), ...parts, ...(p ? [row('Loop', 'lessBars', 'bars', 'moreBars')] : []),
-        row('Octave', 'octaveDown', 'octave', 'octaveUp'), set(small('Edit step', 'trk_skip'), pick('trkSkip', 'Edit step')), TRACKER.keys());
+        row('Octave', 'octaveDown', 'octave', 'octaveUp'), set(small('Edit step', 'trk_skip'), pick('trkSkip', 'Edit step')), TRACKER.keys(), ...earKeys());
     } else boxOf('editor').replaceChildren(
       where, el('div', { className: 'loop-keyshelp' }, small('Keys', 'loop_keys')), ...parts,
       row('Loop', 'lessBars', 'bars', 'moreBars'), set(key('twice', 'Double'), key('half', 'Halve', { show: 'half' })),
       set(small('Bar'), key('copyBar', 'Copy'), key('pasteBar', 'Paste')),
       row('Octave of the keys', 'octaveDown', 'octave', 'octaveUp'),
       set(small('Notes at once', 'loop_voices'), pick('voices', 'Notes at once')),
-      set(small('Earlier', 'loop_early'), el('input', { type: 'text', inputMode: 'numeric', size: 4, 'aria-label': 'Milliseconds earlier', data: { do: 'early', show: 'early' } }), el('span', { className: 'loop-label' }, 'ms')));
+      set(small('Earlier', 'loop_early'), el('input', { type: 'text', inputMode: 'numeric', size: 4, 'aria-label': 'Milliseconds earlier', data: { do: 'early', show: 'early' } }), el('span', { className: 'loop-label' }, 'ms')), ...earKeys());
     nameKeys(box);
     if (had) {  // the key that was pressed, or the cell, as the focus must not fall to the page
       const same = box.querySelector('[data-do="' + had + '"]');
@@ -2499,9 +2542,9 @@ const ALONE = {
   ' ': () => runOrStop(),
   // The key for it may be far from the steps, so what it did is said. What a take has become is told by heardTakes()
   Enter: () => {
-    const track = trackNow(), begins = ['stopped', 'empty'].includes(loopAt(track).state), takes_ = isOn.record(loopAt(track));
+    const track = trackNow(), begins = ['stopped', 'empty'].includes(loopAt(track).state), takes_ = isOn.record(loopAt(track)), words = begins ? '' : stopWords(track);
     Promise.resolve(begins ? play(track) : DO.stop(track)).then((reply) => {
-      if (reply && !takes_) say(nameOf(track) + (!begins ? ' stops' : state.clock.running ? ' plays' : ' waits for the band'));
+      if (reply && !takes_) say(words || nameOf(track) + (state.clock.running ? ' plays' : ' waits for the band'));
     });
   },
   F9: (e) => (e.shiftKey ? DO.lead : DO.record)(trackNow()),
@@ -2518,7 +2561,7 @@ for (let n = 1; n <= 8; n++) ALONE['F' + n] = () => {
 const ONCE = [' ', 'Enter', 'k', 'c', 'x', 'v', 'a', 'F9', 'F10', 'F11'];
 
 // The keys that write or take away by themselves. Under Assistance somebody may have them only in the steps
-const writes = (e) => !e.ctrlKey && !e.altKey && !e.metaKey && ((e.key.length === 1 && e.key !== ' ') || ['Delete', 'Backspace', 'Insert'].includes(e.key));
+const writes = (e) => !e.ctrlKey && !e.altKey && !e.metaKey && ((e.key.length === 1 && e.key !== ' ') || ['Delete', 'Backspace', 'Insert', 'Dead'].includes(e.key));
 
 // A key that types a note, a velocity or a value
 const isTyping = (e) => !e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat && (LOW_KEYS.includes(e.code) || HIGH_KEYS.includes(e.code) || /^[0-9a-f]$/i.test(e.key));
@@ -2564,7 +2607,7 @@ const toSteps = () => (view === 'tracker' ? TRACKER.focus() : SHEET.place(true))
 let fieldWas = null;  // { node, value } when it got the focus
 const isOpenList = (n) => { try { return n.matches('select:open'); } catch (e) { return false; } };  // older browsers do not know that
 function backToRows(e) {
-  const n = e.target.closest?.('button, input, select, a, [role="gridcell"], .trk-side');
+  const n = e.target.closest?.('button, input, select, a, [role="gridcell"], [role="option"], .trk-side');
   if (view !== 'tracker' || !n || e.defaultPrevented || !looper().contains(n) || n.closest('.loop-shelf, .loop-offer, .loop-barpanel, .trk-body') || isOpenList(n)) return false;
   if (n === fieldWas?.node) n.value = fieldWas.value;
   TRACKER.back();

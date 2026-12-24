@@ -79,7 +79,8 @@ The File sheet has nothing open that is known: the focus stays in it, each key o
 
 The steps and the rows of the Tracker:
 - Letters write notes from anywhere on the Looper from the start, which breaks WCAG 2.1.4, level A. "Only in the steps" under Assistance ends that. Decided by the owner on 2026-12-23 for all of Assistance: as before from the start.
-- No key jumps from note to note past the empty steps, none reads out a bar, and a note is not heard while the cursor moves. Decided, comes after the Tracker, see "Later" below.
+- After Space the song plays from where it was started before, not from the cursor. Shift and Space does that. Both now say the bar. Whether Space should start at the cursor after a stop is a question for the owner, see docs/plan.md.
+- The keys to go by ear were never tried with a screen reader that has a key of its own at the same place, see "Going by ear".
 
 All pages:
 - A press of an arrow on the volume is 1 of 255 and is said in percent, so two presses in a row can sound the same.
@@ -108,8 +109,45 @@ Both are built this way:
 
 - All other cells have the full place behind what is in them, "C 4, velocity 100, SID, bar 4, step 2.3", for whoever goes through the page without the focus. The name changes before the focus comes and after it has gone, never under it, but for a note that is changed there.
 - Letters write notes, Delete removes, Shift with arrows selects with `aria-selected`.
+- After Escape the cell says its place again, and no longer how much was selected.
 - The row that plays is a class and nothing else. The page may scroll, the focused cell stays in the page.
 - On glass there are no arrows and no letters. "Put a note here", Higher, Lower, Shorter and Longer are buttons already. A tap on a cell by a reader is a click (inferred), and a click moves the cursor there.
+
+### Going by ear
+
+Since 2026-12-24, the same in the Looper, the Arranger and the Tracker. The keys work as the letters do, from anywhere on the page or only in the steps. They go by their place, here as printed on a US keyboard, as the letters for the notes do. The same are keys on the page when "Keys to go by ear" is on Shown.
+
+| Key | Does | Said |
+|---|---|---|
+| `;` and `'` | the note before, the next note. In the Tracker through the whole song of the instrument, past blocks where it is silent. On a velocity it stays on velocities, on a knob value it goes to the next one of those | the cell, or "No note after this" |
+| `[` and `]` | the beat before, the next beat | the cell, or "This is the last beat" |
+| `\` | the start of the bar | the cell, or "Start of the bar" |
+| `` ` ``, left of the 1 | nothing moves | "Block 2 of 8, Verse. Bar 5 of 52, step 1. Drums, pattern 1. C 2, velocity 118. The song plays, bar 7", and how much is selected |
+| Shift and that one | nothing moves | "Bar 5, Drums, F sharp 2, every step. Step 1, C 2. 2, D 2. 2.3, C 2" and so on |
+
+What is in the bar comes in the order it sounds. A note that goes through the whole bar in the same distance is said once and first, three or more of the same in a row are one entry, and after 16 entries comes "And 5 more notes". Bars with knob values say how many.
+
+No screen reader may want these keys for itself. Looked at on 2026-12-24:
+- NVDA: its single keys in browse mode are letters, digits and the comma. In focus mode, which it takes in a grid by itself, nearly all keys go to the page (source: user guide).
+- Narrator: letters, digits, comma and period in scan mode (source: Microsoft). That is why comma and period are not used here.
+- JAWS: letters and digits (source: WebAIM. The list of its maker refuses to be read by a tool, so this is second hand).
+- VoiceOver: single keys only while Quick Nav is switched on for them, and whoever uses it can change them. Its default list was not found, so this is open.
+- On many European keyboards the same places have letters such as ö and ä, or a key that waits for the next letter. The page looks at the place only. `-` and `=` stay the octave wherever they are printed.
+
+Speech in the steps, under Assistance:
+
+| | Short | Normal | Full |
+|---|---|---|---|
+| A note | "2.3, E 3" | "2.3, E 3, velocity 90, 2.92 steps long" | "Block 1, Intro, bar 1, step 2.3, SID, E 3, velocity 90, 2.92 steps long, on the step, with G 3" |
+| An empty step | "3.2" | "3.2, empty" | the whole place, "empty" |
+| The bar | up to 8 entries | up to 16 | up to 64, with the velocities |
+| The song in words | "Block 2, Verse. Drums in. Synth out" | "Block 2, Verse, bars 5 to 12. Drums comes in with pattern 1. Synth stops" | also who goes on |
+
+Hear the note: the cursor has to rest for 0.12 s, then the board plays the note on its instrument for 0.3 s and ends it by itself, so that none hangs when the page is closed or the radio drops. Of a quick run only the last one sounds. Nothing is heard while the band runs, something records or is counted in, bars are being selected, or a tune plays on that instrument, which a key would stop. It is not recorded, no step for undo and no change of the song. A loop that is muted can be heard this way.
+
+The song in words: a list below the lanes of the Arranger and the rows of the Tracker, a line for each block. One stop for Tab, the arrows go through it, Enter goes to that block. No key writes there.
+
+Tones for a take, from the browser like the metronome: a high one on the first beat of a take after its lead-in, planned with the clicks, and a low one when the take has ended. The low one comes when the board has told it, up to 0.3 s late.
 
 ## What is only a picture
 
@@ -131,9 +169,10 @@ Everything that can be dragged has another way: bars through Copy, Paste and Mov
 | What | How |
 |---|---|
 | Saved, opened, deleted | polite, once |
-| Undo and Redo | what it was, whose and where: "Undone: velocity of 4 notes, Drums, bar 2". The board says only the kind of step, so the page compares the notes and the song before and after. If it can not see a difference it says what the board said |
-| Copy, cut, paste, delete and changes of a selection | what and how much: "6 notes copied, 2 bars", "Pasted 6 notes at bar 5". For a single cell its new name says it |
-| Where it plays from | "Plays from bar 5", "Stopped", with Space, Shift and Space, and the keys on the page |
+| Undo and Redo | what it was, whose and where: "Undone: velocity of 4 notes, Drums, bar 2". The board says only the kind of step, so the page compares the notes and the song before and after. A paste is called one. If the page can not see a difference it says what the board said, and at once if nothing that it shows is still on its way |
+| Copy, cut, paste, delete and changes of a selection | what and how much: "6 notes copied, 2 bars", "Pasted 6 notes at bar 5". Into the repeat of a short pattern: the bar where it plays first, "and in its repeats", since that is what is written. For a single cell its new name says it |
+| Where it plays from | "Plays from bar 5" and "Stopped at bar 12", with Space, Shift and Space, and the keys on the page. Without a song only "Stopped" |
+| Enter on an instrument while the song plays | what it did: "SID stops at the next bar. The song brings it back at bar 5". Pressed again "SID is silent. The song brings it back at bar 5", or "The song does not bring it back" |
 | A key that can do nothing | why: "SID is silent here. Give it a pattern in the scene first", "Nothing to change here" |
 | What another song that was opened elsewhere has taken away | an error: "Another song was opened meanwhile, so the last change was not made" |
 | A tune that was started, paused or stopped on this page | polite, once it is so. Not one that starts by itself |
@@ -152,8 +191,8 @@ Everything that can be dragged has another way: bars through Copy, Paste and Mov
 A take, so that no word falls on the music:
 - Record is pressed: the reader says "pressed" by itself.
 - Lead-in: the page says "Lead-in", or "Waits for your first key" if it does. Then only the clicks, which are there and have a higher first beat of the bar.
-- The take starts with the first beat after the clicks: "Recording", once. No sound of its own.
-- The loop is full and starts over: nothing. With "then stop recording" a short low tone if tones are on (Assistance, below).
+- The take starts with the first beat after the clicks: "Recording", once. A high tone on that beat if tones are on.
+- The loop is full and starts over: nothing. With "then stop recording" a low tone if tones are on (Assistance, below).
 - When recording has ended and no other take is on: what the take has added, "Recorded 12 notes on SID 2", with the bars in front if the loop was empty, or "Nothing recorded on SID 2", polite.
 - Messages that came meanwhile wait: the last of the results is said after it, and every error.
 
@@ -175,12 +214,15 @@ A few settings are worth it, for everybody. They are under Settings, with the na
 | Digits choose an instrument, on the main board | from anywhere on Live | only while the focus is in the list of instruments |
 | Letters write notes, on the main board | from anywhere on the Looper, the Arranger and the Tracker | only in the steps. Goes for letters, digits, signs, Delete, Backspace and Insert, not for the arrows, Ctrl and the F keys |
 | Fewer stops for Tab | off | on: the small knobs, the i and the guide marks are left out |
+| Speech in the steps, on the main board as the next four | Normal | Short or Full, see "Going by ear" |
+| Hear the note | off | on: moving onto a note plays it while the band stands still |
+| Keys to go by ear | hidden | shown: seven keys on the page, in the line below the steps. The keys of the computer for that always work |
+| The song in words | hidden | shown, on the Arranger and the Tracker |
+| Tones for a take | off | on: a high one where it begins after a lead-in, a low one when it has ended |
 
 - Fewer stops, measured: 119 in place of 254 on Sounds, 74 in place of 114 on Live.
-- What is left out is reached from its control: Shift and F1 reads its help, Shift and F2 opens the window that maps a knob to it. Without Shift these keys choose an instrument on the Looper. Every guide is behind Guide at the top. If more than one i is near, Shift and F1 again goes on to the next, 3 at most. Those of a control that is off are left out with it. An i or a knob that no control leads to stays a stop. The page test goes through all of them.
+- What is left out is reached from its control: Shift and F1 reads its help, Shift and F2 opens the window that maps a knob to it. Without Shift these keys choose an instrument on the Looper. Every guide is behind Guide at the top. A long help, that of the keys, is read in parts: Shift and F1 again, or Enter on its i, goes on to the next one. If more than one i is near, Shift and F1 then goes on to the next, 3 at most. Those of a control that is off are left out with it. An i or a knob that no control leads to stays a stop. The page test goes through all of them.
 - WCAG 2.1.4 asks that single letters can be switched off or work only in their part. With "Only in the piano", "Only in the list" and "Only in the steps" they do, from the start they do not. That was decided on 2026-12-23, so that nothing changes for whoever plays with the letters.
-
-Later, now that the Tracker is in: how much is said, the note as a sound while the cursor moves, questions such as "where am I", the song in words, and tones at the end of a lead-in and of a take.
 
 For people with low vision who use the skins:
 - High contrast is enough as a skin. The build holds it at 7 to 1 for text, which is what level AAA asks for (source: check_skins.py and WCAG 1.4.6).
@@ -209,12 +251,13 @@ Both tools need Python and Brave, and the Looper's mock needs g++. They open no 
   - `assist`: each setting under Assistance on and off, after a reload, and in a browser that refuses localStorage
   - `--only sid`, or band, looper, bridge, synth. `--width 1024 --height 768 --touch` for a tablet
 - It was run on the pages as they were at a076da2 first and failed 26 times there.
+- `python host/esp32-web/main_board/tools/reader_test.py` goes through the three views of the song with the real looper behind them: what each cell says, takes, the keys to go by ear, the levels of speech, hear the note, the song in words and the tones. 5 minutes.
 - What is known and not mended yet is in `KNOWN` in that script. Take the line out with the fault. It is empty today.
 - `python tools/reader/reader.py` is the blind reviewer's tool: it shows a page only as a reader gets it, and presses keys. `check URL` runs the check of names on one page. Same names in one place, names of one letter, headings that skip a level and sliders without a unit are listed and do not fail it.
 - The blind reviewer is somebody who gets the tasks of the table above, the address of a mock and this tool, and is told not to open the source, the styles or a picture. The report is what could not be found out from what was said. Every new view goes through it before the review of the code.
 - Do not edit a page while a check runs: the mocks read the files at each request.
 
-## Test by hand with Narrator, 15 minutes
+## Test by hand with Narrator, 17 minutes
 
 For the bench, with headphones and eyes closed. Narrator is part of Windows. Ctrl, the Windows key and Enter start and end it. Ctrl alone makes it silent. Caps Lock is its own key. If a key below does something else, its own help is Caps Lock and F1.
 
@@ -223,6 +266,7 @@ For the bench, with headphones and eyes closed. Narrator is part of Windows. Ctr
 - 1 minute. Turn a knob of the keyboard that is mapped. Does it start to talk? It should not.
 - 3 minutes, Looper. Find "Record after a lead-in" with Tab, press Space, play four bars, press Space again. Did a voice talk over the clicks or the take? Did you know when the take began and that it had ended?
 - 3 minutes. Go on with Tab to "Steps of the loop". Arrows down. Do you hear which note is there, and in which bar and step you are? Is the place said twice, or is a "row 5, column 2" of the reader said on top of it? Press Delete on one. Do you know that it is gone? Get out with Tab.
+- 2 minutes. In the same steps press `'` a few times, then the key left of the 1, then that one with Shift. Did each of them arrive at the page, or did the reader do something of its own? Could you repeat what is in the bar? Switch on Hear the note under Settings, Assistance, and go on: do the note and the voice get in each other's way?
 - 2 minutes. Find the File key, save under a new name, open another song. Were you told that it was saved and what is open? Where are you afterwards, does Tab go on from the sheet?
 - 2 minutes, page of the SID, Sounds. Type "bass" in the search, arrow down, Enter. How long does it talk before you can go on?
 - 1 minute. Pull the power of the SID. Are you told on the main board?
@@ -249,6 +293,7 @@ Read on 2026-12-23, through a tool that shortens long pages:
 - ARIA 1.2, roles status and timer: https://www.w3.org/TR/wai-aria-1.2/
 - `output` is a status: https://www.w3.org/TR/html-aria/
 - When NVDA changes its mode: source/browseMode.py in https://github.com/nvaccess/nvda
+- Read on 2026-12-24 for the keys: the user guide of NVDA, https://download.nvaccess.org/documentation/userGuide.html, the keys of Narrator, https://support.microsoft.com/help/22809, the keys of JAWS by WebAIM, https://webaim.org/resources/shortcuts/jaws, and Quick Nav of VoiceOver, https://support.apple.com/guide/voiceover/vo27943/mac
 - WebAIM Screen Reader User Survey 10: https://webaim.org/projects/screenreadersurvey10/
 
 - Keys of Narrator: https://support.microsoft.com/, "Narrator keyboard commands and touch gestures". That H jumps to the next heading while scan mode is on is listed there only for the legacy layout, so it may be another key on the bench PC

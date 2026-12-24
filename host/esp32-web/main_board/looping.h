@@ -252,6 +252,11 @@ private:
     void hear(const Inbox::Item &i);
     void order(const Inbox::Item &i);
     void deliver();
+    // The note that a page wanted to hear, see loop_json::hear(). The board ends it by itself, so that it never
+    // hangs when the page is closed, and before the clock starts, or it would cut off one of a loop
+    void let_go();
+    int64_t heard_until_ = 0;  // 0: none sounds
+    uint8_t heard_track_ = 0, heard_[3] = {};
     void choose(int track);  // whoever records a loop or takes it over plays that instrument
     const char *ready(int track, const uint8_t id[6]) const;
     // Its loops are still at another place, to be stored. Then they can be read here

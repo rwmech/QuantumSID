@@ -59,6 +59,19 @@
 
 .loop-songbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin: 0 0 8px; }
 .loop-songbar input[type="text"] { text-align: left; }
+
+/* The song in words, on the Arranger and the Tracker for who has it shown. No line of it is cut off */
+.song-words { flex: none; margin: 0 0 8px; padding: 8px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; }
+/* With it, or with the keys to go by ear, the Tracker gets higher than the window, so that its order keeps its keys */
+#loops-screen[data-view="tracker"]:not([hidden]):is(:has(.song-words:not([hidden])), :has([data-do="earNext"])) { height: auto; min-height: max(620px, var(--trk-high, 100vh)); }
+#loops-screen[data-view="tracker"]:is(:has(.song-words:not([hidden])), :has([data-do="earNext"])) > .trk-lay { min-height: 380px; }
+.song-words[hidden], .song-words [hidden] { display: none; }
+.song-words h2 { font-size: 15px; }
+.song-words p { margin: 4px 0 0; }
+.song-words [role="listbox"] { margin-top: 4px; max-height: 132px; overflow-y: auto; }
+.song-words [role="option"] { padding: 2px 6px; border-left: 3px solid transparent; cursor: pointer; }
+.song-words [role="option"][aria-selected="true"] { border-left-color: var(--accent); background: var(--row-cursor); }
+.song-words [role="option"]:focus { outline: 2px solid var(--bright); outline-offset: -2px; }
 .loop-offer { margin: 0 0 10px; padding: 8px 12px; background: var(--panel); border: 1px solid var(--accent); border-radius: 5px; }
 .loop-offer h2 { font-size: 15px; margin-bottom: 4px; }
 .loop-offer p { margin: 2px 0; }

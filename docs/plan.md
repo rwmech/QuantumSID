@@ -83,17 +83,12 @@ Ten lanes went through the code and about 40 bugs are fixed with cbf4c6c. Found 
 
 - Done and on the boards since 2026-12-23 (2e6e4a0): the pages of the SID, Live, the guide, the small pages, the headings of Looper and Arranger, and the section Assistance with the settings that do not need the steps. How it works and what is open: docs/screen-readers.md.
 - Done and on the board since 2026-12-24 (f56d0a6): the steps as one grid with real focus for Looper, Arranger and Tracker.
-- Next, a lane of its own: next and previous note, speech Short, Normal and Full, "where am I" and "what is in this bar" on request, hear the note under the cursor, the song as a list in words, tones at the end of a lead-in and of a take. Each of them has a button or a setting, and keys that no screen reader takes for itself.
+- Done on 2026-12-24 on lane/reader-steps, not on a board yet: keys from note to note, from beat to beat and to the start of the bar, where am I, what is in this bar, speech Short, Normal and Full, hear the note, the song in words, tones for a take. All under Assistance, all as before from the start. The keys and what they say: docs/screen-readers.md, "Going by ear".
 - Then the blind QA does the same task at each level of speech and counts what is said. Not known until somebody listens to it: what NVDA, JAWS, Narrator, VoiceOver and TalkBack make of it.
-- From the second blind run and the review of the Tracker (2026-12-24), for that lane too. Nothing of it loses notes:
-  - Enter while the song plays says "SID stops" on every press, so nobody knows what it did.
-  - After a stop, Space says "Stopped" without the bar, and the next Space plays from the old start bar, also when the cursor was moved.
-  - After a selection the cursor stays at its end, so a paste of a whole bar can land a step early. A key for the start of the bar is missing.
-  - A paste into the repeat of a short loop says "at bar 2" and goes into bar 1.
-  - Undo of a paste is named as a change of time or pitch. An undo the page can not see is told up to 1.5 s late.
-  - F9 with the band stopped says "Lead-in", the help says only "records".
-  - Said too much: the help for the keys is one block of about 230 words, "10 ticks late" comes twice, a cell reads "8 steps, empty" after Escape. Copy and Delete each exist twice on the Arranger under the same name.
-  - With the cursor in pattern 2, opening a song without an order leaves the Tracker on pattern 2 while the board has pattern 1 open. What is shown, the cursor and the edits agree.
+- The eight points of the second blind run and the review of the Tracker are mended on the same lane: Enter in a song, the bar at a stop, a key for the start of the bar, a paste into a repeat, the undo of a paste, the help of F9, what was said too much or twice, and a song without an order.
+- What Enter does while the song plays, tried with the real looper: the instrument stops at the next bar, and the song cues it at once for the next block that has a pattern for it. Until then Enter does nothing more. It was right to press it once, only the words were wrong, so the board does what it did.
+- For the owner: after a stop, Space starts the song where it was started last, also when the cursor was moved. It says the bar now, and Shift and Space plays from the cursor. Proposed: with the cursor in the rows of the Tracker, Space starts there if it was moved since the stop. Not built.
+- For the owner: Enter on an instrument that is silent until the song brings it back could bring it back at the next bar. Not built.
 
 ## The Arranger, left from its reviews (2026-12-23)
 

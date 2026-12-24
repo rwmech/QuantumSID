@@ -74,7 +74,7 @@ class Engine:
     """The program of loops/loop_host.cpp. One question, one answer."""
 
     def __init__(self):
-        self.program = subprocess.Popen([loops.build_host(mine.cxx)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, universal_newlines=True, bufsize=1)
+        self.program = subprocess.Popen([loops.build_host(mine.cxx)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, universal_newlines=True, encoding="utf-8", bufsize=1)
         self.sent = []
         self.start()
 

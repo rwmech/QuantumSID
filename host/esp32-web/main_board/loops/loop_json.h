@@ -100,6 +100,11 @@ void state(Json &j, const Filled &f);
 // the whole song and name no track. They name the number of the past that the page has seen
 // ("past"), and are refused if it has changed since, so that nobody takes back what he has not seen
 const char *change(band::Looper &l, band::Looper::Host &host, const cJSON *body, uint64_t now);
+// {"do": "hear", "track", "key", "velocity"}: a page wants to hear a note, on the channel of that loop. Only
+// while the band stands still and nothing records or waits to, and it changes no loop. msg: the note, which
+// whoever asks this also ends, kHeardUs later. Null, or why not in words
+constexpr int64_t kHeardUs = 300000;
+const char *hear(const band::Looper &l, const cJSON *body, uint8_t msg[3]);
 // The number for the answer to that request: of the pattern that it names as "slot", or of the open
 // one. The track has to be one there is. The page edits patterns that are not open, and its next
 // edit of the same one needs this number

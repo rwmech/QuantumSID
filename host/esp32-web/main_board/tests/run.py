@@ -48,6 +48,12 @@ C, N, H, W, U, V, K, T, J, B, S, O, P = "conductor.cpp", "conductor.h", "hands.h
 # (test that must fail, file in main_board/ or in common/, original text, text with the bug). A test
 # file in tests/ can have one too, for a mistake that a test radio has to refuse
 BUGS = [
+    # The note at the cursor of a page, which the board ends
+    ("a_page_hears_a_note_that_never_hangs", L, "    if (now_ >= heard_until_ || beat.running) {", "    if (beat.running) {"),
+    ("a_page_hears_a_note_that_never_hangs", L, "    if (now_ >= heard_until_ || beat.running) {", "    if (now_ >= heard_until_) {"),
+    ("a_page_hears_a_note_that_never_hangs", L, "        if (!problem) {\n            let_go();", "        if (!problem) {"),
+    ("a_page_hears_a_note_that_never_hangs", L, "    if (!options && !song && !past && (", "    if (!options && !song && !past && !hears && ("),
+    ("a_first_key_ends_the_note_that_a_page_hears", L, "{\n    let_go();\n    band::Beat beat;", "{\n    band::Beat beat;"),
     # The scenes and the order as the page changes them, and what marks a song as not saved
     ("the_page_edits_the_song_and_takes_it_back", L, "        changed = songs_.changed();\n        if (of_song) {", "        if (of_song) {"),
     ("the_page_edits_the_song_and_takes_it_back", L, "    if (what >= What::Cell) {\n        songs_.restore(", "    if (true) {\n        songs_.restore("),
@@ -88,7 +94,7 @@ BUGS = [
     ("a_loop_that_turns_a_kept_setting_never_marks_the_song", C, "return s.proves(still) && bar >= s.first && bar < s.end;", "return bar >= s.first && bar < s.end;"),
     ("a_loop_that_turns_a_kept_setting_never_marks_the_song", C, "    const int64_t still = std::max(r.changed_at, h.still_from);", "    const int64_t still = h.still_from;"),
     ("a_loop_that_turns_a_kept_setting_never_marks_the_song", L, "    for (int i = 0; i < kPlaces; i++) {\n        band_.loop_turns(i + 1, room_.turns[i].now_is(now_));\n    }\n", ""),
-    ("every_answer_has_the_number_of_the_song", L, "    changed = problem || options || (past && !named) ? 0 : loop_json::answer(looper_, body, track->valueint);\n    if (of_song) {", "    changed = problem || options || (past && !named) ? 0 : loop_json::answer(looper_, body, track->valueint);\n    if (false) {"),
+    ("every_answer_has_the_number_of_the_song", L, "    changed = problem || options || hears || (past && !named) ? 0 : loop_json::answer(looper_, body, track->valueint);\n    if (of_song) {", "    changed = problem || options || hears || (past && !named) ? 0 : loop_json::answer(looper_, body, track->valueint);\n    if (false) {"),
     ("the_answer_is_of_the_pattern_that_was_edited", L, "loop_json::answer(looper_, body, track->valueint)", "looper_.changed(track->valueint, looper_.slot(track->valueint))"),
     ("every_answer_has_the_number_of_the_song", L, "        changed = 0;\n        if (of_song) {", "        changed = 0;\n        if (false) {"),
     ("the_numbers_begin_where_the_start_says", "looping.h", "        songs_.count_from(n);\n", ""),

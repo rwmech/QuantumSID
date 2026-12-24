@@ -41,7 +41,7 @@ TEXT = {"Enter": "\r", "z": "z"}
 
 # Where the cursor of the loop is and every note of the loops this page has
 LOOP = "JSON.stringify([cursor, [...document.querySelectorAll('.loop-row')].map((r) => r.textContent)])"
-NOTES = "document.querySelectorAll('.loop-row .note[style*=\"--v\"]').length"
+NOTES = "document.querySelectorAll('.loop-row :is(.v1, .v2, .v3)').length"
 SHEET = "!!document.getElementById('skins')?.open"
 FOCUS = "document.activeElement.dataset.pick || document.activeElement.id"
 SKIN = "document.documentElement.dataset.skin"

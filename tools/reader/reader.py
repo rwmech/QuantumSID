@@ -137,6 +137,7 @@ KEYS = {  # name: (code, number of the key, text)
     "PageUp": ("PageUp", 33, ""), "PageDown": ("PageDown", 34, ""),
     "ArrowLeft": ("ArrowLeft", 37, ""), "ArrowUp": ("ArrowUp", 38, ""), "ArrowRight": ("ArrowRight", 39, ""), "ArrowDown": ("ArrowDown", 40, ""),
     "-": ("Minus", 189, "-"), "=": ("Equal", 187, "="), "[": ("BracketLeft", 219, "["), "]": ("BracketRight", 221, "]"), "?": ("Slash", 191, "?"),
+    ";": ("Semicolon", 186, ";"), "'": ("Quote", 222, "'"), "\\": ("Backslash", 220, "\\"), "`": ("Backquote", 192, "`"),
 }
 for n in range(1, 13):
     KEYS["F%d" % n] = ("F%d" % n, 111 + n, "")

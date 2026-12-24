@@ -385,7 +385,7 @@
     const two = () => { at(0, 0); type('ArrowDown', { shiftKey: true }); type('ArrowDown', { shiftKey: true }); };
     await does('copy says how much', () => { two(); type('KeyC', { ctrlKey: true }); }, /^1 note copied, 3 steps$/);
     await does('paste says what and where', () => { at(4, 0); type('KeyV', { ctrlKey: true }); }, /^Pasted 1 note at bar 1, step 2$/);
-    await does('undo says what went and where', () => type('KeyZ', { ctrlKey: true }), /^Undone: C 4 gone, .+, bar 1$/);
+    await does('undo says that it was the paste, and where', () => type('KeyZ', { ctrlKey: true }), /^Undone: paste of 1 note, .+, bar 1$/);
     await does('cut says so', () => { two(); type('KeyX', { ctrlKey: true }); }, /^1 note cut, 3 steps$/);
     await does('its undo too', () => type('KeyZ', { ctrlKey: true }), /^Undone: C 4 back, .+, bar 1$/);
     await does('Delete of what is selected says how much', () => { two(); type('Delete'); }, /^1 note deleted, 3 steps$/);

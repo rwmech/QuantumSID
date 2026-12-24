@@ -24,27 +24,33 @@
 'use strict';
 
 // What the keys of the computer do, for the list beside the loops and for the i at the line of the cursor.
-// All that loopKey() of loops.js and key() of tracker.js know, so a new key gets its line here
+// All that loopKey() of loops.js, key() of tracker.js and earKey() of steps.js know, so a new key gets its
+// line here. In groups, since a screen reader is told one at a time
 const KEYS = (() => {
-  const band = [['Space', 'runs and stops the band'], ['Enter', 'in the steps: plays or stops the loop of the instrument'], ['F1 to F8', 'choose an instrument'], ['F9', 'records, and ends it'],
+  const band = [['Space', 'runs and stops the band'], ['Enter', 'in the steps: plays or stops the loop of the instrument. A song brings it back'], ['F1 to F8', 'choose an instrument'], ['F9', 'records, and ends it. With the band stopped it starts it, with one bar of lead-in'],
     ['Shift F9', 'records after the lead-in'], ['Ctrl F9', 'Retry, a take once more'], ['F10', 'takes over from the loop, or gives back'], ['F11', 'mutes the instrument']];
   const type = [['Z to M, Q to P', 'type notes'], ['Shift and a letter', 'one more note in the same step, for a chord'], ['0 to F', 'on a velocity or a knob value: type it, two digits'], ['- and =', 'an octave lower, higher'],
     ['Del, Backspace', 'delete']];
   const change = [['Shift arrows, or drag', 'select. Shift with Page up, Page down, Home and End too'], ['Escape', 'ends the selection'], ['Ctrl A', 'selects all of the pattern'],
     ['Ctrl C, X, V', 'copy, cut, paste'], ['Ctrl up, down', 'a semitone, with Shift an octave']];
+  // They go by their place, as the keys of the notes do
+  const ear = [["; and '", 'the note before, the next note, past the empty steps'], ['[ and ]', 'the beat before, the next beat'], ['\\', 'the start of the bar'], ['` (left of the 1)', 'says where the cursor is'], ['Shift `', 'says what is in this bar']];
   const more = [['Alt up, down', 'move a note by a step'], ['Alt left, right', 'move it by 10 ticks'], ['Ctrl K', 'quantises'], ['Ctrl Z, Ctrl Y', 'undo, redo']];
   return {
-    looper: [...band, ['Arrows', 'move'], ['Page up, down', 'a bar'], ['Home, End', 'first and last row, with Ctrl first and last column'], ['Tab', 'leaves the steps'], ...type, ...change,
-      ['Ctrl left, right', 'shorter, longer'], ...more],
-    tracker: [...band.slice(0, 1), ['Shift Space', 'plays from the bar of the cursor'], ...band.slice(1), ['Arrows', 'move'], ['Ctrl left, right', 'the instrument beside it'], ['Page up, down', 'a bar'],
-      ['Home, End', 'first and last row, with Ctrl first and last column'], ['Tab', 'leaves the rows'], ['Escape', 'in the rows ends the selection, in any other control goes back to the cursor'], ...type,
-      ['Insert', 'puts a row in'], ['Shift Del', 'takes a row out'], ...change.filter(([k]) => k !== 'Escape'), ['Ctrl Shift left, right', 'shorter, longer'], ...more],
+    looper: [['The band', band], ['Moving', [['Arrows', 'move'], ['Page up, down', 'a bar'], ['Home, End', 'first and last row, with Ctrl first and last column'], ['Tab', 'leaves the steps']]], ['By ear', ear],
+      ['Writing', type], ['Selecting', change], ['Changing', [['Ctrl left, right', 'shorter, longer'], ...more]]],
+    tracker: [['The band', [...band.slice(0, 1), ['Shift Space', 'plays from the bar of the cursor'], ...band.slice(1)]],
+      ['Moving', [['Arrows', 'move'], ['Ctrl left, right', 'the instrument beside it'], ['Page up, down', 'a bar'], ['Home, End', 'first and last row, with Ctrl first and last column'], ['Tab', 'leaves the rows'],
+        ['Escape', 'in the rows ends the selection, in any other control goes back to the cursor']]], ['By ear', ear],
+      ['Writing', [...type, ['Insert', 'puts a row in'], ['Shift Del', 'takes a row out']]], ['Selecting', change.filter(([k]) => k !== 'Escape')], ['Changing', [['Ctrl Shift left, right', 'shorter, longer'], ...more]]],
   };
 })();
-const keysInWords = (list) => list.map(([k, what]) => k + ': ' + what + '.').join('\n');
+const keyLines = (list) => list.map(([k, what]) => k + ': ' + what + '.');
+const keysInWords = (groups) => groups.map(([title, list]) => [title, ...keyLines(list)].join('\n')).join('\n');
+const keysInParts = (groups) => groups.map(([title, list]) => title + '. ' + keyLines(list).join(' '));
 Object.assign(HELP, {
-  'loop_keys': ['Keys of the computer', keysInWords(KEYS.looper), 'They work from anywhere on this page, but not in a field, the order or the scenes. Click a bar above a loop to pick it, drag it to move it, and with Alt to copy it.'],
-  'trk_keys': ['Keys of the rows', keysInWords(KEYS.tracker), 'They work from anywhere on this page, but not in a field, the order or the scenes. Those have an i of their own.'],
+  'loop_keys': ['Keys of the computer', keysInWords(KEYS.looper), 'They work from anywhere on this page, but not in a field, the order or the scenes. Click a bar above a loop to pick it, drag it to move it, and with Alt to copy it.', keysInParts(KEYS.looper)],
+  'trk_keys': ['Keys of the rows', keysInWords(KEYS.tracker), 'They work from anywhere on this page, but not in a field, the order or the scenes. Those have an i of their own.', keysInParts(KEYS.tracker)],
 });
 
 const LOOK = (() => {
@@ -124,6 +130,7 @@ const LOOK = (() => {
       el('div', { className: 'loop-top' }, transport(), el('dialog', { className: 'loop-shelf', tabIndex: -1, data: { box: 'shelf' } })),
       el('div', { className: 'loop-recover notice', hidden: true, role: 'group', 'aria-label': 'Recovery copies', data: { show: 'recover' } }),
       song(),
+      el('section', { className: 'song-words', hidden: true, 'aria-label': 'The song in words', data: { box: 'words' } }),
       el('div', { className: 'loop-offer', hidden: true, role: 'region', 'aria-label': 'What is in the MIDI file', data: { box: 'song' } }),
       show('kept', 'p', 'notice loop-notice'),
       barPanel(),
@@ -135,7 +142,7 @@ const LOOK = (() => {
           el('h2', { className: 'sr' }, 'Loops'),
           el('ol', { className: 'loop-list', 'aria-label': 'Loops', data: { box: 'list' } }),
           el('div', { className: 'loop-keys' }, el('h2', {}, 'On the computer keyboard'),
-            el('dl', {}, ...[...KEYS.looper, ['Click a bar', 'pick it'], ['Drag a bar', 'move it, with Alt copy it']].flatMap(([k, what]) => [el('dt', {}, k), el('dd', {}, what)])))),
+            el('dl', {}, ...[...KEYS.looper.flatMap(([, list]) => list), ['Click a bar', 'pick it'], ['Drag a bar', 'move it, with Alt copy it']].flatMap(([k, what]) => [el('dt', {}, k), el('dd', {}, what)])))),
         el('div', { className: 'loop-one' },
           el('div', { className: 'loop-head' }, el('h1', { 'aria-level': 2 }, show('name'), el('span', { className: 'sr' }, ', notes')), show('about', 'span', 'quiet'),
             el('div', { className: 'loop-patterns' }, el('h3', { className: 'sr' }, 'Pattern'), small('Pattern', 'loop_pattern'), el('div', { className: 'loop-set', role: 'group', 'aria-label': 'Pattern', data: { show: 'patterns' } }),

@@ -325,6 +325,25 @@ const char *change(Looper &l, Looper::Host &host, const cJSON *body, uint64_t no
     return nullptr;
 }
 
+const char *hear(const Looper &l, const cJSON *body, uint8_t msg[3])
+{
+    int track, key, velocity;
+    if (!whole(body, "track", 0, band::kTracks - 1, track) || !whole(body, "key", 0, 127, key) || !whole(body, "velocity", 1, 127, velocity)) {
+        return kNonsense;
+    }
+    bool busy = l.clock().running();
+    for (int i = 0; i < band::kTracks; i++) {
+        busy = busy || l.recording(i);
+    }
+    if (busy) {
+        return "A note is heard only while the band stands still and nothing records";
+    }
+    msg[0] = static_cast<uint8_t>(0x90 | l.settings(track).channel);
+    msg[1] = static_cast<uint8_t>(key);
+    msg[2] = static_cast<uint8_t>(velocity);
+    return nullptr;
+}
+
 uint32_t answer(const Looper &l, const cJSON *body, int track)
 {
     int slot;

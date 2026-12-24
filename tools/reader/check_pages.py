@@ -912,8 +912,8 @@ class Pages:
         for page in ("sid", "band"):
             if self.args.only not in (None, page):
                 continue
-            wanted = ["spoken", "letters", "tabs"] if page == "sid" else ["spoken", "digits", "steps", "tabs"]
-            first = {"spoken": "all", "letters": "anywhere", "digits": "anywhere", "steps": "anywhere", "tabs": "off"}
+            wanted = ["spoken", "letters", "tabs"] if page == "sid" else ["spoken", "digits", "steps", "tabs", "speech", "hear", "ear", "words", "tones"]
+            first = {"spoken": "all", "letters": "anywhere", "digits": "anywhere", "steps": "anywhere", "tabs": "off", "speech": "normal", "hear": "off", "ear": "off", "words": "off", "tones": "off"}
             self.open(page, "#settings")
             shown = self.js("$$('#assist fieldset').filter((f) => f.checkVisibility()).map((f) => f.querySelector('input:checked').name.slice(7) + ' ' + f.querySelector('input:checked').value)")
             self.test("%s: Assistance has its settings, all as before" % page, shown == ["%s %s" % (n, first[n]) for n in wanted], shown)

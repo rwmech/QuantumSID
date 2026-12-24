@@ -453,14 +453,14 @@ How the lengths are worked out:
 | `main/band_search.h` | when to look for main boards on other channels |
 | `main/status_light.cpp`, `main/light_mix.h` | the light on the board: its task, and which colour it has when |
 | `main/text.cpp`, `main/timing.h`, `main/order.h`, `main/kept_room.h` | small parts without ESP-IDF, so a PC can test them |
-| `web/help.js` | all help texts of the page |
+| `web/help.js` | all help texts of the page. A text with a fourth part, a list, is read out one entry at a time |
 | `web/skins.css`, `web/skin.js` | the skins and the Skin sheet, for both pages |
 | `web/guide.js`, `web/guide.css`, `web/tours.js` | the guided tours, `tours.js` made from `docs/manuals/sid.md` |
 | `main_board/`, `web_main/` | the firmware and the page of the main board, see [its README](main_board/README.md) |
 | `tools/web_parts.py` | puts the files of either page together |
 | `tests/` | PC tests |
 | `tools/build_web.py` | packs `web/` during the build |
-| `ASSIST` in `web/app.js` | the settings under Assistance, for screen readers and the keyboard alone, one entry each. A browser remembers them |
+| `ASSIST` in `web/app.js` | the settings under Assistance, for screen readers and the keyboard alone, one entry each. Those of the steps are added in `web_main/steps.js`. A browser remembers them |
 | `tools/check_skins.py` | contrast of every skin, run by the build |
 | `tools/tools_test.py` | tests of the tools, run by `tests/run.py` |
 | `tools/build_id.py` | the commit of the build, for the header of the page. The synth and the MIDI bridge use it too |
