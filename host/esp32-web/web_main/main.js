@@ -115,13 +115,13 @@ function showState() {
 function showConnections() {
   const here = units().filter((u) => u.here).length;
   const all = units().length;
-  const keyboard = state.usb.state === 'ready';
+  const keyboard = state.usb.state === 'ready', lost = !$('offline').hidden;
   for (const [id, on, words] of [
-    ['lamp-units', here > 0, !all ? 'No instruments' : (here === all ? here : here + ' of ' + all) + (all === 1 ? ' instrument' : ' instruments')],
-    ['lamp-midi', keyboard, keyboard ? 'Keyboard' : 'No keyboard'],
+    ['lamp-units', here > 0, lost ? 'Instruments' : !all ? 'No instruments' : (here === all ? here : here + ' of ' + all) + (all === 1 ? ' instrument' : ' instruments')],
+    ['lamp-midi', keyboard, keyboard || lost ? 'Keyboard' : 'No keyboard'],
   ]) {
-    const more = id === 'lamp-midi' && on ? ' connected' : '';  // the lamp says that to the eye
-    $(id).classList.toggle('on', on);
+    const more = lost ? UNKNOWN : id === 'lamp-midi' && on ? ' connected' : '';  // the lamp says that to the eye
+    $(id).classList.toggle('on', on && !lost);
     if ($(id).textContent !== words + more) $(id).replaceChildren(words, ...(more ? [el('span', { className: 'sr' }, more)] : []));
   }
   const problem = {
@@ -268,16 +268,18 @@ function buildCard({ place, id }) {
     tell(u, 'rename', { name: c.name.value });  // empty: by its kind again
   };
   c.name.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' && e.key !== 'Enter') return;
     if (e.key === 'Escape') c.name.value = unitName(place);
-    if (e.key === 'Enter') rename();
+    e.preventDefault();  // or Enter would press the key that has the focus now
+    goTo(usable(c.pick) ? c.pick : c.card);  // leaves the field, which sends the name and closes the keyboard of a tablet
   });
   c.name.addEventListener('blur', rename);
   c.always = el('input', { type: 'checkbox', onchange: () => tell(u, 'always', { on: c.always.checked }) });
   c.shares = el('input', { type: 'checkbox', onchange: () => tell(u, 'set', { number: SHARES, value: c.shares.checked ? 1 : 0 }) });
   c.about = el('p', { className: 'quiet' });
   c.who = el('p', { className: 'who' });
-  c.play = el('button', { className: 'key', data: { map: 'tune ' + place }, onclick: () => tell(u, 'tune', { what: 'toggle' }) }, icon('play'));
-  c.halt = el('button', { className: 'key', data: { map: 'tunestop ' + place }, onclick: () => tell(u, 'tune', { what: 'stop' }) }, icon('stop'));
+  c.play = el('button', { className: 'key', data: { map: 'tune ' + place }, onclick: () => askTune(u, { what: 'toggle' }) }, icon('play'));
+  c.halt = el('button', { className: 'key', data: { map: 'tunestop ' + place }, onclick: () => askTune(u, { what: 'stop' }) }, icon('stop'));
   c.title = el('button', { className: 'tune-name', onclick: () => {
     tuneLists.delete(id);
     c.near = null;
@@ -294,7 +296,7 @@ function buildCard({ place, id }) {
   c.voiceBox = el('div', { className: 'pair voices', role: 'group', 'aria-label': 'Voices of the tune' }, named('Voices', 'voices'), ...c.voices);
   const song = (by) => {
     const t = unitAt(place)?.tune;
-    if (t) tell(u, 'tune', { what: 'play', tune: t.id, song: clamp(t.song + by, 1, t.songs) });
+    if (t) askTune(u, { what: 'play', tune: t.id, song: clamp(t.song + by, 1, t.songs) });
   };
   c.songBack = el('button', { className: 'key', onclick: () => song(-1) }, icon('prev'));
   c.songOn = el('button', { className: 'key', onclick: () => song(1) }, icon('next'));
@@ -336,6 +338,8 @@ async function remove(u) {
   if (await ask('Remove ' + unitName(u.place) + ' from the band?', { message: then + ' This board forgets its name and place. Its knobs stay, and work again when you add it.', yes: 'Remove' })) {
     unfolded.delete(u.id);
     toldNear.add(u.id);  // that it is gone is said, not also that it is nearby
+    removed = u.id;
+    goTo($('plays'));  // and not on to the next instrument, whose key says Remove as well
     tell(u, 'remove');
   }
 }
@@ -385,6 +389,7 @@ const met = new Map();        // by id: what it was told to be, its name, and si
 const toldNear = new Set();   // ids that were said to be nearby
 let metAll = false;           // the first state has been seen
 let added = '';               // id of the one that Add was pressed for on this page
+let removed = '';             // and Remove
 
 function tellUnits() {
   const now = performance.now(), news = [], loud = assist('spoken') === 'all';
@@ -406,16 +411,39 @@ function tellUnits() {
   for (const [id, m] of met) {
     if (units().some((u) => u.id === id)) continue;
     met.delete(id);
-    news.push(m.name + ' is out of the band');
+    if (loud || id === removed) news.push(m.name + ' is out of the band');
   }
+  const keys = keyboardNews(), tune = tuneNews();
+  if (keys) news.push(keys);
+  if (tune) news.push(tune);
   metAll = true;
   if (news.length) say(news.join('. '));
 }
 
+// A tune that was started, paused or stopped on this page: '' or what is said once the instrument has done it
+let tuneAsked = null;
+async function askTune(u, more) {
+  const mine = tuneAsked = { id: u.id, ...more, was: PLAYING.includes(unitAt(u.place)?.tune?.phase), until: Infinity };
+  const done = await tell(u, 'tune', more);
+  if (done) mine.until = performance.now() + 4000;
+  else if (tuneAsked === mine) tuneAsked = null;  // and the toast says why
+}
+function tuneNews() {
+  const a = tuneAsked, u = a && units().find((x) => x.id === a.id), t = u?.tune;
+  if (!t) return '';
+  const plays = t.phase === 'playing';
+  const done = a.what === 'stop' ? t.phase === 'none' : a.what === 'toggle' ? (a.was ? !PLAYING.includes(t.phase) : plays) : plays && t.id === a.tune && (!a.song || t.song === a.song);
+  if (!done && performance.now() < a.until) return '';
+  tuneAsked = null;
+  const title = t.name || 'a tune';
+  return t.phase === 'none' ? 'Stopped on ' + u.name : plays ? u.name + ' plays ' + title + (a.song ? ', song ' + t.song + ' of ' + t.songs : '') : t.phase === 'paused' ? 'Paused on ' + u.name + ', ' + title : '';
+}
+
+const PLAYING = ['playing', 'loading', 'waiting'];
 function showTune(u, c) {
   const t = u.tune;
   const none = t.phase === 'none';
-  const playing = ['playing', 'loading', 'waiting'].includes(t.phase);
+  const playing = PLAYING.includes(t.phase);
   c.play.querySelector('use').setAttribute('href', playing ? '#i-pause' : '#i-play');
   c.play.classList.toggle('lit', playing);
   c.play.setAttribute('aria-label', (playing ? 'Pause' : 'Play') + ' the tune on ' + u.name);
@@ -484,7 +512,7 @@ const MOST_SONG_KEYS = 24;  // a file with more songs gets a field for the numbe
 
 function tuneRow(u, t, [ms, how] = [0, '']) {
   const songs = songsOf(t.songs);
-  return el('li', {}, el('button', { data: { tune: t.id }, onclick: () => tell(u, 'tune', { what: 'play', tune: t.id, song: 0 }) },
+  return el('li', {}, el('button', { data: { tune: t.id }, onclick: () => askTune(u, { what: 'play', tune: t.id, song: 0 }) },
     el('span', {}, el('b', {}, tuneTitle(t)), el('small', { className: 'quiet' }, [listText(t.author), listText(t.year), songs > 1 ? songs + ' songs' : ''].filter(Boolean).join(', '))),
     el('span', { className: 'time' }, ms ? (how === 'about' ? 'about ' : '') + minutes(ms) : '')));
 }
@@ -496,14 +524,14 @@ function songKeys(u, t, songs) {
   if (songs <= MOST_SONG_KEYS) {
     box.append(...Array.from({ length: songs }, (_, i) => el('button', {
       className: 'key', data: { song: i + 1 }, 'aria-pressed': i + 1 === t.song, 'aria-label': 'Song ' + (i + 1) + ' of ' + songs + ' on ' + u.name,
-      onclick: () => tell(u, 'tune', { what: 'play', tune: t.id, song: i + 1 }),
+      onclick: () => askTune(u, { what: 'play', tune: t.id, song: i + 1 }),
     }, String(i + 1))));
     return box;
   }
   const field = el('input', { type: 'number', min: 1, max: songs, step: 1, value: t.song, inputMode: 'numeric', 'aria-label': 'Song of ' + songs + ' on ' + u.name });
   field.addEventListener('change', () => {
     const n = Number(field.value);
-    if (Number.isInteger(n) && n >= 1 && n <= songs) tell(u, 'tune', { what: 'play', tune: t.id, song: n });
+    if (Number.isInteger(n) && n >= 1 && n <= songs) askTune(u, { what: 'play', tune: t.id, song: n });
     else field.value = unitAt(u.place)?.tune?.song ?? t.song;
   });
   box.append(field, el('span', {}, 'of ' + songs));
@@ -525,7 +553,10 @@ function drawTunes(place) {
     : !u.address ? 'This instrument plays by radio, but is not on the network of this board yet, so its list is not here. Play starts the tune that was chosen last.' : '';
   const list = tuneLists.get(u.id);
   if (!c.find) {
-    c.find = el('input', { type: 'search', placeholder: 'Search title or author', 'aria-label': 'Search the tunes on ' + u.name, autocomplete: 'off', oninput: () => drawTunes(place) });
+    c.find = el('input', { type: 'search', placeholder: 'Search title or author', 'aria-label': 'Search the tunes on ' + u.name, autocomplete: 'off', oninput: () => {
+      drawTunes(place);
+      sayFound(() => c.found && (c.found === 1 ? '1 tune' : c.found + ' tunes') + ' found' + (c.found > MOST_TUNES ? ', the first ' + MOST_TUNES + ' are listed' : ''));
+    } });
     c.tuneRows = el('ol', { className: 'tune-list', 'aria-label': 'Tunes on ' + u.name });
     c.tuneWords = el('p', { className: 'quiet', role: 'status' });
     c.reload = el('button', { className: 'key', onclick: () => { loadTunes(c.u); drawTunes(place); } }, 'Load the list again');
@@ -537,11 +568,13 @@ function drawTunes(place) {
     const about = [t.title, t.author, t.year, t.name].map(listText).join(' ').toLowerCase();
     return words.every((w) => about.includes(w));
   });
+  c.found = fits.length;
   setHidden(c.find, !all.length, c.title);
   setHidden(c.reload, !!why || !!list?.asking, c.title);
   text(c.tuneWords, why || (list?.asking ? 'Asking the instrument' : list?.problem ? list.problem + '. Play starts the tune that was chosen last.'
     : !all.length ? 'There is no tune on it yet. Put some there on its own page.' : !fits.length ? 'No tune matches that search.'
       : fits.length > MOST_TUNES ? 'The first ' + MOST_TUNES + ' of ' + fits.length + ' tunes. Search to find the others.' : ''));
+  c.tuneWords.setAttribute('aria-live', fits.length ? 'off' : 'polite');  // how many is said by the search
   const rows = fits.slice(0, MOST_TUNES).map((t) => tuneRow(c.u, t, list.lengths.get(t.id)));
   drawAgain(c.tuneRows, () => c.tuneRows.replaceChildren(...rows), c.title);
   c.plays = null;
@@ -736,9 +769,10 @@ function buildUnits() {
   $('scan').addEventListener('click', scan);
   $('unit-prev').addEventListener('click', () => turnTo('step', { by: -1 }));
   $('unit-next').addEventListener('click', () => turnTo('step', { by: 1 }));
-  $('units').addEventListener('keydown', (e) => {  // 1 to 8 on the computer keyboard, with the focus in this list
+  addEventListener('keydown', (e) => {  // 1 to 8 on the computer keyboard. From anywhere, or only in the list: Assistance
     if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || $('live-screen').hidden || $('ask').open || !$('mapper').hidden) return;
     if (e.target.closest?.('select, input:not([type="range"], [type="checkbox"])')) return;
+    if (assist('digits') === 'list' && !$('units').contains(e.target)) return;
     const place = Number(e.key);
     if (place && unitAt(place)) turnTo('choose', { place });
   });
@@ -1147,6 +1181,7 @@ function showScreen() {
   const name = SCREENS.includes(wanted) ? wanted : now || 'live';
   if (state) showSetup();
   if (name === now) return;
+  if (now) quietFor(1500);
   closeMapper();
   for (const s of SCREENS) $(s + '-screen').hidden = s !== name;
   for (const link of $$('nav a')) {

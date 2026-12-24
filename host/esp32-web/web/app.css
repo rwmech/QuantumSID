@@ -146,12 +146,13 @@ input[type="checkbox"] { -webkit-appearance: none; appearance: none; width: 18px
 input[type="checkbox"]:checked { border-color: var(--lit-edge); background: var(--accent); box-shadow: var(--lit-glow); }
 input[type="checkbox"]:checked::before { content: ""; display: block; height: 100%; background: var(--on-accent); clip-path: polygon(10% 50%, 24% 36%, 41% 54%, 76% 16%, 90% 30%, 41% 82%); }
 .check { display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer; }
+:is(select, input)[aria-disabled="true"] { pointer-events: none; }  /* off, but it still has the focus: setOff() in app.js */
 .choice { display: flex; flex-wrap: wrap; }
 .choice legend { color: var(--quiet); padding: 0 0 5px; }
 .choice label { position: relative; cursor: pointer; }
 .choice input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
 .choice span { display: block; padding: 6px 13px; margin-left: -1px; background: var(--sheen) var(--well); border: 1px solid var(--edge); }
-.choice legend + label span { margin-left: 0; border-radius: var(--radius) 0 0 var(--radius); }
+.choice :is(legend, legend + p) + label span { margin-left: 0; border-radius: var(--radius) 0 0 var(--radius); }
 .choice label:last-child span { border-radius: 0 var(--radius) var(--radius) 0; }
 .choice input:hover + span { background-color: var(--hover); }
 .choice input:checked + span { background-color: var(--accent); border-color: var(--lit-edge); color: var(--on-accent); box-shadow: var(--lit-glow); position: relative; }
@@ -470,6 +471,7 @@ kbd { min-width: 23px; padding: 1px 4px 2px; margin-bottom: 3px; border-radius: 
 .columns h2:not(:first-child) { margin-top: 18px; }
 #wifi-head { display: flex; align-items: center; gap: 10px; margin-top: 18px; }  /* the guide mark stands beside the heading, or it would be read as a part of it */
 #assist { display: grid; gap: 14px; justify-items: start; margin-top: 18px; }
+#assist fieldset > p { flex-basis: 100%; margin-bottom: 8px; }
 .columns .bar > h2 { margin-right: auto; }
 .device p { max-width: 70ch; margin-top: 10px; }
 .rows li { display: flex; align-items: center; gap: 16px; border-top: 1px solid var(--line); min-height: 44px; padding: 6px 0; }
@@ -644,7 +646,7 @@ dialog .bar { justify-content: flex-end; margin-top: 8px; }
 .info { position: relative; flex: none; width: 18px; height: 18px; padding: 0; border: 1px solid var(--edge); border-radius: 50%; background: none; color: var(--quiet); font: 600 12px/16px Georgia, serif; text-align: center; cursor: help; }
 .info::after { content: ""; position: absolute; inset: -6px; }
 .info:hover { border-color: var(--lit-edge); color: var(--value); }
-.info[aria-expanded="true"] { background: var(--accent); border-color: var(--lit-edge); color: var(--on-accent); }
+.info.shows { background: var(--accent); border-color: var(--lit-edge); color: var(--on-accent); }
 .patch-do .info { align-self: center; margin: 0 6px; }
 .bar > .named { margin-right: auto; }
 #help { position: fixed; left: 0; top: 0; z-index: 7; width: min(310px, calc(100vw - 16px)); padding: 11px 14px 13px; background: var(--raised); border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: 0 8px 28px var(--shade); font-size: 15px; line-height: 1.4; }
@@ -863,12 +865,13 @@ dialog .bar { justify-content: flex-end; margin-top: 8px; }
 /* A window as low as this is a page zoomed in to 200 % or a phone on its side. What stays on the screen
    would fill half of it, so it scrolls along */
 @media (max-height: 600px) {
-  .deck, #keys, #browser, .folded #browser, .folded .patch-pick { position: static; }
+  .deck, #keys, .folded .patch-pick { position: static; }
+  #browser, .folded #browser { position: relative; top: 0; }  /* its key is placed in it */
 }
 /* Colours forced by the system: a key that is down, and what is chosen, take its colour for that */
 @media (forced-colors: active) {
-  .key:is(:active, .lit, [aria-pressed="true"]), .choice input:checked + span, nav a[aria-current], [role="tab"][aria-selected="true"], .info[aria-expanded="true"],
-  .map-key.on, tr[aria-current] .tune, .sound button[aria-current], .tune-list button[aria-current="true"] { forced-color-adjust: none; background: Highlight !important; color: HighlightText !important; border-color: Highlight !important; }
+  .key:is(:active, .lit, [aria-pressed="true"]), .choice input:checked + span, nav a[aria-current], [role="tab"][aria-selected="true"], .info.shows,
+  .map-key.on, .tune[aria-current], .sound button[aria-current], .tune-list button[aria-current="true"] { forced-color-adjust: none; background: Highlight !important; color: HighlightText !important; border-color: Highlight !important; }
   .key:is(:disabled, [aria-disabled="true"]) { color: GrayText; border-color: GrayText; }
   .chosen, .chosen-unit, #sounds-screen .muted { outline: 2px solid Highlight; }
 }

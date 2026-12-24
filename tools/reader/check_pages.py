@@ -14,7 +14,10 @@
 #            heading of level 1 that says which one it is, and opening it gives at most 1 message
 #   press    every control is pressed with a real key, and the focus must not fall off the page
 #   sounds   choosing a sound with the keyboard gives at most 2 messages
-#   tasks    adding an instrument, one that goes and comes back, the guide, the help, the digits, the tempo
+#   tasks    adding an instrument, one that goes and comes back, the guide, the help, the digits, the tempo,
+#            what plays, the volume, a search, the keyboard, going to another screen, the first setup,
+#            the name of an instrument, messages at the same moment, the fold key in a low window,
+#            the i that Tab only passes, on the Looper too
 #   assist   the settings under Assistance: on, off, after a reload and in a browser that keeps nothing
 #
 # Ends with 1 if something is wrong. What is known and belongs to a part of the page that another
@@ -77,6 +80,11 @@ SCREENS = [
     ("bridge", "MIDI bridge", "", "", True),
     ("synth", "Synth", "", "", True),
 ]
+AREAS = {  # the headings of level 2 that a screen has at least, one for each area
+    "Player": ["Live view of the sound chip", "Tunes", "Playback"],
+    "Sounds": ["Panel with the list of sounds", "The three voices, live", "Piano", "Playback"],
+    "Live": ["Clock", "Setup", "Instruments nearby"],
+}
 KNOWN = [  # (screen, kind of fault, words in it): waits for the change that has the part open
     ("looper, Arranger", "no name", "table"),
     ("looper, ", "heading", ""),
@@ -101,7 +109,7 @@ LIST = r"""(() => {
 })()"""
 AT = r"""(() => { const e = document.activeElement; return !e || e === document.body || e === document.documentElement ? '' :
   e.localName + '#' + e.id + ' "' + (e.getAttribute('aria-label') || e.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 50) + '"'; })()"""
-TOPS = r"""[...document.querySelectorAll('h1, [role=heading]')].filter((e) => e.checkVisibility() && !e.closest('[aria-hidden=true]') &&
+TOPS = r"""[...document.querySelectorAll('h1, h2, [role=heading]')].filter((e) => e.checkVisibility() && !e.closest('[aria-hidden=true]') &&
   (e.getAttribute('aria-level') || e.localName.slice(1)) === '1').map((e) => e.textContent.replace(/\s+/g, ' ').trim())"""
 # Something lies over the page and wants Escape
 OVER = "!!document.querySelector('dialog[open], #guide-card:not([hidden]), #mapper:not([hidden]), :popover-open')"
@@ -215,6 +223,10 @@ class Pages:
                     self.fault("%s, %s" % (page, name), "talks", "%d messages when it opens: %s" % (len(loose), loose[:8]))
                 if len(tops) != 1 or name.split()[-1] not in tops[0]:
                     self.fault("%s, %s" % (page, name), "heading", "of level 1: %s" % tops)
+                areas = self.js(TOPS.replace("=== '1'", "=== '2'"))
+                missing = [a for a in AREAS.get(name, []) if a not in areas]
+                if missing:
+                    self.fault("%s, %s" % (page, name), "heading", "of level 2 is missing: %s" % missing)
             if do:
                 self.js("void (%s)" % do)
                 time.sleep(.8)
@@ -295,7 +307,34 @@ class Pages:
 
     # The tasks of docs/screen-readers.md --------------------------------------------------------------
 
+    def passing(self):
+        """Tab onto an i says its name and nothing of its text. Enter and Space open it, Escape closes it."""
+        for page, where in (("sid", "#sounds"), ("band", "#live"), ("looper", "#looper")):
+            if self.args.only not in (None, page):
+                continue
+            self.open(page, where)
+            time.sleep(1.8)
+            self.js("""(() => { const all = [...document.querySelectorAll('a[href], button, input, select')].filter((e) => e.tabIndex >= 0 && !e.disabled && e.type !== 'radio' && e.checkVisibility());
+              all[all.findIndex((e, i) => i > 8 && e.matches('.info')) - 1].focus(); })()""")
+            since = self.mark()
+            for _ in range(4):
+                self.key("Tab", .1)
+                if self.js("document.activeElement.matches('.info')"):
+                    break
+            time.sleep(1)
+            root, nodes = self.reader.tree()
+            n = self.reader.focus_of(root, nodes)
+            words = self.reader.spoken(n) if n else "nothing"
+            self.test("%s: Tab onto an i says no more than its name" % page, words.startswith("Help: ") and "description" not in words and "expanded" not in words and not self.said(since), "%s | %s" % (words, self.said(since)))
+            for key in ("Enter", "Space"):
+                since = self.mark()
+                self.key(key, .8)
+                self.test("%s: %s reads its text, once" % (page, key), len(self.said(since)) == 1 and self.js("document.activeElement.getAttribute('aria-expanded')") == "true", self.said(since))
+                self.key("Escape", .4)
+                self.test("%s: Escape closes it and stays there" % page, self.js("document.getElementById('help').hidden && document.activeElement.matches('.info[aria-expanded=false]')"), self.js(AT))
+
     def tasks(self):
+        self.passing()
         if self.args.only in (None, "band"):
             self.band()
         if self.args.only in (None, "sid"):
@@ -345,17 +384,191 @@ class Pages:
         self.js("$$('#units .number')[0].click()")
         time.sleep(.8)
         self.focus("nav a")
-        self.key("2", .8)
-        self.test("a digit does nothing outside of the list of instruments", self.js(chosen) == 1, self.js(chosen))
-        self.focus("#units .number")
         since = self.mark()
         self.key("2", .8)
-        self.test("in the list it chooses", self.js(chosen) == 2, self.js(chosen))
+        self.test("a digit chooses an instrument from anywhere on Live", self.js(chosen) == 2, self.js(chosen))
         self.test("and says so", self.heard(since, "^You play", 3), self.said(since))
         self.guide()
         self.offer("band", "#live")
+        self.name()
+        self.at_once()
+        self.band_plays()
+
+    def name(self):
+        """Enter leaves the field, so that what is typed next is no part of the name."""
+        self.open("band", "#live")
+        time.sleep(1)
+        self.js("$$('#units .number')[0].click()")
+        time.sleep(.8)
+        for key in ("Enter", "Escape"):
+            self.focus("#units .name")
+            self.js("document.activeElement.select()")
+            self.key("x" if key == "Enter" else "y", .1)
+            self.key(key, 1)
+            self.test("%s leaves the name for its card" % key, self.js("!document.activeElement.matches('.name') && !!document.activeElement.closest('#units .unit')"), self.js(AT))
+            self.test("and the name is x", self.js("[units()[0].name, $$('#units .name')[0].value]") == ["x", "x"], self.js("units()[0].name"))
+            self.test("nothing else was pressed", self.js("state.band.chosen") == 1)
+        self.key("2", 1)
+        self.test("and a digit after it chooses", self.js("units()[0].name + ' ' + state.band.chosen") == "x 2", self.js("units()[0].name + ' ' + state.band.chosen"))
+
+    def at_once(self):
+        """Results and errors at the same moment: no error is lost."""
+        since = self.mark()
+        self.js("say('Error one', true); say('Saved'); say('Error two', true)")
+        time.sleep(2.5)
+        said = " / ".join(self.said(since))
+        self.test("two errors and a result at the same moment are all said", all(w in said for w in ("Error one", "Error two", "Saved")), said)
+        since = self.mark()
+        self.js("hush = () => true; say('Error three', true); say('Error four', true); say('Kept')")
+        time.sleep(.8)
+        self.test("nothing is said while it has to be silent", not self.said(since), self.said(since))
+        self.js("hush = () => false")
+        time.sleep(1.5)
+        said = " / ".join(self.said(since))
+        self.test("and afterwards no error is missing", all(w in said for w in ("Error three", "Error four", "Kept")), said)
+
+    def words(self, name, since, words, most=1):
+        """It is said, and not more than that."""
+        there = self.heard(since, words, 6)
+        time.sleep(.8)
+        said = self.said(since)
+        self.test(name, there and len(said) <= most, said)
+
+    def steps(self, selector):
+        """Each press of an arrow on a fader changes what a reader says of it."""
+        self.focus(selector)
+        heard = [self.js("document.activeElement.getAttribute('aria-valuetext')")]
+        for key in ("Down", "Down", "Down", "Up", "Up"):
+            self.key(key, .15)
+            heard.append(self.js("document.activeElement.getAttribute('aria-valuetext')"))
+        self.test("%s: each press of an arrow is heard" % selector, all(a != b for a, b in zip(heard, heard[1:])), heard)
+
+    def click(self, x, y):
+        for what in ("mouseMoved", "mousePressed", "mouseReleased"):
+            self.reader.web.call("Input.dispatchMouseEvent", type=what, x=x, y=y, button="none" if what == "mouseMoved" else "left", clickCount=1)
+        time.sleep(.4)
+
+    def keyboard(self, page):
+        since = self.mark()
+        self.fetch("/__plug?0")
+        self.words("%s: that the keyboard is unplugged is said" % page, since, "is unplugged$")
+        since = self.mark()
+        self.fetch("/__plug?1")
+        self.words("%s: and that it is connected" % page, since, "is connected$")
+
+    def lamps(self, page):
+        self.js("window.lampsThen = null; { const was = showOffline; window.showOffline = (on) => { was(on); if (on) window.lampsThen = $$('.lamps li').map((e) => e.textContent + (e.classList.contains('on') ? ' lit' : '')); }; }")
+        self.js("socket.close()")
+        time.sleep(.5)
+        lamps = self.js("window.lampsThen")
+        self.test("%s: without a connection no lamp says that something is connected" % page, bool(lamps) and all("not known" in w and "lit" not in w for w in lamps), lamps)
+        time.sleep(3)
+
+    def go(self, page, name):
+        """To another screen with the link at the top: what stands there is no news."""
+        self.focus("nav a[href='#%s']" % name)
+        since = self.mark()
+        self.key("Enter", 2.2)
+        said = self.said(since)
+        self.test("%s: going to %s says nothing by itself" % (page, name), not said, said)
+
+    def sid_plays(self):
+        self.open("sid", "#play")
+        time.sleep(1.8)
+        self.js("$$('#tunes .tune').find((e) => !e.closest('tr.playing')).focus()")
+        title = self.js("document.activeElement.textContent")
+        since = self.mark()
+        self.key("Enter")
+        self.words("Enter on a tune says which one plays, once", since, "^Plays " + re.escape(title) + "$")
+        self.test("and its key is the current one, alone", self.js("$$('#tunes .tune[aria-current=true]').map((e) => e.textContent)") == [title])
+        for selector, words in (("#toggle", "^Paused, " + re.escape(title)), ("#toggle", "^Plays " + re.escape(title)), ("#next", "^Plays "), ("#stop", "^Stopped$")):
+            self.focus(selector)
+            since = self.mark()
+            self.key("Enter")
+            self.words("%s says what is so then" % selector, since, words)
+        since = self.mark()
+        self.js("post('/api/player', { do: 'next' })", True)
+        time.sleep(2)
+        self.test("a tune that starts in another way is not said", not self.said(since), self.said(since))
+        self.steps("#volume")
+        self.focus("#search")
+        since = self.mark()
+        for key in ("e", "Backspace", "e"):
+            self.key(key, .1)
+        self.words("a search of the tunes says how many", since, r"^(\d+ tunes?|No tune) found$")
+        self.go("sid", "midi")
+        since = self.mark()
+        self.fetch("/__midi?90,60,100;80,60,0")
+        self.words("Stopped by a key is said on every screen", since, "^Stopped by a key$")
+        self.go("sid", "sounds")
+        self.keyboard("sid")
+        self.lamps("sid")
+        self.low()
+        self.open("sid", "#setup")
+        self.focus("#setup-leave")
+        self.key("Enter", .8)
+        self.test("Go on without Wi-Fi leaves the focus on the page", bool(self.js(AT)), "lost")
+
+    def low(self):
+        """A window as low as a laptop leaves it: the key that folds the panel is not over the logo."""
+        size = lambda w, h: self.reader.web.call("Emulation.setDeviceMetricsOverride", width=w, height=h, deviceScaleFactor=1, mobile=False)
+        size(1366, 590)
+        time.sleep(.5)
+        key, logo = "JSON.stringify($('browse').getBoundingClientRect())", "document.querySelector('.mark').getBoundingClientRect().bottom"
+        for name in ("open", "folded"):
+            self.test("1366x590, panel %s: its key is under the header" % name, self.js("$('browse').getBoundingClientRect().top >= " + logo), self.js(key))
+            self.js("$('browse').click()")
+            time.sleep(.4)
+        size(self.args.width, self.args.height)
+
+    def band_plays(self):
+        self.open("band", "#live")
+        time.sleep(1.8)
+        for words in ("^Paused on ", " plays ", "^Paused on "):
+            self.focus("#units .tune-box .pair .key")
+            since = self.mark()
+            self.key("Enter")
+            self.words("band: the key of the tune says %s" % words.strip("^ "), since, words)
+        self.focus("#units .tune-name")
+        self.key("Enter", 1.5)
+        self.focus(".tune-list li:nth-child(2) button")
+        title = self.js("document.activeElement.querySelector('b').textContent")
+        since = self.mark()
+        self.key("Enter")
+        self.words("band: Enter on a tune says which one plays, once", since, " plays " + re.escape(title) + "$")
+        self.focus("#units .unit-tunes input")
+        since = self.mark()
+        self.key("e")
+        self.words("band: a search of the tunes says how many", since, r"^\d+ tunes? found")
+        self.steps("[id^=volume-]")
+        place = self.js("Number(document.activeElement.id.slice(7))")
+        self.fetch("/__here?%d,0" % place)
+        time.sleep(.8)
+        self.js("document.activeElement.scrollIntoView({ block: 'center' })")
+        volume = "$('volume-%d').value" % place
+        value, at = self.js(volume), self.js("(() => { const r = document.activeElement.getBoundingClientRect(); return [r.left + 12, r.top + r.height / 2]; })()")
+        self.click(*at)
+        self.test("the volume of an instrument that has gone takes no click", self.js(volume) == value, "%s and not %s" % (self.js(volume), value))
+        self.fetch("/__here?%d,1" % place)
+        time.sleep(1.5)
+        self.go("band", "knobs")
+        self.go("band", "live")
+        self.keyboard("band")
+        self.lamps("band")
+        name = self.js("$$('#units .unit-group')[0].getAttribute('aria-label')")
+        self.js("$$('#units .unit')[0].querySelector('.links').lastElementChild.focus()")
+        self.key("Enter", .5)
+        root, nodes = self.reader.tree()
+        named = [n.name for n in nodes if n.role == "dialog" and not n.ignored]
+        self.test("the question to remove one has its words as its name", "Remove %s from the band?" % name in named, named)
+        self.focus("#ask-yes")
+        since = self.mark()
+        self.key("Enter")
+        self.words("that it is out of the band is said", since, name + " is out of the band")
+        self.test("and the focus is not on the next one", self.js("document.activeElement.id") == "plays", self.js(AT))
 
     def sid(self):
+        self.sid_plays()
         self.open("sid", "#play")
         self.guide()
         self.offer("sid", "#play")
@@ -414,11 +627,15 @@ class Pages:
     def offer(self, page, where):
         """The guide on a first visit."""
         for words in ("No, thanks", "Show me around"):
+            before, was = self.reader, len(self.reader.said) if self.reader else 0
             self.open(page, where, "localStorage.removeItem('quantumsid-guide-offered');")
-            time.sleep(1.5)
+            was = was if self.reader is before else 0
+            time.sleep(2.5)
             if not self.js("!!document.querySelector('#guide-offer:not([hidden])')"):
                 self.test("%s: the guide is offered on a first visit" % page, False, "no offer")
                 continue
+            said = [w for t, how, w in self.reader.said[was:] if "New here?" in w and w.startswith("The page of ")]
+            self.test("%s: a first visit says once what the page is and that there is a guide" % page, len(said) == 1, said)
             self.js("$$('#guide-offer button').find((b) => b.textContent === %s).focus()" % json.dumps(words))
             self.key("Enter", .8)
             if words[0] == "S":
@@ -431,15 +648,18 @@ class Pages:
         for page in ("sid", "band"):
             if self.args.only not in (None, page):
                 continue
-            wanted = ["spoken", "letters", "tabs"] if page == "sid" else ["spoken", "tabs"]
-            first = {"spoken": "all", "letters": "anywhere", "tabs": "off"}
+            wanted = ["spoken", "letters", "tabs"] if page == "sid" else ["spoken", "digits", "tabs"]
+            first = {"spoken": "all", "letters": "anywhere", "digits": "anywhere", "tabs": "off"}
             self.open(page, "#settings")
             shown = self.js("$$('#assist fieldset').filter((f) => f.checkVisibility()).map((f) => f.querySelector('input:checked').name.slice(7) + ' ' + f.querySelector('input:checked').value)")
             self.test("%s: Assistance has its settings, all as before" % page, shown == ["%s %s" % (n, first[n]) for n in wanted], shown)
             self.test("%s: each has a line of help" % page, self.js("$$('#assist fieldset').every((f) => $(f.getAttribute('aria-describedby')).textContent.length > 20)"))
+            self.test("%s: which comes before the choices" % page, self.js("$$('#assist fieldset').every((f) => $(f.getAttribute('aria-describedby')).compareDocumentPosition(f.querySelector('input')) & 4)"))
             if page == "sid":
                 self.letters()
+                self.results()
             else:
+                self.digits()
                 self.spoken()
             self.tabs(page, "#sounds" if page == "sid" else "#live")
             self.open(page, "#settings")
@@ -478,10 +698,44 @@ class Pages:
             self.test("and B %s the list" % ("folds" if wanted else "leaves"), (self.js(folded) != before) == bool(wanted))
             if self.js(folded) != before:
                 self.key("b")
-            self.test("the piano is %sa stop for Tab" % ("not " if wanted else ""), self.js("$('piano').tabIndex") == (-1 if wanted else 0))
+            self.focus("#keys-fold")
+            for _ in range(2):  # the guide mark of the keys comes first
+                self.key("Tab")
+            self.test("Tab reaches the piano, which passes the letters on", self.js("document.activeElement.id + ' ' + document.activeElement.getAttribute('role')") == "piano application", self.js(AT))
         self.focus("#piano")
         self.key("a")
         self.test("in the piano A plays", self.js("presses") == 1, self.js("presses"))
+
+    def digits(self):
+        self.open("band", "#settings")
+        self.choose("digits", "list")
+        self.open("band", "#live")
+        self.js("$$('#units .number')[0].click()")
+        time.sleep(.8)
+        self.focus("nav a")
+        self.key("2", .8)
+        self.test("Digits, only in the list: 2 on a link does nothing", self.js("state.band.chosen") == 1, self.js("state.band.chosen"))
+        self.focus("#units .number")
+        self.key("2", .8)
+        self.test("and chooses in the list", self.js("state.band.chosen") == 2, self.js("state.band.chosen"))
+
+    def results(self):
+        """Results only on the SID: what somebody does under Band stays, the keyboard is left out."""
+        self.open("sid", "#settings")
+        self.choose("spoken", "results")
+        time.sleep(1.8)
+        since = self.mark()
+        self.fetch("/__band?added")
+        self.test("Results only on the SID: what comes of Band is said", self.heard(since, "^In the band of", 4), self.said(since))
+        self.fetch("/__band?removed")
+        time.sleep(1.5)
+        since = self.mark()
+        self.fetch("/__plug?0")
+        time.sleep(3.5)
+        self.fetch("/__plug?1")
+        time.sleep(1.5)
+        self.test("and nothing of the keyboard", not self.said(since), self.said(since))
+        self.choose("spoken", "all")
 
     def spoken(self):
         for value in ("results", "all"):
@@ -499,6 +753,9 @@ class Pages:
             said = self.said(since)
             if value == "results":
                 self.test("Results only: nothing is said about who comes and goes", not said, said)
+                self.js("(() => { const u = units()[2]; return post('/api/band', { do: 'remove', place: u.place, id: u.id }); })()", True)
+                time.sleep(2)
+                self.test("nor of one that was removed on another page", self.js("units().length") == 2 and not self.said(since), self.said(since))
                 since = self.mark()
                 self.focus("#unit-next")
                 self.key("Enter", 1)
@@ -517,7 +774,24 @@ class Pages:
             counts[value] = self.js("""(() => { const all = $$('a[href], button, input, select, [tabindex="0"]').filter((e) => e.tabIndex >= 0 && !e.disabled && e.checkVisibility() && !e.closest('[aria-hidden=true]'));
               const radios = new Set(all.filter((e) => e.type === 'radio').map((e) => e.name)); return all.filter((e) => e.type !== 'radio').length + radios.size; })()""")
         self.test("%s: fewer stops for Tab, %d and not %d" % (page, counts["on"], counts["off"]), counts["on"] < .8 * counts["off"])
-        lost = self.js("""(() => { const seen = new Set(); for (const c of $$('a[href], button, input, select')) if (!c.matches(SMALL_KEYS) && usable(c)) { seen.add(helpNear(c)); seen.add(mapKeyOf(c)); }
+        stay = """$$(SMALL_KEYS).filter((e) => e.checkVisibility() && e.tabIndex >= 0 && !e.closest('#sound-list')).map((e) =>
+          ($$('[data-map]').some((b) => marks.get(b) === e && (b.disabled || b.querySelector('input:disabled, select:disabled'))) ? 'Off: ' : '') + e.getAttribute('aria-label'))"""
+        still = self.js(stay)
+        if page == "sid":
+            self.open("sid", "#play")
+            time.sleep(1)
+            self.focus("nav a")
+            self.key("Tab")
+            still += self.js(stay)
+            self.open(page, where)
+            self.focus("nav a")
+            self.key("Tab")
+        off = [w for w in still if w.startswith("Off: ") or w in ("Help: Clock", "Help: Volume and mute")]
+        self.test("%s: no small key of a control that is off or of a heading stays" % page, not off, off)
+        if self.args.show:
+            print("   still a stop: %s" % still)
+        # That of a control that is off comes back with it
+        lost = self.js("""(() => { const seen = new Set(); for (const c of $$('a[href], button, input, select')) if (!c.matches(SMALL_KEYS) && c.checkVisibility()) { for (const h of helpsNear(c)) seen.add(h); seen.add(mapKeyOf(c)); }
           return $$(SMALL_KEYS).filter((e) => e.checkVisibility() && e.tabIndex < 0 && !e.closest('#sound-list') && !e.dataset.tour && !seen.has(e)).map((e) => e.getAttribute('aria-label')); })()""")
         self.test("%s: everything left out has another way" % page, not lost, lost)
         control = "[id^=volume-]" if page == "band" else "[data-map='field cutoff'] input"

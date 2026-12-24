@@ -13,6 +13,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#1b1816">
 <title>QuantumBand</title>
+<meta name="description" content="The page of the main board: it plays the instruments of the band, runs their clock and records loops.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-1 -1 32 32'%3E%3Crect x='-1' y='-1' width='32' height='32' fill='%231b1816'/%3E%3Cg fill='none' stroke-width='1' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='0.5' y='0.5' width='8' height='8' rx='1' stroke='%23ff8526'/%3E%3Cg transform='translate(1.26 1.26) scale(0.648)' stroke='%23ff8526' stroke-width='1.543'%3E%3Cpath d='M1 7V3h4v4h4V3'/%3E%3C/g%3E%3Crect x='11' y='0.5' width='8' height='8' rx='1' stroke='%23d23f8a'/%3E%3Cg transform='translate(11.76 1.26) scale(0.648)' stroke='%23d23f8a' stroke-width='1.543'%3E%3Cpath d='M1 5q2-5 4 0t4 0'/%3E%3C/g%3E%3Crect x='21.5' y='0.5' width='8' height='8' rx='1' stroke='%231fb3bf'/%3E%3Cg transform='translate(22.26 1.26) scale(0.648)' stroke='%231fb3bf' stroke-width='1.543'%3E%3Ccircle cx='3.5' cy='5' r='2.5'/%3E%3Cpath d='M6 5h3.2M7.6 3.4 9.2 5 7.6 6.6'/%3E%3C/g%3E%3Crect x='0.5' y='11' width='8' height='8' rx='1' stroke='%23e6b822'/%3E%3Cg transform='translate(1.26 11.76) scale(0.648)' stroke='%23e6b822' stroke-width='1.543'%3E%3Crect x='1' y='2.5' width='8' height='5'/%3E%3Cpath d='M3.67 2.5v5M6.33 2.5v5'/%3E%3C/g%3E%3Crect x='10.5' y='10.5' width='9' height='9' rx='1' fill='%23dad1c6'/%3E%3Cg transform='translate(10.5 10.5) scale(0.9)' stroke='%231b1816' stroke-width='1.111'%3E%3Ccircle cx='5' cy='7.2' r='.9'/%3E%3Cpath d='M3 5.4a2.8 2.8 0 0 1 4 0M1.3 3.6a5.2 5.2 0 0 1 7.4 0'/%3E%3C/g%3E%3Crect x='21.5' y='11' width='8' height='8' rx='1' stroke='%23ff8526'/%3E%3Cg transform='translate(22.26 11.76) scale(0.648)' stroke='%23ff8526' stroke-width='1.543'%3E%3Cpath d='M1.5 4h2l3-2.5v7L3.5 6h-2z'/%3E%3Cpath d='M8 3.2q1.4 1.8 0 3.6'/%3E%3C/g%3E%3Crect x='0.5' y='21.5' width='8' height='8' rx='1' stroke='%23d23f8a'/%3E%3Cg transform='translate(1.26 22.26) scale(0.648)' stroke='%23d23f8a' stroke-width='1.543'%3E%3Crect x='3.6' y='1' width='2.8' height='5' rx='1.4'/%3E%3Cpath d='M2.2 5q0 3 2.8 3t2.8-3M5 8v1.5'/%3E%3C/g%3E%3Crect x='11' y='21.5' width='8' height='8' rx='1' stroke='%231fb3bf'/%3E%3Cg transform='translate(11.76 22.26) scale(0.648)' stroke='%231fb3bf' stroke-width='1.543'%3E%3Crect x='1' y='2.5' width='8' height='5' rx='.6'/%3E%3Ccircle cx='3.4' cy='5' r='1'/%3E%3Ccircle cx='6.6' cy='5' r='1'/%3E%3C/g%3E%3Crect x='21.5' y='21.5' width='8' height='8' rx='1' stroke='%23e6b822'/%3E%3Cg transform='translate(22.26 22.26) scale(0.648)' stroke='%23e6b822' stroke-width='1.543'%3E%3Cpath d='M5 2v6M2 5h6'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E">
 <link rel="stylesheet" href="/app.css">
 <link rel="stylesheet" href="/main.css">
@@ -59,6 +60,7 @@
 <!-- Live -------------------------------------------------------------- -->
 <section id="live-screen" class="screen" aria-label="Live" hidden>
   <h1 class="sr">Live</h1>
+  <h2 class="sr">Clock</h2>
   <div class="transport" role="group" aria-label="Clock of the band">
     <div class="buttons">
       <button class="key strong" id="run" aria-pressed="false" data-map="run"><svg aria-hidden="true"><use href="#i-play"/></svg><span>Run</span></button>
@@ -87,7 +89,7 @@
   </div>
 
   <div class="bar units-head">
-    <h1 id="plays" aria-level="2">The band</h1>
+    <h1 id="plays" aria-level="2" tabindex="-1">The band</h1>
     <button class="info" data-help="choose"></button>
     <button class="key" id="unit-prev" data-map="previousunit"><svg aria-hidden="true"><use href="#i-prev"/></svg>Previous</button>
     <button class="key" id="unit-next" data-map="nextunit">Next<svg aria-hidden="true"><use href="#i-next"/></svg></button>

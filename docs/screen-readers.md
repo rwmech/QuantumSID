@@ -14,14 +14,14 @@ No real screen reader was in this. What only a person with one can find out has 
 - Every control has a name that makes sense alone: "Delete Second tune" and not "Delete". What is printed on it is part of the name, at the start if possible. M, S, + and - need an `aria-label`.
 - Use button, input, select, table, dialog. A `role` is a promise to build its keys too.
 - State goes in an attribute: `aria-pressed`, `aria-expanded`, `aria-current`, `aria-selected`. The name stays the same while the state changes. "Record, pressed", never "Stop recording, pressed".
-- Each screen has one heading of level 1 that says which one it is, hidden for the eye (`class="sr"`) where the look has another one. A title that changes, such as the sound or the tune, is `aria-level="2"`.
+- Each screen has one heading of level 1 that says which one it is, hidden for the eye (`class="sr"`) where the look has another one. A title that changes, such as the sound or the tune, is `aria-level="2"`. Each area has a heading of level 2, hidden where the look has none.
 - What a page fills in when it opens is not said.
 - A value has its unit in words, `aria-valuetext` on a slider.
 - Never write `<output>` for a value that a slider or a knob moves without `aria-live="off"`. An output is a live region by itself.
 - The focus never falls to nothing. Whoever removes, redraws or disables the control that has it puts it on the next sensible one in the same step.
 - Choosing something in a list or typing a value never moves the focus.
 - A window takes the focus, keeps Tab inside if it is modal, closes with Escape and gives the focus back. One that is not modal closes when Tab leaves it. The browser does neither for a `popover`: no focus goes in, and it stays open behind.
-- Single letters, digits, Space, Enter, Delete and arrows are commands only inside the grid or the piano they belong to. Every one of them has a button too.
+- Single letters, digits, Space, Enter, Delete and arrows are commands only inside the grid or the piano they belong to. Every one of them has a button too. What worked from anywhere before stays so from the start, and Assistance has the other choice (owner, 2026-12-23).
 - What can be dragged can be done with buttons.
 - Results and errors are said once, by one `role="status"` that is on the page from the start and never hidden. Beat, counter, scopes and the row that plays are never said. During a count-in and a take the page says nothing.
 - A canvas is `aria-hidden`, and what it shows is there in words.
@@ -32,7 +32,9 @@ No real screen reader was in this. What only a person with one can find out has 
 In web/app.js, in the part that both pages load:
 - `say(text)` for results, `toast(text)` for what is seen as well, `toast(text, true)` for errors. Nothing else on a page needs `role="status"` for a result.
 - `setOff(node, off)` in place of `node.disabled = off`, `setHidden(node, hidden, ...others)` in place of `node.hidden = hidden`, and `drawAgain(list, draw, ...others)` around whatever builds a list again. Each keeps the focus on something: on the same control if it is still there, else on the next one, else on the first of the others that can take it.
-- `speakFromNow()` ends the silence after opening: every `role="status"` that is in the page from the start is off until 1.5 s after the board is connected.
+- `quietFor(ms)` makes every `role="status"` of the page silent, and `speakFromNow()` ends that. It is so until 1.5 s after the board is connected, and for 1.5 s after each change of the screen: what stands there is no news. `say` is not touched by it.
+- `stepsInWords(input, words)` for a slider with finer steps than its words: one press of an arrow goes on until the words are others. `fader` does it by itself.
+- `sayFound(count)` says how many a search has found, 0.7 s after the last letter.
 - `goTo(node)` and `goToFirst(...nodes)` put the focus somewhere on purpose.
 - `assist(name)` reads a setting under Assistance. A new one is one entry in `ASSIST`: name, choices with the default first, one line of help. The event "assist" says that one was changed.
 
@@ -55,7 +57,10 @@ In a form, Enter in a text field presses the first submit key, and a `<button>` 
 | Open the list of guides | The focus stayed outside, and Tab left it open behind | The focus is on its heading, Escape goes back to the key, Tab out closes it |
 | Follow the guide | Next said nothing, Tab fell off the page | Each step is read from its heading, Tab stays in the card |
 | Save a sound under a name with Enter | Enter was Cancel | Saved |
-| Play a SID tune | Worked | Works |
+| Play a SID tune | Worked, but it was not said which one plays | "Plays Second tune", also after Play, Next and a song. One that starts by itself is not said |
+| Play the piano on Sounds | Tab never reached it, and a reader keeps the letters | A stop for Tab with the role application, so a reader passes the letters on (source, not heard) |
+| Remove an instrument | The question had no name, and the focus went to Remove of the next instrument | The question is read, and the focus goes to the heading of the list |
+| Know that the keyboard is unplugged | Nothing said it | Said after 1.5 s, and that it is connected |
 | Record to a count-in | Can be started and ended. When the lead-in, the take or the end of it comes is not said | Not touched |
 | Fix a note | Hardly. In the steps only "Bar 1, step 1.2" is said and not the note | Not touched |
 | Build a song of scenes | Works: blocks and cells have full names and arrow keys | Not touched |
@@ -85,7 +90,7 @@ Looper, web_main/loops.js:
 - loops_look.js:67. The counter is plain text that changes with every step. It is not said, but a reader that stands on it loses its place. Fix: `role="img"` with a name for bar and beat, as on the Live page. 2 lines.
 
 - The heading of level 1 is the name of the instrument, also on the Arranger. Fix: a hidden one with Looper or Arranger, and `aria-level="2"` on that. 3 lines.
-- Opening it says 7 loose bits, "A-2", "64 100", "1.83 steps". Fix: `aria-live="off"` on each `output`. 2 lines.
+- Opening it, and changing the pattern, says 7 loose bits, "A-2", "64 100", "1.83 steps". They are the `output` elements of the note line (1851, `row`), of the bars (loops_look.js:55, `barCount`) and of the Arranger (arrange.js:427, `arrBars`), an `output` is a live region by itself. Nothing of it comes from app.js. Fix: `aria-live="off"` on each. 3 lines.
 
 Arranger, web_main/arrange.js:
 - 426. Earlier and Later move the block and say nothing. Fix: say "Block 3 of 9". 2 lines.
@@ -95,12 +100,13 @@ Arranger, web_main/arrange.js:
 - 577. The name of a scene says "Drag it onto the order". Add "or press To the order". 1 line.
 
 All pages:
+- The guide says some things only to the eye: "a lit lamp is good", "a hollow red lamp", "the lit key". The state is in the names, so nothing is missing, but the words do not help. Goes with the levels Short, Normal and Full.
 - Small keys: the i is 18 px and the small knob 16 by 15 px. WCAG 2.5.8 wants 24 by 24 px, or enough room around a smaller one. That room was not measured. For a finger they are 24 px with a larger edge around them, and 44 px. Bigger ones for the mouse too would change the look for everybody, so that is for the owner to decide.
 
 ## The steps and the Tracker as a grid
 
 - `role="grid"` with a name, rows with `aria-rowindex`, cells with `aria-colindex`, the names of the instruments as `columnheader`, the step as `rowheader`. One cell has `tabindex="0"` and the real focus, all others -1 (source: the grid pattern).
-- In a grid NVDA changes to focus mode by itself (source), so arrows and letters reach the page. `role="application"` is then not needed anywhere. The steps are the only place that has it.
+- In a grid NVDA changes to focus mode by itself (source), so arrows and letters reach the page. `role="application"` is then not needed for the steps, only for the piano.
 - In: Tab. Out: Tab again, both ways. Escape ends a selection and never holds anybody in.
 - A cell says "A 3, velocity 80, 3 steps long" or "empty". The reader adds row and column itself.
 - Letters write notes, Delete removes, Shift with arrows selects with `aria-selected`.
@@ -127,6 +133,9 @@ Everything that can be dragged has another way: bars through Copy, Paste and Mov
 | What | How |
 |---|---|
 | Saved, opened, deleted, undone, copied | polite, once |
+| A tune that was started, paused or stopped on this page | polite, once it is so. Not one that starts by itself |
+| "Stopped by a key" and what is wrong with the sound module | polite, on every screen |
+| The keyboard is unplugged or connected | polite. Left out with "Results only" |
 | An instrument has joined, gone for 5 s or come back | polite. Not kept until a take is over yet. Left out with "Results only" |
 | An error, the connection is lost | `role="alert"`. During a take only a lost connection is said at once |
 | A value while a fader is moved with the keys | by the fader itself, no live region |
@@ -156,13 +165,14 @@ A few settings are worth it, for everybody. They are under Settings, with the na
 
 | Setting | From the start | Other choice |
 |---|---|---|
-| Spoken messages | results, and who joins or leaves | results only. Errors and a lost connection are always said |
+| Spoken messages | results, and who joins or leaves | results only: what comes of one's own keys, also that the added instrument has joined. Errors and a lost connection are always said |
 | Letters play notes, on the SID | from anywhere | only in the piano: after a click on it, or once Tab has reached it. B, which folds the list of sounds, does the same |
+| Digits choose an instrument, on the main board | from anywhere on Live | only while the focus is in the list of instruments |
 | Fewer stops for Tab | off | on: the small knobs, the i and the guide marks are left out |
 
 - Fewer stops, measured: 119 in place of 254 on Sounds, 74 in place of 114 on Live.
-- What is left out is reached from its control: Shift and F1 reads its help, Shift and F2 opens the window that maps a knob to it. Without Shift these keys choose an instrument on the Looper. Every guide is behind Guide at the top. An i or a knob that no control leads to stays a stop. The page test goes through all of them.
-- WCAG 2.1.4 asks that single letters can be switched off or work only in their part. With "Only in the piano" they do, from the start they do not. That was decided on 2026-12-23, so that nothing changes for whoever plays with the letters.
+- What is left out is reached from its control: Shift and F1 reads its help, Shift and F2 opens the window that maps a knob to it. Without Shift these keys choose an instrument on the Looper. Every guide is behind Guide at the top. If more than one i is near, Shift and F1 again goes on to the next, 3 at most. Those of a control that is off are left out with it. An i or a knob that no control leads to stays a stop. The page test goes through all of them.
+- WCAG 2.1.4 asks that single letters can be switched off or work only in their part. With "Only in the piano" and "Only in the list" they do, from the start they do not. That was decided on 2026-12-23, so that nothing changes for whoever plays with the letters.
 
 Later, once the Tracker is in: how much is said, the note as a sound while the cursor moves, questions such as "where am I", the song in words, and tones at the end of a lead-in and of a take.
 
@@ -182,7 +192,7 @@ Both tools need Python and Brave, and the Looper's mock needs g++. They open no 
   - `names`: a control, a graphic or a table without a name, something without a role that takes the focus, no title or language, not one heading of level 1 with the name of the screen, more than 1 message when it opens. 4 minutes with `sounds`
   - `press`: presses every control with a real key, and the focus must not be on `body` after it. 6 minutes
   - `sounds`: choosing a sound gives at most 2 messages
-  - `tasks`: adding an instrument, one that goes and comes back, the guide, the help, the digits, the tempo, a question
+  - `tasks`: adding an instrument, one that goes and comes back, the guide, the help, the digits, the tempo, a question, the tune that plays, the volume, the keyboard, the search, leaving the first setup
   - `assist`: each setting under Assistance on and off, after a reload, and in a browser that refuses localStorage
   - `--only sid`, or band, looper, bridge, synth. `--width 1024 --height 768 --touch` for a tablet
 - It was run on the pages as they were at a076da2 first and failed 26 times there.

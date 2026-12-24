@@ -55,7 +55,8 @@ const goTo = (e) => e?.focus({ preventScroll: !document.activeElement?.matches('
 const goToFirst = (...nodes) => goTo(nodes.find(usable) || $('main'));
 
 // Draws the rows of a list again. The focus stays on the same control of the same row (data-key, or all
-// of its data), else goes to the row that stands there now, else to the first of the others
+// of its data). If that row is gone it goes to the first control of the one that stands there now, and
+// not to the same one, which may be Remove. Else to the first of the others
 function drawAgain(list, draw, ...others) {
   const at = document.activeElement;
   const row = [...list.children].findIndex((r) => r.contains(at));
@@ -69,7 +70,7 @@ function drawAgain(list, draw, ...others) {
   const same = [...list.children].find((r) => mine !== '{}' && key(r) === mine);
   const there = controls(same || list.children[Math.min(row, list.children.length - 1)] || list);
   const alike = there.filter((e) => words(e) === said).sort((a, b) => Math.abs(there.indexOf(a) - nth) - Math.abs(there.indexOf(b) - nth));
-  goToFirst(alike[0], same && there[nth], there[0], ...others);
+  goToFirst((same || mine === '{}') && alike[0], same && there[nth], there[0], ...others);
 }
 
 function setHidden(node, hidden, ...others) {
@@ -96,7 +97,7 @@ addEventListener('click', (e) => {
   e.preventDefault();
   e.stopImmediatePropagation();
 }, true);
-addEventListener('keydown', (e) => {  // a list or a fader moves with other keys than Enter
+addEventListener('keydown', (e) => {  // a list or a fader moves with other keys than Enter. No press reaches them, see app.css
   if (isOff(e) && e.target.matches('select, input') && !['Tab', 'Escape'].includes(e.key)) e.preventDefault();
 }, true);
 
@@ -134,37 +135,75 @@ const picked = new Set();
 // Messages and questions ------------------------------------------------
 
 // For a screen reader: what the toast says, in a region that is on the page from the start, since one
-// that only becomes visible with its words is mostly not read. bad: an error, read at once.
-// While hush() is true nothing is said, and the last message comes after it: the page of the main
-// board has it so while a take is counted in or recorded
+// that only becomes visible with its words is mostly not read. bad: an error, read at once. Results and
+// errors have a region each, and of two results at the same moment the later one is said. An error is
+// never lost: it waits until the one before it has stood for a second, and errors that wait are said
+// together. While hush() is true both wait. It is there for a page that wants silence during a take, and
+// nothing sets it yet
 let hush = () => false;
-let sayTimer = 0;
+const toSay = { said: [], alarm: [] }, sayTimers = {};
+let alarmUntil = 0;  // the last error has stood for a second then
 function say(message, bad = false) {
-  clearTimeout(sayTimer);
-  if (hush()) {
-    sayTimer = setTimeout(say, 300, message, bad);
-    return;
+  const id = bad ? 'alarm' : 'said', list = toSay[id];
+  if (!bad) list.length = 0;
+  if (!list.includes(message)) list.push(message);
+  if (!bad || performance.now() >= alarmUntil) tellNow(id);
+}
+function tellNow(id) {
+  clearTimeout(sayTimers[id]);
+  const list = toSay[id], next = (ms, then) => { sayTimers[id] = setTimeout(then, ms); };
+  if (!list.length) return next(9000, () => text($(id), ''));
+  if (hush()) return next(300, () => tellNow(id));
+  const words = list.join('. ');
+  if ($(id).textContent === words) {  // the same words twice, or they are read once
+    text($(id), '');
+    return next(100, () => tellNow(id));
   }
-  const into = $(bad ? 'alarm' : 'said'), again = into.textContent === message;
-  text($('said'), '');
-  text($('alarm'), '');
-  if (again) sayTimer = setTimeout(say, 100, message, bad);  // the same words twice, or they are read once
-  else {
-    text(into, message);
-    sayTimer = setTimeout(() => { text($('said'), ''); text($('alarm'), ''); }, 10000);
-  }
+  list.length = 0;
+  text($(id), words);
+  if (id === 'alarm') alarmUntil = performance.now() + 1000;
+  next(1000, () => tellNow(id));
 }
 
 let toastTimer = 0;
-// What a page fills in when it is opened is no news, so its regions are silent until the board has told
-// the page what is. What sets aria-live itself (band-now), and the first Wi-Fi setup, are not for this
-let early = $$('main [role="status"]:not(#band-now, #setup)');
-for (const e of early) e.setAttribute('aria-live', 'off');
+// What a page fills in when it is opened, and what stands on a screen that somebody goes to, is no news.
+// So the regions of the page are silent until the board has told the page what is, and for a moment after
+// a change of the screen. What sets aria-live itself, and the first Wi-Fi setup, are not for this
+let early = [], earlyTimer = 0;
 function speakFromNow() {
+  clearTimeout(earlyTimer);
   for (const e of early) e.removeAttribute('aria-live');
   early = [];
 }
-setTimeout(speakFromNow, 6000);  // also without a live connection
+function quietFor(ms) {
+  for (const e of $$('main [role="status"]:not([aria-live], #setup), #keys [role="status"]:not([aria-live])')) {
+    e.setAttribute('aria-live', 'off');
+    early.push(e);
+  }
+  clearTimeout(earlyTimer);
+  earlyTimer = setTimeout(speakFromNow, ms);
+}
+quietFor(6000);  // the connection ends it earlier
+
+// How many a search has found, once whoever types it has stopped for a moment
+let foundTimer = 0;
+function sayFound(count) {
+  clearTimeout(foundTimer);
+  foundTimer = setTimeout(() => { const words = count(); if (words) say(words); }, 700);
+}
+
+// The keyboard on the port of this board: '' or what is to be said, once. Not what was so at first, and
+// not a gap of less than 1.5 s
+let keysSaid = null, keysLast = '', keysOff = 0;
+function keyboardNews() {
+  const on = state.usb.state === 'ready', now = performance.now();
+  if (on) keysLast = state.usb.name || 'The keyboard';
+  keysOff = on ? 0 : keysOff || now;
+  if (keysSaid === null) keysSaid = on;
+  if (on === keysSaid || (!on && now - keysOff < 1500)) return '';
+  keysSaid = on;
+  return assist('spoken') === 'all' ? keysLast + (on ? ' is connected' : ' is unplugged') : '';
+}
 
 function toast(message, bad = false) {
   say(message, bad);
@@ -232,11 +271,13 @@ function recall(name) {
 // assist('letters') is the choice now, and the event "assist" says that one was changed
 const ASSIST = {
   spoken: { name: 'Spoken messages', choices: { all: 'Results, and who joins or leaves', results: 'Results only' },
-    help: 'For a screen reader. Errors and a lost connection are always said.' },
+    help: 'For a screen reader. A result is what comes of your own keys, such as an instrument that you add. Errors and a lost connection are always said.' },
   letters: { name: 'Letters play notes', only: 'piano', choices: { anywhere: 'From anywhere', piano: 'Only in the piano' },
     help: 'The letters A to L. In the piano means after a click on it, or once Tab has reached it. B, which folds the list of sounds away, does the same.' },
+  digits: { name: 'Digits choose an instrument', only: 'units', choices: { anywhere: 'From anywhere on Live', list: 'Only in the list' },
+    help: 'The digits 1 to 8. In the list means while the focus is on one of the instruments.' },
   tabs: { name: 'Fewer stops for Tab', choices: { off: 'Off', on: 'On' },
-    help: 'Tab leaves out the small knobs, the i and the guide marks. On a control, Shift and F1 then reads its help, Shift and F2 maps a knob to it. All guides are behind Guide at the top.' },
+    help: 'Tab leaves out the small knobs, the i and the guide marks. On a control, Shift and F1 then reads its help, and pressed again the next one if there is more. Shift and F2 maps a knob to it. All guides are behind Guide at the top.' },
 };
 function assist(name) {
   const now = recall('assist-' + name), all = Object.keys(ASSIST[name].choices);
@@ -253,7 +294,8 @@ function buildAssist() {
       remember('assist-' + name, e.target.value);
       dispatchEvent(new CustomEvent('assist', { detail: name }));
     });
-    $('assist').append(set, el('p', { className: 'quiet', id: 'assist-' + name }, a.help));
+    $('assist').append(set);
+    set.querySelector('legend').after(el('p', { className: 'quiet', id: 'assist-' + name }, a.help));  // read before the choices, and as what the group is about
   }
 }
 
@@ -262,19 +304,28 @@ function buildAssist() {
 // Without Shift these keys choose an instrument on the Looper
 const SMALL_KEYS = '.info, .map-key, .guide-go';
 const mapKeyOf = (c) => marks.get(c.closest('[data-map]'));
-function helpNear(c) {
+function helpsNear(c) {
   const covered = c.closest('[data-helped]');
   const own = covered?.closest('.group, .step')?.querySelector('.info[data-help="' + covered.dataset.helped + '"]');
-  if (own) return own;
+  if (own) return [own];
   for (let box = c, n = 0; box && n < 5 && !box.matches('.screen, .columns > div, .group, body'); box = box.parentElement, n++) {
-    const found = box.querySelector('.info');
-    if (found) return found;
+    const found = $$('.info', box).filter(usable);
+    if (found.length) return found.slice(0, 3);
   }
-  return null;
+  return [];
+}
+// Also those of a control that is off: nobody can use them now, and they are found from it once it is on
+function leftOut() {
+  const found = new Set();
+  for (const c of $$('a[href], button, input, select')) {
+    if (c.matches(SMALL_KEYS) || !c.checkVisibility()) continue;
+    for (const e of helpsNear(c)) found.add(e);
+    found.add(mapKeyOf(c));
+  }
+  return found;
 }
 function setStops() {
-  const on = assist('tabs') === 'on', found = new Set();
-  if (on) for (const c of $$('a[href], button, input, select')) if (!c.matches(SMALL_KEYS) && usable(c)) found.add(helpNear(c)).add(mapKeyOf(c));
+  const on = assist('tabs') === 'on', found = on ? leftOut() : new Set();
   for (const e of $$(SMALL_KEYS)) {
     if (e.closest('#sound-list')) continue;  // one stop for the whole list as it is
     e.tabIndex = on && (found.has(e) || e.dataset.tour) ? -1 : 0;
@@ -289,9 +340,11 @@ addEventListener('keydown', (e) => {
   e.preventDefault();
   e.stopImmediatePropagation();
   if (e.repeat) return;
-  const wanted = c.matches(SMALL_KEYS) ? c : e.key === 'F1' ? helpNear(c) : mapKeyOf(c);
-  if (!usable(wanted)) say(e.key === 'F1' ? 'There is no help for this' : 'No knob can be mapped to this');
-  else if (e.key === 'F1') wanted === helpOpen && helpKept ? hideHelp() : showHelp(wanted, true);
+  const helps = c.matches('.info') ? [c] : helpsNear(c), next = helpKept ? helps.indexOf(helpOpen) + 1 : 0;
+  const wanted = e.key === 'F1' ? helps[next] : c.matches('.map-key') ? c : mapKeyOf(c);
+  if (e.key === 'F1' && next && !wanted) hideHelp();
+  else if (!usable(wanted)) say(e.key === 'F1' ? 'There is no help for this' : 'No knob can be mapped to this');
+  else if (e.key === 'F1') showHelp(wanted, true);
   else {
     wanted.click();
     if (mapper) mapper.back = c;
@@ -337,7 +390,36 @@ async function act(path, body) {
 }
 // shared: off
 
-const player = (what, more = {}) => act('/api/player', { do: what, ...more });
+// What was asked of the player on this page. It is said in one message once the board has done it, and a
+// tune that starts in any other way is not
+let asked = null;
+async function player(what, more = {}) {
+  const mine = asked = { what, ...more, was: songNow(), until: Infinity };
+  const done = await act('/api/player', { do: what, ...more });
+  if (done) mine.until = performance.now() + 2500;
+  else if (asked === mine) asked = null;  // and the toast says why
+  return done;
+}
+const songNow = () => state && state.player.id + ' ' + state.player.song;
+
+let noticeSaid = null;  // what it was when the page was opened is not said
+function tellPlayer() {
+  const p = state.player, notice = $('now-notice').textContent;
+  const fresh = notice && noticeSaid !== null && notice !== noticeSaid;
+  noticeSaid = notice;
+  if (fresh) {  // such as "Stopped by a key", on every screen
+    asked = null;
+    return say(notice);
+  }
+  if (!asked) return;
+  const plays = p.state === 'playing';
+  const done = { pause: p.state === 'paused', stop: p.state === 'stopped', play: plays && p.id === asked.id, song: plays && p.song === asked.song,
+    next: plays && songNow() !== asked.was, previous: plays && songNow() !== asked.was, demo: plays && p.demo, resume: plays }[asked.what];
+  if (!done && (performance.now() < asked.until || p.state === 'loading')) return;
+  const title = $('now-title').textContent;
+  say(p.state === 'stopped' ? 'Stopped' : (plays ? 'Plays ' : 'Paused, ') + title + (asked.what === 'song' ? ', song ' + p.song + ' of ' + p.songs : ''));
+  asked = null;
+}
 const soundAction = (what, more = {}) => {
   sendWaiting();  // a fader moved just before, or it would leave after this and change the new sound
   return act('/api/sound', { do: what, part, ...more });
@@ -345,6 +427,7 @@ const soundAction = (what, more = {}) => {
 
 // shared: on
 let socket = null;
+const UNKNOWN = ', not known while the connection is lost';  // of a lamp in the header
 const me = 1 + Math.floor(Math.random() * 2147483646);  // so that the board knows whose learning ends with a connection
 let retry = 500;
 let reload = true;  // the board may have restarted since, and its list numbers with it
@@ -353,10 +436,17 @@ let reload = true;  // the board may have restarted since, and its list numbers 
 function showOffline(on) {
   if ($('offline').hidden === !on) return;
   $('offline').hidden = !on;
-  if (!on) return say('Connected again');
-  clearTimeout(sayTimer);
+  if (state) showConnections();  // the lamps know nothing now
+  if (!on) {
+    text($('alarm'), '');
+    return say('Connected again');
+  }
   text($('said'), '');
-  text($('alarm'), $('offline').checkVisibility() ? $('offline').textContent : '');
+  if ($('offline').checkVisibility()) toSay.alarm.unshift($('offline').textContent);
+  const was = hush;
+  hush = () => false;
+  tellNow('alarm');
+  hush = was;
 }
 
 function connect() {
@@ -510,6 +600,22 @@ async function loadMidi() {
 // shared: on
 // Faders ----------------------------------------------------------------
 
+// A fader can be finer than the words for its value: the volume has 256 steps and is said in percent. With
+// the arrow keys one press goes on until the words are others, or a screen reader says nothing
+function stepsInWords(input, words) {
+  input.addEventListener('keydown', (e) => {
+    const by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
+    if (!by || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return;
+    e.preventDefault();
+    const [low, high, was] = [Number(input.min), Number(input.max), Number(input.value)];
+    let at = clamp(was + by, low, high);
+    while (at > low && at < high && words(at) === words(was)) at += by;
+    if (at === was) return;
+    input.value = at;
+    for (const what of ['input', 'change']) input.dispatchEvent(new Event(what, { bubbles: true }));
+  });
+}
+
 // A range input with its label and value. While the user moves it, values coming
 // back from the board are ignored, or the cap would jump under the finger.
 function fader(box, { label, min, max, show, send, name, id = 'f-' + (box.dataset.slider || name) }) {
@@ -529,6 +635,7 @@ function fader(box, { label, min, max, show, send, name, id = 'f-' + (box.datase
     paint();
     send(Number(input.value));
   });
+  stepsInWords(input, show);
   // While somebody moves it nothing else does. What came in by then is shown after that.
   const turn = (value) => {
     clearTimeout(late);
@@ -615,6 +722,7 @@ function hideHelp() {
   clearTimeout(helpTimer);
   if (!helpOpen) return;
   helpOpen.setAttribute('aria-expanded', 'false');
+  helpOpen.classList.remove('shows');
   helpOpen = null;
   helpKept = false;
   $('help').hidden = true;
@@ -633,10 +741,11 @@ function showHelp(button, keep) {
     extra.textContent = hint ? 'Try: ' + hint : '';
     extra.hidden = !hint;
     $('help').hidden = false;
-    button.setAttribute('aria-expanded', 'true');
+    button.classList.add('shows');
     placeHelp();
   }
   helpKept = keep;
+  button.setAttribute('aria-expanded', keep);  // in passing it only shows, and a screen reader says nothing of it
   if (keep) text($('help-said'), $('help').children[1].textContent + ' ' + $('help').children[2].textContent);
 }
 
@@ -720,6 +829,7 @@ function buildSettings() {
     paintVolume();
     setSetting('volume', Number(volume.value));
   });
+  stepsInWords(volume, volumeWords);
   $('silent').addEventListener('click', () => setSetting('silent', state.settings.silent ? 0 : 1));
   $('songlength').addEventListener('change', () => {
     const seconds = typedSeconds($('songlength').value);
@@ -741,10 +851,10 @@ function buildSettings() {
   });
 }
 
+const volumeWords = (v) => Math.round(v / 2.55) + '%';
 function paintVolume() {
-  const percent = $('volume').value / 2.55;
-  $('volume').style.setProperty('--p', percent + '%');
-  $('volume').setAttribute('aria-valuetext', Math.round(percent) + '%');
+  $('volume').style.setProperty('--p', $('volume').value / 2.55 + '%');
+  $('volume').setAttribute('aria-valuetext', volumeWords($('volume').value));
 }
 
 function showSettings() {
@@ -821,6 +931,9 @@ function showState() {
   showModule();
   showStats();
   showTime();
+  tellPlayer();
+  const keys = keyboardNews();
+  if (keys) say(keys);
 }
 
 // The counter in the playback bar, like the one on a tape deck: a drum for each digit.
@@ -850,14 +963,15 @@ function showTime() {
 function showConnections() {
   const module = state.module.connected && state.module.matches && !state.module.soundOff;
   const keyboard = state.usb.state === 'ready';
+  const lost = !$('offline').hidden;
   for (const [id, on, yes, no] of [
     ['lamp-module', module, 'Module', !state.module.connected ? 'No module' : state.module.matches ? 'Module sound off' : 'Module does not match'],
     ['lamp-midi', keyboard, 'Keyboard', 'No keyboard'],
   ]) {
-    const words = on ? yes + ' connected' : no;
+    const words = lost ? yes + UNKNOWN : on ? yes + ' connected' : no;
     if ($(id).textContent === words) continue;
-    $(id).classList.toggle('on', on);
-    $(id).replaceChildren(el('span', {}, on ? yes : no, on ? el('span', { className: 'word' }, ' connected') : ''));
+    $(id).classList.toggle('on', on && !lost);
+    $(id).replaceChildren(el('span', {}, lost || on ? yes : no, lost ? el('span', { className: 'sr' }, UNKNOWN) : on ? el('span', { className: 'word' }, ' connected') : ''));
   }
 }
 
@@ -920,8 +1034,9 @@ function showPlayingRow() {
   for (const row of $('tunes').tBodies[0].rows) {
     const on = Number(row.dataset.id) === state?.player.id && !state.player.demo;
     row.classList.toggle('playing', on);
-    if (on) row.setAttribute('aria-current', 'true');
-    else row.removeAttribute('aria-current');
+    const tune = row.querySelector('.tune');  // on the key and not on the row, where nobody hears it
+    if (on) tune.setAttribute('aria-current', 'true');
+    else tune.removeAttribute('aria-current');
   }
 }
 
@@ -1028,7 +1143,10 @@ function buildLibrary() {
   const fold = () => { $('chip').open = !narrow.matches; };
   narrow.addEventListener('change', fold);
   fold();
-  $('search').addEventListener('input', showTunes);
+  $('search').addEventListener('input', () => {
+    showTunes();
+    sayFound(() => { const n = shownTunes().length; return (n === 1 ? '1 tune' : n ? n + ' tunes' : 'No tune') + ' found'; });
+  });
   $('add').addEventListener('click', () => $('files').click());
   $('files').addEventListener('change', () => {
     if ($('files').files.length) upload([...$('files').files]);
@@ -2339,16 +2457,6 @@ const typing = (t) => t.closest?.('select, dialog, input:not([type="range"], [ty
 // From anywhere on the page, or only while the piano has the focus: Letters play notes, under Assistance
 const lettersPlay = (t) => assist('letters') === 'anywhere' || $('piano').contains(t);
 
-// To a screen reader the piano is one picture that says how to play. When the letters belong to it,
-// Tab has to reach it, and a reader has to pass the letters on: application says so
-function namePiano() {
-  const own = assist('letters') === 'piano', piano = $('piano');
-  piano.setAttribute('role', own ? 'application' : 'img');
-  piano.setAttribute('aria-label', own ? 'Piano. The letters A to L play it' : 'Piano. Play it from a MIDI keyboard, or with the letters A to L if your screen reader passes them on');
-  if (own) piano.tabIndex = 0;
-  else piano.removeAttribute('tabindex');
-}
-
 function buildPiano() {
   const piano = $('piano');
   const width = piano.clientWidth;
@@ -2387,14 +2495,12 @@ function colourKeys() {
 
 function buildKeys() {
   const piano = $('piano');
-  namePiano();
-  addEventListener('assist', namePiano);
   const under = (e) => document.elementFromPoint(e.clientX, e.clientY)?.closest?.('[data-note]');
   piano.addEventListener('pointerdown', (e) => {
     const key = e.target.closest('[data-note]');
     if (!key || e.button) return;
     e.preventDefault();
-    if (piano.tabIndex === 0) piano.focus({ preventScroll: true });
+    if (assist('letters') === 'piano') piano.focus({ preventScroll: true });
     // Without capture, a finger can slide from key to key
     if (e.target.hasPointerCapture(e.pointerId)) e.target.releasePointerCapture(e.pointerId);
     press(e.pointerId, Number(key.dataset.note));
@@ -3308,10 +3414,6 @@ async function chooseBand({ name, id }) {
 }
 
 function buildBand() {
-  // Who joins and leaves: here that is the main board
-  const spoken = () => $('band-now').setAttribute('aria-live', assist('spoken') === 'all' ? 'polite' : 'off');
-  spoken();
-  addEventListener('assist', spoken);
   $('band-look').addEventListener('click', () => act('/api/band', { do: 'look' }));
   $('band-forget').addEventListener('click', async () => {
     if (await ask('Leave the band?', { message: 'This instrument goes back to ' + (state.wifi.network || 'its own network') + '.', yes: 'Leave' })) act('/api/band', { do: 'forget' });
@@ -3336,7 +3438,8 @@ function showSetup() {
     showScreen();
   }
   const on = location.hash === '#setup';
-  $('setup').hidden = $('setup-leave').hidden = !on;
+  $('setup').hidden = !on;
+  setHidden($('setup-leave'), !on);  // the focus goes on to the page
   if (!on) {
     delete document.body.dataset.setup;
     return;
@@ -3491,6 +3594,7 @@ function showScreen() {
   const name = SCREENS.includes(asked) ? asked : open || 'play';
   if (state) showSetup();
   if (name === open) return;
+  if (open) quietFor(1500);
   for (const s of SCREENS) $(s + '-screen').hidden = s !== name;
   for (const link of $$('nav a')) {
     if (link.hash === '#' + name) link.setAttribute('aria-current', 'page');

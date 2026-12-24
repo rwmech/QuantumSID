@@ -646,7 +646,7 @@ Every control has a name that says what it does and for what, headings lead to t
 | Space or Enter | presses a key, Space ticks a box |
 | Arrow keys | move a fader and choose in a list. A fader says its value by itself |
 | Escape | closes a sheet, a help text, a guide or the window of a knob, and brings you back to where you were |
-| A to L | play the white keys of the piano, the row above the black ones |
+| A to L | play the white keys of the piano, the row above the black ones. With a screen reader, go to the piano with Tab first |
 | B, on Sounds | folds the list of sounds away and brings it back |
 
 ### How to
@@ -659,7 +659,7 @@ Every control has a name that says what it does and for what, headings lead to t
 
 ### What is said and what is not
 
-Said once: what was saved, loaded, deleted or mapped, errors, that the connection is lost and that it is back.
+Said once: the tune that you started, what was saved, loaded, deleted or mapped, errors, that a key has stopped the tune, that the connection is lost and that it is back.
 
 Never said: the counter, the time of a tune, the live view, the load, and a setting while you turn a knob. You hear that.
 
@@ -667,7 +667,7 @@ Never said: the counter, the time of a tune, the live view, the load, and a sett
 
 Under Settings, Assistance, and each browser remembers its own:
 
-- Spoken messages: Results only leaves out which main board plays this instrument and when it goes.
+- Spoken messages: Results only leaves out that a keyboard was plugged in or pulled out.
 - Letters play notes: Only in the piano, if a letter that belongs to your screen reader or to voice control sets off a note.
 - Fewer stops for Tab: about half as many stops on Sounds. On a control, Shift and F1 reads its help, Shift and F2 maps a knob to it.
 

@@ -109,7 +109,7 @@ One card for each instrument in the band, with a number from 1 to 8 that it keep
 <!-- step band-choose target=".units-head" -->
 Your keyboard plays one instrument at a time, as if it was plugged into that one. Previous and Next give it to the one before or after. A pad or key can do the same.
 
-Keys still held, the pedal and the bend are let go on the instrument that was played before. The keys 1 to 8 of the computer choose an instrument as well, while the focus is in this list.
+Keys still held, the pedal and the bend are let go on the instrument that was played before. The keys 1 to 8 of the computer choose an instrument as well.
 
 #### Play this
 <!-- step unit-play target="#units .unit .number" -->
@@ -582,6 +582,10 @@ For whoever uses this page with a screen reader or with the keys alone. Each bro
 <!-- step assist-spoken target="#assist [data-assist=spoken]" -->
 What a screen reader is told: results and who joins or leaves, or results only. Errors and a lost connection are always said.
 
+#### Digits choose an instrument
+<!-- step assist-digits target="#assist [data-assist=digits]" -->
+From anywhere on Live, or only while the focus is in the list of instruments, if a digit that belongs to your screen reader or to voice control changes the instrument.
+
 #### Fewer stops for Tab
 <!-- step assist-tabs target="#assist [data-assist=tabs]" -->
 Tab then leaves out the small knobs, the i in a circle and the guide marks. On a control, Shift and F1 reads its help, Shift and F2 maps a knob to it. All guides are behind Guide at the top.
@@ -624,7 +628,7 @@ Every control has a name that says what it does and for what, headings lead to t
 | Space or Enter | presses a key, Space ticks a box |
 | Arrow keys | move a fader and choose in a list. A fader says its value by itself |
 | Escape | closes a sheet, a help text, a guide or the window of a knob, and brings you back to where you were |
-| 1 to 8, on Live | choose the instrument, while the focus is in the list of instruments |
+| 1 to 8, on Live | choose the instrument |
 
 ### How to
 
@@ -637,7 +641,7 @@ Every control has a name that says what it does and for what, headings lead to t
 
 ### What is said and what is not
 
-Said once: what was saved, added or removed, who has joined, is gone for 5 seconds or is back, errors, that the connection is lost and that it is back.
+Said once: the tune that you started, what was saved, added or removed, who has joined, is gone for 5 seconds or is back, errors, that the connection is lost and that it is back.
 
 Never said: the beat, the counter, the notes that come in, and a setting while you turn a knob.
 
@@ -649,7 +653,8 @@ On the Looper, loops can be recorded, played, stopped and muted with the keys. B
 
 Under Settings, Assistance, and each browser remembers its own:
 
-- Spoken messages: Results only leaves out who joins, leaves or turns up nearby.
+- Spoken messages: Results only leaves out who joins, leaves or turns up nearby, and that a keyboard was plugged in or pulled out.
+- Digits choose an instrument: Only in the list, if a digit that belongs to your screen reader or to voice control changes the instrument.
 - Fewer stops for Tab: about a third fewer stops on Live. On a control, Shift and F1 reads its help, Shift and F2 maps a knob to it.
 
 ## Troubleshooting

@@ -63,6 +63,7 @@ Proof g_proof;
 const char kPage[] = R"(<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Synth</title>
+<meta name="description" content="The page of the synth: how it is, and new firmware for it.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -9 34 34'%3E%3Crect x='0' y='-9' width='34' height='34' fill='%231b1816'/%3E%3Cg fill='none' stroke='%23d23f8a' stroke-width='2'%3E%3Cpath d='M1 8q4-10 8 0t8 0 8 0 8 0'/%3E%3C/g%3E%3C/svg%3E">
 <style>
 :root{--top:#1b1917;--text:#e8e2d8;--quiet:#a89f92;--accent:#ff9a3c;--accent-ink:#ff9a3c;--on-accent:#1b1917}

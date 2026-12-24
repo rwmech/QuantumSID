@@ -381,6 +381,7 @@ const guide = (() => {
 
   // The offer on the first visit ------------------------------------------
 
+  const hint = make('p', { className: 'guide-hint', role: 'status' });  // for a screen reader, on the page before it has words
   const offer = make('div', { id: 'guide-offer', role: 'region', 'aria-label': 'Guide', hidden: true });
   function buildOffer() {
     const yes = make('button', { type: 'button', className: 'key strong', textContent: 'Show me around' });
@@ -414,6 +415,9 @@ const guide = (() => {
     if (offered() || tour || document.body.dataset.setup !== undefined || document.querySelector('dialog[open]')) return;
     if (!tours.some((t) => shown(find(t.area)))) return;
     offer.hidden = false;
+    // Said once: what this page is, and that there is a guide
+    hint.textContent = (document.querySelector('meta[name="description"]')?.content || about.name) + ' New here? Show me around, near the top of the page, starts a short guide.';
+    setTimeout(() => { hint.textContent = ''; }, 15000);
   }
 
   function init() {
@@ -427,7 +431,7 @@ const guide = (() => {
     else if (lamps) lamps.before(key);
     else header?.append(key);
     buildSheet();
-    document.body.append(sheet);
+    document.body.append(sheet, hint);
     placeMarks();
     buildOffer();
     addEventListener('hashchange', () => {

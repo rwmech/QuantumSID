@@ -55,6 +55,7 @@ Proof g_proof;
 const char kPage[] = R"(<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MIDI bridge</title>
+<meta name="description" content="The page of the MIDI bridge, which passes the notes of the band on to other gear.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -9 34 34'%3E%3Crect x='0' y='-9' width='34' height='34' fill='%231b1816'/%3E%3Cg fill='none' stroke='%231fb3bf' stroke-width='2'%3E%3Ccircle cx='9' cy='8' r='6'/%3E%3Cpath d='M17 8h14M27 4l4 4-4 4'/%3E%3Cg fill='%231fb3bf' stroke='none'%3E%3Crect x='5' y='7' width='2' height='2'/%3E%3Crect x='11' y='7' width='2' height='2'/%3E%3Crect x='8' y='4' width='2' height='2'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E">
 <style>
 :root{--top:#1b1917;--text:#e8e2d8;--quiet:#a89f92;--accent:#ff9a3c;--accent-ink:#ff9a3c;--on-accent:#1b1917}

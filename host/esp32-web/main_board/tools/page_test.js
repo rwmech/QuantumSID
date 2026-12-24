@@ -171,9 +171,13 @@
     await test('next goes past the one that is away', () => $('unit-next').click(), () => state.band.chosen === 1);
     await test('previous too', () => $('unit-prev').click(), () => state.band.chosen === 2);
     const digit = (node, key) => node.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
-    await test('a number on the computer keyboard does nothing outside of the list', async () => { digit(document.body, '1'); await wait(300); }, () => state.band.chosen === 2);
-    await test('and chooses in it', () => digit(within(2, '.number'), '1'), () => state.band.chosen === 1 && $('said').textContent === 'You play SID');
-    await test('but not while typing a name', async () => { digit(within(1, '.name'), '2'); await wait(300); }, () => state.band.chosen === 1);
+    await test('the number on the computer keyboard', () => digit(document.body, '1'), () => state.band.chosen === 1 && $('said').textContent === 'You play SID');
+    await test('but not while typing a tempo', async () => { digit($('tempo-type'), '2'); await wait(300); }, () => state.band.chosen === 1);
+    await test('nor a name', async () => { digit(within(1, '.name'), '2'); await wait(300); }, () => state.band.chosen === 1);
+    const digits = (value) => document.querySelector('#assist input[name="assist-digits"][value="' + value + '"]').click();
+    await test('only in the list, if that is set', async () => { digits('list'); digit(document.body, '2'); await wait(300); }, () => state.band.chosen === 1);
+    await test('and there it chooses', () => digit(within(1, '.number'), '2'), () => state.band.chosen === 2);
+    await test('from anywhere again', () => { digits('anywhere'); digit(document.body, '1'); }, () => state.band.chosen === 1);
 
     if (old) {
       await test('a unit that tells no settings shows none', null, () => !shown(within(1, '.level-box .field')) && !shown(within(1, '.mute-key')) && !shown(within(1, '.voices')) && shown(within(1, '.tune-box')) && !shown(linkOf(1, 'Settings')));
@@ -326,7 +330,7 @@
       if (nameOf(place) !== 'Half a na') throw new Error('it is ' + nameOf(place));
       within(place, '.name').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       await wait(300);
-    }, () => document.activeElement === within(place, '.name') && nameOf(place) === unitAt(place).name && unitAt(place).name === '\u00e4'.repeat(11));
+    }, () => document.activeElement === within(place, '.number') && nameOf(place) === unitAt(place).name && unitAt(place).name === '\u00e4'.repeat(11));
     await test('a name is text, not a page', () => rename(place, '<i>x</i>'), () => unitAt(place).name === '<i>x</i>' && !$('plays').querySelector('i') && !card(place).querySelector('.who-box i:not(.notes)'));
     await test('none is the one of its kind', () => rename(place, ''), () => unitAt(place).name === 'Synth' && nameOf(place) === 'Synth');
 

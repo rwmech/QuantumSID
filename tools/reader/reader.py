@@ -441,7 +441,7 @@ class Reader:
                 if p.role in ("list", "table", "grid"):
                     kind = {"listitem"} if p.role == "list" else {"row"}
                     size = " with %d %s" % (self.count(p, kind), "items" if p.role == "list" else "rows")
-                words.append((p.name + " " if p.name else "") + SPOKEN.get(p.role, p.role) + size)
+                words.append((p.name + " " if p.name else "") + SPOKEN.get(p.role, p.role) + size + (", description: " + p.description if p.description else ""))
         return "".join("(%s) " % w for w in words)
 
     @staticmethod
@@ -812,6 +812,9 @@ class Reader:
                 out.append(("short name", '"%s" %s' % (n.name, who)))
             if n.role == "slider" and "aria-valuetext" not in n.attributes and re.fullmatch(r"-?[\d.]+", str(n.value or "")):
                 out.append(("bare number", '"%s" says %s without a unit' % (n.name, n.value)))
+        for n in shown:
+            if n.role in ("dialog", "alertdialog") and not n.name:
+                out.append(("no name", "%s id=%s" % (n.role, n.attributes.get("id"))))
         same = {}
         for n in controls:
             if n.name:
