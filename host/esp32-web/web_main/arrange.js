@@ -523,7 +523,8 @@ const ARRANGE = (() => {
 
   function onKey(e) {
     if (e.key === ' ' && e.target.closest('button')) pressed = true;  // until it is up, which is the click
-    if (e.key === 'Escape' && drag) drop(false);
+    if (e.key === 'Escape' && !drag) return;  // back to the steps, see backToRows()
+    if (e.key === 'Escape') drop(false);
     else if (e.key === 'Enter' && e.repeat) { /* held down it is pressed once */ }
     else if (!ownKey(e)) {
       if (!forAll(e)) e.stopPropagation();

@@ -109,7 +109,8 @@ p.trk-same { width: 100%; margin: 0; font-size: 13px; }
 .trk-part .value { color: var(--value); }
 .trk-part .none { color: var(--row-none); }
 .trk-part .more { text-decoration: underline dotted; }
-.trk-part u { position: absolute; left: -5px; width: 4px; height: 3px; margin-top: -1px; background: var(--accent); }
+.trk-part u { position: absolute; inset: 0 0 0 -5px; }
+.trk-part u::before { content: ''; position: absolute; top: var(--off); left: 0; width: 4px; height: 3px; margin-top: -1px; background: var(--accent); }
 .trk-waits { opacity: .4; }
 .trk-now { position: absolute; top: 0; left: 0; right: 0; height: var(--row); background: var(--row-playing); pointer-events: none; }
 /* What is selected is written in one colour: the voices do not stand out from it enough */

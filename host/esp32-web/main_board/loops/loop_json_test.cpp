@@ -534,3 +534,34 @@ TEST(the_page_hears_about_the_song)
     j.end_obj();
     CHECK(j.text().find(R"("song":{"title":"Jam \"live\"","entries":3,"bars":24,"playing":true,"entry":1,"began":7680,"changed":9,"scenes":2,"repeat":true,"name":"","opened":4,"unsaved":false,"sounds":3,"missing":["Pi\"ano","SID"],"keeps":true,"over":7,"copies":[{"id":9,"name":"","dropped":true},{"id":7,"name":"Jam","dropped":false}]}}})") != std::string::npos);
 }
+
+TEST(a_page_asks_to_hear_a_note)
+{
+    Rig r;
+    uint8_t msg[3] = {};
+    const auto hear = [&](const std::string &json) {
+        cJSON *const body = cJSON_Parse(json.c_str());
+        const char *const wrong = loop_json::hear(r.l, body, msg);
+        cJSON_Delete(body);
+        return wrong;
+    };
+    Looper::Settings s = r.l.settings(2);
+    s.channel = 9;
+    r.l.set(2, s, r.now, r);
+    CHECK(!hear(R"({"do":"hear","track":2,"key":60,"velocity":100})"));
+    CHECK(msg[0] == 0x99 && msg[1] == 60 && msg[2] == 100);
+    CHECK_EQ(r.sent, 0);
+    for (const char *const no : {R"({"key":60,"velocity":100})", R"({"track":12,"key":60,"velocity":100})", R"({"track":-1,"key":60,"velocity":100})",
+             R"({"track":0,"velocity":100})", R"({"track":0,"key":128,"velocity":100})", R"({"track":0,"key":-1,"velocity":100})", R"({"track":0,"key":60.5,"velocity":100})",
+             R"({"track":0,"key":60})", R"({"track":0,"key":60,"velocity":0})", R"({"track":0,"key":60,"velocity":128})", R"({"track":0,"key":"60","velocity":100})"}) {
+        const char *const wrong = hear(no);
+        CHECK(wrong && strstr(wrong, "no sense"));
+    }
+    r.l.start = Looper::Start::FirstKey;  // so that it waits and the clock still stands
+    CHECK(!r.ask(R"({"do":"record","track":5,"on":true})"));  // any of them
+    CHECK(!r.l.clock().running());
+    CHECK(hear(R"({"track":0,"key":60,"velocity":100})") != nullptr);
+    CHECK(!r.ask(R"({"do":"record","track":5,"on":false})"));
+    r.run_clock(r.now + 1000);
+    CHECK(hear(R"({"track":0,"key":60,"velocity":100})") != nullptr);
+}

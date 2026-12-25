@@ -1077,13 +1077,13 @@
       return infos.length === 1 && next === infos[0] && ['Enter', 'Space', 'F1 to F8', 'F9', 'Shift and a letter', 'Shift Space', 'Escape'].every((k) => HELP.trk_keys[1].includes(k + ':'));
     });
     await goes('ArrowDown', {}, '^1\\.2, ');
-    await goes('ArrowUp', {}, '^Step 1, C 4, velocity 90');
-    await goes('PageDown', {}, '^Bar 2, step 1, repeat, C 4');
+    await goes('ArrowUp', {}, '^Beat 1, C 4, velocity 90');
+    await goes('PageDown', {}, '^Bar 2, beat 1, repeat, C 4');
     await goes('ArrowDown', {}, '^1\\.2, (?!repeat)');
     await goes('ArrowRight', CTRL_, '^' + plain_(nameOf(1)) + ', ');
     await goes('ArrowLeft', CTRL_, '^' + plain_(nameOf(0)) + ', ');
     type('ArrowUp');
-    await goes('PageDown', {}, '^Block 2, .+, bar 3, step 1, ');
+    await goes('PageDown', {}, '^Block 2, .+, bar 3, beat 1, ');
     await test('by ear: and no instrument there, as it is the same', null, () => !now().includes(nameOf(0)));
     await goes('ArrowDown', SHIFT, '^2 steps, ' + plain_(nameOf(0)) + ', ');
     await goes('ArrowDown', SHIFT, '^3 steps, ');
@@ -1097,7 +1097,7 @@
     type('PageDown');
     await says('Shift Space says the bar', () => type('Space', { key: ' ', ...SHIFT }), /^Plays from bar 3$/);
     await test('Play song is pressed while it plays', null, () => lit(one('[data-do="songPlay"]')));
-    await says('Space says that it stops', () => type('Space', { key: ' ' }), /^Stopped$/);
+    await says('Space says in which bar it stops', () => type('Space', { key: ' ' }), /^Stopped at bar [34]$/);
     await test('then Play song is not pressed, and beside it stands what comes', null,
       () => !state.clock.running && state.loops.song.playing && !lit(one('[data-do="songPlay"]')) && /Starts with the clock/.test(one('.loop-songbar').textContent));
     await says('Space again says from where it plays', () => type('Space', { key: ' ' }), /^Plays from bar 3$/);

@@ -60,6 +60,7 @@ void Looping::send(int track, const uint8_t msg[3], uint64_t)
 
 void Looping::run_clock(uint64_t beat_0)
 {
+    let_go();
     band::Beat beat;
     {
         Held g(conductor_);
@@ -98,6 +99,16 @@ void Looping::deliver()
     outs_ = 0;
 }
 
+void Looping::let_go()
+{
+    if (heard_until_) {
+        heard_until_ = 0;
+        heard_[0] = static_cast<uint8_t>(0x80 | (heard_[0] & 15));
+        heard_[2] = 0;
+        send(heard_track_, heard_, 0);
+    }
+}
+
 // The task of the loops ------------------------------------------------------------------
 
 int64_t Looping::run(int64_t now)
@@ -120,6 +131,7 @@ int64_t Looping::run(int64_t now)
     }
     deliver();
     due_ = static_cast<int64_t>(looper_.next(static_cast<uint64_t>(now_)));
+    due_ = heard_until_ ? std::min(due_, heard_until_) : due_;
     return due_;
 }
 
@@ -148,6 +160,9 @@ void Looping::catch_up(int64_t now)
         set = !clock_known_ || changes != clock_changes_ || now_ >= beat_at_;
         clock_changes_ = changes;
         beat = band_.clock().message(now_, 0);
+    }
+    if (now_ >= heard_until_ || beat.running) {
+        let_go();
     }
     if (!clock_known_) {
         started_ = copied_ = song_state();  // the loops that come back are kept with their instruments, so a start makes no copy
@@ -303,7 +318,7 @@ const char *Looping::change(const cJSON *body, int64_t now, uint32_t &changed, u
 {
     const cJSON *const word = cJSON_GetObjectItemCaseSensitive(body, "do");
     const auto is = [&](const char *s) { return cJSON_IsString(word) && strcmp(word->valuestring, s) == 0; };
-    const bool options = is("options"), edits = song_edit::is_edit(body), song = is("song") || edits, past = is("undo") || is("redo"), plays = (is("record") || is("take")) && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "on"));
+    const bool options = is("options"), hears = is("hear"), edits = song_edit::is_edit(body), song = is("song") || edits, past = is("undo") || is("redo"), plays = (is("record") || is("take")) && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body, "on"));
     const cJSON *const track = cJSON_GetObjectItemCaseSensitive(body, "track");
     const cJSON *const unit = cJSON_GetObjectItemCaseSensitive(body, "unit");
     uint8_t id[6];
@@ -353,7 +368,17 @@ const char *Looping::change(const cJSON *body, int64_t now, uint32_t &changed, u
     if (!problem && plays) {
         choose(track->valueint);
     }
-    if (!problem) {
+    if (hears) {
+        uint8_t msg[3];
+        problem = problem ? problem : loop_json::hear(looper_, body, msg);
+        if (!problem) {
+            let_go();
+            heard_until_ = now_ + loop_json::kHeardUs;
+            heard_track_ = static_cast<uint8_t>(track->valueint);
+            memcpy(heard_, msg, sizeof heard_);
+            send(heard_track_, msg, 0);
+        }
+    } else if (!problem) {
         const uint32_t sounds = settings_sum();
         problem = loop_json::change(looper_, *this, body, static_cast<uint64_t>(now_));
         settings_changes_ += settings_sum() != sounds;  // they go into the file of the song
@@ -361,7 +386,7 @@ const char *Looping::change(const cJSON *body, int64_t now, uint32_t &changed, u
     deliver();
     // Undo and redo may name the loop the page shows, which may have changed with the song
     const bool named = cJSON_IsNumber(track) && band::Looper::valid(track->valueint);
-    changed = problem || options || (past && !named) ? 0 : loop_json::answer(looper_, body, track->valueint);
+    changed = problem || options || hears || (past && !named) ? 0 : loop_json::answer(looper_, body, track->valueint);
     if (of_song) {
         *of_song = songs_.changed();
     }

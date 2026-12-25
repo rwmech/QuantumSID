@@ -296,8 +296,21 @@ function songAt() {
   return clamp(startOf(s.entry) + Math.max(0, (bandTick() - s.began) / barTicks()), 0, totalBars());
 }
 
-// The counter at the top counts from Run, this one from the start of the song
-const songWhere = () => (songAt() < 0 ? '' : ', bar ' + (Math.min(Math.floor(songAt()), totalBars() - 1) + 1) + ' of ' + totalBars());
+// Where the song brings an instrument back that was stopped by hand: the first block behind the one that
+// plays with a pattern of its own for it, as cue_after() in common/band_song.cpp. From 0, -1 if there is
+// none, or null while the page does not know the song
+function songBack(track) {
+  if (songOld || songAt() < 0) return null;
+  const { order } = doc, now = state.loops.song.entry;
+  for (let e = now + 1; e <= now + order.length && (e < order.length || doc.repeat); e++) {
+    if (doc.scenes[order[e % order.length][0]].cells[track] >= 0) return startOf(e % order.length);
+  }
+  return -1;
+}
+
+// The same as a bar from 1, or 0. The counter at the top counts from Run, this one from the start of the song
+const songBar = () => (songAt() < 0 ? 0 : Math.min(Math.floor(songAt()), totalBars() - 1) + 1);
+const songWhere = () => (songBar() ? ', bar ' + songBar() + ' of ' + totalBars() : '');
 
 // What the keys do ------------------------------------------------------------------------
 
@@ -382,6 +395,88 @@ async function playFrom(bar) {
   if (state.clock.running || await clock('run')) say('Plays from bar ' + (bar + 1));
 }
 
+// The song in words ---------------------------------------------------------------------------------
+// A list with a line for each block, for who can not see the lanes: who comes in there, who changes, who
+// stops and who goes on. Shown on the Arranger and the Tracker if somebody has switched it on under Assistance. It
+// has one stop for Tab. Its lines stay and get other words, so that the focus stays where it is
+
+function wordsOf() {
+  const all = lanes().map((t) => ({ who: unitAt(t + 1) ? nameOf(t) : 'Place ' + (t + 1), plays: played(t) })), brief = speech === 'short';
+  let bar = 0;
+  return doc.order.map(([scene, long], e) => {
+    const news = [], on = [], turns = [];
+    for (const { who, plays } of all) {
+      const now = plays[e].play, was = e ? plays[e - 1].play : SILENT;
+      if (now === was) {
+        if (now >= 0) on.push(who + (speech === 'full' ? ' goes on with pattern ' + (now + 1) : ''));
+      } else if (now < 0) news.push(who + (brief ? ' out' : ' stops'));
+      else if (was < 0) news.push(who + (brief ? ' in' : ' comes in with pattern ' + (now + 1)));
+      else if (brief) turns.push(who);
+      else news.push(who + ' changes to pattern ' + (now + 1));
+    }
+    const none = all.every(({ plays }) => plays[e].play < 0), from = bar + 1;
+    bar += long;
+    return ['Block ' + (e + 1) + ', ' + sceneName(scene) + (brief ? '' : long > 1 ? ', bars ' + from + ' to ' + bar : ', bar ' + from), ...news,
+      turns.length === 1 ? turns[0] + ' changes' : turns.length && turns.length + (news.length ? ' others' : '') + ' change', ...(speech === 'full' ? on : [!brief && on.length && andList(on) + (on.length > 1 ? ' go on' : ' goes on')]),
+      none && 'Nobody plays', !brief && e === doc.order.length - 1 && (doc.repeat ? 'Then it starts again' : 'The song ends there')].filter(Boolean).join('. ');
+  });
+}
+
+let wordsAs = '';
+function drawWords() {
+  const box = boxOf('words'), shown = !!songView() && assist('words') === 'on';
+  const as = !shown ? '' : [songVersion, songMade, songEra, entry, speech, view, !!doc, ...units().map((u) => u.place + nameOf(u.place - 1))].join('/');
+  if (as === wordsAs) return;
+  wordsAs = as;
+  const had = box.contains(document.activeElement);
+  box.hidden = !shown;
+  if (shown && !box.children.length) {
+    box.append(el('h2', {}, 'The song in words'), el('p', { className: 'quiet' }, 'The song has no order yet. Scenes go into it on the Arranger and the Tracker.'), el('div', { role: 'listbox', 'aria-label': 'The song in words' }));
+    box.addEventListener('keydown', wordsKey);
+    box.addEventListener('click', (e) => { const n = [...box.lastChild.children].indexOf(e.target.closest('[role="option"]')); if (n >= 0) toBlock(n); });
+  }
+  if (!shown) {
+    if (had) songView()?.lost();
+    return;
+  }
+  const [, none, list] = box.children, all = doc?.order.length ? wordsOf() : [], old = [...list.children].findIndex((n) => n.tabIndex === 0);
+  none.hidden = !doc || !!all.length;
+  list.hidden = !all.length;
+  while (list.children.length > all.length) list.lastChild.remove();
+  while (list.children.length < all.length) list.append(el('div', { role: 'option', tabIndex: -1 }));
+  all.forEach((words, e) => {
+    text(list.children[e], words);
+    list.children[e].setAttribute('aria-selected', e === entry);
+  });
+  toLine(clamp(had ? old : entry, 0, Math.max(0, all.length - 1)), had);
+  if (had && !all.length) songView().lost();
+}
+// Where Tab comes to, and with focus the focus too
+function toLine(to, focus = true) {
+  [...boxOf('words').lastChild.children].forEach((n, i) => { n.tabIndex = i === to ? 0 : -1; if (i === to && focus && document.activeElement !== n) n.focus(); });
+}
+function toBlock(e) {
+  if (!doc?.order[e]) return;
+  if (view === 'arranger') cursor.field = 0;
+  pickEntry(e, view === 'arranger');
+  if (view !== 'tracker') return;
+  sight().go(sight().row, 0);  // to the notes. On a velocity the letters would be numbers
+  toSteps();
+}
+function wordsKey(e) {
+  if (e.key === 'Tab' || forReader(e)) return;
+  const all = [...boxOf('words').lastChild.children], n = all.indexOf(e.target), alone = !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
+  const to = alone ? { ArrowUp: n - 1, ArrowDown: n + 1, PageUp: n - 8, PageDown: n + 8, Home: 0, End: all.length - 1 }[e.key] : undefined;
+  if (to !== undefined && n >= 0) toLine(clamp(to, 0, all.length - 1));
+  else if (e.key === 'Enter' && alone && n >= 0) { if (!e.repeat) toBlock(n); }
+  else {  // no key of the notes works here
+    if (!forAll(e) && e.key !== 'Escape') e.stopPropagation();
+    return;
+  }
+  e.preventDefault();
+  e.stopPropagation();
+}
+
 // A key can be pressed when the block or the scene it is for is gone. Then it does nothing
 const onBlock = (act) => () => { if (doc?.order[entry]) act(); };
 const onScene = (act) => (track, node) => { if (doc?.scenes[cell.scene]) act(track, node); };
@@ -440,10 +535,10 @@ freeKeys('arr');
 // of it has the old number, and the board refuses it in words
 
 // The parts of the views that have keys of their own, what in them is pressed, and what takes the focus
-const HOMES = '.arr, .trk-side';
+const HOMES = '.arr, .trk-side, .song-words';
 const HELD = HOMES + ', .trk-heads';  // the heads of the Tracker only while they are pressed: their keys are for the notes
 const PRESSED = 'button, canvas, .arr-ruler, .trk-list, .trk-grid';
-const FOCUSED = 'button, input, select, .arr-ruler, .arr-order, .arr-empty, .trk-side';
+const FOCUSED = 'button, input, select, .arr-ruler, .arr-order, .arr-empty, .trk-side, [role="option"]';
 
 let pressed = false, missed = false, freed = 0;
 

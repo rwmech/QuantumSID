@@ -88,6 +88,32 @@ struct Program : band::Looper::Host, band::Looper::Keeper {
         beat.clock = beat_0;
         looper.beat(beat, now, *this);
     }
+    // As Looping::let_go(): the note that the page wanted to hear ends by itself
+    uint64_t heard_until = 0;
+    int heard_track = 0;
+    uint8_t heard[3] = {};
+    void let_go()
+    {
+        if (heard_until) {
+            heard_until = 0;
+            heard[0] = static_cast<uint8_t>(0x80 | (heard[0] & 15));
+            heard[2] = 0;
+            send(heard_track, heard, now);
+        }
+    }
+    const char *hear(const cJSON *body)
+    {
+        uint8_t msg[3];
+        const char *const wrong = loop_json::hear(looper, body, msg);
+        if (!wrong) {
+            let_go();
+            heard_until = now + loop_json::kHeardUs;
+            heard_track = cJSON_GetObjectItemCaseSensitive(body, "track")->valueint;
+            memcpy(heard, msg, sizeof heard);
+            send(heard_track, msg, now);
+        }
+        return wrong;
+    }
     void halt()
     {
         beat.running = false;
@@ -122,16 +148,10 @@ std::string hex_of(const uint8_t *data, size_t size)
     return out;
 }
 
-bool is_song(const cJSON *body)
+bool is(const cJSON *body, const char *what)
 {
     const cJSON *const word = cJSON_GetObjectItemCaseSensitive(body, "do");
-    return cJSON_IsString(word) && strcmp(word->valuestring, "song") == 0;
-}
-
-bool is_options(const cJSON *body)
-{
-    const cJSON *const word = cJSON_GetObjectItemCaseSensitive(body, "do");
-    return cJSON_IsString(word) && strcmp(word->valuestring, "options") == 0;
+    return cJSON_IsString(word) && strcmp(word->valuestring, what) == 0;
 }
 
 }  // namespace
@@ -147,6 +167,9 @@ int main()
         p.out.clear();
         const char *wrong = nullptr;
         uint32_t changed = 0;  // of the loop after a change, for the page
+        if (p.heard_until && (p.now >= p.heard_until || what == 'R')) {
+            p.let_go();
+        }
         if (what == 'T') {
             p.looper.tick(p.now, p);
         } else if (what == 'R') {
@@ -172,14 +195,15 @@ int main()
             std::string json;
             std::getline(in, json);
             cJSON *const body = cJSON_Parse(json.c_str());
-            const bool edits = song_edit::is_edit(body);
-            wrong = edits           ? p.songs.edit(body, p.looper, p.now)
-                    : is_song(body) ? p.songs.change(body, p.looper, p.now)
-                                    : loop_json::change(p.looper, p, body, p.now);
+            const bool edits = song_edit::is_edit(body), song = is(body, "song"), hears = is(body, "hear");
+            wrong = edits   ? p.songs.edit(body, p.looper, p.now)
+                    : song  ? p.songs.change(body, p.looper, p.now)
+                    : hears ? p.hear(body)
+                            : loop_json::change(p.looper, p, body, p.now);
             const cJSON *const track = cJSON_GetObjectItemCaseSensitive(body, "track");
             if (edits) {
                 changed = p.songs.changed();
-            } else if (!wrong && !is_song(body) && !is_options(body) && cJSON_IsNumber(track) && band::Looper::valid(track->valueint)) {
+            } else if (!wrong && !song && !hears && !is(body, "options") && cJSON_IsNumber(track) && band::Looper::valid(track->valueint)) {
                 changed = loop_json::answer(p.looper, body, track->valueint);
             }
             cJSON_Delete(body);

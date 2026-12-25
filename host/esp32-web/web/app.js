@@ -276,10 +276,10 @@ const ASSIST = {
     help: 'The letters A to L. In the piano means after a click on it, or once Tab has reached it. B, which folds the list of sounds away, does the same.' },
   digits: { name: 'Digits choose an instrument', only: 'units', choices: { anywhere: 'From anywhere on Live', list: 'Only in the list' },
     help: 'The digits 1 to 8. In the list means while the focus is on one of the instruments.' },
-  steps: { name: 'Letters write notes', only: 'loops-screen', choices: { anywhere: 'From anywhere on the Looper', steps: 'Only in the steps' },
+  steps: { name: 'Letters write notes', only: 'loops-screen', choices: { anywhere: 'Anywhere on Looper, Arranger, Tracker', steps: 'Only in the steps' },
     help: 'All letters, digits and signs, Delete, Backspace and Insert, on the Looper, the Arranger and the Tracker. In the steps means while the focus is on one of them. The arrows, Space, Enter, the F keys and those with Ctrl or Alt work as before.' },
   tabs: { name: 'Fewer stops for Tab', choices: { off: 'Off', on: 'On' },
-    help: 'Tab leaves out the small knobs, the i and the guide marks. On a control, Shift and F1 then reads its help, and pressed again the next one if there is more. Shift and F2 maps a knob to it. All guides are behind Guide at the top.' },
+    help: 'Tab leaves out the small knobs, the i and the guide marks. On a control, Shift and F1 then reads its help, and pressed again what is next if there is more. Shift and F2 maps a knob to it. All guides are behind Guide at the top.' },
 };
 function assist(name) {
   const now = recall('assist-' + name), all = Object.keys(ASSIST[name].choices);
@@ -343,10 +343,11 @@ addEventListener('keydown', (e) => {
   e.stopImmediatePropagation();
   if (e.repeat) return;
   const helps = c.matches('.info') ? [c] : helpsNear(c), next = helpKept ? helps.indexOf(helpOpen) + 1 : 0;
+  if (e.key === 'F1' && helps.includes(helpOpen) && nextPart()) return;
   const wanted = e.key === 'F1' ? helps[next] : c.matches('.map-key') ? c : mapKeyOf(c);
   if (e.key === 'F1' && next && !wanted) hideHelp();
   else if (!usable(wanted)) say(e.key === 'F1' ? 'There is no help for this' : 'No knob can be mapped to this');
-  else if (e.key === 'F1') showHelp(wanted, true);
+  else if (e.key === 'F1') showHelp(wanted, true, !c.matches('.info'));
   else {
     wanted.click();
     if (mapper) mapper.back = c;
@@ -728,11 +729,13 @@ function hideHelp() {
   $('help-said').textContent = '';
 }
 
-function showHelp(button, keep) {
+// named: its title is said too, since the focus is not on its i
+function showHelp(button, keep, named = false) {
   clearTimeout(helpTimer);
   if (helpOpen !== button) {
     hideHelp();
     helpOpen = button;
+    helpPart = 0;
     const [title, words, hint] = HELP[button.dataset.help];
     const [head, body, extra] = $('help').children;
     head.textContent = title;
@@ -746,7 +749,20 @@ function showHelp(button, keep) {
   }
   helpKept = keep;
   button.setAttribute('aria-expanded', keep);  // in passing it only shows, and a screen reader says nothing of it
-  if (keep) text($('help-said'), $('help').children[1].textContent + ' ' + $('help').children[2].textContent);
+  if (keep) text($('help-said'), (named ? HELP[button.dataset.help][0] + '. ' : '') + helpWords());
+}
+// What is said of it. A long help has its text in parts too, HELP[key][3], and is said one at a time
+let helpPart = 0;
+function helpWords() {
+  const all = HELP[helpOpen.dataset.help][3], [, body, extra] = $('help').children;
+  if (!all) return body.textContent + ' ' + extra.textContent;
+  return 'Part ' + (helpPart + 1) + ' of ' + all.length + ', ' + all[helpPart] + (all[helpPart + 1] ? ' Press again for the next.' : ' ' + extra.textContent);
+}
+function nextPart() {
+  if (!helpKept || !HELP[helpOpen.dataset.help][3]?.[helpPart + 1]) return false;
+  helpPart++;
+  text($('help-said'), helpWords());
+  return true;
 }
 
 function buildHelp() {
@@ -767,8 +783,8 @@ function buildHelp() {
   document.addEventListener('click', (e) => {
     const button = on(e, '.info');
     if (!button) return;
-    if (button === helpOpen && helpKept) hideHelp();
-    else showHelp(button, true);
+    if (button !== helpOpen || !helpKept) showHelp(button, true);
+    else if (e.detail > 0 || !nextPart()) hideHelp();  // a mouse has seen all of it
   });
   document.addEventListener('pointerdown', (e) => {
     if (!helpOpen || on(e, '.info, #help, #keys') || helpedBy(helpOpen).some((b) => b.contains(e.target))) return;

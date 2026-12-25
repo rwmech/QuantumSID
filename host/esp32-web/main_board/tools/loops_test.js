@@ -135,6 +135,16 @@
       type('ArrowRight', { altKey: true });
     }, async () => await has(['0 240 0 1 72 100', '10 480 0 0 73 79']) && shows('time') === '10 ticks late' && shows('length') === '2 steps' && shows('pitch') === 'C#5');
     await test('a note off the step is marked, and stays what it is', null, () => all.querySelectorAll('[data-row="0"] .note u').length === 1 && sheetHas(0, '1 C#5 4F C-5 64'));
+    // The mark is 5 by 3 pixels, so the words for a mouse are on all of the cell. And not as a title of the cell, which a screen reader would read out as well
+    await test('a mouse anywhere on it is told how much', null, () => {
+      const cell = all.querySelector('.loop-sheet [data-row="0"] [data-field="0"]'), r = cell.getBoundingClientRect();
+      return !cell.title && [[2, 2], [r.width - 2, 2], [2, r.height - 2], [r.width - 2, r.height - 2], [r.width / 2, r.height / 2]]
+        .every(([x, y]) => { const n = document.elementFromPoint(r.left + x, r.top + y); return cell.contains(n) && n.closest('[title]')?.title === '10 ticks late'; });
+    }, 3000, () => { const r = all.querySelector('.loop-sheet [data-row="0"] [data-field="0"]').getBoundingClientRect(); return r.width + ' by ' + r.height; });
+    await test('and the mark is as small as it was, a little below the middle', null, () => {
+      const u = all.querySelector('[data-row="0"] .note u'), s = getComputedStyle(u, '::before'), h = u.getBoundingClientRect().height;
+      return s.width === '5px' && s.height === '3px' && Math.abs(parseFloat(s.top) - h * (0.5 + 10 / 240)) < 0.6 && getComputedStyle(u).backgroundColor === 'rgba(0, 0, 0, 0)';
+    });
     await test('Quantise counts it', () => inOne('quantise').click(), () => has(['0 240 0 1 72 100', '0 480 0 0 73 79']));
     await test('and says when there is nothing to do', null, () => inOne('quantise').disabled && inOne('quantise').textContent === 'All on a step');
     await test('undo goes back one by one', () => { type('KeyZ', { ctrlKey: true }); type('KeyZ', { ctrlKey: true }); }, () => has(['0 480 0 0 73 79', '0 240 0 1 72 100']));
@@ -360,12 +370,12 @@
     });
     // The place is in the name of the cell. With headers too a reader would say it twice
     await test('no row and no column has a header, and every cell says where it is', null, () => !all.querySelector('.loop-sheet :is([role="rowheader"], [role="columnheader"])')
-      && [...all.querySelectorAll('.loop-sheet [role="gridcell"]')].every((n) => n === nowOn() || /, bar \d+, step \d(\.\d)?$/.test(n.getAttribute('aria-label'))) && nameOfCell(5, 1) === 'no velocity, bar 1, step 2.2');
+      && [...all.querySelectorAll('.loop-sheet [role="gridcell"]')].every((n) => n === nowOn() || /, bar \d+, beat \d(\.\d)?$/.test(n.getAttribute('aria-label'))) && nameOfCell(5, 1) === 'no velocity, bar 1, beat 2.2');
     const hears = (words) => [() => nowOn() === stops()[0] && words.test(nowOn().getAttribute('aria-label')), 3000, () => nowOn().getAttribute('aria-label')];
-    await test('from outside a cell begins with all of its place', () => { at(4, 0); up('undo').focus(); SHEET.place(true); }, ...hears(/^Bar 1, step 2, empty$/));
+    await test('from outside a cell begins with all of its place', () => { at(4, 0); up('undo').focus(); SHEET.place(true); }, ...hears(/^Bar 1, beat 2, empty$/));
     await test('a row further it says the step, and no more', () => type('ArrowDown'), ...hears(/^2\.2, empty$/));
     await test('a column further not even that', () => type('ArrowRight'), ...hears(/^no velocity$/));
-    await test('a beat further it says that one', () => { at(7, 0); type('ArrowDown'); }, ...hears(/^Step 3, empty$/));
+    await test('a beat further it says that one', () => { at(7, 0); type('ArrowDown'); }, ...hears(/^Beat 3, empty$/));
     await test('selected with Shift it says how much that is, and what is new of it', () => { at(4, 0); type('ArrowDown', { shiftKey: true }); }, ...hears(/^2 steps, empty$/));
     await test('and the columns', () => type('ArrowRight', { shiftKey: true }), ...hears(/^2 columns, no velocity$/));
     await test('and one step less', () => type('ArrowUp', { shiftKey: true }), ...hears(/^1 step, no velocity$/));
@@ -375,17 +385,17 @@
     at(0, 0);
     heard.length = 0;
     await test('a note that is typed is said, its cell has it as its name, and the next one has the focus', () => type('KeyZ'),
-      () => said(/^C 4$/) && nameOfCell(0, 0) === 'C 4, velocity 100, bar 1, step 1' && nameOfCell(0, 1) === 'velocity 100, hex 64, C 4, bar 1, step 1' && nameOfCell(1, 0) === '1.2, empty' && cursor.row === 1 && nowOn() === stops()[0] && nowOn().closest('[data-row]').dataset.row === '1');
+      () => said(/^C 4$/) && nameOfCell(0, 0) === 'C 4, velocity 100, bar 1, beat 1' && nameOfCell(0, 1) === 'velocity 100, hex 64, C 4, bar 1, beat 1' && nameOfCell(1, 0) === '1.2, empty' && cursor.row === 1 && nowOn() === stops()[0] && nowOn().closest('[data-row]').dataset.row === '1');
     const node = () => all.querySelector('.loop-sheet [data-row="0"] [data-field="0"]');
     let was = null;
-    await test('a longer note says how long, in the same cell', () => { at(0, 0); was = node(); type('ArrowRight', { ctrlKey: true }); }, () => node() === was && nameOfCell(0, 0) === 'C 4, velocity 100, 2 steps long' && nameOfCell(1, 0) === 'held, bar 1, step 1.2' && nowOn() === was);
+    await test('a longer note says how long, in the same cell', () => { at(0, 0); was = node(); heard.length = 0; type('ArrowRight', { ctrlKey: true }); }, () => node() === was && heard.join() === '2 steps long' && /C 4, velocity 100$/.test(nameOfCell(0, 0)) && nameOfCell(1, 0) === 'held, bar 1, beat 1.2' && nowOn() === was, 3000, () => heard.join(' / ') + ', ' + nameOfCell(0, 0) + ', ' + nameOfCell(1, 0));
     // What the keys that copy did, and how much it was. An undo of something the page can not see says so late
     await wait(1600);
     const does = async (name, act_, words) => { await until(() => copyNow()?.changed === loopAt(0).changed); heard.length = 0; await test(name, act_, () => heard.length === 1 && words.test(heard[0]), 5000, () => heard.join(' / ')); };
     const two = () => { at(0, 0); type('ArrowDown', { shiftKey: true }); type('ArrowDown', { shiftKey: true }); };
     await does('copy says how much', () => { two(); type('KeyC', { ctrlKey: true }); }, /^1 note copied, 3 steps$/);
-    await does('paste says what and where', () => { at(4, 0); type('KeyV', { ctrlKey: true }); }, /^Pasted 1 note at bar 1, step 2$/);
-    await does('undo says what went and where', () => type('KeyZ', { ctrlKey: true }), /^Undone: C 4 gone, .+, bar 1$/);
+    await does('paste says what and where', () => { at(4, 0); type('KeyV', { ctrlKey: true }); }, /^Pasted 1 note at bar 1, beat 2$/);
+    await does('undo says that it was the paste, and where', () => type('KeyZ', { ctrlKey: true }), /^Undone: paste of 1 note, .+, bar 1$/);
     await does('cut says so', () => { two(); type('KeyX', { ctrlKey: true }); }, /^1 note cut, 3 steps$/);
     await does('its undo too', () => type('KeyZ', { ctrlKey: true }), /^Undone: C 4 back, .+, bar 1$/);
     await does('Delete of what is selected says how much', () => { two(); type('Delete'); }, /^1 note deleted, 3 steps$/);
@@ -739,11 +749,35 @@
       const beats = CLICK.log.slice(handed).map((c) => c.beat);
       return free >= 0 && !planned && beats.length >= 4 && beats.every((b, i) => !i || b === beats[i - 1] + 1);
     }, 3000, () => free + ': ' + planned + ' plans, beats ' + JSON.stringify(CLICK.log.slice(handed).map((c) => c.beat)));
+    await cmd({ do: 'record', track: free, on: false });
+    await until(() => !isOn.record(loopAt(free)));
+    await test('nor does a lead-in, as long as there are no tones for a take', async () => {
+      planned = 0;
+      await cmd({ do: 'record', track: free, on: true, lead: true });
+      await until(() => loopAt(free).state === 'armed' && loopAt(free).lead);
+      await until(() => loopAt(free).state === 'recording', 9000);
+    }, () => !planned, 3000, () => planned + ' plans');
     CLICK.again = again;
     await cmd({ do: 'record', track: free, on: false });
     await until(() => !isOn.record(loopAt(free)));
     await cmd({ do: 'clear', track: free });
     await until(() => loopAt(free).state === 'empty');
+    // A new plan just before a beat whose click is with the audio already: the click sounds, and once. The
+    // page has no time for another look before the beat has passed
+    const sources = AudioBufferSourceNode.prototype, real = { start: sources.start, stop: sources.stop }, live = [];
+    sources.start = function (when) { live.push(this); return real.start.call(this, when); };
+    sources.stop = function () { live.splice(live.indexOf(this), 1); return real.stop.call(this); };
+    const forced = [];
+    for (const end = performance.now() + 15000; forced.length < 12 && performance.now() < end; await wait(1)) {
+      const next = live.at(-1), left = next ? next.when - next.context.currentTime : 0;
+      if (left <= 0 || left > 0.03) continue;
+      forced.push(next.beat);
+      CLICK.again();
+      for (const busy = performance.now() + left * 1000 + 60; performance.now() < busy;);
+    }
+    await wait(600);
+    Object.assign(sources, real);
+    await test('a new plan takes no click away and doubles none', null, () => forced.length === 12 && forced.every((b) => live.some((s) => s.beat === b)) && live.every((s, i) => !i || s.beat === live[i - 1].beat + 1), 100, () => 'at beats ' + forced.join(' ') + ', clicks at ' + live.map((s) => s.beat).join(' '));
     pick(up('tempo'), '150');
     await until(() => state.clock.tempo === 15000);
     await wait(3000);
@@ -1506,6 +1540,8 @@
       if (i === 1) {  // Escape while it plays leaves Follow on, also with the cursor out of the window
         type('Escape');
         if (!follow) wrong.push('Escape at bar ' + (b + 1) + ' turned Follow off');
+        if (!document.activeElement.closest('.loop-sheet')) wrong.push('Escape at bar ' + (b + 1) + ' did not go to the steps');
+        document.activeElement.blur();  // see above
       }
       if (i === Math.floor(bars / 2)) {  // a slower tempo in the middle of a bar
         pick(up('tempo'), '180');
@@ -1607,9 +1643,9 @@
     await loopIs(1, 2, []);
     await test('a key for each bar over the pictures, the big one and the small ones', null, () => all.querySelectorAll('.loop-one .loop-barkey').length === 4
       && all.querySelectorAll('.loop-list [data-track="1"] .loop-barkey').length === 2 && keyOf(0, 0).getAttribute('aria-label') === 'Bar 1 of ' + nameOf(0));
-    const cursorWas = JSON.stringify(cursor);
-    await test('a click on a bar picks it and opens its panel beside it', () => clickBar(keyOf(0, 1)), () => !panel().hidden && bars?.from === 1 && bars.count === 1
-      && JSON.stringify(cursor) === cursorWas
+    moveTo({ row: 1, field: 2 });
+    await test('a click on a bar picks it and opens its panel beside it, and the cursor goes to its first step', () => clickBar(keyOf(0, 1)), () => !panel().hidden && bars?.from === 1 && bars.count === 1
+      && cursor.row === perBar() && cursor.field === 2
       && keyOf(0, 1).getAttribute('aria-pressed') === 'true' && keyOf(0, 0).getAttribute('aria-pressed') === 'false' && said('barsWhat') === 'Bar 2 of ' + nameOf(0));
     await test('the panel is in the window', null, () => {
       const r = panel().getBoundingClientRect();
@@ -1621,7 +1657,7 @@
     };
     await test('beside the last bar too, and still in the window', async () => { clickBar(keyOf(0, 3)); await wait(50); }, () => bars?.from === 3 && inWindow_());
     clickBar(keyOf(0, 1));
-    await test('Shift and a click picks the bars between', () => clickBar(keyOf(0, 3), { shiftKey: true }), () => bars?.from === 1 && bars.count === 3 && said('barsWhat') === 'Bars 2 to 4 of ' + nameOf(0));
+    await test('Shift and a click picks the bars between', () => clickBar(keyOf(0, 3), { shiftKey: true }), () => bars?.from === 1 && bars.count === 3 && cursor.row === perBar() && said('barsWhat') === 'Bars 2 to 4 of ' + nameOf(0));
     await test('a finger held on a bar and a tap on another pick the bars between', async () => {
       pointer('pointerdown', keyOf(0, 2), { pointerType: 'touch' });
       await wait(LONG_MS + 150);
@@ -1630,7 +1666,17 @@
       clickBar(keyOf(0, 0), { pointerType: 'touch' });
     }, () => bars?.from === 0 && bars.count === 3 && !panel().hidden);
     await test('Escape puts the panel away', () => type('Escape'), () => panel().hidden && !bars && keyOf(0, 0).getAttribute('aria-pressed') === 'false');
-    await test('Enter on a bar key picks it too, as the keys of the computer click it', () => keyOf(0, 2).click(), () => !panel().hidden && bars?.from === 2 && bars.count === 1);
+    heard.length = 0;
+    await test('Enter on a bar key picks it too, as the keys of the computer click it, and says where the cursor is', () => keyOf(0, 2).click(), () => !panel().hidden && bars?.from === 2 && bars.count === 1
+      && cursor.row === 2 * perBar() && heard.join() === 'The cursor is at bar 3, beat 1', 3000, () => heard.join(' / '));
+    await test('a letter goes into that bar then', () => { all.querySelector('.loop-one .loop-barkey[data-bar="2"]').focus(); moveTo({ row: cursor.row, field: 0 }); type('KeyX'); }, () => hasOn(0, [A, N2, note(2 * B, 62)]), 5000, seen(0));
+    type('KeyZ', { ctrlKey: true });
+    await until(() => hasOn(0, [A, N2, N3]));
+    keyOf(0, 2).click();
+    heard.length = 0;
+    await test('a bar of another loop than that of the steps leaves the cursor where it is, and says so', () => keyOf(1, 1, true).click(), () => bars?.track === 1 && trackNow() === 0 && cursor.row === 2 * perBar()
+      && heard.join() === 'The steps stay at ' + nameOf(0) + ', pattern 1', 3000, () => heard.join(' / '));
+    keyOf(0, 2).click();
     await test('a press whose end never came does not hold up the next one', () => {
       pointer('pointerdown', keyOf(0, 0), { pointerId: 8 });
       clickBar(keyOf(0, 3));

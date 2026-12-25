@@ -4940,3 +4940,94 @@ TEST(the_numbers_begin_where_the_start_says)
     pad(s, s.unit, 0, 50);
     CHECK(song_now(s).unsaved && s.shown().changed > Looping::kMostStart);
 }
+
+// A page wants to hear the note at the cursor. It sounds on its instrument and nowhere else, and the board
+// ends it, whatever becomes of the page. It is no part of the song
+TEST(a_page_hears_a_note_that_never_hangs)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    const auto hear = [&](int key, int track = 0) { return s.ask("hear", track ? &s.other : &s.unit, track, ",\"velocity\":90,\"key\":" + std::to_string(key)); };
+    s.unit.all.clear();
+    s.other.all.clear();
+    CHECK(!hear(60));
+    s.pass(20);
+    CHECK(s.unit.down[0][60] && s.unit.sounds() == 1);
+    s.pass(250);
+    CHECK_EQ(s.unit.sounds(), 1);
+    s.pass(60);  // and no request ends it
+    CHECK_EQ(s.unit.sounds(), 0);
+    CHECK_EQ(s.unit.all.size(), 2u);
+    CHECK(s.other.all.empty());
+    // The next one ends the one before, on another instrument too
+    CHECK(!hear(61));
+    s.pass(20);
+    CHECK(!hear(62));
+    s.pass(20);
+    CHECK(!s.unit.down[0][61] && s.unit.down[0][62]);
+    CHECK(!hear(63, 1));
+    s.pass(20);
+    CHECK_EQ(s.unit.sounds(), 0);
+    CHECK_EQ(s.other.sounds(), 1);
+    s.pass(330);
+    CHECK_EQ(s.other.sounds(), 0);
+    // Nothing of it is in the song
+    CHECK(s.notes(0).empty() && s.notes(1).empty() && !song_now(s).unsaved);
+    CHECK_EQ(s.seen.past.undos, 0);
+    // One that sounds when the clock starts ends before that, and none starts while it runs
+    CHECK(!hear(64));
+    s.pass(20);
+    run_clock(s);
+    s.pass(20);
+    CHECK_EQ(s.unit.sounds(), 0);
+    SAYS(hear(65), "only while the band stands still");
+    s.pass(20);
+    CHECK_EQ(s.unit.sounds(), 0);
+    s.main->clock().stop();
+    s.woken = true;
+    s.pass(50);
+    // Nor while a take waits for its first key, or the note would be in the way of it
+    CHECK(!s.set("\"firstKey\":true"));
+    CHECK(!s.ask("record", nullptr, 0, ",\"on\":true"));
+    SAME(s.is(), "armed");
+    SAYS(hear(65, 1), "only while the band stands still");
+    CHECK(!s.ask("record", nullptr, 0, ",\"on\":false"));
+    // Another instrument, or another song
+    SAYS(s.ask("hear", &s.other, 0, ",\"key\":60,\"velocity\":90"), "not at this place");
+    CHECK(s.ask("hear", nullptr, 0, ",\"key\":60,\"velocity\":90,\"opened\":" + std::to_string(song_now(s).opened + 1)) != nullptr);
+    s.pass(20);
+    CHECK_EQ(s.unit.sounds(), 0);
+    // The instrument goes with the note on its way
+    CHECK(!hear(66));
+    CHECK(s.main->remove(1, s.now) == Result::Ok);
+    s.woken = true;
+    s.pass(500);
+    CHECK_EQ(s.unit.sounds(), 0);
+}
+
+// The first key of a take starts the clock, and with it a loop that begins with the note that a page hears.
+// That ends before it, or it would cut off the one of the loop. What is recorded is the key alone
+TEST(a_first_key_ends_the_note_that_a_page_hears)
+{
+    Stage s(true);
+    if (!s.join()) {
+        return;
+    }
+    pad(s, s.other, 1, 60);
+    CHECK(!s.set("\"firstKey\":true,\"newBars\":1"));
+    s.pass(20);
+    CHECK(!s.other.down[0][60]);
+    CHECK(!s.ask("hear", &s.other, 1, ",\"key\":60,\"velocity\":90"));
+    CHECK(!s.ask("record", &s.unit, 0, ",\"on\":true"));
+    s.pass(20);
+    CHECK(s.other.down[0][60]);
+    s.key(0x90, 72, 100);
+    s.pass(400);
+    CHECK(s.other.down[0][60]);
+    s.key(0x80, 72, 0);
+    s.pass(500);
+    CHECK_EQ(s.notes().size(), 1u);
+    CHECK_EQ(s.first().a, 72);
+}

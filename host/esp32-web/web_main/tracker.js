@@ -110,8 +110,16 @@ const TRACKER = (() => {
   }
 
   // The cursor of loops.js is a row of a pattern. It is set from the place in the song
-  let asSong = false;
+  let asSong = false, made = -1, opened;  // opened: the song that the page has read, made: which reading or edit of it
   function sync() {
+    if (songMade !== made) {
+      if (songIs() !== opened && !inSong() && mine >= 0) {  // what was picked was in the song before. Without an order the open pattern is shown
+        picks.delete(mine);
+        mine = -1;
+      }
+      made = songMade;
+      opened = songIs();
+    }
     stays();
     const all = tracks(), before = on, was = at.track;
     if (inSong() !== asSong) {  // from the loops to the song, or back: another place altogether
@@ -207,8 +215,15 @@ const TRACKER = (() => {
 
   // A note was typed. The cursor goes on, so a screen reader has to be told here what went in
   function after_(field, key_) {
-    if (skip) say(spokenNote(key_));
+    const repeat_ = inRepeat();
+    if (skip || repeat_) say(spokenNote(key_) + repeat_);
     goTo(rowNow() + skip, field);
+  }
+
+  // In a repeat a note is written where the pattern plays for the first time
+  function inRepeat() {
+    const { bar, again } = TRACKER.writesAt(cursor.row);
+    return again ? ', at bar ' + (bar + 1) + ' and in its repeats' : '';
   }
 
   // To the next field, and over the edge to the next instrument. A silent place is one cell
@@ -256,6 +271,7 @@ const TRACKER = (() => {
   // of the order and the scenes do not come here, see sideKey()
   function key(e) {
     if (e.key === 'Tab' || forReader(e)) return false;
+    if (earKey(e)) return true;
     const ends = e.key === 'Home' || e.key === 'End', first = e.key === 'Home', sides = e.key === 'ArrowLeft' || e.key === 'ArrowRight';
     if (!copyNow() && needsNotes(e)) {
       if (!e.repeat) toast(whyNot(), true);
@@ -263,7 +279,8 @@ const TRACKER = (() => {
     }
     if (plain(e) && e.shiftKey) {  // selects, in this pattern
       const by = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1], PageUp: [-perBar(), 0], PageDown: [perBar(), 0] }[e.key];
-      if (by) moveBy(...by, true);
+      if (by && /^Page/.test(e.key)) selectBar(Math.sign(by[0]));
+      else if (by) moveBy(...by, true);
       else if (ends) moveTo({ row: first ? 0 : 1e6, field: cursor.field }, true);
       else if (e.key === 'Delete') { if (!e.repeat) push(-1); }
       else if (e.key === ' ') { if (!e.repeat) DO.trkHere(); }
@@ -1243,13 +1260,36 @@ const TRACKER = (() => {
     lost: () => parts.side.focus({ preventScroll: true }),
     went: wentTo,
     drags: () => false,
-    toTrack, columns, next: after_, here, barOf,
+    toTrack, columns, next: after_, inRepeat, here, barOf,
     track: () => at.track,
     playsHere: () => on >= 0,
     focus: () => place(true),
     back: () => { place(true); seeCursor(); },
-    // The bar of the page, from 0, of a row of the pattern at the cursor
+    // For what somebody asks by ear, see steps.js
+    sight: () => {
+      const p = copyNow(), row = rowNow(), w = gone ? null : what(at.track, Math.floor(row / perBar()));
+      return { row, bars: allBars(), field: p ? cursor.field : at.field === VALUE ? 0 : at.field, value: at.field === VALUE || (!!p && cursor.field === valueField(p)), again: !!w?.again,
+        block: inSong() && doc.order[entry] ? 'Block ' + (entry + 1) + ' of ' + doc.order.length + ', ' + sceneName(doc.order[entry][0]) : '',
+        rows: (b) => {
+          const there = what(at.track, b);
+          if (!there) return [];
+          const all = copyOf(at.track, there.slot) ? cellsFor(at.track, there.slot) : null;
+          return all ? all.slice(there.bar * perBar(), (there.bar + 1) * perBar()) : isEmpty(at.track, there.slot) ? [] : null;
+        },
+        go: (to, field) => goTo(to, field < 0 ? VALUE : field) };
+    },
+    // Another amount of speech, so each cell gets its name again
+    sayAnew: () => {
+      for (const x of beats.values()) for (const track of x.parts.keys()) x.parts.set(track, '');
+      dirty = true;
+    },
+    // The bar of the page, from 0, of a row of the pattern at the cursor. In a repeat it is written where
+    // the pattern plays for the first time, so it is that one
     barAt: (row) => Math.floor((rowNow() - cursor.row + row) / perBar()),
+    writesAt: (row) => {
+      const w = what(at.track, Math.floor(rowNow() / perBar()));
+      return w?.again ? { bar: w.since + Math.floor(row / perBar()), again: true } : { bar: Math.floor((rowNow() - cursor.row + row) / perBar()), again: false };
+    },
     again: () => { sync(); dirty = sideDirty = true; },
     // The patterns in sight first, then those that come, then the rest of the song
     onPage: () => {
