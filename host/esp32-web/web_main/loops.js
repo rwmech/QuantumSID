@@ -1717,8 +1717,8 @@ const SHOW = {
     n.setAttribute('aria-label', 'Retry ' + nameOf(track));
     n.title = 'Throw this take away and record again from the same bar';
   },
-  mute: (n, track) => { press(n, loopAt(track).mute); n.setAttribute('aria-label', 'Mute ' + nameOf(track)); },
-  solo: (n, track) => { press(n, loopAt(track).solo); n.setAttribute('aria-label', 'Only ' + nameOf(track)); },
+  mute: (n, track) => { press(n, loopAt(track).mute); n.setAttribute('aria-label', 'Mute ' + nameOf(track) + inHead(n, track)); },
+  solo: (n, track) => { press(n, loopAt(track).solo); n.setAttribute('aria-label', 'Only ' + nameOf(track) + inHead(n, track)); },
   undo: (n) => showPast(n, 'undo'),
   redo: (n) => showPast(n, 'redo'),
   stop: (n, track) => {
@@ -1863,6 +1863,12 @@ function showLoops() {
   if (songNow().opened !== shownSong) {  // the notes on the page are those of the song before, so nothing may be typed over them
     shownSong = songNow().opened;
     anchor = null;  // what is picked was in the song before, and Delete is for that
+    cursor = { row: 0, field: 0 };  // or a melody would go on in the column of notes of before
+    page.first = 0;
+    strayed = false;
+    toldAt = null;  // so all of the place is said, and once more with the notes
+    allUntil = performance.now() + 2000;
+    TRACKER.anew();
     dropBars();
     forgetLoops();  // the picture stays until the new ones are here, so that the focus does too
   }
@@ -2334,6 +2340,8 @@ function barClick(e) {
 // time, with the bar that plays the last but one, so that the next one is in sight too. At the
 // end of the loop it starts again at bar 1. By hand it moves a window at a time
 let page = { first: 0, bars: 1 };
+// The Tracker has Mute and Only over each column and in the line of the cursor. So the first ones say their column
+const inHead = (n, track) => (n.closest('.trk-head') ? ', column ' + (track + 1) : '');
 let rowLit = -1;
 
 const lastFirst = (p) => Math.max(0, p.bars - page.bars);
@@ -2668,6 +2676,13 @@ const isOpenList = (n) => isNow(n, 'select:open');
 // does no key is for the song behind it. Seen when the key goes down, since the same key may close it. The
 // sheet of the songs is looked at apart, as the steps can have the focus beside it
 let covered = false;
+// With the focus nowhere the browser scrolls what the mouse was pressed in last. What is open itself
+// may scroll. Alt with Arrow down is a page down for the browser, with the other two it goes back and forth
+let pressedIn = null;
+function scrollsBehind(e) {
+  const from = e.target === document.body ? pressedIn : e.target;
+  return /^(Page|Arrow|Home$|End$)/.test(e.key) && !(e.altKey && /Left|Right/.test(e.key)) && !from?.closest?.('input, select, textarea, dialog, #guide-card, #mapper, [popover], .loop-offer');
+}
 const isCovered = () => !!document.querySelector('dialog[open]:not(.loop-shelf), #guide-card:not([hidden])') || !$('mapper').hidden || $$('[popover]').some((n) => isNow(n, ':popover-open'));
 function backToRows(e) {
   const n = e.target === document.body ? e.target : e.target.closest?.('button, input, select, a, [role="gridcell"], [role="option"], .trk-side');
@@ -2689,6 +2704,7 @@ function buildLoops() {
   TRACKER.build();
   SHEET.build();
   addEventListener('keydown', (e) => { covered = isCovered() || isOpenList(e.target); }, true);  // before all others
+  addEventListener('pointerdown', (e) => { pressedIn = e.target; }, true);
   guardSong();
   for (const b of $$('.info', all)) dress(b);
   nameKeys(all);
@@ -2783,8 +2799,8 @@ function buildLoops() {
     if (all.hidden || !state?.loops) return;
     if (covered || (shelfOpen && !inSteps()) || e.target.closest?.('.loop-offer')) {
       if (e.key === 'Escape' && shelfOpen && !covered) openShelf(false);
-      // Those that the browser would take now, to load the page anew or to scroll it
-      if (/^F([1-9]|1[01])$/.test(e.key) || (e.key === ' ' && !e.target.closest?.('button, a, input, select'))) e.preventDefault();
+      // Those that the browser would take now, to load the page anew or to scroll what is behind
+      if (/^F([1-9]|1[01])$/.test(e.key) || (e.key === ' ' && !e.target.closest?.('button, a, input, select')) || scrollsBehind(e)) e.preventDefault();
       return;
     }
     if (e.key === 'Escape' && (shelfOpen || ARRANGE.drags())) {  // one thing at a time

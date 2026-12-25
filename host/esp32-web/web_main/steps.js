@@ -49,6 +49,7 @@ addEventListener('blur', () => { insertHeld = false; });
 // What a cell shows, and what a screen reader says for it. A cell that stays the same is not touched.
 // at: where it is, { bar, step (as '2.3'), who (the instrument, in the Tracker), again (a further round
 // of the pattern) }. nth: which note of the row, from 1, or 0
+let allUntil = 0;     // another song was opened just now. Its first cell gets its note a moment later, and says all of its place again
 let lateName = null;  // a cell with a name that waits, since nothing is said while a take is recorded
 function writeCell(node, words, className, name, title = '', at = node.at, nth = 0) {
   const as = [words, className, name, title, at.who, at.again, at.bar, at.step].join('\n');
@@ -59,7 +60,7 @@ function writeCell(node, words, className, name, title = '', at = node.at, nth =
   text(node, words);
   if (node.title !== title) node.title = title;
   // Who is on it knows where. But not if the notes came only now: these words cut off the first ones
-  if (node.says !== name && ![node.says, name].includes('being read') && node === document.activeElement) node.lead = node.tail = '';
+  if (node.says !== name && ![node.says, name].includes('being read') && node === document.activeElement && performance.now() > allUntil) node.lead = node.tail = '';
   Object.assign(node, { says: name, at, nth });
   nameCell(node);
 }
@@ -164,14 +165,14 @@ function noteSays(e, off, one) {
 function writeSteps(cells, p, one, wide, at, empty = 'empty') {
   const brief = speech === 'short';
   if (brief && empty === 'empty') empty = '';
-  // Another column of the same step may have a note, which an empty one names
+  // Another column of the same step may have a note, which one that is empty or held names
   const besides = !brief && empty === 'empty' && one ? andList(one.notes.slice(0, wide).flatMap((all, n) => (all?.length ? [spokenNote(all[0].a) + ' in note ' + (n + 1)] : []))) : '';
-  if (besides) empty = 'empty here, ' + besides;
+  const beside = besides && ' here, ' + besides;
   for (let n = 0; n < wide; n++) {
     const there = one?.notes[n], e = there?.[0], first = cells[n * 2], vel = cells[n * 2 + 1];
     if (!e) {
       const held = one?.held[n];
-      writeCell(first, held ? ' \u2502 ' : DOTS, 'note', held ? 'held' : empty, '', at, n + 1);
+      writeCell(first, held ? ' \u2502 ' : DOTS, 'note', (held ? 'held' : empty) + beside, '', at, n + 1);
       writeCell(vel, '\u00b7\u00b7', 'vel', 'no velocity', '', at, n + 1);
       continue;
     }

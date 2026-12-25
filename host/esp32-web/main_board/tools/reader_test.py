@@ -380,8 +380,74 @@ def says(ears, *keys, wait=.5):
 
 # What a key of the song could have changed behind something that lies over the page
 SONG = """JSON.stringify([state.loops.past.changes, state.clock.running, state.loops.tracks.map((l) => l && [l.state, l.mute, l.slot]), trackNow(), cursor, !!anchor, view === 'tracker' && TRACKER.at(),
-    copyNow()?.changed, copyNow()?.events.length, octave, looper().querySelector('.trk-rows')?.scrollTop])"""
+    copyNow()?.changed, copyNow()?.events.length, octave, $$('*', looper()).filter((n) => !n.closest('.loop-shelf')).reduce((sum, n) => sum + n.scrollTop, 0)])"""
 KEYS_OF_SONG = ("Ctrl+z", "Ctrl+y", "Ctrl+v", "Ctrl+x", "Ctrl+k", "Alt+Down", "Ctrl+Up", "c", "Delete", "=", "]", "F2", "F9", "F11")
+
+
+KEYS_THAT_SCROLL = ("Alt+Down", "Alt+Up", "PageDown", "PageUp", "End", "Home", "Ctrl+End", "Ctrl+Home", "ArrowDown", "ArrowUp", "Space")
+
+
+def click_in(ears, code):
+    """A real press of the mouse in the middle of the element that code gives."""
+    x, y = ears.js("(() => { const r = (%s).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()" % code)
+    for kind in ("mousePressed", "mouseReleased"):
+        ears.web.call("Input.dispatchMouseEvent", type=kind, x=x, y=y, button="left", buttons=1 if kind == "mousePressed" else 0, clickCount=1)
+
+
+def scrolls_not(ears, view, kinds):
+    """Behind what is open nothing scrolls, after a press of the mouse in the rows and with the focus on a cell. What is open does."""
+    rows = ".trk-rows" if view == "Tracker" else ".loop-sheet"
+    for what, opens, is_open in kinds:
+        ears.js("scrollTo(0, 0); (() => { const r = looper().querySelector('%s'); r.scrollIntoView({ block: 'nearest' }); r.scrollTop = 600; })()" % rows)
+        ears.settle(.3)
+        click_in(ears, "[...looper().querySelectorAll('%s [role=gridcell]')].filter((n) => { const r = n.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === n; }).slice(-9)[0]" % rows)
+        ears.settle(.3)
+        pressed = ears.js("inSteps() && !!pressedIn.closest('%s')" % rows)
+        ears.js("document.activeElement.blur(); 0")
+        ears.js("(() => { %s; })()" % opens)
+        good, wrong = ears.until(is_open), []
+        ears.settle(.6)
+        for where, act in (("nowhere", "document.activeElement.blur()"), ("on a cell", "TRACKER.focus()" if view == "Tracker" else "SHEET.place(true)")):
+            if where == "on a cell" and (what in ("the skins", "a question") or what == "the File sheet"):
+                continue  # nothing behind these can have it, or the keys are for the steps
+            ears.js(act + "; 0")
+            all_of_it = "JSON.stringify([scrollY, %s])" % SONG
+            before = ears.js(all_of_it)
+            for key in KEYS_THAT_SCROLL:
+                ears.strike(key)
+                time.sleep(.2)
+                if ears.js(all_of_it) != before:
+                    wrong.append((where, key))
+                    before = ears.js(all_of_it)
+        ears.js("document.activeElement.blur(); 0")
+        ears.press("Escape")
+        ears.settle(.3)
+        test("%s, behind %s: no key scrolls" % (view, what), pressed and good and not wrong and not ears.js(is_open), (pressed, good, wrong))
+
+
+def scrolls_itself(ears, kinds):
+    """What is open scrolls with the same keys when it is too long, here because it is made low."""
+    for (what, opens, is_open), box in zip((kinds[0], kinds[2], kinds[4]), ("document.getElementById('guide-card')", "document.getElementById('skins')", "boxOf('shelf')")):
+        ears.js("(() => { %s; })()" % opens)
+        good = ears.until(is_open)
+        ears.settle(.6)
+        style = ears.js("(() => { const b = %s, was = b.getAttribute('style') || ''; b.style.cssText += '; max-height: 90px; min-height: 0; overflow: auto'; b.scrollTop = 0; return was; })()" % box)
+        ears.settle(.3)
+        inside = ears.js("%s.contains(document.activeElement)" % box)
+        ears.strike("PageDown")
+        ears.settle(.5)
+        by = [ears.js(box + ".scrollTop")]
+        if what == "a guide":  # and with the focus nowhere, after a press of the mouse in it
+            ears.js(box + ".scrollTop = 0")
+            click_in(ears, box + ".querySelector('p')")
+            ears.js("document.activeElement.blur(); 0")
+            ears.strike("PageDown")
+            ears.settle(.5)
+            by.append(ears.js(box + ".scrollTop"))
+        ears.js("%s.setAttribute('style', %s)" % (box, json.dumps(style)))
+        ears.press("Escape")
+        ears.settle(.3)
+        test("%s that is too long scrolls with Page down" % (what[0].upper() + what[1:]), good and inside and min(by) > 0 and not ears.js(is_open), (good, inside, by))
 
 
 def over_it(ears, view):
@@ -422,6 +488,10 @@ def over_it(ears, view):
                  not ears.js(is_open) and not ears.js("inSteps()") and ears.js(SONG) == before, (ears.js(is_open), ears.now()))
             if ears.js(is_open):
                 ears.js("document.getElementById('skins')?.close(); openShelf(false); 0")
+    if view != "Arranger":
+        scrolls_not(ears, view, kinds)
+    if view == "Tracker":
+        scrolls_itself(ears, kinds)
     # A block that is dragged. The mouse is still down when Escape comes, and what it lets go of later moves nothing
     if view != "Arranger":
         return
@@ -466,6 +536,16 @@ def last_round(ears):
         found.append(ears.now()[1])
     assist(ears, speech="normal")
     test("By ear: an empty cell names the note beside it, not in Short", all("empty here, " in f and "D 2 in note" in f for f in found[:2]) and "empty" not in found[2] and " in note" not in found[2], found)
+
+    # The same for a step that a note goes on through, while others begin beside it. Bar 5 of the bass
+    ears.press("Ctrl+Home", "Home", "PageDown", "PageDown", "PageDown", "PageDown", "]")
+    check("By ear: and a held one, also when asked where", [ears.now()[1]] + says(ears, "`"), [r"Beat 2, held here, C 4 in note 2 and F 5 in note 3", r".* SID, pattern 1\. held here, C 4 in note 2 and F 5 in note 3\. .*"])
+    assist(ears, speech="short")
+    ears.press("ArrowDown", "ArrowUp")
+    test("By ear: in Short it is only held", "held" in ears.now()[1] and "here" not in ears.now()[1], ears.now())
+    assist(ears, speech="normal")
+    twice = ears.js("(() => { const names = $$('button', looper()).filter((n) => n.checkVisibility() && /^(Mute|Only) /.test(n.getAttribute('aria-label') || '')).map((n) => n.getAttribute('aria-label')); return names.length ? names.filter((n, i) => names.indexOf(n) !== i) : ['none']; })()")
+    test("Tracker: no two keys for Mute or Only have the same name", twice == [], twice)
 
     ears.press("Ctrl+Home", "Home")
     check("By ear: a note in place of another says so", says(ears, "c"), [r"E 4 in place of A 2"])
@@ -840,6 +920,8 @@ def by_ear(ears):
         ears.settle(.5)
     assist(ears, tones="off")
 
+    another_song(ears)
+
     # Another song without an order, with the cursor in pattern 2: the pattern that is open on the board is shown
     ears.js("DO.view(0, { dataset: { view: 'tracker' } })")
     ears.until("copyNow()")
@@ -851,6 +933,33 @@ def by_ear(ears):
     ears.settle(.6)
     now = ears.js("[TRACKER.at().slot, slotOf(TRACKER.track()), openSlot(TRACKER.track())]")
     test("Tracker: a song without an order shows the pattern that is open on the board", good and was[0] != was[1] and len(set(now)) == 1, (was, now))
+
+
+def another_song(ears):
+    """Another song begins at its first step, in the first column of notes, wherever the cursor was in the one before."""
+    ears.js("shelfAct({ do: 'saveAs', name: 'By ear' })")
+    ears.until("songNow().name === 'By ear' && !songNow().unsaved")
+    for view in ("Tracker", "Looper"):
+        ears.js("DO.view(0, { dataset: { view: '%s' } })" % view.lower())
+        ears.until("view === '%s' && copyNow()" % view.lower())
+        ears.settle(.5)
+        for what, song in (("Open", "{ do: 'open', name: 'By ear' }"), ("New", "{ do: 'new', unsaved: 'lose' }")):
+            if view == "Tracker":
+                ears.js("TRACKER.focus()")
+                ears.press("PageDown", "PageDown", "PageDown", "PageDown", "PageDown", "Home", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowDown")
+            else:
+                ears.js("moveTo({ row: 1, field: 4 }); SHEET.place(true)")
+            was, start = ears.js("[cursor.row > 0, cursor.field]"), len(ears.said)
+            ears.js("shelfAct(%s)" % song)
+            ears.settle(1.2)
+            ears.until("copyNow()")
+            ears.settle(.6)
+            now = ears.js("[cursor.row, cursor.field, page.first].concat(view === 'tracker' ? [TRACKER.at().row, looper().querySelector('.trk-rows').scrollTop] : [])")
+            cell, news = ears.now(), [w for w in ears.heard_since(start) if "gone" in w]
+            test("%s: %s puts the cursor on the first step, in the first column of notes" % (view, what), was == [True, 4] and not any(now) and not news and "ar 1, beat 1, " in cell[1] and ", note " not in cell[1], (was, now, cell, news))
+        ears.js("shelfAct({ do: 'open', name: 'By ear', unsaved: 'lose' })")
+        ears.until("songNow().name === 'By ear' && doc?.order.length")
+        ears.settle(1)
 
 
 def main():

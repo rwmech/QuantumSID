@@ -30,6 +30,7 @@
 #   /__freeze                    the pages that are open hear nothing more, as if the Wi-Fi had gone
 #   /__crowd?1                   all places for pages are taken: a live connection is opened and closed at once. 0 for
 #                                no longer. The answer: when each of them was asked for, in seconds
+#   /__pages                     how many live connections are open
 #   /__radio?3                   the radio had to be started that often
 #   /__crash?1a2b3c4             it got stuck and kept a trace of it, with that version. Nothing after the ? takes it back
 #   /__nolist?1                  the tunes cannot be asked for, 2: half of the list, 3: with entries that are none
@@ -792,7 +793,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", "no-store" if self.path.startswith("/api/") else "no-cache")  # as the board does
         self.send_header("Content-Security-Policy", CSP)
         self.end_headers()
         self.wfile.write(data)
@@ -875,6 +876,8 @@ class Handler(BaseHTTPRequestHandler):
                 band.keyboard_sends((int(status, 16), int(a), int(b)))
         elif what == "freeze":
             band.clients.clear()  # and nobody closes them
+        elif what == "pages":
+            return [len(band.clients), 0]
         elif what == "crowd":
             band.crowd, away, band.turned_away = query == "1", band.turned_away, []
             return away

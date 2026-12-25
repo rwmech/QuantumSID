@@ -30,6 +30,7 @@
 #   /__band?added                a main board adds this one, removed takes it out, away is gone for longer
 #   /__crowd?1                   all places for pages are taken: a live connection is opened and closed at once. 0 for
 #                                no longer. The answer: when each of them was asked for, in seconds
+#   /__pages                     how many live connections are open, and the notes that are held
 #   /__odd?1                     a network nearby has markup in its name, 0 for a plain name again
 #
 # With the hotspot on, a request under a name that is not the board's gets the portal page:
@@ -821,7 +822,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Content-Security-Policy", CSP)
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", "no-store" if self.path.startswith("/api/") else "no-cache")  # as the board does
         self.end_headers()
         self.wfile.write(data)
 
@@ -856,7 +857,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, answer) if answer else self.reply(404, dict(error="That tune is no longer in the library"))
         if url.path == "/ws":
             return self.reply(403, {}) if args.no_live else self.websocket()
-        if url.path in ("/__midi", "/__plug", "/__refuse", "/__full", "/__far", "/__guest", "/__band", "/__stats", "/__lengths", "/__odd", "/__crowd"):
+        if url.path in ("/__midi", "/__plug", "/__refuse", "/__full", "/__far", "/__guest", "/__band", "/__stats", "/__lengths", "/__odd", "/__crowd", "/__pages"):
             return self.reply(200, self.work(url.path, url.query))
         if url.path == "/__done":  # the page test is over
             tested.set()
@@ -957,6 +958,8 @@ class Handler(BaseHTTPRequestHandler):
                 return dict(asked=board.stats_asked)
             elif path == "/__lengths":
                 board.scan()
+            elif path == "/__pages":
+                return [len(board.clients), len(board.notes)]
             elif path == "/__crowd":
                 board.crowd, away, board.turned_away = query == "1", board.turned_away, []
                 return away

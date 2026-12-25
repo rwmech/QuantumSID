@@ -466,6 +466,22 @@ function sayLoss() {
   hush = was;
 }
 
+// A browser keeps a page that was left for the Back key, with its connection open, and the board has six
+// places. So the page gives its place up as it goes, without a word, and connects again when it is back
+let leave = () => {};  // ends the newest connection, also one that is not open yet
+let again = 0;         // the next try
+addEventListener('pagehide', () => {
+  clearTimeout(again);
+  clearTimeout(lossTimer);
+  leave();
+});
+addEventListener('pageshow', (e) => {
+  if (!e.persisted) return;
+  retry = 500;
+  if (!$('offline').hidden && !lossSaid) lossTimer = setTimeout(sayLoss, 5000);
+  connect();
+});
+
 function connect() {
   const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
   ws.binaryType = 'arraybuffer';
@@ -499,20 +515,23 @@ function connect() {
     if (typeof e.data === 'string') onText(JSON.parse(e.data));
     else onBinary(new Uint8Array(e.data));
   };
-  const over = () => {
+  const end = leave = () => {
     clearInterval(watch);
     ws.onopen = ws.onmessage = ws.onclose = null;
     ws.close();
     socket = null;
     heldKeys.clear();
+  };
+  const over = () => {
+    end();
     // The small browser a phone opens for a new network may not have live connections, so
     // the setup gets along without
     if (location.hash !== '#setup') showOffline(true);
     request('/api/state').then((s) => {
       if (!socket) onText(s);
       if (location.hash === '#setup') showOffline(false);
-    }, () => showOffline(true));
-    setTimeout(connect, retry);
+    }, () => { if (!socket) showOffline(true); });
+    again = setTimeout(connect, retry);
     retry = Math.min(retry * 2, 4000);
   };
   ws.onclose = over;
@@ -2554,6 +2573,10 @@ function buildKeys() {
   });
   addEventListener('keyup', (e) => release(e.code));
   addEventListener('blur', releaseAll);
+  addEventListener('pagehide', () => {  // before the connection goes, and nobody tells this page of the end of a note then
+    releaseAll();
+    for (const key of keyOf.values()) key.classList.remove('down');
+  }, true);
   const move = (step) => {
     releaseAll();
     lowest = clamp(lowest + step, 12, 96);

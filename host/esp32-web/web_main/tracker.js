@@ -326,6 +326,7 @@ const TRACKER = (() => {
 
   // A number that is typed into the order or the scenes. It is one edit, however many digits it has
   let typed = null;  // { what, digits, timer }
+  const TYPED_GONE = 'The block you were typing for is gone, so nothing was changed';
   let column = 'scene';  // of the order, where a number goes: 'scene' or 'bars'
   function digit(what_, d, most) {
     if (typed?.what !== what_) take();
@@ -346,7 +347,7 @@ const TRACKER = (() => {
     if (what_ === 'cell') {
       if (n < 1 || n > SLOTS) toast('Patterns go from 1 to ' + SLOTS, true);
       else setCell(n - 1);
-    } else if (!doc?.order[entry]) toast('The block you were typing for is gone, so nothing was changed', true);
+    } else if (!doc?.order[entry]) toast(TYPED_GONE, true);
     else if (what_ === 'bars') {
       if (n < 1 || n > MOST.bars) toast('A block has 1 to ' + MOST.bars + ' bars', true);
       else setBars(entry, n);
@@ -1209,12 +1210,12 @@ const TRACKER = (() => {
   // The song is another one. The block that is picked stays, and the cursor in it. If it is gone, the
   // cursor is nowhere until somebody puts it somewhere, or a note would land in what is there now
   function keep(to, entryTo) {
-    if (entry >= 0 && entryTo(entry) < 0) {
+    if (entry >= 0 && entryTo(entry) < 0 && songIs() === opened) {  // with another song it begins anew
       goneRow = rowNow();
       gone = 'block';
       if (typed && typed.what !== 'cell') {
         dropTyped();
-        toast('The block you were typing for is gone, so nothing was changed', true);
+        toast(TYPED_GONE, true);
       } else if (here()) say('The block the cursor was in is gone. Go to a row first', true);
     }
     if (typed?.what === 'cell' && !((to[cell.scene] ?? -1) >= 0)) {
@@ -1222,6 +1223,19 @@ const TRACKER = (() => {
       toast('The scene you were typing for is gone, so nothing was changed', true);
     }
     return null;
+  }
+
+  // Another song was opened: the cursor begins at its first step, in the first column of notes
+  function anew() {
+    if (typed && typed.what !== 'cell') {
+      dropTyped();
+      toast(TYPED_GONE, true);
+    }
+    at.tick = at.field = 0;
+    gone = '';
+    if (view !== 'arranger') entry = -1;  // sync() takes the first block. The Arranger keeps what is picked there
+    dirty = sideDirty = true;
+    setTimeout(seeCursor);
   }
 
   // A block was picked: the cursor goes to its first row
@@ -1258,7 +1272,7 @@ const TRACKER = (() => {
   }
 
   return {
-    build, show, frame, keep, open, key, keys, rowTo, inSong,
+    build, show, frame, keep, anew, open, key, keys, rowTo, inSong,
     // The names song.js calls: a block was picked, and the focus fell to the page
     // Where no key changes anything: a Delete for a block is not one for a scene or a note. An arrow goes on
     lost: () => parts.side.focus({ preventScroll: true }),

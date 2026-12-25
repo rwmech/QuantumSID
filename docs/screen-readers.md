@@ -105,6 +105,7 @@ Both are built this way:
 | to the velocity of the same note | "velocity 100, hex 64, C 4" |
 | to another instrument | "Drums, C 2, velocity 118" |
 | to an empty cell beside a note of the same instrument | "Beat 2, empty here, D 2 in note 2", in Short only "Beat 2" |
+| to a cell where a note goes on, beside one that begins | "Beat 2, held here, C 4 in note 2 and F 5 in note 3", in Short only "Beat 2, held" |
 | into a further round of a pattern that is shorter than its block | "Bar 6, beat 1, repeat, C 2, velocity 118", and "repeat" once for the bar |
 | with Shift | "2 bars, SID, empty", then only what is new: "2 bars and 1 step". From the first step of a bar Shift with Page up and down takes whole bars |
 | where the notes were still being read | all of the place, and once more with the note when it has come |
@@ -112,6 +113,8 @@ Both are built this way:
 - All other cells have the full place behind what is in them, "C 4, velocity 100, SID, bar 4, beat 2.3", for whoever goes through the page without the focus. The name changes before the focus comes and after it has gone, never under it, but for a note that is changed there.
 - A place is a beat, 2 or 2.3 for the third step of beat 2. A step is a row of the grid, as in "every step", "3 steps long" and "Edit step", and nothing else. For the eye the line of the cursor still says "Bar 1, step 2.3", and has the other word for a screen reader.
 - Letters write notes, Delete removes and says what is gone, Shift with arrows selects with `aria-selected`. A note that replaces another says so: "C 4 in place of A 4". In a repeat a note goes to where the pattern plays first, and that is said: "E 4, at bar 5 and in its repeats".
+- Another song begins at its first step, in the first column of notes, and the cell says all of its place. The cursor of the song before says nothing about this one, and a melody went into its third column of notes. In the Tracker Mute and Only over a column say its number, since the line of the cursor has both too.
+- Behind what lies over the page nothing scrolls either: Page up and down, Home, End, the arrows and Space are held back there, also Alt with an arrow up or down, which is a page for the browser. With the focus nowhere the browser scrolls what the mouse was pressed in last, so `scrollsBehind()` in loops.js keeps that. What is open itself scrolls.
 - Picking a bar above the notes puts the cursor on its first step and says so, or what is typed next would go somewhere else. A bar of another loop leaves the steps where they are, "The steps stay at SID, pattern 2", and the first note after that says all of its place: "D 4, bar 1, beat 1.2, SID, pattern 2".
 - With something over the page no key is for the song behind it: a question, the File sheet, the skins, the window of a knob, a guide or the list of them, and it does not matter whether the focus is in there or nowhere. `isCovered()` in loops.js knows them, so a new kind goes in there. Only the File sheet can have the focus beside it, when a mouse has put it in the steps. The keys are for the steps then, and Escape closes the sheet.
 - Follow that goes off because the cursor was moved says so, once.

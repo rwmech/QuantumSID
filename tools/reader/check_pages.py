@@ -455,6 +455,7 @@ class Pages:
         self.js("connect = window.connects; connect()")
         time.sleep(1)
         self.crowd(page)
+        self.kept(page)
 
     def crowd(self, page):
         """A board without a place for one more page opens the connection and closes it at once."""
@@ -471,6 +472,50 @@ class Pages:
         self.test("%s: and it waits longer each time, up to 4 s" % page, len(waits) == 4 and all(abs(w - o) < .6 for w, o in zip(waits, (1, 2, 4, 4))), waits)
         self.test("%s: and the loss is said once" % page, len(self.said(since)) == 1 and self.said(since)[0].startswith("Lost the connection"), self.said(since))
         self.words("%s: and that it is back when there is a place" % page, since, "^Connected again", 2)
+
+    def kept(self, page):
+        """A browser keeps the pages that were left for the Back key. They give up their place on the board, and Back connects again."""
+        ask = lambda path: json.loads(urllib.request.urlopen(self.address(page) + path, timeout=5).read().decode())
+        watch = "window.kept = true; window.notice = 0; new MutationObserver(() => { if (!$('offline').hidden) notice += 1; }).observe($('offline'), { attributes: true, attributeFilter: ['hidden'] }); 0"
+        where, open_ = "#sounds" if page == "sid" else "#settings", []
+        self.open(page, where)
+        for n in range(7):
+            self.reader.web.call("Page.navigate", url=self.address(page) + "?n=%d%s" % (n, where))
+            time.sleep(1.5)
+            open_.append(ask("__pages")[0])
+            self.js(watch)
+            if page == "sid" and n == 6:  # with a key of the piano held
+                self.js("press('KeyA', 60)")
+                time.sleep(.3)
+                held = ask("__pages")[1]
+        self.reader.web.call("Page.navigate", url=self.address(page) + "?n=7" + where)
+        time.sleep(1.5)
+        open_.append(ask("__pages")[0])
+        self.test("%s: pages that were left hold no place on the board" % page, open_ == [1] * 8, open_)
+        if page == "sid":
+            self.test("sid: and a key that was held is let go", held == 1 and ask("__pages")[1] == 0, (held, ask("__pages")))
+        since = self.mark()
+        self.js("history.back()")
+        time.sleep(2)
+        back = self.js("[window.kept === true, window.notice, !!socket, $('offline').hidden, !document.querySelector('#piano .down'), location.search]")
+        self.test("%s: Back brings the kept page, which connects at once and shows no loss" % page, back == [True, 0, True, True, True, "?n=6"] and ask("__pages")[0] == 1, (back, ask("__pages")))
+        self.test("%s: and says nothing of it" % page, not self.said(since), self.said(since))
+        # Left while it waited for the next try, and back when the board has a place again. Then the board is away once more
+        ask("__crowd?1")
+        self.js("socket.close()")
+        time.sleep(4.2)
+        self.reader.web.call("Page.navigate", url="about:blank")
+        time.sleep(5)
+        tried = len(ask("__crowd?0"))
+        since = self.mark()
+        self.js("history.back()")
+        time.sleep(3)
+        back = self.js("[window.kept === true, !!socket, $('offline').hidden]")
+        self.test("%s: a try that was waiting is not made twice, and no loss is said when it is back at once" % page, tried > 1 and back == [True, True, True] and ask("__pages")[0] == 1 and not self.said(since), (tried, back, ask("__pages"), self.said(since)))
+        since = self.mark()
+        self.js("socket.close()")
+        time.sleep(2)
+        self.test("%s: and it still comes back from a loss after that" % page, self.js("!!socket && $('offline').hidden") and ask("__pages")[0] == 1, ask("__pages"))
 
     def window(self, page, where):
         """Tab goes round in the window that maps a knob, both ways. Escape leaves it."""
