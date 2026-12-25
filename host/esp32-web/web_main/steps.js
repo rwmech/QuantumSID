@@ -120,7 +120,10 @@ function landOn(node, was, focus, block = '') {
     Object.assign(node, placeWords(at, null), { sizes: false });
     nameCell(node);
   }
-  if (node && focus && !on) node.focus({ preventScroll: true });
+  if (node && focus && !on) {
+    node.focus({ preventScroll: true });
+    strayed = false;  // the cell says all of the place
+  }
   if (on || focus) toldAt = at;
   if (node && node !== was && (on || focus)) hearSoon();
   if (!was || was === node) return;
@@ -130,7 +133,8 @@ function landOn(node, was, focus, block = '') {
 }
 // The focus has left the steps, so whoever comes back is told all of the place
 function leftCell(node, stop) {
-  toldAt = null;
+  toldAt = cameBack = null;
+  keysPart = 0;
   clearTimeout(hearTimer);
   heardAt = '';
   if (node !== stop) return;
@@ -160,6 +164,9 @@ function noteSays(e, off, one) {
 function writeSteps(cells, p, one, wide, at, empty = 'empty') {
   const brief = speech === 'short';
   if (brief && empty === 'empty') empty = '';
+  // Another column of the same step may have a note, which an empty one names
+  const besides = !brief && empty === 'empty' && one ? andList(one.notes.slice(0, wide).flatMap((all, n) => (all?.length ? [spokenNote(all[0].a) + ' in note ' + (n + 1)] : []))) : '';
+  if (besides) empty = 'empty here, ' + besides;
   for (let n = 0; n < wide; n++) {
     const there = one?.notes[n], e = there?.[0], first = cells[n * 2], vel = cells[n * 2 + 1];
     if (!e) {
@@ -339,7 +346,19 @@ async function hearNow() {
 
 // By their place on the keyboard, as the keys of the notes. - and = are the octaves wherever they are
 const EAR = { Semicolon: () => toNote(-1), Quote: () => toNote(1), BracketLeft: () => toBeat(-1), BracketRight: () => toBeat(1), Backslash: toBarStart, Backquote: (e) => (e.shiftKey ? sayBar : sayWhere)() };
+// Shift and F1 on a step says the help of the keys, a part for each press. For the eye the same list is
+// beside the Looper, or behind the i at the line of the cursor
+let keysPart = 0;
+function sayKeys() {
+  const [title, , , all] = HELP[view === 'tracker' ? 'trk_keys' : 'loop_keys'];
+  sayNow((keysPart ? '' : title + '. ') + 'Part ' + (keysPart + 1) + ' of ' + all.length + ', ' + all[keysPart] + ' Press again for the ' + (keysPart + 1 < all.length ? 'next.' : 'first.'));
+  keysPart = (keysPart + 1) % all.length;
+}
 function earKey(e) {
+  if (e.key === 'F1' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && inSteps()) {
+    if (!e.repeat) sayKeys();
+    return true;
+  }
   if (!EAR[e.code] || e.ctrlKey || e.altKey || e.metaKey || ['-', '='].includes(e.key) || (e.shiftKey && e.code !== 'Backquote')) return false;
   if (loopAt(trackNow()) && !(e.repeat && ['Backslash', 'Backquote'].includes(e.code))) EAR[e.code](e);
   return true;

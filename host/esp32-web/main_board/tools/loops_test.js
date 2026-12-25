@@ -1541,7 +1541,7 @@
         type('Escape');
         if (!follow) wrong.push('Escape at bar ' + (b + 1) + ' turned Follow off');
         if (!document.activeElement.closest('.loop-sheet')) wrong.push('Escape at bar ' + (b + 1) + ' did not go to the steps');
-        document.activeElement.blur();  // see above
+        // It has the focus now, and the window must stay all the same when the band stops: the focus was nowhere
       }
       if (i === Math.floor(bars / 2)) {  // a slower tempo in the middle of a bar
         pick(up('tempo'), '180');

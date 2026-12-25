@@ -798,8 +798,9 @@ Every control has a name that says what it does and for what, headings lead to t
 | \ | the start of the bar |
 | the key left of the 1 | says where you are: the block, the bar, the instrument, what is there, whether it is muted, and whether the band runs |
 | Shift and the key left of the 1 | says what is in this bar |
+| Shift and F1, in the steps | says the keys that work there, a part for each press |
 
-The last five go by their place on the keyboard, given here for a US one. Semicolon and quote are the two to the right of L, the brackets and the backslash the three to the right of P. Where these places belong to your screen reader, show the same keys on the page under Settings, Assistance.
+Those from ; to the key left of the 1 go by their place on the keyboard, given here for a US one. Semicolon and quote are the two to the right of L, the brackets and the backslash the three to the right of P. Where these places belong to your screen reader, show the same keys on the page under Settings, Assistance.
 
 ### How to
 
@@ -809,10 +810,10 @@ The last five go by their place on the keyboard, given here for a US one. Semico
 - Read the help: press the i beside a control. Reaching it with Tab says only its name.
 - Take a guide: Guide at the top lists them. Each step is read out, Enter goes on and Escape ends it.
 - Record with a count-in: on the Looper, press the key Record after a lead-in. The page says Lead-in, then Recording, and then nothing until the take has ended. After that it says how many notes the take has added, or Nothing recorded. The Tracker has the same key.
-- Read and change notes: in the steps the arrows go from cell to cell, and each says its note or that it is empty. The place comes first, and of it only what is new: Bar 4, beat 1, then 1.2 for the second step of that beat, then 1.3. The name of the instrument is said when you come to another one. Repeat means that a short pattern begins again.
+- Read and change notes: in the steps the arrows go from cell to cell, and each says its note or that it is empty. The place comes first, and of it only what is new: Bar 4, beat 1, then 1.2 for the second step of that beat, then 1.3. The name of the instrument is said when you come to another one. Repeat means that a short pattern begins again. An empty cell beside a note of the same instrument says so: empty here, D 2 in note 2. A note that takes the place of another says which one.
 - Select and copy: Shift with the arrows says how much is selected. Ctrl with C, X and V say what they took and where they put it. Undo says what it took back. From the first step of a bar, Shift with Page down takes whole bars. A note or a paste into the repeat of a short pattern goes to where that plays first, and the page says so. Letters write, Delete takes out and says what, Ctrl and Z undoes it. Tab leads out again. On the Tracker the rows of all instruments are beside each other.
 - Stop and go on: Space says in which bar the song stopped, and from which one it plays when you press it again. That is where it was started, not where it stopped. Shift and Space on the Tracker plays from the cursor.
-- Pick a bar: Enter on a key above the notes. The cursor goes to the first step of that bar, and the page says so.
+- Pick a bar: Enter on a key above the notes. The cursor goes to the first step of that bar, and the page says so. With a bar of another instrument, or of a pattern that the steps do not show, they stay where they are. The page says that too, and the next note you type says all of its place.
 - Silence an instrument while the song plays: Enter in its steps. The page says when it stops and in which bar the song brings it back.
 - Build a song: in the Arranger each block says its scene and its bars. Arrow keys go from one to the next, and Alt with an arrow moves the block.
 
@@ -821,6 +822,10 @@ The last five go by their place on the keyboard, given here for a US one. Semico
 Said once: the tune that you started, what was saved, added or removed, who has joined, is gone for 5 seconds or is back, errors, that the connection is lost for 5 seconds and that it is back, what has come of joining a Wi-Fi.
 
 Never said: the beat, the counter, the row that plays, the notes that come in, and a setting while you turn a knob. While you record, only Lead-in or Waits for your first key, Recording, and what you ask for with the key left of the 1. An error waits until the take has ended.
+
+Follow goes off when you move the cursor away while the band plays, and that is said once.
+
+While a guide, the list of guides, the skins, the window of a knob, the File sheet or a question is open, no key plays, writes or undoes anything behind it. Escape closes what is open, and only that.
 
 ### Settings for it
 

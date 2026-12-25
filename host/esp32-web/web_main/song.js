@@ -464,7 +464,7 @@ function toBlock(e) {
   toSteps();
 }
 function wordsKey(e) {
-  if (e.key === 'Tab' || forReader(e)) return;
+  if (covered || e.key === 'Tab' || forReader(e)) return;
   const all = [...boxOf('words').lastChild.children], n = all.indexOf(e.target), alone = !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
   const to = alone ? { ArrowUp: n - 1, ArrowDown: n + 1, PageUp: n - 8, PageDown: n + 8, Home: 0, End: all.length - 1 }[e.key] : undefined;
   if (to !== undefined && n >= 0) toLine(clamp(to, 0, all.length - 1));
@@ -582,7 +582,7 @@ const began = new Set();   // the keys that went down here and are still down
 // the keys to the page, where they would be for the notes
 function firstKey(e) {
   if (heldEdit && e.code !== heldEdit.code && !['Shift', 'Alt', 'Control', 'Meta'].includes(e.key)) sendHeld();
-  const here = !!e.target.closest?.(HOMES), fell = !here && inside && e.target === document.body && !!songView() && !looper().hidden;
+  const here = !!e.target.closest?.(HOMES), fell = !here && inside && e.target === document.body && !!songView() && !looper().hidden && !covered && e.key !== 'Escape';
   if (!e.repeat) began.delete(e.code);
   if (!e.repeat && (here || fell)) began.add(e.code);
   if (here || (!fell && !(e.repeat && began.has(e.code)))) return;

@@ -34,7 +34,7 @@ const KEYS = (() => {
   const change = [['Shift arrows, or drag', 'select. Shift with Page up, Page down, Home and End too, whole bars from the first step of one'], ['Escape', 'ends the selection, in a control around the steps goes back to the cursor'], ['Ctrl A', 'selects all of the pattern'],
     ['Ctrl C, X, V', 'copy, cut, paste'], ['Ctrl up, down', 'a semitone, with Shift an octave']];
   // They go by their place, as the keys of the notes do
-  const ear = [["; and '", 'the note before, the next note, past the empty steps'], ['[ and ]', 'the beat before, the next beat'], ['\\', 'the start of the bar'], ['` (left of the 1)', 'says where the cursor is'], ['Shift `', 'says what is in this bar']];
+  const ear = [["; and '", 'the note before, the next note, past the empty steps'], ['[ and ]', 'the beat before, the next beat'], ['\\', 'the start of the bar'], ['` (left of the 1)', 'says where the cursor is'], ['Shift `', 'says what is in this bar'], ['Shift F1', 'in the steps: says these keys, a part for each press']];
   const more = [['Alt up, down', 'move a note by a step'], ['Alt left, right', 'move it by 10 ticks'], ['Ctrl K', 'quantises'], ['Ctrl Z, Ctrl Y', 'undo, redo']];
   return {
     looper: [['The band', band], ['Moving', [['Arrows', 'move'], ['Page up, down', 'a bar'], ['Home, End', 'first and last row, with Ctrl first and last column'], ['Tab', 'leaves the steps']]], ['By ear', ear],

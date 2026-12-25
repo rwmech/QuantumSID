@@ -28,6 +28,8 @@
 #   /__scans                     how often Scan now was pressed
 #   /__swap?1                    another unit takes the place of the one at place 1
 #   /__freeze                    the pages that are open hear nothing more, as if the Wi-Fi had gone
+#   /__crowd?1                   all places for pages are taken: a live connection is opened and closed at once. 0 for
+#                                no longer. The answer: when each of them was asked for, in seconds
 #   /__radio?3                   the radio had to be started that often
 #   /__crash?1a2b3c4             it got stuck and kept a trace of it, with that version. Nothing after the ? takes it back
 #   /__nolist?1                  the tunes cannot be asked for, 2: half of the list, 3: with entries that are none
@@ -187,6 +189,7 @@ class Band:
     def __init__(self):
         self.lock = threading.RLock()
         self.clients = []
+        self.crowd, self.turned_away = False, []
         self.restarts = 0
         self.crashed = ""
         self.units = [] if args.empty or args.alone else make_units()
@@ -872,6 +875,9 @@ class Handler(BaseHTTPRequestHandler):
                 band.keyboard_sends((int(status, 16), int(a), int(b)))
         elif what == "freeze":
             band.clients.clear()  # and nobody closes them
+        elif what == "crowd":
+            band.crowd, away, band.turned_away = query == "1", band.turned_away, []
+            return away
         elif what == "radio":
             band.restarts = int(query)
         elif what == "crash":
@@ -944,6 +950,10 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.flush()
         self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        if band.crowd:
+            band.turned_away.append(time.time())
+            self.close_connection = True
+            return
         client = Client(self.connection)
         with band.lock:
             client.send(1, json.dumps(band.state_json()).encode())

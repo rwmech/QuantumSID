@@ -362,10 +362,10 @@ async function tellPast(done, words, about, was) {
       break;
     } else if (was.doc && doc && doc !== was.doc && !songOld) {
       more = songChange(about.what, was.copy, doc) || words;
-    } else if (!was.doc && fresh()) {
+    } else if (fresh()) {  // with a song open too, whose scenes such a step does not change
       const now = { tempo: () => state.clock.tempo / 100, beats: () => state.clock.beats, mute: () => (loopAt(about.track)?.mute ? 'on' : 'off'), solo: () => (loopAt(about.track)?.solo ? 'on' : 'off'),
         openPattern: () => 'pattern ' + (openSlot(about.track) + 1) }[about.what];
-      more = words + (now ? ', now ' + now() : '');
+      if (now || !was.doc) more = words + (now ? ', now ' + now() : '');
     }
     if (!more && fresh() && nothingComes(was)) break;
   }
@@ -736,6 +736,8 @@ function removeNotes(quiet = false) {
 }
 const inSteps = () => (view === 'tracker' ? TRACKER : SHEET).here();
 
+let strayed = false;  // a bar was picked that the steps do not show, so the next note says where it went
+
 function putNote(key, more) {
   const p = copyNow();
   if (!p || key < 0 || key > 127) return;
@@ -751,11 +753,14 @@ function putNote(key, more) {
   const there = cell.notes[column]?.[0];
   const note = { at: cursor.row * step, length: step, kind: NOTE, column, a: key, b: velocity };
   if (there?.a === key || change([there ? { out: there, in: { ...there, a: key } } : { in: note }])) {
+    const old = there && there.a !== key ? ' in place of ' + spokenNote(there.a) : '';
     if (view === 'tracker' && !more) {
-      TRACKER.next(column * 2, key);
+      TRACKER.next(column * 2, key, old);
       return;
     }
-    say(spokenNote(key) + (view === 'tracker' ? TRACKER.inRepeat() : ''));  // the cursor goes on, or the note is in another column
+    const place = view === 'tracker' ? TRACKER.inRepeat() : strayed ? ', bar ' + (barNow() + 1) + ', beat ' + stepName(cursor.row % perBar()) + ', ' + nameOf(trackNow()) + ', pattern ' + (slotOf(trackNow()) + 1) : '';
+    strayed = false;
+    say(spokenNote(key) + old + place);  // the cursor goes on, or the note is in another column
     moveTo({ row: more ? cursor.row : (cursor.row + 1) % rowsOf(p), field: column * 2 });
   }
 }
@@ -827,6 +832,14 @@ const wholeBar = (b) => ({ from: b * perBar(), to: (b + 1) * perBar() - 1, left:
 
 // Moving the cursor -------------------------------------------------------------------
 
+// Follow goes off when the cursor goes elsewhere by hand while the loop plays. That is said, but not into a take
+const followIsOff = () => { if (!hush()) say('Follow is off'); };
+function followOrNot() {
+  if (!chasing() || inWindow(barNow())) return;
+  follow = false;
+  followIsOff();
+}
+
 function moveTo(to, select = false) {
   const p = copyNow();
   if (!p) return;
@@ -836,7 +849,7 @@ function moveTo(to, select = false) {
   keepInside(p);
   if (view === 'tracker') TRACKER.rowTo(from, cursor);  // its cursor is a place in the song
   else {
-    if (headOf(trackNow()) >= 0) follow = follow && inWindow(barNow());  // gone elsewhere by hand while it plays
+    followOrNot();
     showCursor();
   }
   if (!select || inSteps()) return;  // the cell says how much it is when it gets the focus
@@ -1630,7 +1643,8 @@ const SHOW = {
       for (const k of $$('button', row)) k.setAttribute('aria-label', k.textContent + ' ' + copyWords(copyOfId(copy)));
       return row;
     }));
-    if (at) ($$('button', n).find((k) => k.dataset.do === at.do && k.dataset.copy === at.copy) || fileKey()).focus({ preventScroll: true });
+    // Its key is gone. If the sheet is open the focus goes there, or Escape would be for the page behind it
+    if (at) ($$('button', n).find((k) => k.dataset.do === at.do && k.dataset.copy === at.copy) || (shelfOpen && boxOf('shelf').querySelector('[data-do="shelfNew"]')) || fileKey()).focus({ preventScroll: true });
   },
   // Stopped with the clock the song stands ready, which the words beside it say, but it does not play
   songPlay: (n) => { const s = state.loops.song, on = !!s?.playing && state.clock.running; setOff(n, !s?.entries); press(n, on); n.classList.toggle('lit', on); },
@@ -2066,10 +2080,11 @@ function pickBars(track, one, other, slot = slotOf(track)) {
 // into another bar than the one that was just picked. Not if the steps show another loop
 function pickBar(track, one, other, slot) {
   pickBars(track, one, other, slot);
-  if (!bars || !sameLoop(bars, trackNow(), slotOf(trackNow()))) return false;
+  strayed = !!bars && !sameLoop(bars, trackNow(), slotOf(trackNow()));
+  if (!bars || strayed) return false;
   anchor = null;
   cursor = { row: bars.from * perBar(), field: cursor.field };
-  if (headOf(track) >= 0) follow = follow && inWindow(barNow());  // as moveTo()
+  followOrNot();
   showCursor(false);
   return true;
 }
@@ -2524,7 +2539,7 @@ function drawFrame() {
   if (chasing() !== chased && p) {
     chased = !chased;
     if (!chased && !inWindow(barNow())) {
-      if (!SHEET.here()) {
+      if (!SHEET.here() || (cameBack?.row === cursor.row && cameBack.field === cursor.field)) {
         cursor = { row: page.first * perBar() + (cursor.row % perBar()), field: cursor.field };
         anchor = null;
         keepInside(p);
@@ -2644,15 +2659,25 @@ const toSteps = () => (view === 'tracker' ? TRACKER.focus() : SHEET.place(true))
 // closes itself, and not from a list that is open. In the Tracker what is selected stays. In the other
 // views Escape on a key ends that first, as it always did, and the bars that are picked
 let fieldWas = null;  // { node, value } when it got the focus
-const isOpenList = (n) => { try { return n.matches('select:open'); } catch (e) { return false; } };  // older browsers do not know that
+// With the focus nowhere nothing scrolls, and the bars that are shown stay when the band stops: this is where the
+// cursor was then. It is as if the focus was still nowhere, until the cursor moves or the focus leaves the steps
+let cameBack = null;
+const isNow = (n, what) => { try { return n.matches(what); } catch (e) { return false; } };  // older browsers do not know them all
+const isOpenList = (n) => isNow(n, 'select:open');
+// What lies over the page: a question, the skins, the window of a knob, a guide or a list of them. While it
+// does no key is for the song behind it. Seen when the key goes down, since the same key may close it. The
+// sheet of the songs is looked at apart, as the steps can have the focus beside it
+let covered = false;
+const isCovered = () => !!document.querySelector('dialog[open]:not(.loop-shelf), #guide-card:not([hidden])') || !$('mapper').hidden || $$('[popover]').some((n) => isNow(n, ':popover-open'));
 function backToRows(e) {
   const n = e.target === document.body ? e.target : e.target.closest?.('button, input, select, a, [role="gridcell"], [role="option"], .trk-side');
   if (!n || e.defaultPrevented || !(n === document.body || n.closest('header.top') || looper().contains(n)) || n.closest('.loop-shelf, .loop-offer, .loop-barpanel, .loop-sheet, .trk-body') || isOpenList(n)) return false;
-  if (document.querySelector('[popover]:popover-open, #guide-card:not([hidden])') || ARRANGE.drags()) return false;
   if ((view !== 'tracker' || !looper().contains(n)) && (anchor || bars || picking) && !n.matches('input, select')) return false;
   if (n === fieldWas?.node) n.value = fieldWas.value;
-  if (view === 'tracker') TRACKER.back();
+  const nowhere = n === document.body;
+  if (view === 'tracker' && !nowhere) TRACKER.back();
   else toSteps();
+  if (nowhere) cameBack = { ...cursor };
   return true;
 }
 
@@ -2663,6 +2688,7 @@ function buildLoops() {
   ARRANGE.build();
   TRACKER.build();
   SHEET.build();
+  addEventListener('keydown', (e) => { covered = isCovered() || isOpenList(e.target); }, true);  // before all others
   guardSong();
   for (const b of $$('.info', all)) dress(b);
   nameKeys(all);
@@ -2754,14 +2780,25 @@ function buildLoops() {
   // The help that shows by itself while the focus is on its i says nothing, so Escape is not only for that
   addEventListener('keydown', (e) => { if (e.key === 'Escape' && !helpKept && e.target === helpOpen && all.contains(helpOpen) && !helpOpen.closest('.loop-shelf, .loop-barpanel')) hideHelp(); }, true);
   addEventListener('keydown', (e) => {
-    if (all.hidden || !state?.loops || $('ask').open || !$('mapper').hidden) return;
+    if (all.hidden || !state?.loops) return;
+    if (covered || (shelfOpen && !inSteps()) || e.target.closest?.('.loop-offer')) {
+      if (e.key === 'Escape' && shelfOpen && !covered) openShelf(false);
+      // Those that the browser would take now, to load the page anew or to scroll it
+      if (/^F([1-9]|1[01])$/.test(e.key) || (e.key === ' ' && !e.target.closest?.('button, a, input, select'))) e.preventDefault();
+      return;
+    }
+    if (e.key === 'Escape' && (shelfOpen || ARRANGE.drags())) {  // one thing at a time
+      e.preventDefault();
+      if (shelfOpen) openShelf(false);
+      else ARRANGE.drop();
+      return;
+    }
     if (e.key === 'Escape' && backToRows(e)) {
       e.preventDefault();
       return;
     }
     if (e.target.closest?.('input, select') && !/^F\d+$/.test(e.key)) return;
     if (e.target.closest?.('button, a') && (e.key === ' ' || e.key === 'Enter')) return;
-    if (e.target.closest?.('.loop-shelf, .loop-offer') && !/^F\d+$/.test(e.key)) return;  // or its keys would write notes behind it
     if (assist('steps') === 'steps' && writes(e) && !e.target.closest?.('.loop-sheet, .trk-body')) return;
     if ((view === 'tracker' ? TRACKER : SHEET).key(e)) e.preventDefault();
   });

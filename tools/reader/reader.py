@@ -19,6 +19,7 @@
 # Commands:
 #   key Tab, key Shift+Tab, key q, key Ctrl+z    a key as somebody presses it who has a reader. In browse
 #                      mode the reader keeps letters, arrows, Enter and Space, in focus mode the page gets them
+#                      A sign goes by the name of its key too: Backquote, Shift+Backquote, Semicolon, Quote, BracketLeft
 #   raw q              the same key straight to the page, as without a reader
 #   mode [browse|focus|auto]    says or sets the mode, as the reader's own key does. auto is the start
 #   type some words    text into the field that has the focus
@@ -141,6 +142,11 @@ KEYS = {  # name: (code, number of the key, text)
 }
 for n in range(1, 13):
     KEYS["F%d" % n] = ("F%d" % n, 111 + n, "")
+# The signs by the name of their key too, so that nobody has to get a quote or a backslash through a shell
+SIGNS = {code: key for key, (code, _, _) in KEYS.items() if len(key) == 1 and key != "?"}
+SIGNS.update(Slash="/", Comma=",", Period=".")
+KEYS.update({"/": ("Slash", 191, "/"), ",": ("Comma", 188, ","), ".": ("Period", 190, ".")})
+SHIFTED = dict(zip("-=[];'\\`/,.", '_+{}:"|~?<>'))  # what they write with Shift, on a US keyboard
 SHORT = {"Left": "ArrowLeft", "Right": "ArrowRight", "Up": "ArrowUp", "Down": "ArrowDown", "Esc": "Escape", "Del": "Delete"}
 MODIFIERS = {"alt": 1, "ctrl": 2, "meta": 4, "shift": 8}
 
@@ -554,12 +560,14 @@ class Reader:
             if m.lower() not in MODIFIERS:
                 raise RuntimeError("not a modifier: " + m)
             flags |= MODIFIERS[m.lower()]
-        key = SHORT.get(key, key)
+        key = SHORT.get(key, SIGNS.get(key, key))
         if key == " ":
             key = "Space"
         if key in KEYS:
             code, number, text = KEYS[key]
-            shown = " " if key == "Space" else key
+            if flags & 8 and key in SHIFTED:
+                text = SHIFTED[key]
+            shown = " " if key == "Space" else text if len(key) == 1 else key
         elif re.fullmatch("[A-Za-z0-9]", key):
             code, number, text = ("Digit" if key.isdigit() else "Key") + key.upper(), ord(key.upper()), key.upper() if flags & 8 and not key.isdigit() else key
             shown = text
@@ -582,7 +590,8 @@ class Reader:
     def do_key(self, rest):
         """In browse mode the reader keeps what it needs for itself."""
         if self.mode == "browse" and "+" not in rest.replace("Shift+", ""):
-            key = SHORT.get(rest.replace("Shift+", ""), rest.replace("Shift+", ""))
+            key = rest.replace("Shift+", "")
+            key = SHORT.get(key, SIGNS.get(key, key))
             back = rest.startswith("Shift+")
             if key in ("ArrowDown", "ArrowUp"):
                 return ["[the reader keeps this key: %s item]" % ("next" if key == "ArrowDown" else "previous")] + self.step(1 if key == "ArrowDown" else -1, "")

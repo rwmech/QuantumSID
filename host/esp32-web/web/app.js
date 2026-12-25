@@ -473,23 +473,29 @@ function connect() {
   // notice for minutes that a connection is dead
   let heard = performance.now();
   let looked = heard;
+  let most = 15000;  // that it may take until it is open
   const watch = setInterval(() => {
     const now = performance.now();
     if (now - looked > 3000) heard = now;  // this page was asleep
     looked = now;
-    if (now - heard > (requests ? 60000 : socket === ws ? 5000 : 15000)) over();
+    if (now - heard > (requests ? 60000 : most)) over();
   }, 1000);
   ws.onopen = () => {
     heard = performance.now();
-    socket = ws;
-    setTimeout(speakFromNow, 1500);
-    retry = 500;
-    reload = true;
+    most = 5000;
     ws.send(JSON.stringify({ page: me }));
-    showOffline(false);
   };
+  // A board that has no place left for a page opens the connection and closes it at once. So it
+  // counts with the first message only, or the page would ask twice a second and the notice flicker
   ws.onmessage = (e) => {
     heard = performance.now();
+    if (socket !== ws) {
+      socket = ws;
+      setTimeout(speakFromNow, 1500);
+      retry = 500;
+      reload = true;
+      showOffline(false);
+    }
     if (typeof e.data === 'string') onText(JSON.parse(e.data));
     else onBinary(new Uint8Array(e.data));
   };

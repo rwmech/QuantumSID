@@ -179,7 +179,10 @@ const TRACKER = (() => {
   let resting = 0;
   function moved(see = true) {
     const had = here();
-    if (headRow() >= 0) follows = false;  // somebody works here now
+    if (follows && headRow() >= 0) {  // somebody works here now
+      follows = false;
+      followIsOff();
+    }
     clearTimeout(resting);
     resting = setTimeout(rests, REST_MS);
     dirty = sideDirty = true;
@@ -214,9 +217,9 @@ const TRACKER = (() => {
   }
 
   // A note was typed. The cursor goes on, so a screen reader has to be told here what went in
-  function after_(field, key_) {
+  function after_(field, key_, old) {
     const repeat_ = inRepeat();
-    if (skip || repeat_) say(spokenNote(key_) + repeat_);
+    if (skip || repeat_ || old) say(spokenNote(key_) + old + repeat_);
     goTo(rowNow() + skip, field);
   }
 
@@ -375,6 +378,7 @@ const TRACKER = (() => {
   }
 
   function sideKey(e) {
+    if (covered) return;
     if (e.altKey && /^Arrow(Left|Right)$/.test(e.key)) e.preventDefault();  // else the browser leaves the page
     if (e.key === ' ' && e.target.closest('button')) pressed = true;  // until it is up, which is the click
     if (e.target.closest('input, select')) {

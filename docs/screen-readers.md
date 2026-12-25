@@ -93,7 +93,7 @@ Both are built this way:
 
 - `role="grid"` with a name, rows with `aria-rowindex`, cells with `aria-colindex`. No `rowheader` and no `columnheader`: the place is in the name of the cell, and a reader that reads headers by itself would say it twice. The names of the instruments stand above the rows as groups with their keys. One cell has `tabindex="0"` and the real focus, all others -1 (source: the grid pattern).
 - In a grid NVDA changes to focus mode by itself (source), so arrows and letters reach the page. `role="application"` is then not needed for the steps, only for the piano.
-- In: Tab. Out: Tab again, both ways. Escape ends a selection and never holds anybody in. In a control around the steps, in the top of the page, or with the focus nowhere it goes back to the cursor. On the Looper and the Arranger it first ends a selection and puts the panel of the bars away, and the next one goes back. What lies on top closes first: a question, the sheet, a help text that was opened. While a loop plays that also means that the window of bars comes back to the cursor at the stop, as it does for everybody whose focus is in the steps.
+- In: Tab. Out: Tab again, both ways. Escape ends a selection and never holds anybody in. In a control around the steps, in the top of the page, or with the focus nowhere it goes back to the cursor. On the Looper and the Arranger it first ends a selection and puts the panel of the bars away, and the next one goes back. What lies on top closes first: a question, the sheet, a help text that was opened. From nowhere it only takes the focus: nothing scrolls, and the bars that are shown stay as they are, also when the band stops. From a control it shows the cursor. One Escape does one thing: what it closes was seen when the key went down.
 - A cell that gets the focus says first what is new about its place, short, and then what is in it. What did not change is not said again:
 
 | Move | Said |
@@ -104,14 +104,17 @@ Both are built this way:
 | into another block | "Block 2, Verse, bar 5, beat 1, C 4, velocity 100" |
 | to the velocity of the same note | "velocity 100, hex 64, C 4" |
 | to another instrument | "Drums, C 2, velocity 118" |
+| to an empty cell beside a note of the same instrument | "Beat 2, empty here, D 2 in note 2", in Short only "Beat 2" |
 | into a further round of a pattern that is shorter than its block | "Bar 6, beat 1, repeat, C 2, velocity 118", and "repeat" once for the bar |
 | with Shift | "2 bars, SID, empty", then only what is new: "2 bars and 1 step". From the first step of a bar Shift with Page up and down takes whole bars |
 | where the notes were still being read | all of the place, and once more with the note when it has come |
 
 - All other cells have the full place behind what is in them, "C 4, velocity 100, SID, bar 4, beat 2.3", for whoever goes through the page without the focus. The name changes before the focus comes and after it has gone, never under it, but for a note that is changed there.
 - A place is a beat, 2 or 2.3 for the third step of beat 2. A step is a row of the grid, as in "every step", "3 steps long" and "Edit step", and nothing else. For the eye the line of the cursor still says "Bar 1, step 2.3", and has the other word for a screen reader.
-- Letters write notes, Delete removes and says what is gone, Shift with arrows selects with `aria-selected`. In a repeat a note goes to where the pattern plays first, and that is said: "E 4, at bar 5 and in its repeats".
-- Picking a bar above the notes puts the cursor on its first step and says so, or what is typed next would go somewhere else.
+- Letters write notes, Delete removes and says what is gone, Shift with arrows selects with `aria-selected`. A note that replaces another says so: "C 4 in place of A 4". In a repeat a note goes to where the pattern plays first, and that is said: "E 4, at bar 5 and in its repeats".
+- Picking a bar above the notes puts the cursor on its first step and says so, or what is typed next would go somewhere else. A bar of another loop leaves the steps where they are, "The steps stay at SID, pattern 2", and the first note after that says all of its place: "D 4, bar 1, beat 1.2, SID, pattern 2".
+- With something over the page no key is for the song behind it: a question, the File sheet, the skins, the window of a knob, a guide or the list of them, and it does not matter whether the focus is in there or nowhere. `isCovered()` in loops.js knows them, so a new kind goes in there. Only the File sheet can have the focus beside it, when a mouse has put it in the steps. The keys are for the steps then, and Escape closes the sheet.
+- Follow that goes off because the cursor was moved says so, once.
 - Words that are only for a mouse, such as how late a note is, are a `title` on an empty element over the cell with `aria-hidden`. On the cell itself a reader has them as a description and says them a second time.
 - After Escape the cell says its place again, and no longer how much was selected.
 - The row that plays is a class and nothing else. The page may scroll, the focused cell stays in the page.
@@ -128,6 +131,7 @@ Since 2026-12-24, the same in the Looper, the Arranger and the Tracker. The keys
 | `\` | the start of the bar | the cell, or "Start of the bar" |
 | `` ` ``, left of the 1 | nothing moves | "Block 2 of 8, Verse. Bar 5 of 52, beat 1. Drums, pattern 1. C 2, velocity 118. The song plays, bar 7", how much is selected, and that the loop is muted |
 | Shift and that one | nothing moves | "Bar 5, Drums, F sharp 2, every step. Beat 1, C 2. 2, D 2. 2.3, C 2" and so on |
+| Shift and F1, on a step | nothing moves | the help of the keys, a part for each press |
 
 What somebody asks for with these keys is said at once, also during a take, which holds back all else.
 
@@ -189,7 +193,7 @@ Everything that can be dragged has another way: bars through Copy, Paste and Mov
 | The keyboard is unplugged or connected | polite. Left out with "Results only" |
 | An instrument has joined, gone for 5 s or come back | polite. Left out with "Results only" |
 | An error | `role="alert"`. During a take it waits until that is over, and none is lost |
-| The connection is lost | `role="alert"`, once it is gone for 5 s, also during a take. That it is back only if the loss was said. The notice on the page is there at once |
+| The connection is lost | `role="alert"`, once it is gone for 5 s, also during a take. That it is back only if the loss was said, and with the first message: a board without a place for one more page opens a connection and closes it at once, and that is still lost. The notice on the page is there at once |
 | How many networks or instruments were found, and what has come of joining a Wi-Fi | polite, once. A refusal is an error |
 | A value while a fader is moved with the keys | by the fader itself, no live region |
 | A value while a knob of the keyboard is turned | nothing. One hears it |

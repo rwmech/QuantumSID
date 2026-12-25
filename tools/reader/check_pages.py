@@ -454,6 +454,23 @@ class Pages:
         self.test("%s: and one at the moment of the return stays" % page, self.js("$('alarm').textContent") == "Error nine" and any("Error nine" in w for w in self.said(since)), [self.js("$('alarm').textContent"), self.said(since)])
         self.js("connect = window.connects; connect()")
         time.sleep(1)
+        self.crowd(page)
+
+    def crowd(self, page):
+        """A board without a place for one more page opens the connection and closes it at once."""
+        self.open(page, "#settings")
+        time.sleep(1.8)
+        since = self.mark()
+        self.fetch("/__crowd?1")
+        self.js("window.notice = []; window.looks = new MutationObserver(() => notice.push(!$('offline').hidden)); looks.observe($('offline'), { attributes: true, attributeFilter: ['hidden'] }); socket.close()")
+        time.sleep(12.5)
+        seen = self.js("looks.disconnect(); [notice, $('offline').checkVisibility()]")
+        away = self.js("fetch('/__crowd?0').then((r) => r.json())", True)
+        waits = [round(b - a, 1) for a, b in zip(away, away[1:])]
+        self.test("%s: turned away by a full board, the notice stays" % page, seen == [[True], True], seen)
+        self.test("%s: and it waits longer each time, up to 4 s" % page, len(waits) == 4 and all(abs(w - o) < .6 for w, o in zip(waits, (1, 2, 4, 4))), waits)
+        self.test("%s: and the loss is said once" % page, len(self.said(since)) == 1 and self.said(since)[0].startswith("Lost the connection"), self.said(since))
+        self.words("%s: and that it is back when there is a place" % page, since, "^Connected again", 2)
 
     def window(self, page, where):
         """Tab goes round in the window that maps a knob, both ways. Escape leaves it."""

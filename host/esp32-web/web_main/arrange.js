@@ -522,6 +522,7 @@ const ARRANGE = (() => {
   }
 
   function onKey(e) {
+    if (covered) return;
     if (e.key === ' ' && e.target.closest('button')) pressed = true;  // until it is up, which is the click
     if (e.key === 'Escape' && !drag) return;  // back to the steps, see backToRows()
     if (e.key === 'Escape') drop(false);
@@ -603,6 +604,7 @@ const ARRANGE = (() => {
   return {
     build, show, frame, onPage, keep, went, lost,
     drags: () => !!drag,
+    drop: () => drop(false),
     forget: () => pictures.clear(),
     // The notes of a loop are other ones now
     newNotes: (track, slot) => { pictures.delete(loopId(track, slot)); dirty = true; },

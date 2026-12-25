@@ -28,6 +28,8 @@
 #   /__far?1                     the keyboard at the main board plays this one, 0 for another one
 #   /__guest?1                   there is no room for a profile of the keyboard at the main board
 #   /__band?added                a main board adds this one, removed takes it out, away is gone for longer
+#   /__crowd?1                   all places for pages are taken: a live connection is opened and closed at once. 0 for
+#                                no longer. The answer: when each of them was asked for, in seconds
 #   /__odd?1                     a network nearby has markup in its name, 0 for a plain name again
 #
 # With the hotspot on, a request under a name that is not the board's gets the portal page:
@@ -254,6 +256,7 @@ class Board:
     def __init__(self):
         self.lock = threading.RLock()
         self.clients = []
+        self.crowd, self.turned_away = False, []
         self.tunes = [] if args.empty else [make_tune(i, t) for i, t in enumerate(TUNES)]
         self.next_id = 100
         self.library_serial = 1
@@ -853,7 +856,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, answer) if answer else self.reply(404, dict(error="That tune is no longer in the library"))
         if url.path == "/ws":
             return self.reply(403, {}) if args.no_live else self.websocket()
-        if url.path in ("/__midi", "/__plug", "/__refuse", "/__full", "/__far", "/__guest", "/__band", "/__stats", "/__lengths", "/__odd"):
+        if url.path in ("/__midi", "/__plug", "/__refuse", "/__full", "/__far", "/__guest", "/__band", "/__stats", "/__lengths", "/__odd", "/__crowd"):
             return self.reply(200, self.work(url.path, url.query))
         if url.path == "/__done":  # the page test is over
             tested.set()
@@ -954,6 +957,9 @@ class Handler(BaseHTTPRequestHandler):
                 return dict(asked=board.stats_asked)
             elif path == "/__lengths":
                 board.scan()
+            elif path == "/__crowd":
+                board.crowd, away, board.turned_away = query == "1", board.turned_away, []
+                return away
             elif path == "/__refuse":
                 board.refuse = query == "1"
             elif path == "/__full":
@@ -998,6 +1004,10 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.flush()
         self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        if board.crowd:
+            board.turned_away.append(time.time())
+            self.close_connection = True
+            return
         client = Client(self.connection)
         with board.lock:
             client.send(1, json.dumps(board.state_json()).encode())
