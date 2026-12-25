@@ -1227,13 +1227,24 @@ const TRACKER = (() => {
 
   // Another song was opened: the cursor begins at its first step, in the first column of notes
   function anew() {
-    if (typed && typed.what !== 'cell') {
+    if (typed) {
       dropTyped();
-      toast(TYPED_GONE, true);
+      toast('Another song was opened meanwhile, so the number was not set', true);
     }
+    dragging = false;
     at.tick = at.field = 0;
     gone = '';
     if (view !== 'arranger') entry = -1;  // sync() takes the first block. The Arranger keeps what is picked there
+    dirty = sideDirty = true;
+    setTimeout(seeCursor);
+  }
+
+  // Where the cursor is in the song, and back there after a restart of the board if nobody has moved it since
+  const placeNow = () => (inSong() && !gone ? { ...at } : null);
+  function goBack(was) {
+    if (at.tick || at.track !== was.track || at.field !== was.field) return;
+    Object.assign(at, was);
+    asSong = true;
     dirty = sideDirty = true;
     setTimeout(seeCursor);
   }
@@ -1282,6 +1293,7 @@ const TRACKER = (() => {
     track: () => at.track,
     playsHere: () => on >= 0,
     focus: () => place(true),
+    place: placeNow, goBack,
     back: () => { place(true); seeCursor(); },
     // For what somebody asks by ear, see steps.js
     sight: () => {

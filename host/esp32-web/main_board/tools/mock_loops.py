@@ -18,7 +18,8 @@
 #   /__played                    what the looper has sent to the instruments since: time, place, 3 bytes
 #   /__restart                   as if the board had restarted: a recovery copy of what is not saved
 #                                stays, a saved song is open again and any other is new, and all numbers of a change begin elsewhere. The loops
-#                                come back with their instruments. /__restart?empty: without any
+#                                come back with their instruments. /__restart?empty: without any.
+#                                /__restart?late: a saved song has its name again only after /__back
 #   /__room?bytes                how much the partition of the songs holds, 12451840 as on the board
 #   /__late                      the 30 s until the next recovery copy are over
 #   /__sounds?n                  the song keeps the sounds of n instruments. There is no conductor in
@@ -482,7 +483,7 @@ class Shelf:
         self.copy_at = time.monotonic() + COPY_S
         self.keep(place, self.written())
 
-    def restart(self, empty):
+    def restart(self, empty, late=False):
         again = self.songs.get(self.name.lower()) if self.name and not self.unsaved() and not empty else None
         if self.unsaved() and self.free_place() >= 0:
             self.keep(self.free_place(), self.written())
@@ -492,7 +493,14 @@ class Shelf:
                 c["dropped"] = False
         engine.tell("N" if empty else "A")
         engine.start()
+        self.opened = random.randrange(1, 1 << 30)
         self.settle("", False)
+        self.later = again
+        if not late:
+            self.come_back()
+
+    def come_back(self):
+        again, self.later = self.later, None
         if again:  # the loops that come back are those of the song that was open, see Looping::bring_back()
             self.take_in(again[1])
             self.settle(again[0], False)
@@ -669,12 +677,16 @@ class LoopHandler(Handler):  # noqa: F821
             return sent
         if what == "restart":
             with band.lock:
-                shelf.restart(query == "empty")
+                shelf.restart(query == "empty", query == "late")
                 for client in list(band.clients):  # and with it the connections, by which the page knows
                     try:
                         client.connection.shutdown(socket.SHUT_RDWR)
                     except OSError:
                         pass
+            return {}
+        if what == "back":
+            with band.lock:
+                shelf.come_back()
             return {}
         if what == "room":
             shelf.room = int(query)

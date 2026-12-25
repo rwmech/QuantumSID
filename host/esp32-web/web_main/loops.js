@@ -1836,10 +1836,56 @@ function sayValue() {
 
 let listed = '';
 let linked = null;
-let shownSong;  // the number of the open song
+let shownSong;        // the number of the open song
+let shownName = '';   // and the last name it had
+let comesBack = false;  // the board has restarted, and the song of before may get its name again
+let songWent = '';    // 'other' or 'maybe', until the loops are seen: what of the song before must not go on
 let shownTrack = -1;
 let shownSlots = '';  // which patterns were drawn
 let size = '';  // of the window, when all was drawn
+
+// Is it still the song that the page has? Its number goes up by one with each that is opened. When the board
+// starts, the number begins at a random one, and the song of before is open again, without its name until
+// all of its instruments are back. All of that can happen while there is no connection
+const MOST_OPENED = 1000;
+function followSong() {
+  const { opened, name = '' } = songNow(), was = shownSong;
+  if (opened !== was) {
+    shownSong = opened;
+    if (was !== undefined) {
+      const restarted = !(opened > was && opened - was < MOST_OPENED);
+      const same = (restarted || comesBack) && !!name && name === shownName;
+      const maybe = restarted && !name;  // nobody can tell yet
+      if (!same) songWent = maybe && songWent !== 'other' ? 'maybe' : 'other';
+      if (maybe) awaited ??= { entry, scene: cell.scene, rows: TRACKER.place() };
+      else if (!same) awaited = null;
+      else if (awaited) awaited.due = true;
+      comesBack = maybe;
+      if (!maybe) shownName = name;
+    }
+  }
+  if (name || !comesBack) shownName = name;
+  if (!name) return;
+  comesBack = false;
+  if (!awaited?.due) awaited = null;  // it was saved under a name before the one of before came back
+}
+
+// Another song is open. What is picked was in the one before, and Delete is for that. The clipboard stays
+function leaveSong() {
+  const naming = document.activeElement, was = doc?.scenes[cell.scene]?.name ?? '';
+  if (naming?.matches?.('[data-do="arrName"]') && naming.value.trim() !== was) {
+    naming.value = was;
+    toast('Another song was opened meanwhile, so the name was not set', true);
+  }
+  cursor = { row: 0, field: 0 };  // or a melody would go on in the column of notes of before
+  page.first = 0;
+  strayed = false;
+  toldAt = null;  // so all of the place is said, and once more with the notes
+  allUntil = performance.now() + 2000;
+  TRACKER.anew();
+  ARRANGE.drop();
+  forgetLoops();  // the picture stays until the new ones are here, so that the focus does too
+}
 
 function showLoops() {
   if (state !== pushed) {
@@ -1852,25 +1898,22 @@ function showLoops() {
     hearAgain();
     warnOfCopy();
   }
+  if (state?.loops) followSong();
   if (!state?.loops || looper().hidden) return;
   if (socket && socket !== linked) {  // the board may have restarted, and its numbers begin at a random one then
     linked = socket;
-    shownSong = songNow().opened;
+    const were = [...picks];
     forgetLoops();
+    for (const [track, slot] of were) picks.set(track, slot);  // or Delete would be for another pattern than what is selected
     forgetSong();
     ARRANGE.forget();
   }
-  if (songNow().opened !== shownSong) {  // the notes on the page are those of the song before, so nothing may be typed over them
-    shownSong = songNow().opened;
-    anchor = null;  // what is picked was in the song before, and Delete is for that
-    cursor = { row: 0, field: 0 };  // or a melody would go on in the column of notes of before
-    page.first = 0;
-    strayed = false;
-    toldAt = null;  // so all of the place is said, and once more with the notes
-    allUntil = performance.now() + 2000;
-    TRACKER.anew();
+  if (songWent) {
+    anchor = null;
+    dragging = false;
     dropBars();
-    forgetLoops();  // the picture stays until the new ones are here, so that the focus does too
+    if (songWent === 'other') leaveSong();
+    songWent = '';
   }
   const key = JSON.stringify(units().map((u) => [u.place, u.id]));
   if (key !== listed) {

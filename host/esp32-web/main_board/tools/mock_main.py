@@ -29,7 +29,8 @@
 #   /__swap?1                    another unit takes the place of the one at place 1
 #   /__freeze                    the pages that are open hear nothing more, as if the Wi-Fi had gone
 #   /__crowd?1                   all places for pages are taken: a live connection is opened and closed at once. 0 for
-#                                no longer. The answer: when each of them was asked for, in seconds
+#                                no longer. The answer: when each of them was asked for, in seconds. 2: nothing answers
+#                                a live connection, as if the board was gone
 #   /__pages                     how many live connections are open
 #   /__radio?3                   the radio had to be started that often
 #   /__crash?1a2b3c4             it got stuck and kept a trace of it, with that version. Nothing after the ? takes it back
@@ -190,7 +191,7 @@ class Band:
     def __init__(self):
         self.lock = threading.RLock()
         self.clients = []
-        self.crowd, self.turned_away = False, []
+        self.crowd, self.turned_away = 0, []
         self.restarts = 0
         self.crashed = ""
         self.units = [] if args.empty or args.alone else make_units()
@@ -879,7 +880,7 @@ class Handler(BaseHTTPRequestHandler):
         elif what == "pages":
             return [len(band.clients), 0]
         elif what == "crowd":
-            band.crowd, away, band.turned_away = query == "1", band.turned_away, []
+            band.crowd, away, band.turned_away = int(query or 0), band.turned_away, []
             return away
         elif what == "radio":
             band.restarts = int(query)
@@ -945,6 +946,11 @@ class Handler(BaseHTTPRequestHandler):
         return {}
 
     def websocket(self):
+        if band.crowd == 2:
+            self.close_connection = True
+            while band.crowd == 2:
+                time.sleep(.2)
+            return
         key = self.headers.get("Sec-WebSocket-Key", "") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
         self.send_response(101)
         self.send_header("Upgrade", "websocket")

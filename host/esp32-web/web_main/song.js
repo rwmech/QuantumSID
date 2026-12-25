@@ -60,6 +60,18 @@ function songChanged() {
   cell.scene = clamp(cell.scene, 0, Math.max(0, (doc?.scenes.length || 0) - 1));
 }
 
+// The board has restarted, and has no scenes until all of its instruments are back. This is what was picked
+// before, for when the same song is there again, see followSong(). Who has picked something else meanwhile keeps that
+let awaited = null;  // { entry, scene, rows, due }
+function pickAgain() {
+  if (!awaited?.due || (!doc.scenes.length && songNumber !== state.loops.song.changed)) return;  // read before they were back
+  const { entry: e, scene, rows } = awaited;
+  awaited = null;
+  if (entry < 0 && doc.order[e]) entry = e;
+  if (!cell.scene && doc.scenes[scene]) cell.scene = scene;
+  if (rows && entry === e) TRACKER.goBack(rows);
+}
+
 // If it can be seen
 function showLater() {
   if (state?.loops && !looper().hidden) songView()?.show();
@@ -71,10 +83,10 @@ function checkSong() {
   if (songOld) readSong();
 }
 
-// The board has restarted, or has other loops
+// There was no connection, so the board may have restarted. The song stays on the page until it is read again,
+// and nothing can be changed meanwhile. So the picks and the cursor stay with their block, see keepPicks()
 function forgetSong() {
   giveUp();
-  doc = null;
   songNumber = -1;
   songPause = songNotBefore = 0;
   songVersion++;
@@ -96,6 +108,7 @@ async function readSong() {
       songNumber = got.changed;
       songOld = false;
       songChanged();
+      pickAgain();
     }
   } catch (e) {  // not at once again, and each time a longer pause
     songPause = clamp(songPause * 2, 500, 8000);

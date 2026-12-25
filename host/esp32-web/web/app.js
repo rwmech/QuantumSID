@@ -479,17 +479,16 @@ addEventListener('pageshow', (e) => {
   if (!e.persisted) return;
   retry = 500;
   if (!$('offline').hidden && !lossSaid) lossTimer = setTimeout(sayLoss, 5000);
-  connect();
+  connect(5000);  // what is on the page is old, so a board that does not answer is told as soon as at any other time
 });
 
-function connect() {
+function connect(most = 15000) {  // most: ms that it may take until it is open
   const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
   ws.binaryType = 'arraybuffer';
   // The board says something every second. A browser whose Wi-Fi was gone for a moment does not
   // notice for minutes that a connection is dead
   let heard = performance.now();
   let looked = heard;
-  let most = 15000;  // that it may take until it is open
   const watch = setInterval(() => {
     const now = performance.now();
     if (now - looked > 3000) heard = now;  // this page was asleep

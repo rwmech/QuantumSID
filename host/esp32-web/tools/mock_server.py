@@ -29,7 +29,8 @@
 #   /__guest?1                   there is no room for a profile of the keyboard at the main board
 #   /__band?added                a main board adds this one, removed takes it out, away is gone for longer
 #   /__crowd?1                   all places for pages are taken: a live connection is opened and closed at once. 0 for
-#                                no longer. The answer: when each of them was asked for, in seconds
+#                                no longer. The answer: when each of them was asked for, in seconds. 2: nothing answers
+#                                a live connection, as if the board was gone
 #   /__pages                     how many live connections are open, and the notes that are held
 #   /__odd?1                     a network nearby has markup in its name, 0 for a plain name again
 #
@@ -257,7 +258,7 @@ class Board:
     def __init__(self):
         self.lock = threading.RLock()
         self.clients = []
-        self.crowd, self.turned_away = False, []
+        self.crowd, self.turned_away = 0, []
         self.tunes = [] if args.empty else [make_tune(i, t) for i, t in enumerate(TUNES)]
         self.next_id = 100
         self.library_serial = 1
@@ -961,7 +962,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/__pages":
                 return [len(board.clients), len(board.notes)]
             elif path == "/__crowd":
-                board.crowd, away, board.turned_away = query == "1", board.turned_away, []
+                board.crowd, away, board.turned_away = int(query or 0), board.turned_away, []
                 return away
             elif path == "/__refuse":
                 board.refuse = query == "1"
@@ -999,6 +1000,11 @@ class Handler(BaseHTTPRequestHandler):
             return dict(sent=list(board.midi.sent))
 
     def websocket(self):
+        if board.crowd == 2:
+            self.close_connection = True
+            while board.crowd == 2:
+                time.sleep(.2)
+            return
         key = self.headers.get("Sec-WebSocket-Key", "") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
         self.send_response(101)
         self.send_header("Upgrade", "websocket")

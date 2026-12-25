@@ -503,7 +503,7 @@ class Pages:
         # Left while it waited for the next try, and back when the board has a place again. Then the board is away once more
         ask("__crowd?1")
         self.js("socket.close()")
-        time.sleep(4.2)
+        time.sleep(3)  # the words come 5 s after the loss
         self.reader.web.call("Page.navigate", url="about:blank")
         time.sleep(5)
         tried = len(ask("__crowd?0"))
@@ -512,7 +512,20 @@ class Pages:
         time.sleep(3)
         back = self.js("[window.kept === true, !!socket, $('offline').hidden]")
         self.test("%s: a try that was waiting is not made twice, and no loss is said when it is back at once" % page, tried > 1 and back == [True, True, True] and ask("__pages")[0] == 1 and not self.said(since), (tried, back, ask("__pages"), self.said(since)))
+        # Back, and nothing answers any more
+        self.reader.web.call("Page.navigate", url="about:blank")
+        time.sleep(1)
+        ask("__crowd?2")
         since = self.mark()
+        self.js("history.back()")
+        time.sleep(1)
+        begun, limit = self.js("[window.kept === true, !socket, $('offline').hidden]"), time.time() + 7
+        while time.time() < limit and self.js("$('offline').hidden"):
+            time.sleep(.2)
+        self.test("%s: Back to a board that does not answer shows the loss after 5 s" % page, begun == [True, True, True] and time.time() < limit, (begun, round(limit - time.time(), 1)))
+        self.test("%s: and says it" % page, self.heard(since, "^Lost the connection", 7), self.said(since))
+        ask("__crowd?0")
+        self.words("%s: and that it is back" % page, since, "^Connected again", 9)
         self.js("socket.close()")
         time.sleep(2)
         self.test("%s: and it still comes back from a loss after that" % page, self.js("!!socket && $('offline').hidden") and ask("__pages")[0] == 1, ask("__pages"))

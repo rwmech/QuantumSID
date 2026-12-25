@@ -962,6 +962,136 @@ def another_song(ears):
         ears.settle(1)
 
 
+# What must not come along into another song, and what must stay with the same one
+PLACE = "[cursor.row, cursor.field, page.first, trackNow(), slotOf(trackNow()), entry, cell.scene, view === 'tracker' ? TRACKER.at().row : 0, view === 'tracker' ? Math.round(looper().querySelector('.trk-rows').scrollTop) : 0]"
+CUT = "window.connects = connect; connect = () => {}; socket.close()"
+
+
+def without_a_connection(ears):
+    """Another page opens a song while this one has no connection: as with one, nothing of before goes on in it. With the same song nothing jumps."""
+    def ask(path, body=None):
+        from_ = ears.js("location.origin")
+        data = None if body is None else json.dumps(body).encode()
+        return json.loads(urllib.request.urlopen(urllib.request.Request(from_ + path, data, {"X-QuantumSID": "1", "Content-Type": "application/json"}), timeout=10).read().decode() or "{}")
+
+    def back():
+        ears.js("connect = window.connects; connect()")
+        ears.until("!!socket && socket === linked", 10)
+        ears.until("copyNow() && doc && !songOld")
+        ears.settle(1)
+
+    def start(view, song=True):
+        ears.js("DO.view(0, { dataset: { view: '%s' } })" % view.lower())
+        if song:
+            ears.js("shelfAct({ do: 'open', name: 'By ear', unsaved: 'lose' })")
+        ears.until("songNow().name === 'By ear' && !songNow().unsaved && copyNow() && doc?.order.length && !songOld")
+        ears.settle(1)
+        ears.js("clip = null")
+        if view == "Tracker":
+            ears.js("TRACKER.focus()")
+            ears.press("PageDown", "PageDown", "PageDown", "PageDown", "PageDown", "Home", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowDown", "Shift+ArrowDown", "Shift+ArrowDown")
+        else:
+            ears.js("moveTo({ row: 1, field: 4 }); SHEET.place(true)")
+            ears.press("Shift+ArrowDown", "Shift+ArrowDown")
+        if view == "Arranger":
+            ears.js("entry = cell.scene = 1; showLoops()")
+        ears.js("copySelected(); clip = clip || { ticks: 24, left: 0, right: 0, values: false, events: [] }")
+
+    notes = "copyNow().events.filter(isNote).length"
+    for what in ("{ do: 'saveAs', name: 'By ear' }", "{ do: 'open', name: 'By ear', unsaved: 'lose' }"):  # by_ear() may have saved it before
+        ears.js("shelfAct(%s)" % what)
+        ears.settle(1.5)
+    ears.until("songNow().name === 'By ear' && !songNow().unsaved")
+    ears.js("shelfAct({ do: 'saveAs', name: 'The other' })")
+    ears.until("songNow().name === 'The other' && !songNow().unsaved")
+    for view in ("Looper", "Arranger", "Tracker"):
+        start(view)
+        was = ears.js("[!!selection(), cursor.row > 0, cursor.field]")
+        ears.js(CUT)
+        ears.settle(.3)
+        ask("/api/songs", {"do": "open", "name": "The other", "unsaved": "lose"})
+        back()
+        now, there = ears.js("[songNow().name, cursor.row, cursor.field, page.first, selection(), anchor]"), ears.js(notes)
+        test("%s: a song that was opened without a connection begins at its first step, and nothing is selected" % view, was == [True, True, 4] and now == ["The other", 0, 0, 0, None, None], (was, now))
+        ears.js("view === 'tracker' ? TRACKER.focus() : SHEET.place(true)")
+        ears.press("Delete")
+        ears.settle(.4)
+        left = ears.js(notes)
+        test("%s: and Delete is for that step alone" % view, there - 1 <= left <= there and there > 3, (there, left))
+        test("%s: what was copied is still there" % view, ears.js("!!clip"))
+        # The same song goes on: a loss, a restart of the board, and one after which the instruments are late
+        for what in ("loss", "restart", "late restart"):
+            start(view)
+            ears.settle(.5)
+            place, picked, cell = ears.js(PLACE), ears.js("selection()"), ears.cell()[0]
+            if what == "loss":
+                ears.js(CUT)
+                ears.settle(.3)
+            else:
+                ears.js(CUT.replace("; socket.close()", ""))
+                ask("/__restart" + ("?late" if "late" in what else ""))
+                ears.until("!socket")
+            back()
+            if "late" in what:
+                mid = ears.js(PLACE)
+                ask("/__back")
+                ears.until("songNow().name === 'By ear' && !songOld")
+                ears.settle(1)
+                test("%s: a restart after which the name of the song comes late: the cursor is where it was, but nothing is selected" % view, (view != "Looper" or place == mid) and place == ears.js(PLACE) and ears.js("songNow().name === 'By ear' && selection() === null") and (ears.now()[0] == "gridcell" if view == "Tracker" else ears.cell()[0] == cell), (place, mid, ears.js(PLACE), ears.js("selection()"), ears.now()))
+            else:
+                test("%s: after a %s with the same song nothing jumps, and the selection stays" % (view, what), place == ears.js(PLACE) and picked is not None and picked == ears.js("selection()") and ears.cell()[0] == cell, (place, ears.js(PLACE), picked, ears.js("selection()"), ears.now()))
+    # A pattern that is picked and not open: it is still the one that is shown, or Delete would be for the open one
+    start("Looper")
+    ears.js("picks.set(trackNow(), (slotOf(trackNow()) + 1) % SLOTS); showLoops()")
+    ears.settle(.6)
+    slot = ears.js("slotOf(trackNow())")
+    ears.js(CUT)
+    ears.settle(.3)
+    back()
+    test("Looper: a pattern that is only shown is still shown after a loss", slot == ears.js("slotOf(trackNow())") and slot != ears.js("openSlot(trackNow())"), slot)
+    # Half typed, and half dragged
+    for kind, code in (("a block", "parts => document.querySelector('.trk-order [tabindex=\"0\"]:not(button)').focus()"), ("a scene", "parts => document.querySelector('.trk-grid [tabindex=\"0\"]').focus()")):
+        start("Tracker")
+        ears.js("document.querySelector('.trk-tabs [data-tab=%s]').click()" % ("order" if kind == "a block" else "scenes"))  # one of the two where there is no room
+        ears.settle(.3)
+        ears.js("(%s)(0)" % code)
+        said = len(ears.said)
+        if kind == "a block":
+            ears.press("ArrowRight")  # to its bars, of which there can be more than 9. A number of a scene may be taken at once
+        read = "(async () => { const s = await (await fetch('/api/song')).json(); return JSON.stringify([s.scenes, s.order]); })()"
+        before = ears.js(read)  # both songs are the same
+        ears.js("window.slower = setTimeout; window.setTimeout = (f, ms, ...a) => slower(f, ms > 500 && ms < 2000 ? ms * 20 : ms, ...a)")  # or it counts as typed before the song is there
+        ears.press("1")
+        ears.js(CUT + "; window.setTimeout = slower")
+        ask("/api/songs", {"do": "open", "name": "The other", "unsaved": "lose"})
+        back()
+        ears.settle(3)
+        after = ears.js(read)
+        test("Tracker: a number half typed for %s is not for the song that was opened meanwhile" % kind, before == after and any("the number was not set" in w for w in ears.heard_since(said)), (before == after, ears.heard_since(said)))
+    start("Arranger")
+    ears.js("""(() => { const n = document.querySelector('.arr-chip'), r = n.getBoundingClientRect(), at = (type, x, y, on) => on.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse', clientX: x, clientY: y, buttons: 1 }));
+      at('pointerdown', r.x + 4, r.y + 4, n); at('pointermove', r.x + 40, r.y + 40, window); })()""")
+    was = ears.js("ARRANGE.drags()")
+    ears.js(CUT)
+    ask("/api/songs", {"do": "open", "name": "The other", "unsaved": "lose"})
+    back()
+    test("Arranger: a drag from the song before ends", was and ears.js("!ARRANGE.drags() && !document.querySelector('.loop-ghost')"), was)
+    ears.js("dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, pointerType: 'mouse' }))")  # the song is not read as long as something is pressed
+    test("Arranger: and the song is read once the button is up", ears.until("!songOld && !pressed"))
+    name = "document.querySelector('.arr-scenes [data-do=\"arrName\"]')"
+    start("Arranger")
+    ears.js("%s.focus()" % name)
+    ears.web.call("Input.insertText", text="Half")
+    typed = ears.js("%s.value.includes('Half')" % name)
+    ears.js(CUT)
+    ask("/api/songs", {"do": "open", "name": "The other", "unsaved": "lose"})
+    before = ears.js("doc.scenes.map((s) => s.name).join()")
+    back()
+    ears.js("document.activeElement.blur()")
+    ears.settle(.8)
+    test("Arranger: a name half typed is not for it either", typed and before == ears.js("doc.scenes.map((s) => s.name).join()"), (typed, before, ears.js("doc.scenes.map((s) => s.name).join()")))
+
+
 def main():
     for out in (sys.stdout, sys.stderr):
         out.reconfigure(encoding="utf-8", errors="replace")
@@ -1003,6 +1133,7 @@ def main():
             over_it(ears, view)
         last_round(ears)
         by_ear(ears)
+        without_a_connection(ears)
         faults = [w for _, how, w in ears.said if how == "fault in the page"]
         test("no fault in the page", not faults, faults)
     finally:

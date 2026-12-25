@@ -91,6 +91,9 @@ Ten lanes went through the code and about 40 bugs are fixed with cbf4c6c. Found 
 - What Enter does while the song plays, tried with the real looper: the instrument stops at the next bar, and the song cues it at once for the next block that has a pattern for it. Until then Enter does nothing more. It was right to press it once, only the words were wrong, so the board does what it did.
 - For the owner: after a stop, Space starts the song where it was started last, also when the cursor was moved. It says the bar now, and Shift and Space plays from the cursor. Proposed: with the cursor in the rows of the Tracker, Space starts there if it was moved since the stop. Not built.
 - For the owner: Enter on an instrument that is silent until the song brings it back could bring it back at the next bar. Not built.
+- For the owner: Alt and Left in the rows moves the note earlier, while a browser means Back with it. Not changed.
+- A page gives up its place on the board when it is left, at `pagehide`. MDN calls that event unreliable on phones, so there a place can stay taken until the board drops the connection. Not tried on a phone.
+- When the board has restarted, a saved song has its name and its scenes again only once all of its instruments are back. The page then puts the cursor and the picked block back, but not what was selected: until the name is there nobody can tell whether it is the same song. A song that was never saved has no name to tell it by.
 
 ## The Arranger, left from its reviews (2026-12-23)
 
