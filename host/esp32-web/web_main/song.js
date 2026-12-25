@@ -198,7 +198,7 @@ const SAY = {
 function editSong(what, more, wait = null) {
   if (offline()) return null;
   if (!doc || songOld) {
-    toast('The song is being read. Try again in a moment', true);
+    refuse(SONG_READ);
     return null;
   }
   sendHeld();  // that was first

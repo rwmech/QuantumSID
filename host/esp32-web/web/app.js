@@ -141,7 +141,7 @@ const picked = new Set();
 // together. While hush() is true both wait: the page of the main board has it so while a take is
 // counted in or runs, see loops.js
 let hush = () => false;
-const toSay = { said: [], alarm: [] }, sayTimers = {};
+const toSay = { said: [], alarm: [] }, sayTimers = {}, sayAt = {}, sayWas = {};
 let alarmUntil = 0;  // the last error has stood for a second then
 function say(message, bad = false) {
   const id = bad ? 'alarm' : 'said', list = toSay[id];
@@ -159,7 +159,11 @@ function tellNow(id) {
     text($(id), '');
     return next(100, () => tellNow(id));
   }
+  // Back after others that stood for a moment only, the words of before would be no change, and neither is read
+  if (words === sayWas[id] && performance.now() < sayAt[id] + 100) return next(100, () => tellNow(id));
   list.length = 0;
+  sayAt[id] = performance.now();
+  sayWas[id] = $(id).textContent;
   text($(id), words);
   if (id === 'alarm') alarmUntil = performance.now() + 1000;
   next(1000, () => tellNow(id));

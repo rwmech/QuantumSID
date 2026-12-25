@@ -1078,7 +1078,7 @@
     text($('toast'), '');
     await test('once the open song needs a copy too, the line of the older one says that it goes', () => putNotes(0, 1),
       () => heads() === kept + '|' + goes + '. The next copy of the open song takes its place, within 30 seconds:', 8000);
-    await test('and that is said', null, () => toastIs(/^To keep the copy of Untitled, open it within 30 seconds or save the open song\. The next copy takes its place$/));
+    await test('and that is said', null, () => toastIs(/^To keep the older copy, of Untitled, open it within 30 seconds or save the open song\. The next copy takes its place$/), 8000);  // there are 3 s between two of those
     text($('toast'), '');
     await test('once', () => cmd({ do: 'transpose', track: 0, by: 1 }), async () => { await wait(300); return $('toast').textContent === ''; });
     await test('New says which copy goes', asksThat(() => inSheet('shelfNew'), /If not, the board keeps a copy in place of the copy of Untitled that waits\./), () => !asks() && lines().length === 2);
@@ -1932,7 +1932,7 @@
     // act_ is done here, and waits for its turn until the other page has opened the other song
     const late = (name, act_, more = () => true) => test(name, async () => {
       await go('From here');
-      await until(() => copyNow()?.events.length === 1 && copyNow().changed === loopAt(0).changed && (view === 'looper' || (doc && !songOld)));
+      await until(() => copyNow()?.events.length === 1 && copyNow().changed === loopAt(0).changed && (view === 'looper' || (doc && !songOld)) && performance.now() > strange, 8000);
       let free;
       inLine = inLine.then(() => new Promise((done) => { free = done; }));
       await wait(0);
@@ -1942,7 +1942,7 @@
       free();
       await inLine;
       await wait(150);
-    }, async () => await has(there) && !songNow().unsaved && said(/^Another song was opened meanwhile, so the last change was not made/) && toastIs(/Another song was opened meanwhile/) && more(), 4000, () => heard.join(' / ') + JSON.stringify(copyNow()?.events));
+    }, async () => await has(there) && !songNow().unsaved && said(/^Another song was opened meanwhile, To there, so the last change was not made/) && toastIs(/Another song was opened meanwhile/) && more(), 4000, () => heard.join(' / ') + JSON.stringify(copyNow()?.events));
     await late('notes that wait while another page opens another song do not go into that one, and it is said', () => { at(8, 0); for (const k of ['KeyC', 'KeyV', 'KeyB', 'KeyN']) type(k); });
     await test('its own notes are on the page then, and none of the others', null, () => copyNow()?.events.length === 2 && sheetHas(4, '2 C-5 64') && !sheetHas(8, '3 E-4 64'));
     await late('nor does Clear', () => inOne('clear').click());

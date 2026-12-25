@@ -227,20 +227,36 @@ async function loadPatterns() {
 
 function offline() {
   if (socket) return false;
-  toast('The board is not connected, so nothing was changed', true);
+  refuse('The board is not connected, so nothing was changed');
   return true;
+}
+
+// Said at once, or it would be heard after what a later key has done. The same again only after 3 s
+let refused = '', refusedAt = 0;
+function refuse(words) {
+  const now = performance.now();
+  if (words === refused && now < refusedAt + 3000) return;
+  if (refused && $('alarm').textContent === refused) alarmUntil = 0;
+  refused = words;
+  refusedAt = now;
+  toast(words, true);
+}
+function noMore() {
+  toSay.alarm = toSay.alarm.filter((w) => w !== refused);
+  refused = '';
 }
 
 // With a time limit, or one that never answers would hold up all that come after it
 // slot: the loop that the number in the answer is of. Without it, it is of none that counts here
 async function send(track, path, body, slot, type = 'application/json') {
-  const sent = pushes, past = state.loops?.past?.changes;
+  const sent = pushes, past = state.loops?.past?.changes, from = songIs();
   try {
     const reply = await request(path, { method: 'POST', headers: { 'X-QuantumSID': '1', 'Content-Type': type }, body, signal: AbortSignal.timeout(LIMIT_MS) });
     if (reply.changed && slot !== undefined) answered.set(loopId(track, slot), reply.changed);
     return reply;
   } catch (e) {
     toast(e.message, true);
+    if (e.message.startsWith('Another song was opened')) lostFrom = from;
     stale(track, slot);  // what the page shows may not have happened
     return null;
   } finally {
@@ -254,11 +270,10 @@ async function send(track, path, body, slot, type = 'application/json') {
 // Another page may open another song while a request waits for its turn or is on its way. What was asked
 // for is for the song before then. So it names that one, and if the page knows by then it is not sent
 const songIs = () => songNow().opened;
-let toldSong;  // the song that was told with what it took away, so its name need not be told too
-function lostTo(what) {
+let toldSong, lostFrom;  // the song that needs no news any more, and the one before it if the board has told it
+function lostTo(what, tell = (words) => toast(words, true)) {
   toldSong = songIs();
-  newsAt = performance.now();  // so the next of those waits until this was read
-  toast('Another song was opened meanwhile, so ' + what, true);
+  tell('Another song was opened meanwhile, ' + (songNow().name || UNTITLED) + ', so ' + what);
 }
 function forOtherSong(opened) {
   if (songIs() === opened) return false;
@@ -269,14 +284,18 @@ function forOtherSong(opened) {
 
 // The rows of the Tracker are the song, with the notes of its patterns. After a loss, or with another song, the
 // notes are here before the song is, and a note would go into a pattern that does not play there. So none is
-// changed until it is read. Not after an edit of one's own, or fast typing would lose notes
-let unread = false, unreadTold = 0;
+// changed until it is read. Not after an edit of one's own, or fast typing would lose notes. And in no
+// view after another page has opened a song, until a second after that was told: who types did not know it yet
+let unread = false, strange = 0;
 function notYet() {
-  if (view !== 'tracker' || (doc && !unread)) return false;
-  if (performance.now() > unreadTold) toast('The song is being read. Try again in a moment', true);
-  unreadTold = performance.now() + 1500;  // once for a key that is held
+  if (performance.now() < strange) {
+    lostTo('the last change was not made', refuse);
+    toldNow(true);
+  } else if (view === 'tracker' && (!doc || unread)) refuse(SONG_READ);
+  else return false;
   return true;
 }
+const SONG_READ = 'The song is being read. Try again in a moment';
 
 // One after the other, so that an undo never comes before the change it is for. content: it
 // changes the notes, so it names the number of the loop it was made on, and the notes come again
@@ -568,6 +587,7 @@ function change(list, words = '') {
     toast('The loops of this instrument are still being read. Try again in a moment');
     return false;
   }
+  noMore();
   // track, slot, how many, the number of the loop, the instrument, 1 if it goes on, 0
   const data = new DataView(new ArrayBuffer(16 + list.length * 17));
   data.setUint8(0, track);
@@ -1418,12 +1438,13 @@ function unlessUnsaved(next, then, still = () => true, opens = 0) {
     then('', SAVED);
     return;
   }
-  const { way, words } = whatIsLost(opens);
+  const { way, words } = whatIsLost(opens), way_ = () => whatIsLost(opens).way;
   askNow({
     words: (s.name ? s.name + ' has changes that are not saved. Save them' : 'The open song is not saved and has no name yet. Save it') + ' before ' + next + '?'
       + ' If not, ' + words,
     keys: [['Save', () => saveOnBoard(next, then, still, opens), 'lit'], ["Don't save", () => then('', way)], ['Cancel', null]],
-    still: () => same() && songNow().unsaved && still() && whatIsLost(opens).words === words && whatIsLost(opens).way.over === way.over,
+    // When the board has written its own copy no other one goes any more, and that takes nothing back
+    still: () => same() && songNow().unsaved && still() && way_().unsaved === way.unsaved && [way.over, 0, undefined].includes(way_().over),
   });
 }
 
@@ -1564,7 +1585,11 @@ function showShelf(to = null) {
 let warned = 0;
 function warnOfCopy() {
   const { over, unsaved } = songNow(), goes = unsaved ? over || 0 : 0;
-  if (goes && goes !== warned) tellNews(() => (songNow().over === goes && songNow().unsaved ? 'To keep ' + copyWords(copyOfId(goes)) + ', open it within 30 seconds or save the open song. The next copy takes its place' : ''));
+  if (goes && goes !== warned) tellNews(() => {
+    const { over: now_, unsaved: is, copies } = songNow(), c = copyOfId(goes);
+    if (now_ !== goes || !is || !c) return '';
+    return 'To keep ' + (twinOf(c) ? copyWords(c) : 'the ' + (copies.some((o) => o.id > c.id) ? 'older' : 'newer') + ' copy, of ' + (c.name || UNTITLED)) + ', open it within 30 seconds or save the open song. The next copy takes its place';
+  });
   warned = goes;
 }
 
@@ -1884,17 +1909,20 @@ function followSong() {
   if (socket && socket !== link) {
     link = socket;
     linkAt = performance.now();
+    noMore();
   }
   if (opened !== was) {
     shownSong = opened;
     if (was !== undefined) {
       const restarted = !(opened > was && opened - was < MOST_OPENED);
-      const same = (restarted || comesBack) && !!name && name === shownName;
+      const own = !restarted && (opening > 0 || isOwn(opened, name));
+      const same = (restarted || comesBack) && !!name && name === shownName && !own;
       const maybe = restarted && !name;  // nobody can tell yet
       forgetSong();
-      if (restarted) tellRestart();
+      strange = same || maybe || own ? 0 : Infinity;
+      if (restarted) tellRestart(songBefore);
       else if (same) tellNews(() => (toldName === name ? '' : name + ' is open again'));
-      else tellOpened(opened, name);
+      else tellOpened(was, opened, name);
       if (!same) songWent = maybe && songWent !== 'other' ? 'maybe' : 'other';
       if (maybe && songView()) awaited ??= { entry, scene: cell.scene, rows: TRACKER.place() };
       else if (!same || maybe) awaited = null;
@@ -1903,6 +1931,7 @@ function followSong() {
       if (!maybe) shownName = name;
     }
   }
+  songBefore = songNow();
   if (name || !comesBack) shownName = name;
   if (!name) return;
   comesBack = false;
@@ -1910,21 +1939,22 @@ function followSong() {
 }
 
 // What has become of the open song without this page. It is for everybody, on whatever screen, so it is a toast.
-// One after the other, so that each can be read, and after "Connected again". words(): what is true when
-// its turn comes, '' if it was told meanwhile
+// At once, but one after the other, so that each can be read, and after an error and "Connected again".
+// words(): what is true when its turn comes, '' if it was told meanwhile
 const NEWS_MS = 3000;
 const news = [];
 let newsTimer = 0, newsAt = 0;
 let link = null, linkAt = 0;  // the connection, and since when
+let songBefore;             // as the last state had it
 let toldName = '';          // the name that was told with the last restart
 let opening = 0;            // requests of this page that open a song
 let ownSong = null;         // { name, from } of the last one: what it opened, and the number of the song before it
 function tellNews(words) {
   news.push(words);
-  newsTimer ||= setTimeout(nextNews, 300);
+  newsTimer ||= setTimeout(nextNews, 0);  // after what this state takes away, which may say it already
 }
 function nextNews() {
-  const now = performance.now(), wait = opening || !$('offline').hidden ? 300 : Math.max($('said').textContent === 'Connected again' ? linkAt + 1300 - now : 0, newsAt + NEWS_MS - now);
+  const now = performance.now(), wait = opening || !$('offline').hidden ? 300 : Math.max($('said').textContent === 'Connected again' ? linkAt + 1300 - now : 0, newsAt + NEWS_MS - now, alarmUntil + 2000 - now);
   newsTimer = 0;
   if (wait <= 0) {
     const words = news.shift()();
@@ -1943,20 +1973,28 @@ async function opensHere(path, body) {
   if (reply) ownSong = { name: reply.name || '', from };
   return reply;
 }
-function tellRestart() {
+const isOwn = (opened, name) => ownSong?.name === name && opened > ownSong.from;
+// See notYet()
+function toldNow(words) {
+  strange = Math.min(strange, performance.now() + (words ? 1000 : 0));
+  return words;
+}
+// before: the song of then. If it was not saved, there may be a copy that was not there before
+function tellRestart(before) {
   toldName = '';
   ownSong = null;
   tellNews(() => {
+    const kept = before.unsaved && songNow().copies?.find((c) => c.name === (before.name || '') && !before.copies?.some((o) => o.id === c.id));
     toldName = songNow().name || '';
-    return 'The board has restarted. ' + (toldName || UNTITLED) + ' is open';
+    toldSong = songIs();
+    return toldNow('The board has restarted. ' + (toldName || UNTITLED) + ' is open' + (kept ? ', and the unsaved changes of ' + (kept.name || UNTITLED) + ' are under File' : ''));
   });
 }
-function tellOpened(opened, name) {
+function tellOpened(was, opened, name) {
   tellNews(() => {
-    const own = ownSong && opened > ownSong.from ? ownSong.name : null;
-    if (own !== null) ownSong = null;  // it was this one. Another page may open that song later
-    if (opened !== songIs() || opened === toldSong || own === name) return '';
-    return (name || (songNow().unsaved ? 'A song without a name' : 'A new song')) + ' was opened on another page';
+    const own = isOwn(opened, name);
+    if (ownSong && opened > ownSong.from) ownSong = null;  // it was this one. Another page may open that song later
+    return toldNow(opened !== songIs() || opened === toldSong || was === lostFrom || own ? '' : (name || (songNow().unsaved ? 'A song without a name' : 'A new song')) + ' was opened on another page');
   });
 }
 

@@ -223,7 +223,7 @@ Export MIDI makes a file on this computer or tablet, and Import MIDI takes one f
 
 The sheet lies over the page. With many songs it scrolls, and what is below it stays as it is.
 
-New and Open put the cursor on the first step, in the first column of notes. When another page opens a song, or the board has restarted, a message says so and names the song that is open now.
+New and Open put the cursor on the first step, in the first column of notes. When another page opens a song, or the board has restarted, a message says so and names the song that is open now. Notes typed until then are not taken, so that none lands in the wrong song. After a restart it also says when unsaved changes are kept under File.
 
 The sheet can be used with the keyboard alone: Tab goes from key to key and stays in the sheet, Enter or Space presses one, Escape closes it. A question keeps the focus until it is answered, and Escape is Cancel. A screen reader gets the name of the song with every key, and what came of it. While a take is counted in or recorded only errors and a lost connection are read out, and the last three messages come after it.
 

@@ -214,7 +214,7 @@ function sight() {
 
 // What somebody asks for is said at once, also while a take holds back all else
 const sayNow = (words) => (hush() ? sayInTake : say)(words);
-const stillRead = () => (hush() ? sayInTake(STILL_READ) : toast(STILL_READ, true));
+const stillRead = () => (hush() ? sayInTake(STILL_READ) : refuse(STILL_READ));
 
 // The cell says where it is when it gets the focus. If the focus is elsewhere, that is said here
 function goBy(s, row, field) {
@@ -466,7 +466,7 @@ const SHEET = (() => {
     if (e.key === 'Tab' || forReader(e)) return false;
     if (earKey(e)) return true;
     if (!copyNow() && loopAt(trackNow()) && isTyping(e)) {
-      toast(STILL_READ, true);
+      refuse(STILL_READ);
       return true;
     }
     return loopKey(e);

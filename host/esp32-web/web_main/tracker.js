@@ -278,7 +278,7 @@ const TRACKER = (() => {
     if (earKey(e)) return true;
     const ends = e.key === 'Home' || e.key === 'End', first = e.key === 'Home', sides = e.key === 'ArrowLeft' || e.key === 'ArrowRight';
     if (!copyNow() && needsNotes(e)) {
-      if (!e.repeat) toast(whyNot(), true);
+      if (!e.repeat) refuse(whyNot());
       return true;
     }
     if (plain(e) && e.shiftKey) {  // selects, in this pattern
@@ -320,7 +320,7 @@ const TRACKER = (() => {
   }
   function note(e) {
     if (copyNow() || !isTyping(e)) return loopKey(e);
-    toast(whyNot(), true);
+    refuse(whyNot());
     return true;
   }
   const whyNot = () => (gone ? 'The ' + gone + ' the cursor was in is gone. Go to a row first' : on < 0 ? nameOf(at.track) + ' is silent here. Give it a pattern in the scene first' : STILL_READ);
@@ -761,10 +761,12 @@ const TRACKER = (() => {
   }
 
   // What an instrument plays in a beat, as text to compare: written again only when that is another one
+  // Only the list of the patterns tells
+  const isNone = (track, slot) => patterns.changed >= 0 && isEmpty(track, slot);
   function pieceFor(c, beat) {
     const w = what(c.track, Math.floor(beat / state.clock.beats));
     if (!w) return { as: 'silent,' + nameOf(c.track), w, how: 'silent' };
-    const id = loopId(c.track, w.slot), have = copies.has(id), how = have ? '' : isEmpty(c.track, w.slot) ? 'none' : 'waits';
+    const id = loopId(c.track, w.slot), have = copies.has(id), how = have ? '' : isNone(c.track, w.slot) ? 'none' : 'waits';
     return { as: [id, w.bar, have ? versions.get(id) || 0 : how, copies.get(id)?.asked, nameOf(c.track), w.again].join(), w, how };
   }
 
@@ -1305,7 +1307,7 @@ const TRACKER = (() => {
           const there = what(at.track, b);
           if (!there) return [];
           const all = copyOf(at.track, there.slot) ? cellsFor(at.track, there.slot) : null;
-          return all ? all.slice(there.bar * perBar(), (there.bar + 1) * perBar()) : isEmpty(at.track, there.slot) ? [] : null;
+          return all ? all.slice(there.bar * perBar(), (there.bar + 1) * perBar()) : isNone(at.track, there.slot) ? [] : null;
         },
         go: (to, field) => goTo(to, field < 0 ? VALUE : field) };
     },

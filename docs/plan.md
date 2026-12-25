@@ -96,7 +96,9 @@ Ten lanes went through the code and about 40 bugs are fixed with cbf4c6c. Found 
 - A page gives up its place on the board when it is left, at `pagehide`. MDN calls that event unreliable on phones, so there a place can stay taken until the board drops the connection. Not tried on a phone.
 - When the board has restarted, a saved song has its name and its scenes again only once all of its instruments are back. The page then puts the cursor and the picked block back, but not what was selected: until the name is there nobody can tell whether it is the same song. The first move, pick or change of view ends that, and then nothing is put back. A song that was never saved has no name to tell it by.
 - The number of the open song begins anywhere after a restart. If it happens to be less than 1000 above the one before, which is one start in a million, the page takes it for another song that was opened: the cursor goes to the first step, and the message says another page instead of a restart. Nothing is lost by that.
-- When the name comes late after a restart and somebody has moved meanwhile, the rows of the Tracker still go to their first step as they change from the loops to the song. It was so before.
+- When the name comes late after a restart and somebody has moved meanwhile, the rows of the Tracker still go to their first step as they change from the loops to the song. It was so before, and the blind run of 2026-12-25 met it.
+- For the owner: "Don't save" on another page drops the notes that somebody else has not saved. The last seconds of them are in no copy, and nobody is told. Not changed.
+- A letter typed in the column of the knob values does nothing and says nothing.
 - Without `loops` in its state the Looper stays an empty heading with dead keys and no word. Only mock_main.py does that. The board always sends them: without the memory for them it does not start (`loops::start()`, and stage.cpp where the state is written). So nothing was built.
 
 ## The Arranger, left from its reviews (2026-12-23)
