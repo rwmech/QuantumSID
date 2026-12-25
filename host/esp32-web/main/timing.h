@@ -126,22 +126,50 @@ private:
 };
 
 // The place for a new page: a free one (fd below 0), or else that of the page that has taken nothing
-// for the longest. nullptr if all of them are in use
-template <typename Page, size_t N>
-Page *place_for_page(Page (&pages)[N], int64_t now)
+// for the longest. nullptr if all of them are in use. takes(fd) says whether that connection takes
+// something now: a page that took nothing once may be fine again, with nothing sent to it since
+template <typename Page, size_t N, typename Takes>
+Page *place_for_page(Page (&pages)[N], int64_t now, Takes takes)
 {
-    Page *best = nullptr;
-    int64_t longest = Stall::kYields;
-    for (Page &p : pages) {
-        if (p.fd < 0) {
-            return &p;
+    for (;;) {
+        Page *best = nullptr;
+        int64_t longest = Stall::kYields;
+        for (Page &p : pages) {
+            if (p.fd < 0) {
+                return &p;
+            }
+            if (p.stall.lasts(now) >= longest) {
+                longest = p.stall.lasts(now);
+                best = &p;
+            }
         }
-        if (p.stall.lasts(now) >= longest) {
-            longest = p.stall.lasts(now);
-            best = &p;
+        if (!best || !takes(best->fd)) {
+            return best;
+        }
+        best->stall.took();  // so it is no longer one of them, and the next one is looked at
+    }
+}
+
+// The page on connection fd has said its number. If it has another connection, it lost that one and
+// is back: this is the one to close, or nullptr. The older of the two goes, also when it is the one
+// that speaks, because what it sent can arrive after the first words of the new one
+template <typename Page, size_t N>
+Page *old_connection(Page (&pages)[N], int fd, int id)
+{
+    Page *self = nullptr;
+    Page *other = nullptr;
+    for (Page &p : pages) {
+        if (p.fd >= 0 && p.fd == fd) {
+            self = &p;
+        } else if (p.fd >= 0 && p.id == id) {
+            other = &p;
         }
     }
-    return best;
+    if (!self) {
+        return nullptr;  // it has lost its place already
+    }
+    self->id = id;
+    return !other ? nullptr : other->since < self->since ? other : self;
 }
 
 // How much the page is in use

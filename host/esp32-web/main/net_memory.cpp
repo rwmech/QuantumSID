@@ -6,7 +6,7 @@
  *           looks whether that worked
  *
  * lwIP copies what a socket sends and keeps the copy until the other side has it, up to 5,760 bytes
- * for each connection. A browser has six for the files of the page, so that took about 38 KB of the
+ * for each connection. A browser has six for the files of the page, so that took about 36 KB of the
  * internal memory, which the radio, USB and new tasks cannot do without. Only the processor reads
  * these copies: the Wi-Fi driver makes one of its own for each frame, in memory it can send from
  * (_malloc_internal, seen in esf_buf_alloc_dynamic() of ESP-IDF 5.4.0).
@@ -20,6 +20,11 @@
 #include <stddef.h>
 
 #include "esp_heap_caps.h"
+#include "lwip/opt.h"
+
+// With these statistics lwIP puts the size in front of each block and mem_free() steps back over it.
+// Blocks from here have none, so it would give back an address that nobody got
+static_assert(MEM_LIBC_MALLOC && !(LWIP_STATS && MEM_STATS), "mem_free() has to be plain free()");
 
 extern "C" void *__real_mem_malloc(size_t size);
 

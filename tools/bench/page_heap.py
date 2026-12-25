@@ -2,7 +2,7 @@
 # page_heap.py
 # Description: measures how low the internal memory of the main board falls while its page loads,
 #              and how soon the board lets go of a page whose browser was killed
-# Status: complete, tried with the mock of the main board only, not yet with a board
+# Status: complete, tests in page_heap_test.py. The restart was not tried on a board by its author
 # Required: Python 3.7 or later, Brave, a PC in the main board's network. For the restarts the
 #           board's UART and the esptool that PlatformIO installs
 #
@@ -14,9 +14,17 @@
 #   --runs 3, --loads 6, --board 192.168.4.1, --brave PATH, --out PATH
 #   without --port   no restart: one run on the board as it is. The lowest values are then those
 #                    since its last start
+#   --anyway         restart also while the band plays
 #
-# Identify the port first, it is opened as given. Each load is a whole one, without the browser's
-# cache. The lowest values of a board only ever fall, so each restart gives one series.
+# Identify the port first. The script refuses a port with another board on it: it compares the address
+# that esptool reads there with the name of the network that the page of the main board tells. But
+# esptool can only read it by a restart, so the wrong board restarts once before it is noticed.
+# Before every restart it asks the main board for 3 s whether the clock runs, a loop or a tune plays
+# or somebody holds a key, and refuses then. Firmware from before 2026-12-24 does not tell of a key
+# that is only held, just of one that was pressed a moment ago.
+#
+# Each load is a whole one, without the browser's cache. The lowest values of a board only ever fall,
+# so each restart gives one series.
 #
 # In the table: "low" is all of the internal memory, "plain" what is left of it for malloc(), without
 # the 32 KB that ESP-IDF keeps back, "-" with firmware that does not say. "load" is the time until
@@ -29,6 +37,7 @@ import argparse
 import glob
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -43,25 +52,82 @@ import reader as R  # noqa: E402
 VIEWS = ("#looper", "#arranger", "#tracker")
 
 
-def stats(address):
-    """The stats of the board, or None if it does not answer"""
+HOTSPOT = "QuantumBand-"  # what the network of a main board is called, with four digits of its address
+
+
+def ask(address, what):
+    """An answer of the board, or None if there is none"""
     try:
-        with urllib.request.urlopen("http://%s/api/stats" % address, timeout=4) as reply:
+        with urllib.request.urlopen("http://%s/api/%s" % (address, what), timeout=4) as reply:
             return json.loads(reply.read().decode("utf-8"))
     except (OSError, ValueError):
         return None
 
 
-def restart(port):
+def stats(address):
+    return ask(address, "stats")
+
+
+def players(state, figures):
+    """Who would notice a restart, in words"""
+    who = []
+    if state["clock"]["running"]:
+        who.append("the clock runs")
+    loops = state.get("loops") or {}
+    if (loops.get("song") or {}).get("playing"):
+        who.append("the song plays")
+    if any(t and t["state"] in ("playing", "armed", "recording", "over") for t in loops.get("tracks", [])):
+        who.append("a loop plays or records")
+    for unit in state["band"]["units"]:
+        if unit["here"] and unit.get("players"):
+            who.append("%s is being played (%s)" % (unit["name"], ", ".join(unit["players"])))
+        if unit["here"] and (unit.get("tune") or {}).get("phase") in ("loading", "playing"):
+            who.append("%s plays a tune" % unit["name"])
+    if figures["board"].get("playing") and not who:
+        who.append("somebody holds a key")
+    return who
+
+
+def mark_of(mac):
+    """The four digits that a main board with this address puts into the name of its network, whose
+    address is the next one after that of the chip"""
+    digits = [int(d, 16) for d in mac.split(":")]
+    return "%02X%02X" % (digits[4], (digits[5] + 1) & 255)
+
+
+def may_restart(address, anyway, seconds=3):
+    """The mark of the main board at this address. Ends the script if it can not tell it or is in use"""
+    end, mark = time.time() + seconds, None
+    while mark is None or (time.time() < end and not anyway):
+        state, figures = ask(address, "state"), stats(address)
+        if not state or not figures:
+            sys.exit("no restart: the main board does not answer at %s, so nobody knows whether it is in use" % address)
+        name = (state.get("wifi") or {}).get("hotspotName", "")
+        if not re.match(HOTSPOT + "[0-9A-F]{4}$", name) or "clock" not in state:
+            sys.exit("no restart: what answers at %s is not a main board" % address)
+        mark = name[len(HOTSPOT):]
+        who = [] if anyway else players(state, figures)
+        if who:
+            sys.exit("no restart: %s. --anyway restarts all the same" % ", ".join(who))
+        time.sleep(0 if anyway else .5)
+    return mark
+
+
+def restart(port, address, anyway):
     home = os.path.expanduser("~").replace("\\", "/") + "/.platformio"
     tools = sorted(glob.glob(home + "/packages/tool-esptoolpy*/esptool.py"))
     pythons = [p for p in (home + "/penv/Scripts/python.exe", home + "/penv/bin/python") if os.path.exists(p)]
     if not tools or not pythons:
         sys.exit("esptool of PlatformIO was not found. Restart the board by hand and leave --port out")
-    done = subprocess.run([pythons[0], tools[-1], "--chip", "esp32s3", "--port", port, "--after", "hard_reset", "chip_id"],
+    mark = may_restart(address, anyway)
+    done = subprocess.run([pythons[0], tools[-1], "--chip", "esp32s3", "--port", port, "--after", "hard_reset", "read_mac"],
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
     if done.returncode:
         sys.exit("no restart: " + done.stdout[-300:])
+    mac = re.search(r"MAC:\s+((?:[0-9a-f]{2}:){5}[0-9a-f]{2})\b", done.stdout, re.I)
+    if not mac or mark_of(mac.group(1)) != mark:
+        sys.exit("the board on %s is not the main board at %s. It was restarted once by reading its address, nothing else "
+                 "was done to it" % (port, address))
 
 
 class Browser:
@@ -77,6 +143,13 @@ class Browser:
              "--remote-allow-origins=http://127.0.0.1:%d" % debug, "about:blank"],
             env=dict(os.environ, TMP=str(folder / "tmp"), TEMP=str(folder / "tmp")),
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            self.join(debug)
+        except BaseException:  # nobody else knows this browser yet
+            self.kill()
+            raise
+
+    def join(self, debug):
         where = None
         for _ in range(150):
             try:
@@ -86,7 +159,6 @@ class Browser:
             except (OSError, ValueError, IndexError):
                 time.sleep(.1)
         if not where:
-            self.brave.kill()
             sys.exit("Brave did not start")
         self.count = 0
         self.web = R.Socket(debug, where, self.heard)
@@ -123,7 +195,7 @@ class Browser:
 
 def measure(args, exe, run):
     if args.port:
-        restart(args.port)
+        restart(args.port, args.board, args.anyway)
     end, first = time.time() + 180, None
     while time.time() < end and not first:
         first = stats(args.board)
@@ -192,6 +264,7 @@ def main():
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--loads", type=int, default=6)
     parser.add_argument("--browsers", type=int, default=1)
+    parser.add_argument("--anyway", action="store_true")
     parser.add_argument("--brave")
     parser.add_argument("--out", type=Path, default=REPO / ".claude" / "scratch" / "page_heap" / "results.jsonl")
     parser.add_argument("--table", action="store_true")

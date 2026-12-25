@@ -109,6 +109,7 @@ Proof g_proof;
 struct Page {
     int fd = -1;
     int id = 0;  // the number the page made up for itself, sent with requests too
+    int64_t since = 0;  // when it was opened
     bool needs_state = false;
     bool needs_sound = false;
     Stall stall;
@@ -654,7 +655,7 @@ esp_err_t open_page(httpd_req_t *req)
         return ESP_FAIL;
     }
     const int fd = httpd_req_to_sockfd(req);
-    Page *const p = place_for_page(g_page, esp_timer_get_time());
+    Page *const p = place_for_page(g_page, esp_timer_get_time(), writable);
     if (!p) {
         g_seen.refused++;
         ESP_LOGW(TAG, "more than %d pages open", kMaxPages);
@@ -671,6 +672,7 @@ esp_err_t open_page(httpd_req_t *req)
         }
     }
     p->fd = fd;
+    p->since = esp_timer_get_time();
     p->needs_state = p->needs_sound = true;
     g_seen.pages = std::max(g_seen.pages, ++g_pages);
 #ifndef QSID_MAIN_BOARD
@@ -716,13 +718,8 @@ esp_err_t on_live(httpd_req_t *req)
         const Parsed body = parse(data, f.len);
         int id;
         if (body && number(body.get(), "page", 1, INT32_MAX, id)) {
-            const int fd = httpd_req_to_sockfd(req);
-            for (Page &p : g_page) {
-                if (p.fd == fd) {
-                    p.id = id;
-                } else if (p.fd >= 0 && p.id == id) {
-                    drop_page(p);  // the same page lost its connection and is back, this is the old one
-                }
+            if (Page *const old = old_connection(g_page, httpd_req_to_sockfd(req), id)) {
+                drop_page(*old);
             }
         }
 #ifndef QSID_MAIN_BOARD

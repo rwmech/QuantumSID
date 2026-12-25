@@ -51,40 +51,93 @@ TEST(wire_stays_bounded_in_a_flood)
 namespace {
 struct Place {
     int fd = -1;
+    int id = 0;
+    int64_t since = 0;
     Stall stall;
 };
 constexpr int64_t kSecond = 1000000;
+bool nothing(int) { return false; }  // no connection takes anything
 }  // namespace
 
 TEST(a_new_page_takes_the_place_of_one_that_is_gone)
 {
     Place p[3];
-    CHECK(place_for_page(p, 0) == &p[0]);
+    CHECK(place_for_page(p, 0, nothing) == &p[0]);
     p[0].fd = 10;
-    CHECK(place_for_page(p, 0) == &p[1]);
+    CHECK(place_for_page(p, 0, nothing) == &p[1]);
     p[1].fd = 11;
     p[2].fd = 12;
-    CHECK(place_for_page(p, 0) == nullptr);  // all three are in use
+    CHECK(place_for_page(p, 0, nothing) == nullptr);  // all three are in use
 
     // Two tablets go to sleep, one after the other. Somebody loads the page again and again
     int64_t now = 100 * kSecond;
     p[1].stall.refused(now);
     p[2].stall.refused(now - kSecond / 2);
-    CHECK(place_for_page(p, now) == nullptr);  // a moment without Wi-Fi costs nobody the page
+    CHECK(place_for_page(p, now, nothing) == nullptr);  // a moment without Wi-Fi costs nobody the page
     now += Stall::kYields - 1;
-    CHECK(place_for_page(p, now) == &p[2]);
+    CHECK(place_for_page(p, now, nothing) == &p[2]);
     now += kSecond;
-    CHECK(place_for_page(p, now) == &p[2]);  // both could go, this one is away for longer
+    CHECK(place_for_page(p, now, nothing) == &p[2]);  // both could go, this one is away for longer
     p[2].stall.took();
-    CHECK(place_for_page(p, now) == &p[1]);
+    CHECK(place_for_page(p, now, nothing) == &p[1]);
     p[0].fd = -1;
-    CHECK(place_for_page(p, now) == &p[0]);  // nobody has to go while there is a free one
+    CHECK(place_for_page(p, now, nothing) == &p[0]);  // nobody has to go while there is a free one
     p[1].stall.took();
     p[0].fd = 10;
-    CHECK(place_for_page(p, now) == nullptr);
+    CHECK(place_for_page(p, now, nothing) == nullptr);
     p[2].stall.refused(now);  // and the other way round, the first in the row is away for longer
     p[0].stall.refused(now - kSecond);
-    CHECK(place_for_page(p, now + Stall::kYields) == &p[0]);
+    CHECK(place_for_page(p, now + Stall::kYields, nothing) == &p[0]);
+}
+
+TEST(a_page_that_takes_again_keeps_its_place)
+{
+    // It took nothing for a moment. Then the server was busy for 3 s and sent nothing to anybody
+    Place p[3];
+    int64_t now = 100 * kSecond;
+    for (int i = 0; i < 3; i++) {
+        p[i].fd = 10 + i;
+    }
+    p[1].stall.refused(now);
+    now += 3 * kSecond;
+    int asked = 0;
+    CHECK(place_for_page(p, now, [&](int fd) { asked = fd; return true; }) == nullptr);
+    CHECK_EQ(asked, 11);
+    CHECK_EQ(p[1].stall.lasts(now), 0);  // and it counts afresh
+
+    // Two of them, and the one that is away for longer is back. So the other one goes
+    p[1].stall.refused(now);
+    p[2].stall.refused(now + 1);
+    now += 3 * kSecond;
+    CHECK(place_for_page(p, now, [](int fd) { return fd == 11; }) == &p[2]);
+}
+
+TEST(the_older_connection_of_a_page_goes)
+{
+    Place p[4];
+    p[0].fd = 10;
+    p[0].since = 1;
+    p[1].fd = 11;
+    p[1].since = 5;
+    p[2].fd = 12;
+    p[2].since = 9;
+    CHECK(old_connection(p, 10, 700) == nullptr);  // a page that nobody knows yet
+    CHECK(old_connection(p, 11, 800) == nullptr);
+    CHECK_EQ(p[0].id, 700);
+    CHECK(old_connection(p, 12, 700) == &p[0]);  // it is back on another connection
+    CHECK_EQ(p[2].id, 700);
+    CHECK(old_connection(p, 11, 800) == nullptr);  // its own number once more
+
+    // The first words of the old connection come in after those of the new one
+    p[0].id = 0;
+    CHECK(old_connection(p, 10, 700) == &p[0]);
+
+    // One that was closed meanwhile takes nobody's place away, and a free place is nobody's connection
+    p[0] = Place();
+    p[0].id = 700;
+    CHECK(old_connection(p, 10, 800) == nullptr);
+    CHECK(old_connection(p, -1, 800) == nullptr);
+    CHECK(old_connection(p, 12, 700) == nullptr);
 }
 
 TEST(a_page_that_takes_nothing_is_closed_after_10_s)

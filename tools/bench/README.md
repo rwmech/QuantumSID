@@ -7,7 +7,7 @@ Files:
 - runner.html, runner.js, runner.css: the page.
 - sheet.json: the checks of 2026-12-21. A new round of checks is a new sheet, `--sheet` picks it.
 - morning.json: the checks of the morning of 2026-12-22, after the main board and the SID's ESP32 get the looper of lane/looper2 and the tune list of lane/tunes, and since 2026-12-23 for the Arranger, the bars of a loop and a pad mapped to Record: about an hour, then 15 minutes of optional ones. `python tools/bench/collector.py --sheet tools/bench/morning.json`. A sheet with another name starts a new run in the page; what the old one recorded stays in the results file.
-- page_heap.py: how low the internal memory of the main board falls while its page loads, with a headless Brave and a restart before each run, and how soon killed pages are gone. Its head has the commands. Results go to `.claude/scratch/page_heap/results.jsonl`, `--table` shows them side by side.
+- page_heap.py: how low the internal memory of the main board falls while its page loads, with a headless Brave and a restart before each run, and how soon killed pages are gone. It restarts the main board only: it compares the address of the board on the port with the one that answers, and refuses while the band is played (`--anyway` does it all the same). Its head has the commands. Results go to `.claude/scratch/page_heap/results.jsonl`, `--table` shows them side by side. `python tools/bench/page_heap_test.py` tests what it refuses, without a board.
 
 ## Running it
 

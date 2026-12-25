@@ -171,7 +171,6 @@ void to_json(Json &j)
     // up, everything that asks by malloc() goes outside or fails. See main_board/README.md, "Memory while a page loads"
     constexpr uint32_t kPlain = MALLOC_CAP_INTERNAL | MALLOC_CAP_DEFAULT;
     j.num("heapPlain", heap_caps_get_free_size(kPlain)).num("heapPlainLow", heap_caps_get_minimum_free_size(kPlain));
-    j.num("heapBlock", heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
     web::stats_json(j);
     j.num("psram", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     j.num("psramTotal", heap_caps_get_total_size(MALLOC_CAP_SPIRAM));
@@ -181,6 +180,7 @@ void to_json(Json &j)
     health::json(j);
     j.num("hotspotDevices", wifi::hotspot_devices());  // -1 while it is off
 #ifdef QSID_MAIN_BOARD
+    j.num("playing", stage::playing());  // tools/bench/page_heap.py asks before it restarts the board
     j.num("hotspotRoom", wifi::hotspot_room());
     j.num("slowestKey", stage::slowest_key_us());
     j.num("keyLockWait", stage::key_wait_us()).num("radioLockHold", stage::radio_hold_us());

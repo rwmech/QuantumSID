@@ -256,13 +256,22 @@ The rest is shared with the SID unit and lives in `../main/`: Wi-Fi, web server,
 
 ### Memory while a page loads
 
-Measured on the board on 2026-12-24 with f56d0a6 and 98ae6cb, one browser that loaded the page 6 times, three restarts each: the lowest free internal memory was 23 to 31 KB, with 111 to 115 KB free in between.
+Measured on the board on 2026-12-24 with `tools/bench/page_heap.py`, three restarts each and 6 loads after each, in KB of 1024 bytes. 98ae6cb is the version before, 93c9ffa the first with `main/net_memory.cpp`:
+
+| Lowest since the start | 98ae6cb, one browser | 93c9ffa, one browser | 98ae6cb, two at once | 93c9ffa, two at once |
+|---|---|---|---|---|
+| Internal memory, `heapLow` | 27.2, 28.4, 35.5 | 82.7, 81.0, 84.8 | 25.7, 21.4, 28.1 | 74.1, 69.8, 71.0 |
+| What `malloc()` had of it, `heapPlainLow` | not told | 51.4, 49.7, 53.5 | not told | 42.8, 38.6, 41.4 |
+| External memory, `psramLow` | 266 | 254 to 266 | 266 | 251 to 262 |
+| Load of the page, middle and longest | 0.8 s, 1.2 s | 0.7 to 0.8 s, 1.5 s | 1.2 to 1.7 s, 11.1 s | 1.3 to 1.4 s, 2.1 s |
+
+Between the loads 111 to 115 KB were free with the version before.
 
 What `heapLow` counts, read in ESP-IDF 5.4.0:
 - 32 KB of the free internal memory are a pool that `malloc()` never gets (`CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL`), only who asks for DMA or internal memory by name: the send buffers of the radio, USB, new tasks. `heapLow` has them in it. So at 23 to 31 KB the rest was empty, and what still asked with `malloc()` was already sent outside.
 - It adds up the lowest point of each region of memory, and these need not have been at the same moment.
 
-Where it went, worked out from the source and the settings, not measured:
+Where it went before, worked out from the source and the settings, not measured:
 
 | What | Each | One browser, 6 connections | All 14 connections |
 |---|---|---|---|
@@ -273,8 +282,8 @@ Where it went, worked out from the source and the settings, not measured:
 That is 78 KB for one browser, and 111 less 78 is 33. The page has 21 files, 207 KB packed, and a browser asks for up to 6 at once. The live connection is one more, with about 2 KB of state a second.
 
 What was done:
-- lwIP's copies wait in the external memory (`main/net_memory.cpp`, by `--wrap=mem_malloc`, main board only). The processor alone reads them, since the radio makes its own copy. That should leave about 36 KB more at the lowest point with one browser, so 60 to 70 KB. `tools/bench/page_heap.py` measures it. In exchange up to 84 KB of the external memory are in use for moments.
-- `/api/stats` has `heapPlain` and `heapPlainLow`, the same without the pool, `heapBlock`, the largest piece the radio could get, and `pages`, `pagesMost`, `pagesRefused`, `sockets` and `socketsMost`.
+- lwIP's copies wait in the external memory (`main/net_memory.cpp`, by `--wrap=mem_malloc`, main board only). It does not build with lwIP's memory statistics on, since `mem_free()` would then expect a size in front of each block. The processor alone reads them, since the radio makes its own copy. It gave 49 to 55 KB more at the lowest point with one browser, more than the 36 KB worked out above. Why more is not known. In exchange the external memory falls up to 15 KB lower, far less than the 84 KB that all connections could take.
+- `/api/stats` has `heapPlain` and `heapPlainLow`, the same without the pool, `playing`, and `pages`, `pagesMost`, `pagesRefused`, `sockets` and `socketsMost`.
 
 What was not done, and why:
 - `CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP`: moves lwIP as well, but the driver then needs static send buffers, 26 KB by default that are gone for good.
@@ -284,10 +293,11 @@ What was not done, and why:
 - Fewer connections than 14: browsers keep six open for each device, and a tablet, a PC and what an instrument asks have to fit.
 - Joined files, or one after the other: the browser would still fill as many connections as it has open, and it belongs to the page. A page that was loaded before asks for all 21 files again but gets a short 304 for each.
 
-How long a page keeps its place, of which there are 6 (read in the source, not measured):
-- Closed, loaded again or its browser killed: until the board hears of it, usually at once. If that got lost, the next message, at most a second later, brings it out.
-- The tablet sleeps or is out of range: after 2 to 3 s nothing more fits into its connection, 10 s later it is closed, so 12 to 13 s. If all 6 places are taken, a new page now gets the place of one that has taken nothing for 2 s, so after 4 to 5 s.
-- The same page connects again after a drop: its old connection goes at once now, known by the number the page sends.
+How long a page keeps its place, of which there are 6:
+- Closed or reloaded: the browser closes the connection and the board lets go at once. If that got lost, the next message, at most a second later, brings it out (read in the source). Its browser killed: gone within 0.6 s, measured on the board.
+- Left for another address, such as a link or `/?load=2` after `/?load=1`: the browser keeps the page for the Back key, with its connection open, and takes what the board sends. So it keeps its place as long as the browser likes. Measured on the board on 2026-12-24: six loads of that kind by one browser took all the places, and the last one was refused 10 times within 5 s. Seen on a PC in Brave: `pagehide` comes with `persisted` true, and the connection stays until the browser is closed. A reload does not do that. Other browsers were not tried. The board can not tell such a page from one that only watches, so the page itself has to close its connection on `pagehide`, in `connect()` of `web/app.js`. The mocks send the page with the same `Cache-Control` as the board since then: with `no-store` Brave does not keep a page, which hid this.
+- The tablet sleeps or is out of range (read in the source, not measured): after 2 to 3 s nothing more fits into its connection, 10 s later it is closed, so 12 to 13 s. If all 6 places are taken, a new page now gets the place of one that has taken nothing for 2 s and takes nothing at that moment either, so after 4 to 5 s.
+- The same page connects again after a drop: its old connection goes at once now, known by the number the page sends. If the number of the old one comes in last, the old one goes all the same.
 - A page that finds no place shows "Lost the connection to the board" on and off and asks again twice a second, because `connect()` in `web/app.js` starts its waiting time anew as soon as the connection opens, and the board refuses only after that.
 
 ## Several keyboards and pads

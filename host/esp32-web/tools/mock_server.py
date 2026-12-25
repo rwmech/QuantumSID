@@ -818,7 +818,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Content-Security-Policy", CSP)
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", "no-store" if self.path.startswith("/api/") else "no-cache")  # as the board does
         self.end_headers()
         self.wfile.write(data)
 
