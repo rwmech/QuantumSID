@@ -10,6 +10,9 @@ set(PROJECT_VER "0.1.0")
 if(QSID_FAULT_TEST)
     set(PROJECT_VER "0.1.0-fault")  # so that the page shows which image this is
 endif()
+# The compiler crashes on a file of this one again and again, and nobody here needs it. If you copy
+# this file for an instrument with a display, delete the next line
+set(EXCLUDE_COMPONENTS esp_lcd)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # A board only takes an update with its own name in it, see check_image() in main/web.cpp
 if(QSID_MAIN_BOARD)

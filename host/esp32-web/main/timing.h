@@ -104,6 +104,74 @@ private:
     int64_t last_ = 0;
 };
 
+// A live page that takes nothing any more, such as one on a tablet that sleeps or went out of range:
+// nobody has closed its connection, so only that tells. A page that was closed or loaded again says
+// so and is gone at once.
+class Stall {
+public:
+    static constexpr int64_t kGone = 10000000;   // then its connection is closed
+    static constexpr int64_t kYields = 2000000;  // from here on a new page may have its place
+
+    void took() { since_ = 0; }
+    // It did not take a frame. True once that has gone on for too long
+    bool refused(int64_t now)
+    {
+        since_ = since_ ? since_ : now;
+        return now - since_ > kGone;
+    }
+    int64_t lasts(int64_t now) const { return since_ ? now - since_ : 0; }
+
+private:
+    int64_t since_ = 0;
+};
+
+// The place for a new page: a free one (fd below 0), or else that of the page that has taken nothing
+// for the longest. nullptr if all of them are in use. takes(fd) says whether that connection takes
+// something now: a page that took nothing once may be fine again, with nothing sent to it since
+template <typename Page, size_t N, typename Takes>
+Page *place_for_page(Page (&pages)[N], int64_t now, Takes takes)
+{
+    for (;;) {
+        Page *best = nullptr;
+        int64_t longest = Stall::kYields;
+        for (Page &p : pages) {
+            if (p.fd < 0) {
+                return &p;
+            }
+            if (p.stall.lasts(now) >= longest) {
+                longest = p.stall.lasts(now);
+                best = &p;
+            }
+        }
+        if (!best || !takes(best->fd)) {
+            return best;
+        }
+        best->stall.took();  // so it is no longer one of them, and the next one is looked at
+    }
+}
+
+// The page on connection fd has said its number. If it has another connection, it lost that one and
+// is back: this is the one to close, or nullptr. The older of the two goes, also when it is the one
+// that speaks, because what it sent can arrive after the first words of the new one
+template <typename Page, size_t N>
+Page *old_connection(Page (&pages)[N], int fd, int id)
+{
+    Page *self = nullptr;
+    Page *other = nullptr;
+    for (Page &p : pages) {
+        if (p.fd >= 0 && p.fd == fd) {
+            self = &p;
+        } else if (p.fd >= 0 && p.id == id) {
+            other = &p;
+        }
+    }
+    if (!self) {
+        return nullptr;  // it has lost its place already
+    }
+    self->id = id;
+    return !other ? nullptr : other->since < self->since ? other : self;
+}
+
 // How much the page is in use
 struct PageUse {
     int live;        // pages with a live connection

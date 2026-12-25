@@ -63,6 +63,7 @@ if(QSID_MAIN_BOARD)
         "${main_board}/setups.cpp"
         "${main_board}/stage.cpp"
         "${main_board}/generated/web_files.cpp"
+        "net_memory.cpp"
         "storage.cpp"
         "${common}/band_looper.cpp"
         "${common}/band_pattern.cpp"
@@ -132,6 +133,8 @@ if(QSID_FAULT_TEST)
 endif()
 if(QSID_MAIN_BOARD)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE QSID_MAIN_BOARD)
+    # What lwIP has to send waits in the external memory, see net_memory.cpp
+    target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=mem_malloc")
     # The loops and the band run in tasks with 6 to 10 KB of stack. x = T() of something large builds
     # a T on the stack first, band_renew.h does it in place. The largest frame that is left has 1168.
     # For all of ours, as PlatformIO gives the options of one source file to every other one too

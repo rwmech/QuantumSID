@@ -11,10 +11,13 @@
 
 #include "timing.h"
 
+class Json;
+
 namespace web {
 
 bool start();
 void keep_if_proven();  // housekeeping task: marks this firmware as good once it has shown that
+void stats_json(Json &j);  // for the Stats tab, from the server task only
 PageUse use();  // takes no lock, so that wifi.cpp can ask while it holds its own
 bool restart_due();  // an update is installed and the page has had its answer
 

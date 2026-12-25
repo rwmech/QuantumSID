@@ -17,12 +17,17 @@ drops a function that nobody calls. So the image itself is the proof:
   the driver of the sensor calls it, so an image without the driver has not even ours
 - __wrap_esp_panic_handler is in it, in internal memory (see main/crash_trace.cpp). Where that is the
   image says itself, because each chip has it elsewhere
+- __wrap_mem_malloc is in the image of the main board, known by its stage::start(). Without it what
+  the web page is sent takes the internal memory (see main/net_memory.cpp). mem_malloc itself stays:
+  ours calls it
 """
 import struct
 import sys
 
 REPLACED = ("temp_sensor_get_raw_value", "temp_sensor_sync_tsens_idx")
 PANIC = "__wrap_esp_panic_handler"
+NETWORK = "__wrap_mem_malloc"
+MAIN_BOARD = "_ZN5stage5startEv"
 INTERNAL = ("_iram_text_start", "_iram_text_end")  # of ESP-IDF's linker script, for both chips
 
 
@@ -55,6 +60,8 @@ def wrong(found, original_too=False):
     for name in REPLACED:
         if name in found and not original_too:
             out.append("something still calls %s of ESP-IDF" % name)
+    if MAIN_BOARD in found and NETWORK not in found:
+        out.append("%s is missing, so what the network sends takes the internal memory" % NETWORK)
     unknown = [name for name in INTERNAL if name not in found]
     if PANIC not in found:
         out.append("%s is missing, so a crash leaves no trace" % PANIC)
@@ -77,7 +84,7 @@ def check(path):
     for line in out:
         print("check_wraps.py: " + line)
     if not out:
-        print("check_wraps.py: the sensor and the panic handler go through our functions")
+        print("check_wraps.py: the sensor, the panic handler and on the main board the network go through our functions")
     return not out
 
 

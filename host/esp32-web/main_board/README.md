@@ -256,6 +256,52 @@ The rest is shared with the SID unit and lives in `../main/`: Wi-Fi, web server,
 - A key on the port of an instrument that it plays itself stays held when another instrument is chosen, so its end still reaches a take on that instrument.
 - An instrument that comes back at another place while its loops are still being stored from the old one waits for that, and is read only once they are stored.
 
+### Memory while a page loads
+
+Measured on the board on 2026-12-24 with `tools/bench/page_heap.py`, three restarts each and 6 loads after each, in KB of 1024 bytes. 98ae6cb is the version before, 93c9ffa the first with `main/net_memory.cpp`:
+
+| Lowest since the start | 98ae6cb, one browser | 93c9ffa, one browser | 98ae6cb, two at once | 93c9ffa, two at once |
+|---|---|---|---|---|
+| Internal memory, `heapLow` | 27.2, 28.4, 35.5 | 82.7, 81.0, 84.8 | 25.7, 21.4, 28.1 | 74.1, 69.8, 71.0 |
+| What `malloc()` had of it, `heapPlainLow` | not told | 51.4, 49.7, 53.5 | not told | 42.8, 38.6, 41.4 |
+| External memory, `psramLow` | 266 | 254 to 266 | 266 | 251 to 262 |
+| Load of the page, middle and longest | 0.8 s, 1.2 s | 0.7 to 0.8 s, 1.5 s | 1.2 to 1.7 s, 11.1 s | 1.3 to 1.4 s, 2.1 s |
+
+Between the loads 111 to 115 KB were free with the version before.
+
+What `heapLow` counts, read in ESP-IDF 5.4.0:
+- 32 KB of the free internal memory are a pool that `malloc()` never gets (`CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL`), only who asks for DMA or internal memory by name: the send buffers of the radio, USB, new tasks. `heapLow` has them in it. So at 23 to 31 KB the rest was empty, and what still asked with `malloc()` was already sent outside.
+- It adds up the lowest point of each region of memory, and these need not have been at the same moment.
+
+Where it went before, worked out from the source and the settings, not measured:
+
+| What | Each | One browser, 6 connections | All 14 connections |
+|---|---|---|---|
+| lwIP's copy of what is on its way, `TCP_SND_BUF` of 5,760 bytes in 4 segments with their headers | 6 KB for a connection | 36 KB | 84 KB |
+| The radio's copy of each frame, at most 32 at once | 1.6 KB for a frame | 24 frames, 38 KB | 32 frames, 51 KB |
+| The connection itself, its queue and locks | 0.6 KB | 4 KB | 8 KB |
+
+That is 78 KB for one browser, and 111 less 78 is 33. The page has 21 files, 207 KB packed, and a browser asks for up to 6 at once. The live connection is one more, with about 2 KB of state a second.
+
+What was done:
+- lwIP's copies wait in the external memory (`main/net_memory.cpp`, by `--wrap=mem_malloc`, main board only). It does not build with lwIP's memory statistics on, since `mem_free()` would then expect a size in front of each block. The processor alone reads them, since the radio makes its own copy. It gave 49 to 55 KB more at the lowest point with one browser, more than the 36 KB worked out above. Why more is not known. In exchange the external memory falls up to 15 KB lower, far less than the 84 KB that all connections could take.
+- `/api/stats` has `heapPlain` and `heapPlainLow`, the same without the pool, `playing`, and `pages`, `pagesMost`, `pagesRefused`, `sockets` and `socketsMost`.
+
+What was not done, and why:
+- `CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP`: moves lwIP as well, but the driver then needs static send buffers, 26 KB by default that are gone for good.
+- `heap_caps_malloc_extmem_enable()` below 2 KB: moves everything of that size of every part, not only lwIP's.
+- Fewer send buffers of the radio (`CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM`): it is the largest user now, 16 in place of 32 would save up to 25 KB with several browsers. But a full driver makes lwIP wait for its next timer, and whether ESP-NOW counts against the same number is not known. Measure first.
+- A smaller `TCP_SND_BUF`: it counts for all connections, and makes the page slower for memory that is no longer internal.
+- Fewer connections than 14: browsers keep six open for each device, and a tablet, a PC and what an instrument asks have to fit.
+- Joined files, or one after the other: the browser would still fill as many connections as it has open, and it belongs to the page. A page that was loaded before asks for all 21 files again but gets a short 304 for each.
+
+How long a page keeps its place, of which there are 6:
+- Closed or reloaded: the browser closes the connection and the board lets go at once. If that got lost, the next message, at most a second later, brings it out (read in the source). Its browser killed: gone within 0.6 s, measured on the board.
+- Left for another address, such as a link or `/?load=2` after `/?load=1`: the browser keeps the page for the Back key, with its connection open, and takes what the board sends. So it keeps its place as long as the browser likes. Measured on the board on 2026-12-24: six loads of that kind by one browser took all the places, and the last one was refused 10 times within 5 s. Seen on a PC in Brave: `pagehide` comes with `persisted` true, and the connection stays until the browser is closed. A reload does not do that. Other browsers were not tried. The board can not tell such a page from one that only watches, so the page itself has to close its connection on `pagehide`, in `connect()` of `web/app.js`. The mocks send the page with the same `Cache-Control` as the board since then: with `no-store` Brave does not keep a page, which hid this.
+- The tablet sleeps or is out of range (read in the source, not measured): after 2 to 3 s nothing more fits into its connection, 10 s later it is closed, so 12 to 13 s. If all 6 places are taken, a new page now gets the place of one that has taken nothing for 2 s and takes nothing at that moment either, so after 4 to 5 s.
+- The same page connects again after a drop: its old connection goes at once now, known by the number the page sends. If the number of the old one comes in last, the old one goes all the same.
+- A page that finds no place shows "Lost the connection to the board" on and off and asks again twice a second, because `connect()` in `web/app.js` starts its waiting time anew as soon as the connection opens, and the board refuses only after that.
+
 ## Several keyboards and pads
 
 The first part is built: up to 4 devices inside this board, each with parts and instruments of its own. Only the keyboard on the USB comes in on a board yet, the others come with PORT. What is built, the picks that are still open for the owner, and the design of the rest with the notation are in [docs/mapper.md](../../../docs/mapper.md).
