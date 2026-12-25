@@ -28,6 +28,7 @@
 #include "freertos/task.h"
 #include "health.h"
 #include "util.h"
+#include "web.h"
 #include "wifi.h"
 
 #ifdef QSID_MAIN_BOARD
@@ -166,6 +167,12 @@ void to_json(Json &j)
     temperature(j, known, static_cast<int>(lroundf(celsius * 10)));
     j.num("heap", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     j.num("heapLow", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+    // Without the 32 KB that ESP-IDF keeps back for DMA, the radio and new tasks. Once these are used
+    // up, everything that asks by malloc() goes outside or fails. See main_board/README.md, "Memory while a page loads"
+    constexpr uint32_t kPlain = MALLOC_CAP_INTERNAL | MALLOC_CAP_DEFAULT;
+    j.num("heapPlain", heap_caps_get_free_size(kPlain)).num("heapPlainLow", heap_caps_get_minimum_free_size(kPlain));
+    j.num("heapBlock", heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
+    web::stats_json(j);
     j.num("psram", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     j.num("psramTotal", heap_caps_get_total_size(MALLOC_CAP_SPIRAM));
     j.num("psramLow", heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));

@@ -246,6 +246,15 @@ BUGS = [
     ("normal_requests_have_the_time_they_need", "timing.h", "|| now - last_ > kPause", ""),
     ("a_firmware_is_kept_once_it_has_proven_itself", "timing.h", "done_ || !reachable ||", "done_ ||"),
     ("a_new_firmware_gets_no_mark_from_the_old_one", "timing.h", "void replaced() { done_ = true; }", "void replaced() {}"),
+    ("a_new_page_takes_the_place_of_one_that_is_gone", "timing.h", "        if (p.fd < 0) {\n            return &p;\n        }\n", "        if (p.fd < 0) {\n            best = &p;\n        }\n"),
+    ("a_new_page_takes_the_place_of_one_that_is_gone", "timing.h", "int64_t longest = Stall::kYields;", "int64_t longest = 0;"),
+    ("a_new_page_takes_the_place_of_one_that_is_gone", "timing.h", "            longest = p.stall.lasts(now);\n", ""),
+    ("a_page_that_takes_nothing_is_closed_after_10_s", "timing.h", "since_ = since_ ? since_ : now;", "since_ = now;"),
+    ("a_page_that_takes_nothing_is_closed_after_10_s", "timing.h", "void took() { since_ = 0; }", "void took() {}"),
+    ("what_a_connection_sends_waits_in_the_external_memory", "net_memory.cpp", "size >= kData ? heap_caps_malloc(size, MALLOC_CAP_SPIRAM) : nullptr", "nullptr"),
+    ("what_a_connection_sends_waits_in_the_external_memory", "net_memory.cpp", "kData = 256", "kData = 1500"),
+    ("what_a_connection_sends_waits_in_the_external_memory", "net_memory.cpp", "size >= kData ? ", "true ? "),
+    ("without_external_memory_the_network_goes_on", "net_memory.cpp", "return p ? p : __real_mem_malloc(size);", "return size >= kData ? p : __real_mem_malloc(size);"),
     ("the_module_is_asked_only_while_somebody_looks", "stats.h", "now < watched_until_ && now", "now"),
     ("the_module_is_asked_only_while_somebody_looks", "stats.h", "next_ = now + kEvery;", "next_ = now;"),
     ("the_module_is_asked_only_while_somebody_looks", "stats.h", "now < stale_at_ ? State::Known : State::Waiting", "State::Known"),
@@ -969,7 +978,7 @@ def main():
     all_tests = sorted(glob.glob(os.path.join(HERE, "*_test.cpp")))
     programs = []
     for name, board, sources, test_files in (
-            ("tests", False, SOURCES, [f for f in all_tests if os.path.basename(f) not in (BOARD_TEST, SETTINGS_TEST, PLAYER_TEST)]),
+            ("tests", False, SOURCES + ["net_memory.cpp"], [f for f in all_tests if os.path.basename(f) not in (BOARD_TEST, SETTINGS_TEST, PLAYER_TEST)]),
             ("settings", False, ["settings.cpp", "text.cpp"], [os.path.join(HERE, SETTINGS_TEST)]),
             ("player", True, ["player.cpp", "length.cpp", "text.cpp"], [os.path.join(HERE, PLAYER_TEST)]),
             ("board", True, BOARD_SOURCES, [os.path.join(HERE, BOARD_TEST)])):

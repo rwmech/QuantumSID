@@ -460,6 +460,8 @@ def tests():
         assert "no trace" in told(drop=["__wrap_esp_panic_handler"])
         assert "outside" in told(__wrap_esp_panic_handler=0x42005000), "a panic handler in flash is not seen"
         assert "_iram_text_end" in told(drop=["_iram_text_end"]), "an image that does not say where its internal memory is passes"
+        assert "takes the internal memory" in told(_ZN5stage5startEv=0x42006000), "a main board without net_memory.cpp passes"
+        assert told(_ZN5stage5startEv=0x42006000, __wrap_mem_malloc=0x42007000) == ""
         # The ESP32 has no such sensor, and its flash is mapped where the ESP32-S3 has internal memory
         esp32 = {"_iram_text_start": 0x40080404, "_iram_text_end": 0x4009a8d4}
         assert tool.wrong(dict(esp32, __wrap_esp_panic_handler=0x4008153c)) == [], "the image of an ESP32 is refused"

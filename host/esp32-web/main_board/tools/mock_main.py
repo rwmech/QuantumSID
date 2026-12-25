@@ -683,7 +683,7 @@ class Band:
             trace = dict(restart="hang", trace=dict(build=self.crashed, elf="0123456ab", uptime=43860, cause=6, flags=1, core=1, cores=cores))
         return dict(bad=2, restarts=self.restarts, units=[{k: u[k] for k in ("place", "sent", "lost", "missed", "repeated", "delay", "worst", "drops", "longest")} for u in self.units],
                     board=dict(dict(load=[d.randint(18, 26), d.randint(4, 9)], temperature=d.randint(455, 470), heap=171000,
-                               heapLow=152000, slowestKey=700, keyLockWait=40, radioLockHold=180, hotspotDevices=len(self.units) + 1, hotspotRoom=14, uptime=int(mock_time() - self.started), restart="", reset=dict(reason=1, raw=[1, 1]), sensor=dict(missed=0, longest=21)), **trace))
+                               heapLow=152000, heapPlain=139000, heapPlainLow=120000, heapBlock=65000, pages=len(self.clients), slowestKey=700, keyLockWait=40, radioLockHold=180, hotspotDevices=len(self.units) + 1, hotspotRoom=14, uptime=int(mock_time() - self.started), restart="", reset=dict(reason=1, raw=[1, 1]), sensor=dict(missed=0, longest=21)), **trace))
 
     def still_lights(self):
         """With --frozen: the lamps of those that play, which their notes keep lit on the board."""

@@ -76,7 +76,6 @@ constexpr int kMaxDepth = 8;
 constexpr int kPushMs = 40;
 constexpr int64_t kStateGapUs = 125000;
 constexpr int64_t kStateEveryUs = 1000000;
-constexpr int64_t kStalledUs = 10000000;
 constexpr int64_t kFrameUs = 2000000;  // to send one frame to a live page, see AnswerTime
 constexpr int kMaxSockets = 64;  // lwIP numbers its sockets below this
 constexpr size_t kMaxLeftover = 3 * 1024 * 1024;
@@ -112,9 +111,15 @@ struct Page {
     int id = 0;  // the number the page made up for itself, sent with requests too
     bool needs_state = false;
     bool needs_sound = false;
-    int64_t stalled_since = 0;
+    Stall stall;
 };
 Page g_page[kMaxPages];
+
+// Connections open now, and the most of them and of the live pages at once since the start
+int g_sockets = 0;
+struct {
+    int sockets, pages, refused;  // refused: how often a page found no place
+} g_seen;
 
 // One task answers every request, so a sender that takes too long would hold up the page
 // for everybody. Each connection has its time, from the first byte of a request on.
@@ -504,15 +509,12 @@ bool send_frame(Page &p, const std::string &f)
         return false;
     }
     if (!writable(p.fd)) {
-        const int64_t now = esp_timer_get_time();
-        if (!p.stalled_since) {
-            p.stalled_since = now;
-        } else if (now - p.stalled_since > kStalledUs) {
+        if (p.stall.refused(esp_timer_get_time())) {
             drop_page(p);
         }
         return false;
     }
-    p.stalled_since = 0;
+    p.stall.took();
     const AnswerLimit limit(kFrameUs);
     size_t sent = 0;
     while (sent < f.size()) {
@@ -652,27 +654,29 @@ esp_err_t open_page(httpd_req_t *req)
         return ESP_FAIL;
     }
     const int fd = httpd_req_to_sockfd(req);
-    for (Page &p : g_page) {
-        if (p.fd < 0) {
-            const timeval limit = {1, 0};
-            setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
-            if (g_pages == 0) {  // keys pressed while nobody watched are not news
-                midi::Event old[32];
-                while (midi::drain(old, 32) == 32) {
-                }
-            }
-            p.fd = fd;
-            p.needs_state = p.needs_sound = true;
-            p.stalled_since = 0;
-            g_pages++;
-#ifndef QSID_MAIN_BOARD
-            modlink::want_monitor(true);
-#endif
-            return ESP_OK;
+    Page *const p = place_for_page(g_page, esp_timer_get_time());
+    if (!p) {
+        g_seen.refused++;
+        ESP_LOGW(TAG, "more than %d pages open", kMaxPages);
+        return ESP_FAIL;
+    }
+    if (p->fd >= 0) {
+        drop_page(*p);
+    }
+    const timeval limit = {1, 0};
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
+    if (g_pages == 0) {  // keys pressed while nobody watched are not news
+        midi::Event old[32];
+        while (midi::drain(old, 32) == 32) {
         }
     }
-    ESP_LOGW(TAG, "more than %d pages open", kMaxPages);
-    return ESP_FAIL;
+    p->fd = fd;
+    p->needs_state = p->needs_sound = true;
+    g_seen.pages = std::max(g_seen.pages, ++g_pages);
+#ifndef QSID_MAIN_BOARD
+    modlink::want_monitor(true);
+#endif
+    return ESP_OK;
 }
 
 esp_err_t on_live(httpd_req_t *req)
@@ -714,7 +718,11 @@ esp_err_t on_live(httpd_req_t *req)
         if (body && number(body.get(), "page", 1, INT32_MAX, id)) {
             const int fd = httpd_req_to_sockfd(req);
             for (Page &p : g_page) {
-                p.id = p.fd == fd ? id : p.id;
+                if (p.fd == fd) {
+                    p.id = id;
+                } else if (p.fd >= 0 && p.id == id) {
+                    drop_page(p);  // the same page lost its connection and is back, this is the old one
+                }
             }
         }
 #ifndef QSID_MAIN_BOARD
@@ -729,6 +737,7 @@ esp_err_t on_live(httpd_req_t *req)
 
 esp_err_t on_open(httpd_handle_t server, int fd)
 {
+    g_seen.sockets = std::max(g_seen.sockets, ++g_sockets);
     const int yes = 1;
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof yes);
     patience(fd).done();
@@ -743,6 +752,7 @@ void on_close(httpd_handle_t, int fd)
             forget_page(p);
         }
     }
+    g_sockets--;
     close(fd);
 }
 
@@ -1417,6 +1427,12 @@ void keep_if_proven()
     if (g_proof.given(esp_timer_get_time(), wifi::reachable())) {
         esp_ota_mark_app_valid_cancel_rollback();
     }
+}
+
+void stats_json(Json &j)
+{
+    j.num("pages", g_pages).num("pagesMost", g_seen.pages).num("pagesRefused", g_seen.refused);
+    j.num("sockets", g_sockets).num("socketsMost", g_seen.sockets);
 }
 
 PageUse use() { return {g_pages, g_answering, g_last_request}; }

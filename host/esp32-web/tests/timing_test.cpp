@@ -48,6 +48,58 @@ TEST(wire_stays_bounded_in_a_flood)
     CHECK(done - 1365 <= 840);  // the key waits for less than a millisecond
 }
 
+namespace {
+struct Place {
+    int fd = -1;
+    Stall stall;
+};
+constexpr int64_t kSecond = 1000000;
+}  // namespace
+
+TEST(a_new_page_takes_the_place_of_one_that_is_gone)
+{
+    Place p[3];
+    CHECK(place_for_page(p, 0) == &p[0]);
+    p[0].fd = 10;
+    CHECK(place_for_page(p, 0) == &p[1]);
+    p[1].fd = 11;
+    p[2].fd = 12;
+    CHECK(place_for_page(p, 0) == nullptr);  // all three are in use
+
+    // Two tablets go to sleep, one after the other. Somebody loads the page again and again
+    int64_t now = 100 * kSecond;
+    p[1].stall.refused(now);
+    p[2].stall.refused(now - kSecond / 2);
+    CHECK(place_for_page(p, now) == nullptr);  // a moment without Wi-Fi costs nobody the page
+    now += Stall::kYields - 1;
+    CHECK(place_for_page(p, now) == &p[2]);
+    now += kSecond;
+    CHECK(place_for_page(p, now) == &p[2]);  // both could go, this one is away for longer
+    p[2].stall.took();
+    CHECK(place_for_page(p, now) == &p[1]);
+    p[0].fd = -1;
+    CHECK(place_for_page(p, now) == &p[0]);  // nobody has to go while there is a free one
+    p[1].stall.took();
+    p[0].fd = 10;
+    CHECK(place_for_page(p, now) == nullptr);
+    p[2].stall.refused(now);  // and the other way round, the first in the row is away for longer
+    p[0].stall.refused(now - kSecond);
+    CHECK(place_for_page(p, now + Stall::kYields) == &p[0]);
+}
+
+TEST(a_page_that_takes_nothing_is_closed_after_10_s)
+{
+    Stall s;
+    CHECK(!s.refused(5 * kSecond));
+    CHECK(!s.refused(15 * kSecond));
+    CHECK_EQ(s.lasts(15 * kSecond), 10 * kSecond);
+    CHECK(s.refused(15 * kSecond + 1));
+    s.took();
+    CHECK_EQ(s.lasts(20 * kSecond), 0);
+    CHECK(!s.refused(20 * kSecond));  // counted afresh
+    CHECK(!s.refused(29 * kSecond));
+}
+
 TEST(the_volume_gets_through_wherever_a_panic_does)
 {
     for (size_t before = 0; before < 1000; before++) {
@@ -132,7 +184,6 @@ TEST(a_new_firmware_gets_no_mark_from_the_old_one)
 
 namespace {
 
-constexpr int64_t kSecond = 1000000;
 constexpr PageUse kNoPage = {0, false, 0};
 
 // The second of the first try after one that ended at second 100, asked five times a second.

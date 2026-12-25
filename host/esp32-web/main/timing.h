@@ -104,6 +104,46 @@ private:
     int64_t last_ = 0;
 };
 
+// A live page that takes nothing any more, such as one on a tablet that sleeps or went out of range:
+// nobody has closed its connection, so only that tells. A page that was closed or loaded again says
+// so and is gone at once.
+class Stall {
+public:
+    static constexpr int64_t kGone = 10000000;   // then its connection is closed
+    static constexpr int64_t kYields = 2000000;  // from here on a new page may have its place
+
+    void took() { since_ = 0; }
+    // It did not take a frame. True once that has gone on for too long
+    bool refused(int64_t now)
+    {
+        since_ = since_ ? since_ : now;
+        return now - since_ > kGone;
+    }
+    int64_t lasts(int64_t now) const { return since_ ? now - since_ : 0; }
+
+private:
+    int64_t since_ = 0;
+};
+
+// The place for a new page: a free one (fd below 0), or else that of the page that has taken nothing
+// for the longest. nullptr if all of them are in use
+template <typename Page, size_t N>
+Page *place_for_page(Page (&pages)[N], int64_t now)
+{
+    Page *best = nullptr;
+    int64_t longest = Stall::kYields;
+    for (Page &p : pages) {
+        if (p.fd < 0) {
+            return &p;
+        }
+        if (p.stall.lasts(now) >= longest) {
+            longest = p.stall.lasts(now);
+            best = &p;
+        }
+    }
+    return best;
+}
+
 // How much the page is in use
 struct PageUse {
     int live;        // pages with a live connection
