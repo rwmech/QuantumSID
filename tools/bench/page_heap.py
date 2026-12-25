@@ -18,10 +18,11 @@
 #
 # Identify the port first. The script refuses a port with another board on it: it compares the address
 # that esptool reads there with the name of the network that the page of the main board tells. But
-# esptool can only read it by a restart, so the wrong board restarts once before it is noticed.
+# esptool can only read it by a restart, so the wrong board restarts once before it is noticed, whatever ESP chip it has.
 # Before every restart it asks the main board for 3 s whether the clock runs, a loop or a tune plays
-# or somebody holds a key, and refuses then. Firmware from before 2026-12-24 does not tell of a key
-# that is only held, just of one that was pressed a moment ago.
+# or somebody holds a key, and refuses then. A key that is only held is seen on the
+# chosen instrument, and with firmware from 2026-12-24 on. Otherwise a player counts for a moment
+# after the last new note.
 #
 # Each load is a whole one, without the browser's cache. The lowest values of a board only ever fall,
 # so each restart gives one series.
@@ -120,10 +121,12 @@ def restart(port, address, anyway):
     if not tools or not pythons:
         sys.exit("esptool of PlatformIO was not found. Restart the board by hand and leave --port out")
     mark = may_restart(address, anyway)
-    done = subprocess.run([pythons[0], tools[-1], "--chip", "esp32s3", "--port", port, "--after", "hard_reset", "read_mac"],
+    # auto: told another kind of chip than there is, esptool stops before it lets the board start again
+    done = subprocess.run([pythons[0], tools[-1], "--chip", "auto", "--port", port, "--after", "hard_reset", "read_mac"],
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
     if done.returncode:
-        sys.exit("no restart: " + done.stdout[-300:])
+        sys.exit("esptool gave up on %s. The board there may still wait in its bootloader: press its reset key, or unplug it "
+                 "for a moment. What esptool said: %s" % (port, done.stdout[-300:]))
     mac = re.search(r"MAC:\s+((?:[0-9a-f]{2}:){5}[0-9a-f]{2})\b", done.stdout, re.I)
     if not mac or mark_of(mac.group(1)) != mark:
         sys.exit("the board on %s is not the main board at %s. It was restarted once by reading its address, nothing else "

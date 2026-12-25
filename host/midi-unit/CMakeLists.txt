@@ -7,7 +7,8 @@
 
 cmake_minimum_required(VERSION 3.16)
 set(PROJECT_VER "0.1.0")
-# The compiler crashes on a file of this one again and again, and nobody here needs it
+# The compiler crashes on a file of this one again and again, and nobody here needs it. If you copy
+# this file for an instrument with a display, delete the next line
 set(EXCLUDE_COMPONENTS esp_lcd)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(quantumsid-midi)

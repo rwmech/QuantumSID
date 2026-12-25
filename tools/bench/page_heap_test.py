@@ -41,7 +41,7 @@ def check(what, got, want):
         failed.append(what)
 
 
-def attempt(state=STATE, figures=STATS, mac=MAC, anyway=False, later=None):
+def attempt(state=STATE, figures=STATS, mac=MAC, anyway=False, later=None, chip="esp32s3"):
     """What restart() said when it refused, "" if it went through, and how often esptool ran"""
     ran, asked = [], []
 
@@ -51,6 +51,8 @@ def attempt(state=STATE, figures=STATS, mac=MAC, anyway=False, later=None):
 
     def run(command, **_):
         ran.append(command)
+        if chip is None or command[command.index("--chip") + 1] not in ("auto", chip):  # it leaves the board in its bootloader then
+            return subprocess.CompletedProcess(command, 2, "A fatal error occurred: no such chip")
         return subprocess.CompletedProcess(command, 0, "esptool.py v4\nMAC: %s\nHard resetting" % mac if mac else "nothing")
 
     P.ask, P.subprocess.run = ask, run
@@ -72,6 +74,10 @@ def restarts():
     check("the main board at rest", attempt(), ("", 1))
     said, ran = attempt(mac="aa:bb:cc:00:12:01")
     check("another board on that port is noticed", ("is not the main board" in said, ran), (True, 1))
+    said, ran = attempt(mac="aa:bb:cc:00:12:01", chip="esp32")
+    check("another kind of chip starts again too", ("is not the main board" in said, ran), (True, 1))
+    said, ran = attempt(chip=None)
+    check("when esptool fails it says what to do", ("reset key" in said and "fatal error" in said, ran), (True, 1))
     check("an answer without an address counts as another board", "is not the main board" in attempt(mac="")[0], True)
 
     # In all of these esptool must not even run, since that restarts the board
