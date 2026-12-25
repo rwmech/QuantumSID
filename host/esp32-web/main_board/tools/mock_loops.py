@@ -20,6 +20,9 @@
 #                                stays, a saved song is open again and any other is new, and all numbers of a change begin elsewhere. The loops
 #                                come back with their instruments. /__restart?empty: without any.
 #                                /__restart?late: a saved song has its name again only after /__back
+#   /__number?1000               the number of the open song after the next restart is that much higher than
+#                                before, or lower with a minus. Without this it is any. A name that comes
+#                                late makes it one more, as on the board
 #   /__room?bytes                how much the partition of the songs holds, 12451840 as on the board
 #   /__late                      the 30 s until the next recovery copy are over
 #   /__sounds?n                  the song keeps the sounds of n instruments. There is no conductor in
@@ -211,7 +214,7 @@ class Shelf:
         self.own, self.next_id = -1, 2  # the place of the one of what is open, or -1
         self.no_room, self.copy_size = False, 0
         self.warned, self.warned_at = 0, 0  # which one a page shows that it goes for the next copy
-        self.opened = random.randrange(1, 1 << 30)
+        self.opened, self.number, self.later = random.randrange(1, 1 << 30), 0, None  # number: of /__number
         self.files, self.gone = {}, {}  # by id: the loops kept with an instrument, and those it left with
         self.names, self.away = {}, {}  # by id: what it is called, and those whose loops the song has and that are not here
         self.parts = {}  # by the bytes of a file: {place - 1: name} of what has loops in it
@@ -493,7 +496,8 @@ class Shelf:
                 c["dropped"] = False
         engine.tell("N" if empty else "A")
         engine.start()
-        self.opened = random.randrange(1, 1 << 30)
+        self.opened = self.opened + self.number - (2 if again and not late else 1) if self.number else random.randrange(1, 1 << 30)  # settle() adds one
+        self.number = 0
         self.settle("", False)
         self.later = again
         if not late:
@@ -687,6 +691,9 @@ class LoopHandler(Handler):  # noqa: F821
         if what == "back":
             with band.lock:
                 shelf.come_back()
+            return {}
+        if what == "number":
+            shelf.number = int(query)
             return {}
         if what == "room":
             shelf.room = int(query)

@@ -178,6 +178,7 @@ const TRACKER = (() => {
   // The instrument the keyboard plays goes with it, once it stays
   let resting = 0;
   function moved(see = true) {
+    awaited = null;
     const had = here();
     if (follows && headRow() >= 0) {  // somebody works here now
       follows = false;
@@ -1229,7 +1230,7 @@ const TRACKER = (() => {
   function anew() {
     if (typed) {
       dropTyped();
-      toast('Another song was opened meanwhile, so the number was not set', true);
+      lostTo('the number was not set');
     }
     dragging = false;
     at.tick = at.field = 0;
@@ -1239,11 +1240,11 @@ const TRACKER = (() => {
     setTimeout(seeCursor);
   }
 
-  // Where the cursor is in the song, and back there after a restart of the board if nobody has moved it since
+  // Where the cursor is in the song, and back there after a restart of the board, see pickAgain()
   const placeNow = () => (inSong() && !gone ? { ...at } : null);
   function goBack(was) {
-    if (at.tick || at.track !== was.track || at.field !== was.field) return;
     Object.assign(at, was);
+    gone = '';
     asSong = true;
     dirty = sideDirty = true;
     setTimeout(seeCursor);

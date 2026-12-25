@@ -119,6 +119,8 @@ The same song over time (lane arranger, 2026-12-22, tried against the mock serve
 - Play: Play song from the start, a click on the numbers of the bars from there, Play from here from the block that is picked. All three run the clock if it stands still. Repeat is kept in the song. The counter at the top counts from Run, the bar of the song is beside Stop song.
 - See more: minus and plus at Zoom, 10, 30 and 64 pixels for a bar. Follow scrolls with the line that plays, until somebody scrolls.
 - An instrument that is out of reach keeps its lane and says Away. A place without an instrument has one while a scene has a pattern for it.
+- What becomes of the open song without this page is told on every screen, one message after the other (`tellNews()` in loops.js): another page opened one, or the board has restarted. Which of the two it is goes by the number of the open song, see `followSong()`. `/__number` of mock_loops.py sets that number for the next restart.
+- After a loss, or with another song, the Tracker has the notes before it has the song. Until the song is read no note is changed there (`notYet()`), or it would go into a pattern that does not play at that place.
 - If another page changed the song meanwhile, an edit is refused, the page says so and shows the song as it is. So is a block that was being dragged. If the board does not answer, the edit goes off the page again.
 
 ### The Tracker

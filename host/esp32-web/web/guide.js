@@ -246,6 +246,7 @@ const guide = (() => {
       setTimeout(wait, 50);
       return true;
     }
+    if (typeof hideHelp === 'function') hideHelp();  // or the first Escape would be for that, without a word
     offer.hidden = true;
     if (!offered()) answer('took');  // a tour started any way is an answer to the offer
     tour = chosen;

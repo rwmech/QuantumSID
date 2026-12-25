@@ -439,12 +439,13 @@ let reload = true;  // the board may have restarted since, and its list numbers 
 // reader hears of it after 5 s, also during a take, and that it is back only if it has heard that
 let lossTimer = 0;
 let lossSaid = '';  // the words, once they are said
+let apart = performance.now();  // since when there is no connection, as far as is known
 function showOffline(on) {
   if ($('offline').hidden === !on) return;
   $('offline').hidden = !on;
   if (state) showConnections();  // the lamps know nothing now
   clearTimeout(lossTimer);
-  if (on) lossTimer = setTimeout(sayLoss, 5000);
+  if (on) lossTimer = setTimeout(sayLoss, Math.max(0, apart + 5000 - performance.now()));
   else if (lossSaid) {
     // Only these words go. An error that stands beside them or has come since stays
     const now = $('alarm').textContent;
@@ -478,6 +479,7 @@ addEventListener('pagehide', () => {
 addEventListener('pageshow', (e) => {
   if (!e.persisted) return;
   retry = 500;
+  apart = performance.now();
   if (!$('offline').hidden && !lossSaid) lossTimer = setTimeout(sayLoss, 5000);
   connect(5000);  // what is on the page is old, so a board that does not answer is told as soon as at any other time
 });
@@ -493,6 +495,7 @@ function connect(most = 15000) {  // most: ms that it may take until it is open
     const now = performance.now();
     if (now - looked > 3000) heard = now;  // this page was asleep
     looked = now;
+    if (!socket && now - heard > 5000 && location.hash !== '#setup') showOffline(true);  // it may still come
     if (now - heard > (requests ? 60000 : most)) over();
   }, 1000);
   ws.onopen = () => {
@@ -506,6 +509,7 @@ function connect(most = 15000) {  // most: ms that it may take until it is open
     heard = performance.now();
     if (socket !== ws) {
       socket = ws;
+      if (!state) quietFor(1500);  // see there, it may have taken longer than that waits
       setTimeout(speakFromNow, 1500);
       retry = 500;
       reload = true;
@@ -518,6 +522,7 @@ function connect(most = 15000) {  // most: ms that it may take until it is open
     clearInterval(watch);
     ws.onopen = ws.onmessage = ws.onclose = null;
     ws.close();
+    if (socket) apart = performance.now();
     socket = null;
     heldKeys.clear();
   };
@@ -527,6 +532,7 @@ function connect(most = 15000) {  // most: ms that it may take until it is open
     // the setup gets along without
     if (location.hash !== '#setup') showOffline(true);
     request('/api/state').then((s) => {
+      if (!socket && !state) quietFor(1500);
       if (!socket) onText(s);
       if (location.hash === '#setup') showOffline(false);
     }, () => { if (!socket) showOffline(true); });

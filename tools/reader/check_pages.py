@@ -529,6 +529,21 @@ class Pages:
         self.js("socket.close()")
         time.sleep(2)
         self.test("%s: and it still comes back from a loss after that" % page, self.js("!!socket && $('offline').hidden") and ask("__pages")[0] == 1, ask("__pages"))
+        # A page that is loaded while nothing answers a live connection. The first try goes on for 15 s, and the notice does not wait for it
+        self.reader.web.call("Page.navigate", url="about:blank")
+        time.sleep(1)
+        ask("__crowd?2")
+        since, limit = self.mark(), time.time() + 8
+        self.reader.web.call("Page.navigate", url=self.address(page) + "?gone" + ("#sounds" if page == "sid" else "#live"))
+        while time.time() < limit and not self.js("typeof $ === 'function' && !!$('offline') && !$('offline').hidden"):
+            time.sleep(.2)
+        self.test("%s: a page that gets no connection from the start shows it after 5 s" % page, 1 < limit - time.time() < 4, round(limit - time.time(), 1))
+        self.test("%s: and says it then" % page, self.heard(since, "^Lost the connection", 1.5), self.said(since))
+        time.sleep(12)  # the first try is over, and the state comes the other way
+        said = [w for w in self.said(since) if not w.startswith("Lost the connection")]
+        self.test("%s: and does not read out what fills the page meanwhile" % page, self.js("!!state") and not said, said)
+        ask("__crowd?0")
+        self.words("%s: until it is back" % page, since, "^Connected again", 12)
 
     def window(self, page, where):
         """Tab goes round in the window that maps a knob, both ways. Escape leaves it."""

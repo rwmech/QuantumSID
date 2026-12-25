@@ -1078,7 +1078,7 @@
     text($('toast'), '');
     await test('once the open song needs a copy too, the line of the older one says that it goes', () => putNotes(0, 1),
       () => heads() === kept + '|' + goes + '. The next copy of the open song takes its place, within 30 seconds:', 8000);
-    await test('and that is said', null, () => toastIs(/^The next copy of the open song takes the place of the copy of Untitled\. To keep that one, open it/));
+    await test('and that is said', null, () => toastIs(/^To keep the copy of Untitled, open it within 30 seconds or save the open song\. The next copy takes its place$/));
     text($('toast'), '');
     await test('once', () => cmd({ do: 'transpose', track: 0, by: 1 }), async () => { await wait(300); return $('toast').textContent === ''; });
     await test('New says which copy goes', asksThat(() => inSheet('shelfNew'), /If not, the board keeps a copy in place of the copy of Untitled that waits\./), () => !asks() && lines().length === 2);

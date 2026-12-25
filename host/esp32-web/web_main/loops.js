@@ -254,10 +254,27 @@ async function send(track, path, body, slot, type = 'application/json') {
 // Another page may open another song while a request waits for its turn or is on its way. What was asked
 // for is for the song before then. So it names that one, and if the page knows by then it is not sent
 const songIs = () => songNow().opened;
+let toldSong;  // the song that was told with what it took away, so its name need not be told too
+function lostTo(what) {
+  toldSong = songIs();
+  newsAt = performance.now();  // so the next of those waits until this was read
+  toast('Another song was opened meanwhile, so ' + what, true);
+}
 function forOtherSong(opened) {
   if (songIs() === opened) return false;
-  toast('Another song was opened meanwhile, so the last change was not made', true);
+  lostTo('the last change was not made');
   loadLoops();
+  return true;
+}
+
+// The rows of the Tracker are the song, with the notes of its patterns. After a loss, or with another song, the
+// notes are here before the song is, and a note would go into a pattern that does not play there. So none is
+// changed until it is read. Not after an edit of one's own, or fast typing would lose notes
+let unread = false, unreadTold = 0;
+function notYet() {
+  if (view !== 'tracker' || (doc && !unread)) return false;
+  if (performance.now() > unreadTold) toast('The song is being read. Try again in a moment', true);
+  unreadTold = performance.now() + 1500;  // once for a key that is held
   return true;
 }
 
@@ -267,7 +284,7 @@ let inLine = Promise.resolve();
 let repeating = false;  // a key of the computer is held down, so this goes on with the last change
 function command(what, track, more = {}, content = false) {
   const l = loopAt(track);
-  if (offline() || !l) return Promise.resolve(null);
+  if (offline() || !l || (content && notYet())) return Promise.resolve(null);
   if (!l.ready) {
     toast('The loops of this instrument are still being read. Try again in a moment');
     return Promise.resolve(null);
@@ -542,7 +559,7 @@ function planClicks() {
 function change(list, words = '') {
   const track = trackNow();
   const p = copyNow();
-  if (!p || !list.length || offline()) return false;
+  if (!p || !list.length || offline() || notYet()) return false;
   if (list.length > MOST_EDITS) {
     toast('That is more than ' + MOST_EDITS + ' at once. Select less');
     return false;
@@ -686,6 +703,7 @@ function moveRows(by) {
   const p = copyNow();
   if (!p) return;
   if (!targetsNow().length) return edited(false, []);
+  if (notYet()) return;
   const rows = rowsOf(p);
   const last = anchor && { ...anchor, row: anchor.row + by };
   moveTime(by * step, 'a step ' + (by < 0 ? 'earlier' : 'later'));
@@ -740,7 +758,7 @@ let strayed = false;  // a bar was picked that the steps do not show, so the nex
 
 function putNote(key, more) {
   const p = copyNow();
-  if (!p || key < 0 || key > 127) return;
+  if (!p || key < 0 || key > 127 || notYet()) return;
   const cell = cellsOf(p)[cursor.row];
   let column = cursor.field === valueField(p) ? 0 : cursor.field >> 1;
   if (more) {
@@ -767,7 +785,7 @@ function putNote(key, more) {
 
 function putValue() {
   const p = copyNow();
-  if (!p) return;
+  if (!p || notYet()) return;
   const last = p.events.filter((e) => e.kind === CONTROL && e.at <= cursor.row * step).pop();
   change([{ in: { at: cursor.row * step, length: 0, kind: CONTROL, column: 0, a: last ? last.a : 74, b: last ? last.b : 64 } }]);
   moveTo({ row: cursor.row, field: valueField(p) });
@@ -844,6 +862,7 @@ function moveTo(to, select = false) {
   const p = copyNow();
   if (!p) return;
   const from = cursor;
+  awaited = null;
   anchor = select ? anchor || cursor : null;
   cursor = to;
   keepInside(p);
@@ -921,7 +940,10 @@ const DO = {
     anchor = null;
     showAllLoops();
   },
-  choose: (track) => (view === 'tracker' ? TRACKER.toTrack(track) : chooseOnBoard(track)),
+  choose: (track) => {
+    awaited = null;
+    return view === 'tracker' ? TRACKER.toTrack(track) : chooseOnBoard(track);
+  },
   // The board gives the keyboard to that instrument too
   record: (track) => record(track),
   lead: (track) => record(track, { lead: true }),
@@ -1075,6 +1097,7 @@ async function chooseOnBoard(track) {
 // would take it away under the hand, and in the Tracker the row of the song says which one it is
 const asOpen = () => view === 'looper' || (view === 'tracker' && !TRACKER.inSong());
 function pickPattern(track, slot) {
+  awaited = null;
   if (asOpen() && slot === openSlot(track)) picks.delete(track);
   else if (view !== 'tracker' || asOpen()) picks.set(track, slot);
   anchor = null;
@@ -1115,6 +1138,7 @@ const VIEWS = ['looper', 'arranger', 'tracker'];
 let view = VIEWS.includes(recall('song-view')) ? recall('song-view') : 'looper';
 function setView(to) {
   if (!VIEWS.includes(to) || to === view) return;
+  awaited = null;
   const ready = !!state?.loops;
   if (view === 'tracker' && ready) TRACKER.open(false);
   view = to;
@@ -1198,7 +1222,7 @@ function showOffer(from = null) {
 async function loadSong(lead, way) {
   if (!offer || offline()) return;
   const { file } = offer;
-  const left = await act('/api/song/load', { serial: offer.serial, to: offer.ours ? [] : offer.parts.map((p) => p.to), programs: !!offer.programs, ...way });
+  const left = await opensHere('/api/song/load', { serial: offer.serial, to: offer.ours ? [] : offer.parts.map((p) => p.to), programs: !!offer.programs, ...way });
   if (!left) {  // what was wrong is said, and the file can be imported again
     if (lead) say(lead);
     return;
@@ -1263,7 +1287,14 @@ const sameSong = () => { const { opened, name } = songNow(); return () => songNo
 const sameRow = (name) => { const row = rowOf(name); return () => rowOf(name) === row; };
 const stir = () => { calm = performance.now() + CALM_MS; };
 const copyOfId = (id) => songNow().copies?.find((c) => c.id === id);
-const copyWords = (c) => 'the copy of ' + (c?.name || UNTITLED);
+// Both copies may be of the same song. Then each is called by what came between, or by which one is newer
+const twinOf = (c) => songNow().copies?.find((o) => c && o.id !== c.id && o.name === c.name);
+const ageOf = (c) => (twinOf(c)?.dropped === c?.dropped && twinOf(c) ? (c.id > twinOf(c).id ? 'newer' : 'older') : '');
+const keptWhy = (c) => (c.dropped ? 'kept when another song was opened' : 'from before the restart');
+function copyWords(c) {
+  const age = ageOf(c);
+  return 'the ' + (age && age + ' ') + 'copy of ' + (c?.name || UNTITLED) + (twinOf(c) && !age ? ' ' + keptWhy(c) : '');
+}
 const andList = (names) => names.join(', ').replace(/, ([^,]*)$/, ' and $1');
 const suggestedName = () => songNow().name || (songNow().title && songNow().title !== 'Song' ? songNow().title : '');
 
@@ -1325,9 +1356,9 @@ async function listSongs() {
 async function shelfAct(body, said = '', lead = '') {
   if (offline()) return null;
   acting++;
-  const reply = await act('/api/songs', body);
+  const opens = ['open', 'new', 'recover'].includes(body.do), reply = await (opens ? opensHere : act)('/api/songs', body);
   if (reply) {
-    if (['open', 'new', 'recover'].includes(body.do)) picks.clear();  // another song
+    if (opens) picks.clear();  // another song
     const away = reply.missing?.length ? ' without the loops of ' + andList(reply.missing) + ', which are not here' : '';
     if (said) toast(lead + said + (said.endsWith(' ') ? reply.name || '' : '') + away);
   } else if (lead) say(lead);
@@ -1533,7 +1564,7 @@ function showShelf(to = null) {
 let warned = 0;
 function warnOfCopy() {
   const { over, unsaved } = songNow(), goes = unsaved ? over || 0 : 0;
-  if (goes && goes !== warned) toast('The next copy of the open song takes the place of ' + copyWords(copyOfId(goes)) + '. To keep that one, open it on the Looper page within 30 seconds, or save the open song');
+  if (goes && goes !== warned) tellNews(() => (songNow().over === goes && songNow().unsaved ? 'To keep ' + copyWords(copyOfId(goes)) + ', open it within 30 seconds or save the open song. The next copy takes its place' : ''));
   warned = goes;
 }
 
@@ -1631,7 +1662,7 @@ const SHOW = {
   },
   recover: (n) => {
     const { copies = [], over, unsaved } = songNow(), { key } = LOOK.editor;
-    const rows = copies.map((c) => [c.id, 'Unsaved changes of ' + (c.name || UNTITLED) + (c.dropped ? ', kept when another song was opened' : ' from before the restart')
+    const rows = copies.map((c) => [c.id, 'Unsaved changes of ' + (c.name || UNTITLED) + (c.dropped ? ', ' : ' ') + keptWhy(c) + (ageOf(c) && ', the ' + ageOf(c) + ' ones')
       + (unsaved && c.id === over ? '. The next copy of the open song takes its place, within 30 seconds:' : ':')]);
     const was = JSON.stringify(rows), at = n.contains(document.activeElement) ? document.activeElement.dataset : null;
     n.hidden = !rows.length;
@@ -1850,15 +1881,23 @@ let size = '';  // of the window, when all was drawn
 const MOST_OPENED = 1000;
 function followSong() {
   const { opened, name = '' } = songNow(), was = shownSong;
+  if (socket && socket !== link) {
+    link = socket;
+    linkAt = performance.now();
+  }
   if (opened !== was) {
     shownSong = opened;
     if (was !== undefined) {
       const restarted = !(opened > was && opened - was < MOST_OPENED);
       const same = (restarted || comesBack) && !!name && name === shownName;
       const maybe = restarted && !name;  // nobody can tell yet
+      forgetSong();
+      if (restarted) tellRestart();
+      else if (same) tellNews(() => (toldName === name ? '' : name + ' is open again'));
+      else tellOpened(opened, name);
       if (!same) songWent = maybe && songWent !== 'other' ? 'maybe' : 'other';
-      if (maybe) awaited ??= { entry, scene: cell.scene, rows: TRACKER.place() };
-      else if (!same) awaited = null;
+      if (maybe && songView()) awaited ??= { entry, scene: cell.scene, rows: TRACKER.place() };
+      else if (!same || maybe) awaited = null;
       else if (awaited) awaited.due = true;
       comesBack = maybe;
       if (!maybe) shownName = name;
@@ -1870,12 +1909,63 @@ function followSong() {
   if (!awaited?.due) awaited = null;  // it was saved under a name before the one of before came back
 }
 
+// What has become of the open song without this page. It is for everybody, on whatever screen, so it is a toast.
+// One after the other, so that each can be read, and after "Connected again". words(): what is true when
+// its turn comes, '' if it was told meanwhile
+const NEWS_MS = 3000;
+const news = [];
+let newsTimer = 0, newsAt = 0;
+let link = null, linkAt = 0;  // the connection, and since when
+let toldName = '';          // the name that was told with the last restart
+let opening = 0;            // requests of this page that open a song
+let ownSong = null;         // { name, from } of the last one: what it opened, and the number of the song before it
+function tellNews(words) {
+  news.push(words);
+  newsTimer ||= setTimeout(nextNews, 300);
+}
+function nextNews() {
+  const now = performance.now(), wait = opening || !$('offline').hidden ? 300 : Math.max($('said').textContent === 'Connected again' ? linkAt + 1300 - now : 0, newsAt + NEWS_MS - now);
+  newsTimer = 0;
+  if (wait <= 0) {
+    const words = news.shift()();
+    if (words) {
+      newsAt = now;
+      toast(words);
+    }
+  }
+  if (news.length) newsTimer = setTimeout(nextNews, Math.max(wait, 20));
+}
+async function opensHere(path, body) {
+  const from = songIs();
+  opening++;
+  const reply = await act(path, body);
+  opening--;
+  if (reply) ownSong = { name: reply.name || '', from };
+  return reply;
+}
+function tellRestart() {
+  toldName = '';
+  ownSong = null;
+  tellNews(() => {
+    toldName = songNow().name || '';
+    return 'The board has restarted. ' + (toldName || UNTITLED) + ' is open';
+  });
+}
+function tellOpened(opened, name) {
+  tellNews(() => {
+    const own = ownSong && opened > ownSong.from ? ownSong.name : null;
+    if (own !== null) ownSong = null;  // it was this one. Another page may open that song later
+    if (opened !== songIs() || opened === toldSong || own === name) return '';
+    return (name || (songNow().unsaved ? 'A song without a name' : 'A new song')) + ' was opened on another page';
+  });
+}
+
 // Another song is open. What is picked was in the one before, and Delete is for that. The clipboard stays
 function leaveSong() {
   const naming = document.activeElement, was = doc?.scenes[cell.scene]?.name ?? '';
   if (naming?.matches?.('[data-do="arrName"]') && naming.value.trim() !== was) {
     naming.value = was;
-    toast('Another song was opened meanwhile, so the name was not set', true);
+    lostTo('the name was not set');
   }
   cursor = { row: 0, field: 0 };  // or a melody would go on in the column of notes of before
   page.first = 0;
@@ -1896,9 +1986,9 @@ function showLoops() {
     planClicks();
     heardTakes();
     hearAgain();
+    followSong();
     warnOfCopy();
   }
-  if (state?.loops) followSong();
   if (!state?.loops || looper().hidden) return;
   if (socket && socket !== linked) {  // the board may have restarted, and its numbers begin at a random one then
     linked = socket;
@@ -2626,7 +2716,7 @@ function selectAll() {
 const CTRL = {
   ArrowUp: (e) => movePitch(e.shiftKey ? 12 : 1), ArrowDown: (e) => movePitch(e.shiftKey ? -12 : -1), ArrowRight: () => moveLength(1), ArrowLeft: () => moveLength(-1),
   Home: (e) => moveTo({ row: cursor.row, field: 0 }, e.shiftKey), End: (e) => moveTo({ row: cursor.row, field: 1e6 }, e.shiftKey),
-  z: (e) => (e.shiftKey ? DO.redo : DO.undo)(), y: () => DO.redo(), F9: () => DO.retry(trackNow()), k: () => DO.quantise(), c: () => copySelected(), x: () => { if (copySelected(selection(), 'cut')) removeNotes(true); }, v: () => paste(), a: selectAll,
+  z: (e) => (e.shiftKey ? DO.redo : DO.undo)(), y: () => DO.redo(), F9: () => DO.retry(trackNow()), k: () => DO.quantise(), c: () => copySelected(), x: () => { if (!notYet() && copySelected(selection(), 'cut')) removeNotes(true); }, v: () => paste(), a: selectAll,
 };
 const ALT = { ArrowUp: () => moveRows(-1), ArrowDown: () => moveRows(1), ArrowLeft: () => moveTime(-10), ArrowRight: () => moveTime(10) };
 const ALONE = {

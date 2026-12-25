@@ -61,14 +61,14 @@ function songChanged() {
 }
 
 // The board has restarted, and has no scenes until all of its instruments are back. This is what was picked
-// before, for when the same song is there again, see followSong(). Who has picked something else meanwhile keeps that
+// before, for when the same song is there again, see followSong(). It ends with the first move, pick or change of view
 let awaited = null;  // { entry, scene, rows, due }
 function pickAgain() {
   if (!awaited?.due || (!doc.scenes.length && songNumber !== state.loops.song.changed)) return;  // read before they were back
   const { entry: e, scene, rows } = awaited;
   awaited = null;
-  if (entry < 0 && doc.order[e]) entry = e;
-  if (!cell.scene && doc.scenes[scene]) cell.scene = scene;
+  if (doc.order[e]) entry = e;
+  if (doc.scenes[scene]) cell.scene = scene;
   if (rows && entry === e) TRACKER.goBack(rows);
 }
 
@@ -83,10 +83,12 @@ function checkSong() {
   if (songOld) readSong();
 }
 
-// There was no connection, so the board may have restarted. The song stays on the page until it is read again,
-// and nothing can be changed meanwhile. So the picks and the cursor stay with their block, see keepPicks()
+// There was no connection, so the board may have restarted, or another song is open. The song of before stays on
+// the page until it is read again, so that the picks and the cursor stay with their block, see keepPicks().
+// Meanwhile editSong() changes nothing in it, and notYet() no note in the Tracker
 function forgetSong() {
   giveUp();
+  unread = true;
   songNumber = -1;
   songPause = songNotBefore = 0;
   songVersion++;
@@ -106,7 +108,7 @@ async function readSong() {
       doc = now;
       songMade++;
       songNumber = got.changed;
-      songOld = false;
+      songOld = unread = false;
       songChanged();
       pickAgain();
     }
@@ -333,6 +335,7 @@ function choose(track) {
 }
 
 function pickCell(scene, track) {
+  awaited = null;  // see pickAgain()
   cell = { scene, track };
   const play = doc.scenes[scene].cells[track];
   choose(track);
@@ -349,6 +352,7 @@ function showPattern(e, track) {
 }
 
 function pickEntry(e, focus = false) {
+  awaited = null;
   entry = e;
   if (doc.order[e]) cell = { scene: doc.order[e][0], track: trackSoon() };
   showPattern(e, trackSoon());
