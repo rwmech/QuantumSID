@@ -1172,6 +1172,15 @@ def by_somebody_else(ears):
             ask("/api/songs", {"do": "forget", "copy": c["id"]})
         ears.until("!songNow().copies?.length")
 
+    def two_copies():
+        no_copies()
+        for key in (64, 65):
+            ears.js("moveTo({ row: 0, field: 0 }); putNote(%d)" % key)
+            ears.until("songNow().unsaved")
+            ears.js("shelfAct({ do: 'open', name: 'By ear', unsaved: 'copy' })")
+            ears.until("!songNow().unsaved && !opening && copyNow() && songNow().copies.length === %d" % (key - 63))
+        ears.settle(3.5)
+
     def restart(how="", number=0):
         ears.js(CUT.replace("; socket.close()", ""))
         if number:
@@ -1405,7 +1414,7 @@ def by_somebody_else(ears):
         ears.press("c", "v")
         ears.settle(.4)
         said, clean = ears.heard_since(start), not ears.js("songNow().unsaved")
-        test("%s: who types while another page opens a song is told of it before a note can go into it" % view, clean and said == ["The other was opened on another page", "Another song was opened meanwhile, The other, so the last change was not made"], said)
+        test("%s: who types while another page opens a song is told of it before a note can go into it" % view, clean and said == ["The other was opened on another page", "Another song was opened meanwhile, The other, so the last change was not made. Wait a second"], said)
         ears.settle(1.5)
         ears.press("c")
         test("%s: a moment later notes go in" % view, ears.until("songNow().unsaved"))
@@ -1532,13 +1541,7 @@ def by_somebody_else(ears):
     # With two copies that wait, the first note calls for the words about the one that will go
     for many_ in (False, True):
         open_("Looper")
-        no_copies()
-        for key in (64, 65):
-            ears.js("moveTo({ row: 0, field: 0 }); putNote(%d)" % key)
-            ears.until("songNow().unsaved")
-            ears.js("shelfAct({ do: 'open', name: 'By ear', unsaved: 'copy' })")
-            ears.until("!songNow().unsaved && !opening && copyNow() && songNow().copies.length === %d" % (key - 63))
-        ears.settle(3.5)
+        two_copies()
         ears.js("SHEET.place(true); moveTo({ row: 0, field: 0 })")
         start = len(ears.said)
         for _ in range(16 if many_ else 1):
@@ -1688,6 +1691,77 @@ def by_somebody_else(ears):
     test("Looper: a restart after another song was opened leaves it another song", first == [0, 0, 0], first)
     ask("/__back")
     ears.settle(1)
+    # Another page opens a song during a take: its notes were in the song before, so nothing is said of it
+    ears.js("window.ends = 0; window.realEnd = CLICK.end; CLICK.end = () => { ends++; };")
+    assist(ears, tones="on")
+    for keys, when in (((), "recording"), ((61, 63, 65), "recording"), ((), "armed")):
+        open_("Looper")
+        no_copies()
+        if keys:  # two copies wait, so the first note calls for the words about them, which wait for their turn
+            two_copies()
+        ears.js("DO.choose(0)")
+        ears.js("(async () => { if (!state.clock.running) await clock('run'); window.ends = 0; %s })()" % ("DO.lead(0)" if when == "armed" else "DO.record(0)"))
+        began = ears.until("%s.includes(loopAt(0).state)" % (["armed"] if when == "armed" else ["recording", "over"]), 15)
+        for key in keys:
+            ask("/__key?1,%d,90" % key)
+            ears.settle(.2)
+            ask("/__key?1,%d,0" % key)
+        had = ears.js("loopAt(0).events")
+        ears.js("say('Something else')")
+        ears.settle(.4)
+        start = len(ears.said)
+        song("The other")
+        ears.settle(4)
+        said = [(t, w) for t, _, w in ears.said[start:]]
+        what = "a take that is counted in" if when == "armed" else "a take with notes" if keys else "a take without a note"
+        test("another page opens a song during %s: that is said, then what waited, and nothing of the take" % what,
+             began and [w for _, w in said] == ["The other was opened on another page", "Something else"] and said[1][0] - said[0][0] > .8, (began, had, said))
+        test("and the tone for its end comes %s" % ("not, for it has not begun" if when == "armed" else "once"), ears.js("ends") == (0 if when == "armed" else 1), ears.js("ends"))
+        ears.js("DO.halt()")
+        ears.until("!state.clock.running")
+    ears.js("CLICK.end = window.realEnd")
+    assist(ears, tones="off")
+
+    # Record ends a take at any time. Only a new one has to wait
+    for why in ("while the song is read again after a loss", "while the song of another page is not told"):
+        open_("Tracker")
+        ears.js("(async () => { if (!state.clock.running) await clock('run'); DO.record(trackNow()); })()")
+        began = ears.until("['recording', 'over'].includes(loopAt(trackNow()).state)", 15)
+        if "loss" in why:
+            ears.js(HOLD + "; " + CUT)
+            ears.until("!socket")
+            ears.settle(.5)  # or the page connects by itself too
+            comes_back(ears, False)
+            held = ears.until("unread")
+        else:
+            ears.js("strange = performance.now() + 20000")
+            held = True
+        ears.settle(.7)  # a second press within 0.6 s is for the first
+        start = len(ears.said)
+        ears.press("F9")
+        ended = ears.until("!isOn.record(loopAt(trackNow()))", 3)
+        test("Record ends a take %s" % why, began and held and ended and "Try again" not in " ".join(ears.heard_since(start)), (began, held, ended, ears.heard_since(start)))
+        ears.settle(.7)
+        ears.press("F9")
+        ears.settle(.7)
+        test("and does not begin one", not ears.js("isOn.record(loopAt(trackNow()))"), ears.heard_since(start))
+        ears.js("window.held = false; strange = 0; DO.halt()")
+        ears.until("!state.clock.running && !unread && !songOld")
+
+    # In a tab that nobody sees the news waits, and so does the hold
+    open_("Looper")
+    ears.js("window.away = true; Object.defineProperty(document, 'hidden', { configurable: true, get: () => window.away })")
+    start = len(ears.said)
+    song("The other")
+    ears.settle(4)
+    test("a song that others open while the page is hidden is not told yet, and the notes wait", news(start) == [] and ears.js("strange === Infinity"), (news(start), ears.js("strange")))
+    ears.js("window.away = false")
+    ears.settle(.6)
+    test("but as soon as the page is seen", news(start) == ["The other was opened on another page"] and ears.js("performance.now() < strange && strange < Infinity"), (news(start), ears.js("strange")))
+    ears.settle(1)
+    ears.js("delete document.hidden")
+    test("and then notes go in", ears.js("strange < performance.now()"))
+
     # The mouse is down in the rows when another song comes
     open_("Tracker")
     ears.press("ArrowDown")

@@ -167,7 +167,7 @@ int main()
         p.out.clear();
         const char *wrong = nullptr;
         uint32_t changed = 0;  // of the loop after a change, for the page
-        if (p.heard_until && (p.now >= p.heard_until || what == 'R')) {
+        if (p.heard_until && ((what == 'T' && p.now >= p.heard_until) || what == 'R')) {  // not with a question that has no messages in its answer
             p.let_go();
         }
         if (what == 'T') {

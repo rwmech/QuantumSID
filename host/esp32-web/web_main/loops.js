@@ -267,10 +267,10 @@ async function send(track, path, body, slot, type = 'application/json') {
   }
 }
 
-// Another page may open another song while a request waits for its turn or is on its way. What was asked
-// for is for the song before then. So it names that one, and if the page knows by then it is not sent
+// Another page may open a song while a request waits for its turn or is on its way. So it names the song
+// that it is for, and if the page knows by then it is not sent
 const songIs = () => songNow().opened;
-let toldSong, lostFrom;  // the song that needs no news any more, and the one before it if the board has told it
+let toldSong, lostFrom;  // the song that needs no news, and the one before it if the board has told it
 function lostTo(what, tell = (words) => toast(words, true)) {
   if (toldSong !== songIs()) refusedAt = -3000;  // it is news, even if the words are the same
   toldSong = songIs();
@@ -283,16 +283,15 @@ function forOtherSong(opened) {
   return true;
 }
 
-// The rows of the Tracker are the song, with the notes of its patterns. After a loss, or with another song, the
-// notes are here before the song is, and a note would go into a pattern that does not play there. So none is
-// changed until it is read. Not after an edit of one's own, or fast typing would lose notes. And in no
-// view after another page has opened a song, until a second after that was told and after the last key that was
-// refused: who types did not know it yet. Nor while a request of this page may have opened it
+// After a loss, or with another song, the Tracker has the notes before the song, and one would go into a pattern
+// that does not play there. So none is changed until it is read, but after an edit of one's own. And in no view
+// after another page has opened a song, until a second after that was told and the last key was refused, nor
+// while a request of this page may have opened it
 let unread = false, strange = 0;
 function notYet() {
   const now = performance.now(), held = now < strange;
   if (held && !opening) {
-    lostTo('the last change was not made', refuse);
+    lostTo('the last change was not made. Wait a second', refuse);
     strange = now + 1000;
   } else if (held || (view === 'tracker' && (!doc || unread))) refuse(SONG_READ);
   else return false;
@@ -306,7 +305,7 @@ let inLine = Promise.resolve();
 let repeating = false;  // a key of the computer is held down, so this goes on with the last change
 function command(what, track, more = {}, content = false) {
   const l = loopAt(track);
-  if (offline() || !l || ((content || ['record', 'retry', 'openPattern', 'sound'].includes(what)) && notYet())) return Promise.resolve(null);
+  if (offline() || !l || ((content || (['record', 'retry', 'openPattern', 'sound'].includes(what) && more.on !== false)) && notYet())) return Promise.resolve(null);
   if (!l.ready) {
     toast('The loops of this instrument are still being read. Try again in a moment');
     return Promise.resolve(null);
@@ -503,7 +502,13 @@ function sayInTake(words) {
 const takes = new Map();  // by track: 0 while it records, then until when the notes are waited for
 const counted = new Set();  // the tracks of which it was told that they lead in or wait
 const untaken = new Map();  // by track: the notes before the take, or null if the page does not have them
+const endTone = () => { if (assist('tones') === 'on') CLICK.end(); };
 function heardTakes() {
+  if (shownSong && songIs() !== shownSong) {  // the notes were in that one
+    if ([...takes.values()].includes(0)) endTone();
+    for (const all of [takes, untaken, counted]) all.clear();
+    return;
+  }
   state.loops.tracks.forEach((l, track) => {
     if (l && isOn.record(l) && !untaken.has(track)) {
       const p = copies.get(loopId(track, l.slot));
@@ -519,7 +524,7 @@ function heardTakes() {
     } else if (!l || l.state === 'armed') takes.delete(track);  // thrown away, and begins again
     else if (takes.get(track) === 0) {
       takes.set(track, performance.now() + LIMIT_MS);
-      if (assist('tones') === 'on') CLICK.end();
+      endTone();
     }
     if (!takes.get(track) || hush()) return;
     const p = copies.get(loopId(track, l.slot));
@@ -1905,7 +1910,7 @@ let size = '';  // of the window, when all was drawn
 
 // Is it still the song that the page has? Its number goes up by one with each that is opened. When the board
 // starts, the number begins at a random one, and the song of before is open again, without its name until
-// all of its instruments are back. All of that can happen while there is no connection
+// all of its instruments are back
 const MOST_OPENED = 1000;
 function followSong() {
   const { opened, name = '' } = songNow(), was = shownSong;
@@ -1942,32 +1947,33 @@ function followSong() {
   if (!awaited?.due) awaited = null;  // it was saved under a name before the one of before came back
 }
 
-// What has become of the open song without this page. It is for everybody, on whatever screen, so it is a toast.
-// One after the other, so that each can be read, and after an error and "Connected again". Another song at once,
-// the rest once what was said has stood for a moment, or after 5 s as an error, which no note replaces.
-// words(): what is true when its turn comes, '' if it was told meanwhile
+// What has become of the open song without this page, on whatever screen, one after the other. After an error and
+// "Connected again". Another song at once, the rest once what was said has stood for a moment, or after 5 s as an
+// error, which no note replaces. words(): what is true when its turn comes, or ''
 const NEWS_MS = 3000;
 const news = [];
 let newsTimer = 0, newsAt = 0;
 let link = null;  // the connection
-let songBefore;             // as the last state had it
-let toldName = '';          // the name that was told with the last restart
-let opening = 0;            // requests of this page that open a song
-let ownSong = null;         // the name of what the last one opened, until that is here
+let songBefore;  // as the last state had it
+let toldName = '';  // with the last restart
+let opening = 0;  // requests of this page that open a song
+let ownSong = null;  // the name of what the last one opened, until that is here
 function tellNews(words) {
   words.at = performance.now();
   news.push(words);
-  newsTimer ||= setTimeout(nextNews, 0);  // after what this state takes away, which may say it already
+  clearTimeout(newsTimer);
+  newsTimer = setTimeout(nextNews, 0);  // this state may say it already
 }
 function nextNews() {
   const now = performance.now(), stood = (sayAt.said || 0) + 1500 - now, calm = strange < Infinity;
-  const wait = opening || !$('offline').hidden ? 300 : Math.max($('said').textContent === 'Connected again' ? stood : calm ? Math.min(stood, news[0].at + 5000 - now) : 0, newsAt + NEWS_MS - now, alarmUntil + 2000 - now);
-  newsTimer = 0;
+  const wait = opening || document.hidden || !$('offline').hidden ? 300 : Math.max($('said').textContent === 'Connected again' ? stood : calm ? Math.min(stood, news[0].at + 5000 - now) : 0, newsAt + NEWS_MS - now, alarmUntil + 2000 - now);
   if (wait <= 0) {
     const words = news.shift()();
     if (words) {
       newsAt = now;
+      const later = toSay.said.splice(0);  // as in sayInTake()
       toast(words, calm && stood > 0);
+      toSay.said.push(...later);
     }
     if (!news.length) toldNow();
   }
@@ -1989,7 +1995,7 @@ async function opensHere(path, body) {
 }
 // See notYet()
 const toldNow = () => { strange = Math.min(strange, performance.now() + 1000); };
-// before: the song of then. If it was not saved, there may be a copy that was not there before
+// before: the song of then. There may be a new copy of it
 function tellRestart(before) {
   toldName = '';
   tellNews(() => {
