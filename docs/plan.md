@@ -99,6 +99,7 @@ Ten lanes went through the code and about 40 bugs are fixed with cbf4c6c. Found 
 - When the name comes late after a restart and somebody has moved meanwhile, the rows of the Tracker still go to their first step as they change from the loops to the song. It was so before, and the blind run of 2026-12-25 met it.
 - For the owner: "Don't save" on another page drops the notes that somebody else has not saved. The last seconds of them are in no copy, and nobody is told. Not changed.
 - A letter typed in the column of the knob values does nothing and says nothing.
+- Undo right after a change can say "The song has changed meanwhile, so nothing was taken back" though nobody else changed it. The page waits 400 ms (`PUSH_MS`) for the state after its own change and then names the number of before. Seen with mock_loops.py when that state came 1 s late or not at all, as on a connection that is about to drop. A real board can do the same (read, not seen on one): the words come from loops/loop_json.cpp, which runs there too, and web.cpp keeps a state back while the socket of the page takes no data, while a request goes over another connection. Nothing is lost, and Undo works again once the state is here. Not changed.
 - Without `loops` in its state the Looper stays an empty heading with dead keys and no word. Only mock_main.py does that. The board always sends them: without the memory for them it does not start (`loops::start()`, and stage.cpp where the state is written). So nothing was built.
 
 ## The Arranger, left from its reviews (2026-12-23)

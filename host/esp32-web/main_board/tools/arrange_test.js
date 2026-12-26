@@ -710,6 +710,7 @@
 
   const long = 128, slow = 30;  // ms
   async function longSong() {
+    await until(() => performance.now() > strange, 15000);  // others opened a song, see notYet()
     await test('a song of ' + long + ' blocks is shown', async () => {
       for (let i = (await onBoard()).order.length; i < long; i++) await elsewhere({ do: 'addEntry', scene: i % 3, bars: 1 + (i % 8) });
     }, async () => (await onBoard()).order.length === long && blocks().length === long, 20000);

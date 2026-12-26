@@ -196,7 +196,7 @@ const SAY = {
 
 // What was sent, or null. wait: it goes out after that
 function editSong(what, more, wait = null) {
-  if (offline()) return null;
+  if (offline() || notYet()) return null;
   if (!doc || songOld) {
     refuse(SONG_READ);
     return null;

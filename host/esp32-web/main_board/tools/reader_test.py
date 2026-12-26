@@ -1124,6 +1124,28 @@ def help_and_guide(ears):
 HOLD = "window.held = true; window.fetches ??= fetch; fetch = async (path, ...more) => { while (window.held && path === '/api/song') await new Promise((f) => setTimeout(f, 50)); return fetches(path, ...more); }"
 # All notes of the first instruments, as the board has them
 CHANGED = "(async () => { let all = ''; for (let t = 0; t < 4; t++) for (let s = 0; s < SLOTS; s++) all += await (await fetch('/api/loop?track=' + t + '&slot=' + s)).text(); return all; })()"
+# Holds the answer to what opens a song, which is done by then, until window.late is false
+LATE = "window.late = true; window.answers ??= fetch; fetch = async (path, ...more) => { const got = await answers(path, ...more); while (window.late && path === '/api/songs' && more[0]?.method) await new Promise((f) => setTimeout(f, 50)); return got; }"
+# Does one after the other what changes a song, and lists what has changed the one on the board
+TRIES = """(async () => {
+  const wait = (ms) => new Promise((f) => setTimeout(f, ms)), s = slotOf(0), now = async () => [await %s, JSON.stringify((({ scenes, order, repeat }) => [scenes, order, repeat])(await (await fetch('/api/song')).json())),
+    state.loops.tracks.slice(0, 4).map((l) => [l.slot, isOn.record(l), l.voices])].join();
+  const what = { 'Delete of a block': () => editSong('deleteEntry', { entry: 0 }), 'a cell': () => editSong('setCell', { scene: 0, track: 0, play: 5 }), 'a new scene': () => editSong('addScene', {}),
+    Repeat: () => editSong('repeatSong', { on: !doc.repeat }), 'the bars': () => barsCommand('sizeBars', { track: 0, slot: s, from: 0, count: 1 }, { was: 1, bars: 2, period: 1 }),
+    Undo: () => backOrForth('undo'), Redo: () => backOrForth('redo'), 'another pattern': () => command('openPattern', 0, { slot: s + 3, was: s }),
+    voices: () => command('sound', 0, { voices: loopAt(0).voices === 1 ? 2 : 1, early: 0 }), Record: () => toggle('record', 0) };
+  const out = [strange > performance.now() ? 'held' : 'not held'];
+  let was = await now();
+  for (const name in what) {
+    what[name]();
+    await inLine;
+    await wait(200);
+    const is = await now();
+    if (is !== was) out.push(name);
+    was = is;
+  }
+  return out;
+})()""" % CHANGED
 OF_SONG = re.compile("another page|opened meanwhile|restarted|open again|within 30 seconds|Opened|not set")
 
 
@@ -1132,6 +1154,7 @@ def by_somebody_else(ears):
     ask = asker(ears)
     song = lambda name: ask("/api/songs", {"do": "open", "name": name, "unsaved": "lose"} if name else {"do": "new", "unsaved": "lose"})  # noqa: E731
     news = lambda start: [w for w in ears.heard_since(start) if OF_SONG.search(w)]  # noqa: E731
+    lost = lambda start: [w for w in ears.heard_since(start) if "was not made" in w]  # noqa: E731
     toasts = "document.querySelector('#toast.show')?.textContent"
 
     def open_(view, name="By ear"):
@@ -1225,19 +1248,31 @@ def by_somebody_else(ears):
     ears.js("moveTo({ row: 0, field: 0 }); putNote(62)")  # so there is something for the next copy
     ears.settle(5)
     said = news(start)
-    test("the copy that will go is told after it, with what to do first", said == ["The board has restarted. Untitled is open, and the unsaved changes of By ear are under File", "To keep the older copy, of The other, open it within 30 seconds or save the open song. The next copy takes its place"], said)
+    test("the copy that will go is told after it, with what to do first", said == ["The board has restarted. Untitled is open, and a copy of By ear is under File", "To keep the older copy, of The other, open it within 30 seconds or save the open song. The next copy takes its place"], said)
 
     # Unsaved work and a restart: where it is, if there is a copy of it
-    for how, words in (("", ", and the unsaved changes of By ear are under File"), ("?bare", "")):
+    for how, name, before, words in (("", "By ear", False, ", and a copy of By ear is under File"), ("?bare", "By ear", False, ""), ("?bare", "By ear", True, ""), ("", "", False, ", and a copy of the song before it is under File")):
         open_("Looper")
         no_copies()
+        if before:  # a copy that was there and known before the note
+            ears.js("moveTo({ row: 0, field: 0 }); putNote(65)")
+            ears.until("songNow().unsaved")
+            ears.js("shelfAct({ do: 'open', name: 'By ear', unsaved: 'copy' })")
+            ears.until("!songNow().unsaved && !opening && copyNow() && songNow().copies.length === 1")
+        if not name:
+            ears.js("shelfAct({ do: 'new' })")
+            ears.until("!songNow().name && !opening && copyNow()?.events.length === 0")
         ears.js("moveTo({ row: 0, field: 0 }); putNote(66)")
         ears.until("songNow().unsaved")
+        if how:  # the board has just written its own one, and that is to be gone too
+            ask("/__late")
+            ears.settle(1)
         start = len(ears.said)
         restart(how)
         comes_back(ears)
         ears.settle(3)
-        test("after a restart %s" % ("the unsaved changes are named with their place" if words else "no copy is named if there is none"), news(start) == ["The board has restarted. Untitled is open" + words], ears.heard_since(start))
+        test("after a restart %s" % ("a copy that is only of before is not named" if before else "the copy %s is named with its place" % ("of " + name if name else "of a song without a name") if words else "no copy is named if there is none"),
+             news(start) == ["The board has restarted. Untitled is open" + words], ears.heard_since(start))
     # The name of before is not told as coming back when one opens the song oneself
     open_("Looper")
     no_copies()
@@ -1286,6 +1321,9 @@ def by_somebody_else(ears):
     ears.js("DO.shelfNew()")
     ears.settle(.5)
     asked, over = ears.js("!!question"), ears.js("songNow().over")
+    # Not another one than the question names. No board does that while the same song is open, so it is made up here
+    other = ears.js("(() => { const q = question, s = songNow(), was = s.over; s.over = s.copies.find((c) => c.id !== was).id; const gone = !q.still(); s.over = was; return gone && q.still(); })()")
+    test("a question that names one copy does not stay when another one would go", other is True, other)
     ask("/__late")
     gone = ears.until("!songNow().over")
     ears.settle(1)
@@ -1330,8 +1368,7 @@ def by_somebody_else(ears):
     song("The other")
     ears.js(HOLD)
     comes_back(ears, False)
-    ears.until("copyNow()")
-    ears.settle(.5)
+    ears.until("copyNow() && performance.now() > strange")  # until then a key names the other song instead
     ears.js("TRACKER.focus()")
     before, start = ears.js(CHANGED), len(ears.said)
     ears.press("c", "Delete", "Ctrl+v", "Ctrl+x", "Ctrl+ArrowUp", "Alt+ArrowDown", "Alt+ArrowRight")
@@ -1378,6 +1415,143 @@ def by_somebody_else(ears):
         start = len(ears.said)
         ears.press("c", "v")
         test("%s: after one's own Open they do so at once" % view, ears.until("songNow().unsaved") and "not made" not in " ".join(ears.heard_since(start)), ears.heard_since(start))
+
+    # Nor does anything else change the song of somebody else before one can know: bars, blocks, scenes, undo
+    open_("Arranger")
+    song("The other")
+    there = json.loads(ears.js("(async () => JSON.stringify(await (await fetch('/api/song')).json()))()"))
+    ears.until("songNow().name === 'The other'")
+    ask("/api/loops", {"do": "nameScene", "scene": 0, "name": "Theirs", "opened": ears.js("songIs()"), "changed": there["changed"]})  # there is something to undo
+    ears.until("songNow().name === 'The other' && copyNow() && doc?.scenes[0].name === 'Theirs' && !songOld")
+    did = ears.js(TRIES)
+    test("Arranger: nor does a key change its blocks, scenes or bars, take its last step back or record into it", did == ["held"], did)
+    ears.js("DO.mute(0)")
+    test("Arranger: Mute works", ears.until("loopAt(0).mute"))
+    ears.js("DO.mute(0)")
+    ears.settle(1.5)
+    did = ears.js(TRIES)
+    test("Arranger: a moment later all of them do", did[0] == "not held" and len(did) == 11, did)
+    ears.js("DO.stop(0); DO.halt()")
+    ears.until("!state.clock.running && !isOn.record(loopAt(0))")
+
+    # Two songs that others open while the news of one before them waits: the hold is for the last one
+    open_("Looper")
+    ears.js("SHEET.place(true)")
+    start = len(ears.said)
+    song("The other")
+    ears.until("songNow().name === 'The other'")
+    ears.settle(.5)
+    song("By ear")
+    ears.until("songNow().name === 'By ear'")
+    song("The other")
+    ears.until("songNow().name === 'The other' && copyNow()")
+    ears.settle(1)
+    ears.until("!news.length")
+    ears.press("c")
+    ears.settle(.3)
+    test("of two songs that wait to be told the last one holds the notes back until it is", not ears.js("songNow().unsaved") and len(lost(start)) == 1 and len(news(start)) == 3, ears.heard_since(start))
+    ears.settle(1)
+    ears.press("c")
+    test("and that ends", ears.until("songNow().unsaved"))
+    ears.js("strange = Infinity; tellNews(() => '')")
+    test("also if there was nothing to tell", ears.until("strange < performance.now()"))
+
+    # Somebody types on: the hold ends a second after the last key that was refused
+    open_("Looper")
+    ears.js("SHEET.place(true)")
+    start = len(ears.said)
+    song("The other")
+    ears.until("songNow().name === 'The other' && copyNow()")
+    for _ in range(9):
+        ears.strike("c")
+        time.sleep(.5)
+    test("who types on every half second puts no note into the song of somebody else", not ears.js("songNow().unsaved"), ears.heard_since(start))
+    test("and is told every 3 s", len(lost(start)) == 2, ears.heard_since(start))
+    ears.settle(.8)
+    ears.press("c")
+    test("a second after the last key notes go in", ears.until("songNow().unsaved"))
+
+    # The same song opened again by others: the words are the same, and it is news all the same
+    open_("Looper")
+    ears.js("SHEET.place(true)")
+    start = len(ears.said)
+    for n in (1, 2):
+        before = ears.js("songIs()")
+        song("The other")
+        ears.until("songIs() !== %d && songNow().name === 'The other' && copyNow()" % before)
+        ears.press("c")
+        ears.settle(.6)
+        test("a song that others open %s is told to who types" % ("once" if n == 1 else "again within 3 s"), len(lost(start)) == n and not ears.js("songNow().unsaved"), ears.heard_since(start))
+
+    # The answer to one's own Open is late, and somebody else opens another song before it is here
+    no_copies()
+    open_("Looper", "The other")
+    ears.js("SHEET.place(true)")
+    start = len(ears.said)
+    ears.js(LATE)
+    ears.js("void shelfAct({ do: 'open', name: 'By ear', unsaved: 'lose' }, 'Opened ')")
+    ears.until("songNow().name === 'By ear' && copyNow()")
+    song("The other")
+    ears.until("songNow().name === 'The other' && copyNow()")
+    ears.press("c")
+    ears.settle(2)
+    ears.press("c")
+    ears.settle(.3)
+    test("while one's own Open is not answered no note goes into any song that comes", not ears.js("songNow().unsaved") and ears.heard_since(start) == ["The song is being read. Try again in a moment"], ears.heard_since(start))
+    ears.js("window.late = false")
+    ears.until("!opening")
+    ears.press("c")
+    test("and then none into the one of somebody else before it is told", not ears.js("songNow().unsaved"), ears.heard_since(start))
+    ears.settle(4)
+    test("which it is", any("The other" in w for w in lost(start) + news(start)), ears.heard_since(start))
+    ears.press("c")
+    test("and after it they do", ears.until("songNow().unsaved"), ears.heard_since(start))
+    start = len(ears.said)
+    ears.js("window.late = true; void shelfAct({ do: 'open', name: 'By ear', unsaved: 'lose' }, 'Opened ')")
+    ears.until("songNow().name === 'By ear' && copyNow()")
+    ears.settle(.5)
+    ears.js("window.late = false")
+    ears.until("!opening")
+    ears.press("c")
+    test("one's own song takes notes as soon as the answer is here", ears.until("songNow().unsaved"), ears.heard_since(start))
+    ears.settle(3.5)
+    test("and is not told as another page's", not lost(start) and news(start) == ["Opened By ear"], ears.heard_since(start))
+    # An answer that never comes: the page waits SONG_MS for it, 1.5 s here
+    open_("Looper", "The other")
+    ears.js("SHEET.place(true)")
+    ears.js("window.realWait = setTimeout; setTimeout = (f, ms, ...more) => realWait(f, ms === SONG_MS ? 1500 : ms, ...more); window.late = true; void shelfAct({ do: 'open', name: 'By ear', unsaved: 'lose' })")
+    ears.until("songNow().name === 'By ear' && copyNow()")
+    ears.press("c")
+    held = not ears.js("songNow().unsaved")
+    ears.settle(6)
+    ears.press("c")
+    test("without an answer the wait has an end", held and ears.until("songNow().unsaved"), held)
+    ears.js("setTimeout = window.realWait; window.late = false")
+    ears.until("!acting")
+
+    # With two copies that wait, the first note calls for the words about the one that will go
+    for many_ in (False, True):
+        open_("Looper")
+        no_copies()
+        for key in (64, 65):
+            ears.js("moveTo({ row: 0, field: 0 }); putNote(%d)" % key)
+            ears.until("songNow().unsaved")
+            ears.js("shelfAct({ do: 'open', name: 'By ear', unsaved: 'copy' })")
+            ears.until("!songNow().unsaved && !opening && copyNow() && songNow().copies.length === %d" % (key - 63))
+        ears.settle(3.5)
+        ears.js("SHEET.place(true); moveTo({ row: 0, field: 0 })")
+        start = len(ears.said)
+        for _ in range(16 if many_ else 1):
+            ears.strike("c")
+            time.sleep(.4)
+        ears.settle(1 if many_ else 3)
+        said = [(t, w, how) for t, how, w in ears.said[start:]]
+        at = [i for i, (_, w, how) in enumerate(said) if w.startswith("To keep the older copy of By ear, open it") and how == ("assertive" if many_ else "polite")]
+        if many_:
+            test("and who types on hears them within 6 s, as an error that the next note leaves alone", len(at) == 1 and said[at[0]][0] - said[0][0] < 6, said)
+        else:
+            test("the first note is heard before the words about the copy that goes", at == [1] and said[1][0] - said[0][0] > 1.4, said)
+    no_copies()
 
     # The board refuses a change that was sent before the page knew of the other song
     open_("Tracker")

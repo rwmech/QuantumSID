@@ -20,7 +20,7 @@
 #                                stays, a saved song is open again and any other is new, and all numbers of a change begin elsewhere. The loops
 #                                come back with their instruments. /__restart?empty: without any.
 #                                /__restart?late: a saved song has its name again only after /__back
-#                                /__restart?bare: no copy is made, as if the last note was only seconds ago
+#                                /__restart?bare: there is no copy of it, as if the first note was only seconds ago
 #   /__number?1000               the number of the open song after the next restart is that much higher than
 #                                before, or lower with a minus. Without this it is any. A name that comes
 #                                late makes it one more, as on the board
@@ -489,7 +489,9 @@ class Shelf:
 
     def restart(self, empty, late=False, bare=False):
         again = self.songs.get(self.name.lower()) if self.name and not self.unsaved() and not empty else None
-        if not bare and self.unsaved() and self.free_place() >= 0:
+        if bare:
+            self.drop_own()  # keep_copy() may have made one just now
+        elif self.unsaved() and self.free_place() >= 0:
             self.keep(self.free_place(), self.written())
         self.own, self.no_room = -1, False
         for c in self.copies:

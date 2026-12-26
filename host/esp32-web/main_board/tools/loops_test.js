@@ -1912,6 +1912,7 @@
     await wait(2500);  // errors of the part before are said one after the other
     await elsewhere({ do: 'new', unsaved: 'lose' });
     await until(() => !songNow().unsaved && copyNow() && !copyNow().events.length && !loopAt(0).events);
+    await until(() => performance.now() > strange, 15000);  // much has happened, and it is told one after the other
     pick(up('step'), '240');
     for (const [name, code] of [['From here', 'KeyZ'], ['To there', 'KeyQ']]) {
       const events = code === 'KeyZ' ? 1 : 2;
